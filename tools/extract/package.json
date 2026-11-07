@@ -1,0 +1,19 @@
+{
+  "name": "exile-gpui-extract",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "tables": "tsx src/tables.ts",
+    "test": "tsx --test src/*.test.ts"
+  },
+  "dependencies": {
+    "pathofexile-dat": "16.0.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22",
+    "tsx": "^4",
+    "typescript": "^5"
+  }
+}
