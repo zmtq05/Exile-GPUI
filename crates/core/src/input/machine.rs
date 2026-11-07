@@ -48,6 +48,7 @@ pub struct KeyMachine {
 }
 
 impl KeyMachine {
+    /// `long_press_ms`는 2^31 미만이어야 한다(부호 있는 거리로 비교한다). 설정은 1..=60000으로 제한한다.
     pub fn new(key: ActionKey, long_press_ms: u32) -> Self {
         KeyMachine {
             key,

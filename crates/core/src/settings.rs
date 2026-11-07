@@ -177,10 +177,28 @@ impl Default for Hotkeys {
     }
 }
 
+/// 길게 누르기 시간(ms)의 허용 범위. 판정이 부호 있는 32비트 거리로 시각을 비교하므로 2^31 미만이어야 한다.
+const LONG_PRESS_MS_RANGE: std::ops::RangeInclusive<u32> = 1..=60_000;
+
+fn long_press_ms<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    let ms = u32::deserialize(d)?;
+    if LONG_PRESS_MS_RANGE.contains(&ms) {
+        Ok(ms)
+    } else {
+        Err(de::Error::custom(format!(
+            "{ms}은(는) 허용 범위 {}..={}(ms) 밖입니다",
+            LONG_PRESS_MS_RANGE.start(),
+            LONG_PRESS_MS_RANGE.end()
+        )))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Timing {
+    #[serde(deserialize_with = "long_press_ms")]
     pub long_press_ms: u32,
+    #[serde(deserialize_with = "long_press_ms")]
     pub omni_long_press_ms: u32,
     pub copy_wait_ms: u32,
     pub paste_delay_ms: u32,
