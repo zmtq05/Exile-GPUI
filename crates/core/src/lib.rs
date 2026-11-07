@@ -1,4 +1,7 @@
 pub mod geometry;
+pub mod settings;
+
+pub use settings::*;
 
 use std::path::PathBuf;
 
