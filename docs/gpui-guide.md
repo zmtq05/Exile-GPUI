@@ -7,7 +7,7 @@
 - **API 확인:** 공식 Zed 소스 `b54cc1d0acc8fe3f7581721ee1195516e7581f9d`. [gpui manifest][gpui-manifest]는 `0.2.2`, [gpui_platform manifest][platform-manifest]는 `0.1.0`. **crates.io의 같은 버전 번호와 동일시하지 않는다.**
 - **툴체인 확인:** 해당 [rust-toolchain.toml][toolchain]은 Rust `1.98.1`. 최신 안정판을 권하는 일반 README보다 이 커밋의 재현 조건을 우선한다.
 - **외부 사용례:** PoE2 Oracle `25b75b5e5c5e456e1557eacbfc0beaf0f1f472b4`. [앱 manifest][oracle-manifest]가 같은 Zed SHA를 사용한다. PoE1/카카오 동작 보증이나 프로젝트 내부 관례가 아니다.
-- **프로젝트 설계:** [exile-gpui.md](designs/exile-gpui.md), 상태 `Proposed`. `gpui`, `gpui_platform`, `reqwest_client`, `http_client`를 같은 Zed SHA에 고정하는 계획이다. pobb.in 받기는 `app`이 GPUI `http_client`로 한다(설계 62번). 실제 도입 시 manifest와 lockfile의 source/revision을 다시 확인한다.
+- **프로젝트 설계:** [exile-gpui.md](designs/exile-gpui.md), 상태 `Proposed`. `gpui`, `gpui_platform`, `reqwest_client`, `http_client`를 같은 Zed SHA에 고정하는 계획이다. Phase 0 workspace의 manifest와 `Cargo.lock`은 이미 있으며, 의존성을 바꿀 때마다 source/revision을 다시 확인한다. pobb.in 받기는 `app`이 GPUI `http_client`로 한다(설계 62번, Phase 1 이후).
 
 이하 **확인**은 고정 소스 정적 확인, **설계**는 프로젝트 요구, **권고**는 그 둘에 근거한 적용 방법이다. 모든 레시피는 **소스 확인 완료·프로젝트 실행 미검증** 상태다. 새로운 실행 가능 Rust 예제를 만들지 않고 실제 소스를 연결한다.
 
@@ -147,9 +147,9 @@
 
 ### 프로젝트 구현 후 확인할 순서
 
-1. 실제 manifest가 생기면 `cargo metadata --no-deps --format-version 1`로 workspace와 **package 이름**을 확인한다. lockfile에서 GPUI 관련 크레이트의 git SHA를 대조한다. 현재는 manifest가 없으므로 이 단계에서 멈춘다.
-2. workspace가 준비된 뒤 `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo build --workspace --release`를 실행한다. 설계의 core/datapack 시험은 실제 package 이름을 대조한 뒤 수행한다. 모두 향후 명령이며 이번 통과 결과가 아니다.
-3. `overlay_check`가 실제 생성되면 소유 package를 확인해 `--example overlay_check`로 실행한다. 표시·숨김·클릭하는 같은 구간에 `hook_check`를 동시에 실행해 식별 표시 없는 주입 Alt를 기록·판정한다. 이는 향후 절차이며 두 도구의 통합 구현이 있다는 뜻이 아니다. 시각·전경·GPU 성능은 실환경/별도 도구로 확인한다. 예제가 없는데 같은 이름의 테스트를 만들어 통과시키지 않는다.
+1. `cargo metadata --no-deps --format-version 1`로 workspace와 **package 이름**을 확인한다. 현재 package는 `exile-core`, `exile-platform`, `exile-app`(bin `exile-gpui`)이다. lockfile에서 GPUI 관련 크레이트의 git SHA를 고정 커밋과 대조한다.
+2. `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test -p exile-core`, `cargo test -p exile-platform`, `cargo build -p exile-app --release`를 실행한다(`.github/workflows/ci.yml`과 같다). 설계의 datapack 시험은 해당 크레이트가 생긴 뒤 같은 방식으로 package 이름을 대조한다. 이 문서는 통과 결과를 기록하지 않는다.
+3. `cargo run -p exile-app --example overlay_check -- [--exe <이름>] [--duration-secs <n>]`로 오버레이 점검을, 같은 구간에 `cargo run -p exile-platform --example hook_check -- [--exe <이름>]`을 동시에 실행해 식별 표시 없는 주입 Alt를 기록·판정한다. 두 도구의 통합 구현은 없다. 시각·전경·GPU 성능은 실환경/별도 도구로 확인한다.
 4. 변경된 경로의 동작 검증을 수행한다. headless GPUI 테스트가 통과해도 Win32 클릭 통과, 실제 전경, GPU 합성, 한국어 IME가 증명되지는 않는다.
 
 ### Windows 수용 조건
@@ -162,7 +162,7 @@
 
 기존 설계와 제품 코드는 이번 문서 작업에서 수정하지 않았다. 구현 시 아래를 해소한다.
 
-- **설계의 package 이름:** CI 예시는 `-p exile-gpui`, Phase 0 예시는 `-p exile-app`이다. app manifest 계획은 `[[bin]] name = "exile-gpui"`만 지정한다. bin 이름은 package 이름이 아니다. 둘 중 하나를 검증된 명령으로 선택하지 않는다.
+- **설계의 package 이름:** 설계의 CI 예시는 `-p exile-gpui`, Phase 0 예시는 `-p exile-app`이다. 실제 package는 `exile-app`이고 `[[bin]] name = "exile-gpui"`는 bin 이름이다. 설계의 `-p exile-gpui` 예시는 쓰지 않는다.
 - **설계의 창 반환형:** `open_overlay(...) -> WindowHandle`는 의사 서명이다. 실제 API는 루트 타입 인자가 있는 `WindowHandle<V>`다.
 - **자동 검사 범위:** 설계 §10.4의 `overlay_check` 일괄 자동 검사 설명과 파일별 계획이 일치하지 않는다. 주입 Alt는 `hook_check`, PresentMon은 별도 측정이며 한글 시각 판정의 자동 방식도 정의되지 않았다.
 - **Oracle 숨김 순서:** 설계는 축소 후 숨김을 기술하지만 [sync_window][oracle-app]는 숨김 후 축소 경로를 가진다. 순서와 재진입을 검증해 선택한다.
@@ -170,18 +170,18 @@
 
 ## 8. 문서를 따라 작업 찾기와 유지보수
 
-대표 작업은 **“가이드 패널의 긴 한국어 문장 배치 변경”**이다. `AGENTS.md` → 이 문서 §2의 계획 지도 → 설계 `Target Files`의 `guide_panel.rs`/`theme.rs` → §4.4 → 업스트림 `HelloWorld::render`와 스크롤 예제 순으로 읽는다. 검증은 긴 문장·좁은 창·150% 배율의 clipping과 §6의 실제 전경 조건으로 이어진다. 현재 프로젝트 구현 파일이 없으므로 **코드 변경·UI 실행 단계는 수행 불가**이며 문서 탐색과 근거 확인만 가능하다.
+대표 작업은 **“가이드 패널의 긴 한국어 문장 배치 변경”**이다. `AGENTS.md` → 이 문서 §2의 코드 지도 → 설계 `Target Files`의 `guide_panel.rs`/`theme.rs` → §4.4 → 업스트림 `HelloWorld::render`와 스크롤 예제 순으로 읽는다. 검증은 긴 문장·좁은 창·150% 배율의 clipping과 §6의 실제 전경 조건으로 이어진다. `guide_panel.rs`/`theme.rs`는 Phase 1 계획이라 아직 없어 이 작업의 코드 변경은 그 단계 이후에 가능하며, 지금은 문서 탐색과 근거 확인, 그리고 Phase 0 `overlay.rs`·`overlay_check`까지만 따라갈 수 있다.
 
 버전 변경 시 manifest/lockfile과 이 문서의 SHA를 함께 갱신하고, API·예제·Windows 창/메시지 코드 차이를 재검토한다. 기존 링크의 SHA만 기계적으로 바꾸지 않는다. 구현이 생기면 계획 지도를 실제 경로/심볼로 교체하고, 실행한 검사만 환경·명령·결과와 함께 기록한다. 외부 사용례의 위험을 해소하지 않은 채 프로젝트 규칙으로 승격하지 않는다.
 
 ### 이번 조사에서 확인한 범위 (2026-11-07)
 
 - 고정 커밋의 공식 소스·예제, Zed 컴포넌트/구독 사용례, Oracle 외부 구현을 정적으로 조사했다. 새 Rust 예제나 제품 코드는 작성하지 않았다.
-- 로컬 `cargo metadata --no-deps --format-version 1`은 manifest 부재로 실패했다. 설치된 기본 컴파일러는 `rustc 1.99.1`; `rustup toolchain list`에는 지정 `1.98.1`이 없었다. 도구 설치나 의존성 변경은 하지 않았다.
+- (조사 당시 기록) 로컬 `cargo metadata --no-deps --format-version 1`은 manifest 부재로 실패했다. 설치된 기본 컴파일러는 `rustc 1.99.1`; `rustup toolchain list`에는 지정 `1.98.1`이 없었다. 도구 설치나 의존성 변경은 하지 않았다. 이후 Phase 0 workspace가 추가되어 이 서술은 현재 상태가 아니다.
 - 문서 검증 도구 설정은 발견되지 않아 일회성 Python 검사로 로컬 링크 5개, reference 정의/사용, 코드 블록 닫힘, 후행 공백을 확인했다. 외부 permalink 45개의 동일 커밋 raw 소스가 모두 HTTP 200으로 조회됐고, 인용한 주요 심볼 24개가 해당 소스에 존재함을 확인했다. 이는 API 실행 검증이 아니다.
-- §8의 대표 작업을 실제로 따라가 설계의 `theme.rs`/`guide_panel.rs` 계획과 업스트림 Render/스크롤 소스에 도달했다. 기존 설계·브리프 및 `Exile-UI` Git index의 해시는 유지됐다.
+- §8의 대표 작업을 (조사 당시) 실제로 따라가 설계의 `theme.rs`/`guide_panel.rs` 계획과 업스트림 Render/스크롤 소스에 도달했다. 기존 설계·브리프 및 `Exile-UI` Git index의 해시는 유지됐다.
 - 독립 검토 5개 관점(API, 프로젝트 지도, 안전성, 출처/유지보수, 따라 하기)을 완료했다. 발견한 경미한 누락 3건인 F4 시험 전제, Alt 검사 동시 실행 구간, gpui-component 라이선스 표기를 근거와 대조해 반영했다.
-- 프로젝트 빌드·UI 실행·게임 전경·GPU 성능·한국어 IME는 검증하지 않았다. 문서의 향후 검증 절차와 이번 수행 결과를 혼동하지 않는다.
+- (조사 당시) 프로젝트 빌드·UI 실행·게임 전경·GPU 성능·한국어 IME는 검증하지 않았다. 이후 Phase 0에서 `overlay_check`를 메모장 대상으로 실행했다(4.1). 게임 전경·GPU 성능·한국어 IME는 여전히 검증하지 않았다. 문서의 향후 검증 절차와 수행 결과를 혼동하지 않는다.
 
 ## 근거 링크
 
