@@ -1,0 +1,175 @@
+#![cfg(windows)]
+
+use std::sync::atomic::Ordering;
+
+use exile_core::input::{Action, ActionKey, ActionPhase, Mode, build_tables};
+use exile_core::settings::{Hotkey, Settings};
+use exile_platform::hook::{Dispatcher, HookEvent, HookStats, KeyEvent, emit};
+use exile_platform::keys;
+
+// F4(0x3E) -> GuideNext, Ctrl+F5(0x3F, CTRL) -> GuidePrev.
+fn dispatcher() -> Dispatcher {
+    let mut s = Settings::default();
+    s.hotkeys.guide_prev = Hotkey::parse("Ctrl+F5").unwrap();
+    s.hotkeys.guide_next = Hotkey::parse("F4").unwrap();
+    let tables = build_tables(&s, keys::resolve).unwrap();
+    Dispatcher::new(tables, 1000, 200)
+}
+
+fn ev(index: u16, pressed: bool, time: u32) -> KeyEvent {
+    KeyEvent {
+        index,
+        pressed,
+        time,
+        injected: false,
+        ours: false,
+    }
+}
+
+#[test]
+fn f4_short_consumes_both_edges() {
+    let mut d = dispatcher();
+    let a = d.on_key(ev(0x3E, true, 0), true).unwrap();
+    assert!(a.consume);
+    assert_eq!(a.action, None);
+    let b = d.on_key(ev(0x3E, false, 80), true).unwrap();
+    assert!(b.consume);
+    assert_eq!(b.action.unwrap().phase, ActionPhase::Short);
+}
+
+#[test]
+fn blocked_release_after_focus_loss() {
+    let mut d = dispatcher();
+    d.on_key(ev(0x3E, true, 0), true);
+    let up = d.on_key(ev(0x3E, false, 90), false).unwrap();
+    assert!(up.consume);
+    assert_eq!(up.action.unwrap().phase, ActionPhase::Short);
+}
+
+#[test]
+fn ctrl_released_first_still_short() {
+    let mut d = dispatcher();
+    d.on_key(ev(0x1D, true, 0), true);
+    assert!(d.on_key(ev(0x3F, true, 10), true).unwrap().consume);
+    assert!(!d.on_key(ev(0x1D, false, 20), true).unwrap().consume);
+    let up = d.on_key(ev(0x3F, false, 60), true).unwrap();
+    assert!(up.consume);
+    assert_eq!(
+        up.action.unwrap(),
+        Action {
+            key: ActionKey::GuidePrev,
+            phase: ActionPhase::Short
+        }
+    );
+}
+
+#[test]
+fn extra_modifier_passes() {
+    let mut d = dispatcher();
+    d.on_key(ev(0x2A, true, 0), true);
+    let v = d.on_key(ev(0x3E, true, 10), true).unwrap();
+    assert!(!v.consume);
+    assert_eq!(v.action, None);
+}
+
+#[test]
+fn not_foreground_passes() {
+    let mut d = dispatcher();
+    assert!(!d.on_key(ev(0x3E, true, 0), false).unwrap().consume);
+}
+
+#[test]
+fn own_injection_ignored_other_injection_judged() {
+    let mut d = dispatcher();
+    assert!(
+        d.on_key(
+            KeyEvent {
+                injected: true,
+                ours: true,
+                ..ev(0x3E, true, 0)
+            },
+            true
+        )
+        .is_none()
+    );
+    assert!(
+        d.on_key(
+            KeyEvent {
+                injected: true,
+                ours: false,
+                ..ev(0x3E, true, 0)
+            },
+            true
+        )
+        .unwrap()
+        .consume
+    );
+}
+
+#[test]
+fn reset_keeps_block_but_drops_judgement() {
+    let mut d = dispatcher();
+    d.on_key(ev(0x3E, true, 0), true);
+    d.reset();
+    let up = d.on_key(ev(0x3E, false, 50), true).unwrap();
+    assert!(up.consume);
+    assert_eq!(up.action, None);
+}
+
+#[test]
+fn deadline_emits_long() {
+    let mut d = dispatcher();
+    d.on_key(ev(0x3E, true, 0), true);
+    assert_eq!(d.next_deadline(0), Some(1000));
+    let mut got = vec![];
+    d.on_deadline(1000, |a| got.push(a));
+    assert_eq!(
+        got,
+        vec![Action {
+            key: ActionKey::GuideNext,
+            phase: ActionPhase::Long
+        }]
+    );
+}
+
+#[test]
+fn emit_counts_overflow() {
+    let (tx, _rx) = async_channel::bounded(1);
+    let s = HookStats::default();
+    emit(&tx, HookEvent::Foreground(true), &s);
+    emit(&tx, HookEvent::Foreground(false), &s);
+    assert_eq!(s.overflow.load(Ordering::Relaxed), 1);
+}
+
+#[test]
+fn modes_use_their_own_table_and_modifier_state_survives_focus_loss() {
+    let mut d = dispatcher();
+    d.set_mode(Mode::Tree);
+    assert!(d.on_key(ev(0x3E, true, 0), true).unwrap().consume);
+    d.on_key(ev(0x3E, false, 10), true);
+    // Alt를 게임 밖에서 뗐어도 상태가 남지 않는다.
+    d.on_key(ev(0x38, true, 20), true);
+    d.on_key(ev(0x38, false, 30), false);
+    assert!(d.on_key(ev(0x3E, true, 40), true).unwrap().consume);
+}
+
+#[test]
+fn modifier_key_is_recorded_and_passed() {
+    let mut d = dispatcher();
+    let v = d.on_key(ev(0x1D, true, 5), true).unwrap();
+    assert!(!v.consume);
+    assert_eq!(v.record.index, 0x1D);
+    assert_eq!(v.record.time, 5);
+    assert!(!v.record.consumed);
+}
+
+#[test]
+fn auto_repeat_of_blocked_key_is_consumed_without_restarting() {
+    let mut d = dispatcher();
+    d.on_key(ev(0x3E, true, 0), true);
+    let r = d.on_key(ev(0x3E, true, 500), true).unwrap();
+    assert!(r.consume);
+    assert_eq!(r.action, None);
+    let up = d.on_key(ev(0x3E, false, 1200), true).unwrap();
+    assert_eq!(up.action.unwrap().phase, ActionPhase::Long);
+}

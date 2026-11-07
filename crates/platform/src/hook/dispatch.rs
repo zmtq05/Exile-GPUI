@@ -1,0 +1,298 @@
+//! 키보드 훅 판정기. Win32 호출이 없는 순수 로직이며 `on_key`·`on_deadline`·`next_deadline`은 할당하지 않는다.
+
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use exile_core::input::{
+    Action, ActionKey, ActionPhase, Binding, BindingKind, Bindings, KeyMachine, Mode, RawKey,
+};
+
+const KEYS: usize = 512;
+const MODIFIER_SETS: u8 = 16;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HookEvent {
+    Action(Action),
+    Foreground(bool),
+    Record(InputRecord),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KeyEvent {
+    pub index: u16,
+    pub pressed: bool,
+    pub time: u32,
+    pub injected: bool,
+    pub ours: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InputRecord {
+    pub time: u32,
+    pub index: u16,
+    pub pressed: bool,
+    pub injected: bool,
+    pub consumed: bool,
+    pub action: Option<Action>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Verdict {
+    pub consume: bool,
+    pub action: Option<Action>,
+    pub record: InputRecord,
+}
+
+#[derive(Default)]
+pub struct HookStats {
+    pub last_event_ms: AtomicU32,
+    pub overflow: AtomicU32,
+    pub reinstalls: AtomicU32,
+    pub last_install_error: AtomicU32,
+}
+
+/// 훅 콜백에서 쓰므로 기다리지 않는다. 가득 차면 버리고 `overflow`를 올린다.
+pub fn emit(tx: &async_channel::Sender<HookEvent>, ev: HookEvent, stats: &HookStats) {
+    if tx.try_send(ev).is_err() {
+        stats.overflow.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+#[derive(Clone, Copy)]
+struct ModifierKey {
+    index: u16,
+    bit: u8,
+    side: u8,
+}
+
+// 수정키 비트: Ctrl=1, Shift=2, Alt=4, Win=8. side는 좌(1)·우(2).
+const MODIFIER_KEYS: [ModifierKey; 8] = [
+    ModifierKey {
+        index: 0x1D,
+        bit: 1,
+        side: 1,
+    },
+    ModifierKey {
+        index: 0x11D,
+        bit: 1,
+        side: 2,
+    },
+    ModifierKey {
+        index: 0x2A,
+        bit: 2,
+        side: 1,
+    },
+    ModifierKey {
+        index: 0x36,
+        bit: 2,
+        side: 2,
+    },
+    ModifierKey {
+        index: 0x38,
+        bit: 4,
+        side: 1,
+    },
+    ModifierKey {
+        index: 0x138,
+        bit: 4,
+        side: 2,
+    },
+    ModifierKey {
+        index: 0x15B,
+        bit: 8,
+        side: 1,
+    },
+    ModifierKey {
+        index: 0x15C,
+        bit: 8,
+        side: 2,
+    },
+];
+
+fn bit_slot(bit: u8) -> usize {
+    bit.trailing_zeros() as usize
+}
+
+pub struct Dispatcher {
+    tables: [Bindings; 3],
+    mode: Mode,
+    /// 바인딩된 `ActionKey`마다 하나. 만든 뒤에는 늘리지 않는다.
+    machines: Vec<(ActionKey, KeyMachine)>,
+    /// 수정키 종류(Ctrl, Shift, Alt, Win)별 좌우 눌림 비트(좌=1, 우=2).
+    sides: [u8; 4],
+    /// 누름 때 고정한 바인딩. 뗌까지 유지한다.
+    latched: Box<[Option<Binding>; KEYS]>,
+    blocked: Box<[bool; KEYS]>,
+}
+
+impl Dispatcher {
+    pub fn new(tables: [Bindings; 3], long_press_ms: u32, omni_long_press_ms: u32) -> Self {
+        let mut machines: Vec<(ActionKey, KeyMachine)> = Vec::new();
+        for table in &tables {
+            for index in 0..KEYS as u16 {
+                for modifiers in 0..MODIFIER_SETS {
+                    let Some(b) = table.get(index, modifiers) else {
+                        continue;
+                    };
+                    if b.kind != BindingKind::ShortLong
+                        || machines.iter().any(|(k, _)| *k == b.action)
+                    {
+                        continue;
+                    }
+                    let ms = if b.action == ActionKey::Omni {
+                        omni_long_press_ms
+                    } else {
+                        long_press_ms
+                    };
+                    machines.push((b.action, KeyMachine::new(b.action, ms)));
+                }
+            }
+        }
+        Dispatcher {
+            tables,
+            mode: Mode::Default,
+            machines,
+            sides: [0; 4],
+            latched: Box::new([None; KEYS]),
+            blocked: Box::new([false; KEYS]),
+        }
+    }
+
+    pub fn set_mode(&mut self, mode: Mode) {
+        self.mode = mode;
+    }
+
+    fn modifier_bits(&self) -> u8 {
+        let mut bits = 0;
+        for (slot, sides) in self.sides.iter().enumerate() {
+            if *sides != 0 {
+                bits |= 1 << slot;
+            }
+        }
+        bits
+    }
+
+    fn machine(&mut self, key: ActionKey) -> Option<&mut KeyMachine> {
+        self.machines
+            .iter_mut()
+            .find(|(k, _)| *k == key)
+            .map(|(_, m)| m)
+    }
+
+    fn feed(&mut self, binding: Binding, pressed: bool, time: u32) -> Option<Action> {
+        match binding.kind {
+            BindingKind::ShortLong => {
+                let raw = if pressed { RawKey::Down } else { RawKey::Up };
+                self.machine(binding.action)?.on_event(raw, time)
+            }
+            BindingKind::PressRelease | BindingKind::Observe => Some(Action {
+                key: binding.action,
+                phase: if pressed {
+                    ActionPhase::Press
+                } else {
+                    ActionPhase::Release
+                },
+            }),
+        }
+    }
+
+    fn verdict(ev: KeyEvent, consume: bool, action: Option<Action>) -> Option<Verdict> {
+        Some(Verdict {
+            consume,
+            action,
+            record: InputRecord {
+                time: ev.time,
+                index: ev.index,
+                pressed: ev.pressed,
+                injected: ev.injected,
+                consumed: consume,
+                action,
+            },
+        })
+    }
+
+    pub fn on_key(&mut self, ev: KeyEvent, game_foreground: bool) -> Option<Verdict> {
+        // 1. 우리가 보낸 입력은 판정하지 않는다.
+        if ev.injected && ev.ours {
+            return None;
+        }
+        let slot = ev.index as usize;
+        let in_range = slot < KEYS;
+
+        // 2. 고정된 바인딩이 있는 키의 뗌은 전경·모드와 상관없이 마무리한다.
+        if !ev.pressed && in_range {
+            if let Some(binding) = self.latched[slot].take() {
+                let consume = std::mem::take(&mut self.blocked[slot]);
+                let action = self.feed(binding, false, ev.time);
+                return Self::verdict(ev, consume, action);
+            }
+            // 바인딩 없이 막힌 키는 없지만 표시는 항상 지운다.
+            if std::mem::take(&mut self.blocked[slot]) {
+                return Self::verdict(ev, true, None);
+            }
+        }
+
+        // 수정키 상태는 전경과 상관없이 갱신한다. 게임 밖에서 뗀 수정키가 눌린 채로 남지 않게 하기 위해서다.
+        if let Some(m) = MODIFIER_KEYS.iter().find(|m| m.index == ev.index) {
+            let sides = &mut self.sides[bit_slot(m.bit)];
+            if ev.pressed {
+                *sides |= m.side;
+            } else {
+                *sides &= !m.side;
+            }
+            return Self::verdict(ev, false, None);
+        }
+
+        // 자동 반복: 고정된 바인딩을 그대로 따르고 다시 판정하지 않는다.
+        if ev.pressed && in_range && self.latched[slot].is_some() {
+            return Self::verdict(ev, self.blocked[slot], None);
+        }
+
+        // 3. 게임이 전경이 아니면 전달한다.
+        if !game_foreground || !in_range {
+            return Self::verdict(ev, false, None);
+        }
+
+        // 4. 누름: 바인딩을 찾아 뗌까지 고정한다.
+        if !ev.pressed {
+            return Self::verdict(ev, false, None);
+        }
+        let modifiers = self.modifier_bits();
+        let Some(binding) = self.tables[self.mode as usize].get(ev.index, modifiers) else {
+            return Self::verdict(ev, false, None);
+        };
+        self.latched[slot] = Some(binding);
+
+        // 5. 판정.
+        let action = self.feed(binding, true, ev.time);
+
+        // 6. 막을 키는 뗌에서도 막도록 표시한다.
+        if binding.consume {
+            self.blocked[slot] = true;
+        }
+        Self::verdict(ev, binding.consume, action)
+    }
+
+    pub fn on_deadline(&mut self, now: u32, mut out: impl FnMut(Action)) {
+        for (_, m) in &mut self.machines {
+            if let Some(a) = m.on_deadline(now) {
+                out(a);
+            }
+        }
+    }
+
+    /// 가장 이른 길게 누르기 기한. 순환을 고려해 `now`와의 차이로 비교한다.
+    pub fn next_deadline(&self, now: u32) -> Option<u32> {
+        self.machines
+            .iter()
+            .filter_map(|(_, m)| m.deadline())
+            .min_by_key(|d| d.wrapping_sub(now))
+    }
+
+    /// 판정 중인 상태를 비운다. `blocked`와 고정 바인딩은 나중에 오는 뗌을 막기 위해 유지한다.
+    pub fn reset(&mut self) {
+        for (_, m) in &mut self.machines {
+            m.reset();
+        }
+        self.sides = [0; 4];
+    }
+}
