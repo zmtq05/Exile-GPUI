@@ -1,0 +1,234 @@
+# Exile-GPUI 실전 가이드
+
+## 1. 적용 범위와 근거
+
+이 문서는 **설계에서 제안한 GPUI 커밋을 기준으로 하는 구현 준비 가이드**다. 현재 이 폴더에는 `Cargo.toml`, `Cargo.lock`, Rust 구현이 없다. 사용자의 승인에 따라 제안 커밋을 조사했으며, 프로젝트에 이미 설치되었거나 UI가 실행되었다는 뜻이 아니다.
+
+- **API 확인:** 공식 Zed 소스 `b54cc1d0acc8fe3f7581721ee1195516e7581f9d`. [gpui manifest][gpui-manifest]는 `0.2.2`, [gpui_platform manifest][platform-manifest]는 `0.1.0`. **crates.io의 같은 버전 번호와 동일시하지 않는다.**
+- **툴체인 확인:** 해당 [rust-toolchain.toml][toolchain]은 Rust `1.98.1`. 최신 안정판을 권하는 일반 README보다 이 커밋의 재현 조건을 우선한다.
+- **외부 사용례:** PoE2 Oracle `25b75b5e5c5e456e1557eacbfc0beaf0f1f472b4`. [앱 manifest][oracle-manifest]가 같은 Zed SHA를 사용한다. PoE1/카카오 동작 보증이나 프로젝트 내부 관례가 아니다.
+- **프로젝트 설계:** [exile-gpui.md](designs/exile-gpui.md), 상태 `Proposed`. `gpui`, `gpui_platform`, `reqwest_client`, `http_client`를 같은 Zed SHA에 고정하는 계획이다. pobb.in 받기는 `app`이 GPUI `http_client`로 한다(설계 62번). 실제 도입 시 manifest와 lockfile의 source/revision을 다시 확인한다.
+
+이하 **확인**은 고정 소스 정적 확인, **설계**는 프로젝트 요구, **권고**는 그 둘에 근거한 적용 방법이다. 모든 레시피는 **소스 확인 완료·프로젝트 실행 미검증** 상태다. 새로운 실행 가능 Rust 예제를 만들지 않고 실제 소스를 연결한다.
+
+공식 [개요][overview]와 [소유권 문서][ownership]도 참고하되 구현을 우선한다. 예를 들어 소유권 설명의 `insert_entity`/`new_entity` 표현과 달리 현재 예제는 `cx.new(...)`를 쓴다. 최신 웹 문서의 문법을 고정 소스에 섞지 않는다.
+
+## 2. 먼저 찾을 코드
+
+### 실제로 존재하는 로컬 자료
+
+- [프로젝트 설계](designs/exile-gpui.md): §1 계층과 스레드, §6 입력, §10 창 경계, §10.4 갱신 점검표, §11 Phase 0, `Target Files to Create/Modify`의 파일별 계획.
+- [Oracle 선행 조사](../research/oracle_research.md): 외부 오버레이 구조·한계. 아래 고정 소스 링크로 다시 대조한다. 실행 검증 보고서가 아니다.
+- `Exile-UI/`: AHK 원본 동작 참고용 별도 저장소. GPUI 코드나 빌드 루트가 아니다.
+
+### 프로젝트 코드 지도: 아래는 모두 생성 예정 경로
+
+실제 파일 링크처럼 취급하지 않는다. 구현이 생기면 실제 심볼을 확인한 뒤 이 목록을 갱신한다.
+
+- `crates/app/src/app.rs`: DPI·설정·상태·작업자·창 시작 순서. `overlay.rs`: 창 생성과 HWND 전달. 설계의 `open_overlay`는 의사 API다.
+- `crates/app/src/session.rs`: `apply_action`, `apply_log`, `reload_guide`라는 **계획 심볼**. 상태 변경을 UI 스레드에서 적용하고 다시 그리기를 요청하는 중심.
+- `crates/app/src/ui/theme.rs`, `icons.rs`: 공통 색·크기·`Malgun Gothic` 및 벡터 아이콘 계획. `guide_panel.rs`, `debug_panel.rs`, `toast.rs`: Phase 1 표시와 조작.
+- `crates/app/src/ui/search_menu.rs`, `calibrate.rs`: Phase 2 검색 목록·영역 선택. `translation_marks.rs`: Phase 3 번역 상태. `slot_screen.rs`, `regex_menu.rs`: Phase 4. `tree_view.rs`, `gem_links.rs`: Phase 5.
+- `crates/platform/src/window.rs`: Win32 창 스타일·표시·배치·메시지 처리. `adopt`, `place`, `flush_deferred` 등은 **GPUI API가 아닌 설계상 함수명**. 훅과 OS 입력도 `platform` 책임.
+- `crates/core/src/geometry.rs`: 설계상 물리/논리 좌표 변환. `core`는 GPUI/Win32에 의존하지 않고, `app`만 GPUI, `platform`만 `windows`를 사용한다.
+- `crates/app/examples/overlay_check.rs`, `crates/platform/examples/hook_check.rs`: 계획된 검증 도구. 아직 없으므로 실행 성공이나 자동 검사 범위를 주장하지 않는다.
+
+### 근거를 찾는 업스트림 지도
+
+[hello_world.rs][hello]의 `HelloWorld::render`와 `run_example`은 생성·레이아웃의 최소 출발점이다. [context.rs][context], [entity_map.rs][entity-map]는 상태·콜백, [element.rs][element]는 렌더 계약, [div.rs][div]는 스타일·입력·스크롤, [window.rs][window]는 포커스·창 핸들 계약이다. 복잡한 앱 패턴은 [Zed Workspace][workspace]와 Oracle 예제를 비교하되 전체 앱 구조를 복사하지 않는다.
+
+## 3. 작업에 필요한 핵심 계약
+
+### 앱, 창, 뷰
+
+**확인:** `gpui_platform::application().run(...)`이 플랫폼 앱을 시작한다. `cx.open_window(options, |window, cx| cx.new(...))`의 루트는 `Entity<V>`, `V: Render`다. 반환형은 `Result<WindowHandle<V>>`이며 핸들이 창을 살려 두지는 않는다. 닫힌 창을 갱신하거나 루트 타입이 맞지 않으면 오류를 처리해야 한다. 타입을 지울 필요가 있으면 `AnyWindowHandle`을 검토한다. 근거: [플랫폼 진입점][platform-entry], [App::open_window][app], [WindowHandle][window].
+
+`Render::render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement`는 뷰에서 요소 트리를 만든다. `RenderOnce::render(self, window: &mut Window, cx: &mut App) -> impl IntoElement`는 값으로 받은 컴포넌트를 소비한다. `IntoElement`는 요소 변환 계약이다. 프레임마다 생성하는 표시 객체에 영속 상태가 저절로 남는다고 가정하지 않는다. 근거: [element.rs][element].
+
+### 상태와 다시 그리기
+
+**확인:** `App`이 데이터를 소유하고 `Entity<T>`는 강한 참조 핸들이다. `Context<T>`는 해당 엔티티의 서비스와 `App` 접근을 제공한다. `entity.read(cx)`로 읽고 `entity.update(cx, |state, cx| ...)`로 변경한다. **`update` 자체는 자동으로 `notify`하지 않는다.** 화면/관찰자 갱신이 필요한 변경에 `cx.notify()`를 호출한다. `write`나 `as_mut`의 자동 통지와 혼동하지 않는다. 근거: [entity_map.rs][entity-map], [context.rs][context].
+
+**주의:** update 중인 엔티티를 자기 핸들로 다시 read/update하면 대여 충돌로 panic할 수 있다. 콜백이 받은 `&mut T`를 사용한다. 현재 갱신이 끝난 뒤 실행해야 하는 작업은 [App::defer][app] 같은 경계를 검토하되, 동기 결과를 얻는 대체물로 쓰지 않는다.
+
+`notify`는 상태 변경 알림과 관련 창의 무효화를 예약하며, 호출 횟수만큼 프레임이나 observer 호출을 보장하지 않는다. **설계:** 입력을 모두 순서대로 적용한 뒤 알림을 합친다. 알림 합치기와 F3/F4 입력 버리기는 다르다.
+
+### 이벤트, 포커스, 작업의 수명
+
+- **확인:** `observe`/`notify`는 변경 관찰, `subscribe`/`emit`은 `EventEmitter<Evt>`를 통한 형식 있는 이벤트다. `emit`을 `notify` 대용으로 쓰지 않는다. 반환된 `Subscription`을 버리면 해제된다. `on_release`도 구독 핸들 수명에 주의한다. 근거: [context.rs][context], [subscription.rs][subscription].
+- **권고:** 화면 수명에 묶인 구독과 작업은 소유 필드에 보관한다. `Subscription::detach`는 핸들로 조기 해제할 수 없게 하고, `Task::detach`는 작업을 계속 실행시킨다. 의미가 다르며 어느 쪽도 정리 정책을 대신하지 않는다. GPUI 내부 weak 참조가 사용자 클로저의 strong 캡처까지 약하게 바꾸지는 않는다.
+- **확인:** `Context::spawn`은 `WeakEntity<T>`와 `&mut AsyncApp`을 받는 async 클로저를 메인 스레드에 예약한다. `App::spawn`은 엔티티 인자 없이 `&mut AsyncApp`을 받는다. 백그라운드는 별도 `background_executor().spawn(...)`이며 future와 결과에 `Send + 'static`이 필요하다. `Task`는 drop 시 취소된다. 근거: [context.rs][context], [App][app], [executor.rs][executor], [scheduler Task][task].
+- **주의:** weak update는 엔티티 해제 시 실패할 수 있다. `AsyncApp`도 App에 대한 약한 참조를 가지며 일부 접근은 앱 해제 시 panic할 수 있다. weak만 쓰면 모든 종료 경로가 안전하다고 가정하지 않는다. 근거: [entity_map.rs][entity-map], [async_context.rs][async-context].
+- **확인:** GPUI 키맵은 창의 포커스 경로에 대한 입력 처리다. 앱 전역 `on_action`도 Windows 전역 단축키 등록이 아니다. 내부 `FocusHandle`과 OS 전경 창은 별개다. 게임 전경 입력은 설계의 OS 훅 경로로 받는다.
+
+## 4. 작업별 레시피
+
+### 4.1 창과 루트 뷰 추가
+
+- **언제:** 첫 앱 창이나 새 패널을 만들 때.
+- **실제 코드:** [hello_world.rs][hello]의 `run_example` → `open_window` → `cx.new` → `HelloWorld::render`. 닫기 정책은 [on_window_close_quit.rs][close-example]의 `on_window_closed`와 `remove_window`.
+- **변경 주의:** 예제의 `cx.activate(true)` 및 포커스 설정은 비활성 오버레이에 복사하지 않는다. 트레이가 남아야 하는 앱에서 “마지막 창 닫힘 = 앱 종료”도 자동 채택하지 않는다. `open_window`는 반환 전에 첫 draw를 수행하므로, 반환 후 HWND 처리를 “첫 렌더 이전”이라고 설명하면 틀린다. 첫 **표시** 전 처리가 설계 목표다.
+- **검증 방법:** 창 생성 오류·닫힌 핸들 갱신·트레이 종료를 확인한다. 오버레이는 4.2의 전경 검증까지 필요하다. 현재는 소스만 확인했으며 창을 실행하지 않았다.
+
+### 4.2 게임을 활성 상태로 유지하는 오버레이
+
+- **언제:** `overlay.rs`와 `platform::window`를 구현하거나 창 옵션을 변경할 때.
+- **실제 코드:** [WindowOptions][platform-api], [Windows 생성·활성화][windows-window], [Windows 메시지 처리][windows-events]. 외부 비교는 Oracle [build_window_options / ensure_overlay / sync_window][oracle-app]와 [Win32Overlay][oracle-win32].
+- **변경 주의:** 설계 옵션은 `PopUp`, `focus: false`, `show: false`, `titlebar: None`, 이동/크기 조절 끔, 투명 배경이다. 그러나 `PopUp`은 Windows에서 topmost/toolwindow 스타일을 고를 뿐 **클릭 통과나 비활성화를 완성하지 않는다**. 투명 배경도 입력 투과와 다르다. `focus/show`는 생성 옵션이고 업스트림 `WM_MOUSEACTIVATE` 처리는 `MA_ACTIVATE`다. 별도의 Win32 정책이 필요하다.
+- **변경 주의:** `Window::activate_window`가 도달하는 Windows `activate`에는 합성 `VK_MENU` 누름/뗌이 있다. v1에서 활성화 API를 호출하지 않는다. 게임이 이를 실제 수신하는지는 실행 검증 대상이다. HWND는 `HasWindowHandle`의 Win32 variant에서 얻고, 파괴 뒤 지연 작업이 오래된 핸들을 쓰지 않도록 수명 경계를 둔다. 동기 Win32 메시지를 유발하는 배치·표시를 render/update 안에서 바로 수행하지 않는 Oracle 패턴은 참고이지 안전성 보증이 아니다.
+- **검증 방법:** 설계 §10.4/§11에 따라 클릭 20회 후에도 게임 전경 유지, 식별 표시 없는 주입 Alt 0개, 표시/숨김을 1초 간격으로 10분 반복해 재진입 panic 없음, 150%에서 물리 `GetWindowRect`와 계획 좌표 일치를 확인한다. 클릭 통과·상호작용 모드를 각각 확인한다. 자세한 성능 조건은 §6.
+
+### 4.3 상태 변경을 화면에 반영
+
+- **언제:** 진행 단계, 슬롯, 로그 결과를 표시할 때.
+- **실제 코드:** [ownership_post.rs][ownership-example]의 Counter update/notify, [소유권 설명][ownership]. 계획 연결점은 `session.rs`와 `guide_panel.rs`다.
+- **변경 주의:** 하나의 입력을 하나의 상태 전이로 적용하고 그 뒤 그리기 알림을 합친다. `notify`가 상태를 바꾸거나 입력을 저장해 주지 않는다. 다른 화면에서 참조할 상태는 Entity 수명과 구독을 명확히 한다. render마다 새 Entity를 만들어 기존 상태를 잃지 않는다.
+- **검증 방법:** 게임이 전경이고 충분한 이동 대상이 남은 상태에서 로그 입력을 멈춘다. F4를 빠르게 50번 누르고 이벤트 로그의 실제 누름 수와 진행 이동 수가 같은지, 강제 다시 그리기 켬/끔 모두에서 확인한다. `notify` 50회가 실제 50프레임을 뜻한다고 검사하지 않는다. 화면 숨김/다시 표시 때도 최신 상태인지 확인한다.
+
+### 4.4 한국어 패널 배치와 스크롤
+
+- **언제:** 문장·힌트·아이콘·버튼, 검색 목록의 배치를 변경할 때.
+- **실제 코드:** [HelloWorld::render][hello]의 `div`/flex/스타일 조합, [grid_layout.rs][grid]의 `container_query`, [scrollable.rs][scroll], [uniform_list.rs 예제][uniform-example]와 [가변 높이 list][list].
+- **변경 주의:** `.id(...)`로 상태 있는 요소를 식별한다. ID는 가장 가까운 ID 조상 아래에서 유일해야 한다. 정렬/필터 가능한 행에는 안정적인 도메인 ID를 권한다. 인덱스만 쓰면 항목 교체 시 상태가 다른 항목에 붙을 위험이 있다. 스크롤 영역의 높이를 제한한다. `uniform_list`는 균일 높이 가정이므로 줄바꿈으로 높이가 달라지는 한국어 행에 그대로 쓰지 않는다. `list`의 `ListState`는 유지하고 화면 밖 높이가 바뀌면 `splice`/`reset` 계약을 확인한다.
+- **검증 방법:** 긴 한국어 문장, 작은 창, 빈 목록, 목록 끝, 항목 삽입/필터 후 선택·스크롤 유지, 100%/150% 및 모니터 이동을 확인한다. `container_query` 자식은 컨테이너 자체의 크기를 결정하지 않는다는 제약도 확인한다. 설계의 물리 좌표와 GPUI 논리 픽셀을 혼용하지 않는다.
+
+### 4.5 클릭, 액션, 단축키 연결
+
+- **언제:** 앱 내부 조작이나 향후 포커스 가능한 화면의 키 동작을 추가할 때.
+- **실제 코드:** [input.rs][input-example]의 `actions!`, `cx.bind_keys`, `KeyBinding::new`, `key_context`, `track_focus`, `on_action(cx.listener(...))`; 실제 API는 [binding.rs][binding], [context.rs][context], [div.rs][div].
+- **변경 주의:** `cx.listener`는 `&mut Self`를 받는 뷰 핸들러를 요소 콜백에 연결한다. 키 바인딩 predicate와 요소의 key context를 맞춘다. `KeyBinding::new`는 잘못된 문자열에 panic하므로 사용자 설정 문자열을 검증 없이 넘기지 않는다. 일반 이벤트는 기본 전파되고 `stop_propagation`으로 멈추지만, 액션 bubble은 기본 중단되며 `propagate`로 이어진다. 두 규칙을 섞지 않는다.
+- **변경 주의:** 가이드 `<`/`>` 버튼은 설계상 누름/뗌을 판정 상태 기계에 보내야 한다. 단순 `on_click`으로 장/단 누름 의미를 대체하지 않는다. 비활성 오버레이의 F3/F4는 GPUI 키맵으로 구현하지 않는다.
+- **검증 방법:** 올바른 포커스/context에서만 액션이 발동하는지, 부모·자식 중복 처리와 단축키 충돌이 없는지 확인한다. 게임 전경의 누름/뗌·길게 누름은 별도 훅 검증으로 확인한다.
+
+### 4.6 포커스와 향후 텍스트 입력
+
+- **언제:** 앱 내부 포커스를 조정하거나 Phase 6 편집기를 검토할 때. **v1에는 글자 입력 칸이 없다.**
+- **실제 코드:** [tab_stop.rs][tab-example]의 `FocusHandle`, `tab_stop`, `track_focus`, `focus_next`/`focus_prev`; [input.rs 예제][input-example]의 `EntityInputHandler`와 [입력 계약][input-api].
+- **변경 주의:** 장수 FocusHandle을 뷰가 보관한다. 단순 keydown 문자 연결은 IME 구현이 아니다. 선택·조합 범위의 UTF-16과 Rust 문자열의 UTF-8 인덱스를 구분하고 조합 교체·해제·후보창 좌표를 처리한다. 예제는 paint 단계에서 `ElementInputHandler`를 `window.handle_input`에 등록한다. 일반 입력 예제의 창 활성화는 v1에 적용하지 않는다.
+- **검증 방법:** 편집기 도입 시 별도 포커스 정책을 정하고 실제 Windows 한국어 IME에서 초성·중성·종성 조합, 확정/취소, 선택·삭제, 포커스 전환, 후보창 위치를 확인한다. 한글 글꼴 표시나 인터페이스 존재만으로 한국어 입력 지원을 판정하지 않는다.
+
+### 4.7 비동기 결과와 외부 작업자 이벤트 반영
+
+- **언제:** 파일/네트워크/캡처 결과를 UI에 전달할 때.
+- **실제 코드:** Oracle [ReportView::send / answered][oracle-report]는 `cx.spawn(async move |view, cx| ...)` 안에서 background 작업을 await하고 foreground의 `view.update(...)`로 결과를 반영한다. [updates.rs][oracle-updates]의 `Following`은 작업 핸들을 필드로 보유한다. 채널 수신 비교는 [xp_overlay.rs][oracle-xp].
+- **변경 주의:** `cx.spawn`만으로 무거운 동기 작업이 백그라운드가 되지 않는다. UI 대여를 await 경계로 운반하지 않고 작업자에는 필요한 소유 데이터만 전달한다. 종료 시 작업 핸들, 생산자, 송신자, 수신 루프를 누가 끝낼지 정한다. weak 확인을 이벤트 수신 후에만 하면 이벤트 없는 대기는 남을 수 있다. `detach`와 `.ok()`를 오류·종료 정책으로 무조건 복사하지 않는다. 취소가 이미 수행된 외부 부작용까지 되돌리지는 않는다.
+- **변경 주의:** unbounded 채널은 Oracle의 선택이지 프로젝트 권장값이 아니다. 역압·메모리·훅의 블로킹 금지·입력 손실 요구로 결정한다. 최신 상태 갱신과 횟수 보존 입력을 구분한다. 이전 요청이 늦게 끝나 최신 선택을 덮는 경우도 다룬다.
+- **검증 방법:** 빠른 연속 요청, 실패, 창 닫힘, 작업자 종료, 이벤트 없는 종료를 확인한다. 수신 backlog에서 입력 횟수가 보존되고 UI가 멈추지 않는지 검사한다. 작업 완료 후 살아 있는 화면에만 결과가 적용되는지 확인한다.
+
+### 4.8 관찰과 구독의 유지·해제
+
+- **언제:** 자식 이벤트를 부모가 받거나 공유 상태 변경을 여러 뷰가 볼 때.
+- **실제 코드:** [Zed Workspace][workspace]의 `_subscriptions`와 `cx.on_release`, [ownership 문서][ownership]의 observe/subscribe 비교. 공식 [Subscription][subscription]은 drop 시 해제한다.
+- **변경 주의:** 취소할 구독은 구조체에 저장하고 종료 시 drop한다. render마다 같은 구독을 추가하지 않는다. `on_release` 콜백에 해제 대상의 강한 Entity를 캡처하면 마지막 참조가 사라지지 않아 정리를 막을 위험이 있다. weak를 사용하고, 핸들을 즉시 버려 정리 콜백이 취소되는 반대 실수도 피한다. `detach`는 의도한 수명인 경우에만 쓴다.
+- **검증 방법:** 화면을 반복 생성/해제한 뒤 이벤트 한 번에 핸들러가 한 번만 호출되는지, 종료 후 호출이 멈추고 자원이 해제되는지 확인한다. 상태 알림과 형식 있는 이벤트가 각각 필요한 소비자에 도달하는지도 확인한다.
+
+### 4.9 재사용 컴포넌트 만들기
+
+- **언제:** 반복되는 행·버튼 모양·스크롤 영역을 공유할 때.
+- **실제 코드:** [data_table.rs][table-example]의 `TableRow`와 `RenderOnce`, 외부 Oracle [ScrollArea][oracle-scroll]. Zed의 [Button][zed-button]은 별도 `ui` 크레이트의 예다.
+- **변경 주의:** 표시 조합은 기존 요소와 `RenderOnce`/`IntoElement`를 먼저 검토하고, 지속 상태는 Entity 또는 명시적인 keyed state 소유자를 둔다. 프로젝트의 `theme.rs`/`icons.rs`는 아직 계획이므로 기존 공통 위젯이 있다고 가정하지 않는다. `gpui::Button`이 제공된다고 쓰거나 Zed UI 의존성을 암묵적으로 도입하지 않는다.
+- **검증 방법:** 재렌더·목록 재배치·화면 재진입 후 상태와 콜백이 올바른 항목에 연결되는지 확인한다. 라벨·키보드 조작·접근성은 외형 복사만으로 확보되지 않으므로 필요한 동작을 별도로 확인한다.
+
+## 5. GPUI와 컴포넌트 라이브러리의 경계
+
+**확인:** GPUI는 상태·입력·레이아웃·그리기 기반이다. Zed의 [crates/ui manifest][zed-ui-manifest]는 `theme`, `icons`, `component` 등의 내부 의존성과 `GPL-3.0-or-later`를 명시한다. GPUI 자체의 `Apache-2.0`과 다르다. Zed Button을 참고하는 것과 그 코드를 가져오는 것은 다르며, 후자는 의존성·라이선스 검토가 필요하다.
+
+별도 Longbridge `gpui-component`의 [비교 스냅샷][component-manifest] 및 [workspace manifest][component-workspace]는 `b92bb66d148fca10e15d1e3fb77d565ac4d306ec` 기준이다. 이는 프로젝트 채택 버전이 아니다. 해당 `0.9.0` 패키지의 manifest 라이선스는 `Apache-2.0`이며, 실제 채택 시 전체 의존성의 라이선스를 따로 검토한다. `gpui-pre =0.3.11` 계열을 쓰므로 현재 Zed git 의존성과 같은 타입/API라고 가정하지 않는다. 다른 버전의 호환성까지 조사한 결과는 아니다.
+
+**권고:** 현 설계의 소형 UI는 GPUI 요소 조합을 먼저 검토한다. 위젯 라이브러리가 필요하면 해당 버전의 의존 그래프·GPUI source 일치·라이선스·Windows 동작을 확인한 뒤 명시적으로 채택한다. 현재 설계에는 Zed `ui`나 `gpui-component` 채택 근거가 없다.
+
+## 6. 실행과 검증
+
+### 업스트림 예제 실행: 프로젝트 명령과 구분
+
+[공식 examples README][examples-readme]가 제시하는 명령은 **위 SHA의 Zed checkout 루트**에서 `cargo run -p gpui --example hello_world`다. Exile-GPUI 루트에서 실행하는 명령이 아니다. 이 예제는 창을 활성화하므로 게임 위 비활성 오버레이 시험에도 해당하지 않는다. 이 조사에서는 실행하지 않았다.
+
+[Windows 개발 문서][windows-dev]는 MSVC C++ 빌드 도구와 Spectre 라이브러리, Windows SDK, CMake 등을 안내한다. 이는 Zed 전체 개발 전제이며 최소 GPUI 앱에 전부 필수라고 단정하지 않는다. 독립 Build Tools 환경에서는 개발자 셸 설정을 확인한다. [GPUI README][overview]상 Windows의 `gpui_platform`에는 추가 feature가 필요 없으며 Win32/DirectWrite를 사용한다. macOS/Linux용 feature 예제를 무조건 추가하지 않는다.
+
+### 프로젝트 구현 후 확인할 순서
+
+1. 실제 manifest가 생기면 `cargo metadata --no-deps --format-version 1`로 workspace와 **package 이름**을 확인한다. lockfile에서 GPUI 관련 크레이트의 git SHA를 대조한다. 현재는 manifest가 없으므로 이 단계에서 멈춘다.
+2. workspace가 준비된 뒤 `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo build --workspace --release`를 실행한다. 설계의 core/datapack 시험은 실제 package 이름을 대조한 뒤 수행한다. 모두 향후 명령이며 이번 통과 결과가 아니다.
+3. `overlay_check`가 실제 생성되면 소유 package를 확인해 `--example overlay_check`로 실행한다. 표시·숨김·클릭하는 같은 구간에 `hook_check`를 동시에 실행해 식별 표시 없는 주입 Alt를 기록·판정한다. 이는 향후 절차이며 두 도구의 통합 구현이 있다는 뜻이 아니다. 시각·전경·GPU 성능은 실환경/별도 도구로 확인한다. 예제가 없는데 같은 이름의 테스트를 만들어 통과시키지 않는다.
+4. 변경된 경로의 동작 검증을 수행한다. headless GPUI 테스트가 통과해도 Win32 클릭 통과, 실제 전경, GPU 합성, 한국어 IME가 증명되지는 않는다.
+
+### Windows 수용 조건
+
+**설계 조건, 실행 결과 아님:** §11 P0-1은 4K/150%, 테두리 없는 DX12 카카오 PoE1에서 통과·상호작용·도식 창을 점검한다. 같은 장면에서 오버레이 없음/있음 각각 **60초씩 3회**, PresentMon으로 평균 프레임 시간 증가 **0.5ms 이내**와 PresentMode를 기록한다. 창 동작은 4.2의 반복 클릭·Alt·표시/숨김·좌표 검증을 함께 수행한다. 한국어 문장 깨짐은 실제 화면으로 확인한다.
+
+소스의 Win32 스타일이나 Oracle 저자의 Windows 11/200% 시험 주석은 이 수용 조건을 대신하지 않는다. 기존 GPU/입력 패치를 성능 근거 없이 가져오지 않는다.
+
+## 7. 발견한 불일치와 복사하면 안 되는 부분
+
+기존 설계와 제품 코드는 이번 문서 작업에서 수정하지 않았다. 구현 시 아래를 해소한다.
+
+- **설계의 package 이름:** CI 예시는 `-p exile-gpui`, Phase 0 예시는 `-p exile-app`이다. app manifest 계획은 `[[bin]] name = "exile-gpui"`만 지정한다. bin 이름은 package 이름이 아니다. 둘 중 하나를 검증된 명령으로 선택하지 않는다.
+- **설계의 창 반환형:** `open_overlay(...) -> WindowHandle`는 의사 서명이다. 실제 API는 루트 타입 인자가 있는 `WindowHandle<V>`다.
+- **자동 검사 범위:** 설계 §10.4의 `overlay_check` 일괄 자동 검사 설명과 파일별 계획이 일치하지 않는다. 주입 Alt는 `hook_check`, PresentMon은 별도 측정이며 한글 시각 판정의 자동 방식도 정의되지 않았다.
+- **Oracle 숨김 순서:** 설계는 축소 후 숨김을 기술하지만 [sync_window][oracle-app]는 숨김 후 축소 경로를 가진다. 순서와 재진입을 검증해 선택한다.
+- **Oracle의 위험 지점:** [Win32Overlay::wrap][oracle-win32]은 원래 프로시저를 map에 넣은 뒤 교체하며 교체 호출 결과를 확인하지 않는 경로가 있다. 실패 처리·rollback·다른 subclass와의 관계를 검토해야 한다. `Copy` raw HWND를 지연 작업에 넘기는 패턴도 창 파괴/핸들 재사용 안전성을 별도 확인해야 한다. 이를 검증된 모범 코드로 복사하지 않는다.
+
+## 8. 문서를 따라 작업 찾기와 유지보수
+
+대표 작업은 **“가이드 패널의 긴 한국어 문장 배치 변경”**이다. `AGENTS.md` → 이 문서 §2의 계획 지도 → 설계 `Target Files`의 `guide_panel.rs`/`theme.rs` → §4.4 → 업스트림 `HelloWorld::render`와 스크롤 예제 순으로 읽는다. 검증은 긴 문장·좁은 창·150% 배율의 clipping과 §6의 실제 전경 조건으로 이어진다. 현재 프로젝트 구현 파일이 없으므로 **코드 변경·UI 실행 단계는 수행 불가**이며 문서 탐색과 근거 확인만 가능하다.
+
+버전 변경 시 manifest/lockfile과 이 문서의 SHA를 함께 갱신하고, API·예제·Windows 창/메시지 코드 차이를 재검토한다. 기존 링크의 SHA만 기계적으로 바꾸지 않는다. 구현이 생기면 계획 지도를 실제 경로/심볼로 교체하고, 실행한 검사만 환경·명령·결과와 함께 기록한다. 외부 사용례의 위험을 해소하지 않은 채 프로젝트 규칙으로 승격하지 않는다.
+
+### 이번 조사에서 확인한 범위 (2026-11-07)
+
+- 고정 커밋의 공식 소스·예제, Zed 컴포넌트/구독 사용례, Oracle 외부 구현을 정적으로 조사했다. 새 Rust 예제나 제품 코드는 작성하지 않았다.
+- 로컬 `cargo metadata --no-deps --format-version 1`은 manifest 부재로 실패했다. 설치된 기본 컴파일러는 `rustc 1.99.1`; `rustup toolchain list`에는 지정 `1.98.1`이 없었다. 도구 설치나 의존성 변경은 하지 않았다.
+- 문서 검증 도구 설정은 발견되지 않아 일회성 Python 검사로 로컬 링크 5개, reference 정의/사용, 코드 블록 닫힘, 후행 공백을 확인했다. 외부 permalink 45개의 동일 커밋 raw 소스가 모두 HTTP 200으로 조회됐고, 인용한 주요 심볼 24개가 해당 소스에 존재함을 확인했다. 이는 API 실행 검증이 아니다.
+- §8의 대표 작업을 실제로 따라가 설계의 `theme.rs`/`guide_panel.rs` 계획과 업스트림 Render/스크롤 소스에 도달했다. 기존 설계·브리프 및 `Exile-UI` Git index의 해시는 유지됐다.
+- 독립 검토 5개 관점(API, 프로젝트 지도, 안전성, 출처/유지보수, 따라 하기)을 완료했다. 발견한 경미한 누락 3건인 F4 시험 전제, Alt 검사 동시 실행 구간, gpui-component 라이선스 표기를 근거와 대조해 반영했다.
+- 프로젝트 빌드·UI 실행·게임 전경·GPU 성능·한국어 IME는 검증하지 않았다. 문서의 향후 검증 절차와 이번 수행 결과를 혼동하지 않는다.
+
+## 근거 링크
+
+아래 링크는 본문의 해당 주장에 연결된다. 로컬 임시 checkout 경로에 의존하지 않도록 커밋 permalink를 사용한다.
+
+[gpui-manifest]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/Cargo.toml
+[platform-manifest]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui_platform/Cargo.toml
+[toolchain]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/rust-toolchain.toml
+[overview]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/README.md
+[ownership]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/src/_ownership_and_data_flow.rs
+[hello]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/examples/hello_world.rs
+[context]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/src/app/context.rs
+[entity-map]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/src/app/entity_map.rs
+[element]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/src/element.rs
+[div]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/src/elements/div.rs
+[window]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/src/window.rs
+[workspace]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/workspace/src/workspace.rs#L1961-L2131
+[platform-entry]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui_platform/src/gpui_platform.rs
+[app]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/src/app.rs
+[subscription]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/src/subscription.rs
+[executor]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/src/executor.rs
+[task]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/scheduler/src/executor.rs
+[async-context]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/src/app/async_context.rs
+[close-example]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/examples/on_window_close_quit.rs
+[platform-api]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/src/platform.rs
+[windows-window]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui_windows/src/window.rs
+[windows-events]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui_windows/src/events.rs
+[ownership-example]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/examples/ownership_post.rs
+[grid]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/examples/grid_layout.rs
+[scroll]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/examples/scrollable.rs
+[uniform-example]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/examples/uniform_list.rs
+[list]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/src/elements/list.rs
+[input-example]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/examples/input.rs
+[binding]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/src/keymap/binding.rs
+[tab-example]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/examples/tab_stop.rs
+[input-api]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/src/input.rs
+[table-example]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/examples/data_table.rs
+[zed-button]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/ui/src/components/button/button.rs
+[zed-ui-manifest]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/ui/Cargo.toml
+[component-manifest]: https://github.com/longbridge/gpui-kit/blob/b92bb66d148fca10e15d1e3fb77d565ac4d306ec/crates/component/Cargo.toml
+[component-workspace]: https://github.com/longbridge/gpui-kit/blob/b92bb66d148fca10e15d1e3fb77d565ac4d306ec/Cargo.toml
+[examples-readme]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/examples/README.md
+[windows-dev]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/docs/src/development/windows.md
+[oracle-manifest]: https://github.com/mttzzz/poe2-oracle/blob/25b75b5e5c5e456e1557eacbfc0beaf0f1f472b4/crates/poe2-oracle/Cargo.toml
+[oracle-app]: https://github.com/mttzzz/poe2-oracle/blob/25b75b5e5c5e456e1557eacbfc0beaf0f1f472b4/crates/poe2-oracle/src/app.rs
+[oracle-win32]: https://github.com/mttzzz/poe2-oracle/blob/25b75b5e5c5e456e1557eacbfc0beaf0f1f472b4/crates/poe2-oracle/src/platform/win32.rs
+[oracle-report]: https://github.com/mttzzz/poe2-oracle/blob/25b75b5e5c5e456e1557eacbfc0beaf0f1f472b4/crates/poe2-oracle/src/ui/report_view.rs
+[oracle-updates]: https://github.com/mttzzz/poe2-oracle/blob/25b75b5e5c5e456e1557eacbfc0beaf0f1f472b4/crates/poe2-oracle/src/updates.rs
+[oracle-xp]: https://github.com/mttzzz/poe2-oracle/blob/25b75b5e5c5e456e1557eacbfc0beaf0f1f472b4/crates/poe2-oracle/src/ui/xp_overlay.rs
+[oracle-scroll]: https://github.com/mttzzz/poe2-oracle/blob/25b75b5e5c5e456e1557eacbfc0beaf0f1f472b4/crates/poe2-oracle/src/ui/scrollbar.rs
