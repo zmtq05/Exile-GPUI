@@ -4,6 +4,14 @@ version = "0.1.0"
 edition.workspace = true
 
 [dependencies]
+exile-core = { path = "../core" }
+exile-platform = { path = "../platform" }
+gpui.workspace = true
+gpui_platform.workspace = true
+raw-window-handle.workspace = true
+anyhow.workspace = true
+log.workspace = true
+env_logger.workspace = true
 
 [[bin]]
 name = "exile-gpui"
