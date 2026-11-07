@@ -21,6 +21,8 @@ struct Totals {
     foreground_changes: u32,
     /// 우리 표시가 없는 주입 Alt(`0x38`/`0x138`).
     foreign_injected_alt: u32,
+    /// `HookEvent::Action`만 센 (동작, 단계)별 합계.
+    per_action: std::collections::BTreeMap<String, u32>,
 }
 
 fn game_elevation(pid: u32) -> String {
@@ -89,7 +91,7 @@ fn main() {
                     }
                     match r.action {
                         Some(a) => println!(
-                            "{} {:03X} {} injected={} consumed={} {:?} {:?}",
+                            "rec  {} {:03X} {} injected={} consumed={} {:?} {:?}",
                             r.time,
                             r.index,
                             if r.pressed { "누름" } else { "뗌" },
@@ -99,7 +101,7 @@ fn main() {
                             a.phase
                         ),
                         None => println!(
-                            "{} {:03X} {} injected={} consumed={} -",
+                            "rec  {} {:03X} {} injected={} consumed={} -",
                             r.time,
                             r.index,
                             if r.pressed { "누름" } else { "뗌" },
@@ -110,17 +112,22 @@ fn main() {
                 }
                 HookEvent::Action(a) => {
                     totals.actions += 1;
-                    println!("{} action {:?} {:?}", tick_ms(), a.key, a.phase);
+                    *totals
+                        .per_action
+                        .entry(format!("{:?} {:?}", a.key, a.phase))
+                        .or_insert(0) += 1;
+                    println!("act  {} {:?} {:?}", tick_ms(), a.key, a.phase);
                 }
                 HookEvent::Foreground(on) => {
                     totals.foreground_changes += 1;
-                    println!("{} foreground game={on}", tick_ms());
+                    println!("fg   {} foreground game={on}", tick_ms());
                 }
             }
         }
         totals
     });
 
+    println!("legend: count `act` lines (one per judged action); `rec` lines are raw key records");
     println!("commands: loss | stats | q");
     for line in std::io::stdin().lock().lines() {
         let Ok(line) = line else { break };
@@ -150,4 +157,7 @@ fn main() {
         stats.overflow,
         stats.reinstalls
     );
+    for (name, count) in &totals.per_action {
+        println!("totals: {name} = {count}");
+    }
 }

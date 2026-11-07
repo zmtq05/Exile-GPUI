@@ -383,6 +383,7 @@ fn on_timer(id: usize) {
     });
 }
 
+/// 마지막 입력 후 10초라는 원래 규칙만 쓰면 재설치 직후에도 곧바로 또 걸리므로, 마지막 재설치 시각도 함께 봐서 둘 중 더 최근 것으로부터 10초가 지났을 때만 다시 건다.
 fn watchdog(s: &mut State) {
     if !s.game_foreground {
         return;
@@ -439,6 +440,10 @@ unsafe extern "system" fn foreground_proc(
         }
         with_state(|s| {
             let game = pid != 0 && pid == s.target_pid;
+            if game == s.game_foreground {
+                // 같은 프로세스의 다른 창이나 포커스 복귀: 판정 중인 상태를 건드리지 않는다.
+                return;
+            }
             s.game_foreground = game;
             s.dispatcher.reset();
             rearm_deadline(s);
