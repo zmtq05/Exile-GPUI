@@ -122,6 +122,8 @@ pub struct Dispatcher {
     /// 누름 때 고정한 바인딩. 뗌까지 유지한다.
     latched: Box<[Option<Binding>; KEYS]>,
     blocked: Box<[bool; KEYS]>,
+    /// 전달하기로 한 채 눌려 있는 키. 뗌까지 계속 전달한다.
+    passed: Box<[bool; KEYS]>,
 }
 
 impl Dispatcher {
@@ -154,6 +156,7 @@ impl Dispatcher {
             sides: [0; 4],
             latched: Box::new([None; KEYS]),
             blocked: Box::new([false; KEYS]),
+            passed: Box::new([false; KEYS]),
         }
     }
 
@@ -229,6 +232,9 @@ impl Dispatcher {
             if std::mem::take(&mut self.blocked[slot]) {
                 return Self::verdict(ev, true, None);
             }
+            if std::mem::take(&mut self.passed[slot]) {
+                return Self::verdict(ev, false, None);
+            }
         }
 
         // 수정키 상태는 전경과 상관없이 갱신한다. 게임 밖에서 뗀 수정키가 눌린 채로 남지 않게 하기 위해서다.
@@ -242,13 +248,21 @@ impl Dispatcher {
             return Self::verdict(ev, false, None);
         }
 
-        // 자동 반복: 고정된 바인딩을 그대로 따르고 다시 판정하지 않는다.
-        if ev.pressed && in_range && self.latched[slot].is_some() {
-            return Self::verdict(ev, self.blocked[slot], None);
+        // 자동 반복: 처음 내린 판정(고정 바인딩 또는 전달)을 그대로 따르고 다시 판정하지 않는다.
+        if ev.pressed && in_range {
+            if self.latched[slot].is_some() {
+                return Self::verdict(ev, self.blocked[slot], None);
+            }
+            if self.passed[slot] {
+                return Self::verdict(ev, false, None);
+            }
         }
 
-        // 3. 게임이 전경이 아니면 전달한다.
+        // 3. 게임이 전경이 아니면 전달한다. 누른 채 전경이 바뀌어도 계속 전달하도록 표시한다.
         if !game_foreground || !in_range {
+            if ev.pressed && in_range {
+                self.passed[slot] = true;
+            }
             return Self::verdict(ev, false, None);
         }
 
@@ -258,6 +272,7 @@ impl Dispatcher {
         }
         let modifiers = self.modifier_bits();
         let Some(binding) = self.tables[self.mode as usize].get(ev.index, modifiers) else {
+            self.passed[slot] = true;
             return Self::verdict(ev, false, None);
         };
         self.latched[slot] = Some(binding);
@@ -280,15 +295,16 @@ impl Dispatcher {
         }
     }
 
-    /// 가장 이른 길게 누르기 기한. 순환을 고려해 `now`와의 차이로 비교한다.
+    /// 가장 이른 길게 누르기 기한. 부호 있는 거리(`d - now`)로 비교해 순환을 처리하고 이미 지난 기한을 먼저 돌려준다.
+    /// 돌려준 기한이 `now` 이전이거나 같으면 즉시 `on_deadline`을 불러야 한다는 뜻이다.
     pub fn next_deadline(&self, now: u32) -> Option<u32> {
         self.machines
             .iter()
             .filter_map(|(_, m)| m.deadline())
-            .min_by_key(|d| d.wrapping_sub(now))
+            .min_by_key(|d| d.wrapping_sub(now) as i32)
     }
 
-    /// 판정 중인 상태를 비운다. `blocked`와 고정 바인딩은 나중에 오는 뗌을 막기 위해 유지한다.
+    /// 판정 중인 상태를 비운다. `blocked`, `passed`와 고정 바인딩은 나중에 오는 뗌을 처리하기 위해 유지한다.
     pub fn reset(&mut self) {
         for (_, m) in &mut self.machines {
             m.reset();

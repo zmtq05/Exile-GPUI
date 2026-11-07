@@ -173,3 +173,51 @@ fn auto_repeat_of_blocked_key_is_consumed_without_restarting() {
     let up = d.on_key(ev(0x3E, false, 1200), true).unwrap();
     assert_eq!(up.action.unwrap().phase, ActionPhase::Long);
 }
+
+#[test]
+fn passed_press_stays_passed_through_repeat_and_release() {
+    let mut d = dispatcher();
+    d.on_key(ev(0x2A, true, 0), true);
+    assert!(!d.on_key(ev(0x3E, true, 10), true).unwrap().consume);
+    d.on_key(ev(0x2A, false, 20), true);
+    let rep = d.on_key(ev(0x3E, true, 30), true).unwrap();
+    assert!(!rep.consume);
+    assert_eq!(rep.action, None);
+    let up = d.on_key(ev(0x3E, false, 1500), true).unwrap();
+    assert!(!up.consume);
+    assert_eq!(up.action, None);
+    let mut got = vec![];
+    d.on_deadline(5000, |a| got.push(a));
+    assert!(got.is_empty());
+    assert_eq!(d.next_deadline(0), None);
+}
+
+#[test]
+fn key_pressed_outside_game_keeps_passing_after_focus_returns() {
+    let mut d = dispatcher();
+    assert!(!d.on_key(ev(0x3E, true, 0), false).unwrap().consume);
+    let rep = d.on_key(ev(0x3E, true, 10), true).unwrap();
+    assert!(!rep.consume);
+    assert_eq!(rep.action, None);
+    let up = d.on_key(ev(0x3E, false, 20), true).unwrap();
+    assert!(!up.consume);
+    assert_eq!(up.action, None);
+    // 뗀 뒤의 새 누름은 다시 판정한다.
+    assert!(d.on_key(ev(0x3E, true, 30), true).unwrap().consume);
+}
+
+#[test]
+fn next_deadline_returns_overdue_before_later() {
+    let mut d = dispatcher();
+    d.on_key(ev(0x3E, true, 0), true);
+    d.on_key(ev(0x1D, true, 900), true);
+    d.on_key(ev(0x3F, true, 900), true);
+    assert_eq!(d.next_deadline(1100), Some(1000));
+}
+
+#[test]
+fn next_deadline_handles_wraparound() {
+    let mut d = dispatcher();
+    d.on_key(ev(0x3E, true, u32::MAX - 10), true);
+    assert_eq!(d.next_deadline(u32::MAX), Some(989));
+}
