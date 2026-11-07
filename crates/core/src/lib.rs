@@ -1,4 +1,5 @@
 pub mod geometry;
+pub mod input;
 pub mod settings;
 
 pub use settings::*;

@@ -1,0 +1,109 @@
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ActionKey {
+    GuidePrev,
+    GuideNext,
+    Omni,
+    TreePrev,
+    TreeNext,
+    TreeOverview,
+    TreeAscendancy(u8),
+    TreeHide,
+    TreeClose,
+    WheelExit,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ActionPhase {
+    Press,
+    Release,
+    Short,
+    Long,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Action {
+    pub key: ActionKey,
+    pub phase: ActionPhase,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RawKey {
+    Down,
+    Up,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum State {
+    Idle,
+    Down { t0: u32 },
+    LongFired,
+}
+
+/// 짧게/길게 누르기 판정. 시각은 32비트 밀리초이며 순환은 `wrapping_sub`로 처리한다.
+#[derive(Clone, Debug)]
+pub struct KeyMachine {
+    key: ActionKey,
+    long_press_ms: u32,
+    state: State,
+}
+
+impl KeyMachine {
+    pub fn new(key: ActionKey, long_press_ms: u32) -> Self {
+        KeyMachine {
+            key,
+            long_press_ms,
+            state: State::Idle,
+        }
+    }
+
+    fn action(&self, phase: ActionPhase) -> Option<Action> {
+        Some(Action {
+            key: self.key,
+            phase,
+        })
+    }
+
+    pub fn on_event(&mut self, ev: RawKey, now: u32) -> Option<Action> {
+        match (self.state, ev) {
+            (State::Idle, RawKey::Down) => {
+                self.state = State::Down { t0: now };
+                None
+            }
+            (State::Down { t0 }, RawKey::Up) => {
+                self.state = State::Idle;
+                let phase = if now.wrapping_sub(t0) < self.long_press_ms {
+                    ActionPhase::Short
+                } else {
+                    ActionPhase::Long
+                };
+                self.action(phase)
+            }
+            (State::LongFired, RawKey::Up) => {
+                self.state = State::Idle;
+                None
+            }
+            _ => None,
+        }
+    }
+
+    pub fn on_deadline(&mut self, now: u32) -> Option<Action> {
+        match self.state {
+            State::Down { t0 } if now.wrapping_sub(t0) >= self.long_press_ms => {
+                self.state = State::LongFired;
+                self.action(ActionPhase::Long)
+            }
+            _ => None,
+        }
+    }
+
+    pub fn deadline(&self) -> Option<u32> {
+        match self.state {
+            State::Down { t0 } => Some(t0.wrapping_add(self.long_press_ms)),
+            _ => None,
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.state = State::Idle;
+    }
+}
