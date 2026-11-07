@@ -1,0 +1,133 @@
+use super::machine::ActionKey;
+use crate::settings::{Hotkey, Settings};
+
+const KEYS: usize = 512;
+const MODIFIER_SETS: usize = 16;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BindingKind {
+    ShortLong,
+    PressRelease,
+    Observe,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Binding {
+    pub action: ActionKey,
+    pub consume: bool,
+    pub kind: BindingKind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ResolvedKey {
+    pub vk: u16,
+    pub scan: u16,
+    pub extended: bool,
+    pub modifiers: u8,
+}
+
+impl ResolvedKey {
+    pub fn index(&self) -> u16 {
+        self.scan | (self.extended as u16) << 8
+    }
+}
+
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    Default = 0,
+    Tree = 1,
+    Wheel = 2,
+}
+
+/// 512 키 × 수정키 조합 16개. 만들 때 한 번만 힙에 잡고 조회는 할당하지 않는다.
+#[derive(Clone)]
+pub struct Bindings {
+    slots: Box<[[Option<Binding>; MODIFIER_SETS]]>,
+}
+
+impl Bindings {
+    pub fn empty() -> Self {
+        Bindings {
+            slots: vec![[None; MODIFIER_SETS]; KEYS].into_boxed_slice(),
+        }
+    }
+
+    /// 수정키 집합이 정확히 같을 때만 돌려준다.
+    pub fn get(&self, index: u16, modifiers: u8) -> Option<Binding> {
+        self.slots
+            .get(index as usize)?
+            .get(modifiers as usize)
+            .copied()
+            .flatten()
+    }
+
+    fn slot_mut(&mut self, index: u16, modifiers: u8) -> Option<&mut Option<Binding>> {
+        self.slots
+            .get_mut(index as usize)?
+            .get_mut(modifiers as usize)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BindingError {
+    Resolve {
+        setting: &'static str,
+        message: String,
+    },
+    Conflict {
+        first: &'static str,
+        second: &'static str,
+    },
+}
+
+pub fn build_tables(
+    settings: &Settings,
+    resolve: impl Fn(&Hotkey) -> Result<ResolvedKey, String>,
+) -> Result<[Bindings; 3], BindingError> {
+    let entries = [
+        (
+            "guide_prev",
+            &settings.hotkeys.guide_prev,
+            ActionKey::GuidePrev,
+        ),
+        (
+            "guide_next",
+            &settings.hotkeys.guide_next,
+            ActionKey::GuideNext,
+        ),
+    ];
+    let mut default = Bindings::empty();
+    let mut placed: Vec<(u16, u8, &'static str)> = Vec::with_capacity(entries.len());
+    for (setting, hotkey, action) in entries {
+        let key = resolve(hotkey).map_err(|message| BindingError::Resolve { setting, message })?;
+        let index = key.index();
+        let slot = default
+            .slot_mut(index, key.modifiers)
+            .ok_or_else(|| BindingError::Resolve {
+                setting,
+                message: format!(
+                    "대응표 범위를 벗어난 키: 색인 {index}, 수정키 {}",
+                    key.modifiers
+                ),
+            })?;
+        if slot.is_some() {
+            let first = placed
+                .iter()
+                .find(|(i, m, _)| *i == index && *m == key.modifiers)
+                .map_or(setting, |p| p.2);
+            return Err(BindingError::Conflict {
+                first,
+                second: setting,
+            });
+        }
+        *slot = Some(Binding {
+            action,
+            consume: true,
+            kind: BindingKind::ShortLong,
+        });
+        placed.push((index, key.modifiers, setting));
+    }
+    // 트리·휠 표는 Phase 2·5 계획에서 넓힌다. 그때까지는 기본 표의 복사본이다.
+    Ok([default.clone(), default.clone(), default])
+}
