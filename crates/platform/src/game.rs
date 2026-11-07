@@ -1,0 +1,219 @@
+// 원본: mttzzz/poe2-oracle 25b75b5 crates/poe2-oracle/src/platform/game_window.rs, MIT OR Apache-2.0
+//! 실행 중인 게임 찾기와 창 기하. 원본은 창 제목 `"Path of Exile 2"`로 찾지만 카카오 창 제목은
+//! 확인하지 않았으므로(설계 Q20) 프로세스 이름으로 찾는다. 좌표는 모두 물리 픽셀이다.
+//! `app`이 창을 만들기 전에 `dpi::enable_per_monitor_v2`를 불러야 한다.
+
+use std::ffi::OsString;
+use std::os::windows::ffi::OsStringExt;
+use std::path::{Path, PathBuf};
+
+use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
+use windows::Win32::Graphics::Gdi::ClientToScreen;
+use windows::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
+};
+use windows::Win32::System::Threading::{
+    OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+};
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::WindowsAndMessaging::{
+    EnumWindows, GW_OWNER, GWL_EXSTYLE, GetClientRect, GetForegroundWindow, GetWindow,
+    GetWindowLongPtrW, GetWindowThreadProcessId, IsWindow, IsWindowVisible, WS_EX_TOOLWINDOW,
+};
+use windows::core::{BOOL, Owned, PWSTR};
+
+use crate::{Hwnd, PhysicalRect};
+
+/// 찾은 게임: 프로세스, 그 프로세스의 주 창, 실행 파일 경로.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Game {
+    pub pid: u32,
+    pub hwnd: Hwnd,
+    pub exe_path: PathBuf,
+}
+
+/// `path`의 파일 이름이 `names` 중 하나와 ASCII 대소문자 무시로 같은지. 폴더 이름은 보지 않는다.
+pub fn exe_name_matches(path: &Path, names: &[String]) -> bool {
+    path.file_name().is_some_and(|file| {
+        names
+            .iter()
+            .any(|name| file.eq_ignore_ascii_case(name.as_str()))
+    })
+}
+
+/// 프로세스 이름이 `exe_names` 중 하나인 프로세스의 보이는 최상위 창 가운데 클라이언트 영역이
+/// 가장 큰 창을 가진 게임. 맞는 프로세스나 창이 없으면 `None`.
+///
+/// 실행 파일 경로를 읽지 못하는 프로세스는 건너뛴다. `exe_path`를 모르는 `Game`은 로그 경로를
+/// 만들 수 없어서 쓸 수 없다.
+pub fn find_game(exe_names: &[String]) -> Option<Game> {
+    let candidates = matching_processes(exe_names);
+    if candidates.is_empty() {
+        return None;
+    }
+    let mut search = WindowSearch {
+        candidates: &candidates,
+        best: None,
+    };
+    // SAFETY: `search`는 호출이 끝날 때까지 살아 있고 콜백 말고는 건드리지 않는다. 콜백이 중단
+    // 오류(`Err`)를 돌려주지 않으므로 반환값은 무시한다.
+    let _ = unsafe { EnumWindows(Some(collect_window), LPARAM((&raw mut search) as isize)) };
+    let (_, hwnd, index) = search.best?;
+    let (pid, exe_path) = candidates.into_iter().nth(index)?;
+    Some(Game {
+        pid,
+        hwnd: Hwnd(hwnd.0 as isize),
+        exe_path,
+    })
+}
+
+/// ToolHelp로 훑어서 이름이 맞고 경로를 읽은 프로세스의 `(pid, 경로)`.
+fn matching_processes(exe_names: &[String]) -> Vec<(u32, PathBuf)> {
+    // SAFETY: 일반 인자. 성공한 스냅샷 핸들은 `Owned`가 닫는다.
+    let Ok(snapshot) = (unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }) else {
+        return Vec::new();
+    };
+    // SAFETY: 방금 성공해서 우리가 소유한 핸들이다.
+    let snapshot = unsafe { Owned::new(snapshot) };
+    let mut entry = PROCESSENTRY32W {
+        dwSize: size_of::<PROCESSENTRY32W>() as u32,
+        ..Default::default()
+    };
+    let mut found = Vec::new();
+    // SAFETY: `entry.dwSize`를 채웠다.
+    let mut more = unsafe { Process32FirstW(*snapshot, &mut entry) }.is_ok();
+    while more {
+        let len = entry
+            .szExeFile
+            .iter()
+            .position(|&c| c == 0)
+            .unwrap_or(entry.szExeFile.len());
+        let file = PathBuf::from(OsString::from_wide(&entry.szExeFile[..len]));
+        // 스냅샷의 이름으로 먼저 거른다. 경로는 맞는 프로세스만 읽는다.
+        if exe_name_matches(&file, exe_names)
+            && let Some(path) = image_path(entry.th32ProcessID)
+            && exe_name_matches(&path, exe_names)
+        {
+            found.push((entry.th32ProcessID, path));
+        }
+        // SAFETY: 위와 같다.
+        more = unsafe { Process32NextW(*snapshot, &mut entry) }.is_ok();
+    }
+    found
+}
+
+/// 프로세스 `pid`의 실행 파일 전체 경로.
+fn image_path(pid: u32) -> Option<PathBuf> {
+    // SAFETY: 일반 인자.
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
+    // SAFETY: 방금 성공해서 우리가 소유한 핸들이다.
+    let process = unsafe { Owned::new(process) };
+    let mut buffer = [0u16; 32768];
+    let mut len = buffer.len() as u32;
+    // SAFETY: `buffer`는 `len`개를 담고, `len`은 쓴 길이로 갱신된다.
+    unsafe {
+        QueryFullProcessImageNameW(
+            *process,
+            PROCESS_NAME_WIN32,
+            PWSTR(buffer.as_mut_ptr()),
+            &mut len,
+        )
+    }
+    .ok()?;
+    Some(PathBuf::from(OsString::from_wide(&buffer[..len as usize])))
+}
+
+struct WindowSearch<'a> {
+    candidates: &'a [(u32, PathBuf)],
+    /// `(클라이언트 넓이, 창, candidates 색인)` 중 가장 큰 것.
+    best: Option<(u64, HWND, usize)>,
+}
+
+unsafe extern "system" fn collect_window(hwnd: HWND, lparam: LPARAM) -> BOOL {
+    // SAFETY: `find_game`이 넘긴, 호출 동안 살아 있는 `WindowSearch`다.
+    let search = unsafe { &mut *(lparam.0 as *mut WindowSearch) };
+    // SAFETY: 아래 호출은 임의의 `hwnd`를 받아도 안전하다.
+    unsafe {
+        if !IsWindowVisible(hwnd).as_bool() {
+            return true.into();
+        }
+        // 소유된 창(대화 상자, 팝업)과 도구 창은 주 창이 아니다.
+        if GetWindow(hwnd, GW_OWNER).is_ok_and(|owner| !owner.is_invalid()) {
+            return true.into();
+        }
+        if GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW.0 != 0 {
+            return true.into();
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        let Some(index) = search.candidates.iter().position(|(p, _)| *p == pid) else {
+            return true.into();
+        };
+        let mut rect = RECT::default();
+        if GetClientRect(hwnd, &mut rect).is_err() {
+            return true.into();
+        }
+        let area = (rect.right - rect.left).max(0) as u64 * (rect.bottom - rect.top).max(0) as u64;
+        if search.best.is_none_or(|(best, _, _)| area > best) {
+            search.best = Some((area, hwnd, index));
+        }
+    }
+    true.into()
+}
+
+fn to_hwnd(hwnd: Hwnd) -> HWND {
+    HWND(hwnd.0 as *mut _)
+}
+
+/// 창의 클라이언트 영역을 화면 물리 좌표로.
+pub fn client_rect(hwnd: Hwnd) -> windows::core::Result<PhysicalRect> {
+    let hwnd = to_hwnd(hwnd);
+    let mut rect = RECT::default();
+    // SAFETY: `rect`는 쓸 수 있는 자리다.
+    unsafe { GetClientRect(hwnd, &mut rect)? };
+    let mut origin = POINT::default();
+    // SAFETY: 위와 같다.
+    if !unsafe { ClientToScreen(hwnd, &mut origin) }.as_bool() {
+        return Err(windows::core::Error::from_thread());
+    }
+    Ok(PhysicalRect {
+        x: origin.x,
+        y: origin.y,
+        width: (rect.right - rect.left).max(0) as u32,
+        height: (rect.bottom - rect.top).max(0) as u32,
+    })
+}
+
+/// 창의 DPI 배율(`GetDpiForWindow / 96`). 창이 없으면 `1.0`.
+pub fn dpi_scale(hwnd: Hwnd) -> f32 {
+    // SAFETY: 잘못된 창이면 0을 돌려줄 뿐이다.
+    let dpi = unsafe { GetDpiForWindow(to_hwnd(hwnd)) };
+    if dpi == 0 { 1.0 } else { dpi as f32 / 96.0 }
+}
+
+/// 게임 창이 아직 있고 그 창이 여전히 `game.pid`의 것인지. 프로세스가 끝나거나 PID가 다른
+/// 프로세스에 재사용되었으면 `false`.
+pub fn is_alive(game: &Game) -> bool {
+    let hwnd = to_hwnd(game.hwnd);
+    // SAFETY: 잘못된 창이어도 안전하다.
+    if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
+        return false;
+    }
+    let mut pid = 0u32;
+    // SAFETY: `pid`는 쓸 수 있는 자리다.
+    unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+    pid == game.pid
+}
+
+/// 전경 창을 가진 프로세스의 PID. 전경 창이 없거나(보안 데스크톱 등) 알 수 없으면 `None`.
+pub fn foreground_pid() -> Option<u32> {
+    // SAFETY: 인자가 없다.
+    let front = unsafe { GetForegroundWindow() };
+    if front.is_invalid() {
+        return None;
+    }
+    let mut pid = 0u32;
+    // SAFETY: `pid`는 쓸 수 있는 자리다.
+    unsafe { GetWindowThreadProcessId(front, Some(&mut pid)) };
+    (pid != 0).then_some(pid)
+}

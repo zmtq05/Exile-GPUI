@@ -2,6 +2,8 @@
 
 pub mod console;
 pub mod dpi;
+pub mod elevation;
+pub mod game;
 pub mod instance;
 pub mod keys;
 
