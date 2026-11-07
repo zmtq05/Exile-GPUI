@@ -1,0 +1,38 @@
+[workspace]
+resolver = "3"
+members = ["crates/core", "crates/platform", "crates/app"]
+
+[workspace.package]
+edition = "2024"
+
+[workspace.dependencies]
+gpui = { git = "https://github.com/zed-industries/zed", rev = "b54cc1d0acc8fe3f7581721ee1195516e7581f9d" }
+gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "b54cc1d0acc8fe3f7581721ee1195516e7581f9d" }
+reqwest_client = { git = "https://github.com/zed-industries/zed", rev = "b54cc1d0acc8fe3f7581721ee1195516e7581f9d" }
+http_client = { git = "https://github.com/zed-industries/zed", rev = "b54cc1d0acc8fe3f7581721ee1195516e7581f9d" }
+windows = "0.62"
+raw-window-handle = { version = "0.6", features = ["std"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "1.2"
+toml_edit = "0.25"
+sha2 = "0.11"
+unicode-normalization = "0.1"
+quick-xml = "0.42"
+base64 = "0.23"
+flate2 = "1.1"
+regex = "1"
+thiserror = "2"
+log = "0.4"
+env_logger = "0.11"
+async-channel = "2.5"
+notify = "8"
+tray-icon = "0.25"
+ureq = "3"
+clap = "4"
+zip = "9"
+image = { version = "0.25", default-features = false, features = ["png"] }
+
+[profile.release]
+lto = "thin"
+panic = "unwind"
