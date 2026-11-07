@@ -13,7 +13,7 @@ use gpui::{
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 thread_local! {
-    /// `cx.defer(flush)`가 이미 예약되어 있는지. UI 스레드에서만 쓴다.
+    /// 미룬 배치를 적용하는 전경 실행기 작업이 이미 예약되어 있는지. UI 스레드에서만 쓴다.
     static FLUSH_SCHEDULED: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -26,10 +26,11 @@ fn hwnd_of(window: &Window) -> Result<Hwnd> {
     }
 }
 
-/// 보이지 않는 오버레이 창을 열고, 처음 보이기 전에 `window::adopt`를 한 뒤 보인다.
-///
-/// `adopt`와 `show`는 창 프로시저로 메시지를 동기로 보내므로 GPUI 콜백 안에서 부르지 않는다.
-/// `rect`는 화면 물리 픽셀이고 `scale`(DPI 배율)로 GPUI의 논리 픽셀로 바꾼다.
+/// 보이지 않는 오버레이 창을 연다. `adopt`(처음 보이기 전) → 배치 → 보이기는 이 함수가 돌아온 뒤
+/// 전경 실행기 작업에서 한다. 이 함수는 `App` 대여 아래(GPUI 콜백, `update`)에서 불리므로,
+/// 창 프로시저로 메시지를 동기로 보내는 `window` 호출을 여기서 직접 하지 않는다.
+/// `adopt`가 실패하면 그 작업이 로그를 남기고 창을 닫는다. `rect`는 화면 물리 픽셀이고
+/// `scale`(DPI 배율)로 GPUI의 논리 픽셀로 바꾼다.
 pub fn open_overlay<V: 'static + Render>(
     cx: &mut App,
     mode: WindowMode,
@@ -63,23 +64,26 @@ pub fn open_overlay<V: 'static + Render>(
     let hwnd = match hwnd {
         Some(Ok(hwnd)) => hwnd,
         Some(Err(error)) => {
-            close(cx, &handle);
+            close(cx, &handle, None);
             return Err(error);
         }
         None => bail!("open_window did not build the root view"),
     };
 
-    if let Err(error) = window::adopt(hwnd, mode) {
-        close(cx, &handle);
-        return Err(error.into());
-    }
+    // `open_overlay`는 `&mut App`을 받으므로 `App` 대여가 호출 스택에 있다. `adopt`·`SetWindowPos`·
+    // `ShowWindow`는 `WM_SIZE` 등을 창 프로시저로 동기로 보내고, 그러면 GPUI의 `on_resize`/`on_moved`가
+    // `RefCell already borrowed`로 버려진다. 그래서 대여가 풀린 뒤 전경 실행기에서 차례로 한다:
+    // adopt → place → flush_deferred → show. (`cx.defer`도 `App` 대여 아래에서 돈다.)
     // `show: false`인 창은 GPUI가 `activate_window`에서만 처음 사각형을 적용한다
     // (`gpui_windows/src/window.rs:365`, `:812`). 활성화를 부르지 않으므로 처음 보이기 전에 우리가 놓는다.
-    // `SetWindowPos`와 `ShowWindow`는 `WM_SIZE` 등을 동기로 보내고, 호출 스택에 `App` 대여가 있으면
-    // GPUI의 `on_resize`/`on_moved`가 `RefCell already borrowed`로 버려진다. 그래서 둘 다 대여가 풀린 뒤
-    // 전경 실행기에서 한다.
     window::place(hwnd, rect);
-    cx.spawn(async move |_| {
+    let window_handle = handle;
+    cx.spawn(async move |cx| {
+        if let Err(error) = window::adopt(hwnd, mode) {
+            log::error!("adopt({hwnd:?}) failed: {error}");
+            close(cx, &window_handle, Some(hwnd));
+            return;
+        }
         window::flush_deferred();
         window::show(hwnd);
     })
@@ -87,7 +91,15 @@ pub fn open_overlay<V: 'static + Render>(
     Ok((handle, hwnd))
 }
 
-fn close<V: 'static + Render>(cx: &mut App, handle: &WindowHandle<V>) {
+/// 창을 닫고 그 HWND의 미처리 배치 요청을 지운다.
+fn close<C: gpui::AppContext, V: 'static + Render>(
+    cx: &mut C,
+    handle: &WindowHandle<V>,
+    hwnd: Option<Hwnd>,
+) {
+    if let Some(hwnd) = hwnd {
+        window::forget(hwnd);
+    }
     if let Err(error) = handle.update(cx, |_, window, _| window.remove_window()) {
         log::warn!("closing overlay window failed: {error}");
     }

@@ -14,7 +14,7 @@ use exile_core::geometry::{PhysicalRect, clamp_into};
 use exile_core::settings::Paths;
 use exile_platform::Hwnd;
 use exile_platform::diag::{click_at, ex_style, foreground_window, root_window_at, window_rect};
-use exile_platform::dpi::enable_per_monitor_v2;
+use exile_platform::dpi::{enable_per_monitor_v2, is_per_monitor_v2};
 use exile_platform::game::{client_rect, dpi_scale, find_game};
 use exile_platform::window::{self, WindowMode};
 use gpui::{
@@ -226,8 +226,15 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    if let Err(error) = enable_per_monitor_v2() {
+    let enabled = enable_per_monitor_v2();
+    if let Err(error) = &enabled {
         eprintln!("enable_per_monitor_v2 failed: {error}");
+    }
+    if is_per_monitor_v2() {
+        println!("PASS dpi per-monitor-v2");
+    } else {
+        FAILED.store(true, Ordering::Relaxed);
+        println!("FAIL dpi not per-monitor-v2 (set: {enabled:?})");
     }
     let Some(game) = find_game(&args.exe_names) else {
         println!("FAIL target not found");

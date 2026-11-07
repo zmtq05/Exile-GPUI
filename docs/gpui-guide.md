@@ -31,7 +31,7 @@
 - `crates/app/src/ui/search_menu.rs`, `calibrate.rs`: Phase 2 검색 목록·영역 선택. `translation_marks.rs`: Phase 3 번역 상태. `slot_screen.rs`, `regex_menu.rs`: Phase 4. `tree_view.rs`, `gem_links.rs`: Phase 5.
 - `crates/platform/src/window.rs`: Win32 창 스타일·표시·배치·메시지 처리. `adopt`, `place`, `flush_deferred` 등은 **GPUI API가 아닌 설계상 함수명**. 훅과 OS 입력도 `platform` 책임.
 - `crates/core/src/geometry.rs`: 설계상 물리/논리 좌표 변환. `core`는 GPUI/Win32에 의존하지 않고, `app`만 GPUI, `platform`만 `windows`를 사용한다.
-- `crates/app/examples/overlay_check.rs`, `crates/platform/examples/hook_check.rs`: 계획된 검증 도구. 아직 없으므로 실행 성공이나 자동 검사 범위를 주장하지 않는다.
+- `crates/app/examples/overlay_check.rs`: Phase 0 점검 도구(생성됨. 점검 3·4·6·7과 DPI 인식 확인을 자동 출력하며, 한국어 글자 표시 점검 8은 눈으로 본다). `crates/platform/examples/hook_check.rs`: 계획된 검증 도구. 아직 없으면 실행 성공이나 자동 검사 범위를 주장하지 않는다.
 
 ### 근거를 찾는 업스트림 지도
 
@@ -49,7 +49,7 @@
 
 **확인:** `App`이 데이터를 소유하고 `Entity<T>`는 강한 참조 핸들이다. `Context<T>`는 해당 엔티티의 서비스와 `App` 접근을 제공한다. `entity.read(cx)`로 읽고 `entity.update(cx, |state, cx| ...)`로 변경한다. **`update` 자체는 자동으로 `notify`하지 않는다.** 화면/관찰자 갱신이 필요한 변경에 `cx.notify()`를 호출한다. `write`나 `as_mut`의 자동 통지와 혼동하지 않는다. 근거: [entity_map.rs][entity-map], [context.rs][context].
 
-**주의:** update 중인 엔티티를 자기 핸들로 다시 read/update하면 대여 충돌로 panic할 수 있다. 콜백이 받은 `&mut T`를 사용한다. 현재 갱신이 끝난 뒤 실행해야 하는 작업은 [App::defer][app] 같은 경계를 검토하되, 동기 결과를 얻는 대체물로 쓰지 않는다.
+**주의:** update 중인 엔티티를 자기 핸들로 다시 read/update하면 대여 충돌로 panic할 수 있다. 콜백이 받은 `&mut T`를 사용한다. 현재 갱신이 끝난 뒤 실행해야 하는 작업은 [App::defer][app] 같은 경계를 검토하되, 동기 결과를 얻는 대체물로 쓰지 않는다. **`App::defer`는 `App` 대여 밖이 아니다.** `Effect::Defer`는 `flush_effects` 안에서 실행되어(`app.rs:1781-1810`, `:159-161`) 대여를 쥔 채 돈다. `SetWindowPos`·`ShowWindow`처럼 창 프로시저로 메시지를 동기로 보내는 Win32 호출을 `defer` 안에서 하면 GPUI의 `on_resize`/`on_moved`가 `RefCell already borrowed`로 버려진다(`overlay_check` 실행으로 확인). 그런 호출은 `cx.spawn`한 전경 실행기 작업에서 한다.
 
 `notify`는 상태 변경 알림과 관련 창의 무효화를 예약하며, 호출 횟수만큼 프레임이나 observer 호출을 보장하지 않는다. **설계:** 입력을 모두 순서대로 적용한 뒤 알림을 합친다. 알림 합치기와 F3/F4 입력 버리기는 다르다.
 
