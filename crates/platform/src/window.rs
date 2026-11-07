@@ -4,6 +4,14 @@
 //! GPUI의 창 프로시저가 호출 스택에 있는 동안 `SetWindowPos`를 부르면 GPUI가 다시 불린다
 //! (`WM_SIZE`/`WM_WINDOWPOSCHANGED`가 동기로 간다). 그래서 [`place`]는 스레드 지역 대기열에
 //! 넣기만 하고, [`flush_deferred`]가 GPUI 콜백 밖에서 적용한다. 이 모듈은 GPUI를 부르지 않는다.
+//!
+//! # Re-entrancy
+//!
+//! `adopt`, `set_mode`, `show`, `hide`, `flush_deferred`는 메시지를 창 프로시저로 동기로 보낸다.
+//! GPUI가 `App` 대여를 쥐고 있는 동안(GPUI 콜백, `update`, `defer` 안)에는 부르지 않는다. 그러면 GPUI의
+//! `on_resize`/`on_moved`가 `RefCell already borrowed`로 버려진다. `cx.spawn`한 전경 실행기 작업에서 부른다.
+//! `place`, `forget`, `has_deferred`는 어디서든 안전하다. `flush_deferred` 뒤에도 새 항목이 대기열에
+//! 남아 있을 수 있다(적용 중 `place`가 불린 경우).
 
 use std::cell::RefCell;
 use std::collections::HashMap;

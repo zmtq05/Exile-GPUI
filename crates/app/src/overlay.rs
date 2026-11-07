@@ -1,0 +1,130 @@
+//! 오버레이 창 열기와 미룬 배치. 창 활성화·포커스 API는 부르지 않는다(v1 전경 규칙).
+
+use std::cell::Cell;
+
+use anyhow::{Result, bail};
+use exile_core::geometry::{PhysicalRect, to_logical};
+use exile_platform::Hwnd;
+use exile_platform::window::{self, WindowMode};
+use gpui::{
+    App, AppContext as _, Bounds, Context, Render, Window, WindowBackgroundAppearance,
+    WindowBounds, WindowHandle, WindowKind, WindowOptions, point, px, size,
+};
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+thread_local! {
+    /// 미룬 배치를 적용하는 전경 실행기 작업이 이미 예약되어 있는지. UI 스레드에서만 쓴다.
+    static FLUSH_SCHEDULED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// 창의 Win32 `HWND`.
+fn hwnd_of(window: &Window) -> Result<Hwnd> {
+    // `Window::window_handle`(GPUI 핸들)이 가려서 트레이트 메서드를 명시해서 부른다.
+    match HasWindowHandle::window_handle(window)?.as_raw() {
+        RawWindowHandle::Win32(handle) => Ok(Hwnd(handle.hwnd.get())),
+        other => bail!("not a Win32 window handle: {other:?}"),
+    }
+}
+
+/// 보이지 않는 오버레이 창을 연다. `adopt`(처음 보이기 전) → 배치 → 보이기는 이 함수가 돌아온 뒤
+/// 전경 실행기 작업에서 한다. 이 함수는 `App` 대여 아래(GPUI 콜백, `update`)에서 불리므로,
+/// 창 프로시저로 메시지를 동기로 보내는 `window` 호출을 여기서 직접 하지 않는다.
+/// `adopt`가 실패하면 그 작업이 로그를 남기고 창을 닫는다. `rect`는 화면 물리 픽셀이고
+/// `scale`(DPI 배율)로 GPUI의 논리 픽셀로 바꾼다.
+pub fn open_overlay<V: 'static + Render>(
+    cx: &mut App,
+    mode: WindowMode,
+    rect: PhysicalRect,
+    scale: f32,
+    build: impl FnOnce(&mut Window, &mut Context<V>) -> V,
+) -> Result<(WindowHandle<V>, Hwnd)> {
+    let logical = to_logical(rect, scale);
+    let bounds = Bounds {
+        origin: point(px(logical.x), px(logical.y)),
+        size: size(px(logical.width), px(logical.height)),
+    };
+    let options = WindowOptions {
+        kind: WindowKind::PopUp,
+        focus: false,
+        show: false,
+        titlebar: None,
+        is_movable: false,
+        is_resizable: false,
+        is_minimizable: false,
+        window_background: WindowBackgroundAppearance::Transparent,
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        ..Default::default()
+    };
+
+    let mut hwnd = None;
+    let handle = cx.open_window(options, |window, cx| {
+        hwnd = Some(hwnd_of(window));
+        cx.new(|cx| build(window, cx))
+    })?;
+    let hwnd = match hwnd {
+        Some(Ok(hwnd)) => hwnd,
+        Some(Err(error)) => {
+            close(cx, &handle, None);
+            return Err(error);
+        }
+        None => bail!("open_window did not build the root view"),
+    };
+
+    // `open_overlay`는 `&mut App`을 받으므로 `App` 대여가 호출 스택에 있다. `adopt`·`SetWindowPos`·
+    // `ShowWindow`는 `WM_SIZE` 등을 창 프로시저로 동기로 보내고, 그러면 GPUI의 `on_resize`/`on_moved`가
+    // `RefCell already borrowed`로 버려진다. 그래서 대여가 풀린 뒤 전경 실행기에서 차례로 한다:
+    // adopt → place → flush_deferred → show. (`cx.defer`도 `App` 대여 아래에서 돈다.)
+    // `show: false`인 창은 GPUI가 `activate_window`에서만 처음 사각형을 적용한다
+    // (`gpui_windows/src/window.rs:365`, `:812`). 활성화를 부르지 않으므로 처음 보이기 전에 우리가 놓는다.
+    window::place(hwnd, rect);
+    let window_handle = handle;
+    cx.spawn(async move |cx| {
+        if let Err(error) = window::adopt(hwnd, mode) {
+            log::error!("adopt({hwnd:?}) failed: {error}");
+            close(cx, &window_handle, Some(hwnd));
+            return;
+        }
+        window::flush_deferred();
+        window::show(hwnd);
+    })
+    .detach();
+    Ok((handle, hwnd))
+}
+
+/// 창을 닫고 그 HWND의 미처리 배치 요청을 지운다.
+fn close<C: gpui::AppContext, V: 'static + Render>(
+    cx: &mut C,
+    handle: &WindowHandle<V>,
+    hwnd: Option<Hwnd>,
+) {
+    if let Some(hwnd) = hwnd {
+        window::forget(hwnd);
+    }
+    if let Err(error) = handle.update(cx, |_, window, _| window.remove_window()) {
+        log::warn!("closing overlay window failed: {error}");
+    }
+}
+
+/// `rect`(물리 픽셀)로의 이동·크기 변경을 요청한다. `window::place`가 대기열에 넣기만 하고,
+/// 적용(`window::flush_deferred`)은 한 번만 예약한다. `cx.defer`는 `App` 대여가 아직 호출 스택에 있는
+/// 효과 처리 안에서 돌아서(`gpui/src/app.rs:2067`) 그 안의 `SetWindowPos`가 GPUI의 `on_resize`를
+/// `RefCell already borrowed`로 버리게 한다(실행으로 확인). 그래서 전경 실행기 작업으로 예약한다.
+/// 적용 중에 대기열이 다시 채워졌으면 그 적용도 이어서 예약한다.
+pub fn request_place(cx: &mut App, hwnd: Hwnd, rect: PhysicalRect) {
+    window::place(hwnd, rect);
+    schedule_flush(cx);
+}
+
+fn schedule_flush(cx: &mut App) {
+    if FLUSH_SCHEDULED.replace(true) {
+        return;
+    }
+    cx.spawn(async |cx| {
+        FLUSH_SCHEDULED.set(false);
+        window::flush_deferred();
+        if window::has_deferred() {
+            cx.update(schedule_flush);
+        }
+    })
+    .detach();
+}
