@@ -2,7 +2,7 @@
 
 ## 1. 적용 범위와 근거
 
-이 문서는 **설계에서 제안한 GPUI 커밋을 기준으로 하는 구현 준비 가이드**다. 현재 이 폴더에는 `Cargo.toml`, `Cargo.lock`, Rust 구현이 없다. 사용자의 승인에 따라 제안 커밋을 조사했으며, 프로젝트에 이미 설치되었거나 UI가 실행되었다는 뜻이 아니다.
+이 문서는 **설계에서 제안한 GPUI 커밋을 기준으로 하는 구현 가이드**다. 이 저장소에는 Phase 0 Rust workspace(`Cargo.toml`, `Cargo.lock`, `crates/core`·`platform`·`app`)가 있다. 사용자의 승인에 따라 제안 커밋을 조사했으며, Phase 1 이후의 UI가 구현되었다는 뜻이 아니다.
 
 - **API 확인:** 공식 Zed 소스 `b54cc1d0acc8fe3f7581721ee1195516e7581f9d`. [gpui manifest][gpui-manifest]는 `0.2.2`, [gpui_platform manifest][platform-manifest]는 `0.1.0`. **crates.io의 같은 버전 번호와 동일시하지 않는다.**
 - **툴체인 확인:** 해당 [rust-toolchain.toml][toolchain]은 Rust `1.98.1`. 최신 안정판을 권하는 일반 README보다 이 커밋의 재현 조건을 우선한다.
@@ -21,17 +21,17 @@
 - [Oracle 선행 조사](../research/oracle_research.md): 외부 오버레이 구조·한계. 아래 고정 소스 링크로 다시 대조한다. 실행 검증 보고서가 아니다.
 - `Exile-UI/`: AHK 원본 동작 참고용 별도 저장소. GPUI 코드나 빌드 루트가 아니다.
 
-### 프로젝트 코드 지도: 아래는 모두 생성 예정 경로
+### 프로젝트 코드 지도: Phase 0 구현 + 이후 계획
 
-실제 파일 링크처럼 취급하지 않는다. 구현이 생기면 실제 심볼을 확인한 뒤 이 목록을 갱신한다.
+아래에서 **구현됨**은 이 브랜치에 있는 경로·심볼이고, **계획**은 설계의 Phase 1 이후 항목이다. 구현이 늘면 실제 심볼을 확인한 뒤 이 목록을 갱신한다.
 
-- `crates/app/src/app.rs`: DPI·설정·상태·작업자·창 시작 순서. `overlay.rs`: 창 생성과 HWND 전달. 설계의 `open_overlay`는 의사 API다.
-- `crates/app/src/session.rs`: `apply_action`, `apply_log`, `reload_guide`라는 **계획 심볼**. 상태 변경을 UI 스레드에서 적용하고 다시 그리기를 요청하는 중심.
-- `crates/app/src/ui/theme.rs`, `icons.rs`: 공통 색·크기·`Malgun Gothic` 및 벡터 아이콘 계획. `guide_panel.rs`, `debug_panel.rs`, `toast.rs`: Phase 1 표시와 조작.
-- `crates/app/src/ui/search_menu.rs`, `calibrate.rs`: Phase 2 검색 목록·영역 선택. `translation_marks.rs`: Phase 3 번역 상태. `slot_screen.rs`, `regex_menu.rs`: Phase 4. `tree_view.rs`, `gem_links.rs`: Phase 5.
-- `crates/platform/src/window.rs`: Win32 창 스타일·표시·배치·메시지 처리. `adopt`, `place`, `flush_deferred` 등은 **GPUI API가 아닌 설계상 함수명**. 훅과 OS 입력도 `platform` 책임.
-- `crates/core/src/geometry.rs`: 설계상 물리/논리 좌표 변환. `core`는 GPUI/Win32에 의존하지 않고, `app`만 GPUI, `platform`만 `windows`를 사용한다.
-- `crates/app/examples/overlay_check.rs`: Phase 0 점검 도구(생성됨. 점검 3·4·6·7과 DPI 인식 확인을 자동 출력하며, 한국어 글자 표시 점검 8은 눈으로 본다). `crates/platform/examples/hook_check.rs`: 계획된 검증 도구. 아직 없으면 실행 성공이나 자동 검사 범위를 주장하지 않는다.
+- **구현됨** `crates/app/src/overlay.rs`: `open_overlay`(GPUI 창 생성, `cx.spawn` 작업에서 `adopt` → `place` → `flush_deferred` → `show`, `adopt` 실패 시 창을 닫음)와 `request_place`(배치 요청과 `flush_deferred` 작업 예약). `crates/app/src/main.rs`, `lib.rs`: 진입점. **계획** `crates/app/src/app.rs`: DPI·설정·상태·작업자·창 시작 순서.
+- **계획** `crates/app/src/session.rs`: `apply_action`, `apply_log`, `reload_guide`라는 심볼. 상태 변경을 UI 스레드에서 적용하고 다시 그리기를 요청하는 중심.
+- **계획** `crates/app/src/ui/theme.rs`, `icons.rs`: 공통 색·크기·`Malgun Gothic` 및 벡터 아이콘. `guide_panel.rs`, `debug_panel.rs`, `toast.rs`: Phase 1 표시와 조작.
+- **계획** `crates/app/src/ui/search_menu.rs`, `calibrate.rs`: Phase 2 검색 목록·영역 선택. `translation_marks.rs`: Phase 3 번역 상태. `slot_screen.rs`, `regex_menu.rs`: Phase 4. `tree_view.rs`, `gem_links.rs`: Phase 5.
+- **구현됨** `crates/platform/src/window.rs`: Win32 창 스타일·표시·배치. `WindowMode`(`Passive`/`Interactive`), `adopt`, `set_mode`, `place`(미루기 대기열), `has_deferred`, `flush_deferred`, `forget`, `show`, `hide`, `exclude_from_capture`. `adopt`의 DWM 테두리·모서리 속성은 Windows 11 전용이라 실패해도 로그만 남기고 이어간다. 같은 크레이트의 `hook/`(저수준 키 훅과 판정 전달), `game.rs`(`find_game`, `client_rect`, `dpi_scale`, `is_alive`, `foreground_pid`), `dpi.rs`(`enable_per_monitor_v2`, `is_per_monitor_v2`), `instance.rs`, `elevation.rs`, `diag.rs`, `keys.rs`. `core`는 GPUI/Win32에 의존하지 않고, `app`만 GPUI, `platform`만 `windows`를 사용한다.
+- **구현됨** `crates/core/src/geometry.rs`: `PhysicalRect`, `LogicalRect`, `to_logical`, `to_physical`, `clamp_into`. `settings.rs`(`Settings::parse`, `Hotkey`, `DEFAULT_SETTINGS_TOML`), `input/`(`KeyMachine`, 대응표)도 `core`에 있다.
+- **구현됨** `crates/app/examples/overlay_check.rs`: Phase 0 점검 도구. 점검 3·4·6·7과 DPI 인식 확인을 자동 출력하며, 한국어 글자 표시 점검 8은 눈으로 본다. `crates/platform/examples/hook_check.rs`: 키 훅 진단 도구(P0-2). 두 도구를 통합한 구현은 없고, 자동 검사 범위를 넘어 통과를 주장하지 않는다.
 
 ### 근거를 찾는 업스트림 지도
 
@@ -49,7 +49,7 @@
 
 **확인:** `App`이 데이터를 소유하고 `Entity<T>`는 강한 참조 핸들이다. `Context<T>`는 해당 엔티티의 서비스와 `App` 접근을 제공한다. `entity.read(cx)`로 읽고 `entity.update(cx, |state, cx| ...)`로 변경한다. **`update` 자체는 자동으로 `notify`하지 않는다.** 화면/관찰자 갱신이 필요한 변경에 `cx.notify()`를 호출한다. `write`나 `as_mut`의 자동 통지와 혼동하지 않는다. 근거: [entity_map.rs][entity-map], [context.rs][context].
 
-**주의:** update 중인 엔티티를 자기 핸들로 다시 read/update하면 대여 충돌로 panic할 수 있다. 콜백이 받은 `&mut T`를 사용한다. 현재 갱신이 끝난 뒤 실행해야 하는 작업은 [App::defer][app] 같은 경계를 검토하되, 동기 결과를 얻는 대체물로 쓰지 않는다. **`App::defer`는 `App` 대여 밖이 아니다.** `Effect::Defer`는 `flush_effects` 안에서 실행되어(`app.rs:1781-1810`, `:159-161`) 대여를 쥔 채 돈다. `SetWindowPos`·`ShowWindow`처럼 창 프로시저로 메시지를 동기로 보내는 Win32 호출을 `defer` 안에서 하면 GPUI의 `on_resize`/`on_moved`가 `RefCell already borrowed`로 버려진다(`overlay_check` 실행으로 확인). 그런 호출은 `cx.spawn`한 전경 실행기 작업에서 한다.
+**주의:** update 중인 엔티티를 자기 핸들로 다시 read/update하면 대여 충돌로 panic할 수 있다. 콜백이 받은 `&mut T`를 사용한다. 현재 갱신이 끝난 뒤 실행해야 하는 작업은 [App::defer][app] 같은 경계를 검토하되, 동기 결과를 얻는 대체물로 쓰지 않는다. **`App::defer`는 `App` 대여 밖이 아니다.** `Effect::Defer`는 `flush_effects` 안에서 실행되어(`app.rs:1781-1810`; `App::update` → `finish_update` → `flush_effects`는 `app.rs:1158-1175`, `Effect::Defer` 실행은 `app.rs:1931`, `AsyncApp::update`는 `app/async_context.rs:170-173`) 대여를 쥔 채 돈다. `SetWindowPos`·`ShowWindow`처럼 창 프로시저로 메시지를 동기로 보내는 Win32 호출을 `defer` 안에서 하면 GPUI의 `on_resize`/`on_moved`가 `RefCell already borrowed`로 버려진다(`overlay_check` 실행으로 확인). 그런 호출은 `cx.spawn`한 전경 실행기 작업에서 한다.
 
 `notify`는 상태 변경 알림과 관련 창의 무효화를 예약하며, 호출 횟수만큼 프레임이나 observer 호출을 보장하지 않는다. **설계:** 입력을 모두 순서대로 적용한 뒤 알림을 합친다. 알림 합치기와 F3/F4 입력 버리기는 다르다.
 
@@ -68,7 +68,7 @@
 - **언제:** 첫 앱 창이나 새 패널을 만들 때.
 - **실제 코드:** [hello_world.rs][hello]의 `run_example` → `open_window` → `cx.new` → `HelloWorld::render`. 닫기 정책은 [on_window_close_quit.rs][close-example]의 `on_window_closed`와 `remove_window`.
 - **변경 주의:** 예제의 `cx.activate(true)` 및 포커스 설정은 비활성 오버레이에 복사하지 않는다. 트레이가 남아야 하는 앱에서 “마지막 창 닫힘 = 앱 종료”도 자동 채택하지 않는다. `open_window`는 반환 전에 첫 draw를 수행하므로, 반환 후 HWND 처리를 “첫 렌더 이전”이라고 설명하면 틀린다. 첫 **표시** 전 처리가 설계 목표다.
-- **검증 방법:** 창 생성 오류·닫힌 핸들 갱신·트레이 종료를 확인한다. 오버레이는 4.2의 전경 검증까지 필요하다. 현재는 소스만 확인했으며 창을 실행하지 않았다.
+- **검증 방법:** 창 생성 오류·닫힌 핸들 갱신·트레이 종료를 확인한다. 오버레이는 4.2의 전경 검증까지 필요하다. `overlay_check`는 메모장 대상으로 실행했고 점검 3·4·6·7과 DPI(`PASS dpi per-monitor-v2`)가 통과했다. 게임(4K/150%) 위 P0-1은 아직 대기 중이며, Windows 10에서는 실행해 보지 않았다.
 
 ### 4.2 게임을 활성 상태로 유지하는 오버레이
 
