@@ -31,8 +31,11 @@
 | 항목 | 값 |
 | --- | --- |
 | 점검 3 (`overlay_check`) | |
+| 점검 3: 시각 확인(테두리 없음·투명·항상 위, 사람이 화면으로 확인) | |
 | 점검 4 (`overlay_check`) | |
+| 점검 6: 표시/숨김 10분 반복(`overlay_check`, 기본 `--duration-secs 600`) | |
 | 점검 7 (`overlay_check`) | |
+| DPI 인식(`overlay_check`의 `PASS dpi per-monitor-v2` 줄) | |
 | 점검 5: 우리 표시가 없는 주입 Alt 수 (`hook_check`, 0이어야 함) | |
 | 점검 8: 한국어 문장 표시(사람이 화면으로 확인) | |
 
