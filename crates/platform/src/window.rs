@@ -123,7 +123,11 @@ fn wrap(hwnd: HWND) -> windows::core::Result<()> {
     Ok(())
 }
 
-/// 창을 오버레이로 만든다: 테두리 없는 `WS_POPUP`, DWM 테두리·모서리 없음, 비활성화, 그다음 모드.
+/// 창을 오버레이로 만든다: 테두리 없는 `WS_POPUP`, 비활성화, 그다음 모드, 마지막으로 DWM 테두리·모서리 없음.
+///
+/// DWM 테두리 색·모서리 속성은 Windows 11(빌드 22000 이상)에만 있고 이전 빌드는 거부한다.
+/// 장식일 뿐이므로 실패해도 로그만 남기고 이어간다. 활성화 방지와 마우스 통과(`wrap`, `set_mode`)가
+/// 건너뛰어지지 않도록 이 호출들은 그 뒤에 둔다.
 pub fn adopt(hwnd: Hwnd, mode: WindowMode) -> windows::core::Result<()> {
     let h = to_hwnd(hwnd);
     let frame = (WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX).0;
@@ -146,24 +150,31 @@ pub fn adopt(hwnd: Hwnd, mode: WindowMode) -> windows::core::Result<()> {
             0,
             SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
         )?;
+    }
+    wrap(h)?;
+    set_mode(hwnd, mode)?;
 
+    unsafe {
         let border = DWMWA_COLOR_NONE;
-        DwmSetWindowAttribute(
+        if let Err(error) = DwmSetWindowAttribute(
             h,
             DWMWA_BORDER_COLOR,
             (&raw const border).cast(),
             size_of_val(&border) as u32,
-        )?;
+        ) {
+            log::debug!("DWMWA_BORDER_COLOR 건너뜀(Windows 11 전용): {error}");
+        }
         let corners: DWM_WINDOW_CORNER_PREFERENCE = DWMWCP_DONOTROUND;
-        DwmSetWindowAttribute(
+        if let Err(error) = DwmSetWindowAttribute(
             h,
             DWMWA_WINDOW_CORNER_PREFERENCE,
             (&raw const corners).cast(),
             size_of_val(&corners) as u32,
-        )?;
+        ) {
+            log::debug!("DWMWA_WINDOW_CORNER_PREFERENCE 건너뜀(Windows 11 전용): {error}");
+        }
     }
-    wrap(h)?;
-    set_mode(hwnd, mode)
+    Ok(())
 }
 
 /// 마우스 통과 여부를 바꾼다. `WS_EX_NOACTIVATE`는 그대로 둔다.
