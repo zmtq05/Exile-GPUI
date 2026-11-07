@@ -1,0 +1,62 @@
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PhysicalPoint {
+    pub x: i32,
+    pub y: i32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PhysicalRect {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl PhysicalRect {
+    pub fn center(&self) -> PhysicalPoint {
+        PhysicalPoint {
+            x: (self.x as i64 + (self.width / 2) as i64) as i32,
+            y: (self.y as i64 + (self.height / 2) as i64) as i32,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LogicalRect {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+pub fn to_logical(rect: PhysicalRect, scale: f32) -> LogicalRect {
+    LogicalRect {
+        x: rect.x as f32 / scale,
+        y: rect.y as f32 / scale,
+        width: rect.width as f32 / scale,
+        height: rect.height as f32 / scale,
+    }
+}
+
+pub fn to_physical(rect: LogicalRect, scale: f32) -> PhysicalRect {
+    PhysicalRect {
+        x: (rect.x * scale).round() as i32,
+        y: (rect.y * scale).round() as i32,
+        width: (rect.width * scale).round() as u32,
+        height: (rect.height * scale).round() as u32,
+    }
+}
+
+/// 크기를 먼저 `client` 이하로 줄이고, 그다음 위치를 `client` 안으로 민다.
+pub fn clamp_into(rect: PhysicalRect, client: PhysicalRect) -> PhysicalRect {
+    let width = rect.width.min(client.width);
+    let height = rect.height.min(client.height);
+    let max_x = client.x as i64 + (client.width - width) as i64;
+    let max_y = client.y as i64 + (client.height - height) as i64;
+    PhysicalRect {
+        x: (rect.x as i64).clamp(client.x as i64, max_x) as i32,
+        y: (rect.y as i64).clamp(client.y as i64, max_y) as i32,
+        width,
+        height,
+    }
+}
