@@ -1,0 +1,143 @@
+#![cfg(windows)]
+
+use std::sync::Once;
+
+use exile_platform::diag::{ex_style, window_rect};
+use exile_platform::window::{
+    WindowMode, adopt, flush_deferred, forget, has_deferred, place, set_mode,
+};
+use exile_platform::{Hwnd, PhysicalRect};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DefWindowProcW, RegisterClassW, WINDOW_EX_STYLE, WNDCLASSW, WS_EX_LAYERED,
+    WS_EX_NOACTIVATE, WS_EX_TRANSPARENT, WS_OVERLAPPEDWINDOW,
+};
+use windows::core::w;
+
+unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    unsafe { DefWindowProcW(h, m, w, l) }
+}
+
+/// 숨은 최상위 시험 창 하나를 만든다.
+fn test_window() -> Hwnd {
+    static REGISTER: Once = Once::new();
+    let instance = unsafe { GetModuleHandleW(None) }.unwrap();
+    REGISTER.call_once(|| {
+        let class = WNDCLASSW {
+            lpfnWndProc: Some(proc),
+            hInstance: instance.into(),
+            lpszClassName: w!("exile_window_test"),
+            ..Default::default()
+        };
+        assert_ne!(unsafe { RegisterClassW(&class) }, 0);
+    });
+    let hwnd = unsafe {
+        CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            w!("exile_window_test"),
+            w!("test"),
+            WS_OVERLAPPEDWINDOW,
+            0,
+            0,
+            50,
+            50,
+            None,
+            None,
+            Some(instance.into()),
+            None,
+        )
+    }
+    .unwrap();
+    Hwnd(hwnd.0 as isize)
+}
+
+#[test]
+fn adopt_passive_then_interactive() {
+    let h = test_window();
+    adopt(h, WindowMode::Passive).unwrap();
+    let ex = ex_style(h);
+    for f in [WS_EX_LAYERED.0, WS_EX_TRANSPARENT.0, WS_EX_NOACTIVATE.0] {
+        assert_ne!(ex & f, 0);
+    }
+    set_mode(h, WindowMode::Interactive).unwrap();
+    assert_eq!(ex_style(h) & WS_EX_TRANSPARENT.0, 0);
+    assert_ne!(ex_style(h) & WS_EX_NOACTIVATE.0, 0);
+}
+
+#[test]
+fn adopt_twice_is_safe() {
+    let h = test_window();
+    adopt(h, WindowMode::Passive).unwrap();
+    adopt(h, WindowMode::Interactive).unwrap();
+    // 자기 자신에게 이어 붙었다면 메시지 하나로 스택이 넘친다.
+    place(
+        h,
+        PhysicalRect {
+            x: 5,
+            y: 6,
+            width: 70,
+            height: 80,
+        },
+    );
+    flush_deferred();
+    assert_eq!(window_rect(h).width, 70);
+}
+
+#[test]
+fn place_is_deferred_until_flush() {
+    let h = test_window();
+    adopt(h, WindowMode::Passive).unwrap();
+    let r = PhysicalRect {
+        x: 100,
+        y: 120,
+        width: 640,
+        height: 240,
+    };
+    place(h, r);
+    assert!(has_deferred());
+    assert_ne!(window_rect(h), r);
+    flush_deferred();
+    assert!(!has_deferred());
+    assert_eq!(window_rect(h), r);
+}
+
+#[test]
+fn latest_place_wins() {
+    let h = test_window();
+    adopt(h, WindowMode::Passive).unwrap();
+    place(
+        h,
+        PhysicalRect {
+            x: 1,
+            y: 2,
+            width: 30,
+            height: 40,
+        },
+    );
+    let last = PhysicalRect {
+        x: 100,
+        y: 120,
+        width: 640,
+        height: 240,
+    };
+    place(h, last);
+    flush_deferred();
+    assert_eq!(window_rect(h), last);
+}
+
+#[test]
+fn forget_drops_pending() {
+    let h = test_window();
+    place(
+        h,
+        PhysicalRect {
+            x: 0,
+            y: 0,
+            width: 10,
+            height: 10,
+        },
+    );
+    forget(h);
+    assert!(!has_deferred());
+}
