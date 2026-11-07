@@ -1,1 +1,57 @@
+use std::path::PathBuf;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Severity {
+    Error,
+    Warning,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiagnosticKind {
+    Parse,
+    EmptySection,
+    UnknownId,
+    DuplicateId,
+    KindMismatch,
+    MissingPlaceholder,
+    UnknownPlaceholder,
+    MissingTranslation,
+    StaleTranslation,
+    UnusedTranslation,
+}
+
+impl DiagnosticKind {
+    pub fn severity(self) -> Severity {
+        match self {
+            Self::MissingTranslation | Self::StaleTranslation | Self::UnusedTranslation => {
+                Severity::Warning
+            }
+            _ => Severity::Error,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Diagnostic {
+    pub file: PathBuf,
+    pub line: u32,
+    pub column: u32,
+    pub severity: Severity,
+    pub kind: DiagnosticKind,
+    pub message: String,
+    pub suggestions: Vec<String>,
+}
+
+/// 1부터 세는 (줄, 열). 열은 그 줄 시작부터의 `char` 수 + 1.
+/// 문자 경계가 아니거나 길이를 넘는 `byte_offset`은 가장 가까운 앞 경계로 내린다.
+pub fn line_col(text: &str, byte_offset: usize) -> (u32, u32) {
+    let mut end = byte_offset.min(text.len());
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    let before = &text[..end];
+    let line = before.bytes().filter(|&b| b == b'\n').count() as u32 + 1;
+    let line_start = before.rfind('\n').map_or(0, |i| i + 1);
+    let column = before[line_start..].chars().count() as u32 + 1;
+    (line, column)
+}
