@@ -1,0 +1,27 @@
+[
+  {
+    "_index": 0,
+    "Id": "Currency",
+    "Name": "Currency"
+  },
+  {
+    "_index": 1,
+    "Id": "Amulet",
+    "Name": "Amulets"
+  },
+  {
+    "_index": 2,
+    "Id": "Active Skill Gem",
+    "Name": "Skill Gems"
+  },
+  {
+    "_index": 3,
+    "Id": "Support Skill Gem",
+    "Name": "Support Gems"
+  },
+  {
+    "_index": 4,
+    "Id": "Unarmed",
+    "Name": ""
+  }
+]

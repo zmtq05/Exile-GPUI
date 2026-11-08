@@ -1,0 +1,47 @@
+[
+  {
+    "_index": 0,
+    "NPCKey": 1,
+    "QuestRewardOffersKey": null
+  },
+  {
+    "_index": 1,
+    "NPCKey": 1,
+    "QuestRewardOffersKey": 1
+  },
+  {
+    "_index": 2,
+    "NPCKey": 1,
+    "QuestRewardOffersKey": 5
+  },
+  {
+    "_index": 3,
+    "NPCKey": 1,
+    "QuestRewardOffersKey": 5
+  },
+  {
+    "_index": 4,
+    "NPCKey": 0,
+    "QuestRewardOffersKey": 0
+  },
+  {
+    "_index": 5,
+    "NPCKey": 0,
+    "QuestRewardOffersKey": 4
+  },
+  {
+    "_index": 6,
+    "NPCKey": 0,
+    "QuestRewardOffersKey": 2
+  },
+  {
+    "_index": 7,
+    "NPCKey": 0,
+    "QuestRewardOffersKey": 3
+  },
+  {
+    "_index": 8,
+    "NPCKey": 2,
+    "QuestRewardOffersKey": 6
+  }
+]

@@ -1,0 +1,142 @@
+[
+  {
+    "_index": 0,
+    "Id": "Metadata/Items/Currency/CurrencyWeaponQuality",
+    "Name": "Blacksmith's Whetstone",
+    "DropLevel": 1,
+    "ItemClassesKey": null
+  },
+  {
+    "_index": 1,
+    "Id": "Metadata/Items/Gems/SkillGemFireball",
+    "Name": "Fireball",
+    "DropLevel": 5,
+    "ItemClassesKey": 2
+  },
+  {
+    "_index": 2,
+    "Id": "Metadata/Items/Gems/SupportGemAddedLightningDamage",
+    "Name": "Added Lightning Damage Support",
+    "DropLevel": 8,
+    "ItemClassesKey": 3
+  },
+  {
+    "_index": 3,
+    "Id": "Metadata/Items/Gems/SkillGemFreezingPulse",
+    "Name": "Freezing Pulse",
+    "DropLevel": 5,
+    "ItemClassesKey": 2
+  },
+  {
+    "_index": 4,
+    "Id": "Metadata/Items/Gems/SkillGemNewPhaseRun",
+    "Name": "Phase Run",
+    "DropLevel": 34,
+    "ItemClassesKey": 2
+  },
+  {
+    "_index": 5,
+    "Id": "Metadata/Items/Gems/SkillGemPhaseRun",
+    "Name": "Phase Run",
+    "DropLevel": 34,
+    "ItemClassesKey": 2
+  },
+  {
+    "_index": 6,
+    "Id": "Metadata/Items/Gems/SkillGemSummonSkeletons",
+    "Name": "Summon Skeletons",
+    "DropLevel": 10,
+    "ItemClassesKey": 2
+  },
+  {
+    "_index": 7,
+    "Id": "Metadata/Items/Gems/SupportGemMinionDamage",
+    "Name": "Minion Damage Support",
+    "DropLevel": 8,
+    "ItemClassesKey": 3
+  },
+  {
+    "_index": 8,
+    "Id": "Metadata/Items/Gems/SkillGemClarity",
+    "Name": "Clarity",
+    "DropLevel": 10,
+    "ItemClassesKey": 2
+  },
+  {
+    "_index": 9,
+    "Id": "Metadata/Items/Gems/SkillGemVaalFireball",
+    "Name": "Vaal Fireball",
+    "DropLevel": 1,
+    "ItemClassesKey": 2
+  },
+  {
+    "_index": 10,
+    "Id": "Metadata/Items/Gems/SkillGemMagmaOrb",
+    "Name": "Rolling Magma",
+    "DropLevel": 5,
+    "ItemClassesKey": 2
+  },
+  {
+    "_index": 11,
+    "Id": "Metadata/Items/Gems/SkillGemFrostBomb",
+    "Name": "Frost Bomb",
+    "DropLevel": 5,
+    "ItemClassesKey": 2
+  },
+  {
+    "_index": 12,
+    "Id": "Metadata/Items/Gems/SupportGemVoidManipulation",
+    "Name": "Void Manipulation Support",
+    "DropLevel": 8,
+    "ItemClassesKey": 3
+  },
+  {
+    "_index": 13,
+    "Id": "Metadata/Items/Gems/SkillGemFrostBolt",
+    "Name": "Frostbolt",
+    "DropLevel": 5,
+    "ItemClassesKey": 2
+  },
+  {
+    "_index": 14,
+    "Id": "Metadata/Items/Gems/SkillGemSmite",
+    "Name": "Smite",
+    "DropLevel": 5,
+    "ItemClassesKey": 2
+  },
+  {
+    "_index": 15,
+    "Id": "Metadata/Items/Gems/SkillGemSteelskin",
+    "Name": "Steelskin",
+    "DropLevel": 5,
+    "ItemClassesKey": 2
+  },
+  {
+    "_index": 16,
+    "Id": "Metadata/Items/Gems/SkillGemDash",
+    "Name": "Dash",
+    "DropLevel": 5,
+    "ItemClassesKey": 2
+  },
+  {
+    "_index": 17,
+    "Id": "Metadata/Items/Gems/SkillGemFrostblink",
+    "Name": "Frostblink",
+    "DropLevel": 5,
+    "ItemClassesKey": 2
+  },
+  {
+    "_index": 18,
+    "Id": "Metadata/Items/Gems/SkillGemAbsolution",
+    "Name": "Absolution",
+    "DropLevel": 12,
+    "ItemClassesKey": 2
+  },
+  {
+    "_index": 19,
+    "Id": "Metadata/Items/Gems/SkillGemDashRoyale",
+    "Name": "Dash",
+    "DropLevel": 4,
+    "ItemClassesKey": 2
+  }
+]

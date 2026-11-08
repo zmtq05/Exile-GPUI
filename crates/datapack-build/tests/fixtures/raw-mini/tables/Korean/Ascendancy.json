@@ -1,0 +1,20 @@
+[
+  {
+    "_index": 0,
+    "Id": "Juggernaut",
+    "Name": "저거넛",
+    "Character": 0
+  },
+  {
+    "_index": 1,
+    "Id": "Raider",
+    "Name": "워든",
+    "Character": 3
+  },
+  {
+    "_index": 2,
+    "Id": "Elementalist",
+    "Name": "엘리멘탈리스트",
+    "Character": 1
+  }
+]

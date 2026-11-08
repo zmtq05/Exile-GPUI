@@ -1,0 +1,17 @@
+[
+  {
+    "_index": 0,
+    "Id": "GameName",
+    "Text": "Path of Exile"
+  },
+  {
+    "_index": 1,
+    "Id": "ItemDisplayStringRarity",
+    "Text": "Rarity"
+  },
+  {
+    "_index": 2,
+    "Id": "ItemDisplayStringClass",
+    "Text": "Item Class"
+  }
+]

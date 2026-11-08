@@ -1,0 +1,17 @@
+[
+  {
+    "_index": 0,
+    "Id": "GameName",
+    "Text": "패스 오브 엑자일"
+  },
+  {
+    "_index": 1,
+    "Id": "ItemDisplayStringRarity",
+    "Text": "아이템 희귀도"
+  },
+  {
+    "_index": 2,
+    "Id": "ItemDisplayStringClass",
+    "Text": "아이템 종류"
+  }
+]

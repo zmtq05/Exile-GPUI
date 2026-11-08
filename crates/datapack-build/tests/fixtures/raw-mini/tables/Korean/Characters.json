@@ -1,0 +1,37 @@
+[
+  {
+    "_index": 0,
+    "Id": "Metadata/Characters/Str/Str",
+    "Name": "머라우더"
+  },
+  {
+    "_index": 1,
+    "Id": "Metadata/Characters/Int/Int",
+    "Name": "위치"
+  },
+  {
+    "_index": 2,
+    "Id": "Metadata/Characters/StrDexInt/StrDexInt",
+    "Name": "사이온"
+  },
+  {
+    "_index": 3,
+    "Id": "Metadata/Characters/Dex/Dex",
+    "Name": "레인저"
+  },
+  {
+    "_index": 4,
+    "Id": "Metadata/Characters/StrDex/StrDex",
+    "Name": "듀얼리스트"
+  },
+  {
+    "_index": 5,
+    "Id": "Metadata/Characters/DexInt/DexInt",
+    "Name": "쉐도우"
+  },
+  {
+    "_index": 6,
+    "Id": "Metadata/Characters/StrInt/StrInt",
+    "Name": "템플러"
+  }
+]

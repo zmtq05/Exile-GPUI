@@ -1,0 +1,114 @@
+[
+  {
+    "_index": 0,
+    "RewardOffer": 0,
+    "Characters": [
+      1
+    ],
+    "Reward": 3
+  },
+  {
+    "_index": 1,
+    "RewardOffer": 0,
+    "Characters": [
+      1
+    ],
+    "Reward": 10
+  },
+  {
+    "_index": 2,
+    "RewardOffer": 0,
+    "Characters": [
+      6
+    ],
+    "Reward": 14
+  },
+  {
+    "_index": 3,
+    "RewardOffer": 0,
+    "Characters": [
+      6
+    ],
+    "Reward": 13
+  },
+  {
+    "_index": 4,
+    "RewardOffer": 2,
+    "Characters": [
+      1
+    ],
+    "Reward": 11
+  },
+  {
+    "_index": 5,
+    "RewardOffer": 2,
+    "Characters": [
+      0
+    ],
+    "Reward": 15
+  },
+  {
+    "_index": 6,
+    "RewardOffer": 3,
+    "Characters": [
+      1
+    ],
+    "Reward": 17
+  },
+  {
+    "_index": 7,
+    "RewardOffer": 3,
+    "Characters": [
+      4
+    ],
+    "Reward": 16
+  },
+  {
+    "_index": 8,
+    "RewardOffer": 5,
+    "Characters": [
+      1
+    ],
+    "Reward": 2
+  },
+  {
+    "_index": 9,
+    "RewardOffer": 5,
+    "Characters": [
+      1
+    ],
+    "Reward": 7
+  },
+  {
+    "_index": 10,
+    "RewardOffer": 5,
+    "Characters": [
+      1
+    ],
+    "Reward": 12
+  },
+  {
+    "_index": 11,
+    "RewardOffer": 4,
+    "Characters": [
+      1
+    ],
+    "Reward": 8
+  },
+  {
+    "_index": 12,
+    "RewardOffer": 4,
+    "Characters": [
+      1
+    ],
+    "Reward": 6
+  },
+  {
+    "_index": 13,
+    "RewardOffer": 6,
+    "Characters": [
+      6
+    ],
+    "Reward": 18
+  }
+]

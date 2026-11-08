@@ -1,0 +1,32 @@
+[
+  {
+    "_index": 0,
+    "Id": "Any",
+    "Name": "[ANY MONSTER]"
+  },
+  {
+    "_index": 1,
+    "Id": "Metadata/Monsters/Necromancer/NecromancerBossFetidPool",
+    "Name": "Kadavrus the Defiler"
+  },
+  {
+    "_index": 2,
+    "Id": "Metadata/Monsters/Rhoas/RhoaBoss",
+    "Name": "Oozeback Bloom"
+  },
+  {
+    "_index": 3,
+    "Id": "Metadata/Monsters/ZombieBoss/ZombieBossHillockNormal",
+    "Name": "Hillock"
+  },
+  {
+    "_index": 4,
+    "Id": "Metadata/Monsters/Cannibal/CannibalFemaleBossWitch",
+    "Name": "Fire Fury"
+  },
+  {
+    "_index": 5,
+    "Id": "Metadata/Monsters/Cannibal/CannibalMaleBossHailrake",
+    "Name": "Hailrake"
+  }
+]

@@ -1,0 +1,829 @@
+//! `tables` 명령: 추출한 게임 표(영어·한국어)를 조인해 `game/*.json`과 `build-cache/area_bosses.json`을 만든다.
+//!
+//! 행 번호(`_index`)는 이 추출 안의 조인에만 쓰고, 저장은 모두 `Id`로 한다(설계 §2.2).
+
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::fmt;
+use std::path::Path;
+
+use anyhow::{Context, bail};
+use exile_core::datapack::{
+    AreaEntry, AscendancyEntry, Choice, GemEntry, Gems, NameEntry, Names, Offer, QuestEntry,
+    QuestRewards,
+};
+use exile_core::ids::{
+    AreaId, AscendancyId, ClassId, GemId, ItemClassId, MonsterId, NpcId, OfferId, QuestId,
+};
+use serde::Serialize;
+
+use crate::config::BuildConfig;
+use crate::exceptions::Exceptions;
+
+/// 확인용 값: 한국어 추출이 영어로 바뀌었거나 열이 어긋나면 이 값이 사라진다.
+const CONFIRM_GEM_KO: &str = "화염구";
+const CONFIRM_CLIENT_STRING_KO: &str = "아이템 종류";
+const CONFIRM_AREA_KO: &str = "라이온아이 초소";
+
+/// 한국어 이름이 유일해야 하는 아이템 종류(클립보드 "아이템 종류" 줄에서 젬을 가려내는 데 쓴다).
+const GEM_ITEM_CLASSES: [&str; 2] = ["Active Skill Gem", "Support Skill Gem"];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TablesReport {
+    pub rows: BTreeMap<String, usize>,
+    pub duplicate_gem_names: Vec<(String, Vec<GemId>)>,
+}
+
+impl fmt::Display for TablesReport {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        writeln!(f, "표별 행 수:")?;
+        for (table, n) in &self.rows {
+            writeln!(f, "  {table}: {n}")?;
+        }
+        writeln!(
+            f,
+            "한국어 이름이 같은 젬 {}쌍(실패 아님, 설계 §9.1 순서로 고름):",
+            self.duplicate_gem_names.len()
+        )?;
+        for (name, ids) in &self.duplicate_gem_names {
+            let ids: Vec<&str> = ids.iter().map(GemId::as_str).collect();
+            writeln!(f, "  {name}: {}", ids.join(", "))?;
+        }
+        Ok(())
+    }
+}
+
+/// 원본 표 행. 열 이름은 추출 파일 그대로다.
+#[allow(non_snake_case)]
+mod raw {
+    use serde::Deserialize;
+    use serde::de::DeserializeOwned;
+
+    pub trait Row: DeserializeOwned {
+        fn index(&self) -> usize;
+        fn id(&self) -> Option<&str>;
+    }
+
+    macro_rules! rows {
+        ($($name:ident { $($field:ident : $ty:ty),* $(,)? } id = $id:tt;)+) => {$(
+            #[derive(Debug, Deserialize)]
+            pub struct $name {
+                #[serde(rename = "_index")]
+                pub index: usize,
+                $(pub $field: $ty,)*
+            }
+            impl Row for $name {
+                fn index(&self) -> usize { self.index }
+                fn id(&self) -> Option<&str> { rows!(@id self $id) }
+            }
+        )+};
+        (@id $s:ident yes) => { Some(&$s.Id) };
+        (@id $s:ident no) => { None };
+    }
+
+    rows! {
+        Ascendancy { Id: String, Name: String, Character: usize } id = yes;
+        BaseItemTypes { Id: String, Name: String, DropLevel: u32 } id = yes;
+        Characters { Id: String, Name: String } id = yes;
+        ClientStrings { Id: String, Text: String } id = yes;
+        ItemClasses { Id: String, Name: String } id = yes;
+        MonsterVarieties { Id: String, Name: String } id = yes;
+        NPCTalk { NPCKey: usize, QuestRewardOffersKey: Option<usize> } id = no;
+        NPCs { Id: String, Name: String } id = yes;
+        Quest { Id: String, Act: i32, Name: String } id = yes;
+        QuestRewardOffers { Id: String, QuestKey: usize } id = yes;
+        QuestRewards { RewardOffer: usize, Characters: Vec<usize>, Reward: usize } id = no;
+        SkillGems { BaseItemTypesKey: usize, IsSupport: bool, IsVaalVariant: bool } id = no;
+        WorldAreas {
+            Id: String,
+            Name: String,
+            Act: i32,
+            IsTown: bool,
+            Bosses_MonsterVarietiesKeys: Vec<usize>,
+        } id = yes;
+    }
+}
+
+use raw::Row;
+
+/// 한 표의 영어·한국어 행. 같은 `_index`가 같은 행이다.
+struct Pair<T> {
+    en: Vec<T>,
+    ko: Vec<T>,
+}
+
+impl<T: Row> Pair<T> {
+    fn load(raw_dir: &Path, table: &str) -> anyhow::Result<Self> {
+        let en = load_rows::<T>(raw_dir, "English", table)?;
+        let ko = load_rows::<T>(raw_dir, "Korean", table)?;
+        if en.len() != ko.len() {
+            bail!(
+                "{table}: 영어 {}행, 한국어 {}행으로 행 수가 다릅니다",
+                en.len(),
+                ko.len()
+            );
+        }
+        for (e, k) in en.iter().zip(&ko) {
+            if e.id() != k.id() {
+                bail!(
+                    "{table} 행 {}: 영어 Id {:?}와 한국어 Id {:?}가 다릅니다",
+                    e.index(),
+                    e.id(),
+                    k.id()
+                );
+            }
+        }
+        Ok(Self { en, ko })
+    }
+
+    fn rows(&self) -> impl Iterator<Item = (&T, &T)> {
+        self.en.iter().zip(&self.ko)
+    }
+}
+
+fn load_rows<T: Row>(raw_dir: &Path, lang: &str, table: &str) -> anyhow::Result<Vec<T>> {
+    let path = raw_dir
+        .join("tables")
+        .join(lang)
+        .join(format!("{table}.json"));
+    let text = std::fs::read_to_string(&path)
+        .with_context(|| format!("{}을 읽을 수 없습니다", path.display()))?;
+    let rows: Vec<T> = serde_json::from_str(&text)
+        .with_context(|| format!("{}을 해석할 수 없습니다", path.display()))?;
+    for (pos, row) in rows.iter().enumerate() {
+        if row.index() != pos {
+            bail!(
+                "{}: {pos}번째 행의 _index가 {}입니다",
+                path.display(),
+                row.index()
+            );
+        }
+    }
+    Ok(rows)
+}
+
+struct Tables {
+    ascendancy: Pair<raw::Ascendancy>,
+    base_item_types: Pair<raw::BaseItemTypes>,
+    characters: Pair<raw::Characters>,
+    client_strings: Pair<raw::ClientStrings>,
+    item_classes: Pair<raw::ItemClasses>,
+    monster_varieties: Pair<raw::MonsterVarieties>,
+    npc_talk: Pair<raw::NPCTalk>,
+    npcs: Pair<raw::NPCs>,
+    quest: Pair<raw::Quest>,
+    quest_reward_offers: Pair<raw::QuestRewardOffers>,
+    quest_rewards: Pair<raw::QuestRewards>,
+    skill_gems: Pair<raw::SkillGems>,
+    world_areas: Pair<raw::WorldAreas>,
+}
+
+impl Tables {
+    fn load(raw_dir: &Path) -> anyhow::Result<Self> {
+        Ok(Self {
+            ascendancy: Pair::load(raw_dir, "Ascendancy")?,
+            base_item_types: Pair::load(raw_dir, "BaseItemTypes")?,
+            characters: Pair::load(raw_dir, "Characters")?,
+            client_strings: Pair::load(raw_dir, "ClientStrings")?,
+            item_classes: Pair::load(raw_dir, "ItemClasses")?,
+            monster_varieties: Pair::load(raw_dir, "MonsterVarieties")?,
+            npc_talk: Pair::load(raw_dir, "NPCTalk")?,
+            npcs: Pair::load(raw_dir, "NPCs")?,
+            quest: Pair::load(raw_dir, "Quest")?,
+            quest_reward_offers: Pair::load(raw_dir, "QuestRewardOffers")?,
+            quest_rewards: Pair::load(raw_dir, "QuestRewards")?,
+            skill_gems: Pair::load(raw_dir, "SkillGems")?,
+            world_areas: Pair::load(raw_dir, "WorldAreas")?,
+        })
+    }
+}
+
+/// 실패를 모아 두었다가 한 번에 보고한다.
+struct Ctx<'a> {
+    errs: Vec<String>,
+    allowed_empty_ko: HashSet<(&'a str, &'a str)>,
+}
+
+impl<'a> Ctx<'a> {
+    fn new(ex: &'a Exceptions) -> Self {
+        Self {
+            errs: Vec::new(),
+            allowed_empty_ko: ex
+                .allow_empty_ko
+                .iter()
+                .map(|a| (a.table.as_str(), a.id.as_str()))
+                .collect(),
+        }
+    }
+
+    fn err(&mut self, msg: String) {
+        self.errs.push(msg);
+    }
+
+    /// 넣은 행의 한국어 이름. 비어 있고 예외 파일에 없으면 실패로 모은다.
+    fn ko(&mut self, table: &str, id: &str, ko: &str) -> String {
+        if ko.trim().is_empty() && !self.allowed_empty_ko.contains(&(table, id)) {
+            self.err(format!("{table} {id}: 한국어 이름이 비었습니다"));
+        }
+        ko.to_owned()
+    }
+
+    fn insert<K: Ord + fmt::Display, V>(
+        &mut self,
+        table: &str,
+        map: &mut BTreeMap<K, V>,
+        key: K,
+        value: V,
+    ) {
+        use std::collections::btree_map::Entry;
+        match map.entry(key) {
+            Entry::Vacant(v) => {
+                v.insert(value);
+            }
+            Entry::Occupied(o) => self.err(format!("{table}: Id {}가 두 번 나옵니다", o.key())),
+        }
+    }
+}
+
+/// `^[12]_\d+_`
+fn is_campaign_area(id: &str) -> bool {
+    let b = id.as_bytes();
+    if !matches!(b.first(), Some(b'1' | b'2')) || b.get(1) != Some(&b'_') {
+        return false;
+    }
+    let rest = &id[2..];
+    let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+    digits > 0 && rest[digits..].starts_with('_')
+}
+
+fn act(table: &str, id: &str, value: i32, ctx: &mut Ctx) -> u8 {
+    u8::try_from(value).unwrap_or_else(|_| {
+        ctx.err(format!("{table} {id}: Act {value}를 읽을 수 없습니다"));
+        0
+    })
+}
+
+/// 같은 직업을 가리키는 보상 행이 여럿일 수 있다. 직업이 비어 있는 행은 모든 직업이다.
+#[derive(Default)]
+struct Classes {
+    all: bool,
+    set: BTreeSet<ClassId>,
+}
+
+impl Classes {
+    fn merge(&mut self, other: Classes) {
+        self.all |= other.all;
+        self.set.extend(other.set);
+    }
+
+    fn into_vec(self) -> Vec<ClassId> {
+        if self.all {
+            Vec::new()
+        } else {
+            self.set.into_iter().collect()
+        }
+    }
+}
+
+struct Pending {
+    quest: QuestId,
+    npcs: Vec<NpcId>,
+    choices: BTreeMap<GemId, Classes>,
+}
+
+pub fn run(
+    raw_dir: &Path,
+    cfg: &BuildConfig,
+    ex: &Exceptions,
+    out_dir: &Path,
+) -> anyhow::Result<TablesReport> {
+    check_extract_meta(raw_dir, cfg)?;
+    let t = Tables::load(raw_dir)?;
+    let mut ctx = Ctx::new(ex);
+
+    let mut names = Names {
+        areas: BTreeMap::new(),
+        quests: BTreeMap::new(),
+        npcs: BTreeMap::new(),
+        gems: BTreeMap::new(),
+        item_classes: BTreeMap::new(),
+        characters: BTreeMap::new(),
+        ascendancies: BTreeMap::new(),
+        monsters: BTreeMap::new(),
+        client_strings: BTreeMap::new(),
+    };
+    let mut gems = Gems::new();
+    let mut area_bosses: BTreeMap<AreaId, Vec<MonsterId>> = BTreeMap::new();
+
+    // WorldAreas: 캠페인 지역. 보스 목록은 몬스터 이름 사전과 area_bosses가 쓴다.
+    let mut boss_indexes: BTreeSet<usize> = BTreeSet::new();
+    for (e, k) in t
+        .world_areas
+        .rows()
+        .filter(|(e, _)| is_campaign_area(&e.Id))
+    {
+        let ko = ctx.ko("WorldAreas", &e.Id, &k.Name);
+        let act = act("WorldAreas", &e.Id, e.Act, &mut ctx);
+        let entry = AreaEntry {
+            en: e.Name.clone(),
+            ko,
+            act,
+            is_town: e.IsTown,
+        };
+        ctx.insert(
+            "WorldAreas",
+            &mut names.areas,
+            AreaId::from(e.Id.as_str()),
+            entry,
+        );
+        let mut bosses = Vec::new();
+        for &m in &e.Bosses_MonsterVarietiesKeys {
+            match t.monster_varieties.en.get(m) {
+                Some(mv) => {
+                    boss_indexes.insert(m);
+                    bosses.push(MonsterId::from(mv.Id.as_str()));
+                }
+                None => ctx.err(format!("WorldAreas {}: 없는 몬스터 행 {m}", e.Id)),
+            }
+        }
+        area_bosses.insert(AreaId::from(e.Id.as_str()), bosses);
+    }
+
+    // MonsterVarieties: 캠페인 보스 + 예외 파일의 추가 몬스터.
+    for extra in &ex.extra_monster {
+        match t
+            .monster_varieties
+            .en
+            .iter()
+            .find(|m| m.Id == extra.monster.as_str())
+        {
+            Some(m) => {
+                boss_indexes.insert(m.index);
+            }
+            None => ctx.err(format!(
+                "extra_monster {}: 원본 표에 없습니다",
+                extra.monster
+            )),
+        }
+    }
+    for &i in &boss_indexes {
+        let (e, k) = (&t.monster_varieties.en[i], &t.monster_varieties.ko[i]);
+        let ko = ctx.ko("MonsterVarieties", &e.Id, &k.Name);
+        let entry = NameEntry {
+            en: e.Name.clone(),
+            ko,
+        };
+        ctx.insert(
+            "MonsterVarieties",
+            &mut names.monsters,
+            MonsterId::from(e.Id.as_str()),
+            entry,
+        );
+    }
+
+    // Quest: 1~10막.
+    for (e, k) in t.quest.rows().filter(|(e, _)| (1..=10).contains(&e.Act)) {
+        let ko = ctx.ko("Quest", &e.Id, &k.Name);
+        let act = act("Quest", &e.Id, e.Act, &mut ctx);
+        let entry = QuestEntry {
+            en: e.Name.clone(),
+            ko,
+            act,
+        };
+        ctx.insert(
+            "Quest",
+            &mut names.quests,
+            QuestId::from(e.Id.as_str()),
+            entry,
+        );
+    }
+
+    // NPCs: 전체.
+    for (e, k) in t.npcs.rows() {
+        let ko = ctx.ko("NPCs", &e.Id, &k.Name);
+        let entry = NameEntry {
+            en: e.Name.clone(),
+            ko,
+        };
+        ctx.insert("NPCs", &mut names.npcs, NpcId::from(e.Id.as_str()), entry);
+    }
+
+    // BaseItemTypes와 gems.json: SkillGems가 가리키고 Id에 Royale이 없는 것.
+    let mut gem_by_base: HashMap<usize, GemId> = HashMap::new();
+    for g in &t.skill_gems.en {
+        let Some(base) = t.base_item_types.en.get(g.BaseItemTypesKey) else {
+            ctx.err(format!(
+                "SkillGems 행 {}: 없는 BaseItemTypes 행 {}",
+                g.index, g.BaseItemTypesKey
+            ));
+            continue;
+        };
+        if base.Id.contains("Royale") {
+            continue;
+        }
+        let ko = ctx.ko(
+            "BaseItemTypes",
+            &base.Id,
+            &t.base_item_types.ko[base.index].Name,
+        );
+        let id = GemId::from(base.Id.as_str());
+        let entry = NameEntry {
+            en: base.Name.clone(),
+            ko,
+        };
+        ctx.insert("BaseItemTypes", &mut names.gems, id.clone(), entry);
+        let gem = GemEntry {
+            support: g.IsSupport,
+            vaal: g.IsVaalVariant,
+            required_level: base.DropLevel,
+        };
+        gems.insert(id.clone(), gem);
+        gem_by_base.insert(base.index, id);
+    }
+
+    // ItemClasses: 한국어 이름이 있는 것.
+    for (e, k) in t
+        .item_classes
+        .rows()
+        .filter(|(_, k)| !k.Name.trim().is_empty())
+    {
+        let entry = NameEntry {
+            en: e.Name.clone(),
+            ko: k.Name.clone(),
+        };
+        ctx.insert(
+            "ItemClasses",
+            &mut names.item_classes,
+            ItemClassId::from(e.Id.as_str()),
+            entry,
+        );
+    }
+
+    // Characters, Ascendancy: 전체.
+    for (e, k) in t.characters.rows() {
+        let ko = ctx.ko("Characters", &e.Id, &k.Name);
+        let entry = NameEntry {
+            en: e.Name.clone(),
+            ko,
+        };
+        ctx.insert(
+            "Characters",
+            &mut names.characters,
+            ClassId::from(e.Id.as_str()),
+            entry,
+        );
+    }
+    for (e, k) in t.ascendancy.rows() {
+        let ko = ctx.ko("Ascendancy", &e.Id, &k.Name);
+        let Some(character) = t.characters.en.get(e.Character) else {
+            ctx.err(format!(
+                "Ascendancy {}: 없는 Characters 행 {}",
+                e.Id, e.Character
+            ));
+            continue;
+        };
+        let entry = AscendancyEntry {
+            en: e.Name.clone(),
+            ko,
+            character: ClassId::from(character.Id.as_str()),
+        };
+        ctx.insert(
+            "Ascendancy",
+            &mut names.ascendancies,
+            AscendancyId::from(e.Id.as_str()),
+            entry,
+        );
+    }
+
+    // ClientStrings: 설정에 적은 것만.
+    for wanted in &cfg.client_strings {
+        match t.client_strings.rows().find(|(e, _)| &e.Id == wanted) {
+            Some((e, k)) => {
+                let ko = ctx.ko("ClientStrings", &e.Id, &k.Text);
+                let entry = NameEntry {
+                    en: e.Text.clone(),
+                    ko,
+                };
+                ctx.insert(
+                    "ClientStrings",
+                    &mut names.client_strings,
+                    e.Id.clone(),
+                    entry,
+                );
+            }
+            None => ctx.err(format!("ClientStrings {wanted}: 원본 표에 없습니다")),
+        }
+    }
+
+    // 보상 묶음: QuestRewards -> QuestRewardOffers -> Quest, Characters, BaseItemTypes(젬만).
+    let mut offer_meta: Vec<(OfferId, QuestId)> = Vec::new();
+    for o in &t.quest_reward_offers.en {
+        match t.quest.en.get(o.QuestKey) {
+            Some(q) => {
+                offer_meta.push((OfferId::from(o.Id.as_str()), QuestId::from(q.Id.as_str())))
+            }
+            None => {
+                ctx.err(format!(
+                    "QuestRewardOffers {}: 없는 Quest 행 {}",
+                    o.Id, o.QuestKey
+                ));
+                offer_meta.push((OfferId::from(o.Id.as_str()), QuestId::from("")));
+            }
+        }
+    }
+    let mut offer_npcs: HashMap<usize, BTreeSet<NpcId>> = HashMap::new();
+    for talk in &t.npc_talk.en {
+        let Some(offer) = talk.QuestRewardOffersKey else {
+            continue;
+        };
+        match t.npcs.en.get(talk.NPCKey) {
+            Some(npc) => {
+                offer_npcs
+                    .entry(offer)
+                    .or_default()
+                    .insert(NpcId::from(npc.Id.as_str()));
+            }
+            None => ctx.err(format!(
+                "NPCTalk 행 {}: 없는 NPCs 행 {}",
+                talk.index, talk.NPCKey
+            )),
+        }
+    }
+    let npcs_of = |offer: usize| -> Vec<NpcId> {
+        offer_npcs
+            .get(&offer)
+            .map(|s| s.iter().cloned().collect())
+            .unwrap_or_default()
+    };
+
+    let mut pending: BTreeMap<OfferId, Pending> = BTreeMap::new();
+    for r in &t.quest_rewards.en {
+        let Some(gem) = gem_by_base.get(&r.Reward) else {
+            continue;
+        };
+        let Some((offer_id, quest)) = offer_meta.get(r.RewardOffer) else {
+            ctx.err(format!(
+                "QuestRewards 행 {}: 없는 QuestRewardOffers 행 {}",
+                r.index, r.RewardOffer
+            ));
+            continue;
+        };
+        let mut classes = Classes {
+            all: r.Characters.is_empty(),
+            set: BTreeSet::new(),
+        };
+        for &c in &r.Characters {
+            match t.characters.en.get(c) {
+                Some(ch) => {
+                    classes.set.insert(ClassId::from(ch.Id.as_str()));
+                }
+                None => ctx.err(format!(
+                    "QuestRewards 행 {}: 없는 Characters 행 {c}",
+                    r.index
+                )),
+            }
+        }
+        pending
+            .entry(offer_id.clone())
+            .or_insert_with(|| Pending {
+                quest: quest.clone(),
+                npcs: npcs_of(r.RewardOffer),
+                choices: BTreeMap::new(),
+            })
+            .choices
+            .entry(gem.clone())
+            .or_default()
+            .merge(classes);
+    }
+
+    // quest_rule은 조인 뒤에 적용한다.
+    for rule in &ex.quest_rule {
+        let in_quest: Vec<OfferId> = pending
+            .iter()
+            .filter(|(_, p)| p.quest == rule.quest)
+            .map(|(id, _)| id.clone())
+            .collect();
+        if rule.skip == Some(true) {
+            for id in in_quest {
+                pending.remove(&id);
+            }
+            continue;
+        }
+        let Some(target) = &rule.target_offer else {
+            continue;
+        };
+        let Some(target_index) = offer_meta.iter().position(|(id, _)| id == target) else {
+            ctx.err(format!(
+                "quest_rule {}: 원본 QuestRewardOffers에 {target}가 없습니다",
+                rule.quest
+            ));
+            continue;
+        };
+        if offer_meta[target_index].1 != rule.quest {
+            ctx.err(format!(
+                "quest_rule {}: {target}는 퀘스트 {}의 묶음입니다",
+                rule.quest, offer_meta[target_index].1
+            ));
+            continue;
+        }
+        let mut moved: Vec<(GemId, Classes)> = Vec::new();
+        for id in in_quest.iter().filter(|id| *id != target) {
+            let Some(p) = pending.get_mut(id) else {
+                continue;
+            };
+            let picked: Vec<GemId> = p
+                .choices
+                .keys()
+                .filter(|g| rule.gems.is_empty() || rule.gems.contains(g))
+                .cloned()
+                .collect();
+            for g in picked {
+                if let Some(c) = p.choices.remove(&g) {
+                    moved.push((g, c));
+                }
+            }
+            if p.choices.is_empty() {
+                pending.remove(id);
+            }
+        }
+        if moved.is_empty() {
+            continue;
+        }
+        let dest = pending.entry(target.clone()).or_insert_with(|| Pending {
+            quest: rule.quest.clone(),
+            npcs: npcs_of(target_index),
+            choices: BTreeMap::new(),
+        });
+        for (g, c) in moved {
+            dest.choices.entry(g).or_default().merge(c);
+        }
+    }
+
+    let mut offers: BTreeMap<OfferId, Offer> = BTreeMap::new();
+    for (id, p) in pending {
+        if !names.quests.contains_key(&p.quest) {
+            ctx.err(format!(
+                "보상 묶음 {id}: 퀘스트 {}가 이름 사전에 없습니다",
+                p.quest
+            ));
+        }
+        offers.insert(
+            id,
+            Offer {
+                quest: p.quest,
+                npcs: p.npcs,
+                choices: p
+                    .choices
+                    .into_iter()
+                    .map(|(gem, classes)| Choice {
+                        gem,
+                        classes: classes.into_vec(),
+                    })
+                    .collect(),
+            },
+        );
+    }
+    let rewards = QuestRewards { offers };
+
+    // 검사.
+    for err in ex.validate(&names) {
+        ctx.err(format!("exceptions.toml: {err}"));
+    }
+    unique_en(
+        "Characters",
+        names
+            .characters
+            .iter()
+            .map(|(id, e)| (id.as_str(), e.en.as_str())),
+        &mut ctx,
+    );
+    unique_en(
+        "Ascendancy",
+        names
+            .ascendancies
+            .iter()
+            .map(|(id, e)| (id.as_str(), e.en.as_str())),
+        &mut ctx,
+    );
+    for class in GEM_ITEM_CLASSES {
+        match names.item_classes.get(&ItemClassId::from(class)) {
+            None => ctx.err(format!(
+                "ItemClasses {class}: 한국어 이름이 있는 행이 없습니다"
+            )),
+            Some(entry) => {
+                let same: Vec<&str> = names
+                    .item_classes
+                    .iter()
+                    .filter(|(_, e)| e.ko == entry.ko)
+                    .map(|(id, _)| id.as_str())
+                    .collect();
+                if same.len() > 1 {
+                    ctx.err(format!(
+                        "ItemClasses {class}: 한국어 이름 {:?}이 {}에도 쓰입니다",
+                        entry.ko,
+                        same.join(", ")
+                    ));
+                }
+            }
+        }
+    }
+    if !names.gems.values().any(|e| e.ko == CONFIRM_GEM_KO) {
+        ctx.err(format!(
+            "확인용 값 {CONFIRM_GEM_KO:?}이 한국어 젬 이름에 없습니다"
+        ));
+    }
+    if !names
+        .client_strings
+        .values()
+        .any(|e| e.ko == CONFIRM_CLIENT_STRING_KO)
+    {
+        ctx.err(format!(
+            "확인용 값 {CONFIRM_CLIENT_STRING_KO:?}이 한국어 ClientStrings에 없습니다"
+        ));
+    }
+    if !names.areas.values().any(|e| e.ko == CONFIRM_AREA_KO) {
+        ctx.err(format!(
+            "확인용 값 {CONFIRM_AREA_KO:?}이 한국어 지역 이름에 없습니다"
+        ));
+    }
+
+    if !ctx.errs.is_empty() {
+        let mut msg = format!("tables 실패({}건):", ctx.errs.len());
+        for e in &ctx.errs {
+            msg.push_str("\n  - ");
+            msg.push_str(e);
+        }
+        bail!(msg);
+    }
+
+    let mut by_ko: BTreeMap<&str, Vec<GemId>> = BTreeMap::new();
+    for (id, e) in &names.gems {
+        by_ko.entry(&e.ko).or_default().push(id.clone());
+    }
+    let duplicate_gem_names = by_ko
+        .into_iter()
+        .filter(|(_, ids)| ids.len() > 1)
+        .map(|(name, ids)| (name.to_owned(), ids))
+        .collect();
+
+    let rows = BTreeMap::from([
+        ("WorldAreas".to_owned(), names.areas.len()),
+        ("Quest".to_owned(), names.quests.len()),
+        ("NPCs".to_owned(), names.npcs.len()),
+        ("BaseItemTypes".to_owned(), names.gems.len()),
+        ("ItemClasses".to_owned(), names.item_classes.len()),
+        ("Characters".to_owned(), names.characters.len()),
+        ("Ascendancy".to_owned(), names.ascendancies.len()),
+        ("MonsterVarieties".to_owned(), names.monsters.len()),
+        ("ClientStrings".to_owned(), names.client_strings.len()),
+        ("QuestRewards".to_owned(), rewards.offers.len()),
+    ]);
+
+    write_json(&out_dir.join("game/names.json"), &names)?;
+    write_json(&out_dir.join("game/quest_rewards.json"), &rewards)?;
+    write_json(&out_dir.join("game/gems.json"), &gems)?;
+    write_json(&out_dir.join("build-cache/area_bosses.json"), &area_bosses)?;
+
+    Ok(TablesReport {
+        rows,
+        duplicate_gem_names,
+    })
+}
+
+fn unique_en<'a>(table: &str, rows: impl Iterator<Item = (&'a str, &'a str)>, ctx: &mut Ctx) {
+    let mut seen: HashMap<&str, &str> = HashMap::new();
+    for (id, en) in rows {
+        if let Some(first) = seen.insert(en, id) {
+            ctx.err(format!(
+                "{table}: 영어 이름 {en:?}이 {first}와 {id}에 중복입니다"
+            ));
+        }
+    }
+}
+
+/// 존재와 `patch` 일치만 검사한다.
+fn check_extract_meta(raw_dir: &Path, cfg: &BuildConfig) -> anyhow::Result<()> {
+    let path = raw_dir.join("extract-meta.json");
+    let text = std::fs::read_to_string(&path)
+        .with_context(|| format!("{}을 읽을 수 없습니다", path.display()))?;
+    let meta: serde_json::Value = serde_json::from_str(&text)
+        .with_context(|| format!("{}을 해석할 수 없습니다", path.display()))?;
+    match meta.get("patch").and_then(|p| p.as_str()) {
+        Some(p) if p == cfg.patch => Ok(()),
+        other => bail!(
+            "{}: patch가 {other:?}이고 빌드 설정은 {:?}입니다",
+            path.display(),
+            cfg.patch
+        ),
+    }
+}
+
+/// 키 순서가 정해진 맵을 `to_string_pretty`로 쓰고 줄바꿈 하나로 끝낸다.
+fn write_json<T: Serialize>(path: &Path, value: &T) -> anyhow::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)
+            .with_context(|| format!("{}을 만들 수 없습니다", dir.display()))?;
+    }
+    let mut text = serde_json::to_string_pretty(value)?;
+    text.push('\n');
+    std::fs::write(path, text).with_context(|| format!("{}을 쓸 수 없습니다", path.display()))
+}

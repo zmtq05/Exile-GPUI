@@ -1,0 +1,17 @@
+[
+  {
+    "_index": 0,
+    "Id": "Metadata/NPC/Act1/Tarkleigh",
+    "Name": "Tarkleigh"
+  },
+  {
+    "_index": 1,
+    "Id": "Metadata/NPC/Act1/Nessa",
+    "Name": "Nessa"
+  },
+  {
+    "_index": 2,
+    "Id": "Metadata/NPC/Info/TutorialNPC",
+    "Name": "Tutorial NPC"
+  }
+]
