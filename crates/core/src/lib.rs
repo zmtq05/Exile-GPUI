@@ -3,6 +3,7 @@ pub mod geometry;
 pub mod guide;
 pub mod ids;
 pub mod input;
+pub mod log;
 pub mod patch;
 pub mod settings;
 
