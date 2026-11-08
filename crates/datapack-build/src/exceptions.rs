@@ -35,6 +35,8 @@ pub struct Exceptions {
     #[serde(default)]
     pub extra_monster: Vec<ExtraMonster>,
     #[serde(default)]
+    pub extra_area: Vec<ExtraArea>,
+    #[serde(default)]
     pub monster_name: Vec<MonsterName>,
     #[serde(default)]
     pub korean_search_gem: Vec<KoreanSearchGem>,
@@ -79,6 +81,13 @@ pub struct ExtraMonster {
     pub checked_on: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExtraArea {
+    pub area: AreaId,
+    pub reason: String,
+    pub checked_on: String,
+}
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MonsterName {
@@ -183,6 +192,18 @@ impl Exceptions {
                 errs.push(format!("{at}: 없는 몬스터 Id"));
             }
         }
+        for (i, r) in self.extra_area.iter().enumerate() {
+            let at = format!("extra_area[{i}] ({})", r.area);
+            common(&at, &r.reason, &r.checked_on, &mut errs);
+            if !names.areas.contains_key(&r.area) {
+                errs.push(format!("{at}: 원본 WorldAreas에 없는 지역 Id"));
+            }
+        }
+        duplicates(
+            "extra_area",
+            self.extra_area.iter().map(|r| &r.area),
+            &mut errs,
+        );
         duplicates(
             "extra_monster",
             self.extra_monster.iter().map(|r| &r.monster),

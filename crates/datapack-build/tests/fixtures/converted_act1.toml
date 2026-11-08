@@ -1,0 +1,82 @@
+[meta]
+format_version = 1
+act = 1
+datapack_min = "3.29"
+
+[[section]]
+id = "a1"
+
+  [[section.step]]
+  id = "a1.1_1_1.a0ea7d"
+  target_area = "1_1_1" # 황혼의 해안 / The Twilight Strand
+  text = "Find and kill {monster}"
+  refs = { monster = "monster:Metadata/Monsters/ZombieBoss/ZombieBossHillockNormal" }
+
+  [[section.step]]
+  id = "a1.1_1_town.7d9200"
+  target_area = "1_1_town" # 라이온아이 초소 / Lioneye's Watch
+  text = "➞ {area}"
+  refs = { area = "area:1_1_town" }
+
+  [[section.step]]
+  id = "a1.1_1_town.a64efd"
+  target_area = "1_1_town" # 라이온아이 초소 / Lioneye's Watch
+  text = "Hand in {quest}"
+  refs = { quest = "quest:a1q1" }
+  quest = "a1q1"
+  reward_offers = ["a1q1"]
+
+  [[section.step]]
+  id = "a1.1_1_2.896254"
+  target_area = "1_1_2" # 해안 지대 / The Coast
+  text = "➞ {area}"
+  refs = { area = "area:1_1_2" }
+
+  [[section.step]]
+  id = "a1.1_1_2.6b4e7a"
+  target_area = "1_1_2" # 해안 지대 / The Coast
+  when = { league_start = true }
+  text = "Get Waypoint"
+  icons = ["waypoint"]
+
+  [[section.step]]
+  id = "a1.1_1_3.5ea458"
+  target_area = "1_1_3" # 갯벌 / The Mud Flats
+  text = "➞ {area}"
+  refs = { area = "area:1_1_3" }
+
+  [[section.step]]
+  id = "a1.1_1_3.4a5909"
+  target_area = "1_1_3" # 갯벌 / The Mud Flats
+  text = "Find 3xGlyph"
+  sub = ["Little streams connect the 3 Rhoa nests", "Usually form a triangle, but will rarely form a line"]
+
+  [[section.step]]
+  id = "a1.1_1_4_1.f65b98"
+  target_area = "1_1_4_1" # 물에 잠긴 길 / The Submerged Passage
+  text = "➞ {area}"
+  refs = { area = "area:1_1_4_1" }
+
+  [[section.step]]
+  id = "a1.1_1_2.c498df"
+  target_area = "1_1_2" # 해안 지대 / The Coast
+  when = { league_start = true }
+  text = "Waypoint ➞ {area}"
+  refs = { area = "area:1_1_2" }
+  icons = ["waypoint"]
+
+  [[section.step]]
+  id = "a1.1_1_2a.61824b"
+  target_area = "1_1_2a" # 물결 섬 / The Tidal Island
+  when = { league_start = true }
+  text = "➞ {area}"
+  refs = { area = "area:1_1_2a" }
+
+  [[section.step]]
+  id = "a1.1_1_2a.62dcbc"
+  target_area = "1_1_2a" # 물결 섬 / The Tidal Island
+  when = { league_start = true }
+  text = "Find and kill {monster}, take Medicine Chest"
+  refs = { monster = "monster:Metadata/Monsters/Cannibal/CannibalMaleBossHailrake" }
+  sub = ["Go", "If you find a ledge, turn around and go", "Recommended Level: 4"]
+  icons = ["dir_6", "dir_2"]

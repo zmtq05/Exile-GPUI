@@ -314,13 +314,11 @@ pub fn run(
     let mut gems = Gems::new();
     let mut area_bosses: BTreeMap<AreaId, Vec<MonsterId>> = BTreeMap::new();
 
-    // WorldAreas: 캠페인 지역. 보스 목록은 몬스터 이름 사전과 area_bosses가 쓴다.
+    // WorldAreas: 캠페인 + 명시한 추가 지역. 같은 한국어 검사와 보스 수집을 적용한다.
     let mut boss_indexes: BTreeSet<usize> = BTreeSet::new();
-    for (e, k) in t
-        .world_areas
-        .rows()
-        .filter(|(e, _)| is_campaign_area(&e.Id))
-    {
+    for (e, k) in t.world_areas.rows().filter(|(e, _)| {
+        is_campaign_area(&e.Id) || ex.extra_area.iter().any(|r| r.area.as_str() == e.Id)
+    }) {
         let ko = ctx.ko("WorldAreas", &e.Id, &k.Name);
         let act = act("WorldAreas", &e.Id, e.Act, &mut ctx);
         let entry = AreaEntry {

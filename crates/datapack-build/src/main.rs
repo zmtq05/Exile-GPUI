@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use datapack_build::{config, exceptions, tables};
+use datapack_build::{config, convert_route, exceptions, tables};
 
 #[derive(Debug, Parser)]
 #[command(name = "datapack-build", about = "Exile-GPUI 데이터 팩 빌드 도구")]
@@ -26,6 +26,8 @@ struct Cli {
 enum Command {
     /// 추출한 표를 조인해 `game/*.json`과 `build-cache/area_bosses.json`을 만든다.
     Tables,
+    /// 경로 JSON을 git에서 비교할 가이드 TOML로 변환한다. guide/는 건드리지 않는다.
+    ConvertRoute,
 }
 
 fn main() -> ExitCode {
@@ -52,6 +54,10 @@ fn run(cli: Cli) -> anyhow::Result<()> {
             let report = tables::run(&raw_dir, &cfg, &ex, &out_dir)?;
             println!("{report}");
             println!("출력: {}", out_dir.display());
+        }
+        Command::ConvertRoute => {
+            let ex = exceptions::load(&cli.repo)?;
+            convert_route::run(&cli.build_dir, &cli.repo, &cfg.patch, &ex)?;
         }
     }
     Ok(())

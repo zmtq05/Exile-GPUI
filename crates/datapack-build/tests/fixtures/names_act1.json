@@ -1,0 +1,16 @@
+{
+  "WorldAreas": {
+    "1_1_1":{"en":"The Twilight Strand","ko":"황혼의 해안","act":1,"is_town":false},
+    "1_1_town":{"en":"Lioneye's Watch","ko":"라이온아이 초소","act":1,"is_town":true},
+    "1_1_2":{"en":"The Coast","ko":"해안 지대","act":1,"is_town":false},
+    "1_1_3":{"en":"The Mud Flats","ko":"갯벌","act":1,"is_town":false},
+    "1_1_4_1":{"en":"The Submerged Passage","ko":"물에 잠긴 길","act":1,"is_town":false},
+    "1_1_2a":{"en":"The Tidal Island","ko":"물결 섬","act":1,"is_town":false}
+  },
+  "Quest":{"a1q1":{"en":"Enemy at the Gate","ko":"눈 앞의 적","act":1}},
+  "MonsterVarieties":{
+    "Metadata/Monsters/ZombieBoss/ZombieBossHillockNormal":{"en":"Hillock","ko":"힐록"},
+    "Metadata/Monsters/Cannibal/CannibalMaleBossHailrake":{"en":"Hailrake","ko":"우박 갈퀴"}
+  },
+  "NPCs":{},"BaseItemTypes":{},"ItemClasses":{},"Characters":{},"Ascendancy":{},"ClientStrings":{}
+}

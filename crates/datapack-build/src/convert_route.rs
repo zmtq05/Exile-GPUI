@@ -1,0 +1,525 @@
+//! exile-leveling 경로를 유지관리자가 diff로 검토하는 TOML로 변환한다.
+//! `guide/`는 읽지도 쓰지도 않는다. 필드 순서와 이스케이프는 여기서 고정한다.
+
+use std::collections::BTreeMap;
+use std::fmt::Write;
+use std::path::Path;
+
+use anyhow::{Context, bail};
+use exile_core::datapack::{Names, QuestRewards};
+use exile_core::guide::conditions::{Bandit, When};
+use exile_core::ids::{AreaId, MonsterId, OfferId, QuestId};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use unicode_normalization::UnicodeNormalization;
+
+use crate::exceptions::Exceptions;
+
+pub type ConvertError = anyhow::Error;
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RouteJson {
+    pub act: u8,
+    pub commit: String,
+    pub lines: Vec<RouteLine>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RouteLine {
+    pub line: u32,
+    pub kind: LineKind,
+    pub cond: Option<RouteCond>,
+    pub parts: Vec<Value>,
+    pub area_after: AreaId,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LineKind {
+    Step,
+    Sub,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RouteCond {
+    pub symbol: String,
+    pub negate: bool,
+}
+
+const BANDITS: [Bandit; 4] = [Bandit::None, Bandit::Alira, Bandit::Kraityn, Bandit::Oak];
+
+fn normalized(s: &str) -> String {
+    s.nfc().collect()
+}
+
+/// 정규 JSON: NFC, 문장 양끝 공백 제거, 정렬된 키와 밴딧, 없는 축은 null.
+pub fn step_id_hash(
+    text: &str,
+    sub: &[String],
+    refs: &BTreeMap<String, String>,
+    when: &When,
+) -> String {
+    let refs: BTreeMap<_, _> = refs
+        .iter()
+        .map(|(k, v)| (normalized(k), normalized(v)))
+        .collect();
+    let bandit = when.bandit.as_ref().map(|set| {
+        BANDITS
+            .into_iter()
+            .filter(|b| set.contains(b))
+            .collect::<Vec<_>>()
+    });
+    let canonical = json!({
+        "text": normalized(text.trim()),
+        "sub": sub.iter().map(|s| normalized(s.trim())).collect::<Vec<_>>(),
+        "refs": refs,
+        "when": {"bandit": bandit, "league_start": when.league_start, "library": when.library},
+    });
+    let digest = Sha256::digest(serde_json::to_vec(&canonical).expect("JSON values serialize"));
+    format!("{:02x}{:02x}{:02x}", digest[0], digest[1], digest[2])
+}
+
+fn condition(cond: Option<&RouteCond>) -> Result<When, ConvertError> {
+    let mut when = When::default();
+    let Some(c) = cond else { return Ok(when) };
+    match c.symbol.as_str() {
+        "LEAGUE_START" => when.league_start = Some(!c.negate),
+        "LIBRARY" => when.library = Some(!c.negate),
+        symbol => {
+            let selected = match symbol {
+                "BANDIT_KILL" => Bandit::None,
+                "BANDIT_ALIRA" => Bandit::Alira,
+                "BANDIT_KRAITYN" => Bandit::Kraityn,
+                "BANDIT_OAK" => Bandit::Oak,
+                _ => bail!("알 수 없는 조건: {symbol}"),
+            };
+            when.bandit = Some(
+                BANDITS
+                    .into_iter()
+                    .filter(|b| (*b == selected) != c.negate)
+                    .collect(),
+            );
+        }
+    }
+    Ok(when)
+}
+
+#[derive(Default)]
+struct ConvertedStep {
+    area: Option<AreaId>,
+    when: When,
+    text: String,
+    refs: BTreeMap<String, String>,
+    sub: Vec<String>,
+    icons: Vec<String>,
+    quest: Option<QuestId>,
+    offers: Vec<OfferId>,
+}
+
+impl ConvertedStep {
+    fn reference(&mut self, kind: &str, id: &str) -> String {
+        let mut key = kind.to_owned();
+        let mut suffix = 2;
+        while self.refs.contains_key(&key) {
+            key = format!("{kind}{suffix}");
+            suffix += 1;
+        }
+        self.refs
+            .insert(key.clone(), normalized(&format!("{kind}:{id}")));
+        format!("{{{key}}}")
+    }
+    fn icon(&mut self, icon: &str) {
+        if !self.icons.iter().any(|i| i == icon) {
+            self.icons.push(icon.to_owned());
+        }
+    }
+}
+
+struct Inputs<'a> {
+    act: u8,
+    names: &'a Names,
+    rewards: &'a QuestRewards,
+    bosses: &'a BTreeMap<AreaId, Vec<MonsterId>>,
+    ex: &'a Exceptions,
+}
+
+fn field<'a>(part: &'a Value, name: &str) -> Result<&'a str, ConvertError> {
+    part.get(name)
+        .and_then(Value::as_str)
+        .with_context(|| format!("조각에 문자열 {name}이 없습니다: {part}"))
+}
+
+fn literal(text: &str) -> String {
+    text.replace('{', "{{").replace('}', "}}")
+}
+
+fn render_line(
+    line: &RouteLine,
+    step: &mut ConvertedStep,
+    inputs: &Inputs<'_>,
+    warnings: &mut Vec<String>,
+) -> Result<String, ConvertError> {
+    let mut text = String::new();
+    for part in &line.parts {
+        if let Some(s) = part.as_str() {
+            let (s, comment) = s.split_once('#').map_or((s, false), |(s, _)| (s, true));
+            text.push_str(&literal(s));
+            if comment {
+                break;
+            }
+            continue;
+        }
+        let kind = field(part, "type")?;
+        let fragment = match kind {
+            "enter" | "area" => step.reference("area", field(part, "areaId")?),
+            "waypoint_use" | "logout" | "portal_use" => {
+                let (icon, label, key) = match kind {
+                    "waypoint_use" => ("waypoint", "Waypoint", "dstAreaId"),
+                    "logout" => ("logout", "Logout", "areaId"),
+                    _ => ("portal", "Portal", "dstAreaId"),
+                };
+                step.icon(icon);
+                format!("{label} ➞ {}", step.reference("area", field(part, key)?))
+            }
+            "waypoint" | "waypoint_get" => {
+                step.icon("waypoint");
+                "Waypoint".into()
+            }
+            "portal_set" => {
+                step.icon("portal");
+                "Portal".into()
+            }
+            "kill" => {
+                let name = field(part, "value")?;
+                let candidates: Vec<_> = inputs
+                    .names
+                    .monsters
+                    .iter()
+                    .filter(|(_, n)| n.en == name)
+                    .map(|(id, _)| id)
+                    .collect();
+                let selected = if candidates.len() == 1 {
+                    candidates.first().copied()
+                } else {
+                    let in_area: Vec<_> = candidates
+                        .iter()
+                        .copied()
+                        .filter(|id| {
+                            inputs
+                                .bosses
+                                .get(step.area.as_ref().expect("step area"))
+                                .is_some_and(|bosses| bosses.contains(id))
+                        })
+                        .collect();
+                    if in_area.len() == 1 {
+                        in_area.first().copied()
+                    } else {
+                        inputs
+                            .ex
+                            .monster_name
+                            .iter()
+                            .find(|e| e.name == name && Some(&e.area) == step.area.as_ref())
+                            .map(|e| &e.monster)
+                    }
+                };
+                if let Some(id) = selected {
+                    step.reference("monster", id.as_str())
+                } else {
+                    warnings.push(format!(
+                        "줄 {}: 몬스터 이름을 확정하지 못했습니다: {name}",
+                        line.line
+                    ));
+                    literal(name)
+                }
+            }
+            "quest" => {
+                let quest = QuestId::from(field(part, "questId")?);
+                let explicit: Vec<OfferId> = serde_json::from_value(
+                    part.get("rewardOffers")
+                        .cloned()
+                        .unwrap_or_else(|| json!([])),
+                )?;
+                let has_explicit = !explicit.is_empty();
+                let offers = if has_explicit {
+                    explicit
+                } else {
+                    inputs
+                        .rewards
+                        .offers
+                        .iter()
+                        .filter(|(_, o)| o.quest == quest)
+                        .map(|(id, _)| id.clone())
+                        .collect()
+                };
+                let mut kept = 0;
+                for id in offers {
+                    if !inputs.rewards.offers.contains_key(&id) {
+                        warnings.push(format!(
+                            "act {} line {}: offer {id} has no gem rewards, dropped",
+                            inputs.act, line.line
+                        ));
+                        continue;
+                    }
+                    kept += 1;
+                    if !step.offers.contains(&id) {
+                        step.offers.push(id);
+                    }
+                }
+                if has_explicit
+                    && kept == 0
+                    && inputs.rewards.offers.values().any(|o| o.quest == quest)
+                {
+                    bail!("퀘스트 {quest}에 젬 보상이 있지만 지정한 묶음은 모두 알 수 없습니다");
+                }
+                step.offers.sort();
+                if step.quest.as_ref().is_some_and(|q| q != &quest) {
+                    bail!("한 단계의 퀘스트가 서로 다릅니다");
+                }
+                step.quest = Some(quest.clone());
+                step.reference("quest", quest.as_str())
+            }
+            "arena" | "quest_text" | "generic" => literal(field(part, "value")?),
+            "trial" => {
+                step.icon("trial");
+                "Trial of Ascendancy".into()
+            }
+            "ascend" => {
+                step.icon("trial");
+                format!("Ascend ({})", literal(field(part, "version")?))
+            }
+            "crafting" => {
+                step.icon("crafting");
+                let recipes: Vec<String> = serde_json::from_value(
+                    part.get("crafting_recipes")
+                        .cloned()
+                        .context("crafting_recipes가 없습니다")?,
+                )?;
+                format!("Crafting: {}", literal(&recipes.join(", ")))
+            }
+            "dir" => {
+                let index = part
+                    .get("dirIndex")
+                    .and_then(Value::as_u64)
+                    .filter(|i| *i < 8)
+                    .context("dirIndex는 0..7이어야 합니다")?;
+                step.icon(&format!("dir_{index}"));
+                String::new()
+            }
+            _ => bail!("지원하지 않는 조각: {kind}"),
+        };
+        text.push_str(&fragment);
+    }
+    Ok(normalized(text.trim()))
+}
+
+/// 모든 입력을 명시적으로 받아 같은 바이트를 만든다. 보스 목록은 빌드 전용 캐시다.
+pub fn convert_act(
+    route: &RouteJson,
+    names: &Names,
+    rewards: &QuestRewards,
+    bosses: &BTreeMap<AreaId, Vec<MonsterId>>,
+    ex: &Exceptions,
+) -> Result<(String, Vec<String>), ConvertError> {
+    let inputs = Inputs {
+        act: route.act,
+        names,
+        rewards,
+        bosses,
+        ex,
+    };
+    let mut steps: Vec<ConvertedStep> = Vec::new();
+    let mut warnings = Vec::new();
+    let mut parent = None;
+    for line in &route.lines {
+        let when = condition(line.cond.as_ref())?;
+        let (index, is_step) = if line.kind == LineKind::Step {
+            let index = steps.len();
+            parent = Some(index);
+            steps.push(ConvertedStep {
+                area: Some(line.area_after.clone()),
+                when,
+                ..Default::default()
+            });
+            (index, true)
+        } else {
+            let parent = parent.context("첫 단계 앞에 하위 줄이 있습니다")?;
+            if steps[parent].when == when {
+                (parent, false)
+            } else {
+                let index = steps.len();
+                steps.push(ConvertedStep {
+                    area: steps[parent].area.clone(),
+                    when,
+                    ..Default::default()
+                });
+                warnings.push(format!(
+                    "act {} line {}: conditional sub promoted to step",
+                    route.act, line.line
+                ));
+                (index, true)
+            }
+        };
+        let step = &mut steps[index];
+        let text = render_line(line, step, &inputs, &mut warnings)
+            .with_context(|| format!("{}막 줄 {}", route.act, line.line))?;
+        if is_step {
+            step.text = text;
+        } else {
+            step.sub.push(text);
+        }
+    }
+    let mut out = format!(
+        "[meta]\nformat_version = 1\nact = {}\ndatapack_min = \"3.29\"\n\n[[section]]\nid = \"a{}\"\n",
+        route.act, route.act
+    );
+    let mut ids = BTreeMap::<String, usize>::new();
+    for step in steps {
+        let area = step.area.as_ref().expect("step area");
+        let name = names
+            .areas
+            .get(area)
+            .with_context(|| format!("알 수 없는 지역: {area}"))?;
+        let base = format!(
+            "a{}.{}.{}",
+            route.act,
+            area,
+            step_id_hash(&step.text, &step.sub, &step.refs, &step.when)
+        );
+        let count = ids.entry(base.clone()).or_default();
+        *count += 1;
+        let id = if *count == 1 {
+            base
+        } else {
+            format!("{base}.{count}")
+        };
+        write!(
+            out,
+            "\n  [[section.step]]\n  id = {}\n  target_area = {} # {} / {}\n",
+            quoted(&id),
+            quoted(area.as_str()),
+            name.ko.replace(['\n', '\r'], " "),
+            name.en.replace(['\n', '\r'], " ")
+        )?;
+        let mut when = Vec::new();
+        if let Some(bandits) = &step.when.bandit {
+            when.push(format!(
+                "bandit = {}",
+                array(bandits.iter().map(|b| match b {
+                    Bandit::None => "none",
+                    Bandit::Alira => "alira",
+                    Bandit::Kraityn => "kraityn",
+                    Bandit::Oak => "oak",
+                }))
+            ));
+        }
+        if let Some(v) = step.when.league_start {
+            when.push(format!("league_start = {v}"));
+        }
+        if let Some(v) = step.when.library {
+            when.push(format!("library = {v}"));
+        }
+        if !when.is_empty() {
+            writeln!(out, "  when = {{ {} }}", when.join(", "))?;
+        }
+        writeln!(out, "  text = {}", quoted(&step.text))?;
+        if !step.refs.is_empty() {
+            writeln!(
+                out,
+                "  refs = {{ {} }}",
+                step.refs
+                    .iter()
+                    .map(|(k, v)| format!("{k} = {}", quoted(v)))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )?;
+        }
+        if !step.sub.is_empty() {
+            writeln!(
+                out,
+                "  sub = {}",
+                array(step.sub.iter().map(String::as_str))
+            )?;
+        }
+        if !step.icons.is_empty() {
+            writeln!(
+                out,
+                "  icons = {}",
+                array(step.icons.iter().map(String::as_str))
+            )?;
+        }
+        if let Some(q) = step.quest {
+            writeln!(out, "  quest = {}", quoted(q.as_str()))?;
+        }
+        if !step.offers.is_empty() {
+            writeln!(
+                out,
+                "  reward_offers = {}",
+                array(step.offers.iter().map(OfferId::as_str))
+            )?;
+        }
+    }
+    Ok((out, warnings))
+}
+
+fn quoted(text: &str) -> String {
+    let mut out = String::from("\"");
+    for ch in text.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if c <= '\u{1f}' || c == '\u{7f}' => {
+                write!(out, "\\u{:04X}", c as u32).expect("String write");
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+fn array<'a>(items: impl Iterator<Item = &'a str>) -> String {
+    format!("[{}]", items.map(quoted).collect::<Vec<_>>().join(", "))
+}
+
+fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> anyhow::Result<T> {
+    let bytes =
+        std::fs::read(path).with_context(|| format!("{}을 읽을 수 없습니다", path.display()))?;
+    serde_json::from_slice(&bytes)
+        .with_context(|| format!("{}을 해석할 수 없습니다", path.display()))
+}
+
+/// 1~10막을 변환한 뒤 converted/에 덮어쓴다. 입력 오류 때 일부만 갱신하지 않는다.
+pub fn run(build_dir: &Path, repo: &Path, patch: &str, ex: &Exceptions) -> anyhow::Result<()> {
+    let staging = build_dir.join("pack-staging").join(patch);
+    let names = read_json(&staging.join("game/names.json"))?;
+    let rewards = read_json(&staging.join("game/quest_rewards.json"))?;
+    let bosses = read_json(&staging.join("build-cache/area_bosses.json"))?;
+    let mut converted = Vec::new();
+    let mut warning_count = 0;
+    for act in 1..=10 {
+        let route: RouteJson = read_json(&build_dir.join(format!("routes/act-{act}.json")))?;
+        if route.act != act {
+            bail!("act-{act}.json의 act가 {}입니다", route.act);
+        }
+        let (text, warnings) = convert_act(&route, &names, &rewards, &bosses, ex)?;
+        warning_count += warnings.len();
+        for warning in warnings {
+            eprintln!("경고: {act}막 {warning}");
+        }
+        println!("{act}막: {} 단계", text.matches("[[section.step]]").count());
+        converted.push((act, text));
+    }
+    let out_dir = repo.join("tools/datapack/converted");
+    std::fs::create_dir_all(&out_dir)?;
+    for (act, text) in converted {
+        std::fs::write(out_dir.join(format!("act-{act}.toml")), text)?;
+    }
+    println!("경고: {warning_count}개\n출력: {}", out_dir.display());
+    Ok(())
+}

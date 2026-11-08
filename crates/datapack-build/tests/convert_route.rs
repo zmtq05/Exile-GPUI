@@ -1,0 +1,381 @@
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use datapack_build::convert_route::{RouteJson, convert_act, step_id_hash};
+use datapack_build::exceptions::Exceptions;
+use exile_core::datapack::{Names, QuestRewards};
+use exile_core::guide::conditions::{Bandit, When};
+use exile_core::guide::{GuideFile, parse_file};
+use serde_json::{Value, json};
+
+fn names() -> Names {
+    serde_json::from_str(include_str!("fixtures/names_act1.json")).unwrap()
+}
+fn rewards() -> QuestRewards {
+    serde_json::from_value(json!({"offers":{"a1q1":{"quest":"a1q1","npcs":[],"choices":[]}}}))
+        .unwrap()
+}
+fn route(parts: Value) -> RouteJson {
+    serde_json::from_value(json!({"act":1,"commit":"test","lines":[{"line":2,"kind":"step","cond":null,"parts":parts,"area_after":"1_1_1"}]})).unwrap()
+}
+fn convert(r: &RouteJson) -> (String, Vec<String>) {
+    convert_act(
+        r,
+        &names(),
+        &rewards(),
+        &BTreeMap::new(),
+        &Exceptions::default(),
+    )
+    .unwrap()
+}
+fn parsed(r: &RouteJson) -> GuideFile {
+    parse_file(Path::new("act-1.toml"), &convert(r).0).unwrap()
+}
+
+#[test]
+fn id_hash_examples() {
+    let refs = BTreeMap::from([(
+        "monster".into(),
+        "monster:Metadata/Monsters/ZombieBoss/ZombieBossHillockNormal".into(),
+    )]);
+    assert_eq!(
+        step_id_hash("Kill {monster}", &[], &refs, &When::default()),
+        "1b6700"
+    );
+    let refs = BTreeMap::from([("area".into(), "area:1_1_town".into())]);
+    let when = When {
+        bandit: Some(vec![Bandit::Alira, Bandit::None]),
+        league_start: Some(true),
+        library: None,
+    };
+    assert_eq!(
+        step_id_hash("{area} ➞ Waypoint", &["Talk to {npc}".into()], &refs, &when),
+        "487bbd"
+    );
+}
+#[test]
+fn hash_normalizes_unicode_and_edge_whitespace() {
+    assert_eq!(
+        step_id_hash(" é ", &[" é ".into()], &BTreeMap::new(), &When::default()),
+        step_id_hash(
+            "e\u{301}",
+            &["e\u{301}".into()],
+            &BTreeMap::new(),
+            &When::default()
+        )
+    );
+    assert_ne!(
+        step_id_hash("a b", &[], &BTreeMap::new(), &When::default()),
+        step_id_hash("a  b", &[], &BTreeMap::new(), &When::default())
+    );
+}
+#[test]
+fn matches_fixture() {
+    let r = serde_json::from_str(include_str!("fixtures/routes_act1.json")).unwrap();
+    let expected = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/converted_act1.toml"),
+    )
+    .unwrap();
+    assert_eq!(convert(&r), (expected, vec![]));
+}
+#[test]
+fn deterministic() {
+    let r = serde_json::from_str(include_str!("fixtures/routes_act1.json")).unwrap();
+    assert_eq!(convert(&r), convert(&r));
+}
+#[test]
+fn identical_steps_get_suffix() {
+    let mut r = route(json!(["Kill"]));
+    r.lines.push(
+        serde_json::from_value(
+            json!({"line":3,"kind":"step","cond":null,"parts":["Kill"],"area_after":"1_1_1"}),
+        )
+        .unwrap(),
+    );
+    let g = parsed(&r);
+    assert_eq!(
+        g.sections[0].steps[1].id.0,
+        format!("{}.2", g.sections[0].steps[0].id)
+    );
+}
+#[test]
+fn fragment_table() {
+    let cases = [
+        (
+            json!({"type":"enter","areaId":"1_1_town"}),
+            "{area}",
+            Some(("area", "area:1_1_town")),
+            vec![],
+        ),
+        (
+            json!({"type":"area","areaId":"1_1_town"}),
+            "{area}",
+            Some(("area", "area:1_1_town")),
+            vec![],
+        ),
+        (
+            json!({"type":"waypoint_use","dstAreaId":"1_1_town"}),
+            "Waypoint ➞ {area}",
+            Some(("area", "area:1_1_town")),
+            vec!["waypoint"],
+        ),
+        (
+            json!({"type":"waypoint"}),
+            "Waypoint",
+            None,
+            vec!["waypoint"],
+        ),
+        (
+            json!({"type":"waypoint_get"}),
+            "Waypoint",
+            None,
+            vec!["waypoint"],
+        ),
+        (
+            json!({"type":"logout","areaId":"1_1_town"}),
+            "Logout ➞ {area}",
+            Some(("area", "area:1_1_town")),
+            vec!["logout"],
+        ),
+        (json!({"type":"portal_set"}), "Portal", None, vec!["portal"]),
+        (
+            json!({"type":"portal_use","dstAreaId":"1_1_town"}),
+            "Portal ➞ {area}",
+            Some(("area", "area:1_1_town")),
+            vec!["portal"],
+        ),
+        (
+            json!({"type":"kill","value":"Hillock"}),
+            "{monster}",
+            Some((
+                "monster",
+                "monster:Metadata/Monsters/ZombieBoss/ZombieBossHillockNormal",
+            )),
+            vec![],
+        ),
+        (
+            json!({"type":"kill","value":"Everything"}),
+            "Everything",
+            None,
+            vec![],
+        ),
+        (
+            json!({"type":"quest","questId":"a1q1","rewardOffers":[]}),
+            "{quest}",
+            Some(("quest", "quest:a1q1")),
+            vec![],
+        ),
+        (
+            json!({"type":"arena","value":"Arena"}),
+            "Arena",
+            None,
+            vec![],
+        ),
+        (
+            json!({"type":"quest_text","value":"Glyph"}),
+            "Glyph",
+            None,
+            vec![],
+        ),
+        (
+            json!({"type":"generic","value":"Text"}),
+            "Text",
+            None,
+            vec![],
+        ),
+        (
+            json!({"type":"trial"}),
+            "Trial of Ascendancy",
+            None,
+            vec!["trial"],
+        ),
+        (
+            json!({"type":"ascend","version":"Normal"}),
+            "Ascend (Normal)",
+            None,
+            vec!["trial"],
+        ),
+        (
+            json!({"type":"crafting","crafting_recipes":["Movement Speed","Life"]}),
+            "Crafting: Movement Speed, Life",
+            None,
+            vec!["crafting"],
+        ),
+        (json!({"type":"dir","dirIndex":6}), "", None, vec!["dir_6"]),
+    ];
+    for (fragment, text, reference, icons) in cases {
+        let r = route(json!([fragment]));
+        let (out, warnings) = convert(&r);
+        let g = parse_file(Path::new("test.toml"), &out).unwrap();
+        let step = &g.sections[0].steps[0];
+        assert_eq!(step.text, text, "{fragment}");
+        assert_eq!(serde_json::to_value(&step.icons).unwrap(), json!(icons));
+        assert_eq!(
+            step.refs,
+            reference
+                .into_iter()
+                .map(|(k, v)| (k.into(), v.into()))
+                .collect()
+        );
+        assert_eq!(warnings.len(), usize::from(text == "Everything"));
+        if text == "{quest}" {
+            assert_eq!(step.reward_offers[0].as_str(), "a1q1");
+        }
+    }
+}
+#[test]
+fn unsupported_fragment_fails() {
+    for fragment in [
+        json!({"type":"copy"}),
+        json!({"type":"reward_quest"}),
+        json!({"type":"reward_vendor"}),
+        json!({"type":"dir","dirIndex":8}),
+    ] {
+        assert!(
+            convert_act(
+                &route(json!([fragment])),
+                &names(),
+                &rewards(),
+                &BTreeMap::new(),
+                &Exceptions::default()
+            )
+            .is_err()
+        );
+    }
+}
+#[test]
+fn condition_mapping() {
+    for (symbol, expected) in [
+        ("LEAGUE_START", json!({"league_start":false})),
+        ("LIBRARY", json!({"library":false})),
+        ("BANDIT_OAK", json!({"bandit":["none","alira","kraityn"]})),
+    ] {
+        let mut r = route(json!(["Text"]));
+        r.lines[0].cond =
+            Some(serde_json::from_value(json!({"symbol":symbol,"negate":true})).unwrap());
+        assert_eq!(
+            serde_json::to_value(&parsed(&r).sections[0].steps[0].when).unwrap(),
+            expected
+        );
+    }
+}
+#[test]
+fn converted_toml_parses() {
+    let r = serde_json::from_str(include_str!("fixtures/routes_act1.json")).unwrap();
+    let g = parsed(&r);
+    assert_eq!(g.sections[0].steps.len(), 11);
+    assert!(
+        g.sections[0]
+            .steps
+            .iter()
+            .all(|s| !s.passing && s.source.is_none())
+    );
+    assert_eq!(
+        g.sections[0].steps[10].sub,
+        [
+            "Go",
+            "If you find a ledge, turn around and go",
+            "Recommended Level: 4"
+        ]
+    );
+}
+#[test]
+fn literals_comments_repeated_refs_and_sub_area() {
+    let mut r = route(
+        json!(["{x} ", {"type":"enter","areaId":"1_1_town"}, " / ", {"type":"area","areaId":"1_1_2"}, " # ignore"]),
+    );
+    r.lines.push(serde_json::from_value(json!({"line":3,"kind":"sub","cond":null,"parts":["Quote \" slash \\ newline\n"],"area_after":"1_1_2"})).unwrap());
+    let g = parsed(&r);
+    let s = &g.sections[0].steps[0];
+    assert_eq!(s.text, "{{x}} {area} / {area2}");
+    assert_eq!(s.target_area.as_ref().unwrap().as_str(), "1_1_1");
+    assert_eq!(s.refs["area2"], "area:1_1_2");
+    assert_eq!(s.sub[0], "Quote \" slash \\ newline");
+}
+#[test]
+fn unknown_offer_fails() {
+    assert!(
+        convert_act(
+            &route(json!([{"type":"quest","questId":"a1q1","rewardOffers":["missing"]}])),
+            &names(),
+            &rewards(),
+            &BTreeMap::new(),
+            &Exceptions::default()
+        )
+        .is_err()
+    );
+}
+#[test]
+fn bosses_disambiguate_monsters() {
+    let mut n = names();
+    n.monsters.insert(
+        "other".into(),
+        n.monsters
+            .values()
+            .find(|v| v.en == "Hillock")
+            .unwrap()
+            .clone(),
+    );
+    let bosses = BTreeMap::from([(
+        "1_1_1".into(),
+        vec!["Metadata/Monsters/ZombieBoss/ZombieBossHillockNormal".into()],
+    )]);
+    let (out, warnings) = convert_act(
+        &route(json!([{"type":"kill","value":"Hillock"}])),
+        &n,
+        &rewards(),
+        &bosses,
+        &Exceptions::default(),
+    )
+    .unwrap();
+    assert!(warnings.is_empty());
+    assert!(out.contains("monster:Metadata/Monsters/ZombieBoss/ZombieBossHillockNormal"));
+}
+#[test]
+fn non_gem_offers_are_dropped_with_warning() {
+    let r = route(json!([{"type":"quest","questId":"a1q1","rewardOffers":["equipment","a1q1"]}]));
+    let (out, warnings) = convert(&r);
+    let g = parse_file(Path::new("test.toml"), &out).unwrap();
+    assert_eq!(g.sections[0].steps[0].reward_offers, vec!["a1q1".into()]);
+    assert_eq!(
+        warnings,
+        ["act 1 line 2: offer equipment has no gem rewards, dropped"]
+    );
+    let r = route(json!([{"type":"quest","questId":"a1q7","rewardOffers":["a1q7"]}]));
+    let (out, warnings) = convert(&r);
+    assert!(!out.contains("reward_offers"));
+    assert_eq!(
+        warnings,
+        ["act 1 line 2: offer a1q7 has no gem rewards, dropped"]
+    );
+}
+#[test]
+fn conditional_sub_is_promoted_after_parent_subs() {
+    let mut r = route(json!(["Parent"]));
+    for (line, cond, text, area) in [
+        (
+            3,
+            json!({"symbol":"LEAGUE_START","negate":false}),
+            "League hint",
+            "1_1_town",
+        ),
+        (4, Value::Null, "Parent hint", "1_1_2"),
+    ] {
+        r.lines.push(
+            serde_json::from_value(
+                json!({"line":line,"kind":"sub","cond":cond,"parts":[text],"area_after":area}),
+            )
+            .unwrap(),
+        );
+    }
+    let (out, warnings) = convert(&r);
+    let g = parse_file(Path::new("test.toml"), &out).unwrap();
+    let steps = &g.sections[0].steps;
+    assert_eq!(steps.len(), 2);
+    assert_eq!(steps[0].sub, ["Parent hint"]);
+    assert_eq!(steps[1].text, "League hint");
+    assert_eq!(steps[1].target_area, steps[0].target_area);
+    assert_eq!(steps[1].when.league_start, Some(true));
+    assert_ne!(steps[1].id, steps[0].id);
+    assert_eq!(warnings, ["act 1 line 3: conditional sub promoted to step"]);
+}
