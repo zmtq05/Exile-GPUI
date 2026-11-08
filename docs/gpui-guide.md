@@ -2,7 +2,7 @@
 
 ## 1. 적용 범위와 근거
 
-이 문서는 **설계에서 제안한 GPUI 커밋을 기준으로 하는 구현 가이드**다. 이 저장소에는 Phase 0 Rust workspace(`Cargo.toml`, `Cargo.lock`, `crates/core`·`platform`·`app`)가 있다. 사용자의 승인에 따라 제안 커밋을 조사했으며, Phase 1 이후의 UI가 구현되었다는 뜻이 아니다.
+이 문서는 **설계에서 제안한 GPUI 커밋을 기준으로 하는 구현 가이드**다. 이 저장소에는 Rust workspace(`Cargo.toml`, `Cargo.lock`, `crates/core`·`platform`·`app`·`datapack-build`)와 Phase 1 캠페인 가이드 구현이 있다. 아래 코드 지도는 실제 심볼을 가리키며, 구현의 존재와 게임 안 실행 검증 통과는 구분한다.
 
 - **API 확인:** 공식 Zed 소스 `b54cc1d0acc8fe3f7581721ee1195516e7581f9d`. [gpui manifest][gpui-manifest]는 `0.2.2`, [gpui_platform manifest][platform-manifest]는 `0.1.0`. **crates.io의 같은 버전 번호와 동일시하지 않는다.**
 - **툴체인 확인:** 해당 [rust-toolchain.toml][toolchain]은 Rust `1.98.1`. 최신 안정판을 권하는 일반 README보다 이 커밋의 재현 조건을 우선한다.
@@ -21,13 +21,18 @@
 - [Oracle 선행 조사](../research/oracle_research.md): 외부 오버레이 구조·한계. 아래 고정 소스 링크로 다시 대조한다. 실행 검증 보고서가 아니다.
 - `Exile-UI/`: AHK 원본 동작 참고용 별도 저장소. GPUI 코드나 빌드 루트가 아니다.
 
-### 프로젝트 코드 지도: Phase 0 구현 + 이후 계획
+### 프로젝트 코드 지도: Phase 0·1 구현 + 이후 계획
 
-아래에서 **구현됨**은 이 브랜치에 있는 경로·심볼이고, **계획**은 설계의 Phase 1 이후 항목이다. 구현이 늘면 실제 심볼을 확인한 뒤 이 목록을 갱신한다.
+아래에서 **구현됨**은 이 브랜치에 있는 경로·심볼이고, **계획**은 아직 구현하지 않은 후속 Phase 항목이다. 사용자 조작은 [README](../README.md), 실제 게임 판정은 [게임 안 점검표](ingame-checklist.md)를 따른다.
 
-- **구현됨** `crates/app/src/overlay.rs`: `open_overlay`(GPUI 창 생성, `cx.spawn` 작업에서 `adopt` → `place` → `flush_deferred` → `show`, `adopt` 실패 시 창을 닫음)와 `request_place`(배치 요청과 `flush_deferred` 작업 예약). `crates/app/src/main.rs`, `lib.rs`: 진입점. **계획** `crates/app/src/app.rs`: DPI·설정·상태·작업자·창 시작 순서.
-- **계획** `crates/app/src/session.rs`: `apply_action`, `apply_log`, `reload_guide`라는 심볼. 상태 변경을 UI 스레드에서 적용하고 다시 그리기를 요청하는 중심.
-- **계획** `crates/app/src/ui/theme.rs`, `icons.rs`: 공통 색·크기·`Malgun Gothic` 및 벡터 아이콘. `guide_panel.rs`, `debug_panel.rs`, `toast.rs`: Phase 1 표시와 조작.
+- **구현됨** `crates/app/src/app.rs`: `run`이 단일 실행·DPI·폴더·설정·팩·상태·세션·GPUI를 시작하고 게임 연결, 훅·로그 이벤트 펌프, 트레이, 종료 저장을 연결한다. `main.rs`는 `run` 호출과 시작 오류 표시, `lib.rs`는 모듈 진입점이다.
+- **구현됨** `crates/app/src/overlay.rs`: `open_overlay`가 창을 만들고 `cx.spawn` 전경 작업에서 `adopt` → `place` → `flush_deferred`를 적용한다. 표시 인자에 따라 숨김을 유지하거나 `show`하며, `adopt` 실패 시 창을 닫는다. `request_place`는 배치와 `flush_deferred` 작업을 예약한다.
+- **구현됨** `crates/app/src/session.rs`: GPUI 없는 `Session`, `apply_action`, `apply_log`, `apply_start_patch`, `displayed`, `max_and_display`, `take_notices`, `take_slot_save`, `final_slot_save`. 순서대로 진행을 적용하고 한국어 표시·패치 상태·슬롯 저장 스냅샷을 제공한다.
+- **구현됨** `crates/app/src/save_queue.rs`: `SaveQueue::start`, `request`, `shutdown`, `SaveDone`. 같은 경로의 최신 스냅샷을 직렬 저장하고 완료 세대와 오류를 돌려준다.
+- **구현됨** `crates/app/src/ui/mod.rs`: `SessionModel`, `DebugState`. `ui/guide_panel.rs`의 `GuidePanel::new`, `ui/debug_panel.rs`의 `DebugPanel::new`, `ui/toast.rs`의 `ToastView::new`·`push_notice`·`ToastsEmpty`가 모델 관찰과 표시를 맡는다. `ui/theme.rs`의 `FONT_FAMILY`·`FONT_SIZE`·`px` 등은 공통 테마와 배율 변환, `ui/icons.rs`의 `icon`·`tray_rgba`는 벡터 아이콘과 트레이 아이콘이다.
+- **구현됨** `crates/app/src/tray.rs`: `Tray::create`·`poll`, `TrayCommand`. `logging.rs`: `RotatingWriter::open`, `init`. `dirs.rs`: `AppDirs::resolve`·`ensure`가 `EXILE_GPUI_HOME` 또는 `%APPDATA%\Exile-GPUI` 기준 폴더를 준비한다.
+- **구현됨** `crates/platform/src/log_reader.rs`: `LogReader::spawn`, `LogReaderHandle::set_paused`·`request_stop`·`join`, `LogMessage`. Win32 파일을 따라 읽으며, 멈춘 동안 읽은 줄은 버린다.
+- **구현됨** `crates/core/src/state/`: `AppState`, `SlotState`, `GuideCopies`, `slot_path`, `load_or_default`, `save_atomic`, `save_atomic_bytes`. `paths.rs`: `app_home`, `datapack_dir`, `log_file`. `guide/sources.rs`: `resolve_file`, `resolve_all`, `load_guide`. `log/tail.rs`: `TailState::at_end`·`next_offset`·`on_bytes`, `find_last_web_root`. 상태와 경로·가이드 선택, 회전·잘림·반 줄 처리를 GPUI/Win32 없이 담당한다.
 - **계획** `crates/app/src/ui/search_menu.rs`, `calibrate.rs`: Phase 2 검색 목록·영역 선택. `translation_marks.rs`: Phase 3 번역 상태. `slot_screen.rs`, `regex_menu.rs`: Phase 4. `tree_view.rs`, `gem_links.rs`: Phase 5.
 - **구현됨** `crates/platform/src/window.rs`: Win32 창 스타일·표시·배치. `WindowMode`(`Passive`/`Interactive`), `adopt`, `set_mode`, `place`(미루기 대기열), `has_deferred`, `flush_deferred`, `forget`, `show`, `hide`, `exclude_from_capture`. `adopt`의 DWM 테두리·모서리 속성은 Windows 11 전용이라 실패해도 로그만 남기고 이어간다. 같은 크레이트의 `hook/`(저수준 키 훅과 판정 전달), `game.rs`(`find_game`, `client_rect`, `dpi_scale`, `is_alive`, `foreground_pid`), `dpi.rs`(`enable_per_monitor_v2`, `is_per_monitor_v2`), `instance.rs`, `elevation.rs`, `diag.rs`, `keys.rs`. `core`는 GPUI/Win32에 의존하지 않고, `app`만 GPUI, `platform`만 `windows`를 사용한다.
 - **구현됨** `crates/core/src/geometry.rs`: `PhysicalRect`, `LogicalRect`, `to_logical`, `to_physical`, `clamp_into`. `settings.rs`(`Settings::parse`, `Hotkey`, `DEFAULT_SETTINGS_TOML`), `input/`(`KeyMachine`, 대응표)도 `core`에 있다.
