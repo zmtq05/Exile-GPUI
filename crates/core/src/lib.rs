@@ -5,6 +5,7 @@ pub mod ids;
 pub mod input;
 pub mod log;
 pub mod patch;
+pub mod paths;
 pub mod progress;
 pub mod replay;
 pub mod settings;
