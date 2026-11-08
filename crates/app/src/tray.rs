@@ -5,7 +5,7 @@
 
 use anyhow::Context;
 use tray_icon::{
-    Icon, TrayIconBuilder,
+    Icon, TrayIconBuilder, TrayIconEvent,
     menu::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem},
 };
 
@@ -86,6 +86,8 @@ impl Tray {
     /// 앱에서 전역 `MenuEvent` 수신기를 소비하는 곳은 여기 하나로 둔다.
     /// `MenuEvent::set_event_handler`를 설정하면 이 수신기로 이벤트가 오지 않는다.
     pub fn poll(&self) -> Vec<TrayCommand> {
+        // tray-icon 0.25.1 lib.rs:711,732-755: handler가 없으면 unbounded 채널에 쌓인다.
+        while TrayIconEvent::receiver().try_recv().is_ok() {}
         let mut commands = Vec::new();
         while let Ok(event) = MenuEvent::receiver().try_recv() {
             if let Some(command) = self.ids.command(&event.id) {

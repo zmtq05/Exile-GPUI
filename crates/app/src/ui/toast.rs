@@ -1,18 +1,14 @@
-//! 알림을 닫아 비면 이벤트만 보낸다. 창 숨김은 통합 계층의 책임이다.
-use gpui::{Context, Entity, EventEmitter, Subscription, Window, div, prelude::*};
+//! 알림 상태만 갱신한다. 창 표시·숨김은 통합 계층의 책임이다.
+use gpui::{Context, Entity, Subscription, Window, div, prelude::*};
 
 use super::{SessionModel, theme};
 use crate::session::UiNotice;
-
-pub struct ToastsEmpty;
 
 pub struct ToastView {
     model: Entity<SessionModel>,
     items: Vec<UiNotice>,
     _subscription: Subscription,
 }
-
-impl EventEmitter<ToastsEmpty> for ToastView {}
 
 impl ToastView {
     /// 생성 시 이미 쌓인 알림도 가져온다. 최초 빈 상태는 `is_empty`로 확인한다.
@@ -23,7 +19,9 @@ impl ToastView {
                 .model
                 .update(cx, |model, _| model.session.take_notices());
             if !items.is_empty() {
-                view.items.extend(items);
+                for item in items {
+                    view.push_notice(item, cx);
+                }
                 cx.notify();
             }
         });
@@ -48,9 +46,6 @@ impl ToastView {
     fn close(&mut self, index: usize, cx: &mut Context<Self>) {
         if index < self.items.len() {
             self.items.remove(index);
-            if self.items.is_empty() {
-                cx.emit(ToastsEmpty);
-            }
             cx.notify();
         }
     }

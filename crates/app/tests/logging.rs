@@ -87,3 +87,28 @@ fn ensure_creates_user_folders_without_overwriting_settings() {
         "user settings"
     );
 }
+
+#[cfg(windows)]
+#[test]
+fn rotation_failure_preserves_backup_and_keeps_appending() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let dir = TestDir::new();
+    let path = dir.0.join("app.log");
+    let backup = dir.0.join("app.log.1");
+    fs::write(&backup, b"old backup").unwrap();
+    let mut writer = RotatingWriter::open(path.clone(), 4).unwrap();
+    writer.write_all(b"abcd").unwrap();
+    // FILE_SHARE_READ | FILE_SHARE_WRITE, deliberately no FILE_SHARE_DELETE.
+    let held = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(3)
+        .open(&path)
+        .unwrap();
+    let result = writer.write_all(b"ef");
+    assert_eq!(fs::read(&backup).unwrap(), b"old backup");
+    assert!(result.is_ok(), "{result:?}");
+    drop(held);
+    writer.write_all(b"gh").unwrap();
+    writer.flush().unwrap();
+    assert_eq!(fs::read(&path).unwrap(), b"abcdefgh");
+}

@@ -94,6 +94,34 @@ fn diagnostics_text(diagnostics: &[exile_core::Diagnostic]) -> String {
     text
 }
 
+fn load_settings(path: &Path, notices: &mut Vec<UiNotice>) -> Settings {
+    let parsed = std::fs::read_to_string(path)
+        .map_err(|error| format!("{}: {error}", path.display()))
+        .and_then(|text| {
+            Settings::parse(path, &text)
+                .map_err(|d| format!("{}:{}: {}", d.file.display(), d.line, d.message))
+        });
+    match parsed {
+        Ok(settings) => settings,
+        Err(error) => {
+            notices.push(UiNotice {
+                key: "settings".into(),
+                text: format!("설정을 읽지 못해 기본값을 사용합니다\n{error}"),
+            });
+            Settings::default()
+        }
+    }
+}
+
+fn toast_transition(shown: &mut bool, attached: bool, nonempty: bool) -> Option<bool> {
+    let desired = attached && nonempty;
+    if desired == *shown {
+        return None;
+    }
+    *shown = desired;
+    Some(desired)
+}
+
 /// 시작 오류는 진입점에서 메시지 상자로 표시한다.
 pub fn run() -> Result<()> {
     let Some(_instance) = single_instance("Local\\Exile-GPUI") else {
@@ -111,22 +139,7 @@ pub fn run() -> Result<()> {
     if !dirs.settings_file.exists() {
         std::fs::write(&dirs.settings_file, DEFAULT_SETTINGS_TOML)?;
     }
-    let settings_text = std::fs::read_to_string(&dirs.settings_file)?;
-    let settings = match Settings::parse(&dirs.settings_file, &settings_text) {
-        Ok(settings) => settings,
-        Err(diagnostic) => {
-            startup_notices.push(UiNotice {
-                key: "settings".into(),
-                text: format!(
-                    "설정을 읽지 못해 기본값을 사용합니다\n{}:{}: {}",
-                    diagnostic.file.display(),
-                    diagnostic.line,
-                    diagnostic.message
-                ),
-            });
-            Settings::default()
-        }
-    };
+    let settings = load_settings(&dirs.settings_file, &mut startup_notices);
     let exe = std::env::current_exe()?;
     let pack_dir = paths::datapack_dir(
         &settings.paths.datapack_dir,
@@ -138,7 +151,10 @@ pub fn run() -> Result<()> {
     );
     let guide_dir =
         (!settings.paths.guide_dir.is_empty()).then(|| Path::new(&settings.paths.guide_dir));
-    let (guide, warnings) = load_guide(&resolve_all(guide_dir, &pack_dir), &pack)
+    let source_dir = guide_dir
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| pack_dir.join("guide"));
+    let (guide, warnings) = load_guide(&resolve_all(guide_dir, &pack_dir), &pack, &source_dir)
         .map_err(|diagnostics| anyhow::anyhow!(diagnostics_text(&diagnostics)))?;
     for warning in warnings {
         log::warn!("{}", diagnostics_text(&[warning]));
@@ -152,7 +168,8 @@ pub fn run() -> Result<()> {
             text: notice.message.clone(),
         });
     }
-    let session = Session::new(pack, guide, slot_no, slot.value, slot.writable, &settings);
+    let session = Session::new(pack, guide, slot_no, slot.value, slot.writable, &settings)
+        .map_err(|notice| anyhow::anyhow!(notice.text))?;
     gpui_platform::application().run(move |cx| {
         if let Err(error) = start(cx, dirs, settings, app_state, session, startup_notices) {
             message_box(&format!("{error:#}"));
@@ -173,6 +190,13 @@ impl Windows {
             request_place(cx, hwnd, rect);
         }
     }
+    // cx.spawn 전경 작업에서만 호출한다. hide가 줄인 크기를 표시 전에 복원한다.
+    // panel_rects/place는 물리 픽셀이므로 DPI 배율을 다시 곱하지 않는다.
+    fn show_panel(&self, index: usize, state: &AppState, client: PhysicalRect, _scale: f32) {
+        window::place(self.hwnds[index], panel_rects(state, client)[index]);
+        window::flush_deferred();
+        window::show(self.hwnds[index]);
+    }
 
     // 호출자는 반드시 cx.spawn 전경 작업이며 App 대여 밖이어야 한다.
     fn hide(&self) {
@@ -190,8 +214,6 @@ fn push_notice(windows: &Windows, notice: UiNotice, cx: &mut AsyncApp) {
     {
         log::error!("알림 창 갱신 실패: {error}");
     }
-    // 이 함수는 전경 작업에서만 부른다.
-    window::show(windows.hwnds[2]);
 }
 
 struct Attached {
@@ -243,7 +265,7 @@ fn hook_pump(
 ) -> Task<()> {
     cx.spawn(async move |cx| {
         while let Ok(first) = rx.recv().await {
-            model.update(cx, |model, cx| {
+            let force_redraw = model.update(cx, |model, cx| {
                 let mut event = Some(first);
                 while let Some(next) = event {
                     match next {
@@ -255,9 +277,6 @@ fn hook_pump(
                                 action.key,
                                 action.phase
                             );
-                            if model.force_redraw {
-                                cx.notify();
-                            }
                         }
                         HookEvent::Foreground(on) => {
                             model.debug.game_foreground = on;
@@ -265,10 +284,21 @@ fn hook_pump(
                         }
                         HookEvent::Record(record) => model.debug.push_record(record),
                     }
+                    if model.force_redraw {
+                        break;
+                    }
                     event = rx.try_recv().ok();
                 }
                 cx.notify();
+                model.force_redraw
             });
+            // 한 update 안의 notify는 합쳐진다. 강제 모드는 이벤트마다 update를 끝내고
+            // 전경 실행기를 양보해 그 사이 렌더링이 실행될 기회를 준다.
+            if force_redraw {
+                cx.background_executor()
+                    .timer(Duration::from_millis(16))
+                    .await;
+            }
         }
     })
 }
@@ -281,7 +311,7 @@ fn log_pump(
 ) -> Task<()> {
     cx.spawn(async move |cx| {
         while let Ok(first) = rx.recv().await {
-            model.update(cx, |model, cx| {
+            let force_redraw = model.update(cx, |model, cx| {
                 let mut event = Some(first);
                 while let Some(next) = event {
                     match next {
@@ -305,10 +335,19 @@ fn log_pump(
                         }
                         LogMessage::Error(error) => log::error!("로그 읽기 실패: {error}"),
                     }
+                    if model.force_redraw {
+                        break;
+                    }
                     event = rx.try_recv().ok();
                 }
                 cx.notify();
+                model.force_redraw
             });
+            if force_redraw {
+                cx.background_executor()
+                    .timer(Duration::from_millis(16))
+                    .await;
+            }
         }
     })
 }
@@ -361,19 +400,12 @@ fn start(
             }
         });
     });
-    let toast_entity = toast.entity(cx)?;
-    let empty = cx.subscribe(
-        &toast_entity,
-        move |_, _: &crate::ui::toast::ToastsEmpty, cx| {
-            cx.spawn(async move |_| window::hide(toast_hwnd)).detach();
-        },
-    );
     let (notice_tx, notice_rx) = async_channel::unbounded();
     cx.spawn(async move |cx| {
-        // 두 구독과 저장 작업자의 수명은 앱 조정 작업에 묶는다.
+        // 구독과 저장 작업자의 수명은 앱 조정 작업에 묶는다.
         let _observer = observer;
-        let _empty = empty;
         let mut attached: Option<Attached> = None;
+        let mut toast_shown = false;
         let mut debug = settings.debug.panel;
         let mut paused = false;
         let mut next_search = Instant::now();
@@ -406,7 +438,12 @@ fn start(
                                 hook.set_debug(debug);
                             }
                             if debug {
-                                window::show(debug_hwnd);
+                                windows.show_panel(
+                                    1,
+                                    &app_state.value,
+                                    current.rect,
+                                    current.scale,
+                                );
                             } else {
                                 window::hide(debug_hwnd);
                             }
@@ -487,20 +524,13 @@ fn start(
             while let Ok(notice) = notice_rx.try_recv() {
                 push_notice(&windows, notice, cx);
             }
-            // ToastView가 Session 알림을 소비한 뒤 표시 여부를 읽는다.
-            if attached.is_some()
-                && toast
-                    .update(cx, |view, _, _| !view.is_empty())
-                    .unwrap_or(false)
-            {
-                window::show(toast_hwnd);
-            }
             let now = Instant::now();
             if attached.is_some() && now >= next_check {
                 next_check = now + Duration::from_millis(250);
                 let current = attached.as_mut().expect("attached");
                 if !game::is_alive(&current.game) {
                     windows.hide();
+                    toast_shown = false;
                     attached.take().expect("attached").stop(cx).await;
                     model.update(cx, |model, cx| {
                         model.debug.game_foreground = false;
@@ -613,12 +643,9 @@ fn start(
                             game::foreground_pid() == Some(current.game.pid);
                         cx.notify();
                     });
-                    cx.update(|cx| windows.place(cx, &app_state.value, rect));
-                    // request_place의 작업 뒤에 배치가 반영된 상태로 표시한다.
-                    window::flush_deferred();
-                    window::show(guide_hwnd);
+                    windows.show_panel(0, &app_state.value, rect, scale);
                     if debug {
-                        window::show(debug_hwnd);
+                        windows.show_panel(1, &app_state.value, rect, scale);
                     }
                     log::info!(
                         "game attached pid={} rect={rect:?} scale={scale} log={}",
@@ -628,6 +655,18 @@ fn start(
                     attached = Some(current);
                     next_check = now + Duration::from_millis(250);
                 }
+            }
+            // 창 표시/숨김은 여기서만 결정한다. 연결 전 알림은 큐에 보관한다.
+            let nonempty = toast
+                .update(cx, |view, _, _| !view.is_empty())
+                .unwrap_or(false);
+            match toast_transition(&mut toast_shown, attached.is_some(), nonempty) {
+                Some(true) => {
+                    let current = attached.as_ref().expect("toast requires attachment");
+                    windows.show_panel(2, &app_state.value, current.rect, current.scale);
+                }
+                Some(false) => window::hide(toast_hwnd),
+                None => {}
             }
             if debug && now >= next_stats {
                 next_stats = now + Duration::from_millis(500);
@@ -664,6 +703,35 @@ mod tests {
         geometry::PhysicalRect,
         state::{AppState, RectJson},
     };
+
+    #[test]
+    fn unreadable_settings_use_defaults_without_overwriting() {
+        let path = std::env::temp_dir().join(format!("exile-settings-{}.toml", std::process::id()));
+        std::fs::write(&path, [0xff, 0xfe]).unwrap();
+        let mut notices = Vec::new();
+        let settings = load_settings(&path, &mut notices);
+        assert_eq!(
+            settings.progress.lookahead_steps,
+            Settings::default().progress.lookahead_steps
+        );
+        assert_eq!(notices.len(), 1);
+        assert_eq!(notices[0].key, "settings");
+        assert!(notices[0].text.contains(&path.display().to_string()));
+        assert_eq!(std::fs::read(&path).unwrap(), [0xff, 0xfe]);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn toast_visibility_requires_attachment_and_only_changes_once() {
+        let mut shown = false;
+        assert_eq!(toast_transition(&mut shown, false, true), None);
+        assert_eq!(toast_transition(&mut shown, true, true), Some(true));
+        assert_eq!(toast_transition(&mut shown, true, true), None);
+        assert_eq!(toast_transition(&mut shown, true, false), Some(false));
+        assert_eq!(toast_transition(&mut shown, true, false), None);
+        assert_eq!(toast_transition(&mut shown, true, true), Some(true));
+        assert_eq!(toast_transition(&mut shown, false, true), Some(false));
+    }
 
     #[test]
     fn default_panels_are_client_relative_and_clamped() {

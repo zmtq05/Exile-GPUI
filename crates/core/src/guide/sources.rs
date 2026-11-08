@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use super::{Guide, check, read_guide_files};
 use crate::datapack::DataPack;
-use crate::{Diagnostic, Severity};
+use crate::{Diagnostic, DiagnosticKind, Severity};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Origin {
@@ -43,7 +43,19 @@ pub fn resolve_all(guide_dir: Option<&Path>, pack_dir: &Path) -> Vec<ResolvedFil
 pub fn load_guide(
     files: &[ResolvedFile],
     pack: &DataPack,
+    source_dir: &Path,
 ) -> Result<(Guide, Vec<Diagnostic>), Vec<Diagnostic>> {
+    if files.is_empty() {
+        return Err(vec![Diagnostic {
+            file: source_dir.to_path_buf(),
+            line: 1,
+            column: 1,
+            severity: Severity::Error,
+            kind: DiagnosticKind::Parse,
+            message: format!("가이드 파일이 없습니다: {}", source_dir.display()),
+            suggestions: Vec::new(),
+        }]);
+    }
     let mut parsed = Vec::new();
     let mut diagnostics = Vec::new();
     for file in files {

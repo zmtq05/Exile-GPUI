@@ -57,7 +57,7 @@ pub struct Session {
 }
 
 impl Session {
-    /// The guide must have passed validation and have visible steps for the slot.
+    /// Reject guides with no visible steps before creating progress.
     pub fn new(
         pack: Arc<DataPack>,
         guide: Guide,
@@ -65,8 +65,14 @@ impl Session {
         slot: SlotState,
         slot_writable: bool,
         settings: &Settings,
-    ) -> Session {
+    ) -> Result<Session, UiNotice> {
         let view = visible_steps(&guide, &slot.conditions);
+        if view.is_empty() {
+            return Err(UiNotice {
+                key: "empty-guide".into(),
+                text: "현재 조건에 보이는 가이드 단계가 없습니다".into(),
+            });
+        }
         let mut progress = match &slot.progress {
             Some(saved) => Progress {
                 max: saved.max.clone(),
@@ -93,7 +99,7 @@ impl Session {
             seen_hotfixes: HashSet::new(),
         };
         session.apply_change(change);
-        session
+        Ok(session)
     }
 
     pub fn apply_action(&mut self, a: Action, now: u32) {

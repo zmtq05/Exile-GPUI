@@ -30,6 +30,7 @@ fn session(writable: bool) -> Session {
         writable,
         &Settings::default(),
     )
+    .unwrap()
 }
 
 fn action(s: &mut Session, key: ActionKey, phase: ActionPhase) {
@@ -187,7 +188,7 @@ fn relocates_saved_positions_before_use() {
         }),
         ..SlotState::default()
     };
-    let mut s = Session::new(pack, guide, 1, slot, true, &Settings::default());
+    let mut s = Session::new(pack, guide, 1, slot, true, &Settings::default()).unwrap();
     assert_eq!(s.displayed().step_id, "a2-001");
     assert_eq!(
         s.take_notices()[0].text,
@@ -218,6 +219,23 @@ fn off_route_is_debug_only_and_last_area_is_saved() {
         3001,
     );
     assert!(s.off_route().is_none());
+}
+
+#[test]
+fn empty_guide_is_rejected_without_panicking() {
+    let (pack, _) = fixtures();
+    let result = std::panic::catch_unwind(|| {
+        Session::new(
+            pack,
+            Guide::new(Vec::new()),
+            1,
+            SlotState::default(),
+            true,
+            &Settings::default(),
+        )
+    });
+    assert!(result.is_ok(), "empty visible view must not panic");
+    assert!(result.unwrap().is_err());
 }
 
 #[test]

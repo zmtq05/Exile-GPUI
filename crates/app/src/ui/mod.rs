@@ -1,7 +1,7 @@
 //! 공유 세션과 비활성 오버레이 뷰. 창 수명과 표시 여부는 호출자가 관리한다.
 //!
-//! `DebugState::push_record`로 입력을 보관한다. `ToastView::is_empty`와
-//! `toast::ToastsEmpty`를 사용해 통합 계층에서 알림 창 숨김을 요청한다.
+//! `DebugState::push_record`로 입력을 보관한다. 통합 계층은 `ToastView::is_empty`로
+//! 알림 창 표시·숨김 전이를 결정한다.
 pub mod icons;
 pub mod theme;
 

@@ -25,11 +25,11 @@
 
 아래에서 **구현됨**은 이 브랜치에 있는 경로·심볼이고, **계획**은 아직 구현하지 않은 후속 Phase 항목이다. 사용자 조작은 [README](../README.md), 실제 게임 판정은 [게임 안 점검표](ingame-checklist.md)를 따른다.
 
-- **구현됨** `crates/app/src/app.rs`: `run`이 단일 실행·DPI·폴더·설정·팩·상태·세션·GPUI를 시작하고 게임 연결, 훅·로그 이벤트 펌프, 트레이, 종료 저장을 연결한다. `main.rs`는 `run` 호출과 시작 오류 표시, `lib.rs`는 모듈 진입점이다.
+- **구현됨** `crates/app/src/app.rs`: `run`이 단일 실행·DPI·폴더·설정·팩·상태·세션·GPUI를 시작하고 게임 연결, 훅·로그 이벤트 펌프, 트레이, 종료 저장을 연결한다. `Windows::show_panel`은 전경 작업에서 재배치 후 표시하며, 알림은 연결 중 표시 전이 때만 보인다. `force_redraw`는 이벤트별 update 사이 실행기를 양보하고, 기본 경로는 배치한다. `main.rs`는 `run` 호출과 시작 오류 표시, `lib.rs`는 모듈 진입점이다.
 - **구현됨** `crates/app/src/overlay.rs`: `open_overlay`가 창을 만들고 `cx.spawn` 전경 작업에서 `adopt` → `place` → `flush_deferred`를 적용한다. 표시 인자에 따라 숨김을 유지하거나 `show`하며, `adopt` 실패 시 창을 닫는다. `request_place`는 배치와 `flush_deferred` 작업을 예약한다.
 - **구현됨** `crates/app/src/session.rs`: GPUI 없는 `Session`, `apply_action`, `apply_log`, `apply_start_patch`, `displayed`, `max_and_display`, `take_notices`, `take_slot_save`, `final_slot_save`. 순서대로 진행을 적용하고 한국어 표시·패치 상태·슬롯 저장 스냅샷을 제공한다.
 - **구현됨** `crates/app/src/save_queue.rs`: `SaveQueue::start`, `request`, `shutdown`, `SaveDone`. 같은 경로의 최신 스냅샷을 직렬 저장하고 완료 세대와 오류를 돌려준다.
-- **구현됨** `crates/app/src/ui/mod.rs`: `SessionModel`, `DebugState`. `ui/guide_panel.rs`의 `GuidePanel::new`, `ui/debug_panel.rs`의 `DebugPanel::new`, `ui/toast.rs`의 `ToastView::new`·`push_notice`·`ToastsEmpty`가 모델 관찰과 표시를 맡는다. `ui/theme.rs`의 `FONT_FAMILY`·`FONT_SIZE`·`px` 등은 공통 테마와 배율 변환, `ui/icons.rs`의 `icon`·`tray_rgba`는 벡터 아이콘과 트레이 아이콘이다.
+- **구현됨** `crates/app/src/ui/mod.rs`: `SessionModel`, `DebugState`. `ui/guide_panel.rs`의 `GuidePanel::new`, `ui/debug_panel.rs`의 `DebugPanel::new`, `ui/toast.rs`의 `ToastView::new`·`push_notice`·`is_empty`가 모델 관찰과 표시 상태를 맡는다. `ui/theme.rs`의 `FONT_FAMILY`·`FONT_SIZE`·`px` 등은 공통 테마와 배율 변환, `ui/icons.rs`의 `icon`·`tray_rgba`는 벡터 아이콘과 트레이 아이콘이다.
 - **구현됨** `crates/app/src/tray.rs`: `Tray::create`·`poll`, `TrayCommand`. `logging.rs`: `RotatingWriter::open`, `init`. `dirs.rs`: `AppDirs::resolve`·`ensure`가 `EXILE_GPUI_HOME` 또는 `%APPDATA%\Exile-GPUI` 기준 폴더를 준비한다.
 - **구현됨** `crates/platform/src/log_reader.rs`: `LogReader::spawn`, `LogReaderHandle::set_paused`·`request_stop`·`join`, `LogMessage`. Win32 파일을 따라 읽으며, 멈춘 동안 읽은 줄은 버린다.
 - **구현됨** `crates/core/src/state/`: `AppState`, `SlotState`, `GuideCopies`, `slot_path`, `load_or_default`, `save_atomic`, `save_atomic_bytes`. `paths.rs`: `app_home`, `datapack_dir`, `log_file`. `guide/sources.rs`: `resolve_file`, `resolve_all`, `load_guide`. `log/tail.rs`: `TailState::at_end`·`next_offset`·`on_bytes`, `find_last_web_root`. 상태와 경로·가이드 선택, 회전·잘림·반 줄 처리를 GPUI/Win32 없이 담당한다.
@@ -153,7 +153,7 @@
 ### 프로젝트 구현 후 확인할 순서
 
 1. `cargo metadata --no-deps --format-version 1`로 workspace와 **package 이름**을 확인한다. 현재 package는 `exile-core`, `exile-platform`, `exile-app`(bin `exile-gpui`)이다. lockfile에서 GPUI 관련 크레이트의 git SHA를 고정 커밋과 대조한다.
-2. `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test -p exile-core`, `cargo test -p exile-platform`, `cargo build -p exile-app --release`를 실행한다(`.github/workflows/ci.yml`과 같다). 설계의 datapack 시험은 해당 크레이트가 생긴 뒤 같은 방식으로 package 이름을 대조한다. 이 문서는 통과 결과를 기록하지 않는다.
+2. `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test -p exile-core`, `cargo test -p exile-platform`, `cargo test -p exile-app`, `cargo build -p exile-app --release`를 실행한다(`.github/workflows/ci.yml`과 같다). 설계의 datapack 시험은 해당 크레이트가 생긴 뒤 같은 방식으로 package 이름을 대조한다. 이 문서는 통과 결과를 기록하지 않는다.
 3. `cargo run -p exile-app --example overlay_check -- [--exe <이름>] [--duration-secs <n>]`로 오버레이 점검을, 같은 구간에 `cargo run -p exile-platform --example hook_check -- [--exe <이름>]`을 동시에 실행해 식별 표시 없는 주입 Alt를 기록·판정한다. 두 도구의 통합 구현은 없다. 시각·전경·GPU 성능은 실환경/별도 도구로 확인한다.
 4. 변경된 경로의 동작 검증을 수행한다. headless GPUI 테스트가 통과해도 Win32 클릭 통과, 실제 전경, GPU 합성, 한국어 IME가 증명되지는 않는다.
 

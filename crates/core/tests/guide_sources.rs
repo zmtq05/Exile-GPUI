@@ -98,18 +98,18 @@ fn load_guide_rejects_errors() {
     std::fs::copy(fixture("guide/unknown_id.toml"), &path).unwrap();
     let files = resolve_all(Some(&temp.0.join("custom")), &temp.0.join("pack"));
     assert!(
-        load_guide(&files, &pack)
+        load_guide(&files, &pack, &temp.0.join("custom"))
             .unwrap_err()
             .iter()
             .any(|d| d.kind == DiagnosticKind::UnknownId)
     );
     std::fs::copy(fixture("guide/valid/act-1.toml"), &path).unwrap();
-    let (guide, diagnostics) = load_guide(&files, &pack).unwrap();
+    let (guide, diagnostics) = load_guide(&files, &pack, &temp.0.join("custom")).unwrap();
     assert_eq!(guide.files.len(), 1);
     assert!(diagnostics.iter().all(|d| d.severity == Severity::Warning));
     std::fs::remove_file(&path).unwrap();
     assert!(
-        load_guide(&files, &pack)
+        load_guide(&files, &pack, &temp.0.join("custom"))
             .unwrap_err()
             .iter()
             .any(|d| d.kind == DiagnosticKind::Parse)
@@ -128,6 +128,7 @@ fn load_guide_collects_parse_and_check_diagnostics() {
     let diagnostics = load_guide(
         &resolve_all(Some(&temp.0.join("custom")), &temp.0.join("pack")),
         &pack,
+        &temp.0.join("custom"),
     )
     .unwrap_err();
     assert!(diagnostics.iter().any(|d| d.kind == DiagnosticKind::Parse));
@@ -135,5 +136,22 @@ fn load_guide_collects_parse_and_check_diagnostics() {
         diagnostics
             .iter()
             .any(|d| d.kind == DiagnosticKind::UnknownId)
+    );
+}
+
+#[test]
+fn empty_resolution_is_an_error() {
+    let temp = Temp::new("empty");
+    let pack = DataPack::load(&fixture("datapack-mini")).unwrap();
+    let dir = temp.0.join("custom");
+    let diagnostics =
+        load_guide(&resolve_all(Some(&dir), &temp.0.join("pack")), &pack, &dir).unwrap_err();
+    assert_eq!(diagnostics.len(), 1);
+    assert_eq!(diagnostics[0].severity, Severity::Error);
+    assert_eq!(diagnostics[0].kind, DiagnosticKind::Parse);
+    assert_eq!(diagnostics[0].file, dir);
+    assert_eq!(
+        diagnostics[0].message,
+        format!("가이드 파일이 없습니다: {}", dir.display())
     );
 }

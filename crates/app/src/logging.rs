@@ -14,6 +14,7 @@ pub struct RotatingWriter {
     file: Option<File>,
     len: u64,
     limit: u64,
+    rotation_failed: bool,
 }
 
 impl RotatingWriter {
@@ -28,6 +29,7 @@ impl RotatingWriter {
             file: Some(file),
             len,
             limit,
+            rotation_failed: false,
         })
     }
 
@@ -35,11 +37,7 @@ impl RotatingWriter {
         self.flush()?;
         // Windows에서도 rename 전에 현재 파일 핸들을 닫는다.
         drop(self.file.take());
-        match fs::remove_file(&self.backup) {
-            Ok(()) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error),
-        }
+        // std::fs::rename은 기존 대상 파일을 교체한다. 실패하면 기존 백업을 보존한다.
         fs::rename(&self.path, &self.backup)?;
         self.len = 0;
         Ok(())
@@ -51,8 +49,12 @@ impl Write for RotatingWriter {
         if bytes.is_empty() {
             return Ok(0);
         }
-        if self.len.saturating_add(bytes.len() as u64) > self.limit {
-            self.rotate()?;
+        if !self.rotation_failed
+            && self.len.saturating_add(bytes.len() as u64) > self.limit
+            && self.rotate().is_err()
+        {
+            // 이번 open 동안에는 다시 회전하지 않고 현재 파일을 열어 이어 쓴다.
+            self.rotation_failed = true;
         }
         // 실패한 회전 뒤에도 닫힌 핸들 대신 실제 파일을 다시 연다.
         if self.file.is_none() {

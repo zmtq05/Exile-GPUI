@@ -21,6 +21,7 @@ jobs:
       - run: cargo test -p exile-core
       - run: cargo test -p datapack-build
       - run: cargo test -p exile-platform
+      - run: cargo test -p exile-app
       - run: cargo build -p exile-app --release
 
   ubuntu:
