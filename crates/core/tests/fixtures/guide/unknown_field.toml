@@ -1,0 +1,13 @@
+[meta]
+format_version = 1
+act = 1
+datapack_min = "3.29.3.4"
+
+[[section]]
+id = "s"
+
+[[section.step]]
+id = "x-001"
+target_area = "1_1_1"
+colour = 1
+text = "Go."

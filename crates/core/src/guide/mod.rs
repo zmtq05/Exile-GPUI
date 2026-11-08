@@ -1,0 +1,170 @@
+pub mod conditions;
+pub mod schema;
+
+use std::ops::Range;
+use std::path::Path;
+
+use serde::Deserialize;
+use toml::Spanned;
+use toml::de::{DeArray, DeTable, DeValue, Deserializer};
+
+use crate::{Diagnostic, DiagnosticKind, Severity, line_col};
+pub use schema::{
+    GUIDE_FORMAT, GuideFile, GuideMeta, Icon, Section, SourceLocation, SourceMap, Step, StepSource,
+};
+
+fn diagnostic(
+    path: &Path,
+    text: &str,
+    offset: Option<usize>,
+    message: impl Into<String>,
+) -> Diagnostic {
+    let (line, column) = line_col(text, offset.unwrap_or(0));
+    Diagnostic {
+        file: path.to_path_buf(),
+        line,
+        column,
+        severity: Severity::Error,
+        kind: DiagnosticKind::Parse,
+        message: message.into(),
+        suggestions: Vec::new(),
+    }
+}
+
+/// 가이드 TOML을 읽는다. 표를 한 번만 파싱하고, 같은 표로 `SourceMap`을 만든 뒤
+/// 그대로 역직렬화한다(설계 16번).
+pub fn parse_file(path: &Path, text: &str) -> Result<GuideFile, Vec<Diagnostic>> {
+    let root = DeTable::parse(text).map_err(|e| {
+        vec![diagnostic(
+            path,
+            text,
+            e.span().map(|s| s.start),
+            e.message(),
+        )]
+    })?;
+
+    if let Some((version, span)) = format_version(root.get_ref())
+        && version > u64::from(GUIDE_FORMAT)
+    {
+        return Err(vec![diagnostic(
+            path,
+            text,
+            Some(span.start),
+            format!("지원하지 않는 가이드 형식 {version}, 지원 {GUIDE_FORMAT}"),
+        )]);
+    }
+
+    let mut locations = SourceMap::default();
+    record_root(text, root.get_ref(), &mut locations);
+
+    let mut file = GuideFile::deserialize(Deserializer::from(root)).map_err(|e| {
+        vec![diagnostic(
+            path,
+            text,
+            e.span().map(|s| s.start),
+            e.message(),
+        )]
+    })?;
+    file.path = path.to_path_buf();
+    file.locations = locations;
+    Ok(file)
+}
+
+fn format_version(root: &DeTable<'_>) -> Option<(u64, Range<usize>)> {
+    let meta = match root.get("meta")?.get_ref() {
+        DeValue::Table(t) => t,
+        _ => return None,
+    };
+    let value = meta.get("format_version")?;
+    match value.get_ref() {
+        DeValue::Integer(i) => u64::from_str_radix(i.as_str(), i.radix())
+            .ok()
+            .map(|v| (v, value.span())),
+        _ => None,
+    }
+}
+
+fn table_of<'a, 'i>(value: &'a Spanned<DeValue<'i>>) -> Option<&'a DeTable<'i>> {
+    match value.get_ref() {
+        DeValue::Table(t) => Some(t),
+        _ => None,
+    }
+}
+
+fn array_of<'a, 'i>(value: &'a Spanned<DeValue<'i>>) -> Option<&'a DeArray<'i>> {
+    match value.get_ref() {
+        DeValue::Array(a) => Some(a),
+        _ => None,
+    }
+}
+
+struct Recorder<'a> {
+    text: &'a str,
+    map: &'a mut SourceMap,
+}
+
+impl Recorder<'_> {
+    fn at(&mut self, path: String, span: &Range<usize>) {
+        let (line, column) = line_col(self.text, span.start);
+        self.map.insert(path, SourceLocation { line, column });
+    }
+}
+
+fn record_root(text: &str, root: &DeTable<'_>, map: &mut SourceMap) {
+    let mut r = Recorder { text, map };
+    if let Some(meta) = root.get("meta").and_then(table_of) {
+        for (key, value) in meta.iter() {
+            r.at(format!("meta.{}", key.get_ref()), &value.span());
+        }
+    }
+    let Some(sections) = root.get("section").and_then(array_of) else {
+        return;
+    };
+    for (s, section) in sections.iter().enumerate() {
+        let base = format!("section[{s}]");
+        r.at(base.clone(), &section.span());
+        let Some(section) = table_of(section) else {
+            continue;
+        };
+        for (key, value) in section.iter() {
+            if key.get_ref() != "step" {
+                r.at(format!("{base}.{}", key.get_ref()), &value.span());
+            }
+        }
+        let Some(steps) = section.get("step").and_then(array_of) else {
+            continue;
+        };
+        for (t, step) in steps.iter().enumerate() {
+            let base = format!("{base}.step[{t}]");
+            r.at(base.clone(), &step.span());
+            if let Some(step) = table_of(step) {
+                record_step(&mut r, &base, step);
+            }
+        }
+    }
+}
+
+fn record_step(r: &mut Recorder<'_>, base: &str, step: &DeTable<'_>) {
+    for (key, value) in step.iter() {
+        let key = key.get_ref();
+        let path = format!("{base}.{key}");
+        r.at(path.clone(), &value.span());
+        match key.as_ref() {
+            "sub" | "icons" | "reward_offers" => {
+                if let Some(items) = array_of(value) {
+                    for (n, item) in items.iter().enumerate() {
+                        r.at(format!("{path}[{n}]"), &item.span());
+                    }
+                }
+            }
+            "refs" => {
+                if let Some(refs) = table_of(value) {
+                    for (name, item) in refs.iter() {
+                        r.at(format!("{path}.{}", name.get_ref()), &item.span());
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
