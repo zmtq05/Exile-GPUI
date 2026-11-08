@@ -1,6 +1,6 @@
 # 제3자 고지
 
-이 저장소는 아래 프로젝트의 코드를 가져와 고쳐 쓴다. 다른 절(Path of Building, GPUI/Zed, 데이터 고지)은 해당 코드나 데이터를 가져오는 Phase에 더한다.
+이 저장소는 아래 프로젝트의 코드를 가져와 고쳐 쓴다. 다른 코드 절(Path of Building, GPUI/Zed)은 해당 코드를 가져오는 Phase에 더한다. 데이터 고지는 데이터 팩의 `NOTICE-GGG.txt`, `NOTICE-exile-leveling.txt`에 있으며, Wiki 데이터 고지는 Phase 4에서 더한다.
 
 ## exile-leveling
 
