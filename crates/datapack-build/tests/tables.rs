@@ -225,6 +225,45 @@ fn empty_korean_name_fails() {
 }
 
 #[test]
+fn english_fallback_in_korean_check_values_fails() {
+    for (table, id, field, english, expected) in [
+        (
+            "BaseItemTypes",
+            "Metadata/Items/Gems/SkillGemFireball",
+            "Name",
+            "Fireball",
+            "화염구",
+        ),
+        (
+            "WorldAreas",
+            "1_1_town",
+            "Name",
+            "Lioneye's Watch",
+            "라이온아이 초소",
+        ),
+        (
+            "ClientStrings",
+            "ItemDisplayStringClass",
+            "Text",
+            "Item Class",
+            "아이템 종류",
+        ),
+    ] {
+        let raw = scratch(&format!("english_check_{table}_raw"));
+        copy_dir(&fixture(), &raw);
+        let path = raw.join(format!("tables/Korean/{table}.json"));
+        let mut rows: Vec<serde_json::Value> = read(path.clone());
+        rows.iter_mut().find(|row| row["Id"] == id).unwrap()[field] = english.into();
+        fs::write(path, serde_json::to_string(&rows).unwrap()).unwrap();
+        let out = scratch(&format!("english_check_{table}_out"));
+        let error = tables::run(&raw, &cfg(), &Exceptions::default(), &out).unwrap_err();
+        let message = format!("{error:#}");
+        assert!(message.contains(expected), "{message}");
+        assert!(!out.join("game/names.json").exists());
+    }
+}
+
+#[test]
 fn duplicate_gem_names_reported_not_fatal() {
     let out = scratch("dup_gems");
     let report = tables::run(&fixture(), &cfg(), &Exceptions::default(), &out).unwrap();
