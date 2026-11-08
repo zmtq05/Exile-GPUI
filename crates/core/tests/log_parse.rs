@@ -58,3 +58,23 @@ fn hex_id_and_date_do_not_matter() {
     assert_eq!(parse_line(&swapped), parse_line(AREA));
     assert_eq!(parse_line(&format!("{AREA}\r")), parse_line(AREA));
 }
+
+#[test]
+fn anonymized_scene_parses() {
+    let scene = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/logs/act1_scene.txt"
+    ))
+    .expect("anonymized act 1 scene fixture");
+    let mut first_area = None;
+    for (index, line) in scene.lines().enumerate() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let event = parse_line(line).unwrap_or_else(|| panic!("unparsed scene line {}", index + 1));
+        if let LogEvent::AreaGenerated { area, .. } = event {
+            first_area.get_or_insert(area);
+        }
+    }
+    assert_eq!(first_area, Some(AreaId("1_1_1".into())));
+}

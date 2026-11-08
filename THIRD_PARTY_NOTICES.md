@@ -1,6 +1,48 @@
 # 제3자 고지
 
-이 저장소는 아래 프로젝트의 코드를 가져와 고쳐 쓴다. 다른 절(exile-leveling, Path of Building, GPUI/Zed, 데이터 고지)은 해당 코드나 데이터를 가져오는 Phase에 더한다.
+이 저장소는 아래 프로젝트의 코드를 가져와 고쳐 쓴다. 다른 절(Path of Building, GPUI/Zed, 데이터 고지)은 해당 코드나 데이터를 가져오는 Phase에 더한다.
+
+## exile-leveling
+
+- 프로젝트: <https://github.com/HeartofPhos/exile-leveling>
+- 커밋: `b7b2dd0ed62ae25cf55c74085fa64a1f4d7cf4ba`
+- 라이선스: MIT (아래 전문, 원본 `tools/extract/vendor/exile-leveling/LICENSE`)
+- 가져온 파일(모두 `tools/extract/vendor/exile-leveling/` 아래):
+  - `LICENSE`
+  - `common/src/data.ts`, `common/src/types.d.ts`
+  - `common/src/route-processing/index.ts`, `common/src/route-processing/types.d.ts`
+  - `common/src/route-processing/gems.ts`, `common/src/route-processing/patterns.ts`, `common/src/route-processing/scoped-logger.ts`
+  - `common/src/route-processing/fragment/index.ts`, `common/src/route-processing/fragment/language.ts`
+  - `common/data/routes/act-1.txt`, `act-2.txt`, `act-3.txt`, `act-4.txt`, `act-5.txt`, `act-6.txt`, `act-7.txt`, `act-8.txt`, `act-9.txt`, `act-10.txt`
+  - `common/data/json/areas.json`, `awakened-gem-lookup.json`, `characters.json`, `gem-colours.json`, `gems.json`, `kill-waypoints.json`, `quests.json`, `vaal-gem-lookup.json`
+- 고친 곳: 경로 단계에 원문 줄 번호와 처리 직후 지역을 기록하고, 없는 경로를 가리키던 타입 import를 고쳤다. 세부 내용은 추가한 [`NOTICE.md`](tools/extract/vendor/exile-leveling/NOTICE.md)에 적었다.
+- `guide/act-1.toml`부터 `guide/act-10.toml`까지는 이 경로 자료에서 변환한 첫 가이드다.
+
+### MIT License
+
+```text
+MIT License
+
+Copyright (c) 2025 HeartofPhos
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
 
 ## poe2-oracle
 

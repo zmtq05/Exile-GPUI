@@ -19,6 +19,7 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test -p exile-core
+      - run: cargo test -p datapack-build
       - run: cargo test -p exile-platform
       - run: cargo build -p exile-app --release
 
@@ -30,6 +31,7 @@ jobs:
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
       - run: cargo test -p exile-core
+      - run: cargo test -p datapack-build
 
   extract:
     runs-on: ubuntu-latest

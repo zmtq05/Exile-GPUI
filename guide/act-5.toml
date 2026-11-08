@@ -1,0 +1,235 @@
+[meta]
+format_version = 1
+act = 5
+datapack_min = "3.29"
+
+[[section]]
+id = "a5"
+
+  [[section.step]]
+  id = "a5.1_5_1.8b0dd0"
+  target_area = "1_5_1" # 노예 감호소 / The Slave Pens
+  text = "➞ {area}"
+  refs = { area = "area:1_5_1" }
+
+  [[section.step]]
+  id = "a5.1_5_1.8b9fa9"
+  target_area = "1_5_1" # 노예 감호소 / The Slave Pens
+  text = "Find and kill {monster}"
+  refs = { monster = "monster:Metadata/Monsters/TemplarSlaveDriver/TemplarSlaveDriverBoss" }
+  sub = ["Go  until you find the hanged Karui", "Loop around clockwise to go"]
+  icons = ["dir_4", "dir_6"]
+
+  [[section.step]]
+  id = "a5.1_5_town.9285e1"
+  target_area = "1_5_town" # 감시탑 / Overseer's Tower
+  text = "➞ {area}"
+  refs = { area = "area:1_5_town" }
+
+  [[section.step]]
+  id = "a5.1_5_town.90dea2"
+  target_area = "1_5_town" # 감시탑 / Overseer's Tower
+  text = "Hand in {quest}"
+  refs = { quest = "quest:a5q1b" }
+  quest = "a5q1b"
+
+  [[section.step]]
+  id = "a5.1_5_2.3a8b48"
+  target_area = "1_5_2" # 관리 구역 / The Control Blocks
+  text = "➞ {area}"
+  refs = { area = "area:1_5_2" }
+
+  [[section.step]]
+  id = "a5.1_5_2.d06e7a"
+  target_area = "1_5_2" # 관리 구역 / The Control Blocks
+  text = "Find and take Miasmeter"
+  sub = ["Go  as much as possible"]
+  icons = ["dir_6"]
+
+  [[section.step]]
+  id = "a5.1_5_2.60bb3b"
+  target_area = "1_5_2" # 관리 구역 / The Control Blocks
+  text = "Find and kill {monster}, take Eyes of Zeal"
+  refs = { monster = "monster:Metadata/Monsters/BlackguardInquisitor/Bloodwing" }
+  sub = ["Go  from Miasmeter"]
+  icons = ["dir_1"]
+
+  [[section.step]]
+  id = "a5.1_5_3.deaa90"
+  target_area = "1_5_3" # 오리아스 광장 / Oriath Square
+  text = "➞ {area}"
+  refs = { area = "area:1_5_3" }
+
+  [[section.step]]
+  id = "a5.1_5_4.5ea5a9"
+  target_area = "1_5_4" # 템플러의 법정 / The Templar Courts
+  text = "➞ {area}"
+  refs = { area = "area:1_5_4" }
+  sub = ["Go"]
+  icons = ["dir_1"]
+
+  [[section.step]]
+  id = "a5.1_5_5.065d0e"
+  target_area = "1_5_5" # 결백의 방 / The Chamber of Innocence
+  text = "➞ {area}"
+  refs = { area = "area:1_5_5" }
+  sub = ["Loop around clockwise", "Farm Level: 40-42"]
+
+  [[section.step]]
+  id = "a5.1_5_5.b716c6"
+  target_area = "1_5_5" # 결백의 방 / The Chamber of Innocence
+  text = "Get Crafting: Movement Speed and Exerted Attacks - Rank 2"
+  icons = ["crafting"]
+
+  [[section.step]]
+  id = "a5.1_5_5.c14699"
+  target_area = "1_5_5" # 결백의 방 / The Chamber of Innocence
+  text = "➞ Sanctum of Innocence, kill {monster}"
+  refs = { monster = "monster:Metadata/Monsters/AvariusCasticus/AvariusCasticus" }
+  sub = ["Go  counter-clockwise spiral"]
+  icons = ["dir_7"]
+
+  [[section.step]]
+  id = "a5.1_5_town.902c58"
+  target_area = "1_5_town" # 감시탑 / Overseer's Tower
+  text = "Logout ➞ {area}"
+  refs = { area = "area:1_5_town" }
+  icons = ["logout"]
+
+  [[section.step]]
+  id = "a5.1_5_town.f89260"
+  target_area = "1_5_town" # 감시탑 / Overseer's Tower
+  text = "Hand in {quest}"
+  refs = { quest = "quest:a5q2" }
+  quest = "a5q2"
+
+  [[section.step]]
+  id = "a5.1_5_town.e8ba74"
+  target_area = "1_5_town" # 감시탑 / Overseer's Tower
+  text = "Hand in {quest}"
+  refs = { quest = "quest:a5q3" }
+  quest = "a5q3"
+
+  [[section.step]]
+  id = "a5.1_5_town.692620"
+  target_area = "1_5_town" # 감시탑 / Overseer's Tower
+  text = "Hand in {quest}"
+  refs = { quest = "quest:a5q4" }
+  quest = "a5q4"
+
+  [[section.step]]
+  id = "a5.1_5_5.986e28"
+  target_area = "1_5_5" # 결백의 방 / The Chamber of Innocence
+  text = "Waypoint ➞ {area}"
+  refs = { area = "area:1_5_5" }
+  icons = ["waypoint"]
+
+  [[section.step]]
+  id = "a5.1_5_4b.b4bf98"
+  target_area = "1_5_4b" # 타오르는 법정 / The Torched Courts
+  text = "➞ {area}"
+  refs = { area = "area:1_5_4b" }
+
+  [[section.step]]
+  id = "a5.1_5_3b.5a8d06"
+  target_area = "1_5_3b" # 멸망한 광장 / The Ruined Square
+  text = "➞ {area}"
+  refs = { area = "area:1_5_3b" }
+  sub = ["Loop around counter-clockwise"]
+
+  [[section.step]]
+  id = "a5.1_5_3b.4ae68e"
+  target_area = "1_5_3b" # 멸망한 광장 / The Ruined Square
+  text = "Get Waypoint"
+  sub = ["Go"]
+  icons = ["waypoint", "dir_7"]
+
+  [[section.step]]
+  id = "a5.1_5_6.6746c5"
+  target_area = "1_5_6" # 납골당 / The Ossuary
+  text = "➞ {area}"
+  refs = { area = "area:1_5_6" }
+
+  [[section.step]]
+  id = "a5.1_5_6.ca1f75"
+  target_area = "1_5_6" # 납골당 / The Ossuary
+  text = "Find and take Sign of Purity"
+
+  [[section.step]]
+  id = "a5.1_5_6.548dd8"
+  target_area = "1_5_6" # 납골당 / The Ossuary
+  text = "Get Crafting: Physical Damage - Rank 2"
+  icons = ["crafting"]
+
+  [[section.step]]
+  id = "a5.1_5_town.902c58.2"
+  target_area = "1_5_town" # 감시탑 / Overseer's Tower
+  text = "Logout ➞ {area}"
+  refs = { area = "area:1_5_town" }
+  icons = ["logout"]
+
+  [[section.step]]
+  id = "a5.1_5_3b.e6dfba"
+  target_area = "1_5_3b" # 멸망한 광장 / The Ruined Square
+  text = "Waypoint ➞ {area}"
+  refs = { area = "area:1_5_3b" }
+  icons = ["waypoint"]
+
+  [[section.step]]
+  id = "a5.1_5_7.8d8214"
+  target_area = "1_5_7" # 성유물 보관실 / The Reliquary
+  text = "➞ {area}"
+  refs = { area = "area:1_5_7" }
+  sub = ["Go  find the plaza", "Go"]
+  icons = ["dir_5", "dir_4"]
+
+  [[section.step]]
+  id = "a5.1_5_7.798147"
+  target_area = "1_5_7" # 성유물 보관실 / The Reliquary
+  text = "Find 3xKitava's Torment, search in the corners of the map"
+
+  [[section.step]]
+  id = "a5.1_5_7.c8a3f2"
+  target_area = "1_5_7" # 성유물 보관실 / The Reliquary
+  text = "Get Crafting: Accuracy - Rank 1"
+  icons = ["crafting"]
+
+  [[section.step]]
+  id = "a5.1_5_town.902c58.3"
+  target_area = "1_5_town" # 감시탑 / Overseer's Tower
+  text = "Logout ➞ {area}"
+  refs = { area = "area:1_5_town" }
+  icons = ["logout"]
+
+  [[section.step]]
+  id = "a5.1_5_town.c371a4"
+  target_area = "1_5_town" # 감시탑 / Overseer's Tower
+  text = "Hand in {quest}"
+  refs = { quest = "quest:a5q7" }
+  quest = "a5q7"
+
+  [[section.step]]
+  id = "a5.1_5_3b.e6dfba.2"
+  target_area = "1_5_3b" # 멸망한 광장 / The Ruined Square
+  text = "Waypoint ➞ {area}"
+  refs = { area = "area:1_5_3b" }
+  icons = ["waypoint"]
+
+  [[section.step]]
+  id = "a5.1_5_8.2dce81"
+  target_area = "1_5_8" # 대성당 옥상 / The Cathedral Rooftop
+  text = "➞ {area}"
+  refs = { area = "area:1_5_8" }
+  sub = ["Go"]
+  icons = ["dir_5"]
+
+  [[section.step]]
+  id = "a5.1_5_8.30e481"
+  target_area = "1_5_8" # 대성당 옥상 / The Cathedral Rooftop
+  text = "➞ Cathedral Apex, kill {monster}"
+  refs = { monster = "monster:Metadata/Monsters/KitavaBoss/Kitava1" }
+
+  [[section.step]]
+  id = "a5.1_5_8.4fd488"
+  target_area = "1_5_8" # 대성당 옥상 / The Cathedral Rooftop
+  text = "Talk to Lilly Roth, Sail to Wraeclast"

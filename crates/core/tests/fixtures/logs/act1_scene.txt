@@ -1,0 +1,15 @@
+2025/11/22 00:23:16 24894312 1186a8e1 [DEBUG Client 15592] Generating level 1 area "1_1_1" with seed 1801409504
+2025/11/22 00:24:09 24947000 1186a8e1 [DEBUG Client 15592] Generating level 1 area "1_1_1" with seed 2419450655
+2025/11/22 00:25:12 25010515 cff945bb [INFO Client 15592] : 캐릭터1(레인저) 님이 2레벨이 되었습니다.
+2025/11/22 00:36:57 25715656 1186a8e1 [DEBUG Client 15592] Generating level 13 area "1_1_town" with seed 1
+2025/11/22 00:39:53 25891109 1186a8e1 [DEBUG Client 15592] Generating level 13 area "1_1_town" with seed 1
+2025/11/22 00:48:40 26418453 1186a8e1 [DEBUG Client 15592] Generating level 69 area "2_11_endgame_town" with seed 1
+2025/11/22 18:13:19 99515 587ddcc4 [INFO Client 3992] Web root: https://poe.gdn.gamecdn.net/live/patch/3.27.0.5/
+2025/11/22 18:56:36 2696687 1186a8e1 [DEBUG Client 3992] Generating level 13 area "1_1_town" with seed 1
+2025/11/22 18:57:30 2750203 1186a8e1 [DEBUG Client 3992] Generating level 1 area "1_1_1" with seed 694318254
+2025/11/22 18:59:49 2889156 cff945bb [INFO Client 3992] : 캐릭터2(레인저) 님이 2레벨이 되었습니다.
+2025/11/22 19:00:01 2901812 1186a8e1 [DEBUG Client 3992] Generating level 13 area "1_1_town" with seed 1
+2025/11/22 22:33:04 15684656 1186a8e1 [DEBUG Client 3992] Generating level 69 area "2_11_endgame_town" with seed 1
+2025/11/22 22:33:11 15691140 1186a8e1 [DEBUG Client 3992] Generating level 1 area "SanctumFoyer_Fellshrine" with seed 2473140228
+2025/11/22 22:33:35 15715078 1186a8e1 [DEBUG Client 3992] Generating level 20 area "HideoutBaths" with seed 1
+2025/11/22 22:38:22 16002750 1186a8e1 [DEBUG Client 3992] Generating level 23 area "1_2_town" with seed 1
