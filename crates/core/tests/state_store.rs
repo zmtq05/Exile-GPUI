@@ -1,0 +1,263 @@
+use std::{collections::BTreeMap, fs, path::PathBuf};
+
+use exile_core::{
+    geometry::PhysicalRect,
+    guide::{Bandit, Conditions},
+    ids::{AreaId, GemId, StepId},
+    progress::StepPos,
+    state::{
+        AppState, GemChoice, GuideCopies, GuideCopy, PobRaw, RectJson, SlotProgress, SlotState,
+        StoreError, load_or_default, save_atomic, save_atomic_bytes, slot_path, to_json_bytes,
+        update_atomic,
+    },
+};
+
+struct TestDir(PathBuf);
+impl TestDir {
+    fn new(name: &str) -> Self {
+        let path = std::env::temp_dir().join(format!("exile-state-{name}-{}", std::process::id()));
+        fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+    fn file(&self) -> PathBuf {
+        self.0.join("state/test.json")
+    }
+}
+impl Drop for TestDir {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.0).unwrap();
+    }
+}
+
+#[test]
+fn missing_file_defaults() {
+    let dir = TestDir::new("missing_file_defaults");
+    let loaded = load_or_default::<AppState>(&dir.file());
+    assert_eq!(loaded.value, AppState::default());
+    assert_eq!(loaded.value.format_version, 1);
+    assert_eq!(loaded.value.active_slot, 1);
+    assert!(loaded.writable);
+    assert!(loaded.notices.is_empty());
+    assert!(!dir.file().exists());
+}
+
+#[test]
+fn roundtrip() {
+    let dir = TestDir::new("roundtrip");
+    let pos = StepPos {
+        step: StepId::from("a1.hillock.kill"),
+        act: 1,
+    };
+    let state = SlotState {
+        character_name: "TestCharacter".into(),
+        conditions: Conditions {
+            bandit: Bandit::Alira,
+            league_start: false,
+            library: true,
+        },
+        pob: Some(PobRaw {
+            raw: "encoded".into(),
+            imported_at: "2026-11-09T00:00:00Z".into(),
+        }),
+        skill_set_selection: vec![true, false],
+        gem_choices: BTreeMap::from([(GemId::from("Fireball"), GemChoice { act: 2 })]),
+        acquired: vec![GemId::from("Fireball")],
+        progress: Some(SlotProgress {
+            max: pos.clone(),
+            display: pos,
+            last_area: Some(AreaId::from("1_1_1")),
+        }),
+        tree_stage: 2,
+        ..SlotState::default()
+    };
+    save_atomic(&dir.file(), &state).unwrap();
+    let loaded = load_or_default::<SlotState>(&dir.file());
+    assert_eq!(loaded.value, state);
+    assert!(loaded.writable);
+    assert!(loaded.notices.is_empty());
+    assert!(!dir.file().with_extension("json.tmp").exists());
+    assert_eq!(fs::read(dir.file()).unwrap().last(), Some(&b'\n'));
+}
+
+#[test]
+fn broken_file_moved_aside() {
+    let dir = TestDir::new("broken_file_moved_aside");
+    let bytes = b"{\"format_version\": 1,";
+    save_atomic_bytes(&dir.file(), bytes).unwrap();
+    let loaded = load_or_default::<AppState>(&dir.file());
+    assert_eq!(loaded.value, AppState::default());
+    assert!(loaded.writable);
+    assert_eq!(loaded.notices.len(), 1);
+    assert_eq!(loaded.notices[0].file, dir.file());
+    assert!(!dir.file().exists());
+    let entries: Vec<_> = fs::read_dir(dir.file().parent().unwrap())
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    assert_eq!(entries.len(), 1);
+    let name = entries[0].file_name().unwrap().to_str().unwrap();
+    let stamp = name.strip_prefix("test.json.broken-").unwrap();
+    assert_eq!(stamp.len(), 16);
+    assert_eq!(&stamp[8..9], "T");
+    assert_eq!(&stamp[15..], "Z");
+    assert!(
+        stamp[..8]
+            .bytes()
+            .chain(stamp[9..15].bytes())
+            .all(|b| b.is_ascii_digit())
+    );
+    assert_eq!(fs::read(&entries[0]).unwrap(), bytes);
+}
+
+#[test]
+fn newer_format_untouched() {
+    let dir = TestDir::new("newer_format_untouched");
+    for version in [2_u64, u64::MAX] {
+        let bytes = format!("{{\"format_version\": {version}, \"x\": 1}}");
+        save_atomic_bytes(&dir.file(), bytes.as_bytes()).unwrap();
+        let loaded = load_or_default::<AppState>(&dir.file());
+        assert_eq!(loaded.value, AppState::default());
+        assert!(!loaded.writable);
+        assert_eq!(loaded.notices.len(), 1);
+        assert_eq!(loaded.notices[0].file, dir.file());
+        assert!(loaded.notices[0].message.contains('1'));
+        assert!(
+            matches!(update_atomic::<AppState>(&dir.file(), |_| panic!("must not mutate")), Err(StoreError::NotWritable(p)) if p == dir.file())
+        );
+        assert_eq!(fs::read(dir.file()).unwrap(), bytes.as_bytes());
+    }
+}
+
+#[test]
+fn update_rereads() {
+    let dir = TestDir::new("update_rereads");
+    let _stale = load_or_default::<GuideCopies>(&dir.file());
+    let mut other = GuideCopies::default();
+    other.files.insert(
+        "guide/act-1.toml".into(),
+        GuideCopy {
+            base_hash: "first".into(),
+            pack_patch: "3.29".into(),
+        },
+    );
+    save_atomic(&dir.file(), &other).unwrap();
+    let updated = update_atomic::<GuideCopies>(&dir.file(), |value| {
+        value.files.insert(
+            "guide/act-2.toml".into(),
+            GuideCopy {
+                base_hash: "second".into(),
+                pack_patch: "3.29".into(),
+            },
+        );
+    })
+    .unwrap();
+    assert_eq!(updated.files.len(), 2);
+    assert_eq!(updated.files["guide/act-1.toml"].base_hash, "first");
+    assert_eq!(updated.files["guide/act-2.toml"].base_hash, "second");
+    assert_eq!(load_or_default::<GuideCopies>(&dir.file()).value, updated);
+}
+
+#[test]
+fn slot_range() {
+    let dir = TestDir::new("slot_range");
+    for n in [0, 10, 255] {
+        assert!(matches!(slot_path(&dir.0, n), Err(StoreError::SlotOutOfRange(v)) if v == n));
+    }
+    assert_eq!(
+        slot_path(&dir.0, 9).unwrap(),
+        dir.0.join("state/slots/9.json")
+    );
+    assert_eq!(
+        slot_path(&dir.0, 1).unwrap(),
+        dir.0.join("state/slots/1.json")
+    );
+}
+
+#[test]
+fn slot_json_shape() {
+    let json: serde_json::Value =
+        serde_json::from_slice(&to_json_bytes(&SlotState::default())).unwrap();
+    assert_eq!(
+        json,
+        serde_json::json!({
+            "format_version": 1, "character_name": "",
+            "conditions": { "bandit": "none", "league_start": true, "library": false },
+            "pob": null, "skill_set_selection": [], "gem_choices": {},
+            "acquired": [], "progress": null, "tree_stage": 0
+        })
+    );
+}
+
+#[test]
+fn rect_conversion_and_app_roundtrip() {
+    let physical = PhysicalRect {
+        x: -24,
+        y: 40,
+        width: 640,
+        height: 240,
+    };
+    let rect = RectJson::from(physical);
+    assert_eq!(PhysicalRect::from(rect.clone()), physical);
+    let mut state = AppState::default();
+    state.window_rects.insert("guide".into(), rect);
+    state.dismissed_notices.push("notice-key".into());
+    let dir = TestDir::new("rect_conversion_and_app_roundtrip");
+    save_atomic(&dir.file(), &state).unwrap();
+    assert_eq!(load_or_default::<AppState>(&dir.file()).value, state);
+}
+
+#[test]
+fn unknown_fields_are_accepted() {
+    let dir = TestDir::new("unknown_fields_are_accepted");
+    let mut json = serde_json::to_value(AppState::default()).unwrap();
+    json["extra"] = serde_json::json!({ "future": true });
+    save_atomic(&dir.file(), &json).unwrap();
+    let loaded = load_or_default::<AppState>(&dir.file());
+    assert_eq!(loaded.value, AppState::default());
+    assert!(loaded.notices.is_empty());
+    assert!(dir.file().exists());
+}
+
+#[test]
+fn invalid_schema_is_broken() {
+    let dir = TestDir::new("invalid_schema_is_broken");
+    save_atomic_bytes(
+        &dir.file(),
+        b"{\"format_version\":1,\"active_slot\":\"wrong\"}",
+    )
+    .unwrap();
+    let loaded = load_or_default::<AppState>(&dir.file());
+    assert_eq!(loaded.value, AppState::default());
+    assert!(loaded.writable);
+    assert_eq!(loaded.notices.len(), 1);
+    assert!(!dir.file().exists());
+}
+
+#[test]
+fn io_failure_does_not_allow_overwrite() {
+    let dir = TestDir::new("io_failure_does_not_allow_overwrite");
+    let loaded = load_or_default::<AppState>(&dir.0);
+    assert!(!loaded.writable);
+    assert_eq!(loaded.notices.len(), 1);
+    assert!(matches!(
+        save_atomic_bytes(&dir.0.join("missing/file"), b"test"),
+        Ok(())
+    ));
+    let blocker = dir.0.join("blocker");
+    fs::write(&blocker, b"file").unwrap();
+    assert!(matches!(
+        save_atomic(&blocker.join("child"), &AppState::default()),
+        Err(StoreError::Io(_))
+    ));
+}
+
+#[test]
+fn serialization_failure_returns_json_error() {
+    let dir = TestDir::new("serialization_failure_returns_json_error");
+    let invalid = BTreeMap::from([((1, 2), true)]);
+    assert!(matches!(
+        save_atomic(&dir.file(), &invalid),
+        Err(StoreError::Json(_))
+    ));
+    assert!(!dir.file().exists());
+}

@@ -1,0 +1,24 @@
+//! 상태 JSON 형식과 같은 폴더의 임시 파일을 사용하는 원자 저장.
+//!
+//! 더 새 형식이거나 안전하게 읽을 수 없는 파일은 `Loaded::writable`이 false다.
+//! 호출자는 그 경로에 저장하지 않아야 한다. `update_atomic`은 이 검사를 포함한다.
+//! 갱신 직전 다시 읽지만 프로세스 간 잠금은 제공하지 않는다.
+
+pub mod app_state;
+pub mod guide_copies;
+pub mod slot;
+pub mod store;
+
+pub use app_state::{AppState, RectJson};
+pub use guide_copies::{GuideCopies, GuideCopy};
+pub use slot::{GemChoice, PobRaw, SlotProgress, SlotState, slot_path};
+pub use store::{
+    Loaded, Notice, StoreError, load_or_default, save_atomic, save_atomic_bytes, to_json_bytes,
+    update_atomic,
+};
+
+pub const STATE_FORMAT: u32 = 1;
+
+pub trait Versioned {
+    fn format_version(&self) -> u32;
+}

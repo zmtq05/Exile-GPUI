@@ -8,6 +8,7 @@ pub mod patch;
 pub mod progress;
 pub mod replay;
 pub mod settings;
+pub mod state;
 
 pub use settings::*;
 
