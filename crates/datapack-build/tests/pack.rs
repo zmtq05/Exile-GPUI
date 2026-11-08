@@ -277,3 +277,16 @@ fn meta_json_uses_struct_field_order() {
         serde_json::to_string_pretty(&data.meta).unwrap() + "\n"
     );
 }
+
+#[test]
+fn ggg_notice_uses_extract_metadata_tool() {
+    let repo = Repo::new();
+    fs::write(
+        repo.0.join("build/raw/3.29.3.4/extract-meta.json"),
+        r#"{"tool":"fixture-extractor@2","schema_sha256":"abc","index_sha256":"def"}"#,
+    )
+    .unwrap();
+    let folder = repo.run().unwrap();
+    let notice = fs::read_to_string(folder.join("NOTICE-GGG.txt")).unwrap();
+    assert!(notice.contains("추출 도구: fixture-extractor@2"));
+}

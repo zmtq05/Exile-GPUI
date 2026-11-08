@@ -146,8 +146,8 @@ fn build(
     fs::write(
         output.join("NOTICE-GGG.txt"),
         format!(
-            "Path of Exile의 이름, 문구, 패시브 트리 데이터는 Grinding Gear Games의 권리다. 이 파일들은 게임 데이터에서 추출했다.\n추출 도구: pathofexile-dat@16.0.1\n패치: {}\n트리 태그: 없음\n",
-            cfg.patch
+            "Path of Exile의 이름, 문구, 패시브 트리 데이터는 Grinding Gear Games의 권리다. 이 파일들은 게임 데이터에서 추출했다.\n추출 도구: {}\n패치: {}\n트리 태그: 없음\n",
+            extract.tool, cfg.patch
         ),
     )?;
     let mut files = BTreeMap::new();
