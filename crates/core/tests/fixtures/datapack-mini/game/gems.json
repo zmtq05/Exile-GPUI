@@ -1,0 +1,327 @@
+{
+  "Metadata/Items/Gems/SkillGemBlight": {
+    "support": false,
+    "vaal": false,
+    "required_level": 5
+  },
+  "Metadata/Items/Gems/SkillGemBlinkArrow": {
+    "support": false,
+    "vaal": false,
+    "required_level": 10
+  },
+  "Metadata/Items/Gems/SkillGemBoneLance": {
+    "support": false,
+    "vaal": false,
+    "required_level": 10
+  },
+  "Metadata/Items/Gems/SkillGemClarity": {
+    "support": false,
+    "vaal": false,
+    "required_level": 10
+  },
+  "Metadata/Items/Gems/SkillGemCleave": {
+    "support": false,
+    "vaal": false,
+    "required_level": 5
+  },
+  "Metadata/Items/Gems/SkillGemCobraLash": {
+    "support": false,
+    "vaal": false,
+    "required_level": 5
+  },
+  "Metadata/Items/Gems/SkillGemCorpseWarp": {
+    "support": false,
+    "vaal": false,
+    "required_level": 10
+  },
+  "Metadata/Items/Gems/SkillGemEnduringCry": {
+    "support": false,
+    "vaal": false,
+    "required_level": 10
+  },
+  "Metadata/Items/Gems/SkillGemEtherealKnives": {
+    "support": false,
+    "vaal": false,
+    "required_level": 5
+  },
+  "Metadata/Items/Gems/SkillGemFireball": {
+    "support": false,
+    "vaal": false,
+    "required_level": 5
+  },
+  "Metadata/Items/Gems/SkillGemFlameDash": {
+    "support": false,
+    "vaal": false,
+    "required_level": 10
+  },
+  "Metadata/Items/Gems/SkillGemFreezingPulse": {
+    "support": false,
+    "vaal": false,
+    "required_level": 5
+  },
+  "Metadata/Items/Gems/SkillGemFrostBlades": {
+    "support": false,
+    "vaal": false,
+    "required_level": 5
+  },
+  "Metadata/Items/Gems/SkillGemFrostBolt": {
+    "support": false,
+    "vaal": false,
+    "required_level": 5
+  },
+  "Metadata/Items/Gems/SkillGemGlacialHammer": {
+    "support": false,
+    "vaal": false,
+    "required_level": 5
+  },
+  "Metadata/Items/Gems/SkillGemGroundSlam": {
+    "support": false,
+    "vaal": false,
+    "required_level": 5
+  },
+  "Metadata/Items/Gems/SkillGemIceShot": {
+    "support": false,
+    "vaal": false,
+    "required_level": 5
+  },
+  "Metadata/Items/Gems/SkillGemIceSiphonTrap": {
+    "support": false,
+    "vaal": false,
+    "required_level": 10
+  },
+  "Metadata/Items/Gems/SkillGemIntimidatingCry": {
+    "support": false,
+    "vaal": false,
+    "required_level": 10
+  },
+  "Metadata/Items/Gems/SkillGemKineticBolt": {
+    "support": false,
+    "vaal": false,
+    "required_level": 5
+  },
+  "Metadata/Items/Gems/SkillGemLeapSlam": {
+    "support": false,
+    "vaal": false,
+    "required_level": 10
+  },
+  "Metadata/Items/Gems/SkillGemLightningTendrils": {
+    "support": false,
+    "vaal": false,
+    "required_level": 5
+  },
+  "Metadata/Items/Gems/SkillGemLightningWarp": {
+    "support": false,
+    "vaal": false,
+    "required_level": 10
+  },
+  "Metadata/Items/Gems/SkillGemMagmaOrb": {
+    "support": false,
+    "vaal": false,
+    "required_level": 5
+  },
+  "Metadata/Items/Gems/SkillGemMirrorArrow": {
+    "support": false,
+    "vaal": false,
+    "required_level": 10
+  },
+  "Metadata/Items/Gems/SkillGemMoltenStrike": {
+    "support": false,
+    "vaal": false,
+    "required_level": 5
+  },
+  "Metadata/Items/Gems/SkillGemNewPhaseRun": {
+    "support": false,
+    "vaal": false,
+    "required_level": 34
+  },
+  "Metadata/Items/Gems/SkillGemPerforate": {
+    "support": false,
+    "vaal": false,
+    "required_level": 5
+  },
+  "Metadata/Items/Gems/SkillGemPhaseRun": {
+    "support": false,
+    "vaal": false,
+    "required_level": 34
+  },
+  "Metadata/Items/Gems/SkillGemPoisonArrow": {
+    "support": false,
+    "vaal": false,
+    "required_level": 5
+  },
+  "Metadata/Items/Gems/SkillGemPrecision": {
+    "support": false,
+    "vaal": false,
+    "required_level": 10
+  },
+  "Metadata/Items/Gems/SkillGemRaiseZombie": {
+    "support": false,
+    "vaal": false,
+    "required_level": 5
+  },
+  "Metadata/Items/Gems/SkillGemSanctify": {
+    "support": false,
+    "vaal": false,
+    "required_level": 5
+  },
+  "Metadata/Items/Gems/SkillGemShieldCrush": {
+    "support": false,
+    "vaal": false,
+    "required_level": 5
+  },
+  "Metadata/Items/Gems/SkillGemShrapnelShot": {
+    "support": false,
+    "vaal": false,
+    "required_level": 5
+  },
+  "Metadata/Items/Gems/SkillGemShrapnelTrap": {
+    "support": false,
+    "vaal": false,
+    "required_level": 5
+  },
+  "Metadata/Items/Gems/SkillGemSmite": {
+    "support": false,
+    "vaal": false,
+    "required_level": 5
+  },
+  "Metadata/Items/Gems/SkillGemSmokeMine": {
+    "support": false,
+    "vaal": false,
+    "required_level": 10
+  },
+  "Metadata/Items/Gems/SkillGemSplitArrow": {
+    "support": false,
+    "vaal": false,
+    "required_level": 5
+  },
+  "Metadata/Items/Gems/SkillGemSplittingSteel": {
+    "support": false,
+    "vaal": false,
+    "required_level": 5
+  },
+  "Metadata/Items/Gems/SkillGemStormblastMine": {
+    "support": false,
+    "vaal": false,
+    "required_level": 5
+  },
+  "Metadata/Items/Gems/SkillGemSummonSkeletons": {
+    "support": false,
+    "vaal": false,
+    "required_level": 10
+  },
+  "Metadata/Items/Gems/SkillGemVitality": {
+    "support": false,
+    "vaal": false,
+    "required_level": 10
+  },
+  "Metadata/Items/Gems/SkillGemWhirlingBlades": {
+    "support": false,
+    "vaal": false,
+    "required_level": 10
+  },
+  "Metadata/Items/Gems/SkillGemWither": {
+    "support": false,
+    "vaal": false,
+    "required_level": 10
+  },
+  "Metadata/Items/Gems/SkillGemWitheringStep": {
+    "support": false,
+    "vaal": false,
+    "required_level": 10
+  },
+  "Metadata/Items/Gems/SupportGemAddedColdDamage": {
+    "support": true,
+    "vaal": false,
+    "required_level": 8
+  },
+  "Metadata/Items/Gems/SupportGemAddedFireDamage": {
+    "support": true,
+    "vaal": false,
+    "required_level": 8
+  },
+  "Metadata/Items/Gems/SupportGemAddedLightningDamage": {
+    "support": true,
+    "vaal": false,
+    "required_level": 8
+  },
+  "Metadata/Items/Gems/SupportGemArrowNova": {
+    "support": true,
+    "vaal": false,
+    "required_level": 8
+  },
+  "Metadata/Items/Gems/SupportGemChanceToIgnite": {
+    "support": true,
+    "vaal": false,
+    "required_level": 8
+  },
+  "Metadata/Items/Gems/SupportGemDevour": {
+    "support": true,
+    "vaal": false,
+    "required_level": 8
+  },
+  "Metadata/Items/Gems/SupportGemEfficacy": {
+    "support": true,
+    "vaal": false,
+    "required_level": 8
+  },
+  "Metadata/Items/Gems/SupportGemFasterAttack": {
+    "support": true,
+    "vaal": false,
+    "required_level": 8
+  },
+  "Metadata/Items/Gems/SupportGemFlamewood": {
+    "support": true,
+    "vaal": false,
+    "required_level": 8
+  },
+  "Metadata/Items/Gems/SupportGemInfernalLegion": {
+    "support": true,
+    "vaal": false,
+    "required_level": 8
+  },
+  "Metadata/Items/Gems/SupportGemLesserMultipleProjectiles": {
+    "support": true,
+    "vaal": false,
+    "required_level": 8
+  },
+  "Metadata/Items/Gems/SupportGemLifetap": {
+    "support": true,
+    "vaal": false,
+    "required_level": 8
+  },
+  "Metadata/Items/Gems/SupportGemMaim": {
+    "support": true,
+    "vaal": false,
+    "required_level": 8
+  },
+  "Metadata/Items/Gems/SupportGemManaforgedArrows": {
+    "support": true,
+    "vaal": false,
+    "required_level": 8
+  },
+  "Metadata/Items/Gems/SupportGemMeleeSplash": {
+    "support": true,
+    "vaal": false,
+    "required_level": 8
+  },
+  "Metadata/Items/Gems/SupportGemMinionDamage": {
+    "support": true,
+    "vaal": false,
+    "required_level": 8
+  },
+  "Metadata/Items/Gems/SupportGemMultiTrap": {
+    "support": true,
+    "vaal": false,
+    "required_level": 8
+  },
+  "Metadata/Items/Gems/SupportGemUnboundAilments": {
+    "support": true,
+    "vaal": false,
+    "required_level": 8
+  },
+  "Metadata/Items/Gems/SupportGemVoidManipulation": {
+    "support": true,
+    "vaal": false,
+    "required_level": 8
+  }
+}

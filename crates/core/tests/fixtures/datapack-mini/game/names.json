@@ -1,0 +1,844 @@
+{
+  "WorldAreas": {
+    "1_1_1": {
+      "en": "The Twilight Strand",
+      "ko": "황혼의 해안",
+      "act": 1,
+      "is_town": false
+    },
+    "1_1_11_1": {
+      "en": "The Cavern of Wrath",
+      "ko": "진노의 암굴",
+      "act": 1,
+      "is_town": false
+    },
+    "1_1_11_2": {
+      "en": "The Cavern of Anger",
+      "ko": "분노의 암굴",
+      "act": 1,
+      "is_town": false
+    },
+    "1_1_2": {
+      "en": "The Coast",
+      "ko": "해안 지대",
+      "act": 1,
+      "is_town": false
+    },
+    "1_1_2a": {
+      "en": "The Tidal Island",
+      "ko": "물결 섬",
+      "act": 1,
+      "is_town": false
+    },
+    "1_1_3": {
+      "en": "The Mud Flats",
+      "ko": "갯벌",
+      "act": 1,
+      "is_town": false
+    },
+    "1_1_3a": {
+      "en": "The Fetid Pool",
+      "ko": "악취 나는 웅덩이",
+      "act": 1,
+      "is_town": false
+    },
+    "1_1_4_0": {
+      "en": "The Flooded Depths",
+      "ko": "물에 잠긴 심연",
+      "act": 1,
+      "is_town": false
+    },
+    "1_1_4_1": {
+      "en": "The Submerged Passage",
+      "ko": "물에 잠긴 길",
+      "act": 1,
+      "is_town": false
+    },
+    "1_1_5": {
+      "en": "The Ledge",
+      "ko": "바위 턱",
+      "act": 1,
+      "is_town": false
+    },
+    "1_1_6": {
+      "en": "The Climb",
+      "ko": "고개",
+      "act": 1,
+      "is_town": false
+    },
+    "1_1_7_1": {
+      "en": "The Lower Prison",
+      "ko": "수용소 하층",
+      "act": 1,
+      "is_town": false
+    },
+    "1_1_7_2": {
+      "en": "The Upper Prison",
+      "ko": "수용소 상층",
+      "act": 1,
+      "is_town": false
+    },
+    "1_1_8": {
+      "en": "Prisoner's Gate",
+      "ko": "죄수의 문",
+      "act": 1,
+      "is_town": false
+    },
+    "1_1_9": {
+      "en": "The Ship Graveyard",
+      "ko": "배들의 묘지",
+      "act": 1,
+      "is_town": false
+    },
+    "1_1_9a": {
+      "en": "The Ship Graveyard Cave",
+      "ko": "배들의 묘지 동굴",
+      "act": 1,
+      "is_town": false
+    },
+    "1_1_town": {
+      "en": "Lioneye's Watch",
+      "ko": "라이온아이 초소",
+      "act": 1,
+      "is_town": true
+    },
+    "1_2_1": {
+      "en": "The Southern Forest",
+      "ko": "남쪽 숲",
+      "act": 2,
+      "is_town": false
+    },
+    "1_2_10": {
+      "en": "The Weaver's Chambers",
+      "ko": "거미의 방",
+      "act": 2,
+      "is_town": false
+    },
+    "1_2_11": {
+      "en": "The Vaal Ruins",
+      "ko": "바알 유적",
+      "act": 2,
+      "is_town": false
+    },
+    "1_2_12": {
+      "en": "The Wetlands",
+      "ko": "습지대",
+      "act": 2,
+      "is_town": false
+    },
+    "1_2_13": {
+      "en": "The Dread Thicket",
+      "ko": "공포의 잡목림",
+      "act": 2,
+      "is_town": false
+    },
+    "1_2_14_2": {
+      "en": "The Caverns",
+      "ko": "암굴",
+      "act": 2,
+      "is_town": false
+    },
+    "1_2_14_3": {
+      "en": "The Ancient Pyramid",
+      "ko": "고대 피라미드",
+      "act": 2,
+      "is_town": false
+    },
+    "1_2_15": {
+      "en": "The Fellshrine Ruins",
+      "ko": "몰락한 성소 유적",
+      "act": 2,
+      "is_town": false
+    },
+    "1_2_2": {
+      "en": "The Old Fields",
+      "ko": "버려진 경작지",
+      "act": 2,
+      "is_town": false
+    },
+    "1_2_2a": {
+      "en": "The Den",
+      "ko": "굴",
+      "act": 2,
+      "is_town": false
+    },
+    "1_2_3": {
+      "en": "The Crossroads",
+      "ko": "갈림길",
+      "act": 2,
+      "is_town": false
+    },
+    "1_2_4": {
+      "en": "The Broken Bridge",
+      "ko": "부서진 다리",
+      "act": 2,
+      "is_town": false
+    },
+    "1_2_5_1": {
+      "en": "The Crypt Level 1",
+      "ko": "지하실 1층",
+      "act": 2,
+      "is_town": false
+    },
+    "1_2_5_2": {
+      "en": "The Crypt Level 2",
+      "ko": "지하실 2층",
+      "act": 2,
+      "is_town": false
+    },
+    "1_2_6_1": {
+      "en": "The Chamber of Sins Level 1",
+      "ko": "죄악의 방 1층",
+      "act": 2,
+      "is_town": false
+    },
+    "1_2_6_2": {
+      "en": "The Chamber of Sins Level 2",
+      "ko": "죄악의 방 2층",
+      "act": 2,
+      "is_town": false
+    },
+    "1_2_7": {
+      "en": "The Riverways",
+      "ko": "강변길",
+      "act": 2,
+      "is_town": false
+    },
+    "1_2_8": {
+      "en": "The Northern Forest",
+      "ko": "북쪽 숲",
+      "act": 2,
+      "is_town": false
+    },
+    "1_2_9": {
+      "en": "The Western Forest",
+      "ko": "서쪽 숲",
+      "act": 2,
+      "is_town": false
+    },
+    "1_2_town": {
+      "en": "The Forest Encampment",
+      "ko": "숲 야영지",
+      "act": 2,
+      "is_town": true
+    }
+  },
+  "Quest": {
+    "a1q1": {
+      "en": "Enemy at the Gate",
+      "ko": "눈 앞의 적",
+      "act": 1
+    },
+    "a1q2": {
+      "en": "The Caged Brute",
+      "ko": "감금된 덩치",
+      "act": 1
+    },
+    "a1q3": {
+      "en": "The Siren's Cadence",
+      "ko": "사이렌의 마침곡",
+      "act": 1
+    },
+    "a1q4": {
+      "en": "Breaking Some Eggs",
+      "ko": "로아 알 깨트리기",
+      "act": 1
+    },
+    "a1q5": {
+      "en": "Mercy Mission",
+      "ko": "자비로운 임무",
+      "act": 1
+    },
+    "a1q6": {
+      "en": "The Marooned Mariner",
+      "ko": "조난된 선원",
+      "act": 1
+    },
+    "a1q7": {
+      "en": "The Dweller of the Deep",
+      "ko": "심연의 주인",
+      "act": 1
+    },
+    "a1q8": {
+      "en": "A Dirty Job",
+      "ko": "더러운 일",
+      "act": 1
+    },
+    "a1q9": {
+      "en": "The Way Forward",
+      "ko": "나아가는 길",
+      "act": 1
+    },
+    "a2q1": {
+      "en": "The Bandit Lord Kraityn",
+      "ko": "도적 두목 크레이틴",
+      "act": 2
+    },
+    "a2q10": {
+      "en": "The Great White Beast",
+      "ko": "거대한 백색 야수",
+      "act": 2
+    },
+    "a2q11": {
+      "en": "The Way Forward",
+      "ko": "나아가는 길",
+      "act": 2
+    },
+    "a2q2": {
+      "en": "The Bandit Lord Alira",
+      "ko": "도적 두목 알리라",
+      "act": 2
+    },
+    "a2q3": {
+      "en": "The Bandit Lord Oak",
+      "ko": "도적 두목 오크",
+      "act": 2
+    },
+    "a2q4": {
+      "en": "Sharp and Cruel",
+      "ko": "예리하고 잔인한",
+      "act": 2
+    },
+    "a2q5": {
+      "en": "Through Sacred Ground",
+      "ko": "성지를 지나",
+      "act": 2
+    },
+    "a2q6": {
+      "en": "Intruders in Black",
+      "ko": "검은 침략자",
+      "act": 2
+    },
+    "a2q7": {
+      "en": "Deal with the Bandits",
+      "ko": "도적 처리하기",
+      "act": 2
+    },
+    "a2q8": {
+      "en": "Shadow of the Vaal",
+      "ko": "바알의 그림자",
+      "act": 2
+    },
+    "a2q8a3": {
+      "en": "Shadow of the Vaal",
+      "ko": "바알의 그림자",
+      "act": 3
+    },
+    "a2q9": {
+      "en": "The Root of the Problem",
+      "ko": "문제의 근원",
+      "act": 2
+    }
+  },
+  "NPCs": {
+    "Metadata/NPC/Act1/Nessa": {
+      "en": "Nessa",
+      "ko": "네사"
+    },
+    "Metadata/NPC/Act1/Tarkleigh": {
+      "en": "Tarkleigh",
+      "ko": "타클레이"
+    }
+  },
+  "BaseItemTypes": {
+    "Metadata/Items/Gems/SkillGemBlight": {
+      "en": "Blight",
+      "ko": "황폐"
+    },
+    "Metadata/Items/Gems/SkillGemBlinkArrow": {
+      "en": "Blink Arrow",
+      "ko": "점멸 화살"
+    },
+    "Metadata/Items/Gems/SkillGemBoneLance": {
+      "en": "Unearth",
+      "ko": "발굴"
+    },
+    "Metadata/Items/Gems/SkillGemClarity": {
+      "en": "Clarity",
+      "ko": "명상"
+    },
+    "Metadata/Items/Gems/SkillGemCleave": {
+      "en": "Cleave",
+      "ko": "회전베기"
+    },
+    "Metadata/Items/Gems/SkillGemCobraLash": {
+      "en": "Cobra Lash",
+      "ko": "코브라 채찍"
+    },
+    "Metadata/Items/Gems/SkillGemCorpseWarp": {
+      "en": "Bodyswap",
+      "ko": "신체 전환"
+    },
+    "Metadata/Items/Gems/SkillGemEnduringCry": {
+      "en": "Enduring Cry",
+      "ko": "인내의 함성"
+    },
+    "Metadata/Items/Gems/SkillGemEtherealKnives": {
+      "en": "Ethereal Knives",
+      "ko": "천상의 단도"
+    },
+    "Metadata/Items/Gems/SkillGemFireball": {
+      "en": "Fireball",
+      "ko": "화염구"
+    },
+    "Metadata/Items/Gems/SkillGemFlameDash": {
+      "en": "Flame Dash",
+      "ko": "화염 질주"
+    },
+    "Metadata/Items/Gems/SkillGemFreezingPulse": {
+      "en": "Freezing Pulse",
+      "ko": "동결 파동"
+    },
+    "Metadata/Items/Gems/SkillGemFrostBlades": {
+      "en": "Frost Blades",
+      "ko": "서리 칼날"
+    },
+    "Metadata/Items/Gems/SkillGemFrostBolt": {
+      "en": "Frostbolt",
+      "ko": "서리 구체"
+    },
+    "Metadata/Items/Gems/SkillGemGlacialHammer": {
+      "en": "Glacial Hammer",
+      "ko": "빙하 망치"
+    },
+    "Metadata/Items/Gems/SkillGemGroundSlam": {
+      "en": "Ground Slam",
+      "ko": "대지 강타"
+    },
+    "Metadata/Items/Gems/SkillGemIceShot": {
+      "en": "Ice Shot",
+      "ko": "얼음 화살"
+    },
+    "Metadata/Items/Gems/SkillGemIceSiphonTrap": {
+      "en": "Siphoning Trap",
+      "ko": "착취 덫"
+    },
+    "Metadata/Items/Gems/SkillGemIntimidatingCry": {
+      "en": "Intimidating Cry",
+      "ko": "위협의 함성"
+    },
+    "Metadata/Items/Gems/SkillGemKineticBolt": {
+      "en": "Kinetic Bolt",
+      "ko": "역학 투사체"
+    },
+    "Metadata/Items/Gems/SkillGemLeapSlam": {
+      "en": "Leap Slam",
+      "ko": "도약 강타"
+    },
+    "Metadata/Items/Gems/SkillGemLightningTendrils": {
+      "en": "Lightning Tendrils",
+      "ko": "덩굴 번개"
+    },
+    "Metadata/Items/Gems/SkillGemLightningWarp": {
+      "en": "Lightning Warp",
+      "ko": "번개 차원 이동"
+    },
+    "Metadata/Items/Gems/SkillGemMagmaOrb": {
+      "en": "Rolling Magma",
+      "ko": "몰려오는 마그마"
+    },
+    "Metadata/Items/Gems/SkillGemMirrorArrow": {
+      "en": "Mirror Arrow",
+      "ko": "거울 화살"
+    },
+    "Metadata/Items/Gems/SkillGemMoltenStrike": {
+      "en": "Molten Strike",
+      "ko": "용암 타격"
+    },
+    "Metadata/Items/Gems/SkillGemNewPhaseRun": {
+      "en": "Phase Run",
+      "ko": "위상 질주"
+    },
+    "Metadata/Items/Gems/SkillGemPerforate": {
+      "en": "Perforate",
+      "ko": "천공"
+    },
+    "Metadata/Items/Gems/SkillGemPhaseRun": {
+      "en": "Phase Run",
+      "ko": "위상 질주"
+    },
+    "Metadata/Items/Gems/SkillGemPoisonArrow": {
+      "en": "Caustic Arrow",
+      "ko": "부식성 화살"
+    },
+    "Metadata/Items/Gems/SkillGemPrecision": {
+      "en": "Precision",
+      "ko": "정밀함"
+    },
+    "Metadata/Items/Gems/SkillGemRaiseZombie": {
+      "en": "Raise Zombie",
+      "ko": "좀비 소환"
+    },
+    "Metadata/Items/Gems/SkillGemSanctify": {
+      "en": "Purifying Flame",
+      "ko": "정화의 불길"
+    },
+    "Metadata/Items/Gems/SkillGemShieldCrush": {
+      "en": "Shield Crush",
+      "ko": "방패 타쇄"
+    },
+    "Metadata/Items/Gems/SkillGemShrapnelShot": {
+      "en": "Galvanic Arrow",
+      "ko": "충격 화살"
+    },
+    "Metadata/Items/Gems/SkillGemShrapnelTrap": {
+      "en": "Explosive Trap",
+      "ko": "폭발 덫"
+    },
+    "Metadata/Items/Gems/SkillGemSmite": {
+      "en": "Smite",
+      "ko": "징벌"
+    },
+    "Metadata/Items/Gems/SkillGemSmokeMine": {
+      "en": "Smoke Mine",
+      "ko": "연막 지뢰"
+    },
+    "Metadata/Items/Gems/SkillGemSplitArrow": {
+      "en": "Split Arrow",
+      "ko": "분할 화살"
+    },
+    "Metadata/Items/Gems/SkillGemSplittingSteel": {
+      "en": "Splitting Steel",
+      "ko": "강철 분할"
+    },
+    "Metadata/Items/Gems/SkillGemStormblastMine": {
+      "en": "Stormblast Mine",
+      "ko": "태풍 파열 지뢰"
+    },
+    "Metadata/Items/Gems/SkillGemSummonSkeletons": {
+      "en": "Summon Skeletons",
+      "ko": "해골 소환"
+    },
+    "Metadata/Items/Gems/SkillGemVitality": {
+      "en": "Vitality",
+      "ko": "활력"
+    },
+    "Metadata/Items/Gems/SkillGemWhirlingBlades": {
+      "en": "Whirling Blades",
+      "ko": "칼날 선회"
+    },
+    "Metadata/Items/Gems/SkillGemWither": {
+      "en": "Wither",
+      "ko": "위축"
+    },
+    "Metadata/Items/Gems/SkillGemWitheringStep": {
+      "en": "Withering Step",
+      "ko": "고사시키는 걸음"
+    },
+    "Metadata/Items/Gems/SupportGemAddedColdDamage": {
+      "en": "Added Cold Damage Support",
+      "ko": "냉기 피해 추가 보조"
+    },
+    "Metadata/Items/Gems/SupportGemAddedFireDamage": {
+      "en": "Added Fire Damage Support",
+      "ko": "화염 피해 추가 보조"
+    },
+    "Metadata/Items/Gems/SupportGemAddedLightningDamage": {
+      "en": "Added Lightning Damage Support",
+      "ko": "번개 피해 추가 보조"
+    },
+    "Metadata/Items/Gems/SupportGemArrowNova": {
+      "en": "Arrow Nova Support",
+      "ko": "화살 산개 보조"
+    },
+    "Metadata/Items/Gems/SupportGemChanceToIgnite": {
+      "en": "Combustion Support",
+      "ko": "연소 보조"
+    },
+    "Metadata/Items/Gems/SupportGemDevour": {
+      "en": "Devour Support",
+      "ko": "포식 보조"
+    },
+    "Metadata/Items/Gems/SupportGemEfficacy": {
+      "en": "Efficacy Support",
+      "ko": "효력 보조"
+    },
+    "Metadata/Items/Gems/SupportGemFasterAttack": {
+      "en": "Faster Attacks Support",
+      "ko": "공격 속도 증가 보조"
+    },
+    "Metadata/Items/Gems/SupportGemFlamewood": {
+      "en": "Flamewood Support",
+      "ko": "화염나무 보조"
+    },
+    "Metadata/Items/Gems/SupportGemInfernalLegion": {
+      "en": "Infernal Legion Support",
+      "ko": "지옥불 군단 보조"
+    },
+    "Metadata/Items/Gems/SupportGemLesserMultipleProjectiles": {
+      "en": "Multiple Projectiles Support",
+      "ko": "다중 투사체 보조"
+    },
+    "Metadata/Items/Gems/SupportGemLifetap": {
+      "en": "Lifetap Support",
+      "ko": "생명력 전환 보조"
+    },
+    "Metadata/Items/Gems/SupportGemMaim": {
+      "en": "Maim Support",
+      "ko": "힘줄 절단 보조"
+    },
+    "Metadata/Items/Gems/SupportGemManaforgedArrows": {
+      "en": "Manaforged Arrows Support",
+      "ko": "마나벼림 화살 보조"
+    },
+    "Metadata/Items/Gems/SupportGemMeleeSplash": {
+      "en": "Melee Splash Support",
+      "ko": "근접 범위 피해 보조"
+    },
+    "Metadata/Items/Gems/SupportGemMinionDamage": {
+      "en": "Minion Damage Support",
+      "ko": "소환수 피해 보조"
+    },
+    "Metadata/Items/Gems/SupportGemMultiTrap": {
+      "en": "Multiple Traps Support",
+      "ko": "다중 덫 보조"
+    },
+    "Metadata/Items/Gems/SupportGemUnboundAilments": {
+      "en": "Unbound Ailments Support",
+      "ko": "벌어지는 상처 보조"
+    },
+    "Metadata/Items/Gems/SupportGemVoidManipulation": {
+      "en": "Void Manipulation Support",
+      "ko": "공허 조작 보조"
+    }
+  },
+  "ItemClasses": {
+    "Active Skill Gem": {
+      "en": "Skill Gems",
+      "ko": "스킬 젬"
+    },
+    "Amulet": {
+      "en": "Amulets",
+      "ko": "목걸이"
+    },
+    "Currency": {
+      "en": "Currency",
+      "ko": "화폐"
+    },
+    "Support Skill Gem": {
+      "en": "Support Gems",
+      "ko": "보조 젬"
+    }
+  },
+  "Characters": {
+    "Metadata/Characters/Dex/Dex": {
+      "en": "Ranger",
+      "ko": "레인저"
+    },
+    "Metadata/Characters/DexInt/DexInt": {
+      "en": "Shadow",
+      "ko": "쉐도우"
+    },
+    "Metadata/Characters/Int/Int": {
+      "en": "Witch",
+      "ko": "위치"
+    },
+    "Metadata/Characters/Str/Str": {
+      "en": "Marauder",
+      "ko": "머라우더"
+    },
+    "Metadata/Characters/StrDex/StrDex": {
+      "en": "Duelist",
+      "ko": "듀얼리스트"
+    },
+    "Metadata/Characters/StrDexInt/StrDexInt": {
+      "en": "Scion",
+      "ko": "사이온"
+    },
+    "Metadata/Characters/StrInt/StrInt": {
+      "en": "Templar",
+      "ko": "템플러"
+    }
+  },
+  "Ascendancy": {
+    "Ascendant": {
+      "en": "Ascendant",
+      "ko": "어센던트",
+      "character": "Metadata/Characters/StrDexInt/StrDexInt"
+    },
+    "Assassin": {
+      "en": "Assassin",
+      "ko": "어쌔신",
+      "character": "Metadata/Characters/DexInt/DexInt"
+    },
+    "Berserker": {
+      "en": "Berserker",
+      "ko": "버서커",
+      "character": "Metadata/Characters/Str/Str"
+    },
+    "Champion": {
+      "en": "Champion",
+      "ko": "챔피언",
+      "character": "Metadata/Characters/StrDex/StrDex"
+    },
+    "Chieftain": {
+      "en": "Chieftain",
+      "ko": "치프틴",
+      "character": "Metadata/Characters/Str/Str"
+    },
+    "Deadeye": {
+      "en": "Deadeye",
+      "ko": "데드아이",
+      "character": "Metadata/Characters/Dex/Dex"
+    },
+    "Elementalist": {
+      "en": "Elementalist",
+      "ko": "엘리멘탈리스트",
+      "character": "Metadata/Characters/Int/Int"
+    },
+    "Gladiator": {
+      "en": "Gladiator",
+      "ko": "글래디에이터",
+      "character": "Metadata/Characters/StrDex/StrDex"
+    },
+    "Guardian": {
+      "en": "Guardian",
+      "ko": "가디언",
+      "character": "Metadata/Characters/StrInt/StrInt"
+    },
+    "Hierophant": {
+      "en": "Hierophant",
+      "ko": "하이로펀트",
+      "character": "Metadata/Characters/StrInt/StrInt"
+    },
+    "Inquisitor": {
+      "en": "Inquisitor",
+      "ko": "인퀴지터",
+      "character": "Metadata/Characters/StrInt/StrInt"
+    },
+    "Juggernaut": {
+      "en": "Juggernaut",
+      "ko": "저거넛",
+      "character": "Metadata/Characters/Str/Str"
+    },
+    "Luminary": {
+      "en": "Luminary",
+      "ko": "루미너리",
+      "character": "Metadata/Characters/StrDexInt/StrDexInt"
+    },
+    "Necromancer": {
+      "en": "Necromancer",
+      "ko": "네크로맨서",
+      "character": "Metadata/Characters/Int/Int"
+    },
+    "Occultist": {
+      "en": "Occultist",
+      "ko": "오컬티스트",
+      "character": "Metadata/Characters/Int/Int"
+    },
+    "Pathfinder": {
+      "en": "Pathfinder",
+      "ko": "패스파인더",
+      "character": "Metadata/Characters/Dex/Dex"
+    },
+    "Raider": {
+      "en": "Warden",
+      "ko": "워든",
+      "character": "Metadata/Characters/Dex/Dex"
+    },
+    "Reliquarian": {
+      "en": "Reliquarian",
+      "ko": "렐리쿼리언",
+      "character": "Metadata/Characters/StrDexInt/StrDexInt"
+    },
+    "Saboteur": {
+      "en": "Saboteur",
+      "ko": "사보추어",
+      "character": "Metadata/Characters/DexInt/DexInt"
+    },
+    "Slayer": {
+      "en": "Slayer",
+      "ko": "슬레이어",
+      "character": "Metadata/Characters/StrDex/StrDex"
+    },
+    "Trickster": {
+      "en": "Trickster",
+      "ko": "트릭스터",
+      "character": "Metadata/Characters/DexInt/DexInt"
+    }
+  },
+  "MonsterVarieties": {
+    "Metadata/Monsters/Brute/BossBrute": {
+      "en": "Brutus, Lord Incarcerator",
+      "ko": "강대한 감독관 브루투스"
+    },
+    "Metadata/Monsters/Cannibal/CannibalFemaleBossWitch": {
+      "en": "Fire Fury",
+      "ko": "광분한 불"
+    },
+    "Metadata/Monsters/Cannibal/CannibalMaleBossHailrake": {
+      "en": "Hailrake",
+      "ko": "우박 갈퀴"
+    },
+    "Metadata/Monsters/Goatman/GoatmanLeapSlamNavaliBoss": {
+      "en": "The Faun",
+      "ko": "판"
+    },
+    "Metadata/Monsters/Necromancer/NecromancerBossFetidPool": {
+      "en": "Kadavrus the Defiler",
+      "ko": "모독자 카다브루스"
+    },
+    "Metadata/Monsters/Necromancer/NecromancerBossPrison": {
+      "en": "Sawbones",
+      "ko": "뼈톱"
+    },
+    "Metadata/Monsters/Rhoas/RhoaBoss": {
+      "en": "Oozeback Bloom",
+      "ko": "등진물 무쇠부리"
+    },
+    "Metadata/Monsters/Seawitch/SeaWitchBossFirestorm": {
+      "en": "Ambrosia, Daughter of Merveil",
+      "ko": "머베일의 딸 암브로시아"
+    },
+    "Metadata/Monsters/Seawitch/SeaWitchBossSpark": {
+      "en": "Amarissa, Daughter of Merveil",
+      "ko": "머베일의 딸 아마릿사"
+    },
+    "Metadata/Monsters/Seawitch/SeaWitchBossSubmerged": {
+      "en": "Brood Princess",
+      "ko": "영충 공주"
+    },
+    "Metadata/Monsters/ShieldCrabs/ShieldCrabBossSlowAura": {
+      "en": "The Dweller of the Deep",
+      "ko": "심연의 주인"
+    },
+    "Metadata/Monsters/Skeletons/SkeletonBossFairgraves": {
+      "en": "Captain Fairgraves",
+      "ko": "페어그레이브즈 선장"
+    },
+    "Metadata/Monsters/Skeletons/SkeletonBossPrisonMelee": {
+      "en": "Chatters",
+      "ko": "딱딱이"
+    },
+    "Metadata/Monsters/Skeletons/SkeletonBossRanged": {
+      "en": "Ironpoint the Forsaken",
+      "ko": "버림받은 강철궁수"
+    },
+    "Metadata/Monsters/Totems/TotemBossSpark": {
+      "en": "Kuduku, the False God",
+      "ko": "거짓 신 쿠두쿠"
+    },
+    "Metadata/Monsters/WaterElemental/WaterElementaBossShipCave": {
+      "en": "Stranglecharm",
+      "ko": "목죄는 유혹"
+    },
+    "Metadata/Monsters/ZombieBoss/ZombieBossHillockNormal": {
+      "en": "Hillock",
+      "ko": "힐록"
+    },
+    "Metadata/Monsters/seawitchillusion/BossMerveil": {
+      "en": "Merveil, the Siren",
+      "ko": "사이렌 머베일"
+    }
+  },
+  "ClientStrings": {
+    "ItemDisplayStringClass": {
+      "en": "Item Class",
+      "ko": "아이템 종류"
+    },
+    "ItemDisplayStringRarity": {
+      "en": "Rarity",
+      "ko": "아이템 희귀도"
+    }
+  }
+}
