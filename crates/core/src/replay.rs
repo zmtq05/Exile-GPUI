@@ -19,7 +19,7 @@ pub enum Variant {
 }
 
 /// 보이는 단계의 지역을 순서대로 내고, 연속된 같은 지역은 한 번만 낸다.
-/// 마을 왕복은 해당 단계 막의 첫 `is_town` 지역이 있을 때만 끼운다.
+/// 마을 왕복은 현재 지역이 마을이 아니고 해당 막의 첫 `is_town` 지역이 있을 때만 끼운다.
 pub fn guide_walk(
     view: &[VisibleStep<'_>],
     areas: &BTreeMap<AreaId, AreaEntry>,
@@ -41,9 +41,10 @@ pub fn guide_walk(
         match variant {
             Variant::Plain => {}
             Variant::TownRoundTrip => {
-                if let Some((town, _)) = areas
-                    .iter()
-                    .find(|(_, entry)| entry.act == visible.act && entry.is_town)
+                if !areas.get(area).is_some_and(|entry| entry.is_town)
+                    && let Some((town, _)) = areas
+                        .iter()
+                        .find(|(_, entry)| entry.act == visible.act && entry.is_town)
                 {
                     events.push(LogEvent::AreaGenerated {
                         level: 1,

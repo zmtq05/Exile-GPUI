@@ -100,8 +100,8 @@ impl Progress {
 
     /// 지역 진입을 처리한다. `view`는 비어 있지 않아야 한다.
     ///
-    /// 앞으로 찾기는 단계 수가 아닌 연속된 `target_area` 구간 수로 제한한다.
-    /// 마을은 다음 구간의 첫 단계가 통과 단계가 아닐 때만 앞으로 이동한다.
+    /// 현재 지역 재진입은 뒤로 찾고, 표시가 완료 위치보다 앞서면 표시에서 구간을 센다.
+    /// 다음 구간의 마을은 표시만 옮기며, 완료 위치 바로 다음 단계일 때만 둘 다 옮긴다.
     pub fn on_area(
         &mut self,
         area: &AreaId,
@@ -125,26 +125,36 @@ impl Progress {
         }
 
         let m = self.max.index(view);
-        let is_town = areas.get(area).is_some_and(|entry| entry.is_town);
-        let mut segment = 0;
-        for i in m + 1..view.len() {
-            if view[i].step.target_area != view[i - 1].step.target_area {
-                segment += 1;
-            }
-            if segment > lookahead_steps {
-                break;
-            }
-            if segment == 0 {
-                continue;
-            }
-            let candidate = &view[i];
-            if candidate.step.target_area.as_ref() == Some(area)
-                && (!is_town || !candidate.step.passing)
-            {
-                return self.move_to(candidate);
-            }
-            if is_town {
-                break;
+        let d = self.display.index(view);
+        if view[m].step.target_area.as_ref() != Some(area) || d > m {
+            let base = if d > m { d } else { m };
+            let is_town = areas.get(area).is_some_and(|entry| entry.is_town);
+            let mut segment = 0;
+            for i in base + 1..view.len() {
+                if view[i].step.target_area != view[i - 1].step.target_area {
+                    segment += 1;
+                }
+                if segment > lookahead_steps {
+                    break;
+                }
+                if segment == 0 {
+                    continue;
+                }
+                let candidate = &view[i];
+                if candidate.step.target_area.as_ref() == Some(area)
+                    && (!is_town || !candidate.step.passing)
+                {
+                    if is_town && i != m + 1 {
+                        return ProgressChange {
+                            display_changed: self.display.set(candidate),
+                            ..ProgressChange::default()
+                        };
+                    }
+                    return self.move_to(candidate);
+                }
+                if is_town {
+                    break;
+                }
             }
         }
         if let Some(step) = view[..=m]

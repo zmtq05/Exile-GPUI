@@ -84,12 +84,25 @@ fn walk_shapes() {
     assert_eq!(
         guide_walk(&view, &pack.names.areas, Variant::TownRoundTrip),
         [
-            "1_1_1", "1_1_town", "1_1_1", "1_1_town", "1_1_town", "1_1_town", "1_1_2", "1_1_town",
-            "1_1_2", "1_1_3", "1_1_town", "1_1_3", "1_1_town", "1_1_town", "1_1_town", "1_1_4_1",
-            "1_1_town", "1_1_4_1",
+            "1_1_1", "1_1_town", "1_1_1", "1_1_town", "1_1_2", "1_1_town", "1_1_2", "1_1_3",
+            "1_1_town", "1_1_3", "1_1_town", "1_1_4_1", "1_1_town", "1_1_4_1",
         ]
         .map(event)
     );
+}
+
+#[test]
+fn walk_town_steps_never_insert_a_trip_to_another_town() {
+    let (mut guide, pack) = fixture("progress");
+    guide.files[0].sections[0].steps.truncate(1);
+    for area in ["1_1_town", "1_2_town"] {
+        guide.files[0].sections[0].steps[0].target_area = Some(area.into());
+        let view = visible_steps(&guide, &Conditions::default());
+        assert_eq!(
+            guide_walk(&view, &pack.names.areas, Variant::TownRoundTrip),
+            [event(area)]
+        );
+    }
 }
 
 #[test]
@@ -148,5 +161,16 @@ fn replay_all_preserves_conditions_variants_and_failures() {
                 "누락: {conditions:?}, {variant:?}"
             );
         }
+    }
+}
+
+#[test]
+fn town_round_trip_preserves_unfinished_steps_for_all_variants() {
+    let (mut guide, pack) = fixture("progress");
+    guide.files[0].sections[0].steps[8].target_area = Some("1_1_2".into());
+    let view = visible_steps(&guide, &Conditions::default());
+    let events = [event("1_1_2"), event("1_1_town"), event("1_1_2")];
+    for variant in VARIANTS {
+        assert!(replay(&events, &view, &pack.names.areas, 3, variant).is_empty());
     }
 }

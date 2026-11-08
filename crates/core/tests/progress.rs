@@ -13,6 +13,21 @@ fn fixture() -> (Guide, BTreeMap<AreaId, AreaEntry>) {
     (guide, pack.names.areas)
 }
 
+fn route_fixture(steps: &[(&str, &str)]) -> (Guide, BTreeMap<AreaId, AreaEntry>) {
+    let (mut guide, areas) = fixture();
+    let prototype = guide.files[0].sections[0].steps[0].clone();
+    guide.files[0].sections[0].steps = steps
+        .iter()
+        .map(|(id, area)| {
+            let mut step = prototype.clone();
+            step.id = (*id).into();
+            step.target_area = Some((*area).into());
+            step
+        })
+        .collect();
+    (guide, areas)
+}
+
 fn pos(id: &str) -> StepPos {
     StepPos {
         step: id.into(),
@@ -112,6 +127,28 @@ fn town_rule_only_next_segment() {
         }
     );
     assert_eq!((p.max, p.display), (pos("s6"), pos("s5")));
+    let mut p = at("s8");
+    assert_eq!(p.on_area(&"1_1_town".into(), 0, &view, &areas, 3), moved());
+    assert_eq!((p.max, p.display), (pos("s9"), pos("s9")));
+}
+
+#[test]
+fn town_visit_does_not_skip_unfinished_area_run() {
+    let (mut guide, areas) = fixture();
+    guide.files[0].sections[0].steps[8].target_area = Some("1_1_2".into());
+    let view = visible_steps(&guide, &Conditions::default());
+    let mut p = at("s6");
+    assert_eq!(
+        p.on_area(&"1_1_town".into(), 0, &view, &areas, 3),
+        ProgressChange {
+            display_changed: true,
+            ..ProgressChange::default()
+        }
+    );
+    assert_eq!((&p.max, &p.display), (&pos("s6"), &pos("s9")));
+    p.on_area(&"1_1_2".into(), 10_000, &view, &areas, 3);
+    assert_eq!((p.max, p.display), (pos("s6"), pos("s6")));
+
     let mut p = at("s8");
     assert_eq!(p.on_area(&"1_1_town".into(), 0, &view, &areas, 3), moved());
     assert_eq!((p.max, p.display), (pos("s9"), pos("s9")));
@@ -326,4 +363,84 @@ fn step_pos_serialization_preserves_identity() {
     let json = serde_json::to_string(&position).unwrap();
     assert_eq!(json, r#"{"step":"s8","act":1}"#);
     assert_eq!(serde_json::from_str::<StepPos>(&json).unwrap(), position);
+}
+
+#[test]
+fn route_unfinished_run_town_return_preserves_first_step() {
+    let (guide, areas) = route_fixture(&[
+        ("H1", "1_1_2"),
+        ("H2", "1_1_2"),
+        ("H3", "1_1_2"),
+        ("T", "1_1_town"),
+        ("Y", "1_1_3"),
+    ]);
+    let view = visible_steps(&guide, &Conditions::default());
+    let mut p = Progress::start(&view);
+    p.on_area(&"1_1_2".into(), 0, &view, &areas, 3);
+    let change = p.on_area(&"1_1_town".into(), 10_000, &view, &areas, 3);
+    assert!(!change.max_changed && change.display_changed && change.notice.is_none());
+    assert_eq!((&p.max, &p.display), (&pos("H1"), &pos("T")));
+    p.on_area(&"1_1_2".into(), 20_000, &view, &areas, 3);
+    assert_eq!((p.max, p.display), (pos("H1"), pos("H1")));
+}
+
+#[test]
+fn route_town_chain_searches_from_display_ahead_of_max() {
+    let (guide, areas) = route_fixture(&[
+        ("R1", "1_1_2"),
+        ("R2", "1_1_2"),
+        ("T6", "1_1_town"),
+        ("T7", "1_2_town"),
+        ("Z", "1_1_3"),
+    ]);
+    let view = visible_steps(&guide, &Conditions::default());
+    let mut p = Progress::start(&view);
+    for (now, area, display) in [(0, "1_1_town", "T6"), (10_000, "1_2_town", "T7")] {
+        let change = p.on_area(&area.into(), now, &view, &areas, 3);
+        assert!(!change.max_changed && change.display_changed && change.notice.is_none());
+        assert_eq!((&p.max, &p.display), (&pos("R1"), &pos(display)));
+    }
+    assert_eq!(
+        p.on_area(&"1_1_3".into(), 20_000, &view, &areas, 3),
+        moved()
+    );
+    assert_eq!((p.max, p.display), (pos("Z"), pos("Z")));
+}
+
+#[test]
+fn route_natural_town_round_trip_advances_to_next_area_occurrence() {
+    let (guide, areas) = route_fixture(&[
+        ("A1", "1_1_2"),
+        ("A-run", "1_1_2"),
+        ("T", "1_1_town"),
+        ("A2", "1_1_2"),
+    ]);
+    let view = visible_steps(&guide, &Conditions::default());
+    let mut p = Progress::start(&view);
+    p.on_area(&"1_1_2".into(), 0, &view, &areas, 3);
+    p.on_area(&"1_1_town".into(), 10_000, &view, &areas, 3);
+    assert_eq!((&p.max, &p.display), (&pos("A1"), &pos("T")));
+    assert_eq!(
+        p.on_area(&"1_1_2".into(), 20_000, &view, &areas, 3),
+        moved()
+    );
+    assert_eq!((p.max, p.display), (pos("A2"), pos("A2")));
+}
+
+#[test]
+fn route_backward_town_visit_does_not_jump_to_later_revisit() {
+    let (guide, areas) = route_fixture(&[
+        ("T", "1_1_town"),
+        ("A1", "1_1_2"),
+        ("B", "1_1_3"),
+        ("C", "1_1_4_1"),
+        ("A2", "1_1_2"),
+    ]);
+    let view = visible_steps(&guide, &Conditions::default());
+    let mut p = at("A1");
+    p.on_area(&"1_1_town".into(), 0, &view, &areas, 3);
+    assert_eq!((&p.max, &p.display), (&pos("A1"), &pos("T")));
+    let change = p.on_area(&"1_1_2".into(), 10_000, &view, &areas, 3);
+    assert!(!change.max_changed && change.display_changed && change.notice.is_none());
+    assert_eq!((p.max, p.display), (pos("A1"), pos("A1")));
 }
