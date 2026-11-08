@@ -1,0 +1,3 @@
+crates/datapack-build/tests/fixtures/*.toml text eol=lf
+tools/datapack/converted/*.toml text eol=lf
+guide/*.toml text eol=lf

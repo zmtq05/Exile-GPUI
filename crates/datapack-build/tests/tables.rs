@@ -67,6 +67,36 @@ fn rule(quest: &str, gems: &[&str], target: Option<&str>, skip: Option<bool>) ->
 }
 
 #[test]
+fn extra_area_includes_raw_area_and_checks_exceptions() {
+    let ex: Exceptions = toml::from_str("[[extra_area]]\narea = \"PersonalHideout\"\nreason = \"시험\"\nchecked_on = \"2026-11-09\"\n").unwrap();
+    let out = scratch("extra_area");
+    tables::run(&fixture(), &cfg(), &ex, &out).unwrap();
+    let names: Names = read(out.join("game/names.json"));
+    let area = &names.areas[&AreaId::from("PersonalHideout")];
+    assert_eq!(
+        (area.ko.as_str(), area.en.as_str(), area.act, area.is_town),
+        ("은신처", "Your Hideout", 1, false)
+    );
+    let mut invalid = ex.clone();
+    invalid.extra_area.push(ex.extra_area[0].clone());
+    assert!(tables::run(&fixture(), &cfg(), &invalid, &scratch("extra_area_dup")).is_err());
+    invalid.extra_area.truncate(1);
+    invalid.extra_area[0].area = "missing".into();
+    let err =
+        tables::run(&fixture(), &cfg(), &invalid, &scratch("extra_area_missing")).unwrap_err();
+    assert!(format!("{err:#}").contains("missing"));
+    let raw = scratch("extra_area_raw");
+    copy_dir(&fixture(), &raw);
+    let path = raw.join("tables/Korean/WorldAreas.json");
+    let mut rows: Vec<serde_json::Value> = read(path.clone());
+    rows.iter_mut()
+        .find(|r| r["Id"] == "PersonalHideout")
+        .unwrap()["Name"] = "".into();
+    fs::write(path, serde_json::to_string(&rows).unwrap()).unwrap();
+    assert!(tables::run(&raw, &cfg(), &ex, &scratch("extra_area_empty_ko")).is_err());
+}
+
+#[test]
 fn builds_mini_tables() {
     let out = scratch("builds_mini");
     let report = tables::run(&fixture(), &cfg(), &Exceptions::default(), &out).unwrap();
@@ -346,5 +376,14 @@ fn repo_config_files_load() {
         ["ItemDisplayStringClass", "ItemDisplayStringRarity"]
     );
     let ex = exceptions::load(&repo).unwrap();
-    assert_eq!(ex.quest_rule.len(), 3);
+    assert!(
+        ex.quest_rule
+            .iter()
+            .any(|r| r.quest.as_str() == "a4q6" && r.skip == Some(true))
+    );
+    assert!(
+        ex.extra_area
+            .iter()
+            .any(|r| r.area.as_str() == "Labyrinth_Airlock")
+    );
 }

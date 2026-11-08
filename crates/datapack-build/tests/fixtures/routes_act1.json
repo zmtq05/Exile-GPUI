@@ -1,0 +1,22 @@
+{
+  "act": 1,
+  "commit": "b7b2dd0ed62ae25cf55c74085fa64a1f4d7cf4ba",
+  "lines": [
+    {"line":2,"kind":"step","cond":null,"parts":["Find and kill ",{"type":"kill","value":"Hillock"}],"area_after":"1_1_1"},
+    {"line":3,"kind":"step","cond":null,"parts":["➞ ",{"type":"enter","areaId":"1_1_town"}],"area_after":"1_1_town"},
+    {"line":4,"kind":"step","cond":null,"parts":["Hand in ",{"type":"quest","questId":"a1q1","rewardOffers":["a1q1"]}],"area_after":"1_1_town"},
+    {"line":5,"kind":"step","cond":null,"parts":["➞ ",{"type":"enter","areaId":"1_1_2"}],"area_after":"1_1_2"},
+    {"line":7,"kind":"step","cond":{"symbol":"LEAGUE_START","negate":false},"parts":["Get ",{"type":"waypoint_get"}],"area_after":"1_1_2"},
+    {"line":9,"kind":"step","cond":null,"parts":["➞ ",{"type":"enter","areaId":"1_1_3"}],"area_after":"1_1_3"},
+    {"line":10,"kind":"step","cond":null,"parts":["Find 3x",{"type":"quest_text","value":"Glyph"}],"area_after":"1_1_3"},
+    {"line":11,"kind":"sub","cond":null,"parts":["Little streams connect the 3 Rhoa nests"],"area_after":"1_1_3"},
+    {"line":12,"kind":"sub","cond":null,"parts":["Usually form a triangle, but will rarely form a line"],"area_after":"1_1_3"},
+    {"line":13,"kind":"step","cond":null,"parts":["➞ ",{"type":"enter","areaId":"1_1_4_1"}],"area_after":"1_1_4_1"},
+    {"line":15,"kind":"step","cond":{"symbol":"LEAGUE_START","negate":false},"parts":[{"type":"waypoint_use","dstAreaId":"1_1_2"}],"area_after":"1_1_2"},
+    {"line":16,"kind":"step","cond":{"symbol":"LEAGUE_START","negate":false},"parts":["➞ ",{"type":"enter","areaId":"1_1_2a"}],"area_after":"1_1_2a"},
+    {"line":17,"kind":"step","cond":{"symbol":"LEAGUE_START","negate":false},"parts":["Find and kill ",{"type":"kill","value":"Hailrake"},", take ",{"type":"quest_text","value":"Medicine Chest"}],"area_after":"1_1_2a"},
+    {"line":18,"kind":"sub","cond":{"symbol":"LEAGUE_START","negate":false},"parts":["Go ",{"type":"dir","dirIndex":6}],"area_after":"1_1_2a"},
+    {"line":19,"kind":"sub","cond":{"symbol":"LEAGUE_START","negate":false},"parts":["If you find a ledge, turn around and go ",{"type":"dir","dirIndex":2}],"area_after":"1_1_2a"},
+    {"line":20,"kind":"sub","cond":{"symbol":"LEAGUE_START","negate":false},"parts":["Recommended Level: 4"],"area_after":"1_1_2a"}
+  ]
+}
