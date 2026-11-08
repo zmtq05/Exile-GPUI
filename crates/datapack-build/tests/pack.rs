@@ -23,6 +23,11 @@ impl Repo {
             &root.join("build/pack-staging/3.29.3.4/game"),
         );
         copy_dir(&fixtures.join("guide/valid"), &root.join("guide"));
+        let license = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tools/extract/vendor/exile-leveling/LICENSE");
+        let vendor = root.join("tools/extract/vendor/exile-leveling");
+        fs::create_dir_all(&vendor).unwrap();
+        fs::copy(license, vendor.join("LICENSE")).unwrap();
         fs::create_dir_all(root.join("build/raw/3.29.3.4")).unwrap();
         fs::write(
             root.join("build/raw/3.29.3.4/extract-meta.json"),
@@ -87,7 +92,7 @@ fn pack_is_loadable_hashed_and_reproducible() {
     assert_eq!(data.meta.guide_source.repo, "unknown");
     assert!(data.meta.tool_version.ends_with(" (unknown)"));
     assert!(!folder.join("build-cache").exists());
-    assert_eq!(data.meta.files.len(), 6);
+    assert_eq!(data.meta.files.len(), 7);
     for (path, hash) in &data.meta.files {
         let digest = Sha256::digest(fs::read(folder.join(path)).unwrap());
         let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
@@ -289,4 +294,19 @@ fn ggg_notice_uses_extract_metadata_tool() {
     let folder = repo.run().unwrap();
     let notice = fs::read_to_string(folder.join("NOTICE-GGG.txt")).unwrap();
     assert!(notice.contains("추출 도구: fixture-extractor@2"));
+}
+
+#[test]
+fn pack_includes_full_exile_leveling_notice_and_hash() {
+    let repo = Repo::new();
+    let folder = repo.run().unwrap();
+    let notice = fs::read_to_string(folder.join("NOTICE-exile-leveling.txt")).unwrap();
+    assert!(notice.contains("https://github.com/HeartofPhos/exile-leveling"));
+    assert!(notice.contains(&repo.cfg().exile_leveling_commit));
+    assert!(notice.contains("guide/"));
+    let license =
+        fs::read_to_string(repo.0.join("tools/extract/vendor/exile-leveling/LICENSE")).unwrap();
+    assert!(notice.ends_with(&license));
+    let data = DataPack::load(&folder).unwrap();
+    assert!(data.meta.files.contains_key("NOTICE-exile-leveling.txt"));
 }

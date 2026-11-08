@@ -150,6 +150,15 @@ fn build(
             extract.tool, cfg.patch
         ),
     )?;
+    let license = fs::read_to_string(repo.join("tools/extract/vendor/exile-leveling/LICENSE"))
+        .context("exile-leveling MIT 라이선스를 읽지 못했습니다")?;
+    fs::write(
+        output.join("NOTICE-exile-leveling.txt"),
+        format!(
+            "원본: https://github.com/HeartofPhos/exile-leveling\n커밋: {}\nguide/ 문구는 exile-leveling 경로 자료에서 파생했습니다.\n\n{license}",
+            cfg.exile_leveling_commit
+        ),
+    )?;
     let mut files = BTreeMap::new();
     files_in(output, Path::new(""), &mut files)?;
     let hashes = files
