@@ -1,3 +1,4 @@
+pub mod datapack;
 pub mod geometry;
 pub mod ids;
 pub mod input;

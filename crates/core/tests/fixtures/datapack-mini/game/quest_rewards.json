@@ -1,0 +1,460 @@
+{
+  "offers": {
+    "a1q1": {
+      "quest": "a1q1",
+      "npcs": [
+        "Metadata/NPC/Act1/Tarkleigh"
+      ],
+      "choices": [
+        {
+          "gem": "Metadata/Items/Gems/SkillGemBlight",
+          "classes": [
+            "Metadata/Characters/DexInt/DexInt",
+            "Metadata/Characters/Int/Int"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SkillGemCleave",
+          "classes": [
+            "Metadata/Characters/StrDex/StrDex"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SkillGemCobraLash",
+          "classes": [
+            "Metadata/Characters/DexInt/DexInt"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SkillGemEtherealKnives",
+          "classes": [
+            "Metadata/Characters/DexInt/DexInt"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SkillGemFreezingPulse",
+          "classes": [
+            "Metadata/Characters/DexInt/DexInt",
+            "Metadata/Characters/Int/Int"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SkillGemFrostBlades",
+          "classes": [
+            "Metadata/Characters/Dex/Dex"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SkillGemFrostBolt",
+          "classes": [
+            "Metadata/Characters/StrInt/StrInt"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SkillGemGlacialHammer",
+          "classes": [
+            "Metadata/Characters/StrInt/StrInt"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SkillGemGroundSlam",
+          "classes": [
+            "Metadata/Characters/Str/Str"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SkillGemIceShot",
+          "classes": [
+            "Metadata/Characters/Dex/Dex"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SkillGemKineticBolt",
+          "classes": [
+            "Metadata/Characters/Int/Int"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SkillGemLightningTendrils",
+          "classes": [
+            "Metadata/Characters/Int/Int",
+            "Metadata/Characters/StrDexInt/StrDexInt",
+            "Metadata/Characters/StrInt/StrInt"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SkillGemMagmaOrb",
+          "classes": [
+            "Metadata/Characters/Int/Int",
+            "Metadata/Characters/StrInt/StrInt"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SkillGemMoltenStrike",
+          "classes": [
+            "Metadata/Characters/Str/Str",
+            "Metadata/Characters/StrDex/StrDex",
+            "Metadata/Characters/StrDexInt/StrDexInt",
+            "Metadata/Characters/StrInt/StrInt"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SkillGemPerforate",
+          "classes": [
+            "Metadata/Characters/StrDex/StrDex"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SkillGemPoisonArrow",
+          "classes": [
+            "Metadata/Characters/Dex/Dex"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SkillGemRaiseZombie",
+          "classes": [
+            "Metadata/Characters/Int/Int"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SkillGemSanctify",
+          "classes": [
+            "Metadata/Characters/StrInt/StrInt"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SkillGemShieldCrush",
+          "classes": [
+            "Metadata/Characters/Str/Str"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SkillGemShrapnelShot",
+          "classes": [
+            "Metadata/Characters/Dex/Dex",
+            "Metadata/Characters/StrDex/StrDex"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SkillGemShrapnelTrap",
+          "classes": [
+            "Metadata/Characters/DexInt/DexInt"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SkillGemSmite",
+          "classes": [
+            "Metadata/Characters/StrInt/StrInt"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SkillGemSplitArrow",
+          "classes": [
+            "Metadata/Characters/Dex/Dex",
+            "Metadata/Characters/StrDexInt/StrDexInt"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SkillGemSplittingSteel",
+          "classes": [
+            "Metadata/Characters/StrDex/StrDex",
+            "Metadata/Characters/StrDexInt/StrDexInt"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SkillGemStormblastMine",
+          "classes": [
+            "Metadata/Characters/DexInt/DexInt"
+          ]
+        }
+      ]
+    },
+    "a1q2": {
+      "quest": "a1q2",
+      "npcs": [
+        "Metadata/NPC/Act1/Tarkleigh"
+      ],
+      "choices": [
+        {
+          "gem": "Metadata/Items/Gems/SkillGemBlinkArrow",
+          "classes": [
+            "Metadata/Characters/Dex/Dex",
+            "Metadata/Characters/StrDex/StrDex",
+            "Metadata/Characters/StrDexInt/StrDexInt"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SkillGemBoneLance",
+          "classes": [
+            "Metadata/Characters/DexInt/DexInt"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SkillGemClarity",
+          "classes": [
+            "Metadata/Characters/DexInt/DexInt",
+            "Metadata/Characters/Int/Int",
+            "Metadata/Characters/StrDexInt/StrDexInt",
+            "Metadata/Characters/StrInt/StrInt"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SkillGemCorpseWarp",
+          "classes": [
+            "Metadata/Characters/Int/Int"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SkillGemEnduringCry",
+          "classes": [
+            "Metadata/Characters/Str/Str",
+            "Metadata/Characters/StrDex/StrDex"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SkillGemFlameDash",
+          "classes": [
+            "Metadata/Characters/DexInt/DexInt",
+            "Metadata/Characters/Int/Int",
+            "Metadata/Characters/StrDexInt/StrDexInt",
+            "Metadata/Characters/StrInt/StrInt"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SkillGemIceSiphonTrap",
+          "classes": [
+            "Metadata/Characters/DexInt/DexInt"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SkillGemIntimidatingCry",
+          "classes": [
+            "Metadata/Characters/Str/Str",
+            "Metadata/Characters/StrDex/StrDex"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SkillGemLeapSlam",
+          "classes": [
+            "Metadata/Characters/Str/Str",
+            "Metadata/Characters/StrDex/StrDex",
+            "Metadata/Characters/StrDexInt/StrDexInt",
+            "Metadata/Characters/StrInt/StrInt"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SkillGemLightningWarp",
+          "classes": [
+            "Metadata/Characters/Int/Int"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SkillGemMirrorArrow",
+          "classes": [
+            "Metadata/Characters/Dex/Dex"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SkillGemPrecision",
+          "classes": [
+            "Metadata/Characters/Dex/Dex",
+            "Metadata/Characters/DexInt/DexInt",
+            "Metadata/Characters/StrDex/StrDex",
+            "Metadata/Characters/StrDexInt/StrDexInt"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SkillGemSmokeMine",
+          "classes": [
+            "Metadata/Characters/Dex/Dex",
+            "Metadata/Characters/DexInt/DexInt"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SkillGemSummonSkeletons",
+          "classes": [
+            "Metadata/Characters/Int/Int"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SkillGemVitality",
+          "classes": [
+            "Metadata/Characters/Str/Str",
+            "Metadata/Characters/StrDex/StrDex",
+            "Metadata/Characters/StrDexInt/StrDexInt",
+            "Metadata/Characters/StrInt/StrInt"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SkillGemWhirlingBlades",
+          "classes": [
+            "Metadata/Characters/Dex/Dex",
+            "Metadata/Characters/DexInt/DexInt",
+            "Metadata/Characters/StrDex/StrDex"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SkillGemWither",
+          "classes": [
+            "Metadata/Characters/Int/Int"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SkillGemWitheringStep",
+          "classes": [
+            "Metadata/Characters/DexInt/DexInt",
+            "Metadata/Characters/StrDexInt/StrDexInt"
+          ]
+        }
+      ]
+    },
+    "a1q2b": {
+      "quest": "a1q2",
+      "npcs": [
+        "Metadata/NPC/Act1/Nessa"
+      ],
+      "choices": [
+        {
+          "gem": "Metadata/Items/Gems/SupportGemAddedColdDamage",
+          "classes": [
+            "Metadata/Characters/Dex/Dex",
+            "Metadata/Characters/DexInt/DexInt",
+            "Metadata/Characters/StrDexInt/StrDexInt"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SupportGemAddedFireDamage",
+          "classes": [
+            "Metadata/Characters/Str/Str",
+            "Metadata/Characters/StrDex/StrDex",
+            "Metadata/Characters/StrDexInt/StrDexInt",
+            "Metadata/Characters/StrInt/StrInt"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SupportGemAddedLightningDamage",
+          "classes": [
+            "Metadata/Characters/DexInt/DexInt",
+            "Metadata/Characters/Int/Int",
+            "Metadata/Characters/StrDexInt/StrDexInt",
+            "Metadata/Characters/StrInt/StrInt"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SupportGemArrowNova",
+          "classes": [
+            "Metadata/Characters/Dex/Dex"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SupportGemChanceToIgnite",
+          "classes": [
+            "Metadata/Characters/Int/Int",
+            "Metadata/Characters/StrInt/StrInt"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SupportGemDevour",
+          "classes": [
+            "Metadata/Characters/Int/Int"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SupportGemEfficacy",
+          "classes": [
+            "Metadata/Characters/Int/Int"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SupportGemFasterAttack",
+          "classes": [
+            "Metadata/Characters/Dex/Dex",
+            "Metadata/Characters/DexInt/DexInt",
+            "Metadata/Characters/Str/Str",
+            "Metadata/Characters/StrDex/StrDex",
+            "Metadata/Characters/StrDexInt/StrDexInt"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SupportGemFlamewood",
+          "classes": [
+            "Metadata/Characters/Str/Str"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SupportGemInfernalLegion",
+          "classes": [
+            "Metadata/Characters/Int/Int"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SupportGemLesserMultipleProjectiles",
+          "classes": [
+            "Metadata/Characters/Dex/Dex",
+            "Metadata/Characters/DexInt/DexInt",
+            "Metadata/Characters/StrDex/StrDex",
+            "Metadata/Characters/StrDexInt/StrDexInt"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SupportGemLifetap",
+          "classes": [
+            "Metadata/Characters/Str/Str",
+            "Metadata/Characters/StrDex/StrDex",
+            "Metadata/Characters/StrDexInt/StrDexInt",
+            "Metadata/Characters/StrInt/StrInt"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SupportGemMaim",
+          "classes": [
+            "Metadata/Characters/StrDex/StrDex"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SupportGemManaforgedArrows",
+          "classes": [
+            "Metadata/Characters/Dex/Dex"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SupportGemMeleeSplash",
+          "classes": [
+            "Metadata/Characters/Dex/Dex",
+            "Metadata/Characters/Str/Str",
+            "Metadata/Characters/StrDex/StrDex",
+            "Metadata/Characters/StrDexInt/StrDexInt",
+            "Metadata/Characters/StrInt/StrInt"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SupportGemMinionDamage",
+          "classes": [
+            "Metadata/Characters/Int/Int"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SupportGemMultiTrap",
+          "classes": [
+            "Metadata/Characters/DexInt/DexInt"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SupportGemUnboundAilments",
+          "classes": [
+            "Metadata/Characters/Int/Int",
+            "Metadata/Characters/StrDexInt/StrDexInt"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SupportGemVoidManipulation",
+          "classes": [
+            "Metadata/Characters/Dex/Dex",
+            "Metadata/Characters/DexInt/DexInt",
+            "Metadata/Characters/Int/Int"
+          ]
+        }
+      ]
+    }
+  }
+}
