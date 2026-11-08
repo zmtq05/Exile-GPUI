@@ -2,6 +2,7 @@
 
 use std::fs::{self, OpenOptions};
 use std::io::Write;
+use std::os::windows::fs::OpenOptionsExt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
@@ -50,7 +51,7 @@ impl TempLog {
 
 impl Drop for TempLog {
     fn drop(&mut self) {
-        fs::remove_dir_all(self.path.parent().unwrap()).unwrap();
+        let _ = fs::remove_dir_all(self.path.parent().unwrap());
     }
 }
 
@@ -89,7 +90,15 @@ fn event(area: &str) -> LogMessage {
 
 fn stop(handle: LogReaderHandle) {
     handle.request_stop();
-    handle.join().unwrap();
+    join_with_timeout(handle);
+}
+
+fn join_with_timeout(handle: LogReaderHandle) {
+    let (tx, done) = std::sync::mpsc::channel();
+    thread::spawn(move || {
+        let _ = tx.send(handle.join());
+    });
+    assert!(done.recv_timeout(Duration::from_secs(1)).unwrap().is_ok());
 }
 
 #[test]
@@ -151,10 +160,7 @@ fn stop_joins() {
     let log = TempLog::new(Some(""));
     let (handle, rx) = log.start();
     assert_eq!(receive(&rx), LogMessage::StartPatch(None));
-    handle.request_stop();
-    let (tx, done) = std::sync::mpsc::channel();
-    thread::spawn(move || tx.send(handle.join()).unwrap());
-    assert!(done.recv_timeout(Duration::from_secs(1)).unwrap().is_ok());
+    stop(handle);
 }
 
 #[test]
@@ -202,9 +208,7 @@ fn closed_channel_ends_reader() {
     let (handle, rx) = log.start();
     assert_eq!(receive(&rx), LogMessage::StartPatch(None));
     drop(rx);
-    let (tx, done) = std::sync::mpsc::channel();
-    thread::spawn(move || tx.send(handle.join()).unwrap());
-    assert!(done.recv_timeout(Duration::from_secs(1)).unwrap().is_ok());
+    join_with_timeout(handle);
 }
 
 #[test]
@@ -220,4 +224,62 @@ fn shared_handle_allows_writer_and_replacement_identity() {
     fs::write(&log.path, "replacement").unwrap();
     let replacement = open_shared(&log.path).unwrap();
     assert_ne!(identity(&replacement).unwrap(), old_id);
+}
+
+#[test]
+fn stop_unblocks_full_channel_without_draining() {
+    let log = TempLog::new(Some(""));
+    let (tx, rx) = async_channel::bounded(1);
+    let handle = LogReader::spawn(log.path.clone(), tx).unwrap();
+    assert_eq!(receive(&rx), LogMessage::StartPatch(None));
+    log.append(&(area_line("first") + &area_line("second") + &area_line("third")));
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while rx.is_empty() {
+        assert!(Instant::now() < deadline, "reader did not fill channel");
+        thread::sleep(Duration::from_millis(5));
+    }
+    // 첫 이벤트는 큐에 남겨 두고 다음 전송이 막힌 상태에서 종료한다.
+    thread::sleep(Duration::from_millis(50));
+    stop(handle);
+    assert_eq!(receive(&rx), event("first"));
+    assert_eq!(rx.try_recv(), Err(TryRecvError::Closed));
+}
+
+#[test]
+fn paused_drops_oversized_notifications() {
+    let log = TempLog::new(Some(""));
+    let (handle, rx) = log.start();
+    assert_eq!(receive(&rx), LogMessage::StartPatch(None));
+    handle.set_paused(true);
+    log.append(&("x".repeat(MAX_PARTIAL + 1) + "\n"));
+    assert_quiet(&rx);
+    handle.set_paused(false);
+    log.append(&area_line("resumed"));
+    assert_eq!(receive(&rx), event("resumed"));
+    stop(handle);
+}
+
+#[test]
+fn startup_sharing_failure_retries_without_replaying_existing_lines() {
+    let log = TempLog::new(Some(&format!(
+        "[test] Web root: https://example.invalid/patch/3.29.3.3/\n{}",
+        area_line("old")
+    )));
+    let exclusive = OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&log.path)
+        .unwrap();
+    let (handle, rx) = log.start();
+    assert!(matches!(receive(&rx), LogMessage::Error(_)));
+    assert_quiet(&rx);
+    drop(exclusive);
+    assert_eq!(
+        receive(&rx),
+        LogMessage::StartPatch(Some("3.29.3.3".into()))
+    );
+    assert_quiet(&rx);
+    log.append(&area_line("new"));
+    assert_eq!(receive(&rx), event("new"));
+    stop(handle);
 }

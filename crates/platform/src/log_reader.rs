@@ -1,8 +1,11 @@
 //! 250 ms마다 로그를 다시 연다. 주기 사이에는 파일 핸들을 보관하지 않는다.
 //!
-//! 일시 정지는 읽는 위치를 계속 옮기되 완성된 줄을 버린다. 채널은 호출자가
-//! `async_channel::bounded(1024)`로 만들며, 수신자는 스레드 종료 전까지 비워야 한다.
-//! `send_blocking` 중에는 멈춤 요청도 채널에 자리가 날 때까지 기다린다.
+//! 일시 정지는 읽는 위치를 계속 옮기되 완성된 줄과 긴 줄 알림을 버린다.
+//! 채널은 호출자가 `async_channel::bounded(1024)`로 만든다.
+//! 멈춤 요청은 채널을 닫아 막힌 전송도 깨운다. 이미 큐에 든 메시지는 받을 수 있다.
+//! 핸들도 Sender를 소유하므로 스레드가 스스로 끝난 경우 마지막 핸들이 해제되거나
+//! `join`으로 소비될 때 채널이 닫힌다(호출자가 별도 Sender를 보관하지 않은 경우).
+//! 시작 파일의 열기·읽기 실패는 재시도하고, NotFound일 때만 첫 파일을 처음부터 읽는다.
 
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -33,6 +36,7 @@ pub struct LogReader;
 pub struct LogReaderHandle {
     stop: Arc<AtomicBool>,
     paused: Arc<AtomicBool>,
+    tx: Sender<LogMessage>,
     join: JoinHandle<()>,
 }
 
@@ -42,10 +46,16 @@ impl LogReader {
         let paused = Arc::new(AtomicBool::new(false));
         let thread_stop = Arc::clone(&stop);
         let thread_paused = Arc::clone(&paused);
+        let handle_tx = tx.clone();
         let join = thread::Builder::new()
             .name("exile-log-reader".into())
             .spawn(move || run(&path, tx, &thread_stop, &thread_paused))?;
-        Ok(LogReaderHandle { stop, paused, join })
+        Ok(LogReaderHandle {
+            stop,
+            paused,
+            tx: handle_tx,
+            join,
+        })
     }
 }
 
@@ -56,6 +66,7 @@ impl LogReaderHandle {
 
     pub fn request_stop(&self) {
         self.stop.store(true, Ordering::Relaxed);
+        self.tx.close();
         self.join.thread().unpark();
     }
 
@@ -104,19 +115,35 @@ fn report_error(
 }
 
 fn run(path: &Path, tx: Sender<LogMessage>, stop: &AtomicBool, paused: &AtomicBool) {
-    let (mut tail, patch, error) = match startup(path) {
-        Ok((tail, patch)) => (Some(tail), patch, None),
-        Err(error) => (None, None, Some(error)),
-    };
-    if tx.send_blocking(LogMessage::StartPatch(patch)).is_err() {
-        return;
-    }
     let mut last_error = None;
-    if let Some(error) = error
-        && !report_error(&tx, &mut last_error, error)
-    {
-        return;
-    }
+    let mut tail = loop {
+        if stop.load(Ordering::Relaxed) || tx.is_closed() {
+            return;
+        }
+        match startup(path) {
+            Ok((tail, patch)) => {
+                if tx.send_blocking(LogMessage::StartPatch(patch)).is_err() {
+                    return;
+                }
+                last_error = None;
+                break Some(tail);
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                if tx.send_blocking(LogMessage::StartPatch(None)).is_err()
+                    || !report_error(&tx, &mut last_error, error)
+                {
+                    return;
+                }
+                break None;
+            }
+            Err(error) => {
+                if !report_error(&tx, &mut last_error, error) {
+                    return;
+                }
+                thread::park_timeout(POLL_INTERVAL);
+            }
+        }
+    };
     let mut buffer = vec![0; MAX_READ];
     loop {
         thread::park_timeout(POLL_INTERVAL);
@@ -137,6 +164,9 @@ fn run(path: &Path, tx: Sender<LogMessage>, stop: &AtomicBool, paused: &AtomicBo
         };
         if !paused.load(Ordering::Relaxed) {
             for line in chunk.lines {
+                if stop.load(Ordering::Relaxed) {
+                    return;
+                }
                 if let Some(event) = parse_line(&line)
                     && tx.send_blocking(LogMessage::Event(event)).is_err()
                 {
@@ -144,7 +174,9 @@ fn run(path: &Path, tx: Sender<LogMessage>, stop: &AtomicBool, paused: &AtomicBo
                 }
             }
         }
-        if chunk.oversized > 0
+        if !paused.load(Ordering::Relaxed)
+            && !stop.load(Ordering::Relaxed)
+            && chunk.oversized > 0
             && tx
                 .send_blocking(LogMessage::Oversized(chunk.oversized))
                 .is_err()
