@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { alignWaypointSources, lineConditions, mergeCombos, type Line } from "./route_lines.ts";
+import { lineConditions, mergeCombos, stripWaypointSource, type Line } from "./route_lines.ts";
 
 const mk = (line: number, area_after: string, parts: unknown[] = ["x"], kind: "step" | "sub" = "step"): Line => ({
   line,
@@ -33,18 +33,14 @@ test("unevaluated line fails", () => {
 
 test("merge keeps line order", () => {
   const conds = lineConditions("a\n#ifdef X\nb\n#endif\nc");
-  const out = mergeCombos(1, [[mk(4, "a"), mk(0, "a")], [mk(0, "a"), mk(2, "a"), mk(4, "a")]], conds, [0, 2, 4]);
-  assert.deepEqual(out.map((l) => l.line), [0, 2, 4]);
+  const out = mergeCombos(1, [[mk(5, "a"), mk(1, "a")], [mk(1, "a"), mk(3, "a"), mk(5, "a")]], conds, [1, 3, 5]);
+  assert.deepEqual(out.map((l) => l.line), [1, 3, 5]);
   assert.deepEqual(out[1].cond, { symbol: "X", negate: false });
 });
 
-test("waypoint source aligned to baseline, destination still conflicts", () => {
-  const wp = (src: string, dst: string) => [{ type: "waypoint_use", srcAreaId: src, dstAreaId: dst }];
-  const base = [mk(1, "d", wp("a", "d"))];
-  const same = [mk(1, "d", wp("town", "d"))];
-  alignWaypointSources(base, same);
-  assert.equal(mergeCombos(1, [base, same], [], [1]).length, 1);
-  const other = [mk(1, "e", wp("town", "e"))];
-  alignWaypointSources(base, other);
-  assert.throws(() => mergeCombos(1, [base, other], [], []), /differs/);
+test("waypoint srcAreaId stripped, destination still conflicts", () => {
+  const wp = (src: string, dst: string) => stripWaypointSource([{ type: "waypoint_use", srcAreaId: src, dstAreaId: dst }]);
+  assert.deepEqual(wp("a", "d"), [{ type: "waypoint_use", dstAreaId: "d" }]);
+  assert.equal(mergeCombos(1, [[mk(1, "d", wp("a", "d"))], [mk(1, "d", wp("town", "d"))]], [], [1]).length, 1);
+  assert.throws(() => mergeCombos(1, [[mk(1, "d", wp("a", "d"))], [mk(1, "e", wp("a", "e"))]], [], []), /differs/);
 });

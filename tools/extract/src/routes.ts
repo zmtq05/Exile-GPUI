@@ -4,7 +4,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { getRouteFiles, initializeRouteState, parseRoute } from "../vendor/exile-leveling/common/src/route-processing/index.ts";
-import { alignWaypointSources, lineConditions, mergeCombos, type Line } from "./route_lines.ts";
+import { lineConditions, mergeCombos, stripWaypointSource, type Line } from "./route_lines.ts";
 
 const COMMIT = "b7b2dd0ed62ae25cf55c74085fa64a1f4d7cf4ba";
 const ACTS = 10;
@@ -55,7 +55,7 @@ async function main(): Promise<void> {
     s.split(/\r\n|\r|\n/g).forEach((raw, i) => {
       const t = raw.trimStart();
       if (t === "" || (t.startsWith("#") && !t.startsWith("#sub"))) return;
-      out.push(i);
+      out.push(i + 1);
     });
     return out;
   });
@@ -68,13 +68,14 @@ async function main(): Promise<void> {
     route.sections.forEach((section, i) => {
       const act = i + 1;
       const lines: Line[] = [];
+      // 줄 번호는 1부터(편집기에 보이는 번호). 해석기의 sourceLine은 0부터다.
       for (const step of section.steps) {
         if (step.type !== "fragment_step") throw new Error(`act ${act}: unexpected ${step.type}`);
-        checkSupported(step.parts, act, step.sourceLine);
-        lines.push({ line: step.sourceLine, kind: "step", cond: null, parts: step.parts, area_after: step.areaAfter });
+        checkSupported(step.parts, act, step.sourceLine + 1);
+        lines.push({ line: step.sourceLine + 1, kind: "step", cond: null, parts: stripWaypointSource(step.parts), area_after: step.areaAfter });
         for (const sub of step.subSteps) {
-          checkSupported(sub.parts, act, sub.sourceLine);
-          lines.push({ line: sub.sourceLine, kind: "sub", cond: null, parts: sub.parts, area_after: sub.areaAfter });
+          checkSupported(sub.parts, act, sub.sourceLine + 1);
+          lines.push({ line: sub.sourceLine + 1, kind: "sub", cond: null, parts: stripWaypointSource(sub.parts), area_after: sub.areaAfter });
         }
       }
       perAct[i].push(lines);
@@ -86,8 +87,6 @@ async function main(): Promise<void> {
   let subs = 0;
   for (let i = 0; i < ACTS; i++) {
     const act = i + 1;
-    const [baseline, ...others] = perAct[i];
-    for (const combo of others) alignWaypointSources(baseline, combo);
     const merged = mergeCombos(act, perAct[i], conds[i], stepLines[i]);
     const s = merged.filter((l) => l.kind === "step").length;
     const u = merged.length - s;
