@@ -1,0 +1,158 @@
+use exile_core::log::tail::{FileIdentity, MAX_PARTIAL, TailState, find_last_web_root};
+use std::io;
+const ID: FileIdentity = FileIdentity {
+    volume: 1,
+    index: 2,
+};
+
+#[test]
+fn partial_line_joined() {
+    let input = include_bytes!("fixtures/logs/partial_line.txt");
+    let mut state = TailState::at_end(ID, 0);
+    assert!(state.on_bytes(&input[..3]).lines.is_empty());
+    assert_eq!(state.on_bytes(&input[3..]).lines, ["abcdef"]);
+    assert_eq!(
+        state.next_offset(ID, input.len() as u64),
+        input.len() as u64
+    );
+    assert_eq!(state.on_bytes(b"\n").lines, ["x"]);
+}
+#[test]
+fn truncate_restarts() {
+    let mut state = TailState::at_end(ID, 100);
+    state.on_bytes(b"unfinished");
+    let input = include_bytes!("fixtures/logs/truncate.txt");
+    assert_eq!(state.next_offset(ID, input.len() as u64), 0);
+    assert_eq!(state.on_bytes(input).lines, ["new start"]);
+}
+#[test]
+fn rotation_restarts() {
+    let mut state = TailState::at_end(ID, 0);
+    state.on_bytes(include_bytes!("fixtures/logs/rotate_a.txt"));
+    let other = FileIdentity {
+        volume: 2,
+        index: 2,
+    };
+    assert_eq!(state.next_offset(other, 200), 0);
+    assert_eq!(
+        state
+            .on_bytes(include_bytes!("fixtures/logs/rotate_b.txt"))
+            .lines,
+        ["new line"]
+    );
+    assert_eq!(
+        state.next_offset(
+            FileIdentity {
+                volume: 2,
+                index: 3
+            },
+            200
+        ),
+        0
+    );
+}
+#[test]
+fn start_at_end_skips_old() {
+    let mut state = TailState::at_end(ID, 500);
+    assert_eq!(state.next_offset(ID, 500), 500);
+    assert_eq!(state.next_offset(ID, 700), 500);
+    assert_eq!(state.on_bytes(b"fresh\n").lines, ["fresh"]);
+    assert_eq!(state.next_offset(ID, 700), 506);
+}
+#[test]
+fn oversized_line_skipped() {
+    let mut state = TailState::at_end(ID, 0);
+    let chunk = state.on_bytes(&[vec![b'a'; 65 * 1024], b"\nnormal\n".to_vec()].concat());
+    assert_eq!(chunk.oversized, 1);
+    assert_eq!(chunk.lines, ["normal"]);
+}
+#[test]
+fn oversized_across_reads_counts_once_and_recovers() {
+    let mut state = TailState::at_end(ID, 0);
+    assert_eq!(state.on_bytes(&vec![b'a'; MAX_PARTIAL]).oversized, 0);
+    assert_eq!(state.on_bytes(b"b").oversized, 1);
+    assert_eq!(state.on_bytes(b"still too long").oversized, 0);
+    assert_eq!(state.on_bytes(b"\n\r\n\nokay\n").lines, ["okay"]);
+    assert_eq!(state.on_bytes(&vec![b'a'; MAX_PARTIAL]).oversized, 0);
+    assert_eq!(state.on_bytes(b"\n").lines[0].len(), MAX_PARTIAL);
+}
+#[test]
+fn rotation_clears_discarding() {
+    let mut state = TailState::at_end(ID, 0);
+    state.on_bytes(&vec![b'a'; MAX_PARTIAL + 1]);
+    assert_eq!(
+        state.next_offset(
+            FileIdentity {
+                volume: 1,
+                index: 3
+            },
+            100
+        ),
+        0
+    );
+    assert_eq!(state.on_bytes(b"new\n").lines, ["new"]);
+}
+#[test]
+fn invalid_utf8_is_lossy_and_split_utf8_is_joined() {
+    let mut state = TailState::at_end(ID, 0);
+    state.on_bytes(&[0xea, 0xb0]);
+    assert_eq!(
+        state.on_bytes(&[0x80, b'\n', 0xff, b'\n']).lines,
+        ["가", "�"]
+    );
+}
+fn scan(data: &[u8], max_read: usize) -> io::Result<Option<String>> {
+    find_last_web_root(data.len() as u64, |offset, buffer| {
+        assert!(buffer.len() <= 64 * 1024);
+        let start = offset as usize;
+        let n = buffer.len().min(data.len() - start).min(max_read);
+        buffer[..n].copy_from_slice(&data[start..start + n]);
+        Ok(n)
+    })
+}
+#[test]
+fn web_root_backwards() {
+    let mut data = vec![b'\n'; 200 * 1024];
+    let first = b"[synthetic] Web root: https://example.invalid/patch/3.28.0/\n";
+    data[1000..1000 + first.len()].copy_from_slice(first);
+    let last = b"[synthetic] Web root: https://example.invalid/patch/3.29.3.4/\r\n";
+    let start = data.len() - 64 * 1024 - 20;
+    data[start..start + last.len()].copy_from_slice(last);
+    assert_eq!(
+        scan(&data, usize::MAX).unwrap().as_deref(),
+        Some("3.29.3.4")
+    );
+    assert_eq!(scan(&data, 97).unwrap().as_deref(), Some("3.29.3.4"));
+}
+#[test]
+fn web_root_at_file_start_and_unterminated_end() {
+    assert_eq!(
+        scan(
+            b"[synthetic] Web root: https://example.invalid/patch/3.29/",
+            usize::MAX
+        )
+        .unwrap()
+        .as_deref(),
+        Some("3.29")
+    );
+}
+#[test]
+fn no_web_root() {
+    assert_eq!(scan(b"", usize::MAX).unwrap(), None);
+    assert_eq!(scan(&vec![b'x'; 200 * 1024], usize::MAX).unwrap(), None);
+}
+#[test]
+fn web_root_read_errors_propagate() {
+    assert_eq!(
+        find_last_web_root(10, |_, _| Err(io::Error::from(
+            io::ErrorKind::PermissionDenied
+        )))
+        .unwrap_err()
+        .kind(),
+        io::ErrorKind::PermissionDenied
+    );
+    assert_eq!(
+        find_last_web_root(10, |_, _| Ok(0)).unwrap_err().kind(),
+        io::ErrorKind::UnexpectedEof
+    );
+}

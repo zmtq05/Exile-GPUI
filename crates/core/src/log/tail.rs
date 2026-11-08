@@ -1,0 +1,136 @@
+//! 파일 I/O 없는 로그 꼬리 상태. 파일 식별자와 읽은 바이트는 호출자가 넘긴다.
+
+use std::io;
+
+use super::{LogEvent, parse_line};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FileIdentity {
+    pub volume: u64,
+    pub index: u64,
+}
+
+/// 호출자가 한 번에 읽는 바이트 수의 상한.
+pub const MAX_READ: usize = 1 << 20;
+pub const MAX_PARTIAL: usize = 64 * 1024;
+
+pub struct TailState {
+    identity: Option<FileIdentity>,
+    offset: u64,
+    partial: Vec<u8>,
+    discarding: bool,
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct TailChunk {
+    pub lines: Vec<String>,
+    pub oversized: u32,
+}
+
+impl TailState {
+    pub fn at_end(identity: FileIdentity, len: u64) -> TailState {
+        Self {
+            identity: Some(identity),
+            offset: len,
+            partial: Vec::new(),
+            discarding: false,
+        }
+    }
+
+    /// 회전·잘림이면 반 줄도 버리고 새 파일 처음부터 읽는다.
+    pub fn next_offset(&mut self, identity: FileIdentity, len: u64) -> u64 {
+        if self.identity != Some(identity) || len < self.offset {
+            self.identity = Some(identity);
+            self.offset = 0;
+            self.partial.clear();
+            self.discarding = false;
+        }
+        self.offset
+    }
+
+    /// 줄바꿈을 기다리고 CRLF를 정리한다. 너무 긴 줄은 한 번만 세고 버린다.
+    pub fn on_bytes(&mut self, bytes: &[u8]) -> TailChunk {
+        self.offset += bytes.len() as u64;
+        let mut out = TailChunk::default();
+        for segment in bytes.split_inclusive(|&b| b == b'\n') {
+            let complete = segment.ends_with(b"\n");
+            let content = if complete {
+                &segment[..segment.len() - 1]
+            } else {
+                segment
+            };
+            if !self.discarding {
+                if self.partial.len() + content.len() > MAX_PARTIAL {
+                    self.partial.clear();
+                    self.discarding = true;
+                    out.oversized += 1;
+                } else if complete {
+                    if self.partial.is_empty() {
+                        push_line(&mut out.lines, content);
+                    } else {
+                        self.partial.extend_from_slice(content);
+                        push_line(&mut out.lines, &self.partial);
+                        self.partial.clear();
+                    }
+                } else {
+                    self.partial.extend_from_slice(content);
+                }
+            }
+            if complete {
+                self.discarding = false;
+            }
+        }
+        out
+    }
+}
+
+fn push_line(lines: &mut Vec<String>, bytes: &[u8]) {
+    let bytes = bytes.strip_suffix(b"\r").unwrap_or(bytes);
+    if !bytes.is_empty() {
+        lines.push(String::from_utf8_lossy(bytes).into_owned());
+    }
+}
+
+/// 끝에서 64 KiB씩 훑는다. 블록 경계를 넘는 줄과 끝에 줄바꿈 없는 줄도 잇는다.
+/// 읽는 도중 EOF에 도달하면 `UnexpectedEof`를 반환한다.
+pub fn find_last_web_root(
+    len: u64,
+    mut read_at: impl FnMut(u64, &mut [u8]) -> io::Result<usize>,
+) -> io::Result<Option<String>> {
+    let mut buffer = vec![0; MAX_PARTIAL];
+    // 뒤에서 모아 줄이 완성될 때만 뒤집어 블록 경계마다 전체 줄을 복사하지 않는다.
+    let mut reversed = Vec::new();
+    let mut end = len;
+    while end > 0 {
+        let size = end.min(MAX_PARTIAL as u64) as usize;
+        let start = end - size as u64;
+        let mut filled = 0;
+        while filled < size {
+            let n = read_at(start + filled as u64, &mut buffer[filled..size])?;
+            if n == 0 {
+                return Err(io::ErrorKind::UnexpectedEof.into());
+            }
+            filled += n;
+        }
+        for &byte in buffer[..size].iter().rev() {
+            if byte == b'\n' {
+                if let Some(patch) = web_root_reversed(&mut reversed) {
+                    return Ok(Some(patch));
+                }
+                reversed.clear();
+            } else {
+                reversed.push(byte);
+            }
+        }
+        end = start;
+    }
+    Ok(web_root_reversed(&mut reversed))
+}
+
+fn web_root_reversed(bytes: &mut [u8]) -> Option<String> {
+    bytes.reverse();
+    match parse_line(&String::from_utf8_lossy(bytes)) {
+        Some(LogEvent::WebRoot { patch }) => Some(patch),
+        _ => None,
+    }
+}

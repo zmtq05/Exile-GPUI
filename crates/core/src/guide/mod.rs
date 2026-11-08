@@ -2,6 +2,7 @@ pub mod check;
 pub mod conditions;
 pub mod placeholder;
 pub mod schema;
+pub mod sources;
 pub mod suggest;
 pub mod view;
 
