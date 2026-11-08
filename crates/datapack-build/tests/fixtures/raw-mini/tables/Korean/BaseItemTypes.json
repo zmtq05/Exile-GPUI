@@ -1,0 +1,142 @@
+[
+  {
+    "_index": 0,
+    "Id": "Metadata/Items/Currency/CurrencyWeaponQuality",
+    "Name": "대장장이의 숫돌",
+    "DropLevel": 1,
+    "ItemClassesKey": null
+  },
+  {
+    "_index": 1,
+    "Id": "Metadata/Items/Gems/SkillGemFireball",
+    "Name": "화염구",
+    "DropLevel": 5,
+    "ItemClassesKey": 2
+  },
+  {
+    "_index": 2,
+    "Id": "Metadata/Items/Gems/SupportGemAddedLightningDamage",
+    "Name": "번개 피해 추가 보조",
+    "DropLevel": 8,
+    "ItemClassesKey": 3
+  },
+  {
+    "_index": 3,
+    "Id": "Metadata/Items/Gems/SkillGemFreezingPulse",
+    "Name": "동결 파동",
+    "DropLevel": 5,
+    "ItemClassesKey": 2
+  },
+  {
+    "_index": 4,
+    "Id": "Metadata/Items/Gems/SkillGemNewPhaseRun",
+    "Name": "위상 질주",
+    "DropLevel": 34,
+    "ItemClassesKey": 2
+  },
+  {
+    "_index": 5,
+    "Id": "Metadata/Items/Gems/SkillGemPhaseRun",
+    "Name": "위상 질주",
+    "DropLevel": 34,
+    "ItemClassesKey": 2
+  },
+  {
+    "_index": 6,
+    "Id": "Metadata/Items/Gems/SkillGemSummonSkeletons",
+    "Name": "해골 소환",
+    "DropLevel": 10,
+    "ItemClassesKey": 2
+  },
+  {
+    "_index": 7,
+    "Id": "Metadata/Items/Gems/SupportGemMinionDamage",
+    "Name": "소환수 피해 보조",
+    "DropLevel": 8,
+    "ItemClassesKey": 3
+  },
+  {
+    "_index": 8,
+    "Id": "Metadata/Items/Gems/SkillGemClarity",
+    "Name": "명상",
+    "DropLevel": 10,
+    "ItemClassesKey": 2
+  },
+  {
+    "_index": 9,
+    "Id": "Metadata/Items/Gems/SkillGemVaalFireball",
+    "Name": "바알 화염구",
+    "DropLevel": 1,
+    "ItemClassesKey": 2
+  },
+  {
+    "_index": 10,
+    "Id": "Metadata/Items/Gems/SkillGemMagmaOrb",
+    "Name": "몰려오는 마그마",
+    "DropLevel": 5,
+    "ItemClassesKey": 2
+  },
+  {
+    "_index": 11,
+    "Id": "Metadata/Items/Gems/SkillGemFrostBomb",
+    "Name": "서리 폭탄",
+    "DropLevel": 5,
+    "ItemClassesKey": 2
+  },
+  {
+    "_index": 12,
+    "Id": "Metadata/Items/Gems/SupportGemVoidManipulation",
+    "Name": "공허 조작 보조",
+    "DropLevel": 8,
+    "ItemClassesKey": 3
+  },
+  {
+    "_index": 13,
+    "Id": "Metadata/Items/Gems/SkillGemFrostBolt",
+    "Name": "서리 구체",
+    "DropLevel": 5,
+    "ItemClassesKey": 2
+  },
+  {
+    "_index": 14,
+    "Id": "Metadata/Items/Gems/SkillGemSmite",
+    "Name": "징벌",
+    "DropLevel": 5,
+    "ItemClassesKey": 2
+  },
+  {
+    "_index": 15,
+    "Id": "Metadata/Items/Gems/SkillGemSteelskin",
+    "Name": "강철피부",
+    "DropLevel": 5,
+    "ItemClassesKey": 2
+  },
+  {
+    "_index": 16,
+    "Id": "Metadata/Items/Gems/SkillGemDash",
+    "Name": "질주",
+    "DropLevel": 5,
+    "ItemClassesKey": 2
+  },
+  {
+    "_index": 17,
+    "Id": "Metadata/Items/Gems/SkillGemFrostblink",
+    "Name": "서리점멸",
+    "DropLevel": 5,
+    "ItemClassesKey": 2
+  },
+  {
+    "_index": 18,
+    "Id": "Metadata/Items/Gems/SkillGemAbsolution",
+    "Name": "면죄",
+    "DropLevel": 12,
+    "ItemClassesKey": 2
+  },
+  {
+    "_index": 19,
+    "Id": "Metadata/Items/Gems/SkillGemDashRoyale",
+    "Name": "질주",
+    "DropLevel": 4,
+    "ItemClassesKey": 2
+  }
+]

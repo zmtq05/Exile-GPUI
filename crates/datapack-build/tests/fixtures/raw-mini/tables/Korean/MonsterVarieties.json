@@ -1,0 +1,32 @@
+[
+  {
+    "_index": 0,
+    "Id": "Any",
+    "Name": "[모든 몬스터]"
+  },
+  {
+    "_index": 1,
+    "Id": "Metadata/Monsters/Necromancer/NecromancerBossFetidPool",
+    "Name": "모독자 카다브루스"
+  },
+  {
+    "_index": 2,
+    "Id": "Metadata/Monsters/Rhoas/RhoaBoss",
+    "Name": "등진물 무쇠부리"
+  },
+  {
+    "_index": 3,
+    "Id": "Metadata/Monsters/ZombieBoss/ZombieBossHillockNormal",
+    "Name": "힐록"
+  },
+  {
+    "_index": 4,
+    "Id": "Metadata/Monsters/Cannibal/CannibalFemaleBossWitch",
+    "Name": "광분한 불"
+  },
+  {
+    "_index": 5,
+    "Id": "Metadata/Monsters/Cannibal/CannibalMaleBossHailrake",
+    "Name": "우박 갈퀴"
+  }
+]

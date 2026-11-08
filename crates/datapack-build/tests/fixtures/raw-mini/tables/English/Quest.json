@@ -1,0 +1,38 @@
+[
+  {
+    "_index": 0,
+    "Id": "a1q1",
+    "Act": 1,
+    "Name": "Enemy at the Gate"
+  },
+  {
+    "_index": 1,
+    "Id": "a1q5",
+    "Act": 1,
+    "Name": "Mercy Mission"
+  },
+  {
+    "_index": 2,
+    "Id": "a1q4",
+    "Act": 1,
+    "Name": "Breaking Some Eggs"
+  },
+  {
+    "_index": 3,
+    "Id": "a1q2",
+    "Act": 1,
+    "Name": "The Caged Brute"
+  },
+  {
+    "_index": 4,
+    "Id": "a2q9",
+    "Act": 2,
+    "Name": "The Root of the Problem"
+  },
+  {
+    "_index": 5,
+    "Id": "d2c1",
+    "Act": 0,
+    "Name": ""
+  }
+]

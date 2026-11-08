@@ -1,0 +1,27 @@
+[
+  {
+    "_index": 0,
+    "Id": "Currency",
+    "Name": "화폐"
+  },
+  {
+    "_index": 1,
+    "Id": "Amulet",
+    "Name": "목걸이"
+  },
+  {
+    "_index": 2,
+    "Id": "Active Skill Gem",
+    "Name": "스킬 젬"
+  },
+  {
+    "_index": 3,
+    "Id": "Support Skill Gem",
+    "Name": "보조 젬"
+  },
+  {
+    "_index": 4,
+    "Id": "Unarmed",
+    "Name": ""
+  }
+]

@@ -1,0 +1,17 @@
+[
+  {
+    "_index": 0,
+    "Id": "Metadata/NPC/Act1/Tarkleigh",
+    "Name": "타클레이"
+  },
+  {
+    "_index": 1,
+    "Id": "Metadata/NPC/Act1/Nessa",
+    "Name": "네사"
+  },
+  {
+    "_index": 2,
+    "Id": "Metadata/NPC/Info/TutorialNPC",
+    "Name": "튜토리얼 NPC"
+  }
+]

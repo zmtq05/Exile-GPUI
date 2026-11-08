@@ -1,0 +1,350 @@
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use datapack_build::config::{self, BuildConfig};
+use datapack_build::exceptions::{self, Exceptions, QuestRule};
+use datapack_build::tables;
+use exile_core::datapack::{Gems, Names, QuestRewards};
+use exile_core::ids::{AreaId, ClassId, GemId, MonsterId, OfferId, QuestId};
+
+const WITCH: &str = "Metadata/Characters/Int/Int";
+const GEMS: &str = "Metadata/Items/Gems/";
+
+fn fixture() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/raw-mini")
+}
+
+fn cfg() -> BuildConfig {
+    BuildConfig {
+        patch: "3.29.3.4".into(),
+        tree_tags: vec![],
+        exile_leveling_commit: String::new(),
+        client_strings: vec![
+            "ItemDisplayStringClass".into(),
+            "ItemDisplayStringRarity".into(),
+        ],
+    }
+}
+
+/// 시험마다 따로 쓰는 빈 폴더.
+fn scratch(name: &str) -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("datapack-build-tables")
+        .join(name);
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn copy_dir(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for entry in fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_dir(&entry.path(), &target);
+        } else {
+            fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
+fn read<T: serde::de::DeserializeOwned>(path: PathBuf) -> T {
+    serde_json::from_str(&fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path:?}: {e}")))
+        .unwrap_or_else(|e| panic!("{path:?}: {e}"))
+}
+
+fn rule(quest: &str, gems: &[&str], target: Option<&str>, skip: Option<bool>) -> QuestRule {
+    QuestRule {
+        quest: QuestId::from(quest),
+        gems: gems.iter().map(|g| GemId(format!("{GEMS}{g}"))).collect(),
+        target_offer: target.map(OfferId::from),
+        skip,
+        reason: "시험".into(),
+        checked_on: "2026-11-09".into(),
+    }
+}
+
+#[test]
+fn builds_mini_tables() {
+    let out = scratch("builds_mini");
+    let report = tables::run(&fixture(), &cfg(), &Exceptions::default(), &out).unwrap();
+
+    let names: Names = read(out.join("game/names.json"));
+    assert_eq!(names.areas[&AreaId::from("1_1_town")].ko, "라이온아이 초소");
+    assert!(names.areas[&AreaId::from("1_1_town")].is_town);
+    assert_eq!(
+        names.client_strings["ItemDisplayStringClass"].ko,
+        "아이템 종류"
+    );
+    // 캠페인 지역만, 1~10막 퀘스트만, 왕도 젬은 뺀다.
+    assert!(
+        names
+            .areas
+            .keys()
+            .all(|a| !a.as_str().contains("Hideout") && a.as_str() != "NULL")
+    );
+    assert_eq!(names.quests.len(), 5);
+    assert!(
+        !names
+            .gems
+            .contains_key(&GemId::from("Metadata/Items/Gems/SkillGemDashRoyale"))
+    );
+    assert_eq!(
+        names.gems[&GemId::from("Metadata/Items/Gems/SkillGemFireball")].ko,
+        "화염구"
+    );
+    // 한국어 이름이 비어 있는 아이템 종류는 뺀다.
+    assert!(names.item_classes.contains_key(&"Active Skill Gem".into()));
+    assert!(names.item_classes.values().all(|c| !c.ko.is_empty()));
+    assert_eq!(names.characters.len(), 7);
+    assert_eq!(names.ascendancies.len(), 3);
+
+    let rewards: QuestRewards = read(out.join("game/quest_rewards.json"));
+    let a1q1 = &rewards.offers[&OfferId::from("a1q1")];
+    assert_eq!(a1q1.quest, QuestId::from("a1q1"));
+    assert_eq!(a1q1.npcs.len(), 1);
+    assert!(a1q1.npcs[0].as_str().ends_with("Tarkleigh"));
+    assert!(
+        a1q1.choices
+            .iter()
+            .any(|c| c.classes.contains(&ClassId::from(WITCH)))
+    );
+    // 젬이 아닌 보상 행은 선택지가 아니다.
+    assert!(a1q1.choices.iter().all(|c| names.gems.contains_key(&c.gem)));
+    // 같은 묶음을 가리키는 NPCTalk 행이 둘이어도 NPC는 한 번만 나온다.
+    assert_eq!(rewards.offers[&OfferId::from("a1q2b")].npcs.len(), 1);
+    // 보상이 없는 묶음은 넣지 않는다.
+    assert!(!rewards.offers.contains_key(&OfferId::from("a1q5")));
+
+    let gems: Gems = read(out.join("game/gems.json"));
+    assert_eq!(gems.len(), names.gems.len());
+    let fireball = &gems[&GemId::from("Metadata/Items/Gems/SkillGemFireball")];
+    assert!(!fireball.support && !fireball.vaal);
+    assert_eq!(fireball.required_level, 5);
+    assert!(gems.values().any(|g| g.support));
+    assert!(gems.values().any(|g| g.vaal));
+
+    let bosses: BTreeMap<AreaId, Vec<MonsterId>> = read(out.join("build-cache/area_bosses.json"));
+    assert_eq!(bosses.len(), names.areas.len());
+    assert!(
+        bosses
+            .values()
+            .flatten()
+            .all(|m| names.monsters.contains_key(m))
+    );
+    assert!(bosses.values().any(|b| !b.is_empty()));
+
+    assert_eq!(report.rows["WorldAreas"], names.areas.len());
+    assert_eq!(report.rows["BaseItemTypes"], names.gems.len());
+    assert_eq!(report.rows["QuestRewards"], rewards.offers.len());
+}
+
+#[test]
+fn deterministic_output() {
+    let a = scratch("deterministic_a");
+    let b = scratch("deterministic_b");
+    tables::run(&fixture(), &cfg(), &Exceptions::default(), &a).unwrap();
+    tables::run(&fixture(), &cfg(), &Exceptions::default(), &b).unwrap();
+    for file in [
+        "game/names.json",
+        "game/quest_rewards.json",
+        "game/gems.json",
+        "build-cache/area_bosses.json",
+    ] {
+        let bytes = fs::read(a.join(file)).unwrap();
+        assert_eq!(bytes, fs::read(b.join(file)).unwrap(), "{file}");
+        assert_eq!(bytes.last(), Some(&b'\n'), "{file}");
+        assert_ne!(
+            bytes.get(bytes.len().wrapping_sub(2)),
+            Some(&b'\n'),
+            "{file}"
+        );
+    }
+}
+
+#[test]
+fn empty_korean_name_fails() {
+    let raw = scratch("empty_ko_raw");
+    copy_dir(&fixture(), &raw);
+    let path = raw.join("tables/Korean/WorldAreas.json");
+    let mut rows: Vec<serde_json::Value> = read(path.clone());
+    let row = rows.iter_mut().find(|r| r["Id"] == "1_2_town").unwrap();
+    let id = row["Id"].as_str().unwrap().to_owned();
+    row["Name"] = "".into();
+    fs::write(&path, serde_json::to_string_pretty(&rows).unwrap()).unwrap();
+
+    let out = scratch("empty_ko_out");
+    let err = tables::run(&raw, &cfg(), &Exceptions::default(), &out).unwrap_err();
+    let msg = format!("{err:#}");
+    assert!(msg.contains(&id), "{msg}");
+    assert!(!out.join("game/names.json").exists());
+
+    // 예외 파일에 적으면 통과한다.
+    let allow = Exceptions {
+        allow_empty_ko: vec![exceptions::AllowEmptyKo {
+            table: "WorldAreas".into(),
+            id,
+            reason: "시험".into(),
+            checked_on: "2026-11-09".into(),
+        }],
+        ..Exceptions::default()
+    };
+    tables::run(&raw, &cfg(), &allow, &out).unwrap();
+}
+
+#[test]
+fn duplicate_gem_names_reported_not_fatal() {
+    let out = scratch("dup_gems");
+    let report = tables::run(&fixture(), &cfg(), &Exceptions::default(), &out).unwrap();
+    let (_, ids) = report
+        .duplicate_gem_names
+        .iter()
+        .find(|(name, _)| name == "위상 질주")
+        .expect("위상 질주가 중복으로 보고되어야 합니다");
+    assert_eq!(ids.len(), 2);
+    assert!(ids.windows(2).all(|w| w[0] < w[1]));
+    assert!(
+        report
+            .duplicate_gem_names
+            .iter()
+            .all(|(_, ids)| ids.len() > 1)
+    );
+}
+
+#[test]
+fn exceptions_validate() {
+    let out = scratch("validate");
+    tables::run(&fixture(), &cfg(), &Exceptions::default(), &out).unwrap();
+    let names: Names = read(out.join("game/names.json"));
+
+    let ok = Exceptions {
+        quest_rule: vec![rule("a1q4", &["SkillGemSteelskin"], Some("a1q4b"), None)],
+        ..Exceptions::default()
+    };
+    assert_eq!(ok.validate(&names), Vec::<String>::new());
+
+    let bad = Exceptions {
+        quest_rule: vec![rule("a1q4", &["SkillGemDoesNotExist"], Some("a1q4b"), None)],
+        ..Exceptions::default()
+    };
+    let errs = bad.validate(&names);
+    assert!(
+        errs.iter().any(|e| e.contains("SkillGemDoesNotExist")),
+        "{errs:?}"
+    );
+
+    let both = Exceptions {
+        quest_rule: vec![rule("a1q4", &[], Some("a1q4b"), Some(true))],
+        ..Exceptions::default()
+    };
+    assert!(!both.validate(&names).is_empty());
+    let neither = Exceptions {
+        quest_rule: vec![rule("a1q4", &[], None, None)],
+        ..Exceptions::default()
+    };
+    assert!(!neither.validate(&names).is_empty());
+
+    let dup = Exceptions {
+        quest_rule: vec![
+            rule("a2q9", &[], None, Some(true)),
+            rule("a2q9", &[], None, Some(true)),
+        ],
+        ..Exceptions::default()
+    };
+    assert!(!dup.validate(&names).is_empty());
+
+    let mut bad_date = ok.clone();
+    bad_date.quest_rule[0].checked_on = "2026/11/09".into();
+    assert!(!bad_date.validate(&names).is_empty());
+}
+
+#[test]
+fn quest_rules_apply_after_join() {
+    let steelskin = GemId::from("Metadata/Items/Gems/SkillGemSteelskin");
+    let plain = scratch("rules_plain");
+    tables::run(&fixture(), &cfg(), &Exceptions::default(), &plain).unwrap();
+    let before: QuestRewards = read(plain.join("game/quest_rewards.json"));
+    let a1q4 = &before.offers[&OfferId::from("a1q4")];
+    assert!(a1q4.choices.iter().any(|c| c.gem == steelskin));
+    assert!(before.offers.contains_key(&OfferId::from("a2q9b_tencent")));
+
+    let ex = Exceptions {
+        quest_rule: vec![
+            rule("a1q4", &["SkillGemSteelskin"], Some("a1q4b"), None),
+            rule("a2q9", &[], None, Some(true)),
+        ],
+        ..Exceptions::default()
+    };
+    let out = scratch("rules_applied");
+    tables::run(&fixture(), &cfg(), &ex, &out).unwrap();
+    let after: QuestRewards = read(out.join("game/quest_rewards.json"));
+    assert!(
+        after.offers[&OfferId::from("a1q4")]
+            .choices
+            .iter()
+            .all(|c| c.gem != steelskin)
+    );
+    assert!(
+        after.offers[&OfferId::from("a1q4b")]
+            .choices
+            .iter()
+            .any(|c| c.gem == steelskin)
+    );
+    assert!(!after.offers.contains_key(&OfferId::from("a2q9b_tencent")));
+}
+
+#[test]
+fn quest_rule_with_unknown_target_offer_fails() {
+    let ex = Exceptions {
+        quest_rule: vec![rule("a1q4", &["SkillGemSteelskin"], Some("a1q4zz"), None)],
+        ..Exceptions::default()
+    };
+    let err = tables::run(&fixture(), &cfg(), &ex, &scratch("rules_bad_target")).unwrap_err();
+    assert!(format!("{err:#}").contains("a1q4zz"), "{err:#}");
+}
+
+#[test]
+fn row_count_mismatch_fails() {
+    let raw = scratch("count_raw");
+    copy_dir(&fixture(), &raw);
+    let path = raw.join("tables/Korean/NPCs.json");
+    let mut rows: Vec<serde_json::Value> = read(path.clone());
+    rows.pop();
+    fs::write(&path, serde_json::to_string_pretty(&rows).unwrap()).unwrap();
+    let err = tables::run(&raw, &cfg(), &Exceptions::default(), &scratch("count_out")).unwrap_err();
+    assert!(format!("{err:#}").contains("NPCs"), "{err:#}");
+}
+
+#[test]
+fn patch_mismatch_fails() {
+    let mut other = cfg();
+    other.patch = "9.9.9.9".into();
+    let err = tables::run(
+        &fixture(),
+        &other,
+        &Exceptions::default(),
+        &scratch("patch"),
+    )
+    .unwrap_err();
+    assert!(format!("{err:#}").contains("9.9.9.9"), "{err:#}");
+}
+
+#[test]
+fn repo_config_files_load() {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let cfg = config::load(&repo).unwrap();
+    assert_eq!(cfg.patch, "3.29.3.4");
+    assert_eq!(cfg.tree_tags, ["3.29.1", "3.28.0"]);
+    assert_eq!(
+        cfg.exile_leveling_commit,
+        "b7b2dd0ed62ae25cf55c74085fa64a1f4d7cf4ba"
+    );
+    assert_eq!(
+        cfg.client_strings,
+        ["ItemDisplayStringClass", "ItemDisplayStringRarity"]
+    );
+    let ex = exceptions::load(&repo).unwrap();
+    assert_eq!(ex.quest_rule.len(), 3);
+}

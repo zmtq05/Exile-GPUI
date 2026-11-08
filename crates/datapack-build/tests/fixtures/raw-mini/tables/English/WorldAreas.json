@@ -1,0 +1,84 @@
+[
+  {
+    "_index": 0,
+    "Id": "NULL",
+    "Name": "NULL",
+    "Act": 1,
+    "IsTown": false,
+    "Bosses_MonsterVarietiesKeys": []
+  },
+  {
+    "_index": 1,
+    "Id": "PersonalHideout",
+    "Name": "Your Hideout",
+    "Act": 1,
+    "IsTown": false,
+    "Bosses_MonsterVarietiesKeys": []
+  },
+  {
+    "_index": 2,
+    "Id": "1_1_town",
+    "Name": "Lioneye's Watch",
+    "Act": 1,
+    "IsTown": true,
+    "Bosses_MonsterVarietiesKeys": []
+  },
+  {
+    "_index": 3,
+    "Id": "1_1_1",
+    "Name": "The Twilight Strand",
+    "Act": 1,
+    "IsTown": false,
+    "Bosses_MonsterVarietiesKeys": [
+      3
+    ]
+  },
+  {
+    "_index": 4,
+    "Id": "1_1_2",
+    "Name": "The Coast",
+    "Act": 1,
+    "IsTown": false,
+    "Bosses_MonsterVarietiesKeys": [
+      4
+    ]
+  },
+  {
+    "_index": 5,
+    "Id": "1_1_2a",
+    "Name": "The Tidal Island",
+    "Act": 1,
+    "IsTown": false,
+    "Bosses_MonsterVarietiesKeys": [
+      5
+    ]
+  },
+  {
+    "_index": 6,
+    "Id": "1_1_3",
+    "Name": "The Mud Flats",
+    "Act": 1,
+    "IsTown": false,
+    "Bosses_MonsterVarietiesKeys": [
+      2
+    ]
+  },
+  {
+    "_index": 7,
+    "Id": "1_1_3a",
+    "Name": "The Fetid Pool",
+    "Act": 1,
+    "IsTown": false,
+    "Bosses_MonsterVarietiesKeys": [
+      1
+    ]
+  },
+  {
+    "_index": 8,
+    "Id": "1_2_town",
+    "Name": "The Forest Encampment",
+    "Act": 2,
+    "IsTown": true,
+    "Bosses_MonsterVarietiesKeys": []
+  }
+]
