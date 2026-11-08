@@ -57,7 +57,7 @@ fn run(cli: Cli) -> anyhow::Result<()> {
         }
         Command::ConvertRoute => {
             let ex = exceptions::load(&cli.repo)?;
-            convert_route::run(&cli.build_dir, &cli.repo, &cfg.patch, &ex)?;
+            convert_route::run(&cli.build_dir, &cli.repo, &cfg, &ex)?;
         }
     }
     Ok(())

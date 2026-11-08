@@ -258,6 +258,19 @@ fn condition_mapping() {
             expected
         );
     }
+    for (symbol, bandit) in [
+        ("BANDIT_KILL", "none"),
+        ("BANDIT_ALIRA", "alira"),
+        ("BANDIT_KRAITYN", "kraityn"),
+    ] {
+        let mut r = route(json!(["Text"]));
+        r.lines[0].cond =
+            Some(serde_json::from_value(json!({"symbol":symbol,"negate":false})).unwrap());
+        assert_eq!(
+            serde_json::to_value(&parsed(&r).sections[0].steps[0].when).unwrap(),
+            json!({"bandit":[bandit]})
+        );
+    }
 }
 #[test]
 fn converted_toml_parses() {
@@ -378,4 +391,123 @@ fn conditional_sub_is_promoted_after_parent_subs() {
     assert_eq!(steps[1].when.league_start, Some(true));
     assert_ne!(steps[1].id, steps[0].id);
     assert_eq!(warnings, ["act 1 line 3: conditional sub promoted to step"]);
+}
+
+#[test]
+fn generic_control_characters_round_trip() {
+    let text = "Before\nmiddle\u{1}after";
+    let g = parsed(&route(json!([{"type":"generic","value":text}])));
+    assert_eq!(g.sections[0].steps[0].text, text);
+}
+
+#[test]
+fn consecutive_conditional_subs_share_promoted_step() {
+    let mut r = route(json!(["Parent"]));
+    for (line, symbol, text) in [
+        (3, "LEAGUE_START", "First"),
+        (4, "LEAGUE_START", "Second"),
+        (5, "LIBRARY", "Other"),
+        (6, "LEAGUE_START", "New run"),
+    ] {
+        r.lines.push(serde_json::from_value(json!({"line":line,"kind":"sub","cond":{"symbol":symbol,"negate":false},"parts":[text],"area_after":"1_1_town"})).unwrap());
+    }
+    let (out, warnings) = convert(&r);
+    let g = parse_file(Path::new("test.toml"), &out).unwrap();
+    let steps = &g.sections[0].steps;
+    assert_eq!(steps.len(), 4);
+    assert_eq!(steps[1].text, "First");
+    assert_eq!(steps[1].sub, ["Second"]);
+    assert_eq!(steps[2].text, "Other");
+    assert_eq!(steps[3].text, "New run");
+    assert!(steps.iter().all(|s| s.target_area == steps[0].target_area));
+    assert_eq!(warnings.len(), 3);
+}
+
+#[test]
+fn name_comments_replace_control_characters_except_tab() {
+    let mut n = names();
+    let name = n.areas.get_mut(&"1_1_1".into()).unwrap();
+    name.ko = "a\u{0}\u{1}\u{7f}\u{85}\r\n\tb".into();
+    let (out, _) = convert_act(
+        &route(json!(["Text"])),
+        &n,
+        &rewards(),
+        &BTreeMap::new(),
+        &Exceptions::default(),
+    )
+    .unwrap();
+    assert!(out.contains("# a      \tb / The Twilight Strand"));
+    parse_file(Path::new("test.toml"), &out).unwrap();
+}
+
+#[test]
+fn all_real_converted_guides_parse() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/datapack/converted");
+    if !dir.exists() {
+        eprintln!(
+            "SKIP: real converted guides folder is missing: {}",
+            dir.display()
+        );
+        return;
+    }
+    for act in 1..=10 {
+        let path = dir.join(format!("act-{act}.toml"));
+        let text = std::fs::read_to_string(&path).unwrap();
+        let guide = parse_file(&path, &text).unwrap();
+        assert_eq!(guide.meta.act, act);
+        assert!(!guide.sections[0].steps.is_empty());
+    }
+}
+
+#[test]
+fn cli_rejects_route_commit_mismatch_without_writing_guides() {
+    let root = std::env::temp_dir().join(format!("exile-convert-commit-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let build = root.join("build");
+    let staging = build.join("pack-staging/3.29.3.4");
+    std::fs::create_dir_all(staging.join("game")).unwrap();
+    std::fs::create_dir_all(staging.join("build-cache")).unwrap();
+    std::fs::create_dir_all(build.join("routes")).unwrap();
+    std::fs::create_dir_all(root.join("tools/datapack")).unwrap();
+    std::fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/datapack/build.toml"),
+        root.join("tools/datapack/build.toml"),
+    )
+    .unwrap();
+    std::fs::write(root.join("tools/datapack/exceptions.toml"), "").unwrap();
+    std::fs::write(
+        staging.join("game/names.json"),
+        include_str!("fixtures/names_act1.json"),
+    )
+    .unwrap();
+    std::fs::write(
+        staging.join("game/quest_rewards.json"),
+        serde_json::to_vec(&rewards()).unwrap(),
+    )
+    .unwrap();
+    std::fs::write(staging.join("build-cache/area_bosses.json"), "{}").unwrap();
+    let mut r: Value = serde_json::from_str(include_str!("fixtures/routes_act1.json")).unwrap();
+    r["commit"] = json!("wrong-commit");
+    std::fs::write(
+        build.join("routes/act-1.json"),
+        serde_json::to_vec(&r).unwrap(),
+    )
+    .unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_datapack-build"))
+        .args(["--build-dir"])
+        .arg(&build)
+        .args(["--repo"])
+        .arg(&root)
+        .arg("convert-route")
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        stderr.contains("wrong-commit")
+            && stderr.contains("b7b2dd0ed62ae25cf55c74085fa64a1f4d7cf4ba"),
+        "{stderr}"
+    );
+    assert!(!root.join("tools/datapack/converted").exists());
+    std::fs::remove_dir_all(root).unwrap();
 }

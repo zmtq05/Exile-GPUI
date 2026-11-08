@@ -9,12 +9,12 @@ use anyhow::{Context, bail};
 use exile_core::datapack::{Names, QuestRewards};
 use exile_core::guide::conditions::{Bandit, When};
 use exile_core::ids::{AreaId, MonsterId, OfferId, QuestId};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use unicode_normalization::UnicodeNormalization;
 
-use crate::exceptions::Exceptions;
+use crate::{config::BuildConfig, exceptions::Exceptions};
 
 pub type ConvertError = anyhow::Error;
 
@@ -56,6 +56,23 @@ fn normalized(s: &str) -> String {
     s.nfc().collect()
 }
 
+// Struct field declaration order is canonical even when another workspace crate
+// enables serde_json/preserve_order. Never construct this payload through Value.
+#[derive(Serialize)]
+struct CanonicalStep {
+    refs: BTreeMap<String, String>,
+    sub: Vec<String>,
+    text: String,
+    when: CanonicalWhen,
+}
+
+#[derive(Serialize)]
+struct CanonicalWhen {
+    bandit: Option<Vec<Bandit>>,
+    league_start: Option<bool>,
+    library: Option<bool>,
+}
+
 /// 정규 JSON: NFC, 문장 양끝 공백 제거, 정렬된 키와 밴딧, 없는 축은 null.
 pub fn step_id_hash(
     text: &str,
@@ -73,12 +90,16 @@ pub fn step_id_hash(
             .filter(|b| set.contains(b))
             .collect::<Vec<_>>()
     });
-    let canonical = json!({
-        "text": normalized(text.trim()),
-        "sub": sub.iter().map(|s| normalized(s.trim())).collect::<Vec<_>>(),
-        "refs": refs,
-        "when": {"bandit": bandit, "league_start": when.league_start, "library": when.library},
-    });
+    let canonical = CanonicalStep {
+        refs,
+        sub: sub.iter().map(|s| normalized(s.trim())).collect(),
+        text: normalized(text.trim()),
+        when: CanonicalWhen {
+            bandit,
+            league_start: when.league_start,
+            library: when.library,
+        },
+    };
     let digest = Sha256::digest(serde_json::to_vec(&canonical).expect("JSON values serialize"));
     format!("{:02x}{:02x}{:02x}", digest[0], digest[1], digest[2])
 }
@@ -334,11 +355,13 @@ pub fn convert_act(
     let mut steps: Vec<ConvertedStep> = Vec::new();
     let mut warnings = Vec::new();
     let mut parent = None;
+    let mut promoted: Option<usize> = None;
     for line in &route.lines {
         let when = condition(line.cond.as_ref())?;
         let (index, is_step) = if line.kind == LineKind::Step {
             let index = steps.len();
             parent = Some(index);
+            promoted = None;
             steps.push(ConvertedStep {
                 area: Some(line.area_after.clone()),
                 when,
@@ -348,9 +371,13 @@ pub fn convert_act(
         } else {
             let parent = parent.context("첫 단계 앞에 하위 줄이 있습니다")?;
             if steps[parent].when == when {
+                promoted = None;
                 (parent, false)
+            } else if let Some(index) = promoted.filter(|&i| steps[i].when == when) {
+                (index, false)
             } else {
                 let index = steps.len();
+                promoted = Some(index);
                 steps.push(ConvertedStep {
                     area: steps[parent].area.clone(),
                     when,
@@ -401,8 +428,8 @@ pub fn convert_act(
             "\n  [[section.step]]\n  id = {}\n  target_area = {} # {} / {}\n",
             quoted(&id),
             quoted(area.as_str()),
-            name.ko.replace(['\n', '\r'], " "),
-            name.en.replace(['\n', '\r'], " ")
+            name.ko.replace(|c: char| c.is_control() && c != '\t', " "),
+            name.en.replace(|c: char| c.is_control() && c != '\t', " ")
         )?;
         let mut when = Vec::new();
         if let Some(bandits) = &step.when.bandit {
@@ -495,8 +522,13 @@ fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> anyhow::Result<T> {
 }
 
 /// 1~10막을 변환한 뒤 converted/에 덮어쓴다. 입력 오류 때 일부만 갱신하지 않는다.
-pub fn run(build_dir: &Path, repo: &Path, patch: &str, ex: &Exceptions) -> anyhow::Result<()> {
-    let staging = build_dir.join("pack-staging").join(patch);
+pub fn run(
+    build_dir: &Path,
+    repo: &Path,
+    cfg: &BuildConfig,
+    ex: &Exceptions,
+) -> anyhow::Result<()> {
+    let staging = build_dir.join("pack-staging").join(&cfg.patch);
     let names = read_json(&staging.join("game/names.json"))?;
     let rewards = read_json(&staging.join("game/quest_rewards.json"))?;
     let bosses = read_json(&staging.join("build-cache/area_bosses.json"))?;
@@ -506,6 +538,13 @@ pub fn run(build_dir: &Path, repo: &Path, patch: &str, ex: &Exceptions) -> anyho
         let route: RouteJson = read_json(&build_dir.join(format!("routes/act-{act}.json")))?;
         if route.act != act {
             bail!("act-{act}.json의 act가 {}입니다", route.act);
+        }
+        if route.commit != cfg.exile_leveling_commit {
+            bail!(
+                "act-{act}.json commit {} differs from configured {}",
+                route.commit,
+                cfg.exile_leveling_commit
+            );
         }
         let (text, warnings) = convert_act(&route, &names, &rewards, &bosses, ex)?;
         warning_count += warnings.len();
