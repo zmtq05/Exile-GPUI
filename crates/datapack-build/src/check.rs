@@ -1,0 +1,55 @@
+//! 팩과 가이드를 읽고 공통 검사기의 진단을 출력한다.
+//!
+//! `datapack-build check --pack <폴더>`: 오류가 있으면 종료 코드 1.
+
+use std::path::Path;
+
+use anyhow::bail;
+use exile_core::datapack::DataPack;
+use exile_core::guide::{self, Guide, guide_files_in, read_guide_files};
+use exile_core::{Diagnostic, Severity};
+
+pub fn print_diagnostics(diagnostics: &[Diagnostic]) {
+    for diagnostic in diagnostics {
+        let severity = match diagnostic.severity {
+            Severity::Error => "오류",
+            Severity::Warning => "경고",
+        };
+        println!(
+            "{}:{}:{}: {} {:?}: {}",
+            diagnostic.file.display(),
+            diagnostic.line,
+            diagnostic.column,
+            severity,
+            diagnostic.kind,
+            diagnostic.message.replace(['\n', '\r'], " ")
+        );
+    }
+}
+
+/// pack과 replay도 이 경로로 가이드를 읽고 검사한다.
+pub fn read_checked(pack_dir: &Path, pack: &DataPack) -> anyhow::Result<Guide> {
+    let files = guide_files_in(&pack_dir.join("guide"));
+    if files.is_empty() {
+        bail!(
+            "{}에 가이드 파일이 없습니다",
+            pack_dir.join("guide").display()
+        );
+    }
+    let guide = read_guide_files(&files).map_err(|diagnostics| {
+        print_diagnostics(&diagnostics);
+        anyhow::anyhow!("가이드를 읽지 못했습니다")
+    })?;
+    let diagnostics = guide::check(&guide, pack);
+    print_diagnostics(&diagnostics);
+    if diagnostics.iter().any(|d| d.severity == Severity::Error) {
+        bail!("가이드 검사에 실패했습니다");
+    }
+    Ok(guide)
+}
+
+pub fn run(pack_dir: &Path) -> anyhow::Result<()> {
+    let pack = DataPack::load(pack_dir)?;
+    read_checked(pack_dir, &pack)?;
+    Ok(())
+}

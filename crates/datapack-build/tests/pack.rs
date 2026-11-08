@@ -1,0 +1,268 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use datapack_build::{config::BuildConfig, pack};
+use exile_core::datapack::DataPack;
+use sha2::{Digest, Sha256};
+
+static NEXT: AtomicU64 = AtomicU64::new(0);
+struct Repo(PathBuf);
+impl Repo {
+    fn new() -> Self {
+        let root = std::env::temp_dir().join(format!(
+            "exile-pack-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&root).unwrap();
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
+        copy_dir(
+            &fixtures.join("datapack-mini/game"),
+            &root.join("build/pack-staging/3.29.3.4/game"),
+        );
+        copy_dir(&fixtures.join("guide/valid"), &root.join("guide"));
+        fs::create_dir_all(root.join("build/raw/3.29.3.4")).unwrap();
+        fs::write(
+            root.join("build/raw/3.29.3.4/extract-meta.json"),
+            r#"{"tool":"pathofexile-dat@16.0.1","schema_sha256":"abc","index_sha256":"def"}"#,
+        )
+        .unwrap();
+        fs::create_dir_all(root.join("build/pack-staging/3.29.3.4/build-cache")).unwrap();
+        fs::write(
+            root.join("build/pack-staging/3.29.3.4/build-cache/private.json"),
+            "{}",
+        )
+        .unwrap();
+        Self(root)
+    }
+    fn cfg(&self) -> BuildConfig {
+        BuildConfig {
+            patch: "3.29.3.4".into(),
+            tree_tags: vec!["3.29.1".into()],
+            exile_leveling_commit: "b7b2dd0ed62ae25cf55c74085fa64a1f4d7cf4ba".into(),
+            client_strings: vec![],
+        }
+    }
+    fn run(&self) -> anyhow::Result<PathBuf> {
+        pack::run(&self.0.join("build"), &self.0, &self.cfg())
+    }
+    fn output(&self) -> PathBuf {
+        self.0.join("dist/exile-gpui-data-3.29.3.4")
+    }
+}
+impl Drop for Repo {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.0).unwrap();
+    }
+}
+fn copy_dir(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for entry in fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        if entry.file_type().unwrap().is_dir() {
+            copy_dir(&entry.path(), &to.join(entry.file_name()));
+        } else {
+            fs::copy(entry.path(), to.join(entry.file_name())).unwrap();
+        }
+    }
+}
+
+#[test]
+fn pack_is_loadable_hashed_and_reproducible() {
+    let repo = Repo::new();
+    let folder = repo.run().unwrap();
+    assert_eq!(folder, repo.output());
+    let data = DataPack::load(&folder).unwrap();
+    assert_eq!(data.meta.schema_hash, "sha256:abc");
+    assert_eq!(data.meta.index_hash, "sha256:def");
+    assert_eq!(data.meta.extractor, "pathofexile-dat@16.0.1");
+    assert!(data.meta.tree_tags.is_empty());
+    assert!(data.meta.wiki_fetched_at.is_none());
+    assert_eq!(
+        data.meta.guide_source.exile_leveling,
+        repo.cfg().exile_leveling_commit
+    );
+    assert_eq!(data.meta.guide_source.repo, "unknown");
+    assert!(data.meta.tool_version.ends_with(" (unknown)"));
+    assert!(!folder.join("build-cache").exists());
+    assert_eq!(data.meta.files.len(), 6);
+    for (path, hash) in &data.meta.files {
+        let digest = Sha256::digest(fs::read(folder.join(path)).unwrap());
+        let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(*hash, format!("sha256:{hex}"));
+        assert!(!path.contains('\\'));
+    }
+    assert!(!data.meta.files.contains_key("meta.json"));
+    let zip = folder
+        .parent()
+        .unwrap()
+        .join("exile-gpui-data-3.29.3.4.zip");
+    let first = fs::read(&zip).unwrap();
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(&first)).unwrap();
+    let mut names = vec![];
+    for i in 0..archive.len() {
+        let file = archive.by_index(i).unwrap();
+        assert!(file.name().unwrap().starts_with("datapack/"));
+        let date = file.last_modified().unwrap();
+        assert_eq!(
+            (
+                date.year(),
+                date.month(),
+                date.day(),
+                date.hour(),
+                date.minute(),
+                date.second()
+            ),
+            (1980, 1, 1, 0, 0, 0)
+        );
+        names.push(file.name().unwrap().into_owned());
+    }
+    let mut sorted = names.clone();
+    sorted.sort();
+    assert_eq!(names, sorted);
+    fs::write(folder.join("obsolete.txt"), "stale").unwrap();
+    repo.run().unwrap();
+    assert!(!folder.join("obsolete.txt").exists());
+    assert_eq!(fs::read(zip).unwrap(), first);
+}
+
+#[test]
+fn invalid_guide_removes_output_and_stale_zip() {
+    let repo = Repo::new();
+    repo.run().unwrap();
+    fs::write(repo.0.join("guide/act-1.toml"), "broken = [").unwrap();
+    assert!(repo.run().is_err());
+    assert!(!repo.output().exists());
+    assert!(
+        !repo
+            .output()
+            .parent()
+            .unwrap()
+            .join("exile-gpui-data-3.29.3.4.zip")
+            .exists()
+    );
+}
+
+#[test]
+fn missing_guides_cannot_publish_pack() {
+    let repo = Repo::new();
+    fs::remove_dir_all(repo.0.join("guide")).unwrap();
+    assert!(repo.run().is_err());
+    assert!(!repo.output().exists());
+}
+
+#[test]
+fn cli_check_and_replay_work_without_build_config() {
+    let repo = Repo::new();
+    let folder = repo.run().unwrap();
+    for command in ["check", "replay"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_datapack-build"))
+            .current_dir(&repo.0)
+            .args([command, "--pack"])
+            .arg(&folder)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        if command == "replay" {
+            assert!(String::from_utf8_lossy(&output.stdout).ends_with("실패 수: 0\n"));
+        }
+    }
+    fs::write(folder.join("guide/act-1.toml"), "broken = [").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_datapack-build"))
+        .args(["check", "--pack"])
+        .arg(folder)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stdout).contains("오류 Parse:"));
+}
+
+#[test]
+fn cli_anonymize_range_without_build_config() {
+    let repo = Repo::new();
+    let input = repo.0.join("input.txt");
+    let output = repo.0.join("output.txt");
+    fs::write(&input, include_str!("fixtures/log_sample.txt")).unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_datapack-build"))
+        .current_dir(&repo.0)
+        .arg("anonymize-log")
+        .arg(&input)
+        .arg(&output)
+        .args(["--from-line", "2", "--to-line", "4"])
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let text = fs::read_to_string(output).unwrap();
+    assert_eq!(text.lines().count(), 3);
+    assert!(!text.contains("seed 1"));
+}
+
+#[test]
+fn semantic_guide_error_removes_pack() {
+    let repo = Repo::new();
+    let path = repo.0.join("guide/act-1.toml");
+    let text = fs::read_to_string(&path)
+        .unwrap()
+        .replace("target_area = \"1_1_1\"", "target_area = \"not-an-area\"");
+    fs::write(path, text).unwrap();
+    assert!(repo.run().is_err());
+    assert!(!repo.output().exists());
+}
+
+#[test]
+fn replay_failure_prints_combination_variant_step_area_and_count() {
+    let repo = Repo::new();
+    let folder = repo.run().unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_datapack-build"))
+        .args(["replay", "--pack"])
+        .arg(folder)
+        .args(["--lookahead", "0"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let first = stdout.lines().next().unwrap();
+    assert!(first.starts_with("bandit="));
+    assert!(first.contains(" Plain a1-001 "));
+    assert!(stdout.lines().last().unwrap().starts_with("실패 수: "));
+    assert!(!stdout.ends_with("실패 수: 0\n"));
+}
+
+#[test]
+fn cli_pack_uses_build_config_and_patch_override() {
+    let repo = Repo::new();
+    fs::create_dir_all(repo.0.join("tools/datapack")).unwrap();
+    fs::write(repo.0.join("tools/datapack/build.toml"), "patch = \"unused\"\ntree_tags = []\nexile_leveling_commit = \"test-commit\"\nclient_strings = []\n").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_datapack-build"))
+        .arg("--repo")
+        .arg(&repo.0)
+        .arg("--build-dir")
+        .arg(repo.0.join("build"))
+        .args(["--patch", "3.29.3.4", "pack"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let pack = DataPack::load(&repo.output()).unwrap();
+    assert_eq!(pack.meta.guide_source.exile_leveling, "test-commit");
+    let notice = fs::read_to_string(repo.output().join("NOTICE-GGG.txt")).unwrap();
+    assert!(notice.contains("Path of Exile의 이름, 문구, 패시브 트리 데이터는 Grinding Gear Games의 권리다. 이 파일들은 게임 데이터에서 추출했다."));
+    assert!(notice.contains("pathofexile-dat@16.0.1"));
+    assert!(notice.contains("3.29.3.4"));
+    assert!(notice.contains("트리 태그: 없음"));
+    let metadata = fs::read_to_string(repo.output().join("meta.json")).unwrap();
+    assert!(metadata.ends_with("}\n"));
+}

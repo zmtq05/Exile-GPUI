@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use datapack_build::{config, convert_route, exceptions, tables};
+use datapack_build::{anonymize, check, config, convert_route, exceptions, pack, replay, tables};
 
 #[derive(Debug, Parser)]
 #[command(name = "datapack-build", about = "Exile-GPUI 데이터 팩 빌드 도구")]
@@ -28,6 +28,29 @@ enum Command {
     Tables,
     /// 경로 JSON을 git에서 비교할 가이드 TOML로 변환한다. guide/는 건드리지 않는다.
     ConvertRoute,
+    /// 데이터 팩의 가이드를 검사한다.
+    Check {
+        #[arg(long)]
+        pack: PathBuf,
+    },
+    /// 가이드의 조건 조합과 경로 변형을 재생한다.
+    Replay {
+        #[arg(long)]
+        pack: PathBuf,
+        #[arg(long, default_value_t = 3)]
+        lookahead: usize,
+    },
+    /// 로그의 허용된 이벤트만 익명화해 쓴다.
+    AnonymizeLog {
+        input: PathBuf,
+        output: PathBuf,
+        #[arg(long)]
+        from_line: Option<usize>,
+        #[arg(long)]
+        to_line: Option<usize>,
+    },
+    /// 검사한 배포 폴더와 재현 가능한 zip을 만든다.
+    Pack,
 }
 
 fn main() -> ExitCode {
@@ -42,23 +65,46 @@ fn main() -> ExitCode {
 }
 
 fn run(cli: Cli) -> anyhow::Result<()> {
-    let mut cfg = config::load(&cli.repo)?;
-    if let Some(patch) = cli.patch {
-        cfg.patch = patch;
-    }
+    // 읽기 전용 명령과 로그 익명화는 빌드 설정이 없어도 실행할 수 있다.
     match cli.command {
-        Command::Tables => {
-            let ex = exceptions::load(&cli.repo)?;
-            let raw_dir = cli.build_dir.join("raw").join(&cfg.patch);
-            let out_dir = cli.build_dir.join("pack-staging").join(&cfg.patch);
-            let report = tables::run(&raw_dir, &cfg, &ex, &out_dir)?;
-            println!("{report}");
-            println!("출력: {}", out_dir.display());
+        Command::Check { pack } => check::run(&pack),
+        Command::Replay { pack, lookahead } => replay::run(&pack, lookahead),
+        Command::AnonymizeLog {
+            input,
+            output,
+            from_line,
+            to_line,
+        } => {
+            let input = std::fs::read_to_string(input)?;
+            let text = anonymize::anonymize_range(&input, from_line, to_line)?;
+            std::fs::write(output, text)?;
+            Ok(())
         }
-        Command::ConvertRoute => {
-            let ex = exceptions::load(&cli.repo)?;
-            convert_route::run(&cli.build_dir, &cli.repo, &cfg, &ex)?;
+        command => {
+            let mut cfg = config::load(&cli.repo)?;
+            if let Some(patch) = cli.patch {
+                cfg.patch = patch;
+            }
+            match command {
+                Command::Tables => {
+                    let ex = exceptions::load(&cli.repo)?;
+                    let raw_dir = cli.build_dir.join("raw").join(&cfg.patch);
+                    let out_dir = cli.build_dir.join("pack-staging").join(&cfg.patch);
+                    let report = tables::run(&raw_dir, &cfg, &ex, &out_dir)?;
+                    println!("{report}");
+                    println!("출력: {}", out_dir.display());
+                }
+                Command::ConvertRoute => {
+                    let ex = exceptions::load(&cli.repo)?;
+                    convert_route::run(&cli.build_dir, &cli.repo, &cfg, &ex)?;
+                }
+                Command::Pack => {
+                    let output = pack::run(&cli.build_dir, &cli.repo, &cfg)?;
+                    println!("출력: {}", output.display());
+                }
+                _ => unreachable!("설정이 필요 없는 명령은 위에서 처리한다"),
+            }
+            Ok(())
         }
     }
-    Ok(())
 }

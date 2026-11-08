@@ -1,0 +1,11 @@
+2026/11/09 [INFO Client 1] Generating level 1 area "1_1_1" with seed 1
+2026/11/09 [INFO Client 1] Web root: https://patch.example/patch/3.29.3.4/
+2026/11/09 [INFO Client 1] : 가짜하나(위치) 님이 2레벨이 되었습니다.
+2026/11/09 [INFO Client 1] Generating level 2 area "1_1_2" with seed 2
+2026/11/09 [INFO Client 1] Backup Web root: https://backup.example/patch/3.29.3.4/
+2026/11/09 [INFO Client 1] : 가짜둘(머라우더) 님이 3레벨이 되었습니다.
+2026/11/09 [INFO Client 1] : 가짜셋 님이 지역에 들어왔습니다.
+2026/11/09 [INFO Client 1] : 가짜셋 님이 지역에서 나갔습니다.
+2026/11/09 [INFO Client 1] : 가짜둘 님이 사망했습니다.
+2026/11/09 [INFO Client 1] @가짜하나: 안녕하세요
+2026/11/09 [INFO Client 1] Generating level 3 area "1_1_3" with seed 3
