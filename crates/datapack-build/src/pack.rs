@@ -172,8 +172,7 @@ fn build(
         },
         files: hashes,
     };
-    // Value의 객체는 BTreeMap이므로 중첩 키까지 사전순으로 쓴다.
-    let json = serde_json::to_string_pretty(&serde_json::to_value(meta)?)? + "\n";
+    let json = serde_json::to_string_pretty(&meta)? + "\n";
     fs::write(output.join("meta.json"), json)?;
     let pack = DataPack::load(output)?;
     crate::check::read_checked(output, &pack)?;

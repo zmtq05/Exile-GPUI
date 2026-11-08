@@ -266,3 +266,14 @@ fn cli_pack_uses_build_config_and_patch_override() {
     let metadata = fs::read_to_string(repo.output().join("meta.json")).unwrap();
     assert!(metadata.ends_with("}\n"));
 }
+
+#[test]
+fn meta_json_uses_struct_field_order() {
+    let repo = Repo::new();
+    let folder = repo.run().unwrap();
+    let data = DataPack::load(&folder).unwrap();
+    assert_eq!(
+        fs::read_to_string(folder.join("meta.json")).unwrap(),
+        serde_json::to_string_pretty(&data.meta).unwrap() + "\n"
+    );
+}
