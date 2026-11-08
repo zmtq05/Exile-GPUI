@@ -148,3 +148,11 @@ fn read_guide_files_collects_diagnostics() {
     assert_eq!(err[1].file, gone);
     assert_eq!(err[1].line, 1);
 }
+
+#[test]
+fn empty_name_wins_over_particle() {
+    assert_eq!(
+        parse_template("{:의}"),
+        Err(TemplateError::EmptyName { at: 0 })
+    );
+}

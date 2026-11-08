@@ -89,20 +89,23 @@ pub fn parse_template(s: &str) -> Result<Vec<Piece>, TemplateError> {
                 }
                 let end = end.ok_or(TemplateError::Unclosed { at })?;
                 let body = &s[body_start..end];
-                let (name, particle) = match body.split_once(':') {
-                    Some((name, p)) => {
-                        let particle =
-                            Particle::parse(p).ok_or_else(|| TemplateError::UnknownParticle {
-                                at,
-                                text: p.to_owned(),
-                            })?;
-                        (name, Some(particle))
-                    }
+                let (name, particle_text) = match body.split_once(':') {
+                    Some((name, p)) => (name, Some(p)),
                     None => (body, None),
                 };
                 if name.is_empty() {
                     return Err(TemplateError::EmptyName { at });
                 }
+                let particle =
+                    match particle_text {
+                        Some(p) => Some(Particle::parse(p).ok_or_else(|| {
+                            TemplateError::UnknownParticle {
+                                at,
+                                text: p.to_owned(),
+                            }
+                        })?),
+                        None => None,
+                    };
                 flush(&mut text, &mut pieces);
                 pieces.push(Piece::Slot {
                     name: name.to_owned(),

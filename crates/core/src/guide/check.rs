@@ -204,9 +204,28 @@ fn check_step(sink: &mut Sink<'_>, base: &str, step: &Step, pack: &DataPack) {
     }
 }
 
+/// 규칙 3(`EmptySection`)은 조건 조합마다가 아니라 구간마다 진단 하나를 내고,
+/// 보이는 단계가 없는 조합을 메시지에 모두 적는다(컨트롤러 승인).
 pub fn check(guide: &Guide, pack: &DataPack) -> Vec<Diagnostic> {
     let mut out = Vec::new();
-    let pack_patch = pack.patch().ok();
+    let pack_patch = match pack.patch() {
+        Ok(p) => Some(p),
+        Err(e) => {
+            out.push(Diagnostic {
+                file: pack.dir.join("meta.json"),
+                line: 1,
+                column: 1,
+                severity: crate::Severity::Error,
+                kind: DiagnosticKind::Parse,
+                message: format!(
+                    "데이터 팩 patch '{}'를 읽을 수 없습니다: {e}",
+                    pack.meta.patch
+                ),
+                suggestions: Vec::new(),
+            });
+            None
+        }
+    };
     let combos = all_combinations();
     let mut acts: HashSet<u8> = HashSet::new();
     // 단계 Id -> (파일 이름, 줄)

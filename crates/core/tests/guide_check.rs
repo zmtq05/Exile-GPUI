@@ -112,3 +112,150 @@ fn datapack_too_old() {
     assert_eq!(d[0].line, line_containing(&text, "datapack_min"));
     assert!(d[0].message.contains("3.30") && d[0].message.contains("3.29"));
 }
+
+// ---- 인라인 가이드 ----
+
+fn doc(min: &str, step_body: &str) -> String {
+    format!(
+        "[meta]\nformat_version = 1\nact = 1\ndatapack_min = \"{min}\"\n\n[[section]]\nid = \"s\"\n\n[[section.step]]\nid = \"x\"\n{step_body}\n"
+    )
+}
+
+fn inline(text: &str) -> Guide {
+    let file = exile_core::guide::parse_file(Path::new("mem/act-1.toml"), text).unwrap();
+    Guide::new(vec![file])
+}
+
+fn check_inline(text: &str) -> Vec<Diagnostic> {
+    check(&inline(text), &pack())
+}
+
+const OK_BODY: &str = "target_area = \"1_1_1\"\ntext = \"t\"";
+
+#[test]
+fn inline_baseline_is_clean() {
+    assert_eq!(check_inline(&doc("3.29", OK_BODY)), Vec::new());
+}
+
+#[test]
+fn missing_target_area_unless_passing() {
+    let text = doc("3.29", "text = \"t\"");
+    let d = check_inline(&text);
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert_eq!(d[0].kind, DiagnosticKind::UnknownId);
+    assert_eq!(d[0].line, line_containing(&text, "[[section.step]]"));
+    assert!(d[0].message.contains("target_area"));
+
+    let passing = doc("3.29", "passing = true\ntext = \"t\"");
+    assert_eq!(check_inline(&passing), Vec::new());
+}
+
+#[test]
+fn empty_section_depends_on_conditions() {
+    let text = doc(
+        "3.29",
+        &format!("{OK_BODY}\nwhen = {{ league_start = true }}"),
+    );
+    let d = check_inline(&text);
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert_eq!(d[0].kind, DiagnosticKind::EmptySection);
+    assert_eq!(d[0].line, line_containing(&text, "id = \"s\""));
+    assert!(d[0].message.contains("league_start=false"));
+    assert!(!d[0].message.contains("league_start=true"));
+
+    assert_eq!(check_inline(&doc("3.29", OK_BODY)), Vec::new());
+}
+
+#[test]
+fn datapack_min_compares_numbers_not_strings() {
+    assert_eq!(check_inline(&doc("3.9", OK_BODY)), Vec::new());
+}
+
+#[test]
+fn unparseable_datapack_min() {
+    let text = doc("abc", OK_BODY);
+    let d = check_inline(&text);
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert_eq!(d[0].kind, DiagnosticKind::Parse);
+    assert_eq!(d[0].line, line_containing(&text, "datapack_min"));
+}
+
+#[test]
+fn unparseable_pack_patch() {
+    let mut p = pack();
+    p.meta.patch = "bad".to_owned();
+    let d = check(&inline(&doc("3.29", OK_BODY)), &p);
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert_eq!(d[0].kind, DiagnosticKind::Parse);
+    assert_eq!(d[0].line, 1);
+    assert!(d[0].file.ends_with("meta.json"));
+}
+
+#[test]
+fn unknown_quest() {
+    let text = doc("3.29", &format!("{OK_BODY}\nquest = \"nope\""));
+    let d = check_inline(&text);
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert_eq!(d[0].kind, DiagnosticKind::UnknownId);
+    assert_eq!(d[0].line, line_containing(&text, "quest = "));
+}
+
+#[test]
+fn unknown_reward_offer() {
+    let text = doc(
+        "3.29",
+        &format!("{OK_BODY}\nreward_offers = [\"a1q1\", \"nope\"]"),
+    );
+    let d = check_inline(&text);
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert_eq!(d[0].kind, DiagnosticKind::UnknownId);
+    assert_eq!(d[0].line, line_containing(&text, "reward_offers"));
+    assert!(d[0].message.contains("nope"));
+}
+
+#[test]
+fn unknown_ref_has_suggestions() {
+    let text = doc(
+        "3.29",
+        "target_area = \"1_1_1\"\ntext = \"{a}\"\nrefs = { a = \"area:1_1_31\" }",
+    );
+    let d = check_inline(&text);
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert_eq!(d[0].kind, DiagnosticKind::UnknownId);
+    assert_eq!(d[0].line, line_containing(&text, "refs = "));
+    assert!(d[0].suggestions.contains(&"1_1_3".to_owned()));
+}
+
+#[test]
+fn template_parse_failure_in_text() {
+    let text = doc("3.29", "target_area = \"1_1_1\"\ntext = \"{a\"");
+    let d = check_inline(&text);
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert_eq!(d[0].kind, DiagnosticKind::Parse);
+    assert_eq!(d[0].line, line_containing(&text, "text = "));
+}
+
+#[test]
+fn template_parse_failure_in_sub() {
+    let text = doc(
+        "3.29",
+        "target_area = \"1_1_1\"\ntext = \"t\"\nsub = [\"fine\", \"}\"]",
+    );
+    let d = check_inline(&text);
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert_eq!(d[0].kind, DiagnosticKind::Parse);
+    assert_eq!(d[0].line, line_containing(&text, "sub = "));
+}
+
+#[test]
+fn missing_placeholder_in_sub_only() {
+    let text = doc(
+        "3.29",
+        "target_area = \"1_1_1\"\ntext = \"t\"\nsub = [\"use {b}\"]",
+    );
+    let d = check_inline(&text);
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert_eq!(d[0].kind, DiagnosticKind::MissingPlaceholder);
+    assert_eq!(d[0].line, line_containing(&text, "sub = "));
+    assert!(d[0].message.contains('b'));
+}
