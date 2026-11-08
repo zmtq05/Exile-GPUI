@@ -1,4 +1,6 @@
 pub mod dirs;
 pub mod logging;
 pub mod overlay;
+pub mod save_queue;
+pub mod session;
 pub mod ui;
