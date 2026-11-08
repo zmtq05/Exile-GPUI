@@ -211,6 +211,11 @@ impl Session {
         std::mem::take(&mut self.notices)
     }
 
+    /// 진행 모델이 마지막으로 처리한 지역이다. 슬롯 저장용 복제 필드와 구분한다.
+    pub fn last_area(&self) -> Option<&AreaId> {
+        self.progress.last_area.as_ref()
+    }
+
     pub fn off_route(&self) -> Option<&AreaId> {
         self.off_route.as_ref()
     }
