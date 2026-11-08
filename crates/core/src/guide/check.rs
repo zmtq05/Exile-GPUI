@@ -1,0 +1,350 @@
+//! 가이드 검사. 데이터 팩 `check`/`pack` 명령과 앱의 가이드 읽기가 함께 쓴다.
+
+use std::collections::{HashMap, HashSet};
+
+use super::conditions::{Conditions, all_combinations};
+use super::placeholder::{Piece, parse_template};
+use super::schema::{GuideFile, Step};
+use super::suggest::suggest;
+use super::view::Guide;
+use crate::datapack::{DataPack, Names};
+use crate::ids::{OfferId, TypedRef};
+use crate::patch::PatchVersion;
+use crate::{Diagnostic, DiagnosticKind};
+
+struct Sink<'a> {
+    file: &'a GuideFile,
+    out: &'a mut Vec<Diagnostic>,
+}
+
+impl Sink<'_> {
+    fn push(
+        &mut self,
+        path: &str,
+        kind: DiagnosticKind,
+        message: String,
+        suggestions: Vec<String>,
+    ) {
+        let (line, column) = self
+            .file
+            .locations
+            .get(path)
+            .map_or((1, 1), |l| (l.line, l.column));
+        self.out.push(Diagnostic {
+            file: self.file.path.clone(),
+            line,
+            column,
+            severity: kind.severity(),
+            kind,
+            message,
+            suggestions,
+        });
+    }
+}
+
+fn describe(c: &Conditions) -> String {
+    format!(
+        "bandit={:?}, league_start={}, library={}",
+        c.bandit, c.league_start, c.library
+    )
+}
+
+fn file_name(file: &GuideFile) -> String {
+    file.path.file_name().map_or_else(
+        || file.path.display().to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    )
+}
+
+/// 같은 종류 표의 `(Id, en, ko)` 후보(철자 제안용).
+fn candidates<'a>(names: &'a Names, r: &TypedRef) -> Vec<(&'a str, &'a str, &'a str)> {
+    match r {
+        TypedRef::Area(_) => names
+            .areas
+            .iter()
+            .map(|(i, e)| (i.as_str(), &*e.en, &*e.ko))
+            .collect(),
+        TypedRef::Quest(_) => names
+            .quests
+            .iter()
+            .map(|(i, e)| (i.as_str(), &*e.en, &*e.ko))
+            .collect(),
+        TypedRef::Npc(_) => names
+            .npcs
+            .iter()
+            .map(|(i, e)| (i.as_str(), &*e.en, &*e.ko))
+            .collect(),
+        TypedRef::Gem(_) => names
+            .gems
+            .iter()
+            .map(|(i, e)| (i.as_str(), &*e.en, &*e.ko))
+            .collect(),
+        TypedRef::Monster(_) => names
+            .monsters
+            .iter()
+            .map(|(i, e)| (i.as_str(), &*e.en, &*e.ko))
+            .collect(),
+    }
+}
+
+fn check_step(sink: &mut Sink<'_>, base: &str, step: &Step, pack: &DataPack) {
+    let names = &pack.names;
+
+    if let Some(area) = &step.target_area
+        && !names.areas.contains_key(area)
+    {
+        let hint = suggest(
+            area.as_str(),
+            names
+                .areas
+                .iter()
+                .map(|(i, e)| (i.as_str(), &*e.en, &*e.ko)),
+        );
+        sink.push(
+            &format!("{base}.target_area"),
+            DiagnosticKind::UnknownId,
+            format!("알 수 없는 지역 Id입니다: {area}"),
+            hint,
+        );
+    }
+
+    if let Some(quest) = &step.quest
+        && !names.quests.contains_key(quest)
+    {
+        let hint = suggest(
+            quest.as_str(),
+            names
+                .quests
+                .iter()
+                .map(|(i, e)| (i.as_str(), &*e.en, &*e.ko)),
+        );
+        sink.push(
+            &format!("{base}.quest"),
+            DiagnosticKind::UnknownId,
+            format!("알 수 없는 퀘스트 Id입니다: {quest}"),
+            hint,
+        );
+    }
+
+    for (n, offer) in step.reward_offers.iter().enumerate() {
+        if !pack.quest_rewards.offers.contains_key(offer) {
+            let rows: Vec<(&str, &str, &str)> = pack
+                .quest_rewards
+                .offers
+                .iter()
+                .map(|(i, o): (&OfferId, _)| {
+                    let (en, ko) = names
+                        .quests
+                        .get(&o.quest)
+                        .map_or((i.as_str(), i.as_str()), |q| (&*q.en, &*q.ko));
+                    (i.as_str(), en, ko)
+                })
+                .collect();
+            let hint = suggest(offer.as_str(), rows.into_iter());
+            sink.push(
+                &format!("{base}.reward_offers[{n}]"),
+                DiagnosticKind::UnknownId,
+                format!("알 수 없는 보상 제안 Id입니다: {offer}"),
+                hint,
+            );
+        }
+    }
+
+    for (name, value) in &step.refs {
+        let path = format!("{base}.refs.{name}");
+        match TypedRef::parse(value) {
+            Err(e) => sink.push(
+                &path,
+                DiagnosticKind::KindMismatch,
+                format!("참조 '{value}'를 읽을 수 없습니다: {e}"),
+                Vec::new(),
+            ),
+            Ok(r) if !names.contains(&r) => {
+                let hint = suggest(r.id(), candidates(names, &r).into_iter());
+                sink.push(
+                    &path,
+                    DiagnosticKind::UnknownId,
+                    format!("알 수 없는 {} Id입니다: {}", r.kind(), r.id()),
+                    hint,
+                );
+            }
+            Ok(_) => {}
+        }
+    }
+
+    let fields = std::iter::once((format!("{base}.text"), step.text.as_str())).chain(
+        step.sub
+            .iter()
+            .enumerate()
+            .map(|(n, s)| (format!("{base}.sub[{n}]"), s.as_str())),
+    );
+    for (path, text) in fields {
+        match parse_template(text) {
+            Err(e) => sink.push(
+                &path,
+                DiagnosticKind::Parse,
+                format!("문장 자리표시가 올바르지 않습니다: {e}"),
+                Vec::new(),
+            ),
+            Ok(pieces) => {
+                for piece in &pieces {
+                    if let Piece::Slot { name, .. } = piece
+                        && !step.refs.contains_key(name)
+                    {
+                        sink.push(
+                            &path,
+                            DiagnosticKind::MissingPlaceholder,
+                            format!("자리표시 {{{name}}}에 해당하는 refs가 없습니다"),
+                            Vec::new(),
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn check(guide: &Guide, pack: &DataPack) -> Vec<Diagnostic> {
+    let mut out = Vec::new();
+    let pack_patch = pack.patch().ok();
+    let combos = all_combinations();
+    let mut acts: HashSet<u8> = HashSet::new();
+    // 단계 Id -> (파일 이름, 줄)
+    let mut step_ids: HashMap<&str, (String, u32)> = HashMap::new();
+
+    for file in &guide.files {
+        let mut sink = Sink {
+            file,
+            out: &mut out,
+        };
+
+        // 1. 요구 데이터 팩 버전
+        if let Some(pack_patch) = &pack_patch {
+            match PatchVersion::parse(&file.meta.datapack_min) {
+                Ok(min) if min.league() > pack_patch.league() => {
+                    sink.push(
+                        "meta.datapack_min",
+                        DiagnosticKind::Parse,
+                        format!(
+                            "이 가이드는 데이터 팩 {} 이상이 필요한데 현재 팩은 {}입니다",
+                            file.meta.datapack_min, pack_patch
+                        ),
+                        Vec::new(),
+                    );
+                    continue;
+                }
+                Ok(_) => {}
+                Err(e) => {
+                    sink.push(
+                        "meta.datapack_min",
+                        DiagnosticKind::Parse,
+                        format!(
+                            "datapack_min '{}'을 읽을 수 없습니다: {e}",
+                            file.meta.datapack_min
+                        ),
+                        Vec::new(),
+                    );
+                    continue;
+                }
+            }
+        }
+
+        // 2. 막 번호 중복
+        if !acts.insert(file.meta.act) {
+            sink.push(
+                "meta.act",
+                DiagnosticKind::DuplicateId,
+                format!("막 번호 {}인 파일이 둘 이상입니다", file.meta.act),
+                Vec::new(),
+            );
+        }
+
+        // 3, 4. 조건 조합별 보이는 단계
+        for (s, section) in file.sections.iter().enumerate() {
+            let sbase = format!("section[{s}]");
+            let mut empty_in: Vec<&Conditions> = Vec::new();
+            let mut seen = vec![false; section.steps.len()];
+            for c in &combos {
+                let mut any = false;
+                for (t, step) in section.steps.iter().enumerate() {
+                    if step.when.matches(c) {
+                        any = true;
+                        seen[t] = true;
+                    }
+                }
+                if !any {
+                    empty_in.push(c);
+                }
+            }
+            if !empty_in.is_empty() {
+                let message = if empty_in.len() == combos.len() {
+                    format!(
+                        "구간 '{}'에는 어떤 조건에서도 보이는 단계가 없습니다",
+                        section.id
+                    )
+                } else {
+                    let list: Vec<String> = empty_in.iter().map(|c| describe(c)).collect();
+                    format!(
+                        "구간 '{}'에는 보이는 단계가 없는 조건이 있습니다: {}",
+                        section.id,
+                        list.join("; ")
+                    )
+                };
+                sink.push(
+                    &format!("{sbase}.id"),
+                    DiagnosticKind::EmptySection,
+                    message,
+                    Vec::new(),
+                );
+            }
+            for (t, step) in section.steps.iter().enumerate() {
+                if seen[t] && !step.passing && step.target_area.is_none() {
+                    sink.push(
+                        &format!("{sbase}.step[{t}]"),
+                        DiagnosticKind::UnknownId,
+                        "target_area가 없습니다".to_owned(),
+                        Vec::new(),
+                    );
+                }
+            }
+        }
+
+        // 5, 6, 7, 8. 단계별 검사
+        for (s, section) in file.sections.iter().enumerate() {
+            for (t, step) in section.steps.iter().enumerate() {
+                let base = format!("section[{s}].step[{t}]");
+                let here = file
+                    .locations
+                    .get(&format!("{base}.id"))
+                    .map_or(1, |l| l.line);
+                match step_ids.get(step.id.as_str()) {
+                    Some((first_file, first_line)) => sink.push(
+                        &format!("{base}.id"),
+                        DiagnosticKind::DuplicateId,
+                        format!(
+                            "단계 Id '{}'가 겹칩니다. 처음 위치: {first_file}:{first_line}",
+                            step.id
+                        ),
+                        Vec::new(),
+                    ),
+                    None => {
+                        step_ids.insert(step.id.as_str(), (file_name(file), here));
+                    }
+                }
+                check_step(&mut sink, &base, step, pack);
+            }
+        }
+    }
+
+    out.sort_by(|a, b| {
+        (&a.file, a.line, a.column, a.kind as u8, &a.message).cmp(&(
+            &b.file,
+            b.line,
+            b.column,
+            b.kind as u8,
+            &b.message,
+        ))
+    });
+    out.dedup();
+    out
+}

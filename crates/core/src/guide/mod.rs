@@ -1,5 +1,9 @@
+pub mod check;
 pub mod conditions;
+pub mod placeholder;
 pub mod schema;
+pub mod suggest;
+pub mod view;
 
 use std::ops::Range;
 use std::path::Path;
@@ -9,9 +13,14 @@ use toml::Spanned;
 use toml::de::{DeArray, DeTable, DeValue, Deserializer};
 
 use crate::{Diagnostic, DiagnosticKind, Severity, line_col};
+pub use check::check;
+pub use conditions::{Bandit, Conditions, When, all_combinations};
+pub use placeholder::{Particle, Piece, TemplateError, parse_template, render_names};
 pub use schema::{
     GUIDE_FORMAT, GuideFile, GuideMeta, Icon, Section, SourceLocation, SourceMap, Step, StepSource,
 };
+pub use suggest::suggest;
+pub use view::{Guide, VisibleStep, guide_files_in, read_guide_files, visible_steps};
 
 fn diagnostic(
     path: &Path,
