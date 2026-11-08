@@ -1,7 +1,7 @@
 [meta]
 format_version = 2
 act = 1
-datapack_min = "3.29.3.4"
+datapack_min = "3.29"
 
 [[section]]
 id = "s"

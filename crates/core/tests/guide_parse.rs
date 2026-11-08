@@ -218,3 +218,67 @@ fn conditions_matching() {
     };
     assert_eq!(all.iter().filter(|c| both.matches(c)).count(), 2);
 }
+
+const HEAD: &str = "[meta]\nformat_version = 1\nact = 1\ndatapack_min = \"3.29\"\n\n[[section]]\nid = \"s\"\n\n[[section.step]]\nid = \"x\"\n";
+
+fn parse_err(text: &str) -> Vec<exile_core::Diagnostic> {
+    parse_file(Path::new("inline.toml"), text).unwrap_err()
+}
+
+/// 진단이 하나이고 `Parse`이며, `needle`이 든 줄에 있는지 확인한다.
+fn assert_single_parse_on(text: &str, needle: &str) -> exile_core::Diagnostic {
+    let diags = parse_err(text);
+    assert_eq!(diags.len(), 1, "{diags:?}");
+    assert_eq!(diags[0].kind, DiagnosticKind::Parse);
+    assert_eq!(diags[0].line, line_containing(text, needle), "{diags:?}");
+    diags.into_iter().next().unwrap()
+}
+
+#[test]
+fn unknown_when_key_rejected() {
+    let text = format!("{HEAD}when = {{ colour = true }}\ntext = \"Go.\"\n");
+    assert_single_parse_on(&text, "colour");
+}
+
+#[test]
+fn unknown_keys_in_other_tables_rejected() {
+    let meta = HEAD.replace("act = 1\n", "act = 1\ncolour = 1\n") + "text = \"Go.\"\n";
+    assert_single_parse_on(&meta, "colour");
+
+    let section = HEAD.replace("id = \"s\"\n", "id = \"s\"\ncolour = 1\n") + "text = \"Go.\"\n";
+    assert_single_parse_on(&section, "colour");
+
+    let source = format!(
+        "{HEAD}text = \"Go.\"\n\n[section.step.source]\nrepo = \"r\"\ncommit = \"c\"\nfile = \"f\"\nline = 1\ncolour = 1\n"
+    );
+    assert_single_parse_on(&source, "colour");
+}
+
+#[test]
+fn multiline_array_error_points_at_item() {
+    let text = format!("{HEAD}icons = [\n  \"town\",\n  \"teleport\",\n]\ntext = \"Go.\"\n");
+    let d = assert_single_parse_on(&text, "teleport");
+    assert_eq!(d.column, 3);
+}
+
+#[test]
+fn error_column_counts_chars() {
+    let text = format!("{HEAD}text = \"Go.\"\nsub = [\"한글한글\", 1]\n");
+    let d = assert_single_parse_on(&text, "한글한글");
+    let line = text.lines().nth(d.line as usize - 1).unwrap();
+    let chars_before = line[..line.find(", 1").unwrap() + 2].chars().count() as u32;
+    assert_eq!(d.column, chars_before + 1);
+    assert!(
+        line.len() > line.chars().count(),
+        "바이트와 글자 수가 달라야 의미가 있다"
+    );
+}
+
+#[test]
+fn serialize_round_trip() {
+    let (g, _) = parse("valid/act-1.toml");
+    let out = toml::to_string(&g).unwrap();
+    let back = parse_file(Path::new("round.toml"), &out).unwrap();
+    assert_eq!(back.meta, g.meta);
+    assert_eq!(back.sections, g.sections);
+}
