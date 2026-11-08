@@ -157,11 +157,14 @@ fn empty_section_depends_on_conditions() {
         &format!("{OK_BODY}\nwhen = {{ league_start = true }}"),
     );
     let d = check_inline(&text);
-    assert_eq!(d.len(), 1, "{d:?}");
-    assert_eq!(d[0].kind, DiagnosticKind::EmptySection);
-    assert_eq!(d[0].line, line_containing(&text, "id = \"s\""));
-    assert!(d[0].message.contains("league_start=false"));
-    assert!(!d[0].message.contains("league_start=true"));
+    assert_eq!(d.len(), 2, "{d:?}");
+    let section = d
+        .iter()
+        .find(|d| d.line == line_containing(&text, "id = \"s\""))
+        .unwrap();
+    assert_eq!(section.kind, DiagnosticKind::EmptySection);
+    assert!(section.message.contains("league_start=false"));
+    assert!(!section.message.contains("league_start=true"));
 
     assert_eq!(check_inline(&doc("3.29", OK_BODY)), Vec::new());
 }
@@ -258,4 +261,31 @@ fn missing_placeholder_in_sub_only() {
     assert_eq!(d[0].kind, DiagnosticKind::MissingPlaceholder);
     assert_eq!(d[0].line, line_containing(&text, "sub = "));
     assert!(d[0].message.contains('b'));
+}
+
+#[test]
+fn file_without_sections_is_rejected_at_meta_act() {
+    let text = "section = []\n[meta]\nformat_version = 1\nact = 1\ndatapack_min = \"3.29\"\n";
+    let files = guide_files_in(&manifest().join("tests/fixtures/guide/valid"));
+    let mut guide = guide_of(&files);
+    guide.files[0] = inline(text).files.remove(0);
+    let diagnostics = check(&guide, &pack());
+    assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+    assert_eq!(diagnostics[0].kind, DiagnosticKind::EmptySection);
+    assert_eq!(diagnostics[0].line, 4);
+}
+
+#[test]
+fn globally_empty_combinations_are_reported_once_at_first_meta_act() {
+    let text = doc(
+        "3.29",
+        &format!("{OK_BODY}\nwhen = {{ league_start = true }}"),
+    );
+    let diagnostics = check_inline(&text);
+    let global: Vec<_> = diagnostics.iter().filter(|d| d.line == 3).collect();
+    assert_eq!(global.len(), 1, "{diagnostics:?}");
+    assert_eq!(global[0].kind, DiagnosticKind::EmptySection);
+    assert_eq!(global[0].message.matches("league_start=false").count(), 8);
+    assert!(!global[0].message.contains("league_start=true"));
+    assert_eq!(diagnostics.len(), 2, "{diagnostics:?}");
 }

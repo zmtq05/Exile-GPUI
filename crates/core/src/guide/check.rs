@@ -279,6 +279,14 @@ pub fn check(guide: &Guide, pack: &DataPack) -> Vec<Diagnostic> {
         }
 
         // 3, 4. 조건 조합별 보이는 단계
+        if file.sections.is_empty() {
+            sink.push(
+                "meta.act",
+                DiagnosticKind::EmptySection,
+                "가이드 파일에 구간이 없습니다".to_owned(),
+                Vec::new(),
+            );
+        }
         for (s, section) in file.sections.iter().enumerate() {
             let sbase = format!("section[{s}]");
             let mut empty_in: Vec<&Conditions> = Vec::new();
@@ -352,6 +360,36 @@ pub fn check(guide: &Guide, pack: &DataPack) -> Vec<Diagnostic> {
                 }
                 check_step(&mut sink, &base, step, pack);
             }
+        }
+    }
+
+    if let Some(file) = guide.files.first() {
+        let empty_in: Vec<String> = combos
+            .iter()
+            .filter(|c| {
+                !guide
+                    .files
+                    .iter()
+                    .flat_map(|f| &f.sections)
+                    .flat_map(|s| &s.steps)
+                    .any(|step| step.when.matches(c))
+            })
+            .map(describe)
+            .collect();
+        if !empty_in.is_empty() {
+            Sink {
+                file,
+                out: &mut out,
+            }
+            .push(
+                "meta.act",
+                DiagnosticKind::EmptySection,
+                format!(
+                    "가이드 전체에 보이는 단계가 없는 조건이 있습니다: {}",
+                    empty_in.join("; ")
+                ),
+                Vec::new(),
+            );
         }
     }
 
