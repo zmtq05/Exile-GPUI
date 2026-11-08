@@ -4,10 +4,12 @@ pub mod console;
 pub mod diag;
 pub mod dpi;
 pub mod elevation;
+pub mod file_id;
 pub mod game;
 pub mod hook;
 pub mod instance;
 pub mod keys;
+pub mod log_reader;
 pub mod window;
 
 pub use exile_core::geometry::{PhysicalPoint, PhysicalRect};
