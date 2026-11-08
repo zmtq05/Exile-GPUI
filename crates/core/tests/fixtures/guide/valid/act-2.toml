@@ -1,0 +1,33 @@
+[meta]
+format_version = 1
+act = 2
+datapack_min = "3.29"
+
+[[section]]
+id = "forest-encampment"
+
+[[section.step]]
+id = "a2-001"
+target_area = "1_2_town"
+text = "Talk to the people in {area} and take the waypoint."
+refs = { area = "area:1_2_town" }
+icons = ["town", "waypoint"]
+
+[[section.step]]
+id = "a2-002"
+target_area = "1_2_town"
+text = "Look for a vendor with a useful item."
+optional = true
+
+[[section.step]]
+id = "a2-003"
+target_area = "1_2_2"
+text = "Follow the road through {area}."
+refs = { area = "area:1_2_2" }
+icons = ["dir_3"]
+
+[[section.step]]
+id = "a2-004"
+target_area = "1_2_3"
+text = "Reach the crossroads."
+icons = ["waypoint"]
