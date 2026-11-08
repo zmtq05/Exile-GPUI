@@ -26,8 +26,8 @@ fn hwnd_of(window: &Window) -> Result<Hwnd> {
     }
 }
 
-/// 보이지 않는 오버레이 창을 연다. `adopt`(처음 보이기 전) → 배치 → 보이기는 이 함수가 돌아온 뒤
-/// 전경 실행기 작업에서 한다. 이 함수는 `App` 대여 아래(GPUI 콜백, `update`)에서 불리므로,
+/// 보이지 않는 오버레이 창을 열고 전경 작업에서 `adopt` → 배치를 한다.
+/// `show`가 true일 때만 이어서 보인다. 이 함수는 `App` 대여 아래(GPUI 콜백, `update`)에서 불리므로,
 /// 창 프로시저로 메시지를 동기로 보내는 `window` 호출을 여기서 직접 하지 않는다.
 /// `adopt`가 실패하면 그 작업이 로그를 남기고 창을 닫는다. `rect`는 화면 물리 픽셀이고
 /// `scale`(DPI 배율)로 GPUI의 논리 픽셀로 바꾼다.
@@ -36,6 +36,7 @@ pub fn open_overlay<V: 'static + Render>(
     mode: WindowMode,
     rect: PhysicalRect,
     scale: f32,
+    show: bool,
     build: impl FnOnce(&mut Window, &mut Context<V>) -> V,
 ) -> Result<(WindowHandle<V>, Hwnd)> {
     let logical = to_logical(rect, scale);
@@ -73,7 +74,7 @@ pub fn open_overlay<V: 'static + Render>(
     // `open_overlay`는 `&mut App`을 받으므로 `App` 대여가 호출 스택에 있다. `adopt`·`SetWindowPos`·
     // `ShowWindow`는 `WM_SIZE` 등을 창 프로시저로 동기로 보내고, 그러면 GPUI의 `on_resize`/`on_moved`가
     // `RefCell already borrowed`로 버려진다. 그래서 대여가 풀린 뒤 전경 실행기에서 차례로 한다:
-    // adopt → place → flush_deferred → show. (`cx.defer`도 `App` 대여 아래에서 돈다.)
+    // adopt → place → flush_deferred → 선택적 show. (`cx.defer`도 `App` 대여 아래에서 돈다.)
     // `show: false`인 창은 GPUI가 `activate_window`에서만 처음 사각형을 적용한다
     // (`gpui_windows/src/window.rs:365`, `:812`). 활성화를 부르지 않으므로 처음 보이기 전에 우리가 놓는다.
     window::place(hwnd, rect);
@@ -85,7 +86,9 @@ pub fn open_overlay<V: 'static + Render>(
             return;
         }
         window::flush_deferred();
-        window::show(hwnd);
+        if show {
+            window::show(hwnd);
+        }
     })
     .detach();
     Ok((handle, hwnd))

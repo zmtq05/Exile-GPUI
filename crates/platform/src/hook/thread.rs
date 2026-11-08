@@ -5,7 +5,7 @@
 use std::cell::RefCell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 
 use exile_core::input::Bindings;
@@ -63,6 +63,7 @@ pub struct HookHandle {
     thread_id: u32,
     stats: Arc<HookStats>,
     join: JoinHandle<()>,
+    stopping: AtomicBool,
 }
 
 /// 훅 스레드 안에서만 쓰는 상태.
@@ -107,6 +108,7 @@ impl HookThread {
                     thread_id,
                     stats,
                     join,
+                    stopping: AtomicBool::new(false),
                 },
                 rx,
             )),
@@ -142,10 +144,21 @@ impl HookHandle {
         self.post(WM_SIMULATE_LOSS, WPARAM(0));
     }
 
+    /// 새 입력을 멈추도록 요청한다. 반복 요청도 안전하다.
+    pub fn request_stop(&self) {
+        if !self.stopping.swap(true, Ordering::Relaxed) {
+            self.post(WM_QUIT, WPARAM(0));
+        }
+    }
+
+    pub fn join(self) -> std::thread::Result<()> {
+        self.join.join()
+    }
+
     /// 스레드를 끝내고 기다린다. 스레드가 패닉했으면 `Err`.
     pub fn stop(self) -> std::thread::Result<()> {
-        self.post(WM_QUIT, WPARAM(0));
-        self.join.join()
+        self.request_stop();
+        self.join()
     }
 
     fn post(&self, message: u32, wparam: WPARAM) {

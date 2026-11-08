@@ -53,6 +53,7 @@ impl Render for DebugPanel {
                     .map_or("없음", |area| area.0.as_str())
             ))
             .child(format!("최대 단계 Id: {max} · 표시 단계 Id: {display}"))
+            .child(format!("게임 전경: {}", model.debug.game_foreground))
             .child(format!(
                 "표시 단계 목표 지역: {}",
                 step.target_area.as_deref().unwrap_or("없음")

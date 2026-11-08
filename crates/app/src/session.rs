@@ -234,6 +234,12 @@ impl Session {
         Some(bytes)
     }
 
+    /// 종료 시 진행이 바뀌지 않았어도 마지막 스냅샷을 저장 큐에 보낸다.
+    pub fn final_slot_save(&mut self) -> Option<Vec<u8>> {
+        self.dirty = true;
+        self.take_slot_save()
+    }
+
     fn apply_change(&mut self, change: ProgressChange) {
         self.dirty |= change.max_changed || change.display_changed;
         let (key, text) = match change.notice {

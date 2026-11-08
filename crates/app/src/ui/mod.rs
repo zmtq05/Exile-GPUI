@@ -28,6 +28,7 @@ pub struct SessionModel {
 #[derive(Default)]
 pub struct DebugState {
     pub stats: Option<StatsSnapshot>,
+    pub game_foreground: bool,
     /// 오래된 것이 앞이다. 통합 계층은 `push_record`로 최대 500개를 유지한다.
     pub records: VecDeque<InputRecord>,
     pub log_paused: bool,

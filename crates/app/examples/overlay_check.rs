@@ -274,28 +274,39 @@ fn main() -> ExitCode {
 
     application().run(move |cx| {
         let opened = (|| -> anyhow::Result<[Hwnd; 3]> {
-            let passive =
-                open_overlay(cx, WindowMode::Passive, passive_rect, scale, |_, _| Panel {
+            let passive = open_overlay(
+                cx,
+                WindowMode::Passive,
+                passive_rect,
+                scale,
+                true,
+                |_, _| Panel {
                     content: Content::Sentence,
                     clicks: 0,
-                })?;
+                },
+            )?;
             let interactive = open_overlay(
                 cx,
                 WindowMode::Interactive,
                 interactive_rect,
                 scale,
+                true,
                 |_, _| Panel {
                     content: Content::Button,
                     clicks: 0,
                 },
             )?;
-            let schematic =
-                open_overlay(cx, WindowMode::Passive, schematic_rect, scale, |_, _| {
-                    Panel {
-                        content: Content::Schematic,
-                        clicks: 0,
-                    }
-                })?;
+            let schematic = open_overlay(
+                cx,
+                WindowMode::Passive,
+                schematic_rect,
+                scale,
+                true,
+                |_, _| Panel {
+                    content: Content::Schematic,
+                    clicks: 0,
+                },
+            )?;
             Ok([passive.1, interactive.1, schematic.1])
         })();
         let [passive, interactive, schematic] = match opened {

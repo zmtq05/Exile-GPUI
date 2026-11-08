@@ -38,6 +38,13 @@ impl ToastView {
         self.items.is_empty()
     }
 
+    pub fn push_notice(&mut self, notice: UiNotice, cx: &mut Context<Self>) {
+        if !self.items.iter().any(|item| item.key == notice.key) {
+            self.items.push(notice);
+            cx.notify();
+        }
+    }
+
     fn close(&mut self, index: usize, cx: &mut Context<Self>) {
         if index < self.items.len() {
             self.items.remove(index);
