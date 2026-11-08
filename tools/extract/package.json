@@ -3,9 +3,12 @@
   "private": true,
   "version": "0.0.0",
   "type": "module",
-  "engines": { "node": ">=22" },
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "tables": "tsx src/tables.ts",
+    "routes": "tsx src/routes.ts",
     "test": "tsx --test src/*.test.ts"
   },
   "dependencies": {
