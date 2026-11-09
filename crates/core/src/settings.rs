@@ -131,6 +131,15 @@ impl<'de> Deserialize<'de> for Hotkey {
     }
 }
 
+fn optional_hotkey<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Hotkey>, D::Error> {
+    let s = String::deserialize(d)?;
+    if s.is_empty() {
+        Ok(None)
+    } else {
+        Hotkey::parse(&s).map(Some).map_err(de::Error::custom)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Paths {
@@ -160,6 +169,8 @@ pub struct Hotkeys {
     pub guide_next: Hotkey,
     pub omni: Hotkey,
     pub game_passive_tree: Hotkey,
+    #[serde(deserialize_with = "optional_hotkey")]
+    pub universal: Option<Hotkey>,
 }
 
 impl Default for Hotkeys {
@@ -173,6 +184,7 @@ impl Default for Hotkeys {
             guide_next: plain(KeyName::F(4)),
             omni: plain(KeyName::CapsLock),
             game_passive_tree: plain(KeyName::Letter(b'P')),
+            universal: None,
         }
     }
 }
@@ -272,6 +284,7 @@ guide_prev = "F3"
 guide_next = "F4"
 omni = "CapsLock"
 game_passive_tree = "P"   # 게임 설정과 같게 맞춘다
+universal = ""           # 범용 목록 키. 비우면 끈다
 
 [timing]
 long_press_ms = 1000
