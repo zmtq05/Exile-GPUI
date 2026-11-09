@@ -4,11 +4,12 @@
 //! `set_mode`는 다음 키부터 원자적으로 표를 바꾼다. 마우스 훅의 설치와 해제는 스레드 메시지로 처리한다.
 //! 휠 모드의 종료는 UI를 기다리지 않으며 종료 키의 반복과 뗌도 막는다.
 //! 휠은 설정 간격으로만 보내고, 막힌 휠까지 포함한 마지막 휠 또는 진입 뒤 10초면 종료한다.
+//! 모드와 세대 번호를 하나의 원자 값에 저장해 빠른 재진입과 이전 세션의 종료를 구별한다.
 
 use std::cell::RefCell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread::JoinHandle;
 
 use exile_core::input::{ActionKey, ActionPhase, Bindings, Mode};
@@ -56,6 +57,8 @@ pub struct StatsSnapshot {
     pub reinstalls: u32,
     /// 마지막 설치 실패의 `GetLastError`. 실패한 적이 없으면 `None`.
     pub last_install_error: Option<u32>,
+    pub mouse_hook_installed: bool,
+    pub wheel_active: bool,
 }
 
 /// `GetTickCount`(32비트 밀리초). 차이는 `wrapping_sub`로 구한다.
@@ -71,7 +74,7 @@ pub struct HookHandle {
     stats: Arc<HookStats>,
     join: JoinHandle<()>,
     stopping: AtomicBool,
-    mode: Arc<AtomicU8>,
+    mode: Arc<AtomicU64>,
 }
 
 /// 훅 스레드 안에서만 쓰는 상태.
@@ -89,9 +92,10 @@ struct State {
     win_event: HWINEVENTHOOK,
     watchdog_timer: usize,
     deadline_timer: usize,
-    mode: Arc<AtomicU8>,
+    mode: Arc<AtomicU64>,
     mouse_hook: Option<HHOOK>,
     wheel: Option<WheelGate>,
+    wheel_token: u64,
     wheel_throttle_ms: u32,
 }
 
@@ -111,7 +115,7 @@ impl HookThread {
         let dispatcher = Dispatcher::new(tables, timing.long_press_ms, timing.omni_long_press_ms);
         let (ready_tx, ready_rx) = std::sync::mpsc::channel::<std::io::Result<u32>>();
         let thread_stats = Arc::clone(&stats);
-        let mode = Arc::new(AtomicU8::new(Mode::Default as u8));
+        let mode = Arc::new(AtomicU64::new(Mode::Default as u64));
         let thread_mode = Arc::clone(&mode);
         let wheel_throttle_ms = timing.wheel_throttle_ms;
         let join = std::thread::Builder::new()
@@ -142,8 +146,8 @@ impl HookThread {
 
 impl HookHandle {
     pub fn set_mode(&self, mode: Mode) {
-        self.mode.store(mode as u8, Ordering::Release);
-        self.post(WM_SET_MODE, WPARAM(0));
+        let token = store_mode(&self.mode, mode);
+        self.post(WM_SET_MODE, WPARAM(token as usize));
     }
 
     pub fn mode(&self) -> Mode {
@@ -160,11 +164,14 @@ impl HookHandle {
 
     pub fn stats(&self) -> StatsSnapshot {
         let error = self.stats.last_install_error.load(Ordering::Relaxed);
+        let mouse_state = self.stats.mouse_state.load(Ordering::Acquire);
         StatsSnapshot {
             last_event_ms: self.stats.last_event_ms.load(Ordering::Relaxed),
             overflow: self.stats.overflow.load(Ordering::Relaxed),
             reinstalls: self.stats.reinstalls.load(Ordering::Relaxed),
             last_install_error: (error != 0).then_some(error),
+            mouse_hook_installed: mouse_state & 1 != 0,
+            wheel_active: mouse_state & 2 != 0,
         }
     }
 
@@ -204,7 +211,7 @@ fn run(
     tx: async_channel::Sender<HookEvent>,
     stats: Arc<HookStats>,
     ready: std::sync::mpsc::Sender<std::io::Result<u32>>,
-    mode: Arc<AtomicU8>,
+    mode: Arc<AtomicU64>,
     wheel_throttle_ms: u32,
 ) {
     // SAFETY: 현재 스레드의 의사 핸들이다.
@@ -234,6 +241,7 @@ fn run(
         mode,
         mouse_hook: None,
         wheel: None,
+        wheel_token: 0,
         wheel_throttle_ms,
     };
     match install_hook() {
@@ -273,7 +281,11 @@ fn run(
         match msg.message {
             WM_TIMER => on_timer(msg.wParam.0),
             WM_SET_DEBUG => with_state(|s| s.debug = msg.wParam.0 != 0),
-            WM_SET_MODE => with_state(sync_mode),
+            WM_SET_MODE => with_state(|s| {
+                if s.mode.load(Ordering::Acquire) == msg.wParam.0 as u64 {
+                    sync_mode(s);
+                }
+            }),
             WM_SIMULATE_FOREGROUND => with_state(|s| set_foreground(s, msg.wParam.0 != 0)),
             WM_SIMULATE_LOSS => with_state(|s| {
                 if let Some(hook) = s.hook.take() {
@@ -326,12 +338,32 @@ fn install_hook() -> windows::core::Result<HHOOK> {
     }
 }
 
-fn load_mode(mode: &AtomicU8) -> Mode {
-    match mode.load(Ordering::Acquire) {
+fn mode_from_token(token: u64) -> Mode {
+    match token as u8 {
         n if n == Mode::Tree as u8 => Mode::Tree,
         n if n == Mode::Wheel as u8 => Mode::Wheel,
         _ => Mode::Default,
     }
+}
+
+fn load_mode(mode: &AtomicU64) -> Mode {
+    mode_from_token(mode.load(Ordering::Acquire))
+}
+
+fn next_token(token: u64, mode: Mode) -> u64 {
+    (token.wrapping_add(0x100) & !0xFF) | mode as u64
+}
+
+fn store_mode(mode: &AtomicU64, value: Mode) -> u64 {
+    let old = mode.fetch_update(Ordering::AcqRel, Ordering::Acquire, |token| {
+        Some(next_token(token, value))
+    }).expect("모드 갱신은 항상 허용한다");
+    next_token(old, value)
+}
+
+fn publish_mouse_state(s: &State) {
+    let bits = u8::from(s.mouse_hook.is_some()) | (u8::from(s.wheel.is_some()) << 1);
+    s.stats.mouse_state.store(bits, Ordering::Release);
 }
 
 fn remove_mouse_hook(s: &mut State) {
@@ -339,6 +371,7 @@ fn remove_mouse_hook(s: &mut State) {
         // SAFETY: 우리가 건 훅이며 막힌 마우스 버튼은 없다.
         let _ = unsafe { UnhookWindowsHookEx(hook) };
     }
+    publish_mouse_state(s);
 }
 
 fn install_mouse_hook(s: &mut State) {
@@ -353,31 +386,48 @@ fn install_mouse_hook(s: &mut State) {
             s.retry_install = true;
         }
     }
+    publish_mouse_state(s);
 }
 
 fn sync_mode(s: &mut State) {
-    if load_mode(&s.mode) == Mode::Wheel {
-        if s.wheel.is_none() {
-            s.wheel = Some(WheelGate::new(s.wheel_throttle_ms, tick_ms()));
+    sync_mode_at(s, tick_ms());
+}
+
+fn refresh_wheel(s: &mut State, token: u64, now: u32) {
+    if s.wheel.is_none() || s.wheel_token != token {
+        s.wheel = Some(WheelGate::new(s.wheel_throttle_ms, now));
+        s.wheel_token = token;
+        publish_mouse_state(s);
+    }
+}
+
+fn sync_mode_at(s: &mut State, now: u32) {
+    let token = s.mode.load(Ordering::Acquire);
+    if mode_from_token(token) == Mode::Wheel {
+        if s.wheel_token != token {
+            remove_mouse_hook(s);
         }
+        refresh_wheel(s, token, now);
         if s.mouse_hook.is_none() {
             install_mouse_hook(s);
         }
     } else {
         remove_mouse_hook(s);
         s.wheel = None;
+        publish_mouse_state(s);
     }
 }
 
-fn end_wheel(s: &mut State) {
-    let ended = s.mode.compare_exchange(
-        Mode::Wheel as u8, Mode::Default as u8, Ordering::AcqRel, Ordering::Acquire,
-    ).is_ok();
+fn end_wheel(s: &mut State, token: u64) {
+    if mode_from_token(token) != Mode::Wheel || s.mode.compare_exchange(
+        token, next_token(token, Mode::Default), Ordering::AcqRel, Ordering::Acquire,
+    ).is_err() {
+        return;
+    }
     remove_mouse_hook(s);
     s.wheel = None;
-    if ended {
-        emit(&s.tx, HookEvent::ModeEnded(Mode::Wheel), &s.stats);
-    }
+    publish_mouse_state(s);
+    emit(&s.tx, HookEvent::ModeEnded(Mode::Wheel), &s.stats);
 }
 
 unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -398,14 +448,16 @@ fn handle_mouse(wparam: WPARAM, lparam: LPARAM) -> bool {
     }
     let mut consumed = false;
     with_state(|s| {
-        if load_mode(&s.mode) != Mode::Wheel {
+        let token = s.mode.load(Ordering::Acquire);
+        if mode_from_token(token) != Mode::Wheel {
             return;
         }
         if !s.game_foreground {
-            end_wheel(s);
+            end_wheel(s, token);
             return;
         }
         s.stats.last_event_ms.store(tick_ms(), Ordering::Relaxed);
+        refresh_wheel(s, token, tick_ms());
         match wparam.0 as u32 {
             WM_MOUSEWHEEL => {
                 consumed = true;
@@ -414,7 +466,7 @@ fn handle_mouse(wparam: WPARAM, lparam: LPARAM) -> bool {
                     emit(&s.tx, HookEvent::Mouse(event), &s.stats);
                 }
             }
-            WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN => end_wheel(s),
+            WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN => end_wheel(s, token),
             _ => {}
         }
     });
@@ -466,7 +518,8 @@ fn handle_key(wparam: WPARAM, lparam: LPARAM) -> bool {
             .stats
             .last_event_ms
             .store(tick_ms(), Ordering::Relaxed);
-        let mode = load_mode(&state.mode);
+        let token = state.mode.load(Ordering::Acquire);
+        let mode = mode_from_token(token);
         let Some(verdict) = state.dispatcher.on_key(event, state.game_foreground, mode) else {
             return false;
         };
@@ -475,7 +528,7 @@ fn handle_key(wparam: WPARAM, lparam: LPARAM) -> bool {
                 && matches!(action.key, ActionKey::WheelExit | ActionKey::Omni | ActionKey::Universal)
             {
                 state.dispatcher.cancel_key(event.index);
-                end_wheel(state);
+                end_wheel(state, token);
             } else {
                 emit(&state.tx, HookEvent::Action(action), &state.stats);
             }
@@ -539,7 +592,7 @@ fn on_timer(id: usize) {
                 sync_mode(s);
             }
             if s.wheel.as_ref().is_some_and(|gate| gate.idle_expired(tick_ms())) {
-                end_wheel(s);
+                end_wheel(s, s.wheel_token);
             }
             watchdog(s);
         }
@@ -612,7 +665,7 @@ unsafe extern "system" fn foreground_proc(
 fn set_foreground(s: &mut State, game: bool) {
     // 시뮬레이션 경로에서도 전경이 이미 false인 휠 모드를 끝낸다.
     if !game {
-        end_wheel(s);
+        end_wheel(s, s.mode.load(Ordering::Acquire));
     }
     if game == s.game_foreground {
         return;
@@ -642,7 +695,8 @@ mod tests {
             tx, stats, target_pid: 0, game_foreground: false, debug: false,
             hook: None, retry_install: false, last_reinstall_ms: now,
             win_event: HWINEVENTHOOK::default(), watchdog_timer: 1, deadline_timer: 0,
-            mode: Arc::new(AtomicU8::new(Mode::Wheel as u8)),
+            mode: Arc::new(AtomicU64::new(Mode::Wheel as u64)),
+            wheel_token: Mode::Wheel as u64,
             mouse_hook: None, wheel: Some(WheelGate::new(300, now)), wheel_throttle_ms: 300,
         }, rx)
     }
@@ -714,5 +768,39 @@ mod tests {
             let state = STATE.with(|slot| slot.borrow_mut().take().unwrap());
             assert_eq!(load_mode(&state.mode), Mode::Default);
         }
+    }
+
+    #[test]
+    fn rapid_ui_reentry_resets_idle_and_throttle() {
+        for age in [9_999u32, 1] {
+            let (mut state, _rx) = wheel_state();
+            let now = tick_ms();
+            let mut old = WheelGate::new(300, now.wrapping_sub(age));
+            old.on_wheel(true, now.wrapping_sub(age));
+            state.wheel = Some(old);
+            store_mode(&state.mode, Mode::Default);
+            store_mode(&state.mode, Mode::Wheel);
+            sync_mode_at(&mut state, now);
+            remove_mouse_hook(&mut state);
+            let gate = state.wheel.as_mut().unwrap();
+            assert!(!gate.idle_expired(now.wrapping_add(1)));
+            assert_eq!(gate.on_wheel(true, now), Some(super::super::MouseEvent::Wheel { up: true }));
+            assert!(!gate.idle_expired(now.wrapping_add(9_999)));
+            assert!(gate.idle_expired(now.wrapping_add(10_000)));
+        }
+    }
+
+    #[test]
+    fn stale_idle_expiry_cannot_end_new_wheel_generation() {
+        let (mut state, rx) = wheel_state();
+        let now = tick_ms();
+        state.wheel = Some(WheelGate::new(300, now.wrapping_sub(10_000)));
+        store_mode(&state.mode, Mode::Default);
+        store_mode(&state.mode, Mode::Wheel);
+        STATE.with(|slot| *slot.borrow_mut() = Some(state));
+        on_timer(1);
+        let state = STATE.with(|slot| slot.borrow_mut().take().unwrap());
+        assert_eq!(load_mode(&state.mode), Mode::Wheel);
+        assert!(rx.try_recv().is_err());
     }
 }

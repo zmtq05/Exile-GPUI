@@ -1,6 +1,6 @@
 //! 키보드 훅 판정기. Win32 호출이 없는 순수 로직이며 `on_key`·`on_deadline`·`next_deadline`은 할당하지 않는다.
 
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 
 use exile_core::input::{
     Action, ActionKey, ActionPhase, Binding, BindingKind, Bindings, KeyMachine, Mode, RawKey,
@@ -52,6 +52,8 @@ pub struct HookStats {
     pub overflow: AtomicU32,
     pub reinstalls: AtomicU32,
     pub last_install_error: AtomicU32,
+    /// 비트 0은 마우스 훅 설치, 비트 1은 휠 게이트 활성 상태다.
+    pub mouse_state: AtomicU8,
 }
 
 /// 훅 콜백에서 쓰므로 기다리지 않는다. 가득 차면 버리고 `overflow`를 올린다.
