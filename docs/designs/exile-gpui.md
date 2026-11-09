@@ -657,6 +657,7 @@ guide_prev = "F3"
 guide_next = "F4"
 omni = "CapsLock"
 game_passive_tree = "P"   # 게임 설정과 같게 맞춘다
+universal = ""           # 범용 목록 키. 비우면 끈다
 
 [timing]
 long_press_ms = 1000
@@ -702,6 +703,7 @@ name = "상인"
 
 *   원본의 `;N;` 표기(`modules/search-strings.ahk:307-348`)는 쓰지 않는다. 같은 동작을 `template`과 `n`으로 표현한다(설계 원칙 3). 원본에서 숫자가 0이면 바꾸기가 동작하지 않는 문제도 없다.
 *   `strings`의 각 값은 250자 이하여야 한다. `template`은 `n`을 치환한 최종 문자열에도 같은 제한을 적용한다. 250자를 넘으면 붙여넣지 않고 파일과 항목 이름을 오류로 알린다.
+*   **예약 `id`**: `passive_tree`(패시브 트리 창, §8)와 `universal`(범용 목록)은 화면 감지 목록 이름으로 쓰지 않는다. `id = "universal"` 목록은 화면 감지와 보정 대상이 아니고 `[hotkeys] universal` 키로만 연다(§7.1). 원본의 Universal search strings와 같은 쓰임이다(`modules/search-strings.ahk:24-28`, `:401-408`). 기본 파일에는 넣지 않는다.
 
 **`state\slots\<번호>.json` 스키마**
 
@@ -787,7 +789,7 @@ stateDiagram-v2
 
 | 모드 | 막는 키(스캔 코드) | 보기만 하는 키 | 마우스 훅 | 끝나는 조건 |
 | --- | --- | --- | --- | --- |
-| 기본 | F3, F4, omni-key(설정값). omni-key가 CapsLock이면 켜짐 상태가 바뀌지 않는다. | 없음 | 없음 | 해당 없음 |
+| 기본 | F3, F4, omni-key(설정값), 범용 목록 키(설정한 경우). omni-key가 CapsLock이면 켜짐 상태가 바뀌지 않는다. | 없음 | 없음 | 해당 없음 |
 | 트리 도식 | 기본 + `1`~`4`, `Q`, `W`, `E` | `Alt`: 누르는 동안 도식을 숨긴다 | 오른쪽 버튼 누름/뗌(끌기), 가운데 버튼 누름/뗌(초기화) | omni-key, `Esc`, 게임 패시브 트리 키, 게임 전경 상실 |
 | 휠 넘기기 | 기본 + `Esc` | 없음 | 휠 위/아래를 막음(300ms 간격 제한), 모든 마우스 버튼 누름은 관찰만 하고 게임에 전달 | `Esc`, omni-key, 게임 전경 상실, 마우스 버튼 누름, 진입 또는 마지막 휠 입력 뒤 10초 무입력 |
 
@@ -813,6 +815,7 @@ stateDiagram-v2
 | 5 | Ctrl+C 보내기와 캡처를 **동시에** 시작한다. 클립보드에 한국어 아이템 글이 오고 젬이면 젬 링크 안내. 아이템이 아니거나 젬이 아니면 화면 분기: 트리 창이면 도식 열기/닫기 → Phase 4의 마을 길게 → Search-Strings. |
 | 6 | 아이템 분기에 Context-menu poedb 버튼을 더한다(R10). |
 
+*   **범용 목록 키**(Phase 2부터, `[hotkeys] universal`): 캡처와 감지 없이 `universal` 목록을 띄운다(항목이 하나면 바로 붙여넣기). omni-key의 분기와 따로 동작하고, 누르는 즉시 판정한다. `universal` 목록이 없거나 항목이 비었으면 아무것도 붙여넣지 않고 알린다. 상인 창처럼 화면으로 구별할 필요가 없는 문자열을 위한 길이다.
 *   분기 순서는 원본과 같다. 아이템이 먼저이고, 화면 확인은 트리 창부터 한다(`modules/omni-key.ahk:1-115`, `:118-217`).
 *   Phase 5에서는 Ctrl+C 대기(`copy_wait_ms`, 기본 100ms)와 캡처를 동시에 한다. 순서대로 하면 아이템이 아닐 때마다 Search-Strings가 최대 100ms 늦어진다. Ctrl+C가 캡처 결과에 영향을 주지 않는지는 `[미검증]`이다. Phase 5 실기 점검에서 확인한다.
 *   은신처는 `Id`에 `Hideout`이 들어간 지역이다(Q21).
@@ -844,9 +847,10 @@ stateDiagram-v2
 
 *   **캡처 인터페이스**: `platform::capture`에 "게임 클라이언트 영역의 물리 픽셀 사각형을 BGRA8 이미지로 돌려준다"는 인터페이스 하나를 둔다. Phase 2를 시작할 때(P0-3) 네 방식을 모두 구현해 비교한다. 그 뒤에는 고른 방식 하나만 남기고 나머지는 지운다.
 *   **비교(`core::detect`)**: 저장한 사각형을 사방 8픽셀 넓힌 범위에서 기준 이미지를 밀어 가며 비교한다. 모든 픽셀의 모든 채널 차이가 `tolerance`(기본 15, `modules/screen-checks.ahk:55`) 이하이면 일치로 본다. 처음 일치한 창을 쓴다. v1은 이 픽셀 비교 하나만 쓴다. 상관도·불일치 비율 판정을 추가하지 않는다. 움직이는 내용이 섞이면 고정 영역으로 다시 보정하고, 그래도 P0-3을 통과하지 못하면 §11의 실패 분기를 따른다.
-*   **검사 순서**: 트리 창(Phase 5) → `search_strings.toml`의 목록 순서. 원본도 처음 일치한 목록을 연다(`modules/omni-key.ahk:207-243`).
+*   **검사 순서**: 트리 창(Phase 5) → `search_strings.toml`의 목록 순서(`universal` 제외). 원본도 처음 일치한 목록을 연다(`modules/omni-key.ahk:207-243`).
+*   **기준 영역 고르기**: 같은 종류의 창이 여럿이면(상인마다 이름이 다른 상인 창) 이름이 아니라 그 종류의 창에 공통인 고정 영역을 고른다. 그래야 한 목록이 그 종류 전체에 맞는다. 카카오 상인 창에 그런 영역이 있는지는 P0-3에서 확인한다 `[미검증]`.
 *   **보정 메타데이터**(`state\calibration.json`): 이미지마다 캡처 방식, HDR 상태, 클라이언트 크기(물리 픽셀), 배율, 보정 시각을 적는다. 지금 값과 하나라도 다르면 무효로 표시하고 "다시 보정 필요"를 보인다(R3). HDR 상태는 DXGI 출력의 색 공간으로 판단한다.
-*   **보정 화면("이 영역 캡처")**: 게임 클라이언트 전체를 찍어 멈춘 화면을 상호작용 창에 띄운다. 사용자가 왼쪽 버튼으로 끌어 사각형을 그리고 "저장"을 누르면 PNG와 사각형을 저장한다. 목록 `id`는 `search_strings.toml`에서 고르고, 패시브 트리 창에는 예약 `id = passive_tree`를 고른다. 이 ID는 검색 목록 이름으로 쓸 수 없다. 두 종류 모두 같은 보정 자료를 저장하므로 글자 입력이 필요 없다.
+*   **보정 화면("이 영역 캡처")**: 게임 클라이언트 전체를 찍어 멈춘 화면을 상호작용 창에 띄운다. 사용자가 왼쪽 버튼으로 끌어 사각형을 그리고 "저장"을 누르면 PNG와 사각형을 저장한다. 목록 `id`는 `search_strings.toml`에서 고르고(`universal` 제외), 패시브 트리 창에는 예약 `id = passive_tree`를 고른다. 이 ID는 검색 목록 이름으로 쓸 수 없다. 두 종류 모두 같은 보정 자료를 저장하므로 글자 입력이 필요 없다.
 *   **좌표**: 게임 관련 좌표는 모두 물리 픽셀이다. GPUI 논리 픽셀로 바꾸는 함수는 `core::geometry` 한 곳에만 두고, 배율 값은 `platform`이 `GetDpiForWindow`로 준다(R3).
 *   **감지 실패 저장**: 설정을 켜면, 감지에 쓴 보정 사각형을 사방 8픽셀 넓힌 부분만 잘라 `logs\` 아래에 저장한다. 전체 게임 화면은 저장하지 않는다. 잘라 낸 부분에도 개인정보가 남을 수 있음을 알린다.
 
@@ -963,7 +967,7 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
 | --- | --- | --- | --- | --- |
 | **P0-1 오버레이** | 3840×2160, 150%, 테두리 없는 DX12 카카오 PoE1 위에 클릭 통과 창(한국어 문장), 상호작용 창(버튼), 도식 크기 클릭 통과 창을 띄운다. 버튼 20번 클릭 후 전경 확인, 스타일 확인, 물리 사각형 배치 확인. 라이온아이 초소에 가만히 서서 60초씩, 오버레이 없이 3번, 있게 3번 PresentMon으로 잰다. 평균과 p95·p99 프레임 시간, PresentMode(독립 플립 여부)를 함께 기록한다(Q16). 대기 중 앱 CPU 사용률과 메모리 사용량도 기록한다. 이 추가 기록에는 별도 통과 기준을 두지 않는다. | 테두리 없음, 투명, 항상 위, 클릭 통과 창의 클릭 통과, 상호작용 창을 클릭해도 게임 전경 유지, 한국어 문장 표시, 150% 배율에서 물리 좌표 일치, 프레임 시간 증가 평균 0.5ms 이내 | 이 문서대로 GPUI `app` | (1) 프레임 시간만 실패하면 §10.3의 poe2-oracle 성능 패치를 하나씩 넣고 다시 잰다. (2) 그래도 실패하거나 창 스타일이나 게임 전경 유지 문제를 `platform`에서 고치지 못하면, **UI 대체안**: `crates/app`을 Win32 레이어드 창 + Direct2D/DirectWrite로 새로 쓴다. 위젯뿐 아니라 `app`의 상태 갱신과 비동기 작업을 새 UI에 연결하는 부분도 다시 쓴다. `core`와 `platform`은 그대로다. 새로 만들 부품은 글자 배치(DirectWrite, 한국어 글꼴 대체), 버튼, 목록 메뉴, 벡터 아이콘, 트리 그리기다. v1에는 편집 창이 없으므로 브리프의 "오버레이만 Win32"와 같은 결과다. Phase 6 편집기의 UI는 그때 다시 정한다. |
 | **P0-2 키 훅** | 훅 스레드와 입력 기록만 있는 도구. 게임 전경에서 F4를 50번(각 누름 100ms 미만, 누름 시작 간격 150~250ms), 1.2초 누르기 10번, 0.3초 누르기 10번. 게임 프로세스 권한 확인(Q14). | F4 50회 누락 0, 길게 판정 정확, 권한 확인 | §6 그대로 | 게임이 관리자 권한이면(UIPI 차단) **권한 정책 재검토**: 이 프로그램을 관리자 권한으로 실행할지, 게임을 일반 권한으로 실행할지 소유자가 정한다. 시작 시 권한 확인과 알림은 어느 경우든 둔다. |
-| **P0-3 캡처 4방식** | 방식마다 상인 창과 패시브 트리 창을 보정하고, 각각 20번 열고 닫으며 감지한다. Windows HDR/Auto HDR 켬과 끔 둘 다 한다. 첫 프레임을 포함한 호출 지연, 세션형 방식의 대기 중 GPU 사용, 오버레이가 섞이는지 잰다. | 두 창 각 20회 연속 성공, 지연 50ms 이하인 방식이 하나 이상 | 통과한 방식 중 지연이 가장 짧은 것. 같으면 `WDA_EXCLUDEFROMCAPTURE`가 필요 없는 창 단위 방식(`PrintWindow`, Windows.Graphics.Capture)을 고른다. 화면 단위 방식(`BitBlt`, DXGI)을 고르면 모든 오버레이 창에 `exclude_from_capture`를 켜고, OBS와 Discord 공유에서 오버레이가 사라진다고 README에 적는다. | **기준 완화 또는 대체 캡처**를 소유자가 정한다. 그동안 Phase 2는 직접 고르는 목록까지만 만들 수 있다. 자동 감지는 D6의 필수 조건이므로 Phase 2는 통과하지 못한다. |
+| **P0-3 캡처 4방식** | 방식마다 상인 창과 패시브 트리 창을 보정하고, 각각 20번 열고 닫으며 감지한다. 상인 창은 상인 이름이 아닌 공통 영역(§8)으로 보정하고 다른 상인에서도 맞는지 본다. Windows HDR/Auto HDR 켬과 끔 둘 다 한다. 첫 프레임을 포함한 호출 지연, 세션형 방식의 대기 중 GPU 사용, 오버레이가 섞이는지 잰다. 측정 범위와 방식 채택은 소유자가 정하고, 하지 않은 측정은 결과 문서에 미확인으로 남긴다. | 두 창 각 20회 연속 성공, 지연 50ms 이하인 방식이 하나 이상 | 통과한 방식 중 지연이 가장 짧은 것. 같으면 `WDA_EXCLUDEFROMCAPTURE`가 필요 없는 창 단위 방식(`PrintWindow`, Windows.Graphics.Capture)을 고른다. 화면 단위 방식(`BitBlt`, DXGI)을 고르면 모든 오버레이 창에 `exclude_from_capture`를 켜고, OBS와 Discord 공유에서 오버레이가 사라진다고 README에 적는다. | **기준 완화 또는 대체 캡처**를 소유자가 정한다. 그동안 Phase 2는 직접 고르는 목록과 범용 목록까지만 만들 수 있다. 자동 감지는 D6의 필수 조건이므로 Phase 2는 통과하지 못한다. |
 | **P0-4 표 추출** | `tools/extract tables --patch 3.29.3.4`. 확인용 값 세 개, 1막 전 지역의 `WorldAreas` 한국어 이름과 카카오 로그 "…에 진입했습니다" 이름 대조(Q13). | 확인용 값 세 개, 1막 전 지역 일치 | §2 그대로 | 카카오 `Content.ggpk`를 `poe_data_tools --ggpk`로 읽어 대조한다. Node 추출 단계만 바뀌고, 출력 모양이 다르면 `datapack-build tables`에 입력 변환기를 더한다. |
 | **P0-5 Wiki 받기** | `datapack-build wiki` | 1306행 전부, 젬 95% 이상 맞춤, 나머지는 미해결 보고서 | §2.6 그대로 | 예외 파일을 보강한다. |
 | **P0-6 손 정규식** | R7 규칙으로 만든 영어 젬 정규식 3~4개를 한국어 상인 검색칸에 넣는다. | 대상 젬 전부 강조, 다른 젬 설명문 오탐 없음 | 정규식 생성기는 영어 이름만 쓴다. | 실패한 젬만 한국어 이름을 쓴다. 예외 파일에 "한국어로 검색할 젬" 목록을 두고 생성기가 읽는다. |
@@ -1298,7 +1302,7 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
 
 ##### 13. `crates/core/src/settings.rs` (Create)
 
-*   **Proposed Changes**: §4의 `settings.toml` 타입과 기본값. 단축키 문법 해석 `Hotkey::parse("Ctrl+Shift+Q")`. 이 해석은 가상 키 이름 표만 담고, 스캔 코드 변환은 `platform`이 채운다.
+*   **Proposed Changes**: §4의 `settings.toml` 타입과 기본값(Phase 2에서 `[hotkeys] universal`을 더함). 단축키 문법 해석 `Hotkey::parse("Ctrl+Shift+Q")`. 이 해석은 가상 키 이름 표만 담고, 스캔 코드 변환은 `platform`이 채운다.
 *   **왜**: D7(텍스트 설정)과 R11의 단축키 문법.
 
 ##### 14. `crates/core/src/state/mod.rs`, `app_state.rs`, `slot.rs`, `calibration.rs`, `guide_copies.rs`, `store.rs` (Create)
@@ -1308,7 +1312,7 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
 
 ##### 15. `crates/core/src/search_strings.rs` (Create)
 
-*   **Proposed Changes**: `search_strings.toml` 타입(`List { id, name, entries }`, `Entry { name, strings | template + n }`). `Entry::current() -> String`, `Entry::wheel(up) -> Option<String>`(범위 끝에서 `None`). 문자열 길이는 §4의 250자 제한으로 검사한다. 현재 인덱스·숫자는 열린 붙여넣기 세션이 보관한다. 항목을 새로 고르면 문자열 인덱스 0, 숫자는 설정의 `start`에서 시작한다. 끝에서는 순환하지 않고 세션을 닫으면 버리며 저장하지 않는다.
+*   **Proposed Changes**: `search_strings.toml` 타입(`List { id, name, entries }`, `Entry { name, strings | template + n }`). `Entry::current() -> String`, `Entry::wheel(up) -> Option<String>`(범위 끝에서 `None`). 문자열 길이는 §4의 250자 제한으로 검사한다. 예약 `id`(§4) 검사: `passive_tree`는 목록 이름으로 쓸 수 없고, `universal`은 범용 목록으로만 읽고 감지 순서에서 뺀다. 현재 인덱스·숫자는 열린 붙여넣기 세션이 보관한다. 항목을 새로 고르면 문자열 인덱스 0, 숫자는 설정의 `start`에서 시작한다. 끝에서는 순환하지 않고 세션을 닫으면 버리며 저장하지 않는다.
 *   **왜**: §4의 Search-Strings 형식과 휠 넘기기.
 
 ##### 16. `crates/core/src/guide/mod.rs`, `schema.rs` (Create)
@@ -1374,7 +1378,7 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
 
 *   **Proposed Changes**:
     *   `machine.rs`: §6.2 상태 기계. `KeyMachine::on_event(RawKey, now: u32) -> Option<Action>`, `on_deadline(now: u32) -> Option<Action>`, `deadline() -> Option<u32>`, `reset()`. 시각은 `GetTickCount`와 같은 32비트 밀리초를 인자로 받고, 순환을 `wrapping_sub`로 처리한다.
-    *   `Action { key: ActionKey, phase: ActionPhase }`를 정의한다. `ActionKey`는 `GuidePrev`, `GuideNext`, `Omni`, `TreePrev`, `TreeNext`, `TreeOverview`, `TreeAscendancy(u8)`, `TreeHide`, `TreeClose`, `WheelExit`이고 전직 번호는 1~4만 허용한다. `ActionPhase`는 `Press`, `Release`, `Short`, `Long`이다. 휠과 끌기 좌표는 `HookEvent::Mouse`로 따로 보낸다. `ShortLong`은 짧게/길게를, `PressRelease`는 누름/뗌을 보낸다. `Observe`는 같은 누름/뗌을 보내되 게임 입력을 막지 않는다.
+    *   `Action { key: ActionKey, phase: ActionPhase }`를 정의한다. `ActionKey`는 `GuidePrev`, `GuideNext`, `Omni`, `Universal`(Phase 2), `TreePrev`, `TreeNext`, `TreeOverview`, `TreeAscendancy(u8)`, `TreeHide`, `TreeClose`, `WheelExit`이고 전직 번호는 1~4만 허용한다. `ActionPhase`는 `Press`, `Release`, `Short`, `Long`이다. 휠과 끌기 좌표는 `HookEvent::Mouse`로 따로 보낸다. `ShortLong`은 짧게/길게를, `PressRelease`는 누름/뗌을 보낸다. `Observe`는 같은 누름/뗌을 보내되 게임 입력을 막지 않는다.
     *   `bindings.rs`: 입력 모드(기본, 트리 도식, 휠 넘기기)별 대응표(§6.4)와, 설정에서 세 대응표를 만드는 `build_tables(&Settings, resolve) -> [Bindings; 3]`. `Binding { action, consume, kind: ShortLong | PressRelease | Observe }`. 스캔 코드 색인은 `scan | (extended << 8)`이다. 모드마다 512칸을 두고 각 칸에는 수정키 조합 16개의 `Option<Binding>`을 고정 배열로 둔다. 수정키 비트는 Ctrl=1, Shift=2, Alt=4, Win=8이다. 배열은 시작할 때 만들며 콜백에서 할당하지 않는다. 트리 도식 키의 스캔 코드는 `1`~`4`가 `0x02`~`0x05`, `Q`가 `0x10`, `W`가 `0x11`, `E`가 `0x12`, `Alt`가 `0x38`이다.
 *   **왜**: 성공 기준 2(a)의 재생 시험을 Windows 없이 돌린다.
 
@@ -1538,7 +1542,7 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
 ##### 47. `crates/platform/examples/capture_compare.rs` (Create, Phase 2 시작, 판정 뒤 삭제)
 
 *   **Proposed Changes**: 네 방식으로 같은 영역을 찍어 지연(첫 프레임 포함)과 감지 결과를 표로 출력하고, 이미지를 저장한다.
-*   인자는 `--id vendor|passive_tree --rect x,y,width,height --out <폴더>`다. 좌표는 게임 클라이언트 기준 물리 픽셀이다. 감지 대상 창이 열린 상태에서 도구를 시작한다. 네 방식 각각의 첫 캡처에서 그 사각형을 잘라 해당 방식의 기준 PNG와 `CaptureContext`를 저장한다. 이후 콘솔 안내에 따라 창 열림·닫힘을 바꾸며 각 20회 측정한다. 창 닫힘은 불일치가 기대값이다. 이 도구는 보정 UI에 의존하지 않는다. 출력은 `method/id/{template.png, context.json, samples/}`이고 선택한 방식의 자료만 Phase 2 보정 형식으로 옮긴다.
+*   인자는 `--id <목록 id> --rect x,y,width,height --out <폴더>`다. `<목록 id>`는 `vendor`, `passive_tree` 또는 사용자가 정한 목록 이름(예: 리그 창)이고 `universal`은 받지 않는다. 좌표는 게임 클라이언트 기준 물리 픽셀이다. 감지 대상 창이 열린 상태에서 도구를 시작한다. 네 방식 각각의 첫 캡처에서 그 사각형을 잘라 해당 방식의 기준 PNG와 `CaptureContext`를 저장한다. 이후 콘솔 안내에 따라 창 열림·닫힘을 바꾸며 각 20회 측정한다. 창 닫힘은 불일치가 기대값이다. 이 도구는 보정 UI에 의존하지 않는다. 출력은 `method/id/{template.png, context.json, samples/}`이고 선택한 방식의 자료만 Phase 2 보정 형식으로 옮긴다.
 *   **왜**: P0-3.
 
 #### `crates/app` (GPUI, 실행 파일 `exile-gpui`)
@@ -1607,7 +1611,7 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
 
 ##### 59. `crates/app/src/ui/search_menu.rs`, `calibrate.rs` (Create, Phase 2)
 
-*   **Proposed Changes**: 목록 창(항목 클릭 → 붙여넣기, 빈 항목은 회색), 감지 실패 알림과 전체 목록, "화면 보정" 버튼. 트레이의 화면 보정과 같은 창을 연다. 보정 화면은 멈춘 화면 위에서 끌어서 사각형을 고르고, 검색 목록 또는 예약 `passive_tree`를 클릭으로 고른 뒤 저장한다.
+*   **Proposed Changes**: 목록 창(항목 클릭 → 붙여넣기, 빈 항목은 회색), 감지 실패 알림과 전체 목록, 범용 목록 키로 여는 `universal` 목록, "화면 보정" 버튼. 트레이의 화면 보정과 같은 창을 연다. 보정 화면은 멈춘 화면 위에서 끌어서 사각형을 고르고, 검색 목록(`universal` 제외) 또는 예약 `passive_tree`를 클릭으로 고른 뒤 저장한다.
 *   **왜**: 성공 기준 4와 R3 보정.
 
 ##### 60. `crates/app/src/ui/translation_marks.rs` (Create, Phase 3)
