@@ -1,0 +1,156 @@
+#![cfg(windows)]
+
+use exile_platform::clipboard::{FineTimer, Restore, Saved, read_text, restore_if_unchanged, sequence, set_private_text};
+use windows::Win32::Foundation::{HANDLE, HGLOBAL, HWND};
+use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard, RegisterClipboardFormatW, SetClipboardData};
+use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock};
+use windows::Win32::System::Ole::{CF_DIBV5, CF_UNICODETEXT};
+use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, HWND_MESSAGE, WINDOW_EX_STYLE, WINDOW_STYLE};
+use windows::core::{Owned, PCWSTR, w};
+
+struct Clipboard(HWND);
+impl Clipboard {
+    fn open() -> Self {
+        unsafe {
+            let hwnd = CreateWindowExW(WINDOW_EX_STYLE(0), w!("STATIC"), w!(""), WINDOW_STYLE(0), 0, 0, 0, 0, Some(HWND_MESSAGE), None, None, None).unwrap();
+            for attempt in 0..20 {
+                if OpenClipboard(Some(hwnd)).is_ok() { return Self(hwnd); }
+                if attempt < 19 { std::thread::sleep(std::time::Duration::from_millis(5)); }
+            }
+            let _ = DestroyWindow(hwnd);
+            panic!("시험 클립보드 열기 실패");
+        }
+    }
+}
+impl Drop for Clipboard {
+    fn drop(&mut self) { unsafe { let _ = CloseClipboard(); let _ = DestroyWindow(self.0); } }
+}
+fn format(name: &str) -> u32 {
+    let name: Vec<u16> = name.encode_utf16().chain([0]).collect();
+    let id = unsafe { RegisterClipboardFormatW(PCWSTR(name.as_ptr())) };
+    assert_ne!(id, 0);
+    id
+}
+fn put(format: u32, bytes: &[u8]) {
+    unsafe {
+        let memory = Owned::new(GlobalAlloc(GMEM_MOVEABLE, bytes.len()).unwrap());
+        let ptr = GlobalLock(*memory);
+        assert!(!ptr.is_null());
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr.cast(), bytes.len());
+        let _ = GlobalUnlock(*memory);
+        SetClipboardData(format, Some(HANDLE(memory.0))).unwrap();
+        std::mem::forget(memory);
+    }
+}
+fn text_bytes(text: &str) -> Vec<u8> {
+    text.encode_utf16().chain([0]).flat_map(u16::to_ne_bytes).collect()
+}
+fn write_public(text: &str) {
+    let _open = Clipboard::open();
+    unsafe { EmptyClipboard().unwrap(); }
+    put(CF_UNICODETEXT.0.into(), &text_bytes(text));
+}
+struct Original(Saved);
+impl Drop for Original {
+    fn drop(&mut self) {
+        set_private_text("clipboard-test-cleanup").expect("시험 종료 쓰기");
+        restore_if_unchanged(&self.0, "clipboard-test-cleanup").expect("시험 시작 내용 복원");
+    }
+}
+
+// 한 시험 안에서 순서대로 실행하여 실제 클립보드 접근을 직렬화한다.
+#[test]
+fn clipboard_contract() {
+    let original = Saved::capture().expect("시험 시작 내용 저장");
+    // 개인정보는 시험을 위해서도 읽거나 덮어쓰지 않는다.
+    assert!(!original.is_private(), "개인정보 클립보드를 비운 뒤 시험을 실행해야 합니다");
+    let _original = Original(original);
+    let _timer = FineTimer::begin();
+    round_trip_restores_text();
+    restore_skipped_when_clipboard_changed();
+    private_clipboard_not_saved();
+    set_private_text_marks_history_exclusion();
+    dibv5_round_trip();
+}
+fn round_trip_restores_text() {
+    write_public("원래 내용 🦀\r\n두 번째 줄");
+    let saved = Saved::capture().unwrap();
+    assert!(!saved.is_private());
+    let before = sequence();
+    set_private_text("우리 내용").unwrap();
+    assert_ne!(sequence(), before);
+    assert_eq!(read_text().as_deref(), Some("우리 내용"));
+    assert_eq!(restore_if_unchanged(&saved, "우리 내용").unwrap(), Restore::Restored);
+    assert_eq!(read_text().as_deref(), Some("원래 내용 🦀\r\n두 번째 줄"));
+}
+fn restore_skipped_when_clipboard_changed() {
+    write_public("이전 내용");
+    let saved = Saved::capture().unwrap();
+    set_private_text("우리 내용").unwrap();
+    write_public("사용자가 바꾼 내용");
+    assert_eq!(restore_if_unchanged(&saved, "우리 내용").unwrap(), Restore::Skipped);
+    assert_eq!(read_text().as_deref(), Some("사용자가 바꾼 내용"));
+}
+fn private_clipboard_not_saved() {
+    for (name, mark) in [
+        ("ExcludeClipboardContentFromMonitorProcessing", vec![1]),
+        ("CanIncludeInClipboardHistory", vec![0, 0, 0, 0]),
+        ("CanUploadToCloudClipboard", vec![0, 0, 0, 0]),
+        ("CanIncludeInClipboardHistory", vec![1]),
+        ("CanUploadToCloudClipboard", vec![1]),
+    ] {
+        write_public("저장하면 안 되는 시험 내용");
+        { let _open = Clipboard::open(); put(format(name), &mark); }
+        let saved = Saved::capture().unwrap();
+        assert!(saved.is_private());
+        set_private_text("우리 내용").unwrap();
+        assert_eq!(restore_if_unchanged(&saved, "우리 내용").unwrap(), Restore::Restored);
+        assert!(read_text().is_none());
+        let _open = Clipboard::open();
+        assert!(unsafe { IsClipboardFormatAvailable(CF_UNICODETEXT.0.into()) }.is_err());
+    }
+    write_public("공개 내용");
+    { let _open = Clipboard::open(); put(format("CanIncludeInClipboardHistory"), &1u32.to_ne_bytes()); put(format("CanUploadToCloudClipboard"), &1u32.to_ne_bytes()); }
+    assert!(!Saved::capture().unwrap().is_private());
+}
+fn set_private_text_marks_history_exclusion() {
+    set_private_text("시험 문자열").unwrap();
+    let _open = Clipboard::open();
+    for name in ["CanIncludeInClipboardHistory", "CanUploadToCloudClipboard"] {
+        unsafe {
+            let handle = HGLOBAL(GetClipboardData(format(name)).unwrap().0);
+            assert!(GlobalSize(handle) >= 4);
+            let ptr = GlobalLock(handle);
+            assert!(!ptr.is_null());
+            let mark = ptr.cast::<u32>().read_unaligned();
+            let _ = GlobalUnlock(handle);
+            assert_eq!(mark, 0);
+        }
+    }
+}
+fn dibv5_round_trip() {
+    // BITMAPV5HEADER와 1x1 BGRA 픽셀의 최소 DIBV5 픽스처다.
+    let mut dib = vec![0u8; 128];
+    dib[0..4].copy_from_slice(&124u32.to_ne_bytes());
+    dib[4..8].copy_from_slice(&1i32.to_ne_bytes());
+    dib[8..12].copy_from_slice(&1i32.to_ne_bytes());
+    dib[12..14].copy_from_slice(&1u16.to_ne_bytes());
+    dib[14..16].copy_from_slice(&32u16.to_ne_bytes());
+    dib[20..24].copy_from_slice(&4u32.to_ne_bytes());
+    dib[124..128].copy_from_slice(&[11, 22, 33, 255]);
+    write_public("이미지와 글자");
+    { let _open = Clipboard::open(); put(CF_DIBV5.0.into(), &dib); }
+    let saved = Saved::capture().unwrap();
+    set_private_text("우리 내용").unwrap();
+    assert_eq!(restore_if_unchanged(&saved, "우리 내용").unwrap(), Restore::Restored);
+    assert_eq!(read_text().as_deref(), Some("이미지와 글자"));
+    let _open = Clipboard::open();
+    unsafe {
+        let handle = HGLOBAL(GetClipboardData(CF_DIBV5.0.into()).unwrap().0);
+        let ptr = GlobalLock(handle);
+        assert!(!ptr.is_null());
+        let matches = std::slice::from_raw_parts(ptr.cast::<u8>(), dib.len()) == dib;
+        let _ = GlobalUnlock(handle);
+        assert!(matches);
+    }
+}
