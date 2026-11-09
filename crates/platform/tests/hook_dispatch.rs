@@ -29,10 +29,10 @@ fn ev(index: u16, pressed: bool, time: u32) -> KeyEvent {
 #[test]
 fn f4_short_consumes_both_edges() {
     let mut d = dispatcher();
-    let a = d.on_key(ev(0x3E, true, 0), true).unwrap();
+    let a = d.on_key(ev(0x3E, true, 0), true, Mode::Default).unwrap();
     assert!(a.consume);
     assert_eq!(a.action, None);
-    let b = d.on_key(ev(0x3E, false, 80), true).unwrap();
+    let b = d.on_key(ev(0x3E, false, 80), true, Mode::Default).unwrap();
     assert!(b.consume);
     assert_eq!(b.action.unwrap().phase, ActionPhase::Short);
 }
@@ -40,8 +40,8 @@ fn f4_short_consumes_both_edges() {
 #[test]
 fn blocked_release_after_focus_loss() {
     let mut d = dispatcher();
-    d.on_key(ev(0x3E, true, 0), true);
-    let up = d.on_key(ev(0x3E, false, 90), false).unwrap();
+    d.on_key(ev(0x3E, true, 0), true, Mode::Default);
+    let up = d.on_key(ev(0x3E, false, 90), false, Mode::Default).unwrap();
     assert!(up.consume);
     assert_eq!(up.action.unwrap().phase, ActionPhase::Short);
 }
@@ -49,10 +49,10 @@ fn blocked_release_after_focus_loss() {
 #[test]
 fn ctrl_released_first_still_short() {
     let mut d = dispatcher();
-    d.on_key(ev(0x1D, true, 0), true);
-    assert!(d.on_key(ev(0x3F, true, 10), true).unwrap().consume);
-    assert!(!d.on_key(ev(0x1D, false, 20), true).unwrap().consume);
-    let up = d.on_key(ev(0x3F, false, 60), true).unwrap();
+    d.on_key(ev(0x1D, true, 0), true, Mode::Default);
+    assert!(d.on_key(ev(0x3F, true, 10), true, Mode::Default).unwrap().consume);
+    assert!(!d.on_key(ev(0x1D, false, 20), true, Mode::Default).unwrap().consume);
+    let up = d.on_key(ev(0x3F, false, 60), true, Mode::Default).unwrap();
     assert!(up.consume);
     assert_eq!(
         up.action.unwrap(),
@@ -66,8 +66,8 @@ fn ctrl_released_first_still_short() {
 #[test]
 fn extra_modifier_passes() {
     let mut d = dispatcher();
-    d.on_key(ev(0x2A, true, 0), true);
-    let v = d.on_key(ev(0x3E, true, 10), true).unwrap();
+    d.on_key(ev(0x2A, true, 0), true, Mode::Default);
+    let v = d.on_key(ev(0x3E, true, 10), true, Mode::Default).unwrap();
     assert!(!v.consume);
     assert_eq!(v.action, None);
 }
@@ -75,7 +75,7 @@ fn extra_modifier_passes() {
 #[test]
 fn not_foreground_passes() {
     let mut d = dispatcher();
-    assert!(!d.on_key(ev(0x3E, true, 0), false).unwrap().consume);
+    assert!(!d.on_key(ev(0x3E, true, 0), false, Mode::Default).unwrap().consume);
 }
 
 #[test]
@@ -88,7 +88,7 @@ fn own_injection_ignored_other_injection_judged() {
                 ours: true,
                 ..ev(0x3E, true, 0)
             },
-            true
+            true, Mode::Default
         )
         .is_none()
     );
@@ -99,7 +99,7 @@ fn own_injection_ignored_other_injection_judged() {
                 ours: false,
                 ..ev(0x3E, true, 0)
             },
-            true
+            true, Mode::Default
         )
         .unwrap()
         .consume
@@ -109,9 +109,9 @@ fn own_injection_ignored_other_injection_judged() {
 #[test]
 fn reset_keeps_block_but_drops_judgement() {
     let mut d = dispatcher();
-    d.on_key(ev(0x3E, true, 0), true);
+    d.on_key(ev(0x3E, true, 0), true, Mode::Default);
     d.reset();
-    let up = d.on_key(ev(0x3E, false, 50), true).unwrap();
+    let up = d.on_key(ev(0x3E, false, 50), true, Mode::Default).unwrap();
     assert!(up.consume);
     assert_eq!(up.action, None);
 }
@@ -119,7 +119,7 @@ fn reset_keeps_block_but_drops_judgement() {
 #[test]
 fn deadline_emits_long() {
     let mut d = dispatcher();
-    d.on_key(ev(0x3E, true, 0), true);
+    d.on_key(ev(0x3E, true, 0), true, Mode::Default);
     assert_eq!(d.next_deadline(0), Some(1000));
     let mut got = vec![];
     d.on_deadline(1000, |a| got.push(a));
@@ -144,19 +144,18 @@ fn emit_counts_overflow() {
 #[test]
 fn modes_use_their_own_table_and_modifier_state_survives_focus_loss() {
     let mut d = dispatcher();
-    d.set_mode(Mode::Tree);
-    assert!(d.on_key(ev(0x3E, true, 0), true).unwrap().consume);
-    d.on_key(ev(0x3E, false, 10), true);
+    assert!(d.on_key(ev(0x3E, true, 0), true, Mode::Tree).unwrap().consume);
+    d.on_key(ev(0x3E, false, 10), true, Mode::Tree);
     // Alt를 게임 밖에서 뗐어도 상태가 남지 않는다.
-    d.on_key(ev(0x38, true, 20), true);
-    d.on_key(ev(0x38, false, 30), false);
-    assert!(d.on_key(ev(0x3E, true, 40), true).unwrap().consume);
+    d.on_key(ev(0x38, true, 20), true, Mode::Tree);
+    d.on_key(ev(0x38, false, 30), false, Mode::Tree);
+    assert!(d.on_key(ev(0x3E, true, 40), true, Mode::Tree).unwrap().consume);
 }
 
 #[test]
 fn modifier_key_is_recorded_and_passed() {
     let mut d = dispatcher();
-    let v = d.on_key(ev(0x1D, true, 5), true).unwrap();
+    let v = d.on_key(ev(0x1D, true, 5), true, Mode::Default).unwrap();
     assert!(!v.consume);
     assert_eq!(v.record.index, 0x1D);
     assert_eq!(v.record.time, 5);
@@ -166,24 +165,24 @@ fn modifier_key_is_recorded_and_passed() {
 #[test]
 fn auto_repeat_of_blocked_key_is_consumed_without_restarting() {
     let mut d = dispatcher();
-    d.on_key(ev(0x3E, true, 0), true);
-    let r = d.on_key(ev(0x3E, true, 500), true).unwrap();
+    d.on_key(ev(0x3E, true, 0), true, Mode::Default);
+    let r = d.on_key(ev(0x3E, true, 500), true, Mode::Default).unwrap();
     assert!(r.consume);
     assert_eq!(r.action, None);
-    let up = d.on_key(ev(0x3E, false, 1200), true).unwrap();
+    let up = d.on_key(ev(0x3E, false, 1200), true, Mode::Default).unwrap();
     assert_eq!(up.action.unwrap().phase, ActionPhase::Long);
 }
 
 #[test]
 fn passed_press_stays_passed_through_repeat_and_release() {
     let mut d = dispatcher();
-    d.on_key(ev(0x2A, true, 0), true);
-    assert!(!d.on_key(ev(0x3E, true, 10), true).unwrap().consume);
-    d.on_key(ev(0x2A, false, 20), true);
-    let rep = d.on_key(ev(0x3E, true, 30), true).unwrap();
+    d.on_key(ev(0x2A, true, 0), true, Mode::Default);
+    assert!(!d.on_key(ev(0x3E, true, 10), true, Mode::Default).unwrap().consume);
+    d.on_key(ev(0x2A, false, 20), true, Mode::Default);
+    let rep = d.on_key(ev(0x3E, true, 30), true, Mode::Default).unwrap();
     assert!(!rep.consume);
     assert_eq!(rep.action, None);
-    let up = d.on_key(ev(0x3E, false, 1500), true).unwrap();
+    let up = d.on_key(ev(0x3E, false, 1500), true, Mode::Default).unwrap();
     assert!(!up.consume);
     assert_eq!(up.action, None);
     let mut got = vec![];
@@ -195,29 +194,56 @@ fn passed_press_stays_passed_through_repeat_and_release() {
 #[test]
 fn key_pressed_outside_game_keeps_passing_after_focus_returns() {
     let mut d = dispatcher();
-    assert!(!d.on_key(ev(0x3E, true, 0), false).unwrap().consume);
-    let rep = d.on_key(ev(0x3E, true, 10), true).unwrap();
+    assert!(!d.on_key(ev(0x3E, true, 0), false, Mode::Default).unwrap().consume);
+    let rep = d.on_key(ev(0x3E, true, 10), true, Mode::Default).unwrap();
     assert!(!rep.consume);
     assert_eq!(rep.action, None);
-    let up = d.on_key(ev(0x3E, false, 20), true).unwrap();
+    let up = d.on_key(ev(0x3E, false, 20), true, Mode::Default).unwrap();
     assert!(!up.consume);
     assert_eq!(up.action, None);
     // 뗀 뒤의 새 누름은 다시 판정한다.
-    assert!(d.on_key(ev(0x3E, true, 30), true).unwrap().consume);
+    assert!(d.on_key(ev(0x3E, true, 30), true, Mode::Default).unwrap().consume);
 }
 
 #[test]
 fn next_deadline_returns_overdue_before_later() {
     let mut d = dispatcher();
-    d.on_key(ev(0x3E, true, 0), true);
-    d.on_key(ev(0x1D, true, 900), true);
-    d.on_key(ev(0x3F, true, 900), true);
+    d.on_key(ev(0x3E, true, 0), true, Mode::Default);
+    d.on_key(ev(0x1D, true, 900), true, Mode::Default);
+    d.on_key(ev(0x3F, true, 900), true, Mode::Default);
     assert_eq!(d.next_deadline(1100), Some(1000));
 }
 
 #[test]
 fn next_deadline_handles_wraparound() {
     let mut d = dispatcher();
-    d.on_key(ev(0x3E, true, u32::MAX - 10), true);
+    d.on_key(ev(0x3E, true, u32::MAX - 10), true, Mode::Default);
     assert_eq!(d.next_deadline(u32::MAX), Some(989));
+}
+
+#[test]
+fn wheel_table_used_when_mode_wheel() {
+    let mut d = dispatcher();
+    let v = d.on_key(ev(0x01, true, 0), true, Mode::Wheel).unwrap();
+    assert!(v.consume);
+    assert_eq!(v.action, Some(Action { key: ActionKey::WheelExit, phase: ActionPhase::Press }));
+    let up = d.on_key(ev(0x01, false, 1), true, Mode::Default).unwrap();
+    assert!(up.consume);
+}
+
+#[test]
+fn esc_passes_in_default_mode() {
+    let mut d = dispatcher();
+    let v = d.on_key(ev(0x01, true, 0), true, Mode::Default).unwrap();
+    assert!(!v.consume);
+    assert_eq!(v.action, None);
+}
+
+#[test]
+fn omni_press_consumed_and_reported() {
+    let mut d = dispatcher();
+    let index = keys::resolve(&Settings::default().hotkeys.omni).unwrap().index();
+    let v = d.on_key(ev(index, true, 0), true, Mode::Default).unwrap();
+    assert!(v.consume);
+    assert_eq!(v.action, Some(Action { key: ActionKey::Omni, phase: ActionPhase::Press }));
 }
