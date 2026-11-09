@@ -912,7 +912,7 @@ stateDiagram-v2
 3.  창은 투명하고 제목 표시줄이 없으며, 처음에는 숨긴 채 만들고 전경을 가져가지 않는다. GPUI 옵션은 51번에 둔다.
 4.  `app`은 HWND를 `platform`에 넘긴다. 처음 보이기 전에 `platform`이 테두리·모드·비활성 스타일을 적용한다. 호출 순서는 35번과 51번에 둔다.
 5.  `SetWindowPos`, `ShowWindow`처럼 메시지를 동기로 일으키는 호출은 `App` 대여 밖으로 미룬다. 대기열에 넣고 `app`이 `cx.spawn`한 전경 실행기 작업에서 실행한다. `App::defer` 콜백은 쓰지 않는다. `Effect::Defer`는 `flush_effects` 안에서 `App` 대여를 쥔 채 돌아서, 그 안의 동기 메시지가 GPUI의 `on_resize`/`on_moved`를 `RefCell already borrowed`로 버리게 한다(`zed:crates/gpui/src/app.rs:1781-1810`; 대여를 쥔 채 효과를 비우는 경로 `App::update` → `finish_update` → `flush_effects`는 `:1158-1175`, `Effect::Defer` 실행은 `:1931`, `AsyncApp::update`는 `zed:crates/gpui/src/app/async_context.rs:170-173`; 실행으로 확인). 같은 이유로 `adopt`와 첫 `show`도 `open_overlay` 안이 아니라 그 작업에서 한다(`oracle:…/platform/win32.rs:302-318`은 참고일 뿐이다).
-6.  보이기와 숨기기는 게임의 전경을 가져가지 않는다. 구현 순서는 35번에 둔다.
+6.  보이기와 숨기기는 게임의 전경을 가져가지 않는다. 구현 순서는 35번에 둔다. 가이드·디버그·알림은 게임에 연결되어 있고 게임이 전경일 때만 보이며, 디버그는 토글이 켜진 경우, 알림은 남은 알림이 있는 경우에만 보인다. 연결 직후와 전경 상실 중에는 숨김을 유지하고, 복귀 시 최신 조건을 한 전경 작업에서 순서대로 적용해 이전 표시 요청이 나중 상태를 덮지 않게 한다.
 7.  GPUI의 창 활성화 API는 부르지 않는다. 활성화할 때 가짜 Alt를 보내고, 그 Alt가 게임에 들어가기 때문이다(`zed:crates/gpui_windows/src/window.rs:818-868`, R1).
 8.  **`platform::window` API**(의사 코드): `adopt(hwnd, mode)`, `set_mode(hwnd, Passive | Interactive)`, `place(hwnd, PhysicalRect)`(미룸), `show(hwnd)`, `hide(hwnd)`, `exclude_from_capture(hwnd, bool)`. `app`에서 Win32 창 처리를 하는 곳은 이 함수들뿐이다.
 

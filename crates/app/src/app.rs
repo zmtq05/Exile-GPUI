@@ -113,13 +113,9 @@ fn load_settings(path: &Path, notices: &mut Vec<UiNotice>) -> Settings {
     }
 }
 
-fn toast_transition(shown: &mut bool, attached: bool, nonempty: bool) -> Option<bool> {
-    let desired = attached && nonempty;
-    if desired == *shown {
-        return None;
-    }
-    *shown = desired;
-    Some(desired)
+fn panel_visibility(attached: bool, foreground: bool, debug: bool, nonempty: bool) -> [bool; 3] {
+    let visible = attached && foreground;
+    [visible, visible && debug, visible && nonempty]
 }
 
 /// 시작 오류는 진입점에서 메시지 상자로 표시한다.
@@ -405,7 +401,7 @@ fn start(
         // 구독과 저장 작업자의 수명은 앱 조정 작업에 묶는다.
         let _observer = observer;
         let mut attached: Option<Attached> = None;
-        let mut toast_shown = false;
+        let mut shown = [false; 3];
         let mut debug = settings.debug.panel;
         let mut paused = false;
         let mut next_search = Instant::now();
@@ -433,20 +429,10 @@ fn start(
                     }
                     TrayCommand::ToggleDebug => {
                         debug = !debug;
-                        if let Some(current) = &attached {
-                            if let Some(hook) = &current.hook {
-                                hook.set_debug(debug);
-                            }
-                            if debug {
-                                windows.show_panel(
-                                    1,
-                                    &app_state.value,
-                                    current.rect,
-                                    current.scale,
-                                );
-                            } else {
-                                window::hide(debug_hwnd);
-                            }
+                        if let Some(current) = &attached
+                            && let Some(hook) = &current.hook
+                        {
+                            hook.set_debug(debug);
                         }
                         log::info!("debug visible={debug}");
                     }
@@ -530,7 +516,7 @@ fn start(
                 let current = attached.as_mut().expect("attached");
                 if !game::is_alive(&current.game) {
                     windows.hide();
-                    toast_shown = false;
+                    shown = [false; 3];
                     attached.take().expect("attached").stop(cx).await;
                     model.update(cx, |model, cx| {
                         model.debug.game_foreground = false;
@@ -643,10 +629,6 @@ fn start(
                             game::foreground_pid() == Some(current.game.pid);
                         cx.notify();
                     });
-                    windows.show_panel(0, &app_state.value, rect, scale);
-                    if debug {
-                        windows.show_panel(1, &app_state.value, rect, scale);
-                    }
                     log::info!(
                         "game attached pid={} rect={rect:?} scale={scale} log={}",
                         current.game.pid,
@@ -656,17 +638,26 @@ fn start(
                     next_check = now + Duration::from_millis(250);
                 }
             }
-            // 창 표시/숨김은 여기서만 결정한다. 연결 전 알림은 큐에 보관한다.
+            // 표시/숨김은 이 전경 작업 하나에서만, await 없이 순서대로 적용한다.
+            // 이벤트별 작업을 만들지 않아 오래된 표시 요청이 최신 전경 상태를 덮지 않는다.
+            let foreground = model.read_with(cx, |model, _| model.debug.game_foreground);
             let nonempty = toast
                 .update(cx, |view, _, _| !view.is_empty())
                 .unwrap_or(false);
-            match toast_transition(&mut toast_shown, attached.is_some(), nonempty) {
-                Some(true) => {
-                    let current = attached.as_ref().expect("toast requires attachment");
-                    windows.show_panel(2, &app_state.value, current.rect, current.scale);
+            let desired = panel_visibility(attached.is_some(), foreground, debug, nonempty);
+            for (index, visible) in desired.into_iter().enumerate() {
+                if visible == shown[index] {
+                    continue;
                 }
-                Some(false) => window::hide(toast_hwnd),
-                None => {}
+                if visible {
+                    let current = attached
+                        .as_ref()
+                        .expect("visible panels require attachment");
+                    windows.show_panel(index, &app_state.value, current.rect, current.scale);
+                } else {
+                    window::hide(windows.hwnds[index]);
+                }
+                shown[index] = visible;
             }
             if debug && now >= next_stats {
                 next_stats = now + Duration::from_millis(500);
@@ -722,15 +713,22 @@ mod tests {
     }
 
     #[test]
-    fn toast_visibility_requires_attachment_and_only_changes_once() {
-        let mut shown = false;
-        assert_eq!(toast_transition(&mut shown, false, true), None);
-        assert_eq!(toast_transition(&mut shown, true, true), Some(true));
-        assert_eq!(toast_transition(&mut shown, true, true), None);
-        assert_eq!(toast_transition(&mut shown, true, false), Some(false));
-        assert_eq!(toast_transition(&mut shown, true, false), None);
-        assert_eq!(toast_transition(&mut shown, true, true), Some(true));
-        assert_eq!(toast_transition(&mut shown, false, true), Some(false));
+    fn panel_visibility_requires_attachment_and_game_foreground() {
+        for (attached, foreground, debug, nonempty, expected) in [
+            (false, false, true, true, [false, false, false]),
+            (false, true, true, true, [false, false, false]),
+            (true, false, true, true, [false, false, false]),
+            (true, true, false, false, [true, false, false]),
+            (true, true, true, false, [true, true, false]),
+            (true, true, false, true, [true, false, true]),
+            (true, true, true, true, [true, true, true]),
+        ] {
+            assert_eq!(
+                panel_visibility(attached, foreground, debug, nonempty),
+                expected,
+                "attached={attached} foreground={foreground} debug={debug} nonempty={nonempty}"
+            );
+        }
     }
 
     #[test]
