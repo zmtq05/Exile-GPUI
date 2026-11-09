@@ -63,6 +63,11 @@ fn wait_for_end(rx: &async_channel::Receiver<exile_platform::hook::HookEvent>) {
 fn foreground_loss_ends_wheel_mode() {
     use exile_core::input::Mode;
     let (h, rx) = start_hook();
+    h.simulate_foreground(true);
+    wait_until(2_000, || {
+        std::iter::from_fn(|| rx.try_recv().ok())
+            .any(|e| e == exile_platform::hook::HookEvent::Foreground(true))
+    });
     enter_wheel(&h);
     h.simulate_foreground(false);
     wait_for_end(&rx);

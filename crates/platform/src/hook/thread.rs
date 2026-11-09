@@ -5,6 +5,7 @@
 //! 휠 모드의 종료는 UI를 기다리지 않으며 종료 키의 반복과 뗌도 막는다.
 //! 휠은 설정 간격으로만 보내고, 막힌 휠까지 포함한 마지막 휠 또는 진입 뒤 10초면 종료한다.
 //! 모드와 세대 번호를 하나의 원자 값에 저장해 빠른 재진입과 이전 세션의 종료를 구별한다.
+//! 게임이 이미 배경일 때의 마우스 입력과 다른 창 사이의 전경 알림은 전달하며, 실제 게임 전경 손실만 종료한다.
 
 use std::cell::RefCell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -453,7 +454,6 @@ fn handle_mouse(wparam: WPARAM, lparam: LPARAM) -> bool {
             return;
         }
         if !s.game_foreground {
-            end_wheel(s, token);
             return;
         }
         s.stats.last_event_ms.store(tick_ms(), Ordering::Relaxed);
@@ -663,12 +663,11 @@ unsafe extern "system" fn foreground_proc(
 }
 
 fn set_foreground(s: &mut State, game: bool) {
-    // 시뮬레이션 경로에서도 전경이 이미 false인 휠 모드를 끝낸다.
-    if !game {
-        end_wheel(s, s.mode.load(Ordering::Acquire));
-    }
     if game == s.game_foreground {
         return;
+    }
+    if !game {
+        end_wheel(s, s.mode.load(Ordering::Acquire));
     }
     s.game_foreground = game;
     s.dispatcher.reset();
@@ -802,5 +801,34 @@ mod tests {
         let state = STATE.with(|slot| slot.borrow_mut().take().unwrap());
         assert_eq!(load_mode(&state.mode), Mode::Wheel);
         assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn background_mouse_input_passes_without_ending_wheel() {
+        use windows::Win32::UI::WindowsAndMessaging::WM_MOUSEMOVE;
+        for message in [WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_LBUTTONDOWN] {
+            let (state, rx) = wheel_state();
+            STATE.with(|slot| *slot.borrow_mut() = Some(state));
+            let mouse = MSLLHOOKSTRUCT::default();
+            assert!(!handle_mouse(WPARAM(message as usize), LPARAM(&mouse as *const _ as isize)));
+            let state = STATE.with(|slot| slot.borrow_mut().take().unwrap());
+            assert_eq!(load_mode(&state.mode), Mode::Wheel, "배경 입력 {message:#x}");
+            assert!(state.wheel.is_some());
+            assert!(rx.try_recv().is_err());
+        }
+    }
+
+    #[test]
+    fn background_foreground_notification_is_not_game_focus_loss() {
+        let (mut state, rx) = wheel_state();
+        set_foreground(&mut state, false);
+        assert_eq!(load_mode(&state.mode), Mode::Wheel);
+        assert!(state.wheel.is_some());
+        assert!(rx.try_recv().is_err());
+        state.game_foreground = true;
+        set_foreground(&mut state, false);
+        assert_eq!(load_mode(&state.mode), Mode::Default);
+        assert_eq!(rx.try_recv(), Ok(HookEvent::ModeEnded(Mode::Wheel)));
+        assert_eq!(rx.try_recv(), Ok(HookEvent::Foreground(false)));
     }
 }
