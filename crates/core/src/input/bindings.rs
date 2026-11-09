@@ -1,5 +1,5 @@
 use super::machine::ActionKey;
-use crate::settings::{Hotkey, Settings};
+use crate::settings::{Hotkey, KeyName, Modifiers, Settings};
 
 const KEYS: usize = 512;
 const MODIFIER_SETS: usize = 16;
@@ -88,21 +88,35 @@ pub fn build_tables(
     let entries = [
         (
             "guide_prev",
-            &settings.hotkeys.guide_prev,
+            Some(&settings.hotkeys.guide_prev),
             ActionKey::GuidePrev,
+            BindingKind::ShortLong,
         ),
         (
             "guide_next",
-            &settings.hotkeys.guide_next,
+            Some(&settings.hotkeys.guide_next),
             ActionKey::GuideNext,
+            BindingKind::ShortLong,
+        ),
+        (
+            "omni",
+            Some(&settings.hotkeys.omni),
+            ActionKey::Omni,
+            BindingKind::PressRelease,
+        ),
+        (
+            "universal",
+            settings.hotkeys.universal.as_ref(),
+            ActionKey::Universal,
+            BindingKind::PressRelease,
         ),
     ];
-    let mut default = Bindings::empty();
-    let mut placed: Vec<(u16, u8, &'static str)> = Vec::with_capacity(entries.len());
-    for (setting, hotkey, action) in entries {
+    let mut placed = [None; 5];
+    let mut placed_len = 0;
+    let mut insert = |table: &mut Bindings, setting: &'static str, hotkey: &Hotkey, action, kind| {
         let key = resolve(hotkey).map_err(|message| BindingError::Resolve { setting, message })?;
         let index = key.index();
-        let slot = default
+        let slot = table
             .slot_mut(index, key.modifiers)
             .ok_or_else(|| BindingError::Resolve {
                 setting,
@@ -114,6 +128,7 @@ pub fn build_tables(
         if slot.is_some() {
             let first = placed
                 .iter()
+                .flatten()
                 .find(|(i, m, _)| *i == index && *m == key.modifiers)
                 .map_or(setting, |p| p.2);
             return Err(BindingError::Conflict {
@@ -124,10 +139,27 @@ pub fn build_tables(
         *slot = Some(Binding {
             action,
             consume: true,
-            kind: BindingKind::ShortLong,
+            kind,
         });
-        placed.push((index, key.modifiers, setting));
+        placed[placed_len] = Some((index, key.modifiers, setting));
+        placed_len += 1;
+        Ok(())
+    };
+    let mut default = Bindings::empty();
+    for (setting, hotkey, action, kind) in entries {
+        if let Some(hotkey) = hotkey {
+            insert(&mut default, setting, hotkey, action, kind)?;
+        }
     }
-    // 트리·휠 표는 Phase 2·5 계획에서 넓힌다. 그때까지는 기본 표의 복사본이다.
-    Ok([default.clone(), default.clone(), default])
+    // 트리 전용 키는 Phase 5에서 추가한다.
+    let tree = default.clone();
+    let mut wheel = default.clone();
+    insert(
+        &mut wheel,
+        "wheel_exit",
+        &Hotkey { modifiers: Modifiers(0), key: KeyName::Esc },
+        ActionKey::WheelExit,
+        BindingKind::PressRelease,
+    )?;
+    Ok([default, tree, wheel])
 }

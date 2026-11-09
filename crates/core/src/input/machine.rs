@@ -3,6 +3,7 @@ pub enum ActionKey {
     GuidePrev,
     GuideNext,
     Omni,
+    Universal,
     TreePrev,
     TreeNext,
     TreeOverview,

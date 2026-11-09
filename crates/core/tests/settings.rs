@@ -88,3 +88,43 @@ fn long_press_upper_bound_is_accepted() {
         (60000, 1)
     );
 }
+
+#[test]
+fn universal_empty_string_is_none() {
+    let s = Settings::parse(Path::new("settings.toml"), "[hotkeys]\nuniversal = \"\"\n")
+        .unwrap();
+    assert_eq!(s.hotkeys.universal, None);
+}
+
+#[test]
+fn universal_parses_f2() {
+    let s = Settings::parse(Path::new("settings.toml"), "[hotkeys]\nuniversal = \"F2\"\n")
+        .unwrap();
+    assert_eq!(
+        s.hotkeys.universal,
+        Some(Hotkey { modifiers: Modifiers(0), key: KeyName::F(2) })
+    );
+}
+
+#[test]
+fn default_settings_has_no_universal() {
+    let s = Settings::parse(Path::new("settings.toml"), DEFAULT_SETTINGS_TOML).unwrap();
+    assert_eq!(s.hotkeys.universal, None);
+    assert_eq!(Settings::default().hotkeys.universal, None);
+}
+
+#[test]
+fn missing_universal_is_none() {
+    let s = Settings::parse(Path::new("settings.toml"), "[hotkeys]\nomni = \"CapsLock\"\n")
+        .unwrap();
+    assert_eq!(s.hotkeys.universal, None);
+}
+
+#[test]
+fn invalid_universal_reports_line() {
+    let d = Settings::parse(
+        Path::new("settings.toml"),
+        "[hotkeys]\nuniversal = \"F99\"\n",
+    ).unwrap_err();
+    assert_eq!((d.line, d.kind), (2, DiagnosticKind::Parse));
+}
