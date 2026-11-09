@@ -22,9 +22,12 @@
 //!
 //! 저장 전 개인정보 표시를 먼저 확인하며 표시가 있으면 원문을 읽지 않는다.
 //! 개인정보 Saved의 조건부 복원은 비우기만 한다. 파일 목록과 HTML 등은 보존하지 않는다.
-//! `read_text`는 복사 결과를 읽는 저수준 함수이며 이전 내용 보존용으로 쓰지 않는다.
+//! 외부 개인정보는 읽기와 복원 비교에서도 읽지 않는다. 우리 쓰기의 식별 표시만 예외다.
 
+use std::collections::hash_map::RandomState;
+use std::hash::BuildHasher;
 use std::sync::LazyLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use windows::Win32::Foundation::{HANDLE, HGLOBAL, HWND};
@@ -52,16 +55,54 @@ pub enum ClipboardError {
     Read,
 }
 
-static FORMATS: LazyLock<[u32; 3]> = LazyLock::new(|| {
+static FORMATS: LazyLock<[u32; 4]> = LazyLock::new(|| {
     // SAFETY: 이름은 수명이 정적인 NUL 종료 문자열이다.
     unsafe {
         [
             RegisterClipboardFormatW(w!("ExcludeClipboardContentFromMonitorProcessing")),
             RegisterClipboardFormatW(w!("CanIncludeInClipboardHistory")),
             RegisterClipboardFormatW(w!("CanUploadToCloudClipboard")),
+            RegisterClipboardFormatW(w!("ExileGpuiClipboardWriteIdentity")),
         ]
     }
 });
+
+// 원문이 아닌 프로세스별 난수 쿠키와 쓰기 번호만 식별 표시에 담는다.
+static PROCESS_COOKIE: LazyLock<u64> =
+    LazyLock::new(|| RandomState::new().hash_one(std::process::id()));
+static NEXT_WRITE: AtomicU64 = AtomicU64::new(1);
+static OUR_WRITE: AtomicU64 = AtomicU64::new(0);
+
+fn holds_private_content() -> Result<bool, ClipboardError> {
+    if FORMATS.contains(&0) {
+        return Err(ClipboardError::Read);
+    }
+    Ok(present(FORMATS[0]) || FORMATS[1..3].iter().any(|&format| {
+        present(format) && read_dword(format).is_none_or(|value| value == 0)
+    }))
+}
+
+fn may_read_current() -> Result<bool, ClipboardError> {
+    if !holds_private_content()? {
+        return Ok(true);
+    }
+    if present(FORMATS[0]) {
+        return Ok(false);
+    }
+    let ours = OUR_WRITE.load(Ordering::Relaxed);
+    if ours == 0 || !present(FORMATS[3]) {
+        return Ok(false);
+    }
+    let Ok(block) = Block::read(FORMATS[3]) else {
+        return Ok(false);
+    };
+    if block.size < size_of::<[u64; 2]>() {
+        return Ok(false);
+    }
+    // SAFETY: 원문을 읽기 전에 별도 식별 표시의 크기를 확인하고 잠근 메모리만 읽는다.
+    let identity = unsafe { block.pointer.cast::<[u64; 2]>().read_unaligned() };
+    Ok(identity == [*PROCESS_COOKIE, ours])
+}
 
 /// 저장 가능한 두 형식만 보관한다. 개인정보의 원문은 보관하지 않는다.
 pub struct Saved {
@@ -82,12 +123,7 @@ impl Saved {
     pub fn capture() -> Result<Self, ClipboardError> {
         let _open = Clipboard::open()?;
         // 같은 열기 구간 안에서 표시를 먼저 확인한다. 판정과 읽기 사이에 다른 쓰기가 없다.
-        if FORMATS.contains(&0) {
-            return Err(ClipboardError::Read);
-        }
-        if present(FORMATS[0]) || FORMATS[1..].iter().any(|&format| {
-            present(format) && read_dword(format).is_none_or(|value| value == 0)
-        }) {
+        if holds_private_content()? {
             return Ok(Self::private());
         }
         Ok(Self {
@@ -113,12 +149,18 @@ pub fn set_private_text(text: &str) -> Result<(), ClipboardError> {
     let text = allocate(&text)?;
     let history = allocate(&[0u32])?;
     let cloud = allocate(&[0u32])?;
+    let write = NEXT_WRITE.fetch_add(1, Ordering::Relaxed);
+    let identity = allocate(&[*PROCESS_COOKIE, write])?;
     let _open = Clipboard::open()?;
+    OUR_WRITE.store(0, Ordering::Relaxed);
     // SAFETY: 이 스레드가 유효한 소유 창으로 클립보드를 열었다.
     unsafe { EmptyClipboard() }.map_err(|_| ClipboardError::Write)?;
     publish(FORMATS[1], history)?;
     publish(FORMATS[2], cloud)?;
-    publish(CF_UNICODETEXT.0.into(), text)
+    publish(FORMATS[3], identity)?;
+    publish(CF_UNICODETEXT.0.into(), text)?;
+    OUR_WRITE.store(write, Ordering::Relaxed);
+    Ok(())
 }
 
 pub fn sequence() -> u32 {
@@ -126,9 +168,12 @@ pub fn sequence() -> u32 {
     unsafe { GetClipboardSequenceNumber() }
 }
 
-/// 현재 텍스트를 읽는다. 이전 사용자 내용의 보존에는 반드시 `Saved::capture`를 쓴다.
+/// 외부 개인정보는 읽지 않는다. 이전 내용 보존에는 `Saved::capture`를 쓴다.
 pub fn read_text() -> Option<String> {
     let _open = Clipboard::open().ok()?;
+    if !may_read_current().ok()? {
+        return None;
+    }
     let text = read_utf16().ok()??;
     let units = text.units();
     String::from_utf16(&units[..units.len() - 1]).ok()
@@ -136,6 +181,9 @@ pub fn read_text() -> Option<String> {
 
 pub fn restore_if_unchanged(saved: &Saved, ours: &str) -> Result<Restore, ClipboardError> {
     let _open = Clipboard::open()?;
+    if !may_read_current()? {
+        return Ok(Restore::Skipped);
+    }
     let Some(current) = read_utf16()? else {
         return Ok(Restore::Skipped);
     };
