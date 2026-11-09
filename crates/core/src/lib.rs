@@ -9,6 +9,7 @@ pub mod patch;
 pub mod paths;
 pub mod progress;
 pub mod replay;
+pub mod search_strings;
 pub mod settings;
 pub mod state;
 
