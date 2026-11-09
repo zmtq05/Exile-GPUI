@@ -11,6 +11,8 @@ pub mod hook;
 pub mod instance;
 pub mod keys;
 pub mod log_reader;
+pub mod mouse_pos;
+pub mod send;
 pub mod window;
 
 pub use exile_core::geometry::{PhysicalPoint, PhysicalRect};
