@@ -22,18 +22,18 @@
 //!
 //! 저장 전 개인정보 표시를 먼저 확인하며 표시가 있으면 원문을 읽지 않는다.
 //! 개인정보 Saved의 조건부 복원은 비우기만 한다. 파일 목록과 HTML 등은 보존하지 않는다.
-//! 외부 개인정보는 읽기와 복원 비교에서도 읽지 않는다. 우리 쓰기의 식별 표시만 예외다.
+//! 외부 개인정보는 읽기와 복원 비교에서도 읽지 않는다. 닫기 후 번호와 쓰기 표시가 모두 같아야 예외다.
 
 use std::collections::hash_map::RandomState;
 use std::hash::BuildHasher;
 use std::sync::LazyLock;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::time::Duration;
 
 use windows::Win32::Foundation::{HANDLE, HGLOBAL, HWND};
 use windows::Win32::Media::{timeBeginPeriod, timeEndPeriod};
 use windows::Win32::System::DataExchange::{
-    CloseClipboard, EmptyClipboard, GetClipboardData, GetClipboardSequenceNumber,
+    CloseClipboard, EmptyClipboard, GetClipboardData, GetClipboardOwner, GetClipboardSequenceNumber,
     IsClipboardFormatAvailable, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
 };
 use windows::Win32::System::Memory::{
@@ -72,6 +72,7 @@ static PROCESS_COOKIE: LazyLock<u64> =
     LazyLock::new(|| RandomState::new().hash_one(std::process::id()));
 static NEXT_WRITE: AtomicU64 = AtomicU64::new(1);
 static OUR_WRITE: AtomicU64 = AtomicU64::new(0);
+static OUR_SEQUENCE: AtomicU32 = AtomicU32::new(0);
 
 fn holds_private_content() -> Result<bool, ClipboardError> {
     if FORMATS.contains(&0) {
@@ -87,6 +88,11 @@ fn may_read_current() -> Result<bool, ClipboardError> {
         return Ok(true);
     }
     if present(FORMATS[0]) {
+        return Ok(false);
+    }
+    // 식별 표시는 재게시될 수 있으므로 번호가 달라지면 원문이나 식별 표시를 읽지 않는다.
+    let current = sequence();
+    if current == 0 || current != OUR_SEQUENCE.load(Ordering::Relaxed) {
         return Ok(false);
     }
     let ours = OUR_WRITE.load(Ordering::Relaxed);
@@ -151,8 +157,9 @@ pub fn set_private_text(text: &str) -> Result<(), ClipboardError> {
     let cloud = allocate(&[0u32])?;
     let write = NEXT_WRITE.fetch_add(1, Ordering::Relaxed);
     let identity = allocate(&[*PROCESS_COOKIE, write])?;
-    let _open = Clipboard::open()?;
+    let open = Clipboard::open()?;
     OUR_WRITE.store(0, Ordering::Relaxed);
+    OUR_SEQUENCE.store(0, Ordering::Relaxed);
     // SAFETY: 이 스레드가 유효한 소유 창으로 클립보드를 열었다.
     unsafe { EmptyClipboard() }.map_err(|_| ClipboardError::Write)?;
     publish(FORMATS[1], history)?;
@@ -160,6 +167,10 @@ pub fn set_private_text(text: &str) -> Result<(), ClipboardError> {
     publish(FORMATS[3], identity)?;
     publish(CF_UNICODETEXT.0.into(), text)?;
     OUR_WRITE.store(write, Ordering::Relaxed);
+    // SAFETY: 쓰기부터 계속 열어 둔 클립보드에서 방금 게시한 메모리 핸들만 조회한다.
+    let expected = unsafe { GetClipboardData(CF_UNICODETEXT.0.into()) }
+        .map_err(|_| ClipboardError::Write)?;
+    open.finish_write(expected)?;
     Ok(())
 }
 
@@ -222,7 +233,10 @@ impl Drop for FineTimer {
     }
 }
 
-struct Clipboard(HWND);
+struct Clipboard {
+    hwnd: HWND,
+    opened: bool,
+}
 impl Clipboard {
     fn open() -> Result<Self, ClipboardError> {
         // SAFETY: STATIC은 시스템 클래스다. 표시하지 않는 메시지 전용 창으로,
@@ -233,26 +247,53 @@ impl Clipboard {
                 0, 0, 0, 0, Some(HWND_MESSAGE), None, None, None,
             )
         }.map_err(|_| ClipboardError::Open)?;
+        if let Err(error) = Self::lock(hwnd) {
+            // SAFETY: 열기에 성공하지 않은 이 스레드의 창이다.
+            let _ = unsafe { DestroyWindow(hwnd) };
+            return Err(error);
+        }
+        Ok(Self { hwnd, opened: true })
+    }
+
+    fn lock(hwnd: HWND) -> Result<(), ClipboardError> {
         for attempt in 0..20 {
-            // SAFETY: 창은 이 스레드에서 만들어졌고 열기 실패 시 아래에서 파괴한다.
+            // SAFETY: 호출자가 소유한 메시지 전용 창은 아직 유효하다.
             if unsafe { OpenClipboard(Some(hwnd)) }.is_ok() {
-                return Ok(Self(hwnd));
+                return Ok(());
             }
             if attempt < 19 {
                 std::thread::sleep(Duration::from_millis(5));
             }
         }
-        // SAFETY: 열기에 성공하지 않은 이 스레드의 창이다.
-        let _ = unsafe { DestroyWindow(hwnd) };
         Err(ClipboardError::Open)
+    }
+
+    fn finish_write(mut self, expected: HANDLE) -> Result<(), ClipboardError> {
+        // SAFETY: 이 스레드가 연 클립보드다. 닫을 때 합성 형식의 번호 변경이 완료된다.
+        unsafe { CloseClipboard() }.map_err(|_| ClipboardError::Write)?;
+        self.opened = false;
+        // 닫기와 번호 조회 사이에 외부 쓰기가 끼어들었는지도 원문 없이 확인한다.
+        Self::lock(self.hwnd)?;
+        self.opened = true;
+        // SAFETY: 다시 열린 구간에서 창 소유자와 메모리 핸들만 비교한다.
+        let unchanged = unsafe {
+            GetClipboardOwner().ok() == Some(self.hwnd)
+                && GetClipboardData(CF_UNICODETEXT.0.into()).ok() == Some(expected)
+        };
+        if unchanged {
+            OUR_SEQUENCE.store(sequence(), Ordering::Relaxed);
+        }
+        Ok(())
     }
 }
 impl Drop for Clipboard {
     fn drop(&mut self) {
         // SAFETY: 이 스레드가 연 클립보드를 닫은 뒤 소유 창을 파괴한다.
         unsafe {
-            let _ = CloseClipboard();
-            let _ = DestroyWindow(self.0);
+            if self.opened {
+                let _ = CloseClipboard();
+            }
+            let _ = DestroyWindow(self.hwnd);
         }
     }
 }

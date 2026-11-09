@@ -96,6 +96,7 @@ fn clipboard_contract() {
     round_trip_restores_text();
     restore_skipped_when_clipboard_changed();
     external_private_text_is_not_read();
+    preserved_private_identity_does_not_authorize_read();
     private_clipboard_not_saved();
     set_private_text_marks_history_exclusion();
     dibv5_round_trip();
@@ -138,6 +139,24 @@ fn external_private_text_is_not_read() {
         assert!(read_text().is_none());
         assert_eq!(restore_if_unchanged(&saved, "우리 내용").unwrap(), Restore::Skipped);
         assert_eq!(sequence(), before);
+    }
+}
+fn preserved_private_identity_does_not_authorize_read() {
+    for external in ["외부의 비밀 시험 내용", "우리 내용"] {
+        write_public("이전 내용");
+        let saved = Saved::capture().unwrap();
+        set_private_text("우리 내용").unwrap();
+        let ours = sequence();
+        // 유효한 식별 표시와 두 제외 표시를 그대로 둔 채 외부 작성자가 텍스트만 바꾼다.
+        {
+            let _open = Clipboard::open();
+            put(CF_UNICODETEXT.0.into(), &text_bytes(external));
+        }
+        let changed = sequence();
+        assert_ne!(changed, ours);
+        assert!(read_text().is_none(), "재게시된 개인정보는 읽으면 안 됩니다");
+        assert_eq!(restore_if_unchanged(&saved, "우리 내용").unwrap(), Restore::Skipped);
+        assert_eq!(sequence(), changed);
     }
 }
 fn unsupported_start_is_rejected_without_changes() {
