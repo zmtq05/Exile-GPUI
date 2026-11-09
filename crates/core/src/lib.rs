@@ -1,4 +1,5 @@
 pub mod datapack;
+pub mod detect;
 pub mod geometry;
 pub mod guide;
 pub mod ids;
