@@ -83,11 +83,12 @@ pub fn run(steps: &[Step], cancel: &AtomicBool) -> bool {
 }
 
 pub(crate) fn run_with(steps: &[Step], cancel: &AtomicBool, send: fn(&[INPUT]) -> u32) -> bool {
-    // u16 키 공간 전체를 담아 실행 중 추가 할당 없이 눌린 키를 추적한다.
-    let mut held = [0u64; 1024];
+    // u16 키 공간 전체를 담아 추가 할당 없이 성공한 누름의 순서를 보존한다.
+    let mut held = [0u16; 65536];
+    let mut held_len = 0;
     for step in steps {
         if cancel.load(Ordering::Relaxed) {
-            release_held(&held, send);
+            release_held(&held[..held_len], send);
             return false;
         }
         let (vk, up) = match *step {
@@ -99,32 +100,27 @@ pub(crate) fn run_with(steps: &[Step], cancel: &AtomicBool, send: fn(&[INPUT]) -
             }
         };
         if send(&[key_input(vk, up)]) != 1 {
-            release_held(&held, send);
+            release_held(&held[..held_len], send);
             return false;
         }
-        let word = &mut held[usize::from(vk) / 64];
-        let mask = 1u64 << (vk % 64);
-        if up {
-            *word &= !mask;
-        } else {
-            *word |= mask;
+        if let Some(index) = held[..held_len].iter().position(|&key| key == vk) {
+            held.copy_within(index + 1..held_len, index);
+            held_len -= 1;
+        }
+        if !up {
+            held[held_len] = vk;
+            held_len += 1;
         }
     }
     if cancel.load(Ordering::Relaxed) {
-        release_held(&held, send);
+        release_held(&held[..held_len], send);
         return false;
     }
     true
 }
 
-fn release_held(held: &[u64; 1024], send: fn(&[INPUT]) -> u32) {
-    for (index, &word) in held.iter().enumerate() {
-        let mut remaining = word;
-        while remaining != 0 {
-            let bit = remaining.trailing_zeros();
-            let vk = (index * 64 + bit as usize) as u16;
-            let _ = send(&[key_input(vk, true)]);
-            remaining &= remaining - 1;
-        }
+fn release_held(held: &[u16], send: fn(&[INPUT]) -> u32) {
+    for &vk in held.iter().rev() {
+        let _ = send(&[key_input(vk, true)]);
     }
 }
