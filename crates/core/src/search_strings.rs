@@ -113,10 +113,12 @@ fn usable_file_name(id: &str) -> bool {
     {
         return false;
     }
-    if ["CON", "PRN", "AUX", "NUL"].iter().any(|name| id.eq_ignore_ascii_case(name)) {
+    // 확장자가 있어도 첫 점 앞의 이름이 장치명이면 Windows에서 쓸 수 없다.
+    let stem = id.split('.').next().unwrap_or(id);
+    if ["CON", "PRN", "AUX", "NUL"].iter().any(|name| stem.eq_ignore_ascii_case(name)) {
         return false;
     }
-    !matches!(id.as_bytes(), [a, b, c, b'1'..=b'9']
+    !matches!(stem.as_bytes(), [a, b, c, b'1'..=b'9']
         if (a.eq_ignore_ascii_case(&b'C') && b.eq_ignore_ascii_case(&b'O') && c.eq_ignore_ascii_case(&b'M'))
             || (a.eq_ignore_ascii_case(&b'L') && b.eq_ignore_ascii_case(&b'P') && c.eq_ignore_ascii_case(&b'T')))
 }

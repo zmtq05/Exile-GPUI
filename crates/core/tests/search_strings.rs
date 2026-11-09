@@ -128,8 +128,11 @@ fn id_unusable_as_file_name_rejected() {
         let id = id.replace('\\', "\\\\").replace('"', "\\\"").replace('\u{7f}', "\\u007f");
         assert!(parse(&format!("[[list]]\nid = \"{id}\"\nname = '목록'\n")).is_err(), "{id}");
     }
-    for id in ["항해", "con.txt", "COM0", "COM10", "LPT0", "LPT10"] {
+    for id in ["항해", "console", "com10", "COM0", "COM10", "LPT0", "LPT10"] {
         assert!(parse(&format!("[[list]]\nid = '{id}'\nname = '목록'\n")).is_ok(), "{id}");
+    }
+    for id in ["con.txt", "NUL.log", "COM1.png", "lPt9.backup.png"] {
+        assert!(parse(&format!("[[list]]\nid = '{id}'\nname = '목록'\n")).is_err(), "{id}");
     }
 }
 
