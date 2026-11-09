@@ -1,5 +1,6 @@
 #![cfg(windows)]
 
+pub mod capture;
 pub mod clipboard;
 pub mod console;
 pub mod diag;
