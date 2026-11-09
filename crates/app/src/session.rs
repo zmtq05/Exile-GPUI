@@ -5,7 +5,7 @@ use std::{collections::HashSet, sync::Arc};
 
 use exile_core::{
     datapack::DataPack,
-    guide::{Guide, Icon, parse_template, render_names, visible_steps},
+    guide::{Guide, Icon, page, parse_template, render_names, visible_steps},
     ids::AreaId,
     input::{Action, ActionKey, ActionPhase},
     log::LogEvent,
@@ -29,13 +29,20 @@ pub struct UiNotice {
     pub text: String,
 }
 
+/// 표시 페이지의 한 단계.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DisplayedLine {
+    pub text: String,
+    pub sub: Vec<String>,
+    pub icons: Vec<Icon>,
+}
+
+/// 표시 위치가 든 페이지 전체. `step_id`는 페이지 첫 단계다.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DisplayedStep {
     pub act: u8,
     pub step_id: String,
-    pub text: String,
-    pub sub: Vec<String>,
-    pub icons: Vec<Icon>,
+    pub lines: Vec<DisplayedLine>,
     pub recommended_level: Option<u32>,
     pub target_area: Option<String>,
 }
@@ -175,26 +182,37 @@ impl Session {
 
     pub fn displayed(&self) -> DisplayedStep {
         let view = visible_steps(&self.guide, &self.slot.conditions);
-        let visible = view
+        let i = view
             .iter()
-            .find(|v| v.step.id == self.progress.display.step)
+            .position(|v| v.step.id == self.progress.display.step)
             .expect("session positions are relocated before use");
-        let step = visible.step;
-        let render = |text: &str| {
-            render_names(
-                &parse_template(text).expect("session guide templates must be validated"),
-                &step.refs,
-                &self.pack.names,
-            )
-        };
+        let steps = &view[page(&view, i)];
+        let first = &steps[0];
+        let lines = steps
+            .iter()
+            .map(|visible| {
+                let step = visible.step;
+                let render = |text: &str| {
+                    render_names(
+                        &parse_template(text).expect("session guide templates must be validated"),
+                        &step.refs,
+                        &self.pack.names,
+                    )
+                };
+                DisplayedLine {
+                    text: render(&step.text),
+                    sub: step.sub.iter().map(|text| render(text)).collect(),
+                    icons: step.icons.clone(),
+                }
+            })
+            .collect();
         DisplayedStep {
-            act: visible.act,
-            step_id: step.id.0.clone(),
-            text: render(&step.text),
-            sub: step.sub.iter().map(|text| render(text)).collect(),
-            icons: step.icons.clone(),
-            recommended_level: step.recommended_level,
-            target_area: step
+            act: first.act,
+            step_id: first.step.id.0.clone(),
+            lines,
+            recommended_level: steps.iter().find_map(|v| v.step.recommended_level),
+            target_area: first
+                .step
                 .target_area
                 .as_ref()
                 .and_then(|area| self.pack.names.areas.get(area))

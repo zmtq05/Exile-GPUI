@@ -7,22 +7,21 @@ datapack_min = "3.29"
 id = "a5"
 
   [[section.step]]
-  id = "a5.1_5_1.8b0dd0"
-  target_area = "1_5_1" # 노예 감호소 / The Slave Pens
+  id = "a5.1_4_7.8b0dd0"
+  target_area = "1_4_7" # 오르막길 / The Ascent
   text = "➞ {area}"
   refs = { area = "area:1_5_1" }
 
   [[section.step]]
-  id = "a5.1_5_1.8b9fa9"
+  id = "a5.1_5_1.bc287e"
   target_area = "1_5_1" # 노예 감호소 / The Slave Pens
   text = "Find and kill {monster}"
   refs = { monster = "monster:Metadata/Monsters/TemplarSlaveDriver/TemplarSlaveDriverBoss" }
-  sub = ["Go  until you find the hanged Karui", "Loop around clockwise to go"]
-  icons = ["dir_4", "dir_6"]
+  sub = ["Go ↓ until you find the hanged Karui", "Loop around clockwise to go ←"]
 
   [[section.step]]
-  id = "a5.1_5_town.9285e1"
-  target_area = "1_5_town" # 감시탑 / Overseer's Tower
+  id = "a5.1_5_1.9285e1"
+  target_area = "1_5_1" # 노예 감호소 / The Slave Pens
   text = "➞ {area}"
   refs = { area = "area:1_5_town" }
 
@@ -34,43 +33,40 @@ id = "a5"
   quest = "a5q1b"
 
   [[section.step]]
-  id = "a5.1_5_2.3a8b48"
-  target_area = "1_5_2" # 관리 구역 / The Control Blocks
+  id = "a5.1_5_town.3a8b48"
+  target_area = "1_5_town" # 감시탑 / Overseer's Tower
   text = "➞ {area}"
   refs = { area = "area:1_5_2" }
 
   [[section.step]]
-  id = "a5.1_5_2.d06e7a"
+  id = "a5.1_5_2.87a681"
   target_area = "1_5_2" # 관리 구역 / The Control Blocks
   text = "Find and take Miasmeter"
-  sub = ["Go  as much as possible"]
-  icons = ["dir_6"]
+  sub = ["Go ← as much as possible"]
 
   [[section.step]]
-  id = "a5.1_5_2.60bb3b"
+  id = "a5.1_5_2.050319"
   target_area = "1_5_2" # 관리 구역 / The Control Blocks
   text = "Find and kill {monster}, take Eyes of Zeal"
   refs = { monster = "monster:Metadata/Monsters/BlackguardInquisitor/Bloodwing" }
-  sub = ["Go  from Miasmeter"]
-  icons = ["dir_1"]
+  sub = ["Go ↗ from Miasmeter"]
 
   [[section.step]]
-  id = "a5.1_5_3.deaa90"
-  target_area = "1_5_3" # 오리아스 광장 / Oriath Square
+  id = "a5.1_5_2.deaa90"
+  target_area = "1_5_2" # 관리 구역 / The Control Blocks
   text = "➞ {area}"
   refs = { area = "area:1_5_3" }
 
   [[section.step]]
-  id = "a5.1_5_4.5ea5a9"
-  target_area = "1_5_4" # 템플러의 법정 / The Templar Courts
+  id = "a5.1_5_3.ff5bf3"
+  target_area = "1_5_3" # 오리아스 광장 / Oriath Square
   text = "➞ {area}"
   refs = { area = "area:1_5_4" }
-  sub = ["Go"]
-  icons = ["dir_1"]
+  sub = ["Go ↗"]
 
   [[section.step]]
-  id = "a5.1_5_5.065d0e"
-  target_area = "1_5_5" # 결백의 방 / The Chamber of Innocence
+  id = "a5.1_5_4.065d0e"
+  target_area = "1_5_4" # 템플러의 법정 / The Templar Courts
   text = "➞ {area}"
   refs = { area = "area:1_5_5" }
   sub = ["Loop around clockwise", "Farm Level: 40-42"]
@@ -82,16 +78,15 @@ id = "a5"
   icons = ["crafting"]
 
   [[section.step]]
-  id = "a5.1_5_5.c14699"
+  id = "a5.1_5_5.ffa04f"
   target_area = "1_5_5" # 결백의 방 / The Chamber of Innocence
   text = "➞ Sanctum of Innocence, kill {monster}"
   refs = { monster = "monster:Metadata/Monsters/AvariusCasticus/AvariusCasticus" }
-  sub = ["Go  counter-clockwise spiral"]
-  icons = ["dir_7"]
+  sub = ["Go ↖ counter-clockwise spiral"]
 
   [[section.step]]
-  id = "a5.1_5_town.902c58"
-  target_area = "1_5_town" # 감시탑 / Overseer's Tower
+  id = "a5.1_5_5.902c58"
+  target_area = "1_5_5" # 결백의 방 / The Chamber of Innocence
   text = "Logout ➞ {area}"
   refs = { area = "area:1_5_town" }
   icons = ["logout"]
@@ -118,35 +113,35 @@ id = "a5"
   quest = "a5q4"
 
   [[section.step]]
-  id = "a5.1_5_5.986e28"
-  target_area = "1_5_5" # 결백의 방 / The Chamber of Innocence
+  id = "a5.1_5_town.986e28"
+  target_area = "1_5_town" # 감시탑 / Overseer's Tower
   text = "Waypoint ➞ {area}"
   refs = { area = "area:1_5_5" }
   icons = ["waypoint"]
 
   [[section.step]]
-  id = "a5.1_5_4b.b4bf98"
-  target_area = "1_5_4b" # 타오르는 법정 / The Torched Courts
+  id = "a5.1_5_5.b4bf98"
+  target_area = "1_5_5" # 결백의 방 / The Chamber of Innocence
   text = "➞ {area}"
   refs = { area = "area:1_5_4b" }
 
   [[section.step]]
-  id = "a5.1_5_3b.5a8d06"
-  target_area = "1_5_3b" # 멸망한 광장 / The Ruined Square
+  id = "a5.1_5_4b.5a8d06"
+  target_area = "1_5_4b" # 타오르는 법정 / The Torched Courts
   text = "➞ {area}"
   refs = { area = "area:1_5_3b" }
   sub = ["Loop around counter-clockwise"]
 
   [[section.step]]
-  id = "a5.1_5_3b.4ae68e"
+  id = "a5.1_5_3b.e6bd93"
   target_area = "1_5_3b" # 멸망한 광장 / The Ruined Square
   text = "Get Waypoint"
-  sub = ["Go"]
-  icons = ["waypoint", "dir_7"]
+  sub = ["Go ↖"]
+  icons = ["waypoint"]
 
   [[section.step]]
-  id = "a5.1_5_6.6746c5"
-  target_area = "1_5_6" # 납골당 / The Ossuary
+  id = "a5.1_5_3b.6746c5"
+  target_area = "1_5_3b" # 멸망한 광장 / The Ruined Square
   text = "➞ {area}"
   refs = { area = "area:1_5_6" }
 
@@ -162,26 +157,25 @@ id = "a5"
   icons = ["crafting"]
 
   [[section.step]]
-  id = "a5.1_5_town.902c58.2"
-  target_area = "1_5_town" # 감시탑 / Overseer's Tower
+  id = "a5.1_5_6.902c58"
+  target_area = "1_5_6" # 납골당 / The Ossuary
   text = "Logout ➞ {area}"
   refs = { area = "area:1_5_town" }
   icons = ["logout"]
 
   [[section.step]]
-  id = "a5.1_5_3b.e6dfba"
-  target_area = "1_5_3b" # 멸망한 광장 / The Ruined Square
+  id = "a5.1_5_town.e6dfba"
+  target_area = "1_5_town" # 감시탑 / Overseer's Tower
   text = "Waypoint ➞ {area}"
   refs = { area = "area:1_5_3b" }
   icons = ["waypoint"]
 
   [[section.step]]
-  id = "a5.1_5_7.8d8214"
-  target_area = "1_5_7" # 성유물 보관실 / The Reliquary
+  id = "a5.1_5_3b.c197a8"
+  target_area = "1_5_3b" # 멸망한 광장 / The Ruined Square
   text = "➞ {area}"
   refs = { area = "area:1_5_7" }
-  sub = ["Go  find the plaza", "Go"]
-  icons = ["dir_5", "dir_4"]
+  sub = ["Go ↙ find the plaza", "Go ↓"]
 
   [[section.step]]
   id = "a5.1_5_7.798147"
@@ -195,8 +189,8 @@ id = "a5"
   icons = ["crafting"]
 
   [[section.step]]
-  id = "a5.1_5_town.902c58.3"
-  target_area = "1_5_town" # 감시탑 / Overseer's Tower
+  id = "a5.1_5_7.902c58"
+  target_area = "1_5_7" # 성유물 보관실 / The Reliquary
   text = "Logout ➞ {area}"
   refs = { area = "area:1_5_town" }
   icons = ["logout"]
@@ -209,19 +203,18 @@ id = "a5"
   quest = "a5q7"
 
   [[section.step]]
-  id = "a5.1_5_3b.e6dfba.2"
-  target_area = "1_5_3b" # 멸망한 광장 / The Ruined Square
+  id = "a5.1_5_town.e6dfba.2"
+  target_area = "1_5_town" # 감시탑 / Overseer's Tower
   text = "Waypoint ➞ {area}"
   refs = { area = "area:1_5_3b" }
   icons = ["waypoint"]
 
   [[section.step]]
-  id = "a5.1_5_8.2dce81"
-  target_area = "1_5_8" # 대성당 옥상 / The Cathedral Rooftop
+  id = "a5.1_5_3b.3fbd06"
+  target_area = "1_5_3b" # 멸망한 광장 / The Ruined Square
   text = "➞ {area}"
   refs = { area = "area:1_5_8" }
-  sub = ["Go"]
-  icons = ["dir_5"]
+  sub = ["Go ↙"]
 
   [[section.step]]
   id = "a5.1_5_8.30e481"

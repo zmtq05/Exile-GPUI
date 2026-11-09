@@ -7,24 +7,23 @@ datapack_min = "3.29"
 id = "a2"
 
   [[section.step]]
-  id = "a2.1_2_1.08496f"
-  target_area = "1_2_1" # 남쪽 숲 / The Southern Forest
+  id = "a2.1_1_11_2.08496f"
+  target_area = "1_1_11_2" # 분노의 암굴 / The Cavern of Anger
   text = "➞ {area}"
   refs = { area = "area:1_2_1" }
 
   [[section.step]]
-  id = "a2.1_2_town.0913be"
-  target_area = "1_2_town" # 숲 야영지 / The Forest Encampment
+  id = "a2.1_2_1.0913be"
+  target_area = "1_2_1" # 남쪽 숲 / The Southern Forest
   text = "➞ {area}"
   refs = { area = "area:1_2_town" }
 
   [[section.step]]
-  id = "a2.1_2_2.42fcf9"
-  target_area = "1_2_2" # 버려진 경작지 / The Old Fields
+  id = "a2.1_2_town.b00ce6"
+  target_area = "1_2_town" # 숲 야영지 / The Forest Encampment
   text = "➞ {area}"
   refs = { area = "area:1_2_2" }
-  sub = ["Go"]
-  icons = ["dir_1"]
+  sub = ["Go ↗"]
 
   [[section.step]]
   id = "a2.1_2_2.d34d4b"
@@ -35,15 +34,15 @@ id = "a2"
   icons = ["portal"]
 
   [[section.step]]
-  id = "a2.1_2_3.f3508b"
-  target_area = "1_2_3" # 갈림길 / The Crossroads
+  id = "a2.1_2_2.f3508b"
+  target_area = "1_2_2" # 버려진 경작지 / The Old Fields
   text = "➞ {area}"
   refs = { area = "area:1_2_3" }
   sub = ["Follow the road"]
 
   [[section.step]]
-  id = "a2.1_2_town.543673"
-  target_area = "1_2_town" # 숲 야영지 / The Forest Encampment
+  id = "a2.1_2_3.543673"
+  target_area = "1_2_3" # 갈림길 / The Crossroads
   when = { league_start = true }
   text = "Waypoint ➞ {area}"
   refs = { area = "area:1_2_town" }
@@ -51,16 +50,16 @@ id = "a2"
   icons = ["waypoint"]
 
   [[section.step]]
-  id = "a2.1_2_2.b82901"
-  target_area = "1_2_2" # 버려진 경작지 / The Old Fields
+  id = "a2.1_2_town.b82901"
+  target_area = "1_2_town" # 숲 야영지 / The Forest Encampment
   when = { league_start = true }
   text = "Take Portal ➞ {area}"
   refs = { area = "area:1_2_2" }
   icons = ["portal"]
 
   [[section.step]]
-  id = "a2.1_2_2a.fde82f"
-  target_area = "1_2_2a" # 굴 / The Den
+  id = "a2.1_2_2.fde82f"
+  target_area = "1_2_2" # 버려진 경작지 / The Old Fields
   when = { league_start = true }
   text = "➞ {area}"
   refs = { area = "area:1_2_2a" }
@@ -73,8 +72,8 @@ id = "a2"
   refs = { monster = "monster:Metadata/Monsters/Beasts/BeastBossWhite" }
 
   [[section.step]]
-  id = "a2.1_2_town.7d1e17"
-  target_area = "1_2_town" # 숲 야영지 / The Forest Encampment
+  id = "a2.1_2_2a.7d1e17"
+  target_area = "1_2_2a" # 굴 / The Den
   when = { league_start = true }
   text = "Logout ➞ {area}"
   refs = { area = "area:1_2_town" }
@@ -89,8 +88,8 @@ id = "a2"
   quest = "a2q10"
 
   [[section.step]]
-  id = "a2.1_2_3.e973ef"
-  target_area = "1_2_3" # 갈림길 / The Crossroads
+  id = "a2.1_2_town.e973ef"
+  target_area = "1_2_town" # 숲 야영지 / The Forest Encampment
   when = { league_start = true }
   text = "Waypoint ➞ {area}"
   refs = { area = "area:1_2_3" }
@@ -104,16 +103,15 @@ id = "a2"
   icons = ["waypoint"]
 
   [[section.step]]
-  id = "a2.1_2_6_1.dfb05f"
-  target_area = "1_2_6_1" # 죄악의 방 1층 / The Chamber of Sins Level 1
+  id = "a2.1_2_3.4f5df7"
+  target_area = "1_2_3" # 갈림길 / The Crossroads
   text = "➞ {area}"
   refs = { area = "area:1_2_6_1" }
-  sub = ["Go"]
-  icons = ["dir_7"]
+  sub = ["Go ↖"]
 
   [[section.step]]
-  id = "a2.1_2_6_2.cad9d6"
-  target_area = "1_2_6_2" # 죄악의 방 2층 / The Chamber of Sins Level 2
+  id = "a2.1_2_6_1.cad9d6"
+  target_area = "1_2_6_1" # 죄악의 방 1층 / The Chamber of Sins Level 1
   text = "➞ {area}"
   refs = { area = "area:1_2_6_2" }
   sub = ["Go in same direction as Waypoint"]
@@ -134,8 +132,8 @@ id = "a2"
   sub = ["Look for the long hallway", "Recommended Level: 14-15"]
 
   [[section.step]]
-  id = "a2.1_2_town.2ae909"
-  target_area = "1_2_town" # 숲 야영지 / The Forest Encampment
+  id = "a2.1_2_6_2.2ae909"
+  target_area = "1_2_6_2" # 죄악의 방 2층 / The Chamber of Sins Level 2
   text = "Logout ➞ {area}"
   refs = { area = "area:1_2_town" }
   icons = ["logout"]
@@ -149,23 +147,22 @@ id = "a2"
   reward_offers = ["a2q6"]
 
   [[section.step]]
-  id = "a2.1_2_3.c9b3ce"
-  target_area = "1_2_3" # 갈림길 / The Crossroads
+  id = "a2.1_2_town.c9b3ce"
+  target_area = "1_2_town" # 숲 야영지 / The Forest Encampment
   text = "Waypoint ➞ {area}"
   refs = { area = "area:1_2_3" }
   icons = ["waypoint"]
 
   [[section.step]]
-  id = "a2.1_2_15.e29228"
-  target_area = "1_2_15" # 몰락한 성소 유적 / The Fellshrine Ruins
+  id = "a2.1_2_3.c14640"
+  target_area = "1_2_3" # 갈림길 / The Crossroads
   text = "➞ {area}"
   refs = { area = "area:1_2_15" }
-  sub = ["Go"]
-  icons = ["dir_3"]
+  sub = ["Go ↘"]
 
   [[section.step]]
-  id = "a2.1_2_5_1.c41499"
-  target_area = "1_2_5_1" # 지하실 1층 / The Crypt Level 1
+  id = "a2.1_2_15.c41499"
+  target_area = "1_2_15" # 몰락한 성소 유적 / The Fellshrine Ruins
   text = "➞ {area}"
   refs = { area = "area:1_2_5_1" }
   sub = ["Follow the road"]
@@ -178,8 +175,8 @@ id = "a2"
   icons = ["trial"]
 
   [[section.step]]
-  id = "a2.1_2_5_2.6b4ecb"
-  target_area = "1_2_5_2" # 지하실 2층 / The Crypt Level 2
+  id = "a2.1_2_5_1.6b4ecb"
+  target_area = "1_2_5_1" # 지하실 1층 / The Crypt Level 1
   text = "➞ {area}"
   refs = { area = "area:1_2_5_2" }
 
@@ -189,8 +186,8 @@ id = "a2"
   text = "Find Altar, take Golden Hand"
 
   [[section.step]]
-  id = "a2.1_2_town.2ae909.2"
-  target_area = "1_2_town" # 숲 야영지 / The Forest Encampment
+  id = "a2.1_2_5_2.2ae909"
+  target_area = "1_2_5_2" # 지하실 2층 / The Crypt Level 2
   text = "Logout ➞ {area}"
   refs = { area = "area:1_2_town" }
   icons = ["logout"]
@@ -203,12 +200,11 @@ id = "a2"
   quest = "a2q5"
 
   [[section.step]]
-  id = "a2.1_2_7.83d6f2"
-  target_area = "1_2_7" # 강변길 / The Riverways
+  id = "a2.1_2_town.be958e"
+  target_area = "1_2_town" # 숲 야영지 / The Forest Encampment
   text = "➞ {area}"
   refs = { area = "area:1_2_7" }
-  sub = ["Go"]
-  icons = ["dir_5"]
+  sub = ["Go ↙"]
 
   [[section.step]]
   id = "a2.1_2_7.d89dd0"
@@ -218,8 +214,8 @@ id = "a2"
   icons = ["waypoint"]
 
   [[section.step]]
-  id = "a2.1_2_9.f12bc1"
-  target_area = "1_2_9" # 서쪽 숲 / The Western Forest
+  id = "a2.1_2_7.f12bc1"
+  target_area = "1_2_7" # 강변길 / The Riverways
   text = "➞ {area}"
   refs = { area = "area:1_2_9" }
   sub = ["Follow the road"]
@@ -232,24 +228,23 @@ id = "a2"
   icons = ["waypoint"]
 
   [[section.step]]
-  id = "a2.1_2_10.79cea9"
-  target_area = "1_2_10" # 거미의 방 / The Weaver's Chambers
+  id = "a2.1_2_9.79cea9"
+  target_area = "1_2_9" # 서쪽 숲 / The Western Forest
   text = "➞ {area}"
   refs = { area = "area:1_2_10" }
   sub = ["Search the side of road opposite Waypoint"]
   icons = ["waypoint"]
 
   [[section.step]]
-  id = "a2.1_2_10.164fe8"
+  id = "a2.1_2_10.63a82d"
   target_area = "1_2_10" # 거미의 방 / The Weaver's Chambers
   text = "➞ The Weaver's Nest, kill {monster}, take Maligaro's Spike"
   refs = { monster = "monster:Metadata/Monsters/Spiders/SpiderBossWeaver" }
-  sub = ["Try go , if it's blocked go", "Recommended Level: 16"]
-  icons = ["dir_6", "dir_1"]
+  sub = ["Try go ←, if it's blocked go ↗", "Recommended Level: 16"]
 
   [[section.step]]
-  id = "a2.1_2_town.2ae909.3"
-  target_area = "1_2_town" # 숲 야영지 / The Forest Encampment
+  id = "a2.1_2_10.2ae909"
+  target_area = "1_2_10" # 거미의 방 / The Weaver's Chambers
   text = "Logout ➞ {area}"
   refs = { area = "area:1_2_town" }
   icons = ["logout"]
@@ -263,21 +258,20 @@ id = "a2"
   reward_offers = ["a2q4"]
 
   [[section.step]]
-  id = "a2.1_2_3.9b046f"
-  target_area = "1_2_3" # 갈림길 / The Crossroads
+  id = "a2.1_2_town.9b046f"
+  target_area = "1_2_town" # 숲 야영지 / The Forest Encampment
   when = { bandit = ["none"] }
   text = "Waypoint ➞ {area}"
   refs = { area = "area:1_2_3" }
   icons = ["waypoint"]
 
   [[section.step]]
-  id = "a2.1_2_4.42d165"
-  target_area = "1_2_4" # 부서진 다리 / The Broken Bridge
+  id = "a2.1_2_3.08b68e"
+  target_area = "1_2_3" # 갈림길 / The Crossroads
   when = { bandit = ["none"] }
   text = "➞ {area}"
   refs = { area = "area:1_2_4" }
-  sub = ["Go"]
-  icons = ["dir_1"]
+  sub = ["Go ↗"]
 
   [[section.step]]
   id = "a2.1_2_4.891fb8"
@@ -288,24 +282,24 @@ id = "a2"
   sub = ["Follow the road"]
 
   [[section.step]]
-  id = "a2.1_2_town.f5fd2e"
-  target_area = "1_2_town" # 숲 야영지 / The Forest Encampment
+  id = "a2.1_2_4.f5fd2e"
+  target_area = "1_2_4" # 부서진 다리 / The Broken Bridge
   when = { bandit = ["none"] }
   text = "Logout ➞ {area}"
   refs = { area = "area:1_2_town" }
   icons = ["logout"]
 
   [[section.step]]
-  id = "a2.1_2_7.72ee10"
-  target_area = "1_2_7" # 강변길 / The Riverways
+  id = "a2.1_2_town.72ee10"
+  target_area = "1_2_town" # 숲 야영지 / The Forest Encampment
   when = { bandit = ["none"] }
   text = "Waypoint ➞ {area}"
   refs = { area = "area:1_2_7" }
   icons = ["waypoint"]
 
   [[section.step]]
-  id = "a2.1_2_12.ea841e"
-  target_area = "1_2_12" # 습지대 / The Wetlands
+  id = "a2.1_2_7.ea841e"
+  target_area = "1_2_7" # 강변길 / The Riverways
   when = { bandit = ["none"] }
   text = "➞ {area}"
   refs = { area = "area:1_2_12" }
@@ -320,8 +314,8 @@ id = "a2"
   refs = { monster = "monster:Metadata/Monsters/BanditLeaderStrDex/BanditLeaderOak" }
 
   [[section.step]]
-  id = "a2.1_2_9.8241c2"
-  target_area = "1_2_9" # 서쪽 숲 / The Western Forest
+  id = "a2.1_2_12.8241c2"
+  target_area = "1_2_12" # 습지대 / The Wetlands
   when = { bandit = ["none"] }
   text = "Waypoint ➞ {area}"
   refs = { area = "area:1_2_9" }
@@ -329,22 +323,20 @@ id = "a2"
   icons = ["waypoint"]
 
   [[section.step]]
-  id = "a2.1_2_9.4adb69"
+  id = "a2.1_2_9.40f74e"
   target_area = "1_2_9" # 서쪽 숲 / The Western Forest
   when = { bandit = ["none"] }
   text = "Kill {monster}, take Alira's Amulet"
   refs = { monster = "monster:Metadata/Monsters/BanditLeaderInt/BanditLeaderAlira" }
-  sub = ["Go  look for the torch touching the road", "Follow the trail in the direction of the torch"]
-  icons = ["dir_4"]
+  sub = ["Go ↓ look for the torch touching the road", "Follow the trail in the direction of the torch"]
 
   [[section.step]]
-  id = "a2.1_2_9.f347b5"
+  id = "a2.1_2_9.8f6f4f"
   target_area = "1_2_9" # 서쪽 숲 / The Western Forest
   when = { bandit = ["none"] }
   text = "Kill {monster}"
   refs = { monster = "monster:Metadata/Monsters/Axis/Lieutenant/LieutenantLetter" }
-  sub = ["Follow the road"]
-  icons = ["dir_5"]
+  sub = ["Follow the road ↙"]
 
   [[section.step]]
   id = "a2.1_2_9.0526db"
@@ -353,8 +345,8 @@ id = "a2"
   text = "Take Thaumetic Emblem, activate Thaumetic Seal"
 
   [[section.step]]
-  id = "a2.1_2_town.f5fd2e.2"
-  target_area = "1_2_town" # 숲 야영지 / The Forest Encampment
+  id = "a2.1_2_9.f5fd2e"
+  target_area = "1_2_9" # 서쪽 숲 / The Western Forest
   when = { bandit = ["none"] }
   text = "Logout ➞ {area}"
   refs = { area = "area:1_2_town" }
@@ -369,8 +361,8 @@ id = "a2"
   quest = "a2q7"
 
   [[section.step]]
-  id = "a2.1_1_town.956756"
-  target_area = "1_1_town" # 라이온아이 초소 / Lioneye's Watch
+  id = "a2.1_2_town.956756"
+  target_area = "1_2_town" # 숲 야영지 / The Forest Encampment
   when = { bandit = ["none"] }
   text = "Waypoint ➞ {area}"
   refs = { area = "area:1_1_town" }
@@ -385,36 +377,35 @@ id = "a2"
   quest = "a1q9"
 
   [[section.step]]
-  id = "a2.1_2_12.77b149"
-  target_area = "1_2_12" # 습지대 / The Wetlands
+  id = "a2.1_1_town.77b149"
+  target_area = "1_1_town" # 라이온아이 초소 / Lioneye's Watch
   when = { bandit = ["none"] }
   text = "Waypoint ➞ {area}"
   refs = { area = "area:1_2_12" }
   icons = ["waypoint"]
 
   [[section.step]]
-  id = "a2.1_2_11.72db9d"
-  target_area = "1_2_11" # 바알 유적 / The Vaal Ruins
+  id = "a2.1_2_12.72db9d"
+  target_area = "1_2_12" # 습지대 / The Wetlands
   when = { bandit = ["none"] }
   text = "Poison the Tree Roots ➞ {area}"
   refs = { area = "area:1_2_11" }
 
   [[section.step]]
-  id = "a2.1_2_3.92878d"
-  target_area = "1_2_3" # 갈림길 / The Crossroads
+  id = "a2.1_2_11.92878d"
+  target_area = "1_2_11" # 바알 유적 / The Vaal Ruins
   when = { bandit = ["alira"] }
   text = "Waypoint ➞ {area}"
   refs = { area = "area:1_2_3" }
   icons = ["waypoint"]
 
   [[section.step]]
-  id = "a2.1_2_4.170b45"
-  target_area = "1_2_4" # 부서진 다리 / The Broken Bridge
+  id = "a2.1_2_3.73f3c9"
+  target_area = "1_2_3" # 갈림길 / The Crossroads
   when = { bandit = ["alira"] }
   text = "➞ {area}"
   refs = { area = "area:1_2_4" }
-  sub = ["Go"]
-  icons = ["dir_1"]
+  sub = ["Go ↗"]
 
   [[section.step]]
   id = "a2.1_2_4.0cddce"
@@ -425,24 +416,24 @@ id = "a2"
   sub = ["Follow the road"]
 
   [[section.step]]
-  id = "a2.1_2_town.bd761c"
-  target_area = "1_2_town" # 숲 야영지 / The Forest Encampment
+  id = "a2.1_2_4.bd761c"
+  target_area = "1_2_4" # 부서진 다리 / The Broken Bridge
   when = { bandit = ["alira"] }
   text = "Logout ➞ {area}"
   refs = { area = "area:1_2_town" }
   icons = ["logout"]
 
   [[section.step]]
-  id = "a2.1_2_7.e113a2"
-  target_area = "1_2_7" # 강변길 / The Riverways
+  id = "a2.1_2_town.e113a2"
+  target_area = "1_2_town" # 숲 야영지 / The Forest Encampment
   when = { bandit = ["alira"] }
   text = "Waypoint ➞ {area}"
   refs = { area = "area:1_2_7" }
   icons = ["waypoint"]
 
   [[section.step]]
-  id = "a2.1_2_12.8d4a64"
-  target_area = "1_2_12" # 습지대 / The Wetlands
+  id = "a2.1_2_7.8d4a64"
+  target_area = "1_2_7" # 강변길 / The Riverways
   when = { bandit = ["alira"] }
   text = "➞ {area}"
   refs = { area = "area:1_2_12" }
@@ -457,8 +448,8 @@ id = "a2"
   refs = { monster = "monster:Metadata/Monsters/BanditLeaderStrDex/BanditLeaderOak" }
 
   [[section.step]]
-  id = "a2.1_2_9.6ca2b5"
-  target_area = "1_2_9" # 서쪽 숲 / The Western Forest
+  id = "a2.1_2_12.6ca2b5"
+  target_area = "1_2_12" # 습지대 / The Wetlands
   when = { bandit = ["alira"] }
   text = "Waypoint ➞ {area}"
   refs = { area = "area:1_2_9" }
@@ -466,22 +457,20 @@ id = "a2"
   icons = ["waypoint"]
 
   [[section.step]]
-  id = "a2.1_2_9.357607"
+  id = "a2.1_2_9.46fb56"
   target_area = "1_2_9" # 서쪽 숲 / The Western Forest
   when = { bandit = ["alira"] }
   text = "Help {monster}, take The Apex"
   refs = { monster = "monster:Metadata/Monsters/BanditLeaderInt/BanditLeaderAlira" }
-  sub = ["Go  look for the torch touching the road", "Follow the trail in the direction of the torch"]
-  icons = ["dir_4"]
+  sub = ["Go ↓ look for the torch touching the road", "Follow the trail in the direction of the torch"]
 
   [[section.step]]
-  id = "a2.1_2_9.a0c55f"
+  id = "a2.1_2_9.bcbbbb"
   target_area = "1_2_9" # 서쪽 숲 / The Western Forest
   when = { bandit = ["alira"] }
   text = "Kill {monster}"
   refs = { monster = "monster:Metadata/Monsters/Axis/Lieutenant/LieutenantLetter" }
-  sub = ["Follow the road"]
-  icons = ["dir_5"]
+  sub = ["Follow the road ↙"]
 
   [[section.step]]
   id = "a2.1_2_9.02914a"
@@ -490,16 +479,16 @@ id = "a2"
   text = "Take Thaumetic Emblem, activate Thaumetic Seal"
 
   [[section.step]]
-  id = "a2.1_2_town.bd761c.2"
-  target_area = "1_2_town" # 숲 야영지 / The Forest Encampment
+  id = "a2.1_2_9.bd761c"
+  target_area = "1_2_9" # 서쪽 숲 / The Western Forest
   when = { bandit = ["alira"] }
   text = "Logout ➞ {area}"
   refs = { area = "area:1_2_town" }
   icons = ["logout"]
 
   [[section.step]]
-  id = "a2.1_1_town.c9eabd"
-  target_area = "1_1_town" # 라이온아이 초소 / Lioneye's Watch
+  id = "a2.1_2_town.c9eabd"
+  target_area = "1_2_town" # 숲 야영지 / The Forest Encampment
   when = { bandit = ["alira"] }
   text = "Waypoint ➞ {area}"
   refs = { area = "area:1_1_town" }
@@ -514,31 +503,31 @@ id = "a2"
   quest = "a1q9"
 
   [[section.step]]
-  id = "a2.1_2_12.fa2396"
-  target_area = "1_2_12" # 습지대 / The Wetlands
+  id = "a2.1_1_town.fa2396"
+  target_area = "1_1_town" # 라이온아이 초소 / Lioneye's Watch
   when = { bandit = ["alira"] }
   text = "Waypoint ➞ {area}"
   refs = { area = "area:1_2_12" }
   icons = ["waypoint"]
 
   [[section.step]]
-  id = "a2.1_2_11.6bd1a2"
-  target_area = "1_2_11" # 바알 유적 / The Vaal Ruins
+  id = "a2.1_2_12.6bd1a2"
+  target_area = "1_2_12" # 습지대 / The Wetlands
   when = { bandit = ["alira"] }
   text = "Poison the Tree Roots ➞ {area}"
   refs = { area = "area:1_2_11" }
 
   [[section.step]]
-  id = "a2.1_2_7.4ae03d"
-  target_area = "1_2_7" # 강변길 / The Riverways
+  id = "a2.1_2_11.4ae03d"
+  target_area = "1_2_11" # 바알 유적 / The Vaal Ruins
   when = { bandit = ["kraityn"] }
   text = "Waypoint ➞ {area}"
   refs = { area = "area:1_2_7" }
   icons = ["waypoint"]
 
   [[section.step]]
-  id = "a2.1_2_12.8a87a4"
-  target_area = "1_2_12" # 습지대 / The Wetlands
+  id = "a2.1_2_7.8a87a4"
+  target_area = "1_2_7" # 강변길 / The Riverways
   when = { bandit = ["kraityn"] }
   text = "➞ {area}"
   refs = { area = "area:1_2_12" }
@@ -553,8 +542,8 @@ id = "a2"
   refs = { monster = "monster:Metadata/Monsters/BanditLeaderStrDex/BanditLeaderOak" }
 
   [[section.step]]
-  id = "a2.1_2_9.e74197"
-  target_area = "1_2_9" # 서쪽 숲 / The Western Forest
+  id = "a2.1_2_12.e74197"
+  target_area = "1_2_12" # 습지대 / The Wetlands
   when = { bandit = ["kraityn"] }
   text = "Waypoint ➞ {area}"
   refs = { area = "area:1_2_9" }
@@ -562,22 +551,20 @@ id = "a2"
   icons = ["waypoint"]
 
   [[section.step]]
-  id = "a2.1_2_9.0fcdb1"
+  id = "a2.1_2_9.a14a53"
   target_area = "1_2_9" # 서쪽 숲 / The Western Forest
   when = { bandit = ["kraityn"] }
   text = "Kill {monster}, take Alira's Amulet"
   refs = { monster = "monster:Metadata/Monsters/BanditLeaderInt/BanditLeaderAlira" }
-  sub = ["Go  look for the torch touching the road", "Follow the trail in the direction of the torch"]
-  icons = ["dir_4"]
+  sub = ["Go ↓ look for the torch touching the road", "Follow the trail in the direction of the torch"]
 
   [[section.step]]
-  id = "a2.1_2_9.249d7c"
+  id = "a2.1_2_9.979ec0"
   target_area = "1_2_9" # 서쪽 숲 / The Western Forest
   when = { bandit = ["kraityn"] }
   text = "Kill {monster}"
   refs = { monster = "monster:Metadata/Monsters/Axis/Lieutenant/LieutenantLetter" }
-  sub = ["Follow the road"]
-  icons = ["dir_5"]
+  sub = ["Follow the road ↙"]
 
   [[section.step]]
   id = "a2.1_2_9.73bc29"
@@ -586,16 +573,16 @@ id = "a2"
   text = "Take Thaumetic Emblem, activate Thaumetic Seal"
 
   [[section.step]]
-  id = "a2.1_2_town.abc7b6"
-  target_area = "1_2_town" # 숲 야영지 / The Forest Encampment
+  id = "a2.1_2_9.abc7b6"
+  target_area = "1_2_9" # 서쪽 숲 / The Western Forest
   when = { bandit = ["kraityn"] }
   text = "Logout ➞ {area}"
   refs = { area = "area:1_2_town" }
   icons = ["logout"]
 
   [[section.step]]
-  id = "a2.1_1_town.bf74d8"
-  target_area = "1_1_town" # 라이온아이 초소 / Lioneye's Watch
+  id = "a2.1_2_town.bf74d8"
+  target_area = "1_2_town" # 숲 야영지 / The Forest Encampment
   when = { bandit = ["kraityn"] }
   text = "Waypoint ➞ {area}"
   refs = { area = "area:1_1_town" }
@@ -610,21 +597,20 @@ id = "a2"
   quest = "a1q9"
 
   [[section.step]]
-  id = "a2.1_2_3.c7e34b"
-  target_area = "1_2_3" # 갈림길 / The Crossroads
+  id = "a2.1_1_town.c7e34b"
+  target_area = "1_1_town" # 라이온아이 초소 / Lioneye's Watch
   when = { bandit = ["kraityn"] }
   text = "Waypoint ➞ {area}"
   refs = { area = "area:1_2_3" }
   icons = ["waypoint"]
 
   [[section.step]]
-  id = "a2.1_2_4.d0d714"
-  target_area = "1_2_4" # 부서진 다리 / The Broken Bridge
+  id = "a2.1_2_3.3d465c"
+  target_area = "1_2_3" # 갈림길 / The Crossroads
   when = { bandit = ["kraityn"] }
   text = "➞ {area}"
   refs = { area = "area:1_2_4" }
-  sub = ["Go"]
-  icons = ["dir_1"]
+  sub = ["Go ↗"]
 
   [[section.step]]
   id = "a2.1_2_4.269985"
@@ -635,44 +621,43 @@ id = "a2"
   sub = ["Follow the road"]
 
   [[section.step]]
-  id = "a2.1_1_town.462bd4"
-  target_area = "1_1_town" # 라이온아이 초소 / Lioneye's Watch
+  id = "a2.1_2_4.462bd4"
+  target_area = "1_2_4" # 부서진 다리 / The Broken Bridge
   when = { bandit = ["kraityn"] }
   text = "Logout ➞ {area}"
   refs = { area = "area:1_1_town" }
   icons = ["logout"]
 
   [[section.step]]
-  id = "a2.1_2_12.61e147"
-  target_area = "1_2_12" # 습지대 / The Wetlands
+  id = "a2.1_1_town.61e147"
+  target_area = "1_1_town" # 라이온아이 초소 / Lioneye's Watch
   when = { bandit = ["kraityn"] }
   text = "Waypoint ➞ {area}"
   refs = { area = "area:1_2_12" }
   icons = ["waypoint"]
 
   [[section.step]]
-  id = "a2.1_2_11.70bd6a"
-  target_area = "1_2_11" # 바알 유적 / The Vaal Ruins
+  id = "a2.1_2_12.70bd6a"
+  target_area = "1_2_12" # 습지대 / The Wetlands
   when = { bandit = ["kraityn"] }
   text = "Poison the Tree Roots ➞ {area}"
   refs = { area = "area:1_2_11" }
 
   [[section.step]]
-  id = "a2.1_2_3.13829f"
-  target_area = "1_2_3" # 갈림길 / The Crossroads
+  id = "a2.1_2_11.13829f"
+  target_area = "1_2_11" # 바알 유적 / The Vaal Ruins
   when = { bandit = ["oak"] }
   text = "Waypoint ➞ {area}"
   refs = { area = "area:1_2_3" }
   icons = ["waypoint"]
 
   [[section.step]]
-  id = "a2.1_2_4.cb3fcf"
-  target_area = "1_2_4" # 부서진 다리 / The Broken Bridge
+  id = "a2.1_2_3.0c882b"
+  target_area = "1_2_3" # 갈림길 / The Crossroads
   when = { bandit = ["oak"] }
   text = "➞ {area}"
   refs = { area = "area:1_2_4" }
-  sub = ["Go"]
-  icons = ["dir_1"]
+  sub = ["Go ↗"]
 
   [[section.step]]
   id = "a2.1_2_4.156ad1"
@@ -683,38 +668,36 @@ id = "a2"
   sub = ["Follow the road"]
 
   [[section.step]]
-  id = "a2.1_2_town.6ba8ce"
-  target_area = "1_2_town" # 숲 야영지 / The Forest Encampment
+  id = "a2.1_2_4.6ba8ce"
+  target_area = "1_2_4" # 부서진 다리 / The Broken Bridge
   when = { bandit = ["oak"] }
   text = "Logout ➞ {area}"
   refs = { area = "area:1_2_town" }
   icons = ["logout"]
 
   [[section.step]]
-  id = "a2.1_2_9.4dc2d9"
-  target_area = "1_2_9" # 서쪽 숲 / The Western Forest
+  id = "a2.1_2_town.4dc2d9"
+  target_area = "1_2_town" # 숲 야영지 / The Forest Encampment
   when = { bandit = ["oak"] }
   text = "Waypoint ➞ {area}"
   refs = { area = "area:1_2_9" }
   icons = ["waypoint"]
 
   [[section.step]]
-  id = "a2.1_2_9.f4e7e1"
+  id = "a2.1_2_9.67cd51"
   target_area = "1_2_9" # 서쪽 숲 / The Western Forest
   when = { bandit = ["oak"] }
   text = "Kill {monster}, take Alira's Amulet"
   refs = { monster = "monster:Metadata/Monsters/BanditLeaderInt/BanditLeaderAlira" }
-  sub = ["Go  look for the torch touching the road", "Follow the trail in the direction of the torch"]
-  icons = ["dir_4"]
+  sub = ["Go ↓ look for the torch touching the road", "Follow the trail in the direction of the torch"]
 
   [[section.step]]
-  id = "a2.1_2_9.16000e"
+  id = "a2.1_2_9.d0a5b1"
   target_area = "1_2_9" # 서쪽 숲 / The Western Forest
   when = { bandit = ["oak"] }
   text = "Kill {monster}"
   refs = { monster = "monster:Metadata/Monsters/Axis/Lieutenant/LieutenantLetter" }
-  sub = ["Follow the road"]
-  icons = ["dir_5"]
+  sub = ["Follow the road ↙"]
 
   [[section.step]]
   id = "a2.1_2_9.e0ff46"
@@ -723,16 +706,16 @@ id = "a2"
   text = "Take Thaumetic Emblem, activate Thaumetic Seal"
 
   [[section.step]]
-  id = "a2.1_2_town.6ba8ce.2"
-  target_area = "1_2_town" # 숲 야영지 / The Forest Encampment
+  id = "a2.1_2_9.6ba8ce"
+  target_area = "1_2_9" # 서쪽 숲 / The Western Forest
   when = { bandit = ["oak"] }
   text = "Logout ➞ {area}"
   refs = { area = "area:1_2_town" }
   icons = ["logout"]
 
   [[section.step]]
-  id = "a2.1_1_town.b15db9"
-  target_area = "1_1_town" # 라이온아이 초소 / Lioneye's Watch
+  id = "a2.1_2_town.b15db9"
+  target_area = "1_2_town" # 숲 야영지 / The Forest Encampment
   when = { bandit = ["oak"] }
   text = "Waypoint ➞ {area}"
   refs = { area = "area:1_1_town" }
@@ -747,16 +730,16 @@ id = "a2"
   quest = "a1q9"
 
   [[section.step]]
-  id = "a2.1_2_7.9f4416"
-  target_area = "1_2_7" # 강변길 / The Riverways
+  id = "a2.1_1_town.9f4416"
+  target_area = "1_1_town" # 라이온아이 초소 / Lioneye's Watch
   when = { bandit = ["oak"] }
   text = "Waypoint ➞ {area}"
   refs = { area = "area:1_2_7" }
   icons = ["waypoint"]
 
   [[section.step]]
-  id = "a2.1_2_12.1eb8a3"
-  target_area = "1_2_12" # 습지대 / The Wetlands
+  id = "a2.1_2_7.1eb8a3"
+  target_area = "1_2_7" # 강변길 / The Riverways
   when = { bandit = ["oak"] }
   text = "➞ {area}"
   refs = { area = "area:1_2_12" }
@@ -771,23 +754,23 @@ id = "a2"
   refs = { monster = "monster:Metadata/Monsters/BanditLeaderStrDex/BanditLeaderOak" }
 
   [[section.step]]
-  id = "a2.1_2_11.8d2f3f"
-  target_area = "1_2_11" # 바알 유적 / The Vaal Ruins
+  id = "a2.1_2_12.8d2f3f"
+  target_area = "1_2_12" # 습지대 / The Wetlands
   when = { bandit = ["oak"] }
   text = "Poison the Tree Roots ➞ {area}"
   refs = { area = "area:1_2_11" }
   sub = ["Search opposite direction of the encampment entrance"]
 
   [[section.step]]
-  id = "a2.1_2_8.f436b4"
-  target_area = "1_2_8" # 북쪽 숲 / The Northern Forest
+  id = "a2.1_2_11.f436b4"
+  target_area = "1_2_11" # 바알 유적 / The Vaal Ruins
   text = "➞ {area}"
   refs = { area = "area:1_2_8" }
   sub = ["S shape or L shape leads to exit"]
 
   [[section.step]]
-  id = "a2.1_2_14_2.32f465"
-  target_area = "1_2_14_2" # 암굴 / The Caverns
+  id = "a2.1_2_8.32f465"
+  target_area = "1_2_8" # 북쪽 숲 / The Northern Forest
   text = "➞ {area}"
   refs = { area = "area:1_2_14_2" }
 
@@ -798,8 +781,8 @@ id = "a2"
   icons = ["crafting"]
 
   [[section.step]]
-  id = "a2.1_2_14_3.2293fe"
-  target_area = "1_2_14_3" # 고대 피라미드 / The Ancient Pyramid
+  id = "a2.1_2_14_2.2293fe"
+  target_area = "1_2_14_2" # 암굴 / The Caverns
   text = "➞ {area}"
   refs = { area = "area:1_2_14_3" }
 

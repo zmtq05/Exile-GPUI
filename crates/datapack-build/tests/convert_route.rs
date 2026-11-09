@@ -21,6 +21,7 @@ fn route(parts: Value) -> RouteJson {
 fn convert(r: &RouteJson) -> (String, Vec<String>) {
     convert_act(
         r,
+        None,
         &names(),
         &rewards(),
         &BTreeMap::new(),
@@ -97,6 +98,24 @@ fn identical_steps_get_suffix() {
         g.sections[0].steps[1].id.0,
         format!("{}.2", g.sections[0].steps[0].id)
     );
+}
+#[test]
+fn act_start_transition_belongs_to_previous_act_area() {
+    let mut r = route(json!(["➞ ", {"type":"enter","areaId":"1_1_town"}]));
+    r.lines[0].area_after = "1_1_town".into();
+    let (out, _) = convert_act(
+        &r,
+        Some(&"1_1_1".into()),
+        &names(),
+        &rewards(),
+        &BTreeMap::new(),
+        &Exceptions::default(),
+    )
+    .unwrap();
+    let g = parse_file(Path::new("act-1.toml"), &out).unwrap();
+    let step = &g.sections[0].steps[0];
+    assert_eq!(step.target_area.as_ref().unwrap().as_str(), "1_1_1");
+    assert!(step.id.0.starts_with("a1.1_1_1."));
 }
 #[test]
 fn fragment_table() {
@@ -201,7 +220,7 @@ fn fragment_table() {
             None,
             vec!["crafting"],
         ),
-        (json!({"type":"dir","dirIndex":6}), "", None, vec!["dir_6"]),
+        (json!({"type":"dir","dirIndex":6}), "←", None, vec![]),
     ];
     for (fragment, text, reference, icons) in cases {
         let r = route(json!([fragment]));
@@ -234,6 +253,7 @@ fn unsupported_fragment_fails() {
         assert!(
             convert_act(
                 &route(json!([fragment])),
+                None,
                 &names(),
                 &rewards(),
                 &BTreeMap::new(),
@@ -286,8 +306,8 @@ fn converted_toml_parses() {
     assert_eq!(
         g.sections[0].steps[10].sub,
         [
-            "Go",
-            "If you find a ledge, turn around and go",
+            "Go ←",
+            "If you find a ledge, turn around and go →",
             "Recommended Level: 4"
         ]
     );
@@ -310,6 +330,7 @@ fn unknown_offer_fails() {
     assert!(
         convert_act(
             &route(json!([{"type":"quest","questId":"a1q1","rewardOffers":["missing"]}])),
+            None,
             &names(),
             &rewards(),
             &BTreeMap::new(),
@@ -335,6 +356,7 @@ fn bosses_disambiguate_monsters() {
     )]);
     let (out, warnings) = convert_act(
         &route(json!([{"type":"kill","value":"Hillock"}])),
+        None,
         &n,
         &rewards(),
         &bosses,
@@ -430,6 +452,7 @@ fn name_comments_replace_control_characters_except_tab() {
     name.ko = "a\u{0}\u{1}\u{7f}\u{85}\r\n\tb".into();
     let (out, _) = convert_act(
         &route(json!(["Text"])),
+        None,
         &n,
         &rewards(),
         &BTreeMap::new(),

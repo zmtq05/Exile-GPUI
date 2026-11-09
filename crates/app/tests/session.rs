@@ -38,9 +38,9 @@ fn action(s: &mut Session, key: ActionKey, phase: ActionPhase) {
 }
 
 #[test]
-fn n_short_actions_move_n_steps() {
+fn n_short_actions_move_n_pages() {
     let mut s = session(true);
-    for _ in 0..10 {
+    for _ in 0..7 {
         action(&mut s, ActionKey::GuideNext, ActionPhase::Short);
     }
     assert_eq!(s.displayed().step_id, "a1-012");
@@ -61,7 +61,7 @@ fn long_actions() {
 #[test]
 fn area_event_moves() {
     let mut s = session(true);
-    // The town is not immediately after max, so only display advances.
+    // The town page directly follows the max page, so both positions advance.
     s.apply_log(
         &LogEvent::AreaGenerated {
             level: 1,
@@ -69,8 +69,7 @@ fn area_event_moves() {
         },
         3000,
     );
-    assert_eq!(s.max_and_display(), ("a1-001".into(), "a1-003".into()));
-    // Forward search starts from display and counts area segments, not steps.
+    assert_eq!(s.max_and_display(), ("a1-003".into(), "a1-003".into()));
     s.apply_log(
         &LogEvent::AreaGenerated {
             level: 3,
@@ -164,13 +163,22 @@ fn save_only_when_dirty_and_writable() {
 }
 
 #[test]
-fn displayed_uses_korean_names() {
+fn displayed_page_groups_area_steps_with_korean_names() {
     let mut s = session(true);
-    assert_eq!(s.displayed().text, "Kill 힐록 and head for the exit.");
-    assert_eq!(s.displayed().target_area.as_deref(), Some("황혼의 해안"));
+    let page = s.displayed();
+    let texts: Vec<_> = page.lines.iter().map(|line| line.text.as_str()).collect();
+    assert_eq!(
+        texts,
+        [
+            "Kill 힐록 and head for the exit.",
+            "Follow the beach to 라이온아이 초소."
+        ]
+    );
+    assert_eq!(page.lines[1].sub.len(), 2);
+    assert_eq!(page.target_area.as_deref(), Some("황혼의 해안"));
     action(&mut s, ActionKey::GuideNext, ActionPhase::Short);
-    assert_eq!(s.displayed().text, "Follow the beach to 라이온아이 초소.");
-    assert_eq!(s.displayed().sub.len(), 2);
+    assert_eq!(s.displayed().step_id, "a1-003");
+    assert_eq!(s.displayed().lines.len(), 3);
 }
 
 #[test]

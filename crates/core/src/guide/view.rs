@@ -1,6 +1,7 @@
 //! 가이드 전체(`Guide`), 파일 읽기, 조건에 맞는 단계 목록.
 
 use std::fs;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use super::conditions::Conditions;
@@ -100,4 +101,20 @@ pub fn visible_steps<'a>(guide: &'a Guide, c: &Conditions) -> Vec<VisibleStep<'a
         }
     }
     out
+}
+
+/// `i`가 든 페이지의 범위. 페이지는 `target_area`가 같은 보이는 단계가 이어진 묶음이고,
+/// 화면에 한 번에 보이며 진행과 수동 이동의 단위다. 변환기는 지역을 떠나는 줄(`➞ 다음 지역`)을
+/// 떠나는 지역에 두므로, 한 페이지는 "그 지역에서 할 일 + 다음 지역으로 가기"가 된다.
+pub fn page(view: &[VisibleStep<'_>], i: usize) -> Range<usize> {
+    let area = &view[i].step.target_area;
+    let start = view[..i]
+        .iter()
+        .rposition(|v| &v.step.target_area != area)
+        .map_or(0, |p| p + 1);
+    let end = view[i..]
+        .iter()
+        .position(|v| &v.step.target_area != area)
+        .map_or(view.len(), |p| i + p);
+    start..end
 }

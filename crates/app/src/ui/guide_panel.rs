@@ -1,9 +1,13 @@
-//! 버튼마다 독립적인 판정기와 취소 가능한 마감 작업을 둔다.
+//! 버튼마다 독립적인 판정기와 취소 가능한 마감 작업을 둔다. 본문이 창보다 길면 버튼 줄에
+//! "더 있음"을 보이고 휠로 넘긴다. 페이지가 바뀌면 맨 위로 돌아간다.
 use std::time::Duration;
 
 use exile_core::input::{Action, ActionKey, KeyMachine, RawKey};
 use exile_platform::hook::tick_ms;
-use gpui::{Context, Entity, MouseButton, Subscription, Task, Window, div, prelude::*};
+use gpui::{
+    Context, Entity, MouseButton, Pixels, Point, ScrollHandle, Subscription, Task, Window, div,
+    prelude::*,
+};
 
 use super::{SessionModel, icons, theme};
 use crate::session::PatchState;
@@ -13,6 +17,10 @@ pub struct GuidePanel {
     prev: KeyMachine,
     next: KeyMachine,
     help_down: bool,
+    scroll: ScrollHandle,
+    shown_step: String,
+    // 직전 그리기에서 잰 넘침 크기. 레이아웃은 그리기 뒤에 정해지므로 다음 프레임에 비교한다.
+    seen_max: Pixels,
     // 두 슬롯만 재사용한다. 누름을 반복해도 완료 작업이 쌓이지 않는다.
     _timers: Vec<Task<()>>,
     _subscription: Subscription,
@@ -26,6 +34,9 @@ impl GuidePanel {
             prev: KeyMachine::new(ActionKey::GuidePrev, long_press_ms),
             next: KeyMachine::new(ActionKey::GuideNext, long_press_ms),
             help_down: false,
+            scroll: ScrollHandle::new(),
+            shown_step: String::new(),
+            seen_max: Pixels::ZERO,
             _timers: vec![Task::ready(()), Task::ready(())],
             _subscription: subscription,
         }
@@ -116,6 +127,19 @@ impl Render for GuidePanel {
             model.session.patch_state(),
             PatchState::DifferentMinor { .. }
         );
+        if step.step_id != self.shown_step {
+            self.scroll.set_offset(Point::default());
+            self.shown_step.clone_from(&step.step_id);
+        }
+        let max = self.scroll.max_offset().y;
+        let more_below = max > Pixels::ZERO && -self.scroll.offset().y < max - gpui::px(1.0);
+        cx.on_next_frame(window, |view, _, cx| {
+            let max = view.scroll.max_offset().y;
+            if max != view.seen_max {
+                view.seen_max = max;
+                cx.notify();
+            }
+        });
         let mut body = div()
             .id("guide-content")
             .flex()
@@ -123,26 +147,28 @@ impl Render for GuidePanel {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
+            .track_scroll(&self.scroll)
             .gap(theme::px(theme::GAP, scale));
-        body = body
-            .child(format!("{}막", step.act))
-            .child(step.text)
-            .children(
-                step.sub
-                    .into_iter()
-                    .map(|text| div().text_color(theme::MUTED_TEXT).child(text)),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap(theme::px(theme::GAP, scale))
-                    .children(
-                        step.icons
-                            .into_iter()
-                            .map(|kind| icons::icon(kind, theme::px(20.0, scale), theme::ACCENT)),
-                    ),
-            );
+        for line in step.lines {
+            body = body
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(theme::px(theme::GAP, scale))
+                        .children(
+                            line.icons.into_iter().map(|kind| {
+                                icons::icon(kind, theme::px(20.0, scale), theme::ACCENT)
+                            }),
+                        )
+                        .child(div().flex_1().min_w_0().child(line.text)),
+                )
+                .children(
+                    line.sub
+                        .into_iter()
+                        .map(|text| div().text_color(theme::MUTED_TEXT).child(text)),
+                );
+        }
         if let Some(level) = step.recommended_level {
             body = body.child(format!("권장 레벨: {level}"));
         }
@@ -172,7 +198,7 @@ impl Render for GuidePanel {
                         .child(label)
                 })))
                 .child(div().text_color(theme::MUTED_TEXT).child(
-                    "F3 / <: 짧게 이전 단계, 길게 가이드 처음. F4 / >: 짧게 다음 단계, 길게 표시 위치 뒤의 현재 지역 첫 단계로 빨리 넘기기."
+                    "F3 / <: 짧게 이전 페이지, 길게 가이드 처음. F4 / >: 짧게 다음 페이지, 길게 표시 위치 뒤의 현재 지역 첫 페이지로 빨리 넘기기. 마우스 휠: 긴 페이지 넘기기."
                 ));
         }
         let mut panel = super::panel(scale);
@@ -187,6 +213,8 @@ impl Render for GuidePanel {
         panel.child(body).child(
             div()
                 .flex()
+                .flex_shrink_0()
+                .items_center()
                 .gap(theme::px(theme::GAP, scale))
                 .child(self.navigation(false, scale, cx))
                 .child(
@@ -219,7 +247,12 @@ impl Render for GuidePanel {
                             }),
                         ),
                 )
-                .child(self.navigation(true, scale, cx)),
+                .child(self.navigation(true, scale, cx))
+                .child(div().flex_1())
+                .when(more_below, |row| {
+                    row.child(div().text_color(theme::ACCENT).child("▼ 더 있음"))
+                })
+                .child(format!("{}막", step.act)),
         )
     }
 }

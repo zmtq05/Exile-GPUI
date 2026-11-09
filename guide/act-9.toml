@@ -7,30 +7,30 @@ datapack_min = "3.29"
 id = "a9"
 
   [[section.step]]
-  id = "a9.2_9_town.dfa11d"
-  target_area = "2_9_town" # 하이게이트 / Highgate
+  id = "a9.2_8_town.dfa11d"
+  target_area = "2_8_town" # 사안 야영지 / The Sarn Encampment
   text = "Waypoint ➞ {area}"
   refs = { area = "area:2_9_town" }
   icons = ["waypoint"]
 
   [[section.step]]
-  id = "a9.2_9_2.62ba22"
-  target_area = "2_9_2" # 비탈 / The Descent
+  id = "a9.2_9_town.62ba22"
+  target_area = "2_9_town" # 하이게이트 / Highgate
   text = "➞ {area}"
   refs = { area = "area:2_9_2" }
 
   [[section.step]]
-  id = "a9.2_9_3.0f0715"
-  target_area = "2_9_3" # 바스티리 사막 / The Vastiri Desert
+  id = "a9.2_9_2.0f0715"
+  target_area = "2_9_2" # 비탈 / The Descent
   text = "➞ {area}"
   refs = { area = "area:2_9_3" }
 
   [[section.step]]
-  id = "a9.2_9_3.4ae68e"
+  id = "a9.2_9_3.249160"
   target_area = "2_9_3" # 바스티리 사막 / The Vastiri Desert
   text = "Get Waypoint"
-  sub = ["Go"]
-  icons = ["waypoint", "dir_2"]
+  sub = ["Go →"]
+  icons = ["waypoint"]
 
   [[section.step]]
   id = "a9.2_9_3.1f7f39"
@@ -44,33 +44,31 @@ id = "a9"
   text = "Find and take The Storm Blade"
 
   [[section.step]]
-  id = "a9.2_9_5.b5c5b9"
-  target_area = "2_9_5" # 구릉 / The Foothills
+  id = "a9.2_9_3.ca8f45"
+  target_area = "2_9_3" # 바스티리 사막 / The Vastiri Desert
   text = "➞ {area}"
   refs = { area = "area:2_9_5" }
-  sub = ["Go"]
-  icons = ["dir_7"]
+  sub = ["Go ↖"]
 
   [[section.step]]
-  id = "a9.2_9_5.9f16ec"
+  id = "a9.2_9_5.cd4164"
   target_area = "2_9_5" # 구릉 / The Foothills
   text = "Get Waypoint"
-  sub = ["Go  until you find the cliff", "Go"]
-  icons = ["waypoint", "dir_1", "dir_7"]
+  sub = ["Go ↗ until you find the cliff", "Go ↖"]
+  icons = ["waypoint"]
 
   [[section.step]]
-  id = "a9.2_9_6.6a55b4"
-  target_area = "2_9_6" # 끓어오르는 호수 / The Boiling Lake
+  id = "a9.2_9_5.6a55b4"
+  target_area = "2_9_5" # 구릉 / The Foothills
   text = "➞ {area}"
   refs = { area = "area:2_9_6" }
 
   [[section.step]]
-  id = "a9.2_9_6.c28097"
+  id = "a9.2_9_6.e80146"
   target_area = "2_9_6" # 끓어오르는 호수 / The Boiling Lake
   text = "Find and Kill {monster}, take Basilisk Acid"
   refs = { monster = "monster:Metadata/Monsters/GemMonster/IguanaBossPhoenix" }
-  sub = ["Go  look for petrified soldiers"]
-  icons = ["dir_1"]
+  sub = ["Go ↗ look for petrified soldiers"]
 
   [[section.step]]
   id = "a9.2_9_6.9893e8"
@@ -79,8 +77,8 @@ id = "a9"
   icons = ["crafting"]
 
   [[section.step]]
-  id = "a9.2_9_town.e78eda"
-  target_area = "2_9_town" # 하이게이트 / Highgate
+  id = "a9.2_9_6.e78eda"
+  target_area = "2_9_6" # 끓어오르는 호수 / The Boiling Lake
   text = "Logout ➞ {area}"
   refs = { area = "area:2_9_town" }
   icons = ["logout"]
@@ -105,19 +103,18 @@ id = "a9"
   quest = "a9q5"
 
   [[section.step]]
-  id = "a9.2_9_3.691d6f"
-  target_area = "2_9_3" # 바스티리 사막 / The Vastiri Desert
+  id = "a9.2_9_town.691d6f"
+  target_area = "2_9_town" # 하이게이트 / Highgate
   text = "Waypoint ➞ {area}"
   refs = { area = "area:2_9_3" }
   icons = ["waypoint"]
 
   [[section.step]]
-  id = "a9.2_9_4.a4cef5"
-  target_area = "2_9_4" # 오아시스 / The Oasis
+  id = "a9.2_9_3.2e569d"
+  target_area = "2_9_3" # 바스티리 사막 / The Vastiri Desert
   text = "➞ {area}"
   refs = { area = "area:2_9_4" }
-  sub = ["Go"]
-  icons = ["dir_1"]
+  sub = ["Go ↗"]
 
   [[section.step]]
   id = "a9.2_9_4.c5d8c5"
@@ -125,8 +122,8 @@ id = "a9"
   text = "➞ The Sand Pit, kill Shakari, Queen of the Sands"
 
   [[section.step]]
-  id = "a9.2_9_town.e78eda.2"
-  target_area = "2_9_town" # 하이게이트 / Highgate
+  id = "a9.2_9_4.e78eda"
+  target_area = "2_9_4" # 오아시스 / The Oasis
   text = "Logout ➞ {area}"
   refs = { area = "area:2_9_town" }
   icons = ["logout"]
@@ -139,19 +136,18 @@ id = "a9"
   quest = "a9q5"
 
   [[section.step]]
-  id = "a9.2_9_5.8e34b6"
-  target_area = "2_9_5" # 구릉 / The Foothills
+  id = "a9.2_9_town.8e34b6"
+  target_area = "2_9_town" # 하이게이트 / Highgate
   text = "Waypoint ➞ {area}"
   refs = { area = "area:2_9_5" }
   icons = ["waypoint"]
 
   [[section.step]]
-  id = "a9.2_9_7.6220a4"
-  target_area = "2_9_7" # 터널 / The Tunnel
+  id = "a9.2_9_5.ce6913"
+  target_area = "2_9_5" # 구릉 / The Foothills
   text = "➞ {area}"
   refs = { area = "area:2_9_7" }
-  sub = ["Go"]
-  icons = ["dir_7"]
+  sub = ["Go ↖"]
 
   [[section.step]]
   id = "a9.2_9_7.0cbf72"
@@ -169,17 +165,17 @@ id = "a9"
   icons = ["crafting"]
 
   [[section.step]]
-  id = "a9.2_9_8.a5050e"
-  target_area = "2_9_8" # 채석장 / The Quarry
+  id = "a9.2_9_7.a5050e"
+  target_area = "2_9_7" # 터널 / The Tunnel
   text = "➞ {area}"
   refs = { area = "area:2_9_8" }
 
   [[section.step]]
-  id = "a9.2_9_8.4ae68e"
+  id = "a9.2_9_8.e6bd93"
   target_area = "2_9_8" # 채석장 / The Quarry
   text = "Get Waypoint"
-  sub = ["Go"]
-  icons = ["waypoint", "dir_7"]
+  sub = ["Go ↖"]
+  icons = ["waypoint"]
 
   [[section.step]]
   id = "a9.2_9_8.ca5e8a"
@@ -188,16 +184,15 @@ id = "a9"
   icons = ["crafting"]
 
   [[section.step]]
-  id = "a9.2_9_8.eadc01"
+  id = "a9.2_9_8.689287"
   target_area = "2_9_8" # 채석장 / The Quarry
   text = "➞ Shrine of the Winds, kill {monster}, take Sekhema Feather"
   refs = { monster = "monster:Metadata/Monsters/Garukhan/Garukhan" }
-  sub = ["or"]
-  icons = ["dir_1", "dir_5"]
+  sub = ["↗ or ↙"]
 
   [[section.step]]
-  id = "a9.2_9_town.e78eda.3"
-  target_area = "2_9_town" # 하이게이트 / Highgate
+  id = "a9.2_9_8.e78eda"
+  target_area = "2_9_8" # 채석장 / The Quarry
   text = "Logout ➞ {area}"
   refs = { area = "area:2_9_town" }
   icons = ["logout"]
@@ -210,19 +205,18 @@ id = "a9"
   quest = "a9q2"
 
   [[section.step]]
-  id = "a9.2_9_8.19c544"
-  target_area = "2_9_8" # 채석장 / The Quarry
+  id = "a9.2_9_town.19c544"
+  target_area = "2_9_town" # 하이게이트 / Highgate
   text = "Waypoint ➞ {area}"
   refs = { area = "area:2_9_8" }
   icons = ["waypoint"]
 
   [[section.step]]
-  id = "a9.2_9_9.50ad61"
-  target_area = "2_9_9" # 제련소 / The Refinery
+  id = "a9.2_9_8.fafbff"
+  target_area = "2_9_8" # 채석장 / The Quarry
   text = "➞ {area}"
   refs = { area = "area:2_9_9" }
-  sub = ["or"]
-  icons = ["dir_7", "dir_1"]
+  sub = ["↖ or ↗"]
 
   [[section.step]]
   id = "a9.2_9_9.a0c077"
@@ -232,23 +226,22 @@ id = "a9"
   icons = ["crafting"]
 
   [[section.step]]
-  id = "a9.2_9_9.720458"
+  id = "a9.2_9_9.f0699f"
   target_area = "2_9_9" # 제련소 / The Refinery
   text = "Find and kill {monster}, take Trarthan Powder"
   refs = { monster = "monster:Metadata/Monsters/GeneralAdus/GeneralAdus" }
-  sub = ["Go  follow cart tracks"]
-  icons = ["dir_1"]
+  sub = ["Go ↗ follow cart tracks"]
 
   [[section.step]]
-  id = "a9.2_9_town.e78eda.4"
-  target_area = "2_9_town" # 하이게이트 / Highgate
+  id = "a9.2_9_9.e78eda"
+  target_area = "2_9_9" # 제련소 / The Refinery
   text = "Logout ➞ {area}"
   refs = { area = "area:2_9_town" }
   icons = ["logout"]
 
   [[section.step]]
-  id = "a9.2_9_8.19c544.2"
-  target_area = "2_9_8" # 채석장 / The Quarry
+  id = "a9.2_9_town.19c544.2"
+  target_area = "2_9_town" # 하이게이트 / Highgate
   text = "Waypoint ➞ {area}"
   refs = { area = "area:2_9_8" }
   icons = ["waypoint"]
@@ -259,14 +252,14 @@ id = "a9"
   text = "Talk to Sin"
 
   [[section.step]]
-  id = "a9.2_9_10_1.78911d"
-  target_area = "2_9_10_1" # 짐승의 소굴 / The Belly of the Beast
+  id = "a9.2_9_8.78911d"
+  target_area = "2_9_8" # 채석장 / The Quarry
   text = "➞ {area}"
   refs = { area = "area:2_9_10_1" }
 
   [[section.step]]
-  id = "a9.2_9_10_2.c22f5b"
-  target_area = "2_9_10_2" # 썩어가는 중심부 / The Rotting Core
+  id = "a9.2_9_10_1.c22f5b"
+  target_area = "2_9_10_1" # 짐승의 소굴 / The Belly of the Beast
   text = "➞ {area}"
   refs = { area = "area:2_9_10_2" }
 
@@ -305,8 +298,8 @@ id = "a9"
   refs = { monster = "monster:Metadata/Monsters/UnholyTrio/UnholyTrio" }
 
   [[section.step]]
-  id = "a9.2_9_town.28d4b5"
-  target_area = "2_9_town" # 하이게이트 / Highgate
+  id = "a9.2_9_10_2.28d4b5"
+  target_area = "2_9_10_2" # 썩어가는 중심부 / The Rotting Core
   text = "Portal ➞ {area}"
   refs = { area = "area:2_9_town" }
   icons = ["portal"]

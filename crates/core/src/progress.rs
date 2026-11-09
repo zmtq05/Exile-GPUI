@@ -1,15 +1,16 @@
 //! 가이드 진행 위치와 지역 이벤트 처리.
 //!
-//! 모든 함수는 비어 있지 않은 `view`를 전제로 한다. 빈 목록은 가이드 검사에서
-//! 거부하고 호출자가 막아야 한다. 조건이나 가이드가 바뀌면 이동 전에 `relocate`를
-//! 호출해 저장된 단계 Id를 현재 목록에 맞춘다.
+//! 진행 단위는 페이지(`guide::page`)다. 저장 위치는 페이지 첫 단계 Id이며, 페이지 중간 Id가
+//! 들어와도 그 페이지로 본다. 모든 함수는 비어 있지 않은 `view`를 전제로 한다. 빈 목록은
+//! 가이드 검사에서 거부하고 호출자가 막아야 한다. 조건이나 가이드가 바뀌면 이동 전에
+//! `relocate`를 호출해 저장된 단계 Id를 현재 목록에 맞춘다.
 
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
 use crate::datapack::AreaEntry;
-use crate::guide::VisibleStep;
+use crate::guide::{VisibleStep, page};
 use crate::ids::{AreaId, StepId};
 
 pub const MANUAL_HOLD_MS: u32 = 2000;
@@ -61,10 +62,13 @@ impl StepPos {
         true
     }
 
+    /// 저장된 단계가 든 페이지의 첫 위치.
     fn index(&self, view: &[VisibleStep<'_>]) -> usize {
-        view.iter()
+        let i = view
+            .iter()
             .position(|v| v.step.id == self.step)
-            .expect("이동 전에 relocate로 단계 Id를 현재 목록에 맞춰야 합니다")
+            .expect("이동 전에 relocate로 단계 Id를 현재 목록에 맞춰야 합니다");
+        page(view, i).start
     }
 
     fn relocate(&mut self, view: &[VisibleStep<'_>]) -> bool {
@@ -100,8 +104,8 @@ impl Progress {
 
     /// 지역 진입을 처리한다. `view`는 비어 있지 않아야 한다.
     ///
-    /// 현재 지역 재진입은 뒤로 찾고, 표시가 완료 위치보다 앞서면 표시에서 구간을 센다.
-    /// 다음 구간의 마을은 표시만 옮기며, 완료 위치 바로 다음 단계일 때만 둘 다 옮긴다.
+    /// 현재 지역 재진입은 뒤로 찾고, 표시가 완료 위치보다 앞서면 표시에서 페이지를 센다.
+    /// 다음 페이지가 아닌 마을은 표시만 옮기며, 완료 위치 바로 다음 페이지일 때만 둘 다 옮긴다.
     pub fn on_area(
         &mut self,
         area: &AreaId,
@@ -127,42 +131,37 @@ impl Progress {
         let m = self.max.index(view);
         let d = self.display.index(view);
         if view[m].step.target_area.as_ref() != Some(area) || d > m {
-            let base = if d > m { d } else { m };
+            let after_max = page(view, m).end;
             let is_town = areas.get(area).is_some_and(|entry| entry.is_town);
-            let mut segment = 0;
-            for i in base + 1..view.len() {
-                if view[i].step.target_area != view[i - 1].step.target_area {
-                    segment += 1;
-                }
-                if segment > lookahead_steps {
+            let mut start = d.max(m);
+            for _ in 0..lookahead_steps {
+                start = page(view, start).end;
+                if start == view.len() {
                     break;
                 }
-                if segment == 0 {
-                    continue;
-                }
-                let candidate = &view[i];
-                if candidate.step.target_area.as_ref() == Some(area)
-                    && (!is_town || !candidate.step.passing)
+                let candidate = page(view, start);
+                if view[start].step.target_area.as_ref() == Some(area)
+                    && (!is_town || !view[candidate].iter().all(|v| v.step.passing))
                 {
-                    if is_town && i != m + 1 {
+                    if is_town && start != after_max {
                         return ProgressChange {
-                            display_changed: self.display.set(candidate),
+                            display_changed: self.display.set(&view[start]),
                             ..ProgressChange::default()
                         };
                     }
-                    return self.move_to(candidate);
+                    return self.move_to(&view[start]);
                 }
                 if is_town {
                     break;
                 }
             }
         }
-        if let Some(step) = view[..=m]
+        if let Some(i) = view[..=m]
             .iter()
-            .rfind(|v| v.step.target_area.as_ref() == Some(area))
+            .rposition(|v| v.step.target_area.as_ref() == Some(area))
         {
             return ProgressChange {
-                display_changed: self.display.set(step),
+                display_changed: self.display.set(&view[page(view, i).start]),
                 ..ProgressChange::default()
             };
         }
@@ -172,20 +171,20 @@ impl Progress {
         }
     }
 
-    /// 표시 위치의 다음 단계로 수동 이동한다. `view`는 비어 있지 않아야 한다.
+    /// 표시 위치의 다음 페이지로 수동 이동한다. `view`는 비어 있지 않아야 한다.
     pub fn next(&mut self, view: &[VisibleStep<'_>], now: u32) -> ProgressChange {
-        let i = self.display.index(view);
-        if i + 1 == view.len() {
+        let next = page(view, self.display.index(view)).end;
+        if next == view.len() {
             return ProgressChange {
                 notice: Some(ProgressNotice::EndReached),
                 ..ProgressChange::default()
             };
         }
         self.last_manual_at = Some(now);
-        self.move_to(&view[i + 1])
+        self.move_to(&view[next])
     }
 
-    /// 표시 위치의 이전 단계로 수동 이동한다. `view`는 비어 있지 않아야 한다.
+    /// 표시 위치의 이전 페이지로 수동 이동한다. `view`는 비어 있지 않아야 한다.
     pub fn prev(&mut self, view: &[VisibleStep<'_>], now: u32) -> ProgressChange {
         let i = self.display.index(view);
         if i == 0 {
@@ -195,14 +194,15 @@ impl Progress {
             };
         }
         self.last_manual_at = Some(now);
-        self.move_to(&view[i - 1])
+        self.move_to(&view[page(view, i - 1).start])
     }
 
-    /// 표시 위치 뒤에서 현재 지역의 첫 단계를 찾는다. `view`는 비어 있지 않아야 한다.
+    /// 표시 페이지 뒤에서 현재 지역의 첫 페이지를 찾는다. `view`는 비어 있지 않아야 한다.
     pub fn fast_forward(&mut self, view: &[VisibleStep<'_>]) -> ProgressChange {
         if let Some(area) = &self.last_area {
-            let i = self.display.index(view);
-            if let Some(step) = view[i + 1..]
+            let after = page(view, self.display.index(view)).end;
+            // 페이지 경계 뒤 첫 일치는 앞 단계와 지역이 달라 언제나 페이지 첫 단계다.
+            if let Some(step) = view[after..]
                 .iter()
                 .find(|v| v.step.target_area.as_ref() == Some(area))
             {
@@ -216,7 +216,7 @@ impl Progress {
         }
     }
 
-    /// 첫 단계로 돌아가 수동 이동 대기를 해제한다. `view`는 비어 있지 않아야 한다.
+    /// 첫 페이지로 돌아가 수동 이동 대기를 해제한다. `view`는 비어 있지 않아야 한다.
     pub fn reset(&mut self, view: &[VisibleStep<'_>]) -> ProgressChange {
         self.last_manual_at = None;
         self.move_to(&view[0])

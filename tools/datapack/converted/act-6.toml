@@ -7,14 +7,14 @@ datapack_min = "3.29"
 id = "a6"
 
   [[section.step]]
-  id = "a6.2_6_town.3579f6"
-  target_area = "2_6_town" # 라이온아이 초소 / Lioneye's Watch
+  id = "a6.1_5_8.3579f6"
+  target_area = "1_5_8" # 대성당 옥상 / The Cathedral Rooftop
   text = "➞ {area}"
   refs = { area = "area:2_6_town" }
 
   [[section.step]]
-  id = "a6.2_6_1.9f8d14"
-  target_area = "2_6_1" # 황혼의 해안 / The Twilight Strand
+  id = "a6.2_6_town.9f8d14"
+  target_area = "2_6_town" # 라이온아이 초소 / Lioneye's Watch
   text = "➞ {area}"
   refs = { area = "area:2_6_1" }
 
@@ -24,8 +24,8 @@ id = "a6"
   text = "Kill Everything"
 
   [[section.step]]
-  id = "a6.2_6_town.d67e18"
-  target_area = "2_6_town" # 라이온아이 초소 / Lioneye's Watch
+  id = "a6.2_6_1.d67e18"
+  target_area = "2_6_1" # 황혼의 해안 / The Twilight Strand
   text = "Logout ➞ {area}"
   refs = { area = "area:2_6_town" }
   icons = ["logout"]
@@ -38,45 +38,42 @@ id = "a6"
   quest = "a6q4"
 
   [[section.step]]
-  id = "a6.2_6_2.ddb8fc"
-  target_area = "2_6_2" # 해안 지대 / The Coast
+  id = "a6.2_6_town.ddb8fc"
+  target_area = "2_6_town" # 라이온아이 초소 / Lioneye's Watch
   text = "➞ {area}"
   refs = { area = "area:2_6_2" }
 
   [[section.step]]
-  id = "a6.2_6_4.9def5d"
-  target_area = "2_6_4" # 갯벌 / The Mud Flats
+  id = "a6.2_6_2.9def5d"
+  target_area = "2_6_2" # 해안 지대 / The Coast
   text = "➞ {area}"
   refs = { area = "area:2_6_4" }
 
   [[section.step]]
-  id = "a6.2_6_4.0c3fea"
+  id = "a6.2_6_4.3d094b"
   target_area = "2_6_4" # 갯벌 / The Mud Flats
   text = "Find and kill {monster}, take Eye of Conquest"
   refs = { monster = "monster:Metadata/Monsters/KaomWarrior/KaruiElder1" }
-  sub = ["corner of area, normally by a house"]
-  icons = ["dir_1"]
+  sub = ["↗ corner of area, normally by a house"]
 
   [[section.step]]
-  id = "a6.2_6_5.878add"
-  target_area = "2_6_5" # 카루이 요새 / The Karui Fortress
+  id = "a6.2_6_4.878add"
+  target_area = "2_6_4" # 갯벌 / The Mud Flats
   text = "➞ {area}"
   refs = { area = "area:2_6_5" }
 
   [[section.step]]
-  id = "a6.2_6_5.f85320"
+  id = "a6.2_6_5.29d94a"
   target_area = "2_6_5" # 카루이 요새 / The Karui Fortress
   text = "➞ Tukohama's Keep, kill {monster}"
   refs = { monster = "monster:Metadata/Monsters/Tukohama/Tukohama" }
-  sub = ["Go"]
-  icons = ["dir_1"]
+  sub = ["Go ↗"]
 
   [[section.step]]
-  id = "a6.2_6_5.a9d655"
+  id = "a6.2_6_5.569d33"
   target_area = "2_6_5" # 카루이 요새 / The Karui Fortress
   when = { league_start = true }
-  text = "Find and kill the pack of monster on the island  for a Tattoo"
-  icons = ["dir_5"]
+  text = "Find and kill the pack of monster on the island ↙ for a Tattoo"
 
   [[section.step]]
   id = "a6.2_6_5.a2df99"
@@ -85,16 +82,15 @@ id = "a6"
   icons = ["crafting"]
 
   [[section.step]]
-  id = "a6.2_6_6.0c7699"
-  target_area = "2_6_6" # 산등성이 / The Ridge
+  id = "a6.2_6_5.03e486"
+  target_area = "2_6_5" # 카루이 요새 / The Karui Fortress
   text = "➞ {area}"
   refs = { area = "area:2_6_6" }
-  sub = ["Go"]
-  icons = ["dir_0"]
+  sub = ["Go ↑"]
 
   [[section.step]]
-  id = "a6.2_6_7_1.c39b6c"
-  target_area = "2_6_7_1" # 수용소 하층 / The Lower Prison
+  id = "a6.2_6_6.c39b6c"
+  target_area = "2_6_6" # 산등성이 / The Ridge
   text = "➞ {area}"
   refs = { area = "area:2_6_7_1" }
 
@@ -112,8 +108,8 @@ id = "a6"
   icons = ["crafting"]
 
   [[section.step]]
-  id = "a6.2_6_7_2.92213f"
-  target_area = "2_6_7_2" # 샤브론의 탑 / Shavronne's Tower
+  id = "a6.2_6_7_1.92213f"
+  target_area = "2_6_7_1" # 수용소 하층 / The Lower Prison
   text = "➞ {area}"
   refs = { area = "area:2_6_7_2" }
 
@@ -135,8 +131,8 @@ id = "a6"
   icons = ["crafting"]
 
   [[section.step]]
-  id = "a6.2_6_8.f5be94"
-  target_area = "2_6_8" # 죄수의 문 / Prisoner's Gate
+  id = "a6.2_6_7_2.f5be94"
+  target_area = "2_6_7_2" # 샤브론의 탑 / Shavronne's Tower
   text = "➞ {area}"
   refs = { area = "area:2_6_8" }
 
@@ -147,8 +143,8 @@ id = "a6"
   sub = ["Go down the ledge next to the road"]
 
   [[section.step]]
-  id = "a6.2_6_town.55271d"
-  target_area = "2_6_town" # 라이온아이 초소 / Lioneye's Watch
+  id = "a6.2_6_8.55271d"
+  target_area = "2_6_8" # 죄수의 문 / Prisoner's Gate
   text = "Portal ➞ {area}"
   refs = { area = "area:2_6_town" }
   icons = ["portal"]
@@ -161,15 +157,15 @@ id = "a6"
   quest = "a6q7"
 
   [[section.step]]
-  id = "a6.2_6_8.78e837"
-  target_area = "2_6_8" # 죄수의 문 / Prisoner's Gate
+  id = "a6.2_6_town.78e837"
+  target_area = "2_6_town" # 라이온아이 초소 / Lioneye's Watch
   text = "Waypoint ➞ {area}"
   refs = { area = "area:2_6_8" }
   icons = ["waypoint"]
 
   [[section.step]]
-  id = "a6.2_6_9.911c21"
-  target_area = "2_6_9" # 서쪽 숲 / The Western Forest
+  id = "a6.2_6_8.911c21"
+  target_area = "2_6_8" # 죄수의 문 / Prisoner's Gate
   text = "➞ {area}"
   refs = { area = "area:2_6_9" }
   sub = ["Follow the road"]
@@ -182,8 +178,8 @@ id = "a6"
   icons = ["crafting"]
 
   [[section.step]]
-  id = "a6.2_6_10.e84b74"
-  target_area = "2_6_10" # 강변길 / The Riverways
+  id = "a6.2_6_9.e84b74"
+  target_area = "2_6_9" # 서쪽 숲 / The Western Forest
   text = "➞ {area}"
   refs = { area = "area:2_6_10" }
   sub = ["Follow the road"]
@@ -196,24 +192,23 @@ id = "a6"
   icons = ["waypoint"]
 
   [[section.step]]
-  id = "a6.2_6_11.5a1d12"
-  target_area = "2_6_11" # 습지대 / The Wetlands
+  id = "a6.2_6_10.5a1d12"
+  target_area = "2_6_10" # 강변길 / The Riverways
   text = "➞ {area}"
   refs = { area = "area:2_6_11" }
   sub = ["Look for 2 pillars near Waypoint, follow the trail"]
   icons = ["waypoint"]
 
   [[section.step]]
-  id = "a6.2_6_11.ef1345"
+  id = "a6.2_6_11.06a9c0"
   target_area = "2_6_11" # 습지대 / The Wetlands
   text = "➞ The Spawning Ground, kill {monster}"
   refs = { monster = "monster:Metadata/Monsters/InsectSpawner/InsectSpawnerParasiteBoss" }
-  sub = ["Go"]
-  icons = ["dir_7"]
+  sub = ["Go ↖"]
 
   [[section.step]]
-  id = "a6.2_6_town.d67e18.2"
-  target_area = "2_6_town" # 라이온아이 초소 / Lioneye's Watch
+  id = "a6.2_6_11.d67e18"
+  target_area = "2_6_11" # 습지대 / The Wetlands
   text = "Logout ➞ {area}"
   refs = { area = "area:2_6_town" }
   icons = ["logout"]
@@ -240,23 +235,22 @@ id = "a6"
   quest = "a6q6"
 
   [[section.step]]
-  id = "a6.2_6_10.567821"
-  target_area = "2_6_10" # 강변길 / The Riverways
+  id = "a6.2_6_town.567821"
+  target_area = "2_6_town" # 라이온아이 초소 / Lioneye's Watch
   text = "Waypoint ➞ {area}"
   refs = { area = "area:2_6_10" }
   icons = ["waypoint"]
 
   [[section.step]]
-  id = "a6.2_6_12.301bba"
-  target_area = "2_6_12" # 남쪽 숲 / The Southern Forest
+  id = "a6.2_6_10.2c31ce"
+  target_area = "2_6_10" # 강변길 / The Riverways
   text = "➞ {area}"
   refs = { area = "area:2_6_12" }
-  sub = ["Follow the road until it ends", "Go"]
-  icons = ["dir_3"]
+  sub = ["Follow the road until it ends", "Go ↘"]
 
   [[section.step]]
-  id = "a6.2_6_13.66f0e9"
-  target_area = "2_6_13" # 분노의 암굴 / The Cavern of Anger
+  id = "a6.2_6_12.66f0e9"
+  target_area = "2_6_12" # 남쪽 숲 / The Southern Forest
   text = "➞ {area}"
   refs = { area = "area:2_6_13" }
 
@@ -266,8 +260,8 @@ id = "a6"
   text = "Take The Black Flag"
 
   [[section.step]]
-  id = "a6.2_6_14.c856cd"
-  target_area = "2_6_14" # 등대 / The Beacon
+  id = "a6.2_6_13.c856cd"
+  target_area = "2_6_13" # 분노의 암굴 / The Cavern of Anger
   text = "➞ {area}"
   refs = { area = "area:2_6_14" }
 
@@ -289,8 +283,8 @@ id = "a6"
   text = "Light the Beacon, throw in The Black Flag"
 
   [[section.step]]
-  id = "a6.2_6_15.13cb99"
-  target_area = "2_6_15" # 염수왕의 암초 / The Brine King's Reef
+  id = "a6.2_6_14.13cb99"
+  target_area = "2_6_14" # 등대 / The Beacon
   text = "Talk to Weylam Roth, sail to {area}"
   refs = { area = "area:2_6_15" }
 
@@ -301,8 +295,8 @@ id = "a6"
   refs = { monster = "monster:Metadata/Monsters/BrineKing/BrineKing" }
 
   [[section.step]]
-  id = "a6.2_6_town.d67e18.3"
-  target_area = "2_6_town" # 라이온아이 초소 / Lioneye's Watch
+  id = "a6.2_6_15.d67e18"
+  target_area = "2_6_15" # 염수왕의 암초 / The Brine King's Reef
   text = "Logout ➞ {area}"
   refs = { area = "area:2_6_town" }
   icons = ["logout"]

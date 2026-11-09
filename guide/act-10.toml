@@ -7,28 +7,27 @@ datapack_min = "3.29"
 id = "a10"
 
   [[section.step]]
-  id = "a10.2_10_town.d22165"
-  target_area = "2_10_town" # 오리아스 부두 / Oriath Docks
+  id = "a10.2_9_town.d22165"
+  target_area = "2_9_town" # 하이게이트 / Highgate
   text = "Waypoint ➞ {area}"
   refs = { area = "area:2_10_town" }
   icons = ["waypoint"]
 
   [[section.step]]
-  id = "a10.2_10_1.29a703"
-  target_area = "2_10_1" # 대성당 옥상 / The Cathedral Rooftop
+  id = "a10.2_10_town.29a703"
+  target_area = "2_10_town" # 오리아스 부두 / Oriath Docks
   text = "➞ {area}"
   refs = { area = "area:2_10_1" }
 
   [[section.step]]
-  id = "a10.2_10_1.e7a958"
+  id = "a10.2_10_1.ea5d1e"
   target_area = "2_10_1" # 대성당 옥상 / The Cathedral Rooftop
   text = "➞ Cathedral Apex, kill Plaguewing"
-  sub = ["Go"]
-  icons = ["dir_0"]
+  sub = ["Go ↑"]
 
   [[section.step]]
-  id = "a10.2_10_2.8b513d"
-  target_area = "2_10_2" # 파괴된 광장 / The Ravaged Square
+  id = "a10.2_10_1.8b513d"
+  target_area = "2_10_1" # 대성당 옥상 / The Cathedral Rooftop
   text = "➞ {area}"
   refs = { area = "area:2_10_2" }
 
@@ -39,16 +38,15 @@ id = "a10"
   icons = ["portal"]
 
   [[section.step]]
-  id = "a10.2_10_7.96d008"
-  target_area = "2_10_7" # 관리 구역 / The Control Blocks
+  id = "a10.2_10_2.223695"
+  target_area = "2_10_2" # 파괴된 광장 / The Ravaged Square
   text = "➞ {area}"
   refs = { area = "area:2_10_7" }
-  sub = ["Go"]
-  icons = ["dir_4"]
+  sub = ["Go ↓"]
 
   [[section.step]]
-  id = "a10.2_10_town.d22165.2"
-  target_area = "2_10_town" # 오리아스 부두 / Oriath Docks
+  id = "a10.2_10_7.d22165"
+  target_area = "2_10_7" # 관리 구역 / The Control Blocks
   text = "Waypoint ➞ {area}"
   refs = { area = "area:2_10_town" }
   icons = ["waypoint"]
@@ -61,22 +59,22 @@ id = "a10"
   quest = "a10q1"
 
   [[section.step]]
-  id = "a10.2_10_2.de54da"
-  target_area = "2_10_2" # 파괴된 광장 / The Ravaged Square
+  id = "a10.2_10_town.de54da"
+  target_area = "2_10_town" # 오리아스 부두 / Oriath Docks
   text = "Take Portal ➞ {area}"
   refs = { area = "area:2_10_2" }
   icons = ["portal"]
 
   [[section.step]]
-  id = "a10.2_10_2.4ae68e"
+  id = "a10.2_10_2.3781a0"
   target_area = "2_10_2" # 파괴된 광장 / The Ravaged Square
   text = "Get Waypoint"
-  sub = ["Go"]
-  icons = ["waypoint", "dir_1"]
+  sub = ["Go ↗"]
+  icons = ["waypoint"]
 
   [[section.step]]
-  id = "a10.2_10_9.5e48b9"
-  target_area = "2_10_9" # 납골당 / The Ossuary
+  id = "a10.2_10_2.5e48b9"
+  target_area = "2_10_2" # 파괴된 광장 / The Ravaged Square
   when = { league_start = true }
   text = "➞ {area}"
   refs = { area = "area:2_10_9" }
@@ -97,16 +95,16 @@ id = "a10"
   icons = ["trial"]
 
   [[section.step]]
-  id = "a10.2_10_town.38b6c7"
-  target_area = "2_10_town" # 오리아스 부두 / Oriath Docks
+  id = "a10.2_10_9.38b6c7"
+  target_area = "2_10_9" # 납골당 / The Ossuary
   when = { league_start = true }
   text = "Logout ➞ {area}"
   refs = { area = "area:2_10_town" }
   icons = ["logout"]
 
   [[section.step]]
-  id = "a10.2_10_7.0c82ad"
-  target_area = "2_10_7" # 관리 구역 / The Control Blocks
+  id = "a10.2_10_town.0c82ad"
+  target_area = "2_10_town" # 오리아스 부두 / Oriath Docks
   text = "Waypoint ➞ {area}"
   refs = { area = "area:2_10_7" }
   icons = ["waypoint"]
@@ -118,8 +116,8 @@ id = "a10"
   refs = { monster = "monster:Metadata/Monsters/Vilenta/Vilenta" }
 
   [[section.step]]
-  id = "a10.2_10_town.2cc274"
-  target_area = "2_10_town" # 오리아스 부두 / Oriath Docks
+  id = "a10.2_10_7.2cc274"
+  target_area = "2_10_7" # 관리 구역 / The Control Blocks
   text = "Logout ➞ {area}"
   refs = { area = "area:2_10_town" }
   icons = ["logout"]
@@ -132,15 +130,15 @@ id = "a10"
   quest = "a10q6"
 
   [[section.step]]
-  id = "a10.Labyrinth_Airlock.f792c9"
-  target_area = "Labyrinth_Airlock" # 지망자의 광장 / Aspirants' Plaza
+  id = "a10.2_10_town.f792c9"
+  target_area = "2_10_town" # 오리아스 부두 / Oriath Docks
   text = "Waypoint ➞ {area}"
   refs = { area = "area:Labyrinth_Airlock" }
   icons = ["waypoint"]
 
   [[section.step]]
-  id = "a10.2_10_town.89be25"
-  target_area = "2_10_town" # 오리아스 부두 / Oriath Docks
+  id = "a10.Labyrinth_Airlock.89be25"
+  target_area = "Labyrinth_Airlock" # 지망자의 광장 / Aspirants' Plaza
   text = "Ascend (merciless)"
   icons = ["trial"]
 
@@ -151,23 +149,22 @@ id = "a10"
   icons = ["crafting"]
 
   [[section.step]]
-  id = "a10.2_10_2.5fe478"
-  target_area = "2_10_2" # 파괴된 광장 / The Ravaged Square
+  id = "a10.2_10_town.5fe478"
+  target_area = "2_10_town" # 오리아스 부두 / Oriath Docks
   text = "Waypoint ➞ {area}"
   refs = { area = "area:2_10_2" }
   icons = ["waypoint"]
 
   [[section.step]]
-  id = "a10.2_10_3.dcd51c"
-  target_area = "2_10_3" # 타오르는 법정 / The Torched Courts
+  id = "a10.2_10_2.010eb4"
+  target_area = "2_10_2" # 파괴된 광장 / The Ravaged Square
   text = "➞ {area}"
   refs = { area = "area:2_10_3" }
-  sub = ["Go"]
-  icons = ["dir_3"]
+  sub = ["Go ↘"]
 
   [[section.step]]
-  id = "a10.2_10_4.c5c460"
-  target_area = "2_10_4" # 무너진 방 / The Desecrated Chambers
+  id = "a10.2_10_3.c5c460"
+  target_area = "2_10_3" # 타오르는 법정 / The Torched Courts
   text = "➞ {area}"
   refs = { area = "area:2_10_4" }
   sub = ["Loop around clockwise"]
@@ -179,16 +176,15 @@ id = "a10"
   icons = ["crafting"]
 
   [[section.step]]
-  id = "a10.2_10_4.f9bb5b"
+  id = "a10.2_10_4.8e0b15"
   target_area = "2_10_4" # 무너진 방 / The Desecrated Chambers
   text = "➞ Sanctum of Innocence, kill {monster}, take The Staff of Purity"
   refs = { monster = "monster:Metadata/Monsters/AvariusCasticus/AvariusCasticusWickerman" }
-  sub = ["Go  counter-clockwise spiral"]
-  icons = ["dir_7"]
+  sub = ["Go ↖ counter-clockwise spiral"]
 
   [[section.step]]
-  id = "a10.2_10_town.2cc274.2"
-  target_area = "2_10_town" # 오리아스 부두 / Oriath Docks
+  id = "a10.2_10_4.2cc274"
+  target_area = "2_10_4" # 무너진 방 / The Desecrated Chambers
   text = "Logout ➞ {area}"
   refs = { area = "area:2_10_town" }
   icons = ["logout"]
@@ -206,28 +202,27 @@ id = "a10"
   quest = "a10q2"
 
   [[section.step]]
-  id = "a10.2_10_2.5fe478.2"
-  target_area = "2_10_2" # 파괴된 광장 / The Ravaged Square
+  id = "a10.2_10_town.5fe478.2"
+  target_area = "2_10_town" # 오리아스 부두 / Oriath Docks
   text = "Waypoint ➞ {area}"
   refs = { area = "area:2_10_2" }
   icons = ["waypoint"]
 
   [[section.step]]
-  id = "a10.2_10_2.b128f3"
+  id = "a10.2_10_2.124af9"
   target_area = "2_10_2" # 파괴된 광장 / The Ravaged Square
   text = "Talk to Innocence"
-  sub = ["Go"]
-  icons = ["dir_1"]
+  sub = ["Go ↗"]
 
   [[section.step]]
-  id = "a10.2_10_5.d07c76"
-  target_area = "2_10_5" # 운하 / The Canals
+  id = "a10.2_10_2.d07c76"
+  target_area = "2_10_2" # 파괴된 광장 / The Ravaged Square
   text = "➞ {area}"
   refs = { area = "area:2_10_5" }
 
   [[section.step]]
-  id = "a10.2_10_6.1bc603"
-  target_area = "2_10_6" # 먹이통 / The Feeding Trough
+  id = "a10.2_10_5.1bc603"
+  target_area = "2_10_5" # 운하 / The Canals
   text = "➞ {area}"
   refs = { area = "area:2_10_6" }
 
@@ -249,8 +244,8 @@ id = "a10"
   refs = { monster = "monster:Metadata/Monsters/KitavaBoss/KitavaFinal" }
 
   [[section.step]]
-  id = "a10.2_10_town.77f589"
-  target_area = "2_10_town" # 오리아스 부두 / Oriath Docks
+  id = "a10.2_10_6.77f589"
+  target_area = "2_10_6" # 먹이통 / The Feeding Trough
   text = "Talk to Sin ➞ {area}"
   refs = { area = "area:2_10_town" }
 
@@ -260,8 +255,8 @@ id = "a10"
   text = "Talk to Lilly Roth, Set Sail from Oriath"
 
   [[section.step]]
-  id = "a10.2_11_endgame_town.9ae7ff"
-  target_area = "2_11_endgame_town" # 카루이의 바닷가 / Karui Shores
+  id = "a10.2_10_town.9ae7ff"
+  target_area = "2_10_town" # 오리아스 부두 / Oriath Docks
   text = "➞ {area}"
   refs = { area = "area:2_11_endgame_town" }
 

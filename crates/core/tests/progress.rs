@@ -115,7 +115,7 @@ fn manual_hold_wraps_clock_and_deduplicates_held_event() {
 }
 
 #[test]
-fn town_rule_only_next_segment() {
+fn town_rule_only_next_page() {
     let (guide, areas) = fixture();
     let view = visible_steps(&guide, &Conditions::default());
     let mut p = at("s6");
@@ -126,38 +126,28 @@ fn town_rule_only_next_segment() {
             ..ProgressChange::default()
         }
     );
-    assert_eq!((p.max, p.display), (pos("s6"), pos("s5")));
+    assert_eq!((p.max, p.display), (pos("s6"), pos("s2")));
     let mut p = at("s8");
     assert_eq!(p.on_area(&"1_1_town".into(), 0, &view, &areas, 3), moved());
     assert_eq!((p.max, p.display), (pos("s9"), pos("s9")));
 }
 
 #[test]
-fn town_visit_does_not_skip_unfinished_area_run() {
+fn town_page_right_after_multi_step_page_moves_both() {
     let (mut guide, areas) = fixture();
     guide.files[0].sections[0].steps[8].target_area = Some("1_1_2".into());
     let view = visible_steps(&guide, &Conditions::default());
     let mut p = at("s6");
-    assert_eq!(
-        p.on_area(&"1_1_town".into(), 0, &view, &areas, 3),
-        ProgressChange {
-            display_changed: true,
-            ..ProgressChange::default()
-        }
-    );
-    assert_eq!((&p.max, &p.display), (&pos("s6"), &pos("s9")));
-    p.on_area(&"1_1_2".into(), 10_000, &view, &areas, 3);
-    assert_eq!((p.max, p.display), (pos("s6"), pos("s6")));
-
-    let mut p = at("s8");
     assert_eq!(p.on_area(&"1_1_town".into(), 0, &view, &areas, 3), moved());
     assert_eq!((p.max, p.display), (pos("s9"), pos("s9")));
 }
 
 #[test]
-fn town_passing_first_step_blocks_forward_match() {
+fn town_passing_page_blocks_forward_match() {
     let (mut guide, areas) = fixture();
-    guide.files[0].sections[0].steps[1].passing = true;
+    for step in &mut guide.files[0].sections[0].steps[1..6] {
+        step.passing = true;
+    }
     let view = visible_steps(&guide, &Conditions::default());
     let mut p = at("s1");
     let change = p.on_area(&"1_1_town".into(), 0, &view, &areas, 3);
@@ -215,18 +205,30 @@ fn lookahead_boundary_and_zero() {
 }
 
 #[test]
-fn n_shorts_move_n_visible_steps() {
+fn n_shorts_move_n_pages() {
     let (guide, _) = fixture();
     let view = visible_steps(&guide, &Conditions::default());
     assert_eq!(view.len(), 10);
     let mut p = Progress::start(&view);
-    for now in 0..5 {
+    for now in 0..3 {
         assert_eq!(p.next(&view, now), moved());
     }
-    assert_eq!((&p.max, &p.display), (&pos("s6"), &pos("s6")));
+    assert_eq!((&p.max, &p.display), (&pos("s8"), &pos("s8")));
     assert_eq!(p.prev(&view, 10), moved());
-    assert_eq!((p.max, p.display), (pos("s5"), pos("s5")));
+    assert_eq!((p.max, p.display), (pos("s6"), pos("s6")));
     assert_eq!(p.last_manual_at, Some(10));
+}
+
+#[test]
+fn mid_page_position_acts_as_its_page() {
+    let (guide, _) = fixture();
+    let view = visible_steps(&guide, &Conditions::default());
+    let mut p = at("s4");
+    assert_eq!(p.next(&view, 0), moved());
+    assert_eq!(p.display, pos("s6"));
+    let mut p = at("s4");
+    assert_eq!(p.prev(&view, 0), moved());
+    assert_eq!(p.display, pos("s1"));
 }
 
 #[test]
@@ -366,7 +368,7 @@ fn step_pos_serialization_preserves_identity() {
 }
 
 #[test]
-fn route_unfinished_run_town_return_preserves_first_step() {
+fn route_town_return_shows_unfinished_page() {
     let (guide, areas) = route_fixture(&[
         ("H1", "1_1_2"),
         ("H2", "1_1_2"),
@@ -377,31 +379,37 @@ fn route_unfinished_run_town_return_preserves_first_step() {
     let view = visible_steps(&guide, &Conditions::default());
     let mut p = Progress::start(&view);
     p.on_area(&"1_1_2".into(), 0, &view, &areas, 3);
-    let change = p.on_area(&"1_1_town".into(), 10_000, &view, &areas, 3);
+    assert_eq!(
+        p.on_area(&"1_1_town".into(), 10_000, &view, &areas, 3),
+        moved()
+    );
+    let change = p.on_area(&"1_1_2".into(), 20_000, &view, &areas, 3);
     assert!(!change.max_changed && change.display_changed && change.notice.is_none());
-    assert_eq!((&p.max, &p.display), (&pos("H1"), &pos("T")));
-    p.on_area(&"1_1_2".into(), 20_000, &view, &areas, 3);
-    assert_eq!((p.max, p.display), (pos("H1"), pos("H1")));
+    assert_eq!((&p.max, &p.display), (&pos("T"), &pos("H1")));
+    assert_eq!(
+        p.on_area(&"1_1_3".into(), 30_000, &view, &areas, 3),
+        moved()
+    );
+    assert_eq!((p.max, p.display), (pos("Y"), pos("Y")));
 }
 
 #[test]
 fn route_town_chain_searches_from_display_ahead_of_max() {
     let (guide, areas) = route_fixture(&[
         ("R1", "1_1_2"),
-        ("R2", "1_1_2"),
         ("T6", "1_1_town"),
         ("T7", "1_2_town"),
         ("Z", "1_1_3"),
     ]);
     let view = visible_steps(&guide, &Conditions::default());
-    let mut p = Progress::start(&view);
-    for (now, area, display) in [(0, "1_1_town", "T6"), (10_000, "1_2_town", "T7")] {
-        let change = p.on_area(&area.into(), now, &view, &areas, 3);
-        assert!(!change.max_changed && change.display_changed && change.notice.is_none());
-        assert_eq!((&p.max, &p.display), (&pos("R1"), &pos(display)));
-    }
+    // Positions saved independently (e.g. relocated per act) can leave display ahead of max.
+    let mut p = at("R1");
+    p.display = pos("T6");
+    let change = p.on_area(&"1_2_town".into(), 0, &view, &areas, 3);
+    assert!(!change.max_changed && change.display_changed && change.notice.is_none());
+    assert_eq!((&p.max, &p.display), (&pos("R1"), &pos("T7")));
     assert_eq!(
-        p.on_area(&"1_1_3".into(), 20_000, &view, &areas, 3),
+        p.on_area(&"1_1_3".into(), 10_000, &view, &areas, 3),
         moved()
     );
     assert_eq!((p.max, p.display), (pos("Z"), pos("Z")));
@@ -419,7 +427,7 @@ fn route_natural_town_round_trip_advances_to_next_area_occurrence() {
     let mut p = Progress::start(&view);
     p.on_area(&"1_1_2".into(), 0, &view, &areas, 3);
     p.on_area(&"1_1_town".into(), 10_000, &view, &areas, 3);
-    assert_eq!((&p.max, &p.display), (&pos("A1"), &pos("T")));
+    assert_eq!((&p.max, &p.display), (&pos("T"), &pos("T")));
     assert_eq!(
         p.on_area(&"1_1_2".into(), 20_000, &view, &areas, 3),
         moved()

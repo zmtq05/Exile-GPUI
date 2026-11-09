@@ -7,20 +7,20 @@ datapack_min = "3.29"
 id = "a4"
 
   [[section.step]]
-  id = "a4.1_4_1.11d3f4"
-  target_area = "1_4_1" # 수로 / The Aqueduct
+  id = "a4.1_3_18_2.11d3f4"
+  target_area = "1_3_18_2" # 신의 셉터 상층 / The Upper Sceptre of God
   text = "➞ {area}"
   refs = { area = "area:1_4_1" }
 
   [[section.step]]
-  id = "a4.1_4_town.1f8c82"
-  target_area = "1_4_town" # 하이게이트 / Highgate
+  id = "a4.1_4_1.1f8c82"
+  target_area = "1_4_1" # 수로 / The Aqueduct
   text = "➞ {area}"
   refs = { area = "area:1_4_town" }
 
   [[section.step]]
-  id = "a4.1_4_2.758224"
-  target_area = "1_4_2" # 말라붙은 호수 / The Dried Lake
+  id = "a4.1_4_town.758224"
+  target_area = "1_4_town" # 하이게이트 / Highgate
   text = "➞ {area}"
   refs = { area = "area:1_4_2" }
 
@@ -37,8 +37,8 @@ id = "a4"
   icons = ["crafting"]
 
   [[section.step]]
-  id = "a4.1_4_town.96b4c9"
-  target_area = "1_4_town" # 하이게이트 / Highgate
+  id = "a4.1_4_2.96b4c9"
+  target_area = "1_4_2" # 말라붙은 호수 / The Dried Lake
   text = "Logout ➞ {area}"
   refs = { area = "area:1_4_town" }
   icons = ["logout"]
@@ -57,8 +57,8 @@ id = "a4"
   reward_offers = ["a4q2"]
 
   [[section.step]]
-  id = "a4.1_4_3_1.aad8f3"
-  target_area = "1_4_3_1" # 광산 1층 / The Mines Level 1
+  id = "a4.1_4_town.aad8f3"
+  target_area = "1_4_town" # 하이게이트 / Highgate
   text = "➞ {area}"
   refs = { area = "area:1_4_3_1" }
 
@@ -69,8 +69,8 @@ id = "a4"
   icons = ["crafting"]
 
   [[section.step]]
-  id = "a4.1_4_3_2.196439"
-  target_area = "1_4_3_2" # 광산 2층 / The Mines Level 2
+  id = "a4.1_4_3_1.196439"
+  target_area = "1_4_3_1" # 광산 1층 / The Mines Level 1
   text = "➞ {area}"
   refs = { area = "area:1_4_3_2" }
 
@@ -80,8 +80,8 @@ id = "a4"
   text = "Free Deshret"
 
   [[section.step]]
-  id = "a4.1_4_3_3.f68b03"
-  target_area = "1_4_3_3" # 수정 광맥 / The Crystal Veins
+  id = "a4.1_4_3_2.f68b03"
+  target_area = "1_4_3_2" # 광산 2층 / The Mines Level 2
   text = "➞ {area}"
   refs = { area = "area:1_4_3_3" }
 
@@ -92,8 +92,8 @@ id = "a4"
   icons = ["crafting"]
 
   [[section.step]]
-  id = "a4.1_4_town.dd962c"
-  target_area = "1_4_town" # 하이게이트 / Highgate
+  id = "a4.1_4_3_3.dd962c"
+  target_area = "1_4_3_3" # 수정 광맥 / The Crystal Veins
   text = "Waypoint ➞ {area}"
   refs = { area = "area:1_4_town" }
   icons = ["waypoint"]
@@ -106,22 +106,22 @@ id = "a4"
   quest = "a4q6"
 
   [[section.step]]
-  id = "a4.1_3_town.2c1fc6"
-  target_area = "1_3_town" # 사안 야영지 / The Sarn Encampment
+  id = "a4.1_4_town.2c1fc6"
+  target_area = "1_4_town" # 하이게이트 / Highgate
   text = "Waypoint ➞ {area}"
   refs = { area = "area:1_3_town" }
   icons = ["waypoint"]
 
   [[section.step]]
-  id = "a4.Labyrinth_Airlock.d673d1"
-  target_area = "Labyrinth_Airlock" # 지망자의 광장 / Aspirants' Plaza
+  id = "a4.1_3_town.d673d1"
+  target_area = "1_3_town" # 사안 야영지 / The Sarn Encampment
   text = "➞ {area}, get Waypoint"
   refs = { area = "area:Labyrinth_Airlock" }
   icons = ["waypoint"]
 
   [[section.step]]
-  id = "a4.1_3_town.bd80ad"
-  target_area = "1_3_town" # 사안 야영지 / The Sarn Encampment
+  id = "a4.Labyrinth_Airlock.bd80ad"
+  target_area = "Labyrinth_Airlock" # 지망자의 광장 / Aspirants' Plaza
   text = "Ascend (normal)"
   icons = ["trial"]
 
@@ -132,21 +132,21 @@ id = "a4"
   icons = ["crafting"]
 
   [[section.step]]
-  id = "a4.1_4_3_3.e5c6da"
-  target_area = "1_4_3_3" # 수정 광맥 / The Crystal Veins
+  id = "a4.1_3_town.e5c6da"
+  target_area = "1_3_town" # 사안 야영지 / The Sarn Encampment
   text = "Waypoint ➞ {area}"
   refs = { area = "area:1_4_3_3" }
   icons = ["waypoint"]
 
   [[section.step]]
-  id = "a4.1_4_5_1.dc1556"
-  target_area = "1_4_5_1" # 다레소의 꿈 / Daresso's Dream
+  id = "a4.1_4_3_3.dc1556"
+  target_area = "1_4_3_3" # 수정 광맥 / The Crystal Veins
   text = "➞ {area}"
   refs = { area = "area:1_4_5_1" }
 
   [[section.step]]
-  id = "a4.1_4_5_2.80f747"
-  target_area = "1_4_5_2" # 대 투기장 / The Grand Arena
+  id = "a4.1_4_5_1.80f747"
+  target_area = "1_4_5_1" # 다레소의 꿈 / Daresso's Dream
   text = "➞ {area}"
   refs = { area = "area:1_4_5_2" }
 
@@ -157,25 +157,24 @@ id = "a4"
   icons = ["crafting"]
 
   [[section.step]]
-  id = "a4.1_4_3_3.e5c6da.2"
-  target_area = "1_4_3_3" # 수정 광맥 / The Crystal Veins
+  id = "a4.1_4_5_2.e5c6da"
+  target_area = "1_4_5_2" # 대 투기장 / The Grand Arena
   text = "Waypoint ➞ {area}"
   refs = { area = "area:1_4_3_3" }
   icons = ["waypoint"]
 
   [[section.step]]
-  id = "a4.1_4_4_1.af40ca"
-  target_area = "1_4_4_1" # 카옴의 꿈 / Kaom's Dream
+  id = "a4.1_4_3_3.af40ca"
+  target_area = "1_4_3_3" # 수정 광맥 / The Crystal Veins
   text = "➞ {area}"
   refs = { area = "area:1_4_4_1" }
 
   [[section.step]]
-  id = "a4.1_4_4_3.a3f3b7"
-  target_area = "1_4_4_3" # 카옴의 요새 / Kaom's Stronghold
+  id = "a4.1_4_4_1.a060f2"
+  target_area = "1_4_4_1" # 카옴의 꿈 / Kaom's Dream
   text = "➞ {area}"
   refs = { area = "area:1_4_4_3" }
-  sub = ["Go", "Follow Bridges"]
-  icons = ["dir_1"]
+  sub = ["Go ↗", "Follow Bridges"]
 
   [[section.step]]
   id = "a4.1_4_4_3.2640bd"
@@ -190,37 +189,36 @@ id = "a4"
   refs = { monster = "monster:Metadata/Monsters/Kaom/KaomBoss" }
 
   [[section.step]]
-  id = "a4.1_4_town.de7323"
-  target_area = "1_4_town" # 하이게이트 / Highgate
+  id = "a4.1_4_4_3.de7323"
+  target_area = "1_4_4_3" # 카옴의 요새 / Kaom's Stronghold
   text = "Portal ➞ {area}"
   refs = { area = "area:1_4_town" }
   icons = ["portal"]
 
   [[section.step]]
-  id = "a4.1_4_5_2.3dfa29"
-  target_area = "1_4_5_2" # 대 투기장 / The Grand Arena
+  id = "a4.1_4_town.3dfa29"
+  target_area = "1_4_town" # 하이게이트 / Highgate
   text = "Waypoint ➞ {area}"
   refs = { area = "area:1_4_5_2" }
   icons = ["waypoint"]
 
   [[section.step]]
-  id = "a4.1_4_5_2.97fc93"
+  id = "a4.1_4_5_2.aedf1e"
   target_area = "1_4_5_2" # 대 투기장 / The Grand Arena
   text = "➞ The Ring of Blades, kill {monster}, take The Eye of Desire"
   refs = { monster = "monster:Metadata/Monsters/Daresso/DaressoBoss" }
-  sub = ["Go  follow the exits keeping"]
-  icons = ["dir_5", "dir_6"]
+  sub = ["Go ↙ follow the exits keeping ←"]
 
   [[section.step]]
-  id = "a4.1_4_town.96b4c9.2"
-  target_area = "1_4_town" # 하이게이트 / Highgate
+  id = "a4.1_4_5_2.96b4c9"
+  target_area = "1_4_5_2" # 대 투기장 / The Grand Arena
   text = "Logout ➞ {area}"
   refs = { area = "area:1_4_town" }
   icons = ["logout"]
 
   [[section.step]]
-  id = "a4.1_4_3_3.e5c6da.3"
-  target_area = "1_4_3_3" # 수정 광맥 / The Crystal Veins
+  id = "a4.1_4_town.e5c6da"
+  target_area = "1_4_town" # 하이게이트 / Highgate
   text = "Waypoint ➞ {area}"
   refs = { area = "area:1_4_3_3" }
   icons = ["waypoint"]
@@ -231,14 +229,14 @@ id = "a4"
   text = "Talk to Lady Dialla"
 
   [[section.step]]
-  id = "a4.1_4_6_1.6d035e"
-  target_area = "1_4_6_1" # 짐승의 소굴 1층 / The Belly of the Beast Level 1
+  id = "a4.1_4_3_3.6d035e"
+  target_area = "1_4_3_3" # 수정 광맥 / The Crystal Veins
   text = "➞ {area}"
   refs = { area = "area:1_4_6_1" }
 
   [[section.step]]
-  id = "a4.1_4_6_2.177e1d"
-  target_area = "1_4_6_2" # 짐승의 소굴 2층 / The Belly of the Beast Level 2
+  id = "a4.1_4_6_1.177e1d"
+  target_area = "1_4_6_1" # 짐승의 소굴 1층 / The Belly of the Beast Level 1
   text = "➞ {area}"
   refs = { area = "area:1_4_6_2" }
 
@@ -260,8 +258,8 @@ id = "a4"
   icons = ["crafting"]
 
   [[section.step]]
-  id = "a4.1_4_6_3.51fd48"
-  target_area = "1_4_6_3" # 수확소 / The Harvest
+  id = "a4.1_4_6_2.51fd48"
+  target_area = "1_4_6_2" # 짐승의 소굴 2층 / The Belly of the Beast Level 2
   text = "➞ {area}"
   refs = { area = "area:1_4_6_3" }
 
@@ -296,8 +294,8 @@ id = "a4"
   text = "➞ The Black Core, kill Malachai, The Nightmare"
 
   [[section.step]]
-  id = "a4.1_4_town.96b4c9.3"
-  target_area = "1_4_town" # 하이게이트 / Highgate
+  id = "a4.1_4_6_3.96b4c9"
+  target_area = "1_4_6_3" # 수확소 / The Harvest
   text = "Logout ➞ {area}"
   refs = { area = "area:1_4_town" }
   icons = ["logout"]
@@ -311,8 +309,8 @@ id = "a4"
   reward_offers = ["a4q1"]
 
   [[section.step]]
-  id = "a4.1_4_7.274993"
-  target_area = "1_4_7" # 오르막길 / The Ascent
+  id = "a4.1_4_town.274993"
+  target_area = "1_4_town" # 하이게이트 / Highgate
   text = "➞ {area}"
   refs = { area = "area:1_4_7" }
 

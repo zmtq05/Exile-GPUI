@@ -7,8 +7,8 @@ datapack_min = "3.29"
 id = "a3"
 
   [[section.step]]
-  id = "a3.1_3_1.16a25b"
-  target_area = "1_3_1" # 사안 시내 / The City of Sarn
+  id = "a3.1_2_14_3.16a25b"
+  target_area = "1_2_14_3" # 고대 피라미드 / The Ancient Pyramid
   text = "➞ {area}"
   refs = { area = "area:1_3_1" }
 
@@ -24,22 +24,21 @@ id = "a3"
   text = "Help and talk to Clarissa"
 
   [[section.step]]
-  id = "a3.1_3_town.a544f1"
-  target_area = "1_3_town" # 사안 야영지 / The Sarn Encampment
+  id = "a3.1_3_1.a544f1"
+  target_area = "1_3_1" # 사안 시내 / The City of Sarn
   text = "➞ {area}"
   refs = { area = "area:1_3_town" }
 
   [[section.step]]
-  id = "a3.1_3_2.2b0779"
-  target_area = "1_3_2" # 빈민가 / The Slums
+  id = "a3.1_3_town.74feec"
+  target_area = "1_3_town" # 사안 야영지 / The Sarn Encampment
   text = "➞ {area}"
   refs = { area = "area:1_3_2" }
-  sub = ["Go"]
-  icons = ["dir_0"]
+  sub = ["Go ↑"]
 
   [[section.step]]
-  id = "a3.1_3_3_1.4088fe"
-  target_area = "1_3_3_1" # 화장터 / The Crematorium
+  id = "a3.1_3_2.4088fe"
+  target_area = "1_3_2" # 빈민가 / The Slums
   text = "➞ {area}"
   refs = { area = "area:1_3_3_1" }
   sub = ["Follow Stairs"]
@@ -64,8 +63,8 @@ id = "a3"
   icons = ["crafting"]
 
   [[section.step]]
-  id = "a3.1_3_town.467f99"
-  target_area = "1_3_town" # 사안 야영지 / The Sarn Encampment
+  id = "a3.1_3_3_1.467f99"
+  target_area = "1_3_3_1" # 화장터 / The Crematorium
   text = "Logout ➞ {area}"
   refs = { area = "area:1_3_town" }
   icons = ["logout"]
@@ -84,16 +83,15 @@ id = "a3"
   reward_offers = ["a3q1"]
 
   [[section.step]]
-  id = "a3.1_3_2.2b0779.2"
-  target_area = "1_3_2" # 빈민가 / The Slums
+  id = "a3.1_3_town.74feec.2"
+  target_area = "1_3_town" # 사안 야영지 / The Sarn Encampment
   text = "➞ {area}"
   refs = { area = "area:1_3_2" }
-  sub = ["Go"]
-  icons = ["dir_0"]
+  sub = ["Go ↑"]
 
   [[section.step]]
-  id = "a3.1_3_10_1.eb73af"
-  target_area = "1_3_10_1" # 하수도 / The Sewers
+  id = "a3.1_3_2.eb73af"
+  target_area = "1_3_2" # 빈민가 / The Slums
   text = "➞ {area}"
   refs = { area = "area:1_3_10_1" }
 
@@ -114,8 +112,8 @@ id = "a3"
   text = "Find 2xPlatinum Bust"
 
   [[section.step]]
-  id = "a3.1_3_5.a20751"
-  target_area = "1_3_5" # 장터 / The Marketplace
+  id = "a3.1_3_10_1.a20751"
+  target_area = "1_3_10_1" # 하수도 / The Sewers
   text = "➞ {area}"
   refs = { area = "area:1_3_5" }
 
@@ -126,8 +124,8 @@ id = "a3"
   icons = ["waypoint"]
 
   [[section.step]]
-  id = "a3.1_3_6.e2646c"
-  target_area = "1_3_6" # 지하 묘지 / The Catacombs
+  id = "a3.1_3_5.e2646c"
+  target_area = "1_3_5" # 장터 / The Marketplace
   when = { league_start = true }
   text = "➞ {area}"
   refs = { area = "area:1_3_6" }
@@ -148,8 +146,8 @@ id = "a3"
   icons = ["crafting"]
 
   [[section.step]]
-  id = "a3.1_3_town.467f99.2"
-  target_area = "1_3_town" # 사안 야영지 / The Sarn Encampment
+  id = "a3.1_3_6.467f99"
+  target_area = "1_3_6" # 지하 묘지 / The Catacombs
   text = "Logout ➞ {area}"
   refs = { area = "area:1_3_town" }
   icons = ["logout"]
@@ -162,45 +160,42 @@ id = "a3"
   quest = "a3q11"
 
   [[section.step]]
-  id = "a3.1_3_5.915ad7"
-  target_area = "1_3_5" # 장터 / The Marketplace
+  id = "a3.1_3_town.915ad7"
+  target_area = "1_3_town" # 사안 야영지 / The Sarn Encampment
   text = "Waypoint ➞ {area}"
   refs = { area = "area:1_3_5" }
   icons = ["waypoint"]
 
   [[section.step]]
-  id = "a3.1_3_7.39ffd6"
-  target_area = "1_3_7" # 전쟁터 / The Battlefront
+  id = "a3.1_3_5.160ee6"
+  target_area = "1_3_5" # 장터 / The Marketplace
   text = "➞ {area}"
   refs = { area = "area:1_3_7" }
-  sub = ["Search"]
-  icons = ["dir_0"]
+  sub = ["Search ↑"]
 
   [[section.step]]
-  id = "a3.1_3_7.4ae68e"
+  id = "a3.1_3_7.e6bd93"
   target_area = "1_3_7" # 전쟁터 / The Battlefront
   text = "Get Waypoint"
-  sub = ["Go"]
-  icons = ["waypoint", "dir_7"]
+  sub = ["Go ↖"]
+  icons = ["waypoint"]
 
   [[section.step]]
-  id = "a3.1_3_7.7ecd98"
+  id = "a3.1_3_7.f29395"
   target_area = "1_3_7" # 전쟁터 / The Battlefront
   text = "Find and take Ribbon Spool"
-  sub = ["Go"]
-  icons = ["dir_5"]
+  sub = ["Go ↙"]
 
   [[section.step]]
-  id = "a3.1_3_8_1.9d5c96"
-  target_area = "1_3_8_1" # 솔라리스 사원 1층 / The Solaris Temple Level 1
+  id = "a3.1_3_7.1bfcb0"
+  target_area = "1_3_7" # 전쟁터 / The Battlefront
   text = "➞ {area}"
   refs = { area = "area:1_3_8_1" }
-  sub = ["Go"]
-  icons = ["dir_1"]
+  sub = ["Go ↗"]
 
   [[section.step]]
-  id = "a3.1_3_8_2.648c3d"
-  target_area = "1_3_8_2" # 솔라리스 사원 2층 / The Solaris Temple Level 2
+  id = "a3.1_3_8_1.648c3d"
+  target_area = "1_3_8_1" # 솔라리스 사원 1층 / The Solaris Temple Level 1
   text = "➞ {area}"
   refs = { area = "area:1_3_8_2" }
 
@@ -211,19 +206,18 @@ id = "a3"
   icons = ["crafting"]
 
   [[section.step]]
-  id = "a3.1_3_7.09d65c"
-  target_area = "1_3_7" # 전쟁터 / The Battlefront
+  id = "a3.1_3_8_2.09d65c"
+  target_area = "1_3_8_2" # 솔라리스 사원 2층 / The Solaris Temple Level 2
   text = "Waypoint ➞ {area}"
   refs = { area = "area:1_3_7" }
   icons = ["waypoint"]
 
   [[section.step]]
-  id = "a3.1_3_9.fa4d4b"
-  target_area = "1_3_9" # 항구 / The Docks
+  id = "a3.1_3_7.5d8df9"
+  target_area = "1_3_7" # 전쟁터 / The Battlefront
   text = "➞ {area}"
   refs = { area = "area:1_3_9" }
-  sub = ["Go"]
-  icons = ["dir_7"]
+  sub = ["Go ↖"]
 
   [[section.step]]
   id = "a3.1_3_9.9829c8"
@@ -231,15 +225,15 @@ id = "a3"
   text = "Find and take Thaumetic Sulphite"
 
   [[section.step]]
-  id = "a3.1_3_town.467f99.3"
-  target_area = "1_3_town" # 사안 야영지 / The Sarn Encampment
+  id = "a3.1_3_9.467f99"
+  target_area = "1_3_9" # 항구 / The Docks
   text = "Logout ➞ {area}"
   refs = { area = "area:1_3_town" }
   icons = ["logout"]
 
   [[section.step]]
-  id = "a3.1_3_8_2.27376e"
-  target_area = "1_3_8_2" # 솔라리스 사원 2층 / The Solaris Temple Level 2
+  id = "a3.1_3_town.27376e"
+  target_area = "1_3_town" # 사안 야영지 / The Sarn Encampment
   text = "Waypoint ➞ {area}"
   refs = { area = "area:1_3_8_2" }
   icons = ["waypoint"]
@@ -264,8 +258,8 @@ id = "a3"
   quest = "a3q5"
 
   [[section.step]]
-  id = "a3.1_3_10_1.efb4a7"
-  target_area = "1_3_10_1" # 하수도 / The Sewers
+  id = "a3.1_3_8_2.efb4a7"
+  target_area = "1_3_8_2" # 솔라리스 사원 2층 / The Solaris Temple Level 2
   text = "Waypoint ➞ {area}"
   refs = { area = "area:1_3_10_1" }
   icons = ["waypoint"]
@@ -282,8 +276,8 @@ id = "a3"
   icons = ["crafting"]
 
   [[section.step]]
-  id = "a3.1_3_13.c0b141"
-  target_area = "1_3_13" # 칠흑의 군단 주둔지 / The Ebony Barracks
+  id = "a3.1_3_10_1.c0b141"
+  target_area = "1_3_10_1" # 하수도 / The Sewers
   text = "➞ {area}"
   refs = { area = "area:1_3_13" }
 
@@ -294,22 +288,21 @@ id = "a3"
   icons = ["waypoint"]
 
   [[section.step]]
-  id = "a3.1_3_13.70defa"
+  id = "a3.1_3_13.64b620"
   target_area = "1_3_13" # 칠흑의 군단 주둔지 / The Ebony Barracks
   text = "Kill {monster}"
   refs = { monster = "monster:Metadata/Monsters/Axis/AxisGeneral" }
-  sub = ["Go"]
-  icons = ["dir_7"]
+  sub = ["Go ↖"]
 
   [[section.step]]
-  id = "a3.1_3_14_1.ed69d8"
-  target_area = "1_3_14_1" # 루나리스 사원 1층 / The Lunaris Temple Level 1
+  id = "a3.1_3_13.ed69d8"
+  target_area = "1_3_13" # 칠흑의 군단 주둔지 / The Ebony Barracks
   text = "➞ {area}"
   refs = { area = "area:1_3_14_1" }
 
   [[section.step]]
-  id = "a3.1_3_14_2.cbc684"
-  target_area = "1_3_14_2" # 루나리스 사원 2층 / The Lunaris Temple Level 2
+  id = "a3.1_3_14_1.cbc684"
+  target_area = "1_3_14_1" # 루나리스 사원 1층 / The Lunaris Temple Level 1
   text = "➞ {area}"
   refs = { area = "area:1_3_14_2" }
 
@@ -327,8 +320,8 @@ id = "a3"
   icons = ["crafting"]
 
   [[section.step]]
-  id = "a3.1_3_town.467f99.4"
-  target_area = "1_3_town" # 사안 야영지 / The Sarn Encampment
+  id = "a3.1_3_14_2.467f99"
+  target_area = "1_3_14_2" # 루나리스 사원 2층 / The Lunaris Temple Level 2
   text = "Logout ➞ {area}"
   refs = { area = "area:1_3_town" }
   icons = ["logout"]
@@ -349,19 +342,18 @@ id = "a3"
   reward_offers = ["a3q8"]
 
   [[section.step]]
-  id = "a3.1_3_13.0c4502"
-  target_area = "1_3_13" # 칠흑의 군단 주둔지 / The Ebony Barracks
+  id = "a3.1_3_town.0c4502"
+  target_area = "1_3_town" # 사안 야영지 / The Sarn Encampment
   text = "Waypoint ➞ {area}"
   refs = { area = "area:1_3_13" }
   icons = ["waypoint"]
 
   [[section.step]]
-  id = "a3.1_3_15.5f7a5e"
-  target_area = "1_3_15" # 황실 정원 / The Imperial Gardens
+  id = "a3.1_3_13.9eb2b8"
+  target_area = "1_3_13" # 칠흑의 군단 주둔지 / The Ebony Barracks
   text = "➞ {area}"
   refs = { area = "area:1_3_15" }
-  sub = ["Go"]
-  icons = ["dir_1"]
+  sub = ["Go ↗"]
 
   [[section.step]]
   id = "a3.1_3_15.d89dd0"
@@ -371,12 +363,12 @@ id = "a3"
   icons = ["waypoint"]
 
   [[section.step]]
-  id = "a3.1_3_15.407a70"
+  id = "a3.1_3_15.ad2124"
   target_area = "1_3_15" # 황실 정원 / The Imperial Gardens
   when = { league_start = true }
   text = "Complete Trial of Ascendancy"
-  sub = ["Go"]
-  icons = ["trial", "dir_0"]
+  sub = ["Go ↑"]
+  icons = ["trial"]
 
   [[section.step]]
   id = "a3.1_3_15.a23ad1"
@@ -386,29 +378,28 @@ id = "a3"
   icons = ["crafting"]
 
   [[section.step]]
-  id = "a3.1_3_town.d501e3"
-  target_area = "1_3_town" # 사안 야영지 / The Sarn Encampment
+  id = "a3.1_3_15.d501e3"
+  target_area = "1_3_15" # 황실 정원 / The Imperial Gardens
   when = { league_start = true }
   text = "Logout ➞ {area}"
   refs = { area = "area:1_3_town" }
   icons = ["logout"]
 
   [[section.step]]
-  id = "a3.1_3_15.89e36d"
-  target_area = "1_3_15" # 황실 정원 / The Imperial Gardens
+  id = "a3.1_3_town.89e36d"
+  target_area = "1_3_town" # 사안 야영지 / The Sarn Encampment
   when = { league_start = true }
   text = "Waypoint ➞ {area}"
   refs = { area = "area:1_3_15" }
   icons = ["waypoint"]
 
   [[section.step]]
-  id = "a3.1_3_17_1.d2fb97"
-  target_area = "1_3_17_1" # 도서관 / The Library
+  id = "a3.1_3_15.ea2b16"
+  target_area = "1_3_15" # 황실 정원 / The Imperial Gardens
   when = { library = true }
   text = "➞ {area}"
   refs = { area = "area:1_3_17_1" }
-  sub = ["Go"]
-  icons = ["dir_7"]
+  sub = ["Go ↖"]
 
   [[section.step]]
   id = "a3.1_3_17_1.93b8d3"
@@ -418,8 +409,8 @@ id = "a3"
   icons = ["waypoint"]
 
   [[section.step]]
-  id = "a3.1_3_17_2.c2d3f8"
-  target_area = "1_3_17_2" # 문서 보관소 / The Archives
+  id = "a3.1_3_17_1.c2d3f8"
+  target_area = "1_3_17_1" # 도서관 / The Library
   when = { library = true }
   text = "Find Loose Candle ➞ {area}"
   refs = { area = "area:1_3_17_2" }
@@ -439,16 +430,16 @@ id = "a3"
   text = "Find 4xGolden Page"
 
   [[section.step]]
-  id = "a3.1_3_town.226fe0"
-  target_area = "1_3_town" # 사안 야영지 / The Sarn Encampment
+  id = "a3.1_3_17_2.226fe0"
+  target_area = "1_3_17_2" # 문서 보관소 / The Archives
   when = { library = true }
   text = "Logout ➞ {area}"
   refs = { area = "area:1_3_town" }
   icons = ["logout"]
 
   [[section.step]]
-  id = "a3.1_3_17_1.094c13"
-  target_area = "1_3_17_1" # 도서관 / The Library
+  id = "a3.1_3_town.094c13"
+  target_area = "1_3_town" # 사안 야영지 / The Sarn Encampment
   when = { library = true }
   text = "Waypoint ➞ {area}"
   refs = { area = "area:1_3_17_1" }
@@ -465,22 +456,22 @@ id = "a3"
   reward_offers = ["a3q12"]
 
   [[section.step]]
-  id = "a3.1_3_15.3d73a6"
-  target_area = "1_3_15" # 황실 정원 / The Imperial Gardens
+  id = "a3.1_3_17_1.3d73a6"
+  target_area = "1_3_17_1" # 도서관 / The Library
   when = { library = true }
   text = "Waypoint ➞ {area}"
   refs = { area = "area:1_3_15" }
   icons = ["waypoint"]
 
   [[section.step]]
-  id = "a3.1_3_18_1.3c7b71"
-  target_area = "1_3_18_1" # 신의 셉터 / The Sceptre of God
+  id = "a3.1_3_15.3c7b71"
+  target_area = "1_3_15" # 황실 정원 / The Imperial Gardens
   text = "➞ {area}"
   refs = { area = "area:1_3_18_1" }
 
   [[section.step]]
-  id = "a3.1_3_18_2.02b959"
-  target_area = "1_3_18_2" # 신의 셉터 상층 / The Upper Sceptre of God
+  id = "a3.1_3_18_1.02b959"
+  target_area = "1_3_18_1" # 신의 셉터 / The Sceptre of God
   text = "➞ {area}"
   refs = { area = "area:1_3_18_2" }
   sub = ["Stairs spawn in one of the corners"]

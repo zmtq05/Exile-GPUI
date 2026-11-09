@@ -322,13 +322,15 @@ fn render_line(
                 format!("Crafting: {}", literal(&recipes.join(", ")))
             }
             "dir" => {
+                // 방향은 원문 문장 안의 그 자리에 둔다("Try go ←, if it's blocked go ↗").
+                // 단계 아이콘으로 옮기면 어느 말에 붙은 방향인지 잃는다.
+                const ARROWS: [&str; 8] = ["↑", "↗", "→", "↘", "↓", "↙", "←", "↖"];
                 let index = part
                     .get("dirIndex")
                     .and_then(Value::as_u64)
                     .filter(|i| *i < 8)
                     .context("dirIndex는 0..7이어야 합니다")?;
-                step.icon(&format!("dir_{index}"));
-                String::new()
+                ARROWS[index as usize].to_owned()
             }
             _ => bail!("지원하지 않는 조각: {kind}"),
         };
@@ -338,8 +340,13 @@ fn render_line(
 }
 
 /// 모든 입력을 명시적으로 받아 같은 바이트를 만든다. 보스 목록은 빌드 전용 캐시다.
+///
+/// 단계의 `target_area`는 그 줄을 평가하기 전의 지역, 곧 그 일을 하는 지역이다. `➞ 다음 지역`
+/// 같은 이동 줄은 떠나는 지역에 붙어 앞 일과 한 페이지가 된다. `start_area`는 앞 막 마지막 줄의
+/// `area_after`이고, 없으면 첫 줄의 `area_after`를 쓴다.
 pub fn convert_act(
     route: &RouteJson,
+    start_area: Option<&AreaId>,
     names: &Names,
     rewards: &QuestRewards,
     bosses: &BTreeMap<AreaId, Vec<MonsterId>>,
@@ -356,6 +363,7 @@ pub fn convert_act(
     let mut warnings = Vec::new();
     let mut parent = None;
     let mut promoted: Option<usize> = None;
+    let mut current = start_area;
     for line in &route.lines {
         let when = condition(line.cond.as_ref())?;
         let (index, is_step) = if line.kind == LineKind::Step {
@@ -363,7 +371,7 @@ pub fn convert_act(
             parent = Some(index);
             promoted = None;
             steps.push(ConvertedStep {
-                area: Some(line.area_after.clone()),
+                area: Some(current.unwrap_or(&line.area_after).clone()),
                 when,
                 ..Default::default()
             });
@@ -390,6 +398,7 @@ pub fn convert_act(
                 (index, true)
             }
         };
+        current = Some(&line.area_after);
         let step = &mut steps[index];
         let text = render_line(line, step, &inputs, &mut warnings)
             .with_context(|| format!("{}막 줄 {}", route.act, line.line))?;
@@ -534,6 +543,7 @@ pub fn run(
     let bosses = read_json(&staging.join("build-cache/area_bosses.json"))?;
     let mut converted = Vec::new();
     let mut warning_count = 0;
+    let mut previous_end: Option<AreaId> = None;
     for act in 1..=10 {
         let route: RouteJson = read_json(&build_dir.join(format!("routes/act-{act}.json")))?;
         if route.act != act {
@@ -546,7 +556,9 @@ pub fn run(
                 cfg.exile_leveling_commit
             );
         }
-        let (text, warnings) = convert_act(&route, &names, &rewards, &bosses, ex)?;
+        let (text, warnings) =
+            convert_act(&route, previous_end.as_ref(), &names, &rewards, &bosses, ex)?;
+        previous_end = route.lines.last().map(|line| line.area_after.clone());
         warning_count += warnings.len();
         for warning in warnings {
             eprintln!("경고: {act}막 {warning}");
