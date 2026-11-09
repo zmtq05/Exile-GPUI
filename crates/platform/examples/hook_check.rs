@@ -122,6 +122,8 @@ fn main() {
                     totals.foreground_changes += 1;
                     println!("fg   {} foreground game={on}", tick_ms());
                 }
+                HookEvent::Mouse(event) => println!("mouse {} {event:?}", tick_ms()),
+                HookEvent::ModeEnded(mode) => println!("mode {} ended={mode:?}", tick_ms()),
             }
         }
         totals

@@ -1,10 +1,12 @@
 //! 키보드 훅 판정기. Win32 호출이 없는 순수 로직이며 `on_key`·`on_deadline`·`next_deadline`은 할당하지 않는다.
 
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 
 use exile_core::input::{
     Action, ActionKey, ActionPhase, Binding, BindingKind, Bindings, KeyMachine, Mode, RawKey,
 };
+
+use super::wheel::MouseEvent;
 
 const KEYS: usize = 512;
 const MODIFIER_SETS: u8 = 16;
@@ -14,6 +16,8 @@ pub enum HookEvent {
     Action(Action),
     Foreground(bool),
     Record(InputRecord),
+    Mouse(MouseEvent),
+    ModeEnded(Mode),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,6 +52,8 @@ pub struct HookStats {
     pub overflow: AtomicU32,
     pub reinstalls: AtomicU32,
     pub last_install_error: AtomicU32,
+    /// 비트 0은 마우스 훅 설치, 비트 1은 휠 게이트 활성 상태다.
+    pub mouse_state: AtomicU8,
 }
 
 /// 훅 콜백에서 쓰므로 기다리지 않는다. 가득 차면 버리고 `overflow`를 올린다.
@@ -114,7 +120,6 @@ fn bit_slot(bit: u8) -> usize {
 
 pub struct Dispatcher {
     tables: [Bindings; 3],
-    mode: Mode,
     /// 바인딩된 `ActionKey`마다 하나. 만든 뒤에는 늘리지 않는다.
     machines: Vec<(ActionKey, KeyMachine)>,
     /// 수정키 종류(Ctrl, Shift, Alt, Win)별 좌우 눌림 비트(좌=1, 우=2).
@@ -151,7 +156,6 @@ impl Dispatcher {
         }
         Dispatcher {
             tables,
-            mode: Mode::Default,
             machines,
             sides: [0; 4],
             latched: Box::new([None; KEYS]),
@@ -160,9 +164,6 @@ impl Dispatcher {
         }
     }
 
-    pub fn set_mode(&mut self, mode: Mode) {
-        self.mode = mode;
-    }
 
     fn modifier_bits(&self) -> u8 {
         let mut bits = 0;
@@ -213,9 +214,9 @@ impl Dispatcher {
         })
     }
 
-    pub fn on_key(&mut self, ev: KeyEvent, game_foreground: bool) -> Option<Verdict> {
+    pub fn on_key(&mut self, ev: KeyEvent, game_foreground: bool, mode: Mode) -> Option<Verdict> {
         // 1. 우리가 보낸 입력은 판정하지 않는다.
-        if ev.injected && ev.ours {
+        if ev.ours {
             return None;
         }
         let slot = ev.index as usize;
@@ -250,6 +251,9 @@ impl Dispatcher {
 
         // 자동 반복: 처음 내린 판정(고정 바인딩 또는 전달)을 그대로 따르고 다시 판정하지 않는다.
         if ev.pressed && in_range {
+            if self.blocked[slot] && self.latched[slot].is_none() {
+                return Self::verdict(ev, true, None);
+            }
             if self.latched[slot].is_some() {
                 return Self::verdict(ev, self.blocked[slot], None);
             }
@@ -271,7 +275,7 @@ impl Dispatcher {
             return Self::verdict(ev, false, None);
         }
         let modifiers = self.modifier_bits();
-        let Some(binding) = self.tables[self.mode as usize].get(ev.index, modifiers) else {
+        let Some(binding) = self.tables[mode as usize].get(ev.index, modifiers) else {
             self.passed[slot] = true;
             return Self::verdict(ev, false, None);
         };
@@ -285,6 +289,11 @@ impl Dispatcher {
             self.blocked[slot] = true;
         }
         Self::verdict(ev, binding.consume, action)
+    }
+
+    /// 모드를 끝낸 키는 뗌까지 막되 동작을 더 보내지 않는다.
+    pub(super) fn cancel_key(&mut self, index: u16) {
+        self.latched[index as usize] = None;
     }
 
     pub fn on_deadline(&mut self, now: u32, mut out: impl FnMut(Action)) {

@@ -279,6 +279,7 @@ fn hook_pump(
                             log::info!("game foreground={on}");
                         }
                         HookEvent::Record(record) => model.debug.push_record(record),
+                        HookEvent::Mouse(_) | HookEvent::ModeEnded(_) => {}
                     }
                     if model.force_redraw {
                         break;

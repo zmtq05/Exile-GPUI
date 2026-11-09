@@ -22,3 +22,109 @@ fn starts_and_stops_cleanly() {
     std::thread::sleep(std::time::Duration::from_millis(200));
     assert!(h.stop().is_ok());
 }
+
+fn start_hook() -> (exile_platform::hook::HookHandle, async_channel::Receiver<exile_platform::hook::HookEvent>) {
+    let settings = Settings::default();
+    HookThread::start(
+        // 실제 전경 이벤트와 시험 메시지가 간섭하지 않는 대상이다.
+        GameTarget { pid: u32::MAX, hwnd: Hwnd(0) },
+        build_tables(&settings, resolve).unwrap(),
+        &settings.timing,
+    ).unwrap()
+}
+
+fn wait_until(timeout_ms: u64, mut predicate: impl FnMut() -> bool) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(timeout_ms);
+    while !predicate() {
+        assert!(std::time::Instant::now() < deadline, "훅 스레드 처리 기한 초과");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+fn enter_wheel(h: &exile_platform::hook::HookHandle) {
+    h.set_mode(exile_core::input::Mode::Wheel);
+    wait_until(2_000, || {
+        let stats = h.stats();
+        stats.mouse_hook_installed && stats.wheel_active
+    });
+}
+
+fn wait_for_end(rx: &async_channel::Receiver<exile_platform::hook::HookEvent>) {
+    use exile_core::input::Mode;
+    use exile_platform::hook::HookEvent;
+    wait_until(2_000, || {
+        std::iter::from_fn(|| rx.try_recv().ok()).any(|e| e == HookEvent::ModeEnded(Mode::Wheel))
+    });
+    assert!(!std::iter::from_fn(|| rx.try_recv().ok()).any(|e| matches!(e, HookEvent::ModeEnded(_))));
+}
+
+#[test]
+#[ignore = "대화형 데스크톱 필요"]
+fn foreground_loss_ends_wheel_mode() {
+    use exile_core::input::Mode;
+    let (h, rx) = start_hook();
+    h.simulate_foreground(true);
+    wait_until(2_000, || {
+        std::iter::from_fn(|| rx.try_recv().ok())
+            .any(|e| e == exile_platform::hook::HookEvent::Foreground(true))
+    });
+    enter_wheel(&h);
+    h.simulate_foreground(false);
+    wait_for_end(&rx);
+    assert_eq!(h.mode(), Mode::Default);
+    assert!(!h.stats().mouse_hook_installed);
+    assert!(!h.stats().wheel_active);
+    h.stop().unwrap();
+}
+
+#[test]
+#[ignore = "대화형 데스크톱 필요"]
+fn ui_set_mode_default_sends_no_mode_ended() {
+    use exile_core::input::Mode;
+    use exile_platform::hook::HookEvent;
+    let (h, rx) = start_hook();
+    enter_wheel(&h);
+    h.set_mode(Mode::Default);
+    wait_until(2_000, || {
+        let stats = h.stats();
+        !stats.mouse_hook_installed && !stats.wheel_active
+    });
+    assert_eq!(h.mode(), Mode::Default);
+    // 스레드를 끝내 송신자까지 닫은 뒤 종료 이벤트가 없음을 검사한다.
+    h.stop().unwrap();
+    assert!(!std::iter::from_fn(|| rx.try_recv().ok()).any(|e| matches!(e, HookEvent::ModeEnded(_))));
+}
+
+#[test]
+#[ignore = "대화형 데스크톱 필요"]
+fn reinstall_in_wheel_restores_mouse_hook_and_keeps_gate() {
+    use exile_core::input::Mode;
+    let (h, rx) = start_hook();
+    enter_wheel(&h);
+    let before = h.stats().reinstalls;
+    // 게임 전경 복귀는 실제 WinEvent와 같은 재설치 경로를 실행한다.
+    h.simulate_foreground(true);
+    wait_until(2_000, || {
+        let stats = h.stats();
+        stats.reinstalls > before && stats.mouse_hook_installed && stats.wheel_active
+    });
+    assert_eq!(h.mode(), Mode::Wheel);
+    h.set_mode(Mode::Default);
+    h.stop().unwrap();
+    assert!(!std::iter::from_fn(|| rx.try_recv().ok()).any(|e| matches!(e, exile_platform::hook::HookEvent::ModeEnded(_))));
+}
+
+#[test]
+#[ignore = "대화형 데스크톱 필요"]
+fn idle_timer_ends_installed_wheel_session() {
+    use exile_core::input::Mode;
+    let (h, rx) = start_hook();
+    let entry_requested = std::time::Instant::now();
+    enter_wheel(&h);
+    wait_until(12_000, || h.mode() == Mode::Default);
+    assert!(entry_requested.elapsed() >= std::time::Duration::from_millis(9_900));
+    wait_for_end(&rx);
+    assert!(!h.stats().mouse_hook_installed);
+    assert!(!h.stats().wheel_active);
+    h.stop().unwrap();
+}
