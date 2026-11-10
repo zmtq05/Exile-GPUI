@@ -1,8 +1,8 @@
 pub mod app;
 pub mod dirs;
 pub mod logging;
-pub mod overlay;
 pub mod omni;
+pub mod overlay;
 pub mod paste;
 pub mod save_queue;
 pub mod session;

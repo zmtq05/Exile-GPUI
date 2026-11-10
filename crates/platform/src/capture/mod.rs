@@ -19,9 +19,8 @@ pub use wgc::WgcCapturer;
 use exile_core::detect::Image;
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Gdi::{
-    BITMAPINFO, BITMAPINFOHEADER, BI_RGB, CreateCompatibleDC, CreateDIBSection,
-    DIB_RGB_COLORS, DeleteDC, DeleteObject, GdiFlush, GetDC, HBITMAP, HDC, HGDIOBJ,
-    ReleaseDC, SelectObject,
+    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS,
+    DeleteDC, DeleteObject, GdiFlush, GetDC, HBITMAP, HDC, HGDIOBJ, ReleaseDC, SelectObject,
 };
 use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
 
@@ -43,14 +42,17 @@ fn api_error(error: windows::core::Error) -> CaptureError {
     CaptureError::Api(error.to_string())
 }
 
-fn native(hwnd: Hwnd) -> HWND { HWND(hwnd.0 as *mut _) }
+fn native(hwnd: Hwnd) -> HWND {
+    HWND(hwnd.0 as *mut _)
+}
 
 fn client_size(hwnd: Hwnd, region: PhysicalRect) -> Result<(u32, u32), CaptureError> {
     let mut rect = RECT::default();
     unsafe { GetClientRect(native(hwnd), &mut rect) }.map_err(api_error)?;
     let width = (rect.right - rect.left) as u32;
     let height = (rect.bottom - rect.top) as u32;
-    if region.x < 0 || region.y < 0
+    if region.x < 0
+        || region.y < 0
         || region.x as u64 + region.width as u64 > width as u64
         || region.y as u64 + region.height as u64 > height as u64
     {
@@ -61,7 +63,9 @@ fn client_size(hwnd: Hwnd, region: PhysicalRect) -> Result<(u32, u32), CaptureEr
 
 fn empty_image(region: PhysicalRect) -> Option<Image> {
     (region.width == 0 || region.height == 0).then(|| Image {
-        width: region.width, height: region.height, bgra: Vec::new(),
+        width: region.width,
+        height: region.height,
+        bgra: Vec::new(),
     })
 }
 
@@ -70,13 +74,19 @@ struct ScreenDc(HDC);
 impl ScreenDc {
     fn new() -> Result<Self, CaptureError> {
         let dc = unsafe { GetDC(None) };
-        if dc.is_invalid() { return Err(api_error(windows::core::Error::from_thread())); }
+        if dc.is_invalid() {
+            return Err(api_error(windows::core::Error::from_thread()));
+        }
         Ok(Self(dc))
     }
 }
 
 impl Drop for ScreenDc {
-    fn drop(&mut self) { unsafe { ReleaseDC(None, self.0); } }
+    fn drop(&mut self) {
+        unsafe {
+            ReleaseDC(None, self.0);
+        }
+    }
 }
 
 /// DIB와 메모리 DC를 함께 소유하고 같은 크기의 다음 캡처에 재사용한다.
@@ -91,7 +101,10 @@ struct Dib {
 
 impl Dib {
     fn ensure(slot: &mut Option<Self>, width: u32, height: u32) -> Result<&Self, CaptureError> {
-        if slot.as_ref().is_none_or(|dib| dib.width != width || dib.height != height) {
+        if slot
+            .as_ref()
+            .is_none_or(|dib| dib.width != width || dib.height != height)
+        {
             *slot = Some(Self::new(width, height)?);
         }
         Ok(slot.as_ref().unwrap())
@@ -111,12 +124,18 @@ impl Dib {
             ..Default::default()
         };
         let dc = unsafe { CreateCompatibleDC(None) };
-        if dc.is_invalid() { return Err(api_error(windows::core::Error::from_thread())); }
+        if dc.is_invalid() {
+            return Err(api_error(windows::core::Error::from_thread()));
+        }
         let mut bits = std::ptr::null_mut();
-        let bitmap = match unsafe { CreateDIBSection(Some(dc), &info, DIB_RGB_COLORS, &mut bits, None, 0) } {
+        let bitmap = match unsafe {
+            CreateDIBSection(Some(dc), &info, DIB_RGB_COLORS, &mut bits, None, 0)
+        } {
             Ok(bitmap) => bitmap,
             Err(error) => {
-                unsafe { let _ = DeleteDC(dc); }
+                unsafe {
+                    let _ = DeleteDC(dc);
+                }
                 return Err(api_error(error));
             }
         };
@@ -129,7 +148,14 @@ impl Dib {
             }
             return Err(error);
         }
-        Ok(Self { dc, bitmap, previous, bits: bits.cast(), width, height })
+        Ok(Self {
+            dc,
+            bitmap,
+            previous,
+            bits: bits.cast(),
+            width,
+            height,
+        })
     }
 
     fn image(&self, region: PhysicalRect) -> Result<Image, CaptureError> {
@@ -144,7 +170,11 @@ impl Dib {
             let pixels = unsafe { std::slice::from_raw_parts(self.bits.add(offset), row_bytes) };
             bgra.extend_from_slice(pixels);
         }
-        Ok(Image { width: region.width, height: region.height, bgra })
+        Ok(Image {
+            width: region.width,
+            height: region.height,
+            bgra,
+        })
     }
 }
 

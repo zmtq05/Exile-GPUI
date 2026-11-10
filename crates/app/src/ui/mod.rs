@@ -7,8 +7,8 @@ pub mod theme;
 
 pub mod debug_panel;
 pub mod guide_panel;
-pub mod toast;
 pub mod search_menu;
+pub mod toast;
 
 use std::collections::VecDeque;
 

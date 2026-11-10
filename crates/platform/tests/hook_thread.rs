@@ -23,20 +23,30 @@ fn starts_and_stops_cleanly() {
     assert!(h.stop().is_ok());
 }
 
-fn start_hook() -> (exile_platform::hook::HookHandle, async_channel::Receiver<exile_platform::hook::HookEvent>) {
+fn start_hook() -> (
+    exile_platform::hook::HookHandle,
+    async_channel::Receiver<exile_platform::hook::HookEvent>,
+) {
     let settings = Settings::default();
     HookThread::start(
         // 실제 전경 이벤트와 시험 메시지가 간섭하지 않는 대상이다.
-        GameTarget { pid: u32::MAX, hwnd: Hwnd(0) },
+        GameTarget {
+            pid: u32::MAX,
+            hwnd: Hwnd(0),
+        },
         build_tables(&settings, resolve).unwrap(),
         &settings.timing,
-    ).unwrap()
+    )
+    .unwrap()
 }
 
 fn wait_until(timeout_ms: u64, mut predicate: impl FnMut() -> bool) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_millis(timeout_ms);
     while !predicate() {
-        assert!(std::time::Instant::now() < deadline, "훅 스레드 처리 기한 초과");
+        assert!(
+            std::time::Instant::now() < deadline,
+            "훅 스레드 처리 기한 초과"
+        );
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
 }
@@ -55,7 +65,9 @@ fn wait_for_end(rx: &async_channel::Receiver<exile_platform::hook::HookEvent>) {
     wait_until(2_000, || {
         std::iter::from_fn(|| rx.try_recv().ok()).any(|e| e == HookEvent::ModeEnded(Mode::Wheel))
     });
-    assert!(!std::iter::from_fn(|| rx.try_recv().ok()).any(|e| matches!(e, HookEvent::ModeEnded(_))));
+    assert!(
+        !std::iter::from_fn(|| rx.try_recv().ok()).any(|e| matches!(e, HookEvent::ModeEnded(_)))
+    );
 }
 
 #[test]
@@ -92,7 +104,9 @@ fn ui_set_mode_default_sends_no_mode_ended() {
     assert_eq!(h.mode(), Mode::Default);
     // 스레드를 끝내 송신자까지 닫은 뒤 종료 이벤트가 없음을 검사한다.
     h.stop().unwrap();
-    assert!(!std::iter::from_fn(|| rx.try_recv().ok()).any(|e| matches!(e, HookEvent::ModeEnded(_))));
+    assert!(
+        !std::iter::from_fn(|| rx.try_recv().ok()).any(|e| matches!(e, HookEvent::ModeEnded(_)))
+    );
 }
 
 #[test]
@@ -111,7 +125,10 @@ fn reinstall_in_wheel_restores_mouse_hook_and_keeps_gate() {
     assert_eq!(h.mode(), Mode::Wheel);
     h.set_mode(Mode::Default);
     h.stop().unwrap();
-    assert!(!std::iter::from_fn(|| rx.try_recv().ok()).any(|e| matches!(e, exile_platform::hook::HookEvent::ModeEnded(_))));
+    assert!(
+        !std::iter::from_fn(|| rx.try_recv().ok())
+            .any(|e| matches!(e, exile_platform::hook::HookEvent::ModeEnded(_)))
+    );
 }
 
 #[test]

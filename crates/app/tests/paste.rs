@@ -1,12 +1,25 @@
-use std::sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}, mpsc};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+    mpsc,
+};
 use std::time::Duration;
 
-use exile_app::paste::{PasteBackend, PasteOutcome, PasteRequest, PasteWorker, SetTextError, WheelSession};
+use exile_app::paste::{
+    PasteBackend, PasteOutcome, PasteRequest, PasteWorker, SetTextError, WheelSession,
+};
 use exile_core::search_strings::{Entry, EntryBody, NumberRange};
 use exile_platform::send::{Step, paste_steps};
 
 #[derive(Debug, PartialEq)]
-enum Call { Wait(u32), Save, Set(String), Send(Vec<Step>), Sleep(u32), Restore(String) }
+enum Call {
+    Wait(u32),
+    Save,
+    Set(String),
+    Send(Vec<Step>),
+    Sleep(u32),
+    Restore(String),
+}
 
 struct Fake {
     calls: Arc<Mutex<Vec<Call>>>,
@@ -22,18 +35,36 @@ struct Fake {
 }
 impl Fake {
     fn new() -> Self {
-        Self { calls: Arc::default(), modifiers: true, save_error: false, set_error: false,
-            send_ok: true, restored: Ok(true), blocked: None, cancel_seen: Arc::default(),
-            post_publish_error: false, set_blocked: None }
+        Self {
+            calls: Arc::default(),
+            modifiers: true,
+            save_error: false,
+            set_error: false,
+            send_ok: true,
+            restored: Ok(true),
+            blocked: None,
+            cancel_seen: Arc::default(),
+            post_publish_error: false,
+            set_blocked: None,
+        }
     }
-    fn record(&self, call: Call) { self.calls.lock().unwrap().push(call); }
+    fn record(&self, call: Call) {
+        self.calls.lock().unwrap().push(call);
+    }
 }
 impl PasteBackend for Fake {
     type Saved = ();
-    fn wait_modifiers_released(&mut self, ms: u32) -> bool { self.record(Call::Wait(ms)); self.modifiers }
+    fn wait_modifiers_released(&mut self, ms: u32) -> bool {
+        self.record(Call::Wait(ms));
+        self.modifiers
+    }
     fn save(&mut self) -> Result<(), String> {
         self.record(Call::Save);
-        if self.save_error { Err("save failed".into()) } else { Ok(()) }
+        if self.save_error {
+            Err("save failed".into())
+        } else {
+            Ok(())
+        }
     }
     fn set_text(&mut self, text: &str) -> Result<(), SetTextError> {
         self.record(Call::Set(text.into()));
@@ -42,8 +73,13 @@ impl PasteBackend for Fake {
             release.recv_timeout(Duration::from_secs(10)).unwrap();
         }
         if self.set_error || self.post_publish_error {
-            Err(SetTextError { error: "set failed".into(), published: self.post_publish_error })
-        } else { Ok(()) }
+            Err(SetTextError {
+                error: "set failed".into(),
+                published: self.post_publish_error,
+            })
+        } else {
+            Ok(())
+        }
     }
     fn send(&mut self, steps: &[Step], cancel: &AtomicBool) -> bool {
         self.record(Call::Send(steps.to_vec()));
@@ -55,17 +91,30 @@ impl PasteBackend for Fake {
         self.cancel_seen.store(cancelled, Ordering::SeqCst);
         self.send_ok && !cancelled
     }
-    fn sleep_ms(&mut self, ms: u32) { self.record(Call::Sleep(ms)); }
+    fn sleep_ms(&mut self, ms: u32) {
+        self.record(Call::Sleep(ms));
+    }
     fn restore_if_unchanged(&mut self, _: &(), ours: &str) -> Result<bool, String> {
-        self.record(Call::Restore(ours.into())); self.restored.clone()
+        self.record(Call::Restore(ours.into()));
+        self.restored.clone()
     }
 }
 fn request(id: u64, text: &str) -> PasteRequest {
-    PasteRequest { id, text: text.into(), label: format!("vendor/{id}") }
+    PasteRequest {
+        id,
+        text: text.into(),
+        label: format!("vendor/{id}"),
+    }
 }
 fn expected(text: &str) -> Vec<Call> {
-    vec![Call::Wait(500), Call::Save, Call::Set(text.into()), Call::Send(paste_steps(100)),
-        Call::Sleep(120), Call::Restore(text.into())]
+    vec![
+        Call::Wait(500),
+        Call::Save,
+        Call::Set(text.into()),
+        Call::Send(paste_steps(100)),
+        Call::Sleep(120),
+        Call::Restore(text.into()),
+    ]
 }
 fn receive(rx: &async_channel::Receiver<PasteOutcome>) -> PasteOutcome {
     let start = std::time::Instant::now();
@@ -74,7 +123,10 @@ fn receive(rx: &async_channel::Receiver<PasteOutcome>) -> PasteOutcome {
             Ok(outcome) => return outcome,
             Err(async_channel::TryRecvError::Closed) => panic!("worker closed before outcome"),
             Err(async_channel::TryRecvError::Empty) => {
-                assert!(start.elapsed() < Duration::from_secs(10), "worker outcome timed out");
+                assert!(
+                    start.elapsed() < Duration::from_secs(10),
+                    "worker outcome timed out"
+                );
                 std::thread::sleep(Duration::from_millis(1));
             }
         }
@@ -84,18 +136,27 @@ fn receive(rx: &async_channel::Receiver<PasteOutcome>) -> PasteOutcome {
 // 대기값, 단계 순서, 복원 누락을 검출한다.
 #[test]
 fn request_runs_in_design_order() {
-    let fake = Fake::new(); let calls = fake.calls.clone();
+    let fake = Fake::new();
+    let calls = fake.calls.clone();
     let (worker, rx) = PasteWorker::start(fake, 100);
     worker.submit(request(1, "x"));
-    assert!(matches!(receive(&rx), PasteOutcome::Done { id: 1, restored: true }));
+    assert!(matches!(
+        receive(&rx),
+        PasteOutcome::Done {
+            id: 1,
+            restored: true
+        }
+    ));
     worker.stop();
     assert_eq!(*calls.lock().unwrap(), expected("x"));
 }
 
 #[test]
 fn requests_run_one_at_a_time_in_order() {
-    let mut fake = Fake::new(); let calls = fake.calls.clone();
-    let (entered_tx, entered_rx) = mpsc::channel(); let (release_tx, release_rx) = mpsc::channel();
+    let mut fake = Fake::new();
+    let calls = fake.calls.clone();
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
     fake.blocked = Some((entered_tx, release_rx));
     let (worker, rx) = PasteWorker::start(fake, 100);
     worker.submit(request(1, "x"));
@@ -106,19 +167,30 @@ fn requests_run_one_at_a_time_in_order() {
     assert!(matches!(receive(&rx), PasteOutcome::Done { id: 1, .. }));
     assert!(matches!(receive(&rx), PasteOutcome::Done { id: 2, .. }));
     worker.stop();
-    assert_eq!(*calls.lock().unwrap(), expected("x").into_iter().chain(expected("y")).collect::<Vec<_>>());
+    assert_eq!(
+        *calls.lock().unwrap(),
+        expected("x")
+            .into_iter()
+            .chain(expected("y"))
+            .collect::<Vec<_>>()
+    );
 }
 
 fn foreground_loss(return_foreground: bool) {
-    let mut fake = Fake::new(); let calls = fake.calls.clone(); let cancel_seen = fake.cancel_seen.clone();
-    let (entered_tx, entered_rx) = mpsc::channel(); let (release_tx, release_rx) = mpsc::channel();
+    let mut fake = Fake::new();
+    let calls = fake.calls.clone();
+    let cancel_seen = fake.cancel_seen.clone();
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
     fake.blocked = Some((entered_tx, release_rx));
     let (worker, rx) = PasteWorker::start(fake, 100);
     worker.submit(request(1, "x"));
     entered_rx.recv_timeout(Duration::from_secs(10)).unwrap();
     worker.submit(request(2, "y"));
     worker.set_foreground(false);
-    if return_foreground { worker.set_foreground(true); }
+    if return_foreground {
+        worker.set_foreground(true);
+    }
     release_tx.send(()).unwrap();
     assert!(matches!(receive(&rx), PasteOutcome::Cancelled { id: 1 }));
     assert!(matches!(receive(&rx), PasteOutcome::Cancelled { id: 2 }));
@@ -126,67 +198,119 @@ fn foreground_loss(return_foreground: bool) {
     assert_eq!(*calls.lock().unwrap(), expected("x"));
     if return_foreground {
         worker.submit(request(3, "z"));
-        assert!(matches!(receive(&rx), PasteOutcome::Done { id: 3, restored: true }));
-        assert!(!cancel_seen.load(Ordering::SeqCst), "새 요청의 취소 플래그는 새로 만든다");
+        assert!(matches!(
+            receive(&rx),
+            PasteOutcome::Done {
+                id: 3,
+                restored: true
+            }
+        ));
+        assert!(
+            !cancel_seen.load(Ordering::SeqCst),
+            "새 요청의 취소 플래그는 새로 만든다"
+        );
     }
     worker.stop();
 }
 #[test]
-fn foreground_loss_drops_queued_requests() { foreground_loss(false); }
+fn foreground_loss_drops_queued_requests() {
+    foreground_loss(false);
+}
 #[test]
-fn foreground_return_does_not_revive_cancelled_request() { foreground_loss(true); }
+fn foreground_return_does_not_revive_cancelled_request() {
+    foreground_loss(true);
+}
 
 #[test]
 fn background_submission_is_not_revived() {
-    let fake = Fake::new(); let calls = fake.calls.clone();
+    let fake = Fake::new();
+    let calls = fake.calls.clone();
     let (worker, rx) = PasteWorker::start(fake, 100);
-    worker.set_foreground(false); worker.submit(request(1, "x")); worker.set_foreground(true);
+    worker.set_foreground(false);
+    worker.submit(request(1, "x"));
+    worker.set_foreground(true);
     assert!(matches!(receive(&rx), PasteOutcome::Cancelled { id: 1 }));
-    worker.stop(); assert!(calls.lock().unwrap().is_empty());
+    worker.stop();
+    assert!(calls.lock().unwrap().is_empty());
 }
 #[test]
 fn modifiers_held_aborts_without_touching_clipboard() {
-    let mut fake = Fake::new(); fake.modifiers = false; let calls = fake.calls.clone();
-    let (worker, rx) = PasteWorker::start(fake, 100); worker.submit(request(1, "x"));
-    assert!(matches!(receive(&rx), PasteOutcome::ModifiersHeld { id: 1 }));
-    worker.stop(); assert_eq!(*calls.lock().unwrap(), vec![Call::Wait(500)]);
+    let mut fake = Fake::new();
+    fake.modifiers = false;
+    let calls = fake.calls.clone();
+    let (worker, rx) = PasteWorker::start(fake, 100);
+    worker.submit(request(1, "x"));
+    assert!(matches!(
+        receive(&rx),
+        PasteOutcome::ModifiersHeld { id: 1 }
+    ));
+    worker.stop();
+    assert_eq!(*calls.lock().unwrap(), vec![Call::Wait(500)]);
 }
 #[test]
 fn set_text_failure_skips_send() {
-    let mut fake = Fake::new(); fake.set_error = true; let calls = fake.calls.clone();
-    let (worker, rx) = PasteWorker::start(fake, 100); worker.submit(request(1, "x"));
+    let mut fake = Fake::new();
+    fake.set_error = true;
+    let calls = fake.calls.clone();
+    let (worker, rx) = PasteWorker::start(fake, 100);
+    worker.submit(request(1, "x"));
     assert!(matches!(receive(&rx), PasteOutcome::Failed { id: 1, error } if error == "set failed"));
     worker.stop();
-    assert_eq!(*calls.lock().unwrap(), vec![Call::Wait(500), Call::Save, Call::Set("x".into())]);
+    assert_eq!(
+        *calls.lock().unwrap(),
+        vec![Call::Wait(500), Call::Save, Call::Set("x".into())]
+    );
 }
 
 #[test]
 fn post_publish_failure_waits_and_restores_before_failed_outcome() {
-    let mut fake = Fake::new(); fake.post_publish_error = true; let calls = fake.calls.clone();
-    let (worker, rx) = PasteWorker::start(fake, 100); worker.submit(request(1, "x"));
+    let mut fake = Fake::new();
+    fake.post_publish_error = true;
+    let calls = fake.calls.clone();
+    let (worker, rx) = PasteWorker::start(fake, 100);
+    worker.submit(request(1, "x"));
     assert!(matches!(receive(&rx), PasteOutcome::Failed { id: 1, error } if error == "set failed"));
     worker.stop();
-    assert_eq!(*calls.lock().unwrap(), vec![
-        Call::Wait(500), Call::Save, Call::Set("x".into()), Call::Sleep(120), Call::Restore("x".into()),
-    ]);
+    assert_eq!(
+        *calls.lock().unwrap(),
+        vec![
+            Call::Wait(500),
+            Call::Save,
+            Call::Set("x".into()),
+            Call::Sleep(120),
+            Call::Restore("x".into()),
+        ]
+    );
 }
 
 #[test]
 fn post_publish_failure_with_skipped_restore_keeps_failed_outcome() {
-    let mut fake = Fake::new(); fake.post_publish_error = true; fake.restored = Ok(false);
+    let mut fake = Fake::new();
+    fake.post_publish_error = true;
+    fake.restored = Ok(false);
     let calls = fake.calls.clone();
-    let (worker, rx) = PasteWorker::start(fake, 100); worker.submit(request(1, "x"));
+    let (worker, rx) = PasteWorker::start(fake, 100);
+    worker.submit(request(1, "x"));
     assert!(matches!(receive(&rx), PasteOutcome::Failed { id: 1, error } if error == "set failed"));
     worker.stop();
-    assert_eq!(*calls.lock().unwrap(), vec![
-        Call::Wait(500), Call::Save, Call::Set("x".into()), Call::Sleep(120), Call::Restore("x".into()),
-    ]);
+    assert_eq!(
+        *calls.lock().unwrap(),
+        vec![
+            Call::Wait(500),
+            Call::Save,
+            Call::Set("x".into()),
+            Call::Sleep(120),
+            Call::Restore("x".into()),
+        ]
+    );
 }
 
 #[test]
 fn cancellation_after_publication_skips_send_but_waits_and_restores() {
-    let mut fake = Fake::new(); let calls = fake.calls.clone();
-    let (entered_tx, entered_rx) = mpsc::channel(); let (release_tx, release_rx) = mpsc::channel();
+    let mut fake = Fake::new();
+    let calls = fake.calls.clone();
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
     fake.set_blocked = Some((entered_tx, release_rx));
     let (worker, rx) = PasteWorker::start(fake, 100);
     worker.submit(request(1, "x"));
@@ -195,52 +319,102 @@ fn cancellation_after_publication_skips_send_but_waits_and_restores() {
     release_tx.send(()).unwrap();
     assert!(matches!(receive(&rx), PasteOutcome::Cancelled { id: 1 }));
     worker.stop();
-    assert_eq!(*calls.lock().unwrap(), vec![
-        Call::Wait(500), Call::Save, Call::Set("x".into()), Call::Sleep(120), Call::Restore("x".into()),
-    ]);
+    assert_eq!(
+        *calls.lock().unwrap(),
+        vec![
+            Call::Wait(500),
+            Call::Save,
+            Call::Set("x".into()),
+            Call::Sleep(120),
+            Call::Restore("x".into()),
+        ]
+    );
 }
 #[test]
 fn save_failure_skips_write() {
-    let mut fake = Fake::new(); fake.save_error = true; let calls = fake.calls.clone();
-    let (worker, rx) = PasteWorker::start(fake, 100); worker.submit(request(1, "x"));
+    let mut fake = Fake::new();
+    fake.save_error = true;
+    let calls = fake.calls.clone();
+    let (worker, rx) = PasteWorker::start(fake, 100);
+    worker.submit(request(1, "x"));
     assert!(matches!(receive(&rx), PasteOutcome::Failed { id: 1, .. }));
-    worker.stop(); assert_eq!(*calls.lock().unwrap(), vec![Call::Wait(500), Call::Save]);
+    worker.stop();
+    assert_eq!(*calls.lock().unwrap(), vec![Call::Wait(500), Call::Save]);
 }
 #[test]
 fn send_failure_still_waits_and_restores() {
-    let mut fake = Fake::new(); fake.send_ok = false; let calls = fake.calls.clone();
-    let (worker, rx) = PasteWorker::start(fake, 100); worker.submit(request(1, "x"));
+    let mut fake = Fake::new();
+    fake.send_ok = false;
+    let calls = fake.calls.clone();
+    let (worker, rx) = PasteWorker::start(fake, 100);
+    worker.submit(request(1, "x"));
     assert!(matches!(receive(&rx), PasteOutcome::Failed { id: 1, .. }));
-    worker.stop(); assert_eq!(*calls.lock().unwrap(), expected("x"));
+    worker.stop();
+    assert_eq!(*calls.lock().unwrap(), expected("x"));
 }
 #[test]
 fn skipped_restore_is_reported_without_failure() {
-    let mut fake = Fake::new(); fake.restored = Ok(false);
-    let (worker, rx) = PasteWorker::start(fake, 100); worker.submit(request(1, "x"));
-    assert!(matches!(receive(&rx), PasteOutcome::Done { id: 1, restored: false })); worker.stop();
+    let mut fake = Fake::new();
+    fake.restored = Ok(false);
+    let (worker, rx) = PasteWorker::start(fake, 100);
+    worker.submit(request(1, "x"));
+    assert!(matches!(
+        receive(&rx),
+        PasteOutcome::Done {
+            id: 1,
+            restored: false
+        }
+    ));
+    worker.stop();
 }
 #[test]
 fn restore_error_is_reported() {
-    let mut fake = Fake::new(); fake.restored = Err("restore failed".into());
-    let (worker, rx) = PasteWorker::start(fake, 100); worker.submit(request(1, "x"));
-    assert!(matches!(receive(&rx), PasteOutcome::Failed { id: 1, error } if error == "restore failed")); worker.stop();
+    let mut fake = Fake::new();
+    fake.restored = Err("restore failed".into());
+    let (worker, rx) = PasteWorker::start(fake, 100);
+    worker.submit(request(1, "x"));
+    assert!(
+        matches!(receive(&rx), PasteOutcome::Failed { id: 1, error } if error == "restore failed")
+    );
+    worker.stop();
 }
 #[test]
 fn wheel_session_stops_at_end_and_keeps_cursor() {
-    let entry = Entry { name: "항목".into(), body: EntryBody::Strings(vec!["a".into(), "b".into()]) };
-    let mut session = WheelSession { list_id: "vendor".into(), entry_index: 0, cursor: entry.first() };
+    let entry = Entry {
+        name: "항목".into(),
+        body: EntryBody::Strings(vec!["a".into(), "b".into()]),
+    };
+    let mut session = WheelSession {
+        list_id: "vendor".into(),
+        entry_index: 0,
+        cursor: entry.first(),
+    };
     assert_eq!(session.step(&entry, true), None);
     assert_eq!(session.cursor, entry.first());
     assert_eq!(session.step(&entry, false), Some(Ok("b".into())));
     let end = session.cursor;
-    assert_eq!(session.step(&entry, false), None); assert_eq!(session.cursor, end);
+    assert_eq!(session.step(&entry, false), None);
+    assert_eq!(session.cursor, end);
     assert_eq!(session.step(&entry, true), Some(Ok("a".into())));
 }
 #[test]
 fn wheel_session_renders_template_and_propagates_length_error() {
-    let entry = Entry { name: "숫자".into(), body: EntryBody::Template {
-        template: format!("{}{{n}}", "x".repeat(249)), n: NumberRange { start: 9, min: 9, max: 10 } } };
-    let mut session = WheelSession { list_id: "vendor".into(), entry_index: 0, cursor: entry.first() };
+    let entry = Entry {
+        name: "숫자".into(),
+        body: EntryBody::Template {
+            template: format!("{}{{n}}", "x".repeat(249)),
+            n: NumberRange {
+                start: 9,
+                min: 9,
+                max: 10,
+            },
+        },
+    };
+    let mut session = WheelSession {
+        list_id: "vendor".into(),
+        entry_index: 0,
+        cursor: entry.first(),
+    };
     assert_eq!(session.step(&entry, true).unwrap().unwrap_err().chars, 251);
     assert_eq!(session.cursor.n, 10);
     assert_eq!(session.step(&entry, true), None);

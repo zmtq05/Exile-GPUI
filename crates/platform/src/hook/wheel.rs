@@ -13,13 +13,20 @@ pub struct WheelGate {
 
 impl WheelGate {
     pub fn new(throttle_ms: u32, now: u32) -> Self {
-        Self { throttle_ms, last_sent: None, last_input: now }
+        Self {
+            throttle_ms,
+            last_sent: None,
+            last_input: now,
+        }
     }
 
     /// 반환값이 없어도 호출자는 휠 입력을 막는다.
     pub fn on_wheel(&mut self, up: bool, now: u32) -> Option<MouseEvent> {
         self.last_input = now;
-        if self.last_sent.is_some_and(|last| now.wrapping_sub(last) < self.throttle_ms) {
+        if self
+            .last_sent
+            .is_some_and(|last| now.wrapping_sub(last) < self.throttle_ms)
+        {
             return None;
         }
         self.last_sent = Some(now);

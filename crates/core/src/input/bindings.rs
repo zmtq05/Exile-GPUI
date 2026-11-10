@@ -113,38 +113,41 @@ pub fn build_tables(
     ];
     let mut placed = [None; 5];
     let mut placed_len = 0;
-    let mut insert = |table: &mut Bindings, setting: &'static str, hotkey: &Hotkey, action, kind| {
-        let key = resolve(hotkey).map_err(|message| BindingError::Resolve { setting, message })?;
-        let index = key.index();
-        let slot = table
-            .slot_mut(index, key.modifiers)
-            .ok_or_else(|| BindingError::Resolve {
-                setting,
-                message: format!(
-                    "대응표 범위를 벗어난 키: 색인 {index}, 수정키 {}",
-                    key.modifiers
-                ),
-            })?;
-        if slot.is_some() {
-            let first = placed
-                .iter()
-                .flatten()
-                .find(|(i, m, _)| *i == index && *m == key.modifiers)
-                .map_or(setting, |p| p.2);
-            return Err(BindingError::Conflict {
-                first,
-                second: setting,
+    let mut insert =
+        |table: &mut Bindings, setting: &'static str, hotkey: &Hotkey, action, kind| {
+            let key =
+                resolve(hotkey).map_err(|message| BindingError::Resolve { setting, message })?;
+            let index = key.index();
+            let slot =
+                table
+                    .slot_mut(index, key.modifiers)
+                    .ok_or_else(|| BindingError::Resolve {
+                        setting,
+                        message: format!(
+                            "대응표 범위를 벗어난 키: 색인 {index}, 수정키 {}",
+                            key.modifiers
+                        ),
+                    })?;
+            if slot.is_some() {
+                let first = placed
+                    .iter()
+                    .flatten()
+                    .find(|(i, m, _)| *i == index && *m == key.modifiers)
+                    .map_or(setting, |p| p.2);
+                return Err(BindingError::Conflict {
+                    first,
+                    second: setting,
+                });
+            }
+            *slot = Some(Binding {
+                action,
+                consume: true,
+                kind,
             });
-        }
-        *slot = Some(Binding {
-            action,
-            consume: true,
-            kind,
-        });
-        placed[placed_len] = Some((index, key.modifiers, setting));
-        placed_len += 1;
-        Ok(())
-    };
+            placed[placed_len] = Some((index, key.modifiers, setting));
+            placed_len += 1;
+            Ok(())
+        };
     let mut default = Bindings::empty();
     for (setting, hotkey, action, kind) in entries {
         if let Some(hotkey) = hotkey {
@@ -157,7 +160,10 @@ pub fn build_tables(
     insert(
         &mut wheel,
         "wheel_exit",
-        &Hotkey { modifiers: Modifiers(0), key: KeyName::Esc },
+        &Hotkey {
+            modifiers: Modifiers(0),
+            key: KeyName::Esc,
+        },
         ActionKey::WheelExit,
         BindingKind::PressRelease,
     )?;

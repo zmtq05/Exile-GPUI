@@ -109,13 +109,18 @@ fn diagnostic(file: &Path, text: &str, offset: usize, message: String) -> Diagno
 fn usable_file_name(id: &str) -> bool {
     if id.is_empty()
         || id.ends_with(['.', ' '])
-        || id.chars().any(|c| c.is_control() || "<>:\"/\\|?*".contains(c))
+        || id
+            .chars()
+            .any(|c| c.is_control() || "<>:\"/\\|?*".contains(c))
     {
         return false;
     }
     // 확장자가 있어도 첫 점 앞의 이름이 장치명이면 Windows에서 쓸 수 없다.
     let stem = id.split('.').next().unwrap_or(id);
-    if ["CON", "PRN", "AUX", "NUL"].iter().any(|name| stem.eq_ignore_ascii_case(name)) {
+    if ["CON", "PRN", "AUX", "NUL"]
+        .iter()
+        .any(|name| stem.eq_ignore_ascii_case(name))
+    {
         return false;
     }
     !matches!(stem.as_bytes(), [a, b, c, b'1'..=b'9']
@@ -126,7 +131,12 @@ fn usable_file_name(id: &str) -> bool {
 impl SearchStrings {
     pub fn parse(file: &Path, text: &str) -> Result<SearchStrings, Diagnostic> {
         let raw: RawSearchStrings = toml::from_str(text).map_err(|e: toml::de::Error| {
-            diagnostic(file, text, e.span().map_or(0, |span| span.start), e.message().to_owned())
+            diagnostic(
+                file,
+                text,
+                e.span().map_or(0, |span| span.start),
+                e.message().to_owned(),
+            )
         })?;
         let error = |offset, message: &str| diagnostic(file, text, offset, message.to_owned());
         let mut ids = HashSet::with_capacity(raw.list.len());
@@ -137,7 +147,10 @@ impl SearchStrings {
                 return Err(error(id_offset, "passive_tree는 예약된 목록 id입니다"));
             }
             if !usable_file_name(id) {
-                return Err(error(id_offset, "목록 id를 Windows 파일 이름으로 쓸 수 없습니다"));
+                return Err(error(
+                    id_offset,
+                    "목록 id를 Windows 파일 이름으로 쓸 수 없습니다",
+                ));
             }
             if !ids.insert(id) {
                 return Err(error(id_offset, "목록 id가 중복되었습니다"));
@@ -153,8 +166,13 @@ impl SearchStrings {
                 let body = match (entry.strings, entry.template) {
                     (Some(strings), None) => {
                         let values = strings.get_ref();
-                        if values.is_empty() || (values.len() > 1 && values.iter().any(String::is_empty)) {
-                            return Err(error(strings.span().start, "strings는 비거나 다른 문자열과 빈 문자열을 섞을 수 없습니다"));
+                        if values.is_empty()
+                            || (values.len() > 1 && values.iter().any(String::is_empty))
+                        {
+                            return Err(error(
+                                strings.span().start,
+                                "strings는 비거나 다른 문자열과 빈 문자열을 섞을 수 없습니다",
+                            ));
                         }
                         if let Some(n) = entry.n {
                             return Err(error(n.span().start, "n은 template과 함께 써야 합니다"));
@@ -162,22 +180,52 @@ impl SearchStrings {
                         EntryBody::Strings(strings.into_inner())
                     }
                     (None, Some(template)) => {
-                        if template.get_ref().is_empty() || template.get_ref().matches("{n}").count() != 1 {
-                            return Err(error(template.span().start, "template에는 {n}이 정확히 한 번 있어야 합니다"));
+                        if template.get_ref().is_empty()
+                            || template.get_ref().matches("{n}").count() != 1
+                        {
+                            return Err(error(
+                                template.span().start,
+                                "template에는 {n}이 정확히 한 번 있어야 합니다",
+                            ));
                         }
-                        let n = entry.n.ok_or_else(|| error(template.span().start, "template에 n 범위가 필요합니다"))?;
+                        let n = entry.n.ok_or_else(|| {
+                            error(template.span().start, "template에 n 범위가 필요합니다")
+                        })?;
                         let range = n.get_ref();
                         if !(range.min <= range.start && range.start <= range.max) {
-                            return Err(error(n.span().start, "숫자 범위는 min <= start <= max여야 합니다"));
+                            return Err(error(
+                                n.span().start,
+                                "숫자 범위는 min <= start <= max여야 합니다",
+                            ));
                         }
-                        EntryBody::Template { template: template.into_inner(), n: n.into_inner() }
+                        EntryBody::Template {
+                            template: template.into_inner(),
+                            n: n.into_inner(),
+                        }
                     }
-                    (Some(_), Some(template)) => return Err(error(template.span().start, "strings와 template 중 하나만 써야 합니다")),
-                    (None, None) => return Err(error(entry.name.span().start, "strings 또는 template이 필요합니다")),
+                    (Some(_), Some(template)) => {
+                        return Err(error(
+                            template.span().start,
+                            "strings와 template 중 하나만 써야 합니다",
+                        ));
+                    }
+                    (None, None) => {
+                        return Err(error(
+                            entry.name.span().start,
+                            "strings 또는 template이 필요합니다",
+                        ));
+                    }
                 };
-                entries.push(Entry { name: entry.name.into_inner(), body });
+                entries.push(Entry {
+                    name: entry.name.into_inner(),
+                    body,
+                });
             }
-            lists.push(List { id, name: list.name, entries });
+            lists.push(List {
+                id,
+                name: list.name,
+                entries,
+            });
         }
         Ok(SearchStrings { lists })
     }
@@ -221,7 +269,9 @@ impl Entry {
             }
             EntryBody::Template { template, .. } => {
                 let (before, after) = template.split_once("{n}").expect("검사된 template");
-                let digits = c.n.unsigned_abs().checked_ilog10().unwrap_or(0) as usize + 1 + usize::from(c.n < 0);
+                let digits = c.n.unsigned_abs().checked_ilog10().unwrap_or(0) as usize
+                    + 1
+                    + usize::from(c.n < 0);
                 let chars = before.chars().count() + digits + after.chars().count();
                 if chars > MAX_STRING_CHARS {
                     return Err(TooLong { chars });
@@ -238,12 +288,22 @@ impl Entry {
     pub fn wheel(&self, c: Cursor, up: bool) -> Option<Cursor> {
         match &self.body {
             EntryBody::Strings(strings) => {
-                let index = if up { c.index.checked_sub(1)? } else { c.index.checked_add(1)? };
+                let index = if up {
+                    c.index.checked_sub(1)?
+                } else {
+                    c.index.checked_add(1)?
+                };
                 (index < strings.len()).then_some(Cursor { index, ..c })
             }
             EntryBody::Template { n, .. } => {
-                let value = if up { c.n.checked_add(1)? } else { c.n.checked_sub(1)? };
-                (n.min..=n.max).contains(&value).then_some(Cursor { n: value, ..c })
+                let value = if up {
+                    c.n.checked_add(1)?
+                } else {
+                    c.n.checked_sub(1)?
+                };
+                (n.min..=n.max)
+                    .contains(&value)
+                    .then_some(Cursor { n: value, ..c })
             }
         }
     }

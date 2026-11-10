@@ -3,18 +3,19 @@
 use std::sync::{Mutex, Once};
 
 use exile_core::detect::{CaptureMethod, Image};
-use exile_platform::capture::{BitBltCapturer, CaptureError, DxgiDupCapturer, PrintWindowCapturer, WgcCapturer, hdr_active};
+use exile_platform::capture::{
+    BitBltCapturer, CaptureError, DxgiDupCapturer, PrintWindowCapturer, WgcCapturer, hdr_active,
+};
 use exile_platform::{Hwnd, PhysicalRect};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, CreateSolidBrush, DeleteObject, EndPaint, FillRect, HDC, PAINTSTRUCT,
-    UpdateWindow,
+    BeginPaint, CreateSolidBrush, DeleteObject, EndPaint, FillRect, HDC, PAINTSTRUCT, UpdateWindow,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, HWND_TOPMOST,
-    RegisterClassW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SetWindowPos, ShowWindow,
-    WM_PAINT, WM_PRINTCLIENT, WNDCLASSW, WS_EX_NOACTIVATE, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, HWND_TOPMOST, RegisterClassW,
+    SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SetWindowPos, ShowWindow, WM_PAINT, WM_PRINTCLIENT,
+    WNDCLASSW, WS_EX_NOACTIVATE, WS_POPUP,
 };
 use windows::core::w;
 
@@ -67,10 +68,21 @@ impl TestWindow {
         });
         let hwnd = unsafe {
             CreateWindowExW(
-                WS_EX_NOACTIVATE, w!("exile_capture_test"), w!("capture test"),
-                WS_POPUP, 100, 100, 64, 64, None, None, Some(instance.into()), None,
+                WS_EX_NOACTIVATE,
+                w!("exile_capture_test"),
+                w!("capture test"),
+                WS_POPUP,
+                100,
+                100,
+                64,
+                64,
+                None,
+                None,
+                Some(instance.into()),
+                None,
             )
-        }.unwrap();
+        }
+        .unwrap();
         if visible {
             unsafe {
                 SetWindowPos(hwnd, Some(HWND_TOPMOST), 100, 100, 64, 64, SWP_NOACTIVATE).unwrap();
@@ -82,17 +94,23 @@ impl TestWindow {
         Self(hwnd)
     }
 
-    fn hwnd(&self) -> Hwnd { Hwnd(self.0.0 as isize) }
+    fn hwnd(&self) -> Hwnd {
+        Hwnd(self.0.0 as isize)
+    }
 }
 
 impl Drop for TestWindow {
-    fn drop(&mut self) { unsafe { DestroyWindow(self.0).unwrap(); } }
+    fn drop(&mut self) {
+        unsafe {
+            DestroyWindow(self.0).unwrap();
+        }
+    }
 }
 
 fn assert_color(image: Image) {
     assert_eq!((image.width, image.height), (17, 13));
     assert_eq!(image.bgra.len(), 17 * 13 * 4);
-    for pixel in image.bgra.chunks_exact(4) {
+    for pixel in image.bgra.as_chunks::<4>().0 {
         assert_eq!(&pixel[..3], &[30, 200, 10]);
     }
 }
@@ -107,12 +125,19 @@ fn assert_dxgi_color_or_unsupported(result: Result<Image, CaptureError>) {
     }
 }
 
-const REGION: PhysicalRect = PhysicalRect { x: 7, y: 11, width: 17, height: 13 };
+const REGION: PhysicalRect = PhysicalRect {
+    x: 7,
+    y: 11,
+    width: 17,
+    height: 13,
+};
 
 #[test]
 #[ignore = "화면에 시험 창을 띄운다"]
 fn print_window_reads_known_color() {
-    let _guard = VISIBLE_WINDOW.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _guard = VISIBLE_WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let window = TestWindow::new(true);
     let mut capturer = PrintWindowCapturer::new().unwrap();
     assert_eq!(capturer.method(), CaptureMethod::PrintWindow);
@@ -122,7 +147,9 @@ fn print_window_reads_known_color() {
 #[test]
 #[ignore = "화면에 시험 창을 띄운다"]
 fn bitblt_reads_known_color() {
-    let _guard = VISIBLE_WINDOW.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _guard = VISIBLE_WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let window = TestWindow::new(true);
     let mut capturer = BitBltCapturer::new().unwrap();
     assert_eq!(capturer.method(), CaptureMethod::BitBlt);
@@ -132,7 +159,9 @@ fn bitblt_reads_known_color() {
 #[test]
 #[ignore = "화면에 시험 창을 띄운다"]
 fn region_outside_client_rejected() {
-    let _guard = VISIBLE_WINDOW.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _guard = VISIBLE_WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let window = TestWindow::new(true);
     let mut print = PrintWindowCapturer::new().unwrap();
     let mut bitblt = BitBltCapturer::new().unwrap();
@@ -141,10 +170,19 @@ fn region_outside_client_rejected() {
         PhysicalRect { y: -1, ..REGION },
         PhysicalRect { x: 63, ..REGION },
         PhysicalRect { y: 63, ..REGION },
-        PhysicalRect { width: u32::MAX, ..REGION },
+        PhysicalRect {
+            width: u32::MAX,
+            ..REGION
+        },
     ] {
-        assert!(matches!(print.capture(window.hwnd(), region), Err(CaptureError::OutOfClient)));
-        assert!(matches!(bitblt.capture(window.hwnd(), region), Err(CaptureError::OutOfClient)));
+        assert!(matches!(
+            print.capture(window.hwnd(), region),
+            Err(CaptureError::OutOfClient)
+        ));
+        assert!(matches!(
+            bitblt.capture(window.hwnd(), region),
+            Err(CaptureError::OutOfClient)
+        ));
     }
 }
 
@@ -157,7 +195,9 @@ fn hdr_active_returns_without_error() {
 #[test]
 #[ignore = "화면에 시험 창을 띄운다"]
 fn dxgi_dup_reads_known_color() {
-    let _guard = VISIBLE_WINDOW.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _guard = VISIBLE_WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let window = TestWindow::new(true);
     let mut capturer = DxgiDupCapturer::new().unwrap();
     assert_eq!(capturer.method(), CaptureMethod::DxgiDuplication);
@@ -167,7 +207,9 @@ fn dxgi_dup_reads_known_color() {
 #[test]
 #[ignore = "화면에 시험 창을 띄운다"]
 fn dxgi_dup_second_capture_without_change_succeeds() {
-    let _guard = VISIBLE_WINDOW.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _guard = VISIBLE_WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let window = TestWindow::new(true);
     let mut capturer = DxgiDupCapturer::new().unwrap();
     assert_dxgi_color_or_unsupported(capturer.capture(window.hwnd(), REGION));
@@ -177,7 +219,9 @@ fn dxgi_dup_second_capture_without_change_succeeds() {
 #[test]
 #[ignore = "화면에 시험 창을 띄운다"]
 fn wgc_reads_known_color() {
-    let _guard = VISIBLE_WINDOW.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _guard = VISIBLE_WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let window = TestWindow::new(true);
     let mut capturer = WgcCapturer::new().unwrap();
     assert_eq!(capturer.method(), CaptureMethod::GraphicsCapture);
@@ -187,7 +231,9 @@ fn wgc_reads_known_color() {
 #[test]
 #[ignore = "화면에 시험 창을 띄운다"]
 fn wgc_second_capture_without_change_succeeds() {
-    let _guard = VISIBLE_WINDOW.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _guard = VISIBLE_WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let window = TestWindow::new(true);
     let mut capturer = WgcCapturer::new().unwrap();
     assert_color(capturer.capture(window.hwnd(), REGION).unwrap());

@@ -164,7 +164,6 @@ impl Dispatcher {
         }
     }
 
-
     fn modifier_bits(&self) -> u8 {
         let mut bits = 0;
         for (slot, sides) in self.sides.iter().enumerate() {

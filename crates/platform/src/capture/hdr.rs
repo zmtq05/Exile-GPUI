@@ -1,7 +1,8 @@
-use windows::Win32::Graphics::Dxgi::{
-    CreateDXGIFactory1, DXGI_ERROR_NOT_FOUND, IDXGIAdapter1, IDXGIFactory1, IDXGIOutput, IDXGIOutput6,
-};
 use windows::Win32::Graphics::Dxgi::Common::DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
+use windows::Win32::Graphics::Dxgi::{
+    CreateDXGIFactory1, DXGI_ERROR_NOT_FOUND, IDXGIAdapter1, IDXGIFactory1, IDXGIOutput,
+    IDXGIOutput6,
+};
 use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromWindow};
 use windows::core::Interface;
 
@@ -43,5 +44,7 @@ pub(super) fn output_for_window(hwnd: Hwnd) -> Result<(IDXGIAdapter1, IDXGIOutpu
         }
         adapter_index += 1;
     }
-    Err(CaptureError::Unsupported("모니터에 대응하는 DXGI 출력이 없습니다"))
+    Err(CaptureError::Unsupported(
+        "모니터에 대응하는 DXGI 출력이 없습니다",
+    ))
 }

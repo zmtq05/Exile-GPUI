@@ -13,9 +13,9 @@ use exile_core::{
     datapack::DataPack,
     geometry::{PhysicalRect, clamp_into},
     guide::sources::{load_guide, resolve_all},
-    input::{build_tables, Mode},
-    search_strings::SearchStrings,
+    input::{Mode, build_tables},
     paths,
+    search_strings::SearchStrings,
     settings::{DEFAULT_SETTINGS_TOML, Settings},
     state::{AppState, Loaded, SlotState, load_or_default, save_atomic, slot_path, to_json_bytes},
 };
@@ -33,14 +33,14 @@ use gpui::{App, AppContext as _, AsyncApp, Entity, Task, WindowHandle};
 use crate::{
     dirs::AppDirs,
     logging,
+    omni::{self, MenuEffect, MenuState, PasteState},
     overlay::{open_overlay, request_place},
+    paste::{PasteRequest, PasteWorker, Win32Backend},
     save_queue::SaveQueue,
     session::{Session, UiNotice},
     tray::{Tray, TrayCommand},
-    ui::{DebugPanel, DebugState, GuidePanel, SessionModel, ToastView},
-    omni::{self, MenuEffect, MenuState, PasteState},
-    paste::{PasteRequest, PasteWorker, Win32Backend},
     ui::search_menu::{SearchMenu, SearchMenuEvent, rows_for},
+    ui::{DebugPanel, DebugState, GuidePanel, SessionModel, ToastView},
 };
 
 fn panel_rects(state: &AppState, client: PhysicalRect) -> [PhysicalRect; 3] {
@@ -118,9 +118,20 @@ fn load_settings(path: &Path, notices: &mut Vec<UiNotice>) -> Settings {
     }
 }
 
-fn panel_visibility(attached: bool, foreground: bool, debug: bool, nonempty: bool, menu_open: bool) -> [bool; 4] {
+fn panel_visibility(
+    attached: bool,
+    foreground: bool,
+    debug: bool,
+    nonempty: bool,
+    menu_open: bool,
+) -> [bool; 4] {
     let visible = attached && foreground;
-    [visible, visible && debug, visible && nonempty, visible && menu_open]
+    [
+        visible,
+        visible && debug,
+        visible && nonempty,
+        visible && menu_open,
+    ]
 }
 
 /// 시작 오류는 진입점에서 메시지 상자로 표시한다.
@@ -174,7 +185,15 @@ pub fn run() -> Result<()> {
     let session = Session::new(pack, guide, slot_no, slot.value, slot.writable, &settings)
         .map_err(|notice| anyhow::anyhow!(notice.text))?;
     gpui_platform::application().run(move |cx| {
-        if let Err(error) = start(cx, dirs, settings, search, app_state, session, startup_notices) {
+        if let Err(error) = start(
+            cx,
+            dirs,
+            settings,
+            search,
+            app_state,
+            session,
+            startup_notices,
+        ) {
             message_box(&format!("{error:#}"));
             cx.quit();
         }
@@ -197,7 +216,11 @@ impl Windows {
     // cx.spawn 전경 작업에서만 호출한다. hide가 줄인 크기를 표시 전에 복원한다.
     // panel_rects/place는 물리 픽셀이므로 DPI 배율을 다시 곱하지 않는다.
     fn show_panel(&self, index: usize, state: &AppState, client: PhysicalRect, _scale: f32) {
-        let rect = if index == 3 { self.menu_rect } else { panel_rects(state, client)[index] };
+        let rect = if index == 3 {
+            self.menu_rect
+        } else {
+            panel_rects(state, client)[index]
+        };
         window::place(self.hwnds[index], rect);
         window::flush_deferred();
         window::show(self.hwnds[index]);
@@ -214,16 +237,13 @@ impl Windows {
 fn push_notice(windows: &Windows, notice: UiNotice, cx: &mut AsyncApp) {
     // 알림 원문에는 사용자 파일 진단이 있으므로 로그에는 키만 쓴다.
     log::warn!("알림 key={}", notice.key);
-    if let Err(error) = windows
-        .toast
-        .update(cx, |view, _, cx| {
-            if notice.key == "wheel" || notice.key == "paste" {
-                view.replace_notice(notice, cx);
-            } else {
-                view.push_notice(notice, cx);
-            }
-        })
-    {
+    if let Err(error) = windows.toast.update(cx, |view, _, cx| {
+        if notice.key == "wheel" || notice.key == "paste" {
+            view.replace_notice(notice, cx);
+        } else {
+            view.push_notice(notice, cx);
+        }
+    }) {
         log::error!("알림 창 갱신 실패: {error}");
     }
 }
@@ -271,19 +291,37 @@ impl Attached {
 }
 
 enum MenuInput {
-    Hook { event: HookEvent, generation: u64 },
-    Ui { event: SearchMenuEvent, generation: u64 },
+    Hook {
+        event: HookEvent,
+        generation: u64,
+    },
+    Ui {
+        event: SearchMenuEvent,
+        generation: u64,
+    },
 }
 
-fn clear_search(paste: &mut PasteState, windows: &Windows, hook: Option<&HookHandle>, cx: &mut AsyncApp) {
+fn clear_search(
+    paste: &mut PasteState,
+    windows: &Windows,
+    hook: Option<&HookHandle>,
+    cx: &mut AsyncApp,
+) {
     paste.clear();
     if let Some(hook) = hook {
         hook.set_mode(Mode::Default);
     }
-    let _ = windows.toast.update(cx, |view, _, cx| view.remove_notice("wheel", cx));
+    let _ = windows
+        .toast
+        .update(cx, |view, _, cx| view.remove_notice("wheel", cx));
 }
 
-fn submit_search(request: Option<Result<PasteRequest, UiNotice>>, worker: &PasteWorker, windows: &Windows, cx: &mut AsyncApp) {
+fn submit_search(
+    request: Option<Result<PasteRequest, UiNotice>>,
+    worker: &PasteWorker,
+    windows: &Windows,
+    cx: &mut AsyncApp,
+) {
     match request {
         Some(Ok(request)) => worker.submit(request),
         Some(Err(notice)) => push_notice(windows, notice, cx),
@@ -293,12 +331,15 @@ fn submit_search(request: Option<Result<PasteRequest, UiNotice>>, worker: &Paste
 
 fn menu_rect(client: PhysicalRect) -> PhysicalRect {
     let cursor = cursor_physical();
-    clamp_into(PhysicalRect {
-        x: cursor.map_or(client.x, |p| p.x).saturating_add(12),
-        y: cursor.map_or(client.y, |p| p.y).saturating_add(12),
-        width: 360,
-        height: 480,
-    }, client)
+    clamp_into(
+        PhysicalRect {
+            x: cursor.map_or(client.x, |p| p.x).saturating_add(12),
+            y: cursor.map_or(client.y, |p| p.y).saturating_add(12),
+            width: 360,
+            height: 480,
+        },
+        client,
+    )
 }
 
 fn hook_pump(
@@ -453,10 +494,11 @@ fn start(
     let foreground_epoch = Rc::new(omni::ForegroundEpoch::default());
     let ui_epoch = foreground_epoch.clone();
     let mut menu_entity = None;
-    let (_, menu_hwnd) = open_overlay(cx, WindowMode::Interactive, initial, 1.0, false, |_, cx| {
-        menu_entity = Some(cx.entity());
-        SearchMenu::default()
-    })?;
+    let (_, menu_hwnd) =
+        open_overlay(cx, WindowMode::Interactive, initial, 1.0, false, |_, cx| {
+            menu_entity = Some(cx.entity());
+            SearchMenu::default()
+        })?;
     let menu = menu_entity.expect("검색 메뉴 엔티티");
     let menu_subscription = cx.subscribe(&menu, move |_, event: &SearchMenuEvent, _| {
         let _ = ui_tx.try_send(MenuInput::Ui {
@@ -550,12 +592,23 @@ fn start(
             if quit {
                 windows.hide();
                 worker.set_foreground(false);
-                clear_search(&mut paste_state, &windows, attached.as_ref().and_then(|a| a.hook.as_ref()), cx);
+                clear_search(
+                    &mut paste_state,
+                    &windows,
+                    attached.as_ref().and_then(|a| a.hook.as_ref()),
+                    cx,
+                );
                 if let Some(current) = attached.take() {
                     current.stop(cx).await;
                 }
-                let worker = Rc::try_unwrap(worker).ok().expect("훅 펌프 종료 후 붙여넣기 작업자");
-                cx.background_executor().spawn(async move { worker.stop(); }).await;
+                let worker = Rc::try_unwrap(worker)
+                    .ok()
+                    .expect("훅 펌프 종료 후 붙여넣기 작업자");
+                cx.background_executor()
+                    .spawn(async move {
+                        worker.stop();
+                    })
+                    .await;
                 model.update(cx, |model, _| {
                     if let Some(bytes) = model.session.final_slot_save()
                         && let Some(queue) = queue.borrow().as_ref()
@@ -685,12 +738,16 @@ fn start(
                             Ok((hook, rx)) => {
                                 hook.set_debug(debug);
                                 current.hook = Some(hook);
-                                current
-                                    .pumps
-                                    .push(cx.update(|cx| hook_pump(
-                                        cx, model.clone(), rx, menu_tx.clone(), worker.clone(),
+                                current.pumps.push(cx.update(|cx| {
+                                    hook_pump(
+                                        cx,
+                                        model.clone(),
+                                        rx,
+                                        menu_tx.clone(),
+                                        worker.clone(),
                                         foreground_epoch.clone(),
-                                    )));
+                                    )
+                                }));
                             }
                             Err(error) => push_notice(
                                 &windows,
@@ -734,7 +791,9 @@ fn start(
                             game::foreground_pid() == Some(current.game.pid);
                         cx.notify();
                     });
-                    worker.set_foreground(model.read_with(cx, |model, _| model.debug.game_foreground));
+                    worker.set_foreground(
+                        model.read_with(cx, |model, _| model.debug.game_foreground),
+                    );
                     log::info!(
                         "game attached pid={} rect={rect:?} scale={scale} log={}",
                         current.game.pid,
@@ -747,39 +806,80 @@ fn start(
             while let Ok(event) = menu_rx.try_recv() {
                 let hook = attached.as_ref().and_then(|a| a.hook.as_ref());
                 match event {
-                    MenuInput::Hook { event: HookEvent::Foreground(false), .. } => {
+                    MenuInput::Hook {
+                        event: HookEvent::Foreground(false),
+                        ..
+                    } => {
                         menu_state.open = None;
                         clear_search(&mut paste_state, &windows, hook, cx);
                     }
-                    MenuInput::Hook { event: HookEvent::ModeEnded(Mode::Wheel), .. } => {
+                    MenuInput::Hook {
+                        event: HookEvent::ModeEnded(Mode::Wheel),
+                        ..
+                    } => {
                         clear_search(&mut paste_state, &windows, None, cx);
                     }
-                    MenuInput::Hook { event: HookEvent::Action(action), generation } if attached.is_some()
-                        && model.read_with(cx, |model, _| model.debug.game_foreground) => {
-                        match foreground_epoch.on_action(generation, &mut menu_state, action, &search) {
+                    MenuInput::Hook {
+                        event: HookEvent::Action(action),
+                        generation,
+                    } if attached.is_some()
+                        && model.read_with(cx, |model, _| model.debug.game_foreground) =>
+                    {
+                        match foreground_epoch.on_action(
+                            generation,
+                            &mut menu_state,
+                            action,
+                            &search,
+                        ) {
                             MenuEffect::Open(request) => {
                                 clear_search(&mut paste_state, &windows, hook, cx);
-                                windows.menu_rect = menu_rect(attached.as_ref().expect("연결").rect);
+                                windows.menu_rect =
+                                    menu_rect(attached.as_ref().expect("연결").rect);
                                 cx.update(|cx| request_place(cx, menu_hwnd, windows.menu_rect));
-                                menu.update(cx, |view, cx| view.set_rows(rows_for(&request, &search), cx));
+                                menu.update(cx, |view, cx| {
+                                    view.set_rows(rows_for(&request, &search), cx)
+                                });
                             }
-                            MenuEffect::PasteNow { list_id, entry_index } => {
+                            MenuEffect::PasteNow {
+                                list_id,
+                                entry_index,
+                            } => {
                                 clear_search(&mut paste_state, &windows, hook, cx);
-                                submit_search(paste_state.pick(&search, &list_id, entry_index), &worker, &windows, cx);
+                                submit_search(
+                                    paste_state.pick(&search, &list_id, entry_index),
+                                    &worker,
+                                    &windows,
+                                    cx,
+                                );
                             }
                             MenuEffect::Notice(notice) => push_notice(&windows, notice, cx),
                             MenuEffect::Close | MenuEffect::None => {}
                         }
                     }
-                    MenuInput::Ui { event: SearchMenuEvent::Pick { list_id, entry_index }, generation }
-                        if foreground_epoch.accepts(generation) => {
-                        if menu_state.open.take().is_some() && attached.is_some()
-                            && model.read_with(cx, |model, _| model.debug.game_foreground) {
-                            submit_search(paste_state.pick(&search, &list_id, entry_index), &worker, &windows, cx);
+                    MenuInput::Ui {
+                        event:
+                            SearchMenuEvent::Pick {
+                                list_id,
+                                entry_index,
+                            },
+                        generation,
+                    } if foreground_epoch.accepts(generation) => {
+                        if menu_state.open.take().is_some()
+                            && attached.is_some()
+                            && model.read_with(cx, |model, _| model.debug.game_foreground)
+                        {
+                            submit_search(
+                                paste_state.pick(&search, &list_id, entry_index),
+                                &worker,
+                                &windows,
+                                cx,
+                            );
                         }
                     }
-                    MenuInput::Ui { event: SearchMenuEvent::Leave, generation }
-                        if foreground_epoch.accepts(generation) => menu_state.open = None,
+                    MenuInput::Ui {
+                        event: SearchMenuEvent::Leave,
+                        generation,
+                    } if foreground_epoch.accepts(generation) => menu_state.open = None,
                     MenuInput::Hook {
                         event: HookEvent::Mouse(exile_platform::hook::MouseEvent::Wheel { up }),
                         generation,
@@ -809,7 +909,13 @@ fn start(
             let nonempty = toast
                 .update(cx, |view, _, _| !view.is_empty())
                 .unwrap_or(false);
-            let desired = panel_visibility(attached.is_some(), foreground, debug, nonempty, menu_state.open.is_some());
+            let desired = panel_visibility(
+                attached.is_some(),
+                foreground,
+                debug,
+                nonempty,
+                menu_state.open.is_some(),
+            );
             for (index, visible) in desired.into_iter().enumerate() {
                 if visible == shown[index] {
                     continue;
@@ -864,8 +970,14 @@ mod tests {
     fn menu_requires_attachment_and_foreground() {
         assert_eq!(panel_visibility(false, true, true, true, true), [false; 4]);
         assert_eq!(panel_visibility(true, false, true, true, true), [false; 4]);
-        assert_eq!(panel_visibility(true, true, false, false, true), [true, false, false, true]);
-        assert_eq!(panel_visibility(true, true, false, false, false), [true, false, false, false]);
+        assert_eq!(
+            panel_visibility(true, true, false, false, true),
+            [true, false, false, true]
+        );
+        assert_eq!(
+            panel_visibility(true, true, false, false, false),
+            [true, false, false, false]
+        );
     }
 
     #[test]

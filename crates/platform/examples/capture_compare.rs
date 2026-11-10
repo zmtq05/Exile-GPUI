@@ -8,12 +8,12 @@ use std::time::Instant;
 use exile_core::detect::{CaptureContext, CaptureMethod, Image, find, search_region};
 use exile_core::geometry::PhysicalRect;
 use exile_core::settings::Paths;
+use exile_platform::Hwnd;
 use exile_platform::capture::{
     BitBltCapturer, CaptureError, DxgiDupCapturer, PrintWindowCapturer, WgcCapturer, hdr_active,
 };
 use exile_platform::dpi::{enable_per_monitor_v2, is_per_monitor_v2};
 use exile_platform::game::{client_rect, dpi_scale, find_game};
-use exile_platform::Hwnd;
 
 struct Args {
     id: String,
@@ -30,17 +30,26 @@ impl Args {
         let (mut count, mut tolerance) = (20, 15);
         let mut methods = Vec::with_capacity(4);
         while let Some(flag) = args.next() {
-            if !matches!(flag.as_str(), "--id" | "--rect" | "--out" | "--count" | "--tolerance" | "--method") {
+            if !matches!(
+                flag.as_str(),
+                "--id" | "--rect" | "--out" | "--count" | "--tolerance" | "--method"
+            ) {
                 return Err(format!("모르는 인자: {flag}"));
             }
-            let value = args.next().ok_or_else(|| format!("{flag} 값이 필요합니다"))?;
+            let value = args
+                .next()
+                .ok_or_else(|| format!("{flag} 값이 필요합니다"))?;
             match flag.as_str() {
                 "--id" => {
                     if value == "universal" {
                         return Err("--id universal은 받지 않습니다".into());
                     }
-                    if value.is_empty() || value == "." || value == ".."
-                        || value.chars().any(|c| c.is_control() || "<>:\"/\\|?*".contains(c))
+                    if value.is_empty()
+                        || value == "."
+                        || value == ".."
+                        || value
+                            .chars()
+                            .any(|c| c.is_control() || "<>:\"/\\|?*".contains(c))
                         || value.ends_with(['.', ' '])
                     {
                         return Err("--id는 폴더 이름으로 쓸 수 있는 목록 id여야 합니다".into());
@@ -50,24 +59,41 @@ impl Args {
                 "--rect" => {
                     let parts: Vec<_> = value.split(',').collect();
                     let invalid = || "--rect 형식: x,y,w,h (0 이상의 좌표, 양수 크기)".to_string();
-                    if parts.len() != 4 { return Err(invalid()); }
+                    if parts.len() != 4 {
+                        return Err(invalid());
+                    }
                     let x: i32 = parts[0].parse().map_err(|_| invalid())?;
                     let y: i32 = parts[1].parse().map_err(|_| invalid())?;
                     let width: u32 = parts[2].parse().map_err(|_| invalid())?;
                     let height: u32 = parts[3].parse().map_err(|_| invalid())?;
-                    if x < 0 || y < 0 || width == 0 || height == 0 { return Err(invalid()); }
-                    rect = Some(PhysicalRect { x, y, width, height });
+                    if x < 0 || y < 0 || width == 0 || height == 0 {
+                        return Err(invalid());
+                    }
+                    rect = Some(PhysicalRect {
+                        x,
+                        y,
+                        width,
+                        height,
+                    });
                 }
                 "--out" => {
-                    if value.is_empty() { return Err("--out 폴더가 필요합니다".into()); }
+                    if value.is_empty() {
+                        return Err("--out 폴더가 필요합니다".into());
+                    }
                     out = Some(PathBuf::from(value));
                 }
                 "--count" => {
-                    count = value.parse().map_err(|_| "--count는 양의 정수여야 합니다")?;
-                    if count == 0 { return Err("--count는 양의 정수여야 합니다".into()); }
+                    count = value
+                        .parse()
+                        .map_err(|_| "--count는 양의 정수여야 합니다")?;
+                    if count == 0 {
+                        return Err("--count는 양의 정수여야 합니다".into());
+                    }
                 }
                 "--tolerance" => {
-                    tolerance = value.parse().map_err(|_| "--tolerance 범위는 0..255입니다")?;
+                    tolerance = value
+                        .parse()
+                        .map_err(|_| "--tolerance 범위는 0..255입니다")?;
                 }
                 "--method" => {
                     for name in value.split(',') {
@@ -78,7 +104,9 @@ impl Args {
                             "wgc" => CaptureMethod::GraphicsCapture,
                             _ => return Err(format!("모르는 캡처 방식: {name}")),
                         };
-                        if !methods.contains(&method) { methods.push(method); }
+                        if !methods.contains(&method) {
+                            methods.push(method);
+                        }
                     }
                 }
                 _ => unreachable!(),
@@ -86,8 +114,10 @@ impl Args {
         }
         if methods.is_empty() {
             methods.extend([
-                CaptureMethod::PrintWindow, CaptureMethod::BitBlt,
-                CaptureMethod::DxgiDuplication, CaptureMethod::GraphicsCapture,
+                CaptureMethod::PrintWindow,
+                CaptureMethod::BitBlt,
+                CaptureMethod::DxgiDuplication,
+                CaptureMethod::GraphicsCapture,
             ]);
         }
         Ok(Self {
@@ -178,7 +208,9 @@ impl Stats {
         } else {
             self.closed_false += u32::from(hit == Some(true));
             self.closed_ok = hit == Some(false);
-            if !self.closed_ok { self.current_streak = 0; }
+            if !self.closed_ok {
+                self.current_streak = 0;
+            }
         }
     }
 
@@ -197,15 +229,21 @@ struct MethodRun {
 
 fn save_png(path: &Path, image: &mut Image) -> Result<(), Box<dyn std::error::Error>> {
     // PNG는 RGBA 순서다. 캡처의 알파는 비교하지 않으므로 표본은 불투명하게 저장한다.
-    for pixel in image.bgra.chunks_exact_mut(4) {
+    for pixel in image.bgra.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
         pixel[3] = 255;
     }
     let result = image::save_buffer_with_format(
-        path, &image.bgra, image.width, image.height,
-        image::ColorType::Rgba8, image::ImageFormat::Png,
+        path,
+        &image.bgra,
+        image.width,
+        image.height,
+        image::ColorType::Rgba8,
+        image::ImageFormat::Png,
     );
-    for pixel in image.bgra.chunks_exact_mut(4) { pixel.swap(0, 2); }
+    for pixel in image.bgra.as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2);
+    }
     result?;
     Ok(())
 }
@@ -215,7 +253,10 @@ fn prompt(text: &str) -> io::Result<()> {
     io::stdout().flush()?;
     let mut line = String::new();
     if io::stdin().read_line(&mut line)? == 0 {
-        return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "입력이 끝났습니다"));
+        return Err(io::Error::new(
+            io::ErrorKind::UnexpectedEof,
+            "입력이 끝났습니다",
+        ));
     }
     Ok(())
 }
@@ -224,7 +265,9 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
     if let Err(error) = enable_per_monitor_v2() {
         eprintln!("enable_per_monitor_v2 failed: {error}");
     }
-    if !is_per_monitor_v2() { return Err("Per-Monitor V2 DPI 인식이 필요합니다".into()); }
+    if !is_per_monitor_v2() {
+        return Err("Per-Monitor V2 DPI 인식이 필요합니다".into());
+    }
     let game = find_game(&Paths::default().game_exe_names).ok_or("게임을 찾지 못했다")?;
     let client = client_rect(game.hwnd)?;
     let size = (client.width, client.height);
@@ -236,10 +279,16 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
     {
         return Err("--rect가 게임 클라이언트 밖입니다".into());
     }
-    println!("감지 대상 창이 열린 상태에서 시작합니다. 상인은 이름이 아닌 공통 고정 영역을 고릅니다.");
+    println!(
+        "감지 대상 창이 열린 상태에서 시작합니다. 상인은 이름이 아닌 공통 고정 영역을 고릅니다."
+    );
     println!("화면 단위 캡처에 콘솔이 겹치지 않게 놓고, 같은 환경과 창 위치를 유지하세요.");
     let region = search_region(args.rect, size);
-    let crop = PhysicalRect { x: args.rect.x - region.x, y: args.rect.y - region.y, ..args.rect };
+    let crop = PhysicalRect {
+        x: args.rect.x - region.x,
+        y: args.rect.y - region.y,
+        ..args.rect
+    };
     let mut runs = Vec::with_capacity(args.methods.len());
     for method in args.methods {
         let start = Instant::now();
@@ -255,8 +304,16 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
                 let mut template = image.crop(crop)?;
                 std::fs::create_dir_all(folder.join("samples"))?;
                 save_png(&folder.join("template.png"), &mut template)?;
-                let context = CaptureContext { method: capturer.method(), hdr, client_size: size, scale };
-                serde_json::to_writer_pretty(std::fs::File::create(folder.join("context.json"))?, &context)?;
+                let context = CaptureContext {
+                    method: capturer.method(),
+                    hdr,
+                    client_size: size,
+                    scale,
+                };
+                serde_json::to_writer_pretty(
+                    std::fs::File::create(folder.join("context.json"))?,
+                    &context,
+                )?;
                 Some((capturer, template))
             }
             Err(error) => {
@@ -265,39 +322,82 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
                 None
             }
         };
-        runs.push(MethodRun { method, first_ms, active, folder, stats });
+        runs.push(MethodRun {
+            method,
+            first_ms,
+            active,
+            folder,
+            stats,
+        });
     }
     for round in 1..=args.count {
         for open in [false, true] {
-            prompt(&format!("{round}/{}: 창을 {} Enter", args.count, if open { "열고" } else { "닫고" }))?;
+            prompt(&format!(
+                "{round}/{}: 창을 {} Enter",
+                args.count,
+                if open { "열고" } else { "닫고" }
+            ))?;
             for run in &mut runs {
-                let Some((capturer, template)) = &mut run.active else { continue };
+                let Some((capturer, template)) = &mut run.active else {
+                    continue;
+                };
                 let start = Instant::now();
-                let result = capturer.capture(game.hwnd, region)
-                    .map(|image| { let hit = find(template, &image, args.tolerance).is_some(); (image, hit) });
+                let result = capturer.capture(game.hwnd, region).map(|image| {
+                    let hit = find(template, &image, args.tolerance).is_some();
+                    (image, hit)
+                });
                 let ms = start.elapsed().as_secs_f64() * 1000.0;
-                run.stats.record(ms, open, result.as_ref().ok().map(|(_, hit)| *hit));
+                run.stats
+                    .record(ms, open, result.as_ref().ok().map(|(_, hit)| *hit));
                 match result {
                     Ok((mut image, _)) => save_png(
-                        &run.folder.join("samples").join(format!("{round}-{}.png", if open { "open" } else { "closed" })),
+                        &run.folder.join("samples").join(format!(
+                            "{round}-{}.png",
+                            if open { "open" } else { "closed" }
+                        )),
                         &mut image,
                     )?,
-                    Err(error) => println!("method={} round={round} state={} error={error}",
-                        method_name(run.method), if open { "open" } else { "closed" }),
+                    Err(error) => println!(
+                        "method={} round={round} state={} error={error}",
+                        method_name(run.method),
+                        if open { "open" } else { "closed" }
+                    ),
                 }
             }
         }
     }
     for run in &runs {
-        let avg = run.stats.average().map(|v| format!("{v:.3}")).unwrap_or_else(|| "미확인".into());
-        let max = if run.stats.calls == 0 { "미확인".into() } else { format!("{:.3}", run.stats.max_ms) };
-        println!("method={} first_ms={:.3} avg_ms={avg} max_ms={max} open_hits={}/{} closed_false={}/{} streak={} errors={}",
-            method_name(run.method), run.first_ms, run.stats.open_hits, args.count,
-            run.stats.closed_false, args.count, run.stats.streak, run.stats.errors);
+        let avg = run
+            .stats
+            .average()
+            .map(|v| format!("{v:.3}"))
+            .unwrap_or_else(|| "미확인".into());
+        let max = if run.stats.calls == 0 {
+            "미확인".into()
+        } else {
+            format!("{:.3}", run.stats.max_ms)
+        };
+        println!(
+            "method={} first_ms={:.3} avg_ms={avg} max_ms={max} open_hits={}/{} closed_false={}/{} streak={} errors={}",
+            method_name(run.method),
+            run.first_ms,
+            run.stats.open_hits,
+            args.count,
+            run.stats.closed_false,
+            args.count,
+            run.stats.streak,
+            run.stats.errors
+        );
     }
-    println!("avg_ms/max_ms는 첫 호출을 제외한 캡처와 find 시간입니다. PNG 저장과 사용자 대기는 제외합니다.");
-    println!("세션을 유지한 지금 작업 관리자에서 세션형 방식의 대기 중 GPU 사용을 따로 기록하세요.");
-    println!("오버레이 섞임은 exile-gpui를 켠 채 저장한 표본 PNG로 확인하세요. 다른 상인에서도 공통 영역을 확인하세요.");
+    println!(
+        "avg_ms/max_ms는 첫 호출을 제외한 캡처와 find 시간입니다. PNG 저장과 사용자 대기는 제외합니다."
+    );
+    println!(
+        "세션을 유지한 지금 작업 관리자에서 세션형 방식의 대기 중 GPU 사용을 따로 기록하세요."
+    );
+    println!(
+        "오버레이 섞임은 exile-gpui를 켠 채 저장한 표본 PNG로 확인하세요. 다른 상인에서도 공통 영역을 확인하세요."
+    );
     prompt("GPU 기록을 마쳤으면 Enter로 종료합니다")?;
     Ok(())
 }
@@ -324,32 +424,135 @@ mod tests {
     fn accepts_user_list_and_defaults() {
         let a = args(&["--id", "항해", "--rect", "3,4,10,12", "--out", "build/p03"]).unwrap();
         assert_eq!(a.id, "항해");
-        assert_eq!((a.rect.x, a.rect.y, a.rect.width, a.rect.height), (3, 4, 10, 12));
+        assert_eq!(
+            (a.rect.x, a.rect.y, a.rect.width, a.rect.height),
+            (3, 4, 10, 12)
+        );
         assert_eq!((a.count, a.tolerance), (20, 15));
-        assert_eq!(a.methods, [
-            CaptureMethod::PrintWindow, CaptureMethod::BitBlt,
-            CaptureMethod::DxgiDuplication, CaptureMethod::GraphicsCapture,
-        ]);
+        assert_eq!(
+            a.methods,
+            [
+                CaptureMethod::PrintWindow,
+                CaptureMethod::BitBlt,
+                CaptureMethod::DxgiDuplication,
+                CaptureMethod::GraphicsCapture,
+            ]
+        );
     }
 
     #[test]
     fn accepts_method_selection_and_rejects_unknown_methods() {
-        let single = args(&["--id", "vendor", "--rect", "0,0,10,10", "--out", "build/p03", "--method", "dxgi_dup"]).unwrap();
+        let single = args(&[
+            "--id",
+            "vendor",
+            "--rect",
+            "0,0,10,10",
+            "--out",
+            "build/p03",
+            "--method",
+            "dxgi_dup",
+        ])
+        .unwrap();
         assert_eq!(single.methods, [CaptureMethod::DxgiDuplication]);
-        let multiple = args(&["--id", "vendor", "--rect", "0,0,10,10", "--out", "build/p03", "--method", "print_window,bitblt", "--method", "wgc,bitblt"]).unwrap();
-        assert_eq!(multiple.methods, [CaptureMethod::PrintWindow, CaptureMethod::BitBlt, CaptureMethod::GraphicsCapture]);
-        assert!(args(&["--id", "vendor", "--rect", "0,0,10,10", "--out", "build/p03", "--method", "unknown"]).is_err());
-        assert!(args(&["--id", "vendor", "--rect", "0,0,10,10", "--out", "build/p03", "--method", ""]).is_err());
+        let multiple = args(&[
+            "--id",
+            "vendor",
+            "--rect",
+            "0,0,10,10",
+            "--out",
+            "build/p03",
+            "--method",
+            "print_window,bitblt",
+            "--method",
+            "wgc,bitblt",
+        ])
+        .unwrap();
+        assert_eq!(
+            multiple.methods,
+            [
+                CaptureMethod::PrintWindow,
+                CaptureMethod::BitBlt,
+                CaptureMethod::GraphicsCapture
+            ]
+        );
+        assert!(
+            args(&[
+                "--id",
+                "vendor",
+                "--rect",
+                "0,0,10,10",
+                "--out",
+                "build/p03",
+                "--method",
+                "unknown"
+            ])
+            .is_err()
+        );
+        assert!(
+            args(&[
+                "--id",
+                "vendor",
+                "--rect",
+                "0,0,10,10",
+                "--out",
+                "build/p03",
+                "--method",
+                ""
+            ])
+            .is_err()
+        );
     }
 
     #[test]
     fn rejects_invalid_arguments() {
-        for (id, rect) in [("universal", "0,0,10,10"), ("vendor", "0,0,10"), ("../vendor", "0,0,10,10"), ("vendor", "-1,0,10,10"), ("vendor", "0,0,0,10")] {
+        for (id, rect) in [
+            ("universal", "0,0,10,10"),
+            ("vendor", "0,0,10"),
+            ("../vendor", "0,0,10,10"),
+            ("vendor", "-1,0,10,10"),
+            ("vendor", "0,0,0,10"),
+        ] {
             assert!(args(&["--id", id, "--rect", rect, "--out", "build/p03"]).is_err());
         }
-        assert!(args(&["--id", "vendor", "--rect", "0,0,10,10", "--out", "build/p03", "--unknown", "1"]).is_err());
-        assert!(args(&["--id", "vendor", "--rect", "0,0,10,10", "--out", "build/p03", "--count", "0"]).is_err());
-        assert!(args(&["--id", "vendor", "--rect", "0,0,10,10", "--out", "build/p03", "--tolerance", "256"]).is_err());
+        assert!(
+            args(&[
+                "--id",
+                "vendor",
+                "--rect",
+                "0,0,10,10",
+                "--out",
+                "build/p03",
+                "--unknown",
+                "1"
+            ])
+            .is_err()
+        );
+        assert!(
+            args(&[
+                "--id",
+                "vendor",
+                "--rect",
+                "0,0,10,10",
+                "--out",
+                "build/p03",
+                "--count",
+                "0"
+            ])
+            .is_err()
+        );
+        assert!(
+            args(&[
+                "--id",
+                "vendor",
+                "--rect",
+                "0,0,10,10",
+                "--out",
+                "build/p03",
+                "--tolerance",
+                "256"
+            ])
+            .is_err()
+        );
         assert!(args(&["--id"]).is_err());
     }
 
@@ -366,6 +569,14 @@ mod tests {
         stats.record(18.0, true, Some(true));
         assert_eq!(stats.average(), Some(11.0));
         assert_eq!(stats.max_ms, 18.0);
-        assert_eq!((stats.open_hits, stats.closed_false, stats.streak, stats.errors), (4, 1, 1, 1));
+        assert_eq!(
+            (
+                stats.open_hits,
+                stats.closed_false,
+                stats.streak,
+                stats.errors
+            ),
+            (4, 1, 1, 1)
+        );
     }
 }

@@ -5,12 +5,19 @@
 //! 게시 후 쓰기 마무리가 실패해도 송신만 건너뛰고 대기와 조건부 복원을 수행한다.
 //! 개인정보 판정과 원문 일치 비교는 platform에 맡기며 로그에는 label과 결과 종류만 남긴다.
 
-use std::sync::{Arc, Mutex, atomic::{AtomicBool, AtomicU64, Ordering}, mpsc};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, AtomicU64, Ordering},
+    mpsc,
+};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use exile_core::search_strings::{Cursor, Entry, TooLong};
-use exile_platform::{clipboard, send::{self, Step}};
+use exile_platform::{
+    clipboard,
+    send::{self, Step},
+};
 
 pub struct PasteRequest {
     pub id: u64,
@@ -115,7 +122,10 @@ impl PasteWorker {
     ) -> (PasteWorker, async_channel::Receiver<PasteOutcome>) {
         let shared = Arc::new(Shared {
             generation: AtomicU64::new(0),
-            state: Mutex::new(State { foreground: true, active: None }),
+            state: Mutex::new(State {
+                foreground: true,
+                active: None,
+            }),
         });
         let (queue, requests) = mpsc::channel();
         let (done, outcomes) = async_channel::unbounded();
@@ -127,7 +137,8 @@ impl PasteWorker {
                 let cancel = Arc::new(AtomicBool::new(false));
                 {
                     let mut state = worker_shared.state.lock().expect("paste state poisoned");
-                    if !queued.foreground || !state.foreground
+                    if !queued.foreground
+                        || !state.foreground
                         || queued.generation != worker_shared.generation.load(Ordering::SeqCst)
                     {
                         cancel.store(true, Ordering::SeqCst);
@@ -139,7 +150,9 @@ impl PasteWorker {
                     let mut state = worker_shared.state.lock().expect("paste state poisoned");
                     // 완료와 전경 상실의 경계도 같은 잠금에서 결정한다.
                     if cancel.load(Ordering::SeqCst) {
-                        outcome = PasteOutcome::Cancelled { id: queued.request.id };
+                        outcome = PasteOutcome::Cancelled {
+                            id: queued.request.id,
+                        };
                     }
                     state.active = None;
                 }
@@ -154,7 +167,14 @@ impl PasteWorker {
                 let _ = done.send_blocking(outcome);
             }
         });
-        (Self { shared, queue, worker: Some(worker) }, outcomes)
+        (
+            Self {
+                shared,
+                queue,
+                worker: Some(worker),
+            },
+            outcomes,
+        )
     }
 
     pub fn submit(&self, req: PasteRequest) {
@@ -164,7 +184,9 @@ impl PasteWorker {
             generation: self.shared.generation.load(Ordering::SeqCst),
             foreground: state.foreground,
         };
-        self.queue.send(Message::Request(queued)).expect("paste worker stopped");
+        self.queue
+            .send(Message::Request(queued))
+            .expect("paste worker stopped");
     }
 
     pub fn set_foreground(&self, on: bool) {
@@ -222,7 +244,10 @@ fn perform(
     let write_error = match backend.set_text(&request.text) {
         Ok(()) => None,
         Err(error) if !error.published => {
-            return PasteOutcome::Failed { id, error: error.error };
+            return PasteOutcome::Failed {
+                id,
+                error: error.error,
+            };
         }
         Err(error) => Some(error.error),
     };
@@ -237,7 +262,10 @@ fn perform(
     }
     match restored {
         Err(error) => PasteOutcome::Failed { id, error },
-        Ok(_) if !sent => PasteOutcome::Failed { id, error: "키 송신에 실패했습니다".into() },
+        Ok(_) if !sent => PasteOutcome::Failed {
+            id,
+            error: "키 송신에 실패했습니다".into(),
+        },
         Ok(restored) => PasteOutcome::Done { id, restored },
     }
 }

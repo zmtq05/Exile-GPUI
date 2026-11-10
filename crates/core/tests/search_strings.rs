@@ -10,7 +10,9 @@ fn parse(text: &str) -> Result<SearchStrings, Diagnostic> {
 }
 
 fn entry(body: &str) -> Result<SearchStrings, Diagnostic> {
-    parse(&format!("[[list]]\nid = 'vendor'\nname = '상인'\n[[list.entry]]\nname = '검색'\n{body}\n"))
+    parse(&format!(
+        "[[list]]\nid = 'vendor'\nname = '상인'\n[[list.entry]]\nname = '검색'\n{body}\n"
+    ))
 }
 
 fn strings(values: &[&str]) -> Entry {
@@ -42,14 +44,37 @@ fn default_file_parses_to_one_empty_vendor_list() {
 #[test]
 fn entries_parse_in_file_order() {
     let parsed = parse("[[list]]\nid = 'vendor'\nname = '상인'\n[[list.entry]]\nname = '여럿'\nstrings = ['가', '나']\n[[list.entry]]\nname = '하나'\nstrings = ['다']\n[[list]]\nid = '항해'\nname = '항해 목록'\n[[list.entry]]\nname = '숫자'\ntemplate = '값{n}'\nn = { start = 1, min = 0, max = 9 }\n").unwrap();
-    assert_eq!(parsed.lists.iter().map(|l| l.id.as_str()).collect::<Vec<_>>(), ["vendor", "항해"]);
+    assert_eq!(
+        parsed
+            .lists
+            .iter()
+            .map(|l| l.id.as_str())
+            .collect::<Vec<_>>(),
+        ["vendor", "항해"]
+    );
     assert_eq!(parsed.lists[1].name, "항해 목록");
     assert_eq!(parsed.lists[0].entries[0].name, "여럿");
-    assert_eq!(parsed.lists[0].entries[0].body, EntryBody::Strings(vec!["가".into(), "나".into()]));
+    assert_eq!(
+        parsed.lists[0].entries[0].body,
+        EntryBody::Strings(vec!["가".into(), "나".into()])
+    );
     assert_eq!(parsed.lists[0].entries[1].name, "하나");
-    assert_eq!(parsed.lists[0].entries[1].body, EntryBody::Strings(vec!["다".into()]));
+    assert_eq!(
+        parsed.lists[0].entries[1].body,
+        EntryBody::Strings(vec!["다".into()])
+    );
     assert_eq!(parsed.lists[1].entries[0].name, "숫자");
-    assert_eq!(parsed.lists[1].entries[0].body, EntryBody::Template { template: "값{n}".into(), n: NumberRange { start: 1, min: 0, max: 9 } });
+    assert_eq!(
+        parsed.lists[1].entries[0].body,
+        EntryBody::Template {
+            template: "값{n}".into(),
+            n: NumberRange {
+                start: 1,
+                min: 0,
+                max: 9
+            }
+        }
+    );
 }
 
 #[test]
@@ -64,13 +89,17 @@ fn reserved_passive_tree_id_rejected_with_line() {
 
 #[test]
 fn duplicate_id_rejected() {
-    let error = parse("[[list]]\nid = 'vendor'\nname = '상인'\n[[list]]\nid = 'vendor'\nname = '중복'\n").unwrap_err();
+    let error =
+        parse("[[list]]\nid = 'vendor'\nname = '상인'\n[[list]]\nid = 'vendor'\nname = '중복'\n")
+            .unwrap_err();
     assert_eq!(error.line, 5);
 }
 
 #[test]
 fn strings_and_template_both_rejected() {
-    assert!(entry("strings = ['a']\ntemplate = '{n}'\nn = { start = 0, min = 0, max = 1 }").is_err());
+    assert!(
+        entry("strings = ['a']\ntemplate = '{n}'\nn = { start = 0, min = 0, max = 1 }").is_err()
+    );
 }
 
 #[test]
@@ -96,7 +125,11 @@ fn empty_template_rejected() {
 
 #[test]
 fn start_outside_range_rejected() {
-    for range in ["{ start = -1, min = 0, max = 2 }", "{ start = 3, min = 0, max = 2 }", "{ start = 1, min = 2, max = 0 }"] {
+    for range in [
+        "{ start = -1, min = 0, max = 2 }",
+        "{ start = 3, min = 0, max = 2 }",
+        "{ start = 1, min = 2, max = 0 }",
+    ] {
         assert!(entry(&format!("template = '{{n}}'\nn = {range}")).is_err());
     }
 }
@@ -124,24 +157,69 @@ fn single_empty_string_is_disabled_entry() {
 
 #[test]
 fn id_unusable_as_file_name_rejected() {
-    for id in ["", "a/b", "a?b", "con", "끝점.", "끝공백 ", "a<b", "a>b", "a:b", "a\"b", "a\\b", "a|b", "a*b", "a\u{7f}b", "PRN", "AuX", "NUL", "COM1", "com9", "LPT1", "lpt9"] {
-        let id = id.replace('\\', "\\\\").replace('"', "\\\"").replace('\u{7f}', "\\u007f");
-        assert!(parse(&format!("[[list]]\nid = \"{id}\"\nname = '목록'\n")).is_err(), "{id}");
+    for id in [
+        "",
+        "a/b",
+        "a?b",
+        "con",
+        "끝점.",
+        "끝공백 ",
+        "a<b",
+        "a>b",
+        "a:b",
+        "a\"b",
+        "a\\b",
+        "a|b",
+        "a*b",
+        "a\u{7f}b",
+        "PRN",
+        "AuX",
+        "NUL",
+        "COM1",
+        "com9",
+        "LPT1",
+        "lpt9",
+    ] {
+        let id = id
+            .replace('\\', "\\\\")
+            .replace('"', "\\\"")
+            .replace('\u{7f}', "\\u007f");
+        assert!(
+            parse(&format!("[[list]]\nid = \"{id}\"\nname = '목록'\n")).is_err(),
+            "{id}"
+        );
     }
     for id in ["항해", "console", "com10", "COM0", "COM10", "LPT0", "LPT10"] {
-        assert!(parse(&format!("[[list]]\nid = '{id}'\nname = '목록'\n")).is_ok(), "{id}");
+        assert!(
+            parse(&format!("[[list]]\nid = '{id}'\nname = '목록'\n")).is_ok(),
+            "{id}"
+        );
     }
     for id in ["con.txt", "NUL.log", "COM1.png", "lPt9.backup.png"] {
-        assert!(parse(&format!("[[list]]\nid = '{id}'\nname = '목록'\n")).is_err(), "{id}");
+        assert!(
+            parse(&format!("[[list]]\nid = '{id}'\nname = '목록'\n")).is_err(),
+            "{id}"
+        );
     }
 }
 
 #[test]
 fn universal_excluded_from_detect_lists() {
     let parsed = parse("[[list]]\nid = 'vendor'\nname = '상인'\n[[list]]\nid = 'universal'\nname = '범용'\n[[list]]\nid = '항해'\nname = '항해'\n").unwrap();
-    assert_eq!(parsed.detect_lists().map(|l| l.id.as_str()).collect::<Vec<_>>(), ["vendor", "항해"]);
+    assert_eq!(
+        parsed
+            .detect_lists()
+            .map(|l| l.id.as_str())
+            .collect::<Vec<_>>(),
+        ["vendor", "항해"]
+    );
     assert_eq!(parsed.universal().unwrap().name, "범용");
-    assert!(parse(DEFAULT_SEARCH_STRINGS_TOML).unwrap().universal().is_none());
+    assert!(
+        parse(DEFAULT_SEARCH_STRINGS_TOML)
+            .unwrap()
+            .universal()
+            .is_none()
+    );
 }
 
 #[test]
@@ -169,7 +247,9 @@ fn template_wheel_up_increments() {
     let top = entry.wheel(first, true).unwrap();
     assert_eq!(top.n, 2);
     assert_eq!(entry.wheel(top, true), None);
-    let bottom = entry.wheel(entry.wheel(top, false).unwrap(), false).unwrap();
+    let bottom = entry
+        .wheel(entry.wheel(top, false).unwrap(), false)
+        .unwrap();
     assert_eq!(bottom.n, 0);
     assert_eq!(entry.wheel(bottom, false), None);
 }
@@ -186,7 +266,10 @@ fn template_wheel_handles_i32_boundaries() {
 fn render_substitutes_n() {
     let entry = template(7, -9, 9);
     assert_eq!(entry.render(entry.first()).unwrap(), "황.7\\d");
-    assert_eq!(entry.render(Cursor { index: 0, n: -7 }).unwrap(), "황.-7\\d");
+    assert_eq!(
+        entry.render(Cursor { index: 0, n: -7 }).unwrap(),
+        "황.-7\\d"
+    );
 }
 
 #[test]
@@ -199,23 +282,53 @@ fn render_rejects_over_250_chars() {
         assert_eq!(entry.render(Cursor { index: 1, n: 0 }).unwrap(), short);
         assert!(self::entry(&format!("strings = ['{long}']")).is_ok());
     }
-    let entry = Entry { name: "숫자".into(), body: EntryBody::Template { template: format!("{}{{n}}", "한".repeat(249)), n: NumberRange { start: 10, min: 0, max: 10 } } };
+    let entry = Entry {
+        name: "숫자".into(),
+        body: EntryBody::Template {
+            template: format!("{}{{n}}", "한".repeat(249)),
+            n: NumberRange {
+                start: 10,
+                min: 0,
+                max: 10,
+            },
+        },
+    };
     assert_eq!(entry.render(entry.first()), Err(TooLong { chars: 251 }));
-    assert_eq!(entry.render(Cursor { index: 0, n: 1 }).unwrap().chars().count(), 250);
+    assert_eq!(
+        entry
+            .render(Cursor { index: 0, n: 1 })
+            .unwrap()
+            .chars()
+            .count(),
+        250
+    );
 }
 
 #[test]
 fn position_label_formats() {
-    assert_eq!(strings(&["가", "나", "다"]).position_label(Cursor { index: 1, n: 0 }), "2/3");
-    assert_eq!(template(7, 0, 9).position_label(Cursor { index: 0, n: 7 }), "숫자 7");
+    assert_eq!(
+        strings(&["가", "나", "다"]).position_label(Cursor { index: 1, n: 0 }),
+        "2/3"
+    );
+    assert_eq!(
+        template(7, 0, 9).position_label(Cursor { index: 0, n: 7 }),
+        "숫자 7"
+    );
 }
 
 #[test]
 fn unknown_fields_and_orphan_number_range_rejected() {
-    for text in ["extra = 1", "[[list]]\nid = 'vendor'\nname = '상인'\nextra = 1"] {
+    for text in [
+        "extra = 1",
+        "[[list]]\nid = 'vendor'\nname = '상인'\nextra = 1",
+    ] {
         assert!(parse(text).is_err());
     }
-    for body in ["strings = ['a']\nextra = 1", "strings = ['a']\nn = { start = 0, min = 0, max = 1 }", "template = '{n}'\nn = { start = 0, min = 0, max = 1, extra = 1 }"] {
+    for body in [
+        "strings = ['a']\nextra = 1",
+        "strings = ['a']\nn = { start = 0, min = 0, max = 1 }",
+        "template = '{n}'\nn = { start = 0, min = 0, max = 1, extra = 1 }",
+    ] {
         assert!(entry(body).is_err());
     }
 }

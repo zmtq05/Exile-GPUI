@@ -5,7 +5,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use exile_platform::INPUT_MARK;
 use exile_platform::send::{Step, paste_steps};
-use windows::Win32::UI::Input::KeyboardAndMouse::{INPUT, INPUT_KEYBOARD, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    INPUT, INPUT_KEYBOARD, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP,
+};
 
 #[path = "../src/send.rs"]
 #[allow(dead_code)]
@@ -14,11 +16,26 @@ mod execution;
 #[test]
 fn paste_steps_match_design_order() {
     use Step::{Down, Up, Wait};
-    assert_eq!(paste_steps(100), vec![
-        Down(0x11), Down(0x46), Up(0x46), Wait(10), Up(0x11), Wait(100),
-        Down(0x2E), Up(0x2E), Down(0x11), Down(0x56), Up(0x56), Wait(10),
-        Up(0x11), Down(0x0D), Up(0x0D),
-    ]);
+    assert_eq!(
+        paste_steps(100),
+        vec![
+            Down(0x11),
+            Down(0x46),
+            Up(0x46),
+            Wait(10),
+            Up(0x11),
+            Wait(100),
+            Down(0x2E),
+            Up(0x2E),
+            Down(0x11),
+            Down(0x56),
+            Up(0x56),
+            Wait(10),
+            Up(0x11),
+            Down(0x0D),
+            Up(0x0D),
+        ]
+    );
 }
 
 #[test]
@@ -47,17 +64,31 @@ fn capture(inputs: &[INPUT]) -> u32 {
             assert_eq!(key.dwExtraInfo, INPUT_MARK);
             assert_ne!(key.wScan, 0);
             state.scans.push(key.wScan);
-            state.keys.push((key.wVk.0, key.dwFlags.contains(KEYEVENTF_KEYUP), key.dwFlags.contains(KEYEVENTF_EXTENDEDKEY)));
+            state.keys.push((
+                key.wVk.0,
+                key.dwFlags.contains(KEYEVENTF_KEYUP),
+                key.dwFlags.contains(KEYEVENTF_EXTENDEDKEY),
+            ));
         }
         if state.cancel_after == Some(state.keys.len()) {
             CANCEL.with(|cancel| cancel.store(true, Ordering::Relaxed));
         }
-        if state.fail_at == Some(state.keys.len()) { 0 } else { inputs.len() as u32 }
+        if state.fail_at == Some(state.keys.len()) {
+            0
+        } else {
+            inputs.len() as u32
+        }
     })
 }
 
 fn reset(cancel_after: Option<usize>, fail_at: Option<usize>) {
-    CAPTURE.with_borrow_mut(|state| *state = Capture { cancel_after, fail_at, ..Capture::default() });
+    CAPTURE.with_borrow_mut(|state| {
+        *state = Capture {
+            cancel_after,
+            fail_at,
+            ..Capture::default()
+        }
+    });
     CANCEL.with(|cancel| cancel.store(false, Ordering::Relaxed));
 }
 
@@ -66,12 +97,25 @@ fn run_stops_and_releases_when_cancelled() {
     use execution::Step::{Down, Up};
     for letter in [0x46, 0x56] {
         reset(Some(2), None);
-        let result = CANCEL.with(|cancel| execution::run_with(&[Down(0x11), Down(letter), Up(letter), Up(0x11), Down(0x0D)], cancel, capture));
+        let result = CANCEL.with(|cancel| {
+            execution::run_with(
+                &[Down(0x11), Down(letter), Up(letter), Up(0x11), Down(0x0D)],
+                cancel,
+                capture,
+            )
+        });
         assert!(!result);
-        CAPTURE.with_borrow(|state| assert_eq!(state.keys, vec![
-            (0x11, false, false), (letter, false, false),
-            (letter, true, false), (0x11, true, false),
-        ]));
+        CAPTURE.with_borrow(|state| {
+            assert_eq!(
+                state.keys,
+                vec![
+                    (0x11, false, false),
+                    (letter, false, false),
+                    (letter, true, false),
+                    (0x11, true, false),
+                ]
+            )
+        });
     }
 }
 
@@ -80,7 +124,11 @@ fn already_cancelled_run_sends_nothing() {
     reset(None, None);
     CANCEL.with(|cancel| {
         cancel.store(true, Ordering::Relaxed);
-        assert!(!execution::run_with(&[execution::Step::Down(0x11)], cancel, capture));
+        assert!(!execution::run_with(
+            &[execution::Step::Down(0x11)],
+            cancel,
+            capture
+        ));
     });
     CAPTURE.with_borrow(|state| assert!(state.keys.is_empty()));
 }
@@ -92,10 +140,15 @@ fn delete_and_return_have_expected_scans_and_flags() {
     let steps = [Down(0x2E), Up(0x2E), Down(0x0D), Up(0x0D)];
     assert!(CANCEL.with(|cancel| execution::run_with(&steps, cancel, capture)));
     CAPTURE.with_borrow(|state| {
-        assert_eq!(state.keys, vec![
-            (0x2E, false, true), (0x2E, true, true),
-            (0x0D, false, false), (0x0D, true, false),
-        ]);
+        assert_eq!(
+            state.keys,
+            vec![
+                (0x2E, false, true),
+                (0x2E, true, true),
+                (0x0D, false, false),
+                (0x0D, true, false),
+            ]
+        );
         assert_eq!(state.scans, vec![0x53, 0x53, 0x1C, 0x1C]);
     });
 }
@@ -103,25 +156,54 @@ fn delete_and_return_have_expected_scans_and_flags() {
 #[test]
 fn failed_send_stops_and_releases_held_keys() {
     reset(None, Some(2));
-    let steps = [execution::Step::Down(0x11), execution::Step::Down(0x56), execution::Step::Down(0x0D)];
+    let steps = [
+        execution::Step::Down(0x11),
+        execution::Step::Down(0x56),
+        execution::Step::Down(0x0D),
+    ];
     assert!(!CANCEL.with(|cancel| execution::run_with(&steps, cancel, capture)));
-    CAPTURE.with_borrow(|state| assert_eq!(state.keys, vec![(0x11, false, false), (0x56, false, false), (0x11, true, false)]));
+    CAPTURE.with_borrow(|state| {
+        assert_eq!(
+            state.keys,
+            vec![
+                (0x11, false, false),
+                (0x56, false, false),
+                (0x11, true, false)
+            ]
+        )
+    });
 }
 
 #[test]
 fn cancellation_after_last_step_releases_key() {
     reset(Some(1), None);
-    assert!(!CANCEL.with(|cancel| execution::run_with(&[execution::Step::Down(0x11)], cancel, capture)));
-    CAPTURE.with_borrow(|state| assert_eq!(state.keys, vec![(0x11, false, false), (0x11, true, false)]));
+    assert!(!CANCEL.with(|cancel| execution::run_with(
+        &[execution::Step::Down(0x11)],
+        cancel,
+        capture
+    )));
+    CAPTURE.with_borrow(|state| {
+        assert_eq!(state.keys, vec![(0x11, false, false), (0x11, true, false)])
+    });
 }
 
 #[test]
 fn cleanup_preserves_order_after_release_and_repress() {
     use execution::Step::{Down, Up};
     reset(Some(5), None);
-    let steps = [Down(0x11), Down(0x46), Up(0x11), Down(0x11), Down(0x11), Down(0x0D)];
+    let steps = [
+        Down(0x11),
+        Down(0x46),
+        Up(0x11),
+        Down(0x11),
+        Down(0x11),
+        Down(0x0D),
+    ];
     assert!(!CANCEL.with(|cancel| execution::run_with(&steps, cancel, capture)));
-    CAPTURE.with_borrow(|state| assert_eq!(&state.keys[5..], &[
-        (0x11, true, false), (0x46, true, false),
-    ]));
+    CAPTURE.with_borrow(|state| {
+        assert_eq!(
+            &state.keys[5..],
+            &[(0x11, true, false), (0x46, true, false),]
+        )
+    });
 }

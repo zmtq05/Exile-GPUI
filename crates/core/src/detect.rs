@@ -22,7 +22,11 @@ impl Image {
         if bgra.len() != length {
             return Err(DetectError::Size);
         }
-        Ok(Self { width, height, bgra })
+        Ok(Self {
+            width,
+            height,
+            bgra,
+        })
     }
 
     pub fn crop(&self, rect: PhysicalRect) -> Result<Image, DetectError> {
@@ -43,7 +47,11 @@ impl Image {
                 bgra.extend_from_slice(&self.bgra[start..start + row_bytes]);
             }
         }
-        Ok(Self { width: rect.width, height: rect.height, bgra })
+        Ok(Self {
+            width: rect.width,
+            height: rect.height,
+            bgra,
+        })
     }
 }
 
@@ -89,7 +97,10 @@ pub fn find(template: &Image, haystack: &Image, tolerance: u8) -> Option<Physica
                     }
                 }
             }
-            return Some(PhysicalPoint { x: x as i32, y: y as i32 });
+            return Some(PhysicalPoint {
+                x: x as i32,
+                y: y as i32,
+            });
         }
     }
     None

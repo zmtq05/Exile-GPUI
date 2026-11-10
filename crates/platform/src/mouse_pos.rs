@@ -9,5 +9,8 @@ pub fn cursor_physical() -> Option<PhysicalPoint> {
     let mut point = POINT::default();
     // SAFETY: 쓰기 가능한 POINT가 호출 동안 유효하다.
     unsafe { GetCursorPos(&mut point) }.ok()?;
-    Some(PhysicalPoint { x: point.x, y: point.y })
+    Some(PhysicalPoint {
+        x: point.x,
+        y: point.y,
+    })
 }

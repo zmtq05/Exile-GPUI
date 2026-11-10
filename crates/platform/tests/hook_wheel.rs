@@ -8,7 +8,10 @@ fn wheel_throttled_events_blocked_not_sent() {
     assert_eq!(gate.on_wheel(true, 0), Some(MouseEvent::Wheel { up: true }));
     assert_eq!(gate.on_wheel(false, 100), None);
     assert_eq!(gate.on_wheel(true, 299), None);
-    assert_eq!(gate.on_wheel(false, 300), Some(MouseEvent::Wheel { up: false }));
+    assert_eq!(
+        gate.on_wheel(false, 300),
+        Some(MouseEvent::Wheel { up: false })
+    );
 }
 
 #[test]
@@ -30,9 +33,15 @@ fn idle_resets_on_wheel_even_when_throttled() {
 #[test]
 fn wraps_across_u32() {
     let mut gate = WheelGate::new(300, u32::MAX - 100);
-    assert_eq!(gate.on_wheel(true, u32::MAX - 100), Some(MouseEvent::Wheel { up: true }));
+    assert_eq!(
+        gate.on_wheel(true, u32::MAX - 100),
+        Some(MouseEvent::Wheel { up: true })
+    );
     assert_eq!(gate.on_wheel(false, 198), None);
-    assert_eq!(gate.on_wheel(false, 199), Some(MouseEvent::Wheel { up: false }));
+    assert_eq!(
+        gate.on_wheel(false, 199),
+        Some(MouseEvent::Wheel { up: false })
+    );
     assert!(!gate.idle_expired(10_198));
     assert!(gate.idle_expired(10_199));
 }

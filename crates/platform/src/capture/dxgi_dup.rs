@@ -1,13 +1,14 @@
 use exile_core::detect::{CaptureMethod, Image};
-use windows::core::Interface;
 use windows::Win32::Foundation::{HMODULE, POINT};
 use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_UNKNOWN};
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::{
-    Common::*, DXGI_ERROR_ACCESS_LOST, DXGI_ERROR_WAIT_TIMEOUT, DXGI_OUTPUT_DESC,
-    DXGI_OUTDUPL_FRAME_INFO, IDXGIAdapter, IDXGIDevice, IDXGIOutput1, IDXGIOutput5, IDXGIOutputDuplication,
+    Common::*, DXGI_ERROR_ACCESS_LOST, DXGI_ERROR_WAIT_TIMEOUT, DXGI_OUTDUPL_FRAME_INFO,
+    DXGI_OUTPUT_DESC, IDXGIAdapter, IDXGIDevice, IDXGIOutput1, IDXGIOutput5,
+    IDXGIOutputDuplication,
 };
 use windows::Win32::Graphics::Gdi::{ClientToScreen, MONITOR_DEFAULTTONEAREST, MonitorFromWindow};
+use windows::core::Interface;
 
 use super::{CaptureError, api_error, client_size, empty_image, hdr::output_for_window, native};
 use crate::{Hwnd, PhysicalRect};
@@ -55,28 +56,52 @@ fn update_cached_frame<T>(
 // 획득 뒤 변환이나 복사에 실패해도 프레임을 반드시 반환한다.
 struct AcquiredFrame<'a>(&'a IDXGIOutputDuplication);
 impl Drop for AcquiredFrame<'_> {
-    fn drop(&mut self) { unsafe { let _ = self.0.ReleaseFrame(); } }
+    fn drop(&mut self) {
+        unsafe {
+            let _ = self.0.ReleaseFrame();
+        }
+    }
 }
 
-fn device(adapter: Option<&IDXGIAdapter>) -> Result<(ID3D11Device, ID3D11DeviceContext), CaptureError> {
+fn device(
+    adapter: Option<&IDXGIAdapter>,
+) -> Result<(ID3D11Device, ID3D11DeviceContext), CaptureError> {
     let mut device = None;
     let mut context = None;
     unsafe {
-        D3D11CreateDevice(adapter,
-            if adapter.is_some() { D3D_DRIVER_TYPE_UNKNOWN } else { D3D_DRIVER_TYPE_HARDWARE },
-            HMODULE::default(), D3D11_CREATE_DEVICE_BGRA_SUPPORT, None, D3D11_SDK_VERSION,
-            Some(&mut device), None, Some(&mut context))
-    }.map_err(api_error)?;
+        D3D11CreateDevice(
+            adapter,
+            if adapter.is_some() {
+                D3D_DRIVER_TYPE_UNKNOWN
+            } else {
+                D3D_DRIVER_TYPE_HARDWARE
+            },
+            HMODULE::default(),
+            D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+            None,
+            D3D11_SDK_VERSION,
+            Some(&mut device),
+            None,
+            Some(&mut context),
+        )
+    }
+    .map_err(api_error)?;
     Ok((device.unwrap(), context.unwrap()))
 }
 
 impl DxgiDupCapturer {
     pub fn new() -> Result<Self, CaptureError> {
         let (device, context) = device(None)?;
-        Ok(Self { device, context, session: None })
+        Ok(Self {
+            device,
+            context,
+            session: None,
+        })
     }
 
-    pub fn method(&self) -> CaptureMethod { CaptureMethod::DxgiDuplication }
+    pub fn method(&self) -> CaptureMethod {
+        CaptureMethod::DxgiDuplication
+    }
 
     fn bind(&mut self, hwnd: Hwnd) -> Result<(), CaptureError> {
         update_cached_frame(&mut self.session, CacheUpdate::Reconnect)?;
@@ -84,7 +109,9 @@ impl DxgiDupCapturer {
         let current: IDXGIDevice = self.device.cast().map_err(api_error)?;
         let current = unsafe { current.GetAdapter() }.map_err(api_error)?;
         let current = unsafe { current.GetDesc() }.map_err(api_error)?.AdapterLuid;
-        let target = unsafe { adapter.GetDesc1() }.map_err(api_error)?.AdapterLuid;
+        let target = unsafe { adapter.GetDesc1() }
+            .map_err(api_error)?
+            .AdapterLuid;
         if current.LowPart != target.LowPart || current.HighPart != target.HighPart {
             let adapter: IDXGIAdapter = adapter.cast().map_err(api_error)?;
             (self.device, self.context) = device(Some(&adapter))?;
@@ -96,33 +123,49 @@ impl DxgiDupCapturer {
         } else {
             let output: IDXGIOutput1 = output.cast().map_err(api_error)?;
             unsafe { output.DuplicateOutput(&self.device) }
-        }.map_err(api_error)?;
+        }
+        .map_err(api_error)?;
         let duplication_desc = unsafe { duplication.GetDesc() };
         // 출력 모드와 협상된 프레임 형식은 다를 수 있어 실제 텍스처에서 검사한다.
         self.session = Some(Session {
-            duplication, output: desc, rotation: duplication_desc.Rotation,
-            previous: None, staging: None,
+            duplication,
+            output: desc,
+            rotation: duplication_desc.Rotation,
+            previous: None,
+            staging: None,
         });
         Ok(())
     }
 
     pub fn capture(&mut self, hwnd: Hwnd, region: PhysicalRect) -> Result<Image, CaptureError> {
         client_size(hwnd, region)?;
-        if let Some(image) = empty_image(region) { return Ok(image); }
+        if let Some(image) = empty_image(region) {
+            return Ok(image);
+        }
         let monitor = unsafe { MonitorFromWindow(native(hwnd), MONITOR_DEFAULTTONEAREST) };
-        if self.session.as_ref().is_none_or(|s| s.output.Monitor != monitor) {
+        if self
+            .session
+            .as_ref()
+            .is_none_or(|s| s.output.Monitor != monitor)
+        {
             self.bind(hwnd)?;
         }
         for attempt in 0..2 {
             let session = self.session.as_mut().unwrap();
             let mut info = DXGI_OUTDUPL_FRAME_INFO::default();
             let mut resource = None;
-            match unsafe { session.duplication.AcquireNextFrame(100, &mut info, &mut resource) } {
+            match unsafe {
+                session
+                    .duplication
+                    .AcquireNextFrame(100, &mut info, &mut resource)
+            } {
                 Ok(()) => {
                     let _frame = AcquiredFrame(&session.duplication);
                     let texture: ID3D11Texture2D = resource.unwrap().cast().map_err(api_error)?;
                     let mut desc = D3D11_TEXTURE2D_DESC::default();
-                    unsafe { texture.GetDesc(&mut desc); }
+                    unsafe {
+                        texture.GetDesc(&mut desc);
+                    }
                     if desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM {
                         return Err(CaptureError::Unsupported("hdr output format"));
                     }
@@ -132,11 +175,20 @@ impl DxgiDupCapturer {
                         desc.CPUAccessFlags = 0;
                         desc.MiscFlags = 0;
                         let mut previous = None;
-                        unsafe { self.device.CreateTexture2D(&desc, None, Some(&mut previous)) }
-                            .map_err(api_error)?;
-                        update_cached_frame(&mut session.previous, CacheUpdate::Frame(previous.unwrap()))?;
+                        unsafe {
+                            self.device
+                                .CreateTexture2D(&desc, None, Some(&mut previous))
+                        }
+                        .map_err(api_error)?;
+                        update_cached_frame(
+                            &mut session.previous,
+                            CacheUpdate::Frame(previous.unwrap()),
+                        )?;
                     }
-                    unsafe { self.context.CopyResource(session.previous.as_ref().unwrap(), &texture); }
+                    unsafe {
+                        self.context
+                            .CopyResource(session.previous.as_ref().unwrap(), &texture);
+                    }
                 }
                 Err(error) if error.code() == DXGI_ERROR_WAIT_TIMEOUT => {
                     update_cached_frame(&mut session.previous, CacheUpdate::WaitTimeout)?;
@@ -154,19 +206,28 @@ impl DxgiDupCapturer {
 
     fn read_region(&mut self, hwnd: Hwnd, region: PhysicalRect) -> Result<Image, CaptureError> {
         let session = self.session.as_mut().unwrap();
-        let mut origin = POINT { x: region.x, y: region.y };
-        unsafe { ClientToScreen(native(hwnd), &mut origin) }.ok().map_err(api_error)?;
+        let mut origin = POINT {
+            x: region.x,
+            y: region.y,
+        };
+        unsafe { ClientToScreen(native(hwnd), &mut origin) }
+            .ok()
+            .map_err(api_error)?;
         let desktop = session.output.DesktopCoordinates;
         let x = origin.x as i64 - desktop.left as i64;
         let y = origin.y as i64 - desktop.top as i64;
-        if x < 0 || y < 0 || x + region.width as i64 > (desktop.right as i64 - desktop.left as i64)
+        if x < 0
+            || y < 0
+            || x + region.width as i64 > (desktop.right as i64 - desktop.left as i64)
             || y + region.height as i64 > (desktop.bottom as i64 - desktop.top as i64)
         {
             return Err(CaptureError::Unsupported("capture region spans outputs"));
         }
         let source = session.previous.as_ref().unwrap();
         let mut desc = D3D11_TEXTURE2D_DESC::default();
-        unsafe { source.GetDesc(&mut desc); }
+        unsafe {
+            source.GetDesc(&mut desc);
+        }
         // 회전 출력의 데스크톱 좌표를 획득 텍스처 좌표로 되돌린다.
         let position = |x: u32, y: u32| match session.rotation {
             DXGI_MODE_ROTATION_ROTATE90 => (y, desc.Height - 1 - x),
@@ -179,42 +240,83 @@ impl DxgiDupCapturer {
         let b = position(x + region.width - 1, y + region.height - 1);
         let (left, top) = (a.0.min(b.0), a.1.min(b.1));
         let (width, height) = (a.0.abs_diff(b.0) + 1, a.1.abs_diff(b.1) + 1);
-        if session.staging.as_ref().is_none_or(|(_, w, h)| *w != width || *h != height) {
+        if session
+            .staging
+            .as_ref()
+            .is_none_or(|(_, w, h)| *w != width || *h != height)
+        {
             let staging_desc = D3D11_TEXTURE2D_DESC {
-                Width: width, Height: height, MipLevels: 1, ArraySize: 1,
+                Width: width,
+                Height: height,
+                MipLevels: 1,
+                ArraySize: 1,
                 Format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
-                Usage: D3D11_USAGE_STAGING, CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
+                SampleDesc: DXGI_SAMPLE_DESC {
+                    Count: 1,
+                    Quality: 0,
+                },
+                Usage: D3D11_USAGE_STAGING,
+                CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
                 ..Default::default()
             };
             let mut texture = None;
-            unsafe { self.device.CreateTexture2D(&staging_desc, None, Some(&mut texture)) }
-                .map_err(api_error)?;
+            unsafe {
+                self.device
+                    .CreateTexture2D(&staging_desc, None, Some(&mut texture))
+            }
+            .map_err(api_error)?;
             session.staging = Some((texture.unwrap(), width, height));
         }
         let staging = &session.staging.as_ref().unwrap().0;
-        let area = D3D11_BOX { left, top, front: 0, right: left + width, bottom: top + height, back: 1 };
-        unsafe { self.context.CopySubresourceRegion(staging, 0, 0, 0, 0, source, 0, Some(&area)); }
+        let area = D3D11_BOX {
+            left,
+            top,
+            front: 0,
+            right: left + width,
+            bottom: top + height,
+            back: 1,
+        };
+        unsafe {
+            self.context
+                .CopySubresourceRegion(staging, 0, 0, 0, 0, source, 0, Some(&area));
+        }
         let row_bytes = region.width as usize * 4;
         let mut bgra = Vec::with_capacity(row_bytes * region.height as usize);
         let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
-        unsafe { self.context.Map(staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped)) }.map_err(api_error)?;
+        unsafe {
+            self.context
+                .Map(staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
+        }
+        .map_err(api_error)?;
         for row in 0..region.height {
-            if session.rotation == DXGI_MODE_ROTATION_IDENTITY || session.rotation == DXGI_MODE_ROTATION_UNSPECIFIED {
+            if session.rotation == DXGI_MODE_ROTATION_IDENTITY
+                || session.rotation == DXGI_MODE_ROTATION_UNSPECIFIED
+            {
                 let offset = row as usize * mapped.RowPitch as usize;
-                let pixels = unsafe { std::slice::from_raw_parts(mapped.pData.cast::<u8>().add(offset), row_bytes) };
+                let pixels = unsafe {
+                    std::slice::from_raw_parts(mapped.pData.cast::<u8>().add(offset), row_bytes)
+                };
                 bgra.extend_from_slice(pixels);
             } else {
                 for col in 0..region.width {
                     let (sx, sy) = position(x + col, y + row);
-                    let offset = (sy - top) as usize * mapped.RowPitch as usize + (sx - left) as usize * 4;
-                    let pixel = unsafe { std::slice::from_raw_parts(mapped.pData.cast::<u8>().add(offset), 4) };
+                    let offset =
+                        (sy - top) as usize * mapped.RowPitch as usize + (sx - left) as usize * 4;
+                    let pixel = unsafe {
+                        std::slice::from_raw_parts(mapped.pData.cast::<u8>().add(offset), 4)
+                    };
                     bgra.extend_from_slice(pixel);
                 }
             }
         }
-        unsafe { self.context.Unmap(staging, 0); }
-        Ok(Image { width: region.width, height: region.height, bgra })
+        unsafe {
+            self.context.Unmap(staging, 0);
+        }
+        Ok(Image {
+            width: region.width,
+            height: region.height,
+            bgra,
+        })
     }
 }
 
@@ -225,16 +327,24 @@ mod tests {
     #[test]
     fn first_wait_timeout_has_no_frame() {
         let mut cached: Option<Image> = None;
-        assert!(matches!(update_cached_frame(&mut cached, CacheUpdate::WaitTimeout),
-            Err(CaptureError::Timeout)));
+        assert!(matches!(
+            update_cached_frame(&mut cached, CacheUpdate::WaitTimeout),
+            Err(CaptureError::Timeout)
+        ));
     }
 
     #[test]
     fn wait_timeout_returns_previous_pixels() {
         let mut cached = None;
-        let image = Image { width: 2, height: 1, bgra: vec![30, 200, 10, 255, 4, 5, 6, 255] };
+        let image = Image {
+            width: 2,
+            height: 1,
+            bgra: vec![30, 200, 10, 255, 4, 5, 6, 255],
+        };
         update_cached_frame(&mut cached, CacheUpdate::Frame(image)).unwrap();
-        let previous = update_cached_frame(&mut cached, CacheUpdate::WaitTimeout).unwrap().unwrap();
+        let previous = update_cached_frame(&mut cached, CacheUpdate::WaitTimeout)
+            .unwrap()
+            .unwrap();
         assert_eq!((previous.width, previous.height), (2, 1));
         assert_eq!(previous.bgra, [30, 200, 10, 255, 4, 5, 6, 255]);
     }
@@ -242,15 +352,31 @@ mod tests {
     #[test]
     fn reconnect_clears_previous_frame() {
         let mut cached = None;
-        let image = Image { width: 1, height: 1, bgra: vec![30, 200, 10, 255] };
+        let image = Image {
+            width: 1,
+            height: 1,
+            bgra: vec![30, 200, 10, 255],
+        };
         update_cached_frame(&mut cached, CacheUpdate::Frame(image)).unwrap();
-        assert!(update_cached_frame(&mut cached, CacheUpdate::Reconnect).unwrap().is_none());
+        assert!(
+            update_cached_frame(&mut cached, CacheUpdate::Reconnect)
+                .unwrap()
+                .is_none()
+        );
         assert!(cached.is_none());
-        assert!(matches!(update_cached_frame(&mut cached, CacheUpdate::WaitTimeout),
-            Err(CaptureError::Timeout)));
-        let image = Image { width: 1, height: 1, bgra: vec![1, 2, 3, 255] };
+        assert!(matches!(
+            update_cached_frame(&mut cached, CacheUpdate::WaitTimeout),
+            Err(CaptureError::Timeout)
+        ));
+        let image = Image {
+            width: 1,
+            height: 1,
+            bgra: vec![1, 2, 3, 255],
+        };
         update_cached_frame(&mut cached, CacheUpdate::Frame(image)).unwrap();
-        let previous = update_cached_frame(&mut cached, CacheUpdate::WaitTimeout).unwrap().unwrap();
+        let previous = update_cached_frame(&mut cached, CacheUpdate::WaitTimeout)
+            .unwrap()
+            .unwrap();
         assert_eq!(previous.bgra, [1, 2, 3, 255]);
     }
 }

@@ -11,21 +11,46 @@ pub struct BitBltCapturer {
 }
 
 impl BitBltCapturer {
-    pub fn new() -> Result<Self, CaptureError> { Ok(Self { dib: None }) }
+    pub fn new() -> Result<Self, CaptureError> {
+        Ok(Self { dib: None })
+    }
 
-    pub fn method(&self) -> CaptureMethod { CaptureMethod::BitBlt }
+    pub fn method(&self) -> CaptureMethod {
+        CaptureMethod::BitBlt
+    }
 
     pub fn capture(&mut self, hwnd: Hwnd, region: PhysicalRect) -> Result<Image, CaptureError> {
         client_size(hwnd, region)?;
-        if let Some(image) = empty_image(region) { return Ok(image); }
-        let mut origin = POINT { x: region.x, y: region.y };
-        unsafe { ClientToScreen(native(hwnd), &mut origin) }.ok().map_err(api_error)?;
+        if let Some(image) = empty_image(region) {
+            return Ok(image);
+        }
+        let mut origin = POINT {
+            x: region.x,
+            y: region.y,
+        };
+        unsafe { ClientToScreen(native(hwnd), &mut origin) }
+            .ok()
+            .map_err(api_error)?;
         let screen = ScreenDc::new()?;
         let dib = Dib::ensure(&mut self.dib, region.width, region.height)?;
         unsafe {
-            BitBlt(dib.dc, 0, 0, region.width as i32, region.height as i32,
-                Some(screen.0), origin.x, origin.y, SRCCOPY)
-        }.map_err(api_error)?;
-        dib.image(PhysicalRect { x: 0, y: 0, ..region })
+            BitBlt(
+                dib.dc,
+                0,
+                0,
+                region.width as i32,
+                region.height as i32,
+                Some(screen.0),
+                origin.x,
+                origin.y,
+                SRCCOPY,
+            )
+        }
+        .map_err(api_error)?;
+        dib.image(PhysicalRect {
+            x: 0,
+            y: 0,
+            ..region
+        })
     }
 }

@@ -71,7 +71,11 @@ fn omni_bound_press_release_in_all_tables() {
     for table in &tables {
         assert_eq!(
             table.get(0x3A, 0),
-            Some(Binding { action: ActionKey::Omni, consume: true, kind: BindingKind::PressRelease })
+            Some(Binding {
+                action: ActionKey::Omni,
+                consume: true,
+                kind: BindingKind::PressRelease
+            })
         );
         assert_eq!(table.get(0x3A, Modifiers::CTRL), None);
     }
@@ -87,7 +91,11 @@ fn universal_bound_only_when_set() {
     for table in &build_tables(&settings, fake).unwrap() {
         assert_eq!(
             table.get(0x3C, Modifiers::CTRL),
-            Some(Binding { action: ActionKey::Universal, consume: true, kind: BindingKind::PressRelease })
+            Some(Binding {
+                action: ActionKey::Universal,
+                consume: true,
+                kind: BindingKind::PressRelease
+            })
         );
         assert_eq!(table.get(0x3C, 0), None);
     }
@@ -100,9 +108,16 @@ fn wheel_table_adds_esc_exit() {
     assert_eq!(tables[Mode::Tree as usize].get(0x01, 0), None);
     assert_eq!(
         tables[Mode::Wheel as usize].get(0x01, 0),
-        Some(Binding { action: ActionKey::WheelExit, consume: true, kind: BindingKind::PressRelease })
+        Some(Binding {
+            action: ActionKey::WheelExit,
+            consume: true,
+            kind: BindingKind::PressRelease
+        })
     );
-    assert_eq!(tables[Mode::Wheel as usize].get(0x01, Modifiers::CTRL), None);
+    assert_eq!(
+        tables[Mode::Wheel as usize].get(0x01, Modifiers::CTRL),
+        None
+    );
 }
 
 #[test]
@@ -111,7 +126,10 @@ fn universal_conflict_with_guide_next_reported() {
     settings.hotkeys.universal = Some(Hotkey::parse("F4").unwrap());
     assert!(matches!(
         build_tables(&settings, fake),
-        Err(BindingError::Conflict { first: "guide_next", second: "universal" })
+        Err(BindingError::Conflict {
+            first: "guide_next",
+            second: "universal"
+        })
     ));
 }
 
@@ -121,7 +139,10 @@ fn esc_as_universal_conflicts_in_wheel_table() {
     settings.hotkeys.universal = Some(Hotkey::parse("Esc").unwrap());
     assert!(matches!(
         build_tables(&settings, fake),
-        Err(BindingError::Conflict { first: "universal", second: "wheel_exit" })
+        Err(BindingError::Conflict {
+            first: "universal",
+            second: "wheel_exit"
+        })
     ));
 }
 
@@ -131,6 +152,9 @@ fn omni_conflict_with_guide_prev_reported() {
     settings.hotkeys.omni = Hotkey::parse("F3").unwrap();
     assert!(matches!(
         build_tables(&settings, fake),
-        Err(BindingError::Conflict { first: "guide_prev", second: "omni" })
+        Err(BindingError::Conflict {
+            first: "guide_prev",
+            second: "omni"
+        })
     ));
 }

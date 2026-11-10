@@ -25,10 +25,10 @@ use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWi
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, DispatchMessageW, EVENT_SYSTEM_FOREGROUND, GetMessageW,
     GetWindowThreadProcessId, HC_ACTION, HHOOK, KBDLLHOOKSTRUCT, KillTimer, LLKHF_EXTENDED,
-    LLKHF_INJECTED, MSG, PM_NOREMOVE, PeekMessageW, PostThreadMessageW, SetTimer,
-    SetWindowsHookExW, UnhookWindowsHookEx, WH_KEYBOARD_LL, WINEVENT_OUTOFCONTEXT, WM_APP,
-    WM_KEYDOWN, WM_QUIT, WM_SYSKEYDOWN, WM_TIMER, WH_MOUSE_LL, MSLLHOOKSTRUCT,
-    WM_MOUSEWHEEL, WM_LBUTTONDOWN, WM_RBUTTONDOWN, WM_MBUTTONDOWN, WM_XBUTTONDOWN,
+    LLKHF_INJECTED, MSG, MSLLHOOKSTRUCT, PM_NOREMOVE, PeekMessageW, PostThreadMessageW, SetTimer,
+    SetWindowsHookExW, UnhookWindowsHookEx, WH_KEYBOARD_LL, WH_MOUSE_LL, WINEVENT_OUTOFCONTEXT,
+    WM_APP, WM_KEYDOWN, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MOUSEWHEEL, WM_QUIT, WM_RBUTTONDOWN,
+    WM_SYSKEYDOWN, WM_TIMER, WM_XBUTTONDOWN,
 };
 
 use super::dispatch::{Dispatcher, HookEvent, HookStats, KeyEvent, emit};
@@ -121,7 +121,17 @@ impl HookThread {
         let wheel_throttle_ms = timing.wheel_throttle_ms;
         let join = std::thread::Builder::new()
             .name("exile-key-hook".into())
-            .spawn(move || run(target, dispatcher, tx, thread_stats, ready_tx, thread_mode, wheel_throttle_ms))?;
+            .spawn(move || {
+                run(
+                    target,
+                    dispatcher,
+                    tx,
+                    thread_stats,
+                    ready_tx,
+                    thread_mode,
+                    wheel_throttle_ms,
+                )
+            })?;
         match ready_rx.recv() {
             Ok(Ok(thread_id)) => Ok((
                 HookHandle {
@@ -356,9 +366,11 @@ fn next_token(token: u64, mode: Mode) -> u64 {
 }
 
 fn store_mode(mode: &AtomicU64, value: Mode) -> u64 {
-    let old = mode.fetch_update(Ordering::AcqRel, Ordering::Acquire, |token| {
-        Some(next_token(token, value))
-    }).expect("모드 갱신은 항상 허용한다");
+    let old = mode
+        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |token| {
+            Some(next_token(token, value))
+        })
+        .expect("모드 갱신은 항상 허용한다");
     next_token(old, value)
 }
 
@@ -383,7 +395,9 @@ fn install_mouse_hook(s: &mut State) {
     match result {
         Ok(hook) => s.mouse_hook = Some(hook),
         Err(e) => {
-            s.stats.last_install_error.store(e.code().0 as u32 & 0xFFFF, Ordering::Relaxed);
+            s.stats
+                .last_install_error
+                .store(e.code().0 as u32 & 0xFFFF, Ordering::Relaxed);
             s.retry_install = true;
         }
     }
@@ -420,9 +434,16 @@ fn sync_mode_at(s: &mut State, now: u32) {
 }
 
 fn end_wheel(s: &mut State, token: u64) {
-    if mode_from_token(token) != Mode::Wheel || s.mode.compare_exchange(
-        token, next_token(token, Mode::Default), Ordering::AcqRel, Ordering::Acquire,
-    ).is_err() {
+    if mode_from_token(token) != Mode::Wheel
+        || s.mode
+            .compare_exchange(
+                token,
+                next_token(token, Mode::Default),
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            )
+            .is_err()
+    {
         return;
     }
     remove_mouse_hook(s);
@@ -462,11 +483,17 @@ fn handle_mouse(wparam: WPARAM, lparam: LPARAM) -> bool {
             WM_MOUSEWHEEL => {
                 consumed = true;
                 let up = (mouse.mouseData >> 16) as u16 as i16 > 0;
-                if let Some(event) = s.wheel.as_mut().and_then(|gate| gate.on_wheel(up, tick_ms())) {
+                if let Some(event) = s
+                    .wheel
+                    .as_mut()
+                    .and_then(|gate| gate.on_wheel(up, tick_ms()))
+                {
                     emit(&s.tx, HookEvent::Mouse(event), &s.stats);
                 }
             }
-            WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN => end_wheel(s, token),
+            WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN => {
+                end_wheel(s, token)
+            }
             _ => {}
         }
     });
@@ -524,8 +551,12 @@ fn handle_key(wparam: WPARAM, lparam: LPARAM) -> bool {
             return false;
         };
         if let Some(action) = verdict.action {
-            if mode == Mode::Wheel && action.phase == ActionPhase::Press
-                && matches!(action.key, ActionKey::WheelExit | ActionKey::Omni | ActionKey::Universal)
+            if mode == Mode::Wheel
+                && action.phase == ActionPhase::Press
+                && matches!(
+                    action.key,
+                    ActionKey::WheelExit | ActionKey::Omni | ActionKey::Universal
+                )
             {
                 state.dispatcher.cancel_key(event.index);
                 end_wheel(state, token);
@@ -591,7 +622,10 @@ fn on_timer(id: usize) {
             if load_mode(&s.mode) != Mode::Wheel {
                 sync_mode(s);
             }
-            if s.wheel.as_ref().is_some_and(|gate| gate.idle_expired(tick_ms())) {
+            if s.wheel
+                .as_ref()
+                .is_some_and(|gate| gate.idle_expired(tick_ms()))
+            {
                 end_wheel(s, s.wheel_token);
             }
             watchdog(s);
@@ -689,15 +723,32 @@ mod tests {
         let now = tick_ms();
         let stats = Arc::new(HookStats::default());
         stats.last_event_ms.store(now, Ordering::Relaxed);
-        (State {
-            dispatcher: Dispatcher::new(build_tables(&settings, crate::keys::resolve).unwrap(), 1000, 200),
-            tx, stats, target_pid: 0, game_foreground: false, debug: false,
-            hook: None, retry_install: false, last_reinstall_ms: now,
-            win_event: HWINEVENTHOOK::default(), watchdog_timer: 1, deadline_timer: 0,
-            mode: Arc::new(AtomicU64::new(Mode::Wheel as u64)),
-            wheel_token: Mode::Wheel as u64,
-            mouse_hook: None, wheel: Some(WheelGate::new(300, now)), wheel_throttle_ms: 300,
-        }, rx)
+        (
+            State {
+                dispatcher: Dispatcher::new(
+                    build_tables(&settings, crate::keys::resolve).unwrap(),
+                    1000,
+                    200,
+                ),
+                tx,
+                stats,
+                target_pid: 0,
+                game_foreground: false,
+                debug: false,
+                hook: None,
+                retry_install: false,
+                last_reinstall_ms: now,
+                win_event: HWINEVENTHOOK::default(),
+                watchdog_timer: 1,
+                deadline_timer: 0,
+                mode: Arc::new(AtomicU64::new(Mode::Wheel as u64)),
+                wheel_token: Mode::Wheel as u64,
+                mouse_hook: None,
+                wheel: Some(WheelGate::new(300, now)),
+                wheel_throttle_ms: 300,
+            },
+            rx,
+        )
     }
 
     #[test]
@@ -716,11 +767,19 @@ mod tests {
         let (mut state, rx) = wheel_state();
         state.game_foreground = true;
         STATE.with(|slot| *slot.borrow_mut() = Some(state));
-        let mut mouse = MSLLHOOKSTRUCT { mouseData: 120 << 16, ..Default::default() };
+        let mut mouse = MSLLHOOKSTRUCT {
+            mouseData: 120 << 16,
+            ..Default::default()
+        };
         let message = WPARAM(WM_MOUSEWHEEL as usize);
         assert!(handle_mouse(message, LPARAM(&mouse as *const _ as isize)));
         assert!(handle_mouse(message, LPARAM(&mouse as *const _ as isize)));
-        assert_eq!(rx.try_recv(), Ok(HookEvent::Mouse(super::super::MouseEvent::Wheel { up: true })));
+        assert_eq!(
+            rx.try_recv(),
+            Ok(HookEvent::Mouse(super::super::MouseEvent::Wheel {
+                up: true
+            }))
+        );
         assert!(rx.try_recv().is_err());
         mouse.dwExtraInfo = INPUT_MARK;
         assert!(!handle_mouse(message, LPARAM(&mouse as *const _ as isize)));
@@ -731,13 +790,24 @@ mod tests {
 
     #[test]
     fn mouse_buttons_pass_and_end_wheel_once() {
-        for message in [WM_LBUTTONDOWN, WM_RBUTTONDOWN, WM_MBUTTONDOWN, WM_XBUTTONDOWN] {
+        for message in [
+            WM_LBUTTONDOWN,
+            WM_RBUTTONDOWN,
+            WM_MBUTTONDOWN,
+            WM_XBUTTONDOWN,
+        ] {
             let (mut state, rx) = wheel_state();
             state.game_foreground = true;
             STATE.with(|slot| *slot.borrow_mut() = Some(state));
             let mouse = MSLLHOOKSTRUCT::default();
-            assert!(!handle_mouse(WPARAM(message as usize), LPARAM(&mouse as *const _ as isize)));
-            assert!(!handle_mouse(WPARAM(message as usize), LPARAM(&mouse as *const _ as isize)));
+            assert!(!handle_mouse(
+                WPARAM(message as usize),
+                LPARAM(&mouse as *const _ as isize)
+            ));
+            assert!(!handle_mouse(
+                WPARAM(message as usize),
+                LPARAM(&mouse as *const _ as isize)
+            ));
             assert_eq!(rx.try_recv(), Ok(HookEvent::ModeEnded(Mode::Wheel)));
             assert!(rx.try_recv().is_err());
             let state = STATE.with(|slot| slot.borrow_mut().take().unwrap());
@@ -753,15 +823,26 @@ mod tests {
             let mut settings = Settings::default();
             settings.hotkeys.omni = exile_core::settings::Hotkey::parse("F2").unwrap();
             settings.hotkeys.universal = Some(exile_core::settings::Hotkey::parse("F6").unwrap());
-            state.dispatcher = Dispatcher::new(build_tables(&settings, crate::keys::resolve).unwrap(), 1000, 200);
+            state.dispatcher = Dispatcher::new(
+                build_tables(&settings, crate::keys::resolve).unwrap(),
+                1000,
+                200,
+            );
             state.game_foreground = true;
             STATE.with(|slot| *slot.borrow_mut() = Some(state));
-            let key = crate::keys::resolve(&exile_core::settings::Hotkey::parse(hotkey).unwrap()).unwrap();
-            let kb = KBDLLHOOKSTRUCT { scanCode: u32::from(key.index()), ..Default::default() };
+            let key = crate::keys::resolve(&exile_core::settings::Hotkey::parse(hotkey).unwrap())
+                .unwrap();
+            let kb = KBDLLHOOKSTRUCT {
+                scanCode: u32::from(key.index()),
+                ..Default::default()
+            };
             let ptr = LPARAM(&kb as *const _ as isize);
             assert!(handle_key(WPARAM(WM_KEYDOWN as usize), ptr));
             assert!(handle_key(WPARAM(WM_KEYDOWN as usize), ptr));
-            assert!(handle_key(WPARAM(windows::Win32::UI::WindowsAndMessaging::WM_KEYUP as usize), ptr));
+            assert!(handle_key(
+                WPARAM(windows::Win32::UI::WindowsAndMessaging::WM_KEYUP as usize),
+                ptr
+            ));
             assert_eq!(rx.try_recv(), Ok(HookEvent::ModeEnded(Mode::Wheel)));
             assert!(rx.try_recv().is_err());
             let state = STATE.with(|slot| slot.borrow_mut().take().unwrap());
@@ -783,7 +864,10 @@ mod tests {
             remove_mouse_hook(&mut state);
             let gate = state.wheel.as_mut().unwrap();
             assert!(!gate.idle_expired(now.wrapping_add(1)));
-            assert_eq!(gate.on_wheel(true, now), Some(super::super::MouseEvent::Wheel { up: true }));
+            assert_eq!(
+                gate.on_wheel(true, now),
+                Some(super::super::MouseEvent::Wheel { up: true })
+            );
             assert!(!gate.idle_expired(now.wrapping_add(9_999)));
             assert!(gate.idle_expired(now.wrapping_add(10_000)));
         }
@@ -810,9 +894,16 @@ mod tests {
             let (state, rx) = wheel_state();
             STATE.with(|slot| *slot.borrow_mut() = Some(state));
             let mouse = MSLLHOOKSTRUCT::default();
-            assert!(!handle_mouse(WPARAM(message as usize), LPARAM(&mouse as *const _ as isize)));
+            assert!(!handle_mouse(
+                WPARAM(message as usize),
+                LPARAM(&mouse as *const _ as isize)
+            ));
             let state = STATE.with(|slot| slot.borrow_mut().take().unwrap());
-            assert_eq!(load_mode(&state.mode), Mode::Wheel, "배경 입력 {message:#x}");
+            assert_eq!(
+                load_mode(&state.mode),
+                Mode::Wheel,
+                "배경 입력 {message:#x}"
+            );
             assert!(state.wheel.is_some());
             assert!(rx.try_recv().is_err());
         }

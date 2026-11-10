@@ -5,10 +5,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS,
+    GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT,
     KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, MAPVK_VK_TO_VSC, MapVirtualKeyW, SendInput,
-    VIRTUAL_KEY, VK_CONTROL, VK_DELETE, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN,
-    VK_RCONTROL, VK_RETURN, VK_RMENU, VK_RSHIFT, VK_RWIN,
+    VIRTUAL_KEY, VK_CONTROL, VK_DELETE, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_RCONTROL,
+    VK_RETURN, VK_RMENU, VK_RSHIFT, VK_RWIN,
 };
 
 use crate::INPUT_MARK;
@@ -24,10 +24,21 @@ pub enum Step {
 pub fn paste_steps(paste_delay_ms: u32) -> Vec<Step> {
     use Step::{Down, Up, Wait};
     vec![
-        Down(VK_CONTROL.0), Down(u16::from(b'F')), Up(u16::from(b'F')), Wait(10),
-        Up(VK_CONTROL.0), Wait(paste_delay_ms), Down(VK_DELETE.0), Up(VK_DELETE.0),
-        Down(VK_CONTROL.0), Down(u16::from(b'V')), Up(u16::from(b'V')), Wait(10),
-        Up(VK_CONTROL.0), Down(VK_RETURN.0), Up(VK_RETURN.0),
+        Down(VK_CONTROL.0),
+        Down(u16::from(b'F')),
+        Up(u16::from(b'F')),
+        Wait(10),
+        Up(VK_CONTROL.0),
+        Wait(paste_delay_ms),
+        Down(VK_DELETE.0),
+        Up(VK_DELETE.0),
+        Down(VK_CONTROL.0),
+        Down(u16::from(b'V')),
+        Up(u16::from(b'V')),
+        Wait(10),
+        Up(VK_CONTROL.0),
+        Down(VK_RETURN.0),
+        Up(VK_RETURN.0),
     ]
 }
 
@@ -36,10 +47,19 @@ pub fn wait_modifiers_released(timeout_ms: u32) -> bool {
     let started = Instant::now();
     let timeout = Duration::from_millis(u64::from(timeout_ms));
     loop {
-        let pressed = [VK_LSHIFT, VK_RSHIFT, VK_LCONTROL, VK_RCONTROL, VK_LMENU, VK_RMENU, VK_LWIN, VK_RWIN]
-            .iter()
-            // SAFETY: 키 상태 조회는 포인터나 자원 소유권을 받지 않는다.
-            .any(|key| unsafe { GetAsyncKeyState(i32::from(key.0)) } < 0);
+        let pressed = [
+            VK_LSHIFT,
+            VK_RSHIFT,
+            VK_LCONTROL,
+            VK_RCONTROL,
+            VK_LMENU,
+            VK_RMENU,
+            VK_LWIN,
+            VK_RWIN,
+        ]
+        .iter()
+        // SAFETY: 키 상태 조회는 포인터나 자원 소유권을 받지 않는다.
+        .any(|key| unsafe { GetAsyncKeyState(i32::from(key.0)) } < 0);
         if !pressed {
             return true;
         }
@@ -54,7 +74,11 @@ pub fn wait_modifiers_released(timeout_ms: u32) -> bool {
 }
 
 fn key_input(vk: u16, up: bool) -> INPUT {
-    let mut flags = if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) };
+    let mut flags = if up {
+        KEYEVENTF_KEYUP
+    } else {
+        KEYBD_EVENT_FLAGS(0)
+    };
     if vk == VK_DELETE.0 {
         flags |= KEYEVENTF_EXTENDEDKEY;
     }

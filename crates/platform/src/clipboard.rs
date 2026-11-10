@@ -33,8 +33,9 @@ use std::time::Duration;
 use windows::Win32::Foundation::{HANDLE, HGLOBAL, HWND};
 use windows::Win32::Media::{timeBeginPeriod, timeEndPeriod};
 use windows::Win32::System::DataExchange::{
-    CloseClipboard, EmptyClipboard, GetClipboardData, GetClipboardOwner, GetClipboardSequenceNumber,
-    IsClipboardFormatAvailable, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
+    CloseClipboard, EmptyClipboard, GetClipboardData, GetClipboardOwner,
+    GetClipboardSequenceNumber, IsClipboardFormatAvailable, OpenClipboard,
+    RegisterClipboardFormatW, SetClipboardData,
 };
 use windows::Win32::System::Memory::{
     GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock,
@@ -87,9 +88,10 @@ fn holds_private_content() -> Result<bool, ClipboardError> {
     if FORMATS.contains(&0) {
         return Err(ClipboardError::Read);
     }
-    Ok(present(FORMATS[0]) || FORMATS[1..3].iter().any(|&format| {
-        present(format) && read_dword(format).is_none_or(|value| value == 0)
-    }))
+    Ok(present(FORMATS[0])
+        || FORMATS[1..3]
+            .iter()
+            .any(|&format| present(format) && read_dword(format).is_none_or(|value| value == 0)))
 }
 
 fn may_read_current() -> Result<bool, ClipboardError> {
@@ -136,7 +138,11 @@ pub struct Saved {
 
 impl Saved {
     pub fn private() -> Self {
-        Self { text: None, dib: None, private: true }
+        Self {
+            text: None,
+            dib: None,
+            private: true,
+        }
     }
 
     pub fn is_private(&self) -> bool {
@@ -188,7 +194,8 @@ pub fn set_private_text(text: &str) -> Result<(), ClipboardError> {
     // SAFETY: 쓰기부터 계속 열어 둔 클립보드에서 방금 게시한 메모리 핸들만 조회한다.
     let expected = unsafe { GetClipboardData(CF_UNICODETEXT.0.into()) }
         .map_err(|_| ClipboardError::PublishedWrite)?;
-    open.finish_write(expected).map_err(|_| ClipboardError::PublishedWrite)?;
+    open.finish_write(expected)
+        .map_err(|_| ClipboardError::PublishedWrite)?;
     Ok(())
 }
 
@@ -219,7 +226,11 @@ pub fn restore_if_unchanged(saved: &Saved, ours: &str) -> Result<Restore, Clipbo
         return Ok(Restore::Skipped);
     };
     let units = current.units();
-    if !units[..units.len() - 1].iter().copied().eq(ours.encode_utf16()) {
+    if !units[..units.len() - 1]
+        .iter()
+        .copied()
+        .eq(ours.encode_utf16())
+    {
         return Ok(Restore::Skipped);
     }
     drop(current);
@@ -263,10 +274,21 @@ impl Clipboard {
         // 활성화 없이 EmptyClipboard/SetClipboardData의 유효한 소유자를 제공한다.
         let hwnd = unsafe {
             CreateWindowExW(
-                WINDOW_EX_STYLE(0), w!("STATIC"), w!(""), WINDOW_STYLE(0),
-                0, 0, 0, 0, Some(HWND_MESSAGE), None, None, None,
+                WINDOW_EX_STYLE(0),
+                w!("STATIC"),
+                w!(""),
+                WINDOW_STYLE(0),
+                0,
+                0,
+                0,
+                0,
+                Some(HWND_MESSAGE),
+                None,
+                None,
+                None,
             )
-        }.map_err(|_| ClipboardError::Open)?;
+        }
+        .map_err(|_| ClipboardError::Open)?;
         if let Err(error) = Self::lock(hwnd) {
             // SAFETY: 열기에 성공하지 않은 이 스레드의 창이다.
             let _ = unsafe { DestroyWindow(hwnd) };
@@ -333,7 +355,11 @@ impl Block {
     fn read(format: u32) -> Result<Self, ClipboardError> {
         // SAFETY: 호출자는 클립보드를 열고 있으며 핸들은 Windows 소유다.
         unsafe {
-            let handle = HGLOBAL(GetClipboardData(format).map_err(|_| ClipboardError::Read)?.0);
+            let handle = HGLOBAL(
+                GetClipboardData(format)
+                    .map_err(|_| ClipboardError::Read)?
+                    .0,
+            );
             let size = GlobalSize(handle);
             if size == 0 || size > isize::MAX as usize {
                 return Err(ClipboardError::Read);
@@ -342,7 +368,11 @@ impl Block {
             if pointer.is_null() {
                 return Err(ClipboardError::Read);
             }
-            Ok(Self { handle, pointer, size })
+            Ok(Self {
+                handle,
+                pointer,
+                size,
+            })
         }
     }
 }
@@ -354,7 +384,9 @@ impl Drop for Block {
 }
 fn read_dword(format: u32) -> Option<u32> {
     let block = Block::read(format).ok()?;
-    if block.size < size_of::<u32>() { return None; }
+    if block.size < size_of::<u32>() {
+        return None;
+    }
     // SAFETY: 최소 DWORD 크기를 확인했고 잠금이 유지된다.
     Some(unsafe { block.pointer.cast::<u32>().read_unaligned() })
 }
@@ -370,25 +402,38 @@ impl Text {
 }
 fn read_utf16() -> Result<Option<Text>, ClipboardError> {
     let format = CF_UNICODETEXT.0.into();
-    if !present(format) { return Ok(None); }
+    if !present(format) {
+        return Ok(None);
+    }
     let block = Block::read(format)?;
     // SAFETY: GlobalLock은 정렬된 메모리를 제공한다. 전체 UTF-16 단위까지만 읽는다.
     let units = unsafe { std::slice::from_raw_parts(block.pointer.cast::<u16>(), block.size / 2) };
-    let end = units.iter().position(|&unit| unit == 0).ok_or(ClipboardError::Read)?;
+    let end = units
+        .iter()
+        .position(|&unit| unit == 0)
+        .ok_or(ClipboardError::Read)?;
     Ok(Some(Text { block, end }))
 }
 fn read_block(format: u32) -> Result<Option<Vec<u8>>, ClipboardError> {
-    if !present(format) { return Ok(None); }
+    if !present(format) {
+        return Ok(None);
+    }
     let block = Block::read(format)?;
     // SAFETY: 전역 메모리의 크기 안에서 잠금이 유지되는 동안 복사한다.
-    Ok(Some(unsafe { std::slice::from_raw_parts(block.pointer, block.size) }.to_vec()))
+    Ok(Some(
+        unsafe { std::slice::from_raw_parts(block.pointer, block.size) }.to_vec(),
+    ))
 }
 fn allocate<T: Copy>(data: &[T]) -> Result<Owned<HGLOBAL>, ClipboardError> {
     // SAFETY: 정확한 크기를 할당하고 잠근 구간 안에서만 복사한다. 실패 시 Owned가 해제한다.
     unsafe {
-        let memory = Owned::new(GlobalAlloc(GMEM_MOVEABLE, size_of_val(data)).map_err(|_| ClipboardError::Write)?);
+        let memory = Owned::new(
+            GlobalAlloc(GMEM_MOVEABLE, size_of_val(data)).map_err(|_| ClipboardError::Write)?,
+        );
         let target = GlobalLock(*memory);
-        if target.is_null() { return Err(ClipboardError::Write); }
+        if target.is_null() {
+            return Err(ClipboardError::Write);
+        }
         std::ptr::copy_nonoverlapping(data.as_ptr(), target.cast::<T>(), data.len());
         let _ = GlobalUnlock(*memory);
         Ok(memory)
@@ -396,7 +441,8 @@ fn allocate<T: Copy>(data: &[T]) -> Result<Owned<HGLOBAL>, ClipboardError> {
 }
 fn publish(format: u32, memory: Owned<HGLOBAL>) -> Result<(), ClipboardError> {
     // SAFETY: 성공 시 소유권은 Windows로 넘어가고 실패 시 Owned가 메모리를 해제한다.
-    unsafe { SetClipboardData(format, Some(HANDLE(memory.0))) }.map_err(|_| ClipboardError::Write)?;
+    unsafe { SetClipboardData(format, Some(HANDLE(memory.0))) }
+        .map_err(|_| ClipboardError::Write)?;
     std::mem::forget(memory);
     Ok(())
 }

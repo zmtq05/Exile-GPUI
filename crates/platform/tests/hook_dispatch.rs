@@ -50,8 +50,16 @@ fn blocked_release_after_focus_loss() {
 fn ctrl_released_first_still_short() {
     let mut d = dispatcher();
     d.on_key(ev(0x1D, true, 0), true, Mode::Default);
-    assert!(d.on_key(ev(0x3F, true, 10), true, Mode::Default).unwrap().consume);
-    assert!(!d.on_key(ev(0x1D, false, 20), true, Mode::Default).unwrap().consume);
+    assert!(
+        d.on_key(ev(0x3F, true, 10), true, Mode::Default)
+            .unwrap()
+            .consume
+    );
+    assert!(
+        !d.on_key(ev(0x1D, false, 20), true, Mode::Default)
+            .unwrap()
+            .consume
+    );
     let up = d.on_key(ev(0x3F, false, 60), true, Mode::Default).unwrap();
     assert!(up.consume);
     assert_eq!(
@@ -75,7 +83,11 @@ fn extra_modifier_passes() {
 #[test]
 fn not_foreground_passes() {
     let mut d = dispatcher();
-    assert!(!d.on_key(ev(0x3E, true, 0), false, Mode::Default).unwrap().consume);
+    assert!(
+        !d.on_key(ev(0x3E, true, 0), false, Mode::Default)
+            .unwrap()
+            .consume
+    );
 }
 
 #[test]
@@ -88,7 +100,8 @@ fn own_injection_ignored_other_injection_judged() {
                 ours: true,
                 ..ev(0x3E, true, 0)
             },
-            true, Mode::Default
+            true,
+            Mode::Default
         )
         .is_none()
     );
@@ -99,7 +112,8 @@ fn own_injection_ignored_other_injection_judged() {
                 ours: false,
                 ..ev(0x3E, true, 0)
             },
-            true, Mode::Default
+            true,
+            Mode::Default
         )
         .unwrap()
         .consume
@@ -144,12 +158,20 @@ fn emit_counts_overflow() {
 #[test]
 fn modes_use_their_own_table_and_modifier_state_survives_focus_loss() {
     let mut d = dispatcher();
-    assert!(d.on_key(ev(0x3E, true, 0), true, Mode::Tree).unwrap().consume);
+    assert!(
+        d.on_key(ev(0x3E, true, 0), true, Mode::Tree)
+            .unwrap()
+            .consume
+    );
     d.on_key(ev(0x3E, false, 10), true, Mode::Tree);
     // Alt를 게임 밖에서 뗐어도 상태가 남지 않는다.
     d.on_key(ev(0x38, true, 20), true, Mode::Tree);
     d.on_key(ev(0x38, false, 30), false, Mode::Tree);
-    assert!(d.on_key(ev(0x3E, true, 40), true, Mode::Tree).unwrap().consume);
+    assert!(
+        d.on_key(ev(0x3E, true, 40), true, Mode::Tree)
+            .unwrap()
+            .consume
+    );
 }
 
 #[test]
@@ -169,7 +191,9 @@ fn auto_repeat_of_blocked_key_is_consumed_without_restarting() {
     let r = d.on_key(ev(0x3E, true, 500), true, Mode::Default).unwrap();
     assert!(r.consume);
     assert_eq!(r.action, None);
-    let up = d.on_key(ev(0x3E, false, 1200), true, Mode::Default).unwrap();
+    let up = d
+        .on_key(ev(0x3E, false, 1200), true, Mode::Default)
+        .unwrap();
     assert_eq!(up.action.unwrap().phase, ActionPhase::Long);
 }
 
@@ -177,12 +201,18 @@ fn auto_repeat_of_blocked_key_is_consumed_without_restarting() {
 fn passed_press_stays_passed_through_repeat_and_release() {
     let mut d = dispatcher();
     d.on_key(ev(0x2A, true, 0), true, Mode::Default);
-    assert!(!d.on_key(ev(0x3E, true, 10), true, Mode::Default).unwrap().consume);
+    assert!(
+        !d.on_key(ev(0x3E, true, 10), true, Mode::Default)
+            .unwrap()
+            .consume
+    );
     d.on_key(ev(0x2A, false, 20), true, Mode::Default);
     let rep = d.on_key(ev(0x3E, true, 30), true, Mode::Default).unwrap();
     assert!(!rep.consume);
     assert_eq!(rep.action, None);
-    let up = d.on_key(ev(0x3E, false, 1500), true, Mode::Default).unwrap();
+    let up = d
+        .on_key(ev(0x3E, false, 1500), true, Mode::Default)
+        .unwrap();
     assert!(!up.consume);
     assert_eq!(up.action, None);
     let mut got = vec![];
@@ -194,7 +224,11 @@ fn passed_press_stays_passed_through_repeat_and_release() {
 #[test]
 fn key_pressed_outside_game_keeps_passing_after_focus_returns() {
     let mut d = dispatcher();
-    assert!(!d.on_key(ev(0x3E, true, 0), false, Mode::Default).unwrap().consume);
+    assert!(
+        !d.on_key(ev(0x3E, true, 0), false, Mode::Default)
+            .unwrap()
+            .consume
+    );
     let rep = d.on_key(ev(0x3E, true, 10), true, Mode::Default).unwrap();
     assert!(!rep.consume);
     assert_eq!(rep.action, None);
@@ -202,7 +236,11 @@ fn key_pressed_outside_game_keeps_passing_after_focus_returns() {
     assert!(!up.consume);
     assert_eq!(up.action, None);
     // 뗀 뒤의 새 누름은 다시 판정한다.
-    assert!(d.on_key(ev(0x3E, true, 30), true, Mode::Default).unwrap().consume);
+    assert!(
+        d.on_key(ev(0x3E, true, 30), true, Mode::Default)
+            .unwrap()
+            .consume
+    );
 }
 
 #[test]
@@ -226,7 +264,13 @@ fn wheel_table_used_when_mode_wheel() {
     let mut d = dispatcher();
     let v = d.on_key(ev(0x01, true, 0), true, Mode::Wheel).unwrap();
     assert!(v.consume);
-    assert_eq!(v.action, Some(Action { key: ActionKey::WheelExit, phase: ActionPhase::Press }));
+    assert_eq!(
+        v.action,
+        Some(Action {
+            key: ActionKey::WheelExit,
+            phase: ActionPhase::Press
+        })
+    );
     let up = d.on_key(ev(0x01, false, 1), true, Mode::Default).unwrap();
     assert!(up.consume);
 }
@@ -242,8 +286,16 @@ fn esc_passes_in_default_mode() {
 #[test]
 fn omni_press_consumed_and_reported() {
     let mut d = dispatcher();
-    let index = keys::resolve(&Settings::default().hotkeys.omni).unwrap().index();
+    let index = keys::resolve(&Settings::default().hotkeys.omni)
+        .unwrap()
+        .index();
     let v = d.on_key(ev(index, true, 0), true, Mode::Default).unwrap();
     assert!(v.consume);
-    assert_eq!(v.action, Some(Action { key: ActionKey::Omni, phase: ActionPhase::Press }));
+    assert_eq!(
+        v.action,
+        Some(Action {
+            key: ActionKey::Omni,
+            phase: ActionPhase::Press
+        })
+    );
 }

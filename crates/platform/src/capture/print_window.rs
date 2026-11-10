@@ -11,17 +11,29 @@ pub struct PrintWindowCapturer {
 }
 
 impl PrintWindowCapturer {
-    pub fn new() -> Result<Self, CaptureError> { Ok(Self { dib: None }) }
+    pub fn new() -> Result<Self, CaptureError> {
+        Ok(Self { dib: None })
+    }
 
-    pub fn method(&self) -> CaptureMethod { CaptureMethod::PrintWindow }
+    pub fn method(&self) -> CaptureMethod {
+        CaptureMethod::PrintWindow
+    }
 
     pub fn capture(&mut self, hwnd: Hwnd, region: PhysicalRect) -> Result<Image, CaptureError> {
         let (width, height) = client_size(hwnd, region)?;
-        if let Some(image) = empty_image(region) { return Ok(image); }
+        if let Some(image) = empty_image(region) {
+            return Ok(image);
+        }
         let dib = Dib::ensure(&mut self.dib, width, height)?;
         unsafe {
-            PrintWindow(native(hwnd), dib.dc, PRINT_WINDOW_FLAGS(PW_CLIENTONLY.0 | PW_RENDERFULLCONTENT))
-        }.ok().map_err(api_error)?;
+            PrintWindow(
+                native(hwnd),
+                dib.dc,
+                PRINT_WINDOW_FLAGS(PW_CLIENTONLY.0 | PW_RENDERFULLCONTENT),
+            )
+        }
+        .ok()
+        .map_err(api_error)?;
         dib.image(region)
     }
 }
