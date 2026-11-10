@@ -35,14 +35,16 @@ fn optional_frame<T>(result: windows::core::Result<T>) -> Result<Option<T>, Capt
     }
 }
 
-fn newest_available_frame<T>(
+fn select_capture_frame<T>(
     frames: impl IntoIterator<Item = Result<T, CaptureError>>,
+    after_drain: impl FnOnce() -> Result<Option<T>, CaptureError>,
 ) -> Result<Option<T>, CaptureError> {
-    let mut newest = None;
+    // 마지막 프레임 하나만 보관해 두 버퍼 중 나머지를 새 프레임에 돌려준다.
+    let mut fallback = None;
     for frame in frames {
-        newest = Some(frame?);
+        fallback = Some(frame?);
     }
-    Ok(newest)
+    Ok(after_drain()?.or(fallback))
 }
 
 struct Apartment(bool);
@@ -124,8 +126,8 @@ impl Drop for Session {
 
 /// 첫 캡처에서 창 세션을 시작한다. 창 전경이나 포커스는 변경하지 않는다.
 /// BGRA8을 요청하며 변환되지 않은 HDR 텍스처는 거부한다.
-/// 풀에 쌓인 프레임을 비우고 가장 새 프레임만 사용한다.
-/// 새 프레임은 최대 100ms 동안 1ms 간격으로 기다리고 없으면 직전 프레임을 쓴다.
+/// 풀을 비워 버퍼를 돌려준 뒤 도착하는 새 프레임을 최대 100ms 동안 1ms 간격으로 기다린다.
+/// 새 프레임이 없으면 비울 때 보관한 마지막 프레임을 쓰고, 그것도 없으면 직전 캐시를 쓴다.
 /// 첫 대기 만료는 `CaptureError::Timeout`이며 창 크기가 바뀌면 캐시를 버린다.
 pub struct WgcCapturer {
     device: ID3D11Device,
@@ -229,7 +231,18 @@ impl WgcCapturer {
                     .transpose()
                     .map(|frame| frame.map(Frame))
             });
-            if let Some(frame) = newest_available_frame(frames)? {
+            let frame = select_capture_frame(frames, || {
+                loop {
+                    if let Some(frame) = optional_frame(session.pool.TryGetNextFrame())? {
+                        return Ok(Some(Frame(frame)));
+                    }
+                    if Instant::now() >= deadline {
+                        return Ok(None);
+                    }
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            })?;
+            if let Some(frame) = frame {
                 let size = frame.0.ContentSize().map_err(api_error)?;
                 if size != session.size {
                     drop(frame);
@@ -382,11 +395,11 @@ impl WgcCapturer {
 
 #[cfg(test)]
 mod tests {
-    use super::{CacheUpdate, CaptureError, Image, newest_available_frame, update_cached_frame};
+    use super::{CacheUpdate, CaptureError, Image, select_capture_frame, update_cached_frame};
     use std::cell::RefCell;
 
     #[test]
-    fn newest_queued_frame_releases_older_frames_before_fetching_again() {
+    fn selection_releases_older_frames_before_waiting_and_fallback_after_selection() {
         struct TrackedFrame<'a> {
             name: &'static str,
             released: &'a RefCell<Vec<&'static str>>,
@@ -407,26 +420,51 @@ mod tests {
                 released: &released,
             })
         });
-        let newest = newest_available_frame(frames).unwrap().unwrap();
-        assert_eq!(newest.name, "newest");
-        assert_eq!(*released.borrow(), ["old", "newer"]);
-        drop(newest);
+        let newest = select_capture_frame(frames, || {
+            assert_eq!(*released.borrow(), ["old", "newer"]);
+            Ok(Some(TrackedFrame {
+                name: "after drain",
+                released: &released,
+            }))
+        })
+        .unwrap()
+        .unwrap();
+        assert_eq!(newest.name, "after drain");
         assert_eq!(*released.borrow(), ["old", "newer", "newest"]);
+        drop(newest);
+        assert_eq!(
+            *released.borrow(),
+            ["old", "newer", "newest", "after drain"]
+        );
     }
 
     #[test]
-    fn initially_empty_pool_uses_frame_that_arrives_later() {
-        assert!(
-            newest_available_frame::<u8>(std::iter::empty())
-                .unwrap()
-                .is_none()
+    fn after_drain_frame_takes_priority_over_buffered_frames() {
+        assert_eq!(
+            select_capture_frame([Ok(1), Ok(2)], || Ok(Some(3))).unwrap(),
+            Some(3)
         );
-        assert_eq!(newest_available_frame([Ok(7)]).unwrap(), Some(7));
+    }
+
+    #[test]
+    fn no_after_drain_frame_uses_newest_buffered_frame() {
+        assert_eq!(
+            select_capture_frame([Ok(1), Ok(2)], || Ok(None)).unwrap(),
+            Some(2)
+        );
+    }
+
+    #[test]
+    fn initially_empty_pool_uses_frame_that_arrives_after_drain() {
+        assert_eq!(
+            select_capture_frame(std::iter::empty(), || Ok(Some(7))).unwrap(),
+            Some(7)
+        );
     }
 
     #[test]
     fn empty_pool_uses_cache_timeout_path() {
-        let frame = newest_available_frame::<u8>(std::iter::empty()).unwrap();
+        let frame = select_capture_frame::<u8>(std::iter::empty(), || Ok(None)).unwrap();
         let update = frame.map_or(CacheUpdate::Timeout, CacheUpdate::Frame);
         let mut cached = None;
         assert!(matches!(
@@ -438,7 +476,17 @@ mod tests {
     #[test]
     fn frame_selection_propagates_pool_errors() {
         assert!(matches!(
-            newest_available_frame([Ok(1), Err(CaptureError::OutOfClient)]),
+            select_capture_frame([Ok(1), Err(CaptureError::OutOfClient)], || {
+                panic!("풀 오류 뒤에는 새 프레임을 기다리지 않는다")
+            }),
+            Err(CaptureError::OutOfClient)
+        ));
+    }
+
+    #[test]
+    fn after_drain_errors_do_not_return_stale_fallback() {
+        assert!(matches!(
+            select_capture_frame([Ok(1)], || Err(CaptureError::OutOfClient)),
             Err(CaptureError::OutOfClient)
         ));
     }

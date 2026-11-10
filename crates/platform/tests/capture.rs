@@ -15,10 +15,10 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GWLP_USERDATA, GetClientRect,
-    GetWindowLongPtrW, HWND_TOPMOST, RegisterClassW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
-    SetWindowLongPtrW, SetWindowPos, ShowWindow, WM_PAINT, WM_PRINTCLIENT, WNDCLASSW,
-    WS_EX_NOACTIVATE, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GWLP_USERDATA, GetClientRect,
+    GetWindowLongPtrW, HWND_TOPMOST, MSG, PM_REMOVE, PeekMessageW, RegisterClassW,
+    SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow,
+    TranslateMessage, WM_PAINT, WM_PRINTCLIENT, WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE, WS_POPUP,
 };
 use windows::core::w;
 
@@ -75,6 +75,10 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             }
             WM_PRINTCLIENT => {
                 paint(hwnd, HDC(wp.0 as *mut _));
+                LRESULT(0)
+            }
+            WM_TIMER => {
+                let _ = InvalidateRect(Some(hwnd), None, false);
                 LRESULT(0)
             }
             _ => DefWindowProcW(hwnd, msg, wp, lp),
@@ -330,6 +334,49 @@ fn wgc_capture_after_idle_sees_changed_content() {
         std::thread::sleep(Duration::from_millis(300));
         assert_quadrants(&capturer.capture(window.hwnd(), REGION).unwrap(), variant);
     }
+}
+
+// 계속 그리는 창은 캡처 사이에 풀이 옛 무늬로 가득 차도 다음 호출에서 현재 무늬를 읽어야 한다.
+#[test]
+#[ignore = "화면에 계속 그리는 시험 창을 띄운다"]
+fn wgc_continuously_repainting_window_uses_current_pattern() {
+    let _guard = VISIBLE_WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    std::thread::scope(|scope| {
+        let (window_tx, window_rx) = std::sync::mpsc::channel();
+        let (variant_tx, variant_rx) = std::sync::mpsc::channel();
+        scope.spawn(move || {
+            let window = TestWindow::new(true);
+            assert_ne!(unsafe { SetTimer(Some(window.0), 1, 5, None) }, 0);
+            window_tx.send(window.hwnd()).unwrap();
+            loop {
+                match variant_rx.try_recv() {
+                    Ok(variant) => window.show_variant(variant),
+                    Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => break,
+                }
+                let mut message = MSG::default();
+                unsafe {
+                    while PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
+                        let _ = TranslateMessage(&message);
+                        DispatchMessageW(&message);
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        });
+        let hwnd = window_rx.recv().unwrap();
+        let mut capturer = WgcCapturer::new().unwrap();
+        assert_quadrants(&capturer.capture(hwnd, REGION).unwrap(), 0);
+        for variant in [1, 0, 1, 0, 1, 0] {
+            // 현재 무늬로 버퍼가 먼저 차도록 기다린 뒤 바꾼다. 창 스레드는 계속 메시지를 처리한다.
+            std::thread::sleep(Duration::from_millis(300));
+            variant_tx.send(variant).unwrap();
+            std::thread::sleep(Duration::from_millis(300));
+            assert_quadrants(&capturer.capture(hwnd, REGION).unwrap(), variant);
+        }
+    });
 }
 
 // 캡처한 스레드가 먼저 끝나도 WinRT 런타임이 내려가 캡처 DLL의 남은 작업이 프로세스를 죽이면 안 된다.
