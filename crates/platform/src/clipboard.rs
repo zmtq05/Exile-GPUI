@@ -51,8 +51,17 @@ pub enum ClipboardError {
     Open,
     #[error("클립보드에 쓸 수 없습니다")]
     Write,
+    #[error("텍스트 게시 후 클립보드 쓰기를 마칠 수 없습니다")]
+    PublishedWrite,
     #[error("클립보드를 읽을 수 없습니다")]
     Read,
+}
+
+impl ClipboardError {
+    /// 텍스트가 게시되었으면 송신하지 않아도 대기와 조건부 복원을 수행해야 한다.
+    pub fn text_was_published(&self) -> bool {
+        matches!(self, Self::PublishedWrite)
+    }
 }
 
 static FORMATS: LazyLock<[u32; 4]> = LazyLock::new(|| {
@@ -90,9 +99,17 @@ fn may_read_current() -> Result<bool, ClipboardError> {
     if present(FORMATS[0]) {
         return Ok(false);
     }
+    is_our_current_write()
+}
+
+fn matches_write_sequence(current: u32, ours: u32) -> bool {
+    ours != 0 && current == ours
+}
+
+fn is_our_current_write() -> Result<bool, ClipboardError> {
     // 식별 표시는 재게시될 수 있으므로 번호가 달라지면 원문이나 식별 표시를 읽지 않는다.
     let current = sequence();
-    if current == 0 || current != OUR_SEQUENCE.load(Ordering::Relaxed) {
+    if !matches_write_sequence(current, OUR_SEQUENCE.load(Ordering::Relaxed)) {
         return Ok(false);
     }
     let ours = OUR_WRITE.load(Ordering::Relaxed);
@@ -147,6 +164,7 @@ pub enum Restore {
 }
 
 /// 텍스트보다 개인정보 표시를 먼저 게시한다. 표시 실패는 쓰기 실패다.
+/// 오류의 `text_was_published`가 참이면 호출자는 대기 후 조건부 복원을 시도해야 한다.
 pub fn set_private_text(text: &str) -> Result<(), ClipboardError> {
     if FORMATS.contains(&0) {
         return Err(ClipboardError::Write);
@@ -169,8 +187,8 @@ pub fn set_private_text(text: &str) -> Result<(), ClipboardError> {
     OUR_WRITE.store(write, Ordering::Relaxed);
     // SAFETY: 쓰기부터 계속 열어 둔 클립보드에서 방금 게시한 메모리 핸들만 조회한다.
     let expected = unsafe { GetClipboardData(CF_UNICODETEXT.0.into()) }
-        .map_err(|_| ClipboardError::Write)?;
-    open.finish_write(expected)?;
+        .map_err(|_| ClipboardError::PublishedWrite)?;
+    open.finish_write(expected).map_err(|_| ClipboardError::PublishedWrite)?;
     Ok(())
 }
 
@@ -190,9 +208,11 @@ pub fn read_text() -> Option<String> {
     String::from_utf16(&units[..units.len() - 1]).ok()
 }
 
+/// 원문이 같아도 쓰기 번호와 식별 표시가 우리 것이 아니면 읽거나 복원하지 않는다.
+/// 게시 마무리 실패로 쓰기 번호를 모르면 개인정보 제외 표시를 유지한 채 복원을 건너뛴다.
 pub fn restore_if_unchanged(saved: &Saved, ours: &str) -> Result<Restore, ClipboardError> {
     let _open = Clipboard::open()?;
-    if !may_read_current()? {
+    if !is_our_current_write()? || !may_read_current()? {
         return Ok(Restore::Skipped);
     }
     let Some(current) = read_utf16()? else {
@@ -379,4 +399,18 @@ fn publish(format: u32, memory: Owned<HGLOBAL>) -> Result<(), ClipboardError> {
     unsafe { SetClipboardData(format, Some(HANDLE(memory.0))) }.map_err(|_| ClipboardError::Write)?;
     std::mem::forget(memory);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // 게시 마무리 실패로 번호가 0이면 같은 텍스트라도 복원 권한이 없다.
+    #[test]
+    fn unknown_or_changed_write_sequence_never_authorizes_restore() {
+        assert!(!matches_write_sequence(43, 0));
+        assert!(!matches_write_sequence(43, 42));
+        assert!(!matches_write_sequence(0, 0));
+        assert!(matches_write_sequence(42, 42));
+    }
 }

@@ -1,12 +1,21 @@
 #![cfg(windows)]
 
-use exile_platform::clipboard::{FineTimer, Restore, Saved, read_text, restore_if_unchanged, sequence, set_private_text};
+use exile_platform::clipboard::{ClipboardError, FineTimer, Restore, Saved, read_text, restore_if_unchanged, sequence, set_private_text};
 use windows::Win32::Foundation::{ERROR_SUCCESS, GetLastError, HANDLE, HGLOBAL, HWND, SetLastError};
 use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, EnumClipboardFormats, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard, RegisterClipboardFormatW, SetClipboardData};
 use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock};
 use windows::Win32::System::Ole::{CF_DIBV5, CF_UNICODETEXT};
 use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, HWND_MESSAGE, WINDOW_EX_STYLE, WINDOW_STYLE};
 use windows::core::{Owned, PCWSTR, w};
+
+// 원문이나 Win32 API 없이 작업자가 복원 경로를 선택할 오류 정보를 검사한다.
+#[test]
+fn write_error_preserves_publication_state() {
+    assert!(ClipboardError::PublishedWrite.text_was_published());
+    for error in [ClipboardError::Open, ClipboardError::Write, ClipboardError::Read] {
+        assert!(!error.text_was_published());
+    }
+}
 
 struct Clipboard(HWND);
 impl Clipboard {
@@ -95,6 +104,7 @@ fn clipboard_contract() {
     let _timer = FineTimer::begin();
     round_trip_restores_text();
     restore_skipped_when_clipboard_changed();
+    same_public_text_does_not_authorize_restore();
     external_private_text_is_not_read();
     preserved_private_identity_does_not_authorize_read();
     private_clipboard_not_saved();
@@ -120,6 +130,16 @@ fn restore_skipped_when_clipboard_changed() {
     write_public("사용자가 바꾼 내용");
     assert_eq!(restore_if_unchanged(&saved, "우리 내용").unwrap(), Restore::Skipped);
     assert_eq!(read_text().as_deref(), Some("사용자가 바꾼 내용"));
+}
+fn same_public_text_does_not_authorize_restore() {
+    write_public("이전 내용");
+    let saved = Saved::capture().unwrap();
+    set_private_text("같은 문자열").unwrap();
+    write_public("같은 문자열");
+    let copied = sequence();
+    assert_eq!(restore_if_unchanged(&saved, "같은 문자열").unwrap(), Restore::Skipped);
+    assert_eq!(sequence(), copied);
+    assert_eq!(read_text().as_deref(), Some("같은 문자열"));
 }
 fn external_private_text_is_not_read() {
     for name in ["ExcludeClipboardContentFromMonitorProcessing", "CanIncludeInClipboardHistory", "CanUploadToCloudClipboard"] {
