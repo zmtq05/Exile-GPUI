@@ -343,6 +343,25 @@ fn semantic_errors_point_to_the_relevant_value() {
     assert_eq!((error.line, error.column), (7, 5));
 }
 
+// CF_UNICODETEXT는 첫 NUL에서 끝나므로 NUL이 든 문자열은 잘려 붙고 복원 비교가 어긋난다.
+#[test]
+fn nul_in_strings_rejected_at_its_line() {
+    let error = entry("strings = [\"a\\u0000b\"]").unwrap_err();
+    assert_eq!((error.line, error.column), (6, 12));
+    assert!(error.message.contains("NUL"), "{}", error.message);
+    let error = entry("strings = [\n  \"앞\",\n  \"뒤\\u0000\",\n]").unwrap_err();
+    assert_eq!((error.line, error.column), (8, 3));
+    assert!(error.message.contains("NUL"), "{}", error.message);
+}
+
+#[test]
+fn nul_in_template_rejected_at_its_line() {
+    let error =
+        entry("template = \"a\\u0000{n}\"\nn = { start = 0, min = 0, max = 1 }").unwrap_err();
+    assert_eq!((error.line, error.column), (6, 12));
+    assert!(error.message.contains("NUL"), "{}", error.message);
+}
+
 #[test]
 fn malformed_toml_has_a_location() {
     let error = parse("[[list]]\nid = [\n").unwrap_err();

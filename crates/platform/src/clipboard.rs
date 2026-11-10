@@ -172,10 +172,10 @@ pub enum Restore {
 /// 텍스트보다 개인정보 표시를 먼저 게시한다. 표시 실패는 쓰기 실패다.
 /// 오류의 `text_was_published`가 참이면 호출자는 대기 후 조건부 복원을 시도해야 한다.
 pub fn set_private_text(text: &str) -> Result<(), ClipboardError> {
+    let text = unicode_text(text)?;
     if FORMATS.contains(&0) {
         return Err(ClipboardError::Write);
     }
-    let text: Vec<u16> = text.encode_utf16().chain([0]).collect();
     let text = allocate(&text)?;
     let history = allocate(&[0u32])?;
     let cloud = allocate(&[0u32])?;
@@ -197,6 +197,15 @@ pub fn set_private_text(text: &str) -> Result<(), ClipboardError> {
     open.finish_write(expected)
         .map_err(|_| ClipboardError::PublishedWrite)?;
     Ok(())
+}
+
+/// CF_UNICODETEXT는 첫 NUL에서 끝난다. NUL이 든 텍스트는 잘린 채 붙고 복원 비교도 어긋나므로
+/// 클립보드를 열기 전에 거부한다.
+fn unicode_text(text: &str) -> Result<Vec<u16>, ClipboardError> {
+    if text.contains('\0') {
+        return Err(ClipboardError::Write);
+    }
+    Ok(text.encode_utf16().chain([0]).collect())
 }
 
 pub fn sequence() -> u32 {
@@ -458,5 +467,14 @@ mod tests {
         assert!(!matches_write_sequence(43, 42));
         assert!(!matches_write_sequence(0, 0));
         assert!(matches_write_sequence(42, 42));
+    }
+
+    // 실제 클립보드를 열지 않고 쓰기 전 검사만 확인한다. NUL에서 끝나는 텍스트는 잘린 채 붙는다.
+    #[test]
+    fn text_with_nul_is_rejected_before_writing() {
+        for text in ["a\0b", "\0", "끝\0"] {
+            assert!(matches!(unicode_text(text), Err(ClipboardError::Write)));
+        }
+        assert_eq!(unicode_text("가a").unwrap(), [0xAC00, 0x61, 0]);
     }
 }

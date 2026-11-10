@@ -2,6 +2,8 @@
 //!
 //! `strings = [""]` 항목은 비활성이므로 호출자가 `enabled`로 걸러야 한다.
 //! 범용 목록은 감지 순서에서 빠지며, 250자 제한은 읽을 때가 아니라 렌더링할 때 적용한다.
+//! 붙여넣을 `strings`와 `template`에는 NUL 문자를 쓸 수 없다. 클립보드 텍스트가 NUL에서 끝나
+//! 잘린 글자가 붙고 복원 비교도 어긋나기 때문에 읽을 때 그 값의 줄로 알린다.
 //! 현재 커서는 열린 붙여넣기 세션이 소유하고, 휠은 양끝에서 멈춘다.
 
 use std::collections::HashSet;
@@ -88,7 +90,7 @@ struct RawList {
 #[serde(deny_unknown_fields)]
 struct RawEntry {
     name: Spanned<String>,
-    strings: Option<Spanned<Vec<String>>>,
+    strings: Option<Spanned<Vec<Spanned<String>>>>,
     template: Option<Spanned<String>>,
     n: Option<Spanned<NumberRange>>,
 }
@@ -167,17 +169,29 @@ impl SearchStrings {
                     (Some(strings), None) => {
                         let values = strings.get_ref();
                         if values.is_empty()
-                            || (values.len() > 1 && values.iter().any(String::is_empty))
+                            || (values.len() > 1 && values.iter().any(|v| v.get_ref().is_empty()))
                         {
                             return Err(error(
                                 strings.span().start,
                                 "strings는 비거나 다른 문자열과 빈 문자열을 섞을 수 없습니다",
                             ));
                         }
+                        if let Some(value) = values.iter().find(|v| v.get_ref().contains('\0')) {
+                            return Err(error(
+                                value.span().start,
+                                "strings에 NUL 문자를 쓸 수 없습니다",
+                            ));
+                        }
                         if let Some(n) = entry.n {
                             return Err(error(n.span().start, "n은 template과 함께 써야 합니다"));
                         }
-                        EntryBody::Strings(strings.into_inner())
+                        EntryBody::Strings(
+                            strings
+                                .into_inner()
+                                .into_iter()
+                                .map(Spanned::into_inner)
+                                .collect(),
+                        )
                     }
                     (None, Some(template)) => {
                         if template.get_ref().is_empty()
@@ -186,6 +200,12 @@ impl SearchStrings {
                             return Err(error(
                                 template.span().start,
                                 "template에는 {n}이 정확히 한 번 있어야 합니다",
+                            ));
+                        }
+                        if template.get_ref().contains('\0') {
+                            return Err(error(
+                                template.span().start,
+                                "template에 NUL 문자를 쓸 수 없습니다",
                             ));
                         }
                         let n = entry.n.ok_or_else(|| {
