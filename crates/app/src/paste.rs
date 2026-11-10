@@ -2,6 +2,7 @@
 //!
 //! 전경 상실은 세대와 진행 중인 요청의 취소 플래그를 함께 바꾼다.
 //! 이미 게시한 텍스트는 취소되어도 마지막 송신 뒤 120ms를 기다려 조건부 복원한다.
+//! 게시 후 쓰기 마무리가 실패해도 송신만 건너뛰고 대기와 조건부 복원을 수행한다.
 //! 개인정보 판정과 원문 일치 비교는 platform에 맡기며 로그에는 label과 결과 종류만 남긴다.
 
 use std::sync::{Arc, Mutex, atomic::{AtomicBool, AtomicU64, Ordering}, mpsc};
@@ -25,11 +26,18 @@ pub enum PasteOutcome {
     Failed { id: u64, error: String },
 }
 
+/// 클립보드 게시 후 실패도 복원 경로로 보낼 수 있도록 게시 여부를 보존한다.
+#[derive(Debug, PartialEq, Eq)]
+pub struct SetTextError {
+    pub error: String,
+    pub published: bool,
+}
+
 pub trait PasteBackend: Send + 'static {
     type Saved: Send;
     fn wait_modifiers_released(&mut self, timeout_ms: u32) -> bool;
     fn save(&mut self) -> Result<Self::Saved, String>;
-    fn set_text(&mut self, text: &str) -> Result<(), String>;
+    fn set_text(&mut self, text: &str) -> Result<(), SetTextError>;
     fn send(&mut self, steps: &[Step], cancel: &AtomicBool) -> bool;
     fn sleep_ms(&mut self, ms: u32);
     fn restore_if_unchanged(&mut self, saved: &Self::Saved, ours: &str) -> Result<bool, String>;
@@ -41,6 +49,7 @@ impl PasteBackend for Win32Backend {
     type Saved = clipboard::Saved;
 
     fn wait_modifiers_released(&mut self, timeout_ms: u32) -> bool {
+        let _timer = clipboard::FineTimer::begin();
         send::wait_modifiers_released(timeout_ms)
     }
 
@@ -48,8 +57,11 @@ impl PasteBackend for Win32Backend {
         clipboard::Saved::capture().map_err(|error| error.to_string())
     }
 
-    fn set_text(&mut self, text: &str) -> Result<(), String> {
-        clipboard::set_private_text(text).map_err(|error| error.to_string())
+    fn set_text(&mut self, text: &str) -> Result<(), SetTextError> {
+        clipboard::set_private_text(text).map_err(|error| SetTextError {
+            published: error.text_was_published(),
+            error: error.to_string(),
+        })
     }
 
     fn send(&mut self, steps: &[Step], cancel: &AtomicBool) -> bool {
@@ -58,6 +70,7 @@ impl PasteBackend for Win32Backend {
     }
 
     fn sleep_ms(&mut self, ms: u32) {
+        let _timer = clipboard::FineTimer::begin();
         thread::sleep(Duration::from_millis(u64::from(ms)));
     }
 
@@ -206,14 +219,21 @@ fn perform(
     if cancelled() {
         return PasteOutcome::Cancelled { id };
     }
-    if let Err(error) = backend.set_text(&request.text) {
-        return PasteOutcome::Failed { id, error };
-    }
-    let sent = !cancelled() && backend.send(steps, cancel);
+    let write_error = match backend.set_text(&request.text) {
+        Ok(()) => None,
+        Err(error) if !error.published => {
+            return PasteOutcome::Failed { id, error: error.error };
+        }
+        Err(error) => Some(error.error),
+    };
+    let sent = write_error.is_none() && !cancelled() && backend.send(steps, cancel);
     backend.sleep_ms(120);
     let restored = backend.restore_if_unchanged(&saved, &request.text);
     if cancelled() {
         return PasteOutcome::Cancelled { id };
+    }
+    if let Some(error) = write_error {
+        return PasteOutcome::Failed { id, error };
     }
     match restored {
         Err(error) => PasteOutcome::Failed { id, error },

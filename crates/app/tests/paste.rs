@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}, mpsc};
 use std::time::Duration;
 
-use exile_app::paste::{PasteBackend, PasteOutcome, PasteRequest, PasteWorker, WheelSession};
+use exile_app::paste::{PasteBackend, PasteOutcome, PasteRequest, PasteWorker, SetTextError, WheelSession};
 use exile_core::search_strings::{Entry, EntryBody, NumberRange};
 use exile_platform::send::{Step, paste_steps};
 
@@ -13,6 +13,8 @@ struct Fake {
     modifiers: bool,
     save_error: bool,
     set_error: bool,
+    post_publish_error: bool,
+    set_blocked: Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>,
     send_ok: bool,
     restored: Result<bool, String>,
     blocked: Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>,
@@ -21,7 +23,8 @@ struct Fake {
 impl Fake {
     fn new() -> Self {
         Self { calls: Arc::default(), modifiers: true, save_error: false, set_error: false,
-            send_ok: true, restored: Ok(true), blocked: None, cancel_seen: Arc::default() }
+            send_ok: true, restored: Ok(true), blocked: None, cancel_seen: Arc::default(),
+            post_publish_error: false, set_blocked: None }
     }
     fn record(&self, call: Call) { self.calls.lock().unwrap().push(call); }
 }
@@ -32,9 +35,15 @@ impl PasteBackend for Fake {
         self.record(Call::Save);
         if self.save_error { Err("save failed".into()) } else { Ok(()) }
     }
-    fn set_text(&mut self, text: &str) -> Result<(), String> {
+    fn set_text(&mut self, text: &str) -> Result<(), SetTextError> {
         self.record(Call::Set(text.into()));
-        if self.set_error { Err("set failed".into()) } else { Ok(()) }
+        if let Some((entered, release)) = self.set_blocked.take() {
+            entered.send(()).unwrap();
+            release.recv_timeout(Duration::from_secs(10)).unwrap();
+        }
+        if self.set_error || self.post_publish_error {
+            Err(SetTextError { error: "set failed".into(), published: self.post_publish_error })
+        } else { Ok(()) }
     }
     fn send(&mut self, steps: &[Step], cancel: &AtomicBool) -> bool {
         self.record(Call::Send(steps.to_vec()));
@@ -149,6 +158,34 @@ fn set_text_failure_skips_send() {
     assert!(matches!(receive(&rx), PasteOutcome::Failed { id: 1, error } if error == "set failed"));
     worker.stop();
     assert_eq!(*calls.lock().unwrap(), vec![Call::Wait(500), Call::Save, Call::Set("x".into())]);
+}
+
+#[test]
+fn post_publish_failure_waits_and_restores_before_failed_outcome() {
+    let mut fake = Fake::new(); fake.post_publish_error = true; let calls = fake.calls.clone();
+    let (worker, rx) = PasteWorker::start(fake, 100); worker.submit(request(1, "x"));
+    assert!(matches!(receive(&rx), PasteOutcome::Failed { id: 1, error } if error == "set failed"));
+    worker.stop();
+    assert_eq!(*calls.lock().unwrap(), vec![
+        Call::Wait(500), Call::Save, Call::Set("x".into()), Call::Sleep(120), Call::Restore("x".into()),
+    ]);
+}
+
+#[test]
+fn cancellation_after_publication_skips_send_but_waits_and_restores() {
+    let mut fake = Fake::new(); let calls = fake.calls.clone();
+    let (entered_tx, entered_rx) = mpsc::channel(); let (release_tx, release_rx) = mpsc::channel();
+    fake.set_blocked = Some((entered_tx, release_rx));
+    let (worker, rx) = PasteWorker::start(fake, 100);
+    worker.submit(request(1, "x"));
+    entered_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    worker.set_foreground(false);
+    release_tx.send(()).unwrap();
+    assert!(matches!(receive(&rx), PasteOutcome::Cancelled { id: 1 }));
+    worker.stop();
+    assert_eq!(*calls.lock().unwrap(), vec![
+        Call::Wait(500), Call::Save, Call::Set("x".into()), Call::Sleep(120), Call::Restore("x".into()),
+    ]);
 }
 #[test]
 fn save_failure_skips_write() {

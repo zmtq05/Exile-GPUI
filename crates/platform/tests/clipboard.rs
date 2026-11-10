@@ -1,12 +1,21 @@
 #![cfg(windows)]
 
-use exile_platform::clipboard::{FineTimer, Restore, Saved, read_text, restore_if_unchanged, sequence, set_private_text};
+use exile_platform::clipboard::{ClipboardError, FineTimer, Restore, Saved, read_text, restore_if_unchanged, sequence, set_private_text};
 use windows::Win32::Foundation::{ERROR_SUCCESS, GetLastError, HANDLE, HGLOBAL, HWND, SetLastError};
 use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, EnumClipboardFormats, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard, RegisterClipboardFormatW, SetClipboardData};
 use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock};
 use windows::Win32::System::Ole::{CF_DIBV5, CF_UNICODETEXT};
 use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, HWND_MESSAGE, WINDOW_EX_STYLE, WINDOW_STYLE};
 use windows::core::{Owned, PCWSTR, w};
+
+// 원문이나 Win32 API 없이 작업자가 복원 경로를 선택할 오류 정보를 검사한다.
+#[test]
+fn write_error_preserves_publication_state() {
+    assert!(ClipboardError::PublishedWrite.text_was_published());
+    for error in [ClipboardError::Open, ClipboardError::Write, ClipboardError::Read] {
+        assert!(!error.text_was_published());
+    }
+}
 
 struct Clipboard(HWND);
 impl Clipboard {

@@ -51,8 +51,17 @@ pub enum ClipboardError {
     Open,
     #[error("클립보드에 쓸 수 없습니다")]
     Write,
+    #[error("텍스트 게시 후 클립보드 쓰기를 마칠 수 없습니다")]
+    PublishedWrite,
     #[error("클립보드를 읽을 수 없습니다")]
     Read,
+}
+
+impl ClipboardError {
+    /// 텍스트가 게시되었으면 송신하지 않아도 대기와 조건부 복원을 수행해야 한다.
+    pub fn text_was_published(&self) -> bool {
+        matches!(self, Self::PublishedWrite)
+    }
 }
 
 static FORMATS: LazyLock<[u32; 4]> = LazyLock::new(|| {
@@ -147,6 +156,7 @@ pub enum Restore {
 }
 
 /// 텍스트보다 개인정보 표시를 먼저 게시한다. 표시 실패는 쓰기 실패다.
+/// 오류의 `text_was_published`가 참이면 호출자는 대기 후 조건부 복원을 시도해야 한다.
 pub fn set_private_text(text: &str) -> Result<(), ClipboardError> {
     if FORMATS.contains(&0) {
         return Err(ClipboardError::Write);
@@ -169,8 +179,8 @@ pub fn set_private_text(text: &str) -> Result<(), ClipboardError> {
     OUR_WRITE.store(write, Ordering::Relaxed);
     // SAFETY: 쓰기부터 계속 열어 둔 클립보드에서 방금 게시한 메모리 핸들만 조회한다.
     let expected = unsafe { GetClipboardData(CF_UNICODETEXT.0.into()) }
-        .map_err(|_| ClipboardError::Write)?;
-    open.finish_write(expected)?;
+        .map_err(|_| ClipboardError::PublishedWrite)?;
+    open.finish_write(expected).map_err(|_| ClipboardError::PublishedWrite)?;
     Ok(())
 }
 
