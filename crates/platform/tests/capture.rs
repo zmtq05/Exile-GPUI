@@ -1,7 +1,7 @@
 #![cfg(windows)]
 
 use std::sync::{Mutex, Once};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use exile_core::detect::{CaptureMethod, Image};
 use exile_platform::capture::{
@@ -329,4 +329,29 @@ fn wgc_capture_after_idle_sees_changed_content() {
     window.show_variant(1);
     std::thread::sleep(IDLE);
     assert_quadrants(&capturer.capture(window.hwnd(), REGION).unwrap(), 1);
+}
+
+// 캡처한 스레드가 먼저 끝나도 WinRT 런타임이 내려가 캡처 DLL의 남은 작업이 프로세스를 죽이면 안 된다.
+#[test]
+#[ignore = "화면에 시험 창을 띄운다"]
+fn wgc_capture_thread_may_exit_before_process() {
+    let _guard = VISIBLE_WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    // 창 소유 스레드가 join으로 막힌 채 다른 스레드의 캡처를 기다리지 않도록 같은 스레드에서 만든다.
+    let capture = std::thread::spawn(|| {
+        let window = TestWindow::new(true);
+        let mut capturer = WgcCapturer::new().unwrap();
+        assert_quadrants(&capturer.capture(window.hwnd(), REGION).unwrap(), 0);
+    });
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !capture.is_finished() {
+        assert!(Instant::now() < deadline, "캡처 스레드 종료 대기 시간 초과");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    capture.join().unwrap();
+    std::thread::sleep(IDLE);
+    let window = TestWindow::new(true);
+    let mut capturer = WgcCapturer::new().unwrap();
+    assert_quadrants(&capturer.capture(window.hwnd(), REGION).unwrap(), 0);
 }

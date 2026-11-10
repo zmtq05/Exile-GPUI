@@ -1,3 +1,4 @@
+use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
 use exile_core::detect::{CaptureMethod, Image};
@@ -12,6 +13,7 @@ use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
 use windows::Win32::Graphics::Dxgi::{Common::*, IDXGIDevice};
 use windows::Win32::Graphics::Gdi::ClientToScreen;
+use windows::Win32::System::Com::CoIncrementMTAUsage;
 use windows::Win32::System::WinRT::{
     Direct3D11::{CreateDirect3D11DeviceFromDXGIDevice, IDirect3DDxgiInterfaceAccess},
     Graphics::Capture::IGraphicsCaptureItemInterop,
@@ -45,6 +47,11 @@ impl Drop for Apartment {
 }
 
 fn initialize() -> Result<(), CaptureError> {
+    // 스레드별 RoUninitialize 뒤에도 비동기 캡처 작업과 프로세스 전역 WinRT 팩터리 캐시가 남을 수 있다.
+    // MTA 사용 횟수를 한 번 올리고 의도적으로 내리지 않아 프로세스 종료까지 런타임 수명을 유지한다.
+    static MTA: LazyLock<Result<(), windows::core::Error>> =
+        LazyLock::new(|| unsafe { CoIncrementMTAUsage() }.map(|_| ()));
+    MTA.as_ref().map_err(|error| api_error(error.clone()))?;
     // 성공한 초기화만 같은 스레드의 종료 시점에 해제한다.
     thread_local! {
         static APARTMENT: Result<Apartment, windows::core::Error> =
