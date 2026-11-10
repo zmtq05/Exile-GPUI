@@ -271,8 +271,8 @@ impl Attached {
 }
 
 enum MenuInput {
-    Hook(HookEvent),
-    Ui(SearchMenuEvent),
+    Hook { event: HookEvent, generation: u64 },
+    Ui { event: SearchMenuEvent, generation: u64 },
 }
 
 fn clear_search(paste: &mut PasteState, windows: &Windows, hook: Option<&HookHandle>, cx: &mut AsyncApp) {
@@ -307,6 +307,7 @@ fn hook_pump(
     rx: async_channel::Receiver<HookEvent>,
     menu_tx: async_channel::Sender<MenuInput>,
     paste_worker: Rc<PasteWorker>,
+    foreground_epoch: Rc<omni::ForegroundEpoch>,
 ) -> Task<()> {
     cx.spawn(async move |cx| {
         while let Ok(first) = rx.recv().await {
@@ -315,11 +316,18 @@ fn hook_pump(
                 while let Some(next) = event {
                     match next {
                         HookEvent::Foreground(on) => {
+                            foreground_epoch.foreground(on);
                             paste_worker.set_foreground(on);
-                            let _ = menu_tx.try_send(MenuInput::Hook(next));
+                            let _ = menu_tx.try_send(MenuInput::Hook {
+                                event: next,
+                                generation: foreground_epoch.current(),
+                            });
                         }
                         HookEvent::Action(_) | HookEvent::Mouse(_) | HookEvent::ModeEnded(_) => {
-                            let _ = menu_tx.try_send(MenuInput::Hook(next));
+                            let _ = menu_tx.try_send(MenuInput::Hook {
+                                event: next,
+                                generation: foreground_epoch.current(),
+                            });
                         }
                         HookEvent::Record(_) => {}
                     }
@@ -442,6 +450,8 @@ fn start(
         })?;
     let (menu_tx, menu_rx) = async_channel::unbounded();
     let ui_tx = menu_tx.clone();
+    let foreground_epoch = Rc::new(omni::ForegroundEpoch::default());
+    let ui_epoch = foreground_epoch.clone();
     let mut menu_entity = None;
     let (_, menu_hwnd) = open_overlay(cx, WindowMode::Interactive, initial, 1.0, false, |_, cx| {
         menu_entity = Some(cx.entity());
@@ -449,7 +459,10 @@ fn start(
     })?;
     let menu = menu_entity.expect("검색 메뉴 엔티티");
     let menu_subscription = cx.subscribe(&menu, move |_, event: &SearchMenuEvent, _| {
-        let _ = ui_tx.try_send(MenuInput::Ui(event.clone()));
+        let _ = ui_tx.try_send(MenuInput::Ui {
+            event: event.clone(),
+            generation: ui_epoch.current(),
+        });
     });
     let (worker, outcomes) = PasteWorker::start(Win32Backend, settings.timing.paste_delay_ms);
     worker.set_foreground(false);
@@ -604,6 +617,9 @@ fn start(
                     menu_state.open = None;
                     clear_search(&mut paste_state, &windows, current.hook.as_ref(), cx);
                     attached.take().expect("attached").stop(cx).await;
+                    // 종료 중 펌프가 비운 옛 연결의 입력도 모두 무효화한다.
+                    foreground_epoch.foreground(false);
+                    worker.set_foreground(false);
                     model.update(cx, |model, cx| {
                         model.debug.game_foreground = false;
                         model.debug.stats = None;
@@ -671,7 +687,10 @@ fn start(
                                 current.hook = Some(hook);
                                 current
                                     .pumps
-                                    .push(cx.update(|cx| hook_pump(cx, model.clone(), rx, menu_tx.clone(), worker.clone())));
+                                    .push(cx.update(|cx| hook_pump(
+                                        cx, model.clone(), rx, menu_tx.clone(), worker.clone(),
+                                        foreground_epoch.clone(),
+                                    )));
                             }
                             Err(error) => push_notice(
                                 &windows,
@@ -728,16 +747,16 @@ fn start(
             while let Ok(event) = menu_rx.try_recv() {
                 let hook = attached.as_ref().and_then(|a| a.hook.as_ref());
                 match event {
-                    MenuInput::Hook(HookEvent::Foreground(false)) => {
+                    MenuInput::Hook { event: HookEvent::Foreground(false), .. } => {
                         menu_state.open = None;
                         clear_search(&mut paste_state, &windows, hook, cx);
                     }
-                    MenuInput::Hook(HookEvent::ModeEnded(Mode::Wheel)) => {
+                    MenuInput::Hook { event: HookEvent::ModeEnded(Mode::Wheel), .. } => {
                         clear_search(&mut paste_state, &windows, None, cx);
                     }
-                    MenuInput::Hook(HookEvent::Action(action)) if attached.is_some()
+                    MenuInput::Hook { event: HookEvent::Action(action), generation } if attached.is_some()
                         && model.read_with(cx, |model, _| model.debug.game_foreground) => {
-                        match omni::on_action(&mut menu_state, action, &search) {
+                        match foreground_epoch.on_action(generation, &mut menu_state, action, &search) {
                             MenuEffect::Open(request) => {
                                 clear_search(&mut paste_state, &windows, hook, cx);
                                 windows.menu_rect = menu_rect(attached.as_ref().expect("연결").rect);
@@ -752,14 +771,19 @@ fn start(
                             MenuEffect::Close | MenuEffect::None => {}
                         }
                     }
-                    MenuInput::Ui(SearchMenuEvent::Pick { list_id, entry_index }) => {
+                    MenuInput::Ui { event: SearchMenuEvent::Pick { list_id, entry_index }, generation }
+                        if foreground_epoch.accepts(generation) => {
                         if menu_state.open.take().is_some() && attached.is_some()
                             && model.read_with(cx, |model, _| model.debug.game_foreground) {
                             submit_search(paste_state.pick(&search, &list_id, entry_index), &worker, &windows, cx);
                         }
                     }
-                    MenuInput::Ui(SearchMenuEvent::Leave) => menu_state.open = None,
-                    MenuInput::Hook(HookEvent::Mouse(exile_platform::hook::MouseEvent::Wheel { up })) => {
+                    MenuInput::Ui { event: SearchMenuEvent::Leave, generation }
+                        if foreground_epoch.accepts(generation) => menu_state.open = None,
+                    MenuInput::Hook {
+                        event: HookEvent::Mouse(exile_platform::hook::MouseEvent::Wheel { up }),
+                        generation,
+                    } if foreground_epoch.accepts(generation) => {
                         submit_search(paste_state.step(&search, up), &worker, &windows, cx);
                     }
                     _ => {}

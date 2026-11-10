@@ -79,3 +79,62 @@ fn press(state: &mut MenuState, key: ActionKey, search: &SearchStrings) -> MenuE
     assert_eq!(std::fs::read_to_string(&path).unwrap(), exile_core::search_strings::DEFAULT_SEARCH_STRINGS_TOML);
     std::fs::remove_file(path).unwrap();
 }
+
+#[test]
+fn press_before_foreground_loss_and_return_never_submits_or_opens_menu() {
+    use exile_app::omni::ForegroundEpoch;
+    use exile_platform::hook::HookEvent;
+
+    for values in [&["a"][..], &["a", "b"][..]] {
+        for key in [ActionKey::Universal, ActionKey::Omni] {
+            let data = search(values);
+            let epoch = ForegroundEpoch::default();
+            let mut queued = Vec::new();
+            // 훅 펌프가 한 배치를 전달한 뒤 조정 작업이 시작하는 순서를 재현한다.
+            for event in [
+                HookEvent::Action(Action { key, phase: ActionPhase::Press }),
+                HookEvent::Foreground(false),
+                HookEvent::Foreground(true),
+            ] {
+                match event {
+                    HookEvent::Action(action) => queued.push((epoch.current(), action)),
+                    HookEvent::Foreground(on) => epoch.foreground(on),
+                    _ => unreachable!(),
+                }
+            }
+            let mut menu = MenuState::default();
+            let mut submits = 0;
+            for (generation, action) in queued {
+                let effect = epoch.on_action(generation, &mut menu, action, &data);
+                if matches!(effect, MenuEffect::PasteNow { .. }) {
+                    submits += 1;
+                }
+                assert!(matches!(effect, MenuEffect::None));
+            }
+            assert_eq!(submits, 0);
+            assert!(menu.open.is_none());
+        }
+    }
+}
+
+#[test]
+fn press_after_foreground_return_still_pastes_or_opens_menu() {
+    use exile_app::omni::ForegroundEpoch;
+
+    let epoch = ForegroundEpoch::default();
+    let previous = epoch.current();
+    epoch.foreground(false);
+    epoch.foreground(true);
+    assert!(!epoch.accepts(previous));
+    assert!(epoch.accepts(epoch.current()));
+    let mut menu = MenuState::default();
+    let action = Action { key: ActionKey::Universal, phase: ActionPhase::Press };
+    assert!(matches!(
+        epoch.on_action(epoch.current(), &mut menu, action, &search(&["a"])),
+        MenuEffect::PasteNow { entry_index: 0, .. }
+    ));
+    assert!(matches!(
+        epoch.on_action(epoch.current(), &mut menu, action, &search(&["a", "b"])),
+        MenuEffect::Open(MenuRequest::Universal)
+    ));
+}

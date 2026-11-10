@@ -1,5 +1,5 @@
 //! 감지 없는 검색 메뉴 분기와 최신 붙여넣기 세션을 관리한다.
-use std::path::Path;
+use std::{cell::Cell, path::Path};
 use exile_core::{input::{Action, ActionKey, ActionPhase}, search_strings::{Cursor, SearchStrings, DEFAULT_SEARCH_STRINGS_TOML, UNIVERSAL_ID}};
 use crate::{paste::{PasteOutcome, PasteRequest, WheelSession}, session::UiNotice};
 
@@ -12,6 +12,40 @@ pub enum MenuEffect {
     PasteNow { list_id: String, entry_index: usize },
     Notice(UiNotice),
 }
+
+/// 전경 상실 전의 입력이 복귀 뒤 새 붙여넣기로 되살아나지 않게 구별한다.
+#[derive(Default)]
+pub struct ForegroundEpoch(Cell<u64>);
+
+impl ForegroundEpoch {
+    pub fn current(&self) -> u64 {
+        self.0.get()
+    }
+
+    pub fn foreground(&self, on: bool) {
+        if !on {
+            self.0.set(self.current().wrapping_add(1));
+        }
+    }
+
+    pub fn accepts(&self, generation: u64) -> bool {
+        generation == self.current()
+    }
+
+    pub fn on_action(
+        &self,
+        generation: u64,
+        state: &mut MenuState,
+        action: Action,
+        search: &SearchStrings,
+    ) -> MenuEffect {
+        if !self.accepts(generation) {
+            return MenuEffect::None;
+        }
+        on_action(state, action, search)
+    }
+}
+
 pub fn on_action(state: &mut MenuState, action: Action, search: &SearchStrings) -> MenuEffect {
     if action.phase != ActionPhase::Press { return MenuEffect::None; }
     let request = match action.key { ActionKey::Universal => MenuRequest::Universal, ActionKey::Omni => MenuRequest::All, _ => return MenuEffect::None };
