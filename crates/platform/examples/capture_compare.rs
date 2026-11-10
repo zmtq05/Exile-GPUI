@@ -1,19 +1,26 @@
-//! P0-3 캡처 비교. 대상 창을 연 채 시작하고 표본은 저장소 밖에 공개하지 않는다.
+//! P0-3 캡처 비교. 게임 전경에서 단축키로 진행하고 표본은 공개하지 않는다.
 #![cfg(windows)]
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use exile_core::detect::{CaptureContext, CaptureMethod, Image, find, search_region};
 use exile_core::geometry::PhysicalRect;
-use exile_core::settings::Paths;
+use exile_core::settings::{Hotkey, Modifiers, Paths};
 use exile_platform::Hwnd;
 use exile_platform::capture::{
     BitBltCapturer, CaptureError, DxgiDupCapturer, PrintWindowCapturer, WgcCapturer, hdr_active,
 };
 use exile_platform::dpi::{enable_per_monitor_v2, is_per_monitor_v2};
-use exile_platform::game::{client_rect, dpi_scale, find_game};
+use exile_platform::game::{client_rect, dpi_scale, find_game, foreground_pid};
+use exile_platform::keys::resolve;
+use windows::Win32::System::Diagnostics::Debug::MessageBeep;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN, RegisterHotKey,
+    UnregisterHotKey,
+};
+use windows::Win32::UI::WindowsAndMessaging::{GetMessageW, MB_ICONHAND, MB_OK, MSG, WM_HOTKEY};
 
 struct Args {
     id: String,
@@ -22,6 +29,8 @@ struct Args {
     count: u32,
     tolerance: u8,
     methods: Vec<CaptureMethod>,
+    key_name: String,
+    key: Hotkey,
 }
 
 impl Args {
@@ -29,10 +38,12 @@ impl Args {
         let (mut id, mut rect, mut out) = (None, None, None);
         let (mut count, mut tolerance) = (20, 15);
         let mut methods = Vec::with_capacity(4);
+        let mut key_name = "F9".to_string();
+        let mut key = Hotkey::parse(&key_name).expect("기본 단축키");
         while let Some(flag) = args.next() {
             if !matches!(
                 flag.as_str(),
-                "--id" | "--rect" | "--out" | "--count" | "--tolerance" | "--method"
+                "--id" | "--rect" | "--out" | "--count" | "--tolerance" | "--method" | "--key"
             ) {
                 return Err(format!("모르는 인자: {flag}"));
             }
@@ -109,6 +120,11 @@ impl Args {
                         }
                     }
                 }
+                "--key" => {
+                    key = Hotkey::parse(&value)
+                        .map_err(|error| format!("--key {value:?}: {error}"))?;
+                    key_name = value;
+                }
                 _ => unreachable!(),
             }
         }
@@ -127,7 +143,163 @@ impl Args {
             count,
             tolerance,
             methods,
+            key_name,
+            key,
         })
+    }
+}
+
+#[derive(Clone, Copy)]
+enum CaptureStep {
+    Template,
+    Sample { round: u32, open: bool },
+    Done,
+}
+
+impl CaptureStep {
+    fn round(self) -> Option<u32> {
+        match self {
+            Self::Sample { round, .. } => Some(round),
+            _ => None,
+        }
+    }
+
+    fn open(self) -> Option<bool> {
+        match self {
+            Self::Template => Some(true),
+            Self::Sample { open, .. } => Some(open),
+            Self::Done => None,
+        }
+    }
+
+    fn beeps(self) -> u8 {
+        match self.open() {
+            Some(false) => 1,
+            Some(true) => 2,
+            None => 3,
+        }
+    }
+}
+
+fn measurement_steps(count: u32) -> impl Iterator<Item = CaptureStep> {
+    std::iter::once(CaptureStep::Template)
+        .chain(
+            (1..=count)
+                .flat_map(|round| [false, true].map(|open| CaptureStep::Sample { round, open })),
+        )
+        .chain(std::iter::once(CaptureStep::Done))
+}
+
+fn hotkey_modifiers(bits: u8) -> HOT_KEY_MODIFIERS {
+    let mut modifiers = MOD_NOREPEAT;
+    for (bit, modifier) in [
+        (Modifiers::CTRL, MOD_CONTROL),
+        (Modifiers::SHIFT, MOD_SHIFT),
+        (Modifiers::ALT, MOD_ALT),
+        (Modifiers::WIN, MOD_WIN),
+    ] {
+        if bits & bit != 0 {
+            modifiers |= modifier;
+        }
+    }
+    modifiers
+}
+
+fn play_beeps(count: u8) {
+    for index in 0..count {
+        if index != 0 {
+            std::thread::sleep(Duration::from_millis(150));
+        }
+        // SAFETY: 포인터 없이 시스템 알림음을 요청한다.
+        let _ = unsafe { MessageBeep(MB_OK) };
+    }
+}
+
+struct CaptureTrigger<'a> {
+    key_name: &'a str,
+}
+
+impl<'a> CaptureTrigger<'a> {
+    const ID: i32 = 1;
+
+    fn register(key_name: &'a str, key: &Hotkey) -> Result<Self, String> {
+        let resolved = resolve(key).map_err(|error| format!("--key {key_name}: {error}"))?;
+        // SAFETY: 창 없이 현재 메인 스레드에 등록하고 Drop에서 같은 등록을 해제한다.
+        unsafe {
+            RegisterHotKey(
+                None,
+                Self::ID,
+                hotkey_modifiers(resolved.modifiers),
+                u32::from(resolved.vk),
+            )
+        }
+        .map_err(|error| {
+            format!(
+                "단축키 {key_name} 등록 실패: 다른 프로그램이 사용 중일 수 있습니다. --key로 다른 키를 고르세요: {error}"
+            )
+        })?;
+        Ok(Self { key_name })
+    }
+
+    fn wait(&self) -> io::Result<()> {
+        let mut message = MSG::default();
+        loop {
+            // SAFETY: 쓸 수 있는 MSG를 넘기고 현재 스레드의 메시지만 받는다.
+            let result = unsafe { GetMessageW(&mut message, None, 0, 0) };
+            if result.0 == -1 {
+                return Err(io::Error::last_os_error());
+            }
+            if result.0 == 0 {
+                return Err(io::Error::new(
+                    io::ErrorKind::Interrupted,
+                    "단축키 대기가 종료되었습니다",
+                ));
+            }
+            if message.message == WM_HOTKEY && message.wParam.0 == Self::ID as usize {
+                return Ok(());
+            }
+        }
+    }
+
+    fn ensure_foreground(&self, pid: u32) -> io::Result<()> {
+        while foreground_pid() != Some(pid) {
+            // SAFETY: 포인터 없이 시스템 오류음을 요청한다.
+            let _ = unsafe { MessageBeep(MB_ICONHAND) };
+            println!(
+                "게임이 전경이 아니므로 캡처하지 않습니다. 게임으로 돌아가 {}를 다시 누르세요.",
+                self.key_name
+            );
+            io::stdout().flush()?;
+            self.wait()?;
+        }
+        Ok(())
+    }
+
+    fn wait_step(&self, step: CaptureStep, count: u32, pid: u32) -> io::Result<()> {
+        if let Some(round) = step.round() {
+            println!(
+                "{round}/{count}: 창을 {} {}",
+                if step.open() == Some(true) {
+                    "열고"
+                } else {
+                    "닫고"
+                },
+                self.key_name
+            );
+        } else {
+            println!("표본: 게임으로 돌아가 대상 창을 열고 {}", self.key_name);
+        }
+        io::stdout().flush()?;
+        play_beeps(step.beeps());
+        self.wait()?;
+        self.ensure_foreground(pid)
+    }
+}
+
+impl Drop for CaptureTrigger<'_> {
+    fn drop(&mut self) {
+        // SAFETY: 이 메인 스레드에서 성공한 등록만 해제한다.
+        let _ = unsafe { UnregisterHotKey(None, Self::ID) };
     }
 }
 
@@ -279,8 +451,9 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
     {
         return Err("--rect가 게임 클라이언트 밖입니다".into());
     }
+    let trigger = CaptureTrigger::register(&args.key_name, &args.key)?;
     println!(
-        "감지 대상 창이 열린 상태에서 시작합니다. 상인은 이름이 아닌 공통 고정 영역을 고릅니다."
+        "Alt+Tab으로 게임에 돌아가 대상 창을 여세요. 상인은 이름이 아닌 공통 고정 영역을 고릅니다."
     );
     println!("화면 단위 캡처에 콘솔이 겹치지 않게 놓고, 같은 환경과 창 위치를 유지하세요.");
     let region = search_region(args.rect, size);
@@ -289,14 +462,22 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
         y: args.rect.y - region.y,
         ..args.rect
     };
+    let mut steps = measurement_steps(args.count);
+    trigger.wait_step(steps.next().expect("표본 단계"), args.count, game.pid)?;
     let mut runs = Vec::with_capacity(args.methods.len());
     for method in args.methods {
         let start = Instant::now();
-        let first = Capturer::new(method).and_then(|mut capturer| {
+        let capturer = Capturer::new(method);
+        let setup_time = start.elapsed();
+        if capturer.is_ok() {
+            trigger.ensure_foreground(game.pid)?;
+        }
+        let start = Instant::now();
+        let first = capturer.and_then(|mut capturer| {
             let image = capturer.capture(game.hwnd, region)?;
             Ok((capturer, image))
         });
-        let first_ms = start.elapsed().as_secs_f64() * 1000.0;
+        let first_ms = (setup_time + start.elapsed()).as_secs_f64() * 1000.0;
         let folder = args.out.join(method_name(method)).join(&args.id);
         let mut stats = Stats::default();
         let active = match first {
@@ -330,39 +511,38 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
             stats,
         });
     }
-    for round in 1..=args.count {
-        for open in [false, true] {
-            prompt(&format!(
-                "{round}/{}: 창을 {} Enter",
-                args.count,
-                if open { "열고" } else { "닫고" }
-            ))?;
-            for run in &mut runs {
-                let Some((capturer, template)) = &mut run.active else {
-                    continue;
-                };
-                let start = Instant::now();
-                let result = capturer.capture(game.hwnd, region).map(|image| {
-                    let hit = find(template, &image, args.tolerance).is_some();
-                    (image, hit)
-                });
-                let ms = start.elapsed().as_secs_f64() * 1000.0;
-                run.stats
-                    .record(ms, open, result.as_ref().ok().map(|(_, hit)| *hit));
-                match result {
-                    Ok((mut image, _)) => save_png(
-                        &run.folder.join("samples").join(format!(
-                            "{round}-{}.png",
-                            if open { "open" } else { "closed" }
-                        )),
-                        &mut image,
-                    )?,
-                    Err(error) => println!(
-                        "method={} round={round} state={} error={error}",
-                        method_name(run.method),
+    for step in steps {
+        let CaptureStep::Sample { round, open } = step else {
+            play_beeps(step.beeps());
+            continue;
+        };
+        trigger.wait_step(step, args.count, game.pid)?;
+        for run in &mut runs {
+            let Some((capturer, template)) = &mut run.active else {
+                continue;
+            };
+            trigger.ensure_foreground(game.pid)?;
+            let start = Instant::now();
+            let result = capturer.capture(game.hwnd, region).map(|image| {
+                let hit = find(template, &image, args.tolerance).is_some();
+                (image, hit)
+            });
+            let ms = start.elapsed().as_secs_f64() * 1000.0;
+            run.stats
+                .record(ms, open, result.as_ref().ok().map(|(_, hit)| *hit));
+            match result {
+                Ok((mut image, _)) => save_png(
+                    &run.folder.join("samples").join(format!(
+                        "{round}-{}.png",
                         if open { "open" } else { "closed" }
-                    ),
-                }
+                    )),
+                    &mut image,
+                )?,
+                Err(error) => println!(
+                    "method={} round={round} state={} error={error}",
+                    method_name(run.method),
+                    if open { "open" } else { "closed" }
+                ),
             }
         }
     }
@@ -429,6 +609,8 @@ mod tests {
             (3, 4, 10, 12)
         );
         assert_eq!((a.count, a.tolerance), (20, 15));
+        assert_eq!(a.key_name, "F9");
+        assert_eq!(a.key, Hotkey::parse("F9").unwrap());
         assert_eq!(
             a.methods,
             [
@@ -436,6 +618,57 @@ mod tests {
                 CaptureMethod::BitBlt,
                 CaptureMethod::DxgiDuplication,
                 CaptureMethod::GraphicsCapture,
+            ]
+        );
+    }
+
+    #[test]
+    fn accepts_trigger_key_and_reports_invalid_key() {
+        let parsed = args(&[
+            "--id",
+            "vendor",
+            "--rect",
+            "0,0,10,10",
+            "--out",
+            "build/p03",
+            "--key",
+            "Ctrl+F10",
+        ]);
+        assert!(parsed.is_ok(), "{}", parsed.err().unwrap_or_default());
+        let parsed = parsed.unwrap();
+        assert_eq!(parsed.key_name, "Ctrl+F10");
+        assert_eq!(parsed.key, Hotkey::parse("Ctrl+F10").unwrap());
+        for key in ["Foo", "Ctrl+", ""] {
+            let error = args(&[
+                "--id",
+                "vendor",
+                "--rect",
+                "0,0,10,10",
+                "--out",
+                "build/p03",
+                "--key",
+                key,
+            ])
+            .err()
+            .unwrap();
+            assert!(error.contains("--key") && error.contains(key));
+        }
+    }
+
+    #[test]
+    fn steps_start_open_then_alternate_and_end_with_three_beeps() {
+        let steps: Vec<_> = measurement_steps(2)
+            .map(|step| (step.round(), step.open(), step.beeps()))
+            .collect();
+        assert_eq!(
+            steps,
+            [
+                (None, Some(true), 2),
+                (Some(1), Some(false), 1),
+                (Some(1), Some(true), 2),
+                (Some(2), Some(false), 1),
+                (Some(2), Some(true), 2),
+                (None, None, 3),
             ]
         );
     }
