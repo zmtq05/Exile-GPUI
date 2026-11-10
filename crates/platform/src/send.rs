@@ -1,5 +1,6 @@
 //! 게임 검색창의 붙여넣기 키 순서와 주입 입력 실행.
-//! Enter는 실기 관문 전까지 항상 보낸다. 키 누름 직전마다 호출자의 대상 확인을 거친다.
+//! 실기 관문에서 Enter 없이 검색·강조가 적용되고 Enter는 채팅으로 전송함을 확인하여 보내지 않는다.
+//! 키 누름 직전마다 호출자의 대상 확인을 거친다.
 //! 취소, 대상 확인 실패, 송신 실패 시 이 실행이 누른 키를 누른 반대 순서로 뗀다.
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -9,7 +10,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT,
     KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, MAPVK_VK_TO_VSC, MapVirtualKeyW, SendInput,
     VIRTUAL_KEY, VK_CONTROL, VK_DELETE, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_RCONTROL,
-    VK_RETURN, VK_RMENU, VK_RSHIFT, VK_RWIN,
+    VK_RMENU, VK_RSHIFT, VK_RWIN,
 };
 
 use crate::INPUT_MARK;
@@ -38,8 +39,6 @@ pub fn paste_steps(paste_delay_ms: u32) -> Vec<Step> {
         Up(u16::from(b'V')),
         Wait(10),
         Up(VK_CONTROL.0),
-        Down(VK_RETURN.0),
-        Up(VK_RETURN.0),
     ]
 }
 

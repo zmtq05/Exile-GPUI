@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use exile_platform::INPUT_MARK;
 use exile_platform::send::{Step, paste_steps};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    INPUT, INPUT_KEYBOARD, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP,
+    INPUT, INPUT_KEYBOARD, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, VK_RETURN,
 };
 
 #[path = "../src/send.rs"]
@@ -32,10 +32,19 @@ fn paste_steps_match_design_order() {
             Up(0x56),
             Wait(10),
             Up(0x11),
-            Down(0x0D),
-            Up(0x0D),
         ]
     );
+}
+
+#[test]
+fn paste_steps_never_send_enter() {
+    for delay in [0, 100, 250] {
+        assert!(
+            paste_steps(delay).iter().all(|step| {
+                !matches!(step, Step::Down(vk) | Step::Up(vk) if *vk == VK_RETURN.0)
+            })
+        );
+    }
 }
 
 #[test]
@@ -136,10 +145,10 @@ fn already_cancelled_run_sends_nothing() {
 }
 
 #[test]
-fn delete_and_return_have_expected_scans_and_flags() {
+fn delete_and_paste_key_have_expected_scans_and_flags() {
     use execution::Step::{Down, Up};
     reset(None, None);
-    let steps = [Down(0x2E), Up(0x2E), Down(0x0D), Up(0x0D)];
+    let steps = [Down(0x2E), Up(0x2E), Down(0x56), Up(0x56)];
     assert!(CANCEL.with(|cancel| execution::run_with(&steps, cancel, || true, capture)));
     CAPTURE.with_borrow(|state| {
         assert_eq!(
@@ -147,11 +156,11 @@ fn delete_and_return_have_expected_scans_and_flags() {
             vec![
                 (0x2E, false, true),
                 (0x2E, true, true),
-                (0x0D, false, false),
-                (0x0D, true, false),
+                (0x56, false, false),
+                (0x56, true, false),
             ]
         );
-        assert_eq!(state.scans, vec![0x53, 0x53, 0x1C, 0x1C]);
+        assert_eq!(state.scans, vec![0x53, 0x53, 0x2F, 0x2F]);
     });
 }
 
@@ -256,7 +265,7 @@ fn lost_target_before_key_down_stops_and_releases_in_reverse() {
     });
 }
 
-// 실제 붙여넣기 순서에서 Delete나 Enter 직전에 전경을 잃으면 그 키부터 보내지 않는다.
+// 실제 붙여넣기 순서에서 Delete나 Ctrl+V 직전에 전경을 잃으면 그 키부터 보내지 않는다.
 #[test]
 fn lost_target_in_paste_sequence_sends_no_later_key() {
     let before_delete = vec![
@@ -265,19 +274,15 @@ fn lost_target_in_paste_sequence_sends_no_later_key() {
         (0x46, true, false),
         (0x11, true, false),
     ];
-    let before_enter = vec![
+    let before_paste = vec![
         (0x11, false, false),
         (0x46, false, false),
         (0x46, true, false),
         (0x11, true, false),
         (0x2E, false, true),
         (0x2E, true, true),
-        (0x11, false, false),
-        (0x56, false, false),
-        (0x56, true, false),
-        (0x11, true, false),
     ];
-    for (lost_at, expected) in [(3, before_delete), (6, before_enter)] {
+    for (lost_at, expected) in [(3, before_delete), (4, before_paste)] {
         reset(None, None);
         let mut checks = 0;
         let sent = CANCEL.with(|cancel| {
