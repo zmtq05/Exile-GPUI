@@ -23,6 +23,7 @@
 //! 저장 전 개인정보 표시를 먼저 확인하며 표시가 있으면 원문을 읽지 않는다.
 //! 개인정보 Saved의 조건부 복원은 비우기만 한다. 파일 목록과 HTML 등은 보존하지 않는다.
 //! 외부 개인정보는 읽기와 복원 비교에서도 읽지 않는다. 닫기 후 번호와 쓰기 표시가 모두 같아야 예외다.
+//! 우리 텍스트를 쓰다가 비운 뒤 실패하면 같은 열기 구간에서 저장 내용을 다시 게시한 뒤 닫는다.
 
 use std::collections::hash_map::RandomState;
 use std::hash::BuildHasher;
@@ -50,8 +51,15 @@ use windows::core::{Owned, w};
 pub enum ClipboardError {
     #[error("클립보드를 열 수 없습니다")]
     Open,
+    /// 클립보드에 쓰지 못했다. 우리 텍스트 쓰기에서는 비우기 전에 실패했다는 뜻이며 클립보드는 그대로다.
     #[error("클립보드에 쓸 수 없습니다")]
     Write,
+    /// 비운 뒤 게시에 실패해 같은 열기 구간에서 저장 내용을 다시 게시했다.
+    #[error("클립보드에 쓰지 못해 원래 내용을 되돌렸습니다")]
+    RolledBack,
+    /// 비운 뒤 게시와 되돌리기가 모두 실패했다. 원래 내용이 사라졌을 수 있다.
+    #[error("클립보드에 쓰지 못했고 원래 내용도 되돌리지 못했습니다")]
+    MutatedNotRestored,
     #[error("텍스트 게시 후 클립보드 쓰기를 마칠 수 없습니다")]
     PublishedWrite,
     #[error("클립보드를 읽을 수 없습니다")]
@@ -170,8 +178,10 @@ pub enum Restore {
 }
 
 /// 텍스트보다 개인정보 표시를 먼저 게시한다. 표시 실패는 쓰기 실패다.
+/// 비우기 전 실패는 `Write`이며 클립보드는 그대로다. 비운 뒤 게시가 실패하면 같은 열기 구간에서
+/// `saved`를 다시 게시해 `RolledBack`을, 되돌리기도 실패하면 `MutatedNotRestored`를 돌려준다.
 /// 오류의 `text_was_published`가 참이면 호출자는 대기 후 조건부 복원을 시도해야 한다.
-pub fn set_private_text(text: &str) -> Result<(), ClipboardError> {
+pub fn set_private_text(saved: &Saved, text: &str) -> Result<(), ClipboardError> {
     let text = unicode_text(text)?;
     if FORMATS.contains(&0) {
         return Err(ClipboardError::Write);
@@ -181,15 +191,19 @@ pub fn set_private_text(text: &str) -> Result<(), ClipboardError> {
     let cloud = allocate(&[0u32])?;
     let write = NEXT_WRITE.fetch_add(1, Ordering::Relaxed);
     let identity = allocate(&[*PROCESS_COOKIE, write])?;
-    let open = Clipboard::open()?;
+    let mut open = Clipboard::open()?;
     OUR_WRITE.store(0, Ordering::Relaxed);
     OUR_SEQUENCE.store(0, Ordering::Relaxed);
-    // SAFETY: 이 스레드가 유효한 소유 창으로 클립보드를 열었다.
-    unsafe { EmptyClipboard() }.map_err(|_| ClipboardError::Write)?;
-    publish(FORMATS[1], history)?;
-    publish(FORMATS[2], cloud)?;
-    publish(FORMATS[3], identity)?;
-    publish(CF_UNICODETEXT.0.into(), text)?;
+    replace(
+        &mut open,
+        saved,
+        [
+            (FORMATS[1], history),
+            (FORMATS[2], cloud),
+            (FORMATS[3], identity),
+            (CF_UNICODETEXT.0.into(), text),
+        ],
+    )?;
     OUR_WRITE.store(write, Ordering::Relaxed);
     // SAFETY: 쓰기부터 계속 열어 둔 클립보드에서 방금 게시한 메모리 핸들만 조회한다.
     let expected = unsafe { GetClipboardData(CF_UNICODETEXT.0.into()) }
@@ -197,6 +211,56 @@ pub fn set_private_text(text: &str) -> Result<(), ClipboardError> {
     open.finish_write(expected)
         .map_err(|_| ClipboardError::PublishedWrite)?;
     Ok(())
+}
+
+/// 열린 클립보드 한 구간에서 하는 쓰기. 실패를 넣는 시험은 가짜를 쓴다.
+trait Board {
+    type Memory;
+    fn empty(&mut self) -> bool;
+    fn publish(&mut self, format: u32, memory: Self::Memory) -> bool;
+    /// 저장한 원문을 새 메모리에 복사해 게시한다.
+    fn republish_text(&mut self, text: &[u16]) -> bool;
+    fn republish_dib(&mut self, dib: &[u8]) -> bool;
+}
+
+/// 비운 뒤 우리 형식을 차례로 게시한다. 비우기 전 실패는 그대로 둔 것이다.
+/// 비운 뒤 실패하면 닫기 전에 같은 구간에서 `saved`를 되돌린다.
+fn replace<B: Board>(
+    board: &mut B,
+    saved: &Saved,
+    ours: [(u32, B::Memory); 4],
+) -> Result<(), ClipboardError> {
+    if !board.empty() {
+        return Err(ClipboardError::Write);
+    }
+    for (format, memory) in ours {
+        if !board.publish(format, memory) {
+            return Err(roll_back(board, saved));
+        }
+    }
+    Ok(())
+}
+
+/// 다시 비우고 저장한 형식을 게시한다. 개인정보 Saved는 원문이 없으므로 조건부 복원처럼 비우기만 한다.
+/// 다시 비우지 못하면 남은 우리 표시와 섞지 않도록 게시하지 않는다. 한 형식이 실패해도 다른 형식은 게시한다.
+/// 되돌릴 메모리는 이 드문 경로에서만 준비하며 그 실패도 되돌리기 실패다.
+fn roll_back(board: &mut impl Board, saved: &Saved) -> ClipboardError {
+    if !board.empty() {
+        return ClipboardError::MutatedNotRestored;
+    }
+    let text = saved
+        .text
+        .as_deref()
+        .is_none_or(|text| board.republish_text(text));
+    let dib = saved
+        .dib
+        .as_deref()
+        .is_none_or(|dib| board.republish_dib(dib));
+    if text && dib {
+        ClipboardError::RolledBack
+    } else {
+        ClipboardError::MutatedNotRestored
+    }
 }
 
 /// CF_UNICODETEXT는 첫 NUL에서 끝난다. NUL이 든 텍스트는 잘린 채 붙고 복원 비교도 어긋나므로
@@ -348,6 +412,30 @@ impl Drop for Clipboard {
         }
     }
 }
+impl Board for Clipboard {
+    type Memory = Owned<HGLOBAL>;
+
+    fn empty(&mut self) -> bool {
+        // SAFETY: 이 스레드가 유효한 소유 창으로 연 클립보드다.
+        unsafe { EmptyClipboard() }.is_ok()
+    }
+
+    fn publish(&mut self, format: u32, memory: Owned<HGLOBAL>) -> bool {
+        publish(format, memory).is_ok()
+    }
+
+    fn republish_text(&mut self, text: &[u16]) -> bool {
+        allocate(text)
+            .and_then(|memory| publish(CF_UNICODETEXT.0.into(), memory))
+            .is_ok()
+    }
+
+    fn republish_dib(&mut self, dib: &[u8]) -> bool {
+        allocate(dib)
+            .and_then(|memory| publish(CF_DIBV5.0.into(), memory))
+            .is_ok()
+    }
+}
 
 fn present(format: u32) -> bool {
     // SAFETY: 등록된 형식이나 표준 형식의 존재 여부만 조회한다.
@@ -476,5 +564,170 @@ mod tests {
             assert!(matches!(unicode_text(text), Err(ClipboardError::Write)));
         }
         assert_eq!(unicode_text("가a").unwrap(), [0xAC00, 0x61, 0]);
+    }
+
+    #[derive(Debug, PartialEq)]
+    enum Op {
+        Empty,
+        Publish(u32),
+        Text(Vec<u16>),
+        Dib(Vec<u8>),
+    }
+
+    /// 지정한 순번의 연산을 실패시키며 연산을 기록하는 열린 클립보드.
+    struct FakeBoard {
+        ops: Vec<Op>,
+        fail: Vec<usize>,
+    }
+
+    impl FakeBoard {
+        fn failing(fail: &[usize]) -> Self {
+            Self {
+                ops: Vec::new(),
+                fail: fail.to_vec(),
+            }
+        }
+
+        fn step(&mut self, op: Op) -> bool {
+            let ok = !self.fail.contains(&self.ops.len());
+            self.ops.push(op);
+            ok
+        }
+    }
+
+    impl Board for FakeBoard {
+        type Memory = ();
+
+        fn empty(&mut self) -> bool {
+            self.step(Op::Empty)
+        }
+
+        fn publish(&mut self, format: u32, _: ()) -> bool {
+            self.step(Op::Publish(format))
+        }
+
+        fn republish_text(&mut self, text: &[u16]) -> bool {
+            self.step(Op::Text(text.to_vec()))
+        }
+
+        fn republish_dib(&mut self, dib: &[u8]) -> bool {
+            self.step(Op::Dib(dib.to_vec()))
+        }
+    }
+
+    // 기록, 클라우드, 식별 표시 형식 번호는 실행마다 등록되므로 시험용 번호를 쓴다.
+    const OURS: [(u32, ()); 4] = [(101, ()), (102, ()), (103, ()), (13, ())];
+
+    fn public() -> Saved {
+        Saved {
+            text: Some(vec![0x41, 0xAC00, 0]),
+            dib: Some(vec![124, 0, 0, 0, 7]),
+            private: false,
+        }
+    }
+
+    #[test]
+    fn write_publishes_marks_before_text() {
+        let mut board = FakeBoard::failing(&[]);
+        assert!(replace(&mut board, &public(), OURS).is_ok());
+        assert_eq!(
+            board.ops,
+            [
+                Op::Empty,
+                Op::Publish(101),
+                Op::Publish(102),
+                Op::Publish(103),
+                Op::Publish(13)
+            ]
+        );
+    }
+
+    #[test]
+    fn failed_empty_leaves_clipboard_untouched() {
+        let mut board = FakeBoard::failing(&[0]);
+        assert!(matches!(
+            replace(&mut board, &public(), OURS),
+            Err(ClipboardError::Write)
+        ));
+        assert_eq!(board.ops, [Op::Empty]);
+    }
+
+    // 비운 뒤 어느 게시가 실패해도 같은 열기 구간에서 다시 비우고 저장 내용을 게시한다.
+    #[test]
+    fn failure_after_empty_republishes_saved_formats() {
+        for (fail, attempted) in [
+            (1, &[101][..]),
+            (2, &[101, 102][..]),
+            (3, &[101, 102, 103][..]),
+            (4, &[101, 102, 103, 13][..]),
+        ] {
+            let mut board = FakeBoard::failing(&[fail]);
+            assert!(
+                matches!(
+                    replace(&mut board, &public(), OURS),
+                    Err(ClipboardError::RolledBack)
+                ),
+                "{fail}"
+            );
+            let mut expected = vec![Op::Empty];
+            expected.extend(attempted.iter().map(|&format| Op::Publish(format)));
+            expected.extend([
+                Op::Empty,
+                Op::Text(vec![0x41, 0xAC00, 0]),
+                Op::Dib(vec![124, 0, 0, 0, 7]),
+            ]);
+            assert_eq!(board.ops, expected, "{fail}");
+        }
+    }
+
+    #[test]
+    fn failed_rollback_reports_mutated_clipboard() {
+        // 다시 비우지 못하면 우리 표시 위에 저장 내용을 섞어 게시하지 않는다.
+        let mut board = FakeBoard::failing(&[2, 3]);
+        assert!(matches!(
+            replace(&mut board, &public(), OURS),
+            Err(ClipboardError::MutatedNotRestored)
+        ));
+        assert_eq!(
+            board.ops,
+            [Op::Empty, Op::Publish(101), Op::Publish(102), Op::Empty]
+        );
+        // 텍스트를 되돌리지 못해도 이미지는 되돌린다.
+        let mut board = FakeBoard::failing(&[1, 3]);
+        assert!(matches!(
+            replace(&mut board, &public(), OURS),
+            Err(ClipboardError::MutatedNotRestored)
+        ));
+        assert_eq!(
+            board.ops,
+            [
+                Op::Empty,
+                Op::Publish(101),
+                Op::Empty,
+                Op::Text(vec![0x41, 0xAC00, 0]),
+                Op::Dib(vec![124, 0, 0, 0, 7])
+            ]
+        );
+    }
+
+    // 개인정보 원문은 저장하지 않았으므로 조건부 복원처럼 비우기만 한다.
+    #[test]
+    fn private_rollback_only_empties() {
+        let mut board = FakeBoard::failing(&[4]);
+        assert!(matches!(
+            replace(&mut board, &Saved::private(), OURS),
+            Err(ClipboardError::RolledBack)
+        ));
+        assert_eq!(
+            board.ops,
+            [
+                Op::Empty,
+                Op::Publish(101),
+                Op::Publish(102),
+                Op::Publish(103),
+                Op::Publish(13),
+                Op::Empty
+            ]
+        );
     }
 }

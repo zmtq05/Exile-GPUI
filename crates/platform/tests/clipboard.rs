@@ -21,12 +21,15 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{Owned, PCWSTR, w};
 
 // 원문이나 Win32 API 없이 작업자가 복원 경로를 선택할 오류 정보를 검사한다.
+// 되돌리기 오류는 텍스트를 게시하지 않았으므로 대기와 조건부 복원 대상이 아니다.
 #[test]
 fn write_error_preserves_publication_state() {
     assert!(ClipboardError::PublishedWrite.text_was_published());
     for error in [
         ClipboardError::Open,
         ClipboardError::Write,
+        ClipboardError::RolledBack,
+        ClipboardError::MutatedNotRestored,
         ClipboardError::Read,
     ] {
         assert!(!error.text_was_published());
@@ -106,7 +109,7 @@ fn write_public(text: &str) {
 struct Original(Saved);
 impl Drop for Original {
     fn drop(&mut self) {
-        set_private_text("clipboard-test-cleanup").expect("시험 종료 쓰기");
+        set_private_text(&self.0, "clipboard-test-cleanup").expect("시험 종료 쓰기");
         restore_if_unchanged(&self.0, "clipboard-test-cleanup").expect("시험 시작 내용 복원");
     }
 }
@@ -170,7 +173,7 @@ fn round_trip_restores_text() {
     let saved = Saved::capture().unwrap();
     assert!(!saved.is_private());
     let before = sequence();
-    set_private_text("우리 내용").unwrap();
+    set_private_text(&saved, "우리 내용").unwrap();
     assert_ne!(sequence(), before);
     assert_eq!(read_text().as_deref(), Some("우리 내용"));
     assert_eq!(
@@ -182,7 +185,7 @@ fn round_trip_restores_text() {
 fn restore_skipped_when_clipboard_changed() {
     write_public("이전 내용");
     let saved = Saved::capture().unwrap();
-    set_private_text("우리 내용").unwrap();
+    set_private_text(&saved, "우리 내용").unwrap();
     write_public("사용자가 바꾼 내용");
     assert_eq!(
         restore_if_unchanged(&saved, "우리 내용").unwrap(),
@@ -193,7 +196,7 @@ fn restore_skipped_when_clipboard_changed() {
 fn same_public_text_does_not_authorize_restore() {
     write_public("이전 내용");
     let saved = Saved::capture().unwrap();
-    set_private_text("같은 문자열").unwrap();
+    set_private_text(&saved, "같은 문자열").unwrap();
     write_public("같은 문자열");
     let copied = sequence();
     assert_eq!(
@@ -211,7 +214,7 @@ fn external_private_text_is_not_read() {
     ] {
         write_public("이전 내용");
         let saved = Saved::capture().unwrap();
-        set_private_text("우리 내용").unwrap();
+        set_private_text(&saved, "우리 내용").unwrap();
         // 동일한 원문이어도 외부의 새 개인정보 내용이면 읽거나 복원하지 않는다.
         write_public("우리 내용");
         {
@@ -243,7 +246,7 @@ fn preserved_private_identity_does_not_authorize_read() {
     for external in ["외부의 비밀 시험 내용", "우리 내용"] {
         write_public("이전 내용");
         let saved = Saved::capture().unwrap();
-        set_private_text("우리 내용").unwrap();
+        set_private_text(&saved, "우리 내용").unwrap();
         let ours = sequence();
         // 유효한 식별 표시와 두 제외 표시를 그대로 둔 채 외부 작성자가 텍스트만 바꾼다.
         {
@@ -292,7 +295,7 @@ fn private_clipboard_not_saved() {
         }
         let saved = Saved::capture().unwrap();
         assert!(saved.is_private());
-        set_private_text("우리 내용").unwrap();
+        set_private_text(&saved, "우리 내용").unwrap();
         assert_eq!(
             restore_if_unchanged(&saved, "우리 내용").unwrap(),
             Restore::Restored
@@ -310,7 +313,7 @@ fn private_clipboard_not_saved() {
     assert!(!Saved::capture().unwrap().is_private());
 }
 fn set_private_text_marks_history_exclusion() {
-    set_private_text("시험 문자열").unwrap();
+    set_private_text(&Saved::capture().unwrap(), "시험 문자열").unwrap();
     let _open = Clipboard::open();
     for name in ["CanIncludeInClipboardHistory", "CanUploadToCloudClipboard"] {
         unsafe {
@@ -340,7 +343,7 @@ fn dibv5_round_trip() {
         put(CF_DIBV5.0.into(), &dib);
     }
     let saved = Saved::capture().unwrap();
-    set_private_text("우리 내용").unwrap();
+    set_private_text(&saved, "우리 내용").unwrap();
     assert_eq!(
         restore_if_unchanged(&saved, "우리 내용").unwrap(),
         Restore::Restored

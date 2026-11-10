@@ -66,7 +66,7 @@ impl PasteBackend for Fake {
             Ok(())
         }
     }
-    fn set_text(&mut self, text: &str) -> Result<(), SetTextError> {
+    fn set_text(&mut self, _: &(), text: &str) -> Result<(), SetTextError> {
         self.record(Call::Set(text.into()));
         if let Some((entered, release)) = self.set_blocked.take() {
             entered.send(()).unwrap();
