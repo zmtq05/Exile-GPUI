@@ -7,6 +7,7 @@ pub struct AppDirs {
     pub slots: PathBuf,
     pub logs: PathBuf,
     pub settings_file: PathBuf,
+    pub search_strings_file: PathBuf,
 }
 
 impl AppDirs {
@@ -20,6 +21,7 @@ impl AppDirs {
             slots: home.join("state").join("slots"),
             logs: home.join("logs"),
             settings_file: home.join("settings.toml"),
+            search_strings_file: home.join("search_strings.toml"),
             home,
         })
     }

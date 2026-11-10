@@ -13,7 +13,8 @@ use exile_core::{
     datapack::DataPack,
     geometry::{PhysicalRect, clamp_into},
     guide::sources::{load_guide, resolve_all},
-    input::build_tables,
+    input::{build_tables, Mode},
+    search_strings::SearchStrings,
     paths,
     settings::{DEFAULT_SETTINGS_TOML, Settings},
     state::{AppState, Loaded, SlotState, load_or_default, save_atomic, slot_path, to_json_bytes},
@@ -24,6 +25,7 @@ use exile_platform::{
     hook::{GameTarget, HookEvent, HookHandle, HookThread, tick_ms},
     instance::{message_box, open_folder, single_instance},
     log_reader::{LogMessage, LogReader, LogReaderHandle},
+    mouse_pos::cursor_physical,
     window::{self, WindowMode},
 };
 use gpui::{App, AppContext as _, AsyncApp, Entity, Task, WindowHandle};
@@ -36,6 +38,9 @@ use crate::{
     session::{Session, UiNotice},
     tray::{Tray, TrayCommand},
     ui::{DebugPanel, DebugState, GuidePanel, SessionModel, ToastView},
+    omni::{self, MenuEffect, MenuState, PasteState},
+    paste::{PasteRequest, PasteWorker, Win32Backend},
+    ui::search_menu::{SearchMenu, SearchMenuEvent, rows_for},
 };
 
 fn panel_rects(state: &AppState, client: PhysicalRect) -> [PhysicalRect; 3] {
@@ -113,9 +118,9 @@ fn load_settings(path: &Path, notices: &mut Vec<UiNotice>) -> Settings {
     }
 }
 
-fn panel_visibility(attached: bool, foreground: bool, debug: bool, nonempty: bool) -> [bool; 3] {
+fn panel_visibility(attached: bool, foreground: bool, debug: bool, nonempty: bool, menu_open: bool) -> [bool; 4] {
     let visible = attached && foreground;
-    [visible, visible && debug, visible && nonempty]
+    [visible, visible && debug, visible && nonempty, visible && menu_open]
 }
 
 /// 시작 오류는 진입점에서 메시지 상자로 표시한다.
@@ -136,6 +141,8 @@ pub fn run() -> Result<()> {
         std::fs::write(&dirs.settings_file, DEFAULT_SETTINGS_TOML)?;
     }
     let settings = load_settings(&dirs.settings_file, &mut startup_notices);
+    let (search, search_notice) = omni::load_search_strings(&dirs.search_strings_file);
+    startup_notices.extend(search_notice);
     let exe = std::env::current_exe()?;
     let pack_dir = paths::datapack_dir(
         &settings.paths.datapack_dir,
@@ -167,7 +174,7 @@ pub fn run() -> Result<()> {
     let session = Session::new(pack, guide, slot_no, slot.value, slot.writable, &settings)
         .map_err(|notice| anyhow::anyhow!(notice.text))?;
     gpui_platform::application().run(move |cx| {
-        if let Err(error) = start(cx, dirs, settings, app_state, session, startup_notices) {
+        if let Err(error) = start(cx, dirs, settings, search, app_state, session, startup_notices) {
             message_box(&format!("{error:#}"));
             cx.quit();
         }
@@ -176,8 +183,9 @@ pub fn run() -> Result<()> {
 }
 
 struct Windows {
-    hwnds: [Hwnd; 3],
+    hwnds: [Hwnd; 4],
     toast: WindowHandle<ToastView>,
+    menu_rect: PhysicalRect,
 }
 
 impl Windows {
@@ -189,7 +197,8 @@ impl Windows {
     // cx.spawn 전경 작업에서만 호출한다. hide가 줄인 크기를 표시 전에 복원한다.
     // panel_rects/place는 물리 픽셀이므로 DPI 배율을 다시 곱하지 않는다.
     fn show_panel(&self, index: usize, state: &AppState, client: PhysicalRect, _scale: f32) {
-        window::place(self.hwnds[index], panel_rects(state, client)[index]);
+        let rect = if index == 3 { self.menu_rect } else { panel_rects(state, client)[index] };
+        window::place(self.hwnds[index], rect);
         window::flush_deferred();
         window::show(self.hwnds[index]);
     }
@@ -203,10 +212,17 @@ impl Windows {
 }
 
 fn push_notice(windows: &Windows, notice: UiNotice, cx: &mut AsyncApp) {
-    log::warn!("알림: {}", notice.text);
+    // 알림 원문에는 사용자 파일 진단이 있으므로 로그에는 키만 쓴다.
+    log::warn!("알림 key={}", notice.key);
     if let Err(error) = windows
         .toast
-        .update(cx, |view, _, cx| view.push_notice(notice, cx))
+        .update(cx, |view, _, cx| {
+            if notice.key == "wheel" || notice.key == "paste" {
+                view.replace_notice(notice, cx);
+            } else {
+                view.push_notice(notice, cx);
+            }
+        })
     {
         log::error!("알림 창 갱신 실패: {error}");
     }
@@ -254,16 +270,67 @@ impl Attached {
     }
 }
 
+enum MenuInput {
+    Hook { event: HookEvent, generation: u64 },
+    Ui { event: SearchMenuEvent, generation: u64 },
+}
+
+fn clear_search(paste: &mut PasteState, windows: &Windows, hook: Option<&HookHandle>, cx: &mut AsyncApp) {
+    paste.clear();
+    if let Some(hook) = hook {
+        hook.set_mode(Mode::Default);
+    }
+    let _ = windows.toast.update(cx, |view, _, cx| view.remove_notice("wheel", cx));
+}
+
+fn submit_search(request: Option<Result<PasteRequest, UiNotice>>, worker: &PasteWorker, windows: &Windows, cx: &mut AsyncApp) {
+    match request {
+        Some(Ok(request)) => worker.submit(request),
+        Some(Err(notice)) => push_notice(windows, notice, cx),
+        None => {}
+    }
+}
+
+fn menu_rect(client: PhysicalRect) -> PhysicalRect {
+    let cursor = cursor_physical();
+    clamp_into(PhysicalRect {
+        x: cursor.map_or(client.x, |p| p.x).saturating_add(12),
+        y: cursor.map_or(client.y, |p| p.y).saturating_add(12),
+        width: 360,
+        height: 480,
+    }, client)
+}
+
 fn hook_pump(
     cx: &mut App,
     model: Entity<SessionModel>,
     rx: async_channel::Receiver<HookEvent>,
+    menu_tx: async_channel::Sender<MenuInput>,
+    paste_worker: Rc<PasteWorker>,
+    foreground_epoch: Rc<omni::ForegroundEpoch>,
 ) -> Task<()> {
     cx.spawn(async move |cx| {
         while let Ok(first) = rx.recv().await {
             let force_redraw = model.update(cx, |model, cx| {
                 let mut event = Some(first);
                 while let Some(next) = event {
+                    match next {
+                        HookEvent::Foreground(on) => {
+                            foreground_epoch.foreground(on);
+                            paste_worker.set_foreground(on);
+                            let _ = menu_tx.try_send(MenuInput::Hook {
+                                event: next,
+                                generation: foreground_epoch.current(),
+                            });
+                        }
+                        HookEvent::Action(_) | HookEvent::Mouse(_) | HookEvent::ModeEnded(_) => {
+                            let _ = menu_tx.try_send(MenuInput::Hook {
+                                event: next,
+                                generation: foreground_epoch.current(),
+                            });
+                        }
+                        HookEvent::Record(_) => {}
+                    }
                     match next {
                         HookEvent::Action(action) => {
                             model.session.apply_action(action, tick_ms());
@@ -353,6 +420,7 @@ fn start(
     cx: &mut App,
     dirs: AppDirs,
     settings: Settings,
+    search: SearchStrings,
     app_state: Loaded<AppState>,
     session: Session,
     startup_notices: Vec<UiNotice>,
@@ -380,9 +448,29 @@ fn start(
         open_overlay(cx, WindowMode::Interactive, initial, 1.0, false, |_, cx| {
             ToastView::new(model.clone(), cx)
         })?;
-    let windows = Windows {
-        hwnds: [guide_hwnd, debug_hwnd, toast_hwnd],
+    let (menu_tx, menu_rx) = async_channel::unbounded();
+    let ui_tx = menu_tx.clone();
+    let foreground_epoch = Rc::new(omni::ForegroundEpoch::default());
+    let ui_epoch = foreground_epoch.clone();
+    let mut menu_entity = None;
+    let (_, menu_hwnd) = open_overlay(cx, WindowMode::Interactive, initial, 1.0, false, |_, cx| {
+        menu_entity = Some(cx.entity());
+        SearchMenu::default()
+    })?;
+    let menu = menu_entity.expect("검색 메뉴 엔티티");
+    let menu_subscription = cx.subscribe(&menu, move |_, event: &SearchMenuEvent, _| {
+        let _ = ui_tx.try_send(MenuInput::Ui {
+            event: event.clone(),
+            generation: ui_epoch.current(),
+        });
+    });
+    let (worker, outcomes) = PasteWorker::start(Win32Backend, settings.timing.paste_delay_ms);
+    worker.set_foreground(false);
+    let worker = Rc::new(worker);
+    let mut windows = Windows {
+        hwnds: [guide_hwnd, debug_hwnd, toast_hwnd, menu_hwnd],
         toast,
+        menu_rect: initial,
     };
     let (done_tx, done_rx) = async_channel::unbounded();
     let queue = Rc::new(RefCell::new(Some(SaveQueue::start(done_tx))));
@@ -401,8 +489,11 @@ fn start(
     cx.spawn(async move |cx| {
         // 구독과 저장 작업자의 수명은 앱 조정 작업에 묶는다.
         let _observer = observer;
+        let _menu_subscription = menu_subscription;
+        let mut menu_state = MenuState::default();
+        let mut paste_state = PasteState::default();
         let mut attached: Option<Attached> = None;
-        let mut shown = [false; 3];
+        let mut shown = [false; 4];
         let mut debug = settings.debug.panel;
         let mut paused = false;
         let mut next_search = Instant::now();
@@ -458,9 +549,13 @@ fn start(
             }
             if quit {
                 windows.hide();
+                worker.set_foreground(false);
+                clear_search(&mut paste_state, &windows, attached.as_ref().and_then(|a| a.hook.as_ref()), cx);
                 if let Some(current) = attached.take() {
                     current.stop(cx).await;
                 }
+                let worker = Rc::try_unwrap(worker).ok().expect("훅 펌프 종료 후 붙여넣기 작업자");
+                cx.background_executor().spawn(async move { worker.stop(); }).await;
                 model.update(cx, |model, _| {
                     if let Some(bytes) = model.session.final_slot_save()
                         && let Some(queue) = queue.borrow().as_ref()
@@ -517,8 +612,14 @@ fn start(
                 let current = attached.as_mut().expect("attached");
                 if !game::is_alive(&current.game) {
                     windows.hide();
-                    shown = [false; 3];
+                    shown = [false; 4];
+                    worker.set_foreground(false);
+                    menu_state.open = None;
+                    clear_search(&mut paste_state, &windows, current.hook.as_ref(), cx);
                     attached.take().expect("attached").stop(cx).await;
+                    // 종료 중 펌프가 비운 옛 연결의 입력도 모두 무효화한다.
+                    foreground_epoch.foreground(false);
+                    worker.set_foreground(false);
                     model.update(cx, |model, cx| {
                         model.debug.game_foreground = false;
                         model.debug.stats = None;
@@ -586,7 +687,10 @@ fn start(
                                 current.hook = Some(hook);
                                 current
                                     .pumps
-                                    .push(cx.update(|cx| hook_pump(cx, model.clone(), rx)));
+                                    .push(cx.update(|cx| hook_pump(
+                                        cx, model.clone(), rx, menu_tx.clone(), worker.clone(),
+                                        foreground_epoch.clone(),
+                                    )));
                             }
                             Err(error) => push_notice(
                                 &windows,
@@ -630,6 +734,7 @@ fn start(
                             game::foreground_pid() == Some(current.game.pid);
                         cx.notify();
                     });
+                    worker.set_foreground(model.read_with(cx, |model, _| model.debug.game_foreground));
                     log::info!(
                         "game attached pid={} rect={rect:?} scale={scale} log={}",
                         current.game.pid,
@@ -639,13 +744,72 @@ fn start(
                     next_check = now + Duration::from_millis(250);
                 }
             }
+            while let Ok(event) = menu_rx.try_recv() {
+                let hook = attached.as_ref().and_then(|a| a.hook.as_ref());
+                match event {
+                    MenuInput::Hook { event: HookEvent::Foreground(false), .. } => {
+                        menu_state.open = None;
+                        clear_search(&mut paste_state, &windows, hook, cx);
+                    }
+                    MenuInput::Hook { event: HookEvent::ModeEnded(Mode::Wheel), .. } => {
+                        clear_search(&mut paste_state, &windows, None, cx);
+                    }
+                    MenuInput::Hook { event: HookEvent::Action(action), generation } if attached.is_some()
+                        && model.read_with(cx, |model, _| model.debug.game_foreground) => {
+                        match foreground_epoch.on_action(generation, &mut menu_state, action, &search) {
+                            MenuEffect::Open(request) => {
+                                clear_search(&mut paste_state, &windows, hook, cx);
+                                windows.menu_rect = menu_rect(attached.as_ref().expect("연결").rect);
+                                cx.update(|cx| request_place(cx, menu_hwnd, windows.menu_rect));
+                                menu.update(cx, |view, cx| view.set_rows(rows_for(&request, &search), cx));
+                            }
+                            MenuEffect::PasteNow { list_id, entry_index } => {
+                                clear_search(&mut paste_state, &windows, hook, cx);
+                                submit_search(paste_state.pick(&search, &list_id, entry_index), &worker, &windows, cx);
+                            }
+                            MenuEffect::Notice(notice) => push_notice(&windows, notice, cx),
+                            MenuEffect::Close | MenuEffect::None => {}
+                        }
+                    }
+                    MenuInput::Ui { event: SearchMenuEvent::Pick { list_id, entry_index }, generation }
+                        if foreground_epoch.accepts(generation) => {
+                        if menu_state.open.take().is_some() && attached.is_some()
+                            && model.read_with(cx, |model, _| model.debug.game_foreground) {
+                            submit_search(paste_state.pick(&search, &list_id, entry_index), &worker, &windows, cx);
+                        }
+                    }
+                    MenuInput::Ui { event: SearchMenuEvent::Leave, generation }
+                        if foreground_epoch.accepts(generation) => menu_state.open = None,
+                    MenuInput::Hook {
+                        event: HookEvent::Mouse(exile_platform::hook::MouseEvent::Wheel { up }),
+                        generation,
+                    } if foreground_epoch.accepts(generation) => {
+                        submit_search(paste_state.step(&search, up), &worker, &windows, cx);
+                    }
+                    _ => {}
+                }
+            }
+            while let Ok(outcome) = outcomes.try_recv() {
+                let was_wheel = paste_state.wheel.is_some();
+                if let Some(notice) = paste_state.outcome(outcome, &search) {
+                    if !was_wheel && paste_state.wheel.is_some() {
+                        if let Some(hook) = attached.as_ref().and_then(|a| a.hook.as_ref()) {
+                            hook.set_mode(Mode::Wheel);
+                        } else {
+                            paste_state.clear();
+                            continue;
+                        }
+                    }
+                    push_notice(&windows, notice, cx);
+                }
+            }
             // 표시/숨김은 이 전경 작업 하나에서만, await 없이 순서대로 적용한다.
             // 이벤트별 작업을 만들지 않아 오래된 표시 요청이 최신 전경 상태를 덮지 않는다.
             let foreground = model.read_with(cx, |model, _| model.debug.game_foreground);
             let nonempty = toast
                 .update(cx, |view, _, _| !view.is_empty())
                 .unwrap_or(false);
-            let desired = panel_visibility(attached.is_some(), foreground, debug, nonempty);
+            let desired = panel_visibility(attached.is_some(), foreground, debug, nonempty, menu_state.open.is_some());
             for (index, visible) in desired.into_iter().enumerate() {
                 if visible == shown[index] {
                     continue;
@@ -697,6 +861,14 @@ mod tests {
     };
 
     #[test]
+    fn menu_requires_attachment_and_foreground() {
+        assert_eq!(panel_visibility(false, true, true, true, true), [false; 4]);
+        assert_eq!(panel_visibility(true, false, true, true, true), [false; 4]);
+        assert_eq!(panel_visibility(true, true, false, false, true), [true, false, false, true]);
+        assert_eq!(panel_visibility(true, true, false, false, false), [true, false, false, false]);
+    }
+
+    #[test]
     fn unreadable_settings_use_defaults_without_overwriting() {
         let path = std::env::temp_dir().join(format!("exile-settings-{}.toml", std::process::id()));
         std::fs::write(&path, [0xff, 0xfe]).unwrap();
@@ -716,16 +888,16 @@ mod tests {
     #[test]
     fn panel_visibility_requires_attachment_and_game_foreground() {
         for (attached, foreground, debug, nonempty, expected) in [
-            (false, false, true, true, [false, false, false]),
-            (false, true, true, true, [false, false, false]),
-            (true, false, true, true, [false, false, false]),
-            (true, true, false, false, [true, false, false]),
-            (true, true, true, false, [true, true, false]),
-            (true, true, false, true, [true, false, true]),
-            (true, true, true, true, [true, true, true]),
+            (false, false, true, true, [false, false, false, false]),
+            (false, true, true, true, [false, false, false, false]),
+            (true, false, true, true, [false, false, false, false]),
+            (true, true, false, false, [true, false, false, false]),
+            (true, true, true, false, [true, true, false, false]),
+            (true, true, false, true, [true, false, true, false]),
+            (true, true, true, true, [true, true, true, false]),
         ] {
             assert_eq!(
-                panel_visibility(attached, foreground, debug, nonempty),
+                panel_visibility(attached, foreground, debug, nonempty, false),
                 expected,
                 "attached={attached} foreground={foreground} debug={debug} nonempty={nonempty}"
             );
