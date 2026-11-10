@@ -51,13 +51,14 @@ SOFTWARE.
 *   라이선스: MIT OR Apache-2.0 (아래 전문, 원본 `LICENSE-MIT`, `LICENSE-APACHE`)
 *   저작권: Copyright (c) 2026 mttzzz
 
-가져온 파일(원본 경로는 `crates/poe2-oracle/src/` 아래이고, 가져온 파일 첫 줄에 같은 내용의 주석이 있다):
+가져온 파일(원본 경로는 `crates/poe2-oracle/src/` 아래이고, 가져온 파일 머리 주석에 같은 출처가 있다):
 
 | 원본 | 이 저장소 |
 | --- | --- |
 | `platform/game_window.rs` | `crates/platform/src/game.rs` |
 | `platform/elevation.rs` | `crates/platform/src/elevation.rs` |
 | `platform/win32.rs` | `crates/platform/src/window.rs` |
+| `platform/clipboard_poll.rs` | `crates/platform/src/clipboard.rs` |
 
 ### MIT License
 
