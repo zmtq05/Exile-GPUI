@@ -1,0 +1,313 @@
+use std::time::{Duration, Instant};
+
+use exile_core::detect::{CaptureMethod, Image};
+use windows::Graphics::Capture::{
+    Direct3D11CaptureFrame, Direct3D11CaptureFramePool, GraphicsCaptureItem, GraphicsCaptureSession,
+};
+use windows::Graphics::DirectX::{Direct3D11::IDirect3DDevice, DirectXPixelFormat};
+use windows::Graphics::SizeInt32;
+use windows::Win32::Foundation::{HMODULE, POINT, RECT, RPC_E_CHANGED_MODE};
+use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
+use windows::Win32::Graphics::Direct3D11::*;
+use windows::Win32::Graphics::Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
+use windows::Win32::Graphics::Dxgi::{Common::*, IDXGIDevice};
+use windows::Win32::Graphics::Gdi::ClientToScreen;
+use windows::Win32::System::WinRT::{
+    Direct3D11::{CreateDirect3D11DeviceFromDXGIDevice, IDirect3DDxgiInterfaceAccess},
+    Graphics::Capture::IGraphicsCaptureItemInterop,
+    RO_INIT_MULTITHREADED, RoInitialize, RoUninitialize,
+};
+use windows::core::Interface;
+
+use super::{CaptureError, api_error, client_size, empty_image, native};
+use crate::{Hwnd, PhysicalRect};
+
+const FORMAT: DirectXPixelFormat = DirectXPixelFormat::B8G8R8A8UIntNormalized;
+
+fn optional_frame<T>(result: windows::core::Result<T>) -> Result<Option<T>, CaptureError> {
+    match result {
+        Ok(frame) => Ok(Some(frame)),
+        // windows-core 0.62는 성공한 null 인터페이스를 Error::empty로 투영한다.
+        Err(error) if error.code().is_ok() => Ok(None),
+        Err(error) => Err(api_error(error)),
+    }
+}
+
+struct Apartment(bool);
+impl Drop for Apartment {
+    fn drop(&mut self) {
+        if self.0 { unsafe { RoUninitialize(); } }
+    }
+}
+
+fn initialize() -> Result<(), CaptureError> {
+    // 성공한 초기화만 같은 스레드의 종료 시점에 해제한다.
+    thread_local! {
+        static APARTMENT: Result<Apartment, windows::core::Error> =
+            match unsafe { RoInitialize(RO_INIT_MULTITHREADED) } {
+                Ok(()) => Ok(Apartment(true)),
+                Err(error) if error.code() == RPC_E_CHANGED_MODE => Ok(Apartment(false)),
+                Err(error) => Err(error),
+            };
+    }
+    APARTMENT.with(|result| result.as_ref().map(|_| ()).map_err(|error| api_error(error.clone())))
+}
+
+enum CacheUpdate<T> {
+    Frame(T),
+    Timeout,
+    Recreate,
+}
+
+// 풀 소유 프레임 대신 소유한 텍스처를 캐시하며 크기 변경 때 폐기한다.
+fn update_cached_frame<T>(
+    cached: &mut Option<T>, update: CacheUpdate<T>,
+) -> Result<Option<&T>, CaptureError> {
+    match update {
+        CacheUpdate::Frame(frame) => *cached = Some(frame),
+        CacheUpdate::Timeout if cached.is_none() => return Err(CaptureError::Timeout),
+        CacheUpdate::Timeout => {}
+        CacheUpdate::Recreate => *cached = None,
+    }
+    Ok(cached.as_ref())
+}
+
+struct Frame(Direct3D11CaptureFrame);
+impl Drop for Frame {
+    fn drop(&mut self) { let _ = self.0.Close(); }
+}
+
+struct Session {
+    hwnd: Hwnd,
+    pool: Direct3D11CaptureFramePool,
+    session: GraphicsCaptureSession,
+    size: SizeInt32,
+    previous: Option<ID3D11Texture2D>,
+    staging: Option<(ID3D11Texture2D, u32, u32)>,
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        let _ = self.session.Close();
+        let _ = self.pool.Close();
+    }
+}
+
+/// 첫 캡처에서 창 세션을 시작한다. 창 전경이나 포커스는 변경하지 않는다.
+/// BGRA8을 요청하며 변환되지 않은 HDR 텍스처는 거부한다.
+/// 새 프레임은 최대 100ms 동안 1ms 간격으로 기다리고 없으면 직전 프레임을 쓴다.
+/// 첫 대기 만료는 `CaptureError::Timeout`이며 창 크기가 바뀌면 캐시를 버린다.
+pub struct WgcCapturer {
+    device: ID3D11Device,
+    context: ID3D11DeviceContext,
+    winrt_device: IDirect3DDevice,
+    session: Option<Session>,
+}
+
+impl WgcCapturer {
+    pub fn new() -> Result<Self, CaptureError> {
+        initialize()?;
+        let mut device = None;
+        let mut context = None;
+        unsafe {
+            D3D11CreateDevice(None, D3D_DRIVER_TYPE_HARDWARE, HMODULE::default(),
+                D3D11_CREATE_DEVICE_BGRA_SUPPORT, None, D3D11_SDK_VERSION,
+                Some(&mut device), None, Some(&mut context))
+        }.map_err(api_error)?;
+        let device = device.unwrap();
+        let dxgi: IDXGIDevice = device.cast().map_err(api_error)?;
+        let winrt_device = unsafe { CreateDirect3D11DeviceFromDXGIDevice(&dxgi) }
+            .map_err(api_error)?.cast().map_err(api_error)?;
+        Ok(Self { device, context: context.unwrap(), winrt_device, session: None })
+    }
+
+    pub fn method(&self) -> CaptureMethod { CaptureMethod::GraphicsCapture }
+
+    fn bind(&mut self, hwnd: Hwnd) -> Result<(), CaptureError> {
+        self.session = None;
+        let interop: IGraphicsCaptureItemInterop =
+            windows::core::factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()
+                .map_err(api_error)?;
+        let item: GraphicsCaptureItem = unsafe { interop.CreateForWindow(native(hwnd)) }
+            .map_err(api_error)?;
+        let size = item.Size().map_err(api_error)?;
+        let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(&self.winrt_device, FORMAT, 2, size)
+            .map_err(api_error)?;
+        let session = match pool.CreateCaptureSession(&item) {
+            Ok(session) => session,
+            Err(error) => {
+                let _ = pool.Close();
+                return Err(api_error(error));
+            }
+        };
+        let session = Session { hwnd, pool, session, size, previous: None, staging: None };
+        if let Err(error) = session.session.SetIsCursorCaptureEnabled(false) {
+            log::debug!("WGC 커서 제외 설정 실패: {error}");
+        }
+        if let Err(error) = session.session.SetIsBorderRequired(false) {
+            log::debug!("WGC 테두리 제외 설정 실패: {error}");
+        }
+        session.session.StartCapture().map_err(api_error)?;
+        self.session = Some(session);
+        Ok(())
+    }
+
+    pub fn capture(&mut self, hwnd: Hwnd, region: PhysicalRect) -> Result<Image, CaptureError> {
+        initialize()?;
+        client_size(hwnd, region)?;
+        if let Some(image) = empty_image(region) { return Ok(image); }
+        if self.session.as_ref().is_none_or(|session| session.hwnd != hwnd) {
+            self.bind(hwnd)?;
+        }
+        let session = self.session.as_mut().unwrap();
+        let deadline = Instant::now() + Duration::from_millis(100);
+        loop {
+            match optional_frame(session.pool.TryGetNextFrame())? {
+                Some(frame) => {
+                    let frame = Frame(frame);
+                    let size = frame.0.ContentSize().map_err(api_error)?;
+                    if size != session.size {
+                        drop(frame);
+                        update_cached_frame(&mut session.previous, CacheUpdate::Recreate)?;
+                        session.pool.Recreate(&self.winrt_device, FORMAT, 2, size).map_err(api_error)?;
+                        session.size = size;
+                    } else {
+                        let surface = frame.0.Surface().map_err(api_error)?;
+                        let access: IDirect3DDxgiInterfaceAccess = surface.cast().map_err(api_error)?;
+                        let texture: ID3D11Texture2D = unsafe { access.GetInterface() }.map_err(api_error)?;
+                        let mut desc = D3D11_TEXTURE2D_DESC::default();
+                        unsafe { texture.GetDesc(&mut desc); }
+                        if desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM {
+                            return Err(CaptureError::Unsupported("hdr output format"));
+                        }
+                        if session.previous.is_none() {
+                            desc.Usage = D3D11_USAGE_DEFAULT;
+                            desc.BindFlags = 0;
+                            desc.CPUAccessFlags = 0;
+                            desc.MiscFlags = 0;
+                            let mut previous = None;
+                            unsafe { self.device.CreateTexture2D(&desc, None, Some(&mut previous)) }
+                                .map_err(api_error)?;
+                            update_cached_frame(&mut session.previous, CacheUpdate::Frame(previous.unwrap()))?;
+                        }
+                        unsafe { self.context.CopyResource(session.previous.as_ref().unwrap(), &texture); }
+                        break;
+                    }
+                }
+                None => {}
+            }
+            if Instant::now() >= deadline {
+                update_cached_frame(&mut session.previous, CacheUpdate::Timeout)?;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        self.read_region(hwnd, region)
+    }
+
+    fn read_region(&mut self, hwnd: Hwnd, region: PhysicalRect) -> Result<Image, CaptureError> {
+        let session = self.session.as_mut().unwrap();
+        let mut bounds = RECT::default();
+        unsafe {
+            DwmGetWindowAttribute(native(hwnd), DWMWA_EXTENDED_FRAME_BOUNDS,
+                (&mut bounds as *mut RECT).cast(), size_of::<RECT>() as u32)
+        }.map_err(api_error)?;
+        let mut origin = POINT { x: region.x, y: region.y };
+        unsafe { ClientToScreen(native(hwnd), &mut origin) }.ok().map_err(api_error)?;
+        let x = origin.x as i64 - bounds.left as i64;
+        let y = origin.y as i64 - bounds.top as i64;
+        let source = session.previous.as_ref().unwrap();
+        let mut desc = D3D11_TEXTURE2D_DESC::default();
+        unsafe { source.GetDesc(&mut desc); }
+        if x < 0 || y < 0 || x + region.width as i64 > desc.Width as i64
+            || y + region.height as i64 > desc.Height as i64
+        {
+            return Err(CaptureError::OutOfClient);
+        }
+        let (width, height) = (region.width, region.height);
+        if session.staging.as_ref().is_none_or(|(_, w, h)| *w != width || *h != height) {
+            let desc = D3D11_TEXTURE2D_DESC {
+                Width: width, Height: height, MipLevels: 1, ArraySize: 1,
+                Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                Usage: D3D11_USAGE_STAGING, CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
+                ..Default::default()
+            };
+            let mut staging = None;
+            unsafe { self.device.CreateTexture2D(&desc, None, Some(&mut staging)) }.map_err(api_error)?;
+            session.staging = Some((staging.unwrap(), width, height));
+        }
+        let staging = &session.staging.as_ref().unwrap().0;
+        let area = D3D11_BOX {
+            left: x as u32, top: y as u32, front: 0,
+            right: x as u32 + width, bottom: y as u32 + height, back: 1,
+        };
+        unsafe { self.context.CopySubresourceRegion(staging, 0, 0, 0, 0, source, 0, Some(&area)); }
+        let row_bytes = width as usize * 4;
+        let mut bgra = Vec::with_capacity(row_bytes * height as usize);
+        let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+        unsafe { self.context.Map(staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped)) }.map_err(api_error)?;
+        for row in 0..height as usize {
+            let offset = row * mapped.RowPitch as usize;
+            let pixels = unsafe { std::slice::from_raw_parts(mapped.pData.cast::<u8>().add(offset), row_bytes) };
+            bgra.extend_from_slice(pixels);
+        }
+        unsafe { self.context.Unmap(staging, 0); }
+        Ok(Image { width, height, bgra })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CacheUpdate, CaptureError, Image, update_cached_frame};
+
+    #[test]
+    fn first_timeout_has_no_frame() {
+        let mut cached: Option<Image> = None;
+        assert!(matches!(update_cached_frame(&mut cached, CacheUpdate::Timeout),
+            Err(CaptureError::Timeout)));
+    }
+
+    #[test]
+    fn no_new_frame_returns_previous_pixels() {
+        let mut cached = None;
+        update_cached_frame(&mut cached, CacheUpdate::Frame(Image {
+            width: 2, height: 1, bgra: vec![30, 200, 10, 255, 4, 5, 6, 255],
+        })).unwrap();
+        let image = update_cached_frame(&mut cached, CacheUpdate::Timeout).unwrap().unwrap();
+        assert_eq!((image.width, image.height), (2, 1));
+        assert_eq!(image.bgra, [30, 200, 10, 255, 4, 5, 6, 255]);
+    }
+
+    #[test]
+    fn pool_recreate_clears_previous_frame() {
+        let mut cached = None;
+        update_cached_frame(&mut cached, CacheUpdate::Frame(Image {
+            width: 1, height: 1, bgra: vec![30, 200, 10, 255],
+        })).unwrap();
+        assert!(update_cached_frame(&mut cached, CacheUpdate::Recreate).unwrap().is_none());
+        assert!(matches!(update_cached_frame(&mut cached, CacheUpdate::Timeout),
+            Err(CaptureError::Timeout)));
+        update_cached_frame(&mut cached, CacheUpdate::Frame(Image {
+            width: 1, height: 1, bgra: vec![1, 2, 3, 255],
+        })).unwrap();
+        assert_eq!(update_cached_frame(&mut cached, CacheUpdate::Timeout).unwrap().unwrap().bgra,
+            [1, 2, 3, 255]);
+    }
+}
+
+#[cfg(test)]
+mod null_frame_tests {
+    #[test]
+    fn successful_null_frame_means_no_update() {
+        let result = super::optional_frame::<u8>(Err(windows::core::Error::empty()));
+        assert_eq!(result.unwrap(), None);
+    }
+
+    #[test]
+    fn frame_api_failure_is_not_timeout() {
+        let result = super::optional_frame::<u8>(Err(windows::core::Error::from_hresult(
+            windows::Win32::Foundation::E_ACCESSDENIED)));
+        assert!(matches!(result, Err(super::CaptureError::Api(_))));
+    }
+}

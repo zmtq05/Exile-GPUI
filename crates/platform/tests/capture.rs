@@ -3,7 +3,7 @@
 use std::sync::{Mutex, Once};
 
 use exile_core::detect::{CaptureMethod, Image};
-use exile_platform::capture::{BitBltCapturer, CaptureError, DxgiDupCapturer, PrintWindowCapturer, hdr_active};
+use exile_platform::capture::{BitBltCapturer, CaptureError, DxgiDupCapturer, PrintWindowCapturer, WgcCapturer, hdr_active};
 use exile_platform::{Hwnd, PhysicalRect};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
@@ -172,4 +172,24 @@ fn dxgi_dup_second_capture_without_change_succeeds() {
     let mut capturer = DxgiDupCapturer::new().unwrap();
     assert_dxgi_color_or_unsupported(capturer.capture(window.hwnd(), REGION));
     assert_dxgi_color_or_unsupported(capturer.capture(window.hwnd(), REGION));
+}
+
+#[test]
+#[ignore = "화면에 시험 창을 띄운다"]
+fn wgc_reads_known_color() {
+    let _guard = VISIBLE_WINDOW.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let window = TestWindow::new(true);
+    let mut capturer = WgcCapturer::new().unwrap();
+    assert_eq!(capturer.method(), CaptureMethod::GraphicsCapture);
+    assert_color(capturer.capture(window.hwnd(), REGION).unwrap());
+}
+
+#[test]
+#[ignore = "화면에 시험 창을 띄운다"]
+fn wgc_second_capture_without_change_succeeds() {
+    let _guard = VISIBLE_WINDOW.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let window = TestWindow::new(true);
+    let mut capturer = WgcCapturer::new().unwrap();
+    assert_color(capturer.capture(window.hwnd(), REGION).unwrap());
+    assert_color(capturer.capture(window.hwnd(), REGION).unwrap());
 }
