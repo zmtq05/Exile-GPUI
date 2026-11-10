@@ -21,7 +21,7 @@
 - [Oracle 선행 조사](../research/oracle_research.md): 외부 오버레이 구조·한계. 아래 고정 소스 링크로 다시 대조한다. 실행 검증 보고서가 아니다.
 - `Exile-UI/`: AHK 원본 동작 참고용 별도 저장소. GPUI 코드나 빌드 루트가 아니다.
 
-### 프로젝트 코드 지도: Phase 0·1 구현 + 이후 계획
+### 프로젝트 코드 지도: Phase 0·1·2A 구현 + 이후 계획
 
 아래에서 **구현됨**은 이 브랜치에 있는 경로·심볼이고, **계획**은 아직 구현하지 않은 후속 Phase 항목이다. 사용자 조작은 [README](../README.md), 실제 게임 판정은 [게임 안 점검표](ingame-checklist.md)를 따른다.
 
@@ -33,7 +33,11 @@
 - **구현됨** `crates/app/src/tray.rs`: `Tray::create`·`poll`, `TrayCommand`. `logging.rs`: `RotatingWriter::open`, `init`. `dirs.rs`: `AppDirs::resolve`·`ensure`가 `EXILE_GPUI_HOME` 또는 `%APPDATA%\Exile-GPUI` 기준 폴더를 준비한다.
 - **구현됨** `crates/platform/src/log_reader.rs`: `LogReader::spawn`, `LogReaderHandle::set_paused`·`request_stop`·`join`, `LogMessage`. Win32 파일을 따라 읽으며, 멈춘 동안 읽은 줄은 버린다.
 - **구현됨** `crates/core/src/state/`: `AppState`, `SlotState`, `GuideCopies`, `slot_path`, `load_or_default`, `save_atomic`, `save_atomic_bytes`. `paths.rs`: `app_home`, `datapack_dir`, `log_file`. `guide/sources.rs`: `resolve_file`, `resolve_all`, `load_guide`. `log/tail.rs`: `TailState::at_end`·`next_offset`·`on_bytes`, `find_last_web_root`. 상태와 경로·가이드 선택, 회전·잘림·반 줄 처리를 GPUI/Win32 없이 담당한다.
-- **계획** `crates/app/src/ui/search_menu.rs`, `calibrate.rs`: Phase 2 검색 목록·영역 선택. `translation_marks.rs`: Phase 3 번역 상태. `slot_screen.rs`, `regex_menu.rs`: Phase 4. `tree_view.rs`, `gem_links.rs`: Phase 5.
+- **구현됨** `crates/core/src/search_strings.rs`: `SearchStrings::parse`, `DEFAULT_SEARCH_STRINGS_TOML`, `Entry::enabled`·`render`·`wheel`·`position_label`이 사용자 목록 검사, 비활성 항목, 250자 제한과 휠 위치를 맡는다. `settings.rs`의 `[hotkeys] universal`은 기본 비활성이다.
+- **구현됨** `crates/app/src/omni.rs`: `load_search_strings`, `on_action`, `MenuState`, `PasteState`, `ForegroundEpoch`. Phase 2A는 감지 없이 전체 목록 또는 범용 목록을 열고 전경 상실 전 입력을 무효화한다. `ui/search_menu.rs`의 `rows_for`·`SearchMenu`는 머리줄·비활성 행·선택·커서 진입 후 이탈을 전달한다. `app.rs`가 네 번째 창과 전경·연결·같은 키·항목 선택에 따른 표시와 닫기를 연결한다.
+- **구현됨** `crates/app/src/paste.rs`: `PasteWorker`, `Win32Backend`, `WheelSession`. 직렬 붙여넣기, 전경 상실 취소, 최신 요청 결과와 휠 위치 알림을 연결한다. `crates/platform/src/send.rs`는 현재 Enter를 포함한 키 순서를 보낸다. Enter 생략은 게임 점검 관문이며 구현됨으로 보지 않는다. `clipboard.rs`는 개인정보 표시 내용의 원문을 저장하지 않고 우리 쓰기가 남아 있을 때만 조건부 복원한다.
+- **구현됨** `crates/platform/src/capture/`: PrintWindow·BitBlt·DXGI 복제·WGC 캡처와 HDR 조회. `crates/core/src/detect.rs`는 이미지 비교를 맡는다. 캡처 구현의 존재는 P0-3 통과나 앱의 화면 감지 연결을 뜻하지 않는다. `hook/thread.rs`·`hook/wheel.rs`는 휠 제한, 게임 휠 차단, 종료 조건을 맡는다.
+- **계획** `calibrate.rs`: Phase 2B 영역 선택·화면 감지 연결. `translation_marks.rs`: Phase 3 번역 상태. `slot_screen.rs`, `regex_menu.rs`: Phase 4. `tree_view.rs`, `gem_links.rs`: Phase 5.
 - **구현됨** `crates/platform/src/window.rs`: Win32 창 스타일·표시·배치. `WindowMode`(`Passive`/`Interactive`), `adopt`, `set_mode`, `place`(미루기 대기열), `has_deferred`, `flush_deferred`, `forget`, `show`, `hide`, `exclude_from_capture`. `adopt`의 DWM 테두리·모서리 속성은 Windows 11 전용이라 실패해도 로그만 남기고 이어간다. 같은 크레이트의 `hook/`(저수준 키 훅과 판정 전달), `game.rs`(`find_game`, `client_rect`, `dpi_scale`, `is_alive`, `foreground_pid`), `dpi.rs`(`enable_per_monitor_v2`, `is_per_monitor_v2`), `instance.rs`, `elevation.rs`, `diag.rs`, `keys.rs`. `core`는 GPUI/Win32에 의존하지 않고, `app`만 GPUI, `platform`만 `windows`를 사용한다.
 - **구현됨** `crates/core/src/geometry.rs`: `PhysicalRect`, `LogicalRect`, `to_logical`, `to_physical`, `clamp_into`. `settings.rs`(`Settings::parse`, `Hotkey`, `DEFAULT_SETTINGS_TOML`), `input/`(`KeyMachine`, 대응표)도 `core`에 있다.
 - **구현됨** `crates/app/examples/overlay_check.rs`: Phase 0 점검 도구. 점검 3·4·6·7과 DPI 인식 확인을 자동 출력하며, 한국어 글자 표시 점검 8은 눈으로 본다. `crates/platform/examples/hook_check.rs`: 키 훅 진단 도구(P0-2). 두 도구를 통합한 구현은 없고, 자동 검사 범위를 넘어 통과를 주장하지 않는다.

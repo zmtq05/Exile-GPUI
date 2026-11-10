@@ -1,6 +1,6 @@
 # Exile-GPUI
 
-Path of Exile 1 한국(카카오) 클라이언트용 Windows 오버레이다. Rust와 GPUI로 만들며, Phase 1에서는 캠페인 가이드 표시, 지역 로그에 따른 자동 진행, F3/F4 수동 이동을 제공한다. 검색 문자열 붙여넣기나 PoB 가져오기는 현재 사용 기능이 아니다.
+Path of Exile 1 한국(카카오) 클라이언트용 Windows 오버레이다. Rust와 GPUI로 만들며, Phase 1 캠페인 가이드 표시, 지역 로그에 따른 자동 진행, F3/F4 수동 이동과 Phase 2A 검색 문자열 붙여넣기를 제공한다. PoB 가져오기는 현재 사용 기능이 아니다.
 
 ## 실행 파일과 데이터 팩
 
@@ -27,8 +27,9 @@ Path of Exile 1 한국(카카오) 클라이언트용 Windows 오버레이다. Ru
 | F4 짧게 | 표시 단계의 다음 단계로 이동 |
 | F3 길게 | 가이드 첫 단계로 돌아감 |
 | F4 길게 | 표시 단계 뒤에서 현재 지역의 첫 단계를 찾아 이동. 없으면 진행은 그대로 두고 알림 |
+| CapsLock(omni-key) | Phase 2A에서는 화면 감지 없이 범용 목록을 포함한 모든 검색 목록 열기 |
 
-짧게 누르면 키를 뗄 때 판정한다. 길게 누르기는 누르고 있는 동안 기준 시간에 도달하면 한 번 적용한다. 자동 반복으로 여러 칸 이동하지 않는다.
+F3/F4는 짧게 누르면 키를 뗄 때 판정한다. 길게 누르기는 누르고 있는 동안 기준 시간에 도달하면 한 번 적용한다. 자동 반복으로 여러 칸 이동하지 않는다. 검색 메뉴 키는 누를 때 동작한다.
 
 게임과 데이터 팩의 리그가 다르면 가이드에 경고 띠를 보인다. 핫픽스만 다르면 같은 버전에 대해 실행 중 알림을 한 번 낸다.
 
@@ -36,7 +37,7 @@ Path of Exile 1 한국(카카오) 클라이언트용 Windows 오버레이다. Ru
 
 ## 설정과 저장 위치
 
-기본 사용자 폴더는 `%APPDATA%\Exile-GPUI\`다. 첫 실행에 없는 `settings.toml`을 만든다. **설정을 고친 뒤 프로그램을 다시 켜야 반영된다.** 잘못된 설정은 원본을 보존하고 알림과 함께 기본값을 사용한다.
+기본 사용자 폴더는 `%APPDATA%\Exile-GPUI\`다. 첫 실행에 없는 `settings.toml`과 `search_strings.toml`을 만든다. **설정과 검색 목록을 고친 뒤 프로그램을 다시 켜야 반영된다.** 잘못된 파일은 원본을 보존하고 알림과 함께 내장 기본값을 사용한다. 검색 파일 오류 알림에는 파일과 줄 번호가 나온다.
 
 주요 설정은 다음과 같다. 기존 파일에서 해당 항목을 고치며, 같은 TOML 표를 중복으로 추가하지 않는다.
 
@@ -51,6 +52,8 @@ game_exe_names = ["PathOfExile_KG.exe", "PathOfExile_x64_KG.exe"]
 [hotkeys]
 guide_prev = "F3"
 guide_next = "F4"
+omni = "CapsLock"
+universal = "" # 범용 목록 키. "F2"로 바꾸면 켠다
 
 [timing]
 long_press_ms = 1000
@@ -67,9 +70,54 @@ force_redraw = false
 - `guide_dir`가 비면 데이터 팩의 `guide\`를 쓴다. 지정하면 그 폴더만 사용하며, 빠진 막을 데이터 팩에서 보충하지 않는다. 유지관리자용 설정이다.
 - `lookahead_steps`는 **단계 수가 아니라 페이지 수**다. 페이지는 같은 지역에서 할 일과 다음 지역으로 가는 줄을 묶은 화면 한 장이다. 기본값은 3이며, 자동 진행이 앞을 찾는 범위에 쓰인다.
 - `force_redraw`는 훅·로그 이벤트를 하나씩 별도 상태 갱신으로 적용하고 그 사이 실행기를 양보하는 비교 점검용이다. 꺼져 있으면 대기 중 이벤트를 묶어 적용한다. 이벤트 수만큼 실제 프레임이 표시되는 것을 보장하지는 않는다.
-- 시험·점검용 환경 변수 `EXILE_GPUI_HOME`이 있으면 그 폴더를 사용자 폴더로 쓴다. `settings.toml`, `state\`, `logs\`, 사용자 폴더 쪽 `datapack\`의 기준도 함께 바뀐다. 실제 설정과 진행을 분리해 점검할 때 사용한다.
+- 시험·점검용 환경 변수 `EXILE_GPUI_HOME`이 있으면 그 폴더를 사용자 폴더로 쓴다. `settings.toml`, `search_strings.toml`, `state\`, `logs\`, 사용자 폴더 쪽 `datapack\`의 기준도 함께 바뀐다. 실제 설정과 진행을 분리해 점검할 때 사용한다.
 
 진행은 사용자 폴더의 `state\slots\1.json` 같은 슬롯 파일에, 앱 상태는 `state\app.json`에 저장한다. 프로그램 로그는 `logs\exile-gpui.log`다. 기본 조건은 밴딧 없음, 리그 시작, 도서관 제외다.
+
+## 검색 목록과 붙여넣기
+
+사용자 폴더의 `search_strings.toml`을 편집한다. 처음 만들어지는 파일은 `id = "vendor"`, `name = "상인"`인 빈 목록뿐이다. 검색 문자열은 직접 넣어야 한다. 다음은 형식 예시이며 게임 검색 결과는 [미검증]이다.
+
+```toml
+[[list]]
+id = "vendor"
+name = "상인"
+
+[[list.entry]]
+name = "젬 검색"
+strings = ["fireball", "frostbolt"]
+
+[[list.entry]]
+name = "나중에 채울 항목"
+strings = [""]
+
+[[list]]
+id = "universal"
+name = "범용"
+
+[[list.entry]]
+name = "숫자 검색"
+template = "레벨 {n}"
+n = { start = 10, min = 1, max = 30 }
+```
+
+- 목록의 `id`는 중복될 수 없다. `passive_tree`는 예약 이름이며 쓸 수 없다. `universal`은 범용 목록용이다.
+- `id`는 빈 값, 제어 문자, `< > : " / \ | ? *`, 끝의 점이나 공백을 허용하지 않는다. Windows 장치 이름 `CON`, `PRN`, `AUX`, `NUL`, `COM1`~`COM9`, `LPT1`~`LPT9`도 대소문자와 관계없이 금지한다. `CON.txt`처럼 확장자가 붙어도 금지한다.
+- 항목에는 `strings` 또는 `template` 중 하나만 쓴다. `strings = [""]`는 회색 비활성 항목이며 붙여넣지 않는다. `strings = []`나 빈 문자열과 다른 문자열을 섞은 배열은 오류다.
+- `template`에는 `{n}`이 정확히 한 번 필요하다. `n`은 `min <= start <= max`여야 한다.
+- 붙여넣을 문자열은 **250자 이하**여야 한다. 숫자를 넣은 뒤의 길이로 검사하며, 초과하면 알림을 내고 붙여넣지 않는다.
+
+`settings.toml`의 기존 `[hotkeys]`에서 `universal = "F2"`로 바꾸면 F2로 범용 목록을 연다. 범용 목록의 항목이 하나이고 활성 상태면 바로 붙여넣는다. 비활성 항목을 포함해 여러 항목이면 메뉴에서 고른다. 범용 키가 비어 있으면 꺼진다. 범용 목록이 없거나 활성 항목이 없으면 알림을 낸다.
+
+omni-key는 Phase 2A에서 화면을 감지하지 않고 모든 목록을 파일 순서로 연다. 화면 감지는 Phase 2B 범위다. 메뉴는 항목 클릭, 같은 키 다시 누르기, 게임 전경 상실, 게임 연결 끊김, 커서가 한 번 들어온 뒤 나가기로 닫힌다. 메뉴만 열려 있을 때 Esc는 게임으로 간다.
+
+항목을 고르면 Ctrl+F로 검색칸 포커스를 시도하고 Delete, Ctrl+V, Enter 순서로 보낸다. **현재는 Enter를 보낸다.** Enter 없이 검색·강조가 적용되는지와 채팅이 열린 상태, Ctrl+F가 검색칸에 포커스를 주지 못하는 상태의 안전성은 게임 안 점검 관문이다. 채팅으로 전송되면 실패다. 수정키를 놓지 않거나 붙여넣기에 실패하면 알림을 낸다.
+
+여러 문자열 또는 숫자 template을 성공적으로 붙여넣으면 휠 넘기기 모드가 된다. 문자열은 위로 이전, 아래로 다음이며 양끝에서 멈춘다. 숫자는 위로 증가, 아래로 감소한다. 현재 위치는 알림으로 표시한다. 기본 제한은 `[timing] wheel_throttle_ms = 300`이며, 이 모드의 휠은 게임으로 보내지 않는다.
+
+휠 모드는 Esc, omni-key, 범용 키, 마우스 버튼, Alt+Tab 등 게임 전경 상실, 10초 휠 무입력으로 끝난다. 모드를 끝내는 Esc는 게임으로 보내지 않으며 그다음 Esc는 게임으로 간다. omni-key와 범용 키도 **모드 종료만** 하므로 메뉴를 열려면 다시 누른다.
+
+붙여넣기 뒤에는 **우리가 쓴 내용과 쓰기 식별이 그대로일 때만** 원래 클립보드를 복원한다. 그사이 다른 것을 복사하면 덮어쓰지 않는다. 보존 형식은 텍스트와 DIBV5 이미지뿐이며 파일 목록·HTML 등은 보존하지 않는다. 개인정보 표시가 있는 기존 내용은 읽거나 저장·복원하지 않고, 조건부 복원 때 비운다. 드문 쓰기 마무리·복원 실패에는 우리가 넣은 텍스트가 남을 수 있다. 목록·항목 이름은 로그에 남지만 붙여넣기 본문은 남기지 않는다.
 
 ## 알림 영역 메뉴
 
@@ -89,3 +137,23 @@ force_redraw = false
 캐릭터명은 로컬 슬롯 상태에만 보관하며 프로그램 로그, 오류 메시지, 디버그 패널에 쓰지 않는다. 슬롯 상태와 실제 `KakaoClient.txt`에는 개인정보가 있을 수 있으므로 그대로 공유하지 않는다.
 
 실제 게임에서 확인할 항목과 결과 기록은 [게임 안 점검표](docs/ingame-checklist.md)에 있다. 이 문서의 사용 설명은 게임 안 검증 통과 선언이 아니다. 개발 시에는 [설계](docs/designs/exile-gpui.md)와 [GPUI 실전 가이드](docs/gpui-guide.md)를 참고한다.
+
+## 개발·캡처 점검
+
+P0-3 도구는 감지 대상 창을 연 상태에서 실행한다. 좌표는 게임 클라이언트 기준 물리 픽셀이다.
+
+```text
+cargo run -p exile-platform --example capture_compare --release -- --id vendor --rect 100,100,80,40 --out build/p03 --count 20 --tolerance 15
+```
+
+`--id`, `--rect x,y,w,h`, `--out`은 필수다. 예시 좌표는 실제 공통 고정 영역으로 바꾼다. `--id universal`은 받지 않는다. `--count` 기본값은 20, `--tolerance` 기본값은 15다. 선택 인수 `--method` 값은 `print_window`, `bitblt`, `dxgi_dup`, `wgc`이며 생략하면 네 방식을 실행한다. 세션형 방식의 대기 중 GPU 사용을 따로 잴 때는 `--method dxgi_dup` 또는 `--method wgc`로 한 방식만 실행한다.
+
+결과는 [Phase 0 결과](docs/phase0-results.md)의 **P0-3 절**에 적는다. 세부 출력 형식과 판정 절차도 그 절을 따른다. DXGI/WGC는 HDR 또는 고급 색(advanced-colour) 데스크톱에서 `hdr output format` 미지원을 보고할 수 있다. 저장한 화면 표본에는 개인정보가 있을 수 있으므로 커밋하거나 공개하지 않는다.
+
+실제 클립보드를 바꾸는 platform 시험은 `#[ignore]`다. 별도 점검 때만 PowerShell에서 다음처럼 실행한다. **시작 클립보드를 비우므로 필요한 내용은 먼저 따로 보관한다.** 일반 시험 실행은 이 시험을 포함하지 않는다.
+
+```powershell
+$env:EXILE_CLIPBOARD_TEST_CLEAR = "1"
+cargo test -p exile-platform --test clipboard -- --include-ignored
+Remove-Item Env:EXILE_CLIPBOARD_TEST_CLEAR
+```
