@@ -172,6 +172,18 @@ fn post_publish_failure_waits_and_restores_before_failed_outcome() {
 }
 
 #[test]
+fn post_publish_failure_with_skipped_restore_keeps_failed_outcome() {
+    let mut fake = Fake::new(); fake.post_publish_error = true; fake.restored = Ok(false);
+    let calls = fake.calls.clone();
+    let (worker, rx) = PasteWorker::start(fake, 100); worker.submit(request(1, "x"));
+    assert!(matches!(receive(&rx), PasteOutcome::Failed { id: 1, error } if error == "set failed"));
+    worker.stop();
+    assert_eq!(*calls.lock().unwrap(), vec![
+        Call::Wait(500), Call::Save, Call::Set("x".into()), Call::Sleep(120), Call::Restore("x".into()),
+    ]);
+}
+
+#[test]
 fn cancellation_after_publication_skips_send_but_waits_and_restores() {
     let mut fake = Fake::new(); let calls = fake.calls.clone();
     let (entered_tx, entered_rx) = mpsc::channel(); let (release_tx, release_rx) = mpsc::channel();

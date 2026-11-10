@@ -104,6 +104,7 @@ fn clipboard_contract() {
     let _timer = FineTimer::begin();
     round_trip_restores_text();
     restore_skipped_when_clipboard_changed();
+    same_public_text_does_not_authorize_restore();
     external_private_text_is_not_read();
     preserved_private_identity_does_not_authorize_read();
     private_clipboard_not_saved();
@@ -129,6 +130,16 @@ fn restore_skipped_when_clipboard_changed() {
     write_public("사용자가 바꾼 내용");
     assert_eq!(restore_if_unchanged(&saved, "우리 내용").unwrap(), Restore::Skipped);
     assert_eq!(read_text().as_deref(), Some("사용자가 바꾼 내용"));
+}
+fn same_public_text_does_not_authorize_restore() {
+    write_public("이전 내용");
+    let saved = Saved::capture().unwrap();
+    set_private_text("같은 문자열").unwrap();
+    write_public("같은 문자열");
+    let copied = sequence();
+    assert_eq!(restore_if_unchanged(&saved, "같은 문자열").unwrap(), Restore::Skipped);
+    assert_eq!(sequence(), copied);
+    assert_eq!(read_text().as_deref(), Some("같은 문자열"));
 }
 fn external_private_text_is_not_read() {
     for name in ["ExcludeClipboardContentFromMonitorProcessing", "CanIncludeInClipboardHistory", "CanUploadToCloudClipboard"] {

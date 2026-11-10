@@ -99,9 +99,17 @@ fn may_read_current() -> Result<bool, ClipboardError> {
     if present(FORMATS[0]) {
         return Ok(false);
     }
+    is_our_current_write()
+}
+
+fn matches_write_sequence(current: u32, ours: u32) -> bool {
+    ours != 0 && current == ours
+}
+
+fn is_our_current_write() -> Result<bool, ClipboardError> {
     // 식별 표시는 재게시될 수 있으므로 번호가 달라지면 원문이나 식별 표시를 읽지 않는다.
     let current = sequence();
-    if current == 0 || current != OUR_SEQUENCE.load(Ordering::Relaxed) {
+    if !matches_write_sequence(current, OUR_SEQUENCE.load(Ordering::Relaxed)) {
         return Ok(false);
     }
     let ours = OUR_WRITE.load(Ordering::Relaxed);
@@ -200,9 +208,11 @@ pub fn read_text() -> Option<String> {
     String::from_utf16(&units[..units.len() - 1]).ok()
 }
 
+/// 원문이 같아도 쓰기 번호와 식별 표시가 우리 것이 아니면 읽거나 복원하지 않는다.
+/// 게시 마무리 실패로 쓰기 번호를 모르면 개인정보 제외 표시를 유지한 채 복원을 건너뛴다.
 pub fn restore_if_unchanged(saved: &Saved, ours: &str) -> Result<Restore, ClipboardError> {
     let _open = Clipboard::open()?;
-    if !may_read_current()? {
+    if !is_our_current_write()? || !may_read_current()? {
         return Ok(Restore::Skipped);
     }
     let Some(current) = read_utf16()? else {
@@ -389,4 +399,18 @@ fn publish(format: u32, memory: Owned<HGLOBAL>) -> Result<(), ClipboardError> {
     unsafe { SetClipboardData(format, Some(HANDLE(memory.0))) }.map_err(|_| ClipboardError::Write)?;
     std::mem::forget(memory);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // 게시 마무리 실패로 번호가 0이면 같은 텍스트라도 복원 권한이 없다.
+    #[test]
+    fn unknown_or_changed_write_sequence_never_authorizes_restore() {
+        assert!(!matches_write_sequence(43, 0));
+        assert!(!matches_write_sequence(43, 42));
+        assert!(!matches_write_sequence(0, 0));
+        assert!(matches_write_sequence(42, 42));
+    }
 }
