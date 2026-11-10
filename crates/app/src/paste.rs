@@ -1,6 +1,8 @@
 //! 상주 작업자 하나가 요청을 제출 순서대로 끝까지 처리한다.
 //!
 //! 전경 상실은 세대와 진행 중인 요청의 취소 플래그를 함께 바꾼다.
+//! UI의 전경 알림은 늦거나 버려질 수 있으므로 클립보드에 쓰기 직전과 키 누름 직전마다 대상 게임
+//! 프로세스가 실제 전경인지 확인하고, 아니면 남은 키를 보내지 않고 취소한다. 대상이 없으면 실행하지 않는다.
 //! 이미 게시한 텍스트는 취소되어도 마지막 송신 뒤 120ms를 기다려 조건부 복원한다.
 //! 게시 후 쓰기 마무리가 실패해도 송신만 건너뛰고 대기와 조건부 복원을 수행한다.
 //! 텍스트 게시 전 실패는 platform이 같은 열기 구간에서 저장 내용을 되돌린 뒤 실패로 알린다.
@@ -16,7 +18,7 @@ use std::time::Duration;
 
 use exile_core::search_strings::{Cursor, Entry, TooLong};
 use exile_platform::{
-    clipboard,
+    clipboard, game,
     send::{self, Step},
 };
 
@@ -45,9 +47,12 @@ pub trait PasteBackend: Send + 'static {
     type Saved: Send;
     fn wait_modifiers_released(&mut self, timeout_ms: u32) -> bool;
     fn save(&mut self) -> Result<Self::Saved, String>;
+    /// `pid` 게임 프로세스가 지금 전경 창을 가졌는지 확인한다.
+    fn game_foreground(&mut self, pid: u32) -> bool;
     /// 비운 뒤 게시가 실패하면 닫기 전에 `saved`를 되돌린다.
     fn set_text(&mut self, saved: &Self::Saved, text: &str) -> Result<(), SetTextError>;
-    fn send(&mut self, steps: &[Step], cancel: &AtomicBool) -> bool;
+    /// 키 누름 직전마다 `pid`가 전경인지 확인한다. 아니면 `cancel`을 켜고 누른 키를 뗀 뒤 false.
+    fn send(&mut self, steps: &[Step], cancel: &AtomicBool, pid: u32) -> bool;
     fn sleep_ms(&mut self, ms: u32);
     fn restore_if_unchanged(&mut self, saved: &Self::Saved, ours: &str) -> Result<bool, String>;
 }
@@ -66,6 +71,10 @@ impl PasteBackend for Win32Backend {
         clipboard::Saved::capture().map_err(|error| error.to_string())
     }
 
+    fn game_foreground(&mut self, pid: u32) -> bool {
+        owns_foreground(pid)
+    }
+
     fn set_text(&mut self, saved: &Self::Saved, text: &str) -> Result<(), SetTextError> {
         clipboard::set_private_text(saved, text).map_err(|error| SetTextError {
             published: error.text_was_published(),
@@ -73,9 +82,9 @@ impl PasteBackend for Win32Backend {
         })
     }
 
-    fn send(&mut self, steps: &[Step], cancel: &AtomicBool) -> bool {
+    fn send(&mut self, steps: &[Step], cancel: &AtomicBool, pid: u32) -> bool {
         let _timer = clipboard::FineTimer::begin();
-        send::run(steps, cancel)
+        send::run(steps, cancel, || owns_foreground(pid))
     }
 
     fn sleep_ms(&mut self, ms: u32) {
@@ -90,8 +99,13 @@ impl PasteBackend for Win32Backend {
     }
 }
 
+fn owns_foreground(pid: u32) -> bool {
+    game::foreground_pid() == Some(pid)
+}
+
 struct State {
     foreground: bool,
+    target: Option<u32>,
     active: Option<Arc<AtomicBool>>,
 }
 
@@ -104,6 +118,7 @@ struct Queued {
     request: PasteRequest,
     generation: u64,
     foreground: bool,
+    target: Option<u32>,
 }
 
 enum Message {
@@ -126,6 +141,7 @@ impl PasteWorker {
             generation: AtomicU64::new(0),
             state: Mutex::new(State {
                 foreground: true,
+                target: None,
                 active: None,
             }),
         });
@@ -141,13 +157,20 @@ impl PasteWorker {
                     let mut state = worker_shared.state.lock().expect("paste state poisoned");
                     if !queued.foreground
                         || !state.foreground
+                        || queued.target.is_none()
                         || queued.generation != worker_shared.generation.load(Ordering::SeqCst)
                     {
                         cancel.store(true, Ordering::SeqCst);
                     }
                     state.active = Some(Arc::clone(&cancel));
                 }
-                let mut outcome = perform(&mut backend, &queued.request, &steps, &cancel);
+                let mut outcome = perform(
+                    &mut backend,
+                    &queued.request,
+                    queued.target,
+                    &steps,
+                    &cancel,
+                );
                 {
                     let mut state = worker_shared.state.lock().expect("paste state poisoned");
                     // 완료와 전경 상실의 경계도 같은 잠금에서 결정한다.
@@ -185,6 +208,7 @@ impl PasteWorker {
             request: req,
             generation: self.shared.generation.load(Ordering::SeqCst),
             foreground: state.foreground,
+            target: state.target,
         };
         self.queue
             .send(Message::Request(queued))
@@ -200,6 +224,13 @@ impl PasteWorker {
                 cancel.store(true, Ordering::SeqCst);
             }
         }
+    }
+
+    /// 붙여넣을 게임 프로세스. 게임 연결 때 정하고 끊길 때 지운다.
+    /// 제출 때의 대상을 요청에 묶으며 대상이 없으면 실행하지 않는다.
+    pub fn set_target(&self, pid: Option<u32>) {
+        let mut state = self.shared.state.lock().expect("paste state poisoned");
+        state.target = pid;
     }
 
     /// 진행 중인 요청과 대기 요청을 취소하고 조건부 복원이 끝날 때까지 기다린다.
@@ -221,6 +252,7 @@ impl Drop for PasteWorker {
 fn perform(
     backend: &mut impl PasteBackend,
     request: &PasteRequest,
+    target: Option<u32>,
     steps: &[Step],
     cancel: &AtomicBool,
 ) -> PasteOutcome {
@@ -240,9 +272,10 @@ fn perform(
         Ok(saved) => saved,
         Err(error) => return PasteOutcome::Failed { id, error },
     };
-    if cancelled() {
+    // UI의 전경 알림은 늦거나 버려질 수 있으므로 클립보드를 바꾸기 직전에 실제 전경을 확인한다.
+    let Some(pid) = target.filter(|&pid| !cancelled() && backend.game_foreground(pid)) else {
         return PasteOutcome::Cancelled { id };
-    }
+    };
     let write_error = match backend.set_text(&saved, &request.text) {
         Ok(()) => None,
         Err(error) if !error.published => {
@@ -253,7 +286,7 @@ fn perform(
         }
         Err(error) => Some(error.error),
     };
-    let sent = write_error.is_none() && !cancelled() && backend.send(steps, cancel);
+    let sent = write_error.is_none() && !cancelled() && backend.send(steps, cancel, pid);
     backend.sleep_ms(120);
     let restored = backend.restore_if_unchanged(&saved, &request.text);
     if cancelled() {

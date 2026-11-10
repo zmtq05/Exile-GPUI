@@ -101,6 +101,7 @@ fn run_stops_and_releases_when_cancelled() {
             execution::run_with(
                 &[Down(0x11), Down(letter), Up(letter), Up(0x11), Down(0x0D)],
                 cancel,
+                || true,
                 capture,
             )
         });
@@ -127,6 +128,7 @@ fn already_cancelled_run_sends_nothing() {
         assert!(!execution::run_with(
             &[execution::Step::Down(0x11)],
             cancel,
+            || true,
             capture
         ));
     });
@@ -138,7 +140,7 @@ fn delete_and_return_have_expected_scans_and_flags() {
     use execution::Step::{Down, Up};
     reset(None, None);
     let steps = [Down(0x2E), Up(0x2E), Down(0x0D), Up(0x0D)];
-    assert!(CANCEL.with(|cancel| execution::run_with(&steps, cancel, capture)));
+    assert!(CANCEL.with(|cancel| execution::run_with(&steps, cancel, || true, capture)));
     CAPTURE.with_borrow(|state| {
         assert_eq!(
             state.keys,
@@ -161,7 +163,7 @@ fn failed_send_stops_and_releases_held_keys() {
         execution::Step::Down(0x56),
         execution::Step::Down(0x0D),
     ];
-    assert!(!CANCEL.with(|cancel| execution::run_with(&steps, cancel, capture)));
+    assert!(!CANCEL.with(|cancel| execution::run_with(&steps, cancel, || true, capture)));
     CAPTURE.with_borrow(|state| {
         assert_eq!(
             state.keys,
@@ -180,6 +182,7 @@ fn cancellation_after_last_step_releases_key() {
     assert!(!CANCEL.with(|cancel| execution::run_with(
         &[execution::Step::Down(0x11)],
         cancel,
+        || true,
         capture
     )));
     CAPTURE.with_borrow(|state| {
@@ -199,11 +202,97 @@ fn cleanup_preserves_order_after_release_and_repress() {
         Down(0x11),
         Down(0x0D),
     ];
-    assert!(!CANCEL.with(|cancel| execution::run_with(&steps, cancel, capture)));
+    assert!(!CANCEL.with(|cancel| execution::run_with(&steps, cancel, || true, capture)));
     CAPTURE.with_borrow(|state| {
         assert_eq!(
             &state.keys[5..],
             &[(0x11, true, false), (0x46, true, false),]
         )
     });
+}
+
+// 키 누름 직전마다 대상 전경을 확인한다. 실패하면 남은 누름 없이 누른 반대 순서로 떼고 취소로 기록한다.
+#[test]
+fn lost_target_before_key_down_stops_and_releases_in_reverse() {
+    use execution::Step::{Down, Up};
+    reset(None, None);
+    let steps = [
+        Down(0x11),
+        Down(0x10),
+        Up(0x10),
+        Down(0x10),
+        Down(0x56),
+        Up(0x56),
+        Up(0x10),
+        Up(0x11),
+    ];
+    let mut checks = 0;
+    let sent = CANCEL.with(|cancel| {
+        execution::run_with(
+            &steps,
+            cancel,
+            || {
+                checks += 1;
+                checks < 4
+            },
+            capture,
+        )
+    });
+    assert!(!sent);
+    assert_eq!(checks, 4, "누름마다 한 번씩만 확인한다");
+    assert!(CANCEL.with(|cancel| cancel.load(Ordering::Relaxed)));
+    CAPTURE.with_borrow(|state| {
+        assert_eq!(
+            state.keys,
+            vec![
+                (0x11, false, false),
+                (0x10, false, false),
+                (0x10, true, false),
+                (0x10, false, false),
+                (0x10, true, false),
+                (0x11, true, false),
+            ]
+        )
+    });
+}
+
+// 실제 붙여넣기 순서에서 Delete나 Enter 직전에 전경을 잃으면 그 키부터 보내지 않는다.
+#[test]
+fn lost_target_in_paste_sequence_sends_no_later_key() {
+    let before_delete = vec![
+        (0x11, false, false),
+        (0x46, false, false),
+        (0x46, true, false),
+        (0x11, true, false),
+    ];
+    let before_enter = vec![
+        (0x11, false, false),
+        (0x46, false, false),
+        (0x46, true, false),
+        (0x11, true, false),
+        (0x2E, false, true),
+        (0x2E, true, true),
+        (0x11, false, false),
+        (0x56, false, false),
+        (0x56, true, false),
+        (0x11, true, false),
+    ];
+    for (lost_at, expected) in [(3, before_delete), (6, before_enter)] {
+        reset(None, None);
+        let mut checks = 0;
+        let sent = CANCEL.with(|cancel| {
+            execution::run_with(
+                &execution::paste_steps(0),
+                cancel,
+                || {
+                    checks += 1;
+                    checks < lost_at
+                },
+                capture,
+            )
+        });
+        assert!(!sent);
+        assert!(CANCEL.with(|cancel| cancel.load(Ordering::Relaxed)));
+        CAPTURE.with_borrow(|state| assert_eq!(state.keys, expected, "{lost_at}"));
+    }
 }

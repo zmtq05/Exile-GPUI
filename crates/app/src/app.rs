@@ -667,6 +667,7 @@ fn start(
                     windows.hide();
                     shown = [false; 4];
                     worker.set_foreground(false);
+                    worker.set_target(None);
                     menu_state.open = None;
                     clear_search(&mut paste_state, &windows, current.hook.as_ref(), cx);
                     attached.take().expect("attached").stop(cx).await;
@@ -791,6 +792,7 @@ fn start(
                             game::foreground_pid() == Some(current.game.pid);
                         cx.notify();
                     });
+                    worker.set_target(Some(current.game.pid));
                     worker.set_foreground(
                         model.read_with(cx, |model, _| model.debug.game_foreground),
                     );

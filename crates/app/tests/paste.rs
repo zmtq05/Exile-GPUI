@@ -15,11 +15,14 @@ use exile_platform::send::{Step, paste_steps};
 enum Call {
     Wait(u32),
     Save,
+    Foreground(u32),
     Set(String),
-    Send(Vec<Step>),
+    Send(Vec<Step>, u32),
     Sleep(u32),
     Restore(String),
 }
+
+const GAME: u32 = 4242;
 
 struct Fake {
     calls: Arc<Mutex<Vec<Call>>>,
@@ -32,6 +35,8 @@ struct Fake {
     restored: Result<bool, String>,
     blocked: Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>,
     cancel_seen: Arc<AtomicBool>,
+    /// 게임 프로세스가 실제 전경인지. UI 전경 알림과 따로 바꾼다.
+    game_foreground: Arc<AtomicBool>,
 }
 impl Fake {
     fn new() -> Self {
@@ -46,6 +51,7 @@ impl Fake {
             cancel_seen: Arc::default(),
             post_publish_error: false,
             set_blocked: None,
+            game_foreground: Arc::new(AtomicBool::new(true)),
         }
     }
     fn record(&self, call: Call) {
@@ -66,6 +72,10 @@ impl PasteBackend for Fake {
             Ok(())
         }
     }
+    fn game_foreground(&mut self, pid: u32) -> bool {
+        self.record(Call::Foreground(pid));
+        self.game_foreground.load(Ordering::SeqCst)
+    }
     fn set_text(&mut self, _: &(), text: &str) -> Result<(), SetTextError> {
         self.record(Call::Set(text.into()));
         if let Some((entered, release)) = self.set_blocked.take() {
@@ -81,11 +91,15 @@ impl PasteBackend for Fake {
             Ok(())
         }
     }
-    fn send(&mut self, steps: &[Step], cancel: &AtomicBool) -> bool {
-        self.record(Call::Send(steps.to_vec()));
+    fn send(&mut self, steps: &[Step], cancel: &AtomicBool, pid: u32) -> bool {
+        self.record(Call::Send(steps.to_vec(), pid));
         if let Some((entered, release)) = self.blocked.take() {
             entered.send(()).unwrap();
             release.recv_timeout(Duration::from_secs(10)).unwrap();
+        }
+        // platform::send::run처럼 키 누름 직전 대상 확인이 실패하면 취소로 기록한다.
+        if !self.game_foreground.load(Ordering::SeqCst) {
+            cancel.store(true, Ordering::SeqCst);
         }
         let cancelled = cancel.load(Ordering::SeqCst);
         self.cancel_seen.store(cancelled, Ordering::SeqCst);
@@ -106,12 +120,19 @@ fn request(id: u64, text: &str) -> PasteRequest {
         label: format!("vendor/{id}"),
     }
 }
+/// 게임에 연결된 작업자. 대상이 없으면 요청을 실행하지 않는다.
+fn start(fake: Fake) -> (PasteWorker, async_channel::Receiver<PasteOutcome>) {
+    let (worker, rx) = PasteWorker::start(fake, 100);
+    worker.set_target(Some(GAME));
+    (worker, rx)
+}
 fn expected(text: &str) -> Vec<Call> {
     vec![
         Call::Wait(500),
         Call::Save,
+        Call::Foreground(GAME),
         Call::Set(text.into()),
-        Call::Send(paste_steps(100)),
+        Call::Send(paste_steps(100), GAME),
         Call::Sleep(120),
         Call::Restore(text.into()),
     ]
@@ -138,7 +159,7 @@ fn receive(rx: &async_channel::Receiver<PasteOutcome>) -> PasteOutcome {
 fn request_runs_in_design_order() {
     let fake = Fake::new();
     let calls = fake.calls.clone();
-    let (worker, rx) = PasteWorker::start(fake, 100);
+    let (worker, rx) = start(fake);
     worker.submit(request(1, "x"));
     assert!(matches!(
         receive(&rx),
@@ -158,11 +179,11 @@ fn requests_run_one_at_a_time_in_order() {
     let (entered_tx, entered_rx) = mpsc::channel();
     let (release_tx, release_rx) = mpsc::channel();
     fake.blocked = Some((entered_tx, release_rx));
-    let (worker, rx) = PasteWorker::start(fake, 100);
+    let (worker, rx) = start(fake);
     worker.submit(request(1, "x"));
     entered_rx.recv_timeout(Duration::from_secs(10)).unwrap();
     worker.submit(request(2, "y"));
-    assert_eq!(calls.lock().unwrap().len(), 4);
+    assert_eq!(calls.lock().unwrap().len(), 5);
     release_tx.send(()).unwrap();
     assert!(matches!(receive(&rx), PasteOutcome::Done { id: 1, .. }));
     assert!(matches!(receive(&rx), PasteOutcome::Done { id: 2, .. }));
@@ -183,7 +204,7 @@ fn foreground_loss(return_foreground: bool) {
     let (entered_tx, entered_rx) = mpsc::channel();
     let (release_tx, release_rx) = mpsc::channel();
     fake.blocked = Some((entered_tx, release_rx));
-    let (worker, rx) = PasteWorker::start(fake, 100);
+    let (worker, rx) = start(fake);
     worker.submit(request(1, "x"));
     entered_rx.recv_timeout(Duration::from_secs(10)).unwrap();
     worker.submit(request(2, "y"));
@@ -225,7 +246,7 @@ fn foreground_return_does_not_revive_cancelled_request() {
 fn background_submission_is_not_revived() {
     let fake = Fake::new();
     let calls = fake.calls.clone();
-    let (worker, rx) = PasteWorker::start(fake, 100);
+    let (worker, rx) = start(fake);
     worker.set_foreground(false);
     worker.submit(request(1, "x"));
     worker.set_foreground(true);
@@ -233,12 +254,72 @@ fn background_submission_is_not_revived() {
     worker.stop();
     assert!(calls.lock().unwrap().is_empty());
 }
+
+// 게임에 연결되지 않은 작업자는 요청을 받아도 백엔드를 부르지 않는다.
+#[test]
+fn requests_without_target_run_nothing() {
+    let fake = Fake::new();
+    let calls = fake.calls.clone();
+    let (worker, rx) = PasteWorker::start(fake, 100);
+    worker.submit(request(1, "x"));
+    assert!(matches!(receive(&rx), PasteOutcome::Cancelled { id: 1 }));
+    assert!(calls.lock().unwrap().is_empty());
+    worker.set_target(Some(GAME));
+    worker.submit(request(2, "y"));
+    assert!(matches!(receive(&rx), PasteOutcome::Done { id: 2, .. }));
+    worker.set_target(None);
+    worker.submit(request(3, "z"));
+    assert!(matches!(receive(&rx), PasteOutcome::Cancelled { id: 3 }));
+    worker.stop();
+    assert_eq!(*calls.lock().unwrap(), expected("y"));
+}
+
+// UI의 전경 알림이 늦거나 사라져도 클립보드를 바꾸기 직전에 실제 전경을 확인한다.
+#[test]
+fn game_not_foreground_before_write_cancels_without_touching_clipboard() {
+    let fake = Fake::new();
+    fake.game_foreground.store(false, Ordering::SeqCst);
+    let calls = fake.calls.clone();
+    let (worker, rx) = start(fake);
+    worker.submit(request(1, "x"));
+    assert!(matches!(receive(&rx), PasteOutcome::Cancelled { id: 1 }));
+    worker.stop();
+    assert_eq!(
+        *calls.lock().unwrap(),
+        vec![Call::Wait(500), Call::Save, Call::Foreground(GAME)]
+    );
+}
+
+// 송신 중 게임이 전경을 잃으면 UI 알림 없이도 남은 키를 멈추고 복원하며, 대기 요청은 클립보드를 건드리지 않는다.
+#[test]
+fn game_foreground_lost_at_key_down_cancels_and_restores_without_ui_event() {
+    let mut fake = Fake::new();
+    let calls = fake.calls.clone();
+    let cancel_seen = fake.cancel_seen.clone();
+    let game_foreground = fake.game_foreground.clone();
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    fake.blocked = Some((entered_tx, release_rx));
+    let (worker, rx) = start(fake);
+    worker.submit(request(1, "x"));
+    entered_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    worker.submit(request(2, "y"));
+    game_foreground.store(false, Ordering::SeqCst);
+    release_tx.send(()).unwrap();
+    assert!(matches!(receive(&rx), PasteOutcome::Cancelled { id: 1 }));
+    assert!(matches!(receive(&rx), PasteOutcome::Cancelled { id: 2 }));
+    assert!(cancel_seen.load(Ordering::SeqCst));
+    worker.stop();
+    let mut expected = expected("x");
+    expected.extend([Call::Wait(500), Call::Save, Call::Foreground(GAME)]);
+    assert_eq!(*calls.lock().unwrap(), expected);
+}
 #[test]
 fn modifiers_held_aborts_without_touching_clipboard() {
     let mut fake = Fake::new();
     fake.modifiers = false;
     let calls = fake.calls.clone();
-    let (worker, rx) = PasteWorker::start(fake, 100);
+    let (worker, rx) = start(fake);
     worker.submit(request(1, "x"));
     assert!(matches!(
         receive(&rx),
@@ -252,22 +333,7 @@ fn set_text_failure_skips_send() {
     let mut fake = Fake::new();
     fake.set_error = true;
     let calls = fake.calls.clone();
-    let (worker, rx) = PasteWorker::start(fake, 100);
-    worker.submit(request(1, "x"));
-    assert!(matches!(receive(&rx), PasteOutcome::Failed { id: 1, error } if error == "set failed"));
-    worker.stop();
-    assert_eq!(
-        *calls.lock().unwrap(),
-        vec![Call::Wait(500), Call::Save, Call::Set("x".into())]
-    );
-}
-
-#[test]
-fn post_publish_failure_waits_and_restores_before_failed_outcome() {
-    let mut fake = Fake::new();
-    fake.post_publish_error = true;
-    let calls = fake.calls.clone();
-    let (worker, rx) = PasteWorker::start(fake, 100);
+    let (worker, rx) = start(fake);
     worker.submit(request(1, "x"));
     assert!(matches!(receive(&rx), PasteOutcome::Failed { id: 1, error } if error == "set failed"));
     worker.stop();
@@ -276,6 +342,27 @@ fn post_publish_failure_waits_and_restores_before_failed_outcome() {
         vec![
             Call::Wait(500),
             Call::Save,
+            Call::Foreground(GAME),
+            Call::Set("x".into())
+        ]
+    );
+}
+
+#[test]
+fn post_publish_failure_waits_and_restores_before_failed_outcome() {
+    let mut fake = Fake::new();
+    fake.post_publish_error = true;
+    let calls = fake.calls.clone();
+    let (worker, rx) = start(fake);
+    worker.submit(request(1, "x"));
+    assert!(matches!(receive(&rx), PasteOutcome::Failed { id: 1, error } if error == "set failed"));
+    worker.stop();
+    assert_eq!(
+        *calls.lock().unwrap(),
+        vec![
+            Call::Wait(500),
+            Call::Save,
+            Call::Foreground(GAME),
             Call::Set("x".into()),
             Call::Sleep(120),
             Call::Restore("x".into()),
@@ -289,7 +376,7 @@ fn post_publish_failure_with_skipped_restore_keeps_failed_outcome() {
     fake.post_publish_error = true;
     fake.restored = Ok(false);
     let calls = fake.calls.clone();
-    let (worker, rx) = PasteWorker::start(fake, 100);
+    let (worker, rx) = start(fake);
     worker.submit(request(1, "x"));
     assert!(matches!(receive(&rx), PasteOutcome::Failed { id: 1, error } if error == "set failed"));
     worker.stop();
@@ -298,6 +385,7 @@ fn post_publish_failure_with_skipped_restore_keeps_failed_outcome() {
         vec![
             Call::Wait(500),
             Call::Save,
+            Call::Foreground(GAME),
             Call::Set("x".into()),
             Call::Sleep(120),
             Call::Restore("x".into()),
@@ -312,7 +400,7 @@ fn cancellation_after_publication_skips_send_but_waits_and_restores() {
     let (entered_tx, entered_rx) = mpsc::channel();
     let (release_tx, release_rx) = mpsc::channel();
     fake.set_blocked = Some((entered_tx, release_rx));
-    let (worker, rx) = PasteWorker::start(fake, 100);
+    let (worker, rx) = start(fake);
     worker.submit(request(1, "x"));
     entered_rx.recv_timeout(Duration::from_secs(10)).unwrap();
     worker.set_foreground(false);
@@ -324,6 +412,7 @@ fn cancellation_after_publication_skips_send_but_waits_and_restores() {
         vec![
             Call::Wait(500),
             Call::Save,
+            Call::Foreground(GAME),
             Call::Set("x".into()),
             Call::Sleep(120),
             Call::Restore("x".into()),
@@ -335,7 +424,7 @@ fn save_failure_skips_write() {
     let mut fake = Fake::new();
     fake.save_error = true;
     let calls = fake.calls.clone();
-    let (worker, rx) = PasteWorker::start(fake, 100);
+    let (worker, rx) = start(fake);
     worker.submit(request(1, "x"));
     assert!(matches!(receive(&rx), PasteOutcome::Failed { id: 1, .. }));
     worker.stop();
@@ -346,7 +435,7 @@ fn send_failure_still_waits_and_restores() {
     let mut fake = Fake::new();
     fake.send_ok = false;
     let calls = fake.calls.clone();
-    let (worker, rx) = PasteWorker::start(fake, 100);
+    let (worker, rx) = start(fake);
     worker.submit(request(1, "x"));
     assert!(matches!(receive(&rx), PasteOutcome::Failed { id: 1, .. }));
     worker.stop();
@@ -356,7 +445,7 @@ fn send_failure_still_waits_and_restores() {
 fn skipped_restore_is_reported_without_failure() {
     let mut fake = Fake::new();
     fake.restored = Ok(false);
-    let (worker, rx) = PasteWorker::start(fake, 100);
+    let (worker, rx) = start(fake);
     worker.submit(request(1, "x"));
     assert!(matches!(
         receive(&rx),
@@ -371,7 +460,7 @@ fn skipped_restore_is_reported_without_failure() {
 fn restore_error_is_reported() {
     let mut fake = Fake::new();
     fake.restored = Err("restore failed".into());
-    let (worker, rx) = PasteWorker::start(fake, 100);
+    let (worker, rx) = start(fake);
     worker.submit(request(1, "x"));
     assert!(
         matches!(receive(&rx), PasteOutcome::Failed { id: 1, error } if error == "restore failed")

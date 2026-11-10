@@ -1,5 +1,6 @@
 //! 게임 검색창의 붙여넣기 키 순서와 주입 입력 실행.
-//! Enter는 실기 관문 전까지 항상 보낸다. 취소 또는 송신 실패 시 이 실행이 누른 키를 뗀다.
+//! Enter는 실기 관문 전까지 항상 보낸다. 키 누름 직전마다 호출자의 대상 확인을 거친다.
+//! 취소, 대상 확인 실패, 송신 실패 시 이 실행이 누른 키를 누른 반대 순서로 뗀다.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -97,16 +98,23 @@ fn key_input(vk: u16, up: bool) -> INPUT {
     }
 }
 
-/// 단계마다 취소를 확인한다. 취소 또는 송신 실패이면 누른 키를 모두 떼고 false를 돌려준다.
+/// 단계마다 취소를 확인하고, 키 누름 직전마다 `still_ok`로 대상이 아직 맞는지 확인한다.
+/// 대상 확인이 실패하면 남은 키를 보내지 않고 `cancel`을 켜서 취소로 기록한다.
+/// 취소, 대상 확인 실패, 송신 실패이면 누른 키를 모두 떼고 false를 돌려준다.
 /// Wait 단계 자체는 지정한 대기가 끝난 뒤 다음 취소 확인으로 넘어간다.
-pub fn run(steps: &[Step], cancel: &AtomicBool) -> bool {
-    run_with(steps, cancel, |inputs| {
+pub fn run(steps: &[Step], cancel: &AtomicBool, still_ok: impl FnMut() -> bool) -> bool {
+    run_with(steps, cancel, still_ok, |inputs| {
         // SAFETY: INPUT 배열의 수명과 크기가 호출 동안 유효하다.
         unsafe { SendInput(inputs, std::mem::size_of::<INPUT>() as i32) }
     })
 }
 
-pub(crate) fn run_with(steps: &[Step], cancel: &AtomicBool, send: fn(&[INPUT]) -> u32) -> bool {
+pub(crate) fn run_with(
+    steps: &[Step],
+    cancel: &AtomicBool,
+    mut still_ok: impl FnMut() -> bool,
+    send: fn(&[INPUT]) -> u32,
+) -> bool {
     // u16 키 공간 전체를 담아 추가 할당 없이 성공한 누름의 순서를 보존한다.
     let mut held = [0u16; 65536];
     let mut held_len = 0;
@@ -116,7 +124,14 @@ pub(crate) fn run_with(steps: &[Step], cancel: &AtomicBool, send: fn(&[INPUT]) -
             return false;
         }
         let (vk, up) = match *step {
-            Step::Down(vk) => (vk, false),
+            Step::Down(vk) => {
+                if !still_ok() {
+                    cancel.store(true, Ordering::Relaxed);
+                    release_held(&held[..held_len], send);
+                    return false;
+                }
+                (vk, false)
+            }
             Step::Up(vk) => (vk, true),
             Step::Wait(ms) => {
                 std::thread::sleep(Duration::from_millis(u64::from(ms)));
