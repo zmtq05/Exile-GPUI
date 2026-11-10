@@ -325,10 +325,11 @@ fn wgc_capture_after_idle_sees_changed_content() {
     let window = TestWindow::new(true);
     let mut capturer = WgcCapturer::new().unwrap();
     assert_quadrants(&capturer.capture(window.hwnd(), REGION).unwrap(), 0);
-    std::thread::sleep(IDLE);
-    window.show_variant(1);
-    std::thread::sleep(IDLE);
-    assert_quadrants(&capturer.capture(window.hwnd(), REGION).unwrap(), 1);
+    for variant in [1, 0] {
+        window.show_variant(variant);
+        std::thread::sleep(Duration::from_millis(300));
+        assert_quadrants(&capturer.capture(window.hwnd(), REGION).unwrap(), variant);
+    }
 }
 
 // 캡처한 스레드가 먼저 끝나도 WinRT 런타임이 내려가 캡처 DLL의 남은 작업이 프로세스를 죽이면 안 된다.
