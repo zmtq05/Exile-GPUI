@@ -21,14 +21,16 @@ struct Args {
     out: PathBuf,
     count: u32,
     tolerance: u8,
+    methods: Vec<CaptureMethod>,
 }
 
 impl Args {
     fn parse(mut args: impl Iterator<Item = String>) -> Result<Self, String> {
         let (mut id, mut rect, mut out) = (None, None, None);
         let (mut count, mut tolerance) = (20, 15);
+        let mut methods = Vec::with_capacity(4);
         while let Some(flag) = args.next() {
-            if !matches!(flag.as_str(), "--id" | "--rect" | "--out" | "--count" | "--tolerance") {
+            if !matches!(flag.as_str(), "--id" | "--rect" | "--out" | "--count" | "--tolerance" | "--method") {
                 return Err(format!("모르는 인자: {flag}"));
             }
             let value = args.next().ok_or_else(|| format!("{flag} 값이 필요합니다"))?;
@@ -67,8 +69,26 @@ impl Args {
                 "--tolerance" => {
                     tolerance = value.parse().map_err(|_| "--tolerance 범위는 0..255입니다")?;
                 }
+                "--method" => {
+                    for name in value.split(',') {
+                        let method = match name {
+                            "print_window" => CaptureMethod::PrintWindow,
+                            "bitblt" => CaptureMethod::BitBlt,
+                            "dxgi_dup" => CaptureMethod::DxgiDuplication,
+                            "wgc" => CaptureMethod::GraphicsCapture,
+                            _ => return Err(format!("모르는 캡처 방식: {name}")),
+                        };
+                        if !methods.contains(&method) { methods.push(method); }
+                    }
+                }
                 _ => unreachable!(),
             }
+        }
+        if methods.is_empty() {
+            methods.extend([
+                CaptureMethod::PrintWindow, CaptureMethod::BitBlt,
+                CaptureMethod::DxgiDuplication, CaptureMethod::GraphicsCapture,
+            ]);
         }
         Ok(Self {
             id: id.ok_or("--id가 필요합니다")?,
@@ -76,6 +96,7 @@ impl Args {
             out: out.ok_or("--out이 필요합니다")?,
             count,
             tolerance,
+            methods,
         })
     }
 }
@@ -219,11 +240,8 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
     println!("화면 단위 캡처에 콘솔이 겹치지 않게 놓고, 같은 환경과 창 위치를 유지하세요.");
     let region = search_region(args.rect, size);
     let crop = PhysicalRect { x: args.rect.x - region.x, y: args.rect.y - region.y, ..args.rect };
-    let mut runs = Vec::with_capacity(4);
-    for method in [
-        CaptureMethod::PrintWindow, CaptureMethod::BitBlt,
-        CaptureMethod::DxgiDuplication, CaptureMethod::GraphicsCapture,
-    ] {
+    let mut runs = Vec::with_capacity(args.methods.len());
+    for method in args.methods {
         let start = Instant::now();
         let first = Capturer::new(method).and_then(|mut capturer| {
             let image = capturer.capture(game.hwnd, region)?;
@@ -308,6 +326,20 @@ mod tests {
         assert_eq!(a.id, "항해");
         assert_eq!((a.rect.x, a.rect.y, a.rect.width, a.rect.height), (3, 4, 10, 12));
         assert_eq!((a.count, a.tolerance), (20, 15));
+        assert_eq!(a.methods, [
+            CaptureMethod::PrintWindow, CaptureMethod::BitBlt,
+            CaptureMethod::DxgiDuplication, CaptureMethod::GraphicsCapture,
+        ]);
+    }
+
+    #[test]
+    fn accepts_method_selection_and_rejects_unknown_methods() {
+        let single = args(&["--id", "vendor", "--rect", "0,0,10,10", "--out", "build/p03", "--method", "dxgi_dup"]).unwrap();
+        assert_eq!(single.methods, [CaptureMethod::DxgiDuplication]);
+        let multiple = args(&["--id", "vendor", "--rect", "0,0,10,10", "--out", "build/p03", "--method", "print_window,bitblt", "--method", "wgc,bitblt"]).unwrap();
+        assert_eq!(multiple.methods, [CaptureMethod::PrintWindow, CaptureMethod::BitBlt, CaptureMethod::GraphicsCapture]);
+        assert!(args(&["--id", "vendor", "--rect", "0,0,10,10", "--out", "build/p03", "--method", "unknown"]).is_err());
+        assert!(args(&["--id", "vendor", "--rect", "0,0,10,10", "--out", "build/p03", "--method", ""]).is_err());
     }
 
     #[test]
