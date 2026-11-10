@@ -48,7 +48,7 @@
 **Interfaces:**
 - Produces: `exile_platform::capture::Capturer`(채택 방식 타입), `Capturer::new() -> Result<Capturer, CaptureError>`, `capture(&mut self, hwnd, region) -> Result<Image, CaptureError>`, `method(&self) -> CaptureMethod`. `pub const SCREEN_LEVEL: bool`(채택 방식이 `BitBlt`나 DXGI면 `true`).
 - `overlay.rs`: `adopt` 직후 `if capture::SCREEN_LEVEL { window::exclude_from_capture(hwnd, true) }`. 실패는 경고 로그만.
-- **Enter 관문(설계 §7.3):** 2A 점검표의 Search-Strings Enter 관문 결과가 "Enter 없이 검색·강조가 적용됨"이면 `paste_steps`에서 마지막 Enter 누름/뗌을 빼고 `paste_steps_match_design_order` 기대값을 고친다. "Enter가 필요함"이고 채팅 입력이 열린 상태에서 채팅으로 전송되지 않았으면 그대로 둔다. "Enter가 필요하고 채팅으로 전송됨"이면 이 계획을 멈추고 소유자에게 범위 결정을 요청한다(설계 §7.3). 관문 기록이 없으면 이 계획을 시작하지 않는다.
+- **Enter 관문(설계 §7.3):** 2A에서 처리했다. 2026-11-11 소유자 점검에서 Enter 없이 검색·강조가 적용되고 Enter가 열린 채팅으로 문자열을 보냈으므로, `phase2a`에서 `paste_steps`의 Enter를 뺐다. 이 태스크에서는 `send.rs`를 바꾸지 않는다. Enter 없는 순서의 채팅 열림·포커스 실패 상태 재확인은 Task 6 점검표로 넘긴다.
 
 - [ ] **Step 1: 지우기와 이름 붙이기** — 위 Files.
 - [ ] **Step 2: 확인** — Run: `cargo build --workspace && cargo test -p exile-platform --test capture` / Expected: 성공, 남은 방식 시험 PASS.
