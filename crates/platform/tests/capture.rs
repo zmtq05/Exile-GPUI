@@ -3,7 +3,7 @@
 use std::sync::{Mutex, Once};
 
 use exile_core::detect::{CaptureMethod, Image};
-use exile_platform::capture::{BitBltCapturer, CaptureError, PrintWindowCapturer, hdr_active};
+use exile_platform::capture::{BitBltCapturer, CaptureError, DxgiDupCapturer, PrintWindowCapturer, hdr_active};
 use exile_platform::{Hwnd, PhysicalRect};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
@@ -142,4 +142,24 @@ fn region_outside_client_rejected() {
 fn hdr_active_returns_without_error() {
     let window = TestWindow::new(false);
     hdr_active(window.hwnd()).unwrap();
+}
+
+#[test]
+#[ignore = "화면에 시험 창을 띄운다"]
+fn dxgi_dup_reads_known_color() {
+    let _guard = VISIBLE_WINDOW.lock().unwrap();
+    let window = TestWindow::new(true);
+    let mut capturer = DxgiDupCapturer::new().unwrap();
+    assert_eq!(capturer.method(), CaptureMethod::DxgiDuplication);
+    assert_color(capturer.capture(window.hwnd(), REGION).unwrap());
+}
+
+#[test]
+#[ignore = "화면에 시험 창을 띄운다"]
+fn dxgi_dup_second_capture_without_change_succeeds() {
+    let _guard = VISIBLE_WINDOW.lock().unwrap();
+    let window = TestWindow::new(true);
+    let mut capturer = DxgiDupCapturer::new().unwrap();
+    assert_color(capturer.capture(window.hwnd(), REGION).unwrap());
+    assert_color(capturer.capture(window.hwnd(), REGION).unwrap());
 }

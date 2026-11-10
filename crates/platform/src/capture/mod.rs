@@ -1,13 +1,15 @@
 //! 클라이언트 기준 물리 픽셀 영역을 위에서 아래 순서의 BGRA8로 캡처한다.
-//! PrintWindow는 창에 그리기를 요청하고 BitBlt는 겹친 창을 포함한 화면을 읽는다.
+//! PrintWindow는 창에 그리기를 요청하고 BitBlt와 DXGI는 겹친 창을 포함한 화면을 읽는다.
 //! 호출 프로세스는 창 생성 전에 `crate::dpi::enable_per_monitor_v2`를 적용해야 한다.
 //! 클라이언트 밖의 영역은 거부하며 폭이나 높이가 0인 내부 영역은 빈 이미지로 돌려준다.
 
 mod bitblt;
+mod dxgi_dup;
 mod hdr;
 mod print_window;
 
 pub use bitblt::BitBltCapturer;
+pub use dxgi_dup::DxgiDupCapturer;
 pub use hdr::hdr_active;
 pub use print_window::PrintWindowCapturer;
 
