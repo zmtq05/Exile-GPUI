@@ -75,6 +75,7 @@ fn ensure_creates_user_folders_without_overwriting_settings() {
         slots: home.join("state/slots"),
         logs: home.join("logs"),
         settings_file: home.join("settings.toml"),
+        search_strings_file: home.join("search_strings.toml"),
         home,
     };
     dirs.ensure().unwrap();

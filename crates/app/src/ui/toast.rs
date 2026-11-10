@@ -43,6 +43,20 @@ impl ToastView {
         }
     }
 
+    pub fn replace_notice(&mut self, notice: UiNotice, cx: &mut Context<Self>) {
+        if let Some(item) = self.items.iter_mut().find(|item| item.key == notice.key) {
+            *item = notice;
+        } else {
+            self.items.push(notice);
+        }
+        cx.notify();
+    }
+
+    pub fn remove_notice(&mut self, key: &str, cx: &mut Context<Self>) {
+        self.items.retain(|item| item.key != key);
+        cx.notify();
+    }
+
     fn close(&mut self, index: usize, cx: &mut Context<Self>) {
         if index < self.items.len() {
             self.items.remove(index);
