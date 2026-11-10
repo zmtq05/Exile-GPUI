@@ -36,6 +36,24 @@ fn exact_match_found_at_offset() {
     );
 }
 
+// 앞선 후보가 첫 픽셀은 같고 뒤 픽셀이나 뒤 줄만 다르면 건너뛰고 진짜 위치를 찾는다.
+#[test]
+fn near_miss_before_genuine_match_is_skipped() {
+    let template = pattern();
+    let mut haystack = solid(20, 20, [0, 0, 0, 255]);
+    let mut last_pixel = template.clone();
+    last_pixel.bgra[19 * 4 + 2] += 1;
+    paste(&mut haystack, &last_pixel, 1, 1);
+    let mut later_row = template.clone();
+    later_row.bgra[10 * 4] += 1;
+    paste(&mut haystack, &later_row, 8, 1);
+    paste(&mut haystack, &template, 12, 14);
+    assert_eq!(
+        find(&template, &haystack, 0),
+        Some(PhysicalPoint { x: 12, y: 14 })
+    );
+}
+
 #[test]
 fn tolerance_is_inclusive() {
     let template = solid(1, 1, [50, 50, 50, 255]);
