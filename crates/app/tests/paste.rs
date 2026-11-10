@@ -242,6 +242,42 @@ fn foreground_return_does_not_revive_cancelled_request() {
     foreground_loss(true);
 }
 
+// 진행 중에 stop을 부르면 대기 요청은 백엔드를 부르지 않고 취소된다.
+// stop은 진행 중 요청이 송신을 멈추고 대기와 조건부 복원을 마친 뒤에 돌아온다.
+#[test]
+fn stop_during_active_request_cancels_queue_and_waits_for_restore() {
+    let mut fake = Fake::new();
+    let calls = fake.calls.clone();
+    let cancel_seen = fake.cancel_seen.clone();
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    fake.blocked = Some((entered_tx, release_rx));
+    let (worker, rx) = start(fake);
+    worker.submit(request(1, "x"));
+    entered_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    worker.submit(request(2, "y"));
+    let (stopped_tx, stopped_rx) = mpsc::channel();
+    let calls_at_stop = calls.clone();
+    let stopper = std::thread::spawn(move || {
+        worker.stop();
+        stopped_tx
+            .send(calls_at_stop.lock().unwrap().len())
+            .unwrap();
+    });
+    assert!(
+        stopped_rx.recv_timeout(Duration::from_millis(200)).is_err(),
+        "송신이 막힌 동안 stop이 돌아오면 안 된다"
+    );
+    release_tx.send(()).unwrap();
+    let recorded = stopped_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    stopper.join().unwrap();
+    assert_eq!(recorded, expected("x").len(), "stop은 복원 뒤에 돌아온다");
+    assert_eq!(*calls.lock().unwrap(), expected("x"));
+    assert!(cancel_seen.load(Ordering::SeqCst));
+    assert!(matches!(receive(&rx), PasteOutcome::Cancelled { id: 1 }));
+    assert!(matches!(receive(&rx), PasteOutcome::Cancelled { id: 2 }));
+}
+
 #[test]
 fn background_submission_is_not_revived() {
     let fake = Fake::new();
