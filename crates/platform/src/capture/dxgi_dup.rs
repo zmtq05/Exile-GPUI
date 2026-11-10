@@ -32,6 +32,26 @@ struct Session {
     staging: Option<(ID3D11Texture2D, u32, u32)>,
 }
 
+enum CacheUpdate<T> {
+    Frame(T),
+    WaitTimeout,
+    Reconnect,
+}
+
+// GPU 텍스처와 CPU 시험 이미지에 같은 캐시 전이를 적용하며 복사하지 않는다.
+fn update_cached_frame<T>(
+    cached: &mut Option<T>,
+    update: CacheUpdate<T>,
+) -> Result<Option<&T>, CaptureError> {
+    match update {
+        CacheUpdate::Frame(frame) => *cached = Some(frame),
+        CacheUpdate::WaitTimeout if cached.is_none() => return Err(CaptureError::Timeout),
+        CacheUpdate::WaitTimeout => {}
+        CacheUpdate::Reconnect => *cached = None,
+    }
+    Ok(cached.as_ref())
+}
+
 // 획득 뒤 변환이나 복사에 실패해도 프레임을 반드시 반환한다.
 struct AcquiredFrame<'a>(&'a IDXGIOutputDuplication);
 impl Drop for AcquiredFrame<'_> {
@@ -59,7 +79,7 @@ impl DxgiDupCapturer {
     pub fn method(&self) -> CaptureMethod { CaptureMethod::DxgiDuplication }
 
     fn bind(&mut self, hwnd: Hwnd) -> Result<(), CaptureError> {
-        self.session = None;
+        update_cached_frame(&mut self.session, CacheUpdate::Reconnect)?;
         let (adapter, output) = output_for_window(hwnd)?;
         let current: IDXGIDevice = self.device.cast().map_err(api_error)?;
         let current = unsafe { current.GetAdapter() }.map_err(api_error)?;
@@ -111,13 +131,15 @@ impl DxgiDupCapturer {
                         desc.BindFlags = 0;
                         desc.CPUAccessFlags = 0;
                         desc.MiscFlags = 0;
-                        unsafe { self.device.CreateTexture2D(&desc, None, Some(&mut session.previous)) }
+                        let mut previous = None;
+                        unsafe { self.device.CreateTexture2D(&desc, None, Some(&mut previous)) }
                             .map_err(api_error)?;
+                        update_cached_frame(&mut session.previous, CacheUpdate::Frame(previous.unwrap()))?;
                     }
                     unsafe { self.context.CopyResource(session.previous.as_ref().unwrap(), &texture); }
                 }
                 Err(error) if error.code() == DXGI_ERROR_WAIT_TIMEOUT => {
-                    if session.previous.is_none() { return Err(CaptureError::Timeout); }
+                    update_cached_frame(&mut session.previous, CacheUpdate::WaitTimeout)?;
                 }
                 Err(error) if error.code() == DXGI_ERROR_ACCESS_LOST && attempt == 0 => {
                     self.bind(hwnd)?;
@@ -193,5 +215,42 @@ impl DxgiDupCapturer {
         }
         unsafe { self.context.Unmap(staging, 0); }
         Ok(Image { width: region.width, height: region.height, bgra })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CacheUpdate, CaptureError, Image, update_cached_frame};
+
+    #[test]
+    fn first_wait_timeout_has_no_frame() {
+        let mut cached: Option<Image> = None;
+        assert!(matches!(update_cached_frame(&mut cached, CacheUpdate::WaitTimeout),
+            Err(CaptureError::Timeout)));
+    }
+
+    #[test]
+    fn wait_timeout_returns_previous_pixels() {
+        let mut cached = None;
+        let image = Image { width: 2, height: 1, bgra: vec![30, 200, 10, 255, 4, 5, 6, 255] };
+        update_cached_frame(&mut cached, CacheUpdate::Frame(image)).unwrap();
+        let previous = update_cached_frame(&mut cached, CacheUpdate::WaitTimeout).unwrap().unwrap();
+        assert_eq!((previous.width, previous.height), (2, 1));
+        assert_eq!(previous.bgra, [30, 200, 10, 255, 4, 5, 6, 255]);
+    }
+
+    #[test]
+    fn reconnect_clears_previous_frame() {
+        let mut cached = None;
+        let image = Image { width: 1, height: 1, bgra: vec![30, 200, 10, 255] };
+        update_cached_frame(&mut cached, CacheUpdate::Frame(image)).unwrap();
+        assert!(update_cached_frame(&mut cached, CacheUpdate::Reconnect).unwrap().is_none());
+        assert!(cached.is_none());
+        assert!(matches!(update_cached_frame(&mut cached, CacheUpdate::WaitTimeout),
+            Err(CaptureError::Timeout)));
+        let image = Image { width: 1, height: 1, bgra: vec![1, 2, 3, 255] };
+        update_cached_frame(&mut cached, CacheUpdate::Frame(image)).unwrap();
+        let previous = update_cached_frame(&mut cached, CacheUpdate::WaitTimeout).unwrap().unwrap();
+        assert_eq!(previous.bgra, [1, 2, 3, 255]);
     }
 }
