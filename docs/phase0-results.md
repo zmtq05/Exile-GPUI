@@ -171,16 +171,16 @@ DXGI/WGC의 `hdr output format` 미지원도 해당 방식 오류로 기록한�
 
 도구는 종료 Enter까지 세션을 유지한다. 대기 중 GPU 사용은 `--method dxgi_dup` 또는 `--method wgc`로 한 방식만 켜고 잰다. 작업 관리자에서 방식·HDR·측정 구간을 함께 기록한다. 측정하지 않은 항목은 미확인으로 남긴다.
 
-**판정**: [미검증]
+**판정**: 통과. Windows.Graphics.Capture(3차)가 상인·패시브 트리 창, HDR 끔·켬 네 조합에서 모두 20회 연속 성공했고 첫 호출을 뺀 지연이 평균 7.4ms, 최대 16.6ms 이하다. BitBlt와 PrintWindow도 상인 창·HDR 끔에서 통과했다.
 
 **고른 분기**(소유자 판정 뒤 하나만 체크)
 
-*   [ ] 통과하면: 통과한 방식 중 지연이 가장 짧은 것을 고른다. 같으면 `WDA_EXCLUDEFROMCAPTURE`가 필요 없는 창 단위 방식(`PrintWindow`, Windows.Graphics.Capture)을 고른다. 화면 단위 방식(`BitBlt`, DXGI)이면 모든 오버레이 창에 `exclude_from_capture`를 켜고 OBS·Discord 공유에서 오버레이가 사라진다는 내용을 README에 적는다.
+*   [x] 통과하면: 통과한 방식 중 지연이 가장 짧은 것을 고른다. 같으면 `WDA_EXCLUDEFROMCAPTURE`가 필요 없는 창 단위 방식(`PrintWindow`, Windows.Graphics.Capture)을 고른다. 화면 단위 방식(`BitBlt`, DXGI)이면 모든 오버레이 창에 `exclude_from_capture`를 켜고 OBS·Discord 공유에서 오버레이가 사라진다는 내용을 README에 적는다.
 *   [ ] 실패하면: 기준 완화 또는 대체 캡처를 소유자가 정한다. 그동안 직접 고르는 목록과 범용 목록까지만 만들 수 있고, 자동 감지가 필수이므로 Phase 2는 통과하지 못한다.
 
-*   채택 방식: [미검증]
-*   결정자(소유자 결정): [미검증]
-*   소유자 결정 근거 / 측정하지 않은 항목(미확인): [미검증]
+*   채택 방식: Windows.Graphics.Capture(`WgcCapturer`, `graphics_capture`). 창 단위 방식이라 `exclude_from_capture`를 켜지 않는다.
+*   결정자(소유자 결정): 소유자, 2026-11-11. 규칙상 최단 지연은 BitBlt(상인·HDR 끔 평균 4.0ms)였지만 소유자가 WGC를 골랐다.
+*   소유자 결정 근거 / 측정하지 않은 항목(미확인): WGC는 네 조합을 모두 도구로 측정했고, 창 단위라 OBS·Discord 화면 공유에서 오버레이가 유지되며 다른 창이 게임을 덮어도 영향이 없다. BitBlt와의 차이는 약 3ms다. 미확인: 다른 상인에서 같은 공통 영역이 맞는지, WGC 대기 중 GPU 사용, 오버레이 섞임(`exile-gpui`를 켠 채 표본 확인), BitBlt·PrintWindow의 나머지 세 조합 지연. WGC는 연결마다 첫 호출에 약 230~260ms가 든다.
 
 ---
 
