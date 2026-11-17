@@ -8,3 +8,4 @@ pub mod exceptions;
 pub mod pack;
 pub mod replay;
 pub mod tables;
+pub mod wiki;

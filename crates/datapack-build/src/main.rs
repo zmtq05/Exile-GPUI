@@ -4,7 +4,9 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use datapack_build::{anonymize, check, config, convert_route, exceptions, pack, replay, tables};
+use datapack_build::{
+    anonymize, check, config, convert_route, exceptions, pack, replay, tables, wiki,
+};
 
 #[derive(Debug, Parser)]
 #[command(name = "datapack-build", about = "Exile-GPUI 데이터 팩 빌드 도구")]
@@ -26,6 +28,8 @@ struct Cli {
 enum Command {
     /// 추출한 표를 조인해 `game/*.json`과 `build-cache/area_bosses.json`을 만든다.
     Tables,
+    /// Wiki Cargo를 순차 수집해 상인 판매 자료와 P0-5 보고서를 만든다.
+    Wiki,
     /// 경로 JSON을 git에서 비교할 가이드 TOML로 변환한다. guide/는 건드리지 않는다.
     ConvertRoute,
     /// 데이터 팩의 가이드를 검사한다.
@@ -93,6 +97,20 @@ fn run(cli: Cli) -> anyhow::Result<()> {
                     let report = tables::run(&raw_dir, &cfg, &ex, &out_dir)?;
                     println!("{report}");
                     println!("출력: {}", out_dir.display());
+                }
+                Command::Wiki => {
+                    let report = wiki::run(&cli.build_dir, &cli.repo, &cfg)?;
+                    println!(
+                        "rows={} wiki_gems={} matched_gems={} P0-5={}",
+                        report.rows,
+                        report.wiki_gems,
+                        report.matched_gems,
+                        report.passes_p05()
+                    );
+                    anyhow::ensure!(
+                        report.passes_p05(),
+                        "P0-5 실패: 1306행 및 고유 젬 95% 조건을 확인하세요"
+                    );
                 }
                 Command::ConvertRoute => {
                     let ex = exceptions::load(&cli.repo)?;
