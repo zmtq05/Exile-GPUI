@@ -16,7 +16,7 @@ use exile_core::{
     datapack::DataPack,
     detect::{CalibrationEntry, CaptureContext, CaptureMethod},
     geometry::{PhysicalRect, clamp_into},
-    guide::sources::{load_guide, resolve_all},
+    guide::sources::{SourceDirs, load_guide},
     input::{ActionKey, ActionPhase, Mode, build_tables},
     paths,
     search_strings::SearchStrings,
@@ -175,10 +175,12 @@ pub fn run() -> Result<()> {
     );
     let guide_dir =
         (!settings.paths.guide_dir.is_empty()).then(|| Path::new(&settings.paths.guide_dir));
-    let source_dir = guide_dir
-        .map(Path::to_path_buf)
-        .unwrap_or_else(|| pack_dir.join("guide"));
-    let (guide, warnings) = load_guide(&resolve_all(guide_dir, &pack_dir), &pack, &source_dir)
+    let source_dirs = SourceDirs {
+        guide_dir,
+        user_dir: &dirs.user_guide,
+        pack_dir: &pack_dir,
+    };
+    let (guide, warnings) = load_guide(&source_dirs, &pack)
         .map_err(|diagnostics| anyhow::anyhow!(diagnostics_text(&diagnostics)))?;
     for warning in warnings {
         log::warn!("{}", diagnostics_text(&[warning]));

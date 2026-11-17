@@ -10,6 +10,8 @@ pub struct AppDirs {
     pub logs: PathBuf,
     pub settings_file: PathBuf,
     pub search_strings_file: PathBuf,
+    pub user_guide: PathBuf,
+    pub guide_copies_file: PathBuf,
 }
 
 impl AppDirs {
@@ -26,6 +28,8 @@ impl AppDirs {
             logs: home.join("logs"),
             settings_file: home.join("settings.toml"),
             search_strings_file: home.join("search_strings.toml"),
+            user_guide: home.join("guide"),
+            guide_copies_file: home.join("state").join("guide_copies.json"),
             home,
         })
     }
@@ -38,6 +42,7 @@ impl AppDirs {
             &self.slots,
             &self.calibration_dir,
             &self.logs,
+            &self.user_guide,
         ] {
             fs::create_dir_all(dir)?;
         }

@@ -78,6 +78,8 @@ fn ensure_creates_user_folders_without_overwriting_settings() {
         logs: home.join("logs"),
         settings_file: home.join("settings.toml"),
         search_strings_file: home.join("search_strings.toml"),
+        user_guide: home.join("guide"),
+        guide_copies_file: home.join("state/guide_copies.json"),
         home,
     };
     dirs.ensure().unwrap();
@@ -85,6 +87,7 @@ fn ensure_creates_user_folders_without_overwriting_settings() {
     dirs.ensure().unwrap();
     assert!(dirs.slots.is_dir());
     assert!(dirs.logs.is_dir());
+    assert!(dirs.user_guide.is_dir());
     assert_eq!(
         fs::read_to_string(&dirs.settings_file).unwrap(),
         "user settings"

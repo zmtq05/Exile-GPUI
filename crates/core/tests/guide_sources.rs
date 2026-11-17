@@ -1,19 +1,63 @@
 use exile_core::datapack::DataPack;
-use exile_core::guide::sources::{Origin, load_guide, resolve_all, resolve_file};
+use exile_core::guide::sources::{
+    CopyOutcome, Origin, SourceDirs, copy_act, file_hash, keep_copy, load_guide, reset_act,
+    resolve_all, resolve_file, stale_copies, watch_dirs,
+};
+use exile_core::state::guide_copies::{GuideCopies, GuideCopy};
+use exile_core::state::store::load_or_default;
 use exile_core::{DiagnosticKind, Severity};
 use std::path::{Path, PathBuf};
 
-struct Temp(PathBuf);
+const ABC_HASH: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+
+struct Temp(PathBuf, PathBuf, PathBuf, PathBuf);
 impl Temp {
     fn new(name: &str) -> Self {
         let path =
             std::env::temp_dir().join(format!("exile-sources-{}-{name}", std::process::id()));
         std::fs::create_dir_all(path.join("pack/guide")).unwrap();
         std::fs::create_dir_all(path.join("custom")).unwrap();
-        Self(path)
+        std::fs::create_dir_all(path.join("user")).unwrap();
+        let custom = path.join("custom");
+        let user = path.join("user");
+        let pack = path.join("pack");
+        Self(path, custom, user, pack)
     }
     fn put(&self, name: &str, text: &str) {
         std::fs::write(self.0.join(name), text).unwrap();
+    }
+    fn dirs(&self, custom: bool) -> SourceDirs<'_> {
+        SourceDirs {
+            guide_dir: custom.then_some(self.1.as_path()),
+            user_dir: &self.2,
+            pack_dir: &self.3,
+        }
+    }
+    fn copies_file(&self) -> PathBuf {
+        self.0.join("guide_copies.json")
+    }
+    fn copies(&self) -> GuideCopies {
+        let loaded = load_or_default(&self.copies_file());
+        assert!(loaded.writable);
+        assert!(loaded.notices.is_empty());
+        loaded.value
+    }
+    fn copy(&self, act: u8) -> Result<CopyOutcome, String> {
+        copy_act(
+            act,
+            &self.0.join("user"),
+            &self.0.join("pack"),
+            &self.copies_file(),
+            "3.27.0",
+        )
+    }
+    fn reset(&self, act: u8) -> Result<bool, String> {
+        reset_act(
+            act,
+            &self.0.join("user"),
+            &self.copies_file(),
+            "20261117101500",
+        )
     }
 }
 impl Drop for Temp {
@@ -28,23 +72,36 @@ fn fixture(name: &str) -> PathBuf {
 }
 
 #[test]
-fn guide_dir_only_when_set() {
+fn guide_dir_wins_and_ignores_user_copy() {
     let temp = Temp::new("exclusive");
     temp.put("custom/act-1.toml", "");
-    temp.put("pack/guide/act-2.toml", "");
-    let files = resolve_all(Some(&temp.0.join("custom")), &temp.0.join("pack"));
+    temp.put("user/act-1.toml", "");
+    temp.put("pack/guide/act-1.toml", "");
+    let files = resolve_all(&temp.dirs(true));
     assert_eq!(files.len(), 1);
     assert_eq!(files[0].name, "act-1.toml");
     assert_eq!(files[0].origin, Origin::GuideDir);
-    assert_eq!(
-        resolve_file(
-            "act-2.toml",
-            Some(&temp.0.join("custom")),
-            &temp.0.join("pack")
-        ),
-        None
-    );
+    assert_eq!(files[0].path, temp.0.join("custom/act-1.toml"));
 }
+
+#[test]
+fn guide_dir_missing_file_not_filled_from_pack() {
+    let temp = Temp::new("exclusive-missing");
+    temp.put("user/act-2.toml", "");
+    temp.put("pack/guide/act-2.toml", "");
+    assert_eq!(resolve_file("act-2.toml", &temp.dirs(true)), None);
+}
+
+#[test]
+fn user_copy_before_pack() {
+    let temp = Temp::new("user-priority");
+    temp.put("user/act-1.toml", "");
+    temp.put("pack/guide/act-1.toml", "");
+    let file = resolve_file("act-1.toml", &temp.dirs(false)).unwrap();
+    assert_eq!(file.origin, Origin::UserCopy);
+    assert_eq!(file.path, temp.0.join("user/act-1.toml"));
+}
+
 #[test]
 fn pack_when_unset() {
     let temp = Temp::new("pack");
@@ -52,7 +109,7 @@ fn pack_when_unset() {
         temp.put(&format!("pack/guide/act-{n}.toml"), "");
     }
     std::fs::create_dir(temp.0.join("pack/guide/act-3.toml")).unwrap();
-    let files = resolve_all(None, &temp.0.join("pack"));
+    let files = resolve_all(&temp.dirs(false));
     assert_eq!(
         files.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(),
         ["act-1.toml", "act-2.toml", "act-10.toml"]
@@ -60,61 +117,325 @@ fn pack_when_unset() {
     assert!(files.iter().all(|f| f.origin == Origin::Pack));
     assert_eq!(files[0].path, temp.0.join("pack/guide/act-1.toml"));
 }
+
 #[test]
 fn resolve_follows_creation() {
     let temp = Temp::new("creation");
     temp.put("pack/guide/act-1.toml", "");
     assert_eq!(
-        resolve_file("act-1.toml", None, &temp.0.join("pack"))
+        resolve_file("act-1.toml", &temp.dirs(false))
             .unwrap()
             .origin,
         Origin::Pack
     );
-    assert!(
-        resolve_file(
-            "act-1.toml",
-            Some(&temp.0.join("custom")),
-            &temp.0.join("pack")
-        )
-        .is_none()
-    );
+    assert!(resolve_file("act-1.toml", &temp.dirs(true)).is_none());
     temp.put("custom/act-1.toml", "");
     assert_eq!(
-        resolve_file(
-            "act-1.toml",
-            Some(&temp.0.join("custom")),
-            &temp.0.join("pack")
-        )
-        .unwrap()
-        .origin,
+        resolve_file("act-1.toml", &temp.dirs(true)).unwrap().origin,
         Origin::GuideDir
     );
 }
+
+#[test]
+fn copy_then_resolve_switches_to_user_copy() {
+    let temp = Temp::new("copy-resolve");
+    temp.put("pack/guide/act-3.toml", "abc");
+    assert_eq!(
+        resolve_file("act-3.toml", &temp.dirs(false))
+            .unwrap()
+            .origin,
+        Origin::Pack
+    );
+    assert_eq!(temp.copy(3).unwrap(), CopyOutcome::Copied);
+    assert_eq!(
+        std::fs::read(temp.0.join("user/act-3.toml")).unwrap(),
+        b"abc"
+    );
+    assert_eq!(
+        resolve_file("act-3.toml", &temp.dirs(false))
+            .unwrap()
+            .origin,
+        Origin::UserCopy
+    );
+}
+
+#[test]
+fn reset_then_resolve_switches_back_to_pack() {
+    let temp = Temp::new("reset-resolve");
+    temp.put("pack/guide/act-3.toml", "abc");
+    temp.copy(3).unwrap();
+    assert!(temp.reset(3).unwrap());
+    assert_eq!(
+        resolve_file("act-3.toml", &temp.dirs(false))
+            .unwrap()
+            .origin,
+        Origin::Pack
+    );
+    assert!(!temp.copies().files.contains_key("act-3.toml"));
+}
+
+#[test]
+fn copy_writes_base_hash_and_patch() {
+    let temp = Temp::new("copy-metadata");
+    temp.put("pack/guide/act-3.toml", "abc");
+    temp.copy(3).unwrap();
+    let copies = temp.copies();
+    assert_eq!(copies.files.len(), 1);
+    assert_eq!(copies.files["act-3.toml"].base_hash, ABC_HASH);
+    assert_eq!(copies.files["act-3.toml"].pack_patch, "3.27.0");
+}
+
+#[test]
+fn copy_does_not_overwrite_existing_copy() {
+    let temp = Temp::new("copy-existing");
+    temp.put("pack/guide/act-3.toml", "abc");
+    temp.put("user/act-3.toml", "사용자 수정");
+    assert_eq!(temp.copy(3).unwrap(), CopyOutcome::SkippedExists);
+    assert_eq!(
+        std::fs::read_to_string(temp.0.join("user/act-3.toml")).unwrap(),
+        "사용자 수정"
+    );
+    assert!(!temp.copies_file().exists());
+}
+
+#[test]
+fn copy_preserves_other_entries() {
+    let temp = Temp::new("copy-preserve");
+    temp.put("pack/guide/act-2.toml", "이전 팩");
+    temp.copy(2).unwrap();
+    let previous = temp.copies().files["act-2.toml"].clone();
+    temp.put("pack/guide/act-3.toml", "abc");
+    temp.copy(3).unwrap();
+    assert_eq!(temp.copies().files["act-2.toml"], previous);
+}
+
+#[test]
+fn copy_without_pack_file_errors() {
+    let temp = Temp::new("copy-no-pack");
+    assert!(temp.copy(3).is_err());
+    assert!(!temp.0.join("user/act-3.toml").exists());
+    assert!(!temp.copies_file().exists());
+}
+
+#[test]
+fn reset_moves_to_backup_with_stamp() {
+    let temp = Temp::new("reset-backup");
+    temp.put("user/act-3.toml", "사용자 수정");
+    assert!(temp.reset(3).unwrap());
+    assert!(!temp.0.join("user/act-3.toml").exists());
+    assert_eq!(
+        std::fs::read_to_string(temp.0.join("user/backup/act-3.toml.20261117101500")).unwrap(),
+        "사용자 수정"
+    );
+}
+
+#[test]
+fn reset_without_copy_clears_entry_and_returns_false() {
+    let temp = Temp::new("reset-no-copy");
+    temp.put("pack/guide/act-3.toml", "abc");
+    temp.copy(3).unwrap();
+    std::fs::remove_file(temp.0.join("user/act-3.toml")).unwrap();
+    assert!(!temp.reset(3).unwrap());
+    assert!(!temp.copies().files.contains_key("act-3.toml"));
+}
+
+#[test]
+fn reset_preserves_other_entries() {
+    let temp = Temp::new("reset-preserve");
+    for act in [2, 3] {
+        temp.put(&format!("pack/guide/act-{act}.toml"), "abc");
+        temp.copy(act).unwrap();
+    }
+    let previous = temp.copies().files["act-2.toml"].clone();
+    temp.reset(3).unwrap();
+    assert_eq!(temp.copies().files.len(), 1);
+    assert_eq!(temp.copies().files["act-2.toml"], previous);
+}
+
+#[test]
+fn stale_when_pack_changed() {
+    let temp = Temp::new("stale-changed");
+    for act in [10, 2, 3] {
+        temp.put(&format!("pack/guide/act-{act}.toml"), "이전 팩");
+        temp.copy(act).unwrap();
+        temp.put(&format!("pack/guide/act-{act}.toml"), "abc");
+    }
+    let dirs = temp.dirs(false);
+    let stale = stale_copies(&temp.copies(), dirs.user_dir, dirs.pack_dir);
+    assert_eq!(stale.iter().map(|s| s.act).collect::<Vec<_>>(), [2, 3, 10]);
+    assert!(stale.iter().all(|s| s.pack_hash == ABC_HASH));
+}
+
+#[test]
+fn not_stale_when_same() {
+    let temp = Temp::new("stale-same");
+    temp.put("pack/guide/act-3.toml", "abc");
+    temp.copy(3).unwrap();
+    temp.put("user/act-3.toml", "사용자 수정");
+    let dirs = temp.dirs(false);
+    assert!(stale_copies(&temp.copies(), dirs.user_dir, dirs.pack_dir).is_empty());
+}
+
+#[test]
+fn stale_ignores_missing_user_copy() {
+    let temp = Temp::new("stale-no-user");
+    temp.put("pack/guide/act-3.toml", "이전 팩");
+    temp.copy(3).unwrap();
+    temp.put("pack/guide/act-3.toml", "abc");
+    std::fs::remove_file(temp.0.join("user/act-3.toml")).unwrap();
+    let dirs = temp.dirs(false);
+    assert!(stale_copies(&temp.copies(), dirs.user_dir, dirs.pack_dir).is_empty());
+}
+
+#[test]
+fn stale_ignores_missing_pack_and_non_act_keys() {
+    let temp = Temp::new("stale-invalid");
+    temp.put("user/act-3.toml", "사용자 수정");
+    let mut copies = GuideCopies::default();
+    for name in ["act-3.toml", "act-0.toml", "act-11.toml", "other.toml"] {
+        copies.files.insert(name.into(), GuideCopy::default());
+    }
+    let dirs = temp.dirs(false);
+    assert!(stale_copies(&copies, dirs.user_dir, dirs.pack_dir).is_empty());
+}
+
+#[test]
+fn keep_copy_updates_base_hash_and_clears_stale() {
+    let temp = Temp::new("keep");
+    for act in [2, 3] {
+        temp.put(&format!("pack/guide/act-{act}.toml"), "이전 팩");
+        temp.copy(act).unwrap();
+    }
+    let previous = temp.copies().files["act-2.toml"].clone();
+    temp.put("pack/guide/act-3.toml", "abc");
+    keep_copy(3, &temp.0.join("pack"), &temp.copies_file()).unwrap();
+    let copies = temp.copies();
+    assert_eq!(copies.files["act-3.toml"].base_hash, ABC_HASH);
+    assert_eq!(copies.files["act-3.toml"].pack_patch, "3.27.0");
+    assert_eq!(copies.files["act-2.toml"], previous);
+    assert_eq!(
+        std::fs::read_to_string(temp.0.join("user/act-3.toml")).unwrap(),
+        "이전 팩"
+    );
+    let dirs = temp.dirs(false);
+    assert!(stale_copies(&copies, dirs.user_dir, dirs.pack_dir).is_empty());
+}
+
+#[test]
+fn file_hash_is_full_lowercase_sha256() {
+    let temp = Temp::new("hash");
+    temp.put("custom/bytes", "abc");
+    assert_eq!(file_hash(&temp.0.join("custom/bytes")).unwrap(), ABC_HASH);
+    assert!(file_hash(&temp.0.join("custom/missing")).is_err());
+}
+
+#[test]
+fn watch_dirs_with_and_without_guide_dir() {
+    let temp = Temp::new("watch");
+    assert_eq!(watch_dirs(&temp.dirs(true)), [temp.0.join("custom")]);
+    assert_eq!(
+        watch_dirs(&temp.dirs(false)),
+        [temp.0.join("user"), temp.0.join("pack/guide")]
+    );
+    let missing = temp.0.join("missing");
+    assert_eq!(
+        watch_dirs(&SourceDirs {
+            guide_dir: Some(&missing),
+            ..temp.dirs(false)
+        }),
+        [missing]
+    );
+}
+
+#[test]
+fn copy_rolls_back_when_metadata_is_newer_or_unreadable() {
+    for (name, unreadable) in [("copy-newer", false), ("copy-unreadable", true)] {
+        let temp = Temp::new(name);
+        temp.put("pack/guide/act-3.toml", "abc");
+        if unreadable {
+            std::fs::create_dir(temp.copies_file()).unwrap();
+        } else {
+            temp.put("guide_copies.json", r#"{"format_version":999,"files":{}}"#);
+        }
+        let error = temp.copy(3).unwrap_err();
+        assert!(error.contains("읽기 전용 상태 파일"), "{error}");
+        assert!(!temp.0.join("user/act-3.toml").exists());
+        if !unreadable {
+            assert_eq!(
+                std::fs::read_to_string(temp.copies_file()).unwrap(),
+                r#"{"format_version":999,"files":{}}"#
+            );
+        }
+    }
+}
+
+#[test]
+fn reset_moves_before_metadata_error() {
+    let temp = Temp::new("reset-newer");
+    temp.put("user/act-3.toml", "사용자 수정");
+    temp.put("guide_copies.json", r#"{"format_version":999,"files":{}}"#);
+    assert!(temp.reset(3).unwrap_err().contains("읽기 전용 상태 파일"));
+    assert!(!temp.0.join("user/act-3.toml").exists());
+    assert_eq!(
+        std::fs::read_to_string(temp.0.join("user/backup/act-3.toml.20261117101500")).unwrap(),
+        "사용자 수정"
+    );
+    assert_eq!(
+        std::fs::read_to_string(temp.copies_file()).unwrap(),
+        r#"{"format_version":999,"files":{}}"#
+    );
+}
+
+#[test]
+fn reset_move_failure_preserves_metadata() {
+    let temp = Temp::new("reset-move-error");
+    temp.put("pack/guide/act-3.toml", "abc");
+    temp.copy(3).unwrap();
+    let before = std::fs::read(temp.copies_file()).unwrap();
+    temp.put("user/backup", "폴더 아님");
+    assert!(temp.reset(3).is_err());
+    assert!(temp.0.join("user/act-3.toml").is_file());
+    assert_eq!(std::fs::read(temp.copies_file()).unwrap(), before);
+}
+
+#[test]
+fn keep_copy_preserves_newer_metadata() {
+    let temp = Temp::new("keep-newer");
+    temp.put("pack/guide/act-3.toml", "abc");
+    temp.put("guide_copies.json", r#"{"format_version":999,"files":{}}"#);
+    let error = keep_copy(3, &temp.0.join("pack"), &temp.copies_file()).unwrap_err();
+    assert!(error.contains("읽기 전용 상태 파일"), "{error}");
+    assert_eq!(
+        std::fs::read_to_string(temp.copies_file()).unwrap(),
+        r#"{"format_version":999,"files":{}}"#
+    );
+}
+
 #[test]
 fn load_guide_rejects_errors() {
     let temp = Temp::new("load");
     let pack = DataPack::load(&fixture("datapack-mini")).unwrap();
     let path = temp.0.join("custom/act-1.toml");
     std::fs::copy(fixture("guide/unknown_id.toml"), &path).unwrap();
-    let files = resolve_all(Some(&temp.0.join("custom")), &temp.0.join("pack"));
     assert!(
-        load_guide(&files, &pack, &temp.0.join("custom"))
+        load_guide(&temp.dirs(true), &pack)
             .unwrap_err()
             .iter()
             .any(|d| d.kind == DiagnosticKind::UnknownId)
     );
     std::fs::copy(fixture("guide/valid/act-1.toml"), &path).unwrap();
-    let (guide, diagnostics) = load_guide(&files, &pack, &temp.0.join("custom")).unwrap();
+    let (guide, diagnostics) = load_guide(&temp.dirs(true), &pack).unwrap();
     assert_eq!(guide.files.len(), 1);
     assert!(diagnostics.iter().all(|d| d.severity == Severity::Warning));
     std::fs::remove_file(&path).unwrap();
     assert!(
-        load_guide(&files, &pack, &temp.0.join("custom"))
+        load_guide(&temp.dirs(true), &pack)
             .unwrap_err()
             .iter()
             .any(|d| d.kind == DiagnosticKind::Parse)
     );
 }
+
 #[test]
 fn load_guide_collects_parse_and_check_diagnostics() {
     let temp = Temp::new("all-diagnostics");
@@ -125,12 +446,7 @@ fn load_guide_collects_parse_and_check_diagnostics() {
     )
     .unwrap();
     let pack = DataPack::load(&fixture("datapack-mini")).unwrap();
-    let diagnostics = load_guide(
-        &resolve_all(Some(&temp.0.join("custom")), &temp.0.join("pack")),
-        &pack,
-        &temp.0.join("custom"),
-    )
-    .unwrap_err();
+    let diagnostics = load_guide(&temp.dirs(true), &pack).unwrap_err();
     assert!(diagnostics.iter().any(|d| d.kind == DiagnosticKind::Parse));
     assert!(
         diagnostics
@@ -144,8 +460,7 @@ fn empty_resolution_is_an_error() {
     let temp = Temp::new("empty");
     let pack = DataPack::load(&fixture("datapack-mini")).unwrap();
     let dir = temp.0.join("custom");
-    let diagnostics =
-        load_guide(&resolve_all(Some(&dir), &temp.0.join("pack")), &pack, &dir).unwrap_err();
+    let diagnostics = load_guide(&temp.dirs(true), &pack).unwrap_err();
     assert_eq!(diagnostics.len(), 1);
     assert_eq!(diagnostics[0].severity, Severity::Error);
     assert_eq!(diagnostics[0].kind, DiagnosticKind::Parse);
