@@ -1830,6 +1830,7 @@ dependencies = [
  "exile-platform",
  "gpui",
  "gpui_platform",
+ "image",
  "log",
  "raw-window-handle",
  "tray-icon",

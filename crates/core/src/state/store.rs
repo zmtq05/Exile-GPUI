@@ -157,8 +157,8 @@ pub fn update_atomic<T: Versioned + Default + Serialize + DeserializeOwned>(
     Ok(loaded.value)
 }
 
-// Gregorian civil-from-days 계산. Unix epoch 이후의 UTC 날짜와 시각만 사용한다.
-fn utc_stamp(time: SystemTime) -> String {
+/// Unix epoch 이후의 UTC (년, 월, 일, 시, 분, 초). epoch 이전은 epoch으로 취급한다.
+pub fn utc_civil(time: SystemTime) -> (i64, i64, i64, u64, u64, u64) {
     let seconds = time
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -177,5 +177,10 @@ fn utc_stamp(time: SystemTime) -> String {
     let hour = seconds / 3600 % 24;
     let minute = seconds / 60 % 60;
     let second = seconds % 60;
+    (year, month, day, hour, minute, second)
+}
+
+fn utc_stamp(time: SystemTime) -> String {
+    let (year, month, day, hour, minute, second) = utc_civil(time);
     format!("{year:04}{month:02}{day:02}T{hour:02}{minute:02}{second:02}Z")
 }

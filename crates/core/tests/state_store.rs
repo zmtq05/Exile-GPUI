@@ -261,3 +261,87 @@ fn serialization_failure_returns_json_error() {
     ));
     assert!(!dir.file().exists());
 }
+
+#[test]
+fn calibration_json_shape() {
+    use exile_core::detect::{CalibrationEntry, CaptureContext, CaptureMethod};
+    use exile_core::state::calibration::{Calibration, StoredCalibration};
+
+    let state = Calibration {
+        entries: BTreeMap::from([(
+            "상인".into(),
+            StoredCalibration {
+                entry: CalibrationEntry {
+                    id: "상인".into(),
+                    rect: RectJson {
+                        x: 10,
+                        y: 20,
+                        width: 2,
+                        height: 1,
+                    },
+                    context: CaptureContext {
+                        method: CaptureMethod::GraphicsCapture,
+                        hdr: false,
+                        client_size: (1920, 1080),
+                        scale: 1.5,
+                    },
+                    saved_at: "2026-11-17T01:02:03Z".into(),
+                },
+                png: "상인-20261117010203.png".into(),
+            },
+        )]),
+        ..Calibration::default()
+    };
+    let json: serde_json::Value = serde_json::from_slice(&to_json_bytes(&state)).unwrap();
+    assert_eq!(
+        json,
+        serde_json::json!({
+            "format_version": 1,
+            "entries": {
+                "상인": {
+                    "id": "상인",
+                    "rect": { "x": 10, "y": 20, "width": 2, "height": 1 },
+                    "context": {
+                        "method": "graphics_capture", "hdr": false,
+                        "client_size": [1920, 1080], "scale": 1.5
+                    },
+                    "saved_at": "2026-11-17T01:02:03Z",
+                    "png": "상인-20261117010203.png"
+                }
+            }
+        })
+    );
+    let dir = TestDir::new("calibration_json_shape");
+    save_atomic(&dir.file(), &state).unwrap();
+    assert_eq!(load_or_default::<Calibration>(&dir.file()).value, state);
+}
+
+#[test]
+fn newer_calibration_format_untouched() {
+    use exile_core::state::calibration::Calibration;
+
+    let dir = TestDir::new("newer_calibration_format_untouched");
+    let bytes = b"{\"format_version\":2,\"future\":true}";
+    save_atomic_bytes(&dir.file(), bytes).unwrap();
+    let loaded = load_or_default::<Calibration>(&dir.file());
+    assert!(!loaded.writable);
+    assert_eq!(loaded.value, Calibration::default());
+    assert_eq!(loaded.notices.len(), 1);
+    assert!(matches!(
+        update_atomic::<Calibration>(&dir.file(), |_| panic!("must not mutate")),
+        Err(StoreError::NotWritable(_))
+    ));
+    assert_eq!(fs::read(dir.file()).unwrap(), bytes);
+}
+
+#[test]
+fn utc_civil_known_times() {
+    use exile_core::state::store::utc_civil;
+    use std::time::{Duration, UNIX_EPOCH};
+
+    assert_eq!(utc_civil(UNIX_EPOCH), (1970, 1, 1, 0, 0, 0));
+    assert_eq!(
+        utc_civil(UNIX_EPOCH + Duration::from_secs(1_709_251_199)),
+        (2024, 2, 29, 23, 59, 59)
+    );
+}

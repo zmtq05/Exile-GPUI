@@ -73,6 +73,8 @@ fn ensure_creates_user_folders_without_overwriting_settings() {
     let dirs = AppDirs {
         state: home.join("state"),
         slots: home.join("state/slots"),
+        calibration_file: home.join("state/calibration.json"),
+        calibration_dir: home.join("state/calibration"),
         logs: home.join("logs"),
         settings_file: home.join("settings.toml"),
         search_strings_file: home.join("search_strings.toml"),

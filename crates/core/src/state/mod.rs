@@ -5,6 +5,7 @@
 //! 갱신 직전 다시 읽지만 프로세스 간 잠금은 제공하지 않는다.
 
 pub mod app_state;
+pub mod calibration;
 pub mod guide_copies;
 pub mod slot;
 pub mod store;

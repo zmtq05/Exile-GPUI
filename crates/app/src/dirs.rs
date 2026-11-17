@@ -5,6 +5,8 @@ pub struct AppDirs {
     pub home: PathBuf,
     pub state: PathBuf,
     pub slots: PathBuf,
+    pub calibration_file: PathBuf,
+    pub calibration_dir: PathBuf,
     pub logs: PathBuf,
     pub settings_file: PathBuf,
     pub search_strings_file: PathBuf,
@@ -19,6 +21,8 @@ impl AppDirs {
         Ok(Self {
             state: home.join("state"),
             slots: home.join("state").join("slots"),
+            calibration_file: home.join("state").join("calibration.json"),
+            calibration_dir: home.join("state").join("calibration"),
             logs: home.join("logs"),
             settings_file: home.join("settings.toml"),
             search_strings_file: home.join("search_strings.toml"),
@@ -28,7 +32,13 @@ impl AppDirs {
 
     /// 설정이나 상태 파일은 만들거나 덮어쓰지 않는다.
     pub fn ensure(&self) -> io::Result<()> {
-        for dir in [&self.home, &self.state, &self.slots, &self.logs] {
+        for dir in [
+            &self.home,
+            &self.state,
+            &self.slots,
+            &self.calibration_dir,
+            &self.logs,
+        ] {
             fs::create_dir_all(dir)?;
         }
         Ok(())

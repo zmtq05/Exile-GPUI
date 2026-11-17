@@ -1,4 +1,5 @@
 pub mod app;
+pub mod calibration_store;
 pub mod dirs;
 pub mod logging;
 pub mod omni;
