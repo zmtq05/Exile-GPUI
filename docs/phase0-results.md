@@ -288,7 +288,44 @@ DXGI/WGC의 `hdr output format` 미지원도 해당 방식 오류로 기록한�
 
 집계는 보고서에서 읽었다. 행 수는 변환 506 + 미해결 781 + 기존 skip 21 = 1308이며, 고유 젬 맞춤 비율은 NPC까지 해결된 vendor 행 비율이 아니다.
 
-**최종 판정**: 실패. 고유 젬 비율과 미해결 보고서 조건은 충족하지만 1308행이 고정 기준 1306과 다르다. 기준을 완화하거나 예외 파일·NPC 매핑을 추가 수정하지 않고 소유자 판단을 기다린다. 생성 산출물의 존재는 P0-5 통과를 뜻하지 않는다. Task 2 이후는 이 판정과 데이터 반입 승인 대기로 미착수다.
+**2차 판정(당시 기준)**: 실패. 고유 젬 비율과 미해결 보고서 조건은 충족했지만 1308행이 당시 고정 기준 1306과 달랐다. 이 실행 결과와 수치는 이력으로 보존한다. 이후 소유자는 2026-11-18에 NPC 판정과 행 수 검증 기준 변경을 승인했으며 아래 3차 실행에만 새 기준을 적용한다.
+
+### 3차 실행 — 승인된 NPC·COUNT 기준 적용
+
+*   소유자 승인·기록일: 2026-11-18. 실행 로그 UTC: `2026-11-17T15:13:16Z`~`15:13:24Z`.
+*   실행 커밋: `ce1dc04eb5702a387f258c03de3df34bb3381cf2` (`fix(datapack): 상인 NPC 판정과 Wiki 행 수 검증`).
+*   팩 패치·UA: `3.29.3.4`, `Exile-GPUI/0.1.0`.
+*   승인한 변경: 동명 NPC는 같은 ActN 및 원시 NPCs.ShopSet non-null 후보로 좁혀 유일할 때만 채택한다. 보상 NPC 교차는 제거하고 단일 후보·명시 alias는 유지한다. 원시 자료는 `build/raw/3.29.3.4/tables/English/NPCs.json`에서 읽으며 데이터 팩 형식은 바꾸지 않았다.
+*   수집은 동일 tables/join_on의 COUNT 1회 뒤 `_ID`를 마지막 정렬 키로 하는 페이지를 순차 요청한다. COUNT와 첫 페이지 사이를 포함해 응답 뒤 다음 요청 전 1초 이상 대기하고 재시도·redirect 추종은 하지 않는다.
+
+**실행**: 승인된 `cargo run -p datapack-build -- --patch 3.29.3.4 wiki`를 한 번 직접 실행했다. 요청 순번 집계용 `RUST_LOG=datapack_build::wiki=info`만 활성화했다.
+
+| 항목 | 측정값 |
+| --- | --- |
+| 명령 종료 코드 | 0 |
+| 서버 COUNT | 1308 |
+| 수집 행 수 | 1308(COUNT와 일치) |
+| vendor_rewards._ID 기준 초과 중복 행 수 | 0 |
+| 요청 수 | 5(COUNT 1회 + offset 0/500/1000/1500 페이지 4회, 마지막 빈 페이지 포함) |
+| 고유 Wiki 젬 수(분모) | 458 |
+| 맞춘 고유 게임 젬 수(분자)·비율 | 457 / 458 = 99.781659% |
+| 변환된 vendor rewards | 1285행 |
+| unresolved | 2행 |
+| unresolved 사유 분포 | `unmatched metadata_id: Metadata/Items/Gems/SkillGemArcaneLink`: 2행 |
+| 미해결 게임 행 | Arcane Link / a4q2 / act 4 / Petarus and Vanja; Arcane Link / a6q4 / act 6 / Lilly Roth |
+| 기존 skip 규칙 적용 | a2q9 21행(확인일 2026-11-09, 예외 파일 수정 없음) |
+| 전체 출력·종료 코드 | `build/phase4-p05-run3.log` (`P0_5_RUN3_EXIT=0`), `build/phase4-p05-run3.exit` |
+| vendor JSON·고지 | `build/pack-staging/3.29.3.4/vendor/{vendor_rewards.ko.json,LICENSE-vendor-data}` |
+| 집계·미해결 보고서 | `build/wiki/3.29.3.4/report.json` |
+| 받은 시각·라이선스 | `2026-11-17T15:13:16Z`, CC BY-NC-SA 3.0 |
+
+집계는 생성된 보고서에서 읽었다. 변환 1285 + 미해결 2 + 기존 skip 21 = 1308이다. 이전 NPC 교차 사유의 미해결 779행은 이번 사유 분포에 남지 않았다.
+
+**최종 판정**: 통과(소유자 승인 2026-11-18 기준). 서버 COUNT와 수집 행 수 일치·_ID 중복 0·고유 젬 95% 이상·미해결 보고서 생성 조건을 모두 충족했다. 과거 1306행 고정 기준을 소급해서 통과시킨 것이 아니다. Arcane Link 2행은 숨기거나 임의 매핑하지 않고 미해결로 보고하며, 예외 파일은 수정하지 않았다.
+
+**실행 검사**: `cargo test -p datapack-build` exit 0(73 통과), `cargo clippy --workspace --all-targets -- -D warnings` exit 0, `cargo fmt --all --check` exit 0. 고정 NPC 표본·COUNT/간격/ID 중복/발행 보존 회귀가 포함되며 실제 게임 판정을 대신하지 않는다.
+
+**후속 관문**: 남은 Arcane Link 2행 처리에 대한 소유자 판단을 기다린다. Task 2 이후는 데이터 반입 승인 대기로 시작하지 않았고, 추가 실제 실행·예외 수정·푸시는 하지 않았다.
 
 ---
 
