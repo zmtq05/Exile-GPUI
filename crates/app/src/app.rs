@@ -36,11 +36,13 @@ use exile_platform::{
 use gpui::{App, AppContext as _, AsyncApp, Entity, Task, WindowHandle};
 
 use crate::{
-    calibration_store::{load_templates, save_template},
     capture_worker::{CaptureJob, CaptureResult, CaptureWorker, WgcSource, current_context},
     dirs::AppDirs,
     logging,
-    omni::{self, CaptureKind, MenuEffect, MenuState, PasteState, TemplateCache},
+    omni::{
+        self, CaptureKind, MenuEffect, MenuState, PasteState, TemplateCache, TemplateRevision,
+        TemplateStore, TemplateUpdate,
+    },
     overlay::{open_overlay, request_place},
     paste::{PasteRequest, PasteWorker, Win32Backend},
     save_queue::SaveQueue,
@@ -348,9 +350,9 @@ enum MenuInput {
     CalibrationSaved {
         id: u64,
         name: String,
-        result: Result<(TemplateCache, Vec<UiNotice>), String>,
+        result: Result<TemplateUpdate, String>,
     },
-    SearchReloaded(Result<(SearchStrings, TemplateCache, Vec<UiNotice>), UiNotice>),
+    SearchReloaded(Result<(SearchStrings, TemplateUpdate), UiNotice>),
 }
 
 fn clear_search(
@@ -379,12 +381,6 @@ fn submit_search(
         Some(Err(notice)) => push_notice(windows, notice, cx),
         None => {}
     }
-}
-
-/// 보정 저장 뒤에도 같은 진입점으로 캐시를 통째로 교체한다.
-pub fn reload_templates(state_dir: &Path) -> (TemplateCache, Vec<UiNotice>) {
-    let (templates, notices) = load_templates(state_dir);
-    (omni::cache_templates(templates), notices)
 }
 
 struct CalibrationCapture {
@@ -586,7 +582,7 @@ fn watch_pump(
     rx: async_channel::Receiver<WatchResult>,
     menu_tx: async_channel::Sender<MenuInput>,
     notice_tx: async_channel::Sender<UiNotice>,
-    state_dir: PathBuf,
+    templates: Arc<TemplateStore>,
 ) -> Task<()> {
     cx.spawn(async move |cx| {
         while let Ok(result) = rx.recv().await {
@@ -597,13 +593,13 @@ fn watch_pump(
                     notice
                 }),
                 WatchResult::SearchStrings(Ok(search)) => {
-                    let state_dir = state_dir.clone();
-                    let (templates, notices) = cx
+                    let templates = Arc::clone(&templates);
+                    let update = cx
                         .background_executor()
-                        .spawn(async move { reload_templates(&state_dir) })
+                        .spawn(async move { templates.reload_templates() })
                         .await;
                     if menu_tx
-                        .try_send(MenuInput::SearchReloaded(Ok((search, templates, notices))))
+                        .try_send(MenuInput::SearchReloaded(Ok((search, update))))
                         .is_err()
                     {
                         break;
@@ -720,6 +716,7 @@ fn start(
     });
     let (notice_tx, notice_rx) = async_channel::unbounded();
     let StartupFiles { mut search, watch } = files;
+    let template_store = Arc::new(TemplateStore::new(dirs.state.clone()));
     let (mut watcher, mut watch_task) = match watch {
         Some((watcher, rx)) => (
             Some(watcher),
@@ -729,7 +726,7 @@ fn start(
                 rx,
                 menu_tx.clone(),
                 notice_tx.clone(),
-                dirs.state.clone(),
+                Arc::clone(&template_store),
             )),
         ),
         None => (None, None),
@@ -744,6 +741,7 @@ fn start(
         let mut attached: Option<Attached> = None;
         let mut capture_rx: Option<async_channel::Receiver<(u64, CaptureResult)>> = None;
         let mut templates = TemplateCache::new();
+        let mut template_revision = TemplateRevision::default();
         let mut detect_context: Option<CaptureContext> = None;
         let mut pending_calibration: Option<CalibrationCapture> = None;
         let mut calibration_context: Option<Result<CaptureContext, String>> = None;
@@ -1066,9 +1064,12 @@ fn start(
                         CaptureWorker::start_with(move || WgcSource::new(hwnd));
                     current.capture = Some(capture);
                     capture_rx = Some(results);
-                    let (loaded, notices) = reload_templates(&dirs.state);
-                    templates = loaded;
-                    for notice in notices {
+                    let store = Arc::clone(&template_store);
+                    let update = cx
+                        .background_executor()
+                        .spawn(async move { store.reload_templates() })
+                        .await;
+                    for notice in template_revision.apply(update, &mut templates) {
                         push_notice(&windows, notice, cx);
                     }
                     worker.set_target(Some(current.game.pid));
@@ -1087,14 +1088,13 @@ fn start(
             while let Ok(event) = menu_rx.try_recv() {
                 let hook = attached.as_ref().and_then(|a| a.hook.as_ref());
                 let effect = match event {
-                    MenuInput::SearchReloaded(Ok((loaded, cache, notices))) => {
+                    MenuInput::SearchReloaded(Ok((loaded, update))) => {
                         menu_state.open = None;
                         menu_state.capture.clear();
                         pending_calibration = None;
                         clear_search(&mut paste_state, &windows, hook, cx);
                         search = loaded;
-                        templates = cache;
-                        for notice in notices {
+                        for notice in template_revision.apply(update, &mut templates) {
                             push_notice(&windows, notice, cx);
                         }
                         push_notice(
@@ -1295,12 +1295,11 @@ fn start(
                                 continue;
                             }
                         };
-                        let state_dir = dirs.state.clone();
+                        let store = Arc::clone(&template_store);
                         let save_tx = menu_tx.clone();
                         let id = calibration_id;
                         calibration_save = Some(cx.background_executor().spawn(async move {
-                            let result = save_template(&state_dir, entry, &image)
-                                .map(|()| reload_templates(&state_dir));
+                            let result = store.save(entry, &image);
                             let _ =
                                 save_tx.try_send(MenuInput::CalibrationSaved { id, name, result });
                         }));
@@ -1309,8 +1308,7 @@ fn start(
                     MenuInput::CalibrationSaved { id, name, result } => {
                         calibration_save = None;
                         match result {
-                            Ok((loaded, notices)) => {
-                                templates = loaded;
+                            Ok(update) => {
                                 if calibration_id == id {
                                     calibration_context = None;
                                     calibrate.update(cx, |view, cx| view.clear(cx));
@@ -1320,7 +1318,7 @@ fn start(
                                     calibration_notice(format!("{name} 보정을 저장했습니다")),
                                     cx,
                                 );
-                                for notice in notices {
+                                for notice in template_revision.apply(update, &mut templates) {
                                     push_notice(&windows, notice, cx);
                                 }
                             }

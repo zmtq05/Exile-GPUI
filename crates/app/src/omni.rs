@@ -1,6 +1,6 @@
 //! 화면 감지·검색 메뉴와 최신 캡처/붙여넣기 세션을 GPUI 없이 판정한다.
 use crate::{
-    calibration_store::Template,
+    calibration_store::{Template, load_templates, save_template},
     capture_worker::{CaptureResult, DetectTarget},
     paste::{PasteOutcome, PasteRequest, WheelSession},
     session::UiNotice,
@@ -12,7 +12,12 @@ use exile_core::{
         Cursor, DEFAULT_SEARCH_STRINGS_TOML, PASSIVE_TREE_ID, SearchStrings, UNIVERSAL_ID,
     },
 };
-use std::{cell::Cell, collections::BTreeMap, path::Path, sync::Arc};
+use std::{
+    cell::Cell,
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MenuRequest {
@@ -61,6 +66,74 @@ pub fn cache_templates(templates: BTreeMap<String, Result<Template, String>>) ->
         })
         .collect()
 }
+
+pub(crate) struct TemplateUpdate {
+    revision: u64,
+    templates: TemplateCache,
+    notices: Vec<UiNotice>,
+}
+
+/// JSON과 PNG의 읽기·교체·삭제를 한 잠금 안에서 끝낸다.
+pub(crate) struct TemplateStore {
+    state_dir: PathBuf,
+    revision: Mutex<u64>,
+}
+
+impl TemplateStore {
+    pub(crate) fn new(state_dir: PathBuf) -> Self {
+        Self {
+            state_dir,
+            revision: Mutex::new(0),
+        }
+    }
+
+    /// 호출자는 백그라운드 작업에서 실행한다.
+    pub(crate) fn reload_templates(&self) -> TemplateUpdate {
+        let mut revision = self.revision.lock().expect("보정 저장소 잠금");
+        self.read_locked(&mut revision)
+    }
+
+    /// 저장과 그 직후 재읽기는 다른 읽기 요청이 끼어들 수 없는 한 작업이다.
+    pub(crate) fn save(
+        &self,
+        entry: CalibrationEntry,
+        image: &Image,
+    ) -> Result<TemplateUpdate, String> {
+        let mut revision = self.revision.lock().expect("보정 저장소 잠금");
+        save_template(&self.state_dir, entry, image)?;
+        Ok(self.read_locked(&mut revision))
+    }
+
+    fn read_locked(&self, revision: &mut u64) -> TemplateUpdate {
+        *revision += 1;
+        let (templates, notices) = load_templates(&self.state_dir);
+        TemplateUpdate {
+            revision: *revision,
+            templates: cache_templates(templates),
+            notices,
+        }
+    }
+}
+
+/// 직렬 I/O 완료 결과도 서로 다른 전경 큐를 거치면 순서가 바뀔 수 있다.
+#[derive(Default)]
+pub(crate) struct TemplateRevision(u64);
+
+impl TemplateRevision {
+    pub(crate) fn apply(
+        &mut self,
+        update: TemplateUpdate,
+        templates: &mut TemplateCache,
+    ) -> Vec<UiNotice> {
+        if update.revision <= self.0 {
+            return Vec::new();
+        }
+        self.0 = update.revision;
+        *templates = update.templates;
+        update.notices
+    }
+}
+
 impl MenuState {
     pub fn take_notices(&mut self) -> Vec<UiNotice> {
         std::mem::take(&mut self.notices)
@@ -496,5 +569,32 @@ impl PasteState {
             }),
             PasteOutcome::Cancelled { .. } => None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn older_template_read_cannot_replace_newer_calibration_cache() {
+        let update = |revision, text: &str| TemplateUpdate {
+            revision,
+            templates: TemplateCache::from([("vendor".into(), Err(text.into()))]),
+            notices: vec![UiNotice {
+                key: "template".into(),
+                text: text.into(),
+            }],
+        };
+        let mut revision = TemplateRevision::default();
+        let mut templates = TemplateCache::new();
+        let old_read = update(1, "옛 캐시");
+        let new_calibration = update(2, "새 보정");
+        assert_eq!(
+            revision.apply(new_calibration, &mut templates)[0].text,
+            "새 보정"
+        );
+        assert!(revision.apply(old_read, &mut templates).is_empty());
+        assert_eq!(templates["vendor"].as_ref().err().unwrap(), "새 보정");
     }
 }

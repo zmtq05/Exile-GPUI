@@ -109,6 +109,7 @@ enum Input {
 /// 해제는 중단 메시지만 보낸다. notify 해제와 작업 종료는 작업 스레드가 맡는다.
 pub struct Watcher {
     input: mpsc::Sender<Input>,
+    _worker: thread::JoinHandle<()>,
 }
 impl Drop for Watcher {
     fn drop(&mut self) {
@@ -147,7 +148,7 @@ pub fn spawn(
             .map_err(|error| format!("{}: {error}", dir.display()))?;
     }
     let (done, results) = async_channel::unbounded();
-    thread::Builder::new()
+    let worker = thread::Builder::new()
         .name("guide-watch".into())
         .spawn(move || {
             let _watcher = watcher;
@@ -187,7 +188,13 @@ pub fn spawn(
             }
         })
         .map_err(|error| error.to_string())?;
-    Ok((Watcher { input }, results))
+    Ok((
+        Watcher {
+            input,
+            _worker: worker,
+        },
+        results,
+    ))
 }
 
 pub(crate) fn diagnostics_text(diagnostics: &[Diagnostic]) -> String {
@@ -307,14 +314,11 @@ mod tests {
             pack: Arc::new(DataPack::load(&root.join("datapack-mini")).unwrap()),
         })
         .unwrap();
+        assert!(!watcher._worker.is_finished());
         drop(rx);
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
-            if watcher
-                .input
-                .send(Input::Event(Ok(notify::Event::new(notify::EventKind::Any))))
-                .is_err()
-            {
+            if watcher._worker.is_finished() {
                 break;
             }
             assert!(
