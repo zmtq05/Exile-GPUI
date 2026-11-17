@@ -101,15 +101,18 @@ fn run(cli: Cli) -> anyhow::Result<()> {
                 Command::Wiki => {
                     let report = wiki::run(&cli.build_dir, &cli.repo, &cfg)?;
                     println!(
-                        "rows={} wiki_gems={} matched_gems={} P0-5={}",
+                        "server_count={:?} rows={} duplicate_rows={} requests={} wiki_gems={} matched_gems={} P0-5={}",
+                        report.server_count,
                         report.rows,
+                        report.duplicate_rows,
+                        report.requests,
                         report.wiki_gems,
                         report.matched_gems,
                         report.passes_p05()
                     );
                     anyhow::ensure!(
                         report.passes_p05(),
-                        "P0-5 실패: 1306행 및 고유 젬 95% 조건을 확인하세요"
+                        "P0-5 실패: 서버 COUNT 일치·중복 0·고유 젬 95% 조건을 확인하세요"
                     );
                 }
                 Command::ConvertRoute => {

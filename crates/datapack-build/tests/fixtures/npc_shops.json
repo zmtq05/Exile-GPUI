@@ -1,0 +1,9 @@
+[
+  {"Id":"Metadata/NPC/Act3/ClarissaTown","Name":"Clarissa","ShopSet":13},
+  {"Id":"Metadata/NPC/Act3/ClarissaSlums","Name":"Clarissa","ShopSet":null},
+  {"Id":"Metadata/NPC/Act1/Nessa","Name":"Nessa","ShopSet":11},
+  {"Id":"Metadata/NPC/Act6/NessaBrineKing","Name":"Nessa","ShopSet":null},
+  {"Id":"Metadata/NPC/Act6/Lilly","Name":"Lilly Roth","ShopSet":36},
+  {"Id":"Metadata/NPC/Act10/Lilly","Name":"Lilly Roth","ShopSet":37},
+  {"Id":"Metadata/NPC/Epilogue/Lilly","Name":"Lilly Roth","ShopSet":38}
+]

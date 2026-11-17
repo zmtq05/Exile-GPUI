@@ -33,6 +33,8 @@ const CLASS_TABLE: [(&str, &str, &str); 7] = [
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct CargoRow {
+    #[serde(alias = "row id", deserialize_with = "deserialize_u64")]
+    pub row_id: u64,
     pub wiki_page: String,
     #[serde(alias = "quest id")]
     pub quest_id: Option<String>,
@@ -46,6 +48,19 @@ pub struct CargoRow {
     #[serde(deserialize_with = "deserialize_class_list")]
     pub classes: String,
     pub npc: Option<String>,
+}
+
+fn deserialize_u64<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u64, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Number {
+        Integer(u64),
+        Text(String),
+    }
+    match Number::deserialize(d)? {
+        Number::Integer(n) => Ok(n),
+        Number::Text(text) => text.parse().map_err(serde::de::Error::custom),
+    }
 }
 
 fn deserialize_class_list<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
@@ -66,14 +81,14 @@ fn deserialize_act<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<u8>,
     }
 }
 
-pub fn parse_page(text: &str) -> anyhow::Result<Vec<CargoRow>> {
+fn parse_cargo<T: serde::de::DeserializeOwned>(text: &str) -> anyhow::Result<Vec<T>> {
     #[derive(Deserialize)]
-    struct Entry {
-        title: CargoRow,
+    struct Entry<T> {
+        title: T,
     }
     #[derive(Deserialize)]
-    struct Page {
-        cargoquery: Vec<Entry>,
+    struct Page<T> {
+        cargoquery: Vec<Entry<T>>,
     }
     let value: serde_json::Value = serde_json::from_str(text)
         .context("Wiki response is not Cargo JSON (HTML is not success)")?;
@@ -81,12 +96,30 @@ pub fn parse_page(text: &str) -> anyhow::Result<Vec<CargoRow>> {
         value.get("error").is_none() && value.get("errors").is_none(),
         "Wiki API returned an error object"
     );
-    let page: Page = serde_json::from_value(value).context("Invalid Wiki Cargo response")?;
+    let page: Page<T> = serde_json::from_value(value).context("Invalid Wiki Cargo response")?;
     Ok(page
         .cargoquery
         .into_iter()
         .map(|entry| entry.title)
         .collect())
+}
+
+pub fn parse_page(text: &str) -> anyhow::Result<Vec<CargoRow>> {
+    parse_cargo(text)
+}
+
+fn parse_count(text: &str) -> anyhow::Result<usize> {
+    #[derive(Deserialize)]
+    struct Count {
+        #[serde(deserialize_with = "deserialize_u64")]
+        n: u64,
+    }
+    let counts: Vec<Count> = parse_cargo(text)?;
+    ensure!(
+        counts.len() == 1,
+        "Wiki COUNT must return exactly one result"
+    );
+    usize::try_from(counts[0].n).context("Wiki COUNT exceeds this platform's range")
 }
 
 #[derive(Debug, Serialize)]
@@ -101,6 +134,9 @@ pub struct SkippedRule {
 pub struct WikiReport {
     pub vendor: VendorRewards,
     pub rows: usize,
+    pub server_count: Option<usize>,
+    pub duplicate_rows: usize,
+    pub requests: usize,
     pub wiki_gems: usize,
     pub matched_gems: usize,
     pub skipped: Vec<SkippedRule>,
@@ -108,7 +144,8 @@ pub struct WikiReport {
 
 impl WikiReport {
     pub fn passes_p05(&self) -> bool {
-        self.rows == 1306
+        self.server_count == Some(self.rows)
+            && self.duplicate_rows == 0
             && self.wiki_gems != 0
             && (self.matched_gems as u128) * 100 >= (self.wiki_gems as u128) * 95
     }
@@ -163,11 +200,43 @@ fn classes(row: &CargoRow, names: &Names) -> Result<Classes, String> {
     Ok(Classes::List(ids))
 }
 
+fn load_npc_shops(path: &Path) -> anyhow::Result<BTreeMap<String, u8>> {
+    fn has_shop<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+        Ok(Option::<serde::de::IgnoredAny>::deserialize(d)?.is_some())
+    }
+    #[derive(Deserialize)]
+    struct RawNpc {
+        #[serde(rename = "Id")]
+        id: String,
+        #[serde(rename = "ShopSet", deserialize_with = "has_shop")]
+        has_shop: bool,
+    }
+    let file = fs::File::open(path).with_context(|| format!("Reading {}", path.display()))?;
+    let rows: Vec<RawNpc> = serde_json::from_reader(std::io::BufReader::new(file))
+        .context("Invalid NPCs.json: Id and ShopSet columns are required")?;
+    ensure!(!rows.is_empty(), "NPCs.json contains no NPC rows");
+    Ok(rows
+        .into_iter()
+        .filter(|row| row.has_shop)
+        .filter_map(|row| {
+            let act = row
+                .id
+                .strip_prefix("Metadata/NPC/Act")?
+                .split_once('/')?
+                .0
+                .parse::<u8>()
+                .ok()?;
+            Some((row.id, act))
+        })
+        .collect())
+}
+
 pub fn map_rows(
     rows: &[CargoRow],
     names: &Names,
     gems: &Gems,
     rewards: &QuestRewards,
+    npc_shops: &BTreeMap<String, u8>,
     exceptions: &Exceptions,
     fetched_at: &str,
 ) -> WikiReport {
@@ -199,13 +268,6 @@ pub fn map_rows(
     let mut npc_names: BTreeMap<&str, BTreeSet<&NpcId>> = BTreeMap::new();
     for (id, name) in &names.npcs {
         npc_names.entry(&name.en).or_default().insert(id);
-    }
-    let mut quest_npcs: BTreeMap<&QuestId, BTreeSet<&NpcId>> = BTreeMap::new();
-    for offer in rewards.offers.values() {
-        quest_npcs
-            .entry(&offer.quest)
-            .or_default()
-            .extend(&offer.npcs);
     }
     for row in rows {
         let result = (|| -> Result<Option<VendorReward>, String> {
@@ -274,12 +336,12 @@ pub fn map_rows(
                     let mut possible = candidates
                         .iter()
                         .copied()
-                        .filter(|id| quest_npcs.get(&quest).is_some_and(|npcs| npcs.contains(id)));
+                        .filter(|id| npc_shops.get(id.as_str()) == Some(&act));
                     let npc = possible
                         .next()
-                        .ok_or_else(|| "no NPC matches quest reward NPCs".to_owned())?;
+                        .ok_or_else(|| "no NPC matches act and ShopSet".to_owned())?;
                     if possible.next().is_some() {
-                        return Err("ambiguous NPC after quest reward filtering".into());
+                        return Err("ambiguous NPC after act and ShopSet".into());
                     }
                     npc
                 }
@@ -322,55 +384,113 @@ pub fn map_rows(
     WikiReport {
         vendor,
         rows: rows.len(),
+        server_count: None,
+        duplicate_rows: 0,
+        requests: 0,
         wiki_gems,
         matched_gems: matched.len(),
         skipped,
     }
 }
 
+fn request_cargo(
+    agent: &ureq::Agent,
+    endpoint: &str,
+    ua: &str,
+    fields: &str,
+    offset: Option<usize>,
+) -> anyhow::Result<String> {
+    let mut request = agent
+        .get(endpoint)
+        .header("User-Agent", ua)
+        .query("action", "cargoquery")
+        .query("format", "json")
+        .query("tables", "vendor_rewards,items")
+        .query("join_on", "items._pageName=vendor_rewards._pageName")
+        .query("fields", fields);
+    if let Some(offset) = offset {
+        request = request
+            .query("order_by", "vendor_rewards.act,vendor_rewards.quest_id,vendor_rewards._pageName,vendor_rewards._ID")
+            .query("limit", "500")
+            .query("offset", offset.to_string());
+    }
+    let mut response = request.call()?;
+    ensure!(
+        response.status().is_success(),
+        "Wiki HTTP status {}",
+        response.status()
+    );
+    response
+        .body_mut()
+        .read_to_string()
+        .context("Reading Wiki response failed")
+}
+
+#[derive(Debug)]
+struct FetchedRows {
+    rows: Vec<CargoRow>,
+    server_count: usize,
+    duplicate_rows: usize,
+    requests: usize,
+}
+
 fn fetch(
     endpoint: &str,
     ua: &str,
     sleep: &mut impl FnMut(Duration),
-) -> anyhow::Result<Vec<CargoRow>> {
-    // Disable redirects: a challenge/redirect must fail rather than trigger hidden requests.
+) -> anyhow::Result<FetchedRows> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .max_redirects(0)
         .build()
         .into();
+    let mut requests = 1usize;
+    log::info!("Wiki Cargo request {requests} (COUNT)");
+    let count_text = request_cargo(&agent, endpoint, ua, "COUNT(*)=n", None)
+        .context("Wiki COUNT request failed; not retried")?;
+    let server_count = parse_count(&count_text)?;
+    sleep(Duration::from_secs(1));
     let mut rows = Vec::new();
+    let mut ids = BTreeSet::new();
+    let mut duplicate_rows = 0;
     let mut offset = 0usize;
     loop {
-        log::info!("Wiki Cargo request {}", offset / 500 + 1);
-        let mut response = agent.get(endpoint)
-            .header("User-Agent", ua)
-            .query("action", "cargoquery")
-            .query("format", "json")
-            .query("tables", "vendor_rewards,items")
-            .query("join_on", "items._pageName=vendor_rewards._pageName")
-            .query("fields", "vendor_rewards.quest_id,vendor_rewards.quest,items.metadata_id,vendor_rewards.act,vendor_rewards.class_ids,vendor_rewards.classes,vendor_rewards.npc,vendor_rewards._pageName=wiki_page")
-            .query("order_by", "vendor_rewards.act,vendor_rewards.quest_id,vendor_rewards._pageName")
-            .query("limit", "500")
-            .query("offset", offset.to_string())
-            .call().with_context(|| format!("Wiki request failed at offset {offset}; not retried"))?;
-        ensure!(
-            response.status().is_success(),
-            "Wiki HTTP status {}",
-            response.status()
-        );
-        let text = response
-            .body_mut()
-            .read_to_string()
-            .context("Reading Wiki response failed")?;
+        requests += 1;
+        log::info!("Wiki Cargo request {requests} (page)");
+        let text = request_cargo(&agent, endpoint, ua,
+            "vendor_rewards._ID=row_id,vendor_rewards.quest_id,vendor_rewards.quest,items.metadata_id,vendor_rewards.act,vendor_rewards.class_ids,vendor_rewards.classes,vendor_rewards.npc,vendor_rewards._pageName=wiki_page",
+            Some(offset)).with_context(|| format!("Wiki request failed at offset {offset}; not retried"))?;
         let page = parse_page(&text)?;
         if page.is_empty() {
             break;
         }
-        rows.extend(page);
+        for row in page {
+            if !ids.insert(row.row_id) {
+                duplicate_rows += 1;
+            }
+            rows.push(row);
+        }
         offset = offset.checked_add(500).context("Wiki offset overflow")?;
         sleep(Duration::from_secs(1));
     }
-    Ok(rows)
+    log::info!(
+        "Wiki collected: server_count={server_count} rows={} duplicate_rows={duplicate_rows} requests={requests}",
+        rows.len()
+    );
+    ensure!(
+        rows.len() == server_count,
+        "Wiki row count mismatch: server_count={server_count} rows={} duplicate_rows={duplicate_rows}",
+        rows.len()
+    );
+    ensure!(
+        duplicate_rows == 0,
+        "Wiki duplicate row IDs: {duplicate_rows}"
+    );
+    Ok(FetchedRows {
+        rows,
+        server_count,
+        duplicate_rows,
+        requests,
+    })
 }
 
 fn utc_rfc3339(epoch_seconds: u64) -> anyhow::Result<String> {
@@ -436,8 +556,25 @@ fn run_with(
         "Invalid mapping exceptions: {}",
         errors.join("\n")
     );
-    let rows = fetch(endpoint, &ua, sleep)?;
-    let report = map_rows(&rows, &names, &gems, &rewards, &exceptions, fetched_at);
+    let npc_shops = load_npc_shops(
+        &build_dir
+            .join("raw")
+            .join(&cfg.patch)
+            .join("tables/English/NPCs.json"),
+    )?;
+    let fetched = fetch(endpoint, &ua, sleep)?;
+    let mut report = map_rows(
+        &fetched.rows,
+        &names,
+        &gems,
+        &rewards,
+        &npc_shops,
+        &exceptions,
+        fetched_at,
+    );
+    report.server_count = Some(fetched.server_count);
+    report.duplicate_rows = fetched.duplicate_rows;
+    report.requests = fetched.requests;
     ensure!(
         report.wiki_gems != 0,
         "Wiki returned no gems; refusing to replace vendor data"

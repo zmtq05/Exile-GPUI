@@ -1,5 +1,5 @@
 {
   "cargoquery": [
-    {"title": {"wiki_page": "Misleading title", "quest id": "q1", "quest": "Fixture quest", "metadata id": "Metadata/Items/Gems/FixtureA", "act": "1", "class ids": "Str, Dex, Int, StrDex, StrInt, DexInt, StrDexInt", "classes": "Marauder, Ranger, Witch, Duelist, Templar, Shadow, Scion", "npc": "Fixture vendor"}}
+    {"title": {"row_id": "1", "wiki_page": "Misleading title", "quest id": "q1", "quest": "Fixture quest", "metadata id": "Metadata/Items/Gems/FixtureA", "act": "1", "class ids": "Str, Dex, Int, StrDex, StrInt, DexInt, StrDexInt", "classes": "Marauder, Ranger, Witch, Duelist, Templar, Shadow, Scion", "npc": "Fixture vendor"}}
   ]
 }

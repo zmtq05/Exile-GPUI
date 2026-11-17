@@ -32,6 +32,34 @@ mod offline {
             let _ = std::fs::remove_dir_all(&self.0);
         }
     }
+    fn write_shop_table(build: &Path) {
+        let path = build.join("raw/fixture/tables/English/NPCs.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, include_str!("fixtures/npc_shops.json")).unwrap();
+    }
+
+    pub(super) fn shops() -> BTreeMap<String, u8> {
+        load_npc_shops(&Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/npc_shops.json"))
+            .unwrap()
+    }
+
+    #[test]
+    fn npc_shop_source_is_required_and_requires_the_column() {
+        let temp = Temp::new();
+        let path = temp.0.join("NPCs.json");
+        assert!(load_npc_shops(&path).is_err());
+        std::fs::write(&path, r#"[{"Id":"Metadata/NPC/Act3/ClarissaTown"}]"#).unwrap();
+        assert!(load_npc_shops(&path).is_err());
+        std::fs::write(
+            &path,
+            r#"[{"Id":"Metadata/NPC/Act3/ClarissaTown","ShopSet":null}]"#,
+        )
+        .unwrap();
+        assert!(load_npc_shops(&path).unwrap().is_empty());
+        assert_eq!(shops()["Metadata/NPC/Act3/ClarissaTown"], 3);
+        assert!(!shops().contains_key("Metadata/NPC/Act3/ClarissaSlums"));
+        assert!(!shops().contains_key("Metadata/NPC/Epilogue/Lilly"));
+    }
     fn server(
         responses: Vec<(u16, String)>,
         events: Arc<Mutex<Vec<String>>>,
@@ -112,48 +140,95 @@ mod offline {
     #[test]
     fn pagination_waits_one_second_and_stops_on_empty() {
         let events = Arc::new(Mutex::new(Vec::new()));
+        let second = include_str!("fixtures/cargo_page.json")
+            .replace("\"row_id\": \"1\"", "\"row_id\": \"2\"");
         let (url, server, extra) = server(
             vec![
+                (200, r#"{"cargoquery":[{"title":{"n":"2"}}]}"#.into()),
                 (200, include_str!("fixtures/cargo_page.json").into()),
-                (200, include_str!("fixtures/cargo_page.json").into()),
+                (200, second),
                 (200, r#"{"cargoquery":[]}"#.into()),
             ],
             events.clone(),
         );
-        let rows = fetch(&url, "fixture-agent", &mut |duration| {
+        let fetched = fetch(&url, "fixture-agent", &mut |duration| {
             assert_eq!(duration, std::time::Duration::from_secs(1));
             events.lock().unwrap().push("wait1s".into());
         })
         .unwrap();
-        assert_eq!(rows.len(), 2);
+        assert_eq!(
+            (
+                fetched.server_count,
+                fetched.rows.len(),
+                fetched.duplicate_rows,
+                fetched.requests
+            ),
+            (2, 2, 0, 4)
+        );
         let requests = server.join().unwrap();
         assert_eq!(
             *events.lock().unwrap(),
-            ["request0", "wait1s", "request1", "wait1s", "request2"]
+            [
+                "request0", "wait1s", "request1", "wait1s", "request2", "wait1s", "request3"
+            ]
         );
         assert_eq!(extra.load(Ordering::Relaxed), 0);
-        for (request, offset) in requests
-            .iter()
-            .zip(["offset=0", "offset=500", "offset=1000"])
-        {
-            assert!(request.contains(offset));
-            assert!(request.contains("limit=500"));
+        let decode = |request: &str| {
+            request
+                .replace("%2C", ",")
+                .replace("%3D", "=")
+                .replace("%2E", ".")
+                .replace("%5F", "_")
+                .replace("%28", "(")
+                .replace("%29", ")")
+                .replace("%2A", "*")
+        };
+        assert!(decode(&requests[0]).contains("fields=COUNT(*)=n"));
+        for request in &requests {
+            let decoded = decode(request);
+            assert!(decoded.contains("tables=vendor_rewards,items"));
+            assert!(decoded.contains("join_on=items._pageName=vendor_rewards._pageName"));
             assert!(
                 request
                     .to_ascii_lowercase()
                     .contains("user-agent: fixture-agent")
             );
-            let decoded = request
-                .replace("%2C", ",")
-                .replace("%3D", "=")
-                .replace("%2E", ".")
-                .replace("%5F", "_");
-            assert!(decoded.contains("tables=vendor_rewards,items"));
-            assert!(decoded.contains("join_on=items._pageName=vendor_rewards._pageName"));
-            assert!(decoded.contains(
-                "order_by=vendor_rewards.act,vendor_rewards.quest_id,vendor_rewards._pageName"
-            ));
+        }
+        for (request, offset) in requests[1..]
+            .iter()
+            .zip(["offset=0", "offset=500", "offset=1000"])
+        {
+            assert!(request.contains(offset));
+            assert!(request.contains("limit=500"));
+            let decoded = decode(request);
+            assert!(decoded.contains("order_by=vendor_rewards.act,vendor_rewards.quest_id,vendor_rewards._pageName,vendor_rewards._ID"));
             assert!(decoded.contains("vendor_rewards._pageName=wiki_page"));
+            assert!(decoded.contains("vendor_rewards._ID=row_id"));
+        }
+    }
+
+    #[test]
+    fn count_mismatch_and_duplicate_row_ids_fail() {
+        for (count, duplicate, expected) in [
+            (2, false, "row count mismatch"),
+            (2, true, "duplicate row IDs"),
+        ] {
+            let mut responses = vec![
+                (
+                    200,
+                    format!(r#"{{"cargoquery":[{{"title":{{"n":"{count}"}}}}]}}"#),
+                ),
+                (200, include_str!("fixtures/cargo_page.json").into()),
+            ];
+            if duplicate {
+                responses.push((200, include_str!("fixtures/cargo_page.json").into()));
+            }
+            responses.push((200, r#"{"cargoquery":[]}"#.into()));
+            let (url, server, extra) = server(responses, Arc::new(Mutex::new(Vec::new())));
+            let error = fetch(&url, "fixture-agent", &mut |_| {}).unwrap_err();
+            assert!(error.to_string().contains(expected), "{error}");
+            assert_eq!(server.join().unwrap().len(), if duplicate { 4 } else { 3 });
+            assert_eq!(extra.load(Ordering::Relaxed), 0);
         }
     }
     #[test]
@@ -192,6 +267,7 @@ mod offline {
         ] {
             std::fs::write(game.join(file), value).unwrap();
         }
+        write_shop_table(&build);
         std::fs::create_dir_all(temp.0.join("tools/datapack")).unwrap();
         std::fs::write(temp.0.join("tools/datapack/exceptions.toml"), "").unwrap();
         std::fs::write(vendor.join("vendor_rewards.ko.json"), "previous rewards").unwrap();
@@ -204,13 +280,14 @@ mod offline {
         };
         let (url, server, extra) = server(
             vec![
+                (200, r#"{"cargoquery":[{"title":{"n":"1"}}]}"#.into()),
                 (200, include_str!("fixtures/cargo_page.json").into()),
                 (500, "failure".into()),
             ],
             Arc::new(Mutex::new(Vec::new())),
         );
         assert!(run_with(&build, &temp.0, &cfg, &url, "fixture-time", &mut |_| {}).is_err());
-        assert_eq!(server.join().unwrap().len(), 2);
+        assert_eq!(server.join().unwrap().len(), 3);
         assert_eq!(extra.load(Ordering::Relaxed), 0);
         assert_eq!(
             std::fs::read_to_string(vendor.join("vendor_rewards.ko.json")).unwrap(),
@@ -225,6 +302,7 @@ mod offline {
         // A later complete fetch replaces both vendor files together and emits provenance.
         let (url, server, extra) = self::server(
             vec![
+                (200, r#"{"cargoquery":[{"title":{"n":"1"}}]}"#.into()),
                 (200, include_str!("fixtures/cargo_page.json").into()),
                 (200, r#"{"cargoquery":[]}"#.into()),
             ],
@@ -232,7 +310,7 @@ mod offline {
         );
         let report = run_with(&build, &temp.0, &cfg, &url, "fixture-time", &mut |_| {}).unwrap();
         let requests = server.join().unwrap();
-        assert_eq!(requests.len(), 2);
+        assert_eq!(requests.len(), 3);
         for request in requests {
             assert!(
                 request
@@ -297,6 +375,7 @@ mod offline {
         ] {
             std::fs::write(game.join(file), value).unwrap();
         }
+        write_shop_table(&build);
         std::fs::create_dir_all(temp.0.join("tools/datapack")).unwrap();
         std::fs::write(temp.0.join("tools/datapack/exceptions.toml"), "").unwrap();
         std::fs::write(vendor.join("vendor_rewards.ko.json"), "previous rewards").unwrap();
@@ -318,6 +397,7 @@ mod offline {
         };
         let (url, server, extra) = server(
             vec![
+                (200, r#"{"cargoquery":[{"title":{"n":"1"}}]}"#.into()),
                 (200, include_str!("fixtures/cargo_page.json").into()),
                 (200, r#"{"cargoquery":[]}"#.into()),
             ],
@@ -333,7 +413,7 @@ mod offline {
         );
         drop(lock);
         assert!(result.is_err());
-        assert_eq!(server.join().unwrap().len(), 2);
+        assert_eq!(server.join().unwrap().len(), 3);
         assert_eq!(extra.load(Ordering::Relaxed), 0);
         assert_eq!(std::fs::read_to_string(&report).unwrap(), "previous report");
         assert_eq!(
@@ -357,7 +437,7 @@ mod offline {
 fn data() -> (Names, Gems, QuestRewards) {
     let mut names: Names = serde_json::from_value(serde_json::json!({
         "WorldAreas": {}, "Quest": {"q1":{"en":"Fixture quest","ko":"시험","act":1}, "q2":{"en":"Split quest","ko":"분할","act":1}},
-        "NPCs": {"npc1":{"en":"Fixture vendor","ko":"상인"},"npc2":{"en":"Fixture vendor","ko":"상인"}},
+        "NPCs": {"npc1":{"en":"Fixture vendor","ko":"상인"},"npc2":{"en":"Split fixture vendor","ko":"상인"}},
         "BaseItemTypes": {"Metadata/Items/Gems/FixtureA":{"en":"Fixture A","ko":"시험 A"},"Metadata/Items/Gems/FixtureB":{"en":"Fixture B","ko":"시험 B"}},
         "ItemClasses": {}, "Characters": {}, "Ascendancy": {}, "MonsterVarieties": {}, "ClientStrings": {}
     })).unwrap();
@@ -402,6 +482,7 @@ fn map(rows: &[CargoRow], exceptions: &Exceptions) -> WikiReport {
         &names,
         &gems,
         &rewards,
+        &offline::shops(),
         exceptions,
         "2026-11-17T00:00:00Z",
     )
@@ -554,38 +635,124 @@ fn missing_metadata_uses_title() {
         "Metadata/Items/Gems/FixtureB"
     );
 }
+fn npc_cases() -> (Names, Gems, QuestRewards) {
+    let (mut names, gems, rewards) = data();
+    names.npcs.clear();
+    let raw: serde_json::Value =
+        serde_json::from_str(include_str!("fixtures/npc_shops.json")).unwrap();
+    for npc in raw.as_array().unwrap() {
+        names.npcs.insert(
+            npc["Id"].as_str().unwrap().into(),
+            exile_core::datapack::NameEntry {
+                en: npc["Name"].as_str().unwrap().into(),
+                ko: "시험".into(),
+            },
+        );
+    }
+    (names, gems, rewards)
+}
+
 #[test]
-fn npc_tie_uses_quest_reward_npcs() {
-    assert_eq!(
-        map(&[row()], &Exceptions::default()).vendor.rewards[0]
-            .npc
-            .as_str(),
-        "npc1"
-    );
-    let (names, gems, mut rewards) = data();
-    rewards
-        .offers
-        .get_mut(&"offer1".into())
-        .unwrap()
-        .npcs
-        .push("npc2".into());
+fn npc_tie_uses_act_and_non_null_shop_set() {
+    for (name, act, expected) in [
+        ("Clarissa", 3, "Metadata/NPC/Act3/ClarissaTown"),
+        ("Nessa", 1, "Metadata/NPC/Act1/Nessa"),
+        ("Lilly Roth", 6, "Metadata/NPC/Act6/Lilly"),
+        ("Lilly Roth", 10, "Metadata/NPC/Act10/Lilly"),
+    ] {
+        let (mut names, gems, rewards) = npc_cases();
+        names.quests.get_mut(&"q1".into()).unwrap().act = act;
+        let mut r = row();
+        r.npc = Some(name.into());
+        r.act = Some(act);
+        let report = map_rows(
+            &[r],
+            &names,
+            &gems,
+            &rewards,
+            &offline::shops(),
+            &Exceptions::default(),
+            "time",
+        );
+        assert!(report.vendor.unresolved.is_empty());
+        assert_eq!(report.vendor.rewards[0].npc.as_str(), expected);
+    }
+}
+
+#[test]
+fn npc_tie_zero_or_multiple_shops_stays_unresolved() {
+    let (mut names, gems, rewards) = npc_cases();
+    names.quests.get_mut(&"q1".into()).unwrap().act = 3;
+    let mut r = row();
+    r.npc = Some("Clarissa".into());
+    r.act = Some(3);
+    for (shops, expected) in [
+        (
+            std::collections::BTreeMap::new(),
+            "no NPC matches act and ShopSet",
+        ),
+        (
+            std::collections::BTreeMap::from([
+                ("Metadata/NPC/Act3/ClarissaTown".into(), 3),
+                ("Metadata/NPC/Act3/ClarissaSlums".into(), 3),
+            ]),
+            "ambiguous NPC after act and ShopSet",
+        ),
+    ] {
+        let report = map_rows(
+            &[r.clone()],
+            &names,
+            &gems,
+            &rewards,
+            &shops,
+            &Exceptions::default(),
+            "time",
+        );
+        assert!(report.vendor.rewards.is_empty());
+        assert_eq!(report.vendor.unresolved.len(), 1);
+        assert!(report.vendor.unresolved[0].reason.contains(expected));
+    }
+}
+
+#[test]
+fn single_npc_and_explicit_alias_do_not_require_shop_filtering() {
+    let (names, gems, rewards) = data();
     let report = map_rows(
         &[row()],
         &names,
         &gems,
         &rewards,
+        &std::collections::BTreeMap::new(),
         &Exceptions::default(),
         "time",
     );
-    assert!(report.vendor.rewards.is_empty());
-    assert_eq!(report.vendor.unresolved.len(), 1);
+    assert_eq!(report.vendor.rewards[0].npc.as_str(), "npc1");
+    let (mut names, gems, rewards) = npc_cases();
+    names.quests.get_mut(&"q1".into()).unwrap().act = 3;
+    let mut r = row();
+    r.npc = Some("Clarissa".into());
+    r.act = Some(3);
+    let aliases: Exceptions = toml::from_str("[[npc_alias]]\nname='Clarissa'\nnpc='Metadata/NPC/Act3/ClarissaSlums'\nreason='fixture alias'\nchecked_on='2026-11-18'\n").unwrap();
+    let report = map_rows(
+        &[r],
+        &names,
+        &gems,
+        &rewards,
+        &offline::shops(),
+        &aliases,
+        "time",
+    );
+    assert_eq!(
+        report.vendor.rewards[0].npc.as_str(),
+        "Metadata/NPC/Act3/ClarissaSlums"
+    );
 }
 #[test]
 fn quest_split_and_skip_rules_apply() {
     let ex: Exceptions = toml::from_str("[[quest_rule]]\nquest='q1'\ntarget_offer='split-offer'\nreason='fixture split'\nchecked_on='2026-11-17'\n").unwrap();
     let report = map(&[row()], &ex);
     assert_eq!(report.vendor.rewards[0].quest.as_str(), "q2");
-    assert_eq!(report.vendor.rewards[0].npc.as_str(), "npc2");
+    assert_eq!(report.vendor.rewards[0].npc.as_str(), "npc1");
     let skip: Exceptions = toml::from_str("[[quest_rule]]\nquest='q1'\nskip=true\nreason='fixture obsolete'\nchecked_on='2026-11-17'\n").unwrap();
     let report = map(&[row(), row()], &skip);
     assert!(report.vendor.rewards.is_empty());
@@ -627,16 +794,23 @@ fn html_200_is_not_cargo_success() {
     assert!(parse_page(r#"{"cargoquery":[]}"#).unwrap().is_empty());
 }
 #[test]
-fn p05_counts_unique_gems_not_reward_rows() {
-    let report = map(&vec![row(); 1306], &Exceptions::default());
+fn p05_uses_server_count_and_unique_gems_not_reward_rows() {
+    let mut report = map(&vec![row(); 1308], &Exceptions::default());
+    report.server_count = Some(1308);
     assert_eq!(
         (report.rows, report.wiki_gems, report.matched_gems),
-        (1306, 1, 1)
+        (1308, 1, 1)
     );
     assert!(report.passes_p05());
-    let mut rows = vec![row(); 1306];
+    report.server_count = Some(1306);
+    assert!(!report.passes_p05());
+    report.server_count = Some(1308);
+    report.duplicate_rows = 1;
+    assert!(!report.passes_p05());
+    let mut rows = vec![row(); 1308];
     rows[0].metadata_id = Some("unknown".into());
-    let report = map(&rows, &Exceptions::default());
+    let mut report = map(&rows, &Exceptions::default());
+    report.server_count = Some(1308);
     assert_eq!((report.wiki_gems, report.matched_gems), (2, 1));
     assert!(!report.passes_p05());
     assert!(!map(&[], &Exceptions::default()).passes_p05());
