@@ -67,9 +67,9 @@ impl MenuState {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum CaptureKind {
-    Detect,
+    Detect(CaptureContext),
     FullClient,
 }
 #[derive(Default)]
@@ -87,14 +87,14 @@ impl CaptureState {
         self.pending = None;
     }
     pub fn pending_id(&self) -> Option<u64> {
-        self.pending.map(|p| p.0)
+        self.pending.as_ref().map(|p| p.0)
     }
     pub fn finish(&mut self, id: u64, generation: u64) -> Option<CaptureKind> {
-        let (pending_id, kind, epoch) = self.pending?;
-        if id != pending_id {
+        let pending = self.pending.as_ref()?;
+        if id != pending.0 {
             return None;
         }
-        self.pending = None;
+        let (_, kind, epoch) = self.pending.take().expect("기다리는 캡처 요청");
         (epoch == generation).then_some(kind)
     }
 }
@@ -137,13 +137,7 @@ pub fn on_action(
             }
             let current = match context() {
                 Ok(context) => context,
-                Err(_) => {
-                    state.notices.push(UiNotice {
-                        key: "hdr".into(),
-                        text: "HDR 상태를 확인하지 못해 화면 감지를 건너뜁니다".into(),
-                    });
-                    return open(state, MenuRequest::All);
-                }
+                Err(_) => return hdr_unknown(state),
             };
             let mut targets = Vec::new();
             let mut invalid = Vec::new();
@@ -232,6 +226,52 @@ pub fn invalid_notice(state: &mut MenuState, names: Vec<String>) {
 fn open(state: &mut MenuState, request: MenuRequest) -> MenuEffect {
     state.open = Some(request.clone());
     MenuEffect::Open(request)
+}
+
+/// 현재 맥락을 확인한 뒤에만 기다리던 감지 결과를 메뉴나 붙여넣기로 바꾼다.
+pub fn complete_capture(
+    state: &mut MenuState,
+    request: CaptureKind,
+    result: CaptureResult,
+    current: Result<CaptureContext, String>,
+    search: &SearchStrings,
+    templates: &TemplateCache,
+) -> MenuEffect {
+    let CaptureKind::Detect(request_context) = request else {
+        return MenuEffect::None;
+    };
+    if matches!(&result, CaptureResult::Error(_)) {
+        return capture_result(state, result, search);
+    }
+    let current = match current {
+        Ok(current) => current,
+        Err(_) => return hdr_unknown(state),
+    };
+    if request_context != current {
+        let invalid = search
+            .detect_lists()
+            .filter(|list| list.id != PASSIVE_TREE_ID)
+            .filter(|list| {
+                templates.get(&list.id).is_some_and(|template| {
+                    template
+                        .as_ref()
+                        .is_ok_and(|template| template.entry.is_valid(&request_context))
+                })
+            })
+            .map(|list| list.name.clone())
+            .collect();
+        invalid_notice(state, invalid);
+        return MenuEffect::None;
+    }
+    capture_result(state, result, search)
+}
+
+fn hdr_unknown(state: &mut MenuState) -> MenuEffect {
+    state.notices.push(UiNotice {
+        key: "hdr".into(),
+        text: "HDR 상태를 확인하지 못해 화면 감지를 건너뜁니다".into(),
+    });
+    open(state, MenuRequest::All)
 }
 pub fn capture_result(
     state: &mut MenuState,

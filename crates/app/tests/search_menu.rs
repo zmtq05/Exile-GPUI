@@ -581,7 +581,7 @@ fn stale_capture_result_ignored() {
     use exile_app::{capture_worker::CaptureResult, omni::CaptureKind};
     let (data, templates) = calibrated();
     let mut menu = MenuState::default();
-    let first = menu.capture.begin(CaptureKind::Detect, 4);
+    let first = menu.capture.begin(CaptureKind::Detect(context()), 4);
     // 실제 두 번째 omni 판정이 첫 요청을 무효화해야 한다.
     let effect = omni::on_action(
         &mut menu,
@@ -595,7 +595,7 @@ fn stale_capture_result_ignored() {
     );
     assert!(matches!(effect, MenuEffect::Detect { .. }));
     assert_eq!(menu.capture.pending_id(), None);
-    let latest = menu.capture.begin(CaptureKind::Detect, 4);
+    let latest = menu.capture.begin(CaptureKind::Detect(context()), 4);
     if menu.capture.finish(first, 4).is_some() {
         omni::capture_result(
             &mut menu,
@@ -608,7 +608,10 @@ fn stale_capture_result_ignored() {
     assert!(menu.open.is_none());
     assert!(menu.take_notices().is_empty());
     assert_eq!(menu.capture.pending_id(), Some(latest));
-    assert_eq!(menu.capture.finish(latest, 4), Some(CaptureKind::Detect));
+    assert_eq!(
+        menu.capture.finish(latest, 4),
+        Some(CaptureKind::Detect(context()))
+    );
     assert_eq!(menu.capture.finish(latest, 4), None);
     let lost = menu.capture.begin(CaptureKind::FullClient, 4);
     assert_eq!(menu.capture.finish(lost, 5), None);
@@ -739,7 +742,7 @@ fn detected_multiple_entries_open_only_detected_list() {
 fn foreground_loss_cancels_waiting_capture_and_closes_menu() {
     let mut menu = MenuState::default();
     menu.open = Some(MenuRequest::All);
-    let id = menu.capture.begin(omni::CaptureKind::Detect, 0);
+    let id = menu.capture.begin(omni::CaptureKind::Detect(context()), 0);
     let effect = omni::on_hook_event(
         &mut menu,
         &mut PasteState::default(),
@@ -751,4 +754,162 @@ fn foreground_loss_cancels_waiting_capture_and_closes_menu() {
     assert!(matches!(effect, MenuEffect::None));
     assert!(menu.open.is_none());
     assert_eq!(menu.capture.finish(id, 0), None);
+}
+
+#[test]
+fn hdr_changed_after_request_discards_detected_result() {
+    use exile_app::{capture_worker::CaptureResult, omni::CaptureKind};
+    for single in [true, false] {
+        let (mut data, templates) = calibrated();
+        if single {
+            data.lists[0].entries.truncate(1);
+        }
+        let mut menu = MenuState::default();
+        let id = menu.capture.begin(CaptureKind::Detect(context()), 0);
+        let request = menu.capture.finish(id, 0).unwrap();
+        let effect = omni::complete_capture(
+            &mut menu,
+            request,
+            CaptureResult::Detected {
+                list_id: "vendor".into(),
+            },
+            Ok(exile_core::detect::CaptureContext {
+                hdr: true,
+                ..context()
+            }),
+            &data,
+            &templates,
+        );
+        assert!(matches!(effect, MenuEffect::None));
+        assert!(menu.open.is_none());
+        assert_eq!(menu.capture.pending_id(), None);
+        assert_eq!(
+            menu.take_notices()
+                .into_iter()
+                .map(|n| n.text)
+                .collect::<Vec<_>>(),
+            ["다시 보정 필요: 상인"]
+        );
+    }
+}
+
+#[test]
+fn hdr_query_failure_after_request_opens_manual_menu_without_pasting() {
+    use exile_app::{capture_worker::CaptureResult, omni::CaptureKind};
+    let (mut data, templates) = calibrated();
+    data.lists[0].entries.truncate(1);
+    let mut menu = MenuState::default();
+    let id = menu.capture.begin(CaptureKind::Detect(context()), 0);
+    let request = menu.capture.finish(id, 0).unwrap();
+    let effect = omni::complete_capture(
+        &mut menu,
+        request,
+        CaptureResult::Detected {
+            list_id: "vendor".into(),
+        },
+        Err("HDR 조회 실패".into()),
+        &data,
+        &templates,
+    );
+    assert!(matches!(effect, MenuEffect::Open(MenuRequest::All)));
+    assert_eq!(menu.open, Some(MenuRequest::All));
+    assert_eq!(
+        menu.take_notices()
+            .into_iter()
+            .map(|n| n.text)
+            .collect::<Vec<_>>(),
+        ["HDR 상태를 확인하지 못해 화면 감지를 건너뜁니다"]
+    );
+}
+
+#[test]
+fn unchanged_context_applies_detected_result_only_once() {
+    use exile_app::{capture_worker::CaptureResult, omni::CaptureKind};
+    let (mut data, templates) = calibrated();
+    data.lists[0].entries.truncate(1);
+    let mut menu = MenuState::default();
+    let id = menu.capture.begin(CaptureKind::Detect(context()), 0);
+    let request = menu.capture.finish(id, 0).unwrap();
+    let effect = omni::complete_capture(
+        &mut menu,
+        request,
+        CaptureResult::Detected {
+            list_id: "vendor".into(),
+        },
+        Ok(context()),
+        &data,
+        &templates,
+    );
+    assert!(matches!(
+        effect,
+        MenuEffect::PasteNow { entry_index: 0, .. }
+    ));
+    assert_eq!(menu.capture.finish(id, 0), None);
+    assert!(menu.take_notices().is_empty());
+}
+
+#[test]
+fn full_client_result_does_not_recheck_context() {
+    use exile_app::{capture_worker::CaptureResult, omni::CaptureKind};
+    let (data, templates) = calibrated();
+    let mut menu = MenuState::default();
+    let id = menu.capture.begin(CaptureKind::FullClient, 0);
+    let request = menu.capture.finish(id, 0).unwrap();
+    let effect = omni::complete_capture(
+        &mut menu,
+        request,
+        CaptureResult::FullClient(
+            exile_core::detect::Image::new(1, 1, vec![0, 0, 0, 255]).unwrap(),
+        ),
+        Err("HDR 조회 실패".into()),
+        &data,
+        &templates,
+    );
+    assert!(matches!(effect, MenuEffect::None));
+    assert!(menu.open.is_none());
+    assert!(menu.take_notices().is_empty());
+}
+
+#[test]
+fn size_scale_and_method_changes_after_request_discard_detected_result() {
+    use exile_app::{capture_worker::CaptureResult, omni::CaptureKind};
+    use exile_core::detect::{CaptureContext, CaptureMethod};
+    let (data, templates) = calibrated();
+    for current in [
+        CaptureContext {
+            client_size: (2560, 1440),
+            ..context()
+        },
+        CaptureContext {
+            scale: 1.0,
+            ..context()
+        },
+        CaptureContext {
+            method: CaptureMethod::BitBlt,
+            ..context()
+        },
+    ] {
+        let mut menu = MenuState::default();
+        let id = menu.capture.begin(CaptureKind::Detect(context()), 0);
+        let request = menu.capture.finish(id, 0).unwrap();
+        let effect = omni::complete_capture(
+            &mut menu,
+            request,
+            CaptureResult::Detected {
+                list_id: "vendor".into(),
+            },
+            Ok(current),
+            &data,
+            &templates,
+        );
+        assert!(matches!(effect, MenuEffect::None));
+        assert!(menu.open.is_none());
+        assert_eq!(
+            menu.take_notices()
+                .into_iter()
+                .map(|n| n.text)
+                .collect::<Vec<_>>(),
+            ["다시 보정 필요: 상인"]
+        );
+    }
 }

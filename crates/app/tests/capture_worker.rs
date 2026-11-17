@@ -112,13 +112,19 @@ fn capture_error_reports_once_and_menu_stays_closed() {
     let (worker, rx) = CaptureWorker::start(fake(vec![Err("게임 연결 종료".into())]));
     let rx = receive_channel(rx);
     let mut pending = CaptureState::default();
-    let id = pending.begin(CaptureKind::Detect, 0);
+    let kind = CaptureKind::Detect(exile_core::detect::CaptureContext {
+        method: exile_core::detect::CaptureMethod::GraphicsCapture,
+        hdr: false,
+        client_size: (32, 24),
+        scale: 1.0,
+    });
+    let id = pending.begin(kind.clone(), 0);
     worker.submit(
         id,
         detect(vec![target("first", 7), target("second", 7)], None),
     );
     let (id, result) = receive(&rx);
-    assert_eq!(pending.finish(id, 0), Some(CaptureKind::Detect));
+    assert_eq!(pending.finish(id, 0), Some(kind));
     let mut menu = MenuState::default();
     assert!(
         matches!(omni::capture_result(&mut menu, result, &SearchStrings { lists: vec![] }), MenuEffect::Notice(notice) if notice.text == "화면 캡처 실패: 게임 연결 종료")

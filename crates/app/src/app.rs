@@ -730,7 +730,6 @@ fn start(
                 } else if let Ok(rect) = game::client_rect(current.game.hwnd) {
                     let scale = game::dpi_scale(current.game.hwnd);
                     if rect != current.rect || scale != current.scale {
-                        menu_state.capture.clear();
                         cx.update(|cx| windows.place(cx, &app_state.value, rect));
                         current.rect = rect;
                         current.scale = scale;
@@ -978,9 +977,12 @@ fn start(
                         continue;
                     }
                     MenuInput::Capture { id, result } => {
-                        if menu_state.capture.finish(id, foreground_epoch.current())
-                            != Some(CaptureKind::Detect)
-                        {
+                        let Some(request) =
+                            menu_state.capture.finish(id, foreground_epoch.current())
+                        else {
+                            continue;
+                        };
+                        if !matches!(&request, CaptureKind::Detect(_)) {
                             continue;
                         }
                         let Some(current) = attached.as_ref() else {
@@ -988,25 +990,32 @@ fn start(
                         };
                         let result = if !game::is_alive(&current.game) {
                             CaptureResult::Error("게임 연결이 끊겼습니다".into())
-                        } else if matches!(&result, CaptureResult::Error(_)) {
-                            result
                         } else {
-                            // 주기 점검 사이의 크기/배율 변경도 옛 캡처를 적용하지 않게 한다.
-                            match game::client_rect(current.game.hwnd) {
-                                Err(error) => CaptureResult::Error(error.to_string()),
-                                Ok(rect) => {
-                                    if detect_context.as_ref().is_some_and(|context| {
-                                        context.client_size != (rect.width, rect.height)
-                                            || context.scale != game::dpi_scale(current.game.hwnd)
-                                    }) || game::foreground_pid() != Some(current.game.pid)
-                                    {
-                                        continue;
-                                    }
-                                    result
-                                }
-                            }
+                            result
                         };
-                        omni::capture_result(&mut menu_state, result, &search)
+                        if !matches!(&result, CaptureResult::Error(_))
+                            && game::foreground_pid() != Some(current.game.pid)
+                        {
+                            continue;
+                        }
+                        let context = game::client_rect(current.game.hwnd)
+                            .map_err(|error| error.to_string())
+                            .and_then(|rect| {
+                                current_context(
+                                    CaptureMethod::GraphicsCapture,
+                                    current.game.hwnd,
+                                    (rect.width, rect.height),
+                                    game::dpi_scale(current.game.hwnd),
+                                )
+                            });
+                        omni::complete_capture(
+                            &mut menu_state,
+                            request,
+                            result,
+                            context,
+                            &search,
+                            &templates,
+                        )
                     }
                     _ => continue,
                 };
@@ -1033,10 +1042,11 @@ fn start(
                     }
                     MenuEffect::Detect { targets, invalid } => {
                         omni::invalid_notice(&mut menu_state, invalid);
+                        let context = detect_context.take().expect("감지 맥락");
+                        let client_size = context.client_size;
                         let id = menu_state
                             .capture
-                            .begin(CaptureKind::Detect, foreground_epoch.current());
-                        let context = detect_context.as_ref().expect("감지 맥락");
+                            .begin(CaptureKind::Detect(context), foreground_epoch.current());
                         attached
                             .as_ref()
                             .expect("연결")
@@ -1047,7 +1057,7 @@ fn start(
                                 id,
                                 CaptureJob::Detect {
                                     targets,
-                                    client_size: context.client_size,
+                                    client_size,
                                     tolerance: settings.capture.tolerance.min(255) as u8,
                                     save_failed: settings
                                         .debug
