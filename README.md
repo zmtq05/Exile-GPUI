@@ -141,19 +141,13 @@ omni-key는 Phase 2A에서 화면을 감지하지 않고 모든 목록을 파일
 
 ## 개발·캡처 점검
 
-P0-3 도구는 콘솔에서 실행한 뒤 Alt+Tab으로 게임에 돌아간다. 감지 대상 창을 열고 F9를 누르면 첫 표본을 캡처한다. 좌표는 게임 클라이언트 기준 물리 픽셀이다.
+P0-3에서 창 단위 Windows.Graphics.Capture(WGC)를 채택했고, 다른 세 방식과 일회성 비교 도구는 제거했다. 채택 근거와 측정하지 않은 항목은 [Phase 0 결과의 P0-3 절](docs/phase0-results.md#p0-3-캡처-4방식)에 있다. 앱의 화면 감지 연결은 Phase 2B 범위다.
+
+화면에 시험 창을 띄우는 WGC 시험은 `#[ignore]`다. 별도 점검 때만 다음처럼 실행한다.
 
 ```text
-cargo run -p exile-platform --example capture_compare --release -- --id vendor --rect 100,100,80,40 --out build/p03 --count 20 --tolerance 15
+cargo test -p exile-platform --test capture wgc_ -- --include-ignored
 ```
-
-이후 알림음 1회는 창을 닫고 F9, 2회는 창을 열고 F9다. 3회면 모든 회차가 끝났다. 오류음은 게임이 전경이 아니어서 캡처를 건너뛰었다는 뜻이다. 게임으로 돌아가 같은 단계에서 F9를 다시 누른다. 측정 중 콘솔로 돌아갈 필요가 없다. 마지막에는 작업 관리자에서 GPU 사용을 기록하고 콘솔 Enter로 종료한다.
-
-`--id`, `--rect x,y,w,h`, `--out`은 필수다. 예시 좌표는 실제 공통 고정 영역으로 바꾼다. `--id universal`은 받지 않는다. `--count` 기본값은 20, `--tolerance` 기본값은 15다. 선택 인수 `--method` 값은 `print_window`, `bitblt`, `dxgi_dup`, `wgc`이며 생략하면 네 방식을 실행한다. 세션형 방식의 대기 중 GPU 사용을 따로 잴 때는 `--method dxgi_dup` 또는 `--method wgc`로 한 방식만 실행한다.
-
-`--key <단축키>`로 진행 키를 바꿀 수 있다. 기본값은 `F9`이며 예를 들어 `--key Ctrl+F10`을 쓴다. 도구 실행 중 등록된 진행 키는 게임에 전달되지 않는다. 이미 사용 중인 키라면 오류 안내에 따라 다른 키를 고른다.
-
-결과는 [Phase 0 결과](docs/phase0-results.md)의 **P0-3 절**에 적는다. 세부 출력 형식과 판정 절차도 그 절을 따른다. DXGI/WGC는 HDR 또는 고급 색(advanced-colour) 데스크톱에서 `hdr output format` 미지원을 보고할 수 있다. 저장한 화면 표본에는 개인정보가 있을 수 있으므로 커밋하거나 공개하지 않는다.
 
 실제 클립보드를 바꾸는 platform 시험은 `#[ignore]`다. 별도 점검 때만 PowerShell에서 다음처럼 실행한다. **시작 클립보드를 비우므로 필요한 내용은 먼저 따로 보관한다.** 일반 시험 실행은 이 시험을 포함하지 않는다.
 

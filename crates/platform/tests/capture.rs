@@ -4,9 +4,7 @@ use std::sync::{Mutex, Once};
 use std::time::{Duration, Instant};
 
 use exile_core::detect::{CaptureMethod, Image};
-use exile_platform::capture::{
-    BitBltCapturer, CaptureError, DxgiDupCapturer, PrintWindowCapturer, WgcCapturer, hdr_active,
-};
+use exile_platform::capture::{Capturer, hdr_active};
 use exile_platform::{Hwnd, PhysicalRect};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
@@ -18,7 +16,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GWLP_USERDATA, GetClientRect,
     GetWindowLongPtrW, HWND_TOPMOST, MSG, PM_REMOVE, PeekMessageW, RegisterClassW,
     SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow,
-    TranslateMessage, WM_PAINT, WM_PRINTCLIENT, WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE, WS_POPUP,
+    TranslateMessage, WM_PAINT, WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE, WS_POPUP,
 };
 use windows::core::w;
 
@@ -71,10 +69,6 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 let dc = BeginPaint(hwnd, &mut ps);
                 paint(hwnd, dc);
                 let _ = EndPaint(hwnd, &ps);
-                LRESULT(0)
-            }
-            WM_PRINTCLIENT => {
-                paint(hwnd, HDC(wp.0 as *mut _));
                 LRESULT(0)
             }
             WM_TIMER => {
@@ -171,81 +165,12 @@ fn assert_quadrants(image: &Image, variant: usize) {
     }
 }
 
-/// DXGI가 BGRA8을 주면 무늬를 검사하고 true. 고급 색 데스크톱의 미지원이면 알리고 false.
-fn dxgi_quadrants_or_unsupported(result: Result<Image, CaptureError>, variant: usize) -> bool {
-    match result {
-        Ok(image) => {
-            assert_quadrants(&image, variant);
-            true
-        }
-        Err(CaptureError::Unsupported("hdr output format")) => {
-            eprintln!("DXGI SDR 색상 경로 미검증: 데스크톱 FP16 출력은 지원하지 않는다");
-            false
-        }
-        Err(error) => panic!("DXGI 캡처 실패: {error}"),
-    }
-}
-
 const REGION: PhysicalRect = PhysicalRect {
     x: 25,
     y: 27,
     width: 17,
     height: 13,
 };
-
-#[test]
-#[ignore = "화면에 시험 창을 띄운다"]
-fn print_window_reads_cropped_quadrants() {
-    let _guard = VISIBLE_WINDOW
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let window = TestWindow::new(true);
-    let mut capturer = PrintWindowCapturer::new().unwrap();
-    assert_eq!(capturer.method(), CaptureMethod::PrintWindow);
-    assert_quadrants(&capturer.capture(window.hwnd(), REGION).unwrap(), 0);
-}
-
-#[test]
-#[ignore = "화면에 시험 창을 띄운다"]
-fn bitblt_reads_cropped_quadrants() {
-    let _guard = VISIBLE_WINDOW
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let window = TestWindow::new(true);
-    let mut capturer = BitBltCapturer::new().unwrap();
-    assert_eq!(capturer.method(), CaptureMethod::BitBlt);
-    assert_quadrants(&capturer.capture(window.hwnd(), REGION).unwrap(), 0);
-}
-
-#[test]
-#[ignore = "화면에 시험 창을 띄운다"]
-fn region_outside_client_rejected() {
-    let _guard = VISIBLE_WINDOW
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let window = TestWindow::new(true);
-    let mut print = PrintWindowCapturer::new().unwrap();
-    let mut bitblt = BitBltCapturer::new().unwrap();
-    for region in [
-        PhysicalRect { x: -1, ..REGION },
-        PhysicalRect { y: -1, ..REGION },
-        PhysicalRect { x: 63, ..REGION },
-        PhysicalRect { y: 63, ..REGION },
-        PhysicalRect {
-            width: u32::MAX,
-            ..REGION
-        },
-    ] {
-        assert!(matches!(
-            print.capture(window.hwnd(), region),
-            Err(CaptureError::OutOfClient)
-        ));
-        assert!(matches!(
-            bitblt.capture(window.hwnd(), region),
-            Err(CaptureError::OutOfClient)
-        ));
-    }
-}
 
 #[test]
 fn hdr_active_returns_without_error() {
@@ -255,54 +180,12 @@ fn hdr_active_returns_without_error() {
 
 #[test]
 #[ignore = "화면에 시험 창을 띄운다"]
-fn dxgi_dup_reads_cropped_quadrants() {
-    let _guard = VISIBLE_WINDOW
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let window = TestWindow::new(true);
-    let mut capturer = DxgiDupCapturer::new().unwrap();
-    assert_eq!(capturer.method(), CaptureMethod::DxgiDuplication);
-    dxgi_quadrants_or_unsupported(capturer.capture(window.hwnd(), REGION), 0);
-}
-
-#[test]
-#[ignore = "화면에 시험 창을 띄운다"]
-fn dxgi_dup_second_capture_without_change_succeeds() {
-    let _guard = VISIBLE_WINDOW
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let window = TestWindow::new(true);
-    let mut capturer = DxgiDupCapturer::new().unwrap();
-    if dxgi_quadrants_or_unsupported(capturer.capture(window.hwnd(), REGION), 0) {
-        dxgi_quadrants_or_unsupported(capturer.capture(window.hwnd(), REGION), 0);
-    }
-}
-
-#[test]
-#[ignore = "화면에 시험 창을 띄운다"]
-fn dxgi_dup_capture_after_idle_sees_changed_content() {
-    let _guard = VISIBLE_WINDOW
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let window = TestWindow::new(true);
-    let mut capturer = DxgiDupCapturer::new().unwrap();
-    if !dxgi_quadrants_or_unsupported(capturer.capture(window.hwnd(), REGION), 0) {
-        return;
-    }
-    std::thread::sleep(IDLE);
-    window.show_variant(1);
-    std::thread::sleep(IDLE);
-    dxgi_quadrants_or_unsupported(capturer.capture(window.hwnd(), REGION), 1);
-}
-
-#[test]
-#[ignore = "화면에 시험 창을 띄운다"]
 fn wgc_reads_cropped_quadrants() {
     let _guard = VISIBLE_WINDOW
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let window = TestWindow::new(true);
-    let mut capturer = WgcCapturer::new().unwrap();
+    let mut capturer = Capturer::new().unwrap();
     assert_eq!(capturer.method(), CaptureMethod::GraphicsCapture);
     assert_quadrants(&capturer.capture(window.hwnd(), REGION).unwrap(), 0);
 }
@@ -314,7 +197,7 @@ fn wgc_second_capture_without_change_succeeds() {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let window = TestWindow::new(true);
-    let mut capturer = WgcCapturer::new().unwrap();
+    let mut capturer = Capturer::new().unwrap();
     assert_quadrants(&capturer.capture(window.hwnd(), REGION).unwrap(), 0);
     assert_quadrants(&capturer.capture(window.hwnd(), REGION).unwrap(), 0);
 }
@@ -327,7 +210,7 @@ fn wgc_capture_after_idle_sees_changed_content() {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let window = TestWindow::new(true);
-    let mut capturer = WgcCapturer::new().unwrap();
+    let mut capturer = Capturer::new().unwrap();
     assert_quadrants(&capturer.capture(window.hwnd(), REGION).unwrap(), 0);
     for variant in [1, 0] {
         window.show_variant(variant);
@@ -367,7 +250,7 @@ fn wgc_continuously_repainting_window_uses_current_pattern() {
             }
         });
         let hwnd = window_rx.recv().unwrap();
-        let mut capturer = WgcCapturer::new().unwrap();
+        let mut capturer = Capturer::new().unwrap();
         assert_quadrants(&capturer.capture(hwnd, REGION).unwrap(), 0);
         for variant in [1, 0, 1, 0, 1, 0] {
             // 현재 무늬로 버퍼가 먼저 차도록 기다린 뒤 바꾼다. 창 스레드는 계속 메시지를 처리한다.
@@ -389,7 +272,7 @@ fn wgc_capture_thread_may_exit_before_process() {
     // 창 소유 스레드가 join으로 막힌 채 다른 스레드의 캡처를 기다리지 않도록 같은 스레드에서 만든다.
     let capture = std::thread::spawn(|| {
         let window = TestWindow::new(true);
-        let mut capturer = WgcCapturer::new().unwrap();
+        let mut capturer = Capturer::new().unwrap();
         assert_quadrants(&capturer.capture(window.hwnd(), REGION).unwrap(), 0);
     });
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -400,6 +283,6 @@ fn wgc_capture_thread_may_exit_before_process() {
     capture.join().unwrap();
     std::thread::sleep(IDLE);
     let window = TestWindow::new(true);
-    let mut capturer = WgcCapturer::new().unwrap();
+    let mut capturer = Capturer::new().unwrap();
     assert_quadrants(&capturer.capture(window.hwnd(), REGION).unwrap(), 0);
 }

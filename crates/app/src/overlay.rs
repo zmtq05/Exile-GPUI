@@ -4,8 +4,8 @@ use std::cell::Cell;
 
 use anyhow::{Result, bail};
 use exile_core::geometry::{PhysicalRect, to_logical};
-use exile_platform::Hwnd;
 use exile_platform::window::{self, WindowMode};
+use exile_platform::{Hwnd, capture};
 use gpui::{
     App, AppContext as _, Bounds, Context, Render, Window, WindowBackgroundAppearance,
     WindowBounds, WindowHandle, WindowKind, WindowOptions, point, px, size,
@@ -84,6 +84,11 @@ pub fn open_overlay<V: 'static + Render>(
             log::error!("adopt({hwnd:?}) failed: {error}");
             close(cx, &window_handle, Some(hwnd));
             return;
+        }
+        if capture::SCREEN_LEVEL {
+            window::exclude_from_capture(hwnd, true).unwrap_or_else(|error| {
+                log::warn!("오버레이 캡처 제외 설정 실패({hwnd:?}): {error}");
+            });
         }
         window::flush_deferred();
         if show {

@@ -88,10 +88,11 @@ v1 = Phase 0~5. G1~G8은 브리프 성공 기준 1~8을 옮긴 것이고, G9~G11
 
 설계 단계 결정(브리프 "열린 결정(설계 단계)")은 [§0 결정 기록](#0-결정-기록)으로 옮겼다. 그중 소유자가 고른 것은 Q1, Q3, Q6, Q8 번호를 붙였다. 아래는 아직 남은 항목이다. 답이 나오면 이 목록에서 지운다.
 
+**Q10 답(소유자, 2026-11-11):** Windows.Graphics.Capture(WGC)를 채택했다. 상인·패시브 트리 × HDR 끔·켬 네 조합을 측정했고, 창 단위라 다른 창이 게임을 덮어도 영향을 받지 않으며 OBS·Discord 공유에서 오버레이가 유지된다. 근거와 미확인 항목은 [Phase 0 결과 P0-3](../phase0-results.md#p0-3-캡처-4방식)을 따른다. Q10은 아래 열린 질문 목록에서 제거했다.
+
 **Phase 0 시험 결과로 정할 것(이 문서는 분기를 적고, UI 대체안을 고르면 Phase 1 전에 파일 계획을 개정한다)**
 
 *   **Q9. UI 스택.** poe2-oracle 방식 GPUI가 통과하면 그대로, 실패하면 대체안(순수 Win32 레이어드 창 + Direct2D).
-*   **Q10. 캡처 방식.** `PrintWindow(PW_RENDERFULLCONTENT)`, 화면 DC `BitBlt`, DXGI Desktop Duplication, Windows.Graphics.Capture 중 통과한 것. 이 시험(P0-3)은 Phase 2를 시작할 때 한다(C9).
 
 **공개 전 또는 Phase 0에서 확인할 것(설계로 풀 수 없음)**
 
