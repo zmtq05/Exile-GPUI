@@ -8,7 +8,7 @@ use anyhow::{Context, ensure};
 use exile_core::datapack::{
     Classes, Gems, Names, QuestRewards, Unresolved, VendorReward, VendorRewards,
 };
-use exile_core::http_identity::{CONTACT, user_agent};
+use exile_core::http_identity::user_agent;
 use exile_core::ids::{ClassId, GemId, NpcId, QuestId};
 use serde::{Deserialize, Serialize};
 
@@ -332,6 +332,7 @@ fn fetch(
     let mut rows = Vec::new();
     let mut offset = 0usize;
     loop {
+        log::info!("Wiki Cargo request {}", offset / 500 + 1);
         let mut response = agent.get(endpoint)
             .header("User-Agent", ua)
             .query("action", "cargoquery")
@@ -397,7 +398,6 @@ pub fn run(build_dir: &Path, repo: &Path, cfg: &BuildConfig) -> anyhow::Result<W
         repo,
         cfg,
         ENDPOINT,
-        CONTACT,
         &fetched_at,
         &mut std::thread::sleep,
     )
@@ -408,11 +408,10 @@ fn run_with(
     repo: &Path,
     cfg: &BuildConfig,
     endpoint: &str,
-    contact: Option<&str>,
     fetched_at: &str,
     sleep: &mut impl FnMut(Duration),
 ) -> anyhow::Result<WikiReport> {
-    let ua = user_agent(env!("CARGO_PKG_VERSION"), contact)?;
+    let ua = user_agent(env!("CARGO_PKG_VERSION"))?;
     let staging = build_dir.join("pack-staging").join(&cfg.patch);
     let read = |file: &str| -> anyhow::Result<String> {
         let path = staging.join("game").join(file);

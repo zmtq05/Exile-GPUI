@@ -12,7 +12,7 @@
 
 ## 선행 관문
 
-**계획 전체 승인(소유자, 2026-11-17). 데이터 반입(Task 2)·UA 연락처는 대기**
+**계획 전체 승인(소유자, 2026-11-17). 데이터 반입(Task 2)은 대기. UA는 연락처 없이 앱 식별만 사용**
 
 1. **Phase 2B·3 게임 판정 결정:** 선택: **판정 유예 후 착수(소유자, 2026-11-17)**. 유예 범위는 다음과 같다.
    - [미검증] Phase 2B 게임 점검(`docs/ingame-checklist.md:190-366`) 전체.
@@ -21,7 +21,7 @@
    - [미검증] `docs/phase2-results.md`·`docs/phase3-results.md` 작성.
    위 항목들은 계속 [미검증]이며 통과로 고쳐 적지 않고, Phase 4 통과 판정과 따로 관리한다. Phase 4 구현 완료와 실기 통과도 구분한다.
 2. **기준선:** 앞 조사 `cargo test --workspace`는 종료 101, 중단 전 473 통과·1 실패·5 무시였다. 실패는 `hdr_active_returns_without_error`, `Unsupported("모니터에 대응하는 DXGI 출력이 없습니다")`다(`build/phase4-recon-test.txt:877-903`). `cargo clippy --workspace --all-targets -- -D warnings`는 종료 0이었다(`build/phase4-recon-clippy.txt:103-105`). 이번 초안에서 재실행하지 않았다. 원인을 환경으로 단정하거나 시험을 ignore로 바꾸지 않는다. 마지막 전체 검사가 같은 실패로 끝나도 전체 통과가 아니며 별도 원인 조사·해소 뒤에만 Phase 종료를 판정한다.
-3. **UA 연락처: 소유자 대기.** 형식은 `Exile-GPUI/<버전> (+<연락처>)`를 유지한다. 연락처를 정하기 전에는 **P0-5를 실제로 실행할 수 없다.** 시험용 `example.invalid`, 임의 저장소 주소, Chrome UA, UA 생략으로 대체하지 않는다. Task 1의 오프라인 구현·시험은 전체 착수 승인을 받은 뒤 할 수 있지만, P0-5 결과 기록 전에는 Task 2 이후를 시작하지 않는다.
+3. **UA 결정(소유자, 2026-11-17):** 형식은 `Exile-GPUI/<버전>`이다. **소유자 결정: 연락처 없이 앱 식별 UA. MediaWiki·pobb.in 문서가 권하는 연락처는 생략함.** UA 연락처 대기는 해제했으며 P0-5 실제 Wiki 요청을 승인했다. Chrome UA나 UA 생략으로 대체하지 않는다. Task 2 이후는 P0-5 통과와 데이터 반입 승인을 모두 받은 뒤 시작한다.
 4. **데이터 변경 승인:** Task 2의 소유자 PoB 반입·정제·변형·시험 팩 보강 및 사람이 쓸 기대값을 승인받아야 한다. 소유자 링크 두 개를 `pobbin_links.txt`에 공개해도 되는지도 별도로 확인한다. `build/`에서 받은 자료가 있다는 사실은 저장소 반입 허가가 아니다.
 5. **문서 시차:** 현재 `guide/`에는 1~10막 한국어화 커밋이 있지만 설계·점검표·GPUI 지도에는 “1막 초안 확인 대기” 문구가 남아 있다. `phase0-results.md:246,262`의 정규식 재확인 “Phase 3”도 현재 Phase 4 설계와 다르다. Task 15에서 구현 현황·소유자 확인·게임 판정을 분리해 정리한다. 과거 결과를 소급해 통과시키지 않는다.
 
@@ -34,7 +34,7 @@
 - **Enter:** 기존 Enter 없는 붙여넣기 순서를 재사용한다. 상인 정규식의 Enter 없는 검색·강조는 Phase 4 실기 관문에서 별도로 확인한다. 채팅 전송 위험이 있는 Enter를 추정으로 다시 넣거나 토글 설정을 만들지 않는다.
 - **PoB 제한:** 입력/HTTP 본문 2MiB, zlib 해제 64MiB, 요청+본문 전체 10초. DTD와 사용자 정의 엔티티 확장 금지. 지원하지 않는 옛 SkillSet 없는 XML에는 명시적 오류를 낸다.
 - **Wiki:** limit=500, 고정 정렬, 빈 페이지까지 순차 수집, 요청 사이 1초 이상, 자동 재시도 없음. HTTP 200이어도 HTML 봇 확인 화면이나 API error JSON이면 실패다. Chrome 위장/쿠키 우회/차단 페이지 자동 통과를 구현하지 않는다.
-- **UA 근거:** 앞 비교에서 PoE Wiki는 Chrome UA에 200 HTML 봇 확인 화면을 줬다. [MediaWiki 지침](https://www.mediawiki.org/wiki/API:Etiquette#The_User-Agent_header)은 브라우저 UA 복사를 말리고, [pobb.in Public API](https://github.com/Dav1dde/pasteofexile#public-api)는 앱 식별·연락처를 요구한다. PoE Wiki가 Wikimedia 정책 전체를 공식 채택했다고 단정하지 않는다.
+- **UA 근거:** 앞 비교에서 PoE Wiki는 Chrome UA에 200 HTML 봇 확인 화면을 줬다. [MediaWiki 지침](https://www.mediawiki.org/wiki/API:Etiquette#The_User-Agent_header)은 브라우저 UA 복사를 말리고, [pobb.in Public API](https://github.com/Dav1dde/pasteofexile#public-api)는 앱 식별·연락처를 요구한다. **소유자 결정(2026-11-17): 연락처 없이 앱 식별 UA(`Exile-GPUI/<버전>`). MediaWiki·pobb.in 문서가 권하는 연락처는 생략함.** 이는 문서 권고와 구분한 소유자 결정이며 PoE Wiki가 Wikimedia 정책 전체를 공식 채택했다고 단정하지 않는다.
 - **가이드:** 한국어 이름은 팩에서, 조사는 기존 `particle::choose`/`render`에서 얻는다. 보상/구매 하위 줄을 위해 `guide/act-N.toml`, 기존 단계 Id, 조건·지역을 고치지 않는다. 구매 줄은 독립 VisibleStep이 아니며 수동 이동/lookahead 개수를 늘리지 않는다.
 - **영속 상태:** PoB 파생 해석 결과·BuildPlan은 JSON에 쓰지 않는다. 받은 raw·조건·선택·획득함·진행만 저장한다. 저장된 raw의 재해석에는 네트워크를 쓰지 않는다. 실패 시 원문·조건·진행을 보존하고 PoB 의존 안내만 중단한다.
 - **저장:** 새 형식·읽기 불가 경로의 writable=false를 지키며 덮어쓰기·삭제도 금지한다. 같은 경로의 저장/삭제는 한 대기열로 직렬화한다. 종료 때 마지막 저장·진행 중 클립보드 복원을 기다리되 UI 스레드를 막지 않는다.
@@ -55,7 +55,7 @@
 6. **선택 충돌:** 한 퀘스트 보상 offer에서는 한 젬만 받는다. 후보는 막→quest 우선→offer/NPC/GemId 사전순으로 정렬한다. 같은 offer를 원하는 젬들이 겹치면 GemId 사전순 앞을 배정하고 나머지는 다음 합법 후보(판매 포함)로 보낸다. 사용자 막 선택은 그 막 안에서만 배정하며 실패하면 자동으로 다른 막으로 바꾸지 않고 획득처 미상을 보인다.
 7. **저장·요청 수명:** 슬롯별 epoch와 import request 번호, 별도 화면 generation을 둔다. 슬롯 전환 자체로 다른 슬롯의 유효한 import를 버리지 않지만, 삭제/새 가져오기/확정 편집은 그 슬롯의 이전 import를 무효화한다. 붙여넣기/정규식·캡처는 전환 즉시 취소한다. 저장은 snapshot의 슬롯 번호로 경로를 계산하고 삭제도 같은 SaveQueue에 넣는다(Task 9).
 8. **생성 정규식 소유권:** 휠 세션은 사용자 목록도 생성 정규식도 **선택 당시 Entry 스냅샷 하나를 소유**한다. 생성 목록을 `search_strings.toml`이나 가짜 list_id에 끼워 넣지 않는다. 사용자 목록 다시 읽기·슬롯/젬 선택 변경은 기존 메뉴·휠을 끝낸다(Task 13).
-9. **외부 자료 전달:** Wiki에는 `_pageName=wiki_page` alias를 추가해 metadata_id 없는 젬의 제목 fallback·미해결 식별자를 확보한다. 한국어 검색 예외는 빌드 도구 전용 TOML을 앱이 읽는 대신, `game/regex_ko.json`(GemId 배열, 없으면 빈 목록)으로 팩에 전달한다. UA 연락처는 빌드 환경 `EXILE_GPUI_CONTACT`에서 동일 core helper로 만들며 값은 **소유자 대기**다. 공개 저장소 외 연락처도 쓰도록 설계 문구를 갱신한다.
+9. **외부 자료 전달:** Wiki에는 `_pageName=wiki_page` alias를 추가해 metadata_id 없는 젬의 제목 fallback·미해결 식별자를 확보한다. 한국어 검색 예외는 빌드 도구 전용 TOML을 앱이 읽는 대신, `game/regex_ko.json`(GemId 배열, 없으면 빈 목록)으로 팩에 전달한다. UA는 동일 core helper로 `Exile-GPUI/<버전>`만 만든다. **소유자 결정(2026-11-17): 연락처 없이 앱 식별 UA. MediaWiki·pobb.in 문서가 권하는 연락처는 생략함.** 연락처 환경변수는 쓰지 않으며 설계 문서 갱신은 Task 15에서 한다.
 
 ## 파일 책임 지도
 
@@ -98,7 +98,7 @@
 
 **Interfaces:**
 - Consumes: `BuildConfig`, `Exceptions`, 기존 `Names`, `Gems`, `QuestRewards`, `VendorRewards`, `Classes`. 완성된 DataPack/guide가 아직 없어도 실행되게 staging의 `game/{names,gems,quest_rewards}.json`을 직접 읽는다.
-- Produces(core): `http_identity::user_agent(version: &str, contact: Option<&str>) -> Result<String, IdentityError>`와 `pub const CONTACT: Option<&str> = option_env!("EXILE_GPUI_CONTACT")`. 제품 두 호출부는 CONTACT를 넘기고 시험은 명시적 값을 넘긴다. 빈 값·CR/LF·시험용 `.invalid`를 거부한다. 에러 `MissingContact`/`InvalidContact`; 네트워크 호출 전에 실패한다. 값 미정은 제품 기본 문자열로 넣지 않는다.
+- Produces(core): `http_identity::user_agent(version: &str) -> Result<String, IdentityError>`. 출력은 `Exile-GPUI/<버전>`이며 제품 두 호출부가 같은 helper를 쓴다. 빈 버전·제어 문자는 `InvalidVersion`으로 네트워크 호출 전에 거부한다. 연락처 인자·환경변수·누락 오류·`.invalid` 검사는 없다. **소유자 결정(2026-11-17): 연락처 없이 앱 식별 UA. MediaWiki·pobb.in 문서가 권하는 연락처는 생략함.**
 - Produces(wiki): `CargoRow { wiki_page: String, quest_id: String, quest: String, metadata_id: Option<String>, act: u8, class_ids: String, classes: String, npc: String }`; 응답의 `quest id`·`metadata id`·`class ids` 키도 명시적으로 읽는다.
 - `parse_page(text: &str) -> anyhow::Result<Vec<CargoRow>>`, `map_rows(rows: &[CargoRow], names: &Names, gems: &Gems, rewards: &QuestRewards, exceptions: &Exceptions, fetched_at: &str) -> WikiReport`.
 - `WikiReport { vendor: VendorRewards, rows: usize, wiki_gems: usize, matched_gems: usize }`; `matched_gems`는 맞춘 고유 게임 GemId 수, `wiki_gems`는 metadata_id가 있으면 그 값, 없으면 wiki_page로 센 고유 Wiki 젬 수. 빈 분모는 실패다. `passes_p05()`는 rows=1306 AND `matched_gems * 100 >= wiki_gems * 95`.
@@ -106,12 +106,12 @@
 - metadata_id 우선, 없을 때 제목 매칭. Class 코드 고정표와 영어 목록을 집합으로 비교. 빈 class_ids는 All; 불일치는 unresolved. NPC 동명은 해당 quest의 보상 NPC 집합으로 좁힌 뒤에도 유일하지 않으면 unresolved. `quest_rule.target_offer`는 offer의 quest로 환원해 vendor quest를 쓰고, skip 규칙은 제외 사유와 건수를 보고한다. 매핑 예외를 조용히 하드코딩하지 않는다.
 - 산출물 `<build-dir>/pack-staging/<patch>/vendor/{vendor_rewards.ko.json,LICENSE-vendor-data}`와 `<build-dir>/wiki/<patch>/report.json`. JSON에는 source/license/fetched_at/rewards/unresolved. 고지에는 CC BY-NC-SA 3.0 원문·Wiki Copyrights 링크·시각·변환 내역. 전체 수집·변환을 마친 뒤 완성한 vendor 디렉터리를 교체한다. 도중 실패 시 이전 완성 자료를 보존한다.
 
-- [ ] **Step 1: 실패하는 시험 작성** — 고정 cargo_page.json을 두고 `class_codes_map_to_character_ids`, `empty_class_ids_means_all`, `class_name_mismatch_is_unresolved`, `metadata_id_wins_over_page_name`, `missing_metadata_uses_title`, `npc_tie_uses_quest_reward_npcs`, `quest_split_and_skip_rules_apply`, `normalized_cargo_keys_are_read`, `html_200_is_not_cargo_success`, `p05_counts_unique_gems_not_reward_rows`, `incomplete_fetch_keeps_previous_vendor`. 입력·기대 Id는 사람이 표와 대조한다. `missing_contact_prevents_network`는 HTTP 호출 수 0, `identity_rejects_header_injection`은 CR/LF 거부.
+- [ ] **Step 1: 실패하는 시험 작성** — 고정 cargo_page.json을 두고 `class_codes_map_to_character_ids`, `empty_class_ids_means_all`, `class_name_mismatch_is_unresolved`, `metadata_id_wins_over_page_name`, `missing_metadata_uses_title`, `npc_tie_uses_quest_reward_npcs`, `quest_split_and_skip_rules_apply`, `normalized_cargo_keys_are_read`, `html_200_is_not_cargo_success`, `p05_counts_unique_gems_not_reward_rows`, `incomplete_fetch_keeps_previous_vendor`. 입력·기대 Id는 사람이 표와 대조한다. UA 시험은 앱 식별만 출력하는지와 빈 버전·제어 문자 거부를 검증하고, 로컬 서버가 실제 앱 식별 UA를 받는지 확인한다.
 - [ ] **Step 2: 실패 확인** — Run: `cargo test -p exile-core --test http_identity` 및 `cargo test -p datapack-build --test wiki_map`. Expected: 새 모듈/API 없음으로 실패.
 - [ ] **Step 3: 구현** — 위 함수와 CLI를 연결한다. 순수 parse/map 시험에는 고정 입력, HTTP 순차/간격 시험에는 로컬 서버와 기록 시계를 사용한다. 이 주입점은 모듈 내부 함수로 한정하며 제품용 범용 HTTP trait를 만들지 않는다. API error 객체·HTML·비정상 HTTP는 명령 실패로 처리한다.
 - [ ] **Step 4: 오프라인 확인** — 위 두 명령. Expected: PASS. `pagination_waits_one_second_and_stops_on_empty`, `request_failure_is_not_retried`에서 요청 순서·1초 간격·추가 요청 0을 확인한다.
-- [ ] **Step 5: 실제 P0-5 실행** — **연락처·착수 승인 후에만** PowerShell에서 `$env:EXILE_GPUI_CONTACT = '<소유자가 승인한 실제 연락처>'`를 설정하고 `cargo run -p datapack-build -- --patch 3.29.3.4 wiki` 실행. 전체 행 1306, 고유 젬 분모/분자와 95% 이상, unresolved 전체를 기록한다. 실제 행 수가 달라지면 그 값을 기록하고 **1306 조건을 임의 완화하지 말고 소유자 판단 전 중단**한다. 1행 UA 시험이나 1막 179행 조사 결과는 이 시험을 대신하지 않는다.
-- [ ] **Step 6: 결과 기록** — `docs/phase0-results.md`에 P0-5 날짜·팩 패치·UA 식별 형식/연락처 승인 여부·요청 수·행 수·고유 젬 수/비율·미해결 파일 경로·판정·예외 적용·실패 분기를 추가한다. 공개 기록에는 원문 요청/개인정보가 아닌 집계와 미해결 게임 자료만 쓴다. HTML이면 실패로 남기고 우회하지 않는다. Task 2 이후는 P0-5 통과 기록 뒤에 시작한다.
+- [ ] **Step 5: 실제 P0-5 실행** — **소유자 승인(2026-11-17), 앱 식별 UA `Exile-GPUI/<버전>`로** `cargo run -p datapack-build -- --patch 3.29.3.4 wiki`를 한 번 실행한다. 전체 행 1306, 고유 젬 분모/분자와 95% 이상, unresolved 전체를 기록한다. 실제 행 수가 달라지면 그 값을 기록하고 **1306 조건을 임의 완화하지 말고 소유자 판단 전 중단**한다. 실패 시 자동 재시도·우회하지 않는다. 1행 UA 시험이나 1막 179행 조사 결과는 이 시험을 대신하지 않는다.
+- [ ] **Step 6: 결과 기록** — `docs/phase0-results.md`에 P0-5 날짜·팩 패치·앱 식별 UA 형식/소유자의 연락처 생략 결정·요청 수·행 수·고유 젬 수/비율·미해결 파일 경로·판정·예외 적용·실패 분기를 추가한다. 공개 기록에는 원문 요청/개인정보가 아닌 집계와 미해결 게임 자료만 쓴다. HTML이면 실패로 남기고 우회하지 않는다. Task 2 이후는 P0-5 통과 기록과 데이터 반입 승인 뒤에 시작한다.
 - [ ] **Step 7: 커밋** — 제목 `feat(datapack): Wiki 상인 판매와 P0-5 판정`; 승인된 실행에서 해당 태스크 파일만 경로로 지정해 스테이징하고 `-a`/`-A`는 쓰지 않는다. 푸시하지 않는다. build 산출물은 커밋하지 않는다.
 
 ### Task 2: 승인된 PoB 픽스처 정제·변형·독립 oracle 준비
@@ -304,7 +304,7 @@
 **Interfaces:**
 - `pub async fn fetch_raw(client: Arc<dyn http_client::HttpClient>, reference: &PobbinRef, executor: &gpui::BackgroundExecutor) -> Result<String,PobError>`.
 - `pub async fn import_text(text: String, pack: Arc<DataPack>, client: Arc<dyn http_client::HttpClient>, executor: gpui::BackgroundExecutor) -> Result<ImportedPob,PobError>`. 링크면 fetch_raw, 아니면 직접 배경 parse한다. URL처럼 시작하지만 pobb.in 완전 일치가 아니면 InvalidLink이며 다른 호스트를 요청하지 않는다.
-- app 시작에서 고정 소스 ReqwestClient를 실제 UA로 등록하고 cx.http_client()를 전달한다. 연락처가 없어도 직접 코드/XML 가져오기는 가능하며 네트워크는 요청 전 오류다. 등록 생성자·AsyncBody 사용은 Spec의 고정 SHA 소스와 대조하며 최신 API로 대체하지 않는다.
+- app 시작에서 고정 소스 ReqwestClient를 `http_identity::user_agent(version)`의 앱 식별 UA로 등록하고 cx.http_client()를 전달한다. 연락처 인자·환경변수·연락처 누락 관문은 없다. **소유자 결정(2026-11-17): 연락처 없이 앱 식별 UA. MediaWiki·pobb.in 문서가 권하는 연락처는 생략함.** 등록 생성자·AsyncBody 사용은 Spec의 고정 SHA 소스와 대조하며 최신 API로 대체하지 않는다.
 - fetch_raw는 요청 전송+본문 읽기를 한 future로 묶어 `executor.timer(Duration::from_secs(10))`와 경주시킨다. AsyncBody는 futures::AsyncRead로 2MiB+1까지만 읽는다. 헤더 한정 timeout이나 직접 reqwest 의존은 쓰지 않는다. 404/비2xx/연결/시간 초과는 Task 3 오류로 바꾸고 받은 본문만 raw에 저장한다.
 - Task 10은 독립 fetch/import 함수와 HTTP 등록을 구현한다. Task 11에서 `ImportJob { token: ImportToken, task: Task<()> }`를 화면 소유 `BTreeMap<u8,ImportJob>`에 연결한다. 새 가져오기는 같은 슬롯 작업을 교체하며 명시적 닫기·연결 끊김·종료는 cancel_import와 Task 취소를 함께 수행한다. Alt+Tab 숨김은 유지한다. 결과는 token으로만 적용하고 동기 parse는 배경 executor에서 실행한다.
 - 저장 raw 재해석은 이 네트워크 함수를 통하지 않는다. 네트워크 실패에는 `링크에서 코드를 받지 못함, 코드를 직접 붙여넣어 주세요`를 붙인다. URL·계정 이름은 로그에 쓰지 않는다.
@@ -403,7 +403,7 @@
 - Create: `docs/phase4-results.md`(실기·종료 판정 시 작성하며 미실시를 통과 문서로 만들지 않음)
 
 **Interfaces:**
-- 설계 갱신: optional regex_ko, wiki_page alias·P0-5, 개별 Gem enabled·offer 충돌, 슬롯 형식 2·Skip·선택 인덱스·요청 수명, profile과 UA 연락처, §13의 platform 몫과 파일 20·29~32·50·53·55·61~63·70·75·76의 실제 파일·서명을 반영한다. 미승인 계약을 구현 사실로 쓰지 않는다.
+- 설계 갱신: optional regex_ko, wiki_page alias·P0-5, 개별 Gem enabled·offer 충돌, 슬롯 형식 2·Skip·선택 인덱스·요청 수명, profile과 소유자 결정의 연락처 없는 앱 식별 UA, §13의 platform 몫과 파일 20·29~32·50·53·55·61~63·70·75·76의 실제 파일·서명을 반영한다. 미승인 계약을 구현 사실로 쓰지 않는다.
 - 시차 정리: G5·§13·진행 순서·GPUI 지도·점검표의 1막 초안 문구를 “1~10막 파일 한국어화 반영, 소유자 확인·게임 판정 별도”로 구분한다. 확인 근거가 없으면 대기는 유지한다. phase0-results의 P0-6 “Phase 3”은 4로, P0-3 결정 요약은 앞의 기록과 맞춘다. 과거 측정값은 바꾸지 않는다.
 - 점검표에 `Phase 4: PoB·젬 획득 안내·상인 정규식·슬롯`을 더한다. 모든 행은 [미검증]과 날짜·커밋·팩/게임 패치·배율·권한·결과·비고 표로 시작한다. 별도 시험 home·승인 팩을 쓰고 실제 계정/캐릭터·Import 본문·로그는 기록하지 않는다.
 
@@ -438,7 +438,7 @@
 
 ## 실행 순서
 
-1. **선행 선택·연락처·데이터/계약 승인 → Task 1(P0-5)**. 연락처가 없거나 실측을 통과하지 못하면 여기서 대기한다. Chrome UA로 자동 대체하지 않는다.
+1. **선행 선택·앱 식별 UA·데이터/계약 승인 → Task 1(P0-5)**. 연락처 대기는 소유자 결정(2026-11-17)으로 해제했다. 실측을 통과하지 못하면 여기서 대기하며 Task 2 데이터 반입도 별도 승인 대상이다. Chrome UA로 자동 대체하지 않는다.
 2. Task 1 통과 → Task 2 → Task 3 → Task 4 → Task 5 → Task 6 → Task 7.
 3. Task 8은 6 뒤, Task 9는 7 뒤, Task 10은 3·4·9 뒤, Task 11은 9·10 뒤다. Task 12의 준비 API를 끝낸 뒤 Task 13이 8·11·12를 통합해 프로필·메뉴를 함께 활성화한다.
 4. Task 14는 1·8의 자료 계약 뒤, Task 15는 모두 뒤다. 독립 파일만 병렬화하고 app.rs/session.rs/manifest 통합 담당은 한 명으로 둔다.
@@ -446,7 +446,7 @@
 
 ## 계획자 판단 목록
 
-1. 선행 게임 판정은 **판정 유예 후 착수(소유자, 2026-11-17)**로 결정했다. 위 유예 범위는 계속 [미검증]이며 Phase 4 통과 판정과 따로 관리한다. **계획 전체 승인(소유자, 2026-11-17). 데이터 반입(Task 2)·UA 연락처는 대기**다. 연락처 전 P0-5 실요청은 금지하며 앱 식별 UA를 `EXILE_GPUI_CONTACT`로 구성한다.
+1. 선행 게임 판정은 **판정 유예 후 착수(소유자, 2026-11-17)**로 결정했다. 위 유예 범위는 계속 [미검증]이며 Phase 4 통과 판정과 따로 관리한다. **계획 전체 승인(소유자, 2026-11-17). 데이터 반입(Task 2)은 대기.** **소유자 결정: 연락처 없이 앱 식별 UA(`Exile-GPUI/<버전>`). MediaWiki·pobb.in 문서가 권하는 연락처는 생략함.** UA 연락처 대기는 해제하고 P0-5 실제 요청은 승인했다. 설계 문서 갱신은 Task 15에서 한다.
 2. 소유자의 9세트/9Spec 빌드로 2세트 요구를 대체하고 Import를 지운다. 픽스처·시험 팩·사람 기대값 반입과 소유자 링크 두 개 공개는 **데이터 변경, 별도 승인 대상**이다.
 3. SlotState/parsed Pob/BuildPlan을 나누고 `plan(&SlotState,&Pob,&DataPack)`으로 고정한다. 렌더마다 raw를 재해석하지 않는다.
 4. 선택은 **문서 순서 0기반**이며 active id를 위치로 대응한다. 이번 active id 1은 index 5, 1막 실기는 index 0이다.

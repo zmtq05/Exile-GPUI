@@ -209,18 +209,7 @@ mod offline {
             ],
             Arc::new(Mutex::new(Vec::new())),
         );
-        assert!(
-            run_with(
-                &build,
-                &temp.0,
-                &cfg,
-                &url,
-                Some("owner@example.org"),
-                "fixture-time",
-                &mut |_| {}
-            )
-            .is_err()
-        );
+        assert!(run_with(&build, &temp.0, &cfg, &url, "fixture-time", &mut |_| {}).is_err());
         assert_eq!(server.join().unwrap().len(), 2);
         assert_eq!(extra.load(Ordering::Relaxed), 0);
         assert_eq!(
@@ -241,17 +230,16 @@ mod offline {
             ],
             Arc::new(Mutex::new(Vec::new())),
         );
-        let report = run_with(
-            &build,
-            &temp.0,
-            &cfg,
-            &url,
-            Some("owner@example.org"),
-            "fixture-time",
-            &mut |_| {},
-        )
-        .unwrap();
-        assert_eq!(server.join().unwrap().len(), 2);
+        let report = run_with(&build, &temp.0, &cfg, &url, "fixture-time", &mut |_| {}).unwrap();
+        let requests = server.join().unwrap();
+        assert_eq!(requests.len(), 2);
+        for request in requests {
+            assert!(
+                request
+                    .lines()
+                    .any(|line| line.eq_ignore_ascii_case("User-Agent: Exile-GPUI/0.1.0"))
+            );
+        }
         assert_eq!(extra.load(Ordering::Relaxed), 0);
         assert_eq!(
             (report.rows, report.wiki_gems, report.matched_gems),
@@ -340,7 +328,6 @@ mod offline {
             &temp.0,
             &cfg,
             &url,
-            Some("owner@example.org"),
             "2026-11-17T00:00:00Z",
             &mut |_| {},
         );
@@ -364,32 +351,6 @@ mod offline {
         assert_eq!(
             std::fs::read_dir(report.parent().unwrap()).unwrap().count(),
             1
-        );
-    }
-    #[test]
-    fn missing_contact_prevents_network() {
-        let temp = Temp::new();
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        listener.set_nonblocking(true).unwrap();
-        let url = format!("http://{}/", listener.local_addr().unwrap());
-        let cfg = crate::config::BuildConfig {
-            patch: "fixture".into(),
-            tree_tags: vec![],
-            exile_leveling_commit: "fixture".into(),
-            client_strings: vec![],
-        };
-        let error = run_with(&temp.0, &temp.0, &cfg, &url, None, "time", &mut |_| {
-            panic!("no wait")
-        })
-        .unwrap_err();
-        assert!(
-            error
-                .downcast_ref::<exile_core::http_identity::IdentityError>()
-                .is_some()
-        );
-        assert_eq!(
-            listener.accept().unwrap_err().kind(),
-            std::io::ErrorKind::WouldBlock
         );
     }
 }
