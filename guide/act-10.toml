@@ -22,7 +22,7 @@ id = "a10"
   [[section.step]]
   id = "a10.2_10_1.ea5d1e"
   target_area = "2_10_1" # 대성당 옥상 / The Cathedral Rooftop
-  text = "➞ 대성당 정상, 역병날개 처치"
+  text = "➞ 대성당 꼭대기, 역병날개 처치"
   sub = ["↑ 방향으로 이동"]
 
   [[section.step]]
@@ -83,7 +83,7 @@ id = "a10"
   id = "a10.2_10_9.99c091"
   target_area = "2_10_9" # 납골당 / The Ossuary
   when = { league_start = true }
-  text = "제작법 획득: 카오스 피해 - 2단계"
+  text = "조합법 획득: 카오스 피해 - 2단계"
   icons = ["crafting"]
 
   [[section.step]]
@@ -145,7 +145,7 @@ id = "a10"
   [[section.step]]
   id = "a10.2_10_town.f53f8a"
   target_area = "2_10_town" # 오리아스 부두 / Oriath Docks
-  text = "제작법 획득: 이중 저항 - 3단계"
+  text = "조합법 획득: 이중 저항 - 3단계"
   icons = ["crafting"]
 
   [[section.step]]
@@ -172,13 +172,13 @@ id = "a10"
   [[section.step]]
   id = "a10.2_10_4.6a468e"
   target_area = "2_10_4" # 무너진 방 / The Desecrated Chambers
-  text = "제작법 획득: 정확도 - 2단계"
+  text = "조합법 획득: 정확도 - 2단계"
   icons = ["crafting"]
 
   [[section.step]]
   id = "a10.2_10_4.8e0b15"
   target_area = "2_10_4" # 무너진 방 / The Desecrated Chambers
-  text = "➞ 이노센스의 지성소, {monster:을} 처치, 정화의 지팡이 획득"
+  text = "➞ 순결의 지성소, {monster:을} 처치, 정화의 지팡이 획득"
   refs = { monster = "monster:Metadata/Monsters/AvariusCasticus/AvariusCasticusWickerman" }
   sub = ["↖ 방향으로 이동, 반시계 방향 나선 경로"]
 
@@ -229,7 +229,7 @@ id = "a10"
   [[section.step]]
   id = "a10.2_10_6.038d1c"
   target_area = "2_10_6" # 먹이통 / The Feeding Trough
-  text = "제작법 획득: 생명력 및 마나 - 3단계"
+  text = "조합법 획득: 생명력 및 마나 - 3단계"
   icons = ["crafting"]
 
   [[section.step]]
@@ -240,7 +240,7 @@ id = "a10"
   [[section.step]]
   id = "a10.2_10_6.bbdec4"
   target_area = "2_10_6" # 먹이통 / The Feeding Trough
-  text = "➞ 굶주림의 제단, {monster:을} 처치"
+  text = "➞ 허기의 제단, {monster:을} 처치"
   refs = { monster = "monster:Metadata/Monsters/KitavaBoss/KitavaFinal" }
 
   [[section.step]]
@@ -263,7 +263,7 @@ id = "a10"
   [[section.step]]
   id = "a10.2_11_endgame_town.0603af"
   target_area = "2_11_endgame_town" # 카루이의 바닷가 / Karui Shores
-  text = "제작법 획득: 이동 속도 및 플라스크 인챈트 - 3단계"
+  text = "조합법 획득: 이동 속도 및 플라스크 인챈트 - 3단계"
   icons = ["crafting"]
 
   [[section.step]]

@@ -74,13 +74,13 @@ id = "a5"
   [[section.step]]
   id = "a5.1_5_5.b716c6"
   target_area = "1_5_5" # 결백의 방 / The Chamber of Innocence
-  text = "제작법 획득: 이동 속도 및 전력 공격 - 2단계"
+  text = "조합법 획득: 이동 속도 및 전력 공격 - 2단계"
   icons = ["crafting"]
 
   [[section.step]]
   id = "a5.1_5_5.ffa04f"
   target_area = "1_5_5" # 결백의 방 / The Chamber of Innocence
-  text = "➞ 이노센스의 지성소, {monster:을} 처치"
+  text = "➞ 순결의 지성소, {monster:을} 처치"
   refs = { monster = "monster:Metadata/Monsters/AvariusCasticus/AvariusCasticus" }
   sub = ["↖ 방향으로 이동, 반시계 방향 나선 경로"]
 
@@ -153,7 +153,7 @@ id = "a5"
   [[section.step]]
   id = "a5.1_5_6.548dd8"
   target_area = "1_5_6" # 납골당 / The Ossuary
-  text = "제작법 획득: 물리 피해 - 2단계"
+  text = "조합법 획득: 물리 피해 - 2단계"
   icons = ["crafting"]
 
   [[section.step]]
@@ -185,7 +185,7 @@ id = "a5"
   [[section.step]]
   id = "a5.1_5_7.c8a3f2"
   target_area = "1_5_7" # 성유물 보관실 / The Reliquary
-  text = "제작법 획득: 정확도 - 1단계"
+  text = "조합법 획득: 정확도 - 1단계"
   icons = ["crafting"]
 
   [[section.step]]
@@ -219,7 +219,7 @@ id = "a5"
   [[section.step]]
   id = "a5.1_5_8.30e481"
   target_area = "1_5_8" # 대성당 옥상 / The Cathedral Rooftop
-  text = "➞ 대성당 정상, {monster:을} 처치"
+  text = "➞ 대성당 꼭대기, {monster:을} 처치"
   refs = { monster = "monster:Metadata/Monsters/KitavaBoss/Kitava1" }
 
   [[section.step]]

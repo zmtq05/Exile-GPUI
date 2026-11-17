@@ -65,7 +65,7 @@ id = "a6"
   [[section.step]]
   id = "a6.2_6_5.29d94a"
   target_area = "2_6_5" # 카루이 요새 / The Karui Fortress
-  text = "➞ 투코하마의 요새, {monster:을} 처치"
+  text = "➞ 투코하마의 성채, {monster:을} 처치"
   refs = { monster = "monster:Metadata/Monsters/Tukohama/Tukohama" }
   sub = ["↗ 방향으로 이동"]
 
@@ -78,7 +78,7 @@ id = "a6"
   [[section.step]]
   id = "a6.2_6_5.a2df99"
   target_area = "2_6_5" # 카루이 요새 / The Karui Fortress
-  text = "제작법 획득: 방어력 - 2단계"
+  text = "조합법 획득: 방어력 - 2단계"
   icons = ["crafting"]
 
   [[section.step]]
@@ -104,7 +104,7 @@ id = "a6"
   [[section.step]]
   id = "a6.2_6_7_1.72e66b"
   target_area = "2_6_7_1" # 수용소 하층 / The Lower Prison
-  text = "제작법 획득: 이중 저항 - 1단계"
+  text = "조합법 획득: 이중 저항 - 1단계"
   icons = ["crafting"]
 
   [[section.step]]
@@ -116,7 +116,7 @@ id = "a6"
   [[section.step]]
   id = "a6.2_6_7_2.55ea09"
   target_area = "2_6_7_2" # 샤브론의 탑 / Shavronne's Tower
-  text = "➞ 수용소 옥상, {monster:과} {monster2:을} 처치"
+  text = "➞ 수용소 지붕, {monster:과} {monster2:을} 처치"
   refs = { monster = "monster:Metadata/Monsters/Shavronne/ShavronneTower", monster2 = "monster:Metadata/Monsters/Brute/BruteTower" }
 
   [[section.step]]
@@ -127,7 +127,7 @@ id = "a6"
   [[section.step]]
   id = "a6.2_6_7_2.513f40"
   target_area = "2_6_7_2" # 샤브론의 탑 / Shavronne's Tower
-  text = "제작법 획득: 주문 피해 - 2단계"
+  text = "조합법 획득: 주문 피해 - 2단계"
   icons = ["crafting"]
 
   [[section.step]]
@@ -139,7 +139,7 @@ id = "a6"
   [[section.step]]
   id = "a6.2_6_8.0b1403"
   target_area = "2_6_8" # 죄수의 문 / Prisoner's Gate
-  text = "➞ 화염을 마시는 자의 계곡, 발굽 달린 아버라스 처치"
+  text = "➞ 화염 흡수자의 계곡, 발굽 달린 아버라스 처치"
   sub = ["길 옆 절벽 아래로 이동"]
 
   [[section.step]]
@@ -173,7 +173,7 @@ id = "a6"
   [[section.step]]
   id = "a6.2_6_9.9bb27b"
   target_area = "2_6_9" # 서쪽 숲 / The Western Forest
-  text = "제작법 획득: 능력치 - 2단계"
+  text = "조합법 획득: 능력치 - 2단계"
   sub = ["길에 맞닿은 횃불 찾기", "횃불 방향의 샛길을 따라 이동"]
   icons = ["crafting"]
 
@@ -202,7 +202,7 @@ id = "a6"
   [[section.step]]
   id = "a6.2_6_11.06a9c0"
   target_area = "2_6_11" # 습지대 / The Wetlands
-  text = "➞ 산란장, {monster:을} 처치"
+  text = "➞ 유충 부화장, {monster:을} 처치"
   refs = { monster = "monster:Metadata/Monsters/InsectSpawner/InsectSpawnerParasiteBoss" }
   sub = ["↖ 방향으로 이동"]
 
@@ -268,7 +268,7 @@ id = "a6"
   [[section.step]]
   id = "a6.2_6_14.e5c3d3"
   target_area = "2_6_14" # 등대 / The Beacon
-  text = "제작법 획득: 생명력 및 마나 - 2단계"
+  text = "조합법 획득: 생명력 및 마나 - 2단계"
   sub = ["해안을 따라 이동"]
   icons = ["crafting"]
 
@@ -291,7 +291,7 @@ id = "a6"
   [[section.step]]
   id = "a6.2_6_15.de1601"
   target_area = "2_6_15" # 염수왕의 암초 / The Brine King's Reef
-  text = "➞ 염수왕의 왕좌, {monster:을} 처치"
+  text = "➞ 염수왕의 옥좌, {monster:을} 처치"
   refs = { monster = "monster:Metadata/Monsters/BrineKing/BrineKing" }
 
   [[section.step]]

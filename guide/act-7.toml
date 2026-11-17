@@ -65,7 +65,7 @@ id = "a7"
   id = "a7.2_7_4.33225c"
   target_area = "2_7_4" # 지하실 / The Crypt
   when = { league_start = true }
-  text = "제작법 획득: 지속 피해 - 1단계"
+  text = "조합법 획득: 지속 피해 - 1단계"
   icons = ["crafting"]
 
   [[section.step]]
@@ -102,7 +102,7 @@ id = "a7"
   [[section.step]]
   id = "a7.2_7_5_1.84b5c6"
   target_area = "2_7_5_1" # 죄악의 방 1층 / The Chamber of Sins Level 1
-  text = "제작법 획득: 번개 피해 - 2단계"
+  text = "조합법 획득: 번개 피해 - 2단계"
   icons = ["crafting"]
 
   [[section.step]]
@@ -178,14 +178,14 @@ id = "a7"
   target_area = "2_7_5_2" # 죄악의 방 2층 / The Chamber of Sins Level 2
   when = { league_start = true }
   text = "전직 시험 완료"
-  sub = ["시련의 기록 뒤에 숨겨진 스위치를 찾아 숨겨진 젬: 퀄리티에 접근"]
+  sub = ["전직 시련 기록 뒤에 숨겨진 스위치를 찾아 숨겨진 젬: 퀄리티에 접근"]
   icons = ["trial"]
 
   [[section.step]]
   id = "a7.2_7_5_2.78c75a"
   target_area = "2_7_5_2" # 죄악의 방 2층 / The Chamber of Sins Level 2
   when = { league_start = true }
-  text = "제작법 획득: 마나 재생 - 1단계"
+  text = "조합법 획득: 마나 재생 -1단계"
   icons = ["crafting"]
 
   [[section.step]]
@@ -228,7 +228,7 @@ id = "a7"
   [[section.step]]
   id = "a7.2_7_10.6d5567"
   target_area = "2_7_10" # 둑길 / The Causeway
-  text = "제작법 획득: 냉기 피해 - 2단계"
+  text = "조합법 획득: 냉기 피해 - 2단계"
   icons = ["crafting"]
 
   [[section.step]]
@@ -269,7 +269,7 @@ id = "a7"
   [[section.step]]
   id = "a7.2_7_9.59fda4"
   target_area = "2_7_9" # 공포의 잡목림 / The Dread Thicket
-  text = "제작법 획득: 화염 피해 - 2단계"
+  text = "조합법 획득: 화염 피해 - 2단계"
   icons = ["crafting"]
 
   [[section.step]]
@@ -322,7 +322,7 @@ id = "a7"
   [[section.step]]
   id = "a7.2_7_town.be5fa9"
   target_area = "2_7_town" # 다리 야영지 / The Bridge Encampment
-  text = "제작법 획득: 이중 저항 - 2단계"
+  text = "조합법 획득: 이중 저항 - 2단계"
   icons = ["crafting"]
 
   [[section.step]]
@@ -344,7 +344,7 @@ id = "a7"
   target_area = "2_7_11" # 바알 도시 / The Vaal City
   text = "➞ {area}"
   refs = { area = "area:2_7_12_1" }
-  sub = ["중앙에 구덩이가 있는 방에서 ↙ 또는 ↗ 방향의 타락한 고유 몬스터가 있는 곁가지 지역 찾기"]
+  sub = ["중앙에 구덩이가 있는 방에서 ↙ 또는 ↗ 방향으로 타락한 고유 아이템이 있는 곁방 찾기"]
 
   [[section.step]]
   id = "a7.2_7_12_1.fbcf5b"
@@ -355,7 +355,7 @@ id = "a7"
   [[section.step]]
   id = "a7.2_7_12_2.b595f9"
   target_area = "2_7_12_2" # 부패의 사원 2층 / The Temple of Decay Level 2
-  text = "제작법 획득: 카오스 피해 - 1단계"
+  text = "조합법 획득: 카오스 피해 - 1단계"
   icons = ["crafting"]
 
   [[section.step]]

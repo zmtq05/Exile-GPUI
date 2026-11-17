@@ -41,12 +41,12 @@ id = "a8"
   [[section.step]]
   id = "a8.2_8_2_2.f3a38a"
   target_area = "2_8_2_2" # 도이드리의 정화조 / Doedre's Cesspool
-  text = "➞ 하수도 출구"
+  text = "➞ 하수도 배출구"
 
   [[section.step]]
   id = "a8.2_8_2_2.90756e"
   target_area = "2_8_2_2" # 도이드리의 정화조 / Doedre's Cesspool
-  text = "제작법 획득: 원소 저항 - 3단계"
+  text = "조합법 획득: 원소 저항 - 3단계"
   icons = ["crafting"]
 
   [[section.step]]
@@ -65,7 +65,7 @@ id = "a8"
   [[section.step]]
   id = "a8.2_8_8.d60b4a"
   target_area = "2_8_8" # 부두 / The Quay
-  text = "➞ 부활 의식터"
+  text = "➞ 부활 장소"
   sub = ["↘ 방향으로 이동"]
 
   [[section.step]]
@@ -122,7 +122,7 @@ id = "a8"
   [[section.step]]
   id = "a8.2_8_12_2.93f6c0"
   target_area = "2_8_12_2" # 솔라리스 사원 2층 / The Solaris Temple Level 2
-  text = "제작법 획득: 덫 및 지뢰 - 1단계"
+  text = "조합법 획득: 덫 및 지뢰 - 1단계"
   icons = ["crafting"]
 
   [[section.step]]
@@ -207,7 +207,7 @@ id = "a8"
   [[section.step]]
   id = "a8.2_8_7_2.c23fc1"
   target_area = "2_8_7_2" # 루나리스 사원 2층 / The Lunaris Temple Level 2
-  text = "제작법 획득: 소환수 - 1단계"
+  text = "조합법 획득: 소환수 - 1단계"
   icons = ["crafting"]
 
   [[section.step]]
@@ -281,7 +281,7 @@ id = "a8"
   id = "a8.2_8_5.7c9377"
   target_area = "2_8_5" # 목욕탕 / The Bath House
   when = { league_start = true }
-  text = "제작법 획득: 플라스크 지속시간 - 1단계"
+  text = "조합법 획득: 플라스크 지속시간 - 1단계"
   icons = ["crafting"]
 
   [[section.step]]

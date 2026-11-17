@@ -388,7 +388,7 @@ id = "a2"
   id = "a2.1_2_12.72db9d"
   target_area = "1_2_12" # 습지대 / The Wetlands
   when = { bandit = ["none"] }
-  text = "고대의 나무에 독 사용 ➞ {area}"
+  text = "나무 뿌리에 독 사용 ➞ {area}"
   refs = { area = "area:1_2_11" }
 
   [[section.step]]
@@ -514,7 +514,7 @@ id = "a2"
   id = "a2.1_2_12.6bd1a2"
   target_area = "1_2_12" # 습지대 / The Wetlands
   when = { bandit = ["alira"] }
-  text = "고대의 나무에 독 사용 ➞ {area}"
+  text = "나무 뿌리에 독 사용 ➞ {area}"
   refs = { area = "area:1_2_11" }
 
   [[section.step]]
@@ -640,7 +640,7 @@ id = "a2"
   id = "a2.1_2_12.70bd6a"
   target_area = "1_2_12" # 습지대 / The Wetlands
   when = { bandit = ["kraityn"] }
-  text = "고대의 나무에 독 사용 ➞ {area}"
+  text = "나무 뿌리에 독 사용 ➞ {area}"
   refs = { area = "area:1_2_11" }
 
   [[section.step]]
@@ -757,7 +757,7 @@ id = "a2"
   id = "a2.1_2_12.8d2f3f"
   target_area = "1_2_12" # 습지대 / The Wetlands
   when = { bandit = ["oak"] }
-  text = "고대의 나무에 독 사용 ➞ {area}"
+  text = "나무 뿌리에 독 사용 ➞ {area}"
   refs = { area = "area:1_2_11" }
   sub = ["야영지 입구 반대 방향 탐색"]
 
@@ -777,7 +777,7 @@ id = "a2"
   [[section.step]]
   id = "a2.1_2_14_2.f5869b"
   target_area = "1_2_14_2" # 암굴 / The Caverns
-  text = "제작법 획득: 바알 스킬 피해 - 1단계"
+  text = "조합법 획득: 바알 스킬 피해 - 1단계"
   icons = ["crafting"]
 
   [[section.step]]
@@ -789,11 +789,11 @@ id = "a2"
   [[section.step]]
   id = "a2.1_2_14_3.59a827"
   target_area = "1_2_14_3" # 고대 피라미드 / The Ancient Pyramid
-  text = "➞ 피라미드 정상, 바알 신령 처치"
+  text = "➞ 피라미드 최상층, 바알 신령 처치"
   sub = ["첫 층 출구는 나머지 모서리 3곳 중 한 곳", "이후 층 출구는 입구에서 대각선 건너편", "권장 레벨: 20-22"]
 
   [[section.step]]
   id = "a2.1_2_14_3.42eca6"
   target_area = "1_2_14_3" # 고대 피라미드 / The Ancient Pyramid
-  text = "제작법 획득: 주문 피해 - 1단계"
+  text = "조합법 획득: 주문 피해 - 1단계"
   icons = ["crafting"]

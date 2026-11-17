@@ -15,7 +15,7 @@ id = "a3"
   [[section.step]]
   id = "a3.1_3_1.34b3da"
   target_area = "1_3_1" # 사안 시내 / The City of Sarn
-  text = "제작법 획득: 이동 속도 - 1단계"
+  text = "조합법 획득: 이동 속도 - 1단계"
   icons = ["crafting"]
 
   [[section.step]]
@@ -59,7 +59,7 @@ id = "a3"
   [[section.step]]
   id = "a3.1_3_3_1.668e5c"
   target_area = "1_3_3_1" # 화장터 / The Crematorium
-  text = "제작법 획득: 방어력 - 1단계"
+  text = "조합법 획득: 방어력 - 1단계"
   icons = ["crafting"]
 
   [[section.step]]
@@ -142,7 +142,7 @@ id = "a3"
   id = "a3.1_3_6.a7e074"
   target_area = "1_3_6" # 지하 묘지 / The Catacombs
   when = { league_start = true }
-  text = "제작법 획득: 공격 스킬의 원소 피해 - 1단계"
+  text = "조합법 획득: 공격 시 원소 피해 - 1단계"
   icons = ["crafting"]
 
   [[section.step]]
@@ -202,7 +202,7 @@ id = "a3"
   [[section.step]]
   id = "a3.1_3_8_2.8aa522"
   target_area = "1_3_8_2" # 솔라리스 사원 2층 / The Solaris Temple Level 2
-  text = "➞ 영원한 실험실, 제작법 획득: 화염 피해 - 1단계"
+  text = "➞ 영원한 실험실, 조합법 획득: 화염 피해 - 1단계"
   icons = ["crafting"]
 
   [[section.step]]
@@ -272,7 +272,7 @@ id = "a3"
   [[section.step]]
   id = "a3.1_3_10_1.6b0704"
   target_area = "1_3_10_1" # 하수도 / The Sewers
-  text = "제작법 획득: 물리 피해 - 1단계"
+  text = "조합법 획득: 물리 피해 - 1단계"
   icons = ["crafting"]
 
   [[section.step]]
@@ -316,7 +316,7 @@ id = "a3"
   [[section.step]]
   id = "a3.1_3_14_2.fb6467"
   target_area = "1_3_14_2" # 루나리스 사원 2층 / The Lunaris Temple Level 2
-  text = "제작법 획득: 번개 피해 - 1단계"
+  text = "조합법 획득: 번개 피해 - 1단계"
   icons = ["crafting"]
 
   [[section.step]]
@@ -374,7 +374,7 @@ id = "a3"
   id = "a3.1_3_15.a23ad1"
   target_area = "1_3_15" # 황실 정원 / The Imperial Gardens
   when = { league_start = true }
-  text = "제작법 획득: 모든 능력치 - 1단계"
+  text = "조합법 획득: 전체 능력치 - 1단계"
   icons = ["crafting"]
 
   [[section.step]]
@@ -420,7 +420,7 @@ id = "a3"
   id = "a3.1_3_17_2.ee5785"
   target_area = "1_3_17_2" # 문서 보관소 / The Archives
   when = { library = true }
-  text = "제작법 획득: 생명력 및 마나 재생 - 1단계"
+  text = "조합법 획득: 생명력 및 마나 재생 - 1단계"
   icons = ["crafting"]
 
   [[section.step]]
@@ -479,6 +479,6 @@ id = "a3"
   [[section.step]]
   id = "a3.1_3_18_2.1d5c69"
   target_area = "1_3_18_2" # 신의 셉터 상층 / The Upper Sceptre of God
-  text = "➞ 탑 옥상, {monster:을} 처치"
+  text = "➞ 탑 지붕, {monster:을} 처치"
   refs = { monster = "monster:Metadata/Monsters/Pope/Pope" }
   sub = ["바리케이드 찾기"]
