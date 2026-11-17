@@ -7,6 +7,7 @@ use gpui::{Context, EventEmitter, Window, div, prelude::*};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MenuRow {
     Header(String),
+    Calibrate,
     Item {
         list_id: String,
         entry_index: usize,
@@ -18,6 +19,7 @@ pub enum MenuRow {
 pub enum SearchMenuEvent {
     Pick { list_id: String, entry_index: usize },
     Leave,
+    Calibrate,
 }
 #[derive(Default)]
 pub struct SearchMenu {
@@ -35,8 +37,11 @@ impl SearchMenu {
 pub fn rows_for(request: &MenuRequest, search: &SearchStrings) -> Vec<MenuRow> {
     let mut rows = Vec::new();
     for list in &search.lists {
-        if *request == MenuRequest::Universal && list.id != exile_core::search_strings::UNIVERSAL_ID
-        {
+        if match request {
+            MenuRequest::Universal => list.id != exile_core::search_strings::UNIVERSAL_ID,
+            MenuRequest::Detected(id) => list.id != *id,
+            MenuRequest::All => false,
+        } {
             continue;
         }
         if *request == MenuRequest::All {
@@ -53,6 +58,9 @@ pub fn rows_for(request: &MenuRequest, search: &SearchStrings) -> Vec<MenuRow> {
                     enabled: entry.enabled(),
                 }),
         );
+    }
+    if *request == MenuRequest::All {
+        rows.push(MenuRow::Calibrate);
     }
     rows
 }
@@ -85,6 +93,11 @@ impl Render for SearchMenu {
                         match row {
                             MenuRow::Header(name) => {
                                 base.text_color(theme::ACCENT).child(name.clone())
+                            }
+                            MenuRow::Calibrate => {
+                                base.text_color(theme::ACCENT).child("화면 보정").on_click(
+                                    cx.listener(|_, _, _, cx| cx.emit(SearchMenuEvent::Calibrate)),
+                                )
                             }
                             MenuRow::Item {
                                 list_id,

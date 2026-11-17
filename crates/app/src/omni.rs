@@ -1,29 +1,102 @@
-//! 감지 없는 검색 메뉴 분기와 최신 붙여넣기 세션을 관리한다.
+//! 화면 감지·검색 메뉴와 최신 캡처/붙여넣기 세션을 GPUI 없이 판정한다.
 use crate::{
+    calibration_store::Template,
+    capture_worker::{CaptureResult, DetectTarget},
     paste::{PasteOutcome, PasteRequest, WheelSession},
     session::UiNotice,
 };
 use exile_core::{
+    detect::{CalibrationEntry, CaptureContext, Image},
     input::{Action, ActionKey, ActionPhase},
-    search_strings::{Cursor, DEFAULT_SEARCH_STRINGS_TOML, SearchStrings, UNIVERSAL_ID},
+    search_strings::{
+        Cursor, DEFAULT_SEARCH_STRINGS_TOML, PASSIVE_TREE_ID, SearchStrings, UNIVERSAL_ID,
+    },
 };
-use std::{cell::Cell, path::Path};
+use std::{cell::Cell, collections::BTreeMap, path::Path, sync::Arc};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MenuRequest {
     Universal,
     All,
+    Detected(String),
 }
 #[derive(Default)]
 pub struct MenuState {
     pub open: Option<MenuRequest>,
+    pub capture: CaptureState,
+    notices: Vec<UiNotice>,
 }
 pub enum MenuEffect {
     None,
     Open(MenuRequest),
     Close,
-    PasteNow { list_id: String, entry_index: usize },
+    PasteNow {
+        list_id: String,
+        entry_index: usize,
+    },
     Notice(UiNotice),
+    Detect {
+        targets: Vec<DetectTarget>,
+        invalid: Vec<String>,
+    },
+}
+
+#[derive(Clone)]
+pub struct CachedTemplate {
+    pub entry: CalibrationEntry,
+    pub image: Arc<Image>,
+}
+pub type TemplateCache = BTreeMap<String, Result<CachedTemplate, String>>;
+pub fn cache_templates(templates: BTreeMap<String, Result<Template, String>>) -> TemplateCache {
+    templates
+        .into_iter()
+        .map(|(id, value)| {
+            (
+                id,
+                value.map(|template| CachedTemplate {
+                    entry: template.entry,
+                    image: Arc::new(template.image),
+                }),
+            )
+        })
+        .collect()
+}
+impl MenuState {
+    pub fn take_notices(&mut self) -> Vec<UiNotice> {
+        std::mem::take(&mut self.notices)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CaptureKind {
+    Detect,
+    FullClient,
+}
+#[derive(Default)]
+pub struct CaptureState {
+    next_id: u64,
+    pending: Option<(u64, CaptureKind, u64)>,
+}
+impl CaptureState {
+    pub fn begin(&mut self, kind: CaptureKind, generation: u64) -> u64 {
+        self.next_id += 1;
+        self.pending = Some((self.next_id, kind, generation));
+        self.next_id
+    }
+    pub fn clear(&mut self) {
+        self.pending = None;
+    }
+    pub fn pending_id(&self) -> Option<u64> {
+        self.pending.map(|p| p.0)
+    }
+    pub fn finish(&mut self, id: u64, generation: u64) -> Option<CaptureKind> {
+        let (pending_id, kind, epoch) = self.pending?;
+        if id != pending_id {
+            return None;
+        }
+        self.pending = None;
+        (epoch == generation).then_some(kind)
+    }
 }
 
 /// 전경 상실 전의 입력이 복귀 뒤 새 붙여넣기로 되살아나지 않게 구별한다.
@@ -44,37 +117,65 @@ impl ForegroundEpoch {
     pub fn accepts(&self, generation: u64) -> bool {
         generation == self.current()
     }
-
-    pub fn on_action(
-        &self,
-        generation: u64,
-        state: &mut MenuState,
-        action: Action,
-        search: &SearchStrings,
-    ) -> MenuEffect {
-        if !self.accepts(generation) {
-            return MenuEffect::None;
-        }
-        on_action(state, action, search)
-    }
 }
 
-pub fn on_action(state: &mut MenuState, action: Action, search: &SearchStrings) -> MenuEffect {
+pub fn on_action(
+    state: &mut MenuState,
+    action: Action,
+    search: &SearchStrings,
+    context: impl FnOnce() -> Result<CaptureContext, String>,
+    templates: &TemplateCache,
+) -> MenuEffect {
     if action.phase != ActionPhase::Press {
         return MenuEffect::None;
     }
-    let request = match action.key {
-        ActionKey::Universal => MenuRequest::Universal,
-        ActionKey::Omni => MenuRequest::All,
-        _ => return MenuEffect::None,
-    };
-    if state.open.as_ref() == Some(&request) {
-        state.open = None;
-        return MenuEffect::Close;
-    }
-    state.open = None;
-    match request {
-        MenuRequest::Universal => {
+    match action.key {
+        ActionKey::Omni => {
+            state.capture.clear();
+            if state.open.take().is_some() {
+                return MenuEffect::Close;
+            }
+            let current = match context() {
+                Ok(context) => context,
+                Err(_) => {
+                    state.notices.push(UiNotice {
+                        key: "hdr".into(),
+                        text: "HDR 상태를 확인하지 못해 화면 감지를 건너뜁니다".into(),
+                    });
+                    return open(state, MenuRequest::All);
+                }
+            };
+            let mut targets = Vec::new();
+            let mut invalid = Vec::new();
+            for list in search
+                .detect_lists()
+                .filter(|list| list.id != PASSIVE_TREE_ID)
+            {
+                match templates.get(&list.id) {
+                    Some(Ok(template)) if template.entry.is_valid(&current) => {
+                        targets.push(DetectTarget {
+                            list_id: list.id.clone(),
+                            rect: template.entry.rect.clone().into(),
+                            template: Arc::clone(&template.image),
+                        })
+                    }
+                    Some(_) => invalid.push(list.name.clone()),
+                    None => {}
+                }
+            }
+            if targets.is_empty() {
+                invalid_notice(state, invalid);
+                return capture_result(state, CaptureResult::NoMatch, search);
+            }
+            MenuEffect::Detect { targets, invalid }
+        }
+        ActionKey::Universal => {
+            state.capture.clear();
+            if state.open == Some(MenuRequest::Universal) {
+                state.open = None;
+                return MenuEffect::Close;
+            }
+            state.open = None;
             let Some(list) = search
                 .universal()
                 .filter(|l| l.entries.iter().any(|e| e.enabled()))
@@ -87,22 +188,93 @@ pub fn on_action(state: &mut MenuState, action: Action, search: &SearchStrings) 
                     entry_index: 0,
                 };
             }
+            open(state, MenuRequest::Universal)
         }
-        MenuRequest::All => {
-            if !search
-                .lists
-                .iter()
-                .any(|l| l.entries.iter().any(|e| e.enabled()))
-            {
-                return MenuEffect::Notice(UiNotice {
-                    key: "search_empty".into(),
-                    text: "search_strings.toml에 검색 문자열이 없습니다".into(),
-                });
-            }
-        }
+        _ => MenuEffect::None,
     }
+}
+
+pub fn on_hook_event(
+    state: &mut MenuState,
+    paste: &mut PasteState,
+    event: exile_platform::hook::HookEvent,
+    search: &SearchStrings,
+    context: impl FnOnce() -> Result<CaptureContext, String>,
+    templates: &TemplateCache,
+) -> MenuEffect {
+    match event {
+        exile_platform::hook::HookEvent::Action(action) => {
+            on_action(state, action, search, context, templates)
+        }
+        exile_platform::hook::HookEvent::Foreground(false) => {
+            state.open = None;
+            state.capture.clear();
+            paste.clear();
+            MenuEffect::None
+        }
+        exile_platform::hook::HookEvent::ModeEnded(exile_core::input::Mode::Wheel) => {
+            paste.clear();
+            MenuEffect::None
+        }
+        _ => MenuEffect::None,
+    }
+}
+
+pub fn invalid_notice(state: &mut MenuState, names: Vec<String>) {
+    if !names.is_empty() {
+        state.notices.push(UiNotice {
+            key: "calibration-invalid".into(),
+            text: format!("다시 보정 필요: {}", names.join(", ")),
+        });
+    }
+}
+
+fn open(state: &mut MenuState, request: MenuRequest) -> MenuEffect {
     state.open = Some(request.clone());
     MenuEffect::Open(request)
+}
+pub fn capture_result(
+    state: &mut MenuState,
+    result: CaptureResult,
+    search: &SearchStrings,
+) -> MenuEffect {
+    match result {
+        CaptureResult::Detected { list_id } => {
+            let Some(list) = search.lists.iter().find(|list| list.id == list_id) else {
+                return MenuEffect::None;
+            };
+            let mut usable = list
+                .entries
+                .iter()
+                .enumerate()
+                .filter(|(_, entry)| entry.enabled());
+            let Some((entry_index, _)) = usable.next() else {
+                return MenuEffect::Notice(UiNotice {
+                    key: "search-empty".into(),
+                    text: format!("{}에 항목이 없습니다", list.name),
+                });
+            };
+            if usable.next().is_none() {
+                return MenuEffect::PasteNow {
+                    list_id,
+                    entry_index,
+                };
+            }
+            open(state, MenuRequest::Detected(list_id))
+        }
+        CaptureResult::NoMatch => {
+            state.notices.push(UiNotice {
+                key: "detect-failed".into(),
+                text: "감지 실패".into(),
+            });
+            open(state, MenuRequest::All)
+        }
+        CaptureResult::Error(error) => MenuEffect::Notice(UiNotice {
+            key: "capture-error".into(),
+            text: format!("화면 캡처 실패: {error}"),
+        }),
+        CaptureResult::FullClient(_) => MenuEffect::None,
+    }
 }
 
 pub fn load_search_strings(path: &Path) -> (SearchStrings, Option<UiNotice>) {

@@ -2,18 +2,22 @@
 
 use std::{
     cell::RefCell,
+    future::{Future, poll_fn},
     path::Path,
+    pin::pin,
     rc::Rc,
     sync::Arc,
+    task::Poll,
     time::{Duration, Instant},
 };
 
 use anyhow::{Context as _, Result};
 use exile_core::{
     datapack::DataPack,
+    detect::{CaptureContext, CaptureMethod},
     geometry::{PhysicalRect, clamp_into},
     guide::sources::{load_guide, resolve_all},
-    input::{Mode, build_tables},
+    input::{ActionPhase, Mode, build_tables},
     paths,
     search_strings::SearchStrings,
     settings::{DEFAULT_SETTINGS_TOML, Settings},
@@ -31,9 +35,11 @@ use exile_platform::{
 use gpui::{App, AppContext as _, AsyncApp, Entity, Task, WindowHandle};
 
 use crate::{
+    calibration_store::load_templates,
+    capture_worker::{CaptureJob, CaptureResult, CaptureWorker, WgcSource, current_context},
     dirs::AppDirs,
     logging,
-    omni::{self, MenuEffect, MenuState, PasteState},
+    omni::{self, CaptureKind, MenuEffect, MenuState, PasteState, TemplateCache},
     overlay::{open_overlay, request_place},
     paste::{PasteRequest, PasteWorker, Win32Backend},
     save_queue::SaveQueue,
@@ -255,6 +261,7 @@ struct Attached {
     hook: Option<HookHandle>,
     log: Option<LogReaderHandle>,
     pumps: Vec<Task<()>>,
+    capture: Option<CaptureWorker>,
 }
 
 impl Attached {
@@ -271,6 +278,9 @@ impl Attached {
         self.request_stop();
         cx.background_executor()
             .spawn(async move {
+                if let Some(capture) = self.capture {
+                    capture.stop();
+                }
                 if let Some(hook) = self.hook
                     && hook.join().is_err()
                 {
@@ -291,6 +301,10 @@ impl Attached {
 }
 
 enum MenuInput {
+    Capture {
+        id: u64,
+        result: CaptureResult,
+    },
     Hook {
         event: HookEvent,
         generation: u64,
@@ -327,6 +341,21 @@ fn submit_search(
         Some(Err(notice)) => push_notice(windows, notice, cx),
         None => {}
     }
+}
+
+/// 보정 저장 뒤에도 같은 진입점으로 캐시를 통째로 교체한다.
+pub fn reload_templates(state_dir: &Path) -> (TemplateCache, Vec<UiNotice>) {
+    let (templates, notices) = load_templates(state_dir);
+    (omni::cache_templates(templates), notices)
+}
+
+// Task 4가 전체 클라이언트 요청과 보정 창 시작을 채울 단일 진입점이다.
+fn start_calibration(attached: Option<&Attached>, menu: &mut MenuState) {
+    menu.capture.clear();
+    menu.open = None;
+    let Some(_attached) = attached else {
+        return;
+    };
 }
 
 fn menu_rect(client: PhysicalRect) -> PhysicalRect {
@@ -535,6 +564,9 @@ fn start(
         let mut menu_state = MenuState::default();
         let mut paste_state = PasteState::default();
         let mut attached: Option<Attached> = None;
+        let mut capture_rx: Option<async_channel::Receiver<(u64, CaptureResult)>> = None;
+        let mut templates = TemplateCache::new();
+        let mut detect_context: Option<CaptureContext> = None;
         let mut shown = [false; 4];
         let mut debug = settings.debug.panel;
         let mut paused = false;
@@ -598,6 +630,8 @@ fn start(
                     attached.as_ref().and_then(|a| a.hook.as_ref()),
                     cx,
                 );
+                menu_state.capture.clear();
+                capture_rx.take();
                 if let Some(current) = attached.take() {
                     current.stop(cx).await;
                 }
@@ -668,6 +702,18 @@ fn start(
                     shown = [false; 4];
                     worker.set_foreground(false);
                     worker.set_target(None);
+                    if menu_state.capture.pending_id().is_some() {
+                        push_notice(
+                            &windows,
+                            UiNotice {
+                                key: "capture-error".into(),
+                                text: "화면 캡처 실패: 게임 연결이 끊겼습니다".into(),
+                            },
+                            cx,
+                        );
+                    }
+                    menu_state.capture.clear();
+                    capture_rx = None;
                     menu_state.open = None;
                     clear_search(&mut paste_state, &windows, current.hook.as_ref(), cx);
                     attached.take().expect("attached").stop(cx).await;
@@ -684,6 +730,7 @@ fn start(
                 } else if let Ok(rect) = game::client_rect(current.game.hwnd) {
                     let scale = game::dpi_scale(current.game.hwnd);
                     if rect != current.rect || scale != current.scale {
+                        menu_state.capture.clear();
                         cx.update(|cx| windows.place(cx, &app_state.value, rect));
                         current.rect = rect;
                         current.scale = scale;
@@ -726,6 +773,7 @@ fn start(
                         hook: None,
                         log: None,
                         pumps: Vec::new(),
+                        capture: None,
                     };
                     match build_tables(&settings, exile_platform::keys::resolve) {
                         Ok(tables) => match HookThread::start(
@@ -792,6 +840,16 @@ fn start(
                             game::foreground_pid() == Some(current.game.pid);
                         cx.notify();
                     });
+                    let hwnd = current.game.hwnd;
+                    let (capture, results) =
+                        CaptureWorker::start_with(move || WgcSource::new(hwnd));
+                    current.capture = Some(capture);
+                    capture_rx = Some(results);
+                    let (loaded, notices) = reload_templates(&dirs.state);
+                    templates = loaded;
+                    for notice in notices {
+                        push_notice(&windows, notice, cx);
+                    }
                     worker.set_target(Some(current.game.pid));
                     worker.set_foreground(
                         model.read_with(cx, |model, _| model.debug.game_foreground),
@@ -807,56 +865,74 @@ fn start(
             }
             while let Ok(event) = menu_rx.try_recv() {
                 let hook = attached.as_ref().and_then(|a| a.hook.as_ref());
-                match event {
+                let effect = match event {
                     MenuInput::Hook {
                         event: HookEvent::Foreground(false),
                         ..
                     } => {
-                        menu_state.open = None;
+                        omni::on_hook_event(
+                            &mut menu_state,
+                            &mut paste_state,
+                            HookEvent::Foreground(false),
+                            &search,
+                            || unreachable!(),
+                            &templates,
+                        );
                         clear_search(&mut paste_state, &windows, hook, cx);
+                        continue;
                     }
                     MenuInput::Hook {
                         event: HookEvent::ModeEnded(Mode::Wheel),
                         ..
                     } => {
+                        omni::on_hook_event(
+                            &mut menu_state,
+                            &mut paste_state,
+                            HookEvent::ModeEnded(Mode::Wheel),
+                            &search,
+                            || unreachable!(),
+                            &templates,
+                        );
                         clear_search(&mut paste_state, &windows, None, cx);
+                        continue;
                     }
                     MenuInput::Hook {
                         event: HookEvent::Action(action),
                         generation,
                     } if attached.is_some()
+                        && foreground_epoch.accepts(generation)
                         && model.read_with(cx, |model, _| model.debug.game_foreground) =>
                     {
-                        match foreground_epoch.on_action(
-                            generation,
+                        let effect = omni::on_hook_event(
                             &mut menu_state,
-                            action,
+                            &mut paste_state,
+                            HookEvent::Action(action),
                             &search,
-                        ) {
-                            MenuEffect::Open(request) => {
-                                clear_search(&mut paste_state, &windows, hook, cx);
-                                windows.menu_rect =
-                                    menu_rect(attached.as_ref().expect("연결").rect);
-                                cx.update(|cx| request_place(cx, menu_hwnd, windows.menu_rect));
-                                menu.update(cx, |view, cx| {
-                                    view.set_rows(rows_for(&request, &search), cx)
-                                });
-                            }
-                            MenuEffect::PasteNow {
-                                list_id,
-                                entry_index,
-                            } => {
-                                clear_search(&mut paste_state, &windows, hook, cx);
-                                submit_search(
-                                    paste_state.pick(&search, &list_id, entry_index),
-                                    &worker,
-                                    &windows,
-                                    cx,
-                                );
-                            }
-                            MenuEffect::Notice(notice) => push_notice(&windows, notice, cx),
-                            MenuEffect::Close | MenuEffect::None => {}
+                            || {
+                                let current = attached.as_ref().expect("연결");
+                                let rect = game::client_rect(current.game.hwnd)
+                                    .map_err(|error| error.to_string())?;
+                                let context = current_context(
+                                    CaptureMethod::GraphicsCapture,
+                                    current.game.hwnd,
+                                    (rect.width, rect.height),
+                                    game::dpi_scale(current.game.hwnd),
+                                )?;
+                                detect_context = Some(context.clone());
+                                Ok(context)
+                            },
+                            &templates,
+                        );
+                        if action.phase == ActionPhase::Press
+                            && matches!(
+                                action.key,
+                                exile_core::input::ActionKey::Omni
+                                    | exile_core::input::ActionKey::Universal
+                            )
+                        {
+                            clear_search(&mut paste_state, &windows, hook, cx);
                         }
+                        effect
                     }
                     MenuInput::Ui {
                         event:
@@ -877,18 +953,114 @@ fn start(
                                 cx,
                             );
                         }
+                        continue;
                     }
                     MenuInput::Ui {
                         event: SearchMenuEvent::Leave,
                         generation,
-                    } if foreground_epoch.accepts(generation) => menu_state.open = None,
+                    } if foreground_epoch.accepts(generation) => {
+                        menu_state.open = None;
+                        continue;
+                    }
                     MenuInput::Hook {
                         event: HookEvent::Mouse(exile_platform::hook::MouseEvent::Wheel { up }),
                         generation,
                     } if foreground_epoch.accepts(generation) => {
                         submit_search(paste_state.step(&search, up), &worker, &windows, cx);
+                        continue;
                     }
-                    _ => {}
+                    MenuInput::Ui {
+                        event: SearchMenuEvent::Calibrate,
+                        generation,
+                    } if foreground_epoch.accepts(generation) => {
+                        clear_search(&mut paste_state, &windows, hook, cx);
+                        start_calibration(attached.as_ref(), &mut menu_state);
+                        continue;
+                    }
+                    MenuInput::Capture { id, result } => {
+                        if menu_state.capture.finish(id, foreground_epoch.current())
+                            != Some(CaptureKind::Detect)
+                        {
+                            continue;
+                        }
+                        let Some(current) = attached.as_ref() else {
+                            continue;
+                        };
+                        let result = if !game::is_alive(&current.game) {
+                            CaptureResult::Error("게임 연결이 끊겼습니다".into())
+                        } else if matches!(&result, CaptureResult::Error(_)) {
+                            result
+                        } else {
+                            // 주기 점검 사이의 크기/배율 변경도 옛 캡처를 적용하지 않게 한다.
+                            match game::client_rect(current.game.hwnd) {
+                                Err(error) => CaptureResult::Error(error.to_string()),
+                                Ok(rect) => {
+                                    if detect_context.as_ref().is_some_and(|context| {
+                                        context.client_size != (rect.width, rect.height)
+                                            || context.scale != game::dpi_scale(current.game.hwnd)
+                                    }) || game::foreground_pid() != Some(current.game.pid)
+                                    {
+                                        continue;
+                                    }
+                                    result
+                                }
+                            }
+                        };
+                        omni::capture_result(&mut menu_state, result, &search)
+                    }
+                    _ => continue,
+                };
+                match effect {
+                    MenuEffect::Open(request) => {
+                        clear_search(&mut paste_state, &windows, hook, cx);
+                        windows.menu_rect = menu_rect(attached.as_ref().expect("연결").rect);
+                        cx.update(|cx| request_place(cx, menu_hwnd, windows.menu_rect));
+                        menu.update(cx, |view, cx| {
+                            view.set_rows(rows_for(&request, &search), cx)
+                        });
+                    }
+                    MenuEffect::PasteNow {
+                        list_id,
+                        entry_index,
+                    } => {
+                        clear_search(&mut paste_state, &windows, hook, cx);
+                        submit_search(
+                            paste_state.pick(&search, &list_id, entry_index),
+                            &worker,
+                            &windows,
+                            cx,
+                        );
+                    }
+                    MenuEffect::Detect { targets, invalid } => {
+                        omni::invalid_notice(&mut menu_state, invalid);
+                        let id = menu_state
+                            .capture
+                            .begin(CaptureKind::Detect, foreground_epoch.current());
+                        let context = detect_context.as_ref().expect("감지 맥락");
+                        attached
+                            .as_ref()
+                            .expect("연결")
+                            .capture
+                            .as_ref()
+                            .expect("캡처 작업자")
+                            .submit(
+                                id,
+                                CaptureJob::Detect {
+                                    targets,
+                                    client_size: context.client_size,
+                                    tolerance: settings.capture.tolerance.min(255) as u8,
+                                    save_failed: settings
+                                        .debug
+                                        .save_failed_captures
+                                        .then(|| dirs.logs.join("failed-captures")),
+                                },
+                            );
+                    }
+                    MenuEffect::Notice(notice) => push_notice(&windows, notice, cx),
+                    MenuEffect::Close | MenuEffect::None => {}
+                }
+                for notice in menu_state.take_notices() {
+                    push_notice(&windows, notice, cx);
                 }
             }
             while let Ok(outcome) = outcomes.try_recv() {
@@ -953,7 +1125,32 @@ fn start(
             if debug && attached.is_some() {
                 delay = delay.min(next_stats.saturating_duration_since(Instant::now()));
             }
-            cx.background_executor().timer(delay).await;
+            // 캡처 결과와 타이머를 함께 기다린다. GPU 작업 자체를 전경에서 기다리지 않는다.
+            let result = {
+                let timer = cx.background_executor().timer(delay);
+                let receive = async {
+                    match capture_rx.as_ref() {
+                        Some(rx) => Some(rx.recv().await),
+                        None => std::future::pending().await,
+                    }
+                };
+                let mut timer = pin!(timer);
+                let mut receive = pin!(receive);
+                poll_fn(|task| {
+                    if let Poll::Ready(result) = receive.as_mut().poll(task) {
+                        return Poll::Ready(result);
+                    }
+                    timer.as_mut().poll(task).map(|()| None)
+                })
+                .await
+            };
+            match result {
+                Some(Ok((id, result))) => {
+                    let _ = menu_tx.try_send(MenuInput::Capture { id, result });
+                }
+                Some(Err(_)) => capture_rx = None,
+                None => {}
+            }
         }
     })
     .detach();

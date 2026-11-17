@@ -1,0 +1,205 @@
+//! 연결 동안 같은 스레드에 WGC 세션을 유지하며 캡처와 비교를 직렬 처리한다.
+use exile_core::{
+    detect::{CaptureContext, CaptureMethod, Image, find, search_region},
+    geometry::PhysicalRect,
+    state::store::utc_civil,
+};
+use exile_platform::{
+    Hwnd,
+    capture::{Capturer, hdr_active},
+    game,
+};
+use std::{
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
+    thread::{self, JoinHandle},
+    time::SystemTime,
+};
+
+pub struct DetectTarget {
+    pub list_id: String,
+    pub rect: PhysicalRect,
+    pub template: Arc<Image>,
+}
+pub enum CaptureJob {
+    Detect {
+        targets: Vec<DetectTarget>,
+        client_size: (u32, u32),
+        tolerance: u8,
+        save_failed: Option<PathBuf>,
+    },
+    FullClient,
+}
+#[derive(Debug)]
+pub enum CaptureResult {
+    Detected { list_id: String },
+    NoMatch,
+    FullClient(Image),
+    Error(String),
+}
+pub trait CaptureSource: 'static {
+    fn capture(&mut self, region: PhysicalRect) -> Result<Image, String>;
+    fn client_size(&mut self) -> Result<(u32, u32), String>;
+}
+
+/// `start_with`의 팩터리에서만 생성한다. WGC 객체를 스레드 사이로 옮기지 않는다.
+pub struct WgcSource {
+    hwnd: Hwnd,
+    capturer: Result<Capturer, String>,
+}
+impl WgcSource {
+    pub fn new(hwnd: Hwnd) -> Self {
+        Self {
+            hwnd,
+            capturer: Capturer::new().map_err(|error| error.to_string()),
+        }
+    }
+}
+impl CaptureSource for WgcSource {
+    fn capture(&mut self, region: PhysicalRect) -> Result<Image, String> {
+        self.capturer
+            .as_mut()
+            .map_err(|error| error.clone())?
+            .capture(self.hwnd, region)
+            .map_err(|error| error.to_string())
+    }
+    fn client_size(&mut self) -> Result<(u32, u32), String> {
+        self.capturer.as_ref().map_err(|error| error.clone())?;
+        game::client_rect(self.hwnd)
+            .map(|rect| (rect.width, rect.height))
+            .map_err(|error| error.to_string())
+    }
+}
+
+pub fn current_context(
+    method: CaptureMethod,
+    hwnd: Hwnd,
+    client_size: (u32, u32),
+    scale: f32,
+) -> Result<CaptureContext, String> {
+    Ok(CaptureContext {
+        method,
+        hdr: hdr_active(hwnd).map_err(|error| error.to_string())?,
+        client_size,
+        scale,
+    })
+}
+
+pub struct CaptureWorker {
+    queue: Option<mpsc::Sender<(u64, CaptureJob)>>,
+    stopping: Arc<AtomicBool>,
+    worker: Option<JoinHandle<()>>,
+}
+impl CaptureWorker {
+    pub fn start(
+        source: impl CaptureSource + Send,
+    ) -> (Self, async_channel::Receiver<(u64, CaptureResult)>) {
+        Self::start_with(move || source)
+    }
+    pub fn start_with<S: CaptureSource>(
+        factory: impl FnOnce() -> S + Send + 'static,
+    ) -> (Self, async_channel::Receiver<(u64, CaptureResult)>) {
+        let (queue, requests) = mpsc::channel();
+        let (done, results) = async_channel::unbounded();
+        let stopping = Arc::new(AtomicBool::new(false));
+        let stop = stopping.clone();
+        let worker = thread::spawn(move || {
+            let mut source = factory();
+            while let Ok((id, job)) = requests.recv() {
+                if stop.load(Ordering::Acquire) {
+                    break;
+                }
+                let result = perform(&mut source, job);
+                if done.send_blocking((id, result)).is_err() {
+                    break;
+                }
+            }
+            // source도 이 스레드에서 해제되므로 WinRT 스레드 수명을 벗어나지 않는다.
+        });
+        (
+            Self {
+                queue: Some(queue),
+                stopping,
+                worker: Some(worker),
+            },
+            results,
+        )
+    }
+    pub fn submit(&self, id: u64, job: CaptureJob) {
+        self.queue
+            .as_ref()
+            .expect("연결된 캡처 작업자")
+            .send((id, job))
+            .expect("캡처 작업자 종료");
+    }
+    /// 전경 작업에서는 background_executor로 옮겨 호출한다.
+    pub fn stop(self) {}
+}
+impl Drop for CaptureWorker {
+    fn drop(&mut self) {
+        self.stopping.store(true, Ordering::Release);
+        self.queue.take();
+        if let Some(worker) = self.worker.take() {
+            worker.join().expect("캡처 작업자 패닉");
+        }
+    }
+}
+fn perform(source: &mut impl CaptureSource, job: CaptureJob) -> CaptureResult {
+    match job {
+        CaptureJob::FullClient => {
+            let result = source.client_size().and_then(|(width, height)| {
+                source.capture(PhysicalRect {
+                    x: 0,
+                    y: 0,
+                    width,
+                    height,
+                })
+            });
+            match result {
+                Ok(image) => CaptureResult::FullClient(image),
+                Err(error) => CaptureResult::Error(error),
+            }
+        }
+        CaptureJob::Detect {
+            targets,
+            client_size,
+            tolerance,
+            save_failed,
+        } => {
+            let mut failed = Vec::new();
+            for target in targets {
+                let region = search_region(target.rect, client_size);
+                let image = match source.capture(region) {
+                    Ok(image) => image,
+                    Err(error) => return CaptureResult::Error(error),
+                };
+                if find(&target.template, &image, tolerance).is_some() {
+                    return CaptureResult::Detected {
+                        list_id: target.list_id,
+                    };
+                }
+                if save_failed.is_some() {
+                    failed.push((target.list_id, image));
+                }
+            }
+            if let Some(dir) = save_failed {
+                let (y, m, d, h, min, s) = utc_civil(SystemTime::now());
+                for (id, image) in failed {
+                    let path =
+                        dir.join(format!("{y:04}{m:02}{d:02}-{h:02}{min:02}{s:02}-{id}.png"));
+                    let result = std::fs::create_dir_all(&dir).and_then(|()| {
+                        std::fs::write(&path, crate::calibration_store::png_bytes(&image))
+                    });
+                    if result.is_err() {
+                        log::warn!("실패 캡처 저장 실패 path={} id={id}", path.display());
+                    }
+                }
+            }
+            CaptureResult::NoMatch
+        }
+    }
+}

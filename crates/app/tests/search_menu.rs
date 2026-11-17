@@ -32,6 +32,8 @@ fn press(state: &mut MenuState, key: ActionKey, search: &SearchStrings) -> MenuE
             phase: ActionPhase::Press,
         },
         search,
+        || Ok(context()),
+        &Default::default(),
     )
 }
 #[test]
@@ -75,9 +77,8 @@ fn universal_missing_list_notifies() {
 }
 #[test]
 fn universal_again_closes_open_menu() {
-    let mut state = MenuState {
-        open: Some(MenuRequest::Universal),
-    };
+    let mut state = MenuState::default();
+    state.open = Some(MenuRequest::Universal);
     assert!(matches!(
         press(&mut state, ActionKey::Universal, &search(&["a", "b"])),
         MenuEffect::Close
@@ -115,23 +116,23 @@ fn omni_opens_all_lists_with_headers() {
                 entry_index: 1,
                 name: "항목 1".into(),
                 enabled: false
-            }
+            },
+            MenuRow::Calibrate
         ]
     );
     assert_eq!(rows_for(&MenuRequest::Universal, &data).len(), 2);
 }
 #[test]
-fn omni_with_only_empty_lists_notifies() {
+fn omni_with_only_empty_lists_still_offers_calibration() {
     assert!(matches!(
         press(&mut MenuState::default(), ActionKey::Omni, &search(&[""])),
-        MenuEffect::Notice(_)
+        MenuEffect::Open(MenuRequest::All)
     ));
 }
 #[test]
 fn universal_while_all_open_switches_menu() {
-    let mut state = MenuState {
-        open: Some(MenuRequest::All),
-    };
+    let mut state = MenuState::default();
+    state.open = Some(MenuRequest::All);
     assert!(matches!(
         press(&mut state, ActionKey::Universal, &search(&["a", "b"])),
         MenuEffect::Open(MenuRequest::Universal)
@@ -151,9 +152,8 @@ fn universal_with_disabled_row_does_not_paste_directly() {
 }
 #[test]
 fn releases_do_not_toggle_menu() {
-    let mut state = MenuState {
-        open: Some(MenuRequest::All),
-    };
+    let mut state = MenuState::default();
+    state.open = Some(MenuRequest::All);
     assert!(matches!(
         omni::on_action(
             &mut state,
@@ -161,7 +161,9 @@ fn releases_do_not_toggle_menu() {
                 key: ActionKey::Omni,
                 phase: ActionPhase::Release
             },
-            &search(&["a"])
+            &search(&["a"]),
+            || Ok(context()),
+            &Default::default(),
         ),
         MenuEffect::None
     ));
@@ -344,7 +346,17 @@ fn press_before_foreground_loss_and_return_never_submits_or_opens_menu() {
             let mut menu = MenuState::default();
             let mut submits = 0;
             for (generation, action) in queued {
-                let effect = epoch.on_action(generation, &mut menu, action, &data);
+                let effect = if epoch.accepts(generation) {
+                    omni::on_action(
+                        &mut menu,
+                        action,
+                        &data,
+                        || Ok(context()),
+                        &Default::default(),
+                    )
+                } else {
+                    MenuEffect::None
+                };
                 if matches!(effect, MenuEffect::PasteNow { .. }) {
                     submits += 1;
                 }
@@ -372,11 +384,371 @@ fn press_after_foreground_return_still_pastes_or_opens_menu() {
         phase: ActionPhase::Press,
     };
     assert!(matches!(
-        epoch.on_action(epoch.current(), &mut menu, action, &search(&["a"])),
+        omni::on_action(
+            &mut menu,
+            action,
+            &search(&["a"]),
+            || Ok(context()),
+            &Default::default()
+        ),
         MenuEffect::PasteNow { entry_index: 0, .. }
     ));
     assert!(matches!(
-        epoch.on_action(epoch.current(), &mut menu, action, &search(&["a", "b"])),
+        omni::on_action(
+            &mut menu,
+            action,
+            &search(&["a", "b"]),
+            || Ok(context()),
+            &Default::default()
+        ),
         MenuEffect::Open(MenuRequest::Universal)
     ));
+}
+
+fn context() -> exile_core::detect::CaptureContext {
+    exile_core::detect::CaptureContext {
+        method: exile_core::detect::CaptureMethod::GraphicsCapture,
+        hdr: false,
+        client_size: (1920, 1080),
+        scale: 1.5,
+    }
+}
+fn calibrated() -> (SearchStrings, omni::TemplateCache) {
+    use exile_app::calibration_store::Template;
+    use exile_core::{
+        detect::{CalibrationEntry, Image},
+        state::app_state::RectJson,
+    };
+    let mut data = search(&["a", "b"]);
+    data.lists[0].id = "vendor".into();
+    data.lists[0].name = "상인".into();
+    let template = Template {
+        entry: CalibrationEntry {
+            id: "vendor".into(),
+            rect: RectJson {
+                x: 10,
+                y: 10,
+                width: 1,
+                height: 1,
+            },
+            context: context(),
+            saved_at: "2026-11-17T00:00:00Z".into(),
+        },
+        image: Image::new(1, 1, vec![7, 7, 7, 255]).unwrap(),
+    };
+    (
+        data,
+        omni::cache_templates([("vendor".into(), Ok(template))].into()),
+    )
+}
+#[test]
+fn omni_with_no_valid_calibration_opens_failure_menu() {
+    let mut menu = MenuState::default();
+    assert!(matches!(
+        press(&mut menu, ActionKey::Omni, &search(&["a"])),
+        MenuEffect::Open(MenuRequest::All)
+    ));
+    assert_eq!(
+        menu.take_notices()
+            .iter()
+            .map(|n| n.text.as_str())
+            .collect::<Vec<_>>(),
+        ["감지 실패"]
+    );
+    assert_eq!(menu.open, Some(MenuRequest::All));
+}
+#[test]
+fn invalid_calibration_skipped_and_reported() {
+    let (data, cache) = calibrated();
+    for current in [
+        exile_core::detect::CaptureContext {
+            scale: 1.0,
+            ..context()
+        },
+        exile_core::detect::CaptureContext {
+            client_size: (2560, 1440),
+            ..context()
+        },
+        exile_core::detect::CaptureContext {
+            hdr: true,
+            ..context()
+        },
+        exile_core::detect::CaptureContext {
+            method: exile_core::detect::CaptureMethod::BitBlt,
+            ..context()
+        },
+    ] {
+        let mut menu = MenuState::default();
+        let effect = omni::on_action(
+            &mut menu,
+            Action {
+                key: ActionKey::Omni,
+                phase: ActionPhase::Press,
+            },
+            &data,
+            || Ok(current),
+            &cache,
+        );
+        assert!(matches!(effect, MenuEffect::Open(MenuRequest::All)));
+        assert!(
+            menu.take_notices()
+                .iter()
+                .any(|n| n.text == "다시 보정 필요: 상인")
+        );
+    }
+    let bad = omni::cache_templates([("vendor".into(), Err("PNG 없음".into()))].into());
+    let mut menu = MenuState::default();
+    let effect = omni::on_action(
+        &mut menu,
+        Action {
+            key: ActionKey::Omni,
+            phase: ActionPhase::Press,
+        },
+        &data,
+        || Ok(context()),
+        &bad,
+    );
+    assert!(matches!(effect, MenuEffect::Open(MenuRequest::All)));
+    assert!(
+        menu.take_notices()
+            .iter()
+            .any(|n| n.text == "다시 보정 필요: 상인")
+    );
+}
+#[test]
+fn hdr_unknown_skips_detection_and_opens_all() {
+    let (data, cache) = calibrated();
+    let mut menu = MenuState::default();
+    assert!(matches!(
+        omni::on_action(
+            &mut menu,
+            Action {
+                key: ActionKey::Omni,
+                phase: ActionPhase::Press
+            },
+            &data,
+            || Err("HDR 오류".into()),
+            &cache
+        ),
+        MenuEffect::Open(MenuRequest::All)
+    ));
+    assert_eq!(
+        menu.take_notices()
+            .iter()
+            .map(|n| n.text.as_str())
+            .collect::<Vec<_>>(),
+        ["HDR 상태를 확인하지 못해 화면 감지를 건너뜁니다"]
+    );
+}
+#[test]
+fn omni_again_closes_open_menu() {
+    for request in [
+        MenuRequest::All,
+        MenuRequest::Universal,
+        MenuRequest::Detected("vendor".into()),
+    ] {
+        let mut menu = MenuState::default();
+        menu.open = Some(request);
+        assert!(matches!(
+            omni::on_action(
+                &mut menu,
+                Action {
+                    key: ActionKey::Omni,
+                    phase: ActionPhase::Press
+                },
+                &search(&["a"]),
+                || panic!("닫을 때 HDR 조회 금지"),
+                &Default::default()
+            ),
+            MenuEffect::Close
+        ));
+        assert!(menu.open.is_none());
+    }
+}
+#[test]
+fn detected_single_entry_pastes_now() {
+    use exile_app::capture_worker::CaptureResult;
+    let (mut data, _) = calibrated();
+    data.lists[0].entries[0].body = EntryBody::Strings(vec!["".into()]);
+    let mut menu = MenuState::default();
+    assert!(
+        matches!(omni::capture_result(&mut menu, CaptureResult::Detected { list_id: "vendor".into() }, &data), MenuEffect::PasteNow { list_id, entry_index: 1 } if list_id == "vendor")
+    );
+    assert!(menu.open.is_none());
+}
+#[test]
+fn stale_capture_result_ignored() {
+    use exile_app::{capture_worker::CaptureResult, omni::CaptureKind};
+    let (data, templates) = calibrated();
+    let mut menu = MenuState::default();
+    let first = menu.capture.begin(CaptureKind::Detect, 4);
+    // 실제 두 번째 omni 판정이 첫 요청을 무효화해야 한다.
+    let effect = omni::on_action(
+        &mut menu,
+        Action {
+            key: ActionKey::Omni,
+            phase: ActionPhase::Press,
+        },
+        &data,
+        || Ok(context()),
+        &templates,
+    );
+    assert!(matches!(effect, MenuEffect::Detect { .. }));
+    assert_eq!(menu.capture.pending_id(), None);
+    let latest = menu.capture.begin(CaptureKind::Detect, 4);
+    if menu.capture.finish(first, 4).is_some() {
+        omni::capture_result(
+            &mut menu,
+            CaptureResult::Detected {
+                list_id: "vendor".into(),
+            },
+            &data,
+        );
+    }
+    assert!(menu.open.is_none());
+    assert!(menu.take_notices().is_empty());
+    assert_eq!(menu.capture.pending_id(), Some(latest));
+    assert_eq!(menu.capture.finish(latest, 4), Some(CaptureKind::Detect));
+    assert_eq!(menu.capture.finish(latest, 4), None);
+    let lost = menu.capture.begin(CaptureKind::FullClient, 4);
+    assert_eq!(menu.capture.finish(lost, 5), None);
+    assert_eq!(menu.capture.pending_id(), None);
+}
+#[test]
+fn omni_in_wheel_mode_does_not_detect() {
+    use exile_core::input::Mode;
+    use exile_platform::hook::HookEvent;
+    // 훅의 wheel_exit_keys_block_repeat_and_release_without_actions가 실제 handle_key에서
+    // omni 누름·반복·뗌을 이 이벤트 하나로 바꾸는 절반을 검사한다.
+    let data = search(&["a", "b"]);
+    let mut paste = PasteState::default();
+    paste.wheel = Some(exile_app::paste::WheelSession {
+        list_id: "universal".into(),
+        entry_index: 0,
+        cursor: data.lists[0].entries[0].first(),
+    });
+    let mut menu = MenuState::default();
+    let effect = omni::on_hook_event(
+        &mut menu,
+        &mut paste,
+        HookEvent::ModeEnded(Mode::Wheel),
+        &data,
+        || panic!("휠 종료에서 맥락 조회 금지"),
+        &Default::default(),
+    );
+    // Detect가 아니므로 app 배선에 제출할 CaptureJob도 없다.
+    assert!(matches!(effect, MenuEffect::None));
+    assert!(paste.wheel.is_none());
+    assert!(menu.open.is_none());
+    assert_eq!(menu.capture.pending_id(), None);
+}
+#[test]
+fn valid_targets_keep_file_order_and_passive_tree_is_not_detected() {
+    let (mut data, mut cache) = calibrated();
+    let mut second = data.lists[0].clone();
+    second.id = "second".into();
+    data.lists.push(second);
+    cache.insert("second".into(), cache["vendor"].clone());
+    let mut passive = data.lists[0].clone();
+    passive.id = "passive_tree".into();
+    data.lists.insert(0, passive);
+    cache.insert("passive_tree".into(), cache["vendor"].clone());
+    let effect = omni::on_action(
+        &mut MenuState::default(),
+        Action {
+            key: ActionKey::Omni,
+            phase: ActionPhase::Press,
+        },
+        &data,
+        || Ok(context()),
+        &cache,
+    );
+    assert!(
+        matches!(effect, MenuEffect::Detect { targets, invalid } if targets.iter().map(|t| t.list_id.as_str()).collect::<Vec<_>>() == ["vendor", "second"] && invalid.is_empty())
+    );
+}
+#[test]
+fn detected_menu_has_only_its_items_and_no_header_or_calibrate() {
+    let (mut data, _) = calibrated();
+    data.lists.extend(search(&["x"]).lists);
+    let rows = rows_for(&MenuRequest::Detected("vendor".into()), &data);
+    assert_eq!(rows.len(), 2);
+    assert!(
+        rows.iter()
+            .all(|r| matches!(r, MenuRow::Item { list_id, .. } if list_id == "vendor"))
+    );
+}
+
+#[test]
+fn invalid_target_does_not_block_other_valid_targets() {
+    let (mut data, mut templates) = calibrated();
+    let mut broken = data.lists[0].clone();
+    broken.id = "broken".into();
+    broken.name = "깨진 목록".into();
+    data.lists.insert(0, broken);
+    templates.insert("broken".into(), Err("PNG 없음".into()));
+    let effect = omni::on_action(
+        &mut MenuState::default(),
+        Action {
+            key: ActionKey::Omni,
+            phase: ActionPhase::Press,
+        },
+        &data,
+        || Ok(context()),
+        &templates,
+    );
+    assert!(
+        matches!(effect, MenuEffect::Detect { targets, invalid } if targets.len() == 1 && targets[0].list_id == "vendor" && invalid == ["깨진 목록"])
+    );
+}
+#[test]
+fn detected_empty_list_notifies_without_opening() {
+    let (mut data, _) = calibrated();
+    for entry in &mut data.lists[0].entries {
+        entry.body = EntryBody::Strings(vec!["".into()]);
+    }
+    let mut menu = MenuState::default();
+    let effect = omni::capture_result(
+        &mut menu,
+        exile_app::capture_worker::CaptureResult::Detected {
+            list_id: "vendor".into(),
+        },
+        &data,
+    );
+    assert!(
+        matches!(effect, MenuEffect::Notice(notice) if notice.text == "상인에 항목이 없습니다")
+    );
+    assert!(menu.open.is_none());
+}
+#[test]
+fn detected_multiple_entries_open_only_detected_list() {
+    let (data, _) = calibrated();
+    let mut menu = MenuState::default();
+    let effect = omni::capture_result(
+        &mut menu,
+        exile_app::capture_worker::CaptureResult::Detected {
+            list_id: "vendor".into(),
+        },
+        &data,
+    );
+    assert!(matches!(effect, MenuEffect::Open(MenuRequest::Detected(id)) if id == "vendor"));
+    assert_eq!(menu.open, Some(MenuRequest::Detected("vendor".into())));
+}
+
+#[test]
+fn foreground_loss_cancels_waiting_capture_and_closes_menu() {
+    let mut menu = MenuState::default();
+    menu.open = Some(MenuRequest::All);
+    let id = menu.capture.begin(omni::CaptureKind::Detect, 0);
+    let effect = omni::on_hook_event(
+        &mut menu,
+        &mut PasteState::default(),
+        exile_platform::hook::HookEvent::Foreground(false),
+        &search(&["a"]),
+        || panic!("전경 상실에서 캡처 금지"),
+        &Default::default(),
+    );
+    assert!(matches!(effect, MenuEffect::None));
+    assert!(menu.open.is_none());
+    assert_eq!(menu.capture.finish(id, 0), None);
 }
