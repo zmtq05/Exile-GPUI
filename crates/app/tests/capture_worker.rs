@@ -367,3 +367,41 @@ fn capture_errors_keep_worker_alive_for_later_requests() {
     }
     worker.stop();
 }
+
+#[test]
+fn empty_search_region_with_failed_saving_keeps_worker_alive() {
+    struct Regions;
+    impl CaptureSource for Regions {
+        fn capture(&mut self, region: PhysicalRect) -> Result<Image, String> {
+            Ok(image(7, region.width, region.height))
+        }
+        fn client_size(&mut self) -> Result<(u32, u32), String> {
+            Ok((32, 24))
+        }
+    }
+    let dir = std::env::temp_dir().join(format!("exile-empty-region-{}", std::process::id()));
+    assert!(!dir.exists());
+    let (worker, rx) = CaptureWorker::start(Regions);
+    let rx = receive_channel(rx);
+    let mut outside = target("outside", 7);
+    outside.rect.x = 100;
+    worker.submit(1, detect(vec![outside], Some(dir.clone())));
+    let first = rx.recv_timeout(Duration::from_secs(10));
+    if first.is_err() {
+        // 작업자 패닉 뒤 Drop의 join 패닉이 시험 unwind와 겹치지 않게 회수한다.
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| worker.stop()));
+        panic!("빈 탐색 영역도 NoMatch 결과를 반환해야 합니다: {first:?}");
+    }
+    assert!(matches!(first, Ok((1, CaptureResult::NoMatch))));
+    assert!(!dir.exists());
+    let mut outside = target("outside", 7);
+    outside.rect.y = 100;
+    worker.submit(2, detect(vec![outside], Some(dir.clone())));
+    assert!(matches!(receive(&rx), (2, CaptureResult::NoMatch)));
+    worker.submit(3, detect(vec![target("vendor", 7)], None));
+    assert!(
+        matches!(receive(&rx), (3, CaptureResult::Detected { list_id }) if list_id == "vendor")
+    );
+    worker.stop();
+    assert!(!dir.exists());
+}

@@ -173,6 +173,10 @@ fn perform(source: &mut impl CaptureSource, job: CaptureJob) -> CaptureResult {
             let mut failed = Vec::new();
             for target in targets {
                 let region = search_region(target.rect, client_size);
+                // 파일 검증과 별개로 클라이언트 밖의 빈 영역은 캡처·PNG 저장하지 않는다.
+                if region.width == 0 || region.height == 0 {
+                    continue;
+                }
                 let image = match source.capture(region) {
                     Ok(image) => image,
                     Err(error) => return CaptureResult::Error(error),
@@ -182,7 +186,7 @@ fn perform(source: &mut impl CaptureSource, job: CaptureJob) -> CaptureResult {
                         list_id: target.list_id,
                     };
                 }
-                if save_failed.is_some() {
+                if save_failed.is_some() && image.width > 0 && image.height > 0 {
                     failed.push((target.list_id, image));
                 }
             }

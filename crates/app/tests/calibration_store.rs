@@ -185,6 +185,48 @@ fn png_size_mismatch_marks_entry_invalid() {
 }
 
 #[test]
+fn invalid_rect_marks_only_its_entry_invalid() {
+    let dir = TempDir::new();
+    save_template(&dir.0, entry("vendor"), &image()).unwrap();
+    save_template(&dir.0, entry("stash"), &image()).unwrap();
+    for (x, y, width, height) in [
+        (2000, 0, 2, 1),
+        (1919, 0, 2, 1),
+        (0, 1080, 2, 1),
+        (-1, 0, 2, 1),
+        (0, -1, 2, 1),
+        (0, 0, 0, 1),
+        (0, 0, 2, 0),
+        (i32::MAX, 0, u32::MAX, 1),
+    ] {
+        let mut state = dir.state();
+        state.entries.get_mut("vendor").unwrap().entry.rect = RectJson {
+            x,
+            y,
+            width,
+            height,
+        };
+        save_atomic(&dir.0.join("calibration.json"), &state).unwrap();
+        let (templates, notices) = load_templates(&dir.0);
+        let reason = templates["vendor"].as_ref().unwrap_err();
+        assert!(reason.contains("보정 영역"), "{reason}");
+        assert!(templates["stash"].is_ok());
+        assert!(notices.is_empty());
+    }
+}
+
+#[test]
+fn rect_touching_client_edges_remains_valid() {
+    let dir = TempDir::new();
+    let mut entry = entry("vendor");
+    entry.rect.x = 1918;
+    entry.rect.y = 1079;
+    save_template(&dir.0, entry.clone(), &image()).unwrap();
+    let (templates, _) = load_templates(&dir.0);
+    assert_eq!(templates["vendor"].as_ref().unwrap().entry, entry);
+}
+
+#[test]
 fn korean_id_file_name_kept() {
     let dir = TempDir::new();
     save_template(&dir.0, entry("상인"), &image()).unwrap();

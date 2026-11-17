@@ -724,9 +724,7 @@ fn start(
                 }
             }
             if quit {
-                if let Some(save) = calibration_save.take() {
-                    save.await;
-                }
+                // 저장이 지연돼도 첫 await 전에 창과 입력·대기 요청부터 정리한다.
                 windows.hide();
                 worker.set_foreground(false);
                 clear_search(
@@ -736,6 +734,10 @@ fn start(
                     cx,
                 );
                 menu_state.capture.clear();
+                menu_state.open.take();
+                pending_calibration.take();
+                calibration_context.take();
+                calibrate.update(cx, |view, cx| view.clear(cx));
                 capture_rx.take();
                 if let Some(current) = attached.take() {
                     current.stop(cx).await;
@@ -748,6 +750,9 @@ fn start(
                         worker.stop();
                     })
                     .await;
+                if let Some(save) = calibration_save.take() {
+                    save.await;
+                }
                 model.update(cx, |model, _| {
                     if let Some(bytes) = model.session.final_slot_save()
                         && let Some(queue) = queue.borrow().as_ref()

@@ -62,6 +62,17 @@ fn png_path(state_dir: &Path, name: &str) -> Result<PathBuf, String> {
 }
 
 fn load_template(state_dir: &Path, stored: StoredCalibration) -> Result<Template, String> {
+    let rect = &stored.entry.rect;
+    let (width, height) = stored.entry.context.client_size;
+    if rect.width == 0
+        || rect.height == 0
+        || rect.x < 0
+        || rect.y < 0
+        || rect.x as u64 + rect.width as u64 > width as u64
+        || rect.y as u64 + rect.height as u64 > height as u64
+    {
+        return Err("보정 영역은 클라이언트 내부의 양수 크기여야 합니다".into());
+    }
     let path = png_path(state_dir, &stored.png)?;
     let rgba = image::ImageReader::with_format(
         io::BufReader::new(File::open(&path).map_err(|e| format!("PNG 읽기 실패: {e}"))?),

@@ -109,7 +109,10 @@ impl CalibrateView {
         // 순수 상태와 GPUI Frame이 각각 버퍼를 소유하므로 여기서 한 번만 복사한다.
         let buffer = image::RgbaImage::from_raw(image.width, image.height, image.bgra.clone())
             .expect("캡처 이미지의 유효한 BGRA 크기");
-        self.render_image = Some(Arc::new(RenderImage::new([image::Frame::new(buffer)])));
+        self.replace_render_image(
+            Some(Arc::new(RenderImage::new([image::Frame::new(buffer)]))),
+            cx,
+        );
         self.state = Some(CalibrateState {
             image: Arc::new(image),
             drag: None,
@@ -126,8 +129,14 @@ impl CalibrateView {
     }
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         self.state = None;
-        self.render_image = None;
+        self.replace_render_image(None, cx);
         cx.notify();
+    }
+    fn replace_render_image(&mut self, image: Option<Arc<RenderImage>>, cx: &mut Context<Self>) {
+        if let Some(previous) = self.render_image.take() {
+            cx.drop_image(previous, None);
+        }
+        self.render_image = image;
     }
     pub fn end_drag(&mut self, cx: &mut Context<Self>) {
         if let Some(state) = &mut self.state {
