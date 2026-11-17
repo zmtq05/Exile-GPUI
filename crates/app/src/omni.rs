@@ -345,6 +345,24 @@ pub fn load_search_strings(path: &Path) -> (SearchStrings, Option<UiNotice>) {
     }
 }
 
+/// 외부 편집 결과만 읽는다. 실패해도 파일을 만들거나 고치지 않는다.
+pub fn reload_search_strings(path: &Path) -> Result<SearchStrings, UiNotice> {
+    let name = path
+        .file_name()
+        .unwrap_or(path.as_os_str())
+        .to_string_lossy();
+    std::fs::read_to_string(path)
+        .map_err(|error| format!("{name}:1: {error}"))
+        .and_then(|text| {
+            SearchStrings::parse(path, &text)
+                .map_err(|d| format!("{name}:{}: {}", d.line, d.message))
+        })
+        .map_err(|error| UiNotice {
+            key: "search-reload".into(),
+            text: format!("검색 문자열을 다시 읽지 못해 이전 내용을 유지합니다\n{error}"),
+        })
+}
+
 struct Pending {
     id: u64,
     list_id: String,

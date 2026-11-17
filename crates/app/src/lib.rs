@@ -11,3 +11,4 @@ pub mod save_queue;
 pub mod session;
 pub mod tray;
 pub mod ui;
+pub mod watch;

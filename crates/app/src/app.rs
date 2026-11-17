@@ -49,6 +49,7 @@ use crate::{
     ui::calibrate::{CalibrateEvent, CalibrateView, validate_context},
     ui::search_menu::{SearchMenu, SearchMenuEvent, rows_for},
     ui::{DebugPanel, DebugState, GuidePanel, SessionModel, ToastView},
+    watch::{self, WatchConfig, WatchResult, Watcher, diagnostics_text},
 };
 
 fn panel_rects(state: &AppState, client: PhysicalRect) -> [PhysicalRect; 3] {
@@ -92,19 +93,6 @@ fn load_active_slot(home: &Path, active: u8) -> Result<(u8, Loaded<SlotState>)> 
         save_atomic(&path, &loaded.value)?;
     }
     Ok((n, loaded))
-}
-
-fn diagnostics_text(diagnostics: &[exile_core::Diagnostic]) -> String {
-    let mut text = diagnostics
-        .iter()
-        .take(5)
-        .map(|d| format!("{}:{}: {}", d.file.display(), d.line, d.message))
-        .collect::<Vec<_>>()
-        .join("\n");
-    if diagnostics.len() > 5 {
-        text.push_str(&format!("\n나머지 진단 {}개", diagnostics.len() - 5));
-    }
-    text
 }
 
 fn load_settings(path: &Path, notices: &mut Vec<UiNotice>) -> Settings {
@@ -202,6 +190,25 @@ pub fn run() -> Result<()> {
             text: notice.message.clone(),
         });
     }
+    let watch = match watch::spawn(WatchConfig {
+        guide_dir: guide_dir.map(Path::to_path_buf),
+        user_guide: dirs.user_guide.clone(),
+        pack_dir,
+        home: dirs.home.clone(),
+        search_strings_file: dirs.search_strings_file.clone(),
+        pack: Arc::clone(&pack),
+    }) {
+        Ok(watch) => Some(watch),
+        Err(error) => {
+            log::error!("파일 변경 감시 시작 실패: {error}");
+            startup_notices.push(UiNotice {
+                key: "watch-start".into(),
+                text: "파일 변경 감시를 시작하지 못했습니다. 고친 뒤에는 다시 켜야 합니다".into(),
+            });
+            None
+        }
+    };
+    let files = StartupFiles { search, watch };
     let session = Session::new(pack, guide, slot_no, slot.value, slot.writable, &settings)
         .map_err(|notice| anyhow::anyhow!(notice.text))?;
     gpui_platform::application().run(move |cx| {
@@ -209,7 +216,7 @@ pub fn run() -> Result<()> {
             cx,
             dirs,
             settings,
-            search,
+            files,
             app_state,
             session,
             startup_notices,
@@ -221,6 +228,10 @@ pub fn run() -> Result<()> {
     Ok(())
 }
 
+struct StartupFiles {
+    search: SearchStrings,
+    watch: Option<(Watcher, async_channel::Receiver<WatchResult>)>,
+}
 struct Windows {
     hwnds: [Hwnd; 5],
     toast: WindowHandle<ToastView>,
@@ -258,7 +269,10 @@ fn push_notice(windows: &Windows, notice: UiNotice, cx: &mut AsyncApp) {
     // 알림 원문에는 사용자 파일 진단이 있으므로 로그에는 키만 쓴다.
     log::warn!("알림 key={}", notice.key);
     if let Err(error) = windows.toast.update(cx, |view, _, cx| {
-        if notice.key == "wheel" || notice.key == "paste" {
+        if matches!(
+            notice.key.as_str(),
+            "wheel" | "paste" | "guide-reload" | "search-reload" | "watch-start"
+        ) {
             view.replace_notice(notice, cx);
         } else {
             view.push_notice(notice, cx);
@@ -336,6 +350,7 @@ enum MenuInput {
         name: String,
         result: Result<(TemplateCache, Vec<UiNotice>), String>,
     },
+    SearchReloaded(Result<(SearchStrings, TemplateCache, Vec<UiNotice>), UiNotice>),
 }
 
 fn clear_search(
@@ -565,11 +580,58 @@ fn log_pump(
     })
 }
 
+fn watch_pump(
+    cx: &mut App,
+    model: Entity<SessionModel>,
+    rx: async_channel::Receiver<WatchResult>,
+    menu_tx: async_channel::Sender<MenuInput>,
+    notice_tx: async_channel::Sender<UiNotice>,
+    state_dir: PathBuf,
+) -> Task<()> {
+    cx.spawn(async move |cx| {
+        while let Ok(result) = rx.recv().await {
+            let notice = match result {
+                WatchResult::Guide(result) => model.update(cx, |model, cx| {
+                    let notice = watch::apply_guide_reload(&mut model.session, result);
+                    cx.notify();
+                    notice
+                }),
+                WatchResult::SearchStrings(Ok(search)) => {
+                    let state_dir = state_dir.clone();
+                    let (templates, notices) = cx
+                        .background_executor()
+                        .spawn(async move { reload_templates(&state_dir) })
+                        .await;
+                    if menu_tx
+                        .try_send(MenuInput::SearchReloaded(Ok((search, templates, notices))))
+                        .is_err()
+                    {
+                        break;
+                    }
+                    continue;
+                }
+                WatchResult::SearchStrings(Err(notice)) => {
+                    if menu_tx
+                        .try_send(MenuInput::SearchReloaded(Err(notice)))
+                        .is_err()
+                    {
+                        break;
+                    }
+                    continue;
+                }
+            };
+            if notice_tx.try_send(notice).is_err() {
+                break;
+            }
+        }
+    })
+}
+
 fn start(
     cx: &mut App,
     dirs: AppDirs,
     settings: Settings,
-    search: SearchStrings,
+    files: StartupFiles,
     app_state: Loaded<AppState>,
     session: Session,
     startup_notices: Vec<UiNotice>,
@@ -657,6 +719,21 @@ fn start(
         });
     });
     let (notice_tx, notice_rx) = async_channel::unbounded();
+    let StartupFiles { mut search, watch } = files;
+    let (mut watcher, mut watch_task) = match watch {
+        Some((watcher, rx)) => (
+            Some(watcher),
+            Some(watch_pump(
+                cx,
+                model.clone(),
+                rx,
+                menu_tx.clone(),
+                notice_tx.clone(),
+                dirs.state.clone(),
+            )),
+        ),
+        None => (None, None),
+    };
     cx.spawn(async move |cx| {
         // 구독과 저장 작업자의 수명은 앱 조정 작업에 묶는다.
         let _observer = observer;
@@ -736,6 +813,8 @@ fn start(
             if quit {
                 // 저장이 지연돼도 첫 await 전에 창과 입력·대기 요청부터 정리한다.
                 windows.hide();
+                drop(watcher.take());
+                drop(watch_task.take());
                 worker.set_foreground(false);
                 clear_search(
                     &mut paste_state,
@@ -1008,6 +1087,31 @@ fn start(
             while let Ok(event) = menu_rx.try_recv() {
                 let hook = attached.as_ref().and_then(|a| a.hook.as_ref());
                 let effect = match event {
+                    MenuInput::SearchReloaded(Ok((loaded, cache, notices))) => {
+                        menu_state.open = None;
+                        menu_state.capture.clear();
+                        pending_calibration = None;
+                        clear_search(&mut paste_state, &windows, hook, cx);
+                        search = loaded;
+                        templates = cache;
+                        for notice in notices {
+                            push_notice(&windows, notice, cx);
+                        }
+                        push_notice(
+                            &windows,
+                            UiNotice {
+                                key: "search-reload".into(),
+                                text: "검색 문자열을 다시 읽었습니다".into(),
+                            },
+                            cx,
+                        );
+                        continue;
+                    }
+                    MenuInput::SearchReloaded(Err(notice)) => {
+                        log::warn!("{}", notice.text);
+                        push_notice(&windows, notice, cx);
+                        continue;
+                    }
                     MenuInput::Hook {
                         event: HookEvent::Foreground(false),
                         ..
@@ -1496,6 +1600,25 @@ mod tests {
         geometry::PhysicalRect,
         state::{AppState, RectJson},
     };
+
+    #[test]
+    fn reload_diagnostics_use_file_names_lines_and_overflow_count() {
+        let diagnostics = (1..=7)
+            .map(|line| exile_core::Diagnostic {
+                file: PathBuf::from("parent/act-3.toml"),
+                line,
+                column: 1,
+                severity: exile_core::Severity::Error,
+                kind: exile_core::DiagnosticKind::Parse,
+                message: "검사 실패".into(),
+                suggestions: Vec::new(),
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            diagnostics_text(&diagnostics),
+            "act-3.toml:1: 검사 실패\nact-3.toml:2: 검사 실패\nact-3.toml:3: 검사 실패\nact-3.toml:4: 검사 실패\nact-3.toml:5: 검사 실패\n외 2건"
+        );
+    }
 
     #[test]
     fn calibrate_requires_attachment_and_foreground() {

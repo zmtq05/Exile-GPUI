@@ -109,6 +109,21 @@ impl Session {
         Ok(session)
     }
 
+    /// 빈 표시 목록은 거부하고, 사라진 진행 위치만 새 가이드에 맞춰 옮긴다.
+    pub fn reload_guide(&mut self, guide: Guide) -> Result<(), UiNotice> {
+        let view = visible_steps(&guide, &self.slot.conditions);
+        if view.is_empty() {
+            return Err(UiNotice {
+                key: "guide-reload".into(),
+                text: "현재 조건에 보이는 가이드 단계가 없습니다".into(),
+            });
+        }
+        let change = self.progress.relocate(&view);
+        self.guide = guide;
+        self.apply_change(change);
+        Ok(())
+    }
+
     pub fn apply_action(&mut self, a: Action, now: u32) {
         let view = visible_steps(&self.guide, &self.slot.conditions);
         let change = match (a.key, a.phase) {

@@ -260,3 +260,42 @@ fn unrelated_actions_are_ignored_and_boundaries_notify() {
     assert_eq!(s.displayed().step_id, "a2-004");
     assert!(!s.take_notices().is_empty());
 }
+
+#[test]
+fn reload_replaces_text() {
+    let mut s = session(true);
+    let (_, mut guide) = fixtures();
+    guide.files[0].sections[0].steps[0].text = "다시 읽은 단계".into();
+    s.reload_guide(guide).unwrap();
+    assert_eq!(s.displayed().lines[0].text, "다시 읽은 단계");
+    assert!(s.take_slot_save().is_none());
+}
+
+#[test]
+fn reload_with_removed_current_step_relocates() {
+    let mut s = session(true);
+    let (_, mut guide) = fixtures();
+    guide.files[0].sections[0].steps.remove(0);
+    s.reload_guide(guide).unwrap();
+    assert_eq!(s.displayed().step_id, "a1-002");
+    assert_eq!(s.max_and_display(), ("a1-002".into(), "a1-002".into()));
+    assert!(s.take_slot_save().is_some());
+}
+
+#[test]
+fn reload_with_no_visible_steps_keeps_old() {
+    let mut s = session(true);
+    let before = s.displayed();
+    let (_, mut guide) = fixtures();
+    for file in &mut guide.files {
+        for section in &mut file.sections {
+            for step in &mut section.steps {
+                step.when.league_start = Some(!SlotState::default().conditions.league_start);
+            }
+        }
+    }
+    let error = s.reload_guide(guide).unwrap_err();
+    assert_eq!(error.text, "현재 조건에 보이는 가이드 단계가 없습니다");
+    assert_eq!(s.displayed(), before);
+    assert!(s.take_slot_save().is_none());
+}
