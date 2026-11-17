@@ -157,6 +157,7 @@ fn copy_then_resolve_switches_to_user_copy() {
             .origin,
         Origin::UserCopy
     );
+    assert_eq!(std::fs::read_dir(temp.0.join("user")).unwrap().count(), 1);
 }
 
 #[test]
@@ -196,6 +197,7 @@ fn copy_does_not_overwrite_existing_copy() {
         "사용자 수정"
     );
     assert!(!temp.copies_file().exists());
+    assert_eq!(std::fs::read_dir(temp.0.join("user")).unwrap().count(), 1);
 }
 
 #[test]
@@ -227,6 +229,27 @@ fn reset_moves_to_backup_with_stamp() {
         std::fs::read_to_string(temp.0.join("user/backup/act-3.toml.20261117101500")).unwrap(),
         "사용자 수정"
     );
+}
+
+#[test]
+fn reset_existing_backup_preserves_backup_copy_and_metadata() {
+    let temp = Temp::new("reset-existing-backup");
+    temp.put("pack/guide/act-3.toml", "abc");
+    temp.copy(3).unwrap();
+    temp.put("user/act-3.toml", "지금 사본");
+    std::fs::create_dir(temp.0.join("user/backup")).unwrap();
+    temp.put("user/backup/act-3.toml.20261117101500", "이전 백업");
+    let before = std::fs::read(temp.copies_file()).unwrap();
+    assert!(temp.reset(3).is_err());
+    assert_eq!(
+        std::fs::read_to_string(temp.0.join("user/backup/act-3.toml.20261117101500")).unwrap(),
+        "이전 백업"
+    );
+    assert_eq!(
+        std::fs::read_to_string(temp.0.join("user/act-3.toml")).unwrap(),
+        "지금 사본"
+    );
+    assert_eq!(std::fs::read(temp.copies_file()).unwrap(), before);
 }
 
 #[test]
