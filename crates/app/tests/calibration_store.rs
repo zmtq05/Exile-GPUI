@@ -109,6 +109,8 @@ fn resave_replaces_png_and_removes_old() {
 
 #[test]
 fn json_failure_keeps_old_png_referenced() {
+    use std::os::windows::fs::OpenOptionsExt;
+
     let dir = TempDir::new();
     save_template(&dir.0, entry("vendor"), &image()).unwrap();
     let json = dir.0.join("calibration.json");
@@ -118,38 +120,18 @@ fn json_failure_keeps_old_png_referenced() {
         .join("calibration")
         .join(&dir.state().entries["vendor"].png);
     let old_bytes = fs::read(&old).unwrap();
-    let mut permissions = fs::metadata(&json).unwrap().permissions();
-    let original_permissions = permissions.clone();
-    permissions.set_readonly(true);
-    fs::set_permissions(&json, permissions).unwrap();
-    // 읽기 전용 속성이 실제로 교체를 막는지 먼저 확인한다.
-    let probe = dir.0.join("probe.json");
-    fs::write(&probe, &before).unwrap();
-    let readonly_blocks_rename = fs::rename(&probe, &json).is_err();
-    eprintln!("읽기 전용 JSON이 rename 교체를 막음: {readonly_blocks_rename}");
-    fs::set_permissions(&json, original_permissions.clone()).unwrap();
-    if probe.exists() {
-        fs::remove_file(&probe).unwrap();
-    }
-
-    // rename을 막지 않는 환경에서는 JSON 임시 파일을 디렉터리로 막는다.
-    let blocker = json.with_extension("json.tmp");
-    if readonly_blocks_rename {
-        let mut permissions = original_permissions.clone();
-        permissions.set_readonly(true);
-        fs::set_permissions(&json, permissions).unwrap();
-    } else {
-        fs::create_dir(&blocker).unwrap();
-    }
+    // 읽기는 허용하되 삭제 공유를 막아 임시 이름과 무관하게 JSON 교체를 실패시킨다.
+    let locked = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(1)
+        .open(&json)
+        .unwrap();
     let result = save_template(
         &dir.0,
         entry("vendor"),
         &Image::new(2, 1, vec![90; 8]).unwrap(),
     );
-    fs::set_permissions(&json, original_permissions).unwrap();
-    if !readonly_blocks_rename {
-        fs::remove_dir(&blocker).unwrap();
-    }
+    drop(locked);
     assert!(result.is_err(), "JSON 저장 단계가 실제로 실패해야 합니다");
     assert_eq!(fs::read(&json).unwrap(), before);
     assert_eq!(fs::read(&old).unwrap(), old_bytes);

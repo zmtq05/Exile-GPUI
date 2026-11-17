@@ -80,6 +80,51 @@ fn roundtrip() {
 }
 
 #[test]
+fn atomic_saves_do_not_reuse_another_writers_temporary() {
+    use std::io::{Seek, SeekFrom, Write};
+
+    let dir = TestDir::new("isolated_temporary");
+    let path = dir.file();
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let temporary = path.with_extension("json.tmp");
+    let long = b"{\"value\":\"a much longer JSON document\"}\n";
+    let short = b"{}\n";
+    for bytes in [short.as_slice(), long.as_slice()] {
+        let mut other = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary)
+            .unwrap();
+        other.write_all(long).unwrap();
+        save_atomic_bytes(&path, bytes).unwrap();
+        // 다른 쓰기 핸들이 살아 있어도 저장한 파일의 바이트가 바뀌면 안 된다.
+        other.seek(SeekFrom::Start(0)).unwrap();
+        other.write_all(long).unwrap();
+        drop(other);
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+        assert_eq!(fs::read(&temporary).unwrap(), long);
+        fs::remove_file(&temporary).unwrap();
+        assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
+    }
+}
+
+#[test]
+fn atomic_save_removes_temporary_after_rename_failure() {
+    let dir = TestDir::new("rename_failure_cleanup");
+    let path = dir.file();
+    fs::create_dir_all(&path).unwrap();
+    assert!(matches!(
+        save_atomic_bytes(&path, b"{}\n"),
+        Err(StoreError::Io(_))
+    ));
+    let entries = fs::read_dir(path.parent().unwrap())
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect::<Vec<_>>();
+    assert_eq!(entries, vec![path]);
+}
+
+#[test]
 fn broken_file_moved_aside() {
     let dir = TestDir::new("broken_file_moved_aside");
     let bytes = b"{\"format_version\": 1,";

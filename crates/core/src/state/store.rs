@@ -1,7 +1,8 @@
 use std::{
-    fs::{self, File},
+    fs::{self, OpenOptions},
     io::{self, Write},
     path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -128,18 +129,45 @@ pub fn save_atomic<T: Serialize>(path: &Path, value: &T) -> Result<(), StoreErro
     save_atomic_bytes(path, &json_bytes(value)?)
 }
 
-/// 같은 경로의 쓰기는 호출자가 직렬화해야 한다. 임시 파일 이름은 `<파일>.tmp`다.
+/// 저장마다 같은 폴더에 전용 임시 파일을 만들고 완성한 파일만 교체한다.
 pub fn save_atomic_bytes(path: &Path, bytes: &[u8]) -> Result<(), StoreError> {
     let save = || -> io::Result<()> {
         if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
             fs::create_dir_all(parent)?;
         }
-        let temporary = suffixed_path(path, ".tmp");
-        let mut file = File::create(&temporary)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
+        static NEXT_SAVE: AtomicU64 = AtomicU64::new(0);
+        let (temporary, mut file) = loop {
+            let temporary = suffixed_path(
+                path,
+                &format!(
+                    ".{}.{}.tmp",
+                    std::process::id(),
+                    NEXT_SAVE.fetch_add(1, Ordering::Relaxed)
+                ),
+            );
+            match OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&temporary)
+            {
+                Ok(file) => break (temporary, file),
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(error),
+            }
+        };
+        let written = file.write_all(bytes).and_then(|()| file.sync_all());
         drop(file);
-        fs::rename(temporary, path)
+        let result = written.and_then(|()| fs::rename(&temporary, path));
+        if let Err(error) = result {
+            fs::remove_file(&temporary).map_err(|cleanup| {
+                io::Error::new(
+                    error.kind(),
+                    format!("{error}; 임시 파일 삭제 실패: {cleanup}"),
+                )
+            })?;
+            return Err(error);
+        }
+        Ok(())
     };
     save().map_err(|e| StoreError::Io(e.to_string()))
 }
