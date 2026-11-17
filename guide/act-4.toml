@@ -27,31 +27,31 @@ id = "a4"
   [[section.step]]
   id = "a4.1_4_2.1e8df7"
   target_area = "1_4_2" # 말라붙은 호수 / The Dried Lake
-  text = "Find and kill {monster}, take Deshret's Banner"
+  text = "{monster:을} 찾아 처치, 데쉬렛의 깃발 획득"
   refs = { monster = "monster:Metadata/Monsters/Voll/VollBoss" }
 
   [[section.step]]
   id = "a4.1_4_2.3afd33"
   target_area = "1_4_2" # 말라붙은 호수 / The Dried Lake
-  text = "Get Crafting: Attack, Cast and Warcry Speed - Rank 1"
+  text = "제작법 획득: 공격, 시전 및 함성 속도 - 1단계"
   icons = ["crafting"]
 
   [[section.step]]
   id = "a4.1_4_2.96b4c9"
   target_area = "1_4_2" # 말라붙은 호수 / The Dried Lake
-  text = "Logout ➞ {area}"
+  text = "로그아웃 ➞ {area}"
   refs = { area = "area:1_4_town" }
   icons = ["logout"]
 
   [[section.step]]
   id = "a4.1_4_town.e37adf"
   target_area = "1_4_town" # 하이게이트 / Highgate
-  text = "Break Deshret's Seal"
+  text = "데쉬렛의 봉인 파괴"
 
   [[section.step]]
   id = "a4.1_4_town.9baae3"
   target_area = "1_4_town" # 하이게이트 / Highgate
-  text = "Hand in {quest}"
+  text = "{quest} 완료 보고"
   refs = { quest = "quest:a4q2" }
   quest = "a4q2"
   reward_offers = ["a4q2"]
@@ -65,7 +65,7 @@ id = "a4"
   [[section.step]]
   id = "a4.1_4_3_1.3a5962"
   target_area = "1_4_3_1" # 광산 1층 / The Mines Level 1
-  text = "Get Crafting: Socket Colours"
+  text = "제작법 획득: 홈 색깔"
   icons = ["crafting"]
 
   [[section.step]]
@@ -77,7 +77,7 @@ id = "a4"
   [[section.step]]
   id = "a4.1_4_3_2.d6626d"
   target_area = "1_4_3_2" # 광산 2층 / The Mines Level 2
-  text = "Free Deshret"
+  text = "데쉬렛 해방"
 
   [[section.step]]
   id = "a4.1_4_3_2.f68b03"
@@ -88,53 +88,53 @@ id = "a4"
   [[section.step]]
   id = "a4.1_4_3_3.4b51cd"
   target_area = "1_4_3_3" # 수정 광맥 / The Crystal Veins
-  text = "Get Crafting: Cold Damage - Rank 1"
+  text = "제작법 획득: 냉기 피해 - 1단계"
   icons = ["crafting"]
 
   [[section.step]]
   id = "a4.1_4_3_3.dd962c"
   target_area = "1_4_3_3" # 수정 광맥 / The Crystal Veins
-  text = "Waypoint ➞ {area}"
+  text = "거점 ➞ {area}"
   refs = { area = "area:1_4_town" }
   icons = ["waypoint"]
 
   [[section.step]]
   id = "a4.1_4_town.69a324"
   target_area = "1_4_town" # 하이게이트 / Highgate
-  text = "Hand in {quest}"
+  text = "{quest} 완료 보고"
   refs = { quest = "quest:a4q6" }
   quest = "a4q6"
 
   [[section.step]]
   id = "a4.1_4_town.2c1fc6"
   target_area = "1_4_town" # 하이게이트 / Highgate
-  text = "Waypoint ➞ {area}"
+  text = "거점 ➞ {area}"
   refs = { area = "area:1_3_town" }
   icons = ["waypoint"]
 
   [[section.step]]
   id = "a4.1_3_town.d673d1"
   target_area = "1_3_town" # 사안 야영지 / The Sarn Encampment
-  text = "➞ {area}, get Waypoint"
+  text = "➞ {area}, 거점 활성화"
   refs = { area = "area:Labyrinth_Airlock" }
   icons = ["waypoint"]
 
   [[section.step]]
   id = "a4.Labyrinth_Airlock.bd80ad"
   target_area = "Labyrinth_Airlock" # 지망자의 광장 / Aspirants' Plaza
-  text = "Ascend (normal)"
+  text = "전직(일반 미궁)"
   icons = ["trial"]
 
   [[section.step]]
   id = "a4.1_3_town.e1aae9"
   target_area = "1_3_town" # 사안 야영지 / The Sarn Encampment
-  text = "Get Crafting: All Resistances - Rank 1"
+  text = "제작법 획득: 모든 저항 - 1단계"
   icons = ["crafting"]
 
   [[section.step]]
   id = "a4.1_3_town.e5c6da"
   target_area = "1_3_town" # 사안 야영지 / The Sarn Encampment
-  text = "Waypoint ➞ {area}"
+  text = "거점 ➞ {area}"
   refs = { area = "area:1_4_3_3" }
   icons = ["waypoint"]
 
@@ -153,13 +153,13 @@ id = "a4"
   [[section.step]]
   id = "a4.1_4_5_2.d84df1"
   target_area = "1_4_5_2" # 대 투기장 / The Grand Arena
-  text = "Get Crafting: Socket Numbers - 2 to 4 Sockets"
+  text = "제작법 획득: 홈 개수 - 홈 2~4개"
   icons = ["crafting"]
 
   [[section.step]]
   id = "a4.1_4_5_2.e5c6da"
   target_area = "1_4_5_2" # 대 투기장 / The Grand Arena
-  text = "Waypoint ➞ {area}"
+  text = "거점 ➞ {area}"
   refs = { area = "area:1_4_3_3" }
   icons = ["waypoint"]
 
@@ -174,59 +174,59 @@ id = "a4"
   target_area = "1_4_4_1" # 카옴의 꿈 / Kaom's Dream
   text = "➞ {area}"
   refs = { area = "area:1_4_4_3" }
-  sub = ["Go ↗", "Follow Bridges"]
+  sub = ["↗ 방향으로 이동", "다리를 따라 이동"]
 
   [[section.step]]
   id = "a4.1_4_4_3.2640bd"
   target_area = "1_4_4_3" # 카옴의 요새 / Kaom's Stronghold
-  text = "Get Crafting: Socket Links - 2 to 4 Linked Sockets"
+  text = "제작법 획득: 홈 연결 - 연결된 홈 2~4개"
   icons = ["crafting"]
 
   [[section.step]]
   id = "a4.1_4_4_3.6a25c0"
   target_area = "1_4_4_3" # 카옴의 요새 / Kaom's Stronghold
-  text = "➞ Caldera of the King, kill {monster}, take The Eye of Fury"
+  text = "➞ 왕의 칼데라, {monster:을} 처치, 광분의 눈 획득"
   refs = { monster = "monster:Metadata/Monsters/Kaom/KaomBoss" }
 
   [[section.step]]
   id = "a4.1_4_4_3.de7323"
   target_area = "1_4_4_3" # 카옴의 요새 / Kaom's Stronghold
-  text = "Portal ➞ {area}"
+  text = "포탈 ➞ {area}"
   refs = { area = "area:1_4_town" }
   icons = ["portal"]
 
   [[section.step]]
   id = "a4.1_4_town.3dfa29"
   target_area = "1_4_town" # 하이게이트 / Highgate
-  text = "Waypoint ➞ {area}"
+  text = "거점 ➞ {area}"
   refs = { area = "area:1_4_5_2" }
   icons = ["waypoint"]
 
   [[section.step]]
   id = "a4.1_4_5_2.aedf1e"
   target_area = "1_4_5_2" # 대 투기장 / The Grand Arena
-  text = "➞ The Ring of Blades, kill {monster}, take The Eye of Desire"
+  text = "➞ 칼날의 원형 투기장, {monster:을} 처치, 갈망의 눈 획득"
   refs = { monster = "monster:Metadata/Monsters/Daresso/DaressoBoss" }
-  sub = ["Go ↙ follow the exits keeping ←"]
+  sub = ["↙ 방향으로 이동, ← 방향을 유지하며 출구를 따라 이동"]
 
   [[section.step]]
   id = "a4.1_4_5_2.96b4c9"
   target_area = "1_4_5_2" # 대 투기장 / The Grand Arena
-  text = "Logout ➞ {area}"
+  text = "로그아웃 ➞ {area}"
   refs = { area = "area:1_4_town" }
   icons = ["logout"]
 
   [[section.step]]
   id = "a4.1_4_town.e5c6da"
   target_area = "1_4_town" # 하이게이트 / Highgate
-  text = "Waypoint ➞ {area}"
+  text = "거점 ➞ {area}"
   refs = { area = "area:1_4_3_3" }
   icons = ["waypoint"]
 
   [[section.step]]
   id = "a4.1_4_3_3.6ab6d0"
   target_area = "1_4_3_3" # 수정 광맥 / The Crystal Veins
-  text = "Talk to Lady Dialla"
+  text = "디알라 부인과 대화"
 
   [[section.step]]
   id = "a4.1_4_3_3.6d035e"
@@ -243,18 +243,18 @@ id = "a4"
   [[section.step]]
   id = "a4.1_4_6_2.d968e7"
   target_area = "1_4_6_2" # 짐승의 소굴 2층 / The Belly of the Beast Level 2
-  text = "➞ The Bowels of the Beast, kill {monster}"
+  text = "➞ 짐승의 내장, {monster:을} 처치"
   refs = { monster = "monster:Metadata/Monsters/Axis/PietyBeastBoss" }
 
   [[section.step]]
   id = "a4.1_4_6_2.f65cde"
   target_area = "1_4_6_2" # 짐승의 소굴 2층 / The Belly of the Beast Level 2
-  text = "Talk to Piety"
+  text = "파이어티와 대화"
 
   [[section.step]]
   id = "a4.1_4_6_2.174f21"
   target_area = "1_4_6_2" # 짐승의 소굴 2층 / The Belly of the Beast Level 2
-  text = "Get Crafting: Elemental Resistances - Rank 2"
+  text = "제작법 획득: 원소 저항 - 2단계"
   icons = ["crafting"]
 
   [[section.step]]
@@ -266,44 +266,44 @@ id = "a4"
   [[section.step]]
   id = "a4.1_4_6_3.f63aec"
   target_area = "1_4_6_3" # 수확소 / The Harvest
-  text = "Find and kill {monster}, take Malachai's Lungs"
+  text = "{monster:을} 찾아 처치, 말라카이의 허파 획득"
   refs = { monster = "monster:Metadata/Monsters/Doedre/Doedre" }
 
   [[section.step]]
   id = "a4.1_4_6_3.95ba05"
   target_area = "1_4_6_3" # 수확소 / The Harvest
-  text = "Find and kill {monster}, take Malachai's Heart"
+  text = "{monster:을} 찾아 처치, 말라카이의 심장 획득"
   refs = { monster = "monster:Metadata/Monsters/Maligaro/Maligaro" }
 
   [[section.step]]
   id = "a4.1_4_6_3.5d5505"
   target_area = "1_4_6_3" # 수확소 / The Harvest
-  text = "Find and kill {monster}, take Malachai's Entrails"
+  text = "{monster:을} 찾아 처치, 말라카이의 창자 획득"
   refs = { monster = "monster:Metadata/Monsters/Shavronne/Shavronne" }
 
   [[section.step]]
   id = "a4.1_4_6_3.d8787d"
   target_area = "1_4_6_3" # 수확소 / The Harvest
-  text = "Hand in {quest}"
+  text = "{quest} 완료 보고"
   refs = { quest = "quest:a4q5" }
   quest = "a4q5"
 
   [[section.step]]
   id = "a4.1_4_6_3.0f17f1"
   target_area = "1_4_6_3" # 수확소 / The Harvest
-  text = "➞ The Black Core, kill Malachai, The Nightmare"
+  text = "➞ 검은 핵, 악몽 같은 자 말라카이 처치"
 
   [[section.step]]
   id = "a4.1_4_6_3.96b4c9"
   target_area = "1_4_6_3" # 수확소 / The Harvest
-  text = "Logout ➞ {area}"
+  text = "로그아웃 ➞ {area}"
   refs = { area = "area:1_4_town" }
   icons = ["logout"]
 
   [[section.step]]
   id = "a4.1_4_town.9f2b74"
   target_area = "1_4_town" # 하이게이트 / Highgate
-  text = "Hand in {quest}"
+  text = "{quest} 완료 보고"
   refs = { quest = "quest:a4q1" }
   quest = "a4q1"
   reward_offers = ["a4q1"]
@@ -317,10 +317,10 @@ id = "a4"
   [[section.step]]
   id = "a4.1_4_7.2c2861"
   target_area = "1_4_7" # 오르막길 / The Ascent
-  text = "Get Crafting: Ailment, Stun and Curse Mitigation - Rank 1"
+  text = "제작법 획득: 상태 이상, 기절 및 저주 완화 - 1단계"
   icons = ["crafting"]
 
   [[section.step]]
   id = "a4.1_4_7.6dea78"
   target_area = "1_4_7" # 오르막길 / The Ascent
-  text = "Activate The Resonator, use Oriath Portal"
+  text = "공명기 작동, 오리아스로 이어지는 포탈 이용"

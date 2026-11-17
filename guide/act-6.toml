@@ -21,19 +21,19 @@ id = "a6"
   [[section.step]]
   id = "a6.2_6_1.1fc107"
   target_area = "2_6_1" # 황혼의 해안 / The Twilight Strand
-  text = "Kill Everything"
+  text = "모든 몬스터 처치"
 
   [[section.step]]
   id = "a6.2_6_1.d67e18"
   target_area = "2_6_1" # 황혼의 해안 / The Twilight Strand
-  text = "Logout ➞ {area}"
+  text = "로그아웃 ➞ {area}"
   refs = { area = "area:2_6_town" }
   icons = ["logout"]
 
   [[section.step]]
   id = "a6.2_6_town.1490ea"
   target_area = "2_6_town" # 라이온아이 초소 / Lioneye's Watch
-  text = "Hand in {quest}"
+  text = "{quest} 완료 보고"
   refs = { quest = "quest:a6q4" }
   quest = "a6q4"
 
@@ -52,9 +52,9 @@ id = "a6"
   [[section.step]]
   id = "a6.2_6_4.3d094b"
   target_area = "2_6_4" # 갯벌 / The Mud Flats
-  text = "Find and kill {monster}, take Eye of Conquest"
+  text = "{monster:을} 찾아 처치, 점령자의 눈 획득"
   refs = { monster = "monster:Metadata/Monsters/KaomWarrior/KaruiElder1" }
-  sub = ["↗ corner of area, normally by a house"]
+  sub = ["지역 ↗ 모서리, 대개 집 근처"]
 
   [[section.step]]
   id = "a6.2_6_4.878add"
@@ -65,20 +65,20 @@ id = "a6"
   [[section.step]]
   id = "a6.2_6_5.29d94a"
   target_area = "2_6_5" # 카루이 요새 / The Karui Fortress
-  text = "➞ Tukohama's Keep, kill {monster}"
+  text = "➞ 투코하마의 요새, {monster:을} 처치"
   refs = { monster = "monster:Metadata/Monsters/Tukohama/Tukohama" }
-  sub = ["Go ↗"]
+  sub = ["↗ 방향으로 이동"]
 
   [[section.step]]
   id = "a6.2_6_5.569d33"
   target_area = "2_6_5" # 카루이 요새 / The Karui Fortress
   when = { league_start = true }
-  text = "Find and kill the pack of monster on the island ↙ for a Tattoo"
+  text = "↙ 방향 섬의 몬스터 무리를 찾아 처치, 문신 획득"
 
   [[section.step]]
   id = "a6.2_6_5.a2df99"
   target_area = "2_6_5" # 카루이 요새 / The Karui Fortress
-  text = "Get Crafting: Defences - Rank 2"
+  text = "제작법 획득: 방어력 - 2단계"
   icons = ["crafting"]
 
   [[section.step]]
@@ -86,7 +86,7 @@ id = "a6"
   target_area = "2_6_5" # 카루이 요새 / The Karui Fortress
   text = "➞ {area}"
   refs = { area = "area:2_6_6" }
-  sub = ["Go ↑"]
+  sub = ["↑ 방향으로 이동"]
 
   [[section.step]]
   id = "a6.2_6_6.c39b6c"
@@ -98,13 +98,13 @@ id = "a6"
   id = "a6.2_6_7_1.38426f"
   target_area = "2_6_7_1" # 수용소 하층 / The Lower Prison
   when = { league_start = true }
-  text = "Complete Trial of Ascendancy"
+  text = "전직 시험 완료"
   icons = ["trial"]
 
   [[section.step]]
   id = "a6.2_6_7_1.72e66b"
   target_area = "2_6_7_1" # 수용소 하층 / The Lower Prison
-  text = "Get Crafting: Double Resistances - Rank 1"
+  text = "제작법 획득: 이중 저항 - 1단계"
   icons = ["crafting"]
 
   [[section.step]]
@@ -116,18 +116,18 @@ id = "a6"
   [[section.step]]
   id = "a6.2_6_7_2.55ea09"
   target_area = "2_6_7_2" # 샤브론의 탑 / Shavronne's Tower
-  text = "➞ Prison Rooftop, kill {monster} & {monster2}"
+  text = "➞ 수용소 옥상, {monster:과} {monster2:을} 처치"
   refs = { monster = "monster:Metadata/Monsters/Shavronne/ShavronneTower", monster2 = "monster:Metadata/Monsters/Brute/BruteTower" }
 
   [[section.step]]
   id = "a6.2_6_7_2.1afdb8"
   target_area = "2_6_7_2" # 샤브론의 탑 / Shavronne's Tower
-  text = "➞ The Warden's Chambers"
+  text = "➞ 간수의 방"
 
   [[section.step]]
   id = "a6.2_6_7_2.513f40"
   target_area = "2_6_7_2" # 샤브론의 탑 / Shavronne's Tower
-  text = "Get Crafting: Spell Damage - Rank 2"
+  text = "제작법 획득: 주문 피해 - 2단계"
   icons = ["crafting"]
 
   [[section.step]]
@@ -139,27 +139,27 @@ id = "a6"
   [[section.step]]
   id = "a6.2_6_8.0b1403"
   target_area = "2_6_8" # 죄수의 문 / Prisoner's Gate
-  text = "➞ Valley of the Fire Drinker, kill Abberath, the Cloven One"
-  sub = ["Go down the ledge next to the road"]
+  text = "➞ 화염을 마시는 자의 계곡, 발굽 달린 아버라스 처치"
+  sub = ["길 옆 절벽 아래로 이동"]
 
   [[section.step]]
   id = "a6.2_6_8.55271d"
   target_area = "2_6_8" # 죄수의 문 / Prisoner's Gate
-  text = "Portal ➞ {area}"
+  text = "포탈 ➞ {area}"
   refs = { area = "area:2_6_town" }
   icons = ["portal"]
 
   [[section.step]]
   id = "a6.2_6_town.b4b86d"
   target_area = "2_6_town" # 라이온아이 초소 / Lioneye's Watch
-  text = "Hand in {quest}"
+  text = "{quest} 완료 보고"
   refs = { quest = "quest:a6q7" }
   quest = "a6q7"
 
   [[section.step]]
   id = "a6.2_6_town.78e837"
   target_area = "2_6_town" # 라이온아이 초소 / Lioneye's Watch
-  text = "Waypoint ➞ {area}"
+  text = "거점 ➞ {area}"
   refs = { area = "area:2_6_8" }
   icons = ["waypoint"]
 
@@ -168,13 +168,13 @@ id = "a6"
   target_area = "2_6_8" # 죄수의 문 / Prisoner's Gate
   text = "➞ {area}"
   refs = { area = "area:2_6_9" }
-  sub = ["Follow the road"]
+  sub = ["길을 따라 이동"]
 
   [[section.step]]
   id = "a6.2_6_9.9bb27b"
   target_area = "2_6_9" # 서쪽 숲 / The Western Forest
-  text = "Get Crafting: Attributes - Rank 2"
-  sub = ["Look for the torch touching the road", "Follow the trail in the direction of the torch"]
+  text = "제작법 획득: 능력치 - 2단계"
+  sub = ["길에 맞닿은 횃불 찾기", "횃불 방향의 샛길을 따라 이동"]
   icons = ["crafting"]
 
   [[section.step]]
@@ -182,13 +182,13 @@ id = "a6"
   target_area = "2_6_9" # 서쪽 숲 / The Western Forest
   text = "➞ {area}"
   refs = { area = "area:2_6_10" }
-  sub = ["Follow the road"]
+  sub = ["길을 따라 이동"]
 
   [[section.step]]
   id = "a6.2_6_10.d89dd0"
   target_area = "2_6_10" # 강변길 / The Riverways
-  text = "Get Waypoint"
-  sub = ["Follow the road"]
+  text = "거점 활성화"
+  sub = ["길을 따라 이동"]
   icons = ["waypoint"]
 
   [[section.step]]
@@ -196,48 +196,48 @@ id = "a6"
   target_area = "2_6_10" # 강변길 / The Riverways
   text = "➞ {area}"
   refs = { area = "area:2_6_11" }
-  sub = ["Look for 2 pillars near Waypoint, follow the trail"]
+  sub = ["거점 근처 기둥 2개를 찾아 샛길을 따라 이동"]
   icons = ["waypoint"]
 
   [[section.step]]
   id = "a6.2_6_11.06a9c0"
   target_area = "2_6_11" # 습지대 / The Wetlands
-  text = "➞ The Spawning Ground, kill {monster}"
+  text = "➞ 산란장, {monster:을} 처치"
   refs = { monster = "monster:Metadata/Monsters/InsectSpawner/InsectSpawnerParasiteBoss" }
-  sub = ["Go ↖"]
+  sub = ["↖ 방향으로 이동"]
 
   [[section.step]]
   id = "a6.2_6_11.d67e18"
   target_area = "2_6_11" # 습지대 / The Wetlands
-  text = "Logout ➞ {area}"
+  text = "로그아웃 ➞ {area}"
   refs = { area = "area:2_6_town" }
   icons = ["logout"]
 
   [[section.step]]
   id = "a6.2_6_town.ed54c7"
   target_area = "2_6_town" # 라이온아이 초소 / Lioneye's Watch
-  text = "Hand in {quest}"
+  text = "{quest} 완료 보고"
   refs = { quest = "quest:a6q3" }
   quest = "a6q3"
 
   [[section.step]]
   id = "a6.2_6_town.af611b"
   target_area = "2_6_town" # 라이온아이 초소 / Lioneye's Watch
-  text = "Hand in {quest}"
+  text = "{quest} 완료 보고"
   refs = { quest = "quest:a6q2" }
   quest = "a6q2"
 
   [[section.step]]
   id = "a6.2_6_town.aa4045"
   target_area = "2_6_town" # 라이온아이 초소 / Lioneye's Watch
-  text = "Hand in {quest}"
+  text = "{quest} 완료 보고"
   refs = { quest = "quest:a6q6" }
   quest = "a6q6"
 
   [[section.step]]
   id = "a6.2_6_town.567821"
   target_area = "2_6_town" # 라이온아이 초소 / Lioneye's Watch
-  text = "Waypoint ➞ {area}"
+  text = "거점 ➞ {area}"
   refs = { area = "area:2_6_10" }
   icons = ["waypoint"]
 
@@ -246,7 +246,7 @@ id = "a6"
   target_area = "2_6_10" # 강변길 / The Riverways
   text = "➞ {area}"
   refs = { area = "area:2_6_12" }
-  sub = ["Follow the road until it ends", "Go ↘"]
+  sub = ["길 끝까지 따라 이동", "↘ 방향으로 이동"]
 
   [[section.step]]
   id = "a6.2_6_12.66f0e9"
@@ -257,7 +257,7 @@ id = "a6"
   [[section.step]]
   id = "a6.2_6_13.a55ff8"
   target_area = "2_6_13" # 분노의 암굴 / The Cavern of Anger
-  text = "Take The Black Flag"
+  text = "검은 깃발 획득"
 
   [[section.step]]
   id = "a6.2_6_13.c856cd"
@@ -268,40 +268,40 @@ id = "a6"
   [[section.step]]
   id = "a6.2_6_14.e5c3d3"
   target_area = "2_6_14" # 등대 / The Beacon
-  text = "Get Crafting: Life and Mana - Rank 2"
-  sub = ["Follow the shore"]
+  text = "제작법 획득: 생명력 및 마나 - 2단계"
+  sub = ["해안을 따라 이동"]
   icons = ["crafting"]
 
   [[section.step]]
   id = "a6.2_6_14.938712"
   target_area = "2_6_14" # 등대 / The Beacon
-  text = "Complete Pillar Push"
+  text = "연료 카트 밀기 완료"
 
   [[section.step]]
   id = "a6.2_6_14.efb9fa"
   target_area = "2_6_14" # 등대 / The Beacon
-  text = "Light the Beacon, throw in The Black Flag"
+  text = "등대에 불을 붙이고 검은 깃발 넣기"
 
   [[section.step]]
   id = "a6.2_6_14.13cb99"
   target_area = "2_6_14" # 등대 / The Beacon
-  text = "Talk to Weylam Roth, sail to {area}"
+  text = "웨일럼 로스와 대화, {area:으로} 출항"
   refs = { area = "area:2_6_15" }
 
   [[section.step]]
   id = "a6.2_6_15.de1601"
   target_area = "2_6_15" # 염수왕의 암초 / The Brine King's Reef
-  text = "➞ The Bring King's Throne, kill {monster}"
+  text = "➞ 염수왕의 왕좌, {monster:을} 처치"
   refs = { monster = "monster:Metadata/Monsters/BrineKing/BrineKing" }
 
   [[section.step]]
   id = "a6.2_6_15.d67e18"
   target_area = "2_6_15" # 염수왕의 암초 / The Brine King's Reef
-  text = "Logout ➞ {area}"
+  text = "로그아웃 ➞ {area}"
   refs = { area = "area:2_6_town" }
   icons = ["logout"]
 
   [[section.step]]
   id = "a6.2_6_town.a8fa6f"
   target_area = "2_6_town" # 라이온아이 초소 / Lioneye's Watch
-  text = "Select Pantheons"
+  text = "판테온 선택"
