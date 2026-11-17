@@ -3,7 +3,7 @@
 use std::{
     cell::RefCell,
     future::{Future, poll_fn},
-    path::Path,
+    path::{Path, PathBuf},
     pin::pin,
     rc::Rc,
     sync::Arc,
@@ -126,6 +126,22 @@ fn load_settings(path: &Path, notices: &mut Vec<UiNotice>) -> Settings {
     }
 }
 
+pub(crate) fn startup_settings(dirs: &AppDirs, notices: &mut Vec<UiNotice>) -> Result<Settings> {
+    if !dirs.settings_file.exists() {
+        std::fs::write(&dirs.settings_file, DEFAULT_SETTINGS_TOML)?;
+    }
+    Ok(load_settings(&dirs.settings_file, notices))
+}
+
+pub(crate) fn pack_directory(dirs: &AppDirs, settings: &Settings) -> Result<PathBuf> {
+    let exe = std::env::current_exe()?;
+    Ok(paths::datapack_dir(
+        &settings.paths.datapack_dir,
+        exe.parent().context("실행 파일 폴더가 없습니다")?,
+        &dirs.home,
+    ))
+}
+
 fn panel_visibility(
     attached: bool,
     foreground: bool,
@@ -158,18 +174,10 @@ pub fn run() -> Result<()> {
         log::warn!("DPI 설정 실패: {error}");
     }
     let mut startup_notices = Vec::new();
-    if !dirs.settings_file.exists() {
-        std::fs::write(&dirs.settings_file, DEFAULT_SETTINGS_TOML)?;
-    }
-    let settings = load_settings(&dirs.settings_file, &mut startup_notices);
+    let settings = startup_settings(&dirs, &mut startup_notices)?;
     let (search, search_notice) = omni::load_search_strings(&dirs.search_strings_file);
     startup_notices.extend(search_notice);
-    let exe = std::env::current_exe()?;
-    let pack_dir = paths::datapack_dir(
-        &settings.paths.datapack_dir,
-        exe.parent().context("실행 파일 폴더가 없습니다")?,
-        &dirs.home,
-    );
+    let pack_dir = pack_directory(&dirs, &settings)?;
     let pack = Arc::new(
         DataPack::load(&pack_dir).with_context(|| format!("데이터 팩: {}", pack_dir.display()))?,
     );

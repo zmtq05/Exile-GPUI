@@ -62,6 +62,33 @@ pub struct NameEntry {
 }
 
 impl Names {
+    /// 가이드 참조 대상의 `(종류, Id, 영어, 한국어)`를 종류·Id 순으로 순회한다.
+    pub fn guide_names(&self) -> impl Iterator<Item = (&str, &str, &str, &str)> {
+        self.areas
+            .iter()
+            .map(|(id, entry)| ("area", id.as_str(), entry.en.as_str(), entry.ko.as_str()))
+            .chain(
+                self.gems
+                    .iter()
+                    .map(|(id, entry)| ("gem", id.as_str(), entry.en.as_str(), entry.ko.as_str())),
+            )
+            .chain(
+                self.monsters.iter().map(|(id, entry)| {
+                    ("monster", id.as_str(), entry.en.as_str(), entry.ko.as_str())
+                }),
+            )
+            .chain(
+                self.npcs
+                    .iter()
+                    .map(|(id, entry)| ("npc", id.as_str(), entry.en.as_str(), entry.ko.as_str())),
+            )
+            .chain(
+                self.quests.iter().map(|(id, entry)| {
+                    ("quest", id.as_str(), entry.en.as_str(), entry.ko.as_str())
+                }),
+            )
+    }
+
     pub fn ko(&self, r: &TypedRef) -> Option<&str> {
         self.pair(r).map(|(_, ko)| ko)
     }
