@@ -2,7 +2,7 @@
 
 ## 1. 적용 범위와 근거
 
-이 문서는 **설계에서 제안한 GPUI 커밋을 기준으로 하는 구현 가이드**다. 이 저장소에는 Rust workspace(`Cargo.toml`, `Cargo.lock`, `crates/core`·`platform`·`app`·`datapack-build`)와 Phase 1 캠페인 가이드, Phase 2 검색 문자열 감지·보정 구현이 있다. 아래 코드 지도는 실제 심볼을 가리키며, 구현의 존재와 게임 안 실행 검증 통과는 구분한다.
+이 문서는 **설계에서 제안한 GPUI 커밋을 기준으로 하는 구현 가이드**다. 이 저장소에는 Rust workspace(`Cargo.toml`, `Cargo.lock`, `crates/core`·`platform`·`app`·`datapack-build`), Phase 1 캠페인 가이드, Phase 2 검색 문자열 감지·보정, Phase 3 조사·사용자 사본·CLI·다시 읽기 구현이 있다. 아래 코드 지도는 실제 심볼을 가리키며, 구현의 존재와 게임 안 실행 검증 통과는 구분한다.
 
 - **API 확인:** 공식 Zed 소스 `b54cc1d0acc8fe3f7581721ee1195516e7581f9d`. [gpui manifest][gpui-manifest]는 `0.2.2`, [gpui_platform manifest][platform-manifest]는 `0.1.0`. **crates.io의 같은 버전 번호와 동일시하지 않는다.**
 - **툴체인 확인:** 해당 [rust-toolchain.toml][toolchain]은 Rust `1.98.1`. 최신 안정판을 권하는 일반 README보다 이 커밋의 재현 조건을 우선한다.
@@ -21,18 +21,21 @@
 - [Oracle 선행 조사](../research/oracle_research.md): 외부 오버레이 구조·한계. 아래 고정 소스 링크로 다시 대조한다. 실행 검증 보고서가 아니다.
 - `Exile-UI/`: AHK 원본 동작 참고용 별도 저장소. GPUI 코드나 빌드 루트가 아니다.
 
-### 프로젝트 코드 지도: Phase 0·1·2 구현 + 이후 계획
+### 프로젝트 코드 지도: Phase 0·1·2·3 구현 + 이후 계획
 
 아래에서 **구현됨**은 이 브랜치에 있는 경로·심볼이고, **계획**은 아직 구현하지 않은 후속 Phase 항목이다. 사용자 조작은 [README](../README.md), 실제 게임 판정은 [게임 안 점검표](ingame-checklist.md)를 따른다.
 
 - **구현됨** `crates/app/src/app.rs`: `run`이 단일 실행·DPI·폴더·설정·팩·상태·세션·GPUI를 시작하고 게임 연결, 훅·로그 이벤트 펌프, 트레이, 종료 저장을 연결한다. `Windows::show_panel`은 전경 작업에서 재배치 후 표시하며, 알림은 연결 중 표시 전이 때만 보인다. `force_redraw`는 이벤트별 update 사이 실행기를 양보하고, 기본 경로는 배치한다. `main.rs`는 `run` 호출과 시작 오류 표시, `lib.rs`는 모듈 진입점이다.
+- **구현됨(Phase 3)** `crates/app/src/cli.rs`: `main`·`run`, `CliEnv`가 `id`·`guide copy/reset`을 처리한다. `main.rs`는 인자가 있으면 `platform::console::attach_parent_console` 후 CLI로 분기하므로 GUI 단일 실행 잠금을 잡지 않는다. `id`는 최대 20행·나머지 수, 불일치 시 후보와 종료 코드 1을 출력한다. 기존 사본은 덮어쓰지 않고 1, 같은 초 백업 충돌도 이동 없이 실패한다. 실제 터미널 출력은 [미검증]이다.
+- **구현됨(Phase 3)** `crates/app/src/watch.rs`: `spawn`·`WatchConfig`, `classify`·`Debounce`, `WatchResult`, `apply_guide_reload`·`diagnostics_text`. 폴더를 비재귀 감시해 변경이 300ms 멎으면 작업 스레드에서 가이드 전체·검색 목록을 읽고 검사한다. 시작 때 없는 폴더는 재시작까지 감시하지 않고 `settings.toml`도 제외한다. `app.rs::watch_pump`가 세션 가이드를 바꾸거나 `MenuInput::SearchReloaded`로 검색 상태를 정리·교체한다. 오류는 직전 정상 내용을 유지하고 가이드 진단은 최대 5개 + `외 N건`, 전체는 로그로 남긴다.
+- **구현됨(Phase 3 알림 버튼)** `session.rs::NoticeAction::{ResetCopy, KeepCopy}` → `ui/toast.rs::ToastView::render`의 기존 `on_click` → `ToastEvent::Action` → `app.rs` 구독 → `copy_notice_pump` → `apply_notice_action` → `core::guide::sources::{reset_act, keep_copy}`. 파일 작업·재판정은 백그라운드에서 직렬 처리하고 `MenuInput::CopyNotices`로 알림을 갱신한다. `stale_notices`·`CopyNoticeFiles::notices`는 시작 때와 가이드 다시 읽기 뒤 원본 변경을 판정한다. 활성화·포커스 호출을 더하지 않는 경로지만 실제 알림 UI·두 버튼·게임 전경은 [Phase 3 점검표](ingame-checklist.md#phase-3-소유자-점검)의 [미검증] 항목이다.
 - **구현됨** `crates/app/src/overlay.rs`: `open_overlay`가 창을 만들고 `cx.spawn` 전경 작업에서 `adopt` → `place` → `flush_deferred`를 적용한다. 표시 인자에 따라 숨김을 유지하거나 `show`하며, `adopt` 실패 시 창을 닫는다. `request_place`는 배치와 `flush_deferred` 작업을 예약한다.
-- **구현됨** `crates/app/src/session.rs`: GPUI 없는 `Session`, `apply_action`, `apply_log`, `apply_start_patch`, `displayed`, `max_and_display`, `take_notices`, `take_slot_save`, `final_slot_save`. 순서대로 진행을 적용하고 한국어 표시·패치 상태·슬롯 저장 스냅샷을 제공한다.
+- **구현됨** `crates/app/src/session.rs`: GPUI 없는 `Session`, `apply_action`, `apply_log`, `apply_start_patch`, `reload_guide`, `displayed`, `max_and_display`, `take_notices`, `take_slot_save`, `final_slot_save`. 순서대로 진행을 적용하고 한국어 표시·패치 상태·슬롯 저장 스냅샷을 제공한다. 다시 읽기 때 빈 표시 목록을 거부하고 사라진 단계만 `Progress::relocate`로 재배치한다.
 - **구현됨** `crates/app/src/save_queue.rs`: `SaveQueue::start`, `request`, `shutdown`, `SaveDone`. 같은 경로의 최신 스냅샷을 직렬 저장하고 완료 세대와 오류를 돌려준다.
 - **구현됨** `crates/app/src/ui/mod.rs`: `SessionModel`, `DebugState`. `ui/guide_panel.rs`의 `GuidePanel::new`, `ui/debug_panel.rs`의 `DebugPanel::new`, `ui/toast.rs`의 `ToastView::new`·`push_notice`·`is_empty`가 모델 관찰과 표시 상태를 맡는다. `ui/theme.rs`의 `FONT_FAMILY`·`FONT_SIZE`·`px` 등은 공통 테마와 배율 변환, `ui/icons.rs`의 `icon`·`tray_rgba`는 벡터 아이콘과 트레이 아이콘이다.
 - **구현됨** `crates/app/src/tray.rs`: `Tray::create`·`poll`, `TrayCommand`. `logging.rs`: `RotatingWriter::open`, `init`. `dirs.rs`: `AppDirs::resolve`·`ensure`가 `EXILE_GPUI_HOME` 또는 `%APPDATA%\Exile-GPUI` 기준 폴더를 준비한다.
 - **구현됨** `crates/platform/src/log_reader.rs`: `LogReader::spawn`, `LogReaderHandle::set_paused`·`request_stop`·`join`, `LogMessage`. Win32 파일을 따라 읽으며, 멈춘 동안 읽은 줄은 버린다.
-- **구현됨** `crates/core/src/state/`: `AppState`, `SlotState`, `GuideCopies`, `slot_path`, `load_or_default`, `save_atomic`, `save_atomic_bytes`. `paths.rs`: `app_home`, `datapack_dir`, `log_file`. `guide/sources.rs`: `resolve_file`, `resolve_all`, `load_guide`. `log/tail.rs`: `TailState::at_end`·`next_offset`·`on_bytes`, `find_last_web_root`. 상태와 경로·가이드 선택, 회전·잘림·반 줄 처리를 GPUI/Win32 없이 담당한다.
+- **구현됨** `crates/core/src/state/`: `AppState`, `SlotState`, `GuideCopies`, `slot_path`, `load_or_default`, `save_atomic`, `save_atomic_bytes`, `store::update_atomic`. `paths.rs`: `app_home`, `datapack_dir`, `log_file`. `guide/sources.rs`: `SourceDirs`, `resolve_file`, `resolve_all`, `watch_dirs`, `load_guide`, `copy_act`, `reset_act`, `keep_copy`, `stale_copies`, `file_hash`. `guide/placeholder.rs::render(pieces, refs, names)`·`particle.rs::choose`가 한국어 이름과 명시한 조사를 채운다. 별도 언어 인자·번역 층은 없다. `guide_copies.json`은 다시 읽어 자기 항목만 원자 저장하지만 프로세스 간 잠금이 없어 동시 쓰기 때 알림 기록이 유실될 수 있다([설계 §4](designs/exile-gpui.md#4-슬롯-설정-상태q6)). `log/tail.rs`: `TailState::at_end`·`next_offset`·`on_bytes`, `find_last_web_root`.
 - **구현됨** `crates/core/src/search_strings.rs`: `SearchStrings::parse`, `DEFAULT_SEARCH_STRINGS_TOML`, `Entry::enabled`·`render`·`wheel`·`position_label`이 사용자 목록 검사, 비활성 항목, 250자 제한과 휠 위치를 맡는다. `settings.rs`의 `[hotkeys] universal`은 기본 비활성이다.
 - **구현됨** `crates/app/src/omni.rs`: `load_search_strings`, `MenuState`, `CaptureState`, `ForegroundEpoch`, `on_action`, `complete_capture`가 캐시된 보정의 유효성·파일 순서 감지·오래된 결과 폐기·목록/붙여넣기를 판정한다. `ui/search_menu.rs`의 `rows_for`·`SearchMenu`는 전체/범용/감지 목록과 전체 목록의 “화면 보정” 행을 만든다. `app.rs`가 연결별 작업자, 결과 수신, 맥락 재검사, 다섯 창의 표시·닫기를 연결한다.
 - **구현됨** `crates/app/src/capture_worker.rs`: `CaptureWorker::start_with`·`submit`·`stop`, `WgcSource`, `CaptureJob`, `CaptureResult`, `current_context`. 같은 스레드에서 WGC 소스를 생성·사용·해제하고 영역 감지와 전체 클라이언트 캡처를 직렬 처리한다. 전체 불일치 때만 선택적으로 비교 영역 PNG를 저장한다.
@@ -41,7 +44,7 @@
 - **구현됨** `crates/app/src/paste.rs`: `PasteWorker`, `Win32Backend`, `WheelSession`. 직렬 붙여넣기, 전경 상실 취소, 최신 요청 결과와 휠 위치 알림을 연결한다. 작업자는 게임 연결 때 정한 대상 프로세스가 클립보드 쓰기 직전과 키 누름 직전마다 실제 전경인지 확인한다. `crates/platform/src/send.rs`는 Ctrl+F, Delete, Ctrl+V 순서를 보내며 키 누름마다 호출자의 대상 확인을 거친다. 게임 안 점검 관문에서 Enter 없이 검색·강조가 적용되고 Enter가 열린 채팅 입력을 전송함을 확인하여 Enter는 보내지 않는다. `clipboard.rs`는 개인정보 표시 내용의 원문을 저장하지 않고 우리 쓰기가 남아 있을 때만 조건부 복원한다. 우리 텍스트를 쓰다가 비운 뒤 실패하면 같은 열기 구간에서 저장 내용을 되돌린다.
 - **구현됨** `crates/platform/src/capture/`: `mod.rs`가 창 단위 WGC(`wgc.rs`)를 `Capturer`로 내보내며 `SCREEN_LEVEL = false`다. `hdr.rs`의 `hdr_active`는 HDR을 조회한다. P0-3 소유자 결정으로 다른 세 방식과 `capture_compare` 예제는 제거했다. `crates/core/src/detect.rs`의 `search_region`·`find`·`CalibrationEntry::is_valid`는 비교 영역·이미지 비교·맥락 유효성을 맡는다. `hook/thread.rs`·`hook/wheel.rs`는 휠 제한, 게임 휠 차단, 종료 조건을 맡는다.
 - WGC는 스레드별 WinRT 초기화와 별도로 프로세스 수명의 MTA 사용 참조를 한 번 유지한다. 캡처 스레드 종료가 비동기 캡처 작업과 전역 팩터리 캐시보다 먼저 런타임을 내리지 않도록 한다. 화면 시험은 비대칭 무늬의 비영점 영역과 대기 뒤 변경 내용을 검사하며, 실제 클립보드 시험과 구분해 명시적으로 실행한다.
-- **계획** `translation_marks.rs`: Phase 3 번역 상태. `slot_screen.rs`, `regex_menu.rs`: Phase 4. `tree_view.rs`, `gem_links.rs`: Phase 5. 패시브 트리 보정은 저장할 수 있지만 Phase 5 전까지 감지에 사용하지 않는다. 저장 화면 비교 시험(계획 Task 5)은 소유자 표본 선정 전이라 아직 없다.
+- **계획** `slot_screen.rs`, `regex_menu.rs`: Phase 4. `tree_view.rs`, `gem_links.rs`: Phase 5. 번역 상태 파일·UI 계획은 소유자 결정(2026-11-17)으로 삭제했으며 한국어 가이드는 1막 초안 소유자 확인 대기다. 패시브 트리 보정은 저장할 수 있지만 Phase 5 전까지 감지에 사용하지 않는다. 저장 화면 비교 시험(계획 Task 5)은 소유자 표본 선정 전이라 아직 없다.
 - **구현됨** `crates/platform/src/window.rs`: Win32 창 스타일·표시·배치. `WindowMode`(`Passive`/`Interactive`), `adopt`, `set_mode`, `place`(미루기 대기열), `has_deferred`, `flush_deferred`, `forget`, `show`, `hide`, `exclude_from_capture`. `adopt`의 DWM 테두리·모서리 속성은 Windows 11 전용이라 실패해도 로그만 남기고 이어간다. 같은 크레이트의 `hook/`(저수준 키 훅과 판정 전달), `game.rs`(`find_game`, `client_rect`, `dpi_scale`, `is_alive`, `foreground_pid`), `dpi.rs`(`enable_per_monitor_v2`, `is_per_monitor_v2`), `instance.rs`, `elevation.rs`, `diag.rs`, `keys.rs`. `core`는 GPUI/Win32에 의존하지 않고, `app`만 GPUI, `platform`만 `windows`를 사용한다.
 - **구현됨** `crates/core/src/geometry.rs`: `PhysicalRect`, `LogicalRect`, `to_logical`, `to_physical`, `clamp_into`. `settings.rs`(`Settings::parse`, `Hotkey`, `DEFAULT_SETTINGS_TOML`), `input/`(`KeyMachine`, 대응표)도 `core`에 있다.
 - **구현됨** `crates/app/examples/overlay_check.rs`: Phase 0 점검 도구. 점검 3·4·6·7과 DPI 인식 확인을 자동 출력하며, 한국어 글자 표시 점검 8은 눈으로 본다. `crates/platform/examples/hook_check.rs`: 키 훅 진단 도구(P0-2). 두 도구를 통합한 구현은 없고, 자동 검사 범위를 넘어 통과를 주장하지 않는다.
@@ -182,7 +185,7 @@
 
 ## 7. 발견한 불일치와 복사하면 안 되는 부분
 
-기존 설계와 제품 코드는 이번 문서 작업에서 수정하지 않았다. 구현 시 아래를 해소한다.
+아래는 초기 문서 조사에서 발견한 차이다. Phase 3의 현재 구현·설계 갱신은 §2 코드 지도에 반영했으며, 아래 나머지 항목은 해당 기능을 고칠 때 대조한다.
 
 - **설계의 package 이름:** 설계의 CI 예시는 `-p exile-gpui`, Phase 0 예시는 `-p exile-app`이다. 실제 package는 `exile-app`이고 `[[bin]] name = "exile-gpui"`는 bin 이름이다. 설계의 `-p exile-gpui` 예시는 쓰지 않는다.
 - **설계의 창 반환형:** `open_overlay(...) -> WindowHandle`는 의사 서명이다. 실제 API는 루트 타입 인자가 있는 `WindowHandle<V>`다.
