@@ -455,6 +455,326 @@
           ]
         }
       ]
+    },
+    "a1q4": {
+      "quest": "a1q4",
+      "npcs": [
+        "Metadata/NPC/Act1/Tarkleigh"
+      ],
+      "choices": [
+        {
+          "gem": "Metadata/Items/Gems/SkillGemFlameTotem",
+          "classes": [
+            "Metadata/Characters/StrInt/StrInt"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SkillGemFlameWall",
+          "classes": [
+            "Metadata/Characters/Int/Int",
+            "Metadata/Characters/StrInt/StrInt"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SkillGemOrbOfStorms",
+          "classes": [
+            "Metadata/Characters/DexInt/DexInt",
+            "Metadata/Characters/Int/Int"
+          ]
+        }
+      ]
+    },
+    "a1q4b": {
+      "quest": "a1q4",
+      "npcs": [
+        "Metadata/NPC/Act1/Tarkleigh"
+      ],
+      "choices": [
+        {
+          "gem": "Metadata/Items/Gems/SkillGemFrostblink",
+          "classes": [
+            "Metadata/Characters/DexInt/DexInt",
+            "Metadata/Characters/Int/Int",
+            "Metadata/Characters/StrDexInt/StrDexInt",
+            "Metadata/Characters/StrInt/StrInt"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SkillGemShieldCharge",
+          "classes": [
+            "Metadata/Characters/Str/Str",
+            "Metadata/Characters/StrDex/StrDex",
+            "Metadata/Characters/StrDexInt/StrDexInt",
+            "Metadata/Characters/StrInt/StrInt"
+          ]
+        }
+      ]
+    },
+    "a1q5b": {
+      "quest": "a1q5",
+      "npcs": [
+        "Metadata/NPC/Act1/Nessa"
+      ],
+      "choices": [
+        {
+          "gem": "Metadata/Items/Gems/SupportGemArcaneSurge",
+          "classes": [
+            "Metadata/Characters/StrDexInt/StrDexInt",
+            "Metadata/Characters/StrInt/StrInt"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SupportGemOnslaught",
+          "classes": [
+            "Metadata/Characters/DexInt/DexInt",
+            "Metadata/Characters/Str/Str",
+            "Metadata/Characters/StrDex/StrDex",
+            "Metadata/Characters/StrDexInt/StrDexInt"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SupportGemStormBarrier",
+          "classes": [
+            "Metadata/Characters/DexInt/DexInt",
+            "Metadata/Characters/Int/Int",
+            "Metadata/Characters/StrInt/StrInt"
+          ]
+        }
+      ]
+    },
+    "a2q4": {
+      "quest": "a2q4",
+      "npcs": [
+        "Metadata/NPC/Act2/Silk"
+      ],
+      "choices": [
+        {
+          "gem": "Metadata/Items/Gems/SupportGemSacredWisps",
+          "classes": [
+            "Metadata/Characters/Int/Int"
+          ]
+        }
+      ]
+    },
+    "a2q6": {
+      "quest": "a2q6",
+      "npcs": [
+        "Metadata/NPC/Act2/Greust"
+      ],
+      "choices": [
+        {
+          "gem": "Metadata/Items/Gems/SkillGemArcticArmour",
+          "classes": [
+            "Metadata/Characters/Dex/Dex",
+            "Metadata/Characters/DexInt/DexInt",
+            "Metadata/Characters/Int/Int",
+            "Metadata/Characters/StrDexInt/StrDexInt"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SkillGemBloodRage",
+          "classes": [
+            "Metadata/Characters/Dex/Dex",
+            "Metadata/Characters/DexInt/DexInt",
+            "Metadata/Characters/StrDex/StrDex"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SkillGemCriticalWeakness",
+          "classes": [
+            "Metadata/Characters/DexInt/DexInt"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SkillGemFleshAndStone",
+          "classes": [
+            "Metadata/Characters/StrDex/StrDex"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SkillGemHeraldOfIce",
+          "classes": [
+            "Metadata/Characters/Dex/Dex",
+            "Metadata/Characters/DexInt/DexInt",
+            "Metadata/Characters/Int/Int",
+            "Metadata/Characters/Str/Str",
+            "Metadata/Characters/StrDex/StrDex",
+            "Metadata/Characters/StrDexInt/StrDexInt",
+            "Metadata/Characters/StrInt/StrInt"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SkillGemHeraldOfThunder",
+          "classes": [
+            "Metadata/Characters/Dex/Dex",
+            "Metadata/Characters/DexInt/DexInt",
+            "Metadata/Characters/Int/Int",
+            "Metadata/Characters/Str/Str",
+            "Metadata/Characters/StrDex/StrDex",
+            "Metadata/Characters/StrDexInt/StrDexInt",
+            "Metadata/Characters/StrInt/StrInt"
+          ]
+        }
+      ]
+    },
+    "a3q1": {
+      "quest": "a3q1",
+      "npcs": [
+        "Metadata/NPC/Act3/Maramoa"
+      ],
+      "choices": [
+        {
+          "gem": "Metadata/Items/Gems/SkillGemDiscipline",
+          "classes": [
+            "Metadata/Characters/Int/Int"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SkillGemElementalWeakness",
+          "classes": [
+            "Metadata/Characters/DexInt/DexInt",
+            "Metadata/Characters/Int/Int",
+            "Metadata/Characters/StrDexInt/StrDexInt",
+            "Metadata/Characters/StrInt/StrInt"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SkillGemFrostbite",
+          "classes": [
+            "Metadata/Characters/DexInt/DexInt",
+            "Metadata/Characters/Int/Int",
+            "Metadata/Characters/StrDexInt/StrDexInt",
+            "Metadata/Characters/StrInt/StrInt"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SkillGemPunishment",
+          "classes": [
+            "Metadata/Characters/Str/Str",
+            "Metadata/Characters/StrDexInt/StrDexInt",
+            "Metadata/Characters/StrInt/StrInt"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SkillGemPurity",
+          "classes": [
+            "Metadata/Characters/Int/Int"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SkillGemSpellDamageAura",
+          "classes": [
+            "Metadata/Characters/Int/Int",
+            "Metadata/Characters/StrDexInt/StrDexInt",
+            "Metadata/Characters/StrInt/StrInt"
+          ]
+        }
+      ]
+    },
+    "a3q12": {
+      "quest": "a3q12",
+      "npcs": [
+        "Metadata/NPC/Act3/Siosa"
+      ],
+      "choices": [
+        {
+          "gem": "Metadata/Items/Gems/SupportGemFocusedChannelling",
+          "classes": [
+            "Metadata/Characters/DexInt/DexInt",
+            "Metadata/Characters/Int/Int"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SupportGemFrenzyChargeOnSlayingFrozenEnemy",
+          "classes": [
+            "Metadata/Characters/Dex/Dex",
+            "Metadata/Characters/DexInt/DexInt",
+            "Metadata/Characters/StrDexInt/StrDexInt"
+          ]
+        }
+      ]
+    },
+    "a4q1": {
+      "quest": "a4q1",
+      "npcs": [
+        "Metadata/NPC/Act4/DiallaTownWithered"
+      ],
+      "choices": [
+        {
+          "gem": "Metadata/Items/Gems/SkillGemArcanistBrand",
+          "classes": [
+            "Metadata/Characters/StrInt/StrInt"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SupportGemGreaterMultipleProjectiles",
+          "classes": [
+            "Metadata/Characters/Dex/Dex",
+            "Metadata/Characters/DexInt/DexInt",
+            "Metadata/Characters/Int/Int",
+            "Metadata/Characters/Str/Str",
+            "Metadata/Characters/StrDex/StrDex",
+            "Metadata/Characters/StrDexInt/StrDexInt",
+            "Metadata/Characters/StrInt/StrInt"
+          ]
+        }
+      ]
+    },
+    "a4q2": {
+      "quest": "a4q2",
+      "npcs": [
+        "Metadata/NPC/Act4/Oyun"
+      ],
+      "choices": [
+        {
+          "gem": "Metadata/Items/Gems/SkillGemSummonFlameGolem",
+          "classes": [
+            "Metadata/Characters/Dex/Dex",
+            "Metadata/Characters/DexInt/DexInt",
+            "Metadata/Characters/Int/Int",
+            "Metadata/Characters/Str/Str",
+            "Metadata/Characters/StrDex/StrDex",
+            "Metadata/Characters/StrDexInt/StrDexInt",
+            "Metadata/Characters/StrInt/StrInt"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SkillGemSummonIceGolem",
+          "classes": [
+            "Metadata/Characters/Dex/Dex",
+            "Metadata/Characters/DexInt/DexInt",
+            "Metadata/Characters/Int/Int",
+            "Metadata/Characters/Str/Str",
+            "Metadata/Characters/StrDex/StrDex",
+            "Metadata/Characters/StrDexInt/StrDexInt",
+            "Metadata/Characters/StrInt/StrInt"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SkillGemSummonLightningGolem",
+          "classes": [
+            "Metadata/Characters/Dex/Dex",
+            "Metadata/Characters/DexInt/DexInt",
+            "Metadata/Characters/Int/Int",
+            "Metadata/Characters/Str/Str",
+            "Metadata/Characters/StrDex/StrDex",
+            "Metadata/Characters/StrDexInt/StrDexInt",
+            "Metadata/Characters/StrInt/StrInt"
+          ]
+        },
+        {
+          "gem": "Metadata/Items/Gems/SkillGemSummonRockGolem",
+          "classes": [
+            "Metadata/Characters/Dex/Dex",
+            "Metadata/Characters/DexInt/DexInt",
+            "Metadata/Characters/Int/Int",
+            "Metadata/Characters/Str/Str",
+            "Metadata/Characters/StrDex/StrDex",
+            "Metadata/Characters/StrDexInt/StrDexInt",
+            "Metadata/Characters/StrInt/StrInt"
+          ]
+        }
+      ]
     }
   }
 }

@@ -49,10 +49,21 @@ fn loads_mini_pack() {
     assert_eq!(town.ko, "라이온아이 초소");
     assert_eq!(town.act, 1);
     assert!(town.is_town);
-    assert!(pack.vendor.is_none());
+    let vendor = pack.vendor.as_ref().unwrap();
+    assert_eq!(vendor.rewards.len(), 122);
+    assert_eq!(vendor.unresolved.len(), 2);
+    assert_eq!(vendor.license, "CC BY-NC-SA 3.0");
+    assert_eq!(pack.meta.wiki_fetched_at.as_deref(), Some(vendor.fetched_at.as_str()));
     assert!(pack.tree_index.is_none());
     assert!(pack.orbits.is_none());
     assert_eq!(pack.patch().unwrap().to_string(), "3.29.3.4");
+}
+
+#[test]
+fn missing_vendor_remains_optional() {
+    let t = Temp::new("missing_vendor_remains_optional");
+    fs::remove_dir_all(t.0.join("vendor")).unwrap();
+    assert!(DataPack::load(&t.0).unwrap().vendor.is_none());
 }
 
 #[test]
@@ -192,5 +203,9 @@ fn fixture_files_are_canonical() {
     check(
         "game/quest_rewards.json",
         serde_json::to_string_pretty(&pack.quest_rewards).unwrap(),
+    );
+    check(
+        "vendor/vendor_rewards.ko.json",
+        serde_json::to_string_pretty(pack.vendor.as_ref().unwrap()).unwrap(),
     );
 }

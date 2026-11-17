@@ -1,0 +1,6 @@
+Source: Path of Exile Wiki — https://www.poewiki.net/w/api.php
+License: Creative Commons Attribution-NonCommercial-ShareAlike 3.0 Unported (CC BY-NC-SA 3.0)
+Original license: https://creativecommons.org/licenses/by-nc-sa/3.0/legalcode
+Wiki Copyrights: https://www.poewiki.net/wiki/Project:Copyrights
+Fetched at: 2026-11-17T15:13:16Z
+Transformation: Cargo vendor_rewards/items join; metadata/title gem matching; Character class-code mapping; quest/NPC resolution; approved exceptions. Korean names remain in game/names.json. Unresolved rows and skipped-rule counts are recorded in report.json.

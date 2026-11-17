@@ -1,4 +1,14 @@
 {
+  "Metadata/Items/Gems/SkillGemArcanistBrand": {
+    "support": false,
+    "vaal": false,
+    "required_level": 38
+  },
+  "Metadata/Items/Gems/SkillGemArcticArmour": {
+    "support": false,
+    "vaal": false,
+    "required_level": 16
+  },
   "Metadata/Items/Gems/SkillGemBlight": {
     "support": false,
     "vaal": false,
@@ -8,6 +18,11 @@
     "support": false,
     "vaal": false,
     "required_level": 10
+  },
+  "Metadata/Items/Gems/SkillGemBloodRage": {
+    "support": false,
+    "vaal": false,
+    "required_level": 16
   },
   "Metadata/Items/Gems/SkillGemBoneLance": {
     "support": false,
@@ -34,6 +49,21 @@
     "vaal": false,
     "required_level": 10
   },
+  "Metadata/Items/Gems/SkillGemCriticalWeakness": {
+    "support": false,
+    "vaal": false,
+    "required_level": 16
+  },
+  "Metadata/Items/Gems/SkillGemDiscipline": {
+    "support": false,
+    "vaal": false,
+    "required_level": 24
+  },
+  "Metadata/Items/Gems/SkillGemElementalWeakness": {
+    "support": false,
+    "vaal": false,
+    "required_level": 24
+  },
   "Metadata/Items/Gems/SkillGemEnduringCry": {
     "support": false,
     "vaal": false,
@@ -54,6 +84,21 @@
     "vaal": false,
     "required_level": 10
   },
+  "Metadata/Items/Gems/SkillGemFlameTotem": {
+    "support": false,
+    "vaal": false,
+    "required_level": 5
+  },
+  "Metadata/Items/Gems/SkillGemFlameWall": {
+    "support": false,
+    "vaal": false,
+    "required_level": 5
+  },
+  "Metadata/Items/Gems/SkillGemFleshAndStone": {
+    "support": false,
+    "vaal": false,
+    "required_level": 16
+  },
   "Metadata/Items/Gems/SkillGemFreezingPulse": {
     "support": false,
     "vaal": false,
@@ -69,6 +114,16 @@
     "vaal": false,
     "required_level": 5
   },
+  "Metadata/Items/Gems/SkillGemFrostbite": {
+    "support": false,
+    "vaal": false,
+    "required_level": 24
+  },
+  "Metadata/Items/Gems/SkillGemFrostblink": {
+    "support": false,
+    "vaal": false,
+    "required_level": 5
+  },
   "Metadata/Items/Gems/SkillGemGlacialHammer": {
     "support": false,
     "vaal": false,
@@ -78,6 +133,16 @@
     "support": false,
     "vaal": false,
     "required_level": 5
+  },
+  "Metadata/Items/Gems/SkillGemHeraldOfIce": {
+    "support": false,
+    "vaal": false,
+    "required_level": 16
+  },
+  "Metadata/Items/Gems/SkillGemHeraldOfThunder": {
+    "support": false,
+    "vaal": false,
+    "required_level": 16
   },
   "Metadata/Items/Gems/SkillGemIceShot": {
     "support": false,
@@ -129,10 +194,20 @@
     "vaal": false,
     "required_level": 5
   },
+  "Metadata/Items/Gems/SkillGemNewArcticArmour": {
+    "support": false,
+    "vaal": false,
+    "required_level": 16
+  },
   "Metadata/Items/Gems/SkillGemNewPhaseRun": {
     "support": false,
     "vaal": false,
     "required_level": 34
+  },
+  "Metadata/Items/Gems/SkillGemOrbOfStorms": {
+    "support": false,
+    "vaal": false,
+    "required_level": 5
   },
   "Metadata/Items/Gems/SkillGemPerforate": {
     "support": false,
@@ -149,10 +224,25 @@
     "vaal": false,
     "required_level": 5
   },
+  "Metadata/Items/Gems/SkillGemPowerSiphon": {
+    "support": false,
+    "vaal": false,
+    "required_level": 12
+  },
   "Metadata/Items/Gems/SkillGemPrecision": {
     "support": false,
     "vaal": false,
     "required_level": 10
+  },
+  "Metadata/Items/Gems/SkillGemPunishment": {
+    "support": false,
+    "vaal": false,
+    "required_level": 24
+  },
+  "Metadata/Items/Gems/SkillGemPurity": {
+    "support": false,
+    "vaal": false,
+    "required_level": 24
   },
   "Metadata/Items/Gems/SkillGemRaiseZombie": {
     "support": false,
@@ -163,6 +253,11 @@
     "support": false,
     "vaal": false,
     "required_level": 5
+  },
+  "Metadata/Items/Gems/SkillGemShieldCharge": {
+    "support": false,
+    "vaal": false,
+    "required_level": 4
   },
   "Metadata/Items/Gems/SkillGemShieldCrush": {
     "support": false,
@@ -189,6 +284,11 @@
     "vaal": false,
     "required_level": 10
   },
+  "Metadata/Items/Gems/SkillGemSpellDamageAura": {
+    "support": false,
+    "vaal": false,
+    "required_level": 24
+  },
   "Metadata/Items/Gems/SkillGemSplitArrow": {
     "support": false,
     "vaal": false,
@@ -204,10 +304,35 @@
     "vaal": false,
     "required_level": 5
   },
+  "Metadata/Items/Gems/SkillGemSummonFlameGolem": {
+    "support": false,
+    "vaal": false,
+    "required_level": 34
+  },
+  "Metadata/Items/Gems/SkillGemSummonIceGolem": {
+    "support": false,
+    "vaal": false,
+    "required_level": 34
+  },
+  "Metadata/Items/Gems/SkillGemSummonLightningGolem": {
+    "support": false,
+    "vaal": false,
+    "required_level": 34
+  },
+  "Metadata/Items/Gems/SkillGemSummonRockGolem": {
+    "support": false,
+    "vaal": false,
+    "required_level": 34
+  },
   "Metadata/Items/Gems/SkillGemSummonSkeletons": {
     "support": false,
     "vaal": false,
     "required_level": 10
+  },
+  "Metadata/Items/Gems/SkillGemTempestShield": {
+    "support": false,
+    "vaal": false,
+    "required_level": 16
   },
   "Metadata/Items/Gems/SkillGemVitality": {
     "support": false,
@@ -218,6 +343,11 @@
     "support": false,
     "vaal": false,
     "required_level": 10
+  },
+  "Metadata/Items/Gems/SkillGemWinterOrb": {
+    "support": false,
+    "vaal": false,
+    "required_level": 28
   },
   "Metadata/Items/Gems/SkillGemWither": {
     "support": false,
@@ -243,6 +373,11 @@
     "support": true,
     "vaal": false,
     "required_level": 8
+  },
+  "Metadata/Items/Gems/SupportGemArcaneSurge": {
+    "support": true,
+    "vaal": false,
+    "required_level": 5
   },
   "Metadata/Items/Gems/SupportGemArrowNova": {
     "support": true,
@@ -270,6 +405,31 @@
     "required_level": 8
   },
   "Metadata/Items/Gems/SupportGemFlamewood": {
+    "support": true,
+    "vaal": false,
+    "required_level": 8
+  },
+  "Metadata/Items/Gems/SupportGemFocusedChannelling": {
+    "support": true,
+    "vaal": false,
+    "required_level": 31
+  },
+  "Metadata/Items/Gems/SupportGemFrenzyChargeOnSlayingFrozenEnemy": {
+    "support": true,
+    "vaal": false,
+    "required_level": 31
+  },
+  "Metadata/Items/Gems/SupportGemGreaterMultipleProjectiles": {
+    "support": true,
+    "vaal": false,
+    "required_level": 38
+  },
+  "Metadata/Items/Gems/SupportGemIncreasedCriticalDamage": {
+    "support": true,
+    "vaal": false,
+    "required_level": 18
+  },
+  "Metadata/Items/Gems/SupportGemIncreasedCriticalStrikes": {
     "support": true,
     "vaal": false,
     "required_level": 8
@@ -313,6 +473,41 @@
     "support": true,
     "vaal": false,
     "required_level": 8
+  },
+  "Metadata/Items/Gems/SupportGemOnslaught": {
+    "support": true,
+    "vaal": false,
+    "required_level": 5
+  },
+  "Metadata/Items/Gems/SupportGemPowerChargeOnCrit": {
+    "support": true,
+    "vaal": false,
+    "required_level": 18
+  },
+  "Metadata/Items/Gems/SupportGemPrismaticBurst": {
+    "support": true,
+    "vaal": false,
+    "required_level": 5
+  },
+  "Metadata/Items/Gems/SupportGemReducedMana": {
+    "support": true,
+    "vaal": false,
+    "required_level": 31
+  },
+  "Metadata/Items/Gems/SupportGemSacredWisps": {
+    "support": true,
+    "vaal": false,
+    "required_level": 18
+  },
+  "Metadata/Items/Gems/SupportGemScornfulHerald": {
+    "support": true,
+    "vaal": false,
+    "required_level": 72
+  },
+  "Metadata/Items/Gems/SupportGemStormBarrier": {
+    "support": true,
+    "vaal": false,
+    "required_level": 5
   },
   "Metadata/Items/Gems/SupportGemUnboundAilments": {
     "support": true,

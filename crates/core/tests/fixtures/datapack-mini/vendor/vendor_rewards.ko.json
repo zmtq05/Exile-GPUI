@@ -1,0 +1,1035 @@
+{
+  "source": "https://www.poewiki.net/w/api.php",
+  "license": "CC BY-NC-SA 3.0",
+  "fetched_at": "2026-11-17T15:13:16Z",
+  "rewards": [
+    {
+      "gem": "Metadata/Items/Gems/SupportGemArcaneSurge",
+      "quest": "a1q1",
+      "npc": "Metadata/NPC/Act1/Nessa",
+      "act": 1,
+      "classes": [
+        "Metadata/Characters/Int/Int"
+      ]
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemKineticBolt",
+      "quest": "a1q1",
+      "npc": "Metadata/NPC/Act1/Nessa",
+      "act": 1,
+      "classes": [
+        "Metadata/Characters/Dex/Dex",
+        "Metadata/Characters/DexInt/DexInt",
+        "Metadata/Characters/Int/Int",
+        "Metadata/Characters/StrDexInt/StrDexInt"
+      ]
+    },
+    {
+      "gem": "Metadata/Items/Gems/SupportGemOnslaught",
+      "quest": "a1q1",
+      "npc": "Metadata/NPC/Act1/Nessa",
+      "act": 1,
+      "classes": [
+        "Metadata/Characters/Dex/Dex"
+      ]
+    },
+    {
+      "gem": "Metadata/Items/Gems/SupportGemAddedColdDamage",
+      "quest": "a1q2",
+      "npc": "Metadata/NPC/Act1/Nessa",
+      "act": 1,
+      "classes": [
+        "Metadata/Characters/Dex/Dex",
+        "Metadata/Characters/DexInt/DexInt",
+        "Metadata/Characters/Int/Int",
+        "Metadata/Characters/StrDexInt/StrDexInt"
+      ]
+    },
+    {
+      "gem": "Metadata/Items/Gems/SupportGemAddedLightningDamage",
+      "quest": "a1q2",
+      "npc": "Metadata/NPC/Act1/Nessa",
+      "act": 1,
+      "classes": [
+        "Metadata/Characters/DexInt/DexInt",
+        "Metadata/Characters/Int/Int",
+        "Metadata/Characters/StrDexInt/StrDexInt",
+        "Metadata/Characters/StrInt/StrInt"
+      ]
+    },
+    {
+      "gem": "Metadata/Items/Gems/SupportGemFasterAttack",
+      "quest": "a1q2",
+      "npc": "Metadata/NPC/Act1/Nessa",
+      "act": 1,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemFlameDash",
+      "quest": "a1q2",
+      "npc": "Metadata/NPC/Act1/Nessa",
+      "act": 1,
+      "classes": [
+        "Metadata/Characters/DexInt/DexInt",
+        "Metadata/Characters/Int/Int",
+        "Metadata/Characters/StrDexInt/StrDexInt",
+        "Metadata/Characters/StrInt/StrInt"
+      ]
+    },
+    {
+      "gem": "Metadata/Items/Gems/SupportGemIncreasedCriticalStrikes",
+      "quest": "a1q2",
+      "npc": "Metadata/NPC/Act1/Nessa",
+      "act": 1,
+      "classes": [
+        "Metadata/Characters/Dex/Dex",
+        "Metadata/Characters/DexInt/DexInt",
+        "Metadata/Characters/Int/Int",
+        "Metadata/Characters/StrDexInt/StrDexInt"
+      ]
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemPrecision",
+      "quest": "a1q2",
+      "npc": "Metadata/NPC/Act1/Nessa",
+      "act": 1,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemPowerSiphon",
+      "quest": "a1q3",
+      "npc": "Metadata/NPC/Act1/Nessa",
+      "act": 1,
+      "classes": [
+        "Metadata/Characters/DexInt/DexInt",
+        "Metadata/Characters/Int/Int",
+        "Metadata/Characters/StrDexInt/StrDexInt"
+      ]
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemFlameWall",
+      "quest": "a1q4",
+      "npc": "Metadata/NPC/Act1/Nessa",
+      "act": 1,
+      "classes": [
+        "Metadata/Characters/DexInt/DexInt",
+        "Metadata/Characters/Int/Int",
+        "Metadata/Characters/StrDexInt/StrDexInt",
+        "Metadata/Characters/StrInt/StrInt"
+      ]
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemFrostblink",
+      "quest": "a1q4",
+      "npc": "Metadata/NPC/Act1/Nessa",
+      "act": 1,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemFlameTotem",
+      "quest": "a1q4",
+      "npc": "Metadata/NPC/Act1/Nessa",
+      "act": 1,
+      "classes": [
+        "Metadata/Characters/Int/Int",
+        "Metadata/Characters/Str/Str",
+        "Metadata/Characters/StrInt/StrInt"
+      ]
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemOrbOfStorms",
+      "quest": "a1q4",
+      "npc": "Metadata/NPC/Act1/Nessa",
+      "act": 1,
+      "classes": [
+        "Metadata/Characters/DexInt/DexInt",
+        "Metadata/Characters/Int/Int",
+        "Metadata/Characters/StrDexInt/StrDexInt",
+        "Metadata/Characters/StrInt/StrInt"
+      ]
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemShieldCharge",
+      "quest": "a1q4",
+      "npc": "Metadata/NPC/Act1/Nessa",
+      "act": 1,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SupportGemArcaneSurge",
+      "quest": "a1q5",
+      "npc": "Metadata/NPC/Act1/Nessa",
+      "act": 1,
+      "classes": [
+        "Metadata/Characters/DexInt/DexInt",
+        "Metadata/Characters/StrDexInt/StrDexInt",
+        "Metadata/Characters/StrInt/StrInt"
+      ]
+    },
+    {
+      "gem": "Metadata/Items/Gems/SupportGemStormBarrier",
+      "quest": "a1q5",
+      "npc": "Metadata/NPC/Act1/Nessa",
+      "act": 1,
+      "classes": [
+        "Metadata/Characters/DexInt/DexInt",
+        "Metadata/Characters/Int/Int",
+        "Metadata/Characters/StrDexInt/StrDexInt",
+        "Metadata/Characters/StrInt/StrInt"
+      ]
+    },
+    {
+      "gem": "Metadata/Items/Gems/SupportGemOnslaught",
+      "quest": "a1q5",
+      "npc": "Metadata/NPC/Act1/Nessa",
+      "act": 1,
+      "classes": [
+        "Metadata/Characters/Dex/Dex",
+        "Metadata/Characters/DexInt/DexInt",
+        "Metadata/Characters/Str/Str",
+        "Metadata/Characters/StrDex/StrDex",
+        "Metadata/Characters/StrDexInt/StrDexInt"
+      ]
+    },
+    {
+      "gem": "Metadata/Items/Gems/SupportGemPrismaticBurst",
+      "quest": "a1q5",
+      "npc": "Metadata/NPC/Act1/Nessa",
+      "act": 1,
+      "classes": [
+        "Metadata/Characters/DexInt/DexInt",
+        "Metadata/Characters/Int/Int",
+        "Metadata/Characters/StrDexInt/StrDexInt",
+        "Metadata/Characters/StrInt/StrInt"
+      ]
+    },
+    {
+      "gem": "Metadata/Items/Gems/SupportGemIncreasedCriticalDamage",
+      "quest": "a2q4",
+      "npc": "Metadata/NPC/Act2/Yeena",
+      "act": 2,
+      "classes": [
+        "Metadata/Characters/Dex/Dex",
+        "Metadata/Characters/DexInt/DexInt",
+        "Metadata/Characters/Int/Int",
+        "Metadata/Characters/StrDexInt/StrDexInt"
+      ]
+    },
+    {
+      "gem": "Metadata/Items/Gems/SupportGemPowerChargeOnCrit",
+      "quest": "a2q4",
+      "npc": "Metadata/NPC/Act2/Yeena",
+      "act": 2,
+      "classes": [
+        "Metadata/Characters/Dex/Dex",
+        "Metadata/Characters/DexInt/DexInt",
+        "Metadata/Characters/Int/Int",
+        "Metadata/Characters/StrDexInt/StrDexInt"
+      ]
+    },
+    {
+      "gem": "Metadata/Items/Gems/SupportGemSacredWisps",
+      "quest": "a2q4",
+      "npc": "Metadata/NPC/Act2/Yeena",
+      "act": 2,
+      "classes": [
+        "Metadata/Characters/Dex/Dex",
+        "Metadata/Characters/Int/Int",
+        "Metadata/Characters/StrDexInt/StrDexInt",
+        "Metadata/Characters/StrInt/StrInt"
+      ]
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemArcticArmour",
+      "quest": "a2q6",
+      "npc": "Metadata/NPC/Act2/Yeena",
+      "act": 2,
+      "classes": [
+        "Metadata/Characters/Dex/Dex",
+        "Metadata/Characters/DexInt/DexInt",
+        "Metadata/Characters/Int/Int",
+        "Metadata/Characters/StrDex/StrDex",
+        "Metadata/Characters/StrDexInt/StrDexInt",
+        "Metadata/Characters/StrInt/StrInt"
+      ]
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemCriticalWeakness",
+      "quest": "a2q6",
+      "npc": "Metadata/NPC/Act2/Yeena",
+      "act": 2,
+      "classes": [
+        "Metadata/Characters/Dex/Dex",
+        "Metadata/Characters/DexInt/DexInt",
+        "Metadata/Characters/StrDex/StrDex",
+        "Metadata/Characters/StrDexInt/StrDexInt"
+      ]
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemBloodRage",
+      "quest": "a2q6",
+      "npc": "Metadata/NPC/Act2/Yeena",
+      "act": 2,
+      "classes": [
+        "Metadata/Characters/Dex/Dex",
+        "Metadata/Characters/DexInt/DexInt",
+        "Metadata/Characters/Str/Str",
+        "Metadata/Characters/StrDex/StrDex",
+        "Metadata/Characters/StrDexInt/StrDexInt"
+      ]
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemFleshAndStone",
+      "quest": "a2q6",
+      "npc": "Metadata/NPC/Act2/Yeena",
+      "act": 2,
+      "classes": [
+        "Metadata/Characters/Str/Str",
+        "Metadata/Characters/StrDex/StrDex",
+        "Metadata/Characters/StrDexInt/StrDexInt"
+      ]
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemHeraldOfIce",
+      "quest": "a2q6",
+      "npc": "Metadata/NPC/Act2/Yeena",
+      "act": 2,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemHeraldOfThunder",
+      "quest": "a2q6",
+      "npc": "Metadata/NPC/Act2/Yeena",
+      "act": 2,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemTempestShield",
+      "quest": "a2q6",
+      "npc": "Metadata/NPC/Act2/Yeena",
+      "act": 2,
+      "classes": [
+        "Metadata/Characters/DexInt/DexInt",
+        "Metadata/Characters/Int/Int",
+        "Metadata/Characters/Str/Str",
+        "Metadata/Characters/StrDex/StrDex",
+        "Metadata/Characters/StrDexInt/StrDexInt",
+        "Metadata/Characters/StrInt/StrInt"
+      ]
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemDiscipline",
+      "quest": "a3q1",
+      "npc": "Metadata/NPC/Act3/ClarissaTown",
+      "act": 3,
+      "classes": [
+        "Metadata/Characters/DexInt/DexInt",
+        "Metadata/Characters/Int/Int",
+        "Metadata/Characters/StrDexInt/StrDexInt",
+        "Metadata/Characters/StrInt/StrInt"
+      ]
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemElementalWeakness",
+      "quest": "a3q1",
+      "npc": "Metadata/NPC/Act3/ClarissaTown",
+      "act": 3,
+      "classes": [
+        "Metadata/Characters/DexInt/DexInt",
+        "Metadata/Characters/Int/Int",
+        "Metadata/Characters/StrDexInt/StrDexInt",
+        "Metadata/Characters/StrInt/StrInt"
+      ]
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemFrostbite",
+      "quest": "a3q1",
+      "npc": "Metadata/NPC/Act3/ClarissaTown",
+      "act": 3,
+      "classes": [
+        "Metadata/Characters/Dex/Dex",
+        "Metadata/Characters/DexInt/DexInt",
+        "Metadata/Characters/Int/Int",
+        "Metadata/Characters/StrDexInt/StrDexInt",
+        "Metadata/Characters/StrInt/StrInt"
+      ]
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemPunishment",
+      "quest": "a3q1",
+      "npc": "Metadata/NPC/Act3/ClarissaTown",
+      "act": 3,
+      "classes": [
+        "Metadata/Characters/Str/Str",
+        "Metadata/Characters/StrDex/StrDex",
+        "Metadata/Characters/StrDexInt/StrDexInt",
+        "Metadata/Characters/StrInt/StrInt"
+      ]
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemPurity",
+      "quest": "a3q1",
+      "npc": "Metadata/NPC/Act3/ClarissaTown",
+      "act": 3,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemSpellDamageAura",
+      "quest": "a3q1",
+      "npc": "Metadata/NPC/Act3/ClarissaTown",
+      "act": 3,
+      "classes": [
+        "Metadata/Characters/DexInt/DexInt",
+        "Metadata/Characters/Int/Int",
+        "Metadata/Characters/StrDexInt/StrDexInt",
+        "Metadata/Characters/StrInt/StrInt"
+      ]
+    },
+    {
+      "gem": "Metadata/Items/Gems/SupportGemAddedColdDamage",
+      "quest": "a3q12",
+      "npc": "Metadata/NPC/Act3/Siosa",
+      "act": 3,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SupportGemAddedLightningDamage",
+      "quest": "a3q12",
+      "npc": "Metadata/NPC/Act3/Siosa",
+      "act": 3,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SupportGemArcaneSurge",
+      "quest": "a3q12",
+      "npc": "Metadata/NPC/Act3/Siosa",
+      "act": 3,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemArcticArmour",
+      "quest": "a3q12",
+      "npc": "Metadata/NPC/Act3/Siosa",
+      "act": 3,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemCriticalWeakness",
+      "quest": "a3q12",
+      "npc": "Metadata/NPC/Act3/Siosa",
+      "act": 3,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemBloodRage",
+      "quest": "a3q12",
+      "npc": "Metadata/NPC/Act3/Siosa",
+      "act": 3,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemDiscipline",
+      "quest": "a3q12",
+      "npc": "Metadata/NPC/Act3/Siosa",
+      "act": 3,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemElementalWeakness",
+      "quest": "a3q12",
+      "npc": "Metadata/NPC/Act3/Siosa",
+      "act": 3,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SupportGemFasterAttack",
+      "quest": "a3q12",
+      "npc": "Metadata/NPC/Act3/Siosa",
+      "act": 3,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemFlameDash",
+      "quest": "a3q12",
+      "npc": "Metadata/NPC/Act3/Siosa",
+      "act": 3,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemFlameWall",
+      "quest": "a3q12",
+      "npc": "Metadata/NPC/Act3/Siosa",
+      "act": 3,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemFleshAndStone",
+      "quest": "a3q12",
+      "npc": "Metadata/NPC/Act3/Siosa",
+      "act": 3,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SupportGemFocusedChannelling",
+      "quest": "a3q12",
+      "npc": "Metadata/NPC/Act3/ClarissaTown",
+      "act": 3,
+      "classes": [
+        "Metadata/Characters/DexInt/DexInt",
+        "Metadata/Characters/Int/Int",
+        "Metadata/Characters/StrDexInt/StrDexInt",
+        "Metadata/Characters/StrInt/StrInt"
+      ]
+    },
+    {
+      "gem": "Metadata/Items/Gems/SupportGemFocusedChannelling",
+      "quest": "a3q12",
+      "npc": "Metadata/NPC/Act3/Siosa",
+      "act": 3,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemFrostbite",
+      "quest": "a3q12",
+      "npc": "Metadata/NPC/Act3/Siosa",
+      "act": 3,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemFrostblink",
+      "quest": "a3q12",
+      "npc": "Metadata/NPC/Act3/Siosa",
+      "act": 3,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemHeraldOfIce",
+      "quest": "a3q12",
+      "npc": "Metadata/NPC/Act3/Siosa",
+      "act": 3,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemHeraldOfThunder",
+      "quest": "a3q12",
+      "npc": "Metadata/NPC/Act3/Siosa",
+      "act": 3,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemFlameTotem",
+      "quest": "a3q12",
+      "npc": "Metadata/NPC/Act3/Siosa",
+      "act": 3,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SupportGemFrenzyChargeOnSlayingFrozenEnemy",
+      "quest": "a3q12",
+      "npc": "Metadata/NPC/Act3/ClarissaTown",
+      "act": 3,
+      "classes": [
+        "Metadata/Characters/Dex/Dex",
+        "Metadata/Characters/DexInt/DexInt",
+        "Metadata/Characters/Int/Int",
+        "Metadata/Characters/StrDex/StrDex",
+        "Metadata/Characters/StrDexInt/StrDexInt",
+        "Metadata/Characters/StrInt/StrInt"
+      ]
+    },
+    {
+      "gem": "Metadata/Items/Gems/SupportGemFrenzyChargeOnSlayingFrozenEnemy",
+      "quest": "a3q12",
+      "npc": "Metadata/NPC/Act3/Siosa",
+      "act": 3,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SupportGemIncreasedCriticalDamage",
+      "quest": "a3q12",
+      "npc": "Metadata/NPC/Act3/Siosa",
+      "act": 3,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SupportGemIncreasedCriticalStrikes",
+      "quest": "a3q12",
+      "npc": "Metadata/NPC/Act3/Siosa",
+      "act": 3,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SupportGemStormBarrier",
+      "quest": "a3q12",
+      "npc": "Metadata/NPC/Act3/Siosa",
+      "act": 3,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SupportGemReducedMana",
+      "quest": "a3q12",
+      "npc": "Metadata/NPC/Act3/ClarissaTown",
+      "act": 3,
+      "classes": [
+        "Metadata/Characters/Str/Str",
+        "Metadata/Characters/StrDex/StrDex",
+        "Metadata/Characters/StrDexInt/StrDexInt",
+        "Metadata/Characters/StrInt/StrInt"
+      ]
+    },
+    {
+      "gem": "Metadata/Items/Gems/SupportGemReducedMana",
+      "quest": "a3q12",
+      "npc": "Metadata/NPC/Act3/Siosa",
+      "act": 3,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemKineticBolt",
+      "quest": "a3q12",
+      "npc": "Metadata/NPC/Act3/Siosa",
+      "act": 3,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SupportGemOnslaught",
+      "quest": "a3q12",
+      "npc": "Metadata/NPC/Act3/Siosa",
+      "act": 3,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemOrbOfStorms",
+      "quest": "a3q12",
+      "npc": "Metadata/NPC/Act3/Siosa",
+      "act": 3,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SupportGemPowerChargeOnCrit",
+      "quest": "a3q12",
+      "npc": "Metadata/NPC/Act3/Siosa",
+      "act": 3,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemPowerSiphon",
+      "quest": "a3q12",
+      "npc": "Metadata/NPC/Act3/Siosa",
+      "act": 3,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemPrecision",
+      "quest": "a3q12",
+      "npc": "Metadata/NPC/Act3/Siosa",
+      "act": 3,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SupportGemPrismaticBurst",
+      "quest": "a3q12",
+      "npc": "Metadata/NPC/Act3/Siosa",
+      "act": 3,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemPunishment",
+      "quest": "a3q12",
+      "npc": "Metadata/NPC/Act3/Siosa",
+      "act": 3,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemPurity",
+      "quest": "a3q12",
+      "npc": "Metadata/NPC/Act3/Siosa",
+      "act": 3,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SupportGemSacredWisps",
+      "quest": "a3q12",
+      "npc": "Metadata/NPC/Act3/Siosa",
+      "act": 3,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemShieldCharge",
+      "quest": "a3q12",
+      "npc": "Metadata/NPC/Act3/Siosa",
+      "act": 3,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemTempestShield",
+      "quest": "a3q12",
+      "npc": "Metadata/NPC/Act3/Siosa",
+      "act": 3,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemWinterOrb",
+      "quest": "a3q12",
+      "npc": "Metadata/NPC/Act3/Siosa",
+      "act": 3,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemSpellDamageAura",
+      "quest": "a3q12",
+      "npc": "Metadata/NPC/Act3/Siosa",
+      "act": 3,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemWinterOrb",
+      "quest": "a3q8",
+      "npc": "Metadata/NPC/Act3/ClarissaTown",
+      "act": 3,
+      "classes": [
+        "Metadata/Characters/DexInt/DexInt",
+        "Metadata/Characters/Int/Int",
+        "Metadata/Characters/StrDexInt/StrDexInt",
+        "Metadata/Characters/StrInt/StrInt"
+      ]
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemArcanistBrand",
+      "quest": "a4q1",
+      "npc": "Metadata/NPC/Act4/PetarusVanja",
+      "act": 4,
+      "classes": [
+        "Metadata/Characters/DexInt/DexInt",
+        "Metadata/Characters/Int/Int",
+        "Metadata/Characters/StrDexInt/StrDexInt",
+        "Metadata/Characters/StrInt/StrInt"
+      ]
+    },
+    {
+      "gem": "Metadata/Items/Gems/SupportGemGreaterMultipleProjectiles",
+      "quest": "a4q1",
+      "npc": "Metadata/NPC/Act4/PetarusVanja",
+      "act": 4,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemSummonFlameGolem",
+      "quest": "a4q2",
+      "npc": "Metadata/NPC/Act4/PetarusVanja",
+      "act": 4,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemSummonIceGolem",
+      "quest": "a4q2",
+      "npc": "Metadata/NPC/Act4/PetarusVanja",
+      "act": 4,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemSummonLightningGolem",
+      "quest": "a4q2",
+      "npc": "Metadata/NPC/Act4/PetarusVanja",
+      "act": 4,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemSummonRockGolem",
+      "quest": "a4q2",
+      "npc": "Metadata/NPC/Act4/PetarusVanja",
+      "act": 4,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SupportGemAddedColdDamage",
+      "quest": "a6q4",
+      "npc": "Metadata/NPC/Act6/Lilly",
+      "act": 6,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SupportGemAddedLightningDamage",
+      "quest": "a6q4",
+      "npc": "Metadata/NPC/Act6/Lilly",
+      "act": 6,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemArcanistBrand",
+      "quest": "a6q4",
+      "npc": "Metadata/NPC/Act6/Lilly",
+      "act": 6,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemArcticArmour",
+      "quest": "a6q4",
+      "npc": "Metadata/NPC/Act6/Lilly",
+      "act": 6,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemCriticalWeakness",
+      "quest": "a6q4",
+      "npc": "Metadata/NPC/Act6/Lilly",
+      "act": 6,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemBloodRage",
+      "quest": "a6q4",
+      "npc": "Metadata/NPC/Act6/Lilly",
+      "act": 6,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemDiscipline",
+      "quest": "a6q4",
+      "npc": "Metadata/NPC/Act6/Lilly",
+      "act": 6,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemElementalWeakness",
+      "quest": "a6q4",
+      "npc": "Metadata/NPC/Act6/Lilly",
+      "act": 6,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemFlameDash",
+      "quest": "a6q4",
+      "npc": "Metadata/NPC/Act6/Lilly",
+      "act": 6,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemFlameWall",
+      "quest": "a6q4",
+      "npc": "Metadata/NPC/Act6/Lilly",
+      "act": 6,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemFleshAndStone",
+      "quest": "a6q4",
+      "npc": "Metadata/NPC/Act6/Lilly",
+      "act": 6,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SupportGemFocusedChannelling",
+      "quest": "a6q4",
+      "npc": "Metadata/NPC/Act6/Lilly",
+      "act": 6,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemFrostbite",
+      "quest": "a6q4",
+      "npc": "Metadata/NPC/Act6/Lilly",
+      "act": 6,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemFrostblink",
+      "quest": "a6q4",
+      "npc": "Metadata/NPC/Act6/Lilly",
+      "act": 6,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SupportGemGreaterMultipleProjectiles",
+      "quest": "a6q4",
+      "npc": "Metadata/NPC/Act6/Lilly",
+      "act": 6,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemHeraldOfIce",
+      "quest": "a6q4",
+      "npc": "Metadata/NPC/Act6/Lilly",
+      "act": 6,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemHeraldOfThunder",
+      "quest": "a6q4",
+      "npc": "Metadata/NPC/Act6/Lilly",
+      "act": 6,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemFlameTotem",
+      "quest": "a6q4",
+      "npc": "Metadata/NPC/Act6/Lilly",
+      "act": 6,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SupportGemFrenzyChargeOnSlayingFrozenEnemy",
+      "quest": "a6q4",
+      "npc": "Metadata/NPC/Act6/Lilly",
+      "act": 6,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SupportGemIncreasedCriticalDamage",
+      "quest": "a6q4",
+      "npc": "Metadata/NPC/Act6/Lilly",
+      "act": 6,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SupportGemIncreasedCriticalStrikes",
+      "quest": "a6q4",
+      "npc": "Metadata/NPC/Act6/Lilly",
+      "act": 6,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SupportGemStormBarrier",
+      "quest": "a6q4",
+      "npc": "Metadata/NPC/Act6/Lilly",
+      "act": 6,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SupportGemReducedMana",
+      "quest": "a6q4",
+      "npc": "Metadata/NPC/Act6/Lilly",
+      "act": 6,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemKineticBolt",
+      "quest": "a6q4",
+      "npc": "Metadata/NPC/Act6/Lilly",
+      "act": 6,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemOrbOfStorms",
+      "quest": "a6q4",
+      "npc": "Metadata/NPC/Act6/Lilly",
+      "act": 6,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SupportGemPowerChargeOnCrit",
+      "quest": "a6q4",
+      "npc": "Metadata/NPC/Act6/Lilly",
+      "act": 6,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemPowerSiphon",
+      "quest": "a6q4",
+      "npc": "Metadata/NPC/Act6/Lilly",
+      "act": 6,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemPrecision",
+      "quest": "a6q4",
+      "npc": "Metadata/NPC/Act6/Lilly",
+      "act": 6,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SupportGemPrismaticBurst",
+      "quest": "a6q4",
+      "npc": "Metadata/NPC/Act6/Lilly",
+      "act": 6,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemPunishment",
+      "quest": "a6q4",
+      "npc": "Metadata/NPC/Act6/Lilly",
+      "act": 6,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemPurity",
+      "quest": "a6q4",
+      "npc": "Metadata/NPC/Act6/Lilly",
+      "act": 6,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SupportGemSacredWisps",
+      "quest": "a6q4",
+      "npc": "Metadata/NPC/Act6/Lilly",
+      "act": 6,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemShieldCharge",
+      "quest": "a6q4",
+      "npc": "Metadata/NPC/Act6/Lilly",
+      "act": 6,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemSummonFlameGolem",
+      "quest": "a6q4",
+      "npc": "Metadata/NPC/Act6/Lilly",
+      "act": 6,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemSummonIceGolem",
+      "quest": "a6q4",
+      "npc": "Metadata/NPC/Act6/Lilly",
+      "act": 6,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemSummonLightningGolem",
+      "quest": "a6q4",
+      "npc": "Metadata/NPC/Act6/Lilly",
+      "act": 6,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemSummonRockGolem",
+      "quest": "a6q4",
+      "npc": "Metadata/NPC/Act6/Lilly",
+      "act": 6,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemTempestShield",
+      "quest": "a6q4",
+      "npc": "Metadata/NPC/Act6/Lilly",
+      "act": 6,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemWinterOrb",
+      "quest": "a6q4",
+      "npc": "Metadata/NPC/Act6/Lilly",
+      "act": 6,
+      "classes": "all"
+    },
+    {
+      "gem": "Metadata/Items/Gems/SkillGemSpellDamageAura",
+      "quest": "a6q4",
+      "npc": "Metadata/NPC/Act6/Lilly",
+      "act": 6,
+      "classes": "all"
+    }
+  ],
+  "unresolved": [
+    {
+      "wiki_page": "Arcane Link",
+      "reason": "quest=Some(\"a4q2\") act=Some(4) npc=Some(\"Petarus and Vanja\"): unmatched metadata_id: Metadata/Items/Gems/SkillGemArcaneLink"
+    },
+    {
+      "wiki_page": "Arcane Link",
+      "reason": "quest=Some(\"a6q4\") act=Some(6) npc=Some(\"Lilly Roth\"): unmatched metadata_id: Metadata/Items/Gems/SkillGemArcaneLink"
+    }
+  ]
+}

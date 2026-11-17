@@ -12,3 +12,8 @@ sha2.workspace = true
 thiserror.workspace = true
 toml.workspace = true
 unicode-normalization.workspace = true
+
+[dev-dependencies]
+base64.workspace = true
+flate2.workspace = true
+quick-xml.workspace = true

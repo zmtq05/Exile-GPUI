@@ -1,0 +1,90 @@
+[
+  {
+    "gem": "Metadata/Items/Gems/SkillGemFlameDash",
+    "source": "quest",
+    "act": 1,
+    "offer": "a1q2",
+    "npc": "Metadata/NPC/Act1/Tarkleigh",
+    "availability": "yes"
+  },
+  {
+    "gem": "Metadata/Items/Gems/SkillGemFlameTotem",
+    "source": "vendor",
+    "act": 1,
+    "offer": null,
+    "npc": "Metadata/NPC/Act1/Nessa",
+    "availability": "yes"
+  },
+  {
+    "gem": "Metadata/Items/Gems/SkillGemFlameWall",
+    "source": "quest",
+    "act": 1,
+    "offer": "a1q4",
+    "npc": "Metadata/NPC/Act1/Tarkleigh",
+    "availability": "yes"
+  },
+  {
+    "gem": "Metadata/Items/Gems/SkillGemFrostblink",
+    "source": "quest",
+    "act": 1,
+    "offer": "a1q4b",
+    "npc": "Metadata/NPC/Act1/Tarkleigh",
+    "availability": "yes"
+  },
+  {
+    "gem": "Metadata/Items/Gems/SkillGemKineticBolt",
+    "source": "quest",
+    "act": 1,
+    "offer": "a1q1",
+    "npc": "Metadata/NPC/Act1/Tarkleigh",
+    "availability": "yes"
+  },
+  {
+    "gem": "Metadata/Items/Gems/SkillGemPrecision",
+    "source": "vendor",
+    "act": 1,
+    "offer": null,
+    "npc": "Metadata/NPC/Act1/Nessa",
+    "availability": "yes"
+  },
+  {
+    "gem": "Metadata/Items/Gems/SkillGemShieldCharge",
+    "source": "vendor",
+    "act": 1,
+    "offer": null,
+    "npc": "Metadata/NPC/Act1/Nessa",
+    "availability": "yes"
+  },
+  {
+    "gem": "Metadata/Items/Gems/SupportGemAddedColdDamage",
+    "source": "vendor",
+    "act": 1,
+    "offer": null,
+    "npc": "Metadata/NPC/Act1/Nessa",
+    "availability": "yes"
+  },
+  {
+    "gem": "Metadata/Items/Gems/SupportGemAddedLightningDamage",
+    "source": "quest",
+    "act": 1,
+    "offer": "a1q2b",
+    "npc": "Metadata/NPC/Act1/Nessa",
+    "availability": "yes"
+  },
+  {
+    "gem": "Metadata/Items/Gems/SupportGemFasterAttack",
+    "source": "vendor",
+    "act": 1,
+    "offer": null,
+    "npc": "Metadata/NPC/Act1/Nessa",
+    "availability": "yes"
+  },
+  {
+    "gem": "Metadata/Items/Gems/SupportGemOnslaught",
+    "source": "vendor",
+    "act": 3,
+    "offer": null,
+    "npc": "Metadata/NPC/Act3/Siosa",
+    "availability": "yes"
+  }
+]

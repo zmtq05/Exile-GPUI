@@ -328,6 +328,36 @@
       "en": "The Root of the Problem",
       "ko": "문제의 근원",
       "act": 2
+    },
+    "a3q1": {
+      "en": "Lost in Love",
+      "ko": "떠나보낸 연인",
+      "act": 3
+    },
+    "a3q12": {
+      "en": "A Fixture of Fate",
+      "ko": "운명의 흔적",
+      "act": 3
+    },
+    "a3q8": {
+      "en": "Sever the Right Hand",
+      "ko": "오른팔 잘라내기",
+      "act": 3
+    },
+    "a4q1": {
+      "en": "The Eternal Nightmare",
+      "ko": "영원한 악몽",
+      "act": 4
+    },
+    "a4q2": {
+      "en": "Breaking the Seal",
+      "ko": "봉인 해제",
+      "act": 4
+    },
+    "a6q4": {
+      "en": "Fallen from Grace",
+      "ko": "사라진 은총",
+      "act": 6
     }
   },
   "NPCs": {
@@ -338,9 +368,57 @@
     "Metadata/NPC/Act1/Tarkleigh": {
       "en": "Tarkleigh",
       "ko": "타클레이"
+    },
+    "Metadata/NPC/Act2/Greust": {
+      "en": "Greust",
+      "ko": "그루스트"
+    },
+    "Metadata/NPC/Act2/Silk": {
+      "en": "Silk",
+      "ko": "실크"
+    },
+    "Metadata/NPC/Act2/Yeena": {
+      "en": "Yeena",
+      "ko": "이이나"
+    },
+    "Metadata/NPC/Act3/ClarissaTown": {
+      "en": "Clarissa",
+      "ko": "클라리사"
+    },
+    "Metadata/NPC/Act3/Maramoa": {
+      "en": "Maramoa",
+      "ko": "마라모아"
+    },
+    "Metadata/NPC/Act3/Siosa": {
+      "en": "Siosa",
+      "ko": "시오사"
+    },
+    "Metadata/NPC/Act4/DiallaTownWithered": {
+      "en": "Dialla",
+      "ko": "디알라"
+    },
+    "Metadata/NPC/Act4/Oyun": {
+      "en": "Oyun",
+      "ko": "오연"
+    },
+    "Metadata/NPC/Act4/PetarusVanja": {
+      "en": "Petarus and Vanja",
+      "ko": "페타루스와 반야"
+    },
+    "Metadata/NPC/Act6/Lilly": {
+      "en": "Lilly Roth",
+      "ko": "릴리 로스"
     }
   },
   "BaseItemTypes": {
+    "Metadata/Items/Gems/SkillGemArcanistBrand": {
+      "en": "Arcanist Brand",
+      "ko": "신비학자 낙인"
+    },
+    "Metadata/Items/Gems/SkillGemArcticArmour": {
+      "en": "Arctic Armour",
+      "ko": "한기의 방어구"
+    },
     "Metadata/Items/Gems/SkillGemBlight": {
       "en": "Blight",
       "ko": "황폐"
@@ -348,6 +426,10 @@
     "Metadata/Items/Gems/SkillGemBlinkArrow": {
       "en": "Blink Arrow",
       "ko": "점멸 화살"
+    },
+    "Metadata/Items/Gems/SkillGemBloodRage": {
+      "en": "Blood Rage",
+      "ko": "피의 격노"
     },
     "Metadata/Items/Gems/SkillGemBoneLance": {
       "en": "Unearth",
@@ -369,6 +451,18 @@
       "en": "Bodyswap",
       "ko": "신체 전환"
     },
+    "Metadata/Items/Gems/SkillGemCriticalWeakness": {
+      "en": "Assassin's Mark",
+      "ko": "암살자의 징표"
+    },
+    "Metadata/Items/Gems/SkillGemDiscipline": {
+      "en": "Discipline",
+      "ko": "단련"
+    },
+    "Metadata/Items/Gems/SkillGemElementalWeakness": {
+      "en": "Elemental Weakness",
+      "ko": "원소 약화"
+    },
     "Metadata/Items/Gems/SkillGemEnduringCry": {
       "en": "Enduring Cry",
       "ko": "인내의 함성"
@@ -385,6 +479,18 @@
       "en": "Flame Dash",
       "ko": "화염 질주"
     },
+    "Metadata/Items/Gems/SkillGemFlameTotem": {
+      "en": "Holy Flame Totem",
+      "ko": "신성한 화염 토템"
+    },
+    "Metadata/Items/Gems/SkillGemFlameWall": {
+      "en": "Flame Wall",
+      "ko": "화염 벽"
+    },
+    "Metadata/Items/Gems/SkillGemFleshAndStone": {
+      "en": "Flesh and Stone",
+      "ko": "육체와 돌"
+    },
     "Metadata/Items/Gems/SkillGemFreezingPulse": {
       "en": "Freezing Pulse",
       "ko": "동결 파동"
@@ -397,6 +503,14 @@
       "en": "Frostbolt",
       "ko": "서리 구체"
     },
+    "Metadata/Items/Gems/SkillGemFrostbite": {
+      "en": "Frostbite",
+      "ko": "동상"
+    },
+    "Metadata/Items/Gems/SkillGemFrostblink": {
+      "en": "Frostblink",
+      "ko": "서리점멸"
+    },
     "Metadata/Items/Gems/SkillGemGlacialHammer": {
       "en": "Glacial Hammer",
       "ko": "빙하 망치"
@@ -404,6 +518,14 @@
     "Metadata/Items/Gems/SkillGemGroundSlam": {
       "en": "Ground Slam",
       "ko": "대지 강타"
+    },
+    "Metadata/Items/Gems/SkillGemHeraldOfIce": {
+      "en": "Herald of Ice",
+      "ko": "얼음의 전령"
+    },
+    "Metadata/Items/Gems/SkillGemHeraldOfThunder": {
+      "en": "Herald of Thunder",
+      "ko": "천둥의 전령"
     },
     "Metadata/Items/Gems/SkillGemIceShot": {
       "en": "Ice Shot",
@@ -445,9 +567,17 @@
       "en": "Molten Strike",
       "ko": "용암 타격"
     },
+    "Metadata/Items/Gems/SkillGemNewArcticArmour": {
+      "en": "Arctic Armour",
+      "ko": "한기의 방어구"
+    },
     "Metadata/Items/Gems/SkillGemNewPhaseRun": {
       "en": "Phase Run",
       "ko": "위상 질주"
+    },
+    "Metadata/Items/Gems/SkillGemOrbOfStorms": {
+      "en": "Orb of Storms",
+      "ko": "폭풍 보주"
     },
     "Metadata/Items/Gems/SkillGemPerforate": {
       "en": "Perforate",
@@ -461,9 +591,21 @@
       "en": "Caustic Arrow",
       "ko": "부식성 화살"
     },
+    "Metadata/Items/Gems/SkillGemPowerSiphon": {
+      "en": "Power Siphon",
+      "ko": "권능 착취"
+    },
     "Metadata/Items/Gems/SkillGemPrecision": {
       "en": "Precision",
       "ko": "정밀함"
+    },
+    "Metadata/Items/Gems/SkillGemPunishment": {
+      "en": "Punishment",
+      "ko": "응징"
+    },
+    "Metadata/Items/Gems/SkillGemPurity": {
+      "en": "Purity of Elements",
+      "ko": "원소의 순수함"
     },
     "Metadata/Items/Gems/SkillGemRaiseZombie": {
       "en": "Raise Zombie",
@@ -472,6 +614,10 @@
     "Metadata/Items/Gems/SkillGemSanctify": {
       "en": "Purifying Flame",
       "ko": "정화의 불길"
+    },
+    "Metadata/Items/Gems/SkillGemShieldCharge": {
+      "en": "Shield Charge",
+      "ko": "방패 돌진"
     },
     "Metadata/Items/Gems/SkillGemShieldCrush": {
       "en": "Shield Crush",
@@ -493,6 +639,10 @@
       "en": "Smoke Mine",
       "ko": "연막 지뢰"
     },
+    "Metadata/Items/Gems/SkillGemSpellDamageAura": {
+      "en": "Zealotry",
+      "ko": "열광"
+    },
     "Metadata/Items/Gems/SkillGemSplitArrow": {
       "en": "Split Arrow",
       "ko": "분할 화살"
@@ -505,9 +655,29 @@
       "en": "Stormblast Mine",
       "ko": "태풍 파열 지뢰"
     },
+    "Metadata/Items/Gems/SkillGemSummonFlameGolem": {
+      "en": "Summon Flame Golem",
+      "ko": "화염 골렘 소환"
+    },
+    "Metadata/Items/Gems/SkillGemSummonIceGolem": {
+      "en": "Summon Ice Golem",
+      "ko": "얼음 골렘 소환"
+    },
+    "Metadata/Items/Gems/SkillGemSummonLightningGolem": {
+      "en": "Summon Lightning Golem",
+      "ko": "번개 골렘 소환"
+    },
+    "Metadata/Items/Gems/SkillGemSummonRockGolem": {
+      "en": "Summon Stone Golem",
+      "ko": "돌 골렘 소환"
+    },
     "Metadata/Items/Gems/SkillGemSummonSkeletons": {
       "en": "Summon Skeletons",
       "ko": "해골 소환"
+    },
+    "Metadata/Items/Gems/SkillGemTempestShield": {
+      "en": "Tempest Shield",
+      "ko": "폭풍의 방패"
     },
     "Metadata/Items/Gems/SkillGemVitality": {
       "en": "Vitality",
@@ -516,6 +686,10 @@
     "Metadata/Items/Gems/SkillGemWhirlingBlades": {
       "en": "Whirling Blades",
       "ko": "칼날 선회"
+    },
+    "Metadata/Items/Gems/SkillGemWinterOrb": {
+      "en": "Winter Orb",
+      "ko": "겨울 보주"
     },
     "Metadata/Items/Gems/SkillGemWither": {
       "en": "Wither",
@@ -536,6 +710,10 @@
     "Metadata/Items/Gems/SupportGemAddedLightningDamage": {
       "en": "Added Lightning Damage Support",
       "ko": "번개 피해 추가 보조"
+    },
+    "Metadata/Items/Gems/SupportGemArcaneSurge": {
+      "en": "Arcane Surge Support",
+      "ko": "비전 쇄도 보조"
     },
     "Metadata/Items/Gems/SupportGemArrowNova": {
       "en": "Arrow Nova Support",
@@ -560,6 +738,26 @@
     "Metadata/Items/Gems/SupportGemFlamewood": {
       "en": "Flamewood Support",
       "ko": "화염나무 보조"
+    },
+    "Metadata/Items/Gems/SupportGemFocusedChannelling": {
+      "en": "Focused Channelling Support",
+      "ko": "집약된 집중 유지 보조"
+    },
+    "Metadata/Items/Gems/SupportGemFrenzyChargeOnSlayingFrozenEnemy": {
+      "en": "Ice Bite Support",
+      "ko": "얼음 쐐기 보조"
+    },
+    "Metadata/Items/Gems/SupportGemGreaterMultipleProjectiles": {
+      "en": "Greater Multiple Projectiles Support",
+      "ko": "상위 다중 투사체 보조"
+    },
+    "Metadata/Items/Gems/SupportGemIncreasedCriticalDamage": {
+      "en": "Increased Critical Damage Support",
+      "ko": "치명타 피해 증가 보조"
+    },
+    "Metadata/Items/Gems/SupportGemIncreasedCriticalStrikes": {
+      "en": "Increased Critical Strikes Support",
+      "ko": "치명타 증가 보조"
     },
     "Metadata/Items/Gems/SupportGemInfernalLegion": {
       "en": "Infernal Legion Support",
@@ -592,6 +790,34 @@
     "Metadata/Items/Gems/SupportGemMultiTrap": {
       "en": "Multiple Traps Support",
       "ko": "다중 덫 보조"
+    },
+    "Metadata/Items/Gems/SupportGemOnslaught": {
+      "en": "Momentum Support",
+      "ko": "기세 보조"
+    },
+    "Metadata/Items/Gems/SupportGemPowerChargeOnCrit": {
+      "en": "Power Charge On Critical Support",
+      "ko": "치명타 시 권능 충전 보조"
+    },
+    "Metadata/Items/Gems/SupportGemPrismaticBurst": {
+      "en": "Prismatic Burst Support",
+      "ko": "분광 격발 보조"
+    },
+    "Metadata/Items/Gems/SupportGemReducedMana": {
+      "en": "Inspiration Support",
+      "ko": "영감 보조"
+    },
+    "Metadata/Items/Gems/SupportGemSacredWisps": {
+      "en": "Sacred Wisps Support",
+      "ko": "신성한 도깨비불 보조"
+    },
+    "Metadata/Items/Gems/SupportGemScornfulHerald": {
+      "en": "Scornful Herald Support",
+      "ko": "경멸하는 전령 보조"
+    },
+    "Metadata/Items/Gems/SupportGemStormBarrier": {
+      "en": "Infused Channelling Support",
+      "ko": "깊어지는 집중 유지 보조"
     },
     "Metadata/Items/Gems/SupportGemUnboundAilments": {
       "en": "Unbound Ailments Support",
