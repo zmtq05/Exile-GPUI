@@ -23,10 +23,36 @@ pub enum PatchState {
     DifferentMinor { pack: String, log: String },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoticeAction {
+    ResetCopy { act: u8 },
+    KeepCopy { act: u8 },
+}
+
+impl NoticeAction {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::ResetCopy { .. } => "기본으로 되돌리기",
+            Self::KeepCopy { .. } => "사본 유지",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UiNotice {
     pub key: String,
     pub text: String,
+    pub actions: Vec<NoticeAction>,
+}
+
+impl UiNotice {
+    pub fn new(key: impl Into<String>, text: impl Into<String>) -> Self {
+        Self {
+            key: key.into(),
+            text: text.into(),
+            actions: Vec::new(),
+        }
+    }
 }
 
 /// 표시 페이지의 한 단계.
@@ -75,10 +101,10 @@ impl Session {
     ) -> Result<Session, UiNotice> {
         let view = visible_steps(&guide, &slot.conditions);
         if view.is_empty() {
-            return Err(UiNotice {
-                key: "empty-guide".into(),
-                text: "현재 조건에 보이는 가이드 단계가 없습니다".into(),
-            });
+            return Err(UiNotice::new(
+                "empty-guide",
+                "현재 조건에 보이는 가이드 단계가 없습니다",
+            ));
         }
         let mut progress = match &slot.progress {
             Some(saved) => Progress {
@@ -113,10 +139,10 @@ impl Session {
     pub fn reload_guide(&mut self, guide: Guide) -> Result<(), UiNotice> {
         let view = visible_steps(&guide, &self.slot.conditions);
         if view.is_empty() {
-            return Err(UiNotice {
-                key: "guide-reload".into(),
-                text: "현재 조건에 보이는 가이드 단계가 없습니다".into(),
-            });
+            return Err(UiNotice::new(
+                "guide-reload",
+                "현재 조건에 보이는 가이드 단계가 없습니다",
+            ));
         }
         let change = self.progress.relocate(&view);
         self.guide = guide;
@@ -155,10 +181,10 @@ impl Session {
                     self.slot.character_name.clone_from(character);
                     self.dirty = true;
                 } else if self.slot.character_name != *character {
-                    self.notices.push(UiNotice {
-                        key: "different-character".into(),
-                        text: "다른 캐릭터가 레벨업했습니다".into(),
-                    });
+                    self.notices.push(UiNotice::new(
+                        "different-character",
+                        "다른 캐릭터가 레벨업했습니다",
+                    ));
                 }
             }
             LogEvent::WebRoot { patch } => self.apply_start_patch(Some(patch)),
@@ -181,10 +207,10 @@ impl Session {
             PatchMatch::Same => PatchState::Same,
             PatchMatch::HotfixOnly => {
                 if self.seen_hotfixes.insert(log.to_owned()) {
-                    self.notices.push(UiNotice {
-                        key: format!("patch-hotfix:{log}"),
-                        text: "게임과 데이터 팩의 핫픽스 버전이 다릅니다".into(),
-                    });
+                    self.notices.push(UiNotice::new(
+                        format!("patch-hotfix:{log}"),
+                        "게임과 데이터 팩의 핫픽스 버전이 다릅니다",
+                    ));
                 }
                 PatchState::Hotfix(log.to_owned())
             }
@@ -300,9 +326,6 @@ impl Session {
                 ),
             ),
         };
-        self.notices.push(UiNotice {
-            key: key.into(),
-            text,
-        });
+        self.notices.push(UiNotice::new(key, text));
     }
 }

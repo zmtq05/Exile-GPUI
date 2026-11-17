@@ -1,14 +1,21 @@
 //! 알림 상태만 갱신한다. 창 표시·숨김은 통합 계층의 책임이다.
-use gpui::{Context, Entity, Subscription, Window, div, prelude::*};
+use gpui::{Context, Entity, EventEmitter, Subscription, Window, div, prelude::*};
 
 use super::{SessionModel, theme};
-use crate::session::UiNotice;
+use crate::session::{NoticeAction, UiNotice};
+
+#[derive(Clone, Copy)]
+pub enum ToastEvent {
+    Action(NoticeAction),
+}
 
 pub struct ToastView {
     model: Entity<SessionModel>,
     items: Vec<UiNotice>,
     _subscription: Subscription,
 }
+
+impl EventEmitter<ToastEvent> for ToastView {}
 
 impl ToastView {
     /// 생성 시 이미 쌓인 알림도 가져온다. 최초 빈 상태는 `is_empty`로 확인한다.
@@ -80,19 +87,45 @@ impl Render for ToastView {
                 .children(self.items.iter().enumerate().map(|(index, item)| {
                     div()
                         .flex()
-                        .items_center()
+                        .flex_col()
                         .gap(theme::px(theme::GAP, scale))
-                        .child(div().flex_1().child(item.text.clone()))
+                        .child(item.text.clone())
                         .child(
                             div()
-                                .id(("toast-close", index))
-                                .flex_shrink_0()
-                                .h(theme::px(theme::BUTTON_HEIGHT, scale))
-                                .px(theme::px(theme::PADDING, scale))
-                                .border(theme::px(theme::BORDER_WIDTH, scale))
-                                .border_color(theme::BORDER)
-                                .child("닫기")
-                                .on_click(cx.listener(move |view, _, _, cx| view.close(index, cx))),
+                                .flex()
+                                .flex_wrap()
+                                .gap(theme::px(theme::GAP, scale))
+                                .children(item.actions.iter().enumerate().map(
+                                    |(action_index, &action)| {
+                                        div()
+                                            .id(("toast-action", index * 2 + action_index))
+                                            .flex_shrink_0()
+                                            .h(theme::px(theme::BUTTON_HEIGHT, scale))
+                                            .px(theme::px(theme::PADDING, scale))
+                                            .border(theme::px(theme::BORDER_WIDTH, scale))
+                                            .border_color(theme::BORDER)
+                                            .child(action.label())
+                                            .on_click(cx.listener(move |view, _, _, cx| {
+                                                cx.emit(ToastEvent::Action(action));
+                                                view.close(index, cx);
+                                            }))
+                                    },
+                                ))
+                                .child(
+                                    div()
+                                        .id(("toast-close", index))
+                                        .flex_shrink_0()
+                                        .h(theme::px(theme::BUTTON_HEIGHT, scale))
+                                        .px(theme::px(theme::PADDING, scale))
+                                        .border(theme::px(theme::BORDER_WIDTH, scale))
+                                        .border_color(theme::BORDER)
+                                        .child("닫기")
+                                        .on_click(
+                                            cx.listener(move |view, _, _, cx| {
+                                                view.close(index, cx)
+                                            }),
+                                        ),
+                                ),
                         )
                 })),
         )

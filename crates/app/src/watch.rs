@@ -225,10 +225,7 @@ pub(crate) fn apply_guide_reload(
     let failure = "가이드를 다시 읽지 못해 이전 내용을 유지합니다";
     let (mut text, diagnostics) = match result {
         Ok((guide, warnings)) => match session.reload_guide(guide) {
-            Ok(()) => {
-                // 원본 변경 재판정 연결점: Task 5에서 연결한다.
-                ("가이드를 다시 읽었습니다".to_owned(), warnings)
-            }
+            Ok(()) => ("가이드를 다시 읽었습니다".to_owned(), warnings),
             Err(error) => (format!("{failure}\n{}", error.text), warnings),
         },
         Err(errors) => (failure.to_owned(), errors),
@@ -244,10 +241,7 @@ pub(crate) fn apply_guide_reload(
         text.push_str(&diagnostics_text(&diagnostics));
     }
     log::info!("{text}");
-    UiNotice {
-        key: "guide-reload".into(),
-        text,
-    }
+    UiNotice::new("guide-reload", text)
 }
 
 #[cfg(test)]

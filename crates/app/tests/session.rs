@@ -38,6 +38,17 @@ fn action(s: &mut Session, key: ActionKey, phase: ActionPhase) {
 }
 
 #[test]
+fn action_labels() {
+    use exile_app::session::{NoticeAction, UiNotice};
+    assert_eq!(
+        NoticeAction::ResetCopy { act: 3 }.label(),
+        "기본으로 되돌리기"
+    );
+    assert_eq!(NoticeAction::KeepCopy { act: 3 }.label(), "사본 유지");
+    assert!(UiNotice::new("plain", "일반 알림").actions.is_empty());
+}
+
+#[test]
 fn n_short_actions_move_n_pages() {
     let mut s = session(true);
     for _ in 0..7 {

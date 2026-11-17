@@ -247,7 +247,10 @@ pub fn on_action(
                 .universal()
                 .filter(|l| l.entries.iter().any(|e| e.enabled()))
             else {
-                return MenuEffect::Notice(UiNotice { key: "universal".into(), text: "범용 목록이 없습니다. search_strings.toml에 id = \"universal\" 목록을 만드세요".into() });
+                return MenuEffect::Notice(UiNotice::new(
+                    "universal",
+                    "범용 목록이 없습니다. search_strings.toml에 id = \"universal\" 목록을 만드세요",
+                ));
             };
             if list.entries.len() == 1 {
                 return MenuEffect::PasteNow {
@@ -289,10 +292,10 @@ pub fn on_hook_event(
 
 pub fn invalid_notice(state: &mut MenuState, names: Vec<String>) {
     if !names.is_empty() {
-        state.notices.push(UiNotice {
-            key: "calibration-invalid".into(),
-            text: format!("다시 보정 필요: {}", names.join(", ")),
-        });
+        state.notices.push(UiNotice::new(
+            "calibration-invalid",
+            format!("다시 보정 필요: {}", names.join(", ")),
+        ));
     }
 }
 
@@ -340,10 +343,10 @@ pub fn complete_capture(
 }
 
 fn hdr_unknown(state: &mut MenuState) -> MenuEffect {
-    state.notices.push(UiNotice {
-        key: "hdr".into(),
-        text: "HDR 상태를 확인하지 못해 화면 감지를 건너뜁니다".into(),
-    });
+    state.notices.push(UiNotice::new(
+        "hdr",
+        "HDR 상태를 확인하지 못해 화면 감지를 건너뜁니다",
+    ));
     open(state, MenuRequest::All)
 }
 pub fn capture_result(
@@ -362,10 +365,10 @@ pub fn capture_result(
                 .enumerate()
                 .filter(|(_, entry)| entry.enabled());
             let Some((entry_index, _)) = usable.next() else {
-                return MenuEffect::Notice(UiNotice {
-                    key: "search-empty".into(),
-                    text: format!("{}에 항목이 없습니다", list.name),
-                });
+                return MenuEffect::Notice(UiNotice::new(
+                    "search-empty",
+                    format!("{}에 항목이 없습니다", list.name),
+                ));
             };
             if usable.next().is_none() {
                 return MenuEffect::PasteNow {
@@ -376,16 +379,15 @@ pub fn capture_result(
             open(state, MenuRequest::Detected(list_id))
         }
         CaptureResult::NoMatch => {
-            state.notices.push(UiNotice {
-                key: "detect-failed".into(),
-                text: "감지 실패".into(),
-            });
+            state
+                .notices
+                .push(UiNotice::new("detect-failed", "감지 실패"));
             open(state, MenuRequest::All)
         }
-        CaptureResult::Error(error) => MenuEffect::Notice(UiNotice {
-            key: "capture-error".into(),
-            text: format!("화면 캡처 실패: {error}"),
-        }),
+        CaptureResult::Error(error) => MenuEffect::Notice(UiNotice::new(
+            "capture-error",
+            format!("화면 캡처 실패: {error}"),
+        )),
         CaptureResult::FullClient(_) => MenuEffect::None,
     }
 }
@@ -409,10 +411,10 @@ pub fn load_search_strings(path: &Path) -> (SearchStrings, Option<UiNotice>) {
             log::warn!("search_strings: 읽기 또는 검사 실패, 원본 보존, 기본값과 알림 사용");
             (
                 SearchStrings::parse(path, DEFAULT_SEARCH_STRINGS_TOML).expect("내장 검색 목록"),
-                Some(UiNotice {
-                    key: "search_strings".into(),
-                    text: format!("{error}\n내장 기본값을 씁니다"),
-                }),
+                Some(UiNotice::new(
+                    "search_strings",
+                    format!("{error}\n내장 기본값을 씁니다"),
+                )),
             )
         }
     }
@@ -430,9 +432,11 @@ pub fn reload_search_strings(path: &Path) -> Result<SearchStrings, UiNotice> {
             SearchStrings::parse(path, &text)
                 .map_err(|d| format!("{name}:{}: {}", d.line, d.message))
         })
-        .map_err(|error| UiNotice {
-            key: "search-reload".into(),
-            text: format!("검색 문자열을 다시 읽지 못해 이전 내용을 유지합니다\n{error}"),
+        .map_err(|error| {
+            UiNotice::new(
+                "search-reload",
+                format!("검색 문자열을 다시 읽지 못해 이전 내용을 유지합니다\n{error}"),
+            )
         })
 }
 
@@ -493,12 +497,14 @@ impl PasteState {
             .find(|l| l.id == list_id)
             .expect("선택한 목록");
         let entry = &list.entries[entry_index];
-        let text = text.map_err(|e| UiNotice {
-            key: "paste".into(),
-            text: format!(
-                "{}/{}: 250자를 넘습니다({}자)",
-                list.name, entry.name, e.chars
-            ),
+        let text = text.map_err(|e| {
+            UiNotice::new(
+                "paste",
+                format!(
+                    "{}/{}: 250자를 넘습니다({}자)",
+                    list.name, entry.name, e.chars
+                ),
+            )
         })?;
         self.next_id += 1;
         self.pending = Some(Pending {
@@ -554,19 +560,15 @@ impl PasteState {
                         cursor: pending.cursor,
                     });
                 }
-                Some(UiNotice {
-                    key: "wheel".into(),
-                    text,
-                })
+                Some(UiNotice::new("wheel", text))
             }
-            PasteOutcome::ModifiersHeld { .. } => Some(UiNotice {
-                key: "paste".into(),
-                text: "수정키가 눌려 있어 붙여넣지 않았습니다".into(),
-            }),
-            PasteOutcome::Failed { error, .. } => Some(UiNotice {
-                key: "paste".into(),
-                text: format!("붙여넣기 실패: {error}"),
-            }),
+            PasteOutcome::ModifiersHeld { .. } => Some(UiNotice::new(
+                "paste",
+                "수정키가 눌려 있어 붙여넣지 않았습니다",
+            )),
+            PasteOutcome::Failed { error, .. } => {
+                Some(UiNotice::new("paste", format!("붙여넣기 실패: {error}")))
+            }
             PasteOutcome::Cancelled { .. } => None,
         }
     }
@@ -581,10 +583,7 @@ mod tests {
         let update = |revision, text: &str| TemplateUpdate {
             revision,
             templates: TemplateCache::from([("vendor".into(), Err(text.into()))]),
-            notices: vec![UiNotice {
-                key: "template".into(),
-                text: text.into(),
-            }],
+            notices: vec![UiNotice::new("template", text)],
         };
         let mut revision = TemplateRevision::default();
         let mut templates = TemplateCache::new();

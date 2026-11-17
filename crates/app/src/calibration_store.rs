@@ -36,10 +36,7 @@ pub fn load_templates(
     let notices = loaded
         .notices
         .into_iter()
-        .map(|notice| UiNotice {
-            key: notice.file.to_string_lossy().into_owned(),
-            text: notice.message,
-        })
+        .map(|notice| UiNotice::new(notice.file.to_string_lossy().into_owned(), notice.message))
         .collect();
     let templates = loaded
         .value

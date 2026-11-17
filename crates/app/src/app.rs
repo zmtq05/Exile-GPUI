@@ -16,13 +16,16 @@ use exile_core::{
     datapack::DataPack,
     detect::{CalibrationEntry, CaptureContext, CaptureMethod},
     geometry::{PhysicalRect, clamp_into},
-    guide::sources::{SourceDirs, load_guide},
+    guide::sources::{SourceDirs, keep_copy, load_guide, reset_act, stale_copies},
     input::{ActionKey, ActionPhase, Mode, build_tables},
     paths,
     search_strings::SearchStrings,
     settings::{DEFAULT_SETTINGS_TOML, Settings},
     state::store::utc_civil,
-    state::{AppState, Loaded, SlotState, load_or_default, save_atomic, slot_path, to_json_bytes},
+    state::{
+        AppState, GuideCopies, Loaded, SlotState, load_or_default, save_atomic, slot_path,
+        to_json_bytes,
+    },
 };
 use exile_platform::{
     Hwnd, elevation,
@@ -46,10 +49,11 @@ use crate::{
     overlay::{open_overlay, request_place},
     paste::{PasteRequest, PasteWorker, Win32Backend},
     save_queue::SaveQueue,
-    session::{Session, UiNotice},
+    session::{NoticeAction, Session, UiNotice},
     tray::{Tray, TrayCommand},
     ui::calibrate::{CalibrateEvent, CalibrateView, validate_context},
     ui::search_menu::{SearchMenu, SearchMenuEvent, rows_for},
+    ui::toast::ToastEvent,
     ui::{DebugPanel, DebugState, GuidePanel, SessionModel, ToastView},
     watch::{self, WatchConfig, WatchResult, Watcher, diagnostics_text},
 };
@@ -107,10 +111,10 @@ fn load_settings(path: &Path, notices: &mut Vec<UiNotice>) -> Settings {
     match parsed {
         Ok(settings) => settings,
         Err(error) => {
-            notices.push(UiNotice {
-                key: "settings".into(),
-                text: format!("설정을 읽지 못해 기본값을 사용합니다\n{error}"),
-            });
+            notices.push(UiNotice::new(
+                "settings",
+                format!("설정을 읽지 못해 기본값을 사용합니다\n{error}"),
+            ));
             Settings::default()
         }
     }
@@ -132,6 +136,108 @@ pub(crate) fn pack_directory(dirs: &AppDirs, settings: &Settings) -> Result<Path
     ))
 }
 
+fn stale_notices(copies: &GuideCopies, user_dir: &Path, pack_dir: &Path) -> Vec<UiNotice> {
+    stale_copies(copies, user_dir, pack_dir)
+        .into_iter()
+        .map(|copy| {
+            let act = copy.act;
+            UiNotice {
+                key: format!("stale-copy-{act}"),
+                text: format!("기본 가이드 {act}막이 바뀌었습니다. 사용자 사본은 이전 기준입니다"),
+                actions: vec![
+                    NoticeAction::ResetCopy { act },
+                    NoticeAction::KeepCopy { act },
+                ],
+            }
+        })
+        .collect()
+}
+
+struct CopyNoticeFiles {
+    user_dir: PathBuf,
+    pack_dir: PathBuf,
+    copies_file: PathBuf,
+}
+
+impl CopyNoticeFiles {
+    fn notices(&self) -> Vec<UiNotice> {
+        let loaded = load_or_default::<GuideCopies>(&self.copies_file);
+        let mut notices = loaded
+            .notices
+            .into_iter()
+            .map(|notice| UiNotice::new(notice.file.to_string_lossy().into_owned(), notice.message))
+            .collect::<Vec<_>>();
+        notices.extend(stale_notices(&loaded.value, &self.user_dir, &self.pack_dir));
+        notices
+    }
+}
+
+fn apply_notice_action(
+    action: NoticeAction,
+    files: &CopyNoticeFiles,
+    stamp: &str,
+) -> Result<Option<UiNotice>, UiNotice> {
+    let result = match action {
+        NoticeAction::ResetCopy { act } => {
+            reset_act(act, &files.user_dir, &files.copies_file, stamp).map(|_| {
+                Some(UiNotice::new(
+                    format!("copy-action-{act}"),
+                    format!("{act}막을 기본 가이드로 되돌렸습니다"),
+                ))
+            })
+        }
+        NoticeAction::KeepCopy { act } => {
+            keep_copy(act, &files.pack_dir, &files.copies_file).map(|()| None)
+        }
+    };
+    result.map_err(|error| {
+        let (NoticeAction::ResetCopy { act } | NoticeAction::KeepCopy { act }) = action;
+        UiNotice::new(format!("copy-action-{act}"), error)
+    })
+}
+
+enum CopyNoticeInput {
+    Recheck,
+    Action(NoticeAction),
+}
+
+fn copy_notice_pump(
+    cx: &mut App,
+    files: CopyNoticeFiles,
+    rx: async_channel::Receiver<CopyNoticeInput>,
+    tx: async_channel::Sender<MenuInput>,
+) -> Task<()> {
+    let files = Arc::new(files);
+    cx.spawn(async move |cx| {
+        // 재판정과 파일 수정을 직렬화하여 늦은 결과가 해결한 알림을 되살리지 않는다.
+        while let Ok(input) = rx.recv().await {
+            let files = Arc::clone(&files);
+            let result = cx
+                .background_spawn(async move {
+                    let (resolved, notices) = match input {
+                        CopyNoticeInput::Recheck => (None, files.notices()),
+                        CopyNoticeInput::Action(action) => {
+                            let (y, m, d, h, min, s) = utc_civil(SystemTime::now());
+                            let stamp = format!("{y:04}{m:02}{d:02}{h:02}{min:02}{s:02}");
+                            match apply_notice_action(action, &files, &stamp) {
+                                Ok(notice) => {
+                                    let (NoticeAction::ResetCopy { act }
+                                    | NoticeAction::KeepCopy { act }) = action;
+                                    (Some(act), notice.into_iter().collect())
+                                }
+                                Err(notice) => (None, vec![notice]),
+                            }
+                        }
+                    };
+                    MenuInput::CopyNotices { resolved, notices }
+                })
+                .await;
+            if tx.try_send(result).is_err() {
+                break;
+            }
+        }
+    })
+}
 fn panel_visibility(
     attached: bool,
     foreground: bool,
@@ -183,14 +289,22 @@ pub fn run() -> Result<()> {
     for warning in warnings {
         log::warn!("{}", diagnostics_text(&[warning]));
     }
+    let copy_files = guide_dir.is_none().then(|| CopyNoticeFiles {
+        user_dir: dirs.user_guide.clone(),
+        pack_dir: pack_dir.clone(),
+        copies_file: dirs.guide_copies_file.clone(),
+    });
+    if let Some(files) = &copy_files {
+        startup_notices.extend(files.notices());
+    }
     let mut app_state = load_or_default::<AppState>(&dirs.state.join("app.json"));
     let (slot_no, slot) = load_active_slot(&dirs.home, app_state.value.active_slot)?;
     app_state.value.active_slot = slot_no;
     for notice in app_state.notices.iter().chain(&slot.notices) {
-        startup_notices.push(UiNotice {
-            key: notice.file.to_string_lossy().into_owned(),
-            text: notice.message.clone(),
-        });
+        startup_notices.push(UiNotice::new(
+            notice.file.to_string_lossy().into_owned(),
+            notice.message.clone(),
+        ));
     }
     let watch = match watch::spawn(WatchConfig {
         guide_dir: guide_dir.map(Path::to_path_buf),
@@ -203,14 +317,18 @@ pub fn run() -> Result<()> {
         Ok(watch) => Some(watch),
         Err(error) => {
             log::error!("파일 변경 감시 시작 실패: {error}");
-            startup_notices.push(UiNotice {
-                key: "watch-start".into(),
-                text: "파일 변경 감시를 시작하지 못했습니다. 고친 뒤에는 다시 켜야 합니다".into(),
-            });
+            startup_notices.push(UiNotice::new(
+                "watch-start",
+                "파일 변경 감시를 시작하지 못했습니다. 고친 뒤에는 다시 켜야 합니다",
+            ));
             None
         }
     };
-    let files = StartupFiles { search, watch };
+    let files = StartupFiles {
+        search,
+        watch,
+        copy_files,
+    };
     let session = Session::new(pack, guide, slot_no, slot.value, slot.writable, &settings)
         .map_err(|notice| anyhow::anyhow!(notice.text))?;
     gpui_platform::application().run(move |cx| {
@@ -233,6 +351,7 @@ pub fn run() -> Result<()> {
 struct StartupFiles {
     search: SearchStrings,
     watch: Option<(Watcher, async_channel::Receiver<WatchResult>)>,
+    copy_files: Option<CopyNoticeFiles>,
 }
 struct Windows {
     hwnds: [Hwnd; 5],
@@ -274,7 +393,9 @@ fn push_notice(windows: &Windows, notice: UiNotice, cx: &mut AsyncApp) {
         if matches!(
             notice.key.as_str(),
             "wheel" | "paste" | "guide-reload" | "search-reload" | "watch-start"
-        ) {
+        ) || notice.key.starts_with("stale-copy-")
+            || notice.key.starts_with("copy-action-")
+        {
             view.replace_notice(notice, cx);
         } else {
             view.push_notice(notice, cx);
@@ -353,6 +474,10 @@ enum MenuInput {
         result: Result<TemplateUpdate, String>,
     },
     SearchReloaded(Result<(SearchStrings, TemplateUpdate), UiNotice>),
+    CopyNotices {
+        resolved: Option<u8>,
+        notices: Vec<UiNotice>,
+    },
 }
 
 fn clear_search(
@@ -393,10 +518,7 @@ fn calibration_blocks_omni(calibrating: bool, key: ActionKey) -> bool {
 }
 
 fn calibration_notice(text: impl Into<String>) -> UiNotice {
-    UiNotice {
-        key: "calibrate".into(),
-        text: text.into(),
-    }
+    UiNotice::new("calibrate", text)
 }
 
 fn attached_context(current: &Attached) -> Result<CaptureContext, String> {
@@ -552,10 +674,8 @@ fn log_pump(
                             log::info!("start patch={}", patch.as_deref().unwrap_or("unknown"));
                         }
                         LogMessage::Oversized(_) => {
-                            let _ = notice_tx.try_send(UiNotice {
-                                key: "oversized".into(),
-                                text: "로그 줄 크기 초과".into(),
-                            });
+                            let _ =
+                                notice_tx.try_send(UiNotice::new("oversized", "로그 줄 크기 초과"));
                         }
                         LogMessage::Error(error) => log::error!("로그 읽기 실패: {error}"),
                     }
@@ -583,15 +703,22 @@ fn watch_pump(
     menu_tx: async_channel::Sender<MenuInput>,
     notice_tx: async_channel::Sender<UiNotice>,
     templates: Arc<TemplateStore>,
+    copy_tx: Option<async_channel::Sender<CopyNoticeInput>>,
 ) -> Task<()> {
     cx.spawn(async move |cx| {
         while let Ok(result) = rx.recv().await {
             let notice = match result {
-                WatchResult::Guide(result) => model.update(cx, |model, cx| {
-                    let notice = watch::apply_guide_reload(&mut model.session, result);
-                    cx.notify();
+                WatchResult::Guide(result) => {
+                    let notice = model.update(cx, |model, cx| {
+                        let notice = watch::apply_guide_reload(&mut model.session, result);
+                        cx.notify();
+                        notice
+                    });
+                    if let Some(tx) = &copy_tx {
+                        let _ = tx.try_send(CopyNoticeInput::Recheck);
+                    }
                     notice
-                }),
+                }
                 WatchResult::SearchStrings(Ok(search)) => {
                     let templates = Arc::clone(&templates);
                     let update = cx
@@ -651,8 +778,10 @@ fn start(
     let (_, debug_hwnd) = open_overlay(cx, WindowMode::Passive, initial, 1.0, false, |_, cx| {
         DebugPanel::new(model.clone(), cx)
     })?;
+    let mut toast_entity = None;
     let (toast, toast_hwnd) =
         open_overlay(cx, WindowMode::Interactive, initial, 1.0, false, |_, cx| {
+            toast_entity = Some(cx.entity());
             ToastView::new(model.clone(), cx)
         })?;
     let (menu_tx, menu_rx) = async_channel::unbounded();
@@ -715,7 +844,25 @@ fn start(
         });
     });
     let (notice_tx, notice_rx) = async_channel::unbounded();
-    let StartupFiles { mut search, watch } = files;
+    let StartupFiles {
+        mut search,
+        watch,
+        copy_files,
+    } = files;
+    let (copy_tx, copy_rx) = async_channel::unbounded();
+    let mut copy_task =
+        copy_files.map(|files| copy_notice_pump(cx, files, copy_rx, menu_tx.clone()));
+    let copy_tx = copy_task.as_ref().map(|_| copy_tx);
+    let action_tx = copy_tx.clone();
+    let toast_subscription = cx.subscribe(
+        &toast_entity.expect("알림 엔티티"),
+        move |_, event: &ToastEvent, _| {
+            let ToastEvent::Action(action) = *event;
+            if let Some(tx) = &action_tx {
+                let _ = tx.try_send(CopyNoticeInput::Action(action));
+            }
+        },
+    );
     let template_store = Arc::new(TemplateStore::new(dirs.state.clone()));
     let (mut watcher, mut watch_task) = match watch {
         Some((watcher, rx)) => (
@@ -727,6 +874,7 @@ fn start(
                 menu_tx.clone(),
                 notice_tx.clone(),
                 Arc::clone(&template_store),
+                copy_tx.clone(),
             )),
         ),
         None => (None, None),
@@ -736,6 +884,7 @@ fn start(
         let _observer = observer;
         let _menu_subscription = menu_subscription;
         let _calibrate_subscription = calibrate_subscription;
+        let _toast_subscription = toast_subscription;
         let mut menu_state = MenuState::default();
         let mut paste_state = PasteState::default();
         let mut attached: Option<Attached> = None;
@@ -763,14 +912,7 @@ fn start(
                 match command {
                     TrayCommand::OpenSettingsFolder => {
                         if let Err(error) = open_folder(&dirs.home) {
-                            push_notice(
-                                &windows,
-                                UiNotice {
-                                    key: "open-folder".into(),
-                                    text: error,
-                                },
-                                cx,
-                            );
+                            push_notice(&windows, UiNotice::new("open-folder", error), cx);
                         }
                     }
                     TrayCommand::Calibrate => {
@@ -813,6 +955,9 @@ fn start(
                 windows.hide();
                 drop(watcher.take());
                 drop(watch_task.take());
+                if let Some(tx) = &copy_tx {
+                    tx.close();
+                }
                 worker.set_foreground(false);
                 clear_search(
                     &mut paste_state,
@@ -839,6 +984,9 @@ fn start(
                     .await;
                 if let Some(save) = calibration_save.take() {
                     save.await;
+                }
+                if let Some(task) = copy_task.take() {
+                    task.await;
                 }
                 model.update(cx, |model, _| {
                     if let Some(bytes) = model.session.final_slot_save()
@@ -879,10 +1027,7 @@ fn start(
                 if let Err(error) = done.result {
                     push_notice(
                         &windows,
-                        UiNotice {
-                            key: "save-error".into(),
-                            text: format!("저장 실패: {error}"),
-                        },
+                        UiNotice::new("save-error", format!("저장 실패: {error}")),
                         cx,
                     );
                 }
@@ -902,10 +1047,10 @@ fn start(
                     if menu_state.capture.pending_id().is_some() {
                         push_notice(
                             &windows,
-                            UiNotice {
-                                key: "capture-error".into(),
-                                text: "화면 캡처 실패: 게임 연결이 끊겼습니다".into(),
-                            },
+                            UiNotice::new(
+                                "capture-error",
+                                "화면 캡처 실패: 게임 연결이 끊겼습니다",
+                            ),
                             cx,
                         );
                     }
@@ -967,18 +1112,12 @@ fn start(
                         match elevation::is_elevated(game.pid) {
                             Ok(true) => push_notice(
                                 &windows,
-                                UiNotice {
-                                    key: "elevation".into(),
-                                    text: "훅과 키 보내기가 막힙니다".into(),
-                                },
+                                UiNotice::new("elevation", "훅과 키 보내기가 막힙니다"),
                                 cx,
                             ),
                             Err(error) if error.code().0 as u32 == 0x80070005 => push_notice(
                                 &windows,
-                                UiNotice {
-                                    key: "elevation".into(),
-                                    text: "훅과 키 보내기가 막힙니다".into(),
-                                },
+                                UiNotice::new("elevation", "훅과 키 보내기가 막힙니다"),
                                 cx,
                             ),
                             Err(error) => log::warn!("게임 권한 확인 실패: {error}"),
@@ -1019,19 +1158,13 @@ fn start(
                             }
                             Err(error) => push_notice(
                                 &windows,
-                                UiNotice {
-                                    key: "hook".into(),
-                                    text: format!("훅 시작 실패: {error}"),
-                                },
+                                UiNotice::new("hook", format!("훅 시작 실패: {error}")),
                                 cx,
                             ),
                         },
                         Err(error) => push_notice(
                             &windows,
-                            UiNotice {
-                                key: "bindings".into(),
-                                text: format!("단축키 설정 오류: {error:?}"),
-                            },
+                            UiNotice::new("bindings", format!("단축키 설정 오류: {error:?}")),
                             cx,
                         ),
                     }
@@ -1047,10 +1180,7 @@ fn start(
                         }
                         Err(error) => push_notice(
                             &windows,
-                            UiNotice {
-                                key: "log-start".into(),
-                                text: format!("로그 시작 실패: {error}"),
-                            },
+                            UiNotice::new("log-start", format!("로그 시작 실패: {error}")),
                             cx,
                         ),
                     }
@@ -1088,6 +1218,17 @@ fn start(
             while let Ok(event) = menu_rx.try_recv() {
                 let hook = attached.as_ref().and_then(|a| a.hook.as_ref());
                 let effect = match event {
+                    MenuInput::CopyNotices { resolved, notices } => {
+                        if let Some(act) = resolved {
+                            let _ = windows.toast.update(cx, |view, _, cx| {
+                                view.remove_notice(&format!("stale-copy-{act}"), cx);
+                            });
+                        }
+                        for notice in notices {
+                            push_notice(&windows, notice, cx);
+                        }
+                        continue;
+                    }
                     MenuInput::SearchReloaded(Ok((loaded, update))) => {
                         menu_state.open = None;
                         menu_state.capture.clear();
@@ -1099,10 +1240,7 @@ fn start(
                         }
                         push_notice(
                             &windows,
-                            UiNotice {
-                                key: "search-reload".into(),
-                                text: "검색 문자열을 다시 읽었습니다".into(),
-                            },
+                            UiNotice::new("search-reload", "검색 문자열을 다시 읽었습니다"),
                             cx,
                         );
                         continue;
@@ -1598,6 +1736,134 @@ mod tests {
         geometry::PhysicalRect,
         state::{AppState, RectJson},
     };
+
+    fn stale_fixture(name: &str) -> (PathBuf, AppDirs, PathBuf) {
+        let root = std::env::temp_dir().join(format!("exile-stale-{name}-{}", std::process::id()));
+        let dirs = AppDirs {
+            state: root.join("state"),
+            slots: root.join("state/slots"),
+            calibration_file: root.join("state/calibration.json"),
+            calibration_dir: root.join("state/calibration"),
+            logs: root.join("logs"),
+            settings_file: root.join("settings.toml"),
+            search_strings_file: root.join("search_strings.toml"),
+            user_guide: root.join("guide"),
+            guide_copies_file: root.join("state/guide_copies.json"),
+            home: root.clone(),
+        };
+        dirs.ensure().unwrap();
+        let pack = root.join("pack");
+        std::fs::create_dir_all(pack.join("guide")).unwrap();
+        for act in [1, 3] {
+            let name = format!("act-{act}.toml");
+            std::fs::write(pack.join("guide").join(&name), "이전 원본").unwrap();
+            exile_core::guide::sources::copy_act(
+                act,
+                &dirs.user_guide,
+                &pack,
+                &dirs.guide_copies_file,
+                "3.29",
+            )
+            .unwrap();
+            std::fs::write(pack.join("guide").join(name), "새 원본").unwrap();
+        }
+        (root, dirs, pack)
+    }
+
+    #[test]
+    fn stale_notice_per_act_with_two_actions() {
+        let (root, dirs, pack) = stale_fixture("notices");
+        let copies = load_or_default::<GuideCopies>(&dirs.guide_copies_file).value;
+        let notices = stale_notices(&copies, &dirs.user_guide, &pack);
+        assert_eq!(notices.len(), 2);
+        for (notice, act) in notices.iter().zip([1, 3]) {
+            assert_eq!(notice.key, format!("stale-copy-{act}"));
+            assert_eq!(
+                notice.text,
+                format!("기본 가이드 {act}막이 바뀌었습니다. 사용자 사본은 이전 기준입니다")
+            );
+            assert_eq!(
+                notice.actions,
+                vec![
+                    NoticeAction::ResetCopy { act },
+                    NoticeAction::KeepCopy { act }
+                ]
+            );
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn keep_then_no_notice() {
+        let (root, dirs, pack_dir) = stale_fixture("keep");
+        let files = CopyNoticeFiles {
+            user_dir: dirs.user_guide.clone(),
+            copies_file: dirs.guide_copies_file.clone(),
+            pack_dir,
+        };
+        assert_eq!(files.notices().len(), 2);
+        assert!(
+            apply_notice_action(NoticeAction::KeepCopy { act: 1 }, &files, "20261117010203")
+                .is_ok()
+        );
+        let notices = files.notices();
+        assert_eq!(notices.len(), 1);
+        assert_eq!(notices[0].key, "stale-copy-3");
+        assert_eq!(
+            std::fs::read_to_string(dirs.user_guide.join("act-1.toml")).unwrap(),
+            "이전 원본"
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn reset_then_no_notice_and_backup_exists() {
+        let (root, dirs, pack_dir) = stale_fixture("reset");
+        let files = CopyNoticeFiles {
+            user_dir: dirs.user_guide.clone(),
+            copies_file: dirs.guide_copies_file.clone(),
+            pack_dir,
+        };
+        let notice =
+            apply_notice_action(NoticeAction::ResetCopy { act: 1 }, &files, "20261117010203")
+                .unwrap()
+                .unwrap();
+        assert_eq!(notice.text, "1막을 기본 가이드로 되돌렸습니다");
+        assert!(notice.actions.is_empty());
+        assert_eq!(files.notices()[0].key, "stale-copy-3");
+        assert_eq!(files.notices().len(), 1);
+        assert!(!dirs.user_guide.join("act-1.toml").exists());
+        assert_eq!(
+            std::fs::read_to_string(dirs.user_guide.join("backup/act-1.toml.20261117010203"))
+                .unwrap(),
+            "이전 원본"
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn reset_collision_returns_error_without_removing_copy() {
+        let (root, dirs, pack_dir) = stale_fixture("collision");
+        let files = CopyNoticeFiles {
+            user_dir: dirs.user_guide.clone(),
+            copies_file: dirs.guide_copies_file.clone(),
+            pack_dir,
+        };
+        std::fs::create_dir_all(dirs.user_guide.join("backup")).unwrap();
+        std::fs::write(
+            dirs.user_guide.join("backup/act-1.toml.20261117010203"),
+            "기존 백업",
+        )
+        .unwrap();
+        let error =
+            apply_notice_action(NoticeAction::ResetCopy { act: 1 }, &files, "20261117010203")
+                .unwrap_err();
+        assert!(error.text.contains("백업 파일이 이미 있습니다"));
+        assert!(error.actions.is_empty());
+        assert!(dirs.user_guide.join("act-1.toml").exists());
+        assert_eq!(files.notices().len(), 2);
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn reload_diagnostics_use_file_names_lines_and_overflow_count() {
