@@ -8,19 +8,20 @@ use std::{
     rc::Rc,
     sync::Arc,
     task::Poll,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 use anyhow::{Context as _, Result};
 use exile_core::{
     datapack::DataPack,
-    detect::{CaptureContext, CaptureMethod},
+    detect::{CalibrationEntry, CaptureContext, CaptureMethod},
     geometry::{PhysicalRect, clamp_into},
     guide::sources::{load_guide, resolve_all},
-    input::{ActionPhase, Mode, build_tables},
+    input::{ActionKey, ActionPhase, Mode, build_tables},
     paths,
     search_strings::SearchStrings,
     settings::{DEFAULT_SETTINGS_TOML, Settings},
+    state::store::utc_civil,
     state::{AppState, Loaded, SlotState, load_or_default, save_atomic, slot_path, to_json_bytes},
 };
 use exile_platform::{
@@ -35,7 +36,7 @@ use exile_platform::{
 use gpui::{App, AppContext as _, AsyncApp, Entity, Task, WindowHandle};
 
 use crate::{
-    calibration_store::load_templates,
+    calibration_store::{load_templates, save_template},
     capture_worker::{CaptureJob, CaptureResult, CaptureWorker, WgcSource, current_context},
     dirs::AppDirs,
     logging,
@@ -45,6 +46,7 @@ use crate::{
     save_queue::SaveQueue,
     session::{Session, UiNotice},
     tray::{Tray, TrayCommand},
+    ui::calibrate::{CalibrateEvent, CalibrateView, validate_context},
     ui::search_menu::{SearchMenu, SearchMenuEvent, rows_for},
     ui::{DebugPanel, DebugState, GuidePanel, SessionModel, ToastView},
 };
@@ -130,13 +132,15 @@ fn panel_visibility(
     debug: bool,
     nonempty: bool,
     menu_open: bool,
-) -> [bool; 4] {
+    calibrating: bool,
+) -> [bool; 5] {
     let visible = attached && foreground;
     [
         visible,
         visible && debug,
         visible && nonempty,
         visible && menu_open,
+        visible && calibrating,
     ]
 }
 
@@ -208,7 +212,7 @@ pub fn run() -> Result<()> {
 }
 
 struct Windows {
-    hwnds: [Hwnd; 4],
+    hwnds: [Hwnd; 5],
     toast: WindowHandle<ToastView>,
     menu_rect: PhysicalRect,
 }
@@ -222,10 +226,10 @@ impl Windows {
     // cx.spawn 전경 작업에서만 호출한다. hide가 줄인 크기를 표시 전에 복원한다.
     // panel_rects/place는 물리 픽셀이므로 DPI 배율을 다시 곱하지 않는다.
     fn show_panel(&self, index: usize, state: &AppState, client: PhysicalRect, _scale: f32) {
-        let rect = if index == 3 {
-            self.menu_rect
-        } else {
-            panel_rects(state, client)[index]
+        let rect = match index {
+            3 => self.menu_rect,
+            4 => client,
+            _ => panel_rects(state, client)[index],
         };
         window::place(self.hwnds[index], rect);
         window::flush_deferred();
@@ -313,6 +317,15 @@ enum MenuInput {
         event: SearchMenuEvent,
         generation: u64,
     },
+    Calibration {
+        event: CalibrateEvent,
+        generation: u64,
+    },
+    CalibrationSaved {
+        id: u64,
+        name: String,
+        result: Result<(TemplateCache, Vec<UiNotice>), String>,
+    },
 }
 
 fn clear_search(
@@ -349,13 +362,69 @@ pub fn reload_templates(state_dir: &Path) -> (TemplateCache, Vec<UiNotice>) {
     (omni::cache_templates(templates), notices)
 }
 
-// Task 4가 전체 클라이언트 요청과 보정 창 시작을 채울 단일 진입점이다.
-fn start_calibration(attached: Option<&Attached>, menu: &mut MenuState) {
+struct CalibrationCapture {
+    id: u64,
+    context: Result<CaptureContext, String>,
+}
+
+fn calibration_blocks_omni(calibrating: bool, key: ActionKey) -> bool {
+    calibrating && matches!(key, ActionKey::Omni | ActionKey::Universal)
+}
+
+fn calibration_notice(text: impl Into<String>) -> UiNotice {
+    UiNotice {
+        key: "calibrate".into(),
+        text: text.into(),
+    }
+}
+
+fn attached_context(current: &Attached) -> Result<CaptureContext, String> {
+    let rect = game::client_rect(current.game.hwnd).map_err(|error| error.to_string())?;
+    current_context(
+        CaptureMethod::GraphicsCapture,
+        current.game.hwnd,
+        (rect.width, rect.height),
+        game::dpi_scale(current.game.hwnd),
+    )
+}
+
+fn start_calibration(
+    attached: Option<&Attached>,
+    menu: &mut MenuState,
+    generation: u64,
+) -> Result<CalibrationCapture, UiNotice> {
     menu.capture.clear();
     menu.open = None;
-    let Some(_attached) = attached else {
-        return;
-    };
+    let current =
+        attached.ok_or_else(|| calibration_notice("게임에 연결된 뒤 보정할 수 있습니다"))?;
+    let context = attached_context(current);
+    let id = menu.capture.begin(CaptureKind::FullClient, generation);
+    current
+        .capture
+        .as_ref()
+        .expect("연결된 캡처 작업자")
+        .submit(id, CaptureJob::FullClient);
+    Ok(CalibrationCapture { id, context })
+}
+
+/// 다른 요청이 대기 자리를 차지했거나 전경 세대가 바뀌었으면 멈춘 화면을 열지 않는다.
+fn finish_calibration_capture(
+    menu: &mut MenuState,
+    pending: &mut Option<CalibrationCapture>,
+    id: u64,
+    generation: u64,
+) -> Option<Result<CaptureContext, String>> {
+    if pending.as_ref()?.id != id {
+        return None;
+    }
+    let request = menu.capture.finish(id, generation);
+    let captured = pending.take()?.context;
+    (request == Some(CaptureKind::FullClient)).then_some(captured)
+}
+
+fn saved_at(time: SystemTime) -> String {
+    let (year, month, day, hour, minute, second) = utc_civil(time);
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
 }
 
 fn menu_rect(client: PhysicalRect) -> PhysicalRect {
@@ -535,11 +604,32 @@ fn start(
             generation: ui_epoch.current(),
         });
     });
+    let calibrate_tx = menu_tx.clone();
+    let calibrate_epoch = foreground_epoch.clone();
+    let mut calibrate_entity = None;
+    let (_, calibrate_hwnd) =
+        open_overlay(cx, WindowMode::Interactive, initial, 1.0, false, |_, cx| {
+            calibrate_entity = Some(cx.entity());
+            CalibrateView::default()
+        })?;
+    let calibrate = calibrate_entity.expect("보정 화면 엔티티");
+    let calibrate_subscription = cx.subscribe(&calibrate, move |_, event: &CalibrateEvent, _| {
+        let _ = calibrate_tx.try_send(MenuInput::Calibration {
+            event: *event,
+            generation: calibrate_epoch.current(),
+        });
+    });
     let (worker, outcomes) = PasteWorker::start(Win32Backend, settings.timing.paste_delay_ms);
     worker.set_foreground(false);
     let worker = Rc::new(worker);
     let mut windows = Windows {
-        hwnds: [guide_hwnd, debug_hwnd, toast_hwnd, menu_hwnd],
+        hwnds: [
+            guide_hwnd,
+            debug_hwnd,
+            toast_hwnd,
+            menu_hwnd,
+            calibrate_hwnd,
+        ],
         toast,
         menu_rect: initial,
     };
@@ -561,13 +651,18 @@ fn start(
         // 구독과 저장 작업자의 수명은 앱 조정 작업에 묶는다.
         let _observer = observer;
         let _menu_subscription = menu_subscription;
+        let _calibrate_subscription = calibrate_subscription;
         let mut menu_state = MenuState::default();
         let mut paste_state = PasteState::default();
         let mut attached: Option<Attached> = None;
         let mut capture_rx: Option<async_channel::Receiver<(u64, CaptureResult)>> = None;
         let mut templates = TemplateCache::new();
         let mut detect_context: Option<CaptureContext> = None;
-        let mut shown = [false; 4];
+        let mut pending_calibration: Option<CalibrationCapture> = None;
+        let mut calibration_context: Option<Result<CaptureContext, String>> = None;
+        let mut calibration_id = 0;
+        let mut calibration_save: Option<Task<()>> = None;
+        let mut shown = [false; 5];
         let mut debug = settings.debug.panel;
         let mut paused = false;
         let mut next_search = Instant::now();
@@ -592,6 +687,13 @@ fn start(
                                 cx,
                             );
                         }
+                    }
+                    TrayCommand::Calibrate => {
+                        // 트레이가 만든 전경 상실 이벤트를 먼저 소비한 뒤 같은 진입점으로 들어간다.
+                        let _ = menu_tx.try_send(MenuInput::Ui {
+                            event: SearchMenuEvent::Calibrate,
+                            generation: foreground_epoch.current(),
+                        });
                     }
                     TrayCommand::ToggleDebug => {
                         debug = !debug;
@@ -622,6 +724,9 @@ fn start(
                 }
             }
             if quit {
+                if let Some(save) = calibration_save.take() {
+                    save.await;
+                }
                 windows.hide();
                 worker.set_foreground(false);
                 clear_search(
@@ -699,7 +804,7 @@ fn start(
                 let current = attached.as_mut().expect("attached");
                 if !game::is_alive(&current.game) {
                     windows.hide();
-                    shown = [false; 4];
+                    shown = [false; 5];
                     worker.set_foreground(false);
                     worker.set_target(None);
                     if menu_state.capture.pending_id().is_some() {
@@ -715,6 +820,9 @@ fn start(
                     menu_state.capture.clear();
                     capture_rx = None;
                     menu_state.open = None;
+                    pending_calibration = None;
+                    calibration_context = None;
+                    calibrate.update(cx, |view, cx| view.clear(cx));
                     clear_search(&mut paste_state, &windows, current.hook.as_ref(), cx);
                     attached.take().expect("attached").stop(cx).await;
                     // 종료 중 펌프가 비운 옛 연결의 입력도 모두 무효화한다.
@@ -730,6 +838,26 @@ fn start(
                 } else if let Ok(rect) = game::client_rect(current.game.hwnd) {
                     let scale = game::dpi_scale(current.game.hwnd);
                     if rect != current.rect || scale != current.scale {
+                        if calibration_context.is_some() {
+                            let captured_size = calibrate.read_with(cx, |view, _| {
+                                view.state
+                                    .as_ref()
+                                    .map(|state| (state.image.width, state.image.height))
+                            });
+                            if captured_size != Some((rect.width, rect.height)) {
+                                calibration_context = None;
+                                calibrate.update(cx, |view, cx| view.clear(cx));
+                                push_notice(
+                                    &windows,
+                                    calibration_notice(
+                                        "클라이언트 크기가 바뀌어 보정을 취소했습니다",
+                                    ),
+                                    cx,
+                                );
+                            } else {
+                                cx.update(|cx| request_place(cx, calibrate_hwnd, rect));
+                            }
+                        }
                         cx.update(|cx| windows.place(cx, &app_state.value, rect));
                         current.rect = rect;
                         current.scale = scale;
@@ -877,6 +1005,8 @@ fn start(
                             || unreachable!(),
                             &templates,
                         );
+                        pending_calibration = None;
+                        calibrate.update(cx, |view, cx| view.end_drag(cx));
                         clear_search(&mut paste_state, &windows, hook, cx);
                         continue;
                     }
@@ -902,6 +1032,9 @@ fn start(
                         && foreground_epoch.accepts(generation)
                         && model.read_with(cx, |model, _| model.debug.game_foreground) =>
                     {
+                        if calibration_blocks_omni(calibration_context.is_some(), action.key) {
+                            continue;
+                        }
                         let effect = omni::on_hook_event(
                             &mut menu_state,
                             &mut paste_state,
@@ -973,10 +1106,180 @@ fn start(
                         generation,
                     } if foreground_epoch.accepts(generation) => {
                         clear_search(&mut paste_state, &windows, hook, cx);
-                        start_calibration(attached.as_ref(), &mut menu_state);
+                        if calibration_context.is_none() {
+                            match start_calibration(
+                                attached.as_ref(),
+                                &mut menu_state,
+                                foreground_epoch.current(),
+                            ) {
+                                Ok(request) => pending_calibration = Some(request),
+                                Err(notice) => push_notice(&windows, notice, cx),
+                            }
+                        }
+                        continue;
+                    }
+                    MenuInput::Calibration { event, generation }
+                        if foreground_epoch.accepts(generation)
+                            && calibration_context.is_some() =>
+                    {
+                        if matches!(event, CalibrateEvent::Cancel) {
+                            calibration_context = None;
+                            pending_calibration = None;
+                            menu_state.capture.clear();
+                            calibrate.update(cx, |view, cx| view.clear(cx));
+                            continue;
+                        }
+                        if calibration_save.is_some() {
+                            continue;
+                        }
+                        let Some(current) = attached.as_ref().filter(|current| {
+                            game::is_alive(&current.game)
+                                && game::foreground_pid() == Some(current.game.pid)
+                        }) else {
+                            continue;
+                        };
+                        let context = attached_context(current);
+                        let captured = calibration_context.as_ref().expect("열린 보정 화면");
+                        let prepared: Result<_, String> = calibrate.read_with(cx, |view, _| {
+                            let state = view.state.as_ref().ok_or("보정 화면이 닫혔습니다")?;
+                            validate_context(
+                                captured,
+                                &context,
+                                (state.image.width, state.image.height),
+                            )?;
+                            if !state.can_save() {
+                                return Err(
+                                    "목록과 가로·세로 8픽셀 이상의 영역을 골라 주세요".into()
+                                );
+                            }
+                            let target = state.target.as_ref().expect("저장 가능한 대상");
+                            let name = search
+                                .detect_lists()
+                                .find(|list| list.id == *target)
+                                .map(|list| list.name.clone())
+                                .unwrap_or_else(|| "패시브 트리".into());
+                            Ok((
+                                CalibrationEntry {
+                                    id: target.clone(),
+                                    rect: state.rect.expect("저장 가능한 영역").into(),
+                                    context: captured.as_ref().expect("검사한 캡처 맥락").clone(),
+                                    saved_at: saved_at(SystemTime::now()),
+                                },
+                                state.template().ok_or("영역을 자를 수 없습니다")?,
+                                name,
+                            ))
+                        });
+                        let (entry, image, name) = match prepared {
+                            Ok(prepared) => prepared,
+                            Err(error) => {
+                                push_notice(&windows, calibration_notice(error), cx);
+                                continue;
+                            }
+                        };
+                        let state_dir = dirs.state.clone();
+                        let save_tx = menu_tx.clone();
+                        let id = calibration_id;
+                        calibration_save = Some(cx.background_executor().spawn(async move {
+                            let result = save_template(&state_dir, entry, &image)
+                                .map(|()| reload_templates(&state_dir));
+                            let _ =
+                                save_tx.try_send(MenuInput::CalibrationSaved { id, name, result });
+                        }));
+                        continue;
+                    }
+                    MenuInput::CalibrationSaved { id, name, result } => {
+                        calibration_save = None;
+                        match result {
+                            Ok((loaded, notices)) => {
+                                templates = loaded;
+                                if calibration_id == id {
+                                    calibration_context = None;
+                                    calibrate.update(cx, |view, cx| view.clear(cx));
+                                }
+                                push_notice(
+                                    &windows,
+                                    calibration_notice(format!("{name} 보정을 저장했습니다")),
+                                    cx,
+                                );
+                                for notice in notices {
+                                    push_notice(&windows, notice, cx);
+                                }
+                            }
+                            Err(error) => push_notice(
+                                &windows,
+                                calibration_notice(format!("보정 저장 실패: {error}")),
+                                cx,
+                            ),
+                        }
                         continue;
                     }
                     MenuInput::Capture { id, result } => {
+                        if pending_calibration
+                            .as_ref()
+                            .is_some_and(|pending| pending.id == id)
+                        {
+                            let Some(captured) = finish_calibration_capture(
+                                &mut menu_state,
+                                &mut pending_calibration,
+                                id,
+                                foreground_epoch.current(),
+                            ) else {
+                                continue;
+                            };
+                            let Some(current) = attached.as_mut() else {
+                                continue;
+                            };
+                            match result {
+                                CaptureResult::FullClient(image)
+                                    if game::is_alive(&current.game) =>
+                                {
+                                    let rect = game::client_rect(current.game.hwnd);
+                                    let context = rect
+                                        .as_ref()
+                                        .map_err(|error| error.to_string())
+                                        .and_then(|rect| {
+                                            current_context(
+                                                CaptureMethod::GraphicsCapture,
+                                                current.game.hwnd,
+                                                (rect.width, rect.height),
+                                                game::dpi_scale(current.game.hwnd),
+                                            )
+                                        });
+                                    match validate_context(
+                                        &captured,
+                                        &context,
+                                        (image.width, image.height),
+                                    ) {
+                                        Ok(()) => {
+                                            current.rect = rect.expect("검사한 클라이언트 사각형");
+                                            current.scale =
+                                                captured.as_ref().expect("검사한 캡처 맥락").scale;
+                                            cx.update(|cx| {
+                                                windows.place(cx, &app_state.value, current.rect)
+                                            });
+                                            calibrate.update(cx, |view, cx| {
+                                                view.set_image(image, &search, cx)
+                                            });
+                                            calibration_context = Some(captured);
+                                            calibration_id = id;
+                                            cx.update(|cx| {
+                                                request_place(cx, calibrate_hwnd, current.rect)
+                                            });
+                                        }
+                                        Err(error) => {
+                                            push_notice(&windows, calibration_notice(error), cx)
+                                        }
+                                    }
+                                }
+                                CaptureResult::Error(error) => push_notice(
+                                    &windows,
+                                    calibration_notice(format!("화면 캡처 실패: {error}")),
+                                    cx,
+                                ),
+                                _ => {}
+                            }
+                            continue;
+                        }
                         let Some(request) =
                             menu_state.capture.finish(id, foreground_epoch.current())
                         else {
@@ -1099,9 +1402,13 @@ fn start(
                 debug,
                 nonempty,
                 menu_state.open.is_some(),
+                calibration_context.is_some(),
             );
-            for (index, visible) in desired.into_iter().enumerate() {
-                if visible == shown[index] {
+            // 전체 보정 화면 위에서도 알림을 읽을 수 있도록 알림을 마지막에 올린다.
+            let raise_toast = desired[4] && !shown[4] && desired[2];
+            for index in [0, 1, 3, 4, 2] {
+                let visible = desired[index];
+                if visible == shown[index] && !(index == 2 && raise_toast) {
                     continue;
                 }
                 if visible {
@@ -1176,16 +1483,109 @@ mod tests {
     };
 
     #[test]
-    fn menu_requires_attachment_and_foreground() {
-        assert_eq!(panel_visibility(false, true, true, true, true), [false; 4]);
-        assert_eq!(panel_visibility(true, false, true, true, true), [false; 4]);
+    fn calibrate_requires_attachment_and_foreground() {
         assert_eq!(
-            panel_visibility(true, true, false, false, true),
-            [true, false, false, true]
+            panel_visibility(false, true, false, false, false, true),
+            [false; 5]
         );
         assert_eq!(
-            panel_visibility(true, true, false, false, false),
-            [true, false, false, false]
+            panel_visibility(true, false, false, false, false, true),
+            [false; 5]
+        );
+        assert_eq!(
+            panel_visibility(true, true, false, false, false, true),
+            [true, false, false, false, true]
+        );
+        assert!(!panel_visibility(true, true, false, false, false, false)[4]);
+    }
+
+    #[test]
+    fn calibration_ignores_omni_and_universal() {
+        use exile_core::input::ActionKey;
+        assert!(calibration_blocks_omni(true, ActionKey::Omni));
+        assert!(calibration_blocks_omni(true, ActionKey::Universal));
+        assert!(!calibration_blocks_omni(false, ActionKey::Omni));
+    }
+
+    #[test]
+    fn late_full_client_cannot_replace_newer_request() {
+        let mut menu = MenuState::default();
+        let old = menu.capture.begin(CaptureKind::FullClient, 0);
+        let latest = menu.capture.begin(CaptureKind::FullClient, 0);
+        let mut pending = Some(CalibrationCapture {
+            id: latest,
+            context: Err("HDR".into()),
+        });
+        assert!(finish_calibration_capture(&mut menu, &mut pending, old, 0).is_none());
+        assert_eq!(menu.capture.pending_id(), Some(latest));
+        assert!(finish_calibration_capture(&mut menu, &mut pending, latest, 0).is_some());
+        assert!(finish_calibration_capture(&mut menu, &mut pending, latest, 0).is_none());
+        let old = menu.capture.begin(CaptureKind::FullClient, 0);
+        pending = Some(CalibrationCapture {
+            id: old,
+            context: Err("HDR".into()),
+        });
+        menu.capture.clear();
+        assert!(finish_calibration_capture(&mut menu, &mut pending, old, 0).is_none());
+        let old = menu.capture.begin(CaptureKind::FullClient, 0);
+        pending = Some(CalibrationCapture {
+            id: old,
+            context: Err("HDR".into()),
+        });
+        let context = CaptureContext {
+            method: CaptureMethod::GraphicsCapture,
+            hdr: false,
+            client_size: (32, 24),
+            scale: 1.0,
+        };
+        let detect = menu.capture.begin(CaptureKind::Detect(context), 0);
+        assert!(finish_calibration_capture(&mut menu, &mut pending, old, 0).is_none());
+        assert_eq!(menu.capture.pending_id(), Some(detect));
+        assert!(pending.is_none());
+        let old = menu.capture.begin(CaptureKind::FullClient, 0);
+        pending = Some(CalibrationCapture {
+            id: old,
+            context: Err("HDR".into()),
+        });
+        assert!(finish_calibration_capture(&mut menu, &mut pending, old, 1).is_none());
+    }
+
+    #[test]
+    fn calibration_without_attachment_cancels_detection_and_notifies() {
+        let mut menu = MenuState::default();
+        menu.capture.begin(CaptureKind::FullClient, 0);
+        let notice = start_calibration(None, &mut menu, 0).err().unwrap();
+        assert_eq!(notice.text, "게임에 연결된 뒤 보정할 수 있습니다");
+        assert!(menu.capture.pending_id().is_none());
+        assert!(menu.open.is_none());
+    }
+
+    #[test]
+    fn calibration_timestamp_is_utc_rfc3339() {
+        assert_eq!(saved_at(SystemTime::UNIX_EPOCH), "1970-01-01T00:00:00Z");
+        assert_eq!(
+            saved_at(SystemTime::UNIX_EPOCH + Duration::from_secs(1_709_251_199)),
+            "2024-02-29T23:59:59Z"
+        );
+    }
+
+    #[test]
+    fn menu_requires_attachment_and_foreground() {
+        assert_eq!(
+            panel_visibility(false, true, true, true, true, false),
+            [false; 5]
+        );
+        assert_eq!(
+            panel_visibility(true, false, true, true, true, false),
+            [false; 5]
+        );
+        assert_eq!(
+            panel_visibility(true, true, false, false, true, false),
+            [true, false, false, true, false]
+        );
+        assert_eq!(
+            panel_visibility(true, true, false, false, false, false),
+            [true, false, false, false, false]
         );
     }
 
@@ -1209,16 +1609,22 @@ mod tests {
     #[test]
     fn panel_visibility_requires_attachment_and_game_foreground() {
         for (attached, foreground, debug, nonempty, expected) in [
-            (false, false, true, true, [false, false, false, false]),
-            (false, true, true, true, [false, false, false, false]),
-            (true, false, true, true, [false, false, false, false]),
-            (true, true, false, false, [true, false, false, false]),
-            (true, true, true, false, [true, true, false, false]),
-            (true, true, false, true, [true, false, true, false]),
-            (true, true, true, true, [true, true, true, false]),
+            (
+                false,
+                false,
+                true,
+                true,
+                [false, false, false, false, false],
+            ),
+            (false, true, true, true, [false, false, false, false, false]),
+            (true, false, true, true, [false, false, false, false, false]),
+            (true, true, false, false, [true, false, false, false, false]),
+            (true, true, true, false, [true, true, false, false, false]),
+            (true, true, false, true, [true, false, true, false, false]),
+            (true, true, true, true, [true, true, true, false, false]),
         ] {
             assert_eq!(
-                panel_visibility(attached, foreground, debug, nonempty, false),
+                panel_visibility(attached, foreground, debug, nonempty, false, false),
                 expected,
                 "attached={attached} foreground={foreground} debug={debug} nonempty={nonempty}"
             );

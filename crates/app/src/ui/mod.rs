@@ -5,6 +5,7 @@
 pub mod icons;
 pub mod theme;
 
+pub mod calibrate;
 pub mod debug_panel;
 pub mod guide_panel;
 pub mod search_menu;
