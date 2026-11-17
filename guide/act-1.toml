@@ -9,7 +9,7 @@ id = "a1"
   [[section.step]]
   id = "a1.1_1_1.a0ea7d"
   target_area = "1_1_1" # 황혼의 해안 / The Twilight Strand
-  text = "Find and kill {monster}"
+  text = "{monster:을} 찾아 처치"
   refs = { monster = "monster:Metadata/Monsters/ZombieBoss/ZombieBossHillockNormal" }
 
   [[section.step]]
@@ -21,7 +21,7 @@ id = "a1"
   [[section.step]]
   id = "a1.1_1_town.a64efd"
   target_area = "1_1_town" # 라이온아이 초소 / Lioneye's Watch
-  text = "Hand in {quest}"
+  text = "{quest} 완료 보고"
   refs = { quest = "quest:a1q1" }
   quest = "a1q1"
   reward_offers = ["a1q1"]
@@ -36,7 +36,7 @@ id = "a1"
   id = "a1.1_1_2.6b4e7a"
   target_area = "1_1_2" # 해안 지대 / The Coast
   when = { league_start = true }
-  text = "Get Waypoint"
+  text = "거점 활성화"
   icons = ["waypoint"]
 
   [[section.step]]
@@ -48,8 +48,8 @@ id = "a1"
   [[section.step]]
   id = "a1.1_1_3.4a5909"
   target_area = "1_1_3" # 갯벌 / The Mud Flats
-  text = "Find 3xGlyph"
-  sub = ["Little streams connect the 3 Rhoa nests", "Usually form a triangle, but will rarely form a line"]
+  text = "상형 문자 3개 찾기"
+  sub = ["작은 물줄기가 로아 둥지 3개를 연결", "대개 삼각형 배치, 드물게 일렬 배치"]
 
   [[section.step]]
   id = "a1.1_1_3.f65b98"
@@ -61,7 +61,7 @@ id = "a1"
   id = "a1.1_1_4_1.c498df"
   target_area = "1_1_4_1" # 물에 잠긴 길 / The Submerged Passage
   when = { league_start = true }
-  text = "Waypoint ➞ {area}"
+  text = "거점 ➞ {area}"
   refs = { area = "area:1_1_2" }
   icons = ["waypoint"]
 
@@ -76,15 +76,15 @@ id = "a1"
   id = "a1.1_1_2a.5589a8"
   target_area = "1_1_2a" # 물결 섬 / The Tidal Island
   when = { league_start = true }
-  text = "Find and kill {monster}, take Medicine Chest"
+  text = "{monster:을} 찾아 처치, 약품 상자 획득"
   refs = { monster = "monster:Metadata/Monsters/Cannibal/CannibalMaleBossHailrake" }
-  sub = ["Go ←", "If you find a ledge, turn around and go →", "Recommended Level: 4"]
+  sub = ["← 방향으로 이동", "절벽을 만나면 돌아서 → 방향으로 이동", "권장 레벨: 4"]
 
   [[section.step]]
   id = "a1.1_1_2a.41ac48"
   target_area = "1_1_2a" # 물결 섬 / The Tidal Island
   when = { league_start = true }
-  text = "Logout ➞ {area}"
+  text = "로그아웃 ➞ {area}"
   refs = { area = "area:1_1_town" }
   icons = ["logout"]
 
@@ -92,7 +92,7 @@ id = "a1"
   id = "a1.1_1_town.cabfa1"
   target_area = "1_1_town" # 라이온아이 초소 / Lioneye's Watch
   when = { league_start = true }
-  text = "Hand in {quest}"
+  text = "{quest} 완료 보고"
   refs = { quest = "quest:a1q4" }
   quest = "a1q4"
   reward_offers = ["a1q4", "a1q4b"]
@@ -101,7 +101,7 @@ id = "a1"
   id = "a1.1_1_town.81cbae"
   target_area = "1_1_town" # 라이온아이 초소 / Lioneye's Watch
   when = { league_start = true }
-  text = "Hand in {quest}"
+  text = "{quest} 완료 보고"
   refs = { quest = "quest:a1q5" }
   quest = "a1q5"
   reward_offers = ["a1q5b"]
@@ -110,7 +110,7 @@ id = "a1"
   id = "a1.1_1_town.0b280f"
   target_area = "1_1_town" # 라이온아이 초소 / Lioneye's Watch
   when = { league_start = false }
-  text = "Waypoint ➞ {area}"
+  text = "거점 ➞ {area}"
   refs = { area = "area:1_1_town" }
   icons = ["waypoint"]
 
@@ -118,7 +118,7 @@ id = "a1"
   id = "a1.1_1_town.1131d8"
   target_area = "1_1_town" # 라이온아이 초소 / Lioneye's Watch
   when = { league_start = false }
-  text = "Hand in {quest}"
+  text = "{quest} 완료 보고"
   refs = { quest = "quest:a1q4" }
   quest = "a1q4"
   reward_offers = ["a1q4", "a1q4b"]
@@ -126,7 +126,7 @@ id = "a1"
   [[section.step]]
   id = "a1.1_1_town.5e3062"
   target_area = "1_1_town" # 라이온아이 초소 / Lioneye's Watch
-  text = "Waypoint ➞ {area}"
+  text = "거점 ➞ {area}"
   refs = { area = "area:1_1_4_1" }
   icons = ["waypoint"]
 
@@ -135,19 +135,19 @@ id = "a1"
   target_area = "1_1_4_1" # 물에 잠긴 길 / The Submerged Passage
   text = "➞ {area}"
   refs = { area = "area:1_1_4_0" }
-  sub = ["Go right of the bridge"]
+  sub = ["다리 오른쪽으로 이동"]
 
   [[section.step]]
   id = "a1.1_1_4_0.a231c8"
   target_area = "1_1_4_0" # 물에 잠긴 심연 / The Flooded Depths
-  text = "Find and kill {monster}"
+  text = "{monster:을} 찾아 처치"
   refs = { monster = "monster:Metadata/Monsters/ShieldCrabs/ShieldCrabBossSlowAura" }
-  sub = ["Search opposite the entrance", "Look for the large empty room"]
+  sub = ["입구 반대편 탐색", "넓고 빈 방 찾기"]
 
   [[section.step]]
   id = "a1.1_1_4_0.e6dabd"
   target_area = "1_1_4_0" # 물에 잠긴 심연 / The Flooded Depths
-  text = "Take the Boat ➞ {area}"
+  text = "배 이용 ➞ {area}"
   refs = { area = "area:1_1_4_1" }
 
   [[section.step]]
@@ -171,21 +171,21 @@ id = "a1"
   [[section.step]]
   id = "a1.1_1_7_1.fbd869"
   target_area = "1_1_7_1" # 수용소 하층 / The Lower Prison
-  text = "Waypoint ➞ {area}"
+  text = "거점 ➞ {area}"
   refs = { area = "area:1_1_town" }
   icons = ["waypoint"]
 
   [[section.step]]
   id = "a1.1_1_town.8c52ad"
   target_area = "1_1_town" # 라이온아이 초소 / Lioneye's Watch
-  text = "Hand in {quest}"
+  text = "{quest} 완료 보고"
   refs = { quest = "quest:a1q7" }
   quest = "a1q7"
 
   [[section.step]]
   id = "a1.1_1_town.b2d3db"
   target_area = "1_1_town" # 라이온아이 초소 / Lioneye's Watch
-  text = "Hand in {quest}"
+  text = "{quest} 완료 보고"
   refs = { quest = "quest:a1q2" }
   quest = "a1q2"
   reward_offers = ["a1q2b"]
@@ -193,7 +193,7 @@ id = "a1"
   [[section.step]]
   id = "a1.1_1_town.1e831d"
   target_area = "1_1_town" # 라이온아이 초소 / Lioneye's Watch
-  text = "Waypoint ➞ {area}"
+  text = "거점 ➞ {area}"
   refs = { area = "area:1_1_7_1" }
   icons = ["waypoint"]
 
@@ -201,8 +201,8 @@ id = "a1"
   id = "a1.1_1_7_1.9a6eb3"
   target_area = "1_1_7_1" # 수용소 하층 / The Lower Prison
   when = { league_start = true }
-  text = "Complete Trial of Ascendancy"
-  sub = ["Usually ↗"]
+  text = "전직 시험 완료"
+  sub = ["대개 ↗ 방향"]
   icons = ["trial"]
 
   [[section.step]]
@@ -215,27 +215,27 @@ id = "a1"
   id = "a1.1_1_7_2.247783"
   target_area = "1_1_7_2" # 수용소 상층 / The Upper Prison
   when = { league_start = true }
-  text = "Find Chemist's Strongbox"
-  sub = ["Look for map icon, access with nearby switch", "High chance for Quicksilver Flask", "Vendor Quicksilver Flask + Orb of Augmentation + Normal Boots", "Vendor Quicksilver Flask + Orb of Augmentation + Movement Speed Boots"]
+  text = "약제사의 금고 찾기"
+  sub = ["지도 아이콘 확인, 근처 스위치로 접근로 개방", "수은 플라스크가 나올 확률 높음", "상인에게 수은 플라스크 + 확장의 오브 + 일반 장화 판매", "상인에게 수은 플라스크 + 확장의 오브 + 이동 속도 장화 판매"]
 
   [[section.step]]
   id = "a1.1_1_7_2.ecd76e"
   target_area = "1_1_7_2" # 수용소 상층 / The Upper Prison
-  text = "➞ The Warden's Quarters, kill {monster}"
+  text = "➞ 간수의 숙소, {monster:을} 처치"
   refs = { monster = "monster:Metadata/Monsters/Brute/BossBrute" }
-  sub = ["Recommended Level: 8"]
+  sub = ["권장 레벨: 8"]
 
   [[section.step]]
   id = "a1.1_1_7_2.f20259"
   target_area = "1_1_7_2" # 수용소 상층 / The Upper Prison
-  text = "Logout ➞ {area}"
+  text = "로그아웃 ➞ {area}"
   refs = { area = "area:1_1_town" }
   icons = ["logout"]
 
   [[section.step]]
   id = "a1.1_1_town.b2d3db.2"
   target_area = "1_1_town" # 라이온아이 초소 / Lioneye's Watch
-  text = "Hand in {quest}"
+  text = "{quest} 완료 보고"
   refs = { quest = "quest:a1q2" }
   quest = "a1q2"
   reward_offers = ["a1q2"]
@@ -243,7 +243,7 @@ id = "a1"
   [[section.step]]
   id = "a1.1_1_town.fcee7d"
   target_area = "1_1_town" # 라이온아이 초소 / Lioneye's Watch
-  text = "Waypoint ➞ {area}"
+  text = "거점 ➞ {area}"
   refs = { area = "area:1_1_8" }
   icons = ["waypoint"]
 
@@ -252,12 +252,12 @@ id = "a1"
   target_area = "1_1_8" # 죄수의 문 / Prisoner's Gate
   text = "➞ {area}"
   refs = { area = "area:1_1_9" }
-  sub = ["Go down the ledge next to the road"]
+  sub = ["길 옆 절벽 아래로 이동"]
 
   [[section.step]]
   id = "a1.1_1_9.1dde64"
   target_area = "1_1_9" # 배들의 묘지 / The Ship Graveyard
-  text = "Kill {monster}, take Allflame"
+  text = "{monster:을} 처치, 올플레임 획득"
   refs = { monster = "monster:Metadata/Monsters/Skeletons/SkeletonBossFairgraves" }
 
   [[section.step]]
@@ -269,21 +269,21 @@ id = "a1"
   [[section.step]]
   id = "a1.1_1_11_1.fbd869"
   target_area = "1_1_11_1" # 진노의 암굴 / The Cavern of Wrath
-  text = "Waypoint ➞ {area}"
+  text = "거점 ➞ {area}"
   refs = { area = "area:1_1_town" }
   icons = ["waypoint"]
 
   [[section.step]]
   id = "a1.1_1_town.a4b6f8"
   target_area = "1_1_town" # 라이온아이 초소 / Lioneye's Watch
-  text = "Hand in {quest}"
+  text = "{quest} 완료 보고"
   refs = { quest = "quest:a1q6" }
   quest = "a1q6"
 
   [[section.step]]
   id = "a1.1_1_town.f3972d"
   target_area = "1_1_town" # 라이온아이 초소 / Lioneye's Watch
-  text = "Hand in {quest}"
+  text = "{quest} 완료 보고"
   refs = { quest = "quest:a1q3" }
   quest = "a1q3"
   reward_offers = ["a1q3"]
@@ -291,7 +291,7 @@ id = "a1"
   [[section.step]]
   id = "a1.1_1_town.3aaa98"
   target_area = "1_1_town" # 라이온아이 초소 / Lioneye's Watch
-  text = "Waypoint ➞ {area}"
+  text = "거점 ➞ {area}"
   refs = { area = "area:1_1_11_1" }
   icons = ["waypoint"]
 
@@ -300,11 +300,11 @@ id = "a1"
   target_area = "1_1_11_1" # 진노의 암굴 / The Cavern of Wrath
   text = "➞ {area}"
   refs = { area = "area:1_1_11_2" }
-  sub = ["Follow the water"]
+  sub = ["물길을 따라 이동"]
 
   [[section.step]]
   id = "a1.1_1_11_2.4e58a0"
   target_area = "1_1_11_2" # 분노의 암굴 / The Cavern of Anger
-  text = "➞ Merveil's Lair, kill {monster}"
+  text = "➞ 머베일의 소굴, {monster:을} 처치"
   refs = { monster = "monster:Metadata/Monsters/seawitchillusion/BossMerveil" }
-  sub = ["Follow the water", "Recommended Level: 12"]
+  sub = ["물길을 따라 이동", "권장 레벨: 12"]
