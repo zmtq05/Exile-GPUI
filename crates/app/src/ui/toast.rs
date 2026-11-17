@@ -17,6 +17,17 @@ pub struct ToastView {
 
 impl EventEmitter<ToastEvent> for ToastView {}
 
+fn reconcile_stale_notices(items: &mut Vec<UiNotice>, current: Vec<UiNotice>) {
+    items.retain(|item| {
+        !item.key.starts_with("stale-copy-") || current.iter().any(|notice| notice.key == item.key)
+    });
+    for notice in current {
+        if !items.iter().any(|item| item.key == notice.key) {
+            items.push(notice);
+        }
+    }
+}
+
 impl ToastView {
     /// 생성 시 이미 쌓인 알림도 가져온다. 최초 빈 상태는 `is_empty`로 확인한다.
     pub fn new(model: Entity<SessionModel>, cx: &mut Context<Self>) -> Self {
@@ -48,6 +59,12 @@ impl ToastView {
             self.items.push(notice);
             cx.notify();
         }
+    }
+
+    /// 백그라운드에서 다시 판정한 원본 변경 알림 전체를 반영한다.
+    pub fn sync_copy_notices(&mut self, current: Vec<UiNotice>, cx: &mut Context<Self>) {
+        reconcile_stale_notices(&mut self.items, current);
+        cx.notify();
     }
 
     pub fn replace_notice(&mut self, notice: UiNotice, cx: &mut Context<Self>) {
@@ -129,5 +146,50 @@ impl Render for ToastView {
                         )
                 })),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stale_recheck_removes_resolved_keeps_existing_and_adds_new() {
+        let unchanged = UiNotice {
+            key: "stale-copy-3".into(),
+            text: "기존 알림".into(),
+            actions: vec![NoticeAction::KeepCopy { act: 3 }],
+        };
+        let unrelated = UiNotice::new("copy-action-1", "다른 알림");
+        let mut items = vec![
+            UiNotice::new("stale-copy-1", "해소됨"),
+            unchanged.clone(),
+            unrelated.clone(),
+        ];
+        let added = UiNotice {
+            key: "stale-copy-4".into(),
+            text: "새 원본 변경".into(),
+            actions: vec![
+                NoticeAction::ResetCopy { act: 4 },
+                NoticeAction::KeepCopy { act: 4 },
+            ],
+        };
+        reconcile_stale_notices(
+            &mut items,
+            vec![
+                UiNotice::new("stale-copy-3", "다시 판정함"),
+                added.clone(),
+                UiNotice::new("copy-action-1", "기존 일반 알림을 바꾸면 안 됨"),
+            ],
+        );
+        assert_eq!(items, vec![unchanged, unrelated, added]);
+    }
+
+    #[test]
+    fn empty_stale_recheck_keeps_only_unrelated_notices() {
+        let unrelated = UiNotice::new("guide-reload", "다시 읽음");
+        let mut items = vec![UiNotice::new("stale-copy-10", "해소됨"), unrelated.clone()];
+        reconcile_stale_notices(&mut items, Vec::new());
+        assert_eq!(items, vec![unrelated]);
     }
 }

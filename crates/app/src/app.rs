@@ -214,22 +214,21 @@ fn copy_notice_pump(
             let files = Arc::clone(&files);
             let result = cx
                 .background_spawn(async move {
-                    let (resolved, notices) = match input {
-                        CopyNoticeInput::Recheck => (None, files.notices()),
+                    let outcome = match input {
+                        CopyNoticeInput::Recheck => None,
                         CopyNoticeInput::Action(action) => {
                             let (y, m, d, h, min, s) = utc_civil(SystemTime::now());
                             let stamp = format!("{y:04}{m:02}{d:02}{h:02}{min:02}{s:02}");
                             match apply_notice_action(action, &files, &stamp) {
-                                Ok(notice) => {
-                                    let (NoticeAction::ResetCopy { act }
-                                    | NoticeAction::KeepCopy { act }) = action;
-                                    (Some(act), notice.into_iter().collect())
-                                }
-                                Err(notice) => (None, vec![notice]),
+                                Ok(notice) => notice,
+                                Err(notice) => Some(notice),
                             }
                         }
                     };
-                    MenuInput::CopyNotices { resolved, notices }
+                    MenuInput::CopyNotices {
+                        notices: files.notices(),
+                        outcome,
+                    }
                 })
                 .await;
             if tx.try_send(result).is_err() {
@@ -475,7 +474,7 @@ enum MenuInput {
     },
     SearchReloaded(Result<(SearchStrings, TemplateUpdate), UiNotice>),
     CopyNotices {
-        resolved: Option<u8>,
+        outcome: Option<UiNotice>,
         notices: Vec<UiNotice>,
     },
 }
@@ -1218,13 +1217,16 @@ fn start(
             while let Ok(event) = menu_rx.try_recv() {
                 let hook = attached.as_ref().and_then(|a| a.hook.as_ref());
                 let effect = match event {
-                    MenuInput::CopyNotices { resolved, notices } => {
-                        if let Some(act) = resolved {
-                            let _ = windows.toast.update(cx, |view, _, cx| {
-                                view.remove_notice(&format!("stale-copy-{act}"), cx);
-                            });
+                    MenuInput::CopyNotices { notices, outcome } => {
+                        for notice in &notices {
+                            log::warn!("알림 key={}", notice.key);
                         }
-                        for notice in notices {
+                        if let Err(error) = windows.toast.update(cx, |view, _, cx| {
+                            view.sync_copy_notices(notices, cx);
+                        }) {
+                            log::error!("알림 창 갱신 실패: {error}");
+                        }
+                        if let Some(notice) = outcome {
                             push_notice(&windows, notice, cx);
                         }
                         continue;
