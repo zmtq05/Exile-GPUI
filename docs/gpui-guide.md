@@ -2,7 +2,7 @@
 
 ## 1. 적용 범위와 근거
 
-이 문서는 **설계에서 제안한 GPUI 커밋을 기준으로 하는 구현 가이드**다. 이 저장소에는 Rust workspace(`Cargo.toml`, `Cargo.lock`, `crates/core`·`platform`·`app`·`datapack-build`)와 Phase 1 캠페인 가이드 구현이 있다. 아래 코드 지도는 실제 심볼을 가리키며, 구현의 존재와 게임 안 실행 검증 통과는 구분한다.
+이 문서는 **설계에서 제안한 GPUI 커밋을 기준으로 하는 구현 가이드**다. 이 저장소에는 Rust workspace(`Cargo.toml`, `Cargo.lock`, `crates/core`·`platform`·`app`·`datapack-build`)와 Phase 1 캠페인 가이드, Phase 2 검색 문자열 감지·보정 구현이 있다. 아래 코드 지도는 실제 심볼을 가리키며, 구현의 존재와 게임 안 실행 검증 통과는 구분한다.
 
 - **API 확인:** 공식 Zed 소스 `b54cc1d0acc8fe3f7581721ee1195516e7581f9d`. [gpui manifest][gpui-manifest]는 `0.2.2`, [gpui_platform manifest][platform-manifest]는 `0.1.0`. **crates.io의 같은 버전 번호와 동일시하지 않는다.**
 - **툴체인 확인:** 해당 [rust-toolchain.toml][toolchain]은 Rust `1.98.1`. 최신 안정판을 권하는 일반 README보다 이 커밋의 재현 조건을 우선한다.
@@ -21,7 +21,7 @@
 - [Oracle 선행 조사](../research/oracle_research.md): 외부 오버레이 구조·한계. 아래 고정 소스 링크로 다시 대조한다. 실행 검증 보고서가 아니다.
 - `Exile-UI/`: AHK 원본 동작 참고용 별도 저장소. GPUI 코드나 빌드 루트가 아니다.
 
-### 프로젝트 코드 지도: Phase 0·1·2A 구현 + 이후 계획
+### 프로젝트 코드 지도: Phase 0·1·2 구현 + 이후 계획
 
 아래에서 **구현됨**은 이 브랜치에 있는 경로·심볼이고, **계획**은 아직 구현하지 않은 후속 Phase 항목이다. 사용자 조작은 [README](../README.md), 실제 게임 판정은 [게임 안 점검표](ingame-checklist.md)를 따른다.
 
@@ -34,11 +34,14 @@
 - **구현됨** `crates/platform/src/log_reader.rs`: `LogReader::spawn`, `LogReaderHandle::set_paused`·`request_stop`·`join`, `LogMessage`. Win32 파일을 따라 읽으며, 멈춘 동안 읽은 줄은 버린다.
 - **구현됨** `crates/core/src/state/`: `AppState`, `SlotState`, `GuideCopies`, `slot_path`, `load_or_default`, `save_atomic`, `save_atomic_bytes`. `paths.rs`: `app_home`, `datapack_dir`, `log_file`. `guide/sources.rs`: `resolve_file`, `resolve_all`, `load_guide`. `log/tail.rs`: `TailState::at_end`·`next_offset`·`on_bytes`, `find_last_web_root`. 상태와 경로·가이드 선택, 회전·잘림·반 줄 처리를 GPUI/Win32 없이 담당한다.
 - **구현됨** `crates/core/src/search_strings.rs`: `SearchStrings::parse`, `DEFAULT_SEARCH_STRINGS_TOML`, `Entry::enabled`·`render`·`wheel`·`position_label`이 사용자 목록 검사, 비활성 항목, 250자 제한과 휠 위치를 맡는다. `settings.rs`의 `[hotkeys] universal`은 기본 비활성이다.
-- **구현됨** `crates/app/src/omni.rs`: `load_search_strings`, `on_action`, `MenuState`, `PasteState`, `ForegroundEpoch`. Phase 2A는 감지 없이 전체 목록 또는 범용 목록을 열고 전경 상실 전 입력을 무효화한다. `ui/search_menu.rs`의 `rows_for`·`SearchMenu`는 머리줄·비활성 행·선택·커서 진입 후 이탈을 전달한다. `app.rs`가 네 번째 창과 전경·연결·같은 키·항목 선택에 따른 표시와 닫기를 연결한다.
+- **구현됨** `crates/app/src/omni.rs`: `load_search_strings`, `MenuState`, `CaptureState`, `ForegroundEpoch`, `on_action`, `complete_capture`가 캐시된 보정의 유효성·파일 순서 감지·오래된 결과 폐기·목록/붙여넣기를 판정한다. `ui/search_menu.rs`의 `rows_for`·`SearchMenu`는 전체/범용/감지 목록과 전체 목록의 “화면 보정” 행을 만든다. `app.rs`가 연결별 작업자, 결과 수신, 맥락 재검사, 다섯 창의 표시·닫기를 연결한다.
+- **구현됨** `crates/app/src/capture_worker.rs`: `CaptureWorker::start_with`·`submit`·`stop`, `WgcSource`, `CaptureJob`, `CaptureResult`, `current_context`. 같은 스레드에서 WGC 소스를 생성·사용·해제하고 영역 감지와 전체 클라이언트 캡처를 직렬 처리한다. 전체 불일치 때만 선택적으로 비교 영역 PNG를 저장한다.
+- **구현됨** `crates/app/src/calibration_store.rs`: `Template`, `load_templates`, `save_template`, `png_bytes`. BGRA↔PNG 변환, 목록별 읽기 실패 격리, 새 PNG→JSON 교체→이전 PNG 삭제를 맡는다. `crates/core/src/state/calibration.rs`의 `Calibration`·`StoredCalibration`은 `state\calibration.json` 스키마다.
+- **구현됨** `crates/app/src/ui/calibrate.rs`: `CalibrateState`, `validate_context`, `CalibrateView`, `CalibrateEvent`. 물리 픽셀 끌기·자르기·8픽셀 저장 조건과 멈춘 이미지 표시를 맡는다. `app.rs`의 `start_calibration`이 트레이/전체 목록의 단일 진입점이며, 캡처 요청·수신과 저장 전의 맥락 검사, 요청 수명·백그라운드 저장·캐시 교체를 연결한다. 실제 게임의 픽셀 대응·색·전경은 [미검증]이다.
 - **구현됨** `crates/app/src/paste.rs`: `PasteWorker`, `Win32Backend`, `WheelSession`. 직렬 붙여넣기, 전경 상실 취소, 최신 요청 결과와 휠 위치 알림을 연결한다. 작업자는 게임 연결 때 정한 대상 프로세스가 클립보드 쓰기 직전과 키 누름 직전마다 실제 전경인지 확인한다. `crates/platform/src/send.rs`는 Ctrl+F, Delete, Ctrl+V 순서를 보내며 키 누름마다 호출자의 대상 확인을 거친다. 게임 안 점검 관문에서 Enter 없이 검색·강조가 적용되고 Enter가 열린 채팅 입력을 전송함을 확인하여 Enter는 보내지 않는다. `clipboard.rs`는 개인정보 표시 내용의 원문을 저장하지 않고 우리 쓰기가 남아 있을 때만 조건부 복원한다. 우리 텍스트를 쓰다가 비운 뒤 실패하면 같은 열기 구간에서 저장 내용을 되돌린다.
-- **구현됨** `crates/platform/src/capture/`: `mod.rs`가 창 단위 WGC(`wgc.rs`)를 `Capturer`로 내보내며 `SCREEN_LEVEL = false`다. `hdr.rs`의 `hdr_active`는 HDR을 조회한다. P0-3 소유자 결정으로 다른 세 방식과 `capture_compare` 예제는 제거했다. `crates/core/src/detect.rs`는 이미지 비교를 맡으며, 앱의 화면 감지 연결은 아직 Phase 2B 계획이다. `hook/thread.rs`·`hook/wheel.rs`는 휠 제한, 게임 휠 차단, 종료 조건을 맡는다.
+- **구현됨** `crates/platform/src/capture/`: `mod.rs`가 창 단위 WGC(`wgc.rs`)를 `Capturer`로 내보내며 `SCREEN_LEVEL = false`다. `hdr.rs`의 `hdr_active`는 HDR을 조회한다. P0-3 소유자 결정으로 다른 세 방식과 `capture_compare` 예제는 제거했다. `crates/core/src/detect.rs`의 `search_region`·`find`·`CalibrationEntry::is_valid`는 비교 영역·이미지 비교·맥락 유효성을 맡는다. `hook/thread.rs`·`hook/wheel.rs`는 휠 제한, 게임 휠 차단, 종료 조건을 맡는다.
 - WGC는 스레드별 WinRT 초기화와 별도로 프로세스 수명의 MTA 사용 참조를 한 번 유지한다. 캡처 스레드 종료가 비동기 캡처 작업과 전역 팩터리 캐시보다 먼저 런타임을 내리지 않도록 한다. 화면 시험은 비대칭 무늬의 비영점 영역과 대기 뒤 변경 내용을 검사하며, 실제 클립보드 시험과 구분해 명시적으로 실행한다.
-- **계획** `calibrate.rs`: Phase 2B 영역 선택·화면 감지 연결. `translation_marks.rs`: Phase 3 번역 상태. `slot_screen.rs`, `regex_menu.rs`: Phase 4. `tree_view.rs`, `gem_links.rs`: Phase 5.
+- **계획** `translation_marks.rs`: Phase 3 번역 상태. `slot_screen.rs`, `regex_menu.rs`: Phase 4. `tree_view.rs`, `gem_links.rs`: Phase 5. 패시브 트리 보정은 저장할 수 있지만 Phase 5 전까지 감지에 사용하지 않는다. 저장 화면 비교 시험(계획 Task 5)은 소유자 표본 선정 전이라 아직 없다.
 - **구현됨** `crates/platform/src/window.rs`: Win32 창 스타일·표시·배치. `WindowMode`(`Passive`/`Interactive`), `adopt`, `set_mode`, `place`(미루기 대기열), `has_deferred`, `flush_deferred`, `forget`, `show`, `hide`, `exclude_from_capture`. `adopt`의 DWM 테두리·모서리 속성은 Windows 11 전용이라 실패해도 로그만 남기고 이어간다. 같은 크레이트의 `hook/`(저수준 키 훅과 판정 전달), `game.rs`(`find_game`, `client_rect`, `dpi_scale`, `is_alive`, `foreground_pid`), `dpi.rs`(`enable_per_monitor_v2`, `is_per_monitor_v2`), `instance.rs`, `elevation.rs`, `diag.rs`, `keys.rs`. `core`는 GPUI/Win32에 의존하지 않고, `app`만 GPUI, `platform`만 `windows`를 사용한다.
 - **구현됨** `crates/core/src/geometry.rs`: `PhysicalRect`, `LogicalRect`, `to_logical`, `to_physical`, `clamp_into`. `settings.rs`(`Settings::parse`, `Hotkey`, `DEFAULT_SETTINGS_TOML`), `input/`(`KeyMachine`, 대응표)도 `core`에 있다.
 - **구현됨** `crates/app/examples/overlay_check.rs`: Phase 0 점검 도구. 점검 3·4·6·7과 DPI 인식 확인을 자동 출력하며, 한국어 글자 표시 점검 8은 눈으로 본다. `crates/platform/examples/hook_check.rs`: 키 훅 진단 도구(P0-2). 두 도구를 통합한 구현은 없고, 자동 검사 범위를 넘어 통과를 주장하지 않는다.
@@ -136,8 +139,17 @@
 
 - **언제:** 반복되는 행·버튼 모양·스크롤 영역을 공유할 때.
 - **실제 코드:** [data_table.rs][table-example]의 `TableRow`와 `RenderOnce`, 외부 Oracle [ScrollArea][oracle-scroll]. Zed의 [Button][zed-button]은 별도 `ui` 크레이트의 예다.
-- **변경 주의:** 표시 조합은 기존 요소와 `RenderOnce`/`IntoElement`를 먼저 검토하고, 지속 상태는 Entity 또는 명시적인 keyed state 소유자를 둔다. 프로젝트의 `theme.rs`/`icons.rs`는 아직 계획이므로 기존 공통 위젯이 있다고 가정하지 않는다. `gpui::Button`이 제공된다고 쓰거나 Zed UI 의존성을 암묵적으로 도입하지 않는다.
+- **변경 주의:** 표시 조합은 기존 요소와 `RenderOnce`/`IntoElement`를 먼저 검토하고, 지속 상태는 Entity 또는 명시적인 keyed state 소유자를 둔다. 프로젝트의 `theme.rs`/`icons.rs`는 §2의 공통 테마·아이콘 구현이며 컴포넌트 라이브러리는 아니다. `gpui::Button`이 제공된다고 쓰거나 Zed UI 의존성을 암묵적으로 도입하지 않는다.
 - **검증 방법:** 재렌더·목록 재배치·화면 재진입 후 상태와 콜백이 올바른 항목에 연결되는지 확인한다. 라벨·키보드 조작·접근성은 외형 복사만으로 확보되지 않으므로 필요한 동작을 별도로 확인한다.
+
+### 4.10 멈춘 캡처 이미지와 물리 픽셀 선택
+
+- **언제:** 보정 화면의 이미지 표시·선택 영역·배율 처리를 변경할 때.
+- **API 확인:** `img`는 `ImageSource::Render(Arc<RenderImage>)`를 받는다([img.rs:40-46,199-207][img-api]). `RenderImage`의 형식은 **BGRA**이고 전달된 `Frame`의 바이트를 그대로 읽는다([assets.rs:42-75][render-image]). `RgbaImage`라는 컨테이너 이름만 보고 채널을 교환하지 않는다.
+- **API 확인:** 이미지 기본 맞춤은 `Contain`이며 `StyledImage::object_fit`으로 바꾼다([img.rs:136-162][img-fit]). `ObjectFit::Fill`은 요소 bounds를 그대로 쓴다([style.rs:44-54][image-bounds]). paint는 요소/이미지 bounds와 원본 데이터를 전달하고([img.rs:490-503][img-paint]), `Window::paint_image`는 원본 크기·바이트와 배율을 반영한 장치 픽셀 경계를 사용한다([window.rs:4879-4916][window-image], [window.rs:3131-3140][snap-bounds]).
+- **프로젝트 설계:** 클라이언트 전체 캡처의 물리 픽셀을 원래 위치에 표시하고 선택 좌표도 물리 픽셀로 보관한다(설계 §8). 게임 전경을 가져오지 않는 창 정책은 4.2와 같다.
+- **현재 구현(실행 미검증):** `ui/calibrate.rs:107-125,155-224`는 이미지 설정 때만 BGRA `Frame`/`RenderImage`를 만들고, 명시 크기 `물리 크기 / window.scale_factor()`와 `ObjectFit::Fill`로 배치한다. 마우스 위치는 `core::geometry::to_physical`로 바꾼다(`:140-153`). 이 구현의 의도가 1:1 대응이라는 것이지, 실제 게임 화면에서 검증된 모범 사례라는 뜻은 아니다.
+- **검증 방법:** [Phase 2B 점검표](ingame-checklist.md#phase-2b-성공-기준-4)에서 100%/150%, 모니터 이동, 원본과 멈춘 화면의 1:1 대응, 색·알파, 역방향·가장자리 끌기, 선택과 저장 PNG 일치, 게임 전경 유지까지 소유자가 확인한다. API 정적 확인이나 순수 자르기 시험으로 대신하지 않는다.
 
 ## 5. GPUI와 컴포넌트 라이브러리의 경계
 
@@ -180,7 +192,7 @@
 
 ## 8. 문서를 따라 작업 찾기와 유지보수
 
-대표 작업은 **“가이드 패널의 긴 한국어 문장 배치 변경”**이다. `AGENTS.md` → 이 문서 §2의 코드 지도 → 설계 `Target Files`의 `guide_panel.rs`/`theme.rs` → §4.4 → 업스트림 `HelloWorld::render`와 스크롤 예제 순으로 읽는다. 검증은 긴 문장·좁은 창·150% 배율의 clipping과 §6의 실제 전경 조건으로 이어진다. `guide_panel.rs`/`theme.rs`는 Phase 1 계획이라 아직 없어 이 작업의 코드 변경은 그 단계 이후에 가능하며, 지금은 문서 탐색과 근거 확인, 그리고 Phase 0 `overlay.rs`·`overlay_check`까지만 따라갈 수 있다.
+대표 작업은 **“가이드 패널의 긴 한국어 문장 배치 변경”**이다. `AGENTS.md` → 이 문서 §2의 코드 지도 → `guide_panel.rs`/`theme.rs` → §4.4 → 업스트림 `HelloWorld::render`와 스크롤 예제 순으로 읽는다. 검증은 긴 문장·좁은 창·150% 배율의 clipping과 §6의 실제 전경 조건으로 이어진다. 두 파일은 현재 구현되어 있지만 게임 안 검증 통과 여부는 [게임 안 점검표](ingame-checklist.md)의 기록과 구분한다.
 
 버전 변경 시 manifest/lockfile과 이 문서의 SHA를 함께 갱신하고, API·예제·Windows 창/메시지 코드 차이를 재검토한다. 기존 링크의 SHA만 기계적으로 바꾸지 않는다. 구현이 생기면 계획 지도를 실제 경로/심볼로 교체하고, 실행한 검사만 환경·명령·결과와 함께 기록한다. 외부 사용례의 위험을 해소하지 않은 채 프로젝트 규칙으로 승격하지 않는다.
 
@@ -242,3 +254,10 @@
 [oracle-updates]: https://github.com/mttzzz/poe2-oracle/blob/25b75b5e5c5e456e1557eacbfc0beaf0f1f472b4/crates/poe2-oracle/src/updates.rs
 [oracle-xp]: https://github.com/mttzzz/poe2-oracle/blob/25b75b5e5c5e456e1557eacbfc0beaf0f1f472b4/crates/poe2-oracle/src/ui/xp_overlay.rs
 [oracle-scroll]: https://github.com/mttzzz/poe2-oracle/blob/25b75b5e5c5e456e1557eacbfc0beaf0f1f472b4/crates/poe2-oracle/src/ui/scrollbar.rs
+[img-api]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/src/elements/img.rs#L40-L46
+[render-image]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/src/assets.rs#L42-L75
+[img-fit]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/src/elements/img.rs#L136-L162
+[image-bounds]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/src/style.rs#L44-L54
+[img-paint]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/src/elements/img.rs#L490-L503
+[window-image]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/src/window.rs#L4879-L4916
+[snap-bounds]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/src/window.rs#L3131-L3140
