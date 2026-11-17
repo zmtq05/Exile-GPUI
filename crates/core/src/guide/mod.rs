@@ -1,5 +1,6 @@
 pub mod check;
 pub mod conditions;
+pub mod particle;
 pub mod placeholder;
 pub mod schema;
 pub mod sources;
@@ -16,7 +17,7 @@ use toml::de::{DeArray, DeTable, DeValue, Deserializer};
 use crate::{Diagnostic, DiagnosticKind, Severity, line_col};
 pub use check::check;
 pub use conditions::{Bandit, Conditions, When, all_combinations};
-pub use placeholder::{Particle, Piece, TemplateError, parse_template, render_names};
+pub use placeholder::{Particle, Piece, TemplateError, parse_template, render};
 pub use schema::{
     GUIDE_FORMAT, GuideFile, GuideMeta, Icon, Section, SourceLocation, SourceMap, Step, StepSource,
 };

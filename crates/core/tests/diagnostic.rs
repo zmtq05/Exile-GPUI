@@ -13,10 +13,15 @@ fn line_col_counts_chars_not_bytes() {
 #[test]
 fn severity_of_kinds() {
     use DiagnosticKind::*;
-    for k in [MissingTranslation, StaleTranslation, UnusedTranslation] {
-        assert_eq!(k.severity(), Severity::Warning);
-    }
-    for k in [Parse, EmptySection, UnknownId, DuplicateId] {
+    for k in [
+        Parse,
+        EmptySection,
+        UnknownId,
+        DuplicateId,
+        KindMismatch,
+        MissingPlaceholder,
+        UnknownPlaceholder,
+    ] {
         assert_eq!(k.severity(), Severity::Error);
     }
 }

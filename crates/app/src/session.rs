@@ -5,7 +5,7 @@ use std::{collections::HashSet, sync::Arc};
 
 use exile_core::{
     datapack::DataPack,
-    guide::{Guide, Icon, page, parse_template, render_names, visible_steps},
+    guide::{Guide, Icon, page, parse_template, render, visible_steps},
     ids::AreaId,
     input::{Action, ActionKey, ActionPhase},
     log::LogEvent,
@@ -193,7 +193,7 @@ impl Session {
             .map(|visible| {
                 let step = visible.step;
                 let render = |text: &str| {
-                    render_names(
+                    render(
                         &parse_template(text).expect("session guide templates must be validated"),
                         &step.refs,
                         &self.pack.names,

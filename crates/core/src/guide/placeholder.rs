@@ -5,6 +5,8 @@ use std::collections::BTreeMap;
 use crate::datapack::Names;
 use crate::ids::TypedRef;
 
+use super::particle::choose;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Particle {
     /// 을/를
@@ -127,20 +129,25 @@ pub fn parse_template(s: &str) -> Result<Vec<Piece>, TemplateError> {
     Ok(pieces)
 }
 
-/// 자리표시를 `refs`가 가리키는 대상의 한국어 이름으로 바꾸고 조사는 버린다.
-/// 대상을 못 찾으면 `{name}`을 그대로 둔다.
-pub fn render_names(pieces: &[Piece], refs: &BTreeMap<String, String>, names: &Names) -> String {
+/// 자리표시를 `refs`가 가리키는 대상의 한국어 이름으로 바꾸고 조사를 붙인다.
+/// 대상을 못 찾으면 조사 없이 `{name}`을 그대로 둔다.
+pub fn render(pieces: &[Piece], refs: &BTreeMap<String, String>, names: &Names) -> String {
     let mut out = String::new();
     for piece in pieces {
         match piece {
             Piece::Text(t) => out.push_str(t),
-            Piece::Slot { name, .. } => {
+            Piece::Slot { name, particle } => {
                 let ko = refs
                     .get(name)
                     .and_then(|r| TypedRef::parse(r).ok())
                     .and_then(|r| names.ko(&r));
                 match ko {
-                    Some(ko) => out.push_str(ko),
+                    Some(ko) => {
+                        out.push_str(ko);
+                        if let Some(particle) = particle {
+                            out.push_str(choose(ko, *particle));
+                        }
+                    }
                     None => {
                         out.push('{');
                         out.push_str(name);

@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use exile_core::datapack::DataPack;
 use exile_core::guide::conditions::Conditions;
 use exile_core::guide::parse_file;
-use exile_core::guide::placeholder::{Piece, TemplateError, parse_template, render_names};
+use exile_core::guide::placeholder::{Piece, TemplateError, parse_template, render};
 use exile_core::guide::suggest::suggest;
 use exile_core::guide::view::{Guide, guide_files_in, read_guide_files, visible_steps};
 
@@ -50,20 +50,32 @@ fn order_across_acts() {
 }
 
 #[test]
-fn render_uses_korean_names() {
+fn render_applies_particle() {
     let pack = DataPack::load(&manifest().join("tests/fixtures/datapack-mini")).unwrap();
-    let pieces = parse_template("Go to {area:으로}").unwrap();
-    let refs = BTreeMap::from([("area".to_owned(), "area:1_1_town".to_owned())]);
-    assert_eq!(
-        render_names(&pieces, &refs, &pack.names),
-        "Go to 라이온아이 초소"
-    );
+    let refs = BTreeMap::from([(
+        "boss".to_owned(),
+        "monster:Metadata/Monsters/ZombieBoss/ZombieBossHillockNormal".to_owned(),
+    )]);
+    for (text, expected) in [
+        ("{boss:을} 처치", "힐록을 처치"),
+        ("Kill {boss}", "Kill 힐록"),
+    ] {
+        let pieces = parse_template(text).unwrap();
+        assert_eq!(render(&pieces, &refs, &pack.names), expected);
+    }
+}
 
-    let missing = parse_template("Go to {nowhere}").unwrap();
-    assert_eq!(
-        render_names(&missing, &refs, &pack.names),
-        "Go to {nowhere}"
-    );
+#[test]
+fn missing_name_keeps_slot_without_particle() {
+    let pack = DataPack::load(&manifest().join("tests/fixtures/datapack-mini")).unwrap();
+    let pieces = parse_template("{boss:을} 처치").unwrap();
+    for refs in [
+        BTreeMap::new(),
+        BTreeMap::from([("boss".to_owned(), "monster:missing".to_owned())]),
+        BTreeMap::from([("boss".to_owned(), "invalid".to_owned())]),
+    ] {
+        assert_eq!(render(&pieces, &refs, &pack.names), "{boss} 처치");
+    }
 }
 
 #[test]

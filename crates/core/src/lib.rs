@@ -32,19 +32,11 @@ pub enum DiagnosticKind {
     KindMismatch,
     MissingPlaceholder,
     UnknownPlaceholder,
-    MissingTranslation,
-    StaleTranslation,
-    UnusedTranslation,
 }
 
 impl DiagnosticKind {
     pub fn severity(self) -> Severity {
-        match self {
-            Self::MissingTranslation | Self::StaleTranslation | Self::UnusedTranslation => {
-                Severity::Warning
-            }
-            _ => Severity::Error,
-        }
+        Severity::Error
     }
 }
 
