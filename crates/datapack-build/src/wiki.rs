@@ -35,28 +35,34 @@ const CLASS_TABLE: [(&str, &str, &str); 7] = [
 pub struct CargoRow {
     pub wiki_page: String,
     #[serde(alias = "quest id")]
-    pub quest_id: String,
+    pub quest_id: Option<String>,
     pub quest: String,
     #[serde(alias = "metadata id")]
     pub metadata_id: Option<String>,
     #[serde(deserialize_with = "deserialize_act")]
-    pub act: u8,
-    #[serde(alias = "class ids")]
+    pub act: Option<u8>,
+    #[serde(alias = "class ids", deserialize_with = "deserialize_class_list")]
     pub class_ids: String,
+    #[serde(deserialize_with = "deserialize_class_list")]
     pub classes: String,
-    pub npc: String,
+    pub npc: Option<String>,
 }
 
-fn deserialize_act<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
+fn deserialize_class_list<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    Ok(Option::<String>::deserialize(d)?.unwrap_or_default())
+}
+
+fn deserialize_act<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<u8>, D::Error> {
     #[derive(Deserialize)]
     #[serde(untagged)]
     enum Act {
         Number(u8),
         Text(String),
     }
-    match Act::deserialize(d)? {
-        Act::Number(n) => Ok(n),
-        Act::Text(s) => s.parse().map_err(serde::de::Error::custom),
+    match Option::<Act>::deserialize(d)? {
+        None => Ok(None),
+        Some(Act::Number(n)) => Ok(Some(n)),
+        Some(Act::Text(s)) => s.parse().map(Some).map_err(serde::de::Error::custom),
     }
 }
 
@@ -217,7 +223,10 @@ pub fn map_rows(
                 }
             };
             matched.insert(gem.clone());
-            let mut quest = QuestId::from(row.quest_id.as_str());
+            let quest_id = row.quest_id.as_deref().ok_or("missing required quest_id")?;
+            let npc_name = row.npc.as_deref().ok_or("missing required npc")?;
+            let act = row.act.ok_or("missing required act")?;
+            let mut quest = QuestId::from(quest_id);
             let mut rules = exceptions
                 .quest_rule
                 .iter()
@@ -245,19 +254,19 @@ pub fn map_rows(
                 .quests
                 .get(&quest)
                 .ok_or_else(|| format!("unknown quest: {quest}"))?;
-            if quest_entry.act != row.act {
+            if quest_entry.act != act {
                 return Err("quest act mismatch".into());
             }
             let classes = classes(row, names)?;
             let alias = exceptions
                 .npc_alias
                 .iter()
-                .find(|alias| alias.name == row.npc);
+                .find(|alias| alias.name == npc_name);
             let npc = if let Some(alias) = alias {
                 &alias.npc
             } else {
                 let candidates = npc_names
-                    .get(row.npc.as_str())
+                    .get(npc_name)
                     .ok_or_else(|| "unknown NPC name".to_owned())?;
                 if candidates.len() == 1 {
                     *candidates.first().expect("one candidate")
@@ -282,7 +291,7 @@ pub fn map_rows(
                 gem,
                 quest,
                 npc: npc.clone(),
-                act: row.act,
+                act,
                 classes,
             }))
         })();
@@ -292,7 +301,7 @@ pub fn map_rows(
             Err(reason) => vendor.unresolved.push(Unresolved {
                 wiki_page: row.wiki_page.clone(),
                 reason: format!(
-                    "quest={} act={} npc={}: {reason}",
+                    "quest={:?} act={:?} npc={:?}: {reason}",
                     row.quest_id, row.act, row.npc
                 ),
             }),

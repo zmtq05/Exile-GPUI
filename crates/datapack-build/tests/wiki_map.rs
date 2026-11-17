@@ -451,6 +451,75 @@ fn empty_class_ids_means_all() {
         Classes::All
     );
 }
+
+#[test]
+fn observed_paired_null_classes_mean_all() {
+    // One game-data row from the owner-approved 2026-11-17 Cargo page capture.
+    let rows = parse_page(include_str!("fixtures/cargo_null_classes.json")).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].wiki_page, "Clarity");
+    assert!(rows[0].class_ids.is_empty());
+    assert!(rows[0].classes.is_empty());
+    let mut fixture = row();
+    fixture.class_ids.clone_from(&rows[0].class_ids);
+    fixture.classes.clone_from(&rows[0].classes);
+    let report = map(&[fixture], &Exceptions::default());
+    assert!(report.vendor.unresolved.is_empty());
+    assert_eq!(report.vendor.rewards[0].classes, Classes::All);
+}
+
+#[test]
+fn one_sided_null_class_restrictions_remain_unresolved() {
+    for field in ["class ids", "classes"] {
+        let mut page: serde_json::Value =
+            serde_json::from_str(include_str!("fixtures/cargo_page.json")).unwrap();
+        page["cargoquery"][0]["title"]["class ids"] = "Int".into();
+        page["cargoquery"][0]["title"]["classes"] = "Witch".into();
+        page["cargoquery"][0]["title"][field] = serde_json::Value::Null;
+        let rows = parse_page(&page.to_string()).unwrap();
+        let report = map(&rows, &Exceptions::default());
+        assert!(report.vendor.rewards.is_empty(), "{field}");
+        assert_eq!(report.vendor.unresolved.len(), 1, "{field}");
+        assert!(report.vendor.unresolved[0].reason.contains("class"));
+    }
+}
+
+#[test]
+fn null_required_fields_are_unresolved_not_dropped() {
+    for (field, reason) in [
+        ("quest id", "missing required quest_id"),
+        ("npc", "missing required npc"),
+        ("act", "missing required act"),
+    ] {
+        let mut page: serde_json::Value =
+            serde_json::from_str(include_str!("fixtures/cargo_page.json")).unwrap();
+        page["cargoquery"][0]["title"][field] = serde_json::Value::Null;
+        let rows = parse_page(&page.to_string()).unwrap();
+        let report = map(&rows, &Exceptions::default());
+        assert_eq!(report.rows, 1);
+        assert!(report.vendor.rewards.is_empty(), "{field}");
+        assert_eq!(report.vendor.unresolved.len(), 1, "{field}");
+        assert!(
+            report.vendor.unresolved[0].reason.contains(reason),
+            "{field}"
+        );
+    }
+}
+
+#[test]
+fn null_metadata_uses_title_fallback() {
+    let mut page: serde_json::Value =
+        serde_json::from_str(include_str!("fixtures/cargo_page.json")).unwrap();
+    page["cargoquery"][0]["title"]["metadata id"] = serde_json::Value::Null;
+    page["cargoquery"][0]["title"]["wiki_page"] = "Fixture B".into();
+    let rows = parse_page(&page.to_string()).unwrap();
+    let report = map(&rows, &Exceptions::default());
+    assert!(report.vendor.unresolved.is_empty());
+    assert_eq!(
+        report.vendor.rewards[0].gem.as_str(),
+        "Metadata/Items/Gems/FixtureB"
+    );
+}
 #[test]
 fn class_name_mismatch_is_unresolved() {
     let mut r = row();
@@ -527,7 +596,7 @@ fn quest_split_and_skip_rules_apply() {
 #[test]
 fn normalized_cargo_keys_are_read() {
     let r = row();
-    assert_eq!(r.quest_id, "q1");
+    assert_eq!(r.quest_id.as_deref(), Some("q1"));
     assert_eq!(
         r.metadata_id.as_deref(),
         Some("Metadata/Items/Gems/FixtureA")
@@ -540,7 +609,10 @@ fn normalized_cargo_keys_are_read() {
         .replace("quest id", "quest_id")
         .replace("metadata id", "metadata_id")
         .replace("class ids", "class_ids");
-    assert_eq!(parse_page(&text).unwrap()[0].quest_id, "q1");
+    assert_eq!(
+        parse_page(&text).unwrap()[0].quest_id.as_deref(),
+        Some("q1")
+    );
 }
 #[test]
 fn html_200_is_not_cargo_success() {
