@@ -1,0 +1,454 @@
+//! Streaming PoB XML import. Ignored subtrees are still checked for unsafe XML,
+//! but their contents and Import attributes are never retained.
+
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet};
+
+use quick_xml::events::{BytesStart, Event};
+use quick_xml::{Reader, XmlVersion};
+
+use crate::datapack::DataPack;
+use crate::guide::Bandit;
+use crate::ids::{AscendancyId, ClassId};
+
+use super::{Pob, PobError, PobGem, PobWarning, SkillGroup, SkillSet, TreeSpec, gems};
+
+type FieldResult<T> = Result<T, &'static str>;
+
+#[derive(Clone, Copy)]
+enum Scope {
+    Root,
+    Skills,
+    Set(usize),
+    Group(usize, usize),
+    Tree,
+    Ignored,
+}
+
+#[derive(Default)]
+struct Document {
+    build: Option<(ClassId, Option<AscendancyId>, Bandit)>,
+    active_skill_set: Option<u32>,
+    skill_sets: Vec<SkillSet>,
+    set_ids: BTreeSet<u32>,
+    active_spec: Option<u32>,
+    specs: Vec<TreeSpec>,
+    warnings: Vec<PobWarning>,
+    skills_seen: bool,
+    tree_seen: bool,
+    tree_offset: usize,
+}
+
+/// Interpret supported fields without retaining private Import/Items/Notes data.
+/// Every XML error stores only a static reason and a one-based source location.
+pub fn parse_xml(xml: &[u8], pack: &DataPack) -> Result<Pob, PobError> {
+    let text = std::str::from_utf8(xml)
+        .map_err(|error| xml_error(xml, error.valid_up_to(), "invalid UTF-8"))?;
+    if let Some((offset, _)) = text.char_indices().find(|&(_, ch)| !xml_char(ch)) {
+        return Err(xml_error(xml, offset, "invalid XML character"));
+    }
+    let mut reader = Reader::from_reader(xml);
+    reader.config_mut().check_comments = true;
+    let mut document = Document::default();
+    let mut stack = Vec::new();
+    let mut root_seen = false;
+    let mut declaration_seen = false;
+    loop {
+        let offset = reader.buffer_position() as usize;
+        let event = reader
+            .read_event()
+            .map_err(|_| xml_error(xml, reader.error_position() as usize, "malformed XML"))?;
+        let empty = matches!(event, Event::Empty(_));
+        match event {
+            Event::Start(element) | Event::Empty(element) => {
+                // Empty elements do not enter the scope stack.
+                let scope = if let Some(&parent) = stack.last() {
+                    document.element(&element, parent, pack, offset)
+                } else if !root_seen && element.name().as_ref() == "PathOfBuilding" {
+                    root_seen = true;
+                    attributes(&element, |_, _| Ok(())).map(|()| Scope::Root)
+                } else {
+                    Err("expected a single PathOfBuilding root")
+                }
+                .map_err(|reason| xml_error(xml, offset, reason))?;
+                if !empty {
+                    stack.push(scope);
+                }
+            }
+            Event::End(_) => {
+                if stack.pop().is_none() {
+                    return Err(xml_error(xml, offset, "unexpected closing element"));
+                }
+            }
+            Event::DocType(_) => {
+                return Err(xml_error(xml, offset, "DTD is not allowed"));
+            }
+            Event::GeneralRef(reference) => {
+                let character = reference
+                    .resolve_char_ref()
+                    .map_err(|_| xml_error(xml, offset, "invalid character reference"))?;
+                if stack.is_empty()
+                    || match character {
+                        Some(ch) => !xml_char(ch),
+                        None => quick_xml::escape::resolve_predefined_entity(&reference).is_none(),
+                    }
+                {
+                    return Err(xml_error(xml, offset, "custom entity is not allowed"));
+                }
+            }
+            Event::Text(text) => {
+                if stack.is_empty()
+                    && !text
+                        .as_ref()
+                        .bytes()
+                        .all(|byte| matches!(byte, b' ' | b'\t' | b'\r' | b'\n'))
+                {
+                    return Err(xml_error(xml, offset, "text outside root"));
+                }
+            }
+            Event::CData(_) if stack.is_empty() => {
+                return Err(xml_error(xml, offset, "CDATA outside root"));
+            }
+            Event::Decl(_) => {
+                // The reader consumes an optional BOM with the first event.
+                if offset != 0 || root_seen || declaration_seen {
+                    return Err(xml_error(xml, offset, "misplaced XML declaration"));
+                }
+                declaration_seen = true;
+            }
+            Event::Eof => break,
+            _ => {}
+        }
+    }
+    if !root_seen || !stack.is_empty() {
+        return Err(xml_error(xml, xml.len(), "incomplete document"));
+    }
+    let (class, ascendancy, bandit) = document
+        .build
+        .ok_or_else(|| xml_error(xml, xml.len(), "missing Build"))?;
+    let active_spec = match document.active_spec {
+        Some(active) => {
+            let index = active
+                .checked_sub(1)
+                .and_then(|index| usize::try_from(index).ok())
+                .filter(|&index| index < document.specs.len())
+                .ok_or_else(|| xml_error(xml, document.tree_offset, "invalid activeSpec"))?;
+            Some(index)
+        }
+        None => None,
+    };
+    if document.skill_sets.is_empty() {
+        return Err(PobError::NoSkillSet);
+    }
+    Ok(Pob {
+        class,
+        ascendancy,
+        bandit,
+        active_skill_set: document.active_skill_set,
+        skill_sets: document.skill_sets,
+        active_spec,
+        specs: document.specs,
+        warnings: document.warnings,
+    })
+}
+
+impl Document {
+    fn element(
+        &mut self,
+        element: &BytesStart<'_>,
+        parent: Scope,
+        pack: &DataPack,
+        offset: usize,
+    ) -> FieldResult<Scope> {
+        match (parent, element.name().as_ref()) {
+            (Scope::Root, "Build") => {
+                if self.build.is_some() {
+                    return Err("duplicate Build");
+                }
+                self.build = Some(build(element, pack)?);
+                Ok(Scope::Ignored)
+            }
+            (Scope::Root, "Skills") => {
+                if self.skills_seen {
+                    return Err("duplicate Skills");
+                }
+                self.skills_seen = true;
+                attributes(element, |key, value| {
+                    if key == "activeSkillSet" {
+                        self.active_skill_set = Some(number(&value)?);
+                    }
+                    Ok(())
+                })?;
+                Ok(Scope::Skills)
+            }
+            (Scope::Skills, "SkillSet") => {
+                let mut id = None;
+                let mut title = String::new();
+                attributes(element, |key, value| {
+                    match key {
+                        "id" => id = Some(number(&value)?),
+                        "title" => title = value.into_owned(),
+                        _ => {}
+                    }
+                    Ok(())
+                })?;
+                let id = id.ok_or("missing SkillSet id")?;
+                if !self.set_ids.insert(id) {
+                    return Err("duplicate SkillSet id");
+                }
+                let index = self.skill_sets.len();
+                self.skill_sets.push(SkillSet {
+                    id,
+                    title,
+                    groups: Vec::new(),
+                });
+                Ok(Scope::Set(index))
+            }
+            (Scope::Set(set), "Skill") => {
+                let mut group = SkillGroup {
+                    enabled: true,
+                    label: String::new(),
+                    slot: None,
+                    gems: Vec::new(),
+                };
+                attributes(element, |key, value| {
+                    match key {
+                        "enabled" => group.enabled = boolean(&value)?,
+                        "label" => group.label = value.into_owned(),
+                        "slot" => group.slot = Some(value.into_owned()),
+                        _ => {}
+                    }
+                    Ok(())
+                })?;
+                let groups = &mut self.skill_sets[set].groups;
+                let index = groups.len();
+                groups.push(group);
+                Ok(Scope::Group(set, index))
+            }
+            (Scope::Group(set, group), "Gem") => {
+                let mut name_spec = None;
+                let mut xml_gem_id = None;
+                let mut enabled = true;
+                attributes(element, |key, value| {
+                    match key {
+                        "nameSpec" => name_spec = Some(value.into_owned()),
+                        "gemId" => xml_gem_id = Some(value.into_owned()),
+                        "enabled" => enabled = boolean(&value)?,
+                        _ => {}
+                    }
+                    Ok(())
+                })?;
+                let name_spec = name_spec
+                    .filter(|name| !name.is_empty())
+                    .ok_or("missing nameSpec")?;
+                let gem = gems::resolve(&name_spec, pack);
+                if gem.is_none() {
+                    self.warnings.push(PobWarning {
+                        name_spec: name_spec.clone(),
+                    });
+                }
+                self.skill_sets[set].groups[group].gems.push(PobGem {
+                    name_spec,
+                    xml_gem_id,
+                    gem,
+                    enabled,
+                });
+                Ok(Scope::Ignored)
+            }
+            (Scope::Root, "Tree") => {
+                if self.tree_seen {
+                    return Err("duplicate Tree");
+                }
+                self.tree_seen = true;
+                self.tree_offset = offset;
+                attributes(element, |key, value| {
+                    if key == "activeSpec" {
+                        self.active_spec = Some(number(&value)?);
+                    }
+                    Ok(())
+                })?;
+                Ok(Scope::Tree)
+            }
+            (Scope::Tree, "Spec") => {
+                self.specs.push(spec(element)?);
+                Ok(Scope::Ignored)
+            }
+            _ => {
+                // Includes entire Import, Items and Notes subtrees, and unknown fields.
+                // Do not use read_to_end: custom entities must also be rejected here.
+                attributes(element, |_, _| Ok(()))?;
+                Ok(Scope::Ignored)
+            }
+        }
+    }
+}
+
+fn build(
+    element: &BytesStart<'_>,
+    pack: &DataPack,
+) -> FieldResult<(ClassId, Option<AscendancyId>, Bandit)> {
+    let mut class_name = None;
+    let mut ascendancy_name = None;
+    let mut bandit = Bandit::None;
+    attributes(element, |key, value| {
+        match key {
+            "className" => class_name = Some(value),
+            "ascendClassName" => ascendancy_name = Some(value),
+            "bandit" => {
+                bandit = match value.as_ref() {
+                    "None" => Bandit::None,
+                    "Alira" => Bandit::Alira,
+                    "Kraityn" => Bandit::Kraityn,
+                    "Oak" => Bandit::Oak,
+                    _ => return Err("unknown bandit"),
+                };
+            }
+            _ => {}
+        }
+        Ok(())
+    })?;
+    let class_name = class_name.ok_or("missing className")?;
+    let mut classes = pack
+        .names
+        .characters
+        .iter()
+        .filter(|(_, name)| name.en == class_name);
+    let (class, _) = classes.next().ok_or("unknown class")?;
+    if classes.next().is_some() {
+        return Err("ambiguous class");
+    }
+    let ascendancy = match ascendancy_name.as_deref() {
+        None | Some("" | "None") => None,
+        Some(english) => {
+            let mut matches = pack
+                .names
+                .ascendancies
+                .iter()
+                .filter(|(_, name)| name.en == english && name.character == *class);
+            let (id, _) = matches
+                .next()
+                .ok_or("unknown ascendancy or class mismatch")?;
+            if matches.next().is_some() {
+                return Err("ambiguous ascendancy");
+            }
+            Some(id.clone())
+        }
+    };
+    Ok((class.clone(), ascendancy, bandit))
+}
+
+fn spec(element: &BytesStart<'_>) -> FieldResult<TreeSpec> {
+    let mut title = String::new();
+    let mut tree_version = String::new();
+    let mut nodes = BTreeSet::new();
+    let mut mastery_effects = BTreeMap::new();
+    let mut class_id = None;
+    let mut ascendancy_id = None;
+    attributes(element, |key, value| {
+        match key {
+            "title" => title = value.into_owned(),
+            "treeVersion" => tree_version = value.into_owned(),
+            "classId" => class_id = Some(number(&value)?),
+            "ascendClassId" => ascendancy_id = Some(number(&value)?),
+            "nodes" if !value.is_empty() => {
+                for node in value.split(',') {
+                    nodes.insert(number(node)?);
+                }
+            }
+            "masteryEffects" => mastery_effects = masteries(&value)?,
+            _ => {}
+        }
+        Ok(())
+    })?;
+    Ok(TreeSpec {
+        title,
+        tree_version,
+        nodes,
+        mastery_effects,
+        class_id: class_id.ok_or("missing classId")?,
+        ascendancy_id: ascendancy_id.ok_or("missing ascendClassId")?,
+    })
+}
+
+fn masteries(mut input: &str) -> FieldResult<BTreeMap<u32, u32>> {
+    let mut effects = BTreeMap::new();
+    while !input.is_empty() {
+        let pair = input.strip_prefix('{').ok_or("invalid masteryEffects")?;
+        let (pair, rest) = pair.split_once('}').ok_or("invalid masteryEffects")?;
+        let (node, effect) = pair.split_once(',').ok_or("invalid masteryEffects")?;
+        if effects.insert(number(node)?, number(effect)?).is_some() {
+            return Err("duplicate mastery effect");
+        }
+        input = if rest.is_empty() {
+            rest
+        } else {
+            let rest = rest.strip_prefix(',').ok_or("invalid masteryEffects")?;
+            if rest.is_empty() {
+                return Err("invalid masteryEffects");
+            }
+            rest
+        };
+    }
+    Ok(effects)
+}
+
+fn number(input: &str) -> FieldResult<u32> {
+    if input.is_empty() || !input.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err("invalid unsigned integer");
+    }
+    input.parse().map_err(|_| "unsigned integer out of range")
+}
+
+fn boolean(input: &str) -> FieldResult<bool> {
+    match input {
+        "true" => Ok(true),
+        "false" => Ok(false),
+        _ => Err("invalid enabled flag"),
+    }
+}
+
+fn attributes<'a>(
+    element: &'a BytesStart<'_>,
+    mut visit: impl FnMut(&str, Cow<'a, str>) -> FieldResult<()>,
+) -> FieldResult<()> {
+    for attribute in element.attributes() {
+        let attribute = attribute.map_err(|_| "malformed attribute")?;
+        let value = attribute
+            .normalized_value(XmlVersion::Implicit1_0)
+            .map_err(|_| "invalid attribute or custom entity")?;
+        if !value.chars().all(xml_char) {
+            return Err("invalid attribute character");
+        }
+        visit(attribute.key.as_ref(), value)?;
+    }
+    Ok(())
+}
+
+fn xml_char(ch: char) -> bool {
+    matches!(ch, '\t' | '\r' | '\n' | '\u{20}'..='\u{d7ff}' | '\u{e000}'..='\u{fffd}' | '\u{10000}'..='\u{10ffff}')
+}
+
+fn xml_error(xml: &[u8], offset: usize, message: &'static str) -> PobError {
+    let before = &xml[..offset.min(xml.len())];
+    let mut line = 1usize;
+    let mut start = 0;
+    for (index, &byte) in before.iter().enumerate() {
+        if byte == b'\r' || (byte == b'\n' && (index == 0 || before[index - 1] != b'\r')) {
+            line += 1;
+        }
+        if matches!(byte, b'\r' | b'\n') {
+            start = index + 1;
+        }
+    }
+    // Count UTF-8 leading bytes without allocating even for invalid UTF-8 errors.
+    let column = before[start..]
+        .iter()
+        .filter(|&&byte| byte & 0xc0 != 0x80)
+        .count()
+        + 1;
+    PobError::Xml {
+        line: u32::try_from(line).unwrap_or(u32::MAX),
+        column: u32::try_from(column).unwrap_or(u32::MAX),
+        message: message.to_owned(),
+    }
+}

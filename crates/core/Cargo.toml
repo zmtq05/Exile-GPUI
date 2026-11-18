@@ -7,6 +7,7 @@ edition.workspace = true
 base64.workspace = true
 flate2.workspace = true
 log.workspace = true
+quick-xml.workspace = true
 regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -14,6 +15,3 @@ sha2.workspace = true
 thiserror.workspace = true
 toml.workspace = true
 unicode-normalization.workspace = true
-
-[dev-dependencies]
-quick-xml.workspace = true

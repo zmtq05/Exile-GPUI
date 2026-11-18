@@ -1,9 +1,81 @@
-//! Offline PoB input decoding and pobb.in link classification.
+//! Offline PoB decoding, XML interpretation, and pack-backed gem resolution.
 //!
-//! Network acquisition and XML interpretation belong to the caller.
+//! Network acquisition belongs to the caller. Skill sets and tree specs retain
+//! document order; the active skill-set value is an ID, not a vector index.
 
 pub mod decode;
+pub mod gems;
 pub mod link;
+pub mod xml;
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::datapack::DataPack;
+use crate::guide::Bandit;
+use crate::ids::{AscendancyId, ClassId, GemId};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pob {
+    pub class: ClassId,
+    pub ascendancy: Option<AscendancyId>,
+    pub bandit: Bandit,
+    pub active_skill_set: Option<u32>,
+    pub skill_sets: Vec<SkillSet>,
+    pub active_spec: Option<usize>,
+    pub specs: Vec<TreeSpec>,
+    pub warnings: Vec<PobWarning>,
+}
+
+impl Pob {
+    /// Translate PoB's active SkillSet ID to its original document position.
+    pub fn active_skill_set_index(&self) -> Option<usize> {
+        let id = self.active_skill_set?;
+        self.skill_sets.iter().position(|set| set.id == id)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillSet {
+    pub id: u32,
+    pub title: String,
+    pub groups: Vec<SkillGroup>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillGroup {
+    pub enabled: bool,
+    pub label: String,
+    pub slot: Option<String>,
+    pub gems: Vec<PobGem>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PobGem {
+    pub name_spec: String,
+    pub xml_gem_id: Option<String>,
+    pub gem: Option<GemId>,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TreeSpec {
+    pub title: String,
+    pub tree_version: String,
+    pub nodes: BTreeSet<u32>,
+    pub mastery_effects: BTreeMap<u32, u32>,
+    pub class_id: u32,
+    pub ascendancy_id: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PobWarning {
+    pub name_spec: String,
+}
+
+/// Decode a raw export or XML, then interpret only the supported PoB fields.
+pub fn parse(raw: &str, pack: &DataPack) -> Result<Pob, PobError> {
+    xml::parse_xml(&decode::decode(raw)?, pack)
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NetworkFailure {

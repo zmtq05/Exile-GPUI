@@ -4,7 +4,10 @@ use std::path::Path;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use exile_core::pob::{NetworkFailure, PobError, PobbinRef, decode, link};
+use exile_core::datapack::{Choice, DataPack, GemEntry, NameEntry, Offer};
+use exile_core::guide::Bandit;
+use exile_core::ids::{AscendancyId, ClassId, GemId};
+use exile_core::pob::{self, NetworkFailure, Pob, PobError, PobbinRef, decode, gems, link, xml};
 use flate2::Compression;
 use flate2::write::ZlibEncoder;
 
@@ -324,4 +327,545 @@ fn errors_do_not_display_input_or_xml_fragments() {
     assert!(PobError::Network(NetworkFailure::Timeout).to_string().contains(
         "링크에서 코드를 받지 못함, 코드를 직접 붙여넣어 주세요",
     ));
+}
+
+fn pack() -> DataPack {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/datapack-mini");
+    DataPack::load(&path).unwrap()
+}
+
+fn document(body: &str) -> String {
+    format!(
+        "<PathOfBuilding><Build className=\"Witch\" ascendClassName=\"Elementalist\" bandit=\"None\"/>{body}</PathOfBuilding>"
+    )
+}
+
+fn parsed(body: &str) -> Pob {
+    pob::parse(&document(body), &pack()).unwrap()
+}
+
+fn assert_xml_error(input: &[u8]) -> PobError {
+    let error = xml::parse_xml(input, &pack()).unwrap_err();
+    assert!(matches!(error, PobError::Xml { line, column, .. } if line > 0 && column > 0));
+    error
+}
+
+#[test]
+fn fixed_build_has_nine_sets_and_nine_specs() {
+    let pob = xml::parse_xml(&fixture("fixed_build.xml"), &pack()).unwrap();
+    assert_eq!(pob.class, ClassId::from("Metadata/Characters/Int/Int"));
+    assert_eq!(pob.ascendancy, Some(AscendancyId::from("Elementalist")));
+    assert_eq!(pob.bandit, Bandit::None);
+    assert_eq!(pob.skill_sets.len(), 9);
+    assert_eq!(pob.specs.len(), 9);
+    assert_eq!(pob.active_spec, Some(5));
+    assert_eq!(
+        pob.skill_sets
+            .iter()
+            .map(|set| set.groups.len())
+            .sum::<usize>(),
+        58,
+    );
+    assert_eq!(
+        pob.skill_sets
+            .iter()
+            .flat_map(|set| &set.groups)
+            .map(|group| group.gems.len())
+            .sum::<usize>(),
+        170,
+    );
+    assert!(pob.warnings.is_empty());
+    let spec = &pob.specs[0];
+    assert_eq!(spec.title, "Level 1-12");
+    assert_eq!(spec.tree_version, "3_29");
+    assert_eq!(spec.class_id, 3);
+    assert_eq!(spec.ascendancy_id, 2);
+    assert_eq!(spec.nodes.len(), 15);
+    assert!(spec.nodes.contains(&27203));
+    assert!(spec.mastery_effects.is_empty());
+    assert_eq!(pob.specs[1].mastery_effects.get(&40271), Some(&6216));
+}
+
+#[test]
+fn skill_set_ids_keep_document_order() {
+    let pob = xml::parse_xml(&fixture("fixed_build.xml"), &pack()).unwrap();
+    assert_eq!(
+        pob.skill_sets.iter().map(|set| set.id).collect::<Vec<_>>(),
+        [6, 7, 8, 4, 5, 1, 3, 2, 9],
+    );
+    assert_eq!(pob.active_skill_set, Some(1));
+    assert_eq!(pob.active_skill_set_index(), Some(5));
+    assert_eq!(pob.skill_sets[5].title, "Early Game");
+    let mut pob = pob;
+    pob.active_skill_set = Some(99);
+    assert_eq!(pob.active_skill_set_index(), None);
+    pob.active_skill_set = None;
+    assert_eq!(pob.active_skill_set_index(), None);
+}
+
+#[test]
+fn all_encoded_variants_parse_to_the_same_pob() {
+    let pack = pack();
+    let expected = xml::parse_xml(&fixture("fixed_build.xml"), &pack).unwrap();
+    for name in [
+        "urlsafe_padded.txt",
+        "urlsafe_unpadded.txt",
+        "standard_padded.txt",
+        "standard_unpadded.txt",
+        "with_whitespace.txt",
+    ] {
+        let input = String::from_utf8(fixture(name)).unwrap();
+        assert_eq!(pob::parse(&input, &pack).unwrap(), expected, "{name}");
+    }
+}
+
+#[test]
+fn last_spec_ascendancy_does_not_override_build() {
+    let pob = xml::parse_xml(&fixture("fixed_build.xml"), &pack()).unwrap();
+    assert_eq!(pob.specs.last().unwrap().ascendancy_id, 1);
+    assert_eq!(pob.ascendancy, Some(AscendancyId::from("Elementalist")));
+}
+
+#[test]
+fn disabled_gem_is_preserved_as_disabled() {
+    let pob = xml::parse_xml(&fixture("fixed_build.xml"), &pack()).unwrap();
+    let group = &pob.skill_sets[0].groups[0];
+    assert!(group.enabled);
+    assert_eq!(
+        group
+            .gems
+            .iter()
+            .map(|gem| gem.name_spec.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "Kinetic Bolt",
+            "Added Lightning Damage",
+            "Added Cold Damage",
+            "Prismatic Burst"
+        ],
+    );
+    let gem = &group.gems[3];
+    assert!(!gem.enabled);
+    assert_eq!(
+        gem.xml_gem_id.as_deref(),
+        Some("Metadata/Items/Gems/SupportGemPrismaticBurst")
+    );
+    assert_eq!(
+        gem.gem,
+        Some(GemId::from("Metadata/Items/Gems/SupportGemPrismaticBurst"))
+    );
+    assert_eq!(
+        pob.skill_sets
+            .iter()
+            .flat_map(|set| &set.groups)
+            .flat_map(|group| &group.gems)
+            .filter(|gem| !gem.enabled)
+            .count(),
+        6,
+    );
+}
+
+#[test]
+fn empty_skill_group_is_valid() {
+    let pob = parsed(
+        r#"<Skills><SkillSet id="8" title="Empty"><Skill label="empty"/><Skill enabled="false" slot="Weapon 1"><Gem nameSpec="Fireball"/></Skill></SkillSet></Skills>"#,
+    );
+    assert_eq!(pob.skill_sets[0].groups.len(), 2);
+    let groups = &pob.skill_sets[0].groups;
+    assert!(groups[0].enabled);
+    assert_eq!(groups[0].label, "empty");
+    assert!(groups[0].gems.is_empty());
+    assert_eq!(groups[0].slot, None);
+    assert!(!groups[1].enabled);
+    assert_eq!(groups[1].slot.as_deref(), Some("Weapon 1"));
+    assert!(groups[1].gems[0].enabled);
+    assert_eq!(groups[1].gems[0].xml_gem_id, None);
+    let fixed = xml::parse_xml(&fixture("fixed_build.xml"), &pack()).unwrap();
+    assert!(
+        fixed
+            .skill_sets
+            .iter()
+            .flat_map(|set| &set.groups)
+            .any(|group| group.enabled && group.gems.is_empty())
+    );
+}
+
+#[test]
+fn old_skills_without_sets_is_rejected() {
+    let input = document(r#"<Skills><Skill><Gem nameSpec="Fireball"/></Skill></Skills>"#);
+    assert_eq!(pob::parse(&input, &pack()), Err(PobError::NoSkillSet));
+}
+
+#[test]
+fn doctype_and_custom_entities_are_rejected() {
+    for input in [
+        format!(
+            "<!DOCTYPE PathOfBuilding>{}",
+            document(r#"<Skills><SkillSet id="1"/></Skills>"#)
+        ),
+        format!(
+            "<!DOCTYPE PathOfBuilding [<!ENTITY secret \"private-synthetic\">]>{}",
+            document(r#"<Skills><SkillSet id="1" title="&secret;"/></Skills>"#)
+        ),
+        document(r#"<Skills><SkillSet id="1" title="&secret;"/></Skills>"#),
+        document(r#"<Notes>&secret;</Notes><Skills><SkillSet id="1"/></Skills>"#),
+        document(r#"<Import value="&secret;"/><Skills><SkillSet id="1"/></Skills>"#),
+        document(r#"<Items><Item value="&secret;"/></Items><Skills><SkillSet id="1"/></Skills>"#),
+    ] {
+        assert_xml_error(input.as_bytes());
+    }
+}
+
+#[test]
+fn xml_error_has_line_and_column() {
+    let input = b"<PathOfBuilding>\n<Build className=\"Witch\"/>\n  <Skills><SkillSet id=\"1\"/><SkillSet id=\"1\"/></Skills>\n</PathOfBuilding>";
+    let error = assert_xml_error(input);
+    assert!(matches!(error, PobError::Xml { line: 3, column, .. } if column > 3));
+    assert_xml_error(b"<PathOfBuilding>\n<Build>\n</Different>");
+}
+
+#[test]
+fn unknown_gems_warn_without_aborting() {
+    let pob = parsed(
+        r#"<Skills><SkillSet id="1"><Skill><Gem nameSpec="Synthetic Unknown" gemId="Metadata/Items/Gems/SkillGemFireball"/><Gem nameSpec="Fireball" gemId="Metadata/Items/Gems/SkillGemWrong"/></Skill></SkillSet></Skills>"#,
+    );
+    assert_eq!(pob.warnings.len(), 1);
+    assert_eq!(pob.warnings[0].name_spec, "Synthetic Unknown");
+    let gems = &pob.skill_sets[0].groups[0].gems;
+    assert_eq!(gems[0].gem, None);
+    assert_eq!(
+        gems[1].gem,
+        Some(GemId::from("Metadata/Items/Gems/SkillGemFireball"))
+    );
+}
+
+fn add_gem(pack: &mut DataPack, id: &str, name: &str, level: u32) {
+    pack.names.gems.insert(
+        GemId::from(id),
+        NameEntry {
+            en: name.into(),
+            ko: "합성 젬".into(),
+        },
+    );
+    pack.gems.insert(
+        GemId::from(id),
+        GemEntry {
+            support: false,
+            vaal: false,
+            required_level: level,
+        },
+    );
+}
+
+#[test]
+fn duplicate_names_use_reward_level_id_order() {
+    let mut pack = pack();
+    for (id, level) in [
+        ("Synthetic/ZReward", 20),
+        ("Synthetic/AVendor", 30),
+        ("Synthetic/ANone", 1),
+        ("Synthetic/BTie", 20),
+    ] {
+        add_gem(&mut pack, id, "Synthetic Duplicate", level);
+    }
+    pack.quest_rewards.offers.insert(
+        "synthetic".into(),
+        Offer {
+            quest: "synthetic".into(),
+            npcs: vec![],
+            choices: vec![Choice {
+                gem: "Synthetic/ZReward".into(),
+                classes: vec![],
+            }],
+        },
+    );
+    let mut vendor = pack.vendor.as_ref().unwrap().rewards[0].clone();
+    vendor.gem = "Synthetic/AVendor".into();
+    pack.vendor.as_mut().unwrap().rewards.push(vendor);
+    assert_eq!(
+        gems::resolve("Synthetic Duplicate", &pack),
+        Some("Synthetic/ZReward".into())
+    );
+    pack.gems
+        .get_mut(&GemId::from("Synthetic/AVendor"))
+        .unwrap()
+        .required_level = 20;
+    assert_eq!(
+        gems::resolve("Synthetic Duplicate", &pack),
+        Some("Synthetic/AVendor".into())
+    );
+    pack.vendor = None;
+    assert_eq!(
+        gems::resolve("Synthetic Duplicate", &pack),
+        Some("Synthetic/ZReward".into())
+    );
+    pack.quest_rewards.offers.clear();
+    assert_eq!(
+        gems::resolve("Synthetic Duplicate", &pack),
+        Some("Synthetic/ANone".into())
+    );
+    pack.gems
+        .get_mut(&GemId::from("Synthetic/ANone"))
+        .unwrap()
+        .required_level = 20;
+    assert_eq!(
+        gems::resolve("Synthetic Duplicate", &pack),
+        Some("Synthetic/ANone".into())
+    );
+}
+
+#[test]
+fn royale_candidates_are_excluded() {
+    let mut pack = pack();
+    add_gem(
+        &mut pack,
+        "Metadata/Items/Gems/RoyaleSynthetic",
+        "Synthetic Gem",
+        1,
+    );
+    add_gem(&mut pack, "Synthetic/Normal", "Synthetic Gem", 30);
+    assert_eq!(
+        gems::resolve("Synthetic Gem", &pack),
+        Some("Synthetic/Normal".into())
+    );
+    pack.gems.remove(&GemId::from("Synthetic/Normal"));
+    assert_eq!(gems::resolve("Synthetic Gem", &pack), None);
+}
+
+#[test]
+fn exact_names_precede_support_suffix_and_do_not_guess() {
+    let mut pack = pack();
+    add_gem(&mut pack, "Synthetic/Exact", "Synthetic Name", 50);
+    add_gem(&mut pack, "Synthetic/Support", "Synthetic Name Support", 1);
+    assert_eq!(
+        gems::resolve("Synthetic Name", &pack),
+        Some("Synthetic/Exact".into())
+    );
+    assert_eq!(
+        gems::resolve("Synthetic Name Support", &pack),
+        Some("Synthetic/Support".into())
+    );
+    for name in [
+        "synthetic name",
+        " Synthetic Name",
+        "SkillGemFireball",
+        "Synthetic Nam",
+    ] {
+        assert_eq!(gems::resolve(name, &pack), None);
+    }
+}
+
+#[test]
+fn momentum_maps_to_support_gem_onslaught() {
+    assert_eq!(
+        gems::resolve("Momentum", &pack()),
+        Some("Metadata/Items/Gems/SupportGemOnslaught".into())
+    );
+}
+
+#[test]
+fn inspiration_maps_to_support_gem_reduced_mana() {
+    assert_eq!(
+        gems::resolve("Inspiration", &pack()),
+        Some("Metadata/Items/Gems/SupportGemReducedMana".into())
+    );
+}
+
+#[test]
+fn infused_channelling_maps_to_storm_barrier() {
+    assert_eq!(
+        gems::resolve("Infused Channelling", &pack()),
+        Some("Metadata/Items/Gems/SupportGemStormBarrier".into())
+    );
+}
+
+#[test]
+fn zealotry_maps_to_spell_damage_aura() {
+    assert_eq!(
+        gems::resolve("Zealotry", &pack()),
+        Some("Metadata/Items/Gems/SkillGemSpellDamageAura".into())
+    );
+}
+
+#[test]
+fn basic_xml_escapes_and_numeric_references_are_allowed() {
+    let pob = parsed(
+        r#"<Notes>&amp; &lt; &gt; &quot; &apos; &#65; &#x42;</Notes><Skills><SkillSet id="1" title="A &amp; B &#xD55C;"><Skill label="&lt;skill&gt;" slot="Weapon &quot;1&quot;"><Gem nameSpec="Assassin&apos;s Mark"/></Skill></SkillSet></Skills>"#,
+    );
+    assert_eq!(pob.skill_sets[0].title, "A & B 한");
+    assert_eq!(pob.skill_sets[0].groups[0].label, "<skill>");
+    assert_eq!(
+        pob.skill_sets[0].groups[0].slot.as_deref(),
+        Some("Weapon \"1\"")
+    );
+    assert_eq!(
+        pob.skill_sets[0].groups[0].gems[0].gem,
+        Some("Metadata/Items/Gems/SkillGemCriticalWeakness".into())
+    );
+}
+
+#[test]
+fn skipped_subtrees_cannot_inject_build_sets_or_specs() {
+    let pob = parsed(
+        r#"<Import accountName="synthetic-private"><Build className="Unknown"/><Skills><SkillSet id="99"/></Skills></Import><Items><SkillSet id="98"/></Items><Notes><![CDATA[<Build className="Unknown"/>]]></Notes><Skills activeSkillSet="4"><SkillSet id="4"/></Skills>"#,
+    );
+    assert_eq!(pob.class, ClassId::from("Metadata/Characters/Int/Int"));
+    assert_eq!(pob.skill_sets.len(), 1);
+    assert_eq!(pob.skill_sets[0].id, 4);
+    assert!(pob.specs.is_empty());
+    assert!(!format!("{pob:?}").contains("synthetic-private"));
+}
+
+#[test]
+fn class_and_ascendancy_require_matching_english_pack_names() {
+    for build in [
+        r#"<Build className="Synthetic Unknown"/>"#,
+        r#"<Build className="Witch" ascendClassName="Synthetic Unknown"/>"#,
+        r#"<Build className="Witch" ascendClassName="Assassin"/>"#,
+        r#"<Build className="위치" ascendClassName="Elementalist"/>"#,
+    ] {
+        assert_xml_error(
+            format!(
+                "<PathOfBuilding>{build}<Skills><SkillSet id=\"1\"/></Skills></PathOfBuilding>"
+            )
+            .as_bytes(),
+        );
+    }
+    for ascendancy in ["", "None"] {
+        let input = format!(
+            "<PathOfBuilding><Build className=\"Witch\" ascendClassName=\"{ascendancy}\"/><Skills><SkillSet id=\"1\"/></Skills></PathOfBuilding>"
+        );
+        assert_eq!(pob::parse(&input, &pack()).unwrap().ascendancy, None);
+    }
+}
+
+#[test]
+fn active_spec_is_checked_and_specs_keep_document_order() {
+    let pob = parsed(
+        r#"<Tree activeSpec="2"><Spec title="first" treeVersion="3_29" classId="3" ascendClassId="2" nodes="9,2,9" masteryEffects="{9,17},{2,18}"/><Spec title="second" treeVersion="3_28" classId="3" ascendClassId="1" nodes="" masteryEffects=""/></Tree><Skills><SkillSet id="1"/></Skills>"#,
+    );
+    assert_eq!(pob.active_spec, Some(1));
+    assert_eq!(
+        pob.specs
+            .iter()
+            .map(|spec| spec.title.as_str())
+            .collect::<Vec<_>>(),
+        ["first", "second"]
+    );
+    assert_eq!(pob.specs[0].nodes.iter().copied().collect::<Vec<_>>(), [2, 9]);
+    assert_eq!(pob.specs[0].mastery_effects.get(&9), Some(&17));
+    assert_eq!(pob.specs[0].mastery_effects.get(&2), Some(&18));
+    for active in ["0", "2", "invalid", "4294967296"] {
+        let input = document(&format!(
+            "<Tree activeSpec=\"{active}\"><Spec classId=\"3\" ascendClassId=\"2\"/></Tree><Skills><SkillSet id=\"1\"/></Skills>"
+        ));
+        assert_xml_error(input.as_bytes());
+    }
+    assert_eq!(
+        parsed(r#"<Skills><SkillSet id="1"/></Skills>"#).active_spec,
+        None
+    );
+}
+
+#[test]
+fn malformed_required_values_and_xml_are_rejected_without_leaking() {
+    for body in [
+        r#"<Skills><SkillSet id="private-synthetic"/></Skills>"#,
+        r#"<Skills><SkillSet/></Skills>"#,
+        r#"<Skills><SkillSet id="1" id="2"/></Skills>"#,
+        r#"<Skills><SkillSet id="1"><Skill enabled="private-synthetic"/></SkillSet></Skills>"#,
+        r#"<Skills><SkillSet id="1"><Skill><Gem nameSpec="Fireball" enabled="private-synthetic"/></Skill></SkillSet></Skills>"#,
+        r#"<Tree><Spec classId="private-synthetic" ascendClassId="2"/></Tree><Skills><SkillSet id="1"/></Skills>"#,
+        r#"<Tree><Spec classId="3" ascendClassId="2" nodes="1,private-synthetic"/></Tree><Skills><SkillSet id="1"/></Skills>"#,
+        r#"<Tree><Spec classId="3" ascendClassId="2" masteryEffects="{1,private-synthetic}"/></Tree><Skills><SkillSet id="1"/></Skills>"#,
+        r#"<Skills><SkillSet id="1"><Skill><Gem/></Skill></SkillSet></Skills>"#,
+        r#"<Skills><SkillSet id="1" title="&private-synthetic;"/></Skills>"#,
+    ] {
+        let error = assert_xml_error(document(body).as_bytes());
+        assert!(!error.to_string().contains("private-synthetic"));
+        assert!(!format!("{error:?}").contains("private-synthetic"));
+    }
+    for input in [
+        b"<Wrong/>".as_slice(),
+        b"<PathOfBuilding/>",
+        b"<PathOfBuilding><Build className=\"Witch\"/><Skills><SkillSet id=\"1\"/></Skills>",
+        b"<PathOfBuilding><Build className=\"Witch\"/><Skills><SkillSet id=\"1\"/></Skills></PathOfBuilding><extra/>",
+        b"<PathOfBuilding><Build className=\"Witch\"/><Skills><SkillSet id=\"1\"/></Skills></PathOfBuilding>private-synthetic",
+        b"<PathOfBuilding>\xff</PathOfBuilding>",
+    ] {
+        assert_xml_error(input);
+    }
+}
+
+#[test]
+fn bandit_values_are_imported_without_case_guessing() {
+    for (name, expected) in [
+        ("None", Bandit::None),
+        ("Alira", Bandit::Alira),
+        ("Kraityn", Bandit::Kraityn),
+        ("Oak", Bandit::Oak),
+    ] {
+        let input = format!(
+            "<PathOfBuilding><Build className=\"Witch\" bandit=\"{name}\"/><Skills><SkillSet id=\"1\"/></Skills></PathOfBuilding>"
+        );
+        assert_eq!(pob::parse(&input, &pack()).unwrap().bandit, expected);
+    }
+    assert_xml_error(
+        b"<PathOfBuilding><Build className=\"Witch\" bandit=\"unknown\"/><Skills><SkillSet id=\"1\"/></Skills></PathOfBuilding>",
+    );
+}
+
+#[test]
+fn xml_error_locations_follow_xml_line_endings() {
+    for newline in ["\n", "\r\n", "\r"] {
+        let input = format!(
+            "<PathOfBuilding>{newline}<Build className=\"Synthetic Unknown\"/></PathOfBuilding>"
+        );
+        assert!(matches!(
+            assert_xml_error(input.as_bytes()),
+            PobError::Xml {
+                line: 2,
+                column: 1,
+                ..
+            }
+        ));
+    }
+    let input = "<PathOfBuilding>\n한<Build className=\"Synthetic Unknown\"/></PathOfBuilding>";
+    assert!(matches!(
+        assert_xml_error(input.as_bytes()),
+        PobError::Xml {
+            line: 2,
+            column: 2,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn xml_declaration_after_whitespace_comment_or_pi_is_rejected() {
+    let body = document(r#"<Skills><SkillSet id="1"/></Skills>"#);
+    for prefix in [
+        " \t\r\n",
+        "<!--synthetic-private-->",
+        "<?synthetic private?>",
+        "\u{feff} ",
+        "\u{feff}<!--synthetic-private-->",
+        "\u{feff}<?synthetic private?>",
+    ] {
+        let input = format!("{prefix}<?xml version=\"1.0\"?>{body}");
+        // Direct XML parsing must enforce placement before decode's outer trim.
+        let error = assert_xml_error(input.as_bytes());
+        assert!(!format!("{error:?}").contains("synthetic-private"));
+    }
+}
+
+#[test]
+fn xml_declaration_first_or_immediately_after_bom_is_accepted() {
+    let pack = pack();
+    let body = document(r#"<Skills><SkillSet id="1"/></Skills>"#);
+    let expected = xml::parse_xml(body.as_bytes(), &pack).unwrap();
+    for prefix in ["", "\u{feff}"] {
+        let input = format!("{prefix}<?xml version=\"1.0\"?>{body}");
+        assert_eq!(xml::parse_xml(input.as_bytes(), &pack).unwrap(), expected);
+    }
 }
