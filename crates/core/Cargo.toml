@@ -4,6 +4,8 @@ version = "0.1.0"
 edition.workspace = true
 
 [dependencies]
+base64.workspace = true
+flate2.workspace = true
 log.workspace = true
 regex.workspace = true
 serde.workspace = true
@@ -14,6 +16,4 @@ toml.workspace = true
 unicode-normalization.workspace = true
 
 [dev-dependencies]
-base64.workspace = true
-flate2.workspace = true
 quick-xml.workspace = true

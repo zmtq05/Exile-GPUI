@@ -8,6 +8,7 @@ pub mod input;
 pub mod log;
 pub mod patch;
 pub mod paths;
+pub mod pob;
 pub mod progress;
 pub mod replay;
 pub mod search_strings;
