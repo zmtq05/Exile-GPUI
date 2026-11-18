@@ -1,0 +1,268 @@
+//! Deterministic, offline acquisition planning for the slot's selected skills.
+//!
+//! Source offers and display anchors are distinct: vendors have no OfferId.
+//! A vendor line attaches to the first reward offer for its quest when present;
+//! an unanchored vendor stays selected so the guide layer can diagnose it.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::{
+    datapack::{Classes, DataPack},
+    ids::{GemId, NpcId, OfferId, QuestId},
+    pob::Pob,
+    state::{GemChoice, SlotState, validate_skill_selection},
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Availability {
+    Yes,
+    No,
+    Unknown,
+}
+
+// Declaration order is the same-act source preference.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Source {
+    Quest,
+    Vendor,
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Candidate {
+    pub source: Source,
+    pub act: u8,
+    pub offer: Option<OfferId>,
+    pub quest: QuestId,
+    pub npc: NpcId,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GemPlan {
+    pub gem: GemId,
+    pub candidates: Vec<Candidate>,
+    pub selected: Option<Candidate>,
+    pub availability: Availability,
+    pub skipped: bool,
+    pub acquired: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AcquireLine {
+    pub gem: GemId,
+    pub source: Source,
+    pub npc: NpcId,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BuildPlan {
+    pub gems: BTreeMap<GemId, GemPlan>,
+    pub lines_by_offer: BTreeMap<OfferId, Vec<AcquireLine>>,
+}
+
+impl BuildPlan {
+    /// Unique, lexically ordered gems to buy in this act, not reward gems.
+    /// Missing display anchors do not remove the selected purchase target.
+    pub fn vendor_targets(&self, act: u8) -> Vec<GemId> {
+        self.gems
+            .iter()
+            .filter(|(_, gem)| {
+                !gem.skipped
+                    && !gem.acquired
+                    && gem.selected.as_ref().is_some_and(|candidate| {
+                        candidate.source == Source::Vendor && candidate.act == act
+                    })
+            })
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+}
+
+#[derive(Default)]
+struct GemSources {
+    candidates: Vec<Candidate>,
+    known: bool,
+    incomplete: bool,
+}
+
+/// Plan once per unique enabled gem, using the PoB's class, not UI conditions.
+///
+/// Invalid selection lengths stop PoB-dependent planning without changing the
+/// slot. The caller must surface `state::validate_skill_selection`'s error;
+/// this non-Result API neither repairs nor fabricates a selection.
+///
+/// Each reward offer grants one gem. GemId lexical order breaks conflicts;
+/// the loser takes its next legal candidate, within its explicit act if any.
+/// Acquired/Skip entries remain inspectable but never reserve reward capacity.
+/// Corresponding unresolved rows make availability Unknown, not unrelated rows.
+pub fn plan(slot: &SlotState, pob: &Pob, pack: &DataPack) -> BuildPlan {
+    let mut build = BuildPlan::default();
+    if validate_skill_selection(&slot.skill_set_selection, pob).is_err() {
+        return build;
+    }
+
+    let mut sources: BTreeMap<&GemId, GemSources> = BTreeMap::new();
+    for (set, &selected) in pob.skill_sets.iter().zip(&slot.skill_set_selection) {
+        if !selected {
+            continue;
+        }
+        for group in set.groups.iter().filter(|group| group.enabled) {
+            for gem in group.gems.iter().filter(|gem| gem.enabled) {
+                if let Some(id) = &gem.gem {
+                    sources.entry(id).or_default();
+                }
+            }
+        }
+    }
+    if sources.is_empty() {
+        return build;
+    }
+
+    let mut anchors = BTreeMap::new();
+    let mut offer_capacity = BTreeMap::new();
+    for (id, offer) in &pack.quest_rewards.offers {
+        // offers is a BTreeMap: the first ID for this quest is lexical first.
+        anchors.entry(&offer.quest).or_insert(id);
+        let act = pack.names.quests.get(&offer.quest).map(|quest| quest.act);
+        offer_capacity.insert(id, true);
+        let npc = offer.npcs.iter().min();
+        for choice in &offer.choices {
+            let Some(gem) = sources.get_mut(&choice.gem) else {
+                continue;
+            };
+            gem.known = true;
+            if !choice.classes.contains(&pob.class) {
+                continue;
+            }
+            if let (Some(act), Some(npc)) = (act, npc) {
+                gem.candidates.push(Candidate {
+                    source: Source::Quest,
+                    act,
+                    offer: Some(id.clone()),
+                    quest: offer.quest.clone(),
+                    npc: npc.clone(),
+                });
+            } else {
+                gem.incomplete = true;
+            }
+        }
+    }
+
+    let mut unresolved_pages = BTreeSet::new();
+    let mut unresolved_ids = BTreeSet::new();
+    if let Some(vendor) = &pack.vendor {
+        for reward in &vendor.rewards {
+            let Some(gem) = sources.get_mut(&reward.gem) else {
+                continue;
+            };
+            gem.known = true;
+            let allowed = match &reward.classes {
+                Classes::All => true,
+                Classes::List(classes) => classes.contains(&pob.class),
+            };
+            if allowed {
+                gem.candidates.push(Candidate {
+                    source: Source::Vendor,
+                    act: reward.act,
+                    offer: None,
+                    quest: reward.quest.clone(),
+                    npc: reward.npc.clone(),
+                });
+            }
+        }
+        for row in &vendor.unresolved {
+            unresolved_pages.insert(row.wiki_page.as_str());
+            // Reasons can retain an exact unmatched metadata ID. Tokenize once
+            // rather than substring-matching ArcaneLink against ArcaneLink2.
+            unresolved_ids.extend(
+                row.reason
+                    .split(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '/' | '_' | '-'))
+                    .filter(|token| token.starts_with("Metadata/Items/Gems/")),
+            );
+        }
+    }
+
+    let acquired: BTreeSet<_> = slot.acquired.iter().collect();
+    for (id, mut gem) in sources {
+        gem.candidates.sort_unstable_by(|a, b| {
+            (a.act, a.source, &a.offer, &a.npc, &a.quest)
+                .cmp(&(b.act, b.source, &b.offer, &b.npc, &b.quest))
+        });
+        gem.candidates.dedup();
+        let choice = slot.gem_choices.get(id);
+        let skipped = choice == Some(&GemChoice::Skip);
+        let acquired = acquired.contains(id);
+        let excluded = skipped || acquired;
+        let selected = gem.candidates.iter().find(|candidate| {
+            if let Some(GemChoice::Act(act)) = choice
+                && candidate.act != *act
+            {
+                return false;
+            }
+            excluded
+                || candidate
+                    .offer
+                    .as_ref()
+                    .is_none_or(|offer| offer_capacity.get(offer) == Some(&true))
+        });
+        let unresolved = unresolved_ids.contains(id.as_str())
+            || pack.names.gems.get(id).is_some_and(|name| {
+                unresolved_pages.contains(name.en.as_str())
+                    || name
+                        .en
+                        .strip_suffix(" Support")
+                        .is_some_and(|page| unresolved_pages.contains(page))
+            });
+        let availability = if unresolved {
+            Availability::Unknown
+        } else if selected.is_some() {
+            Availability::Yes
+        } else if !gem.known
+            || gem.incomplete
+            || !gem.candidates.is_empty()
+            || matches!(choice, Some(GemChoice::Act(_)))
+        {
+            Availability::Unknown
+        } else {
+            Availability::No
+        };
+
+        if !excluded
+            && let Some(selected) = selected
+        {
+            if let Some(offer) = &selected.offer
+                && let Some(capacity) = offer_capacity.get_mut(offer)
+            {
+                *capacity = false;
+            }
+            let anchor = selected
+                .offer
+                .as_ref()
+                .or_else(|| anchors.get(&selected.quest).copied());
+            if let Some(anchor) = anchor {
+                build
+                    .lines_by_offer
+                    .entry(anchor.clone())
+                    .or_default()
+                    .push(AcquireLine {
+                        gem: id.clone(),
+                        source: selected.source,
+                        npc: selected.npc.clone(),
+                    });
+            }
+        }
+        let selected = selected.cloned();
+        build.gems.insert(
+            id.clone(),
+            GemPlan {
+                gem: id.clone(),
+                candidates: gem.candidates,
+                selected,
+                availability,
+                skipped,
+                acquired,
+            },
+        );
+    }
+    build
+}
