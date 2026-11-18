@@ -181,6 +181,7 @@ fn deterministic_output() {
         "game/names.json",
         "game/quest_rewards.json",
         "game/gems.json",
+        "game/regex_ko.json",
         "build-cache/area_bosses.json",
     ] {
         let bytes = fs::read(a.join(file)).unwrap();
@@ -425,4 +426,56 @@ fn repo_config_files_load() {
             .iter()
             .any(|r| r.area.as_str() == "Labyrinth_Airlock")
     );
+}
+
+#[test]
+fn regex_ko_list_roundtrips_from_exceptions() {
+    let ex: Exceptions = toml::from_str(
+        r#"
+[[korean_search_gem]]
+gem = "Metadata/Items/Gems/SkillGemPhaseRun"
+reason = "합성 시험"
+checked_on = "2026-11-18"
+[[korean_search_gem]]
+gem = "Metadata/Items/Gems/SkillGemFireball"
+reason = "합성 시험"
+checked_on = "2026-11-18"
+"#,
+    )
+    .unwrap();
+    let out = scratch("regex_ko_roundtrip");
+    let mini = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/datapack-mini");
+    copy_dir(&mini, &out);
+    tables::run(&fixture(), &cfg(), &ex, &out).unwrap();
+    let expected = std::collections::BTreeSet::from([
+        GemId::from("Metadata/Items/Gems/SkillGemFireball"),
+        GemId::from("Metadata/Items/Gems/SkillGemPhaseRun"),
+    ]);
+    let exported: std::collections::BTreeSet<GemId> = read(out.join("game/regex_ko.json"));
+    assert_eq!(exported, expected);
+    assert_eq!(
+        fs::read_to_string(out.join("game/regex_ko.json")).unwrap(),
+        serde_json::to_string_pretty(&expected).unwrap() + "\n"
+    );
+    assert_eq!(exile_core::datapack::DataPack::load(&out).unwrap().regex_ko, expected);
+}
+
+#[test]
+fn approved_regex_ko_fixture_matches_actual_exceptions() {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let actual = exceptions::load(&repo).unwrap();
+    let ex = Exceptions {
+        korean_search_gem: actual.korean_search_gem,
+        ..Exceptions::default()
+    };
+    let out = scratch("regex_ko_actual");
+    tables::run(&fixture(), &cfg(), &ex, &out).unwrap();
+    let exported: std::collections::BTreeSet<GemId> = read(out.join("game/regex_ko.json"));
+    let approved: std::collections::BTreeSet<GemId> =
+        read(repo.join("crates/core/tests/fixtures/datapack-mini/game/regex_ko.json"));
+    assert_eq!(
+        exported,
+        ex.korean_search_gem.into_iter().map(|row| row.gem).collect()
+    );
+    assert_eq!(exported, approved);
 }

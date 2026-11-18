@@ -1,0 +1,231 @@
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+
+use exile_core::{
+    acquire,
+    datapack::{DataPack, GemEntry, NameEntry},
+    ids::GemId,
+    pob::{self, Pob},
+    regex::{RegexError, vendor_regex},
+    state::{GemChoice, SlotState},
+};
+use regex::{Regex, RegexBuilder};
+
+fn pack() -> DataPack {
+    DataPack::load(
+        &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/datapack-mini"),
+    )
+    .unwrap()
+}
+
+fn first_set(pack: &DataPack) -> (SlotState, Pob) {
+    let pob = pob::parse(include_str!("fixtures/pob/fixed_build.xml"), pack).unwrap();
+    assert_eq!(pob.active_skill_set_index(), Some(5));
+    let slot = SlotState {
+        skill_set_selection: vec![true, false, false, false, false, false, false, false, false],
+        ..SlotState::default()
+    };
+    (slot, pob)
+}
+
+fn matchers(patterns: &[String]) -> Vec<Regex> {
+    patterns
+        .iter()
+        .map(|pattern| RegexBuilder::new(pattern).case_insensitive(true).build().unwrap())
+        .collect()
+}
+
+fn matches(patterns: &[Regex], name: &str) -> bool {
+    patterns.iter().any(|pattern| pattern.is_match(name))
+}
+
+fn add(pack: &mut DataPack, id: &str, en: &str, ko: &str, support: bool) -> GemId {
+    let id = GemId::from(id);
+    pack.names.gems.insert(id.clone(), NameEntry { en: en.into(), ko: ko.into() });
+    pack.gems.insert(id.clone(), GemEntry { support, vaal: false, required_level: 1 });
+    id
+}
+
+#[test]
+fn fixed_first_act_vendor_names_all_match() {
+    let pack = pack();
+    let (slot, pob) = first_set(&pack);
+    let build = acquire::plan(&slot, &pob, &pack);
+    assert_eq!(build.gems.len(), 11);
+    let targets = build.vendor_targets(1);
+    let names: BTreeSet<_> = targets.iter().map(|id| pack.names.gems[id].en.as_str()).collect();
+    assert_eq!(names, BTreeSet::from([
+        "Added Cold Damage Support", "Faster Attacks Support", "Holy Flame Totem",
+        "Precision", "Shield Charge",
+    ]));
+    let patterns = matchers(&vendor_regex(&targets, &pack).unwrap());
+    for name in names {
+        assert!(matches(&patterns, name), "missing {name}");
+        assert!(matches(&patterns, &name.to_uppercase()), "case mismatch {name}");
+    }
+}
+
+#[test]
+fn other_datapack_gem_names_never_match() {
+    let pack = pack();
+    let (slot, pob) = first_set(&pack);
+    let targets = acquire::plan(&slot, &pob, &pack).vendor_targets(1);
+    let target_names: BTreeSet<_> = targets.iter().map(|id| &pack.names.gems[id].en).collect();
+    let patterns = matchers(&vendor_regex(&targets, &pack).unwrap());
+    let mut checked = 0;
+    // Compare every other English name, not an allowlist of convenient negatives.
+    for name in pack.names.gems.values().map(|entry| &entry.en) {
+        if !target_names.contains(name) {
+            assert!(!matches(&patterns, name), "false positive {name}");
+            checked += 1;
+        }
+    }
+    assert!(checked > 90);
+}
+
+#[test]
+fn vendor_targets_exclude_skip_acquired_and_disabled_gems() {
+    let pack = pack();
+    let (mut slot, mut pob) = first_set(&pack);
+    let skip = GemId::from("Metadata/Items/Gems/SkillGemPrecision");
+    let acquired = GemId::from("Metadata/Items/Gems/SkillGemShieldCharge");
+    let disabled = GemId::from("Metadata/Items/Gems/SupportGemFasterAttack");
+    slot.gem_choices.insert(skip.clone(), GemChoice::Skip);
+    slot.acquired.push(acquired.clone());
+    for gem in pob.skill_sets[0].groups.iter_mut().flat_map(|group| &mut group.gems) {
+        if gem.gem.as_ref() == Some(&disabled) {
+            gem.enabled = false;
+        }
+    }
+    let targets = acquire::plan(&slot, &pob, &pack).vendor_targets(1);
+    assert_eq!(targets.len(), 2);
+    let patterns = matchers(&vendor_regex(&targets, &pack).unwrap());
+    for id in [skip, acquired, disabled] {
+        assert!(!targets.contains(&id));
+        assert!(!matches(&patterns, &pack.names.gems[&id].en));
+    }
+    for id in targets {
+        assert!(matches(&patterns, &pack.names.gems[&id].en));
+    }
+}
+
+#[test]
+fn support_suffix_is_case_insensitive() {
+    let mut pack = pack();
+    for suffix in [" Support", " support", " SUPPORT", " sUpPoRt"] {
+        let id = add(&mut pack, "mixed", &format!("Cold Damage{suffix}"), "냉기", true);
+        assert_eq!(vendor_regex(&[id], &pack).unwrap(), ["^(Cold.Damage.*t)$"]);
+    }
+    let id = add(&mut pack, "middle", "Support Beam Support Extra", "합성", true);
+    assert_eq!(vendor_regex(&[id], &pack).unwrap(), ["^(Support.Beam.Support.Extra)$"]);
+}
+
+#[test]
+fn special_characters_are_escaped_before_replacement() {
+    let mut pack = pack();
+    let name = "A+B (C).[D]? {E}^$|\\ Support";
+    let id = add(&mut pack, "special", name, "합성", true);
+    let patterns = vendor_regex(&[id], &pack).unwrap();
+    assert_eq!(patterns, [r"^(A\+B.\(C\)\.\[D\]\?.\{E\}\^\$\|\\.*t)$"]);
+    let compiled = matchers(&patterns);
+    assert!(matches(&compiled, name));
+    assert!(!matches(&compiled, "AAB CxD E Support"));
+}
+
+#[test]
+fn patterns_split_before_246_and_stay_under_250() {
+    let mut pack = pack();
+    let a = add(&mut pack, "a", &"a".repeat(122), "가", false);
+    let b = add(&mut pack, "b", &"b".repeat(123), "나", false);
+    let c = add(&mut pack, "c", "c", "다", false);
+    let patterns = vendor_regex(&[c, b, a], &pack).unwrap();
+    assert_eq!(patterns.len(), 2);
+    assert_eq!(patterns[0], format!("^({}|{})$", "a".repeat(122), "b".repeat(123)));
+    assert_eq!(patterns[0].chars().count(), 250);
+    assert_eq!(patterns[1], "^(c)$");
+    let compiled = matchers(&patterns);
+    for name in ["a".repeat(122), "b".repeat(123), "c".into()] {
+        assert!(matches(&compiled, &name));
+    }
+    assert!(patterns.iter().all(|pattern| pattern.chars().count() <= 250));
+}
+
+#[test]
+fn korean_limits_count_characters_not_utf8_bytes() {
+    let mut pack = pack();
+    let a = add(&mut pack, "a", "Alpha", &"가".repeat(122), false);
+    let b = add(&mut pack, "b", "Beta", &"나".repeat(123), false);
+    let c = add(&mut pack, "c", "Gamma", &"다".repeat(246), false);
+    pack.regex_ko.extend([a.clone(), b.clone(), c.clone()]);
+    let patterns = vendor_regex(&[c, b, a], &pack).unwrap();
+    assert_eq!(patterns.len(), 2);
+    assert!(patterns.iter().all(|pattern| pattern.chars().count() == 250));
+    let compiled = matchers(&patterns);
+    for name in ["가".repeat(122), "나".repeat(123), "다".repeat(246)] {
+        assert!(matches(&compiled, &name));
+    }
+}
+
+#[test]
+fn single_name_too_long_errors() {
+    let mut pack = pack();
+    let id = add(&mut pack, "long", &"x".repeat(247), "합성", false);
+    assert_eq!(vendor_regex(&[id.clone()], &pack), Err(RegexError::NameTooLong(id.clone())));
+    add(&mut pack, "long", &"+".repeat(124), "합성", false);
+    assert_eq!(vendor_regex(&[id.clone()], &pack), Err(RegexError::NameTooLong(id.clone())));
+    add(&mut pack, "long", "Short", &"가".repeat(247), false);
+    pack.regex_ko.insert(id.clone());
+    assert_eq!(vendor_regex(&[id.clone()], &pack), Err(RegexError::NameTooLong(id)));
+}
+
+#[test]
+fn active_before_support_and_casefolded_name_order() {
+    let mut pack = pack();
+    let z = add(&mut pack, "z", "zeta", "제타", false);
+    let b = add(&mut pack, "b", "Beta", "베타", false);
+    let tie_z = add(&mut pack, "tie-z", "alpha", "알파", false);
+    let tie_a = add(&mut pack, "tie-a", "ALPHA", "알파", false);
+    let support_z = add(&mut pack, "support-z", "zeta Support", "제타 보조", true);
+    let support_a = add(&mut pack, "support-a", "Alpha Support", "알파 보조", true);
+    assert_eq!(vendor_regex(&[support_z, z, tie_z, support_a, b, tie_a], &pack).unwrap(),
+        ["^(ALPHA|alpha|Beta|zeta|Alpha.*t|zeta.*t)$"]);
+}
+
+#[test]
+fn same_id_and_same_english_name_are_deduplicated() {
+    let mut pack = pack();
+    let b = add(&mut pack, "same-b", "Same Name", "두 번째", false);
+    let a = add(&mut pack, "same-a", "Same Name", "첫 번째", false);
+    pack.regex_ko.extend([a.clone(), b.clone()]);
+    assert_eq!(vendor_regex(&[b.clone(), a.clone(), b, a], &pack).unwrap(), ["^(첫 번째)$"]);
+    let ids = [
+        GemId::from("Metadata/Items/Gems/SkillGemPhaseRun"),
+        GemId::from("Metadata/Items/Gems/SkillGemNewPhaseRun"),
+    ];
+    assert_eq!(vendor_regex(&ids, &pack).unwrap(), ["^(Phase.Run)$"]);
+}
+
+#[test]
+fn korean_override_preserves_spaces_without_support_abbreviation() {
+    let mut pack = pack();
+    let name = "한글 (젬)+ Support";
+    let id = add(&mut pack, "ko", "English Support", name, true);
+    pack.regex_ko.insert(id.clone());
+    let patterns = vendor_regex(&[id], &pack).unwrap();
+    assert_eq!(patterns, [r"^(한글 \(젬\)\+ Support)$"]);
+    let compiled = matchers(&patterns);
+    assert!(matches(&compiled, name));
+    assert!(!matches(&compiled, "한글X(젬)+ Support"));
+    assert!(!matches(&compiled, "English Support"));
+}
+
+#[test]
+fn empty_input_returns_no_patterns_and_unknown_ids_error() {
+    let mut pack = pack();
+    assert!(vendor_regex(&[], &pack).unwrap().is_empty());
+    let missing = GemId::from("missing");
+    assert_eq!(vendor_regex(&[missing.clone()], &pack), Err(RegexError::MissingGem(missing)));
+    let id = add(&mut pack, "incomplete", "Incomplete", "불완전", false);
+    pack.gems.remove(&id);
+    assert_eq!(vendor_regex(&[id.clone()], &pack), Err(RegexError::MissingGem(id)));
+}

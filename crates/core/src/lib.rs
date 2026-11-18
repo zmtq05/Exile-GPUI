@@ -11,6 +11,7 @@ pub mod patch;
 pub mod paths;
 pub mod pob;
 pub mod progress;
+pub mod regex;
 pub mod replay;
 pub mod search_strings;
 pub mod settings;

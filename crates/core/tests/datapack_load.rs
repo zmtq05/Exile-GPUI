@@ -201,6 +201,10 @@ fn fixture_files_are_canonical() {
         serde_json::to_string_pretty(&pack.gems).unwrap(),
     );
     check(
+        "game/regex_ko.json",
+        serde_json::to_string_pretty(&pack.regex_ko).unwrap(),
+    );
+    check(
         "game/quest_rewards.json",
         serde_json::to_string_pretty(&pack.quest_rewards).unwrap(),
     );
@@ -208,4 +212,39 @@ fn fixture_files_are_canonical() {
         "vendor/vendor_rewards.ko.json",
         serde_json::to_string_pretty(pack.vendor.as_ref().unwrap()).unwrap(),
     );
+}
+
+#[test]
+fn regex_ko_loads_gem_ids_as_a_set() {
+    let t = Temp::new("regex_ko_loads_gem_ids_as_a_set");
+    fs::write(
+        t.0.join("game/regex_ko.json"),
+        r#"["Metadata/Items/Gems/SkillGemFireball","Metadata/Items/Gems/SkillGemFireball"]"#,
+    )
+    .unwrap();
+    let pack = DataPack::load(&t.0).unwrap();
+    assert_eq!(
+        pack.regex_ko,
+        std::collections::BTreeSet::from([
+            exile_core::ids::GemId::from("Metadata/Items/Gems/SkillGemFireball"),
+        ])
+    );
+}
+
+#[test]
+fn absent_regex_ko_keeps_old_pack_loadable() {
+    let t = Temp::new("absent_regex_ko_keeps_old_pack_loadable");
+    let file = t.0.join("game/regex_ko.json");
+    if file.exists() {
+        fs::remove_file(file).unwrap();
+    }
+    assert!(DataPack::load(&t.0).unwrap().regex_ko.is_empty());
+}
+
+#[test]
+fn malformed_regex_ko_is_not_silently_ignored() {
+    let t = Temp::new("malformed_regex_ko_is_not_silently_ignored");
+    fs::write(t.0.join("game/regex_ko.json"), "{}").unwrap();
+    assert!(matches!(DataPack::load(&t.0), Err(LoadError::Parse { file, .. })
+        if file.ends_with("game/regex_ko.json")));
 }

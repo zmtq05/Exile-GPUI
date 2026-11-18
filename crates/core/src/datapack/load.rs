@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -10,6 +11,7 @@ use super::names::Names;
 use super::rewards::QuestRewards;
 use super::tree_index::{Orbits, TreeIndex};
 use super::vendor::VendorRewards;
+use crate::ids::GemId;
 use crate::patch::{PatchError, PatchVersion};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -38,6 +40,8 @@ pub struct DataPack {
     pub names: Names,
     pub quest_rewards: QuestRewards,
     pub gems: Gems,
+    /// Optional `game/regex_ko.json`; old packs without it use English names.
+    pub regex_ko: BTreeSet<GemId>,
     pub vendor: Option<VendorRewards>,
     pub tree_index: Option<TreeIndex>,
     pub orbits: Option<Orbits>,
@@ -100,6 +104,7 @@ impl DataPack {
         let names = read_json(&game.join("names.json"))?;
         let quest_rewards = read_json(&game.join("quest_rewards.json"))?;
         let gems = read_json(&game.join("gems.json"))?;
+        let regex_ko = read_optional(&game.join("regex_ko.json"))?.unwrap_or_default();
 
         let guide = dir.join("guide");
         if !guide.is_dir() {
@@ -139,6 +144,7 @@ impl DataPack {
             names,
             quest_rewards,
             gems,
+            regex_ko,
             vendor,
             tree_index,
             orbits,
