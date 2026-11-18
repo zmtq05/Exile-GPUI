@@ -779,7 +779,11 @@ pub fn run(
     write_json(&out_dir.join("game/names.json"), &names)?;
     write_json(&out_dir.join("game/quest_rewards.json"), &rewards)?;
     write_json(&out_dir.join("game/gems.json"), &gems)?;
-    let regex_ko: BTreeSet<&GemId> = ex.korean_search_gem.iter().map(|entry| &entry.gem).collect();
+    let regex_ko: BTreeSet<&GemId> = ex
+        .korean_search_gem
+        .iter()
+        .map(|entry| &entry.gem)
+        .collect();
     write_json(&out_dir.join("game/regex_ko.json"), &regex_ko)?;
     write_json(&out_dir.join("build-cache/area_bosses.json"), &area_bosses)?;
 

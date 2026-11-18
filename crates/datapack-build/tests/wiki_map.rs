@@ -286,8 +286,11 @@ mod offline {
             ],
             Arc::new(Mutex::new(Vec::new())),
         );
-        assert!(run_with(&build, &temp.0, &cfg, &url, "fixture-time", &mut |_| {}).is_err());
-        assert_eq!(server.join().unwrap().len(), 3);
+        let error = run_with(&build, &temp.0, &cfg, &url, "fixture-time", &mut |_| {}).unwrap_err();
+        let requests = server.join().unwrap_or_else(|_| {
+            panic!("local preservation fixture failed: {}", error.root_cause())
+        });
+        assert_eq!(requests.len(), 3);
         assert_eq!(extra.load(Ordering::Relaxed), 0);
         assert_eq!(
             std::fs::read_to_string(vendor.join("vendor_rewards.ko.json")).unwrap(),
@@ -412,8 +415,11 @@ mod offline {
             &mut |_| {},
         );
         drop(lock);
-        assert!(result.is_err());
-        assert_eq!(server.join().unwrap().len(), 3);
+        let error = result.unwrap_err();
+        let requests = server
+            .join()
+            .unwrap_or_else(|_| panic!("local replacement fixture failed: {}", error.root_cause()));
+        assert_eq!(requests.len(), 3);
         assert_eq!(extra.load(Ordering::Relaxed), 0);
         assert_eq!(std::fs::read_to_string(&report).unwrap(), "previous report");
         assert_eq!(

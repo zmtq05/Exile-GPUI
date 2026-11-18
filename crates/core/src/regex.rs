@@ -23,14 +23,25 @@ pub fn vendor_regex(gems: &[GemId], pack: &DataPack) -> Result<Vec<String>, Rege
     ids.dedup();
     let mut entries = Vec::with_capacity(ids.len());
     for id in ids {
-        let name = pack.names.gems.get(id).ok_or_else(|| RegexError::MissingGem(id.clone()))?;
-        let gem = pack.gems.get(id).ok_or_else(|| RegexError::MissingGem(id.clone()))?;
+        let name = pack
+            .names
+            .gems
+            .get(id)
+            .ok_or_else(|| RegexError::MissingGem(id.clone()))?;
+        let gem = pack
+            .gems
+            .get(id)
+            .ok_or_else(|| RegexError::MissingGem(id.clone()))?;
         entries.push((id, name, gem.support));
     }
     entries.sort_unstable_by(|(a_id, a, a_support), (b_id, b, b_support)| {
-        a_support.cmp(b_support)
-            .then_with(|| a.en.bytes().map(|c| c.to_ascii_lowercase())
-                .cmp(b.en.bytes().map(|c| c.to_ascii_lowercase())))
+        a_support
+            .cmp(b_support)
+            .then_with(|| {
+                a.en.bytes()
+                    .map(|c| c.to_ascii_lowercase())
+                    .cmp(b.en.bytes().map(|c| c.to_ascii_lowercase()))
+            })
             .then_with(|| a_id.cmp(b_id))
     });
 
@@ -46,7 +57,8 @@ pub fn vendor_regex(gems: &[GemId], pack: &DataPack) -> Result<Vec<String>, Rege
         let mut token = ::regex::escape(if korean { &name.ko } else { &name.en });
         if !korean {
             let suffix_start = token.len().saturating_sub(" support".len());
-            let support = token.get(suffix_start..)
+            let support = token
+                .get(suffix_start..)
                 .is_some_and(|suffix| suffix.eq_ignore_ascii_case(" support"));
             if support {
                 token.truncate(suffix_start);

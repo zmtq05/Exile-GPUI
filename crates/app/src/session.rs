@@ -1,12 +1,18 @@
 //! GPUI-free session: ordered inputs, Korean name rendering and slot snapshots.
 //! Character names stay in slot state and never enter notices or logs.
 
-use std::{collections::{BTreeMap, HashSet}, sync::Arc};
+use std::{
+    collections::{BTreeMap, HashSet},
+    sync::Arc,
+};
 
 use exile_core::{
     acquire::{self, BuildPlan, Source},
     datapack::DataPack,
-    guide::{Guide, Icon, Particle, page, parse_template, particle, render, validate_acquire_anchors, visible_steps},
+    guide::{
+        Guide, Icon, Particle, page, parse_template, particle, render, validate_acquire_anchors,
+        visible_steps,
+    },
     ids::{AreaId, GemId},
     input::{Action, ActionKey, ActionPhase},
     log::LogEvent,
@@ -175,17 +181,27 @@ impl Session {
         gem_choices: BTreeMap<GemId, GemChoice>,
         acquired: Vec<GemId>,
     ) -> Result<(), UiNotice> {
-        let old_selection = std::mem::replace(&mut self.slot.skill_set_selection, skill_set_selection);
+        let old_selection =
+            std::mem::replace(&mut self.slot.skill_set_selection, skill_set_selection);
         let old_choices = std::mem::replace(&mut self.slot.gem_choices, gem_choices);
         let old_acquired = std::mem::replace(&mut self.slot.acquired, acquired);
         let mut notices = Vec::new();
-        let build = build_plan(&self.slot, self.pob.as_ref(), &self.pack, &self.guide, &mut notices);
+        let build = build_plan(
+            &self.slot,
+            self.pob.as_ref(),
+            &self.pack,
+            &self.guide,
+            &mut notices,
+        );
         let view = visible_steps(&self.guide, &self.slot.conditions, build.as_ref());
         if view.is_empty() {
             self.slot.skill_set_selection = old_selection;
             self.slot.gem_choices = old_choices;
             self.slot.acquired = old_acquired;
-            return Err(UiNotice::new("acquire-update", "현재 조건에 보이는 가이드 단계가 없습니다"));
+            return Err(UiNotice::new(
+                "acquire-update",
+                "현재 조건에 보이는 가이드 단계가 없습니다",
+            ));
         }
         let change = self.progress.relocate(&view);
         self.dirty |= self.slot.skill_set_selection != old_selection
@@ -293,18 +309,31 @@ impl Session {
                 };
                 let mut sub: Vec<_> = step.sub.iter().map(|text| render(text)).collect();
                 sub.extend(visible.acquisition_lines().filter_map(|line| {
-                    let gem = self.pack.names.gems.get(&line.gem)
+                    let gem = self
+                        .pack
+                        .names
+                        .gems
+                        .get(&line.gem)
                         .map_or(line.gem.as_str(), |name| name.ko.as_str());
                     match line.source {
                         Source::Quest => Some(format!("보상 선택: {gem}")),
                         Source::Vendor => {
-                            let npc = self.pack.names.npcs.get(&line.npc)
+                            let npc = self
+                                .pack
+                                .names
+                                .npcs
+                                .get(&line.npc)
                                 .map_or(line.npc.as_str(), |name| name.ko.as_str());
                             let particle = particle::choose(gem, Particle::Eul);
-                            let vendor = self.pack.vendor.as_ref()
+                            let vendor = self
+                                .pack
+                                .vendor
+                                .as_ref()
                                 .expect("vendor lines require vendor data");
-                            Some(format!("{npc}에게서 {gem}{particle} 구매 (출처: {} · {})",
-                                vendor.source, vendor.license))
+                            Some(format!(
+                                "{npc}에게서 {gem}{particle} 구매 (출처: {} · {})",
+                                vendor.source, vendor.license
+                            ))
                         }
                         Source::Unknown => None,
                     }
@@ -424,7 +453,10 @@ fn build_plan(
         return None;
     }
     let build = acquire::plan(slot, pob, pack);
-    notices.extend(validate_acquire_anchors(guide, &build).into_iter()
-        .map(|message| UiNotice::new("acquire-anchor", message)));
+    notices.extend(
+        validate_acquire_anchors(guide, &build)
+            .into_iter()
+            .map(|message| UiNotice::new("acquire-anchor", message)),
+    );
     Some(build)
 }

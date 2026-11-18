@@ -457,7 +457,10 @@ checked_on = "2026-11-18"
         fs::read_to_string(out.join("game/regex_ko.json")).unwrap(),
         serde_json::to_string_pretty(&expected).unwrap() + "\n"
     );
-    assert_eq!(exile_core::datapack::DataPack::load(&out).unwrap().regex_ko, expected);
+    assert_eq!(
+        exile_core::datapack::DataPack::load(&out).unwrap().regex_ko,
+        expected
+    );
 }
 
 #[test]
@@ -475,7 +478,10 @@ fn approved_regex_ko_fixture_matches_actual_exceptions() {
         read(repo.join("crates/core/tests/fixtures/datapack-mini/game/regex_ko.json"));
     assert_eq!(
         exported,
-        ex.korean_search_gem.into_iter().map(|row| row.gem).collect()
+        ex.korean_search_gem
+            .into_iter()
+            .map(|row| row.gem)
+            .collect()
     );
     assert_eq!(exported, approved);
 }

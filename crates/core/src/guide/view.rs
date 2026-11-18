@@ -92,7 +92,10 @@ impl<'a> VisibleStep<'a> {
     pub fn acquisition_lines(&self) -> impl Iterator<Item = &'a AcquireLine> {
         let build = self.build;
         self.step.reward_offers.iter().flat_map(move |offer| {
-            build.and_then(|build| build.lines_by_offer.get(offer)).into_iter().flatten()
+            build
+                .and_then(|build| build.lines_by_offer.get(offer))
+                .into_iter()
+                .flatten()
         })
     }
 }
@@ -131,14 +134,21 @@ pub fn validate_acquire_anchors(guide: &Guide, build: &BuildPlan) -> Vec<String>
     let mut diagnostics = Vec::new();
     for (offer, lines) in &build.lines_by_offer {
         if !lines.is_empty()
-            && !guide.files.iter().flat_map(|file| &file.sections)
+            && !guide
+                .files
+                .iter()
+                .flat_map(|file| &file.sections)
                 .flat_map(|section| &section.steps)
                 .any(|step| step.reward_offers.contains(offer))
         {
             diagnostics.push(format!("획득 안내 anchor 누락: offer:{offer}"));
         }
     }
-    for gem in build.gems.values().filter(|gem| !gem.skipped && !gem.acquired) {
+    for gem in build
+        .gems
+        .values()
+        .filter(|gem| !gem.skipped && !gem.acquired)
+    {
         if let Some(selected) = &gem.selected
             && selected.source == Source::Vendor
             && !build.lines_by_offer.values().flatten().any(|line| {

@@ -53,7 +53,10 @@ fn loads_mini_pack() {
     assert_eq!(vendor.rewards.len(), 122);
     assert_eq!(vendor.unresolved.len(), 2);
     assert_eq!(vendor.license, "CC BY-NC-SA 3.0");
-    assert_eq!(pack.meta.wiki_fetched_at.as_deref(), Some(vendor.fetched_at.as_str()));
+    assert_eq!(
+        pack.meta.wiki_fetched_at.as_deref(),
+        Some(vendor.fetched_at.as_str())
+    );
     assert!(pack.tree_index.is_none());
     assert!(pack.orbits.is_none());
     assert_eq!(pack.patch().unwrap().to_string(), "3.29.3.4");
@@ -225,9 +228,9 @@ fn regex_ko_loads_gem_ids_as_a_set() {
     let pack = DataPack::load(&t.0).unwrap();
     assert_eq!(
         pack.regex_ko,
-        std::collections::BTreeSet::from([
-            exile_core::ids::GemId::from("Metadata/Items/Gems/SkillGemFireball"),
-        ])
+        std::collections::BTreeSet::from([exile_core::ids::GemId::from(
+            "Metadata/Items/Gems/SkillGemFireball"
+        ),])
     );
 }
 
@@ -245,6 +248,8 @@ fn absent_regex_ko_keeps_old_pack_loadable() {
 fn malformed_regex_ko_is_not_silently_ignored() {
     let t = Temp::new("malformed_regex_ko_is_not_silently_ignored");
     fs::write(t.0.join("game/regex_ko.json"), "{}").unwrap();
-    assert!(matches!(DataPack::load(&t.0), Err(LoadError::Parse { file, .. })
-        if file.ends_with("game/regex_ko.json")));
+    assert!(
+        matches!(DataPack::load(&t.0), Err(LoadError::Parse { file, .. })
+        if file.ends_with("game/regex_ko.json"))
+    );
 }

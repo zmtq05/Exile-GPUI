@@ -23,7 +23,8 @@ pub use schema::{
 };
 pub use suggest::suggest;
 pub use view::{
-    Guide, VisibleStep, guide_files_in, page, read_guide_files, validate_acquire_anchors, visible_steps,
+    Guide, VisibleStep, guide_files_in, page, read_guide_files, validate_acquire_anchors,
+    visible_steps,
 };
 
 fn diagnostic(

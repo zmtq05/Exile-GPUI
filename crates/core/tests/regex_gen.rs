@@ -12,10 +12,8 @@ use exile_core::{
 use regex::{Regex, RegexBuilder};
 
 fn pack() -> DataPack {
-    DataPack::load(
-        &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/datapack-mini"),
-    )
-    .unwrap()
+    DataPack::load(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/datapack-mini"))
+        .unwrap()
 }
 
 fn first_set(pack: &DataPack) -> (SlotState, Pob) {
@@ -31,7 +29,12 @@ fn first_set(pack: &DataPack) -> (SlotState, Pob) {
 fn matchers(patterns: &[String]) -> Vec<Regex> {
     patterns
         .iter()
-        .map(|pattern| RegexBuilder::new(pattern).case_insensitive(true).build().unwrap())
+        .map(|pattern| {
+            RegexBuilder::new(pattern)
+                .case_insensitive(true)
+                .build()
+                .unwrap()
+        })
         .collect()
 }
 
@@ -41,8 +44,21 @@ fn matches(patterns: &[Regex], name: &str) -> bool {
 
 fn add(pack: &mut DataPack, id: &str, en: &str, ko: &str, support: bool) -> GemId {
     let id = GemId::from(id);
-    pack.names.gems.insert(id.clone(), NameEntry { en: en.into(), ko: ko.into() });
-    pack.gems.insert(id.clone(), GemEntry { support, vaal: false, required_level: 1 });
+    pack.names.gems.insert(
+        id.clone(),
+        NameEntry {
+            en: en.into(),
+            ko: ko.into(),
+        },
+    );
+    pack.gems.insert(
+        id.clone(),
+        GemEntry {
+            support,
+            vaal: false,
+            required_level: 1,
+        },
+    );
     id
 }
 
@@ -53,15 +69,27 @@ fn fixed_first_act_vendor_names_all_match() {
     let build = acquire::plan(&slot, &pob, &pack);
     assert_eq!(build.gems.len(), 11);
     let targets = build.vendor_targets(1);
-    let names: BTreeSet<_> = targets.iter().map(|id| pack.names.gems[id].en.as_str()).collect();
-    assert_eq!(names, BTreeSet::from([
-        "Added Cold Damage Support", "Faster Attacks Support", "Holy Flame Totem",
-        "Precision", "Shield Charge",
-    ]));
+    let names: BTreeSet<_> = targets
+        .iter()
+        .map(|id| pack.names.gems[id].en.as_str())
+        .collect();
+    assert_eq!(
+        names,
+        BTreeSet::from([
+            "Added Cold Damage Support",
+            "Faster Attacks Support",
+            "Holy Flame Totem",
+            "Precision",
+            "Shield Charge",
+        ])
+    );
     let patterns = matchers(&vendor_regex(&targets, &pack).unwrap());
     for name in names {
         assert!(matches(&patterns, name), "missing {name}");
-        assert!(matches(&patterns, &name.to_uppercase()), "case mismatch {name}");
+        assert!(
+            matches(&patterns, &name.to_uppercase()),
+            "case mismatch {name}"
+        );
     }
 }
 
@@ -92,7 +120,11 @@ fn vendor_targets_exclude_skip_acquired_and_disabled_gems() {
     let disabled = GemId::from("Metadata/Items/Gems/SupportGemFasterAttack");
     slot.gem_choices.insert(skip.clone(), GemChoice::Skip);
     slot.acquired.push(acquired.clone());
-    for gem in pob.skill_sets[0].groups.iter_mut().flat_map(|group| &mut group.gems) {
+    for gem in pob.skill_sets[0]
+        .groups
+        .iter_mut()
+        .flat_map(|group| &mut group.gems)
+    {
         if gem.gem.as_ref() == Some(&disabled) {
             gem.enabled = false;
         }
@@ -113,11 +145,26 @@ fn vendor_targets_exclude_skip_acquired_and_disabled_gems() {
 fn support_suffix_is_case_insensitive() {
     let mut pack = pack();
     for suffix in [" Support", " support", " SUPPORT", " sUpPoRt"] {
-        let id = add(&mut pack, "mixed", &format!("Cold Damage{suffix}"), "냉기", true);
+        let id = add(
+            &mut pack,
+            "mixed",
+            &format!("Cold Damage{suffix}"),
+            "냉기",
+            true,
+        );
         assert_eq!(vendor_regex(&[id], &pack).unwrap(), ["^(Cold.Damage.*t)$"]);
     }
-    let id = add(&mut pack, "middle", "Support Beam Support Extra", "합성", true);
-    assert_eq!(vendor_regex(&[id], &pack).unwrap(), ["^(Support.Beam.Support.Extra)$"]);
+    let id = add(
+        &mut pack,
+        "middle",
+        "Support Beam Support Extra",
+        "합성",
+        true,
+    );
+    assert_eq!(
+        vendor_regex(&[id], &pack).unwrap(),
+        ["^(Support.Beam.Support.Extra)$"]
+    );
 }
 
 #[test]
@@ -140,14 +187,21 @@ fn patterns_split_before_246_and_stay_under_250() {
     let c = add(&mut pack, "c", "c", "다", false);
     let patterns = vendor_regex(&[c, b, a], &pack).unwrap();
     assert_eq!(patterns.len(), 2);
-    assert_eq!(patterns[0], format!("^({}|{})$", "a".repeat(122), "b".repeat(123)));
+    assert_eq!(
+        patterns[0],
+        format!("^({}|{})$", "a".repeat(122), "b".repeat(123))
+    );
     assert_eq!(patterns[0].chars().count(), 250);
     assert_eq!(patterns[1], "^(c)$");
     let compiled = matchers(&patterns);
     for name in ["a".repeat(122), "b".repeat(123), "c".into()] {
         assert!(matches(&compiled, &name));
     }
-    assert!(patterns.iter().all(|pattern| pattern.chars().count() <= 250));
+    assert!(
+        patterns
+            .iter()
+            .all(|pattern| pattern.chars().count() <= 250)
+    );
 }
 
 #[test]
@@ -159,7 +213,11 @@ fn korean_limits_count_characters_not_utf8_bytes() {
     pack.regex_ko.extend([a.clone(), b.clone(), c.clone()]);
     let patterns = vendor_regex(&[c, b, a], &pack).unwrap();
     assert_eq!(patterns.len(), 2);
-    assert!(patterns.iter().all(|pattern| pattern.chars().count() == 250));
+    assert!(
+        patterns
+            .iter()
+            .all(|pattern| pattern.chars().count() == 250)
+    );
     let compiled = matchers(&patterns);
     for name in ["가".repeat(122), "나".repeat(123), "다".repeat(246)] {
         assert!(matches(&compiled, &name));
@@ -170,12 +228,21 @@ fn korean_limits_count_characters_not_utf8_bytes() {
 fn single_name_too_long_errors() {
     let mut pack = pack();
     let id = add(&mut pack, "long", &"x".repeat(247), "합성", false);
-    assert_eq!(vendor_regex(&[id.clone()], &pack), Err(RegexError::NameTooLong(id.clone())));
+    assert_eq!(
+        vendor_regex(std::slice::from_ref(&id), &pack),
+        Err(RegexError::NameTooLong(id.clone()))
+    );
     add(&mut pack, "long", &"+".repeat(124), "합성", false);
-    assert_eq!(vendor_regex(&[id.clone()], &pack), Err(RegexError::NameTooLong(id.clone())));
+    assert_eq!(
+        vendor_regex(std::slice::from_ref(&id), &pack),
+        Err(RegexError::NameTooLong(id.clone()))
+    );
     add(&mut pack, "long", "Short", &"가".repeat(247), false);
     pack.regex_ko.insert(id.clone());
-    assert_eq!(vendor_regex(&[id.clone()], &pack), Err(RegexError::NameTooLong(id)));
+    assert_eq!(
+        vendor_regex(std::slice::from_ref(&id), &pack),
+        Err(RegexError::NameTooLong(id))
+    );
 }
 
 #[test]
@@ -187,8 +254,10 @@ fn active_before_support_and_casefolded_name_order() {
     let tie_a = add(&mut pack, "tie-a", "ALPHA", "알파", false);
     let support_z = add(&mut pack, "support-z", "zeta Support", "제타 보조", true);
     let support_a = add(&mut pack, "support-a", "Alpha Support", "알파 보조", true);
-    assert_eq!(vendor_regex(&[support_z, z, tie_z, support_a, b, tie_a], &pack).unwrap(),
-        ["^(ALPHA|alpha|Beta|zeta|Alpha.*t|zeta.*t)$"]);
+    assert_eq!(
+        vendor_regex(&[support_z, z, tie_z, support_a, b, tie_a], &pack).unwrap(),
+        ["^(ALPHA|alpha|Beta|zeta|Alpha.*t|zeta.*t)$"]
+    );
 }
 
 #[test]
@@ -197,7 +266,10 @@ fn same_id_and_same_english_name_are_deduplicated() {
     let b = add(&mut pack, "same-b", "Same Name", "두 번째", false);
     let a = add(&mut pack, "same-a", "Same Name", "첫 번째", false);
     pack.regex_ko.extend([a.clone(), b.clone()]);
-    assert_eq!(vendor_regex(&[b.clone(), a.clone(), b, a], &pack).unwrap(), ["^(첫 번째)$"]);
+    assert_eq!(
+        vendor_regex(&[b.clone(), a.clone(), b, a], &pack).unwrap(),
+        ["^(첫 번째)$"]
+    );
     let ids = [
         GemId::from("Metadata/Items/Gems/SkillGemPhaseRun"),
         GemId::from("Metadata/Items/Gems/SkillGemNewPhaseRun"),
@@ -224,8 +296,14 @@ fn empty_input_returns_no_patterns_and_unknown_ids_error() {
     let mut pack = pack();
     assert!(vendor_regex(&[], &pack).unwrap().is_empty());
     let missing = GemId::from("missing");
-    assert_eq!(vendor_regex(&[missing.clone()], &pack), Err(RegexError::MissingGem(missing)));
+    assert_eq!(
+        vendor_regex(std::slice::from_ref(&missing), &pack),
+        Err(RegexError::MissingGem(missing))
+    );
     let id = add(&mut pack, "incomplete", "Incomplete", "불완전", false);
     pack.gems.remove(&id);
-    assert_eq!(vendor_regex(&[id.clone()], &pack), Err(RegexError::MissingGem(id)));
+    assert_eq!(
+        vendor_regex(std::slice::from_ref(&id), &pack),
+        Err(RegexError::MissingGem(id))
+    );
 }

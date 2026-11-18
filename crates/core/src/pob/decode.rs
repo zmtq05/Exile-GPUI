@@ -37,8 +37,9 @@ pub fn decode(input: &str) -> Result<Vec<u8>, PobError> {
     };
     let compressed = engine.decode(text).map_err(|error| {
         let offset = match error {
-            DecodeError::InvalidByte(offset, _)
-            | DecodeError::InvalidLastSymbol { offset, .. } => offset,
+            DecodeError::InvalidByte(offset, _) | DecodeError::InvalidLastSymbol { offset, .. } => {
+                offset
+            }
             DecodeError::InvalidLength(length) => length,
             DecodeError::InvalidPadding => text.len(),
         };

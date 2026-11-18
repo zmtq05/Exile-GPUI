@@ -227,9 +227,7 @@ pub fn plan(slot: &SlotState, pob: &Pob, pack: &DataPack) -> BuildPlan {
             Availability::No
         };
 
-        if !excluded
-            && let Some(selected) = selected
-        {
+        if !excluded && let Some(selected) = selected {
             if let Some(offer) = &selected.offer
                 && let Some(capacity) = offer_capacity.get_mut(offer)
             {

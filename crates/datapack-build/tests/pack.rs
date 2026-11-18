@@ -92,7 +92,9 @@ fn pack_is_loadable_hashed_and_reproducible() {
     assert_eq!(data.meta.guide_source.repo, "unknown");
     assert!(data.meta.tool_version.ends_with(" (unknown)"));
     assert!(!folder.join("build-cache").exists());
-    assert_eq!(data.meta.files.len(), 7);
+    assert_eq!(data.meta.files.len(), 8);
+    assert!(data.meta.files.contains_key("game/regex_ko.json"));
+    assert!(data.regex_ko.is_empty());
     for (path, hash) in &data.meta.files {
         let digest = Sha256::digest(fs::read(folder.join(path)).unwrap());
         let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();

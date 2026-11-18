@@ -414,15 +414,25 @@ fn v1_slot_migrates_without_losing_raw_progress_choices() {
     assert!(loaded.writable);
     assert!(loaded.notices.is_empty());
     assert_eq!(loaded.value.format_version, 2);
-    assert_eq!(loaded.value.gem_choices[&GemId::from("Fireball")], GemChoice::Act(2));
-    assert_eq!(fs::read(dir.file()).unwrap(), bytes, "load must not autosave");
+    assert_eq!(
+        loaded.value.gem_choices[&GemId::from("Fireball")],
+        GemChoice::Act(2)
+    );
+    assert_eq!(
+        fs::read(dir.file()).unwrap(),
+        bytes,
+        "load must not autosave"
+    );
     let mut expected: serde_json::Value = serde_json::from_slice(bytes).unwrap();
     expected["format_version"] = serde_json::json!(2);
     assert_eq!(serde_json::to_value(&loaded.value).unwrap(), expected);
     save_atomic(&dir.file(), &loaded.value).unwrap();
     let saved: serde_json::Value = serde_json::from_slice(&fs::read(dir.file()).unwrap()).unwrap();
     assert_eq!(saved, expected);
-    assert_eq!(load_or_default::<SlotState>(&dir.file()).value, loaded.value);
+    assert_eq!(
+        load_or_default::<SlotState>(&dir.file()).value,
+        loaded.value
+    );
 }
 
 #[test]
@@ -442,7 +452,10 @@ fn newer_slot_is_untouched() {
             Err(StoreError::NotWritable(_))
         ));
         assert_eq!(fs::read(dir.file()).unwrap(), bytes.as_bytes());
-        assert_eq!(fs::read_dir(dir.file().parent().unwrap()).unwrap().count(), 1);
+        assert_eq!(
+            fs::read_dir(dir.file().parent().unwrap()).unwrap().count(),
+            1
+        );
     }
 }
 

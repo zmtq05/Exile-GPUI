@@ -25,15 +25,14 @@ fn candidate<'a>(name_spec: &str, pack: &'a DataPack, support_suffix: bool) -> O
         })
         .filter_map(|(id, _)| {
             let entry = pack.gems.get(id)?;
-            let obtainable = pack
-                .quest_rewards
-                .offers
-                .values()
-                .any(|offer| offer.choices.iter().any(|choice| choice.gem == *id))
-                || pack
-                    .vendor
-                    .as_ref()
-                    .is_some_and(|vendor| vendor.rewards.iter().any(|reward| reward.gem == *id));
+            let obtainable =
+                pack.quest_rewards
+                    .offers
+                    .values()
+                    .any(|offer| offer.choices.iter().any(|choice| choice.gem == *id))
+                    || pack.vendor.as_ref().is_some_and(|vendor| {
+                        vendor.rewards.iter().any(|reward| reward.gem == *id)
+                    });
             Some((!obtainable, entry.required_level, id))
         })
         .min()

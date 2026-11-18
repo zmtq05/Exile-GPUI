@@ -76,7 +76,9 @@ impl Serialize for GemChoice {
         let mut choice = serializer.serialize_struct("GemChoice", 1)?;
         match self {
             Self::Act(act) if (1..=10).contains(act) => choice.serialize_field("act", act)?,
-            Self::Act(_) => return Err(serde::ser::Error::custom("젬 선택 막은 1~10이어야 합니다")),
+            Self::Act(_) => {
+                return Err(serde::ser::Error::custom("젬 선택 막은 1~10이어야 합니다"));
+            }
             Self::Skip => choice.serialize_field("skip", &true)?,
         }
         choice.end()
@@ -105,7 +107,9 @@ impl<'de> Deserialize<'de> for GemChoice {
                 let mut choice = None;
                 while let Some(field) = map.next_key::<Field>()? {
                     if choice.is_some() {
-                        return Err(de::Error::custom("젬 선택에는 act 또는 skip 하나만 허용됩니다"));
+                        return Err(de::Error::custom(
+                            "젬 선택에는 act 또는 skip 하나만 허용됩니다",
+                        ));
                     }
                     choice = Some(match field {
                         Field::Act => {

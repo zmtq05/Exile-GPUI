@@ -327,12 +327,18 @@ fn slot_v2_choices_and_raw_selection_survive_session_progress_save() {
         skill_set_selection: vec![false, false],
         ..SlotState::default()
     };
-    slot.gem_choices.insert(GemId::from("Fireball"), GemChoice::Skip);
-    slot.gem_choices.insert(GemId::from("Arc"), GemChoice::Act(10));
+    slot.gem_choices
+        .insert(GemId::from("Fireball"), GemChoice::Skip);
+    slot.gem_choices
+        .insert(GemId::from("Arc"), GemChoice::Act(10));
     let mut s = Session::new(pack, guide, 1, slot.clone(), true, &Settings::default()).unwrap();
-    assert!(s.take_slot_save().is_none(), "opening a slot must not autosave");
+    assert!(
+        s.take_slot_save().is_none(),
+        "opening a slot must not autosave"
+    );
     action(&mut s, ActionKey::GuideNext, ActionPhase::Short);
-    let path = std::env::temp_dir().join(format!("exile-session-slot-v2-{}.json", std::process::id()));
+    let path =
+        std::env::temp_dir().join(format!("exile-session-slot-v2-{}.json", std::process::id()));
     std::fs::write(&path, s.take_slot_save().unwrap()).unwrap();
     let saved = load_or_default::<SlotState>(&path);
     std::fs::remove_file(path).unwrap();
@@ -350,31 +356,55 @@ const FREEZING: &str = "Metadata/Items/Gems/SkillGemFreezingPulse";
 const SURGE: &str = "Metadata/Items/Gems/SupportGemArcaneSurge";
 
 fn acquisition_fixture() -> (Arc<DataPack>, Guide, SlotState) {
-    use exile_core::{datapack::{Choice, Classes, VendorReward}, state::PobRaw};
+    use exile_core::{
+        datapack::{Choice, Classes, VendorReward},
+        state::PobRaw,
+    };
     let (pack, mut guide) = fixtures();
     let mut pack = (*pack).clone();
-    pack.quest_rewards.offers.retain(|id, _| id.as_str() == "a1q1");
-    pack.quest_rewards.offers.get_mut(&"a1q1".into()).unwrap().choices = vec![Choice {
-        gem: FIREBALL.into(), classes: vec!["Metadata/Characters/Int/Int".into()],
+    pack.quest_rewards
+        .offers
+        .retain(|id, _| id.as_str() == "a1q1");
+    pack.quest_rewards
+        .offers
+        .get_mut(&"a1q1".into())
+        .unwrap()
+        .choices = vec![Choice {
+        gem: FIREBALL.into(),
+        classes: vec!["Metadata/Characters/Int/Int".into()],
     }];
     let vendor = pack.vendor.as_mut().unwrap();
-    vendor.rewards = [FREEZING, SURGE].into_iter().map(|gem| VendorReward {
-        gem: gem.into(), quest: "a1q1".into(), npc: "Metadata/NPC/Act1/Nessa".into(),
-        act: 1, classes: Classes::All,
-    }).collect();
+    vendor.rewards = [FREEZING, SURGE]
+        .into_iter()
+        .map(|gem| VendorReward {
+            gem: gem.into(),
+            quest: "a1q1".into(),
+            npc: "Metadata/NPC/Act1/Nessa".into(),
+            act: 1,
+            classes: Classes::All,
+        })
+        .collect();
     vendor.unresolved.clear();
     guide.files.truncate(1);
     guide.files[0].sections.truncate(1);
     let template = guide.files[0].sections[0].steps[0].clone();
-    guide.files[0].sections[0].steps = ["start", "reward", "after"].into_iter().enumerate().map(|(i, id)| {
-        let mut step = template.clone();
-        step.id = id.into();
-        step.target_area = Some(["1_1_1", "1_1_town", "1_1_2"][i].into());
-        step.reward_offers = if i == 1 { vec!["a1q1".into()] } else { Vec::new() };
-        step.optional = i == 1;
-        step.sub = vec!["기존 도움말".into()];
-        step
-    }).collect();
+    guide.files[0].sections[0].steps = ["start", "reward", "after"]
+        .into_iter()
+        .enumerate()
+        .map(|(i, id)| {
+            let mut step = template.clone();
+            step.id = id.into();
+            step.target_area = Some(["1_1_1", "1_1_town", "1_1_2"][i].into());
+            step.reward_offers = if i == 1 {
+                vec!["a1q1".into()]
+            } else {
+                Vec::new()
+            };
+            step.optional = i == 1;
+            step.sub = vec!["기존 도움말".into()];
+            step
+        })
+        .collect();
     let slot = SlotState {
         pob: Some(PobRaw {
             raw: r#"<PathOfBuilding><Build className="Witch"/><Skills activeSkillSet="9"><SkillSet id="9"><Skill><Gem nameSpec="Fireball"/><Gem nameSpec="Freezing Pulse"/><Gem nameSpec="Arcane Surge Support"/></Skill></SkillSet></Skills></PathOfBuilding>"#.into(),
@@ -416,7 +446,13 @@ fn purchase_line_does_not_change_page_or_lookahead_count() {
     let mut settings = Settings::default();
     settings.progress.lookahead_steps = 2;
     let mut s = Session::new(pack, guide, 1, slot, true, &settings).unwrap();
-    s.apply_log(&LogEvent::AreaGenerated { level: 3, area: "1_1_2".into() }, 3000);
+    s.apply_log(
+        &LogEvent::AreaGenerated {
+            level: 3,
+            area: "1_1_2".into(),
+        },
+        3000,
+    );
     assert_eq!(s.max_and_display(), ("after".into(), "after".into()));
     action(&mut s, ActionKey::GuidePrev, ActionPhase::Short);
     assert_eq!(s.displayed().step_id, "reward");
@@ -428,13 +464,19 @@ fn purchase_line_does_not_change_page_or_lookahead_count() {
 fn acquired_change_relocates_hidden_current_step() {
     let mut s = acquisition_session();
     action(&mut s, ActionKey::GuideNext, ActionPhase::Short);
-    s.update_acquisition(vec![true], Default::default(), vec![FIREBALL.into(), FREEZING.into(), SURGE.into()]).unwrap();
+    s.update_acquisition(
+        vec![true],
+        Default::default(),
+        vec![FIREBALL.into(), FREEZING.into(), SURGE.into()],
+    )
+    .unwrap();
     assert_eq!(s.max_and_display(), ("start".into(), "start".into()));
     assert_eq!(s.build_plan().unwrap().gems.len(), 3);
     assert!(s.build_plan().unwrap().lines_by_offer.is_empty());
     action(&mut s, ActionKey::GuideNext, ActionPhase::Short);
     assert_eq!(s.displayed().step_id, "after");
-    s.update_acquisition(vec![true], Default::default(), Vec::new()).unwrap();
+    s.update_acquisition(vec![true], Default::default(), Vec::new())
+        .unwrap();
     action(&mut s, ActionKey::GuidePrev, ActionPhase::Short);
     assert_eq!(s.displayed().step_id, "reward");
 }
@@ -445,10 +487,20 @@ fn choice_change_skips_nonoptional_reward_and_retains_unknown_plan() {
     let (pack, mut guide, slot) = acquisition_fixture();
     guide.files[0].sections[0].steps[1].optional = false;
     let mut s = Session::new(pack, guide, 1, slot, true, &Settings::default()).unwrap();
-    let choices = [FIREBALL, FREEZING, SURGE].into_iter().map(|gem| (gem.into(), GemChoice::Act(10))).collect();
-    s.update_acquisition(vec![true], choices, Vec::new()).unwrap();
+    let choices = [FIREBALL, FREEZING, SURGE]
+        .into_iter()
+        .map(|gem| (gem.into(), GemChoice::Act(10)))
+        .collect();
+    s.update_acquisition(vec![true], choices, Vec::new())
+        .unwrap();
     assert_eq!(s.build_plan().unwrap().gems.len(), 3);
-    assert!(s.build_plan().unwrap().gems.values().all(|g| g.availability == exile_core::acquire::Availability::Unknown));
+    assert!(
+        s.build_plan()
+            .unwrap()
+            .gems
+            .values()
+            .all(|g| g.availability == exile_core::acquire::Availability::Unknown)
+    );
     action(&mut s, ActionKey::GuideNext, ActionPhase::Short);
     assert!(s.displayed().lines[0].skipped);
 }
@@ -456,9 +508,16 @@ fn choice_change_skips_nonoptional_reward_and_retains_unknown_plan() {
 #[test]
 fn reload_recomputes_plan_and_rejects_empty_visible_guide() {
     let mut s = acquisition_session();
-    s.update_acquisition(vec![true], Default::default(), vec![FIREBALL.into(), FREEZING.into(), SURGE.into()]).unwrap();
+    s.update_acquisition(
+        vec![true],
+        Default::default(),
+        vec![FIREBALL.into(), FREEZING.into(), SURGE.into()],
+    )
+    .unwrap();
     let (_, mut guide, _) = acquisition_fixture();
-    guide.files[0].sections[0].steps.retain(|step| step.id.as_str() == "reward");
+    guide.files[0].sections[0]
+        .steps
+        .retain(|step| step.id.as_str() == "reward");
     let before = s.displayed();
     assert!(s.reload_guide(guide).is_err());
     assert_eq!(s.displayed(), before);
@@ -473,10 +532,15 @@ fn reload_recomputes_plan_and_rejects_empty_visible_guide() {
 #[test]
 fn empty_acquisition_update_keeps_previous_state_and_plan() {
     let (pack, mut guide, slot) = acquisition_fixture();
-    guide.files[0].sections[0].steps.retain(|step| step.id.as_str() == "reward");
+    guide.files[0].sections[0]
+        .steps
+        .retain(|step| step.id.as_str() == "reward");
     let mut s = Session::new(pack, guide, 1, slot, true, &Settings::default()).unwrap();
     let before = s.displayed();
-    assert!(s.update_acquisition(vec![false], Default::default(), Vec::new()).is_err());
+    assert!(
+        s.update_acquisition(vec![false], Default::default(), Vec::new())
+            .is_err()
+    );
     assert_eq!(s.displayed(), before);
     assert_eq!(s.build_plan().unwrap().gems.len(), 3);
     assert!(s.take_slot_save().is_none());
@@ -486,17 +550,28 @@ fn empty_acquisition_update_keeps_previous_state_and_plan() {
 fn invalid_saved_selection_and_raw_disable_plan_without_reset() {
     for invalid_raw in [true, false] {
         let (pack, guide, mut slot) = acquisition_fixture();
-        if invalid_raw { slot.pob.as_mut().unwrap().raw = "synthetic invalid export".into(); }
-        else { slot.skill_set_selection = vec![true, false]; }
+        if invalid_raw {
+            slot.pob.as_mut().unwrap().raw = "synthetic invalid export".into();
+        } else {
+            slot.skill_set_selection = vec![true, false];
+        }
         let mut s = Session::new(pack, guide, 1, slot.clone(), true, &Settings::default()).unwrap();
         assert!(s.build_plan().is_none());
         let notices = s.take_notices();
-        assert!(notices.iter().any(|n| n.key == if invalid_raw { "pob-parse" } else { "pob-selection" }));
+        assert!(notices.iter().any(|n| n.key
+            == if invalid_raw {
+                "pob-parse"
+            } else {
+                "pob-selection"
+            }));
         action(&mut s, ActionKey::GuideNext, ActionPhase::Short);
         assert_eq!(s.displayed().step_id, "reward");
         assert_eq!(s.displayed().lines[0].sub, ["기존 도움말"]);
         assert!(!s.displayed().lines[0].skipped);
-        let path = std::env::temp_dir().join(format!("exile-task7-invalid-{invalid_raw}-{}.json", std::process::id()));
+        let path = std::env::temp_dir().join(format!(
+            "exile-task7-invalid-{invalid_raw}-{}.json",
+            std::process::id()
+        ));
         std::fs::write(&path, s.final_slot_save().unwrap()).unwrap();
         let saved = load_or_default::<SlotState>(&path).value;
         std::fs::remove_file(path).unwrap();
@@ -507,19 +582,32 @@ fn invalid_saved_selection_and_raw_disable_plan_without_reset() {
 
 #[test]
 fn refresh_preserves_saved_document_selection_instead_of_active_set() {
-    use exile_core::{pob, state::{PobRaw, initial_skill_selection}};
+    use exile_core::{
+        pob,
+        state::{PobRaw, initial_skill_selection},
+    };
     let (pack, guide) = fixtures();
     let raw = include_str!("../../core/tests/fixtures/pob/fixed_build.xml");
     let pob = pob::parse(raw, &pack).unwrap();
-    assert_eq!(initial_skill_selection(&pob), [false, false, false, false, false, true, false, false, false]);
+    assert_eq!(
+        initial_skill_selection(&pob),
+        [false, false, false, false, false, true, false, false, false]
+    );
     let selection = vec![true, false, false, false, false, false, false, false, false];
-    let slot = SlotState { pob: Some(PobRaw { raw: raw.into(), imported_at: "synthetic".into() }),
-        skill_set_selection: selection.clone(), ..SlotState::default() };
+    let slot = SlotState {
+        pob: Some(PobRaw {
+            raw: raw.into(),
+            imported_at: "synthetic".into(),
+        }),
+        skill_set_selection: selection.clone(),
+        ..SlotState::default()
+    };
     let mut s = Session::new(pack, guide.clone(), 1, slot, true, &Settings::default()).unwrap();
     assert_eq!(s.build_plan().unwrap().gems.len(), 11);
     s.reload_guide(guide).unwrap();
     assert_eq!(s.build_plan().unwrap().gems.len(), 11);
-    let path = std::env::temp_dir().join(format!("exile-task7-selection-{}.json", std::process::id()));
+    let path =
+        std::env::temp_dir().join(format!("exile-task7-selection-{}.json", std::process::id()));
     std::fs::write(&path, s.final_slot_save().unwrap()).unwrap();
     let saved = load_or_default::<SlotState>(&path).value;
     std::fs::remove_file(path).unwrap();

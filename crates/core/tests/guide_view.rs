@@ -36,7 +36,11 @@ fn hidden_steps_not_listed() {
     };
     assert!(!has(&start));
     assert!(has(&later));
-    assert!(visible_steps(&guide, &start, None).iter().all(|v| !v.skipped));
+    assert!(
+        visible_steps(&guide, &start, None)
+            .iter()
+            .all(|v| !v.skipped)
+    );
 }
 
 #[test]
@@ -183,7 +187,11 @@ fn reward_guide(optional: bool) -> Guide {
 fn acquisition_lines_do_not_create_steps() {
     use exile_core::acquire::{AcquireLine, BuildPlan, Source};
     let guide = reward_guide(false);
-    let line = |gem: &str| AcquireLine { gem: gem.into(), source: Source::Vendor, npc: "Npc".into() };
+    let line = |gem: &str| AcquireLine {
+        gem: gem.into(),
+        source: Source::Vendor,
+        npc: "Npc".into(),
+    };
     let build = BuildPlan {
         lines_by_offer: BTreeMap::from([
             ("first".into(), vec![line("A")]),
@@ -194,9 +202,17 @@ fn acquisition_lines_do_not_create_steps() {
     let view = visible_steps(&guide, &Conditions::default(), Some(&build));
     assert_eq!(view.len(), 1);
     let copy = view[0];
-    assert!(std::ptr::eq(copy.step, &guide.files[0].sections[0].steps[0]));
+    assert!(std::ptr::eq(
+        copy.step,
+        &guide.files[0].sections[0].steps[0]
+    ));
     assert_eq!(copy.step.id.as_str(), "a1-001");
-    assert_eq!(copy.acquisition_lines().map(|line| line.gem.as_str()).collect::<Vec<_>>(), ["B", "C", "A"]);
+    assert_eq!(
+        copy.acquisition_lines()
+            .map(|line| line.gem.as_str())
+            .collect::<Vec<_>>(),
+        ["B", "C", "A"]
+    );
     assert!(!copy.skipped);
 }
 
@@ -230,10 +246,22 @@ fn non_reward_optional_step_is_not_hidden() {
 fn no_pob_preserves_old_view() {
     let guide = Guide::new(vec![act(1), act(2)]);
     for conditions in exile_core::guide::all_combinations() {
-        let expected: Vec<_> = guide.files.iter().flat_map(|f| &f.sections)
-            .flat_map(|s| &s.steps).filter(|s| s.when.matches(&conditions)).map(|s| &s.id).collect();
+        let expected: Vec<_> = guide
+            .files
+            .iter()
+            .flat_map(|f| &f.sections)
+            .flat_map(|s| &s.steps)
+            .filter(|s| s.when.matches(&conditions))
+            .map(|s| &s.id)
+            .collect();
         let view = visible_steps(&guide, &conditions, None);
-        assert_eq!(view.iter().map(|v| &v.step.id).collect::<Vec<_>>(), expected);
-        assert!(view.iter().all(|v| !v.skipped && v.acquisition_lines().next().is_none()));
+        assert_eq!(
+            view.iter().map(|v| &v.step.id).collect::<Vec<_>>(),
+            expected
+        );
+        assert!(
+            view.iter()
+                .all(|v| !v.skipped && v.acquisition_lines().next().is_none())
+        );
     }
 }

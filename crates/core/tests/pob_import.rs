@@ -324,9 +324,11 @@ fn errors_do_not_display_input_or_xml_fragments() {
         PobError::NoSkillSet.to_string(),
         "옛 PoB 형식은 지원하지 않습니다. 현재 PoB Community에서 다시 내보내 주세요",
     );
-    assert!(PobError::Network(NetworkFailure::Timeout).to_string().contains(
-        "링크에서 코드를 받지 못함, 코드를 직접 붙여넣어 주세요",
-    ));
+    assert!(
+        PobError::Network(NetworkFailure::Timeout)
+            .to_string()
+            .contains("링크에서 코드를 받지 못함, 코드를 직접 붙여넣어 주세요",)
+    );
 }
 
 fn pack() -> DataPack {
@@ -752,7 +754,10 @@ fn active_spec_is_checked_and_specs_keep_document_order() {
             .collect::<Vec<_>>(),
         ["first", "second"]
     );
-    assert_eq!(pob.specs[0].nodes.iter().copied().collect::<Vec<_>>(), [2, 9]);
+    assert_eq!(
+        pob.specs[0].nodes.iter().copied().collect::<Vec<_>>(),
+        [2, 9]
+    );
     assert_eq!(pob.specs[0].mastery_effects.get(&9), Some(&17));
     assert_eq!(pob.specs[0].mastery_effects.get(&2), Some(&18));
     for active in ["0", "2", "invalid", "4294967296"] {

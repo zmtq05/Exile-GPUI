@@ -61,7 +61,10 @@ fn fixture_has_no_import_element_or_import_link() {
             assert!(!lower.contains("profile"));
             assert!(!lower.contains("email"));
             if lower.contains("character") {
-                assert_eq!((name.as_str(), key.as_str()), ("Build", "characterLevelAutoMode"));
+                assert_eq!(
+                    (name.as_str(), key.as_str()),
+                    ("Build", "characterLevelAutoMode")
+                );
                 assert!(matches!(attributes[key].as_str(), "true" | "false"));
             }
         }
@@ -75,8 +78,17 @@ fn fixture_is_witch_elementalist_92_with_nine_sets_and_specs() {
     assert_eq!(build["className"], "Witch");
     assert_eq!(build["ascendClassName"], "Elementalist");
     assert_eq!(build["level"], "92");
-    assert_eq!(elements.iter().filter(|(name, _)| name == "SkillSet").count(), 9);
-    assert_eq!(elements.iter().filter(|(name, _)| name == "Spec").count(), 9);
+    assert_eq!(
+        elements
+            .iter()
+            .filter(|(name, _)| name == "SkillSet")
+            .count(),
+        9
+    );
+    assert_eq!(
+        elements.iter().filter(|(name, _)| name == "Spec").count(),
+        9
+    );
 }
 
 #[test]
@@ -88,18 +100,31 @@ fn fixture_ids_and_active_id_are_hand_checked() {
         .map(|(_, attributes)| attributes["id"].as_str())
         .collect();
     assert_eq!(ids, ["6", "7", "8", "4", "5", "1", "3", "2", "9"]);
-    let skills = &elements.iter().find(|(name, _)| name == "Skills").unwrap().1;
+    let skills = &elements
+        .iter()
+        .find(|(name, _)| name == "Skills")
+        .unwrap()
+        .1;
     assert_eq!(skills["activeSkillSet"], "1");
     let manifest: Value = serde_json::from_slice(&fixture("manifest.json")).unwrap();
-    assert_eq!(manifest["skill_set_ids"], serde_json::json!([6, 7, 8, 4, 5, 1, 3, 2, 9]));
+    assert_eq!(
+        manifest["skill_set_ids"],
+        serde_json::json!([6, 7, 8, 4, 5, 1, 3, 2, 9])
+    );
     assert_eq!(manifest["active_skill_set"], 1);
     assert_eq!(manifest["spec_count"], 9);
     assert_eq!(manifest["class"], "Witch");
     assert_eq!(manifest["ascendancy"], "Elementalist");
     assert_eq!(manifest["level"], 92);
     assert_eq!(manifest["source_id"], "6vplBhXTp6SQ");
-    assert_eq!(elements.iter().filter(|(name, _)| name == "Skill").count(), 58);
-    assert_eq!(elements.iter().filter(|(name, _)| name == "Gem").count(), 170);
+    assert_eq!(
+        elements.iter().filter(|(name, _)| name == "Skill").count(),
+        58
+    );
+    assert_eq!(
+        elements.iter().filter(|(name, _)| name == "Gem").count(),
+        170
+    );
     assert_eq!(
         elements
             .iter()
@@ -123,7 +148,9 @@ fn all_four_encodings_have_identical_xml_bytes() {
         assert_eq!(engine.encode(&compressed).as_bytes(), encoded);
         assert_eq!(encoded.ends_with(b"="), name.ends_with("_padded.txt"));
         let mut decoded = Vec::new();
-        ZlibDecoder::new(compressed.as_slice()).read_to_end(&mut decoded).unwrap();
+        ZlibDecoder::new(compressed.as_slice())
+            .read_to_end(&mut decoded)
+            .unwrap();
         assert!(decoded == xml, "{name}: decoded XML bytes differ");
     }
 }
@@ -132,7 +159,14 @@ fn all_four_encodings_have_identical_xml_bytes() {
 fn whitespace_variant_changes_only_outer_ascii_space() {
     let bytes = fixture("with_whitespace.txt");
     let plain = fixture("urlsafe_unpadded.txt");
-    assert_eq!(bytes.strip_prefix(b" \r\n\t").unwrap().strip_suffix(b"\t\r\n ").unwrap(), plain);
+    assert_eq!(
+        bytes
+            .strip_prefix(b" \r\n\t")
+            .unwrap()
+            .strip_suffix(b"\t\r\n ")
+            .unwrap(),
+        plain
+    );
     assert_eq!(bytes.trim_ascii(), plain);
 }
 
@@ -144,7 +178,10 @@ fn fixture_hash_matches_sanitized_bytes() {
         .map(|byte| format!("{byte:02x}"))
         .collect();
     assert_eq!(manifest["sanitized_sha256"], hash);
-    assert_ne!(hash, "4ba63828eec897dc8ea1dcced28b91fade58ed719bc3086a021b4fa778e53bf6");
+    assert_ne!(
+        hash,
+        "4ba63828eec897dc8ea1dcced28b91fade58ed719bc3086a021b4fa778e53bf6"
+    );
 }
 
 #[test]
@@ -153,14 +190,21 @@ fn corrupt_variants_fail_at_distinct_layers() {
     assert_eq!(corrupt[8], b'!');
     assert!(URL_SAFE_NO_PAD.decode(&corrupt).is_err());
     let compressed = URL_SAFE_NO_PAD.decode(fixture("corrupt_zlib.txt")).unwrap();
-    assert!(ZlibDecoder::new(compressed.as_slice()).read_to_end(&mut Vec::new()).is_err());
+    assert!(
+        ZlibDecoder::new(compressed.as_slice())
+            .read_to_end(&mut Vec::new())
+            .is_err()
+    );
 }
 
 #[test]
 fn approved_links_are_offline_syntax_fixtures() {
     let links = String::from_utf8(fixture("pobbin_links.txt")).unwrap();
-    assert_eq!(links.lines().collect::<Vec<_>>(), [
-        "https://pobb.in/L2ZCWSyaCPpa",
-        "https://pobb.in/6vplBhXTp6SQ",
-    ]);
+    assert_eq!(
+        links.lines().collect::<Vec<_>>(),
+        [
+            "https://pobb.in/L2ZCWSyaCPpa",
+            "https://pobb.in/6vplBhXTp6SQ",
+        ]
+    );
 }
