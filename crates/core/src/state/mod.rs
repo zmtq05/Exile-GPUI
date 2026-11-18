@@ -12,7 +12,10 @@ pub mod store;
 
 pub use app_state::{AppState, RectJson};
 pub use guide_copies::{GuideCopies, GuideCopy};
-pub use slot::{GemChoice, PobRaw, SlotProgress, SlotState, slot_path};
+pub use slot::{
+    GemChoice, PobRaw, SLOT_FORMAT, SlotProgress, SlotState, initial_skill_selection, slot_path,
+    validate_skill_selection,
+};
 pub use store::{
     Loaded, Notice, StoreError, load_or_default, save_atomic, save_atomic_bytes, to_json_bytes,
     update_atomic,
@@ -21,5 +24,7 @@ pub use store::{
 pub const STATE_FORMAT: u32 = 1;
 
 pub trait Versioned {
+    const SUPPORTED_FORMAT: u32 = STATE_FORMAT;
+
     fn format_version(&self) -> u32;
 }

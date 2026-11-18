@@ -8,7 +8,7 @@ use std::{
 
 use serde::{Serialize, de::DeserializeOwned};
 
-use super::{STATE_FORMAT, Versioned};
+use super::Versioned;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Notice {
@@ -69,17 +69,20 @@ pub fn load_or_default<T: Versioned + Default + DeserializeOwned>(path: &Path) -
         if json
             .get("format_version")
             .and_then(serde_json::Value::as_u64)
-            .is_some_and(|version| version > u64::from(STATE_FORMAT))
+            .is_some_and(|version| version > u64::from(T::SUPPORTED_FORMAT))
         {
             return default_with_notice(
                 path,
                 false,
                 format!(
-                    "더 새 상태 형식입니다. 지원 버전은 {STATE_FORMAT}입니다. 저장하지 않습니다."
+                    "더 새 상태 형식입니다. 지원 버전은 {}입니다. 저장하지 않습니다.",
+                    T::SUPPORTED_FORMAT
                 ),
             );
         }
-        if let Ok(value) = serde_json::from_value::<T>(json) {
+        // Value loses duplicate keys; typed validation must see the original bytes.
+        drop(json);
+        if let Ok(value) = serde_json::from_slice::<T>(&bytes) {
             return Loaded {
                 value,
                 writable: true,

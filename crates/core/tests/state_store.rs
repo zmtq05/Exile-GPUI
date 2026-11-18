@@ -60,7 +60,7 @@ fn roundtrip() {
             imported_at: "2026-11-09T00:00:00Z".into(),
         }),
         skill_set_selection: vec![true, false],
-        gem_choices: BTreeMap::from([(GemId::from("Fireball"), GemChoice { act: 2 })]),
+        gem_choices: BTreeMap::from([(GemId::from("Fireball"), GemChoice::Act(2))]),
         acquired: vec![GemId::from("Fireball")],
         progress: Some(SlotProgress {
             max: pos.clone(),
@@ -225,7 +225,7 @@ fn slot_json_shape() {
     assert_eq!(
         json,
         serde_json::json!({
-            "format_version": 1, "character_name": "",
+            "format_version": 2, "character_name": "",
             "conditions": { "bandit": "none", "league_start": true, "library": false },
             "pob": null, "skill_set_selection": [], "gem_choices": {},
             "acquired": [], "progress": null, "tree_stage": 0
@@ -389,4 +389,134 @@ fn utc_civil_known_times() {
         utc_civil(UNIX_EPOCH + Duration::from_secs(1_709_251_199)),
         (2024, 2, 29, 23, 59, 59)
     );
+}
+
+#[test]
+fn v1_slot_migrates_without_losing_raw_progress_choices() {
+    let dir = TestDir::new("v1_slot_migration");
+    let bytes = br#"{
+        "format_version": 1,
+        "character_name": "",
+        "conditions": {"bandit":"alira","league_start":false,"library":true},
+        "pob": {"raw":"  synthetic-export\nunchanged  ","imported_at":"2026-11-17T00:00:00Z"},
+        "skill_set_selection": [false,true,false],
+        "gem_choices": {"Fireball":{"act":2},"Arc":{"act":10}},
+        "acquired": ["Fireball"],
+        "progress": {
+            "max":{"step":"a2.saved.max","act":2},
+            "display":{"step":"a1.saved.display","act":1},
+            "last_area":"1_1_1"
+        },
+        "tree_stage": 7
+    }"#;
+    save_atomic_bytes(&dir.file(), bytes).unwrap();
+    let loaded = load_or_default::<SlotState>(&dir.file());
+    assert!(loaded.writable);
+    assert!(loaded.notices.is_empty());
+    assert_eq!(loaded.value.format_version, 2);
+    assert_eq!(loaded.value.gem_choices[&GemId::from("Fireball")], GemChoice::Act(2));
+    assert_eq!(fs::read(dir.file()).unwrap(), bytes, "load must not autosave");
+    let mut expected: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+    expected["format_version"] = serde_json::json!(2);
+    assert_eq!(serde_json::to_value(&loaded.value).unwrap(), expected);
+    save_atomic(&dir.file(), &loaded.value).unwrap();
+    let saved: serde_json::Value = serde_json::from_slice(&fs::read(dir.file()).unwrap()).unwrap();
+    assert_eq!(saved, expected);
+    assert_eq!(load_or_default::<SlotState>(&dir.file()).value, loaded.value);
+}
+
+#[test]
+fn newer_slot_is_untouched() {
+    let dir = TestDir::new("newer_slot_untouched");
+    for version in [3_u64, u64::MAX] {
+        // Deliberately incompatible typed fields: the version gate must run first.
+        let bytes = format!("{{\"format_version\":{version},\"gem_choices\":false}}\r\n");
+        save_atomic_bytes(&dir.file(), bytes.as_bytes()).unwrap();
+        let loaded = load_or_default::<SlotState>(&dir.file());
+        assert!(!loaded.writable);
+        assert_eq!(loaded.value, SlotState::default());
+        assert_eq!(loaded.notices.len(), 1);
+        assert!(loaded.notices[0].message.contains('2'));
+        assert!(matches!(
+            update_atomic::<SlotState>(&dir.file(), |_| panic!("must not mutate")),
+            Err(StoreError::NotWritable(_))
+        ));
+        assert_eq!(fs::read(dir.file()).unwrap(), bytes.as_bytes());
+        assert_eq!(fs::read_dir(dir.file().parent().unwrap()).unwrap().count(), 1);
+    }
+}
+
+#[test]
+fn other_state_formats_remain_one() {
+    use exile_core::state::{STATE_FORMAT, Versioned, calibration::Calibration};
+
+    fn reject_two<T: Versioned + Default + serde::de::DeserializeOwned>(name: &str) {
+        let dir = TestDir::new(name);
+        let bytes = b"{\"format_version\":2,\"future\":true}";
+        save_atomic_bytes(&dir.file(), bytes).unwrap();
+        let loaded = load_or_default::<T>(&dir.file());
+        assert!(!loaded.writable);
+        assert_eq!(loaded.notices.len(), 1);
+        assert_eq!(T::SUPPORTED_FORMAT, 1);
+        assert_eq!(fs::read(dir.file()).unwrap(), bytes);
+    }
+
+    assert_eq!(STATE_FORMAT, 1);
+    assert_eq!(AppState::default().format_version, 1);
+    assert_eq!(GuideCopies::default().format_version, 1);
+    assert_eq!(Calibration::default().format_version, 1);
+    assert_eq!(SlotState::SUPPORTED_FORMAT, 2);
+    reject_two::<AppState>("app_stays_one");
+    reject_two::<GuideCopies>("guide_copies_stays_one");
+    reject_two::<Calibration>("calibration_stays_one");
+}
+
+fn assert_duplicate_slot_choice_is_broken(name: &str, choice: &str) {
+    for version in [1, 2] {
+        let dir = TestDir::new(&format!("{name}_v{version}"));
+        // Build complete raw JSON: parsing into Value here would hide the duplicate.
+        let bytes = format!(
+            r#"{{
+                "format_version": {version},
+                "character_name": "",
+                "conditions": {{"bandit":"none","league_start":true,"library":false}},
+                "pob": null,
+                "skill_set_selection": [],
+                "gem_choices": {{"Fireball":{choice}}},
+                "acquired": [],
+                "progress": null,
+                "tree_stage": 0
+            }}"#
+        );
+        save_atomic_bytes(&dir.file(), bytes.as_bytes()).unwrap();
+        let loaded = load_or_default::<SlotState>(&dir.file());
+        assert_eq!(loaded.value, SlotState::default());
+        assert!(loaded.writable);
+        assert_eq!(loaded.notices.len(), 1);
+        assert!(!dir.file().exists());
+        let entries: Vec<_> = fs::read_dir(dir.file().parent().unwrap())
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        assert_eq!(entries.len(), 1);
+        assert!(
+            entries[0]
+                .file_name()
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .starts_with("test.json.broken-")
+        );
+        assert_eq!(fs::read(&entries[0]).unwrap(), bytes.as_bytes());
+    }
+}
+
+#[test]
+fn duplicate_act_in_loaded_slot_is_broken_not_last_value() {
+    assert_duplicate_slot_choice_is_broken("duplicate_slot_act", r#"{"act":2,"act":3}"#);
+}
+
+#[test]
+fn duplicate_skip_in_loaded_slot_is_broken_not_last_value() {
+    assert_duplicate_slot_choice_is_broken("duplicate_slot_skip", r#"{"skip":false,"skip":true}"#);
 }

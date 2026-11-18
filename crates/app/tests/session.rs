@@ -310,3 +310,37 @@ fn reload_with_no_visible_steps_keeps_old() {
     assert_eq!(s.displayed(), before);
     assert!(s.take_slot_save().is_none());
 }
+
+#[test]
+fn slot_v2_choices_and_raw_selection_survive_session_progress_save() {
+    use exile_core::{
+        ids::GemId,
+        state::{GemChoice, PobRaw},
+    };
+
+    let (pack, guide) = fixtures();
+    let mut slot = SlotState {
+        pob: Some(PobRaw {
+            raw: " synthetic-export\n ".into(),
+            imported_at: "2026-11-17T00:00:00Z".into(),
+        }),
+        skill_set_selection: vec![false, false],
+        ..SlotState::default()
+    };
+    slot.gem_choices.insert(GemId::from("Fireball"), GemChoice::Skip);
+    slot.gem_choices.insert(GemId::from("Arc"), GemChoice::Act(10));
+    let mut s = Session::new(pack, guide, 1, slot.clone(), true, &Settings::default()).unwrap();
+    assert!(s.take_slot_save().is_none(), "opening a slot must not autosave");
+    action(&mut s, ActionKey::GuideNext, ActionPhase::Short);
+    let path = std::env::temp_dir().join(format!("exile-session-slot-v2-{}.json", std::process::id()));
+    std::fs::write(&path, s.take_slot_save().unwrap()).unwrap();
+    let saved = load_or_default::<SlotState>(&path);
+    std::fs::remove_file(path).unwrap();
+    assert!(saved.writable);
+    assert!(saved.notices.is_empty());
+    assert_eq!(saved.value.format_version, 2);
+    assert_eq!(saved.value.pob, slot.pob);
+    assert_eq!(saved.value.skill_set_selection, slot.skill_set_selection);
+    assert_eq!(saved.value.gem_choices, slot.gem_choices);
+    assert!(saved.value.progress.is_some());
+}
