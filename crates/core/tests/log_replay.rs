@@ -34,7 +34,7 @@ fn fixture_guide_replays_clean() {
 #[test]
 fn progress_fixture_replays_clean() {
     let (guide, pack) = fixture("progress");
-    let view = visible_steps(&guide, &Conditions::default());
+    let view = visible_steps(&guide, &Conditions::default(), None);
     for variant in VARIANTS {
         let events = guide_walk(&view, &pack.names.areas, variant);
         let failures = replay(&events, &view, &pack.names.areas, 3, variant);
@@ -45,7 +45,7 @@ fn progress_fixture_replays_clean() {
 #[test]
 fn far_jump_is_off_route_and_max_stays() {
     let (guide, pack) = fixture("progress");
-    let view = visible_steps(&guide, &Conditions::default());
+    let view = visible_steps(&guide, &Conditions::default(), None);
     let events = [event("1_1_1"), event("1_1_4_1")];
     assert_eq!(
         replay(&events, &view, &pack.names.areas, 3, Variant::Plain),
@@ -68,7 +68,7 @@ fn far_jump_is_off_route_and_max_stays() {
 #[test]
 fn walk_shapes() {
     let (guide, pack) = fixture("progress");
-    let view = visible_steps(&guide, &Conditions::default());
+    let view = visible_steps(&guide, &Conditions::default(), None);
     let plain = ["1_1_1", "1_1_town", "1_1_2", "1_1_3", "1_1_town", "1_1_4_1"];
     assert_eq!(
         guide_walk(&view, &pack.names.areas, Variant::Plain),
@@ -97,7 +97,7 @@ fn walk_town_steps_never_insert_a_trip_to_another_town() {
     guide.files[0].sections[0].steps.truncate(1);
     for area in ["1_1_town", "1_2_town"] {
         guide.files[0].sections[0].steps[0].target_area = Some(area.into());
-        let view = visible_steps(&guide, &Conditions::default());
+        let view = visible_steps(&guide, &Conditions::default(), None);
         assert_eq!(
             guide_walk(&view, &pack.names.areas, Variant::TownRoundTrip),
             [event(area)]
@@ -111,7 +111,7 @@ fn walk_ignores_no_target_and_missing_same_act_town() {
     guide.files[0].sections[0].steps[1].target_area = None;
     guide.files[0].sections[0].steps[2].target_area = Some("1_1_1".into());
     pack.names.areas.get_mut(&"1_1_town".into()).unwrap().act = 2;
-    let view = visible_steps(&guide, &Conditions::default());
+    let view = visible_steps(&guide, &Conditions::default(), None);
     assert_eq!(
         guide_walk(&view, &pack.names.areas, Variant::TownRoundTrip),
         ["1_1_1", "1_1_town", "1_1_2", "1_1_3", "1_1_town", "1_1_4_1"].map(event)
@@ -122,7 +122,7 @@ fn walk_ignores_no_target_and_missing_same_act_town() {
 #[test]
 fn replay_ignores_non_area_events_and_reports_display_step() {
     let (guide, pack) = fixture("progress");
-    let view = visible_steps(&guide, &Conditions::default());
+    let view = visible_steps(&guide, &Conditions::default(), None);
     let events = [
         LogEvent::WebRoot {
             patch: "3.29.3.4".into(),
@@ -168,7 +168,7 @@ fn replay_all_preserves_conditions_variants_and_failures() {
 fn town_round_trip_preserves_unfinished_steps_for_all_variants() {
     let (mut guide, pack) = fixture("progress");
     guide.files[0].sections[0].steps[8].target_area = Some("1_1_2".into());
-    let view = visible_steps(&guide, &Conditions::default());
+    let view = visible_steps(&guide, &Conditions::default(), None);
     let events = [event("1_1_2"), event("1_1_town"), event("1_1_2")];
     for variant in VARIANTS {
         assert!(replay(&events, &view, &pack.names.areas, 3, variant).is_empty());

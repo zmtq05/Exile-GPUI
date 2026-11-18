@@ -55,7 +55,7 @@ fn moved() -> ProgressChange {
 #[test]
 fn reentry_ignored() {
     let (guide, areas) = fixture();
-    let view = visible_steps(&guide, &Conditions::default());
+    let view = visible_steps(&guide, &Conditions::default(), None);
     let mut p = Progress::start(&view);
     assert_eq!(p, at("s1"));
     assert_eq!(
@@ -73,7 +73,7 @@ fn reentry_ignored() {
 #[test]
 fn forward_skips_same_area_run() {
     let (guide, areas) = fixture();
-    let view = visible_steps(&guide, &Conditions::default());
+    let view = visible_steps(&guide, &Conditions::default(), None);
     let mut p = at("s2");
     assert_eq!(p.on_area(&"1_1_2".into(), 0, &view, &areas, 3), moved());
     assert_eq!((p.max, p.display), (pos("s6"), pos("s6")));
@@ -82,7 +82,7 @@ fn forward_skips_same_area_run() {
 #[test]
 fn manual_hold_two_seconds() {
     let (guide, areas) = fixture();
-    let view = visible_steps(&guide, &Conditions::default());
+    let view = visible_steps(&guide, &Conditions::default(), None);
     let mut p = Progress::start(&view);
     assert_eq!(p.next(&view, 0), moved());
     assert_eq!(p.last_manual_at, Some(0));
@@ -99,7 +99,7 @@ fn manual_hold_two_seconds() {
 #[test]
 fn manual_hold_wraps_clock_and_deduplicates_held_event() {
     let (guide, areas) = fixture();
-    let view = visible_steps(&guide, &Conditions::default());
+    let view = visible_steps(&guide, &Conditions::default(), None);
     let mut p = at("s1");
     p.next(&view, u32::MAX - 999);
     assert_eq!(
@@ -117,7 +117,7 @@ fn manual_hold_wraps_clock_and_deduplicates_held_event() {
 #[test]
 fn town_rule_only_next_page() {
     let (guide, areas) = fixture();
-    let view = visible_steps(&guide, &Conditions::default());
+    let view = visible_steps(&guide, &Conditions::default(), None);
     let mut p = at("s6");
     assert_eq!(
         p.on_area(&"1_1_town".into(), 0, &view, &areas, 3),
@@ -136,7 +136,7 @@ fn town_rule_only_next_page() {
 fn town_page_right_after_multi_step_page_moves_both() {
     let (mut guide, areas) = fixture();
     guide.files[0].sections[0].steps[8].target_area = Some("1_1_2".into());
-    let view = visible_steps(&guide, &Conditions::default());
+    let view = visible_steps(&guide, &Conditions::default(), None);
     let mut p = at("s6");
     assert_eq!(p.on_area(&"1_1_town".into(), 0, &view, &areas, 3), moved());
     assert_eq!((p.max, p.display), (pos("s9"), pos("s9")));
@@ -148,7 +148,7 @@ fn town_passing_page_blocks_forward_match() {
     for step in &mut guide.files[0].sections[0].steps[1..6] {
         step.passing = true;
     }
-    let view = visible_steps(&guide, &Conditions::default());
+    let view = visible_steps(&guide, &Conditions::default(), None);
     let mut p = at("s1");
     let change = p.on_area(&"1_1_town".into(), 0, &view, &areas, 3);
     assert_eq!(
@@ -162,7 +162,7 @@ fn town_passing_page_blocks_forward_match() {
 #[test]
 fn backward_moves_display_only() {
     let (guide, areas) = fixture();
-    let view = visible_steps(&guide, &Conditions::default());
+    let view = visible_steps(&guide, &Conditions::default(), None);
     let mut p = at("s8");
     assert_eq!(
         p.on_area(&"1_1_1".into(), 0, &view, &areas, 3),
@@ -177,7 +177,7 @@ fn backward_moves_display_only() {
 #[test]
 fn off_route_beyond_lookahead() {
     let (guide, areas) = fixture();
-    let view = visible_steps(&guide, &Conditions::default());
+    let view = visible_steps(&guide, &Conditions::default(), None);
     let mut p = at("s1");
     assert_eq!(
         p.on_area(&"1_1_4_1".into(), 0, &view, &areas, 3),
@@ -193,7 +193,7 @@ fn off_route_beyond_lookahead() {
 #[test]
 fn lookahead_boundary_and_zero() {
     let (guide, areas) = fixture();
-    let view = visible_steps(&guide, &Conditions::default());
+    let view = visible_steps(&guide, &Conditions::default(), None);
     let mut p = at("s1");
     assert_eq!(p.on_area(&"1_1_3".into(), 0, &view, &areas, 3), moved());
     assert_eq!(p.max, pos("s8"));
@@ -207,7 +207,7 @@ fn lookahead_boundary_and_zero() {
 #[test]
 fn n_shorts_move_n_pages() {
     let (guide, _) = fixture();
-    let view = visible_steps(&guide, &Conditions::default());
+    let view = visible_steps(&guide, &Conditions::default(), None);
     assert_eq!(view.len(), 10);
     let mut p = Progress::start(&view);
     for now in 0..3 {
@@ -222,7 +222,7 @@ fn n_shorts_move_n_pages() {
 #[test]
 fn mid_page_position_acts_as_its_page() {
     let (guide, _) = fixture();
-    let view = visible_steps(&guide, &Conditions::default());
+    let view = visible_steps(&guide, &Conditions::default(), None);
     let mut p = at("s4");
     assert_eq!(p.next(&view, 0), moved());
     assert_eq!(p.display, pos("s6"));
@@ -234,7 +234,7 @@ fn mid_page_position_acts_as_its_page() {
 #[test]
 fn edges_notify() {
     let (guide, _) = fixture();
-    let view = visible_steps(&guide, &Conditions::default());
+    let view = visible_steps(&guide, &Conditions::default(), None);
     for (id, next, notice) in [
         ("s1", false, ProgressNotice::StartReached),
         ("s10", true, ProgressNotice::EndReached),
@@ -260,7 +260,7 @@ fn edges_notify() {
 #[test]
 fn manual_moves_from_display_not_max() {
     let (guide, _) = fixture();
-    let view = visible_steps(&guide, &Conditions::default());
+    let view = visible_steps(&guide, &Conditions::default(), None);
     let mut p = at("s8");
     p.display = pos("s1");
     assert_eq!(p.next(&view, 0), moved());
@@ -270,7 +270,7 @@ fn manual_moves_from_display_not_max() {
 #[test]
 fn fast_forward_rules() {
     let (guide, _) = fixture();
-    let view = visible_steps(&guide, &Conditions::default());
+    let view = visible_steps(&guide, &Conditions::default(), None);
     let mut p = at("s1");
     p.last_area = Some("1_1_3".into());
     p.last_manual_at = Some(1);
@@ -299,7 +299,7 @@ fn fast_forward_rules() {
 #[test]
 fn reset_and_relocate() {
     let (guide, _) = fixture();
-    let view = visible_steps(&guide, &Conditions::default());
+    let view = visible_steps(&guide, &Conditions::default(), None);
     let mut p = at("s8");
     p.last_manual_at = Some(1);
     p.last_area = Some("1_1_3".into());
@@ -335,7 +335,7 @@ fn relocate_each_position_to_its_own_act() {
         step.id = format!("act2-{}", step.id).as_str().into();
     }
     guide.files.push(act2);
-    let view = visible_steps(&guide, &Conditions::default());
+    let view = visible_steps(&guide, &Conditions::default(), None);
     let mut p = at("s8");
     p.display = StepPos {
         step: "missing".into(),
@@ -376,7 +376,7 @@ fn route_town_return_shows_unfinished_page() {
         ("T", "1_1_town"),
         ("Y", "1_1_3"),
     ]);
-    let view = visible_steps(&guide, &Conditions::default());
+    let view = visible_steps(&guide, &Conditions::default(), None);
     let mut p = Progress::start(&view);
     p.on_area(&"1_1_2".into(), 0, &view, &areas, 3);
     assert_eq!(
@@ -401,7 +401,7 @@ fn route_town_chain_searches_from_display_ahead_of_max() {
         ("T7", "1_2_town"),
         ("Z", "1_1_3"),
     ]);
-    let view = visible_steps(&guide, &Conditions::default());
+    let view = visible_steps(&guide, &Conditions::default(), None);
     // Positions saved independently (e.g. relocated per act) can leave display ahead of max.
     let mut p = at("R1");
     p.display = pos("T6");
@@ -423,7 +423,7 @@ fn route_natural_town_round_trip_advances_to_next_area_occurrence() {
         ("T", "1_1_town"),
         ("A2", "1_1_2"),
     ]);
-    let view = visible_steps(&guide, &Conditions::default());
+    let view = visible_steps(&guide, &Conditions::default(), None);
     let mut p = Progress::start(&view);
     p.on_area(&"1_1_2".into(), 0, &view, &areas, 3);
     p.on_area(&"1_1_town".into(), 10_000, &view, &areas, 3);
@@ -444,7 +444,7 @@ fn route_backward_town_visit_does_not_jump_to_later_revisit() {
         ("C", "1_1_4_1"),
         ("A2", "1_1_2"),
     ]);
-    let view = visible_steps(&guide, &Conditions::default());
+    let view = visible_steps(&guide, &Conditions::default(), None);
     let mut p = at("A1");
     p.on_area(&"1_1_town".into(), 0, &view, &areas, 3);
     assert_eq!((&p.max, &p.display), (&pos("A1"), &pos("T")));

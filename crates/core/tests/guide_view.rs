@@ -30,19 +30,19 @@ fn hidden_steps_not_listed() {
         ..Conditions::default()
     };
     let has = |c: &Conditions| {
-        visible_steps(&guide, c)
+        visible_steps(&guide, c, None)
             .iter()
             .any(|v| v.step.id.as_str() == "a1-005")
     };
     assert!(!has(&start));
     assert!(has(&later));
-    assert!(visible_steps(&guide, &start).iter().all(|v| !v.skipped));
+    assert!(visible_steps(&guide, &start, None).iter().all(|v| !v.skipped));
 }
 
 #[test]
 fn order_across_acts() {
     let guide = Guide::new(vec![act(2), act(1)]);
-    let steps = visible_steps(&guide, &Conditions::default());
+    let steps = visible_steps(&guide, &Conditions::default(), None);
     assert_eq!(steps[0].act, 1);
     assert_eq!(steps[0].step.id.as_str(), "a1-001");
     assert_eq!(steps[0].section_id, "twilight-strand-and-town");
@@ -167,4 +167,73 @@ fn empty_name_wins_over_particle() {
         parse_template("{:의}"),
         Err(TemplateError::EmptyName { at: 0 })
     );
+}
+
+fn reward_guide(optional: bool) -> Guide {
+    let mut file = act(1);
+    file.sections.truncate(1);
+    file.sections[0].steps.truncate(1);
+    let step = &mut file.sections[0].steps[0];
+    step.optional = optional;
+    step.reward_offers = vec!["second".into(), "first".into()];
+    Guide::new(vec![file])
+}
+
+#[test]
+fn acquisition_lines_do_not_create_steps() {
+    use exile_core::acquire::{AcquireLine, BuildPlan, Source};
+    let guide = reward_guide(false);
+    let line = |gem: &str| AcquireLine { gem: gem.into(), source: Source::Vendor, npc: "Npc".into() };
+    let build = BuildPlan {
+        lines_by_offer: BTreeMap::from([
+            ("first".into(), vec![line("A")]),
+            ("second".into(), vec![line("B"), line("C")]),
+        ]),
+        ..BuildPlan::default()
+    };
+    let view = visible_steps(&guide, &Conditions::default(), Some(&build));
+    assert_eq!(view.len(), 1);
+    let copy = view[0];
+    assert!(std::ptr::eq(copy.step, &guide.files[0].sections[0].steps[0]));
+    assert_eq!(copy.step.id.as_str(), "a1-001");
+    assert_eq!(copy.acquisition_lines().map(|line| line.gem.as_str()).collect::<Vec<_>>(), ["B", "C", "A"]);
+    assert!(!copy.skipped);
+}
+
+#[test]
+fn optional_reward_without_targets_is_hidden() {
+    let guide = reward_guide(true);
+    let build = exile_core::acquire::BuildPlan::default();
+    assert!(visible_steps(&guide, &Conditions::default(), Some(&build)).is_empty());
+}
+
+#[test]
+fn nonoptional_reward_without_targets_is_skipped() {
+    let guide = reward_guide(false);
+    let build = exile_core::acquire::BuildPlan::default();
+    let view = visible_steps(&guide, &Conditions::default(), Some(&build));
+    assert_eq!(view.len(), 1);
+    assert!(view[0].skipped);
+}
+
+#[test]
+fn non_reward_optional_step_is_not_hidden() {
+    let mut guide = reward_guide(true);
+    guide.files[0].sections[0].steps[0].reward_offers.clear();
+    let build = exile_core::acquire::BuildPlan::default();
+    let view = visible_steps(&guide, &Conditions::default(), Some(&build));
+    assert_eq!(view.len(), 1);
+    assert!(!view[0].skipped);
+}
+
+#[test]
+fn no_pob_preserves_old_view() {
+    let guide = Guide::new(vec![act(1), act(2)]);
+    for conditions in exile_core::guide::all_combinations() {
+        let expected: Vec<_> = guide.files.iter().flat_map(|f| &f.sections)
+            .flat_map(|s| &s.steps).filter(|s| s.when.matches(&conditions)).map(|s| &s.id).collect();
+        let view = visible_steps(&guide, &conditions, None);
+        assert_eq!(view.iter().map(|v| &v.step.id).collect::<Vec<_>>(), expected);
+        assert!(view.iter().all(|v| !v.skipped && v.acquisition_lines().next().is_none()));
+    }
 }

@@ -1,18 +1,20 @@
 //! GPUI-free session: ordered inputs, Korean name rendering and slot snapshots.
 //! Character names stay in slot state and never enter notices or logs.
 
-use std::{collections::HashSet, sync::Arc};
+use std::{collections::{BTreeMap, HashSet}, sync::Arc};
 
 use exile_core::{
+    acquire::{self, BuildPlan, Source},
     datapack::DataPack,
-    guide::{Guide, Icon, page, parse_template, render, visible_steps},
-    ids::AreaId,
+    guide::{Guide, Icon, Particle, page, parse_template, particle, render, validate_acquire_anchors, visible_steps},
+    ids::{AreaId, GemId},
     input::{Action, ActionKey, ActionPhase},
     log::LogEvent,
     patch::{PatchMatch, PatchVersion, compare},
+    pob::{self, Pob},
     progress::{Progress, ProgressChange, ProgressNotice},
     settings::Settings,
-    state::{SlotProgress, SlotState, store::to_json_bytes},
+    state::{GemChoice, SlotProgress, SlotState, store::to_json_bytes, validate_skill_selection},
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,6 +63,7 @@ pub struct DisplayedLine {
     pub text: String,
     pub sub: Vec<String>,
     pub icons: Vec<Icon>,
+    pub skipped: bool,
 }
 
 /// 표시 위치가 든 페이지 전체. `step_id`는 페이지 첫 단계다.
@@ -79,6 +82,9 @@ pub struct Session {
     pub slot_no: u8,
     slot: SlotState,
     slot_writable: bool,
+    // Derived runtime data only; views borrow these fields for each operation.
+    pob: Option<Pob>,
+    build: Option<BuildPlan>,
     progress: Progress,
     lookahead: usize,
     patch: PatchState,
@@ -99,7 +105,10 @@ impl Session {
         slot_writable: bool,
         settings: &Settings,
     ) -> Result<Session, UiNotice> {
-        let view = visible_steps(&guide, &slot.conditions);
+        let mut notices = Vec::new();
+        let pob = saved_pob(&slot, &pack, &mut notices);
+        let build = build_plan(&slot, pob.as_ref(), &pack, &guide, &mut notices);
+        let view = visible_steps(&guide, &slot.conditions, build.as_ref());
         if view.is_empty() {
             return Err(UiNotice::new(
                 "empty-guide",
@@ -123,10 +132,12 @@ impl Session {
             slot_no,
             slot,
             slot_writable,
+            pob,
+            build,
             progress,
             lookahead: settings.progress.lookahead_steps as usize,
             patch: PatchState::Unknown,
-            notices: Vec::new(),
+            notices,
             off_route: None,
             dirty: false,
             seen_hotfixes: HashSet::new(),
@@ -137,7 +148,10 @@ impl Session {
 
     /// 빈 표시 목록은 거부하고, 사라진 진행 위치만 새 가이드에 맞춰 옮긴다.
     pub fn reload_guide(&mut self, guide: Guide) -> Result<(), UiNotice> {
-        let view = visible_steps(&guide, &self.slot.conditions);
+        let mut notices = Vec::new();
+        let pob = saved_pob(&self.slot, &self.pack, &mut notices);
+        let build = build_plan(&self.slot, pob.as_ref(), &self.pack, &guide, &mut notices);
+        let view = visible_steps(&guide, &self.slot.conditions, build.as_ref());
         if view.is_empty() {
             return Err(UiNotice::new(
                 "guide-reload",
@@ -146,12 +160,49 @@ impl Session {
         }
         let change = self.progress.relocate(&view);
         self.guide = guide;
+        self.pob = pob;
+        self.build = build;
+        self.notices.extend(notices);
         self.apply_change(change);
         Ok(())
     }
 
+    /// Replace acquisition inputs atomically. A resulting empty guide keeps the
+    /// old inputs, plan and progress; invalid saved selection disables only PoB planning.
+    pub fn update_acquisition(
+        &mut self,
+        skill_set_selection: Vec<bool>,
+        gem_choices: BTreeMap<GemId, GemChoice>,
+        acquired: Vec<GemId>,
+    ) -> Result<(), UiNotice> {
+        let old_selection = std::mem::replace(&mut self.slot.skill_set_selection, skill_set_selection);
+        let old_choices = std::mem::replace(&mut self.slot.gem_choices, gem_choices);
+        let old_acquired = std::mem::replace(&mut self.slot.acquired, acquired);
+        let mut notices = Vec::new();
+        let build = build_plan(&self.slot, self.pob.as_ref(), &self.pack, &self.guide, &mut notices);
+        let view = visible_steps(&self.guide, &self.slot.conditions, build.as_ref());
+        if view.is_empty() {
+            self.slot.skill_set_selection = old_selection;
+            self.slot.gem_choices = old_choices;
+            self.slot.acquired = old_acquired;
+            return Err(UiNotice::new("acquire-update", "현재 조건에 보이는 가이드 단계가 없습니다"));
+        }
+        let change = self.progress.relocate(&view);
+        self.dirty |= self.slot.skill_set_selection != old_selection
+            || self.slot.gem_choices != old_choices
+            || self.slot.acquired != old_acquired;
+        self.build = build;
+        self.notices.extend(notices);
+        self.apply_change(change);
+        Ok(())
+    }
+
+    pub fn build_plan(&self) -> Option<&BuildPlan> {
+        self.build.as_ref()
+    }
+
     pub fn apply_action(&mut self, a: Action, now: u32) {
-        let view = visible_steps(&self.guide, &self.slot.conditions);
+        let view = visible_steps(&self.guide, &self.slot.conditions, self.build.as_ref());
         let change = match (a.key, a.phase) {
             (ActionKey::GuideNext, ActionPhase::Short) => self.progress.next(&view, now),
             (ActionKey::GuidePrev, ActionPhase::Short) => self.progress.prev(&view, now),
@@ -165,7 +216,7 @@ impl Session {
     pub fn apply_log(&mut self, e: &LogEvent, now: u32) {
         match e {
             LogEvent::AreaGenerated { area, .. } => {
-                let view = visible_steps(&self.guide, &self.slot.conditions);
+                let view = visible_steps(&self.guide, &self.slot.conditions, self.build.as_ref());
                 let change =
                     self.progress
                         .on_area(area, now, &view, &self.pack.names.areas, self.lookahead);
@@ -222,7 +273,7 @@ impl Session {
     }
 
     pub fn displayed(&self) -> DisplayedStep {
-        let view = visible_steps(&self.guide, &self.slot.conditions);
+        let view = visible_steps(&self.guide, &self.slot.conditions, self.build.as_ref());
         let i = view
             .iter()
             .position(|v| v.step.id == self.progress.display.step)
@@ -240,10 +291,29 @@ impl Session {
                         &self.pack.names,
                     )
                 };
+                let mut sub: Vec<_> = step.sub.iter().map(|text| render(text)).collect();
+                sub.extend(visible.acquisition_lines().filter_map(|line| {
+                    let gem = self.pack.names.gems.get(&line.gem)
+                        .map_or(line.gem.as_str(), |name| name.ko.as_str());
+                    match line.source {
+                        Source::Quest => Some(format!("보상 선택: {gem}")),
+                        Source::Vendor => {
+                            let npc = self.pack.names.npcs.get(&line.npc)
+                                .map_or(line.npc.as_str(), |name| name.ko.as_str());
+                            let particle = particle::choose(gem, Particle::Eul);
+                            let vendor = self.pack.vendor.as_ref()
+                                .expect("vendor lines require vendor data");
+                            Some(format!("{npc}에게서 {gem}{particle} 구매 (출처: {} · {})",
+                                vendor.source, vendor.license))
+                        }
+                        Source::Unknown => None,
+                    }
+                }));
                 DisplayedLine {
                     text: render(&step.text),
-                    sub: step.sub.iter().map(|text| render(text)).collect(),
+                    sub,
                     icons: step.icons.clone(),
+                    skipped: visible.skipped,
                 }
             })
             .collect();
@@ -328,4 +398,33 @@ impl Session {
         };
         self.notices.push(UiNotice::new(key, text));
     }
+}
+
+fn saved_pob(slot: &SlotState, pack: &DataPack, notices: &mut Vec<UiNotice>) -> Option<Pob> {
+    let raw = slot.pob.as_ref()?;
+    match pob::parse(&raw.raw, pack) {
+        Ok(pob) => Some(pob),
+        Err(error) => {
+            notices.push(UiNotice::new("pob-parse", error.to_string()));
+            None
+        }
+    }
+}
+
+fn build_plan(
+    slot: &SlotState,
+    pob: Option<&Pob>,
+    pack: &DataPack,
+    guide: &Guide,
+    notices: &mut Vec<UiNotice>,
+) -> Option<BuildPlan> {
+    let pob = pob?;
+    if let Err(error) = validate_skill_selection(&slot.skill_set_selection, pob) {
+        notices.push(UiNotice::new("pob-selection", error));
+        return None;
+    }
+    let build = acquire::plan(slot, pob, pack);
+    notices.extend(validate_acquire_anchors(guide, &build).into_iter()
+        .map(|message| UiNotice::new("acquire-anchor", message)));
+    Some(build)
 }

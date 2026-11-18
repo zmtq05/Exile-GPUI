@@ -22,7 +22,9 @@ pub use schema::{
     GUIDE_FORMAT, GuideFile, GuideMeta, Icon, Section, SourceLocation, SourceMap, Step, StepSource,
 };
 pub use suggest::suggest;
-pub use view::{Guide, VisibleStep, guide_files_in, page, read_guide_files, visible_steps};
+pub use view::{
+    Guide, VisibleStep, guide_files_in, page, read_guide_files, validate_acquire_anchors, visible_steps,
+};
 
 fn diagnostic(
     path: &Path,

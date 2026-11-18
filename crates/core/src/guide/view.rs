@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use super::conditions::Conditions;
 use super::parse_file;
 use super::schema::{GuideFile, Step};
+use crate::acquire::{AcquireLine, BuildPlan, Source};
 use crate::{Diagnostic, DiagnosticKind, Severity};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -81,26 +82,76 @@ pub struct VisibleStep<'a> {
     pub act: u8,
     pub section_id: &'a str,
     pub step: &'a Step,
-    /// Phase 1에서는 항상 `false`.
+    /// 획득 대상이 없는 필수 보상 단계는 남겨 두되 건너뜀으로 표시한다.
     pub skipped: bool,
+    pub build: Option<&'a BuildPlan>,
 }
 
-/// 파일·구간·단계 순서로 `when`이 조건에 맞는 단계만 돌려준다.
-pub fn visible_steps<'a>(guide: &'a Guide, c: &Conditions) -> Vec<VisibleStep<'a>> {
+impl<'a> VisibleStep<'a> {
+    /// 가이드의 offer 순서와 각 계획 줄 순서를 유지하는 대여 순회.
+    pub fn acquisition_lines(&self) -> impl Iterator<Item = &'a AcquireLine> {
+        let build = self.build;
+        self.step.reward_offers.iter().flat_map(move |offer| {
+            build.and_then(|build| build.lines_by_offer.get(offer)).into_iter().flatten()
+        })
+    }
+}
+
+/// 파일·구간·단계 순서. PoB가 없으면 `when`의 기존 16조건만 적용한다.
+pub fn visible_steps<'a>(
+    guide: &'a Guide,
+    c: &Conditions,
+    build: Option<&'a BuildPlan>,
+) -> Vec<VisibleStep<'a>> {
     let mut out = Vec::new();
     for file in &guide.files {
         for section in &file.sections {
             for step in section.steps.iter().filter(|s| s.when.matches(c)) {
-                out.push(VisibleStep {
+                let mut visible = VisibleStep {
                     act: file.meta.act,
                     section_id: &section.id,
                     step,
                     skipped: false,
-                });
+                    build,
+                };
+                visible.skipped = build.is_some()
+                    && !step.reward_offers.is_empty()
+                    && visible.acquisition_lines().next().is_none();
+                if !visible.skipped || !step.optional {
+                    out.push(visible);
+                }
             }
         }
     }
     out
+}
+
+/// 표시할 offer 누락과 팩에 anchor가 없는 판매 선택을 게임 Id로만 진단한다.
+pub fn validate_acquire_anchors(guide: &Guide, build: &BuildPlan) -> Vec<String> {
+    let mut diagnostics = Vec::new();
+    for (offer, lines) in &build.lines_by_offer {
+        if !lines.is_empty()
+            && !guide.files.iter().flat_map(|file| &file.sections)
+                .flat_map(|section| &section.steps)
+                .any(|step| step.reward_offers.contains(offer))
+        {
+            diagnostics.push(format!("획득 안내 anchor 누락: offer:{offer}"));
+        }
+    }
+    for gem in build.gems.values().filter(|gem| !gem.skipped && !gem.acquired) {
+        if let Some(selected) = &gem.selected
+            && selected.source == Source::Vendor
+            && !build.lines_by_offer.values().flatten().any(|line| {
+                line.gem == gem.gem && line.source == Source::Vendor && line.npc == selected.npc
+            })
+        {
+            diagnostics.push(format!(
+                "판매 안내 anchor 누락: gem:{} quest:{} npc:{}",
+                gem.gem, selected.quest, selected.npc
+            ));
+        }
+    }
+    diagnostics
 }
 
 /// `i`가 든 페이지의 범위. 페이지는 `target_area`가 같은 보이는 단계가 이어진 묶음이고,

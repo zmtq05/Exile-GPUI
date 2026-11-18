@@ -115,7 +115,7 @@ pub fn replay_all(
 ) -> Vec<(Conditions, ReplayFailure)> {
     let mut failures = Vec::new();
     for conditions in all_combinations() {
-        let view = visible_steps(guide, &conditions);
+        let view = visible_steps(guide, &conditions, None);
         for variant in [Variant::Plain, Variant::TownRoundTrip, Variant::Reentry] {
             let events = guide_walk(&view, &pack.names.areas, variant);
             failures.extend(

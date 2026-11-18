@@ -156,6 +156,7 @@ impl Render for GuidePanel {
                         .flex()
                         .items_center()
                         .gap(theme::px(theme::GAP, scale))
+                        .when(line.skipped, |row| row.text_color(theme::MUTED_TEXT))
                         .children(
                             line.icons.into_iter().map(|kind| {
                                 icons::icon(kind, theme::px(20.0, scale), theme::ACCENT)

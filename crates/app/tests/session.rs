@@ -344,3 +344,195 @@ fn slot_v2_choices_and_raw_selection_survive_session_progress_save() {
     assert_eq!(saved.value.gem_choices, slot.gem_choices);
     assert!(saved.value.progress.is_some());
 }
+
+const FIREBALL: &str = "Metadata/Items/Gems/SkillGemFireball";
+const FREEZING: &str = "Metadata/Items/Gems/SkillGemFreezingPulse";
+const SURGE: &str = "Metadata/Items/Gems/SupportGemArcaneSurge";
+
+fn acquisition_fixture() -> (Arc<DataPack>, Guide, SlotState) {
+    use exile_core::{datapack::{Choice, Classes, VendorReward}, state::PobRaw};
+    let (pack, mut guide) = fixtures();
+    let mut pack = (*pack).clone();
+    pack.quest_rewards.offers.retain(|id, _| id.as_str() == "a1q1");
+    pack.quest_rewards.offers.get_mut(&"a1q1".into()).unwrap().choices = vec![Choice {
+        gem: FIREBALL.into(), classes: vec!["Metadata/Characters/Int/Int".into()],
+    }];
+    let vendor = pack.vendor.as_mut().unwrap();
+    vendor.rewards = [FREEZING, SURGE].into_iter().map(|gem| VendorReward {
+        gem: gem.into(), quest: "a1q1".into(), npc: "Metadata/NPC/Act1/Nessa".into(),
+        act: 1, classes: Classes::All,
+    }).collect();
+    vendor.unresolved.clear();
+    guide.files.truncate(1);
+    guide.files[0].sections.truncate(1);
+    let template = guide.files[0].sections[0].steps[0].clone();
+    guide.files[0].sections[0].steps = ["start", "reward", "after"].into_iter().enumerate().map(|(i, id)| {
+        let mut step = template.clone();
+        step.id = id.into();
+        step.target_area = Some(["1_1_1", "1_1_town", "1_1_2"][i].into());
+        step.reward_offers = if i == 1 { vec!["a1q1".into()] } else { Vec::new() };
+        step.optional = i == 1;
+        step.sub = vec!["기존 도움말".into()];
+        step
+    }).collect();
+    let slot = SlotState {
+        pob: Some(PobRaw {
+            raw: r#"<PathOfBuilding><Build className="Witch"/><Skills activeSkillSet="9"><SkillSet id="9"><Skill><Gem nameSpec="Fireball"/><Gem nameSpec="Freezing Pulse"/><Gem nameSpec="Arcane Surge Support"/></Skill></SkillSet></Skills></PathOfBuilding>"#.into(),
+            imported_at: "synthetic".into(),
+        }),
+        skill_set_selection: vec![true],
+        ..SlotState::default()
+    };
+    (Arc::new(pack), guide, slot)
+}
+
+fn acquisition_session() -> Session {
+    let (pack, guide, slot) = acquisition_fixture();
+    Session::new(pack, guide, 1, slot, true, &Settings::default()).unwrap()
+}
+
+#[test]
+fn purchase_line_uses_korean_particle_and_wiki_credit() {
+    let mut s = acquisition_session();
+    action(&mut s, ActionKey::GuideNext, ActionPhase::Short);
+    let page = s.displayed();
+    assert_eq!(page.step_id, "reward");
+    assert_eq!(page.lines.len(), 1);
+    let line = &page.lines[0];
+    assert!(!line.skipped);
+    assert_eq!(line.sub[0], "기존 도움말");
+    assert_eq!(line.sub[1], "보상 선택: 화염구");
+    assert!(line.sub[2].starts_with("네사에게서 동결 파동을 구매"));
+    assert!(line.sub[3].starts_with("네사에게서 비전 쇄도 보조를 구매"));
+    for text in &line.sub[2..] {
+        assert!(text.contains("https://www.poewiki.net/w/api.php"));
+        assert!(text.contains("CC BY-NC-SA 3.0"));
+    }
+}
+
+#[test]
+fn purchase_line_does_not_change_page_or_lookahead_count() {
+    let (pack, guide, slot) = acquisition_fixture();
+    let mut settings = Settings::default();
+    settings.progress.lookahead_steps = 2;
+    let mut s = Session::new(pack, guide, 1, slot, true, &settings).unwrap();
+    s.apply_log(&LogEvent::AreaGenerated { level: 3, area: "1_1_2".into() }, 3000);
+    assert_eq!(s.max_and_display(), ("after".into(), "after".into()));
+    action(&mut s, ActionKey::GuidePrev, ActionPhase::Short);
+    assert_eq!(s.displayed().step_id, "reward");
+    action(&mut s, ActionKey::GuideNext, ActionPhase::Short);
+    assert_eq!(s.displayed().step_id, "after");
+}
+
+#[test]
+fn acquired_change_relocates_hidden_current_step() {
+    let mut s = acquisition_session();
+    action(&mut s, ActionKey::GuideNext, ActionPhase::Short);
+    s.update_acquisition(vec![true], Default::default(), vec![FIREBALL.into(), FREEZING.into(), SURGE.into()]).unwrap();
+    assert_eq!(s.max_and_display(), ("start".into(), "start".into()));
+    assert_eq!(s.build_plan().unwrap().gems.len(), 3);
+    assert!(s.build_plan().unwrap().lines_by_offer.is_empty());
+    action(&mut s, ActionKey::GuideNext, ActionPhase::Short);
+    assert_eq!(s.displayed().step_id, "after");
+    s.update_acquisition(vec![true], Default::default(), Vec::new()).unwrap();
+    action(&mut s, ActionKey::GuidePrev, ActionPhase::Short);
+    assert_eq!(s.displayed().step_id, "reward");
+}
+
+#[test]
+fn choice_change_skips_nonoptional_reward_and_retains_unknown_plan() {
+    use exile_core::state::GemChoice;
+    let (pack, mut guide, slot) = acquisition_fixture();
+    guide.files[0].sections[0].steps[1].optional = false;
+    let mut s = Session::new(pack, guide, 1, slot, true, &Settings::default()).unwrap();
+    let choices = [FIREBALL, FREEZING, SURGE].into_iter().map(|gem| (gem.into(), GemChoice::Act(10))).collect();
+    s.update_acquisition(vec![true], choices, Vec::new()).unwrap();
+    assert_eq!(s.build_plan().unwrap().gems.len(), 3);
+    assert!(s.build_plan().unwrap().gems.values().all(|g| g.availability == exile_core::acquire::Availability::Unknown));
+    action(&mut s, ActionKey::GuideNext, ActionPhase::Short);
+    assert!(s.displayed().lines[0].skipped);
+}
+
+#[test]
+fn reload_recomputes_plan_and_rejects_empty_visible_guide() {
+    let mut s = acquisition_session();
+    s.update_acquisition(vec![true], Default::default(), vec![FIREBALL.into(), FREEZING.into(), SURGE.into()]).unwrap();
+    let (_, mut guide, _) = acquisition_fixture();
+    guide.files[0].sections[0].steps.retain(|step| step.id.as_str() == "reward");
+    let before = s.displayed();
+    assert!(s.reload_guide(guide).is_err());
+    assert_eq!(s.displayed(), before);
+    assert!(s.build_plan().unwrap().lines_by_offer.is_empty());
+    let (_, mut guide, _) = acquisition_fixture();
+    guide.files[0].sections[0].steps[0].text = "새 본문".into();
+    s.reload_guide(guide).unwrap();
+    assert_eq!(s.displayed().lines[0].text, "새 본문");
+    assert!(s.build_plan().unwrap().lines_by_offer.is_empty());
+}
+
+#[test]
+fn empty_acquisition_update_keeps_previous_state_and_plan() {
+    let (pack, mut guide, slot) = acquisition_fixture();
+    guide.files[0].sections[0].steps.retain(|step| step.id.as_str() == "reward");
+    let mut s = Session::new(pack, guide, 1, slot, true, &Settings::default()).unwrap();
+    let before = s.displayed();
+    assert!(s.update_acquisition(vec![false], Default::default(), Vec::new()).is_err());
+    assert_eq!(s.displayed(), before);
+    assert_eq!(s.build_plan().unwrap().gems.len(), 3);
+    assert!(s.take_slot_save().is_none());
+}
+
+#[test]
+fn invalid_saved_selection_and_raw_disable_plan_without_reset() {
+    for invalid_raw in [true, false] {
+        let (pack, guide, mut slot) = acquisition_fixture();
+        if invalid_raw { slot.pob.as_mut().unwrap().raw = "synthetic invalid export".into(); }
+        else { slot.skill_set_selection = vec![true, false]; }
+        let mut s = Session::new(pack, guide, 1, slot.clone(), true, &Settings::default()).unwrap();
+        assert!(s.build_plan().is_none());
+        let notices = s.take_notices();
+        assert!(notices.iter().any(|n| n.key == if invalid_raw { "pob-parse" } else { "pob-selection" }));
+        action(&mut s, ActionKey::GuideNext, ActionPhase::Short);
+        assert_eq!(s.displayed().step_id, "reward");
+        assert_eq!(s.displayed().lines[0].sub, ["기존 도움말"]);
+        assert!(!s.displayed().lines[0].skipped);
+        let path = std::env::temp_dir().join(format!("exile-task7-invalid-{invalid_raw}-{}.json", std::process::id()));
+        std::fs::write(&path, s.final_slot_save().unwrap()).unwrap();
+        let saved = load_or_default::<SlotState>(&path).value;
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(saved.pob, slot.pob);
+        assert_eq!(saved.skill_set_selection, slot.skill_set_selection);
+    }
+}
+
+#[test]
+fn refresh_preserves_saved_document_selection_instead_of_active_set() {
+    use exile_core::{pob, state::{PobRaw, initial_skill_selection}};
+    let (pack, guide) = fixtures();
+    let raw = include_str!("../../core/tests/fixtures/pob/fixed_build.xml");
+    let pob = pob::parse(raw, &pack).unwrap();
+    assert_eq!(initial_skill_selection(&pob), [false, false, false, false, false, true, false, false, false]);
+    let selection = vec![true, false, false, false, false, false, false, false, false];
+    let slot = SlotState { pob: Some(PobRaw { raw: raw.into(), imported_at: "synthetic".into() }),
+        skill_set_selection: selection.clone(), ..SlotState::default() };
+    let mut s = Session::new(pack, guide.clone(), 1, slot, true, &Settings::default()).unwrap();
+    assert_eq!(s.build_plan().unwrap().gems.len(), 11);
+    s.reload_guide(guide).unwrap();
+    assert_eq!(s.build_plan().unwrap().gems.len(), 11);
+    let path = std::env::temp_dir().join(format!("exile-task7-selection-{}.json", std::process::id()));
+    std::fs::write(&path, s.final_slot_save().unwrap()).unwrap();
+    let saved = load_or_default::<SlotState>(&path).value;
+    std::fs::remove_file(path).unwrap();
+    assert_eq!(saved.skill_set_selection, selection);
+}
+
+#[test]
+fn session_reports_missing_anchor_using_game_ids_only() {
+    let (pack, mut guide, slot) = acquisition_fixture();
+    guide.files[0].sections[0].steps[1].reward_offers.clear();
+    let mut s = Session::new(pack, guide, 1, slot, true, &Settings::default()).unwrap();
+    let notices = s.take_notices();
+    let notice = notices.iter().find(|n| n.key == "acquire-anchor").unwrap();
+    assert!(notice.text.contains("a1q1"));
+    assert!(!notice.text.contains("화염구") && !notice.text.contains("네사"));
+}

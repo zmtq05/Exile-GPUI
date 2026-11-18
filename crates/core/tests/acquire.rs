@@ -426,3 +426,51 @@ fn unresolved_pob_name_is_not_fabricated_into_a_gem_id() {
     assert!(acquire::plan(&slot, &pob, &pack).gems.is_empty());
     assert_eq!(pob, before);
 }
+
+#[test]
+fn missing_guide_anchor_is_reported() {
+    use exile_core::guide::{Guide, validate_acquire_anchors};
+    let (slot, pob, mut pack) = setup(&["A", "B"]);
+    quest(&mut pack, "offer-id", "quest-id", 1, &["A"]);
+    vendor(&mut pack, "B", "quest-id", 1);
+    let build = acquire::plan(&slot, &pob, &pack);
+    let diagnostics = validate_acquire_anchors(&Guide::new(Vec::new()), &build);
+    assert_eq!(diagnostics.len(), 1);
+    assert!(diagnostics[0].contains("offer-id"));
+    assert!(!diagnostics[0].contains("VendorNpc"));
+}
+
+#[test]
+fn selected_vendor_without_pack_anchor_is_diagnosed_without_fake_offer() {
+    use exile_core::guide::{Guide, validate_acquire_anchors};
+    let (mut slot, pob, mut pack) = setup(&["A"]);
+    vendor(&mut pack, "A", "quest-without-offer", 2);
+    let guide = Guide::new(Vec::new());
+    let build = acquire::plan(&slot, &pob, &pack);
+    let diagnostics = validate_acquire_anchors(&guide, &build);
+    assert_eq!(diagnostics.len(), 1);
+    assert!(diagnostics[0].contains("A") && diagnostics[0].contains("quest-without-offer"));
+    assert!(diagnostics[0].contains("VendorNpc"));
+    assert!(!diagnostics[0].contains("offer:"));
+    for acquired in [true, false] {
+        slot.acquired.clear();
+        slot.gem_choices.clear();
+        if acquired { slot.acquired.push("A".into()); }
+        else { slot.gem_choices.insert("A".into(), GemChoice::Skip); }
+        assert!(validate_acquire_anchors(&guide, &acquire::plan(&slot, &pob, &pack)).is_empty());
+    }
+}
+
+#[test]
+fn present_guide_anchor_and_excluded_gems_need_no_diagnostics() {
+    use exile_core::guide::{Guide, guide_files_in, read_guide_files, validate_acquire_anchors};
+    let (mut slot, pob, mut pack) = setup(&["A", "B"]);
+    quest(&mut pack, "offer-id", "quest-id", 1, &["A"]);
+    vendor(&mut pack, "B", "quest-id", 1);
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/guide/valid");
+    let mut guide = read_guide_files(&guide_files_in(&root)).unwrap();
+    guide.files[0].sections[0].steps[0].reward_offers.push("offer-id".into());
+    assert!(validate_acquire_anchors(&guide, &acquire::plan(&slot, &pob, &pack)).is_empty());
+    slot.acquired = vec!["A".into(), "B".into()];
+    assert!(validate_acquire_anchors(&Guide::new(Vec::new()), &acquire::plan(&slot, &pob, &pack)).is_empty());
+}
