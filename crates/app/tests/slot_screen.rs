@@ -232,14 +232,14 @@ fn readonly_slot_disables_replace_and_delete() {
 #[test]
 fn slot_visibility_requires_attachment_and_foreground() {
     for (attached, foreground, slots_open, expected) in [
-        (false, false, true, [false; 6]),
-        (false, true, true, [false; 6]),
-        (true, false, true, [false; 6]),
-        (true, true, false, [true, true, true, true, true, false]),
-        (true, true, true, [true, true, true, false, false, true]),
+        (false, false, true, [false; 7]),
+        (false, true, true, [false; 7]),
+        (true, false, true, [false; 7]),
+        (true, true, false, [true, true, true, true, true, false, false]),
+        (true, true, true, [true, true, true, false, false, true, false]),
     ] {
         assert_eq!(
-            panel_visibility(attached, foreground, true, true, true, true, slots_open),
+            panel_visibility(attached, foreground, true, true, true, true, slots_open, false),
             expected
         );
     }
@@ -299,7 +299,7 @@ fn closing_slots_cancels_job_and_reservation() {
     dispatcher.run_until_parked();
     assert_eq!(did_start.now_or_never(), Some(Ok(())));
     // Alt+Tab changes visibility, not ownership of the pending import.
-    assert!(!panel_visibility(true, false, false, false, false, false, slots.is_open())[5]);
+    assert!(!panel_visibility(true, false, false, false, false, false, slots.is_open(), false)[5]);
     assert!(!resume.is_canceled());
     slots.close(&mut session);
     dispatcher.run_until_parked();
@@ -433,7 +433,7 @@ fn tray_opens_slots() {
     assert!(slots.handle_tray(TrayCommand::OpenSlots, &mut menu, &mut paste));
     assert!(slots.is_open());
     assert_eq!(
-        panel_visibility(true, true, false, false, false, false, slots.is_open()),
-        [true, false, false, false, false, true]
+        panel_visibility(true, true, false, false, false, false, slots.is_open(), false),
+        [true, false, false, false, false, true, false]
     );
 }

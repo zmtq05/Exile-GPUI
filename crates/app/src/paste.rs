@@ -305,14 +305,20 @@ fn perform(
     }
 }
 
+pub struct PasteSelection {
+    pub label: String,
+    pub entry: Entry,
+}
+
+#[derive(Clone)]
 pub struct WheelSession {
-    pub list_id: String,
-    pub entry_index: usize,
+    pub selection: Arc<PasteSelection>,
     pub cursor: Cursor,
 }
 
 impl WheelSession {
-    pub fn step(&mut self, entry: &Entry, up: bool) -> Option<Result<String, TooLong>> {
+    pub fn step(&mut self, up: bool) -> Option<Result<String, TooLong>> {
+        let entry = &self.selection.entry;
         let next = entry.wheel(self.cursor, up)?;
         self.cursor = next;
         Some(entry.render(next))

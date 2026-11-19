@@ -98,7 +98,7 @@ fn last_logged_area_not_displayed_act_controls_profile() {
         );
         assert_eq!(session.last_area(), Some(&area));
         assert_eq!(session.displayed().step_id, "a2-001");
-        assert_eq!(omni::omni_profile(session.last_area(), &pack.names), expected);
+        exile_app::app::restore_omni_profile(&session, |profile| assert_eq!(profile, expected));
     }
 }
 
@@ -272,26 +272,20 @@ fn stale_paste_outcome_ignored() {
     let latest = state.pick(&data, "universal", 0).unwrap().unwrap();
     assert!(
         state
-            .outcome(
-                PasteOutcome::Done {
-                    id: first.id,
-                    restored: true
-                },
-                &data
-            )
+            .outcome(PasteOutcome::Done {
+                id: first.id,
+                restored: true,
+            })
             .is_none()
     );
     assert!(state.wheel.is_none());
     assert_eq!(state.pending_id(), Some(latest.id));
     assert_eq!(
         state
-            .outcome(
-                PasteOutcome::Done {
-                    id: latest.id,
-                    restored: true
-                },
-                &data
-            )
+            .outcome(PasteOutcome::Done {
+                id: latest.id,
+                restored: true,
+            })
             .unwrap()
             .key,
         "wheel"
@@ -323,33 +317,27 @@ fn wheel_steps_update_one_notice_and_stop_at_end() {
     let req = state.pick(&data, "universal", 0).unwrap().unwrap();
     assert_eq!(
         state
-            .outcome(
-                PasteOutcome::Done {
-                    id: req.id,
-                    restored: true
-                },
-                &data
-            )
+            .outcome(PasteOutcome::Done {
+                id: req.id,
+                restored: true,
+            })
             .unwrap()
             .text,
         "항목 0 1/2"
     );
-    let req = state.step(&data, false).unwrap().unwrap();
+    let req = state.step(false).unwrap().unwrap();
     assert_eq!(req.text, "b");
     assert_eq!(
         state
-            .outcome(
-                PasteOutcome::Done {
-                    id: req.id,
-                    restored: false
-                },
-                &data
-            )
+            .outcome(PasteOutcome::Done {
+                id: req.id,
+                restored: false,
+            })
             .unwrap()
             .text,
         "항목 0 2/2"
     );
-    assert!(state.step(&data, false).is_none());
+    assert!(state.step(false).is_none());
 }
 #[test]
 fn disabled_and_oversized_entries_never_submit() {
@@ -371,7 +359,7 @@ fn matching_failures_notify_and_cancelled_is_silent() {
     let req = state.pick(&data, "universal", 0).unwrap().unwrap();
     assert_eq!(
         state
-            .outcome(PasteOutcome::ModifiersHeld { id: req.id }, &data)
+            .outcome(PasteOutcome::ModifiersHeld { id: req.id })
             .unwrap()
             .text,
         "수정키가 눌려 있어 붙여넣지 않았습니다"
@@ -379,13 +367,10 @@ fn matching_failures_notify_and_cancelled_is_silent() {
     let req = state.pick(&data, "universal", 0).unwrap().unwrap();
     assert_eq!(
         state
-            .outcome(
-                PasteOutcome::Failed {
-                    id: req.id,
-                    error: "시험 오류".into()
-                },
-                &data
-            )
+            .outcome(PasteOutcome::Failed {
+                id: req.id,
+                error: "시험 오류".into(),
+            })
             .unwrap()
             .text,
         "붙여넣기 실패: 시험 오류"
@@ -393,7 +378,7 @@ fn matching_failures_notify_and_cancelled_is_silent() {
     let req = state.pick(&data, "universal", 0).unwrap().unwrap();
     assert!(
         state
-            .outcome(PasteOutcome::Cancelled { id: req.id }, &data)
+            .outcome(PasteOutcome::Cancelled { id: req.id })
             .is_none()
     );
     assert!(state.pending_id().is_none());
@@ -717,13 +702,16 @@ fn omni_in_wheel_mode_does_not_detect() {
     use exile_platform::hook::HookEvent;
     // 훅의 wheel_exit_keys_block_repeat_and_release_without_actions가 실제 handle_key에서
     // omni 누름·반복·뗌을 이 이벤트 하나로 바꾸는 절반을 검사한다.
-    let data = search(&["a", "b"]);
+    let mut data = search(&["a"]);
+    data.lists[0].entries[0].body = EntryBody::Strings(vec!["a".into(), "b".into()]);
     let mut paste = PasteState::default();
-    paste.wheel = Some(exile_app::paste::WheelSession {
-        list_id: "universal".into(),
-        entry_index: 0,
-        cursor: data.lists[0].entries[0].first(),
-    });
+    let pending = paste.pick(&data, "universal", 0).unwrap().unwrap();
+    paste
+        .outcome(PasteOutcome::Done {
+            id: pending.id,
+            restored: true,
+        })
+        .unwrap();
     let mut menu = MenuState::default();
     let effect = omni::on_hook_event(
         &mut menu,
@@ -732,6 +720,7 @@ fn omni_in_wheel_mode_does_not_detect() {
         &data,
         || panic!("휠 종료에서 맥락 조회 금지"),
         &Default::default(),
+        false,
     );
     // Detect가 아니므로 app 배선에 제출할 CaptureJob도 없다.
     assert!(matches!(effect, MenuEffect::None));
@@ -844,6 +833,7 @@ fn foreground_loss_cancels_waiting_capture_and_closes_menu() {
         &search(&["a"]),
         || panic!("전경 상실에서 캡처 금지"),
         &Default::default(),
+        false,
     );
     assert!(matches!(effect, MenuEffect::None));
     assert!(menu.open.is_none());
@@ -1005,5 +995,107 @@ fn size_scale_and_method_changes_after_request_discard_detected_result() {
                 .collect::<Vec<_>>(),
             ["다시 보정 필요: 상인"]
         );
+    }
+}
+
+#[test]
+fn many_patterns_step_without_reading_search_lists() {
+    let mut paste = PasteState::default();
+    let id = {
+        let mut data = search(&["before"]);
+        data.lists[0].entries[0].body =
+            EntryBody::Strings(vec!["before".into(), "next".into(), "last".into()]);
+        let first = paste.pick(&data, "universal", 0).unwrap().unwrap();
+        assert_eq!(first.text, "before");
+        first.id
+    };
+    let done = |id| PasteOutcome::Done {
+        id,
+        restored: true,
+    };
+    assert_eq!(paste.outcome(done(id)).unwrap().text, "항목 0 1/3");
+    assert!(paste.step(true).is_none());
+    let next = paste.step(false).unwrap().unwrap();
+    assert_eq!(next.text, "next");
+    assert_eq!(paste.outcome(done(next.id)).unwrap().text, "항목 0 2/3");
+    assert_eq!(paste.step(false).unwrap().unwrap().text, "last");
+    assert!(paste.step(false).is_none());
+}
+
+#[test]
+fn long_opens_regex_without_capture() {
+    let mut state = MenuState::default();
+    let mut paste = PasteState::default();
+    let (search, templates) = calibrated();
+    let old = state.capture.begin(omni::CaptureKind::Detect(context()), 0);
+    let effect = omni::on_hook_event(
+        &mut state,
+        &mut paste,
+        exile_platform::hook::HookEvent::Action(Action {
+            key: ActionKey::Omni,
+            phase: ActionPhase::Long,
+        }),
+        &search,
+        || panic!("Long must not query capture context"),
+        &templates,
+        false,
+    );
+    assert!(matches!(effect, MenuEffect::OpenRegex));
+    assert!(state.open.is_none());
+    assert!(state.capture.finish(old, 0).is_none());
+    assert!(paste.pending_id().is_none());
+}
+
+#[test]
+fn short_omni_still_detects() {
+    let (search, templates) = calibrated();
+    assert!(matches!(
+        omni::on_action(
+            &mut MenuState::default(),
+            Action {
+                key: ActionKey::Omni,
+                phase: ActionPhase::Short,
+            },
+            &search,
+            || Ok(context()),
+            &templates,
+        ),
+        MenuEffect::Detect { .. }
+    ));
+}
+
+#[test]
+fn calibration_and_slots_block_omni() {
+    use exile_app::{app::SlotOverlay, tray::TrayCommand};
+    use exile_platform::hook::HookEvent;
+
+    let (search, templates) = calibrated();
+    let mut slots = SlotOverlay::default();
+    let mut state = MenuState::default();
+    let mut paste = PasteState::default();
+    for calibrating in [true, false] {
+        if !calibrating {
+            assert!(slots.handle_tray(TrayCommand::OpenSlots, &mut state, &mut paste));
+        }
+        let capture = calibrating.then(|| state.capture.begin(omni::CaptureKind::FullClient, 0));
+        for phase in [ActionPhase::Press, ActionPhase::Short, ActionPhase::Long] {
+            let effect = omni::on_hook_event(
+                &mut state,
+                &mut paste,
+                HookEvent::Action(Action {
+                    key: ActionKey::Omni,
+                    phase,
+                }),
+                &search,
+                || panic!("editors must block capture"),
+                &templates,
+                calibrating || slots.is_open(),
+            );
+            assert!(matches!(effect, MenuEffect::None));
+            assert!(state.open.is_none());
+            assert!(state.regex.is_none());
+            assert_eq!(state.capture.pending_id(), capture);
+            assert!(paste.pending_id().is_none());
+        }
     }
 }

@@ -8,6 +8,7 @@ pub mod theme;
 pub mod calibrate;
 pub mod debug_panel;
 pub mod guide_panel;
+pub mod regex_menu;
 pub mod search_menu;
 pub mod slot_screen;
 pub mod toast;

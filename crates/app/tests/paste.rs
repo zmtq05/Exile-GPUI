@@ -5,8 +5,9 @@ use std::sync::{
 };
 use std::time::Duration;
 
+use exile_app::omni::PasteState;
 use exile_app::paste::{
-    PasteBackend, PasteOutcome, PasteRequest, PasteWorker, SetTextError, WheelSession,
+    PasteBackend, PasteOutcome, PasteRequest, PasteSelection, PasteWorker, SetTextError, WheelSession,
 };
 use exile_core::search_strings::{Entry, EntryBody, NumberRange};
 use exile_platform::send::{Step, paste_steps};
@@ -510,17 +511,20 @@ fn wheel_session_stops_at_end_and_keeps_cursor() {
         body: EntryBody::Strings(vec!["a".into(), "b".into()]),
     };
     let mut session = WheelSession {
-        list_id: "vendor".into(),
-        entry_index: 0,
         cursor: entry.first(),
+        selection: Arc::new(PasteSelection {
+            label: "상인/항목".into(),
+            entry,
+        }),
     };
-    assert_eq!(session.step(&entry, true), None);
-    assert_eq!(session.cursor, entry.first());
-    assert_eq!(session.step(&entry, false), Some(Ok("b".into())));
+    let start = session.cursor;
+    assert_eq!(session.step(true), None);
+    assert_eq!(session.cursor, start);
+    assert_eq!(session.step(false), Some(Ok("b".into())));
     let end = session.cursor;
-    assert_eq!(session.step(&entry, false), None);
+    assert_eq!(session.step(false), None);
     assert_eq!(session.cursor, end);
-    assert_eq!(session.step(&entry, true), Some(Ok("a".into())));
+    assert_eq!(session.step(true), Some(Ok("a".into())));
 }
 #[test]
 fn wheel_session_renders_template_and_propagates_length_error() {
@@ -536,11 +540,110 @@ fn wheel_session_renders_template_and_propagates_length_error() {
         },
     };
     let mut session = WheelSession {
-        list_id: "vendor".into(),
-        entry_index: 0,
         cursor: entry.first(),
+        selection: Arc::new(PasteSelection {
+            label: "상인/숫자".into(),
+            entry,
+        }),
     };
-    assert_eq!(session.step(&entry, true).unwrap().unwrap_err().chars, 251);
+    assert_eq!(session.step(true).unwrap().unwrap_err().chars, 251);
     assert_eq!(session.cursor.n, 10);
-    assert_eq!(session.step(&entry, true), None);
+    assert_eq!(session.step(true), None);
+}
+
+#[test]
+fn regex_wheel_owns_generated_entry() {
+    let strings = vec!["^(first)$".into(), "^(second)$".into()];
+    let original_allocation = strings.as_ptr();
+    let mut paste = PasteState::default();
+    let request = paste
+        .pick_generated("상인 정규식".into(), strings)
+        .unwrap()
+        .unwrap();
+    assert_eq!(request.text, "^(first)$");
+    assert_eq!(request.label, "상인 정규식");
+    assert!(paste.wheel.is_none(), "wheel must wait for Done");
+    let done = |id| PasteOutcome::Done {
+        id,
+        restored: true,
+    };
+    assert_eq!(paste.outcome(done(request.id)).unwrap().key, "wheel");
+    let snapshot = Arc::clone(&paste.wheel.as_ref().unwrap().selection);
+    let EntryBody::Strings(strings) = &snapshot.entry.body else {
+        panic!("generated strings must use the shared strings entry");
+    };
+    assert_eq!(
+        strings.as_ptr(),
+        original_allocation,
+        "move the generated vector"
+    );
+    let step = paste.step(false).unwrap().unwrap();
+    assert_eq!(step.text, "^(second)$");
+    paste.outcome(done(step.id)).unwrap();
+    assert!(Arc::ptr_eq(
+        &snapshot,
+        &paste.wheel.as_ref().unwrap().selection
+    ));
+}
+
+#[test]
+fn single_pattern_does_not_start_wheel() {
+    let mut paste = PasteState::default();
+    let request = paste
+        .pick_generated("상인 정규식".into(), vec!["^(single)$".into()])
+        .unwrap()
+        .unwrap();
+    assert!(
+        paste
+            .outcome(PasteOutcome::Done {
+                id: request.id,
+                restored: true,
+            })
+            .is_none()
+    );
+    assert!(paste.wheel.is_none());
+    assert!(paste.step(false).is_none());
+}
+
+#[test]
+fn oversized_generated_pattern_does_not_submit() {
+    let mut paste = PasteState::default();
+    let notice = paste
+        .pick_generated("상인 정규식".into(), vec!["가".repeat(251)])
+        .unwrap()
+        .err()
+        .unwrap();
+    assert_eq!(notice.text, "상인 정규식: 250자를 넘습니다(251자)");
+    assert!(paste.pending_id().is_none());
+    assert!(paste.wheel.is_none());
+}
+
+#[test]
+fn generated_patterns_use_same_clipboard_restore_worker() {
+    let fake = Fake::new();
+    let calls = fake.calls.clone();
+    let (worker, rx) = start(fake);
+    let mut paste = PasteState::default();
+    let first = "^(first)$";
+    let second = "^(second)$";
+    let request = paste
+        .pick_generated("상인 정규식".into(), vec![first.into(), second.into()])
+        .unwrap()
+        .unwrap();
+    worker.submit(request);
+    let outcome = receive(&rx);
+    assert!(matches!(outcome, PasteOutcome::Done { restored: true, .. }));
+    assert_eq!(paste.outcome(outcome).unwrap().key, "wheel");
+    worker.submit(paste.step(false).unwrap().unwrap());
+    let outcome = receive(&rx);
+    assert!(matches!(outcome, PasteOutcome::Done { restored: true, .. }));
+    assert_eq!(paste.outcome(outcome).unwrap().key, "wheel");
+    worker.stop();
+    assert_eq!(
+        *calls.lock().unwrap(),
+        expected(first)
+            .into_iter()
+            .chain(expected(second))
+            .collect::<Vec<_>>()
+    );
 }

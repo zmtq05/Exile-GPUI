@@ -10,9 +10,10 @@ use exile_core::{
     acquire::{BuildPlan, Source},
     datapack::DataPack,
     guide::{
-        Conditions, Guide, Icon, Particle, page, parse_template, particle, render, visible_steps,
+        Conditions, Guide, Icon, Particle, VisibleStep, page, parse_template, particle, render,
+        visible_steps,
     },
-    ids::{AreaId, GemId},
+    ids::{AreaId, GemId, StepId},
     input::{Action, ActionKey, ActionPhase},
     log::LogEvent,
     patch::{PatchMatch, PatchVersion, compare},
@@ -520,8 +521,14 @@ impl Session {
     }
 
     pub fn apply_action(&mut self, a: Action, now: u32) {
+        if !matches!(a.key, ActionKey::GuideNext | ActionKey::GuidePrev)
+            || !matches!(a.phase, ActionPhase::Short | ActionPhase::Long)
+        {
+            return;
+        }
         let runtime = self.bank.current_mut();
         let view = visible_steps(&self.guide, &runtime.state.conditions, runtime.build.as_ref());
+        let act = Self::display_page(&view, &runtime.progress.display.step)[0].act;
         let change = match (a.key, a.phase) {
             (ActionKey::GuideNext, ActionPhase::Short) => runtime.progress.next(&view, now),
             (ActionKey::GuidePrev, ActionPhase::Short) => runtime.progress.prev(&view, now),
@@ -529,6 +536,11 @@ impl Session {
             (ActionKey::GuidePrev, ActionPhase::Long) => runtime.progress.reset(&view),
             _ => return,
         };
+        if change.display_changed
+            && act != Self::display_page(&view, &runtime.progress.display.step)[0].act
+        {
+            self.advance_view();
+        }
         self.apply_change(change);
     }
 
@@ -536,9 +548,12 @@ impl Session {
         match e {
             LogEvent::AreaGenerated { area, .. } => {
                 let runtime = self.bank.current_mut();
+                if runtime.progress.last_area.as_ref() == Some(area) {
+                    return;
+                }
                 let view =
                     visible_steps(&self.guide, &runtime.state.conditions, runtime.build.as_ref());
-                let area_changed = runtime.progress.last_area.as_ref() != Some(area);
+                let act = Self::display_page(&view, &runtime.progress.display.step)[0].act;
                 let change = runtime.progress.on_area(
                     area,
                     now,
@@ -546,9 +561,12 @@ impl Session {
                     &self.pack.names.areas,
                     self.lookahead,
                 );
-                if area_changed {
-                    runtime.dirty = true;
-                    self.off_route = None;
+                runtime.dirty = true;
+                self.off_route = None;
+                if change.display_changed
+                    && act != Self::display_page(&view, &runtime.progress.display.step)[0].act
+                {
+                    self.advance_view();
                 }
                 self.apply_change(change);
             }
@@ -598,14 +616,27 @@ impl Session {
         };
     }
 
+    fn display_page<'view, 'guide>(
+        view: &'view [VisibleStep<'guide>],
+        step: &StepId,
+    ) -> &'view [VisibleStep<'guide>] {
+        let i = view
+            .iter()
+            .position(|visible| visible.step.id == *step)
+            .expect("session positions are relocated before use");
+        &view[page(view, i)]
+    }
+
+    pub(crate) fn displayed_act(&self) -> u8 {
+        let runtime = self.bank.current();
+        let view = visible_steps(&self.guide, &runtime.state.conditions, runtime.build.as_ref());
+        Self::display_page(&view, &runtime.progress.display.step)[0].act
+    }
+
     pub fn displayed(&self) -> DisplayedStep {
         let runtime = self.bank.current();
         let view = visible_steps(&self.guide, &runtime.state.conditions, runtime.build.as_ref());
-        let i = view
-            .iter()
-            .position(|v| v.step.id == runtime.progress.display.step)
-            .expect("session positions are relocated before use");
-        let steps = &view[page(&view, i)];
+        let steps = Self::display_page(&view, &runtime.progress.display.step);
         let first = &steps[0];
         let lines = steps
             .iter()

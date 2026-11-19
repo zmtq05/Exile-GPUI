@@ -6,7 +6,7 @@ use std::{
     future::{Future, poll_fn},
     path::{Path, PathBuf},
     pin::pin,
-    rc::Rc,
+    rc::{Rc, Weak},
     sync::Arc,
     task::Poll,
     time::{Duration, Instant, SystemTime},
@@ -19,7 +19,8 @@ use exile_core::{
     geometry::{PhysicalRect, clamp_into},
     guide::sources::{SourceDirs, keep_copy, load_guide, reset_act, stale_copies},
     http_identity,
-    input::{ActionKey, ActionPhase, Mode, build_tables},
+    input::{Mode, OmniProfile, build_tables},
+    log::LogEvent,
     paths,
     pob::PobError,
     search_strings::SearchStrings,
@@ -56,6 +57,7 @@ use crate::{
     slots::{ImportTarget, ImportToken, ImportedPob, SlotBank},
     tray::{Tray, TrayCommand},
     ui::calibrate::{CalibrateEvent, CalibrateView, validate_context},
+    ui::regex_menu::{RegexMenu, RegexMenuEvent},
     ui::search_menu::{SearchMenu, SearchMenuEvent, rows_for},
     ui::slot_screen::{SlotScreen, SlotScreenEvent},
     ui::toast::ToastEvent,
@@ -261,7 +263,8 @@ fn copy_notice_pump(
         }
     })
 }
-/// HWND order: guide, debug, toast, search, calibration, slots.
+/// HWND order: guide, debug, toast, search, calibration, slots, regex.
+#[allow(clippy::too_many_arguments)] // The inputs are the attachment and each panel's flags.
 pub fn panel_visibility(
     attached: bool,
     foreground: bool,
@@ -270,7 +273,8 @@ pub fn panel_visibility(
     menu_open: bool,
     calibrating: bool,
     slots_open: bool,
-) -> [bool; 6] {
+    regex_open: bool,
+) -> [bool; 7] {
     let visible = attached && foreground;
     [
         visible,
@@ -279,6 +283,7 @@ pub fn panel_visibility(
         visible && menu_open && !slots_open,
         visible && calibrating && !slots_open,
         visible && slots_open,
+        visible && regex_open,
     ]
 }
 
@@ -325,9 +330,7 @@ impl SlotOverlay {
             return false;
         }
         self.open = true;
-        menu.open = None;
-        menu.capture.clear();
-        paste.clear();
+        menu.invalidate(paste);
         true
     }
 
@@ -556,9 +559,10 @@ struct StartupFiles {
     copy_files: Option<CopyNoticeFiles>,
 }
 struct Windows {
-    hwnds: [Hwnd; 6],
+    hwnds: [Hwnd; 7],
     toast: WindowHandle<ToastView>,
     menu_rect: PhysicalRect,
+    regex_rect: PhysicalRect,
 }
 
 impl Windows {
@@ -574,6 +578,7 @@ impl Windows {
             3 => self.menu_rect,
             4 => client,
             5 => panel_rects(state, client)[3],
+            6 => self.regex_rect,
             _ => panel_rects(state, client)[index],
         };
         window::place(self.hwnds[index], rect);
@@ -613,7 +618,7 @@ struct Attached {
     game: Game,
     rect: PhysicalRect,
     scale: f32,
-    hook: Option<HookHandle>,
+    hook: Option<Rc<HookHandle>>,
     log: Option<LogReaderHandle>,
     pumps: Vec<Task<()>>,
     capture: Option<CaptureWorker>,
@@ -631,12 +636,14 @@ impl Attached {
 
     async fn stop(self, cx: &mut AsyncApp) {
         self.request_stop();
+        // The log pump only holds a Weak and uses it synchronously in the foreground.
+        let hook = self.hook.map(|hook| Rc::into_inner(hook).expect("게임 훅 단독 소유"));
         cx.background_executor()
             .spawn(async move {
                 if let Some(capture) = self.capture {
                     capture.stop();
                 }
-                if let Some(hook) = self.hook
+                if let Some(hook) = hook
                     && hook.join().is_err()
                 {
                     log::error!("훅 스레드 패닉");
@@ -668,6 +675,10 @@ enum MenuInput {
         event: SearchMenuEvent,
         generation: u64,
     },
+    Regex {
+        event: RegexMenuEvent,
+        generation: u64,
+    },
     Calibration {
         event: CalibrateEvent,
         generation: u64,
@@ -681,20 +692,16 @@ enum MenuInput {
         token: ImportToken,
         result: Result<ImportedPob, SlotImportError>,
     },
-    SearchReloaded(Result<(SearchStrings, TemplateUpdate), UiNotice>),
+    SearchReloaded(Result<SearchStrings, UiNotice>),
+    TemplatesReloaded(TemplateUpdate),
+    GuideReloadFailed,
     CopyNotices {
         outcome: Option<UiNotice>,
         notices: Vec<UiNotice>,
     },
 }
 
-fn clear_search(
-    paste: &mut PasteState,
-    windows: &Windows,
-    hook: Option<&HookHandle>,
-    cx: &mut AsyncApp,
-) {
-    paste.clear();
+fn reset_wheel(windows: &Windows, hook: Option<&HookHandle>, cx: &mut AsyncApp) {
     if let Some(hook) = hook {
         hook.set_mode(Mode::Default);
     }
@@ -721,8 +728,9 @@ struct CalibrationCapture {
     context: Result<CaptureContext, String>,
 }
 
-fn editor_blocks_omni(editor_open: bool, key: ActionKey) -> bool {
-    editor_open && matches!(key, ActionKey::Omni | ActionKey::Universal)
+/// Restore the input profile from the live slot's last processed log area.
+pub fn restore_omni_profile(session: &Session, set_profile: impl FnOnce(OmniProfile)) {
+    set_profile(omni::omni_profile(session.last_area(), &session.pack().names));
 }
 
 fn calibration_notice(text: impl Into<String>) -> UiNotice {
@@ -778,14 +786,17 @@ fn saved_at(time: SystemTime) -> String {
     format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
 }
 
+const MENU_WIDTH: u32 = 360;
+const MENU_HEIGHT: u32 = 480;
+
 fn menu_rect(client: PhysicalRect) -> PhysicalRect {
     let cursor = cursor_physical();
     clamp_into(
         PhysicalRect {
             x: cursor.map_or(client.x, |p| p.x).saturating_add(12),
             y: cursor.map_or(client.y, |p| p.y).saturating_add(12),
-            width: 360,
-            height: 480,
+            width: MENU_WIDTH,
+            height: MENU_HEIGHT,
         },
         client,
     )
@@ -866,6 +877,7 @@ fn log_pump(
     model: Entity<SessionModel>,
     rx: async_channel::Receiver<LogMessage>,
     notice_tx: async_channel::Sender<UiNotice>,
+    hook: Weak<HookHandle>,
 ) -> Task<()> {
     cx.spawn(async move |cx| {
         while let Ok(first) = rx.recv().await {
@@ -874,7 +886,13 @@ fn log_pump(
                 while let Some(next) = event {
                     match next {
                         LogMessage::Event(event) => {
+                            let area_logged = matches!(&event, LogEvent::AreaGenerated { .. });
                             model.session.apply_log(&event, tick_ms());
+                            if area_logged && let Some(hook) = hook.upgrade() {
+                                restore_omni_profile(&model.session, |profile| {
+                                    hook.set_omni_profile(profile)
+                                });
+                            }
                             let (max, display) = model.session.max_and_display();
                             log::info!(
                                 "log applied: max={max} display={display} area={}",
@@ -908,6 +926,39 @@ fn log_pump(
     })
 }
 
+async fn publish_search_reload(
+    menu_tx: &async_channel::Sender<MenuInput>,
+    search: SearchStrings,
+    load_templates: impl Future<Output = TemplateUpdate>,
+) -> bool {
+    // The coordinator drains this queue before Done. Do not wait for disk I/O
+    // to invalidate the old menu and paste selection.
+    if menu_tx.try_send(MenuInput::SearchReloaded(Ok(search))).is_err() {
+        return false;
+    }
+    let update = load_templates.await;
+    menu_tx.try_send(MenuInput::TemplatesReloaded(update)).is_ok()
+}
+
+fn apply_search_reload(
+    menu: &mut MenuState,
+    paste: &mut PasteState,
+    search: &mut SearchStrings,
+    result: Result<SearchStrings, UiNotice>,
+) -> UiNotice {
+    menu.invalidate(paste);
+    match result {
+        Ok(loaded) => {
+            *search = loaded;
+            UiNotice::new("search-reload", "검색 문자열을 다시 읽었습니다")
+        }
+        Err(notice) => {
+            log::warn!("{}", notice.text);
+            notice
+        }
+    }
+}
+
 fn watch_pump(
     cx: &mut App,
     model: Entity<SessionModel>,
@@ -921,26 +972,29 @@ fn watch_pump(
         while let Ok(result) = rx.recv().await {
             let notice = match result {
                 WatchResult::Guide(result) => {
-                    let notice = model.update(cx, |model, cx| {
+                    let (notice, applied) = model.update(cx, |model, cx| {
+                        let generation = model.session.view_generation();
                         let notice = watch::apply_guide_reload(&mut model.session, result);
+                        let applied = model.session.view_generation() != generation;
                         cx.notify();
-                        notice
+                        (notice, applied)
                     });
+                    if !applied && menu_tx.try_send(MenuInput::GuideReloadFailed).is_err() {
+                        break;
+                    }
                     if let Some(tx) = &copy_tx {
                         let _ = tx.try_send(CopyNoticeInput::Recheck);
                     }
                     notice
                 }
                 WatchResult::SearchStrings(Ok(search)) => {
-                    let templates = Arc::clone(&templates);
-                    let update = cx
-                        .background_executor()
-                        .spawn(async move { templates.reload_templates() })
-                        .await;
-                    if menu_tx
-                        .try_send(MenuInput::SearchReloaded(Ok((search, update))))
-                        .is_err()
-                    {
+                    let load_templates = async {
+                        let templates = Arc::clone(&templates);
+                        cx.background_executor()
+                            .spawn(async move { templates.reload_templates() })
+                            .await
+                    };
+                    if !publish_search_reload(&menu_tx, search, load_templates).await {
                         break;
                     }
                     continue;
@@ -1035,6 +1089,32 @@ fn start(
             SlotScreen::new(model.clone(), cx)
         })?;
     let slot_view = slot_entity.expect("슬롯 화면 엔티티");
+    let mut regex_entity = None;
+    let regex_initial = PhysicalRect {
+        width: MENU_WIDTH,
+        height: MENU_HEIGHT,
+        ..initial
+    };
+    let (_, regex_hwnd) = open_overlay(
+        cx,
+        WindowMode::Interactive,
+        regex_initial,
+        1.0,
+        false,
+        |_, cx| {
+            regex_entity = Some(cx.entity());
+            RegexMenu::default()
+        },
+    )?;
+    let regex_menu = regex_entity.expect("정규식 메뉴 엔티티");
+    let regex_tx = menu_tx.clone();
+    let regex_epoch = foreground_epoch.clone();
+    let regex_subscription = cx.subscribe(&regex_menu, move |_, event: &RegexMenuEvent, _| {
+        let _ = regex_tx.try_send(MenuInput::Regex {
+            event: *event,
+            generation: regex_epoch.current(),
+        });
+    });
     let (worker, outcomes) = PasteWorker::start(Win32Backend, settings.timing.paste_delay_ms);
     worker.set_foreground(false);
     let worker = Rc::new(worker);
@@ -1046,9 +1126,11 @@ fn start(
             menu_hwnd,
             calibrate_hwnd,
             slot_hwnd,
+            regex_hwnd,
         ],
         toast,
         menu_rect: initial,
+        regex_rect: initial,
     };
     let (done_tx, done_rx) = async_channel::unbounded();
     let queue = Rc::new(RefCell::new(Some(SaveQueue::start(done_tx))));
@@ -1086,6 +1168,7 @@ fn start(
     let ui_slots = Rc::clone(&slots);
     let slot_model = model.clone();
     let slot_pack = Arc::clone(model.read(cx).session.pack());
+    let regex_pack = Arc::clone(&slot_pack);
     let slot_tx = menu_tx.clone();
     let slot_notices = notice_tx.clone();
     let slot_subscription = cx.subscribe(&slot_view, move |_, event: &SlotScreenEvent, cx| {
@@ -1137,6 +1220,7 @@ fn start(
         let _menu_subscription = menu_subscription;
         let _calibrate_subscription = calibrate_subscription;
         let _slot_subscription = slot_subscription;
+        let _regex_subscription = regex_subscription;
         let _toast_subscription = toast_subscription;
         let mut menu_state = MenuState::default();
         let mut paste_state = PasteState::default();
@@ -1149,13 +1233,12 @@ fn start(
         let mut calibration_context: Option<Result<CaptureContext, String>> = None;
         let mut calibration_id = 0;
         let mut calibration_save: Option<Task<()>> = None;
-        let mut shown = [false; 6];
+        let mut shown = [false; 7];
         let mut debug = settings.debug.panel;
         let mut paused = false;
         let mut next_search = Instant::now();
         let mut next_check = Instant::now();
         let mut next_stats = Instant::now();
-        let mut view_generation = model.read_with(cx, |model, _| model.session.view_generation());
         for notice in startup_notices {
             push_notice(&windows, notice, cx);
         }
@@ -1197,10 +1280,9 @@ fn start(
                             worker.set_foreground(
                                 model.read_with(cx, |model, _| model.debug.game_foreground),
                             );
-                            clear_search(
-                                &mut paste_state,
+                            reset_wheel(
                                 &windows,
-                                attached.as_ref().and_then(|current| current.hook.as_ref()),
+                                attached.as_ref().and_then(|current| current.hook.as_deref()),
                                 cx,
                             );
                             detect_context = None;
@@ -1253,14 +1335,12 @@ fn start(
                 }
                 model.update(cx, |model, _| slots.borrow_mut().close(&mut model.session));
                 worker.set_foreground(false);
-                clear_search(
-                    &mut paste_state,
+                menu_state.invalidate(&mut paste_state);
+                reset_wheel(
                     &windows,
-                    attached.as_ref().and_then(|a| a.hook.as_ref()),
+                    attached.as_ref().and_then(|a| a.hook.as_deref()),
                     cx,
                 );
-                menu_state.capture.clear();
-                menu_state.open.take();
                 pending_calibration.take();
                 calibration_context.take();
                 calibrate.update(cx, |view, cx| view.clear(cx));
@@ -1345,22 +1425,6 @@ fn start(
                     );
                 }
             }
-            let generation = model.read_with(cx, |model, _| model.session.view_generation());
-            if view_generation != generation {
-                view_generation = generation;
-                foreground_epoch.foreground(false);
-                clear_search(
-                    &mut paste_state,
-                    &windows,
-                    attached.as_ref().and_then(|a| a.hook.as_ref()),
-                    cx,
-                );
-                menu_state.open = None;
-                menu_state.capture.clear();
-                pending_calibration = None;
-                calibration_context = None;
-                calibrate.update(cx, |view, cx| view.clear(cx));
-            }
             while let Ok(notice) = notice_rx.try_recv() {
                 push_notice(&windows, notice, cx);
             }
@@ -1370,7 +1434,7 @@ fn start(
                 let current = attached.as_mut().expect("attached");
                 if !game::is_alive(&current.game) {
                     windows.hide();
-                    shown = [false; 6];
+                    shown = [false; 7];
                     worker.set_foreground(false);
                     worker.set_target(None);
                     if menu_state.capture.pending_id().is_some() {
@@ -1383,13 +1447,13 @@ fn start(
                             cx,
                         );
                     }
-                    menu_state.capture.clear();
+                    menu_state.invalidate(&mut paste_state);
                     capture_rx = None;
-                    menu_state.open = None;
                     pending_calibration = None;
                     calibration_context = None;
                     calibrate.update(cx, |view, cx| view.clear(cx));
-                    clear_search(&mut paste_state, &windows, current.hook.as_ref(), cx);
+                    regex_menu.update(cx, |view, cx| view.clear(cx));
+                    reset_wheel(&windows, current.hook.as_deref(), cx);
                     model.update(cx, |model, cx| {
                         slots.borrow_mut().close(&mut model.session);
                         model.debug.game_foreground = false;
@@ -1430,6 +1494,12 @@ fn start(
                             }
                         }
                         cx.update(|cx| windows.place(cx, &app_state.value, rect));
+                        if menu_state.regex.is_some() {
+                            windows.regex_rect = menu_rect(rect);
+                            if shown[6] {
+                                cx.update(|cx| request_place(cx, regex_hwnd, windows.regex_rect));
+                            }
+                        }
                         current.rect = rect;
                         current.scale = scale;
                         log::info!("game placement rect={rect:?} scale={scale}");
@@ -1478,7 +1548,12 @@ fn start(
                         ) {
                             Ok((hook, rx)) => {
                                 hook.set_debug(debug);
-                                current.hook = Some(hook);
+                                model.read_with(cx, |model, _| {
+                                    restore_omni_profile(&model.session, |profile| {
+                                        hook.set_omni_profile(profile)
+                                    });
+                                });
+                                current.hook = Some(Rc::new(hook));
                                 current.pumps.push(cx.update(|cx| {
                                     hook_pump(
                                         cx,
@@ -1509,9 +1584,10 @@ fn start(
                         Ok(reader) => {
                             reader.set_paused(paused);
                             current.log = Some(reader);
-                            current.pumps.push(
-                                cx.update(|cx| log_pump(cx, model.clone(), rx, notice_tx.clone())),
-                            );
+                            let hook = current.hook.as_ref().map(Rc::downgrade).unwrap_or_default();
+                            current.pumps.push(cx.update(|cx| {
+                                log_pump(cx, model.clone(), rx, notice_tx.clone(), hook)
+                            }));
                         }
                         Err(error) => push_notice(
                             &windows,
@@ -1550,8 +1626,20 @@ fn start(
                     next_check = now + Duration::from_millis(250);
                 }
             }
-            while let Ok(event) = menu_rx.try_recv() {
-                let hook = attached.as_ref().and_then(|a| a.hook.as_ref());
+            loop {
+                let hook = attached.as_ref().and_then(|a| a.hook.as_deref());
+                // A slot import can change the session while this queue is drained.
+                // Observe the generation before each event and before reading Done.
+                let generation = model.read_with(cx, |model, _| model.session.view_generation());
+                if menu_state.sync_view_generation(&mut paste_state, generation) {
+                    reset_wheel(&windows, hook, cx);
+                    pending_calibration = None;
+                    calibration_context = None;
+                    calibrate.update(cx, |view, cx| view.clear(cx));
+                }
+                let Ok(event) = menu_rx.try_recv() else {
+                    break;
+                };
                 let effect = match event {
                     MenuInput::SlotImport { token, result } => {
                         let stamp = saved_at(SystemTime::now());
@@ -1581,25 +1669,31 @@ fn start(
                         }
                         continue;
                     }
-                    MenuInput::SearchReloaded(Ok((loaded, update))) => {
-                        menu_state.open = None;
-                        menu_state.capture.clear();
+                    reload @ (MenuInput::SearchReloaded(_) | MenuInput::GuideReloadFailed) => {
+                        if let MenuInput::SearchReloaded(result) = reload {
+                            let notice = apply_search_reload(
+                                &mut menu_state,
+                                &mut paste_state,
+                                &mut search,
+                                result,
+                            );
+                            push_notice(&windows, notice, cx);
+                        } else {
+                            menu_state.invalidate(&mut paste_state);
+                        }
                         pending_calibration = None;
-                        clear_search(&mut paste_state, &windows, hook, cx);
-                        search = loaded;
+                        foreground_epoch.foreground(false);
+                        worker.set_foreground(false);
+                        worker.set_foreground(
+                            model.read_with(cx, |model, _| model.debug.game_foreground),
+                        );
+                        reset_wheel(&windows, hook, cx);
+                        continue;
+                    }
+                    MenuInput::TemplatesReloaded(update) => {
                         for notice in template_revision.apply(update, &mut templates) {
                             push_notice(&windows, notice, cx);
                         }
-                        push_notice(
-                            &windows,
-                            UiNotice::new("search-reload", "검색 문자열을 다시 읽었습니다"),
-                            cx,
-                        );
-                        continue;
-                    }
-                    MenuInput::SearchReloaded(Err(notice)) => {
-                        log::warn!("{}", notice.text);
-                        push_notice(&windows, notice, cx);
                         continue;
                     }
                     MenuInput::Hook {
@@ -1613,10 +1707,11 @@ fn start(
                             &search,
                             || unreachable!(),
                             &templates,
+                            false,
                         );
                         pending_calibration = None;
                         calibrate.update(cx, |view, cx| view.end_drag(cx));
-                        clear_search(&mut paste_state, &windows, hook, cx);
+                        reset_wheel(&windows, hook, cx);
                         continue;
                     }
                     MenuInput::Hook {
@@ -1630,8 +1725,9 @@ fn start(
                             &search,
                             || unreachable!(),
                             &templates,
+                            false,
                         );
-                        clear_search(&mut paste_state, &windows, None, cx);
+                        reset_wheel(&windows, None, cx);
                         continue;
                     }
                     MenuInput::Hook {
@@ -1641,12 +1737,6 @@ fn start(
                         && foreground_epoch.accepts(generation)
                         && model.read_with(cx, |model, _| model.debug.game_foreground) =>
                     {
-                        if editor_blocks_omni(
-                            calibration_context.is_some() || slots.borrow().is_open(),
-                            action.key,
-                        ) {
-                            continue;
-                        }
                         let effect = omni::on_hook_event(
                             &mut menu_state,
                             &mut paste_state,
@@ -1666,15 +1756,13 @@ fn start(
                                 Ok(context)
                             },
                             &templates,
+                            pending_calibration.is_some()
+                                || calibration_context.is_some()
+                                || slots.borrow().is_open(),
                         );
-                        if action.phase == ActionPhase::Press
-                            && matches!(
-                                action.key,
-                                exile_core::input::ActionKey::Omni
-                                    | exile_core::input::ActionKey::Universal
-                            )
-                        {
-                            clear_search(&mut paste_state, &windows, hook, cx);
+                        if !matches!(effect, MenuEffect::None) {
+                            paste_state.clear();
+                            reset_wheel(&windows, hook, cx);
                         }
                         effect
                     }
@@ -1706,18 +1794,29 @@ fn start(
                         menu_state.open = None;
                         continue;
                     }
+                    MenuInput::Regex { event, generation }
+                        if attached.is_some()
+                            && foreground_epoch.accepts(generation)
+                            && !slots.borrow().is_open()
+                            && model.read_with(cx, |model, _| model.debug.game_foreground) =>
+                    {
+                        let request = menu_state.on_regex_event(event, &mut paste_state);
+                        submit_search(request, &worker, &windows, cx);
+                        continue;
+                    }
                     MenuInput::Hook {
                         event: HookEvent::Mouse(exile_platform::hook::MouseEvent::Wheel { up }),
                         generation,
                     } if foreground_epoch.accepts(generation) && !slots.borrow().is_open() => {
-                        submit_search(paste_state.step(&search, up), &worker, &windows, cx);
+                        submit_search(paste_state.step(up), &worker, &windows, cx);
                         continue;
                     }
                     MenuInput::Ui {
                         event: SearchMenuEvent::Calibrate,
                         generation,
                     } if foreground_epoch.accepts(generation) && !slots.borrow().is_open() => {
-                        clear_search(&mut paste_state, &windows, hook, cx);
+                        menu_state.invalidate(&mut paste_state);
+                        reset_wheel(&windows, hook, cx);
                         if calibration_context.is_none() {
                             match start_calibration(
                                 attached.as_ref(),
@@ -1934,18 +2033,41 @@ fn start(
                 };
                 match effect {
                     MenuEffect::Open(request) => {
-                        clear_search(&mut paste_state, &windows, hook, cx);
                         windows.menu_rect = menu_rect(attached.as_ref().expect("연결").rect);
                         cx.update(|cx| request_place(cx, menu_hwnd, windows.menu_rect));
                         menu.update(cx, |view, cx| {
                             view.set_rows(rows_for(&request, &search), cx)
                         });
                     }
+                    MenuEffect::OpenRegex => {
+                        let result = model.read_with(cx, |model, _| {
+                            menu_state.open_regex(&model.session)
+                        });
+                        match result {
+                            Ok(()) => {
+                                windows.regex_rect =
+                                    menu_rect(attached.as_ref().expect("연결").rect);
+                                if shown[6] {
+                                    cx.update(|cx| {
+                                        request_place(cx, regex_hwnd, windows.regex_rect);
+                                    });
+                                }
+                                let state = menu_state.regex.as_ref().expect("열린 정규식 메뉴");
+                                regex_menu.update(cx, |view, cx| {
+                                    view.set_menu(state, &regex_pack, cx);
+                                });
+                            }
+                            Err(error) => push_notice(
+                                &windows,
+                                UiNotice::new("regex", error.to_string()),
+                                cx,
+                            ),
+                        }
+                    }
                     MenuEffect::PasteNow {
                         list_id,
                         entry_index,
                     } => {
-                        clear_search(&mut paste_state, &windows, hook, cx);
                         submit_search(
                             paste_state.pick(&search, &list_id, entry_index),
                             &worker,
@@ -1988,9 +2110,9 @@ fn start(
             }
             while let Ok(outcome) = outcomes.try_recv() {
                 let was_wheel = paste_state.wheel.is_some();
-                if let Some(notice) = paste_state.outcome(outcome, &search) {
+                if let Some(notice) = paste_state.outcome(outcome) {
                     if !was_wheel && paste_state.wheel.is_some() {
-                        if let Some(hook) = attached.as_ref().and_then(|a| a.hook.as_ref()) {
+                        if let Some(hook) = attached.as_ref().and_then(|a| a.hook.as_deref()) {
                             hook.set_mode(Mode::Wheel);
                         } else {
                             paste_state.clear();
@@ -2014,10 +2136,11 @@ fn start(
                 menu_state.open.is_some(),
                 calibration_context.is_some(),
                 slots.borrow().is_open(),
+                menu_state.regex.is_some(),
             );
             // 편집 화면 위에서도 알림을 읽을 수 있도록 알림을 마지막에 올린다.
-            let raise_toast = desired[2] && ((desired[4] && !shown[4]) || (desired[5] && !shown[5]));
-            for index in [0, 1, 3, 4, 5, 2] {
+            let raise_toast = desired[2] && [4, 5, 6].into_iter().any(|i| desired[i] && !shown[i]);
+            for index in [0, 1, 3, 4, 5, 6, 2] {
                 let visible = desired[index];
                 if visible == shown[index] && !(index == 2 && raise_toast) {
                     continue;
@@ -2029,6 +2152,9 @@ fn start(
                     windows.show_panel(index, &app_state.value, current.rect, current.scale);
                 } else {
                     window::hide(windows.hwnds[index]);
+                    if index == 6 {
+                        regex_menu.update(cx, |view, cx| view.clear(cx));
+                    }
                 }
                 shown[index] = visible;
             }
@@ -2092,6 +2218,65 @@ mod tests {
         geometry::PhysicalRect,
         state::{AppState, RectJson},
     };
+
+    #[test]
+    fn search_reload_invalidates_pending_paste_before_templates_finish() {
+        use futures::{FutureExt as _, channel::oneshot};
+
+        let parse = |name| {
+            SearchStrings::parse(
+                Path::new("synthetic-search.toml"),
+                &format!(
+                    "[[list]]\nid = \"universal\"\nname = \"{name}\"\n\
+                     [[list.entry]]\nname = \"검색\"\nstrings = [\"x\"]\n"
+                ),
+            )
+            .unwrap()
+        };
+        let mut search = parse("이전");
+        let mut paste = PasteState::default();
+        let pending = paste
+            .pick_generated("상인 정규식".into(), vec!["^x$".into(), "^y$".into()])
+            .unwrap()
+            .unwrap();
+        let mut menu = MenuState::default();
+        menu.open = Some(omni::MenuRequest::Universal);
+        let (send, events) = async_channel::unbounded();
+        let (release, held) = oneshot::channel();
+        let mut publication = pin!(publish_search_reload(&send, parse("새 목록"), async {
+            held.await.unwrap();
+            TemplateStore::new(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests"))
+                .reload_templates()
+        }));
+
+        assert!(publication.as_mut().now_or_never().is_none());
+        let MenuInput::SearchReloaded(result) = events.try_recv().expect("list before templates")
+        else {
+            panic!("expected immediate search reload");
+        };
+        let notice = apply_search_reload(&mut menu, &mut paste, &mut search, result);
+        assert_eq!(notice.key, "search-reload");
+        assert_eq!(search.lists[0].name, "새 목록");
+        assert!(menu.open.is_none());
+        assert!(paste.pending_id().is_none());
+        assert!(
+            paste
+                .outcome(crate::paste::PasteOutcome::Done {
+                    id: pending.id,
+                    restored: true,
+                })
+                .is_none()
+        );
+        assert!(paste.wheel.is_none());
+        assert!(events.is_empty(), "template refresh is still pending");
+
+        release.send(()).unwrap();
+        assert_eq!(publication.as_mut().now_or_never(), Some(true));
+        assert!(matches!(
+            events.try_recv(),
+            Ok(MenuInput::TemplatesReloaded(_))
+        ));
+    }
 
     #[test]
     fn confirmed_slot_edit_cancels_only_its_stale_import() {
@@ -2301,26 +2486,50 @@ mod tests {
     #[test]
     fn calibrate_requires_attachment_and_foreground() {
         assert_eq!(
-            panel_visibility(false, true, false, false, false, true, false),
-            [false; 6]
+            panel_visibility(false, true, false, false, false, true, false, false),
+            [false; 7]
         );
         assert_eq!(
-            panel_visibility(true, false, false, false, false, true, false),
-            [false; 6]
+            panel_visibility(true, false, false, false, false, true, false, false),
+            [false; 7]
         );
         assert_eq!(
-            panel_visibility(true, true, false, false, false, true, false),
-            [true, false, false, false, true, false]
+            panel_visibility(true, true, false, false, false, true, false, false),
+            [true, false, false, false, true, false, false]
         );
-        assert!(!panel_visibility(true, true, false, false, false, false, false)[4]);
+        assert!(!panel_visibility(true, true, false, false, false, false, false, false)[4]);
     }
 
     #[test]
     fn calibration_ignores_omni_and_universal() {
-        use exile_core::input::ActionKey;
-        assert!(editor_blocks_omni(true, ActionKey::Omni));
-        assert!(editor_blocks_omni(true, ActionKey::Universal));
-        assert!(!editor_blocks_omni(false, ActionKey::Omni));
+        use exile_core::input::{Action, ActionKey, ActionPhase};
+
+        let mut menu = MenuState::default();
+        let mut paste = PasteState::default();
+        let search = SearchStrings { lists: vec![] };
+        let templates = TemplateCache::default();
+        for (key, editor_open) in [
+            (ActionKey::Omni, true),
+            (ActionKey::Universal, true),
+            (ActionKey::Omni, false),
+        ] {
+            let effect = omni::on_hook_event(
+                &mut menu,
+                &mut paste,
+                HookEvent::Action(Action {
+                    key,
+                    phase: ActionPhase::Press,
+                }),
+                &search,
+                || {
+                    assert!(!editor_open, "보정 중에는 캡처하지 않는다");
+                    Err("HDR".into())
+                },
+                &templates,
+                editor_open,
+            );
+            assert_eq!(matches!(effect, MenuEffect::None), editor_open);
+        }
     }
 
     #[test]
@@ -2388,20 +2597,20 @@ mod tests {
     #[test]
     fn menu_requires_attachment_and_foreground() {
         assert_eq!(
-            panel_visibility(false, true, true, true, true, false, false),
-            [false; 6]
+            panel_visibility(false, true, true, true, true, false, false, false),
+            [false; 7]
         );
         assert_eq!(
-            panel_visibility(true, false, true, true, true, false, false),
-            [false; 6]
+            panel_visibility(true, false, true, true, true, false, false, false),
+            [false; 7]
         );
         assert_eq!(
-            panel_visibility(true, true, false, false, true, false, false),
-            [true, false, false, true, false, false]
+            panel_visibility(true, true, false, false, true, false, false, false),
+            [true, false, false, true, false, false, false]
         );
         assert_eq!(
-            panel_visibility(true, true, false, false, false, false, false),
-            [true, false, false, false, false, false]
+            panel_visibility(true, true, false, false, false, false, false, false),
+            [true, false, false, false, false, false, false]
         );
     }
 
@@ -2430,17 +2639,17 @@ mod tests {
                 false,
                 true,
                 true,
-                [false; 6],
+                [false; 7],
             ),
-            (false, true, true, true, [false; 6]),
-            (true, false, true, true, [false; 6]),
-            (true, true, false, false, [true, false, false, false, false, false]),
-            (true, true, true, false, [true, true, false, false, false, false]),
-            (true, true, false, true, [true, false, true, false, false, false]),
-            (true, true, true, true, [true, true, true, false, false, false]),
+            (false, true, true, true, [false; 7]),
+            (true, false, true, true, [false; 7]),
+            (true, true, false, false, [true, false, false, false, false, false, false]),
+            (true, true, true, false, [true, true, false, false, false, false, false]),
+            (true, true, false, true, [true, false, true, false, false, false, false]),
+            (true, true, true, true, [true, true, true, false, false, false, false]),
         ] {
             assert_eq!(
-                panel_visibility(attached, foreground, debug, nonempty, false, false, false),
+                panel_visibility(attached, foreground, debug, nonempty, false, false, false, false),
                 expected,
                 "attached={attached} foreground={foreground} debug={debug} nonempty={nonempty}"
             );

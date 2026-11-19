@@ -2,16 +2,20 @@
 use crate::{
     calibration_store::{Template, load_templates, save_template},
     capture_worker::{CaptureResult, DetectTarget},
-    paste::{PasteOutcome, PasteRequest, WheelSession},
-    session::UiNotice,
+    paste::{PasteOutcome, PasteRequest, PasteSelection, WheelSession},
+    session::{Session, UiNotice},
+    ui::regex_menu::{RegexMenuEvent, RegexMenuState},
 };
 use exile_core::{
+    acquire::BuildPlan,
     datapack::{Names, is_hideout},
     detect::{CalibrationEntry, CaptureContext, Image},
     ids::AreaId,
     input::{Action, ActionKey, ActionPhase, OmniProfile},
+    regex::RegexError,
     search_strings::{
-        Cursor, DEFAULT_SEARCH_STRINGS_TOML, PASSIVE_TREE_ID, SearchStrings, UNIVERSAL_ID,
+        Cursor, DEFAULT_SEARCH_STRINGS_TOML, Entry, EntryBody, PASSIVE_TREE_ID, SearchStrings, TooLong,
+        UNIVERSAL_ID,
     },
 };
 use std::{
@@ -43,12 +47,15 @@ pub enum MenuRequest {
 #[derive(Default)]
 pub struct MenuState {
     pub open: Option<MenuRequest>,
+    pub regex: Option<RegexMenuState>,
     pub capture: CaptureState,
     notices: Vec<UiNotice>,
+    next_regex_generation: u64,
 }
 pub enum MenuEffect {
     None,
     Open(MenuRequest),
+    OpenRegex,
     Close,
     PasteNow {
         list_id: String,
@@ -153,6 +160,55 @@ impl MenuState {
     pub fn take_notices(&mut self) -> Vec<UiNotice> {
         std::mem::take(&mut self.notices)
     }
+
+    pub fn open_regex(&mut self, session: &Session) -> Result<(), RegexError> {
+        self.next_regex_generation += 1;
+        let empty = BuildPlan::default();
+        self.regex = Some(RegexMenuState::for_plan(
+            session.displayed_act(),
+            session.active_plan().unwrap_or(&empty),
+            session.pack(),
+            self.next_regex_generation,
+        )?);
+        Ok(())
+    }
+
+    pub fn on_regex_event(
+        &mut self,
+        event: RegexMenuEvent,
+        paste: &mut PasteState,
+    ) -> Option<Result<PasteRequest, UiNotice>> {
+        match event {
+            RegexMenuEvent::Close => {
+                self.regex = None;
+                None
+            }
+            RegexMenuEvent::Paste { generation } => {
+                let menu = self.regex.as_ref()?;
+                if menu.generation != generation || menu.patterns.is_empty() {
+                    return None;
+                }
+                let menu = self.regex.take().expect("선택한 정규식 메뉴");
+                paste.pick_generated(format!("{}막 상인 정규식", menu.act), menu.patterns)
+            }
+        }
+    }
+
+    pub fn sync_view_generation(&mut self, paste: &mut PasteState, generation: u64) -> bool {
+        if paste.view_generation == generation {
+            return false;
+        }
+        paste.view_generation = generation;
+        self.invalidate(paste);
+        true
+    }
+
+    pub(crate) fn invalidate(&mut self, paste: &mut PasteState) {
+        self.open = None;
+        self.regex = None;
+        self.capture.clear();
+        paste.clear();
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -214,11 +270,15 @@ pub fn on_action(
     context: impl FnOnce() -> Result<CaptureContext, String>,
     templates: &TemplateCache,
 ) -> MenuEffect {
-    if action.phase != ActionPhase::Press {
-        return MenuEffect::None;
-    }
-    match action.key {
-        ActionKey::Omni => {
+    match (action.key, action.phase) {
+        (ActionKey::Omni, ActionPhase::Long) => {
+            state.capture.clear();
+            state.open = None;
+            state.regex = None;
+            MenuEffect::OpenRegex
+        }
+        (ActionKey::Omni, ActionPhase::Press | ActionPhase::Short) => {
+            state.regex = None;
             state.capture.clear();
             if state.open.take().is_some() {
                 return MenuEffect::Close;
@@ -251,7 +311,8 @@ pub fn on_action(
             }
             MenuEffect::Detect { targets, invalid }
         }
-        ActionKey::Universal => {
+        (ActionKey::Universal, ActionPhase::Press) => {
+            state.regex = None;
             state.capture.clear();
             if state.open == Some(MenuRequest::Universal) {
                 state.open = None;
@@ -286,15 +347,17 @@ pub fn on_hook_event(
     search: &SearchStrings,
     context: impl FnOnce() -> Result<CaptureContext, String>,
     templates: &TemplateCache,
+    editor_open: bool,
 ) -> MenuEffect {
     match event {
         exile_platform::hook::HookEvent::Action(action) => {
+            if editor_open && matches!(action.key, ActionKey::Omni | ActionKey::Universal) {
+                return MenuEffect::None;
+            }
             on_action(state, action, search, context, templates)
         }
         exile_platform::hook::HookEvent::Foreground(false) => {
-            state.open = None;
-            state.capture.clear();
-            paste.clear();
+            state.invalidate(paste);
             MenuEffect::None
         }
         exile_platform::hook::HookEvent::ModeEnded(exile_core::input::Mode::Wheel) => {
@@ -457,13 +520,13 @@ pub fn reload_search_strings(path: &Path) -> Result<SearchStrings, UiNotice> {
 
 struct Pending {
     id: u64,
-    list_id: String,
-    entry_index: usize,
-    cursor: Cursor,
+    view_generation: u64,
+    snapshot: WheelSession,
 }
 #[derive(Default)]
 pub struct PasteState {
     next_id: u64,
+    view_generation: u64,
     pending: Option<Pending>,
     pub wheel: Option<WheelSession>,
 }
@@ -481,99 +544,117 @@ impl PasteState {
         list_id: &str,
         entry_index: usize,
     ) -> Option<Result<PasteRequest, UiNotice>> {
-        let entry = &search
-            .lists
-            .iter()
-            .find(|l| l.id == list_id)?
-            .entries
-            .get(entry_index)?;
+        let list = search.lists.iter().find(|list| list.id == list_id)?;
+        let entry = list.entries.get(entry_index)?;
         if !entry.enabled() {
             return None;
         }
-        Some(self.request(
-            search,
-            list_id,
-            entry_index,
-            entry.first(),
-            entry.render(entry.first()),
-        ))
+        let label = format!("{}/{}", list.name, entry.name);
+        let cursor = entry.first();
+        let text = match Self::validate_text(entry.render(cursor), &label) {
+            Ok(text) => text,
+            Err(notice) => return Some(Err(notice)),
+        };
+        Some(Ok(self.pick_snapshot(
+            PasteSelection {
+                label,
+                entry: entry.clone(),
+            },
+            cursor,
+            text,
+        )))
     }
-    fn request(
+    pub fn pick_generated(
         &mut self,
-        search: &SearchStrings,
-        list_id: &str,
-        entry_index: usize,
-        cursor: Cursor,
-        text: Result<String, exile_core::search_strings::TooLong>,
-    ) -> Result<PasteRequest, UiNotice> {
-        let list = search
-            .lists
-            .iter()
-            .find(|l| l.id == list_id)
-            .expect("선택한 목록");
-        let entry = &list.entries[entry_index];
-        let text = text.map_err(|e| {
+        label: String,
+        strings: Vec<String>,
+    ) -> Option<Result<PasteRequest, UiNotice>> {
+        if strings.is_empty() {
+            return None;
+        }
+        let entry = Entry {
+            name: label.clone(),
+            body: EntryBody::Strings(strings),
+        };
+        if !entry.enabled() {
+            return None;
+        }
+        let cursor = entry.first();
+        let text = match Self::validate_text(entry.render(cursor), &label) {
+            Ok(text) => text,
+            Err(notice) => return Some(Err(notice)),
+        };
+        Some(Ok(self.pick_snapshot(PasteSelection { label, entry }, cursor, text)))
+    }
+
+    fn validate_text(text: Result<String, TooLong>, label: &str) -> Result<String, UiNotice> {
+        text.map_err(|error| {
             UiNotice::new(
                 "paste",
-                format!(
-                    "{}/{}: 250자를 넘습니다({}자)",
-                    list.name, entry.name, e.chars
-                ),
+                format!("{label}: 250자를 넘습니다({}자)", error.chars),
             )
-        })?;
-        self.next_id += 1;
-        self.pending = Some(Pending {
-            id: self.next_id,
-            list_id: list_id.into(),
-            entry_index,
-            cursor,
-        });
-        Ok(PasteRequest {
-            id: self.next_id,
-            text,
-            label: format!("{}/{}", list.name, entry.name),
         })
     }
-    pub fn step(
+
+    fn pick_snapshot(
         &mut self,
-        search: &SearchStrings,
-        up: bool,
-    ) -> Option<Result<PasteRequest, UiNotice>> {
-        let wheel = self.wheel.as_mut()?;
-        let entry =
-            &search.lists.iter().find(|l| l.id == wheel.list_id)?.entries[wheel.entry_index];
-        let text = wheel.step(entry, up)?;
-        let (id, index, cursor) = (wheel.list_id.clone(), wheel.entry_index, wheel.cursor);
-        Some(self.request(search, &id, index, cursor, text))
+        selection: PasteSelection,
+        cursor: Cursor,
+        text: String,
+    ) -> PasteRequest {
+        self.wheel = None;
+        self.request(
+            WheelSession {
+                selection: Arc::new(selection),
+                cursor,
+            },
+            text,
+        )
     }
-    pub fn outcome(&mut self, outcome: PasteOutcome, search: &SearchStrings) -> Option<UiNotice> {
+
+    fn request(&mut self, snapshot: WheelSession, text: String) -> PasteRequest {
+        self.next_id += 1;
+        let id = self.next_id;
+        let label = snapshot.selection.label.clone();
+        self.pending = Some(Pending {
+            id,
+            view_generation: self.view_generation,
+            snapshot,
+        });
+        PasteRequest { id, text, label }
+    }
+
+    pub fn step(&mut self, up: bool) -> Option<Result<PasteRequest, UiNotice>> {
+        let wheel = self.wheel.as_mut()?;
+        let text = match Self::validate_text(wheel.step(up)?, &wheel.selection.label) {
+            Ok(text) => text,
+            Err(notice) => return Some(Err(notice)),
+        };
+        let snapshot = wheel.clone();
+        Some(Ok(self.request(snapshot, text)))
+    }
+    pub fn outcome(&mut self, outcome: PasteOutcome) -> Option<UiNotice> {
         let id = match &outcome {
             PasteOutcome::Done { id, .. }
             | PasteOutcome::ModifiersHeld { id }
             | PasteOutcome::Cancelled { id }
             | PasteOutcome::Failed { id, .. } => *id,
         };
-        if self.pending_id() != Some(id) {
+        let pending = self.pending.as_ref()?;
+        if pending.id != id || pending.view_generation != self.view_generation {
             return None;
         }
         let pending = self.pending.take().expect("최신 요청");
         match outcome {
             PasteOutcome::Done { .. } => {
-                let entry = &search
-                    .lists
-                    .iter()
-                    .find(|l| l.id == pending.list_id)?
-                    .entries[pending.entry_index];
+                let snapshot = pending.snapshot;
+                let entry = &snapshot.selection.entry;
                 if !entry.scrollable() {
                     return None;
                 }
-                let text = format!("{} {}", entry.name, entry.position_label(pending.cursor));
+                let text = format!("{} {}", entry.name, entry.position_label(snapshot.cursor));
                 if self.wheel.is_none() {
-                    self.wheel = Some(WheelSession {
-                        list_id: pending.list_id,
-                        entry_index: pending.entry_index,
-                        cursor: pending.cursor,
-                    });
+                    self.wheel = Some(snapshot);
                 }
                 Some(UiNotice::new("wheel", text))
             }
