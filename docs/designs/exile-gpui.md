@@ -66,7 +66,7 @@ v1 = Phase 0~5. G1~G8은 브리프 성공 기준 1~8을 옮긴 것이고, G9~G11
 *   **G7. 젬 획득 안내(성공 기준 7).** 고정 픽스처와 직업에 대해 PoB 젬의 퀘스트 보상(게임 표)과 상인 판매(Wiki)가 모두 해당 퀘스트 단계에 "보상 선택" 또는 "구매"로 나온다. 데이터가 없는 젬은 "획득처 미상"이다.
 *   **G8. PoB 가져오기(성공 기준 8).** 픽스처 목록(URL-safe base64, 패딩 유무, 공백 포함, 손상된 코드, 여러 스킬 세트와 트리 스펙, pobb.in 일반 링크와 사용자 링크, 없는 pobb.in 링크, 네트워크 끊김)을 모두 예상대로 해석하거나, 어디가 잘못됐는지 알려 주는 오류를 낸다.
 *   **G9. 데이터 팩 분리.** 실행 파일에 게임 데이터와 Wiki 데이터가 없다. 데이터 팩의 패치 번호가 로그 `Web root`의 패치 번호와 다르면 경고한다. 상인 판매 데이터는 별도 파일과 CC BY-NC-SA 3.0 고지를 가진다(D20, D21). `pack`은 상인 판매 JSON과 고지가 둘 다 있고 출처·라이선스·시각이 서로 맞을 때만 둘을 함께 포장하며, 한쪽만 있거나 맞지 않으면 배포물을 만들지 않는다. 둘 다 없는 가이드 전용 팩은 허용한다(§2.3, 75번).
-*   **G10. 외부 편집 후 다시 읽기.** 가이드와 `search_strings.toml`을 외부 편집기로 고치면 프로그램이 다시 읽는다. 가이드는 데이터 팩 빌드 때와 같은 검사 결과를 줄 번호와 함께 보이며 오류 때 직전 정상 내용을 유지한다.
+*   **G10. 외부 편집 후 다시 읽기.** 가이드와 `search_strings.toml`을 외부 편집기로 고치면 프로그램이 다시 읽는다. 가이드는 데이터 팩 빌드 때와 같은 검사기를 쓴다. 가이드와 검색 목록 모두 오류가 나면 파일·줄 번호를 알리고 직전 정상 내용을 유지한다(§3.7).
 *   **G11. 슬롯.** 슬롯은 최대 9개다. 슬롯을 바꿔도 각 슬롯의 PoB, 조건(밴딧, 리그 시작, 도서관), 스킬 세트 선택, 젬별 막 선택·Skip, 진행 위치, "획득함" 체크가 그대로 남는다. 요청 중 슬롯 선택·삭제·재가져오기가 다른 슬롯이나 새로 재사용한 번호를 덮어쓰지 않는다(§4).
 
 일회성 메시지는 "알림", 계속 보이는 패치 경고는 "경고 띠", 가이드 본문에 붙는 줄은 "안내"라고 부른다.
@@ -88,29 +88,29 @@ v1 = Phase 0~5. G1~G8은 브리프 성공 기준 1~8을 옮긴 것이고, G9~G11
 
 설계 단계 결정(브리프 "열린 결정(설계 단계)")은 [§0 결정 기록](#0-결정-기록)으로 옮겼다. 그중 소유자가 고른 것은 Q1, Q3, Q6, Q8 번호를 붙였다. 아래는 아직 남은 항목이다. 답이 나오면 이 목록에서 지운다.
 
+**Q9 답:** [P0-1](../phase0-results.md#p0-1-오버레이)이 통과해 GPUI `app` 방식을 채택했다. 실패 시 검토하기로 한 Win32 레이어드 창 + Direct2D/DirectWrite 대안은 시험 계획 이력으로 §11에 남긴다.
+
 **Q10 답(소유자, 2026-11-11):** Windows.Graphics.Capture(WGC)를 채택했다. 상인·패시브 트리 × HDR 끔·켬 네 조합을 측정했고, 창 단위라 다른 창이 게임을 덮어도 영향을 받지 않으며 OBS·Discord 공유에서 오버레이가 유지된다. 근거와 미확인 항목은 [Phase 0 결과 P0-3](../phase0-results.md#p0-3-캡처-4방식)을 따른다. Q10은 아래 열린 질문 목록에서 제거했다.
 
-**Phase 0 시험 결과로 정할 것(이 문서는 분기를 적고, UI 대체안을 고르면 Phase 1 전에 파일 계획을 개정한다)**
+**Q16 답:** [P0-1](../phase0-results.md#p0-1-오버레이)의 3840×2160·150%, 테두리 없는 전체 화면·DX12 환경에서 오버레이가 보이는 동안 독립 플립이 DWM 합성으로 바뀌고, 숨기면 약 1초 안에 독립 플립으로 돌아왔다. 평균 프레임 시간은 오버레이를 표시·숨김한 측정에서 0.005ms, 표시된 프레임만 보면 0.033ms 늘었다. 표시된 동안의 평균 표시 지연은 약 6.1ms 늘었다. 다른 환경으로 일반화하지 않는다.
 
-*   **Q9. UI 스택.** poe2-oracle 방식 GPUI가 통과하면 그대로, 실패하면 대체안(순수 Win32 레이어드 창 + Direct2D).
+**Q19 답:** 3.29.3.4의 보스 이름용 열은 `MonsterVarieties.Name`, 지역별 보스 참조 열은 `WorldAreas.Bosses_MonsterVarietiesKeys`다(`crates/datapack-build/src/tables.rs`). 젬 속성 열은 쓰지 않는다(§2.2, §12).
 
 **공개 전 또는 Phase 0에서 확인할 것(설계로 풀 수 없음)**
 
 *   **Q11. GGG 이용약관에 따른 게임 데이터 재배포**(D21) `[미검증]`.
 *   **Q12. GGG skilltree-export 재배포.** 저장소에 LICENSE 파일이 없다. D21은 트리 데이터를 데이터 팩에 넣기로 했으므로 Q11과 함께 확인한다 `[미검증]`.
-*   **Q13. 카카오 접속 주소(`poe.gdn.gamecdn.net`)와 국제판 CDN이 같은 데이터인지** `[미검증]`. Phase 0 추출 시험에서 1막 지역 이름으로 대조한다.
-*   **Q14. 사용자 환경에서 게임이 관리자 권한으로 도는지** `[미검증]`. Phase 0 훅 시험에서 확인한다.
+*   **Q13. 카카오 접속 주소(`poe.gdn.gamecdn.net`)와 국제판 CDN이 같은 데이터인지.** [P0-4](../phase0-results.md#p0-4-표-추출)에서 국제판 CDN 3.29.3.4의 1막 한국어 지역 이름 17개가 카카오 로그와 모두 일치했다. 두 CDN의 데이터 전체가 같은지는 [미검증]이다.
+*   **Q14. 사용자 환경에서 게임이 관리자 권한으로 도는지.** [P0-2](../phase0-results.md#p0-2-키-훅) 시험 환경에서는 게임과 앱이 모두 일반 권한으로 실행됐다. 다른 사용자 환경의 권한은 [미검증]이다.
 *   **Q15. 카카오 이용약관의 입력 자동화 규정** `[미검증]`. 설계는 "키 한 번에 동작 한 번"을 넘지 않게 한다.
 
 Q11·Q12·Q15에서 현재 계획이 허용되지 않거나 허용 여부를 확인하지 못하면, 결과가 나온 뒤 소유자가 공개 여부와 기능 범위를 다시 정한다. 그 결정 전에는 해당 계획으로 공개하지 않는다. 사용자 PC 빌드나 복사 전용 모드 같은 대체 경로는 미리 만들지 않는다.
 
-*   **Q16. 오버레이 창이 게임의 독립 플립 출력을 끊는지** `[미검증]`. Phase 0 PresentMon 측정으로 확인한다.
-*   **Q23. 카카오 다섯 자리 패치 번호와 국제판 번호의 대응** `[미검증]`. 세 로그의 `Web root` 번호는 `3.29.3.1.4`, `3.28.0.14.3`처럼 다섯 자리이고, 국제판 CDN은 `3.29.3.4`처럼 네 자리다. 대응을 모르면 x.y는 맞아도 핫픽스 알림(§2.5)이 패치마다 늘 뜬다. Q13과 함께 Phase 0 추출 시험에서 확인한다.
+*   **Q23. 카카오 다섯 자리 패치 번호와 국제판 번호의 대응** `[미검증]`. 세 로그의 `Web root` 번호는 `3.29.3.1.4`, `3.28.0.14.3`처럼 다섯 자리이고, 국제판 CDN은 `3.29.3.4`처럼 네 자리다. 대응을 모르면 x.y는 맞아도 핫픽스 알림(§2.5)이 패치마다 늘 뜬다. P0-4의 1막 지역 이름 대조(Q13)로는 이 대응을 확인하지 못했다.
 *   **Q17. 프로젝트 코드 라이선스.** 가져오는 코드는 MIT 또는 MIT OR Apache-2.0이다. 이 저장소의 코드 라이선스(MIT, Apache-2.0, 둘 다)는 소유자가 공개 전에 정한다. 데이터 라이선스와는 섞지 않는다(R4).
 
 **구현 중 확인할 것**
 
-*   **Q19. 보스 이름용 열.** `MonsterVarieties`의 이름 열과 `WorldAreas`의 보스 목록 열(§2.3 `names.json`의 몬스터 행을 고르는 데 씀)의 3.29.3.4 열 이름은 `[미검증]`. RePoE 데이터에는 지역마다 보스 목록이 있다(예: `1_1_1` → `Metadata/Monsters/ZombieBoss/ZombieBossHillockNormal`). 젬 속성 열은 쓰지 않기로 해서 확인하지 않는다(§2.2, §12).
 *   **Q20. 카카오 게임 창의 창 클래스와 제목** `[미검증]`. 설계는 프로세스 이름(`PathOfExile_KG.exe`, `PathOfExile_x64_KG.exe`)으로 찾으므로 창 클래스와 제목에 기대지 않는다.
 *   **Q21. 은신처 판별 열.** 설계는 "`Id`에 `Hideout`이 들어가면 은신처"로 판정한다(RePoE 데이터에서 146개가 맞음, 예: `PersonalHideout`, `HideoutBaths`). `WorldAreas`에 은신처 표시 열이 있으면 그 열로 바꾼다 `[미검증]`.
 *   **Q22. PoB가 클러스터 주얼 노드를 어떤 번호로 저장하는지** `[미검증]`. 제외 규칙 자체는 원본을 따른다: `data.json` 노드에 `expansionJewel.parent`가 있으면 뺀다(`modules/leveling tracker.ahk:2968`, §9.3). GGG `data.json`에 이 필드가 같은 이름으로 있는지도 함께 확인한다.
@@ -190,7 +190,7 @@ Q11·Q12·Q15에서 현재 계획이 허용되지 않거나 허용 여부를 확
 | Arcane Link 두 행 | 임의 매핑이나 예외 파일 변경 없이 미해결로 유지한다. unresolved 0을 뜻하지 않는다. | 소유자 결정, 2026-11-18 |
 | Phase 2B·3 게임 판정 | 판정을 유예하고 Phase 4를 착수한다. 유예 범위는 진행 순서 절의 "판정 구분"에 있고 계속 [미검증]이다. | 소유자 승인, 2026-11-17 |
 | 슬롯 형식 2와 선택 | 슬롯만 형식 2다(다른 상태 파일은 1). 젬 선택은 `{"act":N}` 또는 `{"skip":true}`이고 `skill_set_selection[i]`는 XML SkillSet 등장 순서의 위치다. | 계획 승인(소유자, 2026-11-17), §4 |
-| 젬 enabled·offer 충돌 | 선택 세트·묶음·개별 Gem의 `enabled`가 모두 true인 젬만 대상이다. 한 퀘스트 보상 offer는 젬 하나만 받고 겹치면 `GemId` 사전순으로 배정하며 나머지는 다음 후보로 보낸다. | 계획 승인(소유자, 2026-11-17), §3.5 |
+| 젬 enabled·offer 충돌 | 슬롯에서 선택한 스킬 세트의 활성 묶음에 든 활성 젬만 대상이다. 한 퀘스트 보상 offer는 젬 하나만 받고 겹치면 `GemId` 사전순으로 배정하며 나머지는 다음 후보로 보낸다. | 계획 승인(소유자, 2026-11-17), §3.5 |
 | 퀘스트 보상 offer 없는 구매 anchor | 팩에 보상 offer가 없는 퀘스트(예: `a6q4`)의 구매 줄은 가이드에서 `quest`가 그 퀘스트와 같은 기존 단계의 하위 줄로 붙이고, 여럿이면 가이드 순서의 첫 보이는 단계에 붙인다. 새 단계 `Id`·가짜 보상 offer는 만들지 않는다. offer가 있는 퀘스트는 첫 보상 offer 아래에 붙이는 기존 규칙을 유지하고, 보상 offer 용량·선택, optional 숨김/건너뜀(`reward_offers` 기준만), 페이지 수, `lookahead_steps`는 바꾸지 않는다. | 소유자 승인, 2026-11-20, §3.5 |
 | 요청 수명·저장 | 슬롯 번호별 epoch·import request·예약, 별도 view generation, 스냅샷의 슬롯 번호로 정하는 저장 경로, 같은 대기열로 직렬화하는 삭제. | 계획 승인(소유자, 2026-11-17), §4 |
 | 생성 정규식 소유권과 한국어 예외 | 휠은 선택 당시의 `Entry` 스냅샷 하나를 소유하고 합성 검색 목록을 만들지 않는다. 한국어 검색 예외는 선택적 팩 파일 `game/regex_ko.json`으로 전달하며 앱은 저장소의 예외 파일을 읽지 않는다. | 계획 승인(소유자, 2026-11-17), §12 |
@@ -283,7 +283,7 @@ flowchart LR
 `exile-leveling` 경로는 영어 문장에 `{enter|지역 Id}` 같은 조각을 끼운 텍스트다. 조각은 지역 이동이나 퀘스트 같은 뜻을 담는다. `#section`은 구간을 시작한다. `#ifdef 조건`부터 `#endif`까지는 그 조건이 참일 때만 읽고, `#ifndef`는 조건이 거짓일 때만 읽는다.
 
 2.  **`tools/extract routes`.** exile-leveling 해석기(`el:common/src/route-processing/`, TypeScript 7개 파일), 해석기가 읽는 JSON 8개(`el:common/src/data.ts:1-20`), 경로 원문 `common/data/routes/act-1.txt` … `act-10.txt`를 같은 고정 커밋에서 MIT 고지와 함께 `tools/extract/vendor/exile-leveling/`에 둔다. 체크아웃은 따로 받지 않는다. 데이터 팩에는 넣지 않는다. 리그가 바뀌면 이 사본을 새 커밋으로 바꾸고 `build.toml`의 `exile_leveling_commit`도 바꾼다.
-    *   해석기를 조건 조합 16개(`LEAGUE_START`, `LIBRARY` 있음/없음 × 밴딧 넷)마다 돌리고, 원문 줄 번호별로 결과를 모은다. 해석기가 줄 번호를 내주지 않으면 사본 `index.ts`에 줄 번호를 담는 최소 수정을 하고 `NOTICE.md`에 적는다 `[추정: 수정이 필요한지는 구현 때 확인]`.
+    *   해석기를 조건 조합 16개(`LEAGUE_START`, `LIBRARY` 있음/없음 × 밴딧 넷)마다 돌리고, 원문 줄 번호별로 결과를 모은다. 원본 해석기가 이 정보를 내주지 않아 사본 `index.ts`의 `push`가 단계와 하위 단계에 `sourceLine`(0부터 세는 원문 줄 번호)과 `areaAfter`(그 줄을 해석한 직후의 `state.currentAreaId`)를 기록하도록 수정했다. 변경 내역은 사본의 `NOTICE.md`에 있다.
     *   출력 `build/routes/act-N.json`은 `{ act, commit, lines: [ { line, kind: "step" | "sub", cond, parts, area_after } ] }`다. `cond`는 그 줄에 걸린 맨 위 조건 지시문 하나(`{ symbol, negate }` 또는 `null`), `parts`는 해석기가 낸 조각 목록(글자와 조각 객체) 그대로, `area_after`는 그 줄의 조각을 다 평가한 뒤의 현재 지역 `Id`다.
     *   `parts`는 원문 순서의 배열이다. 글자는 JSON 문자열이다. 조각은 `type`으로 구별한다. `kill`, `arena`, `quest_text`, `generic`은 `value: string`, `area`, `enter`, `logout`은 `areaId: string`, `waypoint_use`는 `srcAreaId`와 `dstAreaId`, `portal_use`는 `dstAreaId`, `quest`는 `questId`와 `rewardOffers: string[]`, `ascend`는 `version: string`, `crafting`은 `crafting_recipes: string[]`, `dir`은 `dirIndex: 0..7`을 가진다. `waypoint`, `waypoint_get`, `portal_set`, `trial`에는 추가 필드가 없다. 모든 지역 ID 필드는 문자열이다. 계약의 출처는 고정 커밋 `el:common/src/types.d.ts`의 `Fragments`와 `el:common/src/route-processing/fragment/index.ts`다. §3.6에서 지원하지 않는 `reward_quest`, `reward_vendor`, `copy`가 나오면 변환을 실패시킨다.
     *   한 줄이 여러 조합에서 평가되면 `parts`와 `area_after`가 모두 같아야 한다. 다르거나, 어떤 조합에서도 평가되지 않는 줄이 있으면 실패로 끝낸다.
@@ -366,7 +366,7 @@ datapack/
 }
 ```
 
-*   `files`에는 데이터 팩 안의 모든 파일과 해시가 들어간다. 프로그램은 시작할 때 이 해시를 검사하지 않는다. 우연한 손상은 JSON/TOML 읽기 오류로 드러나고, 서명이 없어서 의도적 변경은 해시로 막을 수 없기 때문이다. 이 해시는 가이드 사용자 사본의 원본 변경 알림(§3.7)에서 `base_hash`와 비교하는 데만 쓴다.
+*   `files`에는 `meta.json` 자체를 제외한 팩 파일 목록과 SHA-256 해시가 들어간다. 배포 산출물 대조와 `pack` 시험에 쓰며, 프로그램 시작이나 `datapack-build check`에서 해시를 검사하지 않는다. JSON/TOML 읽기 오류는 해시 검사와 별개이고, 서명이 없는 해시는 의도적 변경을 막지 못한다. 가이드 사용자 사본의 원본 변경 알림(§3.7)은 `files`를 쓰지 않고 팩의 가이드 파일 바이트에서 SHA-256을 직접 계산해 `base_hash`와 비교한다.
 *   `wiki_fetched_at`은 vendor 자료가 있으면 vendor JSON의 `fetched_at`과 같고 없으면 `null`이다. `files`에는 vendor 두 파일과 `game/regex_ko.json`(있을 때)도 들어간다.
 *   `format_version`이 실행 파일이 아는 것보다 새로우면 데이터 팩을 읽지 않고 알린다. 상태 JSON과 같은 규칙이다(§4).
 
@@ -648,7 +648,7 @@ id = "a1.strand"
 *   **저장**: 같은 폴더의 임시 파일에 쓴 뒤 원래 파일과 바꾼다. 저장 순서는 14번 `store.rs`에 둔다.
 *   UI가 현재 받은 동작을 모두 적용한 뒤 변경된 상태의 스냅샷을 파일마다 한 번 저장 요청한다. 같은 파일의 쓰기는 동시에 실행하지 않는다. 저장 중 새 요청이 오면 대기 스냅샷을 최신 것으로 바꾸고, 진행 중 쓰기가 끝난 뒤 이어서 저장한다. UI에 적용한 입력 동작은 합치거나 버리지 않는다. `guide_copies.json`은 전체 스냅샷으로 덮어쓰지 않고 기존 여러 프로세스 쓰기 규칙에 따라 작업 스레드에서 다시 읽고 자기 항목만 바꾼다. 저장 오류는 알리고 메모리 상태는 유지한다. 정상 종료는 새 입력을 중지하고 마지막 저장과 진행 중 클립보드 복원이 끝난 뒤 완료한다. 기다리는 동안 UI 스레드를 막지 않는다.
 *   **여러 프로세스 쓰기**: `state\guide_copies.json`만 CLI(`guide copy/reset`)와 앱(원본 변경 알림의 되돌리기·사본 유지)이 함께 쓴다. 둘 다 `store::update_atomic`으로 쓰기 직전에 파일을 다시 읽고 자기 파일 항목만 바꾼 뒤 원자 교체한다. **프로세스 간 잠금은 없다.** 같은 순간에 함께 쓰면 한쪽 항목 변경이 유실되어 원본 변경 알림이 빠지거나 남을 수 있다. 이 경합으로 사용자 가이드 파일이 유실되지는 않는다. 다른 상태 파일은 앱만 쓴다.
-*   **형식 버전**: 상태 JSON마다 `format_version`이 있다. v1은 형식 1을 읽는다. 형식을 올릴 때 필요한 이전 버전 변환을 함께 만든다. 더 새로운 버전이면 읽지 않고 알린다. JSON이 깨졌으면 `<파일>.broken-<시각>`으로 이름을 바꾸고 빈 상태로 시작하면서 알린다.
+*   **형식 버전**: 상태 JSON마다 `format_version`이 있다. `app.json`·`calibration.json`·`guide_copies.json`은 형식 1을 쓰고, 슬롯은 형식 2를 쓰되 형식 1도 변환해서 읽는다(아래 "형식 2"). 형식을 올릴 때 필요한 이전 버전 변환을 함께 만든다. 해당 파일의 지원 버전보다 새로우면 읽지 않고 알린다. JSON이 깨졌으면 `<파일>.broken-<시각>`으로 이름을 바꾸고 빈 상태로 시작하면서 알린다.
 *   새 형식 파일은 이름을 바꾸거나 덮어쓰거나 삭제하지 않는다. 해당 파일의 임시 기본 상태로 실행하되 그 경로는 읽기 전용으로 표시하고 저장 요청을 건너뛴다. 사용자에게 해당 파일과 지원 버전을 알린다.
 *   **창 위치**처럼 프로그램이 바꾸는 값은 `state\app.json`에만 쓴다. 물리 픽셀, 게임 클라이언트 영역 기준이다.
 *   `state/app.json`은 `{format_version: 1, active_slot: 1, window_rects: {}, dismissed_notices: []}`다. `window_rects`는 창 종류 문자열을 키로 `{x, y, width, height}`의 물리 사각형을 저장한다. 창 종류는 `guide`, `debug`, `toast`, `search_menu`, `calibrate`, `slot`, `regex_menu`, `tree`, `gem_links`다. `dismissed_notices`는 끈 알림의 안정된 문자열 키 배열이다.
@@ -750,18 +750,19 @@ name = "상인"
 *   **읽기**: 공유 플래그 `FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE`로 연다. `GetFileInformationByHandle`의 볼륨 일련번호와 파일 인덱스로 파일이 같은지 판단한다. 250ms마다 한 번에 최대 1MiB를 읽는다(copilot과 같은 값). 파일이 바뀌었거나 길이가 읽은 위치보다 짧으면 다시 열고, 새 파일은 처음부터 읽는다. 프로그램 시작 때는 끝으로 이동해서 과거 줄을 재생하지 않는다. 반쯤 쓴 줄은 최대 64KiB까지 보관한다. 넘으면 그 줄의 나머지를 다음 줄바꿈까지 버리고 내용 없이 "로그 줄 크기 초과"만 알린 뒤 계속 읽는다. UTF-8로 읽고, 깨진 바이트는 대체 문자로 바꾼다.
 *   시작할 때 로그 스레드는 파일 끝에서 거꾸로 읽어 마지막 `Web root:` 줄 하나를 찾는다. `Backup Web root:`는 제외한다. 찾은 패치 번호만 UI로 보내고 지역과 캐릭터는 복원하지 않는다. 파일 처음까지 없으면 패치 번호를 알 수 없는 상태로 둔다. 그 뒤 시작할 때 잡은 파일 끝부터 새 줄을 읽는다.
 *   로그는 기존 250ms 폴링을 유지한다. 변경 통지는 파일 교체·잘림 후 읽기 처리를 대신하지 못해 별도 경로로 추가하지 않는다.
-*   **해석**: 줄 앞의 날짜, 시각, 16진 메시지 ID는 버리고 `] ` 뒤의 문장만 본다. 날짜는 믿지 않고 읽은 순서를 쓴다(R6).
+*   **해석**: 줄 끝의 CR/LF를 떼고 첫 `] ` 뒤의 문장만 본다. 날짜는 믿지 않고 읽은 순서를 쓴다(R6).
 
 | 이벤트 | 패턴(`] ` 뒤) | 확인 |
 | --- | --- | --- |
-| 지역 생성 | `Generating level (\d+) area "([^"]+)" with seed \d+` | 실제 줄 확인 |
-| 패치 번호 | `^Web root: \S+/patch/([0-9.]+)/` | 실제 줄 확인. `Backup Web root:` 줄은 맞지 않는다. |
-| 레벨업 | `^: (.+)\((.+)\) 님이 (\d+)레벨이 되었습니다\.$` | 세 로그에서 2,095줄 일치(1 + 1,283 + 811) |
+| 지역 생성 | `^Generating level (\d+) area "([^"]+)" with seed \d+$` | 실제 줄 확인 |
+| 패치 번호 | `^Web root: https?://[^/\s]+/.*?patch/([^/\s]+)/?$` | `Backup Web root:` 줄은 맞지 않는다. 패치 문자열만 뽑는다. |
+| 레벨업 | `^: ([^()]+)\([^()]*\) 님이 (\d+)레벨이 되었습니다\.$` | 설계 당시 집계: 세 로그에서 2,095줄 일치(1 + 1,283 + 811). 현재 정규식으로 다시 센 값은 아니다. |
 
 *   한국어 이벤트는 시스템 메시지(`: ` 접두)만 받는다. 채팅과 귓속말은 버린다.
-*   **캐릭터**: 슬롯의 `character_name`이 비어 있으면 첫 레벨업 캐릭터로 정한다. 다른 캐릭터의 레벨업은 알림만 띄운다. 그 캐릭터의 슬롯이 있으면 "슬롯 바꾸기" 버튼을 함께 보인다.
+*   패치 번호의 형식 검사(점으로 나뉜 ASCII 숫자 조각 2개 이상, 각 조각은 `u32`)는 로그 파서가 아니라 패치 비교에 쓰는 `PatchVersion::parse`가 맡는다. `Session::apply_start_patch`는 로그나 팩 번호를 해석하지 못하면 패치를 알 수 없는 상태로 둔다(§2.5).
+*   **캐릭터**: 슬롯의 `character_name`이 비어 있으면 첫 레벨업 캐릭터로 정한다. 다른 캐릭터의 레벨업은 알림만 띄운다. 그 캐릭터의 슬롯이 있으면 "슬롯 바꾸기" 버튼을 함께 보이는 계획은 [미구현]이다(현재 `app/src/session.rs`는 알림 문구만 띄운다).
 *   **재생 명령**: `datapack-build replay --pack <데이터 팩 폴더>`는 가이드에서 이동 경로를 만들어 진행 모델에 재생한다(성공 기준 1의 오프라인 판정). 16개 조건 조합마다 보이는 단계의 `target_area`를 순서대로 지역 생성 이벤트로 만들고, 단계마다 "그 막 마을에 갔다가 같은 지역으로 돌아옴"과 "같은 지역 재진입"을 끼운 변형도 만든다. 들어갈 때마다 표시 단계의 목표 지역이 그 지역인지 보고, 어긋나면 조합, 변형, 단계 `Id`, 지역을 출력하고 종료 코드 1로 끝낸다. 예전 실제 로그는 재생하지 않는다. 그 판들은 다른 가이드와 순서로 진행해서, 자동 진행 실패와 가이드 밖 이동을 가를 수 없기 때문이다(C10).
-*   **익명화**: `datapack-build anonymize-log`는 허용 목록 방식이다. `] ` 뒤가 지역 생성, `Web root:`, 레벨업 줄인 것만 남기고 나머지 줄은 모두 지운다. 남긴 레벨업 줄의 캐릭터명은 등장 순서대로 `캐릭터1`처럼 일관된 가짜 이름으로 바꾼다. 마지막으로 원본 로그의 시스템 메시지(레벨업, 사망, 지역 들어옴/나감, `/whois`)에서 모은 모든 캐릭터명이 출력에 없는지 검사하고, 남아 있으면 실패한다. 세 로그에는 다른 플레이어 이름이 든 지역 들어옴/나감 줄만 2,129줄 있다. 시험 자료는 익명화한 장면만 저장소에 넣는다.
+*   **익명화**: `datapack-build anonymize-log`는 `parse_line`이 인식한 지역 생성, `Web root:`, 레벨업 줄만 남긴다. 남긴 레벨업 줄의 캐릭터명은 등장 순서대로 `캐릭터1`처럼 일관된 가짜 이름으로 바꾼다. 마지막으로 전체 입력의 레벨업·사망·지역 들어옴/나감 시스템 메시지에서 모은 이름이 출력에 남아 있으면 실패한다. `/whois` 응답은 형식을 확인하지 않아 이름을 모으지 않고, 허용 목록에 없으므로 출력에서도 뺀다. 설계 당시 집계에서 세 로그의 다른 플레이어 지역 들어옴/나감 줄은 2,129줄이었다. 시험 자료는 익명화한 장면만 저장소에 넣는다.
 
 ### 6. 입력 처리
 
@@ -846,12 +847,12 @@ stateDiagram-v2
 
 #### 7.3 `SendInput` 순서
 
-검색칸을 열고 기존 검색을 지운 뒤 문자열을 붙여넣고 Enter를 보낸다. 대기 시간은 설정을 따른다. 우리 입력에는 표시를 붙여 키 훅에서 다시 처리하지 않는다. 호출 순서는 43번에 둔다.
+Search-Strings와 상인 정규식은 Ctrl+F → Delete → Ctrl+V 순서로 보내고 Enter는 보내지 않는다. 대기 시간은 설정을 따른다. 우리 입력에는 표시를 붙여 키 훅에서 다시 처리하지 않는다. 호출 순서는 43번에 둔다.
 
-이 순서의 Enter는 실기 확인 전 기준이다. Phase 2에는 Search-Strings, Phase 4에는 상인 정규식에서 Enter 없이 대상 검색과 강조가 적용되는지 각각 확인한다 `[미검증]`. 확인된 기능의 송신 순서에서는 Enter를 뺀다. 두 기능 모두 일반 상태, 채팅 입력이 열린 상태, Ctrl+F가 검색칸에 포커스를 주지 못한 상태를 확인한다. Enter가 필요하면서 채팅 전송을 막을 수 없는 경로는 그 Phase를 통과시키지 않고 소유자가 범위를 다시 정한다. Enter를 켜고 끄는 설정은 만들지 않는다.
+**Enter 관문 이력.** 실기 확인 전에는 붙여넣기 뒤 Enter를 보내는 순서를 기준으로 삼았다. 일반 상태, 채팅 입력 열림, Ctrl+F 포커스 실패를 기능별로 확인하고, Enter가 필요하면서 채팅 전송을 막을 수 없으면 소유자가 범위를 다시 정하기로 했다.
 
-*   **Search-Strings 관문 결과(2026-11-11, 소유자)**: 일반 상태에서 Enter 없이 강조가 적용되고, 채팅 입력이 열린 상태에서는 Enter가 문자열을 채팅으로 보냈다. 그래서 Search-Strings 송신 순서에서 Enter를 뺐다(43번). Enter 없는 순서의 채팅·포커스 실패 상태는 다시 확인한다 `[미검증]`. 상인 정규식(Phase 4)은 따로 확인한다.
-*   **Phase 4 구현 상태**: 상인 정규식은 Search-Strings와 같은 `PasteWorker` 순서(Ctrl+F → Delete → Ctrl+V, Enter 없음, 전경 재확인, 조건부 복원)를 쓴다. Enter를 추정으로 다시 넣거나 켜고 끄는 설정을 만들지 않는다. 일반·채팅 열림·Ctrl+F 포커스 실패 세 상태의 실제 결과는 Phase 4 점검표의 [미검증]이다. 채팅 전송이 확인되거나 검색이 되지 않으면 소유자가 범위를 정하기 전에는 Phase 4를 통과시키지 않는다.
+*   **Search-Strings 관문 결과(소유자, 2026-11-11)**: 일반 상태에서 Enter 없이 강조가 적용되고, 채팅 입력이 열린 상태에서는 당시 앱이 보낸 Enter가 문자열을 채팅으로 전송했다. 그래서 송신 순서에서 Enter를 뺐다(43번). Enter를 뺀 순서에서 채팅 열림·포커스 실패 두 상태는 [미검증]이다([게임 안 점검표](../ingame-checklist.md)).
+*   **상인 정규식(Phase 4)**: Search-Strings와 같은 `PasteWorker` 순서와 전경 재확인·조건부 복원을 쓴다. Enter를 추정으로 다시 넣거나 켜고 끄는 설정을 만들지 않는다. 게임 판정은 필수 7단계로 한정한다(소유자, 2026-11-20). 여기에는 상인 검색·강조와 채팅 오전송 여부를 보는 필수 3단계가 포함되며, 일반·채팅 열림·Ctrl+F 포커스 실패를 따로 보는 세 상태는 [선택 점검](../ingame-checklist.md#선택-점검)으로 남아 모두 [미검증]이다. 선택 점검은 판정을 막지 않는다.
 
 *   omni-key 한 번에 붙여넣기는 최대 한 번, 휠 한 칸에 한 번이다. "키 한 번에 동작 한 번"을 넘지 않는다(Q15).
 
@@ -863,10 +864,10 @@ stateDiagram-v2
 
 ### 8. 화면 감지와 캡처
 
-*   **캡처 인터페이스**: `platform::capture`에 "게임 클라이언트 영역의 물리 픽셀 사각형을 BGRA8 이미지로 돌려준다"는 인터페이스 하나를 둔다. Phase 2를 시작할 때(P0-3) 네 방식을 모두 구현해 비교한다. 그 뒤에는 고른 방식 하나만 남기고 나머지는 지운다.
-*   **비교(`core::detect`)**: 저장한 사각형을 사방 8픽셀 넓힌 범위에서 기준 이미지를 밀어 가며 비교한다. 모든 픽셀의 모든 채널 차이가 `tolerance`(기본 15, `modules/screen-checks.ahk:55`) 이하이면 일치로 본다. 처음 일치한 창을 쓴다. v1은 이 픽셀 비교 하나만 쓴다. 상관도·불일치 비율 판정을 추가하지 않는다. 움직이는 내용이 섞이면 고정 영역으로 다시 보정하고, 그래도 P0-3을 통과하지 못하면 §11의 실패 분기를 따른다.
+*   **캡처 인터페이스**: `platform::capture`는 게임 클라이언트 영역의 물리 픽셀 사각형을 BGRA8 이미지로 돌려준다. P0-3의 네 방식 비교 뒤 WGC를 채택해 그 방식만 남겼다(소유자, 2026-11-11, Q10).
+*   **비교(`core::detect`)**: 저장한 사각형을 사방 8픽셀 넓히고 클라이언트 영역과 겹치는 범위에서 기준 이미지를 밀어 가며 비교한다. 모든 픽셀의 B·G·R 채널 차이가 `tolerance`(기본 15, `modules/screen-checks.ahk:55`) 이하이면 일치로 본다. 알파는 무시한다. 처음 일치한 창을 쓴다. v1은 이 픽셀 비교 하나만 쓰며 상관도·불일치 비율 판정을 추가하지 않는다. 움직이는 내용이 섞이면 고정 영역으로 다시 보정한다.
 *   **검사 순서**: 트리 창(Phase 5) → `search_strings.toml`의 목록 순서(`universal` 제외). 원본도 처음 일치한 목록을 연다(`modules/omni-key.ahk:207-243`).
-*   **기준 영역 고르기**: 같은 종류의 창이 여럿이면(상인마다 이름이 다른 상인 창) 이름이 아니라 그 종류의 창에 공통인 고정 영역을 고른다. 그래야 한 목록이 그 종류 전체에 맞는다. 카카오 상인 창에 그런 영역이 있는지는 P0-3에서 확인한다 `[미검증]`.
+*   **기준 영역 고르기**: 같은 종류의 창이 여럿이면(상인마다 이름이 다른 상인 창) 이름이 아니라 그 종류의 창에 공통인 고정 영역을 고른다. 그래야 한 목록이 그 종류 전체에 맞는다. P0-3의 상인 창 측정은 끝났으며, 같은 영역이 다른 상인에게도 일치하는지는 후속 점검으로 남았다 [미검증].
 *   **보정 메타데이터**(`state\calibration.json`): 이미지마다 캡처 방식, HDR 상태, 클라이언트 크기(물리 픽셀), 배율, 보정 시각을 적는다. 지금 값과 하나라도 다르면 무효로 표시하고 "다시 보정 필요"를 보인다(R3). HDR 상태는 DXGI 출력의 색 공간으로 판단한다.
 *   **보정 화면("이 영역 캡처")**: 게임 클라이언트 전체를 찍어 멈춘 화면을 상호작용 창에 띄운다. 사용자가 왼쪽 버튼으로 끌어 사각형을 그리고 "저장"을 누르면 PNG와 사각형을 저장한다. 목록 `id`는 `search_strings.toml`에서 고르고(`universal` 제외), 패시브 트리 창에는 예약 `id = passive_tree`를 고른다. 이 ID는 검색 목록 이름으로 쓸 수 없다. 두 종류 모두 같은 보정 자료를 저장하므로 글자 입력이 필요 없다.
 *   **좌표**: 게임 관련 좌표는 모두 물리 픽셀이다. GPUI 논리 픽셀로 바꾸는 함수는 `core::geometry` 한 곳에만 두고, 배율 값은 `platform`이 `GetDpiForWindow`로 준다(R3).
@@ -1060,7 +1061,7 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
 
 | 대안 | 결정 | 장점 | 단점, 결정 이유 |
 | --- | --- | --- | --- |
-| 캡처 4방식 비교 후 선택(D15) | 채택, Phase 2 시작 때 판정(C9) | 근거를 가지고 고른다. | 보정이 방식에 묶이므로, 한 번 고르면 그대로 쓴다(R3). |
+| 캡처 4방식 비교 후 선택(D15) | 비교 완료(P0-3), WGC 채택(소유자, 2026-11-11) | 상인·패시브 트리 × HDR 끔·켬 네 조합에서 WGC를 측정했다. 창 단위로 캡처한다. | 보정이 방식에 묶이므로 선택한 방식만 남겼다(R3). 비교 결과와 미확인 항목은 [P0-3](../phase0-results.md#p0-3-캡처-4방식)에 남긴다. |
 | 캡처 1방식만 시험 | 기각 | 시험 비용이 적다. | 소유자가 여러 방식 시험을 정했다(D15). 대신 판정 기준을 감지 안정성과 지연으로 좁혔다. |
 | OCR로 창 판별 | 기각 | 보정 없이 글자로 창을 알아낸다. | 한국어 OCR 팩과 처리 시간이 필요하다. v1은 템플릿 비교만 쓴다(Non-Goals). |
 
@@ -1203,7 +1204,7 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
 | --- | --- | --- | --- |
 | 입력 모드가 끝나지 않아 게임 키가 계속 막힘 | 트리 도식이나 휠 넘기기 모드에서 게임 창을 마우스로 닫았을 때 | 훅이 omni-key, `Esc`, 트리 키, 게임 전경 상실로 모드를 끝내고, 휠 모드는 클릭과 10초 무입력에도 끝낸다(§6.4). | 게임 트리 창을 마우스로만 닫으면 도식은 남는다. 도식의 종료 키 안내를 보고 `Esc`나 omni-key로 닫아야 한다. UI가 멎어도 이 종료 키와 전경 상실은 훅이 처리한다. |
 | 훅이 조용히 사라짐 | 시스템 부하로 훅 콜백이 시간 제한을 넘겼을 때 | 전경 복귀와 10초 무이벤트 때 다시 걸고 설치 오류를 보인다(§6.1, §6.3). | 제거부터 복구까지 입력이 새어 나갈 수 있다. 정상 무입력 때도 재설치하며, 재설치만으로 G2의 누락 0을 보장하지 않는다. |
-| 붙여넣기가 채팅으로 새어 전송됨 | 감지가 틀렸거나 Ctrl+F가 검색칸에 포커스를 주지 못했을 때 | 감지 실패면 붙여넣지 않는다(§7.1). 원본도 Enter까지 보낸다(`modules/search-strings.ahk:108`). | 게임이 클립보드를 읽는 시점과 채팅이 열린 상태의 안전성은 `[미검증]`이다. §7.3의 Phase별 실기 관문에서 확인한다. |
+| 붙여넣기가 채팅으로 새어 전송됨 | 감지가 틀렸거나 Ctrl+F가 검색칸에 포커스를 주지 못했을 때 | 감지 실패면 붙여넣지 않고(§7.1) 붙여넣기 순서에는 원본과 달리 Enter를 보내지 않는다(§7.3). | 게임이 클립보드를 읽는 시점과 채팅 열림·포커스 실패의 별도 점검은 [미검증]이다(§7.3). |
 | 프로그램 두 개가 동시에 돎 | 사용자가 두 번 실행하거나, 앱이 도는 중에 `guide copy/reset`을 실행할 때 | GUI는 단일 실행 뮤텍스로 두 번째 실행을 막는다(§13). `guide_copies.json`은 쓰기 직전에 다시 읽고 자기 항목만 바꾼다(§4). | CLI와 앱이 같은 순간(수 ms 안)에 쓰면 한쪽 갱신이 사라질 수 있다. 사용자 한 명이 손으로 하는 조작이라 드물다. |
 | 관리자 권한으로 돌림 | P0-2에서 게임이 관리자 권한이고, 소유자가 이 프로그램도 관리자로 돌리기로 했을 때 | 소유자 결정(§11 P0-2) | pobb.in 받기, 클립보드 해석, 파일 감시가 모두 관리자 권한으로 돈다. |
 | 계정 제재 | 카카오 약관이나 안티치트가 LL 훅, 키 주입, 오버레이를 문제 삼을 때 `[미검증]` | "키 한 번에 동작 한 번"을 넘지 않는다(Q15). | 공개 전에 Q15를 확인할 때까지 남는다. |
@@ -1216,18 +1217,18 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
 
 ### 진행 순서
 
-각 Phase는 통과 조건을 만족해야 다음으로 넘어간다(브리프 Phase). Phase 1이 통과할 때까지 사용자가 설치해 쓰는 Exile-UI를 대체 수단으로 남긴다. 참고용 원본 폴더 `Exile-UI/`의 보존 여부를 말하는 것이 아니다. 계층별 기능 범위는 §13 "Phase별 구성"을 따른다.
+각 Phase는 통과 조건을 만족해야 다음으로 넘어가는 것이 원칙이다(브리프 Phase). 소유자가 판정 보류·유예를 승인하면 다음 Phase를 착수할 수 있으며, 확인하지 않은 조건은 통과로 보지 않는다. 소유자 결정으로 [Phase 1](../phase1-results.md#판정)은 기준 미충족 상태에서 판정을 보류하고 Phase 2로 진행했다(2026-11-09). Phase 2B·3은 게임 판정을 유예하고 Phase 4에 착수했다(소유자, 2026-11-17). Phase 1이 통과할 때까지 사용자가 설치해 쓰는 Exile-UI를 대체 수단으로 남긴다. 참고용 원본 폴더 `Exile-UI/`의 보존 여부를 말하는 것이 아니다. 계층별 기능 범위는 §13 "Phase별 구성"을 따른다.
 
 | Phase | 만드는 파일(아래 번호) | 끝내는 조건 |
 | --- | --- | --- |
 | 0 | 1~3, 5, 6, 7, 8, 12, 13, 27, 33~38, 40, 41, 46, 48, 49(최소 `main.rs`와 `lib.rs`), 51, 65, 77~79, 86 | §11의 Phase 0 시험 네 개(P0-1, P0-2, P0-4, P0-6) 결과를 `docs/phase0-results.md`에 적고, 분기를 정한다. 그 분기에 맞춰 Phase 1의 파일 계획을 갱신한다. |
 | 1 | 4, 9~11, 14(`calibration.rs` 제외), 16~21(21은 `placeholder.rs`만), 23, 24, 26, 31·32(Phase 1 몫), 39, 49(GUI 시작), 50, 52~54, 57, 58, 66, 68, 69, 72, 74~76(76은 Phase 1 몫), 80~84, 87 | 성공 기준 1, 2 |
-| 2 | 시작 때 P0-3(44의 네 방식, 47). 그 뒤 14(`calibration.rs`), 15, 25, 31·32(Phase 2 몫), 42, 43, 45, 55, 59 | P0-3 결과를 `docs/phase0-results.md`에 더하고, 성공 기준 4 |
+| 2 | 시작 때 P0-3 비교(44, 47, 이력). 그 뒤 14(`calibration.rs`), 15, 25, 31·32(Phase 2 몫), 42, 43, 45, 55, 59 | P0-3 결과를 [Phase 0 결과](../phase0-results.md#p0-3-캡처-4방식)에 기록했다. 성공 기준 4의 2B 게임 판정은 유예했다(아래 "판정 구분"). |
 | 3 | 19(사용자 사본), 21(`particle.rs`), 31(Phase 3 몫), 49(`cli.rs`), 56, 58(알림 버튼), 84(한국어 문장 직접 작성). 22·60·73·85는 삭제(2026-11-17) | 성공 기준 5와 G10. 1~10막 한국어 파일은 반영됐고 소유자의 용어·말투 확인과 게임 점검은 별도 대기다. 판정 유예(소유자, 2026-11-17)로 `docs/phase3-results.md`는 아직 쓰지 않는다 |
-| 4 | 시작 때 P0-5(70). 그 뒤 29, 30(`acquire`, `regex`), 31·32(Phase 4 몫), 38·50·52·53·55(Phase 4 몫), 61~63, 75(상인 자료 포장), 76(Phase 4 몫) | P0-5 결과를 `docs/phase0-results.md`에 더하고(승인된 COUNT 기준), 성공 기준 3, 7, 8과 G9의 상인 자료 분리·고지, G11. 구현, 자동 검사, 게임 판정은 따로 기록하며 종료 판정은 소유자 실기 뒤 `docs/phase4-results.md`에 쓴다 |
+| 4 | 시작 때 P0-5(70). 그 뒤 29, 30(`acquire`, `regex`), 31·32(Phase 4 몫), 38·50·52·53·55(Phase 4 몫), 61~63, 75(상인 자료 포장), 76(Phase 4 몫) | P0-5 결과(승인된 COUNT 기준), 성공 기준 3, 7, 8과 G9의 상인 자료 분리·고지, G11. [Phase 4 판정 완료](../phase4-results.md#판정): 통과(소유자 보고 기준, 2026-11-20). 게임 판정은 필수 7단계에 한하며 선택 점검 40행 중 39행은 별도 [미검증]이다. |
 | 5 | 28, 30(`tree`), 31·32(Phase 5 몫), 64, 71 | 성공 기준 6 |
 
-**판정 구분(소유자, 2026-11-17).** Phase 2B·3 게임 판정은 유예를 승인했다. 유예 범위는 `docs/ingame-checklist.md`의 Phase 2B 점검 전체, 2B의 저장 화면 픽스처(계획 Task 5), Phase 3 게임 점검, `docs/phase2-results.md`·`docs/phase3-results.md` 작성이다. 이 항목들은 계속 [미검증]이며 통과로 고쳐 적지 않는다. Phase 4는 세 가지를 따로 기록한다. (1) 구현: 코드·시험·문서가 승인 계약을 반영했는지, (2) 자동 검사: 각 명령의 종료 코드와 실패 이름(알려진 HDR 단독 실패도 숨기지 않으며 ignore로 바꾸지 않는다), (3) 게임 판정: 소유자가 `docs/ingame-checklist.md`의 Phase 4 절 필수 점검 7단계를 채우고(나머지는 선택 점검, 소유자 결정 2026-11-20) `docs/phase4-results.md`에 종료를 판정한다. 자동 시험·정적 확인·합성 자료는 실제 게임 전경·성능·한국어 검색 결과의 증거가 아니다. `acquire/expected.json`과 `oracle-notes.txt`는 에이전트 대조 뒤 Exile-UI 로직·자료 교차 확인 일치로 소유자가 승인했다(2026-11-20).
+**판정 구분(소유자, 2026-11-17).** Phase 2B·3 게임 판정은 유예를 승인했다. 유예 범위는 `docs/ingame-checklist.md`의 Phase 2B 점검 전체, 2B의 저장 화면 픽스처(계획 Task 5), Phase 3 게임 점검, `docs/phase2-results.md`·`docs/phase3-results.md` 작성이다. 이 항목들은 계속 [미검증]이며 통과로 고쳐 적지 않는다. [Phase 4 결과](../phase4-results.md)는 구현의 승인 계약 반영, 자동 검사(각 명령의 종료 코드와 실패), 소유자 게임 판정을 구분한다. 자동 검사에서 알려진 HDR 단독 실패가 나와도 숨기거나 ignore로 바꾸지 않는다. 소유자가 [Phase 4 필수 점검](../ingame-checklist.md#필수-점검) 7단계만 게임 판정 범위로 정했고 이 범위에서 통과했다(소유자 보고, 2026-11-20). 자동 시험·정적 확인·합성 자료·G9 파일 대조는 실제 게임 전경·성능·한국어 검색 결과의 증거가 아니다. `acquire/expected.json`과 `oracle-notes.txt`의 기대값 대조는 Exile-UI 로직·자료와 일치해 소유자가 승인했으며 상인 NPC는 미대조다(소유자, 2026-11-20).
 
 파일 번호는 아래 목록 번호다. **각 Phase가 끝나면 `cargo build --workspace`와 그 Phase까지 만든 시험이 모두 통과해야 한다.** 그래서 파일은 그 파일을 쓰는 첫 Phase에 만들고, 뒤 Phase에서 넓히는 함수·인자·하위 명령은 항목 본문에 "(Phase N에서 추가)"로 적는다. `lib.rs`와 `main.rs`의 모듈·하위 명령 선언도 그 모듈이 생기는 Phase에 더한다.
 
@@ -1291,7 +1292,7 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
 
 ##### 8. `crates/core/src/lib.rs` (Create)
 
-*   **Proposed Changes**: 모듈 선언(그 모듈이 생기는 Phase에 더한다)과 공용 `Diagnostic { file, line, column, severity: Severity, kind: DiagnosticKind, message, suggestions: Vec<String> }`, `Severity { Error, Warning }`. `DiagnosticKind`는 `Parse`, `EmptySection`, `UnknownId`, `DuplicateId`, `KindMismatch`, `MissingPlaceholder`, `UnknownPlaceholder`, `MissingTranslation`, `StaleTranslation`, `UnusedTranslation`이다. 마지막 세 종류는 `Warning`, 나머지는 `Error`다.
+*   **Proposed Changes**: 모듈 선언(그 모듈이 생기는 Phase에 더한다)과 공용 `Diagnostic { file, line, column, severity: Severity, kind: DiagnosticKind, message, suggestions: Vec<String> }`, `Severity { Error, Warning }`. `DiagnosticKind`는 `Parse`, `EmptySection`, `UnknownId`, `DuplicateId`, `KindMismatch`, `MissingPlaceholder`, `UnknownPlaceholder`이며 모두 `Error`다. `Severity::Warning` 값은 있지만 현재 이 값을 내는 진단 종류는 없다(§3.2, §3.4).
 *   **왜**: 빌드 검사와 실행 중 다시 읽기 검사가 같은 오류 형식을 쓴다(R5).
 
 ##### 9. `crates/core/src/ids.rs` (Create)
@@ -1335,7 +1336,7 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
 
 ##### 15. `crates/core/src/search_strings.rs` (Create)
 
-*   **Proposed Changes**: `search_strings.toml` 타입(`List { id, name, entries }`, `Entry { name, strings | template + n }`). `Entry::current() -> String`, `Entry::wheel(up) -> Option<String>`(범위 끝에서 `None`). 문자열 길이는 §4의 250자 제한으로 검사한다. 예약 `id`(§4) 검사: `passive_tree`는 목록 이름으로 쓸 수 없고, `universal`은 범용 목록으로만 읽고 감지 순서에서 뺀다. 현재 인덱스·숫자는 열린 붙여넣기 세션이 보관한다. 항목을 새로 고르면 문자열 인덱스 0, 숫자는 설정의 `start`에서 시작한다. 끝에서는 순환하지 않고 세션을 닫으면 버리며 저장하지 않는다.
+*   **구현**: `search_strings.toml` 타입(`List { id, name, entries }`, `Entry`의 `strings` 또는 `template` + `n`). `Entry::first() -> Cursor`는 문자열 인덱스 0 또는 설정의 `start`를 고른다. `Entry::render(cursor: Cursor) -> Result<String, TooLong>`가 문자열을 만들고, `Entry::wheel(cursor: Cursor, up: bool) -> Option<Cursor>`는 넘길 위치만 돌려준다(범위 끝에서는 `None`, 순환하지 않음). `Cursor { index, n }`는 열린 붙여넣기 세션이 보관하며 닫으면 버리고 저장하지 않는다. 문자열 길이는 §4의 250자 제한으로 검사한다. 예약 `id`(§4) 검사: `passive_tree`는 목록 이름으로 쓸 수 없고, `universal`은 범용 목록으로만 읽고 감지 순서에서 뺀다.
 *   **왜**: §4의 Search-Strings 형식과 휠 넘기기.
 
 ##### 16. `crates/core/src/guide/mod.rs`, `schema.rs` (Create)
@@ -1386,7 +1387,7 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
 
 ##### 25. `crates/core/src/detect.rs` (Create)
 
-*   **Proposed Changes**: `Image { width, height, bgra: Vec<u8> }`, `find(template, haystack, search_rect, tolerance) -> Option<PhysicalPoint>`(§8). `CaptureMethod { PrintWindow, BitBlt, DxgiDuplication, GraphicsCapture }`, `CaptureContext { method, hdr: bool, client_size: (u32, u32), scale: f32 }`, `CalibrationEntry { id, rect: PhysicalRect, context: CaptureContext, saved_at }`와 `CalibrationEntry::is_valid(current: &CaptureContext)`(값이 하나라도 다르면 무효, §8). 이 타입들의 정의는 여기 한 곳이다.
+*   **구현**: `Image { width, height, bgra: Vec<u8> }`, `search_region(rect: PhysicalRect, client_size: (u32, u32)) -> PhysicalRect`(사방 8픽셀을 더하고 클라이언트 영역과 교차), `find(template: &Image, haystack: &Image, tolerance: u8) -> Option<PhysicalPoint>`(캡처 이미지 안에서 비교, §8). `CaptureMethod { PrintWindow, BitBlt, DxgiDuplication, GraphicsCapture }`, `CaptureContext { method, hdr: bool, client_size: (u32, u32), scale: f32 }`, `CalibrationEntry { id, rect: RectJson, context: CaptureContext, saved_at }`와 `CalibrationEntry::is_valid(current: &CaptureContext)`(맥락 값이 하나라도 다르면 무효, §8).
 *   **왜**: R3 판정 기준과 R11 시험 7(저장 화면 비교).
 
 ##### 26. `crates/core/src/log/mod.rs`, `parse.rs`, `tail.rs` (Create)
@@ -1506,21 +1507,16 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
 *   **Proposed Changes**: `is_elevated(pid) -> Result<bool>`, `self_elevated() -> bool`. 이 두 함수는 이 프로젝트의 API다. 원본의 `game_keys_blocked`와 토큰 조회 코드를 참고해 프로세스 `pid`를 받는 형태로 고친다(`oracle:…/platform/elevation.rs:26-109`).
 *   **왜**: R2 권한(UIPI) 알림과 P0-2.
 
-##### 38. `crates/platform/src/hook.rs` (Create)
+##### 38. `crates/platform/src/hook/{mod,thread,dispatch,wheel}.rs` (Create)
 
-*   **Proposed Changes**:
-    *   `HookThread::start(target: GameTarget { pid, hwnd }, tables: [Bindings; 3]) -> (HookHandle, async_channel::Receiver<HookEvent>)`. `HookEvent`는 `Action(Action)`, `Foreground(bool)`, `Mouse(MouseEvent)`, `ModeEnded`, `Record(InputRecord)`(디버그 패널이 켜져 있을 때만)이다. 채널은 `async_channel::bounded(1024)`다.
-    *   `HookHandle`: `set_mode(Mode)`(원자 변수), `set_mouse_hook(bool)`과 `set_debug(bool)`(스레드 메시지), 통계 읽기(마지막 이벤트 시각, 넘침 횟수, 다시 건 횟수). `stop()`은 종료 메시지를 보내며, 별도 종료 핸들로 완료를 기다린다. `set_omni_profile(Immediate | ShortLong)`은 원자 값으로 판정 방식을 바꾼다. UI는 마지막 지역이 바뀔 때 마을·은신처·`1_3_17_1`이면 `ShortLong`, 나머지는 `Immediate`로 정한다(Phase 4부터). 누르는 중에는 누를 때의 프로필을 유지한다. Phase 2~3은 항상 `Immediate`다. Phase 5는 omni-key 누름을 즉시 UI에 보내 복사와 캡처를 시작하고, 특별 지역의 짧게/길게 결과는 같은 누름의 후속 결과로 보낸다.
+*   **구현**:
+    *   `mod.rs`는 훅 모듈을 묶고 공개 타입을 내보낸다. `thread.rs`의 `HookThread::start(target: GameTarget, tables: [Bindings; 3], timing: &Timing) -> std::io::Result<(HookHandle, async_channel::Receiver<HookEvent>)>`는 훅 스레드를 시작한다. 채널은 `async_channel::bounded(1024)`다. `dispatch.rs`의 `HookEvent`는 `Action(Action)`, `Foreground(bool)`, `Mouse(MouseEvent)`, `ModeEnded(Mode)`, `Record(InputRecord)`(디버그 패널이 켜져 있을 때만)다.
+    *   `HookHandle`: `set_mode(Mode)`(원자 값 갱신과 스레드 메시지로 휠 훅 설치·해제), `set_debug(bool)`(스레드 메시지), `stats()`(마지막 이벤트 시각, 넘침·재설치 횟수 등), `request_stop()`·`join()`·`stop()`(종료 요청과 대기). `set_omni_profile(Immediate | ShortLong)`은 원자 값으로 판정 방식을 바꾼다. UI는 마지막 지역이 바뀔 때 마을·은신처·`1_3_17_1`이면 `ShortLong`, 나머지는 `Immediate`로 정한다(Phase 4부터). 누르는 중에는 누를 때의 프로필을 유지한다. Phase 2~3은 항상 `Immediate`다. Phase 5는 omni-key 누름을 즉시 UI에 보내 복사와 캡처를 시작하고, 특별 지역의 짧게/길게 결과는 같은 누름의 후속 결과로 보낸다.
     *   **구현(Phase 4)**: `core::input::OmniProfile`, `Dispatcher::on_key(ev, game_foreground, mode, profile) -> Option<Verdict>`, `HookHandle::set_omni_profile`(원자 값). 새 누름 때만 `BindingKind`을 고정하고(`ShortLong`은 휠 모드가 아닐 때만) 누르는 동안의 프로필·모드 변경은 그 누름에 영향이 없다. omni `KeyMachine`은 처음에 하나 미리 만들고 콜백에서 할당하지 않는다. 휠 모드 진입 이력을 보존해 마감 타이머와 뗌 모두 대기 중인 길게를 취소한다. `omni_long_press_ms`(기본 200ms): 199ms 뗌은 짧게, 200ms 도달은 길게 한 번이다. 지역 판정은 `platform`이 아니라 `app/src/omni.rs`가 한다.
-    *   스레드 안: 키보드 콜백, 키별 `core::input::KeyMachine`, 마감 타이머, 마우스 콜백(모드별 버튼과 휠 막기, 화면 좌표 전달), 전경 WinEvent 콜백, 전경 바뀜과 훅 다시 걸기 때 모든 상태 기계 `reset()`. 우선순위 요청과 무이벤트 재설치 타이머도 §6.1에 따른다. 입력 모드의 종료 판정과 휠 모드 무입력 타이머도 이 스레드가 맡는다(§6.4).
-    *   키보드 콜백은 할당하지 않고 아래 순서로만 처리한다. 전체를 `catch_unwind`로 감싸고, 패닉이 나면 키를 게임에 전달한다.
-        1.  `LLKHF_INJECTED`이면서 `dwExtraInfo`가 우리 표시(`0x45475549`)이면 게임에 전달하고 기록하지 않는다. 다른 프로그램(PowerToys 등)이 보낸 키는 걸러 내지 않는다.
-        2.  뗌인데 그 스캔 코드가 "누름을 막은 키 집합"에 있으면 막고 집합에서 빼고, **그 뗌을 해당 키의 상태 기계에 넣은 뒤** 끝낸다. 이 검사는 전경이나 모드와 상관없이 한다. 그래야 누름과 뗌의 짝이 맞고, 막은 키도 짧게/길게가 바르게 판정된다.
-        3.  게임이 전경이 아니면 게임에 전달한다(원자 변수).
-        4.  지금 입력 모드의 키 대응표에서 찾는다. 훅은 물리 수정키의 누름/뗌으로 좌우 상태를 따로 기록하고 합친 비트 집합으로 조회한다. 주 키를 누를 때의 바인딩과 막음 여부를 그 키의 뗌까지 유지한다. 자동 반복은 같은 바인딩으로 처리한다. 수정키 상태도 전경 변경과 훅 재설치 때 초기화한다. 대응표는 27번의 모드별 스캔 코드 512칸·수정키 조합 16개 고정 배열을 쓴다. 지금 모드는 원자 변수(`AtomicU8`) 색인이다. 없으면 게임에 전달한다.
-        5.  `{ 스캔 코드, 누름/뗌, KBDLLHOOKSTRUCT.time }`을 그 키의 상태 기계에 넣는다. 결과 동작이 있으면 UI로 가는 채널에 `try_send`한다. 채널은 용량 1024로 미리 잡아 두므로 보낼 때 할당하지 않는다. 가득 차면 넘침 횟수를 센다.
-        6.  대응표가 "막음"이면 막고, 누름이면 스캔 코드를 "누름을 막은 키 집합"에 넣는다.
-    *   마감 타이머: 상태 기계가 `Down`이 되면 이 스레드의 타이머(`SetTimer`, 창 없음)를 마감 시각에 맞춰 건다. `WM_TIMER`는 메시지 루프에서 처리하므로 콜백 시간에 들어가지 않는다. `WM_TIMER`에서 `on_deadline(GetTickCount())`를 부른다. 마감 처리의 현재 시각은 `GetTickCount`이고, `KBDLLHOOKSTRUCT.time`과 같은 시계다.
+    *   `thread.rs`는 Win32 키보드·마우스·전경 콜백과 메시지 루프, 우선순위 요청, 무이벤트 훅 재설치, 마감·무입력 타이머와 입력 모드 종료를 맡는다(§6.1, §6.4). 콜백을 `catch_unwind`로 감싸고 패닉이면 입력을 전달한다. 전경 변경과 재설치 때 판정 기계와 수정키 상태를 초기화하되, 누름의 바인딩과 막음·전달 기록을 뗌 처리에 쓴다.
+    *   `dispatch.rs`의 `Dispatcher`는 Win32 호출 없이 판정한다. 자기 주입(`LLKHF_INJECTED`와 `dwExtraInfo = 0x45475549`)은 건너뛴다. 이미 고정한 바인딩의 뗌을 전경·모드보다 먼저 처리해, 누름을 막은 키는 뗌도 막고 상태 기계에도 넣는다. 수정키 좌우 상태를 기록하고 자동 반복은 첫 판정을 유지한다. 새 누름은 게임 전경일 때 현재 모드·스캔 코드·수정키 조합의 대응표(27번)로 판정하고 뗌까지 고정한다. 콜백은 결과를 할당·대기 없이 `try_send`로 보내고 채널이 가득 차면 넘침을 센다.
+    *   `wheel.rs`의 `WheelGate`는 휠 이벤트 전송 간격과 막힌 입력도 포함한 10초 무입력을 판정한다. `thread.rs`는 휠 모드에서 게임이 전경일 때 휠을 막고 `WheelGate`가 통과시킨 이벤트만 보낸다. 클릭은 전달하면서 휠 모드를 닫는다.
+    *   마감 타이머: `Dispatcher::next_deadline`의 가장 이른 기한에 스레드 타이머(`SetTimer`, 창 없음)를 건다. 지난 기한은 즉시 처리하고 `WM_TIMER`에서도 `on_deadline(GetTickCount())`를 부른다. 마감 처리의 현재 시각인 `GetTickCount`는 `KBDLLHOOKSTRUCT.time`과 같은 시계다.
     *   `tick_ms() -> u32`(`GetTickCount`): UI 스레드의 버튼 상태 기계와 진행 함수가 같은 시계를 쓰도록 공개한다.
 *   **왜**: R2 설계 규칙과 성공 기준 2. 판정과 막기를 한 스레드에 두어, 막은 키의 뗌이 판정에서 빠지지 않는다(§6.1, §6.2).
 
@@ -1541,17 +1537,19 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
 
 ##### 42. `crates/platform/src/clipboard.rs` (Create, Phase 2, poe2-oracle `platform/clipboard_poll.rs`에서)
 
-*   **Proposed Changes**: `Saved::capture()`(`CF_UNICODETEXT`, `CF_DIBV5`), `set_text(&str)`, `sequence()`, `wait_change(seq, timeout, step)`, `restore_if_unchanged(saved, ours, after)`(`step`에는 5ms, `after`에는 120ms를 넘김). 기다리는 동안만 1ms 타이머 해상도를 요청한다. 붙여넣기는 (1) Shift, Ctrl, Alt, Win이 모두 떼어질 때까지 5ms마다 확인한다. 최대 500ms이고, 넘으면 그만두고 알린다. (2) Win32 API로 클립보드의 텍스트·이미지를 저장한다. 파일 목록·HTML 등 다른 형식은 복원하지 않는다(`oracle:…/platform/clipboard_poll.rs:22-27`). (3) 붙일 문자열을 넣는다. (4) 43번 순서로 키를 보낸다. (5) 마지막 키 송신이 끝난 때부터 120ms 뒤, 클립보드에 아직 우리 문자열이 있을 때만 원래 내용으로 되돌린다(`oracle:…/platform/clipboard_poll.rs:324-342`). 복사(Phase 5)는 저장 → `GetClipboardSequenceNumber` 기록 → Ctrl+C → 5ms마다 번호를 확인하며 최대 `copy_wait_ms` 대기 → 읽기 → 복원 순서다(`oracle:…/platform/clipboard_poll.rs:223-320`). 개인정보 표시 확인과 기록·클라우드 업로드 제외 표시는 §7.2를 따른다.
+*   **구현**: `Saved::capture() -> Result<Saved, ClipboardError>`(`CF_UNICODETEXT`, `CF_DIBV5`), `set_private_text(saved: &Saved, text: &str) -> Result<(), ClipboardError>`, `restore_if_unchanged(saved: &Saved, ours: &str) -> Result<Restore, ClipboardError>`. 파일 목록·HTML 등 다른 형식은 복원하지 않는다. 개인정보 표시 확인과 기록·클라우드 업로드 제외 표시는 §7.2를 따른다. `PasteWorker`는 Shift·Ctrl·Alt·Win이 모두 떼어질 때까지 5ms 간격으로 최대 500ms 기다리고 클립보드를 저장한다. 게임 전경을 확인하고 텍스트를 게시한 뒤 43번의 키를 보낸다. 마지막 키 송신 뒤 120ms 대기와 1ms 타이머 해상도 요청(`FineTimer::begin`)은 호출부가 맡는다. 복원은 쓰기 번호·식별 표시·원문을 확인해 아직 우리 쓰기일 때만 한다.
+*   **복사 계획(Phase 5)**: 저장 → `sequence()`로 `GetClipboardSequenceNumber` 기록 → Ctrl+C → 5ms마다 번호를 확인하며 최대 `copy_wait_ms` 대기(`wait_change` 계획) → `read_text()` → 복원 순서다(`oracle:…/platform/clipboard_poll.rs:223-320`).
 *   **왜**: 성공 기준 4의 클립보드 복원과 R9.
 
 ##### 43. `crates/platform/src/send.rs` (Create, poe2-oracle `platform/synth_input.rs`에서)
 
-*   **Proposed Changes**: `MARK: usize = 0x45475549`. `wait_modifiers_released(timeout)`, `send_ctrl_key(vk)`, `send_paste_sequence(delay)`(§7.3), `send_copy()`. 모든 `INPUT`의 `dwExtraInfo = MARK`. poe2-oracle의 `dwExtraInfo`는 0이므로 이 부분은 바꾼다(`oracle:crates/poe2-oracle/src/platform/synth_input.rs:134-161`). 붙여넣기는 `SendInput`으로 Ctrl 누름, F 누름, F 뗌을 보내고 10ms 뒤 Ctrl 뗌을 보낸다. `paste_delay_ms`(기본 100ms) 대기 뒤 Delete 누름/뗌, Ctrl 누름, V 누름, V 뗌을 보내고 10ms 뒤 Ctrl 뗌, Enter 누름/뗌을 보낸다(`modules/search-strings.ahk:105-108`). Enter는 §7.3의 실기 관문 결과에 따라 확인된 기능의 순서에서 뺀다. 키 탭 뒤 수정키를 놓기 전 10ms 쉬는 원본 동작을 보존한다. 카카오 PoE1 효과는 실기에서 확인한다 `[미검증]`.
+*   **구현**: `Step { Down(u16), Up(u16), Wait(u32) }`, `paste_steps(paste_delay_ms: u32) -> Vec<Step>`, `wait_modifiers_released(timeout_ms: u32) -> bool`, `run(steps: &[Step], cancel: &AtomicBool, still_ok: impl FnMut() -> bool) -> bool`. `run`은 키 누름 직전마다 호출자가 지정한 대상을 재확인하고, 취소·대상 불일치·송신 실패 때 이 실행에서 누른 키를 뗀다. `SendInput`의 `dwExtraInfo`는 `INPUT_MARK = 0x45475549`다. Ctrl+F → `paste_delay_ms`(기본 100ms) → Delete → Ctrl+V 순서로 보내며 Enter는 없다(§7.3). F·V를 뗀 뒤 Ctrl을 떼기 전에는 10ms 기다린다.
+*   **복사 계획(Phase 5)**: `send_copy()`로 Ctrl+C를 보낸다.
 *   **왜**: R2의 자기 입력 거르기와 R9 순서.
 
-##### 44. `crates/platform/src/capture/mod.rs` 와 고른 방식 파일 하나 (Create, Phase 2)
+##### 44. `crates/platform/src/capture/{mod,wgc,hdr}.rs` (Create, Phase 2)
 
-*   **Proposed Changes**: 고른 방식의 구체 타입 `Capturer`를 둔다. 메서드는 `method(&self) -> CaptureMethod`와 `capture(&mut self, hwnd, region: PhysicalRect) -> Result<core::detect::Image>`다. Phase 2 시작 시험(P0-3)에서는 `print_window.rs`, `bitblt.rs`, `dxgi_dup.rs`, `wgc.rs` 네 파일을 만든다. 판정 뒤에는 고른 파일 하나만 남기고 세 파일을 지운다. `hdr_active(hwnd) -> bool`(DXGI 출력 색 공간). 네 방식을 같은 형태로 비교하는 trait는 47번 `capture_compare` 예제 안에서만 둔다. 제품 인터페이스에는 남기지 않는다.
+*   **구현**: `mod.rs`는 WGC의 `WgcCapturer`를 `Capturer`로 내보낸다. `new() -> Result<Self, CaptureError>`, `method(&self) -> CaptureMethod`, `capture(&mut self, hwnd: Hwnd, region: PhysicalRect) -> Result<Image, CaptureError>`를 쓴다. 창 단위 캡처라 `SCREEN_LEVEL = false`다. `hdr.rs`의 `hdr_active(hwnd: Hwnd) -> Result<bool, CaptureError>`는 DXGI 출력 색 공간으로 HDR 상태를 조회한다. P0-3의 `print_window.rs`, `bitblt.rs`, `dxgi_dup.rs`, `wgc.rs` 네 방식 비교는 이력이며, WGC 채택 뒤 나머지 방식과 비교 도구(47번)를 제거했다.
 *   **왜**: D15, R3, P0-3.
 
 ##### 45. `crates/platform/src/mouse_pos.rs` (Create, Phase 2)
@@ -1566,8 +1564,8 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
 
 ##### 47. `crates/platform/examples/capture_compare.rs` (Create, Phase 2 시작, 판정 뒤 삭제)
 
-*   **Proposed Changes**: 네 방식으로 같은 영역을 찍어 지연(첫 프레임 포함)과 감지 결과를 표로 출력하고, 이미지를 저장한다.
-*   인자는 `--id <목록 id> --rect x,y,width,height --out <폴더>`다. `<목록 id>`는 `vendor`, `passive_tree` 또는 사용자가 정한 목록 이름(예: 리그 창)이고 `universal`은 받지 않는다. 좌표는 게임 클라이언트 기준 물리 픽셀이다. 감지 대상 창이 열린 상태에서 도구를 시작한다. 네 방식 각각의 첫 캡처에서 그 사각형을 잘라 해당 방식의 기준 PNG와 `CaptureContext`를 저장한다. 이후 콘솔 안내에 따라 창 열림·닫힘을 바꾸며 각 20회 측정한다. 창 닫힘은 불일치가 기대값이다. 이 도구는 보정 UI에 의존하지 않는다. 출력은 `method/id/{template.png, context.json, samples/}`이고 선택한 방식의 자료만 Phase 2 보정 형식으로 옮긴다.
+*   **이력(P0-3)**: 네 방식에서 같은 영역을 찍어 첫 프레임을 포함한 지연과 감지 결과를 표로 출력하고 이미지를 저장했다. 대상 창을 각각 열고 닫으며 20회 측정했으며 닫힘은 불일치가 기대값이었다. 도구와 측정 기록은 [P0-3 결과](../phase0-results.md#p0-3-캡처-4방식)를 참고한다. 비교 예제는 WGC 채택 뒤 제거했다.
+*   **보정 자료**: 시험용 기준 이미지는 이관하지 않는다. [Phase 2B 계획](../plans/2026-11-09-phase2b-detect-calibrate.md#설계와-다르게-정한-것승인-대상)에 따라 보정 화면에서 다시 보정하며, 이관 명령은 만들지 않았다.
 *   **왜**: P0-3.
 
 #### `crates/app` (GPUI, 실행 파일 `exile-gpui`)
@@ -1617,7 +1615,8 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
 
 ##### 55. `crates/app/src/omni.rs`, `paste.rs` (Create, Phase 2)
 
-*   **Proposed Changes**: `omni.rs`: §7.1 표에 따라 각 Phase에서 필요한 분기를 차례로 더한다. 개발 Phase를 고르는 실행 옵션이나 Cargo feature는 만들지 않는다. v1의 최종 흐름은 §7.1의 Phase 5 행이다. Phase 2에서 캡처와 감지, 목록 띄우기, 감지 실패를 넣고, Phase 4에서 마을 길게, Phase 5에서 Ctrl+C와 캡처의 동시 시작, 게임 패시브 트리 창 감지, 그 결과에 따른 트리 도식 열기/닫기를 넣는다. `paste.rs`: 붙여넣기 한 번(§7.2, §7.3)과 휠 넘기기 모드 들어가기/나오기(§6.4). 현재 인덱스·숫자 상태도 소유한다(15번). 붙여넣기와 Phase 5 복사 요청은 같은 직렬 대기열에 넣고 받은 순서대로 한 번에 하나씩 일회성 스레드에서 실행한다. 각 요청은 클립보드 저장부터 조건부 복원까지 끝내고 다음 요청을 시작한다. 전경 상실로 아직 시작하지 않은 요청은 취소한다. 진행 중 요청은 추가 키 송신을 멈추고 §7.2의 조건부 복원 뒤 끝낸다. 캡처 요청도 이 항목의 `omni.rs`가 일회성 스레드에서 실행한다. 같은 스레드가 캡처 객체를 소유하며 종료 때 정리한다.
+*   **구현**: `omni.rs`는 §7.1의 해당 분기를 만들고 캡처·감지 결과에 따라 목록과 알림을 띄운다. `paste.rs`의 `PasteWorker`는 붙여넣기 요청을 상주 작업자 하나에서 받은 순서대로 처리한다. 각 요청은 클립보드 저장부터 조건부 복원까지 끝내고 다음 요청을 시작한다. 전경 상실로 대기 요청은 취소하고 진행 중 요청은 추가 키 송신을 멈춘 뒤 조건부 복원까지 처리한다(§7.2). `capture_worker.rs`의 `CaptureWorker`는 게임 연결 동안 전용 스레드에서 `WgcSource`와 WGC 세션을 소유하며, 감지 영역·보정용 전체 클라이언트 캡처를 직렬 처리하고 연결이 끝나면 같은 스레드에서 해제한다.
+*   **계획(Phase 5)**: §7.1의 v1 최종 흐름대로 Ctrl+C와 캡처를 동시에 시작하고 패시브 트리 창 감지 결과에 따라 트리 도식을 열거나 닫는다. 붙여넣기와 복사 요청은 같은 직렬 대기열에 넣는다. 개발 Phase를 고르는 실행 옵션이나 Cargo feature는 만들지 않는다.
 *   **구현(Phase 4)**: `omni.rs`의 `omni_profile`, `MenuEffect::OpenRegex`, `MenuState::open_regex`·`on_regex_event`·`sync_view_generation`, `PasteState`의 `pick`(사용자 목록 선택 입구)·`pick_generated`·`step`·`outcome`. `paste.rs`의 `PasteSelection { label, entry }`와 `WheelSession { selection: Arc<PasteSelection>, cursor }`는 대기 중 요청과 휠이 선택 당시의 `Entry` 스냅샷 하나를 공유하며 사용자 목록·항목 인덱스 역참조는 없다. 생성 정규식도 같은 `PasteWorker`로 제출하고 로그에는 라벨만 남긴다. 대기 중 요청 id는 view generation과 묶여 지운 뒤 도착한 옛 `Done`은 무시한다.
 *   **왜**: R9의 Phase별 분기 표와 성공 기준 4.
 
@@ -1788,7 +1787,7 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
 ##### 87. `docs/ingame-checklist.md` (Create, Phase 1부터 Phase마다 더함)
 
 *   **Proposed Changes**: G1~G11을 해당 Phase에서 손으로 확인하는 순서와 기록 칸(R11 "게임 안 점검표"), 그리고 §10.4의 GPUI 갱신 점검표를 둔다. 붙여넣기는 §7.3의 Enter 유무·채팅 포커스 점검 결과와 원래 클립보드 내용의 오전송 여부를 기록한다. 입력 모드에서 UI 처리를 멈춰도 종료 키·전경 상실 뒤 다음 키 이벤트부터 기본 대응표를 쓰는지 확인한다. 휠 모드는 클릭과 10초 무입력 종료도 확인한다. 저장 지연 중 F4 50회, 연속 붙여넣기, 네트워크 대기 중 슬롯 변경, 작업 진행 중 종료를 확인한다. 입력 적용 수와 최종 저장 상태가 맞고 UI가 막히지 않아야 한다.
-*   **Phase 4 절**: `Phase 4: PoB·젬 획득 안내·상인 정규식·슬롯`은 모든 결과 칸을 [미검증]으로 시작하며 구현·자동 시험 결과와 분리한다. 소유자 결정(2026-11-20)으로 필수 점검 7단계(소유자가 판정에 쓰는 표)와 선택 점검(미검증이어도 판정을 막지 않는 표), G9 파일 대조(에이전트가 파일로 확인)로 나눈다. 별도 `EXILE_GPUI_HOME`과 승인된 데이터 팩을 쓰고 실제 계정·캐릭터·Import 본문·로그는 기록하지 않는다. 에이전트 대조 기대값의 소유자 검토 대기 표시도 이 절에 둔다.
+*   **Phase 4 절**: `Phase 4: PoB·젬 획득 안내·상인 정규식·슬롯`은 결과를 [미검증]으로 시작하며 구현·자동 시험 결과와 분리한다. 소유자 결정(2026-11-20)으로 필수 점검 7단계(소유자가 판정에 쓰는 표)와 선택 점검(미검증이어도 판정을 막지 않는 표), G9 파일 대조(에이전트가 파일로 확인)로 나눴다. 별도 `EXILE_GPUI_HOME`과 승인된 데이터 팩을 쓰고 실제 계정·캐릭터·Import 본문·로그는 기록하지 않는다. 기대값 `acquire/expected.json`은 게임 화면 확인이 아니라 Exile-UI 로직·자료 교차 확인 일치로 승인됐으며 상인 NPC는 미대조다(소유자, 2026-11-20).
 *   **왜**: 게임 안에서만 확인할 수 있는 기준(2(b), 3, 4, 6의 배치)을 같은 방법으로 반복한다.
 
 ### Verification Plan
@@ -1799,8 +1798,8 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
 *   **Test Coverage Requirement**: 줄 비율 목표는 두지 않는다. 대신 게임 없이 하는 시험 일곱 종류(가이드 경로 재생, 누름/뗌 시각 열 재생, 가이드 검사·이름과 조사 렌더링, 정규식 생성, PoB 가져오기, 트리 노드 집합 계산, 고른 캡처 방식의 저장 화면 비교)와 성공 기준 1, 2(a), 5, 6(앞부분), 7과 성공 기준 8의 오프라인 해석·링크 구문 시험이 31번 목록에 있어야 한다. 성공 기준 8의 404·연결 실패는 62번 실기 점검으로 확인하며, 두 범위 모두 통과해야 한다.
 *   **데이터 팩**: 데이터 팩은 §2.1의 유지관리자 명령 순서대로 새로 만든다. Node 표·경로 추출, Rust 조인·가이드 변환·수동 검토, 해당 Phase의 Wiki·트리 받기, 포장, 배포 폴더 `check`·`replay`까지 오류 없이 끝나야 한다. 상인 자료를 포함한 팩은 `tables` → `wiki` → `pack` 순서다. Wiki 판정은 70번의 기준(서버 COUNT와 수집 행 수 일치, `_ID` 중복 0, 고유 젬 95% 이상, 미해결 보고서)이다.
 *   **오프라인 재생(성공 기준 1)**: `cargo run -p datapack-build -- replay --pack <데이터 팩 폴더>`가 16개 조합 × 세 변형에서 실패 0으로 끝난다.
-*   **Phase 0**: `cargo run -p exile-platform --example hook_check`, `cargo run -p exile-app --example overlay_check`, PresentMon 측정 결과를 `docs/phase0-results.md`에 적는다. **Phase 2 시작(P0-3)**: `cargo run -p exile-platform --example capture_compare` 결과를 같은 파일에 더한다.
-*   **E2E(게임 안)**: `docs/ingame-checklist.md`를 Phase마다 돌리고, 각 항목은 G1~G8의 해당 통과 기준으로 판정한다. F4 50회 시험은 게임 로그 읽기를 멈추고, 입력 기록의 누름 수와 진행 이동 수가 같은지 강제 다시 그리기 켬/끔에서 각각 확인한다. 각 누름은 100ms 미만이고 누름 시작 간격은 150~250ms다. 실제 캠페인 시험은 가이드를 따라 진행할 때 자동 진행 실패로 손으로 옮긴 횟수가 막당 1회 이하여야 한다. 1~10막 진행 중 수동 이동 횟수, Search-Strings 감지와 클립보드 복원, 상인 정규식 강조, 트리 도식 노드와 150% 배치, 키 막기와 풀림을 확인한다.
+*   **Phase 0**: `cargo run -p exile-platform --example hook_check`, `cargo run -p exile-app --example overlay_check`, PresentMon 측정 결과는 [Phase 0 결과](../phase0-results.md)에 있다. **Phase 2 시작 이력(P0-3)**: 당시 `capture_compare` 비교 결과도 같은 파일에 있으며, 예제는 WGC 채택 뒤 제거했다.
+*   **E2E(게임 안)**: 각 Phase의 성공 기준과 추가 목표 G9~G11의 해당 항목은 진행 순서의 종료 조건과 `docs/ingame-checklist.md`를 따른다. 게임 안 점검은 소유자 보고로 기록하며, G9의 팩 파일·라이선스 대조와 자동 검사는 게임 판정과 구분한다. F4 50회 시험은 게임 로그 읽기를 멈추고, 입력 기록의 누름 수와 진행 이동 수가 같은지 강제 다시 그리기 켬/끔에서 각각 확인한다. 각 누름은 100ms 미만이고 누름 시작 간격은 150~250ms다. 실제 캠페인 시험은 가이드를 따라 진행할 때 자동 진행 실패로 손으로 옮긴 횟수가 막당 1회 이하여야 한다. 1~10막 진행 중 수동 이동 횟수, Search-Strings 감지와 클립보드 복원, 상인 정규식 강조, 트리 도식 노드와 150% 배치, 키 막기와 풀림을 확인한다.
 --------------------------------------------------------------------------------
 
 *Drafted with EGM*
