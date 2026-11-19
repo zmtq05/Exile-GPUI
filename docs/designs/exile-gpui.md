@@ -833,7 +833,7 @@ stateDiagram-v2
 *   Phase 5에서는 Ctrl+C 대기(`copy_wait_ms`, 기본 100ms)와 캡처를 동시에 한다. 순서대로 하면 아이템이 아닐 때마다 Search-Strings가 최대 100ms 늦어진다. Ctrl+C가 캡처 결과에 영향을 주지 않는지는 `[미검증]`이다. Phase 5 실기 점검에서 확인한다.
 *   은신처는 `Id`에 `Hideout`이 들어간 지역이다(Q21).
 *   `1_3_17_1`은 3막 도서관이다(`data/english/[leveltracker] areas.json:278-281`). 시오사에게 젬을 살 때 상인 정규식을 쓸 수 있도록, 원본처럼 이 지역도 길게 누르기 판정에 넣는다(`modules/omni-key.ahk:207-217`, [`research/repo_exile_ui_harvest.md:180`](../../research/repo_exile_ui_harvest.md)).
-*   **프로필 책임(Phase 4).** `core::input::OmniProfile { Immediate, ShortLong }`가 판정 방식이고 `platform`의 훅은 원자 값(`HookHandle::set_omni_profile`)으로 읽는다. 훅은 새 누름 때 바인딩을 고정하므로 누르는 동안 프로필이 바뀌어도 그 누름은 처음 방식으로 끝난다. 지역→프로필 판정(`app/src/omni.rs::omni_profile`)과 활성화는 `app`의 몫이다. 입력은 **마지막 로그 지역**이며 가이드의 표시 단계 지역이나 막이 아니다. 로그의 지역 변경과 게임 연결 직후 저장된 `last_area`로 프로필을 정한다. 짧게(Press)는 기존 화면 감지, 길게는 `MenuEffect::OpenRegex`로 완성된 정규식 메뉴를 연다. 슬롯 화면이나 보정 화면이 열려 있으면 omni를 막는다.
+*   **프로필 책임(Phase 4).** `core::input::OmniProfile { Immediate, ShortLong }`가 판정 방식이고 `platform`의 훅은 원자 값(`HookHandle::set_omni_profile`)으로 읽는다. 훅은 새 누름 때 바인딩을 고정하므로 누르는 동안 프로필이 바뀌어도 그 누름은 처음 방식으로 끝난다. 지역→프로필 판정(`app/src/omni.rs::omni_profile`)과 활성화는 `app`의 몫이다. 입력은 가이드의 표시 단계 지역이나 막이 아니라 **앱이 마지막으로 관측한 로그 지역**이다. 이 값은 슬롯 전환·조건 초기화·현재 슬롯 가져오기로 지워지지 않으며 게임 재연결 시 프로필을 정한다. 앱 시작 후 로그 지역을 한 번도 관측하지 않았을 때만 활성 슬롯에 저장된 `last_area`를 대신 쓴다. 짧게(Press)는 기존 화면 감지, 길게는 `MenuEffect::OpenRegex`로 완성된 정규식 메뉴를 연다. 슬롯 화면이나 보정 화면이 열려 있으면 omni를 막는다.
 
 #### 7.2 클립보드 저장과 복원
 
