@@ -250,13 +250,12 @@ mod offline {
             loop {
                 if let Some(ureq::Error::Io(inner)) = cause.downcast_ref::<ureq::Error>() {
                     cause = inner;
-                } else if let Some(io) = cause.downcast_ref::<io::Error>() {
+                } else {
+                    let io = cause.downcast_ref::<io::Error>()?;
                     if let Some(code) = io.raw_os_error() {
                         return Some(code);
                     }
                     cause = io.get_ref()?;
-                } else {
-                    return None;
                 }
             }
         })
