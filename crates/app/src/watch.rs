@@ -247,8 +247,8 @@ pub(crate) fn apply_guide_reload(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::session::Session;
-    use exile_core::{guide::parse_file, settings::Settings, state::SlotState};
+    use crate::{session::Session, slots::SlotBank};
+    use exile_core::{guide::parse_file, settings::Settings};
 
     fn session() -> Session {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
@@ -260,15 +260,8 @@ mod tests {
             )
             .unwrap(),
         ]);
-        Session::new(
-            pack,
-            guide,
-            1,
-            SlotState::default(),
-            true,
-            &Settings::default(),
-        )
-        .unwrap()
+        let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
+        Session::new(pack, guide, bank, &Settings::default()).unwrap()
     }
 
     #[test]

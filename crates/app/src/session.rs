@@ -7,20 +7,24 @@ use std::{
 };
 
 use exile_core::{
-    acquire::{self, BuildPlan, Source},
+    acquire::{BuildPlan, Source},
     datapack::DataPack,
     guide::{
-        Guide, Icon, Particle, page, parse_template, particle, render, validate_acquire_anchors,
-        visible_steps,
+        Conditions, Guide, Icon, Particle, page, parse_template, particle, render, visible_steps,
     },
     ids::{AreaId, GemId},
     input::{Action, ActionKey, ActionPhase},
     log::LogEvent,
     patch::{PatchMatch, PatchVersion, compare},
-    pob::{self, Pob},
+    pob::PobError,
     progress::{Progress, ProgressChange, ProgressNotice},
     settings::Settings,
-    state::{GemChoice, SlotProgress, SlotState, store::to_json_bytes, validate_skill_selection},
+    state::{GemChoice, PobRaw, SlotState, initial_skill_selection},
+};
+
+use crate::slots::{
+    ImportTarget, ImportToken, ImportedPob, RuntimeSlot, SlotBank, SlotRemoval, SlotSnapshot,
+    build_plan, read_only,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -85,145 +89,379 @@ pub struct DisplayedStep {
 pub struct Session {
     pack: Arc<DataPack>,
     guide: Guide,
-    pub slot_no: u8,
-    slot: SlotState,
-    slot_writable: bool,
-    // Derived runtime data only; views borrow these fields for each operation.
-    pob: Option<Pob>,
-    build: Option<BuildPlan>,
-    progress: Progress,
+    bank: SlotBank,
+    view_generation: u64,
     lookahead: usize,
     patch: PatchState,
     notices: Vec<UiNotice>,
     off_route: Option<AreaId>,
-    last_area: Option<AreaId>,
-    dirty: bool,
     seen_hotfixes: HashSet<String>,
 }
 
 impl Session {
-    /// Reject guides with no visible steps before creating progress.
     pub fn new(
         pack: Arc<DataPack>,
         guide: Guide,
-        slot_no: u8,
-        slot: SlotState,
-        slot_writable: bool,
+        mut bank: SlotBank,
         settings: &Settings,
     ) -> Result<Session, UiNotice> {
-        let mut notices = Vec::new();
-        let pob = saved_pob(&slot, &pack, &mut notices);
-        let build = build_plan(&slot, pob.as_ref(), &pack, &guide, &mut notices);
-        let view = visible_steps(&guide, &slot.conditions, build.as_ref());
-        if view.is_empty() {
-            return Err(UiNotice::new(
-                "empty-guide",
-                "현재 조건에 보이는 가이드 단계가 없습니다",
-            ));
+        for runtime in bank.entries.values() {
+            if visible_steps(&guide, &runtime.state.conditions, runtime.build.as_ref()).is_empty() {
+                return Err(UiNotice::new(
+                    "empty-guide",
+                    "현재 조건에 보이는 가이드 단계가 없습니다",
+                ));
+            }
         }
-        let mut progress = match &slot.progress {
-            Some(saved) => Progress {
-                max: saved.max.clone(),
-                display: saved.display.clone(),
-                last_area: saved.last_area.clone(),
-                last_manual_at: None,
-            },
-            None => Progress::start(&view),
-        };
-        let change = progress.relocate(&view);
-        let mut session = Session {
-            last_area: progress.last_area.clone(),
+        let notices = std::mem::take(&mut bank.notices);
+        Ok(Session {
             pack,
             guide,
-            slot_no,
-            slot,
-            slot_writable,
-            pob,
-            build,
-            progress,
+            bank,
+            view_generation: 1,
             lookahead: settings.progress.lookahead_steps as usize,
             patch: PatchState::Unknown,
             notices,
             off_route: None,
-            dirty: false,
             seen_hotfixes: HashSet::new(),
-        };
-        session.apply_change(change);
-        Ok(session)
+        })
     }
 
-    /// 빈 표시 목록은 거부하고, 사라진 진행 위치만 새 가이드에 맞춰 옮긴다.
-    pub fn reload_guide(&mut self, guide: Guide) -> Result<(), UiNotice> {
-        let mut notices = Vec::new();
-        let pob = saved_pob(&self.slot, &self.pack, &mut notices);
-        let build = build_plan(&self.slot, pob.as_ref(), &self.pack, &guide, &mut notices);
-        let view = visible_steps(&guide, &self.slot.conditions, build.as_ref());
-        if view.is_empty() {
-            return Err(UiNotice::new(
-                "guide-reload",
-                "현재 조건에 보이는 가이드 단계가 없습니다",
-            ));
+    pub fn active_slot(&self) -> u8 {
+        self.bank.active
+    }
+
+    pub fn slot_state(&self, slot: u8) -> Option<&SlotState> {
+        self.bank.entries.get(&slot).map(|runtime| &runtime.state)
+    }
+
+    /// Includes vacant numbers so deletion/recreation never reuses an epoch.
+    pub fn slot_epoch(&self, slot: u8) -> Option<u64> {
+        self.bank.epoch(slot)
+    }
+
+    pub fn view_generation(&self) -> u64 {
+        self.view_generation
+    }
+
+    fn advance_view(&mut self) {
+        self.view_generation = self
+            .view_generation
+            .checked_add(1)
+            .expect("view generation overflow");
+        self.off_route = None;
+    }
+
+    pub fn select_slot(&mut self, slot: u8) -> Result<(), UiNotice> {
+        if !self.bank.entries.contains_key(&slot) {
+            return Err(UiNotice::new("slot-missing", "슬롯이 없습니다"));
         }
-        let change = self.progress.relocate(&view);
-        self.guide = guide;
-        self.pob = pob;
-        self.build = build;
-        self.notices.extend(notices);
-        self.apply_change(change);
+        if self.bank.active != slot {
+            self.bank.active = slot;
+            self.advance_view();
+        }
         Ok(())
     }
 
-    /// Replace acquisition inputs atomically. A resulting empty guide keeps the
-    /// old inputs, plan and progress; invalid saved selection disables only PoB planning.
+    /// Validate every slot before committing a guide replacement.
+    pub fn reload_guide(&mut self, guide: Guide) -> Result<(), UiNotice> {
+        let mut notices = Vec::new();
+        let mut plans = BTreeMap::new();
+        for (&slot, runtime) in &self.bank.entries {
+            let build = build_plan(
+                &runtime.state,
+                runtime.pob.as_ref(),
+                &self.pack,
+                &guide,
+                &mut notices,
+            );
+            if visible_steps(&guide, &runtime.state.conditions, build.as_ref()).is_empty() {
+                return Err(UiNotice::new(
+                    "guide-reload",
+                    "현재 조건에 보이는 가이드 단계가 없습니다",
+                ));
+            }
+            plans.insert(slot, build);
+        }
+        for (slot, build) in plans {
+            let runtime = self.bank.entries.get_mut(&slot).expect("validated slot");
+            let view = visible_steps(&guide, &runtime.state.conditions, build.as_ref());
+            let change = runtime.progress.relocate(&view);
+            runtime.dirty |= change.max_changed || change.display_changed;
+            if change.notice == Some(ProgressNotice::Relocated) {
+                notices.push(UiNotice::new(
+                    "relocated",
+                    format!(
+                        "가이드가 바뀌어 {}막 처음으로 옮겼습니다",
+                        runtime.progress.display.act
+                    ),
+                ));
+            }
+            runtime.build = build;
+        }
+        self.guide = guide;
+        self.notices.extend(notices);
+        self.advance_view();
+        Ok(())
+    }
+
+    /// This call is the confirmation boundary; previews must not call it.
+    pub fn set_conditions(&mut self, conditions: Conditions) -> Result<(), UiNotice> {
+        if !self.bank.current().writable {
+            return Err(read_only());
+        }
+        let runtime = self.bank.current_mut();
+        let old = std::mem::replace(&mut runtime.state.conditions, conditions);
+        let mut notices = Vec::new();
+        let build = build_plan(
+            &runtime.state,
+            runtime.pob.as_ref(),
+            &self.pack,
+            &self.guide,
+            &mut notices,
+        );
+        let view = visible_steps(&self.guide, &conditions, build.as_ref());
+        if view.is_empty() {
+            runtime.state.conditions = old;
+            return Err(UiNotice::new(
+                "conditions",
+                "현재 조건에 보이는 가이드 단계가 없습니다",
+            ));
+        }
+        runtime.progress = Progress::start(&view);
+        runtime.state.progress = None;
+        runtime.build = build;
+        runtime.dirty = true;
+        self.notices.extend(notices);
+        self.confirm_edit();
+        Ok(())
+    }
+
+    /// Replace acquisition inputs atomically, retaining invalid saved selections
+    /// while disabling only PoB planning, as on startup.
     pub fn update_acquisition(
         &mut self,
         skill_set_selection: Vec<bool>,
         gem_choices: BTreeMap<GemId, GemChoice>,
         acquired: Vec<GemId>,
     ) -> Result<(), UiNotice> {
+        if !self.bank.current().writable {
+            return Err(read_only());
+        }
+        let runtime = self.bank.current_mut();
         let old_selection =
-            std::mem::replace(&mut self.slot.skill_set_selection, skill_set_selection);
-        let old_choices = std::mem::replace(&mut self.slot.gem_choices, gem_choices);
-        let old_acquired = std::mem::replace(&mut self.slot.acquired, acquired);
+            std::mem::replace(&mut runtime.state.skill_set_selection, skill_set_selection);
+        let old_choices = std::mem::replace(&mut runtime.state.gem_choices, gem_choices);
+        let old_acquired = std::mem::replace(&mut runtime.state.acquired, acquired);
         let mut notices = Vec::new();
         let build = build_plan(
-            &self.slot,
-            self.pob.as_ref(),
+            &runtime.state,
+            runtime.pob.as_ref(),
             &self.pack,
             &self.guide,
             &mut notices,
         );
-        let view = visible_steps(&self.guide, &self.slot.conditions, build.as_ref());
+        let view = visible_steps(&self.guide, &runtime.state.conditions, build.as_ref());
         if view.is_empty() {
-            self.slot.skill_set_selection = old_selection;
-            self.slot.gem_choices = old_choices;
-            self.slot.acquired = old_acquired;
+            runtime.state.skill_set_selection = old_selection;
+            runtime.state.gem_choices = old_choices;
+            runtime.state.acquired = old_acquired;
             return Err(UiNotice::new(
                 "acquire-update",
                 "현재 조건에 보이는 가이드 단계가 없습니다",
             ));
         }
-        let change = self.progress.relocate(&view);
-        self.dirty |= self.slot.skill_set_selection != old_selection
-            || self.slot.gem_choices != old_choices
-            || self.slot.acquired != old_acquired;
-        self.build = build;
+        let change = runtime.progress.relocate(&view);
+        runtime.dirty |= runtime.state.skill_set_selection != old_selection
+            || runtime.state.gem_choices != old_choices
+            || runtime.state.acquired != old_acquired;
+        runtime.build = build;
         self.notices.extend(notices);
         self.apply_change(change);
+        self.confirm_edit();
+        Ok(())
+    }
+
+    pub fn set_skill_selected(&mut self, index: usize, selected: bool) -> Result<(), UiNotice> {
+        self.edit_acquisition(|runtime| {
+            let Some(value) = runtime.state.skill_set_selection.get_mut(index) else {
+                return Err(UiNotice::new("skill-selection", "스킬 세트가 없습니다"));
+            };
+            Ok(EditUndo::Skill {
+                index,
+                selected: std::mem::replace(value, selected),
+            })
+        })
+    }
+
+    pub fn set_gem_choice(&mut self, gem: &GemId, choice: Option<GemChoice>) -> Result<(), UiNotice> {
+        if matches!(choice, Some(GemChoice::Act(act)) if !(1..=10).contains(&act)) {
+            return Err(UiNotice::new("gem-choice", "젬 선택 막은 1~10이어야 합니다"));
+        }
+        self.edit_acquisition(|runtime| {
+            let old = match choice {
+                Some(choice) => match runtime.state.gem_choices.get_mut(gem) {
+                    Some(value) => Some(std::mem::replace(value, choice)),
+                    None => runtime.state.gem_choices.insert(gem.clone(), choice),
+                },
+                None => runtime.state.gem_choices.remove(gem),
+            };
+            Ok(EditUndo::Choice { gem, choice: old })
+        })
+    }
+
+    pub fn set_acquired(&mut self, gem: &GemId, acquired: bool) -> Result<(), UiNotice> {
+        self.edit_acquisition(|runtime| {
+            let index = runtime.state.acquired.iter().position(|value| value == gem);
+            match (index, acquired) {
+                (None, true) => {
+                    runtime.state.acquired.push(gem.clone());
+                    Ok(EditUndo::Added)
+                }
+                (Some(index), false) => {
+                    let gem = runtime.state.acquired.remove(index);
+                    Ok(EditUndo::Removed { index, gem })
+                }
+                _ => Ok(EditUndo::Unchanged),
+            }
+        })
+    }
+
+    fn edit_acquisition<'a>(
+        &mut self,
+        edit: impl FnOnce(&mut RuntimeSlot) -> Result<EditUndo<'a>, UiNotice>,
+    ) -> Result<(), UiNotice> {
+        if !self.bank.current().writable {
+            return Err(read_only());
+        }
+        let runtime = self.bank.current_mut();
+        let undo = edit(runtime)?;
+        let mut notices = Vec::new();
+        let build = build_plan(
+            &runtime.state,
+            runtime.pob.as_ref(),
+            &self.pack,
+            &self.guide,
+            &mut notices,
+        );
+        let view = visible_steps(&self.guide, &runtime.state.conditions, build.as_ref());
+        if view.is_empty() {
+            undo.restore(&mut runtime.state);
+            return Err(UiNotice::new(
+                "acquire-update",
+                "현재 조건에 보이는 가이드 단계가 없습니다",
+            ));
+        }
+        let change = runtime.progress.relocate(&view);
+        runtime.build = build;
+        runtime.dirty = true;
+        self.notices.extend(notices);
+        self.apply_change(change);
+        self.confirm_edit();
+        Ok(())
+    }
+
+    fn confirm_edit(&mut self) {
+        self.bank.invalidate_import(self.bank.active);
+        self.advance_view();
+    }
+
+    pub fn begin_import(&mut self, target: ImportTarget) -> Result<ImportToken, UiNotice> {
+        self.bank.begin_import(target)
+    }
+
+    pub fn cancel_import(&mut self, token: ImportToken) {
+        self.bank.cancel_import(token);
+    }
+
+    /// Call alongside dropping foreground import Tasks on disconnect/close.
+    pub fn cancel_imports(&mut self) {
+        self.bank.cancel_imports();
+    }
+
+    pub fn finish_import(
+        &mut self,
+        token: ImportToken,
+        result: Result<ImportedPob, PobError>,
+        stamp: &str,
+    ) -> bool {
+        if !self.bank.matches(token) {
+            return false;
+        }
+        self.bank.cancel_import(token);
+        let imported = match result {
+            Ok(imported) => imported,
+            Err(error) => {
+                self.notices.push(UiNotice::new("pob-import", error.to_string()));
+                return false;
+            }
+        };
+        let previous = self
+            .bank
+            .entries
+            .get(&token.slot)
+            .map(|runtime| &runtime.state);
+        let mut state = SlotState::default();
+        if let Some(previous) = previous {
+            state.character_name.clone_from(&previous.character_name);
+            state.conditions = previous.conditions;
+            state.tree_stage = previous.tree_stage;
+        }
+        state.conditions.bandit = imported.pob.bandit;
+        state.skill_set_selection = initial_skill_selection(&imported.pob);
+        state.pob = Some(PobRaw {
+            raw: imported.raw,
+            imported_at: stamp.into(),
+        });
+        let mut notices = Vec::new();
+        if imported.pob.active_skill_set_index().is_none() {
+            notices.push(UiNotice::new(
+                "pob-active-set",
+                "활성 스킬 세트를 찾지 못해 첫 세트를 선택했습니다",
+            ));
+        }
+        let runtime = RuntimeSlot::restore(
+            state,
+            true,
+            Some(imported.pob),
+            &self.pack,
+            &self.guide,
+            &mut notices,
+        );
+        let mut runtime = match runtime {
+            Ok(runtime) => runtime,
+            Err(text) => {
+                self.notices.push(UiNotice::new("pob-import", text));
+                return false;
+            }
+        };
+        runtime.dirty = true;
+        self.bank.entries.insert(token.slot, runtime);
+        self.notices.extend(notices);
+        if self.bank.active == token.slot {
+            self.advance_view();
+        }
+        true
+    }
+
+    pub fn delete_slot(&mut self, slot: u8) -> Result<(), UiNotice> {
+        self.bank.delete(slot, &self.pack, &self.guide)?;
+        self.advance_view();
         Ok(())
     }
 
     pub fn build_plan(&self) -> Option<&BuildPlan> {
-        self.build.as_ref()
+        self.bank.current().build.as_ref()
     }
 
     pub fn apply_action(&mut self, a: Action, now: u32) {
-        let view = visible_steps(&self.guide, &self.slot.conditions, self.build.as_ref());
+        let runtime = self.bank.current_mut();
+        let view = visible_steps(&self.guide, &runtime.state.conditions, runtime.build.as_ref());
         let change = match (a.key, a.phase) {
-            (ActionKey::GuideNext, ActionPhase::Short) => self.progress.next(&view, now),
-            (ActionKey::GuidePrev, ActionPhase::Short) => self.progress.prev(&view, now),
-            (ActionKey::GuideNext, ActionPhase::Long) => self.progress.fast_forward(&view),
-            (ActionKey::GuidePrev, ActionPhase::Long) => self.progress.reset(&view),
+            (ActionKey::GuideNext, ActionPhase::Short) => runtime.progress.next(&view, now),
+            (ActionKey::GuidePrev, ActionPhase::Short) => runtime.progress.prev(&view, now),
+            (ActionKey::GuideNext, ActionPhase::Long) => runtime.progress.fast_forward(&view),
+            (ActionKey::GuidePrev, ActionPhase::Long) => runtime.progress.reset(&view),
             _ => return,
         };
         self.apply_change(change);
@@ -232,22 +470,29 @@ impl Session {
     pub fn apply_log(&mut self, e: &LogEvent, now: u32) {
         match e {
             LogEvent::AreaGenerated { area, .. } => {
-                let view = visible_steps(&self.guide, &self.slot.conditions, self.build.as_ref());
-                let change =
-                    self.progress
-                        .on_area(area, now, &view, &self.pack.names.areas, self.lookahead);
-                if self.last_area.as_ref() != Some(area) {
-                    self.last_area = Some(area.clone());
-                    self.dirty = true;
+                let runtime = self.bank.current_mut();
+                let view =
+                    visible_steps(&self.guide, &runtime.state.conditions, runtime.build.as_ref());
+                let area_changed = runtime.progress.last_area.as_ref() != Some(area);
+                let change = runtime.progress.on_area(
+                    area,
+                    now,
+                    &view,
+                    &self.pack.names.areas,
+                    self.lookahead,
+                );
+                if area_changed {
+                    runtime.dirty = true;
                     self.off_route = None;
                 }
                 self.apply_change(change);
             }
             LogEvent::LevelUp { character, .. } => {
-                if self.slot.character_name.is_empty() {
-                    self.slot.character_name.clone_from(character);
-                    self.dirty = true;
-                } else if self.slot.character_name != *character {
+                let runtime = self.bank.current_mut();
+                if runtime.state.character_name.is_empty() {
+                    runtime.state.character_name.clone_from(character);
+                    runtime.dirty = true;
+                } else if runtime.state.character_name != *character {
                     self.notices.push(UiNotice::new(
                         "different-character",
                         "다른 캐릭터가 레벨업했습니다",
@@ -289,10 +534,11 @@ impl Session {
     }
 
     pub fn displayed(&self) -> DisplayedStep {
-        let view = visible_steps(&self.guide, &self.slot.conditions, self.build.as_ref());
+        let runtime = self.bank.current();
+        let view = visible_steps(&self.guide, &runtime.state.conditions, runtime.build.as_ref());
         let i = view
             .iter()
-            .position(|v| v.step.id == self.progress.display.step)
+            .position(|v| v.step.id == runtime.progress.display.step)
             .expect("session positions are relocated before use");
         let steps = &view[page(&view, i)];
         let first = &steps[0];
@@ -362,8 +608,8 @@ impl Session {
 
     pub fn max_and_display(&self) -> (String, String) {
         (
-            self.progress.max.step.0.clone(),
-            self.progress.display.step.0.clone(),
+            self.bank.current().progress.max.step.0.clone(),
+            self.bank.current().progress.display.step.0.clone(),
         )
     }
 
@@ -375,37 +621,31 @@ impl Session {
         std::mem::take(&mut self.notices)
     }
 
-    /// 진행 모델이 마지막으로 처리한 지역이다. 슬롯 저장용 복제 필드와 구분한다.
+    /// The active slot's sole runtime progress owns the last processed area.
     pub fn last_area(&self) -> Option<&AreaId> {
-        self.progress.last_area.as_ref()
+        self.bank.current().progress.last_area.as_ref()
     }
 
     pub fn off_route(&self) -> Option<&AreaId> {
         self.off_route.as_ref()
     }
 
-    pub fn take_slot_save(&mut self) -> Option<Vec<u8>> {
-        if !self.dirty || !self.slot_writable {
-            return None;
-        }
-        self.slot.progress = Some(SlotProgress {
-            max: self.progress.max.clone(),
-            display: self.progress.display.clone(),
-            last_area: self.last_area.clone(),
-        });
-        let bytes = to_json_bytes(&self.slot);
-        self.dirty = false;
-        Some(bytes)
+    pub fn take_slot_saves(&mut self) -> Vec<SlotSnapshot> {
+        self.bank.snapshots(false)
     }
 
-    /// 종료 시 진행이 바뀌지 않았어도 마지막 스냅샷을 저장 큐에 보낸다.
-    pub fn final_slot_save(&mut self) -> Option<Vec<u8>> {
-        self.dirty = true;
-        self.take_slot_save()
+    pub fn final_slot_saves(&mut self) -> Vec<SlotSnapshot> {
+        self.cancel_imports();
+        self.bank.snapshots(true)
+    }
+
+    /// Drain before snapshots so a recreated number's write follows its delete.
+    pub fn take_slot_removals(&mut self) -> Vec<SlotRemoval> {
+        self.bank.take_removals()
     }
 
     fn apply_change(&mut self, change: ProgressChange) {
-        self.dirty |= change.max_changed || change.display_changed;
+        self.bank.current_mut().dirty |= change.max_changed || change.display_changed;
         let (key, text) = match change.notice {
             None => return,
             Some(ProgressNotice::OffRoute(area)) => {
@@ -421,7 +661,7 @@ impl Session {
                 "relocated",
                 format!(
                     "가이드가 바뀌어 {}막 처음으로 옮겼습니다",
-                    self.progress.display.act
+                    self.bank.current().progress.display.act
                 ),
             ),
         };
@@ -429,34 +669,43 @@ impl Session {
     }
 }
 
-fn saved_pob(slot: &SlotState, pack: &DataPack, notices: &mut Vec<UiNotice>) -> Option<Pob> {
-    let raw = slot.pob.as_ref()?;
-    match pob::parse(&raw.raw, pack) {
-        Ok(pob) => Some(pob),
-        Err(error) => {
-            notices.push(UiNotice::new("pob-parse", error.to_string()));
-            None
-        }
-    }
+enum EditUndo<'a> {
+    Skill {
+        index: usize,
+        selected: bool,
+    },
+    Choice {
+        gem: &'a GemId,
+        choice: Option<GemChoice>,
+    },
+    Added,
+    Removed {
+        index: usize,
+        gem: GemId,
+    },
+    Unchanged,
 }
 
-fn build_plan(
-    slot: &SlotState,
-    pob: Option<&Pob>,
-    pack: &DataPack,
-    guide: &Guide,
-    notices: &mut Vec<UiNotice>,
-) -> Option<BuildPlan> {
-    let pob = pob?;
-    if let Err(error) = validate_skill_selection(&slot.skill_set_selection, pob) {
-        notices.push(UiNotice::new("pob-selection", error));
-        return None;
+impl EditUndo<'_> {
+    fn restore(self, state: &mut SlotState) {
+        match self {
+            Self::Skill { index, selected } => state.skill_set_selection[index] = selected,
+            Self::Choice { gem, choice } => match choice {
+                Some(choice) => match state.gem_choices.get_mut(gem) {
+                    Some(value) => *value = choice,
+                    None => {
+                        state.gem_choices.insert(gem.clone(), choice);
+                    }
+                },
+                None => {
+                    state.gem_choices.remove(gem);
+                }
+            },
+            Self::Added => {
+                state.acquired.pop();
+            }
+            Self::Removed { index, gem } => state.acquired.insert(index, gem),
+            Self::Unchanged => {}
+        }
     }
-    let build = acquire::plan(slot, pob, pack);
-    notices.extend(
-        validate_acquire_anchors(guide, &build)
-            .into_iter()
-            .map(|message| UiNotice::new("acquire-anchor", message)),
-    );
-    Some(build)
 }

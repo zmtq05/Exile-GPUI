@@ -1,6 +1,9 @@
-use std::{path::PathBuf, sync::Arc};
+use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 
-use exile_app::session::{PatchState, Session};
+use exile_app::{
+    session::{PatchState, Session, UiNotice},
+    slots::SlotBank,
+};
 use exile_core::{
     datapack::DataPack,
     guide::{Guide, guide_files_in, read_guide_files},
@@ -9,7 +12,7 @@ use exile_core::{
     log::LogEvent,
     progress::StepPos,
     settings::Settings,
-    state::{SlotProgress, SlotState, store::load_or_default},
+    state::{Loaded, SlotProgress, SlotState, store::load_or_default},
 };
 
 fn fixtures() -> (Arc<DataPack>, Guide) {
@@ -20,12 +23,35 @@ fn fixtures() -> (Arc<DataPack>, Guide) {
     (Arc::new(pack), guide)
 }
 
+fn new_session(
+    pack: Arc<DataPack>,
+    guide: Guide,
+    slot: SlotState,
+    writable: bool,
+    settings: &Settings,
+) -> Result<Session, UiNotice> {
+    let bank = SlotBank::new(
+        BTreeMap::from([(
+            1,
+            Loaded {
+                value: slot,
+                writable,
+                notices: Vec::new(),
+            },
+        )]),
+        1,
+        &pack,
+        &guide,
+    )
+    .map_err(|text| UiNotice::new("empty-guide", text))?;
+    Session::new(pack, guide, bank, settings)
+}
+
 fn session(writable: bool) -> Session {
     let (pack, guide) = fixtures();
-    Session::new(
+    new_session(
         pack,
         guide,
-        1,
         SlotState::default(),
         writable,
         &Settings::default(),
@@ -134,7 +160,7 @@ fn level_up_sets_character_once() {
         },
         0,
     );
-    let bytes = s.take_slot_save().unwrap();
+    let bytes = s.take_slot_saves().remove(0).bytes;
     // Deserialize through the existing state store, without adding a JSON dependency.
     let path = std::env::temp_dir().join(format!("exile-session-{}.json", std::process::id()));
     std::fs::write(&path, bytes).unwrap();
@@ -148,7 +174,7 @@ fn level_up_sets_character_once() {
         },
         0,
     );
-    assert!(s.take_slot_save().is_none());
+    assert!(s.take_slot_saves().is_empty());
     s.apply_log(
         &LogEvent::LevelUp {
             character: "다른가짜".into(),
@@ -159,17 +185,17 @@ fn level_up_sets_character_once() {
     let notices = s.take_notices();
     assert_eq!(notices.len(), 1);
     assert!(!notices[0].text.contains("가짜"));
-    assert!(s.take_slot_save().is_none());
+    assert!(s.take_slot_saves().is_empty());
 }
 
 #[test]
 fn save_only_when_dirty_and_writable() {
     for writable in [true, false] {
         let mut s = session(writable);
-        assert!(s.take_slot_save().is_none());
+        assert!(s.take_slot_saves().is_empty());
         action(&mut s, ActionKey::GuideNext, ActionPhase::Short);
-        assert_eq!(s.take_slot_save().is_some(), writable);
-        assert!(s.take_slot_save().is_none());
+        assert_eq!(!s.take_slot_saves().is_empty(), writable);
+        assert!(s.take_slot_saves().is_empty());
     }
 }
 
@@ -207,13 +233,13 @@ fn relocates_saved_positions_before_use() {
         }),
         ..SlotState::default()
     };
-    let mut s = Session::new(pack, guide, 1, slot, true, &Settings::default()).unwrap();
+    let mut s = new_session(pack, guide, slot, true, &Settings::default()).unwrap();
     assert_eq!(s.displayed().step_id, "a2-001");
     assert_eq!(
         s.take_notices()[0].text,
         "가이드가 바뀌어 2막 처음으로 옮겼습니다"
     );
-    assert!(s.take_slot_save().is_some());
+    assert!(!s.take_slot_saves().is_empty());
 }
 
 #[test]
@@ -229,7 +255,7 @@ fn off_route_is_debug_only_and_last_area_is_saved() {
     );
     assert_eq!(s.off_route(), Some(&area));
     assert!(s.take_notices().is_empty());
-    assert!(s.take_slot_save().is_some());
+    assert!(!s.take_slot_saves().is_empty());
     s.apply_log(
         &LogEvent::AreaGenerated {
             level: 3,
@@ -244,10 +270,9 @@ fn off_route_is_debug_only_and_last_area_is_saved() {
 fn empty_guide_is_rejected_without_panicking() {
     let (pack, _) = fixtures();
     let result = std::panic::catch_unwind(|| {
-        Session::new(
+        new_session(
             pack,
             Guide::new(Vec::new()),
-            1,
             SlotState::default(),
             true,
             &Settings::default(),
@@ -262,7 +287,7 @@ fn unrelated_actions_are_ignored_and_boundaries_notify() {
     let mut s = session(true);
     action(&mut s, ActionKey::GuideNext, ActionPhase::Press);
     action(&mut s, ActionKey::TreeNext, ActionPhase::Short);
-    assert!(s.take_slot_save().is_none());
+    assert!(s.take_slot_saves().is_empty());
     action(&mut s, ActionKey::GuidePrev, ActionPhase::Short);
     assert_eq!(s.take_notices().len(), 1);
     for _ in 0..30 {
@@ -279,7 +304,7 @@ fn reload_replaces_text() {
     guide.files[0].sections[0].steps[0].text = "다시 읽은 단계".into();
     s.reload_guide(guide).unwrap();
     assert_eq!(s.displayed().lines[0].text, "다시 읽은 단계");
-    assert!(s.take_slot_save().is_none());
+    assert!(s.take_slot_saves().is_empty());
 }
 
 #[test]
@@ -290,7 +315,7 @@ fn reload_with_removed_current_step_relocates() {
     s.reload_guide(guide).unwrap();
     assert_eq!(s.displayed().step_id, "a1-002");
     assert_eq!(s.max_and_display(), ("a1-002".into(), "a1-002".into()));
-    assert!(s.take_slot_save().is_some());
+    assert!(!s.take_slot_saves().is_empty());
 }
 
 #[test]
@@ -308,7 +333,7 @@ fn reload_with_no_visible_steps_keeps_old() {
     let error = s.reload_guide(guide).unwrap_err();
     assert_eq!(error.text, "현재 조건에 보이는 가이드 단계가 없습니다");
     assert_eq!(s.displayed(), before);
-    assert!(s.take_slot_save().is_none());
+    assert!(s.take_slot_saves().is_empty());
 }
 
 #[test]
@@ -331,15 +356,15 @@ fn slot_v2_choices_and_raw_selection_survive_session_progress_save() {
         .insert(GemId::from("Fireball"), GemChoice::Skip);
     slot.gem_choices
         .insert(GemId::from("Arc"), GemChoice::Act(10));
-    let mut s = Session::new(pack, guide, 1, slot.clone(), true, &Settings::default()).unwrap();
+    let mut s = new_session(pack, guide, slot.clone(), true, &Settings::default()).unwrap();
     assert!(
-        s.take_slot_save().is_none(),
+        s.take_slot_saves().is_empty(),
         "opening a slot must not autosave"
     );
     action(&mut s, ActionKey::GuideNext, ActionPhase::Short);
     let path =
         std::env::temp_dir().join(format!("exile-session-slot-v2-{}.json", std::process::id()));
-    std::fs::write(&path, s.take_slot_save().unwrap()).unwrap();
+    std::fs::write(&path, s.take_slot_saves().remove(0).bytes).unwrap();
     let saved = load_or_default::<SlotState>(&path);
     std::fs::remove_file(path).unwrap();
     assert!(saved.writable);
@@ -418,7 +443,7 @@ fn acquisition_fixture() -> (Arc<DataPack>, Guide, SlotState) {
 
 fn acquisition_session() -> Session {
     let (pack, guide, slot) = acquisition_fixture();
-    Session::new(pack, guide, 1, slot, true, &Settings::default()).unwrap()
+    new_session(pack, guide, slot, true, &Settings::default()).unwrap()
 }
 
 #[test]
@@ -445,7 +470,7 @@ fn purchase_line_does_not_change_page_or_lookahead_count() {
     let (pack, guide, slot) = acquisition_fixture();
     let mut settings = Settings::default();
     settings.progress.lookahead_steps = 2;
-    let mut s = Session::new(pack, guide, 1, slot, true, &settings).unwrap();
+    let mut s = new_session(pack, guide, slot, true, &settings).unwrap();
     s.apply_log(
         &LogEvent::AreaGenerated {
             level: 3,
@@ -486,7 +511,7 @@ fn choice_change_skips_nonoptional_reward_and_retains_unknown_plan() {
     use exile_core::state::GemChoice;
     let (pack, mut guide, slot) = acquisition_fixture();
     guide.files[0].sections[0].steps[1].optional = false;
-    let mut s = Session::new(pack, guide, 1, slot, true, &Settings::default()).unwrap();
+    let mut s = new_session(pack, guide, slot, true, &Settings::default()).unwrap();
     let choices = [FIREBALL, FREEZING, SURGE]
         .into_iter()
         .map(|gem| (gem.into(), GemChoice::Act(10)))
@@ -535,7 +560,7 @@ fn empty_acquisition_update_keeps_previous_state_and_plan() {
     guide.files[0].sections[0]
         .steps
         .retain(|step| step.id.as_str() == "reward");
-    let mut s = Session::new(pack, guide, 1, slot, true, &Settings::default()).unwrap();
+    let mut s = new_session(pack, guide, slot, true, &Settings::default()).unwrap();
     let before = s.displayed();
     assert!(
         s.update_acquisition(vec![false], Default::default(), Vec::new())
@@ -543,7 +568,7 @@ fn empty_acquisition_update_keeps_previous_state_and_plan() {
     );
     assert_eq!(s.displayed(), before);
     assert_eq!(s.build_plan().unwrap().gems.len(), 3);
-    assert!(s.take_slot_save().is_none());
+    assert!(s.take_slot_saves().is_empty());
 }
 
 #[test]
@@ -555,7 +580,7 @@ fn invalid_saved_selection_and_raw_disable_plan_without_reset() {
         } else {
             slot.skill_set_selection = vec![true, false];
         }
-        let mut s = Session::new(pack, guide, 1, slot.clone(), true, &Settings::default()).unwrap();
+        let mut s = new_session(pack, guide, slot.clone(), true, &Settings::default()).unwrap();
         assert!(s.build_plan().is_none());
         let notices = s.take_notices();
         assert!(notices.iter().any(|n| n.key
@@ -572,7 +597,7 @@ fn invalid_saved_selection_and_raw_disable_plan_without_reset() {
             "exile-task7-invalid-{invalid_raw}-{}.json",
             std::process::id()
         ));
-        std::fs::write(&path, s.final_slot_save().unwrap()).unwrap();
+        std::fs::write(&path, s.final_slot_saves().remove(0).bytes).unwrap();
         let saved = load_or_default::<SlotState>(&path).value;
         std::fs::remove_file(path).unwrap();
         assert_eq!(saved.pob, slot.pob);
@@ -602,13 +627,13 @@ fn refresh_preserves_saved_document_selection_instead_of_active_set() {
         skill_set_selection: selection.clone(),
         ..SlotState::default()
     };
-    let mut s = Session::new(pack, guide.clone(), 1, slot, true, &Settings::default()).unwrap();
+    let mut s = new_session(pack, guide.clone(), slot, true, &Settings::default()).unwrap();
     assert_eq!(s.build_plan().unwrap().gems.len(), 11);
     s.reload_guide(guide).unwrap();
     assert_eq!(s.build_plan().unwrap().gems.len(), 11);
     let path =
         std::env::temp_dir().join(format!("exile-task7-selection-{}.json", std::process::id()));
-    std::fs::write(&path, s.final_slot_save().unwrap()).unwrap();
+    std::fs::write(&path, s.final_slot_saves().remove(0).bytes).unwrap();
     let saved = load_or_default::<SlotState>(&path).value;
     std::fs::remove_file(path).unwrap();
     assert_eq!(saved.skill_set_selection, selection);
@@ -618,9 +643,99 @@ fn refresh_preserves_saved_document_selection_instead_of_active_set() {
 fn session_reports_missing_anchor_using_game_ids_only() {
     let (pack, mut guide, slot) = acquisition_fixture();
     guide.files[0].sections[0].steps[1].reward_offers.clear();
-    let mut s = Session::new(pack, guide, 1, slot, true, &Settings::default()).unwrap();
+    let mut s = new_session(pack, guide, slot, true, &Settings::default()).unwrap();
     let notices = s.take_notices();
     let notice = notices.iter().find(|n| n.key == "acquire-anchor").unwrap();
     assert!(notice.text.contains("a1q1"));
     assert!(!notice.text.contains("화염구") && !notice.text.contains("네사"));
+}
+
+#[test]
+fn individual_acquisition_edits_keep_still_visible_positions() {
+    use exile_core::state::GemChoice;
+
+    for edit in 0..3 {
+        let mut s = acquisition_session();
+        action(&mut s, ActionKey::GuideNext, ActionPhase::Short);
+        action(&mut s, ActionKey::GuideNext, ActionPhase::Short);
+        s.take_slot_saves();
+        match edit {
+            0 => s.set_skill_selected(0, false).unwrap(),
+            1 => s
+                .set_gem_choice(&FIREBALL.into(), Some(GemChoice::Skip))
+                .unwrap(),
+            _ => s.set_acquired(&FIREBALL.into(), true).unwrap(),
+        }
+        assert_eq!(s.max_and_display(), ("after".into(), "after".into()));
+        assert_eq!(
+            s.build_plan().unwrap().gems.len(),
+            if edit == 0 { 0 } else { 3 }
+        );
+        assert_eq!(s.take_slot_saves().len(), 1);
+    }
+}
+
+#[test]
+fn individual_acquisition_edits_relocate_missing_positions() {
+    use exile_core::state::GemChoice;
+
+    for edit in 0..3 {
+        let (pack, guide, mut slot) = acquisition_fixture();
+        slot.acquired = vec![FREEZING.into(), SURGE.into()];
+        let mut s = new_session(pack, guide, slot, true, &Settings::default()).unwrap();
+        action(&mut s, ActionKey::GuideNext, ActionPhase::Short);
+        assert_eq!(s.displayed().step_id, "reward");
+        match edit {
+            0 => s.set_skill_selected(0, false).unwrap(),
+            1 => s
+                .set_gem_choice(&FIREBALL.into(), Some(GemChoice::Skip))
+                .unwrap(),
+            _ => s.set_acquired(&FIREBALL.into(), true).unwrap(),
+        }
+        assert_eq!(s.max_and_display(), ("start".into(), "start".into()));
+        assert!(s.build_plan().unwrap().lines_by_offer.is_empty());
+        action(&mut s, ActionKey::GuideNext, ActionPhase::Short);
+        assert_eq!(s.displayed().step_id, "after");
+    }
+}
+
+#[test]
+fn rejected_individual_acquisition_edits_keep_state_plan_and_import() {
+    use exile_app::slots::ImportTarget;
+    use exile_core::{pob::PobError, state::GemChoice};
+
+    for edit in 0..3 {
+        let (pack, mut guide, mut slot) = acquisition_fixture();
+        slot.acquired = vec![FREEZING.into(), SURGE.into()];
+        guide.files[0].sections[0]
+            .steps
+            .retain(|step| step.id.as_str() == "reward");
+        let mut s = new_session(pack, guide, slot.clone(), true, &Settings::default()).unwrap();
+        s.take_notices();
+        let before = s.displayed();
+        let generation = s.view_generation();
+        let token = s.begin_import(ImportTarget::Current).unwrap();
+        let result = match edit {
+            0 => s.set_skill_selected(0, false),
+            1 => s.set_gem_choice(&FIREBALL.into(), Some(GemChoice::Skip)),
+            _ => s.set_acquired(&FIREBALL.into(), true),
+        };
+        assert!(result.is_err());
+        assert_eq!(s.slot_state(1).unwrap(), &slot);
+        assert_eq!(s.displayed(), before);
+        assert_eq!(s.max_and_display(), ("reward".into(), "reward".into()));
+        assert_eq!(s.view_generation(), generation);
+        assert_eq!(s.build_plan().unwrap().gems.len(), 3);
+        assert_eq!(s.build_plan().unwrap().lines_by_offer.len(), 1);
+        assert!(s.take_slot_saves().is_empty());
+        assert!(!s.finish_import(token, Err(PobError::Empty), "synthetic-failure"));
+        assert_eq!(
+            s.take_notices()
+                .iter()
+                .filter(|notice| notice.key == "pob-import")
+                .count(),
+            1,
+            "a rejected edit must leave the import request current"
+        );
+    }
 }

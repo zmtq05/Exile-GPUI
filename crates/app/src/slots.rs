@@ -1,0 +1,364 @@
+//! Slot state owns runtime derivations and per-number lifetimes, including vacancies.
+
+use std::collections::BTreeMap;
+
+use exile_core::{
+    acquire::{self, BuildPlan},
+    datapack::DataPack,
+    guide::{Guide, validate_acquire_anchors, visible_steps},
+    pob::{self, Pob},
+    progress::{Progress, ProgressNotice},
+    state::{Loaded, SlotProgress, SlotState, to_json_bytes, validate_skill_selection},
+};
+
+use crate::session::UiNotice;
+
+pub struct RuntimeSlot {
+    pub state: SlotState,
+    pub writable: bool,
+    pub pob: Option<Pob>,
+    pub build: Option<BuildPlan>,
+    pub progress: Progress,
+    pub dirty: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SlotSnapshot {
+    pub slot: u8,
+    pub epoch: u64,
+    pub bytes: Vec<u8>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SlotRemoval {
+    pub slot: u8,
+    pub epoch: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImportTarget {
+    Current,
+    New,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ImportToken {
+    pub slot: u8,
+    pub epoch: u64,
+    pub request: u64,
+    pub is_new: bool,
+}
+
+pub struct ImportedPob {
+    pub raw: String,
+    pub pob: Pob,
+}
+
+#[derive(Clone, Copy)]
+struct Lifetime {
+    epoch: u64,
+    next_request: u64,
+    latest: Option<u64>,
+    reserved: bool,
+}
+
+impl Default for Lifetime {
+    fn default() -> Self {
+        Self {
+            epoch: 1,
+            next_request: 0,
+            latest: None,
+            reserved: false,
+        }
+    }
+}
+
+impl Lifetime {
+    fn retire(&mut self) {
+        self.epoch = self.epoch.checked_add(1).expect("slot epoch overflow");
+        self.latest = None;
+        self.reserved = false;
+    }
+}
+
+pub struct SlotBank {
+    pub(crate) entries: BTreeMap<u8, RuntimeSlot>,
+    pub(crate) active: u8,
+    lifetimes: [Lifetime; 9],
+    pub(crate) notices: Vec<UiNotice>,
+    removals: Vec<SlotRemoval>,
+}
+
+impl SlotBank {
+    pub fn new(
+        loaded: BTreeMap<u8, Loaded<SlotState>>,
+        active: u8,
+        pack: &DataPack,
+        guide: &Guide,
+    ) -> Result<SlotBank, String> {
+        let mut bank = Self {
+            entries: BTreeMap::new(),
+            active,
+            lifetimes: [Lifetime::default(); 9],
+            notices: Vec::new(),
+            removals: Vec::new(),
+        };
+        for (slot, loaded) in loaded {
+            if !(1..=9).contains(&slot) {
+                return Err("슬롯 번호는 1~9여야 합니다".into());
+            }
+            bank.notices.extend(
+                loaded.notices.into_iter().map(|notice| {
+                    UiNotice::new(notice.file.to_string_lossy(), notice.message)
+                }),
+            );
+            let pob = saved_pob(&loaded.value, pack, &mut bank.notices);
+            let runtime = RuntimeSlot::restore(
+                loaded.value,
+                loaded.writable,
+                pob,
+                pack,
+                guide,
+                &mut bank.notices,
+            )?;
+            bank.entries.insert(slot, runtime);
+        }
+        if bank.entries.is_empty() {
+            let runtime = RuntimeSlot::restore(
+                SlotState::default(),
+                true,
+                None,
+                pack,
+                guide,
+                &mut bank.notices,
+            )?;
+            bank.entries.insert(1, runtime);
+        }
+        if !bank.entries.contains_key(&active) {
+            bank.active = *bank.entries.first_key_value().expect("nonempty bank").0;
+        }
+        Ok(bank)
+    }
+
+    pub(crate) fn current(&self) -> &RuntimeSlot {
+        &self.entries[&self.active]
+    }
+
+    pub(crate) fn current_mut(&mut self) -> &mut RuntimeSlot {
+        self.entries.get_mut(&self.active).expect("active slot exists")
+    }
+
+    pub(crate) fn epoch(&self, slot: u8) -> Option<u64> {
+        self.lifetimes
+            .get(usize::from(slot).checked_sub(1)?)
+            .map(|life| life.epoch)
+    }
+
+    pub(crate) fn begin_import(&mut self, target: ImportTarget) -> Result<ImportToken, UiNotice> {
+        let is_new = target == ImportTarget::New;
+        let slot = if is_new {
+            (1..=9)
+                .find(|slot| {
+                    !self.entries.contains_key(slot)
+                        && !self.lifetimes[usize::from(*slot - 1)].reserved
+                })
+                .ok_or_else(|| UiNotice::new("slots-full", "슬롯 9개가 모두 사용 중입니다"))?
+        } else {
+            if !self.current().writable {
+                return Err(read_only());
+            }
+            self.active
+        };
+        let life = &mut self.lifetimes[usize::from(slot - 1)];
+        life.next_request = life
+            .next_request
+            .checked_add(1)
+            .expect("import request overflow");
+        life.latest = Some(life.next_request);
+        life.reserved = is_new;
+        Ok(ImportToken {
+            slot,
+            epoch: life.epoch,
+            request: life.next_request,
+            is_new,
+        })
+    }
+
+    pub(crate) fn matches(&self, token: ImportToken) -> bool {
+        let Some(index) = usize::from(token.slot).checked_sub(1) else {
+            return false;
+        };
+        self.lifetimes.get(index).is_some_and(|life| {
+            life.epoch == token.epoch
+                && life.latest == Some(token.request)
+                && life.reserved == token.is_new
+        })
+    }
+
+    pub(crate) fn cancel_import(&mut self, token: ImportToken) {
+        if self.matches(token) {
+            self.invalidate_import(token.slot);
+        }
+    }
+
+    pub(crate) fn invalidate_import(&mut self, slot: u8) {
+        let life = &mut self.lifetimes[usize::from(slot - 1)];
+        life.latest = None;
+        life.reserved = false;
+    }
+
+    pub(crate) fn cancel_imports(&mut self) {
+        for life in &mut self.lifetimes {
+            life.latest = None;
+            life.reserved = false;
+        }
+    }
+
+    pub(crate) fn delete(&mut self, slot: u8, pack: &DataPack, guide: &Guide) -> Result<(), UiNotice> {
+        let runtime = self
+            .entries
+            .get(&slot)
+            .ok_or_else(|| UiNotice::new("slot-missing", "슬롯이 없습니다"))?;
+        if !runtime.writable {
+            return Err(read_only());
+        }
+        // Validate the replacement before the destructive in-memory transition.
+        let replacement = if self.entries.len() == 1 {
+            Some(
+                RuntimeSlot::restore(
+                    SlotState::default(),
+                    true,
+                    None,
+                    pack,
+                    guide,
+                    &mut self.notices,
+                )
+                .map_err(|text| UiNotice::new("empty-guide", text))?,
+            )
+        } else {
+            None
+        };
+        let life = &mut self.lifetimes[usize::from(slot - 1)];
+        life.retire();
+        self.removals.push(SlotRemoval {
+            slot,
+            epoch: life.epoch,
+        });
+        self.entries.remove(&slot);
+        if let Some(mut replacement) = replacement {
+            if slot != 1 {
+                self.lifetimes[0].retire();
+            }
+            replacement.dirty = true;
+            self.entries.insert(1, replacement);
+            self.active = 1;
+        } else if self.active == slot {
+            self.active = *self.entries.first_key_value().expect("remaining slot").0;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn take_removals(&mut self) -> Vec<SlotRemoval> {
+        std::mem::take(&mut self.removals)
+    }
+
+    pub(crate) fn snapshots(&mut self, final_save: bool) -> Vec<SlotSnapshot> {
+        let mut saves = Vec::new();
+        for (&slot, runtime) in &mut self.entries {
+            if runtime.writable && (final_save || runtime.dirty) {
+                runtime.state.progress = Some(SlotProgress {
+                    max: runtime.progress.max.clone(),
+                    display: runtime.progress.display.clone(),
+                    last_area: runtime.progress.last_area.clone(),
+                });
+                saves.push(SlotSnapshot {
+                    slot,
+                    epoch: self.lifetimes[usize::from(slot - 1)].epoch,
+                    bytes: to_json_bytes(&runtime.state),
+                });
+                runtime.dirty = false;
+            }
+        }
+        saves
+    }
+}
+
+impl RuntimeSlot {
+    pub(crate) fn restore(
+        state: SlotState,
+        writable: bool,
+        pob: Option<Pob>,
+        pack: &DataPack,
+        guide: &Guide,
+        notices: &mut Vec<UiNotice>,
+    ) -> Result<Self, String> {
+        let build = build_plan(&state, pob.as_ref(), pack, guide, notices);
+        let view = visible_steps(guide, &state.conditions, build.as_ref());
+        if view.is_empty() {
+            return Err("현재 조건에 보이는 가이드 단계가 없습니다".into());
+        }
+        let mut progress = match &state.progress {
+            Some(saved) => Progress {
+                max: saved.max.clone(),
+                display: saved.display.clone(),
+                last_area: saved.last_area.clone(),
+                last_manual_at: None,
+            },
+            None => Progress::start(&view),
+        };
+        let change = progress.relocate(&view);
+        if change.notice == Some(ProgressNotice::Relocated) {
+            notices.push(UiNotice::new(
+                "relocated",
+                format!("가이드가 바뀌어 {}막 처음으로 옮겼습니다", progress.display.act),
+            ));
+        }
+        Ok(Self {
+            state,
+            writable,
+            pob,
+            build,
+            progress,
+            dirty: change.max_changed || change.display_changed,
+        })
+    }
+}
+
+pub(crate) fn read_only() -> UiNotice {
+    UiNotice::new(
+        "slot-read-only",
+        "읽기 전용 슬롯은 변경하거나 삭제할 수 없습니다",
+    )
+}
+
+pub(crate) fn saved_pob(slot: &SlotState, pack: &DataPack, notices: &mut Vec<UiNotice>) -> Option<Pob> {
+    let raw = slot.pob.as_ref()?;
+    match pob::parse(&raw.raw, pack) {
+        Ok(pob) => Some(pob),
+        Err(error) => {
+            notices.push(UiNotice::new("pob-parse", error.to_string()));
+            None
+        }
+    }
+}
+
+pub(crate) fn build_plan(
+    slot: &SlotState,
+    pob: Option<&Pob>,
+    pack: &DataPack,
+    guide: &Guide,
+    notices: &mut Vec<UiNotice>,
+) -> Option<BuildPlan> {
+    let pob = pob?;
+    if let Err(error) = validate_skill_selection(&slot.skill_set_selection, pob) {
+        notices.push(UiNotice::new("pob-selection", error));
+        return None;
+    }
+    let build = acquire::plan(slot, pob, pack);
+    notices.extend(
+        validate_acquire_anchors(guide, &build)
+            .into_iter()
+            .map(|message| UiNotice::new("acquire-anchor", message)),
+    );
+    Some(build)
+}

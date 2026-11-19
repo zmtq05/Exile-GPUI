@@ -9,6 +9,7 @@ pub mod overlay;
 pub mod paste;
 pub mod save_queue;
 pub mod session;
+pub mod slots;
 pub mod tray;
 pub mod ui;
 pub mod watch;

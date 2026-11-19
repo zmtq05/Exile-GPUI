@@ -2,6 +2,7 @@
 
 use std::{
     cell::RefCell,
+    collections::BTreeMap,
     future::{Future, poll_fn},
     path::{Path, PathBuf},
     pin::pin,
@@ -23,8 +24,7 @@ use exile_core::{
     settings::{DEFAULT_SETTINGS_TOML, Settings},
     state::store::utc_civil,
     state::{
-        AppState, GuideCopies, Loaded, SlotState, load_or_default, save_atomic, slot_path,
-        to_json_bytes,
+        AppState, GuideCopies, Loaded, SlotState, load_or_default, slot_path, to_json_bytes,
     },
 };
 use exile_platform::{
@@ -48,8 +48,9 @@ use crate::{
     },
     overlay::{open_overlay, request_place},
     paste::{PasteRequest, PasteWorker, Win32Backend},
-    save_queue::SaveQueue,
+    save_queue::{SaveQueue, SaveTracker},
     session::{NoticeAction, Session, UiNotice},
+    slots::SlotBank,
     tray::{Tray, TrayCommand},
     ui::calibrate::{CalibrateEvent, CalibrateView, validate_context},
     ui::search_menu::{SearchMenu, SearchMenuEvent, rows_for},
@@ -82,23 +83,41 @@ fn panel_rects(state: &AppState, client: PhysicalRect) -> [PhysicalRect; 3] {
     })
 }
 
-fn load_active_slot(home: &Path, active: u8) -> Result<(u8, Loaded<SlotState>)> {
-    let existing = (1..=9)
-        .filter(|n| slot_path(home, *n).is_ok_and(|p| p.exists()))
-        .collect::<Vec<_>>();
-    let n = if existing.is_empty() {
-        1
-    } else if existing.contains(&active) {
-        active
-    } else {
-        existing[0]
-    };
-    let path = slot_path(home, n)?;
-    let loaded = load_or_default::<SlotState>(&path);
-    if existing.is_empty() && loaded.writable {
-        save_atomic(&path, &loaded.value)?;
+fn load_slots(home: &Path) -> Result<BTreeMap<u8, Loaded<SlotState>>> {
+    let mut loaded = BTreeMap::new();
+    for slot in 1..=9 {
+        let path = slot_path(home, slot)?;
+        if path.try_exists().unwrap_or(true) {
+            loaded.insert(slot, load_or_default::<SlotState>(&path));
+        }
     }
-    Ok((n, loaded))
+    Ok(loaded)
+}
+
+fn enqueue_slots(
+    session: &mut Session,
+    home: &Path,
+    queue: &SaveQueue,
+    tracker: &mut SaveTracker,
+    final_save: bool,
+) {
+    // Remove first: an old in-flight write can finish, but never after deletion
+    // or the latest recreated slot's snapshot.
+    for removal in session.take_slot_removals() {
+        let path = slot_path(home, removal.slot).expect("valid slot");
+        let generation = queue.remove(path.clone());
+        tracker.record(path, generation, removal.slot, removal.epoch);
+    }
+    let snapshots = if final_save {
+        session.final_slot_saves()
+    } else {
+        session.take_slot_saves()
+    };
+    for snapshot in snapshots {
+        let path = slot_path(home, snapshot.slot).expect("valid slot");
+        let generation = queue.request(path.clone(), snapshot.bytes);
+        tracker.record(path, generation, snapshot.slot, snapshot.epoch);
+    }
 }
 
 fn load_settings(path: &Path, notices: &mut Vec<UiNotice>) -> Settings {
@@ -297,9 +316,10 @@ pub fn run() -> Result<()> {
         startup_notices.extend(files.notices());
     }
     let mut app_state = load_or_default::<AppState>(&dirs.state.join("app.json"));
-    let (slot_no, slot) = load_active_slot(&dirs.home, app_state.value.active_slot)?;
-    app_state.value.active_slot = slot_no;
-    for notice in app_state.notices.iter().chain(&slot.notices) {
+    let loaded = load_slots(&dirs.home)?;
+    let bank = SlotBank::new(loaded, app_state.value.active_slot, &pack, &guide)
+        .map_err(anyhow::Error::msg)?;
+    for notice in &app_state.notices {
         startup_notices.push(UiNotice::new(
             notice.file.to_string_lossy().into_owned(),
             notice.message.clone(),
@@ -328,8 +348,9 @@ pub fn run() -> Result<()> {
         watch,
         copy_files,
     };
-    let session = Session::new(pack, guide, slot_no, slot.value, slot.writable, &settings)
+    let session = Session::new(pack, guide, bank, &settings)
         .map_err(|notice| anyhow::anyhow!(notice.text))?;
+    app_state.value.active_slot = session.active_slot();
     gpui_platform::application().run(move |cx| {
         if let Err(error) = start(
             cx,
@@ -754,7 +775,7 @@ fn start(
     dirs: AppDirs,
     settings: Settings,
     files: StartupFiles,
-    app_state: Loaded<AppState>,
+    mut app_state: Loaded<AppState>,
     session: Session,
     startup_notices: Vec<UiNotice>,
 ) -> Result<()> {
@@ -832,13 +853,31 @@ fn start(
     let (done_tx, done_rx) = async_channel::unbounded();
     let queue = Rc::new(RefCell::new(Some(SaveQueue::start(done_tx))));
     let observer_queue = queue.clone();
-    let slot_file = slot_path(&dirs.home, model.read(cx).session.slot_no)?;
+    let tracker = Rc::new(RefCell::new(SaveTracker::default()));
+    let observer_tracker = tracker.clone();
+    let observer_home = dirs.home.clone();
+    let observer_worker = Rc::downgrade(&worker);
+    let observer_epoch = foreground_epoch.clone();
+    let mut observed_view = model.read(cx).session.view_generation();
     let observer = cx.observe(&model, move |model, cx| {
         model.update(cx, |model, _| {
-            if let Some(bytes) = model.session.take_slot_save()
-                && let Some(queue) = observer_queue.borrow().as_ref()
-            {
-                queue.request(slot_file.clone(), bytes);
+            let generation = model.session.view_generation();
+            if observed_view != generation {
+                observed_view = generation;
+                observer_epoch.foreground(false);
+                if let Some(worker) = observer_worker.upgrade() {
+                    worker.set_foreground(false);
+                    worker.set_foreground(model.debug.game_foreground);
+                }
+            }
+            if let Some(queue) = observer_queue.borrow().as_ref() {
+                enqueue_slots(
+                    &mut model.session,
+                    &observer_home,
+                    queue,
+                    &mut observer_tracker.borrow_mut(),
+                    false,
+                );
             }
         });
     });
@@ -901,6 +940,7 @@ fn start(
         let mut next_search = Instant::now();
         let mut next_check = Instant::now();
         let mut next_stats = Instant::now();
+        let mut view_generation = model.read_with(cx, |model, _| model.session.view_generation());
         for notice in startup_notices {
             push_notice(&windows, notice, cx);
         }
@@ -957,6 +997,7 @@ fn start(
                 if let Some(tx) = &copy_tx {
                     tx.close();
                 }
+                model.update(cx, |model, _| model.session.cancel_imports());
                 worker.set_foreground(false);
                 clear_search(
                     &mut paste_state,
@@ -988,20 +1029,25 @@ fn start(
                     task.await;
                 }
                 model.update(cx, |model, _| {
-                    if let Some(bytes) = model.session.final_slot_save()
-                        && let Some(queue) = queue.borrow().as_ref()
-                    {
-                        queue.request(
-                            slot_path(&dirs.home, model.session.slot_no).expect("valid slot"),
-                            bytes,
+                    if let Some(queue) = queue.borrow().as_ref() {
+                        enqueue_slots(
+                            &mut model.session,
+                            &dirs.home,
+                            queue,
+                            &mut tracker.borrow_mut(),
+                            true,
                         );
                     }
+                    app_state.value.active_slot = model.session.active_slot();
                 });
-                if app_state.writable
-                    && let Some(queue) = queue.borrow().as_ref()
-                {
-                    queue.request(dirs.state.join("app.json"), to_json_bytes(&app_state.value));
-                }
+                let app_file = dirs.state.join("app.json");
+                let app_generation = if app_state.writable {
+                    queue.borrow().as_ref().map(|queue| {
+                        queue.request(app_file.clone(), to_json_bytes(&app_state.value))
+                    })
+                } else {
+                    None
+                };
                 let queue = queue.borrow_mut().take();
                 cx.background_executor()
                     .spawn(async move {
@@ -1011,7 +1057,16 @@ fn start(
                     })
                     .await;
                 while let Ok(done) = done_rx.try_recv() {
-                    if let Err(error) = done.result {
+                    let current = if done.path == app_file {
+                        app_generation == Some(done.generation)
+                    } else {
+                        model.read_with(cx, |model, _| {
+                            tracker
+                                .borrow()
+                                .accepts(&done, |slot| model.session.slot_epoch(slot))
+                        })
+                    };
+                    if current && let Err(error) = done.result {
                         log::error!("최종 저장 실패: {error}");
                     }
                 }
@@ -1023,13 +1078,34 @@ fn start(
                 break;
             }
             while let Ok(done) = done_rx.try_recv() {
-                if let Err(error) = done.result {
+                let current = model.read_with(cx, |model, _| {
+                    tracker
+                        .borrow()
+                        .accepts(&done, |slot| model.session.slot_epoch(slot))
+                });
+                if current && let Err(error) = done.result {
                     push_notice(
                         &windows,
                         UiNotice::new("save-error", format!("저장 실패: {error}")),
                         cx,
                     );
                 }
+            }
+            let generation = model.read_with(cx, |model, _| model.session.view_generation());
+            if view_generation != generation {
+                view_generation = generation;
+                foreground_epoch.foreground(false);
+                clear_search(
+                    &mut paste_state,
+                    &windows,
+                    attached.as_ref().and_then(|a| a.hook.as_ref()),
+                    cx,
+                );
+                menu_state.open = None;
+                menu_state.capture.clear();
+                pending_calibration = None;
+                calibration_context = None;
+                calibrate.update(cx, |view, cx| view.clear(cx));
             }
             while let Ok(notice) = notice_rx.try_recv() {
                 push_notice(&windows, notice, cx);
@@ -1060,6 +1136,7 @@ fn start(
                     calibration_context = None;
                     calibrate.update(cx, |view, cx| view.clear(cx));
                     clear_search(&mut paste_state, &windows, current.hook.as_ref(), cx);
+                    model.update(cx, |model, _| model.session.cancel_imports());
                     attached.take().expect("attached").stop(cx).await;
                     // 종료 중 펌프가 비운 옛 연결의 입력도 모두 무효화한다.
                     foreground_epoch.foreground(false);
@@ -2117,9 +2194,9 @@ mod tests {
         let path = home.join("state/slots/2.json");
         let bytes = b"{\"format_version\":999}";
         std::fs::write(&path, bytes).unwrap();
-        let loaded = load_active_slot(&home, 2).unwrap();
-        assert_eq!(loaded.0, 2);
-        assert!(!loaded.1.writable);
+        let loaded = load_slots(&home).unwrap();
+        assert_eq!(loaded.len(), 1);
+        assert!(!loaded[&2].writable);
         assert!(!home.join("state/slots/1.json").exists());
         assert_eq!(std::fs::read(path).unwrap(), bytes);
         std::fs::remove_dir_all(home).unwrap();

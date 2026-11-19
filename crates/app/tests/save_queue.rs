@@ -110,3 +110,66 @@ fn dropped_completion_receiver_does_not_prevent_flush() {
     queue.shutdown();
     assert_eq!(fs::read(path).unwrap(), vec![3]);
 }
+
+#[test]
+fn delete_after_completed_write_removes_slot() {
+    let dir = TempDir::new();
+    let path = dir.0.join("slot.json");
+    let (tx, rx) = async_channel::unbounded();
+    let queue = SaveQueue::start(tx);
+    assert_eq!(queue.request(path.clone(), b"old".to_vec()), 1);
+    let first = rx.recv_blocking().unwrap();
+    assert_eq!(first.path, path);
+    assert_eq!(first.generation, 1);
+    assert_eq!(first.result, Ok(()));
+    assert_eq!(fs::read(&path).unwrap(), b"old");
+    let removed = queue.remove(path.clone());
+    queue.shutdown();
+    assert!(!path.exists());
+    let completions: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
+    assert_eq!(completions.len(), 1);
+    assert_eq!(completions.last().unwrap().generation, removed);
+    assert!(completions.iter().all(|done| done.result.is_ok()));
+}
+
+#[test]
+fn delete_then_recreate_keeps_latest_write() {
+    let dir = TempDir::new();
+    let path = dir.0.join("slot.json");
+    let (tx, rx) = async_channel::unbounded();
+    let queue = SaveQueue::start(tx);
+    assert_eq!(queue.request(path.clone(), b"old".to_vec()), 1);
+    let first = rx.recv_blocking().unwrap();
+    assert_eq!(first.path, path);
+    assert_eq!(first.generation, 1);
+    assert_eq!(first.result, Ok(()));
+    assert_eq!(fs::read(&path).unwrap(), b"old");
+    assert_eq!(queue.remove(path.clone()), 2);
+    assert_eq!(queue.request(path.clone(), b"recreated".to_vec()), 3);
+    queue.shutdown();
+    assert_eq!(fs::read(&path).unwrap(), b"recreated");
+    let mut completions = vec![first];
+    completions.extend(std::iter::from_fn(|| rx.try_recv().ok()));
+    assert_eq!(completions.last().unwrap().generation, 3);
+    assert!(
+        completions
+            .windows(2)
+            .all(|pair| pair[0].generation < pair[1].generation)
+    );
+    assert!(completions.iter().all(|done| done.result.is_ok()));
+}
+
+#[test]
+fn deleting_missing_path_succeeds_and_failure_does_not_stop_worker() {
+    let dir = TempDir::new();
+    let (tx, rx) = async_channel::unbounded();
+    let queue = SaveQueue::start(tx);
+    queue.remove(dir.0.join("missing.json"));
+    assert_eq!(rx.recv_blocking().unwrap().result, Ok(()));
+    queue.remove(dir.0.clone());
+    assert!(rx.recv_blocking().unwrap().result.is_err());
+    let path = dir.0.join("good.json");
+    queue.request(path.clone(), b"latest".to_vec());
+    queue.shutdown();
+    assert_eq!(fs::read(path).unwrap(), b"latest");
+}
