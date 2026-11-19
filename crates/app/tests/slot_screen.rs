@@ -225,11 +225,10 @@ fn held_delete_emits(
     // `tick_ms` is the real clock the screen uses for the 500 ms hold.
     std::thread::sleep(Duration::from_millis(600));
     cx.simulate_mouse_up(row, MouseButton::Right, Modifiers::default());
-    let deleted = events
+    events
         .borrow()
         .iter()
-        .any(|event| matches!(event, SlotScreenEvent::Delete(1)));
-    deleted
+        .any(|event| matches!(event, SlotScreenEvent::Delete(1)))
 }
 
 #[test]
