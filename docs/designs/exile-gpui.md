@@ -1227,7 +1227,7 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
 | 4 | 시작 때 P0-5(70). 그 뒤 29, 30(`acquire`, `regex`), 31·32(Phase 4 몫), 38·50·52·53·55(Phase 4 몫), 61~63, 75(상인 자료 포장), 76(Phase 4 몫) | P0-5 결과를 `docs/phase0-results.md`에 더하고(승인된 COUNT 기준), 성공 기준 3, 7, 8과 G9의 상인 자료 분리·고지, G11. 구현, 자동 검사, 게임 판정은 따로 기록하며 종료 판정은 소유자 실기 뒤 `docs/phase4-results.md`에 쓴다 |
 | 5 | 28, 30(`tree`), 31·32(Phase 5 몫), 64, 71 | 성공 기준 6 |
 
-**판정 구분(소유자, 2026-11-17).** Phase 2B·3 게임 판정은 유예를 승인했다. 유예 범위는 `docs/ingame-checklist.md`의 Phase 2B 점검 전체, 2B의 저장 화면 픽스처(계획 Task 5), Phase 3 게임 점검, `docs/phase2-results.md`·`docs/phase3-results.md` 작성이다. 이 항목들은 계속 [미검증]이며 통과로 고쳐 적지 않는다. Phase 4는 세 가지를 따로 기록한다. (1) 구현: 코드·시험·문서가 승인 계약을 반영했는지, (2) 자동 검사: 각 명령의 종료 코드와 실패 이름(알려진 HDR 단독 실패도 숨기지 않으며 ignore로 바꾸지 않는다), (3) 게임 판정: 소유자가 `docs/ingame-checklist.md`의 Phase 4 절을 채우고 `docs/phase4-results.md`에 종료를 판정한다. 자동 시험·정적 확인·합성 자료는 실제 게임 전경·성능·한국어 검색 결과의 증거가 아니다. `acquire/expected.json`과 `oracle-notes.txt`는 "에이전트 대조, 소유자 검토 대기" 상태이며 소유자가 검토하기 전에는 소유자 검토를 거친 기대값으로 부르지 않는다.
+**판정 구분(소유자, 2026-11-17).** Phase 2B·3 게임 판정은 유예를 승인했다. 유예 범위는 `docs/ingame-checklist.md`의 Phase 2B 점검 전체, 2B의 저장 화면 픽스처(계획 Task 5), Phase 3 게임 점검, `docs/phase2-results.md`·`docs/phase3-results.md` 작성이다. 이 항목들은 계속 [미검증]이며 통과로 고쳐 적지 않는다. Phase 4는 세 가지를 따로 기록한다. (1) 구현: 코드·시험·문서가 승인 계약을 반영했는지, (2) 자동 검사: 각 명령의 종료 코드와 실패 이름(알려진 HDR 단독 실패도 숨기지 않으며 ignore로 바꾸지 않는다), (3) 게임 판정: 소유자가 `docs/ingame-checklist.md`의 Phase 4 절 필수 점검 7단계를 채우고(나머지는 선택 점검, 소유자 결정 2026-11-20) `docs/phase4-results.md`에 종료를 판정한다. 자동 시험·정적 확인·합성 자료는 실제 게임 전경·성능·한국어 검색 결과의 증거가 아니다. `acquire/expected.json`과 `oracle-notes.txt`는 "에이전트 대조, 소유자 검토 대기" 상태이며 소유자가 검토하기 전에는 소유자 검토를 거친 기대값으로 부르지 않는다.
 
 파일 번호는 아래 목록 번호다. **각 Phase가 끝나면 `cargo build --workspace`와 그 Phase까지 만든 시험이 모두 통과해야 한다.** 그래서 파일은 그 파일을 쓰는 첫 Phase에 만들고, 뒤 Phase에서 넓히는 함수·인자·하위 명령은 항목 본문에 "(Phase N에서 추가)"로 적는다. `lib.rs`와 `main.rs`의 모듈·하위 명령 선언도 그 모듈이 생기는 Phase에 더한다.
 
@@ -1656,7 +1656,7 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
 *   **구현**: `pub async fn fetch_raw(client: Arc<dyn http_client::HttpClient>, reference: &PobbinRef, executor: &gpui::BackgroundExecutor) -> Result<String, PobError>`와 `pub async fn import_text(text: String, pack: Arc<DataPack>, client: Arc<dyn HttpClient>, executor: BackgroundExecutor) -> Result<ImportedPob, PobError>`. 링크면 `core::pob::link::raw_url`의 본문을 `cx.http_client()`(`zed:crates/gpui/src/app.rs:1740`)로 받고, URL처럼 시작하지만 pobb.in 완전 일치가 아니면 `InvalidLink`로 거부하며 다른 호스트를 요청하지 않는다. 구현 클라이언트는 50번에서 등록한 `reqwest_client`이고 UA는 `Exile-GPUI/<버전>`이다. **소유자 결정(2026-11-17)**으로 연락처와 저장소 주소를 넣지 않는다(연락처를 권하는 문서와 다른 선택이다). 응답 본문 `AsyncBody`는 `futures::AsyncRead`이므로(`zed:crates/http_client/src/async_body.rs:114`) 2MiB + 1바이트까지만 읽어 크기를 판정한다. 404는 `PobError::NotFound`, 그 밖의 2xx 이외 응답은 `Network(Http)`, 연결 실패는 `Network(Transport)`, 시간 초과는 `Network(Timeout)`, 본문 2MiB 초과는 `PobError::TooLarge`로 바꾼다. 리디렉션은 따르지 않는다. 저장된 raw의 재해석은 이 함수를 거치지 않는다.
 *   **10초 시간 제한**: "요청 보내기 + 본문 2MiB + 1바이트 읽기" 전체를 하나의 future로 묶고, `cx.background_executor().timer(10초)`(`zed:crates/gpui/src/executor.rs:183`)와 경주시킨다. 타이머가 먼저 끝나면 요청 future를 버리고 시간 초과로 판정한다. `ReqwestClient`는 future가 버려지면 보내는 중인 요청을 중단하고(`zed:crates/reqwest_client/src/reqwest_client.rs:300-301`), 본문 스트림은 버릴 때 함께 닫힌다. `HttpRequestExt::timeout`(`zed:crates/http_client/src/http_client.rs:56-67`)은 쓰지 않는다. 그 시간 초과는 헤더 단계에서는 `anyhow`에 든 `reqwest::Error`, 본문 단계에서는 `io::Error::other(reqwest::Error)`로 나와서(`reqwest_client.rs:303`, `:313`), 구별하려면 `app`이 `reqwest`에 직접 의존해 형식을 꺼내야 하기 때문이다. 타이머 방식은 판정이 우리 쪽에 있어 추가 의존이 없다.
 *   요청은 `cx.spawn`으로 시작해 응답을 await한다. 받은 본문의 해석(base64·zlib·XML)은 무거운 동기 작업이므로 `background_executor().spawn`에서 한다. `cx.spawn`만으로는 동기 작업이 백그라운드로 가지 않는다(`docs/gpui-guide.md` §3 "이벤트, 포커스, 작업의 수명", §4.7). 작업 `Task`는 슬롯 화면 상태에 보관하고, 결과는 요청 당시 슬롯에만 적용한다. 그 슬롯에서 더 최근 가져오기를 시작했으면 이전 결과는 적용하지 않는다.
-*   Phase 4 실기 점검에서 없는 pobb.in ID의 404와 네트워크를 끊은 연결 실패를 각각 실행해 오류 알림을 확인한다. 두 경우는 네트워크 없는 31번 시험의 범위가 아니다.
+*   Phase 4 선택 점검에서 없는 pobb.in ID의 404와 네트워크를 끊은 연결 실패를 각각 실행해 오류 알림을 확인한다. 두 경우는 네트워크 없는 31번 시험의 범위가 아니다.
 *   **왜**: D25와 성공 기준 8의 네트워크 경우.
 
 ##### 63. `crates/app/src/ui/regex_menu.rs` (Create, Phase 4)
@@ -1788,7 +1788,7 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
 ##### 87. `docs/ingame-checklist.md` (Create, Phase 1부터 Phase마다 더함)
 
 *   **Proposed Changes**: G1~G11을 해당 Phase에서 손으로 확인하는 순서와 기록 칸(R11 "게임 안 점검표"), 그리고 §10.4의 GPUI 갱신 점검표를 둔다. 붙여넣기는 §7.3의 Enter 유무·채팅 포커스 점검 결과와 원래 클립보드 내용의 오전송 여부를 기록한다. 입력 모드에서 UI 처리를 멈춰도 종료 키·전경 상실 뒤 다음 키 이벤트부터 기본 대응표를 쓰는지 확인한다. 휠 모드는 클릭과 10초 무입력 종료도 확인한다. 저장 지연 중 F4 50회, 연속 붙여넣기, 네트워크 대기 중 슬롯 변경, 작업 진행 중 종료를 확인한다. 입력 적용 수와 최종 저장 상태가 맞고 UI가 막히지 않아야 한다.
-*   **Phase 4 절**: `Phase 4: PoB·젬 획득 안내·상인 정규식·슬롯`은 모든 결과 칸을 [미검증]으로 시작하며 구현·자동 시험 결과와 분리한다. 별도 `EXILE_GPUI_HOME`과 승인된 데이터 팩을 쓰고 실제 계정·캐릭터·Import 본문·로그는 기록하지 않는다. 에이전트 대조 기대값의 소유자 검토 대기 표시도 이 절에 둔다.
+*   **Phase 4 절**: `Phase 4: PoB·젬 획득 안내·상인 정규식·슬롯`은 모든 결과 칸을 [미검증]으로 시작하며 구현·자동 시험 결과와 분리한다. 소유자 결정(2026-11-20)으로 필수 점검 7단계(소유자가 판정에 쓰는 표)와 선택 점검(미검증이어도 판정을 막지 않는 표), G9 파일 대조(에이전트가 파일로 확인)로 나눈다. 별도 `EXILE_GPUI_HOME`과 승인된 데이터 팩을 쓰고 실제 계정·캐릭터·Import 본문·로그는 기록하지 않는다. 에이전트 대조 기대값의 소유자 검토 대기 표시도 이 절에 둔다.
 *   **왜**: 게임 안에서만 확인할 수 있는 기준(2(b), 3, 4, 6의 배치)을 같은 방법으로 반복한다.
 
 ### Verification Plan
