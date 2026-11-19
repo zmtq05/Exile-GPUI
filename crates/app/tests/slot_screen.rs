@@ -1,6 +1,6 @@
 //! Slot screen and app lifecycle contracts without Win32 input, clipboard, or HTTP.
 
-use std::{collections::BTreeMap, future, path::PathBuf, sync::Arc};
+use std::{cell::RefCell, collections::BTreeMap, future, path::PathBuf, rc::Rc, sync::Arc, time::Duration};
 
 use exile_app::{
     app::{SlotOverlay, panel_visibility, read_slot_clipboard},
@@ -8,7 +8,10 @@ use exile_app::{
     session::Session,
     slots::{ImportTarget, ImportedPob, SlotBank},
     tray::TrayCommand,
-    ui::slot_screen::{SlotScreenEvent, SlotScreenState, availability_label, skill_rows},
+    ui::{
+        DebugState, SessionModel,
+        slot_screen::{SlotScreen, SlotScreenEvent, SlotScreenState, availability_label, skill_rows},
+    },
 };
 use exile_core::{
     acquire::Availability,
@@ -21,7 +24,10 @@ use exile_core::{
     state::{Loaded, SlotState},
 };
 use futures::{FutureExt as _, channel::oneshot};
-use gpui::{BackgroundExecutor, MouseButton, TestDispatcher};
+use gpui::{
+    App, AppContext as _, BackgroundExecutor, Entity, Modifiers, MouseButton, Pixels, Point,
+    TestAppContext, TestDispatcher, VisualTestContext, point, px,
+};
 
 const XML: &str = r#"<PathOfBuilding>
   <Build className="Witch"/>
@@ -140,6 +146,96 @@ fn delete_cancelled_on_leave_or_foreground_loss() {
     screen.pointer_down(&rows[0], MouseButton::Right, 10);
     screen.reset_interaction(); // the transition used on foreground loss or slot change
     assert!(screen.pointer_up(1, MouseButton::Right, 800).is_none());
+}
+
+type Events = Rc<RefCell<Vec<SlotScreenEvent>>>;
+
+fn foreground_loss_and_return(model: &Entity<SessionModel>, cx: &mut VisualTestContext) {
+    for foreground in [false, true] {
+        model.update(cx, |model, cx| {
+            model.debug.game_foreground = foreground;
+            cx.notify();
+        });
+    }
+}
+
+fn slot_change(model: &Entity<SessionModel>, cx: &mut VisualTestContext) {
+    model.update(cx, |model, cx| {
+        model.session.select_slot(2).unwrap();
+        cx.notify();
+    });
+}
+
+/// Finds slot row 1 by hit testing: a left click selects only on that row.
+fn locate_first_row(cx: &mut VisualTestContext, events: &Events) -> Point<Pixels> {
+    for y in (0..1080).step_by(2) {
+        let at = point(px(40.0), px(y as f32));
+        cx.simulate_click(at, Modifiers::default());
+        let hit = events
+            .borrow()
+            .iter()
+            .any(|event| matches!(event, SlotScreenEvent::Select(1)));
+        events.borrow_mut().clear();
+        if hit {
+            return at;
+        }
+    }
+    panic!("slot row 1 never received a click in the synthetic window");
+}
+
+/// Holds the right button on row 1 of a real `SlotScreen` window, lets `interrupt`
+/// act on the shared model, then releases after the 500 ms hold. Returns whether
+/// the screen emitted `Delete(1)`.
+fn held_delete_emits(interrupt: impl FnOnce(&Entity<SessionModel>, &mut VisualTestContext)) -> bool {
+    let (session, _) = fixture(BTreeMap::from([
+        (1, named_slot("", true)),
+        (2, named_slot("", true)),
+    ]));
+    let mut app = TestAppContext::single();
+    let model = app.new(|_| SessionModel {
+        session,
+        debug: DebugState {
+            game_foreground: true,
+            ..DebugState::default()
+        },
+        force_redraw: false,
+    });
+    let (screen, cx) = app.add_window_view(|_, cx| SlotScreen::new(model.clone(), cx));
+    let events = Events::default();
+    let sink = events.clone();
+    let _subscription = cx.update(|_, app: &mut App| {
+        app.subscribe(&screen, move |_: Entity<SlotScreen>, event: &SlotScreenEvent, _: &mut App| {
+            sink.borrow_mut().push(event.clone());
+        })
+    });
+
+    let row = locate_first_row(cx, &events);
+    cx.simulate_mouse_move(row, None::<MouseButton>, Modifiers::default());
+    cx.simulate_mouse_down(row, MouseButton::Right, Modifiers::default());
+    interrupt(&model, cx);
+    // `tick_ms` is the real clock the screen uses for the 500 ms hold.
+    std::thread::sleep(Duration::from_millis(600));
+    cx.simulate_mouse_up(row, MouseButton::Right, Modifiers::default());
+    let deleted = events
+        .borrow()
+        .iter()
+        .any(|event| matches!(event, SlotScreenEvent::Delete(1)));
+    deleted
+}
+
+#[test]
+fn held_delete_completes_when_nothing_interrupts_it() {
+    assert!(held_delete_emits(|_, _| {}));
+}
+
+#[test]
+fn foreground_loss_and_return_cancels_held_delete_through_model_observer() {
+    assert!(!held_delete_emits(foreground_loss_and_return));
+}
+
+#[test]
+fn slot_change_cancels_held_delete_through_model_observer() {
+    assert!(!held_delete_emits(slot_change));
 }
 
 #[test]

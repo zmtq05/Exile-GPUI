@@ -15,6 +15,7 @@ use std::{
 };
 
 use exile_app::{
+    app::restore_slot_bank,
     pobbin::{fetch_raw, import_text},
     session::Session,
     slots::{ImportTarget, ImportedPob, SlotBank},
@@ -25,7 +26,7 @@ use exile_core::{
     http_identity,
     pob::{self, NetworkFailure, PobError, PobbinRef, link},
     settings::Settings,
-    state::{Loaded, PobRaw, SlotState, initial_skill_selection},
+    state::{Loaded, PobRaw, SlotState, initial_skill_selection, slot_path, store::save_atomic},
 };
 use futures::{
     AsyncRead, FutureExt,
@@ -422,23 +423,47 @@ fn other_slot_selection_does_not_retarget_result() {
 
 #[test]
 fn stored_raw_is_reparsed_without_network() {
-    let clock = Clock::new();
-    let cx = TestAppContext::build((*clock.dispatcher).clone(), None);
-    let fake = FakeClient::new(Vec::new());
-    cx.update(|cx| cx.set_http_client(fake.clone()));
+    // Real startup boundary: slot files on disk -> load -> bank restoration ->
+    // session. The restoration entry point takes no HTTP client, so nothing in
+    // it can fetch; only the stored raw export feeds the plan.
     let (pack, guide) = fixtures();
-    let state = SlotState {
-        pob: Some(PobRaw { raw: CODE.into(), imported_at: "stored".into() }),
-        skill_set_selection: initial_skill_selection(&pob::parse(CODE, &pack).unwrap()),
+    let home = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("pobbin-startup-restore");
+    let _ = std::fs::remove_dir_all(&home);
+    let parsed = pob::parse(CODE, &pack).unwrap();
+    let stored = |raw: &str, imported_at: &str| SlotState {
+        pob: Some(PobRaw { raw: raw.into(), imported_at: imported_at.into() }),
+        skill_set_selection: initial_skill_selection(&parsed),
         ..SlotState::default()
     };
-    let loaded = Loaded { value: state.clone(), writable: true, notices: Vec::new() };
-    let mut restored = session(pack, guide, BTreeMap::from([(1, loaded)]));
-    assert!(restored.build_plan().is_some());
-    assert_eq!(restored.slot_state(1).unwrap(), &state);
+    let slots = [(1u8, stored(CODE, "stored-one")), (3u8, stored(XML, "stored-three"))];
+    let mut files = Vec::new();
+    for (number, state) in &slots {
+        let path = slot_path(&home, *number).unwrap();
+        save_atomic(&path, state).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        files.push((path, bytes));
+    }
+
+    let bank = restore_slot_bank(&home, 3, &pack, &guide).unwrap();
+    let mut restored = Session::new(pack.clone(), guide, bank, &Settings::default()).unwrap();
+    assert_eq!(restored.active_slot(), 3);
+    for (number, state) in &slots {
+        assert_eq!(restored.slot_state(*number).unwrap(), state);
+    }
+    assert_eq!(restored.active_pob(), Some(&parsed));
+    assert!(restored.active_plan().is_some());
+    assert!(restored.take_slot_saves().is_empty(), "restoration must not mark slots dirty");
+    for (path, bytes) in &files {
+        assert_eq!(&std::fs::read(path).unwrap(), bytes, "startup must not rewrite a slot file");
+    }
+    assert_eq!(std::fs::read_dir(home.join("state").join("slots")).unwrap().count(), 2);
+
+    restored.select_slot(1).unwrap();
+    assert_eq!(restored.active_pob(), Some(&parsed));
+    assert!(restored.active_plan().is_some());
+    assert_eq!(restored.active_state().pob.as_ref().unwrap().raw, CODE);
     assert!(restored.take_slot_saves().is_empty());
-    assert_eq!(fake.count(), 0);
-    cx.quit();
+    std::fs::remove_dir_all(&home).unwrap();
 }
 
 #[test]

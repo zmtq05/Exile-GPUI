@@ -17,7 +17,10 @@ use exile_core::{
     datapack::DataPack,
     detect::{CalibrationEntry, CaptureContext, CaptureMethod},
     geometry::{PhysicalRect, clamp_into},
-    guide::sources::{SourceDirs, keep_copy, load_guide, reset_act, stale_copies},
+    guide::{
+        Guide,
+        sources::{SourceDirs, keep_copy, load_guide, reset_act, stale_copies},
+    },
     http_identity,
     input::{Mode, OmniProfile, build_tables},
     log::LogEvent,
@@ -99,6 +102,17 @@ fn load_slots(home: &Path) -> Result<BTreeMap<u8, Loaded<SlotState>>> {
         }
     }
     Ok(loaded)
+}
+
+/// Startup restoration of the stored slot files. Each saved raw export is parsed
+/// locally into its plan; restoration has no HTTP client and never fetches.
+pub fn restore_slot_bank(
+    home: &Path,
+    active_slot: u8,
+    pack: &DataPack,
+    guide: &Guide,
+) -> Result<SlotBank> {
+    SlotBank::new(load_slots(home)?, active_slot, pack, guide).map_err(anyhow::Error::msg)
 }
 
 fn enqueue_slots(
@@ -495,9 +509,7 @@ pub fn run() -> Result<()> {
         startup_notices.extend(files.notices());
     }
     let mut app_state = load_or_default::<AppState>(&dirs.state.join("app.json"));
-    let loaded = load_slots(&dirs.home)?;
-    let bank = SlotBank::new(loaded, app_state.value.active_slot, &pack, &guide)
-        .map_err(anyhow::Error::msg)?;
+    let bank = restore_slot_bank(&dirs.home, app_state.value.active_slot, &pack, &guide)?;
     for notice in &app_state.notices {
         startup_notices.push(UiNotice::new(
             notice.file.to_string_lossy().into_owned(),
@@ -733,6 +745,24 @@ pub fn restore_omni_profile(session: &Session, set_profile: impl FnOnce(OmniProf
     set_profile(omni::omni_profile(session.last_area(), &session.pack().names));
 }
 
+/// Receiver of the omni input profile, implemented by the live hook. It lets the
+/// connect and log paths run without a Win32 hook.
+pub trait OmniProfileSink {
+    fn set_omni_profile(&self, profile: OmniProfile);
+}
+
+impl OmniProfileSink for HookHandle {
+    fn set_omni_profile(&self, profile: OmniProfile) {
+        HookHandle::set_omni_profile(self, profile);
+    }
+}
+
+/// A newly connected hook, and the hook after each logged area, takes the profile
+/// of the live slot's last processed area.
+pub fn restore_hook_profile(session: &Session, hook: &dyn OmniProfileSink) {
+    restore_omni_profile(session, |profile| hook.set_omni_profile(profile));
+}
+
 fn calibration_notice(text: impl Into<String>) -> UiNotice {
     UiNotice::new("calibrate", text)
 }
@@ -872,12 +902,12 @@ fn hook_pump(
     })
 }
 
-fn log_pump(
+pub fn log_pump(
     cx: &mut App,
     model: Entity<SessionModel>,
     rx: async_channel::Receiver<LogMessage>,
     notice_tx: async_channel::Sender<UiNotice>,
-    hook: Weak<HookHandle>,
+    hook: Weak<dyn OmniProfileSink>,
 ) -> Task<()> {
     cx.spawn(async move |cx| {
         while let Ok(first) = rx.recv().await {
@@ -889,9 +919,7 @@ fn log_pump(
                             let area_logged = matches!(&event, LogEvent::AreaGenerated { .. });
                             model.session.apply_log(&event, tick_ms());
                             if area_logged && let Some(hook) = hook.upgrade() {
-                                restore_omni_profile(&model.session, |profile| {
-                                    hook.set_omni_profile(profile)
-                                });
+                                restore_hook_profile(&model.session, &*hook);
                             }
                             let (max, display) = model.session.max_and_display();
                             log::info!(
@@ -1549,9 +1577,7 @@ fn start(
                             Ok((hook, rx)) => {
                                 hook.set_debug(debug);
                                 model.read_with(cx, |model, _| {
-                                    restore_omni_profile(&model.session, |profile| {
-                                        hook.set_omni_profile(profile)
-                                    });
+                                    restore_hook_profile(&model.session, &hook);
                                 });
                                 current.hook = Some(Rc::new(hook));
                                 current.pumps.push(cx.update(|cx| {
@@ -1584,7 +1610,10 @@ fn start(
                         Ok(reader) => {
                             reader.set_paused(paused);
                             current.log = Some(reader);
-                            let hook = current.hook.as_ref().map(Rc::downgrade).unwrap_or_default();
+                            let hook: Weak<dyn OmniProfileSink> = match current.hook.as_ref() {
+                                Some(hook) => Rc::downgrade(hook) as Weak<dyn OmniProfileSink>,
+                                None => Weak::<HookHandle>::new(),
+                            };
                             current.pumps.push(cx.update(|cx| {
                                 log_pump(cx, model.clone(), rx, notice_tx.clone(), hook)
                             }));
