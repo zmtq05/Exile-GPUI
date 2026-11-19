@@ -40,6 +40,13 @@ pub enum Mode {
     Wheel = 2,
 }
 
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OmniProfile {
+    Immediate = 0,
+    ShortLong = 1,
+}
+
 /// 512 키 × 수정키 조합 16개. 만들 때 한 번만 힙에 잡고 조회는 할당하지 않는다.
 #[derive(Clone)]
 pub struct Bindings {

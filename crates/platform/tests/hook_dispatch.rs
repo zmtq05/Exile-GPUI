@@ -2,7 +2,10 @@
 
 use std::sync::atomic::Ordering;
 
-use exile_core::input::{Action, ActionKey, ActionPhase, Mode, build_tables};
+use exile_core::input::OmniProfile::Immediate;
+use exile_core::input::{
+    Action, ActionKey, ActionPhase, BindingKind, Mode, OmniProfile, build_tables,
+};
 use exile_core::settings::{Hotkey, Settings};
 use exile_platform::hook::{Dispatcher, HookEvent, HookStats, KeyEvent, emit};
 use exile_platform::keys;
@@ -29,10 +32,14 @@ fn ev(index: u16, pressed: bool, time: u32) -> KeyEvent {
 #[test]
 fn f4_short_consumes_both_edges() {
     let mut d = dispatcher();
-    let a = d.on_key(ev(0x3E, true, 0), true, Mode::Default).unwrap();
+    let a = d
+        .on_key(ev(0x3E, true, 0), true, Mode::Default, Immediate)
+        .unwrap();
     assert!(a.consume);
     assert_eq!(a.action, None);
-    let b = d.on_key(ev(0x3E, false, 80), true, Mode::Default).unwrap();
+    let b = d
+        .on_key(ev(0x3E, false, 80), true, Mode::Default, Immediate)
+        .unwrap();
     assert!(b.consume);
     assert_eq!(b.action.unwrap().phase, ActionPhase::Short);
 }
@@ -40,8 +47,10 @@ fn f4_short_consumes_both_edges() {
 #[test]
 fn blocked_release_after_focus_loss() {
     let mut d = dispatcher();
-    d.on_key(ev(0x3E, true, 0), true, Mode::Default);
-    let up = d.on_key(ev(0x3E, false, 90), false, Mode::Default).unwrap();
+    d.on_key(ev(0x3E, true, 0), true, Mode::Default, Immediate);
+    let up = d
+        .on_key(ev(0x3E, false, 90), false, Mode::Default, Immediate)
+        .unwrap();
     assert!(up.consume);
     assert_eq!(up.action.unwrap().phase, ActionPhase::Short);
 }
@@ -49,18 +58,20 @@ fn blocked_release_after_focus_loss() {
 #[test]
 fn ctrl_released_first_still_short() {
     let mut d = dispatcher();
-    d.on_key(ev(0x1D, true, 0), true, Mode::Default);
+    d.on_key(ev(0x1D, true, 0), true, Mode::Default, Immediate);
     assert!(
-        d.on_key(ev(0x3F, true, 10), true, Mode::Default)
+        d.on_key(ev(0x3F, true, 10), true, Mode::Default, Immediate)
             .unwrap()
             .consume
     );
     assert!(
-        !d.on_key(ev(0x1D, false, 20), true, Mode::Default)
+        !d.on_key(ev(0x1D, false, 20), true, Mode::Default, Immediate)
             .unwrap()
             .consume
     );
-    let up = d.on_key(ev(0x3F, false, 60), true, Mode::Default).unwrap();
+    let up = d
+        .on_key(ev(0x3F, false, 60), true, Mode::Default, Immediate)
+        .unwrap();
     assert!(up.consume);
     assert_eq!(
         up.action.unwrap(),
@@ -74,8 +85,10 @@ fn ctrl_released_first_still_short() {
 #[test]
 fn extra_modifier_passes() {
     let mut d = dispatcher();
-    d.on_key(ev(0x2A, true, 0), true, Mode::Default);
-    let v = d.on_key(ev(0x3E, true, 10), true, Mode::Default).unwrap();
+    d.on_key(ev(0x2A, true, 0), true, Mode::Default, Immediate);
+    let v = d
+        .on_key(ev(0x3E, true, 10), true, Mode::Default, Immediate)
+        .unwrap();
     assert!(!v.consume);
     assert_eq!(v.action, None);
 }
@@ -84,7 +97,7 @@ fn extra_modifier_passes() {
 fn not_foreground_passes() {
     let mut d = dispatcher();
     assert!(
-        !d.on_key(ev(0x3E, true, 0), false, Mode::Default)
+        !d.on_key(ev(0x3E, true, 0), false, Mode::Default, Immediate)
             .unwrap()
             .consume
     );
@@ -101,7 +114,8 @@ fn own_injection_ignored_other_injection_judged() {
                 ..ev(0x3E, true, 0)
             },
             true,
-            Mode::Default
+            Mode::Default,
+            Immediate,
         )
         .is_none()
     );
@@ -113,7 +127,8 @@ fn own_injection_ignored_other_injection_judged() {
                 ..ev(0x3E, true, 0)
             },
             true,
-            Mode::Default
+            Mode::Default,
+            Immediate,
         )
         .unwrap()
         .consume
@@ -123,9 +138,11 @@ fn own_injection_ignored_other_injection_judged() {
 #[test]
 fn reset_keeps_block_but_drops_judgement() {
     let mut d = dispatcher();
-    d.on_key(ev(0x3E, true, 0), true, Mode::Default);
+    d.on_key(ev(0x3E, true, 0), true, Mode::Default, Immediate);
     d.reset();
-    let up = d.on_key(ev(0x3E, false, 50), true, Mode::Default).unwrap();
+    let up = d
+        .on_key(ev(0x3E, false, 50), true, Mode::Default, Immediate)
+        .unwrap();
     assert!(up.consume);
     assert_eq!(up.action, None);
 }
@@ -133,7 +150,7 @@ fn reset_keeps_block_but_drops_judgement() {
 #[test]
 fn deadline_emits_long() {
     let mut d = dispatcher();
-    d.on_key(ev(0x3E, true, 0), true, Mode::Default);
+    d.on_key(ev(0x3E, true, 0), true, Mode::Default, Immediate);
     assert_eq!(d.next_deadline(0), Some(1000));
     let mut got = vec![];
     d.on_deadline(1000, |a| got.push(a));
@@ -159,16 +176,16 @@ fn emit_counts_overflow() {
 fn modes_use_their_own_table_and_modifier_state_survives_focus_loss() {
     let mut d = dispatcher();
     assert!(
-        d.on_key(ev(0x3E, true, 0), true, Mode::Tree)
+        d.on_key(ev(0x3E, true, 0), true, Mode::Tree, Immediate)
             .unwrap()
             .consume
     );
-    d.on_key(ev(0x3E, false, 10), true, Mode::Tree);
+    d.on_key(ev(0x3E, false, 10), true, Mode::Tree, Immediate);
     // Alt를 게임 밖에서 뗐어도 상태가 남지 않는다.
-    d.on_key(ev(0x38, true, 20), true, Mode::Tree);
-    d.on_key(ev(0x38, false, 30), false, Mode::Tree);
+    d.on_key(ev(0x38, true, 20), true, Mode::Tree, Immediate);
+    d.on_key(ev(0x38, false, 30), false, Mode::Tree, Immediate);
     assert!(
-        d.on_key(ev(0x3E, true, 40), true, Mode::Tree)
+        d.on_key(ev(0x3E, true, 40), true, Mode::Tree, Immediate)
             .unwrap()
             .consume
     );
@@ -177,7 +194,9 @@ fn modes_use_their_own_table_and_modifier_state_survives_focus_loss() {
 #[test]
 fn modifier_key_is_recorded_and_passed() {
     let mut d = dispatcher();
-    let v = d.on_key(ev(0x1D, true, 5), true, Mode::Default).unwrap();
+    let v = d
+        .on_key(ev(0x1D, true, 5), true, Mode::Default, Immediate)
+        .unwrap();
     assert!(!v.consume);
     assert_eq!(v.record.index, 0x1D);
     assert_eq!(v.record.time, 5);
@@ -187,12 +206,14 @@ fn modifier_key_is_recorded_and_passed() {
 #[test]
 fn auto_repeat_of_blocked_key_is_consumed_without_restarting() {
     let mut d = dispatcher();
-    d.on_key(ev(0x3E, true, 0), true, Mode::Default);
-    let r = d.on_key(ev(0x3E, true, 500), true, Mode::Default).unwrap();
+    d.on_key(ev(0x3E, true, 0), true, Mode::Default, Immediate);
+    let r = d
+        .on_key(ev(0x3E, true, 500), true, Mode::Default, Immediate)
+        .unwrap();
     assert!(r.consume);
     assert_eq!(r.action, None);
     let up = d
-        .on_key(ev(0x3E, false, 1200), true, Mode::Default)
+        .on_key(ev(0x3E, false, 1200), true, Mode::Default, Immediate)
         .unwrap();
     assert_eq!(up.action.unwrap().phase, ActionPhase::Long);
 }
@@ -200,18 +221,20 @@ fn auto_repeat_of_blocked_key_is_consumed_without_restarting() {
 #[test]
 fn passed_press_stays_passed_through_repeat_and_release() {
     let mut d = dispatcher();
-    d.on_key(ev(0x2A, true, 0), true, Mode::Default);
+    d.on_key(ev(0x2A, true, 0), true, Mode::Default, Immediate);
     assert!(
-        !d.on_key(ev(0x3E, true, 10), true, Mode::Default)
+        !d.on_key(ev(0x3E, true, 10), true, Mode::Default, Immediate)
             .unwrap()
             .consume
     );
-    d.on_key(ev(0x2A, false, 20), true, Mode::Default);
-    let rep = d.on_key(ev(0x3E, true, 30), true, Mode::Default).unwrap();
+    d.on_key(ev(0x2A, false, 20), true, Mode::Default, Immediate);
+    let rep = d
+        .on_key(ev(0x3E, true, 30), true, Mode::Default, Immediate)
+        .unwrap();
     assert!(!rep.consume);
     assert_eq!(rep.action, None);
     let up = d
-        .on_key(ev(0x3E, false, 1500), true, Mode::Default)
+        .on_key(ev(0x3E, false, 1500), true, Mode::Default, Immediate)
         .unwrap();
     assert!(!up.consume);
     assert_eq!(up.action, None);
@@ -225,19 +248,23 @@ fn passed_press_stays_passed_through_repeat_and_release() {
 fn key_pressed_outside_game_keeps_passing_after_focus_returns() {
     let mut d = dispatcher();
     assert!(
-        !d.on_key(ev(0x3E, true, 0), false, Mode::Default)
+        !d.on_key(ev(0x3E, true, 0), false, Mode::Default, Immediate)
             .unwrap()
             .consume
     );
-    let rep = d.on_key(ev(0x3E, true, 10), true, Mode::Default).unwrap();
+    let rep = d
+        .on_key(ev(0x3E, true, 10), true, Mode::Default, Immediate)
+        .unwrap();
     assert!(!rep.consume);
     assert_eq!(rep.action, None);
-    let up = d.on_key(ev(0x3E, false, 20), true, Mode::Default).unwrap();
+    let up = d
+        .on_key(ev(0x3E, false, 20), true, Mode::Default, Immediate)
+        .unwrap();
     assert!(!up.consume);
     assert_eq!(up.action, None);
     // 뗀 뒤의 새 누름은 다시 판정한다.
     assert!(
-        d.on_key(ev(0x3E, true, 30), true, Mode::Default)
+        d.on_key(ev(0x3E, true, 30), true, Mode::Default, Immediate)
             .unwrap()
             .consume
     );
@@ -246,23 +273,25 @@ fn key_pressed_outside_game_keeps_passing_after_focus_returns() {
 #[test]
 fn next_deadline_returns_overdue_before_later() {
     let mut d = dispatcher();
-    d.on_key(ev(0x3E, true, 0), true, Mode::Default);
-    d.on_key(ev(0x1D, true, 900), true, Mode::Default);
-    d.on_key(ev(0x3F, true, 900), true, Mode::Default);
+    d.on_key(ev(0x3E, true, 0), true, Mode::Default, Immediate);
+    d.on_key(ev(0x1D, true, 900), true, Mode::Default, Immediate);
+    d.on_key(ev(0x3F, true, 900), true, Mode::Default, Immediate);
     assert_eq!(d.next_deadline(1100), Some(1000));
 }
 
 #[test]
 fn next_deadline_handles_wraparound() {
     let mut d = dispatcher();
-    d.on_key(ev(0x3E, true, u32::MAX - 10), true, Mode::Default);
+    d.on_key(ev(0x3E, true, u32::MAX - 10), true, Mode::Default, Immediate);
     assert_eq!(d.next_deadline(u32::MAX), Some(989));
 }
 
 #[test]
 fn wheel_table_used_when_mode_wheel() {
     let mut d = dispatcher();
-    let v = d.on_key(ev(0x01, true, 0), true, Mode::Wheel).unwrap();
+    let v = d
+        .on_key(ev(0x01, true, 0), true, Mode::Wheel, Immediate)
+        .unwrap();
     assert!(v.consume);
     assert_eq!(
         v.action,
@@ -271,14 +300,18 @@ fn wheel_table_used_when_mode_wheel() {
             phase: ActionPhase::Press
         })
     );
-    let up = d.on_key(ev(0x01, false, 1), true, Mode::Default).unwrap();
+    let up = d
+        .on_key(ev(0x01, false, 1), true, Mode::Default, Immediate)
+        .unwrap();
     assert!(up.consume);
 }
 
 #[test]
 fn esc_passes_in_default_mode() {
     let mut d = dispatcher();
-    let v = d.on_key(ev(0x01, true, 0), true, Mode::Default).unwrap();
+    let v = d
+        .on_key(ev(0x01, true, 0), true, Mode::Default, Immediate)
+        .unwrap();
     assert!(!v.consume);
     assert_eq!(v.action, None);
 }
@@ -289,7 +322,9 @@ fn omni_press_consumed_and_reported() {
     let index = keys::resolve(&Settings::default().hotkeys.omni)
         .unwrap()
         .index();
-    let v = d.on_key(ev(index, true, 0), true, Mode::Default).unwrap();
+    let v = d
+        .on_key(ev(index, true, 0), true, Mode::Default, Immediate)
+        .unwrap();
     assert!(v.consume);
     assert_eq!(
         v.action,
@@ -298,4 +333,214 @@ fn omni_press_consumed_and_reported() {
             phase: ActionPhase::Press
         })
     );
+}
+
+fn omni_index(settings: &Settings) -> u16 {
+    keys::resolve(&settings.hotkeys.omni).unwrap().index()
+}
+
+fn omni_press(
+    d: &mut Dispatcher,
+    index: u16,
+    mode: Mode,
+    profile: OmniProfile,
+    time: u32,
+) -> Option<Action> {
+    let verdict = d.on_key(ev(index, true, time), true, mode, profile).unwrap();
+    assert!(verdict.consume);
+    verdict.action
+}
+
+fn omni_action(phase: ActionPhase) -> Action {
+    Action {
+        key: ActionKey::Omni,
+        phase,
+    }
+}
+
+#[test]
+fn short_before_200_long_at_200_only_once() {
+    let settings = Settings::default();
+    let tables = build_tables(&settings, keys::resolve).unwrap();
+    let index = omni_index(&settings);
+    let mut d = Dispatcher::new(
+        tables,
+        settings.timing.long_press_ms,
+        settings.timing.omni_long_press_ms,
+    );
+    let profile = OmniProfile::ShortLong;
+    let mut due = Vec::new();
+
+    assert_eq!(omni_press(&mut d, index, Mode::Default, profile, 0), None);
+    assert_eq!(d.next_deadline(0), Some(200));
+    d.on_deadline(199, |action| due.push(action));
+    assert!(due.is_empty());
+    let up = d
+        .on_key(ev(index, false, 199), true, Mode::Default, profile)
+        .unwrap();
+    assert!(up.consume);
+    assert_eq!(up.action, Some(omni_action(ActionPhase::Short)));
+    d.on_deadline(200, |action| due.push(action));
+    assert!(due.is_empty());
+
+    let start = u32::MAX - 100;
+    assert_eq!(
+        omni_press(&mut d, index, Mode::Default, profile, start),
+        None
+    );
+    assert_eq!(d.next_deadline(start), Some(99));
+    d.on_deadline(98, |action| due.push(action));
+    assert!(due.is_empty());
+    d.on_deadline(99, |action| due.push(action));
+    d.on_deadline(100, |action| due.push(action));
+    assert_eq!(due, [omni_action(ActionPhase::Long)]);
+    let up = d
+        .on_key(ev(index, false, 101), true, Mode::Default, profile)
+        .unwrap();
+    assert!(up.consume);
+    assert_eq!(up.action, None);
+    assert_eq!(d.next_deadline(101), None);
+}
+
+#[test]
+fn profile_changes_mid_press_are_latched() {
+    let index = omni_index(&Settings::default());
+    let mut d = dispatcher();
+    let immediate = OmniProfile::Immediate;
+    let short_long = OmniProfile::ShortLong;
+
+    assert_eq!(omni_press(&mut d, index, Mode::Default, short_long, 0), None);
+    assert_eq!(omni_press(&mut d, index, Mode::Tree, immediate, 100), None);
+    assert_eq!(d.next_deadline(100), Some(200));
+    let up = d
+        .on_key(ev(index, false, 199), true, Mode::Tree, immediate)
+        .unwrap();
+    assert!(up.consume);
+    assert_eq!(up.action, Some(omni_action(ActionPhase::Short)));
+
+    assert_eq!(
+        omni_press(&mut d, index, Mode::Default, immediate, 300),
+        Some(omni_action(ActionPhase::Press)),
+    );
+    assert_eq!(
+        omni_press(&mut d, index, Mode::Default, short_long, 500),
+        None,
+    );
+    assert_eq!(d.next_deadline(500), None);
+    let up = d
+        .on_key(ev(index, false, 501), true, Mode::Default, short_long)
+        .unwrap();
+    assert!(up.consume);
+    assert_eq!(up.action, Some(omni_action(ActionPhase::Release)));
+    assert_eq!(
+        omni_press(&mut d, index, Mode::Default, short_long, 600),
+        None,
+    );
+    assert_eq!(d.next_deadline(600), Some(800));
+}
+
+#[test]
+fn immediate_omni_has_no_delayed_long() {
+    let index = omni_index(&Settings::default());
+    let mut d = dispatcher();
+    let profile = OmniProfile::Immediate;
+    assert_eq!(
+        omni_press(&mut d, index, Mode::Default, profile, 0),
+        Some(omni_action(ActionPhase::Press)),
+    );
+    assert_eq!(d.next_deadline(0), None);
+    d.on_deadline(200, |action| panic!("unexpected {action:?}"));
+    let up = d
+        .on_key(ev(index, false, 300), true, Mode::Default, profile)
+        .unwrap();
+    assert!(up.consume);
+    assert_eq!(up.action, Some(omni_action(ActionPhase::Release)));
+}
+
+#[test]
+fn omni_machine_is_preallocated_without_shortlong_binding() {
+    let settings = Settings::default();
+    let tables = build_tables(&settings, keys::resolve).unwrap();
+    let key = keys::resolve(&settings.hotkeys.omni).unwrap();
+    for table in &tables {
+        assert_eq!(
+            table.get(key.index(), key.modifiers).unwrap().kind,
+            BindingKind::PressRelease,
+        );
+    }
+    // The first event after construction can already arm the configured omni timer.
+    let mut d = Dispatcher::new(tables, 1000, 350);
+    assert_eq!(
+        omni_press(&mut d, key.index(), Mode::Default, OmniProfile::ShortLong, 20),
+        None,
+    );
+    assert_eq!(d.next_deadline(20), Some(370));
+}
+
+#[test]
+fn wheel_exit_cancels_pending_omni_long() {
+    let index = omni_index(&Settings::default());
+    let mut d = dispatcher();
+    let profile = OmniProfile::ShortLong;
+    assert_eq!(omni_press(&mut d, index, Mode::Default, profile, 0), None);
+    assert_eq!(d.next_deadline(0), Some(200));
+
+    let escape = d
+        .on_key(ev(0x01, true, 150), true, Mode::Wheel, profile)
+        .unwrap();
+    assert!(escape.consume);
+    assert_eq!(
+        escape.action,
+        Some(Action {
+            key: ActionKey::WheelExit,
+            phase: ActionPhase::Press,
+        }),
+    );
+    assert_eq!(d.next_deadline(150), None);
+    d.on_deadline(200, |action| panic!("unexpected {action:?}"));
+    let up = d
+        .on_key(ev(index, false, 201), true, Mode::Default, profile)
+        .unwrap();
+    assert!(up.consume);
+    assert_eq!(up.action, None);
+}
+
+#[test]
+fn universal_remains_immediate() {
+    let mut settings = Settings::default();
+    let hotkey = Hotkey::parse("F6").unwrap();
+    let index = keys::resolve(&hotkey).unwrap().index();
+    settings.hotkeys.universal = Some(hotkey);
+    let tables = build_tables(&settings, keys::resolve).unwrap();
+    let mut d = Dispatcher::new(tables, 1000, 200);
+    let verdict = d
+        .on_key(ev(index, true, 0), true, Mode::Default, OmniProfile::ShortLong)
+        .unwrap();
+    assert!(verdict.consume);
+    assert_eq!(
+        verdict.action,
+        Some(Action {
+            key: ActionKey::Universal,
+            phase: ActionPhase::Press,
+        }),
+    );
+    assert_eq!(d.next_deadline(0), None);
+}
+
+#[test]
+fn reset_cancels_omni_judgment_but_keeps_consuming_held_key() {
+    let index = omni_index(&Settings::default());
+    let mut d = dispatcher();
+    let profile = OmniProfile::ShortLong;
+    assert_eq!(omni_press(&mut d, index, Mode::Default, profile, 0), None);
+    d.reset();
+    assert_eq!(d.next_deadline(10), None);
+    assert_eq!(omni_press(&mut d, index, Mode::Default, profile, 100), None);
+    let up = d
+        .on_key(ev(index, false, 210), false, Mode::Default, profile)
+        .unwrap();
+    assert!(up.consume);
+    assert_eq!(up.action, None);
+    assert_eq!(omni_press(&mut d, index, Mode::Default, profile, 220), None);
+    assert_eq!(d.next_deadline(220), Some(420));
 }

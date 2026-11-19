@@ -5,15 +5,16 @@
 //! 휠 모드의 종료는 UI를 기다리지 않으며 종료 키의 반복과 뗌도 막는다.
 //! 휠은 설정 간격으로만 보내고, 막힌 휠까지 포함한 마지막 휠 또는 진입 뒤 10초면 종료한다.
 //! 모드와 세대 번호를 하나의 원자 값에 저장해 빠른 재진입과 이전 세션의 종료를 구별한다.
+//! 휠 진입 세대도 같은 값에 남겨 중간 모드를 관측하지 못해도 이전 omni 판정을 취소한다.
 //! 게임이 이미 배경일 때의 마우스 입력과 다른 창 사이의 전경 알림은 전달하며, 실제 게임 전경 손실만 종료한다.
 
 use std::cell::RefCell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::thread::JoinHandle;
 
-use exile_core::input::{ActionKey, ActionPhase, Bindings, Mode};
+use exile_core::input::{ActionKey, ActionPhase, Bindings, Mode, OmniProfile};
 use exile_core::settings::Timing;
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -75,7 +76,23 @@ pub struct HookHandle {
     stats: Arc<HookStats>,
     join: JoinHandle<()>,
     stopping: AtomicBool,
-    mode: Arc<AtomicU64>,
+    controls: Arc<Controls>,
+}
+
+/// UI와 훅 스레드 사이에서 독립적으로 바꿀 수 있는 입력 설정.
+struct Controls {
+    mode: AtomicU64,
+    omni_profile: AtomicU8,
+}
+
+impl Controls {
+    fn omni_profile(&self) -> OmniProfile {
+        if self.omni_profile.load(Ordering::Relaxed) == OmniProfile::ShortLong as u8 {
+            OmniProfile::ShortLong
+        } else {
+            OmniProfile::Immediate
+        }
+    }
 }
 
 /// 훅 스레드 안에서만 쓰는 상태.
@@ -93,11 +110,25 @@ struct State {
     win_event: HWINEVENTHOOK,
     watchdog_timer: usize,
     deadline_timer: usize,
-    mode: Arc<AtomicU64>,
+    controls: Arc<Controls>,
+    seen_wheel_epoch: u32,
     mouse_hook: Option<HHOOK>,
     wheel: Option<WheelGate>,
     wheel_token: u64,
     wheel_throttle_ms: u32,
+}
+
+impl State {
+    /// 키와 타이머는 현재 모드만 아니라 마지막으로 관측한 뒤의 휠 진입도 반영한다.
+    fn observe_mode(&mut self) -> u64 {
+        let token = self.controls.mode.load(Ordering::Acquire);
+        let epoch = wheel_epoch(token);
+        if self.seen_wheel_epoch != epoch {
+            self.seen_wheel_epoch = epoch;
+            self.dispatcher.cancel_omni();
+        }
+        token
+    }
 }
 
 thread_local! {
@@ -116,8 +147,11 @@ impl HookThread {
         let dispatcher = Dispatcher::new(tables, timing.long_press_ms, timing.omni_long_press_ms);
         let (ready_tx, ready_rx) = std::sync::mpsc::channel::<std::io::Result<u32>>();
         let thread_stats = Arc::clone(&stats);
-        let mode = Arc::new(AtomicU64::new(Mode::Default as u64));
-        let thread_mode = Arc::clone(&mode);
+        let controls = Arc::new(Controls {
+            mode: AtomicU64::new(Mode::Default as u64),
+            omni_profile: AtomicU8::new(OmniProfile::Immediate as u8),
+        });
+        let thread_controls = Arc::clone(&controls);
         let wheel_throttle_ms = timing.wheel_throttle_ms;
         let join = std::thread::Builder::new()
             .name("exile-key-hook".into())
@@ -128,7 +162,7 @@ impl HookThread {
                     tx,
                     thread_stats,
                     ready_tx,
-                    thread_mode,
+                    thread_controls,
                     wheel_throttle_ms,
                 )
             })?;
@@ -139,7 +173,7 @@ impl HookThread {
                     stats,
                     join,
                     stopping: AtomicBool::new(false),
-                    mode,
+                    controls,
                 },
                 rx,
             )),
@@ -157,12 +191,19 @@ impl HookThread {
 
 impl HookHandle {
     pub fn set_mode(&self, mode: Mode) {
-        let token = store_mode(&self.mode, mode);
+        let token = store_mode(&self.controls.mode, mode);
         self.post(WM_SET_MODE, WPARAM(token as usize));
     }
 
     pub fn mode(&self) -> Mode {
-        load_mode(&self.mode)
+        load_mode(&self.controls.mode)
+    }
+
+    /// 다음 새 omni 누름부터 적용한다. 이미 눌린 키의 판정은 바꾸지 않는다.
+    pub fn set_omni_profile(&self, profile: OmniProfile) {
+        self.controls
+            .omni_profile
+            .store(profile as u8, Ordering::Relaxed);
     }
 
     pub fn simulate_foreground(&self, on: bool) {
@@ -222,7 +263,7 @@ fn run(
     tx: async_channel::Sender<HookEvent>,
     stats: Arc<HookStats>,
     ready: std::sync::mpsc::Sender<std::io::Result<u32>>,
-    mode: Arc<AtomicU64>,
+    controls: Arc<Controls>,
     wheel_throttle_ms: u32,
 ) {
     // SAFETY: 현재 스레드의 의사 핸들이다.
@@ -249,7 +290,8 @@ fn run(
         win_event: HWINEVENTHOOK::default(),
         watchdog_timer: 0,
         deadline_timer: 0,
-        mode,
+        controls,
+        seen_wheel_epoch: 0,
         mouse_hook: None,
         wheel: None,
         wheel_token: 0,
@@ -293,7 +335,7 @@ fn run(
             WM_TIMER => on_timer(msg.wParam.0),
             WM_SET_DEBUG => with_state(|s| s.debug = msg.wParam.0 != 0),
             WM_SET_MODE => with_state(|s| {
-                if s.mode.load(Ordering::Acquire) == msg.wParam.0 as u64 {
+                if s.controls.mode.load(Ordering::Acquire) as usize == msg.wParam.0 {
                     sync_mode(s);
                 }
             }),
@@ -361,8 +403,15 @@ fn load_mode(mode: &AtomicU64) -> Mode {
     mode_from_token(mode.load(Ordering::Acquire))
 }
 
+fn wheel_epoch(token: u64) -> u32 {
+    (token >> 32) as u32
+}
+
 fn next_token(token: u64, mode: Mode) -> u64 {
-    (token.wrapping_add(0x100) & !0xFF) | mode as u64
+    // 하위 32비트는 모드(8비트)와 갱신 번호, 상위 32비트는 휠 진입 세대다.
+    let mode_token = ((token as u32).wrapping_add(0x100) & !0xFF) | mode as u32;
+    let epoch = wheel_epoch(token).wrapping_add(u32::from(mode == Mode::Wheel));
+    (u64::from(epoch) << 32) | u64::from(mode_token)
 }
 
 fn store_mode(mode: &AtomicU64, value: Mode) -> u64 {
@@ -417,7 +466,7 @@ fn refresh_wheel(s: &mut State, token: u64, now: u32) {
 }
 
 fn sync_mode_at(s: &mut State, now: u32) {
-    let token = s.mode.load(Ordering::Acquire);
+    let token = s.observe_mode();
     if mode_from_token(token) == Mode::Wheel {
         if s.wheel_token != token {
             remove_mouse_hook(s);
@@ -435,7 +484,8 @@ fn sync_mode_at(s: &mut State, now: u32) {
 
 fn end_wheel(s: &mut State, token: u64) {
     if mode_from_token(token) != Mode::Wheel
-        || s.mode
+        || s.controls
+            .mode
             .compare_exchange(
                 token,
                 next_token(token, Mode::Default),
@@ -470,7 +520,7 @@ fn handle_mouse(wparam: WPARAM, lparam: LPARAM) -> bool {
     }
     let mut consumed = false;
     with_state(|s| {
-        let token = s.mode.load(Ordering::Acquire);
+        let token = s.observe_mode();
         if mode_from_token(token) != Mode::Wheel {
             return;
         }
@@ -513,7 +563,8 @@ fn with_state(f: impl FnOnce(&mut State)) {
 
 unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     let consumed = code == HC_ACTION as i32
-        && catch_unwind(AssertUnwindSafe(|| handle_key(wparam, lparam))).unwrap_or(false);
+        && catch_unwind(AssertUnwindSafe(|| handle_key(wparam, lparam, rearm_deadline)))
+            .unwrap_or(false);
     if consumed {
         return LRESULT(1);
     }
@@ -522,7 +573,7 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
 }
 
 /// 키 하나를 판정한다. 막아야 하면 `true`.
-fn handle_key(wparam: WPARAM, lparam: LPARAM) -> bool {
+fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut State)) -> bool {
     // SAFETY: `WH_KEYBOARD_LL`의 `HC_ACTION`에서 `lparam`은 유효한 `KBDLLHOOKSTRUCT`를 가리킨다.
     let kb = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
     let message = wparam.0 as u32;
@@ -545,9 +596,13 @@ fn handle_key(wparam: WPARAM, lparam: LPARAM) -> bool {
             .stats
             .last_event_ms
             .store(tick_ms(), Ordering::Relaxed);
-        let token = state.mode.load(Ordering::Acquire);
+        let token = state.observe_mode();
         let mode = mode_from_token(token);
-        let Some(verdict) = state.dispatcher.on_key(event, state.game_foreground, mode) else {
+        let profile = state.controls.omni_profile();
+        let Some(verdict) = state
+            .dispatcher
+            .on_key(event, state.game_foreground, mode, profile)
+        else {
             return false;
         };
         if let Some(action) = verdict.action {
@@ -567,9 +622,20 @@ fn handle_key(wparam: WPARAM, lparam: LPARAM) -> bool {
         if state.debug {
             emit(&state.tx, HookEvent::Record(verdict.record), &state.stats);
         }
-        rearm_deadline(state);
+        rearm(state);
         verdict.consume
     })
+}
+
+fn emit_deadlines(state: &mut State, now: u32) {
+    state.observe_mode();
+    let State {
+        dispatcher,
+        tx,
+        stats,
+        ..
+    } = state;
+    dispatcher.on_deadline(now, |a| emit(tx, HookEvent::Action(a), stats));
 }
 
 /// 가장 이른 기한에 맞춰 스레드 타이머를 다시 건다. 이미 지났으면 바로 `on_deadline`을 부른다.
@@ -578,13 +644,7 @@ fn rearm_deadline(state: &mut State) {
     if let Some(deadline) = state.dispatcher.next_deadline(now)
         && deadline.wrapping_sub(now) as i32 <= 0
     {
-        let State {
-            dispatcher,
-            tx,
-            stats,
-            ..
-        } = state;
-        dispatcher.on_deadline(now, |a| emit(tx, HookEvent::Action(a), stats));
+        emit_deadlines(state, now);
         now = tick_ms();
     }
     match state.dispatcher.next_deadline(now) {
@@ -609,17 +669,10 @@ fn rearm_deadline(state: &mut State) {
 fn on_timer(id: usize) {
     with_state(|s| {
         if id == s.deadline_timer {
-            let now = tick_ms();
-            let State {
-                dispatcher,
-                tx,
-                stats,
-                ..
-            } = s;
-            dispatcher.on_deadline(now, |a| emit(tx, HookEvent::Action(a), stats));
+            emit_deadlines(s, tick_ms());
             rearm_deadline(s);
         } else if id == s.watchdog_timer {
-            if load_mode(&s.mode) != Mode::Wheel {
+            if load_mode(&s.controls.mode) != Mode::Wheel {
                 sync_mode(s);
             }
             if s.wheel
@@ -672,7 +725,7 @@ fn reinstall(s: &mut State) {
             log::warn!("키 훅 설치 실패: {e}");
         }
     }
-    if load_mode(&s.mode) == Mode::Wheel {
+    if load_mode(&s.controls.mode) == Mode::Wheel {
         install_mouse_hook(s);
     }
 }
@@ -701,7 +754,7 @@ fn set_foreground(s: &mut State, game: bool) {
         return;
     }
     if !game {
-        end_wheel(s, s.mode.load(Ordering::Acquire));
+        end_wheel(s, s.controls.mode.load(Ordering::Acquire));
     }
     s.game_foreground = game;
     s.dispatcher.reset();
@@ -715,7 +768,11 @@ fn set_foreground(s: &mut State, game: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use exile_core::{input::build_tables, settings::Settings};
+    use exile_core::{
+        input::{Action, build_tables},
+        settings::Settings,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::WM_KEYUP;
 
     fn wheel_state() -> (State, async_channel::Receiver<HookEvent>) {
         let settings = Settings::default();
@@ -741,7 +798,11 @@ mod tests {
                 win_event: HWINEVENTHOOK::default(),
                 watchdog_timer: 1,
                 deadline_timer: 0,
-                mode: Arc::new(AtomicU64::new(Mode::Wheel as u64)),
+                controls: Arc::new(Controls {
+                    mode: AtomicU64::new(Mode::Wheel as u64),
+                    omni_profile: AtomicU8::new(OmniProfile::Immediate as u8),
+                }),
+                seen_wheel_epoch: 0,
                 wheel_token: Mode::Wheel as u64,
                 mouse_hook: None,
                 wheel: Some(WheelGate::new(300, now)),
@@ -749,6 +810,93 @@ mod tests {
             },
             rx,
         )
+    }
+
+    fn key_input(index: u16, pressed: bool, time: u32) -> bool {
+        let kb = KBDLLHOOKSTRUCT {
+            scanCode: u32::from(index),
+            time,
+            ..Default::default()
+        };
+        let message = if pressed { WM_KEYDOWN } else { WM_KEYUP };
+        handle_key(
+            WPARAM(message as usize),
+            LPARAM(&kb as *const _ as isize),
+            |_| {}, // 시험 시각은 입력과 emit_deadlines에 직접 전달한다.
+        )
+    }
+
+    fn short_long_keyboard() -> (Arc<Controls>, async_channel::Receiver<HookEvent>) {
+        let (mut state, rx) = wheel_state();
+        state.game_foreground = true;
+        state.wheel = None;
+        store_mode(&state.controls.mode, Mode::Default);
+        state
+            .controls
+            .omni_profile
+            .store(OmniProfile::ShortLong as u8, Ordering::Relaxed);
+        let controls = Arc::clone(&state.controls);
+        STATE.with(|slot| *slot.borrow_mut() = Some(state));
+        (controls, rx)
+    }
+
+    #[test]
+    fn unobserved_wheel_round_trip_cancels_omni_before_keyup() {
+        let (controls, rx) = short_long_keyboard();
+        let index = crate::keys::resolve(&Settings::default().hotkeys.omni)
+            .unwrap()
+            .index();
+
+        assert!(key_input(index, true, 100));
+        assert!(rx.try_recv().is_err());
+        // 두 UI 원자 갱신 사이에는 훅 콜백이나 메시지 처리가 없다.
+        store_mode(&controls.mode, Mode::Wheel);
+        store_mode(&controls.mode, Mode::Default);
+        assert!(key_input(index, false, 299));
+        assert!(rx.try_recv().is_err());
+
+        assert!(key_input(index, true, 400));
+        assert!(rx.try_recv().is_err());
+        assert!(key_input(index, false, 599));
+        assert_eq!(
+            rx.try_recv(),
+            Ok(HookEvent::Action(Action {
+                key: ActionKey::Omni,
+                phase: ActionPhase::Short,
+            })),
+        );
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn unobserved_wheel_round_trip_cancels_only_omni_at_deadline() {
+        let (controls, rx) = short_long_keyboard();
+        let settings = Settings::default();
+        let index = crate::keys::resolve(&settings.hotkeys.omni).unwrap().index();
+        let guide = crate::keys::resolve(&settings.hotkeys.guide_next)
+            .unwrap()
+            .index();
+
+        assert!(key_input(index, true, 100));
+        assert!(key_input(guide, true, 100));
+        assert!(rx.try_recv().is_err());
+        store_mode(&controls.mode, Mode::Wheel);
+        store_mode(&controls.mode, Mode::Default);
+        with_state(|s| emit_deadlines(s, 300));
+        assert!(rx.try_recv().is_err());
+        assert!(key_input(index, false, 301));
+        assert!(rx.try_recv().is_err());
+
+        with_state(|s| emit_deadlines(s, 1100));
+        assert_eq!(
+            rx.try_recv(),
+            Ok(HookEvent::Action(Action {
+                key: ActionKey::GuideNext,
+                phase: ActionPhase::Long,
+            })),
+        );
+        assert!(key_input(guide, false, 1101));
+        assert!(rx.try_recv().is_err());
     }
 
     #[test]
@@ -811,7 +959,7 @@ mod tests {
             assert_eq!(rx.try_recv(), Ok(HookEvent::ModeEnded(Mode::Wheel)));
             assert!(rx.try_recv().is_err());
             let state = STATE.with(|slot| slot.borrow_mut().take().unwrap());
-            assert_eq!(load_mode(&state.mode), Mode::Default);
+            assert_eq!(load_mode(&state.controls.mode), Mode::Default);
             assert!(state.wheel.is_none());
         }
     }
@@ -829,24 +977,20 @@ mod tests {
                 200,
             );
             state.game_foreground = true;
+            state
+                .controls
+                .omni_profile
+                .store(OmniProfile::ShortLong as u8, Ordering::Relaxed);
             STATE.with(|slot| *slot.borrow_mut() = Some(state));
             let key = crate::keys::resolve(&exile_core::settings::Hotkey::parse(hotkey).unwrap())
                 .unwrap();
-            let kb = KBDLLHOOKSTRUCT {
-                scanCode: u32::from(key.index()),
-                ..Default::default()
-            };
-            let ptr = LPARAM(&kb as *const _ as isize);
-            assert!(handle_key(WPARAM(WM_KEYDOWN as usize), ptr));
-            assert!(handle_key(WPARAM(WM_KEYDOWN as usize), ptr));
-            assert!(handle_key(
-                WPARAM(windows::Win32::UI::WindowsAndMessaging::WM_KEYUP as usize),
-                ptr
-            ));
+            assert!(key_input(key.index(), true, 100));
+            assert!(key_input(key.index(), true, 110));
+            assert!(key_input(key.index(), false, 400));
             assert_eq!(rx.try_recv(), Ok(HookEvent::ModeEnded(Mode::Wheel)));
             assert!(rx.try_recv().is_err());
             let state = STATE.with(|slot| slot.borrow_mut().take().unwrap());
-            assert_eq!(load_mode(&state.mode), Mode::Default);
+            assert_eq!(load_mode(&state.controls.mode), Mode::Default);
         }
     }
 
@@ -858,8 +1002,8 @@ mod tests {
             let mut old = WheelGate::new(300, now.wrapping_sub(age));
             old.on_wheel(true, now.wrapping_sub(age));
             state.wheel = Some(old);
-            store_mode(&state.mode, Mode::Default);
-            store_mode(&state.mode, Mode::Wheel);
+            store_mode(&state.controls.mode, Mode::Default);
+            store_mode(&state.controls.mode, Mode::Wheel);
             sync_mode_at(&mut state, now);
             remove_mouse_hook(&mut state);
             let gate = state.wheel.as_mut().unwrap();
@@ -878,12 +1022,12 @@ mod tests {
         let (mut state, rx) = wheel_state();
         let now = tick_ms();
         state.wheel = Some(WheelGate::new(300, now.wrapping_sub(10_000)));
-        store_mode(&state.mode, Mode::Default);
-        store_mode(&state.mode, Mode::Wheel);
+        store_mode(&state.controls.mode, Mode::Default);
+        store_mode(&state.controls.mode, Mode::Wheel);
         STATE.with(|slot| *slot.borrow_mut() = Some(state));
         on_timer(1);
         let state = STATE.with(|slot| slot.borrow_mut().take().unwrap());
-        assert_eq!(load_mode(&state.mode), Mode::Wheel);
+        assert_eq!(load_mode(&state.controls.mode), Mode::Wheel);
         assert!(rx.try_recv().is_err());
     }
 
@@ -900,7 +1044,7 @@ mod tests {
             ));
             let state = STATE.with(|slot| slot.borrow_mut().take().unwrap());
             assert_eq!(
-                load_mode(&state.mode),
+                load_mode(&state.controls.mode),
                 Mode::Wheel,
                 "배경 입력 {message:#x}"
             );
@@ -913,12 +1057,12 @@ mod tests {
     fn background_foreground_notification_is_not_game_focus_loss() {
         let (mut state, rx) = wheel_state();
         set_foreground(&mut state, false);
-        assert_eq!(load_mode(&state.mode), Mode::Wheel);
+        assert_eq!(load_mode(&state.controls.mode), Mode::Wheel);
         assert!(state.wheel.is_some());
         assert!(rx.try_recv().is_err());
         state.game_foreground = true;
         set_foreground(&mut state, false);
-        assert_eq!(load_mode(&state.mode), Mode::Default);
+        assert_eq!(load_mode(&state.controls.mode), Mode::Default);
         assert_eq!(rx.try_recv(), Ok(HookEvent::ModeEnded(Mode::Wheel)));
         assert_eq!(rx.try_recv(), Ok(HookEvent::Foreground(false)));
     }

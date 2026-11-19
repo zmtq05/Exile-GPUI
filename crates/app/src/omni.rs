@@ -6,8 +6,10 @@ use crate::{
     session::UiNotice,
 };
 use exile_core::{
+    datapack::{Names, is_hideout},
     detect::{CalibrationEntry, CaptureContext, Image},
-    input::{Action, ActionKey, ActionPhase},
+    ids::AreaId,
+    input::{Action, ActionKey, ActionPhase, OmniProfile},
     search_strings::{
         Cursor, DEFAULT_SEARCH_STRINGS_TOML, PASSIVE_TREE_ID, SearchStrings, UNIVERSAL_ID,
     },
@@ -18,6 +20,19 @@ use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
+
+/// 표시 중인 가이드 단계가 아니라 마지막 지역 진입 로그의 ID를 사용한다.
+pub fn omni_profile(area: Option<&AreaId>, names: &Names) -> OmniProfile {
+    if area.is_some_and(|area| {
+        area.as_str() == "1_3_17_1"
+            || is_hideout(area)
+            || names.areas.get(area).is_some_and(|entry| entry.is_town)
+    }) {
+        OmniProfile::ShortLong
+    } else {
+        OmniProfile::Immediate
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MenuRequest {

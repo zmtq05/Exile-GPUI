@@ -3,7 +3,8 @@
 use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 
 use exile_core::input::{
-    Action, ActionKey, ActionPhase, Binding, BindingKind, Bindings, KeyMachine, Mode, RawKey,
+    Action, ActionKey, ActionPhase, Binding, BindingKind, Bindings, KeyMachine, Mode, OmniProfile,
+    RawKey,
 };
 
 use super::wheel::MouseEvent;
@@ -120,7 +121,9 @@ fn bit_slot(bit: u8) -> usize {
 
 pub struct Dispatcher {
     tables: [Bindings; 3],
-    /// 바인딩된 `ActionKey`마다 하나. 만든 뒤에는 늘리지 않는다.
+    /// omni는 표의 종류와 무관하게 하나를 미리 만든다.
+    omni_machine: KeyMachine,
+    /// 그 외 짧게/길게 바인딩된 `ActionKey`마다 하나. 만든 뒤에는 늘리지 않는다.
     machines: Vec<(ActionKey, KeyMachine)>,
     /// 수정키 종류(Ctrl, Shift, Alt, Win)별 좌우 눌림 비트(좌=1, 우=2).
     sides: [u8; 4],
@@ -141,21 +144,18 @@ impl Dispatcher {
                         continue;
                     };
                     if b.kind != BindingKind::ShortLong
+                        || b.action == ActionKey::Omni
                         || machines.iter().any(|(k, _)| *k == b.action)
                     {
                         continue;
                     }
-                    let ms = if b.action == ActionKey::Omni {
-                        omni_long_press_ms
-                    } else {
-                        long_press_ms
-                    };
-                    machines.push((b.action, KeyMachine::new(b.action, ms)));
+                    machines.push((b.action, KeyMachine::new(b.action, long_press_ms)));
                 }
             }
         }
         Dispatcher {
             tables,
+            omni_machine: KeyMachine::new(ActionKey::Omni, omni_long_press_ms),
             machines,
             sides: [0; 4],
             latched: Box::new([None; KEYS]),
@@ -175,6 +175,9 @@ impl Dispatcher {
     }
 
     fn machine(&mut self, key: ActionKey) -> Option<&mut KeyMachine> {
+        if key == ActionKey::Omni {
+            return Some(&mut self.omni_machine);
+        }
         self.machines
             .iter_mut()
             .find(|(k, _)| *k == key)
@@ -213,10 +216,20 @@ impl Dispatcher {
         })
     }
 
-    pub fn on_key(&mut self, ev: KeyEvent, game_foreground: bool, mode: Mode) -> Option<Verdict> {
+    pub fn on_key(
+        &mut self,
+        ev: KeyEvent,
+        game_foreground: bool,
+        mode: Mode,
+        profile: OmniProfile,
+    ) -> Option<Verdict> {
         // 1. 우리가 보낸 입력은 판정하지 않는다.
         if ev.ours {
             return None;
+        }
+        // 휠 전환 메시지보다 키가 먼저 와도 이전 omni 판정은 끝낸다.
+        if mode == Mode::Wheel {
+            self.cancel_omni();
         }
         let slot = ev.index as usize;
         let in_range = slot < KEYS;
@@ -274,10 +287,17 @@ impl Dispatcher {
             return Self::verdict(ev, false, None);
         }
         let modifiers = self.modifier_bits();
-        let Some(binding) = self.tables[mode as usize].get(ev.index, modifiers) else {
+        let Some(mut binding) = self.tables[mode as usize].get(ev.index, modifiers) else {
             self.passed[slot] = true;
             return Self::verdict(ev, false, None);
         };
+        if binding.action == ActionKey::Omni {
+            binding.kind = if mode != Mode::Wheel && profile == OmniProfile::ShortLong {
+                BindingKind::ShortLong
+            } else {
+                BindingKind::PressRelease
+            };
+        }
         self.latched[slot] = Some(binding);
 
         // 5. 판정.
@@ -295,11 +315,19 @@ impl Dispatcher {
         self.latched[index as usize] = None;
     }
 
+    /// 휠과 함께 남아 있던 omni 판정만 끝낸다. 눌린 키의 뗌 차단은 유지한다.
+    pub(super) fn cancel_omni(&mut self) {
+        self.omni_machine.reset();
+    }
+
     pub fn on_deadline(&mut self, now: u32, mut out: impl FnMut(Action)) {
         for (_, m) in &mut self.machines {
             if let Some(a) = m.on_deadline(now) {
                 out(a);
             }
+        }
+        if let Some(a) = self.omni_machine.on_deadline(now) {
+            out(a);
         }
     }
 
@@ -309,11 +337,13 @@ impl Dispatcher {
         self.machines
             .iter()
             .filter_map(|(_, m)| m.deadline())
+            .chain(self.omni_machine.deadline())
             .min_by_key(|d| d.wrapping_sub(now) as i32)
     }
 
     /// 판정 중인 상태를 비운다. `blocked`, `passed`와 고정 바인딩은 나중에 오는 뗌을 처리하기 위해 유지한다.
     pub fn reset(&mut self) {
+        self.cancel_omni();
         for (_, m) in &mut self.machines {
             m.reset();
         }

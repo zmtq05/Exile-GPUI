@@ -7,6 +7,40 @@ use exile_platform::hook::{GameTarget, HookThread};
 use exile_platform::keys::resolve;
 
 #[test]
+fn wheel_omni_is_an_immediate_exit_trigger_under_short_long() {
+    use exile_core::input::{Action, ActionKey, ActionPhase, Mode, OmniProfile};
+    use exile_platform::hook::{Dispatcher, KeyEvent};
+
+    // Exercise the keyboard callback's dispatcher input without installing hooks.
+    let settings = Settings::default();
+    let mut dispatcher = Dispatcher::new(
+        build_tables(&settings, resolve).unwrap(),
+        settings.timing.long_press_ms,
+        settings.timing.omni_long_press_ms,
+    );
+    let event = KeyEvent {
+        index: resolve(&settings.hotkeys.omni).unwrap().index(),
+        pressed: true,
+        time: 10,
+        injected: false,
+        ours: false,
+    };
+    let verdict = dispatcher
+        .on_key(event, true, Mode::Wheel, OmniProfile::ShortLong)
+        .unwrap();
+    assert!(verdict.consume);
+    assert_eq!(
+        verdict.action,
+        Some(Action {
+            key: ActionKey::Omni,
+            phase: ActionPhase::Press,
+        }),
+    );
+    assert_eq!(dispatcher.next_deadline(10), None);
+    dispatcher.on_deadline(210, |action| panic!("unexpected {action:?}"));
+}
+
+#[test]
 #[ignore = "대화형 데스크톱 필요: 로컬에서 cargo test -p exile-platform --test hook_thread -- --ignored"]
 fn starts_and_stops_cleanly() {
     let tables = build_tables(&Settings::default(), resolve).unwrap();
