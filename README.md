@@ -17,6 +17,18 @@ Path of Exile 1 한국(카카오) 클라이언트용 Windows 오버레이다. Ru
 
 데이터 팩 안의 가이드를 직접 고치면 다음 팩 교체 때 변경이 사라진다. 아래 **가이드 사본과 CLI**의 `guide copy`로 사용자 사본을 만든 뒤 외부 편집기로 고친다.
 
+### 데이터 팩과 코드의 라이선스
+
+PoE Wiki에서 가져온 상인 판매 자료(`vendor/vendor_rewards.ko.json`)는
+[CC BY-NC-SA 3.0](https://creativecommons.org/licenses/by-nc-sa/3.0/legalcode)이다.
+이 데이터 팩을 포함한 배포판은 **비상업용**이며, 재배포 시 `vendor/LICENSE-vendor-data`의
+출처·변환 고지와 동일조건변경허락 조건을 지켜야 한다. 코드를 상업적으로 사용하려면
+코드에 적용되는 라이선스가 허용하는 범위에서 이 상인 판매 자료를 빼고 사용해야 한다.
+
+게임에서 추출한 이름·문구·데이터의 권리는 Grinding Gear Games(GGG)에 있으며
+`NOTICE-GGG.txt`에 별도로 적는다. 프로젝트 코드의 라이선스는 Wiki 자료의 이용 조건이나
+GGG 자료의 재배포 권한과 별개다. 코드만 사용하는 경우에도 게임 자료의 재배포 권한이 생기지는 않는다.
+
 ## 기본 조작
 
 게임이 전경에 있을 때 사용한다. 길게 누르기의 기본 기준은 1초(`1000 ms`)다.
@@ -122,7 +134,20 @@ cargo run -p datapack-build -- --patch <패치> convert-route
 git diff tools/datapack/converted/
 ```
 
-`tools/datapack/converted/`는 영어 경로 변경을 보는 참고 자료이며 앱과 데이터 팩은 읽지 않는다. diff를 보고 필요한 변경을 `guide/`의 한국어 문장에 손으로 반영하고, 기존 단계 `Id`는 바꾸지 않는다. 이후 `pack`으로 검사·포장하고 배포 폴더에 `check`·`replay`를 실행한다. Exile-UI 힌트 옮기기는 사람이 하는 별도 작업이며 현재 한국어화에 포함하지 않았다.
+`tools/datapack/converted/`는 영어 경로 변경을 보는 참고 자료이며 앱과 데이터 팩은 읽지 않는다. diff를 보고 필요한 변경을 `guide/`의 한국어 문장에 손으로 반영하고, 기존 단계 `Id`는 바꾸지 않는다. Exile-UI 힌트 옮기기는 사람이 하는 별도 작업이며 현재 한국어화에 포함하지 않았다.
+
+상인 판매 자료를 포함한 데이터 팩은 같은 패치에 대해 **`tables` → `wiki` → `pack`** 순서로 만든다.
+`wiki`는 `tables`가 만든 게임 표를 사용한다. 계획 문서의 Task 번호는 기능 구현 순서이지, 데이터 팩 빌드 명령 순서가 아니다.
+
+```text
+cargo run -p datapack-build -- --patch <패치> tables
+cargo run -p datapack-build -- --patch <패치> wiki
+cargo run -p datapack-build -- --patch <패치> pack
+cargo run -p datapack-build -- check --pack dist/exile-gpui-data-<패치>
+cargo run -p datapack-build -- replay --pack dist/exile-gpui-data-<패치>
+```
+
+`pack`은 이미 준비된 로컬 파일만 읽는다. 상인 판매 JSON과 고지 파일 중 하나만 있거나 메타데이터가 서로 맞지 않으면 배포물을 만들지 않는다. 두 파일이 모두 없으면 기존 가이드 전용 팩을 만들 수 있다.
 
 ## 검색 목록과 붙여넣기
 

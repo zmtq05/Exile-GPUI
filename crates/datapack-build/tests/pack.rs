@@ -8,6 +8,30 @@ use exile_core::datapack::DataPack;
 use sha2::{Digest, Sha256};
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
+const VENDOR_JSON_PATH: &str = "vendor/vendor_rewards.ko.json";
+const VENDOR_LICENSE_PATH: &str = "vendor/LICENSE-vendor-data";
+const VENDOR_JSON: &str = r#"{
+  "source": "https://www.poewiki.net/w/api.php",
+  "license": "CC BY-NC-SA 3.0",
+  "fetched_at": "2026-11-18T09:08:07Z",
+  "rewards": [{
+    "gem": "Metadata/Items/Gems/SkillGemBlight",
+    "quest": "a1q1",
+    "npc": "Metadata/NPC/Act1/Nessa",
+    "act": 1,
+    "classes": "all"
+  }],
+  "unresolved": []
+}"#;
+const VENDOR_LICENSE: &str = concat!(
+    "Source: Path of Exile Wiki — https://www.poewiki.net/w/api.php\r\n",
+    "License: Creative Commons Attribution-NonCommercial-ShareAlike 3.0 Unported (CC BY-NC-SA 3.0)\r\n",
+    "Original license: https://creativecommons.org/licenses/by-nc-sa/3.0/legalcode\r\n",
+    "Wiki Copyrights: https://www.poewiki.net/wiki/Project:Copyrights\r\n",
+    "Fetched at: 2026-11-18T09:08:07Z\r\n",
+    "Transformation: Wiki rows mapped to game IDs.\r\n",
+);
+
 struct Repo(PathBuf);
 impl Repo {
     fn new() -> Self {
@@ -55,6 +79,22 @@ impl Repo {
     }
     fn output(&self) -> PathBuf {
         self.0.join("dist/exile-gpui-data-3.29.3.4")
+    }
+    fn staging(&self) -> PathBuf {
+        self.0.join("build/pack-staging/3.29.3.4")
+    }
+    fn zip(&self) -> PathBuf {
+        self.0.join("dist/exile-gpui-data-3.29.3.4.zip")
+    }
+    fn stage_vendor(&self) {
+        let staging = self.staging();
+        fs::create_dir_all(staging.join("vendor")).unwrap();
+        fs::write(staging.join(VENDOR_JSON_PATH), VENDOR_JSON).unwrap();
+        fs::write(staging.join(VENDOR_LICENSE_PATH), VENDOR_LICENSE).unwrap();
+    }
+    fn assert_unpublished(&self) {
+        assert!(!self.output().exists());
+        assert!(!self.zip().exists());
     }
 }
 impl Drop for Repo {
@@ -133,6 +173,203 @@ fn pack_is_loadable_hashed_and_reproducible() {
     repo.run().unwrap();
     assert!(!folder.join("obsolete.txt").exists());
     assert_eq!(fs::read(zip).unwrap(), first);
+}
+
+#[test]
+fn vendor_json_and_license_are_both_packaged() {
+    use std::io::Read;
+
+    let repo = Repo::new();
+    repo.stage_vendor();
+    fs::write(repo.staging().join("vendor/report.json"), "{}").unwrap();
+    fs::write(repo.staging().join("build-cache/private.pob"), "fixture").unwrap();
+    let folder = repo.run().unwrap();
+    let mut archive = zip::ZipArchive::new(fs::File::open(repo.zip()).unwrap()).unwrap();
+    for (path, bytes) in [
+        (VENDOR_JSON_PATH, VENDOR_JSON.as_bytes()),
+        (VENDOR_LICENSE_PATH, VENDOR_LICENSE.as_bytes()),
+    ] {
+        assert_eq!(fs::read(folder.join(path)).unwrap(), bytes);
+        let mut archived = Vec::new();
+        archive
+            .by_name(&format!("datapack/{path}"))
+            .unwrap()
+            .read_to_end(&mut archived)
+            .unwrap();
+        assert_eq!(archived, bytes);
+    }
+    assert!(!folder.join("vendor/report.json").exists());
+    assert!(!folder.join("build-cache").exists());
+    assert!(archive.by_name("datapack/vendor/report.json").is_err());
+    assert!(archive.by_name("datapack/build-cache/private.pob").is_err());
+}
+
+#[test]
+fn vendor_without_license_fails_pack() {
+    let repo = Repo::new();
+    repo.run().unwrap();
+    repo.stage_vendor();
+    fs::remove_file(repo.staging().join(VENDOR_LICENSE_PATH)).unwrap();
+    assert!(repo.run().is_err());
+    repo.assert_unpublished();
+}
+
+#[test]
+fn license_without_vendor_json_fails_pack() {
+    let repo = Repo::new();
+    repo.run().unwrap();
+    repo.stage_vendor();
+    fs::remove_file(repo.staging().join(VENDOR_JSON_PATH)).unwrap();
+    assert!(repo.run().is_err());
+    repo.assert_unpublished();
+}
+
+#[test]
+fn vendor_timestamp_reaches_meta() {
+    let repo = Repo::new();
+    repo.stage_vendor();
+    let data = DataPack::load(&repo.run().unwrap()).unwrap();
+    assert_eq!(
+        data.meta.wiki_fetched_at.as_deref(),
+        Some("2026-11-18T09:08:07Z")
+    );
+}
+
+#[test]
+fn vendor_and_regex_override_hashes_are_in_meta() {
+    let repo = Repo::new();
+    repo.stage_vendor();
+    let regex = r#"["Metadata/Items/Gems/SkillGemBlight"]"#;
+    fs::write(repo.staging().join("game/regex_ko.json"), regex).unwrap();
+    let data = DataPack::load(&repo.run().unwrap()).unwrap();
+    for (path, bytes) in [
+        (VENDOR_JSON_PATH, VENDOR_JSON.as_bytes()),
+        (VENDOR_LICENSE_PATH, VENDOR_LICENSE.as_bytes()),
+        ("game/regex_ko.json", regex.as_bytes()),
+    ] {
+        let hex: String = Sha256::digest(bytes)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        let hash = format!("sha256:{hex}");
+        assert_eq!(data.meta.files.get(path), Some(&hash), "{path}");
+    }
+}
+
+#[test]
+fn pack_without_vendor_still_works() {
+    let repo = Repo::new();
+    fs::create_dir(repo.staging().join("vendor")).unwrap();
+    fs::remove_file(repo.staging().join("game/regex_ko.json")).unwrap();
+    let folder = repo.run().unwrap();
+    let data = DataPack::load(&folder).unwrap();
+    assert!(data.vendor.is_none());
+    assert!(data.meta.wiki_fetched_at.is_none());
+    assert!(!data.meta.files.contains_key(VENDOR_JSON_PATH));
+    assert!(!data.meta.files.contains_key(VENDOR_LICENSE_PATH));
+    assert!(!data.meta.files.contains_key("game/regex_ko.json"));
+    assert!(!folder.join("vendor").exists());
+}
+
+#[test]
+fn same_inputs_produce_identical_vendor_zip() {
+    let repo = Repo::new();
+    repo.stage_vendor();
+    repo.run().unwrap();
+    let first = fs::read(repo.zip()).unwrap();
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(&first)).unwrap();
+    let names: Vec<_> = (0..archive.len())
+        .map(|i| archive.by_index(i).unwrap().name().unwrap().into_owned())
+        .collect();
+    assert!(names.iter().all(|name| name.starts_with("datapack/")));
+    assert!(names.windows(2).all(|pair| pair[0] < pair[1]));
+    assert!(names.contains(&format!("datapack/{VENDOR_JSON_PATH}")));
+    assert!(names.contains(&format!("datapack/{VENDOR_LICENSE_PATH}")));
+    repo.run().unwrap();
+    assert_eq!(fs::read(repo.zip()).unwrap(), first);
+}
+
+#[test]
+fn invalid_vendor_json_cannot_publish_pack() {
+    let repo = Repo::new();
+    repo.stage_vendor();
+    for (case, json) in [
+        ("malformed JSON", "{".to_owned()),
+        (
+            "invalid reward schema",
+            VENDOR_JSON.replace(r#""all""#, "[]"),
+        ),
+        (
+            "unapproved source",
+            VENDOR_JSON.replace(
+                "https://www.poewiki.net/w/api.php",
+                "https://example.invalid",
+            ),
+        ),
+        (
+            "wrong license",
+            VENDOR_JSON.replace("CC BY-NC-SA 3.0", "CC BY-SA 3.0"),
+        ),
+        (
+            "timestamp disagreement",
+            VENDOR_JSON.replace("09:08:07", "09:08:08"),
+        ),
+    ] {
+        fs::write(repo.staging().join(VENDOR_JSON_PATH), json).unwrap();
+        assert!(repo.run().is_err(), "{case}");
+        repo.assert_unpublished();
+    }
+}
+
+#[test]
+fn invalid_vendor_notice_cannot_publish_pack() {
+    let repo = Repo::new();
+    repo.stage_vendor();
+    for (case, original, replacement) in [
+        ("source", "/w/api.php", "/wiki/"),
+        (
+            "license name",
+            "Creative Commons Attribution-NonCommercial-ShareAlike",
+            "CC0",
+        ),
+        ("license version", "CC BY-NC-SA 3.0", "CC BY-NC-SA 4.0"),
+        ("legalcode URL", "/3.0/legalcode", "/3.0/legalcode-notice"),
+        ("copyrights link", "Wiki Copyrights:", "Unrelated link:"),
+        (
+            "duplicate license field",
+            "Original license:",
+            "License: CC BY-NC-SA 3.0\nOriginal license:",
+        ),
+        ("fetched at", "09:08:07", "09:08:08"),
+    ] {
+        fs::write(
+            repo.staging().join(VENDOR_LICENSE_PATH),
+            VENDOR_LICENSE.replace(original, replacement),
+        )
+        .unwrap();
+        assert!(repo.run().is_err(), "{case}");
+        repo.assert_unpublished();
+    }
+}
+
+#[test]
+fn matching_invalid_vendor_timestamps_cannot_publish_pack() {
+    let repo = Repo::new();
+    repo.stage_vendor();
+    for bad_stamp in ["", "2026-02-30T09:08:07Z", "2026-11-18T25:08:07Z"] {
+        for (path, content) in [
+            (VENDOR_JSON_PATH, VENDOR_JSON),
+            (VENDOR_LICENSE_PATH, VENDOR_LICENSE),
+        ] {
+            fs::write(
+                repo.staging().join(path),
+                content.replace("2026-11-18T09:08:07Z", bad_stamp),
+            )
+            .unwrap();
+        }
+        assert!(repo.run().is_err(), "{bad_stamp:?}");
+        repo.assert_unpublished();
+    }
 }
 
 #[test]

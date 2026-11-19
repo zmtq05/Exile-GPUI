@@ -1,15 +1,16 @@
-//! 검사한 게임 데이터와 가이드를 해시 목록 및 재현 가능한 zip으로 포장한다.
+//! 검사한 게임 데이터, 가이드와 선택적 상인 자료를 재현 가능한 zip으로 포장한다.
 //!
 //! `datapack-build [--patch <패치>] [--build-dir build] [--repo .] pack`.
 //! `dist/exile-gpui-data-<패치>/`와 같은 이름의 zip을 만든다.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::{Read, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use anyhow::{Context, bail};
+use anyhow::{Context, bail, ensure};
 use exile_core::datapack::{DATAPACK_FORMAT, DataPack, GuideSource, Meta};
 use exile_core::guide::guide_files_in;
 use serde::Deserialize;
@@ -18,11 +19,31 @@ use zip::write::SimpleFileOptions;
 
 use crate::config::BuildConfig;
 
+const VENDOR_JSON: &str = "vendor/vendor_rewards.ko.json";
+const VENDOR_NOTICE: &str = "vendor/LICENSE-vendor-data";
+const WIKI_SOURCE: &str = "https://www.poewiki.net/w/api.php";
+const WIKI_LICENSE: &str = "CC BY-NC-SA 3.0";
+const WIKI_LICENSE_NOTICE: &str =
+    "Creative Commons Attribution-NonCommercial-ShareAlike 3.0 Unported (CC BY-NC-SA 3.0)";
+const WIKI_LEGALCODE: &str = "https://creativecommons.org/licenses/by-nc-sa/3.0/legalcode";
+const WIKI_COPYRIGHTS: &str = "https://www.poewiki.net/wiki/Project:Copyrights";
+
 #[derive(Deserialize)]
 struct ExtractMeta {
     tool: String,
     schema_sha256: String,
     index_sha256: String,
+}
+
+// DataPack::load validates the full rewards schema in the existing pack check.
+#[derive(Deserialize)]
+struct VendorProvenance<'a> {
+    #[serde(borrow)]
+    source: Cow<'a, str>,
+    #[serde(borrow)]
+    license: Cow<'a, str>,
+    #[serde(borrow)]
+    fetched_at: Cow<'a, str>,
 }
 
 fn files_in(
@@ -60,6 +81,140 @@ fn copy_game(staging: &Path, output: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
+fn vendor_file_present(path: &Path) -> anyhow::Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_file() => Ok(true),
+        Ok(_) => bail!("일반 파일이 아닌 항목: {}", path.display()),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error).with_context(|| format!("{} 확인 실패", path.display())),
+    }
+}
+
+// wiki writes RFC 3339 in UTC, at whole-second precision.
+fn valid_wiki_timestamp(timestamp: &str) -> bool {
+    let bytes = timestamp.as_bytes();
+    if !matches!(
+        bytes,
+        [
+            _,
+            _,
+            _,
+            _,
+            b'-',
+            _,
+            _,
+            b'-',
+            _,
+            _,
+            b'T',
+            _,
+            _,
+            b':',
+            _,
+            _,
+            b':',
+            _,
+            _,
+            b'Z'
+        ]
+    ) {
+        return false;
+    }
+    let number = |start: usize, end: usize| {
+        bytes[start..end].iter().try_fold(0_u16, |value, &digit| {
+            digit
+                .is_ascii_digit()
+                .then(|| value * 10 + u16::from(digit - b'0'))
+        })
+    };
+    let (Some(year), Some(month), Some(day), Some(hour), Some(minute), Some(second)) = (
+        number(0, 4),
+        number(5, 7),
+        number(8, 10),
+        number(11, 13),
+        number(14, 16),
+        number(17, 19),
+    ) else {
+        return false;
+    };
+    let days = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            let leap =
+                year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
+            28 + u16::from(leap)
+        }
+        _ => return false,
+    };
+    (1..=days).contains(&day) && hour < 24 && minute < 60 && second < 60
+}
+
+fn notice_value<'a>(notice: &'a str, field: &str) -> Option<&'a str> {
+    let mut values = notice.lines().filter_map(|line| {
+        let (label, value) = line.split_once(':')?;
+        (label == field).then(|| value.trim_start())
+    });
+    let value = values.next()?;
+    values.next().is_none().then_some(value)
+}
+
+fn copy_vendor(staging: &Path, output: &Path) -> anyhow::Result<Option<String>> {
+    let json_path = staging.join(VENDOR_JSON);
+    let notice_path = staging.join(VENDOR_NOTICE);
+    match (
+        vendor_file_present(&json_path)?,
+        vendor_file_present(&notice_path)?,
+    ) {
+        (false, false) => return Ok(None),
+        (false, true) => bail!("상인 판매 자료 파일이 없습니다: {}", json_path.display()),
+        (true, false) => bail!("상인 판매 자료 고지가 없습니다: {}", notice_path.display()),
+        (true, true) => {}
+    }
+
+    let json =
+        fs::read(&json_path).with_context(|| format!("{} 읽기 실패", json_path.display()))?;
+    let provenance: VendorProvenance<'_> = serde_json::from_slice(&json)
+        .with_context(|| format!("{} JSON 오류", json_path.display()))?;
+    ensure!(
+        provenance.source == WIKI_SOURCE,
+        "{VENDOR_JSON}: 승인된 Wiki API 출처가 아닙니다"
+    );
+    ensure!(
+        provenance.license == WIKI_LICENSE,
+        "{VENDOR_JSON}: 승인된 라이선스({WIKI_LICENSE})와 다릅니다"
+    );
+    ensure!(
+        valid_wiki_timestamp(&provenance.fetched_at),
+        "{VENDOR_JSON}: fetched_at은 UTC RFC 3339 초 단위 시각이어야 합니다"
+    );
+
+    let notice = fs::read_to_string(&notice_path)
+        .with_context(|| format!("{} 읽기 실패", notice_path.display()))?;
+    let source = notice_value(&notice, "Source")
+        .and_then(|value| value.strip_prefix("Path of Exile Wiki — "));
+    ensure!(
+        source == Some(provenance.source.as_ref()),
+        "{VENDOR_NOTICE}: Source가 없거나 JSON과 다릅니다"
+    );
+    for (field, expected) in [
+        ("License", WIKI_LICENSE_NOTICE),
+        ("Original license", WIKI_LEGALCODE),
+        ("Wiki Copyrights", WIKI_COPYRIGHTS),
+        ("Fetched at", provenance.fetched_at.as_ref()),
+    ] {
+        ensure!(
+            notice_value(&notice, field) == Some(expected),
+            "{VENDOR_NOTICE}: {field} 항목이 누락·중복되었거나 승인된 자료와 다릅니다"
+        );
+    }
+
+    fs::create_dir(output.join("vendor"))?;
+    fs::write(output.join(VENDOR_JSON), &json)?;
+    fs::write(output.join(VENDOR_NOTICE), notice)?;
+    Ok(Some(provenance.fetched_at.into_owned()))
+}
+
 fn hash_file(path: &Path) -> anyhow::Result<String> {
     let mut file = fs::File::open(path)?;
     let mut digest = Sha256::new();
@@ -95,7 +250,7 @@ fn git_revision(repo: &Path) -> String {
 }
 
 /// 기존 배포 폴더와 zip은 먼저 지운다. 실패한 포장은 둘 다 남기지 않는다.
-/// Phase 1A에서는 game/만 staging에서 가져오며 build-cache/는 배포하지 않는다.
+/// staging의 game/과 검증한 vendor 파일 두 개만 가져온다.
 pub fn run(build_dir: &Path, repo: &Path, cfg: &BuildConfig) -> anyhow::Result<PathBuf> {
     let dist = repo.join("dist");
     fs::create_dir_all(&dist)?;
@@ -133,7 +288,9 @@ fn build(
             .join(&cfg.patch)
             .join("extract-meta.json"),
     )?)?;
-    copy_game(&build_dir.join("pack-staging").join(&cfg.patch), output)?;
+    let staging = build_dir.join("pack-staging").join(&cfg.patch);
+    copy_game(&staging, output)?;
+    let wiki_fetched_at = copy_vendor(&staging, output)?;
     fs::create_dir_all(output.join("guide"))?;
     for source in guide_files_in(&repo.join("guide")) {
         fs::copy(
@@ -173,7 +330,7 @@ fn build(
         extractor: extract.tool,
         schema_hash: format!("sha256:{}", extract.schema_sha256),
         index_hash: format!("sha256:{}", extract.index_sha256),
-        wiki_fetched_at: None,
+        wiki_fetched_at,
         tree_tags: vec![],
         guide_source: GuideSource {
             exile_leveling: cfg.exile_leveling_commit.clone(),
