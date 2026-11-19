@@ -21,6 +21,7 @@ use exile_core::{
     http_identity,
     input::{ActionKey, ActionPhase, Mode, build_tables},
     paths,
+    pob::PobError,
     search_strings::SearchStrings,
     settings::{DEFAULT_SETTINGS_TOML, Settings},
     state::store::utc_civil,
@@ -29,7 +30,7 @@ use exile_core::{
     },
 };
 use exile_platform::{
-    Hwnd, elevation,
+    Hwnd, clipboard, elevation,
     game::{self, Game},
     hook::{GameTarget, HookEvent, HookHandle, HookThread, tick_ms},
     instance::{message_box, open_folder, single_instance},
@@ -37,7 +38,7 @@ use exile_platform::{
     mouse_pos::cursor_physical,
     window::{self, WindowMode},
 };
-use gpui::{App, AppContext as _, AsyncApp, Entity, Task, WindowHandle};
+use gpui::{App, AppContext as _, AsyncApp, BackgroundExecutor, Context, Entity, Task, WindowHandle};
 
 use crate::{
     capture_worker::{CaptureJob, CaptureResult, CaptureWorker, WgcSource, current_context},
@@ -49,24 +50,27 @@ use crate::{
     },
     overlay::{open_overlay, request_place},
     paste::{PasteRequest, PasteWorker, Win32Backend},
+    pobbin,
     save_queue::{SaveQueue, SaveTracker},
     session::{NoticeAction, Session, UiNotice},
-    slots::SlotBank,
+    slots::{ImportTarget, ImportToken, ImportedPob, SlotBank},
     tray::{Tray, TrayCommand},
     ui::calibrate::{CalibrateEvent, CalibrateView, validate_context},
     ui::search_menu::{SearchMenu, SearchMenuEvent, rows_for},
+    ui::slot_screen::{SlotScreen, SlotScreenEvent},
     ui::toast::ToastEvent,
     ui::{DebugPanel, DebugState, GuidePanel, SessionModel, ToastView},
     watch::{self, WatchConfig, WatchResult, Watcher, diagnostics_text},
 };
 
-fn panel_rects(state: &AppState, client: PhysicalRect) -> [PhysicalRect; 3] {
+fn panel_rects(state: &AppState, client: PhysicalRect) -> [PhysicalRect; 4] {
     let w = client.width as i64;
     let h = client.height as i64;
     [
         ("guide", 24, h - 264, 640, 240),
         ("debug", w - 664, 24, 640, 360),
         ("toast", w - 504, h - 144, 480, 120),
+        ("slot", w - 644, 24, 620, 670),
     ]
     .map(|(name, x, y, width, height)| {
         let rect = state
@@ -257,22 +261,193 @@ fn copy_notice_pump(
         }
     })
 }
-fn panel_visibility(
+/// HWND order: guide, debug, toast, search, calibration, slots.
+pub fn panel_visibility(
     attached: bool,
     foreground: bool,
     debug: bool,
     nonempty: bool,
     menu_open: bool,
     calibrating: bool,
-) -> [bool; 5] {
+    slots_open: bool,
+) -> [bool; 6] {
     let visible = attached && foreground;
     [
         visible,
         visible && debug,
         visible && nonempty,
-        visible && menu_open,
-        visible && calibrating,
+        visible && menu_open && !slots_open,
+        visible && calibrating && !slots_open,
+        visible && slots_open,
     ]
+}
+
+struct ImportJob {
+    token: ImportToken,
+    _task: Task<()>,
+}
+
+#[derive(Debug)]
+pub enum SlotImportError {
+    ClipboardUnavailable,
+    Pob(PobError),
+}
+
+/// The platform read checks privacy markers before reading external text and
+/// returns no raw data for inaccessible, privacy-marked, or empty clipboard input.
+pub async fn read_slot_clipboard(
+    executor: &BackgroundExecutor,
+    read: impl FnOnce() -> Option<String> + Send + 'static,
+) -> Result<String, SlotImportError> {
+    executor
+        .spawn(async move { read().filter(|text| !text.trim().is_empty()) })
+        .await
+        .ok_or(SlotImportError::ClipboardUnavailable)
+}
+
+/// The foreground coordinator and the slot event subscription share this owner.
+/// Dropping a handle cancels its task; Session independently rejects late tokens.
+#[derive(Default)]
+pub struct SlotOverlay {
+    open: bool,
+    // Slot numbers are dense and bounded, so the job map needs no heap nodes.
+    jobs: [Option<ImportJob>; 9],
+}
+
+impl SlotOverlay {
+    pub fn handle_tray(
+        &mut self,
+        command: TrayCommand,
+        menu: &mut MenuState,
+        paste: &mut PasteState,
+    ) -> bool {
+        if command != TrayCommand::OpenSlots {
+            return false;
+        }
+        self.open = true;
+        menu.open = None;
+        menu.capture.clear();
+        paste.clear();
+        true
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
+    pub fn start_import(
+        &mut self,
+        session: &mut Session,
+        target: ImportTarget,
+        spawn: impl FnOnce(ImportToken) -> Task<()>,
+    ) -> Result<ImportToken, UiNotice> {
+        let token = session.begin_import(target)?;
+        let job = &mut self.jobs[usize::from(token.slot - 1)];
+        if let Some(old) = job.take() {
+            session.cancel_import(old.token);
+        }
+        *job = Some(ImportJob {
+            token,
+            _task: spawn(token),
+        });
+        Ok(token)
+    }
+
+    pub fn finish_import(
+        &mut self,
+        session: &mut Session,
+        token: ImportToken,
+        result: Result<ImportedPob, SlotImportError>,
+        stamp: &str,
+    ) -> Result<bool, UiNotice> {
+        let Some(job) = token
+            .slot
+            .checked_sub(1)
+            .and_then(|index| self.jobs.get_mut(usize::from(index)))
+        else {
+            return Ok(false);
+        };
+        if job.as_ref().is_none_or(|job| job.token != token) {
+            return Ok(false);
+        }
+        *job = None;
+        if !session.import_is_current(token) {
+            return Ok(false);
+        }
+        let import = match result {
+            Err(SlotImportError::ClipboardUnavailable) => {
+                session.cancel_import(token);
+                return Err(UiNotice::new(
+                    "pob-clipboard",
+                    "클립보드가 비어 있거나 개인정보 보호 표시로 읽을 수 없습니다",
+                ));
+            }
+            Err(SlotImportError::Pob(error)) => Err(error),
+            Ok(imported) => Ok(imported),
+        };
+        Ok(session.finish_import(token, import, stamp))
+    }
+
+    fn cancel_stale_imports(&mut self, session: &Session) {
+        for job in &mut self.jobs {
+            if job.as_ref().is_some_and(|job| !session.import_is_current(job.token)) {
+                *job = None;
+            }
+        }
+    }
+
+    pub fn close(&mut self, session: &mut Session) {
+        self.open = false;
+        for job in self.jobs.iter_mut().filter_map(Option::take) {
+            session.cancel_import(job.token);
+        }
+    }
+}
+
+fn apply_slot_event(
+    model: &mut SessionModel,
+    cx: &mut Context<SessionModel>,
+    slots: &mut SlotOverlay,
+    event: &SlotScreenEvent,
+    pack: &Arc<DataPack>,
+    tx: &async_channel::Sender<MenuInput>,
+) -> Result<(), UiNotice> {
+    if !slots.is_open() || (!model.debug.game_foreground && !matches!(event, SlotScreenEvent::Close)) {
+        return Ok(());
+    }
+    let session = &mut model.session;
+    match event {
+        SlotScreenEvent::Select(slot) => session.select_slot(*slot)?,
+        SlotScreenEvent::Delete(slot) => session.delete_slot(*slot)?,
+        SlotScreenEvent::ConfirmConditions(conditions) => session.set_conditions(*conditions)?,
+        SlotScreenEvent::SkillSet { index, selected } => {
+            session.set_skill_selected(*index, *selected)?;
+        }
+        SlotScreenEvent::GemChoice { gem, choice } => session.set_gem_choice(gem, *choice)?,
+        SlotScreenEvent::Acquired { gem, acquired } => session.set_acquired(gem, *acquired)?,
+        SlotScreenEvent::Close => slots.close(session),
+        SlotScreenEvent::Import(target) => {
+            // This runs in the click subscription, before any clipboard or HTTP work.
+            slots.start_import(session, *target, |token| {
+                let pack = Arc::clone(pack);
+                let tx = tx.clone();
+                let client = cx.http_client();
+                let executor = cx.background_executor().clone();
+                cx.spawn(async move |_, _| {
+                    let result = match read_slot_clipboard(&executor, clipboard::read_text).await {
+                        Ok(text) => pobbin::import_text(text, pack, client, executor)
+                            .await
+                            .map_err(SlotImportError::Pob),
+                        Err(error) => Err(error),
+                    };
+                    let _ = tx.try_send(MenuInput::SlotImport { token, result });
+                })
+            })?;
+        }
+    }
+    slots.cancel_stale_imports(session);
+    cx.notify();
+    Ok(())
 }
 
 /// 시작 오류는 진입점에서 메시지 상자로 표시한다.
@@ -381,15 +556,15 @@ struct StartupFiles {
     copy_files: Option<CopyNoticeFiles>,
 }
 struct Windows {
-    hwnds: [Hwnd; 5],
+    hwnds: [Hwnd; 6],
     toast: WindowHandle<ToastView>,
     menu_rect: PhysicalRect,
 }
 
 impl Windows {
     fn place(&self, cx: &mut App, state: &AppState, client: PhysicalRect) {
-        for (hwnd, rect) in self.hwnds.into_iter().zip(panel_rects(state, client)) {
-            request_place(cx, hwnd, rect);
+        for (index, rect) in [0, 1, 2, 5].into_iter().zip(panel_rects(state, client)) {
+            request_place(cx, self.hwnds[index], rect);
         }
     }
     // cx.spawn 전경 작업에서만 호출한다. hide가 줄인 크기를 표시 전에 복원한다.
@@ -398,6 +573,7 @@ impl Windows {
         let rect = match index {
             3 => self.menu_rect,
             4 => client,
+            5 => panel_rects(state, client)[3],
             _ => panel_rects(state, client)[index],
         };
         window::place(self.hwnds[index], rect);
@@ -420,6 +596,7 @@ fn push_notice(windows: &Windows, notice: UiNotice, cx: &mut AsyncApp) {
         if matches!(
             notice.key.as_str(),
             "wheel" | "paste" | "guide-reload" | "search-reload" | "watch-start"
+                | "pob-clipboard"
         ) || notice.key.starts_with("stale-copy-")
             || notice.key.starts_with("copy-action-")
         {
@@ -500,6 +677,10 @@ enum MenuInput {
         name: String,
         result: Result<TemplateUpdate, String>,
     },
+    SlotImport {
+        token: ImportToken,
+        result: Result<ImportedPob, SlotImportError>,
+    },
     SearchReloaded(Result<(SearchStrings, TemplateUpdate), UiNotice>),
     CopyNotices {
         outcome: Option<UiNotice>,
@@ -540,8 +721,8 @@ struct CalibrationCapture {
     context: Result<CaptureContext, String>,
 }
 
-fn calibration_blocks_omni(calibrating: bool, key: ActionKey) -> bool {
-    calibrating && matches!(key, ActionKey::Omni | ActionKey::Universal)
+fn editor_blocks_omni(editor_open: bool, key: ActionKey) -> bool {
+    editor_open && matches!(key, ActionKey::Omni | ActionKey::Universal)
 }
 
 fn calibration_notice(text: impl Into<String>) -> UiNotice {
@@ -617,6 +798,7 @@ fn hook_pump(
     menu_tx: async_channel::Sender<MenuInput>,
     paste_worker: Rc<PasteWorker>,
     foreground_epoch: Rc<omni::ForegroundEpoch>,
+    slot_view: Entity<SlotScreen>,
 ) -> Task<()> {
     cx.spawn(async move |cx| {
         while let Ok(first) = rx.recv().await {
@@ -627,6 +809,9 @@ fn hook_pump(
                         HookEvent::Foreground(on) => {
                             foreground_epoch.foreground(on);
                             paste_worker.set_foreground(on);
+                            if !on {
+                                slot_view.update(cx, |view, cx| view.reset(cx));
+                            }
                             let _ = menu_tx.try_send(MenuInput::Hook {
                                 event: next,
                                 generation: foreground_epoch.current(),
@@ -843,6 +1028,13 @@ fn start(
             generation: calibrate_epoch.current(),
         });
     });
+    let mut slot_entity = None;
+    let (_, slot_hwnd) =
+        open_overlay(cx, WindowMode::Interactive, initial, 1.0, false, |_, cx| {
+            slot_entity = Some(cx.entity());
+            SlotScreen::new(model.clone(), cx)
+        })?;
+    let slot_view = slot_entity.expect("슬롯 화면 엔티티");
     let (worker, outcomes) = PasteWorker::start(Win32Backend, settings.timing.paste_delay_ms);
     worker.set_foreground(false);
     let worker = Rc::new(worker);
@@ -853,6 +1045,7 @@ fn start(
             toast_hwnd,
             menu_hwnd,
             calibrate_hwnd,
+            slot_hwnd,
         ],
         toast,
         menu_rect: initial,
@@ -889,6 +1082,20 @@ fn start(
         });
     });
     let (notice_tx, notice_rx) = async_channel::unbounded();
+    let slots = Rc::new(RefCell::new(SlotOverlay::default()));
+    let ui_slots = Rc::clone(&slots);
+    let slot_model = model.clone();
+    let slot_pack = Arc::clone(model.read(cx).session.pack());
+    let slot_tx = menu_tx.clone();
+    let slot_notices = notice_tx.clone();
+    let slot_subscription = cx.subscribe(&slot_view, move |_, event: &SlotScreenEvent, cx| {
+        let result = slot_model.update(cx, |model, cx| {
+            apply_slot_event(model, cx, &mut ui_slots.borrow_mut(), event, &slot_pack, &slot_tx)
+        });
+        if let Err(notice) = result {
+            let _ = slot_notices.try_send(notice);
+        }
+    });
     let StartupFiles {
         mut search,
         watch,
@@ -929,6 +1136,7 @@ fn start(
         let _observer = observer;
         let _menu_subscription = menu_subscription;
         let _calibrate_subscription = calibrate_subscription;
+        let _slot_subscription = slot_subscription;
         let _toast_subscription = toast_subscription;
         let mut menu_state = MenuState::default();
         let mut paste_state = PasteState::default();
@@ -941,7 +1149,7 @@ fn start(
         let mut calibration_context: Option<Result<CaptureContext, String>> = None;
         let mut calibration_id = 0;
         let mut calibration_save: Option<Task<()>> = None;
-        let mut shown = [false; 5];
+        let mut shown = [false; 6];
         let mut debug = settings.debug.panel;
         let mut paused = false;
         let mut next_search = Instant::now();
@@ -953,6 +1161,25 @@ fn start(
         }
         log::info!("startup ready; waiting for game");
         loop {
+            if let Some(current) = attached.as_ref().filter(|current| current.hook.is_none()) {
+                let foreground = game::foreground_pid() == Some(current.game.pid);
+                let changed = model.update(cx, |model, cx| {
+                    if model.debug.game_foreground == foreground {
+                        return false;
+                    }
+                    model.debug.game_foreground = foreground;
+                    cx.notify();
+                    true
+                });
+                if changed {
+                    foreground_epoch.foreground(foreground);
+                    worker.set_foreground(foreground);
+                    let _ = menu_tx.try_send(MenuInput::Hook {
+                        event: HookEvent::Foreground(foreground),
+                        generation: foreground_epoch.current(),
+                    });
+                }
+            }
             let mut quit = false;
             for command in tray.poll() {
                 match command {
@@ -961,12 +1188,32 @@ fn start(
                             push_notice(&windows, UiNotice::new("open-folder", error), cx);
                         }
                     }
-                    TrayCommand::Calibrate => {
-                        // 트레이가 만든 전경 상실 이벤트를 먼저 소비한 뒤 같은 진입점으로 들어간다.
-                        let _ = menu_tx.try_send(MenuInput::Ui {
-                            event: SearchMenuEvent::Calibrate,
-                            generation: foreground_epoch.current(),
-                        });
+                    command @ (TrayCommand::OpenSlots | TrayCommand::Calibrate) => {
+                        let opened =
+                            slots.borrow_mut().handle_tray(command, &mut menu_state, &mut paste_state);
+                        if opened {
+                            foreground_epoch.foreground(false);
+                            worker.set_foreground(false);
+                            worker.set_foreground(
+                                model.read_with(cx, |model, _| model.debug.game_foreground),
+                            );
+                            clear_search(
+                                &mut paste_state,
+                                &windows,
+                                attached.as_ref().and_then(|current| current.hook.as_ref()),
+                                cx,
+                            );
+                            detect_context = None;
+                            pending_calibration = None;
+                            calibration_context = None;
+                            calibrate.update(cx, |view, cx| view.clear(cx));
+                        } else if !slots.borrow().is_open() {
+                            // 트레이의 전경 상실 이벤트 뒤에 같은 보정 진입점을 쓴다.
+                            let _ = menu_tx.try_send(MenuInput::Ui {
+                                event: SearchMenuEvent::Calibrate,
+                                generation: foreground_epoch.current(),
+                            });
+                        }
                     }
                     TrayCommand::ToggleDebug => {
                         debug = !debug;
@@ -1004,7 +1251,7 @@ fn start(
                 if let Some(tx) = &copy_tx {
                     tx.close();
                 }
-                model.update(cx, |model, _| model.session.cancel_imports());
+                model.update(cx, |model, _| slots.borrow_mut().close(&mut model.session));
                 worker.set_foreground(false);
                 clear_search(
                     &mut paste_state,
@@ -1123,7 +1370,7 @@ fn start(
                 let current = attached.as_mut().expect("attached");
                 if !game::is_alive(&current.game) {
                     windows.hide();
-                    shown = [false; 5];
+                    shown = [false; 6];
                     worker.set_foreground(false);
                     worker.set_target(None);
                     if menu_state.capture.pending_id().is_some() {
@@ -1143,7 +1390,11 @@ fn start(
                     calibration_context = None;
                     calibrate.update(cx, |view, cx| view.clear(cx));
                     clear_search(&mut paste_state, &windows, current.hook.as_ref(), cx);
-                    model.update(cx, |model, _| model.session.cancel_imports());
+                    model.update(cx, |model, cx| {
+                        slots.borrow_mut().close(&mut model.session);
+                        model.debug.game_foreground = false;
+                        cx.notify();
+                    });
                     attached.take().expect("attached").stop(cx).await;
                     // 종료 중 펌프가 비운 옛 연결의 입력도 모두 무효화한다.
                     foreground_epoch.foreground(false);
@@ -1236,6 +1487,7 @@ fn start(
                                         menu_tx.clone(),
                                         worker.clone(),
                                         foreground_epoch.clone(),
+                                        slot_view.clone(),
                                     )
                                 }));
                             }
@@ -1301,6 +1553,20 @@ fn start(
             while let Ok(event) = menu_rx.try_recv() {
                 let hook = attached.as_ref().and_then(|a| a.hook.as_ref());
                 let effect = match event {
+                    MenuInput::SlotImport { token, result } => {
+                        let stamp = saved_at(SystemTime::now());
+                        let result = model.update(cx, |model, cx| {
+                            let result = slots.borrow_mut().finish_import(
+                                &mut model.session, token, result, &stamp,
+                            );
+                            cx.notify();
+                            result
+                        });
+                        if let Err(notice) = result {
+                            push_notice(&windows, notice, cx);
+                        }
+                        continue;
+                    }
                     MenuInput::CopyNotices { notices, outcome } => {
                         for notice in &notices {
                             log::warn!("알림 key={}", notice.key);
@@ -1375,7 +1641,10 @@ fn start(
                         && foreground_epoch.accepts(generation)
                         && model.read_with(cx, |model, _| model.debug.game_foreground) =>
                     {
-                        if calibration_blocks_omni(calibration_context.is_some(), action.key) {
+                        if editor_blocks_omni(
+                            calibration_context.is_some() || slots.borrow().is_open(),
+                            action.key,
+                        ) {
                             continue;
                         }
                         let effect = omni::on_hook_event(
@@ -1416,7 +1685,7 @@ fn start(
                                 entry_index,
                             },
                         generation,
-                    } if foreground_epoch.accepts(generation) => {
+                    } if foreground_epoch.accepts(generation) && !slots.borrow().is_open() => {
                         if menu_state.open.take().is_some()
                             && attached.is_some()
                             && model.read_with(cx, |model, _| model.debug.game_foreground)
@@ -1440,14 +1709,14 @@ fn start(
                     MenuInput::Hook {
                         event: HookEvent::Mouse(exile_platform::hook::MouseEvent::Wheel { up }),
                         generation,
-                    } if foreground_epoch.accepts(generation) => {
+                    } if foreground_epoch.accepts(generation) && !slots.borrow().is_open() => {
                         submit_search(paste_state.step(&search, up), &worker, &windows, cx);
                         continue;
                     }
                     MenuInput::Ui {
                         event: SearchMenuEvent::Calibrate,
                         generation,
-                    } if foreground_epoch.accepts(generation) => {
+                    } if foreground_epoch.accepts(generation) && !slots.borrow().is_open() => {
                         clear_search(&mut paste_state, &windows, hook, cx);
                         if calibration_context.is_none() {
                             match start_calibration(
@@ -1744,10 +2013,11 @@ fn start(
                 nonempty,
                 menu_state.open.is_some(),
                 calibration_context.is_some(),
+                slots.borrow().is_open(),
             );
-            // 전체 보정 화면 위에서도 알림을 읽을 수 있도록 알림을 마지막에 올린다.
-            let raise_toast = desired[4] && !shown[4] && desired[2];
-            for index in [0, 1, 3, 4, 2] {
+            // 편집 화면 위에서도 알림을 읽을 수 있도록 알림을 마지막에 올린다.
+            let raise_toast = desired[2] && ((desired[4] && !shown[4]) || (desired[5] && !shown[5]));
+            for index in [0, 1, 3, 4, 5, 2] {
                 let visible = desired[index];
                 if visible == shown[index] && !(index == 2 && raise_toast) {
                     continue;
@@ -1822,6 +2092,64 @@ mod tests {
         geometry::PhysicalRect,
         state::{AppState, RectJson},
     };
+
+    #[test]
+    fn confirmed_slot_edit_cancels_only_its_stale_import() {
+        use exile_core::guide::{Conditions, guide_files_in, read_guide_files};
+        use futures::channel::oneshot;
+        use gpui::{AppContext as _, TestAppContext, TestDispatcher};
+
+        let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
+        let pack = Arc::new(DataPack::load(&fixtures.join("datapack-mini")).unwrap());
+        let guide = read_guide_files(&guide_files_in(&fixtures.join("guide/valid"))).unwrap();
+        let bank = SlotBank::new(BTreeMap::new(), 1, &pack, &guide).unwrap();
+        let session = Session::new(pack.clone(), guide, bank, &Settings::default()).unwrap();
+        let mut app = TestAppContext::single();
+        let model = app.new(|_| SessionModel {
+            session,
+            debug: DebugState { game_foreground: true, ..DebugState::default() },
+            force_redraw: false,
+        });
+        let dispatcher = Arc::new(TestDispatcher::new(15));
+        let executor = BackgroundExecutor::new(dispatcher.clone());
+        let (edited, pending_edit) = oneshot::channel::<()>();
+        let (other, pending_other) = oneshot::channel::<()>();
+        let (events, _) = async_channel::unbounded();
+        let mut slots = SlotOverlay::default();
+        assert!(slots.handle_tray(
+            TrayCommand::OpenSlots,
+            &mut MenuState::default(),
+            &mut PasteState::default(),
+        ));
+        model.update(&mut app, |model, _| {
+            slots
+                .start_import(&mut model.session, ImportTarget::Current, |_| {
+                    executor.spawn(async move { let _ = pending_edit.await; })
+                })
+                .unwrap();
+            slots
+                .start_import(&mut model.session, ImportTarget::New, |_| {
+                    executor.spawn(async move { let _ = pending_other.await; })
+                })
+                .unwrap();
+        });
+        dispatcher.run_until_parked();
+        assert!(!edited.is_canceled());
+        assert!(!other.is_canceled());
+
+        let conditions = Conditions { library: true, ..Conditions::default() };
+        model.update(&mut app, |model, cx| {
+            apply_slot_event(
+                model, cx, &mut slots, &SlotScreenEvent::ConfirmConditions(conditions), &pack, &events,
+            )
+            .unwrap();
+            assert_eq!(model.session.active_state().conditions, conditions);
+            assert_eq!(model.session.begin_import(ImportTarget::New).unwrap().slot, 3);
+        });
+        dispatcher.run_until_parked();
+        assert!(edited.is_canceled());
+        assert!(!other.is_canceled());
+    }
 
     fn stale_fixture(name: &str) -> (PathBuf, AppDirs, PathBuf) {
         let root = std::env::temp_dir().join(format!("exile-stale-{name}-{}", std::process::id()));
@@ -1973,26 +2301,26 @@ mod tests {
     #[test]
     fn calibrate_requires_attachment_and_foreground() {
         assert_eq!(
-            panel_visibility(false, true, false, false, false, true),
-            [false; 5]
+            panel_visibility(false, true, false, false, false, true, false),
+            [false; 6]
         );
         assert_eq!(
-            panel_visibility(true, false, false, false, false, true),
-            [false; 5]
+            panel_visibility(true, false, false, false, false, true, false),
+            [false; 6]
         );
         assert_eq!(
-            panel_visibility(true, true, false, false, false, true),
-            [true, false, false, false, true]
+            panel_visibility(true, true, false, false, false, true, false),
+            [true, false, false, false, true, false]
         );
-        assert!(!panel_visibility(true, true, false, false, false, false)[4]);
+        assert!(!panel_visibility(true, true, false, false, false, false, false)[4]);
     }
 
     #[test]
     fn calibration_ignores_omni_and_universal() {
         use exile_core::input::ActionKey;
-        assert!(calibration_blocks_omni(true, ActionKey::Omni));
-        assert!(calibration_blocks_omni(true, ActionKey::Universal));
-        assert!(!calibration_blocks_omni(false, ActionKey::Omni));
+        assert!(editor_blocks_omni(true, ActionKey::Omni));
+        assert!(editor_blocks_omni(true, ActionKey::Universal));
+        assert!(!editor_blocks_omni(false, ActionKey::Omni));
     }
 
     #[test]
@@ -2060,20 +2388,20 @@ mod tests {
     #[test]
     fn menu_requires_attachment_and_foreground() {
         assert_eq!(
-            panel_visibility(false, true, true, true, true, false),
-            [false; 5]
+            panel_visibility(false, true, true, true, true, false, false),
+            [false; 6]
         );
         assert_eq!(
-            panel_visibility(true, false, true, true, true, false),
-            [false; 5]
+            panel_visibility(true, false, true, true, true, false, false),
+            [false; 6]
         );
         assert_eq!(
-            panel_visibility(true, true, false, false, true, false),
-            [true, false, false, true, false]
+            panel_visibility(true, true, false, false, true, false, false),
+            [true, false, false, true, false, false]
         );
         assert_eq!(
-            panel_visibility(true, true, false, false, false, false),
-            [true, false, false, false, false]
+            panel_visibility(true, true, false, false, false, false, false),
+            [true, false, false, false, false, false]
         );
     }
 
@@ -2102,17 +2430,17 @@ mod tests {
                 false,
                 true,
                 true,
-                [false, false, false, false, false],
+                [false; 6],
             ),
-            (false, true, true, true, [false, false, false, false, false]),
-            (true, false, true, true, [false, false, false, false, false]),
-            (true, true, false, false, [true, false, false, false, false]),
-            (true, true, true, false, [true, true, false, false, false]),
-            (true, true, false, true, [true, false, true, false, false]),
-            (true, true, true, true, [true, true, true, false, false]),
+            (false, true, true, true, [false; 6]),
+            (true, false, true, true, [false; 6]),
+            (true, true, false, false, [true, false, false, false, false, false]),
+            (true, true, true, false, [true, true, false, false, false, false]),
+            (true, true, false, true, [true, false, true, false, false, false]),
+            (true, true, true, true, [true, true, true, false, false, false]),
         ] {
             assert_eq!(
-                panel_visibility(attached, foreground, debug, nonempty, false, false),
+                panel_visibility(attached, foreground, debug, nonempty, false, false, false),
                 expected,
                 "attached={attached} foreground={foreground} debug={debug} nonempty={nonempty}"
             );

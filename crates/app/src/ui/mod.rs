@@ -9,6 +9,7 @@ pub mod calibrate;
 pub mod debug_panel;
 pub mod guide_panel;
 pub mod search_menu;
+pub mod slot_screen;
 pub mod toast;
 
 use std::collections::VecDeque;

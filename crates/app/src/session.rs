@@ -16,7 +16,7 @@ use exile_core::{
     input::{Action, ActionKey, ActionPhase},
     log::LogEvent,
     patch::{PatchMatch, PatchVersion, compare},
-    pob::PobError,
+    pob::{Pob, PobError},
     progress::{Progress, ProgressChange, ProgressNotice},
     settings::Settings,
     state::{GemChoice, PobRaw, SlotState, initial_skill_selection},
@@ -86,6 +86,14 @@ pub struct DisplayedStep {
     pub target_area: Option<String>,
 }
 
+/// Labels are for display in the slot window only, never for notices or logs.
+pub struct SlotSummary {
+    pub number: u8,
+    pub label: String,
+    pub occupied: bool,
+    pub writable: bool,
+}
+
 pub struct Session {
     pack: Arc<DataPack>,
     guide: Guide,
@@ -129,6 +137,59 @@ impl Session {
 
     pub fn active_slot(&self) -> u8 {
         self.bank.active
+    }
+
+    pub fn slot_summaries(&self) -> Vec<SlotSummary> {
+        (1..=9)
+            .map(|number| {
+                let entry = self.bank.entries.get(&number);
+                SlotSummary {
+                    number,
+                    label: entry.map_or_else(
+                        || "비어 있음".into(),
+                        |entry| {
+                            let name = if entry.state.character_name.is_empty() {
+                                "새 슬롯"
+                            } else {
+                                entry.state.character_name.as_str()
+                            };
+                            let profession = entry.pob.as_ref().and_then(|pob| {
+                                let names = &self.pack.names;
+                                pob.ascendancy
+                                    .as_ref()
+                                    .and_then(|id| names.ascendancies.get(id))
+                                    .map(|name| name.ko.as_str())
+                                    .or_else(|| {
+                                        names.characters.get(&pob.class).map(|name| name.ko.as_str())
+                                    })
+                            });
+                            match profession {
+                                Some(profession) => format!("{name} / {profession}"),
+                                None => name.into(),
+                            }
+                        },
+                    ),
+                    occupied: entry.is_some(),
+                    writable: entry.is_some_and(|entry| entry.writable),
+                }
+            })
+            .collect()
+    }
+
+    pub fn active_state(&self) -> &SlotState {
+        &self.bank.current().state
+    }
+
+    pub fn active_pob(&self) -> Option<&Pob> {
+        self.bank.current().pob.as_ref()
+    }
+
+    pub fn active_plan(&self) -> Option<&BuildPlan> {
+        self.build_plan()
+    }
+
+    pub(crate) fn pack(&self) -> &Arc<DataPack> {
+        &self.pack
     }
 
     pub fn slot_state(&self, slot: u8) -> Option<&SlotState> {
@@ -368,6 +429,10 @@ impl Session {
 
     pub fn begin_import(&mut self, target: ImportTarget) -> Result<ImportToken, UiNotice> {
         self.bank.begin_import(target)
+    }
+
+    pub(crate) fn import_is_current(&self, token: ImportToken) -> bool {
+        self.bank.matches(token)
     }
 
     pub fn cancel_import(&mut self, token: ImportToken) {
