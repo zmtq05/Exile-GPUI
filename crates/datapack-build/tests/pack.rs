@@ -225,6 +225,26 @@ fn license_without_vendor_json_fails_pack() {
 }
 
 #[test]
+fn nonregular_vendor_files_cannot_publish_pack() {
+    for relative in [VENDOR_JSON_PATH, VENDOR_LICENSE_PATH] {
+        let repo = Repo::new();
+        repo.stage_vendor();
+        repo.run().unwrap();
+        let path = repo.staging().join(relative);
+        fs::remove_file(&path).unwrap();
+        // A directory exercises nonregular rejection without symlink privileges.
+        fs::create_dir(&path).unwrap();
+
+        let error = repo.run().unwrap_err().to_string();
+        let rejected_path = error
+            .strip_prefix("일반 파일이 아닌 항목: ")
+            .unwrap_or_else(|| panic!("expected nonregular file rejection: {error}"));
+        assert_eq!(Path::new(rejected_path), path.as_path());
+        repo.assert_unpublished();
+    }
+}
+
+#[test]
 fn vendor_timestamp_reaches_meta() {
     let repo = Repo::new();
     repo.stage_vendor();

@@ -9,10 +9,12 @@ use exile_core::datapack::{Classes, Gems, Names, QuestRewards};
 mod offline {
     include!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/wiki.rs"));
 
-    use std::io::{Read, Write};
-    use std::net::TcpListener;
+    use std::io::{self, Read, Write};
+    use std::net::{Shutdown, TcpListener, TcpStream};
+    use std::panic::{self, AssertUnwindSafe};
     use std::sync::atomic::{AtomicU64, Ordering};
-    use std::sync::{Arc, Mutex};
+    use std::sync::{Mutex, mpsc};
+    use std::time::Instant;
 
     static NEXT: AtomicU64 = AtomicU64::new(0);
     struct Temp(std::path::PathBuf);
@@ -60,68 +62,373 @@ mod offline {
         assert!(!shops().contains_key("Metadata/NPC/Act3/ClarissaSlums"));
         assert!(!shops().contains_key("Metadata/NPC/Epilogue/Lilly"));
     }
-    fn server(
-        responses: Vec<(u16, String)>,
-        events: Arc<Mutex<Vec<String>>>,
-    ) -> (String, std::thread::JoinHandle<Vec<String>>, Arc<AtomicU64>) {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        listener.set_nonblocking(true).unwrap();
-        let endpoint = format!("http://{}/api.php", listener.local_addr().unwrap());
-        let extra = Arc::new(AtomicU64::new(0));
-        let seen = extra.clone();
-        let handle = std::thread::spawn(move || {
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-            let mut requests = Vec::new();
+
+    const SOCKET_TIMEOUT: Duration = Duration::from_secs(2);
+
+    #[derive(Default)]
+    struct ServerTrace {
+        requests: Vec<String>,
+        extra: usize,
+        events: Vec<String>,
+        first_os_error: Option<i32>,
+        failed: bool,
+    }
+
+    impl ServerTrace {
+        fn stage(&mut self, sequence: usize, stage: &str) {
+            self.events.push(format!("request{sequence} {stage}"));
+        }
+
+        fn io_error(&mut self, sequence: usize, stage: &str, error: &io::Error) {
+            self.first_os_error = self.first_os_error.or(error.raw_os_error());
+            self.stage(sequence, &format!("{stage}: {error} ({:?})", error.kind()));
+        }
+
+        fn serve(
+            &mut self,
+            listener: TcpListener,
+            responses: Vec<(u16, String)>,
+            requests_and_waits: &Mutex<Vec<String>>,
+            done: mpsc::Receiver<()>,
+        ) {
+            let deadline = Instant::now() + Duration::from_secs(10);
             let mut responses = responses.into_iter();
-            let mut finished = None;
+            let mut client_done = false;
+            let mut sequence = 0;
             loop {
-                match listener.accept() {
+                let poll_in = match listener.accept() {
                     Ok((mut stream, _)) => {
-                        // Windows inherits the listener's nonblocking mode on accept.
-                        stream.set_nonblocking(false).unwrap();
-                        stream
-                            .set_read_timeout(Some(std::time::Duration::from_secs(2)))
-                            .unwrap();
-                        let mut bytes = Vec::new();
-                        let mut byte = [0];
-                        while !bytes.ends_with(b"\r\n\r\n") {
-                            stream.read_exact(&mut byte).unwrap();
-                            bytes.push(byte[0]);
-                        }
-                        let request = String::from_utf8(bytes).unwrap();
-                        events
-                            .lock()
-                            .unwrap()
-                            .push(format!("request{}", requests.len()));
-                        requests.push(request);
+                        self.stage(sequence, "accept");
                         let (status, body) = responses.next().unwrap_or_else(|| {
-                            seen.fetch_add(1, Ordering::Relaxed);
+                            self.extra += 1;
                             (500, "unexpected request".into())
                         });
-                        write!(stream, "HTTP/1.1 {status} Fixture\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
-                        if responses.len() == 0 {
-                            finished = Some(std::time::Instant::now());
-                        }
-                    }
-                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                        if finished
-                            .is_some_and(|at| at.elapsed() > std::time::Duration::from_millis(200))
-                        {
-                            break;
-                        }
-                        assert!(
-                            std::time::Instant::now() < deadline,
-                            "local server timed out"
+                        self.serve_request(
+                            &mut stream,
+                            sequence,
+                            status,
+                            &body,
+                            requests_and_waits,
                         );
-                        std::thread::sleep(std::time::Duration::from_millis(2));
+                        drop(stream);
+                        self.stage(sequence, "close");
+                        sequence += 1;
+                        // Keep listening even after a failed exchange. Closing this stream
+                        // lets the client finish while the listener awaits its done signal.
+                        continue;
                     }
-                    Err(error) => panic!("{error}"),
+                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                        Duration::from_millis(2)
+                    }
+                    Err(error) => {
+                        self.io_error(sequence, "accept failed", &error);
+                        self.failed = true;
+                        deadline.saturating_duration_since(Instant::now())
+                    }
+                };
+                if client_done {
+                    // Accept once more after the signal so pending requests still count.
+                    break;
+                }
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                match done.recv_timeout(poll_in.min(remaining)) {
+                    Ok(()) => client_done = true,
+                    Err(mpsc::RecvTimeoutError::Timeout) if Instant::now() < deadline => {}
+                    Err(mpsc::RecvTimeoutError::Timeout) => {
+                        self.stage(sequence, "accept deadline elapsed before client completion");
+                        self.failed = true;
+                        break;
+                    }
+                    Err(mpsc::RecvTimeoutError::Disconnected) => {
+                        self.stage(sequence, "client completion channel disconnected");
+                        self.failed = true;
+                        break;
+                    }
                 }
             }
-            requests
-        });
-        (endpoint, handle, extra)
+            drop(listener);
+            let closure = if client_done {
+                "client complete; listener closed"
+            } else {
+                "listener closed without client completion"
+            };
+            self.events.push(closure.into());
+        }
+
+        fn serve_request(
+            &mut self,
+            stream: &mut TcpStream,
+            sequence: usize,
+            status: u16,
+            body: &str,
+            requests_and_waits: &Mutex<Vec<String>>,
+        ) {
+            let mut stage = "configure socket";
+            let response = (|| -> io::Result<()> {
+                // Windows inherits the listener's nonblocking mode on accept.
+                stream.set_nonblocking(false)?;
+                stream.set_read_timeout(Some(SOCKET_TIMEOUT))?;
+                stream.set_write_timeout(Some(SOCKET_TIMEOUT))?;
+
+                stage = "read headers";
+                self.stage(sequence, stage);
+                let mut headers = Vec::new();
+                let mut byte = [0];
+                while !headers.ends_with(b"\r\n\r\n") {
+                    stream.read_exact(&mut byte)?;
+                    headers.push(byte[0]);
+                }
+                self.requests.push(String::from_utf8(headers).map_err(|_| {
+                    io::Error::new(io::ErrorKind::InvalidData, "non-UTF-8 request headers")
+                })?);
+                stage = "record request";
+                requests_and_waits
+                    .lock()
+                    .map_err(|_| io::Error::other("request order mutex poisoned"))?
+                    .push(format!("request{sequence}"));
+
+                stage = "write response";
+                self.stage(sequence, stage);
+                let response = format!(
+                    "HTTP/1.1 {status} Fixture\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                stream.write_all(response.as_bytes())?;
+
+                stage = "shutdown(Write)";
+                self.stage(sequence, stage);
+                stream.shutdown(Shutdown::Write)
+            })();
+            if let Err(error) = response {
+                self.io_error(sequence, stage, &error);
+                self.failed = true;
+                return;
+            }
+
+            self.stage(sequence, "drain peer EOF");
+            // The response has been sent. Record what teardown did without
+            // treating a missing FIN or a late socket error as the client failure.
+            match drain_peer_eof(stream) {
+                Ok(true) => self.stage(sequence, "peer EOF confirmed"),
+                Ok(false) => {
+                    self.stage(sequence, "peer EOF drain deadline elapsed (not confirmed)")
+                }
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                    ) =>
+                {
+                    self.io_error(sequence, "peer EOF read timed out (not confirmed)", &error);
+                }
+                Err(error) => self.io_error(sequence, "peer EOF drain error", &error),
+            }
+        }
     }
+
+    fn drain_peer_eof(stream: &mut TcpStream) -> io::Result<bool> {
+        let deadline = Instant::now() + SOCKET_TIMEOUT;
+        let mut discard = [0; 1024];
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Ok(false);
+            }
+            stream.set_read_timeout(Some(remaining))?;
+            match stream.read(&mut discard) {
+                Ok(0) => return Ok(true),
+                Ok(_) => {}
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
+    fn first_client_os_error(error: &anyhow::Error) -> Option<i32> {
+        // ureq::Error does not expose its inner I/O error via Error::source.
+        error.chain().find_map(|mut cause| {
+            loop {
+                if let Some(ureq::Error::Io(inner)) = cause.downcast_ref::<ureq::Error>() {
+                    cause = inner;
+                } else if let Some(io) = cause.downcast_ref::<io::Error>() {
+                    if let Some(code) = io.raw_os_error() {
+                        return Some(code);
+                    }
+                    cause = io.get_ref()?;
+                } else {
+                    return None;
+                }
+            }
+        })
+    }
+
+    fn panic_message(payload: &(dyn std::any::Any + Send)) -> &str {
+        if let Some(message) = payload.downcast_ref::<String>() {
+            message
+        } else {
+            payload
+                .downcast_ref::<&str>()
+                .copied()
+                .unwrap_or("unknown panic")
+        }
+    }
+
+    fn with_server<T>(
+        responses: Vec<(u16, String)>,
+        events: &Mutex<Vec<String>>,
+        client: impl FnOnce(&str) -> anyhow::Result<T>,
+    ) -> (anyhow::Result<T>, Vec<String>, usize, String) {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("binding fixture listener");
+        listener
+            .set_nonblocking(true)
+            .expect("configuring fixture listener");
+        let endpoint = format!("http://{}/api.php", listener.local_addr().unwrap());
+        let (finish, done) = mpsc::channel();
+        let mut server = ServerTrace::default();
+        let (result, joined) = std::thread::scope(|scope| {
+            let trace = &mut server;
+            let worker = scope.spawn(move || trace.serve(listener, responses, events, done));
+            let result = panic::catch_unwind(AssertUnwindSafe(|| client(&endpoint)));
+            // The safety deadline may have elapsed before the client returned.
+            let _ = finish.send(());
+            (result, worker.join())
+        });
+
+        if let Err(payload) = joined {
+            server
+                .events
+                .push(format!("server panicked: {}", panic_message(&*payload)));
+            server.failed = true;
+        }
+        let (client_status, client_os_error) = match &result {
+            Ok(Ok(_)) => ("client succeeded".into(), None),
+            Ok(Err(error)) => (
+                format!("client failed: {error:#}"),
+                first_client_os_error(error),
+            ),
+            Err(payload) => (
+                format!("client panicked: {}", panic_message(&**payload)),
+                None,
+            ),
+        };
+        let os_error =
+            |code: Option<i32>| code.map_or_else(|| "none".into(), |code| code.to_string());
+        let diagnostics = format!(
+            "{client_status}; first client OS error: {}; first server OS error: {}; server trace: {}",
+            os_error(client_os_error),
+            os_error(server.first_os_error),
+            server.events.join(" -> ")
+        );
+        assert!(!server.failed, "{diagnostics}");
+        let result = result.unwrap_or_else(|_| panic!("{diagnostics}"));
+        (result, server.requests, server.extra, diagnostics)
+    }
+
+    fn expect_fixture_ok<T, E: std::fmt::Display>(result: Result<T, E>, diagnostics: &str) -> T {
+        result.unwrap_or_else(|error| panic!("{error}; {diagnostics}"))
+    }
+
+    fn connect_fixture(url: &str) -> io::Result<TcpStream> {
+        let address = url
+            .strip_prefix("http://")
+            .unwrap()
+            .split('/')
+            .next()
+            .unwrap();
+        let stream = TcpStream::connect(address)?;
+        stream.set_read_timeout(Some(SOCKET_TIMEOUT))?;
+        Ok(stream)
+    }
+
+    #[test]
+    fn local_fixture_half_closes_and_joins_after_client_error() {
+        let (result, requests, extra, diagnostics) = with_server(
+            vec![(200, "response fixture".into()), (500, "unused".into())],
+            &Mutex::new(Vec::new()),
+            |url| -> anyhow::Result<()> {
+                let mut stream = connect_fixture(url)?;
+                stream.write_all(
+                    b"GET /api.php HTTP/1.1\r\nContent-Length: 12\r\n\r\nprivate-body",
+                )?;
+                let mut response = String::new();
+                stream.read_to_string(&mut response)?;
+                assert!(response.ends_with("\r\n\r\nresponse fixture"));
+                Err(ureq::Error::Io(io::Error::from_raw_os_error(10054)))
+                    .context("synthetic client error")
+            },
+        );
+        assert!(result.is_err(), "{diagnostics}");
+        assert_eq!(requests.len(), 1, "{diagnostics}");
+        assert_eq!(extra, 0, "{diagnostics}");
+        for expected in [
+            "first client OS error: 10054",
+            "first server OS error: none",
+            "request0 peer EOF confirmed",
+            "request0 close",
+            "client complete; listener closed",
+        ] {
+            assert!(diagnostics.contains(expected), "{diagnostics}");
+        }
+        assert!(!diagnostics.contains("private-body"));
+    }
+
+    #[test]
+    fn local_fixture_keeps_listening_after_server_failure_until_client_completion() {
+        let panic = std::panic::catch_unwind(|| {
+            let _ = with_server(
+                vec![(200, "unused".into()), (200, "second response".into())],
+                &Mutex::new(Vec::new()),
+                |url| -> anyhow::Result<()> {
+                    let mut incomplete = connect_fixture(url)?;
+                    incomplete.write_all(b"GET /api.php HTTP/1.1\r\n")?;
+                    incomplete.shutdown(Shutdown::Write)?;
+                    assert_eq!(incomplete.read(&mut [0])?, 0, "failed stream stayed open");
+
+                    // The failed stream is closed, but the listener must still be usable
+                    // while the client is inside this closure and has not signaled done.
+                    let mut next = connect_fixture(url)?;
+                    next.write_all(b"GET /api.php HTTP/1.1\r\n\r\n")?;
+                    next.shutdown(Shutdown::Write)?;
+                    let mut response = String::new();
+                    next.read_to_string(&mut response)?;
+                    assert!(response.ends_with("\r\n\r\nsecond response"));
+                    Ok(())
+                },
+            );
+        })
+        .unwrap_err();
+        let message = panic.downcast_ref::<String>().unwrap();
+        for expected in [
+            "client succeeded",
+            "request0 read headers:",
+            "request0 close -> request1 accept",
+            "request1 close -> client complete; listener closed",
+        ] {
+            assert!(message.contains(expected), "{message}");
+        }
+    }
+
+    #[test]
+    fn local_fixture_joins_after_client_panic() {
+        let panic = std::panic::catch_unwind(|| {
+            let _ = with_server(
+                vec![(200, "unused".into())],
+                &Mutex::new(Vec::new()),
+                |_| -> anyhow::Result<()> { panic!("synthetic client panic") },
+            );
+        })
+        .unwrap_err();
+        let message = panic.downcast_ref::<String>().unwrap();
+        assert!(
+            message.contains("client panicked: synthetic client panic"),
+            "{message}"
+        );
+        assert!(
+            message.contains("client complete; listener closed"),
+            "{message}"
+        );
+    }
+
     #[test]
     fn fetched_at_formats_fixed_epochs_as_utc_rfc3339() {
         for (epoch, expected) in [
@@ -139,23 +446,25 @@ mod offline {
     }
     #[test]
     fn pagination_waits_one_second_and_stops_on_empty() {
-        let events = Arc::new(Mutex::new(Vec::new()));
+        let events = Mutex::new(Vec::new());
         let second = include_str!("fixtures/cargo_page.json")
             .replace("\"row_id\": \"1\"", "\"row_id\": \"2\"");
-        let (url, server, extra) = server(
+        let (result, requests, extra, diagnostics) = with_server(
             vec![
                 (200, r#"{"cargoquery":[{"title":{"n":"2"}}]}"#.into()),
                 (200, include_str!("fixtures/cargo_page.json").into()),
                 (200, second),
                 (200, r#"{"cargoquery":[]}"#.into()),
             ],
-            events.clone(),
+            &events,
+            |url| {
+                fetch(url, "fixture-agent", &mut |duration| {
+                    assert_eq!(duration, Duration::from_secs(1));
+                    events.lock().unwrap().push("wait1s".into());
+                })
+            },
         );
-        let fetched = fetch(&url, "fixture-agent", &mut |duration| {
-            assert_eq!(duration, std::time::Duration::from_secs(1));
-            events.lock().unwrap().push("wait1s".into());
-        })
-        .unwrap();
+        let fetched = expect_fixture_ok(result, &diagnostics);
         assert_eq!(
             (
                 fetched.server_count,
@@ -163,16 +472,18 @@ mod offline {
                 fetched.duplicate_rows,
                 fetched.requests
             ),
-            (2, 2, 0, 4)
+            (2, 2, 0, 4),
+            "{diagnostics}"
         );
-        let requests = server.join().unwrap();
+        assert_eq!(requests.len(), 4, "{diagnostics}");
         assert_eq!(
             *events.lock().unwrap(),
             [
                 "request0", "wait1s", "request1", "wait1s", "request2", "wait1s", "request3"
-            ]
+            ],
+            "{diagnostics}"
         );
-        assert_eq!(extra.load(Ordering::Relaxed), 0);
+        assert_eq!(extra, 0, "{diagnostics}");
         let decode = |request: &str| {
             request
                 .replace("%2C", ",")
@@ -183,27 +494,46 @@ mod offline {
                 .replace("%29", ")")
                 .replace("%2A", "*")
         };
-        assert!(decode(&requests[0]).contains("fields=COUNT(*)=n"));
+        assert!(
+            decode(&requests[0]).contains("fields=COUNT(*)=n"),
+            "{diagnostics}"
+        );
         for request in &requests {
             let decoded = decode(request);
-            assert!(decoded.contains("tables=vendor_rewards,items"));
-            assert!(decoded.contains("join_on=items._pageName=vendor_rewards._pageName"));
+            assert!(
+                decoded.contains("tables=vendor_rewards,items"),
+                "{diagnostics}"
+            );
+            assert!(
+                decoded.contains("join_on=items._pageName=vendor_rewards._pageName"),
+                "{diagnostics}"
+            );
             assert!(
                 request
                     .to_ascii_lowercase()
-                    .contains("user-agent: fixture-agent")
+                    .contains("user-agent: fixture-agent"),
+                "{diagnostics}"
             );
         }
         for (request, offset) in requests[1..]
             .iter()
             .zip(["offset=0", "offset=500", "offset=1000"])
         {
-            assert!(request.contains(offset));
-            assert!(request.contains("limit=500"));
+            assert!(request.contains(offset), "missing {offset}; {diagnostics}");
+            assert!(request.contains("limit=500"), "{diagnostics}");
             let decoded = decode(request);
-            assert!(decoded.contains("order_by=vendor_rewards.act,vendor_rewards.quest_id,vendor_rewards._pageName,vendor_rewards._ID"));
-            assert!(decoded.contains("vendor_rewards._pageName=wiki_page"));
-            assert!(decoded.contains("vendor_rewards._ID=row_id"));
+            assert!(
+                decoded.contains("order_by=vendor_rewards.act,vendor_rewards.quest_id,vendor_rewards._pageName,vendor_rewards._ID"),
+                "{diagnostics}"
+            );
+            assert!(
+                decoded.contains("vendor_rewards._pageName=wiki_page"),
+                "{diagnostics}"
+            );
+            assert!(
+                decoded.contains("vendor_rewards._ID=row_id"),
+                "{diagnostics}"
+            );
         }
     }
 
@@ -224,31 +554,51 @@ mod offline {
                 responses.push((200, include_str!("fixtures/cargo_page.json").into()));
             }
             responses.push((200, r#"{"cargoquery":[]}"#.into()));
-            let (url, server, extra) = server(responses, Arc::new(Mutex::new(Vec::new())));
-            let error = fetch(&url, "fixture-agent", &mut |_| {}).unwrap_err();
-            assert!(error.to_string().contains(expected), "{error}");
-            assert_eq!(server.join().unwrap().len(), if duplicate { 4 } else { 3 });
-            assert_eq!(extra.load(Ordering::Relaxed), 0);
+            let (result, requests, extra, diagnostics) =
+                with_server(responses, &Mutex::new(Vec::new()), |url| {
+                    fetch(url, "fixture-agent", &mut |_| {})
+                });
+            let Err(error) = result else {
+                panic!("expected {expected}; {diagnostics}");
+            };
+            assert!(error.to_string().contains(expected), "{diagnostics}");
+            assert_eq!(
+                requests.len(),
+                if duplicate { 4 } else { 3 },
+                "{diagnostics}"
+            );
+            assert_eq!(extra, 0, "{diagnostics}");
         }
     }
     #[test]
     fn request_failure_is_not_retried() {
-        for (status, body) in [
-            (503, "unavailable"),
-            (200, "<html>bot challenge</html>"),
-            (200, r#"{"error":{"code":"blocked"}}"#),
+        for (status, body, expected) in [
+            (503, "unavailable", "http status: 503"),
+            (
+                200,
+                "<html>bot challenge</html>",
+                "Wiki response is not Cargo JSON",
+            ),
+            (
+                200,
+                r#"{"error":{"code":"blocked"}}"#,
+                "Wiki API returned an error object",
+            ),
         ] {
-            let events = Arc::new(Mutex::new(Vec::new()));
-            let (url, server, extra) = server(vec![(status, body.into())], events.clone());
-            assert!(
-                fetch(&url, "fixture-agent", &mut |_| panic!(
-                    "must not wait after failure"
-                ))
-                .is_err()
-            );
-            assert_eq!(server.join().unwrap().len(), 1);
-            assert_eq!(extra.load(Ordering::Relaxed), 0);
-            assert_eq!(*events.lock().unwrap(), ["request0"]);
+            let events = Mutex::new(Vec::new());
+            let (result, requests, extra, diagnostics) =
+                with_server(vec![(status, body.into())], &events, |url| {
+                    fetch(url, "fixture-agent", &mut |_| {
+                        panic!("must not wait after failure");
+                    })
+                });
+            let Err(error) = result else {
+                panic!("expected {expected}; {diagnostics}");
+            };
+            assert!(format!("{error:#}").contains(expected), "{diagnostics}");
+            assert_eq!(requests.len(), 1, "{diagnostics}");
+            assert_eq!(extra, 0, "{diagnostics}");
+            assert_eq!(*events.lock().unwrap(), ["request0"], "{diagnostics}");
         }
     }
     #[test]
@@ -278,63 +628,92 @@ mod offline {
             exile_leveling_commit: "fixture".into(),
             client_strings: vec![],
         };
-        let (url, server, extra) = server(
+        let (result, requests, extra, diagnostics) = with_server(
             vec![
                 (200, r#"{"cargoquery":[{"title":{"n":"1"}}]}"#.into()),
                 (200, include_str!("fixtures/cargo_page.json").into()),
                 (500, "failure".into()),
             ],
-            Arc::new(Mutex::new(Vec::new())),
+            &Mutex::new(Vec::new()),
+            |url| run_with(&build, &temp.0, &cfg, url, "fixture-time", &mut |_| {}),
         );
-        let error = run_with(&build, &temp.0, &cfg, &url, "fixture-time", &mut |_| {}).unwrap_err();
-        let requests = server.join().unwrap_or_else(|_| {
-            panic!("local preservation fixture failed: {}", error.root_cause())
-        });
-        assert_eq!(requests.len(), 3);
-        assert_eq!(extra.load(Ordering::Relaxed), 0);
+        let Err(error) = result else {
+            panic!("expected the fixture's HTTP 500; {diagnostics}");
+        };
+        assert!(
+            matches!(
+                error.downcast_ref::<ureq::Error>(),
+                Some(ureq::Error::StatusCode(500))
+            ),
+            "{diagnostics}"
+        );
+        assert_eq!(requests.len(), 3, "{diagnostics}");
+        assert_eq!(extra, 0, "{diagnostics}");
         assert_eq!(
-            std::fs::read_to_string(vendor.join("vendor_rewards.ko.json")).unwrap(),
-            "previous rewards"
+            expect_fixture_ok(
+                std::fs::read_to_string(vendor.join("vendor_rewards.ko.json")),
+                &diagnostics
+            ),
+            "previous rewards",
+            "{diagnostics}"
         );
         assert_eq!(
-            std::fs::read_to_string(vendor.join("LICENSE-vendor-data")).unwrap(),
-            "previous license"
+            expect_fixture_ok(
+                std::fs::read_to_string(vendor.join("LICENSE-vendor-data")),
+                &diagnostics
+            ),
+            "previous license",
+            "{diagnostics}"
         );
-        assert!(!build.join("wiki/fixture/report.json").exists());
+        assert!(
+            !build.join("wiki/fixture/report.json").exists(),
+            "{diagnostics}"
+        );
 
         // A later complete fetch replaces both vendor files together and emits provenance.
-        let (url, server, extra) = self::server(
+        let (result, requests, extra, diagnostics) = with_server(
             vec![
                 (200, r#"{"cargoquery":[{"title":{"n":"1"}}]}"#.into()),
                 (200, include_str!("fixtures/cargo_page.json").into()),
                 (200, r#"{"cargoquery":[]}"#.into()),
             ],
-            Arc::new(Mutex::new(Vec::new())),
+            &Mutex::new(Vec::new()),
+            |url| run_with(&build, &temp.0, &cfg, url, "fixture-time", &mut |_| {}),
         );
-        let report = run_with(&build, &temp.0, &cfg, &url, "fixture-time", &mut |_| {}).unwrap();
-        let requests = server.join().unwrap();
-        assert_eq!(requests.len(), 3);
+        let report = expect_fixture_ok(result, &diagnostics);
+        assert_eq!(requests.len(), 3, "{diagnostics}");
         for request in requests {
             assert!(
                 request
                     .lines()
-                    .any(|line| line.eq_ignore_ascii_case("User-Agent: Exile-GPUI/0.1.0"))
+                    .any(|line| line.eq_ignore_ascii_case("User-Agent: Exile-GPUI/0.1.0")),
+                "{diagnostics}"
             );
         }
-        assert_eq!(extra.load(Ordering::Relaxed), 0);
+        assert_eq!(extra, 0, "{diagnostics}");
         assert_eq!(
             (report.rows, report.wiki_gems, report.matched_gems),
-            (1, 1, 1)
+            (1, 1, 1),
+            "{diagnostics}"
+        );
+        let bytes = expect_fixture_ok(
+            std::fs::read(vendor.join("vendor_rewards.ko.json")),
+            &diagnostics,
         );
         let saved: exile_core::datapack::VendorRewards =
-            serde_json::from_slice(&std::fs::read(vendor.join("vendor_rewards.ko.json")).unwrap())
-                .unwrap();
-        assert_eq!(saved.rewards.len(), 1);
-        assert_eq!(saved.fetched_at, "fixture-time");
-        assert_eq!(saved.license, "CC BY-NC-SA 3.0");
-        assert_eq!(saved.source, "https://www.poewiki.net/w/api.php");
-        assert!(saved.unresolved.is_empty());
-        let notice = std::fs::read_to_string(vendor.join("LICENSE-vendor-data")).unwrap();
+            expect_fixture_ok(serde_json::from_slice(&bytes), &diagnostics);
+        assert_eq!(saved.rewards.len(), 1, "{diagnostics}");
+        assert_eq!(saved.fetched_at, "fixture-time", "{diagnostics}");
+        assert_eq!(saved.license, "CC BY-NC-SA 3.0", "{diagnostics}");
+        assert_eq!(
+            saved.source, "https://www.poewiki.net/w/api.php",
+            "{diagnostics}"
+        );
+        assert!(saved.unresolved.is_empty(), "{diagnostics}");
+        let notice = expect_fixture_ok(
+            std::fs::read_to_string(vendor.join("LICENSE-vendor-data")),
+            &diagnostics,
+        );
         for expected in [
             "CC BY-NC-SA 3.0",
             "https://creativecommons.org/licenses/by-nc-sa/3.0/legalcode",
@@ -342,19 +721,26 @@ mod offline {
             "fixture-time",
             "Transformation:",
         ] {
-            assert!(notice.contains(expected), "{expected}");
+            assert!(
+                notice.contains(expected),
+                "missing {expected}; {diagnostics}"
+            );
         }
+        let bytes = expect_fixture_ok(
+            std::fs::read(build.join("wiki/fixture/report.json")),
+            &diagnostics,
+        );
         let report: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(build.join("wiki/fixture/report.json")).unwrap())
-                .unwrap();
-        assert_eq!(report["rows"], 1);
+            expect_fixture_ok(serde_json::from_slice(&bytes), &diagnostics);
+        assert_eq!(report["rows"], 1, "{diagnostics}");
         assert_eq!(
-            report["vendor"]["rewards"][0]["gem"],
-            "Metadata/Items/Gems/FixtureA"
+            report["vendor"]["rewards"][0]["gem"], "Metadata/Items/Gems/FixtureA",
+            "{diagnostics}"
         );
         assert_eq!(
-            std::fs::read_dir(vendor.parent().unwrap()).unwrap().count(),
-            2
+            expect_fixture_ok(std::fs::read_dir(vendor.parent().unwrap()), &diagnostics).count(),
+            2,
+            "{diagnostics}"
         );
     }
     #[cfg(windows)]
@@ -398,45 +784,61 @@ mod offline {
             exile_leveling_commit: "fixture".into(),
             client_strings: vec![],
         };
-        let (url, server, extra) = server(
+        let (result, requests, extra, diagnostics) = with_server(
             vec![
                 (200, r#"{"cargoquery":[{"title":{"n":"1"}}]}"#.into()),
                 (200, include_str!("fixtures/cargo_page.json").into()),
                 (200, r#"{"cargoquery":[]}"#.into()),
             ],
-            Arc::new(Mutex::new(Vec::new())),
-        );
-        let result = run_with(
-            &build,
-            &temp.0,
-            &cfg,
-            &url,
-            "2026-11-17T00:00:00Z",
-            &mut |_| {},
+            &Mutex::new(Vec::new()),
+            |url| {
+                run_with(
+                    &build,
+                    &temp.0,
+                    &cfg,
+                    url,
+                    "2026-11-17T00:00:00Z",
+                    &mut |_| {},
+                )
+            },
         );
         drop(lock);
-        let error = result.unwrap_err();
-        let requests = server
-            .join()
-            .unwrap_or_else(|_| panic!("local replacement fixture failed: {}", error.root_cause()));
-        assert_eq!(requests.len(), 3);
-        assert_eq!(extra.load(Ordering::Relaxed), 0);
-        assert_eq!(std::fs::read_to_string(&report).unwrap(), "previous report");
+        let Err(error) = result else {
+            panic!("expected the directory lock to prevent replacement; {diagnostics}");
+        };
+        assert!(error.downcast_ref::<io::Error>().is_some(), "{diagnostics}");
+        assert_eq!(requests.len(), 3, "{diagnostics}");
+        assert_eq!(extra, 0, "{diagnostics}");
         assert_eq!(
-            std::fs::read_to_string(vendor.join("vendor_rewards.ko.json")).unwrap(),
-            "previous rewards"
+            expect_fixture_ok(std::fs::read_to_string(&report), &diagnostics),
+            "previous report",
+            "{diagnostics}"
         );
         assert_eq!(
-            std::fs::read_to_string(vendor.join("LICENSE-vendor-data")).unwrap(),
-            "previous license"
+            expect_fixture_ok(
+                std::fs::read_to_string(vendor.join("vendor_rewards.ko.json")),
+                &diagnostics
+            ),
+            "previous rewards",
+            "{diagnostics}"
         );
         assert_eq!(
-            std::fs::read_dir(vendor.parent().unwrap()).unwrap().count(),
-            2
+            expect_fixture_ok(
+                std::fs::read_to_string(vendor.join("LICENSE-vendor-data")),
+                &diagnostics
+            ),
+            "previous license",
+            "{diagnostics}"
         );
         assert_eq!(
-            std::fs::read_dir(report.parent().unwrap()).unwrap().count(),
-            1
+            expect_fixture_ok(std::fs::read_dir(vendor.parent().unwrap()), &diagnostics).count(),
+            2,
+            "{diagnostics}"
+        );
+        assert_eq!(
+            expect_fixture_ok(std::fs::read_dir(report.parent().unwrap()), &diagnostics).count(),
+            1,
+            "{diagnostics}"
         );
     }
 }
