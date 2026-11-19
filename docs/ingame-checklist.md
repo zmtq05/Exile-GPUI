@@ -491,11 +491,13 @@ Enter 관문은 Phase 2A의 2026-11-11 일반 상태·직접 시험 통과 기�
 
 | 점검 | 대조 대상 | 결과 | 비고 |
 | --- | --- | --- | --- |
-| 서버 COUNT와 수집 행 수 일치 | 보고 값 COUNT 1308 = 수집 행 1308, `vendor_rewards._ID` 중복 0 | [미검증] |  |
-| 고유 젬 95% 이상·미해결 보고서 | 보고 값 457/458(99.78%), 미해결 2행(`Metadata/Items/Gems/SkillGemArcaneLink`)은 소유자 결정으로 미해결 유지(unresolved 0 아님) | [미검증] |  |
-| vendor JSON과 LICENSE 쌍·고지 | `vendor/vendor_rewards.ko.json`과 `vendor/LICENSE-vendor-data`가 쌍으로 있고 CC BY-NC-SA 3.0·원문 링크·Wiki 출처·시각이 일치 | [미검증] |  |
-| `meta.json`·zip·`check` | `meta.json`(`wiki_fetched_at`, `files` 해시), zip(`datapack/` 최상위), `check` 결과 | [미검증] |  |
-| README 비상업 고지 | README의 비상업 고지와 `tables` → `wiki` → `pack` 순서가 실제 산출물과 일치 | [미검증] |  |
+| 서버 COUNT와 수집 행 수 일치 | 보고 값 COUNT 1308 = 수집 행 1308, `vendor_rewards._ID` 중복 0 | 일치(에이전트 파일 대조, 2026-11-20) | COUNT 1308 = 행 1308, 중복 0 (`report.json`) |
+| 고유 젬 95% 이상·미해결 보고서 | 보고 값 457/458(99.78%), 미해결 2행(`Metadata/Items/Gems/SkillGemArcaneLink`)은 소유자 결정으로 미해결 유지(unresolved 0 아님) | 일치(에이전트 파일 대조, 2026-11-20) | 457/458, 미해결 2(Arcane Link) (`report.json`·vendor JSON) |
+| vendor JSON과 LICENSE 쌍·고지 | `vendor/vendor_rewards.ko.json`과 `vendor/LICENSE-vendor-data`가 쌍으로 있고 CC BY-NC-SA 3.0·원문 링크·Wiki 출처·시각이 일치 | 일치(에이전트 파일 대조, 2026-11-20) | JSON·LICENSE 쌍, CC BY-NC-SA 3.0, fetched_at 2026-11-17T15:13:16Z |
+| `meta.json`·zip·`check` | `meta.json`(`wiki_fetched_at`, `files` 해시), zip(`datapack/` 최상위), `check` 결과 | 일치(에이전트 파일 대조, 2026-11-20) | `meta.json` 해시 18/18 일치, `regex_ko.json` 포함, zip 최상위 `datapack/`·19개 파일, `check` 종료 0. 처음 대조 때는 `regex_ko.json`이 빠져 있었다. `tables`를 다시 돌리고 `pack`을 재생성해 해소했다(2026-11-20). |
+| README 비상업 고지 | README의 비상업 고지와 `tables` → `wiki` → `pack` 순서가 실제 산출물과 일치 | 일치(에이전트 파일 대조, 2026-11-20) | README 22~26행(비상업), 144~150행(`tables` → `wiki` → `pack`) |
+
+근거는 로컬 `build/phase4-g9-evidence.md`와 worktree의 `dist/exile-gpui-data-3.29.3.4`이며, 둘 다 저장소 밖 산출물이다.
 
 ### 선택 점검
 
