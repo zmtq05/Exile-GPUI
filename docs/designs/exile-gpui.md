@@ -54,9 +54,9 @@ v1 = Phase 0~5. G1~G8은 브리프 성공 기준 1~8을 옮긴 것이고, G9~G11
     *   (a) 단위 시험: 누름/뗌 시각 열을 입력 상태 기계에 재생하면 1초 미만 누름 N번은 페이지(§3.8) N개 이동(조건으로 숨은 단계는 세지 않음), 1초 이상 누름 1번은 길게 누르기 1번.
     *   (b) 실제 게임: 게임 로그 읽기를 멈추고 F4를 **50번** 누른다. 각 누름은 100ms 미만이고 누름 시작 간격은 150~250ms다. 입력 기록(§6.3)으로 간격을 확인하며, 누름 수와 진행 이동 수가 같아야 한다. "강제 다시 그리기" 디버그 스위치를 켜도 같다.
     *   (c) 빨리 넘기기(F4 길게) 대상이 남은 가이드에 없으면 진행은 그대로이고 알림만 뜬다.
-*   **G3. 상인 정규식(성공 기준 3).** 고정 PoB 픽스처(직업 1개)로 1막의 구매 안내에 해당하는 젬으로 만든 정규식을 한국어 상인 검색칸에 넣으면 구매 대상 젬이 **모두** 강조되고 다른 젬은 강조되지 않는다. 문자열이 여럿이면 마우스 휠로 넘긴다.
+*   **G3. 상인 정규식(성공 기준 3).** 고정 PoB 픽스처(직업 1개)로 1막의 구매 안내에 해당하는 젬으로 만든 정규식을 한국어 상인 검색칸에 넣으면 구매 대상 젬이 **모두** 강조되고 다른 젬은 강조되지 않는다. 문자열이 여럿이면 마우스 휠로 넘긴다. 고정 픽스처는 소유자가 제공한 Witch/Elementalist 92 빌드(스킬 세트 9, 트리 스펙 9)에서 `<Import>`를 제거한 것이고, 이 시험은 첫 세트(문서 위치 0, id 6)를 고른다. 이 기준은 게임 안 확인이며 영어 이름 정규식을 다른 젬 영어 이름과 대조하는 자동 시험(`regex_gen`)이나 합성 한국어 대체 자료로 대신하지 않는다.
 *   **G4. Search-Strings 자동 감지(성공 기준 4).** 보정된 창이 열린 상태에서 omni-key를 누르면 그 창의 목록이 뜨고, 고르면 검색칸에 붙여넣어지고, 이전 클립보드가 복원된다. 맞는 창이 없으면 아무것도 붙여넣지 않고 "감지 실패" 알림과 직접 고르는 목록을 띄운다.
-*   **G5. 한국어 표시(성공 기준 5).** 가이드 문장은 한국어로 쓰고, 지역·퀘스트·NPC·젬·몬스터 이름은 데이터 팩의 한국어 이름과 그 이름에 맞는 조사로 보인다. 현재 한국어화는 1막 초안 작성 중이며 소유자의 용어·말투 확인을 기다린다. 2~10막 완료나 실제 게임 통과를 뜻하지 않는다.
+*   **G5. 한국어 표시(성공 기준 5).** 가이드 문장은 한국어로 쓰고, 지역·퀘스트·NPC·젬·몬스터 이름은 데이터 팩의 한국어 이름과 그 이름에 맞는 조사로 보인다. 현재 `guide/act-1.toml`~`act-10.toml`의 1~10막 문장이 한국어로 반영되어 있고 용어는 `docs/guide-glossary.md`를 따른다. 소유자의 용어·말투 확인과 실제 게임 판정은 이 구현 반영과 별개이며 확인 기록이 없으므로 대기로 둔다. 구현 반영을 게임 통과나 소유자 확인으로 쓰지 않는다.
 *   **G6. PoB 트리 도식(성공 기준 6).**
     *   고정 픽스처의 연속된 두 트리 스펙(`Spec`)에서 그려진 노드 집합이 유지(이전∩현재), 새로 찍을(현재−이전), 뺄(이전−현재)과 정확히 같다.
     *   클러스터 주얼 노드는 본 화면에서 빼고, 전직 노드는 전직 화면에 따로 그린다.
@@ -65,9 +65,9 @@ v1 = Phase 0~5. G1~G8은 브리프 성공 기준 1~8을 옮긴 것이고, G9~G11
     *   도식이 열려 있는 동안만 지정 키가 막힌다. 닫힘 이벤트를 처리한 뒤 다음 키 이벤트부터 기본 대응표를 쓴다. 이미 누름을 막은 키의 뗌은 계속 막는다(§6.1).
 *   **G7. 젬 획득 안내(성공 기준 7).** 고정 픽스처와 직업에 대해 PoB 젬의 퀘스트 보상(게임 표)과 상인 판매(Wiki)가 모두 해당 퀘스트 단계에 "보상 선택" 또는 "구매"로 나온다. 데이터가 없는 젬은 "획득처 미상"이다.
 *   **G8. PoB 가져오기(성공 기준 8).** 픽스처 목록(URL-safe base64, 패딩 유무, 공백 포함, 손상된 코드, 여러 스킬 세트와 트리 스펙, pobb.in 일반 링크와 사용자 링크, 없는 pobb.in 링크, 네트워크 끊김)을 모두 예상대로 해석하거나, 어디가 잘못됐는지 알려 주는 오류를 낸다.
-*   **G9. 데이터 팩 분리.** 실행 파일에 게임 데이터와 Wiki 데이터가 없다. 데이터 팩의 패치 번호가 로그 `Web root`의 패치 번호와 다르면 경고한다. 상인 판매 데이터는 별도 파일과 CC BY-NC-SA 3.0 고지를 가진다(D20, D21).
+*   **G9. 데이터 팩 분리.** 실행 파일에 게임 데이터와 Wiki 데이터가 없다. 데이터 팩의 패치 번호가 로그 `Web root`의 패치 번호와 다르면 경고한다. 상인 판매 데이터는 별도 파일과 CC BY-NC-SA 3.0 고지를 가진다(D20, D21). `pack`은 상인 판매 JSON과 고지가 둘 다 있고 출처·라이선스·시각이 서로 맞을 때만 둘을 함께 포장하며, 한쪽만 있거나 맞지 않으면 배포물을 만들지 않는다. 둘 다 없는 가이드 전용 팩은 허용한다(§2.3, 75번).
 *   **G10. 외부 편집 후 다시 읽기.** 가이드와 `search_strings.toml`을 외부 편집기로 고치면 프로그램이 다시 읽는다. 가이드는 데이터 팩 빌드 때와 같은 검사 결과를 줄 번호와 함께 보이며 오류 때 직전 정상 내용을 유지한다.
-*   **G11. 슬롯.** 슬롯은 최대 9개다. 슬롯을 바꿔도 각 슬롯의 PoB, 조건(밴딧, 리그 시작, 도서관), 진행 위치, "획득함" 체크가 그대로 남는다.
+*   **G11. 슬롯.** 슬롯은 최대 9개다. 슬롯을 바꿔도 각 슬롯의 PoB, 조건(밴딧, 리그 시작, 도서관), 스킬 세트 선택, 젬별 막 선택·Skip, 진행 위치, "획득함" 체크가 그대로 남는다. 요청 중 슬롯 선택·삭제·재가져오기가 다른 슬롯이나 새로 재사용한 번호를 덮어쓰지 않는다(§4).
 
 일회성 메시지는 "알림", 계속 보이는 패치 경고는 "경고 띠", 가이드 본문에 붙는 줄은 "안내"라고 부른다.
 
@@ -184,6 +184,15 @@ Q11·Q12·Q15에서 현재 계획이 허용되지 않거나 허용 여부를 확
 | `treeVersion` 대응 | 데이터 팩의 대응표(`tree/index.json`)로 `3_29` → 그 리그 버전(`x.y`)의 최신 GGG 태그. 변형 트리(ruthless, alternate)는 v1에서 오류로 알린다. | 설계자 |
 | v1 전경 규칙 | 어떤 창도 게임의 전경을 가져가지 않는다. GPUI 창 활성화를 부르지 않는다. | 설계자. v1에는 글자 입력이 없다(Non-Goals). |
 | 가이드 문장 | 가이드 문장은 한국어로 직접 쓴다. 번역 파일·원문 해시·미번역/갱신 필요 표시 없음. | 소유자, 2026-11-17 |
+| 요청 식별(UA) | pobb.in과 Wiki 요청의 `User-Agent`는 앱 식별 `Exile-GPUI/<버전>`만 쓴다. 연락처 인자와 환경 변수는 두지 않고 `core::http_identity::user_agent` 한 곳에서 만든다. Chrome UA 대체나 UA 생략은 하지 않는다. | 소유자, 2026-11-17. MediaWiki Etiquette와 pasteofexile Public API 문서는 연락처를 권하지만 소유자가 생략하기로 한 선택이며 문서 권고와 구분한다. |
+| Wiki 수집·P0-5 기준 | 같은 `tables`/`join_on`에 `fields=COUNT(*)=n`을 먼저 한 번 요청한다. 수집 행 수가 COUNT와 같고 `vendor_rewards._ID` 중복이 0, 고유 젬 맞춤 95% 이상, 미해결 보고서 생성이 통과 기준이다. 정렬 끝에 `_ID`를 더하고 COUNT를 포함한 모든 요청 사이를 1초 이상 두며 자동 재시도는 없다. 과거의 고정 1306행은 당시 기준이었고 현재 기준이 아니다. 실측은 [Phase 0 결과 P0-5](../phase0-results.md#p0-5-wiki-받기)의 3차 실행에 있다. | 소유자 승인, 2026-11-18 |
+| Wiki 동명 NPC | 후보가 하나이거나 `npc_alias`가 있으면 그대로 쓴다. 이름이 여럿에 맞으면 `NpcId`의 `/ActN/` 막이 행의 `act`와 같고 원시 `NPCs.ShopSet`이 null이 아닌 후보로 좁혀 정확히 하나일 때만 채택하고, 아니면 `unresolved`다. 퀘스트 보상 NPC와의 교차 규칙은 폐기했다. | 소유자 승인, 2026-11-18 |
+| Arcane Link 두 행 | 임의 매핑이나 예외 파일 변경 없이 미해결로 유지한다. unresolved 0을 뜻하지 않는다. | 소유자 결정, 2026-11-18 |
+| Phase 2B·3 게임 판정 | 판정을 유예하고 Phase 4를 착수한다. 유예 범위는 진행 순서 절의 "판정 구분"에 있고 계속 [미검증]이다. | 소유자 승인, 2026-11-17 |
+| 슬롯 형식 2와 선택 | 슬롯만 형식 2다(다른 상태 파일은 1). 젬 선택은 `{"act":N}` 또는 `{"skip":true}`이고 `skill_set_selection[i]`는 XML SkillSet 등장 순서의 위치다. | 계획 승인(소유자, 2026-11-17), §4 |
+| 젬 enabled·offer 충돌 | 선택 세트·묶음·개별 Gem의 `enabled`가 모두 true인 젬만 대상이다. 한 퀘스트 보상 offer는 젬 하나만 받고 겹치면 `GemId` 사전순으로 배정하며 나머지는 다음 후보로 보낸다. | 계획 승인(소유자, 2026-11-17), §3.5 |
+| 요청 수명·저장 | 슬롯 번호별 epoch·import request·예약, 별도 view generation, 스냅샷의 슬롯 번호로 정하는 저장 경로, 같은 대기열로 직렬화하는 삭제. | 계획 승인(소유자, 2026-11-17), §4 |
+| 생성 정규식 소유권과 한국어 예외 | 휠은 선택 당시의 `Entry` 스냅샷 하나를 소유하고 합성 검색 목록을 만들지 않는다. 한국어 검색 예외는 선택적 팩 파일 `game/regex_ko.json`으로 전달하며 앱은 저장소의 예외 파일을 읽지 않는다. | 계획 승인(소유자, 2026-11-17), §12 |
 
 **브리프와 다르게 정한 것(소유자 확정, 2026-11-07)**
 
@@ -296,6 +305,7 @@ flowchart LR
 5.  `cargo run -p datapack-build -- --patch <패치> convert-route`
 6.  `git diff tools/datapack/converted/`로 영어 참고 자료의 경로 변경을 확인하고, 필요한 변경만 `guide/`의 한국어 문장에 손으로 반영한다. 이미 정한 단계 `Id`는 유지한다.
 7.  Phase 4부터 `cargo run -p datapack-build -- --patch <패치> wiki`, Phase 5부터 같은 형태의 `tree`를 실행한다.
+    *   `wiki`는 `tables`가 만든 staging의 `game/{names,gems,quest_rewards}.json`과 `build/raw/<패치>/tables/English/NPCs.json`을 읽으므로 `tables` 뒤에 실행한다. 최종 순서는 `tables` → `wiki` → `pack`이며 계획 문서의 Task 번호는 구현 순서이지 빌드 명령 순서가 아니다.
 8.  `cargo run -p datapack-build -- --patch <패치> pack`으로 검사한 뒤 포장한다.
 9.  `cargo run -p datapack-build -- check --pack dist/exile-gpui-data-<패치>`와 같은 경로의 `replay`를 실행해 배포 폴더를 판정한다.
 
@@ -323,6 +333,7 @@ datapack/
     names.json            표별 { Id: { en, ko, 필요한 열 } }
     quest_rewards.json
     gems.json
+    regex_ko.json         선택. 한국어로 검색할 젬 Id 배열
   tree/
     index.json            PoB treeVersion → GGG 태그, 파일
     orbits.json           16칸, 40칸 궤도 각도
@@ -355,6 +366,7 @@ datapack/
 ```
 
 *   `files`에는 데이터 팩 안의 모든 파일과 해시가 들어간다. 프로그램은 시작할 때 이 해시를 검사하지 않는다. 우연한 손상은 JSON/TOML 읽기 오류로 드러나고, 서명이 없어서 의도적 변경은 해시로 막을 수 없기 때문이다. 이 해시는 가이드 사용자 사본의 원본 변경 알림(§3.7)에서 `base_hash`와 비교하는 데만 쓴다.
+*   `wiki_fetched_at`은 vendor 자료가 있으면 vendor JSON의 `fetched_at`과 같고 없으면 `null`이다. `files`에는 vendor 두 파일과 `game/regex_ko.json`(있을 때)도 들어간다.
 *   `format_version`이 실행 파일이 아는 것보다 새로우면 데이터 팩을 읽지 않고 알린다. 상태 JSON과 같은 규칙이다(§4).
 
 **`game/names.json` 스키마**
@@ -401,6 +413,14 @@ datapack/
 
 `support`와 `vaal`은 불리언이고 `required_level`은 요구 레벨 정수다. 값은 형식을 보여 주는 예시다.
 
+**`game/regex_ko.json`(선택)**
+
+```json
+["<BaseItemTypes Id>"]
+```
+
+`tables`가 `tools/datapack/exceptions.toml`의 `[[korean_search_gem]]` Id를 이 파일로 내보낸다. 앱은 저장소의 예외 파일을 읽지 않고 이 파일만 읽는다. 파일이 없으면 빈 집합이며 정규식은 모두 영어 이름이다(옛 팩도 읽힌다). 현재 예외 파일에는 해당 항목이 없어 배열이 비어 있다.
+
 **`vendor/vendor_rewards.ko.json`**
 
 ```json
@@ -415,11 +435,12 @@ datapack/
 
 *   `classes`는 `"all"` 또는 `Characters Id` 목록이다. 빈 목록은 쓰지 않는다(R4 주의).
 *   실행 중 판정: 퀘스트 보상이나 상인 판매에 그 직업이 있으면 **있음**, 젬은 찾았지만 그 직업이 없으면 **없음**, 둘 다 없거나 `unresolved`에 있으면 **알 수 없음**("획득처 미상")이다.
+*   `unresolved[].wiki_page`는 Cargo의 `_pageName` 별칭이다. `items.metadata_id`가 없는 행의 제목 대체 맞춤과 미해결 식별에 쓴다.
 
 #### 2.4 고지
 
 *   **`NOTICE-GGG.txt`**: "Path of Exile의 이름, 문구, 패시브 트리 데이터는 Grinding Gear Games의 권리다. 이 파일들은 게임 데이터에서 추출했다." 그리고 추출 도구, 패치 번호, 트리 태그를 적는다. 재배포 권리 확인(Q11, Q12)은 공개 전에 한다.
-*   **`vendor/LICENSE-vendor-data`**: CC BY-NC-SA 3.0 고지와 원문 링크, Wiki 출처 링크(<https://www.poewiki.net/wiki/Path_of_Exile_Wiki:Copyrights>), 받은 시각, 변환 내역(젬 문서를 `BaseItemTypes Id`로, 직업 코드를 `Characters Id`로, NPC 이름을 `NPCs Id`로 바꿈, 예외 파일 적용)을 적는다.
+*   **`vendor/LICENSE-vendor-data`**: `Source`(Wiki API 주소), `License`(CC BY-NC-SA 3.0 이름), `Original license`(<https://creativecommons.org/licenses/by-nc-sa/3.0/legalcode> 링크이며 전문 복제는 요구하지 않는다), `Wiki Copyrights`(<https://www.poewiki.net/wiki/Project:Copyrights>), `Fetched at`(받은 시각), `Transformation`(젬 문서를 `BaseItemTypes Id`로, 직업 코드를 `Characters Id`로, NPC 이름을 `NPCs Id`로 바꿈, 예외 파일 적용)을 적는다. 이전 설계가 적은 Wiki 링크 `Path_of_Exile_Wiki:Copyrights`는 실제로 생성·승인한 고지의 `Project:Copyrights`로 정정했다. `pack`은 JSON의 `source`·`license`·`fetched_at`과 고지의 해당 항목이 각각 한 번씩 있고 일치하는지 검사하며 맞지 않으면 포장하지 않는다. 원천 고지와 설계 라이선스가 다르면 임의로 바꾸지 않고 소유자 판정 전 배포를 멈춘다.
 *   **화면 출처 표시**: 상인 판매 안내 옆에 "출처: PoE Wiki (CC BY-NC-SA 3.0)"를 표시한다.
 *   **README**: 상인 판매 파일 때문에 데이터 팩을 포함한 배포판은 비상업이라는 점, 코드를 상업적으로 쓰려면 이 파일을 빼야 한다는 점을 적는다(R4). 데이터 팩 폴더 안의 가이드를 직접 고치면 교체할 때 사라지므로 `exile-gpui guide copy`를 쓰라는 점도 적는다.
 
@@ -432,12 +453,13 @@ datapack/
 
 #### 2.6 Wiki Cargo
 
-*   **주소와 질의**: <https://www.poewiki.net/w/api.php>, `action=cargoquery`, `tables=vendor_rewards,items`, `join_on=items._pageName=vendor_rewards._pageName`. 필드는 `vendor_rewards.quest_id`, `vendor_rewards.quest`, `items.metadata_id`, `vendor_rewards.act`, `vendor_rewards.class_ids`, `vendor_rewards.classes`, `vendor_rewards.npc`이다. exile-leveling과 같은 질의다(`el:seeding/src/seeding/quests.ts:125-146`, `el:seeding/src/wiki.ts:3-28`).
-*   **나눠 받기**: `limit=500`, `order_by`를 `vendor_rewards.act`, `vendor_rewards.quest_id`, `vendor_rewards._pageName` 순서로 고정하고 `offset`을 늘려 빈 응답이 올 때까지 받는다. 브리프 기준 전체는 1306행이다. 요청 식별자·간격·실패 정책은 파일 70의 규칙을 따른다.
-*   **젬 맞추기**: `items.metadata_id`로 바로 `BaseItemTypes Id`를 얻는다. 브리프는 문서 제목으로 맞춘다고 적었지만, `items` 조인을 쓰면 제목 동음이의 문제를 피할 수 있다. 조인 결과가 없을 때만 제목으로 맞춘다.
-*   **직업**: `class_ids`의 속성 코드를 고정 표로 직업에 대응시킨다(`Str`=Marauder, `Dex`=Ranger, `Int`=Witch, `StrDex`=Duelist, `StrInt`=Templar, `DexInt`=Shadow, `StrDexInt`=Scion). 비어 있으면 `"all"`이다(R4). `classes`의 영어 이름과 결과가 다르면 `unresolved`로 보낸다.
-*   **NPC**: 영어 이름을 `NPCs` 영어 이름으로 `Id`에 맞춘다. 여럿에 맞으면 그 퀘스트의 보상 NPC(`quest_rewards.json`의 `npcs`)에 든 것을 고르고, 그래도 여럿이거나 없으면 `unresolved`로 보낸다.
+*   **주소와 질의**: <https://www.poewiki.net/w/api.php>, `action=cargoquery`, `tables=vendor_rewards,items`, `join_on=items._pageName=vendor_rewards._pageName`. 필드는 `vendor_rewards.quest_id`, `vendor_rewards.quest`, `items.metadata_id`, `vendor_rewards.act`, `vendor_rewards.class_ids`, `vendor_rewards.classes`, `vendor_rewards.npc`이고 별칭 `vendor_rewards._pageName=wiki_page`, `vendor_rewards._ID=row_id`를 더한다. exile-leveling과 같은 질의다(`el:seeding/src/seeding/quests.ts:125-146`, `el:seeding/src/wiki.ts:3-28`). 응답의 `row id`·`quest id`·`metadata id`·`class ids` 키를 명시적으로 읽으며 `row id`가 없거나 null이면 응답 실패다. 사전 COUNT 요청은 같은 `tables`와 `join_on`에 `fields=COUNT(*)=n`만 쓴다.
+*   **나눠 받기**: COUNT를 한 번 요청한 뒤 `limit=500`, `order_by`를 `vendor_rewards.act`, `vendor_rewards.quest_id`, `vendor_rewards._pageName`, `vendor_rewards._ID` 순서로 고정하고 `offset`을 0, 500, 1000, …으로 늘려 빈 응답이 올 때까지 받는다. 빈 페이지가 끝이다. 수집 행 수가 COUNT와 다르거나 `row_id`가 중복되면 명령이 실패하고 이전 vendor 자료는 그대로 둔다. COUNT를 포함한 모든 요청 사이에 1초 이상 쉬고 자동 재시도와 redirect 추종은 하지 않는다. HTTP 200이어도 HTML이나 API error JSON이면 실패다. 행 수는 고정값이 아니다. 브리프의 1306행은 과거 기준이며 2026-11-17 실측 COUNT는 1308이다([Phase 0 결과](../phase0-results.md#p0-5-wiki-받기)).
+*   **젬 맞추기**: `items.metadata_id`로 바로 `BaseItemTypes Id`를 얻는다. 브리프는 문서 제목으로 맞춘다고 적었지만, `items` 조인을 쓰면 제목 동음이의 문제를 피할 수 있다. 조인 결과나 `metadata_id`가 없을 때만 제목(`wiki_page`)으로 맞추고, 맞추지 못한 식별자는 `wiki_page`로 `unresolved`에 남긴다.
+*   **직업**: `class_ids`의 속성 코드를 고정 표로 직업에 대응시킨다(`Str`=Marauder, `Dex`=Ranger, `Int`=Witch, `StrDex`=Duelist, `StrInt`=Templar, `DexInt`=Shadow, `StrDexInt`=Scion). 비어 있으면 `"all"`이다(R4). `classes`의 영어 이름과 결과가 다르면 `unresolved`로 보낸다. Cargo가 `class_ids`와 `classes`를 함께 null로 줄 수 있어(2026-11-17 첫 페이지 500행 중 185행) null은 빈 목록으로 읽는다. 한쪽만 제한 목록을 주면 위 집합 대조가 모순을 `unresolved`로 남긴다. `quest_id`·`npc`·`act`가 null인 행은 사유와 함께 `unresolved`로 보존한다.
+*   **NPC**: 영어 이름을 `NPCs` 영어 이름으로 `Id`에 맞춘다. 후보가 하나이거나 `npc_alias`가 있으면 그것을 쓴다. 이름이 여럿에 맞으면(소유자 승인 2026-11-18) 후보 가운데 `NpcId`의 `/ActN/` 막이 행의 `act`와 같고 **원시** `NPCs` 표의 `ShopSet`이 null이 아닌 것으로 좁혀 정확히 하나일 때만 채택한다. 0개나 여럿이면 각각 사유와 함께 `unresolved`로 보내며 첫 후보나 사전순으로 고르지 않는다. 이전의 퀘스트 보상 NPC(`quest_rewards.json`의 `npcs`)와의 교차 규칙은 폐기했다. `ShopSet`은 `names.json`에 없으므로 `wiki`는 `build/raw/<패치>/tables/English/NPCs.json`의 `Id`·`ShopSet`을 읽고, 파일이나 열이 없으면 네트워크 수집 전에 실패한다. 데이터 팩 형식은 바뀌지 않는다.
 *   **예외 파일**: 저장소 `tools/datapack/exceptions.toml`. exile-leveling의 퀘스트 분할(`a1q2`의 보조 젬은 `a1q2b`, `a1q4`의 Steelskin, Frostblink, Dash는 `a1q4b`, 오래된 `a2q9`는 건너뜀, `el:seeding/src/seeding/quests.ts:5-24`)과, 사람이 확인한 항목을 둔다.
+*   **P0-5 판정과 보고**: `report.json`은 서버 COUNT, 수집 행 수, `_ID` 중복 수, 요청 수, 고유 Wiki 젬 수(분모), 맞춘 고유 게임 젬 수(분자), 건너뛴 기존 규칙을 담는다. 통과는 COUNT 일치, `_ID` 중복 0, 분모가 0이 아니고 분자×100 ≥ 분모×95, 미해결 보고서 생성이다. 2026-11-17 3차 실행 실측은 COUNT 1308, 고유 젬 457/458, 미해결 2행(`Metadata/Items/Gems/SkillGemArcaneLink`)이다. 이 2행은 소유자 결정(2026-11-18)으로 임의 매핑이나 예외 파일 변경 없이 미해결로 유지하며 unresolved 0을 주장하지 않는다. 산출물은 `<build-dir>/pack-staging/<patch>/vendor/`와 `<build-dir>/wiki/<patch>/report.json`이고, 전체 수집·변환을 마친 뒤에만 vendor 디렉터리를 교체한다.
 
 #### 2.7 트리 데이터
 
@@ -525,11 +547,12 @@ id = "a1.strand"
 
 가이드 파일은 바꾸지 않는다. 화면을 그릴 때만 적용한다. 원본도 젬 안내 줄을 읽을 때 메모리에서만 끼워 넣는다(`modules/leveling tracker.ahk:1549-1709`).
 
-*   **젬 획득처 고르기.** 슬롯이 고른 스킬 세트의 젬마다 그 직업에 대해 퀘스트 보상과 상인 판매 후보를 모은다. 기본값은 가장 이른 막이고, 같은 막이면 퀘스트 보상을 먼저 쓴다. 사용자는 젬마다 막을 고르거나 건너뛸 수 있다. 원본 동작을 참고했다([`research/repo_exile_ui_harvest.md:150`](../../research/repo_exile_ui_harvest.md)).
-*   대상은 슬롯에서 선택한 스킬 세트 안의 `enabled = true`인 묶음에 든 젬이다. `acquired`에 있는 젬은 보상·구매 안내와 상인 정규식 대상에서 뺀다. 같은 `GemId`가 여러 묶음에 있으면 한 번만 센다. 획득함 체크를 풀면 다시 계산해 표시한다.
-*   **보상 단계.** `reward_offers`가 있는 단계에는 "보상 선택: {젬}"을 하위 줄로 붙인다. 그 묶음들에서 받을 것도 살 것도 없으면, `optional` 단계는 숨기고 나머지는 "건너뜀" 표시를 붙인다.
-*   **구매 안내(Phase 4 계획).** 상인 판매로 정한 젬은 그 퀘스트의 `reward_offers` 단계 아래에 하위 줄로 붙인다. `buy_gem` 문장은 별도 파일이 아니라 코드의 한국어 문장 `"{npc}에게서 {gem:을} 구매"`로 둔다. 이름은 데이터 팩에서 채우고 조사를 고른다. 구매 안내에는 별도 단계 `Id`를 주지 않고 수동 이동과 `lookahead_steps` 집계에도 넣지 않는다.
+*   **젬 획득처 고르기.** `plan(slot, pob, pack)`이 슬롯이 고른 스킬 세트의 젬마다 그 직업에 대해 퀘스트 보상과 상인 판매 후보를 모은다. 후보는 막 → 퀘스트 보상 우선 → offer·NPC·`GemId` 사전순으로 정렬하고 기본값은 가장 이른 막이다(같은 막이면 퀘스트 보상). **한 퀘스트 보상 offer에서는 젬 하나만 받는다.** 같은 offer를 원하는 젬이 겹치면 `GemId` 사전순으로 앞선 젬에 배정하고 나머지는 다음 합법 후보(판매 포함)로 보낸다. 사용자는 젬마다 막을 고르거나 Skip할 수 있다. 고른 막은 그 막 안에서만 배정하며 실패해도 다른 막으로 자동 변경하지 않고 `획득처 미상`을 보인다. 원본 동작을 참고했다([`research/repo_exile_ui_harvest.md:150`](../../research/repo_exile_ui_harvest.md)).
+*   대상은 슬롯에서 선택한 스킬 세트(`skill_set_selection[i]`, 파일 등장 순서)의 `enabled = true`인 묶음에 든 젬 가운데 **개별 젬의 `enabled`도 true인 것**이다(`enabled` 속성이 없으면 true, 빈 묶음은 정상 빈 목록). `acquired`에 있거나 Skip한 젬은 계획에는 남지만 보상·구매 안내와 상인 정규식 대상에서 뺀다. 같은 `GemId`가 여러 묶음에 있으면 한 번만 센다. 획득함 체크를 풀면 다시 계산해 표시한다. 가용성은 직업 후보가 없으면 `No`(해당 직업 획득 불가), 양쪽 원천에 자료가 없거나 대응하는 `unresolved`가 있으면 `Unknown`(획득처 미상)이며 관계없는 미해결 행이 다른 젬을 모두 `Unknown`으로 만들지 않는다. 모르는 `nameSpec`은 PoB 경고이고 `nameSpec`이 이름을 정하며 XML `gemId`로 이름을 조립하거나 덮어쓰지 않는다.
+*   **보상 단계.** `reward_offers`가 있는 단계에는 "보상 선택: {젬}"을 하위 줄로 붙인다. 그 묶음들에서 받을 것도 살 것도 없으면, `optional` 단계는 숨기고 나머지는 "건너뜀" 표시를 붙인다. 보상과 무관한 일반 단계는 숨기지 않는다.
+*   **구매 안내.** 상인 판매로 정한 젬은 그 퀘스트의 보상 offer 가운데 `OfferId` 사전순 첫 offer 단계 아래에 하위 줄로 붙인다. 가이드에 그 anchor가 없으면 `validate_acquire_anchors`가 게임 Id만 담은 진단을 낸다. `buy_gem` 문장은 별도 파일이 아니라 코드의 한국어 문장 `"{npc}에게서 {gem:을} 구매"`이고 판매 출처(Wiki·라이선스)를 함께 보인다. 이름은 데이터 팩에서 채우고 조사를 고른다. 구매 안내에는 별도 단계 `Id`를 주지 않고 수동 이동과 `lookahead_steps` 집계에도 넣지 않는다.
 *   PoB를 가져오면 그 슬롯의 진행을 초기화한다. 원본 동작(`:1505`)과 같다.
+*   저장하는 것은 받은 raw·조건·선택·획득함·진행뿐이다. `Pob`와 `BuildPlan`은 실행 중에만 있고 JSON에 쓰지 않는다. 저장 raw를 다시 해석해도 네트워크를 쓰지 않으며 실패하면 raw·조건·진행은 그대로 두고 PoB 의존 안내만 끈다.
 
 #### 3.6 변환과 다시 돌리기
 
@@ -696,7 +719,7 @@ name = "상인"
 
 ```json
 {
-  "format_version": 1,
+  "format_version": 2,
   "character_name": "",
   "conditions": { "bandit": "none", "league_start": true, "library": false },
   "pob": {
@@ -704,7 +727,7 @@ name = "상인"
     "imported_at": "<시각>"
   },
   "skill_set_selection": [true, false],
-  "gem_choices": { "<BaseItemTypes Id>": { "act": 2 } },
+  "gem_choices": { "<BaseItemTypes Id>": { "act": 2 }, "<다른 BaseItemTypes Id>": { "skip": true } },
   "acquired": ["<BaseItemTypes Id>"],
   "progress": { "max": { "step": "a1.hillock.kill", "act": 1 }, "display": { "step": "a1.hillock.kill", "act": 1 }, "last_area": "1_1_1" },
   "tree_stage": 1
@@ -712,9 +735,12 @@ name = "상인"
 ```
 
 *   **슬롯 이름은 자동이다**: `<캐릭터명 또는 "새 슬롯"> / <전직 한국어 이름>`. v1에 글자 입력 칸이 없기 때문이다.
-*   **슬롯 화면**은 클릭만으로 동작한다. 슬롯 고르기, PoB를 새 슬롯이나 현재 슬롯으로 가져오기, 지우기(0.5초 누르고 있기, 원본 `modules/settings menu.ahk:3246`). 슬롯은 최대 9개다(원본 `:2892`).
+*   **슬롯 화면**은 클릭만으로 동작한다. 슬롯 고르기(비어 있거나 예약된 줄은 고를 수 없음), PoB를 새 슬롯이나 현재 슬롯으로 가져오기, 조건 변경(진행 초기화 확인 뒤에만 적용), 스킬 세트 토글, 젬별 막 선택·Skip·획득함, 지우기(원본 `modules/settings menu.ahk:3246`을 참고해 오른쪽 버튼을 같은 줄에서 500ms 이상 유지한 뒤 놓으면 한 번 삭제. 줄 이탈·전경 상실·슬롯 변경은 취소하고 누르는 동안 안내를 보인다). 슬롯은 최대 9개다(원본 `:2892`). 읽기 전용(새 형식) 슬롯은 교체와 삭제를 막는다.
 *   캐릭터명은 개인정보다. 로컬 상태에만 두고 프로그램 로그에는 쓰지 않는다.
 *   슬롯의 `pob.raw`에는 실제 받은 본문만 저장한다. pobb.in 주소를 받은 경우에도 요청 결과 본문을 넣는다. 슬롯을 읽을 때 현재 데이터 팩으로 다시 해석하고 직업·스킬 세트·트리는 실행 중에만 둔다. 재해석은 네트워크를 요청하지 않는다. 실패하면 오류를 알리고 PoB 의존 안내만 쓰지 않는다. 저장된 본문·조건·진행은 지우지 않으며 다른 슬롯 선택과 새 PoB 가져오기는 허용한다.
+*   **형식 2(Phase 4).** `SlotState`만 `format_version` 2다(`app.json`·`calibration.json`·`guide_copies.json`은 1 유지). `gem_choices` 값은 `{"act": 1~10}` 또는 `{"skip": true}` 중 하나이며 키가 없으면 자동 선택이다. 두 키를 함께 쓰거나 `skip=false`, 범위 밖 `act`는 읽기 오류다. 형식 1 파일은 메모리에서 명시적으로 형식 2로 바꿔 읽으며 읽는 동안 파일을 쓰지 않고 다음 정상 저장 때 2로 기록한다. 형식 3 이상은 원문을 보존하고 저장·삭제하지 않는다(읽기 전용). `skill_set_selection[i]`는 PoB XML에 SkillSet이 나온 순서(0부터)의 위치이며 id가 아니다. 새 가져오기는 `activeSkillSet` id가 실제로 있는 위치 하나만 켜고 없으면 첫 세트를 켜고 알린다. 모두 false인 선택은 유효하고, 길이가 PoB와 맞지 않으면 저장값은 지우지 않고 PoB 의존 계획만 멈춘다.
+*   **슬롯별 수명과 요청.** 런타임은 `SlotBank`가 단일 소유자이고 번호(1~9)마다 `epoch`, 최신 import `request` 번호, `New` 예약을 가진다. `begin_import`가 `ImportToken { slot, epoch, request, is_new }`를 발급하고 `New`는 빈 번호 중 최저를 예약하며 성공 전에는 파일을 만들지 않는다. 열 번째는 오류다. `finish_import`는 대상 슬롯의 epoch와 최신 request가 모두 같을 때만 적용하고 실패하면 예약을 해제하며 기존 값을 보존한다. 성공해도 활성 슬롯을 바꾸지 않으며 `New`는 만들어진 줄을 사용자가 고른다. 슬롯 선택만 바뀌었다고 다른 슬롯의 유효한 import를 버리지 않지만 삭제·새 가져오기·확정 편집(조건·세트·젬 선택·획득함)은 그 슬롯의 이전 import를 무효화한다. `cancel_import`는 일치하는 request만 취소하고 `New` 예약을 해제하며 화면 닫기·연결 끊김·종료는 화면이 보관한 Task 취소와 함께 부른다. 별도 `view_generation`은 전환·확정 편집·가이드 다시 읽기·표시 막 변경마다 올라 열린 메뉴·붙여넣기·캡처를 무효화한다.
+*   **저장 목적지.** 스냅샷은 `{슬롯 번호, epoch, 바이트}`이고 저장 observer가 그때의 번호로 경로를 계산한다(시작 때 경로를 캡처하지 않는다). 삭제도 같은 `SaveQueue`로 가며 한 worker가 같은 경로의 진행 중 쓰기 → 삭제 → 같은 번호 재생성 쓰기를 순서대로 처리한다. 완료는 경로·세대·epoch를 모두 대조해 오래된 완료가 새 슬롯 표시를 바꾸지 않는다. 삭제는 epoch 증가·예약 취소·대기 스냅샷 취소를 먼저 하며 마지막 슬롯을 지우면 비어 있는 슬롯 1로 돌아간다. 새 형식·읽기 전용 경로는 삭제하지 않는다.
 
 ### 5. 로그 처리
 
@@ -798,7 +824,7 @@ stateDiagram-v2
 | --- | --- |
 | 1 | 대응하지 않는다. 키가 게임으로 간다. |
 | 2, 3 | 캡처 → 보정된 Search-Strings 창을 파일 순서대로 비교 → 첫 일치 창의 목록(항목이 하나면 바로 붙여넣기). 일치가 없으면 아무것도 붙여넣지 않고 "감지 실패" 알림과 직접 고르는 목록을 띄운다. |
-| 4 | 마을, 은신처, `1_3_17_1`에서는 200ms 판정: 길게면 상인 정규식 메뉴, 짧게면 Phase 2 흐름. 그 밖의 지역은 누르는 즉시 Phase 2 흐름. |
+| 4 | 마지막 로그 지역이 마을, 은신처, `1_3_17_1`이면 `omni_long_press_ms`(기본 200ms) 판정: 199ms 뗌은 짧게(Phase 2 흐름), 200ms 도달은 길게(상인 정규식 메뉴). 그 밖의 지역이나 지역 없음은 누르는 즉시 Phase 2 흐름이며 늦은 길게가 없다. 범용 목록 키는 항상 즉시이고 휠 중 omni는 모드 종료만 한다. |
 | 5 | Ctrl+C 보내기와 캡처를 **동시에** 시작한다. 클립보드에 한국어 아이템 글이 오고 젬이면 젬 링크 안내. 아이템이 아니거나 젬이 아니면 화면 분기: 트리 창이면 도식 열기/닫기 → Phase 4의 마을 길게 → Search-Strings. |
 | 6 | 아이템 분기에 Context-menu poedb 버튼을 더한다(R10). |
 
@@ -807,6 +833,7 @@ stateDiagram-v2
 *   Phase 5에서는 Ctrl+C 대기(`copy_wait_ms`, 기본 100ms)와 캡처를 동시에 한다. 순서대로 하면 아이템이 아닐 때마다 Search-Strings가 최대 100ms 늦어진다. Ctrl+C가 캡처 결과에 영향을 주지 않는지는 `[미검증]`이다. Phase 5 실기 점검에서 확인한다.
 *   은신처는 `Id`에 `Hideout`이 들어간 지역이다(Q21).
 *   `1_3_17_1`은 3막 도서관이다(`data/english/[leveltracker] areas.json:278-281`). 시오사에게 젬을 살 때 상인 정규식을 쓸 수 있도록, 원본처럼 이 지역도 길게 누르기 판정에 넣는다(`modules/omni-key.ahk:207-217`, [`research/repo_exile_ui_harvest.md:180`](../../research/repo_exile_ui_harvest.md)).
+*   **프로필 책임(Phase 4).** `core::input::OmniProfile { Immediate, ShortLong }`가 판정 방식이고 `platform`의 훅은 원자 값(`HookHandle::set_omni_profile`)으로 읽는다. 훅은 새 누름 때 바인딩을 고정하므로 누르는 동안 프로필이 바뀌어도 그 누름은 처음 방식으로 끝난다. 지역→프로필 판정(`app/src/omni.rs::omni_profile`)과 활성화는 `app`의 몫이다. 입력은 **마지막 로그 지역**이며 가이드의 표시 단계 지역이나 막이 아니다. 로그의 지역 변경과 게임 연결 직후 저장된 `last_area`로 프로필을 정한다. 짧게(Press)는 기존 화면 감지, 길게는 `MenuEffect::OpenRegex`로 완성된 정규식 메뉴를 연다. 슬롯 화면이나 보정 화면이 열려 있으면 omni를 막는다.
 
 #### 7.2 클립보드 저장과 복원
 
@@ -823,6 +850,7 @@ stateDiagram-v2
 이 순서의 Enter는 실기 확인 전 기준이다. Phase 2에는 Search-Strings, Phase 4에는 상인 정규식에서 Enter 없이 대상 검색과 강조가 적용되는지 각각 확인한다 `[미검증]`. 확인된 기능의 송신 순서에서는 Enter를 뺀다. 두 기능 모두 일반 상태, 채팅 입력이 열린 상태, Ctrl+F가 검색칸에 포커스를 주지 못한 상태를 확인한다. Enter가 필요하면서 채팅 전송을 막을 수 없는 경로는 그 Phase를 통과시키지 않고 소유자가 범위를 다시 정한다. Enter를 켜고 끄는 설정은 만들지 않는다.
 
 *   **Search-Strings 관문 결과(2026-11-11, 소유자)**: 일반 상태에서 Enter 없이 강조가 적용되고, 채팅 입력이 열린 상태에서는 Enter가 문자열을 채팅으로 보냈다. 그래서 Search-Strings 송신 순서에서 Enter를 뺐다(43번). Enter 없는 순서의 채팅·포커스 실패 상태는 다시 확인한다 `[미검증]`. 상인 정규식(Phase 4)은 따로 확인한다.
+*   **Phase 4 구현 상태**: 상인 정규식은 Search-Strings와 같은 `PasteWorker` 순서(Ctrl+F → Delete → Ctrl+V, Enter 없음, 전경 재확인, 조건부 복원)를 쓴다. Enter를 추정으로 다시 넣거나 켜고 끄는 설정을 만들지 않는다. 일반·채팅 열림·Ctrl+F 포커스 실패 세 상태의 실제 결과는 Phase 4 점검표의 [미검증]이다. 채팅 전송이 확인되거나 검색이 되지 않으면 소유자가 범위를 정하기 전에는 Phase 4를 통과시키지 않는다.
 
 *   omni-key 한 번에 붙여넣기는 최대 한 번, 휠 한 칸에 한 번이다. "키 한 번에 동작 한 번"을 넘지 않는다(Q15).
 
@@ -848,12 +876,13 @@ stateDiagram-v2
 #### 9.1 가져오기
 
 *   **입력**: 슬롯 화면의 "클립보드에서 가져오기" 버튼. 글자 입력 칸은 없다.
-*   **pobb.in 링크**: `^https?://pobb\.in/(u/[^/]+/)?([A-Za-z0-9_-]+)/?$`에 맞으면 `https://pobb.in/<id>/raw` 또는 `/u/<이름>/<id>/raw`를 받는다. 이 주소는 pasteofexile README의 Public API에 적혀 있다(커밋 `db72ade`, `README.md:53-63`). README가 요구하는 대로 `User-Agent`에 `Exile-GPUI/<버전> (+<저장소 주소>)`를 넣는다. 시간 제한 10초, 크기 제한 2MiB다. 네트워크는 이때만 쓴다(D25).
+*   **pobb.in 링크**: `^https?://pobb\.in/(u/[^/]+/)?([A-Za-z0-9_-]+)/?$`에 맞으면 `https://pobb.in/<id>/raw` 또는 `/u/<이름>/<id>/raw`를 받는다. 사용자 이름은 한 경로 segment로 인코딩한다. 이 주소는 pasteofexile README의 Public API에 적혀 있다(커밋 `db72ade`, `README.md:53-63`). README는 앱 식별과 연락처를 권하지만 **소유자 결정(2026-11-17)**에 따라 `User-Agent`는 `Exile-GPUI/<버전>`만 보내고 연락처는 넣지 않는다. 이는 문서 권고와 다른 소유자 선택이다. URL처럼 시작하지만 위 패턴과 완전히 맞지 않으면 `InvalidLink`이며 다른 호스트를 요청하지 않는다. 시간 제한 10초, 크기 제한 2MiB다. 네트워크는 이때만 쓴다(D25).
 *   **코드 풀기**: 앞뒤의 ASCII 공백을 지운다. URL-safe base64를 패딩 유무와 상관없이 풀고, 표준 base64도 받는다. zlib을 풀 때 64MiB 제한을 둔다. `<`로 시작하면 XML 원문으로 본다. 제한값은 copilot과 같다(`copilot:crates/pob_import/src/decode.rs:14-101`).
 *   **XML**: `Build`의 직업과 전직, 밴딧, `SkillSet`(제목, 묶음, 사용 여부, 젬), `Spec`(제목, `treeVersion`, `nodes`, `masteryEffects`)을 읽는다. DTD와 사용자 정의 엔티티 확장을 허용하지 않는다.
 *   `SkillSet` 없이 `Skills` 바로 아래 `Skill`만 있는 옛 XML은 v1에서 지원하지 않는다. "옛 PoB 형식은 지원하지 않습니다. 현재 PoB Community에서 다시 내보내 주세요"라는 스킬 세트 없음 오류를 낸다.
 *   **젬 맞추기**: `nameSpec`이 정확히 맞는지 먼저 보고, 다음으로 `nameSpec + " Support"`를 본다. `Royale`이 든 `Id`는 뺀다. 같은 이름이 여럿이면 퀘스트/상인 데이터에 있는 것, 요구 레벨이 낮은 것, `Id`가 사전순으로 앞인 것 순으로 고른다(`copilot:crates/pob_import/src/parse.rs:165-193`, `copilot:crates/content/src/game_data.rs:121-157`).
 *   **오류 종류**: 빈 입력, pobb.in 링크 아님, 네트워크(시간 초과, 연결 실패), 없는 링크(404), 크기 초과, base64(위치), zlib, XML(줄, 열), 스킬 세트 없음. 모르는 젬 이름은 경고 목록으로 보인다. 네트워크 실패에는 "링크에서 코드를 받지 못함, 코드를 직접 붙여넣어 주세요"를 보인다(R8).
+*   **스킬 세트 순서와 고정 픽스처**: SkillSet은 XML에 나온 순서대로 보존하며 id나 제목으로 재정렬하지 않고, 슬롯의 `skill_set_selection[i]`가 같은 위치를 쓴다. 고정 픽스처의 id 순서는 `[6,7,8,4,5,1,3,2,9]`이고 `activeSkillSet` id 1은 위치 5다. G3의 1막 시험은 위치 0(id 6)을 따로 고른다. 활성 id가 없으면 첫 세트를 켜고 알린다. 직업·전직은 `Build` 값을 쓰며 마지막 Spec의 다른 전직으로 덮어쓰지 않는다. 중복 SkillSet id는 위치 있는 XML 오류다.
 
 #### 9.2 `treeVersion` → GGG 태그
 
@@ -958,18 +987,18 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
 | **P0-2 키 훅** | 훅 스레드와 입력 기록만 있는 도구. 게임 전경에서 F4를 50번(각 누름 100ms 미만, 누름 시작 간격 150~250ms), 1.2초 누르기 10번, 0.3초 누르기 10번. 게임 프로세스 권한 확인(Q14). | F4 50회 누락 0, 길게 판정 정확, 권한 확인 | §6 그대로 | 게임이 관리자 권한이면(UIPI 차단) **권한 정책 재검토**: 이 프로그램을 관리자 권한으로 실행할지, 게임을 일반 권한으로 실행할지 소유자가 정한다. 시작 시 권한 확인과 알림은 어느 경우든 둔다. |
 | **P0-3 캡처 4방식** | 방식마다 상인 창과 패시브 트리 창을 보정하고, 각각 20번 열고 닫으며 감지한다. 상인 창은 상인 이름이 아닌 공통 영역(§8)으로 보정하고 다른 상인에서도 맞는지 본다. Windows HDR/Auto HDR 켬과 끔 둘 다 한다. 첫 프레임을 포함한 호출 지연, 세션형 방식의 대기 중 GPU 사용, 오버레이가 섞이는지 잰다. 측정 범위와 방식 채택은 소유자가 정하고, 하지 않은 측정은 결과 문서에 미확인으로 남긴다. | 두 창 각 20회 연속 성공, 지연 50ms 이하인 방식이 하나 이상 | 통과한 방식 중 지연이 가장 짧은 것. 같으면 `WDA_EXCLUDEFROMCAPTURE`가 필요 없는 창 단위 방식(`PrintWindow`, Windows.Graphics.Capture)을 고른다. 화면 단위 방식(`BitBlt`, DXGI)을 고르면 모든 오버레이 창에 `exclude_from_capture`를 켜고, OBS와 Discord 공유에서 오버레이가 사라진다고 README에 적는다. | **기준 완화 또는 대체 캡처**를 소유자가 정한다. 그동안 Phase 2는 직접 고르는 목록과 범용 목록까지만 만들 수 있다. 자동 감지는 D6의 필수 조건이므로 Phase 2는 통과하지 못한다. |
 | **P0-4 표 추출** | `tools/extract tables --patch 3.29.3.4`. 확인용 값 세 개, 1막 전 지역의 `WorldAreas` 한국어 이름과 카카오 로그 "…에 진입했습니다" 이름 대조(Q13). | 확인용 값 세 개, 1막 전 지역 일치 | §2 그대로 | 카카오 `Content.ggpk`를 `poe_data_tools --ggpk`로 읽어 대조한다. Node 추출 단계만 바뀌고, 출력 모양이 다르면 `datapack-build tables`에 입력 변환기를 더한다. |
-| **P0-5 Wiki 받기** | `datapack-build wiki` | 1306행 전부, 젬 95% 이상 맞춤, 나머지는 미해결 보고서 | §2.6 그대로 | 예외 파일을 보강한다. |
+| **P0-5 Wiki 받기** | `datapack-build wiki` | 서버 COUNT와 수집 행 수 일치, `vendor_rewards._ID` 중복 0, 고유 젬 95% 이상 맞춤, 나머지는 미해결 보고서(소유자 승인 2026-11-18. 과거 고정 1306행 기준을 대체) | §2.6 그대로 | 예외 파일을 보강한다. |
 | **P0-6 손 정규식** | R7 규칙으로 만든 영어 젬 정규식 3~4개를 한국어 상인 검색칸에 넣는다. | 대상 젬 전부 강조, 다른 젬 설명문 오탐 없음 | 정규식 생성기는 영어 이름만 쓴다. | 실패한 젬만 한국어 이름을 쓴다. 예외 파일에 "한국어로 검색할 젬" 목록을 두고 생성기가 읽는다. |
 
 ### 12. 상인 정규식(Phase 4)
 
 *   정규식 메뉴는 §3.5의 대상 중 상인 구매로 정했고 현재 표시 단계의 막에서 사기로 한 젬을 모두 모은다. 원본은 현재 표시 단계의 구매 목록으로 만들지만, 이 설계는 같은 막의 구매 검색을 한 메뉴에서 쓰려고 막 전체로 넓힌다. `GemId` 중복을 없앤 뒤 영어 이름을 얻고, 같은 영어 이름도 한 번만 넣는다. 액티브를 보조보다 먼저 놓고, 각 묶음 안에서는 영어 이름 사전순(대소문자 무시)으로 놓는다. 원본(`modules/leveling tracker.ahk:3533-3577`)은 힘, 민첩, 지능, 없음 순서로 묶지만, 이 순서는 강조되는 젬을 바꾸지 않으므로 따르지 않는다(C8). 그래서 젬 속성 데이터가 필요 없다.
 *   이름 변환: 영어 젬 이름의 정규식 특수 문자를 먼저 이스케이프한다. 그 뒤 ` support`는 `.*t`로, 남은 공백은 `.`으로 바꾼다. ` support` 치환은 **대소문자를 가리지 않는다.** 원본은 AHK `StrReplace`의 기본값(대소문자 무시)이라 동작했고, 데이터 팩의 영어 이름은 `… Support`처럼 대문자로 시작하기 때문이다(`modules/leveling tracker.ahk:3570`). 결과 문자열의 대소문자는 이름 그대로 둔다.
-*   P0-6에서 영어 검색이 실패한 젬만 예외 파일의 한국어 검색 목록에 넣는다. 그 젬은 한국어 이름의 정규식 특수 문자를 이스케이프하고 공백도 그대로 쓴다. 영어 보조 젬 축약은 적용하지 않는다. 이 대체 규칙이 카카오 검색칸에서 통하는지는 `[미검증]`이며 실패한 젬의 대체 문자열도 게임에서 확인해야 P0-6을 통과한다.
+*   P0-6에서 영어 검색이 실패한 젬만 예외 파일의 한국어 검색 목록(`[[korean_search_gem]]`)에 넣는다. `tables`가 그 `GemId`를 선택적 팩 파일 `game/regex_ko.json`으로 내보내고 앱은 저장소의 예외 파일이 아니라 이 파일만 읽는다. 그 젬은 한국어 이름의 정규식 특수 문자를 이스케이프하고 공백도 그대로 쓴다. 영어 보조 젬 축약은 적용하지 않는다. 이 대체 규칙이 카카오 검색칸에서 통하는지는 `[미검증]`이다. 현재 예외 파일에는 항목이 없어 배열이 비어 있고, 실패한 젬의 대체 문자열도 게임에서 확인해야 P0-6을 통과한다.
 *   `|`로 이어 붙이다가, 덧붙인 뒤 길이가 246자를 넘으면 새 문자열을 시작한다. 각 문자열은 `^(…)$`로 감싸고 250자 이하다. 젬 이름 하나만으로 246자를 넘으면 오류로 알린다(원본에는 이 처리가 없다).
 *   검사(R11 시험 4): 생성 문자열이 250자 이하인지, 대상 영어 이름이 모두 맞는지, 데이터 팩의 다른 젬 영어 이름은 맞지 않는지 확인한다.
-*   Phase 4에는 고정 PoB의 1막 구매 대상 전체를 실제 상인 검색칸에서 확인한다. 모든 대상이 강조되고 다른 젬의 이름·설명 때문에 오탐하지 않아야 한다(G3). 설명문을 새 데이터 팩 표로 추출하지는 않는다.
-*   메뉴: 문자열이 여럿이면 붙여넣은 뒤 휠 넘기기 모드에 들어간다(§6.4).
+*   Phase 4에는 고정 PoB의 1막 구매 대상 전체를 실제 상인 검색칸에서 확인한다. 모든 대상이 강조되고 다른 젬의 이름·설명 때문에 오탐하지 않아야 한다(G3). 설명문을 새 데이터 팩 표로 추출하지는 않는다. 자동 시험은 영어 이름 정규식이 대상 영어 이름에 맞고 데이터 팩의 다른 젬 영어 이름에 맞지 않는지만 보며, 한국어 검색칸의 설명문 오탐은 게임에서만 확인된다.
+*   메뉴: 현재 **표시 페이지의 막**(마지막 로그 지역이 아님)에서 사기로 한 젬을 모은다. 대상이 없으면 설명과 비활성 붙여넣기 버튼만 보이며 자동으로 붙여넣지 않는다. 문자열이 여럿이면 붙여넣은 뒤 휠 넘기기 모드에 들어간다(§6.4). 휠 세션은 메뉴를 고른 시점의 `Entry` 스냅샷(`Arc<PasteSelection>`) 하나를 소유하며 `search_strings.toml`이나 가짜 목록 id에 끼워 넣지 않고 휠마다 목록을 복제하지 않는다. 사용자 검색 목록 다시 읽기, 슬롯·조건·세트·표시 막·획득함 변경, 전경 상실·연결 끊김은 메뉴·대기 중 붙여넣기·휠을 끝내며 이미 지운 요청의 늦은 `Done`이 휠을 되살리지 않는다.
 
 ### 13. Phase별 구성
 
@@ -980,8 +1009,8 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
 | 0 | 좌표 변환, 입력 상태 기계, 설정(단축키) | 창, 게임 찾기, 권한, 훅 | 오버레이 시험 | 표 추출 시험(Node) |
 | 1 | 데이터 팩 읽기, 로그 해석, 가이드 읽기와 16조합 검사, 자리표시(이름만 한국어로), 진행, 재생 | 훅 스레드, 로그 파일 읽기 | 가이드 패널, 디버그, 알림, 알림 영역 아이콘 | 이름 사전, 게임 퀘스트 보상 파일, `convert-route`, `pack`, `check`, `replay`, 로그 익명화 |
 | 2 | 화면 비교, Search-Strings 목록 | 캡처 4방식 비교(시작 때 P0-3) 뒤 고른 방식, 클립보드, SendInput, 마우스 훅 | 목록, 보정 화면 | 없음 |
-| 3 | 조사 규칙, 사용자 사본·원본 변경 판정 | 없음 | 원본 변경 알림·두 버튼, 가이드·Search-Strings 다시 읽기, `guide copy/reset`·`id` 명령 | `convert-route` 차이를 참고한 한국어 문장 직접 작성(1막 초안 소유자 확인 대기), Exile-UI 힌트 옮기기는 사람의 작업 |
-| 4 | PoB 해석, PoB 조건, 젬 획득처, 정규식, 슬롯 | 없음 | 슬롯 화면, 정규식 메뉴, pobb.in 받기 | 상인 판매(시작 때 P0-5 Wiki 받기) |
+| 3 | 조사 규칙, 사용자 사본·원본 변경 판정 | 없음 | 원본 변경 알림·두 버튼, 가이드·Search-Strings 다시 읽기, `guide copy/reset`·`id` 명령 | `convert-route` 차이를 참고한 한국어 문장 직접 작성(1~10막 파일 한국어화 반영, 소유자 확인·게임 판정은 별도 대기), Exile-UI 힌트 옮기기는 사람의 작업 |
+| 4 | PoB 해석, PoB 조건, 젬 획득처, 정규식, 슬롯(형식 2·Skip·선택 위치), `OmniProfile` | 지역별 omni 프로필(`set_omni_profile`, 짧게/길게 판정) | 슬롯 화면과 요청 수명·저장 목적지, 정규식 메뉴, pobb.in 받기, 스냅샷 붙여넣기 휠, 지역별 omni 연결 | 상인 판매(시작 때 P0-5 Wiki 받기), 선택적 `game/regex_ko.json` 전달, 상인 자료 포장·고지 |
 | 5 | 트리 집합과 위치, 아이템 글 해석 | Ctrl+C 복사 | 트리 도식, 젬 링크 안내 | 트리 데이터 |
 | 6(v1 이후) | poedb 주소 만들기 | 두 번째 Ctrl+C 확인 | Context-menu, 앱 내 편집기(`text_area.rs`), 통합 설정 | 없음 |
 
@@ -1193,9 +1222,11 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
 | 0 | 1~3, 5, 6, 7, 8, 12, 13, 27, 33~38, 40, 41, 46, 48, 49(최소 `main.rs`와 `lib.rs`), 51, 65, 77~79, 86 | §11의 Phase 0 시험 네 개(P0-1, P0-2, P0-4, P0-6) 결과를 `docs/phase0-results.md`에 적고, 분기를 정한다. 그 분기에 맞춰 Phase 1의 파일 계획을 갱신한다. |
 | 1 | 4, 9~11, 14(`calibration.rs` 제외), 16~21(21은 `placeholder.rs`만), 23, 24, 26, 31·32(Phase 1 몫), 39, 49(GUI 시작), 50, 52~54, 57, 58, 66, 68, 69, 72, 74~76(76은 Phase 1 몫), 80~84, 87 | 성공 기준 1, 2 |
 | 2 | 시작 때 P0-3(44의 네 방식, 47). 그 뒤 14(`calibration.rs`), 15, 25, 31·32(Phase 2 몫), 42, 43, 45, 55, 59 | P0-3 결과를 `docs/phase0-results.md`에 더하고, 성공 기준 4 |
-| 3 | 19(사용자 사본), 21(`particle.rs`), 31(Phase 3 몫), 49(`cli.rs`), 56, 58(알림 버튼), 84(한국어 문장 직접 작성). 22·60·73·85는 삭제(2026-11-17) | 성공 기준 5와 G10. 한국어화 1막 초안은 소유자 확인 대기이며, 게임 점검 뒤 `docs/phase3-results.md`에 판정 |
-| 4 | 시작 때 P0-5(70). 그 뒤 29, 30(`acquire`, `regex`), 31·32(Phase 4 몫), 61~63, 76(Phase 4 몫) | P0-5 결과를 `docs/phase0-results.md`에 더하고, 성공 기준 3, 7, 8 |
+| 3 | 19(사용자 사본), 21(`particle.rs`), 31(Phase 3 몫), 49(`cli.rs`), 56, 58(알림 버튼), 84(한국어 문장 직접 작성). 22·60·73·85는 삭제(2026-11-17) | 성공 기준 5와 G10. 1~10막 한국어 파일은 반영됐고 소유자의 용어·말투 확인과 게임 점검은 별도 대기다. 판정 유예(소유자, 2026-11-17)로 `docs/phase3-results.md`는 아직 쓰지 않는다 |
+| 4 | 시작 때 P0-5(70). 그 뒤 29, 30(`acquire`, `regex`), 31·32(Phase 4 몫), 38·50·52·53·55(Phase 4 몫), 61~63, 75(상인 자료 포장), 76(Phase 4 몫) | P0-5 결과를 `docs/phase0-results.md`에 더하고(승인된 COUNT 기준), 성공 기준 3, 7, 8과 G9의 상인 자료 분리·고지, G11. 구현, 자동 검사, 게임 판정은 따로 기록하며 종료 판정은 소유자 실기 뒤 `docs/phase4-results.md`에 쓴다 |
 | 5 | 28, 30(`tree`), 31·32(Phase 5 몫), 64, 71 | 성공 기준 6 |
+
+**판정 구분(소유자, 2026-11-17).** Phase 2B·3 게임 판정은 유예를 승인했다. 유예 범위는 `docs/ingame-checklist.md`의 Phase 2B 점검 전체, 2B의 저장 화면 픽스처(계획 Task 5), Phase 3 게임 점검, `docs/phase2-results.md`·`docs/phase3-results.md` 작성이다. 이 항목들은 계속 [미검증]이며 통과로 고쳐 적지 않는다. Phase 4는 세 가지를 따로 기록한다. (1) 구현: 코드·시험·문서가 승인 계약을 반영했는지, (2) 자동 검사: 각 명령의 종료 코드와 실패 이름(알려진 HDR 단독 실패도 숨기지 않으며 ignore로 바꾸지 않는다), (3) 게임 판정: 소유자가 `docs/ingame-checklist.md`의 Phase 4 절을 채우고 `docs/phase4-results.md`에 종료를 판정한다. 자동 시험·정적 확인·합성 자료는 실제 게임 전경·성능·한국어 검색 결과의 증거가 아니다. `acquire/expected.json`과 `oracle-notes.txt`는 "에이전트 대조, 소유자 검토 대기" 상태이며 소유자가 검토하기 전에는 소유자 검토를 거친 기대값으로 부르지 않는다.
 
 파일 번호는 아래 목록 번호다. **각 Phase가 끝나면 `cargo build --workspace`와 그 Phase까지 만든 시험이 모두 통과해야 한다.** 그래서 파일은 그 파일을 쓰는 첫 Phase에 만들고, 뒤 Phase에서 넓히는 함수·인자·하위 명령은 항목 본문에 "(Phase N에서 추가)"로 적는다. `lib.rs`와 `main.rs`의 모듈·하위 명령 선언도 그 모듈이 생기는 Phase에 더한다.
 
@@ -1298,6 +1329,7 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
 ##### 14. `crates/core/src/state/mod.rs`, `app_state.rs`, `slot.rs`, `calibration.rs`, `guide_copies.rs`, `store.rs` (Create)
 
 *   **Proposed Changes**: §4의 JSON 타입들(`format_version` 포함)과 `store.rs`의 `save_atomic(path, &T)`, `update_atomic(path, f: impl FnOnce(&mut T))`(다시 읽고 바꾼 뒤 `save_atomic`, §4의 여러 프로세스 쓰기용), `load_or_default(path) -> Loaded<T> { value: T, writable: bool, notices: Vec<Notice> }`(깨진 파일은 `.broken-<시각>`으로 옮김). `save_atomic`은 같은 폴더의 `<파일>.tmp`에 쓰고 `sync_all`한 뒤 `std::fs::rename`으로 바꾼다. Windows에서 `rename`은 `MoveFileExW(MOVEFILE_REPLACE_EXISTING)`이다. 이렇게 하면 `core`에서 Win32를 직접 부르지 않는다. 새 형식은 `writable = false`이고, 없는 파일과 깨진 JSON의 기본 상태는 `true`다. `Notice { file: PathBuf, message: String }`를 정의한다. 저장·삭제 호출부는 먼저 `writable`을 검사한다. 슬롯은 1~9번만 허용한다. `calibration.rs`는 `CalibrationFile { format_version: u32, entries: Vec<CalibrationEntry> }`인 `calibration.json`의 파일 타입이고 Phase 2에 만든다. `saved_at`은 UTC RFC 3339 문자열이다. 슬롯 JSON에는 PoB 해석 결과를 쓰지 않고 §4의 받은 본문만 저장한다.
+*   **구현(Phase 4)**: `slot.rs`는 `SLOT_FORMAT = 2`와 `Versioned::SUPPORTED_FORMAT`(기존 상태 파일은 1, 슬롯만 2), `GemChoice { Act(u8), Skip }`, `initial_skill_selection(pob) -> Vec<bool>`(active id의 문서 위치 하나), `validate_skill_selection(selection, pob)`(길이만 검사, 전부 false 허용)을 가진다. 형식 1 파일은 읽을 때만 메모리에서 2로 변환하고 쓰지 않으며 정상 저장 때 2로 기록한다. 형식 3 이상은 typed 역직렬화 전에 원문을 보존한 읽기 전용으로 두고 저장·삭제하지 않는다. `GemChoice`의 `act`·`skip` 동시 사용이나 중복 키는 거부한다.
 *   **왜**: Q6 결정(기계 상태 JSON)과 슬롯 결정.
 
 ##### 15. `crates/core/src/search_strings.rs` (Create)
@@ -1327,7 +1359,7 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
 
 ##### 20. `crates/core/src/guide/view.rs` (Create)
 
-*   **Proposed Changes**: `visible_steps(guide, conditions) -> Vec<VisibleStep>`(Phase 1). 조건으로 거른다. Phase 4에서 `build: Option<&BuildPlan>` 인자를 더하고, PoB 조건(§3.5)의 숨김, 건너뜀 표시, 보상 선택과 구매 안내를 하위 줄로 넣는다. 이 하위 줄은 독립 `VisibleStep`이 아니다. `VisibleStep<'a> { act: u8, section_id: &'a str, step: &'a Step, skipped: bool }`를 정의한다. 본문은 원본 단계를 참조한다. Phase 4에만 획득 안내 하위 줄 참조를 더한다. 숨긴 단계는 목록에 없고 건너뜀 표시는 목록에 남는다.
+*   **Proposed Changes**: `visible_steps<'a>(guide: &'a Guide, conditions: &Conditions, build: Option<&'a BuildPlan>) -> Vec<VisibleStep<'a>>`. 조건으로 거르고, `build`가 있으면 PoB 조건(§3.5)의 숨김과 건너뜀을 적용한다. `VisibleStep<'a> { act, section_id, step, skipped, build }`는 `Copy`이고 `acquisition_lines(&self) -> impl Iterator<Item = &'a AcquireLine>`이 `reward_offers`를 `lines_by_offer`에 대응시켜 보상·구매 하위 줄을 참조로 순회한다(독립 `VisibleStep`·새 단계 `Id`·단계별 벡터 할당 없음). `validate_acquire_anchors(guide, build) -> Vec<String>`은 선택 획득처의 offer가 가이드에 없으면 게임 `Id`만 담은 진단을 낸다. `build`가 `None`이면 PoB 없는 기존 16조건 목록과 같다. 숨긴 단계는 목록에 없고 건너뜀 표시는 목록에 남는다.
 *   **왜**: 진행 모델과 화면이 같은 목록과 같은 페이지 묶음(§3.8)을 쓴다. 그래야 "짧게 N번 = 페이지 N개"(성공 기준 2(a))가 성립한다.
 
 ##### 21. `crates/core/src/guide/placeholder.rs`, `particle.rs` (Create)
@@ -1378,14 +1410,14 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
 
 ##### 29. `crates/core/src/pob/mod.rs`, `decode.rs`, `xml.rs`, `gems.rs`, `link.rs` (Create, Phase 4)
 
-*   **Proposed Changes**: `link.rs`: `parse_pobbin(&str) -> Option<PobbinRef { user: Option<String>, id }>`, `raw_url(&PobbinRef) -> String`. `decode.rs`: §9.1의 공백 제거, base64(URL-safe와 표준, 패딩 유무), zlib(64MiB 제한), 원시 XML, 입력 2MiB 제한. `xml.rs`: §9.1의 XML 읽기와 DTD·사용자 정의 엔티티 확장 금지 정책. `gems.rs`: §9.1 젬 맞추기. 오류는 §9.1 목록의 `PobError` 열거형이다. HTTP 오류·시간 제한·본문 크기 제한의 변환은 62번을 따른다. 슬롯을 읽을 때도 저장된 본문을 같은 해석 경로로 처리한다.
+*   **Proposed Changes**: `link.rs`: `parse_pobbin(&str) -> Option<PobbinRef { user: Option<String>, id }>`, `raw_url(&PobbinRef) -> String`. `decode.rs`: `decode(input: &str) -> Result<Vec<u8>, PobError>`. §9.1의 입력 2MiB 제한(바깥 ASCII 공백을 지우기 전 크기), 바깥 ASCII 공백 제거, base64(URL-safe와 표준, 패딩 유무), zlib(64MiB+1까지만 읽어 초과는 `TooLarge`), 원시 XML(지운 안쪽 바이트를 다시 직렬화하지 않음). base64 위치는 원래 입력의 바이트 위치다. `xml.rs`: `parse_xml(xml: &[u8], pack: &DataPack) -> Result<Pob, PobError>`. 필요한 필드만 스트리밍으로 읽고 DTD와 사용자 정의 엔티티는 무시하는 하위 트리 안에서도 거부하며 `Import`·`Items`·`Notes` 하위 트리는 건너뛰고 Import 값은 결과에 저장하지 않는다. 선언 앞의 공백·주석은 잘못된 XML이다. `gems.rs`: `resolve(name_spec, pack) -> Option<GemId>`는 이름 정확 일치 → `nameSpec + " Support"` 순으로 찾고 Royale을 제외한 뒤 보상/판매 포함 → 낮은 요구 레벨 → `Id` 순으로 고른다. `mod.rs`: `parse(raw, pack) -> Result<Pob, PobError>`, `Pob { class, ascendancy, bandit, active_skill_set, skill_sets, active_spec, specs, warnings }`, `Pob::active_skill_set_index()`, `PobError { Empty, InvalidLink, Network(NetworkFailure { Timeout, Transport, Http(u16) }), NotFound, TooLarge { limit }, Base64 { offset }, Zlib, Xml { line, column, message }, NoSkillSet }`. 오류 표시에 raw·XML 조각·개인 URL을 넣지 않는다. 슬롯을 읽을 때도 저장된 본문을 같은 해석 경로로 처리한다.
 *   **왜**: D25와 성공 기준 8. 네트워크 요청은 `app`이 한다(62번).
 
 ##### 30. `crates/core/src/acquire.rs`, `regex.rs`, `tree/mod.rs`, `tree/data.rs`, `tree/version.rs`, `tree/sets.rs`, `tree/layout.rs` (Create, Phase 4~5)
 
 *   **Proposed Changes**:
-    *   `acquire.rs`: `plan(slot, datapack) -> BuildPlan`. 젬별 후보(퀘스트 보상, 상인 판매), 기본 선택(가장 이른 막, 같으면 퀘스트 보상), 사용자 선택 반영, `Availability { Yes, No, Unknown }`을 만든다(§2.3, §3.5).
-    *   `regex.rs`: `vendor_regex(gems, datapack) -> Result<Vec<String>, RegexError>`(§12).
+    *   `acquire.rs`: `plan(slot: &SlotState, pob: &Pob, pack: &DataPack) -> BuildPlan`. `SlotState`는 영속 자료, `Pob`는 파생 해석, `BuildPlan`은 선택과 팩에서 계산한 안내이며 원문을 매번 해석하지 않는다. `BuildPlan { gems: BTreeMap<GemId, GemPlan>, lines_by_offer: BTreeMap<OfferId, Vec<AcquireLine>> }`, `GemPlan { gem, candidates: Vec<Candidate>, selected: Option<Candidate>, availability, skipped, acquired }`, `Candidate { source, act, offer: Option<OfferId>, quest, npc }`, `Availability { Yes, No, Unknown }`, `Source { Quest, Vendor, Unknown }`, `BuildPlan::vendor_targets(act) -> Vec<GemId>`(그 막에서 사기로 한 미획득·비Skip 젬, 중복 없음). 정렬·offer 용량·Skip/acquired 제외·고른 막 규칙은 §3.5다.
+    *   `regex.rs`: `vendor_regex(gems: &[GemId], pack: &DataPack) -> Result<Vec<String>, RegexError>`(§12). `RegexError { MissingGem(GemId), NameTooLong(GemId) }`. 본문은 246자 이하, 전체는 250자 이하이고 빈 입력은 빈 목록이다.
     *   `tree/data.rs`: GGG `data.json`에서 쓰는 필드만 읽는 타입.
     *   `tree/version.rs`: `resolve(tree_version, index) -> Result<TreeRef, TreeVersionError>`(§9.2).
     *   `tree/sets.rs`: `diff(prev, cur, data) -> TreeDiff { keep, add, remove, ascendancy_views }`(§9.3).
@@ -1406,9 +1438,10 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
     *   `guide_sources.rs`(Phase 1, Phase 3에 넓힘): §3.7 읽는 순서(`guide_dir`가 있으면 그것만, 사본, 데이터 팩), 사본을 만들거나 지운 뒤 같은 파일의 읽는 곳이 바뀜.
     *   `translation.rs` 시험 계획은 삭제(소유자, 2026-11-17, §3.4).
     *   `particle.rs`(Phase 3): 받침 있음/없음, ㄹ과 `으로`, 숫자, 라틴 문자, 끝 괄호, 조사 없는 자리표시와 이름·조사의 실제 렌더링(성공 기준 5).
-    *   `regex_gen.rs`(Phase 4): 250자 이하, 대상 영어 이름이 모두 맞음, 데이터 팩의 다른 젬 이름은 맞지 않음(R11 시험 4). 특수 문자가 든 이름과 한국어 대체 목록도 같은 길이·대상 일치·다른 젬 비일치 검사를 한다. 획득함·비활성 묶음 제외, 서로 다른 묶음의 같은 젬 중복 제거, 이름순의 결정적 출력을 검사한다.
-    *   `pob_import.rs`(Phase 4): 성공 기준 8의 픽스처 목록(pobb.in 링크 해석까지, 네트워크 없음).
-    *   `acquire.rs`(Phase 4): 고정 PoB 픽스처와 직업에 대해 보상/구매/미상 안내(성공 기준 7). 구매 젬이 여럿이어도 독립 단계가 늘지 않고, 구매 안내 변경만으로 진행 위치가 사라지지 않는지 확인한다.
+    *   `regex_gen.rs`(Phase 4): 250자 이하, 대상 영어 이름이 모두 맞음, 데이터 팩의 다른 젬 이름은 맞지 않음(R11 시험 4). 특수 문자가 든 이름과 한국어 대체 목록(선택 `regex_ko`)도 같은 길이·대상 일치·다른 젬 비일치 검사를 한다. 획득함·비활성 묶음 제외, 서로 다른 묶음의 같은 젬 중복 제거, 이름순의 결정적 출력을 검사한다.
+    *   `pob_import.rs`(Phase 4): 성공 기준 8의 픽스처 목록(pobb.in 링크 해석까지, 네트워크 없음). 입력·압축 해제 제한의 정확한 경계와 +1, 문서 순서 SkillSet, 활성 id의 위치, DTD·사용자 정의 엔티티 거부, 이름 대응 사례를 검사한다. `pob_fixture.rs`는 정제 픽스처의 계약(Import 요소 없음, 9세트·9Spec, 해시, 네 변형이 같은 XML 바이트)을 검사한다.
+    *   `acquire.rs`(Phase 4): 고정 PoB 픽스처와 직업에 대해 보상/구매/미상 안내(성공 기준 7). 구매 젬이 여럿이어도 독립 단계가 늘지 않고, 구매 안내 변경만으로 진행 위치가 사라지지 않는지 확인한다. 개별 젬 `enabled`·offer 충돌·Skip·acquired·고른 막 규칙과 사람이 쓴 기대값과의 대조를 포함한다.
+    *   `slot_choices.rs`(Phase 4): 슬롯 형식 1→2 변환, `GemChoice` 직렬화와 거부 사례, 새 형식 보존, 선택 위치 함수. `http_identity.rs`: UA가 `Exile-GPUI/<버전>`뿐이고 빈 버전·제어 문자를 네트워크 호출 전에 거부한다. `guide_view.rs`: 구매·보상 하위 줄, 숨김·건너뜀, 단계·페이지 수 불변.
     *   `tree_sets.rs`(Phase 5): 픽스처 두 트리 스펙의 유지/추가/제거 집합, 클러스터 제외, 전직 분리(성공 기준 6 앞부분).
     *   `detect.rs`(Phase 2): 고른 캡처 방식의 저장 화면에서 기준 이미지가 맞고, 다른 창 화면에서는 맞지 않는다(R11 시험 7).
     *   `geometry.rs`(Phase 0): 배율 왕복·음수 좌표·클라이언트 안 맞춤.
@@ -1424,9 +1457,10 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
 *   **Proposed Changes**:
     *   `datapack-mini/`(Phase 1): 시험용 작은 데이터 팩(1~2막 지역, 젬 30개 안팎, 보상 묶음 몇 개). 실제 추출 결과에서 잘라 만들고, `meta.json`을 함께 둔다.
     *   `logs/`(Phase 1): `datapack-build anonymize-log`로 만든 장면(1막 시작부터 마을 왕복, 재진입, 2막 진입)과 합성 자료(`partial_line.txt`, `rotate_a.txt`/`rotate_b.txt`, `truncate.txt`).
-    *   `pob/`(Phase 4): 고정 PoB 픽스처. 유지관리자가 PoB Community로 Witch(Elementalist) 빌드를 만든다. 스킬 세트 2개, 트리 스펙 3개 이상, 1막 상인 구매 젬이 있어야 한다. 이 빌드를 `fixed_build.xml`로 두고, 여기서 코드 변형을 만든다: `urlsafe_padded.txt`, `urlsafe_unpadded.txt`, `standard_padded.txt`, `standard_unpadded.txt`, `with_whitespace.txt`, `corrupt_base64.txt`, `corrupt_zlib.txt`, `pobbin_links.txt`. 정상 네 base64 변형은 모두 같은 `fixed_build.xml` 바이트를 인코딩한 것이다. 기대값은 디코더 실행 결과에서 만들지 않는다.
+    *   `pob/`(Phase 4): 고정 PoB 픽스처. 소유자가 제공한 Witch/Elementalist 92 빌드(스킬 세트 9, 트리 스펙 9, 활성 SkillSet id 1)에서 `<Import>` 요소 전체를 제거해 `fixed_build.xml`로 두고 코드 변형을 만든다: `urlsafe_padded.txt`, `urlsafe_unpadded.txt`, `standard_padded.txt`, `standard_unpadded.txt`, `with_whitespace.txt`, `corrupt_base64.txt`, `corrupt_zlib.txt`, `pobbin_links.txt`, `manifest.json`(출처 표지, 정제본 해시, 직업·전직·레벨, SkillSet id 순서, 활성 id, Spec 수). 정상 네 base64 변형은 모두 같은 정제 `fixed_build.xml` 바이트를 인코딩한 것이다. `with_whitespace.txt`의 CR/LF/TAB은 의도한 시험 바이트다. 기대값은 디코더 실행 결과에서 만들지 않는다.
     *   `tree/`(Phase 5): GGG 3.29.1 `data.json`에서 픽스처 노드를 포함하도록 자른 파일과 기대 집합 `expected_sets.json`.
     *   `expected_sets.json`은 `{keep: number[], add: number[], remove: number[], ascendancy_views: object}`다. 유지관리자가 고정 PoB의 두 `Spec.nodes`와 특화 선택을 직접 대조해 오름차순 목록으로 쓰고, 사용한 노드 번호와 계산 근거를 같은 픽스처 주석 자료에 남긴다. 대상 `diff` 함수로 만들지 않는다. `acquire/expected.json`은 `[{gem, source, act, offer, npc, availability}]`다. `source`는 `quest`, `vendor`, `unknown`이고 없는 값은 `null`이다. 고정 직업과 데이터 팩의 보상/판매 행을 사람이 대조해 쓴다.
+    *   `acquire/expected.json`·`oracle-notes.txt`(Phase 4): 에이전트가 XML과 게임/Wiki 표의 행을 직접 대조해 쓴 값(첫 세트, acquired 없음, 선택 덮어쓰기 없음)이며 **에이전트 대조, 소유자 검토 대기** 상태다. 소유자 검토 전에는 소유자가 확인한 기대값으로 쓰지 않는다. vendor 후보의 `offer`는 null이고 quest 후보에만 실제 offer를 쓰며 `availability`는 소문자 `yes/no/unknown`이다. 첫 세트의 한 젬은 개별 `Gem.enabled = false`라 대상에서 빠져 대상은 11개(quest 5, vendor 6)다.
     *   `capture/`(Phase 2): P0-3에서 고른 방식으로 저장한 화면(상인 창, 패시브 트리, 감지 대상이 아닌 화면)과 기준 이미지.
     *   `guide/`(Phase 1): 정상 파일 하나와, 오류 종류마다 하나씩 만든 파일.
 *   **왜**: 시험을 결정적으로, 다른 시험과 독립적으로 돌린다. 실명이 든 원본 로그는 저장소에 넣지 않는다(R6).
@@ -1476,6 +1510,7 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
 *   **Proposed Changes**:
     *   `HookThread::start(target: GameTarget { pid, hwnd }, tables: [Bindings; 3]) -> (HookHandle, async_channel::Receiver<HookEvent>)`. `HookEvent`는 `Action(Action)`, `Foreground(bool)`, `Mouse(MouseEvent)`, `ModeEnded`, `Record(InputRecord)`(디버그 패널이 켜져 있을 때만)이다. 채널은 `async_channel::bounded(1024)`다.
     *   `HookHandle`: `set_mode(Mode)`(원자 변수), `set_mouse_hook(bool)`과 `set_debug(bool)`(스레드 메시지), 통계 읽기(마지막 이벤트 시각, 넘침 횟수, 다시 건 횟수). `stop()`은 종료 메시지를 보내며, 별도 종료 핸들로 완료를 기다린다. `set_omni_profile(Immediate | ShortLong)`은 원자 값으로 판정 방식을 바꾼다. UI는 마지막 지역이 바뀔 때 마을·은신처·`1_3_17_1`이면 `ShortLong`, 나머지는 `Immediate`로 정한다(Phase 4부터). 누르는 중에는 누를 때의 프로필을 유지한다. Phase 2~3은 항상 `Immediate`다. Phase 5는 omni-key 누름을 즉시 UI에 보내 복사와 캡처를 시작하고, 특별 지역의 짧게/길게 결과는 같은 누름의 후속 결과로 보낸다.
+    *   **구현(Phase 4)**: `core::input::OmniProfile`, `Dispatcher::on_key(ev, game_foreground, mode, profile) -> Option<Verdict>`, `HookHandle::set_omni_profile`(원자 값). 새 누름 때만 `BindingKind`을 고정하고(`ShortLong`은 휠 모드가 아닐 때만) 누르는 동안의 프로필·모드 변경은 그 누름에 영향이 없다. omni `KeyMachine`은 처음에 하나 미리 만들고 콜백에서 할당하지 않는다. 휠 모드 진입 이력을 보존해 마감 타이머와 뗌 모두 대기 중인 길게를 취소한다. `omni_long_press_ms`(기본 200ms): 199ms 뗌은 짧게, 200ms 도달은 길게 한 번이다. 지역 판정은 `platform`이 아니라 `app/src/omni.rs`가 한다.
     *   스레드 안: 키보드 콜백, 키별 `core::input::KeyMachine`, 마감 타이머, 마우스 콜백(모드별 버튼과 휠 막기, 화면 좌표 전달), 전경 WinEvent 콜백, 전경 바뀜과 훅 다시 걸기 때 모든 상태 기계 `reset()`. 우선순위 요청과 무이벤트 재설치 타이머도 §6.1에 따른다. 입력 모드의 종료 판정과 휠 모드 무입력 타이머도 이 스레드가 맡는다(§6.4).
     *   키보드 콜백은 할당하지 않고 아래 순서로만 처리한다. 전체를 `catch_unwind`로 감싸고, 패닉이 나면 키를 게임에 전달한다.
         1.  `LLKHF_INJECTED`이면서 `dwExtraInfo`가 우리 표시(`0x45475549`)이면 게임에 전달하고 기록하지 않는다. 다른 프로그램(PowerToys 등)이 보낸 키는 걸러 내지 않는다.
@@ -1550,7 +1585,7 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
 
 ##### 50. `crates/app/src/app.rs` (Create)
 
-*   **Proposed Changes**: 시작 순서: 단일 실행 확인(이미 실행 중이면 알리고 끝냄, §13) → DPI → 로그 파일 → 설정 읽기 → 데이터 팩 읽기(실패하면 오류를 알리고 GUI 시작을 중단함) → 가이드 읽기와 검사 → 상태와 활성 슬롯 → 게임 찾기와 권한 확인 → 설정으로 세 입력 대응표 만들기 → 훅 스레드와 로그 스레드 시작 → 창 만들기 → 알림 영역 아이콘. 아무 슬롯 파일도 없으면 PoB 없는 슬롯 1을 만들고 활성화한다. 조건은 `bandit = none`, `league_start = true`, `library = false`, 캐릭터명은 빈 문자열이고 진행은 그 조건에서 보이는 첫 단계다. 새 형식 파일 때문에 읽지 못한 경우는 파일이 없는 경우로 보지 않는다(§4, 14번). Phase 1~3은 이 슬롯으로 진행하고 조건 조작은 Phase 4 슬롯 화면에 더한다. 게임 연결은 `Waiting`, `Attached` 두 상태다. `Waiting`에서는 게임 관련 창을 숨기고 3초마다 찾는다. 게임을 찾은 뒤 pid·HWND·경로·권한·클라이언트 사각형·배율을 얻고, 로그 경로를 정해 훅과 로그 스레드를 시작한 다음 `Attached`로 간다. 게임이 없으면 이 두 스레드를 시작하지 않는다. 연결 중에는 UI 타이머가 250ms마다 프로세스와 창의 유효성, 물리 클라이언트 사각형과 배율을 확인한다. 바뀐 사각형에는 저장 위치를 다시 맞춰 배치하고 배율이 바뀌면 보정을 무효로 표시한다. 게임이 끝났거나 HWND의 pid가 달라지면 입력 모드와 상태 기계를 초기화하고 창을 숨긴다. 훅·로그 스레드에 종료를 요청하고 종료 결과를 UI 밖에서 기다린 뒤 `Waiting`으로 돌아간다. 슬롯 진행은 지우지 않는다. 다시 찾은 게임에는 같은 연결 절차를 새로 적용한다. HTTP 클라이언트는 `gpui_platform::application()`에 `with_http_client(Arc::new(ReqwestClient::user_agent(<UA>)?))`로 등록한다. 등록하지 않으면 GPUI 기본값 `NullHttpClient`가 모든 요청을 실패시킨다(`zed:crates/gpui/src/app.rs:179`, `:215-220`, `:3212-3225`). `ReqwestClient::user_agent`는 UA를 모든 요청의 기본 헤더로 넣는다(`zed:crates/reqwest_client/src/reqwest_client.rs:59-64`).
+*   **Proposed Changes**: 시작 순서: 단일 실행 확인(이미 실행 중이면 알리고 끝냄, §13) → DPI → 로그 파일 → 설정 읽기 → 데이터 팩 읽기(실패하면 오류를 알리고 GUI 시작을 중단함) → 가이드 읽기와 검사 → 상태와 활성 슬롯 → 게임 찾기와 권한 확인 → 설정으로 세 입력 대응표 만들기 → 훅 스레드와 로그 스레드 시작 → 창 만들기 → 알림 영역 아이콘. 아무 슬롯 파일도 없으면 PoB 없는 슬롯 1을 만들고 활성화한다. 조건은 `bandit = none`, `league_start = true`, `library = false`, 캐릭터명은 빈 문자열이고 진행은 그 조건에서 보이는 첫 단계다. 새 형식 파일 때문에 읽지 못한 경우는 파일이 없는 경우로 보지 않는다(§4, 14번). Phase 1~3은 이 슬롯으로 진행하고 조건 조작은 Phase 4 슬롯 화면에 더한다. 게임 연결은 `Waiting`, `Attached` 두 상태다. `Waiting`에서는 게임 관련 창을 숨기고 3초마다 찾는다. 게임을 찾은 뒤 pid·HWND·경로·권한·클라이언트 사각형·배율을 얻고, 로그 경로를 정해 훅과 로그 스레드를 시작한 다음 `Attached`로 간다. 게임이 없으면 이 두 스레드를 시작하지 않는다. 연결 중에는 UI 타이머가 250ms마다 프로세스와 창의 유효성, 물리 클라이언트 사각형과 배율을 확인한다. 바뀐 사각형에는 저장 위치를 다시 맞춰 배치하고 배율이 바뀌면 보정을 무효로 표시한다. 게임이 끝났거나 HWND의 pid가 달라지면 입력 모드와 상태 기계를 초기화하고 창을 숨긴다. 훅·로그 스레드에 종료를 요청하고 종료 결과를 UI 밖에서 기다린 뒤 `Waiting`으로 돌아간다. 슬롯 진행은 지우지 않는다. 다시 찾은 게임에는 같은 연결 절차를 새로 적용한다. HTTP 클라이언트는 시작 코드가 `ReqwestClient::proxy_and_user_agent(None, &user_agent)`로 만들고(UA는 `core::http_identity::user_agent`가 만든 `Exile-GPUI/<버전>`이며 소유자 결정 2026-11-17에 따라 연락처가 없다) `gpui_platform::application().run` 콜백 안에서 `cx.set_http_client`로 등록한다(`zed:crates/gpui/src/app.rs:1745`, `zed:crates/reqwest_client/src/reqwest_client.rs:66`). 등록하지 않으면 GPUI 기본값 `NullHttpClient`가 모든 요청을 실패시킨다(`zed:crates/gpui/src/app.rs:179`, `:215-220`, `:3212-3225`). 연결이 끊기거나 화면을 닫으면 진행 중인 가져오기 Task와 `Session::cancel_import`를 함께 정리한다. `panel_visibility`는 가이드·디버그·알림·검색·보정·슬롯·정규식 일곱 창의 표시를 계산한다.
 *   **창 호출 위치**: 창 프로시저로 동기 메시지를 보내는 `platform::window` 호출(`adopt`, `show`, `hide`, `set_mode`, `flush_deferred`)은 GPUI 콜백, `update`, `App::defer` 안에서 부르지 않는다. 이들은 `App` 대여를 쥔 채 돈다(`Effect::Defer`는 `flush_effects` 안에서 실행: `zed:crates/gpui/src/app.rs:1781-1810`, `:1158-1175`, `:1931`, `zed:crates/gpui/src/app/async_context.rs:170-173`). 모두 `cx.spawn`한 전경 실행기 작업에서 부른다. `place`는 어디서든 부를 수 있다.
 *   **왜**: §1 스레드 구조를 묶는다.
 
@@ -1558,12 +1593,12 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
 
 *   **Proposed Changes**: `open_overlay(cx, kind: OverlayKind, mode) -> WindowHandle`. GPUI 창은 `WindowKind::PopUp`, `focus: false`, `show: false`, 투명 배경, 제목 표시줄 없음, 이동/크기 조절 끔으로 만든다([`research/oracle_research.md:43-62`](../../research/oracle_research.md)). `WindowKind`와 `WindowOptions` 필드는 고정 커밋에서 확인했다(`zed:crates/gpui/src/platform.rs:2172-2469`). `raw-window-handle`의 `HasWindowHandle`로 HWND를 얻는다(`zed:crates/gpui/src/window.rs:7343-7347`, `zed:crates/gpui_windows/src/window.rs:592-600`). `open_overlay`는 `App` 대여 아래에서 불리므로 창 프로시저로 동기 메시지를 보내는 호출을 직접 하지 않고, `cx.spawn`한 전경 실행기 작업에서 `platform::window::adopt`(처음 보이기 전) → `place` → `flush_deferred` → `show` 순서로 부른다. 창 배치 요청은 `platform::window::place`로 넘긴다. 대기열이 비어 있지 않으면 `cx.spawn` 작업 하나만 예약해 `flush_deferred`를 부른다. `App::defer`는 `Effect::Defer`가 `flush_effects` 안에서 `App` 대여를 쥔 채 돌기 때문에 쓰지 않는다(`zed:crates/gpui/src/app.rs:1781-1810`, `:1158-1175`, `:1931`, `zed:crates/gpui/src/app/async_context.rs:170-173`). 이미 예약돼 있으면 중복 예약하지 않는다. 창을 닫을 때 그 HWND의 미처리 요청을 지운다. 이 경계의 재진입 방지는 P0-1에서 확인한다. GPUI 창 활성화 API는 부르지 않는다.
 
-저장 위치가 없을 때의 기본 사각형을 `(x, y, width, height)`로 정한다. `W`, `H`는 게임 클라이언트의 물리 크기다. 가이드 `(24, H-264, 640, 240)`, 디버그 `(W-664, 24, 640, 360)`, 알림 `(W-504, H-144, 480, 120)`이다. 검색 목록은 커서 오른쪽 아래 12픽셀에 `360×480`, 정규식 메뉴는 같은 앵커에 `480×360`, 젬 링크 안내는 `400×260`이다. 슬롯 화면은 `960×720`, 트리 도식은 `min(1024, W)×min(768, H)`를 클라이언트 가운데 놓고, 보정 화면은 클라이언트 전체다. 모든 창은 먼저 너비·높이를 클라이언트 크기 이하로 줄이고 `clamp_into`로 안에 맞춘다. 저장된 물리 사각형이 있으면 그것을 같은 방법으로 맞춰 우선한다.
+저장 위치가 없을 때의 기본 사각형을 `(x, y, width, height)`로 정한다. `W`, `H`는 게임 클라이언트의 물리 크기다. 가이드 `(24, H-264, 640, 240)`, 디버그 `(W-664, 24, 640, 360)`, 알림 `(W-504, H-144, 480, 120)`이다. 검색 목록과 정규식 메뉴는 커서 오른쪽 아래 12픽셀에 `360×480`(정규식 메뉴 위치는 저장하지 않고 열 때마다 커서 근처로 정한다), 젬 링크 안내는 `400×260`이다. 슬롯 화면은 `(W-644, 24, 620, 670)`, 트리 도식은 `min(1024, W)×min(768, H)`를 클라이언트 가운데 놓고, 보정 화면은 클라이언트 전체다. 모든 창은 먼저 너비·높이를 클라이언트 크기 이하로 줄이고 `clamp_into`로 안에 맞춘다. 저장된 물리 사각형이 있으면 그것을 같은 방법으로 맞춰 우선한다.
 *   **왜**: R1 대응과 v1 전경 규칙.
 
 ##### 52. `crates/app/src/session.rs` (Create)
 
-*   **Proposed Changes**: 활성 세션 상태를 보관한다. 활성 슬롯, `VisibleStep` 목록, 진행. `apply_action(Action, now: u32)`(§3.8 수동 이동), `apply_log(LogEvent, now: u32)`(지역, 레벨업, 패치 번호 검사), `reload_guide()`와 `reload_search_strings()`(Phase 3), 알림 목록. 받은 동작은 모두 적용한 뒤 `cx.notify()`를 한 번 부른다. "강제 다시 그리기"가 켜져 있으면 동작마다 부른다. UI는 동작이나 지역 이벤트를 진행에 적용하기 직전에 `platform::hook::tick_ms()`를 읽어 `now`로 넘긴다. 마지막 수동 이동과 자동 진행 2초 대기도 이 시계를 쓰며 차이는 `wrapping_sub`로 잰다. 게임 로그의 날짜를 현재 시각으로 쓰지 않는다. 상태 변경 뒤 §4의 직렬 저장을 요청하고 완료·오류를 처리한다. 같은 슬롯을 나중에 고쳐 저장했는데 먼저 시작한 저장이 뒤늦게 덮어쓰지 않게 한다.
+*   **Proposed Changes**: `Session::new(pack: Arc<DataPack>, guide: Guide, bank: SlotBank, settings: &Settings) -> Result<Session, UiNotice>`. 슬롯 1~9의 런타임(`RuntimeSlot`: 저장 상태, `writable`, 파생 `Pob`·`BuildPlan`, 진행)은 `app/src/slots.rs`의 `SlotBank`가 단일 소유하며 Session의 옛 단일 slot·progress는 없다. Session은 활성 슬롯, `VisibleStep` 목록, 진행을 다룬다. `apply_action(Action, now: u32)`(§3.8 수동 이동), `apply_log(LogEvent, now: u32)`(지역, 레벨업, 패치 번호 검사), `reload_guide()`와 `reload_search_strings()`(Phase 3), 알림 목록. Phase 4 변경 API는 `select_slot`, `set_conditions`, `set_skill_selected(index, selected)`, `set_gem_choice(gem, Option<GemChoice>)`, `set_acquired`, `delete_slot`, `begin_import(ImportTarget) -> ImportToken`, `finish_import(token, Result<ImportedPob, PobError>, stamp) -> bool`, `cancel_import(token)`이고 읽기 API는 `active_slot`, `slot_summaries`, `active_state`, `active_pob`, `active_plan`, `view_generation`이다. 조건 변경은 확인 뒤 대상 슬롯의 진행을 초기화한다. 세트·획득함·막 선택 변경은 계획을 다시 계산하고 사라진 위치만 `relocate`하며 확정 편집은 그 슬롯의 진행 중 import를 무효화한다. 새 PoB는 bandit만 가져오고 `league_start`·`library`는 보존하며 선택을 초기값으로, `gem_choices`·`acquired`를 비우고 진행을 초기화한다. 실패하면 이전 값이 그대로다. 표시 페이지의 막이 바뀌면 `view_generation`을 올려 열린 정규식 메뉴·대기 중 붙여넣기·휠을 무효화하고 같은 막 안의 이동은 올리지 않는다. 받은 동작은 모두 적용한 뒤 `cx.notify()`를 한 번 부른다. "강제 다시 그리기"가 켜져 있으면 동작마다 부른다. UI는 동작이나 지역 이벤트를 진행에 적용하기 직전에 `platform::hook::tick_ms()`를 읽어 `now`로 넘긴다. 마지막 수동 이동과 자동 진행 2초 대기도 이 시계를 쓰며 차이는 `wrapping_sub`로 잰다. 게임 로그의 날짜를 현재 시각으로 쓰지 않는다. 상태 변경 뒤 §4의 직렬 저장을 요청하고 완료·오류를 처리한다. 같은 슬롯을 나중에 고쳐 저장했는데 먼저 시작한 저장이 뒤늦게 덮어쓰지 않게 한다.
 
 `ProgressNotice`의 시작·끝·대상 없음은 일회성 알림으로, 경로 밖은 디버그 패널로 보낸다.
 *   **왜**: R2의 "진행 먼저, 화면은 한 번"과 성공 기준 2(b).
@@ -1571,6 +1606,7 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
 ##### 53. `crates/app/src/tray.rs` (Create)
 
 *   **Proposed Changes**: 알림 영역 아이콘 메뉴: 슬롯 화면 열기(Phase 4부터 메뉴에 추가), 설정 폴더 열기(`platform::open_folder`, 실패하면 알림), 화면 보정(Phase 2부터), 디버그 패널 켜기/끄기, 종료. 알림 영역 아이콘은 `ui/icons.rs`가 생성한 32×32 RGBA 이미지로 만든다. 별도 이미지 파일은 배포하지 않는다. 이미지는 `tray_icon::Icon::from_rgba(rgba: Vec<u8>, width, height)`로 넘기고, 실패(`BadIcon`)하면 시작 오류로 알린다(`tray-icon` 0.25.0 문서 기준).
+*   **구현(Phase 4)**: `TrayCommand::OpenSlots`, 메뉴 이름 `슬롯`. 창 HWND 순서는 가이드·디버그·알림·검색·보정·슬롯·정규식 일곱 개이며 슬롯 창은 연결됨·게임 전경·슬롯 화면 열림일 때, 정규식 창은 연결됨·게임 전경·메뉴 열림일 때 보인다. 슬롯 화면이 열리면 검색·보정 창은 숨기고 옛 검색·붙여넣기·캡처를 취소한다.
 *   **왜**: `PopUp` 창에는 작업 표시줄 단추가 없다(§10.2의 2).
 
 ##### 54. `crates/app/src/logging.rs` (Create)
@@ -1581,6 +1617,7 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
 ##### 55. `crates/app/src/omni.rs`, `paste.rs` (Create, Phase 2)
 
 *   **Proposed Changes**: `omni.rs`: §7.1 표에 따라 각 Phase에서 필요한 분기를 차례로 더한다. 개발 Phase를 고르는 실행 옵션이나 Cargo feature는 만들지 않는다. v1의 최종 흐름은 §7.1의 Phase 5 행이다. Phase 2에서 캡처와 감지, 목록 띄우기, 감지 실패를 넣고, Phase 4에서 마을 길게, Phase 5에서 Ctrl+C와 캡처의 동시 시작, 게임 패시브 트리 창 감지, 그 결과에 따른 트리 도식 열기/닫기를 넣는다. `paste.rs`: 붙여넣기 한 번(§7.2, §7.3)과 휠 넘기기 모드 들어가기/나오기(§6.4). 현재 인덱스·숫자 상태도 소유한다(15번). 붙여넣기와 Phase 5 복사 요청은 같은 직렬 대기열에 넣고 받은 순서대로 한 번에 하나씩 일회성 스레드에서 실행한다. 각 요청은 클립보드 저장부터 조건부 복원까지 끝내고 다음 요청을 시작한다. 전경 상실로 아직 시작하지 않은 요청은 취소한다. 진행 중 요청은 추가 키 송신을 멈추고 §7.2의 조건부 복원 뒤 끝낸다. 캡처 요청도 이 항목의 `omni.rs`가 일회성 스레드에서 실행한다. 같은 스레드가 캡처 객체를 소유하며 종료 때 정리한다.
+*   **구현(Phase 4)**: `omni.rs`의 `omni_profile`, `MenuEffect::OpenRegex`, `MenuState::open_regex`·`on_regex_event`·`sync_view_generation`, `PasteState`의 `pick`(사용자 목록 선택 입구)·`pick_generated`·`step`·`outcome`. `paste.rs`의 `PasteSelection { label, entry }`와 `WheelSession { selection: Arc<PasteSelection>, cursor }`는 대기 중 요청과 휠이 선택 당시의 `Entry` 스냅샷 하나를 공유하며 사용자 목록·항목 인덱스 역참조는 없다. 생성 정규식도 같은 `PasteWorker`로 제출하고 로그에는 라벨만 남긴다. 대기 중 요청 id는 view generation과 묶여 지운 뒤 도착한 옛 `Done`은 무시한다.
 *   **왜**: R9의 Phase별 분기 표와 성공 기준 4.
 
 ##### 56. `crates/app/src/watch.rs` (Create, Phase 3)
@@ -1610,11 +1647,12 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
 ##### 61. `crates/app/src/ui/slot_screen.rs` (Create, Phase 4)
 
 *   **Proposed Changes**: 슬롯 목록(1~9, 자동 이름), 고르기, 지우기(오른쪽 마우스 버튼을 0.5초 누름, 누르는 동안 안내 표시), "클립보드에서 가져오기"(현재 슬롯 / 새 슬롯), 조건 토글(밴딧, 리그 시작, 도서관; 바꾸면 진행 초기화 확인), 스킬 세트 토글, 젬별 막 선택/건너뛰기, "획득함" 체크, 상인 판매 안내 옆 Wiki 출처 표시.
+*   **구현(Phase 4)**: `SlotScreen::new(model: Entity<SessionModel>, cx)`와 `SlotScreenEvent { Select(u8), Delete(u8), Import(ImportTarget), ConfirmConditions(Conditions), SkillSet { index, selected }, GemChoice { gem, choice }, Acquired { gem, acquired }, Close }`. `SlotScreenState`의 `begin_delete`·`end_delete`·`cancel_delete`가 같은 줄에서 오른쪽 버튼을 500ms 이상 유지한 뒤 놓을 때만 삭제 이벤트를 낸다. 가져오기를 누르는 즉시 `begin_import`로 대상을 고정하고 기존 `exile_platform::clipboard::read_text()`를 배경 작업에서 부르며, 개인정보 표시·빈 클립보드는 원문 없이 알리고 `cancel_import`로 예약을 풀어 준다. 대기 중 다른 슬롯을 골라도 대상은 바뀌지 않는다. 빈·예약 줄은 선택·삭제할 수 없고 읽기 전용 슬롯은 교체·삭제가 막힌다. `획득처 미상`(Unknown)과 `해당 직업 획득 불가`(No)를 구분해 보이고 판매 옆에 `출처: PoE Wiki (CC BY-NC-SA 3.0)`를 표시한다. 삭제·저장·HTTP는 render/update에서 동기 실행하지 않는다.
 *   **왜**: 슬롯 결정, R8의 스킬 세트 선택과 "획득함" 목록.
 
 ##### 62. `crates/app/src/pobbin.rs` (Create, Phase 4)
 
-*   **Proposed Changes**: `cx.http_client()`(`zed:crates/gpui/src/app.rs:1740`)로 `core::pob::link::raw_url`의 본문을 받는다. 구현은 50번에서 등록한 `reqwest_client`이고, UA `Exile-GPUI/<버전> (+<저장소 주소>)`도 거기서 정한다. 응답 본문 `AsyncBody`는 `futures::AsyncRead`이므로(`zed:crates/http_client/src/async_body.rs:114`) 2MiB + 1바이트까지만 읽어 크기를 판정한다. 404는 `PobError::NotFound`, 그 밖의 2xx 이외 응답·연결 실패는 `PobError::Network`, 시간 초과는 `PobError::Network`의 시간 초과 사유, 본문 2MiB 초과는 `PobError::TooLarge`로 바꾼다. 공개 전 소유자가 app manifest의 `package.repository`에 실제 공개 저장소 주소를 정하고 UA 주소로 사용한다. 임의 주소는 넣지 않는다.
+*   **구현**: `pub async fn fetch_raw(client: Arc<dyn http_client::HttpClient>, reference: &PobbinRef, executor: &gpui::BackgroundExecutor) -> Result<String, PobError>`와 `pub async fn import_text(text: String, pack: Arc<DataPack>, client: Arc<dyn HttpClient>, executor: BackgroundExecutor) -> Result<ImportedPob, PobError>`. 링크면 `core::pob::link::raw_url`의 본문을 `cx.http_client()`(`zed:crates/gpui/src/app.rs:1740`)로 받고, URL처럼 시작하지만 pobb.in 완전 일치가 아니면 `InvalidLink`로 거부하며 다른 호스트를 요청하지 않는다. 구현 클라이언트는 50번에서 등록한 `reqwest_client`이고 UA는 `Exile-GPUI/<버전>`이다. **소유자 결정(2026-11-17)**으로 연락처와 저장소 주소를 넣지 않는다(연락처를 권하는 문서와 다른 선택이다). 응답 본문 `AsyncBody`는 `futures::AsyncRead`이므로(`zed:crates/http_client/src/async_body.rs:114`) 2MiB + 1바이트까지만 읽어 크기를 판정한다. 404는 `PobError::NotFound`, 그 밖의 2xx 이외 응답은 `Network(Http)`, 연결 실패는 `Network(Transport)`, 시간 초과는 `Network(Timeout)`, 본문 2MiB 초과는 `PobError::TooLarge`로 바꾼다. 리디렉션은 따르지 않는다. 저장된 raw의 재해석은 이 함수를 거치지 않는다.
 *   **10초 시간 제한**: "요청 보내기 + 본문 2MiB + 1바이트 읽기" 전체를 하나의 future로 묶고, `cx.background_executor().timer(10초)`(`zed:crates/gpui/src/executor.rs:183`)와 경주시킨다. 타이머가 먼저 끝나면 요청 future를 버리고 시간 초과로 판정한다. `ReqwestClient`는 future가 버려지면 보내는 중인 요청을 중단하고(`zed:crates/reqwest_client/src/reqwest_client.rs:300-301`), 본문 스트림은 버릴 때 함께 닫힌다. `HttpRequestExt::timeout`(`zed:crates/http_client/src/http_client.rs:56-67`)은 쓰지 않는다. 그 시간 초과는 헤더 단계에서는 `anyhow`에 든 `reqwest::Error`, 본문 단계에서는 `io::Error::other(reqwest::Error)`로 나와서(`reqwest_client.rs:303`, `:313`), 구별하려면 `app`이 `reqwest`에 직접 의존해 형식을 꺼내야 하기 때문이다. 타이머 방식은 판정이 우리 쪽에 있어 추가 의존이 없다.
 *   요청은 `cx.spawn`으로 시작해 응답을 await한다. 받은 본문의 해석(base64·zlib·XML)은 무거운 동기 작업이므로 `background_executor().spawn`에서 한다. `cx.spawn`만으로는 동기 작업이 백그라운드로 가지 않는다(`docs/gpui-guide.md` §3 "이벤트, 포커스, 작업의 수명", §4.7). 작업 `Task`는 슬롯 화면 상태에 보관하고, 결과는 요청 당시 슬롯에만 적용한다. 그 슬롯에서 더 최근 가져오기를 시작했으면 이전 결과는 적용하지 않는다.
 *   Phase 4 실기 점검에서 없는 pobb.in ID의 404와 네트워크를 끊은 연결 실패를 각각 실행해 오류 알림을 확인한다. 두 경우는 네트워크 없는 31번 시험의 범위가 아니다.
@@ -1622,7 +1660,7 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
 
 ##### 63. `crates/app/src/ui/regex_menu.rs` (Create, Phase 4)
 
-*   **Proposed Changes**: 현재 표시 단계의 막에서 살 미획득 활성 젬(§3.5·§12의 대상 규칙)과 생성 문자열 개수를 보이고, 고르면 첫 문자열을 붙여넣은 뒤 휠 넘기기 모드로 들어간다.
+*   **구현**: `RegexMenuState { act, gems, patterns, generation }`와 `RegexMenuState::for_plan(act, &BuildPlan, &DataPack, generation) -> Result<_, RegexError>`는 **현재 표시 페이지의 막**(마지막 로그 지역이 아님)에서 사기로 한 미획득·비Skip 젬(`vendor_targets`)과 생성 문자열을 만든다. 메뉴는 대상 한국어 젬 이름·건수·문자열 개수·Wiki 출처와 붙여넣기·닫기(`RegexMenuEvent { Paste { generation }, Close }`)를 보인다. 빈 목록은 설명과 비활성 버튼이며 자동으로 붙여넣지 않는다. 고르면 첫 문자열을 기존 `PasteWorker`에 제출하고 `Done` 성공이며 문자열이 여럿일 때만 휠 넘기기 모드에 들어간다. 창은 커서 근처 `360×480` 물리 픽셀로 클라이언트 안에 놓는다. 슬롯·조건·세트·표시 막·획득함 변경, 가이드·검색 목록 다시 읽기, 전경 상실·연결 끊김은 메뉴·대기 중 붙여넣기·휠을 지우고 훅을 기본 모드로 돌린다. 생성 자료를 사용자 검색 설정에 쓰지 않는다.
 *   **왜**: 성공 기준 3.
 
 ##### 64. `crates/app/src/ui/tree_view.rs`, `gem_links.rs` (Create, Phase 5)
@@ -1656,7 +1694,7 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
 
 ##### 70. `crates/datapack-build/src/wiki.rs` (Create)
 
-*   **Proposed Changes**: §2.6 질의와 나눠 받기, 맞춤, `unresolved`, Wiki 결과의 고유 젬 식별자 수 중 게임 `GemId`에 맞춘 고유 젬 수의 비율 보고. 이 비율이 95% 이상이어야 한다. 결과 `vendor/vendor_rewards.ko.json`과 `vendor/LICENSE-vendor-data`를 쓴다. 요청 사이에 1초를 쉰다. `User-Agent`는 `Exile-GPUI/<버전> (+<저장소 주소>)`로 보낸다. 저장소 주소는 프로젝트 공개 저장소 주소로 정한다. 요청에 실패하면 자동 재시도하지 않고 `wiki` 명령을 실패로 끝내며 오류를 출력한다.
+*   **구현**: §2.6 질의와 나눠 받기. `CargoRow { row_id, wiki_page, quest_id: Option, quest, metadata_id: Option, act: Option, class_ids, classes, npc: Option }`, `parse_page(text) -> Result<Vec<CargoRow>>`, `map_rows(rows, names, gems, rewards, npc_shops: &BTreeMap<String, u8>, exceptions, fetched_at) -> WikiReport`(`npc_shops`는 원시 `NPCs`에서 `ShopSet`이 null이 아닌 행의 `NpcId` → `ActN`), `run(build_dir, repo, cfg) -> Result<WikiReport>`. `WikiReport`는 `vendor`, `rows`, `server_count: Option<usize>`, `duplicate_rows`, `requests`, `wiki_gems`, `matched_gems`, `skipped`를 담고 `passes_p05()`가 COUNT 일치·중복 0·분모 0 아님·분자×100 ≥ 분모×95를 판정한다(순수 `map_rows` 결과는 COUNT를 재지 않아 `server_count`가 `None`이다). HTTP 200이어도 HTML이나 API error JSON이면 실패다. 사전 COUNT 1회 → 1초 대기 → `_ID`까지 고정 정렬한 페이지를 빈 페이지까지 받고 요청 사이는 1초 이상이며 자동 재시도와 redirect 추종은 없다. `User-Agent`는 `core::http_identity::user_agent`가 만든 `Exile-GPUI/<버전>`이며 **소유자 결정(2026-11-17)**으로 연락처와 저장소 주소를 넣지 않는다. 결과 `vendor/vendor_rewards.ko.json`과 `vendor/LICENSE-vendor-data`는 전체 수집·변환을 마친 뒤에만 교체하며 도중 실패는 이전 자료를 보존한다.
 *   **왜**: D17, D20, P0-5(Phase 4 시작).
 
 ##### 71. `crates/datapack-build/src/tree.rs` (Create)
@@ -1681,11 +1719,13 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
 ##### 75. `crates/datapack-build/src/pack.rs` (Create)
 
 *   **Proposed Changes**: 모든 검사를 통과하면 `dist/exile-gpui-data-<patch>/`를 만든다. 저장소 `guide/`를 복사하고, `NOTICE-GGG.txt`와 `meta.json`(파일 해시 포함)을 쓰고, `dist/exile-gpui-data-<patch>.zip`을 만들며, zip 안에서는 이 폴더의 내용을 최상위 `datapack/` 아래에 넣는다. `game/`, `vendor/`, `tree/`는 staging에서 복사한다. `meta.json`은 `pack`만 쓰며 추출 해시는 `extract-meta.json`에서 읽는다. 아직 만들지 않은 vendor·tree는 생략한다. Wiki가 없으면 `wiki_fetched_at`은 `null`, 트리가 없으면 `tree_tags`는 빈 배열이다. `converted/`는 참고용이므로 포장하지 않는다.
+*   **구현(Phase 4, `pack.rs`)**: `run(build_dir, repo, cfg) -> Result<PathBuf>`는 유지한다. staging의 `game/`을 복사하고 `vendor/vendor_rewards.ko.json`과 `vendor/LICENSE-vendor-data`는 둘 다 있을 때만 검증해 복사한다. 한쪽만 있거나 일반 파일이 아니면 실패하고 둘 다 없으면 가이드 전용 팩을 만든다. 검증은 JSON `source`가 Wiki API 주소, `license`가 `CC BY-NC-SA 3.0`, `fetched_at`이 UTC RFC 3339 초 단위 시각이며 고지의 `Source`·`License`·`Original license`·`Wiki Copyrights`·`Fetched at`이 각각 한 번씩 있고 승인된 값·JSON과 일치하는 것이다. 전체 vendor 스키마는 기존 `DataPack::load` 검사가 맡는다. `meta.wiki_fetched_at`은 vendor가 있으면 그 `fetched_at`, 없으면 `null`이고 vendor 두 파일과 `game/regex_ko.json`의 해시가 `files`에 들어간다. 실패한 팩·build-cache·원본 PoB는 배포하지 않고 같은 입력이면 같은 zip이다.
 *   **왜**: D21과 실행 파일/데이터 팩 분리.
 
 ##### 76. `crates/datapack-build/tests/convert_route.rs`, `wiki_map.rs`, `anonymize.rs` (Create)
 
 *   **Proposed Changes**: 같은 입력으로 두 번 변환하면 출력이 바이트 단위로 같다. 조각 대응표(§3.6)의 경우마다 기대 TOML과 같다. 익명화 뒤 원래 이름이 없는지 본다(Phase 1, `convert_route.rs`, `anonymize.rs`). 직업 코드는 §2.6의 `Characters Id` 목록으로, 전체 직업 값은 `Classes::All`로 맞는지 본다. 빈 `class_ids`도 `Classes::All`이어야 한다. `classes` 영어 이름과 변환 결과가 다르면 `unresolved`여야 한다(Phase 4, `wiki_map.rs`). 고정 입력은 `crates/datapack-build/tests/fixtures/`에 둔다(`routes_act1.json`, `converted_act1.toml`, `log_sample.txt`는 Phase 1, `cargo_page.json`은 Phase 4).
+*   **구현(Phase 4)**: `wiki_map.rs`는 고정 NPC 표본(Clarissa Town/Slums, Nessa Act1/Act6, Lilly Act6/Act10/Epilogue)으로 같은 `ActN`+`ShopSet` non-null 좁히기, 0개·여러 개·단일 후보·alias 보존, 원시 파일/`ShopSet` 열 누락 실패, COUNT → 1초 대기 → `_ID` 정렬 페이지 순서, COUNT 불일치·중복 ID 실패, 서버 COUNT 기반 P0-5, 앱 식별 UA, 도중 실패 때 이전 vendor 보존, HTML 200·API error 실패를 로컬 서버와 기록 시계로 검사한다. 외부 네트워크를 쓰지 않는다. `tests/pack.rs`는 vendor 포장, 쌍 불일치, 고지·시각 검증, 메타 해시, 결정적 zip을 검사한다.
 *   **왜**: 변환 결과가 결정적이어야 리그마다 diff로 바뀐 곳만 볼 수 있다.
 
 #### `tools/` (Node 추출과 빌드 설정)
@@ -1723,13 +1763,14 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
 ##### 83. `tools/datapack/exceptions.toml` (Create)
 
 *   **Proposed Changes**: §2.6의 exile-leveling 예외 세 가지로 시작하고, `datapack-build` 실행 중 나온 미해결 항목을 사람이 확인해 더한다. 각 항목은 배열 표이며 공통 필드는 `reason: string`, `checked_on: string`(`YYYY-MM-DD`)이다. `[[quest_rule]]`은 `quest: QuestId`, `gems: GemId[]`(빈 배열은 그 퀘스트 전체), `target_offer: OfferId` 또는 `skip = true` 중 하나를 가진다. `[[allow_empty_ko]]`는 `table`, `id`를 가진다. `[[npc_alias]]`는 Wiki의 `name`과 `npc: NpcId`를 가진다. `[[extra_monster]]`는 `monster: MonsterId`를 가진다. `[[monster_name]]`는 `name`, `area: AreaId`, `monster: MonsterId`를 가진다. `[[korean_search_gem]]`는 `gem: GemId`를 가진다. 알 수 없는 필드·없는 `Id`·같은 조건의 중복 규칙은 오류다. 퀘스트 분할은 보상 조인 뒤 적용한다.
+*   **구현(Phase 4)**: `[[korean_search_gem]]`은 `tables`가 `game/regex_ko.json`으로 내보내고 앱은 이 예외 파일을 읽지 않는다. `[[npc_alias]]`는 `wiki`의 NPC 맞춤에서 단일 후보와 함께 유지한다. 현재 파일에는 `korean_search_gem` 항목이 없다.
 *   **왜**: R4의 리그 시작 지연 대응.
 
 #### `guide/` (가이드 원본, 저장소에서 관리)
 
 ##### 84. `guide/act-1.toml` … `guide/act-10.toml`, `tools/datapack/converted/act-1.toml` … `act-10.toml` (Create)
 
-*   **구현과 관리 흐름**: Phase 1에 `convert-route` 결과를 `guide/`에 복사해 시작했다. 2026-11-17 소유자 결정으로 가이드 문장은 `guide/act-N.toml`에 한국어로 직접 쓰며, 이름은 데이터 팩 자리표시와 조사를 쓴다. 현재 1막 초안을 작성 중이며 소유자가 용어·말투를 확인한 뒤 2~10막을 진행한다. 완료로 기록하지 않는다. 리그가 바뀌면 영어 참고용 `tools/datapack/converted/`를 새로 만들고 `git diff tools/datapack/converted/`의 변경을 `guide/`에 손으로 반영한다. 이미 정한 단계 `Id`는 유지한다. Exile-UI 힌트·순서 반영은 사람이 참고해 옮기고 해당 단계에 `source`를 적는 별도 관리 작업이며, 이번 한국어화에 포함하지 않았다.
+*   **구현과 관리 흐름**: Phase 1에 `convert-route` 결과를 `guide/`에 복사해 시작했다. 2026-11-17 소유자 결정으로 가이드 문장은 `guide/act-N.toml`에 한국어로 직접 쓰며, 이름은 데이터 팩 자리표시와 조사를 쓴다. 현재 1~10막 파일에 한국어 문장이 반영되어 있고 용어는 `docs/guide-glossary.md`를 따른다. 소유자의 용어·말투 확인과 게임 판정은 이 반영과 별개이며 확인 기록이 없으므로 대기다. 리그가 바뀌면 영어 참고용 `tools/datapack/converted/`를 새로 만들고 `git diff tools/datapack/converted/`의 변경을 `guide/`에 손으로 반영한다. 이미 정한 단계 `Id`는 유지한다. Exile-UI 힌트·순서 반영은 사람이 참고해 옮기고 해당 단계에 `source`를 적는 별도 관리 작업이며, 이번 한국어화에 포함하지 않았다.
 *   **왜**: D18. 유지관리자는 `guide_dir`로 이 폴더를 가리켜 작업한다.
 
 ##### 85. `guide/translations/ko/act-1.toml` … `act-10.toml` (삭제, 2026-11-17)
@@ -1746,6 +1787,7 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
 ##### 87. `docs/ingame-checklist.md` (Create, Phase 1부터 Phase마다 더함)
 
 *   **Proposed Changes**: G1~G11을 해당 Phase에서 손으로 확인하는 순서와 기록 칸(R11 "게임 안 점검표"), 그리고 §10.4의 GPUI 갱신 점검표를 둔다. 붙여넣기는 §7.3의 Enter 유무·채팅 포커스 점검 결과와 원래 클립보드 내용의 오전송 여부를 기록한다. 입력 모드에서 UI 처리를 멈춰도 종료 키·전경 상실 뒤 다음 키 이벤트부터 기본 대응표를 쓰는지 확인한다. 휠 모드는 클릭과 10초 무입력 종료도 확인한다. 저장 지연 중 F4 50회, 연속 붙여넣기, 네트워크 대기 중 슬롯 변경, 작업 진행 중 종료를 확인한다. 입력 적용 수와 최종 저장 상태가 맞고 UI가 막히지 않아야 한다.
+*   **Phase 4 절**: `Phase 4: PoB·젬 획득 안내·상인 정규식·슬롯`은 모든 결과 칸을 [미검증]으로 시작하며 구현·자동 시험 결과와 분리한다. 별도 `EXILE_GPUI_HOME`과 승인된 데이터 팩을 쓰고 실제 계정·캐릭터·Import 본문·로그는 기록하지 않는다. 에이전트 대조 기대값의 소유자 검토 대기 표시도 이 절에 둔다.
 *   **왜**: 게임 안에서만 확인할 수 있는 기준(2(b), 3, 4, 6의 배치)을 같은 방법으로 반복한다.
 
 ### Verification Plan
@@ -1754,7 +1796,7 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
 *   **Unit/Integration Tests**: `cargo test -p exile-core`(Windows와 Linux), `cargo test -p datapack-build`. 시험 목록은 31번과 76번이다.
 *   **Static Analysis & Linting**: `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`.
 *   **Test Coverage Requirement**: 줄 비율 목표는 두지 않는다. 대신 게임 없이 하는 시험 일곱 종류(가이드 경로 재생, 누름/뗌 시각 열 재생, 가이드 검사·이름과 조사 렌더링, 정규식 생성, PoB 가져오기, 트리 노드 집합 계산, 고른 캡처 방식의 저장 화면 비교)와 성공 기준 1, 2(a), 5, 6(앞부분), 7과 성공 기준 8의 오프라인 해석·링크 구문 시험이 31번 목록에 있어야 한다. 성공 기준 8의 404·연결 실패는 62번 실기 점검으로 확인하며, 두 범위 모두 통과해야 한다.
-*   **데이터 팩**: 데이터 팩은 §2.1의 유지관리자 명령 순서대로 새로 만든다. Node 표·경로 추출, Rust 조인·가이드 변환·수동 검토, 해당 Phase의 Wiki·트리 받기, 포장, 배포 폴더 `check`·`replay`까지 오류 없이 끝나야 한다. Wiki 맞춤 비율은 70번의 고유 젬 기준으로 95% 이상이다.
+*   **데이터 팩**: 데이터 팩은 §2.1의 유지관리자 명령 순서대로 새로 만든다. Node 표·경로 추출, Rust 조인·가이드 변환·수동 검토, 해당 Phase의 Wiki·트리 받기, 포장, 배포 폴더 `check`·`replay`까지 오류 없이 끝나야 한다. 상인 자료를 포함한 팩은 `tables` → `wiki` → `pack` 순서다. Wiki 판정은 70번의 기준(서버 COUNT와 수집 행 수 일치, `_ID` 중복 0, 고유 젬 95% 이상, 미해결 보고서)이다.
 *   **오프라인 재생(성공 기준 1)**: `cargo run -p datapack-build -- replay --pack <데이터 팩 폴더>`가 16개 조합 × 세 변형에서 실패 0으로 끝난다.
 *   **Phase 0**: `cargo run -p exile-platform --example hook_check`, `cargo run -p exile-app --example overlay_check`, PresentMon 측정 결과를 `docs/phase0-results.md`에 적는다. **Phase 2 시작(P0-3)**: `cargo run -p exile-platform --example capture_compare` 결과를 같은 파일에 더한다.
 *   **E2E(게임 안)**: `docs/ingame-checklist.md`를 Phase마다 돌리고, 각 항목은 G1~G8의 해당 통과 기준으로 판정한다. F4 50회 시험은 게임 로그 읽기를 멈추고, 입력 기록의 누름 수와 진행 이동 수가 같은지 강제 다시 그리기 켬/끔에서 각각 확인한다. 각 누름은 100ms 미만이고 누름 시작 간격은 150~250ms다. 실제 캠페인 시험은 가이드를 따라 진행할 때 자동 진행 실패로 손으로 옮긴 횟수가 막당 1회 이하여야 한다. 1~10막 진행 중 수동 이동 횟수, Search-Strings 감지와 클립보드 복원, 상인 정규식 강조, 트리 도식 노드와 150% 배치, 키 막기와 풀림을 확인한다.
