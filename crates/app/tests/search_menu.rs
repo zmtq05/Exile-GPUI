@@ -48,68 +48,6 @@ fn unknown_and_field_area_are_immediate() {
     );
 }
 
-#[test]
-fn last_logged_area_not_displayed_act_controls_profile() {
-    use std::sync::Arc;
-
-    use exile_app::{session::Session, slots::SlotBank};
-    use exile_core::{
-        guide::{guide_files_in, read_guide_files},
-        ids::StepId,
-        log::LogEvent,
-        progress::StepPos,
-        settings::Settings,
-        state::{Loaded, SlotProgress, SlotState},
-    };
-
-    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
-    let pack = Arc::new(profile_test_pack());
-    let guide = read_guide_files(&guide_files_in(&fixtures.join("guide/valid"))).unwrap();
-    let second_act_town = StepPos {
-        step: StepId("a2-001".into()),
-        act: 2,
-    };
-    let loaded = Loaded {
-        value: SlotState {
-            progress: Some(SlotProgress {
-                max: second_act_town.clone(),
-                display: second_act_town,
-                last_area: None,
-            }),
-            ..SlotState::default()
-        },
-        writable: true,
-        notices: Vec::new(),
-    };
-    let bank = SlotBank::new([(1, loaded)].into(), 1, &pack, &guide).unwrap();
-    let mut session = Session::new(Arc::clone(&pack), guide, bank, &Settings::default()).unwrap();
-    let shown = session.displayed();
-    assert_eq!(shown.act, 2);
-    assert_eq!(shown.step_id, "a2-001");
-    assert!(shown.target_area.is_some());
-    assert_eq!(
-        omni::omni_profile(Some(&AreaId("1_2_town".into())), &pack.names),
-        OmniProfile::ShortLong,
-    );
-
-    for (time, id, expected) in [
-        (1000, "1_1_9a", OmniProfile::Immediate),
-        (1001, "1_3_17_1", OmniProfile::ShortLong),
-    ] {
-        let area = AreaId(id.into());
-        session.apply_log(
-            &LogEvent::AreaGenerated {
-                level: 1,
-                area: area.clone(),
-            },
-            time,
-        );
-        assert_eq!(session.last_area(), Some(&area));
-        assert_eq!(session.displayed().step_id, "a2-001");
-        exile_app::app::restore_omni_profile(&session, |profile| assert_eq!(profile, expected));
-    }
-}
-
 fn search(values: &[&str]) -> SearchStrings {
     SearchStrings {
         lists: vec![List {

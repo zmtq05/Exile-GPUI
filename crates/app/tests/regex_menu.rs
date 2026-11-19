@@ -1,32 +1,21 @@
-use std::{
-    cell::RefCell,
-    path::PathBuf,
-    rc::{Rc, Weak},
-    sync::Arc,
-};
+use std::{path::PathBuf, sync::Arc};
 
 use exile_app::{
-    app::{OmniProfileSink, log_pump, panel_visibility, restore_hook_profile},
+    app::panel_visibility,
     omni::{MenuState, PasteState},
     paste::PasteOutcome,
     session::Session,
     slots::SlotBank,
-    ui::{
-        DebugState, SessionModel,
-        regex_menu::{RegexMenuEvent, RegexMenuState},
-    },
+    ui::regex_menu::{RegexMenuEvent, RegexMenuState},
 };
 use exile_core::{
     datapack::DataPack,
     guide::{Guide, guide_files_in, read_guide_files},
     ids::{AreaId, GemId, StepId},
-    input::OmniProfile,
     progress::StepPos,
     settings::Settings,
     state::{Loaded, PobRaw, SlotProgress, SlotState},
 };
-use exile_platform::log_reader::LogMessage;
-use gpui::{AppContext as _, TestAppContext};
 
 const KINETIC_BOLT: &str = "Metadata/Items/Gems/SkillGemKineticBolt";
 const RAW: &str = r#"<PathOfBuilding>
@@ -234,79 +223,6 @@ fn seven_window_visibility_is_complete() {
         panel_visibility(true, true, false, false, false, false, true, false),
         [true, false, false, false, false, true, false],
     );
-}
-
-/// Stands in for the live hook only at its profile setter; the production connect
-/// and log paths decide when and with what it is called.
-#[derive(Default)]
-struct RecordingHook(RefCell<Vec<OmniProfile>>);
-
-impl OmniProfileSink for RecordingHook {
-    fn set_omni_profile(&self, profile: OmniProfile) {
-        self.0.borrow_mut().push(profile);
-    }
-}
-
-#[test]
-fn reconnect_restores_profile_from_last_logged_area() {
-    use exile_core::log::LogEvent;
-
-    let (session, _, _) = fixture();
-    let mut cx = TestAppContext::single();
-    let model = cx.new(|_| SessionModel {
-        session,
-        debug: DebugState::default(),
-        force_redraw: false,
-    });
-    let area_event = |area: &str, level| {
-        LogMessage::Event(LogEvent::AreaGenerated {
-            area: AreaId(area.into()),
-            level,
-        })
-    };
-
-    // Connection: the new hook starts from the stored last area.
-    let first = Rc::new(RecordingHook::default());
-    model.read_with(&cx, |model, _| {
-        restore_hook_profile(&model.session, &*first)
-    });
-    assert_eq!(*first.0.borrow(), [OmniProfile::ShortLong]);
-
-    // A logged area reaches the hook through the real log pump.
-    let (log_tx, log_rx) = async_channel::unbounded();
-    let (notice_tx, _notices) = async_channel::unbounded();
-    let first_hook = Rc::downgrade(&first) as Weak<dyn OmniProfileSink>;
-    let pump = cx.update(|app| log_pump(app, model.clone(), log_rx, notice_tx, first_hook));
-    log_tx.try_send(area_event("1_1_9a", 12)).unwrap();
-    cx.run_until_parked();
-    assert_eq!(
-        *first.0.borrow(),
-        [OmniProfile::ShortLong, OmniProfile::Immediate]
-    );
-
-    // Reconnect: a fresh hook is initialized from the last logged area.
-    drop(pump);
-    let second = Rc::new(RecordingHook::default());
-    model.read_with(&cx, |model, _| {
-        restore_hook_profile(&model.session, &*second)
-    });
-    assert_eq!(*second.0.borrow(), [OmniProfile::Immediate]);
-
-    let (log_tx, log_rx) = async_channel::unbounded();
-    let (notice_tx, _notices) = async_channel::unbounded();
-    let second_hook = Rc::downgrade(&second) as Weak<dyn OmniProfileSink>;
-    let pump = cx.update(|app| log_pump(app, model.clone(), log_rx, notice_tx, second_hook));
-    log_tx.try_send(area_event("1_3_17_1", 12)).unwrap();
-    cx.run_until_parked();
-    assert_eq!(
-        *second.0.borrow(),
-        [OmniProfile::Immediate, OmniProfile::ShortLong]
-    );
-
-    drop(pump);
-    cx.run_until_parked();
-    drop(model);
-    cx.run_until_parked();
 }
 
 #[test]

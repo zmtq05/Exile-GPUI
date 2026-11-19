@@ -106,13 +106,28 @@ fn load_slots(home: &Path) -> Result<BTreeMap<u8, Loaded<SlotState>>> {
 
 /// Startup restoration of the stored slot files. Each saved raw export is parsed
 /// locally into its plan; restoration has no HTTP client and never fetches.
-pub fn restore_slot_bank(
+fn restore_slot_bank(
     home: &Path,
     active_slot: u8,
     pack: &DataPack,
     guide: &Guide,
 ) -> Result<SlotBank> {
     SlotBank::new(load_slots(home)?, active_slot, pack, guide).map_err(anyhow::Error::msg)
+}
+
+fn restore_startup_session(
+    home: &Path,
+    app_state_path: &Path,
+    pack: Arc<DataPack>,
+    guide: Guide,
+    settings: &Settings,
+) -> Result<(Loaded<AppState>, Session)> {
+    let mut app_state = load_or_default::<AppState>(app_state_path);
+    let bank = restore_slot_bank(home, app_state.value.active_slot, &pack, &guide)?;
+    let session =
+        Session::new(pack, guide, bank, settings).map_err(|notice| anyhow::anyhow!(notice.text))?;
+    app_state.value.active_slot = session.active_slot();
+    Ok((app_state, session))
 }
 
 fn enqueue_slots(
@@ -513,8 +528,13 @@ pub fn run() -> Result<()> {
     if let Some(files) = &copy_files {
         startup_notices.extend(files.notices());
     }
-    let mut app_state = load_or_default::<AppState>(&dirs.state.join("app.json"));
-    let bank = restore_slot_bank(&dirs.home, app_state.value.active_slot, &pack, &guide)?;
+    let (app_state, session) = restore_startup_session(
+        &dirs.home,
+        &dirs.state.join("app.json"),
+        pack,
+        guide,
+        &settings,
+    )?;
     for notice in &app_state.notices {
         startup_notices.push(UiNotice::new(
             notice.file.to_string_lossy().into_owned(),
@@ -527,7 +547,7 @@ pub fn run() -> Result<()> {
         pack_dir,
         home: dirs.home.clone(),
         search_strings_file: dirs.search_strings_file.clone(),
-        pack: Arc::clone(&pack),
+        pack: Arc::clone(session.pack()),
     }) {
         Ok(watch) => Some(watch),
         Err(error) => {
@@ -544,9 +564,6 @@ pub fn run() -> Result<()> {
         watch,
         copy_files,
     };
-    let session = Session::new(pack, guide, bank, &settings)
-        .map_err(|notice| anyhow::anyhow!(notice.text))?;
-    app_state.value.active_slot = session.active_slot();
     let user_agent = http_identity::user_agent(env!("CARGO_PKG_VERSION"))?;
     let http_client = Arc::new(
         reqwest_client::ReqwestClient::proxy_and_user_agent(None, &user_agent)
@@ -746,17 +763,15 @@ struct CalibrationCapture {
     context: Result<CaptureContext, String>,
 }
 
-/// Restore the input profile from the live slot's last processed log area.
-pub fn restore_omni_profile(session: &Session, set_profile: impl FnOnce(OmniProfile)) {
+/// Restore the input profile from the live area, or saved progress before the first log.
+fn restore_omni_profile(session: &Session, set_profile: impl FnOnce(OmniProfile)) {
     set_profile(omni::omni_profile(
-        session.last_area(),
+        session.last_area_for_omni(),
         &session.pack().names,
     ));
 }
 
-/// Receiver of the omni input profile, implemented by the live hook. It lets the
-/// connect and log paths run without a Win32 hook.
-pub trait OmniProfileSink {
+trait OmniProfileSink {
     fn set_omni_profile(&self, profile: OmniProfile);
 }
 
@@ -766,10 +781,17 @@ impl OmniProfileSink for HookHandle {
     }
 }
 
-/// A newly connected hook, and the hook after each logged area, takes the profile
-/// of the live slot's last processed area.
-pub fn restore_hook_profile(session: &Session, hook: &dyn OmniProfileSink) {
+fn restore_hook_profile(session: &Session, hook: &dyn OmniProfileSink) {
     restore_omni_profile(session, |profile| hook.set_omni_profile(profile));
+}
+
+fn connect_hook<H: OmniProfileSink>(
+    created: std::io::Result<(H, async_channel::Receiver<HookEvent>)>,
+    session: &Session,
+) -> std::io::Result<(H, async_channel::Receiver<HookEvent>)> {
+    let (hook, rx) = created?;
+    restore_hook_profile(session, &hook);
+    Ok((hook, rx))
 }
 
 fn calibration_notice(text: impl Into<String>) -> UiNotice {
@@ -911,7 +933,7 @@ fn hook_pump(
     })
 }
 
-pub fn log_pump(
+fn log_pump(
     cx: &mut App,
     model: Entity<SessionModel>,
     rx: async_channel::Receiver<LogMessage>,
@@ -1592,38 +1614,40 @@ fn start(
                         capture: None,
                     };
                     match build_tables(&settings, exile_platform::keys::resolve) {
-                        Ok(tables) => match HookThread::start(
-                            GameTarget {
-                                pid: current.game.pid,
-                                hwnd: current.game.hwnd,
-                            },
-                            tables,
-                            &settings.timing,
-                        ) {
-                            Ok((hook, rx)) => {
-                                hook.set_debug(debug);
-                                model.read_with(cx, |model, _| {
-                                    restore_hook_profile(&model.session, &hook);
-                                });
-                                current.hook = Some(Rc::new(hook));
-                                current.pumps.push(cx.update(|cx| {
-                                    hook_pump(
-                                        cx,
-                                        model.clone(),
-                                        rx,
-                                        menu_tx.clone(),
-                                        worker.clone(),
-                                        foreground_epoch.clone(),
-                                        slot_view.clone(),
-                                    )
-                                }));
+                        Ok(tables) => {
+                            let created = HookThread::start(
+                                GameTarget {
+                                    pid: current.game.pid,
+                                    hwnd: current.game.hwnd,
+                                },
+                                tables,
+                                &settings.timing,
+                            );
+                            let connected = model
+                                .read_with(cx, |model, _| connect_hook(created, &model.session));
+                            match connected {
+                                Ok((hook, rx)) => {
+                                    hook.set_debug(debug);
+                                    current.hook = Some(Rc::new(hook));
+                                    current.pumps.push(cx.update(|cx| {
+                                        hook_pump(
+                                            cx,
+                                            model.clone(),
+                                            rx,
+                                            menu_tx.clone(),
+                                            worker.clone(),
+                                            foreground_epoch.clone(),
+                                            slot_view.clone(),
+                                        )
+                                    }));
+                                }
+                                Err(error) => push_notice(
+                                    &windows,
+                                    UiNotice::new("hook", format!("훅 시작 실패: {error}")),
+                                    cx,
+                                ),
                             }
-                            Err(error) => push_notice(
-                                &windows,
-                                UiNotice::new("hook", format!("훅 시작 실패: {error}")),
-                                cx,
-                            ),
-                        },
+                        }
                         Err(error) => push_notice(
                             &windows,
                             UiNotice::new("bindings", format!("단축키 설정 오류: {error:?}")),
@@ -2271,8 +2295,280 @@ mod tests {
     use super::*;
     use exile_core::{
         geometry::PhysicalRect,
-        state::{AppState, RectJson},
+        guide::{guide_files_in, read_guide_files},
+        ids::{AreaId, StepId},
+        progress::StepPos,
+        state::{AppState, RectJson, SlotProgress},
     };
+
+    #[derive(Default)]
+    struct RecordingHook(RefCell<Vec<OmniProfile>>);
+
+    impl OmniProfileSink for RecordingHook {
+        fn set_omni_profile(&self, profile: OmniProfile) {
+            self.0.borrow_mut().push(profile);
+        }
+    }
+
+    fn app_fixtures() -> (Arc<DataPack>, Guide) {
+        let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
+        let pack = Arc::new(DataPack::load(&fixtures.join("datapack-mini")).unwrap());
+        let guide = read_guide_files(&guide_files_in(&fixtures.join("guide/valid"))).unwrap();
+        (pack, guide)
+    }
+
+    fn slot_with_saved_area(area: &str) -> SlotState {
+        let start = StepPos {
+            act: 1,
+            step: StepId("a1-001".into()),
+        };
+        SlotState {
+            progress: Some(SlotProgress {
+                max: start.clone(),
+                display: start,
+                last_area: Some(AreaId(area.into())),
+            }),
+            ..SlotState::default()
+        }
+    }
+
+    fn reconnect_session(first_slot: SlotState) -> Session {
+        let (pack, guide) = app_fixtures();
+        let other_slot = slot_with_saved_area("1_1_9a");
+        let load = |value| Loaded {
+            value,
+            writable: true,
+            notices: Vec::new(),
+        };
+        let bank = SlotBank::new(
+            [(1, load(first_slot)), (2, load(other_slot))].into(),
+            1,
+            &pack,
+            &guide,
+        )
+        .unwrap();
+        Session::new(pack, guide, bank, &Settings::default()).unwrap()
+    }
+
+    fn connect_recording_hook(session: &Session) -> RecordingHook {
+        let (_tx, rx) = async_channel::unbounded();
+        let (hook, _) = connect_hook(Ok((RecordingHook::default(), rx)), session).unwrap();
+        hook
+    }
+
+    #[test]
+    fn fresh_hook_uses_saved_area_before_first_log() {
+        let mut session = reconnect_session(slot_with_saved_area("1_3_17_1"));
+        let hook = connect_recording_hook(&session);
+        assert_eq!(*hook.0.borrow(), [OmniProfile::ShortLong]);
+
+        session.select_slot(2).unwrap();
+        let hook = connect_recording_hook(&session);
+        assert_eq!(*hook.0.borrow(), [OmniProfile::Immediate]);
+    }
+
+    #[test]
+    fn last_logged_area_not_displayed_act_controls_profile() {
+        let (pack, guide) = app_fixtures();
+        let second_act_town = StepPos {
+            step: StepId("a2-001".into()),
+            act: 2,
+        };
+        let loaded = Loaded {
+            value: SlotState {
+                progress: Some(SlotProgress {
+                    max: second_act_town.clone(),
+                    display: second_act_town,
+                    last_area: None,
+                }),
+                ..SlotState::default()
+            },
+            writable: true,
+            notices: Vec::new(),
+        };
+        let bank = SlotBank::new([(1, loaded)].into(), 1, &pack, &guide).unwrap();
+        let mut session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
+        let shown = session.displayed();
+        assert_eq!(shown.act, 2);
+        assert_eq!(shown.step_id, "a2-001");
+        assert!(shown.target_area.is_some());
+        assert_eq!(
+            omni::omni_profile(Some(&AreaId("1_2_town".into())), &session.pack().names),
+            OmniProfile::ShortLong,
+        );
+
+        for (time, id, expected) in [
+            (1000, "1_1_9a", OmniProfile::Immediate),
+            (1001, "1_3_17_1", OmniProfile::ShortLong),
+        ] {
+            let area = AreaId(id.into());
+            session.apply_log(
+                &LogEvent::AreaGenerated {
+                    level: 1,
+                    area: area.clone(),
+                },
+                time,
+            );
+            assert_eq!(session.last_area(), Some(&area));
+            assert_eq!(session.displayed().step_id, "a2-001");
+            restore_omni_profile(&session, |profile| assert_eq!(profile, expected));
+        }
+    }
+
+    fn check_reconnect_after_slot_edit(edit: impl FnOnce(&mut Session)) {
+        use gpui::{AppContext as _, TestAppContext};
+
+        let session = reconnect_session(SlotState::default());
+        assert_eq!(session.active_slot(), 1);
+
+        let mut cx = TestAppContext::single();
+        let model = cx.new(|_| SessionModel {
+            session,
+            debug: DebugState::default(),
+            force_redraw: false,
+        });
+        let area_event = |area: &str| {
+            LogMessage::Event(LogEvent::AreaGenerated {
+                area: AreaId(area.into()),
+                level: 12,
+            })
+        };
+        let first = Rc::new(RecordingHook::default());
+        let (log_tx, log_rx) = async_channel::unbounded();
+        let (notice_tx, _notices) = async_channel::unbounded();
+        let first_hook = Rc::downgrade(&first) as Weak<dyn OmniProfileSink>;
+        let pump = cx.update(|app| log_pump(app, model.clone(), log_rx, notice_tx, first_hook));
+        log_tx.try_send(area_event("1_3_17_1")).unwrap();
+        cx.run_until_parked();
+        assert_eq!(*first.0.borrow(), [OmniProfile::ShortLong]);
+
+        model.update(&mut cx, |model, _| edit(&mut model.session));
+        drop(pump);
+        let second =
+            Rc::new(model.read_with(&cx, |model, _| connect_recording_hook(&model.session)));
+        assert_eq!(*second.0.borrow(), [OmniProfile::ShortLong]);
+
+        let (log_tx, log_rx) = async_channel::unbounded();
+        let (notice_tx, _notices) = async_channel::unbounded();
+        let second_hook = Rc::downgrade(&second) as Weak<dyn OmniProfileSink>;
+        let pump = cx.update(|app| log_pump(app, model.clone(), log_rx, notice_tx, second_hook));
+        log_tx.try_send(area_event("1_1_9a")).unwrap();
+        cx.run_until_parked();
+        assert_eq!(
+            *second.0.borrow(),
+            [OmniProfile::ShortLong, OmniProfile::Immediate]
+        );
+
+        drop(pump);
+        cx.run_until_parked();
+        drop(model);
+        cx.run_until_parked();
+    }
+
+    #[test]
+    fn reconnect_keeps_observed_town_after_slot_selection() {
+        check_reconnect_after_slot_edit(|session| {
+            session.select_slot(2).unwrap();
+            assert_eq!(session.last_area().unwrap().as_str(), "1_1_9a");
+        });
+    }
+
+    #[test]
+    fn reconnect_keeps_observed_town_after_conditions_reset() {
+        use exile_core::guide::Conditions;
+
+        check_reconnect_after_slot_edit(|session| {
+            session
+                .set_conditions(Conditions {
+                    library: true,
+                    ..Conditions::default()
+                })
+                .unwrap();
+            assert!(session.last_area().is_none());
+        });
+    }
+
+    #[test]
+    fn reconnect_keeps_observed_town_after_current_slot_import() {
+        check_reconnect_after_slot_edit(|session| {
+            let raw = include_str!("../../core/tests/fixtures/pob/fixed_build.xml");
+            let imported = ImportedPob {
+                raw: raw.into(),
+                pob: exile_core::pob::parse(raw, session.pack()).unwrap(),
+            };
+            let token = session.begin_import(ImportTarget::Current).unwrap();
+            assert!(session.finish_import(token, Ok(imported), "synthetic"));
+            assert!(session.last_area().is_none());
+        });
+    }
+
+    #[test]
+    fn startup_reparses_stored_raw_without_rewriting_slots() {
+        use exile_core::{
+            pob,
+            state::{PobRaw, initial_skill_selection, store::save_atomic},
+        };
+
+        const CODE: &str = include_str!("../../core/tests/fixtures/pob/urlsafe_unpadded.txt");
+        const XML: &str = include_str!("../../core/tests/fixtures/pob/fixed_build.xml");
+
+        let (pack, guide) = app_fixtures();
+        let name = format!("exile-pobbin-startup-restore-{}", std::process::id());
+        let home = std::env::temp_dir().join(name);
+        let _ = std::fs::remove_dir_all(&home);
+        let app_state_path = home.join("state/app.json");
+        save_atomic(
+            &app_state_path,
+            &AppState {
+                active_slot: 3,
+                ..AppState::default()
+            },
+        )
+        .unwrap();
+
+        let parsed = pob::parse(CODE, &pack).unwrap();
+        let stored = |raw: &str, imported_at: &str| SlotState {
+            pob: Some(PobRaw {
+                raw: raw.into(),
+                imported_at: imported_at.into(),
+            }),
+            skill_set_selection: initial_skill_selection(&parsed),
+            ..SlotState::default()
+        };
+        let slots = [
+            (1, stored(CODE, "stored-one")),
+            (3, stored(XML, "stored-three")),
+        ];
+        let files = slots.each_ref().map(|(number, state)| {
+            let path = slot_path(&home, *number).unwrap();
+            save_atomic(&path, state).unwrap();
+            let bytes = std::fs::read(&path).unwrap();
+            (path, bytes)
+        });
+
+        let (app_state, mut session) =
+            restore_startup_session(&home, &app_state_path, pack, guide, &Settings::default())
+                .unwrap();
+        assert_eq!(app_state.value.active_slot, 3);
+        assert_eq!(session.active_slot(), 3);
+        for (number, state) in &slots {
+            assert_eq!(session.slot_state(*number).unwrap(), state);
+        }
+        assert_eq!(session.active_pob(), Some(&parsed));
+        assert!(session.active_plan().is_some());
+        assert!(session.take_slot_saves().is_empty());
+        for (path, bytes) in files {
+            assert_eq!(std::fs::read(path).unwrap(), bytes);
+        }
+        let slots_dir = home.join("state/slots");
+        assert_eq!(std::fs::read_dir(slots_dir).unwrap().count(), 2);
+
+        session.select_slot(1).unwrap();
+        assert_eq!(session.active_pob(), Some(&parsed));
+        assert!(session.active_plan().is_some());
+        assert!(session.take_slot_saves().is_empty());
+        std::fs::remove_dir_all(&home).unwrap();
+    }
 
     #[test]
     fn search_reload_invalidates_pending_paste_before_templates_finish() {

@@ -104,6 +104,7 @@ pub struct Session {
     patch: PatchState,
     notices: Vec<UiNotice>,
     off_route: Option<AreaId>,
+    last_observed_area: Option<AreaId>,
     seen_hotfixes: HashSet<String>,
 }
 
@@ -132,6 +133,7 @@ impl Session {
             patch: PatchState::Unknown,
             notices,
             off_route: None,
+            last_observed_area: None,
             seen_hotfixes: HashSet::new(),
         })
     }
@@ -562,6 +564,12 @@ impl Session {
     pub fn apply_log(&mut self, e: &LogEvent, now: u32) {
         match e {
             LogEvent::AreaGenerated { area, .. } => {
+                // An area already saved in this slot is still a live observation.
+                match &mut self.last_observed_area {
+                    Some(observed) if observed == area => {}
+                    Some(observed) => observed.0.clone_from(&area.0),
+                    None => self.last_observed_area = Some(area.clone()),
+                }
                 let runtime = self.bank.current_mut();
                 if runtime.progress.last_area.as_ref() == Some(area) {
                     return;
@@ -743,9 +751,17 @@ impl Session {
         std::mem::take(&mut self.notices)
     }
 
-    /// The active slot's sole runtime progress owns the last processed area.
+    /// The active slot's last processed area, used for guide progress.
     pub fn last_area(&self) -> Option<&AreaId> {
         self.bank.current().progress.last_area.as_ref()
+    }
+
+    pub(crate) fn last_area_for_omni(&self) -> Option<&AreaId> {
+        // The live game area outlives slot replacements and progress resets.
+        // Use saved slot progress only until this app session observes a log area.
+        self.last_observed_area
+            .as_ref()
+            .or_else(|| self.last_area())
     }
 
     pub fn off_route(&self) -> Option<&AreaId> {
