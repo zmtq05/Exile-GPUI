@@ -60,11 +60,11 @@ d6758c2 docs: Phase 4 게임 점검을 필수 7단계로 줄임
 | 2026-11-18 | Arcane Link 2행은 임의 매핑이나 예외 파일 변경 없이 미해결로 유지한다. | [P0-5](phase0-results.md#p0-5-wiki-받기) 3차 실행의 후속 결정 |
 | 2026-11-20 | 보상 offer가 없는 판매 전용 퀘스트의 구매 줄은 `quest`가 같은 기존 가이드 단계의 하위 줄로 붙인다. 해당 단계가 여럿이면 첫 번째로 보이는 단계에 붙이며 새 단계나 가짜 보상 offer를 만들지 않는다. | [계획의 선행 관문](plans/2026-11-17-phase4-pob-acquire-regex.md#선행-관문) |
 | 2026-11-20 | 게임 점검의 판정 범위를 필수 7단계로 줄인다. 선택 점검이 미검증이어도 판정을 막지 않는다. | [Phase 4 점검표](ingame-checklist.md#필수-점검), [설계의 진행 순서](designs/exile-gpui.md#진행-순서) |
+| 2026-11-20 | `acquire/expected.json` 11행을 Exile-UI 로직·자료 교차 확인 일치로 승인한다. 상인 NPC는 Exile-UI 자료에 없어 대조하지 않았다. | `crates/core/tests/fixtures/acquire/oracle-notes.txt`의 Exile-UI 교차 확인 절 |
 
 ## 남은 미검증·알려진 문제
 
-- 선택 점검 40행 모두 [미검증].
-- `crates/core/tests/fixtures/acquire/oracle-notes.txt`는 “에이전트 대조, 소유자 검토 대기” 상태다. `expected.json`을 소유자가 검토한 기대값으로 취급하지 않는다.
+- 선택 점검 40행 중 39행 [미검증]. G3 소유자 검토 행만 Exile-UI 교차 확인으로 승인했다.
 - `wiki_map` 루프백 시험에서 간헐적으로 발생한 OS 오류 10054의 원인은 미확정이다. 진단만 추가했다.
 - M3는 소유자 보류 항목이다. 슬롯 삭제 시험이 실제 시계와 좌표에 의존한다.
 - 실제 Win32 훅 재연결은 자동 시험하지 않았다.

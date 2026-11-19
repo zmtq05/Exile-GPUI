@@ -1,4 +1,10 @@
-에이전트 대조, 소유자 검토 대기
+에이전트 대조, Exile-UI 교차 확인 일치, 소유자 승인(2026-11-20)
+
+Exile-UI 교차 확인(2026-11-20)
+- 방법: Exile-UI 67d1a36(2026-10-08)의 modules/leveling tracker.ahk 802-805행(직업별 퀘스트 보상·상인 구매 가능 여부와 가장 이른 막)을 Python으로 옮겨 data/english/[leveltracker] gems.json에 witch 기준으로 적용했다. AHK 프로그램 자체는 실행하지 않았다.
+- 결과: 첫 세트 11행 모두 quest/vendor 구분, 막, 퀘스트, 보상 NPC가 expected.json과 일치했다. 1~5번은 보상 가능(Tarkleigh/Nessa), 6~10번은 보상 불가·1막 구매 가능, 기세 보조는 1막 불가·3막 a fixture of fate 구매만 가능.
+- 한계: Exile-UI 자료에는 상인 NPC가 없어 vendor 행의 npc(Nessa/Siosa)는 대조하지 못했다. 한 보상 offer에 대상 젬이 여럿일 때의 선택 규칙은 두 구현이 다르나(우리는 GemId 사전순, Exile-UI는 구매 불가 젬 우선·가이드 순서), 이 세트에는 그런 충돌이 없다. 두 자료의 원천 독립성은 확인하지 않았다.
+- 소유자 결정: 이 교차 확인으로 소유자 검토를 끝내고 expected.json을 승인된 기대값으로 쓴다.
 
 승인 및 독립성
 - 2026-11-18 소유자 승인: v2 XML에서 모든 Import 제거, 9세트 전체 보존, 변형 생성, 현재 게임 staging + P0-5 run3 vendor로 mini pack 보강, 두 pobb.in 링크 공개 및 source_id=6vplBhXTp6SQ 사용.
