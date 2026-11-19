@@ -91,7 +91,10 @@ fn looks_like_url(input: &str) -> bool {
         || input.starts_with("www.")
         || input.starts_with("pobb.in/")
         || input.split_once(':').is_some_and(|(scheme, _)| {
-            scheme.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+            scheme
+                .as_bytes()
+                .first()
+                .is_some_and(u8::is_ascii_alphabetic)
                 && scheme
                     .bytes()
                     .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'-' | b'.'))

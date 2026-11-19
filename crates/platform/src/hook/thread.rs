@@ -563,8 +563,10 @@ fn with_state(f: impl FnOnce(&mut State)) {
 
 unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     let consumed = code == HC_ACTION as i32
-        && catch_unwind(AssertUnwindSafe(|| handle_key(wparam, lparam, rearm_deadline)))
-            .unwrap_or(false);
+        && catch_unwind(AssertUnwindSafe(|| {
+            handle_key(wparam, lparam, rearm_deadline)
+        }))
+        .unwrap_or(false);
     if consumed {
         return LRESULT(1);
     }
@@ -872,7 +874,9 @@ mod tests {
     fn unobserved_wheel_round_trip_cancels_only_omni_at_deadline() {
         let (controls, rx) = short_long_keyboard();
         let settings = Settings::default();
-        let index = crate::keys::resolve(&settings.hotkeys.omni).unwrap().index();
+        let index = crate::keys::resolve(&settings.hotkeys.omni)
+            .unwrap()
+            .index();
         let guide = crate::keys::resolve(&settings.hotkeys.guide_next)
             .unwrap()
             .index();

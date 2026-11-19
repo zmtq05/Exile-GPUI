@@ -25,15 +25,25 @@ pub enum SlotScreenEvent {
     Delete(u8),
     Import(ImportTarget),
     ConfirmConditions(Conditions),
-    SkillSet { index: usize, selected: bool },
-    GemChoice { gem: GemId, choice: Option<GemChoice> },
-    Acquired { gem: GemId, acquired: bool },
+    SkillSet {
+        index: usize,
+        selected: bool,
+    },
+    GemChoice {
+        gem: GemId,
+        choice: Option<GemChoice>,
+    },
+    Acquired {
+        gem: GemId,
+        acquired: bool,
+    },
     Close,
 }
 
 impl SlotSummary {
     pub fn select_event(&self) -> Option<SlotScreenEvent> {
-        self.occupied.then_some(SlotScreenEvent::Select(self.number))
+        self.occupied
+            .then_some(SlotScreenEvent::Select(self.number))
     }
 
     pub fn replace_event(&self) -> Option<SlotScreenEvent> {
@@ -72,7 +82,12 @@ impl SlotScreenState {
         }
     }
 
-    pub fn pointer_up(&mut self, slot: u8, button: MouseButton, now: u32) -> Option<SlotScreenEvent> {
+    pub fn pointer_up(
+        &mut self,
+        slot: u8,
+        button: MouseButton,
+        now: u32,
+    ) -> Option<SlotScreenEvent> {
         if button != MouseButton::Right {
             return None;
         }
@@ -82,7 +97,9 @@ impl SlotScreenState {
     }
 
     pub fn pointer_left(&mut self, slot: u8) -> bool {
-        let leaving = self.deleting.is_some_and(|(held_slot, _)| held_slot == slot);
+        let leaving = self
+            .deleting
+            .is_some_and(|(held_slot, _)| held_slot == slot);
         if leaving {
             self.cancel_delete();
         }
@@ -103,7 +120,9 @@ impl SlotScreenState {
     }
 
     pub fn confirm_conditions(&mut self) -> Option<SlotScreenEvent> {
-        self.conditions.take().map(SlotScreenEvent::ConfirmConditions)
+        self.conditions
+            .take()
+            .map(SlotScreenEvent::ConfirmConditions)
     }
 }
 
@@ -122,12 +141,18 @@ impl SkillSetRow<'_> {
     }
 }
 
-pub fn skill_rows<'a>(pob: &'a Pob, selection: &'a [bool]) -> impl Iterator<Item = SkillSetRow<'a>> {
-    pob.skill_sets.iter().enumerate().map(|(index, set)| SkillSetRow {
-        title: &set.title,
-        index,
-        selected: selection.get(index).copied().unwrap_or(false),
-    })
+pub fn skill_rows<'a>(
+    pob: &'a Pob,
+    selection: &'a [bool],
+) -> impl Iterator<Item = SkillSetRow<'a>> {
+    pob.skill_sets
+        .iter()
+        .enumerate()
+        .map(|(index, set)| SkillSetRow {
+            title: &set.title,
+            index,
+            selected: selection.get(index).copied().unwrap_or(false),
+        })
 }
 
 pub fn availability_label(availability: Availability) -> Option<&'static str> {
@@ -204,7 +229,13 @@ impl Render for SlotScreen {
                 rows.into_iter()
                     .map(|row| slot_row(row, active, generation, scale, cx)),
             )
-            .child(condition_controls(state.conditions, writable, generation, scale, cx));
+            .child(condition_controls(
+                state.conditions,
+                writable,
+                generation,
+                scale,
+                cx,
+            ));
 
         if let Some(pob) = session.active_pob() {
             let selection = &state.skill_set_selection;
@@ -213,7 +244,13 @@ impl Render for SlotScreen {
                 .child("스킬 세트")
                 .children(skill_rows(pob, selection).map(|row| {
                     let label = format!("{} {}", check(row.selected), row.title);
-                    let item = button(("skill-set", row.index), label, editable, row.selected, scale);
+                    let item = button(
+                        ("skill-set", row.index),
+                        label,
+                        editable,
+                        row.selected,
+                        scale,
+                    );
                     bind_event(item, editable.then(|| row.toggle()), generation, cx)
                 }));
         }
@@ -225,16 +262,14 @@ impl Render for SlotScreen {
             );
         }
         let mut root = panel(scale)
-            .child(
-                controls(scale)
-                    .child(div().flex_1().child("슬롯"))
-                    .child(button("close-slots", "닫기", true, false, scale).on_click(
-                        cx.listener(|view, _, _, cx| {
-                            view.reset(cx);
-                            cx.emit(SlotScreenEvent::Close);
-                        }),
-                    )),
-            )
+            .child(controls(scale).child(div().flex_1().child("슬롯")).child(
+                button("close-slots", "닫기", true, false, scale).on_click(cx.listener(
+                    |view, _, _, cx| {
+                        view.reset(cx);
+                        cx.emit(SlotScreenEvent::Close);
+                    },
+                )),
+            ))
             .child(
                 controls(scale)
                     .child(bind_event(
@@ -256,7 +291,12 @@ impl Render for SlotScreen {
                         cx,
                     )),
             )
-            .child(div().flex_shrink_0().text_color(theme::MUTED_TEXT).child(hint));
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .text_color(theme::MUTED_TEXT)
+                    .child(hint),
+            );
         if let Some(draft) = self.state.conditions {
             let summary = format!(
                 "도적: {} · {} 리그 시작 · {} 도서관",
@@ -309,8 +349,17 @@ fn slot_row(
     let number = row.number;
     let selected = number == active;
     let label = std::mem::take(&mut row.label);
-    let label = format!("{number} · {label}{}", if selected { " (현재)" } else { "" });
-    let item = button(("slot-row", usize::from(number)), label, row.occupied, selected, scale);
+    let label = format!(
+        "{number} · {label}{}",
+        if selected { " (현재)" } else { "" }
+    );
+    let item = button(
+        ("slot-row", usize::from(number)),
+        label,
+        row.occupied,
+        selected,
+        scale,
+    );
     let item = bind_event(item, row.select_event(), generation, cx);
     if !row.can_delete() {
         return item;
@@ -376,15 +425,26 @@ fn condition_controls(
     div()
         .flex_shrink_0()
         .child("가이드 조건")
-        .child(controls(scale).child("도적:").children(
-            bandits.into_iter().enumerate().map(|(index, bandit)| {
-                let selected = bandit == conditions.bandit;
-                stage(
-                    button(("bandit", index), bandit_label(bandit), writable, selected, scale),
-                    Conditions { bandit, ..conditions },
-                )
-            }),
-        ))
+        .child(
+            controls(scale)
+                .child("도적:")
+                .children(bandits.into_iter().enumerate().map(|(index, bandit)| {
+                    let selected = bandit == conditions.bandit;
+                    stage(
+                        button(
+                            ("bandit", index),
+                            bandit_label(bandit),
+                            writable,
+                            selected,
+                            scale,
+                        ),
+                        Conditions {
+                            bandit,
+                            ..conditions
+                        },
+                    )
+                })),
+        )
         .child(
             controls(scale)
                 .child(stage(
@@ -395,7 +455,10 @@ fn condition_controls(
                         conditions.league_start,
                         scale,
                     ),
-                    Conditions { league_start: !conditions.league_start, ..conditions },
+                    Conditions {
+                        league_start: !conditions.league_start,
+                        ..conditions
+                    },
                 ))
                 .child(stage(
                     button(
@@ -405,7 +468,10 @@ fn condition_controls(
                         conditions.library,
                         scale,
                     ),
-                    Conditions { library: !conditions.library, ..conditions },
+                    Conditions {
+                        library: !conditions.library,
+                        ..conditions
+                    },
                 )),
         )
 }
@@ -427,7 +493,10 @@ fn gem_row(
     let choice_control = |id: ElementId, title: String, value| {
         bind_event(
             button(id, title, writable, value == choice, scale),
-            writable.then(|| SlotScreenEvent::GemChoice { gem: gem.gem.clone(), choice: value }),
+            writable.then(|| SlotScreenEvent::GemChoice {
+                gem: gem.gem.clone(),
+                choice: value,
+            }),
             generation,
             cx,
         )
@@ -463,14 +532,20 @@ fn gem_row(
         let act = source.act;
         let label = match source.source {
             Source::Quest => Some(format!("{act}막 {npc} 보상")),
-            Source::Vendor => Some(format!("{act}막 {npc} 판매 · 출처: PoE Wiki (CC BY-NC-SA 3.0)")),
+            Source::Vendor => Some(format!(
+                "{act}막 {npc} 판매 · 출처: PoE Wiki (CC BY-NC-SA 3.0)"
+            )),
             Source::Unknown => None,
         };
         row = row.children(label);
     }
     row.child(
         choices
-            .child(choice_control("skip".into(), "건너뛰기 (Skip)".into(), Some(GemChoice::Skip)))
+            .child(choice_control(
+                "skip".into(),
+                "건너뛰기 (Skip)".into(),
+                Some(GemChoice::Skip),
+            ))
             .child(bind_event(
                 button(
                     "acquired",

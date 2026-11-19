@@ -29,9 +29,7 @@ use exile_core::{
     search_strings::SearchStrings,
     settings::{DEFAULT_SETTINGS_TOML, Settings},
     state::store::utc_civil,
-    state::{
-        AppState, GuideCopies, Loaded, SlotState, load_or_default, slot_path, to_json_bytes,
-    },
+    state::{AppState, GuideCopies, Loaded, SlotState, load_or_default, slot_path, to_json_bytes},
 };
 use exile_platform::{
     Hwnd, clipboard, elevation,
@@ -42,7 +40,9 @@ use exile_platform::{
     mouse_pos::cursor_physical,
     window::{self, WindowMode},
 };
-use gpui::{App, AppContext as _, AsyncApp, BackgroundExecutor, Context, Entity, Task, WindowHandle};
+use gpui::{
+    App, AppContext as _, AsyncApp, BackgroundExecutor, Context, Entity, Task, WindowHandle,
+};
 
 use crate::{
     capture_worker::{CaptureJob, CaptureResult, CaptureWorker, WgcSource, current_context},
@@ -407,7 +407,10 @@ impl SlotOverlay {
 
     fn cancel_stale_imports(&mut self, session: &Session) {
         for job in &mut self.jobs {
-            if job.as_ref().is_some_and(|job| !session.import_is_current(job.token)) {
+            if job
+                .as_ref()
+                .is_some_and(|job| !session.import_is_current(job.token))
+            {
                 *job = None;
             }
         }
@@ -429,7 +432,9 @@ fn apply_slot_event(
     pack: &Arc<DataPack>,
     tx: &async_channel::Sender<MenuInput>,
 ) -> Result<(), UiNotice> {
-    if !slots.is_open() || (!model.debug.game_foreground && !matches!(event, SlotScreenEvent::Close)) {
+    if !slots.is_open()
+        || (!model.debug.game_foreground && !matches!(event, SlotScreenEvent::Close))
+    {
         return Ok(());
     }
     let session = &mut model.session;
@@ -612,8 +617,7 @@ fn push_notice(windows: &Windows, notice: UiNotice, cx: &mut AsyncApp) {
     if let Err(error) = windows.toast.update(cx, |view, _, cx| {
         if matches!(
             notice.key.as_str(),
-            "wheel" | "paste" | "guide-reload" | "search-reload" | "watch-start"
-                | "pob-clipboard"
+            "wheel" | "paste" | "guide-reload" | "search-reload" | "watch-start" | "pob-clipboard"
         ) || notice.key.starts_with("stale-copy-")
             || notice.key.starts_with("copy-action-")
         {
@@ -649,7 +653,9 @@ impl Attached {
     async fn stop(self, cx: &mut AsyncApp) {
         self.request_stop();
         // The log pump only holds a Weak and uses it synchronously in the foreground.
-        let hook = self.hook.map(|hook| Rc::into_inner(hook).expect("게임 훅 단독 소유"));
+        let hook = self
+            .hook
+            .map(|hook| Rc::into_inner(hook).expect("게임 훅 단독 소유"));
         cx.background_executor()
             .spawn(async move {
                 if let Some(capture) = self.capture {
@@ -742,7 +748,10 @@ struct CalibrationCapture {
 
 /// Restore the input profile from the live slot's last processed log area.
 pub fn restore_omni_profile(session: &Session, set_profile: impl FnOnce(OmniProfile)) {
-    set_profile(omni::omni_profile(session.last_area(), &session.pack().names));
+    set_profile(omni::omni_profile(
+        session.last_area(),
+        &session.pack().names,
+    ));
 }
 
 /// Receiver of the omni input profile, implemented by the live hook. It lets the
@@ -961,11 +970,16 @@ async fn publish_search_reload(
 ) -> bool {
     // The coordinator drains this queue before Done. Do not wait for disk I/O
     // to invalidate the old menu and paste selection.
-    if menu_tx.try_send(MenuInput::SearchReloaded(Ok(search))).is_err() {
+    if menu_tx
+        .try_send(MenuInput::SearchReloaded(Ok(search)))
+        .is_err()
+    {
         return false;
     }
     let update = load_templates.await;
-    menu_tx.try_send(MenuInput::TemplatesReloaded(update)).is_ok()
+    menu_tx
+        .try_send(MenuInput::TemplatesReloaded(update))
+        .is_ok()
 }
 
 fn apply_search_reload(
@@ -1201,7 +1215,14 @@ fn start(
     let slot_notices = notice_tx.clone();
     let slot_subscription = cx.subscribe(&slot_view, move |_, event: &SlotScreenEvent, cx| {
         let result = slot_model.update(cx, |model, cx| {
-            apply_slot_event(model, cx, &mut ui_slots.borrow_mut(), event, &slot_pack, &slot_tx)
+            apply_slot_event(
+                model,
+                cx,
+                &mut ui_slots.borrow_mut(),
+                event,
+                &slot_pack,
+                &slot_tx,
+            )
         });
         if let Err(notice) = result {
             let _ = slot_notices.try_send(notice);
@@ -1300,8 +1321,11 @@ fn start(
                         }
                     }
                     command @ (TrayCommand::OpenSlots | TrayCommand::Calibrate) => {
-                        let opened =
-                            slots.borrow_mut().handle_tray(command, &mut menu_state, &mut paste_state);
+                        let opened = slots.borrow_mut().handle_tray(
+                            command,
+                            &mut menu_state,
+                            &mut paste_state,
+                        );
                         if opened {
                             foreground_epoch.foreground(false);
                             worker.set_foreground(false);
@@ -1310,7 +1334,9 @@ fn start(
                             );
                             reset_wheel(
                                 &windows,
-                                attached.as_ref().and_then(|current| current.hook.as_deref()),
+                                attached
+                                    .as_ref()
+                                    .and_then(|current| current.hook.as_deref()),
                                 cx,
                             );
                             detect_context = None;
@@ -1674,7 +1700,10 @@ fn start(
                         let stamp = saved_at(SystemTime::now());
                         let result = model.update(cx, |model, cx| {
                             let result = slots.borrow_mut().finish_import(
-                                &mut model.session, token, result, &stamp,
+                                &mut model.session,
+                                token,
+                                result,
+                                &stamp,
                             );
                             cx.notify();
                             result
@@ -2069,9 +2098,8 @@ fn start(
                         });
                     }
                     MenuEffect::OpenRegex => {
-                        let result = model.read_with(cx, |model, _| {
-                            menu_state.open_regex(&model.session)
-                        });
+                        let result =
+                            model.read_with(cx, |model, _| menu_state.open_regex(&model.session));
                         match result {
                             Ok(()) => {
                                 windows.regex_rect =
@@ -2086,11 +2114,9 @@ fn start(
                                     view.set_menu(state, &regex_pack, cx);
                                 });
                             }
-                            Err(error) => push_notice(
-                                &windows,
-                                UiNotice::new("regex", error.to_string()),
-                                cx,
-                            ),
+                            Err(error) => {
+                                push_notice(&windows, UiNotice::new("regex", error.to_string()), cx)
+                            }
                         }
                     }
                     MenuEffect::PasteNow {
@@ -2321,7 +2347,10 @@ mod tests {
         let mut app = TestAppContext::single();
         let model = app.new(|_| SessionModel {
             session,
-            debug: DebugState { game_foreground: true, ..DebugState::default() },
+            debug: DebugState {
+                game_foreground: true,
+                ..DebugState::default()
+            },
             force_redraw: false,
         });
         let dispatcher = Arc::new(TestDispatcher::new(15));
@@ -2338,12 +2367,16 @@ mod tests {
         model.update(&mut app, |model, _| {
             slots
                 .start_import(&mut model.session, ImportTarget::Current, |_| {
-                    executor.spawn(async move { let _ = pending_edit.await; })
+                    executor.spawn(async move {
+                        let _ = pending_edit.await;
+                    })
                 })
                 .unwrap();
             slots
                 .start_import(&mut model.session, ImportTarget::New, |_| {
-                    executor.spawn(async move { let _ = pending_other.await; })
+                    executor.spawn(async move {
+                        let _ = pending_other.await;
+                    })
                 })
                 .unwrap();
         });
@@ -2351,14 +2384,25 @@ mod tests {
         assert!(!edited.is_canceled());
         assert!(!other.is_canceled());
 
-        let conditions = Conditions { library: true, ..Conditions::default() };
+        let conditions = Conditions {
+            library: true,
+            ..Conditions::default()
+        };
         model.update(&mut app, |model, cx| {
             apply_slot_event(
-                model, cx, &mut slots, &SlotScreenEvent::ConfirmConditions(conditions), &pack, &events,
+                model,
+                cx,
+                &mut slots,
+                &SlotScreenEvent::ConfirmConditions(conditions),
+                &pack,
+                &events,
             )
             .unwrap();
             assert_eq!(model.session.active_state().conditions, conditions);
-            assert_eq!(model.session.begin_import(ImportTarget::New).unwrap().slot, 3);
+            assert_eq!(
+                model.session.begin_import(ImportTarget::New).unwrap().slot,
+                3
+            );
         });
         dispatcher.run_until_parked();
         assert!(edited.is_canceled());
@@ -2663,22 +2707,42 @@ mod tests {
     #[test]
     fn panel_visibility_requires_attachment_and_game_foreground() {
         for (attached, foreground, debug, nonempty, expected) in [
-            (
-                false,
-                false,
-                true,
-                true,
-                [false; 7],
-            ),
+            (false, false, true, true, [false; 7]),
             (false, true, true, true, [false; 7]),
             (true, false, true, true, [false; 7]),
-            (true, true, false, false, [true, false, false, false, false, false, false]),
-            (true, true, true, false, [true, true, false, false, false, false, false]),
-            (true, true, false, true, [true, false, true, false, false, false, false]),
-            (true, true, true, true, [true, true, true, false, false, false, false]),
+            (
+                true,
+                true,
+                false,
+                false,
+                [true, false, false, false, false, false, false],
+            ),
+            (
+                true,
+                true,
+                true,
+                false,
+                [true, true, false, false, false, false, false],
+            ),
+            (
+                true,
+                true,
+                false,
+                true,
+                [true, false, true, false, false, false, false],
+            ),
+            (
+                true,
+                true,
+                true,
+                true,
+                [true, true, true, false, false, false, false],
+            ),
         ] {
             assert_eq!(
-                panel_visibility(attached, foreground, debug, nonempty, false, false, false, false),
+                panel_visibility(
+                    attached, foreground, debug, nonempty, false, false, false, false
+                ),
                 expected,
                 "attached={attached} foreground={foreground} debug={debug} nonempty={nonempty}"
             );

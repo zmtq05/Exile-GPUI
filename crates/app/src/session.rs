@@ -161,7 +161,10 @@ impl Session {
                                     .and_then(|id| names.ascendancies.get(id))
                                     .map(|name| name.ko.as_str())
                                     .or_else(|| {
-                                        names.characters.get(&pob.class).map(|name| name.ko.as_str())
+                                        names
+                                            .characters
+                                            .get(&pob.class)
+                                            .map(|name| name.ko.as_str())
                                     })
                             });
                             match profession {
@@ -356,9 +359,16 @@ impl Session {
         })
     }
 
-    pub fn set_gem_choice(&mut self, gem: &GemId, choice: Option<GemChoice>) -> Result<(), UiNotice> {
+    pub fn set_gem_choice(
+        &mut self,
+        gem: &GemId,
+        choice: Option<GemChoice>,
+    ) -> Result<(), UiNotice> {
         if matches!(choice, Some(GemChoice::Act(act)) if !(1..=10).contains(&act)) {
-            return Err(UiNotice::new("gem-choice", "젬 선택 막은 1~10이어야 합니다"));
+            return Err(UiNotice::new(
+                "gem-choice",
+                "젬 선택 막은 1~10이어야 합니다",
+            ));
         }
         self.edit_acquisition(|runtime| {
             let old = match choice {
@@ -458,7 +468,8 @@ impl Session {
         let imported = match result {
             Ok(imported) => imported,
             Err(error) => {
-                self.notices.push(UiNotice::new("pob-import", error.to_string()));
+                self.notices
+                    .push(UiNotice::new("pob-import", error.to_string()));
                 return false;
             }
         };
@@ -527,7 +538,11 @@ impl Session {
             return;
         }
         let runtime = self.bank.current_mut();
-        let view = visible_steps(&self.guide, &runtime.state.conditions, runtime.build.as_ref());
+        let view = visible_steps(
+            &self.guide,
+            &runtime.state.conditions,
+            runtime.build.as_ref(),
+        );
         let act = Self::display_page(&view, &runtime.progress.display.step)[0].act;
         let change = match (a.key, a.phase) {
             (ActionKey::GuideNext, ActionPhase::Short) => runtime.progress.next(&view, now),
@@ -551,8 +566,11 @@ impl Session {
                 if runtime.progress.last_area.as_ref() == Some(area) {
                     return;
                 }
-                let view =
-                    visible_steps(&self.guide, &runtime.state.conditions, runtime.build.as_ref());
+                let view = visible_steps(
+                    &self.guide,
+                    &runtime.state.conditions,
+                    runtime.build.as_ref(),
+                );
                 let act = Self::display_page(&view, &runtime.progress.display.step)[0].act;
                 let change = runtime.progress.on_area(
                     area,
@@ -629,13 +647,21 @@ impl Session {
 
     pub(crate) fn displayed_act(&self) -> u8 {
         let runtime = self.bank.current();
-        let view = visible_steps(&self.guide, &runtime.state.conditions, runtime.build.as_ref());
+        let view = visible_steps(
+            &self.guide,
+            &runtime.state.conditions,
+            runtime.build.as_ref(),
+        );
         Self::display_page(&view, &runtime.progress.display.step)[0].act
     }
 
     pub fn displayed(&self) -> DisplayedStep {
         let runtime = self.bank.current();
-        let view = visible_steps(&self.guide, &runtime.state.conditions, runtime.build.as_ref());
+        let view = visible_steps(
+            &self.guide,
+            &runtime.state.conditions,
+            runtime.build.as_ref(),
+        );
         let steps = Self::display_page(&view, &runtime.progress.display.step);
         let first = &steps[0];
         let lines = steps

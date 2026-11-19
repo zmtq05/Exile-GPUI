@@ -108,9 +108,10 @@ impl SlotBank {
                 return Err("슬롯 번호는 1~9여야 합니다".into());
             }
             bank.notices.extend(
-                loaded.notices.into_iter().map(|notice| {
-                    UiNotice::new(notice.file.to_string_lossy(), notice.message)
-                }),
+                loaded
+                    .notices
+                    .into_iter()
+                    .map(|notice| UiNotice::new(notice.file.to_string_lossy(), notice.message)),
             );
             let pob = saved_pob(&loaded.value, pack, &mut bank.notices);
             let runtime = RuntimeSlot::restore(
@@ -145,7 +146,9 @@ impl SlotBank {
     }
 
     pub(crate) fn current_mut(&mut self) -> &mut RuntimeSlot {
-        self.entries.get_mut(&self.active).expect("active slot exists")
+        self.entries
+            .get_mut(&self.active)
+            .expect("active slot exists")
     }
 
     pub(crate) fn epoch(&self, slot: u8) -> Option<u64> {
@@ -214,7 +217,12 @@ impl SlotBank {
         }
     }
 
-    pub(crate) fn delete(&mut self, slot: u8, pack: &DataPack, guide: &Guide) -> Result<(), UiNotice> {
+    pub(crate) fn delete(
+        &mut self,
+        slot: u8,
+        pack: &DataPack,
+        guide: &Guide,
+    ) -> Result<(), UiNotice> {
         let runtime = self
             .entries
             .get(&slot)
@@ -310,7 +318,10 @@ impl RuntimeSlot {
         if change.notice == Some(ProgressNotice::Relocated) {
             notices.push(UiNotice::new(
                 "relocated",
-                format!("가이드가 바뀌어 {}막 처음으로 옮겼습니다", progress.display.act),
+                format!(
+                    "가이드가 바뀌어 {}막 처음으로 옮겼습니다",
+                    progress.display.act
+                ),
             ));
         }
         Ok(Self {
@@ -331,7 +342,11 @@ pub(crate) fn read_only() -> UiNotice {
     )
 }
 
-pub(crate) fn saved_pob(slot: &SlotState, pack: &DataPack, notices: &mut Vec<UiNotice>) -> Option<Pob> {
+pub(crate) fn saved_pob(
+    slot: &SlotState,
+    pack: &DataPack,
+    notices: &mut Vec<UiNotice>,
+) -> Option<Pob> {
     let raw = slot.pob.as_ref()?;
     match pob::parse(&raw.raw, pack) {
         Ok(pob) => Some(pob),

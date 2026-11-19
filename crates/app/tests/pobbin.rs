@@ -35,8 +35,7 @@ use futures::{
 };
 use gpui::{BackgroundExecutor, Task, TestAppContext, TestDispatcher};
 use http_client::{
-    AsyncBody, HttpClient, Method, RedirectPolicy, Request, Response, Url,
-    http::HeaderValue,
+    AsyncBody, HttpClient, Method, RedirectPolicy, Request, Response, Url, http::HeaderValue,
 };
 
 const LIMIT: usize = 2 * 1024 * 1024;
@@ -87,14 +86,20 @@ impl HttpClient for FakeClient {
 }
 
 fn response(status: u16, body: impl Into<AsyncBody>) -> Reply {
-    Ok(Response::builder().status(status).body(body.into()).unwrap())
+    Ok(Response::builder()
+        .status(status)
+        .body(body.into())
+        .unwrap())
 }
 
 fn immediate(status: u16, body: impl Into<AsyncBody>) -> BoxFuture<'static, Reply> {
     futures::future::ready(response(status, body)).boxed()
 }
 
-fn delayed() -> (oneshot::Sender<Response<AsyncBody>>, BoxFuture<'static, Reply>) {
+fn delayed() -> (
+    oneshot::Sender<Response<AsyncBody>>,
+    BoxFuture<'static, Reply>,
+) {
     let (tx, rx) = oneshot::channel();
     (tx, async move { Ok(rx.await?) }.boxed())
 }
@@ -108,7 +113,10 @@ impl Clock {
     fn new() -> Self {
         let dispatcher = Arc::new(TestDispatcher::new(10));
         let executor = BackgroundExecutor::new(dispatcher.clone());
-        Self { dispatcher, executor }
+        Self {
+            dispatcher,
+            executor,
+        }
     }
 
     // Deliberately do not call BackgroundExecutor::run_until_parked: that helper
@@ -125,7 +133,10 @@ impl Clock {
     fn fetch(&self, client: Arc<dyn HttpClient>) -> Task<Result<String, PobError>> {
         let executor = self.executor.clone();
         self.executor.spawn(async move {
-            let reference = PobbinRef { user: None, id: "synthetic".into() };
+            let reference = PobbinRef {
+                user: None,
+                id: "synthetic".into(),
+            };
             fetch_raw(client, &reference, &executor).await
         })
     }
@@ -136,12 +147,18 @@ impl Clock {
         pack: Arc<DataPack>,
         client: Arc<dyn HttpClient>,
     ) -> Task<Result<ImportedPob, PobError>> {
-        self.executor.spawn(import_text(text.into(), pack, client, self.executor.clone()))
+        self.executor.spawn(import_text(
+            text.into(),
+            pack,
+            client,
+            self.executor.clone(),
+        ))
     }
 }
 
 fn completed<T>(task: impl Future<Output = T>) -> T {
-    task.now_or_never().expect("manual dispatcher should have completed the operation")
+    task.now_or_never()
+        .expect("manual dispatcher should have completed the operation")
 }
 
 fn fixtures() -> (Arc<DataPack>, Guide) {
@@ -216,7 +233,10 @@ fn normal_and_user_raw_url_use_registered_client() {
     let (pack, _) = fixtures();
     for (input, expected_url) in [
         ("https://pobb.in/Ab_12-", "https://pobb.in/Ab_12-/raw"),
-        ("http://pobb.in/u/synthetic/Ab_12-/", "https://pobb.in/u/synthetic/Ab_12-/raw"),
+        (
+            "http://pobb.in/u/synthetic/Ab_12-/",
+            "https://pobb.in/u/synthetic/Ab_12-/raw",
+        ),
     ] {
         let client = cx.read(|cx| cx.http_client());
         let task = clock.import(input, pack.clone(), client);
@@ -228,7 +248,10 @@ fn normal_and_user_raw_url_use_registered_client() {
         let request = requests.last().unwrap();
         assert_eq!(request.uri().to_string(), expected_url);
         assert_eq!(request.method(), Method::GET);
-        assert_eq!(request.extensions().get::<RedirectPolicy>(), Some(&RedirectPolicy::NoFollow));
+        assert_eq!(
+            request.extensions().get::<RedirectPolicy>(),
+            Some(&RedirectPolicy::NoFollow)
+        );
     }
     assert_eq!(fake.count(), 2);
     cx.quit();
@@ -254,7 +277,11 @@ fn not_found_network_and_status_errors_are_distinct() {
         let error = completed(task).unwrap_err();
         assert_eq!(error, expected);
         if matches!(error, PobError::Network(_)) {
-            assert!(error.to_string().contains("링크에서 코드를 받지 못함, 코드를 직접 붙여넣어 주세요"));
+            assert!(
+                error
+                    .to_string()
+                    .contains("링크에서 코드를 받지 못함, 코드를 직접 붙여넣어 주세요")
+            );
         }
     }
     assert_eq!(fake.count(), 4);
@@ -267,10 +294,13 @@ fn body_stall_times_out_whole_request() {
     let polled = body.polled.clone();
     let dropped = body.dropped.0.clone();
     let timer_executor = clock.executor.clone();
-    let fake = FakeClient::new(vec![async move {
-        timer_executor.timer(Duration::from_secs(6)).await;
-        response(200, AsyncBody::from_reader(body))
-    }.boxed()]);
+    let fake = FakeClient::new(vec![
+        async move {
+            timer_executor.timer(Duration::from_secs(6)).await;
+            response(200, AsyncBody::from_reader(body))
+        }
+        .boxed(),
+    ]);
     let mut task = clock.fetch(fake);
     clock.drain();
     assert!(!polled.load(Ordering::SeqCst));
@@ -280,7 +310,10 @@ fn body_stall_times_out_whole_request() {
     clock.advance(Duration::from_millis(3999));
     assert!((&mut task).now_or_never().is_none());
     clock.advance(Duration::from_millis(1));
-    assert_eq!(completed(task), Err(PobError::Network(NetworkFailure::Timeout)));
+    assert_eq!(
+        completed(task),
+        Err(PobError::Network(NetworkFailure::Timeout))
+    );
     assert!(dropped.load(Ordering::SeqCst));
 }
 
@@ -310,10 +343,13 @@ fn timeout_drops_pending_request() {
     let clock = Clock::new();
     let dropped = Arc::new(AtomicBool::new(false));
     let guard = DropFlag(dropped.clone());
-    let fake = FakeClient::new(vec![async move {
-        let _guard = guard;
-        pending::<Reply>().await
-    }.boxed()]);
+    let fake = FakeClient::new(vec![
+        async move {
+            let _guard = guard;
+            pending::<Reply>().await
+        }
+        .boxed(),
+    ]);
     let mut task = clock.fetch(fake.clone());
     clock.drain();
     assert_eq!(fake.count(), 1);
@@ -321,17 +357,26 @@ fn timeout_drops_pending_request() {
     clock.advance(Duration::from_millis(9999));
     assert!((&mut task).now_or_never().is_none());
     clock.advance(Duration::from_millis(1));
-    assert_eq!(completed(task), Err(PobError::Network(NetworkFailure::Timeout)));
+    assert_eq!(
+        completed(task),
+        Err(PobError::Network(NetworkFailure::Timeout))
+    );
     assert!(dropped.load(Ordering::SeqCst));
 }
 
 #[test]
 fn body_read_failure_is_transport_error() {
     let clock = Clock::new();
-    let fake = FakeClient::new(vec![immediate(200, AsyncBody::from_reader(reader(7, false, true)))]);
+    let fake = FakeClient::new(vec![immediate(
+        200,
+        AsyncBody::from_reader(reader(7, false, true)),
+    )]);
     let task = clock.fetch(fake);
     clock.drain();
-    assert_eq!(completed(task), Err(PobError::Network(NetworkFailure::Transport)));
+    assert_eq!(
+        completed(task),
+        Err(PobError::Network(NetworkFailure::Transport))
+    );
 }
 
 #[test]
@@ -339,10 +384,13 @@ fn dropping_import_cancels_pending_network() {
     let clock = Clock::new();
     let dropped = Arc::new(AtomicBool::new(false));
     let guard = DropFlag(dropped.clone());
-    let fake = FakeClient::new(vec![async move {
-        let _guard = guard;
-        pending::<Reply>().await
-    }.boxed()]);
+    let fake = FakeClient::new(vec![
+        async move {
+            let _guard = guard;
+            pending::<Reply>().await
+        }
+        .boxed(),
+    ]);
     let (pack, _) = fixtures();
     let task = clock.import("https://pobb.in/synthetic", pack, fake);
     clock.drain();
@@ -418,7 +466,16 @@ fn other_slot_selection_does_not_retarget_result() {
     assert!(session.finish_import(first, completed(first_task), "first"));
     assert_eq!(session.active_slot(), second.slot);
     assert_eq!(session.slot_state(second.slot).unwrap(), &second_state);
-    assert_eq!(session.slot_state(first.slot).unwrap().pob.as_ref().unwrap().raw, CODE);
+    assert_eq!(
+        session
+            .slot_state(first.slot)
+            .unwrap()
+            .pob
+            .as_ref()
+            .unwrap()
+            .raw,
+        CODE
+    );
 }
 
 #[test]
@@ -431,11 +488,17 @@ fn stored_raw_is_reparsed_without_network() {
     let _ = std::fs::remove_dir_all(&home);
     let parsed = pob::parse(CODE, &pack).unwrap();
     let stored = |raw: &str, imported_at: &str| SlotState {
-        pob: Some(PobRaw { raw: raw.into(), imported_at: imported_at.into() }),
+        pob: Some(PobRaw {
+            raw: raw.into(),
+            imported_at: imported_at.into(),
+        }),
         skill_set_selection: initial_skill_selection(&parsed),
         ..SlotState::default()
     };
-    let slots = [(1u8, stored(CODE, "stored-one")), (3u8, stored(XML, "stored-three"))];
+    let slots = [
+        (1u8, stored(CODE, "stored-one")),
+        (3u8, stored(XML, "stored-three")),
+    ];
     let mut files = Vec::new();
     for (number, state) in &slots {
         let path = slot_path(&home, *number).unwrap();
@@ -452,11 +515,23 @@ fn stored_raw_is_reparsed_without_network() {
     }
     assert_eq!(restored.active_pob(), Some(&parsed));
     assert!(restored.active_plan().is_some());
-    assert!(restored.take_slot_saves().is_empty(), "restoration must not mark slots dirty");
+    assert!(
+        restored.take_slot_saves().is_empty(),
+        "restoration must not mark slots dirty"
+    );
     for (path, bytes) in &files {
-        assert_eq!(&std::fs::read(path).unwrap(), bytes, "startup must not rewrite a slot file");
+        assert_eq!(
+            &std::fs::read(path).unwrap(),
+            bytes,
+            "startup must not rewrite a slot file"
+        );
     }
-    assert_eq!(std::fs::read_dir(home.join("state").join("slots")).unwrap().count(), 2);
+    assert_eq!(
+        std::fs::read_dir(home.join("state").join("slots"))
+            .unwrap()
+            .count(),
+        2
+    );
 
     restored.select_slot(1).unwrap();
     assert_eq!(restored.active_pob(), Some(&parsed));
@@ -473,7 +548,10 @@ fn direct_code_import_needs_no_contact() {
     let fake = FakeClient::new(Vec::new());
     for input in [CODE, XML] {
         let mut future = Box::pin(import_text(
-            input.into(), pack.clone(), fake.clone(), clock.executor.clone(),
+            input.into(),
+            pack.clone(),
+            fake.clone(),
+            clock.executor.clone(),
         ));
         // A synchronous parse in the caller would return Ready here. Parsing
         // must instead be scheduled on the background executor and awaited.
@@ -506,7 +584,10 @@ fn invalid_link_never_requests_another_host() {
     ] {
         let task = clock.import(input, pack.clone(), fake.clone());
         clock.drain();
-        assert!(matches!(completed(task), Err(PobError::InvalidLink)), "invalid synthetic URL accepted");
+        assert!(
+            matches!(completed(task), Err(PobError::InvalidLink)),
+            "invalid synthetic URL accepted"
+        );
     }
     assert_eq!(fake.count(), 0);
 }

@@ -14,8 +14,8 @@ use exile_core::{
     input::{Action, ActionKey, ActionPhase, OmniProfile},
     regex::RegexError,
     search_strings::{
-        Cursor, DEFAULT_SEARCH_STRINGS_TOML, Entry, EntryBody, PASSIVE_TREE_ID, SearchStrings, TooLong,
-        UNIVERSAL_ID,
+        Cursor, DEFAULT_SEARCH_STRINGS_TOML, Entry, EntryBody, PASSIVE_TREE_ID, SearchStrings,
+        TooLong, UNIVERSAL_ID,
     },
 };
 use std::{
@@ -584,7 +584,11 @@ impl PasteState {
             Ok(text) => text,
             Err(notice) => return Some(Err(notice)),
         };
-        Some(Ok(self.pick_snapshot(PasteSelection { label, entry }, cursor, text)))
+        Some(Ok(self.pick_snapshot(
+            PasteSelection { label, entry },
+            cursor,
+            text,
+        )))
     }
 
     fn validate_text(text: Result<String, TooLong>, label: &str) -> Result<String, UiNotice> {

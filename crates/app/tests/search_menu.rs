@@ -30,14 +30,22 @@ fn town_hideout_library_use_short_long() {
 #[test]
 fn unknown_and_field_area_are_immediate() {
     let pack = profile_test_pack();
-    for id in ["SyntheticUnknownArea", "1_1_9a", "1_3_17_10", "other_1_3_17_1"] {
+    for id in [
+        "SyntheticUnknownArea",
+        "1_1_9a",
+        "1_3_17_10",
+        "other_1_3_17_1",
+    ] {
         assert_eq!(
             omni::omni_profile(Some(&AreaId(id.into())), &pack.names),
             OmniProfile::Immediate,
             "{id}",
         );
     }
-    assert_eq!(omni::omni_profile(None, &pack.names), OmniProfile::Immediate);
+    assert_eq!(
+        omni::omni_profile(None, &pack.names),
+        OmniProfile::Immediate
+    );
 }
 
 #[test]
@@ -1009,10 +1017,7 @@ fn many_patterns_step_without_reading_search_lists() {
         assert_eq!(first.text, "before");
         first.id
     };
-    let done = |id| PasteOutcome::Done {
-        id,
-        restored: true,
-    };
+    let done = |id| PasteOutcome::Done { id, restored: true };
     assert_eq!(paste.outcome(done(id)).unwrap().text, "항목 0 1/3");
     assert!(paste.step(true).is_none());
     let next = paste.step(false).unwrap().unwrap();

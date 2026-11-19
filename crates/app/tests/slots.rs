@@ -182,7 +182,12 @@ fn nine_slots_roundtrip_raw_conditions_progress_and_acquired() {
     }
     queue.shutdown();
     let loaded = (1..=9)
-        .map(|n| (n, load_or_default::<SlotState>(&slot_path(&home.0, n).unwrap())))
+        .map(|n| {
+            (
+                n,
+                load_or_default::<SlotState>(&slot_path(&home.0, n).unwrap()),
+            )
+        })
         .collect();
     let mut restored = session(loaded, 9);
     for number in 1..=9 {
@@ -434,7 +439,8 @@ fn new_pob_preserves_user_conditions_and_resets_acquisition_and_progress() {
     })
     .unwrap();
     s.set_acquired(&GEM.into(), true).unwrap();
-    s.set_gem_choice(&GEM.into(), Some(GemChoice::Skip)).unwrap();
+    s.set_gem_choice(&GEM.into(), Some(GemChoice::Skip))
+        .unwrap();
     next(&mut s);
     let token = s.begin_import(ImportTarget::Current).unwrap();
     let value = imported();

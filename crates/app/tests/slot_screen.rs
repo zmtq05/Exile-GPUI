@@ -1,6 +1,8 @@
 //! Slot screen and app lifecycle contracts without Win32 input, clipboard, or HTTP.
 
-use std::{cell::RefCell, collections::BTreeMap, future, path::PathBuf, rc::Rc, sync::Arc, time::Duration};
+use std::{
+    cell::RefCell, collections::BTreeMap, future, path::PathBuf, rc::Rc, sync::Arc, time::Duration,
+};
 
 use exile_app::{
     app::{SlotOverlay, panel_visibility, read_slot_clipboard},
@@ -10,7 +12,9 @@ use exile_app::{
     tray::TrayCommand,
     ui::{
         DebugState, SessionModel,
-        slot_screen::{SlotScreen, SlotScreenEvent, SlotScreenState, availability_label, skill_rows},
+        slot_screen::{
+            SlotScreen, SlotScreenEvent, SlotScreenState, availability_label, skill_rows,
+        },
     },
 };
 use exile_core::{
@@ -186,7 +190,9 @@ fn locate_first_row(cx: &mut VisualTestContext, events: &Events) -> Point<Pixels
 /// Holds the right button on row 1 of a real `SlotScreen` window, lets `interrupt`
 /// act on the shared model, then releases after the 500 ms hold. Returns whether
 /// the screen emitted `Delete(1)`.
-fn held_delete_emits(interrupt: impl FnOnce(&Entity<SessionModel>, &mut VisualTestContext)) -> bool {
+fn held_delete_emits(
+    interrupt: impl FnOnce(&Entity<SessionModel>, &mut VisualTestContext),
+) -> bool {
     let (session, _) = fixture(BTreeMap::from([
         (1, named_slot("", true)),
         (2, named_slot("", true)),
@@ -204,9 +210,12 @@ fn held_delete_emits(interrupt: impl FnOnce(&Entity<SessionModel>, &mut VisualTe
     let events = Events::default();
     let sink = events.clone();
     let _subscription = cx.update(|_, app: &mut App| {
-        app.subscribe(&screen, move |_: Entity<SlotScreen>, event: &SlotScreenEvent, _: &mut App| {
-            sink.borrow_mut().push(event.clone());
-        })
+        app.subscribe(
+            &screen,
+            move |_: Entity<SlotScreen>, event: &SlotScreenEvent, _: &mut App| {
+                sink.borrow_mut().push(event.clone());
+            },
+        )
     });
 
     let row = locate_first_row(cx, &events);
@@ -301,7 +310,10 @@ fn skill_toggle_uses_document_index() {
 
 #[test]
 fn unknown_and_no_availability_are_distinct_rows() {
-    assert_eq!(availability_label(Availability::Unknown), Some("획득처 미상"));
+    assert_eq!(
+        availability_label(Availability::Unknown),
+        Some("획득처 미상")
+    );
     assert_eq!(
         availability_label(Availability::No),
         Some("해당 직업 획득 불가")
@@ -331,11 +343,23 @@ fn slot_visibility_requires_attachment_and_foreground() {
         (false, false, true, [false; 7]),
         (false, true, true, [false; 7]),
         (true, false, true, [false; 7]),
-        (true, true, false, [true, true, true, true, true, false, false]),
-        (true, true, true, [true, true, true, false, false, true, false]),
+        (
+            true,
+            true,
+            false,
+            [true, true, true, true, true, false, false],
+        ),
+        (
+            true,
+            true,
+            true,
+            [true, true, true, false, false, true, false],
+        ),
     ] {
         assert_eq!(
-            panel_visibility(attached, foreground, true, true, true, true, slots_open, false),
+            panel_visibility(
+                attached, foreground, true, true, true, true, slots_open, false
+            ),
             expected
         );
     }
@@ -395,7 +419,18 @@ fn closing_slots_cancels_job_and_reservation() {
     dispatcher.run_until_parked();
     assert_eq!(did_start.now_or_never(), Some(Ok(())));
     // Alt+Tab changes visibility, not ownership of the pending import.
-    assert!(!panel_visibility(true, false, false, false, false, false, slots.is_open(), false)[5]);
+    assert!(
+        !panel_visibility(
+            true,
+            false,
+            false,
+            false,
+            false,
+            false,
+            slots.is_open(),
+            false
+        )[5]
+    );
     assert!(!resume.is_canceled());
     slots.close(&mut session);
     dispatcher.run_until_parked();
@@ -422,11 +457,11 @@ fn private_or_empty_clipboard_releases_reservation() {
         let token = slots
             .start_import(&mut session, ImportTarget::New, |_| {
                 executor.spawn(async move {
-                    let output = read_slot_clipboard(&background, move || text)
-                        .await
-                        .map(|_| -> ImportedPob {
+                    let output = read_slot_clipboard(&background, move || text).await.map(
+                        |_| -> ImportedPob {
                             panic!("unavailable clipboard must not reach the PoB parser");
-                        });
+                        },
+                    );
                     let _ = send_result.send(output);
                 })
             })
@@ -478,7 +513,10 @@ fn selection_does_not_retarget_pending_clipboard_import() {
     assert_eq!(session.active_slot(), 2);
     assert!(session.active_pob().is_none());
     assert!(session.active_plan().is_none());
-    assert_eq!(session.slot_state(1).unwrap().pob.as_ref().unwrap().raw, XML);
+    assert_eq!(
+        session.slot_state(1).unwrap().pob.as_ref().unwrap().raw,
+        XML
+    );
 }
 
 #[test]
@@ -529,7 +567,16 @@ fn tray_opens_slots() {
     assert!(slots.handle_tray(TrayCommand::OpenSlots, &mut menu, &mut paste));
     assert!(slots.is_open());
     assert_eq!(
-        panel_visibility(true, true, false, false, false, false, slots.is_open(), false),
+        panel_visibility(
+            true,
+            true,
+            false,
+            false,
+            false,
+            false,
+            slots.is_open(),
+            false
+        ),
         [true, false, false, false, false, true, false]
     );
 }

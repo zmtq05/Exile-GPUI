@@ -7,7 +7,8 @@ use std::time::Duration;
 
 use exile_app::omni::PasteState;
 use exile_app::paste::{
-    PasteBackend, PasteOutcome, PasteRequest, PasteSelection, PasteWorker, SetTextError, WheelSession,
+    PasteBackend, PasteOutcome, PasteRequest, PasteSelection, PasteWorker, SetTextError,
+    WheelSession,
 };
 use exile_core::search_strings::{Entry, EntryBody, NumberRange};
 use exile_platform::send::{Step, paste_steps};
@@ -563,10 +564,7 @@ fn regex_wheel_owns_generated_entry() {
     assert_eq!(request.text, "^(first)$");
     assert_eq!(request.label, "상인 정규식");
     assert!(paste.wheel.is_none(), "wheel must wait for Done");
-    let done = |id| PasteOutcome::Done {
-        id,
-        restored: true,
-    };
+    let done = |id| PasteOutcome::Done { id, restored: true };
     assert_eq!(paste.outcome(done(request.id)).unwrap().key, "wheel");
     let snapshot = Arc::clone(&paste.wheel.as_ref().unwrap().selection);
     let EntryBody::Strings(strings) = &snapshot.entry.body else {

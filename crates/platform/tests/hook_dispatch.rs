@@ -282,7 +282,12 @@ fn next_deadline_returns_overdue_before_later() {
 #[test]
 fn next_deadline_handles_wraparound() {
     let mut d = dispatcher();
-    d.on_key(ev(0x3E, true, u32::MAX - 10), true, Mode::Default, Immediate);
+    d.on_key(
+        ev(0x3E, true, u32::MAX - 10),
+        true,
+        Mode::Default,
+        Immediate,
+    );
     assert_eq!(d.next_deadline(u32::MAX), Some(989));
 }
 
@@ -346,7 +351,9 @@ fn omni_press(
     profile: OmniProfile,
     time: u32,
 ) -> Option<Action> {
-    let verdict = d.on_key(ev(index, true, time), true, mode, profile).unwrap();
+    let verdict = d
+        .on_key(ev(index, true, time), true, mode, profile)
+        .unwrap();
     assert!(verdict.consume);
     verdict.action
 }
@@ -409,7 +416,10 @@ fn profile_changes_mid_press_are_latched() {
     let immediate = OmniProfile::Immediate;
     let short_long = OmniProfile::ShortLong;
 
-    assert_eq!(omni_press(&mut d, index, Mode::Default, short_long, 0), None);
+    assert_eq!(
+        omni_press(&mut d, index, Mode::Default, short_long, 0),
+        None
+    );
     assert_eq!(omni_press(&mut d, index, Mode::Tree, immediate, 100), None);
     assert_eq!(d.next_deadline(100), Some(200));
     let up = d
@@ -471,7 +481,13 @@ fn omni_machine_is_preallocated_without_shortlong_binding() {
     // The first event after construction can already arm the configured omni timer.
     let mut d = Dispatcher::new(tables, 1000, 350);
     assert_eq!(
-        omni_press(&mut d, key.index(), Mode::Default, OmniProfile::ShortLong, 20),
+        omni_press(
+            &mut d,
+            key.index(),
+            Mode::Default,
+            OmniProfile::ShortLong,
+            20
+        ),
         None,
     );
     assert_eq!(d.next_deadline(20), Some(370));
@@ -514,7 +530,12 @@ fn universal_remains_immediate() {
     let tables = build_tables(&settings, keys::resolve).unwrap();
     let mut d = Dispatcher::new(tables, 1000, 200);
     let verdict = d
-        .on_key(ev(index, true, 0), true, Mode::Default, OmniProfile::ShortLong)
+        .on_key(
+            ev(index, true, 0),
+            true,
+            Mode::Default,
+            OmniProfile::ShortLong,
+        )
         .unwrap();
     assert!(verdict.consume);
     assert_eq!(

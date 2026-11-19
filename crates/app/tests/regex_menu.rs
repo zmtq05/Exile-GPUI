@@ -151,7 +151,8 @@ fn stale_done_cannot_revive_regex_wheel() {
     let mut paste = PasteState::default();
     menu.sync_view_generation(&mut paste, session.view_generation());
     let submit = |paste: &mut PasteState| {
-        paste.pick_generated("상인 검색".into(), vec!["^a$".into(), "^b$".into()])
+        paste
+            .pick_generated("상인 검색".into(), vec!["^a$".into(), "^b$".into()])
             .unwrap()
             .unwrap()
     };
@@ -162,10 +163,7 @@ fn stale_done_cannot_revive_regex_wheel() {
     assert!(menu.sync_view_generation(&mut paste, session.view_generation()));
     let current = submit(&mut paste);
     assert_ne!(old.id, current.id);
-    let done = |id| PasteOutcome::Done {
-        id,
-        restored: true,
-    };
+    let done = |id| PasteOutcome::Done { id, restored: true };
     assert!(paste.outcome(done(old.id)).is_none());
     assert!(paste.wheel.is_none());
     assert_eq!(paste.pending_id(), Some(current.id));
@@ -269,7 +267,9 @@ fn reconnect_restores_profile_from_last_logged_area() {
 
     // Connection: the new hook starts from the stored last area.
     let first = Rc::new(RecordingHook::default());
-    model.read_with(&cx, |model, _| restore_hook_profile(&model.session, &*first));
+    model.read_with(&cx, |model, _| {
+        restore_hook_profile(&model.session, &*first)
+    });
     assert_eq!(*first.0.borrow(), [OmniProfile::ShortLong]);
 
     // A logged area reaches the hook through the real log pump.
@@ -287,7 +287,9 @@ fn reconnect_restores_profile_from_last_logged_area() {
     // Reconnect: a fresh hook is initialized from the last logged area.
     drop(pump);
     let second = Rc::new(RecordingHook::default());
-    model.read_with(&cx, |model, _| restore_hook_profile(&model.session, &*second));
+    model.read_with(&cx, |model, _| {
+        restore_hook_profile(&model.session, &*second)
+    });
     assert_eq!(*second.0.borrow(), [OmniProfile::Immediate]);
 
     let (log_tx, log_rx) = async_channel::unbounded();

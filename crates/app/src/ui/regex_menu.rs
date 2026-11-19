@@ -91,8 +91,11 @@ impl RegexMenu {
             source: pack.vendor.as_ref().map_or_else(
                 || "출처: Path of Exile Wiki (판매 데이터 없음)".into(),
                 |vendor| {
-                    format!("출처: Path of Exile Wiki · {} · {}", vendor.source, vendor.license)
-                        .into()
+                    format!(
+                        "출처: Path of Exile Wiki · {} · {}",
+                        vendor.source, vendor.license
+                    )
+                    .into()
                 },
             ),
         });
@@ -133,46 +136,45 @@ impl Render for RegexMenu {
         if let Some(event) = content.paste {
             paste = paste.on_click(cx.listener(move |_, _, _, cx| cx.emit(event)));
         }
-        root
-            .child(
-                div()
-                    .text_color(theme::ACCENT)
-                    .child(content.heading.clone()),
-            )
-            .child(content.counts.clone())
-            .child(
-                div()
-                    .id("regex-gems")
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .children(
-                        content
-                            .gems
-                            .iter()
-                            .cloned()
-                            .map(|name| div().flex_shrink_0().child(name)),
-                    )
-                    .when(content.paste.is_none(), |list| {
-                        list.child("이 막에서 구매할 젬이 없습니다. PoB와 스킬 세트 선택을 확인하세요.")
-                    }),
-            )
-            .child(
-                div()
-                    .text_color(theme::MUTED_TEXT)
-                    .child(content.source.clone()),
-            )
-            .child(
-                div()
-                    .flex()
-                    .gap(theme::px(theme::GAP, scale))
-                    .child(paste)
-                    .child(
-                        button("regex-close", "닫기", true)
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(RegexMenuEvent::Close))),
-                    ),
-            )
+        root.child(
+            div()
+                .text_color(theme::ACCENT)
+                .child(content.heading.clone()),
+        )
+        .child(content.counts.clone())
+        .child(
+            div()
+                .id("regex-gems")
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .children(
+                    content
+                        .gems
+                        .iter()
+                        .cloned()
+                        .map(|name| div().flex_shrink_0().child(name)),
+                )
+                .when(content.paste.is_none(), |list| {
+                    list.child("이 막에서 구매할 젬이 없습니다. PoB와 스킬 세트 선택을 확인하세요.")
+                }),
+        )
+        .child(
+            div()
+                .text_color(theme::MUTED_TEXT)
+                .child(content.source.clone()),
+        )
+        .child(
+            div()
+                .flex()
+                .gap(theme::px(theme::GAP, scale))
+                .child(paste)
+                .child(
+                    button("regex-close", "닫기", true)
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(RegexMenuEvent::Close))),
+                ),
+        )
     }
 }
