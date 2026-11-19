@@ -8,6 +8,9 @@ exile-core = { path = "../core" }
 exile-platform = { path = "../platform" }
 gpui.workspace = true
 gpui_platform.workspace = true
+http_client.workspace = true
+reqwest_client.workspace = true
+futures.workspace = true
 raw-window-handle.workspace = true
 anyhow.workspace = true
 log.workspace = true
@@ -17,6 +20,9 @@ notify.workspace = true
 tray-icon.workspace = true
 image.workspace = true
 clap = { workspace = true, features = ["derive"] }
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
 
 [[bin]]
 name = "exile-gpui"

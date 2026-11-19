@@ -18,6 +18,7 @@ use exile_core::{
     detect::{CalibrationEntry, CaptureContext, CaptureMethod},
     geometry::{PhysicalRect, clamp_into},
     guide::sources::{SourceDirs, keep_copy, load_guide, reset_act, stale_copies},
+    http_identity,
     input::{ActionKey, ActionPhase, Mode, build_tables},
     paths,
     search_strings::SearchStrings,
@@ -351,7 +352,13 @@ pub fn run() -> Result<()> {
     let session = Session::new(pack, guide, bank, &settings)
         .map_err(|notice| anyhow::anyhow!(notice.text))?;
     app_state.value.active_slot = session.active_slot();
+    let user_agent = http_identity::user_agent(env!("CARGO_PKG_VERSION"))?;
+    let http_client = Arc::new(
+        reqwest_client::ReqwestClient::proxy_and_user_agent(None, &user_agent)
+            .context("앱 HTTP 클라이언트를 초기화하지 못했습니다")?,
+    );
     gpui_platform::application().run(move |cx| {
+        cx.set_http_client(http_client);
         if let Err(error) = start(
             cx,
             dirs,
