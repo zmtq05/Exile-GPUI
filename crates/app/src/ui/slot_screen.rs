@@ -166,6 +166,7 @@ pub fn availability_label(availability: Availability) -> Option<&'static str> {
 pub struct SlotScreen {
     model: Entity<SessionModel>,
     state: SlotScreenState,
+    clock_ms: fn() -> u32,
     _subscription: Subscription,
 }
 
@@ -173,6 +174,15 @@ impl EventEmitter<SlotScreenEvent> for SlotScreen {}
 
 impl SlotScreen {
     pub fn new(model: Entity<SessionModel>, cx: &mut Context<Self>) -> Self {
+        Self::with_clock(model, tick_ms, cx)
+    }
+
+    /// Creates a slot screen with a custom millisecond clock for delete holds.
+    pub fn with_clock(
+        model: Entity<SessionModel>,
+        clock_ms: fn() -> u32,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let mut generation = model.read(cx).session.view_generation();
         let subscription = cx.observe(&model, move |view, model, cx| {
             let model = model.read(cx);
@@ -186,6 +196,7 @@ impl SlotScreen {
         Self {
             model,
             state: SlotScreenState::default(),
+            clock_ms,
             _subscription: subscription,
         }
     }
@@ -359,7 +370,8 @@ fn slot_row(
         row.occupied,
         selected,
         scale,
-    );
+    )
+    .debug_selector(|| format!("slot-row-{number}"));
     let item = bind_event(item, row.select_event(), generation, cx);
     if !row.can_delete() {
         return item;
@@ -368,7 +380,8 @@ fn slot_row(
         MouseButton::Right,
         cx.listener(move |view, event: &MouseDownEvent, _, cx| {
             if view.is_current(generation, cx) {
-                view.state.pointer_down(&row, event.button, tick_ms());
+                view.state
+                    .pointer_down(&row, event.button, (view.clock_ms)());
                 cx.notify();
             }
         }),
@@ -377,7 +390,9 @@ fn slot_row(
         MouseButton::Right,
         cx.listener(move |view, event: &MouseUpEvent, _, cx| {
             if view.state.deleting.is_some() {
-                let event = view.state.pointer_up(number, event.button, tick_ms());
+                let event = view
+                    .state
+                    .pointer_up(number, event.button, (view.clock_ms)());
                 if view.is_current(generation, cx)
                     && let Some(event) = event
                 {

@@ -1,7 +1,12 @@
 //! Slot screen and app lifecycle contracts without Win32 input, clipboard, or HTTP.
 
 use std::{
-    cell::RefCell, collections::BTreeMap, future, path::PathBuf, rc::Rc, sync::Arc, time::Duration,
+    cell::{Cell, RefCell},
+    collections::BTreeMap,
+    future,
+    path::PathBuf,
+    rc::Rc,
+    sync::Arc,
 };
 
 use exile_app::{
@@ -29,8 +34,8 @@ use exile_core::{
 };
 use futures::{FutureExt as _, channel::oneshot};
 use gpui::{
-    App, AppContext as _, BackgroundExecutor, Entity, Modifiers, MouseButton, Pixels, Point,
-    TestAppContext, TestDispatcher, VisualTestContext, point, px,
+    App, AppContext as _, BackgroundExecutor, Entity, Modifiers, MouseButton, TestAppContext,
+    TestDispatcher, VisualTestContext,
 };
 
 const XML: &str = r#"<PathOfBuilding>
@@ -154,6 +159,15 @@ fn delete_cancelled_on_leave_or_foreground_loss() {
 
 type Events = Rc<RefCell<Vec<SlotScreenEvent>>>;
 
+thread_local! {
+    // GPUI's test window dispatches simulated input synchronously on the calling thread.
+    static CLOCK_MS: Cell<u32> = const { Cell::new(0) };
+}
+
+fn clock_ms() -> u32 {
+    CLOCK_MS.get()
+}
+
 fn foreground_loss_and_return(model: &Entity<SessionModel>, cx: &mut VisualTestContext) {
     for foreground in [false, true] {
         model.update(cx, |model, cx| {
@@ -170,27 +184,11 @@ fn slot_change(model: &Entity<SessionModel>, cx: &mut VisualTestContext) {
     });
 }
 
-/// Finds slot row 1 by hit testing: a left click selects only on that row.
-fn locate_first_row(cx: &mut VisualTestContext, events: &Events) -> Point<Pixels> {
-    for y in (0..1080).step_by(2) {
-        let at = point(px(40.0), px(y as f32));
-        cx.simulate_click(at, Modifiers::default());
-        let hit = events
-            .borrow()
-            .iter()
-            .any(|event| matches!(event, SlotScreenEvent::Select(1)));
-        events.borrow_mut().clear();
-        if hit {
-            return at;
-        }
-    }
-    panic!("slot row 1 never received a click in the synthetic window");
-}
-
 /// Holds the right button on row 1 of a real `SlotScreen` window, lets `interrupt`
-/// act on the shared model, then releases after the 500 ms hold. Returns whether
-/// the screen emitted `Delete(1)`.
+/// act on the shared model, then advances the test clock and releases.
+/// Returns whether the screen emitted `Delete(1)`.
 fn held_delete_emits(
+    held_ms: u32,
     interrupt: impl FnOnce(&Entity<SessionModel>, &mut VisualTestContext),
 ) -> bool {
     let (session, _) = fixture(BTreeMap::from([
@@ -206,7 +204,8 @@ fn held_delete_emits(
         },
         force_redraw: false,
     });
-    let (screen, cx) = app.add_window_view(|_, cx| SlotScreen::new(model.clone(), cx));
+    let (screen, cx) =
+        app.add_window_view(|_, cx| SlotScreen::with_clock(model.clone(), clock_ms, cx));
     let events = Events::default();
     let sink = events.clone();
     let _subscription = cx.update(|_, app: &mut App| {
@@ -218,12 +217,15 @@ fn held_delete_emits(
         )
     });
 
-    let row = locate_first_row(cx, &events);
+    let row = cx
+        .debug_bounds("slot-row-1")
+        .expect("slot-row-1 must have bounds in the rendered SlotScreen")
+        .center();
     cx.simulate_mouse_move(row, None::<MouseButton>, Modifiers::default());
+    CLOCK_MS.set(0);
     cx.simulate_mouse_down(row, MouseButton::Right, Modifiers::default());
     interrupt(&model, cx);
-    // `tick_ms` is the real clock the screen uses for the 500 ms hold.
-    std::thread::sleep(Duration::from_millis(600));
+    CLOCK_MS.set(held_ms);
     cx.simulate_mouse_up(row, MouseButton::Right, Modifiers::default());
     events
         .borrow()
@@ -233,17 +235,18 @@ fn held_delete_emits(
 
 #[test]
 fn held_delete_completes_when_nothing_interrupts_it() {
-    assert!(held_delete_emits(|_, _| {}));
+    assert!(!held_delete_emits(499, |_, _| {}));
+    assert!(held_delete_emits(500, |_, _| {}));
 }
 
 #[test]
 fn foreground_loss_and_return_cancels_held_delete_through_model_observer() {
-    assert!(!held_delete_emits(foreground_loss_and_return));
+    assert!(!held_delete_emits(500, foreground_loss_and_return));
 }
 
 #[test]
 fn slot_change_cancels_held_delete_through_model_observer() {
-    assert!(!held_delete_emits(slot_change));
+    assert!(!held_delete_emits(500, slot_change));
 }
 
 #[test]
