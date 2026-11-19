@@ -665,3 +665,379 @@ fn present_guide_anchor_and_excluded_gems_need_no_diagnostics() {
             .is_empty()
     );
 }
+
+// An offerless quest's purchase lines are shown on the guide step whose `quest`
+// equals it. These tests use only existing public APIs, so they fail on
+// behaviour (no line on the step, anchor diagnostic) rather than on a missing field.
+mod quest_anchor {
+    use std::path::Path;
+
+    use exile_core::{
+        acquire::{AcquireLine, BuildPlan},
+        guide::{
+            Conditions, Guide, Step, VisibleStep, all_combinations, guide_files_in, page,
+            read_guide_files, validate_acquire_anchors, visible_steps,
+        },
+    };
+
+    use super::*;
+
+    const A6_STEP: &str = "a6.2_6_town.1490ea";
+    const LILLY: &str = "Metadata/NPC/Act6/Lilly";
+    const ABSOLUTION: &str = "Metadata/Items/Gems/SkillGemAbsolution";
+
+    fn load_guide(root: &Path) -> Guide {
+        read_guide_files(&guide_files_in(root)).unwrap()
+    }
+
+    fn repo_guide() -> Guide {
+        load_guide(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../guide"))
+    }
+
+    /// Two fixture acts with every quest anchor removed, so each test sets its own.
+    fn fixture_guide() -> Guide {
+        let mut guide = load_guide(
+            &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/guide/valid"),
+        );
+        for step in steps_mut(&mut guide) {
+            step.quest = None;
+            step.reward_offers.clear();
+        }
+        guide
+    }
+
+    fn steps_mut(guide: &mut Guide) -> impl Iterator<Item = &mut Step> {
+        guide
+            .files
+            .iter_mut()
+            .flat_map(|file| file.sections.iter_mut())
+            .flat_map(|section| section.steps.iter_mut())
+    }
+
+    fn step_mut<'a>(guide: &'a mut Guide, id: &str) -> &'a mut Step {
+        steps_mut(guide)
+            .find(|step| step.id.as_str() == id)
+            .unwrap()
+    }
+
+    fn set_quest(guide: &mut Guide, id: &str, quest: &str) {
+        step_mut(guide, id).quest = Some(QuestId::from(quest));
+    }
+
+    fn last_step_id(guide: &Guide) -> String {
+        guide
+            .files
+            .last()
+            .and_then(|file| file.sections.last())
+            .and_then(|section| section.steps.last())
+            .unwrap()
+            .id
+            .as_str()
+            .to_owned()
+    }
+
+    fn ids(view: &[VisibleStep<'_>]) -> Vec<String> {
+        view.iter()
+            .map(|visible| visible.step.id.as_str().to_owned())
+            .collect()
+    }
+
+    fn step_lines<'a>(view: &[VisibleStep<'a>], id: &str) -> Vec<&'a AcquireLine> {
+        view.iter()
+            .find(|visible| visible.step.id.as_str() == id)
+            .unwrap()
+            .acquisition_lines()
+            .collect()
+    }
+
+    /// Steps that show at least one acquisition line, in guide order, with their gem ids.
+    fn attached(view: &[VisibleStep<'_>]) -> Vec<(String, Vec<String>)> {
+        view.iter()
+            .filter_map(|visible| {
+                let gems: Vec<String> = visible
+                    .acquisition_lines()
+                    .map(|line| line.gem.as_str().to_owned())
+                    .collect();
+                (!gems.is_empty()).then(|| (visible.step.id.as_str().to_owned(), gems))
+            })
+            .collect()
+    }
+
+    fn owned(rows: &[(&str, &[&str])]) -> Vec<(String, Vec<String>)> {
+        rows.iter()
+            .map(|(id, gems)| {
+                (
+                    (*id).to_owned(),
+                    gems.iter().map(|gem| (*gem).to_owned()).collect(),
+                )
+            })
+            .collect()
+    }
+
+    fn pob_for(class: &str, gems: &[GemId]) -> (SlotState, Pob) {
+        let pob = Pob {
+            class: ClassId::from(class),
+            ascendancy: None,
+            bandit: Bandit::None,
+            active_skill_set: Some(42),
+            skill_sets: vec![SkillSet {
+                id: 42,
+                title: String::new(),
+                groups: vec![SkillGroup {
+                    enabled: true,
+                    label: String::new(),
+                    slot: None,
+                    gems: gems
+                        .iter()
+                        .map(|gem| PobGem {
+                            name_spec: gem.as_str().into(),
+                            xml_gem_id: None,
+                            gem: Some(gem.clone()),
+                            enabled: true,
+                        })
+                        .collect(),
+                }],
+            }],
+            active_spec: None,
+            specs: Vec::new(),
+            warnings: Vec::new(),
+        };
+        let slot = SlotState {
+            skill_set_selection: initial_skill_selection(&pob),
+            ..SlotState::default()
+        };
+        (slot, pob)
+    }
+
+    #[test]
+    fn offerless_vendor_lines_attach_to_the_quest_step() {
+        let (slot, pob, mut pack) = setup(&["A", "B"]);
+        vendor(&mut pack, "B", "q-none", 2);
+        vendor(&mut pack, "A", "q-none", 2);
+        let mut guide = fixture_guide();
+        set_quest(&mut guide, "a1-003", "q-none");
+        let build = acquire::plan(&slot, &pob, &pack);
+        assert!(build.lines_by_offer.is_empty());
+        assert_eq!(
+            build.vendor_targets(2),
+            [GemId::from("A"), GemId::from("B")]
+        );
+        let view = visible_steps(&guide, &Conditions::default(), Some(&build));
+        assert_eq!(attached(&view), owned(&[("a1-003", &["A", "B"])]));
+        assert!(
+            step_lines(&view, "a1-003").iter().all(|line| {
+                line.source == Source::Vendor && line.npc == NpcId::from("VendorNpc")
+            })
+        );
+        assert!(validate_acquire_anchors(&guide, &build).is_empty());
+    }
+
+    #[test]
+    fn quest_anchor_lines_do_not_change_steps_pages_or_skips() {
+        let (slot, pob, mut pack) = setup(&["A", "B"]);
+        vendor(&mut pack, "A", "q-none", 2);
+        vendor(&mut pack, "B", "q-none", 2);
+        let mut guide = fixture_guide();
+        set_quest(&mut guide, "a1-003", "q-none");
+        // Optional, no reward offers, same quest: a purchase line must not touch it.
+        set_quest(&mut guide, "a1-004", "q-none");
+        let build = acquire::plan(&slot, &pob, &pack);
+        let empty = BuildPlan::default();
+        for conditions in all_combinations() {
+            let with = visible_steps(&guide, &conditions, Some(&build));
+            let without = visible_steps(&guide, &conditions, Some(&empty));
+            let none = visible_steps(&guide, &conditions, None);
+            assert_eq!(ids(&with), ids(&without));
+            assert_eq!(ids(&with), ids(&none));
+            assert!(with.iter().all(|visible| !visible.skipped));
+            for i in 0..with.len() {
+                assert_eq!(page(&with, i), page(&without, i));
+                assert_eq!(page(&with, i), page(&none, i));
+            }
+            assert_eq!(
+                attached(&with),
+                owned(&[("a1-003", &["A", "B"])]),
+                "{conditions:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn quest_with_reward_offer_keeps_lines_under_the_offer() {
+        let (slot, pob, mut pack) = setup(&["A", "B"]);
+        quest(&mut pack, "offer-id", "q", 1, &["A"]);
+        vendor(&mut pack, "B", "q", 1);
+        let mut guide = fixture_guide();
+        set_quest(&mut guide, "a1-002", "q");
+        set_quest(&mut guide, "a1-003", "q");
+        step_mut(&mut guide, "a1-003")
+            .reward_offers
+            .push("offer-id".into());
+        let build = acquire::plan(&slot, &pob, &pack);
+        assert_eq!(build.lines_by_offer[&OfferId::from("offer-id")].len(), 2);
+        let view = visible_steps(&guide, &Conditions::default(), Some(&build));
+        assert_eq!(attached(&view), owned(&[("a1-003", &["A", "B"])]));
+        assert!(step_lines(&view, "a1-002").is_empty());
+        assert!(validate_acquire_anchors(&guide, &build).is_empty());
+    }
+
+    #[test]
+    fn quest_without_offer_or_step_keeps_both_diagnostics() {
+        let (slot, pob, mut pack) = setup(&["A", "B"]);
+        quest(&mut pack, "offer-id", "q-offer", 1, &["A"]);
+        vendor(&mut pack, "B", "q-none", 2);
+        let mut guide = fixture_guide();
+        // Some other quest step exists; it must not absorb q-none's line.
+        set_quest(&mut guide, "a1-002", "unrelated-quest");
+        let build = acquire::plan(&slot, &pob, &pack);
+        assert_eq!(
+            validate_acquire_anchors(&guide, &build),
+            [
+                "획득 안내 anchor 누락: offer:offer-id".to_owned(),
+                "판매 안내 anchor 누락: gem:B quest:q-none npc:VendorNpc".to_owned(),
+            ]
+        );
+        let view = visible_steps(&guide, &Conditions::default(), Some(&build));
+        assert!(attached(&view).is_empty());
+    }
+
+    #[test]
+    fn optional_quest_step_is_not_hidden_or_skipped_by_purchase_lines() {
+        let (slot, pob, mut pack) = setup(&["A"]);
+        vendor(&mut pack, "A", "q-none", 2);
+        let mut guide = fixture_guide();
+        {
+            let step = step_mut(&mut guide, "a1-004");
+            assert!(step.optional && step.reward_offers.is_empty());
+            step.quest = Some(QuestId::from("q-none"));
+        }
+        let build = acquire::plan(&slot, &pob, &pack);
+        let view = visible_steps(&guide, &Conditions::default(), Some(&build));
+        let step = view
+            .iter()
+            .find(|visible| visible.step.id.as_str() == "a1-004")
+            .unwrap();
+        assert!(!step.skipped);
+        assert_eq!(attached(&view), owned(&[("a1-004", &["A"])]));
+        let empty = BuildPlan::default();
+        let bare = visible_steps(&guide, &Conditions::default(), Some(&empty));
+        assert!(
+            bare.iter()
+                .any(|v| v.step.id.as_str() == "a1-004" && !v.skipped)
+        );
+    }
+
+    #[test]
+    fn duplicate_quest_steps_use_only_the_first_in_guide_order() {
+        let (slot, pob, mut pack) = setup(&["A"]);
+        vendor(&mut pack, "A", "q-none", 2);
+        let mut guide = fixture_guide();
+        let last = last_step_id(&guide);
+        assert_ne!(last, "a1-003");
+        set_quest(&mut guide, "a1-003", "q-none");
+        set_quest(&mut guide, &last, "q-none");
+        let build = acquire::plan(&slot, &pob, &pack);
+        let view = visible_steps(&guide, &Conditions::default(), Some(&build));
+        assert_eq!(attached(&view), owned(&[("a1-003", &["A"])]));
+        assert!(step_lines(&view, &last).is_empty());
+        assert!(validate_acquire_anchors(&guide, &build).is_empty());
+    }
+
+    #[test]
+    fn quest_anchor_is_the_first_visible_step() {
+        let (slot, pob, mut pack) = setup(&["A"]);
+        vendor(&mut pack, "A", "q-none", 2);
+        let mut guide = fixture_guide();
+        // a1-005 only shows when league_start is false; a1-006 always shows.
+        set_quest(&mut guide, "a1-005", "q-none");
+        set_quest(&mut guide, "a1-006", "q-none");
+        let build = acquire::plan(&slot, &pob, &pack);
+        for (league_start, expected) in [(true, "a1-006"), (false, "a1-005")] {
+            let conditions = Conditions {
+                league_start,
+                ..Conditions::default()
+            };
+            let view = visible_steps(&guide, &conditions, Some(&build));
+            assert_eq!(attached(&view), owned(&[(expected, &["A"])]));
+        }
+        assert!(validate_acquire_anchors(&guide, &build).is_empty());
+    }
+
+    #[test]
+    fn real_guide_a6q4_vendor_gem_attaches_to_the_act_6_quest_step() {
+        let (slot, pob, mut pack) = setup(&[ABSOLUTION]);
+        vendor(&mut pack, ABSOLUTION, "a6q4", 6);
+        pack.vendor.as_mut().unwrap().rewards[0].npc = NpcId::from(LILLY);
+        let guide = repo_guide();
+        let build = acquire::plan(&slot, &pob, &pack);
+        assert!(build.lines_by_offer.is_empty());
+        let view = visible_steps(&guide, &Conditions::default(), Some(&build));
+        assert_eq!(attached(&view), owned(&[(A6_STEP, &[ABSOLUTION])]));
+        let lines = step_lines(&view, A6_STEP);
+        assert_eq!(
+            (lines[0].source, &lines[0].npc),
+            (Source::Vendor, &NpcId::from(LILLY))
+        );
+        assert!(validate_acquire_anchors(&guide, &build).is_empty());
+    }
+
+    #[test]
+    #[ignore = "approved local dist pack needed"]
+    fn approved_pack_a6q4_vendor_gems_land_on_the_act_6_quest_step() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let pack = DataPack::load(&root.join("dist/exile-gpui-data-3.29.3.4")).unwrap();
+        let a6q4 = QuestId::from("a6q4");
+        assert!(
+            pack.quest_rewards
+                .offers
+                .values()
+                .all(|offer| offer.quest != a6q4)
+        );
+        let mut gems: Vec<GemId> = pack
+            .vendor
+            .as_ref()
+            .unwrap()
+            .rewards
+            .iter()
+            .filter(|reward| reward.quest == a6q4)
+            .map(|reward| reward.gem.clone())
+            .collect();
+        gems.sort();
+        gems.dedup();
+        assert!(!gems.is_empty());
+        let (slot, pob) = pob_for("Metadata/Characters/Int/Int", &gems);
+        let build = acquire::plan(&slot, &pob, &pack);
+        let expected: Vec<String> = build
+            .gems
+            .values()
+            .filter(|gem| {
+                gem.selected
+                    .as_ref()
+                    .is_some_and(|c| c.source == Source::Vendor && c.quest == a6q4)
+            })
+            .map(|gem| gem.gem.as_str().to_owned())
+            .collect();
+        assert!(!expected.is_empty());
+        let guide = repo_guide();
+        let view = visible_steps(&guide, &Conditions::default(), Some(&build));
+        let lines = step_lines(&view, A6_STEP);
+        assert_eq!(
+            lines
+                .iter()
+                .map(|line| line.gem.as_str().to_owned())
+                .collect::<Vec<_>>(),
+            expected
+        );
+        assert!(
+            lines
+                .iter()
+                .all(|line| { line.source == Source::Vendor && line.npc == NpcId::from(LILLY) })
+        );
+        let diagnostics = validate_acquire_anchors(&guide, &build);
+        assert_eq!(
+            diagnostics.iter().filter(|d| d.contains("a6q4")).count(),
+            0,
+            "{diagnostics:?}"
+        );
+    }
+}

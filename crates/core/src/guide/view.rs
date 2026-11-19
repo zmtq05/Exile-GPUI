@@ -1,5 +1,6 @@
 //! 가이드 전체(`Guide`), 파일 읽기, 조건에 맞는 단계 목록.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -84,12 +85,14 @@ pub struct VisibleStep<'a> {
     pub step: &'a Step,
     /// 획득 대상이 없는 필수 보상 단계는 남겨 두되 건너뜀으로 표시한다.
     pub skipped: bool,
+    /// 이 단계가 `quest`의 첫 보이는 단계라서, reward offer가 없는 퀘스트의 판매 줄을 받는다.
+    pub quest_anchor: bool,
     pub build: Option<&'a BuildPlan>,
 }
 
 impl<'a> VisibleStep<'a> {
     /// 가이드의 offer 순서와 각 계획 줄 순서를 유지하는 대여 순회.
-    pub fn acquisition_lines(&self) -> impl Iterator<Item = &'a AcquireLine> {
+    fn offer_lines(&self) -> impl Iterator<Item = &'a AcquireLine> {
         let build = self.build;
         self.step.reward_offers.iter().flat_map(move |offer| {
             build
@@ -97,6 +100,19 @@ impl<'a> VisibleStep<'a> {
                 .into_iter()
                 .flatten()
         })
+    }
+
+    /// offer 줄(가이드 offer 순서) 뒤에, 퀘스트 anchor 단계라면 그 퀘스트의 판매 줄이 온다.
+    pub fn acquisition_lines(&self) -> impl Iterator<Item = &'a AcquireLine> {
+        let build = self.build;
+        let quest = self.step.quest.as_ref().filter(|_| self.quest_anchor);
+        self.offer_lines().chain(
+            build
+                .zip(quest)
+                .and_then(|(build, quest)| build.lines_by_quest.get(quest))
+                .into_iter()
+                .flatten(),
+        )
     }
 }
 
@@ -107,6 +123,9 @@ pub fn visible_steps<'a>(
     build: Option<&'a BuildPlan>,
 ) -> Vec<VisibleStep<'a>> {
     let mut out = Vec::new();
+    // 같은 quest를 가진 단계가 여러 개면 판매 줄은 가이드 순서상 첫 "보이는" 단계 하나만 받는다
+    // (`when`으로 걸러지거나 숨겨진 단계는 제외). 단계 수·페이지·건너뜀 판정은 바뀌지 않는다.
+    let mut anchored = BTreeSet::new();
     for file in &guide.files {
         for section in &file.sections {
             for step in section.steps.iter().filter(|s| s.when.matches(c)) {
@@ -115,12 +134,17 @@ pub fn visible_steps<'a>(
                     section_id: &section.id,
                     step,
                     skipped: false,
+                    quest_anchor: false,
                     build,
                 };
                 visible.skipped = build.is_some()
                     && !step.reward_offers.is_empty()
-                    && visible.acquisition_lines().next().is_none();
+                    && visible.offer_lines().next().is_none();
                 if !visible.skipped || !step.optional {
+                    visible.quest_anchor = step
+                        .quest
+                        .as_ref()
+                        .is_some_and(|quest| anchored.insert(quest));
                     out.push(visible);
                 }
             }
@@ -131,16 +155,16 @@ pub fn visible_steps<'a>(
 
 /// 표시할 offer 누락과 팩에 anchor가 없는 판매 선택을 게임 Id로만 진단한다.
 pub fn validate_acquire_anchors(guide: &Guide, build: &BuildPlan) -> Vec<String> {
+    let steps = || {
+        guide
+            .files
+            .iter()
+            .flat_map(|file| &file.sections)
+            .flat_map(|section| &section.steps)
+    };
     let mut diagnostics = Vec::new();
     for (offer, lines) in &build.lines_by_offer {
-        if !lines.is_empty()
-            && !guide
-                .files
-                .iter()
-                .flat_map(|file| &file.sections)
-                .flat_map(|section| &section.steps)
-                .any(|step| step.reward_offers.contains(offer))
-        {
+        if !lines.is_empty() && !steps().any(|step| step.reward_offers.contains(offer)) {
             diagnostics.push(format!("획득 안내 anchor 누락: offer:{offer}"));
         }
     }
@@ -151,14 +175,22 @@ pub fn validate_acquire_anchors(guide: &Guide, build: &BuildPlan) -> Vec<String>
     {
         if let Some(selected) = &gem.selected
             && selected.source == Source::Vendor
-            && !build.lines_by_offer.values().flatten().any(|line| {
-                line.gem == gem.gem && line.source == Source::Vendor && line.npc == selected.npc
-            })
         {
-            diagnostics.push(format!(
-                "판매 안내 anchor 누락: gem:{} quest:{} npc:{}",
-                gem.gem, selected.quest, selected.npc
-            ));
+            let is_line = |line: &&AcquireLine| {
+                line.gem == gem.gem && line.source == Source::Vendor && line.npc == selected.npc
+            };
+            let by_offer = build.lines_by_offer.values().flatten().any(|l| is_line(&l));
+            let by_quest = build
+                .lines_by_quest
+                .get(&selected.quest)
+                .is_some_and(|lines| lines.iter().any(|l| is_line(&l)))
+                && steps().any(|step| step.quest.as_ref() == Some(&selected.quest));
+            if !by_offer && !by_quest {
+                diagnostics.push(format!(
+                    "판매 안내 anchor 누락: gem:{} quest:{} npc:{}",
+                    gem.gem, selected.quest, selected.npc
+                ));
+            }
         }
     }
     diagnostics

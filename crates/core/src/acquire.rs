@@ -2,7 +2,9 @@
 //!
 //! Source offers and display anchors are distinct: vendors have no OfferId.
 //! A vendor line attaches to the first reward offer for its quest when present;
-//! an unanchored vendor stays selected so the guide layer can diagnose it.
+//! without any offer for that quest it is kept by quest (`lines_by_quest`) for
+//! the guide step carrying that quest. A vendor with neither stays selected so
+//! the guide layer can diagnose it.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -58,6 +60,9 @@ pub struct AcquireLine {
 pub struct BuildPlan {
     pub gems: BTreeMap<GemId, GemPlan>,
     pub lines_by_offer: BTreeMap<OfferId, Vec<AcquireLine>>,
+    /// Vendor lines whose quest has no reward offer in the pack; the guide layer
+    /// shows them on the first visible step whose `quest` equals the key.
+    pub lines_by_quest: BTreeMap<QuestId, Vec<AcquireLine>>,
 }
 
 impl BuildPlan {
@@ -241,6 +246,16 @@ pub fn plan(slot: &SlotState, pob: &Pob, pack: &DataPack) -> BuildPlan {
                 build
                     .lines_by_offer
                     .entry(anchor.clone())
+                    .or_default()
+                    .push(AcquireLine {
+                        gem: id.clone(),
+                        source: selected.source,
+                        npc: selected.npc.clone(),
+                    });
+            } else if selected.source == Source::Vendor {
+                build
+                    .lines_by_quest
+                    .entry(selected.quest.clone())
                     .or_default()
                     .push(AcquireLine {
                         gem: id.clone(),

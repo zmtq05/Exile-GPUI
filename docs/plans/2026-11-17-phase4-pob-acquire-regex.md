@@ -24,6 +24,7 @@
 3. **UA 결정(소유자, 2026-11-17):** 형식은 `Exile-GPUI/<버전>`이다. **소유자 결정: 연락처 없이 앱 식별 UA. MediaWiki·pobb.in 문서가 권하는 연락처는 생략함.** UA 연락처 대기는 해제했으며 P0-5 실제 Wiki 요청을 승인했다. Chrome UA나 UA 생략으로 대체하지 않는다. Task 2 이후는 P0-5 통과와 데이터 반입 승인을 모두 받은 뒤 시작한다.
    - **소유자 승인 2026-11-18:** 동명 NPC는 NpcId의 `/ActN/` 막과 행 act가 같고 원시 NPCs.ShopSet이 null이 아닌 후보로 좁힌다. 정확히 하나일 때만 채택하며 퀘스트 보상 NPC 교차는 폐기한다. 후보 하나·npc_alias 경로는 유지한다.
    - **소유자 승인 2026-11-18:** 고정 1306행 대신 수집 전 동일 tables/join_on의 COUNT 일치·vendor_rewards._ID 중복 0을 요구한다. 정렬 끝에 _ID를 추가하고 COUNT를 포함한 모든 요청 사이 1초 이상·자동 재시도 금지를 유지한다. 설계 문서 갱신은 Task 15에서 한다.
+   - **소유자 승인 2026-11-20:** 팩에 보상 offer가 없는 퀘스트(예: `a6q4`)의 구매 줄은 가이드에서 `quest`가 그 퀘스트와 같은 기존 단계의 하위 줄로 붙이고, 여럿이면 가이드 순서의 첫 보이는 단계에 붙인다. 새 단계 Id와 가짜 보상 offer는 만들지 않는다. offer가 있는 퀘스트는 첫 보상 offer 아래에 두는 기존 규칙을 유지한다. 보상 offer 용량·선택, optional 숨김/건너뜀(`reward_offers` 기준만), 페이지 수, lookahead는 바뀌지 않으며, anchor 누락 진단은 보상 offer 단계도 quest 단계도 없을 때만 낸다. 이 계약의 게임 안 판정은 [미검증]이다(`docs/ingame-checklist.md`).
 4. **데이터 변경 승인:** Task 2의 소유자 PoB 반입·정제·변형·시험 팩 보강 및 사람이 쓸 기대값을 승인받아야 한다. 소유자 링크 두 개를 `pobbin_links.txt`에 공개해도 되는지도 별도로 확인한다. `build/`에서 받은 자료가 있다는 사실은 저장소 반입 허가가 아니다.
 5. **문서 시차:** 현재 `guide/`에는 1~10막 한국어화 커밋이 있지만 설계·점검표·GPUI 지도에는 “1막 초안 확인 대기” 문구가 남아 있다. `phase0-results.md:246,262`의 정규식 재확인 “Phase 3”도 현재 Phase 4 설계와 다르다. Task 15에서 구현 현황·소유자 확인·게임 판정을 분리해 정리한다. 과거 결과를 소급해 통과시키지 않는다.
 
@@ -37,7 +38,7 @@
 - **PoB 제한:** 입력/HTTP 본문 2MiB, zlib 해제 64MiB, 요청+본문 전체 10초. DTD와 사용자 정의 엔티티 확장 금지. 지원하지 않는 옛 SkillSet 없는 XML에는 명시적 오류를 낸다.
 - **Wiki:** limit=500, 고정 정렬, 빈 페이지까지 순차 수집, 요청 사이 1초 이상, 자동 재시도 없음. HTTP 200이어도 HTML 봇 확인 화면이나 API error JSON이면 실패다. Chrome 위장/쿠키 우회/차단 페이지 자동 통과를 구현하지 않는다.
 - **UA 근거:** 앞 비교에서 PoE Wiki는 Chrome UA에 200 HTML 봇 확인 화면을 줬다. [MediaWiki 지침](https://www.mediawiki.org/wiki/API:Etiquette#The_User-Agent_header)은 브라우저 UA 복사를 말리고, [pobb.in Public API](https://github.com/Dav1dde/pasteofexile#public-api)는 앱 식별·연락처를 요구한다. **소유자 결정(2026-11-17): 연락처 없이 앱 식별 UA(`Exile-GPUI/<버전>`). MediaWiki·pobb.in 문서가 권하는 연락처는 생략함.** 이는 문서 권고와 구분한 소유자 결정이며 PoE Wiki가 Wikimedia 정책 전체를 공식 채택했다고 단정하지 않는다.
-- **가이드:** 한국어 이름은 팩에서, 조사는 기존 `particle::choose`/`render`에서 얻는다. 보상/구매 하위 줄을 위해 `guide/act-N.toml`, 기존 단계 Id, 조건·지역을 고치지 않는다. 구매 줄은 독립 VisibleStep이 아니며 수동 이동/lookahead 개수를 늘리지 않는다.
+- **가이드:** 한국어 이름은 팩에서, 조사는 기존 `particle::choose`/`render`에서 얻는다. 보상/구매 하위 줄을 위해 `guide/act-N.toml`, 기존 단계 Id, 조건·지역을 고치지 않는다. 구매 줄은 독립 VisibleStep이 아니며 수동 이동/lookahead 개수를 늘리지 않는다. 보상 offer가 없는 퀘스트의 구매 줄은 소유자 승인 2026-11-20에 따라 같은 `quest`의 기존 단계에 붙는다(승인 3항 참조).
 - **영속 상태:** PoB 파생 해석 결과·BuildPlan은 JSON에 쓰지 않는다. 받은 raw·조건·선택·획득함·진행만 저장한다. 저장된 raw의 재해석에는 네트워크를 쓰지 않는다. 실패 시 원문·조건·진행을 보존하고 PoB 의존 안내만 중단한다.
 - **저장:** 새 형식·읽기 불가 경로의 writable=false를 지키며 덮어쓰기·삭제도 금지한다. 같은 경로의 저장/삭제는 한 대기열로 직렬화한다. 종료 때 마지막 저장·진행 중 클립보드 복원을 기다리되 UI 스레드를 막지 않는다.
 - **개인정보:** 실제 로그·캐릭터·계정 이름을 계획·시험·픽스처·보고서·로그에 넣지 않는다. 소유자 XML의 `<Import>` 요소와 `importLink` 값은 저장소에 반입하지 않는다. 합성 사용자 링크는 개인 계정이 아닌 `fixture-user` 같은 명시적 시험 값만 쓴다.
@@ -217,9 +218,9 @@
 - `Availability { Yes, No, Unknown }`; `Source { Quest, Vendor, Unknown }`.
 - `Candidate { source: Source, act: u8, offer: Option<OfferId>, quest: QuestId, npc: NpcId }`.
 - `GemPlan { gem: GemId, candidates: Vec<Candidate>, selected: Option<Candidate>, availability: Availability, skipped: bool, acquired: bool }`.
-- `BuildPlan { gems: BTreeMap<GemId,GemPlan>, lines_by_offer: BTreeMap<OfferId,Vec<AcquireLine>> }`; `AcquireLine { gem: GemId, source: Source, npc: NpcId }`. `vendor_targets(&self, act: u8) -> Vec<GemId>`은 그 막에서 사기로 한 미획득·비Skip 젬을 중복 없이 반환한다.
+- `BuildPlan { gems: BTreeMap<GemId,GemPlan>, lines_by_offer: BTreeMap<OfferId,Vec<AcquireLine>>, lines_by_quest: BTreeMap<QuestId,Vec<AcquireLine>> }`(소유자 승인 2026-11-20: offer 없는 퀘스트의 판매 줄은 `lines_by_quest`); `AcquireLine { gem: GemId, source: Source, npc: NpcId }`. `vendor_targets(&self, act: u8) -> Vec<GemId>`은 그 막에서 사기로 한 미획득·비Skip 젬을 중복 없이 반환한다.
 - 선택 세트·묶음·젬 enabled를 모두 검사한다. 젬은 있지만 직업 후보가 없으면 No, 양쪽 데이터가 없거나 대응하는 unresolved면 Unknown이다. 모르는 nameSpec은 Pob 경고다. 관계없는 미해결 행 때문에 모든 젬을 Unknown으로 만들지 않는다. `missing_vendor_is_not_false_no`는 양쪽 원천에 해당 젬이 없는 입력으로 Unknown을 기대한다.
-- 기본 선택과 offer 충돌은 승인 대상 6의 정렬·용량 규칙을 따른다. Quest 후보 NPC가 여럿이면 Id 사전순 첫 NPC다. vendor와 같은 quest의 보상 offer 중 Id 사전순 첫 offer를 구매 안내 anchor로 쓴다. 가이드에 anchor가 없으면 Task 7에서 진단하며 조용히 안내를 누락하지 않는다.
+- 기본 선택과 offer 충돌은 승인 대상 6의 정렬·용량 규칙을 따른다. Quest 후보 NPC가 여럿이면 Id 사전순 첫 NPC다. vendor와 같은 quest의 보상 offer 중 Id 사전순 첫 offer를 구매 안내 anchor로 쓴다. **owner approval 2026-11-20 (소유자 승인 2026-11-20):** vendor와 같은 quest에 팩의 보상 offer가 없으면(예: `a6q4`) 가짜 offer나 새 단계 Id를 만들지 않고, 가이드에서 `quest`가 그 quest와 같은 기존 단계를 anchor로 쓴다(여럿이면 가이드 순서의 첫 보이는 단계). 이 경우에도 보상 offer 용량·선택은 바뀌지 않는다. 가이드에 보상 offer 단계도 quest 단계도 없을 때만 Task 7에서 진단하며 조용히 안내를 누락하지 않는다.
 - acquired/Skip 젬은 체크 해제와 UI 복귀를 위해 GemPlan에 남기되 lines/regex에서 제외한다. 없는 막 선택은 selected=None과 Unknown 진단을 낸다. 후보가 없는데 기본 획득처를 꾸며내지 않는다.
 
 - [ ] **Step 1: 실패하는 시험 작성** — `fixed_first_set_matches_human_expected`, `earliest_act_then_quest_wins`, `reward_offer_grants_only_one_choice`, `offer_conflict_uses_vendor_fallback`, `explicit_act_never_falls_back_to_another_act`, `skip_and_acquired_remove_lines_and_vendor_targets`, `unchecking_acquired_restores_target`, `disabled_gem_and_empty_group_do_not_add_targets`, `same_gem_across_groups_is_counted_once`, `disabled_group_excludes_enabled_gems`, `no_class_candidate_differs_from_unknown`, `unresolved_entry_is_unknown`, `missing_vendor_is_not_false_no`.
@@ -237,13 +238,13 @@
 
 **Interfaces:**
 - `visible_steps<'a>(guide: &'a Guide, conditions: &Conditions, build: Option<&'a BuildPlan>) -> Vec<VisibleStep<'a>>`.
-- `VisibleStep<'a>`의 act/section_id/step/skipped와 Copy 성질을 유지하고 `build: Option<&'a BuildPlan>` 참조를 더한다. `acquisition_lines(&self) -> impl Iterator<Item = &'a AcquireLine>`은 step.reward_offers를 lines_by_offer에 대응시켜 순서대로 순회한다. 단계별 Vec나 새 StepId를 할당하지 않는다.
-- build=None이면 기존 16조건 목록과 같다. Some일 때 reward_offers의 안내가 전혀 없으면 optional은 숨기고 나머지는 skipped=true다. 보상과 무관한 일반 단계는 숨기지 않는다.
+- `VisibleStep<'a>`의 act/section_id/step/skipped와 Copy 성질을 유지하고 `quest_anchor: bool`(offer 없는 퀘스트의 판매 줄을 받는 첫 보이는 quest 단계, 소유자 승인 2026-11-20)과 `build: Option<&'a BuildPlan>` 참조를 더한다. `acquisition_lines(&self) -> impl Iterator<Item = &'a AcquireLine>`은 step.reward_offers를 lines_by_offer에 대응시켜 순서대로 순회한 뒤, `quest_anchor`이면 lines_by_quest의 해당 퀘스트 줄을 잇는다. 단계별 Vec나 새 StepId를 할당하지 않는다.
+- build=None이면 기존 16조건 목록과 같다. Some일 때 reward_offers의 안내가 전혀 없으면 optional은 숨기고 나머지는 skipped=true다. 보상과 무관한 일반 단계는 숨기지 않는다. 숨김/건너뜀 판정은 `reward_offers` 기준만 쓰며, quest 단계에 붙은 구매 줄(소유자 승인 2026-11-20)은 이 판정·페이지 수·lookahead에 영향을 주지 않는다.
 - Session은 파생 Pob/BuildPlan을 런타임에만 보유한다. 계획 변경·다시 읽기 뒤 같은 view로 progress.relocate한다. 저장 raw 재해석 실패는 build=None이지만 저장 값을 초기화하지 않는다.
 - DisplayedLine에 skipped:bool을 추가하고 기존 sub 뒤에 동적 줄을 붙인다. Quest는 `보상 선택: <한국어 젬>`, Vendor는 `{npc}에게서 {gem:을} 구매`를 기존 이름·조사로 채운다. 판매 출처도 함께 표시한다. Unknown/No는 슬롯 화면에서 보인다.
-- `validate_acquire_anchors(guide: &Guide, build: &BuildPlan) -> Vec<String>`은 선택 획득처의 offer가 가이드에 없으면 게임 Id만 담은 진단을 낸다. 누락을 성공으로 취급하지 않는다.
+- `validate_acquire_anchors(guide: &Guide, build: &BuildPlan) -> Vec<String>`은 선택 획득처에 대해 가이드에 보상 offer 단계도 `quest`가 같은 단계도 없을 때만 게임 Id만 담은 진단을 낸다. 누락을 성공으로 취급하지 않는다. **owner approval 2026-11-20 (소유자 승인 2026-11-20):** 보상 offer가 없는 quest(예: `a6q4`)의 구매 줄은 `quest`가 같은 기존 단계(여럿이면 가이드 순서의 첫 보이는 단계)의 하위 줄로 `acquisition_lines`에 포함된다. offer가 있는 quest는 첫 보상 offer 아래 줄을 유지하며 가짜 reward offer·새 StepId는 없다.
 
-- [ ] **Step 1: 실패하는 시험 작성** — `acquisition_lines_do_not_create_steps`, `optional_reward_without_targets_is_hidden`, `nonoptional_reward_without_targets_is_skipped`, `non_reward_optional_step_is_not_hidden`, `purchase_line_does_not_change_page_or_lookahead_count`, `acquired_change_relocates_hidden_current_step`, `reload_recomputes_plan_and_rejects_empty_visible_guide`, `no_pob_preserves_old_view`, `purchase_line_uses_korean_particle_and_wiki_credit`, `missing_guide_anchor_is_reported`.
+- [ ] **Step 1: 실패하는 시험 작성** — `acquisition_lines_do_not_create_steps`, `optional_reward_without_targets_is_hidden`, `nonoptional_reward_without_targets_is_skipped`, `non_reward_optional_step_is_not_hidden`, `purchase_line_does_not_change_page_or_lookahead_count`, `acquired_change_relocates_hidden_current_step`, `reload_recomputes_plan_and_rejects_empty_visible_guide`, `no_pob_preserves_old_view`, `purchase_line_uses_korean_particle_and_wiki_credit`, `missing_guide_anchor_is_reported`. 소유자 승인 2026-11-20 규칙의 시험은 이름을 구현자가 정하되 다음을 포함한다: offer 없는 퀘스트의 구매 줄이 같은 quest 단계에 붙음, 같은 quest 단계가 여럿이면 가이드 순서 첫 보이는 단계, 새 단계·가짜 offer 없음과 페이지 수·lookahead 불변, quest 단계도 offer 단계도 없을 때만 anchor 진단.
 - [ ] **Step 2: 실패 확인** — Run: `cargo test -p exile-core --test guide_view --test acquire` 및 `cargo test -p exile-app --test session` / Expected: 새 서명·렌더 시험 실패.
 - [ ] **Step 3: 구현** — 검사기·PoB 없는 재생기는 None을 넘기고 Session의 new/reload/action/log/display는 같은 build/view를 사용한다. 기존 진행 검증을 삭제하거나 완화하지 않는다.
 - [ ] **Step 4: 확인** — Run: `cargo test -p exile-core --test guide_view --test guide_check --test progress --test log_replay --test acquire` 및 `cargo test -p exile-app --test session` / Expected: PASS.
@@ -415,7 +416,7 @@
   - 클립보드 코드/XML·pobb.in으로 현재/새 슬롯 가져오기. 슬롯 화면에서는 스킬 세트 9개와 active id 1인 여섯째 세트의 기본 선택을 확인한다. 트리 Spec 9개는 슬롯 화면이 아니라 고정 픽스처와 파서 시험(`pob_fixture`, `pob_import`)에서 확인한다. 1막 시험은 첫 세트 id 6을 선택한다. 성공 시 대상 슬롯만 초기화한다.
   - 실제 없는 ID의 404, 네트워크 차단의 연결 실패를 각각 확인한다. 10초·본문 초과 시험은 시험 서버 사용 여부를 밝힌다. 직접 코드 안내·UI 응답·실패 시 raw/진행 보존을 확인하며 fake 시험과 구분한다.
   - 요청 중 슬롯 선택·재가져오기·삭제/재사용·화면 닫기·종료. 늦은 결과의 대상/최신 request, 취소 뒤 New 예약 해제를 확인한다.
-  - 퀘스트 보상/구매 줄·한국어 이름/조사·Unknown/No, disabled·빈 묶음·중복 제외. 획득함·막·Skip·세트 선택 뒤 재계산과 optional 숨김/건너뜀, 빠른 F3/F4 페이지 수를 확인한다.
+  - 퀘스트 보상/구매 줄·한국어 이름/조사·Unknown/No, disabled·빈 묶음·중복 제외. 획득함·막·Skip·세트 선택 뒤 재계산과 optional 숨김/건너뜀, 빠른 F3/F4 페이지 수를 확인한다. 소유자 승인 2026-11-20 규칙에 따라 Witch `a6q4` 구매 젬이 라이온아이 초소(`2_6_town`, Lioneye's Watch)의 `a6q4` 완료 보고 단계 아래에 하위 줄로 나오고 anchor 누락 안내가 없으며 페이지 수가 변하지 않는지 확인한다(판정 전까지 [미검증]).
   - 마을/은신처/도서관의 짧게 감지·길게 정규식, 나머지 즉시 감지. 누르는 중 지역 변경, Universal, 휠 종료 규칙을 확인한다.
   - **G3:** 고정 첫 세트의 1막 구매 젬 전부를 한국어 상인 검색칸에서 대조한다. 전부 강조되고 다른 젬 이름·설명 오탐은 0이어야 한다. 여러 문자열은 휠로 모두 대조한다. 자동 matcher만으로 대신하지 않는다.
   - **Enter 관문:** 일반/채팅 열림/Ctrl+F 포커스 실패마다 Enter 없이 검색·강조, 채팅 전송 없음, 이전 클립보드 오전송 없음을 확인한다. 재현 못 한 상태는 미확인이다. 검색이 안 되면 소유자 범위 판정 전 Phase 통과 금지다.
