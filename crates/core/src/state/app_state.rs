@@ -9,8 +9,38 @@ use crate::geometry::PhysicalRect;
 pub struct AppState {
     pub format_version: u32,
     pub active_slot: u8,
+    #[serde(deserialize_with = "read_window_rects")]
     pub window_rects: BTreeMap<String, RectJson>,
     pub dismissed_notices: Vec<String>,
+}
+
+fn read_window_rects<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<BTreeMap<String, RectJson>, D::Error> {
+    struct Positions;
+    impl<'de> serde::de::Visitor<'de> for Positions {
+        type Value = BTreeMap<String, RectJson>;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a map of window positions")
+        }
+
+        fn visit_map<A: serde::de::MapAccess<'de>>(
+            self,
+            mut map: A,
+        ) -> Result<Self::Value, A::Error> {
+            let mut rects = BTreeMap::new();
+            while let Some(key) = map.next_key::<String>()? {
+                if matches!(key.as_str(), "toast" | "slot" | "regex_menu") {
+                    map.next_value::<serde::de::IgnoredAny>()?;
+                } else {
+                    rects.insert(key, map.next_value()?);
+                }
+            }
+            Ok(rects)
+        }
+    }
+    deserializer.deserialize_map(Positions)
 }
 
 impl Default for AppState {
@@ -57,5 +87,30 @@ impl From<RectJson> for PhysicalRect {
             width: rect.width,
             height: rect.height,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stale_window_positions_are_not_restored_or_resaved() {
+        let mut old = AppState::default();
+        for key in ["toast", "regex_menu", "slot", "guide", "acquire_popup"] {
+            old.window_rects.insert(key.into(), RectJson::default());
+        }
+        let mut document = serde_json::to_value(&old).unwrap();
+        document["window_rects"]["toast"] = serde_json::Value::Null;
+        document["active_slot"] = 4.into();
+        let read: AppState = serde_json::from_value(document).unwrap();
+        assert_eq!(read.active_slot, 4);
+        assert_eq!(
+            read.window_rects
+                .keys()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            ["acquire_popup", "guide"]
+        );
     }
 }

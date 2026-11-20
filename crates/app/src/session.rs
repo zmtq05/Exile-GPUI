@@ -122,6 +122,7 @@ pub struct Session {
     guide: Guide,
     bank: SlotBank,
     view_generation: u64,
+    area_generation: u64,
     lookahead: usize,
     omni_label: String,
     patch: PatchState,
@@ -159,6 +160,7 @@ impl Session {
             guide,
             bank,
             view_generation: 1,
+            area_generation: 0,
             lookahead: settings.progress.lookahead_steps as usize,
             omni_label: settings.hotkeys.omni.label(),
             patch: PatchState::Unknown,
@@ -240,6 +242,10 @@ impl Session {
 
     pub fn view_generation(&self) -> u64 {
         self.view_generation
+    }
+
+    pub(crate) fn area_generation(&self) -> u64 {
+        self.area_generation
     }
 
     fn advance_view(&mut self) {
@@ -425,23 +431,40 @@ impl Session {
     }
 
     pub fn set_acquired(&mut self, gem: &GemId, acquired: bool) -> Result<(), UiNotice> {
-        self.edit_acquisition(|runtime| {
-            let index = runtime.state.acquired.iter().position(|value| value == gem);
-            match (index, acquired) {
-                (None, true) => {
-                    runtime.state.acquired.push(gem.clone());
-                    Ok(EditUndo::Added)
-                }
-                (Some(index), false) => {
-                    let gem = runtime.state.acquired.remove(index);
-                    Ok(EditUndo::Removed { index, gem })
-                }
-                _ => Ok(EditUndo::Unchanged),
-            }
+        self.edit_acquisition(|runtime| Ok(set_gem_acquired(runtime, gem, acquired)))
+    }
+
+    /// A purchase edits the current slot, not the identity of the request that
+    /// owns it. Rebuild/validate/save once, without invalidating its wheel.
+    pub(crate) fn acquire_purchases<'a>(
+        &mut self,
+        gems: impl Iterator<Item = &'a GemId>,
+    ) -> Result<(), UiNotice> {
+        self.apply_acquisition_edit(|runtime| {
+            let acquired = &mut runtime.state.acquired;
+            let before = acquired.len();
+            acquired.extend(gems.cloned());
+            Ok(EditUndo::Appended(before))
+        })
+    }
+
+    pub(crate) fn toggle_purchase(&mut self, gem: &GemId) -> Result<(), UiNotice> {
+        self.apply_acquisition_edit(|runtime| {
+            let checked = runtime.state.acquired.contains(gem);
+            Ok(set_gem_acquired(runtime, gem, !checked))
         })
     }
 
     fn edit_acquisition<'a>(
+        &mut self,
+        edit: impl FnOnce(&mut RuntimeSlot) -> Result<EditUndo<'a>, UiNotice>,
+    ) -> Result<(), UiNotice> {
+        self.apply_acquisition_edit(edit)?;
+        self.advance_view();
+        Ok(())
+    }
+
+    fn apply_acquisition_edit<'a>(
         &mut self,
         edit: impl FnOnce(&mut RuntimeSlot) -> Result<EditUndo<'a>, UiNotice>,
     ) -> Result<(), UiNotice> {
@@ -468,7 +491,7 @@ impl Session {
         runtime.dirty = true;
         self.notices.extend(notices);
         self.apply_change(change);
-        self.confirm_edit();
+        self.bank.invalidate_import(self.bank.active);
         Ok(())
     }
 
@@ -593,6 +616,7 @@ impl Session {
     pub fn apply_log(&mut self, e: &LogEvent, now: u32) {
         match e {
             LogEvent::AreaGenerated { area, .. } => {
+                self.area_generation += 1;
                 // An area already saved in this slot is still a live observation.
                 match &mut self.last_observed_area {
                     Some(observed) if observed == area => {}
@@ -930,6 +954,22 @@ impl Session {
     }
 }
 
+fn set_gem_acquired<'a>(runtime: &mut RuntimeSlot, gem: &GemId, acquired: bool) -> EditUndo<'a> {
+    let gems = &mut runtime.state.acquired;
+    match (gems.iter().position(|value| value == gem), acquired) {
+        (None, true) => {
+            let before = gems.len();
+            gems.push(gem.clone());
+            EditUndo::Appended(before)
+        }
+        (Some(index), false) => EditUndo::Removed {
+            index,
+            gem: gems.remove(index),
+        },
+        _ => EditUndo::Unchanged,
+    }
+}
+
 enum EditUndo<'a> {
     Skill {
         index: usize,
@@ -939,7 +979,7 @@ enum EditUndo<'a> {
         gem: &'a GemId,
         choice: Option<GemChoice>,
     },
-    Added,
+    Appended(usize),
     Removed {
         index: usize,
         gem: GemId,
@@ -962,9 +1002,7 @@ impl EditUndo<'_> {
                     state.gem_choices.remove(gem);
                 }
             },
-            Self::Added => {
-                state.acquired.pop();
-            }
+            Self::Appended(before) => state.acquired.truncate(before),
             Self::Removed { index, gem } => state.acquired.insert(index, gem),
             Self::Unchanged => {}
         }

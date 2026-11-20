@@ -14,3 +14,19 @@ pub fn cursor_physical() -> Option<PhysicalPoint> {
         y: point.y,
     })
 }
+
+/// GetAsyncKeyState reports physical buttons, even when their roles are swapped.
+pub fn primary_button_down() -> bool {
+    use windows::Win32::UI::{
+        Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON},
+        WindowsAndMessaging::{GetSystemMetrics, SM_SWAPBUTTON},
+    };
+    unsafe {
+        let primary = if GetSystemMetrics(SM_SWAPBUTTON) != 0 {
+            VK_RBUTTON
+        } else {
+            VK_LBUTTON
+        };
+        GetAsyncKeyState(i32::from(primary.0)) < 0
+    }
+}

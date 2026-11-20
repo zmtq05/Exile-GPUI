@@ -10,8 +10,8 @@
 
 use std::cell::RefCell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
+use std::sync::{Arc, RwLock};
 use std::thread::JoinHandle;
 
 use exile_core::input::{ActionKey, ActionPhase, Bindings, Mode, OmniProfile};
@@ -34,7 +34,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use super::dispatch::{Dispatcher, HookEvent, HookStats, KeyEvent, emit};
 use super::wheel::WheelGate;
-use crate::{Hwnd, INPUT_MARK};
+use crate::{Hwnd, INPUT_MARK, PhysicalRect};
 
 const WM_SET_DEBUG: u32 = WM_APP + 1;
 const WM_SIMULATE_LOSS: u32 = WM_APP + 2;
@@ -83,6 +83,9 @@ pub struct HookHandle {
 struct Controls {
     mode: AtomicU64,
     omni_profile: AtomicU8,
+    // Separate publications: moving the mouse hit box never races a digit.
+    digits: RwLock<(u8, u64)>,
+    popup: RwLock<Option<(PhysicalRect, bool)>>,
 }
 
 impl Controls {
@@ -116,6 +119,9 @@ struct State {
     wheel: Option<WheelGate>,
     wheel_token: u64,
     wheel_throttle_ms: u32,
+    // Last coherent hit box; a concurrent placement must not make an
+    // unrelated wheel outside the popup suddenly pass through.
+    popup: Option<(PhysicalRect, bool)>,
 }
 
 impl State {
@@ -150,6 +156,8 @@ impl HookThread {
         let controls = Arc::new(Controls {
             mode: AtomicU64::new(Mode::Default as u64),
             omni_profile: AtomicU8::new(OmniProfile::Immediate as u8),
+            digits: RwLock::default(),
+            popup: RwLock::default(),
         });
         let thread_controls = Arc::clone(&controls);
         let wheel_throttle_ms = timing.wheel_throttle_ms;
@@ -190,6 +198,19 @@ impl HookThread {
 }
 
 impl HookHandle {
+    pub fn set_acquire_digits(&self, count: u8, generation: u64) {
+        let digits = (count.min(9), generation);
+        if *self.controls.digits.read().expect("popup digits") != digits {
+            *self.controls.digits.write().expect("popup digits") = digits;
+        }
+    }
+
+    pub fn set_acquire_rect(&self, popup: Option<(PhysicalRect, bool)>) {
+        if *self.controls.popup.read().expect("popup rect") != popup {
+            *self.controls.popup.write().expect("popup rect") = popup;
+        }
+    }
+
     pub fn set_mode(&self, mode: Mode) {
         let token = store_mode(&self.controls.mode, mode);
         self.post(WM_SET_MODE, WPARAM(token as usize));
@@ -296,6 +317,7 @@ fn run(
         wheel: None,
         wheel_token: 0,
         wheel_throttle_ms,
+        popup: None,
     };
     match install_hook() {
         Ok(hook) => state.hook = Some(hook),
@@ -529,6 +551,19 @@ fn handle_mouse(wparam: WPARAM, lparam: LPARAM) -> bool {
         }
         s.stats.last_event_ms.store(tick_ms(), Ordering::Relaxed);
         refresh_wheel(s, token, tick_ms());
+        if matches!(wparam.0 as u32, WM_MOUSEWHEEL | WM_LBUTTONDOWN) {
+            if let Ok(popup) = s.controls.popup.try_read() {
+                s.popup = *popup;
+            }
+            if let Some((rect, overflow)) = s.popup
+                && (overflow || wparam.0 as u32 == WM_LBUTTONDOWN)
+                && (0..i64::from(rect.width)).contains(&(i64::from(mouse.pt.x) - i64::from(rect.x)))
+                && (0..i64::from(rect.height))
+                    .contains(&(i64::from(mouse.pt.y) - i64::from(rect.y)))
+            {
+                return;
+            }
+        }
         match wparam.0 as u32 {
             WM_MOUSEWHEEL => {
                 consumed = true;
@@ -601,12 +636,26 @@ fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut State)) ->
         let token = state.observe_mode();
         let mode = mode_from_token(token);
         let profile = state.controls.omni_profile();
+        if (2..=10).contains(&event.index) && event.pressed {
+            // A new down observes the current complete (count, generation)
+            // pair, not a queued UI message. Releases keep their original latch.
+            if let Ok(digits) = state.controls.digits.try_read() {
+                state.dispatcher.set_acquire_digits(digits.0, digits.1);
+            }
+        }
         let Some(verdict) = state
             .dispatcher
             .on_key(event, state.game_foreground, mode, profile)
         else {
             return false;
         };
+        if let Some((row, generation)) = verdict.acquire_digit {
+            emit(
+                &state.tx,
+                HookEvent::AcquireDigit { row, generation },
+                &state.stats,
+            );
+        }
         if let Some(action) = verdict.action {
             if mode == Mode::Wheel
                 && action.phase == ActionPhase::Press
@@ -803,12 +852,15 @@ mod tests {
                 controls: Arc::new(Controls {
                     mode: AtomicU64::new(Mode::Wheel as u64),
                     omni_profile: AtomicU8::new(OmniProfile::Immediate as u8),
+                    digits: RwLock::default(),
+                    popup: RwLock::default(),
                 }),
                 seen_wheel_epoch: 0,
                 wheel_token: Mode::Wheel as u64,
                 mouse_hook: None,
                 wheel: Some(WheelGate::new(300, now)),
                 wheel_throttle_ms: 300,
+                popup: None,
             },
             rx,
         )
@@ -912,6 +964,90 @@ mod tests {
         let attempted = state.mouse_hook.is_some() || state.retry_install;
         remove_mouse_hook(&mut state);
         assert!(!attempted);
+    }
+
+    #[test]
+    fn held_ctrl_survives_focus_loss_and_return_before_popup_digit() {
+        let (controls, rx) = short_long_keyboard();
+        *controls.digits.write().unwrap() = (1, 73);
+        assert!(!key_input(0x1d, true, 10));
+        with_state(|s| {
+            set_foreground(s, false);
+            set_foreground(s, true);
+            // The real foreground path reinstalls the hook. Do not leave it installed.
+            if let Some(hook) = s.hook.take() {
+                unsafe { UnhookWindowsHookEx(hook) }.unwrap();
+            }
+        });
+        assert_eq!(rx.try_recv(), Ok(HookEvent::Foreground(false)));
+        assert_eq!(rx.try_recv(), Ok(HookEvent::Foreground(true)));
+        assert!(!key_input(2, true, 20), "Ctrl+1 belongs to the game");
+        assert!(!key_input(2, false, 30));
+        assert!(rx.try_recv().is_err());
+        assert!(!key_input(0x1d, false, 40));
+        assert!(key_input(2, true, 50));
+        assert_eq!(
+            rx.try_recv(),
+            Ok(HookEvent::AcquireDigit {
+                row: 1,
+                generation: 73
+            })
+        );
+    }
+
+    #[test]
+    fn keyboard_observes_popup_open_and_close_without_a_message_pump_turn() {
+        let (controls, rx) = short_long_keyboard();
+        *controls.digits.write().unwrap() = (1, 73);
+        assert!(key_input(2, true, 10));
+        assert_eq!(
+            rx.try_recv(),
+            Ok(HookEvent::AcquireDigit {
+                row: 1,
+                generation: 73
+            })
+        );
+        *controls.digits.write().unwrap() = (0, 0);
+        assert!(key_input(2, false, 20));
+        assert!(!key_input(2, true, 30));
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn wheel_passes_only_over_overflowing_popup() {
+        let (mut state, _) = wheel_state();
+        state.game_foreground = true;
+        STATE.with(|slot| *slot.borrow_mut() = Some(state));
+        let rect = crate::PhysicalRect {
+            x: -200,
+            y: 30,
+            width: 180,
+            height: 100,
+        };
+        let wheel = |x, y| {
+            let mouse = MSLLHOOKSTRUCT {
+                pt: windows::Win32::Foundation::POINT { x, y },
+                mouseData: 120 << 16,
+                ..Default::default()
+            };
+            handle_mouse(
+                WPARAM(WM_MOUSEWHEEL as usize),
+                LPARAM(&mouse as *const _ as isize),
+            )
+        };
+        for (visible, overflow, consumed) in [
+            (true, false, true),
+            (true, true, false),
+            (false, true, true),
+        ] {
+            with_state(|s| {
+                *s.controls.popup.write().unwrap() = visible.then_some((rect, overflow))
+            });
+            assert_eq!(wheel(-200, 30), consumed);
+            assert!(wheel(-20, 40));
+            assert!(wheel(-150, 130));
+        }
+        STATE.with(|slot| slot.borrow_mut().take());
     }
 
     #[test]

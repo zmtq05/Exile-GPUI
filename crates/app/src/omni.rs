@@ -4,15 +4,13 @@ use crate::{
     capture_worker::{CaptureResult, DetectTarget},
     paste::{PasteOutcome, PasteRequest, PasteSelection, WheelSession},
     session::{NoticeLevel, Session, UiNotice},
-    ui::regex_menu::{RegexMenuEvent, RegexMenuState},
 };
 use exile_core::{
-    acquire::BuildPlan,
     datapack::{Names, is_hideout},
     detect::{CalibrationEntry, CaptureContext, Image},
-    ids::AreaId,
+    ids::{AreaId, GemId},
     input::{Action, ActionKey, ActionPhase, OmniProfile},
-    regex::RegexError,
+    regex::vendor_regex,
     search_strings::{
         Cursor, DEFAULT_SEARCH_STRINGS_TOML, Entry, EntryBody, PASSIVE_TREE_ID, SearchStrings,
         TooLong, UNIVERSAL_ID,
@@ -22,6 +20,7 @@ use std::{
     cell::Cell,
     collections::BTreeMap,
     path::{Path, PathBuf},
+    rc::Rc,
     sync::{Arc, Mutex},
 };
 
@@ -47,15 +46,13 @@ pub enum MenuRequest {
 #[derive(Default)]
 pub struct MenuState {
     pub open: Option<MenuRequest>,
-    pub regex: Option<RegexMenuState>,
     pub capture: CaptureState,
     notices: Vec<UiNotice>,
-    next_regex_generation: u64,
 }
 pub enum MenuEffect {
     None,
     Open(MenuRequest),
-    OpenRegex,
+    Purchase,
     Close,
     PasteNow {
         list_id: String,
@@ -183,39 +180,6 @@ impl MenuState {
         std::mem::take(&mut self.notices)
     }
 
-    pub fn open_regex(&mut self, session: &Session) -> Result<(), RegexError> {
-        self.next_regex_generation += 1;
-        let empty = BuildPlan::default();
-        self.regex = Some(RegexMenuState::for_plan(
-            session.displayed_act(),
-            session.active_plan().unwrap_or(&empty),
-            session.pack(),
-            self.next_regex_generation,
-        )?);
-        Ok(())
-    }
-
-    pub fn on_regex_event(
-        &mut self,
-        event: RegexMenuEvent,
-        paste: &mut PasteState,
-    ) -> Option<Result<PasteRequest, UiNotice>> {
-        match event {
-            RegexMenuEvent::Close => {
-                self.regex = None;
-                None
-            }
-            RegexMenuEvent::Paste { generation } => {
-                let menu = self.regex.as_ref()?;
-                if menu.generation != generation || menu.patterns.is_empty() {
-                    return None;
-                }
-                let menu = self.regex.take().expect("선택한 정규식 메뉴");
-                paste.pick_generated(format!("{}막 상인 정규식", menu.act), menu.patterns)
-            }
-        }
-    }
-
     pub fn sync_view_generation(&mut self, paste: &mut PasteState, generation: u64) -> bool {
         if paste.view_generation == generation {
             return false;
@@ -227,7 +191,7 @@ impl MenuState {
 
     pub(crate) fn invalidate(&mut self, paste: &mut PasteState) {
         self.open = None;
-        self.regex = None;
+        paste.popup = None;
         self.capture.clear();
         paste.clear();
     }
@@ -296,11 +260,9 @@ pub fn on_action(
         (ActionKey::Omni, ActionPhase::Long) => {
             state.capture.clear();
             state.open = None;
-            state.regex = None;
-            MenuEffect::OpenRegex
+            MenuEffect::Purchase
         }
         (ActionKey::Omni, ActionPhase::Press | ActionPhase::Short) => {
-            state.regex = None;
             state.capture.clear();
             if state.open.take().is_some() {
                 return MenuEffect::Close;
@@ -332,7 +294,6 @@ pub fn on_action(
             MenuEffect::Detect { targets, invalid }
         }
         (ActionKey::Universal, ActionPhase::Press) => {
-            state.regex = None;
             state.capture.clear();
             if state.open == Some(MenuRequest::Universal) {
                 state.open = None;
@@ -378,7 +339,9 @@ pub fn on_hook_event(
             on_action(state, action, search, context, templates)
         }
         exile_platform::hook::HookEvent::Foreground(false) => {
-            state.invalidate(paste);
+            state.open = None;
+            state.capture.clear();
+            paste.clear();
             MenuEffect::None
         }
         exile_platform::hook::HookEvent::ModeEnded(exile_core::input::Mode::Wheel) => {
@@ -544,10 +507,53 @@ pub fn reload_search_strings(path: &Path) -> Result<SearchStrings, UiNotice> {
         })
 }
 
+pub struct PurchaseRow {
+    pub gem: GemId,
+    pub original_act: u8,
+}
+
+pub struct Purchase {
+    pub generation: u64,
+    pub act: u8,
+    pub rows: Vec<PurchaseRow>,
+    slot_generation: u64,
+    area_generation: u64,
+}
+
+impl Purchase {
+    fn current(&self, session: &Session) -> bool {
+        self.slot_generation == session.view_generation()
+            && self.area_generation == session.area_generation()
+    }
+}
+
+/// Proof of a non-activating show that completed while the game was in front.
+pub struct ShownPurchase(u64);
+
+impl ShownPurchase {
+    pub fn present(
+        generation: u64,
+        foreground: impl Fn() -> bool,
+        mut set_visible: impl FnMut(bool),
+    ) -> Option<Self> {
+        if !foreground() {
+            return None;
+        }
+        set_visible(true);
+        if foreground() {
+            Some(Self(generation))
+        } else {
+            set_visible(false);
+            None
+        }
+    }
+}
+
 struct Pending {
     id: u64,
     view_generation: u64,
     snapshot: WheelSession,
+    purchase: Option<Rc<Purchase>>,
 }
 #[derive(Default)]
 pub struct PasteState {
@@ -555,8 +561,146 @@ pub struct PasteState {
     view_generation: u64,
     pending: Option<Pending>,
     pub wheel: Option<WheelSession>,
+    pub popup: Option<Rc<Purchase>>,
+    shown_purchase: Option<u64>,
 }
 impl PasteState {
+    pub fn purchase(&mut self, session: &Session) -> Result<PasteRequest, UiNotice> {
+        self.clear();
+        self.view_generation = session.view_generation();
+        let act = session.displayed_act();
+        let empty = || {
+            UiNotice::new(
+                "vendor-empty",
+                "이 막에서 살 젬이 없습니다",
+                NoticeLevel::Info,
+            )
+        };
+        let plan = session.active_plan().ok_or_else(empty)?;
+        let targets = plan.vendor_targets(act);
+        let patterns = vendor_regex(&targets, session.pack())
+            .map_err(|e| UiNotice::new("vendor-regex", e.to_string(), NoticeLevel::Error))?;
+        let request = self
+            .pick_generated(format!("{act}막 상인 정규식"), patterns)
+            .ok_or_else(empty)??;
+        let mut rows: Vec<_> = targets
+            .into_iter()
+            .map(|gem| PurchaseRow {
+                original_act: plan.gems[&gem]
+                    .selected
+                    .as_ref()
+                    .expect("vendor target")
+                    .act,
+                gem,
+            })
+            .collect();
+        rows.sort_unstable_by(|a, b| {
+            (a.original_act != act, &a.gem).cmp(&(b.original_act != act, &b.gem))
+        });
+        self.pending.as_mut().expect("generated request").purchase = Some(Rc::new(Purchase {
+            generation: request.id,
+            slot_generation: session.view_generation(),
+            area_generation: session.area_generation(),
+            act,
+            rows,
+        }));
+        Ok(request)
+    }
+
+    pub(crate) fn ready_purchase(
+        &self,
+        outcome: &PasteOutcome,
+        session: &Session,
+        foreground: bool,
+    ) -> Option<&Rc<Purchase>> {
+        let pending = self.pending.as_ref()?;
+        let purchase = pending.purchase.as_ref()?;
+        (foreground
+            && matches!(outcome, PasteOutcome::Done{id,..} if *id == pending.id)
+            && purchase.current(session))
+        .then_some(purchase)
+    }
+
+    pub fn complete(
+        &mut self,
+        outcome: PasteOutcome,
+        session: &Session,
+        foreground: bool,
+    ) -> Option<UiNotice> {
+        if self.pending_id() != Some(outcome.id()) {
+            return None;
+        }
+        if !foreground
+            || self.view_generation != session.view_generation()
+            || self
+                .pending
+                .as_ref()?
+                .purchase
+                .as_ref()
+                .is_some_and(|p| !p.current(session))
+        {
+            self.clear();
+            return None;
+        }
+        let purchase = self.ready_purchase(&outcome, session, foreground).cloned();
+        let wheel_notice = self.outcome(outcome);
+        if let Some(purchase) = purchase {
+            self.popup = Some(purchase);
+        }
+        wheel_notice
+    }
+
+    /// Native presentation, not successful paste or hidden window creation, confirms a purchase.
+    pub fn popup_shown(
+        &mut self,
+        session: &mut Session,
+        ShownPurchase(generation): ShownPurchase,
+    ) -> Result<bool, UiNotice> {
+        let Some(purchase) = self
+            .popup
+            .as_ref()
+            .filter(|p| p.generation == generation && p.current(session))
+        else {
+            return Ok(false);
+        };
+        if self.shown_purchase == Some(generation) {
+            return Ok(false);
+        }
+        if purchase.act > 1 {
+            session.acquire_purchases(purchase.rows.iter().map(|row| &row.gem))?;
+        }
+        self.shown_purchase = Some(generation);
+        Ok(purchase.act > 1)
+    }
+
+    pub fn toggle(
+        &self,
+        session: &mut Session,
+        generation: u64,
+        index: usize,
+    ) -> Result<bool, UiNotice> {
+        let Some(row) = self
+            .popup
+            .as_ref()
+            .filter(|p| {
+                self.shown_purchase == Some(generation)
+                    && p.generation == generation
+                    && p.current(session)
+            })
+            .and_then(|p| p.rows.get(index))
+        else {
+            return Ok(false);
+        };
+        session.toggle_purchase(&row.gem)?;
+        Ok(true)
+    }
+
+    pub fn sync_popup(&mut self, session: &Session) {
+        if self.popup.as_ref().is_some_and(|p| !p.current(session)) {
+            self.popup = None;
+        }
+    }
+
     pub fn pending_id(&self) -> Option<u64> {
         self.pending.as_ref().map(|p| p.id)
     }
@@ -644,6 +788,7 @@ impl PasteState {
     }
 
     fn request(&mut self, snapshot: WheelSession, text: String) -> PasteRequest {
+        self.popup = None;
         self.next_id += 1;
         let id = self.next_id;
         let label = snapshot.selection.label.clone();
@@ -651,6 +796,7 @@ impl PasteState {
             id,
             view_generation: self.view_generation,
             snapshot,
+            purchase: None,
         });
         PasteRequest { id, text, label }
     }
@@ -665,12 +811,7 @@ impl PasteState {
         Some(Ok(self.request(snapshot, text)))
     }
     pub fn outcome(&mut self, outcome: PasteOutcome) -> Option<UiNotice> {
-        let id = match &outcome {
-            PasteOutcome::Done { id, .. }
-            | PasteOutcome::ModifiersHeld { id }
-            | PasteOutcome::Cancelled { id }
-            | PasteOutcome::Failed { id, .. } => *id,
-        };
+        let id = outcome.id();
         let pending = self.pending.as_ref()?;
         if pending.id != id || pending.view_generation != self.view_generation {
             return None;

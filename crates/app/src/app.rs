@@ -62,8 +62,8 @@ use crate::{
     session::{NoticeAction, NoticeLevel, Session, UiNotice},
     slots::{ImportTarget, ImportToken, ImportedPob, SlotBank},
     tray::{Tray, TrayCommand},
+    ui::acquire_popup::{AcquireWindow, Input as AcquireInput, PopupPosition},
     ui::calibrate::{CalibrateEvent, CalibrateView, validate_context},
-    ui::regex_menu::{RegexMenu, RegexMenuEvent},
     ui::search_menu::{SearchMenu, SearchMenuEvent, rows_for},
     ui::settings_window::{SettingsEvent, SettingsWindow, UiSettings},
     ui::slot_screen::{SlotScreen, SlotScreenEvent},
@@ -371,7 +371,7 @@ impl RuntimeAppState {
     }
 }
 
-/// Fixed HWND order: guide, debug, search, calibration, slots, regex.
+/// Visibility order: guide, debug, search, calibration, slots, acquisition.
 #[allow(clippy::too_many_arguments)] // The inputs are the attachment and each panel's flags.
 pub fn panel_visibility(
     attached: bool,
@@ -381,7 +381,7 @@ pub fn panel_visibility(
     menu_open: bool,
     calibrating: bool,
     slots_open: bool,
-    regex_open: bool,
+    acquire_open: bool,
 ) -> [bool; 6] {
     let visible = attached && foreground;
     [
@@ -390,7 +390,7 @@ pub fn panel_visibility(
         visible && menu_open && !slots_open,
         visible && calibrating && !slots_open,
         visible && slots_open,
-        visible && regex_open,
+        visible && acquire_open,
     ]
 }
 
@@ -683,11 +683,10 @@ struct StartupFiles {
     copy_files: Option<CopyNoticeFiles>,
 }
 struct Windows {
-    hwnds: [Hwnd; 6],
+    hwnds: [Hwnd; 5],
     notices: NoticeWindows,
     guide_height: u32,
     menu_rect: PhysicalRect,
-    regex_rect: PhysicalRect,
 }
 
 impl Windows {
@@ -703,7 +702,6 @@ impl Windows {
         let rect = match index {
             2 => self.menu_rect,
             3 => client,
-            5 => self.regex_rect,
             _ => panel_rect(state, client, index, self.guide_height),
         };
         window::place(self.hwnds[index], rect);
@@ -783,8 +781,9 @@ enum MenuInput {
         event: SearchMenuEvent,
         generation: u64,
     },
-    Regex {
-        event: RegexMenuEvent,
+    Acquire {
+        id: u64,
+        event: AcquireInput,
         generation: u64,
     },
     Calibration {
@@ -1156,6 +1155,16 @@ fn hook_pump(
                                 generation: foreground_epoch.current(),
                             });
                         }
+                        HookEvent::AcquireDigit {
+                            row,
+                            generation: id,
+                        } => {
+                            let _ = menu_tx.try_send(MenuInput::Acquire {
+                                id,
+                                event: AcquireInput::Toggle(usize::from(row - 1)),
+                                generation: foreground_epoch.current(),
+                            });
+                        }
                         HookEvent::Action(_) | HookEvent::Mouse(_) | HookEvent::ModeEnded(_) => {
                             let _ = menu_tx.try_send(MenuInput::Hook {
                                 event: next,
@@ -1179,7 +1188,9 @@ fn hook_pump(
                             log::info!("game foreground={on}");
                         }
                         HookEvent::Record(record) => model.debug.push_record(record),
-                        HookEvent::Mouse(_) | HookEvent::ModeEnded(_) => {}
+                        HookEvent::AcquireDigit { .. }
+                        | HookEvent::Mouse(_)
+                        | HookEvent::ModeEnded(_) => {}
                     }
                     if model.force_redraw {
                         break;
@@ -1433,48 +1444,23 @@ fn start(
             SlotScreen::new(model.clone(), cx)
         })?;
     let slot_view = slot_entity.expect("슬롯 화면 엔티티");
-    let mut regex_entity = None;
-    let regex_initial = PhysicalRect {
-        width: MENU_WIDTH,
-        height: MENU_HEIGHT,
-        ..initial
-    };
-    let (_, regex_hwnd) = open_overlay(
-        cx,
-        WindowMode::Interactive,
-        regex_initial,
-        1.0,
-        false,
-        |_, cx| {
-            regex_entity = Some(cx.entity());
-            RegexMenu::default()
-        },
-    )?;
-    let regex_menu = regex_entity.expect("정규식 메뉴 엔티티");
-    let regex_tx = menu_tx.clone();
-    let regex_epoch = foreground_epoch.clone();
-    let regex_subscription = cx.subscribe(&regex_menu, move |_, event: &RegexMenuEvent, _| {
-        let _ = regex_tx.try_send(MenuInput::Regex {
-            event: *event,
-            generation: regex_epoch.current(),
+    let acquire_tx = menu_tx.clone();
+    let acquire_epoch = foreground_epoch.clone();
+    let acquire_input: Rc<dyn Fn(u64, AcquireInput)> = Rc::new(move |id, event| {
+        let _ = acquire_tx.try_send(MenuInput::Acquire {
+            id,
+            event,
+            generation: acquire_epoch.current(),
         });
     });
     let (worker, outcomes) = PasteWorker::start(Win32Backend, settings.timing.paste_delay_ms);
     worker.set_foreground(false);
     let worker = Rc::new(worker);
     let mut windows = Windows {
-        hwnds: [
-            guide_hwnd,
-            debug_hwnd,
-            menu_hwnd,
-            calibrate_hwnd,
-            slot_hwnd,
-            regex_hwnd,
-        ],
+        hwnds: [guide_hwnd, debug_hwnd, menu_hwnd, calibrate_hwnd, slot_hwnd],
         notices: NoticeWindows::default(),
         guide_height: initial.height,
         menu_rect: initial,
-        regex_rect: initial,
     };
     let (notice_tx, notice_rx) = async_channel::unbounded();
     let session_notices = notice_tx.clone();
@@ -1516,7 +1502,6 @@ fn start(
     let ui_slots = Rc::clone(&slots);
     let slot_model = model.clone();
     let slot_pack = Arc::clone(model.read(cx).session.pack());
-    let regex_pack = Arc::clone(&slot_pack);
     let slot_tx = menu_tx.clone();
     let slot_notices = notice_tx.clone();
     let slot_subscription = cx.subscribe(&slot_view, move |_, event: &SlotScreenEvent, cx| {
@@ -1584,7 +1569,9 @@ fn start(
         let _menu_subscription = menu_subscription;
         let _calibrate_subscription = calibrate_subscription;
         let _slot_subscription = slot_subscription;
-        let _regex_subscription = regex_subscription;
+        let mut acquire_window: Option<AcquireWindow> = None;
+        let app_file = dirs.state.join("app.json");
+        let mut placement_save = None;
         let mut menu_state = MenuState::default();
         let mut paste_state = PasteState::default();
         let mut attached: Option<Attached> = None;
@@ -1710,6 +1697,9 @@ fn start(
             if quit {
                 // 저장이 지연돼도 첫 await 전에 창과 입력·대기 요청부터 정리한다.
                 windows.hide();
+                if let Some(popup) = acquire_window.take() {
+                    popup.close(cx);
+                }
                 windows.notices.close(cx);
                 let mut host = NativeSettings {
                     cx,
@@ -1753,7 +1743,6 @@ fn start(
                 if let Some(save) = saving {
                     save.await;
                 }
-                let app_file = dirs.state.join("app.json");
                 let queue = queue.borrow_mut().take();
                 let app_generation = queue.as_ref().and_then(|queue| {
                     model.update(cx, |model, _| {
@@ -1795,11 +1784,15 @@ fn start(
                 break;
             }
             while let Ok(done) = done_rx.try_recv() {
-                let current = model.read_with(cx, |model, _| {
-                    tracker
-                        .borrow()
-                        .accepts(&done, |slot| model.session.slot_epoch(slot))
-                });
+                let current = if done.path == app_file {
+                    placement_save == Some(done.generation)
+                } else {
+                    model.read_with(cx, |model, _| {
+                        tracker
+                            .borrow()
+                            .accepts(&done, |slot| model.session.slot_epoch(slot))
+                    })
+                };
                 if current && let Err(error) = done.result {
                     windows.notices.push(UiNotice::new(
                         "save-error",
@@ -1833,7 +1826,9 @@ fn start(
                     pending_calibration = None;
                     calibration_context = None;
                     calibrate.update(cx, |view, cx| view.clear(cx));
-                    regex_menu.update(cx, |view, cx| view.clear(cx));
+                    if let Some(popup) = acquire_window.take() {
+                        popup.close(cx);
+                    }
                     reset_wheel(current.hook.as_deref());
                     model.update(cx, |model, cx| {
                         slots.borrow_mut().close(&mut model.session);
@@ -1872,12 +1867,6 @@ fn start(
                             }
                         }
                         cx.update(|cx| windows.place(cx, &app_state.saved.value, rect, &[0, 1, 4]));
-                        if menu_state.regex.is_some() {
-                            windows.regex_rect = menu_rect(rect);
-                            if shown[5] {
-                                cx.update(|cx| request_place(cx, regex_hwnd, windows.regex_rect));
-                            }
-                        }
                         current.rect = rect;
                         current.scale = scale;
                         log::info!("game placement rect={rect:?} scale={scale}");
@@ -2013,7 +2002,10 @@ fn start(
                 let hook = attached.as_ref().and_then(|a| a.hook.as_deref());
                 // A slot import can change the session while this queue is drained.
                 // Observe the generation before each event and before reading Done.
-                let generation = model.read_with(cx, |model, _| model.session.view_generation());
+                let generation = model.read_with(cx, |model, _| {
+                    paste_state.sync_popup(&model.session);
+                    model.session.view_generation()
+                });
                 if menu_state.sync_view_generation(&mut paste_state, generation) {
                     reset_wheel(hook);
                     pending_calibration = None;
@@ -2126,6 +2118,13 @@ fn start(
                         );
                         pending_calibration = None;
                         calibrate.update(cx, |view, cx| view.end_drag(cx));
+                        if let Some(popup) = &mut acquire_window {
+                            if let Some(hook) = hook {
+                                hook.set_acquire_digits(0, 0);
+                                hook.set_acquire_rect(None);
+                            }
+                            popup.hide();
+                        }
                         reset_wheel(hook);
                         continue;
                     }
@@ -2204,14 +2203,45 @@ fn start(
                         menu_state.open = None;
                         continue;
                     }
-                    MenuInput::Regex { event, generation }
-                        if attached.is_some()
-                            && foreground_epoch.accepts(generation)
-                            && !slots.borrow().is_open()
-                            && model.read_with(cx, |model, _| model.debug.game_foreground) =>
+                    MenuInput::Acquire {
+                        id,
+                        event,
+                        generation,
+                    } if foreground_epoch.accepts(generation)
+                        && attached
+                            .as_ref()
+                            .is_some_and(|a| game::foreground_pid() == Some(a.game.pid))
+                        && paste_state
+                            .popup
+                            .as_ref()
+                            .is_some_and(|p| p.generation == id)
+                        && model.read_with(cx, |model, _| model.debug.game_foreground) =>
                     {
-                        let request = menu_state.on_regex_event(event, &mut paste_state);
-                        submit_search(request, &worker, &mut windows.notices);
+                        let Some(window) = acquire_window
+                            .as_mut()
+                            .filter(|window| window.generation == id && window.visible())
+                        else {
+                            continue;
+                        };
+                        match event {
+                            AcquireInput::Close => paste_state.popup = None,
+                            AcquireInput::Drag(point) => window.start_drag(point),
+                            AcquireInput::Release(point) => window.release(point),
+                            AcquireInput::Toggle(index) => {
+                                let result = model.update(cx, |model, cx| {
+                                    let result = paste_state.toggle(&mut model.session, id, index);
+                                    if matches!(result, Ok(true)) {
+                                        cx.notify();
+                                    }
+                                    result
+                                });
+                                match result {
+                                    Ok(true) => window.toggle(index, cx),
+                                    Err(error) => windows.notices.push(error),
+                                    Ok(false) => {}
+                                }
+                            }
+                        }
                         continue;
                     }
                     MenuInput::Hook {
@@ -2455,29 +2485,10 @@ fn start(
                             view.set_rows(rows_for(&request, &search), cx)
                         });
                     }
-                    MenuEffect::OpenRegex => {
-                        let result =
-                            model.read_with(cx, |model, _| menu_state.open_regex(&model.session));
-                        match result {
-                            Ok(()) => {
-                                windows.regex_rect =
-                                    menu_rect(attached.as_ref().expect("연결").rect);
-                                if shown[5] {
-                                    cx.update(|cx| {
-                                        request_place(cx, regex_hwnd, windows.regex_rect);
-                                    });
-                                }
-                                let state = menu_state.regex.as_ref().expect("열린 정규식 메뉴");
-                                regex_menu.update(cx, |view, cx| {
-                                    view.set_menu(state, &regex_pack, cx);
-                                });
-                            }
-                            Err(error) => windows.notices.push(UiNotice::new(
-                                "regex",
-                                error.to_string(),
-                                NoticeLevel::Error,
-                            )),
-                        }
+                    MenuEffect::Purchase => {
+                        let request =
+                            model.read_with(cx, |model, _| paste_state.purchase(&model.session));
+                        submit_search(Some(request), &worker, &mut windows.notices);
                     }
                     MenuEffect::PasteNow {
                         list_id,
@@ -2524,7 +2535,48 @@ fn start(
             }
             while let Ok(outcome) = outcomes.try_recv() {
                 let was_wheel = paste_state.wheel.is_some();
-                if let Some(notice) = paste_state.outcome(outcome) {
+                let foreground = attached
+                    .as_ref()
+                    .is_some_and(|a| game::foreground_pid() == Some(a.game.pid))
+                    && model.read_with(cx, |model, _| model.debug.game_foreground);
+                let purchase = model.read_with(cx, |model, _| {
+                    paste_state
+                        .ready_purchase(&outcome, &model.session, foreground)
+                        .cloned()
+                });
+                let mut can_open = true;
+                if let Some(purchase) = purchase {
+                    if let Some(old) = acquire_window.take() {
+                        old.close(cx);
+                    }
+                    let current = attached.as_ref().expect("foreground attachment");
+                    match AcquireWindow::open(
+                        cx,
+                        &model,
+                        purchase,
+                        current.rect,
+                        current.scale,
+                        &acquire_input,
+                    ) {
+                        Ok(window) => acquire_window = Some(window),
+                        Err(error) => {
+                            can_open = false;
+                            windows.notices.push(UiNotice::new(
+                                "purchase-popup",
+                                error.to_string(),
+                                NoticeLevel::Error,
+                            ));
+                        }
+                    }
+                }
+                let notice = if can_open {
+                    model.read_with(cx, |model, _| {
+                        paste_state.complete(outcome, &model.session, foreground)
+                    })
+                } else {
+                    paste_state.outcome(outcome)
+                };
+                if let Some(notice) = notice {
                     if !was_wheel && paste_state.wheel.is_some() {
                         if let Some(hook) = attached.as_ref().and_then(|a| a.hook.as_deref()) {
                             hook.set_mode(Mode::Wheel);
@@ -2538,7 +2590,9 @@ fn start(
             }
             // 표시/숨김은 이 전경 작업 하나에서만, await 없이 순서대로 적용한다.
             // 이벤트별 작업을 만들지 않아 오래된 표시 요청이 최신 전경 상태를 덮지 않는다.
-            let foreground = model.read_with(cx, |model, _| model.debug.game_foreground);
+            let (foreground, active_slot) = model.read_with(cx, |model, _| {
+                (model.debug.game_foreground, model.session.active_slot())
+            });
             let desired = panel_visibility(
                 attached.is_some(),
                 foreground,
@@ -2547,8 +2601,65 @@ fn start(
                 menu_state.open.is_some(),
                 calibration_context.is_some(),
                 slots.borrow().is_open(),
-                menu_state.regex.is_some(),
+                paste_state.popup.is_some()
+                    && attached
+                        .as_ref()
+                        .is_some_and(|a| game::foreground_pid() == Some(a.game.pid)),
             );
+            if paste_state.popup.is_none()
+                && let Some(old) = acquire_window.take()
+            {
+                old.close(cx);
+            }
+            let popup_input = if let Some(popup) = &mut acquire_window {
+                if desired[5] {
+                    let current = attached.as_ref().expect("visible purchase");
+                    popup
+                        .place(
+                            cx,
+                            current.rect,
+                            PopupPosition {
+                                saved: &mut app_state.saved,
+                                file: &app_file,
+                                queue: &queue,
+                                active_slot,
+                                latest: &mut placement_save,
+                            },
+                            || game::foreground_pid() == Some(current.game.pid),
+                        )
+                        .and_then(|(hit_box, shown)| {
+                            if let Some(shown) = shown
+                                && let Err(error) = model.update(cx, |model, cx| {
+                                    if paste_state.popup_shown(&mut model.session, shown)? {
+                                        cx.notify();
+                                    }
+                                    Ok::<(), UiNotice>(())
+                                })
+                            {
+                                windows.notices.push(error);
+                                paste_state.popup = None;
+                                popup.hide();
+                                None
+                            } else {
+                                Some(hit_box)
+                            }
+                        })
+                } else {
+                    popup.hide();
+                    None
+                }
+            } else {
+                None
+            };
+            if let Some(hook) = attached.as_ref().and_then(|a| a.hook.as_ref()) {
+                let (count, id) = paste_state
+                    .popup
+                    .as_ref()
+                    .filter(|_| popup_input.is_some())
+                    .map_or((0, 0), |p| (p.rows.len().min(9) as u8, p.generation));
+                hook.set_acquire_digits(count, id);
+                hook.set_acquire_rect(popup_input);
+            }
             if desired[0]
                 && shown[0]
                 && previous_guide_height != windows.guide_height
@@ -2561,7 +2672,8 @@ fn start(
                 .iter()
                 .zip(shown)
                 .any(|(&visible, was)| visible && !was);
-            for (index, visible) in desired.into_iter().enumerate() {
+            shown[5] = desired[5];
+            for (index, visible) in desired.into_iter().take(windows.hwnds.len()).enumerate() {
                 if visible == shown[index] {
                     continue;
                 }
@@ -2572,9 +2684,6 @@ fn start(
                     windows.show_panel(index, &app_state.saved.value, current.rect, current.scale);
                 } else {
                     window::hide(windows.hwnds[index]);
-                    if index == 5 {
-                        regex_menu.update(cx, |view, cx| view.clear(cx));
-                    }
                 }
                 shown[index] = visible;
             }
@@ -2603,6 +2712,9 @@ fn start(
             };
             let mut delay =
                 Duration::from_millis(100).min(deadline.saturating_duration_since(Instant::now()));
+            if acquire_window.as_ref().is_some_and(AcquireWindow::dragging) {
+                delay = delay.min(Duration::from_millis(12));
+            }
             if debug && attached.is_some() {
                 delay = delay.min(next_stats.saturating_duration_since(Instant::now()));
             }

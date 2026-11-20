@@ -30,6 +30,27 @@ fn ev(index: u16, pressed: bool, time: u32) -> KeyEvent {
 }
 
 #[test]
+fn popup_only_consumes_unmodified_foreground_top_row() {
+    let mut d = dispatcher();
+    d.set_acquire_digits(20, 42);
+    let key = |d: &mut Dispatcher, index, pressed, fg| {
+        d.on_key(ev(index, pressed, 0), fg, Mode::Default, Immediate)
+            .unwrap()
+    };
+    for (index, foreground) in [(0x4f, true), (0xb, true), (2, false)] {
+        assert!(!key(&mut d, index, true, foreground).consume);
+        assert!(!key(&mut d, index, false, true).consume);
+    }
+    for modifier in [0x1d, 0x2a, 0x38, 0x15b] {
+        key(&mut d, modifier, true, true);
+        assert!(!key(&mut d, 2, true, true).consume);
+        key(&mut d, modifier, false, true);
+        assert!(!key(&mut d, 2, false, true).consume);
+    }
+    assert_eq!(key(&mut d, 0xa, true, true).acquire_digit, Some((9, 42)));
+}
+
+#[test]
 fn f4_short_consumes_both_edges() {
     let mut d = dispatcher();
     let a = d

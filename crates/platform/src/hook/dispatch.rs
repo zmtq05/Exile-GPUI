@@ -15,6 +15,7 @@ const MODIFIER_SETS: u8 = 16;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HookEvent {
     Action(Action),
+    AcquireDigit { row: u8, generation: u64 },
     Foreground(bool),
     Record(InputRecord),
     Mouse(MouseEvent),
@@ -44,6 +45,7 @@ pub struct InputRecord {
 pub struct Verdict {
     pub consume: bool,
     pub action: Option<Action>,
+    pub acquire_digit: Option<(u8, u64)>,
     pub record: InputRecord,
 }
 
@@ -121,6 +123,7 @@ fn bit_slot(bit: u8) -> usize {
 
 pub struct Dispatcher {
     tables: [Bindings; 3],
+    acquire_digits: (u8, u64),
     /// omni는 표의 종류와 무관하게 하나를 미리 만든다.
     omni_machine: KeyMachine,
     /// 그 외 짧게/길게 바인딩된 `ActionKey`마다 하나. 만든 뒤에는 늘리지 않는다.
@@ -155,6 +158,7 @@ impl Dispatcher {
         }
         Dispatcher {
             tables,
+            acquire_digits: (0, 0),
             omni_machine: KeyMachine::new(ActionKey::Omni, omni_long_press_ms),
             machines,
             sides: [0; 4],
@@ -162,6 +166,10 @@ impl Dispatcher {
             blocked: Box::new([false; KEYS]),
             passed: Box::new([false; KEYS]),
         }
+    }
+
+    pub fn set_acquire_digits(&mut self, count: u8, generation: u64) {
+        self.acquire_digits = (count.min(9), generation);
     }
 
     fn modifier_bits(&self) -> u8 {
@@ -205,6 +213,7 @@ impl Dispatcher {
         Some(Verdict {
             consume,
             action,
+            acquire_digit: None,
             record: InputRecord {
                 time: ev.time,
                 index: ev.index,
@@ -241,7 +250,6 @@ impl Dispatcher {
                 let action = self.feed(binding, false, ev.time);
                 return Self::verdict(ev, consume, action);
             }
-            // 바인딩 없이 막힌 키는 없지만 표시는 항상 지운다.
             if std::mem::take(&mut self.blocked[slot]) {
                 return Self::verdict(ev, true, None);
             }
@@ -287,6 +295,12 @@ impl Dispatcher {
             return Self::verdict(ev, false, None);
         }
         let modifiers = self.modifier_bits();
+        if modifiers == 0 && (2..2 + u16::from(self.acquire_digits.0)).contains(&ev.index) {
+            self.blocked[slot] = true;
+            let mut verdict = Self::verdict(ev, true, None)?;
+            verdict.acquire_digit = Some((ev.index as u8 - 1, self.acquire_digits.1));
+            return Some(verdict);
+        }
         let Some(mut binding) = self.tables[mode as usize].get(ev.index, modifiers) else {
             self.passed[slot] = true;
             return Self::verdict(ev, false, None);
@@ -341,12 +355,13 @@ impl Dispatcher {
             .min_by_key(|d| d.wrapping_sub(now) as i32)
     }
 
-    /// 판정 중인 상태를 비운다. `blocked`, `passed`와 고정 바인딩은 나중에 오는 뗌을 처리하기 위해 유지한다.
+    /// Cancel timed judgments, not physical key state: modifiers are observed
+    /// even outside the game and remain held across foreground transitions.
     pub fn reset(&mut self) {
         self.cancel_omni();
         for (_, m) in &mut self.machines {
             m.reset();
         }
-        self.sides = [0; 4];
+        // Keep modifier sides and the first-down ownership until their matching up.
     }
 }

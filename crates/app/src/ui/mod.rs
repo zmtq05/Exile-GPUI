@@ -4,10 +4,10 @@ pub mod icon_set;
 pub mod icons;
 pub mod theme;
 
+pub mod acquire_popup;
 pub mod calibrate;
 pub mod debug_panel;
 pub mod guide_panel;
-pub mod regex_menu;
 pub mod search_menu;
 pub mod settings_window;
 pub mod slot_screen;

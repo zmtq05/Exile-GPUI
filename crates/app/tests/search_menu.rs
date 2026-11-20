@@ -970,7 +970,7 @@ fn many_patterns_step_without_reading_search_lists() {
 }
 
 #[test]
-fn long_opens_regex_without_capture() {
+fn long_requests_purchase_without_capture() {
     let mut state = MenuState::default();
     let mut paste = PasteState::default();
     let (search, templates) = calibrated();
@@ -987,7 +987,7 @@ fn long_opens_regex_without_capture() {
         &templates,
         false,
     );
-    assert!(matches!(effect, MenuEffect::OpenRegex));
+    assert!(matches!(effect, MenuEffect::Purchase));
     assert!(state.open.is_none());
     assert!(state.capture.finish(old, 0).is_none());
     assert!(paste.pending_id().is_none());
@@ -1040,7 +1040,6 @@ fn calibration_and_slots_block_omni() {
             );
             assert!(matches!(effect, MenuEffect::None));
             assert!(state.open.is_none());
-            assert!(state.regex.is_none());
             assert_eq!(state.capture.pending_id(), capture);
             assert!(paste.pending_id().is_none());
         }

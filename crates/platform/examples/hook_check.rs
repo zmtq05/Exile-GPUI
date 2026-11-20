@@ -123,6 +123,7 @@ fn main() {
                     println!("fg   {} foreground game={on}", tick_ms());
                 }
                 HookEvent::Mouse(event) => println!("mouse {} {event:?}", tick_ms()),
+                HookEvent::AcquireDigit { .. } => {}
                 HookEvent::ModeEnded(mode) => println!("mode {} ended={mode:?}", tick_ms()),
             }
         }

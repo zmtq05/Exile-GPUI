@@ -1,0 +1,373 @@
+use exile_app::{
+    omni::{PasteState, ShownPurchase},
+    paste::PasteOutcome,
+    session::{NoticeLevel, Session},
+    slots::SlotBank,
+    ui::acquire_popup::popup_rect,
+};
+use exile_core::{
+    datapack::{Classes, DataPack},
+    geometry::PhysicalRect,
+    guide::{guide_files_in, read_guide_files},
+    ids::{AreaId, StepId},
+    log::LogEvent,
+    progress::StepPos,
+    settings::Settings,
+    state::{Loaded, PobRaw, SlotProgress, SlotState},
+};
+use std::{path::PathBuf, sync::Arc};
+
+// Twelve selected purchases; the first is available one act earlier. Their distinct
+// English tokens span multiple search strings, independent of live vendor data.
+fn fixture(act: u8) -> Session {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
+    let mut pack = DataPack::load(&root.join("datapack-mini")).unwrap();
+    pack.quest_rewards.offers.clear();
+    let vendor = pack.vendor.as_mut().unwrap();
+    let mut offer = vendor.rewards[0].clone();
+    offer.classes = Classes::All;
+    vendor.rewards.clear();
+    let mut raw = String::from(
+        "<PathOfBuilding><Build className=\"Ranger\"/><Skills><SkillSet id=\"1\"><Skill>",
+    );
+    for (i, (id, _)) in pack.gems.iter().take(12).enumerate() {
+        let name = format!("Synthetic Purchase Pattern Number {i}");
+        pack.names.gems.get_mut(id).unwrap().en.clone_from(&name);
+        raw.push_str(&format!("<Gem nameSpec=\"{name}\"/>"));
+        offer.gem = id.clone();
+        offer.act = 2;
+        vendor.rewards.push(offer.clone());
+        if i == 0 {
+            offer.act = 1;
+            vendor.rewards.push(offer.clone());
+        }
+    }
+    raw.push_str("</Skill></SkillSet></Skills></PathOfBuilding>");
+    let guide = read_guide_files(&guide_files_in(&root.join("guide/valid"))).unwrap();
+    let pos = StepPos {
+        act,
+        step: StepId(format!("a{act}-001")),
+    };
+    let active = SlotState {
+        progress: Some(SlotProgress {
+            display: pos.clone(),
+            max: pos,
+            last_area: Some(AreaId::from("1_1_town")),
+        }),
+        pob: Some(PobRaw {
+            raw,
+            imported_at: "synthetic".into(),
+        }),
+        skill_set_selection: vec![true],
+        ..Default::default()
+    };
+    let load = |value| Loaded {
+        value,
+        writable: true,
+        notices: vec![],
+    };
+    let bank = SlotBank::new(
+        [(1, load(active)), (2, load(SlotState::default()))].into(),
+        1,
+        &pack,
+        &guide,
+    )
+    .unwrap();
+    Session::new(Arc::new(pack), guide, bank, &Settings::default()).unwrap()
+}
+fn done(id: u64) -> PasteOutcome {
+    PasteOutcome::Done { id, restored: true }
+}
+
+fn shown(id: u64) -> ShownPurchase {
+    ShownPurchase::present(id, || true, |visible| assert!(visible)).unwrap()
+}
+
+#[test]
+fn hidden_preparation_does_not_save_until_first_show() {
+    use exile_app::omni::{self, MenuState, TemplateCache};
+    use exile_platform::hook::HookEvent;
+    let mut session = fixture(2);
+    let mut paste = PasteState::default();
+    let id = paste.purchase(&session).unwrap().id;
+    paste.complete(done(id), &session, true);
+    let mut menu = MenuState::default();
+    omni::on_hook_event(
+        &mut menu,
+        &mut paste,
+        HookEvent::Foreground(false),
+        &exile_core::search_strings::SearchStrings { lists: vec![] },
+        || unreachable!(),
+        &TemplateCache::default(),
+        false,
+    );
+    assert!(
+        paste.popup.is_some(),
+        "the prepared window survives focus loss"
+    );
+    let mut visible = false;
+    let not_shown = ShownPurchase::present(id, || false, |value| visible = value);
+    assert!(!visible && not_shown.is_none());
+    // Losing focus inside native show must roll back visibility without confirming.
+    let foreground = std::cell::Cell::new(true);
+    let interrupted = ShownPurchase::present(
+        id,
+        || foreground.get(),
+        |value| {
+            visible = value;
+            foreground.set(false);
+        },
+    );
+    assert!(!visible && interrupted.is_none());
+    assert!(session.active_state().acquired.is_empty());
+    assert!(session.take_slot_saves().is_empty());
+    assert!(
+        !paste.toggle(&mut session, id, 0).unwrap(),
+        "a hidden row is not interactive"
+    );
+    foreground.set(true);
+    let display = ShownPurchase::present(id, || foreground.get(), |value| visible = value).unwrap();
+    assert!(visible);
+    assert!(paste.popup_shown(&mut session, display).unwrap());
+    assert_eq!(session.active_state().acquired.len(), 12);
+    assert_eq!(session.take_slot_saves().len(), 1);
+    assert!(paste.toggle(&mut session, id, 0).unwrap());
+    assert_eq!(session.take_slot_saves().len(), 1);
+    assert!(!paste.popup_shown(&mut session, shown(id)).unwrap());
+    assert!(session.take_slot_saves().is_empty());
+    assert_eq!(
+        session.active_state().acquired.len(),
+        11,
+        "reshow preserves the correction"
+    );
+}
+#[test]
+fn auto_check_keeps_its_wheel_snapshot() {
+    let mut session = fixture(2);
+    let mut paste = PasteState::default();
+    let request = paste.purchase(&session).unwrap();
+    assert!(session.active_state().acquired.is_empty() && paste.popup.is_none());
+    paste.complete(done(request.id), &session, true);
+    paste.popup_shown(&mut session, shown(request.id)).unwrap();
+    let popup = paste.popup.as_ref().unwrap();
+    assert_eq!(popup.rows.len(), 12);
+    assert_eq!(popup.rows[11].original_act, 1);
+    let last = popup.rows[11].gem.clone();
+    let save = session.take_slot_saves().pop().unwrap();
+    assert_eq!(
+        save.bytes,
+        exile_core::state::to_json_bytes(session.active_state())
+    );
+    assert_eq!(session.active_state().acquired.len(), 12);
+    assert!(paste.toggle(&mut session, request.id, 11).unwrap());
+    assert!(!session.active_state().acquired.contains(&last));
+    assert!(!paste.toggle(&mut session, request.id + 1, 0).unwrap());
+    let next = paste.step(false).unwrap().unwrap();
+    assert_ne!(request.text, next.text);
+    assert!(paste.popup.is_none());
+    paste.complete(done(next.id), &session, true);
+    assert!(paste.popup.is_none());
+    assert_eq!(session.active_state().acquired.len(), 11);
+}
+#[test]
+fn first_act_waits_for_confirmation_and_empty_purchase_only_informs() {
+    let mut session = fixture(1);
+    let mut paste = PasteState::default();
+    let request = paste.purchase(&session).unwrap();
+    paste.complete(done(request.id), &session, true);
+    paste.popup_shown(&mut session, shown(request.id)).unwrap();
+    assert!(session.active_state().acquired.is_empty());
+    assert!(paste.toggle(&mut session, request.id, 0).unwrap());
+    let notice = paste.purchase(&session).err().unwrap();
+    assert_eq!(notice.level, NoticeLevel::Info);
+    assert!(paste.pending_id().is_none());
+    assert_eq!(session.active_state().acquired.len(), 1);
+}
+#[test]
+fn stale_completion_does_not_mark_acquired() {
+    for case in 0..5 {
+        let mut session = fixture(2);
+        let mut paste = PasteState::default();
+        let id = paste.purchase(&session).unwrap().id;
+        match case {
+            0 => session.select_slot(2).unwrap(),
+            1 => {
+                paste.purchase(&session).unwrap();
+            }
+            2 => session.apply_log(
+                &LogEvent::AreaGenerated {
+                    area: AreaId::from("1_2_town"),
+                    level: 1,
+                },
+                10,
+            ),
+            _ => {}
+        }
+        paste.complete(
+            if case == 3 {
+                PasteOutcome::ModifiersHeld { id }
+            } else {
+                done(id)
+            },
+            &session,
+            case != 4,
+        );
+        assert!(paste.popup.is_none() && paste.wheel.is_none());
+        assert!(session.slot_state(1).unwrap().acquired.is_empty());
+        assert!(session.slot_state(2).unwrap().acquired.is_empty());
+    }
+}
+#[test]
+fn popup_fits_or_scrolls_and_restores_position_not_stale_dimensions() {
+    let client = PhysicalRect {
+        x: -1000,
+        y: 100,
+        width: 800,
+        height: 600,
+    };
+    let (small, overflow) = popup_rect(client, 200, 80, None);
+    assert!(!overflow);
+    assert_eq!(
+        (small.x, small.y, small.width, small.height),
+        (-700, 190, 200, 80)
+    );
+    let saved = PhysicalRect {
+        x: -50,
+        y: 800,
+        ..small
+    };
+    let (large, overflow) = popup_rect(client, 300, 601, Some(saved));
+    assert!(overflow);
+    assert_eq!((large.x, large.height), (-500, 584));
+    assert!(large.y >= 100 && large.y + 584 <= 700);
+    assert_eq!(popup_rect(client, 200, 600, None).0.height, 600);
+}
+
+#[test]
+fn scrolling_keeps_absolute_click_targets_and_close_outside_the_list() {
+    use exile_app::ui::{
+        DebugState, SessionModel,
+        acquire_popup::{AcquireView, Input},
+        theme::Theme,
+    };
+    use gpui::{AppContext, ScrollDelta, ScrollWheelEvent, TestAppContext, point, px, size};
+    use std::{
+        cell::{Cell, RefCell},
+        rc::Rc,
+    };
+    let mut session = fixture(2);
+    let mut paste = PasteState::default();
+    let id = paste.purchase(&session).unwrap().id;
+    paste.complete(done(id), &session, true);
+    paste.popup_shown(&mut session, shown(id)).unwrap();
+    let purchase = paste.popup.clone().unwrap();
+    let mut app = TestAppContext::single();
+    app.update(|cx| {
+        cx.set_global(Theme {
+            font_family: "Malgun Gothic".into(),
+            font_size: 14,
+        })
+    });
+    let model = app.new(|_| SessionModel {
+        session,
+        debug: DebugState::default(),
+        force_redraw: false,
+    });
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let captured = events.clone();
+    let measured = Rc::new(Cell::new((0, 0)));
+    let (_, cx) = app.add_window_view(|_, cx| {
+        AcquireView::new(
+            model.clone(),
+            purchase,
+            240,
+            measured.clone(),
+            Rc::new(move |id, input| captured.borrow_mut().push((id, input))),
+            cx,
+        )
+    });
+    cx.simulate_resize(size(px(240.), px(100.)));
+    cx.run_until_parked();
+    assert!(measured.get().1 > 100);
+    let first = cx.debug_bounds("purchase-row-0").unwrap().center();
+    let close = cx.debug_bounds("purchase-close").unwrap();
+    cx.simulate_click(first, Default::default());
+    cx.simulate_event(ScrollWheelEvent {
+        position: first,
+        delta: ScrollDelta::Pixels(point(px(0.), px(-1000.))),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+    let last = cx.debug_bounds("purchase-row-11").unwrap().center();
+    assert!(last.y < px(100.) && last.y > px(0.));
+    cx.simulate_click(last, Default::default());
+    assert_eq!(cx.debug_bounds("purchase-close").unwrap(), close);
+    cx.simulate_click(close.center(), Default::default());
+    cx.run_until_parked();
+    assert!(
+        matches!(&events.borrow()[..],[(a,Input::Toggle(0)),(b,Input::Toggle(11)),(c,Input::Close)] if [*a,*b,*c]==[id;3]),
+        "events={:?}",
+        events.borrow()
+    );
+}
+
+#[test]
+fn foreground_loss_hides_without_losing_the_list_and_region_entry_closes_it() {
+    use exile_app::omni::{self, MenuState, TemplateCache};
+    use exile_platform::hook::HookEvent;
+    let mut session = fixture(1);
+    let mut paste = PasteState::default();
+    let request = paste.purchase(&session).unwrap();
+    paste.complete(done(request.id), &session, true);
+    paste.popup_shown(&mut session, shown(request.id)).unwrap();
+    let mut menu = MenuState::default();
+    let search = exile_core::search_strings::SearchStrings { lists: vec![] };
+    for foreground in [false, true] {
+        omni::on_hook_event(
+            &mut menu,
+            &mut paste,
+            HookEvent::Foreground(foreground),
+            &search,
+            || unreachable!(),
+            &TemplateCache::default(),
+            false,
+        );
+        let shown = exile_app::app::panel_visibility(
+            true,
+            foreground,
+            true,
+            false,
+            false,
+            false,
+            false,
+            paste.popup.is_some(),
+        );
+        assert_eq!(shown[5], foreground);
+    }
+    session.apply_log(
+        &LogEvent::AreaGenerated {
+            area: AreaId::from("1_1_2"),
+            level: 1,
+        },
+        40,
+    );
+    paste.sync_popup(&session);
+    assert!(paste.popup.is_none());
+    assert!(!paste.toggle(&mut session, request.id, 0).unwrap());
+    assert!(session.active_state().acquired.is_empty());
+}
+
+#[test]
+fn switching_away_and_back_invalidates_the_request_even_in_the_same_act() {
+    let mut session = fixture(2);
+    let mut paste = PasteState::default();
+    let request = paste.purchase(&session).unwrap();
+    session.select_slot(2).unwrap();
+    session.select_slot(1).unwrap();
+    paste.complete(done(request.id), &session, true);
+    assert!(
+        session.active_state().acquired.is_empty()
+            && paste.popup.is_none()
+            && paste.wheel.is_none()
+    );
+}

@@ -36,6 +36,17 @@ pub enum PasteOutcome {
     Failed { id: u64, error: String },
 }
 
+impl PasteOutcome {
+    pub(crate) fn id(&self) -> u64 {
+        match self {
+            Self::Done { id, .. }
+            | Self::ModifiersHeld { id }
+            | Self::Cancelled { id }
+            | Self::Failed { id, .. } => *id,
+        }
+    }
+}
+
 /// 클립보드 게시 후 실패도 복원 경로로 보낼 수 있도록 게시 여부를 보존한다.
 #[derive(Debug, PartialEq, Eq)]
 pub struct SetTextError {
