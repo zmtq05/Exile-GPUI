@@ -2,114 +2,133 @@
   {
     "_index": 0,
     "BaseItemTypesKey": 1,
+    "GemColour": 3,
     "IsSupport": false,
     "IsVaalVariant": false
   },
   {
     "_index": 1,
     "BaseItemTypesKey": 9,
+    "GemColour": 3,
     "IsSupport": false,
     "IsVaalVariant": true
   },
   {
     "_index": 2,
     "BaseItemTypesKey": 2,
+    "GemColour": 3,
     "IsSupport": true,
     "IsVaalVariant": false
   },
   {
     "_index": 3,
     "BaseItemTypesKey": 3,
+    "GemColour": 3,
     "IsSupport": false,
     "IsVaalVariant": false
   },
   {
     "_index": 4,
     "BaseItemTypesKey": 4,
+    "GemColour": 2,
     "IsSupport": false,
     "IsVaalVariant": false
   },
   {
     "_index": 5,
     "BaseItemTypesKey": 5,
+    "GemColour": 2,
     "IsSupport": false,
     "IsVaalVariant": false
   },
   {
     "_index": 6,
     "BaseItemTypesKey": 6,
+    "GemColour": 3,
     "IsSupport": false,
     "IsVaalVariant": false
   },
   {
     "_index": 7,
     "BaseItemTypesKey": 7,
+    "GemColour": 3,
     "IsSupport": true,
     "IsVaalVariant": false
   },
   {
     "_index": 8,
     "BaseItemTypesKey": 8,
+    "GemColour": 3,
     "IsSupport": false,
     "IsVaalVariant": false
   },
   {
     "_index": 9,
     "BaseItemTypesKey": 10,
+    "GemColour": 3,
     "IsSupport": false,
     "IsVaalVariant": false
   },
   {
     "_index": 10,
     "BaseItemTypesKey": 11,
+    "GemColour": 3,
     "IsSupport": false,
     "IsVaalVariant": false
   },
   {
     "_index": 11,
     "BaseItemTypesKey": 12,
+    "GemColour": 2,
     "IsSupport": true,
     "IsVaalVariant": false
   },
   {
     "_index": 12,
     "BaseItemTypesKey": 13,
+    "GemColour": 3,
     "IsSupport": false,
     "IsVaalVariant": false
   },
   {
     "_index": 13,
     "BaseItemTypesKey": 14,
+    "GemColour": 1,
     "IsSupport": false,
     "IsVaalVariant": false
   },
   {
     "_index": 14,
     "BaseItemTypesKey": 15,
+    "GemColour": 1,
     "IsSupport": false,
     "IsVaalVariant": false
   },
   {
     "_index": 15,
     "BaseItemTypesKey": 16,
+    "GemColour": 2,
     "IsSupport": false,
     "IsVaalVariant": false
   },
   {
     "_index": 16,
     "BaseItemTypesKey": 17,
+    "GemColour": 3,
     "IsSupport": false,
     "IsVaalVariant": false
   },
   {
     "_index": 17,
     "BaseItemTypesKey": 19,
+    "GemColour": 2,
     "IsSupport": false,
     "IsVaalVariant": false
   },
   {
     "_index": 18,
     "BaseItemTypesKey": 18,
+    "GemColour": 1,
     "IsSupport": false,
     "IsVaalVariant": false
   }

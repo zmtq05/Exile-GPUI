@@ -2,8 +2,8 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-/// 이 프로그램이 읽을 수 있는 `meta.json` 형식 번호.
-pub const DATAPACK_FORMAT: u32 = 1;
+/// 새로 쓰는 `meta.json`의 형식 번호이자, 읽을 수 있는 가장 최신 형식 번호.
+pub const DATAPACK_FORMAT: u32 = 2;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

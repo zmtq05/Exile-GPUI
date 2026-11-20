@@ -99,6 +99,12 @@ impl DataPack {
             });
         }
         let meta: Meta = parse(&meta_file, &meta_text)?;
+        if meta.format_version == 0 {
+            return Err(LoadError::Invalid {
+                file: meta_file,
+                message: "데이터 팩 형식 0은 지원하지 않습니다".into(),
+            });
+        }
 
         let game = dir.join("game");
         let names = read_json(&game.join("names.json"))?;

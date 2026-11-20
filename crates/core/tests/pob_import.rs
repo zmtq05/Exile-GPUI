@@ -4,7 +4,7 @@ use std::path::Path;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use exile_core::datapack::{Choice, DataPack, GemEntry, NameEntry, Offer};
+use exile_core::datapack::{Choice, DataPack, GemColor, GemEntry, NameEntry, Offer};
 use exile_core::guide::Bandit;
 use exile_core::ids::{AscendancyId, ClassId, GemId};
 use exile_core::pob::{self, NetworkFailure, Pob, PobError, PobbinRef, decode, gems, link, xml};
@@ -555,6 +555,7 @@ fn add_gem(pack: &mut DataPack, id: &str, name: &str, level: u32) {
             support: false,
             vaal: false,
             required_level: level,
+            color: GemColor::White,
         },
     );
 }

@@ -55,6 +55,7 @@ impl fmt::Display for TablesReport {
 /// 원본 표 행. 열 이름은 추출 파일 그대로다.
 #[allow(non_snake_case)]
 mod raw {
+    use exile_core::datapack::GemColor;
     use serde::Deserialize;
     use serde::de::DeserializeOwned;
 
@@ -80,6 +81,26 @@ mod raw {
         (@id $s:ident no) => { None };
     }
 
+    #[derive(Debug, Deserialize)]
+    #[serde(try_from = "u32")]
+    pub struct GemColorCode(pub GemColor);
+
+    impl TryFrom<u32> for GemColorCode {
+        type Error = String;
+
+        fn try_from(value: u32) -> Result<Self, Self::Error> {
+            // 3.29.3.4/5의 SkillGems → BaseItemTypes 조인으로 확인한 값.
+            let color = match value {
+                1 => GemColor::Str,   // 방패 돌진
+                2 => GemColor::Dex,   // 서리 칼날
+                3 => GemColor::Int,   // 화염구
+                4 => GemColor::White, // 포탈
+                _ => return Err(format!("SkillGems.GemColour 값 {value}를 알 수 없습니다")),
+            };
+            Ok(Self(color))
+        }
+    }
+
     rows! {
         Ascendancy { Id: String, Name: String, Character: usize } id = yes;
         BaseItemTypes { Id: String, Name: String, DropLevel: u32 } id = yes;
@@ -92,7 +113,12 @@ mod raw {
         Quest { Id: String, Act: i32, Name: String } id = yes;
         QuestRewardOffers { Id: String, QuestKey: usize } id = yes;
         QuestRewards { RewardOffer: usize, Characters: Vec<usize>, Reward: usize } id = no;
-        SkillGems { BaseItemTypesKey: usize, IsSupport: bool, IsVaalVariant: bool } id = no;
+        SkillGems {
+            BaseItemTypesKey: usize,
+            IsSupport: bool,
+            IsVaalVariant: bool,
+            GemColour: GemColorCode,
+        } id = no;
         WorldAreas {
             Id: String,
             Name: String,
@@ -433,6 +459,7 @@ pub fn run(
             support: g.IsSupport,
             vaal: g.IsVaalVariant,
             required_level: base.DropLevel,
+            color: g.GemColour.0,
         };
         gems.insert(id.clone(), gem);
         gem_by_base.insert(base.index, id);

@@ -2,9 +2,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use exile_core::datapack::{
-    Classes, DataPack, LoadError, Lookup, NameIndex, Table, VendorReward, is_hideout,
+    Classes, DataPack, GemColor, LoadError, Lookup, NameIndex, Table, VendorReward, is_hideout,
 };
-use exile_core::ids::AreaId;
+use exile_core::ids::{AreaId, GemId};
+use serde_json::{Value, json};
 
 fn fixture() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/datapack-mini")
@@ -95,23 +96,93 @@ fn lookup_by_name() {
     assert_eq!(idx.lookup_ko(Table::Gems, "없는 이름"), Lookup::None);
 }
 
+fn set_pack_format(t: &Temp, version: u32) {
+    let path = t.0.join("meta.json");
+    let mut meta: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    meta["format_version"] = json!(version);
+    fs::write(path, meta.to_string()).unwrap();
+}
+
 #[test]
-fn newer_format_refused() {
-    let t = Temp::new("newer_format_refused");
-    let f = t.0.join("meta.json");
-    let text = fs::read_to_string(&f).unwrap();
+fn v1_gems_default_to_white() {
+    let t = Temp::new("v1_gems_default_to_white");
+    set_pack_format(&t, 1);
     fs::write(
-        &f,
-        text.replace("\"format_version\": 1", "\"format_version\": 2"),
+        t.0.join("game/gems.json"),
+        r#"{"legacy_gem":{"support":true,"vaal":false,"required_level":8}}"#,
     )
     .unwrap();
+
+    let pack = DataPack::load(&t.0).unwrap();
+    let gem = &pack.gems[&GemId::from("legacy_gem")];
+    assert_eq!(gem.color, GemColor::White);
+    assert_eq!(
+        serde_json::to_value(gem).unwrap(),
+        json!({"support": true, "vaal": false, "required_level": 8, "color": "white"})
+    );
+}
+
+#[test]
+fn v2_gems_keep_color() {
+    let t = Temp::new("v2_gems_keep_color");
+    set_pack_format(&t, 2);
+    let gems = json!({
+        "red_gem": {"support":false,"vaal":false,"required_level":4,"color":"str"},
+        "green_gem": {"support":true,"vaal":false,"required_level":8,"color":"dex"},
+        "blue_gem": {"support":false,"vaal":true,"required_level":12,"color":"int"},
+        "white_gem": {"support":false,"vaal":false,"required_level":10,"color":"white"}
+    });
+    fs::write(t.0.join("game/gems.json"), gems.to_string()).unwrap();
+
+    let pack = DataPack::load(&t.0).unwrap();
+    for (id, expected) in [
+        ("red_gem", GemColor::Str),
+        ("green_gem", GemColor::Dex),
+        ("blue_gem", GemColor::Int),
+        ("white_gem", GemColor::White),
+    ] {
+        assert_eq!(pack.gems[&GemId::from(id)].color, expected, "{id}");
+    }
+    assert_eq!(serde_json::to_value(&pack.gems).unwrap(), gems);
+}
+
+#[test]
+fn later_format_is_rejected_before_gem_parse() {
+    let t = Temp::new("later_format_is_rejected_before_gem_parse");
+    set_pack_format(&t, 3);
+    fs::write(t.0.join("game/gems.json"), "{").unwrap();
     assert_eq!(
         DataPack::load(&t.0).unwrap_err(),
         LoadError::NewerFormat {
-            found: 2,
-            supported: 1
+            found: 3,
+            supported: 2,
         }
     );
+}
+
+#[test]
+fn format_zero_is_rejected() {
+    let t = Temp::new("format_zero_is_rejected");
+    set_pack_format(&t, 0);
+    assert!(matches!(
+        DataPack::load(&t.0),
+        Err(LoadError::Invalid { file, .. }) if file.ends_with("meta.json")
+    ));
+}
+
+#[test]
+fn unknown_gem_fields_are_rejected() {
+    let t = Temp::new("unknown_gem_fields_are_rejected");
+    set_pack_format(&t, 2);
+    fs::write(
+        t.0.join("game/gems.json"),
+        r#"{"future_gem":{"support":false,"vaal":false,"required_level":4,"color":"str","extra":0}}"#,
+    )
+    .unwrap();
+    assert!(matches!(
+        DataPack::load(&t.0),
+        Err(LoadError::Parse { file, .. }) if file.ends_with("game/gems.json")
+    ));
 }
 
 #[test]
@@ -199,9 +270,12 @@ fn fixture_files_are_canonical() {
         "game/names.json",
         serde_json::to_string_pretty(&pack.names).unwrap(),
     );
+    // 형식 1 픽스처는 새로 직렬화되는 색 필드를 제외하고 비교한다.
     check(
         "game/gems.json",
-        serde_json::to_string_pretty(&pack.gems).unwrap(),
+        serde_json::to_string_pretty(&pack.gems)
+            .unwrap()
+            .replace(",\n    \"color\": \"white\"", ""),
     );
     check(
         "game/regex_ko.json",

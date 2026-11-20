@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use exile_core::{
     acquire,
-    datapack::{DataPack, GemEntry, NameEntry},
+    datapack::{DataPack, GemColor, GemEntry, NameEntry},
     ids::GemId,
     pob::{self, Pob},
     regex::{RegexError, vendor_regex},
@@ -57,6 +57,7 @@ fn add(pack: &mut DataPack, id: &str, en: &str, ko: &str, support: bool) -> GemI
             support,
             vaal: false,
             required_level: 1,
+            color: GemColor::White,
         },
     );
     id

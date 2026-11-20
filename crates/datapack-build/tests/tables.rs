@@ -7,6 +7,7 @@ use datapack_build::exceptions::{self, Exceptions, QuestRule};
 use datapack_build::tables;
 use exile_core::datapack::{Gems, Names, QuestRewards};
 use exile_core::ids::{AreaId, ClassId, GemId, MonsterId, OfferId, QuestId};
+use serde_json::{Value, json};
 
 const WITCH: &str = "Metadata/Characters/Int/Int";
 const GEMS: &str = "Metadata/Items/Gems/";
@@ -169,6 +170,81 @@ fn builds_mini_tables() {
     assert_eq!(report.rows["WorldAreas"], names.areas.len());
     assert_eq!(report.rows["BaseItemTypes"], names.gems.len());
     assert_eq!(report.rows["QuestRewards"], rewards.offers.len());
+}
+
+#[test]
+fn gem_color_maps_known_gems() {
+    let raw = scratch("gem_color_raw");
+    copy_dir(&fixture(), &raw);
+    for (lang, names) in [
+        ("English", ["Shield Charge", "Frost Blades", "Portal"]),
+        ("Korean", ["방패 돌진", "서리 칼날", "포탈"]),
+    ] {
+        let base_path = raw.join(format!("tables/{lang}/BaseItemTypes.json"));
+        let gem_path = raw.join(format!("tables/{lang}/SkillGems.json"));
+        let mut bases: Vec<Value> = read(base_path.clone());
+        let mut gems: Vec<Value> = read(gem_path.clone());
+        for ((id, color), name) in [
+            ("SkillGemShieldCharge", 1),
+            ("SkillGemFrostBlades", 2),
+            ("SkillGemPortal", 4),
+        ]
+        .into_iter()
+        .zip(names)
+        {
+            let base = bases.len();
+            bases.push(json!({
+                "_index": base, "Id": format!("{GEMS}{id}"), "Name": name, "DropLevel": 1
+            }));
+            gems.push(json!({
+                "_index": gems.len(), "BaseItemTypesKey": base, "IsSupport": false,
+                "IsVaalVariant": false, "GemColour": color
+            }));
+        }
+        fs::write(base_path, serde_json::to_vec(&bases).unwrap()).unwrap();
+        fs::write(gem_path, serde_json::to_vec(&gems).unwrap()).unwrap();
+    }
+
+    let out = scratch("gem_color_out");
+    tables::run(&raw, &cfg(), &Exceptions::default(), &out).unwrap();
+    let gems: BTreeMap<String, Value> = read(out.join("game/gems.json"));
+    for (id, expected) in [
+        ("SkillGemFireball", "int"),
+        ("SkillGemShieldCharge", "str"),
+        ("SkillGemFrostBlades", "dex"),
+        ("SkillGemPortal", "white"),
+    ] {
+        assert_eq!(gems[&format!("{GEMS}{id}")]["color"], expected, "{id}");
+    }
+    assert!(gems.values().all(|entry| entry["color"].is_string()));
+}
+
+#[test]
+fn unknown_gem_color_stops_pack_output() {
+    let raw = scratch("unknown_gem_color_raw");
+    copy_dir(&fixture(), &raw);
+    let path = raw.join("tables/English/SkillGems.json");
+    let mut rows: Vec<Value> = read(path.clone());
+    rows[0]["GemColour"] = json!(99);
+    fs::write(path, serde_json::to_vec(&rows).unwrap()).unwrap();
+
+    let out = scratch("unknown_gem_color_out");
+    assert!(tables::run(&raw, &cfg(), &Exceptions::default(), &out).is_err());
+    assert!(!out.join("game/gems.json").exists());
+}
+
+#[test]
+fn missing_gem_color_stops_pack_output() {
+    let raw = scratch("missing_gem_color_raw");
+    copy_dir(&fixture(), &raw);
+    let path = raw.join("tables/English/SkillGems.json");
+    let mut rows: Vec<Value> = read(path.clone());
+    rows[0].as_object_mut().unwrap().remove("GemColour").unwrap();
+    fs::write(path, serde_json::to_vec(&rows).unwrap()).unwrap();
+
+    let out = scratch("missing_gem_color_out");
+    assert!(tables::run(&raw, &cfg(), &Exceptions::default(), &out).is_err());
+    assert!(!out.join("game/gems.json").exists());
 }
 
 #[test]
