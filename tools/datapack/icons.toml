@@ -1,0 +1,33 @@
+# minimap은 64px 칸의 [행, 열], sprite는 Art/2DArt/UIImages/ 아래 이름이다.
+[quest]
+minimap = [0, 5]
+
+[waypoint]
+minimap = [0, 9]
+
+[portal]
+sprite = "InGame/WorldPanelTownPortalIcon"
+
+[town]
+sprite = "InGame/WorldPanelTownPinIcon"
+
+[area_move]
+minimap = [1, 4]
+
+[kill]
+# 임시: 실제 오버레이에서 소유자가 다시 정한다.
+sprite = "InGame/MonsterDanger"
+
+[trial]
+minimap = [1, 5]
+
+[buy]
+sprite = "Common/FourIconBag"
+
+[crafting]
+minimap = [11, 7]
+
+[direction]
+sprite = "Common/FourIconArrowSmall"
+# 원본 화살표는 오른쪽을 가리킨다 (위=0, 시계방향).
+points = 90
