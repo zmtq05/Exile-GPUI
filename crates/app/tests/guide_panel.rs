@@ -1,0 +1,185 @@
+use std::{cell::RefCell, path::Path, rc::Rc, sync::Arc};
+
+use exile_app::{
+    overlay::guide_rect,
+    session::Session,
+    slots::SlotBank,
+    ui::{
+        DebugState, GuidePanel, SessionModel, guide_panel::GuidePanelEvent, icon_set::IconSet,
+        theme::Theme,
+    },
+};
+use exile_core::{
+    datapack::DataPack,
+    geometry::PhysicalRect,
+    guide::{Guide, parse_file},
+    settings::Settings,
+};
+use gpui::{AppContext, TestAppContext, px, size};
+
+#[test]
+fn guide_grows_up_to_client_top_from_fixed_bottom() {
+    let client = PhysicalRect {
+        x: 0,
+        y: 0,
+        width: 3840,
+        height: 2160,
+    };
+    assert_eq!(
+        guide_rect(client, None, 174),
+        PhysicalRect {
+            x: 1600,
+            y: 1943,
+            width: 640,
+            height: 174
+        }
+    );
+    let client = PhysicalRect {
+        x: -3840,
+        y: 100,
+        ..client
+    };
+    let saved = PhysicalRect {
+        x: -745,
+        y: 400,
+        width: 700,
+        height: 100,
+    };
+    assert_eq!(
+        guide_rect(client, Some(saved), 200),
+        PhysicalRect {
+            y: 300,
+            height: 200,
+            ..saved
+        }
+    );
+    assert_eq!(
+        guide_rect(client, Some(saved), 900),
+        PhysicalRect {
+            y: 100,
+            height: 400,
+            ..saved
+        }
+    );
+}
+
+fn guide(text: &str) -> Guide {
+    let source = format!(
+        "[meta]\nformat_version=1\nact=1\ndatapack_min=\"3.29\"\n[[section]]\nid=\"test\"\n[[section.step]]\nid=\"s1\"\ntext=\"{text}\"\n"
+    );
+    Guide::new(vec![parse_file(Path::new("act-1.toml"), &source).unwrap()])
+}
+
+#[test]
+fn wrapping_and_font_changes_remeasure_unclipped_content_at_150_percent() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/datapack-mini");
+    let pack = Arc::new(DataPack::load(&dir).unwrap());
+    let short = guide("짧은 문장");
+    let bank = SlotBank::new(Default::default(), 1, &pack, &short).unwrap();
+    let session = Session::new(pack, short, bank, &Settings::default()).unwrap();
+    let mut app = TestAppContext::single();
+    app.update(|cx| {
+        cx.set_global(Theme {
+            font_family: "Malgun Gothic".into(),
+            font_size: 14,
+        });
+        cx.set_global(IconSet::load(&dir));
+    });
+    let model = app.new(|_| SessionModel {
+        session,
+        debug: DebugState::default(),
+        force_redraw: false,
+    });
+    let heights = Rc::new(RefCell::new(Vec::new()));
+    let sink = heights.clone();
+    let (_, cx) = app.add_window_view(|_, cx| {
+        cx.subscribe(&cx.entity(), move |_, _, event: &GuidePanelEvent, _| {
+            let GuidePanelEvent::ContentHeight(height) = *event;
+            sink.borrow_mut().push(height);
+        })
+        .detach();
+        GuidePanel::new(model.clone(), cx)
+    });
+    cx.simulate_scale_factor_change(1.5);
+    cx.simulate_resize(size(px(320.), px(20.)));
+    cx.run_until_parked();
+    let short = *heights.borrow().last().unwrap();
+    // One icon-height row (25.2 physical px), 8 px padding and a 1 px rule on each edge.
+    // Allow the layout engine's logical/device edge snapping, but not a second DPI scaling.
+    assert!(
+        (42..=46).contains(&short),
+        "single-row physical height: {short}"
+    );
+    model.update(cx, |m, cx| {
+        m.session
+            .reload_guide(guide(&"긴 가이드 문장을 다음 줄로 넘깁니다. ".repeat(16)))
+            .unwrap();
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let wrapped = *heights.borrow().last().unwrap();
+    assert!(
+        wrapped > short && wrapped > 30,
+        "short={short}, wrapped={wrapped}"
+    );
+    cx.update(|window, _| {
+        let quads = window.painted_quads();
+        let bottom_edge = quads
+            .iter()
+            .find(|q| {
+                q.border_widths.bottom.as_f32() == 1.0
+                    && q.corner_radii.bottom_right.as_f32() > 0.0
+                    && q.content_mask.bounds.bottom() >= q.bounds.bottom()
+            })
+            .expect("the rounded bottom border must be painted, not clipped away");
+        assert_eq!(bottom_edge.bounds.bottom().as_f32(), 30.0);
+    });
+    cx.update(|_, cx| cx.global_mut::<Theme>().font_size = 28);
+    cx.run_until_parked();
+    let large = *heights.borrow().last().unwrap();
+    assert!(large > wrapped * 2, "wrapped={wrapped}, large={large}");
+    let count = heights.borrow().len();
+    model.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    assert_eq!(
+        heights.borrow().len(),
+        count,
+        "unchanged height must not re-place"
+    );
+}
+
+#[test]
+fn legacy_slot_rows_inherit_the_configured_panel_font_size() {
+    use exile_app::ui::slot_screen::SlotScreen;
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/datapack-mini");
+    let pack = Arc::new(DataPack::load(&dir).unwrap());
+    let guide = guide("짧은 문장");
+    let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
+    let session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
+    let mut app = TestAppContext::single();
+    app.update(|cx| {
+        cx.set_global(Theme {
+            font_family: "Malgun Gothic".into(),
+            font_size: 14,
+        })
+    });
+    let model = app.new(|_| SessionModel {
+        session,
+        debug: DebugState::default(),
+        force_redraw: false,
+    });
+    let (_, cx) = app.add_window_view(|_, cx| SlotScreen::new(model, cx));
+    cx.simulate_scale_factor_change(1.0);
+    cx.run_until_parked();
+    let first = cx.debug_bounds("slot-row-1").unwrap().size.height;
+    cx.update(|window, cx| {
+        cx.global_mut::<Theme>().font_size = 28;
+        window.refresh();
+    });
+    cx.run_until_parked();
+    let large = cx.debug_bounds("slot-row-1").unwrap().size.height;
+    assert!(
+        large > first + px(12.),
+        "row height: {first:?} -> {large:?}"
+    );
+}

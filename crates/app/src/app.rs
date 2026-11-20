@@ -22,7 +22,7 @@ use exile_core::{
         sources::{SourceDirs, keep_copy, load_guide, reset_act, stale_copies},
     },
     http_identity,
-    input::{Mode, OmniProfile, build_tables},
+    input::{ActionKey, ActionPhase, Mode, OmniProfile, build_tables},
     log::LogEvent,
     paths,
     pob::PobError,
@@ -52,7 +52,7 @@ use crate::{
         self, CaptureKind, MenuEffect, MenuState, PasteState, TemplateCache, TemplateRevision,
         TemplateStore, TemplateUpdate,
     },
-    overlay::{open_overlay, request_place},
+    overlay::{guide_rect, open_overlay, request_place},
     paste::{PasteRequest, PasteWorker, Win32Backend},
     pobbin,
     save_queue::{SaveQueue, SaveTracker},
@@ -65,32 +65,33 @@ use crate::{
     ui::slot_screen::{SlotScreen, SlotScreenEvent},
     ui::toast::ToastEvent,
     ui::{DebugPanel, DebugState, GuidePanel, SessionModel, ToastView},
+    ui::{fonts, guide_panel::GuidePanelEvent, icon_set::IconSet},
     watch::{self, WatchConfig, WatchResult, Watcher, diagnostics_text},
 };
 
-fn panel_rects(state: &AppState, client: PhysicalRect) -> [PhysicalRect; 4] {
-    let w = client.width as i64;
-    let h = client.height as i64;
-    [
-        ("guide", 24, h - 264, 640, 240),
-        ("debug", w - 664, 24, 640, 360),
-        ("toast", w - 504, h - 144, 480, 120),
-        ("slot", w - 644, 24, 620, 670),
-    ]
-    .map(|(name, x, y, width, height)| {
-        let rect = state
-            .window_rects
-            .get(name)
-            .cloned()
-            .map(Into::into)
-            .unwrap_or(PhysicalRect {
-                x: (i64::from(client.x) + x).clamp(i32::MIN as i64, i32::MAX as i64) as i32,
-                y: (i64::from(client.y) + y).clamp(i32::MIN as i64, i32::MAX as i64) as i32,
-                width,
-                height,
-            });
-        clamp_into(rect, client)
-    })
+fn panel_rect(
+    state: &AppState,
+    client: PhysicalRect,
+    index: usize,
+    guide_height: u32,
+) -> PhysicalRect {
+    let saved = |name| state.window_rects.get(name).cloned().map(Into::into);
+    let w = i64::from(client.width);
+    let h = i64::from(client.height);
+    let (name, x, y, width, height) = match index {
+        0 => return guide_rect(client, saved("guide"), guide_height),
+        1 => ("debug", w - 664, 24, 640, 360),
+        2 => ("toast", w - 504, h - 144, 480, 120),
+        5 => ("slot", w - 644, 24, 620, 670),
+        _ => unreachable!("not a fixed panel"),
+    };
+    let rect = saved(name).unwrap_or(PhysicalRect {
+        x: (i64::from(client.x) + x).clamp(i32::MIN as i64, i32::MAX as i64) as i32,
+        y: (i64::from(client.y) + y).clamp(i32::MIN as i64, i32::MAX as i64) as i32,
+        width,
+        height,
+    });
+    clamp_into(rect, client)
 }
 
 fn load_slots(home: &Path) -> Result<BTreeMap<u8, Loaded<SlotState>>> {
@@ -121,13 +122,19 @@ fn restore_startup_session(
     pack: Arc<DataPack>,
     guide: Guide,
     settings: &Settings,
-) -> Result<(Loaded<AppState>, Session)> {
+) -> Result<(RuntimeAppState, Session)> {
     let mut app_state = load_or_default::<AppState>(app_state_path);
     let bank = restore_slot_bank(home, app_state.value.active_slot, &pack, &guide)?;
     let session =
         Session::new(pack, guide, bank, settings).map_err(|notice| anyhow::anyhow!(notice.text))?;
     app_state.value.active_slot = session.active_slot();
-    Ok((app_state, session))
+    Ok((
+        RuntimeAppState {
+            saved: app_state,
+            guide_open: true,
+        },
+        session,
+    ))
 }
 
 fn enqueue_slots(
@@ -292,11 +299,64 @@ fn copy_notice_pump(
         }
     })
 }
+/// Only `saved` is restored and written to app.json. Visibility starts afresh.
+struct RuntimeAppState {
+    saved: Loaded<AppState>,
+    guide_open: bool,
+}
+
+impl RuntimeAppState {
+    /// Consume guide toggles here; only current action events may reach other commands.
+    fn next_menu_input(
+        &mut self,
+        input: &async_channel::Receiver<MenuInput>,
+        attached: bool,
+        epoch: &omni::ForegroundEpoch,
+        foreground: impl Fn() -> bool,
+    ) -> Option<MenuInput> {
+        while let Ok(event) = input.try_recv() {
+            if let MenuInput::Hook {
+                event: HookEvent::Action(action),
+                generation,
+            } = &event
+            {
+                if !attached || !epoch.accepts(*generation) || !foreground() {
+                    continue;
+                }
+                if action.key == ActionKey::ToggleGuide {
+                    if action.phase == ActionPhase::Press {
+                        self.guide_open = !self.guide_open;
+                    }
+                    continue;
+                }
+            }
+            return Some(event);
+        }
+        None
+    }
+
+    fn enqueue_shutdown(
+        &mut self,
+        session: &mut Session,
+        home: &Path,
+        app_file: &Path,
+        queue: &SaveQueue,
+        tracker: &mut SaveTracker,
+    ) -> Option<u64> {
+        enqueue_slots(session, home, queue, tracker, true);
+        self.saved.value.active_slot = session.active_slot();
+        self.saved
+            .writable
+            .then(|| queue.request(app_file.to_owned(), to_json_bytes(&self.saved.value)))
+    }
+}
+
 /// HWND order: guide, debug, toast, search, calibration, slots, regex.
 #[allow(clippy::too_many_arguments)] // The inputs are the attachment and each panel's flags.
 pub fn panel_visibility(
     attached: bool,
     foreground: bool,
+    guide_open: bool,
     debug: bool,
     nonempty: bool,
     menu_open: bool,
@@ -306,7 +366,7 @@ pub fn panel_visibility(
 ) -> [bool; 7] {
     let visible = attached && foreground;
     [
-        visible,
+        visible && guide_open,
         visible && debug,
         visible && nonempty,
         visible && menu_open && !slots_open,
@@ -535,7 +595,7 @@ pub fn run() -> Result<()> {
         guide,
         &settings,
     )?;
-    for notice in &app_state.notices {
+    for notice in &app_state.saved.notices {
         startup_notices.push(UiNotice::new(
             notice.file.to_string_lossy().into_owned(),
             notice.message.clone(),
@@ -544,7 +604,7 @@ pub fn run() -> Result<()> {
     let watch = match watch::spawn(WatchConfig {
         guide_dir: guide_dir.map(Path::to_path_buf),
         user_guide: dirs.user_guide.clone(),
-        pack_dir,
+        pack_dir: pack_dir.clone(),
         home: dirs.home.clone(),
         search_strings_file: dirs.search_strings_file.clone(),
         pack: Arc::clone(session.pack()),
@@ -571,6 +631,8 @@ pub fn run() -> Result<()> {
     );
     gpui_platform::application().run(move |cx| {
         cx.set_http_client(http_client);
+        fonts::install(&settings.ui, &pack_dir, cx);
+        cx.set_global(IconSet::load(&pack_dir));
         if let Err(error) = start(
             cx,
             dirs,
@@ -595,25 +657,26 @@ struct StartupFiles {
 struct Windows {
     hwnds: [Hwnd; 7],
     toast: WindowHandle<ToastView>,
+    guide_height: u32,
     menu_rect: PhysicalRect,
     regex_rect: PhysicalRect,
 }
 
 impl Windows {
-    fn place(&self, cx: &mut App, state: &AppState, client: PhysicalRect) {
-        for (index, rect) in [0, 1, 2, 5].into_iter().zip(panel_rects(state, client)) {
+    fn place(&self, cx: &mut App, state: &AppState, client: PhysicalRect, panels: &[usize]) {
+        for &index in panels {
+            let rect = panel_rect(state, client, index, self.guide_height);
             request_place(cx, self.hwnds[index], rect);
         }
     }
     // cx.spawn 전경 작업에서만 호출한다. hide가 줄인 크기를 표시 전에 복원한다.
-    // panel_rects/place는 물리 픽셀이므로 DPI 배율을 다시 곱하지 않는다.
+    // 배치는 물리 픽셀이므로 DPI 배율을 다시 곱하지 않는다.
     fn show_panel(&self, index: usize, state: &AppState, client: PhysicalRect, _scale: f32) {
         let rect = match index {
             3 => self.menu_rect,
             4 => client,
-            5 => panel_rects(state, client)[3],
             6 => self.regex_rect,
-            _ => panel_rects(state, client)[index],
+            _ => panel_rect(state, client, index, self.guide_height),
         };
         window::place(self.hwnds[index], rect);
         window::flush_deferred();
@@ -698,6 +761,7 @@ impl Attached {
 }
 
 enum MenuInput {
+    GuideHeight(u32),
     Capture {
         id: u64,
         result: CaptureResult,
@@ -1085,7 +1149,7 @@ fn start(
     dirs: AppDirs,
     settings: Settings,
     files: StartupFiles,
-    mut app_state: Loaded<AppState>,
+    mut app_state: RuntimeAppState,
     session: Session,
     startup_notices: Vec<UiNotice>,
 ) -> Result<()> {
@@ -1101,10 +1165,20 @@ fn start(
         width: 640,
         height: 360,
     };
-    let (_, guide_hwnd) =
-        open_overlay(cx, WindowMode::Interactive, initial, 1.0, false, |_, cx| {
-            GuidePanel::new(model.clone(), settings.timing.long_press_ms, cx)
-        })?;
+    let (menu_tx, menu_rx) = async_channel::unbounded();
+    let guide_tx = menu_tx.clone();
+    let mut guide_subscription = None;
+    let (_, guide_hwnd) = open_overlay(cx, WindowMode::Passive, initial, 1.0, false, |_, cx| {
+        // Subscribe before open_window's first layout.
+        guide_subscription = Some(cx.subscribe(
+            &cx.entity(),
+            move |_, _, event: &GuidePanelEvent, _| {
+                let GuidePanelEvent::ContentHeight(height) = *event;
+                let _ = guide_tx.try_send(MenuInput::GuideHeight(height));
+            },
+        ));
+        GuidePanel::new(model.clone(), cx)
+    })?;
     let (_, debug_hwnd) = open_overlay(cx, WindowMode::Passive, initial, 1.0, false, |_, cx| {
         DebugPanel::new(model.clone(), cx)
     })?;
@@ -1114,7 +1188,6 @@ fn start(
             toast_entity = Some(cx.entity());
             ToastView::new(model.clone(), cx)
         })?;
-    let (menu_tx, menu_rx) = async_channel::unbounded();
     let ui_tx = menu_tx.clone();
     let foreground_epoch = Rc::new(omni::ForegroundEpoch::default());
     let ui_epoch = foreground_epoch.clone();
@@ -1193,6 +1266,7 @@ fn start(
             regex_hwnd,
         ],
         toast,
+        guide_height: initial.height,
         menu_rect: initial,
         regex_rect: initial,
     };
@@ -1288,6 +1362,7 @@ fn start(
     cx.spawn(async move |cx| {
         // 구독과 저장 작업자의 수명은 앱 조정 작업에 묶는다.
         let _observer = observer;
+        let _guide_subscription = guide_subscription;
         let _menu_subscription = menu_subscription;
         let _calibrate_subscription = calibrate_subscription;
         let _slot_subscription = slot_subscription;
@@ -1315,6 +1390,7 @@ fn start(
         }
         log::info!("startup ready; waiting for game");
         loop {
+            let previous_guide_height = windows.guide_height;
             if let Some(current) = attached.as_ref().filter(|current| current.hook.is_none()) {
                 let foreground = game::foreground_pid() == Some(current.game.pid);
                 let changed = model.update(cx, |model, cx| {
@@ -1438,27 +1514,19 @@ fn start(
                 if let Some(task) = copy_task.take() {
                     task.await;
                 }
-                model.update(cx, |model, _| {
-                    if let Some(queue) = queue.borrow().as_ref() {
-                        enqueue_slots(
+                let app_file = dirs.state.join("app.json");
+                let queue = queue.borrow_mut().take();
+                let app_generation = queue.as_ref().and_then(|queue| {
+                    model.update(cx, |model, _| {
+                        app_state.enqueue_shutdown(
                             &mut model.session,
                             &dirs.home,
+                            &app_file,
                             queue,
                             &mut tracker.borrow_mut(),
-                            true,
-                        );
-                    }
-                    app_state.value.active_slot = model.session.active_slot();
-                });
-                let app_file = dirs.state.join("app.json");
-                let app_generation = if app_state.writable {
-                    queue.borrow().as_ref().map(|queue| {
-                        queue.request(app_file.clone(), to_json_bytes(&app_state.value))
+                        )
                     })
-                } else {
-                    None
-                };
-                let queue = queue.borrow_mut().take();
+                });
                 cx.background_executor()
                     .spawn(async move {
                         if let Some(queue) = queue {
@@ -1569,7 +1637,9 @@ fn start(
                                 cx.update(|cx| request_place(cx, calibrate_hwnd, rect));
                             }
                         }
-                        cx.update(|cx| windows.place(cx, &app_state.value, rect));
+                        cx.update(|cx| {
+                            windows.place(cx, &app_state.saved.value, rect, &[0, 1, 2, 5])
+                        });
                         if menu_state.regex.is_some() {
                             windows.regex_rect = menu_rect(rect);
                             if shown[6] {
@@ -1716,10 +1786,19 @@ fn start(
                     calibration_context = None;
                     calibrate.update(cx, |view, cx| view.clear(cx));
                 }
-                let Ok(event) = menu_rx.try_recv() else {
+                let Some(event) = app_state.next_menu_input(
+                    &menu_rx,
+                    attached.is_some(),
+                    &foreground_epoch,
+                    || model.read_with(cx, |model, _| model.debug.game_foreground),
+                ) else {
                     break;
                 };
                 let effect = match event {
+                    MenuInput::GuideHeight(height) => {
+                        windows.guide_height = height;
+                        continue;
+                    }
                     MenuInput::SlotImport { token, result } => {
                         let stamp = saved_at(SystemTime::now());
                         let result = model.update(cx, |model, cx| {
@@ -1814,11 +1893,8 @@ fn start(
                     }
                     MenuInput::Hook {
                         event: HookEvent::Action(action),
-                        generation,
-                    } if attached.is_some()
-                        && foreground_epoch.accepts(generation)
-                        && model.read_with(cx, |model, _| model.debug.game_foreground) =>
-                    {
+                        ..
+                    } => {
                         let effect = omni::on_hook_event(
                             &mut menu_state,
                             &mut paste_state,
@@ -2046,7 +2122,12 @@ fn start(
                                             current.scale =
                                                 captured.as_ref().expect("검사한 캡처 맥락").scale;
                                             cx.update(|cx| {
-                                                windows.place(cx, &app_state.value, current.rect)
+                                                windows.place(
+                                                    cx,
+                                                    &app_state.saved.value,
+                                                    current.rect,
+                                                    &[0, 1, 2, 5],
+                                                )
                                             });
                                             calibrate.update(cx, |view, cx| {
                                                 view.set_image(image, &search, cx)
@@ -2210,6 +2291,7 @@ fn start(
             let desired = panel_visibility(
                 attached.is_some(),
                 foreground,
+                app_state.guide_open,
                 debug,
                 nonempty,
                 menu_state.open.is_some(),
@@ -2217,6 +2299,13 @@ fn start(
                 slots.borrow().is_open(),
                 menu_state.regex.is_some(),
             );
+            if desired[0]
+                && shown[0]
+                && previous_guide_height != windows.guide_height
+                && let Some(current) = &attached
+            {
+                cx.update(|cx| windows.place(cx, &app_state.saved.value, current.rect, &[0]));
+            }
             // 편집 화면 위에서도 알림을 읽을 수 있도록 알림을 마지막에 올린다.
             let raise_toast = desired[2] && [4, 5, 6].into_iter().any(|i| desired[i] && !shown[i]);
             for index in [0, 1, 3, 4, 5, 6, 2] {
@@ -2228,7 +2317,7 @@ fn start(
                     let current = attached
                         .as_ref()
                         .expect("visible panels require attachment");
-                    windows.show_panel(index, &app_state.value, current.rect, current.scale);
+                    windows.show_panel(index, &app_state.saved.value, current.rect, current.scale);
                 } else {
                     window::hide(windows.hwnds[index]);
                     if index == 6 {
@@ -2354,6 +2443,152 @@ mod tests {
         let (_tx, rx) = async_channel::unbounded();
         let (hook, _) = connect_hook(Ok((RecordingHook::default(), rx)), session).unwrap();
         hook
+    }
+
+    #[test]
+    fn hidden_guide_keeps_log_progress() {
+        use exile_core::input::Action;
+        use gpui::TestAppContext;
+        let key = |phase| {
+            HookEvent::Action(Action {
+                key: ActionKey::ToggleGuide,
+                phase,
+            })
+        };
+        let (pack, guide) = app_fixtures();
+        let home = std::env::temp_dir().join(format!("guide-toggle-{}", std::process::id()));
+        let path = home.join("state/app.json");
+        let restore = || {
+            restore_startup_session(
+                &home,
+                &path,
+                pack.clone(),
+                guide.clone(),
+                &Settings::default(),
+            )
+            .unwrap()
+        };
+        let (mut state, session) = restore();
+        let mut cx = TestAppContext::single();
+        let model = cx.new(|_| SessionModel {
+            session,
+            debug: DebugState::default(),
+            force_redraw: false,
+        });
+        let slots = cx.new(|cx| SlotScreen::new(model.clone(), cx));
+        let (hooks, hook_rx) = async_channel::unbounded();
+        let (menus, menu_rx) = async_channel::unbounded();
+        let (logs, log_rx) = async_channel::unbounded();
+        let (notices, _notices_rx) = async_channel::unbounded();
+        let (worker, _outcomes) = PasteWorker::start(Win32Backend, 0);
+        let epoch = Rc::new(omni::ForegroundEpoch::default());
+        let _hook_task = cx.update(|cx| {
+            hook_pump(
+                cx,
+                model.clone(),
+                hook_rx,
+                menus.clone(),
+                Rc::new(worker),
+                epoch.clone(),
+                slots,
+            )
+        });
+        let _log_task = cx.update(|cx| {
+            log_pump(
+                cx,
+                model.clone(),
+                log_rx,
+                notices,
+                Weak::<HookHandle>::new(),
+            )
+        });
+        let observe = |state: &mut RuntimeAppState| {
+            cx.run_until_parked();
+            let foreground = model.read_with(&cx, |m, _| m.debug.game_foreground);
+            while state
+                .next_menu_input(&menu_rx, true, &epoch, || foreground)
+                .is_some()
+            {}
+            let visible = panel_visibility(
+                true,
+                foreground,
+                state.guide_open,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+            );
+            visible[0].then(|| model.read_with(&cx, |m, _| m.session.displayed().step_id))
+        };
+        hooks.try_send(HookEvent::Foreground(true)).unwrap();
+        assert_eq!(observe(&mut state).as_deref(), Some("a1-001"));
+        menus
+            .try_send(MenuInput::Hook {
+                event: key(ActionPhase::Press),
+                generation: epoch.current().wrapping_sub(1),
+            })
+            .unwrap();
+        assert_eq!(
+            observe(&mut state).as_deref(),
+            Some("a1-001"),
+            "stale press must not hide"
+        );
+        hooks.try_send(key(ActionPhase::Press)).unwrap();
+        assert_eq!(observe(&mut state), None);
+        hooks.try_send(key(ActionPhase::Release)).unwrap();
+        assert_eq!(observe(&mut state), None);
+        logs.try_send(LogMessage::Event(LogEvent::AreaGenerated {
+            area: "1_1_town".into(),
+            level: 1,
+        }))
+        .unwrap();
+        assert_eq!(observe(&mut state), None);
+        hooks.try_send(key(ActionPhase::Press)).unwrap();
+        assert_eq!(observe(&mut state).as_deref(), Some("a1-003"));
+        hooks.try_send(key(ActionPhase::Press)).unwrap();
+        assert_eq!(observe(&mut state), None);
+        drop((hooks, logs));
+        cx.run_until_parked();
+
+        let (done, done_rx) = async_channel::unbounded();
+        let queue = SaveQueue::start(done);
+        cx.update(|cx| {
+            model.update(cx, |m, _| {
+                state.enqueue_shutdown(
+                    &mut m.session,
+                    &home,
+                    &path,
+                    &queue,
+                    &mut SaveTracker::default(),
+                )
+            })
+        });
+        queue.shutdown();
+        while let Ok(done) = done_rx.try_recv() {
+            done.result.unwrap();
+        }
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            to_json_bytes(&AppState::default())
+        );
+        let (fresh, resumed) = restore();
+        assert!(
+            panel_visibility(
+                true,
+                true,
+                fresh.guide_open,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            )[0]
+        );
+        assert_eq!(resumed.displayed().step_id, "a1-003");
+        std::fs::remove_dir_all(home).unwrap();
     }
 
     #[test]
@@ -2549,7 +2784,7 @@ mod tests {
         let (app_state, mut session) =
             restore_startup_session(&home, &app_state_path, pack, guide, &Settings::default())
                 .unwrap();
-        assert_eq!(app_state.value.active_slot, 3);
+        assert_eq!(app_state.saved.value.active_slot, 3);
         assert_eq!(session.active_slot(), 3);
         for (number, state) in &slots {
             assert_eq!(session.slot_state(*number).unwrap(), state);
@@ -2855,18 +3090,18 @@ mod tests {
     #[test]
     fn calibrate_requires_attachment_and_foreground() {
         assert_eq!(
-            panel_visibility(false, true, false, false, false, true, false, false),
+            panel_visibility(false, true, true, false, false, false, true, false, false),
             [false; 7]
         );
         assert_eq!(
-            panel_visibility(true, false, false, false, false, true, false, false),
+            panel_visibility(true, false, true, false, false, false, true, false, false),
             [false; 7]
         );
         assert_eq!(
-            panel_visibility(true, true, false, false, false, true, false, false),
+            panel_visibility(true, true, true, false, false, false, true, false, false),
             [true, false, false, false, true, false, false]
         );
-        assert!(!panel_visibility(true, true, false, false, false, false, false, false)[4]);
+        assert!(!panel_visibility(true, true, true, false, false, false, false, false, false)[4]);
     }
 
     #[test]
@@ -2966,19 +3201,19 @@ mod tests {
     #[test]
     fn menu_requires_attachment_and_foreground() {
         assert_eq!(
-            panel_visibility(false, true, true, true, true, false, false, false),
+            panel_visibility(false, true, true, true, true, true, false, false, false),
             [false; 7]
         );
         assert_eq!(
-            panel_visibility(true, false, true, true, true, false, false, false),
+            panel_visibility(true, false, true, true, true, true, false, false, false),
             [false; 7]
         );
         assert_eq!(
-            panel_visibility(true, true, false, false, true, false, false, false),
+            panel_visibility(true, true, true, false, false, true, false, false, false),
             [true, false, false, true, false, false, false]
         );
         assert_eq!(
-            panel_visibility(true, true, false, false, false, false, false, false),
+            panel_visibility(true, true, true, false, false, false, false, false, false),
             [true, false, false, false, false, false, false]
         );
     }
@@ -3037,7 +3272,7 @@ mod tests {
         ] {
             assert_eq!(
                 panel_visibility(
-                    attached, foreground, debug, nonempty, false, false, false, false
+                    attached, foreground, true, debug, nonempty, false, false, false, false
                 ),
                 expected,
                 "attached={attached} foreground={foreground} debug={debug} nonempty={nonempty}"
@@ -3053,12 +3288,12 @@ mod tests {
             width: 1200,
             height: 800,
         };
-        let rects = panel_rects(&AppState::default(), client);
+        let rects = [0, 1, 2, 5].map(|i| panel_rect(&AppState::default(), client, i, 240));
         assert_eq!(
             rects[0],
             PhysicalRect {
-                x: 124,
-                y: 736,
+                x: 380,
+                y: 744,
                 width: 640,
                 height: 240
             }
@@ -3087,7 +3322,7 @@ mod tests {
             width: 320,
             height: 200,
         };
-        for rect in panel_rects(&AppState::default(), tiny) {
+        for rect in [0, 1, 2, 5].map(|i| panel_rect(&AppState::default(), tiny, i, 240)) {
             assert!(rect.x >= tiny.x && rect.y >= tiny.y);
             assert!(rect.x + rect.width as i32 <= tiny.x + tiny.width as i32);
             assert!(rect.y + rect.height as i32 <= tiny.y + tiny.height as i32);
@@ -3112,7 +3347,7 @@ mod tests {
             width: 500,
             height: 400,
         };
-        assert_eq!(panel_rects(&state, client)[0], client);
+        assert_eq!(panel_rect(&state, client, 0, 1000), client);
         assert_eq!(state.window_rects["guide"].x, 50);
     }
 

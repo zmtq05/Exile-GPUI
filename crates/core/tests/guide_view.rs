@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use exile_core::datapack::DataPack;
 use exile_core::guide::conditions::Conditions;
 use exile_core::guide::parse_file;
-use exile_core::guide::placeholder::{Piece, TemplateError, parse_template, render};
+use exile_core::guide::placeholder::{Piece, TemplateError, parse_template, render_spans};
 use exile_core::guide::suggest::suggest;
 use exile_core::guide::view::{Guide, guide_files_in, read_guide_files, visible_steps};
 
@@ -65,7 +65,13 @@ fn render_applies_particle() {
         ("Kill {boss}", "Kill 힐록"),
     ] {
         let pieces = parse_template(text).unwrap();
-        assert_eq!(render(&pieces, &refs, &pack.names), expected);
+        assert_eq!(
+            render_spans(&pieces, &refs, &pack)
+                .into_iter()
+                .map(|s| s.text)
+                .collect::<String>(),
+            expected
+        );
     }
 }
 
@@ -78,7 +84,13 @@ fn missing_name_keeps_slot_without_particle() {
         BTreeMap::from([("boss".to_owned(), "monster:missing".to_owned())]),
         BTreeMap::from([("boss".to_owned(), "invalid".to_owned())]),
     ] {
-        assert_eq!(render(&pieces, &refs, &pack.names), "{boss} 처치");
+        assert_eq!(
+            render_spans(&pieces, &refs, &pack)
+                .into_iter()
+                .map(|s| s.text)
+                .collect::<String>(),
+            "{boss} 처치"
+        );
     }
 }
 

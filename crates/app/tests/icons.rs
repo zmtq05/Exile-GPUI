@@ -1,9 +1,5 @@
-use exile_app::ui::{
-    icons::{icon, tray_rgba},
-    theme,
-};
-use exile_core::guide::Icon;
-use gpui::IntoElement;
+use exile_app::ui::{fonts::resolve_theme, icon_set::IconSet, icons::tray_rgba};
+use exile_core::{guide::LineIcon, settings::Ui};
 
 #[test]
 fn tray_icon_shape() {
@@ -24,25 +20,43 @@ fn tray_icon_shape() {
 }
 
 #[test]
-fn all_guide_icons_are_elements_at_scaled_size() {
-    for kind in [
-        Icon::Waypoint,
-        Icon::Portal,
-        Icon::Town,
-        Icon::Quest,
-        Icon::Logout,
-        Icon::Trial,
-        Icon::Crafting,
-        Icon::Dir0,
-        Icon::Dir1,
-        Icon::Dir2,
-        Icon::Dir3,
-        Icon::Dir4,
-        Icon::Dir5,
-        Icon::Dir6,
-        Icon::Dir7,
-    ] {
-        let _ = icon(kind, theme::px(24.0, 1.5), theme::TEXT).into_element();
-    }
-    assert_eq!(theme::px(24.0, 1.5), gpui::px(16.0));
+fn missing_asset_does_not_remove_other_icons() {
+    let dir = std::env::temp_dir().join(format!("guide-icons-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("icons")).unwrap();
+    image::RgbaImage::new(2, 2)
+        .save(dir.join("icons/portal.png"))
+        .unwrap();
+    let set = IconSet::load(&dir);
+    assert!(set.image(LineIcon::Portal, gpui::px(26.)).is_some());
+    assert!(set.image(LineIcon::Kill, gpui::px(26.)).is_none());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn installed_game_font_precedes_pack_and_custom_choice_is_independent() {
+    let dir = std::env::temp_dir().join(format!("guide-fonts-{}", std::process::id()));
+    let path = dir.join("fonts/spoqahansansneo-regular-poe.ttf");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let ui = Ui::default();
+    let theme = resolve_theme(&ui, &dir, &[], |_| {
+        panic!("missing asset must not register")
+    });
+    assert_eq!(theme.font_family.as_ref(), "Malgun Gothic");
+    std::fs::write(path, b"test font bytes").unwrap();
+    let theme = resolve_theme(&ui, &dir, std::slice::from_ref(&ui.font_family), |_| {
+        panic!("duplicate registration")
+    });
+    assert_eq!(theme.font_family.as_ref(), "Spoqa Han Sans Neo");
+    let theme = resolve_theme(&ui, &dir, &[], |data| data == b"test font bytes");
+    assert_eq!(theme.font_family.as_ref(), "Spoqa Han Sans Neo");
+    let theme = resolve_theme(&ui, &dir, &[], |_| false);
+    assert_eq!(theme.font_family.as_ref(), "Malgun Gothic");
+    let custom = Ui {
+        font_family: "Custom".into(),
+        font_size: 28,
+    };
+    let theme = resolve_theme(&custom, &dir, &["Custom".into()], |_| false);
+    assert_eq!(theme.font_family.as_ref(), "Custom");
+    assert_eq!(theme.px(24., 1.5), gpui::px(32.));
+    std::fs::remove_dir_all(dir).unwrap();
 }

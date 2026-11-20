@@ -17,6 +17,37 @@ thread_local! {
     static FLUSH_SCHEDULED: Cell<bool> = const { Cell::new(false) };
 }
 
+/// Keep the guide's bottom edge fixed as its wrapped content changes height.
+pub fn guide_rect(
+    client: PhysicalRect,
+    saved: Option<PhysicalRect>,
+    content_height: u32,
+) -> PhysicalRect {
+    let top = i64::from(client.y);
+    let bottom = top + i64::from(client.height);
+    let width = saved.map_or(640, |r| r.width).min(client.width);
+    let x = saved.map_or(
+        i64::from(client.x) + i64::from(client.width - width) / 2,
+        |r| i64::from(r.x),
+    );
+    let anchor = saved
+        .map_or(bottom - (i64::from(client.height) + 25) / 50, |r| {
+            i64::from(r.y) + i64::from(r.height)
+        })
+        .clamp((top + 1).min(bottom), bottom);
+    let height = content_height.min((anchor - top) as u32);
+    PhysicalRect {
+        x: x.clamp(
+            i64::from(client.x),
+            i64::from(client.x) + i64::from(client.width - width),
+        )
+        .min(i64::from(i32::MAX)) as i32,
+        y: (anchor - i64::from(height)).min(i64::from(i32::MAX)) as i32,
+        width,
+        height,
+    }
+}
+
 /// 창의 Win32 `HWND`.
 fn hwnd_of(window: &Window) -> Result<Hwnd> {
     // `Window::window_handle`(GPUI 핸들)이 가려서 트레이트 메서드를 명시해서 부른다.

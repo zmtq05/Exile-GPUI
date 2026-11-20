@@ -9,10 +9,10 @@ use std::{
 
 use exile_core::{
     acquire::{BuildPlan, Source},
-    datapack::DataPack,
+    datapack::{DataPack, GemColor},
     guide::{
-        Conditions, Guide, Icon, Particle, VisibleStep, page, parse_template, particle, render,
-        visible_steps,
+        Conditions, Guide, LineIcon, Span, SpanKind, VisibleStep, line_icons, page, parse_template,
+        purchase_marker, render_spans, visible_steps,
     },
     ids::{AreaId, GemId, StepId},
     input::{Action, ActionKey, ActionPhase},
@@ -69,16 +69,19 @@ impl UiNotice {
     }
 
     pub(crate) fn empty_acquisition_view() -> Self {
-        Self::new("acquire-update", "현재 조건에 보이는 가이드 단계가 없습니다")
+        Self::new(
+            "acquire-update",
+            "현재 조건에 보이는 가이드 단계가 없습니다",
+        )
     }
 }
 
-/// 표시 페이지의 한 단계.
+/// 표시 줄. 구매 안내 줄은 실제 단계나 진행 위치를 추가하지 않는다.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DisplayedLine {
-    pub text: String,
-    pub sub: Vec<String>,
-    pub icons: Vec<Icon>,
+    pub text: Vec<Span>,
+    pub sub: Vec<Vec<Span>>,
+    pub icons: Vec<LineIcon>,
     pub skipped: bool,
 }
 
@@ -106,6 +109,7 @@ pub struct Session {
     bank: SlotBank,
     view_generation: u64,
     lookahead: usize,
+    omni_label: String,
     patch: PatchState,
     notices: Vec<UiNotice>,
     off_route: Option<AreaId>,
@@ -122,7 +126,11 @@ impl Session {
     ) -> Result<Session, UiNotice> {
         for runtime in bank.entries.values() {
             if visible_steps(&guide, &runtime.state.conditions, runtime.build.as_ref()).is_empty()
-                && !RuntimeSlot::can_restore_empty_view(&runtime.state, &guide, runtime.build.as_ref())
+                && !RuntimeSlot::can_restore_empty_view(
+                    &runtime.state,
+                    &guide,
+                    runtime.build.as_ref(),
+                )
             {
                 return Err(UiNotice::new(
                     "empty-guide",
@@ -137,6 +145,7 @@ impl Session {
             bank,
             view_generation: 1,
             lookahead: settings.progress.lookahead_steps as usize,
+            omni_label: settings.hotkeys.omni.label(),
             patch: PatchState::Unknown,
             notices,
             off_route: None,
@@ -715,58 +724,91 @@ impl Session {
             &runtime.state.conditions,
             runtime.build.as_ref(),
         );
-        let steps = &view[Self::display_range(&view, &runtime.progress.display.step)];
+        let range = Self::display_range(&view, &runtime.progress.display.step);
+        let steps = &view[range.clone()];
         let first = steps.first();
-        let lines = steps
-            .iter()
-            .map(|visible| {
-                let step = visible.step;
-                let render = |text: &str| {
-                    render(
-                        &parse_template(text).expect("session guide templates must be validated"),
-                        &step.refs,
-                        &self.pack.names,
-                    )
-                };
-                let mut sub: Vec<_> = step.sub.iter().map(|text| render(text)).collect();
-                sub.extend(visible.acquisition_lines().filter_map(|line| {
-                    let gem = self
-                        .pack
-                        .names
-                        .gems
-                        .get(&line.gem)
-                        .map_or(line.gem.as_str(), |name| name.ko.as_str());
-                    match line.source {
-                        Source::Quest => Some(format!("보상 선택: {gem}")),
-                        Source::Vendor => {
-                            let npc = self
-                                .pack
-                                .names
-                                .npcs
-                                .get(&line.npc)
-                                .map_or(line.npc.as_str(), |name| name.ko.as_str());
-                            let particle = particle::choose(gem, Particle::Eul);
-                            let vendor = self
-                                .pack
-                                .vendor
-                                .as_ref()
-                                .expect("vendor lines require vendor data");
-                            Some(format!(
-                                "{npc}에게서 {gem}{particle} 구매 (출처: {} · {})",
-                                vendor.source, vendor.license
-                            ))
+        let marker = first.and_then(|first| {
+            purchase_marker(
+                &view,
+                runtime.build.as_ref()?,
+                &self.pack.names.areas,
+                first.act,
+            )
+        });
+        let mut lines = Vec::with_capacity(
+            range.len() + usize::from(marker.is_some_and(|i| range.contains(&i))),
+        );
+        for (index, visible) in range.zip(steps) {
+            let step = visible.step;
+            let parse = |text: &str| parse_template(text).expect("validated guide template");
+            let pieces = parse(&step.text);
+            let mut text = render_spans(&pieces, &step.refs, &self.pack);
+            for (n, line) in visible
+                .acquisition_lines()
+                .filter(|l| l.source == Source::Quest)
+                .enumerate()
+            {
+                let name = self
+                    .pack
+                    .names
+                    .gems
+                    .get(&line.gem)
+                    .map_or(line.gem.as_str(), |name| name.ko.as_str());
+                let color = self
+                    .pack
+                    .gems
+                    .get(&line.gem)
+                    .map_or(GemColor::White, |gem| gem.color);
+                text.push(Span {
+                    kind: SpanKind::Plain,
+                    text: if n == 0 { " → " } else { ", " }.into(),
+                });
+                text.push(Span {
+                    kind: SpanKind::Gem(color),
+                    text: name.into(),
+                });
+            }
+            let sub = step
+                .sub
+                .iter()
+                .map(|sub| {
+                    let mut spans = render_spans(&parse(sub), &step.refs, &self.pack);
+                    for span in &mut spans {
+                        if span.kind == SpanKind::Plain {
+                            span.kind = SpanKind::Muted;
                         }
-                        Source::Unknown => None,
                     }
-                }));
-                DisplayedLine {
-                    text: render(&step.text),
-                    sub,
-                    icons: step.icons.clone(),
-                    skipped: visible.skipped,
-                }
-            })
-            .collect();
+                    spans
+                })
+                .collect();
+            lines.push(DisplayedLine {
+                text,
+                sub,
+                icons: line_icons(step, &pieces),
+                skipped: visible.skipped,
+            });
+            if marker == Some(index) {
+                lines.push(DisplayedLine {
+                    text: vec![
+                        Span {
+                            kind: SpanKind::Buy,
+                            text: "젬 구매".into(),
+                        },
+                        Span {
+                            kind: SpanKind::Key,
+                            text: self.omni_label.clone(),
+                        },
+                        Span {
+                            kind: SpanKind::Muted,
+                            text: "길게".into(),
+                        },
+                    ],
+                    sub: Vec::new(),
+                    icons: vec![LineIcon::Buy],
+                    skipped: false,
+                });
+            }
+        }
         DisplayedStep {
             act: first.map_or(runtime.progress.display.act, |visible| visible.act),
             step_id: first

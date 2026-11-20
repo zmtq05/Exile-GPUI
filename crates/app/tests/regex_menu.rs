@@ -84,8 +84,9 @@ fn regex_menu_uses_displayed_act_not_last_area() {
     assert_eq!(request.text, "^(Kinetic.Bolt)$");
     assert!(menu.regex.is_none());
     let other_act = RegexMenuState::for_plan(3, session.active_plan().unwrap(), &pack, 17).unwrap();
-    assert!(other_act.gems.is_empty());
-    assert!(other_act.patterns.is_empty());
+    // The unacquired act 1 purchase is also sold in act 3.
+    assert_eq!(other_act.gems, [GemId::from(KINETIC_BOLT)]);
+    assert_eq!(other_act.patterns, ["^(Kinetic.Bolt)$"]);
     assert_eq!(other_act.generation, 17);
 }
 
@@ -204,23 +205,23 @@ fn reload_and_slot_switch_cancel_pending_wheel() {
 #[test]
 fn seven_window_visibility_is_complete() {
     assert_eq!(
-        panel_visibility(false, true, true, true, true, true, true, true),
+        panel_visibility(false, true, true, true, true, true, true, true, true),
         [false; 7]
     );
     assert_eq!(
-        panel_visibility(true, false, true, true, true, true, true, true),
+        panel_visibility(true, false, true, true, true, true, true, true, true),
         [false; 7]
     );
     assert_eq!(
-        panel_visibility(true, true, true, true, false, false, false, true),
+        panel_visibility(true, true, true, true, true, false, false, false, true),
         [true, true, true, false, false, false, true],
     );
     assert_eq!(
-        panel_visibility(true, true, true, true, true, true, false, false),
+        panel_visibility(true, true, true, true, true, true, true, false, false),
         [true, true, true, true, true, false, false],
     );
     assert_eq!(
-        panel_visibility(true, true, false, false, false, false, true, false),
+        panel_visibility(true, true, true, false, false, false, false, true, false),
         [true, false, false, false, false, true, false],
     );
 }

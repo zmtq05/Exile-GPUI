@@ -1,43 +1,231 @@
-//! 크기는 물리 픽셀이다. 렌더링 직전에 `px`로 논리 픽셀로 바꾼다.
-use gpui::Rgba;
+//! 공통 표현. 글꼴·여백·행은 글자 크기에 비례하고 테두리와 모서리는 물리 크기가 고정된다.
+use exile_core::{
+    datapack::GemColor,
+    guide::{Span, SpanKind},
+};
+use gpui::{
+    Div, FontWeight, Global, HighlightStyle, Pixels, Rgba, SharedString, StyledText, div,
+    prelude::*,
+};
+
+const fn color(hex: u32) -> Rgba {
+    Rgba {
+        r: ((hex >> 16) & 0xff) as f32 / 255.,
+        g: ((hex >> 8) & 0xff) as f32 / 255.,
+        b: (hex & 0xff) as f32 / 255.,
+        a: 1.,
+    }
+}
 
 pub const BACKGROUND: Rgba = Rgba {
-    r: 22.0 / 255.0,
-    g: 22.0 / 255.0,
-    b: 22.0 / 255.0,
     a: 0.92,
+    ..color(0x161616)
 };
-pub const BORDER: Rgba = Rgba {
-    r: 90.0 / 255.0,
-    g: 90.0 / 255.0,
-    b: 90.0 / 255.0,
-    a: 1.0,
-};
-pub const TEXT: Rgba = Rgba {
-    r: 240.0 / 255.0,
-    g: 240.0 / 255.0,
-    b: 240.0 / 255.0,
-    a: 1.0,
-};
-pub const MUTED_TEXT: Rgba = Rgba {
-    r: 160.0 / 255.0,
-    g: 160.0 / 255.0,
-    b: 160.0 / 255.0,
-    a: 1.0,
-};
-pub const ACCENT: Rgba = Rgba {
-    r: 1.0,
-    g: 204.0 / 255.0,
-    b: 102.0 / 255.0,
-    a: 1.0,
-};
+pub const BORDER: Rgba = color(0x8A8A8A);
+pub const BUTTON_BORDER: Rgba = color(0x6A6A6A);
+pub const TEXT: Rgba = color(0xE6E6E6);
+pub const MUTED_TEXT: Rgba = color(0x999999);
+pub const ACCENT: Rgba = color(0xB2A248);
+pub const ACCENT_TEXT: Rgba = color(0xE8E1B7);
+pub const WARNING: Rgba = color(0xFFCC66);
 pub const FONT_FAMILY: &str = "Malgun Gothic";
-pub const FONT_SIZE: f32 = 14.0;
-pub const BUTTON_HEIGHT: f32 = 28.0;
-pub const PADDING: f32 = 12.0;
-pub const GAP: f32 = 8.0;
-pub const BORDER_WIDTH: f32 = 1.0;
+pub const FONT_SIZE: f32 = 14.;
+pub const BUTTON_HEIGHT: f32 = 28.;
+pub const PADDING: f32 = 12.;
+pub const GAP: f32 = 8.;
+pub const BORDER_WIDTH: f32 = 1.;
+
+pub struct Theme {
+    pub font_family: SharedString,
+    pub font_size: u8,
+}
+
+impl Global for Theme {}
+
+impl Theme {
+    pub fn px(&self, base: f32, scale: f32) -> Pixels {
+        px(base * f32::from(self.font_size) / FONT_SIZE, scale)
+    }
+}
 
 pub fn px(physical: f32, scale: f32) -> gpui::Pixels {
     gpui::px(exile_core::geometry::physical_to_logical(physical, scale))
+}
+
+pub fn span_color(kind: SpanKind) -> Rgba {
+    match kind {
+        SpanKind::Plain | SpanKind::Key | SpanKind::Gem(GemColor::White) => TEXT,
+        SpanKind::Muted => MUTED_TEXT,
+        SpanKind::Area => color(0xE7C06A),
+        SpanKind::Quest => color(0xFFD23F),
+        SpanKind::Npc => color(0xF2F2F2),
+        SpanKind::Monster => color(0xFF8A5C),
+        SpanKind::Buy => color(0xD24DFF),
+        SpanKind::Gem(GemColor::Str) => color(0xE5483A),
+        SpanKind::Gem(GemColor::Dex) => color(0x4FD04F),
+        SpanKind::Gem(GemColor::Int) => color(0x6C9CFF),
+    }
+}
+
+/// No fixed height: callers choose an intrinsic body or a full-window panel.
+pub fn panel(theme: &Theme, scale: f32) -> Div {
+    padded(panel_frame(theme, scale), theme, scale)
+}
+
+pub(super) fn padded(content: Div, theme: &Theme, scale: f32) -> Div {
+    content.px(theme.px(10., scale)).py(theme.px(8., scale))
+}
+
+/// Keep chrome outside the guide's clipping viewport.
+pub(super) fn panel_frame(theme: &Theme, scale: f32) -> Div {
+    div()
+        .relative()
+        .flex()
+        .flex_col()
+        .gap(theme.px(6., scale))
+        .bg(BACKGROUND)
+        .rounded(px(3., scale))
+        .border(px(BORDER_WIDTH, scale))
+        .border_color(BORDER)
+        .font_family(theme.font_family.clone())
+        .text_size(theme.px(FONT_SIZE, scale))
+        .line_height(theme.px(FONT_SIZE * 1.35, scale))
+        .text_color(TEXT)
+}
+
+pub fn title_row() -> Div {
+    div()
+        .flex_shrink_0()
+        .font_weight(FontWeight::BOLD)
+        .text_color(span_color(SpanKind::Npc))
+        .child("설정")
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ButtonKind {
+    Normal,
+    Primary,
+    Disabled,
+}
+
+pub fn button(label: impl Into<SharedString>, kind: ButtonKind, theme: &Theme, scale: f32) -> Div {
+    let (border, text) = match kind {
+        ButtonKind::Normal => (BUTTON_BORDER, TEXT),
+        ButtonKind::Primary => (ACCENT, ACCENT_TEXT),
+        ButtonKind::Disabled => (color(0x3A3A3A), color(0x666666)),
+    };
+    div()
+        .flex()
+        .items_center()
+        .justify_center()
+        .flex_shrink_0()
+        .h(theme.px(BUTTON_HEIGHT, scale))
+        .px(theme.px(11., scale))
+        .border(px(BORDER_WIDTH, scale))
+        .border_color(border)
+        .text_color(text)
+        .child(label.into())
+}
+
+pub fn selectable(selected: bool, theme: &Theme, scale: f32) -> Div {
+    div()
+        .px(theme.px(6., scale))
+        .py(theme.px(2., scale))
+        .border(px(BORDER_WIDTH, scale))
+        .border_color(gpui::transparent_black())
+        .when(selected, |row| {
+            row.border_color(ACCENT).text_color(ACCENT_TEXT)
+        })
+}
+
+pub fn checkbox(checked: bool, theme: &Theme, scale: f32) -> Div {
+    div()
+        .size(theme.px(12., scale))
+        .flex_shrink_0()
+        .border(px(BORDER_WIDTH, scale))
+        .border_color(BORDER)
+        .when(checked, |square| square.bg(ACCENT).border_color(ACCENT))
+}
+
+pub fn close_button(theme: &Theme, scale: f32) -> Div {
+    let border = px(BORDER_WIDTH, scale);
+    div()
+        .absolute()
+        .top(-border)
+        .right(-border)
+        .size(theme.px(18., scale))
+        .flex()
+        .items_center()
+        .justify_center()
+        .border(border)
+        .border_color(BUTTON_BORDER)
+        .text_size(theme.px(11., scale))
+        .line_height(theme.px(14., scale))
+        .text_color(MUTED_TEXT)
+        .hover(|style| style.bg(color(0xB23A2E)).text_color(gpui::white()))
+        .child("✕")
+}
+
+pub fn keycap(label: impl Into<SharedString>, theme: &Theme, scale: f32) -> Div {
+    div()
+        .flex_shrink_0()
+        .px(theme.px(5., scale))
+        .border(px(BORDER_WIDTH, scale))
+        .border_color(BORDER)
+        .text_color(TEXT)
+        .child(label.into())
+}
+
+fn styled_run(spans: impl Iterator<Item = Span>, muted: bool) -> StyledText {
+    let mut text = String::new();
+    let mut highlights = Vec::new();
+    for span in spans {
+        let start = text.len();
+        if start == 0 {
+            text = span.text;
+        } else {
+            text.push_str(&span.text);
+        }
+        if !muted && span.kind != SpanKind::Plain {
+            highlights.push((
+                start..text.len(),
+                HighlightStyle {
+                    color: Some(span_color(span.kind).into()),
+                    ..Default::default()
+                },
+            ));
+        }
+    }
+    let text = StyledText::new(text);
+    if highlights.is_empty() {
+        text
+    } else {
+        text.with_highlights(highlights)
+    }
+}
+
+/// Adjacent colored names and particles share one wrapping text layout.
+/// Only a keycap interrupts that layout with a separately bordered element.
+pub fn rich_line(spans: Vec<Span>, muted: bool, theme: &Theme, scale: f32) -> Div {
+    let row = div()
+        .min_w_0()
+        .text_color(if muted { MUTED_TEXT } else { TEXT });
+    if !spans.iter().any(|s| s.kind == SpanKind::Key) {
+        return row.child(styled_run(spans.into_iter(), muted));
+    }
+    let mut row = row
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap_x(theme.px(4., scale));
+    let mut spans = spans.into_iter().peekable();
+    while let Some(next) = spans.peek() {
+        if next.kind == SpanKind::Key {
+            row = row.child(keycap(spans.next().unwrap().text, theme, scale));
+        } else {
+            let run = std::iter::from_fn(|| spans.next_if(|s| s.kind != SpanKind::Key));
+            row = row.child(div().min_w_0().child(styled_run(run, muted)));
+        }
+    }
+    row
 }

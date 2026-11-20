@@ -67,7 +67,8 @@ pub fn rows_for(request: &MenuRequest, search: &SearchStrings) -> Vec<MenuRow> {
 impl Render for SearchMenu {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let scale = window.scale_factor();
-        super::panel(scale)
+        theme::panel(cx.global::<theme::Theme>(), scale)
+            .size_full()
             .id("search-menu")
             .on_hover(cx.listener(|view, hovered, _, cx| {
                 if *hovered {

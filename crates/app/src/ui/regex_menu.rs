@@ -112,7 +112,7 @@ impl RegexMenu {
 impl Render for RegexMenu {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let scale = window.scale_factor();
-        let root = super::panel(scale);
+        let root = theme::panel(cx.global::<theme::Theme>(), scale).size_full();
         let Some(content) = &self.0 else {
             return root;
         };

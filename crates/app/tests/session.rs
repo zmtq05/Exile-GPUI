@@ -6,7 +6,7 @@ use exile_app::{
 };
 use exile_core::{
     datapack::DataPack,
-    guide::{Guide, guide_files_in, read_guide_files},
+    guide::{Guide, LineIcon, Span, SpanKind, guide_files_in, read_guide_files},
     ids::{AreaId, StepId},
     input::{Action, ActionKey, ActionPhase},
     log::LogEvent,
@@ -14,6 +14,10 @@ use exile_core::{
     settings::Settings,
     state::{Loaded, SlotProgress, SlotState, store::load_or_default},
 };
+
+fn text(spans: &[Span]) -> String {
+    spans.iter().map(|span| span.text.as_str()).collect()
+}
 
 fn fixtures() -> (Arc<DataPack>, Guide) {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
@@ -203,7 +207,7 @@ fn save_only_when_dirty_and_writable() {
 fn displayed_page_groups_area_steps_with_korean_names() {
     let mut s = session(true);
     let page = s.displayed();
-    let texts: Vec<_> = page.lines.iter().map(|line| line.text.as_str()).collect();
+    let texts: Vec<_> = page.lines.iter().map(|line| text(&line.text)).collect();
     assert_eq!(
         texts,
         [
@@ -303,7 +307,7 @@ fn reload_replaces_text() {
     let (_, mut guide) = fixtures();
     guide.files[0].sections[0].steps[0].text = "다시 읽은 단계".into();
     s.reload_guide(guide).unwrap();
-    assert_eq!(s.displayed().lines[0].text, "다시 읽은 단계");
+    assert_eq!(text(&s.displayed().lines[0].text), "다시 읽은 단계");
     assert!(s.take_slot_saves().is_empty());
 }
 
@@ -447,22 +451,58 @@ fn acquisition_session() -> Session {
 }
 
 #[test]
-fn purchase_line_uses_korean_particle_and_wiki_credit() {
-    let mut s = acquisition_session();
+fn inline_rewards_and_single_purchase_marker_follow_the_anchor() {
+    use exile_core::{datapack::GemColor, settings::Hotkey};
+    let (mut pack, mut guide, slot) = acquisition_fixture();
+    let pack_mut = Arc::make_mut(&mut pack);
+    let offers = &mut pack_mut.quest_rewards.offers;
+    let mut second = offers[&"a1q1".into()].clone();
+    second.choices[0].gem = FREEZING.into();
+    offers.insert("second".into(), second);
+    pack_mut.gems.get_mut(&FIREBALL.into()).unwrap().color = GemColor::Int;
+    pack_mut.gems.get_mut(&FREEZING.into()).unwrap().color = GemColor::Dex;
+    let steps = &mut guide.files[0].sections[0].steps;
+    steps[1].reward_offers.push("second".into());
+    steps[1].sub = vec!["참고: {boss}".into()];
+    let mut extra = steps[1].clone();
+    extra.id = "after-anchor".into();
+    extra.reward_offers.clear();
+    extra.text = "이동".into();
+    steps.insert(2, extra);
+    let mut settings = Settings::default();
+    settings.hotkeys.omni = Hotkey::parse("`").unwrap();
+    let mut s = new_session(pack, guide, slot, true, &settings).unwrap();
     action(&mut s, ActionKey::GuideNext, ActionPhase::Short);
     let page = s.displayed();
     assert_eq!(page.step_id, "reward");
-    assert_eq!(page.lines.len(), 1);
+    assert_eq!(page.lines.len(), 3);
     let line = &page.lines[0];
     assert!(!line.skipped);
-    assert_eq!(line.sub[0], "기존 도움말");
-    assert_eq!(line.sub[1], "보상 선택: 화염구");
-    assert!(line.sub[2].starts_with("네사에게서 동결 파동을 구매"));
-    assert!(line.sub[3].starts_with("네사에게서 비전 쇄도 보조를 구매"));
-    for text in &line.sub[2..] {
-        assert!(text.contains("https://www.poewiki.net/w/api.php"));
-        assert!(text.contains("CC BY-NC-SA 3.0"));
-    }
+    assert_eq!(line.sub.len(), 1);
+    assert_eq!(line.sub[0][0].kind, SpanKind::Muted);
+    assert_eq!(line.sub[0][1].kind, SpanKind::Monster);
+    assert!(text(&line.text).ends_with(" → 화염구, 동결 파동"));
+    assert_eq!(
+        line.text[line.text.len() - 3].kind,
+        SpanKind::Gem(GemColor::Int)
+    );
+    assert_eq!(line.text.last().unwrap().kind, SpanKind::Gem(GemColor::Dex));
+    let buy = &page.lines[1];
+    assert_eq!(buy.icons, [LineIcon::Buy]);
+    assert_eq!(
+        buy.text
+            .iter()
+            .map(|s| (s.kind, s.text.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            (SpanKind::Buy, "젬 구매"),
+            (SpanKind::Key, "`"),
+            (SpanKind::Muted, "길게")
+        ]
+    );
+    assert_eq!(text(&page.lines[2].text), "이동");
+    action(&mut s, ActionKey::GuideNext, ActionPhase::Short);
+    assert_eq!(s.displayed().step_id, "after");
 }
 
 #[test]
@@ -736,7 +776,7 @@ fn reload_recomputes_plan_and_rejects_empty_visible_guide() {
     let (_, mut guide, _) = acquisition_fixture();
     guide.files[0].sections[0].steps[0].text = "새 본문".into();
     s.reload_guide(guide).unwrap();
-    assert_eq!(s.displayed().lines[0].text, "새 본문");
+    assert_eq!(text(&s.displayed().lines[0].text), "새 본문");
     assert!(s.build_plan().unwrap().lines_by_offer.is_empty());
 }
 
@@ -777,7 +817,14 @@ fn invalid_saved_selection_and_raw_disable_plan_without_reset() {
             }));
         action(&mut s, ActionKey::GuideNext, ActionPhase::Short);
         assert_eq!(s.displayed().step_id, "reward");
-        assert_eq!(s.displayed().lines[0].sub, ["기존 도움말"]);
+        assert_eq!(
+            s.displayed().lines[0]
+                .sub
+                .iter()
+                .map(|s| text(s))
+                .collect::<Vec<_>>(),
+            ["기존 도움말"]
+        );
         assert!(!s.displayed().lines[0].skipped);
         let path = std::env::temp_dir().join(format!(
             "exile-task7-invalid-{invalid_raw}-{}.json",

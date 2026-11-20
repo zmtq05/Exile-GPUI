@@ -196,6 +196,12 @@ fn held_delete_emits(
         (2, named_slot("", true)),
     ]));
     let mut app = TestAppContext::single();
+    app.update(|cx| {
+        cx.set_global(exile_app::ui::theme::Theme {
+            font_family: "Malgun Gothic".into(),
+            font_size: 14,
+        })
+    });
     let model = app.new(|_| SessionModel {
         session,
         debug: DebugState {
@@ -360,7 +366,7 @@ fn slot_visibility_requires_attachment_and_foreground() {
     ] {
         assert_eq!(
             panel_visibility(
-                attached, foreground, true, true, true, true, slots_open, false
+                attached, foreground, true, true, true, true, true, slots_open, false
             ),
             expected
         );
@@ -425,6 +431,7 @@ fn closing_slots_cancels_job_and_reservation() {
         !panel_visibility(
             true,
             false,
+            true,
             false,
             false,
             false,
@@ -570,6 +577,7 @@ fn tray_opens_slots() {
     assert!(slots.is_open());
     assert_eq!(
         panel_visibility(
+            true,
             true,
             true,
             false,

@@ -2,6 +2,8 @@
 //!
 //! `DebugState::push_record`로 입력을 보관한다. 통합 계층은 `ToastView::is_empty`로
 //! 알림 창 표시·숨김 전이를 결정한다.
+pub mod fonts;
+pub mod icon_set;
 pub mod icons;
 pub mod theme;
 
@@ -49,22 +51,6 @@ impl DebugState {
     pub fn latest_records(&self) -> impl Iterator<Item = &InputRecord> {
         self.records.iter().rev().take(20)
     }
-}
-
-fn panel(scale: f32) -> gpui::Div {
-    use gpui::{Styled, div};
-    div()
-        .size_full()
-        .flex()
-        .flex_col()
-        .p(theme::px(theme::PADDING, scale))
-        .gap(theme::px(theme::GAP, scale))
-        .bg(theme::BACKGROUND)
-        .border(theme::px(theme::BORDER_WIDTH, scale))
-        .border_color(theme::BORDER)
-        .font_family(theme::FONT_FAMILY)
-        .text_size(theme::px(theme::FONT_SIZE, scale))
-        .text_color(theme::TEXT)
 }
 
 #[cfg(test)]

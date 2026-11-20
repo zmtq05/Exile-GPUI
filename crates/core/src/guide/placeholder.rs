@@ -148,16 +148,12 @@ pub fn parse_template(s: &str) -> Result<Vec<Piece>, TemplateError> {
     Ok(pieces)
 }
 
-/// 자리표시를 `refs`가 가리키는 대상의 한국어 이름으로 바꾸고 조사를 붙인다.
-/// 대상을 못 찾으면 조사 없이 `{name}`을 그대로 둔다.
-pub fn render(pieces: &[Piece], refs: &BTreeMap<String, String>, names: &Names) -> String {
-    let mut out = String::new();
-    write_chunks(pieces, refs, names, |text, _| out.push_str(text));
-    out
-}
-
 /// 해석한 이름만 종류별로 표시한다. 조사·일반 글자·해석 못한 자리표시는 일반색이다.
-pub fn render_spans(pieces: &[Piece], refs: &BTreeMap<String, String>, pack: &DataPack) -> Vec<Span> {
+pub fn render_spans(
+    pieces: &[Piece],
+    refs: &BTreeMap<String, String>,
+    pack: &DataPack,
+) -> Vec<Span> {
     let mut out: Vec<Span> = Vec::new();
     write_chunks(pieces, refs, &pack.names, |text, reference| {
         let kind = match reference {

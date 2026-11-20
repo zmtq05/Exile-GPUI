@@ -85,6 +85,8 @@ impl Render for DebugPanel {
                 record.action
             )));
         }
-        super::panel(scale).child(body)
+        theme::panel(cx.global::<theme::Theme>(), scale)
+            .size_full()
+            .child(body)
     }
 }

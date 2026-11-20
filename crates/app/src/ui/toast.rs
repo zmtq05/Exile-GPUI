@@ -85,61 +85,63 @@ impl ToastView {
 impl Render for ToastView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let scale = window.scale_factor();
-        super::panel(scale).child(
-            div()
-                .id("toast-items")
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .gap(theme::px(theme::GAP, scale))
-                .children(self.items.iter().map(|item| {
-                    let close_key = item.key.clone();
-                    div()
-                        .id(SharedString::from(format!("toast-item-{}", item.key)))
-                        .flex()
-                        .flex_col()
-                        .gap(theme::px(theme::GAP, scale))
-                        .child(item.text.clone())
-                        .child(
-                            div()
-                                .flex()
-                                .flex_wrap()
-                                .gap(theme::px(theme::GAP, scale))
-                                .children(item.actions.iter().enumerate().map(
-                                    |(action_index, &action)| {
-                                        let key = item.key.clone();
+        theme::panel(cx.global::<theme::Theme>(), scale)
+            .size_full()
+            .child(
+                div()
+                    .id("toast-items")
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .gap(theme::px(theme::GAP, scale))
+                    .children(self.items.iter().map(|item| {
+                        let close_key = item.key.clone();
+                        div()
+                            .id(SharedString::from(format!("toast-item-{}", item.key)))
+                            .flex()
+                            .flex_col()
+                            .gap(theme::px(theme::GAP, scale))
+                            .child(item.text.clone())
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .gap(theme::px(theme::GAP, scale))
+                                    .children(item.actions.iter().enumerate().map(
+                                        |(action_index, &action)| {
+                                            let key = item.key.clone();
+                                            div()
+                                                .id(("toast-action", action_index))
+                                                .flex_shrink_0()
+                                                .h(theme::px(theme::BUTTON_HEIGHT, scale))
+                                                .px(theme::px(theme::PADDING, scale))
+                                                .border(theme::px(theme::BORDER_WIDTH, scale))
+                                                .border_color(theme::BORDER)
+                                                .child(action.label())
+                                                .on_click(cx.listener(move |view, _, _, cx| {
+                                                    cx.emit(ToastEvent::Action(action));
+                                                    view.remove_notice(&key, cx);
+                                                }))
+                                        },
+                                    ))
+                                    .child(
                                         div()
-                                            .id(("toast-action", action_index))
+                                            .id("toast-close")
                                             .flex_shrink_0()
                                             .h(theme::px(theme::BUTTON_HEIGHT, scale))
                                             .px(theme::px(theme::PADDING, scale))
                                             .border(theme::px(theme::BORDER_WIDTH, scale))
                                             .border_color(theme::BORDER)
-                                            .child(action.label())
+                                            .child("닫기")
                                             .on_click(cx.listener(move |view, _, _, cx| {
-                                                cx.emit(ToastEvent::Action(action));
-                                                view.remove_notice(&key, cx);
-                                            }))
-                                    },
-                                ))
-                                .child(
-                                    div()
-                                        .id("toast-close")
-                                        .flex_shrink_0()
-                                        .h(theme::px(theme::BUTTON_HEIGHT, scale))
-                                        .px(theme::px(theme::PADDING, scale))
-                                        .border(theme::px(theme::BORDER_WIDTH, scale))
-                                        .border_color(theme::BORDER)
-                                        .child("닫기")
-                                        .on_click(cx.listener(move |view, _, _, cx| {
-                                            view.remove_notice(&close_key, cx);
-                                        })),
-                                ),
-                        )
-                })),
-        )
+                                                view.remove_notice(&close_key, cx);
+                                            })),
+                                    ),
+                            )
+                    })),
+            )
     }
 }
 

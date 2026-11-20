@@ -20,7 +20,7 @@ pub use check::{MAX_PAGE_GUIDE_LINES, check};
 pub use conditions::{Bandit, Conditions, When, all_combinations};
 pub use line_icon::{LineIcon, line_icons};
 pub use placeholder::{
-    Particle, Piece, Span, SpanKind, TemplateError, parse_template, render, render_spans,
+    Particle, Piece, Span, SpanKind, TemplateError, parse_template, render_spans,
 };
 pub use schema::{
     GUIDE_FORMAT, GuideFile, GuideMeta, Icon, Section, SourceLocation, SourceMap, Step, StepSource,

@@ -13,7 +13,7 @@ use gpui::{
     MouseUpEvent, Stateful, Subscription, Window, div, prelude::*,
 };
 
-use super::{SessionModel, panel, theme};
+use super::{SessionModel, theme};
 use crate::{
     session::{Session, SlotSummary},
     slots::ImportTarget,
@@ -272,7 +272,8 @@ impl Render for SlotScreen {
                     .map(|gem| gem_row(session, gem, writable, generation, scale, cx)),
             );
         }
-        let mut root = panel(scale)
+        let mut root = theme::panel(cx.global::<theme::Theme>(), scale)
+            .size_full()
             .child(controls(scale).child(div().flex_1().child("슬롯")).child(
                 button("close-slots", "닫기", true, false, scale).on_click(cx.listener(
                     |view, _, _, cx| {

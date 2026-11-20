@@ -273,20 +273,41 @@ mod tests {
             )).unwrap()]);
             let notice = apply_guide_reload(&mut session, Ok((guide, Vec::new())));
             assert_eq!(notice.key, "guide-reload");
-            assert_eq!(session.displayed().lines[0].text, text);
+            assert_eq!(
+                session.displayed().lines[0]
+                    .text
+                    .iter()
+                    .map(|s| s.text.as_str())
+                    .collect::<String>(),
+                text
+            );
         }
         let errors = parse_file(Path::new("act-1.toml"), "[meta]\nact = [\n").unwrap_err();
         let notice = apply_guide_reload(&mut session, Err(errors));
         assert!(notice.text.contains("이전 내용을 유지합니다"));
         assert!(notice.text.contains("act-1.toml:2:"));
-        assert_eq!(session.displayed().lines[0].text, "마지막 변경");
+        assert_eq!(
+            session.displayed().lines[0]
+                .text
+                .iter()
+                .map(|s| s.text.as_str())
+                .collect::<String>(),
+            "마지막 변경"
+        );
         let notice = apply_guide_reload(&mut session, Ok((Guide::new(Vec::new()), Vec::new())));
         assert!(
             notice
                 .text
                 .contains("현재 조건에 보이는 가이드 단계가 없습니다")
         );
-        assert_eq!(session.displayed().lines[0].text, "마지막 변경");
+        assert_eq!(
+            session.displayed().lines[0]
+                .text
+                .iter()
+                .map(|s| s.text.as_str())
+                .collect::<String>(),
+            "마지막 변경"
+        );
     }
 
     #[test]

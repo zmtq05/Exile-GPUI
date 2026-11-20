@@ -81,7 +81,7 @@ fn typed_names_keep_color_and_particle_is_plain() {
 
     use exile_core::{
         datapack::{DataPack, GemColor, NameEntry},
-        guide::{SpanKind, parse_template, render, render_spans},
+        guide::{SpanKind, parse_template, render_spans},
         ids::GemId,
     };
 
@@ -101,7 +101,10 @@ fn typed_names_keep_color_and_particle_is_plain() {
         ("area", "area:1_1_town"),
         ("quest", "quest:a1q1"),
         ("npc", "npc:Metadata/NPC/Act1/Tarkleigh"),
-        ("boss", "monster:Metadata/Monsters/ZombieBoss/ZombieBossHillockNormal"),
+        (
+            "boss",
+            "monster:Metadata/Monsters/ZombieBoss/ZombieBossHillockNormal",
+        ),
         ("fireball", "gem:Metadata/Items/Gems/SkillGemFireball"),
         ("white", "gem:no-color"),
         ("bad", "monster:missing"),
@@ -116,7 +119,7 @@ fn typed_names_keep_color_and_particle_is_plain() {
     let spans = render_spans(&pieces, &refs, &pack);
     assert_eq!(
         spans.iter().map(|s| s.text.as_str()).collect::<String>(),
-        render(&pieces, &refs, &pack.names)
+        "➞ 라이온아이 초소 눈 앞의 적 타클레이 힐록을 화염구와 무속성 젬 {bad} {invalid} {absent}"
     );
     assert_eq!(
         spans
