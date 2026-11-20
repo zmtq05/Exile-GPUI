@@ -84,8 +84,7 @@ pub fn line_icons(step: &Step, pieces: &[Piece]) -> Vec<LineIcon> {
     match reference {
         Some(TypedRef::Monster(_)) => vec![LineIcon::Kill],
         Some(TypedRef::Quest(_)) => vec![LineIcon::Quest],
-        Some(TypedRef::Area(_))
-            if matches!(pieces, [Piece::Text(prefix), Piece::Slot { .. }, ..] if prefix == "➞ ") =>
+        Some(TypedRef::Area(_)) if matches!(pieces, [Piece::Text(prefix), Piece::Slot { .. }, ..] if prefix == "➞ ") =>
         {
             vec![LineIcon::AreaMove]
         }

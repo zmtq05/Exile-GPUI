@@ -484,7 +484,11 @@ sub = ["a", "b", "c", "d", "e", "f", "g", "h"]
     for custom in [false, true] {
         let (guide, diagnostics) = load_guide(&temp.dirs(custom), &pack).unwrap();
         assert_eq!(guide.files[0].sections[0].steps[0].sub.len(), 8);
-        assert!(diagnostics.iter().any(|d| d.kind == DiagnosticKind::PageTooLong));
+        assert!(
+            diagnostics
+                .iter()
+                .any(|d| d.kind == DiagnosticKind::PageTooLong)
+        );
         assert!(diagnostics.iter().all(|d| d.severity == Severity::Warning));
     }
 }

@@ -239,7 +239,11 @@ fn missing_gem_color_stops_pack_output() {
     copy_dir(&fixture(), &raw);
     let path = raw.join("tables/English/SkillGems.json");
     let mut rows: Vec<Value> = read(path.clone());
-    rows[0].as_object_mut().unwrap().remove("GemColour").unwrap();
+    rows[0]
+        .as_object_mut()
+        .unwrap()
+        .remove("GemColour")
+        .unwrap();
     fs::write(path, serde_json::to_vec(&rows).unwrap()).unwrap();
 
     let out = scratch("missing_gem_color_out");

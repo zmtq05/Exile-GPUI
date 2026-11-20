@@ -74,8 +74,7 @@ pub fn run(build_dir: &Path, cfg: &BuildConfig) -> anyhow::Result<()> {
             if error.kind() == ErrorKind::AlreadyExists
                 && fs::symlink_metadata(&incomplete).is_ok_and(|meta| meta.is_file()) => {}
         Err(error) => {
-            return Err(error)
-                .with_context(|| format!("{} 생성 실패", incomplete.display()));
+            return Err(error).with_context(|| format!("{} 생성 실패", incomplete.display()));
         }
     }
 
@@ -95,13 +94,16 @@ pub fn run(build_dir: &Path, cfg: &BuildConfig) -> anyhow::Result<()> {
     );
     validate_icons(&manifest.icons)?;
     let font_path = raw.join(FONT_PATH);
-    let font = fs::read(&font_path).with_context(|| format!("{} 읽기 실패", font_path.display()))?;
+    let font =
+        fs::read(&font_path).with_context(|| format!("{} 읽기 실패", font_path.display()))?;
     verify_font_family(&font).with_context(|| format!("{} 글꼴 확인 실패", font_path.display()))?;
 
     fs::create_dir_all(staging.join("icons"))?;
     fs::create_dir_all(staging.join("fonts"))?;
     // Group by sheet so only one decoded atlas is live at a time.
-    manifest.icons.sort_unstable_by(|a, b| a.sheet.cmp(&b.sheet));
+    manifest
+        .icons
+        .sort_unstable_by(|a, b| a.sheet.cmp(&b.sheet));
     for icons in manifest.icons.chunk_by(|a, b| a.sheet == b.sheet) {
         let path = icons_dir.join(&icons[0].sheet);
         let sheet =
@@ -123,7 +125,8 @@ pub fn run(build_dir: &Path, cfg: &BuildConfig) -> anyhow::Result<()> {
         }
     }
     let pending_font = staged_font.with_extension("ttf.tmp");
-    let result = fs::write(&pending_font, font).and_then(|()| fs::rename(&pending_font, &staged_font));
+    let result =
+        fs::write(&pending_font, font).and_then(|()| fs::rename(&pending_font, &staged_font));
     if result.is_err() {
         let _ = fs::remove_file(&pending_font);
     }
@@ -169,7 +172,9 @@ fn verify_font_family(bytes: &[u8]) -> anyhow::Result<()> {
         .into_iter()
         .filter(|name| name.name_id == ttf_parser::name_id::FAMILY)
         .filter_map(|name| name.to_string());
-    let first = families.next().context("글꼴 family 이름(ID 1)이 없습니다")?;
+    let first = families
+        .next()
+        .context("글꼴 family 이름(ID 1)이 없습니다")?;
     ensure!(
         first == FONT_FAMILY || families.any(|family| family == FONT_FAMILY),
         "글꼴 family 이름 {first:?} != {FONT_FAMILY:?}"
@@ -196,8 +201,8 @@ fn decode_sheet(path: &Path) -> anyhow::Result<RgbaImage> {
     );
     let size = first_mip.size();
     let mut pixels = RgbaImage::new(size.width, size.height);
-    let view = ImageViewMut::new(&mut pixels, size, ColorFormat::RGBA_U8)
-        .context("잘못된 DDS 크기")?;
+    let view =
+        ImageViewMut::new(&mut pixels, size, ColorFormat::RGBA_U8).context("잘못된 DDS 크기")?;
     decoder.read_surface(view)?;
     Ok(pixels)
 }
@@ -206,8 +211,14 @@ fn crop(sheet: &RgbaImage, icon: &Icon) -> anyhow::Result<RgbaImage> {
     ensure!(
         icon.width > 0
             && icon.height > 0
-            && icon.x.checked_add(icon.width).is_some_and(|x| x <= sheet.width())
-            && icon.y.checked_add(icon.height).is_some_and(|y| y <= sheet.height()),
+            && icon
+                .x
+                .checked_add(icon.width)
+                .is_some_and(|x| x <= sheet.width())
+            && icon
+                .y
+                .checked_add(icon.height)
+                .is_some_and(|y| y <= sheet.height()),
         "DDS 사각형이 시트 범위를 벗어났습니다"
     );
     let view = sheet.view(icon.x, icon.y, icon.width, icon.height);
@@ -230,7 +241,9 @@ fn alpha_bounds(image: &impl GenericImageView<Pixel = Rgba<u8>>) -> Option<(u32,
 }
 
 fn save_png(pixels: &RgbaImage, path: &Path) -> anyhow::Result<()> {
-    pixels.save(path).with_context(|| format!("{} PNG 쓰기 실패", path.display()))
+    pixels
+        .save(path)
+        .with_context(|| format!("{} PNG 쓰기 실패", path.display()))
 }
 
 fn save_direction(source: &RgbaImage, clockwise: i32, path: &Path) -> anyhow::Result<()> {
@@ -266,7 +279,11 @@ fn rotate(source: &RgbaImage, clockwise: i32) -> RgbaImage {
     RgbaImage::from_fn(width, height, |x, y| {
         let dx = f64::from(x) - out_x;
         let dy = f64::from(y) - out_y;
-        sample(source, cos * dx + sin * dy + src_x, -sin * dx + cos * dy + src_y)
+        sample(
+            source,
+            cos * dx + sin * dy + src_x,
+            -sin * dx + cos * dy + src_y,
+        )
     })
 }
 

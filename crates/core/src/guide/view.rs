@@ -231,23 +231,28 @@ pub fn purchase_marker(
 
     let anchor = act_view.iter().position(|visible| {
         let step = visible.step;
-        step.reward_offers.iter().any(|offer| offers.contains(offer))
+        step.reward_offers
+            .iter()
+            .any(|offer| offers.contains(offer))
             || step
                 .quest
                 .as_ref()
                 .is_some_and(|quest| quests.contains(quest))
     });
-    Some(start + anchor.unwrap_or_else(|| {
-        let first_town = act_view.iter().position(|visible| {
-            visible
-                .step
-                .target_area
-                .as_ref()
-                .and_then(|area| areas.get(area))
-                .is_some_and(|area| area.is_town)
-        });
-        page(act_view, first_town.unwrap_or(0)).end - 1
-    }))
+    Some(
+        start
+            + anchor.unwrap_or_else(|| {
+                let first_town = act_view.iter().position(|visible| {
+                    visible
+                        .step
+                        .target_area
+                        .as_ref()
+                        .and_then(|area| areas.get(area))
+                        .is_some_and(|area| area.is_town)
+                });
+                page(act_view, first_town.unwrap_or(0)).end - 1
+            }),
+    )
 }
 
 /// `i`가 든 페이지의 범위. 페이지는 `target_area`가 같은 보이는 단계가 이어진 묶음이고,

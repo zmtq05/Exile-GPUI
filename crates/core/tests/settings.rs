@@ -176,7 +176,8 @@ struct TestDir(PathBuf);
 
 impl TestDir {
     fn new(name: &str) -> Self {
-        let path = std::env::temp_dir().join(format!("exile-settings-{name}-{}", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("exile-settings-{name}-{}", std::process::id()));
         fs::create_dir(&path).unwrap();
         Self(path)
     }
@@ -256,7 +257,10 @@ fn save_ui_creates_full_default_file_with_selected_font() {
     assert_eq!(
         saved,
         DEFAULT_SETTINGS_TOML
-            .replace("font_family = \"Spoqa Han Sans Neo\"", "font_family = \"Malgun Gothic\"")
+            .replace(
+                "font_family = \"Spoqa Han Sans Neo\"",
+                "font_family = \"Malgun Gothic\""
+            )
             .replace("font_size = 14", "font_size = 21")
     );
     assert_eq!(

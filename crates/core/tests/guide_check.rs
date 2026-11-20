@@ -191,7 +191,9 @@ when = {{ bandit = ["oak"], league_start = false }}
 fn eight_lines_are_allowed() {
     let text = doc(
         "3.29",
-        &format!("{OK_BODY}\nsub = [\"a\", \"b\", \"c\", \"d\", \"e\", \"f\", \"g\"]\nrecommended_level = 4"),
+        &format!(
+            "{OK_BODY}\nsub = [\"a\", \"b\", \"c\", \"d\", \"e\", \"f\", \"g\"]\nrecommended_level = 4"
+        ),
     );
     assert_eq!(check_inline(&text), Vec::new());
 }

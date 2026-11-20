@@ -48,7 +48,11 @@ impl<'de> Deserialize<'de> for Calibration {
                 .into_iter()
                 .map(|(id, entry)| (id, vec![entry]))
                 .collect(),
-            _ => return Err(de::Error::custom("보정 상태 형식과 항목이 일치하지 않습니다")),
+            _ => {
+                return Err(de::Error::custom(
+                    "보정 상태 형식과 항목이 일치하지 않습니다",
+                ));
+            }
         };
         Ok(Self {
             format_version: CALIBRATION_FORMAT,

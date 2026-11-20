@@ -1,10 +1,4 @@
-use std::{
-    cmp::Reverse,
-    fmt::Write as _,
-    fs, io,
-    ops::Range,
-    path::Path,
-};
+use std::{cmp::Reverse, fmt::Write as _, fs, io, ops::Range, path::Path};
 
 use serde::Deserialize;
 use serde::de::{self, Deserializer};
@@ -498,7 +492,12 @@ fn missing_ui_insert(
         }
     };
     for edit in edits.iter().filter(|edit| edit.span.is_none()) {
-        write!(patch, "{separator}{key_prefix}{} = {}", edit.name, edit.value).unwrap();
+        write!(
+            patch,
+            "{separator}{key_prefix}{} = {}",
+            edit.name, edit.value
+        )
+        .unwrap();
         separator = next_separator;
     }
     if section.is_none() && (text.is_empty() || text.ends_with('\n')) {

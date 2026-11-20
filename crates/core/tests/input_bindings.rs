@@ -218,13 +218,21 @@ fn missing_and_blank_window_toggles_do_not_bind() {
 #[test]
 fn window_toggle_conflicts_report_both_settings() {
     for (text, first, second) in [
-        ("[hotkeys]\ntoggle_guide = 'F3'\n", "guide_prev", "toggle_guide"),
+        (
+            "[hotkeys]\ntoggle_guide = 'F3'\n",
+            "guide_prev",
+            "toggle_guide",
+        ),
         (
             "[hotkeys]\ntoggle_guide_select = 'Ctrl+F2'\ntoggle_settings = 'ctrl+f2'\n",
             "toggle_guide_select",
             "toggle_settings",
         ),
-        ("[hotkeys]\ntoggle_debug = 'Esc'\n", "toggle_debug", "wheel_exit"),
+        (
+            "[hotkeys]\ntoggle_debug = 'Esc'\n",
+            "toggle_debug",
+            "wheel_exit",
+        ),
     ] {
         assert_eq!(
             configured_tables(text).err(),

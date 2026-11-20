@@ -133,7 +133,15 @@ impl Drop for Build {
 
 fn manifest() -> Value {
     let mut icons: Vec<_> = [
-        "quest", "waypoint", "portal", "town", "area_move", "kill", "trial", "buy", "crafting",
+        "quest",
+        "waypoint",
+        "portal",
+        "town",
+        "area_move",
+        "kill",
+        "trial",
+        "buy",
+        "crafting",
     ]
     .iter()
     .map(|kind| json!({"kind":kind,"sheet":"sheets/test.dds","x":4,"y":4,"width":8,"height":8}))
@@ -351,7 +359,11 @@ fn a_failed_asset_rebuild_cannot_publish_stale_or_partial_assets() {
     // This second sheet is processed after the nine icons on test.dds.
     fs::write(build.raw().join("icons/sheets/z-invalid.dds"), dds(98)).unwrap();
     let mut bad_crop = manifest();
-    let direction = bad_crop["icons"].as_array_mut().unwrap().last_mut().unwrap();
+    let direction = bad_crop["icons"]
+        .as_array_mut()
+        .unwrap()
+        .last_mut()
+        .unwrap();
     direction["sheet"] = json!("sheets/z-invalid.dds");
     direction["width"] = json!(41);
     build.write_manifest(&bad_crop);

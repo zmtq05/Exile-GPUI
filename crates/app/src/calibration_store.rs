@@ -13,8 +13,11 @@ use std::{
 use exile_core::{
     detect::{CalibrationEntry, CaptureMethod, Image},
     state::{
+        StoreError,
         calibration::{Calibration, StoredCalibration},
-        StoreError, load_or_default, store::utc_civil, update_atomic,
+        load_or_default,
+        store::utc_civil,
+        update_atomic,
     },
 };
 use image::{ImageFormat, RgbaImage};
@@ -58,7 +61,10 @@ fn retain_latest_per_context(entries: &mut Vec<StoredCalibration>) {
     while current < entries.len() {
         let mut next = current + 1;
         while next < entries.len() {
-            if entries[current].entry.is_valid(&entries[next].entry.context) {
+            if entries[current]
+                .entry
+                .is_valid(&entries[next].entry.context)
+            {
                 let duplicate = entries.remove(next);
                 // 저장 시각은 초 단위 UTC ISO 형식이므로 문자열 순서가 곧 시간 순서다.
                 if duplicate.entry.saved_at > entries[current].entry.saved_at {
@@ -202,7 +208,8 @@ fn prepare_template_at(
     );
     let (name, path, temporary, mut file) = loop {
         let (year, month, day, hour, minute, second) = utc_civil(time);
-        let name = format!("{prefix}-{year:04}{month:02}{day:02}{hour:02}{minute:02}{second:02}.png");
+        let name =
+            format!("{prefix}-{year:04}{month:02}{day:02}{hour:02}{minute:02}{second:02}.png");
         let path = png_path(state_dir, &name)?;
         let temporary = path.with_extension("png.tmp");
         if !path

@@ -130,7 +130,10 @@ fn round_trip_context_reuses_its_own_png() {
     assert_eq!(dir.pngs().len(), 5);
     let after = dir.state();
     assert_eq!(after.entries["vendor"].len(), saved.len());
-    assert_ne!(before.entries["vendor"][0].png, after.entries["vendor"][0].png);
+    assert_ne!(
+        before.entries["vendor"][0].png,
+        after.entries["vendor"][0].png
+    );
     assert_eq!(before.entries["vendor"][1..], after.entries["vendor"][1..]);
 
     let (templates, notices) = load_templates(&dir.0);
@@ -223,7 +226,10 @@ fn v1_png_survives_first_v2_save() {
     assert!(notices.is_empty());
     let sdr = entry("vendor");
     let cache = cache_templates(templates);
-    assert_eq!(*cache.get_for(&sdr.id, &sdr.context).unwrap().image, image());
+    assert_eq!(
+        *cache.get_for(&sdr.id, &sdr.context).unwrap().image,
+        image()
+    );
     assert_eq!(fs::read(&json).unwrap(), bytes);
 
     let mut hdr = sdr.clone();
@@ -235,7 +241,10 @@ fn v1_png_survives_first_v2_save() {
     let (templates, notices) = load_templates(&dir.0);
     assert!(notices.is_empty());
     let cache = cache_templates(templates);
-    assert_eq!(*cache.get_for(&sdr.id, &sdr.context).unwrap().image, image());
+    assert_eq!(
+        *cache.get_for(&sdr.id, &sdr.context).unwrap().image,
+        image()
+    );
     assert_eq!(*cache.get_for(&hdr.id, &hdr.context).unwrap().image, newer);
 }
 
@@ -247,7 +256,11 @@ fn replacing_one_entry_preserves_png_shared_with_another() {
     let mut shared = state.entries["vendor"][0].clone();
     let shared_png = dir.0.join("calibration").join(&shared.png);
     shared.entry.context.hdr = true;
-    state.entries.get_mut("vendor").unwrap().push(shared.clone());
+    state
+        .entries
+        .get_mut("vendor")
+        .unwrap()
+        .push(shared.clone());
     shared.entry.id = "stash".into();
     shared.png.make_ascii_uppercase();
     state.entries.insert("stash".into(), vec![shared]);
@@ -263,10 +276,16 @@ fn replacing_one_entry_preserves_png_shared_with_another() {
     let mut hdr = entry("vendor");
     hdr.context.hdr = true;
     save_template(&dir.0, hdr, &newer).unwrap();
-    assert!(shared_png.is_file(), "stash still references this PNG on Windows");
+    assert!(
+        shared_png.is_file(),
+        "stash still references this PNG on Windows"
+    );
 
     save_template(&dir.0, entry("stash"), &newer).unwrap();
-    assert!(shared_png.is_file(), "stash HDR context still references this PNG");
+    assert!(
+        shared_png.is_file(),
+        "stash HDR context still references this PNG"
+    );
     let mut hdr = entry("stash");
     hdr.context.hdr = true;
     save_template(&dir.0, hdr, &newer).unwrap();
@@ -282,7 +301,10 @@ fn replacing_one_entry_preserves_non_ascii_png_alias() {
     let directory = dir.0.join("calibration");
     let png = directory.join("É.png");
     fs::rename(directory.join(&old.png), &png).unwrap();
-    assert_eq!(fs::read(directory.join("é.png")).unwrap(), png_bytes(&image()));
+    assert_eq!(
+        fs::read(directory.join("é.png")).unwrap(),
+        png_bytes(&image())
+    );
     old.png = "É.png".into();
     let mut shared = old.clone();
     shared.entry.context.hdr = true;
@@ -347,7 +369,12 @@ fn write_duplicate_contexts(dir: &TempDir) {
     fs::write(dir.0.join("calibration.json"), bytes).unwrap();
     let directory = dir.0.join("calibration");
     fs::create_dir_all(&directory).unwrap();
-    for (name, pixel) in [("first.png", 1), ("latest.png", 3), ("middle.png", 2), ("hdr.png", 4)] {
+    for (name, pixel) in [
+        ("first.png", 1),
+        ("latest.png", 3),
+        ("middle.png", 2),
+        ("hdr.png", 4),
+    ] {
         let image = Image::new(2, 1, vec![pixel; 8]).unwrap();
         fs::write(directory.join(name), png_bytes(&image)).unwrap();
     }
@@ -577,5 +604,8 @@ fn unreadable_png_marks_only_its_entry_invalid() {
     let (templates, _) = load_templates(&dir.0);
     let cache = cache_templates(templates);
     assert!(cache.get_for(&sdr.id, &sdr.context).is_none());
-    assert_eq!(*cache.get_for(&hdr.id, &hdr.context).unwrap().image, image());
+    assert_eq!(
+        *cache.get_for(&hdr.id, &hdr.context).unwrap().image,
+        image()
+    );
 }

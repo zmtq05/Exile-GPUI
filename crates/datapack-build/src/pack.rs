@@ -88,8 +88,7 @@ fn copy_assets(staging: &Path, output: &Path) -> anyhow::Result<()> {
         Ok(_) => bail!("staging 에셋 생성 미완료: {}", incomplete.display()),
         Err(error) if error.kind() == ErrorKind::NotFound => {}
         Err(error) => {
-            return Err(error)
-                .with_context(|| format!("{} 확인 실패", incomplete.display()));
+            return Err(error).with_context(|| format!("{} 확인 실패", incomplete.display()));
         }
     }
     fs::create_dir(output.join("icons"))?;

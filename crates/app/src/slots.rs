@@ -360,7 +360,8 @@ impl RuntimeSlot {
                         .flat_map(|file| &file.sections)
                         .flat_map(|section| &section.steps)
                         .any(|step| {
-                            step.reward_offers.contains(offer) && step.when.matches(&state.conditions)
+                            step.reward_offers.contains(offer)
+                                && step.when.matches(&state.conditions)
                         })
                 })
     }
