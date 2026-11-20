@@ -1,5 +1,5 @@
 //! 알림 상태만 갱신한다. 창 표시·숨김은 통합 계층의 책임이다.
-use gpui::{Context, Entity, EventEmitter, Subscription, Window, div, prelude::*};
+use gpui::{Context, Entity, EventEmitter, SharedString, Subscription, Window, div, prelude::*};
 
 use super::{SessionModel, theme};
 use crate::session::{NoticeAction, UiNotice};
@@ -80,13 +80,6 @@ impl ToastView {
         self.items.retain(|item| item.key != key);
         cx.notify();
     }
-
-    fn close(&mut self, index: usize, cx: &mut Context<Self>) {
-        if index < self.items.len() {
-            self.items.remove(index);
-            cx.notify();
-        }
-    }
 }
 
 impl Render for ToastView {
@@ -101,8 +94,10 @@ impl Render for ToastView {
                 .min_h_0()
                 .overflow_y_scroll()
                 .gap(theme::px(theme::GAP, scale))
-                .children(self.items.iter().enumerate().map(|(index, item)| {
+                .children(self.items.iter().map(|item| {
+                    let close_key = item.key.clone();
                     div()
+                        .id(SharedString::from(format!("toast-item-{}", item.key)))
                         .flex()
                         .flex_col()
                         .gap(theme::px(theme::GAP, scale))
@@ -114,8 +109,9 @@ impl Render for ToastView {
                                 .gap(theme::px(theme::GAP, scale))
                                 .children(item.actions.iter().enumerate().map(
                                     |(action_index, &action)| {
+                                        let key = item.key.clone();
                                         div()
-                                            .id(("toast-action", index * 2 + action_index))
+                                            .id(("toast-action", action_index))
                                             .flex_shrink_0()
                                             .h(theme::px(theme::BUTTON_HEIGHT, scale))
                                             .px(theme::px(theme::PADDING, scale))
@@ -124,24 +120,22 @@ impl Render for ToastView {
                                             .child(action.label())
                                             .on_click(cx.listener(move |view, _, _, cx| {
                                                 cx.emit(ToastEvent::Action(action));
-                                                view.close(index, cx);
+                                                view.remove_notice(&key, cx);
                                             }))
                                     },
                                 ))
                                 .child(
                                     div()
-                                        .id(("toast-close", index))
+                                        .id("toast-close")
                                         .flex_shrink_0()
                                         .h(theme::px(theme::BUTTON_HEIGHT, scale))
                                         .px(theme::px(theme::PADDING, scale))
                                         .border(theme::px(theme::BORDER_WIDTH, scale))
                                         .border_color(theme::BORDER)
                                         .child("닫기")
-                                        .on_click(
-                                            cx.listener(move |view, _, _, cx| {
-                                                view.close(index, cx)
-                                            }),
-                                        ),
+                                        .on_click(cx.listener(move |view, _, _, cx| {
+                                            view.remove_notice(&close_key, cx);
+                                        })),
                                 ),
                         )
                 })),

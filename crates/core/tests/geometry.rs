@@ -2,6 +2,7 @@ use exile_core::geometry::*;
 
 #[test]
 fn scale_150_roundtrip() {
+    assert_eq!(physical_to_logical(300.0, 1.5), 200.0);
     let p = PhysicalRect {
         x: 300,
         y: 150,

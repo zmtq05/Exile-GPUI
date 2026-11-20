@@ -39,6 +39,5 @@ pub const GAP: f32 = 8.0;
 pub const BORDER_WIDTH: f32 = 1.0;
 
 pub fn px(physical: f32, scale: f32) -> gpui::Pixels {
-    // geometry::to_logical과 같은 물리 좌표 / DPI 배율 변환이다.
-    gpui::px(physical / scale)
+    gpui::px(exile_core::geometry::physical_to_logical(physical, scale))
 }

@@ -194,7 +194,7 @@ async fn check_hide_show(cx: &mut AsyncApp, windows: &[(Hwnd, PhysicalRect)], du
     let mut hidden = false;
     while started.elapsed() < duration {
         if hidden {
-            show_all(cx, windows);
+            show_all(windows);
         } else {
             for &(hwnd, _) in windows {
                 window::hide(hwnd);
@@ -204,16 +204,17 @@ async fn check_hide_show(cx: &mut AsyncApp, windows: &[(Hwnd, PhysicalRect)], du
         cx.background_executor().timer(Duration::from_secs(1)).await;
     }
     if hidden {
-        show_all(cx, windows);
+        show_all(windows);
     }
     report(6, Ok(()));
 }
 
-/// `hide`는 1×1로 줄이므로 보인 뒤 원래 사각형을 다시 요청한다.
-fn show_all(cx: &mut AsyncApp, windows: &[(Hwnd, PhysicalRect)]) {
+/// `hide`는 1×1로 줄이므로 표시 전에 원래 사각형으로 복원한 뒤 보인다.
+fn show_all(windows: &[(Hwnd, PhysicalRect)]) {
     for &(hwnd, rect) in windows {
+        window::place(hwnd, rect);
+        window::flush_deferred();
         window::show(hwnd);
-        cx.update(|cx| request_place(cx, hwnd, rect));
     }
 }
 

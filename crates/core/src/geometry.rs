@@ -29,12 +29,16 @@ pub struct LogicalRect {
     pub height: f32,
 }
 
+pub fn physical_to_logical(physical: f32, scale: f32) -> f32 {
+    physical / scale
+}
+
 pub fn to_logical(rect: PhysicalRect, scale: f32) -> LogicalRect {
     LogicalRect {
-        x: rect.x as f32 / scale,
-        y: rect.y as f32 / scale,
-        width: rect.width as f32 / scale,
-        height: rect.height as f32 / scale,
+        x: physical_to_logical(rect.x as f32, scale),
+        y: physical_to_logical(rect.y as f32, scale),
+        width: physical_to_logical(rect.width as f32, scale),
+        height: physical_to_logical(rect.height as f32, scale),
     }
 }
 
