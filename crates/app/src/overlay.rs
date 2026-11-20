@@ -1,14 +1,16 @@
 //! 오버레이 창 열기와 미룬 배치. 창 활성화·포커스 API는 부르지 않는다(v1 전경 규칙).
+//! 일반 설정 창은 오버레이가 아니므로 [`open_settings_window`]로 따로 연다.
 
 use std::cell::Cell;
 
 use anyhow::{Result, bail};
-use exile_core::geometry::{PhysicalRect, to_logical};
+use exile_core::geometry::{PhysicalRect, clamp_into, to_logical};
 use exile_platform::window::{self, WindowMode};
 use exile_platform::{Hwnd, capture};
 use gpui::{
-    App, AppContext as _, Bounds, Context, Render, Window, WindowBackgroundAppearance,
-    WindowBounds, WindowHandle, WindowKind, WindowOptions, point, px, size,
+    App, AppContext as _, Bounds, Context, Render, TitlebarOptions, Window,
+    WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions, point, px,
+    size,
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
@@ -46,6 +48,25 @@ pub fn guide_rect(
         width,
         height,
     }
+}
+
+/// 설정 창의 초안 크기(물리 px, 설계 §5.11).
+const SETTINGS_SIZE: (u32, u32) = (1200, 860);
+
+/// 설정 창의 기본 자리. 게임 클라이언트(`client`)가 있으면 그 가운데에 두고 클라이언트보다 크면 줄인다.
+/// 없으면 주 모니터 작업 영역(`work`)의 가운데다. 어느 쪽이든 작업 영역(작업 표시줄 제외) 안에 둔다.
+pub fn settings_rect(client: Option<PhysicalRect>, work: PhysicalRect) -> PhysicalRect {
+    let anchor = client.unwrap_or(work);
+    let width = SETTINGS_SIZE.0.min(anchor.width);
+    let height = SETTINGS_SIZE.1.min(anchor.height);
+    let center = anchor.center();
+    let rect = PhysicalRect {
+        x: center.x.saturating_sub((width / 2) as i32),
+        y: center.y.saturating_sub((height / 2) as i32),
+        width,
+        height,
+    };
+    clamp_into(clamp_into(rect, anchor), work)
 }
 
 /// 창의 Win32 `HWND`.
@@ -95,24 +116,57 @@ pub(crate) fn open_hidden_overlay<V: 'static + Render>(
     scale: f32,
     build: impl FnOnce(&mut Window, &mut Context<V>) -> V,
 ) -> Result<(WindowHandle<V>, Hwnd)> {
-    let logical = to_logical(rect, scale);
-    let bounds = Bounds {
-        origin: point(px(logical.x), px(logical.y)),
-        size: size(px(logical.width), px(logical.height)),
-    };
     let options = WindowOptions {
         kind: WindowKind::PopUp,
         focus: false,
-        show: false,
         titlebar: None,
+        ..hidden_options(rect, scale)
+    };
+    open_hidden(cx, options, build)
+}
+
+/// 일반 설정 창을 숨긴 채 연다(`WindowKind::Normal`: 작업 표시줄 아이콘, 비활성·툴창 스타일 없음).
+/// 호출자가 App 대여 밖에서 `rect`로 배치한 뒤 `window::show_settings_window`로 보이고 활성화한다.
+/// 제목 표시줄은 앱이 그리고(`설정` 제목 줄), 창 제목은 작업 표시줄에 보인다.
+pub(crate) fn open_settings_window<V: 'static + Render>(
+    cx: &mut App,
+    rect: PhysicalRect,
+    scale: f32,
+    build: impl FnOnce(&mut Window, &mut Context<V>) -> V,
+) -> Result<(WindowHandle<V>, Hwnd)> {
+    let options = WindowOptions {
+        kind: WindowKind::Normal,
+        titlebar: Some(TitlebarOptions {
+            title: Some("설정".into()),
+            appears_transparent: true,
+            traffic_light_position: None,
+        }),
+        ..hidden_options(rect, scale)
+    };
+    open_hidden(cx, options, build)
+}
+
+fn hidden_options(rect: PhysicalRect, scale: f32) -> WindowOptions {
+    let logical = to_logical(rect, scale);
+    WindowOptions {
+        show: false,
         is_movable: false,
         is_resizable: false,
         is_minimizable: false,
         window_background: WindowBackgroundAppearance::Transparent,
-        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        window_bounds: Some(WindowBounds::Windowed(Bounds {
+            origin: point(px(logical.x), px(logical.y)),
+            size: size(px(logical.width), px(logical.height)),
+        })),
         ..Default::default()
-    };
+    }
+}
 
+fn open_hidden<V: 'static + Render>(
+    cx: &mut App,
+    options: WindowOptions,
+    build: impl FnOnce(&mut Window, &mut Context<V>) -> V,
+) -> Result<(WindowHandle<V>, Hwnd)> {
     let mut hwnd = None;
     let handle = cx.open_window(options, |window, cx| {
         hwnd = Some(hwnd_of(window));

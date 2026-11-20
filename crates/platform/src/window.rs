@@ -1,5 +1,5 @@
 // 원본: mttzzz/poe2-oracle 25b75b5 crates/poe2-oracle/src/platform/win32.rs, MIT OR Apache-2.0
-//! 오버레이 창 처리: 스타일, 비활성화, 미룬 배치.
+//! 오버레이 창 처리: 스타일, 비활성화, 미룬 배치. 일반 설정 창의 표시·활성화도 여기 한 곳에 둔다.
 //!
 //! GPUI의 창 프로시저가 호출 스택에 있는 동안 `SetWindowPos`를 부르면 GPUI가 다시 불린다
 //! (`WM_SIZE`/`WM_WINDOWPOSCHANGED`가 동기로 간다). 그래서 [`place`]는 스레드 지역 대기열에
@@ -7,31 +7,37 @@
 //!
 //! # Re-entrancy
 //!
-//! `adopt`, `set_mode`, `show`, `hide`, `flush_deferred`는 메시지를 창 프로시저로 동기로 보낸다.
-//! GPUI가 `App` 대여를 쥐고 있는 동안(GPUI 콜백, `update`, `defer` 안)에는 부르지 않는다. 그러면 GPUI의
-//! `on_resize`/`on_moved`가 `RefCell already borrowed`로 버려진다. `cx.spawn`한 전경 실행기 작업에서 부른다.
-//! `place`, `forget`, `has_deferred`는 어디서든 안전하다. `flush_deferred` 뒤에도 새 항목이 대기열에
-//! 남아 있을 수 있다(적용 중 `place`가 불린 경우).
+//! `adopt`, `set_mode`, `show`, `hide`, `flush_deferred`, `show_settings_window`는 메시지를 창
+//! 프로시저로 동기로 보낸다. GPUI가 `App` 대여를 쥐고 있는 동안(GPUI 콜백, `update`, `defer` 안)에는
+//! 부르지 않는다. 그러면 GPUI의 `on_resize`/`on_moved`가 `RefCell already borrowed`로 버려진다.
+//! `cx.spawn`한 전경 실행기 작업에서 부른다. `place`, `forget`, `has_deferred`, `settings_work_area`는
+//! 어디서든 안전하다. `flush_deferred` 뒤에도 새 항목이 대기열에 남아 있을 수 있다(적용 중 `place`가
+//! 불린 경우).
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
 
 use windows::Win32::Foundation::{
-    GetLastError, HWND, LPARAM, LRESULT, SetLastError, WIN32_ERROR, WPARAM,
+    E_ACCESSDENIED, GetLastError, HWND, LPARAM, LRESULT, POINT, SetLastError, WIN32_ERROR, WPARAM,
 };
 use windows::Win32::Graphics::Dwm::{
     DWM_WINDOW_CORNER_PREFERENCE, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE,
     DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DwmSetWindowAttribute,
 };
+use windows::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY, MONITORINFO,
+    MonitorFromPoint, MonitorFromWindow,
+};
+use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::WindowsAndMessaging::{
     CallWindowProcW, GWL_EXSTYLE, GWL_STYLE, GWLP_WNDPROC, GetWindowLongPtrW, HWND_TOPMOST,
-    MA_NOACTIVATE, SW_HIDE, SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
-    SWP_NOSIZE, SWP_NOZORDER, SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowPos,
-    ShowWindow, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WM_MOUSEACTIVATE, WM_NCDESTROY, WNDPROC,
-    WS_CAPTION, WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-    WS_EX_STATICEDGE, WS_EX_TRANSPARENT, WS_EX_WINDOWEDGE, WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
-    WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
+    IsIconic, MA_NOACTIVATE, SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWNOACTIVATE, SWP_FRAMECHANGED,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow,
+    SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowPos, ShowWindow, WDA_EXCLUDEFROMCAPTURE,
+    WDA_NONE, WM_MOUSEACTIVATE, WM_NCDESTROY, WNDPROC, WS_CAPTION, WS_EX_CLIENTEDGE,
+    WS_EX_DLGMODALFRAME, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_STATICEDGE, WS_EX_TRANSPARENT,
+    WS_EX_WINDOWEDGE, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
 };
 
 use crate::{Hwnd, PhysicalRect};
@@ -153,7 +159,12 @@ pub fn adopt(hwnd: Hwnd, mode: WindowMode) -> windows::core::Result<()> {
     }
     wrap(h)?;
     set_mode(hwnd, mode)?;
+    square_frame(h);
+    Ok(())
+}
 
+/// DWM이 그리는 테두리와 둥근 모서리를 끈다. 창 테두리·모서리는 앱이 그린다(§5.1).
+fn square_frame(h: HWND) {
     unsafe {
         let border = DWMWA_COLOR_NONE;
         if let Err(error) = DwmSetWindowAttribute(
@@ -174,7 +185,6 @@ pub fn adopt(hwnd: Hwnd, mode: WindowMode) -> windows::core::Result<()> {
             log::debug!("DWMWA_WINDOW_CORNER_PREFERENCE 건너뜀(Windows 11 전용): {error}");
         }
     }
-    Ok(())
 }
 
 /// 마우스 통과 여부를 바꾼다. `WS_EX_NOACTIVATE`는 그대로 둔다.
@@ -276,4 +286,70 @@ pub fn hide(hwnd: Hwnd) {
 pub fn exclude_from_capture(hwnd: Hwnd, on: bool) -> windows::core::Result<()> {
     let affinity = if on { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE };
     unsafe { SetWindowDisplayAffinity(to_hwnd(hwnd), affinity) }
+}
+
+/// 설정 창을 둘 모니터의 작업 영역(작업 표시줄을 뺀 물리 픽셀)과 그 모니터의 DPI 배율.
+/// `near`(게임 창)가 있으면 그 창이 있는 모니터, 없으면 주 모니터다. 화면 좌표 (0, 0)은 언제나
+/// 주 모니터에 있다.
+pub fn settings_work_area(near: Option<Hwnd>) -> windows::core::Result<(PhysicalRect, f32)> {
+    // SAFETY: 잘못된 창이어도 가장 가까운(또는 주) 모니터를 돌려줄 뿐이다.
+    let monitor = unsafe {
+        match near {
+            Some(hwnd) => MonitorFromWindow(to_hwnd(hwnd), MONITOR_DEFAULTTONEAREST),
+            None => MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY),
+        }
+    };
+    let mut info = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: `info`는 `cbSize`를 채운 쓸 수 있는 자리다.
+    if !unsafe { GetMonitorInfoW(monitor, &mut info) }.as_bool() {
+        return Err(windows::core::Error::from_thread());
+    }
+    let (mut dpi_x, mut dpi_y) = (0u32, 0u32);
+    // SAFETY: 두 출력 자리는 쓸 수 있다.
+    unsafe { GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y)? };
+    let work = info.rcWork;
+    Ok((
+        PhysicalRect {
+            x: work.left,
+            y: work.top,
+            width: (work.right - work.left).max(0) as u32,
+            height: (work.bottom - work.top).max(0) as u32,
+        },
+        if dpi_x == 0 { 1.0 } else { dpi_x as f32 / 96.0 },
+    ))
+}
+
+/// 일반 설정 창을 보이고 전경으로 올린다. 앱이 창을 활성화하는 곳은 여기 하나다(설계 §5.7 정책 예외).
+///
+/// 설정 창은 처음부터 비활성 스타일 없이 만든 일반 창(작업 표시줄 아이콘이 있는 `WS_EX_APPWINDOW`)이라
+/// [`adopt`]하지 않는다. DWM 테두리·둥근 모서리만 끄고, 최소화되어 있으면 되돌려 보인다.
+///
+/// Windows는 전경 잠금 때문에 `SetForegroundWindow`를 거부할 수 있다. 호출 프로세스가 전경 프로세스이거나
+/// 마지막 입력을 받았을 때 등만 허용한다(Microsoft `SetForegroundWindow` 문서). 거부되면 창은 보이지만
+/// 활성화되지 않고(Windows가 작업 표시줄 단추를 깜박인다) `E_ACCESSDENIED`를 돌려준다. 합성 입력(`Alt`)이나
+/// 다른 스레드에 입력을 붙이는 방법(`AttachThreadInput`)으로 잠금을 우회하지 않는다. 게임 키 입력과
+/// 섞이거나 게임 스레드와 입력 상태를 나누게 되기 때문이다.
+pub fn show_settings_window(hwnd: Hwnd) -> windows::core::Result<()> {
+    let h = to_hwnd(hwnd);
+    square_frame(h);
+    // SAFETY: 잘못된 창이면 거짓을 돌려줄 뿐이다.
+    let command = if unsafe { IsIconic(h) }.as_bool() {
+        SW_RESTORE
+    } else {
+        SW_SHOW
+    };
+    // 반환은 이전 가시성이지 오류가 아니다.
+    let _ = unsafe { ShowWindow(h, command) };
+    // SAFETY: 위와 같다.
+    if unsafe { SetForegroundWindow(h) }.as_bool() {
+        Ok(())
+    } else {
+        Err(windows::core::Error::new(
+            E_ACCESSDENIED,
+            "Windows가 설정 창의 전경 전환을 거부했습니다",
+        ))
+    }
 }

@@ -1,7 +1,8 @@
 //! 알림 영역 메뉴. 명령의 실행은 호출자가 맡는다.
 //!
-//! `OpenSettingsFolder`는 `AppDirs::home`을 `exile_platform::instance::open_folder`로
-//! 여는 명령이다. 나머지 명령도 앱의 상태 변경이나 종료 요청으로 처리한다.
+//! `OpenSettings`는 일반 설정 창을 연다. `OpenSettingsFolder`는 `AppDirs::home`을
+//! `exile_platform::instance::open_folder`로 여는 명령이다. 나머지 명령도 앱의 상태 변경이나
+//! 종료 요청으로 처리한다.
 
 use anyhow::Context;
 use tray_icon::{
@@ -13,6 +14,7 @@ use crate::ui::icons::tray_rgba;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayCommand {
+    OpenSettings,
     OpenSettingsFolder,
     OpenSlots,
     Calibrate,
@@ -22,6 +24,7 @@ pub enum TrayCommand {
 }
 
 struct MenuIds {
+    settings: MenuId,
     open_settings: MenuId,
     open_slots: MenuId,
     toggle_debug: MenuId,
@@ -32,7 +35,9 @@ struct MenuIds {
 
 impl MenuIds {
     fn command(&self, id: &MenuId) -> Option<TrayCommand> {
-        if id == &self.open_settings {
+        if id == &self.settings {
+            Some(TrayCommand::OpenSettings)
+        } else if id == &self.open_settings {
             Some(TrayCommand::OpenSettingsFolder)
         } else if id == &self.open_slots {
             Some(TrayCommand::OpenSlots)
@@ -61,6 +66,7 @@ impl Tray {
     pub fn create() -> anyhow::Result<Tray> {
         let (rgba, _, _) = tray_rgba();
         let icon = Icon::from_rgba(rgba, 32, 32).context("알림 영역 아이콘 변환 실패")?;
+        let settings = MenuItem::new("설정", true, None);
         let open_settings = MenuItem::new("설정 폴더 열기", true, None);
         let open_slots = MenuItem::new("슬롯", true, None);
         let calibrate = MenuItem::new("화면 보정", true, None);
@@ -69,6 +75,7 @@ impl Tray {
         let separator = PredefinedMenuItem::separator();
         let quit = MenuItem::new("종료", true, None);
         let ids = MenuIds {
+            settings: settings.id().clone(),
             open_settings: open_settings.id().clone(),
             open_slots: open_slots.id().clone(),
             calibrate: calibrate.id().clone(),
@@ -77,6 +84,7 @@ impl Tray {
             quit: quit.id().clone(),
         };
         let menu = Menu::with_items(&[
+            &settings,
             &open_settings,
             &open_slots,
             &calibrate,
@@ -119,6 +127,7 @@ mod tests {
     #[test]
     fn menu_ids_map_to_commands_and_ignore_unrelated_items() {
         let ids = MenuIds {
+            settings: MenuId::new("settings-window"),
             open_settings: MenuId::new("settings"),
             open_slots: MenuId::new("slots"),
             calibrate: MenuId::new("calibrate"),
@@ -127,6 +136,7 @@ mod tests {
             quit: MenuId::new("quit"),
         };
         for (id, expected) in [
+            ("settings-window", Some(TrayCommand::OpenSettings)),
             ("settings", Some(TrayCommand::OpenSettingsFolder)),
             ("slots", Some(TrayCommand::OpenSlots)),
             ("calibrate", Some(TrayCommand::Calibrate)),

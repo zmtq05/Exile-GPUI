@@ -33,7 +33,17 @@ pub fn resolve_theme(
 
 pub(crate) fn install(ui: &Ui, pack_dir: &Path, cx: &mut App) {
     let text = cx.text_system();
-    let theme = resolve_theme(ui, pack_dir, &text.all_font_names(), |bytes| {
+    let mut installed = text.all_font_names();
+    // `all_font_names`는 현재 로캘 이름만 준다(`Malgun Gothic` 대 `맑은 고딕`). 사용자가 다른 지역화
+    // 이름으로 적은 설치된 글꼴도 설치된 것으로 본다. 이름은 적은 그대로 쓴다.
+    if !installed
+        .iter()
+        .any(|font| font.eq_ignore_ascii_case(&ui.font_family))
+        && exile_platform::fonts::family_installed(&ui.font_family)
+    {
+        installed.push(ui.font_family.clone());
+    }
+    let theme = resolve_theme(ui, pack_dir, &installed, |bytes| {
         text.add_fonts(vec![bytes.into()]).is_ok()
     });
     cx.set_global(theme);

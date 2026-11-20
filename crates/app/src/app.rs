@@ -22,12 +22,12 @@ use exile_core::{
         sources::{SourceDirs, keep_copy, load_guide, reset_act, stale_copies},
     },
     http_identity,
-    input::{ActionKey, ActionPhase, Mode, OmniProfile, build_tables},
+    input::{Action, ActionKey, ActionPhase, Mode, OmniProfile, build_tables},
     log::LogEvent,
     paths,
     pob::PobError,
     search_strings::SearchStrings,
-    settings::{DEFAULT_SETTINGS_TOML, Settings},
+    settings::{DEFAULT_SETTINGS_TOML, Hotkey, Settings},
     state::store::utc_civil,
     state::{AppState, GuideCopies, Loaded, SlotState, load_or_default, slot_path, to_json_bytes},
 };
@@ -40,7 +40,10 @@ use exile_platform::{
     mouse_pos::cursor_physical,
     window::{self, WindowMode},
 };
-use gpui::{App, AppContext as _, AsyncApp, BackgroundExecutor, Context, Entity, Task};
+use gpui::{
+    App, AppContext as _, AsyncApp, BackgroundExecutor, Context, Entity, Subscription, Task,
+    WindowHandle,
+};
 
 use crate::{
     capture_worker::{CaptureJob, CaptureResult, CaptureWorker, WgcSource, current_context},
@@ -50,7 +53,9 @@ use crate::{
         self, CaptureKind, MenuEffect, MenuState, PasteState, TemplateCache, TemplateRevision,
         TemplateStore, TemplateUpdate,
     },
-    overlay::{guide_rect, open_overlay, request_place},
+    overlay::{
+        close_overlay, guide_rect, open_overlay, open_settings_window, request_place, settings_rect,
+    },
     paste::{PasteRequest, PasteWorker, Win32Backend},
     pobbin,
     save_queue::{SaveQueue, SaveTracker},
@@ -60,6 +65,7 @@ use crate::{
     ui::calibrate::{CalibrateEvent, CalibrateView, validate_context},
     ui::regex_menu::{RegexMenu, RegexMenuEvent},
     ui::search_menu::{SearchMenu, SearchMenuEvent, rows_for},
+    ui::settings_window::{SettingsEvent, SettingsWindow, UiSettings},
     ui::slot_screen::{SlotScreen, SlotScreenEvent},
     ui::toast::{ChoiceClick, NoticeWindows, PublishedNotice},
     ui::{DebugPanel, DebugState, GuidePanel, SessionModel},
@@ -806,6 +812,198 @@ enum MenuInput {
         notices: Vec<PublishedNotice>,
         completed: Option<NoticeAction>,
     },
+    /// 그 번호로 연 설정 창의 닫기(`✕`, 창의 자체 단축키, 창 닫기).
+    SettingsClose(u64),
+}
+
+/// 설정 창을 실제로 열고 보이고 닫는 쪽. 앱에서는 GPUI 창과 `platform`의 설정 창 전용 함수다.
+trait SettingsHost {
+    type Window;
+    /// 창을 숨긴 채 만들고 배치한다. `id`는 그 창의 닫기 입력에 붙는다.
+    fn open(&mut self, id: u64) -> Result<Self::Window>;
+    fn alive(&mut self, window: &Self::Window) -> bool;
+    /// 보이고 활성화한다. 앱이 창을 활성화하는 곳은 이것 하나다.
+    fn show(&mut self, window: &Self::Window) -> Result<()>;
+    /// 창만 없앤다. 게임이나 다른 창의 활성화를 요청하지 않는다.
+    fn close(&mut self, window: Self::Window);
+}
+
+/// 설정 창 하나의 수명. 트레이 `설정`과 `toggle_settings`로 여는 길은 같은 [`SettingsDoor::open`]이다.
+struct SettingsDoor<W> {
+    open: Option<(u64, W)>,
+    last_id: u64,
+}
+
+impl<W> Default for SettingsDoor<W> {
+    fn default() -> Self {
+        Self {
+            open: None,
+            last_id: 0,
+        }
+    }
+}
+
+impl<W> SettingsDoor<W> {
+    fn is_open(&mut self, host: &mut impl SettingsHost<Window = W>) -> bool {
+        if self
+            .open
+            .as_ref()
+            .is_some_and(|(_, window)| !host.alive(window))
+        {
+            self.open = None;
+        }
+        self.open.is_some()
+    }
+
+    /// 없으면 열고, 있으면 그 창을 다시 앞으로 올린다. 활성화 실패는 창을 보인 채 기록만 한다.
+    fn open(&mut self, host: &mut impl SettingsHost<Window = W>) -> Result<()> {
+        if !self.is_open(host) {
+            self.last_id += 1;
+            let window = host.open(self.last_id)?;
+            self.open = Some((self.last_id, window));
+        }
+        let (_, window) = self.open.as_ref().expect("방금 연 설정 창");
+        if let Err(error) = host.show(window) {
+            log::warn!("설정 창을 활성화하지 못했습니다: {error:#}");
+        }
+        Ok(())
+    }
+
+    /// `id`가 있으면 그 창일 때만 닫는다. 이미 닫고 다시 연 창을 옛 닫기 입력이 닫지 않게 한다.
+    fn close(&mut self, host: &mut impl SettingsHost<Window = W>, id: Option<u64>) {
+        if self
+            .open
+            .as_ref()
+            .is_some_and(|(open, _)| id.is_none_or(|id| id == *open))
+        {
+            let (_, window) = self.open.take().expect("열린 설정 창");
+            host.close(window);
+        }
+    }
+}
+
+/// 설정 창 여닫기 입력이면 처리하고 `Some`(여는 데 실패하면 그 오류)을 돌려준다. 훅 입력은
+/// [`RuntimeAppState::next_menu_input`]이 게임 연결·전경·세대를 확인한 것만 온다.
+fn settings_input<H: SettingsHost>(
+    door: &mut SettingsDoor<H::Window>,
+    host: &mut H,
+    event: &MenuInput,
+) -> Option<Result<()>> {
+    match event {
+        MenuInput::Hook {
+            event:
+                HookEvent::Action(Action {
+                    key: ActionKey::ToggleSettings,
+                    phase,
+                }),
+            ..
+        } => Some(match phase {
+            ActionPhase::Press if door.is_open(host) => {
+                door.close(host, None);
+                Ok(())
+            }
+            ActionPhase::Press => door.open(host),
+            _ => Ok(()),
+        }),
+        MenuInput::SettingsClose(id) => {
+            door.close(host, Some(*id));
+            Some(Ok(()))
+        }
+        _ => None,
+    }
+}
+
+/// 창의 값 변경은 실행 중 값과 저장으로, 닫기는 조정 작업으로 보낸다.
+fn settings_events(
+    settings: Entity<UiSettings>,
+    tx: async_channel::Sender<MenuInput>,
+    id: u64,
+) -> impl FnMut(Entity<SettingsWindow>, &SettingsEvent, &mut App) + 'static {
+    move |_, event, cx| match event {
+        SettingsEvent::Changed(ui) => {
+            settings.update(cx, |settings, cx| settings.apply(ui.clone(), cx));
+        }
+        SettingsEvent::Close => {
+            let _ = tx.try_send(MenuInput::SettingsClose(id));
+        }
+    }
+}
+
+fn settings_open_failed(error: anyhow::Error) -> UiNotice {
+    log::error!("설정 창을 열지 못했습니다: {error:#}");
+    UiNotice::new(
+        "settings-window",
+        format!("설정 창을 열지 못했습니다: {error:#}"),
+        NoticeLevel::Error,
+    )
+}
+
+struct OpenSettings {
+    handle: WindowHandle<SettingsWindow>,
+    hwnd: Hwnd,
+    _events: Subscription,
+}
+
+/// 설정 창을 열 때 쓰는 앱 쪽 값. 실행 중 `[ui]`(저장 포함), 창의 자체 단축키, 닫기 입력을 받을 곳.
+struct SettingsWiring {
+    settings: Entity<UiSettings>,
+    hotkey: Option<Hotkey>,
+    tx: async_channel::Sender<MenuInput>,
+}
+
+/// 조정 작업(App 대여 밖 메인 스레드)에서만 만든다.
+struct NativeSettings<'a> {
+    cx: &'a mut AsyncApp,
+    wiring: &'a SettingsWiring,
+    game: Option<Hwnd>,
+}
+
+impl SettingsHost for NativeSettings<'_> {
+    type Window = OpenSettings;
+
+    fn open(&mut self, id: u64) -> Result<OpenSettings> {
+        let (work, scale) = window::settings_work_area(self.game)?;
+        let client = self.game.and_then(|hwnd| game::client_rect(hwnd).ok());
+        let rect = settings_rect(client, work);
+        let wiring = self.wiring;
+        let (handle, hwnd, events) = self.cx.update(|cx| -> Result<_> {
+            let fonts = cx.text_system().all_font_names();
+            let (handle, hwnd) = open_settings_window(cx, rect, scale, |window, cx| {
+                SettingsWindow::new(wiring.settings.clone(), fonts, wiring.hotkey, window, cx)
+            })?;
+            let view = handle.update(cx, |_, _, cx| cx.entity())?;
+            let events = cx.subscribe(
+                &view,
+                settings_events(wiring.settings.clone(), wiring.tx.clone(), id),
+            );
+            Ok((handle, hwnd, events))
+        })?;
+        // 보이기 전에 물리 사각형을 맞춘다. 다른 DPI 모니터로 옮기면 GPUI가 `WM_DPICHANGED`의 제안
+        // 사각형으로 크기를 바꾸므로(고정 `gpui_windows/src/events.rs` `handle_dpi_changed_msg`)
+        // 옮긴 모니터에서 한 번 더 맞춘다.
+        for _ in 0..2 {
+            window::place(hwnd, rect);
+            window::flush_deferred();
+        }
+        Ok(OpenSettings {
+            handle,
+            hwnd,
+            _events: events,
+        })
+    }
+
+    fn alive(&mut self, window: &OpenSettings) -> bool {
+        window.handle.update(self.cx, |_, _, _| ()).is_ok()
+    }
+
+    fn show(&mut self, window: &OpenSettings) -> Result<()> {
+        window::show_settings_window(window.hwnd)?;
+        Ok(())
+    }
+
+    fn close(&mut self, window: OpenSettings) {
+        close_overlay(self.cx, &window.handle, Some(window.hwnd));
+    }
 }
 
 fn reset_wheel(hook: Option<&HookHandle>) {
@@ -1373,6 +1571,12 @@ fn start(
         ),
         None => (None, None),
     };
+    // 실행 중 `[ui]` 값과 그 저장은 설정 창이 닫혀도 이어지도록 앱 조정 작업이 소유한다.
+    let settings_wiring = SettingsWiring {
+        settings: cx.new(|_| UiSettings::new(settings.ui.clone(), dirs.settings_file.clone())),
+        hotkey: settings.hotkeys.toggle_settings,
+        tx: menu_tx.clone(),
+    };
     cx.spawn(async move |cx| {
         // 구독과 저장 작업자의 수명은 앱 조정 작업에 묶는다.
         let _observer = observer;
@@ -1393,6 +1597,7 @@ fn start(
         let mut calibration_id = 0;
         let mut calibration_save: Option<Task<()>> = None;
         let mut shown = [false; 6];
+        let mut settings_door = SettingsDoor::default();
         let mut debug = settings.debug.panel;
         let mut paused = false;
         let mut next_search = Instant::now();
@@ -1426,6 +1631,16 @@ fn start(
             let mut quit = false;
             for command in tray.poll() {
                 match command {
+                    TrayCommand::OpenSettings => {
+                        let mut host = NativeSettings {
+                            cx,
+                            wiring: &settings_wiring,
+                            game: attached.as_ref().map(|current| current.game.hwnd),
+                        };
+                        if let Err(error) = settings_door.open(&mut host) {
+                            windows.notices.push(settings_open_failed(error));
+                        }
+                    }
                     TrayCommand::OpenSettingsFolder => {
                         if let Err(error) = open_folder(&dirs.home) {
                             windows.notices.push(UiNotice::new(
@@ -1496,6 +1711,12 @@ fn start(
                 // 저장이 지연돼도 첫 await 전에 창과 입력·대기 요청부터 정리한다.
                 windows.hide();
                 windows.notices.close(cx);
+                let mut host = NativeSettings {
+                    cx,
+                    wiring: &settings_wiring,
+                    game: None,
+                };
+                settings_door.close(&mut host, None);
                 drop(watcher.take());
                 drop(watch_task.take());
                 if let Some(tx) = &copy_tx {
@@ -1525,6 +1746,12 @@ fn start(
                 }
                 if let Some(task) = copy_task.take() {
                     task.await;
+                }
+                let saving = settings_wiring
+                    .settings
+                    .update(cx, |settings, _| settings.take_saving());
+                if let Some(save) = saving {
+                    save.await;
                 }
                 let app_file = dirs.state.join("app.json");
                 let queue = queue.borrow_mut().take();
@@ -1801,6 +2028,17 @@ fn start(
                 ) else {
                     break;
                 };
+                let mut host = NativeSettings {
+                    cx,
+                    wiring: &settings_wiring,
+                    game: attached.as_ref().map(|current| current.game.hwnd),
+                };
+                if let Some(result) = settings_input(&mut settings_door, &mut host, &event) {
+                    if let Err(error) = result {
+                        windows.notices.push(settings_open_failed(error));
+                    }
+                    continue;
+                }
                 let effect = match event {
                     MenuInput::GuideHeight(height) => {
                         windows.guide_height = height;
@@ -2611,6 +2849,162 @@ mod tests {
         );
         assert_eq!(resumed.displayed().step_id, "a1-003");
         std::fs::remove_dir_all(home).unwrap();
+    }
+
+    /// Stands in for the GPUI window and `platform::window::show_settings_window`.
+    #[derive(Default)]
+    struct RecordingSettings(Vec<String>);
+
+    impl SettingsHost for RecordingSettings {
+        type Window = u64;
+
+        fn open(&mut self, id: u64) -> Result<u64> {
+            self.0.push(format!("open {id}"));
+            Ok(id)
+        }
+
+        fn alive(&mut self, _: &u64) -> bool {
+            true
+        }
+
+        fn show(&mut self, window: &u64) -> Result<()> {
+            self.0.push(format!("show {window}"));
+            Ok(())
+        }
+
+        fn close(&mut self, window: u64) {
+            self.0.push(format!("close {window}"));
+        }
+    }
+
+    #[test]
+    fn active_settings_closes_on_its_own_hotkey() {
+        use exile_core::{input::Action, settings::Ui};
+        use gpui::{Modifiers, TestAppContext, VisualTestContext};
+
+        use crate::ui::theme::Theme;
+
+        let toggle = |phase| {
+            HookEvent::Action(Action {
+                key: ActionKey::ToggleSettings,
+                phase,
+            })
+        };
+        let mut app = TestAppContext::single();
+        app.update(|cx| {
+            cx.set_global(Theme {
+                font_family: "Malgun Gothic".into(),
+                font_size: 14,
+            })
+        });
+        let model = app.new(|_| SessionModel {
+            session: reconnect_session(slot_with_saved_area("1_1_town")),
+            debug: DebugState::default(),
+            force_redraw: false,
+        });
+        let slots = app.new(|cx| SlotScreen::new(model.clone(), cx));
+        let (hooks, hook_rx) = async_channel::unbounded();
+        let (menus, menu_rx) = async_channel::unbounded();
+        let (worker, _outcomes) = PasteWorker::start(Win32Backend, 0);
+        let epoch = Rc::new(omni::ForegroundEpoch::default());
+        let _hook_task = app.update(|cx| {
+            hook_pump(
+                cx,
+                model.clone(),
+                hook_rx,
+                menus.clone(),
+                Rc::new(worker),
+                epoch.clone(),
+                slots,
+            )
+        });
+        let mut state = RuntimeAppState {
+            saved: Loaded {
+                value: AppState::default(),
+                writable: false,
+                notices: Vec::new(),
+            },
+            guide_open: true,
+        };
+        let mut door = SettingsDoor::default();
+        let mut host = RecordingSettings::default();
+        let mut drain = |app: &TestAppContext, host: &mut RecordingSettings| {
+            app.run_until_parked();
+            let foreground = model.read_with(app, |m, _| m.debug.game_foreground);
+            while let Some(event) = state.next_menu_input(&menu_rx, true, &epoch, || foreground) {
+                if let Some(result) = settings_input(&mut door, host, &event) {
+                    result.unwrap();
+                }
+            }
+            std::mem::take(&mut host.0)
+        };
+
+        // The window the door opens first (id 1); its close box and changes use the app's wiring.
+        let dir = std::env::temp_dir().join(format!("settings-toggle-{}", std::process::id()));
+        let ui_settings = app.new(|_| UiSettings::new(Ui::default(), dir.join("settings.toml")));
+        let hotkey = Some(Hotkey::parse("F2").unwrap());
+        let model_for_window = ui_settings.clone();
+        let handle = app.add_window(move |window, cx| {
+            SettingsWindow::new(model_for_window, vec!["Gulim".into()], hotkey, window, cx)
+        });
+        let view = handle.root(&mut app).unwrap();
+        let _events = app.update(|cx| {
+            cx.subscribe(
+                &view,
+                settings_events(ui_settings.clone(), menus.clone(), 1),
+            )
+        });
+        let window = VisualTestContext::from_window(*handle, &app).into_mut();
+        window.run_until_parked();
+        let mut click = |selector| {
+            let bounds = window.debug_bounds(selector).unwrap();
+            window.simulate_click(bounds.center(), Modifiers::default());
+        };
+
+        // Opened by the hook while the game is in the foreground; the release does nothing.
+        hooks.try_send(HookEvent::Foreground(true)).unwrap();
+        assert!(drain(&app, &mut host).is_empty());
+        hooks.try_send(toggle(ActionPhase::Press)).unwrap();
+        assert_eq!(drain(&app, &mut host), ["open 1", "show 1"]);
+        hooks.try_send(toggle(ActionPhase::Release)).unwrap();
+        assert!(drain(&app, &mut host).is_empty());
+
+        // The settings window took the foreground: hook presses no longer count. The
+        // window closes itself (its hotkey and ✕ share one close event) and requests
+        // no activation of the game or any other window.
+        hooks.try_send(HookEvent::Foreground(false)).unwrap();
+        hooks.try_send(toggle(ActionPhase::Press)).unwrap();
+        assert!(drain(&app, &mut host).is_empty());
+        click("settings-size-plus");
+        assert_eq!(app.read(|cx| cx.global::<Theme>().font_size), 15);
+        click("settings-close");
+        assert_eq!(drain(&app, &mut host), ["close 1"]);
+
+        // Reopened, then closed again by the hook after the user returns to the game.
+        hooks.try_send(HookEvent::Foreground(true)).unwrap();
+        hooks.try_send(toggle(ActionPhase::Press)).unwrap();
+        assert_eq!(drain(&app, &mut host), ["open 2", "show 2"]);
+        hooks.try_send(HookEvent::Foreground(false)).unwrap();
+        hooks.try_send(HookEvent::Foreground(true)).unwrap();
+        hooks.try_send(toggle(ActionPhase::Press)).unwrap();
+        assert_eq!(drain(&app, &mut host), ["close 2"]);
+
+        // A stale press and a late close from an earlier window leave the new window open.
+        menus
+            .try_send(MenuInput::Hook {
+                event: toggle(ActionPhase::Press),
+                generation: epoch.current().wrapping_sub(1),
+            })
+            .unwrap();
+        assert!(drain(&app, &mut host).is_empty());
+        hooks.try_send(toggle(ActionPhase::Press)).unwrap();
+        assert_eq!(drain(&app, &mut host), ["open 3", "show 3"]);
+        click("settings-close");
+        assert!(drain(&app, &mut host).is_empty());
+        // The tray entry uses the same open path and only raises the open window.
+        door.open(&mut host).unwrap();
+        assert_eq!(std::mem::take(&mut host.0), ["show 3"]);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

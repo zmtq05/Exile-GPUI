@@ -1,0 +1,605 @@
+//! 일반 설정 창(설계 §5.7). 게임 중 오버레이가 아니라 활성화되어 키보드 포커스를 받는 일반 창이다.
+//! 왼쪽은 항목 목록, 오른쪽은 고른 항목의 내용이다. 이 창의 오류는 짧은 알림이 아니라 해당 항목 안의
+//! 오류색 한 줄로 보인다(게임이 전경이 아니라 짧은 알림이 보이지 않기 때문).
+//!
+//! 창은 값을 바꾸면 [`SettingsEvent::Changed`]를 보낼 뿐이다. 실행 중 적용(`Theme` 전역)과 `[ui]` 저장은
+//! 앱이 소유한 [`UiSettings`]가 맡는다. 창을 닫아도 진행 중인 저장은 이어진다.
+
+use std::path::PathBuf;
+
+use exile_core::settings::{Hotkey, KeyName, Modifiers as HotkeyModifiers, Ui, save_ui};
+use gpui::{
+    AsyncApp, Context, Entity, EventEmitter, FocusHandle, Focusable as _, Keystroke, Modifiers,
+    ModifiersChangedEvent, SharedString, Subscription, Task, UniformListScrollHandle, WeakEntity,
+    Window, div, prelude::*, uniform_list,
+};
+
+use super::{
+    text_input::{TextInput, TextInputEvent},
+    theme::{self, ButtonKind, Theme},
+};
+
+/// 설계 §5.13의 오류 글자색. 설정 창 오류 줄도 같은 색을 쓴다.
+const ERROR_TEXT: u32 = 0xF2C2B8;
+/// 글꼴 견본 문구.
+const SAMPLE: &str = "가나다 Abc";
+const FONT_SIZE_MIN: u8 = 8;
+const FONT_SIZE_MAX: u8 = 48;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SettingsEvent {
+    /// 화면에 바로 적용하고 저장할 새 값.
+    Changed(Ui),
+    /// `✕`, 창의 자체 단축키, 창 닫기(Alt+F4)가 모두 이 하나로 온다.
+    Close,
+}
+
+/// 왼쪽 항목 목록. 이 순서대로 보인다. Phase 6과 이후 작업이 항목을 더한다.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SettingsSection {
+    Display,
+}
+
+impl SettingsSection {
+    const ALL: [SettingsSection; 1] = [SettingsSection::Display];
+
+    fn label(self) -> &'static str {
+        match self {
+            SettingsSection::Display => "화면",
+        }
+    }
+}
+
+/// 시스템 글꼴 모음이 그 이름을 어떤 지역화 이름으로든 family로 찾는지(`platform`의 DirectWrite 조회).
+fn font_family_installed(name: &str) -> bool {
+    exile_platform::fonts::family_installed(name)
+}
+
+/// 실행 중 `[ui]` 값과 그 저장. 값을 바꾸면 `Theme` 전역을 바꾸고 모든 창을 다시 그린다.
+/// 저장은 백그라운드에서 하나씩 하며, 저장하는 동안 들어온 값은 마지막 것만 남는다.
+/// 저장이 실패해도 적용한 값은 실행 중 그대로 둔다.
+pub struct UiSettings {
+    ui: Ui,
+    path: PathBuf,
+    queue: SaveState,
+    saving: Option<Task<()>>,
+}
+
+/// `[ui]` 저장 요청의 상태. 저장은 하나씩만 돌고, 도는 동안 들어온 값은 마지막 것만 남는다.
+/// 결과는 더 새 값이 기다리지 않을 때만 화면의 오류 줄에 반영한다(낡은 결과가 최신 상태를 덮지 않게).
+#[derive(Default)]
+pub struct SaveState {
+    pending: Option<Ui>,
+    running: bool,
+    error: Option<String>,
+}
+
+impl SaveState {
+    /// 저장할 값을 올린다. 저장 작업을 새로 시작해야 하면 `true`.
+    pub fn request(&mut self, ui: Ui) -> bool {
+        self.pending = Some(ui);
+        !std::mem::replace(&mut self.running, true)
+    }
+
+    /// 저장 작업이 다음에 쓸 값. 없으면 작업이 끝났음을 기록한다.
+    pub fn take_next(&mut self) -> Option<Ui> {
+        let next = self.pending.take();
+        self.running = next.is_some();
+        next
+    }
+
+    /// 방금 쓴 값의 결과.
+    pub fn finished(&mut self, result: Result<(), String>) {
+        if self.pending.is_none() {
+            self.error = result.err().map(|error| format!("저장 실패: {error}"));
+        }
+    }
+
+    pub fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+}
+
+impl UiSettings {
+    pub fn new(ui: Ui, path: PathBuf) -> Self {
+        Self {
+            ui,
+            path,
+            queue: SaveState::default(),
+            saving: None,
+        }
+    }
+
+    /// 실행 중 적용된 값. 시작 때는 `settings.toml`의 값이다.
+    pub fn ui(&self) -> &Ui {
+        &self.ui
+    }
+
+    /// 가장 최근 저장의 실패 문구. 그 뒤 저장이 성공하면 없어진다.
+    pub fn save_error(&self) -> Option<&str> {
+        self.queue.error()
+    }
+
+    pub fn apply(&mut self, ui: Ui, cx: &mut Context<Self>) {
+        cx.set_global(Theme {
+            font_family: ui.font_family.clone().into(),
+            font_size: ui.font_size,
+        });
+        // 테마를 직접 관찰하지 않는 창도 새 글자로 다시 그린다. 가이드는 다시 그린 뒤 높이를 다시 잰다.
+        cx.refresh_windows();
+        self.ui = ui.clone();
+        if self.queue.request(ui) {
+            self.saving = Some(cx.spawn(Self::save_pending));
+        }
+        cx.notify();
+    }
+
+    /// 종료 때 마지막 값의 저장이 끝날 때까지 기다릴 작업.
+    pub fn take_saving(&mut self) -> Option<Task<()>> {
+        self.saving.take()
+    }
+
+    async fn save_pending(this: WeakEntity<Self>, cx: &mut AsyncApp) {
+        loop {
+            let job = this.update(cx, |settings, _| {
+                settings
+                    .queue
+                    .take_next()
+                    .map(|ui| (ui, settings.path.clone()))
+            });
+            let Ok(Some((ui, path))) = job else {
+                return;
+            };
+            let result = cx
+                .background_executor()
+                .spawn(async move { save_ui(&path, &ui).map_err(|error| error.to_string()) })
+                .await;
+            if let Err(error) = &result {
+                log::warn!("[ui] 저장 실패: {error}");
+            }
+            let updated = this.update(cx, |settings, cx| {
+                settings.queue.finished(result);
+                cx.notify();
+            });
+            if updated.is_err() {
+                return;
+            }
+        }
+    }
+}
+
+/// 설정 창이 받은 키 입력. GPUI는 CapsLock을 키 누름이 아니라 잠금 상태 변화로만 알린다
+/// (고정 `gpui_windows/src/events.rs`의 `handle_key_event`, `VK_CAPITAL`).
+pub enum LocalKey<'a> {
+    Down {
+        keystroke: &'a Keystroke,
+        /// 자동 반복(누른 채 있음). 창을 연 키를 누르고 있는 동안의 반복은 새 누름이 아니다.
+        is_held: bool,
+    },
+    Capslock {
+        /// 이 변화 전의 잠금 상태.
+        was_on: bool,
+        event: &'a ModifiersChangedEvent,
+    },
+}
+
+/// 활성 설정 창이 `[hotkeys].toggle_settings`로 스스로 닫는지(설계 §5.15 설정 창 예외).
+///
+/// 단축키가 비어 있거나 창이 활성이 아니면 닫지 않는다. 고정 GPUI는 창이 활성화될 때 현재 CapsLock
+/// 상태를 합성 `ModifiersChanged`로 먼저 보내고 활성 상태는 그 뒤에 바꾸므로(`events.rs`의
+/// `handle_activate_msg`), 그 합성 변화는 비활성 창의 입력으로 걸러진다. 수정키 집합은 정확히 같아야 한다.
+/// `shifted`는 Shift+숫자·`` ` ``를 GPUI가 보내는 모양(Shift를 뺀 바뀐 글자)으로 바꾼다. 앱에서는 플랫폼
+/// 자판 대응(`PlatformKeyboardMapper::map_key_equivalent`)이다.
+pub fn closes_settings(
+    hotkey: Option<&Hotkey>,
+    window_active: bool,
+    key: LocalKey<'_>,
+    shifted: &dyn Fn(Keystroke) -> Keystroke,
+) -> bool {
+    let Some(hotkey) = hotkey.filter(|_| window_active) else {
+        return false;
+    };
+    let has = |bit| hotkey.modifiers.0 & bit != 0;
+    let modifiers = Modifiers {
+        control: has(HotkeyModifiers::CTRL),
+        alt: has(HotkeyModifiers::ALT),
+        shift: has(HotkeyModifiers::SHIFT),
+        platform: has(HotkeyModifiers::WIN),
+        function: false,
+    };
+    match key {
+        LocalKey::Capslock { was_on, event } => {
+            hotkey.key == KeyName::CapsLock
+                && event.capslock.on != was_on
+                && event.modifiers == modifiers
+        }
+        LocalKey::Down { keystroke, is_held } => {
+            let key = match hotkey.key {
+                KeyName::F(n) => format!("f{n}"),
+                KeyName::Letter(c) => char::from(c).to_ascii_lowercase().to_string(),
+                KeyName::Digit(n) => n.to_string(),
+                KeyName::Backtick => "`".into(),
+                KeyName::Tab => "tab".into(),
+                KeyName::Space => "space".into(),
+                KeyName::Esc => "escape".into(),
+                KeyName::Enter => "enter".into(),
+                KeyName::CapsLock => return false,
+            };
+            let mut expected = Keystroke {
+                modifiers,
+                key,
+                key_char: None,
+            };
+            if modifiers.shift && matches!(hotkey.key, KeyName::Digit(_) | KeyName::Backtick) {
+                expected = shifted(expected);
+            }
+            !is_held && keystroke.key == expected.key && keystroke.modifiers == expected.modifiers
+        }
+    }
+}
+
+pub struct SettingsWindow {
+    focus_handle: FocusHandle,
+    settings: Entity<UiSettings>,
+    /// 이 창에서 마지막으로 보낸 값(열 때는 실행 중 값).
+    ui: Ui,
+    fonts: Vec<SharedString>,
+    input: Entity<TextInput>,
+    font_error: bool,
+    hotkey: Option<Hotkey>,
+    capslock: bool,
+    section: SettingsSection,
+    font_list: UniformListScrollHandle,
+    _subscriptions: [Subscription; 2],
+}
+
+impl EventEmitter<SettingsEvent> for SettingsWindow {}
+
+impl SettingsWindow {
+    /// `fonts`는 설치(및 앱이 등록한) 글꼴 이름이다(`TextSystem::all_font_names`). 이름순으로 정렬하고
+    /// 같은 이름은 하나만 남긴다.
+    pub fn new(
+        settings: Entity<UiSettings>,
+        fonts: Vec<String>,
+        hotkey: Option<Hotkey>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let ui = settings.read(cx).ui().clone();
+        let input = cx.new(|cx| TextInput::new(ui.font_family.clone(), cx));
+        let subscriptions = [
+            cx.subscribe(&input, |this, _, event: &TextInputEvent, cx| match event {
+                TextInputEvent::Submit => this.apply_typed(cx),
+            }),
+            cx.observe(&settings, |_, _, cx| cx.notify()),
+        ];
+        let mut fonts: Vec<SharedString> = fonts.into_iter().map(SharedString::from).collect();
+        fonts.sort_unstable();
+        fonts.dedup();
+        // 창 닫기(Alt+F4 등)도 `✕`와 같은 닫기 경로로 보낸다. 창은 앱이 없앤다.
+        let view = cx.weak_entity();
+        window.on_window_should_close(cx, move |_, cx| {
+            let _ = view.update(cx, |_, cx| cx.emit(SettingsEvent::Close));
+            false
+        });
+        // 설정 창 안의 포커스만 정한다. 창의 활성화는 platform이 한다.
+        let input_focus = input.read(cx).focus_handle(cx);
+        window.focus(&input_focus, cx);
+        Self {
+            focus_handle: cx.focus_handle(),
+            settings,
+            ui,
+            fonts,
+            input,
+            font_error: false,
+            hotkey,
+            capslock: window.capslock().on,
+            section: SettingsSection::Display,
+            font_list: UniformListScrollHandle::new(),
+            _subscriptions: subscriptions,
+        }
+    }
+
+    pub fn input(&self) -> &Entity<TextInput> {
+        &self.input
+    }
+
+    pub fn ui(&self) -> &Ui {
+        &self.ui
+    }
+
+    /// 목록에 보이는 글꼴 이름(정렬·중복 제거).
+    pub fn font_names(&self) -> &[SharedString] {
+        &self.fonts
+    }
+
+    /// 이미 적용된 값과 같으면 아무것도 보내지 않는다(테마 재설정·다시 그리기·재저장 방지).
+    fn change(&mut self, ui: Ui, cx: &mut Context<Self>) {
+        if ui == self.ui {
+            return;
+        }
+        self.ui = ui.clone();
+        cx.emit(SettingsEvent::Changed(ui));
+        cx.notify();
+    }
+
+    /// `Enter`와 `적용`. IME 조합 중에는 조합 중인 글자가 섞인 이름을 적용하지 않는다.
+    fn apply_typed(&mut self, cx: &mut Context<Self>) {
+        let input = self.input.read(cx);
+        if input.is_composing() {
+            return;
+        }
+        let name = input.text().trim().to_owned();
+        self.apply_font(&name, cx);
+    }
+
+    /// 설치된 글꼴이면 적용한다. 목록(현재 로캘 이름)에 있으면 그 철자로, 없어도 시스템이 어떤 지역화
+    /// 이름으로든 그 family를 찾으면(`Malgun Gothic` 대 `맑은 고딕`) 적은 그대로 적용한다.
+    fn apply_font(&mut self, name: &str, cx: &mut Context<Self>) {
+        let family = match self
+            .fonts
+            .iter()
+            .find(|font| font.eq_ignore_ascii_case(name))
+        {
+            Some(listed) => listed.to_string(),
+            None if font_family_installed(name) => name.to_owned(),
+            None => {
+                self.font_error = true;
+                cx.notify();
+                return;
+            }
+        };
+        self.font_error = false;
+        let ui = Ui {
+            font_family: family,
+            ..self.ui.clone()
+        };
+        self.change(ui, cx);
+        cx.notify();
+    }
+
+    fn pick_font(&mut self, name: SharedString, cx: &mut Context<Self>) {
+        self.input
+            .update(cx, |input, cx| input.set_text(name.to_string(), cx));
+        self.apply_font(&name, cx);
+    }
+
+    fn step_size(&mut self, delta: i8, cx: &mut Context<Self>) {
+        let size = self
+            .ui
+            .font_size
+            .saturating_add_signed(delta)
+            .clamp(FONT_SIZE_MIN, FONT_SIZE_MAX);
+        if size != self.ui.font_size {
+            let ui = Ui {
+                font_size: size,
+                ..self.ui.clone()
+            };
+            self.change(ui, cx);
+        }
+    }
+
+    fn close_on_hotkey(&mut self, key: LocalKey<'_>, window: &Window, cx: &mut Context<Self>) {
+        let mapper = cx.keyboard_mapper().clone();
+        let shifted = move |keystroke| mapper.map_key_equivalent(keystroke, false).inner().clone();
+        if closes_settings(
+            self.hotkey.as_ref(),
+            window.is_window_active(),
+            key,
+            &shifted,
+        ) {
+            cx.stop_propagation();
+            cx.emit(SettingsEvent::Close);
+        }
+    }
+
+    fn display_section(&mut self, scale: f32, cx: &mut Context<Self>) -> gpui::Div {
+        let theme = cx.global::<Theme>();
+        let gap = theme.px(6., scale);
+        let row_height = theme.px(theme::FONT_SIZE * 1.35 + 8., scale);
+        let label = |text: &'static str| {
+            div()
+                .flex_shrink_0()
+                .text_color(theme::MUTED_TEXT)
+                .child(text)
+        };
+        let error_line = |text: SharedString, selector: &'static str| {
+            div()
+                .flex_shrink_0()
+                .text_color(gpui::rgb(ERROR_TEXT))
+                .debug_selector(move || selector.into())
+                .child(text)
+        };
+        let size_button = |text: &'static str, enabled: bool, selector: &'static str| {
+            let kind = if enabled {
+                ButtonKind::Normal
+            } else {
+                ButtonKind::Disabled
+            };
+            theme::button(text, kind, theme, scale)
+                .debug_selector(move || selector.into())
+                .id(selector)
+        };
+        let fonts =
+            uniform_list(
+                "settings-fonts",
+                self.fonts.len(),
+                cx.processor(move |this, range: std::ops::Range<usize>, window, cx| {
+                    let scale = window.scale_factor();
+                    let theme = cx.global::<Theme>();
+                    this.fonts[range]
+                        .iter()
+                        .map(|name| {
+                            let selected = name.eq_ignore_ascii_case(&this.ui.font_family);
+                            let picked = name.clone();
+                            let selector = format!("settings-font-row:{name}");
+                            theme::selectable(selected, theme, scale)
+                                .h(row_height)
+                                .flex()
+                                .items_center()
+                                .gap(theme.px(10., scale))
+                                .debug_selector(move || selector)
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .overflow_hidden()
+                                        .child(name.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .font_family(name.clone())
+                                        .text_color(theme::MUTED_TEXT)
+                                        .child(SAMPLE),
+                                )
+                                .id(name.clone())
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.pick_font(picked.clone(), cx)
+                                }))
+                        })
+                        .collect()
+                }),
+            )
+            .track_scroll(&self.font_list)
+            .flex_1()
+            .min_h_0();
+        let save_error = self.settings.read(cx).save_error().map(SharedString::from);
+        let theme = cx.global::<Theme>();
+        div()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .gap(gap)
+            .child(label("글꼴"))
+            .child(
+                div()
+                    .flex()
+                    .flex_shrink_0()
+                    .items_center()
+                    .gap(gap)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_1()
+                            .min_w_0()
+                            .debug_selector(|| "settings-font-input".into())
+                            .child(self.input.clone()),
+                    )
+                    .child(
+                        theme::button("적용", ButtonKind::Primary, theme, scale)
+                            .debug_selector(|| "settings-font-apply".into())
+                            .id("settings-font-apply")
+                            .on_click(cx.listener(|this, _, _, cx| this.apply_typed(cx))),
+                    ),
+            )
+            .when(self.font_error, |section| {
+                section.child(error_line(
+                    "설치되지 않은 글꼴".into(),
+                    "settings-font-error",
+                ))
+            })
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .p(theme.px(4., scale))
+                    .border(theme::px(theme::BORDER_WIDTH, scale))
+                    .border_color(theme::BUTTON_BORDER)
+                    .child(fonts),
+            )
+            .child(label("글자 크기"))
+            .child(
+                div()
+                    .flex()
+                    .flex_shrink_0()
+                    .items_center()
+                    .gap(gap)
+                    .child(
+                        size_button(
+                            "−",
+                            self.ui.font_size > FONT_SIZE_MIN,
+                            "settings-size-minus",
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.step_size(-1, cx))),
+                    )
+                    .child(
+                        div()
+                            .min_w(theme.px(28., scale))
+                            .flex()
+                            .justify_center()
+                            .child(self.ui.font_size.to_string()),
+                    )
+                    .child(
+                        size_button("+", self.ui.font_size < FONT_SIZE_MAX, "settings-size-plus")
+                            .on_click(cx.listener(|this, _, _, cx| this.step_size(1, cx))),
+                    ),
+            )
+            .when_some(save_error, |section, error| {
+                section.child(error_line(error, "settings-save-error"))
+            })
+    }
+}
+
+impl Render for SettingsWindow {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let scale = window.scale_factor();
+        let content = match self.section {
+            SettingsSection::Display => self.display_section(scale, cx),
+        };
+        let theme = cx.global::<Theme>();
+        let mut nav = theme::padded(div(), theme, scale)
+            .flex()
+            .flex_col()
+            .flex_shrink_0()
+            .w(theme.px(110., scale))
+            .gap(theme.px(2., scale))
+            .border_r(theme::px(theme::BORDER_WIDTH, scale))
+            .border_color(theme::BUTTON_BORDER)
+            .child(theme::title_row().pb(theme.px(4., scale)));
+        for section in SettingsSection::ALL {
+            nav = nav.child(
+                theme::selectable(section == self.section, theme, scale)
+                    .id(section.label())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.section = section;
+                        cx.notify();
+                    }))
+                    .child(section.label()),
+            );
+        }
+        theme::panel_frame(theme, scale)
+            .size_full()
+            .flex_row()
+            .gap_0()
+            .track_focus(&self.focus_handle)
+            .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                this.close_on_hotkey(
+                    LocalKey::Down {
+                        keystroke: &event.keystroke,
+                        is_held: event.is_held,
+                    },
+                    window,
+                    cx,
+                );
+            }))
+            .on_modifiers_changed(
+                cx.listener(|this, event: &ModifiersChangedEvent, window, cx| {
+                    let was_on = std::mem::replace(&mut this.capslock, event.capslock.on);
+                    this.close_on_hotkey(LocalKey::Capslock { was_on, event }, window, cx);
+                }),
+            )
+            .child(nav)
+            .child(theme::padded(content, theme, scale))
+            .child(
+                theme::close_button(theme, scale)
+                    .debug_selector(|| "settings-close".into())
+                    .id("settings-close")
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::Close))),
+            )
+    }
+}

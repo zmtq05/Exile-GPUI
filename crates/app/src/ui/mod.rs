@@ -1,4 +1,4 @@
-//! 공유 세션과 비활성 오버레이 뷰. 창 수명과 표시 여부는 호출자가 관리한다.
+//! 공유 세션과 비활성 오버레이 뷰, 일반 설정 창. 창 수명과 표시 여부는 호출자가 관리한다.
 pub mod fonts;
 pub mod icon_set;
 pub mod icons;
@@ -9,7 +9,9 @@ pub mod debug_panel;
 pub mod guide_panel;
 pub mod regex_menu;
 pub mod search_menu;
+pub mod settings_window;
 pub mod slot_screen;
+pub mod text_input;
 pub mod toast;
 
 use std::collections::VecDeque;

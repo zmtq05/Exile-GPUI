@@ -1,0 +1,599 @@
+//! 한 줄 글자 입력 칸. 고정 GPUI의 `EntityInputHandler`(`src/input.rs`)와 `examples/input.rs`를 따른다.
+//!
+//! 글자는 플랫폼 입력 처리기(`WM_CHAR`, IME 조합·확정)로만 들어온다. 키 누름을 글자로 이어 붙이지 않는다.
+//! 키 누름은 편집 키(지우기·이동·선택·`Enter`)만 다루며, IME 조합 중에는 그 키도 IME에 맡긴다.
+//! 내용과 선택은 UTF-8 바이트 위치로 두고, 입력 처리기 경계에서만 UTF-16 위치로 바꾼다.
+
+use std::{borrow::Cow, ops::Range};
+
+use gpui::{
+    App, Bounds, Context, CursorStyle, Element, ElementId, ElementInputHandler, Entity,
+    EntityInputHandler, EventEmitter, FocusHandle, Focusable, GlobalElementId, KeyDownEvent,
+    LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point,
+    ShapedLine, SharedString, Style, TextRun, UTF16Selection, UnderlineStyle, Window, div, fill,
+    point, prelude::*, px, relative, size,
+};
+
+use super::theme;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextInputEvent {
+    /// 조합 중이 아닐 때 `Enter`를 눌렀다.
+    Submit,
+}
+
+pub struct TextInput {
+    focus_handle: FocusHandle,
+    content: String,
+    selected_range: Range<usize>,
+    selection_reversed: bool,
+    marked_range: Option<Range<usize>>,
+    last_layout: Option<ShapedLine>,
+    last_bounds: Option<Bounds<Pixels>>,
+    is_selecting: bool,
+}
+
+impl EventEmitter<TextInputEvent> for TextInput {}
+
+impl Focusable for TextInput {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl TextInput {
+    pub fn new(text: impl Into<String>, cx: &mut Context<Self>) -> Self {
+        let content = text.into();
+        let end = content.len();
+        Self {
+            focus_handle: cx.focus_handle(),
+            content,
+            selected_range: end..end,
+            selection_reversed: false,
+            marked_range: None,
+            last_layout: None,
+            last_bounds: None,
+            is_selecting: false,
+        }
+    }
+
+    pub fn text(&self) -> &str {
+        &self.content
+    }
+
+    /// IME가 아직 확정하지 않은 글자가 있는지.
+    pub fn is_composing(&self) -> bool {
+        self.marked_range.is_some()
+    }
+
+    /// 내용을 바꾸고 커서를 끝에 둔다. 조합 중인 글자는 버린다.
+    pub fn set_text(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
+        self.content = text.into();
+        let end = self.content.len();
+        self.selected_range = end..end;
+        self.selection_reversed = false;
+        self.marked_range = None;
+        cx.notify();
+    }
+
+    /// 선택 범위(UTF-8 바이트 위치).
+    pub fn selection(&self) -> Range<usize> {
+        self.selected_range.clone()
+    }
+
+    fn cursor_offset(&self) -> usize {
+        if self.selection_reversed {
+            self.selected_range.start
+        } else {
+            self.selected_range.end
+        }
+    }
+
+    fn move_to(&mut self, offset: usize, cx: &mut Context<Self>) {
+        self.selected_range = offset..offset;
+        self.selection_reversed = false;
+        cx.notify();
+    }
+
+    fn select_to(&mut self, offset: usize, cx: &mut Context<Self>) {
+        if self.selection_reversed {
+            self.selected_range.start = offset;
+        } else {
+            self.selected_range.end = offset;
+        }
+        if self.selected_range.end < self.selected_range.start {
+            self.selection_reversed = !self.selection_reversed;
+            self.selected_range = self.selected_range.end..self.selected_range.start;
+        }
+        cx.notify();
+    }
+
+    /// 글자(char) 경계. 한글 음절은 한 글자다. 결합 문자열(grapheme)은 나누지 않고 그대로 둔다.
+    fn previous_boundary(&self, offset: usize) -> usize {
+        self.content[..offset]
+            .char_indices()
+            .next_back()
+            .map_or(0, |(index, _)| index)
+    }
+
+    fn next_boundary(&self, offset: usize) -> usize {
+        self.content[offset..]
+            .chars()
+            .next()
+            .map_or(self.content.len(), |ch| offset + ch.len_utf8())
+    }
+
+    fn delete_toward(&mut self, offset: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.selected_range.is_empty() {
+            self.select_to(offset, cx);
+        }
+        self.replace_text_in_range(None, "", window, cx);
+    }
+
+    /// 편집 키만 처리한다. 글자 키는 그대로 흘려보내 `WM_CHAR`·IME가 입력 처리기로 넣게 한다.
+    fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let keystroke = &event.keystroke;
+        let modifiers = keystroke.modifiers;
+        if self.is_composing() || modifiers.alt || modifiers.platform || modifiers.function {
+            return;
+        }
+        let shift = modifiers.shift;
+        match (keystroke.key.as_str(), modifiers.control) {
+            ("backspace", false) if !shift => {
+                let to = self.previous_boundary(self.cursor_offset());
+                self.delete_toward(to, window, cx);
+            }
+            ("delete", false) if !shift => {
+                let to = self.next_boundary(self.cursor_offset());
+                self.delete_toward(to, window, cx);
+            }
+            ("left", false) => {
+                let to = self.previous_boundary(self.cursor_offset());
+                if shift {
+                    self.select_to(to, cx);
+                } else if self.selected_range.is_empty() {
+                    self.move_to(to, cx);
+                } else {
+                    self.move_to(self.selected_range.start, cx);
+                }
+            }
+            ("right", false) => {
+                let to = self.next_boundary(self.cursor_offset());
+                if shift {
+                    self.select_to(to, cx);
+                } else if self.selected_range.is_empty() {
+                    self.move_to(to, cx);
+                } else {
+                    self.move_to(self.selected_range.end, cx);
+                }
+            }
+            ("home", false) if shift => self.select_to(0, cx),
+            ("home", false) => self.move_to(0, cx),
+            ("end", false) if shift => self.select_to(self.content.len(), cx),
+            ("end", false) => self.move_to(self.content.len(), cx),
+            ("a", true) if !shift => {
+                self.move_to(0, cx);
+                self.select_to(self.content.len(), cx);
+            }
+            ("enter", false) if !shift => cx.emit(TextInputEvent::Submit),
+            _ => return,
+        }
+        cx.stop_propagation();
+    }
+
+    fn on_mouse_down(&mut self, event: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if self.is_composing() {
+            return;
+        }
+        self.is_selecting = true;
+        let offset = self.index_for_mouse_position(event.position);
+        if event.modifiers.shift {
+            self.select_to(offset, cx);
+        } else {
+            self.move_to(offset, cx);
+        }
+    }
+
+    fn on_mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, _: &mut Context<Self>) {
+        self.is_selecting = false;
+    }
+
+    fn on_mouse_move(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if self.is_selecting {
+            self.select_to(self.index_for_mouse_position(event.position), cx);
+        }
+    }
+
+    fn index_for_mouse_position(&self, position: Point<Pixels>) -> usize {
+        let (Some(bounds), Some(line)) = (self.last_bounds.as_ref(), self.last_layout.as_ref())
+        else {
+            return 0;
+        };
+        if position.y < bounds.top() {
+            return 0;
+        }
+        if position.y > bounds.bottom() {
+            return self.content.len();
+        }
+        line.closest_index_for_x(position.x - bounds.left())
+            .min(self.content.len())
+    }
+
+    fn offset_from_utf16(&self, offset: usize) -> usize {
+        utf8_offset(&self.content, offset)
+    }
+
+    fn offset_to_utf16(&self, offset: usize) -> usize {
+        self.content[..offset.min(self.content.len())]
+            .chars()
+            .map(char::len_utf16)
+            .sum()
+    }
+
+    fn range_to_utf16(&self, range: &Range<usize>) -> Range<usize> {
+        self.offset_to_utf16(range.start)..self.offset_to_utf16(range.end)
+    }
+
+    fn range_from_utf16(&self, range: &Range<usize>) -> Range<usize> {
+        let start = self.offset_from_utf16(range.start);
+        start..self.offset_from_utf16(range.end).max(start)
+    }
+}
+
+/// `text` 안의 UTF-16 위치를 UTF-8 바이트 위치로. 글자 중간(서로게이트 쌍 사이)은 그 글자 끝으로,
+/// 끝을 넘으면 끝으로 맞춘다.
+fn utf8_offset(text: &str, utf16: usize) -> usize {
+    let mut units = 0;
+    for (index, ch) in text.char_indices() {
+        if units >= utf16 {
+            return index;
+        }
+        units += ch.len_utf16();
+    }
+    text.len()
+}
+
+/// 한 줄 칸이므로 줄바꿈·탭 같은 제어 문자는 넣지 않는다.
+fn single_line(text: &str) -> Cow<'_, str> {
+    if text.chars().any(char::is_control) {
+        Cow::Owned(text.chars().filter(|ch| !ch.is_control()).collect())
+    } else {
+        Cow::Borrowed(text)
+    }
+}
+
+impl EntityInputHandler for TextInput {
+    fn text_for_range(
+        &mut self,
+        range_utf16: Range<usize>,
+        actual_range: &mut Option<Range<usize>>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<String> {
+        let range = self.range_from_utf16(&range_utf16);
+        actual_range.replace(self.range_to_utf16(&range));
+        Some(self.content[range].to_owned())
+    }
+
+    fn selected_text_range(
+        &mut self,
+        _: bool,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<UTF16Selection> {
+        Some(UTF16Selection {
+            range: self.range_to_utf16(&self.selected_range),
+            reversed: self.selection_reversed,
+        })
+    }
+
+    fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
+        self.marked_range
+            .as_ref()
+            .map(|range| self.range_to_utf16(range))
+    }
+
+    fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.marked_range = None;
+        cx.notify();
+    }
+
+    /// 확정. 범위가 없으면 조합 중인 글자, 그것도 없으면 선택을 바꾼다. 빈 문자열이면 조합 취소다.
+    fn replace_text_in_range(
+        &mut self,
+        range_utf16: Option<Range<usize>>,
+        new_text: &str,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let range = range_utf16
+            .as_ref()
+            .map(|range| self.range_from_utf16(range))
+            .or_else(|| self.marked_range.clone())
+            .unwrap_or_else(|| self.selected_range.clone());
+        let single = single_line(new_text);
+        // Windows의 GPUI는 제어 문자를 여기 오기 전에 버린다(`parse_char_message`). 같게 다뤄
+        // 엇나간 Enter·Tab 글자가 조합을 끝내지 않게 한다.
+        if single.is_empty() && !new_text.is_empty() {
+            return;
+        }
+        let new_text = single;
+        self.content.replace_range(range.clone(), &new_text);
+        let end = range.start + new_text.len();
+        self.selected_range = end..end;
+        self.selection_reversed = false;
+        self.marked_range = None;
+        cx.notify();
+    }
+
+    /// 조합. 새 선택 범위는 `new_text` 안의 UTF-16 위치다.
+    fn replace_and_mark_text_in_range(
+        &mut self,
+        range_utf16: Option<Range<usize>>,
+        new_text: &str,
+        new_selected_range_utf16: Option<Range<usize>>,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let range = range_utf16
+            .as_ref()
+            .map(|range| self.range_from_utf16(range))
+            .or_else(|| self.marked_range.clone())
+            .unwrap_or_else(|| self.selected_range.clone());
+        let new_text = single_line(new_text);
+        self.content.replace_range(range.clone(), &new_text);
+        self.marked_range =
+            (!new_text.is_empty()).then(|| range.start..range.start + new_text.len());
+        self.selected_range = match new_selected_range_utf16 {
+            Some(selected) => {
+                let start = range.start + utf8_offset(&new_text, selected.start);
+                start..(range.start + utf8_offset(&new_text, selected.end)).max(start)
+            }
+            None => {
+                let end = range.start + new_text.len();
+                end..end
+            }
+        };
+        self.selection_reversed = false;
+        cx.notify();
+    }
+
+    fn bounds_for_range(
+        &mut self,
+        range_utf16: Range<usize>,
+        bounds: Bounds<Pixels>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<Bounds<Pixels>> {
+        let layout = self.last_layout.as_ref()?;
+        let range = self.range_from_utf16(&range_utf16);
+        Some(Bounds::from_corners(
+            point(
+                bounds.left() + layout.x_for_index(range.start),
+                bounds.top(),
+            ),
+            point(
+                bounds.left() + layout.x_for_index(range.end),
+                bounds.bottom(),
+            ),
+        ))
+    }
+
+    fn character_index_for_point(
+        &mut self,
+        position: Point<Pixels>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<usize> {
+        let local = self.last_bounds?.localize(&position)?;
+        let index = self.last_layout.as_ref()?.index_for_x(local.x)?;
+        Some(self.offset_to_utf16(index))
+    }
+
+    fn text_length_utf16(&mut self, _: &mut Window, _: &mut Context<Self>) -> Option<usize> {
+        Some(self.offset_to_utf16(self.content.len()))
+    }
+}
+
+impl Render for TextInput {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let scale = window.scale_factor();
+        let theme = cx.global::<theme::Theme>();
+        let focused = self.focus_handle.is_focused(window);
+        div()
+            .id("text-input")
+            .track_focus(&self.focus_handle)
+            .cursor(CursorStyle::IBeam)
+            .on_key_down(cx.listener(Self::on_key_down))
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
+            .on_mouse_move(cx.listener(Self::on_mouse_move))
+            .flex_1()
+            .min_w_0()
+            .overflow_hidden()
+            .px(theme.px(6., scale))
+            .border(theme::px(theme::BORDER_WIDTH, scale))
+            .border_color(if focused {
+                theme::BORDER
+            } else {
+                theme::BUTTON_BORDER
+            })
+            .child(TextElement { input: cx.entity() })
+    }
+}
+
+struct TextElement {
+    input: Entity<TextInput>,
+}
+
+struct PrepaintState {
+    line: Option<ShapedLine>,
+    cursor: Option<PaintQuad>,
+    selection: Option<PaintQuad>,
+}
+
+impl IntoElement for TextElement {
+    type Element = Self;
+
+    fn into_element(self) -> Self::Element {
+        self
+    }
+}
+
+impl Element for TextElement {
+    type RequestLayoutState = ();
+    type PrepaintState = PrepaintState;
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        let mut style = Style::default();
+        style.size.width = relative(1.).into();
+        style.size.height = window.line_height().into();
+        (window.request_layout(style, [], cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self::PrepaintState {
+        let input = self.input.read(cx);
+        let content = SharedString::from(input.content.clone());
+        let selected_range = input.selected_range.clone();
+        let cursor = input.cursor_offset();
+        let style = window.text_style();
+        let run = TextRun {
+            len: content.len(),
+            font: style.font(),
+            color: style.color,
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let runs = match input.marked_range.as_ref() {
+            Some(marked) => [
+                TextRun {
+                    len: marked.start,
+                    ..run.clone()
+                },
+                TextRun {
+                    len: marked.end - marked.start,
+                    underline: Some(UnderlineStyle {
+                        color: Some(run.color),
+                        thickness: px(1.),
+                        wavy: false,
+                    }),
+                    ..run.clone()
+                },
+                TextRun {
+                    len: content.len() - marked.end,
+                    ..run
+                },
+            ]
+            .into_iter()
+            .filter(|run| run.len > 0)
+            .collect(),
+            None => vec![run],
+        };
+        let font_size = style.font_size.to_pixels(window.rem_size());
+        let line = window
+            .text_system()
+            .shape_line(content, font_size, &runs, None);
+        let (selection, cursor) = if selected_range.is_empty() {
+            let x = bounds.left() + line.x_for_index(cursor);
+            (
+                None,
+                Some(fill(
+                    Bounds::new(point(x, bounds.top()), size(px(1.), bounds.size.height)),
+                    theme::TEXT,
+                )),
+            )
+        } else {
+            (
+                Some(fill(
+                    Bounds::from_corners(
+                        point(
+                            bounds.left() + line.x_for_index(selected_range.start),
+                            bounds.top(),
+                        ),
+                        point(
+                            bounds.left() + line.x_for_index(selected_range.end),
+                            bounds.bottom(),
+                        ),
+                    ),
+                    gpui::Rgba {
+                        a: 0.35,
+                        ..theme::ACCENT
+                    },
+                )),
+                None,
+            )
+        };
+        PrepaintState {
+            line: Some(line),
+            cursor,
+            selection,
+        }
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut Self::RequestLayoutState,
+        prepaint: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let focus_handle = self.input.read(cx).focus_handle.clone();
+        window.handle_input(
+            &focus_handle,
+            ElementInputHandler::new(bounds, self.input.clone()),
+            cx,
+        );
+        if let Some(selection) = prepaint.selection.take() {
+            window.paint_quad(selection);
+        }
+        let Some(line) = prepaint.line.take() else {
+            return;
+        };
+        if let Err(error) = line.paint(
+            bounds.origin,
+            window.line_height(),
+            gpui::TextAlign::Left,
+            None,
+            window,
+            cx,
+        ) {
+            log::warn!("입력 칸 글자를 그리지 못했습니다: {error}");
+        }
+        if focus_handle.is_focused(window)
+            && let Some(cursor) = prepaint.cursor.take()
+        {
+            window.paint_quad(cursor);
+        }
+        self.input.update(cx, |input, _| {
+            input.last_layout = Some(line);
+            input.last_bounds = Some(bounds);
+        });
+    }
+}

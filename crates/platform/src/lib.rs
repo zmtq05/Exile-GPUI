@@ -7,6 +7,7 @@ pub mod diag;
 pub mod dpi;
 pub mod elevation;
 pub mod file_id;
+pub mod fonts;
 pub mod game;
 pub mod hook;
 pub mod instance;
