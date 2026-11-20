@@ -1297,7 +1297,7 @@ fn start(
         let mut paste_state = PasteState::default();
         let mut attached: Option<Attached> = None;
         let mut capture_rx: Option<async_channel::Receiver<(u64, CaptureResult)>> = None;
-        let mut templates = TemplateCache::new();
+        let mut templates = TemplateCache::default();
         let mut template_revision = TemplateRevision::default();
         let mut detect_context: Option<CaptureContext> = None;
         let mut pending_calibration: Option<CalibrationCapture> = None;

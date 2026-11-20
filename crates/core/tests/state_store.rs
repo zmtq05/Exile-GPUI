@@ -315,7 +315,7 @@ fn calibration_json_shape() {
     let state = Calibration {
         entries: BTreeMap::from([(
             "상인".into(),
-            StoredCalibration {
+            vec![StoredCalibration {
                 entry: CalibrationEntry {
                     id: "상인".into(),
                     rect: RectJson {
@@ -333,7 +333,7 @@ fn calibration_json_shape() {
                     saved_at: "2026-11-17T01:02:03Z".into(),
                 },
                 png: "상인-20261117010203.png".into(),
-            },
+            }],
         )]),
         ..Calibration::default()
     };
@@ -341,9 +341,9 @@ fn calibration_json_shape() {
     assert_eq!(
         json,
         serde_json::json!({
-            "format_version": 1,
+            "format_version": 2,
             "entries": {
-                "상인": {
+                "상인": [{
                     "id": "상인",
                     "rect": { "x": 10, "y": 20, "width": 2, "height": 1 },
                     "context": {
@@ -352,7 +352,7 @@ fn calibration_json_shape() {
                     },
                     "saved_at": "2026-11-17T01:02:03Z",
                     "png": "상인-20261117010203.png"
-                }
+                }]
             }
         })
     );
@@ -362,11 +362,47 @@ fn calibration_json_shape() {
 }
 
 #[test]
+fn reading_v1_calibration_preserves_file_until_next_save() {
+    use exile_core::state::calibration::Calibration;
+
+    let dir = TestDir::new("v1_calibration_migration");
+    let bytes = br#"{
+        "format_version": 1,
+        "entries": {
+            "vendor": {
+                "id": "vendor",
+                "rect": { "x": 10, "y": 20, "width": 2, "height": 1 },
+                "context": {
+                    "method": "graphics_capture", "hdr": false,
+                    "client_size": [1920, 1080], "scale": 1.5
+                },
+                "saved_at": "2026-11-17T01:02:03Z",
+                "png": "vendor-20261117010203.png"
+            }
+        }
+    }"#;
+    save_atomic_bytes(&dir.file(), bytes).unwrap();
+    let loaded = load_or_default::<Calibration>(&dir.file());
+    assert!(loaded.writable);
+    assert!(loaded.notices.is_empty());
+    assert_eq!(fs::read(dir.file()).unwrap(), bytes);
+    assert_eq!(loaded.value.format_version, 2);
+
+    save_atomic(&dir.file(), &loaded.value).unwrap();
+    let saved: serde_json::Value = serde_json::from_slice(&fs::read(dir.file()).unwrap()).unwrap();
+    let mut expected: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+    expected["format_version"] = serde_json::json!(2);
+    let entry = expected["entries"]["vendor"].take();
+    expected["entries"]["vendor"] = serde_json::json!([entry]);
+    assert_eq!(saved, expected);
+}
+
+#[test]
 fn newer_calibration_format_untouched() {
     use exile_core::state::calibration::Calibration;
 
     let dir = TestDir::new("newer_calibration_format_untouched");
-    let bytes = b"{\"format_version\":2,\"future\":true}";
+    let bytes = b"{\"format_version\":3,\"future\":true}";
     save_atomic_bytes(&dir.file(), bytes).unwrap();
     let loaded = load_or_default::<Calibration>(&dir.file());
     assert!(!loaded.writable);
@@ -461,7 +497,7 @@ fn newer_slot_is_untouched() {
 
 #[test]
 fn other_state_formats_remain_one() {
-    use exile_core::state::{STATE_FORMAT, Versioned, calibration::Calibration};
+    use exile_core::state::{STATE_FORMAT, Versioned};
 
     fn reject_two<T: Versioned + Default + serde::de::DeserializeOwned>(name: &str) {
         let dir = TestDir::new(name);
@@ -477,11 +513,9 @@ fn other_state_formats_remain_one() {
     assert_eq!(STATE_FORMAT, 1);
     assert_eq!(AppState::default().format_version, 1);
     assert_eq!(GuideCopies::default().format_version, 1);
-    assert_eq!(Calibration::default().format_version, 1);
     assert_eq!(SlotState::SUPPORTED_FORMAT, 2);
     reject_two::<AppState>("app_stays_one");
     reject_two::<GuideCopies>("guide_copies_stays_one");
-    reject_two::<Calibration>("calibration_stays_one");
 }
 
 fn assert_duplicate_slot_choice_is_broken(name: &str, choice: &str) {

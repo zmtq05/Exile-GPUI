@@ -1,6 +1,6 @@
 //! 화면 감지·검색 메뉴와 최신 캡처/붙여넣기 세션을 GPUI 없이 판정한다.
 use crate::{
-    calibration_store::{Template, load_templates, save_template},
+    calibration_store::{LoadedTemplates, load_templates, save_template},
     capture_worker::{CaptureResult, DetectTarget},
     paste::{PasteOutcome, PasteRequest, PasteSelection, WheelSession},
     session::{Session, UiNotice},
@@ -73,20 +73,42 @@ pub struct CachedTemplate {
     pub entry: CalibrationEntry,
     pub image: Arc<Image>,
 }
-pub type TemplateCache = BTreeMap<String, Result<CachedTemplate, String>>;
-pub fn cache_templates(templates: BTreeMap<String, Result<Template, String>>) -> TemplateCache {
-    templates
-        .into_iter()
-        .map(|(id, value)| {
-            (
-                id,
-                value.map(|template| CachedTemplate {
-                    entry: template.entry,
-                    image: Arc::new(template.image),
-                }),
-            )
-        })
-        .collect()
+#[derive(Default)]
+pub struct TemplateCache(BTreeMap<String, Vec<Result<CachedTemplate, String>>>);
+
+impl TemplateCache {
+    /// 현재 맥락의 PNG를 읽을 수 있고 영역이 유효할 때만 반환한다.
+    pub fn get_for(&self, id: &str, context: &CaptureContext) -> Option<&CachedTemplate> {
+        self.0
+            .get(id)?
+            .iter()
+            .filter_map(|template| template.as_ref().ok())
+            .find(|template| template.entry.is_valid(context))
+    }
+
+    fn has_entries(&self, id: &str) -> bool {
+        self.0.get(id).is_some_and(|entries| !entries.is_empty())
+    }
+}
+
+pub fn cache_templates(templates: LoadedTemplates) -> TemplateCache {
+    TemplateCache(
+        templates
+            .into_iter()
+            .map(|(id, templates)| {
+                let cached = templates
+                    .into_iter()
+                    .map(|template| {
+                        template.map(|template| CachedTemplate {
+                            entry: template.entry,
+                            image: Arc::new(template.image),
+                        })
+                    })
+                    .collect();
+                (id, cached)
+            })
+            .collect(),
+    )
 }
 
 pub(crate) struct TemplateUpdate {
@@ -293,16 +315,14 @@ pub fn on_action(
                 .detect_lists()
                 .filter(|list| list.id != PASSIVE_TREE_ID)
             {
-                match templates.get(&list.id) {
-                    Some(Ok(template)) if template.entry.is_valid(&current) => {
-                        targets.push(DetectTarget {
-                            list_id: list.id.clone(),
-                            rect: template.entry.rect.clone().into(),
-                            template: Arc::clone(&template.image),
-                        })
-                    }
-                    Some(_) => invalid.push(list.name.clone()),
-                    None => {}
+                if let Some(template) = templates.get_for(&list.id, &current) {
+                    targets.push(DetectTarget {
+                        list_id: list.id.clone(),
+                        rect: template.entry.rect.clone().into(),
+                        template: Arc::clone(&template.image),
+                    });
+                } else if templates.has_entries(&list.id) {
+                    invalid.push(list.name.clone());
                 }
             }
             if targets.is_empty() {
@@ -406,11 +426,8 @@ pub fn complete_capture(
             .detect_lists()
             .filter(|list| list.id != PASSIVE_TREE_ID)
             .filter(|list| {
-                templates.get(&list.id).is_some_and(|template| {
-                    template
-                        .as_ref()
-                        .is_ok_and(|template| template.entry.is_valid(&request_context))
-                })
+                templates.get_for(&list.id, &request_context).is_some()
+                    && templates.get_for(&list.id, &current).is_none()
             })
             .map(|list| list.name.clone())
             .collect();
@@ -682,11 +699,11 @@ mod tests {
     fn older_template_read_cannot_replace_newer_calibration_cache() {
         let update = |revision, text: &str| TemplateUpdate {
             revision,
-            templates: TemplateCache::from([("vendor".into(), Err(text.into()))]),
+            templates: cache_templates([("vendor".into(), vec![Err(text.into())])].into()),
             notices: vec![UiNotice::new("template", text)],
         };
         let mut revision = TemplateRevision::default();
-        let mut templates = TemplateCache::new();
+        let mut templates = TemplateCache::default();
         let old_read = update(1, "옛 캐시");
         let new_calibration = update(2, "새 보정");
         assert_eq!(
@@ -694,6 +711,6 @@ mod tests {
             "새 보정"
         );
         assert!(revision.apply(old_read, &mut templates).is_empty());
-        assert_eq!(templates["vendor"].as_ref().err().unwrap(), "새 보정");
+        assert_eq!(templates.0["vendor"][0].as_ref().err().unwrap(), "새 보정");
     }
 }

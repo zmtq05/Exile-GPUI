@@ -439,6 +439,11 @@ fn context() -> exile_core::detect::CaptureContext {
     }
 }
 fn calibrated() -> (SearchStrings, omni::TemplateCache) {
+    let (data, templates) = calibrated_templates();
+    (data, omni::cache_templates(templates))
+}
+
+fn calibrated_templates() -> (SearchStrings, exile_app::calibration_store::LoadedTemplates) {
     use exile_app::calibration_store::Template;
     use exile_core::{
         detect::{CalibrationEntry, Image},
@@ -461,10 +466,7 @@ fn calibrated() -> (SearchStrings, omni::TemplateCache) {
         },
         image: Image::new(1, 1, vec![7, 7, 7, 255]).unwrap(),
     };
-    (
-        data,
-        omni::cache_templates([("vendor".into(), Ok(template))].into()),
-    )
+    (data, [("vendor".into(), vec![Ok(template)])].into())
 }
 #[test]
 fn omni_with_no_valid_calibration_opens_failure_menu() {
@@ -521,7 +523,7 @@ fn invalid_calibration_skipped_and_reported() {
                 .any(|n| n.text == "다시 보정 필요: 상인")
         );
     }
-    let bad = omni::cache_templates([("vendor".into(), Err("PNG 없음".into()))].into());
+    let bad = omni::cache_templates([("vendor".into(), vec![Err("PNG 없음".into())])].into());
     let mut menu = MenuState::default();
     let effect = omni::on_action(
         &mut menu,
@@ -676,15 +678,16 @@ fn omni_in_wheel_mode_does_not_detect() {
 }
 #[test]
 fn valid_targets_keep_file_order_and_passive_tree_is_not_detected() {
-    let (mut data, mut cache) = calibrated();
+    let (mut data, mut templates) = calibrated_templates();
     let mut second = data.lists[0].clone();
     second.id = "second".into();
     data.lists.push(second);
-    cache.insert("second".into(), cache["vendor"].clone());
+    templates.insert("second".into(), templates["vendor"].clone());
     let mut passive = data.lists[0].clone();
     passive.id = "passive_tree".into();
     data.lists.insert(0, passive);
-    cache.insert("passive_tree".into(), cache["vendor"].clone());
+    templates.insert("passive_tree".into(), templates["vendor"].clone());
+    let cache = omni::cache_templates(templates);
     let effect = omni::on_action(
         &mut MenuState::default(),
         Action {
@@ -713,12 +716,13 @@ fn detected_menu_has_only_its_items_and_no_header_or_calibrate() {
 
 #[test]
 fn invalid_target_does_not_block_other_valid_targets() {
-    let (mut data, mut templates) = calibrated();
+    let (mut data, mut templates) = calibrated_templates();
     let mut broken = data.lists[0].clone();
     broken.id = "broken".into();
     broken.name = "깨진 목록".into();
     data.lists.insert(0, broken);
-    templates.insert("broken".into(), Err("PNG 없음".into()));
+    templates.insert("broken".into(), vec![Err("PNG 없음".into())]);
+    let templates = omni::cache_templates(templates);
     let effect = omni::on_action(
         &mut MenuState::default(),
         Action {
