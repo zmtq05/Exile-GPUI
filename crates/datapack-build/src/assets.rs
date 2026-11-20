@@ -1,0 +1,299 @@
+//! 같은 패치의 DDS 시트와 TTF를 팩 staging용 에셋으로 가공한다.
+
+use std::collections::BTreeSet;
+use std::fs::{self, File};
+use std::io::{BufReader, ErrorKind};
+use std::path::{Component, Path};
+
+use anyhow::{Context, ensure};
+use dds::{ColorFormat, Decoder, Format, ImageViewMut};
+use image::{GenericImageView, Rgba, RgbaImage, imageops};
+use serde::Deserialize;
+
+use crate::config::BuildConfig;
+
+const ICON_KINDS: [&str; 9] = [
+    "quest",
+    "waypoint",
+    "portal",
+    "town",
+    "area_move",
+    "kill",
+    "trial",
+    "buy",
+    "crafting",
+];
+const DIRECTION_STEPS: std::ops::Range<i32> = 0..8;
+const FONT_PATH: &str = "fonts/spoqahansansneo-regular-poe.ttf";
+const FONT_FAMILY: &str = "Spoqa Han Sans Neo";
+pub(crate) const INCOMPLETE_FILE: &str = ".assets-incomplete";
+
+#[derive(Deserialize)]
+struct Manifest {
+    patch: String,
+    icons: Vec<Icon>,
+}
+
+#[derive(Deserialize)]
+struct Icon {
+    kind: String,
+    sheet: String,
+    x: u32,
+    y: u32,
+    width: u32,
+    height: u32,
+    points: Option<u16>,
+}
+
+pub(crate) fn staged_files() -> impl Iterator<Item = String> {
+    ICON_KINDS
+        .into_iter()
+        .map(icon_path)
+        .chain(DIRECTION_STEPS.map(direction_path))
+        .chain([FONT_PATH.to_owned()])
+}
+
+fn icon_path(kind: &str) -> String {
+    format!("icons/{kind}.png")
+}
+
+fn direction_path(step: i32) -> String {
+    format!("icons/dir_{step}.png")
+}
+
+/// `raw/<patch>`의 manifest, DDS, TTF로 `pack-staging/<patch>`의 에셋을 만든다.
+pub fn run(build_dir: &Path, cfg: &BuildConfig) -> anyhow::Result<()> {
+    let staging = build_dir.join("pack-staging").join(&cfg.patch);
+    let staged_font = staging.join(FONT_PATH);
+    fs::create_dir_all(&staging)?;
+    let incomplete = staging.join(INCOMPLETE_FILE);
+    // Reuse a marker left by a failed run, without touching any staged assets.
+    match File::create_new(&incomplete) {
+        Ok(_) => {}
+        Err(error)
+            if error.kind() == ErrorKind::AlreadyExists
+                && fs::symlink_metadata(&incomplete).is_ok_and(|meta| meta.is_file()) => {}
+        Err(error) => {
+            return Err(error)
+                .with_context(|| format!("{} 생성 실패", incomplete.display()));
+        }
+    }
+
+    let raw = build_dir.join("raw").join(&cfg.patch);
+    let icons_dir = raw.join("icons");
+    let manifest_path = icons_dir.join("manifest.json");
+    let mut manifest: Manifest = serde_json::from_reader(BufReader::new(
+        File::open(&manifest_path)
+            .with_context(|| format!("{} 열기 실패", manifest_path.display()))?,
+    ))
+    .with_context(|| format!("{} JSON 오류", manifest_path.display()))?;
+    ensure!(
+        manifest.patch == cfg.patch,
+        "아이콘 manifest 패치 {} != {}",
+        manifest.patch,
+        cfg.patch
+    );
+    validate_icons(&manifest.icons)?;
+    let font_path = raw.join(FONT_PATH);
+    let font = fs::read(&font_path).with_context(|| format!("{} 읽기 실패", font_path.display()))?;
+    verify_font_family(&font).with_context(|| format!("{} 글꼴 확인 실패", font_path.display()))?;
+
+    fs::create_dir_all(staging.join("icons"))?;
+    fs::create_dir_all(staging.join("fonts"))?;
+    // Group by sheet so only one decoded atlas is live at a time.
+    manifest.icons.sort_unstable_by(|a, b| a.sheet.cmp(&b.sheet));
+    for icons in manifest.icons.chunk_by(|a, b| a.sheet == b.sheet) {
+        let path = icons_dir.join(&icons[0].sheet);
+        let sheet =
+            decode_sheet(&path).with_context(|| format!("{} DDS 해제 실패", path.display()))?;
+        for icon in icons {
+            let sprite = crop(&sheet, icon)
+                .with_context(|| format!("{}: {} 아이콘 자르기 실패", path.display(), icon.kind))?;
+            if let Some(points) = icon.points {
+                for step in DIRECTION_STEPS {
+                    save_direction(
+                        &sprite,
+                        step * 45 - i32::from(points),
+                        &staging.join(direction_path(step)),
+                    )?;
+                }
+            } else {
+                save_png(&sprite, &staging.join(icon_path(&icon.kind)))?;
+            }
+        }
+    }
+    let pending_font = staged_font.with_extension("ttf.tmp");
+    let result = fs::write(&pending_font, font).and_then(|()| fs::rename(&pending_font, &staged_font));
+    if result.is_err() {
+        let _ = fs::remove_file(&pending_font);
+    }
+    result.with_context(|| format!("{} 확정 실패", staged_font.display()))?;
+    fs::remove_file(&incomplete).with_context(|| format!("{} 제거 실패", incomplete.display()))
+}
+
+fn validate_icons(icons: &[Icon]) -> anyhow::Result<()> {
+    let mut kinds = BTreeSet::new();
+    for icon in icons {
+        let kind = icon.kind.as_str();
+        ensure!(
+            kind == "direction" || ICON_KINDS.contains(&kind),
+            "알 수 없는 아이콘: {kind}"
+        );
+        ensure!(kinds.insert(kind), "중복 아이콘: {kind}");
+        ensure!(
+            match icon.points {
+                Some(points) => kind == "direction" && points < 360,
+                None => kind != "direction",
+            },
+            "{kind}: 잘못된 원본 방향"
+        );
+        ensure!(
+            !icon.sheet.is_empty()
+                && Path::new(&icon.sheet)
+                    .components()
+                    .all(|c| matches!(c, Component::Normal(_))),
+            "{kind}: 잘못된 DDS 상대 경로: {}",
+            icon.sheet
+        );
+    }
+    for kind in ICON_KINDS.into_iter().chain(["direction"]) {
+        ensure!(kinds.contains(kind), "필수 아이콘 누락: {kind}");
+    }
+    Ok(())
+}
+
+fn verify_font_family(bytes: &[u8]) -> anyhow::Result<()> {
+    let face = ttf_parser::Face::parse(bytes, 0)?;
+    let mut families = face
+        .names()
+        .into_iter()
+        .filter(|name| name.name_id == ttf_parser::name_id::FAMILY)
+        .filter_map(|name| name.to_string());
+    let first = families.next().context("글꼴 family 이름(ID 1)이 없습니다")?;
+    ensure!(
+        first == FONT_FAMILY || families.any(|family| family == FONT_FAMILY),
+        "글꼴 family 이름 {first:?} != {FONT_FAMILY:?}"
+    );
+    Ok(())
+}
+
+fn decode_sheet(path: &Path) -> anyhow::Result<RgbaImage> {
+    let file = File::open(path)?;
+    let file_len = file.metadata()?.len();
+    let mut decoder = Decoder::new(BufReader::new(file))?;
+    ensure!(decoder.layout().is_texture(), "단일 DDS 텍스처가 아닙니다");
+    ensure!(
+        decoder.format() == Format::BC7_UNORM,
+        "지원하지 않는 DDS 형식: {:?}",
+        decoder.format()
+    );
+    // BC7 uses a 148-byte DX10 header. Check the first mip before allocating RGBA.
+    const DX10_HEADER_LEN: u64 = 148;
+    let first_mip = decoder.surface_info().context("DDS 첫 밉이 없습니다")?;
+    ensure!(
+        first_mip.data_len() <= file_len.saturating_sub(DX10_HEADER_LEN),
+        "DDS 첫 밉 데이터가 잘렸습니다"
+    );
+    let size = first_mip.size();
+    let mut pixels = RgbaImage::new(size.width, size.height);
+    let view = ImageViewMut::new(&mut pixels, size, ColorFormat::RGBA_U8)
+        .context("잘못된 DDS 크기")?;
+    decoder.read_surface(view)?;
+    Ok(pixels)
+}
+
+fn crop(sheet: &RgbaImage, icon: &Icon) -> anyhow::Result<RgbaImage> {
+    ensure!(
+        icon.width > 0
+            && icon.height > 0
+            && icon.x.checked_add(icon.width).is_some_and(|x| x <= sheet.width())
+            && icon.y.checked_add(icon.height).is_some_and(|y| y <= sheet.height()),
+        "DDS 사각형이 시트 범위를 벗어났습니다"
+    );
+    let view = sheet.view(icon.x, icon.y, icon.width, icon.height);
+    let (x, y, w, h) = alpha_bounds(&*view).context("보이는 픽셀이 없습니다")?;
+    Ok(imageops::crop_imm(sheet, icon.x + x, icon.y + y, w, h).to_image())
+}
+
+fn alpha_bounds(image: &impl GenericImageView<Pixel = Rgba<u8>>) -> Option<(u32, u32, u32, u32)> {
+    let (mut left, mut top) = image.dimensions();
+    let (mut right, mut bottom) = (0, 0);
+    for (x, y, pixel) in image.pixels() {
+        if pixel[3] != 0 {
+            left = left.min(x);
+            top = top.min(y);
+            right = right.max(x);
+            bottom = bottom.max(y);
+        }
+    }
+    (left <= right && top <= bottom).then(|| (left, top, right - left + 1, bottom - top + 1))
+}
+
+fn save_png(pixels: &RgbaImage, path: &Path) -> anyhow::Result<()> {
+    pixels.save(path).with_context(|| format!("{} PNG 쓰기 실패", path.display()))
+}
+
+fn save_direction(source: &RgbaImage, clockwise: i32, path: &Path) -> anyhow::Result<()> {
+    let angle = clockwise.rem_euclid(360);
+    let rotated = match angle {
+        0 => return save_png(source, path),
+        90 => imageops::rotate90(source),
+        180 => imageops::rotate180(source),
+        270 => imageops::rotate270(source),
+        _ => {
+            let rotated = rotate(source, angle);
+            let (x, y, w, h) = alpha_bounds(&rotated).context("회전 후 보이는 픽셀이 없습니다")?;
+            if (w, h) == rotated.dimensions() {
+                rotated
+            } else {
+                imageops::crop_imm(&rotated, x, y, w, h).to_image()
+            }
+        }
+    };
+    save_png(&rotated, path)
+}
+
+fn rotate(source: &RgbaImage, clockwise: i32) -> RgbaImage {
+    let (sin, cos) = f64::from(clockwise).to_radians().sin_cos();
+    let (w, h) = (f64::from(source.width()), f64::from(source.height()));
+    // Include one extra pixel across each source axis for bilinear edge coverage.
+    let width = ((w + 1.0) * cos.abs() + (h + 1.0) * sin.abs()).ceil() as u32;
+    let height = ((w + 1.0) * sin.abs() + (h + 1.0) * cos.abs()).ceil() as u32;
+    let out_x = f64::from(width - 1) * 0.5;
+    let out_y = f64::from(height - 1) * 0.5;
+    let src_x = (w - 1.0) * 0.5;
+    let src_y = (h - 1.0) * 0.5;
+    RgbaImage::from_fn(width, height, |x, y| {
+        let dx = f64::from(x) - out_x;
+        let dy = f64::from(y) - out_y;
+        sample(source, cos * dx + sin * dy + src_x, -sin * dx + cos * dy + src_y)
+    })
+}
+
+fn sample(source: &RgbaImage, x: f64, y: f64) -> Rgba<u8> {
+    let (x0, y0) = (x.floor() as i64, y.floor() as i64);
+    let (fx, fy) = (x - x0 as f64, y - y0 as f64);
+    let mut alpha = 0.0;
+    let mut rgb = [0.0; 3];
+    for (dy, wy) in [(0, 1.0 - fy), (1, fy)] {
+        for (dx, wx) in [(0, 1.0 - fx), (1, fx)] {
+            if let (Ok(x), Ok(y)) = (u32::try_from(x0 + dx), u32::try_from(y0 + dy))
+                && let Some(pixel) = source.get_pixel_checked(x, y)
+            {
+                // Interpolate premultiplied colors so hidden RGB cannot tint the fringe.
+                let weight = wx * wy * f64::from(pixel[3]);
+                alpha += weight;
+                for (sum, component) in rgb.iter_mut().zip(pixel.0) {
+                    *sum += weight * f64::from(component);
+                }
+            }
+        }
+    }
+    let a = alpha.round() as u8;
+    if a == 0 {
+        Rgba([0; 4])
+    } else {
+        let [r, g, b] = rgb.map(|value| (value / alpha).round() as u8);
+        Rgba([r, g, b, a])
+    }
+}

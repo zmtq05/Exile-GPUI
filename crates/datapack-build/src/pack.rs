@@ -17,6 +17,7 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use zip::write::SimpleFileOptions;
 
+use crate::assets;
 use crate::config::BuildConfig;
 
 const VENDOR_JSON: &str = "vendor/vendor_rewards.ko.json";
@@ -77,6 +78,33 @@ fn copy_game(staging: &Path, output: &Path) -> anyhow::Result<()> {
         let dest = output.join(relative);
         fs::create_dir_all(dest.parent().context("출력 상위 폴더가 없습니다")?)?;
         fs::copy(source, dest)?;
+    }
+    Ok(())
+}
+
+fn copy_assets(staging: &Path, output: &Path) -> anyhow::Result<()> {
+    let incomplete = staging.join(assets::INCOMPLETE_FILE);
+    match fs::symlink_metadata(&incomplete) {
+        Ok(_) => bail!("staging 에셋 생성 미완료: {}", incomplete.display()),
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(error) => {
+            return Err(error)
+                .with_context(|| format!("{} 확인 실패", incomplete.display()));
+        }
+    }
+    fs::create_dir(output.join("icons"))?;
+    fs::create_dir(output.join("fonts"))?;
+    for relative in assets::staged_files() {
+        let source = staging.join(&relative);
+        let metadata = fs::symlink_metadata(&source)
+            .with_context(|| format!("staging 에셋 확인 실패: {}", source.display()))?;
+        ensure!(
+            metadata.is_file(),
+            "일반 파일이 아닌 항목: {}",
+            source.display()
+        );
+        fs::copy(&source, output.join(relative))
+            .with_context(|| format!("staging 에셋 복사 실패: {}", source.display()))?;
     }
     Ok(())
 }
@@ -250,7 +278,7 @@ fn git_revision(repo: &Path) -> String {
 }
 
 /// 기존 배포 폴더와 zip은 먼저 지운다. 실패한 포장은 둘 다 남기지 않는다.
-/// staging의 game/과 검증한 vendor 파일 두 개만 가져온다.
+/// staging에서 game/, 필수 아이콘·글꼴 및 검증한 선택적 vendor 자료를 가져온다.
 pub fn run(build_dir: &Path, repo: &Path, cfg: &BuildConfig) -> anyhow::Result<PathBuf> {
     let dist = repo.join("dist");
     fs::create_dir_all(&dist)?;
@@ -290,6 +318,7 @@ fn build(
     )?)?;
     let staging = build_dir.join("pack-staging").join(&cfg.patch);
     copy_game(&staging, output)?;
+    copy_assets(&staging, output)?;
     let wiki_fetched_at = copy_vendor(&staging, output)?;
     fs::create_dir_all(output.join("guide"))?;
     for source in guide_files_in(&repo.join("guide")) {
@@ -303,7 +332,7 @@ fn build(
     fs::write(
         output.join("NOTICE-GGG.txt"),
         format!(
-            "Path of Exile의 이름, 문구, 패시브 트리 데이터는 Grinding Gear Games의 권리다. 이 파일들은 게임 데이터에서 추출했다.\n추출 도구: {}\n패치: {}\n트리 태그: 없음\n",
+            "Path of Exile의 이름, 문구, 패시브 트리 데이터는 Grinding Gear Games의 권리다. 이 파일들은 게임 데이터에서 추출했다.\n아이콘과 글꼴 또한 아래와 같은 패치의 게임 데이터에서 추출했다.\n추출 도구: {}\n패치: {}\n트리 태그: 없음\n",
             extract.tool, cfg.patch
         ),
     )?;

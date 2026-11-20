@@ -5,7 +5,7 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 use datapack_build::{
-    anonymize, check, config, convert_route, exceptions, pack, replay, tables, wiki,
+    anonymize, assets, check, config, convert_route, exceptions, pack, replay, tables, wiki,
 };
 
 #[derive(Debug, Parser)]
@@ -28,6 +28,8 @@ struct Cli {
 enum Command {
     /// 추출한 표를 조인해 `game/*.json`과 `build-cache/area_bosses.json`을 만든다.
     Tables,
+    /// 추출한 DDS 시트와 글꼴로 `icons/*.png`와 `fonts/*.ttf`를 만든다.
+    Assets,
     /// Wiki Cargo를 순차 수집해 상인 판매 자료와 P0-5 보고서를 만든다.
     Wiki,
     /// 경로 JSON을 git에서 비교할 가이드 TOML로 변환한다. guide/는 건드리지 않는다.
@@ -98,6 +100,7 @@ fn run(cli: Cli) -> anyhow::Result<()> {
                     println!("{report}");
                     println!("출력: {}", out_dir.display());
                 }
+                Command::Assets => assets::run(&cli.build_dir, &cfg)?,
                 Command::Wiki => {
                     let report = wiki::run(&cli.build_dir, &cli.repo, &cfg)?;
                     println!(

@@ -10,6 +10,26 @@ use sha2::{Digest, Sha256};
 static NEXT: AtomicU64 = AtomicU64::new(0);
 const VENDOR_JSON_PATH: &str = "vendor/vendor_rewards.ko.json";
 const VENDOR_LICENSE_PATH: &str = "vendor/LICENSE-vendor-data";
+const ICON_NAMES: [&str; 17] = [
+    "quest",
+    "waypoint",
+    "portal",
+    "town",
+    "area_move",
+    "kill",
+    "trial",
+    "buy",
+    "crafting",
+    "dir_0",
+    "dir_1",
+    "dir_2",
+    "dir_3",
+    "dir_4",
+    "dir_5",
+    "dir_6",
+    "dir_7",
+];
+const FONT_PATH: &str = "fonts/spoqahansansneo-regular-poe.ttf";
 const VENDOR_JSON: &str = r#"{
   "source": "https://www.poewiki.net/w/api.php",
   "license": "CC BY-NC-SA 3.0",
@@ -62,6 +82,19 @@ impl Repo {
         fs::write(
             root.join("build/pack-staging/3.29.3.4/build-cache/private.json"),
             "{}",
+        )
+        .unwrap();
+        let staging = root.join("build/pack-staging/3.29.3.4");
+        fs::create_dir_all(staging.join("icons")).unwrap();
+        fs::create_dir_all(staging.join("fonts")).unwrap();
+        for (i, name) in ICON_NAMES.iter().enumerate() {
+            image::RgbaImage::from_pixel(1, 1, image::Rgba([i as u8, 20, 30, 255]))
+                .save(staging.join(format!("icons/{name}.png")))
+                .unwrap();
+        }
+        fs::write(
+            staging.join(FONT_PATH),
+            b"\x00\x01\x00\x00synthetic staging bytes",
         )
         .unwrap();
         Self(root)
@@ -132,7 +165,7 @@ fn pack_is_loadable_hashed_and_reproducible() {
     assert_eq!(data.meta.guide_source.repo, "unknown");
     assert!(data.meta.tool_version.ends_with(" (unknown)"));
     assert!(!folder.join("build-cache").exists());
-    assert_eq!(data.meta.files.len(), 8);
+    assert_eq!(data.meta.files.len(), 8 + ICON_NAMES.len() + 1);
     assert!(data.meta.files.contains_key("game/regex_ko.json"));
     assert!(data.regex_ko.is_empty());
     for (path, hash) in &data.meta.files {
@@ -173,6 +206,58 @@ fn pack_is_loadable_hashed_and_reproducible() {
     repo.run().unwrap();
     assert!(!folder.join("obsolete.txt").exists());
     assert_eq!(fs::read(zip).unwrap(), first);
+}
+
+#[test]
+fn all_staged_assets_reach_pack_zip_and_meta() {
+    use std::io::Read;
+
+    let repo = Repo::new();
+    let staging = repo.staging();
+    fs::write(staging.join("icons/source.dds"), b"not an output").unwrap();
+    let folder = repo.run().unwrap();
+    let data = DataPack::load(&folder).unwrap();
+    let mut archive = zip::ZipArchive::new(fs::File::open(repo.zip()).unwrap()).unwrap();
+    for path in ICON_NAMES
+        .iter()
+        .map(|name| format!("icons/{name}.png"))
+        .chain([FONT_PATH.to_owned()])
+    {
+        let expected = fs::read(staging.join(&path)).unwrap();
+        assert_eq!(fs::read(folder.join(&path)).unwrap(), expected, "{path}");
+        let mut archived = Vec::new();
+        archive
+            .by_name(&format!("datapack/{path}"))
+            .unwrap()
+            .read_to_end(&mut archived)
+            .unwrap();
+        assert_eq!(archived, expected, "{path}");
+        let digest: String = Sha256::digest(&expected)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        assert_eq!(data.meta.files[&path], format!("sha256:{digest}"));
+    }
+    assert!(!folder.join("icons/source.dds").exists());
+    assert!(!data.meta.files.contains_key("icons/source.dds"));
+}
+
+#[test]
+fn missing_staged_asset_cannot_publish_pack() {
+    let repo = Repo::new();
+    repo.run().unwrap();
+    let icon = repo.staging().join("icons/dir_7.png");
+    for path in [&icon, &repo.staging().join(FONT_PATH)] {
+        let bytes = fs::read(path).unwrap();
+        fs::remove_file(path).unwrap();
+        let error = format!("{:#}", repo.run().unwrap_err());
+        assert!(
+            error.contains(path.file_name().unwrap().to_str().unwrap()),
+            "{error}"
+        );
+        repo.assert_unpublished();
+        fs::write(path, bytes).unwrap();
+    }
 }
 
 #[test]
