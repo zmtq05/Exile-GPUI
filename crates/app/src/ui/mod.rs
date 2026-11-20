@@ -6,11 +6,12 @@ pub mod theme;
 
 pub mod acquire_popup;
 pub mod calibrate;
+pub mod character_settings;
 pub mod debug_panel;
 pub mod guide_panel;
+pub mod guide_select;
 pub mod search_menu;
 pub mod settings_window;
-pub mod slot_screen;
 pub mod text_input;
 pub mod toast;
 

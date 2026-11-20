@@ -1,0 +1,336 @@
+use exile_app::ui::character_settings::DeleteHold;
+use gpui::{Bounds, point, px, size};
+
+#[test]
+fn stale_delete_never_removes_a_slot() {
+    let bounds = Bounds::new(point(px(20.), px(10.)), size(px(40.), px(25.)));
+    let inside = bounds.center();
+    let outside = point(px(19.), inside.y);
+    for (position, active, generation, duration, expected) in [
+        (outside, true, 1, 700, None),
+        (inside, false, 1, 700, None),
+        (inside, true, 2, 700, None),
+        (inside, true, 1, 499, None),
+        (inside, true, 1, 500, Some(3)),
+    ] {
+        let mut held = DeleteHold::default();
+        held.begin(3, 1, 10, bounds);
+        held.track(position, active, generation);
+        held.track(inside, true, 1);
+        assert_eq!(held.release(inside, true, 1, 10 + duration), expected);
+        assert_eq!(held.release(inside, true, 1, 1000), None);
+    }
+}
+
+#[test]
+fn skill_and_tree_lists_are_independent_columns_beside_gems() {
+    use exile_app::{
+        session::Session,
+        slots::{ImportTarget, ImportedPob, SlotBank},
+        ui::{
+            SessionModel,
+            character_settings::{CharacterEvent, CharacterSettings},
+            icon_set::IconSet,
+            theme::Theme,
+        },
+    };
+    use exile_core::{
+        datapack::DataPack,
+        guide::{guide_files_in, read_guide_files},
+        pob,
+        settings::Settings,
+    };
+    use gpui::{AppContext as _, Modifiers, TestAppContext};
+    use std::{cell::RefCell, path::Path, rc::Rc, sync::Arc};
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
+    let pack = Arc::new(DataPack::load(&root.join("datapack-mini")).unwrap());
+    let guide = read_guide_files(&guide_files_in(&root.join("guide/valid"))).unwrap();
+    let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
+    let raw = include_str!("../../core/tests/fixtures/pob/fixed_build.xml");
+    let imported = ImportedPob {
+        raw: raw.into(),
+        pob: pob::parse(raw, &pack).unwrap(),
+    };
+    let mut session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
+    let token = session.begin_import(ImportTarget::Current).unwrap();
+    assert!(session.finish_import(token, Ok(imported), "synthetic"));
+    let mut app = TestAppContext::single();
+    app.update(|cx| {
+        cx.set_global(Theme {
+            font_family: "Malgun Gothic".into(),
+            font_size: 14,
+        });
+        cx.set_global(IconSet::load(&root.join("datapack-mini")));
+    });
+    let model = app.new(|_| SessionModel {
+        session,
+        debug: Default::default(),
+        force_redraw: false,
+    });
+    let (view, cx) = app.add_window_view(|w, cx| CharacterSettings::new(model.clone(), w, cx));
+    cx.simulate_scale_factor_change(1.);
+    cx.simulate_resize(size(px(1060.), px(820.)));
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let sink = events.clone();
+    let _sub = cx.update(|_, cx| {
+        cx.subscribe(&view, move |_, e: &CharacterEvent, _| {
+            sink.borrow_mut().push(e.clone())
+        })
+    });
+    cx.run_until_parked();
+    let set = cx.debug_bounds("character-set-8").unwrap();
+    let tree = cx.debug_bounds("character-tree-8").unwrap();
+    let gems = cx.debug_bounds("character-gems").unwrap();
+    assert!(set.right() <= tree.left() && tree.right() <= gems.left());
+    assert!(set.bottom() <= px(820.) && tree.bottom() <= px(820.));
+    // The window is at scale 1, so device and logical pixels agree.
+    let rule = cx
+        .update(|window, _| window.painted_quads())
+        .into_iter()
+        .find(|q| q.bounds.size.height.as_f32() <= 2. && q.bounds.size.width.as_f32() > 300.)
+        .expect("the 1px rule between the character list and the conditions");
+    let (left, right) = (
+        rule.bounds.origin.x.as_f32(),
+        rule.bounds.origin.x.as_f32() + rule.bounds.size.width.as_f32(),
+    );
+    assert!(
+        left <= f32::from(set.left()) && right >= f32::from(gems.right()) - 0.5,
+        "the rule {left}..{right} spans both columns {:?}..{:?}",
+        set.left(),
+        gems.right()
+    );
+    cx.simulate_click(set.center(), Modifiers::default());
+    cx.simulate_click(tree.center(), Modifiers::default());
+    assert!(matches!(
+        &events.borrow()[..],
+        [
+            CharacterEvent::SkillSet(8, false),
+            CharacterEvent::Tree(8, false)
+        ]
+    ));
+}
+
+mod real_window {
+    use std::{
+        cell::{Cell, RefCell},
+        collections::BTreeMap,
+        path::Path,
+        rc::Rc,
+        sync::Arc,
+    };
+
+    use exile_app::{
+        session::Session,
+        slots::SlotBank,
+        ui::{
+            DebugState, SessionModel,
+            character_settings::{CharacterEvent, CharacterSettings, HoldEnv},
+            icon_set::IconSet,
+            theme::Theme,
+        },
+    };
+    use exile_core::{
+        datapack::DataPack,
+        guide::{guide_files_in, read_guide_files},
+        settings::Settings,
+        state::{Loaded, SlotState},
+    };
+    use gpui::{
+        AppContext as _, Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, Window,
+        point, px, size,
+    };
+
+    thread_local! {
+        // GPUI's test window dispatches simulated input synchronously on the calling thread.
+        static CLOCK_MS: Cell<u32> = const { Cell::new(0) };
+        static ACTIVE: Cell<bool> = const { Cell::new(true) };
+    }
+
+    fn clock() -> u32 {
+        CLOCK_MS.get()
+    }
+
+    fn active(_: &Window) -> bool {
+        ACTIVE.get()
+    }
+
+    /// The test platform never reports a window as active and exposes no public way to
+    /// activate one (`activate_window` is forbidden here), so activity is injected.
+    const ACTIVE_WINDOW: HoldEnv = HoldEnv {
+        clock_ms: clock,
+        window_active: active,
+    };
+    const REAL_ACTIVITY: HoldEnv = HoldEnv {
+        clock_ms: clock,
+        window_active: Window::is_window_active,
+    };
+
+    struct Opened {
+        model: Entity<SessionModel>,
+        events: Rc<RefCell<Vec<CharacterEvent>>>,
+        cx: &'static mut VisualTestContext,
+    }
+
+    fn writable_slot() -> Loaded<SlotState> {
+        Loaded {
+            value: SlotState::default(),
+            writable: true,
+            notices: Vec::new(),
+        }
+    }
+
+    fn open(env: HoldEnv) -> Opened {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
+        let pack = Arc::new(DataPack::load(&root.join("datapack-mini")).unwrap());
+        let guide = read_guide_files(&guide_files_in(&root.join("guide/valid"))).unwrap();
+        let loaded = BTreeMap::from([(1, writable_slot()), (2, writable_slot())]);
+        let bank = SlotBank::new(loaded, 1, &pack, &guide).unwrap();
+        let session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
+        let mut app = TestAppContext::single();
+        app.update(|cx| {
+            cx.set_global(Theme {
+                font_family: "Malgun Gothic".into(),
+                font_size: 14,
+            });
+            cx.set_global(IconSet::load(&root.join("datapack-mini")));
+        });
+        let model = app.new(|_| SessionModel {
+            session,
+            debug: DebugState::default(),
+            force_redraw: false,
+        });
+        let handle = {
+            let model = model.clone();
+            app.add_window(move |window, cx| CharacterSettings::with_env(model, env, window, cx))
+        };
+        let view = handle.root(&mut app).unwrap();
+        let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+        cx.simulate_scale_factor_change(1.);
+        cx.simulate_resize(size(px(1060.), px(820.)));
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let sink = events.clone();
+        cx.update(|_, cx| {
+            cx.subscribe(&view, move |_, e: &CharacterEvent, _| {
+                sink.borrow_mut().push(e.clone())
+            })
+            .detach()
+        });
+        cx.run_until_parked();
+        CLOCK_MS.set(0);
+        ACTIVE.set(true);
+        Opened { model, events, cx }
+    }
+
+    impl Opened {
+        fn button(&mut self) -> gpui::Point<gpui::Pixels> {
+            self.cx
+                .debug_bounds("character-delete-1")
+                .expect("slot 1 is deletable")
+                .center()
+        }
+
+        fn deletes(&self) -> usize {
+            self.events
+                .borrow()
+                .iter()
+                .filter(|event| matches!(event, CharacterEvent::Delete(1)))
+                .count()
+        }
+
+        /// Presses the left button on slot 1's `삭제`, lets `between` act, advances the
+        /// clock to `held_ms` and releases at `release`.
+        fn press_and_release(
+            &mut self,
+            held_ms: u32,
+            between: impl FnOnce(&mut Self),
+            release: Option<gpui::Point<gpui::Pixels>>,
+        ) {
+            let inside = self.button();
+            self.cx
+                .simulate_mouse_move(inside, None::<MouseButton>, Modifiers::default());
+            CLOCK_MS.set(0);
+            self.cx
+                .simulate_mouse_down(inside, MouseButton::Left, Modifiers::default());
+            between(self);
+            CLOCK_MS.set(held_ms);
+            self.cx.simulate_mouse_up(
+                release.unwrap_or(inside),
+                MouseButton::Left,
+                Modifiers::default(),
+            );
+        }
+    }
+
+    #[test]
+    fn a_500ms_hold_released_inside_deletes_exactly_once() {
+        let mut opened = open(ACTIVE_WINDOW);
+        opened.press_and_release(499, |_| {}, None);
+        assert_eq!(opened.deletes(), 0, "released too early");
+        opened.press_and_release(500, |_| {}, None);
+        assert_eq!(opened.deletes(), 1);
+        // A release with no hold in progress deletes nothing.
+        let inside = opened.button();
+        opened
+            .cx
+            .simulate_mouse_up(inside, MouseButton::Left, Modifiers::default());
+        assert_eq!(opened.deletes(), 1);
+    }
+
+    #[test]
+    fn leaving_the_button_and_coming_back_cancels_the_hold() {
+        let mut opened = open(ACTIVE_WINDOW);
+        let gems = opened.cx.debug_bounds("character-gems").unwrap().center();
+        let back = opened.button();
+        opened.press_and_release(
+            700,
+            |opened| {
+                opened
+                    .cx
+                    .simulate_mouse_move(gems, MouseButton::Left, Modifiers::default());
+                opened
+                    .cx
+                    .simulate_mouse_move(back, MouseButton::Left, Modifiers::default());
+            },
+            None,
+        );
+        assert_eq!(opened.deletes(), 0);
+        // A release outside the button never deletes either.
+        opened.press_and_release(700, |_| {}, Some(point(gems.x, gems.y)));
+        assert_eq!(opened.deletes(), 0);
+    }
+
+    #[test]
+    fn a_slot_change_cancels_the_hold() {
+        for change in [
+            (|session: &mut Session| session.select_slot(2).unwrap()) as fn(&mut Session),
+            |session| session.delete_slot(2).unwrap(),
+        ] {
+            let mut opened = open(ACTIVE_WINDOW);
+            let model = opened.model.clone();
+            opened.press_and_release(
+                700,
+                |opened| {
+                    model.update(opened.cx, |model, cx| {
+                        change(&mut model.session);
+                        cx.notify();
+                    })
+                },
+                None,
+            );
+            assert_eq!(opened.deletes(), 0);
+        }
+    }
+
+    #[test]
+    fn a_window_that_is_not_active_never_starts_or_finishes_a_delete() {
+        // The test platform's windows are inactive, so the real activation check refuses the press.
+        let mut opened = open(REAL_ACTIVITY);
+        opened.press_and_release(700, |_| {}, None);
+        assert_eq!(opened.deletes(), 0);
+
+        // A window that loses activity during the hold cannot finish it.
+        let mut opened = open(ACTIVE_WINDOW);
+        opened.press_and_release(700, |_| ACTIVE.set(false), None);
+        assert_eq!(opened.deletes(), 0);
+    }
+}

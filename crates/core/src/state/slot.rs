@@ -20,14 +20,36 @@ use crate::{
 
 pub const SLOT_FORMAT: u32 = 2;
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TreeSelectionOrigin(bool);
+
+impl SlotState {
+    /// True while the file had no `tree_selection` and its PoB is still unparsed.
+    pub fn tree_selection_missing(&self) -> bool {
+        self.tree_selection_origin.0
+    }
+
+    /// Fills a field-less legacy slot with every tree checked. An explicit selection,
+    /// even an invalid one, is never replaced.
+    pub fn fill_missing_tree_selection(&mut self, pob: &Pob) {
+        if self.tree_selection_origin.0 {
+            self.tree_selection = initial_tree_selection(pob);
+            self.tree_selection_origin = TreeSelectionOrigin::default();
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct SlotState {
-    #[serde(deserialize_with = "deserialize_slot_format")]
     pub format_version: u32,
     pub character_name: String,
     pub conditions: Conditions,
     pub pob: Option<PobRaw>,
     pub skill_set_selection: Vec<bool>,
+    pub tree_selection: Vec<bool>,
+    /// Remembers that a legacy file had no `tree_selection`. Opaque: only reading a file can
+    /// set it, and only [`SlotState::fill_missing_tree_selection`] clears it.
+    pub tree_selection_origin: TreeSelectionOrigin,
     pub gem_choices: BTreeMap<GemId, GemChoice>,
     pub acquired: Vec<GemId>,
     pub progress: Option<SlotProgress>,
@@ -42,11 +64,74 @@ impl Default for SlotState {
             conditions: Conditions::default(),
             pob: None,
             skill_set_selection: Vec::new(),
+            tree_selection: Vec::new(),
+            tree_selection_origin: TreeSelectionOrigin::default(),
             gem_choices: BTreeMap::new(),
             acquired: Vec::new(),
             progress: None,
             tree_stage: 0,
         }
+    }
+}
+
+// The optional wire field preserves absence even if an unreadable legacy PoB
+// is saved again before it can be migrated. Never treat an explicit [] as absent.
+#[derive(Deserialize)]
+struct StoredSlot {
+    #[serde(deserialize_with = "deserialize_slot_format")]
+    format_version: u32,
+    character_name: String,
+    conditions: Conditions,
+    pob: Option<PobRaw>,
+    skill_set_selection: Vec<bool>,
+    #[serde(default, deserialize_with = "read_tree_selection")]
+    tree_selection: Option<Vec<bool>>,
+    gem_choices: BTreeMap<GemId, GemChoice>,
+    acquired: Vec<GemId>,
+    progress: Option<SlotProgress>,
+    tree_stage: u32,
+}
+
+fn read_tree_selection<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Vec<bool>>, D::Error> {
+    Vec::deserialize(d).map(Some)
+}
+
+impl<'de> Deserialize<'de> for SlotState {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let s = StoredSlot::deserialize(d)?;
+        Ok(Self {
+            format_version: s.format_version,
+            character_name: s.character_name,
+            conditions: s.conditions,
+            pob: s.pob,
+            skill_set_selection: s.skill_set_selection,
+            tree_selection_origin: TreeSelectionOrigin(s.tree_selection.is_none()),
+            tree_selection: s.tree_selection.unwrap_or_default(),
+            gem_choices: s.gem_choices,
+            acquired: s.acquired,
+            progress: s.progress,
+            tree_stage: s.tree_stage,
+        })
+    }
+}
+
+impl Serialize for SlotState {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut slot = serializer
+            .serialize_struct("SlotState", 9 + usize::from(!self.tree_selection_origin.0))?;
+        slot.serialize_field("format_version", &self.format_version)?;
+        slot.serialize_field("character_name", &self.character_name)?;
+        slot.serialize_field("conditions", &self.conditions)?;
+        slot.serialize_field("pob", &self.pob)?;
+        slot.serialize_field("skill_set_selection", &self.skill_set_selection)?;
+        if !self.tree_selection_origin.0 {
+            slot.serialize_field("tree_selection", &self.tree_selection)?;
+        }
+        slot.serialize_field("gem_choices", &self.gem_choices)?;
+        slot.serialize_field("acquired", &self.acquired)?;
+        slot.serialize_field("progress", &self.progress)?;
+        slot.serialize_field("tree_stage", &self.tree_stage)?;
+        slot.end()
     }
 }
 
@@ -143,16 +228,24 @@ fn deserialize_slot_format<'de, D: Deserializer<'de>>(deserializer: D) -> Result
     }
 }
 
-/// Select the active set's document position, falling back to the first set.
-///
-/// Import callers must warn when `pob.active_skill_set_index().is_none()`.
-/// That is an import warning, not an unknown-gem `PobWarning`.
+/// Initial choices are document positions, independent of the PoB editor's active tab.
 pub fn initial_skill_selection(pob: &Pob) -> Vec<bool> {
-    let mut selection = vec![false; pob.skill_sets.len()];
-    if let Some(selected) = selection.get_mut(pob.active_skill_set_index().unwrap_or(0)) {
-        *selected = true;
+    vec![true; pob.skill_sets.len()]
+}
+
+pub fn initial_tree_selection(pob: &Pob) -> Vec<bool> {
+    vec![true; pob.specs.len()]
+}
+
+pub fn validate_tree_selection(selection: &[bool], pob: &Pob) -> Result<(), String> {
+    if selection.len() != pob.specs.len() {
+        return Err(format!(
+            "저장된 트리 선택 수({})와 PoB 트리 수({})가 다릅니다",
+            selection.len(),
+            pob.specs.len()
+        ));
     }
-    selection
+    Ok(())
 }
 
 /// Validate before PoB-dependent planning. On error, report it and stop only

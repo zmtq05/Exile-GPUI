@@ -836,10 +836,7 @@ fn refresh_preserves_saved_document_selection_instead_of_active_set() {
     let (pack, guide) = fixtures();
     let raw = include_str!("../../core/tests/fixtures/pob/fixed_build.xml");
     let pob = pob::parse(raw, &pack).unwrap();
-    assert_eq!(
-        initial_skill_selection(&pob),
-        [false, false, false, false, false, true, false, false, false]
-    );
+    assert_eq!(initial_skill_selection(&pob), [true; 9]);
     let selection = vec![true, false, false, false, false, false, false, false, false];
     let slot = SlotState {
         pob: Some(PobRaw {
@@ -859,6 +856,55 @@ fn refresh_preserves_saved_document_selection_instead_of_active_set() {
     let saved = load_or_default::<SlotState>(&path).value;
     std::fs::remove_file(path).unwrap();
     assert_eq!(saved.skill_set_selection, selection);
+}
+
+#[test]
+fn missing_and_invalid_tree_selections_do_not_replace_saved_gem_choices() {
+    let raw = include_str!("../../core/tests/fixtures/pob/fixed_build.xml");
+    for trees in [None, Some(vec![]), Some(vec![false; 9])] {
+        let (pack, guide) = fixtures();
+        let path = std::env::temp_dir().join(format!("exile-tree-{}.json", std::process::id()));
+        let state = SlotState {
+            pob: Some(exile_core::state::PobRaw {
+                raw: raw.into(),
+                imported_at: "synthetic".into(),
+            }),
+            skill_set_selection: vec![true, false, false, false, false, false, false, false, false],
+            tree_selection: trees.clone().unwrap_or_default(),
+            ..Default::default()
+        };
+        let mut text = String::from_utf8(exile_core::state::to_json_bytes(&state)).unwrap();
+        if trees.is_none() {
+            // A file written before the field existed.
+            text = text.replace("  \"tree_selection\": [],\n", "");
+            assert!(!text.contains("tree_selection"));
+        }
+        std::fs::write(&path, text).unwrap();
+        let slot = load_or_default::<SlotState>(&path).value;
+        let mut s = new_session(pack, guide, slot, true, &Settings::default()).unwrap();
+        assert!(s.take_slot_saves().is_empty());
+        assert_eq!(s.build_plan().unwrap().gems.len(), 11);
+        assert_eq!(&s.active_state().pob.as_ref().unwrap().raw, raw);
+        assert_eq!(
+            s.active_state().tree_selection,
+            trees.clone().unwrap_or_else(|| vec![true; 9])
+        );
+        let invalid = trees.as_ref().is_some_and(Vec::is_empty);
+        assert_eq!(
+            s.take_notices()
+                .iter()
+                .any(|n| n.key == "pob-tree-selection"),
+            invalid
+        );
+        assert_eq!(s.set_tree_selected(5, false).is_err(), invalid);
+        if !invalid {
+            std::fs::write(&path, &s.final_slot_saves()[0].bytes).unwrap();
+            let saved = load_or_default::<SlotState>(&path).value;
+            assert!(!saved.tree_selection[5]);
+            assert!(saved.skill_set_selection[0]);
+        }
+        std::fs::remove_file(path).unwrap();
+    }
 }
 
 #[test]

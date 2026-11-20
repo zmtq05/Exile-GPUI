@@ -60,6 +60,7 @@ fn roundtrip() {
             imported_at: "2026-11-09T00:00:00Z".into(),
         }),
         skill_set_selection: vec![true, false],
+        tree_selection: vec![false, true],
         gem_choices: BTreeMap::from([(GemId::from("Fireball"), GemChoice::Act(2))]),
         acquired: vec![GemId::from("Fireball")],
         progress: Some(SlotProgress {
@@ -227,7 +228,7 @@ fn slot_json_shape() {
         serde_json::json!({
             "format_version": 2, "character_name": "",
             "conditions": { "bandit": "none", "league_start": true, "library": false },
-            "pob": null, "skill_set_selection": [], "gem_choices": {},
+            "pob": null, "skill_set_selection": [], "tree_selection": [], "gem_choices": {},
             "acquired": [], "progress": null, "tree_stage": 0
         })
     );

@@ -15,6 +15,8 @@ use gpui::{
 };
 
 use super::{
+    SessionModel,
+    character_settings::CharacterSettings,
     text_input::{TextInput, TextInputEvent},
     theme::{self, ButtonKind, Theme},
 };
@@ -37,14 +39,16 @@ pub enum SettingsEvent {
 /// 왼쪽 항목 목록. 이 순서대로 보인다. Phase 6과 이후 작업이 항목을 더한다.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SettingsSection {
+    Character,
     Display,
 }
 
 impl SettingsSection {
-    const ALL: [SettingsSection; 1] = [SettingsSection::Display];
+    const ALL: [SettingsSection; 2] = [Self::Character, Self::Display];
 
     fn label(self) -> &'static str {
         match self {
+            SettingsSection::Character => "캐릭터",
             SettingsSection::Display => "화면",
         }
     }
@@ -241,6 +245,7 @@ pub fn closes_settings(
 pub struct SettingsWindow {
     focus_handle: FocusHandle,
     settings: Entity<UiSettings>,
+    pub(crate) character: Entity<CharacterSettings>,
     /// 이 창에서 마지막으로 보낸 값(열 때는 실행 중 값).
     ui: Ui,
     fonts: Vec<SharedString>,
@@ -260,12 +265,14 @@ impl SettingsWindow {
     /// 같은 이름은 하나만 남긴다.
     pub fn new(
         settings: Entity<UiSettings>,
+        model: Entity<SessionModel>,
         fonts: Vec<String>,
         hotkey: Option<Hotkey>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let ui = settings.read(cx).ui().clone();
+        let character = cx.new(|cx| CharacterSettings::new(model, window, cx));
         let input = cx.new(|cx| TextInput::new(ui.font_family.clone(), cx));
         let subscriptions = [
             cx.subscribe(&input, |this, _, event: &TextInputEvent, cx| match event {
@@ -283,10 +290,11 @@ impl SettingsWindow {
             false
         });
         // 설정 창 안의 포커스만 정한다. 창의 활성화는 platform이 한다.
-        let input_focus = input.read(cx).focus_handle(cx);
-        window.focus(&input_focus, cx);
+        let focus_handle = cx.focus_handle();
+        window.focus(&focus_handle, cx);
         Self {
-            focus_handle: cx.focus_handle(),
+            focus_handle,
+            character,
             settings,
             ui,
             fonts,
@@ -294,7 +302,7 @@ impl SettingsWindow {
             font_error: false,
             hotkey,
             capslock: window.capslock().on,
-            section: SettingsSection::Display,
+            section: SettingsSection::Character,
             font_list: UniformListScrollHandle::new(),
             _subscriptions: subscriptions,
         }
@@ -549,6 +557,11 @@ impl Render for SettingsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let scale = window.scale_factor();
         let content = match self.section {
+            SettingsSection::Character => div()
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
+                .child(self.character.clone()),
             SettingsSection::Display => self.display_section(scale, cx),
         };
         let theme = cx.global::<Theme>();
@@ -564,8 +577,18 @@ impl Render for SettingsWindow {
         for section in SettingsSection::ALL {
             nav = nav.child(
                 theme::selectable(section == self.section, theme, scale)
+                    .debug_selector(move || format!("settings-section-{}", section.label()))
                     .id(section.label())
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if this.section != section {
+                            this.character.update(cx, |view, _| view.reset());
+                            match section {
+                                SettingsSection::Display => {
+                                    window.focus(&this.input.read(cx).focus_handle(cx), cx)
+                                }
+                                SettingsSection::Character => window.focus(&this.focus_handle, cx),
+                            }
+                        }
                         this.section = section;
                         cx.notify();
                     }))

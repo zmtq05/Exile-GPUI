@@ -64,14 +64,30 @@ use crate::{
     tray::{Tray, TrayCommand},
     ui::acquire_popup::{AcquireWindow, Input as AcquireInput, PopupPosition},
     ui::calibrate::{CalibrateEvent, CalibrateView, validate_context},
+    ui::character_settings::{CharacterEvent, CharacterSettings},
+    ui::guide_select::{self, GuideSelect, GuideSelectEvent},
     ui::search_menu::{SearchMenu, SearchMenuEvent, rows_for},
     ui::settings_window::{SettingsEvent, SettingsWindow, UiSettings},
-    ui::slot_screen::{SlotScreen, SlotScreenEvent},
     ui::toast::{ChoiceClick, NoticeWindows, PublishedNotice},
-    ui::{DebugPanel, DebugState, GuidePanel, SessionModel},
+    ui::{DebugPanel, DebugState, GuidePanel, SessionModel, theme},
     ui::{fonts, guide_panel::GuidePanelEvent, icon_set::IconSet},
     watch::{self, WatchConfig, WatchResult, Watcher, diagnostics_text},
 };
+
+/// Centered in the client area (builder decision): the top-right and top-center
+/// default positions already belong to choice notices and the acquisition popup.
+fn guide_select_rect(client: PhysicalRect, (width, height): (u32, u32)) -> PhysicalRect {
+    let center = client.center();
+    clamp_into(
+        PhysicalRect {
+            x: center.x.saturating_sub((width / 2) as i32),
+            y: center.y.saturating_sub((height / 2) as i32),
+            width,
+            height,
+        },
+        client,
+    )
+}
 
 fn panel_rect(
     state: &AppState,
@@ -84,7 +100,7 @@ fn panel_rect(
     let (name, x, width, height) = match index {
         0 => return guide_rect(client, saved("guide"), guide_height),
         1 => ("debug", w - 664, 640, 360),
-        4 => ("slot", w - 644, 620, 670),
+        4 => unreachable!("guide select size depends on its content"),
         _ => unreachable!("not a fixed panel"),
     };
     let rect = saved(name).unwrap_or(PhysicalRect {
@@ -394,8 +410,15 @@ pub fn panel_visibility(
     ]
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImportOrigin {
+    Guide,
+    Settings(u64),
+}
+
 struct ImportJob {
     token: ImportToken,
+    origin: ImportOrigin,
     _task: Task<()>,
 }
 
@@ -427,18 +450,9 @@ pub struct SlotOverlay {
 }
 
 impl SlotOverlay {
-    pub fn handle_tray(
-        &mut self,
-        command: TrayCommand,
-        menu: &mut MenuState,
-        paste: &mut PasteState,
-    ) -> bool {
-        if command != TrayCommand::OpenSlots {
-            return false;
-        }
+    pub fn open(&mut self, menu: &mut MenuState, paste: &mut PasteState) {
         self.open = true;
         menu.invalidate(paste);
-        true
     }
 
     pub fn is_open(&self) -> bool {
@@ -448,6 +462,7 @@ impl SlotOverlay {
     pub fn start_import(
         &mut self,
         session: &mut Session,
+        origin: ImportOrigin,
         target: ImportTarget,
         spawn: impl FnOnce(ImportToken) -> Task<()>,
     ) -> Result<ImportToken, UiNotice> {
@@ -458,6 +473,7 @@ impl SlotOverlay {
         }
         *job = Some(ImportJob {
             token,
+            origin,
             _task: spawn(token),
         });
         Ok(token)
@@ -496,7 +512,7 @@ impl SlotOverlay {
             Err(SlotImportError::Pob(error)) => Err(error),
             Ok(imported) => Ok(imported),
         };
-        Ok(session.finish_import(token, import, stamp))
+        session.try_finish_import(token, import, stamp)
     }
 
     fn cancel_stale_imports(&mut self, session: &Session) {
@@ -512,9 +528,95 @@ impl SlotOverlay {
 
     pub fn close(&mut self, session: &mut Session) {
         self.open = false;
-        for job in self.jobs.iter_mut().filter_map(Option::take) {
+        self.cancel_origin(session, ImportOrigin::Guide);
+    }
+
+    fn cancel_origin(&mut self, session: &mut Session, origin: ImportOrigin) {
+        for job in self
+            .jobs
+            .iter_mut()
+            .filter(|j| j.as_ref().is_some_and(|j| j.origin == origin))
+            .filter_map(Option::take)
+        {
             session.cancel_import(job.token);
         }
+    }
+}
+
+/// Whether the coordinator may offer this input to the guide selector. Hook actions already
+/// passed the attachment, foreground and epoch gate in `next_menu_input`; UI requests from the
+/// search menu are checked here against the epoch they were raised in and the live foreground.
+/// Calibration owns the screen, so it blocks the selector (builder decision).
+fn guide_select_allowed(
+    event: &MenuInput,
+    attached: bool,
+    calibrating: bool,
+    game_foreground: bool,
+    epoch: &omni::ForegroundEpoch,
+) -> bool {
+    attached
+        && !calibrating
+        && match event {
+            MenuInput::Ui { generation, .. } => game_foreground && epoch.accepts(*generation),
+            _ => true,
+        }
+}
+
+/// Hook actions here already passed the foreground and epoch gate (see
+/// [`guide_select_allowed`] for UI requests). Returns whether the input was the selector's.
+fn guide_select_input(
+    event: &MenuInput,
+    slots: &mut SlotOverlay,
+    session: &mut Session,
+    menu: &mut MenuState,
+    paste: &mut PasteState,
+) -> bool {
+    let toggle = match event {
+        MenuInput::Hook {
+            event:
+                HookEvent::Action(Action {
+                    key: ActionKey::ToggleGuideSelect,
+                    phase: ActionPhase::Press,
+                }),
+            ..
+        } => true,
+        MenuInput::Hook {
+            event:
+                HookEvent::Action(Action {
+                    key: ActionKey::Omni,
+                    phase: ActionPhase::Press,
+                }),
+            ..
+        } if session.on_coast() => true,
+        MenuInput::CoastEntered => false,
+        MenuInput::Ui {
+            event: SearchMenuEvent::GuideSelect,
+            ..
+        } if menu.open == Some(omni::MenuRequest::All) => false,
+        _ => return false,
+    };
+    if toggle && slots.is_open() {
+        slots.close(session);
+    } else {
+        slots.open(menu, paste);
+    }
+    true
+}
+
+/// Where a failed import is shown. A settings window shows it in its own error line; a
+/// result for a settings window that has since been closed or replaced is dropped.
+#[derive(Debug, PartialEq, Eq)]
+enum ImportErrorRoute {
+    Notice,
+    SettingsLine,
+    Discard,
+}
+
+fn import_error_route(origin: ImportOrigin, open_settings: Option<u64>) -> ImportErrorRoute {
+    match origin {
+        ImportOrigin::Guide => ImportErrorRoute::Notice,
+        ImportOrigin::Settings(id) if open_settings == Some(id) => ImportErrorRoute::SettingsLine,
+        ImportOrigin::Settings(_) => ImportErrorRoute::Discard,
     }
 }
 
@@ -522,30 +624,25 @@ fn apply_slot_event(
     model: &mut SessionModel,
     cx: &mut Context<SessionModel>,
     slots: &mut SlotOverlay,
-    event: &SlotScreenEvent,
-    pack: &Arc<DataPack>,
+    event: &CharacterEvent,
+    origin: ImportOrigin,
     tx: &async_channel::Sender<MenuInput>,
 ) -> Result<(), UiNotice> {
-    if !slots.is_open()
-        || (!model.debug.game_foreground && !matches!(event, SlotScreenEvent::Close))
-    {
-        return Ok(());
-    }
     let session = &mut model.session;
     match event {
-        SlotScreenEvent::Select(slot) => session.select_slot(*slot)?,
-        SlotScreenEvent::Delete(slot) => session.delete_slot(*slot)?,
-        SlotScreenEvent::ConfirmConditions(conditions) => session.set_conditions(*conditions)?,
-        SlotScreenEvent::SkillSet { index, selected } => {
-            session.set_skill_selected(*index, *selected)?;
+        CharacterEvent::Select(slot) => session.select_slot(*slot)?,
+        CharacterEvent::Delete(slot) => session.delete_slot(*slot)?,
+        CharacterEvent::ConfirmConditions(conditions) => session.set_conditions(*conditions)?,
+        CharacterEvent::SkillSet(index, selected) => {
+            session.set_skill_selected(*index, *selected)?
         }
-        SlotScreenEvent::GemChoice { gem, choice } => session.set_gem_choice(gem, *choice)?,
-        SlotScreenEvent::Acquired { gem, acquired } => session.set_acquired(gem, *acquired)?,
-        SlotScreenEvent::Close => slots.close(session),
-        SlotScreenEvent::Import(target) => {
+        CharacterEvent::Tree(index, selected) => session.set_tree_selected(*index, *selected)?,
+        CharacterEvent::Choice(gem, choice) => session.set_gem_choice(gem, *choice)?,
+        CharacterEvent::Acquired(gem, acquired) => session.set_acquired(gem, *acquired)?,
+        CharacterEvent::Import(target) => {
             // This runs in the click subscription, before any clipboard or HTTP work.
-            slots.start_import(session, *target, |token| {
-                let pack = Arc::clone(pack);
+            let pack = Arc::clone(session.pack());
+            slots.start_import(session, origin, *target, |token| {
                 let tx = tx.clone();
                 let client = cx.http_client();
                 let executor = cx.background_executor().clone();
@@ -556,7 +653,11 @@ fn apply_slot_event(
                             .map_err(SlotImportError::Pob),
                         Err(error) => Err(error),
                     };
-                    let _ = tx.try_send(MenuInput::SlotImport { token, result });
+                    let _ = tx.try_send(MenuInput::SlotImport {
+                        token,
+                        result,
+                        origin,
+                    });
                 })
             })?;
         }
@@ -686,14 +787,21 @@ struct Windows {
     hwnds: [Hwnd; 5],
     notices: NoticeWindows,
     guide_height: u32,
+    /// Physical size of the guide selector for its current rows and font size.
+    select_size: (u32, u32),
     menu_rect: PhysicalRect,
 }
 
 impl Windows {
+    fn rect(&self, state: &AppState, client: PhysicalRect, index: usize) -> PhysicalRect {
+        match index {
+            4 => guide_select_rect(client, self.select_size),
+            _ => panel_rect(state, client, index, self.guide_height),
+        }
+    }
     fn place(&self, cx: &mut App, state: &AppState, client: PhysicalRect, panels: &[usize]) {
         for &index in panels {
-            let rect = panel_rect(state, client, index, self.guide_height);
-            request_place(cx, self.hwnds[index], rect);
+            request_place(cx, self.hwnds[index], self.rect(state, client, index));
         }
     }
     // cx.spawn 전경 작업에서만 호출한다. hide가 줄인 크기를 표시 전에 복원한다.
@@ -702,7 +810,7 @@ impl Windows {
         let rect = match index {
             2 => self.menu_rect,
             3 => client,
-            _ => panel_rect(state, client, index, self.guide_height),
+            _ => self.rect(state, client, index),
         };
         window::place(self.hwnds[index], rect);
         window::flush_deferred();
@@ -768,6 +876,7 @@ impl Attached {
 }
 
 enum MenuInput {
+    CoastEntered,
     GuideHeight(u32),
     Capture {
         id: u64,
@@ -796,6 +905,7 @@ enum MenuInput {
         result: Result<TemplateUpdate, String>,
     },
     SlotImport {
+        origin: ImportOrigin,
         token: ImportToken,
         result: Result<ImportedPob, SlotImportError>,
     },
@@ -821,6 +931,8 @@ trait SettingsHost {
     /// 창을 숨긴 채 만들고 배치한다. `id`는 그 창의 닫기 입력에 붙는다.
     fn open(&mut self, id: u64) -> Result<Self::Window>;
     fn alive(&mut self, window: &Self::Window) -> bool;
+    /// The window vanished without a close input. Its imports end with it.
+    fn gone(&mut self, id: u64);
     /// 보이고 활성화한다. 앱이 창을 활성화하는 곳은 이것 하나다.
     fn show(&mut self, window: &Self::Window) -> Result<()>;
     /// 창만 없앤다. 게임이나 다른 창의 활성화를 요청하지 않는다.
@@ -849,7 +961,8 @@ impl<W> SettingsDoor<W> {
             .as_ref()
             .is_some_and(|(_, window)| !host.alive(window))
         {
-            self.open = None;
+            let (id, _) = self.open.take().expect("사라진 설정 창");
+            host.gone(id);
         }
         self.open.is_some()
     }
@@ -939,12 +1052,16 @@ fn settings_open_failed(error: anyhow::Error) -> UiNotice {
 
 struct OpenSettings {
     handle: WindowHandle<SettingsWindow>,
+    id: u64,
+    character: Entity<CharacterSettings>,
     hwnd: Hwnd,
-    _events: Subscription,
+    _events: [Subscription; 2],
 }
 
 /// 설정 창을 열 때 쓰는 앱 쪽 값. 실행 중 `[ui]`(저장 포함), 창의 자체 단축키, 닫기 입력을 받을 곳.
 struct SettingsWiring {
+    model: Entity<SessionModel>,
+    slots: Rc<RefCell<SlotOverlay>>,
     settings: Entity<UiSettings>,
     hotkey: Option<Hotkey>,
     tx: async_channel::Sender<MenuInput>,
@@ -965,17 +1082,43 @@ impl SettingsHost for NativeSettings<'_> {
         let client = self.game.and_then(|hwnd| game::client_rect(hwnd).ok());
         let rect = settings_rect(client, work);
         let wiring = self.wiring;
-        let (handle, hwnd, events) = self.cx.update(|cx| -> Result<_> {
+        let (handle, hwnd, character, events) = self.cx.update(|cx| -> Result<_> {
             let fonts = cx.text_system().all_font_names();
             let (handle, hwnd) = open_settings_window(cx, rect, scale, |window, cx| {
-                SettingsWindow::new(wiring.settings.clone(), fonts, wiring.hotkey, window, cx)
+                SettingsWindow::new(
+                    wiring.settings.clone(),
+                    wiring.model.clone(),
+                    fonts,
+                    wiring.hotkey,
+                    window,
+                    cx,
+                )
             })?;
             let view = handle.update(cx, |_, _, cx| cx.entity())?;
             let events = cx.subscribe(
                 &view,
                 settings_events(wiring.settings.clone(), wiring.tx.clone(), id),
             );
-            Ok((handle, hwnd, events))
+            let character = view.read(cx).character.clone();
+            let model = wiring.model.clone();
+            let slots = wiring.slots.clone();
+            let tx = wiring.tx.clone();
+            let edits = cx.subscribe(&character, move |character, event: &CharacterEvent, cx| {
+                let result = model.update(cx, |model, cx| {
+                    apply_slot_event(
+                        model,
+                        cx,
+                        &mut slots.borrow_mut(),
+                        event,
+                        ImportOrigin::Settings(id),
+                        &tx,
+                    )
+                });
+                character.update(cx, |view, cx| {
+                    view.set_error(result.err().map(|n| n.text), cx)
+                });
+            });
+            Ok((handle, hwnd, character, [events, edits]))
         })?;
         // 보이기 전에 물리 사각형을 맞춘다. 다른 DPI 모니터로 옮기면 GPUI가 `WM_DPICHANGED`의 제안
         // 사각형으로 크기를 바꾸므로(고정 `gpui_windows/src/events.rs` `handle_dpi_changed_msg`)
@@ -985,6 +1128,8 @@ impl SettingsHost for NativeSettings<'_> {
             window::flush_deferred();
         }
         Ok(OpenSettings {
+            id,
+            character,
             handle,
             hwnd,
             _events: events,
@@ -1000,7 +1145,17 @@ impl SettingsHost for NativeSettings<'_> {
         Ok(())
     }
 
+    fn gone(&mut self, id: u64) {
+        self.wiring.model.update(self.cx, |model, _| {
+            self.wiring
+                .slots
+                .borrow_mut()
+                .cancel_origin(&mut model.session, ImportOrigin::Settings(id))
+        });
+    }
+
     fn close(&mut self, window: OpenSettings) {
+        self.gone(window.id);
         close_overlay(self.cx, &window.handle, Some(window.hwnd));
     }
 }
@@ -1136,7 +1291,6 @@ fn hook_pump(
     menu_tx: async_channel::Sender<MenuInput>,
     paste_worker: Rc<PasteWorker>,
     foreground_epoch: Rc<omni::ForegroundEpoch>,
-    slot_view: Entity<SlotScreen>,
 ) -> Task<()> {
     cx.spawn(async move |cx| {
         while let Ok(first) = rx.recv().await {
@@ -1147,9 +1301,6 @@ fn hook_pump(
                         HookEvent::Foreground(on) => {
                             foreground_epoch.foreground(on);
                             paste_worker.set_foreground(on);
-                            if !on {
-                                slot_view.update(cx, |view, cx| view.reset(cx));
-                            }
                             let _ = menu_tx.try_send(MenuInput::Hook {
                                 event: next,
                                 generation: foreground_epoch.current(),
@@ -1217,6 +1368,7 @@ fn log_pump(
     rx: async_channel::Receiver<LogMessage>,
     notice_tx: async_channel::Sender<PublishedNotice>,
     hook: Weak<dyn OmniProfileSink>,
+    menu_tx: async_channel::Sender<MenuInput>,
 ) -> Task<()> {
     cx.spawn(async move |cx| {
         while let Ok(first) = rx.recv().await {
@@ -1226,7 +1378,11 @@ fn log_pump(
                     match next {
                         LogMessage::Event(event) => {
                             let area_logged = matches!(&event, LogEvent::AreaGenerated { .. });
+                            let was_coast = model.session.on_coast();
                             model.session.apply_log(&event, tick_ms());
+                            if area_logged && !was_coast && model.session.on_coast() {
+                                let _ = menu_tx.try_send(MenuInput::CoastEntered);
+                            }
                             if area_logged && let Some(hook) = hook.upgrade() {
                                 restore_hook_profile(&model.session, &*hook);
                             }
@@ -1441,9 +1597,9 @@ fn start(
     let (_, slot_hwnd) =
         open_overlay(cx, WindowMode::Interactive, initial, 1.0, false, |_, cx| {
             slot_entity = Some(cx.entity());
-            SlotScreen::new(model.clone(), cx)
+            GuideSelect::new(model.clone(), cx)
         })?;
-    let slot_view = slot_entity.expect("슬롯 화면 엔티티");
+    let slot_view = slot_entity.expect("가이드 선택 창 엔티티");
     let acquire_tx = menu_tx.clone();
     let acquire_epoch = foreground_epoch.clone();
     let acquire_input: Rc<dyn Fn(u64, AcquireInput)> = Rc::new(move |id, event| {
@@ -1459,6 +1615,7 @@ fn start(
     let mut windows = Windows {
         hwnds: [guide_hwnd, debug_hwnd, menu_hwnd, calibrate_hwnd, slot_hwnd],
         notices: NoticeWindows::default(),
+        select_size: guide_select::physical_size(14, 1),
         guide_height: initial.height,
         menu_rect: initial,
     };
@@ -1501,19 +1658,32 @@ fn start(
     let slots = Rc::new(RefCell::new(SlotOverlay::default()));
     let ui_slots = Rc::clone(&slots);
     let slot_model = model.clone();
-    let slot_pack = Arc::clone(model.read(cx).session.pack());
     let slot_tx = menu_tx.clone();
     let slot_notices = notice_tx.clone();
-    let slot_subscription = cx.subscribe(&slot_view, move |_, event: &SlotScreenEvent, cx| {
+    let slot_subscription = cx.subscribe(&slot_view, move |_, event: &GuideSelectEvent, cx| {
         let result = slot_model.update(cx, |model, cx| {
-            apply_slot_event(
-                model,
-                cx,
-                &mut ui_slots.borrow_mut(),
-                event,
-                &slot_pack,
-                &slot_tx,
-            )
+            let mut slots = ui_slots.borrow_mut();
+            if !slots.is_open() || !model.debug.game_foreground {
+                return Ok(());
+            }
+            match event {
+                GuideSelectEvent::Import => apply_slot_event(
+                    model,
+                    cx,
+                    &mut slots,
+                    &CharacterEvent::Import(ImportTarget::New),
+                    ImportOrigin::Guide,
+                    &slot_tx,
+                ),
+                GuideSelectEvent::Select(_) | GuideSelectEvent::Close => {
+                    if let GuideSelectEvent::Select(number) = event {
+                        model.session.select_slot(*number)?;
+                    }
+                    slots.close(&mut model.session);
+                    cx.notify();
+                    Ok(())
+                }
+            }
         });
         if let Err(notice) = result {
             let _ = slot_notices.try_send(PublishedNotice::capture(notice));
@@ -1558,6 +1728,8 @@ fn start(
     };
     // 실행 중 `[ui]` 값과 그 저장은 설정 창이 닫혀도 이어지도록 앱 조정 작업이 소유한다.
     let settings_wiring = SettingsWiring {
+        model: model.clone(),
+        slots: slots.clone(),
         settings: cx.new(|_| UiSettings::new(settings.ui.clone(), dirs.settings_file.clone())),
         hotkey: settings.hotkeys.toggle_settings,
         tx: menu_tx.clone(),
@@ -1595,6 +1767,12 @@ fn start(
         }
         log::info!("startup ready; waiting for game");
         loop {
+            let previous_select_size = windows.select_size;
+            windows.select_size = {
+                let font_size = cx.update(|cx| cx.global::<theme::Theme>().font_size);
+                let rows = model.read_with(cx, |m, _| m.session.occupied_slots());
+                guide_select::physical_size(font_size, rows)
+            };
             let previous_guide_height = windows.guide_height;
             if let Some(current) = attached.as_ref().filter(|current| current.hook.is_none()) {
                 let foreground = game::foreground_pid() == Some(current.game.pid);
@@ -1637,28 +1815,8 @@ fn start(
                             ));
                         }
                     }
-                    command @ (TrayCommand::OpenSlots | TrayCommand::Calibrate) => {
-                        let opened = slots.borrow_mut().handle_tray(
-                            command,
-                            &mut menu_state,
-                            &mut paste_state,
-                        );
-                        if opened {
-                            foreground_epoch.foreground(false);
-                            worker.set_foreground(false);
-                            worker.set_foreground(
-                                model.read_with(cx, |model, _| model.debug.game_foreground),
-                            );
-                            reset_wheel(
-                                attached
-                                    .as_ref()
-                                    .and_then(|current| current.hook.as_deref()),
-                            );
-                            detect_context = None;
-                            pending_calibration = None;
-                            calibration_context = None;
-                            calibrate.update(cx, |view, cx| view.clear(cx));
-                        } else if !slots.borrow().is_open() {
+                    TrayCommand::Calibrate => {
+                        if !slots.borrow().is_open() {
                             // 트레이의 전경 상실 이벤트 뒤에 같은 보정 진입점을 쓴다.
                             let _ = menu_tx.try_send(MenuInput::Ui {
                                 event: SearchMenuEvent::Calibrate,
@@ -1794,6 +1952,14 @@ fn start(
                     })
                 };
                 if current && let Err(error) = done.result {
+                    if done.path != app_file
+                        && let Some((_, window)) = &settings_door.open
+                    {
+                        window.character.update(cx, |v, cx| {
+                            v.set_error(Some(format!("저장 실패: {error}")), cx)
+                        });
+                        continue;
+                    }
                     windows.notices.push(UiNotice::new(
                         "save-error",
                         format!("저장 실패: {error}"),
@@ -1930,7 +2096,6 @@ fn start(
                                             menu_tx.clone(),
                                             worker.clone(),
                                             foreground_epoch.clone(),
-                                            slot_view.clone(),
                                         )
                                     }));
                                 }
@@ -1958,7 +2123,14 @@ fn start(
                                 None => Weak::<HookHandle>::new(),
                             };
                             current.pumps.push(cx.update(|cx| {
-                                log_pump(cx, model.clone(), rx, notice_tx.clone(), hook)
+                                log_pump(
+                                    cx,
+                                    model.clone(),
+                                    rx,
+                                    notice_tx.clone(),
+                                    hook,
+                                    menu_tx.clone(),
+                                )
                             }));
                         }
                         Err(error) => windows.notices.push(UiNotice::new(
@@ -2031,12 +2203,40 @@ fn start(
                     }
                     continue;
                 }
+                if guide_select_allowed(
+                    &event,
+                    attached.is_some(),
+                    pending_calibration.is_some() || calibration_context.is_some(),
+                    model.read_with(cx, |m, _| m.debug.game_foreground),
+                    &foreground_epoch,
+                ) && model.update(cx, |m, _| {
+                    guide_select_input(
+                        &event,
+                        &mut slots.borrow_mut(),
+                        &mut m.session,
+                        &mut menu_state,
+                        &mut paste_state,
+                    )
+                }) {
+                    worker.set_foreground(false);
+                    worker.set_foreground(model.read_with(cx, |m, _| m.debug.game_foreground));
+                    reset_wheel(hook);
+                    detect_context = None;
+                    pending_calibration = None;
+                    calibration_context = None;
+                    calibrate.update(cx, |view, cx| view.clear(cx));
+                    continue;
+                }
                 let effect = match event {
                     MenuInput::GuideHeight(height) => {
                         windows.guide_height = height;
                         continue;
                     }
-                    MenuInput::SlotImport { token, result } => {
+                    MenuInput::SlotImport {
+                        token,
+                        result,
+                        origin,
+                    } => {
                         let stamp = saved_at(SystemTime::now());
                         let result = model.update(cx, |model, cx| {
                             let result = slots.borrow_mut().finish_import(
@@ -2049,7 +2249,17 @@ fn start(
                             result
                         });
                         if let Err(notice) = result {
-                            windows.notices.push(notice);
+                            let open = settings_door.open.as_ref();
+                            match import_error_route(origin, open.map(|(id, _)| *id)) {
+                                ImportErrorRoute::Notice => windows.notices.push(notice),
+                                ImportErrorRoute::SettingsLine => {
+                                    if let Some((_, w)) = open {
+                                        w.character
+                                            .update(cx, |v, cx| v.set_error(Some(notice.text), cx));
+                                    }
+                                }
+                                ImportErrorRoute::Discard => {}
+                            }
                         }
                         continue;
                     }
@@ -2660,6 +2870,13 @@ fn start(
                 hook.set_acquire_digits(count, id);
                 hook.set_acquire_rect(popup_input);
             }
+            if desired[4]
+                && shown[4]
+                && previous_select_size != windows.select_size
+                && let Some(current) = &attached
+            {
+                cx.update(|cx| windows.place(cx, &app_state.saved.value, current.rect, &[4]));
+            }
             if desired[0]
                 && shown[0]
                 && previous_guide_height != windows.guide_height
@@ -2820,6 +3037,313 @@ mod tests {
     }
 
     #[test]
+    fn toggle_guide_select_uses_the_same_window_as_existing_entries() {
+        let mut session = reconnect_session(slot_with_saved_area("1_1_9a"));
+        let mut menu = MenuState::default();
+        let mut paste = PasteState::default();
+        let mut slots = SlotOverlay::default();
+        let key = |key, phase| MenuInput::Hook {
+            event: HookEvent::Action(Action { key, phase }),
+            generation: 1,
+        };
+        for entry in [
+            key(ActionKey::ToggleGuideSelect, ActionPhase::Press),
+            MenuInput::CoastEntered,
+            MenuInput::Ui {
+                event: SearchMenuEvent::GuideSelect,
+                generation: 1,
+            },
+            key(ActionKey::Omni, ActionPhase::Press),
+        ] {
+            if matches!(&entry, MenuInput::Ui { .. }) {
+                menu.open = Some(omni::MenuRequest::All);
+            }
+            if matches!(
+                &entry,
+                MenuInput::Hook {
+                    event: HookEvent::Action(Action {
+                        key: ActionKey::Omni,
+                        ..
+                    }),
+                    ..
+                }
+            ) {
+                session.apply_log(
+                    &LogEvent::AreaGenerated {
+                        area: "1_1_1".into(),
+                        level: 1,
+                    },
+                    0,
+                );
+            }
+            assert!(guide_select_input(
+                &entry,
+                &mut slots,
+                &mut session,
+                &mut menu,
+                &mut paste
+            ));
+            assert!(slots.is_open());
+            guide_select_input(
+                &key(ActionKey::ToggleGuideSelect, ActionPhase::Release),
+                &mut slots,
+                &mut session,
+                &mut menu,
+                &mut paste,
+            );
+            assert!(slots.is_open());
+            assert!(guide_select_input(
+                &key(ActionKey::ToggleGuideSelect, ActionPhase::Press),
+                &mut slots,
+                &mut session,
+                &mut menu,
+                &mut paste
+            ));
+            assert!(!slots.is_open());
+        }
+        session.apply_log(
+            &LogEvent::AreaGenerated {
+                area: "1_1_9a".into(),
+                level: 3,
+            },
+            1,
+        );
+        assert!(!guide_select_input(
+            &key(ActionKey::Omni, ActionPhase::Press),
+            &mut slots,
+            &mut session,
+            &mut menu,
+            &mut paste
+        ));
+    }
+
+    #[test]
+    fn coast_log_opens_once_per_entry_and_departing_keeps_the_selector_open() {
+        let mut app = gpui::TestAppContext::single();
+        let model = app.new(|_| SessionModel {
+            session: reconnect_session(slot_with_saved_area("1_1_1")),
+            debug: DebugState::default(),
+            force_redraw: false,
+        });
+        let (logs, rx) = async_channel::unbounded();
+        let (tx, events) = async_channel::unbounded();
+        let (notices, _) = async_channel::unbounded();
+        let _pump = app.update(|cx| {
+            log_pump(
+                cx,
+                model.clone(),
+                rx,
+                notices,
+                Weak::<HookHandle>::new(),
+                tx,
+            )
+        });
+        let mut slots = SlotOverlay::default();
+        let mut menu = MenuState::default();
+        let mut paste = PasteState::default();
+        for (area, close_first, expected) in [
+            ("1_1_1", false, true),
+            ("1_1_1", true, false),
+            ("1_1_town", false, false),
+            ("1_1_1", false, true),
+            ("1_1_town", false, true),
+        ] {
+            if close_first {
+                model.update(&mut app, |m, _| slots.close(&mut m.session));
+            }
+            logs.try_send(LogMessage::Event(LogEvent::AreaGenerated {
+                area: area.into(),
+                level: 1,
+            }))
+            .unwrap();
+            app.run_until_parked();
+            while let Ok(event) = events.try_recv() {
+                model.update(&mut app, |m, _| {
+                    guide_select_input(&event, &mut slots, &mut m.session, &mut menu, &mut paste)
+                });
+            }
+            assert_eq!(slots.is_open(), expected);
+        }
+        drop(_pump);
+        drop(logs);
+        app.run_until_parked();
+        drop(model);
+    }
+
+    fn empty_session() -> Session {
+        use exile_core::guide::{guide_files_in, read_guide_files};
+        let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
+        let pack = Arc::new(DataPack::load(&fixtures.join("datapack-mini")).unwrap());
+        let guide = read_guide_files(&guide_files_in(&fixtures.join("guide/valid"))).unwrap();
+        let bank = SlotBank::new(BTreeMap::new(), 1, &pack, &guide).unwrap();
+        Session::new(pack, guide, bank, &Settings::default()).unwrap()
+    }
+
+    /// Starts a parked import per origin; dropping a job's task drops its receiver, which
+    /// shows up as `is_canceled` on the returned senders.
+    fn start_origin_jobs(
+        slots: &mut SlotOverlay,
+        session: &mut Session,
+        executor: &BackgroundExecutor,
+    ) -> (
+        futures::channel::oneshot::Sender<()>,
+        futures::channel::oneshot::Sender<()>,
+        ImportToken,
+        ImportToken,
+    ) {
+        use futures::channel::oneshot;
+        let (guide_tx, guide_rx) = oneshot::channel::<()>();
+        let (settings_tx, settings_rx) = oneshot::channel::<()>();
+        let guide = slots
+            .start_import(session, ImportOrigin::Guide, ImportTarget::New, |_| {
+                executor.spawn(async move {
+                    let _ = guide_rx.await;
+                })
+            })
+            .unwrap();
+        let settings = slots
+            .start_import(
+                session,
+                ImportOrigin::Settings(7),
+                ImportTarget::Current,
+                |_| {
+                    executor.spawn(async move {
+                        let _ = settings_rx.await;
+                    })
+                },
+            )
+            .unwrap();
+        (guide_tx, settings_tx, guide, settings)
+    }
+
+    #[test]
+    fn closing_the_selector_cancels_only_guide_imports_and_closing_settings_only_its_own() {
+        use gpui::TestDispatcher;
+        let dispatcher = Arc::new(TestDispatcher::new(21));
+        let executor = BackgroundExecutor::new(dispatcher.clone());
+        let mut session = empty_session();
+        let mut slots = SlotOverlay::default();
+
+        let (guide, settings, guide_token, settings_token) =
+            start_origin_jobs(&mut slots, &mut session, &executor);
+        dispatcher.run_until_parked();
+        slots.close(&mut session);
+        dispatcher.run_until_parked();
+        assert!(guide.is_canceled(), "the selector's import ends with it");
+        assert!(!settings.is_canceled(), "a settings import survives");
+        assert!(!session.import_is_current(guide_token));
+        assert!(session.import_is_current(settings_token));
+        // Game detach only closes the selector; the settings import keeps running.
+        slots.close(&mut session);
+        dispatcher.run_until_parked();
+        assert!(!settings.is_canceled());
+
+        let mut session = empty_session();
+        let mut slots = SlotOverlay::default();
+        let (guide, settings, guide_token, settings_token) =
+            start_origin_jobs(&mut slots, &mut session, &executor);
+        dispatcher.run_until_parked();
+        slots.cancel_origin(&mut session, ImportOrigin::Settings(8));
+        dispatcher.run_until_parked();
+        assert!(
+            !guide.is_canceled() && !settings.is_canceled(),
+            "another window's id"
+        );
+        slots.cancel_origin(&mut session, ImportOrigin::Settings(7));
+        dispatcher.run_until_parked();
+        assert!(settings.is_canceled());
+        assert!(
+            !guide.is_canceled(),
+            "closing settings keeps the selector's import"
+        );
+        assert!(session.import_is_current(guide_token));
+        assert!(!session.import_is_current(settings_token));
+    }
+
+    #[test]
+    fn import_errors_go_to_their_own_window() {
+        use ImportErrorRoute::*;
+        for (origin, open, expected) in [
+            (ImportOrigin::Guide, None, Notice),
+            (ImportOrigin::Guide, Some(3), Notice),
+            (ImportOrigin::Settings(3), Some(3), SettingsLine),
+            (ImportOrigin::Settings(2), Some(3), Discard),
+            (ImportOrigin::Settings(3), None, Discard),
+        ] {
+            assert_eq!(
+                import_error_route(origin, open),
+                expected,
+                "{origin:?} {open:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn guide_select_inputs_need_attachment_current_epoch_foreground_and_no_calibration() {
+        let epoch = omni::ForegroundEpoch::default();
+        epoch.foreground(true);
+        let ui = |generation| MenuInput::Ui {
+            event: SearchMenuEvent::GuideSelect,
+            generation,
+        };
+        let current = epoch.current();
+        let stale = current.wrapping_sub(1);
+        for (event, attached, calibrating, foreground, expected) in [
+            (ui(current), true, false, true, true),
+            (ui(stale), true, false, true, false),
+            (ui(current), true, false, false, false),
+            (ui(current), false, false, true, false),
+            (ui(current), true, true, true, false),
+            (MenuInput::CoastEntered, true, false, true, true),
+            (MenuInput::CoastEntered, true, true, true, false),
+            (MenuInput::CoastEntered, false, false, true, false),
+        ] {
+            assert_eq!(
+                guide_select_allowed(&event, attached, calibrating, foreground, &epoch),
+                expected
+            );
+        }
+    }
+
+    /// A settings window that vanished without a close input.
+    #[derive(Default)]
+    struct VanishedSettings(Vec<u64>);
+
+    impl SettingsHost for VanishedSettings {
+        type Window = u64;
+
+        fn open(&mut self, id: u64) -> Result<u64> {
+            Ok(id)
+        }
+
+        fn alive(&mut self, _: &u64) -> bool {
+            false
+        }
+
+        fn gone(&mut self, id: u64) {
+            self.0.push(id);
+        }
+
+        fn show(&mut self, _: &u64) -> Result<()> {
+            Ok(())
+        }
+
+        fn close(&mut self, _: u64) {
+            panic!("a vanished window is not closed again");
+        }
+    }
+
+    #[test]
+    fn a_vanished_settings_window_reports_its_id_once() {
+        let mut door = SettingsDoor::<u64>::default();
+        let mut host = VanishedSettings::default();
+        door.open = Some((4, 4));
+        assert!(!door.is_open(&mut host));
+        assert!(!door.is_open(&mut host));
+        assert_eq!(host.0, [4]);
+    }
+
+    #[test]
     fn hidden_guide_keeps_log_progress() {
         use exile_core::input::Action;
         use gpui::TestAppContext;
@@ -2849,7 +3373,6 @@ mod tests {
             debug: DebugState::default(),
             force_redraw: false,
         });
-        let slots = cx.new(|cx| SlotScreen::new(model.clone(), cx));
         let (hooks, hook_rx) = async_channel::unbounded();
         let (menus, menu_rx) = async_channel::unbounded();
         let (logs, log_rx) = async_channel::unbounded();
@@ -2864,7 +3387,6 @@ mod tests {
                 menus.clone(),
                 Rc::new(worker),
                 epoch.clone(),
-                slots,
             )
         });
         let _log_task = cx.update(|cx| {
@@ -2874,6 +3396,7 @@ mod tests {
                 log_rx,
                 notices,
                 Weak::<HookHandle>::new(),
+                menus.clone(),
             )
         });
         let observe = |state: &mut RuntimeAppState| {
@@ -2979,6 +3502,10 @@ mod tests {
             true
         }
 
+        fn gone(&mut self, id: u64) {
+            self.0.push(format!("gone {id}"));
+        }
+
         fn show(&mut self, window: &u64) -> Result<()> {
             self.0.push(format!("show {window}"));
             Ok(())
@@ -3014,7 +3541,6 @@ mod tests {
             debug: DebugState::default(),
             force_redraw: false,
         });
-        let slots = app.new(|cx| SlotScreen::new(model.clone(), cx));
         let (hooks, hook_rx) = async_channel::unbounded();
         let (menus, menu_rx) = async_channel::unbounded();
         let (worker, _outcomes) = PasteWorker::start(Win32Backend, 0);
@@ -3027,7 +3553,6 @@ mod tests {
                 menus.clone(),
                 Rc::new(worker),
                 epoch.clone(),
-                slots,
             )
         });
         let mut state = RuntimeAppState {
@@ -3056,8 +3581,16 @@ mod tests {
         let ui_settings = app.new(|_| UiSettings::new(Ui::default(), dir.join("settings.toml")));
         let hotkey = Some(Hotkey::parse("F2").unwrap());
         let model_for_window = ui_settings.clone();
+        let session_for_window = model.clone();
         let handle = app.add_window(move |window, cx| {
-            SettingsWindow::new(model_for_window, vec!["Gulim".into()], hotkey, window, cx)
+            SettingsWindow::new(
+                model_for_window,
+                session_for_window,
+                vec!["Gulim".into()],
+                hotkey,
+                window,
+                cx,
+            )
         });
         let view = handle.root(&mut app).unwrap();
         let _events = app.update(|cx| {
@@ -3087,6 +3620,7 @@ mod tests {
         hooks.try_send(HookEvent::Foreground(false)).unwrap();
         hooks.try_send(toggle(ActionPhase::Press)).unwrap();
         assert!(drain(&app, &mut host).is_empty());
+        click("settings-section-화면");
         click("settings-size-plus");
         assert_eq!(app.read(|cx| cx.global::<Theme>().font_size), 15);
         click("settings-close");
@@ -3200,7 +3734,17 @@ mod tests {
         let (log_tx, log_rx) = async_channel::unbounded();
         let (notice_tx, _notices) = async_channel::unbounded();
         let first_hook = Rc::downgrade(&first) as Weak<dyn OmniProfileSink>;
-        let pump = cx.update(|app| log_pump(app, model.clone(), log_rx, notice_tx, first_hook));
+        let (menus, _inputs) = async_channel::unbounded();
+        let pump = cx.update(|app| {
+            log_pump(
+                app,
+                model.clone(),
+                log_rx,
+                notice_tx,
+                first_hook,
+                menus.clone(),
+            )
+        });
         log_tx.try_send(area_event("1_3_17_1")).unwrap();
         cx.run_until_parked();
         assert_eq!(*first.0.borrow(), [OmniProfile::ShortLong]);
@@ -3214,7 +3758,8 @@ mod tests {
         let (log_tx, log_rx) = async_channel::unbounded();
         let (notice_tx, _notices) = async_channel::unbounded();
         let second_hook = Rc::downgrade(&second) as Weak<dyn OmniProfileSink>;
-        let pump = cx.update(|app| log_pump(app, model.clone(), log_rx, notice_tx, second_hook));
+        let pump =
+            cx.update(|app| log_pump(app, model.clone(), log_rx, notice_tx, second_hook, menus));
         log_tx.try_send(area_event("1_1_9a")).unwrap();
         cx.run_until_parked();
         assert_eq!(
@@ -3418,25 +3963,30 @@ mod tests {
         let (other, pending_other) = oneshot::channel::<()>();
         let (events, _) = async_channel::unbounded();
         let mut slots = SlotOverlay::default();
-        assert!(slots.handle_tray(
-            TrayCommand::OpenSlots,
-            &mut MenuState::default(),
-            &mut PasteState::default(),
-        ));
         model.update(&mut app, |model, _| {
             slots
-                .start_import(&mut model.session, ImportTarget::Current, |_| {
-                    executor.spawn(async move {
-                        let _ = pending_edit.await;
-                    })
-                })
+                .start_import(
+                    &mut model.session,
+                    ImportOrigin::Settings(1),
+                    ImportTarget::Current,
+                    |_| {
+                        executor.spawn(async move {
+                            let _ = pending_edit.await;
+                        })
+                    },
+                )
                 .unwrap();
             slots
-                .start_import(&mut model.session, ImportTarget::New, |_| {
-                    executor.spawn(async move {
-                        let _ = pending_other.await;
-                    })
-                })
+                .start_import(
+                    &mut model.session,
+                    ImportOrigin::Guide,
+                    ImportTarget::New,
+                    |_| {
+                        executor.spawn(async move {
+                            let _ = pending_other.await;
+                        })
+                    },
+                )
                 .unwrap();
         });
         dispatcher.run_until_parked();
@@ -3452,8 +4002,8 @@ mod tests {
                 model,
                 cx,
                 &mut slots,
-                &SlotScreenEvent::ConfirmConditions(conditions),
-                &pack,
+                &CharacterEvent::ConfirmConditions(conditions),
+                ImportOrigin::Settings(1),
                 &events,
             )
             .unwrap();
@@ -3798,7 +4348,7 @@ mod tests {
             width: 1200,
             height: 800,
         };
-        let rects = [0, 1, 4].map(|i| panel_rect(&AppState::default(), client, i, 240));
+        let rects = [0, 1].map(|i| panel_rect(&AppState::default(), client, i, 240));
         assert_eq!(
             rects[0],
             PhysicalRect {
@@ -3817,22 +4367,33 @@ mod tests {
                 height: 360
             }
         );
+        let selector = guide_select_rect(client, (250, 120));
         assert_eq!(
-            rects[2],
+            selector,
             PhysicalRect {
-                x: 656,
-                y: 224,
-                width: 620,
-                height: 670
+                x: 575,
+                y: 540,
+                width: 250,
+                height: 120
             }
         );
+        let narrow = guide_select_rect(
+            PhysicalRect {
+                x: 0,
+                y: 0,
+                width: 180,
+                height: 90,
+            },
+            (250, 120),
+        );
+        assert_eq!((narrow.width, narrow.height), (180, 90));
         let tiny = PhysicalRect {
             x: -800,
             y: 0,
             width: 320,
             height: 200,
         };
-        for rect in [0, 1, 4].map(|i| panel_rect(&AppState::default(), tiny, i, 240)) {
+        for rect in [0, 1].map(|i| panel_rect(&AppState::default(), tiny, i, 240)) {
             assert!(rect.x >= tiny.x && rect.y >= tiny.y);
             assert!(rect.x + rect.width as i32 <= tiny.x + tiny.width as i32);
             assert!(rect.y + rect.height as i32 <= tiny.y + tiny.height as i32);

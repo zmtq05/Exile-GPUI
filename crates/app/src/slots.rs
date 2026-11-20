@@ -8,7 +8,10 @@ use exile_core::{
     guide::{Guide, validate_acquire_anchors, visible_steps},
     pob::{self, Pob},
     progress::{Progress, ProgressNotice},
-    state::{Loaded, SlotProgress, SlotState, to_json_bytes, validate_skill_selection},
+    state::{
+        Loaded, SlotProgress, SlotState, to_json_bytes, validate_skill_selection,
+        validate_tree_selection,
+    },
 };
 
 use crate::session::{NoticeLevel, UiNotice};
@@ -301,13 +304,24 @@ impl SlotBank {
 
 impl RuntimeSlot {
     pub(crate) fn restore(
-        state: SlotState,
+        mut state: SlotState,
         writable: bool,
         pob: Option<Pob>,
         pack: &DataPack,
         guide: &Guide,
         notices: &mut Vec<UiNotice>,
     ) -> Result<Self, String> {
+        if let Some(pob) = &pob {
+            if state.tree_selection_missing() {
+                state.fill_missing_tree_selection(pob);
+            } else if let Err(error) = validate_tree_selection(&state.tree_selection, pob) {
+                notices.push(UiNotice::new(
+                    "pob-tree-selection",
+                    error,
+                    NoticeLevel::Error,
+                ));
+            }
+        }
         let build = build_plan(&state, pob.as_ref(), pack, guide, notices);
         let view = visible_steps(guide, &state.conditions, build.as_ref());
         if view.is_empty() && !Self::can_restore_empty_view(&state, guide, build.as_ref()) {

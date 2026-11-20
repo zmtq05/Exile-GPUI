@@ -21,7 +21,10 @@ use exile_core::{
     pob::{Pob, PobError},
     progress::{Progress, ProgressChange, ProgressNotice},
     settings::Settings,
-    state::{GemChoice, PobRaw, SlotState, initial_skill_selection},
+    state::{
+        GemChoice, PobRaw, SlotState, initial_skill_selection, initial_tree_selection,
+        validate_tree_selection,
+    },
 };
 
 use crate::slots::{
@@ -117,6 +120,12 @@ pub struct SlotSummary {
     pub writable: bool,
 }
 
+impl SlotSummary {
+    pub fn can_delete(&self) -> bool {
+        self.occupied && self.writable
+    }
+}
+
 pub struct Session {
     pack: Arc<DataPack>,
     guide: Guide,
@@ -175,6 +184,10 @@ impl Session {
         self.bank.active
     }
 
+    pub(crate) fn occupied_slots(&self) -> usize {
+        self.bank.entries.len()
+    }
+
     pub fn slot_summaries(&self) -> Vec<SlotSummary> {
         (1..=9)
             .map(|number| {
@@ -184,11 +197,6 @@ impl Session {
                     label: entry.map_or_else(
                         || "비어 있음".into(),
                         |entry| {
-                            let name = if entry.state.character_name.is_empty() {
-                                "새 슬롯"
-                            } else {
-                                entry.state.character_name.as_str()
-                            };
                             let profession = entry.pob.as_ref().and_then(|pob| {
                                 let names = &self.pack.names;
                                 pob.ascendancy
@@ -202,10 +210,11 @@ impl Session {
                                             .map(|name| name.ko.as_str())
                                     })
                             });
-                            match profession {
-                                Some(profession) => format!("{name} / {profession}"),
-                                None => name.into(),
-                            }
+                            format!(
+                                "{} · {}막",
+                                profession.unwrap_or("—"),
+                                entry.progress.display.act
+                            )
                         },
                     ),
                     occupied: entry.is_some(),
@@ -406,6 +415,34 @@ impl Session {
         })
     }
 
+    pub fn set_tree_selected(&mut self, index: usize, selected: bool) -> Result<(), UiNotice> {
+        let runtime = self.bank.current_mut();
+        if !runtime.writable {
+            return Err(read_only());
+        }
+        let invalid = || {
+            UiNotice::new(
+                "pob-tree-selection",
+                "이 트리를 선택할 수 없습니다",
+                NoticeLevel::Error,
+            )
+        };
+        let pob = runtime.pob.as_ref().ok_or_else(invalid)?;
+        validate_tree_selection(&runtime.state.tree_selection, pob)
+            .map_err(|e| UiNotice::new("pob-tree-selection", e, NoticeLevel::Error))?;
+        let value = runtime
+            .state
+            .tree_selection
+            .get_mut(index)
+            .ok_or_else(invalid)?;
+        if *value != selected {
+            *value = selected;
+            runtime.dirty = true;
+            self.confirm_edit();
+        }
+        Ok(())
+    }
+
     pub fn set_gem_choice(
         &mut self,
         gem: &GemId,
@@ -523,21 +560,25 @@ impl Session {
         result: Result<ImportedPob, PobError>,
         stamp: &str,
     ) -> bool {
+        self.try_finish_import(token, result, stamp)
+            .unwrap_or_else(|notice| {
+                self.notices.push(notice);
+                false
+            })
+    }
+
+    pub(crate) fn try_finish_import(
+        &mut self,
+        token: ImportToken,
+        result: Result<ImportedPob, PobError>,
+        stamp: &str,
+    ) -> Result<bool, UiNotice> {
         if !self.bank.matches(token) {
-            return false;
+            return Ok(false);
         }
         self.bank.cancel_import(token);
-        let imported = match result {
-            Ok(imported) => imported,
-            Err(error) => {
-                self.notices.push(UiNotice::new(
-                    "pob-import",
-                    error.to_string(),
-                    NoticeLevel::Error,
-                ));
-                return false;
-            }
-        };
+        let imported = result
+            .map_err(|error| UiNotice::new("pob-import", error.to_string(), NoticeLevel::Error))?;
         let previous = self
             .bank
             .entries
@@ -551,18 +592,12 @@ impl Session {
         }
         state.conditions.bandit = imported.pob.bandit;
         state.skill_set_selection = initial_skill_selection(&imported.pob);
+        state.tree_selection = initial_tree_selection(&imported.pob);
         state.pob = Some(PobRaw {
             raw: imported.raw,
             imported_at: stamp.into(),
         });
         let mut notices = Vec::new();
-        if imported.pob.active_skill_set_index().is_none() {
-            notices.push(UiNotice::new(
-                "pob-active-set",
-                "활성 스킬 세트를 찾지 못해 첫 세트를 선택했습니다",
-                NoticeLevel::Info,
-            ));
-        }
         let runtime = RuntimeSlot::restore(
             state,
             true,
@@ -571,21 +606,15 @@ impl Session {
             &self.guide,
             &mut notices,
         );
-        let mut runtime = match runtime {
-            Ok(runtime) => runtime,
-            Err(text) => {
-                self.notices
-                    .push(UiNotice::new("pob-import", text, NoticeLevel::Error));
-                return false;
-            }
-        };
+        let mut runtime =
+            runtime.map_err(|text| UiNotice::new("pob-import", text, NoticeLevel::Error))?;
         runtime.dirty = true;
         self.bank.entries.insert(token.slot, runtime);
         self.notices.extend(notices);
         if self.bank.active == token.slot {
             self.advance_view();
         }
-        true
+        Ok(true)
     }
 
     pub fn delete_slot(&mut self, slot: u8) -> Result<(), UiNotice> {
@@ -611,6 +640,12 @@ impl Session {
             (ActionKey::GuidePrev, ActionPhase::Long) => progress.reset(view),
             _ => unreachable!("guide action was checked above"),
         });
+    }
+
+    pub(crate) fn on_coast(&self) -> bool {
+        self.last_observed_area
+            .as_ref()
+            .is_some_and(|area| area.as_str() == "1_1_1")
     }
 
     pub fn apply_log(&mut self, e: &LogEvent, now: u32) {

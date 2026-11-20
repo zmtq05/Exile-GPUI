@@ -16,7 +16,6 @@ use crate::ui::icons::tray_rgba;
 pub enum TrayCommand {
     OpenSettings,
     OpenSettingsFolder,
-    OpenSlots,
     Calibrate,
     ToggleDebug,
     ToggleLogPause,
@@ -26,7 +25,6 @@ pub enum TrayCommand {
 struct MenuIds {
     settings: MenuId,
     open_settings: MenuId,
-    open_slots: MenuId,
     toggle_debug: MenuId,
     calibrate: MenuId,
     toggle_log_pause: MenuId,
@@ -39,8 +37,6 @@ impl MenuIds {
             Some(TrayCommand::OpenSettings)
         } else if id == &self.open_settings {
             Some(TrayCommand::OpenSettingsFolder)
-        } else if id == &self.open_slots {
-            Some(TrayCommand::OpenSlots)
         } else if id == &self.calibrate {
             Some(TrayCommand::Calibrate)
         } else if id == &self.toggle_debug {
@@ -68,7 +64,6 @@ impl Tray {
         let icon = Icon::from_rgba(rgba, 32, 32).context("알림 영역 아이콘 변환 실패")?;
         let settings = MenuItem::new("설정", true, None);
         let open_settings = MenuItem::new("설정 폴더 열기", true, None);
-        let open_slots = MenuItem::new("슬롯", true, None);
         let calibrate = MenuItem::new("화면 보정", true, None);
         let toggle_debug = MenuItem::new("디버그 패널 켜기/끄기", true, None);
         let toggle_log_pause = MenuItem::new("로그 읽기 멈춤/계속", true, None);
@@ -77,7 +72,6 @@ impl Tray {
         let ids = MenuIds {
             settings: settings.id().clone(),
             open_settings: open_settings.id().clone(),
-            open_slots: open_slots.id().clone(),
             calibrate: calibrate.id().clone(),
             toggle_debug: toggle_debug.id().clone(),
             toggle_log_pause: toggle_log_pause.id().clone(),
@@ -86,7 +80,6 @@ impl Tray {
         let menu = Menu::with_items(&[
             &settings,
             &open_settings,
-            &open_slots,
             &calibrate,
             &toggle_debug,
             &toggle_log_pause,
@@ -129,7 +122,6 @@ mod tests {
         let ids = MenuIds {
             settings: MenuId::new("settings-window"),
             open_settings: MenuId::new("settings"),
-            open_slots: MenuId::new("slots"),
             calibrate: MenuId::new("calibrate"),
             toggle_debug: MenuId::new("debug"),
             toggle_log_pause: MenuId::new("log-pause"),
@@ -138,7 +130,7 @@ mod tests {
         for (id, expected) in [
             ("settings-window", Some(TrayCommand::OpenSettings)),
             ("settings", Some(TrayCommand::OpenSettingsFolder)),
-            ("slots", Some(TrayCommand::OpenSlots)),
+            ("slots", None),
             ("calibrate", Some(TrayCommand::Calibrate)),
             ("debug", Some(TrayCommand::ToggleDebug)),
             ("log-pause", Some(TrayCommand::ToggleLogPause)),

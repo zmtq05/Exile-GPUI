@@ -70,6 +70,7 @@ fn imported() -> ImportedPob {
 fn add(s: &mut Session) -> u8 {
     let token = s.begin_import(ImportTarget::New).unwrap();
     assert!(s.finish_import(token, Ok(imported()), "synthetic"));
+    assert_eq!(s.slot_state(token.slot).unwrap().tree_selection, [true; 9]);
     token.slot
 }
 
@@ -455,10 +456,8 @@ fn new_pob_preserves_user_conditions_and_resets_acquisition_and_progress() {
             library: true,
         }
     );
-    assert_eq!(
-        state.skill_set_selection,
-        [false, false, false, false, false, true, false, false, false]
-    );
+    assert_eq!(state.skill_set_selection, [true; 9]);
+    assert_eq!(state.tree_selection, [true; 9]);
     assert!(state.gem_choices.is_empty());
     assert!(state.acquired.is_empty());
     assert_eq!(s.displayed().step_id, "a1-001");

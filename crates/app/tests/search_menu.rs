@@ -157,6 +157,7 @@ fn omni_opens_all_lists_with_headers() {
                 name: "항목 1".into(),
                 enabled: false
             },
+            MenuRow::GuideSelect,
             MenuRow::Calibrate
         ]
     );
@@ -1013,7 +1014,7 @@ fn short_omni_still_detects() {
 
 #[test]
 fn calibration_and_slots_block_omni() {
-    use exile_app::{app::SlotOverlay, tray::TrayCommand};
+    use exile_app::app::SlotOverlay;
     use exile_platform::hook::HookEvent;
 
     let (search, templates) = calibrated();
@@ -1022,7 +1023,7 @@ fn calibration_and_slots_block_omni() {
     let mut paste = PasteState::default();
     for calibrating in [true, false] {
         if !calibrating {
-            assert!(slots.handle_tray(TrayCommand::OpenSlots, &mut state, &mut paste));
+            slots.open(&mut state, &mut paste);
         }
         let capture = calibrating.then(|| state.capture.begin(omni::CaptureKind::FullClient, 0));
         for phase in [ActionPhase::Press, ActionPhase::Short, ActionPhase::Long] {

@@ -107,7 +107,7 @@ fn invalid_explicit_slot_choice_errors_instead_of_becoming_skip() {
 }
 
 #[test]
-fn active_id_one_selects_index_five() {
+fn all_nine_sets_and_trees_follow_document_order() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
     let pack = DataPack::load(&root.join("datapack-mini")).unwrap();
     let pob = pob::parse(include_str!("fixtures/pob/fixed_build.xml"), &pack).unwrap();
@@ -115,27 +115,24 @@ fn active_id_one_selects_index_five() {
         pob.skill_sets.iter().map(|set| set.id).collect::<Vec<_>>(),
         [6, 7, 8, 4, 5, 1, 3, 2, 9]
     );
-    assert_eq!(pob.active_skill_set, Some(1));
-    assert_eq!(
-        initial_skill_selection(&pob),
-        [false, false, false, false, false, true, false, false, false]
-    );
+    assert_eq!(initial_skill_selection(&pob), [true; 9]);
+    assert_eq!(exile_core::state::initial_tree_selection(&pob), [true; 9]);
+    assert!(exile_core::state::validate_tree_selection(&[false; 9], &pob).is_ok());
+    assert!(exile_core::state::validate_tree_selection(&[], &pob).is_err());
 }
 
 #[test]
 fn selection_is_document_order_not_id_minus_one() {
     let pob = pob_with_ids(&[42, 8, 100], Some(8));
-    assert_eq!(initial_skill_selection(&pob), [false, true, false]);
+    assert_eq!(initial_skill_selection(&pob), [true; 3]);
     assert!(validate_skill_selection(&[true, false, true], &pob).is_ok());
 }
 
 #[test]
-fn missing_or_invalid_active_id_selects_first_without_gem_warning() {
+fn missing_or_invalid_active_id_does_not_limit_selection() {
     for active in [None, Some(1), Some(0)] {
         let pob = pob_with_ids(&[42, 8, 100], active);
-        // Task 10 detects this None to show the non-gem import warning.
-        assert_eq!(pob.active_skill_set_index(), None);
-        assert_eq!(initial_skill_selection(&pob), [true, false, false]);
+        assert_eq!(initial_skill_selection(&pob), [true; 3]);
         assert!(pob.warnings.is_empty());
     }
     assert!(initial_skill_selection(&pob_with_ids(&[], None)).is_empty());

@@ -149,8 +149,8 @@ fn wrapping_and_font_changes_remeasure_unclipped_content_at_150_percent() {
 }
 
 #[test]
-fn legacy_slot_rows_inherit_the_configured_panel_font_size() {
-    use exile_app::ui::slot_screen::SlotScreen;
+fn guide_selection_rows_inherit_the_configured_panel_font_size() {
+    use exile_app::ui::guide_select::GuideSelect;
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/datapack-mini");
     let pack = Arc::new(DataPack::load(&dir).unwrap());
     let guide = guide("짧은 문장");
@@ -168,16 +168,16 @@ fn legacy_slot_rows_inherit_the_configured_panel_font_size() {
         debug: DebugState::default(),
         force_redraw: false,
     });
-    let (_, cx) = app.add_window_view(|_, cx| SlotScreen::new(model, cx));
+    let (_, cx) = app.add_window_view(|_, cx| GuideSelect::new(model, cx));
     cx.simulate_scale_factor_change(1.0);
     cx.run_until_parked();
-    let first = cx.debug_bounds("slot-row-1").unwrap().size.height;
+    let first = cx.debug_bounds("guide-slot-1").unwrap().size.height;
     cx.update(|window, cx| {
         cx.global_mut::<Theme>().font_size = 28;
         window.refresh();
     });
     cx.run_until_parked();
-    let large = cx.debug_bounds("slot-row-1").unwrap().size.height;
+    let large = cx.debug_bounds("guide-slot-1").unwrap().size.height;
     assert!(
         large > first + px(12.),
         "row height: {first:?} -> {large:?}"

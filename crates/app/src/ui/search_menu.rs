@@ -7,6 +7,7 @@ use gpui::{Context, EventEmitter, Window, div, prelude::*};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MenuRow {
     Header(String),
+    GuideSelect,
     Calibrate,
     Item {
         list_id: String,
@@ -19,6 +20,7 @@ pub enum MenuRow {
 pub enum SearchMenuEvent {
     Pick { list_id: String, entry_index: usize },
     Leave,
+    GuideSelect,
     Calibrate,
 }
 #[derive(Default)]
@@ -60,6 +62,7 @@ pub fn rows_for(request: &MenuRequest, search: &SearchStrings) -> Vec<MenuRow> {
         );
     }
     if *request == MenuRequest::All {
+        rows.push(MenuRow::GuideSelect);
         rows.push(MenuRow::Calibrate);
     }
     rows
@@ -95,6 +98,9 @@ impl Render for SearchMenu {
                             MenuRow::Header(name) => {
                                 base.text_color(theme::ACCENT).child(name.clone())
                             }
+                            MenuRow::GuideSelect => base.child("가이드 선택").on_click(
+                                cx.listener(|_, _, _, cx| cx.emit(SearchMenuEvent::GuideSelect)),
+                            ),
                             MenuRow::Calibrate => {
                                 base.text_color(theme::ACCENT).child("화면 보정").on_click(
                                     cx.listener(|_, _, _, cx| cx.emit(SearchMenuEvent::Calibrate)),

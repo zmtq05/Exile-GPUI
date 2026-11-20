@@ -1,0 +1,390 @@
+//! Guide selection and clipboard request lifetimes.
+
+use std::{cell::RefCell, collections::BTreeMap, future, path::PathBuf, rc::Rc, sync::Arc};
+
+use exile_app::app::ImportOrigin;
+use exile_app::{
+    app::{SlotOverlay, panel_visibility, read_slot_clipboard},
+    omni::{CaptureKind, MenuRequest, MenuState, PasteState},
+    session::Session,
+    slots::{ImportTarget, ImportedPob, SlotBank},
+    ui::{
+        DebugState, SessionModel,
+        guide_select::{GuideSelect, GuideSelectEvent},
+    },
+};
+use exile_core::{
+    datapack::DataPack,
+    guide::{guide_files_in, read_guide_files},
+    pob,
+    search_strings::{Entry, EntryBody, List, SearchStrings},
+    settings::Settings,
+    state::{Loaded, SlotState},
+};
+use futures::{FutureExt as _, channel::oneshot};
+use gpui::{AppContext as _, BackgroundExecutor, Modifiers, TestAppContext, TestDispatcher};
+
+const XML: &str = r#"<PathOfBuilding>
+  <Build className="Witch"/>
+  <Skills activeSkillSet="7">
+    <SkillSet id="40" title="First in document"/>
+    <SkillSet id="7" title="Second in document"/>
+  </Skills>
+</PathOfBuilding>"#;
+
+fn fixture(loaded: BTreeMap<u8, Loaded<SlotState>>) -> (Session, Arc<DataPack>) {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
+    let pack = Arc::new(DataPack::load(&root.join("datapack-mini")).unwrap());
+    let guide = read_guide_files(&guide_files_in(&root.join("guide/valid"))).unwrap();
+    let bank = SlotBank::new(loaded, 1, &pack, &guide).unwrap();
+    (
+        Session::new(pack.clone(), guide, bank, &Settings::default()).unwrap(),
+        pack,
+    )
+}
+
+fn imported(raw: &str, pack: &DataPack) -> ImportedPob {
+    ImportedPob {
+        raw: raw.into(),
+        pob: pob::parse(raw, pack).unwrap(),
+    }
+}
+
+fn named_slot(name: &str, writable: bool) -> Loaded<SlotState> {
+    Loaded {
+        value: SlotState {
+            character_name: name.into(),
+            ..SlotState::default()
+        },
+        writable,
+        notices: Vec::new(),
+    }
+}
+
+#[test]
+fn slot_rows_are_one_to_nine_in_order() {
+    let (session, _) = fixture(BTreeMap::from([
+        (1, named_slot("Synthetic Slot One", true)),
+        (8, named_slot("Synthetic Slot Eight", true)),
+    ]));
+    let rows = session.slot_summaries();
+    assert_eq!(
+        rows.iter().map(|row| row.number).collect::<Vec<_>>(),
+        [1, 2, 3, 4, 5, 6, 7, 8, 9]
+    );
+    assert_eq!(
+        rows.iter()
+            .filter(|row| row.occupied)
+            .map(|row| row.number)
+            .collect::<Vec<_>>(),
+        [1, 8]
+    );
+}
+
+#[test]
+fn empty_or_reserved_slot_cannot_be_selected() {
+    let (mut session, pack) = fixture(BTreeMap::new());
+    let token = session.begin_import(ImportTarget::New).unwrap();
+    assert_eq!(token.slot, 2);
+    for row in &session.slot_summaries()[1..3] {
+        assert!(!row.occupied);
+        assert!(!row.can_delete());
+        assert!(session.select_slot(row.number).is_err());
+    }
+    assert_eq!(session.active_slot(), 1);
+    assert!(session.finish_import(token, Ok(imported(XML, &pack)), "synthetic"));
+    assert!(session.slot_summaries()[1].occupied);
+}
+
+#[test]
+fn guide_select_lists_occupied_slots_and_targets_the_first_vacancy() {
+    let (session, _) = fixture([(1, named_slot("", true)), (8, named_slot("", true))].into());
+    let mut app = TestAppContext::single();
+    app.update(|cx| {
+        cx.set_global(exile_app::ui::theme::Theme {
+            font_family: "Malgun Gothic".into(),
+            font_size: 14,
+        })
+    });
+    let model = app.new(|_| SessionModel {
+        session,
+        debug: DebugState {
+            game_foreground: true,
+            ..Default::default()
+        },
+        force_redraw: false,
+    });
+    let (view, cx) = app.add_window_view(|_, cx| GuideSelect::new(model.clone(), cx));
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let received = events.clone();
+    let _subscription = cx.update(|_, app| {
+        app.subscribe(&view, move |_, event: &GuideSelectEvent, _| {
+            received.borrow_mut().push(*event)
+        })
+    });
+    assert!(cx.debug_bounds("guide-slot-2").is_none());
+    for selector in ["guide-slot-8", "guide-import", "guide-close"] {
+        let pos = cx.debug_bounds(selector).unwrap().center();
+        cx.simulate_click(pos, Modifiers::default());
+    }
+    assert_eq!(
+        *events.borrow(),
+        [
+            GuideSelectEvent::Select(8),
+            GuideSelectEvent::Import,
+            GuideSelectEvent::Close
+        ]
+    );
+    model.update(cx, |m, _| {
+        assert_eq!(m.session.begin_import(ImportTarget::New).unwrap().slot, 2)
+    });
+}
+#[test]
+fn slot_visibility_requires_attachment_and_foreground() {
+    for (attached, foreground, slots_open, expected) in [
+        (false, false, true, [false; 6]),
+        (false, true, true, [false; 6]),
+        (true, false, true, [false; 6]),
+        (true, true, false, [true, true, true, true, false, false]),
+        (true, true, true, [true, true, false, false, true, false]),
+    ] {
+        assert_eq!(
+            panel_visibility(
+                attached, foreground, true, true, true, true, slots_open, false
+            ),
+            expected
+        );
+    }
+}
+
+fn open_slots(slots: &mut SlotOverlay) {
+    slots.open(&mut MenuState::default(), &mut PasteState::default());
+}
+
+#[test]
+fn opening_slots_cancels_search_work() {
+    let search = SearchStrings {
+        lists: vec![List {
+            id: "universal".into(),
+            name: "Synthetic".into(),
+            entries: vec![Entry {
+                name: "Synthetic".into(),
+                body: EntryBody::Strings(vec!["test".into()]),
+            }],
+        }],
+    };
+    let mut menu = MenuState::default();
+    let mut paste = PasteState::default();
+    let mut slots = SlotOverlay::default();
+    menu.open = Some(MenuRequest::All);
+    let pending_capture = menu.capture.begin(CaptureKind::FullClient, 1);
+    let pending_paste = paste.pick(&search, "universal", 0).unwrap().unwrap();
+    assert_eq!(paste.pending_id(), Some(pending_paste.id));
+    slots.open(&mut menu, &mut paste);
+    assert!(slots.is_open());
+    assert!(menu.open.is_none());
+    assert!(menu.capture.finish(pending_capture, 1).is_none());
+    assert!(paste.pending_id().is_none());
+}
+
+#[test]
+fn closing_slots_cancels_job_and_reservation() {
+    let (mut session, _) = fixture(BTreeMap::new());
+    let dispatcher = Arc::new(TestDispatcher::new(11));
+    let executor = BackgroundExecutor::new(dispatcher.clone());
+    let (started, did_start) = oneshot::channel();
+    let (resume, wait) = oneshot::channel::<()>();
+    let mut slots = SlotOverlay::default();
+    open_slots(&mut slots);
+    let token = slots
+        .start_import(&mut session, ImportOrigin::Guide, ImportTarget::New, |_| {
+            executor.spawn(async move {
+                let _ = started.send(());
+                let _ = wait.await;
+            })
+        })
+        .unwrap();
+    dispatcher.run_until_parked();
+    assert_eq!(did_start.now_or_never(), Some(Ok(())));
+    // Alt+Tab changes visibility, not ownership of the pending import.
+    assert!(
+        !panel_visibility(
+            true,
+            false,
+            true,
+            false,
+            false,
+            false,
+            slots.is_open(),
+            false
+        )[4]
+    );
+    assert!(!resume.is_canceled());
+    slots.close(&mut session);
+    dispatcher.run_until_parked();
+    assert!(!slots.is_open());
+    assert!(resume.is_canceled(), "close must drop the waiting receiver");
+    assert_eq!(
+        session.begin_import(ImportTarget::New).unwrap().slot,
+        token.slot
+    );
+}
+
+#[test]
+fn private_or_empty_clipboard_releases_reservation() {
+    let (mut session, _) = fixture(BTreeMap::new());
+    let dispatcher = Arc::new(TestDispatcher::new(12));
+    let executor = BackgroundExecutor::new(dispatcher.clone());
+    let mut slots = SlotOverlay::default();
+    open_slots(&mut slots);
+
+    // read_text returns None for privacy-marked or otherwise unreadable content.
+    for text in [None, Some(String::new()), Some(" \r\n\t".into())] {
+        let (send_result, result) = oneshot::channel();
+        let background = executor.clone();
+        let token = slots
+            .start_import(&mut session, ImportOrigin::Guide, ImportTarget::New, |_| {
+                executor.spawn(async move {
+                    let output = read_slot_clipboard(&background, move || text).await.map(
+                        |_| -> ImportedPob {
+                            panic!("unavailable clipboard must not reach the PoB parser");
+                        },
+                    );
+                    let _ = send_result.send(output);
+                })
+            })
+            .unwrap();
+        dispatcher.run_until_parked();
+        let output = result.now_or_never().unwrap().unwrap();
+        let notice = slots
+            .finish_import(&mut session, token, output, "synthetic")
+            .unwrap_err();
+        assert_eq!(notice.key, "pob-clipboard");
+        assert!(!notice.text.is_empty());
+        assert_eq!(token.slot, 2);
+        assert!(session.slot_state(2).is_none());
+    }
+    assert_eq!(session.begin_import(ImportTarget::New).unwrap().slot, 2);
+}
+
+#[test]
+fn selection_does_not_retarget_pending_clipboard_import() {
+    let (mut session, pack) = fixture(BTreeMap::from([
+        (1, named_slot("", true)),
+        (2, named_slot("", true)),
+    ]));
+    let dispatcher = Arc::new(TestDispatcher::new(13));
+    let executor = BackgroundExecutor::new(dispatcher.clone());
+    let (send_result, result) = oneshot::channel();
+    let background = executor.clone();
+    let mut slots = SlotOverlay::default();
+    open_slots(&mut slots);
+    let token = slots
+        .start_import(
+            &mut session,
+            ImportOrigin::Settings(1),
+            ImportTarget::Current,
+            |_| {
+                executor.spawn(async move {
+                    let output = read_slot_clipboard(&background, || Some(XML.into()))
+                        .await
+                        .map(|raw| imported(&raw, &pack));
+                    let _ = send_result.send(output);
+                })
+            },
+        )
+        .unwrap();
+    // No task has been polled yet, so the selection changes before clipboard I/O.
+    session.select_slot(2).unwrap();
+    dispatcher.run_until_parked();
+    let output = result.now_or_never().unwrap().unwrap();
+    assert!(
+        slots
+            .finish_import(&mut session, token, output, "synthetic")
+            .unwrap()
+    );
+    assert_eq!(session.active_slot(), 2);
+    assert!(session.active_pob().is_none());
+    assert!(session.active_plan().is_none());
+    assert_eq!(
+        session.slot_state(1).unwrap().pob.as_ref().unwrap().raw,
+        XML
+    );
+}
+
+#[test]
+fn new_replace_request_drops_only_the_superseded_job() {
+    let (mut session, _) = fixture(BTreeMap::new());
+    let dispatcher = Arc::new(TestDispatcher::new(14));
+    let executor = BackgroundExecutor::new(dispatcher.clone());
+    let mut slots = SlotOverlay::default();
+    open_slots(&mut slots);
+    let (old_tx, old_rx) = oneshot::channel::<()>();
+    let old = slots
+        .start_import(
+            &mut session,
+            ImportOrigin::Settings(1),
+            ImportTarget::Current,
+            |_| {
+                executor.spawn(async move {
+                    let _ = old_rx.await;
+                })
+            },
+        )
+        .unwrap();
+    let (new_tx, new_rx) = oneshot::channel::<()>();
+    let added = slots
+        .start_import(&mut session, ImportOrigin::Guide, ImportTarget::New, |_| {
+            executor.spawn(async move {
+                let _ = new_rx.await;
+            })
+        })
+        .unwrap();
+    dispatcher.run_until_parked();
+    let latest = slots
+        .start_import(
+            &mut session,
+            ImportOrigin::Settings(1),
+            ImportTarget::Current,
+            |_| executor.spawn(future::pending::<()>()),
+        )
+        .unwrap();
+    dispatcher.run_until_parked();
+    assert_eq!(old.slot, latest.slot);
+    assert_ne!(old.request, latest.request);
+    assert_eq!(added.slot, 2);
+    assert!(old_tx.is_canceled());
+    assert!(!new_tx.is_canceled());
+    assert_eq!(session.begin_import(ImportTarget::New).unwrap().slot, 3);
+}
+
+#[test]
+fn selector_size_fits_its_rows_at_each_font_size() {
+    for font_size in [14u8, 28] {
+        let (session, _) = fixture([(1, named_slot("", true)), (8, named_slot("", true))].into());
+        let mut app = TestAppContext::single();
+        app.update(|cx| {
+            cx.set_global(exile_app::ui::theme::Theme {
+                font_family: "Malgun Gothic".into(),
+                font_size,
+            })
+        });
+        let model = app.new(|_| SessionModel {
+            session,
+            debug: DebugState::default(),
+            force_redraw: false,
+        });
+        let (width, height) = exile_app::ui::guide_select::physical_size(font_size, 2);
+        let (_, cx) = app.add_window_view(|_, cx| GuideSelect::new(model.clone(), cx));
+        cx.simulate_scale_factor_change(1.);
+        cx.simulate_resize(gpui::size(gpui::px(width as f32), gpui::px(height as f32)));
+        cx.run_until_parked();
+        let first = cx.debug_bounds("guide-slot-1").unwrap();
+        let import = cx.debug_bounds("guide-import").unwrap();
+        // Bottom edge is padding (8 at font 14) plus the border.
+        let ratio = f32::from(font_size) / 14.;
+        let slack = f32::from(gpui::px(height as f32) - import.bottom());
+        assert!((slack - (8. * ratio + 1.)).abs() <= 2., "slack {slack}");
+        assert!(import.left() >= first.left() && import.right() <= gpui::px(width as f32));
+    }
+}

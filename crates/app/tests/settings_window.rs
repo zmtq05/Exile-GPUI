@@ -75,8 +75,23 @@ fn open_with(settings: UiSettings, hotkey: Option<Hotkey>) -> Opened {
     let settings = app.new(|_| settings);
     let model = settings.clone();
     let fonts = FONTS.iter().map(|name| (*name).to_owned()).collect();
-    let handle =
-        app.add_window(move |window, cx| SettingsWindow::new(model, fonts, hotkey, window, cx));
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
+    let pack = std::sync::Arc::new(
+        exile_core::datapack::DataPack::load(&root.join("datapack-mini")).unwrap(),
+    );
+    let guide = exile_core::guide::read_guide_files(&exile_core::guide::guide_files_in(
+        &root.join("guide/valid"),
+    ))
+    .unwrap();
+    let bank = exile_app::slots::SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
+    let session = app.new(|_| exile_app::ui::SessionModel {
+        session: exile_app::session::Session::new(pack, guide, bank, &Settings::default()).unwrap(),
+        debug: Default::default(),
+        force_redraw: false,
+    });
+    let handle = app.add_window(move |window, cx| {
+        SettingsWindow::new(model, session, fonts, hotkey, window, cx)
+    });
     let view = handle.root(&mut app).unwrap();
     let cx = VisualTestContext::from_window(*handle, &app).into_mut();
     let events = Rc::new(RefCell::new(Vec::new()));
@@ -88,6 +103,8 @@ fn open_with(settings: UiSettings, hotkey: Option<Hotkey>) -> Opened {
         .detach()
     });
     cx.run_until_parked();
+    let display = cx.debug_bounds("settings-section-화면").unwrap().center();
+    cx.simulate_click(display, Modifiers::default());
     let input = view.read_with(cx, |view, _| view.input().clone());
     Opened {
         view,
