@@ -66,7 +66,7 @@ use crate::{
     ui::calibrate::{CalibrateEvent, CalibrateView, validate_context},
     ui::character_settings::{CharacterEvent, CharacterSettings},
     ui::guide_select::{self, GuideSelect, GuideSelectEvent},
-    ui::search_menu::{SearchMenu, SearchMenuEvent, rows_for},
+    ui::search_menu::{MENU_WIDTH, SearchMenu, SearchMenuEvent, rows_for, window_height},
     ui::settings_window::{SettingsEvent, SettingsWindow, UiSettings},
     ui::toast::{ChoiceClick, NoticeWindows, PublishedNotice},
     ui::{DebugPanel, DebugState, GuidePanel, SessionModel, theme},
@@ -1181,6 +1181,8 @@ fn submit_search(
 struct CalibrationCapture {
     id: u64,
     context: Result<CaptureContext, String>,
+    /// 캡처 전에 고른 대상. 이 요청의 늦은 결과가 새 대상의 화면을 열지 못하게 요청과 함께 묶는다.
+    target: omni::CalibrationTarget,
 }
 
 /// Restore the input profile from the live area, or saved progress before the first log.
@@ -1228,10 +1230,12 @@ fn attached_context(current: &Attached) -> Result<CaptureContext, String> {
     )
 }
 
+/// 대상을 고른 뒤에만 호출한다. 대상 없이 화면을 먼저 잡는 경로는 없다.
 fn start_calibration(
     attached: Option<&Attached>,
     menu: &mut MenuState,
     generation: u64,
+    target: omni::CalibrationTarget,
 ) -> Result<CalibrationCapture, UiNotice> {
     menu.capture.clear();
     menu.open = None;
@@ -1245,22 +1249,26 @@ fn start_calibration(
         .as_ref()
         .expect("연결된 캡처 작업자")
         .submit(id, CaptureJob::FullClient);
-    Ok(CalibrationCapture { id, context })
+    Ok(CalibrationCapture {
+        id,
+        context,
+        target,
+    })
 }
 
-/// 다른 요청이 대기 자리를 차지했거나 전경 세대가 바뀌었으면 멈춘 화면을 열지 않는다.
+/// 다른 요청(다른 대상 포함)이 대기 자리를 차지했거나 전경 세대가 바뀌었으면 멈춘 화면을 열지 않는다.
 fn finish_calibration_capture(
     menu: &mut MenuState,
     pending: &mut Option<CalibrationCapture>,
     id: u64,
     generation: u64,
-) -> Option<Result<CaptureContext, String>> {
+) -> Option<(Result<CaptureContext, String>, omni::CalibrationTarget)> {
     if pending.as_ref()?.id != id {
         return None;
     }
     let request = menu.capture.finish(id, generation);
-    let captured = pending.take()?.context;
-    (request == Some(CaptureKind::FullClient)).then_some(captured)
+    let pending = pending.take()?;
+    (request == Some(CaptureKind::FullClient)).then_some((pending.context, pending.target))
 }
 
 fn saved_at(time: SystemTime) -> String {
@@ -1268,19 +1276,30 @@ fn saved_at(time: SystemTime) -> String {
     format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
 }
 
-const MENU_WIDTH: u32 = 360;
-const MENU_HEIGHT: u32 = 480;
-
-fn menu_rect(client: PhysicalRect) -> PhysicalRect {
-    let cursor = cursor_physical();
+/// 목록 창 위치. 높이는 내용에 맞추고 클라이언트 안으로 민다.
+fn menu_rect_at(client: PhysicalRect, x: i32, y: i32, height: u32) -> PhysicalRect {
     clamp_into(
         PhysicalRect {
-            x: cursor.map_or(client.x, |p| p.x).saturating_add(12),
-            y: cursor.map_or(client.y, |p| p.y).saturating_add(12),
+            x,
+            y,
             width: MENU_WIDTH,
-            height: MENU_HEIGHT,
+            height,
         },
         client,
+    )
+}
+
+/// 처음 열 때는 커서 옆(오른쪽 아래 12px), 같은 목록 창 안에서 바뀔 때는 `anchor` 자리 그대로.
+fn menu_rect(client: PhysicalRect, anchor: Option<PhysicalRect>, height: u32) -> PhysicalRect {
+    if let Some(anchor) = anchor {
+        return menu_rect_at(client, anchor.x, anchor.y, height);
+    }
+    let cursor = cursor_physical();
+    menu_rect_at(
+        client,
+        cursor.map_or(client.x, |p| p.x).saturating_add(12),
+        cursor.map_or(client.y, |p| p.y).saturating_add(12),
+        height,
     )
 }
 
@@ -1817,7 +1836,7 @@ fn start(
                     }
                     TrayCommand::Calibrate => {
                         if !slots.borrow().is_open() {
-                            // 트레이의 전경 상실 이벤트 뒤에 같은 보정 진입점을 쓴다.
+                            // 전체 목록의 `화면 보정`과 같은 진입점이다. 대상 목록이 먼저 열리고 화면은 대상을 고른 뒤에만 잡는다.
                             let _ = menu_tx.try_send(MenuInput::Ui {
                                 event: SearchMenuEvent::Calibrate,
                                 generation: foreground_epoch.current(),
@@ -2170,6 +2189,13 @@ fn start(
                     next_check = now + Duration::from_millis(250);
                 }
             }
+            // 커서 이탈은 보이는 목록 창의 물리 사각형으로 판정한다(요소 on_hover에 의존하지 않는다).
+            if shown[2]
+                && menu_state.open.is_some()
+                && menu_state.exit.left(cursor_physical(), windows.menu_rect)
+            {
+                menu_state.open = None;
+            }
             loop {
                 let hook = attached.as_ref().and_then(|a| a.hook.as_deref());
                 // A slot import can change the session while this queue is drained.
@@ -2227,6 +2253,7 @@ fn start(
                     calibrate.update(cx, |view, cx| view.clear(cx));
                     continue;
                 }
+                let mut menu_anchor: Option<PhysicalRect> = None;
                 let effect = match event {
                     MenuInput::GuideHeight(height) => {
                         windows.guide_height = height;
@@ -2406,13 +2433,6 @@ fn start(
                         }
                         continue;
                     }
-                    MenuInput::Ui {
-                        event: SearchMenuEvent::Leave,
-                        generation,
-                    } if foreground_epoch.accepts(generation) => {
-                        menu_state.open = None;
-                        continue;
-                    }
                     MenuInput::Acquire {
                         id,
                         event,
@@ -2465,13 +2485,47 @@ fn start(
                         event: SearchMenuEvent::Calibrate,
                         generation,
                     } if foreground_epoch.accepts(generation) && !slots.borrow().is_open() => {
+                        // 전체 목록의 `화면 보정`과 트레이가 같은 경로다. 화면은 대상을 고른 뒤에만 잡는다.
+                        if attached.is_none() {
+                            menu_state.invalidate(&mut paste_state);
+                            windows.notices.push(calibration_notice(
+                                "게임에 연결된 뒤 보정할 수 있습니다",
+                                NoticeLevel::Error,
+                            ));
+                            continue;
+                        }
+                        if calibration_context.is_some() {
+                            continue;
+                        }
+                        // 메뉴에서 눌렀다면 같은 자리에, 트레이라면 기본 자리에 연다.
+                        menu_anchor = (menu_state.open == Some(omni::MenuRequest::All))
+                            .then_some(windows.menu_rect);
                         menu_state.invalidate(&mut paste_state);
                         reset_wheel(hook);
-                        if calibration_context.is_none() {
+                        pending_calibration = None;
+                        omni::open_calibration_targets(&mut menu_state)
+                    }
+                    MenuInput::Ui {
+                        event: SearchMenuEvent::CalibrateTarget { id },
+                        generation,
+                    } if foreground_epoch.accepts(generation)
+                        && !slots.borrow().is_open()
+                        && menu_state.open == Some(omni::MenuRequest::CalibrationTargets)
+                        && model.read_with(cx, |model, _| model.debug.game_foreground) =>
+                    {
+                        menu_state.invalidate(&mut paste_state);
+                        reset_wheel(hook);
+                        let target = omni::calibration_targets(&search)
+                            .into_iter()
+                            .find(|target| target.id == id);
+                        if let Some(target) = target
+                            && calibration_context.is_none()
+                        {
                             match start_calibration(
                                 attached.as_ref(),
                                 &mut menu_state,
                                 foreground_epoch.current(),
+                                target,
                             ) {
                                 Ok(request) => pending_calibration = Some(request),
                                 Err(notice) => windows.notices.push(notice),
@@ -2514,11 +2568,7 @@ fn start(
                                 );
                             }
                             let target = state.target.as_ref().expect("저장 가능한 대상");
-                            let name = search
-                                .detect_lists()
-                                .find(|list| list.id == *target)
-                                .map(|list| list.name.clone())
-                                .unwrap_or_else(|| "패시브 트리".into());
+                            let name = view.target_name().to_owned();
                             Ok((
                                 CalibrationEntry {
                                     id: target.clone(),
@@ -2577,7 +2627,7 @@ fn start(
                             .as_ref()
                             .is_some_and(|pending| pending.id == id)
                         {
-                            let Some(captured) = finish_calibration_capture(
+                            let Some((captured, target)) = finish_calibration_capture(
                                 &mut menu_state,
                                 &mut pending_calibration,
                                 id,
@@ -2588,9 +2638,11 @@ fn start(
                             let Some(current) = attached.as_mut() else {
                                 continue;
                             };
+                            // 연결·전경·대상 세대를 모두 확인한 결과만 고정 화면을 연다.
+                            let foreground = game::foreground_pid() == Some(current.game.pid);
                             match result {
                                 CaptureResult::FullClient(image)
-                                    if game::is_alive(&current.game) =>
+                                    if foreground && game::is_alive(&current.game) =>
                                 {
                                     let rect = game::client_rect(current.game.hwnd);
                                     let context = rect
@@ -2622,7 +2674,7 @@ fn start(
                                                 )
                                             });
                                             calibrate.update(cx, |view, cx| {
-                                                view.set_image(image, &search, cx)
+                                                view.set_image(image, &target, cx)
                                             });
                                             calibration_context = Some(captured);
                                             calibration_id = id;
@@ -2689,11 +2741,25 @@ fn start(
                 };
                 match effect {
                     MenuEffect::Open(request) => {
-                        windows.menu_rect = menu_rect(attached.as_ref().expect("연결").rect);
-                        cx.update(|cx| request_place(cx, menu_hwnd, windows.menu_rect));
-                        menu.update(cx, |view, cx| {
-                            view.set_rows(rows_for(&request, &search), cx)
+                        let current = attached.as_ref().expect("연결");
+                        let context = (request == omni::MenuRequest::CalibrationTargets)
+                            .then(|| attached_context(current));
+                        let rows = rows_for(&request, &search, &|id| {
+                            context
+                                .as_ref()
+                                .and_then(|context| context.as_ref().ok())
+                                .is_some_and(|context| {
+                                    templates.calibration_need(id, context)
+                                        != omni::CalibrationNeed::Ready
+                                })
                         });
+                        let height = window_height(
+                            &rows,
+                            cx.update(|cx| cx.global::<theme::Theme>().font_size),
+                        );
+                        windows.menu_rect = menu_rect(current.rect, menu_anchor.take(), height);
+                        cx.update(|cx| request_place(cx, menu_hwnd, windows.menu_rect));
+                        menu.update(cx, |view, cx| view.set_rows(rows, cx));
                     }
                     MenuEffect::Purchase => {
                         let request =
@@ -4222,31 +4288,34 @@ mod tests {
         }
     }
 
+    fn capture_request(id: u64, target: &str) -> CalibrationCapture {
+        CalibrationCapture {
+            id,
+            context: Err("HDR".into()),
+            target: omni::CalibrationTarget {
+                id: target.into(),
+                name: target.into(),
+            },
+        }
+    }
+
     #[test]
     fn late_full_client_cannot_replace_newer_request() {
         let mut menu = MenuState::default();
         let old = menu.capture.begin(CaptureKind::FullClient, 0);
         let latest = menu.capture.begin(CaptureKind::FullClient, 0);
-        let mut pending = Some(CalibrationCapture {
-            id: latest,
-            context: Err("HDR".into()),
-        });
+        let mut pending = Some(capture_request(latest, "vendor"));
         assert!(finish_calibration_capture(&mut menu, &mut pending, old, 0).is_none());
         assert_eq!(menu.capture.pending_id(), Some(latest));
-        assert!(finish_calibration_capture(&mut menu, &mut pending, latest, 0).is_some());
+        let (_, target) = finish_calibration_capture(&mut menu, &mut pending, latest, 0).unwrap();
+        assert_eq!(target.id, "vendor");
         assert!(finish_calibration_capture(&mut menu, &mut pending, latest, 0).is_none());
         let old = menu.capture.begin(CaptureKind::FullClient, 0);
-        pending = Some(CalibrationCapture {
-            id: old,
-            context: Err("HDR".into()),
-        });
+        pending = Some(capture_request(old, "vendor"));
         menu.capture.clear();
         assert!(finish_calibration_capture(&mut menu, &mut pending, old, 0).is_none());
         let old = menu.capture.begin(CaptureKind::FullClient, 0);
-        pending = Some(CalibrationCapture {
-            id: old,
-            context: Err("HDR".into()),
-        });
+        pending = Some(capture_request(old, "vendor"));
         let context = CaptureContext {
             method: CaptureMethod::GraphicsCapture,
             hdr: false,
@@ -4258,21 +4327,55 @@ mod tests {
         assert_eq!(menu.capture.pending_id(), Some(detect));
         assert!(pending.is_none());
         let old = menu.capture.begin(CaptureKind::FullClient, 0);
-        pending = Some(CalibrationCapture {
-            id: old,
-            context: Err("HDR".into()),
-        });
+        pending = Some(capture_request(old, "vendor"));
         assert!(finish_calibration_capture(&mut menu, &mut pending, old, 1).is_none());
+    }
+
+    #[test]
+    fn late_capture_for_a_replaced_target_does_not_open_the_screen() {
+        let mut menu = MenuState::default();
+        let first = menu.capture.begin(CaptureKind::FullClient, 0);
+        let mut pending = Some(capture_request(first, "vendor"));
+        assert_eq!(pending.as_ref().unwrap().target.id, "vendor");
+        // 사용자가 다시 대상을 골라 새 요청이 먼저 대기 자리를 차지한다.
+        let second = menu.capture.begin(CaptureKind::FullClient, 0);
+        pending = Some(capture_request(second, "stash"));
+        assert!(finish_calibration_capture(&mut menu, &mut pending, first, 0).is_none());
+        let (_, target) = finish_calibration_capture(&mut menu, &mut pending, second, 0).unwrap();
+        assert_eq!(target.id, "stash");
     }
 
     #[test]
     fn calibration_without_attachment_cancels_detection_and_notifies() {
         let mut menu = MenuState::default();
         menu.capture.begin(CaptureKind::FullClient, 0);
-        let notice = start_calibration(None, &mut menu, 0).err().unwrap();
+        let target = omni::CalibrationTarget {
+            id: "vendor".into(),
+            name: "상인".into(),
+        };
+        let notice = start_calibration(None, &mut menu, 0, target).err().unwrap();
         assert_eq!(notice.text, "게임에 연결된 뒤 보정할 수 있습니다");
         assert!(menu.capture.pending_id().is_none());
         assert!(menu.open.is_none());
+    }
+
+    #[test]
+    fn list_window_changes_height_in_place_and_stays_inside_the_client() {
+        let client = PhysicalRect {
+            x: 0,
+            y: 0,
+            width: 1000,
+            height: 600,
+        };
+        let anchor = menu_rect_at(client, 100, 150, 100);
+        assert_eq!((anchor.x, anchor.y), (100, 150));
+        // 높이가 480으로 자라면 왼쪽 위 x는 그대로이고 아래가 클라이언트를 넘지 않게 위로 민다.
+        let taller = menu_rect(client, Some(anchor), 480);
+        assert_eq!((taller.x, taller.y, taller.width), (100, 120, 360));
+        assert_eq!(taller.y + taller.height as i32, 600);
+        // 짧아지면 위 y는 앵커 그대로.
+        let shorter = menu_rect(client, Some(anchor), 60);
+        assert_eq!((shorter.x, shorter.y, shorter.height), (100, 150, 60));
     }
 
     #[test]

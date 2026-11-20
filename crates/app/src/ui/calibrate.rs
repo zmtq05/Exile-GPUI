@@ -1,17 +1,31 @@
-//! 멈춘 클라이언트 화면에서 물리 픽셀 영역과 보정 대상을 고른다. 키 입력은 받지 않는다.
+//! 멈춘 클라이언트 화면에서 물리 픽셀 영역을 고른다. 대상은 검색 목록에서 먼저 정하며 키 입력은 받지 않는다.
 use std::sync::Arc;
 
 use exile_core::{
     detect::{CaptureContext, Image},
     geometry::{LogicalRect, PhysicalPoint, PhysicalRect, clamp_into, to_physical},
-    search_strings::SearchStrings,
 };
 use gpui::{
-    Context, EventEmitter, ImageSource, MouseButton, ObjectFit, RenderImage, StyledImage, Window,
-    div, img, prelude::*,
+    Context, EventEmitter, FontWeight, ImageSource, MouseButton, ObjectFit, RenderImage, Rgba,
+    StyledImage, Window, div, img, prelude::*,
 };
 
-use super::theme;
+use super::theme::{self, ButtonKind, Theme};
+use crate::omni::CalibrationTarget;
+use exile_core::guide::SpanKind;
+
+/// 영역 바깥에 덮는 검정 막의 불투명도(설계 §5.10).
+const MASK_ALPHA: f32 = 0.55;
+
+/// 영역 밖에 덮는 막의 색: 검정 55%.
+pub fn mask_color() -> Rgba {
+    Rgba {
+        r: 0.,
+        g: 0.,
+        b: 0.,
+        a: MASK_ALPHA,
+    }
+}
 
 pub struct CalibrateState {
     pub image: Arc<Image>,
@@ -67,9 +81,49 @@ impl CalibrateState {
                 .rect
                 .is_some_and(|rect| rect.width >= 8 && rect.height >= 8)
     }
+    /// 저장 픽셀은 멈춘 원본에서만 자른다. 어두운 막은 표시 전용이라 여기에 들어오지 않는다.
     pub fn template(&self) -> Option<Image> {
         self.image.crop(self.rect?).ok()
     }
+}
+
+/// 영역 바깥에 막을 덮을 사각형. 선택이 없거나 비어 있으면 화면 전체, 있으면 선택 밖의
+/// 위·아래·왼쪽·오른쪽 최대 네 칸이며 서로 겹치지 않고 선택 영역을 가리지 않는다.
+pub fn outside_mask(bounds: PhysicalRect, selected: Option<PhysicalRect>) -> Vec<PhysicalRect> {
+    let edge = |rect: &PhysicalRect| {
+        (
+            i64::from(rect.x),
+            i64::from(rect.y),
+            i64::from(rect.x) + i64::from(rect.width),
+            i64::from(rect.y) + i64::from(rect.height),
+        )
+    };
+    let rect = |left: i64, top: i64, right: i64, bottom: i64| PhysicalRect {
+        x: left as i32,
+        y: top as i32,
+        width: (right - left) as u32,
+        height: (bottom - top) as u32,
+    };
+    let (bl, bt, br, bb) = edge(&bounds);
+    if br <= bl || bb <= bt {
+        return Vec::new();
+    }
+    let selected = selected.map(|selected| {
+        let (sl, st, sr, sb) = edge(&selected);
+        (sl.max(bl), st.max(bt), sr.min(br), sb.min(bb))
+    });
+    let Some((sl, st, sr, sb)) = selected.filter(|&(sl, st, sr, sb)| sr > sl && sb > st) else {
+        return vec![bounds];
+    };
+    [
+        rect(bl, bt, br, st),
+        rect(bl, sb, br, bb),
+        rect(bl, st, sl, sb),
+        rect(sr, st, br, sb),
+    ]
+    .into_iter()
+    .filter(|rect| rect.width > 0 && rect.height > 0)
+    .collect()
 }
 
 /// 캡처 당시 맥락을 확인하지 못했거나 멈춘 화면과 현재 게임이 다르면 저장하지 않는다.
@@ -86,7 +140,7 @@ pub fn validate_context(
         .as_ref()
         .map_err(|_| "HDR 상태를 확인하지 못해 보정을 저장할 수 없습니다")?;
     if captured != current || captured.client_size != image_size {
-        return Err("게임 화면의 맥락이 바뀌었습니다. 취소한 뒤 다시 보정해 주세요".into());
+        return Err("게임 화면의 맥락이 바뀌었습니다. ✕로 닫고 다시 보정해 주세요".into());
     }
     Ok(())
 }
@@ -100,11 +154,12 @@ pub enum CalibrateEvent {
 pub struct CalibrateView {
     pub state: Option<CalibrateState>,
     render_image: Option<Arc<RenderImage>>,
-    targets: Vec<(String, String)>,
+    target_name: String,
 }
 impl EventEmitter<CalibrateEvent> for CalibrateView {}
 impl CalibrateView {
-    pub fn set_image(&mut self, image: Image, search: &SearchStrings, cx: &mut Context<Self>) {
+    /// 대상은 검색 목록에서 이미 골랐으므로 화면을 열 때 함께 받는다.
+    pub fn set_image(&mut self, image: Image, target: &CalibrationTarget, cx: &mut Context<Self>) {
         // RenderImage도 BGRA다. Frame의 RgbaImage라는 타입 이름과 달리 채널 교환을 하지 않는다.
         // 순수 상태와 GPUI Frame이 각각 버퍼를 소유하므로 여기서 한 번만 복사한다.
         let buffer = image::RgbaImage::from_raw(image.width, image.height, image.bgra.clone())
@@ -117,21 +172,22 @@ impl CalibrateView {
             image: Arc::new(image),
             drag: None,
             rect: None,
-            target: None,
+            target: Some(target.id.clone()),
         });
-        self.targets = search
-            .detect_lists()
-            .map(|list| (list.id.clone(), list.name.clone()))
-            .collect();
-        self.targets
-            .push(("passive_tree".into(), "패시브 트리".into()));
+        self.target_name = target.name.clone();
         cx.notify();
     }
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         self.state = None;
+        self.target_name.clear();
         self.replace_render_image(None, cx);
         cx.notify();
     }
+    pub fn target_name(&self) -> &str {
+        &self.target_name
+    }
+    // 이 뷰의 갱신은 모두 조정 작업(Entity::update)에서 오고 창 갱신 안에서는 호출되지 않으므로
+    // 창을 넘기지 않는다. 창 갱신 안에서 비운다면 `Some(window)`를 넘겨야 한다(gpui-guide §4.10).
     fn replace_render_image(&mut self, image: Option<Arc<RenderImage>>, cx: &mut Context<Self>) {
         if let Some(previous) = self.render_image.take() {
             cx.drop_image(previous, None);
@@ -169,6 +225,7 @@ impl Render for CalibrateView {
             .relative()
             .size_full()
             .overflow_hidden()
+            .cursor_crosshair()
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|view, event: &gpui::MouseDownEvent, window, cx| {
@@ -221,7 +278,26 @@ impl Render for CalibrateView {
                 .h(theme::px(state.image.height as f32, scale))
                 .object_fit(ObjectFit::Fill),
         );
-        if let Some(rect) = state.drag_rect().or(state.rect) {
+        let selection = state.drag_rect().or(state.rect);
+        let bounds = PhysicalRect {
+            x: 0,
+            y: 0,
+            width: state.image.width,
+            height: state.image.height,
+        };
+        for (index, rect) in outside_mask(bounds, selection).into_iter().enumerate() {
+            root = root.child(
+                div()
+                    .absolute()
+                    .left(theme::px(rect.x as f32, scale))
+                    .top(theme::px(rect.y as f32, scale))
+                    .w(theme::px(rect.width as f32, scale))
+                    .h(theme::px(rect.height as f32, scale))
+                    .bg(mask_color())
+                    .debug_selector(move || format!("calibrate-mask-{index}")),
+            );
+        }
+        if let Some(rect) = selection {
             root = root.child(
                 div()
                     .absolute()
@@ -230,76 +306,63 @@ impl Render for CalibrateView {
                     .w(theme::px(rect.width as f32, scale))
                     .h(theme::px(rect.height as f32, scale))
                     .border(theme::px(2.0, scale))
-                    .border_color(theme::ACCENT),
+                    .border_color(theme::ACCENT)
+                    .debug_selector(|| "calibrate-selection".into()),
             );
         }
         let can_save = state.can_save();
-        let mut controls = div()
-            .id("calibrate-controls")
-            .absolute()
-            .right(theme::px(12.0, scale))
-            .top(theme::px(12.0, scale))
-            .w(theme::px(240.0, scale))
-            .max_h(theme::px(
-                (state.image.height as f32 - 24.0).max(0.0),
-                scale,
-            ))
-            .overflow_y_scroll()
-            .flex()
-            .flex_col()
-            .p(theme::px(theme::PADDING, scale))
-            .gap(theme::px(theme::GAP, scale))
-            .bg(theme::BACKGROUND)
-            .font_family(theme::FONT_FAMILY)
-            .text_size(theme::px(theme::FONT_SIZE, scale))
-            .text_color(theme::TEXT)
-            // 버튼이나 빈 패널 여백 위에서 시작한 누름은 영역 선택으로 전파하지 않는다.
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child("영역을 끌고 목록을 골라 저장하세요");
-        for (index, (id, name)) in self.targets.iter().enumerate() {
-            let id = id.clone();
-            let selected = state.target.as_ref() == Some(&id);
-            controls = controls.child(
-                div()
-                    .id(("calibrate-target", index))
-                    .flex_shrink_0()
-                    .py(theme::px(theme::GAP, scale))
-                    .text_color(if selected { theme::ACCENT } else { theme::TEXT })
-                    .child(name.clone())
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        if let Some(state) = &mut view.state {
-                            state.target = Some(id.clone());
-                            cx.notify();
-                        }
-                    })),
-            );
-        }
-        controls = controls
-            .child(
-                div()
+        let theme = cx.global::<Theme>();
+        let save = cx.listener(|view, _, _, cx| {
+            if view.state.as_ref().is_some_and(CalibrateState::can_save) {
+                cx.emit(CalibrateEvent::Save);
+            }
+        });
+        // 조작 창은 전체 화면의 십자 커서 대신 일반 화살표를 쓴다.
+        root.child(
+            theme::panel(theme, scale)
+                .id("calibrate-controls")
+                .absolute()
+                .right(theme::px(12.0, scale))
+                .top(theme::px(12.0, scale))
+                .w(theme::px(240.0, scale))
+                .cursor_default()
+                // 버튼이나 빈 패널 여백 위에서 시작한 누름은 영역 선택으로 전파하지 않는다.
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .pr(theme.px(18., scale))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(theme::span_color(SpanKind::Npc))
+                        .child(self.target_name.clone()),
+                )
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .text_color(theme::MUTED_TEXT)
+                        .child("영역을 끌어 고르세요"),
+                )
+                .child(
+                    theme::button(
+                        "저장",
+                        if can_save {
+                            ButtonKind::Primary
+                        } else {
+                            ButtonKind::Disabled
+                        },
+                        theme,
+                        scale,
+                    )
                     .id("calibrate-save")
-                    .flex_shrink_0()
-                    .py(theme::px(theme::GAP, scale))
-                    .text_color(if can_save {
-                        theme::ACCENT
-                    } else {
-                        theme::MUTED_TEXT
-                    })
-                    .child("저장")
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        if view.state.as_ref().is_some_and(CalibrateState::can_save) {
-                            cx.emit(CalibrateEvent::Save);
-                        }
-                    })),
-            )
-            .child(
-                div()
-                    .id("calibrate-cancel")
-                    .flex_shrink_0()
-                    .py(theme::px(theme::GAP, scale))
-                    .child("취소")
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(CalibrateEvent::Cancel))),
-            );
-        root.child(controls)
+                    .debug_selector(|| "calibrate-save".into())
+                    .when(can_save, move |button| button.on_click(save)),
+                )
+                .child(
+                    theme::close_button(theme, scale)
+                        .id("calibrate-close")
+                        .debug_selector(|| "calibrate-close".into())
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(CalibrateEvent::Cancel))),
+                ),
+        )
     }
 }

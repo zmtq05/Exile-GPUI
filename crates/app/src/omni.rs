@@ -8,6 +8,7 @@ use crate::{
 use exile_core::{
     datapack::{Names, is_hideout},
     detect::{CalibrationEntry, CaptureContext, Image},
+    geometry::{PhysicalPoint, PhysicalRect},
     ids::{AreaId, GemId},
     input::{Action, ActionKey, ActionPhase, OmniProfile},
     regex::vendor_regex,
@@ -42,12 +43,45 @@ pub enum MenuRequest {
     Universal,
     All,
     Detected(String),
+    /// 전체 목록의 `화면 보정`을 누른 뒤 같은 자리에 보이는 보정 대상 목록.
+    CalibrationTargets,
 }
 #[derive(Default)]
 pub struct MenuState {
     pub open: Option<MenuRequest>,
     pub capture: CaptureState,
+    pub exit: CursorExit,
     notices: Vec<UiNotice>,
+}
+
+/// 창 전체 물리 사각형으로 커서 이탈을 판정한다. 목록은 커서 옆에 열리므로 한 번 들어온 뒤에야 나감이 의미가 있다.
+/// 요소 `on_hover(false)`는 창 밖으로 나가도 오지 않을 수 있어 쓰지 않는다(gpui-guide §4.5).
+#[derive(Default)]
+pub struct CursorExit {
+    entered: bool,
+}
+
+impl CursorExit {
+    pub fn reset(&mut self) {
+        self.entered = false;
+    }
+
+    /// 들어온 적이 있는 커서가 `window` 밖에 있으면 참이다. 좌표를 얻지 못하면 상태를 바꾸지 않는다.
+    pub fn left(&mut self, cursor: Option<PhysicalPoint>, window: PhysicalRect) -> bool {
+        let Some(cursor) = cursor else {
+            return false;
+        };
+        let (x, y) = (i64::from(cursor.x), i64::from(cursor.y));
+        let inside = (i64::from(window.x)..i64::from(window.x) + i64::from(window.width))
+            .contains(&x)
+            && (i64::from(window.y)..i64::from(window.y) + i64::from(window.height)).contains(&y);
+        if inside {
+            self.entered = true;
+            false
+        } else {
+            std::mem::take(&mut self.entered)
+        }
+    }
 }
 pub enum MenuEffect {
     None,
@@ -63,6 +97,39 @@ pub enum MenuEffect {
         targets: Vec<DetectTarget>,
         invalid: Vec<String>,
     },
+}
+
+/// 한 보정 대상이 현재 맥락에서 쓸 수 있는지와, 쓸 수 없다면 그 이유.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CalibrationNeed {
+    Ready,
+    /// 저장된 보정이 하나도 없다.
+    NotCalibrated,
+    /// 보정은 있으나 해상도·HDR·배율·캡처 방식이 현재와 다르거나 영역이 맞지 않는다.
+    ContextMismatch,
+    /// 보정은 기록돼 있으나 PNG를 읽을 수 없다.
+    FileMissing,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CalibrationTarget {
+    pub id: String,
+    pub name: String,
+}
+
+/// 검색 문자열 파일의 감지 목록에 Phase 5 트리 도식용 `패시브 트리`를 더한 보정 대상 목록.
+pub fn calibration_targets(search: &SearchStrings) -> Vec<CalibrationTarget> {
+    search
+        .detect_lists()
+        .map(|list| CalibrationTarget {
+            id: list.id.clone(),
+            name: list.name.clone(),
+        })
+        .chain(std::iter::once(CalibrationTarget {
+            id: PASSIVE_TREE_ID.into(),
+            name: "패시브 트리".into(),
+        }))
+        .collect()
 }
 
 #[derive(Clone)]
@@ -85,6 +152,21 @@ impl TemplateCache {
 
     fn has_entries(&self, id: &str) -> bool {
         self.0.get(id).is_some_and(|entries| !entries.is_empty())
+    }
+
+    /// 보정 대상 목록의 `필요` 표시를 위한 판정. 표시는 하나지만 원인은 따로 구분한다.
+    pub fn calibration_need(&self, id: &str, context: &CaptureContext) -> CalibrationNeed {
+        let entries = match self.0.get(id) {
+            Some(entries) if !entries.is_empty() => entries,
+            _ => return CalibrationNeed::NotCalibrated,
+        };
+        if self.get_for(id, context).is_some() {
+            CalibrationNeed::Ready
+        } else if entries.iter().any(Result::is_ok) {
+            CalibrationNeed::ContextMismatch
+        } else {
+            CalibrationNeed::FileMissing
+        }
     }
 }
 
@@ -191,6 +273,7 @@ impl MenuState {
 
     pub(crate) fn invalidate(&mut self, paste: &mut PasteState) {
         self.open = None;
+        self.exit.reset();
         paste.popup = None;
         self.capture.clear();
         paste.clear();
@@ -364,7 +447,14 @@ pub fn invalid_notice(state: &mut MenuState, names: Vec<String>) {
 
 fn open(state: &mut MenuState, request: MenuRequest) -> MenuEffect {
     state.open = Some(request.clone());
+    state.exit.reset();
     MenuEffect::Open(request)
+}
+
+/// 전체 목록의 `화면 보정` 줄(또는 트레이 보정)이 같은 선택 경로로 대상 목록을 연다.
+pub fn open_calibration_targets(state: &mut MenuState) -> MenuEffect {
+    state.capture.clear();
+    open(state, MenuRequest::CalibrationTargets)
 }
 
 /// 현재 맥락을 확인한 뒤에만 기다리던 감지 결과를 메뉴나 붙여넣기로 바꾼다.

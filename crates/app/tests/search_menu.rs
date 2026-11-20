@@ -1,7 +1,7 @@
 use exile_app::{
     omni::{self, MenuEffect, MenuRequest, MenuState, PasteState},
     paste::PasteOutcome,
-    ui::search_menu::{MenuRow, rows_for},
+    ui::search_menu::{MenuRow, rows_for, window_height},
 };
 use exile_core::{
     datapack::DataPack,
@@ -140,28 +140,26 @@ fn omni_opens_all_lists_with_headers() {
         press(&mut MenuState::default(), ActionKey::Omni, &data),
         MenuEffect::Open(MenuRequest::All)
     ));
+    let rows = rows_for(&MenuRequest::All, &data, &|_| false);
     assert_eq!(
-        rows_for(&MenuRequest::All, &data),
+        rows,
         vec![
-            MenuRow::Header("상인".into()),
             MenuRow::Header("범용".into()),
             MenuRow::Item {
                 list_id: "universal".into(),
                 entry_index: 0,
                 name: "항목 0".into(),
-                enabled: true
             },
-            MenuRow::Item {
-                list_id: "universal".into(),
-                entry_index: 1,
-                name: "항목 1".into(),
-                enabled: false
-            },
+            MenuRow::Separator,
             MenuRow::GuideSelect,
             MenuRow::Calibrate
-        ]
+        ],
+        "빈 목록(상인)과 빈 항목은 머리글·줄 모두 숨긴다"
     );
-    assert_eq!(rows_for(&MenuRequest::Universal, &data).len(), 2);
+    assert_eq!(
+        rows_for(&MenuRequest::Universal, &data, &|_| false).len(),
+        1
+    );
 }
 #[test]
 fn omni_with_only_empty_lists_still_offers_calibration() {
@@ -707,7 +705,7 @@ fn valid_targets_keep_file_order_and_passive_tree_is_not_detected() {
 fn detected_menu_has_only_its_items_and_no_header_or_calibrate() {
     let (mut data, _) = calibrated();
     data.lists.extend(search(&["x"]).lists);
-    let rows = rows_for(&MenuRequest::Detected("vendor".into()), &data);
+    let rows = rows_for(&MenuRequest::Detected("vendor".into()), &data, &|_| false);
     assert_eq!(rows.len(), 2);
     assert!(
         rows.iter()
@@ -1044,5 +1042,418 @@ fn calibration_and_slots_block_omni() {
             assert_eq!(state.capture.pending_id(), capture);
             assert!(paste.pending_id().is_none());
         }
+    }
+}
+
+fn universal_with(values: &[&str]) -> SearchStrings {
+    search(values)
+}
+
+#[test]
+fn hidden_entries_keep_their_original_indices() {
+    let data = universal_with(&["", "b", "", "d"]);
+    for request in [MenuRequest::Universal, MenuRequest::All] {
+        let items: Vec<_> = rows_for(&request, &data, &|_| false)
+            .into_iter()
+            .filter_map(|row| match row {
+                MenuRow::Item {
+                    entry_index, name, ..
+                } => Some((entry_index, name)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            items,
+            [(1, "항목 1".to_string()), (3, "항목 3".to_string())]
+        );
+    }
+}
+
+#[test]
+fn lists_with_nothing_to_show_lose_their_header_and_the_separator() {
+    let mut data = search(&["", ""]);
+    data.lists.insert(
+        0,
+        List {
+            id: "vendor".into(),
+            name: "상인".into(),
+            entries: vec![],
+        },
+    );
+    assert_eq!(
+        rows_for(&MenuRequest::All, &data, &|_| false),
+        [MenuRow::GuideSelect, MenuRow::Calibrate]
+    );
+    assert!(rows_for(&MenuRequest::Universal, &data, &|_| false).is_empty());
+}
+
+#[test]
+fn detected_menu_hides_empty_entries_but_empty_list_still_notifies() {
+    use exile_app::capture_worker::CaptureResult;
+    let (mut data, _) = calibrated();
+    data.lists[0].entries.push(Entry {
+        name: "항목 2".into(),
+        body: EntryBody::Strings(vec!["c".into()]),
+    });
+    data.lists[0].entries[0].body = EntryBody::Strings(vec!["".into()]);
+    let rows = rows_for(&MenuRequest::Detected("vendor".into()), &data, &|_| false);
+    assert_eq!(
+        rows.iter()
+            .map(|row| match row {
+                MenuRow::Item { entry_index, .. } => *entry_index,
+                other => panic!("{other:?}"),
+            })
+            .collect::<Vec<_>>(),
+        [1, 2]
+    );
+    let mut menu = MenuState::default();
+    assert!(matches!(
+        omni::capture_result(
+            &mut menu,
+            CaptureResult::Detected {
+                list_id: "vendor".into()
+            },
+            &data
+        ),
+        MenuEffect::Open(MenuRequest::Detected(_))
+    ));
+    for entry in &mut data.lists[0].entries {
+        entry.body = EntryBody::Strings(vec!["".into()]);
+    }
+    let mut menu = MenuState::default();
+    let MenuEffect::Notice(notice) = omni::capture_result(
+        &mut menu,
+        CaptureResult::Detected {
+            list_id: "vendor".into(),
+        },
+        &data,
+    ) else {
+        panic!("빈 목록은 알림")
+    };
+    assert_eq!(notice.text, "상인에 항목이 없습니다");
+    assert!(menu.open.is_none());
+}
+
+#[test]
+fn window_height_follows_rows_and_stops_at_480() {
+    let item = |i: usize| MenuRow::Item {
+        list_id: "universal".into(),
+        entry_index: i,
+        name: "항목".into(),
+    };
+    // 글자 14: 행 26 + 위아래 여백 16 + 테두리 2.
+    assert_eq!(window_height(&[item(0), item(1)], 14), 26 * 2 + 16 + 2);
+    assert_eq!(
+        window_height(
+            &[
+                MenuRow::Header("목록".into()),
+                item(0),
+                MenuRow::Separator,
+                MenuRow::GuideSelect,
+                MenuRow::Calibrate
+            ],
+            14
+        ),
+        20 + 26 + 9 + 26 * 2 + 16 + 2
+    );
+    // 글자가 커지면 행과 여백이 비례하고 테두리는 그대로다.
+    assert_eq!(
+        window_height(&[item(0), item(1)], 28),
+        (26 * 2 + 16) * 2 + 2
+    );
+    let many: Vec<_> = (0..40).map(item).collect();
+    assert_eq!(window_height(&many, 14), 480);
+    assert_eq!(window_height(&many[..17], 14), 26 * 17 + 16 + 2);
+    assert_eq!(window_height(&many[..18], 14), 480);
+}
+
+fn target_ids(rows: &[MenuRow]) -> Vec<(&str, bool)> {
+    rows.iter()
+        .map(|row| match row {
+            MenuRow::Target { id, needed, .. } => (id.as_str(), *needed),
+            other => panic!("{other:?}"),
+        })
+        .collect()
+}
+
+#[test]
+fn calibration_targets_are_detect_lists_plus_passive_tree_whatever_was_detected() {
+    let (mut data, _) = calibrated();
+    data.lists.extend(search(&["x"]).lists);
+    let mut second = data.lists[0].clone();
+    second.id = "stash".into();
+    second.name = "보관함".into();
+    data.lists.insert(1, second);
+    let rows = rows_for(&MenuRequest::CalibrationTargets, &data, &|id| id == "stash");
+    assert_eq!(
+        target_ids(&rows),
+        [("vendor", false), ("stash", true), ("passive_tree", false)]
+    );
+    assert!(matches!(
+        &rows[2],
+        MenuRow::Target { name, .. } if name == "패시브 트리"
+    ));
+    // 열려 있던 검색 결과(Detected)와 무관하다.
+    assert_eq!(
+        rows,
+        rows_for(&MenuRequest::CalibrationTargets, &data, &|id| id == "stash")
+    );
+}
+
+#[test]
+fn need_distinguishes_missing_mismatched_and_unreadable_calibration() {
+    use omni::CalibrationNeed::*;
+    let (_, cache) = calibrated();
+    assert_eq!(cache.calibration_need("vendor", &context()), Ready);
+    assert_eq!(
+        cache.calibration_need("passive_tree", &context()),
+        NotCalibrated
+    );
+    assert_eq!(
+        cache.calibration_need(
+            "vendor",
+            &exile_core::detect::CaptureContext {
+                scale: 1.0,
+                ..context()
+            }
+        ),
+        ContextMismatch
+    );
+    let unreadable =
+        omni::cache_templates([("vendor".into(), vec![Err("PNG 없음".into())])].into());
+    assert_eq!(
+        unreadable.calibration_need("vendor", &context()),
+        FileMissing
+    );
+    let empty = omni::cache_templates([("vendor".into(), vec![])].into());
+    assert_eq!(empty.calibration_need("vendor", &context()), NotCalibrated);
+}
+
+#[test]
+fn opening_targets_cancels_a_waiting_capture_and_resets_the_cursor_exit() {
+    use exile_core::geometry::{PhysicalPoint, PhysicalRect};
+    let mut menu = MenuState::default();
+    menu.capture.begin(omni::CaptureKind::FullClient, 0);
+    let window = PhysicalRect {
+        x: 100,
+        y: 100,
+        width: 360,
+        height: 100,
+    };
+    let inside = Some(PhysicalPoint { x: 120, y: 120 });
+    assert!(!menu.exit.left(inside, window));
+    assert!(matches!(
+        omni::open_calibration_targets(&mut menu),
+        MenuEffect::Open(MenuRequest::CalibrationTargets)
+    ));
+    assert_eq!(menu.open, Some(MenuRequest::CalibrationTargets));
+    assert!(menu.capture.pending_id().is_none());
+    // 새 목록은 다시 들어온 뒤에야 나감으로 닫힌다.
+    assert!(!menu.exit.left(Some(PhysicalPoint { x: 0, y: 0 }), window));
+}
+
+#[test]
+fn cursor_exit_needs_an_entry_and_uses_the_whole_window_rectangle() {
+    use exile_core::geometry::{PhysicalPoint, PhysicalRect};
+    let window = PhysicalRect {
+        x: 100,
+        y: 50,
+        width: 360,
+        height: 200,
+    };
+    let at = |x, y| Some(PhysicalPoint { x, y });
+    let mut exit = omni::CursorExit::default();
+    // 목록은 커서 옆에 열리므로 들어오기 전에는 밖에 있어도 닫지 않는다.
+    assert!(!exit.left(at(0, 0), window));
+    assert!(!exit.left(at(100, 50), window));
+    // 좌표를 얻지 못하면 상태를 바꾸지 않는다.
+    assert!(!exit.left(None, window));
+    // 오른쪽·아래 경계는 창 밖이다.
+    assert!(exit.left(at(460, 100), window));
+    assert!(!exit.left(at(459, 249), window));
+    assert!(exit.left(at(459, 250), window));
+    // 나간 뒤에는 다시 들어와야 한다.
+    assert!(!exit.left(at(0, 0), window));
+    assert!(!exit.left(at(100, 50), window));
+    exit.reset();
+    assert!(!exit.left(at(0, 0), window));
+}
+
+mod view {
+    use std::{cell::RefCell, rc::Rc};
+
+    use exile_app::ui::{
+        search_menu::{MenuRow, SearchMenu, SearchMenuEvent, rows_for},
+        theme::Theme,
+    };
+    use gpui::{Modifiers, ScrollDelta, ScrollWheelEvent, TestAppContext, point, px, size};
+
+    use super::*;
+
+    fn row(index: usize) -> &'static str {
+        Box::leak(format!("search-row-{index}").into_boxed_str())
+    }
+
+    fn needed(index: usize) -> &'static str {
+        Box::leak(format!("search-row-needed-{index}").into_boxed_str())
+    }
+
+    fn describe(event: &SearchMenuEvent) -> String {
+        match event {
+            SearchMenuEvent::Pick {
+                list_id,
+                entry_index,
+            } => format!("pick {list_id} {entry_index}"),
+            SearchMenuEvent::GuideSelect => "guide".into(),
+            SearchMenuEvent::Calibrate => "calibrate".into(),
+            SearchMenuEvent::CalibrateTarget { id } => format!("target {id}"),
+        }
+    }
+
+    fn open(
+        app: &mut TestAppContext,
+        rows: Vec<MenuRow>,
+    ) -> (
+        &mut gpui::VisualTestContext,
+        Rc<RefCell<Vec<String>>>,
+        gpui::Subscription,
+    ) {
+        app.update(|cx| {
+            cx.set_global(Theme {
+                font_family: "Malgun Gothic".into(),
+                font_size: 14,
+            })
+        });
+        let (view, cx) = app.add_window_view(|_, _| SearchMenu::default());
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let received = events.clone();
+        let subscription = cx.update(|_, app| {
+            app.subscribe(&view, move |_, event: &SearchMenuEvent, _| {
+                received.borrow_mut().push(describe(event))
+            })
+        });
+        view.update_in(cx, |view, _, cx| view.set_rows(rows, cx));
+        cx.run_until_parked();
+        (cx, events, subscription)
+    }
+
+    #[test]
+    fn rows_click_their_original_entry_and_headers_do_nothing() {
+        let mut data = search(&["", "b", "", "d"]);
+        data.lists.insert(
+            0,
+            List {
+                id: "vendor".into(),
+                name: "상인".into(),
+                entries: vec![Entry {
+                    name: "상인 항목".into(),
+                    body: EntryBody::Strings(vec!["v".into()]),
+                }],
+            },
+        );
+        let rows = rows_for(&MenuRequest::All, &data, &|_| false);
+        // 머리글, 항목, 머리글, 항목 둘, 구분선, 두 앱 줄.
+        assert_eq!(rows.len(), 8);
+        let mut app = TestAppContext::single();
+        let (cx, events, _subscription) = open(&mut app, rows);
+        let list = cx.debug_bounds("search-menu-rows").unwrap();
+        // 첫 줄은 머리글이라 선택 대상(debug selector)이 없고 눌러도 아무 일도 없다.
+        assert!(cx.debug_bounds("search-row-0").is_none());
+        cx.simulate_click(list.origin + point(px(20.), px(8.)), Modifiers::default());
+        assert!(events.borrow().is_empty());
+        for index in [1, 3, 4, 6, 7] {
+            let center = cx.debug_bounds(row(index)).unwrap().center();
+            cx.simulate_click(center, Modifiers::default());
+        }
+        // 구분선(5)과 머리글(0·2)은 누를 수 없다.
+        for index in [0, 2, 5] {
+            assert!(cx.debug_bounds(row(index)).is_none());
+        }
+        assert_eq!(
+            *events.borrow(),
+            [
+                "pick vendor 0",
+                "pick universal 1",
+                "pick universal 3",
+                "guide",
+                "calibrate"
+            ]
+        );
+    }
+
+    #[test]
+    fn target_rows_emit_their_id_and_mark_needed_ones() {
+        let (data, _) = calibrated();
+        let rows = rows_for(&MenuRequest::CalibrationTargets, &data, &|id| {
+            id == "passive_tree"
+        });
+        let mut app = TestAppContext::single();
+        let (cx, events, _subscription) = open(&mut app, rows);
+        // `필요`는 현재 맥락에서 쓸 수 없는 행에만 있고 그 행 오른쪽 안에 놓인다.
+        assert!(cx.debug_bounds(needed(0)).is_none());
+        let marker = cx.debug_bounds(needed(1)).unwrap();
+        let target_row = cx.debug_bounds(row(1)).unwrap();
+        assert!(target_row.contains(&marker.center()));
+        assert!(marker.center().x > target_row.center().x);
+        for index in [1, 0] {
+            let center = cx.debug_bounds(row(index)).unwrap().center();
+            cx.simulate_click(center, Modifiers::default());
+        }
+        assert_eq!(*events.borrow(), ["target passive_tree", "target vendor"]);
+    }
+
+    #[test]
+    fn long_list_scrolls_inside_the_480_window() {
+        let rows: Vec<_> = (0..40)
+            .map(|i| MenuRow::Item {
+                list_id: "universal".into(),
+                entry_index: i,
+                name: format!("항목 {i}"),
+            })
+            .collect();
+        let mut app = TestAppContext::single();
+        let (cx, events, _subscription) = open(&mut app, rows);
+        let scale = cx.update(|window, _| window.scale_factor());
+        cx.simulate_resize(size(px(360. / scale), px(480. / scale)));
+        cx.run_until_parked();
+        let list = cx.debug_bounds("search-menu-rows").unwrap();
+        assert!(list.size.height <= px(480. / scale));
+        let before = cx.debug_bounds("search-row-39").unwrap();
+        assert!(before.origin.y > list.origin.y + list.size.height);
+        cx.simulate_event(ScrollWheelEvent {
+            position: list.center(),
+            delta: ScrollDelta::Pixels(point(px(0.), px(-5000.))),
+            ..Default::default()
+        });
+        cx.run_until_parked();
+        let last = cx.debug_bounds("search-row-39").unwrap();
+        assert!(last.origin.y + last.size.height <= list.origin.y + list.size.height + px(1.));
+        cx.simulate_click(last.center(), Modifiers::default());
+        assert_eq!(*events.borrow(), ["pick universal 39"]);
+    }
+
+    #[test]
+    fn window_height_is_exactly_what_the_rows_need() {
+        let mut data = search(&["a", "b"]);
+        data.lists[0].name = "범용".into();
+        let rows = rows_for(&MenuRequest::All, &data, &|_| false);
+        let height = window_height(&rows, 14);
+        let mut app = TestAppContext::single();
+        let (cx, _events, _subscription) = open(&mut app, rows.clone());
+        // 시험 창은 배율이 있으므로 물리 크기를 논리 크기로 바꿔 맞춘다.
+        let scale = cx.update(|window, _| window.scale_factor());
+        cx.simulate_resize(size(px(360. / scale), px(height as f32 / scale)));
+        cx.run_until_parked();
+        let list = cx.debug_bounds("search-menu-rows").unwrap();
+        let last = cx.debug_bounds(row(rows.len() - 1)).unwrap();
+        let needed = (20. + 26. * 4. + 9.) / scale;
+        let list_height = f32::from(list.size.height);
+        assert!(
+            (list_height - needed).abs() < 1. / scale,
+            "list={list:?} needed={needed} height={height}"
+        );
+        // 스크롤 없이 마지막 줄이 보이는 영역 맨 아래에 놓인다.
+        let bottom = f32::from(list.origin.y + list.size.height);
+        assert!((f32::from(last.origin.y + last.size.height) - bottom).abs() < 1. / scale);
     }
 }
