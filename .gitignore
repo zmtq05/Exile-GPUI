@@ -6,3 +6,4 @@ Exile-UI/
 KakaoClient*.txt
 *.log
 dist/
+.superpowers/
