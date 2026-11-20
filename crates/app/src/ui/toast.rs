@@ -1,191 +1,578 @@
-//! 알림 상태만 갱신한다. 창 표시·숨김은 통합 계층의 책임이다.
-use gpui::{Context, Entity, EventEmitter, SharedString, Subscription, Window, div, prelude::*};
+//! Two notice stacks. Only the foreground coordinator owns native windows and their visibility.
+use std::{
+    cell::Cell,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
-use super::{SessionModel, theme};
-use crate::session::{NoticeAction, UiNotice};
+use exile_core::geometry::{PhysicalPoint, PhysicalRect, clamp_into};
+use exile_platform::{
+    Hwnd, game,
+    mouse_pos::cursor_physical,
+    window::{self, WindowMode},
+};
+use gpui::{AsyncApp, Context, SharedString, Window, WindowHandle, div, prelude::*};
 
-#[derive(Clone, Copy)]
-pub enum ToastEvent {
-    Action(NoticeAction),
+use super::theme::{self, ButtonKind, Theme};
+use crate::{
+    overlay::{adopt_overlay, close_overlay, open_hidden_overlay, request_place},
+    session::{NoticeAction, NoticeLevel, UiNotice},
+};
+
+const MAX_WIDTH: u32 = 480;
+const CURSOR_GAP: i32 = 8;
+const STACK_GAP: i32 = 8;
+const MAX_OPEN_FAILURES: u8 = 5;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NoticeId(u64);
+
+struct Entry {
+    id: NoticeId,
+    notice: UiNotice,
+    anchor: Option<PhysicalPoint>,
+    expires: Option<Instant>,
+    open_failures: u8,
 }
 
-pub struct ToastView {
-    model: Entity<SessionModel>,
-    items: Vec<UiNotice>,
-    _subscription: Subscription,
+/// Capture on publication, not when the game regains focus or the queue is drained.
+pub struct PublishedNotice {
+    notice: UiNotice,
+    anchor: Option<PhysicalPoint>,
 }
 
-impl EventEmitter<ToastEvent> for ToastView {}
+impl PublishedNotice {
+    pub fn new(notice: UiNotice, anchor: Option<PhysicalPoint>) -> Self {
+        Self { notice, anchor }
+    }
 
-fn reconcile_stale_notices(items: &mut Vec<UiNotice>, current: Vec<UiNotice>) {
-    items.retain(|item| {
-        !item.key.starts_with("stale-copy-") || current.iter().any(|notice| notice.key == item.key)
-    });
-    for notice in current {
-        if !items.iter().any(|item| item.key == notice.key) {
-            items.push(notice);
+    pub fn capture(notice: UiNotice) -> Self {
+        let anchor = notice.actions.is_empty().then(cursor_physical).flatten();
+        Self::new(notice, anchor)
+    }
+}
+
+#[derive(Default)]
+pub struct NoticeQueue {
+    items: Vec<Entry>,
+    last_id: u64,
+    awaiting_copy_result: Vec<u8>,
+    file_notices: Vec<String>,
+}
+
+impl NoticeQueue {
+    pub fn push(&mut self, notice: UiNotice, anchor: Option<PhysicalPoint>) -> NoticeId {
+        self.items.retain(|item| item.notice.key != notice.key);
+        self.last_id += 1;
+        let id = NoticeId(self.last_id);
+        self.items.push(Entry {
+            id,
+            notice,
+            anchor,
+            expires: None,
+            open_failures: 0,
+        });
+        id
+    }
+
+    pub fn get(&self, id: NoticeId) -> Option<&UiNotice> {
+        self.items
+            .iter()
+            .find(|entry| entry.id == id)
+            .map(|entry| &entry.notice)
+    }
+
+    pub fn first_shown(&mut self, id: NoticeId, now: Instant) {
+        if let Some(entry) = self.items.iter_mut().find(|entry| entry.id == id)
+            && entry.notice.actions.is_empty()
+            && entry.expires.is_none()
+        {
+            let seconds = match entry.notice.level {
+                NoticeLevel::Info => 2,
+                NoticeLevel::Error => 4,
+            };
+            entry.expires = Some(now + Duration::from_secs(seconds));
+        }
+    }
+
+    pub fn expire(&mut self, now: Instant) {
+        self.items
+            .retain(|item| item.expires.is_none_or(|deadline| now < deadline));
+    }
+
+    pub fn choose(&mut self, id: NoticeId, action: NoticeAction) -> Option<NoticeAction> {
+        let index = self
+            .items
+            .iter()
+            .position(|item| item.id == id && item.notice.actions.contains(&action))?;
+        self.items.remove(index);
+        // Until the file operation reports back, a recheck must not bring the choice back.
+        self.awaiting_copy_result.push(action.act());
+        Some(action)
+    }
+
+    pub fn publish(&mut self, pending: PublishedNotice) -> NoticeId {
+        // Only the key and level: notice text may contain user file diagnostics.
+        log::warn!(
+            "알림 key={} level={:?}",
+            pending.notice.key,
+            pending.notice.level
+        );
+        self.push(pending.notice, pending.anchor)
+    }
+
+    /// Apply the guide-copy files' current notices. Choices follow the current stale
+    /// set; a plain file diagnostic is shown once per appearance, not on every recheck.
+    /// `completed` is the action whose file operation just finished.
+    pub fn reconcile_copies(
+        &mut self,
+        current: Vec<PublishedNotice>,
+        completed: Option<NoticeAction>,
+    ) {
+        if let Some(action) = completed {
+            self.awaiting_copy_result.retain(|&act| act != action.act());
+        }
+        self.items.retain(|item| {
+            item.notice.actions.is_empty()
+                || current.iter().any(|now| now.notice.key == item.notice.key)
+        });
+        let plain: Vec<String> = current
+            .iter()
+            .filter(|now| now.notice.actions.is_empty())
+            .map(|now| now.notice.key.clone())
+            .collect();
+        for now in current {
+            let skip = match now.notice.actions.first() {
+                Some(action) => {
+                    self.awaiting_copy_result.contains(&action.act())
+                        || self
+                            .items
+                            .iter()
+                            .any(|item| item.notice.key == now.notice.key)
+                }
+                None => self.file_notices.contains(&now.notice.key),
+            };
+            if !skip {
+                self.publish(now);
+            }
+        }
+        self.file_notices = plain;
+    }
+
+    pub fn keys(&self) -> Vec<&str> {
+        self.items
+            .iter()
+            .map(|entry| entry.notice.key.as_str())
+            .collect()
+    }
+
+    pub fn find(&self, key: &str) -> Option<NoticeId> {
+        self.items
+            .iter()
+            .find(|entry| entry.notice.key == key)
+            .map(|entry| entry.id)
+    }
+
+    /// Input sizes are the measured panel bounds, including border and padding.
+    pub fn layout(
+        &self,
+        client: PhysicalRect,
+        mut measure: impl FnMut(NoticeId) -> Option<(u32, u32)>,
+        placed: &mut Vec<(NoticeId, PhysicalRect)>,
+    ) {
+        placed.clear();
+        if client.width == 0 || client.height == 0 {
+            return;
+        }
+        let mut previous_top = None;
+        for entry in self
+            .items
+            .iter()
+            .filter(|entry| entry.notice.actions.is_empty())
+        {
+            let Some((width, height)) = measure(entry.id) else {
+                continue;
+            };
+            let anchor = entry.anchor.unwrap_or_else(|| client.center());
+            let height = height.min(client.height);
+            let mut rect = clamp_into(
+                PhysicalRect {
+                    x: anchor.x,
+                    y: anchor
+                        .y
+                        .saturating_sub(CURSOR_GAP)
+                        .saturating_sub(height as i32),
+                    width: width.min(MAX_WIDTH),
+                    height,
+                },
+                client,
+            );
+            if let Some(top) = previous_top {
+                rect.y = rect.y.min(top - STACK_GAP - height as i32);
+            }
+            previous_top = Some(rect.y);
+            placed.push((entry.id, rect));
+        }
+        // If the stack crosses the top edge, make room downwards, newest first.
+        let bottom = client.y + client.height as i32;
+        let mut next_top = client.y;
+        for (_, rect) in placed.iter_mut().rev() {
+            rect.y = rect.y.max(next_top);
+            next_top = rect.y + rect.height as i32 + STACK_GAP;
+        }
+        placed.retain(|(_, rect)| rect.y + rect.height as i32 <= bottom);
+
+        let mut y = client.y + (f64::from(client.height) * 0.22).round() as i32;
+        for entry in self
+            .items
+            .iter()
+            .filter(|entry| !entry.notice.actions.is_empty())
+        {
+            let Some((width, height)) = measure(entry.id) else {
+                continue;
+            };
+            let width = width.min(client.width);
+            let height = height.min(client.height);
+            if y + height as i32 > bottom {
+                break; // Unshown choices stay queued until there is room.
+            }
+            placed.push((
+                entry.id,
+                PhysicalRect {
+                    x: client.x + (client.width - width) as i32,
+                    y,
+                    width,
+                    height,
+                },
+            ));
+            y += height as i32 + STACK_GAP;
         }
     }
 }
 
-impl ToastView {
-    /// 생성 시 이미 쌓인 알림도 가져온다. 최초 빈 상태는 `is_empty`로 확인한다.
-    pub fn new(model: Entity<SessionModel>, cx: &mut Context<Self>) -> Self {
-        let items = model.update(cx, |model, _| model.session.take_notices());
-        let subscription = cx.observe(&model, |view, _, cx| {
-            let items = view
-                .model
-                .update(cx, |model, _| model.session.take_notices());
-            if !items.is_empty() {
-                for item in items {
-                    view.push_notice(item, cx);
-                }
-                cx.notify();
+/// Identifies the exact choice box and action the user clicked.
+#[derive(Clone, Copy)]
+pub struct ChoiceClick {
+    id: NoticeId,
+    action: NoticeAction,
+}
+
+impl ChoiceClick {
+    pub fn action(self) -> NoticeAction {
+        self.action
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct NoticeWindows {
+    queue: NoticeQueue,
+    windows: Vec<NoticeWindow>,
+    placements: Vec<(NoticeId, PhysicalRect)>,
+}
+
+impl NoticeWindows {
+    pub(crate) fn publish(&mut self, pending: PublishedNotice) {
+        self.queue.publish(pending);
+    }
+
+    pub(crate) fn push(&mut self, notice: UiNotice) {
+        self.publish(PublishedNotice::capture(notice));
+    }
+
+    /// Only a choice that is actually on screen can be answered.
+    pub(crate) fn choose(&mut self, click: ChoiceClick) -> Option<NoticeAction> {
+        if !self
+            .windows
+            .iter()
+            .any(|window| window.id == click.id && window.visible)
+        {
+            return None;
+        }
+        self.queue.choose(click.id, click.action)
+    }
+
+    pub(crate) fn reconcile_copies(
+        &mut self,
+        current: Vec<PublishedNotice>,
+        completed: Option<NoticeAction>,
+    ) {
+        self.queue.reconcile_copies(current, completed);
+    }
+
+    pub(crate) fn deadline(&self) -> Option<Instant> {
+        self.queue
+            .items
+            .iter()
+            .filter_map(|entry| entry.expires)
+            .min()
+    }
+
+    pub(crate) fn hide(&mut self) {
+        for overlay in &mut self.windows {
+            overlay.hide();
+        }
+    }
+
+    pub(crate) fn close(&mut self, cx: &mut AsyncApp) {
+        for overlay in self.windows.drain(..) {
+            overlay.close(cx);
+        }
+    }
+
+    pub(crate) fn sync(
+        &mut self,
+        cx: &mut AsyncApp,
+        client: Option<(PhysicalRect, f32, u32)>,
+        raise: bool,
+        on_choice: &Rc<dyn Fn(ChoiceClick)>,
+    ) {
+        self.queue.expire(Instant::now());
+        let width = client.map(|(rect, _, _)| rect.width.min(MAX_WIDTH));
+        self.windows.retain(|overlay| {
+            if self.queue.get(overlay.id).is_none() || width.is_some_and(|w| w != overlay.width) {
+                overlay.close(cx);
+                false
+            } else {
+                true
             }
         });
-        Self {
-            model,
-            items,
-            _subscription: subscription,
+        let Some((client, scale, pid)) =
+            client.filter(|(rect, _, _)| rect.width > 0 && rect.height > 0)
+        else {
+            self.hide();
+            return;
+        };
+        let width = client.width.min(MAX_WIDTH);
+        if self.queue.items.is_empty() || game::foreground_pid() != Some(pid) {
+            self.hide();
+            return;
         }
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.items.is_empty()
-    }
-
-    pub fn push_notice(&mut self, notice: UiNotice, cx: &mut Context<Self>) {
-        if !self.items.iter().any(|item| item.key == notice.key) {
-            self.items.push(notice);
-            cx.notify();
+        let mut dropped = Vec::new();
+        for entry in &mut self.queue.items {
+            if self.windows.iter().any(|overlay| overlay.id == entry.id) {
+                continue;
+            }
+            match NoticeWindow::open(cx, entry, client, width, scale, on_choice) {
+                Ok(overlay) => self.windows.push(overlay),
+                Err(error) => {
+                    // Keep the notice for the next sync; choices have no other way back.
+                    entry.open_failures = entry.open_failures.saturating_add(1);
+                    if entry.open_failures == 1 {
+                        log::error!("알림 창을 열지 못했습니다: {error}");
+                    }
+                    if entry.notice.actions.is_empty() && entry.open_failures >= MAX_OPEN_FAILURES {
+                        dropped.push(entry.id);
+                    }
+                }
+            }
         }
-    }
-
-    /// 백그라운드에서 다시 판정한 원본 변경 알림 전체를 반영한다.
-    pub fn sync_copy_notices(&mut self, current: Vec<UiNotice>, cx: &mut Context<Self>) {
-        reconcile_stale_notices(&mut self.items, current);
-        cx.notify();
-    }
-
-    pub fn replace_notice(&mut self, notice: UiNotice, cx: &mut Context<Self>) {
-        if let Some(item) = self.items.iter_mut().find(|item| item.key == notice.key) {
-            *item = notice;
-        } else {
-            self.items.push(notice);
+        self.queue
+            .items
+            .retain(|entry| !dropped.contains(&entry.id));
+        self.queue.layout(
+            client,
+            |id| {
+                self.windows
+                    .iter()
+                    .find(|overlay| overlay.id == id)?
+                    .measured
+                    .get()
+            },
+            &mut self.placements,
+        );
+        let mut place = false;
+        for overlay in &mut self.windows {
+            let rect = self
+                .placements
+                .iter()
+                .find_map(|&(id, rect)| (id == overlay.id).then_some(rect));
+            if let Some(rect) = rect {
+                if overlay.placed != Some(rect) {
+                    cx.update(|cx| request_place(cx, overlay.hwnd, rect));
+                    overlay.placed = Some(rect);
+                    place = true;
+                }
+            } else {
+                overlay.hide();
+            }
         }
-        cx.notify();
-    }
-
-    pub fn remove_notice(&mut self, key: &str, cx: &mut Context<Self>) {
-        self.items.retain(|item| item.key != key);
-        cx.notify();
+        if place {
+            window::flush_deferred();
+        }
+        // Native setup may take several frames' worth of time: recheck before
+        // showing and starting the clocks, not just when entering the batch.
+        if game::foreground_pid() != Some(pid) {
+            self.hide();
+            return;
+        }
+        // Layout order brings the latest cursor notice, then the choices, to the top.
+        for &(id, _) in &self.placements {
+            if let Some(overlay) = self.windows.iter_mut().find(|overlay| overlay.id == id)
+                && (!overlay.visible || raise)
+            {
+                window::show(overlay.hwnd);
+                if !overlay.visible {
+                    self.queue.first_shown(id, Instant::now());
+                    overlay.visible = true;
+                }
+            }
+        }
     }
 }
 
-impl Render for ToastView {
+pub type MeasuredSize = Rc<Cell<Option<(u32, u32)>>>;
+
+struct NoticeWindow {
+    id: NoticeId,
+    handle: WindowHandle<NoticeView>,
+    hwnd: Hwnd,
+    width: u32,
+    measured: MeasuredSize,
+    visible: bool,
+    placed: Option<PhysicalRect>,
+}
+
+impl NoticeWindow {
+    fn open(
+        cx: &mut AsyncApp,
+        entry: &Entry,
+        client: PhysicalRect,
+        width: u32,
+        scale: f32,
+        on_choice: &Rc<dyn Fn(ChoiceClick)>,
+    ) -> anyhow::Result<Self> {
+        let interactive = !entry.notice.actions.is_empty();
+        let measured = Rc::new(Cell::new(None));
+        let view = NoticeView::new(
+            entry.id,
+            &entry.notice,
+            interactive.then(|| Rc::clone(on_choice)),
+            width,
+            Rc::clone(&measured),
+        );
+        let (handle, hwnd) = cx.update(|cx| {
+            open_hidden_overlay(
+                cx,
+                PhysicalRect {
+                    width,
+                    height: 1,
+                    ..client
+                },
+                scale,
+                |_, _| view,
+            )
+        })?;
+        let mode = if interactive {
+            WindowMode::Interactive
+        } else {
+            WindowMode::Passive
+        };
+        if let Err(error) = adopt_overlay(hwnd, mode) {
+            close_overlay(cx, &handle, Some(hwnd));
+            return Err(error);
+        }
+        Ok(Self {
+            id: entry.id,
+            handle,
+            hwnd,
+            width,
+            measured,
+            visible: false,
+            placed: None,
+        })
+    }
+
+    fn hide(&mut self) {
+        if self.visible {
+            window::hide(self.hwnd);
+            self.visible = false;
+            self.placed = None;
+        }
+    }
+
+    fn close(&self, cx: &mut AsyncApp) {
+        close_overlay(cx, &self.handle, Some(self.hwnd));
+    }
+}
+
+pub struct NoticeView {
+    id: NoticeId,
+    text: SharedString,
+    level: NoticeLevel,
+    actions: Vec<NoticeAction>,
+    on_choice: Option<Rc<dyn Fn(ChoiceClick)>>,
+    width: u32,
+    measured: MeasuredSize,
+}
+
+impl NoticeView {
+    /// Cursor notices are single paragraphs: line breaks become spaces.
+    pub fn new(
+        id: NoticeId,
+        notice: &UiNotice,
+        on_choice: Option<Rc<dyn Fn(ChoiceClick)>>,
+        width: u32,
+        measured: MeasuredSize,
+    ) -> Self {
+        let text = if notice.actions.is_empty() {
+            notice.text.replace('\n', " ")
+        } else {
+            notice.text.clone()
+        };
+        Self {
+            id,
+            text: text.into(),
+            level: notice.level,
+            actions: notice.actions.clone(),
+            on_choice,
+            width,
+            measured,
+        }
+    }
+}
+
+impl Render for NoticeView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let scale = window.scale_factor();
-        theme::panel(cx.global::<theme::Theme>(), scale)
-            .size_full()
-            .child(
+        let theme = cx.global::<Theme>();
+        let width = theme::px(self.width as f32, scale);
+        let mut panel = theme::panel(theme, scale)
+            .max_w(width)
+            .flex_shrink_0()
+            .when(self.level == NoticeLevel::Error, |panel| {
+                panel.text_color(gpui::rgb(0xF2C2B8))
+            })
+            .child(self.text.clone());
+        if let Some(on_choice) = &self.on_choice {
+            let id = self.id;
+            panel = panel.w(width).child(
                 div()
-                    .id("toast-items")
                     .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .gap(theme::px(theme::GAP, scale))
-                    .children(self.items.iter().map(|item| {
-                        let close_key = item.key.clone();
-                        div()
-                            .id(SharedString::from(format!("toast-item-{}", item.key)))
-                            .flex()
-                            .flex_col()
-                            .gap(theme::px(theme::GAP, scale))
-                            .child(item.text.clone())
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_wrap()
-                                    .gap(theme::px(theme::GAP, scale))
-                                    .children(item.actions.iter().enumerate().map(
-                                        |(action_index, &action)| {
-                                            let key = item.key.clone();
-                                            div()
-                                                .id(("toast-action", action_index))
-                                                .flex_shrink_0()
-                                                .h(theme::px(theme::BUTTON_HEIGHT, scale))
-                                                .px(theme::px(theme::PADDING, scale))
-                                                .border(theme::px(theme::BORDER_WIDTH, scale))
-                                                .border_color(theme::BORDER)
-                                                .child(action.label())
-                                                .on_click(cx.listener(move |view, _, _, cx| {
-                                                    cx.emit(ToastEvent::Action(action));
-                                                    view.remove_notice(&key, cx);
-                                                }))
-                                        },
-                                    ))
-                                    .child(
-                                        div()
-                                            .id("toast-close")
-                                            .flex_shrink_0()
-                                            .h(theme::px(theme::BUTTON_HEIGHT, scale))
-                                            .px(theme::px(theme::PADDING, scale))
-                                            .border(theme::px(theme::BORDER_WIDTH, scale))
-                                            .border_color(theme::BORDER)
-                                            .child("닫기")
-                                            .on_click(cx.listener(move |view, _, _, cx| {
-                                                view.remove_notice(&close_key, cx);
-                                            })),
-                                    ),
-                            )
+                    .flex_wrap()
+                    .gap(theme.px(theme::GAP, scale))
+                    .children(self.actions.iter().enumerate().map(|(index, &action)| {
+                        let on_choice = Rc::clone(on_choice);
+                        theme::button(action.label(), ButtonKind::Normal, theme, scale)
+                            .id(("notice-action", index))
+                            .debug_selector(move || format!("notice-button:{}", action.label()))
+                            .on_click(move |_, _, _| on_choice(ChoiceClick { id, action }))
                     })),
-            )
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn stale_recheck_removes_resolved_keeps_existing_and_adds_new() {
-        let unchanged = UiNotice {
-            key: "stale-copy-3".into(),
-            text: "기존 알림".into(),
-            actions: vec![NoticeAction::KeepCopy { act: 3 }],
-        };
-        let unrelated = UiNotice::new("copy-action-1", "다른 알림");
-        let mut items = vec![
-            UiNotice::new("stale-copy-1", "해소됨"),
-            unchanged.clone(),
-            unrelated.clone(),
-        ];
-        let added = UiNotice {
-            key: "stale-copy-4".into(),
-            text: "새 원본 변경".into(),
-            actions: vec![
-                NoticeAction::ResetCopy { act: 4 },
-                NoticeAction::KeepCopy { act: 4 },
-            ],
-        };
-        reconcile_stale_notices(
-            &mut items,
-            vec![
-                UiNotice::new("stale-copy-3", "다시 판정함"),
-                added.clone(),
-                UiNotice::new("copy-action-1", "기존 일반 알림을 바꾸면 안 됨"),
-            ],
-        );
-        assert_eq!(items, vec![unchanged, unrelated, added]);
-    }
-
-    #[test]
-    fn empty_stale_recheck_keeps_only_unrelated_notices() {
-        let unrelated = UiNotice::new("guide-reload", "다시 읽음");
-        let mut items = vec![UiNotice::new("stale-copy-10", "해소됨"), unrelated.clone()];
-        reconcile_stale_notices(&mut items, Vec::new());
-        assert_eq!(items, vec![unrelated]);
+            );
+        }
+        let measured = Rc::clone(&self.measured);
+        // Measure the intrinsic child, not the temporary native viewport (initially hidden or 1×1).
+        div()
+            .w(width)
+            .flex()
+            .flex_col()
+            .items_start()
+            .child(panel)
+            .on_children_prepainted(move |bounds, _, _| {
+                let size = bounds[0].size;
+                measured.set(Some((
+                    (f32::from(size.width) * scale).ceil() as u32,
+                    (f32::from(size.height) * scale).ceil() as u32,
+                )));
+            })
     }
 }

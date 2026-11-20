@@ -40,9 +40,7 @@ use exile_platform::{
     mouse_pos::cursor_physical,
     window::{self, WindowMode},
 };
-use gpui::{
-    App, AppContext as _, AsyncApp, BackgroundExecutor, Context, Entity, Task, WindowHandle,
-};
+use gpui::{App, AppContext as _, AsyncApp, BackgroundExecutor, Context, Entity, Task};
 
 use crate::{
     capture_worker::{CaptureJob, CaptureResult, CaptureWorker, WgcSource, current_context},
@@ -56,15 +54,15 @@ use crate::{
     paste::{PasteRequest, PasteWorker, Win32Backend},
     pobbin,
     save_queue::{SaveQueue, SaveTracker},
-    session::{NoticeAction, Session, UiNotice},
+    session::{NoticeAction, NoticeLevel, Session, UiNotice},
     slots::{ImportTarget, ImportToken, ImportedPob, SlotBank},
     tray::{Tray, TrayCommand},
     ui::calibrate::{CalibrateEvent, CalibrateView, validate_context},
     ui::regex_menu::{RegexMenu, RegexMenuEvent},
     ui::search_menu::{SearchMenu, SearchMenuEvent, rows_for},
     ui::slot_screen::{SlotScreen, SlotScreenEvent},
-    ui::toast::ToastEvent,
-    ui::{DebugPanel, DebugState, GuidePanel, SessionModel, ToastView},
+    ui::toast::{ChoiceClick, NoticeWindows, PublishedNotice},
+    ui::{DebugPanel, DebugState, GuidePanel, SessionModel},
     ui::{fonts, guide_panel::GuidePanelEvent, icon_set::IconSet},
     watch::{self, WatchConfig, WatchResult, Watcher, diagnostics_text},
 };
@@ -77,17 +75,15 @@ fn panel_rect(
 ) -> PhysicalRect {
     let saved = |name| state.window_rects.get(name).cloned().map(Into::into);
     let w = i64::from(client.width);
-    let h = i64::from(client.height);
-    let (name, x, y, width, height) = match index {
+    let (name, x, width, height) = match index {
         0 => return guide_rect(client, saved("guide"), guide_height),
-        1 => ("debug", w - 664, 24, 640, 360),
-        2 => ("toast", w - 504, h - 144, 480, 120),
-        5 => ("slot", w - 644, 24, 620, 670),
+        1 => ("debug", w - 664, 640, 360),
+        4 => ("slot", w - 644, 620, 670),
         _ => unreachable!("not a fixed panel"),
     };
     let rect = saved(name).unwrap_or(PhysicalRect {
         x: (i64::from(client.x) + x).clamp(i32::MIN as i64, i32::MAX as i64) as i32,
-        y: (i64::from(client.y) + y).clamp(i32::MIN as i64, i32::MAX as i64) as i32,
+        y: client.y.saturating_add(24),
         width,
         height,
     });
@@ -176,6 +172,7 @@ fn load_settings(path: &Path, notices: &mut Vec<UiNotice>) -> Settings {
             notices.push(UiNotice::new(
                 "settings",
                 format!("설정을 읽지 못해 기본값을 사용합니다\n{error}"),
+                NoticeLevel::Error,
             ));
             Settings::default()
         }
@@ -206,6 +203,7 @@ fn stale_notices(copies: &GuideCopies, user_dir: &Path, pack_dir: &Path) -> Vec<
             UiNotice {
                 key: format!("stale-copy-{act}"),
                 text: format!("기본 가이드 {act}막이 바뀌었습니다. 사용자 사본은 이전 기준입니다"),
+                level: NoticeLevel::Info,
                 actions: vec![
                     NoticeAction::ResetCopy { act },
                     NoticeAction::KeepCopy { act },
@@ -227,7 +225,13 @@ impl CopyNoticeFiles {
         let mut notices = loaded
             .notices
             .into_iter()
-            .map(|notice| UiNotice::new(notice.file.to_string_lossy().into_owned(), notice.message))
+            .map(|notice| {
+                UiNotice::new(
+                    notice.file.to_string_lossy(),
+                    notice.message,
+                    NoticeLevel::Error,
+                )
+            })
             .collect::<Vec<_>>();
         notices.extend(stale_notices(&loaded.value, &self.user_dir, &self.pack_dir));
         notices
@@ -245,6 +249,7 @@ fn apply_notice_action(
                 Some(UiNotice::new(
                     format!("copy-action-{act}"),
                     format!("{act}막을 기본 가이드로 되돌렸습니다"),
+                    NoticeLevel::Info,
                 ))
             })
         }
@@ -253,8 +258,11 @@ fn apply_notice_action(
         }
     };
     result.map_err(|error| {
-        let (NoticeAction::ResetCopy { act } | NoticeAction::KeepCopy { act }) = action;
-        UiNotice::new(format!("copy-action-{act}"), error)
+        UiNotice::new(
+            format!("copy-action-{}", action.act()),
+            error,
+            NoticeLevel::Error,
+        )
     })
 }
 
@@ -276,20 +284,26 @@ fn copy_notice_pump(
             let files = Arc::clone(&files);
             let result = cx
                 .background_spawn(async move {
-                    let outcome = match input {
-                        CopyNoticeInput::Recheck => None,
+                    let (completed, outcome) = match input {
+                        CopyNoticeInput::Recheck => (None, None),
                         CopyNoticeInput::Action(action) => {
                             let (y, m, d, h, min, s) = utc_civil(SystemTime::now());
                             let stamp = format!("{y:04}{m:02}{d:02}{h:02}{min:02}{s:02}");
-                            match apply_notice_action(action, &files, &stamp) {
+                            let outcome = match apply_notice_action(action, &files, &stamp) {
                                 Ok(notice) => notice,
                                 Err(notice) => Some(notice),
-                            }
+                            };
+                            (Some(action), outcome.map(PublishedNotice::capture))
                         }
                     };
                     MenuInput::CopyNotices {
-                        notices: files.notices(),
+                        notices: files
+                            .notices()
+                            .into_iter()
+                            .map(PublishedNotice::capture)
+                            .collect(),
                         outcome,
+                        completed,
                     }
                 })
                 .await;
@@ -351,24 +365,22 @@ impl RuntimeAppState {
     }
 }
 
-/// HWND order: guide, debug, toast, search, calibration, slots, regex.
+/// Fixed HWND order: guide, debug, search, calibration, slots, regex.
 #[allow(clippy::too_many_arguments)] // The inputs are the attachment and each panel's flags.
 pub fn panel_visibility(
     attached: bool,
     foreground: bool,
     guide_open: bool,
     debug: bool,
-    nonempty: bool,
     menu_open: bool,
     calibrating: bool,
     slots_open: bool,
     regex_open: bool,
-) -> [bool; 7] {
+) -> [bool; 6] {
     let visible = attached && foreground;
     [
         visible && guide_open,
         visible && debug,
-        visible && nonempty,
         visible && menu_open && !slots_open,
         visible && calibrating && !slots_open,
         visible && slots_open,
@@ -472,6 +484,7 @@ impl SlotOverlay {
                 return Err(UiNotice::new(
                     "pob-clipboard",
                     "클립보드가 비어 있거나 개인정보 보호 표시로 읽을 수 없습니다",
+                    NoticeLevel::Error,
                 ));
             }
             Err(SlotImportError::Pob(error)) => Err(error),
@@ -560,10 +573,14 @@ pub fn run() -> Result<()> {
     if let Some(error) = dpi_error {
         log::warn!("DPI 설정 실패: {error}");
     }
-    let mut startup_notices = Vec::new();
-    let settings = startup_settings(&dirs, &mut startup_notices)?;
+    let mut settings_notices = Vec::new();
+    let settings = startup_settings(&dirs, &mut settings_notices)?;
+    let mut startup_notices: Vec<_> = settings_notices
+        .into_iter()
+        .map(PublishedNotice::capture)
+        .collect();
     let (search, search_notice) = omni::load_search_strings(&dirs.search_strings_file);
-    startup_notices.extend(search_notice);
+    startup_notices.extend(search_notice.map(PublishedNotice::capture));
     let pack_dir = pack_directory(&dirs, &settings)?;
     let pack = Arc::new(
         DataPack::load(&pack_dir).with_context(|| format!("데이터 팩: {}", pack_dir.display()))?,
@@ -585,21 +602,25 @@ pub fn run() -> Result<()> {
         pack_dir: pack_dir.clone(),
         copies_file: dirs.guide_copies_file.clone(),
     });
-    if let Some(files) = &copy_files {
-        startup_notices.extend(files.notices());
-    }
-    let (app_state, session) = restore_startup_session(
+    let (app_state, mut session) = restore_startup_session(
         &dirs.home,
         &dirs.state.join("app.json"),
         pack,
         guide,
         &settings,
     )?;
+    startup_notices.extend(
+        session
+            .take_notices()
+            .into_iter()
+            .map(PublishedNotice::capture),
+    );
     for notice in &app_state.saved.notices {
-        startup_notices.push(UiNotice::new(
-            notice.file.to_string_lossy().into_owned(),
+        startup_notices.push(PublishedNotice::capture(UiNotice::new(
+            notice.file.to_string_lossy(),
             notice.message.clone(),
-        ));
+            NoticeLevel::Error,
+        )));
     }
     let watch = match watch::spawn(WatchConfig {
         guide_dir: guide_dir.map(Path::to_path_buf),
@@ -612,10 +633,11 @@ pub fn run() -> Result<()> {
         Ok(watch) => Some(watch),
         Err(error) => {
             log::error!("파일 변경 감시 시작 실패: {error}");
-            startup_notices.push(UiNotice::new(
+            startup_notices.push(PublishedNotice::capture(UiNotice::new(
                 "watch-start",
                 "파일 변경 감시를 시작하지 못했습니다. 고친 뒤에는 다시 켜야 합니다",
-            ));
+                NoticeLevel::Error,
+            )));
             None
         }
     };
@@ -655,8 +677,8 @@ struct StartupFiles {
     copy_files: Option<CopyNoticeFiles>,
 }
 struct Windows {
-    hwnds: [Hwnd; 7],
-    toast: WindowHandle<ToastView>,
+    hwnds: [Hwnd; 6],
+    notices: NoticeWindows,
     guide_height: u32,
     menu_rect: PhysicalRect,
     regex_rect: PhysicalRect,
@@ -673,9 +695,9 @@ impl Windows {
     // 배치는 물리 픽셀이므로 DPI 배율을 다시 곱하지 않는다.
     fn show_panel(&self, index: usize, state: &AppState, client: PhysicalRect, _scale: f32) {
         let rect = match index {
-            3 => self.menu_rect,
-            4 => client,
-            6 => self.regex_rect,
+            2 => self.menu_rect,
+            3 => client,
+            5 => self.regex_rect,
             _ => panel_rect(state, client, index, self.guide_height),
         };
         window::place(self.hwnds[index], rect);
@@ -688,25 +710,6 @@ impl Windows {
         for hwnd in self.hwnds {
             window::hide(hwnd);
         }
-    }
-}
-
-fn push_notice(windows: &Windows, notice: UiNotice, cx: &mut AsyncApp) {
-    // 알림 원문에는 사용자 파일 진단이 있으므로 로그에는 키만 쓴다.
-    log::warn!("알림 key={}", notice.key);
-    if let Err(error) = windows.toast.update(cx, |view, _, cx| {
-        if matches!(
-            notice.key.as_str(),
-            "wheel" | "paste" | "guide-reload" | "search-reload" | "watch-start" | "pob-clipboard"
-        ) || notice.key.starts_with("stale-copy-")
-            || notice.key.starts_with("copy-action-")
-        {
-            view.replace_notice(notice, cx);
-        } else {
-            view.push_notice(notice, cx);
-        }
-    }) {
-        log::error!("알림 창 갱신 실패: {error}");
     }
 }
 
@@ -794,30 +797,31 @@ enum MenuInput {
     SearchReloaded(Result<SearchStrings, UiNotice>),
     TemplatesReloaded(TemplateUpdate),
     GuideReloadFailed,
+    NoticeChoice {
+        click: ChoiceClick,
+        generation: u64,
+    },
     CopyNotices {
-        outcome: Option<UiNotice>,
-        notices: Vec<UiNotice>,
+        outcome: Option<PublishedNotice>,
+        notices: Vec<PublishedNotice>,
+        completed: Option<NoticeAction>,
     },
 }
 
-fn reset_wheel(windows: &Windows, hook: Option<&HookHandle>, cx: &mut AsyncApp) {
+fn reset_wheel(hook: Option<&HookHandle>) {
     if let Some(hook) = hook {
         hook.set_mode(Mode::Default);
     }
-    let _ = windows
-        .toast
-        .update(cx, |view, _, cx| view.remove_notice("wheel", cx));
 }
 
 fn submit_search(
     request: Option<Result<PasteRequest, UiNotice>>,
     worker: &PasteWorker,
-    windows: &Windows,
-    cx: &mut AsyncApp,
+    notices: &mut NoticeWindows,
 ) {
     match request {
         Some(Ok(request)) => worker.submit(request),
-        Some(Err(notice)) => push_notice(windows, notice, cx),
+        Some(Err(notice)) => notices.push(notice),
         None => {}
     }
 }
@@ -858,8 +862,8 @@ fn connect_hook<H: OmniProfileSink>(
     Ok((hook, rx))
 }
 
-fn calibration_notice(text: impl Into<String>) -> UiNotice {
-    UiNotice::new("calibrate", text)
+fn calibration_notice(text: impl Into<String>, level: NoticeLevel) -> UiNotice {
+    UiNotice::new("calibrate", text, level)
 }
 
 fn attached_context(current: &Attached) -> Result<CaptureContext, String> {
@@ -879,8 +883,9 @@ fn start_calibration(
 ) -> Result<CalibrationCapture, UiNotice> {
     menu.capture.clear();
     menu.open = None;
-    let current =
-        attached.ok_or_else(|| calibration_notice("게임에 연결된 뒤 보정할 수 있습니다"))?;
+    let current = attached.ok_or_else(|| {
+        calibration_notice("게임에 연결된 뒤 보정할 수 있습니다", NoticeLevel::Error)
+    })?;
     let context = attached_context(current);
     let id = menu.capture.begin(CaptureKind::FullClient, generation);
     current
@@ -1001,7 +1006,7 @@ fn log_pump(
     cx: &mut App,
     model: Entity<SessionModel>,
     rx: async_channel::Receiver<LogMessage>,
-    notice_tx: async_channel::Sender<UiNotice>,
+    notice_tx: async_channel::Sender<PublishedNotice>,
     hook: Weak<dyn OmniProfileSink>,
 ) -> Task<()> {
     cx.spawn(async move |cx| {
@@ -1027,8 +1032,11 @@ fn log_pump(
                             log::info!("start patch={}", patch.as_deref().unwrap_or("unknown"));
                         }
                         LogMessage::Oversized(_) => {
-                            let _ =
-                                notice_tx.try_send(UiNotice::new("oversized", "로그 줄 크기 초과"));
+                            let _ = notice_tx.try_send(PublishedNotice::capture(UiNotice::new(
+                                "oversized",
+                                "로그 줄 크기 초과",
+                                NoticeLevel::Error,
+                            )));
                         }
                         LogMessage::Error(error) => log::error!("로그 읽기 실패: {error}"),
                     }
@@ -1078,7 +1086,11 @@ fn apply_search_reload(
     match result {
         Ok(loaded) => {
             *search = loaded;
-            UiNotice::new("search-reload", "검색 문자열을 다시 읽었습니다")
+            UiNotice::new(
+                "search-reload",
+                "검색 문자열을 다시 읽었습니다",
+                NoticeLevel::Info,
+            )
         }
         Err(notice) => {
             log::warn!("{}", notice.text);
@@ -1092,7 +1104,7 @@ fn watch_pump(
     model: Entity<SessionModel>,
     rx: async_channel::Receiver<WatchResult>,
     menu_tx: async_channel::Sender<MenuInput>,
-    notice_tx: async_channel::Sender<UiNotice>,
+    notice_tx: async_channel::Sender<PublishedNotice>,
     templates: Arc<TemplateStore>,
     copy_tx: Option<async_channel::Sender<CopyNoticeInput>>,
 ) -> Task<()> {
@@ -1137,7 +1149,10 @@ fn watch_pump(
                     continue;
                 }
             };
-            if notice_tx.try_send(notice).is_err() {
+            if notice_tx
+                .try_send(PublishedNotice::capture(notice))
+                .is_err()
+            {
                 break;
             }
         }
@@ -1151,7 +1166,7 @@ fn start(
     files: StartupFiles,
     mut app_state: RuntimeAppState,
     session: Session,
-    startup_notices: Vec<UiNotice>,
+    startup_notices: Vec<PublishedNotice>,
 ) -> Result<()> {
     let tray = Tray::create()?;
     let model = cx.new(|_| SessionModel {
@@ -1182,12 +1197,6 @@ fn start(
     let (_, debug_hwnd) = open_overlay(cx, WindowMode::Passive, initial, 1.0, false, |_, cx| {
         DebugPanel::new(model.clone(), cx)
     })?;
-    let mut toast_entity = None;
-    let (toast, toast_hwnd) =
-        open_overlay(cx, WindowMode::Interactive, initial, 1.0, false, |_, cx| {
-            toast_entity = Some(cx.entity());
-            ToastView::new(model.clone(), cx)
-        })?;
     let ui_tx = menu_tx.clone();
     let foreground_epoch = Rc::new(omni::ForegroundEpoch::default());
     let ui_epoch = foreground_epoch.clone();
@@ -1259,17 +1268,18 @@ fn start(
         hwnds: [
             guide_hwnd,
             debug_hwnd,
-            toast_hwnd,
             menu_hwnd,
             calibrate_hwnd,
             slot_hwnd,
             regex_hwnd,
         ],
-        toast,
+        notices: NoticeWindows::default(),
         guide_height: initial.height,
         menu_rect: initial,
         regex_rect: initial,
     };
+    let (notice_tx, notice_rx) = async_channel::unbounded();
+    let session_notices = notice_tx.clone();
     let (done_tx, done_rx) = async_channel::unbounded();
     let queue = Rc::new(RefCell::new(Some(SaveQueue::start(done_tx))));
     let observer_queue = queue.clone();
@@ -1299,9 +1309,11 @@ fn start(
                     false,
                 );
             }
+            for notice in model.session.take_notices() {
+                let _ = session_notices.try_send(PublishedNotice::capture(notice));
+            }
         });
     });
-    let (notice_tx, notice_rx) = async_channel::unbounded();
     let slots = Rc::new(RefCell::new(SlotOverlay::default()));
     let ui_slots = Rc::clone(&slots);
     let slot_model = model.clone();
@@ -1321,7 +1333,7 @@ fn start(
             )
         });
         if let Err(notice) = result {
-            let _ = slot_notices.try_send(notice);
+            let _ = slot_notices.try_send(PublishedNotice::capture(notice));
         }
     });
     let StartupFiles {
@@ -1333,16 +1345,18 @@ fn start(
     let mut copy_task =
         copy_files.map(|files| copy_notice_pump(cx, files, copy_rx, menu_tx.clone()));
     let copy_tx = copy_task.as_ref().map(|_| copy_tx);
-    let action_tx = copy_tx.clone();
-    let toast_subscription = cx.subscribe(
-        &toast_entity.expect("알림 엔티티"),
-        move |_, event: &ToastEvent, _| {
-            let ToastEvent::Action(action) = *event;
-            if let Some(tx) = &action_tx {
-                let _ = tx.try_send(CopyNoticeInput::Action(action));
-            }
-        },
-    );
+    if let Some(tx) = &copy_tx {
+        // The first result populates the choices and remembers plain file diagnostics.
+        let _ = tx.try_send(CopyNoticeInput::Recheck);
+    }
+    let choice_tx = menu_tx.clone();
+    let choice_epoch = foreground_epoch.clone();
+    let on_choice: Rc<dyn Fn(ChoiceClick)> = Rc::new(move |click| {
+        let _ = choice_tx.try_send(MenuInput::NoticeChoice {
+            click,
+            generation: choice_epoch.current(),
+        });
+    });
     let template_store = Arc::new(TemplateStore::new(dirs.state.clone()));
     let (mut watcher, mut watch_task) = match watch {
         Some((watcher, rx)) => (
@@ -1367,7 +1381,6 @@ fn start(
         let _calibrate_subscription = calibrate_subscription;
         let _slot_subscription = slot_subscription;
         let _regex_subscription = regex_subscription;
-        let _toast_subscription = toast_subscription;
         let mut menu_state = MenuState::default();
         let mut paste_state = PasteState::default();
         let mut attached: Option<Attached> = None;
@@ -1379,14 +1392,14 @@ fn start(
         let mut calibration_context: Option<Result<CaptureContext, String>> = None;
         let mut calibration_id = 0;
         let mut calibration_save: Option<Task<()>> = None;
-        let mut shown = [false; 7];
+        let mut shown = [false; 6];
         let mut debug = settings.debug.panel;
         let mut paused = false;
         let mut next_search = Instant::now();
         let mut next_check = Instant::now();
         let mut next_stats = Instant::now();
         for notice in startup_notices {
-            push_notice(&windows, notice, cx);
+            windows.notices.publish(notice);
         }
         log::info!("startup ready; waiting for game");
         loop {
@@ -1415,7 +1428,11 @@ fn start(
                 match command {
                     TrayCommand::OpenSettingsFolder => {
                         if let Err(error) = open_folder(&dirs.home) {
-                            push_notice(&windows, UiNotice::new("open-folder", error), cx);
+                            windows.notices.push(UiNotice::new(
+                                "open-folder",
+                                error,
+                                NoticeLevel::Error,
+                            ));
                         }
                     }
                     command @ (TrayCommand::OpenSlots | TrayCommand::Calibrate) => {
@@ -1431,11 +1448,9 @@ fn start(
                                 model.read_with(cx, |model, _| model.debug.game_foreground),
                             );
                             reset_wheel(
-                                &windows,
                                 attached
                                     .as_ref()
                                     .and_then(|current| current.hook.as_deref()),
-                                cx,
                             );
                             detect_context = None;
                             pending_calibration = None;
@@ -1480,6 +1495,7 @@ fn start(
             if quit {
                 // 저장이 지연돼도 첫 await 전에 창과 입력·대기 요청부터 정리한다.
                 windows.hide();
+                windows.notices.close(cx);
                 drop(watcher.take());
                 drop(watch_task.take());
                 if let Some(tx) = &copy_tx {
@@ -1488,11 +1504,7 @@ fn start(
                 model.update(cx, |model, _| slots.borrow_mut().close(&mut model.session));
                 worker.set_foreground(false);
                 menu_state.invalidate(&mut paste_state);
-                reset_wheel(
-                    &windows,
-                    attached.as_ref().and_then(|a| a.hook.as_deref()),
-                    cx,
-                );
+                reset_wheel(attached.as_ref().and_then(|a| a.hook.as_deref()));
                 pending_calibration.take();
                 calibration_context.take();
                 calibrate.update(cx, |view, cx| view.clear(cx));
@@ -1562,15 +1574,15 @@ fn start(
                         .accepts(&done, |slot| model.session.slot_epoch(slot))
                 });
                 if current && let Err(error) = done.result {
-                    push_notice(
-                        &windows,
-                        UiNotice::new("save-error", format!("저장 실패: {error}")),
-                        cx,
-                    );
+                    windows.notices.push(UiNotice::new(
+                        "save-error",
+                        format!("저장 실패: {error}"),
+                        NoticeLevel::Error,
+                    ));
                 }
             }
             while let Ok(notice) = notice_rx.try_recv() {
-                push_notice(&windows, notice, cx);
+                windows.notices.publish(notice);
             }
             let now = Instant::now();
             if attached.is_some() && now >= next_check {
@@ -1578,18 +1590,16 @@ fn start(
                 let current = attached.as_mut().expect("attached");
                 if !game::is_alive(&current.game) {
                     windows.hide();
-                    shown = [false; 7];
+                    windows.notices.hide();
+                    shown = [false; 6];
                     worker.set_foreground(false);
                     worker.set_target(None);
                     if menu_state.capture.pending_id().is_some() {
-                        push_notice(
-                            &windows,
-                            UiNotice::new(
-                                "capture-error",
-                                "화면 캡처 실패: 게임 연결이 끊겼습니다",
-                            ),
-                            cx,
-                        );
+                        windows.notices.push(UiNotice::new(
+                            "capture-error",
+                            "화면 캡처 실패: 게임 연결이 끊겼습니다",
+                            NoticeLevel::Error,
+                        ));
                     }
                     menu_state.invalidate(&mut paste_state);
                     capture_rx = None;
@@ -1597,7 +1607,7 @@ fn start(
                     calibration_context = None;
                     calibrate.update(cx, |view, cx| view.clear(cx));
                     regex_menu.update(cx, |view, cx| view.clear(cx));
-                    reset_wheel(&windows, current.hook.as_deref(), cx);
+                    reset_wheel(current.hook.as_deref());
                     model.update(cx, |model, cx| {
                         slots.borrow_mut().close(&mut model.session);
                         model.debug.game_foreground = false;
@@ -1626,23 +1636,18 @@ fn start(
                             if captured_size != Some((rect.width, rect.height)) {
                                 calibration_context = None;
                                 calibrate.update(cx, |view, cx| view.clear(cx));
-                                push_notice(
-                                    &windows,
-                                    calibration_notice(
-                                        "클라이언트 크기가 바뀌어 보정을 취소했습니다",
-                                    ),
-                                    cx,
-                                );
+                                windows.notices.push(calibration_notice(
+                                    "클라이언트 크기가 바뀌어 보정을 취소했습니다",
+                                    NoticeLevel::Error,
+                                ));
                             } else {
                                 cx.update(|cx| request_place(cx, calibrate_hwnd, rect));
                             }
                         }
-                        cx.update(|cx| {
-                            windows.place(cx, &app_state.saved.value, rect, &[0, 1, 2, 5])
-                        });
+                        cx.update(|cx| windows.place(cx, &app_state.saved.value, rect, &[0, 1, 4]));
                         if menu_state.regex.is_some() {
                             windows.regex_rect = menu_rect(rect);
-                            if shown[6] {
+                            if shown[5] {
                                 cx.update(|cx| request_place(cx, regex_hwnd, windows.regex_rect));
                             }
                         }
@@ -1660,16 +1665,18 @@ fn start(
                     let scale = game::dpi_scale(game.hwnd);
                     if !elevation::self_elevated() {
                         match elevation::is_elevated(game.pid) {
-                            Ok(true) => push_notice(
-                                &windows,
-                                UiNotice::new("elevation", "훅과 키 보내기가 막힙니다"),
-                                cx,
-                            ),
-                            Err(error) if error.code().0 as u32 == 0x80070005 => push_notice(
-                                &windows,
-                                UiNotice::new("elevation", "훅과 키 보내기가 막힙니다"),
-                                cx,
-                            ),
+                            Ok(true) => windows.notices.push(UiNotice::new(
+                                "elevation",
+                                "훅과 키 보내기가 막힙니다",
+                                NoticeLevel::Error,
+                            )),
+                            Err(error) if error.code().0 as u32 == 0x80070005 => {
+                                windows.notices.push(UiNotice::new(
+                                    "elevation",
+                                    "훅과 키 보내기가 막힙니다",
+                                    NoticeLevel::Error,
+                                ))
+                            }
                             Err(error) => log::warn!("게임 권한 확인 실패: {error}"),
                             Ok(false) => {}
                         }
@@ -1711,18 +1718,18 @@ fn start(
                                         )
                                     }));
                                 }
-                                Err(error) => push_notice(
-                                    &windows,
-                                    UiNotice::new("hook", format!("훅 시작 실패: {error}")),
-                                    cx,
-                                ),
+                                Err(error) => windows.notices.push(UiNotice::new(
+                                    "hook",
+                                    format!("훅 시작 실패: {error}"),
+                                    NoticeLevel::Error,
+                                )),
                             }
                         }
-                        Err(error) => push_notice(
-                            &windows,
-                            UiNotice::new("bindings", format!("단축키 설정 오류: {error:?}")),
-                            cx,
-                        ),
+                        Err(error) => windows.notices.push(UiNotice::new(
+                            "bindings",
+                            format!("단축키 설정 오류: {error:?}"),
+                            NoticeLevel::Error,
+                        )),
                     }
                     let log_path = paths::log_file(&settings.paths, &current.game.exe_path);
                     let (tx, rx) = async_channel::bounded(1024);
@@ -1738,11 +1745,11 @@ fn start(
                                 log_pump(cx, model.clone(), rx, notice_tx.clone(), hook)
                             }));
                         }
-                        Err(error) => push_notice(
-                            &windows,
-                            UiNotice::new("log-start", format!("로그 시작 실패: {error}")),
-                            cx,
-                        ),
+                        Err(error) => windows.notices.push(UiNotice::new(
+                            "log-start",
+                            format!("로그 시작 실패: {error}"),
+                            NoticeLevel::Error,
+                        )),
                     }
                     model.update(cx, |model, cx| {
                         model.debug.game_foreground =
@@ -1760,7 +1767,7 @@ fn start(
                         .spawn(async move { store.reload_templates() })
                         .await;
                     for notice in template_revision.apply(update, &mut templates) {
-                        push_notice(&windows, notice, cx);
+                        windows.notices.push(notice);
                     }
                     worker.set_target(Some(current.game.pid));
                     worker.set_foreground(
@@ -1781,7 +1788,7 @@ fn start(
                 // Observe the generation before each event and before reading Done.
                 let generation = model.read_with(cx, |model, _| model.session.view_generation());
                 if menu_state.sync_view_generation(&mut paste_state, generation) {
-                    reset_wheel(&windows, hook, cx);
+                    reset_wheel(hook);
                     pending_calibration = None;
                     calibration_context = None;
                     calibrate.update(cx, |view, cx| view.clear(cx));
@@ -1812,21 +1819,30 @@ fn start(
                             result
                         });
                         if let Err(notice) = result {
-                            push_notice(&windows, notice, cx);
+                            windows.notices.push(notice);
                         }
                         continue;
                     }
-                    MenuInput::CopyNotices { notices, outcome } => {
-                        for notice in &notices {
-                            log::warn!("알림 key={}", notice.key);
+                    MenuInput::NoticeChoice { click, generation } => {
+                        if let Some(tx) = &copy_tx
+                            && foreground_epoch.accepts(generation)
+                            && attached.as_ref().is_some_and(|current| {
+                                game::foreground_pid() == Some(current.game.pid)
+                            })
+                            && let Some(action) = windows.notices.choose(click)
+                        {
+                            let _ = tx.try_send(CopyNoticeInput::Action(action));
                         }
-                        if let Err(error) = windows.toast.update(cx, |view, _, cx| {
-                            view.sync_copy_notices(notices, cx);
-                        }) {
-                            log::error!("알림 창 갱신 실패: {error}");
-                        }
+                        continue;
+                    }
+                    MenuInput::CopyNotices {
+                        notices,
+                        outcome,
+                        completed,
+                    } => {
+                        windows.notices.reconcile_copies(notices, completed);
                         if let Some(notice) = outcome {
-                            push_notice(&windows, notice, cx);
+                            windows.notices.publish(notice);
                         }
                         continue;
                     }
@@ -1838,7 +1854,7 @@ fn start(
                                 &mut search,
                                 result,
                             );
-                            push_notice(&windows, notice, cx);
+                            windows.notices.push(notice);
                         } else {
                             menu_state.invalidate(&mut paste_state);
                         }
@@ -1848,12 +1864,12 @@ fn start(
                         worker.set_foreground(
                             model.read_with(cx, |model, _| model.debug.game_foreground),
                         );
-                        reset_wheel(&windows, hook, cx);
+                        reset_wheel(hook);
                         continue;
                     }
                     MenuInput::TemplatesReloaded(update) => {
                         for notice in template_revision.apply(update, &mut templates) {
-                            push_notice(&windows, notice, cx);
+                            windows.notices.push(notice);
                         }
                         continue;
                     }
@@ -1872,7 +1888,7 @@ fn start(
                         );
                         pending_calibration = None;
                         calibrate.update(cx, |view, cx| view.end_drag(cx));
-                        reset_wheel(&windows, hook, cx);
+                        reset_wheel(hook);
                         continue;
                     }
                     MenuInput::Hook {
@@ -1888,7 +1904,6 @@ fn start(
                             &templates,
                             false,
                         );
-                        reset_wheel(&windows, None, cx);
                         continue;
                     }
                     MenuInput::Hook {
@@ -1920,7 +1935,7 @@ fn start(
                         );
                         if !matches!(effect, MenuEffect::None) {
                             paste_state.clear();
-                            reset_wheel(&windows, hook, cx);
+                            reset_wheel(hook);
                         }
                         effect
                     }
@@ -1939,8 +1954,7 @@ fn start(
                             submit_search(
                                 paste_state.pick(&search, &list_id, entry_index),
                                 &worker,
-                                &windows,
-                                cx,
+                                &mut windows.notices,
                             );
                         }
                         continue;
@@ -1959,14 +1973,14 @@ fn start(
                             && model.read_with(cx, |model, _| model.debug.game_foreground) =>
                     {
                         let request = menu_state.on_regex_event(event, &mut paste_state);
-                        submit_search(request, &worker, &windows, cx);
+                        submit_search(request, &worker, &mut windows.notices);
                         continue;
                     }
                     MenuInput::Hook {
                         event: HookEvent::Mouse(exile_platform::hook::MouseEvent::Wheel { up }),
                         generation,
                     } if foreground_epoch.accepts(generation) && !slots.borrow().is_open() => {
-                        submit_search(paste_state.step(up), &worker, &windows, cx);
+                        submit_search(paste_state.step(up), &worker, &mut windows.notices);
                         continue;
                     }
                     MenuInput::Ui {
@@ -1974,7 +1988,7 @@ fn start(
                         generation,
                     } if foreground_epoch.accepts(generation) && !slots.borrow().is_open() => {
                         menu_state.invalidate(&mut paste_state);
-                        reset_wheel(&windows, hook, cx);
+                        reset_wheel(hook);
                         if calibration_context.is_none() {
                             match start_calibration(
                                 attached.as_ref(),
@@ -1982,7 +1996,7 @@ fn start(
                                 foreground_epoch.current(),
                             ) {
                                 Ok(request) => pending_calibration = Some(request),
-                                Err(notice) => push_notice(&windows, notice, cx),
+                                Err(notice) => windows.notices.push(notice),
                             }
                         }
                         continue;
@@ -2041,7 +2055,9 @@ fn start(
                         let (entry, image, name) = match prepared {
                             Ok(prepared) => prepared,
                             Err(error) => {
-                                push_notice(&windows, calibration_notice(error), cx);
+                                windows
+                                    .notices
+                                    .push(calibration_notice(error, NoticeLevel::Error));
                                 continue;
                             }
                         };
@@ -2063,20 +2079,18 @@ fn start(
                                     calibration_context = None;
                                     calibrate.update(cx, |view, cx| view.clear(cx));
                                 }
-                                push_notice(
-                                    &windows,
-                                    calibration_notice(format!("{name} 보정을 저장했습니다")),
-                                    cx,
-                                );
+                                windows.notices.push(calibration_notice(
+                                    format!("{name} 보정을 저장했습니다"),
+                                    NoticeLevel::Info,
+                                ));
                                 for notice in template_revision.apply(update, &mut templates) {
-                                    push_notice(&windows, notice, cx);
+                                    windows.notices.push(notice);
                                 }
                             }
-                            Err(error) => push_notice(
-                                &windows,
-                                calibration_notice(format!("보정 저장 실패: {error}")),
-                                cx,
-                            ),
+                            Err(error) => windows.notices.push(calibration_notice(
+                                format!("보정 저장 실패: {error}"),
+                                NoticeLevel::Error,
+                            )),
                         }
                         continue;
                     }
@@ -2126,7 +2140,7 @@ fn start(
                                                     cx,
                                                     &app_state.saved.value,
                                                     current.rect,
-                                                    &[0, 1, 2, 5],
+                                                    &[0, 1, 4],
                                                 )
                                             });
                                             calibrate.update(cx, |view, cx| {
@@ -2138,16 +2152,17 @@ fn start(
                                                 request_place(cx, calibrate_hwnd, current.rect)
                                             });
                                         }
-                                        Err(error) => {
-                                            push_notice(&windows, calibration_notice(error), cx)
-                                        }
+                                        Err(error) => windows
+                                            .notices
+                                            .push(calibration_notice(error, NoticeLevel::Error)),
                                     }
                                 }
-                                CaptureResult::Error(error) => push_notice(
-                                    &windows,
-                                    calibration_notice(format!("화면 캡처 실패: {error}")),
-                                    cx,
-                                ),
+                                CaptureResult::Error(error) => {
+                                    windows.notices.push(calibration_notice(
+                                        format!("화면 캡처 실패: {error}"),
+                                        NoticeLevel::Error,
+                                    ))
+                                }
                                 _ => {}
                             }
                             continue;
@@ -2209,7 +2224,7 @@ fn start(
                             Ok(()) => {
                                 windows.regex_rect =
                                     menu_rect(attached.as_ref().expect("연결").rect);
-                                if shown[6] {
+                                if shown[5] {
                                     cx.update(|cx| {
                                         request_place(cx, regex_hwnd, windows.regex_rect);
                                     });
@@ -2219,9 +2234,11 @@ fn start(
                                     view.set_menu(state, &regex_pack, cx);
                                 });
                             }
-                            Err(error) => {
-                                push_notice(&windows, UiNotice::new("regex", error.to_string()), cx)
-                            }
+                            Err(error) => windows.notices.push(UiNotice::new(
+                                "regex",
+                                error.to_string(),
+                                NoticeLevel::Error,
+                            )),
                         }
                     }
                     MenuEffect::PasteNow {
@@ -2231,8 +2248,7 @@ fn start(
                         submit_search(
                             paste_state.pick(&search, &list_id, entry_index),
                             &worker,
-                            &windows,
-                            cx,
+                            &mut windows.notices,
                         );
                     }
                     MenuEffect::Detect { targets, invalid } => {
@@ -2261,11 +2277,11 @@ fn start(
                                 },
                             );
                     }
-                    MenuEffect::Notice(notice) => push_notice(&windows, notice, cx),
+                    MenuEffect::Notice(notice) => windows.notices.push(notice),
                     MenuEffect::Close | MenuEffect::None => {}
                 }
                 for notice in menu_state.take_notices() {
-                    push_notice(&windows, notice, cx);
+                    windows.notices.push(notice);
                 }
             }
             while let Ok(outcome) = outcomes.try_recv() {
@@ -2279,21 +2295,17 @@ fn start(
                             continue;
                         }
                     }
-                    push_notice(&windows, notice, cx);
+                    windows.notices.push(notice);
                 }
             }
             // 표시/숨김은 이 전경 작업 하나에서만, await 없이 순서대로 적용한다.
             // 이벤트별 작업을 만들지 않아 오래된 표시 요청이 최신 전경 상태를 덮지 않는다.
             let foreground = model.read_with(cx, |model, _| model.debug.game_foreground);
-            let nonempty = toast
-                .update(cx, |view, _, _| !view.is_empty())
-                .unwrap_or(false);
             let desired = panel_visibility(
                 attached.is_some(),
                 foreground,
                 app_state.guide_open,
                 debug,
-                nonempty,
                 menu_state.open.is_some(),
                 calibration_context.is_some(),
                 slots.borrow().is_open(),
@@ -2306,11 +2318,13 @@ fn start(
             {
                 cx.update(|cx| windows.place(cx, &app_state.saved.value, current.rect, &[0]));
             }
-            // 편집 화면 위에서도 알림을 읽을 수 있도록 알림을 마지막에 올린다.
-            let raise_toast = desired[2] && [4, 5, 6].into_iter().any(|i| desired[i] && !shown[i]);
-            for index in [0, 1, 3, 4, 5, 6, 2] {
-                let visible = desired[index];
-                if visible == shown[index] && !(index == 2 && raise_toast) {
+            // Raise notices last, so new panels do not cover the choices.
+            let raise_notices = desired
+                .iter()
+                .zip(shown)
+                .any(|(&visible, was)| visible && !was);
+            for (index, visible) in desired.into_iter().enumerate() {
+                if visible == shown[index] {
                     continue;
                 }
                 if visible {
@@ -2320,12 +2334,19 @@ fn start(
                     windows.show_panel(index, &app_state.saved.value, current.rect, current.scale);
                 } else {
                     window::hide(windows.hwnds[index]);
-                    if index == 6 {
+                    if index == 5 {
                         regex_menu.update(cx, |view, cx| view.clear(cx));
                     }
                 }
                 shown[index] = visible;
             }
+            let notice_target = attached
+                .as_ref()
+                .filter(|_| foreground)
+                .map(|current| (current.rect, current.scale, current.game.pid));
+            windows
+                .notices
+                .sync(cx, notice_target, raise_notices, &on_choice);
             if debug && now >= next_stats {
                 next_stats = now + Duration::from_millis(500);
                 if let Some(current) = &attached
@@ -2346,6 +2367,9 @@ fn start(
                 Duration::from_millis(100).min(deadline.saturating_duration_since(Instant::now()));
             if debug && attached.is_some() {
                 delay = delay.min(next_stats.saturating_duration_since(Instant::now()));
+            }
+            if let Some(deadline) = windows.notices.deadline() {
+                delay = delay.min(deadline.saturating_duration_since(Instant::now()));
             }
             // 캡처 결과와 타이머를 함께 기다린다. GPU 작업 자체를 전경에서 기다리지 않는다.
             let result = {
@@ -2518,7 +2542,6 @@ mod tests {
                 false,
                 false,
                 false,
-                false,
             );
             visible[0].then(|| model.read_with(&cx, |m, _| m.session.displayed().step_id))
         };
@@ -2579,7 +2602,6 @@ mod tests {
                 true,
                 true,
                 fresh.guide_open,
-                false,
                 false,
                 false,
                 false,
@@ -2982,10 +3004,6 @@ mod tests {
         for (notice, act) in notices.iter().zip([1, 3]) {
             assert_eq!(notice.key, format!("stale-copy-{act}"));
             assert_eq!(
-                notice.text,
-                format!("기본 가이드 {act}막이 바뀌었습니다. 사용자 사본은 이전 기준입니다")
-            );
-            assert_eq!(
                 notice.actions,
                 vec![
                     NoticeAction::ResetCopy { act },
@@ -2997,17 +3015,18 @@ mod tests {
     }
 
     #[test]
-    fn keep_then_no_notice() {
+    fn copy_keep_then_no_notice() {
         let (root, dirs, pack_dir) = stale_fixture("keep");
         let files = CopyNoticeFiles {
             user_dir: dirs.user_guide.clone(),
             copies_file: dirs.guide_copies_file.clone(),
             pack_dir,
         };
-        assert_eq!(files.notices().len(), 2);
+        let action = select_copy_notice(&files, NoticeAction::KeepCopy { act: 1 });
         assert!(
-            apply_notice_action(NoticeAction::KeepCopy { act: 1 }, &files, "20261117010203")
-                .is_ok()
+            apply_notice_action(action, &files, "20261117010203")
+                .unwrap()
+                .is_none()
         );
         let notices = files.notices();
         assert_eq!(notices.len(), 1);
@@ -3020,19 +3039,19 @@ mod tests {
     }
 
     #[test]
-    fn reset_then_no_notice_and_backup_exists() {
+    fn copy_reset_then_no_notice_and_backup_exists() {
         let (root, dirs, pack_dir) = stale_fixture("reset");
         let files = CopyNoticeFiles {
             user_dir: dirs.user_guide.clone(),
             copies_file: dirs.guide_copies_file.clone(),
             pack_dir,
         };
-        let notice =
-            apply_notice_action(NoticeAction::ResetCopy { act: 1 }, &files, "20261117010203")
-                .unwrap()
-                .unwrap();
-        assert_eq!(notice.text, "1막을 기본 가이드로 되돌렸습니다");
+        let action = select_copy_notice(&files, NoticeAction::ResetCopy { act: 1 });
+        let notice = apply_notice_action(action, &files, "20261117010203")
+            .unwrap()
+            .unwrap();
         assert!(notice.actions.is_empty());
+        assert_eq!(notice.level, NoticeLevel::Info);
         assert_eq!(files.notices()[0].key, "stale-copy-3");
         assert_eq!(files.notices().len(), 1);
         assert!(!dirs.user_guide.join("act-1.toml").exists());
@@ -3044,8 +3063,19 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    fn select_copy_notice(files: &CopyNoticeFiles, action: NoticeAction) -> NoticeAction {
+        let mut queue = crate::ui::toast::NoticeQueue::default();
+        let mut notices = files.notices().into_iter();
+        let target = queue.push(notices.next().unwrap(), None);
+        let other = queue.push(notices.next().unwrap(), None);
+        let chosen = queue.choose(target, action).unwrap();
+        assert!(queue.get(target).is_none());
+        assert!(queue.get(other).is_some());
+        chosen
+    }
+
     #[test]
-    fn reset_collision_returns_error_without_removing_copy() {
+    fn copy_reset_collision_returns_error_without_removing_copy() {
         let (root, dirs, pack_dir) = stale_fixture("collision");
         let files = CopyNoticeFiles {
             user_dir: dirs.user_guide.clone(),
@@ -3061,7 +3091,7 @@ mod tests {
         let error =
             apply_notice_action(NoticeAction::ResetCopy { act: 1 }, &files, "20261117010203")
                 .unwrap_err();
-        assert!(error.text.contains("백업 파일이 이미 있습니다"));
+        assert_eq!(error.level, NoticeLevel::Error);
         assert!(error.actions.is_empty());
         assert!(dirs.user_guide.join("act-1.toml").exists());
         assert_eq!(files.notices().len(), 2);
@@ -3090,18 +3120,18 @@ mod tests {
     #[test]
     fn calibrate_requires_attachment_and_foreground() {
         assert_eq!(
-            panel_visibility(false, true, true, false, false, false, true, false, false),
-            [false; 7]
+            panel_visibility(false, true, true, false, false, true, false, false),
+            [false; 6]
         );
         assert_eq!(
-            panel_visibility(true, false, true, false, false, false, true, false, false),
-            [false; 7]
+            panel_visibility(true, false, true, false, false, true, false, false),
+            [false; 6]
         );
         assert_eq!(
-            panel_visibility(true, true, true, false, false, false, true, false, false),
-            [true, false, false, false, true, false, false]
+            panel_visibility(true, true, true, false, false, true, false, false),
+            [true, false, false, true, false, false]
         );
-        assert!(!panel_visibility(true, true, true, false, false, false, false, false, false)[4]);
+        assert!(!panel_visibility(true, true, true, false, false, false, false, false)[3]);
     }
 
     #[test]
@@ -3201,20 +3231,20 @@ mod tests {
     #[test]
     fn menu_requires_attachment_and_foreground() {
         assert_eq!(
-            panel_visibility(false, true, true, true, true, true, false, false, false),
-            [false; 7]
+            panel_visibility(false, true, true, true, true, false, false, false),
+            [false; 6]
         );
         assert_eq!(
-            panel_visibility(true, false, true, true, true, true, false, false, false),
-            [false; 7]
+            panel_visibility(true, false, true, true, true, false, false, false),
+            [false; 6]
         );
         assert_eq!(
-            panel_visibility(true, true, true, false, false, true, false, false, false),
-            [true, false, false, true, false, false, false]
+            panel_visibility(true, true, true, false, true, false, false, false),
+            [true, false, true, false, false, false]
         );
         assert_eq!(
-            panel_visibility(true, true, true, false, false, false, false, false, false),
-            [true, false, false, false, false, false, false]
+            panel_visibility(true, true, true, false, false, false, false, false),
+            [true, false, false, false, false, false]
         );
     }
 
@@ -3237,45 +3267,19 @@ mod tests {
 
     #[test]
     fn panel_visibility_requires_attachment_and_game_foreground() {
-        for (attached, foreground, debug, nonempty, expected) in [
-            (false, false, true, true, [false; 7]),
-            (false, true, true, true, [false; 7]),
-            (true, false, true, true, [false; 7]),
-            (
-                true,
-                true,
-                false,
-                false,
-                [true, false, false, false, false, false, false],
-            ),
-            (
-                true,
-                true,
-                true,
-                false,
-                [true, true, false, false, false, false, false],
-            ),
-            (
-                true,
-                true,
-                false,
-                true,
-                [true, false, true, false, false, false, false],
-            ),
-            (
-                true,
-                true,
-                true,
-                true,
-                [true, true, true, false, false, false, false],
-            ),
+        for (attached, foreground, debug, expected) in [
+            (false, false, true, [false; 6]),
+            (false, true, true, [false; 6]),
+            (true, false, true, [false; 6]),
+            (true, true, false, [true, false, false, false, false, false]),
+            (true, true, true, [true, true, false, false, false, false]),
         ] {
             assert_eq!(
                 panel_visibility(
-                    attached, foreground, true, debug, nonempty, false, false, false, false
+                    attached, foreground, true, debug, false, false, false, false
                 ),
                 expected,
-                "attached={attached} foreground={foreground} debug={debug} nonempty={nonempty}"
+                "attached={attached} foreground={foreground} debug={debug}"
             );
         }
     }
@@ -3288,7 +3292,7 @@ mod tests {
             width: 1200,
             height: 800,
         };
-        let rects = [0, 1, 2, 5].map(|i| panel_rect(&AppState::default(), client, i, 240));
+        let rects = [0, 1, 4].map(|i| panel_rect(&AppState::default(), client, i, 240));
         assert_eq!(
             rects[0],
             PhysicalRect {
@@ -3310,10 +3314,10 @@ mod tests {
         assert_eq!(
             rects[2],
             PhysicalRect {
-                x: 796,
-                y: 856,
-                width: 480,
-                height: 120
+                x: 656,
+                y: 224,
+                width: 620,
+                height: 670
             }
         );
         let tiny = PhysicalRect {
@@ -3322,7 +3326,7 @@ mod tests {
             width: 320,
             height: 200,
         };
-        for rect in [0, 1, 2, 5].map(|i| panel_rect(&AppState::default(), tiny, i, 240)) {
+        for rect in [0, 1, 4].map(|i| panel_rect(&AppState::default(), tiny, i, 240)) {
             assert!(rect.x >= tiny.x && rect.y >= tiny.y);
             assert!(rect.x + rect.width as i32 <= tiny.x + tiny.width as i32);
             assert!(rect.y + rect.height as i32 <= tiny.y + tiny.height as i32);

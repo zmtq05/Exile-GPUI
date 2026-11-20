@@ -44,6 +44,11 @@ pub enum NoticeAction {
 }
 
 impl NoticeAction {
+    pub(crate) fn act(self) -> u8 {
+        let (Self::ResetCopy { act } | Self::KeepCopy { act }) = self;
+        act
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Self::ResetCopy { .. } => "기본으로 되돌리기",
@@ -52,18 +57,26 @@ impl NoticeAction {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoticeLevel {
+    Info,
+    Error,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UiNotice {
     pub key: String,
     pub text: String,
+    pub level: NoticeLevel,
     pub actions: Vec<NoticeAction>,
 }
 
 impl UiNotice {
-    pub fn new(key: impl Into<String>, text: impl Into<String>) -> Self {
+    pub fn new(key: impl Into<String>, text: impl Into<String>, level: NoticeLevel) -> Self {
         Self {
             key: key.into(),
             text: text.into(),
+            level,
             actions: Vec::new(),
         }
     }
@@ -72,6 +85,7 @@ impl UiNotice {
         Self::new(
             "acquire-update",
             "현재 조건에 보이는 가이드 단계가 없습니다",
+            NoticeLevel::Error,
         )
     }
 }
@@ -135,6 +149,7 @@ impl Session {
                 return Err(UiNotice::new(
                     "empty-guide",
                     "현재 조건에 보이는 가이드 단계가 없습니다",
+                    NoticeLevel::Error,
                 ));
             }
         }
@@ -237,7 +252,11 @@ impl Session {
 
     pub fn select_slot(&mut self, slot: u8) -> Result<(), UiNotice> {
         if !self.bank.entries.contains_key(&slot) {
-            return Err(UiNotice::new("slot-missing", "슬롯이 없습니다"));
+            return Err(UiNotice::new(
+                "slot-missing",
+                "슬롯이 없습니다",
+                NoticeLevel::Error,
+            ));
         }
         if self.bank.active != slot {
             self.bank.active = slot;
@@ -262,6 +281,7 @@ impl Session {
                 return Err(UiNotice::new(
                     "guide-reload",
                     "현재 조건에 보이는 가이드 단계가 없습니다",
+                    NoticeLevel::Error,
                 ));
             }
             plans.insert(slot, build);
@@ -278,6 +298,7 @@ impl Session {
                         "가이드가 바뀌어 {}막 처음으로 옮겼습니다",
                         runtime.progress.display.act
                     ),
+                    NoticeLevel::Info,
                 ));
             }
             runtime.build = build;
@@ -309,6 +330,7 @@ impl Session {
             return Err(UiNotice::new(
                 "conditions",
                 "현재 조건에 보이는 가이드 단계가 없습니다",
+                NoticeLevel::Error,
             ));
         }
         runtime.progress = Progress::start(&view);
@@ -365,7 +387,11 @@ impl Session {
     pub fn set_skill_selected(&mut self, index: usize, selected: bool) -> Result<(), UiNotice> {
         self.edit_acquisition(|runtime| {
             let Some(value) = runtime.state.skill_set_selection.get_mut(index) else {
-                return Err(UiNotice::new("skill-selection", "스킬 세트가 없습니다"));
+                return Err(UiNotice::new(
+                    "skill-selection",
+                    "스킬 세트가 없습니다",
+                    NoticeLevel::Error,
+                ));
             };
             Ok(EditUndo::Skill {
                 index,
@@ -383,6 +409,7 @@ impl Session {
             return Err(UiNotice::new(
                 "gem-choice",
                 "젬 선택 막은 1~10이어야 합니다",
+                NoticeLevel::Error,
             ));
         }
         self.edit_acquisition(|runtime| {
@@ -480,8 +507,11 @@ impl Session {
         let imported = match result {
             Ok(imported) => imported,
             Err(error) => {
-                self.notices
-                    .push(UiNotice::new("pob-import", error.to_string()));
+                self.notices.push(UiNotice::new(
+                    "pob-import",
+                    error.to_string(),
+                    NoticeLevel::Error,
+                ));
                 return false;
             }
         };
@@ -507,6 +537,7 @@ impl Session {
             notices.push(UiNotice::new(
                 "pob-active-set",
                 "활성 스킬 세트를 찾지 못해 첫 세트를 선택했습니다",
+                NoticeLevel::Info,
             ));
         }
         let runtime = RuntimeSlot::restore(
@@ -520,7 +551,8 @@ impl Session {
         let mut runtime = match runtime {
             Ok(runtime) => runtime,
             Err(text) => {
-                self.notices.push(UiNotice::new("pob-import", text));
+                self.notices
+                    .push(UiNotice::new("pob-import", text, NoticeLevel::Error));
                 return false;
             }
         };
@@ -593,6 +625,7 @@ impl Session {
                     self.notices.push(UiNotice::new(
                         "different-character",
                         "다른 캐릭터가 레벨업했습니다",
+                        NoticeLevel::Info,
                     ));
                 }
             }
@@ -684,6 +717,7 @@ impl Session {
                     self.notices.push(UiNotice::new(
                         format!("patch-hotfix:{log}"),
                         "게임과 데이터 팩의 핫픽스 버전이 다릅니다",
+                        NoticeLevel::Info,
                     ));
                 }
                 PatchState::Hotfix(log.to_owned())
@@ -891,7 +925,8 @@ impl Session {
                 ),
             ),
         };
-        self.notices.push(UiNotice::new(key, text));
+        self.notices
+            .push(UiNotice::new(key, text, NoticeLevel::Info));
     }
 }
 

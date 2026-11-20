@@ -203,26 +203,26 @@ fn reload_and_slot_switch_cancel_pending_wheel() {
 }
 
 #[test]
-fn seven_window_visibility_is_complete() {
+fn regex_overlay_visibility_follows_game_foreground() {
     assert_eq!(
-        panel_visibility(false, true, true, true, true, true, true, true, true),
-        [false; 7]
+        panel_visibility(false, true, true, true, true, true, true, true),
+        [false; 6]
     );
     assert_eq!(
-        panel_visibility(true, false, true, true, true, true, true, true, true),
-        [false; 7]
+        panel_visibility(true, false, true, true, true, true, true, true),
+        [false; 6]
     );
     assert_eq!(
-        panel_visibility(true, true, true, true, true, false, false, false, true),
-        [true, true, true, false, false, false, true],
+        panel_visibility(true, true, true, true, false, false, false, true),
+        [true, true, false, false, false, true],
     );
     assert_eq!(
-        panel_visibility(true, true, true, true, true, true, true, false, false),
-        [true, true, true, true, true, false, false],
+        panel_visibility(true, true, true, true, true, true, false, false),
+        [true, true, true, true, false, false],
     );
     assert_eq!(
-        panel_visibility(true, true, true, false, false, false, false, true, false),
-        [true, false, false, false, false, true, false],
+        panel_visibility(true, true, true, false, false, false, true, false),
+        [true, false, false, false, true, false],
     );
 }
 

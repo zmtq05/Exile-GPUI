@@ -70,6 +70,31 @@ pub fn open_overlay<V: 'static + Render>(
     show: bool,
     build: impl FnOnce(&mut Window, &mut Context<V>) -> V,
 ) -> Result<(WindowHandle<V>, Hwnd)> {
+    let (handle, hwnd) = open_hidden_overlay(cx, rect, scale, build)?;
+    // Fixed panels live for the app's lifetime. Dynamic owners instead adopt
+    // synchronously in their coordinator after the App borrow ends.
+    cx.spawn(async move |cx| {
+        if let Err(error) = adopt_overlay(hwnd, mode) {
+            log::error!("adopt({hwnd:?}) failed: {error}");
+            close_overlay(cx, &handle, Some(hwnd));
+            return;
+        }
+        cx.update(|cx| request_place(cx, hwnd, rect));
+        window::flush_deferred();
+        if show {
+            window::show(hwnd);
+        }
+    })
+    .detach();
+    Ok((handle, hwnd))
+}
+
+pub(crate) fn open_hidden_overlay<V: 'static + Render>(
+    cx: &mut App,
+    rect: PhysicalRect,
+    scale: f32,
+    build: impl FnOnce(&mut Window, &mut Context<V>) -> V,
+) -> Result<(WindowHandle<V>, Hwnd)> {
     let logical = to_logical(rect, scale);
     let bounds = Bounds {
         origin: point(px(logical.x), px(logical.y)),
@@ -96,42 +121,30 @@ pub fn open_overlay<V: 'static + Render>(
     let hwnd = match hwnd {
         Some(Ok(hwnd)) => hwnd,
         Some(Err(error)) => {
-            close(cx, &handle, None);
+            close_overlay(cx, &handle, None);
             return Err(error);
         }
         None => bail!("open_window did not build the root view"),
     };
 
-    // `open_overlay`는 `&mut App`을 받으므로 `App` 대여가 호출 스택에 있다. `adopt`·`SetWindowPos`·
-    // `ShowWindow`는 `WM_SIZE` 등을 창 프로시저로 동기로 보내고, 그러면 GPUI의 `on_resize`/`on_moved`가
-    // `RefCell already borrowed`로 버려진다. 그래서 대여가 풀린 뒤 전경 실행기에서 차례로 한다:
-    // adopt → place → flush_deferred → 선택적 show. (`cx.defer`도 `App` 대여 아래에서 돈다.)
-    // `show: false`인 창은 GPUI가 `activate_window`에서만 처음 사각형을 적용한다
-    // (`gpui_windows/src/window.rs:365`, `:812`). 활성화를 부르지 않으므로 처음 보이기 전에 우리가 놓는다.
-    window::place(hwnd, rect);
-    let window_handle = handle;
-    cx.spawn(async move |cx| {
-        if let Err(error) = window::adopt(hwnd, mode) {
-            log::error!("adopt({hwnd:?}) failed: {error}");
-            close(cx, &window_handle, Some(hwnd));
-            return;
-        }
-        if capture::SCREEN_LEVEL {
-            window::exclude_from_capture(hwnd, true).unwrap_or_else(|error| {
-                log::warn!("오버레이 캡처 제외 설정 실패({hwnd:?}): {error}");
-            });
-        }
-        window::flush_deferred();
-        if show {
-            window::show(hwnd);
-        }
-    })
-    .detach();
+    // GPUI applies the initial rect only on its activation path when show is
+    // false. The caller must place the native window before it is shown.
     Ok((handle, hwnd))
 }
 
+/// Apply native overlay styles on the main thread, outside the App borrow.
+pub(crate) fn adopt_overlay(hwnd: Hwnd, mode: WindowMode) -> Result<()> {
+    window::adopt(hwnd, mode)?;
+    if capture::SCREEN_LEVEL {
+        window::exclude_from_capture(hwnd, true).unwrap_or_else(|error| {
+            log::warn!("오버레이 캡처 제외 설정 실패({hwnd:?}): {error}");
+        });
+    }
+    Ok(())
+}
+
 /// 창을 닫고 그 HWND의 미처리 배치 요청을 지운다.
-fn close<C: gpui::AppContext, V: 'static + Render>(
+pub(crate) fn close_overlay<C: gpui::AppContext, V: 'static + Render>(
     cx: &mut C,
     handle: &WindowHandle<V>,
     hwnd: Option<Hwnd>,

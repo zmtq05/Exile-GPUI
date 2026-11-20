@@ -348,25 +348,15 @@ fn readonly_slot_disables_replace_and_delete() {
 #[test]
 fn slot_visibility_requires_attachment_and_foreground() {
     for (attached, foreground, slots_open, expected) in [
-        (false, false, true, [false; 7]),
-        (false, true, true, [false; 7]),
-        (true, false, true, [false; 7]),
-        (
-            true,
-            true,
-            false,
-            [true, true, true, true, true, false, false],
-        ),
-        (
-            true,
-            true,
-            true,
-            [true, true, true, false, false, true, false],
-        ),
+        (false, false, true, [false; 6]),
+        (false, true, true, [false; 6]),
+        (true, false, true, [false; 6]),
+        (true, true, false, [true, true, true, true, false, false]),
+        (true, true, true, [true, true, false, false, true, false]),
     ] {
         assert_eq!(
             panel_visibility(
-                attached, foreground, true, true, true, true, true, slots_open, false
+                attached, foreground, true, true, true, true, slots_open, false
             ),
             expected
         );
@@ -435,10 +425,9 @@ fn closing_slots_cancels_job_and_reservation() {
             false,
             false,
             false,
-            false,
             slots.is_open(),
             false
-        )[5]
+        )[4]
     );
     assert!(!resume.is_canceled());
     slots.close(&mut session);
@@ -583,10 +572,9 @@ fn tray_opens_slots() {
             false,
             false,
             false,
-            false,
             slots.is_open(),
             false
         ),
-        [true, false, false, false, false, true, false]
+        [true, false, false, false, true, false]
     );
 }

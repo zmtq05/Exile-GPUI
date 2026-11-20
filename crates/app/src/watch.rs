@@ -19,7 +19,7 @@ use notify::{RecommendedWatcher, RecursiveMode, Watcher as _};
 
 use crate::{
     omni,
-    session::{Session, UiNotice},
+    session::{NoticeLevel, Session, UiNotice},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -223,12 +223,20 @@ pub(crate) fn apply_guide_reload(
     result: Result<(Guide, Vec<Diagnostic>), Vec<Diagnostic>>,
 ) -> UiNotice {
     let failure = "가이드를 다시 읽지 못해 이전 내용을 유지합니다";
-    let (mut text, diagnostics) = match result {
+    let (mut text, diagnostics, level) = match result {
         Ok((guide, warnings)) => match session.reload_guide(guide) {
-            Ok(()) => ("가이드를 다시 읽었습니다".to_owned(), warnings),
-            Err(error) => (format!("{failure}\n{}", error.text), warnings),
+            Ok(()) => (
+                "가이드를 다시 읽었습니다".to_owned(),
+                warnings,
+                NoticeLevel::Info,
+            ),
+            Err(error) => (
+                format!("{failure}\n{}", error.text),
+                warnings,
+                NoticeLevel::Error,
+            ),
         },
-        Err(errors) => (failure.to_owned(), errors),
+        Err(errors) => (failure.to_owned(), errors, NoticeLevel::Error),
     };
     for diagnostic in &diagnostics {
         log::warn!(
@@ -241,7 +249,7 @@ pub(crate) fn apply_guide_reload(
         text.push_str(&diagnostics_text(&diagnostics));
     }
     log::info!("{text}");
-    UiNotice::new("guide-reload", text)
+    UiNotice::new("guide-reload", text, level)
 }
 
 #[cfg(test)]

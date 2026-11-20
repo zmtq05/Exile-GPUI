@@ -3,7 +3,7 @@ use crate::{
     calibration_store::{LoadedTemplates, load_templates, save_template},
     capture_worker::{CaptureResult, DetectTarget},
     paste::{PasteOutcome, PasteRequest, PasteSelection, WheelSession},
-    session::{Session, UiNotice},
+    session::{NoticeLevel, Session, UiNotice},
     ui::regex_menu::{RegexMenuEvent, RegexMenuState},
 };
 use exile_core::{
@@ -346,6 +346,7 @@ pub fn on_action(
                 return MenuEffect::Notice(UiNotice::new(
                     "universal",
                     "범용 목록이 없습니다. search_strings.toml에 id = \"universal\" 목록을 만드세요",
+                    NoticeLevel::Error,
                 ));
             };
             if list.entries.len() == 1 {
@@ -393,6 +394,7 @@ pub fn invalid_notice(state: &mut MenuState, names: Vec<String>) {
         state.notices.push(UiNotice::new(
             "calibration-invalid",
             format!("다시 보정 필요: {}", names.join(", ")),
+            NoticeLevel::Error,
         ));
     }
 }
@@ -441,6 +443,7 @@ fn hdr_unknown(state: &mut MenuState) -> MenuEffect {
     state.notices.push(UiNotice::new(
         "hdr",
         "HDR 상태를 확인하지 못해 화면 감지를 건너뜁니다",
+        NoticeLevel::Error,
     ));
     open(state, MenuRequest::All)
 }
@@ -463,6 +466,7 @@ pub fn capture_result(
                 return MenuEffect::Notice(UiNotice::new(
                     "search-empty",
                     format!("{}에 항목이 없습니다", list.name),
+                    NoticeLevel::Info,
                 ));
             };
             if usable.next().is_none() {
@@ -474,14 +478,17 @@ pub fn capture_result(
             open(state, MenuRequest::Detected(list_id))
         }
         CaptureResult::NoMatch => {
-            state
-                .notices
-                .push(UiNotice::new("detect-failed", "감지 실패"));
+            state.notices.push(UiNotice::new(
+                "detect-failed",
+                "감지 실패",
+                NoticeLevel::Error,
+            ));
             open(state, MenuRequest::All)
         }
         CaptureResult::Error(error) => MenuEffect::Notice(UiNotice::new(
             "capture-error",
             format!("화면 캡처 실패: {error}"),
+            NoticeLevel::Error,
         )),
         CaptureResult::FullClient(_) => MenuEffect::None,
     }
@@ -509,6 +516,7 @@ pub fn load_search_strings(path: &Path) -> (SearchStrings, Option<UiNotice>) {
                 Some(UiNotice::new(
                     "search_strings",
                     format!("{error}\n내장 기본값을 씁니다"),
+                    NoticeLevel::Error,
                 )),
             )
         }
@@ -531,6 +539,7 @@ pub fn reload_search_strings(path: &Path) -> Result<SearchStrings, UiNotice> {
             UiNotice::new(
                 "search-reload",
                 format!("검색 문자열을 다시 읽지 못해 이전 내용을 유지합니다\n{error}"),
+                NoticeLevel::Error,
             )
         })
 }
@@ -613,6 +622,7 @@ impl PasteState {
             UiNotice::new(
                 "paste",
                 format!("{label}: 250자를 넘습니다({}자)", error.chars),
+                NoticeLevel::Error,
             )
         })
     }
@@ -677,15 +687,18 @@ impl PasteState {
                 if self.wheel.is_none() {
                     self.wheel = Some(snapshot);
                 }
-                Some(UiNotice::new("wheel", text))
+                Some(UiNotice::new("wheel", text, NoticeLevel::Info))
             }
             PasteOutcome::ModifiersHeld { .. } => Some(UiNotice::new(
                 "paste",
                 "수정키가 눌려 있어 붙여넣지 않았습니다",
+                NoticeLevel::Error,
             )),
-            PasteOutcome::Failed { error, .. } => {
-                Some(UiNotice::new("paste", format!("붙여넣기 실패: {error}")))
-            }
+            PasteOutcome::Failed { error, .. } => Some(UiNotice::new(
+                "paste",
+                format!("붙여넣기 실패: {error}"),
+                NoticeLevel::Error,
+            )),
             PasteOutcome::Cancelled { .. } => None,
         }
     }
@@ -700,7 +713,7 @@ mod tests {
         let update = |revision, text: &str| TemplateUpdate {
             revision,
             templates: cache_templates([("vendor".into(), vec![Err(text.into())])].into()),
-            notices: vec![UiNotice::new("template", text)],
+            notices: vec![UiNotice::new("template", text, NoticeLevel::Error)],
         };
         let mut revision = TemplateRevision::default();
         let mut templates = TemplateCache::default();

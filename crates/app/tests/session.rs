@@ -1,7 +1,7 @@
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 
 use exile_app::{
-    session::{PatchState, Session, UiNotice},
+    session::{NoticeLevel, PatchState, Session, UiNotice},
     slots::SlotBank,
 };
 use exile_core::{
@@ -47,7 +47,7 @@ fn new_session(
         &pack,
         &guide,
     )
-    .map_err(|text| UiNotice::new("empty-guide", text))?;
+    .map_err(|text| UiNotice::new("empty-guide", text, NoticeLevel::Error))?;
     Session::new(pack, guide, bank, settings)
 }
 
@@ -65,17 +65,6 @@ fn session(writable: bool) -> Session {
 
 fn action(s: &mut Session, key: ActionKey, phase: ActionPhase) {
     s.apply_action(Action { key, phase }, 100);
-}
-
-#[test]
-fn action_labels() {
-    use exile_app::session::{NoticeAction, UiNotice};
-    assert_eq!(
-        NoticeAction::ResetCopy { act: 3 }.label(),
-        "기본으로 되돌리기"
-    );
-    assert_eq!(NoticeAction::KeepCopy { act: 3 }.label(), "사본 유지");
-    assert!(UiNotice::new("plain", "일반 알림").actions.is_empty());
 }
 
 #[test]

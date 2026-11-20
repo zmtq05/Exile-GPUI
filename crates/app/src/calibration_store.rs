@@ -22,7 +22,7 @@ use exile_core::{
 };
 use image::{ImageFormat, RgbaImage};
 
-use crate::session::UiNotice;
+use crate::session::{NoticeLevel, UiNotice};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Template {
@@ -37,7 +37,13 @@ pub fn load_templates(state_dir: &Path) -> (LoadedTemplates, Vec<UiNotice>) {
     let notices = loaded
         .notices
         .into_iter()
-        .map(|notice| UiNotice::new(notice.file.to_string_lossy().into_owned(), notice.message))
+        .map(|notice| {
+            UiNotice::new(
+                notice.file.to_string_lossy(),
+                notice.message,
+                NoticeLevel::Error,
+            )
+        })
         .collect();
     let templates = loaded
         .value

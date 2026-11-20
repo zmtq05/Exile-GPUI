@@ -11,7 +11,7 @@ use exile_core::{
     state::{Loaded, SlotProgress, SlotState, to_json_bytes, validate_skill_selection},
 };
 
-use crate::session::UiNotice;
+use crate::session::{NoticeLevel, UiNotice};
 
 pub struct RuntimeSlot {
     pub state: SlotState,
@@ -107,12 +107,14 @@ impl SlotBank {
             if !(1..=9).contains(&slot) {
                 return Err("슬롯 번호는 1~9여야 합니다".into());
             }
-            bank.notices.extend(
-                loaded
-                    .notices
-                    .into_iter()
-                    .map(|notice| UiNotice::new(notice.file.to_string_lossy(), notice.message)),
-            );
+            bank.notices
+                .extend(loaded.notices.into_iter().map(|notice| {
+                    UiNotice::new(
+                        notice.file.to_string_lossy(),
+                        notice.message,
+                        NoticeLevel::Error,
+                    )
+                }));
             let pob = saved_pob(&loaded.value, pack, &mut bank.notices);
             let runtime = RuntimeSlot::restore(
                 loaded.value,
@@ -165,7 +167,13 @@ impl SlotBank {
                     !self.entries.contains_key(slot)
                         && !self.lifetimes[usize::from(*slot - 1)].reserved
                 })
-                .ok_or_else(|| UiNotice::new("slots-full", "슬롯 9개가 모두 사용 중입니다"))?
+                .ok_or_else(|| {
+                    UiNotice::new(
+                        "slots-full",
+                        "슬롯 9개가 모두 사용 중입니다",
+                        NoticeLevel::Error,
+                    )
+                })?
         } else {
             if !self.current().writable {
                 return Err(read_only());
@@ -226,7 +234,7 @@ impl SlotBank {
         let runtime = self
             .entries
             .get(&slot)
-            .ok_or_else(|| UiNotice::new("slot-missing", "슬롯이 없습니다"))?;
+            .ok_or_else(|| UiNotice::new("slot-missing", "슬롯이 없습니다", NoticeLevel::Error))?;
         if !runtime.writable {
             return Err(read_only());
         }
@@ -241,7 +249,7 @@ impl SlotBank {
                     guide,
                     &mut self.notices,
                 )
-                .map_err(|text| UiNotice::new("empty-guide", text))?,
+                .map_err(|text| UiNotice::new("empty-guide", text, NoticeLevel::Error))?,
             )
         } else {
             None
@@ -326,6 +334,7 @@ impl RuntimeSlot {
                         "가이드가 바뀌어 {}막 처음으로 옮겼습니다",
                         progress.display.act
                     ),
+                    NoticeLevel::Info,
                 ));
             }
             change.max_changed || change.display_changed
@@ -371,6 +380,7 @@ pub(crate) fn read_only() -> UiNotice {
     UiNotice::new(
         "slot-read-only",
         "읽기 전용 슬롯은 변경하거나 삭제할 수 없습니다",
+        NoticeLevel::Error,
     )
 }
 
@@ -383,7 +393,11 @@ pub(crate) fn saved_pob(
     match pob::parse(&raw.raw, pack) {
         Ok(pob) => Some(pob),
         Err(error) => {
-            notices.push(UiNotice::new("pob-parse", error.to_string()));
+            notices.push(UiNotice::new(
+                "pob-parse",
+                error.to_string(),
+                NoticeLevel::Error,
+            ));
             None
         }
     }
@@ -398,14 +412,14 @@ pub(crate) fn build_plan(
 ) -> Option<BuildPlan> {
     let pob = pob?;
     if let Err(error) = validate_skill_selection(&slot.skill_set_selection, pob) {
-        notices.push(UiNotice::new("pob-selection", error));
+        notices.push(UiNotice::new("pob-selection", error, NoticeLevel::Error));
         return None;
     }
     let build = acquire::plan(slot, pob, pack);
     notices.extend(
         validate_acquire_anchors(guide, &build)
             .into_iter()
-            .map(|message| UiNotice::new("acquire-anchor", message)),
+            .map(|message| UiNotice::new("acquire-anchor", message, NoticeLevel::Error)),
     );
     Some(build)
 }
