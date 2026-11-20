@@ -3,7 +3,7 @@
 ## 문서 위치
 
 - 설계: [docs/designs/exile-gpui.md](docs/designs/exile-gpui.md). Phase 범위는 §13 "Phase별 구성", 끝내는 조건은 "진행 순서" 표에 있다. 아직 구현되지 않은 Phase의 경로·시그니처는 계획이며, 구현 전에 `Cargo.toml`·`Cargo.lock`과 현재 코드부터 대조한다.
-- 계획 `docs/plans/`, Phase 판정 `docs/phaseN-results.md`, 게임 안 점검 `docs/ingame-checklist.md`.
+- 계획 `docs/plans/`, Phase 판정 `docs/phaseN-results.md`, 게임 안 점검 `docs/ingame-checklist.md`, 지난 리뷰 기록 `docs/reviews/`.
 - Rust workspace: `crates/core`·`platform`·`app`·`datapack-build`.
 
 ## GPUI
@@ -15,7 +15,7 @@
 ## 보존
 
 - 요청 없이 커밋·푸시하지 않는다. 제품 코드·의존성·사용자 변경·스테이징 상태를 보존한다.
-- 고치지 않는 원본: `concepts_brief*.md`, `research/`, `Exile-UI/`(AHK 참조본), `KakaoClient*.txt`(실제 게임 로그). 루트의 추적되지 않는 리뷰 보고서·측정 CSV도 소유자가 남긴 파일이다.
+- 고치지 않는 원본: `concepts_brief*.md`, `research/`, `Exile-UI/`(AHK 참조본), `KakaoClient*.txt`(실제 게임 로그), `docs/reviews/`(당시 리뷰 기록). 루트의 추적되지 않는 측정 CSV·도구도 소유자가 남긴 파일이다.
 - 실제 로그 원문·캐릭터명·계정·채팅 내용을 문서·픽스처·커밋에 옮기지 않는다.
 
 ## 검증 기록
