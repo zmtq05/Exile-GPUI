@@ -15,3 +15,11 @@ fn resolves_f4_and_capslock() {
     let q = resolve(&Hotkey::parse("Ctrl+Shift+Q").unwrap()).unwrap();
     assert_eq!((q.vk, q.scan, q.modifiers), (0x51, 0x10, 3));
 }
+
+#[test]
+fn backtick_resolves_to_oem_3_with_modifiers() {
+    let key = resolve(&Hotkey::parse("Ctrl+`").unwrap()).unwrap();
+    assert_eq!(key.vk, 0xC0);
+    assert_ne!(key.scan, 0);
+    assert_eq!(key.modifiers, 1);
+}

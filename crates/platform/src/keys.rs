@@ -1,6 +1,6 @@
 use exile_core::input::ResolvedKey;
 use exile_core::settings::{Hotkey, KeyName};
-use windows::Win32::UI::Input::KeyboardAndMouse::{MAPVK_VK_TO_VSC_EX, MapVirtualKeyW};
+use windows::Win32::UI::Input::KeyboardAndMouse::{MAPVK_VK_TO_VSC_EX, MapVirtualKeyW, VK_OEM_3};
 
 fn virtual_key(key: KeyName) -> Result<u16, String> {
     match key {
@@ -12,6 +12,7 @@ fn virtual_key(key: KeyName) -> Result<u16, String> {
         KeyName::Space => Ok(0x20),
         KeyName::Esc => Ok(0x1B),
         KeyName::Enter => Ok(0x0D),
+        KeyName::Backtick => Ok(VK_OEM_3.0),
         other => Err(format!("지원하지 않는 키: {other:?}")),
     }
 }

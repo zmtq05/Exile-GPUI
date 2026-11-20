@@ -1,5 +1,6 @@
 use exile_core::input::*;
 use exile_core::*;
+use std::path::Path;
 
 fn fake(h: &Hotkey) -> Result<ResolvedKey, String> {
     let scan = match h.key {
@@ -157,4 +158,77 @@ fn omni_conflict_with_guide_prev_reported() {
             second: "omni"
         })
     ));
+}
+
+fn configured_tables(text: &str) -> Result<[Bindings; 3], BindingError> {
+    let settings = Settings::parse(Path::new("settings.toml"), text).unwrap();
+    build_tables(&settings, fake)
+}
+
+#[test]
+fn window_toggles_bind_with_exact_modifiers_in_every_mode() {
+    let tables = configured_tables(
+        r#"[hotkeys]
+universal = "F2"
+toggle_guide = "Ctrl+F2"
+toggle_guide_select = "Shift+F3"
+toggle_settings = "Alt+F4"
+toggle_debug = "Win+CapsLock"
+"#,
+    )
+    .unwrap();
+    for table in &tables {
+        for (scan, modifiers, action) in [
+            (0x3C, Modifiers::CTRL, ActionKey::ToggleGuide),
+            (0x3D, Modifiers::SHIFT, ActionKey::ToggleGuideSelect),
+            (0x3E, Modifiers::ALT, ActionKey::ToggleSettings),
+            (0x3A, Modifiers::WIN, ActionKey::ToggleDebug),
+        ] {
+            assert_eq!(
+                table.get(scan, modifiers),
+                Some(Binding {
+                    action,
+                    consume: true,
+                    kind: BindingKind::PressRelease,
+                })
+            );
+            assert_eq!(
+                table.get(scan, modifiers | Modifiers::CTRL | Modifiers::SHIFT),
+                None
+            );
+        }
+    }
+}
+
+#[test]
+fn missing_and_blank_window_toggles_do_not_bind() {
+    for text in [
+        "",
+        "[hotkeys]\ntoggle_guide = ''\ntoggle_guide_select = ''\ntoggle_settings = ''\ntoggle_debug = ''\n",
+    ] {
+        for table in &configured_tables(text).unwrap() {
+            assert_eq!(table.get(0x3C, 0), None);
+            assert_eq!(table.get(0x3D, Modifiers::SHIFT), None);
+            assert_eq!(table.get(0x3E, Modifiers::ALT), None);
+            assert_eq!(table.get(0x3A, Modifiers::WIN), None);
+        }
+    }
+}
+
+#[test]
+fn window_toggle_conflicts_report_both_settings() {
+    for (text, first, second) in [
+        ("[hotkeys]\ntoggle_guide = 'F3'\n", "guide_prev", "toggle_guide"),
+        (
+            "[hotkeys]\ntoggle_guide_select = 'Ctrl+F2'\ntoggle_settings = 'ctrl+f2'\n",
+            "toggle_guide_select",
+            "toggle_settings",
+        ),
+        ("[hotkeys]\ntoggle_debug = 'Esc'\n", "toggle_debug", "wheel_exit"),
+    ] {
+        assert_eq!(
+            configured_tables(text).err(),
+            Some(BindingError::Conflict { first, second })
+        );
+    }
 }

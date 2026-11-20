@@ -1,6 +1,6 @@
 #![cfg(windows)]
 
-use std::sync::atomic::Ordering;
+use std::{path::Path, sync::atomic::Ordering};
 
 use exile_core::input::OmniProfile::Immediate;
 use exile_core::input::{
@@ -564,4 +564,51 @@ fn reset_cancels_omni_judgment_but_keeps_consuming_held_key() {
     assert_eq!(up.action, None);
     assert_eq!(omni_press(&mut d, index, Mode::Default, profile, 220), None);
     assert_eq!(d.next_deadline(220), Some(420));
+}
+
+#[test]
+fn window_toggles_consume_only_in_game_foreground() {
+    let settings = Settings::parse(
+        Path::new("settings.toml"),
+        r#"[hotkeys]
+toggle_guide = "F7"
+toggle_guide_select = "F8"
+toggle_settings = "F10"
+toggle_debug = "F11"
+"#,
+    )
+    .unwrap();
+    let mut d = Dispatcher::new(build_tables(&settings, keys::resolve).unwrap(), 1000, 200);
+    for (index, key) in [
+        (0x41, ActionKey::ToggleGuide),
+        (0x42, ActionKey::ToggleGuideSelect),
+        (0x44, ActionKey::ToggleSettings),
+        (0x57, ActionKey::ToggleDebug),
+    ] {
+        for (time, (pressed, foreground, consume, phase)) in [
+            (true, false, false, None),
+            (true, true, false, None),
+            (false, true, false, None),
+            (true, true, true, Some(ActionPhase::Press)),
+            (true, true, true, None),
+            (false, false, true, Some(ActionPhase::Release)),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let verdict = d
+                .on_key(
+                    ev(index, pressed, time as u32),
+                    foreground,
+                    Mode::Default,
+                    Immediate,
+                )
+                .unwrap();
+            assert_eq!(
+                (verdict.consume, verdict.action),
+                (consume, phase.map(|phase| Action { key, phase })),
+                "{key:?} at event {time}"
+            );
+        }
+    }
 }

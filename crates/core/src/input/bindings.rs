@@ -92,7 +92,8 @@ pub fn build_tables(
     settings: &Settings,
     resolve: impl Fn(&Hotkey) -> Result<ResolvedKey, String>,
 ) -> Result<[Bindings; 3], BindingError> {
-    let entries = [
+    const COMMON_BINDINGS: usize = 8;
+    let entries: [_; COMMON_BINDINGS] = [
         (
             "guide_prev",
             Some(&settings.hotkeys.guide_prev),
@@ -117,8 +118,32 @@ pub fn build_tables(
             ActionKey::Universal,
             BindingKind::PressRelease,
         ),
+        (
+            "toggle_guide",
+            settings.hotkeys.toggle_guide.as_ref(),
+            ActionKey::ToggleGuide,
+            BindingKind::PressRelease,
+        ),
+        (
+            "toggle_guide_select",
+            settings.hotkeys.toggle_guide_select.as_ref(),
+            ActionKey::ToggleGuideSelect,
+            BindingKind::PressRelease,
+        ),
+        (
+            "toggle_settings",
+            settings.hotkeys.toggle_settings.as_ref(),
+            ActionKey::ToggleSettings,
+            BindingKind::PressRelease,
+        ),
+        (
+            "toggle_debug",
+            settings.hotkeys.toggle_debug.as_ref(),
+            ActionKey::ToggleDebug,
+            BindingKind::PressRelease,
+        ),
     ];
-    let mut placed = [None; 5];
+    let mut placed = [None; COMMON_BINDINGS + 1]; // 휠 종료 키 포함
     let mut placed_len = 0;
     let mut insert =
         |table: &mut Bindings, setting: &'static str, hotkey: &Hotkey, action, kind| {

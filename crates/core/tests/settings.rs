@@ -1,6 +1,9 @@
 use exile_core::settings::*;
 use exile_core::*;
-use std::path::Path;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 #[test]
 fn hotkey_plain_and_case_insensitive() {
@@ -136,4 +139,323 @@ fn invalid_universal_reports_line() {
     )
     .unwrap_err();
     assert_eq!((d.line, d.kind), (2, DiagnosticKind::Parse));
+}
+
+#[test]
+fn missing_ui_fields_use_physical_font_defaults() {
+    let path = Path::new("settings.toml");
+    let legacy_text = "[debug]\npanel = true\n";
+    let settings = Settings::parse(path, legacy_text).unwrap();
+    assert_eq!(
+        settings.ui,
+        Ui {
+            font_family: "Spoqa Han Sans Neo".into(),
+            font_size: 14,
+        }
+    );
+    let settings = Settings::parse(path, "[ui]\nfont_family = 'Malgun Gothic'\n").unwrap();
+    assert_eq!(settings.ui.font_family, "Malgun Gothic");
+    assert_eq!(settings.ui.font_size, 14);
+}
+
+#[test]
+fn font_size_bounds_are_inclusive() {
+    let path = Path::new("settings.toml");
+    for size in [8, 48] {
+        let text = format!("[ui]\nfont_size = {size}\n");
+        assert_eq!(Settings::parse(path, &text).unwrap().ui.font_size, size);
+    }
+    for size in [7, 49] {
+        let text = format!("[ui]\nfont_size = {size}\n");
+        let err = Settings::parse(path, &text).unwrap_err();
+        assert_eq!((err.line, err.kind), (2, DiagnosticKind::Parse));
+    }
+}
+
+struct TestDir(PathBuf);
+
+impl TestDir {
+    fn new(name: &str) -> Self {
+        let path = std::env::temp_dir().join(format!("exile-settings-{name}-{}", std::process::id()));
+        fs::create_dir(&path).unwrap();
+        Self(path)
+    }
+
+    fn file(&self) -> PathBuf {
+        self.0.join("settings.toml")
+    }
+}
+
+impl Drop for TestDir {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.0).unwrap();
+    }
+}
+
+fn custom_ui() -> Ui {
+    Ui {
+        font_family: "Malgun Gothic".into(),
+        font_size: 21,
+    }
+}
+
+#[test]
+fn save_ui_preserves_comments_order_and_other_settings() {
+    let dir = TestDir::new("preserves");
+    let file = dir.file();
+    let before = r#"# 사용자 설정
+[debug] # 진단 설정
+panel = true
+
+[ui] # 화면 설정
+  font_size  =  17 # 물리 px
+# 글꼴 주석
+font_family = "Original" # 글꼴 이름
+
+[hotkeys]
+omni = "`" # 변경하지 않음
+# 마지막 주석
+"#;
+    fs::write(&file, before).unwrap();
+    let ui = custom_ui();
+    save_ui(&file, &ui).unwrap();
+    let saved = fs::read_to_string(&file).unwrap();
+    assert_eq!(
+        saved,
+        before
+            .replace("=  17", "=  21")
+            .replace("\"Original\"", "\"Malgun Gothic\"")
+    );
+    let parsed = Settings::parse(&file, &saved).unwrap();
+    assert_eq!(parsed.ui, ui);
+    assert!(parsed.debug.panel);
+}
+
+#[test]
+fn save_ui_adds_missing_section_without_replacing_legacy_settings() {
+    let dir = TestDir::new("legacy");
+    let file = dir.file();
+    let before = "# 사용자 설정\n[debug]\npanel = true # 표시\n";
+    fs::write(&file, before).unwrap();
+    let ui = custom_ui();
+    save_ui(&file, &ui).unwrap();
+    let saved = fs::read_to_string(&file).unwrap();
+    assert!(saved.starts_with(before));
+    let parsed = Settings::parse(&file, &saved).unwrap();
+    assert_eq!(parsed.ui, ui);
+    assert!(parsed.debug.panel);
+}
+
+#[test]
+fn save_ui_creates_full_default_file_with_selected_font() {
+    let dir = TestDir::new("new");
+    let file = dir.file();
+    let ui = custom_ui();
+    save_ui(&file, &ui).unwrap();
+    let saved = fs::read_to_string(&file).unwrap();
+    assert_eq!(
+        saved,
+        DEFAULT_SETTINGS_TOML
+            .replace("font_family = \"Spoqa Han Sans Neo\"", "font_family = \"Malgun Gothic\"")
+            .replace("font_size = 14", "font_size = 21")
+    );
+    assert_eq!(
+        Settings::parse(&file, &saved).unwrap(),
+        Settings {
+            ui,
+            ..Settings::default()
+        }
+    );
+}
+
+#[test]
+fn save_ui_leaves_unreadable_or_unparseable_file_untouched() {
+    let dir = TestDir::new("errors");
+    let file = dir.file();
+    for before in [
+        &b"# invalid UTF-8: \xFF\n"[..],
+        b"[ui\nfont_size = 17\n",
+        b"ui = 17\n",
+    ] {
+        fs::write(&file, before).unwrap();
+        assert!(save_ui(&file, &custom_ui()).is_err());
+        assert_eq!(fs::read(&file).unwrap(), before);
+    }
+}
+
+#[test]
+fn save_ui_preserves_crlf_and_every_byte_outside_the_two_values() {
+    let dir = TestDir::new("crlf");
+    let file = dir.file();
+    let before = concat!(
+        "# 사용자 설정\r\n",
+        "[ui] # 화면\r\n",
+        "font_family  = \"Original\" # 글꼴\r\n",
+        "# 물리 px\r\n",
+        "font_size = 17 # 크기\r\n",
+        "\r\n",
+        "[debug]\r\n",
+        "panel = true # 표시\r\n",
+    );
+    for before in [before, before.trim_end_matches("\r\n")] {
+        fs::write(&file, before).unwrap();
+        save_ui(&file, &custom_ui()).unwrap();
+        let expected = before
+            .replace("\"Original\"", "\"Malgun Gothic\"")
+            .replace("= 17", "= 21");
+        assert_eq!(fs::read(&file).unwrap(), expected.as_bytes());
+    }
+}
+
+#[test]
+fn save_ui_replaces_only_the_two_values_with_mixed_line_endings() {
+    let dir = TestDir::new("mixed-line-endings");
+    let file = dir.file();
+    let before = concat!(
+        "[ui] # 화면\r\n",
+        "font_size  = 8 # 크기\r\n",
+        "# 글꼴\r\n",
+        "font_family = 'Original'\r\n",
+        "\r\n",
+        "[debug] # 진단\n",
+        "panel = true # 표시\n",
+        "# 파일 끝",
+    );
+    fs::write(&file, before).unwrap();
+    save_ui(&file, &custom_ui()).unwrap();
+    let expected = before
+        .replace("= 8", "= 21")
+        .replace("'Original'", "\"Malgun Gothic\"");
+    assert_eq!(fs::read(&file).unwrap(), expected.as_bytes());
+}
+
+#[test]
+fn save_ui_inserts_only_missing_entries_and_uses_the_adjacent_line_ending() {
+    let dir = TestDir::new("insert");
+    let file = dir.file();
+    let ui = custom_ui();
+    for (before, expected) in [
+        (
+            "[ui] # 화면\r\n[debug]\npanel = true\n",
+            "[ui] # 화면\r\nfont_family = \"Malgun Gothic\"\r\nfont_size = 21\r\n[debug]\npanel = true\n",
+        ),
+        (
+            "[ui]\nfont_family = 'Original' # 글꼴\r\n[debug]\npanel = true\n",
+            "[ui]\nfont_family = \"Malgun Gothic\" # 글꼴\r\nfont_size = 21\r\n[debug]\npanel = true\n",
+        ),
+        (
+            "[debug]\npanel = true\r\n",
+            "[debug]\npanel = true\r\n[ui]\r\nfont_family = \"Malgun Gothic\"\r\nfont_size = 21\r\n",
+        ),
+        (
+            "ui.font_size = 17 # 크기\r\n[debug]\npanel = true\n",
+            "ui.font_size = 21 # 크기\r\nui.font_family = \"Malgun Gothic\"\r\n[debug]\npanel = true\n",
+        ),
+        (
+            "ui = { font_size = 17 } # 화면\r\n[debug]\npanel = true\n",
+            "ui = { font_size = 21, font_family = \"Malgun Gothic\" } # 화면\r\n[debug]\npanel = true\n",
+        ),
+        (
+            "ui = {} # 화면\r\n[debug]\npanel = true\n",
+            "ui = {font_family = \"Malgun Gothic\", font_size = 21} # 화면\r\n[debug]\npanel = true\n",
+        ),
+    ] {
+        fs::write(&file, before).unwrap();
+        save_ui(&file, &ui).unwrap();
+        let saved = fs::read_to_string(&file).unwrap();
+        assert_eq!(saved, expected);
+        assert_eq!(Settings::parse(&file, &saved).unwrap().ui, ui);
+    }
+}
+
+#[test]
+fn save_ui_leaves_settings_with_invalid_hotkey_untouched() {
+    let dir = TestDir::new("invalid-hotkey");
+    let file = dir.file();
+    let before = b"[hotkeys]\nomni = 'F99'\n";
+    fs::write(&file, before).unwrap();
+    assert!(save_ui(&file, &custom_ui()).is_err());
+    assert_eq!(fs::read(&file).unwrap(), before);
+}
+
+#[test]
+fn save_ui_rejects_invalid_font_size_without_creating_or_replacing_settings() {
+    let dir = TestDir::new("invalid-size");
+    let existing = dir.file();
+    let missing = dir.0.join("missing.toml");
+    let before = b"[ui]\nfont_size = 14\n";
+    fs::write(&existing, before).unwrap();
+    for font_size in [7, 49] {
+        let ui = Ui {
+            font_size,
+            ..custom_ui()
+        };
+        assert!(save_ui(&existing, &ui).is_err(), "font size {font_size}");
+        assert_eq!(fs::read(&existing).unwrap(), before);
+        assert!(save_ui(&missing, &ui).is_err(), "font size {font_size}");
+        assert!(!missing.try_exists().unwrap());
+    }
+}
+
+#[test]
+fn backtick_parses_in_any_hotkey_and_uses_keycap_label() {
+    let settings = Settings::parse(
+        Path::new("settings.toml"),
+        "[hotkeys]\nomni = \"`\"\nguide_prev = \"Ctrl+`\"\n",
+    )
+    .unwrap();
+    assert_eq!(settings.hotkeys.omni.key, KeyName::Backtick);
+    assert_eq!(settings.hotkeys.guide_prev.key, KeyName::Backtick);
+    assert_eq!(settings.hotkeys.omni.label(), "`");
+    assert_eq!(settings.hotkeys.guide_prev.label(), "Ctrl+`");
+    for (text, label) in [
+        ("ctrl+f2", "Ctrl+F2"),
+        ("capslock", "CapsLock"),
+        ("win+alt+shift+ctrl+q", "Ctrl+Shift+Alt+Win+Q"),
+        ("alt+0", "Alt+0"),
+    ] {
+        assert_eq!(Hotkey::parse(text).unwrap().label(), label);
+    }
+}
+
+#[test]
+fn window_toggle_keys_are_optional_independently() {
+    let path = Path::new("settings.toml");
+    let toggles = |h: Hotkeys| {
+        [
+            h.toggle_guide,
+            h.toggle_guide_select,
+            h.toggle_settings,
+            h.toggle_debug,
+        ]
+    };
+    for text in [
+        "",
+        DEFAULT_SETTINGS_TOML,
+        "[hotkeys]\ntoggle_guide = ''\ntoggle_guide_select = ''\ntoggle_settings = ''\ntoggle_debug = ''\n",
+    ] {
+        let settings = Settings::parse(path, text).unwrap();
+        assert_eq!(settings.hotkeys.omni.key, KeyName::CapsLock);
+        assert_eq!(toggles(settings.hotkeys), [None; 4]);
+    }
+    let mixed = Settings::parse(
+        path,
+        "[hotkeys]\ntoggle_guide = ''\ntoggle_guide_select = 'Ctrl+F2'\ntoggle_settings = ''\ntoggle_debug = 'Shift+F8'\n",
+    )
+    .unwrap();
+    assert_eq!(
+        toggles(mixed.hotkeys),
+        [
+            None,
+            Some(Hotkey {
+                modifiers: Modifiers(Modifiers::CTRL),
+                key: KeyName::F(2),
+            }),
+            None,
+            Some(Hotkey {
+                modifiers: Modifiers(Modifiers::SHIFT),
+                key: KeyName::F(8),
+            }),
+        ]
+    );
 }

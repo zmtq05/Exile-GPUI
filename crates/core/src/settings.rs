@@ -1,8 +1,16 @@
-use std::path::Path;
+use std::{
+    cmp::Reverse,
+    fmt::Write as _,
+    fs, io,
+    ops::Range,
+    path::Path,
+};
 
 use serde::Deserialize;
 use serde::de::{self, Deserializer};
+use toml_edit::{Document, Item, Table, Value};
 
+use crate::state::store::{StoreError, save_atomic_bytes};
 use crate::{Diagnostic, DiagnosticKind, line_col};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,6 +36,7 @@ pub enum KeyName {
     Space,
     Esc,
     Enter,
+    Backtick,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,12 +74,13 @@ fn modifier_bit(piece: &str) -> Option<u8> {
 }
 
 fn key_name(piece: &str) -> Option<KeyName> {
-    const NAMED: [(&str, KeyName); 5] = [
+    const NAMED: [(&str, KeyName); 6] = [
         ("capslock", KeyName::CapsLock),
         ("tab", KeyName::Tab),
         ("space", KeyName::Space),
         ("esc", KeyName::Esc),
         ("enter", KeyName::Enter),
+        ("`", KeyName::Backtick),
     ];
     if let Some(&(_, k)) = NAMED.iter().find(|(n, _)| piece.eq_ignore_ascii_case(n)) {
         return Some(k);
@@ -122,6 +132,32 @@ impl Hotkey {
             key,
         })
     }
+
+    pub fn label(&self) -> String {
+        let mut label = String::with_capacity("Ctrl+Shift+Alt+Win+CapsLock".len());
+        for (modifier, prefix) in [
+            (Modifiers::CTRL, "Ctrl+"),
+            (Modifiers::SHIFT, "Shift+"),
+            (Modifiers::ALT, "Alt+"),
+            (Modifiers::WIN, "Win+"),
+        ] {
+            if self.modifiers.0 & modifier != 0 {
+                label.push_str(prefix);
+            }
+        }
+        match self.key {
+            KeyName::F(n) => write!(label, "F{n}").unwrap(),
+            KeyName::Letter(c) => label.push(char::from(c)),
+            KeyName::Digit(n) => write!(label, "{n}").unwrap(),
+            KeyName::CapsLock => label.push_str("CapsLock"),
+            KeyName::Tab => label.push_str("Tab"),
+            KeyName::Space => label.push_str("Space"),
+            KeyName::Esc => label.push_str("Esc"),
+            KeyName::Enter => label.push_str("Enter"),
+            KeyName::Backtick => label.push('`'),
+        }
+        label
+    }
 }
 
 impl<'de> Deserialize<'de> for Hotkey {
@@ -171,6 +207,14 @@ pub struct Hotkeys {
     pub game_passive_tree: Hotkey,
     #[serde(deserialize_with = "optional_hotkey")]
     pub universal: Option<Hotkey>,
+    #[serde(deserialize_with = "optional_hotkey")]
+    pub toggle_guide: Option<Hotkey>,
+    #[serde(deserialize_with = "optional_hotkey")]
+    pub toggle_guide_select: Option<Hotkey>,
+    #[serde(deserialize_with = "optional_hotkey")]
+    pub toggle_settings: Option<Hotkey>,
+    #[serde(deserialize_with = "optional_hotkey")]
+    pub toggle_debug: Option<Hotkey>,
 }
 
 impl Default for Hotkeys {
@@ -185,6 +229,10 @@ impl Default for Hotkeys {
             omni: plain(KeyName::CapsLock),
             game_passive_tree: plain(KeyName::Letter(b'P')),
             universal: None,
+            toggle_guide: None,
+            toggle_guide_select: None,
+            toggle_settings: None,
+            toggle_debug: None,
         }
     }
 }
@@ -261,6 +309,38 @@ pub struct Debug {
     pub save_failed_captures: bool,
 }
 
+const FONT_SIZE_RANGE: std::ops::RangeInclusive<u8> = 8..=48;
+
+fn font_size<'de, D: Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
+    let size = u8::deserialize(d)?;
+    if FONT_SIZE_RANGE.contains(&size) {
+        Ok(size)
+    } else {
+        Err(de::Error::custom(format!(
+            "{size}은(는) 허용 범위 {}..={}px 밖입니다",
+            FONT_SIZE_RANGE.start(),
+            FONT_SIZE_RANGE.end()
+        )))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Ui {
+    pub font_family: String,
+    #[serde(deserialize_with = "font_size")]
+    pub font_size: u8,
+}
+
+impl Default for Ui {
+    fn default() -> Self {
+        Self {
+            font_family: "Spoqa Han Sans Neo".into(),
+            font_size: 14,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
@@ -270,6 +350,7 @@ pub struct Settings {
     pub progress: Progress,
     pub capture: Capture,
     pub debug: Debug,
+    pub ui: Ui,
 }
 
 pub const DEFAULT_SETTINGS_TOML: &str = r#"[paths]
@@ -285,6 +366,10 @@ guide_next = "F4"
 omni = "CapsLock"
 game_passive_tree = "P"   # 게임 설정과 같게 맞춘다
 universal = ""           # 범용 목록 키. 비우면 끈다
+toggle_guide = ""
+toggle_guide_select = ""
+toggle_settings = ""
+toggle_debug = ""
 
 [timing]
 long_press_ms = 1000
@@ -303,6 +388,10 @@ tolerance = 15
 panel = false
 force_redraw = false
 save_failed_captures = false
+
+[ui]
+font_family = "Spoqa Han Sans Neo"
+font_size = 14        # 물리 픽셀, 8~48
 "#;
 
 impl Settings {
@@ -321,4 +410,152 @@ impl Settings {
             }
         })
     }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum UiSaveError {
+    #[error("설정 파일을 읽지 못했습니다: {0}")]
+    Read(#[source] io::Error),
+    #[error("설정 파일을 해석하지 못했습니다 ({}행 {}열): {}", .0.line, .0.column, .0.message)]
+    InvalidSettings(Diagnostic),
+    #[error("설정 파일을 해석하지 못했습니다: {0}")]
+    Parse(#[from] toml_edit::TomlError),
+    #[error("설정 파일의 [ui] 절이 표가 아닙니다")]
+    NotATable,
+    #[error("설정 파일의 [ui] 편집 위치를 찾을 수 없습니다")]
+    MissingSpan,
+    #[error(
+        "{0}은(는) 허용 범위 {min}..={max}px 밖입니다",
+        min = FONT_SIZE_RANGE.start(),
+        max = FONT_SIZE_RANGE.end()
+    )]
+    InvalidFontSize(u8),
+    #[error("화면 설정을 저장하지 못했습니다: {0}")]
+    Save(#[from] StoreError),
+}
+
+struct UiEdit {
+    name: &'static str,
+    value: Value,
+    span: Option<Range<usize>>,
+}
+
+// 줄의 내용을 다 지난 뒤 기존 줄 끝을 건드리지 않고 새 줄을 끼워 넣는다.
+fn adjacent_line_end(text: &str, after: usize) -> (usize, &'static str) {
+    let newline_at = |lf: usize| {
+        if text[..lf].ends_with('\r') {
+            "\r\n"
+        } else {
+            "\n"
+        }
+    };
+    if let Some(relative) = text[after..].find('\n') {
+        let lf = after + relative;
+        let newline = newline_at(lf);
+        (lf + 1 - newline.len(), newline)
+    } else {
+        (text.len(), text.rfind('\n').map_or("\n", newline_at))
+    }
+}
+
+fn missing_ui_insert(
+    text: &str,
+    section: Option<&Item>,
+    edits: &[UiEdit],
+    patch: &mut String,
+) -> Result<usize, UiSaveError> {
+    let last_value_end = edits
+        .iter()
+        .filter_map(|edit| edit.span.as_ref().map(|span| span.end))
+        .max();
+    let (at, mut separator, next_separator, key_prefix) = match section {
+        Some(item) if item.is_inline_table() => match last_value_end {
+            Some(end) => (end, ", ", ", ", ""),
+            None => {
+                let start = item.span().ok_or(UiSaveError::MissingSpan)?.start;
+                (start + 1, "", ", ", "")
+            }
+        },
+        Some(item) => {
+            let after = last_value_end
+                .or_else(|| item.span().map(|span| span.end))
+                .ok_or(UiSaveError::MissingSpan)?;
+            let (at, newline) = adjacent_line_end(text, after);
+            let key_prefix = if item.as_table().is_some_and(Table::is_dotted) {
+                "ui."
+            } else {
+                ""
+            };
+            (at, newline, newline, key_prefix)
+        }
+        None => {
+            let (at, newline) = adjacent_line_end(text, text.len());
+            if !text.is_empty() && !text.ends_with('\n') {
+                patch.push_str(newline);
+            }
+            patch.push_str("[ui]");
+            (at, newline, newline, "")
+        }
+    };
+    for edit in edits.iter().filter(|edit| edit.span.is_none()) {
+        write!(patch, "{separator}{key_prefix}{} = {}", edit.name, edit.value).unwrap();
+        separator = next_separator;
+    }
+    if section.is_none() && (text.is_empty() || text.ends_with('\n')) {
+        patch.push_str(next_separator);
+    }
+    Ok(at)
+}
+
+/// 주석이나 다른 설정을 보존하며 화면 설정 두 값만 원자적으로 저장한다.
+pub fn save_ui(path: &Path, ui: &Ui) -> Result<(), UiSaveError> {
+    if !FONT_SIZE_RANGE.contains(&ui.font_size) {
+        return Err(UiSaveError::InvalidFontSize(ui.font_size));
+    }
+    let mut text = match fs::read_to_string(path) {
+        Ok(text) => {
+            Settings::parse(path, &text).map_err(UiSaveError::InvalidSettings)?;
+            text
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => DEFAULT_SETTINGS_TOML.to_owned(),
+        Err(error) => return Err(UiSaveError::Read(error)),
+    };
+    let document = Document::parse(text.as_str())?;
+    let section = document.get("ui");
+    let table = section
+        .map(|item| item.as_table_like().ok_or(UiSaveError::NotATable))
+        .transpose()?;
+    let edit_for = |name, value| {
+        let span = table
+            .and_then(|table| table.get(name))
+            .map(|item| item.span().ok_or(UiSaveError::MissingSpan))
+            .transpose()?;
+        Ok::<_, UiSaveError>(UiEdit { name, value, span })
+    };
+    let mut edits = [
+        edit_for("font_family", Value::from(ui.font_family.as_str()))?,
+        edit_for("font_size", Value::from(i64::from(ui.font_size)))?,
+    ];
+    let mut patch = String::new();
+    let insertion = if edits.iter().any(|edit| edit.span.is_none()) {
+        Some(missing_ui_insert(&text, section, &edits, &mut patch)?)
+    } else {
+        None
+    };
+    drop(document);
+
+    // 뒤에서부터 고쳐 앞쪽 값의 원문 바이트 위치를 그대로 쓴다.
+    if let Some(at) = insertion {
+        text.insert_str(at, &patch);
+    }
+    edits.sort_unstable_by_key(|edit| Reverse(edit.span.as_ref().map(|span| span.start)));
+    for edit in edits {
+        if let Some(span) = edit.span {
+            patch.clear();
+            write!(patch, "{}", edit.value).unwrap();
+            text.replace_range(span, &patch);
+        }
+    }
+    save_atomic_bytes(path, text.as_bytes())?;
+    Ok(())
 }
