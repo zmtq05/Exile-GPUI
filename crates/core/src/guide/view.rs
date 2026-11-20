@@ -1,6 +1,6 @@
 //! 가이드 전체(`Guide`), 파일 읽기, 조건에 맞는 단계 목록.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -9,6 +9,8 @@ use super::conditions::Conditions;
 use super::parse_file;
 use super::schema::{GuideFile, Step};
 use crate::acquire::{AcquireLine, BuildPlan, Source};
+use crate::datapack::AreaEntry;
+use crate::ids::AreaId;
 use crate::{Diagnostic, DiagnosticKind, Severity};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -194,6 +196,58 @@ pub fn validate_acquire_anchors(guide: &Guide, build: &BuildPlan) -> Vec<String>
         }
     }
     diagnostics
+}
+
+/// 구매 줄 하나를 붙일 단계의 뷰 인덱스. 원래 막의 선택은 이월해도 바뀌지 않는다.
+pub fn purchase_marker(
+    view: &[VisibleStep<'_>],
+    build: &BuildPlan,
+    areas: &BTreeMap<AreaId, AreaEntry>,
+    act: u8,
+) -> Option<usize> {
+    let start = view.partition_point(|step| step.act < act);
+    let tail = &view[start..];
+    let act_view = &tail[..tail.partition_point(|step| step.act == act)];
+    if act_view.is_empty() {
+        return None;
+    }
+
+    let mut offers = BTreeSet::new();
+    let mut quests = BTreeSet::new();
+    for candidate in build
+        .gems
+        .values()
+        .flat_map(|gem| gem.purchase_candidates(act))
+    {
+        if let Some(offer) = build.vendor_offers_by_quest.get(&candidate.quest) {
+            offers.insert(offer);
+        } else {
+            quests.insert(&candidate.quest);
+        }
+    }
+    if offers.is_empty() && quests.is_empty() {
+        return None;
+    }
+
+    let anchor = act_view.iter().position(|visible| {
+        let step = visible.step;
+        step.reward_offers.iter().any(|offer| offers.contains(offer))
+            || step
+                .quest
+                .as_ref()
+                .is_some_and(|quest| quests.contains(quest))
+    });
+    Some(start + anchor.unwrap_or_else(|| {
+        let first_town = act_view.iter().position(|visible| {
+            visible
+                .step
+                .target_area
+                .as_ref()
+                .and_then(|area| areas.get(area))
+                .is_some_and(|area| area.is_town)
+        });
+        page(act_view, first_town.unwrap_or(0)).end - 1
+    }))
 }
 
 /// `i`가 든 페이지의 범위. 페이지는 `target_area`가 같은 보이는 단계가 이어진 묶음이고,

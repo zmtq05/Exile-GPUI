@@ -265,3 +265,143 @@ fn no_pob_preserves_old_view() {
         );
     }
 }
+
+#[test]
+fn explicit_icons_override_first_placeholder() {
+    use exile_core::guide::{Icon, line_icons};
+
+    let mut file = act(1);
+    let step = &mut file.sections[0].steps[0];
+    step.refs.extend([
+        ("quest".into(), "quest:a1q1".into()),
+        ("area".into(), "area:1_1_town".into()),
+        ("npc".into(), "npc:Metadata/NPC/Act1/Tarkleigh".into()),
+    ]);
+    for (icons, text, expected) in [
+        (
+            vec![Icon::Waypoint, Icon::Logout, Icon::Dir7, Icon::Dir0],
+            "{boss:을} 처치",
+            &[
+                "icons/waypoint.png",
+                "icons/town.png",
+                "icons/dir_7.png",
+                "icons/dir_0.png",
+            ][..],
+        ),
+        (vec![], "{boss:을} 처치", &["icons/kill.png"]),
+        (vec![], "{quest:을} 완료", &["icons/quest.png"]),
+        (vec![], "➞ {area}, {boss:을} 처치", &["icons/area_move.png"]),
+        (vec![], "{npc}에게 {quest} 완료 보고", &[]),
+        (vec![], "포탈 ➞ {area}", &[]),
+        (vec![], "{missing} {boss}", &[]),
+        (vec![], "그대로 진행", &[]),
+    ] {
+        step.icons = icons;
+        step.text = text.into();
+        let pieces = parse_template(text).unwrap();
+        assert_eq!(
+            line_icons(step, &pieces)
+                .into_iter()
+                .map(|icon| icon.pack_path())
+                .collect::<Vec<_>>(),
+            expected,
+            "{text}",
+        );
+    }
+}
+
+#[test]
+fn purchase_marker_uses_first_anchor_or_town_fallback() {
+    use exile_core::{
+        acquire,
+        datapack::{Classes, VendorReward},
+        guide::{When, purchase_marker},
+        ids::GemId,
+        pob,
+        state::SlotState,
+    };
+
+    let mut pack = DataPack::load(&manifest().join("tests/fixtures/datapack-mini")).unwrap();
+    let pob = pob::parse(
+        r#"<PathOfBuilding><Build className="Witch"/><Skills><SkillSet id="1"><Skill><Gem nameSpec="Fireball"/></Skill></SkillSet></Skills></PathOfBuilding>"#,
+        &pack,
+    )
+    .unwrap();
+    let slot = SlotState {
+        skill_set_selection: vec![true],
+        ..SlotState::default()
+    };
+    let gem = GemId::from("Metadata/Items/Gems/SkillGemFireball");
+    let offer = pack.quest_rewards.offers[&"a1q1".into()].clone();
+    let quest = offer.quest.clone();
+    pack.quest_rewards.offers.clear();
+    pack.quest_rewards.offers.insert(
+        "shop-offer".into(),
+        exile_core::datapack::Offer {
+            choices: Vec::new(),
+            ..offer
+        },
+    );
+    let vendor = |quest, act| VendorReward {
+        gem: gem.clone(),
+        quest,
+        npc: "Metadata/NPC/Act1/Nessa".into(),
+        act,
+        classes: Classes::All,
+    };
+    let conditions = Conditions::default();
+    for carry in [false, true] {
+        let mut file = act(2);
+        let steps = &mut file.sections[0].steps;
+        let mut first = steps[3].clone();
+        first.id = "field-start".into();
+        steps.insert(0, first);
+        let mut second = steps[0].clone();
+        second.id = "field-end".into();
+        steps.insert(1, second);
+        steps[4].reward_offers.push("shop-offer".into());
+        // These non-optional offer steps stay visible even with no currently selected line.
+        steps[5].reward_offers.push("shop-offer".into());
+        let mut guide = Guide::new(vec![act(1), file]);
+
+        let rewards = &mut pack.vendor.as_mut().unwrap().rewards;
+        *rewards = vec![vendor(quest.clone(), 2)];
+        if carry {
+            rewards.push(vendor("early-shop".into(), 1));
+        }
+        let build = acquire::plan(&slot, &pob, &pack);
+        let marker = |guide: &Guide, pack: &DataPack, build: &acquire::BuildPlan| {
+            let view = visible_steps(guide, &conditions, Some(build));
+            purchase_marker(&view, build, &pack.names.areas, 2)
+                .map(|i| view[i].step.id.as_str().to_owned())
+        };
+        assert_eq!(marker(&guide, &pack, &build).as_deref(), Some("a2-003"));
+
+        let steps = &mut guide.files[1].sections[0].steps;
+        steps[4].when = When {
+            league_start: Some(!conditions.league_start),
+            ..When::default()
+        };
+        assert_eq!(marker(&guide, &pack, &build).as_deref(), Some("a2-004"));
+
+        let steps = &mut guide.files[1].sections[0].steps;
+        steps[4].reward_offers.clear();
+        steps[5].reward_offers.clear();
+        steps[5].quest = Some("offerless-shop".into());
+        pack.vendor.as_mut().unwrap().rewards[0].quest = "offerless-shop".into();
+        let build = acquire::plan(&slot, &pob, &pack);
+        assert_eq!(marker(&guide, &pack, &build).as_deref(), Some("a2-004"));
+
+        guide.files[1].sections[0].steps[5].quest = None;
+        assert_eq!(marker(&guide, &pack, &build).as_deref(), Some("a2-002"));
+        let town = "1_2_town".into();
+        pack.names.areas.get_mut(&town).unwrap().is_town = false;
+        assert_eq!(marker(&guide, &pack, &build).as_deref(), Some("field-end"));
+        pack.names.areas.get_mut(&town).unwrap().is_town = true;
+
+        let mut acquired = slot.clone();
+        acquired.acquired.push(gem.clone());
+        let build = acquire::plan(&acquired, &pob, &pack);
+        assert_eq!(marker(&guide, &pack, &build), None);
+    }
+}

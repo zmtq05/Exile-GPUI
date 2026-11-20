@@ -302,7 +302,7 @@ impl RuntimeSlot {
     ) -> Result<Self, String> {
         let build = build_plan(&state, pob.as_ref(), pack, guide, notices);
         let view = visible_steps(guide, &state.conditions, build.as_ref());
-        if view.is_empty() {
+        if view.is_empty() && !Self::can_restore_empty_view(&state, guide, build.as_ref()) {
             return Err("현재 조건에 보이는 가이드 단계가 없습니다".into());
         }
         let mut progress = match &state.progress {
@@ -314,24 +314,55 @@ impl RuntimeSlot {
             },
             None => Progress::start(&view),
         };
-        let change = progress.relocate(&view);
-        if change.notice == Some(ProgressNotice::Relocated) {
-            notices.push(UiNotice::new(
-                "relocated",
-                format!(
-                    "가이드가 바뀌어 {}막 처음으로 옮겼습니다",
-                    progress.display.act
-                ),
-            ));
-        }
+        let dirty = if view.is_empty() {
+            notices.push(UiNotice::empty_acquisition_view());
+            false
+        } else {
+            let change = progress.relocate(&view);
+            if change.notice == Some(ProgressNotice::Relocated) {
+                notices.push(UiNotice::new(
+                    "relocated",
+                    format!(
+                        "가이드가 바뀌어 {}막 처음으로 옮겼습니다",
+                        progress.display.act
+                    ),
+                ));
+            }
+            change.max_changed || change.display_changed
+        };
         Ok(Self {
             state,
             writable,
             pob,
             build,
             progress,
-            dirty: change.max_changed || change.display_changed,
+            dirty,
         })
+    }
+
+    /// A saved route with an acquired reward can legitimately have no steps left to display.
+    pub(crate) fn can_restore_empty_view(
+        state: &SlotState,
+        guide: &Guide,
+        build: Option<&BuildPlan>,
+    ) -> bool {
+        state.progress.is_some()
+            && build
+                .into_iter()
+                .flat_map(|plan| plan.gems.values())
+                .filter(|gem| gem.acquired && !gem.skipped)
+                .flat_map(|gem| &gem.candidates)
+                .filter_map(|candidate| candidate.offer.as_ref())
+                .any(|offer| {
+                    guide
+                        .files
+                        .iter()
+                        .flat_map(|file| &file.sections)
+                        .flat_map(|section| &section.steps)
+                        .any(|step| {
+                            step.reward_offers.contains(offer) && step.when.matches(&state.conditions)
+                        })
+                })
     }
 }
 

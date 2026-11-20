@@ -479,10 +479,196 @@ fn purchase_line_does_not_change_page_or_lookahead_count() {
         3000,
     );
     assert_eq!(s.max_and_display(), ("after".into(), "after".into()));
+    assert_eq!(s.active_state().acquired, [FIREBALL.into()]);
+    assert_eq!(
+        s.active_plan().unwrap().vendor_targets(1),
+        [FREEZING.into(), SURGE.into()]
+    );
     action(&mut s, ActionKey::GuidePrev, ActionPhase::Short);
     assert_eq!(s.displayed().step_id, "reward");
     action(&mut s, ActionKey::GuideNext, ActionPhase::Short);
     assert_eq!(s.displayed().step_id, "after");
+}
+
+fn reward_route(from: &str, last_area: Option<&str>) -> Session {
+    let (mut pack, mut guide, mut slot) = acquisition_fixture();
+    let pack_mut = Arc::make_mut(&mut pack);
+    pack_mut.vendor.as_mut().unwrap().rewards.clear();
+    let offers = &mut pack_mut.quest_rewards.offers;
+    let first = offers[&"a1q1".into()].clone();
+    for (offer_id, gem) in [("middle-offer", FREEZING), ("last-offer", SURGE)] {
+        let mut offer = first.clone();
+        offer.choices[0].gem = gem.into();
+        offers.insert(offer_id.into(), offer);
+    }
+    let steps = &mut guide.files[0].sections[0].steps;
+    steps[2].optional = true;
+    steps[2].reward_offers.push("middle-offer".into());
+    let mut last = steps[2].clone();
+    last.id = "last".into();
+    last.target_area = Some("1_1_3".into());
+    last.reward_offers = vec!["last-offer".into()];
+    steps.push(last);
+    let pos = StepPos {
+        step: from.into(),
+        act: 1,
+    };
+    slot.progress = Some(SlotProgress {
+        max: pos.clone(),
+        display: pos,
+        last_area: last_area.map(AreaId::from),
+    });
+    let mut settings = Settings::default();
+    settings.progress.lookahead_steps = 3;
+    new_session(pack, guide, slot, true, &settings).unwrap()
+}
+
+#[test]
+fn forward_move_marks_only_departed_rewards() {
+    let mut s = reward_route("start", None);
+    action(&mut s, ActionKey::GuideNext, ActionPhase::Short);
+    assert_eq!(s.displayed().step_id, "reward");
+    assert!(s.active_state().acquired.is_empty());
+    action(&mut s, ActionKey::GuideNext, ActionPhase::Short);
+    assert_eq!(s.max_and_display(), ("after".into(), "after".into()));
+    assert_eq!(s.active_state().acquired, [FIREBALL.into()]);
+    assert!(s.active_plan().unwrap().gems[&FIREBALL.into()].acquired);
+    action(&mut s, ActionKey::GuidePrev, ActionPhase::Short);
+    assert_eq!(
+        s.displayed().step_id,
+        "start",
+        "departed optional reward is now hidden"
+    );
+    assert_eq!(s.active_state().acquired, [FIREBALL.into()]);
+
+    for automatic in [false, true] {
+        let mut s = reward_route("reward", (!automatic).then_some("1_1_3"));
+        if automatic {
+            s.apply_log(
+                &LogEvent::AreaGenerated {
+                    level: 4,
+                    area: "1_1_3".into(),
+                },
+                3000,
+            );
+        } else {
+            action(&mut s, ActionKey::GuideNext, ActionPhase::Long);
+        }
+        assert_eq!(s.max_and_display(), ("last".into(), "last".into()));
+        assert_eq!(
+            s.active_state().acquired,
+            [FIREBALL.into(), FREEZING.into()]
+        );
+        let plan = s.active_plan().unwrap();
+        assert!(plan.gems[&FIREBALL.into()].acquired);
+        assert!(plan.gems[&FREEZING.into()].acquired);
+        assert!(!plan.gems[&SURGE.into()].acquired);
+
+        let mut saves = s.take_slot_saves();
+        assert_eq!(saves.len(), 1);
+        let path =
+            std::env::temp_dir().join(format!("exile-session-reward-{}.json", std::process::id()));
+        std::fs::write(&path, saves.remove(0).bytes).unwrap();
+        let saved = load_or_default::<SlotState>(&path).value;
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(saved.acquired, [FIREBALL.into(), FREEZING.into()]);
+        let saved = saved.progress.unwrap();
+        assert_eq!(saved.display.step.as_str(), "last");
+        assert_eq!(saved.max.step.as_str(), "last");
+
+        action(&mut s, ActionKey::GuideNext, ActionPhase::Short);
+        assert!(s.take_slot_saves().is_empty());
+        assert_eq!(
+            s.active_state().acquired,
+            [FIREBALL.into(), FREEZING.into()]
+        );
+    }
+}
+
+#[test]
+fn passed_reward_survives_an_empty_view_and_reopening() {
+    let (mut pack, mut guide, slot) = acquisition_fixture();
+    Arc::make_mut(&mut pack)
+        .vendor
+        .as_mut()
+        .unwrap()
+        .rewards
+        .clear();
+    let steps = &mut guide.files[0].sections[0].steps;
+    steps[2].optional = true;
+    steps[2].reward_offers.push("a1q1".into());
+    steps.remove(0);
+    let settings = Settings::default();
+    let mut s = new_session(pack.clone(), guide.clone(), slot, true, &settings).unwrap();
+
+    assert_eq!(s.displayed().step_id, "reward");
+    action(&mut s, ActionKey::GuideNext, ActionPhase::Short);
+    assert!(s.active_plan().unwrap().gems[&FIREBALL.into()].acquired);
+    assert_eq!(s.displayed().step_id, "after");
+    assert!(s.displayed().lines.is_empty());
+    assert_eq!(s.max_and_display(), ("after".into(), "after".into()));
+    assert!(
+        s.take_notices()
+            .iter()
+            .any(|notice| notice.key == "acquire-update")
+    );
+    let mut saves = s.take_slot_saves();
+    assert_eq!(saves.len(), 1);
+    let path = std::env::temp_dir().join(format!(
+        "exile-session-empty-view-{}.json",
+        std::process::id()
+    ));
+    std::fs::write(&path, saves.remove(0).bytes).unwrap();
+    let saved = load_or_default::<SlotState>(&path).value;
+    std::fs::remove_file(path).unwrap();
+    assert_eq!(saved.acquired, [FIREBALL.into()]);
+    assert_eq!(
+        saved.progress.as_ref().unwrap().display.step.as_str(),
+        "after"
+    );
+
+    let mut reopened = new_session(pack, guide, saved, true, &settings).unwrap();
+    assert!(reopened.active_plan().unwrap().gems[&FIREBALL.into()].acquired);
+    for key in [ActionKey::GuidePrev, ActionKey::GuideNext] {
+        for phase in [ActionPhase::Short, ActionPhase::Long] {
+            action(&mut reopened, key, phase);
+        }
+    }
+    reopened.apply_log(
+        &LogEvent::AreaGenerated {
+            level: 1,
+            area: "1_1_town".into(),
+        },
+        3000,
+    );
+    assert_eq!(reopened.max_and_display(), ("after".into(), "after".into()));
+    assert_eq!(reopened.last_area(), Some(&AreaId::from("1_1_town")));
+    assert!(reopened.displayed().lines.is_empty());
+    assert_eq!(reopened.active_state().acquired, [FIREBALL.into()]);
+}
+
+#[test]
+fn backward_and_unmatched_navigation_do_not_collect_rewards() {
+    let area = |area: &str| LogEvent::AreaGenerated {
+        level: 3,
+        area: area.into(),
+    };
+    let mut s = reward_route("reward", None);
+    action(&mut s, ActionKey::GuideNext, ActionPhase::Long);
+    assert_eq!(s.displayed().step_id, "reward");
+    assert!(s.take_slot_saves().is_empty());
+    s.apply_log(&area("unrelated"), 3000);
+    assert_eq!(s.displayed().step_id, "reward");
+    assert!(s.active_state().acquired.is_empty());
+
+    let mut s = reward_route("last", None);
+    s.apply_log(&area("1_1_2"), 3000);
+    assert_eq!(s.max_and_display(), ("last".into(), "after".into()));
+    action(&mut s, ActionKey::GuidePrev, ActionPhase::Short);
+    assert_eq!(s.displayed().step_id, "reward");
+    action(&mut s, ActionKey::GuidePrev, ActionPhase::Long);
+    assert_eq!(s.displayed().step_id, "start");
+    assert!(s.active_state().acquired.is_empty());
 }
 
 #[test]

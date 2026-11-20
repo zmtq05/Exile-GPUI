@@ -74,3 +74,71 @@ fn only_hangul_syllables_and_digits_have_known_endings() {
         assert_eq!(choose(word, Eul), "을(를)", "{word}");
     }
 }
+
+#[test]
+fn typed_names_keep_color_and_particle_is_plain() {
+    use std::{collections::BTreeMap, path::Path};
+
+    use exile_core::{
+        datapack::{DataPack, GemColor, NameEntry},
+        guide::{SpanKind, parse_template, render, render_spans},
+        ids::GemId,
+    };
+
+    let mut pack =
+        DataPack::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/datapack-mini"))
+            .unwrap();
+    let fireball = GemId::from("Metadata/Items/Gems/SkillGemFireball");
+    pack.gems.get_mut(&fireball).unwrap().color = GemColor::Int;
+    pack.names.gems.insert(
+        "no-color".into(),
+        NameEntry {
+            ko: "무속성 젬".into(),
+            en: "Uncolored Gem".into(),
+        },
+    );
+    let refs = [
+        ("area", "area:1_1_town"),
+        ("quest", "quest:a1q1"),
+        ("npc", "npc:Metadata/NPC/Act1/Tarkleigh"),
+        ("boss", "monster:Metadata/Monsters/ZombieBoss/ZombieBossHillockNormal"),
+        ("fireball", "gem:Metadata/Items/Gems/SkillGemFireball"),
+        ("white", "gem:no-color"),
+        ("bad", "monster:missing"),
+        ("invalid", "not-a-ref"),
+    ]
+    .map(|(key, value)| (key.into(), value.into()));
+    let refs = BTreeMap::from(refs);
+    let pieces = parse_template(
+        "➞ {area} {quest} {npc} {boss:을} {fireball:과} {white} {bad:은} {invalid:을} {absent:이}",
+    )
+    .unwrap();
+    let spans = render_spans(&pieces, &refs, &pack);
+    assert_eq!(
+        spans.iter().map(|s| s.text.as_str()).collect::<String>(),
+        render(&pieces, &refs, &pack.names)
+    );
+    assert_eq!(
+        spans
+            .iter()
+            .filter(|s| s.kind != SpanKind::Plain)
+            .map(|s| s.kind)
+            .collect::<Vec<_>>(),
+        [
+            SpanKind::Area,
+            SpanKind::Quest,
+            SpanKind::Npc,
+            SpanKind::Monster,
+            SpanKind::Gem(GemColor::Int),
+            SpanKind::Gem(GemColor::White),
+        ]
+    );
+    let by_character = spans
+        .iter()
+        .flat_map(|s| s.text.chars().map(|c| (c, s.kind)))
+        .collect::<Vec<_>>();
+    for text in ["을 ", "와 ", " {bad} {invalid} {absent}"] {
+        let expected: Vec<_> = text.chars().map(|c| (c, SpanKind::Plain)).collect();
+        assert!(by_character.windows(expected.len()).any(|w| w == expected));
+    }
+}

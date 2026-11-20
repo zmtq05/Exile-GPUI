@@ -95,6 +95,28 @@ fn fixed_first_act_vendor_names_all_match() {
 }
 
 #[test]
+fn vendor_regex_matches_carry_only_where_it_is_sold() {
+    use exile_core::datapack::{Classes, VendorReward};
+
+    let mut pack = pack();
+    let (slot, pob) = first_set(&pack);
+    let rewards = &mut pack.vendor.as_mut().unwrap().rewards;
+    rewards.retain(|row| row.act != 3);
+    rewards.push(VendorReward {
+        gem: "Metadata/Items/Gems/SkillGemPrecision".into(),
+        quest: "a3q1".into(),
+        npc: "Metadata/NPC/Act3/Clarissa".into(),
+        act: 3,
+        classes: Classes::All,
+    });
+
+    let targets = acquire::plan(&slot, &pob, &pack).vendor_targets(3);
+    let patterns = matchers(&vendor_regex(&targets, &pack).unwrap());
+    assert!(matches(&patterns, "Precision"));
+    assert!(!matches(&patterns, "Shield Charge"));
+}
+
+#[test]
 fn other_datapack_gem_names_never_match() {
     let pack = pack();
     let (slot, pob) = first_set(&pack);

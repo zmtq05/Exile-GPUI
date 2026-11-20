@@ -1,5 +1,6 @@
 pub mod check;
 pub mod conditions;
+pub mod line_icon;
 pub mod particle;
 pub mod placeholder;
 pub mod schema;
@@ -17,14 +18,17 @@ use toml::de::{DeArray, DeTable, DeValue, Deserializer};
 use crate::{Diagnostic, DiagnosticKind, Severity, line_col};
 pub use check::{MAX_PAGE_GUIDE_LINES, check};
 pub use conditions::{Bandit, Conditions, When, all_combinations};
-pub use placeholder::{Particle, Piece, TemplateError, parse_template, render};
+pub use line_icon::{LineIcon, line_icons};
+pub use placeholder::{
+    Particle, Piece, Span, SpanKind, TemplateError, parse_template, render, render_spans,
+};
 pub use schema::{
     GUIDE_FORMAT, GuideFile, GuideMeta, Icon, Section, SourceLocation, SourceMap, Step, StepSource,
 };
 pub use suggest::suggest;
 pub use view::{
-    Guide, VisibleStep, guide_files_in, page, read_guide_files, validate_acquire_anchors,
-    visible_steps,
+    Guide, VisibleStep, guide_files_in, page, purchase_marker, read_guide_files,
+    validate_acquire_anchors, visible_steps,
 };
 
 fn diagnostic(

@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::datapack::Names;
+use crate::datapack::{DataPack, GemColor, Names};
 use crate::ids::TypedRef;
 
 use super::particle::choose;
@@ -44,6 +44,25 @@ pub enum Piece {
         name: String,
         particle: Option<Particle>,
     },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Span {
+    pub text: String,
+    pub kind: SpanKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpanKind {
+    Plain,
+    Muted,
+    Area,
+    Quest,
+    Npc,
+    Monster,
+    Buy,
+    Key,
+    Gem(GemColor),
 }
 
 /// `at`은 문제가 시작되는 바이트 위치(`{` 또는 `}`).
@@ -133,29 +152,61 @@ pub fn parse_template(s: &str) -> Result<Vec<Piece>, TemplateError> {
 /// 대상을 못 찾으면 조사 없이 `{name}`을 그대로 둔다.
 pub fn render(pieces: &[Piece], refs: &BTreeMap<String, String>, names: &Names) -> String {
     let mut out = String::new();
+    write_chunks(pieces, refs, names, |text, _| out.push_str(text));
+    out
+}
+
+/// 해석한 이름만 종류별로 표시한다. 조사·일반 글자·해석 못한 자리표시는 일반색이다.
+pub fn render_spans(pieces: &[Piece], refs: &BTreeMap<String, String>, pack: &DataPack) -> Vec<Span> {
+    let mut out: Vec<Span> = Vec::new();
+    write_chunks(pieces, refs, &pack.names, |text, reference| {
+        let kind = match reference {
+            None => SpanKind::Plain,
+            Some(TypedRef::Area(_)) => SpanKind::Area,
+            Some(TypedRef::Quest(_)) => SpanKind::Quest,
+            Some(TypedRef::Npc(_)) => SpanKind::Npc,
+            Some(TypedRef::Monster(_)) => SpanKind::Monster,
+            Some(TypedRef::Gem(id)) => {
+                SpanKind::Gem(pack.gems.get(id).map_or(GemColor::White, |gem| gem.color))
+            }
+        };
+        if kind == SpanKind::Plain
+            && let Some(last) = out.last_mut().filter(|last| last.kind == kind)
+        {
+            last.text.push_str(text);
+        } else {
+            out.push(Span {
+                text: text.to_owned(),
+                kind,
+            });
+        }
+    });
+    out
+}
+
+fn write_chunks(
+    pieces: &[Piece],
+    refs: &BTreeMap<String, String>,
+    names: &Names,
+    mut write: impl FnMut(&str, Option<&TypedRef>),
+) {
     for piece in pieces {
         match piece {
-            Piece::Text(t) => out.push_str(t),
+            Piece::Text(text) => write(text, None),
             Piece::Slot { name, particle } => {
-                let ko = refs
-                    .get(name)
-                    .and_then(|r| TypedRef::parse(r).ok())
-                    .and_then(|r| names.ko(&r));
-                match ko {
-                    Some(ko) => {
-                        out.push_str(ko);
-                        if let Some(particle) = particle {
-                            out.push_str(choose(ko, *particle));
-                        }
+                if let Some(reference) = refs.get(name).and_then(|r| TypedRef::parse(r).ok())
+                    && let Some(ko) = names.ko(&reference)
+                {
+                    write(ko, Some(&reference));
+                    if let Some(particle) = particle {
+                        write(choose(ko, *particle), None);
                     }
-                    None => {
-                        out.push('{');
-                        out.push_str(name);
-                        out.push('}');
-                    }
+                } else {
+                    write("{", None);
+                    write(name, None);
+                    write("}", None);
                 }
             }
         }
     }
-    out
 }

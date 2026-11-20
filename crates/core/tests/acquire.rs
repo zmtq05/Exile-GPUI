@@ -162,7 +162,14 @@ fn fixed_first_set_matches_human_expected() {
     assert_eq!(build.vendor_targets(1).len(), 5);
     assert_eq!(
         build.vendor_targets(3),
-        [GemId::from("Metadata/Items/Gems/SupportGemOnslaught")]
+        [
+            GemId::from("Metadata/Items/Gems/SkillGemFlameTotem"),
+            GemId::from("Metadata/Items/Gems/SkillGemPrecision"),
+            GemId::from("Metadata/Items/Gems/SkillGemShieldCharge"),
+            GemId::from("Metadata/Items/Gems/SupportGemAddedColdDamage"),
+            GemId::from("Metadata/Items/Gems/SupportGemFasterAttack"),
+            GemId::from("Metadata/Items/Gems/SupportGemOnslaught"),
+        ]
     );
 }
 
@@ -190,6 +197,66 @@ fn earliest_act_then_quest_wins() {
             .source,
         Source::Quest
     );
+}
+
+#[test]
+fn vendor_carry_only_if_sold_in_current_act() {
+    let (mut slot, pob, mut pack) = setup(&[
+        "Acquired",
+        "Carry",
+        "Current",
+        "Future",
+        "NotSold",
+        "Reward",
+        "RewardOnlyHere",
+        "Skip",
+        "Unknown",
+        "WrongClass",
+    ]);
+    for gem in [
+        "Acquired",
+        "Carry",
+        "Future",
+        "NotSold",
+        "Reward",
+        "RewardOnlyHere",
+        "Skip",
+        "WrongClass",
+    ] {
+        vendor(&mut pack, gem, "earlier", 1);
+    }
+    for gem in ["Acquired", "Carry", "Current", "Reward", "Skip"] {
+        vendor(&mut pack, gem, "here", 2);
+    }
+    vendor(&mut pack, "WrongClass", "here", 2);
+    pack.vendor
+        .as_mut()
+        .unwrap()
+        .rewards
+        .last_mut()
+        .unwrap()
+        .classes = Classes::List(vec![ClassId::from("Templar")]);
+    vendor(&mut pack, "Future", "later", 3);
+    quest(&mut pack, "earlier-reward", "earlier", 1, &["Reward"]);
+    quest(&mut pack, "here-reward", "here", 2, &["RewardOnlyHere"]);
+    slot.gem_choices.insert("Future".into(), GemChoice::Act(3));
+    slot.gem_choices.insert("Skip".into(), GemChoice::Skip);
+    slot.acquired.push("Acquired".into());
+
+    let build = acquire::plan(&slot, &pob, &pack);
+    assert_eq!(
+        build.vendor_targets(2),
+        [GemId::from("Carry"), GemId::from("Current")]
+    );
+    assert_eq!(
+        build.gems[&GemId::from("Carry")]
+            .selected
+            .as_ref()
+            .unwrap()
+            .act,
+        1
+    );
+    assert_eq!(build.vendor_targets(3), [GemId::from("Future")]);
 }
 
 #[test]

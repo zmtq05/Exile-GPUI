@@ -3,6 +3,7 @@
 
 use std::{
     collections::{BTreeMap, HashSet},
+    ops::Range,
     sync::Arc,
 };
 
@@ -66,6 +67,10 @@ impl UiNotice {
             actions: Vec::new(),
         }
     }
+
+    pub(crate) fn empty_acquisition_view() -> Self {
+        Self::new("acquire-update", "현재 조건에 보이는 가이드 단계가 없습니다")
+    }
 }
 
 /// 표시 페이지의 한 단계.
@@ -77,7 +82,7 @@ pub struct DisplayedLine {
     pub skipped: bool,
 }
 
-/// 표시 위치가 든 페이지 전체. `step_id`는 페이지 첫 단계다.
+/// 표시 페이지 전체. `step_id`는 페이지 첫 단계, 빈 페이지에서는 저장할 진행 위치다.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DisplayedStep {
     pub act: u8,
@@ -116,7 +121,9 @@ impl Session {
         settings: &Settings,
     ) -> Result<Session, UiNotice> {
         for runtime in bank.entries.values() {
-            if visible_steps(&guide, &runtime.state.conditions, runtime.build.as_ref()).is_empty() {
+            if visible_steps(&guide, &runtime.state.conditions, runtime.build.as_ref()).is_empty()
+                && !RuntimeSlot::can_restore_empty_view(&runtime.state, &guide, runtime.build.as_ref())
+            {
                 return Err(UiNotice::new(
                     "empty-guide",
                     "현재 조건에 보이는 가이드 단계가 없습니다",
@@ -333,10 +340,7 @@ impl Session {
             runtime.state.skill_set_selection = old_selection;
             runtime.state.gem_choices = old_choices;
             runtime.state.acquired = old_acquired;
-            return Err(UiNotice::new(
-                "acquire-update",
-                "현재 조건에 보이는 가이드 단계가 없습니다",
-            ));
+            return Err(UiNotice::empty_acquisition_view());
         }
         let change = runtime.progress.relocate(&view);
         runtime.dirty |= runtime.state.skill_set_selection != old_selection
@@ -421,10 +425,7 @@ impl Session {
         let view = visible_steps(&self.guide, &runtime.state.conditions, build.as_ref());
         if view.is_empty() {
             undo.restore(&mut runtime.state);
-            return Err(UiNotice::new(
-                "acquire-update",
-                "현재 조건에 보이는 가이드 단계가 없습니다",
-            ));
+            return Err(UiNotice::empty_acquisition_view());
         }
         let change = runtime.progress.relocate(&view);
         runtime.build = build;
@@ -539,26 +540,13 @@ impl Session {
         {
             return;
         }
-        let runtime = self.bank.current_mut();
-        let view = visible_steps(
-            &self.guide,
-            &runtime.state.conditions,
-            runtime.build.as_ref(),
-        );
-        let act = Self::display_page(&view, &runtime.progress.display.step)[0].act;
-        let change = match (a.key, a.phase) {
-            (ActionKey::GuideNext, ActionPhase::Short) => runtime.progress.next(&view, now),
-            (ActionKey::GuidePrev, ActionPhase::Short) => runtime.progress.prev(&view, now),
-            (ActionKey::GuideNext, ActionPhase::Long) => runtime.progress.fast_forward(&view),
-            (ActionKey::GuidePrev, ActionPhase::Long) => runtime.progress.reset(&view),
-            _ => return,
-        };
-        if change.display_changed
-            && act != Self::display_page(&view, &runtime.progress.display.step)[0].act
-        {
-            self.advance_view();
-        }
-        self.apply_change(change);
+        self.navigate(|progress, view, _| match (a.key, a.phase) {
+            (ActionKey::GuideNext, ActionPhase::Short) => progress.next(view, now),
+            (ActionKey::GuidePrev, ActionPhase::Short) => progress.prev(view, now),
+            (ActionKey::GuideNext, ActionPhase::Long) => progress.fast_forward(view),
+            (ActionKey::GuidePrev, ActionPhase::Long) => progress.reset(view),
+            _ => unreachable!("guide action was checked above"),
+        });
     }
 
     pub fn apply_log(&mut self, e: &LogEvent, now: u32) {
@@ -570,31 +558,22 @@ impl Session {
                     Some(observed) => observed.0.clone_from(&area.0),
                     None => self.last_observed_area = Some(area.clone()),
                 }
-                let runtime = self.bank.current_mut();
-                if runtime.progress.last_area.as_ref() == Some(area) {
+                if self.last_area() == Some(area) {
                     return;
                 }
-                let view = visible_steps(
-                    &self.guide,
-                    &runtime.state.conditions,
-                    runtime.build.as_ref(),
-                );
-                let act = Self::display_page(&view, &runtime.progress.display.step)[0].act;
-                let change = runtime.progress.on_area(
-                    area,
-                    now,
-                    &view,
-                    &self.pack.names.areas,
-                    self.lookahead,
-                );
-                runtime.dirty = true;
                 self.off_route = None;
-                if change.display_changed
-                    && act != Self::display_page(&view, &runtime.progress.display.step)[0].act
-                {
-                    self.advance_view();
+                let lookahead = self.lookahead;
+                self.navigate(|progress, view, pack| {
+                    progress.on_area(area, now, view, &pack.names.areas, lookahead)
+                });
+                let runtime = self.bank.current_mut();
+                // An empty guide cannot advance, but the observed area still follows the log.
+                match &mut runtime.progress.last_area {
+                    Some(last) if last == area => {}
+                    Some(last) => last.0.clone_from(&area.0),
+                    None => runtime.progress.last_area = Some(area.clone()),
                 }
-                self.apply_change(change);
+                runtime.dirty = true;
             }
             LogEvent::LevelUp { character, .. } => {
                 let runtime = self.bank.current_mut();
@@ -610,6 +589,71 @@ impl Session {
             }
             LogEvent::WebRoot { patch } => self.apply_start_patch(Some(patch)),
         }
+    }
+
+    fn navigate(
+        &mut self,
+        move_progress: impl FnOnce(&mut Progress, &[VisibleStep<'_>], &DataPack) -> ProgressChange,
+    ) {
+        let runtime = self.bank.current_mut();
+        let view = visible_steps(
+            &self.guide,
+            &runtime.state.conditions,
+            runtime.build.as_ref(),
+        );
+        if view.is_empty() {
+            return;
+        }
+        let start = Self::display_range(&view, &runtime.progress.display.step).start;
+        let mut change = move_progress(&mut runtime.progress, &view, &self.pack);
+        if !change.display_changed {
+            self.apply_change(change);
+            return;
+        }
+
+        let destination = Self::display_range(&view, &runtime.progress.display.step).start;
+        let old_act = view[start].act;
+        let mut act = view[destination].act;
+        let acquired = &mut runtime.state.acquired;
+        let previous_len = acquired.len();
+        if destination > start {
+            for line in view[start..destination]
+                .iter()
+                .flat_map(VisibleStep::acquisition_lines)
+                .filter(|line| line.source == Source::Quest)
+            {
+                if !acquired.contains(&line.gem) {
+                    acquired.push(line.gem.clone());
+                }
+            }
+        }
+
+        let plan_changed = acquired.len() != previous_len;
+        if plan_changed {
+            let mut notices = Vec::new();
+            let build = build_plan(
+                &runtime.state,
+                runtime.pob.as_ref(),
+                &self.pack,
+                &self.guide,
+                &mut notices,
+            );
+            let view = visible_steps(&self.guide, &runtime.state.conditions, build.as_ref());
+            if view.is_empty() {
+                notices.push(UiNotice::empty_acquisition_view());
+            } else {
+                let relocation = runtime.progress.relocate(&view);
+                change.max_changed |= relocation.max_changed;
+                change.notice = relocation.notice.or(change.notice);
+                act = view[Self::display_range(&view, &runtime.progress.display.step).start].act;
+            }
+            runtime.build = build;
+            self.notices.extend(notices);
+        }
+        if plan_changed || act != old_act {
+            self.advance_view();
+        }
+        self.apply_change(change);
     }
 
     pub fn apply_start_patch(&mut self, patch: Option<&str>) {
@@ -642,15 +686,15 @@ impl Session {
         };
     }
 
-    fn display_page<'view, 'guide>(
-        view: &'view [VisibleStep<'guide>],
-        step: &StepId,
-    ) -> &'view [VisibleStep<'guide>] {
+    fn display_range(view: &[VisibleStep<'_>], step: &StepId) -> Range<usize> {
+        if view.is_empty() {
+            return 0..0;
+        }
         let i = view
             .iter()
             .position(|visible| visible.step.id == *step)
             .expect("session positions are relocated before use");
-        &view[page(view, i)]
+        page(view, i)
     }
 
     pub(crate) fn displayed_act(&self) -> u8 {
@@ -660,7 +704,8 @@ impl Session {
             &runtime.state.conditions,
             runtime.build.as_ref(),
         );
-        Self::display_page(&view, &runtime.progress.display.step)[0].act
+        view.get(Self::display_range(&view, &runtime.progress.display.step).start)
+            .map_or(runtime.progress.display.act, |visible| visible.act)
     }
 
     pub fn displayed(&self) -> DisplayedStep {
@@ -670,8 +715,8 @@ impl Session {
             &runtime.state.conditions,
             runtime.build.as_ref(),
         );
-        let steps = Self::display_page(&view, &runtime.progress.display.step);
-        let first = &steps[0];
+        let steps = &view[Self::display_range(&view, &runtime.progress.display.step)];
+        let first = steps.first();
         let lines = steps
             .iter()
             .map(|visible| {
@@ -723,14 +768,15 @@ impl Session {
             })
             .collect();
         DisplayedStep {
-            act: first.act,
-            step_id: first.step.id.0.clone(),
+            act: first.map_or(runtime.progress.display.act, |visible| visible.act),
+            step_id: first
+                .map_or(&runtime.progress.display.step, |visible| &visible.step.id)
+                .0
+                .clone(),
             lines,
             recommended_level: steps.iter().find_map(|v| v.step.recommended_level),
             target_area: first
-                .step
-                .target_area
-                .as_ref()
+                .and_then(|visible| visible.step.target_area.as_ref())
                 .and_then(|area| self.pack.names.areas.get(area))
                 .map(|entry| entry.ko.clone()),
         }

@@ -49,6 +49,25 @@ pub struct GemPlan {
     pub acquired: bool,
 }
 
+impl GemPlan {
+    /// The selected purchase in its act, or the vendors that can sell a carried gem now.
+    pub(crate) fn purchase_candidates(&self, act: u8) -> impl Iterator<Item = &Candidate> {
+        let selected = self.selected.as_ref().filter(|candidate| {
+            !self.skipped && !self.acquired && candidate.source == Source::Vendor
+        });
+        let carry = match selected {
+            Some(candidate) if candidate.act < act => self.candidates.as_slice(),
+            _ => &[],
+        };
+        selected
+            .filter(move |candidate| candidate.act == act)
+            .into_iter()
+            .chain(carry.iter().filter(move |candidate| {
+                candidate.source == Source::Vendor && candidate.act == act
+            }))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AcquireLine {
     pub gem: GemId,
@@ -63,21 +82,17 @@ pub struct BuildPlan {
     /// Vendor lines whose quest has no reward offer in the pack; the guide layer
     /// shows them on the first visible step whose `quest` equals the key.
     pub lines_by_quest: BTreeMap<QuestId, Vec<AcquireLine>>,
+    /// First reward offer for each vendor candidate's quest, including later acts.
+    pub vendor_offers_by_quest: BTreeMap<QuestId, OfferId>,
 }
 
 impl BuildPlan {
-    /// Unique, lexically ordered gems to buy in this act, not reward gems.
+    /// Unique, lexically ordered gems to buy in this act, including eligible carryovers.
     /// Missing display anchors do not remove the selected purchase target.
     pub fn vendor_targets(&self, act: u8) -> Vec<GemId> {
         self.gems
             .iter()
-            .filter(|(_, gem)| {
-                !gem.skipped
-                    && !gem.acquired
-                    && gem.selected.as_ref().is_some_and(|candidate| {
-                        candidate.source == Source::Vendor && candidate.act == act
-                    })
-            })
+            .filter(|(_, gem)| gem.purchase_candidates(act).next().is_some())
             .map(|(id, _)| id.clone())
             .collect()
     }
@@ -166,6 +181,13 @@ pub fn plan(slot: &SlotState, pob: &Pob, pack: &DataPack) -> BuildPlan {
                 Classes::List(classes) => classes.contains(&pob.class),
             };
             if allowed {
+                if let Some(&offer) = anchors.get(&reward.quest)
+                    && !build.vendor_offers_by_quest.contains_key(&reward.quest)
+                {
+                    build
+                        .vendor_offers_by_quest
+                        .insert(reward.quest.clone(), offer.clone());
+                }
                 gem.candidates.push(Candidate {
                     source: Source::Vendor,
                     act: reward.act,
