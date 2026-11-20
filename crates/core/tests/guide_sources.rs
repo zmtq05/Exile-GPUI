@@ -460,6 +460,36 @@ fn load_guide_rejects_errors() {
 }
 
 #[test]
+fn user_guide_with_nine_lines_still_loads() {
+    let temp = Temp::new("long-page");
+    let pack = DataPack::load(&fixture("datapack-mini")).unwrap();
+    let text = r#"
+[meta]
+format_version = 1
+act = 1
+datapack_min = "3.29"
+
+[[section]]
+id = "start"
+
+[[section.step]]
+id = "long-page"
+target_area = "1_1_1"
+text = "첫 단계"
+sub = ["a", "b", "c", "d", "e", "f", "g", "h"]
+"#;
+    temp.put("user/act-1.toml", text);
+    temp.put("custom/act-1.toml", text);
+
+    for custom in [false, true] {
+        let (guide, diagnostics) = load_guide(&temp.dirs(custom), &pack).unwrap();
+        assert_eq!(guide.files[0].sections[0].steps[0].sub.len(), 8);
+        assert!(diagnostics.iter().any(|d| d.kind == DiagnosticKind::PageTooLong));
+        assert!(diagnostics.iter().all(|d| d.severity == Severity::Warning));
+    }
+}
+
+#[test]
 fn load_guide_collects_parse_and_check_diagnostics() {
     let temp = Temp::new("all-diagnostics");
     temp.put("custom/act-1.toml", "not valid TOML");

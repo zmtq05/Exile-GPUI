@@ -138,6 +138,65 @@ fn inline_baseline_is_clean() {
 }
 
 #[test]
+fn hidden_boundary_combines_into_nine_lines() {
+    let text = doc(
+        "3.29",
+        &format!(
+            r#"
+target_area = "1_1_3"
+text = "이전 지역"
+
+[[section.step]]
+id = "page-start"
+{OK_BODY}
+sub = ["a", "b", "c"]
+
+[[section.step]]
+id = "boundary"
+target_area = "1_1_3"
+text = "도서관을 건너뛸 때 방문"
+when = {{ library = false }}
+
+[[section.step]]
+id = "return"
+{OK_BODY}
+sub = ["d", "e", "f"]
+
+[[section.step]]
+id = "extra"
+{OK_BODY}
+when = {{ bandit = ["oak"], league_start = false }}
+"#
+        ),
+    );
+
+    let diagnostics = check_inline(&text);
+    assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+    let warning = &diagnostics[0];
+    assert_eq!(warning.kind, DiagnosticKind::PageTooLong);
+    assert_eq!(warning.line, line_containing(&text, "id = \"page-start\""));
+    for detail in [
+        "1_1_1",
+        "page-start",
+        "bandit=Oak",
+        "league_start=false",
+        "library=true",
+        "9줄",
+    ] {
+        assert!(warning.message.contains(detail), "{warning:?}");
+    }
+}
+
+#[test]
+fn eight_lines_are_allowed() {
+    let text = doc(
+        "3.29",
+        &format!("{OK_BODY}\nsub = [\"a\", \"b\", \"c\", \"d\", \"e\", \"f\", \"g\"]\nrecommended_level = 4"),
+    );
+    assert_eq!(check_inline(&text), Vec::new());
+}
+
+#[test]
 fn missing_target_area_unless_passing() {
     let text = doc("3.29", "text = \"t\"");
     let d = check_inline(&text);

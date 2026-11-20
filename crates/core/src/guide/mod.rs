@@ -15,7 +15,7 @@ use toml::Spanned;
 use toml::de::{DeArray, DeTable, DeValue, Deserializer};
 
 use crate::{Diagnostic, DiagnosticKind, Severity, line_col};
-pub use check::check;
+pub use check::{MAX_PAGE_GUIDE_LINES, check};
 pub use conditions::{Bandit, Conditions, When, all_combinations};
 pub use placeholder::{Particle, Piece, TemplateError, parse_template, render};
 pub use schema::{

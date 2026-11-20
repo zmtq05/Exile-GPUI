@@ -6,11 +6,14 @@ use super::conditions::{Conditions, all_combinations};
 use super::placeholder::{Piece, parse_template};
 use super::schema::{GuideFile, Step};
 use super::suggest::suggest;
-use super::view::Guide;
+use super::view::{Guide, page, visible_steps};
 use crate::datapack::{DataPack, Names};
 use crate::ids::{OfferId, TypedRef};
 use crate::patch::PatchVersion;
 use crate::{Diagnostic, DiagnosticKind};
+
+/// 단계와 `sub`만 포함하는 페이지당 가이드 파일 줄 상한.
+pub const MAX_PAGE_GUIDE_LINES: usize = 8;
 
 struct Sink<'a> {
     file: &'a GuideFile,
@@ -204,6 +207,58 @@ fn check_step(sink: &mut Sink<'_>, base: &str, step: &Step, pack: &DataPack) {
     }
 }
 
+fn check_page_lengths(guide: &Guide, combos: &[Conditions], out: &mut Vec<Diagnostic>) {
+    for c in combos {
+        let view = visible_steps(guide, c, None);
+        let mut next = 0;
+        while next < view.len() {
+            let range = page(&view, next);
+            next = range.end;
+            let steps = &view[range];
+            let lines: usize = steps.iter().map(|v| 1 + v.step.sub.len()).sum();
+            if lines <= MAX_PAGE_GUIDE_LINES {
+                continue;
+            }
+
+            let first = &steps[0];
+            let (file, section, step) = guide
+                .files
+                .iter()
+                .filter(|file| file.meta.act == first.act)
+                .find_map(|file| {
+                    file.sections
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, section)| section.id == first.section_id)
+                        .find_map(|(s, section)| {
+                            section
+                                .steps
+                                .iter()
+                                .position(|step| std::ptr::eq(step, first.step))
+                                .map(|t| (file, s, t))
+                        })
+                })
+                .expect("보이는 단계는 같은 가이드의 파일에서 왔습니다");
+            let act = first.act;
+            let id = &first.step.id;
+            let area = first
+                .step
+                .target_area
+                .as_ref()
+                .map_or("없음", |id| id.as_str());
+            Sink { file, out }.push(
+                &format!("section[{section}].step[{step}].id"),
+                DiagnosticKind::PageTooLong,
+                format!(
+                    "{act}막 지역 {area}, 시작 단계 {id}: 가이드 {lines}줄 (최대 {MAX_PAGE_GUIDE_LINES}줄); {}",
+                    describe(c)
+                ),
+                Vec::new(),
+            );
+        }
+    }
+}
+
 /// 규칙 3(`EmptySection`)은 조건 조합마다가 아니라 구간마다 진단 하나를 내고,
 /// 보이는 단계가 없는 조합을 메시지에 모두 적는다(컨트롤러 승인).
 pub fn check(guide: &Guide, pack: &DataPack) -> Vec<Diagnostic> {
@@ -392,6 +447,8 @@ pub fn check(guide: &Guide, pack: &DataPack) -> Vec<Diagnostic> {
             );
         }
     }
+
+    check_page_lengths(guide, &combos, &mut out);
 
     out.sort_by(|a, b| {
         (&a.file, a.line, a.column, a.kind as u8, &a.message).cmp(&(

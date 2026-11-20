@@ -36,11 +36,15 @@ pub enum DiagnosticKind {
     KindMismatch,
     MissingPlaceholder,
     UnknownPlaceholder,
+    PageTooLong,
 }
 
 impl DiagnosticKind {
     pub fn severity(self) -> Severity {
-        Severity::Error
+        match self {
+            Self::PageTooLong => Severity::Warning,
+            _ => Severity::Error,
+        }
     }
 }
 

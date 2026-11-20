@@ -7,7 +7,7 @@ use std::path::Path;
 use anyhow::bail;
 use exile_core::datapack::DataPack;
 use exile_core::guide::{self, Guide, guide_files_in, read_guide_files};
-use exile_core::{Diagnostic, Severity};
+use exile_core::{Diagnostic, DiagnosticKind, Severity};
 
 pub fn print_diagnostics(diagnostics: &[Diagnostic]) {
     for diagnostic in diagnostics {
@@ -40,7 +40,12 @@ pub fn read_checked(pack_dir: &Path, pack: &DataPack) -> anyhow::Result<Guide> {
         print_diagnostics(&diagnostics);
         anyhow::anyhow!("가이드를 읽지 못했습니다")
     })?;
-    let diagnostics = guide::check(&guide, pack);
+    let mut diagnostics = guide::check(&guide, pack);
+    for diagnostic in &mut diagnostics {
+        if diagnostic.kind == DiagnosticKind::PageTooLong {
+            diagnostic.severity = Severity::Error;
+        }
+    }
     print_diagnostics(&diagnostics);
     if diagnostics.iter().any(|d| d.severity == Severity::Error) {
         bail!("가이드 검사에 실패했습니다");
