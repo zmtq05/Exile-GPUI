@@ -55,7 +55,11 @@ impl Render for GuideSelect {
             .min_h_0()
             .overflow_y_scroll()
             .mr(theme.px(12., scale));
-        for row in session.slot_summaries().into_iter().filter(|r| r.occupied) {
+        for row in session
+            .guide_slot_summaries()
+            .into_iter()
+            .filter(|r| r.occupied)
+        {
             let number = row.number;
             list = list.child(
                 theme::selectable(session.active_slot() == number, theme, scale)

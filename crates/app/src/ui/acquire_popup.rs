@@ -332,6 +332,8 @@ impl PopupPosition<'_> {
 pub(crate) struct AcquireWindow {
     handle: WindowHandle<AcquireView>,
     hwnd: Hwnd,
+    hook: Option<std::rc::Weak<exile_platform::hook::HookHandle>>,
+    digits: u8,
     pub generation: u64,
     measured: Rc<Cell<(u32, u32)>>,
     client_width: u32,
@@ -345,9 +347,11 @@ impl AcquireWindow {
         purchase: Rc<Purchase>,
         client: PhysicalRect,
         scale: f32,
+        hook: Option<&Rc<exile_platform::hook::HookHandle>>,
         input: &Rc<dyn Fn(u64, Input)>,
     ) -> anyhow::Result<Self> {
         let generation = purchase.generation;
+        let digits = purchase.rows.len().min(9) as u8;
         let measured = Rc::new(Cell::new((0, 0)));
         let (handle, hwnd) = cx.update(|cx| {
             open_hidden_overlay(
@@ -381,6 +385,8 @@ impl AcquireWindow {
         Ok(Self {
             handle,
             hwnd,
+            hook: hook.map(Rc::downgrade),
+            digits,
             generation,
             measured,
             client_width: client.width,
@@ -412,13 +418,32 @@ impl AcquireWindow {
     pub fn dragging(&self) -> bool {
         self.drag.is_some()
     }
+    fn set_visible(&self, visible: bool) {
+        change_visibility(
+            visible,
+            self.digits,
+            |count| {
+                if let Some(hook) = self.hook.as_ref().and_then(std::rc::Weak::upgrade) {
+                    hook.set_acquire_digits(count, self.generation);
+                }
+            },
+            |visible| {
+                if visible {
+                    window::show(self.hwnd)
+                } else {
+                    window::hide(self.hwnd)
+                }
+            },
+        );
+    }
     pub fn hide(&mut self) {
         self.drag = None;
         if self.placed.take().is_some() {
-            window::hide(self.hwnd);
+            self.set_visible(false);
         }
     }
-    pub fn close(self, cx: &mut AsyncApp) {
+    pub fn close(mut self, cx: &mut AsyncApp) {
+        self.hide();
         close_overlay(cx, &self.handle, Some(self.hwnd));
     }
     /// Return a hit box only after native presentation. Foreground can change while flushing layout.
@@ -453,13 +478,7 @@ impl AcquireWindow {
                 shown = Some(ShownPurchase::present(
                     self.generation,
                     foreground,
-                    |visible| {
-                        if visible {
-                            window::show(self.hwnd);
-                        } else {
-                            window::hide(self.hwnd);
-                        }
-                    },
+                    |visible| self.set_visible(visible),
                 )?);
             }
             self.placed = Some(rect);
@@ -468,9 +487,34 @@ impl AcquireWindow {
     }
 }
 
+fn change_visibility(
+    visible: bool,
+    digits: u8,
+    publish: impl FnOnce(u8),
+    native: impl FnOnce(bool),
+) {
+    publish(if visible { digits } else { 0 });
+    native(visible);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn native_visibility_edges_observe_new_digit_ownership() {
+        let owned = std::cell::Cell::new(0);
+        for visible in [true, false] {
+            change_visibility(
+                visible,
+                3,
+                |count| owned.set(count),
+                |show| {
+                    assert_eq!(show, visible);
+                    assert_eq!(owned.get(), if show { 3 } else { 0 });
+                },
+            );
+        }
+    }
     #[test]
     fn outside_drag_clamps_without_saving_until_release_then_restores() {
         let client = PhysicalRect {

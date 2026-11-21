@@ -335,7 +335,11 @@ impl Render for CharacterSettings {
         } else {
             ButtonKind::Disabled
         };
-        let mut left = column()
+        let mut left = div()
+            .flex()
+            .flex_col()
+            .min_w_0()
+            .flex_shrink_0()
             .gap(theme.px(3., scale))
             .child(
                 row(theme, scale)
@@ -365,23 +369,9 @@ impl Render for CharacterSettings {
             )
             .child({
                 let prepaint = self.rule.clone();
-                let paint = self.rule.clone();
                 canvas(
                     move |bounds, _, _| prepaint.separator.set(Some(bounds)),
-                    move |_, _, window, _| {
-                        // Full content width: from the left column's edge to the right column's.
-                        if let (Some(rule), Some(columns)) =
-                            (paint.separator.get(), paint.columns.get())
-                        {
-                            window.paint_quad(gpui::fill(
-                                Bounds::new(
-                                    gpui::point(columns.left(), rule.top()),
-                                    gpui::size(columns.size.width, rule.size.height),
-                                ),
-                                theme::BORDER,
-                            ));
-                        }
-                    },
+                    |_, _, _, _| (),
                 )
                 .w_full()
                 .h(theme::px(1., scale))
@@ -492,6 +482,7 @@ impl Render for CharacterSettings {
         let view = cx.weak_entity();
         let env = self.env;
         let columns = self.rule.clone();
+        let paint = self.rule.clone();
         if self
             .hold
             .0
@@ -509,12 +500,32 @@ impl Render for CharacterSettings {
                     columns.columns.set(Some(left.union(right)));
                 }
             })
-            .child(left)
+            .child(
+                column()
+                    .min_h_0()
+                    .id("character-controls")
+                    .overflow_y_scroll()
+                    .child(left),
+            )
             .child(right)
             .child(
                 canvas(
                     |_, _, _| (),
                     move |_, _, window, _| {
+                        // Paint outside the left scroll mask, but not above/below its viewport.
+                        if let (Some(rule), Some(columns)) =
+                            (paint.separator.get(), paint.columns.get())
+                            && rule.top() >= columns.top()
+                            && rule.bottom() <= columns.bottom()
+                        {
+                            window.paint_quad(gpui::fill(
+                                Bounds::new(
+                                    gpui::point(columns.left(), rule.top()),
+                                    gpui::size(columns.size.width, rule.size.height),
+                                ),
+                                theme::BORDER,
+                            ));
+                        }
                         window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
                             if phase == gpui::DispatchPhase::Capture {
                                 let _ = view.update(cx, |this, cx| {

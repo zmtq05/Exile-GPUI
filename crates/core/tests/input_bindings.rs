@@ -207,10 +207,22 @@ fn missing_and_blank_window_toggles_do_not_bind() {
         "[hotkeys]\ntoggle_guide = ''\ntoggle_guide_select = ''\ntoggle_settings = ''\ntoggle_debug = ''\n",
     ] {
         for table in &configured_tables(text).unwrap() {
-            assert_eq!(table.get(0x3C, 0), None);
-            assert_eq!(table.get(0x3D, Modifiers::SHIFT), None);
-            assert_eq!(table.get(0x3E, Modifiers::ALT), None);
-            assert_eq!(table.get(0x3A, Modifiers::WIN), None);
+            for scan in 0..512 {
+                for modifiers in 0..16 {
+                    assert!(
+                        !matches!(
+                            table.get(scan, modifiers).map(|binding| binding.action),
+                            Some(
+                                ActionKey::ToggleGuide
+                                    | ActionKey::ToggleGuideSelect
+                                    | ActionKey::ToggleSettings
+                                    | ActionKey::ToggleDebug
+                            )
+                        ),
+                        "scan={scan} modifiers={modifiers}"
+                    );
+                }
+            }
         }
     }
 }

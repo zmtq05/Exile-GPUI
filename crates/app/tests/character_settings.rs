@@ -108,6 +108,30 @@ fn skill_and_tree_lists_are_independent_columns_beside_gems() {
             CharacterEvent::Tree(8, false)
         ]
     ));
+    events.borrow_mut().clear();
+    cx.update(|window, cx| {
+        cx.global_mut::<Theme>().font_size = 48;
+        window.refresh();
+    });
+    cx.simulate_resize(size(px(1000.), px(320.)));
+    cx.simulate_event(gpui::ScrollWheelEvent {
+        position: point(px(120.), px(140.)),
+        delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-20000.))),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+    for selector in ["character-set-8", "character-tree-8"] {
+        let pos = cx.debug_bounds(selector).unwrap().center();
+        assert!((px(0.)..px(320.)).contains(&pos.y), "{selector}: {pos:?}");
+        cx.simulate_click(pos, Modifiers::default());
+    }
+    assert!(matches!(
+        &events.borrow()[..],
+        [
+            CharacterEvent::SkillSet(8, false),
+            CharacterEvent::Tree(8, false)
+        ]
+    ));
 }
 
 mod real_window {

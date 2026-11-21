@@ -222,6 +222,7 @@ impl NoticeQueue {
         }
         placed.retain(|(_, rect)| rect.y + rect.height as i32 <= bottom);
 
+        let mut first_choice = true;
         let mut y = client.y + (f64::from(client.height) * 0.22).round() as i32;
         for entry in self
             .items
@@ -234,8 +235,12 @@ impl NoticeQueue {
             let width = width.min(client.width);
             let height = height.min(client.height);
             if y + height as i32 > bottom {
-                break; // Unshown choices stay queued until there is room.
+                if !first_choice {
+                    break;
+                }
+                y = bottom - height as i32;
             }
+            first_choice = false;
             placed.push((
                 entry.id,
                 PhysicalRect {
@@ -327,9 +332,11 @@ impl NoticeWindows {
         on_choice: &Rc<dyn Fn(ChoiceClick)>,
     ) {
         self.queue.expire(Instant::now());
-        let width = client.map(|(rect, _, _)| rect.width.min(MAX_WIDTH));
+        let viewport = client.map(|(rect, _, _)| (rect.width.min(MAX_WIDTH), rect.height));
         self.windows.retain(|overlay| {
-            if self.queue.get(overlay.id).is_none() || width.is_some_and(|w| w != overlay.width) {
+            if self.queue.get(overlay.id).is_none()
+                || viewport.is_some_and(|size| size != overlay.viewport)
+            {
                 overlay.close(cx);
                 false
             } else {
@@ -426,7 +433,7 @@ struct NoticeWindow {
     id: NoticeId,
     handle: WindowHandle<NoticeView>,
     hwnd: Hwnd,
-    width: u32,
+    viewport: (u32, u32),
     measured: MeasuredSize,
     visible: bool,
     placed: Option<PhysicalRect>,
@@ -447,7 +454,7 @@ impl NoticeWindow {
             entry.id,
             &entry.notice,
             interactive.then(|| Rc::clone(on_choice)),
-            width,
+            (width, client.height),
             Rc::clone(&measured),
         );
         let (handle, hwnd) = cx.update(|cx| {
@@ -475,7 +482,7 @@ impl NoticeWindow {
             id: entry.id,
             handle,
             hwnd,
-            width,
+            viewport: (width, client.height),
             measured,
             visible: false,
             placed: None,
@@ -501,7 +508,7 @@ pub struct NoticeView {
     level: NoticeLevel,
     actions: Vec<NoticeAction>,
     on_choice: Option<Rc<dyn Fn(ChoiceClick)>>,
-    width: u32,
+    viewport: (u32, u32),
     measured: MeasuredSize,
 }
 
@@ -511,7 +518,7 @@ impl NoticeView {
         id: NoticeId,
         notice: &UiNotice,
         on_choice: Option<Rc<dyn Fn(ChoiceClick)>>,
-        width: u32,
+        viewport: (u32, u32),
         measured: MeasuredSize,
     ) -> Self {
         let text = if notice.actions.is_empty() {
@@ -525,7 +532,7 @@ impl NoticeView {
             level: notice.level,
             actions: notice.actions.clone(),
             on_choice,
-            width,
+            viewport,
             measured,
         }
     }
@@ -535,29 +542,41 @@ impl Render for NoticeView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let scale = window.scale_factor();
         let theme = cx.global::<Theme>();
-        let width = theme::px(self.width as f32, scale);
+        let width = theme::px(self.viewport.0 as f32, scale);
         let mut panel = theme::panel(theme, scale)
             .max_w(width)
             .flex_shrink_0()
             .when(self.level == NoticeLevel::Error, |panel| {
                 panel.text_color(gpui::rgb(0xF2C2B8))
-            })
-            .child(self.text.clone());
+            });
         if let Some(on_choice) = &self.on_choice {
             let id = self.id;
-            panel = panel.w(width).child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap(theme.px(theme::GAP, scale))
-                    .children(self.actions.iter().enumerate().map(|(index, &action)| {
-                        let on_choice = Rc::clone(on_choice);
-                        theme::button(action.label(), ButtonKind::Normal, theme, scale)
-                            .id(("notice-action", index))
-                            .debug_selector(move || format!("notice-button:{}", action.label()))
-                            .on_click(move |_, _, _| on_choice(ChoiceClick { id, action }))
-                    })),
-            );
+            panel = panel
+                .w(width)
+                .max_h(theme::px(self.viewport.1 as f32, scale))
+                .child(
+                    div()
+                        .id("notice-body")
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .child(self.text.clone()),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_shrink_0()
+                        .flex_wrap()
+                        .gap(theme.px(theme::GAP, scale))
+                        .children(self.actions.iter().enumerate().map(|(index, &action)| {
+                            let on_choice = Rc::clone(on_choice);
+                            theme::button(action.label(), ButtonKind::Normal, theme, scale)
+                                .id(("notice-action", index))
+                                .debug_selector(move || format!("notice-button:{}", action.label()))
+                                .on_click(move |_, _, _| on_choice(ChoiceClick { id, action }))
+                        })),
+                );
+        } else {
+            panel = panel.child(self.text.clone());
         }
         let measured = Rc::clone(&self.measured);
         // Measure the intrinsic child, not the temporary native viewport (initially hidden or 1×1).

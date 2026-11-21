@@ -43,7 +43,8 @@ impl Focusable for TextInput {
 
 impl TextInput {
     pub fn new(text: impl Into<String>, cx: &mut Context<Self>) -> Self {
-        let content = text.into();
+        let mut content = text.into();
+        content.retain(|ch| !ch.is_control());
         let end = content.len();
         Self {
             focus_handle: cx.focus_handle(),
@@ -69,6 +70,8 @@ impl TextInput {
     /// 내용을 바꾸고 커서를 끝에 둔다. 조합 중인 글자는 버린다.
     pub fn set_text(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
         self.content = text.into();
+        self.content.retain(|ch| !ch.is_control());
+        self.last_layout = None;
         let end = self.content.len();
         self.selected_range = end..end;
         self.selection_reversed = false;
@@ -90,12 +93,14 @@ impl TextInput {
     }
 
     fn move_to(&mut self, offset: usize, cx: &mut Context<Self>) {
+        let offset = self.content.floor_char_boundary(offset);
         self.selected_range = offset..offset;
         self.selection_reversed = false;
         cx.notify();
     }
 
     fn select_to(&mut self, offset: usize, cx: &mut Context<Self>) {
+        let offset = self.content.floor_char_boundary(offset);
         if self.selection_reversed {
             self.selected_range.start = offset;
         } else {
@@ -224,7 +229,7 @@ impl TextInput {
     }
 
     fn offset_to_utf16(&self, offset: usize) -> usize {
-        self.content[..offset.min(self.content.len())]
+        self.content[..self.content.floor_char_boundary(offset)]
             .chars()
             .map(char::len_utf16)
             .sum()
@@ -319,6 +324,7 @@ impl EntityInputHandler for TextInput {
         }
         let new_text = single;
         self.content.replace_range(range.clone(), &new_text);
+        self.last_layout = None;
         let end = range.start + new_text.len();
         self.selected_range = end..end;
         self.selection_reversed = false;
@@ -342,6 +348,7 @@ impl EntityInputHandler for TextInput {
             .unwrap_or_else(|| self.selected_range.clone());
         let new_text = single_line(new_text);
         self.content.replace_range(range.clone(), &new_text);
+        self.last_layout = None;
         self.marked_range =
             (!new_text.is_empty()).then(|| range.start..range.start + new_text.len());
         self.selected_range = match new_selected_range_utf16 {

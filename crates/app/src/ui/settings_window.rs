@@ -125,10 +125,11 @@ impl UiSettings {
     }
 
     pub fn apply(&mut self, ui: Ui, cx: &mut Context<Self>) {
-        cx.set_global(Theme {
-            font_family: ui.font_family.clone().into(),
-            font_size: ui.font_size,
-        });
+        let theme = cx.global_mut::<Theme>();
+        if ui.font_family != self.ui.font_family {
+            theme.font_family = ui.font_family.clone().into();
+        }
+        theme.font_size = ui.font_size;
         // 테마를 직접 관찰하지 않는 창도 새 글자로 다시 그린다. 가이드는 다시 그린 뒤 높이를 다시 잰다.
         cx.refresh_windows();
         self.ui = ui.clone();

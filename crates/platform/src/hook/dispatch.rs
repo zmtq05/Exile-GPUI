@@ -172,6 +172,10 @@ impl Dispatcher {
         self.acquire_digits = (count.min(9), generation);
     }
 
+    pub(super) fn sync_modifiers(&mut self, sides: [u8; 4]) {
+        self.sides = sides;
+    }
+
     fn modifier_bits(&self) -> u8 {
         let mut bits = 0;
         for (slot, sides) in self.sides.iter().enumerate() {

@@ -263,6 +263,11 @@ fn replacing_one_entry_preserves_png_shared_with_another() {
         .push(shared.clone());
     shared.entry.id = "stash".into();
     shared.png.make_ascii_uppercase();
+    let alias = dir.0.join("calibration").join(&shared.png);
+    let same_file = alias.try_exists().unwrap();
+    if !same_file {
+        fs::copy(&shared_png, &alias).unwrap();
+    }
     state.entries.insert("stash".into(), vec![shared]);
     save_atomic(&dir.0.join("calibration.json"), &state).unwrap();
     let newer = Image::new(2, 1, vec![10; 8]).unwrap();
@@ -276,20 +281,16 @@ fn replacing_one_entry_preserves_png_shared_with_another() {
     let mut hdr = entry("vendor");
     hdr.context.hdr = true;
     save_template(&dir.0, hdr, &newer).unwrap();
-    assert!(
-        shared_png.is_file(),
-        "stash still references this PNG on Windows"
-    );
+    assert_eq!(shared_png.exists(), same_file);
+    assert!(alias.is_file());
 
     save_template(&dir.0, entry("stash"), &newer).unwrap();
-    assert!(
-        shared_png.is_file(),
-        "stash HDR context still references this PNG"
-    );
+    assert!(alias.is_file(), "stash HDR still references its filename");
     let mut hdr = entry("stash");
     hdr.context.hdr = true;
     save_template(&dir.0, hdr, &newer).unwrap();
     assert!(!shared_png.exists());
+    assert!(!alias.exists());
 }
 
 #[test]
@@ -301,10 +302,11 @@ fn replacing_one_entry_preserves_non_ascii_png_alias() {
     let directory = dir.0.join("calibration");
     let png = directory.join("É.png");
     fs::rename(directory.join(&old.png), &png).unwrap();
-    assert_eq!(
-        fs::read(directory.join("é.png")).unwrap(),
-        png_bytes(&image())
-    );
+    let alias = directory.join("é.png");
+    let same_file = alias.try_exists().unwrap();
+    if !same_file {
+        fs::copy(&png, &alias).unwrap();
+    }
     old.png = "É.png".into();
     let mut shared = old.clone();
     shared.entry.context.hdr = true;
@@ -314,7 +316,8 @@ fn replacing_one_entry_preserves_non_ascii_png_alias() {
 
     let newer = Image::new(2, 1, vec![10; 8]).unwrap();
     save_template(&dir.0, entry("vendor"), &newer).unwrap();
-    assert_eq!(fs::read(png).unwrap(), png_bytes(&image()));
+    assert_eq!(png.exists(), same_file);
+    assert_eq!(fs::read(alias).unwrap(), png_bytes(&image()));
     let (templates, _) = load_templates(&dir.0);
     let cache = cache_templates(templates);
     let mut hdr = entry("vendor").context;
@@ -513,7 +516,10 @@ fn png_size_mismatch_marks_entry_invalid() {
     state.entries.get_mut("vendor").unwrap()[0].entry.rect.width = 3;
     save_atomic(&dir.0.join("calibration.json"), &state).unwrap();
     let (templates, _) = load_templates(&dir.0);
-    assert!(templates["vendor"][0].is_err());
+    assert_eq!(
+        templates["vendor"][0].as_ref().unwrap_err(),
+        "PNG 크기와 보정 영역 크기가 다릅니다"
+    );
 }
 
 #[test]
@@ -540,7 +546,10 @@ fn invalid_rect_marks_only_its_entry_invalid() {
         };
         save_atomic(&dir.0.join("calibration.json"), &state).unwrap();
         let (templates, notices) = load_templates(&dir.0);
-        assert!(templates["vendor"][0].is_err());
+        assert_eq!(
+            templates["vendor"][0].as_ref().unwrap_err(),
+            "보정 영역은 클라이언트 내부의 양수 크기여야 합니다"
+        );
         assert!(templates["stash"][0].is_ok());
         assert!(notices.is_empty());
     }

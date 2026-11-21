@@ -8,5 +8,6 @@ pub mod convert_route;
 pub mod exceptions;
 pub mod pack;
 pub mod replay;
+mod staging;
 pub mod tables;
 pub mod wiki;

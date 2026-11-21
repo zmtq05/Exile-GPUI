@@ -82,6 +82,31 @@ fn copy_game(staging: &Path, output: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// A v1 table without `color` is readable by the app but cannot be published as v2.
+fn require_gem_colors(path: &Path) -> anyhow::Result<()> {
+    use serde::de::{Deserializer as _, IgnoredAny, MapAccess, Visitor};
+    #[derive(Deserialize)]
+    struct Gem {
+        #[serde(rename = "color")]
+        _color: exile_core::datapack::GemColor,
+    }
+    struct Table;
+    impl<'de> Visitor<'de> for Table {
+        type Value = ();
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a gem table with explicit colors")
+        }
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
+            while map.next_entry::<IgnoredAny, Gem>()?.is_some() {}
+            Ok(())
+        }
+    }
+    let file = std::io::BufReader::new(fs::File::open(path)?);
+    serde_json::Deserializer::from_reader(file)
+        .deserialize_map(Table)
+        .with_context(|| format!("{}: 형식 2 젬 color 검사 실패", path.display()))
+}
+
 fn copy_assets(staging: &Path, output: &Path) -> anyhow::Result<()> {
     let incomplete = staging.join(assets::INCOMPLETE_FILE);
     match fs::symlink_metadata(&incomplete) {
@@ -279,6 +304,7 @@ fn git_revision(repo: &Path) -> String {
 /// 기존 배포 폴더와 zip은 먼저 지운다. 실패한 포장은 둘 다 남기지 않는다.
 /// staging에서 game/, 필수 아이콘·글꼴 및 검증한 선택적 vendor 자료를 가져온다.
 pub fn run(build_dir: &Path, repo: &Path, cfg: &BuildConfig) -> anyhow::Result<PathBuf> {
+    let _lock = crate::staging::Lock::acquire(&build_dir.join("pack-staging").join(&cfg.patch))?;
     let dist = repo.join("dist");
     fs::create_dir_all(&dist)?;
     let name = format!("exile-gpui-data-{}", cfg.patch);
@@ -317,6 +343,7 @@ fn build(
     )?)?;
     let staging = build_dir.join("pack-staging").join(&cfg.patch);
     copy_game(&staging, output)?;
+    require_gem_colors(&output.join("game/gems.json"))?;
     copy_assets(&staging, output)?;
     let wiki_fetched_at = copy_vendor(&staging, output)?;
     fs::create_dir_all(output.join("guide"))?;

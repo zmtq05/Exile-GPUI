@@ -153,6 +153,7 @@ fn restore_startup_session(
             saved: app_state,
             guide_open: true,
             debug_open: settings.debug.panel,
+            tray_calibration: false,
         },
         session,
     ))
@@ -343,6 +344,7 @@ struct RuntimeAppState {
     saved: Loaded<AppState>,
     guide_open: bool,
     debug_open: bool,
+    tray_calibration: bool,
 }
 
 impl RuntimeAppState {
@@ -378,6 +380,13 @@ impl RuntimeAppState {
                 }
             }
             return Some(event);
+        }
+        if self.tray_calibration && attached && foreground() {
+            self.tray_calibration = false;
+            return Some(MenuInput::Ui {
+                event: SearchMenuEvent::Calibrate,
+                generation: epoch.current(),
+            });
         }
         None
     }
@@ -608,7 +617,12 @@ fn guide_select_input(
                     phase: ActionPhase::Press,
                 }),
             ..
-        } if session.on_coast() => true,
+        } if session
+            .last_area_for_omni()
+            .is_some_and(|area| area.as_str() == "1_1_1") =>
+        {
+            true
+        }
         MenuInput::CoastEntered => false,
         MenuInput::Ui {
             event: SearchMenuEvent::GuideSelect,
@@ -1147,7 +1161,7 @@ impl SettingsHost for NativeSettings<'_> {
         // 사각형으로 크기를 바꾸므로(고정 `gpui_windows/src/events.rs` `handle_dpi_changed_msg`)
         // 옮긴 모니터에서 한 번 더 맞춘다.
         for _ in 0..2 {
-            window::place(hwnd, rect);
+            self.cx.update(|cx| request_place(cx, hwnd, rect));
             window::flush_deferred();
         }
         Ok(OpenSettings {
@@ -1244,7 +1258,9 @@ fn restore_hook_profile(session: &Session, hook: &dyn OmniProfileSink) {
 fn connect_hook<H: OmniProfileSink>(
     created: std::io::Result<(H, async_channel::Receiver<HookEvent>)>,
     session: &Session,
+    debug: &mut DebugState,
 ) -> std::io::Result<(H, async_channel::Receiver<HookEvent>)> {
+    debug.key_start_error = created.as_ref().err().map(ToString::to_string);
     let (hook, rx) = created?;
     restore_hook_profile(session, &hook);
     Ok((hook, rx))
@@ -1887,12 +1903,13 @@ fn start(
                         }
                     }
                     TrayCommand::Calibrate => {
-                        if !slots.borrow().is_open() {
-                            // 전체 목록의 `화면 보정`과 같은 진입점이다. 대상 목록이 먼저 열리고 화면은 대상을 고른 뒤에만 잡는다.
-                            let _ = menu_tx.try_send(MenuInput::Ui {
-                                event: SearchMenuEvent::Calibrate,
-                                generation: foreground_epoch.current(),
-                            });
+                        if attached.is_none() {
+                            windows.notices.push(calibration_notice(
+                                "게임에 연결된 뒤 보정할 수 있습니다",
+                                NoticeLevel::Error,
+                            ));
+                        } else if !slots.borrow().is_open() {
+                            app_state.tray_calibration = true;
                         }
                     }
                     TrayCommand::ToggleDebug => {
@@ -2041,11 +2058,13 @@ fn start(
                 windows.notices.publish(notice);
             }
             let now = Instant::now();
+            let mut refresh_targets = now >= next_check;
             if attached.is_some() && now >= next_check {
                 next_check = now + Duration::from_millis(250);
                 let current = attached.as_mut().expect("attached");
                 if !game::is_alive(&current.game) {
                     windows.hide();
+                    app_state.tray_calibration = false;
                     windows.notices.hide();
                     shown = [false; 6];
                     worker.set_foreground(false);
@@ -2078,6 +2097,7 @@ fn start(
                     model.update(cx, |model, cx| {
                         model.debug.game_foreground = false;
                         model.debug.stats = None;
+                        model.debug.key_start_error = None;
                         cx.notify();
                     });
                     log::info!("game detached; waiting");
@@ -2152,8 +2172,9 @@ fn start(
                                 tables,
                                 &settings.timing,
                             );
-                            let connected = model
-                                .read_with(cx, |model, _| connect_hook(created, &model.session));
+                            let connected = model.update(cx, |model, _| {
+                                connect_hook(created, &model.session, &mut model.debug)
+                            });
                             match connected {
                                 Ok((hook, rx)) => {
                                     hook.set_debug(app_state.debug_open);
@@ -2265,7 +2286,12 @@ fn start(
                     &menu_rx,
                     attached.is_some(),
                     &foreground_epoch,
-                    || model.read_with(cx, |model, _| model.debug.game_foreground),
+                    || {
+                        model.read_with(cx, |model, _| model.debug.game_foreground)
+                            && attached
+                                .as_ref()
+                                .is_some_and(|a| game::foreground_pid() == Some(a.game.pid))
+                    },
                     hook.map(|hook| hook as &dyn DebugRecording),
                 ) else {
                     break;
@@ -2391,6 +2417,7 @@ fn start(
                         continue;
                     }
                     MenuInput::TemplatesReloaded(update) => {
+                        refresh_targets = true;
                         for notice in template_revision.apply(update, &mut templates) {
                             windows.notices.push(notice);
                         }
@@ -2413,7 +2440,6 @@ fn start(
                         calibrate.update(cx, |view, cx| view.end_drag(cx));
                         if let Some(popup) = &mut acquire_window {
                             if let Some(hook) = hook {
-                                hook.set_acquire_digits(0, 0);
                                 hook.set_acquire_rect(None);
                             }
                             popup.hide();
@@ -2667,6 +2693,7 @@ fn start(
                                     format!("{name} 보정을 저장했습니다"),
                                     NoticeLevel::Info,
                                 ));
+                                refresh_targets = true;
                                 for notice in template_revision.apply(update, &mut templates) {
                                     windows.notices.push(notice);
                                 }
@@ -2731,6 +2758,11 @@ fn start(
                                             });
                                             calibrate.update(cx, |view, cx| {
                                                 view.set_image(image, &target, cx)
+                                            });
+                                            model.update(cx, |model, cx| {
+                                                if model.debug.record_context(context.ok()) {
+                                                    cx.notify();
+                                                }
                                             });
                                             calibration_context = Some(captured);
                                             calibration_id = id;
@@ -2798,17 +2830,18 @@ fn start(
                 match effect {
                     MenuEffect::Open(request) => {
                         let current = attached.as_ref().expect("연결");
-                        let context = (request == omni::MenuRequest::CalibrationTargets)
-                            .then(|| attached_context(current));
+                        let context = if request == omni::MenuRequest::CalibrationTargets {
+                            refresh_targets = false;
+                            attached_context(current).ok()
+                        } else {
+                            None
+                        };
                         let rows = rows_for(&request, &search, &|id| {
-                            context
-                                .as_ref()
-                                .and_then(|context| context.as_ref().ok())
-                                .is_some_and(|context| {
-                                    templates.calibration_need(id, context)
-                                        != omni::CalibrationNeed::Ready
-                                })
+                            templates.needs_calibration(id, context.as_ref())
                         });
+                        if context.is_some() {
+                            menu_state.last_context = context;
+                        }
                         let height = window_height(
                             &rows,
                             cx.update(|cx| cx.global::<theme::Theme>().font_size),
@@ -2866,10 +2899,30 @@ fn start(
                 }
                 // 감지 결과가 반영된 이 순간의 시각을 붙여 디버그 패널의 값으로 옮긴다.
                 let outcome = menu_state.take_detect_outcome();
-                let context = menu_state.last_context.clone();
+                let context = menu_state.last_context.take();
+                if context.is_some() || outcome.is_some() {
+                    let at_ms_of_day = outcome
+                        .as_ref()
+                        .map_or(0, |_| exile_platform::keys::local_ms_of_day());
+                    model.update(cx, |model, cx| {
+                        if model.debug.record_detect(context, outcome, at_ms_of_day) {
+                            cx.notify();
+                        }
+                    });
+                }
+            }
+            if refresh_targets
+                && menu_state.open == Some(omni::MenuRequest::CalibrationTargets)
+                && let Some(current) = &attached
+            {
+                let context = attached_context(current).ok();
+                menu.update(cx, |view, cx| {
+                    if view.refresh_calibration(&templates, context.as_ref()) {
+                        cx.notify();
+                    }
+                });
                 model.update(cx, |model, cx| {
-                    let at_ms_of_day = exile_platform::keys::local_ms_of_day();
-                    if model.debug.record_detect(context, outcome, at_ms_of_day) {
+                    if model.debug.record_context(context) {
                         cx.notify();
                     }
                 });
@@ -2897,6 +2950,7 @@ fn start(
                         purchase,
                         current.rect,
                         current.scale,
+                        current.hook.as_ref(),
                         &acquire_input,
                     ) {
                         Ok(window) => acquire_window = Some(window),
@@ -2993,12 +3047,6 @@ fn start(
                 None
             };
             if let Some(hook) = attached.as_ref().and_then(|a| a.hook.as_ref()) {
-                let (count, id) = paste_state
-                    .popup
-                    .as_ref()
-                    .filter(|_| popup_input.is_some())
-                    .map_or((0, 0), |p| (p.rows.len().min(9) as u8, p.generation));
-                hook.set_acquire_digits(count, id);
                 hook.set_acquire_rect(popup_input);
             }
             if desired[4]
@@ -3170,7 +3218,12 @@ mod tests {
 
     fn connect_recording_hook(session: &Session) -> RecordingHook {
         let (_tx, rx) = async_channel::unbounded();
-        let (hook, _) = connect_hook(Ok((RecordingHook::default(), rx)), session).unwrap();
+        let (hook, _) = connect_hook(
+            Ok((RecordingHook::default(), rx)),
+            session,
+            &mut DebugState::default(),
+        )
+        .unwrap();
         hook
     }
 
@@ -3253,6 +3306,26 @@ mod tests {
             &mut menu,
             &mut paste
         ));
+    }
+
+    #[test]
+    fn saved_coast_routes_omni_before_the_first_log() {
+        let mut session = reconnect_session(slot_with_saved_area("1_1_1"));
+        let mut slots = SlotOverlay::default();
+        assert!(guide_select_input(
+            &MenuInput::Hook {
+                event: HookEvent::Action(Action {
+                    key: ActionKey::Omni,
+                    phase: ActionPhase::Press
+                }),
+                generation: 1,
+            },
+            &mut slots,
+            &mut session,
+            &mut MenuState::default(),
+            &mut PasteState::default()
+        ));
+        assert!(slots.is_open());
     }
 
     #[test]
@@ -3491,6 +3564,66 @@ mod tests {
     }
 
     #[test]
+    fn tray_calibration_outlives_foreground_loss_in_either_order() {
+        for request_first in [false, true] {
+            let (tx, rx) = async_channel::unbounded();
+            let epoch = omni::ForegroundEpoch::default();
+            let mut state = RuntimeAppState {
+                saved: Loaded {
+                    value: AppState::default(),
+                    writable: false,
+                    notices: vec![],
+                },
+                guide_open: true,
+                debug_open: false,
+                tray_calibration: false,
+            };
+            if request_first {
+                state.tray_calibration = true;
+            }
+            epoch.foreground(false);
+            tx.try_send(MenuInput::Hook {
+                event: HookEvent::Foreground(false),
+                generation: epoch.current(),
+            })
+            .unwrap();
+            assert!(matches!(
+                state.next_menu_input(&rx, true, &epoch, || false, None),
+                Some(MenuInput::Hook { .. })
+            ));
+            if !request_first {
+                state.tray_calibration = true;
+            }
+            assert!(
+                state
+                    .next_menu_input(&rx, true, &epoch, || false, None)
+                    .is_none()
+            );
+            assert!(
+                matches!(state.next_menu_input(&rx, true, &epoch, || true, None),
+                Some(MenuInput::Ui { event: SearchMenuEvent::Calibrate, generation }) if generation == epoch.current())
+            );
+            assert!(
+                state
+                    .next_menu_input(&rx, true, &epoch, || true, None)
+                    .is_none()
+            );
+        }
+    }
+
+    #[test]
+    fn first_keyboard_install_failure_reaches_debug_state_without_a_handle() {
+        let session = reconnect_session(slot_with_saved_area("1_1_1"));
+        let mut debug = DebugState::default();
+        let failure = std::io::Error::from_raw_os_error(1428);
+        assert!(connect_hook::<RecordingHook>(Err(failure), &session, &mut debug).is_err());
+        assert!(debug.key_start_error.as_deref().unwrap().contains("1428"));
+        let (_, rx) = async_channel::unbounded();
+        connect_hook(Ok((RecordingHook::default(), rx)), &session, &mut debug).unwrap();
+        assert!(debug.key_start_error.is_none());
+    }
+
+    #[test]
     fn toggle_debug_shares_tray_state() {
         let (menus, menu_rx) = async_channel::unbounded();
         let epoch = omni::ForegroundEpoch::default();
@@ -3502,6 +3635,7 @@ mod tests {
             },
             guide_open: true,
             debug_open: false,
+            tray_calibration: false,
         };
         let hook = RecordingDebug::default();
         let hook_log = || hook.0.borrow().clone();
@@ -3771,6 +3905,7 @@ mod tests {
             },
             guide_open: true,
             debug_open: false,
+            tray_calibration: false,
         };
         let mut door = SettingsDoor::default();
         let mut host = RecordingSettings::default();

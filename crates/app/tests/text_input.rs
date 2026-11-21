@@ -86,6 +86,23 @@ fn utf16_composition_roundtrips_with_korean_and_surrogates() {
 }
 
 #[test]
+fn ime_geometry_is_unavailable_between_text_change_and_paint() {
+    let (input, cx) = open("abcd");
+    let bounds = gpui::Bounds::default();
+    input.update_in(cx, |input, window, cx| {
+        assert!(input.bounds_for_range(1..2, bounds, window, cx).is_some());
+        input.replace_text_in_range(Some(0..4), "한글", window, cx);
+        assert!(input.bounds_for_range(1..2, bounds, window, cx).is_none());
+        assert_eq!(
+            input.character_index_for_point(bounds.origin, window, cx),
+            None
+        );
+        input.replace_text_in_range(Some(0..1), "", window, cx);
+        assert_eq!(input.text(), "글");
+    });
+}
+
+#[test]
 fn backspace_and_delete_remove_whole_characters() {
     let (input, cx) = open("a😀가");
     cx.simulate_keystrokes("backspace");

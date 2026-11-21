@@ -66,6 +66,11 @@ impl Repo {
             &fixtures.join("datapack-mini/game"),
             &root.join("build/pack-staging/3.29.3.4/game"),
         );
+        // These packaging/provenance fixtures use the large guide's game IDs, in v2 schema.
+        let gems = root.join("build/pack-staging/3.29.3.4/game/gems.json");
+        let table: exile_core::datapack::Gems =
+            serde_json::from_slice(&fs::read(&gems).unwrap()).unwrap();
+        fs::write(gems, serde_json::to_vec(&table).unwrap()).unwrap();
         copy_dir(&fixtures.join("guide/valid"), &root.join("guide"));
         let license = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../tools/extract/vendor/exile-leveling/LICENSE");

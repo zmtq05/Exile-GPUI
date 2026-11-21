@@ -125,7 +125,7 @@ UI 개편에서 아래를 없앴다. 계획·옛 보고서·Phase 4 기록에 �
 **v1의 글자 입력은 일반 설정 창의 한 줄 입력 칸(`ui/text_input.rs`의 `TextInput`) 하나뿐이다.** 게임 중 오버레이에는 입력 칸이 없다. Phase 6의 경로·단축키 입력도 이 칸을 쓴다.
 
 - **API 확인:** [`EntityInputHandler`][input-api]와 예제 [`input.rs`][input-example]를 바탕으로 paint에서 `Window::handle_input`에 `ElementInputHandler`를 등록한다. 글자는 입력 처리기(WM_CHAR·IME)로만 들어온다. [입력 계약][input-api]의 UTF-16 선택·조합 범위와 Rust 문자열의 UTF-8 인덱스를 구분해 변환한다.
-- **권장:** 오래 유지할 `FocusHandle`을 뷰에 보관한다([탭 이동 예제][tab-example]). 열 때 글꼴 입력 칸에 포커스를 준다. 키 누름은 편집 키(Backspace, Delete, ←, →, Shift 선택, Home, End, Ctrl+A, Enter)만 처리하고 IME 조합 중에는 모두 IME에 맡기며, `Enter`는 조합이 끝났을 때만 제출이다. 한 줄 칸이므로 제어 문자는 넣지 않는다.
+- **권장:** 오래 유지할 `FocusHandle`을 뷰에 보관한다([탭 이동 예제][tab-example]). 설정 창에서 `화면` 항목을 고르면 글꼴 입력 칸에 포커스를 준다. 키 누름은 편집 키(Backspace, Delete, ←, →, Shift 선택, Home, End, Ctrl+A, Enter)만 처리하고 IME 조합 중에는 모두 IME에 맡긴다. `Enter`는 조합이 끝났을 때만 제출이다. 한 줄 칸은 초기값·교체·입력 모두에서 제어 문자를 제거한다.
 - **피할 것:** keydown을 문자로 이어 붙이는 것으로 IME를 대신하지 않는다. 예제의 `cx.activate(true)` 같은 창 활성화는 옮기지 않는다(§4.2). 한글 글꼴 표시를 한글 조합 입력 확인으로 해석하지 않는다.
 - **검증 범위:** [`tests/text_input.rs`](../crates/app/tests/text_input.rs)는 GPUI 시험 플랫폼에서 조합 시작·확정·취소와 `Enter` 규칙을 시뮬레이션한다. **실제 Windows 한국어 IME의 조합·확정/취소·선택/삭제·후보창 위치·포커스 전환은 [미검증]이며** 소유자가 [UI 개편 점검](ingame-checklist.md#ui-개편-소유자-점검)에서 본다. Windows 새 일반 창의 활성화·IME·전경 보존을 자동 시험으로 판정하지 않는다. `toggle_settings`를 Enter·Esc·Space로 지정하면 IME 조합 중에도 설정 창이 먼저 닫힌다.
 
@@ -162,7 +162,7 @@ UI 개편에서 아래를 없앴다. 계획·옛 보고서·Phase 4 기록에 �
 - **권장 — 받아오기와 해석을 분리:** 앱이 [`ReqwestClient`][reqwest-ua]를 만들고 [`App::set_http_client`][app]로 등록한다. UA는 소유자 결정대로 `Exile-GPUI/<버전>`만 쓴다. 네트워크 요청은 링크 입력에만 쓰며, base64·압축·XML 해석은 백그라운드에서 실행한다. 기존 슬롯의 저장 원문을 재해석할 때는 요청하지 않는다.
 - **권장 — 요청과 본문을 함께 제한:** [`get(..., false)`][http-get]으로 리다이렉트를 끄고, `AsyncBody`를 2MiB+1바이트까지만 읽어 초과를 판정한다. 요청 전송부터 본문 읽기까지 하나의 future로 묶어 [10초 타이머][http-timer]와 경주시킨다. 타이머는 부하로 늦게 완료될 수 있고, 그 뒤의 파싱 시간까지 제한하지는 않는다.
 - **피할 것 — 취소를 확대 해석:** 타이머가 이기면 대기 중인 future를 버린다. 고정 [`ReqwestClient::send`][reqwest-cancel]의 abort-on-drop은 응답을 얻는 요청 작업의 핸들에 적용된다. 후속 본문 읽기는 스트림을 버리는 경계이며 같은 abort 핸들의 보장을 받는다고 설명하지 않는다.
-- **권장 — 화면 수명과 저장 대상 고정:** 대상 슬롯·epoch·요청을 토큰으로 고정하고, 슬롯별 `Task` 소유자가 같은 슬롯의 이전 작업을 교체한다. 확정 편집·닫기·연결 끊김·종료는 취소하지만 Alt+Tab 숨김은 취소하지 않는다. 슬롯 선택만 바뀌었다고 다른 슬롯의 유효한 결과를 버리지 않고 적용 시점에 토큰을 검사한다.
+- **권장 — 화면 수명과 저장 대상 고정:** 슬롯·epoch·요청을 토큰으로 고정하고 슬롯별 `Task` 소유자가 같은 슬롯의 이전 작업을 교체한다. 같은 슬롯의 확정 편집이나 보상 획득은 이전 토큰을 무효화한다. 창을 닫으면 그 창에서 시작한 작업을, 종료 때는 모든 작업을 취소한다. 게임 분리 때는 가이드 선택 창 작업만 취소하고 일반 설정 창의 가져오기는 유지한다. Alt+Tab이나 다른 슬롯 선택만으로는 유효한 요청을 취소하지 않는다. 적용 시점에도 토큰을 검사한다.
 - **검증:** 가짜 `HttpClient`와 GPUI 테스트 디스패처의 수동 타이머로 실패와 시간·크기 경계를 재현한다. 승인 링크의 정상 가져오기는 Phase 4 필수 소유자 점검에 포함되지만, 실제 404·네트워크 끊김·10초/2MiB 경계는 [선택 점검](ingame-checklist.md#선택-점검)에서 [미검증]이다.
 
 ## 5. GPUI와 컴포넌트 라이브러리의 경계
@@ -196,7 +196,7 @@ UI 개편에서 아래를 없앴다. 계획·옛 보고서·Phase 4 기록에 �
 ## 7. 발견한 불일치와 복사하면 안 되는 부분
 
 - **설계 서명과 실제 서명:** 설계 파일 목록의 `open_overlay(...) -> WindowHandle`는 의사 코드다. 실제 프로젝트 함수는 `Result<(WindowHandle<V>, Hwnd)>`를 반환하고, 업스트림 `App::open_window`의 반환형은 `Result<WindowHandle<V>>`다.
-- **동적으로 열고 닫는 창의 수명:** 고정 패널(가이드·디버그·검색 목록·보정·가이드 선택)은 [`overlay.rs`](../crates/app/src/overlay.rs)의 `open_overlay`가 앱 수명 동안 닫지 않는다는 전제로 `cx.spawn(...).detach()`가 raw `hwnd`를 캡처한다. 알림 창(`NoticeWindows`)과 획득함 팝업(`AcquireWindow`)은 `open_hidden_overlay`와 `close_overlay`로 필요할 때 열고 닫으며, 창 열기·`adopt` 실패 재시도와 세대 검증은 해당 모듈에 있다. 새 동적 창에 `open_overlay` 패턴을 그대로 복사하지 않고, 파괴 시 작업 취소나 창 세대 검증을 둔다.
+- **동적으로 열고 닫는 창의 수명:** 고정 패널(가이드·디버그·검색 목록·보정·가이드 선택)의 [`open_overlay`](../crates/app/src/overlay.rs)는 앱 수명 동안 닫지 않는다는 전제로 `cx.spawn(...).detach()`가 raw `hwnd`를 캡처한다. 알림 창(`NoticeWindows`)과 획득함 팝업(`AcquireWindow`)은 `open_hidden_overlay`·`close_overlay`를 쓴다. 알림은 열기·`adopt` 실패 후 재시도하지만 획득함은 그 구매 요청을 실패 처리하고 오류를 알린다. 새 구매 입력은 새 요청이다. 새 동적 창에는 고정 창 패턴 대신 파괴 시 작업 취소나 창 세대 검증을 둔다.
 - **Oracle 숨김 순서:** 설계는 축소 후 숨김을 기술하지만 [Oracle의 `sync_window`][oracle-app]에는 숨김 후 축소 경로가 있다. 창 정책을 변경할 때는 최종 상태뿐 아니라 그 순서에서 발생하는 동기 메시지와 재진입을 확인한다.
 - **Oracle의 서브클래싱:** [Oracle의 `Win32Overlay::wrap`][oracle-win32]에는 이전 프로시저를 맵에 넣고 교체 결과를 확인하지 않는 경로가 있다. 이 패턴을 복사하지 말고 설치 실패 시 원상 복구, 다른 서브클래스와의 공존, 파괴 후 예약 작업의 핸들 수명을 검토한다.
 

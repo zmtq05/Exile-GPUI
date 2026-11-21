@@ -176,6 +176,16 @@ impl TemplateCache {
         self.0.get(id).is_some_and(|entries| !entries.is_empty())
     }
 
+    pub(crate) fn needs_calibration(&self, id: &str, context: Option<&CaptureContext>) -> bool {
+        match context {
+            Some(context) => self.calibration_need(id, context) != CalibrationNeed::Ready,
+            None => !self
+                .0
+                .get(id)
+                .is_some_and(|entries| entries.iter().any(Result::is_ok)),
+        }
+    }
+
     /// 보정 대상 목록의 `필요` 표시를 위한 판정. 표시는 하나지만 원인은 따로 구분한다.
     pub fn calibration_need(&self, id: &str, context: &CaptureContext) -> CalibrationNeed {
         let entries = match self.0.get(id) {
@@ -924,7 +934,8 @@ impl PasteState {
 
     fn request(&mut self, snapshot: WheelSession, text: String) -> PasteRequest {
         self.popup = None;
-        self.next_id += 1;
+        // The hook publishes this generation alongside the row count in one 64-bit word.
+        self.next_id = (self.next_id + 1) & (u64::MAX >> 4);
         let id = self.next_id;
         let label = snapshot.selection.label.clone();
         self.pending = Some(Pending {

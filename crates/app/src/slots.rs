@@ -363,19 +363,25 @@ impl RuntimeSlot {
         })
     }
 
-    /// A saved route with an acquired reward can legitimately have no steps left to display.
+    /// Acquired rewards and purchases can exhaust the last optional offer in a saved route.
     pub(crate) fn can_restore_empty_view(
         state: &SlotState,
         guide: &Guide,
         build: Option<&BuildPlan>,
     ) -> bool {
+        let Some(plan) = build else { return false };
         state.progress.is_some()
-            && build
-                .into_iter()
-                .flat_map(|plan| plan.gems.values())
+            && plan
+                .gems
+                .values()
                 .filter(|gem| gem.acquired && !gem.skipped)
                 .flat_map(|gem| &gem.candidates)
-                .filter_map(|candidate| candidate.offer.as_ref())
+                .filter_map(|candidate| {
+                    candidate
+                        .offer
+                        .as_ref()
+                        .or_else(|| plan.vendor_offers_by_quest.get(&candidate.quest))
+                })
                 .any(|offer| {
                     guide
                         .files

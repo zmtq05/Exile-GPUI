@@ -65,6 +65,12 @@ struct Opened {
 }
 
 fn open_with(settings: UiSettings, hotkey: Option<Hotkey>) -> Opened {
+    let mut opened = open_on_character(settings, hotkey);
+    opened.click("settings-section-화면");
+    opened
+}
+
+fn open_on_character(settings: UiSettings, hotkey: Option<Hotkey>) -> Opened {
     let mut app = TestAppContext::single();
     app.update(|cx| {
         cx.set_global(Theme {
@@ -103,8 +109,6 @@ fn open_with(settings: UiSettings, hotkey: Option<Hotkey>) -> Opened {
         .detach()
     });
     cx.run_until_parked();
-    let display = cx.debug_bounds("settings-section-화면").unwrap().center();
-    cx.simulate_click(display, Modifiers::default());
     let input = view.read_with(cx, |view, _| view.input().clone());
     Opened {
         view,
@@ -156,6 +160,42 @@ impl Opened {
         self.input
             .read_with(self.cx, |input, _| input.text().to_owned())
     }
+}
+
+#[test]
+fn configured_font_input_is_single_line_without_changing_the_setting() {
+    let (mut opened, _dir) = open(ui("A\nB", 14));
+    assert_eq!(opened.input_text(), "AB");
+    assert!(opened.changes().is_empty());
+    opened
+        .input
+        .update(opened.cx, |input, cx| input.set_text("C\tD", cx));
+    assert_eq!(opened.input_text(), "CD");
+}
+
+#[test]
+fn size_change_keeps_resolved_font_and_saves_configured_name() {
+    let (opened, _dir) = open(ui("Absent Family", 14));
+    opened.settings.update(opened.cx, |settings, cx| {
+        settings.apply(ui("Absent Family", 15), cx);
+        assert_eq!(settings.ui().font_family, "Absent Family");
+        assert_eq!(cx.global::<Theme>().font_family.as_ref(), "Malgun Gothic");
+        assert_eq!(cx.global::<Theme>().font_size, 15);
+    });
+}
+
+#[test]
+fn choosing_display_focuses_font_without_clicking_input() {
+    let dir = TempDir::new();
+    let mut opened = open_on_character(
+        UiSettings::new(ui("Gulim", 14), dir.0.join("settings.toml")),
+        None,
+    );
+    assert!(!opened.shows("settings-font-apply"));
+    opened.click("settings-section-화면");
+    opened.cx.simulate_keystrokes("ctrl-a");
+    opened.cx.simulate_input("Batang");
+    assert_eq!(opened.input_text(), "Batang");
 }
 
 #[test]

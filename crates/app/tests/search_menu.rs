@@ -1203,7 +1203,7 @@ fn calibration_targets_are_detect_lists_plus_passive_tree_whatever_was_detected(
 #[test]
 fn need_distinguishes_missing_mismatched_and_unreadable_calibration() {
     use omni::CalibrationNeed::*;
-    let (_, cache) = calibrated();
+    let (data, cache) = calibrated();
     assert_eq!(cache.calibration_need("vendor", &context()), Ready);
     assert_eq!(
         cache.calibration_need("passive_tree", &context()),
@@ -1227,6 +1227,15 @@ fn need_distinguishes_missing_mismatched_and_unreadable_calibration() {
     );
     let empty = omni::cache_templates([("vendor".into(), vec![])].into());
     assert_eq!(empty.calibration_need("vendor", &context()), NotCalibrated);
+    let mut menu = exile_app::ui::search_menu::SearchMenu::default();
+    menu.rows = rows_for(&MenuRequest::CalibrationTargets, &data, &|_| false);
+    assert!(menu.refresh_calibration(&cache, None));
+    assert!(target_ids(&menu.rows).contains(&("passive_tree", true)));
+    assert!(target_ids(&menu.rows).contains(&("vendor", false)));
+    assert!(menu.refresh_calibration(&empty, Some(&context())));
+    assert!(target_ids(&menu.rows).contains(&("vendor", true)));
+    assert!(menu.refresh_calibration(&cache, Some(&context())));
+    assert!(target_ids(&menu.rows).contains(&("vendor", false)));
 }
 
 #[test]

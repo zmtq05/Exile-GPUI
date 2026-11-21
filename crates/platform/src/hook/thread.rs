@@ -104,11 +104,19 @@ struct Controls {
     mode: AtomicU64,
     omni_profile: AtomicU8,
     // Separate publications: moving the mouse hit box never races a digit.
-    digits: RwLock<(u8, u64)>,
+    digits: AtomicU64,
     popup: RwLock<Option<(PhysicalRect, bool)>>,
 }
 
 impl Controls {
+    fn publish_digits(&self, count: u8, generation: u64) {
+        assert!(generation <= u64::MAX >> 4);
+        self.digits.store(
+            (generation << 4) | u64::from(count.min(9)),
+            Ordering::Release,
+        );
+    }
+
     fn omni_profile(&self) -> OmniProfile {
         if self.omni_profile.load(Ordering::Relaxed) == OmniProfile::ShortLong as u8 {
             OmniProfile::ShortLong
@@ -176,7 +184,7 @@ impl HookThread {
         let controls = Arc::new(Controls {
             mode: AtomicU64::new(Mode::Default as u64),
             omni_profile: AtomicU8::new(OmniProfile::Immediate as u8),
-            digits: RwLock::default(),
+            digits: AtomicU64::default(),
             popup: RwLock::default(),
         });
         let thread_controls = Arc::clone(&controls);
@@ -219,10 +227,7 @@ impl HookThread {
 
 impl HookHandle {
     pub fn set_acquire_digits(&self, count: u8, generation: u64) {
-        let digits = (count.min(9), generation);
-        if *self.controls.digits.read().expect("popup digits") != digits {
-            *self.controls.digits.write().expect("popup digits") = digits;
-        }
+        self.controls.publish_digits(count, generation);
     }
 
     pub fn set_acquire_rect(&self, popup: Option<(PhysicalRect, bool)>) {
@@ -331,9 +336,12 @@ fn run(
         popup: None,
     };
     match install_hook() {
-        Ok(hook) => state.hook = Some(hook),
+        Ok(hook) => {
+            state.hook = Some(hook);
+            state.dispatcher.sync_modifiers(physical_modifier_sides());
+        }
         Err(e) => {
-            let _ = ready.send(Err(std::io::Error::other(e)));
+            let _ = ready.send(Err(std::io::Error::from_raw_os_error(e.code().0 & 0xffff)));
             return;
         }
     }
@@ -424,6 +432,23 @@ fn install_hook() -> windows::core::Result<HHOOK> {
     }
 }
 
+fn physical_modifier_sides() -> [u8; 4] {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        GetAsyncKeyState, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_RCONTROL, VK_RMENU,
+        VK_RSHIFT, VK_RWIN,
+    };
+    [
+        (VK_LCONTROL, VK_RCONTROL),
+        (VK_LSHIFT, VK_RSHIFT),
+        (VK_LMENU, VK_RMENU),
+        (VK_LWIN, VK_RWIN),
+    ]
+    .map(|(left, right)| unsafe {
+        u8::from(GetAsyncKeyState(left.0.into()) < 0)
+            | (u8::from(GetAsyncKeyState(right.0.into()) < 0) << 1)
+    })
+}
+
 fn mode_from_token(token: u64) -> Mode {
     match token as u8 {
         n if n == Mode::Tree as u8 => Mode::Tree,
@@ -474,13 +499,14 @@ fn install_mouse_hook(s: &mut State) {
     let result = unsafe { GetModuleHandleW(None) }.and_then(|module| unsafe {
         SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_proc), Some(HINSTANCE(module.0)), 0)
     });
+    finish_mouse_install(s, result);
+}
+
+fn finish_mouse_install(s: &mut State, result: windows::core::Result<HHOOK>) {
     match result {
         Ok(hook) => s.mouse_hook = Some(hook),
         Err(e) => {
-            s.stats
-                .last_install_error
-                .store(e.code().0 as u32 & 0xFFFF, Ordering::Relaxed);
-            s.retry_install = true;
+            log::warn!("마우스 훅 설치 실패: {e}");
         }
     }
     publish_mouse_state(s);
@@ -650,9 +676,10 @@ fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut State)) ->
         if (2..=10).contains(&event.index) && event.pressed {
             // A new down observes the current complete (count, generation)
             // pair, not a queued UI message. Releases keep their original latch.
-            if let Ok(digits) = state.controls.digits.try_read() {
-                state.dispatcher.set_acquire_digits(digits.0, digits.1);
-            }
+            let digits = state.controls.digits.load(Ordering::Acquire);
+            state
+                .dispatcher
+                .set_acquire_digits((digits & 15) as u8, digits >> 4);
         }
         let Some(verdict) = state
             .dispatcher
@@ -681,7 +708,7 @@ fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut State)) ->
                 emit(&state.tx, HookEvent::Action(action), &state.stats);
             }
         }
-        if state.debug {
+        if state.debug && state.game_foreground {
             emit(&state.tx, HookEvent::Record(verdict.record), &state.stats);
         }
         rearm(state);
@@ -734,7 +761,9 @@ fn on_timer(id: usize) {
             emit_deadlines(s, tick_ms());
             rearm_deadline(s);
         } else if id == s.watchdog_timer {
-            if load_mode(&s.controls.mode) != Mode::Wheel {
+            if load_mode(&s.controls.mode) != Mode::Wheel
+                || (s.game_foreground && s.mouse_hook.is_none())
+            {
                 sync_mode(s);
             }
             if s.wheel
@@ -759,13 +788,13 @@ fn watchdog(s: &mut State) {
         .wrapping_sub(last)
         .min(now.wrapping_sub(s.last_reinstall_ms));
     if s.retry_install || quiet >= SILENCE_LIMIT_MS {
-        reinstall(s);
+        reinstall(s, physical_modifier_sides);
     }
 }
 
 /// 훅을 떼고 다시 건다. 성공하면 판정 상태를 비우고 `reinstalls`를 올린다. 실패하면 오류를 남기고
 /// 다음 감시 주기에 다시 시도한다.
-fn reinstall(s: &mut State) {
+fn reinstall(s: &mut State, modifier_sides: impl FnOnce() -> [u8; 4]) {
     if let Some(hook) = s.hook.take() {
         // SAFETY: 우리가 건 훅이다.
         let _ = unsafe { UnhookWindowsHookEx(hook) };
@@ -777,6 +806,7 @@ fn reinstall(s: &mut State) {
             s.hook = Some(hook);
             s.retry_install = false;
             s.dispatcher.reset();
+            s.dispatcher.sync_modifiers(modifier_sides());
             s.stats.reinstalls.fetch_add(1, Ordering::Relaxed);
             // 지금 걸려 있으니 지난 실패는 현재 상태가 아니다.
             record_key_install(&s.stats, None);
@@ -814,6 +844,10 @@ unsafe extern "system" fn foreground_proc(
 }
 
 fn set_foreground(s: &mut State, game: bool) {
+    set_foreground_with(s, game, physical_modifier_sides);
+}
+
+fn set_foreground_with(s: &mut State, game: bool, modifier_sides: impl FnOnce() -> [u8; 4]) {
     if game == s.game_foreground {
         return;
     }
@@ -825,7 +859,7 @@ fn set_foreground(s: &mut State, game: bool) {
     rearm_deadline(s);
     emit(&s.tx, HookEvent::Foreground(game), &s.stats);
     if game {
-        reinstall(s);
+        reinstall(s, modifier_sides);
     }
 }
 
@@ -865,7 +899,7 @@ mod tests {
                 controls: Arc::new(Controls {
                     mode: AtomicU64::new(Mode::Wheel as u64),
                     omni_profile: AtomicU8::new(OmniProfile::Immediate as u8),
-                    digits: RwLock::default(),
+                    digits: AtomicU64::default(),
                     popup: RwLock::default(),
                 }),
                 seen_wheel_epoch: 0,
@@ -880,13 +914,16 @@ mod tests {
     }
 
     #[test]
-    fn successful_reinstall_clears_the_install_error() {
-        let stats = HookStats::default();
-        assert_eq!(snapshot(&stats).last_install_error, None);
-        record_key_install(&stats, Some(1428));
-        assert_eq!(snapshot(&stats).last_install_error, Some(1428));
-        record_key_install(&stats, None);
-        assert_eq!(snapshot(&stats).last_install_error, None);
+    fn mouse_install_failure_leaves_keyboard_status_alone() {
+        let (mut state, _) = wheel_state();
+        finish_mouse_install(
+            &mut state,
+            Err(windows::core::Error::from_hresult(windows::core::HRESULT(
+                0x80070005u32 as i32,
+            ))),
+        );
+        assert_eq!(snapshot(&state.stats).last_install_error, None);
+        assert!(!snapshot(&state.stats).mouse_hook_installed);
     }
 
     fn key_input(index: u16, pressed: bool, time: u32) -> bool {
@@ -915,6 +952,52 @@ mod tests {
         let controls = Arc::clone(&state.controls);
         STATE.with(|slot| *slot.borrow_mut() = Some(state));
         (controls, rx)
+    }
+
+    #[test]
+    fn missed_control_release_during_hook_gap_does_not_modify_digits() {
+        let (controls, rx) = short_long_keyboard();
+        controls.publish_digits(1, 73);
+        assert!(!key_input(0x1d, true, 10));
+        with_state(|s| {
+            record_key_install(&s.stats, Some(1428));
+            assert_eq!(snapshot(&s.stats).last_install_error, Some(1428));
+            reinstall(s, || [0; 4]);
+            assert!(s.hook.is_some());
+            assert_eq!(snapshot(&s.stats).last_install_error, None);
+        });
+        assert!(key_input(2, true, 20));
+        assert_eq!(
+            rx.try_recv(),
+            Ok(HookEvent::AcquireDigit {
+                row: 1,
+                generation: 73
+            })
+        );
+        with_state(|s| {
+            if let Some(hook) = s.hook.take() {
+                unsafe { UnhookWindowsHookEx(hook) }.unwrap();
+            }
+        });
+    }
+
+    #[test]
+    fn debug_records_exclude_other_apps_between_game_keys() {
+        let (_, rx) = short_long_keyboard();
+        with_state(|s| s.debug = true);
+        assert!(!key_input(0x1e, true, 10));
+        with_state(|s| set_foreground(s, false));
+        assert!(!key_input(0x30, true, 20));
+        assert!(!key_input(0x30, false, 30));
+        with_state(|s| s.game_foreground = true);
+        assert!(!key_input(0x20, true, 40));
+        let mut records = Vec::new();
+        while let Ok(event) = rx.try_recv() {
+            if let HookEvent::Record(record) = event {
+                records.push(record.index);
+            }
+        }
+        assert_eq!(records, [0x1e, 0x20]);
     }
 
     #[test]
@@ -992,11 +1075,11 @@ mod tests {
     #[test]
     fn held_ctrl_survives_focus_loss_and_return_before_popup_digit() {
         let (controls, rx) = short_long_keyboard();
-        *controls.digits.write().unwrap() = (1, 73);
+        controls.publish_digits(1, 73);
         assert!(!key_input(0x1d, true, 10));
         with_state(|s| {
             set_foreground(s, false);
-            set_foreground(s, true);
+            set_foreground_with(s, true, || [1, 0, 0, 0]);
             // The real foreground path reinstalls the hook. Do not leave it installed.
             if let Some(hook) = s.hook.take() {
                 unsafe { UnhookWindowsHookEx(hook) }.unwrap();
@@ -1021,7 +1104,9 @@ mod tests {
     #[test]
     fn keyboard_observes_popup_open_and_close_without_a_message_pump_turn() {
         let (controls, rx) = short_long_keyboard();
-        *controls.digits.write().unwrap() = (1, 73);
+        assert!(!key_input(3, true, 1)); // This down already belongs to the game.
+        controls.publish_digits(2, 73);
+        assert!(!key_input(3, false, 2));
         assert!(key_input(2, true, 10));
         assert_eq!(
             rx.try_recv(),
@@ -1030,7 +1115,7 @@ mod tests {
                 generation: 73
             })
         );
-        *controls.digits.write().unwrap() = (0, 0);
+        controls.publish_digits(0, 0);
         assert!(key_input(2, false, 20));
         assert!(!key_input(2, true, 30));
         assert!(rx.try_recv().is_err());

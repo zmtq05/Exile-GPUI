@@ -160,6 +160,7 @@ impl Render for DebugPanel {
         let target_area = session.displayed().target_area;
         let inputs = DebugInputs {
             hook: model.debug.stats,
+            key_start_error: model.debug.key_start_error.as_deref(),
             game_foreground: model.debug.game_foreground,
             log_paused: model.debug.log_paused,
             force_redraw: model.force_redraw,

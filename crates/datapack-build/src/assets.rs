@@ -65,7 +65,7 @@ fn direction_path(step: i32) -> String {
 pub fn run(build_dir: &Path, cfg: &BuildConfig) -> anyhow::Result<()> {
     let staging = build_dir.join("pack-staging").join(&cfg.patch);
     let staged_font = staging.join(FONT_PATH);
-    fs::create_dir_all(&staging)?;
+    let _lock = crate::staging::Lock::acquire(&staging)?;
     let incomplete = staging.join(INCOMPLETE_FILE);
     // Reuse a marker left by a failed run, without touching any staged assets.
     match File::create_new(&incomplete) {

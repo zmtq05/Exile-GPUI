@@ -84,17 +84,24 @@ impl Build {
 
     fn prepare_pack(&self) {
         let builder = Path::new(env!("CARGO_MANIFEST_DIR"));
-        let fixtures = builder.join("../core/tests/fixtures");
-        for (from, to) in [
-            ("datapack-mini/game", self.staging().join("game")),
-            ("guide/valid", self.0.join("guide")),
-        ] {
-            fs::create_dir_all(&to).unwrap();
-            for entry in fs::read_dir(fixtures.join(from)).unwrap() {
-                let entry = entry.unwrap();
-                fs::copy(entry.path(), to.join(entry.file_name())).unwrap();
-            }
-        }
+        datapack_build::tables::run(
+            &builder.join("tests/fixtures/raw-mini"),
+            &datapack_build::config::BuildConfig {
+                patch: PATCH.into(),
+                tree_tags: vec![],
+                exile_leveling_commit: "fixture".into(),
+                client_strings: vec![
+                    "ItemDisplayStringClass".into(),
+                    "ItemDisplayStringRarity".into(),
+                ],
+            },
+            &Default::default(),
+            &self.staging(),
+        )
+        .unwrap();
+        let guide = self.0.join("guide");
+        fs::create_dir_all(&guide).unwrap();
+        fs::write(guide.join("act-1.toml"), "[meta]\nformat_version=1\nact=1\ndatapack_min='3.29'\n[[section]]\nid='test'\n[[section.step]]\nid='a1-001'\ntarget_area='1_1_town'\ntext='마을'\n").unwrap();
         let license = Path::new("tools/extract/vendor/exile-leveling/LICENSE");
         let dest = self.0.join(license);
         fs::create_dir_all(dest.parent().unwrap()).unwrap();
@@ -144,7 +151,12 @@ fn manifest() -> Value {
         "crafting",
     ]
     .iter()
-    .map(|kind| json!({"kind":kind,"sheet":"sheets/test.dds","x":4,"y":4,"width":8,"height":8}))
+    .enumerate()
+    .map(|(i, kind)| if i == 0 {
+        json!({"kind":kind,"sheet":"sheets/test.dds","x":4,"y":4,"width":8,"height":8})
+    } else {
+        json!({"kind":kind,"sheet":"sheets/test.dds","x":((i-1)%2)*4,"y":12+((i-1)/2)*4,"width":4,"height":4})
+    })
     .collect();
     icons.push(json!({
         "kind":"direction","sheet":"sheets/test.dds","x":12,"y":0,"width":28,"height":28,"points":90
@@ -180,6 +192,7 @@ fn dds(dxgi: u32) -> Vec<u8> {
                 (2, 2) => BOTTOM,
                 (5..=7, 3) => TAIL,
                 (8, 2..=4) => TIP,
+                (0..=1, 3..=6) => [2 * (x + 2 * (y - 3)), 84, 28, 254],
                 _ => CLEAR,
             };
             bytes.extend_from_slice(&solid_bc7(color));
@@ -234,6 +247,32 @@ fn ttf(family: &str) -> Vec<u8> {
         bytes.resize(bytes.len().next_multiple_of(4), 0);
     }
     bytes
+}
+
+#[test]
+fn each_named_sprite_uses_its_own_source_rect() {
+    let build = Build::new();
+    build.stage();
+    for (index, name) in [
+        "waypoint",
+        "portal",
+        "town",
+        "area_move",
+        "kill",
+        "trial",
+        "buy",
+        "crafting",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let png = build.png(name);
+        assert_eq!(png.dimensions(), (4, 4), "{name}");
+        assert!(
+            png.pixels().all(|p| p.0 == [2 * index as u8, 84, 28, 254]),
+            "{name}"
+        );
+    }
 }
 
 #[test]
@@ -341,6 +380,44 @@ fn stages_only_the_expected_font_family_without_rewriting_it() {
     build.assert_rejected("Not the Korean game font");
     fs::remove_file(build.raw().join(FONT)).unwrap();
     build.assert_rejected("spoqahansansneo-regular-poe.ttf");
+}
+
+#[test]
+fn legacy_staged_gems_cannot_be_published_as_format_two() {
+    let build = Build::new();
+    build.prepare_pack();
+    build.stage();
+    let old = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../core/tests/fixtures/datapack-mini/game/gems.json");
+    fs::copy(old, build.staging().join("game/gems.json")).unwrap();
+    let output = build.run("pack");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("color"));
+    build.assert_pack_unpublished(output);
+}
+
+#[test]
+fn competing_asset_or_pack_command_cannot_touch_owned_staging() {
+    let build = Build::new();
+    build.prepare_pack();
+    build.stage_and_pack();
+    let lock = build.staging().join(".assets-pack.lock");
+    let owner = fs::File::create_new(&lock).unwrap();
+    fs::remove_file(build.raw().join(FONT)).unwrap();
+    for command in ["assets", "pack"] {
+        let output = build.run(command);
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains(".assets-pack.lock"));
+        assert!(
+            build
+                .0
+                .join(format!("dist/exile-gpui-data-{PATCH}.zip"))
+                .exists()
+        );
+    }
+    drop(owner);
+    fs::remove_file(lock).unwrap();
+    build.assert_rejected("spoqahansansneo-regular-poe.ttf");
+    build.assert_pack_unpublished(build.run("pack"));
 }
 
 #[test]

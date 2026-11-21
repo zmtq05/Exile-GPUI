@@ -64,6 +64,7 @@ impl Fixture {
     fn inputs(&self) -> DebugInputs<'_> {
         DebugInputs {
             hook: self.hook,
+            key_start_error: None,
             game_foreground: false,
             log_paused: false,
             force_redraw: false,
@@ -126,6 +127,14 @@ fn four_bundles_in_the_designed_order_without_dropped_items() {
 #[test]
 fn key_watch_status_is_green_when_connected_and_red_when_install_failed() {
     let mut fixture = Fixture::empty();
+    let mut inputs = fixture.inputs();
+    inputs.key_start_error = Some("오류 1428");
+    let disconnected = debug_sections(&inputs);
+    let failed = row(&disconnected[0].rows, "키 입력 감시");
+    assert_eq!(
+        (failed.value.as_str(), failed.tone),
+        ("● 연결 실패 (오류 1428)", DebugTone::Error)
+    );
     fixture.hook = Some(stats());
     let sections = debug_sections(&fixture.inputs());
     let watch = row(&sections[0].rows, "키 입력 감시");
@@ -641,6 +650,7 @@ fn debug_state_stamps_the_detection_when_it_is_applied() {
     let hook = None;
     let inputs = DebugInputs {
         hook,
+        key_start_error: None,
         game_foreground: true,
         log_paused: false,
         force_redraw: false,

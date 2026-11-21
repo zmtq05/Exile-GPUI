@@ -68,6 +68,11 @@ fn slot_rows_are_one_to_nine_in_order() {
         (8, named_slot("Synthetic Slot Eight", true)),
     ]));
     let rows = session.slot_summaries();
+    assert_eq!(rows[0].label, "Synthetic Slot One");
+    assert_eq!(rows[7].label, "Synthetic Slot Eight");
+    let guide = session.guide_slot_summaries();
+    assert_eq!(guide[0].label, "— · 1막");
+    assert_eq!(guide[7].label, "— · 1막");
     assert_eq!(
         rows.iter().map(|row| row.number).collect::<Vec<_>>(),
         [1, 2, 3, 4, 5, 6, 7, 8, 9]

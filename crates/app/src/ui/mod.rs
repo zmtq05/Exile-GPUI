@@ -37,11 +37,12 @@ pub struct SessionModel {
 #[derive(Default)]
 pub struct DebugState {
     pub stats: Option<StatsSnapshot>,
+    pub key_start_error: Option<String>,
     pub game_foreground: bool,
     /// 오래된 것이 앞이다. 통합 계층은 `push_record`로 최대 500개를 유지한다.
     pub records: VecDeque<InputRecord>,
     pub log_paused: bool,
-    /// 감지 때 마지막으로 구한 캡처 맥락.
+    /// 감지·보정 때 마지막으로 확인한 캡처 맥락.
     pub capture_context: Option<CaptureContext>,
     pub last_detect: Option<LastDetect>,
     /// 로그에서 마지막으로 읽은 줄의 게임 로그 시각.
@@ -56,6 +57,15 @@ impl DebugState {
         self.records.push_back(record);
     }
 
+    pub(crate) fn record_context(&mut self, context: Option<CaptureContext>) -> bool {
+        if context.is_some() && context != self.capture_context {
+            self.capture_context = context;
+            true
+        } else {
+            false
+        }
+    }
+
     /// 감지 쪽에서 받은 맥락과 결과를 옮긴다. 결과가 있으면 `at_ms_of_day`(로컬 자정부터의
     /// 밀리초)를 시각으로 붙인다. 바뀐 것이 있으면 참이다.
     pub fn record_detect(
@@ -64,11 +74,7 @@ impl DebugState {
         outcome: Option<DetectOutcome>,
         at_ms_of_day: u32,
     ) -> bool {
-        let mut changed = false;
-        if context.is_some() && context != self.capture_context {
-            self.capture_context = context;
-            changed = true;
-        }
+        let mut changed = self.record_context(context);
         if let Some(outcome) = outcome {
             self.last_detect = Some(LastDetect {
                 at_ms_of_day,

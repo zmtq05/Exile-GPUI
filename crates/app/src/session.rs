@@ -189,6 +189,14 @@ impl Session {
     }
 
     pub fn slot_summaries(&self) -> Vec<SlotSummary> {
+        self.summaries(false)
+    }
+
+    pub fn guide_slot_summaries(&self) -> Vec<SlotSummary> {
+        self.summaries(true)
+    }
+
+    fn summaries(&self, guide: bool) -> Vec<SlotSummary> {
         (1..=9)
             .map(|number| {
                 let entry = self.bank.entries.get(&number);
@@ -210,11 +218,23 @@ impl Session {
                                             .map(|name| name.ko.as_str())
                                     })
                             });
-                            format!(
-                                "{} · {}막",
-                                profession.unwrap_or("—"),
-                                entry.progress.display.act
-                            )
+                            if guide {
+                                format!(
+                                    "{} · {}막",
+                                    profession.unwrap_or("—"),
+                                    entry.progress.display.act
+                                )
+                            } else {
+                                let name = if entry.state.character_name.is_empty() {
+                                    "새 슬롯"
+                                } else {
+                                    &entry.state.character_name
+                                };
+                                profession.map_or_else(
+                                    || name.to_owned(),
+                                    |job| format!("{name} / {job}"),
+                                )
+                            }
                         },
                     ),
                     occupied: entry.is_some(),
@@ -477,7 +497,7 @@ impl Session {
         &mut self,
         gems: impl Iterator<Item = &'a GemId>,
     ) -> Result<(), UiNotice> {
-        self.apply_acquisition_edit(|runtime| {
+        self.apply_acquisition_edit(true, |runtime| {
             let acquired = &mut runtime.state.acquired;
             let before = acquired.len();
             acquired.extend(gems.cloned());
@@ -486,7 +506,7 @@ impl Session {
     }
 
     pub(crate) fn toggle_purchase(&mut self, gem: &GemId) -> Result<(), UiNotice> {
-        self.apply_acquisition_edit(|runtime| {
+        self.apply_acquisition_edit(true, |runtime| {
             let checked = runtime.state.acquired.contains(gem);
             Ok(set_gem_acquired(runtime, gem, !checked))
         })
@@ -496,13 +516,14 @@ impl Session {
         &mut self,
         edit: impl FnOnce(&mut RuntimeSlot) -> Result<EditUndo<'a>, UiNotice>,
     ) -> Result<(), UiNotice> {
-        self.apply_acquisition_edit(edit)?;
+        self.apply_acquisition_edit(false, edit)?;
         self.advance_view();
         Ok(())
     }
 
     fn apply_acquisition_edit<'a>(
         &mut self,
+        allow_empty: bool,
         edit: impl FnOnce(&mut RuntimeSlot) -> Result<EditUndo<'a>, UiNotice>,
     ) -> Result<(), UiNotice> {
         if !self.bank.current().writable {
@@ -519,15 +540,19 @@ impl Session {
             &mut notices,
         );
         let view = visible_steps(&self.guide, &runtime.state.conditions, build.as_ref());
-        if view.is_empty() {
+        if view.is_empty() && !allow_empty {
             undo.restore(&mut runtime.state);
             return Err(UiNotice::empty_acquisition_view());
         }
-        let change = runtime.progress.relocate(&view);
+        let change = (!view.is_empty()).then(|| runtime.progress.relocate(&view));
         runtime.build = build;
         runtime.dirty = true;
         self.notices.extend(notices);
-        self.apply_change(change);
+        if let Some(change) = change {
+            self.apply_change(change);
+        } else {
+            self.notices.push(UiNotice::empty_acquisition_view());
+        }
         self.bank.invalidate_import(self.bank.active);
         Ok(())
     }
@@ -750,6 +775,7 @@ impl Session {
             }
             runtime.build = build;
             self.notices.extend(notices);
+            self.bank.invalidate_import(self.bank.active);
         }
         if plan_changed || act != old_act {
             self.advance_view();

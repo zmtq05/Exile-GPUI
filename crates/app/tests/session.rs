@@ -553,6 +553,118 @@ fn reward_route(from: &str, last_area: Option<&str>) -> Session {
 }
 
 #[test]
+fn reward_navigation_rejects_only_the_superseded_import() {
+    use exile_app::slots::{ImportTarget, ImportedPob};
+    for automatic in [false, true] {
+        let mut s = reward_route("reward", None);
+        let current = s.begin_import(ImportTarget::Current).unwrap();
+        let new = s.begin_import(ImportTarget::New).unwrap();
+        let (pack, _, slot) = acquisition_fixture();
+        let imported = || {
+            let raw = slot.pob.as_ref().unwrap().raw.clone();
+            let pob = exile_core::pob::parse(&raw, &pack).unwrap();
+            ImportedPob { raw, pob }
+        };
+        if automatic {
+            s.apply_log(
+                &LogEvent::AreaGenerated {
+                    level: 4,
+                    area: "1_1_2".into(),
+                },
+                3000,
+            );
+        } else {
+            action(&mut s, ActionKey::GuideNext, ActionPhase::Short);
+        }
+        assert!(!s.finish_import(current, Ok(imported()), "synthetic"));
+        assert!(s.finish_import(new, Ok(imported()), "synthetic"));
+        assert_eq!(s.active_state().acquired, [FIREBALL.into()]);
+        let save = s
+            .take_slot_saves()
+            .into_iter()
+            .find(|save| save.slot == 1)
+            .unwrap();
+        let path = std::env::temp_dir().join(format!(
+            "exile-import-navigation-{}.json",
+            std::process::id()
+        ));
+        std::fs::write(&path, save.bytes).unwrap();
+        let saved = load_or_default::<SlotState>(&path).value;
+        std::fs::remove_file(path).unwrap();
+        let (_, guide, _) = acquisition_fixture();
+        let reopened = new_session(pack.clone(), guide, saved, true, &Settings::default()).unwrap();
+        assert_eq!(reopened.active_state().acquired, [FIREBALL.into()]);
+        let mut s = reward_route("start", None);
+        let current = s.begin_import(ImportTarget::Current).unwrap();
+        action(&mut s, ActionKey::GuideNext, ActionPhase::Short);
+        assert!(s.finish_import(current, Ok(imported()), "synthetic"));
+    }
+}
+
+#[test]
+fn final_purchase_persists_even_when_it_hides_the_whole_guide() {
+    use exile_app::{
+        omni::{PasteState, ShownPurchase},
+        paste::PasteOutcome,
+    };
+    for act in [1, 2] {
+        let (mut pack, mut guide, slot) = acquisition_fixture();
+        let data = Arc::make_mut(&mut pack);
+        data.quest_rewards
+            .offers
+            .values_mut()
+            .next()
+            .unwrap()
+            .choices
+            .clear();
+        for reward in &mut data.vendor.as_mut().unwrap().rewards {
+            reward.act = act;
+        }
+        let file = &mut guide.files[0];
+        file.meta.act = act;
+        file.sections[0].steps.retain(|s| s.optional);
+        let mut session = new_session(
+            pack.clone(),
+            guide.clone(),
+            slot,
+            true,
+            &Settings::default(),
+        )
+        .unwrap();
+        let mut paste = PasteState::default();
+        let id = paste.purchase(&session).unwrap().id;
+        paste.complete(PasteOutcome::Done { id, restored: true }, &session, true);
+        paste
+            .popup_shown(
+                &mut session,
+                ShownPurchase::present(id, || true, |_| {}).unwrap(),
+            )
+            .unwrap();
+        if act == 1 {
+            for i in 0..2 {
+                assert!(paste.toggle(&mut session, id, i).unwrap());
+            }
+        }
+        assert!(session.displayed().lines.is_empty());
+        assert_eq!(session.active_state().acquired.len(), 2);
+        let save = session.take_slot_saves().pop().unwrap();
+        assert_eq!(
+            save.bytes,
+            exile_core::state::to_json_bytes(session.active_state())
+        );
+        let reopened = new_session(
+            pack,
+            guide,
+            session.active_state().clone(),
+            true,
+            &Settings::default(),
+        )
+        .unwrap();
+        assert!(reopened.displayed().lines.is_empty());
+    }
+}
+
+#[test]
 fn forward_move_marks_only_departed_rewards() {
     let mut s = reward_route("start", None);
     action(&mut s, ActionKey::GuideNext, ActionPhase::Short);

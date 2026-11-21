@@ -165,6 +165,20 @@ fn choices_stack_at_twenty_two_percent_and_remain_until_selected() {
     }
 }
 
+#[test]
+fn oversized_first_choice_moves_up_and_releases_the_next_choice() {
+    let mut queue = NoticeQueue::default();
+    let first = queue.push(choice(1), None);
+    let second = queue.push(choice(2), None);
+    let mut rects = Vec::new();
+    for (id, act) in [(first, 1), (second, 2)] {
+        queue.layout(rect(0, 0, 240, 120), |_| Some((240, 300)), &mut rects);
+        assert_eq!(rects, [(id, rect(0, 0, 240, 120))]);
+        let action = NoticeAction::KeepCopy { act };
+        assert_eq!(queue.choose(id, action), Some(action));
+    }
+}
+
 type Clicks = Rc<RefCell<Vec<NoticeAction>>>;
 
 fn render_notice(notice: &UiNotice, width: u32) -> ((u32, u32), Clicks) {
@@ -183,7 +197,8 @@ fn render_notice(notice: &UiNotice, width: u32) -> ((u32, u32), Clicks) {
         .then(|| Rc::new(move |click: ChoiceClick| sink.borrow_mut().push(click.action())) as _);
     let measured = Rc::new(Cell::new(None));
     let size = Rc::clone(&measured);
-    let (_, cx) = app.add_window_view(|_, _| NoticeView::new(id, notice, on_choice, width, size));
+    let (_, cx) =
+        app.add_window_view(|_, _| NoticeView::new(id, notice, on_choice, (width, 120), size));
     cx.run_until_parked();
     const RESET: &str = "notice-button:기본으로 되돌리기";
     const KEEP: &str = "notice-button:사본 유지";
@@ -223,6 +238,11 @@ fn rendered_labels_trigger_their_own_actions() {
             NoticeAction::ResetCopy { act: 3 }
         ]
     );
+    let mut long = choice(3);
+    long.text = "긴 안내\n".repeat(100);
+    let ((_, height), clicks) = render_notice(&long, 300);
+    assert!(height <= 120);
+    assert_eq!(clicks.borrow().len(), 2);
 }
 
 fn current(notices: Vec<UiNotice>) -> Vec<PublishedNotice> {

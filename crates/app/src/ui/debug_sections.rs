@@ -52,6 +52,7 @@ pub struct DebugClock {
 
 pub struct DebugInputs<'a> {
     pub hook: Option<StatsSnapshot>,
+    pub key_start_error: Option<&'a str>,
     pub game_foreground: bool,
     pub log_paused: bool,
     pub force_redraw: bool,
@@ -109,6 +110,11 @@ pub fn debug_sections(inputs: &DebugInputs) -> Vec<DebugSection> {
 fn status_rows(inputs: &DebugInputs) -> Vec<DebugRow> {
     let hook = inputs.hook.as_ref();
     let watch = match hook {
+        None if let Some(error) = inputs.key_start_error => row(
+            "키 입력 감시",
+            format!("● 연결 실패 ({error})"),
+            DebugTone::Error,
+        ),
         None => plain("키 입력 감시", NONE),
         Some(StatsSnapshot {
             last_install_error: Some(error),

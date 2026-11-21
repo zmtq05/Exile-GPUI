@@ -60,6 +60,23 @@ pub struct SearchMenu {
 }
 impl EventEmitter<SearchMenuEvent> for SearchMenu {}
 impl SearchMenu {
+    /// Update status in place; preserve the scroll position of an open list.
+    pub fn refresh_calibration(
+        &mut self,
+        templates: &crate::omni::TemplateCache,
+        context: Option<&exile_core::detect::CaptureContext>,
+    ) -> bool {
+        let mut changed = false;
+        for row in &mut self.rows {
+            if let MenuRow::Target { id, needed, .. } = row {
+                let next = templates.needs_calibration(id, context);
+                changed |= *needed != next;
+                *needed = next;
+            }
+        }
+        changed
+    }
+
     pub fn set_rows(&mut self, rows: Vec<MenuRow>, cx: &mut Context<Self>) {
         self.rows = rows;
         self.scroll.set_offset(point(Pixels::ZERO, Pixels::ZERO));
