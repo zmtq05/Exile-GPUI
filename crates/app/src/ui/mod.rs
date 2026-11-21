@@ -8,6 +8,7 @@ pub mod acquire_popup;
 pub mod calibrate;
 pub mod character_settings;
 pub mod debug_panel;
+pub mod debug_sections;
 pub mod guide_panel;
 pub mod guide_select;
 pub mod search_menu;
@@ -17,8 +18,11 @@ pub mod toast;
 
 use std::collections::VecDeque;
 
+use exile_core::detect::CaptureContext;
+use exile_core::log::LogTime;
 use exile_platform::hook::{InputRecord, StatsSnapshot};
 
+use crate::omni::{DetectOutcome, LastDetect};
 use crate::session::Session;
 
 pub use debug_panel::DebugPanel;
@@ -37,6 +41,11 @@ pub struct DebugState {
     /// 오래된 것이 앞이다. 통합 계층은 `push_record`로 최대 500개를 유지한다.
     pub records: VecDeque<InputRecord>,
     pub log_paused: bool,
+    /// 감지 때 마지막으로 구한 캡처 맥락.
+    pub capture_context: Option<CaptureContext>,
+    pub last_detect: Option<LastDetect>,
+    /// 로그에서 마지막으로 읽은 줄의 게임 로그 시각.
+    pub last_log_line: Option<LogTime>,
 }
 
 impl DebugState {
@@ -47,8 +56,27 @@ impl DebugState {
         self.records.push_back(record);
     }
 
-    pub fn latest_records(&self) -> impl Iterator<Item = &InputRecord> {
-        self.records.iter().rev().take(20)
+    /// 감지 쪽에서 받은 맥락과 결과를 옮긴다. 결과가 있으면 `at_ms_of_day`(로컬 자정부터의
+    /// 밀리초)를 시각으로 붙인다. 바뀐 것이 있으면 참이다.
+    pub fn record_detect(
+        &mut self,
+        context: Option<CaptureContext>,
+        outcome: Option<DetectOutcome>,
+        at_ms_of_day: u32,
+    ) -> bool {
+        let mut changed = false;
+        if context.is_some() && context != self.capture_context {
+            self.capture_context = context;
+            changed = true;
+        }
+        if let Some(outcome) = outcome {
+            self.last_detect = Some(LastDetect {
+                at_ms_of_day,
+                outcome,
+            });
+            changed = true;
+        }
+        changed
     }
 }
 
@@ -68,16 +96,13 @@ mod tests {
     }
 
     #[test]
-    fn debug_records_evict_oldest_and_display_latest_twenty() {
+    fn debug_records_evict_oldest_beyond_five_hundred() {
         let mut debug = DebugState::default();
         for time in 0..503 {
             debug.push_record(record(time));
         }
         assert_eq!(debug.records.len(), 500);
         assert_eq!(debug.records.front().unwrap().time, 3);
-        let times: Vec<_> = debug.latest_records().map(|r| r.time).collect();
-        assert_eq!(times.len(), 20);
-        assert_eq!(times[0], 502);
-        assert_eq!(times[19], 483);
+        assert_eq!(debug.records.back().unwrap().time, 502);
     }
 }

@@ -16,16 +16,18 @@ use std::time::Duration;
 
 use async_channel::Sender;
 use exile_core::log::tail::{MAX_READ, TailChunk, TailState, find_last_web_root};
-use exile_core::log::{LogEvent, parse_line};
+use exile_core::log::{LogEvent, LogTime, parse_line, parse_log_time};
 
 use crate::file_id::{identity, open_shared};
 
 const POLL_INTERVAL: Duration = Duration::from_millis(250);
 
 /// `Event`에 캐릭터명이 들어갈 수 있으므로 Debug 출력을 로그에 남기지 않는다.
+/// `LastLine`은 읽은 줄 가운데 마지막으로 유효한 게임 시각만 담고 줄 원문은 담지 않는다.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LogMessage {
     Event(LogEvent),
+    LastLine(LogTime),
     StartPatch(Option<String>),
     Oversized(u32),
     Error(String),
@@ -163,15 +165,22 @@ fn run(path: &Path, tx: Sender<LogMessage>, stop: &AtomicBool, paused: &AtomicBo
             }
         };
         if !paused.load(Ordering::Relaxed) {
+            let mut last_time = None;
             for line in chunk.lines {
                 if stop.load(Ordering::Relaxed) {
                     return;
                 }
+                last_time = parse_log_time(&line).or(last_time);
                 if let Some(event) = parse_line(&line)
                     && tx.send_blocking(LogMessage::Event(event)).is_err()
                 {
                     return;
                 }
+            }
+            if let Some(time) = last_time
+                && tx.send_blocking(LogMessage::LastLine(time)).is_err()
+            {
+                return;
             }
         }
         if !paused.load(Ordering::Relaxed)

@@ -1,6 +1,9 @@
 use exile_core::input::ResolvedKey;
 use exile_core::settings::{Hotkey, KeyName};
-use windows::Win32::UI::Input::KeyboardAndMouse::{MAPVK_VK_TO_VSC_EX, MapVirtualKeyW, VK_OEM_3};
+use windows::Win32::System::SystemInformation::GetLocalTime;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetKeyNameTextW, MAPVK_VK_TO_VSC_EX, MapVirtualKeyW, VK_OEM_3,
+};
 
 fn virtual_key(key: KeyName) -> Result<u16, String> {
     match key {
@@ -35,4 +38,38 @@ pub fn resolve(hotkey: &Hotkey) -> Result<ResolvedKey, String> {
         extended: prefix == 0xE0 || prefix == 0xE1,
         modifiers: hotkey.modifiers.0,
     })
+}
+
+/// `GetKeyNameTextW`의 `lParam`. 스캔 코드는 비트 16–23, 확장 비트는 비트 24다.
+/// `index`는 훅 대응표 색인(`scan | extended << 8`)이다.
+pub fn key_name_param(index: u16) -> i32 {
+    let scan = i32::from(index & 0xFF);
+    let extended = i32::from(index >> 8 & 1);
+    scan << 16 | extended << 24
+}
+
+/// 이름이 없으면 `0x3A`처럼 기록 색인을 쓴다.
+pub fn input_key_label(name: &str, index: u16) -> String {
+    if name.is_empty() {
+        format!("{index:#04X}")
+    } else {
+        name.to_owned()
+    }
+}
+
+/// 최근 입력 표시용 키 이름. 표시할 때만 부르고 훅 콜백에서는 부르지 않는다.
+pub fn input_key_name(index: u16) -> String {
+    let mut buffer = [0u16; 64];
+    // SAFETY: 버퍼는 이 호출 동안만 빌려 주고 길이를 함께 넘긴다.
+    let len = unsafe { GetKeyNameTextW(key_name_param(index), &mut buffer) };
+    let len = usize::try_from(len).unwrap_or(0).min(buffer.len());
+    input_key_label(&String::from_utf16_lossy(&buffer[..len]), index)
+}
+
+/// 지금의 로컬 시각을 자정부터의 밀리초로 돌려준다(`hook::tick_ms`와 같은 시점의 표시용).
+pub fn local_ms_of_day() -> u32 {
+    // SAFETY: 인자가 없고 값만 돌려준다.
+    let now = unsafe { GetLocalTime() };
+    ((u32::from(now.wHour) * 60 + u32::from(now.wMinute)) * 60 + u32::from(now.wSecond)) * 1000
+        + u32::from(now.wMilliseconds)
 }

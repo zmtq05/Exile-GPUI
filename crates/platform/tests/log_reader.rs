@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 
 use async_channel::{Receiver, TryRecvError};
 use exile_core::ids::AreaId;
-use exile_core::log::LogEvent;
 use exile_core::log::tail::MAX_PARTIAL;
+use exile_core::log::{LogEvent, LogTime};
 use exile_platform::file_id::{identity, open_shared};
 use exile_platform::log_reader::{LogMessage, LogReader, LogReaderHandle};
 
@@ -281,5 +281,59 @@ fn startup_sharing_failure_retries_without_replaying_existing_lines() {
     assert_quiet(&rx);
     log.append(&area_line("new"));
     assert_eq!(receive(&rx), event("new"));
+    stop(handle);
+}
+
+fn at(second: u8) -> LogTime {
+    LogTime {
+        year: 2026,
+        month: 10,
+        day: 3,
+        hour: 19,
+        minute: 11,
+        second,
+    }
+}
+
+#[test]
+fn last_line_time_is_sent_once_per_read_even_for_non_events() {
+    let log = TempLog::new(Some(""));
+    let (handle, rx) = log.start();
+    assert_eq!(receive(&rx), LogMessage::StartPatch(None));
+    // 이벤트가 아닌 합성 줄 둘: 원문은 보내지 않고 마지막 줄의 시각만 보낸다.
+    log.append(
+        "2026/10/03 19:11:46 1 a [INFO Client 1] 합성 하나\n\
+         2026/10/03 19:11:47 2 b [INFO Client 1] 합성 둘\n",
+    );
+    assert_eq!(receive(&rx), LogMessage::LastLine(at(47)));
+    assert_quiet(&rx);
+    stop(handle);
+}
+
+#[test]
+fn last_line_time_follows_the_events_of_the_same_read() {
+    let log = TempLog::new(Some(""));
+    let (handle, rx) = log.start();
+    assert_eq!(receive(&rx), LogMessage::StartPatch(None));
+    log.append(
+        "2026/10/03 19:11:46 1 a [DEBUG Client 1] Generating level 2 area \"first\" with seed 1\n",
+    );
+    assert_eq!(receive(&rx), event("first"));
+    assert_eq!(receive(&rx), LogMessage::LastLine(at(46)));
+    assert_quiet(&rx);
+    stop(handle);
+}
+
+#[test]
+fn paused_lines_do_not_report_a_time() {
+    let log = TempLog::new(Some(""));
+    let (handle, rx) = log.start();
+    assert_eq!(receive(&rx), LogMessage::StartPatch(None));
+    handle.set_paused(true);
+    log.append("2026/10/03 19:11:46 1 a [INFO Client 1] 멈춤 중\n");
+    assert_quiet(&rx);
+    handle.set_paused(false);
+    log.append("2026/10/03 19:11:48 1 a [INFO Client 1] 다시\n");
+    assert_eq!(receive(&rx), LogMessage::LastLine(at(48)));
     stop(handle);
 }

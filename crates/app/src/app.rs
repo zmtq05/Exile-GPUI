@@ -70,7 +70,7 @@ use crate::{
     ui::settings_window::{SettingsEvent, SettingsWindow, UiSettings},
     ui::toast::{ChoiceClick, NoticeWindows, PublishedNotice},
     ui::{DebugPanel, DebugState, GuidePanel, SessionModel, theme},
-    ui::{fonts, guide_panel::GuidePanelEvent, icon_set::IconSet},
+    ui::{debug_panel::DebugPanelEvent, fonts, guide_panel::GuidePanelEvent, icon_set::IconSet},
     watch::{self, WatchConfig, WatchResult, Watcher, diagnostics_text},
 };
 
@@ -94,12 +94,13 @@ fn panel_rect(
     client: PhysicalRect,
     index: usize,
     guide_height: u32,
+    debug_height: u32,
 ) -> PhysicalRect {
     let saved = |name| state.window_rects.get(name).cloned().map(Into::into);
     let w = i64::from(client.width);
     let (name, x, width, height) = match index {
         0 => return guide_rect(client, saved("guide"), guide_height),
-        1 => ("debug", w - 664, 640, 360),
+        1 => ("debug", w - 664, 640, debug_height),
         4 => unreachable!("guide select size depends on its content"),
         _ => unreachable!("not a fixed panel"),
     };
@@ -109,7 +110,8 @@ fn panel_rect(
         width,
         height,
     });
-    clamp_into(rect, client)
+    // 디버그 패널의 높이는 저장된 값이 아니라 내용이 정한다.
+    clamp_into(PhysicalRect { height, ..rect }, client)
 }
 
 fn load_slots(home: &Path) -> Result<BTreeMap<u8, Loaded<SlotState>>> {
@@ -150,6 +152,7 @@ fn restore_startup_session(
         RuntimeAppState {
             saved: app_state,
             guide_open: true,
+            debug_open: settings.debug.panel,
         },
         session,
     ))
@@ -339,16 +342,18 @@ fn copy_notice_pump(
 struct RuntimeAppState {
     saved: Loaded<AppState>,
     guide_open: bool,
+    debug_open: bool,
 }
 
 impl RuntimeAppState {
-    /// Consume guide toggles here; only current action events may reach other commands.
+    /// Consume guide and debug toggles here; only current action events may reach other commands.
     fn next_menu_input(
         &mut self,
         input: &async_channel::Receiver<MenuInput>,
         attached: bool,
         epoch: &omni::ForegroundEpoch,
         foreground: impl Fn() -> bool,
+        hook: Option<&dyn DebugRecording>,
     ) -> Option<MenuInput> {
         while let Ok(event) = input.try_recv() {
             if let MenuInput::Hook {
@@ -365,10 +370,26 @@ impl RuntimeAppState {
                     }
                     continue;
                 }
+                if action.key == ActionKey::ToggleDebug {
+                    if action.phase == ActionPhase::Press {
+                        self.toggle_debug(hook);
+                    }
+                    continue;
+                }
             }
             return Some(event);
         }
         None
+    }
+
+    /// Tray menu and the `toggle_debug` hotkey both land here: the panel and the hook's
+    /// recording switch change together. Returns whether the panel is now open.
+    fn toggle_debug(&mut self, hook: Option<&dyn DebugRecording>) -> bool {
+        self.debug_open = !self.debug_open;
+        if let Some(hook) = hook {
+            hook.set_debug(self.debug_open);
+        }
+        self.debug_open
     }
 
     fn enqueue_shutdown(
@@ -787,6 +808,7 @@ struct Windows {
     hwnds: [Hwnd; 5],
     notices: NoticeWindows,
     guide_height: u32,
+    debug_height: u32,
     /// Physical size of the guide selector for its current rows and font size.
     select_size: (u32, u32),
     menu_rect: PhysicalRect,
@@ -796,7 +818,7 @@ impl Windows {
     fn rect(&self, state: &AppState, client: PhysicalRect, index: usize) -> PhysicalRect {
         match index {
             4 => guide_select_rect(client, self.select_size),
-            _ => panel_rect(state, client, index, self.guide_height),
+            _ => panel_rect(state, client, index, self.guide_height, self.debug_height),
         }
     }
     fn place(&self, cx: &mut App, state: &AppState, client: PhysicalRect, panels: &[usize]) {
@@ -878,6 +900,7 @@ impl Attached {
 enum MenuInput {
     CoastEntered,
     GuideHeight(u32),
+    DebugHeight(u32),
     Capture {
         id: u64,
         result: CaptureResult,
@@ -1203,6 +1226,17 @@ impl OmniProfileSink for HookHandle {
     }
 }
 
+/// The hook's switch for recording recent inputs; the debug panel shows them.
+trait DebugRecording {
+    fn set_debug(&self, on: bool);
+}
+
+impl DebugRecording for HookHandle {
+    fn set_debug(&self, on: bool) {
+        HookHandle::set_debug(self, on);
+    }
+}
+
 fn restore_hook_profile(session: &Session, hook: &dyn OmniProfileSink) {
     restore_omni_profile(session, |profile| hook.set_omni_profile(profile));
 }
@@ -1393,7 +1427,10 @@ fn log_pump(
         while let Ok(first) = rx.recv().await {
             let force_redraw = model.update(cx, |model, cx| {
                 let mut event = Some(first);
+                let mut changed = false;
                 while let Some(next) = event {
+                    // 줄 시각만 바뀐 것은 다시 그릴 이유가 아니다. 디버그 패널은 통계 갱신 때 읽는다.
+                    changed |= !matches!(next, LogMessage::LastLine(_));
                     match next {
                         LogMessage::Event(event) => {
                             let area_logged = matches!(&event, LogEvent::AreaGenerated { .. });
@@ -1411,6 +1448,7 @@ fn log_pump(
                                 model.session.last_area().map_or("-", |a| a.0.as_str())
                             );
                         }
+                        LogMessage::LastLine(time) => model.debug.last_log_line = Some(time),
                         LogMessage::StartPatch(patch) => {
                             model.session.apply_start_patch(patch.as_deref());
                             log::info!("start patch={}", patch.as_deref().unwrap_or("unknown"));
@@ -1429,7 +1467,9 @@ fn log_pump(
                     }
                     event = rx.try_recv().ok();
                 }
-                cx.notify();
+                if changed {
+                    cx.notify();
+                }
                 model.force_redraw
             });
             if force_redraw {
@@ -1578,7 +1618,17 @@ fn start(
         ));
         GuidePanel::new(model.clone(), cx)
     })?;
+    let debug_tx = menu_tx.clone();
+    let mut debug_subscription = None;
     let (_, debug_hwnd) = open_overlay(cx, WindowMode::Passive, initial, 1.0, false, |_, cx| {
+        // Subscribe before open_window's first layout.
+        debug_subscription = Some(cx.subscribe(
+            &cx.entity(),
+            move |_, _, event: &DebugPanelEvent, _| {
+                let DebugPanelEvent::ContentHeight(height) = *event;
+                let _ = debug_tx.try_send(MenuInput::DebugHeight(height));
+            },
+        ));
         DebugPanel::new(model.clone(), cx)
     })?;
     let ui_tx = menu_tx.clone();
@@ -1636,6 +1686,7 @@ fn start(
         notices: NoticeWindows::default(),
         select_size: guide_select::physical_size(14, 1),
         guide_height: initial.height,
+        debug_height: initial.height,
         menu_rect: initial,
     };
     let (notice_tx, notice_rx) = async_channel::unbounded();
@@ -1757,6 +1808,7 @@ fn start(
         // 구독과 저장 작업자의 수명은 앱 조정 작업에 묶는다.
         let _observer = observer;
         let _guide_subscription = guide_subscription;
+        let _debug_subscription = debug_subscription;
         let _menu_subscription = menu_subscription;
         let _calibrate_subscription = calibrate_subscription;
         let _slot_subscription = slot_subscription;
@@ -1776,7 +1828,6 @@ fn start(
         let mut calibration_save: Option<Task<()>> = None;
         let mut shown = [false; 6];
         let mut settings_door = SettingsDoor::default();
-        let mut debug = settings.debug.panel;
         let mut paused = false;
         let mut next_search = Instant::now();
         let mut next_check = Instant::now();
@@ -1793,6 +1844,7 @@ fn start(
                 guide_select::physical_size(font_size, rows)
             };
             let previous_guide_height = windows.guide_height;
+            let previous_debug_height = windows.debug_height;
             if let Some(current) = attached.as_ref().filter(|current| current.hook.is_none()) {
                 let foreground = game::foreground_pid() == Some(current.game.pid);
                 let changed = model.update(cx, |model, cx| {
@@ -1844,13 +1896,12 @@ fn start(
                         }
                     }
                     TrayCommand::ToggleDebug => {
-                        debug = !debug;
-                        if let Some(current) = &attached
-                            && let Some(hook) = &current.hook
-                        {
-                            hook.set_debug(debug);
-                        }
-                        log::info!("debug visible={debug}");
+                        let hook = attached
+                            .as_ref()
+                            .and_then(|current| current.hook.as_deref());
+                        let on =
+                            app_state.toggle_debug(hook.map(|hook| hook as &dyn DebugRecording));
+                        log::info!("debug visible={on}");
                     }
                     TrayCommand::ToggleLogPause => {
                         paused = !paused;
@@ -2105,7 +2156,7 @@ fn start(
                                 .read_with(cx, |model, _| connect_hook(created, &model.session));
                             match connected {
                                 Ok((hook, rx)) => {
-                                    hook.set_debug(debug);
+                                    hook.set_debug(app_state.debug_open);
                                     current.hook = Some(Rc::new(hook));
                                     current.pumps.push(cx.update(|cx| {
                                         hook_pump(
@@ -2215,6 +2266,7 @@ fn start(
                     attached.is_some(),
                     &foreground_epoch,
                     || model.read_with(cx, |model, _| model.debug.game_foreground),
+                    hook.map(|hook| hook as &dyn DebugRecording),
                 ) else {
                     break;
                 };
@@ -2257,6 +2309,10 @@ fn start(
                 let effect = match event {
                     MenuInput::GuideHeight(height) => {
                         windows.guide_height = height;
+                        continue;
+                    }
+                    MenuInput::DebugHeight(height) => {
+                        windows.debug_height = height;
                         continue;
                     }
                     MenuInput::SlotImport {
@@ -2808,6 +2864,15 @@ fn start(
                 for notice in menu_state.take_notices() {
                     windows.notices.push(notice);
                 }
+                // 감지 결과가 반영된 이 순간의 시각을 붙여 디버그 패널의 값으로 옮긴다.
+                let outcome = menu_state.take_detect_outcome();
+                let context = menu_state.last_context.clone();
+                model.update(cx, |model, cx| {
+                    let at_ms_of_day = exile_platform::keys::local_ms_of_day();
+                    if model.debug.record_detect(context, outcome, at_ms_of_day) {
+                        cx.notify();
+                    }
+                });
             }
             while let Ok(outcome) = outcomes.try_recv() {
                 let was_wheel = paste_state.wheel.is_some();
@@ -2873,7 +2938,7 @@ fn start(
                 attached.is_some(),
                 foreground,
                 app_state.guide_open,
-                debug,
+                app_state.debug_open,
                 menu_state.open.is_some(),
                 calibration_context.is_some(),
                 slots.borrow().is_open(),
@@ -2950,6 +3015,13 @@ fn start(
             {
                 cx.update(|cx| windows.place(cx, &app_state.saved.value, current.rect, &[0]));
             }
+            if desired[1]
+                && shown[1]
+                && previous_debug_height != windows.debug_height
+                && let Some(current) = &attached
+            {
+                cx.update(|cx| windows.place(cx, &app_state.saved.value, current.rect, &[1]));
+            }
             // Raise notices last, so new panels do not cover the choices.
             let raise_notices = desired
                 .iter()
@@ -2977,7 +3049,7 @@ fn start(
             windows
                 .notices
                 .sync(cx, notice_target, raise_notices, &on_choice);
-            if debug && now >= next_stats {
+            if app_state.debug_open && now >= next_stats {
                 next_stats = now + Duration::from_millis(500);
                 if let Some(current) = &attached
                     && let Some(hook) = &current.hook
@@ -2998,7 +3070,7 @@ fn start(
             if acquire_window.as_ref().is_some_and(AcquireWindow::dragging) {
                 delay = delay.min(Duration::from_millis(12));
             }
-            if debug && attached.is_some() {
+            if app_state.debug_open && attached.is_some() {
                 delay = delay.min(next_stats.saturating_duration_since(Instant::now()));
             }
             if let Some(deadline) = windows.notices.deadline() {
@@ -3409,6 +3481,76 @@ mod tests {
         assert_eq!(host.0, [4]);
     }
 
+    #[derive(Default)]
+    struct RecordingDebug(RefCell<Vec<bool>>);
+
+    impl DebugRecording for RecordingDebug {
+        fn set_debug(&self, on: bool) {
+            self.0.borrow_mut().push(on);
+        }
+    }
+
+    #[test]
+    fn toggle_debug_shares_tray_state() {
+        let (menus, menu_rx) = async_channel::unbounded();
+        let epoch = omni::ForegroundEpoch::default();
+        let mut state = RuntimeAppState {
+            saved: Loaded {
+                value: AppState::default(),
+                writable: false,
+                notices: Vec::new(),
+            },
+            guide_open: true,
+            debug_open: false,
+        };
+        let hook = RecordingDebug::default();
+        let hook_log = || hook.0.borrow().clone();
+        // 훅이 전달한 단축키 입력. 연결·전경·세대 확인은 `next_menu_input`이 한다.
+        let press = |state: &mut RuntimeAppState, phase, generation, foreground| {
+            menus
+                .try_send(MenuInput::Hook {
+                    event: HookEvent::Action(Action {
+                        key: ActionKey::ToggleDebug,
+                        phase,
+                    }),
+                    generation,
+                })
+                .unwrap();
+            let rest = state.next_menu_input(&menu_rx, true, &epoch, || foreground, Some(&hook));
+            assert!(rest.is_none(), "토글 입력은 다른 명령으로 넘어가지 않는다");
+        };
+        let now = epoch.current();
+
+        // 트레이로 켜면 단축키 누름이 끈다.
+        assert!(state.toggle_debug(Some(&hook)));
+        assert!(state.debug_open);
+        assert_eq!(hook_log(), [true]);
+        press(&mut state, ActionPhase::Release, now, true);
+        assert!(state.debug_open, "뗌은 패널을 바꾸지 않는다");
+        assert_eq!(hook_log(), [true], "뗌은 기록 설정도 바꾸지 않는다");
+        press(&mut state, ActionPhase::Press, now, true);
+        assert!(!state.debug_open);
+        assert_eq!(hook_log(), [true, false]);
+
+        // 단축키로 켜면 트레이가 끈다.
+        press(&mut state, ActionPhase::Press, now, true);
+        assert!(state.debug_open);
+        assert!(!state.toggle_debug(Some(&hook)));
+        assert!(!state.debug_open);
+        assert_eq!(hook_log(), [true, false, true, false]);
+
+        // 전경이 아니거나 지난 세대의 누름은 아무것도 바꾸지 않는다.
+        press(&mut state, ActionPhase::Press, now, false);
+        press(&mut state, ActionPhase::Press, now.wrapping_sub(1), true);
+        assert!(!state.debug_open);
+        assert_eq!(hook_log(), [true, false, true, false]);
+
+        // 훅이 아직 없어도 패널 상태는 바뀐다(연결할 때 이 값을 훅에 준다).
+        assert!(state.toggle_debug(None));
+        assert!(state.debug_open);
+        assert_eq!(hook_log(), [true, false, true, false]);
+    }
+
     #[test]
     fn hidden_guide_keeps_log_progress() {
         use exile_core::input::Action;
@@ -3469,7 +3611,7 @@ mod tests {
             cx.run_until_parked();
             let foreground = model.read_with(&cx, |m, _| m.debug.game_foreground);
             while state
-                .next_menu_input(&menu_rx, true, &epoch, || foreground)
+                .next_menu_input(&menu_rx, true, &epoch, || foreground, None)
                 .is_some()
             {}
             let visible = panel_visibility(
@@ -3628,13 +3770,16 @@ mod tests {
                 notices: Vec::new(),
             },
             guide_open: true,
+            debug_open: false,
         };
         let mut door = SettingsDoor::default();
         let mut host = RecordingSettings::default();
         let mut drain = |app: &TestAppContext, host: &mut RecordingSettings| {
             app.run_until_parked();
             let foreground = model.read_with(app, |m, _| m.debug.game_foreground);
-            while let Some(event) = state.next_menu_input(&menu_rx, true, &epoch, || foreground) {
+            while let Some(event) =
+                state.next_menu_input(&menu_rx, true, &epoch, || foreground, None)
+            {
                 if let Some(result) = settings_input(&mut door, host, &event) {
                     result.unwrap();
                 }
@@ -4451,7 +4596,7 @@ mod tests {
             width: 1200,
             height: 800,
         };
-        let rects = [0, 1].map(|i| panel_rect(&AppState::default(), client, i, 240));
+        let rects = [0, 1].map(|i| panel_rect(&AppState::default(), client, i, 240, 360));
         assert_eq!(
             rects[0],
             PhysicalRect {
@@ -4496,7 +4641,7 @@ mod tests {
             width: 320,
             height: 200,
         };
-        for rect in [0, 1].map(|i| panel_rect(&AppState::default(), tiny, i, 240)) {
+        for rect in [0, 1].map(|i| panel_rect(&AppState::default(), tiny, i, 240, 360)) {
             assert!(rect.x >= tiny.x && rect.y >= tiny.y);
             assert!(rect.x + rect.width as i32 <= tiny.x + tiny.width as i32);
             assert!(rect.y + rect.height as i32 <= tiny.y + tiny.height as i32);
@@ -4521,8 +4666,45 @@ mod tests {
             width: 500,
             height: 400,
         };
-        assert_eq!(panel_rect(&state, client, 0, 1000), client);
+        assert_eq!(panel_rect(&state, client, 0, 1000, 360), client);
         assert_eq!(state.window_rects["guide"].x, 50);
+    }
+
+    #[test]
+    fn debug_panel_height_follows_its_content_even_with_a_saved_rectangle() {
+        let client = PhysicalRect {
+            x: 0,
+            y: 0,
+            width: 1200,
+            height: 800,
+        };
+        let default = panel_rect(&AppState::default(), client, 1, 240, 310);
+        assert_eq!(
+            (default.x, default.y, default.width, default.height),
+            (536, 24, 640, 310)
+        );
+        let mut state = AppState::default();
+        state.window_rects.insert(
+            "debug".into(),
+            RectJson {
+                x: 100,
+                y: 50,
+                width: 500,
+                height: 360,
+            },
+        );
+        assert_eq!(
+            panel_rect(&state, client, 1, 240, 520),
+            PhysicalRect {
+                x: 100,
+                y: 50,
+                width: 500,
+                height: 520
+            }
+        );
+        // 내용이 클라이언트보다 길면 클라이언트 안으로 줄이고 위로 민다.
+        let tall = panel_rect(&state, client, 1, 240, 2000);
+        assert_eq!((tall.y, tall.height), (0, 800));
     }
 
     #[test]

@@ -3,4 +3,4 @@
 pub mod parse;
 pub mod tail;
 
-pub use parse::{LogEvent, parse_line};
+pub use parse::{LogEvent, LogTime, parse_line, parse_log_time};

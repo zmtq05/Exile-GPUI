@@ -46,11 +46,33 @@ pub enum MenuRequest {
     /// 전체 목록의 `화면 보정`을 누른 뒤 같은 자리에 보이는 보정 대상 목록.
     CalibrationTargets,
 }
+
+/// 마지막 감지의 결과. 디버그 패널이 읽는다. 오류 문구는 경로 등을 담을 수 있어 담지 않는다.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DetectOutcome {
+    /// 감지된 목록의 이름.
+    List(String),
+    NotFound,
+    /// 현재 맥락에서 쓸 수 없는 보정 목록의 이름.
+    NeedsCalibration(Vec<String>),
+    CaptureError,
+}
+
+/// 결과가 반영된 시각(로컬 자정부터의 밀리초)을 붙인 [`DetectOutcome`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LastDetect {
+    pub at_ms_of_day: u32,
+    pub outcome: DetectOutcome,
+}
+
 #[derive(Default)]
 pub struct MenuState {
     pub open: Option<MenuRequest>,
     pub capture: CaptureState,
     pub exit: CursorExit,
+    /// 감지 때 마지막으로 구한 캡처 맥락.
+    pub last_context: Option<CaptureContext>,
+    outcome: Option<DetectOutcome>,
     notices: Vec<UiNotice>,
 }
 
@@ -262,6 +284,11 @@ impl MenuState {
         std::mem::take(&mut self.notices)
     }
 
+    /// 아직 시각을 붙이지 않은 최신 감지 결과. 반영하는 쪽이 시각을 붙여 한 번만 가져간다.
+    pub fn take_detect_outcome(&mut self) -> Option<DetectOutcome> {
+        self.outcome.take()
+    }
+
     pub fn sync_view_generation(&mut self, paste: &mut PasteState, generation: u64) -> bool {
         if paste.view_generation == generation {
             return false;
@@ -351,7 +378,10 @@ pub fn on_action(
                 return MenuEffect::Close;
             }
             let current = match context() {
-                Ok(context) => context,
+                Ok(context) => {
+                    state.last_context = Some(context.clone());
+                    context
+                }
                 Err(_) => return hdr_unknown(state),
             };
             let mut targets = Vec::new();
@@ -371,8 +401,12 @@ pub fn on_action(
                 }
             }
             if targets.is_empty() {
-                invalid_notice(state, invalid);
-                return capture_result(state, CaptureResult::NoMatch, search);
+                invalid_notice(state, invalid.clone());
+                let effect = capture_result(state, CaptureResult::NoMatch, search);
+                if !invalid.is_empty() {
+                    state.outcome = Some(DetectOutcome::NeedsCalibration(invalid));
+                }
+                return effect;
             }
             MenuEffect::Detect { targets, invalid }
         }
@@ -476,8 +510,10 @@ pub fn complete_capture(
         Ok(current) => current,
         Err(_) => return hdr_unknown(state),
     };
+    state.last_context = Some(current.clone());
     if request_context != current {
-        let invalid = search
+        // 맥락이 바뀐 뒤에 도착한 결과는 감지 결과로 남기지 않는다.
+        let invalid: Vec<String> = search
             .detect_lists()
             .filter(|list| list.id != PASSIVE_TREE_ID)
             .filter(|list| {
@@ -486,6 +522,9 @@ pub fn complete_capture(
             })
             .map(|list| list.name.clone())
             .collect();
+        if !invalid.is_empty() {
+            state.outcome = Some(DetectOutcome::NeedsCalibration(invalid.clone()));
+        }
         invalid_notice(state, invalid);
         return MenuEffect::None;
     }
@@ -498,6 +537,7 @@ fn hdr_unknown(state: &mut MenuState) -> MenuEffect {
         "HDR 상태를 확인하지 못해 화면 감지를 건너뜁니다",
         NoticeLevel::Error,
     ));
+    state.outcome = Some(DetectOutcome::CaptureError);
     open(state, MenuRequest::All)
 }
 pub fn capture_result(
@@ -510,6 +550,7 @@ pub fn capture_result(
             let Some(list) = search.lists.iter().find(|list| list.id == list_id) else {
                 return MenuEffect::None;
             };
+            state.outcome = Some(DetectOutcome::List(list.name.clone()));
             let mut usable = list
                 .entries
                 .iter()
@@ -531,6 +572,7 @@ pub fn capture_result(
             open(state, MenuRequest::Detected(list_id))
         }
         CaptureResult::NoMatch => {
+            state.outcome = Some(DetectOutcome::NotFound);
             state.notices.push(UiNotice::new(
                 "detect-failed",
                 "감지 실패",
@@ -538,11 +580,14 @@ pub fn capture_result(
             ));
             open(state, MenuRequest::All)
         }
-        CaptureResult::Error(error) => MenuEffect::Notice(UiNotice::new(
-            "capture-error",
-            format!("화면 캡처 실패: {error}"),
-            NoticeLevel::Error,
-        )),
+        CaptureResult::Error(error) => {
+            state.outcome = Some(DetectOutcome::CaptureError);
+            MenuEffect::Notice(UiNotice::new(
+                "capture-error",
+                format!("화면 캡처 실패: {error}"),
+                NoticeLevel::Error,
+            ))
+        }
         CaptureResult::FullClient(_) => MenuEffect::None,
     }
 }

@@ -63,6 +63,26 @@ pub struct StatsSnapshot {
     pub wheel_active: bool,
 }
 
+/// 설치 결과를 통계에 남긴다. 실패는 오류 코드, 성공은 0(오류 없음)으로 현재 상태를 나타낸다.
+fn record_key_install(stats: &HookStats, error: Option<u32>) {
+    stats
+        .last_install_error
+        .store(error.unwrap_or(0), Ordering::Relaxed);
+}
+
+fn snapshot(stats: &HookStats) -> StatsSnapshot {
+    let error = stats.last_install_error.load(Ordering::Relaxed);
+    let mouse_state = stats.mouse_state.load(Ordering::Acquire);
+    StatsSnapshot {
+        last_event_ms: stats.last_event_ms.load(Ordering::Relaxed),
+        overflow: stats.overflow.load(Ordering::Relaxed),
+        reinstalls: stats.reinstalls.load(Ordering::Relaxed),
+        last_install_error: (error != 0).then_some(error),
+        mouse_hook_installed: mouse_state & 1 != 0,
+        wheel_active: mouse_state & 2 != 0,
+    }
+}
+
 /// `GetTickCount`(32비트 밀리초). 차이는 `wrapping_sub`로 구한다.
 pub fn tick_ms() -> u32 {
     // SAFETY: 인자가 없다.
@@ -236,16 +256,7 @@ impl HookHandle {
     }
 
     pub fn stats(&self) -> StatsSnapshot {
-        let error = self.stats.last_install_error.load(Ordering::Relaxed);
-        let mouse_state = self.stats.mouse_state.load(Ordering::Acquire);
-        StatsSnapshot {
-            last_event_ms: self.stats.last_event_ms.load(Ordering::Relaxed),
-            overflow: self.stats.overflow.load(Ordering::Relaxed),
-            reinstalls: self.stats.reinstalls.load(Ordering::Relaxed),
-            last_install_error: (error != 0).then_some(error),
-            mouse_hook_installed: mouse_state & 1 != 0,
-            wheel_active: mouse_state & 2 != 0,
-        }
+        snapshot(&self.stats)
     }
 
     /// 훅을 떼고 다시 걸지 않는다. 감시 타이머가 되살리는지 확인하는 시험용이다.
@@ -767,11 +778,13 @@ fn reinstall(s: &mut State) {
             s.retry_install = false;
             s.dispatcher.reset();
             s.stats.reinstalls.fetch_add(1, Ordering::Relaxed);
+            // 지금 걸려 있으니 지난 실패는 현재 상태가 아니다.
+            record_key_install(&s.stats, None);
         }
         Err(e) => {
             // Win32 오류는 `HRESULT_FROM_WIN32`로 감싸여 있어 아래 16비트가 `GetLastError` 값이다.
             let code = e.code().0 as u32 & 0xFFFF;
-            s.stats.last_install_error.store(code, Ordering::Relaxed);
+            record_key_install(&s.stats, Some(code));
             s.retry_install = true;
             log::warn!("키 훅 설치 실패: {e}");
         }
@@ -864,6 +877,16 @@ mod tests {
             },
             rx,
         )
+    }
+
+    #[test]
+    fn successful_reinstall_clears_the_install_error() {
+        let stats = HookStats::default();
+        assert_eq!(snapshot(&stats).last_install_error, None);
+        record_key_install(&stats, Some(1428));
+        assert_eq!(snapshot(&stats).last_install_error, Some(1428));
+        record_key_install(&stats, None);
+        assert_eq!(snapshot(&stats).last_install_error, None);
     }
 
     fn key_input(index: u16, pressed: bool, time: u32) -> bool {

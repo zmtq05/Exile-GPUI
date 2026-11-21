@@ -43,3 +43,50 @@ pub fn parse_line(line: &str) -> Option<LogEvent> {
     }
     None
 }
+
+/// 로그 줄 앞머리의 게임 시각 `YYYY/MM/DD HH:MM:SS`. 줄의 나머지는 읽지도 보관하지도 않는다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LogTime {
+    pub year: u16,
+    pub month: u8,
+    pub day: u8,
+    pub hour: u8,
+    pub minute: u8,
+    pub second: u8,
+}
+
+/// 이벤트가 아닌 줄도 시각은 읽는다. 앞머리가 맞지 않으면 `None`이다.
+pub fn parse_log_time(line: &str) -> Option<LogTime> {
+    let bytes = line.as_bytes();
+    if bytes.len() < 19 || bytes.get(19).is_some_and(|&b| b != b' ') {
+        return None;
+    }
+    for (at, sep) in [(4, b'/'), (7, b'/'), (10, b' '), (13, b':'), (16, b':')] {
+        if bytes[at] != sep {
+            return None;
+        }
+    }
+    let number = |from: usize, to: usize| -> Option<u16> {
+        bytes[from..to].iter().try_fold(0u16, |acc, &b| {
+            b.is_ascii_digit().then(|| acc * 10 + u16::from(b - b'0'))
+        })
+    };
+    let (month, day) = (number(5, 7)?, number(8, 10)?);
+    let (hour, minute, second) = (number(11, 13)?, number(14, 16)?, number(17, 19)?);
+    if !(1..=12).contains(&month)
+        || !(1..=31).contains(&day)
+        || hour > 23
+        || minute > 59
+        || second > 59
+    {
+        return None;
+    }
+    Some(LogTime {
+        year: number(0, 4)?,
+        month: month as u8,
+        day: day as u8,
+        hour: hour as u8,
+        minute: minute as u8,
+        second: second as u8,
+    })
+}

@@ -1,5 +1,5 @@
 use exile_core::ids::AreaId;
-use exile_core::log::{LogEvent, parse_line};
+use exile_core::log::{LogEvent, LogTime, parse_line, parse_log_time};
 
 const AREA: &str = "2026/10/03 19:11:46 14544687 1186a8a3 [DEBUG Client 6768] Generating level 45 area \"2_6_2\" with seed 1839173563";
 const WEB: &str = "2026/10/03 19:10:46 14484312 587ddd6f [INFO Client 6768] Web root: https://poe.gdn.gamecdn.net/live/patch/3.29.3.3/";
@@ -77,4 +77,46 @@ fn anonymized_scene_parses() {
         }
     }
     assert_eq!(first_area, Some(AreaId("1_1_1".into())));
+}
+
+fn time(year: u16, month: u8, day: u8, hour: u8, minute: u8, second: u8) -> LogTime {
+    LogTime {
+        year,
+        month,
+        day,
+        hour,
+        minute,
+        second,
+    }
+}
+
+#[test]
+fn game_time_comes_from_every_line_not_only_events() {
+    assert_eq!(parse_log_time(AREA), Some(time(2026, 10, 3, 19, 11, 46)));
+    assert_eq!(parse_log_time(LEVEL), Some(time(2026, 10, 30, 5, 3, 0)));
+    let synthetic = "2026/10/30 23:59:58 1 a [INFO Client 1] 합성 줄\r\n";
+    assert_eq!(parse_line(synthetic), None);
+    assert_eq!(
+        parse_log_time(synthetic),
+        Some(time(2026, 10, 30, 23, 59, 58))
+    );
+}
+
+#[test]
+fn game_time_rejects_lines_without_a_valid_prefix() {
+    for line in [
+        "",
+        "[test] Generating level 2 area \"x\" with seed 1",
+        "2026/10/30 05:03",
+        "2026-10-30 05:03:00 1 a [INFO Client 1] x",
+        "2026/13/30 05:03:00 1 a [INFO Client 1] x",
+        "2026/10/32 05:03:00 1 a [INFO Client 1] x",
+        "2026/10/30 24:03:00 1 a [INFO Client 1] x",
+        "2026/10/30 05:60:00 1 a [INFO Client 1] x",
+        "2026/10/30 05:03:60 1 a [INFO Client 1] x",
+        "2026/10/30 05:03:001 a [INFO Client 1] x",
+        "2026/10/30 05:03:0é 1 a [INFO Client 1] x",
+    ] {
+        assert_eq!(parse_log_time(line), None, "{line:?}");
+    }
 }
