@@ -629,6 +629,10 @@ Z: 여유 공간을 확인한 뒤(`target/`은 수십 GB가 될 수 있다) 저�
 | `cargo test --workspace` | 2026-11-21 · `f30af2d` (`--no-fail-fast`) | 101 | `exile-core` `pob_fixture`: `all_four_encodings_have_identical_xml_bytes`, `fixture_hash_matches_sanitized_bytes`; `exile-core` `pob_import`: `outer_ascii_whitespace_is_accepted`, `urlsafe_and_standard_padding_variants_decode_identically`; `datapack-build` `wiki_map`: `offline::local_fixture_keeps_listening_after_server_failure_until_client_completion`, `offline::count_mismatch_and_duplicate_row_ids_fail` | `pob_*` 4개: 이 워크트리의 `crates/core/tests/fixtures/pob/fixed_build.xml`이 `core.autocrlf=true`로 CRLF 체크아웃됨(작업 파일 274,280 B, 저장소 blob 268,702 B). 이 브랜치는 픽스처와 두 시험 파일의 해당 시험을 바꾸지 않았다. `wiki_map` 2개: 로컬 소켓 os error 10054. 같은 날 단독 재실행 1회 실패 뒤 단독 3회·단일 스레드 1회 통과. 이 브랜치는 위키 코드·시험을 바꾸지 않았다. `main`에서 같은 실패가 나는지는 실행하지 않았다. 통과로 처리하지 않는다. |
 | `cargo clippy --workspace --all-targets -- -D warnings` | 2026-11-21 · `f30af2d` | 0 | — |  |
 | `cargo fmt --all --check` | 2026-11-21 · `f30af2d` | 0 | — |  |
+| `cargo build --workspace` | 2026-11-21 · `48ebd35`(최종 리뷰 수정) | 0 | — |  |
+| `cargo test --workspace` | 2026-11-21 · `48ebd35` (`--no-fail-fast`) | 101 | `exile-core` `pob_fixture`: `all_four_encodings_have_identical_xml_bytes`, `fixture_hash_matches_sanitized_bytes`; `exile-core` `pob_import`: `outer_ascii_whitespace_is_accepted`, `urlsafe_and_standard_padding_variants_decode_identically` | 위 `f30af2d` 행과 같은 CRLF 체크아웃 원인. 이 실행에서 `wiki_map`은 실패하지 않았다(간헐 실패라 통과 보증은 아니다). 통과로 처리하지 않는다. |
+| `cargo clippy --workspace --all-targets -- -D warnings` | 2026-11-21 · `48ebd35` | 0 | — |  |
+| `cargo fmt --all --check` | 2026-11-21 · `48ebd35` | 0 | — |  |
 
 참고(이전 실행의 알려진 환경 실패): Z: 워크트리에서 `core`의 `pob_fixture` 2개·`pob_import` 2개가 `fixed_build.xml`의 CRLF 체크아웃(autocrlf)으로 실패하고, `datapack-build`의 `wiki_map`은 병렬 부하에서 로컬 소켓 오류(10054)로 실패할 수 있다(단독 재실행은 통과). 시스템 글꼴에 의존하는 시험(`Malgun Gothic`, `Arial`)은 그 글꼴이 없으면 실패한다(건너뛰지 않는다). 이 항목들은 위 표의 실행 결과가 아니라 인계 사실이다.
 
