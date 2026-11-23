@@ -10,26 +10,11 @@ use serde::Deserialize;
 
 pub const EXCEPTIONS_PATH: &str = "tools/datapack/exceptions.toml";
 
-/// `allow_empty_ko.table`에 쓸 수 있는 원본 표 이름.
-pub const NAME_TABLES: [&str; 9] = [
-    "WorldAreas",
-    "Quest",
-    "NPCs",
-    "BaseItemTypes",
-    "ItemClasses",
-    "Characters",
-    "Ascendancy",
-    "MonsterVarieties",
-    "ClientStrings",
-];
-
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Exceptions {
     #[serde(default)]
     pub quest_rule: Vec<QuestRule>,
-    #[serde(default)]
-    pub allow_empty_ko: Vec<AllowEmptyKo>,
     #[serde(default)]
     pub npc_alias: Vec<NpcAlias>,
     #[serde(default)]
@@ -51,15 +36,6 @@ pub struct QuestRule {
     pub gems: Vec<GemId>,
     pub target_offer: Option<OfferId>,
     pub skip: Option<bool>,
-    pub reason: String,
-    pub checked_on: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct AllowEmptyKo {
-    pub table: String,
-    pub id: String,
     pub reason: String,
     pub checked_on: String,
 }
@@ -158,19 +134,6 @@ impl Exceptions {
                 }
             }
         }
-
-        for (i, r) in self.allow_empty_ko.iter().enumerate() {
-            let at = format!("allow_empty_ko[{i}] ({} {})", r.table, r.id);
-            common(&at, &r.reason, &r.checked_on, &mut errs);
-            if !NAME_TABLES.contains(&r.table.as_str()) {
-                errs.push(format!("{at}: 알 수 없는 표 이름"));
-            }
-        }
-        duplicates(
-            "allow_empty_ko",
-            self.allow_empty_ko.iter().map(|r| (&r.table, &r.id)),
-            &mut errs,
-        );
 
         for (i, r) in self.npc_alias.iter().enumerate() {
             let at = format!("npc_alias[{i}] ({})", r.name);

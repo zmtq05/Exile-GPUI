@@ -346,7 +346,7 @@ flowchart LR
 *   보상 NPC는 그 보상 묶음을 가리키는 `NPCTalk` 행을 **모두** 찾아 `NPCKey`로 푼다. NPC가 여럿일 수 있다([`research/gem_reward_tables.md:76-108`](../../research/gem_reward_tables.md)).
 *   행 번호(`_index`)는 같은 추출 안에서만 쓴다. 저장은 `Id`로 한다.
 *   이름으로 `Id`를 찾는 곳이 있는 표만 "같은 이름" 규칙을 둔다. 표별 규칙은 §2.3 `names.json` 표에 있다. 지역, 퀘스트, 몬스터는 가이드가 `Id`로 직접 가리키므로 같은 이름이 있어도 검사하지 않는다(3.29 기준 캠페인 지역에 같은 한국어 이름이 35개, 70행 있다. 1막과 6막 마을이 둘 다 "라이온아이 초소"인 식이다).
-*   넣은 행의 한국어 이름이 비어 있으면 실패로 보고한다. 한국어 추출이 조용히 영어로 바뀌는 것을 막는다. 예외 파일에 적은 행은 허용한다.
+*   넣은 행의 한국어 이름이 비어 있으면 원본(영어) 이름을 쓰고, `tables` 보고서에 그 행을 모두 적는다(소유자, 2026-11-23). 예외 파일로 허용하는 방식은 없앴다. 한국어 추출 전체가 영어로 바뀌는 것은 확인용 값(화염구, 아이템 종류, 라이온아이 초소) 검사가 막는다.
 
 #### 2.3 데이터 팩 구조
 
@@ -1847,7 +1847,7 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
 
 ##### 83. `tools/datapack/exceptions.toml` (Create)
 
-*   **Proposed Changes**: §2.6의 exile-leveling 예외 세 가지로 시작하고, `datapack-build` 실행 중 나온 미해결 항목을 사람이 확인해 더한다. 각 항목은 배열 표이며 공통 필드는 `reason: string`, `checked_on: string`(`YYYY-MM-DD`)이다. `[[quest_rule]]`은 `quest: QuestId`, `gems: GemId[]`(빈 배열은 그 퀘스트 전체), `target_offer: OfferId` 또는 `skip = true` 중 하나를 가진다. `[[allow_empty_ko]]`는 `table`, `id`를 가진다. `[[npc_alias]]`는 Wiki의 `name`과 `npc: NpcId`를 가진다. `[[extra_monster]]`는 `monster: MonsterId`를 가진다. `[[monster_name]]`는 `name`, `area: AreaId`, `monster: MonsterId`를 가진다. `[[korean_search_gem]]`는 `gem: GemId`를 가진다. 알 수 없는 필드·없는 `Id`·같은 조건의 중복 규칙은 오류다. 퀘스트 분할은 보상 조인 뒤 적용한다.
+*   **Proposed Changes**: §2.6의 exile-leveling 예외 세 가지로 시작하고, `datapack-build` 실행 중 나온 미해결 항목을 사람이 확인해 더한다. 각 항목은 배열 표이며 공통 필드는 `reason: string`, `checked_on: string`(`YYYY-MM-DD`)이다. `[[quest_rule]]`은 `quest: QuestId`, `gems: GemId[]`(빈 배열은 그 퀘스트 전체), `target_offer: OfferId` 또는 `skip = true` 중 하나를 가진다. `[[npc_alias]]`는 Wiki의 `name`과 `npc: NpcId`를 가진다. `[[extra_monster]]`는 `monster: MonsterId`를 가진다. `[[monster_name]]`는 `name`, `area: AreaId`, `monster: MonsterId`를 가진다. `[[korean_search_gem]]`는 `gem: GemId`를 가진다. 알 수 없는 필드·없는 `Id`·같은 조건의 중복 규칙은 오류다. 퀘스트 분할은 보상 조인 뒤 적용한다. 한국어 이름이 빈 행은 예외 없이 원본 이름을 쓴다(§2.2).
 *   **구현(Phase 4)**: `[[korean_search_gem]]`은 `tables`가 `game/regex_ko.json`으로 내보내고 앱은 이 예외 파일을 읽지 않는다. `[[npc_alias]]`는 `wiki`의 NPC 맞춤에서 단일 후보와 함께 유지한다. 현재 파일에는 `korean_search_gem` 항목이 없다.
 *   **왜**: R4의 리그 시작 지연 대응.
 

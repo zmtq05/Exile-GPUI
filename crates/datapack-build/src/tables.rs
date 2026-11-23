@@ -2,7 +2,7 @@
 //!
 //! 행 번호(`_index`)는 이 추출 안의 조인에만 쓰고, 저장은 모두 `Id`로 한다(설계 §2.2).
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::path::Path;
 
@@ -31,6 +31,8 @@ const GEM_ITEM_CLASSES: [&str; 2] = ["Active Skill Gem", "Support Skill Gem"];
 pub struct TablesReport {
     pub rows: BTreeMap<String, usize>,
     pub duplicate_gem_names: Vec<(String, Vec<GemId>)>,
+    /// 한국어 이름이 비어 원본 이름을 쓴 행(`표 Id: 원본 이름`).
+    pub english_fallback: Vec<String>,
 }
 
 impl fmt::Display for TablesReport {
@@ -47,6 +49,14 @@ impl fmt::Display for TablesReport {
         for (name, ids) in &self.duplicate_gem_names {
             let ids: Vec<&str> = ids.iter().map(GemId::as_str).collect();
             writeln!(f, "  {name}: {}", ids.join(", "))?;
+        }
+        writeln!(
+            f,
+            "한국어 이름이 없어 원본 이름을 쓴 행 {}개:",
+            self.english_fallback.len()
+        )?;
+        for row in &self.english_fallback {
+            writeln!(f, "  {row}")?;
         }
         Ok(())
     }
@@ -224,33 +234,26 @@ impl Tables {
 }
 
 /// 실패를 모아 두었다가 한 번에 보고한다.
-struct Ctx<'a> {
+#[derive(Default)]
+struct Ctx {
     errs: Vec<String>,
-    allowed_empty_ko: HashSet<(&'a str, &'a str)>,
+    english_fallback: Vec<String>,
 }
 
-impl<'a> Ctx<'a> {
-    fn new(ex: &'a Exceptions) -> Self {
-        Self {
-            errs: Vec::new(),
-            allowed_empty_ko: ex
-                .allow_empty_ko
-                .iter()
-                .map(|a| (a.table.as_str(), a.id.as_str()))
-                .collect(),
-        }
-    }
-
+impl Ctx {
     fn err(&mut self, msg: String) {
         self.errs.push(msg);
     }
 
-    /// 넣은 행의 한국어 이름. 비어 있고 예외 파일에 없으면 실패로 모은다.
-    fn ko(&mut self, table: &str, id: &str, ko: &str) -> String {
-        if ko.trim().is_empty() && !self.allowed_empty_ko.contains(&(table, id)) {
-            self.err(format!("{table} {id}: 한국어 이름이 비었습니다"));
+    /// 넣은 행의 한국어 이름. 비어 있으면 원본(영어) 이름을 쓰고 보고서에 남긴다.
+    fn ko(&mut self, table: &str, id: &str, ko: &str, en: &str) -> String {
+        if !ko.trim().is_empty() {
+            return ko.to_owned();
         }
-        ko.to_owned()
+        if !en.trim().is_empty() {
+            self.english_fallback.push(format!("{table} {id}: {en}"));
+        }
+        en.to_owned()
     }
 
     fn insert<K: Ord + fmt::Display, V>(
@@ -324,7 +327,7 @@ pub fn run(
 ) -> anyhow::Result<TablesReport> {
     check_extract_meta(raw_dir, cfg)?;
     let t = Tables::load(raw_dir)?;
-    let mut ctx = Ctx::new(ex);
+    let mut ctx = Ctx::default();
 
     let mut names = Names {
         areas: BTreeMap::new(),
@@ -345,7 +348,7 @@ pub fn run(
     for (e, k) in t.world_areas.rows().filter(|(e, _)| {
         is_campaign_area(&e.Id) || ex.extra_area.iter().any(|r| r.area.as_str() == e.Id)
     }) {
-        let ko = ctx.ko("WorldAreas", &e.Id, &k.Name);
+        let ko = ctx.ko("WorldAreas", &e.Id, &k.Name, &e.Name);
         let act = act("WorldAreas", &e.Id, e.Act, &mut ctx);
         let entry = AreaEntry {
             en: e.Name.clone(),
@@ -391,7 +394,7 @@ pub fn run(
     }
     for &i in &boss_indexes {
         let (e, k) = (&t.monster_varieties.en[i], &t.monster_varieties.ko[i]);
-        let ko = ctx.ko("MonsterVarieties", &e.Id, &k.Name);
+        let ko = ctx.ko("MonsterVarieties", &e.Id, &k.Name, &e.Name);
         let entry = NameEntry {
             en: e.Name.clone(),
             ko,
@@ -406,7 +409,7 @@ pub fn run(
 
     // Quest: 1~10막.
     for (e, k) in t.quest.rows().filter(|(e, _)| (1..=10).contains(&e.Act)) {
-        let ko = ctx.ko("Quest", &e.Id, &k.Name);
+        let ko = ctx.ko("Quest", &e.Id, &k.Name, &e.Name);
         let act = act("Quest", &e.Id, e.Act, &mut ctx);
         let entry = QuestEntry {
             en: e.Name.clone(),
@@ -423,7 +426,7 @@ pub fn run(
 
     // NPCs: 전체.
     for (e, k) in t.npcs.rows() {
-        let ko = ctx.ko("NPCs", &e.Id, &k.Name);
+        let ko = ctx.ko("NPCs", &e.Id, &k.Name, &e.Name);
         let entry = NameEntry {
             en: e.Name.clone(),
             ko,
@@ -448,6 +451,7 @@ pub fn run(
             "BaseItemTypes",
             &base.Id,
             &t.base_item_types.ko[base.index].Name,
+            &base.Name,
         );
         let id = GemId::from(base.Id.as_str());
         let entry = NameEntry {
@@ -485,7 +489,7 @@ pub fn run(
 
     // Characters, Ascendancy: 전체.
     for (e, k) in t.characters.rows() {
-        let ko = ctx.ko("Characters", &e.Id, &k.Name);
+        let ko = ctx.ko("Characters", &e.Id, &k.Name, &e.Name);
         let entry = NameEntry {
             en: e.Name.clone(),
             ko,
@@ -498,7 +502,7 @@ pub fn run(
         );
     }
     for (e, k) in t.ascendancy.rows() {
-        let ko = ctx.ko("Ascendancy", &e.Id, &k.Name);
+        let ko = ctx.ko("Ascendancy", &e.Id, &k.Name, &e.Name);
         let Some(character) = t.characters.en.get(e.Character) else {
             ctx.err(format!(
                 "Ascendancy {}: 없는 Characters 행 {}",
@@ -523,7 +527,7 @@ pub fn run(
     for wanted in &cfg.client_strings {
         match t.client_strings.rows().find(|(e, _)| &e.Id == wanted) {
             Some((e, k)) => {
-                let ko = ctx.ko("ClientStrings", &e.Id, &k.Text);
+                let ko = ctx.ko("ClientStrings", &e.Id, &k.Text, &e.Text);
                 let entry = NameEntry {
                     en: e.Text.clone(),
                     ko,
@@ -817,6 +821,7 @@ pub fn run(
     Ok(TablesReport {
         rows,
         duplicate_gem_names,
+        english_fallback: ctx.english_fallback,
     })
 }
 

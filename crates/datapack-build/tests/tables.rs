@@ -86,15 +86,6 @@ fn extra_area_includes_raw_area_and_checks_exceptions() {
     let err =
         tables::run(&fixture(), &cfg(), &invalid, &scratch("extra_area_missing")).unwrap_err();
     assert!(format!("{err:#}").contains("missing"));
-    let raw = scratch("extra_area_raw");
-    copy_dir(&fixture(), &raw);
-    let path = raw.join("tables/Korean/WorldAreas.json");
-    let mut rows: Vec<serde_json::Value> = read(path.clone());
-    rows.iter_mut()
-        .find(|r| r["Id"] == "PersonalHideout")
-        .unwrap()["Name"] = "".into();
-    fs::write(path, serde_json::to_string(&rows).unwrap()).unwrap();
-    assert!(tables::run(&raw, &cfg(), &ex, &scratch("extra_area_empty_ko")).is_err());
 }
 
 #[test]
@@ -276,33 +267,29 @@ fn deterministic_output() {
 }
 
 #[test]
-fn empty_korean_name_fails() {
+fn empty_korean_name_uses_english() {
     let raw = scratch("empty_ko_raw");
     copy_dir(&fixture(), &raw);
     let path = raw.join("tables/Korean/WorldAreas.json");
     let mut rows: Vec<serde_json::Value> = read(path.clone());
     let row = rows.iter_mut().find(|r| r["Id"] == "1_2_town").unwrap();
-    let id = row["Id"].as_str().unwrap().to_owned();
     row["Name"] = "".into();
     fs::write(&path, serde_json::to_string_pretty(&rows).unwrap()).unwrap();
 
     let out = scratch("empty_ko_out");
-    let err = tables::run(&raw, &cfg(), &Exceptions::default(), &out).unwrap_err();
-    let msg = format!("{err:#}");
-    assert!(msg.contains(&id), "{msg}");
-    assert!(!out.join("game/names.json").exists());
-
-    // 예외 파일에 적으면 통과한다.
-    let allow = Exceptions {
-        allow_empty_ko: vec![exceptions::AllowEmptyKo {
-            table: "WorldAreas".into(),
-            id,
-            reason: "시험".into(),
-            checked_on: "2026-11-09".into(),
-        }],
-        ..Exceptions::default()
-    };
-    tables::run(&raw, &cfg(), &allow, &out).unwrap();
+    let report = tables::run(&raw, &cfg(), &Exceptions::default(), &out).unwrap();
+    assert!(
+        report
+            .english_fallback
+            .iter()
+            .any(|r| r.starts_with("WorldAreas 1_2_town: ")),
+        "{:?}",
+        report.english_fallback
+    );
+    let names: serde_json::Value = read(out.join("game/names.json"));
+    let area = &names["areas"]["1_2_town"];
+    assert_eq!(area["ko"], area["en"]);
+    assert_ne!(area["en"], "");
 }
 
 #[test]

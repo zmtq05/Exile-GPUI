@@ -250,7 +250,7 @@ cargo run -p datapack-build -- replay --pack dist/exile-gpui-data-<패치>
 
 `assets`는 `tools/datapack/icons.toml`이 가리키는 같은 패치의 그림과 한국어 기본 글꼴을 게임 번들에서 꺼낸 것으로 `icons/`의 PNG 17개(종류 9개와 방향 8개)와 `fonts/`를 만든다. 지난 패치의 그림 번들은 CDN이 내려 주지 않을 수 있고(3.29.3.5에서 404를 확인했다) 그 패치에 없는 그림·시트·글꼴이면 패치와 누락 경로를 보이고 실패한다. 아이콘 시트는 3.30.0.4에서 관측한 DX10 `BC7_UNORM`만 해제하며 다른 코덱이 나오면 실패한다(다른 패치의 코덱은 [미확인]). `assets`가 실패하면 `pack`이 배포물을 만들지 않는다. 처치 아이콘(`InGame/MonsterDanger`)은 임시 그림이며 실제 오버레이에서 소유자가 다시 정한다.
 
-실제 3.30.0.4에서 Rust `tables` 단계는 현재 `NPCs Metadata/Monsters/Mercenaries/AbyssalTemplar: 한국어 이름이 비었습니다`로 멈춘다(관측된 표 정책 실패, Node 표 추출은 성공). 이 행을 예외로 둘지는 소유자 결정이 필요하다. 그래서 3.30.0.4로 만든 완성 팩의 `pack`·`check`는 아직 실행하지 못했다 [미검증]. 소유자 게임과 같은 패치로 `tables`, `assets`, `pack`, `check`를 돌려 `icons/` PNG 17개, `gems.json`의 젬 색, `fonts/`, 두 출처 고지를 확인하는 단계는 [게임 안 점검표의 UI 개편 절](docs/ingame-checklist.md#ui-개편-소유자-점검)에 있다.
+한국어 이름이 빈 행은 원본(영어) 이름을 쓰고 `tables` 출력의 "한국어 이름이 없어 원본 이름을 쓴 행" 목록에 남는다(예: 3.30.0.4의 `NPCs Metadata/Monsters/Mercenaries/AbyssalTemplar`). 소유자 게임과 같은 패치로 `tables`, `assets`, `pack`, `check`를 돌려 `icons/` PNG 17개, `gems.json`의 젬 색, `fonts/`, 두 출처 고지를 확인하는 단계는 [게임 안 점검표의 UI 개편 절](docs/ingame-checklist.md#ui-개편-소유자-점검)에 있다.
 
 ## 캐릭터와 PoB 가져오기
 
