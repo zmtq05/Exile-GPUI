@@ -65,7 +65,7 @@ fn guide_grows_up_to_client_top_from_fixed_bottom() {
 
 fn guide(text: &str) -> Guide {
     let source = format!(
-        "[meta]\nformat_version=1\nact=1\ndatapack_min=\"3.29\"\n[[section]]\nid=\"test\"\n[[section.step]]\nid=\"s1\"\ntext=\"{text}\"\n"
+        "[meta]\nformat_version=2\nact=1\ndatapack_min=\"3.29\"\n[[section]]\nid=\"test\"\n[[section.step]]\nid=\"s1\"\ntext=\"{text}\"\n"
     );
     Guide::new(vec![parse_file(Path::new("act-1.toml"), &source).unwrap()])
 }
@@ -104,10 +104,10 @@ fn wrapping_and_font_changes_remeasure_unclipped_content_at_150_percent() {
     cx.simulate_resize(size(px(320.), px(20.)));
     cx.run_until_parked();
     let short = *heights.borrow().last().unwrap();
-    // One icon-height row (25.2 physical px), 8 px padding and a 1 px rule on each edge.
+    // One text row (18.9 physical px), 8 px padding and a 1 px rule on each edge.
     // Allow the layout engine's logical/device edge snapping, but not a second DPI scaling.
     assert!(
-        (42..=46).contains(&short),
+        (35..=39).contains(&short),
         "single-row physical height: {short}"
     );
     model.update(cx, |m, cx| {

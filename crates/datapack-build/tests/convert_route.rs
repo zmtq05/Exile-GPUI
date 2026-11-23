@@ -124,111 +124,74 @@ fn fragment_table() {
             json!({"type":"enter","areaId":"1_1_town"}),
             "{area}",
             Some(("area", "area:1_1_town")),
-            vec![],
         ),
         (
             json!({"type":"area","areaId":"1_1_town"}),
             "{area}",
             Some(("area", "area:1_1_town")),
-            vec![],
         ),
         (
             json!({"type":"waypoint_use","dstAreaId":"1_1_town"}),
-            "Waypoint ➞ {area}",
+            "{@waypoint}Waypoint ➞ {area}",
             Some(("area", "area:1_1_town")),
-            vec!["waypoint"],
         ),
-        (
-            json!({"type":"waypoint"}),
-            "Waypoint",
-            None,
-            vec!["waypoint"],
-        ),
-        (
-            json!({"type":"waypoint_get"}),
-            "Waypoint",
-            None,
-            vec!["waypoint"],
-        ),
+        (json!({"type":"waypoint"}), "{@waypoint}Waypoint", None),
+        (json!({"type":"waypoint_get"}), "{@waypoint}Waypoint", None),
         (
             json!({"type":"logout","areaId":"1_1_town"}),
-            "Logout ➞ {area}",
+            "{@logout}Logout ➞ {area}",
             Some(("area", "area:1_1_town")),
-            vec!["logout"],
         ),
-        (json!({"type":"portal_set"}), "Portal", None, vec!["portal"]),
+        (json!({"type":"portal_set"}), "{@portal}Portal", None),
         (
             json!({"type":"portal_use","dstAreaId":"1_1_town"}),
-            "Portal ➞ {area}",
+            "{@portal}Portal ➞ {area}",
             Some(("area", "area:1_1_town")),
-            vec!["portal"],
         ),
         (
             json!({"type":"kill","value":"Hillock"}),
-            "{monster}",
+            "{@kill}{monster}",
             Some((
                 "monster",
                 "monster:Metadata/Monsters/ZombieBoss/ZombieBossHillockNormal",
             )),
-            vec![],
         ),
         (
             json!({"type":"kill","value":"Everything"}),
-            "Everything",
+            "{@kill}Everything",
             None,
-            vec![],
         ),
         (
             json!({"type":"quest","questId":"a1q1","rewardOffers":[]}),
-            "{quest}",
+            "{@quest}{quest}",
             Some(("quest", "quest:a1q1")),
-            vec![],
         ),
-        (
-            json!({"type":"arena","value":"Arena"}),
-            "Arena",
-            None,
-            vec![],
-        ),
+        (json!({"type":"arena","value":"Arena"}), "Arena", None),
         (
             json!({"type":"quest_text","value":"Glyph"}),
-            "Glyph",
+            "{@quest_item}Glyph",
             None,
-            vec![],
         ),
-        (
-            json!({"type":"generic","value":"Text"}),
-            "Text",
-            None,
-            vec![],
-        ),
-        (
-            json!({"type":"trial"}),
-            "Trial of Ascendancy",
-            None,
-            vec!["trial"],
-        ),
+        (json!({"type":"generic","value":"Text"}), "Text", None),
+        (json!({"type":"trial"}), "{@trial}Trial of Ascendancy", None),
         (
             json!({"type":"ascend","version":"Normal"}),
-            "Ascend (Normal)",
+            "{@trial}Ascend (Normal)",
             None,
-            vec!["trial"],
         ),
         (
             json!({"type":"crafting","crafting_recipes":["Movement Speed","Life"]}),
-            "Crafting: Movement Speed, Life",
+            "{@crafting}Crafting: Movement Speed, Life",
             None,
-            vec!["crafting"],
         ),
-        (json!({"type":"dir","dirIndex":6}), "←", None, vec![]),
+        (json!({"type":"dir","dirIndex":6}), "←", None),
     ];
-    for (fragment, text, reference, icons) in cases {
+    for (fragment, text, reference) in cases {
         let r = route(json!([fragment]));
         let (out, warnings) = convert(&r);
         let g = parse_file(Path::new("test.toml"), &out).unwrap();
         let step = &g.sections[0].steps[0];
         assert_eq!(step.text, text, "{fragment}");
-        assert_eq!(serde_json::to_value(&step.icons).unwrap(), json!(icons));
         assert_eq!(
             step.refs,
             reference
@@ -236,12 +199,85 @@ fn fragment_table() {
                 .map(|(k, v)| (k.into(), v.into()))
                 .collect()
         );
-        assert_eq!(warnings.len(), usize::from(text == "Everything"));
-        if text == "{quest}" {
+        assert_eq!(
+            warnings.len(),
+            usize::from(fragment["value"] == "Everything")
+        );
+        if fragment["type"] == "quest" {
             assert_eq!(step.reward_offers[0].as_str(), "a1q1");
         }
     }
 }
+
+#[test]
+fn inline_icons_stay_with_their_fragments() {
+    let r = route(json!([
+        "➞ ",
+        {"type":"area","areaId":"1_1_town"},
+        ", kill ",
+        {"type":"kill","value":"Hillock"},
+        ", complete ",
+        {"type":"quest","questId":"a1q1"},
+        ", then ",
+        {"type":"waypoint_use","dstAreaId":"1_1_1"},
+    ]));
+    let guide = parsed(&r);
+    let step = &guide.sections[0].steps[0];
+    assert_eq!(
+        step.text,
+        "{@area_move}➞ {area}, kill {@kill}{monster}, complete {@quest}{quest}, then {@waypoint}Waypoint ➞ {area2}"
+    );
+    let hash = step_id_hash(
+        "➞ {area}, kill {monster}, complete {quest}, then Waypoint ➞ {area2}",
+        &[],
+        &step.refs,
+        &step.when,
+    );
+    assert_eq!(step.id.as_str(), format!("a1.1_1_1.{hash}"));
+}
+
+#[test]
+fn later_arrows_and_escaped_literals_are_not_area_moves() {
+    let guide = parsed(&route(json!([
+        "➞ {area}, then ➞ ",
+        {"type":"enter","areaId":"1_1_town"},
+    ])));
+    assert_eq!(guide.sections[0].steps[0].text, "➞ {{area}}, then ➞ {area}");
+}
+
+#[test]
+fn quest_text_adds_inline_icons_without_changing_step_id() {
+    let route_with = |kind| {
+        let mut r = route(json!([
+            {"type":"waypoint_get"},
+            ", take ",
+            {"type":kind,"value":"{Medicine Chest}"},
+            " and ",
+            {"type":kind,"value":"Glyph"},
+            " (literal {@quest_item})",
+        ]));
+        r.lines.push(
+            serde_json::from_value(json!({
+                "line":3,"kind":"sub","cond":null,
+                "parts":["Bring ",{"type":kind,"value":"Allflame"}],
+                "area_after":"1_1_1",
+            }))
+            .unwrap(),
+        );
+        r
+    };
+    let original = parsed(&route_with("generic"));
+    let converted = parsed(&route_with("quest_text"));
+    let original = &original.sections[0].steps[0];
+    let converted = &converted.sections[0].steps[0];
+    assert_eq!(converted.id, original.id);
+    assert_eq!(
+        converted.text,
+        "{@waypoint}Waypoint, take {@quest_item}{{Medicine Chest}} and {@quest_item}Glyph (literal {{@quest_item}})"
+    );
+    assert_eq!(converted.sub, ["Bring {@quest_item}Allflame"]);
+}
+
 #[test]
 fn unsupported_fragment_fails() {
     for fragment in [

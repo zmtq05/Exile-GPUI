@@ -101,7 +101,7 @@ impl Build {
         .unwrap();
         let guide = self.0.join("guide");
         fs::create_dir_all(&guide).unwrap();
-        fs::write(guide.join("act-1.toml"), "[meta]\nformat_version=1\nact=1\ndatapack_min='3.29'\n[[section]]\nid='test'\n[[section.step]]\nid='a1-001'\ntarget_area='1_1_town'\ntext='마을'\n").unwrap();
+        fs::write(guide.join("act-1.toml"), "[meta]\nformat_version=2\nact=1\ndatapack_min='3.29'\n[[section]]\nid='test'\n[[section.step]]\nid='a1-001'\ntarget_area='1_1_town'\ntext='마을'\n").unwrap();
         let license = Path::new("tools/extract/vendor/exile-leveling/LICENSE");
         let dest = self.0.join(license);
         fs::create_dir_all(dest.parent().unwrap()).unwrap();
@@ -149,13 +149,14 @@ fn manifest() -> Value {
         "trial",
         "buy",
         "crafting",
+        "quest_item",
     ]
     .iter()
     .enumerate()
     .map(|(i, kind)| if i == 0 {
         json!({"kind":kind,"sheet":"sheets/test.dds","x":4,"y":4,"width":8,"height":8})
     } else {
-        json!({"kind":kind,"sheet":"sheets/test.dds","x":((i-1)%2)*4,"y":12+((i-1)/2)*4,"width":4,"height":4})
+        json!({"kind":kind,"sheet":"sheets/test.dds","x":((i-1)%3)*4,"y":12+((i-1)/3)*4,"width":4,"height":4})
     })
     .collect();
     icons.push(json!({
@@ -192,7 +193,7 @@ fn dds(dxgi: u32) -> Vec<u8> {
                 (2, 2) => BOTTOM,
                 (5..=7, 3) => TAIL,
                 (8, 2..=4) => TIP,
-                (0..=1, 3..=6) => [2 * (x + 2 * (y - 3)), 84, 28, 254],
+                (0..=2, 3..=5) => [2 * (x + 3 * (y - 3)), 84, 28, 254],
                 _ => CLEAR,
             };
             bytes.extend_from_slice(&solid_bc7(color));
@@ -262,6 +263,7 @@ fn each_named_sprite_uses_its_own_source_rect() {
         "trial",
         "buy",
         "crafting",
+        "quest_item",
     ]
     .into_iter()
     .enumerate()

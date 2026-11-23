@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use exile_core::DiagnosticKind;
 use exile_core::guide::conditions::{Bandit, Conditions, When, all_combinations};
-use exile_core::guide::schema::{GUIDE_FORMAT, Icon};
+use exile_core::guide::schema::GUIDE_FORMAT;
 use exile_core::guide::{GuideFile, parse_file};
 
 fn fixture(rel: &str) -> (PathBuf, String) {
@@ -102,8 +102,7 @@ fn valid_file_parses() {
     assert!(g.sections[1].steps[1].passing);
     assert_eq!(s[4].when.league_start, Some(false));
     assert_eq!(g.sections[1].steps[6].when.bandit, Some(vec![Bandit::Oak]));
-    assert_eq!(s[2].icons, vec![Icon::Town, Icon::Quest]);
-    assert_eq!(g.sections[1].steps[1].icons, vec![Icon::Dir0, Icon::Dir7]);
+    assert_eq!(s[2].text, "Hand in {@quest}{quest} to {@town}{npc}.");
     assert_eq!(g.sections[1].steps[7].source.as_ref().unwrap().line, 12);
 
     let (g2, _) = parse("valid/act-2.toml");
@@ -125,16 +124,6 @@ fn refs_location() {
 }
 
 #[test]
-fn bad_icon_reports_line() {
-    let (path, text) = fixture("bad_icon.toml");
-    let diags = parse_file(&path, &text).unwrap_err();
-    assert_eq!(diags.len(), 1);
-    assert_eq!(diags[0].kind, DiagnosticKind::Parse);
-    assert_eq!(diags[0].line, line_containing(&text, "teleport"));
-    assert_eq!(diags[0].file, path);
-}
-
-#[test]
 fn unknown_field_reports_line() {
     let (path, text) = fixture("unknown_field.toml");
     let diags = parse_file(&path, &text).unwrap_err();
@@ -150,12 +139,24 @@ fn newer_format_refused() {
     assert_eq!(diags.len(), 1);
     assert_eq!(diags[0].kind, DiagnosticKind::Parse);
     assert_eq!(diags[0].line, 2);
-    assert!(diags[0].message.contains("지원하지 않는 가이드 형식 2"));
+    assert!(diags[0].message.contains("지원하지 않는 가이드 형식 3"));
+}
+
+#[test]
+fn old_format_is_refused_before_the_removed_icons_field_is_read() {
+    for version in [-1, 0, 1] {
+        let text = format!(
+            "[meta]\nformat_version = {version}\nact = 1\ndatapack_min = \"3.29\"\n\n[[section]]\nid = \"s\"\n\n[[section.step]]\nid = \"x\"\ntext = \"Go.\"\nicons = [\"town\"]\n"
+        );
+        let diag = assert_single_parse_on(&text, "format_version");
+        assert!(diag.message.contains(&format!("가이드 형식 {version}")));
+        assert!(diag.message.contains("`guide reset`"));
+    }
 }
 
 #[test]
 fn toml_syntax_error_is_parse_diagnostic() {
-    let diags = parse_file(Path::new("x.toml"), "[meta\nformat_version = 1\n").unwrap_err();
+    let diags = parse_file(Path::new("x.toml"), "[meta\nformat_version = 2\n").unwrap_err();
     assert_eq!(diags.len(), 1);
     assert_eq!(diags[0].kind, DiagnosticKind::Parse);
     assert_eq!(diags[0].line, 1);
@@ -219,7 +220,7 @@ fn conditions_matching() {
     assert_eq!(all.iter().filter(|c| both.matches(c)).count(), 2);
 }
 
-const HEAD: &str = "[meta]\nformat_version = 1\nact = 1\ndatapack_min = \"3.29\"\n\n[[section]]\nid = \"s\"\n\n[[section.step]]\nid = \"x\"\n";
+const HEAD: &str = "[meta]\nformat_version = 2\nact = 1\ndatapack_min = \"3.29\"\n\n[[section]]\nid = \"s\"\n\n[[section.step]]\nid = \"x\"\n";
 
 fn parse_err(text: &str) -> Vec<exile_core::Diagnostic> {
     parse_file(Path::new("inline.toml"), text).unwrap_err()
@@ -256,9 +257,15 @@ fn unknown_keys_in_other_tables_rejected() {
 
 #[test]
 fn multiline_array_error_points_at_item() {
-    let text = format!("{HEAD}icons = [\n  \"town\",\n  \"teleport\",\n]\ntext = \"Go.\"\n");
-    let d = assert_single_parse_on(&text, "teleport");
+    let text = format!("{HEAD}text = \"Go.\"\nsub = [\n  \"Hint\",\n  false,\n]\n");
+    let d = assert_single_parse_on(&text, "false");
     assert_eq!(d.column, 3);
+}
+
+#[test]
+fn version_two_rejects_step_icons_field() {
+    let text = format!("{HEAD}text = \"Go.\"\nicons = [\"town\"]\n");
+    assert_single_parse_on(&text, "icons");
 }
 
 #[test]

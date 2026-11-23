@@ -1,5 +1,5 @@
 [meta]
-format_version = 1
+format_version = 2
 act = 2
 datapack_min = "3.29"
 
@@ -9,9 +9,8 @@ id = "forest-encampment"
 [[section.step]]
 id = "a2-001"
 target_area = "1_2_town"
-text = "Talk to the people in {area} and take the waypoint."
+text = "Talk to the people in {@town}{area} and take the {@waypoint}waypoint."
 refs = { area = "area:1_2_town" }
-icons = ["town", "waypoint"]
 
 [[section.step]]
 id = "a2-002"
@@ -22,12 +21,10 @@ optional = true
 [[section.step]]
 id = "a2-003"
 target_area = "1_2_2"
-text = "Follow the road through {area}."
+text = "{@dir_3}Follow the road through {area}."
 refs = { area = "area:1_2_2" }
-icons = ["dir_3"]
 
 [[section.step]]
 id = "a2-004"
 target_area = "1_2_3"
-text = "Reach the crossroads."
-icons = ["waypoint"]
+text = "Reach the {@waypoint}crossroads."

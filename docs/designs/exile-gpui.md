@@ -207,7 +207,8 @@ Q11·Q12·Q15에서 현재 계획이 허용되지 않거나 허용 여부를 확
 | 가이드 아이콘 | 게임 패치 CDN의 그림을 같은 패치에서 뽑아 PNG로 바꿔 데이터 팩 `icons/`에 둔다. 실행 파일에는 그림이 없다. 브리프 "가이드 아이콘"(벡터로 새로 그림)을 바꾼다. Exile-UI 이미지를 쓰지 않는다는 점은 그대로다. 처치 그림은 임시이며 소유자가 실제 오버레이에서 다시 정한다. | 소유자, 2026-11-20 |
 | 가이드 창 | 클릭 통과(`Passive`), 버튼·스크롤 없음, 너비 물리 640px, 높이는 내용에 맞추고 아랫변을 고정한다(기본은 클라이언트 아랫변에서 높이의 2% 위). 한 페이지의 가이드 줄은 최대 8줄(빌드 오류, 앱 경고). | 소유자, 2026-11-20 |
 | 기본 글꼴과 글자 크기 | 기본은 게임 글꼴 `Spoqa Han Sans Neo`(데이터 팩 `fonts/`를 앱이 등록, 같은 이름이 설치되어 있으면 설치된 것을 씀)이고 팩에 없거나 등록에 실패하면 `Malgun Gothic`이다. `[ui] font_family`·`font_size`(8~48, 기본 14)를 설정 창에서 바꿔 바로 적용하고 저장한다. | 소유자, 2026-11-20. 설치 우선·대체는 빌더 결정 |
-| 데이터 팩 형식 2 | `DATAPACK_FORMAT = 2`: `icons/`, `fonts/`, `gems.json`의 젬 색. 앱은 형식 1과 2를 읽고 형식 1은 아이콘 없음·젬 무속성 색으로 보인다. | 빌더 결정, 2026-11-20 |
+| 데이터 팩 형식 2 | `DATAPACK_FORMAT = 2`: `icons/`, `fonts/`, `gems.json`의 젬 색. 팩 로더는 형식 1과 2를 읽는다. 가이드 형식은 별개로 §3.1을 따른다. | 빌더 결정, 2026-11-20 |
+| 가이드 형식 2 | `GUIDE_FORMAT = 2`: 모든 가이드 아이콘은 관련 문구 바로 앞 `{@이름}`이다. 단계 `icons` 필드와 아이콘 추론을 없애고 형식 1 가이드는 거부한다(§3.1, §3.3). | 소유자 |
 | Wiki 판매 출처 표시 | 오버레이와 설정 창에서 빼고 데이터 팩의 `vendor/LICENSE-vendor-data`와 README `데이터 출처` 절에 둔다(§2.4). | 소유자, 2026-11-20 |
 | 구매·획득함 | 정규식 메뉴를 없애고 omni-key 길게로 구매 문자열을 바로 붙여넣은 뒤 획득함 팝업을 띄운다. 구매 대상은 고른 막이 표시 중인 막인 젬과, 표시 중인 막에 상인 후보가 있는 이월 젬이다. 1막은 빈 체크, 2막부터 모두 체크로 뜨며 체크가 곧 획득함 기록이다. 숫자 키 `1`~`9`로 바꾸고 훅이 가로챈다. 앞으로 지난 퀘스트 보상은 자동으로 획득함에 기록한다. | 소유자, 2026-11-20 |
 | 캐릭터 화면 | 슬롯 화면을 없애고 설정 창의 `캐릭터` 항목(초안 배치)과 게임 중 가이드 선택 창으로 나눈다. 새 PoB는 모든 스킬 세트와 트리를 체크하고 `tree_selection`을 둔다. 내부 이름 `slot`은 유지한다. | 소유자, 2026-11-20 |
@@ -311,7 +312,7 @@ flowchart LR
 3.  **`datapack-build`**(Rust, `core` 사용). 하위 명령은 다음과 같다.
     *   `tables`: 원본 표 조인, 이름 사전, 역색인 검사
     *   `wiki`: Cargo 받기와 맞추기(§2.6)
-    *   `assets`(UI 개편): `build/raw/<패치>/icons/`·`fonts/`의 추출물에서 `icons/`의 PNG 17개와 글꼴을 staging에 만든다(66번).
+    *   `assets`(UI 개편): `build/raw/<패치>/icons/`·`fonts/`의 추출물에서 `icons/`의 PNG 18개와 글꼴을 staging에 만든다(66번).
     *   `tree`: GGG 태그 받기(§2.7)
     *   `convert-route`: 경로 중간 JSON을 저장소 `tools/datapack/converted/act-N.toml`로 변환(§3.6). 저장소 `guide/`는 고치지 않는다.
     *   `check`: 가이드 검사(실행 파일과 같은 `core` 검사기)
@@ -360,7 +361,7 @@ datapack/
     gems.json
     regex_ko.json         선택. 한국어로 검색할 젬 Id 배열
   icons/
-    quest.png … crafting.png   종류별 게임 그림 PNG 9개
+    quest.png, quest_item.png, … crafting.png   종류별 게임 그림 PNG 10개
     dir_0.png … dir_7.png      방향 화살표 8개
   fonts/
     spoqahansansneo-regular-poe.ttf   게임 한국어 기본 글꼴
@@ -398,7 +399,7 @@ datapack/
 *   `files`에는 `meta.json` 자체를 제외한 팩 파일 목록과 SHA-256 해시가 들어간다. 배포 산출물 대조와 `pack` 시험에 쓰며, 프로그램 시작이나 `datapack-build check`에서 해시를 검사하지 않는다. JSON/TOML 읽기 오류는 해시 검사와 별개이고, 서명이 없는 해시는 의도적 변경을 막지 못한다. 가이드 사용자 사본의 원본 변경 알림(§3.7)은 `files`를 쓰지 않고 팩의 가이드 파일 바이트에서 SHA-256을 직접 계산해 `base_hash`와 비교한다.
 *   `wiki_fetched_at`은 vendor 자료가 있으면 vendor JSON의 `fetched_at`과 같고 없으면 `null`이다. `files`에는 vendor 두 파일과 `game/regex_ko.json`(있을 때)도 들어간다.
 *   `format_version`이 실행 파일이 아는 것보다 새로우면 데이터 팩을 읽지 않고 알린다. 상태 JSON과 같은 규칙이다(§4).
-*   **형식 2(UI 개편).** `DATAPACK_FORMAT`을 2로 올렸다. `GemEntry`가 모르는 필드를 거부(`deny_unknown_fields`)하므로 올리지 않으면 이전 앱이 새 팩을 읽을 때 원인을 알기 어려운 파싱 오류가 난다. 올리면 이전 앱은 "지원하지 않는 형식"으로 거부한다. 새 앱은 형식 1과 2를 모두 읽으며 형식 1 팩은 아이콘 없음, 젬은 무속성 색으로 보인다. `icons/`에는 종류별 PNG 9개(`quest.png`, `waypoint.png`, `portal.png`, `town.png`, `area_move.png`, `kill.png`, `trial.png`, `buy.png`, `crafting.png`)와 방향 `dir_0.png`~`dir_7.png` 8개가 있다. 고정 GPUI의 `img`에는 회전이 없어 방향 그림은 빌드 도구가 45도씩 미리 돌려 둔다. 처치(`kill`) 그림은 임시이며 소유자가 실제 오버레이에서 다시 정한다. `fonts/`에는 PoE1 한국어 기본 글꼴 `spoqahansansneo-regular-poe.ttf`가 있고 저장소에는 커밋하지 않는다. 모두 같은 패치에서 뽑는다.
+*   **형식 2(UI 개편).** `DATAPACK_FORMAT`을 2로 올렸다. `GemEntry`가 모르는 필드를 거부(`deny_unknown_fields`)하므로 올리지 않으면 이전 앱이 새 팩을 읽을 때 원인을 알기 어려운 파싱 오류가 난다. 올리면 이전 앱은 "지원하지 않는 형식"으로 거부한다. 팩 로더는 데이터 팩 형식 1과 2를 모두 읽는다. 형식 1 팩에 그림은 없고 젬은 무속성 색이다. 가이드는 데이터 팩 형식과 별개로 가이드 형식 2여야 한다(§3.1). `icons/`에는 종류별 PNG 10개(`quest.png`, `quest_item.png`, `waypoint.png`, `portal.png`, `town.png`, `area_move.png`, `kill.png`, `trial.png`, `buy.png`, `crafting.png`)와 방향 `dir_0.png`~`dir_7.png` 8개가 있다. 고정 GPUI의 `img`에는 회전이 없어 방향 그림은 빌드 도구가 45도씩 미리 돌려 둔다. 처치(`kill`) 그림은 임시이며 소유자가 실제 오버레이에서 다시 정한다. `fonts/`에는 PoE1 한국어 기본 글꼴 `spoqahansansneo-regular-poe.ttf`가 있고 저장소에는 커밋하지 않는다. 모두 같은 패치에서 뽑는다.
 
 **`game/names.json` 스키마**
 
@@ -503,6 +504,7 @@ datapack/
 #### 3.1 파일과 스키마
 
 *   막마다 TOML 파일 하나(`act-N.toml`)를 둔다. 파일 맨 위 `[meta]`에는 `format_version`, `act`, `datapack_min`(가이드가 요구하는 최소 데이터 팩의 리그 버전 `x.y`)을 적는다.
+*   가이드 형식은 `GUIDE_FORMAT = 2`다. `text`와 `sub`에서만 아이콘을 지정하며 단계 `icons` 필드는 없다. 형식 1은 거부한다. 사용자 사본이라면 `guide reset <막|all>`로 백업하고 형식 2 데이터 팩 가이드로 돌아간다(§3.7).
 *   구간은 `[[section]]`, 단계는 `[[section.step]]`이다. 구간은 exile-leveling의 `#section`에서 온다. 파일 순서가 곧 가이드 순서다.
 *   알 수 없는 필드는 오류다.
 *   빌드 도구와 앱은 데이터 팩의 `meta.patch`에서 `x.y`를 읽어 `datapack_min`과 비교한다. 데이터 팩 버전이 더 낮으면 가이드 검사 오류로 처리하고 요구 버전과 현재 버전을 보인다. 시작 때는 가이드를 표시하지 않고 오류를 알린다. 같거나 더 높으면 나머지 검사를 계속한다. 실행 중 다시 읽기에서 이 오류가 나면 이전에 정상으로 읽은 가이드를 유지한다(§3.7).
@@ -513,11 +515,10 @@ datapack/
 | `target_area` | `WorldAreas Id` | 이 단계를 하는 지역. 다음 지역으로 가는 줄(`➞ 다음 지역`)은 떠나는 지역이다. 진행 판정과 페이지 묶음(§3.8)에 쓴다. |
 | `passing` | 불리언, 기본 `false` | 지나가기만 하는 지역. 마을 규칙(§3.8)에서 건너뛴다. |
 | `when` | 표, 생략한 축은 "전부" | `bandit = ["none", "alira", "kraityn", "oak"]` 중 일부, `league_start = true/false`, `library = true/false` |
-| `text` | 한국어 문장, 자리표시 포함 | 사람이 직접 쓰는 안내. 이름은 `refs`의 데이터 팩 이름을 쓴다. |
+| `text` | 한국어 문장, 자리표시·글 속 아이콘 포함 | 사람이 직접 쓰는 안내. 이름은 `refs`의 데이터 팩 이름을 쓴다. |
 | `refs` | 표: 자리표시 이름 → 종류가 붙은 `Id` | `"area:1_1_3"`, `"quest:a1q1"`, `"npc:<Id>"`, `"gem:<Id>"`, `"monster:<Id>"` |
-| `sub` | 한국어 문장 배열 | 하위 힌트. 같은 `refs`와 조사 문법을 쓴다. |
+| `sub` | 한국어 문장 배열 | 하위 힌트. 같은 `refs`, 조사와 글 속 아이콘 문법을 쓴다. |
 | `optional` | 불리언 | 선택 단계 |
-| `icons` | 이름 배열 | `waypoint`, `portal`, `town`, `quest`, `logout`, `trial`, `crafting`, `dir_0`~`dir_7`(45도 단위, 0=위, 시계 방향). 그림은 데이터 팩의 게임 그림 PNG다(§2.3). `logout`은 마을 그림으로 그린다. `icons`가 비어 있으면 문장에서 정한다(20번). |
 | `recommended_level` | 정수 | 권장 레벨 |
 | `quest` | `Quest Id` | 퀘스트 단계 |
 | `reward_offers` | `QuestRewardOffers Id` 배열 | PoB 조건(§3.5)에 쓰는 보상 묶음. 한 퀘스트에 묶음이 여럿일 수 있다(예: `a1q2`와 분할된 `a1q2b`) |
@@ -527,7 +528,7 @@ datapack/
 
 ```toml
 [meta]
-format_version = 1
+format_version = 2
 act = 1
 datapack_min = "3.29"
 
@@ -537,16 +538,15 @@ id = "a1.strand"
   [[section.step]]
   id = "a1.hillock.kill"
   target_area = "1_1_1"            # (한국어 이름) / The Twilight Strand
-  text = "{boss:을} 처치"
+  text = "{@kill}{boss:을} 처치"
   refs = { boss = "monster:<Hillock 몬스터 Id>" }
 
   [[section.step]]
   id = "a1.mudflats.enter"
   target_area = "1_1_2"            # 해안 지대 / The Coast (갯벌로 가는 일은 해안 지대에서 한다)
   when = { league_start = true }
-  text = "{area:으로} 이동"
+  text = "{@waypoint}거점 ➞ {area}"
   refs = { area = "area:1_1_3" }
-  icons = ["waypoint"]
 ```
 
 #### 3.2 조건과 16조합 검사
@@ -565,6 +565,7 @@ id = "a1.strand"
 #### 3.3 자리표시와 조사 문법
 
 *   `{이름}` 또는 `{이름:조사}`이고, `이름`은 `refs`에 있어야 한다. `{{`, `}}`는 중괄호 글자 자체다.
+*   `text`와 `sub`의 모든 아이콘은 관련 문구 바로 앞에 `{@이름}`으로 넣는다. 이름은 `quest_item`, `quest`, `kill`, `area_move`, `waypoint`, `portal`, `town`, `logout`, `trial`, `crafting`, `buy`, `dir_0`~`dir_7`(45도 단위, 0=위, 시계 방향)이다. `logout`은 `town`과 같은 그림을 쓴다. `refs`나 조사는 쓰지 않으며 알 수 없는 이름이나 조사가 붙은 토큰은 오류다. 예: `{@kill}{monster:을} 처치, {@quest_item}약품 상자 획득`.
 *   조사는 받침 있는 쪽 형태로 쓴다. `을`(을/를), `이`(이/가), `은`(은/는), `과`(과/와), `으로`(으로/로), `아`(아/야). 받침 없는 쪽 형태(`를` 등)로 써도 같은 쌍으로 읽는다.
 *   고르는 규칙은 다음과 같다. 기준은 이름 사전 한국어 이름의 마지막 글자이며, 끝의 닫는 괄호(`)`, `]`, `}`), 따옴표(`'`, `"`, `’`, `”`), 마침표(`.`) 문자만 반복해 건너뛴다. 괄호 안 글자는 지우지 않는다.
     *   한글과 숫자는 한국어로 읽은 소리의 받침을 따른다. `으로/로`는 ㄹ 받침도 `로`를 쓴다. 계산식과 숫자 표는 21번 `particle.rs`에 둔다.
@@ -597,25 +598,28 @@ id = "a1.strand"
 *   **`passing`.** exile-leveling에는 이 개념이 없다. 변환기는 붙이지 않고 기본값 `false`를 쓴다. 유지관리자는 단계의 `text`와 `sub`를 보고, 그 지역을 통과하기만 하고 그곳에서 처리할 목표가 없는 단계에만 `guide/`에서 `passing = true`를 붙인다. 이 표시는 마을 규칙(§3.8)에만 쓰고 성공 기준 1의 집계에서는 단계를 제외하지 않는다.
 *   **조각 대응표.** 같은 종류가 한 줄에 여러 번 나오면 자리표시 이름에 `2`, `3`을 붙인다(`{area}`, `{area2}`).
 
-| 조각 | `text`에 쓰는 것 | 다른 필드 |
+| 조각 | `text` 또는 `sub`에 쓰는 것 | 다른 필드 |
 | --- | --- | --- |
 | `{enter\|ID}`, `{area\|ID}` | `{area}` | `refs.area = "area:ID"` |
-| `{waypoint\|ID}` | `Waypoint ➞ {area}` | `icons`에 `waypoint`, `refs` |
-| `{waypoint}`, `{waypoint_get}` | `Waypoint` | `icons`에 `waypoint` |
-| `{logout}` | `Logout ➞ {area}`(그때의 마을) | `icons`에 `logout`, `refs` |
-| `{portal\|set}` / `{portal\|use}` | `Portal` / `Portal ➞ {area}`(목적지) | `icons`에 `portal`, `use`면 `refs` |
-| `{kill\|이름}` | `{monster}` | `refs.monster = "monster:Id"`. 이름은 §2.3 `MonsterVarieties` 규칙으로 찾는다. 못 찾으면(예: `{kill\|Everything}`) 영어 원문을 글자 그대로 두고 경고를 출력한다 |
-| `{quest\|Q}`, `{quest\|Q\|O…}` | `{quest}` | `quest = "Q"`, `reward_offers = [O…]`. offer를 생략하면 `quest_rewards.json`에 있는 그 퀘스트의 묶음 전부. 모르는 묶음 `Id`면 변환 실패. exile-leveling의 묶음 키는 게임 `QuestRewardOffers.Id`에 같은 분할 예외(§2.6)를 적용한 것이라 이름공간이 같다 `[추정: 구현 때 확인]` |
-| `{arena\|이름}`, `{quest_text\|글}`, `{generic\|글}` | 영어 원문 그대로 | 없음. 유지관리자가 참고해 `guide/`에 한국어로 쓴다 |
-| `{trial}` | `Trial of Ascendancy` | `icons`에 `trial` |
-| `{ascend\|판}` | `Ascend (판)` | `icons`에 `trial` |
-| `{crafting}`, `{crafting\|ID}` | `Crafting: <레시피 영어 이름, 쉼표로 이음>` | `icons`에 `crafting` |
-| `{dir\|각도}` | 그 자리에 화살표 글자 `↑ ↗ → ↘ ↓ ↙ ← ↖`(각도/45 순서, 0=위, 시계 방향) | 없음. 원문의 방향은 모두 `#sub` 줄 안에 있고 문장 중간에도 나오므로(86개 중 24개, 예: `Try go ←, if it's blocked go ↗`) 단계 `icons`로 옮기면 어느 말의 방향인지 잃는다 |
+| `waypoint_use` (`{waypoint\|ID}`) | `{@waypoint}Waypoint ➞ {area}` | `refs` |
+| `waypoint`, `waypoint_get` | `{@waypoint}Waypoint` | 없음 |
+| `logout` | `{@logout}Logout ➞ {area}`(그때의 마을) | `refs` |
+| `portal_set` (`{portal\|set}`) | `{@portal}Portal` | 없음 |
+| `portal_use` (`{portal\|use}`) | `{@portal}Portal ➞ {area}`(목적지) | `refs` |
+| `kill` (`{kill\|이름}`) | `{@kill}{monster}`. 이름을 못 찾으면 `{@kill}` 뒤에 영어 원문을 그대로 쓰고 경고를 출력한다 | 이름을 찾으면 `refs.monster = "monster:Id"`(§2.3 `MonsterVarieties`) |
+| `quest` (`{quest\|Q}`, `{quest\|Q\|O…}`) | `{@quest}{quest}` | `quest = "Q"`, `reward_offers = [O…]`. offer를 생략하면 `quest_rewards.json`에 있는 그 퀘스트의 묶음 전부. 모르는 묶음 `Id`면 변환 실패. exile-leveling의 묶음 키는 게임 `QuestRewardOffers.Id`에 같은 분할 예외(§2.6)를 적용한 것이라 이름공간이 같다 `[추정: 구현 때 확인]` |
+| `{arena\|이름}`, `{generic\|글}` | 영어 원문 그대로 | 없음. 유지관리자가 참고해 `guide/`에 한국어로 쓴다 |
+| `quest_text` (`{quest_text\|글}`) | `{@quest_item}` 뒤에 영어 원문 | 없음 |
+| `trial` | `{@trial}Trial of Ascendancy` | 없음 |
+| `ascend` (`{ascend\|판}`) | `{@trial}Ascend (판)` | 없음 |
+| `crafting` (`{crafting}`, `{crafting\|ID}`) | `{@crafting}Crafting: <레시피 영어 이름, 쉼표로 이음>` | 없음 |
+| `dir` (`{dir\|각도}`) | 그 자리에 화살표 글자 `↑ ↗ → ↘ ↓ ↙ ← ↖`(각도/45 순서, 0=위, 시계 방향). 오버레이는 Segoe UI Symbol의 굵은 화살표로 강조색 표시 | 없음. 아이콘으로 바꾸지 않는다 |
 | `{reward_quest}`, `{reward_vendor}`, `{copy}` | — | 고정 커밋 원문에 없다. 나오면 변환 실패 |
+| 지역 이동(조각을 이어 붙인 줄) | 줄이 `➞ ` 뒤 곧바로 지역 참조로 시작하면 `{@area_move}➞ {area}`. 그 외 위치의 `➞`에는 붙이지 않는다 | 없음 |
 
 *   **일반 글자.** 조각 밖 글자(`➞`, `Find`, `Talk to` 등)는 그대로 `text`에 둔다. `{`, `}`는 `{{`, `}}`로 바꾼다. 줄의 `#` 뒤 주석은 버린다.
 *   **조건 대응.** `LEAGUE_START` → `league_start`, `LIBRARY` → `library`, `BANDIT_KILL/ALIRA/KRAITYN/OAK` → `bandit`의 `none/alira/kraityn/oak`. 부정 지시문(`#ifndef`)은 나머지 값으로 바꾼다. 조건 중첩이 나오면 변환 실패로 끝낸다. exile-leveling은 맨 위 조건만 보고 우리 `when`은 모든 축의 "그리고"라서 뜻이 달라지기 때문이다. 고정 커밋 원문의 중첩 깊이는 최대 1이라 지금은 해당 없다.
-*   **`Id`.** 변환 결과의 단계 `Id`는 `a<막>.<target_area>.<해시 6자리>`다. 해시는 `{text, sub, refs, when}`의 정규 JSON 바이트에 SHA-256을 낸 앞 6자리(소문자 16진)다. 문자열은 NFC로 바꾸고 `text`와 각 `sub` 문장의 앞뒤 공백만 없앤다. 내부 공백과 `sub` 배열 순서는 유지한다. 없는 `sub`와 `refs`는 각각 `[]`, `{}`로 쓴다. `when`에는 `bandit`, `league_start`, `library`를 모두 쓰고 생략한 축은 `null`로 쓴다. `bandit` 배열은 `none`, `alira`, `kraityn`, `oak` 순으로 정렬한다. 모든 객체 키는 사전순으로 쓰고, 공백과 줄바꿈 없는 UTF-8 JSON을 해시 입력으로 쓴다. 원문에 줄이 끼어도 다른 단계의 `Id`가 밀리지 않아 diff가 실제 변경만 보인다. 같은 막에서 내용이 똑같은 단계가 또 나오면 순서대로 `.2`, `.3`을 붙인다. `guide/`에 옮긴 뒤의 `Id`는 바꾸지 않는다. 손으로 쓰는 단계에는 유지관리자가 겹치지 않는 `Id`를 준다(§3.2 검사 3이 겹침을 잡는다).
+*   **`Id`.** 변환 결과의 단계 `Id`는 `a<막>.<target_area>.<해시 6자리>`다. 해시는 `{text, sub, refs, when}`의 정규 JSON 바이트에 SHA-256을 낸 앞 6자리(소문자 16진)다. 변환기가 문장에 삽입한 글 속 아이콘 토큰은 `text`와 `sub` 모두 해시에 넣지 않는다. 문자열은 NFC로 바꾸고 `text`와 각 `sub` 문장의 앞뒤 공백만 없앤다. 내부 공백과 `sub` 배열 순서는 유지한다. 없는 `sub`와 `refs`는 각각 `[]`, `{}`로 쓴다. `when`에는 `bandit`, `league_start`, `library`를 모두 쓰고 생략한 축은 `null`로 쓴다. `bandit` 배열은 `none`, `alira`, `kraityn`, `oak` 순으로 정렬한다. 모든 객체 키는 사전순으로 쓰고, 공백과 줄바꿈 없는 UTF-8 JSON을 해시 입력으로 쓴다. 원문에 줄이 끼어도 다른 단계의 `Id`가 밀리지 않아 diff가 실제 변경만 보인다. 같은 막에서 내용이 똑같은 단계가 또 나오면 순서대로 `.2`, `.3`을 붙인다. `guide/`에 옮긴 뒤의 `Id`는 바꾸지 않는다. 손으로 쓰는 단계에는 유지관리자가 겹치지 않는 `Id`를 준다(§3.2 검사 3이 겹침을 잡는다).
 *   **다시 돌리기.** 변환기는 저장소 `guide/`를 고치지 않는다. 결과는 매번 `tools/datapack/converted/act-N.toml`에 새로 쓰고, 이 폴더도 git에 넣는다. 새 리그에 다시 돌린 뒤 `git diff tools/datapack/converted/`를 보고 필요한 경로 변경을 `guide/`에 손으로 반영한다. 가이드 문장은 처음 한 번 한국어로 쓰고 이후 리그 변경 때 고치며 기존 단계 `Id`는 유지한다. Phase 1의 최초 복사는 이미 끝난 시작 작업이다. 병합 규칙과 지문 잠금 파일은 두지 않는다.
 *   **결정적 출력.** 같은 입력이면 바이트 단위로 같은 파일이 나온다. 그래야 diff에 실제 변경만 보인다. `Id` 옆에 `# 한국어 / English` 이름 주석을 붙인다.
 *   조각을 바꾼 결과는 `parts` 순서대로 구분자 없이 이어 붙인다. 조각 사이의 공백과 기호는 원문 문자열 조각에서 온다.
@@ -1410,7 +1414,7 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
 
 ##### 16. `crates/core/src/guide/mod.rs`, `schema.rs` (Create)
 
-*   **Proposed Changes**: §3.1 표의 타입(`GuideFile { meta, sections }`, `Section { id, steps }`, `Step { … }`), `deny_unknown_fields`. `GuideFile.sections`는 `#[serde(rename = "section")]`, `Section.steps`는 `#[serde(rename = "step")]`로 읽는다. `icons`는 §3.1에 열거한 이름만 허용하고, 다른 이름은 해당 파일의 검사 오류로 보고한다. `GuideFile`은 직렬화하지 않는 `locations: SourceMap`도 가진다. `SourceMap`은 섹션/단계의 배열 인덱스와 필드 경로를 키로, `SourceLocation { line: u32, column: u32 }`를 보관한다. 중복 `Id`가 있어도 두 위치를 구별한다. `meta`의 각 필드, 섹션 `id`, 단계 `id`·`target_area`·`when`·`text`·각 `sub`·각 `refs` 항목의 위치를 남긴다. 파서는 `toml::de::DeTable::parse(text)`로 한 번 읽는다. 결과 `Spanned<DeTable>`은 모든 키와 값에 바이트 범위(`Spanned::span()`)를 가지므로 이 표를 걸어 `SourceMap`을 만들고, 같은 표를 `toml::de::Deserializer::from(...)`에 넘겨 `GuideFile`로 역직렬화한다(`toml` 1.2.1의 `de/parser/detable.rs:20`, `de/deserializer/mod.rs:59-69`). 역직렬화 오류의 위치는 `toml::de::Error::span()`이다. 바이트 위치는 앞쪽 줄바꿈 수로 줄을, 그 줄 시작부터의 문자 수로 열을 구해 둘 다 1부터 센다. `parse_file(path, text) -> Result<GuideFile, Vec<Diagnostic>>`와 `check`는 이 위치를 진단에 쓴다. 빈 구간은 섹션 위치를 가리킨다.
+*   **Proposed Changes**: §3.1 표의 타입(`GuideFile { meta, sections }`, `Section { id, steps }`, `Step { … }`), `deny_unknown_fields`. `GuideFile.sections`는 `#[serde(rename = "section")]`, `Section.steps`는 `#[serde(rename = "step")]`로 읽는다. 단계 `icons` 필드는 거부한다. 글 속 아이콘 토큰 검사는 §3.3을 따른다. `GuideFile`은 직렬화하지 않는 `locations: SourceMap`도 가진다. `SourceMap`은 섹션/단계의 배열 인덱스와 필드 경로를 키로, `SourceLocation { line: u32, column: u32 }`를 보관한다. 중복 `Id`가 있어도 두 위치를 구별한다. `meta`의 각 필드, 섹션 `id`, 단계 `id`·`target_area`·`when`·`text`·각 `sub`·각 `refs` 항목의 위치를 남긴다. 파서는 `toml::de::DeTable::parse(text)`로 한 번 읽는다. 결과 `Spanned<DeTable>`은 모든 키와 값에 바이트 범위(`Spanned::span()`)를 가지므로 이 표를 걸어 `SourceMap`을 만들고, 같은 표를 `toml::de::Deserializer::from(...)`에 넘겨 `GuideFile`로 역직렬화한다(`toml` 1.2.1의 `de/parser/detable.rs:20`, `de/deserializer/mod.rs:59-69`). 역직렬화 오류의 위치는 `toml::de::Error::span()`이다. 바이트 위치는 앞쪽 줄바꿈 수로 줄을, 그 줄 시작부터의 문자 수로 열을 구해 둘 다 1부터 센다. `parse_file(path, text) -> Result<GuideFile, Vec<Diagnostic>>`와 `check`는 이 위치를 진단에 쓴다. 빈 구간은 섹션 위치를 가리킨다.
 *   **왜**: Q3(TOML) 결정의 스키마.
 
 ##### 17. `crates/core/src/guide/conditions.rs` (Create)
@@ -1432,12 +1436,12 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
 ##### 20. `crates/core/src/guide/view.rs` (Create)
 
 *   **Proposed Changes**: `visible_steps<'a>(guide: &'a Guide, conditions: &Conditions, build: Option<&'a BuildPlan>) -> Vec<VisibleStep<'a>>`. 조건으로 거르고, `build`가 있으면 PoB 조건(§3.5)의 숨김과 건너뜀을 적용한다. `VisibleStep<'a> { act, section_id, step, skipped, quest_anchor, build }`는 `Copy`이고 `acquisition_lines(&self) -> impl Iterator<Item = &'a AcquireLine>`이 `reward_offers`를 `lines_by_offer`에 대응시켜 보상·구매 하위 줄을 참조로 순회한다(독립 `VisibleStep`·새 단계 `Id`·단계별 벡터 할당 없음). 보상 offer가 없는 퀘스트의 구매 줄(예: `a6q4`)은 소유자 승인(2026-11-20)에 따라 `quest`가 같은 기존 단계(여럿이면 가이드 순서의 첫 보이는 단계, `quest_anchor`)의 하위 줄로 `BuildPlan::lines_by_quest`에서 이 순회에 포함되며, 가짜 offer·새 단계 `Id`는 없고 숨김/건너뜀 판정은 계속 `reward_offers`만 본다. `validate_acquire_anchors(guide, build) -> Vec<String>`은 선택 획득처에 대해 보상 offer 단계도 `quest` 단계도 가이드에 없을 때만 게임 `Id`만 담은 진단을 낸다. `build`가 `None`이면 PoB 없는 기존 16조건 목록과 같다. 숨긴 단계는 목록에 없고 건너뜀 표시는 목록에 남는다.
-*   **구현(UI 개편)**: `guide/line_icon.rs`의 `LineIcon`(종류 9개와 `Dir0`~`Dir7`)과 `line_icons(step, pieces)`가 줄의 아이콘을 정한다. ① 가이드 `icons`에 적힌 것(`logout`은 마을 그림), ② 비어 있으면 문장에서(첫 자리표시가 몬스터 참조면 `Kill`, 퀘스트 참조면 `Quest`, 문장이 `➞ {지역}`으로 시작하면 `AreaMove`), ③ 그래도 없으면 칸을 비운다. 구매 줄은 항상 `Buy`다. `LineIcon::pack_path()`가 팩의 `icons/<종류>.png` 경로를 준다. `placeholder.rs`는 `TypedRef` 종류(Area, Quest, Npc, Gem, Monster)를 유지한 조각을 내 렌더러가 단어 색을 입힌다. 위 `acquisition_lines`의 보상 줄은 표시할 때 그 단계 줄 끝의 ` → <젬 이름>`으로 합치고, 구매 줄은 별도 하위 줄 대신 `purchase_marker(view, build, areas, act)`가 정한 단계 뒤의 구매 안내 한 줄로 보인다. 그 자리는 그 막의 상인 줄 anchor(보상 offer 또는 `quest`가 같은 단계)가 있으면 첫 anchor 단계 뒤, 없으면 그 막의 첫 마을 페이지 끝, 마을 페이지도 없으면 그 막의 첫 페이지 끝이다.
+*   **구현(UI 개편)**: `placeholder.rs`가 `TypedRef` 종류(Area, Quest, Npc, Gem, Monster)를 유지한 조각과 글 속 아이콘 조각을 내고, 렌더러는 단어에 색을 입히고 아이콘을 토큰 자리에 그린다. 문장으로부터 아이콘을 추론하지 않는다. `LineIcon::pack_path()`가 팩의 `icons/<종류>.png` 경로를 준다. 위 `acquisition_lines`의 보상 줄은 표시할 때 그 단계 줄 끝의 ` → <젬 이름>`으로 합치고, 구매 줄은 `{@buy}젬 구매`의 아이콘을 포함한 안내 한 줄로 `purchase_marker(view, build, areas, act)`가 정한 위치에 보인다. 그 자리는 그 막의 상인 줄 anchor(보상 offer 또는 `quest`가 같은 단계)가 있으면 첫 anchor 단계 뒤, 없으면 그 막의 첫 마을 페이지 끝, 마을 페이지도 없으면 그 막의 첫 페이지 끝이다.
 *   **왜**: 진행 모델과 화면이 같은 목록과 같은 페이지 묶음(§3.8)을 쓴다. 그래야 "짧게 N번 = 페이지 N개"(성공 기준 2(a))가 성립한다.
 
 ##### 21. `crates/core/src/guide/placeholder.rs`, `particle.rs` (Create)
 
-*   **구현**: `parse_template(&str) -> Result<Vec<Piece>>`(`{name}`, `{name:조사}`, `{{`, `}}`). `render(pieces, refs, names) -> String`이며 언어 인자는 없다. 조사를 명시한 자리표시에만 `particle::choose(word, Particle) -> &'static str`를 적용한다(§3.3의 한글 종성, `으로/로`의 ㄹ 예외, 숫자 표, 그 밖은 두 형태).
+*   **구현**: `parse_template(&str) -> Result<Vec<Piece>>`(`{name}`, `{name:조사}`, `{@이름}`, `{{`, `}}`). `render_spans`는 글 속 아이콘 조각을 아이콘 종류를 담은 span으로 내보낸다. `render(pieces, refs, names) -> String`에는 언어 인자가 없다. 조사를 명시한 자리표시에만 `particle::choose(word, Particle) -> &'static str`를 적용한다(§3.3의 한글 종성, `으로/로`의 ㄹ 예외, 숫자 표, 그 밖은 두 형태).
     *   **한글 음절**: 종성 번호 = (글자 코드 − 0xAC00) mod 28. 0이면 받침 없음. `으로/로`는 종성이 없거나 ㄹ(8)이면 `로`.
     *   **숫자**: 한국어로 읽은 소리의 받침을 쓴다. 0(영)ㅇ, 1(일)ㄹ, 2(이) 없음, 3(삼)ㅁ, 4(사) 없음, 5(오) 없음, 6(육)ㄱ, 7(칠)ㄹ, 8(팔)ㄹ, 9(구) 없음.
 *   **왜**: R5의 조사 자리표시와 성공 기준 5(이름은 항상 한국어).
@@ -1704,12 +1708,12 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
 
 ##### 57. `crates/app/src/ui/theme.rs`, `icons.rs`, `icon_set.rs`, `fonts.rs` (Create; UI 개편에서 바꿈)
 
-*   **Proposed Changes**: `theme.rs`는 모든 화면의 공통 테마와 헬퍼(창 바탕, 제목 줄, 버튼, 선택 표시, 체크 상자, `✕`)를 한 곳에 둔다. 바탕 `#161616`(불투명도 0.92), 모서리 물리 3px, 1px 회색 테두리를 쓰고, 버튼은 바탕 없이 1px 회색 테두리(`#6A6A6A`)이며 주 동작(`저장`·`적용`)만 강조색(임시 올리브 금색: 테두리 `#B2A248`, 글자 `#E8E1B7`)으로 구분한다. 단어 색은 일반 `#E6E6E6`, NPC `#F2F2F2`, 퀘스트 `#FFD23F`, 지역 `#E7C06A`, 몬스터 `#FF8A5C`, 구매 동작 `#D24DFF`, 보조 `#999999` 계열이고, 젬 색은 힘 `#E5483A`·민첩 `#4FD04F`·지능 `#6C9CFF`·무속성 `#E6E6E6`이다(자리표시의 `TypedRef` 종류와 팩 `gems.json`의 `color`에서 정한다). 크기 토큰은 물리 픽셀이고 렌더링 직전에 `core::geometry`로 논리 픽셀로 바꾼다. `[ui] font_size`(8~48, 기본 14)에 비례해 줄 높이·아이콘·버튼·여백이 바뀐다. `fonts.rs`의 `resolve_theme`은 시작할 때 글꼴을 정한다. 기본은 게임 글꼴 `Spoqa Han Sans Neo`이며, 같은 이름의 글꼴이 이미 설치되어 있으면(`TextSystem::all_font_names` 또는 `platform::fonts::family_installed`) 팩의 TTF를 등록하지 않고 설치된 것을 쓴다. 없을 때만 `TextSystem::add_fonts`로 팩의 `fonts/`를 등록하고, 팩에 글꼴이 없거나 등록에 실패하면 `Malgun Gothic`으로 그린다. `settings.toml`의 글꼴 이름이 설치되어 있지 않으면 그 이름을 GPUI에 넘기지 않고 같은 대체를 쓴다. 설정 창이 바꾼 값은 `Theme` 전역에 바로 적용해 열린 모든 창을 다시 그린다. `icon_set.rs`의 `IconSet::load`는 팩 `icons/`의 PNG를 읽어 `LineIcon`(`core::guide::line_icon`)별 이미지를 주고, 파일이 없으면 아이콘 칸만 비운다. 벡터 아이콘은 없다. `icons.rs`에는 알림 영역용 RGBA 아이콘 생성 함수(`tray_rgba`)만 남는다.
+*   **Proposed Changes**: `theme.rs`는 모든 화면의 공통 테마와 헬퍼(창 바탕, 제목 줄, 버튼, 선택 표시, 체크 상자, `✕`)를 한 곳에 둔다. 바탕 `#161616`(불투명도 0.92), 모서리 물리 3px, 1px 회색 테두리를 쓰고, 버튼은 바탕 없이 1px 회색 테두리(`#6A6A6A`)이며 주 동작(`저장`·`적용`)만 강조색(임시 올리브 금색: 테두리 `#B2A248`, 글자 `#E8E1B7`)으로 구분한다. 단어 색은 일반 `#E6E6E6`, NPC `#F2F2F2`, 퀘스트 `#FFD23F`, 지역 `#E7C06A`, 몬스터 `#FF8A5C`, 구매 동작 `#D24DFF`, 보조 `#999999` 계열이고, 젬 색은 힘 `#E5483A`·민첩 `#4FD04F`·지능 `#6C9CFF`·무속성 `#E6E6E6`이다(자리표시의 `TypedRef` 종류와 팩 `gems.json`의 `color`에서 정한다). 크기 토큰은 물리 픽셀이고 렌더링 직전에 `core::geometry`로 논리 픽셀로 바꾼다. `[ui] font_size`(8~48, 기본 14)에 비례해 줄 높이·아이콘·버튼·여백이 바뀐다. `fonts.rs`의 `resolve_theme`은 시작할 때 글꼴을 정한다. 기본은 게임 글꼴 `Spoqa Han Sans Neo`이며, 같은 이름의 글꼴이 이미 설치되어 있으면(`TextSystem::all_font_names` 또는 `platform::fonts::family_installed`) 팩의 TTF를 등록하지 않고 설치된 것을 쓴다. 없을 때만 `TextSystem::add_fonts`로 팩의 `fonts/`를 등록하고, 팩에 글꼴이 없거나 등록에 실패하면 `Malgun Gothic`으로 그린다. `settings.toml`의 글꼴 이름이 설치되어 있지 않으면 그 이름을 GPUI에 넘기지 않고 같은 대체를 쓴다. 설정 창이 바꾼 값은 `Theme` 전역에 바로 적용해 열린 모든 창을 다시 그린다. `icon_set.rs`의 `IconSet::load`는 팩 `icons/`의 PNG를 읽어 `LineIcon`(`core::guide::line_icon`)별 이미지를 주고, 파일이 없으면 해당 글 속 아이콘만 그리지 않는다. 벡터 아이콘은 없다. `icons.rs`에는 알림 영역용 RGBA 아이콘 생성 함수(`tray_rgba`)만 남는다.
 *   **왜**: Exile-UI 이미지를 쓰지 않고 게임 그림은 게임 파일에서 직접 뽑아 데이터 팩에 둔다. 브리프 "가이드 아이콘"의 "벡터로 새로 그림" 결정을 소유자가 바꿨다(2026-11-20, 개편 설계 §5.5).
 
 ##### 58. `crates/app/src/ui/guide_panel.rs`, `debug_panel.rs`, `debug_sections.rs`, `toast.rs` (Create, Phase 1; UI 개편에서 바꿈)
 
-*   **Proposed Changes**: 가이드 패널은 표시 페이지(§3.8)의 본문만 보인다. 단계마다 아이콘 칸(게임 그림, 글자 크기의 약 1.8배) 뒤에 단어 색이 든 문장 한 줄이고, 하위 줄은 아이콘 칸만큼 들여 쓴 보조 줄이다. 퀘스트 보상은 단계 줄 끝에 ` → <젬 이름>`(젬 색)으로 합치고, 구매 안내는 `[구매 아이콘] 젬 구매 [키캡] 길게` 한 줄이다(키캡은 `[hotkeys] omni`의 실제 키 이름). 제목, 캐릭터·`다음` 줄, `<` `?` `>` 버튼, 아이콘 범례, 스크롤과 `▼ 더 있음`은 없고 패치 경고 줄(`DifferentMinor`일 때만)과 권장 레벨 보조 줄(있을 때만)만 남는다. 창은 클릭 통과(`Passive`)이고 폭 640px, 높이는 그린 뒤 잰 내용 높이에 맞추며(`overlay::guide_rect`: 아랫변 고정, 기본은 클라이언트 아랫변에서 높이의 2% 위, 높이 상한은 아랫변에서 클라이언트 윗변까지) 바뀌면 `request_place`로 배치한다. 디버그 패널(`debug_panel.rs`)은 제목 없이 이름(보조색)·값(고정폭 `Consolas`, 없으면 `Courier New`)의 두 열 표를 그린다. 줄은 GPUI 없이 만드는 순수 함수 `debug_sections(&DebugInputs) -> Vec<DebugSection>`(`debug_sections.rs`)가 만들고 렌더러는 그리기만 한다(§6.3). 알림은 `toast.rs`의 `NoticeWindows`가 알림마다 창 하나를 연다. 버튼이 없는 짧은 알림은 알림이 생긴 순간의 커서 바로 위(아랫변이 커서 끝에서 8px 위)에 클릭 통과 창으로 띄우고, 안내는 2초·오류는 4초 뒤(게임이 전경이어서 실제로 보인 순간부터 센다) 사라진다. 버튼이 있는 선택 알림(가이드 사본 알림의 `기본으로 되돌리기`·`사본 유지`)은 클라이언트 오른쪽, 위에서 22% 자리부터 아래로 쌓이는 상호작용 창이며 `✕` 없이 버튼을 누를 때까지 남고 두 버튼 모두 강조하지 않는다. 안내·오류 구분은 문구가 아니라 `UiNotice`의 `NoticeLevel`이 정한다. 설정 창에서 생긴 오류는 알림이 아니라 창 안에 보인다.
+*   **Proposed Changes**: 가이드 패널은 표시 페이지(§3.8)의 본문만 보인다. 단계마다 단어 색이 든 문장을 보인다. 아이콘은 관련 문구 바로 앞에 줄 높이와 원본 비율에 맞춰 그리며, 하위 줄과 권장 레벨 앞에 여분 들여쓰기를 두지 않는다. 퀘스트 보상은 단계 줄 끝에 ` → <젬 이름>`(젬 색)으로 합치고, 구매 안내는 `[구매 아이콘] 젬 구매 [키캡] 길게` 한 줄이다(키캡은 `[hotkeys] omni`의 실제 키 이름). 제목, 캐릭터·`다음` 줄, `<` `?` `>` 버튼, 아이콘 범례, 스크롤과 `▼ 더 있음`은 없고 패치 경고 줄(`DifferentMinor`일 때만)과 권장 레벨 보조 줄(있을 때만)만 남는다. 창은 클릭 통과(`Passive`)이고 폭 640px, 높이는 그린 뒤 잰 내용 높이에 맞추며(`overlay::guide_rect`: 아랫변 고정, 기본은 클라이언트 아랫변에서 높이의 2% 위, 높이 상한은 아랫변에서 클라이언트 윗변까지) 바뀌면 `request_place`로 배치한다. 디버그 패널(`debug_panel.rs`)은 제목 없이 이름(보조색)·값(고정폭 `Consolas`, 없으면 `Courier New`)의 두 열 표를 그린다. 줄은 GPUI 없이 만드는 순수 함수 `debug_sections(&DebugInputs) -> Vec<DebugSection>`(`debug_sections.rs`)가 만들고 렌더러는 그리기만 한다(§6.3). 알림은 `toast.rs`의 `NoticeWindows`가 알림마다 창 하나를 연다. 버튼이 없는 짧은 알림은 알림이 생긴 순간의 커서 바로 위(아랫변이 커서 끝에서 8px 위)에 클릭 통과 창으로 띄우고, 안내는 2초·오류는 4초 뒤(게임이 전경이어서 실제로 보인 순간부터 센다) 사라진다. 버튼이 있는 선택 알림(가이드 사본 알림의 `기본으로 되돌리기`·`사본 유지`)은 클라이언트 오른쪽, 위에서 22% 자리부터 아래로 쌓이는 상호작용 창이며 `✕` 없이 버튼을 누를 때까지 남고 두 버튼 모두 강조하지 않는다. 안내·오류 구분은 문구가 아니라 `UiNotice`의 `NoticeLevel`이 정한다. 설정 창에서 생긴 오류는 알림이 아니라 창 안에 보인다.
 *   **왜**: 성공 기준 1·2를 확인할 Phase 1 화면이다.
 
 ##### 59. `crates/app/src/ui/search_menu.rs`, `calibrate.rs` (Create, Phase 2)
@@ -1761,7 +1765,7 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
 *   **Proposed Changes**: 패키지 이름 `datapack-build`. 의존: `exile-core`, `clap`, `ureq`, `serde_json`, `toml_edit`, `sha2`, `zip`, `log`, `env_logger`. 공통 인자는 `--patch`, `--build-dir build/`, `--repo .`이고, `check`와 `replay`는 `--pack <데이터 팩 폴더>`로 기준 데이터 팩을 받는다. Phase 1 명령은 `tables`, `convert-route`, `check`, `replay`, `anonymize-log`, `pack`이다. Phase 3은 명령을 추가하지 않는다(2026-11-17). Phase 4에 `wiki`, Phase 5에 `tree`를 더한다.
 
 `--patch`가 `build.toml`의 `patch`보다 먼저다. 가공 산출물은 `<build-dir>/pack-staging/<patch>/` 아래에 쓴다.
-*   **구현(UI 개편)**: `assets` 명령(`assets.rs`)을 더했다. `build/raw/<패치>/icons/manifest.json`·시트 DDS와 TTF를 읽어 staging에 PNG 17개와 글꼴을 만든다. DDS는 3.30.0.4에서 관측한 DXGI `BC7_UNORM` 첫 밉만 해제하고, 다른 코덱이 나오면 묵살하지 않고 빌드를 실패시킨다. 방향 그림은 `Common/FourIconArrowSmall`을 `points`로 위(0)에 맞춰 시계 방향 45도씩 돌려 만든다(직각은 픽셀 그대로, 그 밖의 각도는 보간). 글꼴은 TTF 이름 표의 family(ID 1)를 확인한다. `assets`가 실패하면 staging에 `.assets-incomplete` 표지를 남겨 `pack`이 거절한다. `check`는 배포 팩의 가이드 페이지 줄 수 초과(§3.2의 5)를 오류로, 앱 시작·다시 읽기는 경고로 다룬다.
+*   **구현(UI 개편)**: `assets` 명령(`assets.rs`)을 더했다. `build/raw/<패치>/icons/manifest.json`·시트 DDS와 TTF를 읽어 staging에 PNG 18개와 글꼴을 만든다. DDS는 3.30.0.4에서 관측한 DXGI `BC7_UNORM` 첫 밉만 해제하고, 다른 코덱이 나오면 묵살하지 않고 빌드를 실패시킨다. 방향 그림은 `Common/FourIconArrowSmall`을 `points`로 위(0)에 맞춰 시계 방향 45도씩 돌려 만든다(직각은 픽셀 그대로, 그 밖의 각도는 보간). 글꼴은 TTF 이름 표의 family(ID 1)를 확인한다. `assets`가 실패하면 staging에 `.assets-incomplete` 표지를 남겨 `pack`이 거절한다. `check`는 배포 팩의 가이드 페이지 줄 수 초과(§3.2의 5)를 오류로, 앱 시작·다시 읽기는 경고로 다룬다.
 *   **왜**: Q1의 Rust 쪽.
 
 ##### 68. `crates/datapack-build/src/tables.rs` (Create)
@@ -1803,7 +1807,7 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
 
 *   **Proposed Changes**: 모든 검사를 통과하면 `dist/exile-gpui-data-<patch>/`를 만든다. 저장소 `guide/`를 복사하고, `NOTICE-GGG.txt`와 `meta.json`(파일 해시 포함)을 쓰고, `dist/exile-gpui-data-<patch>.zip`을 만들며, zip 안에서는 이 폴더의 내용을 최상위 `datapack/` 아래에 넣는다. `game/`, `vendor/`, `tree/`는 staging에서 복사한다. `meta.json`은 `pack`만 쓰며 추출 해시는 `extract-meta.json`에서 읽는다. 아직 만들지 않은 vendor·tree는 생략한다. Wiki가 없으면 `wiki_fetched_at`은 `null`, 트리가 없으면 `tree_tags`는 빈 배열이다. `converted/`는 참고용이므로 포장하지 않는다.
 *   **구현(Phase 4, `pack.rs`)**: `run(build_dir, repo, cfg) -> Result<PathBuf>`는 유지한다. staging의 `game/`을 복사하고 `vendor/vendor_rewards.ko.json`과 `vendor/LICENSE-vendor-data`는 둘 다 있을 때만 검증해 복사한다. 한쪽만 있거나 일반 파일이 아니면 실패하고 둘 다 없으면 가이드 전용 팩을 만든다. 검증은 JSON `source`가 Wiki API 주소, `license`가 `CC BY-NC-SA 3.0`, `fetched_at`이 UTC RFC 3339 초 단위 시각이며 고지의 `Source`·`License`·`Original license`·`Wiki Copyrights`·`Fetched at`이 각각 한 번씩 있고 승인된 값·JSON과 일치하는 것이다. 전체 vendor 스키마는 기존 `DataPack::load` 검사가 맡는다. `meta.wiki_fetched_at`은 vendor가 있으면 그 `fetched_at`, 없으면 `null`이고 vendor 두 파일과 `game/regex_ko.json`의 해시가 `files`에 들어간다. 실패한 팩·build-cache·원본 PoB는 배포하지 않고 같은 입력이면 같은 zip이다.
-*   **구현(UI 개편)**: 형식 2 팩(`DATAPACK_FORMAT = 2`)은 `assets`가 staging에 만든 `icons/`의 PNG 17개(종류 9개와 방향 `dir_0.png`~`dir_7.png` 8개)와 `fonts/spoqahansansneo-regular-poe.ttf`를 함께 포장한다. 필수 파일이 없거나 `assets`가 실패해 staging에 `.assets-incomplete` 표지가 남아 있으면 `pack`은 배포물을 만들지 않는다. `NOTICE-GGG.txt`에 아이콘·글꼴도 같은 패치의 게임 데이터에서 추출했다고 적고 두 자료는 `meta.files` 해시와 zip에 들어간다. 상인 판매 포장과 `LICENSE-vendor-data` 검증은 위 Phase 4 구현 그대로다. 앱은 형식 1 팩도 읽으며 그때는 아이콘 없음·젬 무속성 색으로 보인다(§2.3).
+*   **구현(UI 개편)**: 형식 2 팩(`DATAPACK_FORMAT = 2`)은 `assets`가 staging에 만든 `icons/`의 PNG 18개(종류 10개와 방향 `dir_0.png`~`dir_7.png` 8개)와 `fonts/spoqahansansneo-regular-poe.ttf`를 함께 포장한다. 필수 파일이 없거나 `assets`가 실패해 staging에 `.assets-incomplete` 표지가 남아 있으면 `pack`은 배포물을 만들지 않는다. `NOTICE-GGG.txt`에 아이콘·글꼴도 같은 패치의 게임 데이터에서 추출했다고 적고 두 자료는 `meta.files` 해시와 zip에 들어간다. 상인 판매 포장과 `LICENSE-vendor-data` 검증은 위 Phase 4 구현 그대로다. 팩 로더와 가이드의 형식 번호는 별개다(§2.3, §3.1).
 *   **왜**: D21과 실행 파일/데이터 팩 분리.
 
 ##### 76. `crates/datapack-build/tests/convert_route.rs`, `wiki_map.rs`, `anonymize.rs` (Create)

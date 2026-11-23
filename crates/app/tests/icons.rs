@@ -1,5 +1,5 @@
 use exile_app::ui::{fonts::resolve_theme, icon_set::IconSet, icons::tray_rgba};
-use exile_core::{guide::LineIcon, settings::Ui};
+use exile_core::{guide::Icon, settings::Ui};
 
 #[test]
 fn tray_icon_shape() {
@@ -26,9 +26,13 @@ fn missing_asset_does_not_remove_other_icons() {
     image::RgbaImage::new(2, 2)
         .save(dir.join("icons/portal.png"))
         .unwrap();
+    image::RgbaImage::new(2, 2)
+        .save(dir.join("icons/town.png"))
+        .unwrap();
     let set = IconSet::load(&dir);
-    assert!(set.image(LineIcon::Portal, gpui::px(26.)).is_some());
-    assert!(set.image(LineIcon::Kill, gpui::px(26.)).is_none());
+    assert!(set.image(Icon::Portal, gpui::px(26.)).is_some());
+    assert!(set.inline(Icon::Logout, gpui::px(26.)).is_some());
+    assert!(set.image(Icon::Kill, gpui::px(26.)).is_none());
     std::fs::remove_dir_all(dir).unwrap();
 }
 

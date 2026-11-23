@@ -2,6 +2,9 @@
 [quest]
 minimap = [0, 5]
 
+[quest_item]
+minimap = [0, 6]
+
 [waypoint]
 minimap = [0, 9]
 

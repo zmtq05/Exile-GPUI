@@ -1,6 +1,5 @@
 pub mod check;
 pub mod conditions;
-pub mod line_icon;
 pub mod particle;
 pub mod placeholder;
 pub mod schema;
@@ -18,7 +17,6 @@ use toml::de::{DeArray, DeTable, DeValue, Deserializer};
 use crate::{Diagnostic, DiagnosticKind, Severity, line_col};
 pub use check::{MAX_PAGE_GUIDE_LINES, check};
 pub use conditions::{Bandit, Conditions, When, all_combinations};
-pub use line_icon::{LineIcon, line_icons};
 pub use placeholder::{
     Particle, Piece, Span, SpanKind, TemplateError, parse_template, render_spans,
 };
@@ -62,14 +60,16 @@ pub fn parse_file(path: &Path, text: &str) -> Result<GuideFile, Vec<Diagnostic>>
     })?;
 
     if let Some((version, span)) = format_version(root.get_ref())
-        && version > u64::from(GUIDE_FORMAT)
+        && version != i128::from(GUIDE_FORMAT)
     {
-        return Err(vec![diagnostic(
-            path,
-            text,
-            Some(span.start),
-            format!("지원하지 않는 가이드 형식 {version}, 지원 {GUIDE_FORMAT}"),
-        )]);
+        let message = if version < i128::from(GUIDE_FORMAT) {
+            format!(
+                "가이드 형식 {version}은 더 이상 지원하지 않습니다. 사용자 사본이면 `guide reset`으로 되돌리세요"
+            )
+        } else {
+            format!("지원하지 않는 가이드 형식 {version}, 지원 {GUIDE_FORMAT}")
+        };
+        return Err(vec![diagnostic(path, text, Some(span.start), message)]);
     }
 
     let mut locations = SourceMap::default();
@@ -88,14 +88,14 @@ pub fn parse_file(path: &Path, text: &str) -> Result<GuideFile, Vec<Diagnostic>>
     Ok(file)
 }
 
-fn format_version(root: &DeTable<'_>) -> Option<(u64, Range<usize>)> {
+fn format_version(root: &DeTable<'_>) -> Option<(i128, Range<usize>)> {
     let meta = match root.get("meta")?.get_ref() {
         DeValue::Table(t) => t,
         _ => return None,
     };
     let value = meta.get("format_version")?;
     match value.get_ref() {
-        DeValue::Integer(i) => u64::from_str_radix(i.as_str(), i.radix())
+        DeValue::Integer(i) => i128::from_str_radix(i.as_str(), i.radix())
             .ok()
             .map(|v| (v, value.span())),
         _ => None,
@@ -168,7 +168,7 @@ fn record_step(r: &mut Recorder<'_>, base: &str, step: &DeTable<'_>) {
         let path = format!("{base}.{key}");
         r.at(path.clone(), &value.span());
         match key.as_ref() {
-            "sub" | "icons" | "reward_offers" => {
+            "sub" | "reward_offers" => {
                 if let Some(items) = array_of(value) {
                     for (n, item) in items.iter().enumerate() {
                         r.at(format!("{path}[{n}]"), &item.span());

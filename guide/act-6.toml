@@ -1,5 +1,5 @@
 [meta]
-format_version = 1
+format_version = 2
 act = 6
 datapack_min = "3.29"
 
@@ -9,63 +9,62 @@ id = "a6"
   [[section.step]]
   id = "a6.1_5_8.3579f6"
   target_area = "1_5_8" # 대성당 옥상 / The Cathedral Rooftop
-  text = "➞ {area}"
+  text = "{@area_move}➞ {area}"
   refs = { area = "area:2_6_town" }
 
   [[section.step]]
   id = "a6.2_6_town.9f8d14"
   target_area = "2_6_town" # 라이온아이 초소 / Lioneye's Watch
-  text = "➞ {area}"
+  text = "{@area_move}➞ {area}"
   refs = { area = "area:2_6_1" }
 
   [[section.step]]
   id = "a6.2_6_1.1fc107"
   target_area = "2_6_1" # 황혼의 해안 / The Twilight Strand
-  text = "모든 몬스터 처치"
+  text = "{@kill}모든 몬스터 처치"
 
   [[section.step]]
   id = "a6.2_6_1.d67e18"
   target_area = "2_6_1" # 황혼의 해안 / The Twilight Strand
-  text = "로그아웃 ➞ {area}"
+  text = "{@logout}로그아웃 ➞ {area}"
   refs = { area = "area:2_6_town" }
-  icons = ["logout"]
 
   [[section.step]]
   id = "a6.2_6_town.1490ea"
   target_area = "2_6_town" # 라이온아이 초소 / Lioneye's Watch
-  text = "{quest} 완료 보고"
+  text = "{@quest}{quest} 완료 보고"
   refs = { quest = "quest:a6q4" }
   quest = "a6q4"
 
   [[section.step]]
   id = "a6.2_6_town.ddb8fc"
   target_area = "2_6_town" # 라이온아이 초소 / Lioneye's Watch
-  text = "➞ {area}"
+  text = "{@area_move}➞ {area}"
   refs = { area = "area:2_6_2" }
 
   [[section.step]]
   id = "a6.2_6_2.9def5d"
   target_area = "2_6_2" # 해안 지대 / The Coast
-  text = "➞ {area}"
+  text = "{@area_move}➞ {area}"
   refs = { area = "area:2_6_4" }
 
   [[section.step]]
   id = "a6.2_6_4.3d094b"
   target_area = "2_6_4" # 갯벌 / The Mud Flats
-  text = "{monster:을} 찾아 처치, 점령자의 눈 획득"
+  text = "{@kill}{monster:을} 찾아 처치, {@quest_item}점령자의 눈 획득"
   refs = { monster = "monster:Metadata/Monsters/KaomWarrior/KaruiElder1" }
   sub = ["지역 ↗ 모서리, 대개 집 근처"]
 
   [[section.step]]
   id = "a6.2_6_4.878add"
   target_area = "2_6_4" # 갯벌 / The Mud Flats
-  text = "➞ {area}"
+  text = "{@area_move}➞ {area}"
   refs = { area = "area:2_6_5" }
 
   [[section.step]]
   id = "a6.2_6_5.29d94a"
   target_area = "2_6_5" # 카루이 요새 / The Karui Fortress
-  text = "➞ 투코하마의 성채, {monster:을} 처치"
+  text = "➞ 투코하마의 성채, {@kill}{monster:을} 처치"
   refs = { monster = "monster:Metadata/Monsters/Tukohama/Tukohama" }
   sub = ["↗ 방향으로 이동"]
 
@@ -78,45 +77,42 @@ id = "a6"
   [[section.step]]
   id = "a6.2_6_5.a2df99"
   target_area = "2_6_5" # 카루이 요새 / The Karui Fortress
-  text = "조합법 획득: 방어력 - 2단계"
-  icons = ["crafting"]
+  text = "{@crafting}조합법 획득: 방어력 - 2단계"
 
   [[section.step]]
   id = "a6.2_6_5.03e486"
   target_area = "2_6_5" # 카루이 요새 / The Karui Fortress
-  text = "➞ {area}"
+  text = "{@area_move}➞ {area}"
   refs = { area = "area:2_6_6" }
   sub = ["↑ 방향으로 이동"]
 
   [[section.step]]
   id = "a6.2_6_6.c39b6c"
   target_area = "2_6_6" # 산등성이 / The Ridge
-  text = "➞ {area}"
+  text = "{@area_move}➞ {area}"
   refs = { area = "area:2_6_7_1" }
 
   [[section.step]]
   id = "a6.2_6_7_1.38426f"
   target_area = "2_6_7_1" # 수용소 하층 / The Lower Prison
   when = { league_start = true }
-  text = "전직 시험 완료"
-  icons = ["trial"]
+  text = "{@trial}전직 시험 완료"
 
   [[section.step]]
   id = "a6.2_6_7_1.72e66b"
   target_area = "2_6_7_1" # 수용소 하층 / The Lower Prison
-  text = "조합법 획득: 이중 저항 - 1단계"
-  icons = ["crafting"]
+  text = "{@crafting}조합법 획득: 이중 저항 - 1단계"
 
   [[section.step]]
   id = "a6.2_6_7_1.92213f"
   target_area = "2_6_7_1" # 수용소 하층 / The Lower Prison
-  text = "➞ {area}"
+  text = "{@area_move}➞ {area}"
   refs = { area = "area:2_6_7_2" }
 
   [[section.step]]
   id = "a6.2_6_7_2.55ea09"
   target_area = "2_6_7_2" # 샤브론의 탑 / Shavronne's Tower
-  text = "➞ 수용소 지붕, {monster:과} {monster2:을} 처치"
+  text = "➞ 수용소 지붕, {@kill}{monster:과} {@kill}{monster2:을} 처치"
   refs = { monster = "monster:Metadata/Monsters/Shavronne/ShavronneTower", monster2 = "monster:Metadata/Monsters/Brute/BruteTower" }
 
   [[section.step]]
@@ -127,160 +123,151 @@ id = "a6"
   [[section.step]]
   id = "a6.2_6_7_2.513f40"
   target_area = "2_6_7_2" # 샤브론의 탑 / Shavronne's Tower
-  text = "조합법 획득: 주문 피해 - 2단계"
-  icons = ["crafting"]
+  text = "{@crafting}조합법 획득: 주문 피해 - 2단계"
 
   [[section.step]]
   id = "a6.2_6_7_2.f5be94"
   target_area = "2_6_7_2" # 샤브론의 탑 / Shavronne's Tower
-  text = "➞ {area}"
+  text = "{@area_move}➞ {area}"
   refs = { area = "area:2_6_8" }
 
   [[section.step]]
   id = "a6.2_6_8.0b1403"
   target_area = "2_6_8" # 죄수의 문 / Prisoner's Gate
-  text = "➞ 화염 흡수자의 계곡, 발굽 달린 아버라스 처치"
+  text = "➞ 화염 흡수자의 계곡, {@kill}발굽 달린 아버라스 처치"
   sub = ["길 옆 절벽 아래로 이동"]
 
   [[section.step]]
   id = "a6.2_6_8.55271d"
   target_area = "2_6_8" # 죄수의 문 / Prisoner's Gate
-  text = "포탈 ➞ {area}"
+  text = "{@portal}포탈 ➞ {area}"
   refs = { area = "area:2_6_town" }
-  icons = ["portal"]
 
   [[section.step]]
   id = "a6.2_6_town.b4b86d"
   target_area = "2_6_town" # 라이온아이 초소 / Lioneye's Watch
-  text = "{quest} 완료 보고"
+  text = "{@quest}{quest} 완료 보고"
   refs = { quest = "quest:a6q7" }
   quest = "a6q7"
 
   [[section.step]]
   id = "a6.2_6_town.78e837"
   target_area = "2_6_town" # 라이온아이 초소 / Lioneye's Watch
-  text = "거점 ➞ {area}"
+  text = "{@waypoint}거점 ➞ {area}"
   refs = { area = "area:2_6_8" }
-  icons = ["waypoint"]
 
   [[section.step]]
   id = "a6.2_6_8.911c21"
   target_area = "2_6_8" # 죄수의 문 / Prisoner's Gate
-  text = "➞ {area}"
+  text = "{@area_move}➞ {area}"
   refs = { area = "area:2_6_9" }
   sub = ["길을 따라 이동"]
 
   [[section.step]]
   id = "a6.2_6_9.9bb27b"
   target_area = "2_6_9" # 서쪽 숲 / The Western Forest
-  text = "조합법 획득: 능력치 - 2단계"
+  text = "{@crafting}조합법 획득: 능력치 - 2단계"
   sub = ["길에 맞닿은 횃불 찾기", "횃불 방향의 샛길을 따라 이동"]
-  icons = ["crafting"]
 
   [[section.step]]
   id = "a6.2_6_9.e84b74"
   target_area = "2_6_9" # 서쪽 숲 / The Western Forest
-  text = "➞ {area}"
+  text = "{@area_move}➞ {area}"
   refs = { area = "area:2_6_10" }
   sub = ["길을 따라 이동"]
 
   [[section.step]]
   id = "a6.2_6_10.d89dd0"
   target_area = "2_6_10" # 강변길 / The Riverways
-  text = "거점 활성화"
+  text = "{@waypoint}거점 활성화"
   sub = ["길을 따라 이동"]
-  icons = ["waypoint"]
 
   [[section.step]]
   id = "a6.2_6_10.5a1d12"
   target_area = "2_6_10" # 강변길 / The Riverways
-  text = "➞ {area}"
+  text = "{@area_move}➞ {area}"
   refs = { area = "area:2_6_11" }
-  sub = ["거점 근처 기둥 2개를 찾아 샛길을 따라 이동"]
-  icons = ["waypoint"]
+  sub = ["{@waypoint}거점 근처 기둥 2개를 찾아 샛길을 따라 이동"]
 
   [[section.step]]
   id = "a6.2_6_11.06a9c0"
   target_area = "2_6_11" # 습지대 / The Wetlands
-  text = "➞ 유충 부화장, {monster:을} 처치"
+  text = "➞ 유충 부화장, {@kill}{monster:을} 처치"
   refs = { monster = "monster:Metadata/Monsters/InsectSpawner/InsectSpawnerParasiteBoss" }
   sub = ["↖ 방향으로 이동"]
 
   [[section.step]]
   id = "a6.2_6_11.d67e18"
   target_area = "2_6_11" # 습지대 / The Wetlands
-  text = "로그아웃 ➞ {area}"
+  text = "{@logout}로그아웃 ➞ {area}"
   refs = { area = "area:2_6_town" }
-  icons = ["logout"]
 
   [[section.step]]
   id = "a6.2_6_town.ed54c7"
   target_area = "2_6_town" # 라이온아이 초소 / Lioneye's Watch
-  text = "{quest} 완료 보고"
+  text = "{@quest}{quest} 완료 보고"
   refs = { quest = "quest:a6q3" }
   quest = "a6q3"
 
   [[section.step]]
   id = "a6.2_6_town.af611b"
   target_area = "2_6_town" # 라이온아이 초소 / Lioneye's Watch
-  text = "{quest} 완료 보고"
+  text = "{@quest}{quest} 완료 보고"
   refs = { quest = "quest:a6q2" }
   quest = "a6q2"
 
   [[section.step]]
   id = "a6.2_6_town.aa4045"
   target_area = "2_6_town" # 라이온아이 초소 / Lioneye's Watch
-  text = "{quest} 완료 보고"
+  text = "{@quest}{quest} 완료 보고"
   refs = { quest = "quest:a6q6" }
   quest = "a6q6"
 
   [[section.step]]
   id = "a6.2_6_town.567821"
   target_area = "2_6_town" # 라이온아이 초소 / Lioneye's Watch
-  text = "거점 ➞ {area}"
+  text = "{@waypoint}거점 ➞ {area}"
   refs = { area = "area:2_6_10" }
-  icons = ["waypoint"]
 
   [[section.step]]
   id = "a6.2_6_10.2c31ce"
   target_area = "2_6_10" # 강변길 / The Riverways
-  text = "➞ {area}"
+  text = "{@area_move}➞ {area}"
   refs = { area = "area:2_6_12" }
   sub = ["길 끝까지 따라 이동", "↘ 방향으로 이동"]
 
   [[section.step]]
   id = "a6.2_6_12.66f0e9"
   target_area = "2_6_12" # 남쪽 숲 / The Southern Forest
-  text = "➞ {area}"
+  text = "{@area_move}➞ {area}"
   refs = { area = "area:2_6_13" }
 
   [[section.step]]
   id = "a6.2_6_13.a55ff8"
   target_area = "2_6_13" # 분노의 암굴 / The Cavern of Anger
-  text = "검은 깃발 획득"
+  text = "{@quest_item}검은 깃발 획득"
 
   [[section.step]]
   id = "a6.2_6_13.c856cd"
   target_area = "2_6_13" # 분노의 암굴 / The Cavern of Anger
-  text = "➞ {area}"
+  text = "{@area_move}➞ {area}"
   refs = { area = "area:2_6_14" }
 
   [[section.step]]
   id = "a6.2_6_14.e5c3d3"
   target_area = "2_6_14" # 등대 / The Beacon
-  text = "조합법 획득: 생명력 및 마나 - 2단계"
+  text = "{@crafting}조합법 획득: 생명력 및 마나 - 2단계"
   sub = ["해안을 따라 이동"]
-  icons = ["crafting"]
 
   [[section.step]]
   id = "a6.2_6_14.938712"
   target_area = "2_6_14" # 등대 / The Beacon
-  text = "연료 카트 밀기 완료"
+  text = "{@quest_item}연료 카트 밀기 완료"
 
   [[section.step]]
   id = "a6.2_6_14.efb9fa"
   target_area = "2_6_14" # 등대 / The Beacon
-  text = "등대에 불을 붙이고 검은 깃발 넣기"
+  text = "{@quest_item}등대에 불을 붙이고 {@quest_item}검은 깃발 넣기"
 
   [[section.step]]
   id = "a6.2_6_14.13cb99"
@@ -291,15 +278,14 @@ id = "a6"
   [[section.step]]
   id = "a6.2_6_15.de1601"
   target_area = "2_6_15" # 염수왕의 암초 / The Brine King's Reef
-  text = "➞ 염수왕의 옥좌, {monster:을} 처치"
+  text = "➞ 염수왕의 옥좌, {@kill}{monster:을} 처치"
   refs = { monster = "monster:Metadata/Monsters/BrineKing/BrineKing" }
 
   [[section.step]]
   id = "a6.2_6_15.d67e18"
   target_area = "2_6_15" # 염수왕의 암초 / The Brine King's Reef
-  text = "로그아웃 ➞ {area}"
+  text = "{@logout}로그아웃 ➞ {area}"
   refs = { area = "area:2_6_town" }
-  icons = ["logout"]
 
   [[section.step]]
   id = "a6.2_6_town.a8fa6f"

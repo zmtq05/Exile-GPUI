@@ -4,9 +4,12 @@ use std::path::{Path, PathBuf};
 use exile_core::datapack::DataPack;
 use exile_core::guide::conditions::Conditions;
 use exile_core::guide::parse_file;
-use exile_core::guide::placeholder::{Piece, TemplateError, parse_template, render_spans};
+use exile_core::guide::placeholder::{
+    Piece, SpanKind, TemplateError, parse_template, render_spans,
+};
 use exile_core::guide::suggest::suggest;
 use exile_core::guide::view::{Guide, guide_files_in, read_guide_files, visible_steps};
+use exile_core::ids::AreaId;
 
 fn manifest() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).to_path_buf()
@@ -76,6 +79,96 @@ fn render_applies_particle() {
 }
 
 #[test]
+fn render_keeps_inline_icon_between_text_spans() {
+    use exile_core::guide::Icon;
+
+    let pack = DataPack::load(&manifest().join("tests/fixtures/datapack-mini")).unwrap();
+    let pieces = parse_template("우박 갈퀴를 찾아 처치, {@quest_item}약품 상자 획득").unwrap();
+    let spans = render_spans(&pieces, &BTreeMap::new(), &pack);
+    assert_eq!(
+        spans
+            .iter()
+            .map(|span| (span.kind, span.text.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            (SpanKind::Plain, "우박 갈퀴를 찾아 처치, "),
+            (SpanKind::Icon(Icon::QuestItem), ""),
+            (SpanKind::Plain, "약품 상자 획득"),
+        ]
+    );
+}
+
+#[test]
+fn render_splits_each_direction_from_surrounding_plain_text() {
+    use SpanKind::{Direction, Plain};
+
+    let pack = DataPack::load(&manifest().join("tests/fixtures/datapack-mini")).unwrap();
+    let refs = BTreeMap::new();
+    for (text, expected) in [
+        (
+            "← 방향으로 이동",
+            &[(Direction, "←"), (Plain, " 방향으로 이동")][..],
+        ),
+        (
+            "방향 ↑↗→↘↓↙←↖",
+            &[
+                (Plain, "방향 "),
+                (Direction, "↑"),
+                (Direction, "↗"),
+                (Direction, "→"),
+                (Direction, "↘"),
+                (Direction, "↓"),
+                (Direction, "↙"),
+                (Direction, "←"),
+                (Direction, "↖"),
+            ],
+        ),
+    ] {
+        let pieces = parse_template(text).unwrap();
+        let spans = render_spans(&pieces, &refs, &pack);
+        assert_eq!(
+            spans
+                .iter()
+                .map(|span| (span.kind, span.text.as_str()))
+                .collect::<Vec<_>>(),
+            expected
+        );
+    }
+}
+
+#[test]
+fn render_splits_direction_after_area_but_not_travel_prefix() {
+    let mut pack = DataPack::load(&manifest().join("tests/fixtures/datapack-mini")).unwrap();
+    pack.names.areas.get_mut(&AreaId::from("1_1_1")).unwrap().ko = "황혼의 해안 ↙".to_owned();
+    let refs = BTreeMap::from([("area".to_owned(), "area:1_1_1".to_owned())]);
+
+    let pieces = parse_template("{area} 쪽 ↗ 방향").unwrap();
+    let spans = render_spans(&pieces, &refs, &pack);
+    assert_eq!(
+        spans
+            .iter()
+            .map(|span| (span.kind, span.text.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            (SpanKind::Area, "황혼의 해안 ↙"),
+            (SpanKind::Plain, " 쪽 "),
+            (SpanKind::Direction, "↗"),
+            (SpanKind::Plain, " 방향"),
+        ]
+    );
+
+    let pieces = parse_template("➞ {area}").unwrap();
+    let spans = render_spans(&pieces, &refs, &pack);
+    assert_eq!(
+        spans
+            .iter()
+            .map(|span| (span.kind, span.text.as_str()))
+            .collect::<Vec<_>>(),
+        [(SpanKind::Plain, "➞ "), (SpanKind::Area, "황혼의 해안 ↙")]
+    );
+}
+
+#[test]
 fn missing_name_keeps_slot_without_particle() {
     let pack = DataPack::load(&manifest().join("tests/fixtures/datapack-mini")).unwrap();
     let pieces = parse_template("{boss:을} 처치").unwrap();
@@ -116,6 +209,40 @@ fn template_errors() {
         parse_template("{{x}}"),
         Ok(vec![Piece::Text("{x}".to_owned())])
     );
+}
+
+#[test]
+fn template_reads_icons_by_serde_name() {
+    use exile_core::guide::Icon;
+
+    assert_eq!(
+        parse_template("{@quest_item}{@waypoint}{@dir_3}{@kill}{@area_move}{@buy}").unwrap(),
+        [
+            Piece::Icon(Icon::QuestItem),
+            Piece::Icon(Icon::Waypoint),
+            Piece::Icon(Icon::Dir3),
+            Piece::Icon(Icon::Kill),
+            Piece::Icon(Icon::AreaMove),
+            Piece::Icon(Icon::Buy),
+        ]
+    );
+    assert_eq!(
+        parse_template("{{@x}}").unwrap(),
+        [Piece::Text("{@x}".to_owned())]
+    );
+}
+
+#[test]
+fn template_rejects_invalid_icon_names_at_the_opening_brace() {
+    for name in ["x", "", "quest_item:을"] {
+        assert_eq!(
+            parse_template(&format!("앞{{@{name}}}")),
+            Err(TemplateError::UnknownIcon {
+                at: "앞".len(),
+                name: name.to_owned(),
+            })
+        );
+    }
 }
 
 #[test]
@@ -169,7 +296,7 @@ fn read_guide_files_collects_diagnostics() {
     let ok = read_guide_files(&guide_files_in(&valid)).unwrap();
     assert_eq!(ok.files.len(), 2);
 
-    let bad = manifest().join("tests/fixtures/guide/bad_icon.toml");
+    let bad = manifest().join("tests/fixtures/guide/unknown_field.toml");
     let gone = manifest().join("tests/fixtures/guide/does-not-exist.toml");
     let err = read_guide_files(&[bad, gone.clone()]).unwrap_err();
     assert_eq!(err.len(), 2);
@@ -274,50 +401,6 @@ fn no_pob_preserves_old_view() {
         assert!(
             view.iter()
                 .all(|v| !v.skipped && v.acquisition_lines().next().is_none())
-        );
-    }
-}
-
-#[test]
-fn explicit_icons_override_first_placeholder() {
-    use exile_core::guide::{Icon, line_icons};
-
-    let mut file = act(1);
-    let step = &mut file.sections[0].steps[0];
-    step.refs.extend([
-        ("quest".into(), "quest:a1q1".into()),
-        ("area".into(), "area:1_1_town".into()),
-        ("npc".into(), "npc:Metadata/NPC/Act1/Tarkleigh".into()),
-    ]);
-    for (icons, text, expected) in [
-        (
-            vec![Icon::Waypoint, Icon::Logout, Icon::Dir7, Icon::Dir0],
-            "{boss:을} 처치",
-            &[
-                "icons/waypoint.png",
-                "icons/town.png",
-                "icons/dir_7.png",
-                "icons/dir_0.png",
-            ][..],
-        ),
-        (vec![], "{boss:을} 처치", &["icons/kill.png"]),
-        (vec![], "{quest:을} 완료", &["icons/quest.png"]),
-        (vec![], "➞ {area}, {boss:을} 처치", &["icons/area_move.png"]),
-        (vec![], "{npc}에게 {quest} 완료 보고", &[]),
-        (vec![], "포탈 ➞ {area}", &[]),
-        (vec![], "{missing} {boss}", &[]),
-        (vec![], "그대로 진행", &[]),
-    ] {
-        step.icons = icons;
-        step.text = text.into();
-        let pieces = parse_template(text).unwrap();
-        assert_eq!(
-            line_icons(step, &pieces)
-                .into_iter()
-                .map(|icon| icon.pack_path())
-                .collect::<Vec<_>>(),
-            expected,
-            "{text}",
         );
     }
 }

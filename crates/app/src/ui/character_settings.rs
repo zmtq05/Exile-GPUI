@@ -11,7 +11,7 @@ use crate::{
 use exile_core::{
     acquire::{Availability, GemPlan, Source},
     datapack::GemColor,
-    guide::{Bandit, Conditions, LineIcon, SpanKind},
+    guide::{Bandit, Conditions, Icon, SpanKind},
     ids::GemId,
     state::GemChoice,
 };
@@ -570,7 +570,7 @@ fn gem_row(
     if let Some(c) = &gem.selected {
         let (icon, label) = match c.source {
             Source::Quest => (
-                Some(LineIcon::Quest),
+                Some(Icon::Quest),
                 Some(format!(
                     "{}막 {} · 보상",
                     c.act,
@@ -581,7 +581,7 @@ fn gem_row(
                 )),
             ),
             Source::Vendor => (
-                Some(LineIcon::Buy),
+                Some(Icon::Buy),
                 Some(format!(
                     "{}막 {} 판매",
                     c.act,

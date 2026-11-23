@@ -1,5 +1,5 @@
 [meta]
-format_version = 1
+format_version = 2
 act = 1
 datapack_min = "3.29"
 
@@ -9,5 +9,4 @@ id = "s"
 [[section.step]]
 id = "x-001"
 target_area = "1_1_1"
-icons = ["teleport"]
-text = "Go."
+text = "{@teleport}Go."

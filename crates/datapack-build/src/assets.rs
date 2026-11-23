@@ -12,8 +12,9 @@ use serde::Deserialize;
 
 use crate::config::BuildConfig;
 
-const ICON_KINDS: [&str; 9] = [
+const ICON_KINDS: [&str; 10] = [
     "quest",
+    "quest_item",
     "waypoint",
     "portal",
     "town",

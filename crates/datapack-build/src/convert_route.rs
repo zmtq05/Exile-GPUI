@@ -7,7 +7,10 @@ use std::path::Path;
 
 use anyhow::{Context, bail};
 use exile_core::datapack::{Names, QuestRewards};
-use exile_core::guide::conditions::{Bandit, When};
+use exile_core::guide::{
+    GUIDE_FORMAT,
+    conditions::{Bandit, When},
+};
 use exile_core::ids::{AreaId, MonsterId, OfferId, QuestId};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -80,6 +83,15 @@ pub fn step_id_hash(
     refs: &BTreeMap<String, String>,
     when: &When,
 ) -> String {
+    step_id_hash_from_lines(text, sub.iter().map(String::as_str), refs, when)
+}
+
+fn step_id_hash_from_lines<'a>(
+    text: &str,
+    sub: impl Iterator<Item = &'a str>,
+    refs: &BTreeMap<String, String>,
+    when: &When,
+) -> String {
     let refs: BTreeMap<_, _> = refs
         .iter()
         .map(|(k, v)| (normalized(k), normalized(v)))
@@ -92,7 +104,7 @@ pub fn step_id_hash(
     });
     let canonical = CanonicalStep {
         refs,
-        sub: sub.iter().map(|s| normalized(s.trim())).collect(),
+        sub: sub.map(|s| normalized(s.trim())).collect(),
         text: normalized(text.trim()),
         when: CanonicalWhen {
             bandit,
@@ -133,10 +145,9 @@ fn condition(cond: Option<&RouteCond>) -> Result<When, ConvertError> {
 struct ConvertedStep {
     area: Option<AreaId>,
     when: When,
-    text: String,
+    text: RenderedLine,
     refs: BTreeMap<String, String>,
-    sub: Vec<String>,
-    icons: Vec<String>,
+    sub: Vec<RenderedLine>,
     quest: Option<QuestId>,
     offers: Vec<OfferId>,
 }
@@ -152,11 +163,6 @@ impl ConvertedStep {
         self.refs
             .insert(key.clone(), normalized(&format!("{kind}:{id}")));
         format!("{{{key}}}")
-    }
-    fn icon(&mut self, icon: &str) {
-        if !self.icons.iter().any(|i| i == icon) {
-            self.icons.push(icon.to_owned());
-        }
     }
 }
 
@@ -178,13 +184,39 @@ fn literal(text: &str) -> String {
     text.replace('{', "{{").replace('}', "}}")
 }
 
+#[derive(Default)]
+struct RenderedLine {
+    plain: String,
+    decorated: Option<String>,
+}
+
+impl RenderedLine {
+    fn push_str(&mut self, fragment: &str) {
+        self.plain.push_str(fragment);
+        if let Some(decorated) = &mut self.decorated {
+            decorated.push_str(fragment);
+        }
+    }
+
+    // Generated tokens affect display only; escaped literals stay in the ID.
+    fn push_icon(&mut self, token: &str) {
+        self.decorated
+            .get_or_insert_with(|| self.plain.clone())
+            .push_str(token);
+    }
+
+    fn display(&self) -> &str {
+        self.decorated.as_deref().unwrap_or(&self.plain)
+    }
+}
+
 fn render_line(
     line: &RouteLine,
     step: &mut ConvertedStep,
     inputs: &Inputs<'_>,
     warnings: &mut Vec<String>,
-) -> Result<String, ConvertError> {
-    let mut text = String::new();
+) -> Result<RenderedLine, ConvertError> {
+    let mut text = RenderedLine::default();
     for part in &line.parts {
         if let Some(s) = part.as_str() {
             let (s, comment) = s.split_once('#').map_or((s, false), |(s, _)| (s, true));
@@ -199,22 +231,23 @@ fn render_line(
             "enter" | "area" => step.reference("area", field(part, "areaId")?),
             "waypoint_use" | "logout" | "portal_use" => {
                 let (icon, label, key) = match kind {
-                    "waypoint_use" => ("waypoint", "Waypoint", "dstAreaId"),
-                    "logout" => ("logout", "Logout", "areaId"),
-                    _ => ("portal", "Portal", "dstAreaId"),
+                    "waypoint_use" => ("{@waypoint}", "Waypoint", "dstAreaId"),
+                    "logout" => ("{@logout}", "Logout", "areaId"),
+                    _ => ("{@portal}", "Portal", "dstAreaId"),
                 };
-                step.icon(icon);
+                text.push_icon(icon);
                 format!("{label} ➞ {}", step.reference("area", field(part, key)?))
             }
             "waypoint" | "waypoint_get" => {
-                step.icon("waypoint");
+                text.push_icon("{@waypoint}");
                 "Waypoint".into()
             }
             "portal_set" => {
-                step.icon("portal");
+                text.push_icon("{@portal}");
                 "Portal".into()
             }
             "kill" => {
+                text.push_icon("{@kill}");
                 let name = field(part, "value")?;
                 let candidates: Vec<_> = inputs
                     .names
@@ -258,6 +291,7 @@ fn render_line(
                 }
             }
             "quest" => {
+                text.push_icon("{@quest}");
                 let quest = QuestId::from(field(part, "questId")?);
                 let explicit: Vec<OfferId> = serde_json::from_value(
                     part.get("rewardOffers")
@@ -303,17 +337,21 @@ fn render_line(
                 step.quest = Some(quest.clone());
                 step.reference("quest", quest.as_str())
             }
-            "arena" | "quest_text" | "generic" => literal(field(part, "value")?),
+            "arena" | "generic" => literal(field(part, "value")?),
+            "quest_text" => {
+                text.push_icon("{@quest_item}");
+                literal(field(part, "value")?)
+            }
             "trial" => {
-                step.icon("trial");
+                text.push_icon("{@trial}");
                 "Trial of Ascendancy".into()
             }
             "ascend" => {
-                step.icon("trial");
+                text.push_icon("{@trial}");
                 format!("Ascend ({})", literal(field(part, "version")?))
             }
             "crafting" => {
-                step.icon("crafting");
+                text.push_icon("{@crafting}");
                 let recipes: Vec<String> = serde_json::from_value(
                     part.get("crafting_recipes")
                         .cloned()
@@ -336,7 +374,20 @@ fn render_line(
         };
         text.push_str(&fragment);
     }
-    Ok(normalized(text.trim()))
+    text.plain = normalized(text.plain.trim());
+    text.decorated = text.decorated.map(|s| normalized(s.trim()));
+    if text
+        .display()
+        .strip_prefix("➞ {")
+        .and_then(|rest| rest.split_once('}'))
+        .and_then(|(name, _)| step.refs.get(name))
+        .is_some_and(|reference| reference.starts_with("area:"))
+    {
+        text.decorated
+            .get_or_insert_with(|| text.plain.clone())
+            .insert_str(0, "{@area_move}");
+    }
+    Ok(text)
 }
 
 /// 모든 입력을 명시적으로 받아 같은 바이트를 만든다. 보스 목록은 빌드 전용 캐시다.
@@ -409,7 +460,7 @@ pub fn convert_act(
         }
     }
     let mut out = format!(
-        "[meta]\nformat_version = 1\nact = {}\ndatapack_min = \"3.29\"\n\n[[section]]\nid = \"a{}\"\n",
+        "[meta]\nformat_version = {GUIDE_FORMAT}\nact = {}\ndatapack_min = \"3.29\"\n\n[[section]]\nid = \"a{}\"\n",
         route.act, route.act
     );
     let mut ids = BTreeMap::<String, usize>::new();
@@ -423,7 +474,12 @@ pub fn convert_act(
             "a{}.{}.{}",
             route.act,
             area,
-            step_id_hash(&step.text, &step.sub, &step.refs, &step.when)
+            step_id_hash_from_lines(
+                &step.text.plain,
+                step.sub.iter().map(|line| line.plain.as_str()),
+                &step.refs,
+                &step.when,
+            )
         );
         let count = ids.entry(base.clone()).or_default();
         *count += 1;
@@ -461,7 +517,7 @@ pub fn convert_act(
         if !when.is_empty() {
             writeln!(out, "  when = {{ {} }}", when.join(", "))?;
         }
-        writeln!(out, "  text = {}", quoted(&step.text))?;
+        writeln!(out, "  text = {}", quoted(step.text.display()))?;
         if !step.refs.is_empty() {
             writeln!(
                 out,
@@ -477,14 +533,7 @@ pub fn convert_act(
             writeln!(
                 out,
                 "  sub = {}",
-                array(step.sub.iter().map(String::as_str))
-            )?;
-        }
-        if !step.icons.is_empty() {
-            writeln!(
-                out,
-                "  icons = {}",
-                array(step.icons.iter().map(String::as_str))
+                array(step.sub.iter().map(RenderedLine::display))
             )?;
         }
         if let Some(q) = step.quest {

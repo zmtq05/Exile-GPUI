@@ -172,7 +172,7 @@ fn broken_guide_reports_err_with_line() {
     let (watcher, rx) = f.spawn();
     fs::write(
         f.home.join("guide/act-1.toml"),
-        "[meta]\nformat_version = 1\nact = [\n",
+        "[meta]\nformat_version = 2\nact = [\n",
     )
     .unwrap();
     let WatchResult::Guide(Err(errors)) = receive(&rx) else {

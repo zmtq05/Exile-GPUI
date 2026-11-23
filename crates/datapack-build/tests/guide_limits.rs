@@ -25,7 +25,7 @@ fn pack_check_rejects_nine_guide_lines() {
         temp.0.join("guide/act-1.toml"),
         r#"
 [meta]
-format_version = 1
+format_version = 2
 act = 1
 datapack_min = "3.29"
 

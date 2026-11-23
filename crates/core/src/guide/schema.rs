@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use super::conditions::When;
 use crate::ids::{AreaId, OfferId, QuestId, StepId};
 
-pub const GUIDE_FORMAT: u32 = 1;
+pub const GUIDE_FORMAT: u32 = 2;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -53,8 +53,6 @@ pub struct Step {
     pub sub: Vec<String>,
     #[serde(default)]
     pub optional: bool,
-    #[serde(default)]
-    pub icons: Vec<Icon>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub recommended_level: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -81,6 +79,10 @@ pub enum Icon {
     Portal,
     Town,
     Quest,
+    AreaMove,
+    Kill,
+    Buy,
+    QuestItem,
     Logout,
     Trial,
     Crafting,
@@ -100,6 +102,31 @@ pub enum Icon {
     Dir6,
     #[serde(rename = "dir_7")]
     Dir7,
+}
+
+impl Icon {
+    pub fn pack_path(self) -> &'static str {
+        match self {
+            Self::Quest => "icons/quest.png",
+            Self::QuestItem => "icons/quest_item.png",
+            Self::Waypoint => "icons/waypoint.png",
+            Self::Portal => "icons/portal.png",
+            Self::Town | Self::Logout => "icons/town.png",
+            Self::AreaMove => "icons/area_move.png",
+            Self::Kill => "icons/kill.png",
+            Self::Trial => "icons/trial.png",
+            Self::Buy => "icons/buy.png",
+            Self::Crafting => "icons/crafting.png",
+            Self::Dir0 => "icons/dir_0.png",
+            Self::Dir1 => "icons/dir_1.png",
+            Self::Dir2 => "icons/dir_2.png",
+            Self::Dir3 => "icons/dir_3.png",
+            Self::Dir4 => "icons/dir_4.png",
+            Self::Dir5 => "icons/dir_5.png",
+            Self::Dir6 => "icons/dir_6.png",
+            Self::Dir7 => "icons/dir_7.png",
+        }
+    }
 }
 
 /// 1부터 세는 줄과 열(열은 `char` 수 기준).

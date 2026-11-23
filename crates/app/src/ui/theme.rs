@@ -8,6 +8,8 @@ use gpui::{
     prelude::*,
 };
 
+use super::icon_set::IconSet;
+
 const fn color(hex: u32) -> Rgba {
     Rgba {
         r: ((hex >> 16) & 0xff) as f32 / 255.,
@@ -30,6 +32,7 @@ pub const ACCENT_TEXT: Rgba = color(0xE8E1B7);
 pub const WARNING: Rgba = color(0xFFCC66);
 pub const FONT_FAMILY: &str = "Malgun Gothic";
 pub const FONT_SIZE: f32 = 14.;
+const LINE_HEIGHT: f32 = FONT_SIZE * 1.35;
 pub const BUTTON_HEIGHT: f32 = 28.;
 pub const PADDING: f32 = 12.;
 pub const GAP: f32 = 8.;
@@ -54,13 +57,16 @@ pub fn px(physical: f32, scale: f32) -> gpui::Pixels {
 
 pub fn span_color(kind: SpanKind) -> Rgba {
     match kind {
-        SpanKind::Plain | SpanKind::Key | SpanKind::Gem(GemColor::White) => TEXT,
+        SpanKind::Plain | SpanKind::Key | SpanKind::Icon(_) | SpanKind::Gem(GemColor::White) => {
+            TEXT
+        }
         SpanKind::Muted => MUTED_TEXT,
         SpanKind::Area => color(0xE7C06A),
         SpanKind::Quest => color(0xFFD23F),
         SpanKind::Npc => color(0xF2F2F2),
         SpanKind::Monster => color(0xFF8A5C),
         SpanKind::Buy => color(0xD24DFF),
+        SpanKind::Direction => color(0xFFB347),
         SpanKind::Gem(GemColor::Str) => color(0xE5483A),
         SpanKind::Gem(GemColor::Dex) => color(0x4FD04F),
         SpanKind::Gem(GemColor::Int) => color(0x6C9CFF),
@@ -89,7 +95,7 @@ pub(super) fn panel_frame(theme: &Theme, scale: f32) -> Div {
         .border_color(BORDER)
         .font_family(theme.font_family.clone())
         .text_size(theme.px(FONT_SIZE, scale))
-        .line_height(theme.px(FONT_SIZE * 1.35, scale))
+        .line_height(theme.px(LINE_HEIGHT, scale))
         .text_color(TEXT)
 }
 
@@ -204,28 +210,102 @@ fn styled_run(spans: impl Iterator<Item = Span>, muted: bool) -> StyledText {
     }
 }
 
+fn direction_glyph(thin: &str) -> &'static str {
+    match thin {
+        "↑" => "⬆",
+        "↗" => "⬈",
+        "→" => "➡",
+        "↘" => "⬊",
+        "↓" => "⬇",
+        "↙" => "⬋",
+        "←" => "⬅",
+        "↖" => "⬉",
+        _ => unreachable!("unexpected direction span: {thin:?}"),
+    }
+}
+
 /// Adjacent colored names and particles share one wrapping text layout.
-/// Only a keycap interrupts that layout with a separately bordered element.
-pub fn rich_line(spans: Vec<Span>, muted: bool, theme: &Theme, scale: f32) -> Div {
+/// Keycaps, direction glyphs and icons interrupt that layout as separate elements.
+pub fn rich_line(spans: Vec<Span>, muted: bool, icons: &IconSet, theme: &Theme, scale: f32) -> Div {
     let row = div()
         .min_w_0()
+        .when(muted, |row| row.opacity(0.55))
         .text_color(if muted { MUTED_TEXT } else { TEXT });
-    if !spans.iter().any(|s| s.kind == SpanKind::Key) {
+    let is_inline = |span: &Span| {
+        matches!(
+            span.kind,
+            SpanKind::Key | SpanKind::Direction | SpanKind::Icon(_)
+        )
+    };
+    let Some(first_inline) = spans.iter().position(is_inline) else {
         return row.child(styled_run(spans.into_iter(), muted));
-    }
-    let mut row = row
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .gap_x(theme.px(4., scale));
+    };
+    let keep_text_spacing = spans[first_inline..]
+        .iter()
+        .any(|span| matches!(span.kind, SpanKind::Direction | SpanKind::Icon(_)));
+    // Direction glyphs and icons keep the spacing already present in the text.
+    let gap = if keep_text_spacing {
+        Pixels::ZERO
+    } else {
+        theme.px(4., scale)
+    };
+    let mut row = row.flex().flex_wrap().items_center().gap_x(gap);
     let mut spans = spans.into_iter().peekable();
     while let Some(next) = spans.peek() {
-        if next.kind == SpanKind::Key {
-            row = row.child(keycap(spans.next().unwrap().text, theme, scale));
-        } else {
-            let run = std::iter::from_fn(|| spans.next_if(|s| s.kind != SpanKind::Key));
-            row = row.child(div().min_w_0().child(styled_run(run, muted)));
+        match next.kind {
+            SpanKind::Key => {
+                let key = keycap(spans.next().unwrap().text, theme, scale);
+                row = row.child(if keep_text_spacing {
+                    key.mx(theme.px(2., scale))
+                } else {
+                    key
+                });
+            }
+            SpanKind::Direction => {
+                let arrow = spans.next().unwrap();
+                row = row.child(
+                    div()
+                        .flex_shrink_0()
+                        .font_family("Segoe UI Symbol")
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(span_color(SpanKind::Direction))
+                        .child(direction_glyph(&arrow.text)),
+                );
+            }
+            SpanKind::Icon(icon) => {
+                spans.next();
+                row = row.children(
+                    icons
+                        .inline(icon, theme.px(LINE_HEIGHT, scale))
+                        .map(|image| image.mr(theme.px(2., scale))),
+                );
+            }
+            _ => {
+                let run = std::iter::from_fn(|| spans.next_if(|span| !is_inline(span)));
+                row = row.child(div().min_w_0().child(styled_run(run, muted)));
+            }
         }
     }
     row
+}
+
+#[cfg(test)]
+mod tests {
+    use super::direction_glyph;
+
+    #[test]
+    fn direction_glyph_preserves_all_eight_headings() {
+        for (thin, bold) in [
+            ("↑", "⬆"),
+            ("↗", "⬈"),
+            ("→", "➡"),
+            ("↘", "⬊"),
+            ("↓", "⬇"),
+            ("↙", "⬋"),
+            ("←", "⬅"),
+            ("↖", "⬉"),
+        ] {
+            assert_eq!(direction_glyph(thin), bold);
+        }
+    }
 }

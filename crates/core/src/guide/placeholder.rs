@@ -1,11 +1,13 @@
-//! 문장 자리표시(`{name}`, `{name:조사}`) 읽기와 이름 채우기.
+//! 문장 자리표시(`{name}`, `{name:조사}`)와 글 속 아이콘(`{@icon}`) 읽기.
 
 use std::collections::BTreeMap;
 
-use crate::datapack::{DataPack, GemColor, Names};
+use serde::{Deserialize, de::value::StrDeserializer};
+
+use crate::datapack::{DataPack, GemColor};
 use crate::ids::TypedRef;
 
-use super::particle::choose;
+use super::{Icon, particle::choose};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Particle {
@@ -40,6 +42,7 @@ impl Particle {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Piece {
     Text(String),
+    Icon(Icon),
     Slot {
         name: String,
         particle: Option<Particle>,
@@ -62,6 +65,8 @@ pub enum SpanKind {
     Monster,
     Buy,
     Key,
+    Direction,
+    Icon(Icon),
     Gem(GemColor),
 }
 
@@ -74,6 +79,8 @@ pub enum TemplateError {
     EmptyName { at: usize },
     #[error("알 수 없는 조사 '{text}' (위치 {at})")]
     UnknownParticle { at: usize, text: String },
+    #[error("알 수 없는 아이콘 이름 '{name}' (위치 {at})")]
+    UnknownIcon { at: usize, name: String },
     #[error("짝 없는 '}}'입니다 (위치 {at})")]
     StrayClose { at: usize },
 }
@@ -110,6 +117,17 @@ pub fn parse_template(s: &str) -> Result<Vec<Piece>, TemplateError> {
                 }
                 let end = end.ok_or(TemplateError::Unclosed { at })?;
                 let body = &s[body_start..end];
+                if let Some(name) = body.strip_prefix('@') {
+                    let icon =
+                        Icon::deserialize(StrDeserializer::<serde::de::value::Error>::new(name))
+                            .map_err(|_| TemplateError::UnknownIcon {
+                                at,
+                                name: name.to_owned(),
+                            })?;
+                    flush(&mut text, &mut pieces);
+                    pieces.push(Piece::Icon(icon));
+                    continue;
+                }
                 let (name, particle_text) = match body.split_once(':') {
                     Some((name, p)) => (name, Some(p)),
                     None => (body, None),
@@ -148,61 +166,75 @@ pub fn parse_template(s: &str) -> Result<Vec<Piece>, TemplateError> {
     Ok(pieces)
 }
 
-/// 해석한 이름만 종류별로 표시한다. 조사·일반 글자·해석 못한 자리표시는 일반색이다.
+/// 해석한 이름, 평문 속 방향 화살표, 글 속 아이콘을 종류별로 표시한다.
 pub fn render_spans(
     pieces: &[Piece],
     refs: &BTreeMap<String, String>,
     pack: &DataPack,
 ) -> Vec<Span> {
-    let mut out: Vec<Span> = Vec::new();
-    write_chunks(pieces, refs, &pack.names, |text, reference| {
-        let kind = match reference {
-            None => SpanKind::Plain,
-            Some(TypedRef::Area(_)) => SpanKind::Area,
-            Some(TypedRef::Quest(_)) => SpanKind::Quest,
-            Some(TypedRef::Npc(_)) => SpanKind::Npc,
-            Some(TypedRef::Monster(_)) => SpanKind::Monster,
-            Some(TypedRef::Gem(id)) => {
-                SpanKind::Gem(pack.gems.get(id).map_or(GemColor::White, |gem| gem.color))
-            }
-        };
-        if kind == SpanKind::Plain
-            && let Some(last) = out.last_mut().filter(|last| last.kind == kind)
-        {
-            last.text.push_str(text);
-        } else {
-            out.push(Span {
-                text: text.to_owned(),
-                kind,
-            });
-        }
-    });
-    out
-}
-
-fn write_chunks(
-    pieces: &[Piece],
-    refs: &BTreeMap<String, String>,
-    names: &Names,
-    mut write: impl FnMut(&str, Option<&TypedRef>),
-) {
+    let mut out = Vec::new();
     for piece in pieces {
         match piece {
-            Piece::Text(text) => write(text, None),
+            Piece::Text(text) => push_text(&mut out, text),
+            Piece::Icon(icon) => out.push(Span {
+                text: String::new(),
+                kind: SpanKind::Icon(*icon),
+            }),
             Piece::Slot { name, particle } => {
                 if let Some(reference) = refs.get(name).and_then(|r| TypedRef::parse(r).ok())
-                    && let Some(ko) = names.ko(&reference)
+                    && let Some(ko) = pack.names.ko(&reference)
                 {
-                    write(ko, Some(&reference));
+                    let kind = match &reference {
+                        TypedRef::Area(_) => SpanKind::Area,
+                        TypedRef::Quest(_) => SpanKind::Quest,
+                        TypedRef::Npc(_) => SpanKind::Npc,
+                        TypedRef::Monster(_) => SpanKind::Monster,
+                        TypedRef::Gem(id) => SpanKind::Gem(
+                            pack.gems.get(id).map_or(GemColor::White, |gem| gem.color),
+                        ),
+                    };
+                    out.push(Span {
+                        text: ko.to_owned(),
+                        kind,
+                    });
                     if let Some(particle) = particle {
-                        write(choose(ko, *particle), None);
+                        push_plain(&mut out, choose(ko, *particle));
                     }
                 } else {
-                    write("{", None);
-                    write(name, None);
-                    write("}", None);
+                    push_plain(&mut out, "{");
+                    push_text(&mut out, name);
+                    push_plain(&mut out, "}");
                 }
             }
         }
+    }
+    out
+}
+
+fn push_text(out: &mut Vec<Span>, text: &str) {
+    let mut start = 0;
+    for (index, arrow) in text.match_indices(['↑', '↗', '→', '↘', '↓', '↙', '←', '↖'])
+    {
+        push_plain(out, &text[start..index]);
+        out.push(Span {
+            text: arrow.to_owned(),
+            kind: SpanKind::Direction,
+        });
+        start = index + arrow.len();
+    }
+    push_plain(out, &text[start..]);
+}
+
+fn push_plain(out: &mut Vec<Span>, text: &str) {
+    if text.is_empty() {
+        return;
+    }
+    if let Some(last) = out.last_mut().filter(|last| last.kind == SpanKind::Plain) {
+        last.text.push_str(text);
+    } else {
+        out.push(Span {
+            text: text.to_owned(),
+            kind: SpanKind::Plain,
+        });
     }
 }

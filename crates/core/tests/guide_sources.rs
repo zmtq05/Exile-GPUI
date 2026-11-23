@@ -465,7 +465,7 @@ fn user_guide_with_nine_lines_still_loads() {
     let pack = DataPack::load(&fixture("datapack-mini")).unwrap();
     let text = r#"
 [meta]
-format_version = 1
+format_version = 2
 act = 1
 datapack_min = "3.29"
 

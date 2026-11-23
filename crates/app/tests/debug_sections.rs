@@ -684,7 +684,7 @@ fn debug_state_stamps_the_detection_when_it_is_applied() {
 fn guide(text: &str) -> exile_core::guide::Guide {
     use exile_core::guide::{Guide, parse_file};
     let source = format!(
-        "[meta]\nformat_version=1\nact=1\ndatapack_min=\"3.29\"\n[[section]]\nid=\"test\"\n[[section.step]]\nid=\"s1\"\ntext=\"{text}\"\n"
+        "[meta]\nformat_version=2\nact=1\ndatapack_min=\"3.29\"\n[[section]]\nid=\"test\"\n[[section.step]]\nid=\"s1\"\ntext=\"{text}\"\n"
     );
     Guide::new(vec![parse_file(Path::new("act-1.toml"), &source).unwrap()])
 }

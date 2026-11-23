@@ -40,6 +40,21 @@ fn valid_guide_has_no_diagnostics() {
 }
 
 #[test]
+fn bad_inline_icon_reports_its_text_line() {
+    let (path, text) = fixture("bad_icon.toml");
+    let diags = check(&guide_of(std::slice::from_ref(&path)), &pack());
+    assert_eq!(diags.len(), 1);
+    assert_eq!(diags[0].kind, DiagnosticKind::Parse);
+    assert_eq!(diags[0].line, line_containing(&text, "{@teleport}"));
+    assert_eq!(diags[0].file, path);
+    assert!(
+        diags[0]
+            .message
+            .contains("알 수 없는 아이콘 이름 'teleport'")
+    );
+}
+
+#[test]
 fn empty_section() {
     let (d, text) = check_one("empty_section.toml");
     assert_eq!(d.len(), 1, "{d:?}");
@@ -117,7 +132,7 @@ fn datapack_too_old() {
 
 fn doc(min: &str, step_body: &str) -> String {
     format!(
-        "[meta]\nformat_version = 1\nact = 1\ndatapack_min = \"{min}\"\n\n[[section]]\nid = \"s\"\n\n[[section.step]]\nid = \"x\"\n{step_body}\n"
+        "[meta]\nformat_version = 2\nact = 1\ndatapack_min = \"{min}\"\n\n[[section]]\nid = \"s\"\n\n[[section.step]]\nid = \"x\"\n{step_body}\n"
     )
 }
 
@@ -135,6 +150,15 @@ const OK_BODY: &str = "target_area = \"1_1_1\"\ntext = \"t\"";
 #[test]
 fn inline_baseline_is_clean() {
     assert_eq!(check_inline(&doc("3.29", OK_BODY)), Vec::new());
+}
+
+#[test]
+fn inline_icons_do_not_need_refs() {
+    let text = doc(
+        "3.29",
+        "target_area = \"1_1_1\"\ntext = \"{@quest_item} 물품 획득\"\nsub = [\"{@dir_3} 이동\"]",
+    );
+    assert_eq!(check_inline(&text), Vec::new());
 }
 
 #[test]
@@ -326,7 +350,7 @@ fn missing_placeholder_in_sub_only() {
 
 #[test]
 fn file_without_sections_is_rejected_at_meta_act() {
-    let text = "section = []\n[meta]\nformat_version = 1\nact = 1\ndatapack_min = \"3.29\"\n";
+    let text = "section = []\n[meta]\nformat_version = 2\nact = 1\ndatapack_min = \"3.29\"\n";
     let files = guide_files_in(&manifest().join("tests/fixtures/guide/valid"));
     let mut guide = guide_of(&files);
     guide.files[0] = inline(text).files.remove(0);

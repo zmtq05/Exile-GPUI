@@ -6,7 +6,7 @@ use exile_app::{
 };
 use exile_core::{
     datapack::DataPack,
-    guide::{Guide, LineIcon, Span, SpanKind, guide_files_in, read_guide_files},
+    guide::{Guide, Icon, Span, SpanKind, guide_files_in, read_guide_files},
     ids::{AreaId, StepId},
     input::{Action, ActionKey, ActionPhase},
     log::LogEvent,
@@ -477,13 +477,13 @@ fn inline_rewards_and_single_purchase_marker_follow_the_anchor() {
     );
     assert_eq!(line.text.last().unwrap().kind, SpanKind::Gem(GemColor::Dex));
     let buy = &page.lines[1];
-    assert_eq!(buy.icons, [LineIcon::Buy]);
     assert_eq!(
         buy.text
             .iter()
             .map(|s| (s.kind, s.text.as_str()))
             .collect::<Vec<_>>(),
         [
+            (SpanKind::Icon(Icon::Buy), ""),
             (SpanKind::Buy, "젬 구매"),
             (SpanKind::Key, "`"),
             (SpanKind::Muted, "길게")

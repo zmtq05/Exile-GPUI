@@ -10,8 +10,9 @@ use sha2::{Digest, Sha256};
 static NEXT: AtomicU64 = AtomicU64::new(0);
 const VENDOR_JSON_PATH: &str = "vendor/vendor_rewards.ko.json";
 const VENDOR_LICENSE_PATH: &str = "vendor/LICENSE-vendor-data";
-const ICON_NAMES: [&str; 17] = [
+const ICON_NAMES: [&str; 18] = [
     "quest",
+    "quest_item",
     "waypoint",
     "portal",
     "town",

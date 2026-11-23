@@ -11,7 +11,7 @@ use exile_core::{
     acquire::{BuildPlan, Source},
     datapack::{DataPack, GemColor},
     guide::{
-        Conditions, Guide, LineIcon, Span, SpanKind, VisibleStep, line_icons, page, parse_template,
+        Conditions, Guide, Icon, Span, SpanKind, VisibleStep, page, parse_template,
         purchase_marker, render_spans, visible_steps,
     },
     ids::{AreaId, GemId, StepId},
@@ -98,7 +98,6 @@ impl UiNotice {
 pub struct DisplayedLine {
     pub text: Vec<Span>,
     pub sub: Vec<Vec<Span>>,
-    pub icons: Vec<LineIcon>,
     pub skipped: bool,
 }
 
@@ -860,8 +859,7 @@ impl Session {
         for (index, visible) in range.zip(steps) {
             let step = visible.step;
             let parse = |text: &str| parse_template(text).expect("validated guide template");
-            let pieces = parse(&step.text);
-            let mut text = render_spans(&pieces, &step.refs, &self.pack);
+            let mut text = render_spans(&parse(&step.text), &step.refs, &self.pack);
             for (n, line) in visible
                 .acquisition_lines()
                 .filter(|l| l.source == Source::Quest)
@@ -903,12 +901,15 @@ impl Session {
             lines.push(DisplayedLine {
                 text,
                 sub,
-                icons: line_icons(step, &pieces),
                 skipped: visible.skipped,
             });
             if marker == Some(index) {
                 lines.push(DisplayedLine {
                     text: vec![
+                        Span {
+                            kind: SpanKind::Icon(Icon::Buy),
+                            text: String::new(),
+                        },
                         Span {
                             kind: SpanKind::Buy,
                             text: "젬 구매".into(),
@@ -923,7 +924,6 @@ impl Session {
                         },
                     ],
                     sub: Vec::new(),
-                    icons: vec![LineIcon::Buy],
                     skipped: false,
                 });
             }
