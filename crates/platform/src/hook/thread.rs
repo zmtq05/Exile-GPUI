@@ -474,7 +474,7 @@ fn next_token(token: u64, mode: Mode) -> u64 {
 
 fn store_mode(mode: &AtomicU64, value: Mode) -> u64 {
     let old = mode
-        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |token| {
+        .try_update(Ordering::AcqRel, Ordering::Acquire, |token| {
             Some(next_token(token, value))
         })
         .expect("모드 갱신은 항상 허용한다");

@@ -6,10 +6,10 @@ members = ["crates/core", "crates/platform", "crates/app", "crates/datapack-buil
 edition = "2024"
 
 [workspace.dependencies]
-gpui = { git = "https://github.com/zed-industries/zed", rev = "b54cc1d0acc8fe3f7581721ee1195516e7581f9d" }
-gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "b54cc1d0acc8fe3f7581721ee1195516e7581f9d" }
-reqwest_client = { git = "https://github.com/zed-industries/zed", rev = "b54cc1d0acc8fe3f7581721ee1195516e7581f9d" }
-http_client = { git = "https://github.com/zed-industries/zed", rev = "b54cc1d0acc8fe3f7581721ee1195516e7581f9d" }
+gpui = { git = "https://github.com/zed-industries/zed", rev = "05c93905c57a70f4177a59281dd096ddcaf4a3fd" }
+gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "05c93905c57a70f4177a59281dd096ddcaf4a3fd" }
+reqwest_client = { git = "https://github.com/zed-industries/zed", rev = "05c93905c57a70f4177a59281dd096ddcaf4a3fd" }
+http_client = { git = "https://github.com/zed-industries/zed", rev = "05c93905c57a70f4177a59281dd096ddcaf4a3fd" }
 windows = "0.62"
 raw-window-handle = { version = "0.6", features = ["std"] }
 serde = { version = "1", features = ["derive"] }

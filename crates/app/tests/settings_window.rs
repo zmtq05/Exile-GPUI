@@ -336,7 +336,7 @@ fn us_layout(mut keystroke: Keystroke) -> Keystroke {
     keystroke
 }
 
-fn key(source: &str) -> Keystroke {
+fn key(source: &'static str) -> Keystroke {
     Keystroke::parse(source).unwrap()
 }
 

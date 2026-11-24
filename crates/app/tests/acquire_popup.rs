@@ -250,7 +250,7 @@ fn scrolling_keeps_absolute_click_targets_and_close_outside_the_list() {
         acquire_popup::{AcquireView, Input},
         theme::Theme,
     };
-    use gpui::{AppContext, ScrollDelta, ScrollWheelEvent, TestAppContext, point, px, size};
+    use gpui::{AppContext, ScrollDelta, ScrollEvent, TestAppContext, point, px, size};
     use std::{
         cell::{Cell, RefCell},
         rc::Rc,
@@ -292,7 +292,7 @@ fn scrolling_keeps_absolute_click_targets_and_close_outside_the_list() {
     let first = cx.debug_bounds("purchase-row-0").unwrap().center();
     let close = cx.debug_bounds("purchase-close").unwrap();
     cx.simulate_click(first, Default::default());
-    cx.simulate_event(ScrollWheelEvent {
+    cx.simulate_event(ScrollEvent {
         position: first,
         delta: ScrollDelta::Pixels(point(px(0.), px(-1000.))),
         ..Default::default()
