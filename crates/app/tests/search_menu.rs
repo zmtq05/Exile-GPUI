@@ -1295,7 +1295,7 @@ mod view {
         search_menu::{MenuRow, SearchMenu, SearchMenuEvent, rows_for},
         theme::Theme,
     };
-    use gpui::{Modifiers, ScrollDelta, ScrollWheelEvent, TestAppContext, point, px, size};
+    use gpui::{Modifiers, ScrollDelta, ScrollEvent, TestAppContext, point, px, size};
 
     use super::*;
 
@@ -1429,7 +1429,7 @@ mod view {
         assert!(list.size.height <= px(480. / scale));
         let before = cx.debug_bounds("search-row-39").unwrap();
         assert!(before.origin.y > list.origin.y + list.size.height);
-        cx.simulate_event(ScrollWheelEvent {
+        cx.simulate_event(ScrollEvent {
             position: list.center(),
             delta: ScrollDelta::Pixels(point(px(0.), px(-5000.))),
             ..Default::default()

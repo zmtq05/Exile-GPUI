@@ -114,7 +114,7 @@ fn skill_and_tree_lists_are_independent_columns_beside_gems() {
         window.refresh();
     });
     cx.simulate_resize(size(px(1000.), px(320.)));
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: point(px(120.), px(140.)),
         delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-20000.))),
         ..Default::default()
