@@ -268,7 +268,7 @@
 
 ## 실행한 검사
 
-저장소 밖 일회성 Python 검사로 10개 막 전체를 HEAD와 대조했다. 각 문장의 플레이스홀더 이름 집합·화살표 순서·`{{`/`}}` 개수, `text`/`sub`의 문자열 내용을 제외한 모든 문자, UTF-8 무BOM/LF를 검사했다. 작업 전 사본과도 비교해 기존 변경을 보존했음을 확인했다. **변경 문장 74개, 수정 가이드 9개, 1막 변경 없음**이다.
+저장소 밖 일회성 Python 검사로 10개 막 전체를 조사 당시 HEAD와 대조했다. 각 문장의 플레이스홀더 이름 집합·화살표 순서·`{{`/`}}` 개수, `text`/`sub`의 문자열 내용을 제외한 모든 문자, UTF-8 무BOM/LF를 검사했다. 작업 전 사본과도 비교해 기존 변경을 보존했음을 확인했다. **변경 문장 74개, 수정 가이드 9개, 1막 변경 없음**이다.
 
 용어집 192행의 출처 열과 집계(클라이언트 187·웹 4·제안 1), 조합법 47개 전체 표제가 실제 가이드 47개 위치와 일치함도 검사했다.
 
@@ -278,7 +278,7 @@ HEAD CHANGED SENTENCES: 74
 ACCEPTANCE CHECK EXIT CODE: 0
 ```
 
-`dist/exile-gpui-data-3.29.3.4` 전체를 저장소 밖 임시 폴더로 복사하고 사본의 `guide/`에 **현재 `guide/act-1.toml`~`act-10.toml` 전부**를 복사했다. `cargo run -p datapack-build -- check --pack <temp>`를 실행했으며 결과는 다음과 같다.
+2026-11-17 조사 때 `dist/exile-gpui-data-3.29.3.4` 전체를 저장소 밖 임시 폴더로 복사하고 사본의 `guide/`에 그때의 `guide/act-1.toml`~`act-10.toml` 전부를 복사했다. `cargo run -p datapack-build -- check --pack <temp>`를 실행했으며 결과는 다음과 같다.
 
 ```text
 datapack-build check 표준 출력: 비어 있음

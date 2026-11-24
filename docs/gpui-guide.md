@@ -37,7 +37,7 @@ UI 개편에서 아래를 없앴다. 계획·옛 보고서·Phase 4 기록에 �
 | `ui/regex_menu.rs`(`RegexMenuState`) | `omni.rs`의 `MenuEffect::Purchase`(메뉴 없이 바로 붙여넣기)와 `ui/acquire_popup.rs`(획득함 팝업) |
 | `ToastView`와 오른쪽 아래 고정 알림 창 | `ui/toast.rs`의 `NoticeWindows`(알림마다 창 하나) |
 | 가이드 `<` `?` `>` 버튼과 버튼용 `KeyMachine`·GPUI 타이머 | 없음. 수동 이동은 F3/F4 훅 경로(`Session::apply_action`)만 남는다 |
-| `ui/icons.rs`의 벡터 아이콘 | `ui/icon_set.rs`의 팩 PNG(`IconSet`)와 `core/guide/line_icon.rs`. `icons.rs`에는 알림 영역 아이콘만 남는다 |
+| `ui/icons.rs`의 벡터 아이콘 | 글 속 `{@이름}`은 `core/guide/placeholder.rs`에서 해석하고 `ui/theme.rs`의 `rich_line`이 `ui/icon_set.rs`의 팩 PNG(`IconSet`)로 표시한다. `icons.rs`에는 알림 영역 아이콘만 남는다 |
 | `app.json`의 `window_rects` 키 `toast`·`slot`·`regex_menu` | 읽을 때 무시한다. `acquire_popup`을 더했다 |
 | `tests/slot_screen.rs` | `tests/character_settings.rs`, `tests/settings_window.rs`, `tests/guide_select.rs`, `tests/acquire_popup.rs`, `tests/notices.rs` |
 
@@ -105,7 +105,7 @@ UI 개편에서 아래를 없앴다. 계획·옛 보고서·Phase 4 기록에 �
 
 ### 4.4 한국어 패널 배치와 스크롤
 
-- **권장 — 물리 픽셀 스케일링과 flex 스크롤 제약:** 설계상 UI 크기 토큰은 물리 픽셀로 두고 렌더링 직전 `core::geometry`의 단일 변환 경로(`physical_to_logical`)로 논리 픽셀화한다(캡처 원본의 1:1 대응은 §4.10). flex column 안의 스크롤 영역에는 `.flex_1().min_h_0().overflow_y_scroll()`을, 스크롤에 밀리지 않아야 할 헤더·버튼·행에는 `.flex_shrink_0()`을, 긴 한국어 줄바꿈이 필요한 flex row 자식에는 `.flex_1().min_w_0()`을 둔다.
+- **권장 — 물리 픽셀 스케일링과 flex 스크롤 제약:** 설계상 UI 크기 토큰은 물리 픽셀로 두고 렌더링 직전 `core::geometry`의 단일 변환 경로(`physical_to_logical`)로 논리 픽셀화한다(캡처 원본의 1:1 대응은 §4.10). flex column 안의 스크롤 영역에는 `.id("scroll").flex_1().min_h_0().overflow_y_scroll()`을, 스크롤에 밀리지 않아야 할 헤더·버튼·행에는 `.flex_shrink_0()`을, 긴 한국어 줄바꿈이 필요한 flex row 자식에는 `.flex_1().min_w_0()`을 둔다.
 - **권장 — 목록 크기와 행 높이로 선택:** 짧은 목록은 [일반 스크롤][scroll]로 시작하고 뷰포트 높이를 제한한다. 긴 균일 높이 목록은 [`uniform_list`][uniform-example], 줄바꿈으로 행 높이가 달라지는 긴 목록은 [`list`][list]를 검토한다. `uniform_list`의 콜백은 [측정][uniform-measure]과 [보이는 범위 렌더][uniform-visible]에서 각각 호출될 수 있으므로, 받은 범위만 구성하고 입력 소비나 파일 저장을 하지 않는다.
 - **권장 — 측정과 위치를 따로 유지:** `ListState`를 뷰에 보관한다. 항목 삽입·교체·삭제에는 [`splice`][list-splice], 같은 항목의 높이 변경에는 [`remeasure_items`][list-measure]를 쓴다. 글꼴 크기처럼 전체 항목에 영향을 주면 `remeasure`를 검토한다. `reset`은 논리 스크롤 위치까지 지우므로 높이 캐시만 갱신할 때 쓰지 않는다.
 - **피할 것 — 순번을 항목 정체성으로 사용:** 요소 `.id(...)`는 가장 가까운 ID 조상 아래에서 유일해야 한다. 정렬·필터·삭제 뒤에도 상태가 따라가야 하는 행은 안정적인 도메인 ID를 쓴다. 같은 `Entity<V>`(`V: Render`)를 형제로 두 번 배치하면 [내부 요소 ID가 충돌할 수 있으므로][view-identity] 모델만 공유하고 뷰나 ID 조상은 나눈다.
@@ -195,7 +195,7 @@ UI 개편에서 아래를 없앴다. 계획·옛 보고서·Phase 4 기록에 �
 
 ## 7. 발견한 불일치와 복사하면 안 되는 부분
 
-- **설계 서명과 실제 서명:** 설계 파일 목록의 `open_overlay(...) -> WindowHandle`는 의사 코드다. 실제 프로젝트 함수는 `Result<(WindowHandle<V>, Hwnd)>`를 반환하고, 업스트림 `App::open_window`의 반환형은 `Result<WindowHandle<V>>`다.
+- **창 생성 함수의 반환형:** 프로젝트의 `open_overlay`는 `Result<(WindowHandle<V>, Hwnd)>`를 반환하고, 업스트림 `App::open_window`는 `Result<WindowHandle<V>>`를 반환한다.
 - **동적으로 열고 닫는 창의 수명:** 고정 패널(가이드·디버그·검색 목록·보정·가이드 선택)의 [`open_overlay`](../crates/app/src/overlay.rs)는 앱 수명 동안 닫지 않는다는 전제로 `cx.spawn(...).detach()`가 raw `hwnd`를 캡처한다. 알림 창(`NoticeWindows`)과 획득함 팝업(`AcquireWindow`)은 `open_hidden_overlay`·`close_overlay`를 쓴다. 알림은 열기·`adopt` 실패 후 재시도하지만 획득함은 그 구매 요청을 실패 처리하고 오류를 알린다. 새 구매 입력은 새 요청이다. 새 동적 창에는 고정 창 패턴 대신 파괴 시 작업 취소나 창 세대 검증을 둔다.
 - **Oracle 숨김 순서:** 설계는 축소 후 숨김을 기술하지만 [Oracle의 `sync_window`][oracle-app]에는 숨김 후 축소 경로가 있다. 창 정책을 변경할 때는 최종 상태뿐 아니라 그 순서에서 발생하는 동기 메시지와 재진입을 확인한다.
 - **Oracle의 서브클래싱:** [Oracle의 `Win32Overlay::wrap`][oracle-win32]에는 이전 프로시저를 맵에 넣고 교체 결과를 확인하지 않는 경로가 있다. 이 패턴을 복사하지 말고 설치 실패 시 원상 복구, 다른 서브클래스와의 공존, 파괴 후 예약 작업의 핸들 수명을 검토한다.
