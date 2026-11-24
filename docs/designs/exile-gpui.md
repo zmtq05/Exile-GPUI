@@ -1022,7 +1022,7 @@ Search-Strings와 상인 정규식은 Ctrl+F → Delete → Ctrl+V 순서로 보
 
 #### 10.4 GPUI 고정 커밋 갱신 점검표
 
-GPUI 고정 커밋(`b54cc1d`)을 올릴 때마다 아래 점검을 모두 통과해야 한다. 리그 시작 주에는 올리지 않는다(R1).
+GPUI 고정 커밋(`05c93905c57a70f4177a59281dd096ddcaf4a3fd`)을 올릴 때마다 아래 점검을 모두 통과해야 한다. 리그 시작 주에는 올리지 않는다(R1).
 
 1.  새 커밋으로 빌드하고, `Cargo.lock`과 이 문서의 인용 표에 커밋을 적는다.
 2.  `crates/gpui_windows/src/window.rs`의 차이를 읽는다. `PopUp` 스타일, 활성화(가짜 Alt), 보이기/포커스 처리, 창 프로시저의 `WM_MOUSEACTIVATE`와 `WM_NCHITTEST` 처리를 본다.
@@ -1323,7 +1323,7 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
 ##### 2. `rust-toolchain.toml` (Create)
 
 *   **Type / Scope**: 툴체인 고정
-*   **Proposed Changes**: `channel = "1.98.1"`, `components = ["rustfmt", "clippy"]`. 고정 커밋의 Zed `rust-toolchain.toml`과 같은 값이다.
+*   **현재 설정**: `channel = "1.100.0"`, `components = ["rustfmt", "clippy"]`. 채널은 고정 커밋의 Zed `rust-toolchain.toml`과 같다. 위 `Cargo.toml`의 **Proposed Changes**는 당시 제안 기록이며, 현재 GPUI 고정 커밋은 §10.4를 따른다.
 *   **왜**: GPUI 고정 커밋이 이 툴체인으로 빌드된다. GPUI 커밋을 올릴 때 같이 올린다(§10.4 점검표 1).
 
 ##### 3. `.gitignore` (Create)

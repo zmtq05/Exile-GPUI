@@ -4,7 +4,7 @@
 
 이 문서는 Exile-GPUI에서 창·뷰·입력·비동기 작업을 고칠 때 참고하는 가이드다. 작업 파일은 §2, GPUI 계약은 §3, 권장 패턴과 안티패턴은 §4, 검증 범위는 §6에서 찾는다.
 
-- **API 기준:** [Zed 고정 소스][overview] `b54cc1d0acc8fe3f7581721ee1195516e7581f9d`. [workspace manifest](../Cargo.toml)와 [잠금 파일](../Cargo.lock)의 `gpui`, `gpui_platform`, `http_client`, `reqwest_client`는 이 커밋을 사용한다. manifest의 버전([`gpui` 0.2.2][gpui-manifest], [`gpui_platform` 0.1.0][platform-manifest])이 같아도 crates.io 소스로 대체하지 않는다. Rust는 [고정 Zed 툴체인][toolchain] 및 [프로젝트 설정](../rust-toolchain.toml)의 `1.98.1`을 따른다.
+- **API 기준:** [Zed 고정 소스][overview] `05c93905c57a70f4177a59281dd096ddcaf4a3fd`. [workspace manifest](../Cargo.toml)와 [잠금 파일](../Cargo.lock)의 `gpui`, `gpui_platform`, `http_client`, `reqwest_client`는 이 커밋을 사용한다. manifest의 버전([`gpui` 0.2.2][gpui-manifest], [`gpui_platform` 0.1.0][platform-manifest])이 같아도 crates.io 소스로 대체하지 않는다. Rust는 [고정 Zed 툴체인][toolchain] 및 [프로젝트 설정](../rust-toolchain.toml)의 `1.100.0`을 따른다.
 - **외부 사용례:** Zed 앱과 PoE2 Oracle `25b75b5e5c5e456e1557eacbfc0beaf0f1f472b4`를 참고한다. [Oracle manifest][oracle-manifest]의 GPUI 커밋이 같아도 창 관리 정책이나 PoE1/카카오 동작이 같다는 근거는 아니다.
 - **프로젝트 규칙:** [설계](designs/exile-gpui.md)상 게임 중 오버레이는 게임 전경을 가져오지 않는다. 예외는 일반 설정 창 하나이며 활성화는 `platform`의 설정 창 전용 Win32 함수 한 곳에서만 한다(§4.2). Win32 스타일·입력·좌표는 `platform`, GPUI 창과 뷰는 `app`, UI와 무관한 데이터·판정은 `core`에 둔다.
 
@@ -59,7 +59,7 @@ UI 개편에서 아래를 없앴다. 계획·옛 보고서·Phase 4 기록에 �
 
 `notify` 횟수와 관찰자 호출·프레임 수는 일대일이 아니다. 그리는 중에는 [`Window::refresh()`][window-refresh]가 아무 일도 하지 않고, `notify`의 [창 무효화 경로][draw-invalidation]도 일반 갱신처럼 창을 dirty로 표시하거나 알림 효과를 넣지 않는다. 렌더링 중 이 두 API를 호출했다고 다음 프레임이나 관찰자 호출이 보장되지는 않는다. 상태 전이는 입력·작업 완료 콜백에서 처리하고, 애니메이션처럼 새 프레임이 필요할 때만 [`request_animation_frame`][frame-api]을 검토한다.
 
-**경계 구분:** [`App::defer`][app-defer]는 현재 효과 주기가 끝날 때 실행하지만 `App` 대여는 풀지 않는다. [`on_next_frame`][frame-api]도 콜백에 `&mut Window`와 `&mut App`을 주고, Windows가 화면에 프레임을 표시했다는 보증이 아니다. 이 커밋의 [프레임 처리][frame-order]는 콜백을 실행한 뒤 필요하면 draw한다. 동기 Win32 호출의 경계는 §4.2를 따른다.
+**경계 구분:** [`App::defer`][app-defer]는 현재 효과 주기가 끝날 때 실행하지만 `App` 대여는 풀지 않는다. [`on_next_frame`][frame-api]도 콜백에 `&mut Window`와 `&mut App`을 주고, Windows가 화면에 프레임을 표시했다는 보증이 아니다. 이 커밋의 [프레임 처리][frame-order]는 콜백을 실행한 뒤 창이 dirty이거나 강제 렌더 요청이 있을 때 draw한다. 동기 Win32 호출의 경계는 §4.2를 따른다.
 
 ### 이벤트, 포커스, 작업의 수명
 
@@ -72,18 +72,18 @@ UI 개편에서 아래를 없앴다. 계획·옛 보고서·Phase 4 기록에 �
 
 정적 소스 확인이며 실행 증거가 아니다. 실행으로 본 것은 따로 표시한다.
 
-- **숨김 창의 첫 그리기:** `App::open_window`는 창을 만든 뒤 반환하기 전에 `window.draw(cx)`를 동기로 한 번 부른다([`app.rs:1363-1368`][open-window-draw], Windows에서 첫 렌더 경합 때문이라는 주석). `show: false`와 무관하므로 숨긴 채 만든 알림·팝업 창도 첫 draw가 생성 직후 실행된다. 헤드리스 시험 모드만 그리기를 건너뛴다.
-- **글꼴 등록과 설치 판정:** `TextSystem::add_fonts`([`text_system.rs:295`][add-fonts])는 글꼴 데이터를 등록하고 글꼴 ID·줄 배치 캐시를 비운다. `all_font_names`(같은 파일 `:284`)는 현재 로캘 이름만 준다. 개발 PC(한국어 Windows)에서 220개 중 `맑은 고딕`은 있고 `Malgun Gothic`은 없었다(일회성 탐침). 그래서 설치 판정은 `all_font_names` 또는 `platform::fonts::family_installed`(DirectWrite `FindFamilyName`, 모든 지역화 이름)로 한다. 같은 이름을 설치와 앱 등록 양쪽에 두었을 때 DirectWrite의 선택은 [미확인]이라 한쪽만 둔다.
-- **미설치 글꼴 이름:** `TextSystem::resolve_font`는 글꼴을 찾지 못하면 대체 목록을 차례로 시도하고 모두 없을 때만 패닉한다([`text_system.rs:370-387`][resolve-font]). 개발 PC에서는 미설치 이름이 `Segoe UI`로 대체되어 멈추지 않았다(일회성 탐침). 앱은 미설치 이름을 GPUI에 넘기지 않는다. 그때 한글 표시 모양은 [미검증]이다.
-- **입력과 커서:** `EntityInputHandler`([`input.rs`][input-api])와 `Window::handle_input`·`ElementInputHandler`로 IME 조합을 받는다(§4.6). 보정 화면은 `CursorStyle::Crosshair`([`platform.rs:2575`][cursor-crosshair])를 쓴다.
-- **창 활성 상태:** `Window::is_window_active`([`window.rs:2815`][window-active])로 읽고 `Window::activate_window`는 금지다(§4.2). `Context::observe_window_activation`([`context.rs:420`][observe-activation])으로 활성 상실을 받는 삭제 홀드 취소는 GPUI 시험 창이 활성화되지 않아 자동 시험 밖이다(`Window::is_window_active`를 뗌 시점에 검사하는 경로는 시험한다).
-- **마우스 캡처:** 고정 [`gpui_windows/src/events.rs:492`][set-capture]는 마우스 누름에서 `SetCapture`를 부른다(정적 확인). 비활성 `WS_EX_NOACTIVATE` 창에서의 창 밖 드래그·휠은 PoE 없이 Win32 단독으로 실측했다(에이전트 실측, Windows `MouseWheelRouting=0x2` 환경). 실게임에서의 동작은 [미검증]이다.
+- **숨김 창의 첫 그리기:** `App::open_window`는 창을 만든 뒤 반환하기 전에 `window.draw(cx)`를 동기로 한 번 부른다([`app.rs:1690-1695`][open-window-draw], Windows에서 첫 렌더 경합 때문이라는 주석). `show: false`와 무관하므로 숨긴 채 만든 알림·팝업 창도 첫 draw가 생성 직후 실행된다.
+- **글꼴 등록과 설치 판정:** `TextSystem::add_fonts`([`text_system.rs:302`][add-fonts])는 글꼴 등록에 성공하면 글꼴 해석 캐시를 비우고 generation을 올린다. 창별 줄 배치 캐시는 [generation 변경을 감지하면][font-layout-generation] 비워진다. `all_font_names`(같은 파일 `:291`)는 등록한 글꼴도 포함하며, Windows에서는 패밀리마다 현재 로캘 이름(없으면 `en-US`)을 하나만 고른다. 갱신 전 개발 PC(한국어 Windows)에서 220개 중 `맑은 고딕`은 있고 `Malgun Gothic`은 없었다(일회성 탐침, 갱신 후 [미검증]). 그래서 설치 판정은 `all_font_names` 또는 `platform::fonts::family_installed`(DirectWrite `FindFamilyName`, 모든 지역화 이름)로 한다. 같은 이름을 설치와 앱 등록 양쪽에 두었을 때 DirectWrite의 선택은 [미검증]이라 한쪽만 둔다.
+- **미설치 글꼴 이름:** `TextSystem::resolve_font`는 글꼴을 찾지 못하면 대체 목록을 차례로 시도하고, 성공한 대체 결과는 캐시에 남기며 모두 없을 때만 패닉한다([`text_system.rs:570-630`][resolve-font]). 갱신 전 개발 PC에서는 미설치 이름이 `Segoe UI`로 대체되어 멈추지 않았다(일회성 탐침, 갱신 후 [미검증]). 앱은 미설치 이름을 GPUI에 넘기지 않는다. 그때 한글 표시 모양은 [미검증]이다.
+- **입력과 커서:** `EntityInputHandler`([`input.rs`][input-api])와 `Window::handle_input`·`ElementInputHandler`로 IME 조합을 받는다(§4.6). 보정 화면은 `CursorStyle::Crosshair`([`platform.rs:3124`][cursor-crosshair])를 쓴다.
+- **창 활성 상태:** `Window::is_window_active`([`window.rs:3369`][window-active])로 읽고 `Window::activate_window`는 금지다(§4.2). `Context::observe_window_activation`([`context.rs:410`][observe-activation])으로 활성 상실을 받는 삭제 홀드 취소는 GPUI 시험 창이 활성화되지 않아 자동 시험 밖이다(`Window::is_window_active`를 뗌 시점에 검사하는 경로는 시험한다).
+- **마우스 캡처:** 고정 [`gpui_windows/src/events.rs:485`][set-capture]는 마우스 누름에서 `SetCapture`를 부른다(정적 확인). 비활성 `WS_EX_NOACTIVATE` 창에서의 창 밖 드래그·휠은 PoE 없이 Win32 단독으로 실측했다(에이전트 실측, Windows `MouseWheelRouting=0x2` 환경). 실게임에서의 동작은 [미검증]이다.
 
 ## 4. 작업별 레시피
 
 ### 4.1 창과 루트 뷰 추가
 
-- **권장:** [hello_world.rs][hello]의 `open_window` → `cx.new` → `Render`를 창 생성의 출발점으로 삼는다. 비활성 패널은 `open_overlay` 경계를 거치되, 동적 생성·파괴 창의 수명 제약은 §7을 확인한다. `open_window`가 반환하기 전에 첫 draw가 일어나므로([`app.rs:1363-1368`][open-window-draw]) Win32 설정은 “첫 draw 전”이 아니라 **첫 표시 전**에 끝내는 것이 목표다.
+- **권장:** [hello_world.rs][hello]의 `open_window` → `cx.new` → `Render`를 창 생성의 출발점으로 삼는다. 비활성 패널은 `open_overlay` 경계를 거치되, 동적 생성·파괴 창의 수명 제약은 §7을 확인한다. `open_window`가 반환하기 전에 첫 draw가 일어나므로([`app.rs:1690-1695`][open-window-draw]) Win32 설정은 “첫 draw 전”이 아니라 **첫 표시 전**에 끝내는 것이 목표다.
 - **피할 것:** 예제의 `cx.activate(true)`나 포커스 설정은 옮기지 않는다(`App::activate`와 `Window::activate_window`는 [`clippy.toml`](../clippy.toml)에서 금지한다). [닫기 예제][close-example]의 “마지막 창 닫힘 = 앱 종료”도 트레이가 남는 앱의 정책이 아니다.
 - **검증:** 창 생성 오류, 닫힌 핸들의 갱신, 트레이에서 다시 열기와 종료를 구분해 확인한다. 전경·성능 점검 범위와 P0-1 결과는 §6에 있다.
 
@@ -109,14 +109,14 @@ UI 개편에서 아래를 없앴다. 계획·옛 보고서·Phase 4 기록에 �
 - **권장 — 목록 크기와 행 높이로 선택:** 짧은 목록은 [일반 스크롤][scroll]로 시작하고 뷰포트 높이를 제한한다. 긴 균일 높이 목록은 [`uniform_list`][uniform-example], 줄바꿈으로 행 높이가 달라지는 긴 목록은 [`list`][list]를 검토한다. `uniform_list`의 콜백은 [측정][uniform-measure]과 [보이는 범위 렌더][uniform-visible]에서 각각 호출될 수 있으므로, 받은 범위만 구성하고 입력 소비나 파일 저장을 하지 않는다.
 - **권장 — 측정과 위치를 따로 유지:** `ListState`를 뷰에 보관한다. 항목 삽입·교체·삭제에는 [`splice`][list-splice], 같은 항목의 높이 변경에는 [`remeasure_items`][list-measure]를 쓴다. 글꼴 크기처럼 전체 항목에 영향을 주면 `remeasure`를 검토한다. `reset`은 논리 스크롤 위치까지 지우므로 높이 캐시만 갱신할 때 쓰지 않는다.
 - **피할 것 — 순번을 항목 정체성으로 사용:** 요소 `.id(...)`는 가장 가까운 ID 조상 아래에서 유일해야 한다. 정렬·필터·삭제 뒤에도 상태가 따라가야 하는 행은 안정적인 도메인 ID를 쓴다. 같은 `Entity<V>`(`V: Render`)를 형제로 두 번 배치하면 [내부 요소 ID가 충돌할 수 있으므로][view-identity] 모델만 공유하고 뷰나 ID 조상은 나눈다.
-- **검증:** 긴 한국어 문장·좁은 창·빈 목록·목록 끝·필터 후 선택과 스크롤 위치를 확인한다. [`container_query`][grid]를 쓰면 자식이 컨테이너 크기를 정하지 않는 제약도 확인한다.
+- **검증:** 긴 한국어 문장·좁은 창·빈 목록·목록 끝·필터 후 선택과 스크롤 위치를 확인한다. 줄바꿈 후보 계산이 [Unicode UAX #14 기반으로 바뀌었으므로][line-breaks], 가이드와 검색 목록에서 한글·영문이 섞이거나 문장 부호가 붙은 줄의 끊김과 잘림을 실제 화면에서 확인한다(갱신 후 [미검증]). [`container_query`][grid]를 쓰면 자식이 컨테이너 크기를 정하지 않는 제약도 확인한다.
 
 ### 4.5 클릭, 액션, 단축키 연결
 
 - **권장 — v1 비활성 오버레이는 마우스 이벤트로 연결:** `on_click`, `on_mouse_down`/`on_mouse_up`/`on_mouse_up_out`에 `cx.listener`를 붙여 뷰의 `&mut Self`를 연결한다. 배경으로 마우스 이벤트 전파를 막을 때는 `stop_propagation`을 호출한다. 전경 상실·상태 전이 직후의 stale 클릭은 상태 세대와 전경 상태로 거른다.
-- **피할 것 — `on_hover`를 커서 이탈의 보증으로 해석:** [고정 `div.rs`][div]에서 클릭·드래그 리스너가 있는 요소는 왼쪽 버튼을 누른 채 마우스가 조금만 움직여도, 아직 요소 안에 있는데 `on_hover(false)`가 온다. Windows의 `WM_MOUSELEAVE`는 창의 hover 표시만 바꾸고 요소별 이탈 이벤트를 보내지 않으므로, 커서가 창 밖으로 나가도 `false`가 오지 않을 수 있다([고정 `events.rs`][windows-events]). `HoverListenerMode::InputModalityIndependent`는 키보드 입력 때 hover 판정을 끄는 동작만 없앤다. hover 표시, 누른 채 요소 밖으로 나간 취소(`on_mouse_up_out`), 창 전체 이탈을 서로 다른 조건으로 처리한다.
+- **피할 것 — `on_hover`를 커서 이탈의 보증으로 해석:** [고정 `div.rs`][div]에서 클릭·드래그 리스너가 있는 요소는 왼쪽 버튼을 누른 채 마우스가 조금만 움직여도, 아직 요소 안에 있는데 `on_hover(false)`가 올 수 있다. GPUI는 `MouseExitEvent`에도 hover를 해제하지만, Windows의 `WM_MOUSELEAVE`는 창의 hover 상태를 갱신할 뿐 그 이벤트를 보내지 않는다([고정 `events.rs`][windows-events]). `HoverListenerMode::InputModalityIndependent`는 키보드 입력 때 hover 판정을 끄는 동작만 없앤다. hover 표시, 누른 채 요소 밖으로 나간 취소(`on_mouse_up_out`), 창 전체 이탈을 서로 다른 조건으로 처리한다.
 - **권장 — 포커스가 있는 창(향후 편집기 등)의 앱 내부 키 조작:** [입력 예제][input-example]의 `actions!`, `cx.bind_keys`, `key_context`, `track_focus`, `on_action(cx.listener(...))`를 따른다. 액션 bubble은 기본적으로 중단되므로 다음 핸들러에도 보내려면 `propagate`를 호출한다. 근거: [context.rs][context], [div.rs][div].
-- **피할 것:** 잘못된 키 문자열·context predicate에 panic하는 [`KeyBinding::new`][binding]에 사용자 문자열을 검증 없이 넘기지 않는다. 짧게/길게 누르기 판정을 `on_click`으로 대체하지 않고, v1 비활성 오버레이(`focus: false`)의 전역 키나 창 조작을 `track_focus`/GPUI 키맵으로 옮기지 않는다.
+- **피할 것:** [`KeyBinding::new`][binding]은 키 문자열로 `&'static str`을 받고 잘못된 키 문자열·context predicate에는 panic하므로 사용자 설정 파싱에 쓰지 않는다. 짧게/길게 누르기 판정을 `on_click`으로 대체하지 않고, v1 비활성 오버레이(`focus: false`)의 전역 키나 창 조작을 `track_focus`/GPUI 키맵으로 옮기지 않는다.
 - **권장 — 게임 전경의 창 토글·획득함 숫자는 훅 경로:** 네 `toggle_*` 키는 기본 대응표(`build_tables`)에 누름 동작으로 들어가 게임 전경에서 훅이 소비한다. 획득함 팝업의 윗줄 숫자 `1`~`9`는 팝업이 보이고 게임이 전경일 때만 `HookHandle::set_acquire_digits`로 훅이 가로챈다(팝업이 우선). 이것을 GPUI 키맵·`on_key_down`으로 옮기지 않는다. 팝업 위 휠은 팝업 목록이 스크롤될 때만 훅이 통과시킨다(`set_acquire_rect`). 팝업을 끄는 동안에는 창 밖에서 뗌이 배달되지 않아도 끝나도록 12ms마다 `cursor_physical`·`primary_button_down`(읽기 전용)을 읽는다.
 - **검증:** 비활성 오버레이는 클릭·길게 누르기·이탈 취소 뒤 게임 전경 유지와 중복·stale 발동 차단을 확인한다. 게임 전경의 전역 키 누름·뗌·길게 누르기는 별도 훅 경로를 점검하고, 향후 포커스 창의 액션은 의도한 context에서만 발동하고 부모·자식에서 중복 적용되지 않는지 본다.
 
@@ -146,7 +146,7 @@ UI 개편에서 아래를 없앴다. 계획·옛 보고서·Phase 4 기록에 �
 ### 4.9 재사용 컴포넌트 만들기
 
 - **권장 — 기존 요소부터 조합:** 표시 전용 행·버튼은 [TableRow 예제][table-example]의 `RenderOnce`처럼 만든다. 상태는 Entity나 명시적인 keyed state가 소유한다. [Oracle ScrollArea][oracle-scroll]와 [Zed Button][zed-button]은 외부 조합 예이지 `gpui::Button` 같은 내장 위젯이 아니다.
-- **권장 — 경량 벡터 그리기는 `canvas`, 직접 배치는 커스텀 `Element`:** 아이콘이나 패시브 트리 도식처럼 bounds 기준 경로 그리기만 필요하면 커스텀 `Element` 전에 `canvas` + `PathBuilder` + `window.paint_path`부터 검토한다. 직접 배치나 히트박스까지 필요할 때만 [요소 계약][element-phases]을 사용한다. `request_layout`에서 배치를 요청하고, bounds가 정해진 `prepaint`에서 hitbox와 그리기 자료를 만들고, `paint`에서 그린다. 단계 간 자료는 `RequestLayoutState`/`PrepaintState`로 넘긴다. bounds를 모르는 `render`에서 그 계산이나 동기 I/O를 하지 않는다.
+- **권장 — 경량 벡터 그리기는 `canvas`, 직접 배치는 커스텀 `Element`:** 아이콘이나 패시브 트리 도식처럼 bounds 기준 경로 그리기만 필요하면 커스텀 `Element` 전에 `canvas` + `PathBuilder` + `window.paint_path`부터 검토한다. [`PathBuilder::build`][path-build]는 `Result<Path, Error>`를 반환하며 `Path`는 비제네릭이다. 직접 배치나 히트박스까지 필요할 때만 [요소 계약][element-phases]을 사용한다. `Element`에는 [`IntoElement`가 일괄 구현되므로][element-into] 직접 구현하지 않는다. `request_layout`에서 배치를 요청하고, bounds가 정해진 `prepaint`에서 hitbox와 그리기 자료를 만들고, `paint`에서 그린다. 단계 간 자료는 `RequestLayoutState`/`PrepaintState`로 넘긴다. bounds를 모르는 `render`에서 그 계산이나 동기 I/O를 하지 않는다.
 - **피할 것 — 무조건 캐시:** [`Entity::cached(style)`][view-cached]는 콘텐츠를 측정해 크기를 정하지 않는다. 부모 제약으로 크기가 정해지고 갱신 시 무효화할 수 있는 뷰가 측정상 병목일 때만 검토한다. Zed의 [크기가 정해진 pane][pane-cached] 같은 경우다. 콘텐츠에 따라 높이가 달라지는 한국어 행에 그대로 쓰지 않는다.
 - **검증:** 재렌더·재배치·화면 재진입 뒤 항목과 콜백이 맞는지, 크기·글꼴·배율이 변해도 표시가 갱신되는지 확인한다. 키보드 조작과 접근성은 외형을 복사했다고 갖춰지지 않는다.
 
@@ -178,7 +178,7 @@ UI 개편에서 아래를 없앴다. 계획·옛 보고서·Phase 4 기록에 �
 ### 자동 검사와 실환경 점검
 
 1. 저장소 루트에서 `cargo metadata --no-deps --format-version 1`로 패키지 이름을 확인한다. 앱 패키지는 `exile-app`, 실행 파일은 `exile-gpui`다. GPUI 의존성을 건드렸다면 `Cargo.lock`의 git source와 resolved SHA도 대조한다.
-2. 변경을 직접 덮는 시험부터 실행한다. UI 뷰·비동기 타이머 계약은 `gpui` `test-support`(`TestAppContext`, `VisualTestContext`, `TestDispatcher`)와 `debug_selector`/`debug_bounds`, 외부 시계·네트워크·Win32 의존성 주입 분리로 결정론적으로 검증한다(기존 시험 위치: [`tests/character_settings.rs`](../crates/app/tests/character_settings.rs), [`tests/settings_window.rs`](../crates/app/tests/settings_window.rs), [`tests/pobbin.rs`](../crates/app/tests/pobbin.rs)). 프로젝트 전체 확인이 필요하면 Z: 여유 공간을 확인한 뒤 `cargo build --workspace`, `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --all --check`을 실행한다. `clippy`는 [`clippy.toml`](../clippy.toml)의 `disallowed-methods`로 v1 금지 활성화 API 호출도 차단한다. 시스템 글꼴에 의존하는 시험(`Malgun Gothic`, `Arial`)은 그 글꼴이 없으면 실패한다. 플랫폼별 CI 절차는 [워크플로](../.github/workflows/ci.yml)를 기준으로 한다.
+2. 변경을 직접 덮는 시험부터 실행한다. UI 뷰·비동기 타이머 계약은 `gpui` `test-support`(`TestAppContext`, `VisualTestContext`, `TestDispatcher`)와 `debug_selector`/`debug_bounds`, 외부 시계·네트워크·Win32 의존성 주입 분리로 결정론적으로 검증한다(기존 시험 위치: [`tests/character_settings.rs`](../crates/app/tests/character_settings.rs), [`tests/settings_window.rs`](../crates/app/tests/settings_window.rs), [`tests/pobbin.rs`](../crates/app/tests/pobbin.rs)). [`debug_selector`][debug-selector]는 GPUI가 `cfg(test)`이거나 `debug_assertions`와 `test-support`가 함께 켜졌을 때만 기록한다. 앱의 release 통합 시험에서는 의존성 GPUI에 이 조건이 성립하지 않으므로 selector 기반 검증은 기본 프로필에서 실행한다. 스크롤 모의 입력은 deprecated 별칭 `ScrollWheelEvent` 대신 [`ScrollEvent`][scroll-event]를 쓰며, `source`의 기본값은 `ScrollSource::Pointer`다. 프로젝트 전체 확인이 필요하면 Z: 여유 공간을 확인한 뒤 `cargo build --workspace`, `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --all --check`을 실행한다. `clippy`는 [`clippy.toml`](../clippy.toml)의 `disallowed-methods`로 v1 금지 활성화 API 호출도 차단한다. 시스템 글꼴에 의존하는 시험(`Malgun Gothic`, `Arial`)은 그 글꼴이 없으면 실패한다. 플랫폼별 CI 절차는 [워크플로](../.github/workflows/ci.yml)를 기준으로 한다.
 3. 창·입력 정책을 바꿨다면 `cargo run -p exile-app --release --example overlay_check -- --exe <게임 실행 파일>`과 `cargo run -p exile-platform --release --example hook_check -- --exe <게임 실행 파일>`을 같은 구간에 실행한다. 전자는 스타일·전경·좌표·표시/숨김 반복을, 후자는 식별 표시 없는 주입 Alt와 기록 손실(`overflow`)을 확인한다. 한국어 표시와 클릭 통과·상호작용은 실제 화면에서 보고, GPU 합성은 별도로 측정한다.
 4. 게임 내 기능은 [게임 안 점검표](ingame-checklist.md)의 해당 조건을 따른다. 빌드·헤드리스 GPUI 테스트·파일 대조가 통과해도 실제 전경, 클릭 통과, GPU 합성, 한국어 IME까지 확인한 것은 아니다.
 
@@ -210,44 +210,44 @@ UI 개편에서 아래를 없앴다. 계획·옛 보고서·Phase 4 기록에 �
 
 아래 링크는 본문의 해당 주장에 연결된다. 로컬 임시 checkout 경로에 의존하지 않도록 커밋 permalink를 사용한다.
 
-[gpui-manifest]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/Cargo.toml
-[platform-manifest]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui_platform/Cargo.toml
-[toolchain]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/rust-toolchain.toml
-[overview]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/README.md
-[ownership]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/src/_ownership_and_data_flow.rs
-[hello]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/examples/hello_world.rs
-[context]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/src/app/context.rs
-[entity-map]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/src/app/entity_map.rs
-[element]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/src/element.rs
-[div]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/src/elements/div.rs
-[window]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/src/window.rs
-[workspace]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/workspace/src/workspace.rs#L1961-L2131
-[platform-entry]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui_platform/src/gpui_platform.rs
-[app]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/src/app.rs
-[subscription]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/src/subscription.rs
-[executor]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/src/executor.rs
-[task]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/scheduler/src/executor.rs
-[async-context]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/src/app/async_context.rs
-[close-example]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/examples/on_window_close_quit.rs
-[platform-api]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/src/platform.rs
-[windows-window]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui_windows/src/window.rs
-[windows-events]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui_windows/src/events.rs
-[ownership-example]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/examples/ownership_post.rs
-[grid]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/examples/grid_layout.rs
-[scroll]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/examples/scrollable.rs
-[uniform-example]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/examples/uniform_list.rs
-[list]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/src/elements/list.rs
-[input-example]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/examples/input.rs
-[binding]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/src/keymap/binding.rs
-[tab-example]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/examples/tab_stop.rs
-[input-api]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/src/input.rs
-[table-example]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/examples/data_table.rs
-[zed-button]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/ui/src/components/button/button.rs
-[zed-ui-manifest]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/ui/Cargo.toml
+[gpui-manifest]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui/Cargo.toml
+[platform-manifest]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui_platform/Cargo.toml
+[toolchain]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/rust-toolchain.toml
+[overview]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui/README.md
+[ownership]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui/src/_ownership_and_data_flow.rs
+[hello]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui/examples/hello_world.rs
+[context]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui/src/app/context.rs
+[entity-map]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui/src/app/entity_map.rs
+[element]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui/src/element.rs
+[div]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui/src/elements/div.rs
+[window]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui/src/window.rs
+[workspace]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/workspace/src/workspace.rs#L2029-L2198
+[platform-entry]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui_platform/src/gpui_platform.rs
+[app]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui/src/app.rs
+[subscription]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui/src/subscription.rs
+[executor]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui/src/executor.rs
+[task]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/scheduler/src/executor.rs
+[async-context]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui/src/app/async_context.rs
+[close-example]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui/examples/on_window_close_quit.rs
+[platform-api]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui/src/platform.rs
+[windows-window]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui_windows/src/window.rs
+[windows-events]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui_windows/src/events.rs
+[ownership-example]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui/examples/ownership_post.rs
+[grid]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui/examples/grid_layout.rs
+[scroll]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui/examples/scrollable.rs
+[uniform-example]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui/examples/uniform_list.rs
+[list]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui/src/elements/list.rs
+[input-example]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui/examples/input.rs
+[binding]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui/src/keymap/binding.rs
+[tab-example]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui/examples/tab_stop.rs
+[input-api]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui/src/input.rs
+[table-example]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui/examples/data_table.rs
+[zed-button]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/ui/src/components/button/button.rs
+[zed-ui-manifest]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/ui/Cargo.toml
 [component-manifest]: https://github.com/longbridge/gpui-kit/blob/b92bb66d148fca10e15d1e3fb77d565ac4d306ec/crates/component/Cargo.toml
 [component-workspace]: https://github.com/longbridge/gpui-kit/blob/b92bb66d148fca10e15d1e3fb77d565ac4d306ec/Cargo.toml
-[examples-readme]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/examples/README.md
-[windows-dev]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/docs/src/development/windows.md
+[examples-readme]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui/examples/README.md
+[windows-dev]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/docs/src/development/windows.md
 [oracle-manifest]: https://github.com/mttzzz/poe2-oracle/blob/25b75b5e5c5e456e1557eacbfc0beaf0f1f472b4/crates/poe2-oracle/Cargo.toml
 [oracle-app]: https://github.com/mttzzz/poe2-oracle/blob/25b75b5e5c5e456e1557eacbfc0beaf0f1f472b4/crates/poe2-oracle/src/app.rs
 [oracle-win32]: https://github.com/mttzzz/poe2-oracle/blob/25b75b5e5c5e456e1557eacbfc0beaf0f1f472b4/crates/poe2-oracle/src/platform/win32.rs
@@ -255,39 +255,45 @@ UI 개편에서 아래를 없앴다. 계획·옛 보고서·Phase 4 기록에 �
 [oracle-updates]: https://github.com/mttzzz/poe2-oracle/blob/25b75b5e5c5e456e1557eacbfc0beaf0f1f472b4/crates/poe2-oracle/src/updates.rs
 [oracle-xp]: https://github.com/mttzzz/poe2-oracle/blob/25b75b5e5c5e456e1557eacbfc0beaf0f1f472b4/crates/poe2-oracle/src/ui/xp_overlay.rs
 [oracle-scroll]: https://github.com/mttzzz/poe2-oracle/blob/25b75b5e5c5e456e1557eacbfc0beaf0f1f472b4/crates/poe2-oracle/src/ui/scrollbar.rs
-[img-api]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/src/elements/img.rs#L40-L46
-[render-image]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/src/assets.rs#L42-L75
-[img-fit]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/src/elements/img.rs#L136-L162
-[image-bounds]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/src/style.rs#L44-L54
-[img-paint]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/src/elements/img.rs#L490-L503
-[window-image]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/src/window.rs#L4879-L4916
-[snap-bounds]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/src/window.rs#L3131-L3140
-[draw-invalidation]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/src/window.rs#L167-L195
-[window-refresh]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/src/window.rs#L2270-L2278
-[app-defer]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/src/app.rs#L2065-L2070
-[frame-api]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/src/window.rs#L2609-L2633
-[frame-order]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/src/window.rs#L1780-L1811
+[img-api]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui/src/elements/img.rs#L36-L42
+[render-image]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui/src/assets.rs#L42-L75
+[img-fit]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui/src/elements/img.rs#L132-L158
+[image-bounds]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui/src/style.rs#L44-L54
+[img-paint]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui/src/elements/img.rs#L486-L499
+[window-image]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui/src/window.rs#L5564-L5601
+[snap-bounds]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui/src/window.rs#L3701-L3710
+[draw-invalidation]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui/src/window.rs#L175-L203
+[window-refresh]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui/src/window.rs#L2730-L2738
+[app-defer]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui/src/app.rs#L2615-L2620
+[frame-api]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui/src/window.rs#L3073-L3097
+[frame-order]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui/src/window.rs#L2043-L2089
 [win-layered]: https://learn.microsoft.com/en-us/windows/win32/winmsg/window-features#layered-windows
 [win-mouseactivate]: https://learn.microsoft.com/en-us/windows/win32/inputdev/wm-mouseactivate
 [win-iswindow]: https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-iswindow
-[uniform-measure]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/src/elements/uniform_list.rs#L658-L680
-[uniform-visible]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/src/elements/uniform_list.rs#L475-L500
-[list-splice]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/src/elements/list.rs#L501-L505
-[list-measure]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/src/elements/list.rs#L355-L418
-[view-identity]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/src/view.rs#L186-L235
-[with-window]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/src/app.rs#L1962-L1982
-[in-observer]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/src/app/context.rs#L916-L950
-[element-phases]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/src/element.rs#L53-L112
-[view-cached]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/src/view.rs#L239-L249
-[pane-cached]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/workspace/src/pane_group.rs#L568-L582
-[reqwest-ua]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/reqwest_client/src/reqwest_client.rs#L66-L68
-[http-get]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/http_client/src/http_client.rs#L123-L152
-[http-timer]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/src/executor.rs#L180-L189
-[reqwest-cancel]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/reqwest_client/src/reqwest_client.rs#L297-L317
-[open-window-draw]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/src/app.rs#L1363-L1368
-[add-fonts]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/src/text_system.rs#L295-L300
-[resolve-font]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/src/text_system.rs#L370-L387
-[cursor-crosshair]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/src/platform.rs#L2575
-[window-active]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/src/window.rs#L2815
-[observe-activation]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui/src/app/context.rs#L420
-[set-capture]: https://github.com/zed-industries/zed/blob/b54cc1d0acc8fe3f7581721ee1195516e7581f9d/crates/gpui_windows/src/events.rs#L492
+[uniform-measure]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui/src/elements/uniform_list.rs#L654-L676
+[uniform-visible]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui/src/elements/uniform_list.rs#L474-L504
+[list-splice]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui/src/elements/list.rs#L487-L491
+[list-measure]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui/src/elements/list.rs#L354-L416
+[view-identity]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui/src/view.rs#L202-L251
+[with-window]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui/src/app.rs#L2467-L2487
+[in-observer]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui/src/app/context.rs#L893-L927
+[element-phases]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui/src/element.rs#L52-L111
+[view-cached]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui/src/view.rs#L250-L260
+[pane-cached]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/workspace/src/pane_group.rs#L523-L537
+[reqwest-ua]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/reqwest_client/src/reqwest_client.rs#L66-L68
+[http-get]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/http_client/src/http_client.rs#L117-L146
+[http-timer]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui/src/executor.rs#L197-L206
+[reqwest-cancel]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/reqwest_client/src/reqwest_client.rs#L297-L317
+[open-window-draw]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui/src/app.rs#L1690-L1695
+[add-fonts]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui/src/text_system.rs#L302-L307
+[resolve-font]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui/src/text_system.rs#L570-L630
+[cursor-crosshair]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui/src/platform.rs#L3124
+[window-active]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui/src/window.rs#L3369
+[observe-activation]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui/src/app/context.rs#L410
+[set-capture]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui_windows/src/events.rs#L485
+[font-layout-generation]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui/src/text_system/line_layout.rs#L756-L770
+[line-breaks]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui/src/text_system/line_wrapper.rs#L543-L547
+[path-build]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui/src/path_builder.rs#L283-L287
+[element-into]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui/src/element.rs#L145-L150
+[debug-selector]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui/src/elements/div.rs#L902-L924
+[scroll-event]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui/src/interactive.rs#L520-L555
