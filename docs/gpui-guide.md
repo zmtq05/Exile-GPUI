@@ -5,7 +5,7 @@
 이 문서는 Exile-GPUI에서 창·뷰·입력·비동기 작업을 고칠 때 참고하는 가이드다. 작업 파일은 §2, GPUI 계약은 §3, 권장 패턴과 안티패턴은 §4, 검증 범위는 §6에서 찾는다.
 
 - **API 기준:** [Zed 고정 소스][overview] `05c93905c57a70f4177a59281dd096ddcaf4a3fd`. [workspace manifest](../Cargo.toml)와 [잠금 파일](../Cargo.lock)의 `gpui`, `gpui_platform`, `http_client`, `reqwest_client`는 이 커밋을 사용한다. manifest의 버전([`gpui` 0.2.2][gpui-manifest], [`gpui_platform` 0.1.0][platform-manifest])이 같아도 crates.io 소스로 대체하지 않는다. Rust는 [고정 Zed 툴체인][toolchain] 및 [프로젝트 설정](../rust-toolchain.toml)의 `1.100.0`을 따른다.
-- **외부 사용례:** Zed 앱과 PoE2 Oracle `25b75b5e5c5e456e1557eacbfc0beaf0f1f472b4`를 참고한다. [Oracle manifest][oracle-manifest]의 GPUI 커밋이 같아도 창 관리 정책이나 PoE1/카카오 동작이 같다는 근거는 아니다.
+- **외부 사용례:** Zed 앱과 PoE2 Oracle `25b75b5e5c5e456e1557eacbfc0beaf0f1f472b4`를 참고한다. [Oracle manifest][oracle-manifest]는 이 프로젝트의 현재 고정 커밋이 아닌 이전 커밋 `b54cc1d`에 고정되어 있다. Oracle은 외부 사용례일 뿐, 창 관리 정책이나 PoE1/카카오 동작이 같다는 근거는 아니다.
 - **프로젝트 규칙:** [설계](designs/exile-gpui.md)상 게임 중 오버레이는 게임 전경을 가져오지 않는다. 예외는 일반 설정 창 하나이며 활성화는 `platform`의 설정 창 전용 Win32 함수 한 곳에서만 한다(§4.2). Win32 스타일·입력·좌표는 `platform`, GPUI 창과 뷰는 `app`, UI와 무관한 데이터·판정은 `core`에 둔다.
 
 `API 확인`은 고정 소스의 계약, `외부 사용례`는 다른 앱의 선택, `권장`은 이 프로젝트에 적용할 방법을 뜻한다. 예를 들어 [공식 소유권 설명][ownership]의 `insert_entity`/`new_entity` 표현보다 고정 예제의 `cx.new(...)`를 따른다. 정적 소스 확인은 실행 증거가 아니며, 기존 실행 결과는 §6에서 원기록에 연결한다.
@@ -72,7 +72,7 @@ UI 개편에서 아래를 없앴다. 계획·옛 보고서·Phase 4 기록에 �
 
 정적 소스 확인이며 실행 증거가 아니다. 실행으로 본 것은 따로 표시한다.
 
-- **숨김 창의 첫 그리기:** `App::open_window`는 창을 만든 뒤 반환하기 전에 `window.draw(cx)`를 동기로 한 번 부른다([`app.rs:1690-1695`][open-window-draw], Windows에서 첫 렌더 경합 때문이라는 주석). `show: false`와 무관하므로 숨긴 채 만든 알림·팝업 창도 첫 draw가 생성 직후 실행된다.
+- **숨김 창의 첫 그리기:** `App::open_window`는 창을 만든 뒤 반환하기 전에 `window.draw(cx)`를 동기로 한 번 부른다([`app.rs:1690-1695`][open-window-draw], Windows에서 첫 렌더 경합 때문이라는 주석). `show: false`와 무관하므로 숨긴 채 만든 알림·팝업 창도 첫 draw가 생성 직후 실행된다. `TestAppContext::skip_drawing()`을 켠 시험에서도 동기 `draw` 호출은 그대로지만 [`draw_roots`는 건너뛰므로](https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui/src/window.rs#L3884-L3889) 그 호출만으로는 배치·그리기가 실행됐다고 볼 수 없다.
 - **글꼴 등록과 설치 판정:** `TextSystem::add_fonts`([`text_system.rs:302`][add-fonts])는 글꼴 등록에 성공하면 글꼴 해석 캐시를 비우고 generation을 올린다. 창별 줄 배치 캐시는 [generation 변경을 감지하면][font-layout-generation] 비워진다. `all_font_names`(같은 파일 `:291`)는 등록한 글꼴도 포함하며, Windows에서는 패밀리마다 현재 로캘 이름(없으면 `en-US`)을 하나만 고른다. 갱신 전 개발 PC(한국어 Windows)에서 220개 중 `맑은 고딕`은 있고 `Malgun Gothic`은 없었다(일회성 탐침, 갱신 후 [미검증]). 그래서 설치 판정은 `all_font_names` 또는 `platform::fonts::family_installed`(DirectWrite `FindFamilyName`, 모든 지역화 이름)로 한다. 같은 이름을 설치와 앱 등록 양쪽에 두었을 때 DirectWrite의 선택은 [미검증]이라 한쪽만 둔다.
 - **미설치 글꼴 이름:** `TextSystem::resolve_font`는 글꼴을 찾지 못하면 대체 목록을 차례로 시도하고, 성공한 대체 결과는 캐시에 남기며 모두 없을 때만 패닉한다([`text_system.rs:570-630`][resolve-font]). 갱신 전 개발 PC에서는 미설치 이름이 `Segoe UI`로 대체되어 멈추지 않았다(일회성 탐침, 갱신 후 [미검증]). 앱은 미설치 이름을 GPUI에 넘기지 않는다. 그때 한글 표시 모양은 [미검증]이다.
 - **입력과 커서:** `EntityInputHandler`([`input.rs`][input-api])와 `Window::handle_input`·`ElementInputHandler`로 IME 조합을 받는다(§4.6). 보정 화면은 `CursorStyle::Crosshair`([`platform.rs:3124`][cursor-crosshair])를 쓴다.
