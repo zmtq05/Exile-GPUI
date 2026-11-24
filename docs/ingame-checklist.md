@@ -811,13 +811,13 @@ Phase 4 표의 필수 7단계 통과 기록(소유자 보고, 2026-11-20)은 그
 
 | 번호 | 날짜 | 결과 | 비고(절차·측정값·증거 위치) |
 | --- | --- | --- | --- |
-| 1 |  |  |  |
-| 2 |  |  |  |
-| 3 |  |  |  |
-| 4 |  |  |  |
-| 5 |  |  |  |
-| 6 |  |  |  |
-| 7 |  |  |  |
-| 8 |  |  |  |
-| 9 |  |  |  |
-| 10 |  |  |  |
+| 1 | 2026-11-25 | 통과(빌드·고정 커밋 확인) | 에이전트 대조: Task 1 `b521c34`. `Cargo.lock`의 Zed git 출처는 `05c93905c57a70f4177a59281dd096ddcaf4a3fd` 하나이며 `b54cc1d`는 0건이다. [설계 §10.4](designs/exile-gpui.md#104-gpui-고정-커밋-갱신-점검표)와 [GPUI 가이드](gpui-guide.md)의 기준도 새 커밋이다. 자동 검사(계획 브랜치 `dfa2611`, Rust `1.100.0`): `cargo build --workspace` 0, `cargo clippy --workspace --all-targets -- -D warnings` 0, `cargo fmt --all --check` 0, `cargo test --workspace --no-fail-fast` 101(976 통과·2 실패·12 무시). 실패는 `datapack-build`의 `wiki_map` 중 `offline::local_fixture_half_closes_and_joins_after_client_error`, `offline::local_fixture_keeps_listening_after_server_failure_until_client_completion`으로, [갱신 설계 §6](designs/2026-11-25-gpui-upgrade.md#6-검증)의 기존 호스트 루프백 실패다(Task 1 작업 사본에서 같은 시험은 978 통과·0 실패·12 무시). |
+| 2 | 2026-11-25 | 통과 | 에이전트 대조([갱신 설계 §5.3](designs/2026-11-25-gpui-upgrade.md#53-시험-빌드에서-확인한-수정-목록)): `PopUp` 스타일, `activate`의 합성 `VK_MENU`, `WM_MOUSEACTIVATE`의 `MA_ACTIVATE`, `WM_NCHITTEST`는 그대로다. 변경은 디스플레이 콜백 지연(`#66855`), 같은 좌표 `WM_MOUSEMOVE` 거르기(`#55739`), DirectComposition 타깃의 자식 HWND 순서(`#66368`)다. 오버레이는 자식 HWND를 붙이지 않는다. 실제 게임 전경·합성은 [미검증]이다. |
+| 3 |  | 대기 |  |
+| 4 |  | 대기 | 소유자 게임 보고: 상호작용 창을 20회 클릭한 뒤에도 `GetForegroundWindow`가 게임을 가리키는지 확인한다. |
+| 5 |  | 대기 | 소유자 게임 보고: 창을 보이고 숨기고 클릭하는 같은 구간에 `hook_check`를 함께 실행해 우리 표시가 없는 주입 Alt가 0개인지 확인한다. |
+| 6 |  | 대기 | 소유자 게임 보고: 1초마다 보이기·숨기기를 10분 동안 반복하는 중에 게임 창을 다른 모니터로 옮기고 해상도를 바꿔도 재진입 패닉이 없는지 확인한다. |
+| 7 |  | 대기 | 소유자 게임 보고: 모니터 이동과 해상도 변경 뒤 150% 배율에서 지정한 물리 사각형과 `GetWindowRect`가 일치하는지 확인한다. |
+| 8 |  | 대기 | 소유자 게임 보고: 가이드·검색 목록의 한국어 견본에서 UAX #14 줄바꿈으로 한영 혼용 문장이나 문장 부호가 어색하게 끊기거나 잘리지 않는지 확인한다. [UI 개편 설계 §5.1](designs/2026-11-20-ui-redesign.md#51-창-모양-모든-화면-공통)의 바탕 `#161616`·불투명도 0.92와 물리 1px 테두리 모서리를 실제 화면의 합성 결과와 대조한다. 마우스 버튼을 누르지 않은 채 검색 목록의 행이나 버튼 위에 포인터를 올려 둔다. 포인터를 움직이지 않고 내용 갱신으로 앱이 목록이나 창을 다시 그릴 때까지 기다린다. 강조가 이전 행에 남지 않고, 포인터 아래 행·버튼의 강조도 잘못 사라지지 않는지 확인한다. |
+| 9 |  | 대기 | 소유자 게임 보고: [설계 §11 P0-1](designs/exile-gpui.md#11-phase-0-시험-계획과-분기)과 같은 장면·조건에서 PresentMon으로 평균 프레임 시간 증가가 0.5ms 이내인지 확인한다. |
+| 10 | 2026-11-25 | 해당 없음 | 에이전트 대조: `git grep -n -e redraw_filter -e vsync_park -e d3d_threading -- crates` 결과 0건. 채택한 성능 패치가 없다. |
