@@ -1,7 +1,7 @@
 # GPUI 고정 커밋과 Rust 툴체인 갱신
 
 *   **Author:** zmtq05
-*   **Status:** 설계, 소유자 승인 대기
+*   **Status:** 구현 반영, 소유자 게임 점검 대기
 *   **Date:** 2026-11-25
 *   **기준 문서:** [Exile-GPUI 설계](exile-gpui.md) §10.4 "GPUI 고정 커밋 갱신 점검표", [GPUI 실전 가이드](../gpui-guide.md), [게임 안 점검표](../ingame-checklist.md#gpui-고정-커밋-갱신-점검표).
 
