@@ -2,12 +2,14 @@
 //! 왼쪽은 항목 목록, 오른쪽은 고른 항목의 내용이다. 이 창의 오류는 짧은 알림이 아니라 해당 항목 안의
 //! 오류색 한 줄로 보인다(게임이 전경이 아니라 짧은 알림이 보이지 않기 때문).
 //!
-//! 창은 값을 바꾸면 [`SettingsEvent::Changed`]를 보낼 뿐이다. 실행 중 적용(`Theme` 전역)과 `[ui]` 저장은
+//! 창은 값을 바꾸면 [`SettingsEvent::Changed`]를 보낼 뿐이다. 실행 중 적용과 `[ui]` 저장은
 //! 앱이 소유한 [`UiSettings`]가 맡는다. 창을 닫아도 진행 중인 저장은 이어진다.
 
 use std::path::PathBuf;
 
-use exile_core::settings::{Hotkey, KeyName, Modifiers as HotkeyModifiers, Ui, save_ui};
+use exile_core::settings::{
+    GUIDE_FADE_SECONDS_RANGE, Hotkey, KeyName, Modifiers as HotkeyModifiers, Ui, save_ui,
+};
 use gpui::{
     AsyncApp, Context, Entity, EventEmitter, FocusHandle, Focusable as _, Keystroke, Modifiers,
     ModifiersChangedEvent, SharedString, Subscription, Task, UniformListScrollHandle, WeakEntity,
@@ -59,7 +61,7 @@ fn font_family_installed(name: &str) -> bool {
     exile_platform::fonts::family_installed(name)
 }
 
-/// 실행 중 `[ui]` 값과 그 저장. 값을 바꾸면 `Theme` 전역을 바꾸고 모든 창을 다시 그린다.
+/// 실행 중 `[ui]` 값과 그 저장. 글꼴이 바뀌면 `Theme` 전역을 바꾸고 모든 창을 다시 그린다.
 /// 저장은 백그라운드에서 하나씩 하며, 저장하는 동안 들어온 값은 마지막 것만 남는다.
 /// 저장이 실패해도 적용한 값은 실행 중 그대로 둔다.
 pub struct UiSettings {
@@ -125,13 +127,16 @@ impl UiSettings {
     }
 
     pub fn apply(&mut self, ui: Ui, cx: &mut Context<Self>) {
-        let theme = cx.global_mut::<Theme>();
-        if ui.font_family != self.ui.font_family {
-            theme.font_family = ui.font_family.clone().into();
+        let font_changed = ui.font_family != self.ui.font_family;
+        if font_changed || ui.font_size != self.ui.font_size {
+            let theme = cx.global_mut::<Theme>();
+            if font_changed {
+                theme.font_family = ui.font_family.clone().into();
+            }
+            theme.font_size = ui.font_size;
+            // 테마를 직접 관찰하지 않는 창도 새 글자로 다시 그린다. 가이드는 다시 높이를 잰다.
+            cx.refresh_windows();
         }
-        theme.font_size = ui.font_size;
-        // 테마를 직접 관찰하지 않는 창도 새 글자로 다시 그린다. 가이드는 다시 그린 뒤 높이를 다시 잰다.
-        cx.refresh_windows();
         self.ui = ui.clone();
         if self.queue.request(ui) {
             self.saving = Some(cx.spawn(Self::save_pending));
@@ -388,6 +393,36 @@ impl SettingsWindow {
         }
     }
 
+    fn toggle_guide_fade(&mut self, cx: &mut Context<Self>) {
+        self.change(
+            Ui {
+                guide_fade: !self.ui.guide_fade,
+                ..self.ui.clone()
+            },
+            cx,
+        );
+    }
+
+    fn step_guide_fade_seconds(&mut self, delta: i8, cx: &mut Context<Self>) {
+        let seconds = self
+            .ui
+            .guide_fade_seconds
+            .saturating_add_signed(delta)
+            .clamp(
+                *GUIDE_FADE_SECONDS_RANGE.start(),
+                *GUIDE_FADE_SECONDS_RANGE.end(),
+            );
+        if seconds != self.ui.guide_fade_seconds {
+            self.change(
+                Ui {
+                    guide_fade_seconds: seconds,
+                    ..self.ui.clone()
+                },
+                cx,
+            );
+        }
+    }
+
     fn close_on_hotkey(&mut self, key: LocalKey<'_>, window: &Window, cx: &mut Context<Self>) {
         let mapper = cx.keyboard_mapper().clone();
         let shifted = move |keystroke| mapper.map_key_equivalent(keystroke, false).inner().clone();
@@ -546,6 +581,51 @@ impl SettingsWindow {
                     .child(
                         size_button("+", self.ui.font_size < FONT_SIZE_MAX, "settings-size-plus")
                             .on_click(cx.listener(|this, _, _, cx| this.step_size(1, cx))),
+                    ),
+            )
+            .child(label("가이드 자동 숨김"))
+            .child(
+                div()
+                    .flex()
+                    .flex_shrink_0()
+                    .items_center()
+                    .gap(gap)
+                    .child(
+                        if self.ui.guide_fade {
+                            theme::button("켜짐", ButtonKind::Primary, theme, scale)
+                        } else {
+                            theme::button("꺼짐", ButtonKind::Normal, theme, scale)
+                        }
+                        .debug_selector(|| "settings-guide-fade".into())
+                        .id("settings-guide-fade")
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_guide_fade(cx))),
+                    )
+                    .child(
+                        size_button(
+                            "−",
+                            self.ui.guide_fade_seconds > *GUIDE_FADE_SECONDS_RANGE.start(),
+                            "settings-guide-fade-minus",
+                        )
+                        .on_click(
+                            cx.listener(|this, _, _, cx| this.step_guide_fade_seconds(-1, cx)),
+                        ),
+                    )
+                    .child(
+                        div()
+                            .min_w(theme.px(44., scale))
+                            .flex()
+                            .justify_center()
+                            .child(format!("{}초", self.ui.guide_fade_seconds)),
+                    )
+                    .child(
+                        size_button(
+                            "+",
+                            self.ui.guide_fade_seconds < *GUIDE_FADE_SECONDS_RANGE.end(),
+                            "settings-guide-fade-plus",
+                        )
+                        .on_click(
+                            cx.listener(|this, _, _, cx| this.step_guide_fade_seconds(1, cx)),
+                        ),
                     ),
             )
             .when_some(save_error, |section, error| {

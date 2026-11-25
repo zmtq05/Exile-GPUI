@@ -51,6 +51,7 @@ fn ui(font_family: &str, font_size: u8) -> Ui {
     Ui {
         font_family: font_family.into(),
         font_size,
+        ..Ui::default()
     }
 }
 

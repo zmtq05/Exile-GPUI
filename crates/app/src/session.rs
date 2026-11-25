@@ -130,6 +130,7 @@ pub struct Session {
     guide: Guide,
     bank: SlotBank,
     view_generation: u64,
+    guide_page_generation: u64,
     area_generation: u64,
     lookahead: usize,
     omni_label: String,
@@ -168,6 +169,7 @@ impl Session {
             guide,
             bank,
             view_generation: 1,
+            guide_page_generation: 0,
             area_generation: 0,
             lookahead: settings.progress.lookahead_steps as usize,
             omni_label: settings.hotkeys.omni.label(),
@@ -276,11 +278,17 @@ impl Session {
         self.area_generation
     }
 
+    /// 표시가 바뀔 수 있는 변경의 세대. 단순 진행도·디버그 갱신과는 구분한다.
+    pub(crate) fn guide_page_generation(&self) -> u64 {
+        self.guide_page_generation
+    }
+
     fn advance_view(&mut self) {
         self.view_generation = self
             .view_generation
             .checked_add(1)
             .expect("view generation overflow");
+        self.guide_page_generation += 1;
         self.off_route = None;
     }
 
@@ -553,6 +561,10 @@ impl Session {
             self.notices.push(UiNotice::empty_acquisition_view());
         }
         self.bank.invalidate_import(self.bank.active);
+        if allow_empty {
+            // 획득함은 현재 구매를 무효화하지 않으면서 가이드 내용은 갱신한다.
+            self.guide_page_generation += 1;
+        }
         Ok(())
     }
 
@@ -778,6 +790,8 @@ impl Session {
         }
         if plan_changed || act != old_act {
             self.advance_view();
+        } else if destination != start {
+            self.guide_page_generation += 1;
         }
         self.apply_change(change);
     }
@@ -969,6 +983,12 @@ impl Session {
         self.last_observed_area
             .as_ref()
             .or_else(|| self.last_area())
+    }
+
+    pub(crate) fn in_town(&self) -> bool {
+        self.last_area_for_omni()
+            .and_then(|area| self.pack.names.areas.get(area))
+            .is_some_and(|area| area.is_town)
     }
 
     pub fn off_route(&self) -> Option<&AreaId> {

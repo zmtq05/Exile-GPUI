@@ -1,4 +1,10 @@
-use std::{cmp::Reverse, fmt::Write as _, fs, io, ops::Range, path::Path};
+use std::{
+    cmp::Reverse,
+    fmt::Write as _,
+    fs, io,
+    ops::{Range, RangeInclusive},
+    path::Path,
+};
 
 use serde::Deserialize;
 use serde::de::{self, Deserializer};
@@ -318,12 +324,28 @@ fn font_size<'de, D: Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
     }
 }
 
+pub const GUIDE_FADE_SECONDS_RANGE: RangeInclusive<u8> = 1..=60;
+
+fn guide_fade_seconds<'de, D: Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
+    let seconds = u8::deserialize(d)?;
+    if GUIDE_FADE_SECONDS_RANGE.contains(&seconds) {
+        Ok(seconds)
+    } else {
+        Err(de::Error::custom(UiSaveError::InvalidGuideFadeSeconds(
+            seconds,
+        )))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Ui {
     pub font_family: String,
     #[serde(deserialize_with = "font_size")]
     pub font_size: u8,
+    pub guide_fade: bool,
+    #[serde(deserialize_with = "guide_fade_seconds")]
+    pub guide_fade_seconds: u8,
 }
 
 impl Default for Ui {
@@ -331,6 +353,8 @@ impl Default for Ui {
         Self {
             font_family: "Spoqa Han Sans Neo".into(),
             font_size: 14,
+            guide_fade: false,
+            guide_fade_seconds: 5,
         }
     }
 }
@@ -386,6 +410,8 @@ save_failed_captures = false
 [ui]
 font_family = "Spoqa Han Sans Neo"
 font_size = 14        # 물리 픽셀, 8~48
+guide_fade = false       # 가이드 자동 숨김
+guide_fade_seconds = 5   # 자동 숨김까지의 시간(초), 1~60
 "#;
 
 impl Settings {
@@ -424,6 +450,12 @@ pub enum UiSaveError {
         max = FONT_SIZE_RANGE.end()
     )]
     InvalidFontSize(u8),
+    #[error(
+        "{0}초는 허용 범위 {min}..={max}초 밖입니다",
+        min = GUIDE_FADE_SECONDS_RANGE.start(),
+        max = GUIDE_FADE_SECONDS_RANGE.end()
+    )]
+    InvalidGuideFadeSeconds(u8),
     #[error("화면 설정을 저장하지 못했습니다: {0}")]
     Save(#[from] StoreError),
 }
@@ -506,10 +538,13 @@ fn missing_ui_insert(
     Ok(at)
 }
 
-/// 주석이나 다른 설정을 보존하며 화면 설정 두 값만 원자적으로 저장한다.
+/// 주석이나 다른 설정을 보존하며 화면 설정 네 값만 원자적으로 저장한다.
 pub fn save_ui(path: &Path, ui: &Ui) -> Result<(), UiSaveError> {
     if !FONT_SIZE_RANGE.contains(&ui.font_size) {
         return Err(UiSaveError::InvalidFontSize(ui.font_size));
+    }
+    if !GUIDE_FADE_SECONDS_RANGE.contains(&ui.guide_fade_seconds) {
+        return Err(UiSaveError::InvalidGuideFadeSeconds(ui.guide_fade_seconds));
     }
     let mut text = match fs::read_to_string(path) {
         Ok(text) => {
@@ -534,6 +569,11 @@ pub fn save_ui(path: &Path, ui: &Ui) -> Result<(), UiSaveError> {
     let mut edits = [
         edit_for("font_family", Value::from(ui.font_family.as_str()))?,
         edit_for("font_size", Value::from(i64::from(ui.font_size)))?,
+        edit_for("guide_fade", Value::from(ui.guide_fade))?,
+        edit_for(
+            "guide_fade_seconds",
+            Value::from(i64::from(ui.guide_fade_seconds)),
+        )?,
     ];
     let mut patch = String::new();
     let insertion = if edits.iter().any(|edit| edit.span.is_none()) {

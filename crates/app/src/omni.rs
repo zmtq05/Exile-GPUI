@@ -93,11 +93,7 @@ impl CursorExit {
         let Some(cursor) = cursor else {
             return false;
         };
-        let (x, y) = (i64::from(cursor.x), i64::from(cursor.y));
-        let inside = (i64::from(window.x)..i64::from(window.x) + i64::from(window.width))
-            .contains(&x)
-            && (i64::from(window.y)..i64::from(window.y) + i64::from(window.height)).contains(&y);
-        if inside {
+        if window.contains(cursor) {
             self.entered = true;
             false
         } else {

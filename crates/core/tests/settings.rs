@@ -151,11 +151,15 @@ fn missing_ui_fields_use_physical_font_defaults() {
         Ui {
             font_family: "Spoqa Han Sans Neo".into(),
             font_size: 14,
+            guide_fade: false,
+            guide_fade_seconds: 5,
         }
     );
     let settings = Settings::parse(path, "[ui]\nfont_family = 'Malgun Gothic'\n").unwrap();
     assert_eq!(settings.ui.font_family, "Malgun Gothic");
     assert_eq!(settings.ui.font_size, 14);
+    assert!(!settings.ui.guide_fade);
+    assert_eq!(settings.ui.guide_fade_seconds, 5);
 }
 
 #[test]
@@ -167,6 +171,22 @@ fn font_size_bounds_are_inclusive() {
     }
     for size in [7, 49] {
         let text = format!("[ui]\nfont_size = {size}\n");
+        let err = Settings::parse(path, &text).unwrap_err();
+        assert_eq!((err.line, err.kind), (2, DiagnosticKind::Parse));
+    }
+}
+
+#[test]
+fn guide_fade_seconds_bounds_are_inclusive() {
+    let path = Path::new("settings.toml");
+    for seconds in [1, 60] {
+        let text = format!("[ui]\nguide_fade = true\nguide_fade_seconds = {seconds}\n");
+        let ui = Settings::parse(path, &text).unwrap().ui;
+        assert!(ui.guide_fade);
+        assert_eq!(ui.guide_fade_seconds, seconds);
+    }
+    for seconds in [0, 61] {
+        let text = format!("[ui]\nguide_fade_seconds = {seconds}\n");
         let err = Settings::parse(path, &text).unwrap_err();
         assert_eq!((err.line, err.kind), (2, DiagnosticKind::Parse));
     }
@@ -197,6 +217,8 @@ fn custom_ui() -> Ui {
     Ui {
         font_family: "Malgun Gothic".into(),
         font_size: 21,
+        guide_fade: true,
+        guide_fade_seconds: 12,
     }
 }
 
@@ -212,6 +234,8 @@ panel = true
   font_size  =  17 # 물리 px
 # 글꼴 주석
 font_family = "Original" # 글꼴 이름
+guide_fade = false # 자동 숨김
+guide_fade_seconds = 5 # 표시 시간
 
 [hotkeys]
 omni = "`" # 변경하지 않음
@@ -226,6 +250,8 @@ omni = "`" # 변경하지 않음
         before
             .replace("=  17", "=  21")
             .replace("\"Original\"", "\"Malgun Gothic\"")
+            .replace("guide_fade = false", "guide_fade = true")
+            .replace("guide_fade_seconds = 5", "guide_fade_seconds = 12")
     );
     let parsed = Settings::parse(&file, &saved).unwrap();
     assert_eq!(parsed.ui, ui);
@@ -262,6 +288,8 @@ fn save_ui_creates_full_default_file_with_selected_font() {
                 "font_family = \"Malgun Gothic\""
             )
             .replace("font_size = 14", "font_size = 21")
+            .replace("guide_fade = false", "guide_fade = true")
+            .replace("guide_fade_seconds = 5", "guide_fade_seconds = 12")
     );
     assert_eq!(
         Settings::parse(&file, &saved).unwrap(),
@@ -288,7 +316,7 @@ fn save_ui_leaves_unreadable_or_unparseable_file_untouched() {
 }
 
 #[test]
-fn save_ui_preserves_crlf_and_every_byte_outside_the_two_values() {
+fn save_ui_preserves_crlf_and_every_byte_outside_the_four_values() {
     let dir = TestDir::new("crlf");
     let file = dir.file();
     let before = concat!(
@@ -297,6 +325,8 @@ fn save_ui_preserves_crlf_and_every_byte_outside_the_two_values() {
         "font_family  = \"Original\" # 글꼴\r\n",
         "# 물리 px\r\n",
         "font_size = 17 # 크기\r\n",
+        "guide_fade = false # 자동 숨김\r\n",
+        "guide_fade_seconds = 5 # 표시 시간\r\n",
         "\r\n",
         "[debug]\r\n",
         "panel = true # 표시\r\n",
@@ -306,13 +336,15 @@ fn save_ui_preserves_crlf_and_every_byte_outside_the_two_values() {
         save_ui(&file, &custom_ui()).unwrap();
         let expected = before
             .replace("\"Original\"", "\"Malgun Gothic\"")
-            .replace("= 17", "= 21");
+            .replace("= 17", "= 21")
+            .replace("guide_fade = false", "guide_fade = true")
+            .replace("guide_fade_seconds = 5", "guide_fade_seconds = 12");
         assert_eq!(fs::read(&file).unwrap(), expected.as_bytes());
     }
 }
 
 #[test]
-fn save_ui_replaces_only_the_two_values_with_mixed_line_endings() {
+fn save_ui_replaces_only_the_four_values_with_mixed_line_endings() {
     let dir = TestDir::new("mixed-line-endings");
     let file = dir.file();
     let before = concat!(
@@ -320,6 +352,8 @@ fn save_ui_replaces_only_the_two_values_with_mixed_line_endings() {
         "font_size  = 8 # 크기\r\n",
         "# 글꼴\r\n",
         "font_family = 'Original'\r\n",
+        "guide_fade = false\r\n",
+        "guide_fade_seconds = 5\r\n",
         "\r\n",
         "[debug] # 진단\n",
         "panel = true # 표시\n",
@@ -329,7 +363,9 @@ fn save_ui_replaces_only_the_two_values_with_mixed_line_endings() {
     save_ui(&file, &custom_ui()).unwrap();
     let expected = before
         .replace("= 8", "= 21")
-        .replace("'Original'", "\"Malgun Gothic\"");
+        .replace("'Original'", "\"Malgun Gothic\"")
+        .replace("guide_fade = false", "guide_fade = true")
+        .replace("guide_fade_seconds = 5", "guide_fade_seconds = 12");
     assert_eq!(fs::read(&file).unwrap(), expected.as_bytes());
 }
 
@@ -341,27 +377,45 @@ fn save_ui_inserts_only_missing_entries_and_uses_the_adjacent_line_ending() {
     for (before, expected) in [
         (
             "[ui] # 화면\r\n[debug]\npanel = true\n",
-            "[ui] # 화면\r\nfont_family = \"Malgun Gothic\"\r\nfont_size = 21\r\n[debug]\npanel = true\n",
+            concat!(
+                "[ui] # 화면\r\nfont_family = \"Malgun Gothic\"\r\nfont_size = 21\r\n",
+                "guide_fade = true\r\nguide_fade_seconds = 12\r\n[debug]\npanel = true\n",
+            ),
         ),
         (
             "[ui]\nfont_family = 'Original' # 글꼴\r\n[debug]\npanel = true\n",
-            "[ui]\nfont_family = \"Malgun Gothic\" # 글꼴\r\nfont_size = 21\r\n[debug]\npanel = true\n",
+            concat!(
+                "[ui]\nfont_family = \"Malgun Gothic\" # 글꼴\r\nfont_size = 21\r\n",
+                "guide_fade = true\r\nguide_fade_seconds = 12\r\n[debug]\npanel = true\n",
+            ),
         ),
         (
             "[debug]\npanel = true\r\n",
-            "[debug]\npanel = true\r\n[ui]\r\nfont_family = \"Malgun Gothic\"\r\nfont_size = 21\r\n",
+            concat!(
+                "[debug]\npanel = true\r\n[ui]\r\nfont_family = \"Malgun Gothic\"\r\nfont_size = 21\r\n",
+                "guide_fade = true\r\nguide_fade_seconds = 12\r\n",
+            ),
         ),
         (
             "ui.font_size = 17 # 크기\r\n[debug]\npanel = true\n",
-            "ui.font_size = 21 # 크기\r\nui.font_family = \"Malgun Gothic\"\r\n[debug]\npanel = true\n",
+            concat!(
+                "ui.font_size = 21 # 크기\r\nui.font_family = \"Malgun Gothic\"\r\n",
+                "ui.guide_fade = true\r\nui.guide_fade_seconds = 12\r\n[debug]\npanel = true\n",
+            ),
         ),
         (
             "ui = { font_size = 17 } # 화면\r\n[debug]\npanel = true\n",
-            "ui = { font_size = 21, font_family = \"Malgun Gothic\" } # 화면\r\n[debug]\npanel = true\n",
+            concat!(
+                "ui = { font_size = 21, font_family = \"Malgun Gothic\", ",
+                "guide_fade = true, guide_fade_seconds = 12 } # 화면\r\n[debug]\npanel = true\n",
+            ),
         ),
         (
             "ui = {} # 화면\r\n[debug]\npanel = true\n",
-            "ui = {font_family = \"Malgun Gothic\", font_size = 21} # 화면\r\n[debug]\npanel = true\n",
+            concat!(
+                "ui = {font_family = \"Malgun Gothic\", font_size = 21, ",
+                "guide_fade = true, guide_fade_seconds = 12} # 화면\r\n[debug]\npanel = true\n",
+            ),
         ),
     ] {
         fs::write(&file, before).unwrap();
@@ -398,6 +452,22 @@ fn save_ui_rejects_invalid_font_size_without_creating_or_replacing_settings() {
         assert_eq!(fs::read(&existing).unwrap(), before);
         assert!(save_ui(&missing, &ui).is_err(), "font size {font_size}");
         assert!(!missing.try_exists().unwrap());
+    }
+}
+
+#[test]
+fn save_ui_rejects_invalid_guide_fade_seconds_without_replacing_settings() {
+    let dir = TestDir::new("invalid-fade-seconds");
+    let file = dir.file();
+    let before = b"[ui]\nguide_fade = false\n";
+    fs::write(&file, before).unwrap();
+    for guide_fade_seconds in [0, 61] {
+        let ui = Ui {
+            guide_fade_seconds,
+            ..custom_ui()
+        };
+        assert!(save_ui(&file, &ui).is_err());
+        assert_eq!(fs::read(&file).unwrap(), before);
     }
 }
 

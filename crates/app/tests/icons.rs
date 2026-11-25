@@ -58,6 +58,7 @@ fn installed_game_font_precedes_pack_and_custom_choice_is_independent() {
     let custom = Ui {
         font_family: "Custom".into(),
         font_size: 28,
+        ..ui
     };
     let theme = resolve_theme(&custom, &dir, &["Custom".into()], |_| false);
     assert_eq!(theme.font_family.as_ref(), "Custom");

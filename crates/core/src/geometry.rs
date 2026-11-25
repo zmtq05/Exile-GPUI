@@ -19,6 +19,12 @@ impl PhysicalRect {
             y: (self.y as i64 + (self.height / 2) as i64) as i32,
         }
     }
+
+    pub fn contains(&self, point: PhysicalPoint) -> bool {
+        let x = i64::from(point.x) - i64::from(self.x);
+        let y = i64::from(point.y) - i64::from(self.y);
+        (0..i64::from(self.width)).contains(&x) && (0..i64::from(self.height)).contains(&y)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

@@ -21,6 +21,7 @@ use exile_core::{
         Guide,
         sources::{SourceDirs, keep_copy, load_guide, reset_act, stale_copies},
     },
+    guide_fade::GuideFade,
     http_identity,
     input::{Action, ActionKey, ActionPhase, Mode, OmniProfile, build_tables},
     log::LogEvent,
@@ -59,7 +60,7 @@ use crate::{
     paste::{PasteRequest, PasteWorker, Win32Backend},
     pobbin,
     save_queue::{SaveQueue, SaveTracker},
-    session::{NoticeAction, NoticeLevel, Session, UiNotice},
+    session::{DisplayedStep, NoticeAction, NoticeLevel, Session, UiNotice},
     slots::{ImportTarget, ImportToken, ImportedPob, SlotBank},
     tray::{Tray, TrayCommand},
     ui::acquire_popup::{AcquireWindow, Input as AcquireInput, PopupPosition},
@@ -152,6 +153,7 @@ fn restore_startup_session(
         RuntimeAppState {
             saved: app_state,
             guide_open: true,
+            guide_fade: GuideFadeWatch::default(),
             debug_open: settings.debug.panel,
             tray_calibration: false,
         },
@@ -343,8 +345,66 @@ fn copy_notice_pump(
 struct RuntimeAppState {
     saved: Loaded<AppState>,
     guide_open: bool,
+    guide_fade: GuideFadeWatch,
     debug_open: bool,
     tray_calibration: bool,
+}
+
+#[derive(Default)]
+struct GuideFadeWatch {
+    fade: GuideFade,
+    page: Option<(u64, u8, DisplayedStep)>,
+    cursor: Option<(Instant, bool)>,
+}
+
+impl GuideFadeWatch {
+    fn update(
+        &mut self,
+        now: Instant,
+        timeout: Option<Duration>,
+        session: &Session,
+        placement: Option<PhysicalRect>,
+        hold: bool,
+    ) -> (bool, Option<Instant>) {
+        if timeout.is_none() {
+            self.cursor = None;
+            self.page = None;
+            return self.fade.update(now, timeout, false, false);
+        }
+
+        let (next_cursor_check, cursor_inside) = match self.cursor {
+            Some((next, inside)) if now < next => (next, inside),
+            _ => {
+                let next = now + Duration::from_millis(100);
+                let inside = cursor_physical()
+                    .zip(placement)
+                    .is_some_and(|(cursor, rect)| rect.contains(cursor));
+                self.cursor = Some((next, inside));
+                (next, inside)
+            }
+        };
+
+        // 숨겨진 가이드도 그리기와 별개로 실제 페이지가 바뀌었는지 판정한다.
+        let previous = self.page.as_ref();
+        let generation = session.guide_page_generation();
+        let page_changed = if previous.is_some_and(|(old, _, _)| *old == generation) {
+            false
+        } else {
+            let slot = session.active_slot();
+            let page = session.displayed();
+            let changed = previous
+                .is_some_and(|(_, old_slot, old_page)| *old_slot != slot || *old_page != page);
+            self.page = Some((generation, slot, page));
+            changed
+        };
+
+        let hold = hold || cursor_inside || session.in_town();
+        let (visible, deadline) = self.fade.update(now, timeout, hold, page_changed);
+        let next = deadline.map_or(next_cursor_check, |deadline| {
+            deadline.min(next_cursor_check)
+        });
+        (visible, Some(next))
+    }
 }
 
 impl RuntimeAppState {
@@ -369,6 +429,7 @@ impl RuntimeAppState {
                 if action.key == ActionKey::ToggleGuide {
                     if action.phase == ActionPhase::Press {
                         self.guide_open = !self.guide_open;
+                        self.guide_fade = GuideFadeWatch::default();
                     }
                     continue;
                 }
@@ -822,6 +883,7 @@ struct Windows {
     hwnds: [Hwnd; 5],
     notices: NoticeWindows,
     guide_height: u32,
+    guide_placement: Option<PhysicalRect>,
     debug_height: u32,
     /// Physical size of the guide selector for its current rows and font size.
     select_size: (u32, u32),
@@ -835,14 +897,18 @@ impl Windows {
             _ => panel_rect(state, client, index, self.guide_height, self.debug_height),
         }
     }
-    fn place(&self, cx: &mut App, state: &AppState, client: PhysicalRect, panels: &[usize]) {
+    fn place(&mut self, cx: &mut App, state: &AppState, client: PhysicalRect, panels: &[usize]) {
         for &index in panels {
-            request_place(cx, self.hwnds[index], self.rect(state, client, index));
+            let rect = self.rect(state, client, index);
+            if index == 0 {
+                self.guide_placement = Some(rect);
+            }
+            request_place(cx, self.hwnds[index], rect);
         }
     }
     // cx.spawn 전경 작업에서만 호출한다. hide가 줄인 크기를 표시 전에 복원한다.
     // 배치는 물리 픽셀이므로 DPI 배율을 다시 곱하지 않는다.
-    fn show_panel(&self, index: usize, state: &AppState, client: PhysicalRect, _scale: f32) {
+    fn show_panel(&mut self, index: usize, state: &AppState, client: PhysicalRect, _scale: f32) {
         let rect = match index {
             2 => self.menu_rect,
             3 => client,
@@ -851,6 +917,9 @@ impl Windows {
         window::place(self.hwnds[index], rect);
         window::flush_deferred();
         window::show(self.hwnds[index]);
+        if index == 0 {
+            self.guide_placement = Some(rect);
+        }
     }
 
     // 호출자는 반드시 cx.spawn 전경 작업이며 App 대여 밖이어야 한다.
@@ -1702,6 +1771,7 @@ fn start(
         notices: NoticeWindows::default(),
         select_size: guide_select::physical_size(14, 1),
         guide_height: initial.height,
+        guide_placement: None,
         debug_height: initial.height,
         menu_rect: initial,
     };
@@ -1861,6 +1931,7 @@ fn start(
             };
             let previous_guide_height = windows.guide_height;
             let previous_debug_height = windows.debug_height;
+            let mut guide_client_changed = false;
             if let Some(current) = attached.as_ref().filter(|current| current.hook.is_none()) {
                 let foreground = game::foreground_pid() == Some(current.game.pid);
                 let changed = model.update(cx, |model, cx| {
@@ -2067,6 +2138,8 @@ fn start(
                     app_state.tray_calibration = false;
                     windows.notices.hide();
                     shown = [false; 6];
+                    windows.guide_placement = None;
+                    app_state.guide_fade = GuideFadeWatch::default();
                     worker.set_foreground(false);
                     worker.set_target(None);
                     if menu_state.capture.pending_id().is_some() {
@@ -2122,7 +2195,8 @@ fn start(
                                 cx.update(|cx| request_place(cx, calibrate_hwnd, rect));
                             }
                         }
-                        cx.update(|cx| windows.place(cx, &app_state.saved.value, rect, &[0, 1, 4]));
+                        cx.update(|cx| windows.place(cx, &app_state.saved.value, rect, &[1, 4]));
+                        guide_client_changed = true;
                         current.rect = rect;
                         current.scale = scale;
                         log::info!("game placement rect={rect:?} scale={scale}");
@@ -2748,12 +2822,13 @@ fn start(
                                             current.rect = rect.expect("검사한 클라이언트 사각형");
                                             current.scale =
                                                 captured.as_ref().expect("검사한 캡처 맥락").scale;
+                                            guide_client_changed = true;
                                             cx.update(|cx| {
                                                 windows.place(
                                                     cx,
                                                     &app_state.saved.value,
                                                     current.rect,
-                                                    &[0, 1, 4],
+                                                    &[1, 4],
                                                 )
                                             });
                                             calibrate.update(cx, |view, cx| {
@@ -2985,17 +3060,42 @@ fn start(
             }
             // 표시/숨김은 이 전경 작업 하나에서만, await 없이 순서대로 적용한다.
             // 이벤트별 작업을 만들지 않아 오래된 표시 요청이 최신 전경 상태를 덮지 않는다.
-            let (foreground, active_slot) = model.read_with(cx, |model, _| {
-                (model.debug.game_foreground, model.session.active_slot())
-            });
+            let fade_timeout = if attached.is_some() && app_state.guide_open {
+                settings_wiring.settings.read_with(cx, |settings, _| {
+                    let ui = settings.ui();
+                    ui.guide_fade
+                        .then(|| Duration::from_secs(u64::from(ui.guide_fade_seconds)))
+                })
+            } else {
+                None
+            };
+            let menu_open = menu_state.open.is_some();
+            let slots_open = slots.borrow().is_open();
+            let popup_open = paste_state.popup.is_some() && acquire_window.is_some();
+            let (foreground, active_slot, fade_visible, next_fade_check) =
+                model.read_with(cx, |model, _| {
+                    let foreground = model.debug.game_foreground;
+                    let placement = windows.guide_placement;
+                    let hold = menu_open || slots_open || popup_open
+                        // 게임이 배경에서 연결되어 첫 배치도 못 한 가이드를 미리 숨기지 않는다.
+                        || (placement.is_none() && !foreground);
+                    let (visible, next) = app_state.guide_fade.update(
+                        Instant::now(),
+                        fade_timeout,
+                        &model.session,
+                        placement,
+                        hold,
+                    );
+                    (foreground, model.session.active_slot(), visible, next)
+                });
             let desired = panel_visibility(
                 attached.is_some(),
                 foreground,
-                app_state.guide_open,
+                app_state.guide_open && fade_visible,
                 app_state.debug_open,
-                menu_state.open.is_some(),
+                menu_open,
                 calibration_context.is_some(),
-                slots.borrow().is_open(),
+                slots_open,
                 paste_state.popup.is_some()
                     && attached
                         .as_ref()
@@ -3058,7 +3158,7 @@ fn start(
             }
             if desired[0]
                 && shown[0]
-                && previous_guide_height != windows.guide_height
+                && (guide_client_changed || previous_guide_height != windows.guide_height)
                 && let Some(current) = &attached
             {
                 cx.update(|cx| windows.place(cx, &app_state.saved.value, current.rect, &[0]));
@@ -3122,6 +3222,9 @@ fn start(
                 delay = delay.min(next_stats.saturating_duration_since(Instant::now()));
             }
             if let Some(deadline) = windows.notices.deadline() {
+                delay = delay.min(deadline.saturating_duration_since(Instant::now()));
+            }
+            if let Some(deadline) = next_fade_check {
                 delay = delay.min(deadline.saturating_duration_since(Instant::now()));
             }
             // 캡처 결과와 타이머를 함께 기다린다. GPU 작업 자체를 전경에서 기다리지 않는다.
@@ -3575,6 +3678,7 @@ mod tests {
                     notices: vec![],
                 },
                 guide_open: true,
+                guide_fade: GuideFadeWatch::default(),
                 debug_open: false,
                 tray_calibration: false,
             };
@@ -3634,6 +3738,7 @@ mod tests {
                 notices: Vec::new(),
             },
             guide_open: true,
+            guide_fade: GuideFadeWatch::default(),
             debug_open: false,
             tray_calibration: false,
         };
@@ -3904,6 +4009,7 @@ mod tests {
                 notices: Vec::new(),
             },
             guide_open: true,
+            guide_fade: GuideFadeWatch::default(),
             debug_open: false,
             tray_calibration: false,
         };
