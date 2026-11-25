@@ -470,6 +470,19 @@ impl Session {
         Ok(())
     }
 
+    pub fn set_tree_stage(&mut self, stage: u32) -> Result<(), UiNotice> {
+        let runtime = self.bank.current_mut();
+        if !runtime.writable {
+            return Err(read_only());
+        }
+        if runtime.state.tree_stage != stage {
+            // 표시 단계만 바뀐다. 슬롯·PoB 세대를 올리거나 가져오기를 취소하지 않는다.
+            runtime.state.tree_stage = stage;
+            runtime.dirty = true;
+        }
+        Ok(())
+    }
+
     pub fn set_gem_choice(
         &mut self,
         gem: &GemId,
@@ -1087,5 +1100,53 @@ impl EditUndo<'_> {
             Self::Removed { index, gem } => state.acquired.insert(index, gem),
             Self::Unchanged => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use exile_core::{
+        guide::{guide_files_in, read_guide_files},
+        state::Loaded,
+    };
+    use std::path::Path;
+
+    #[test]
+    fn set_tree_stage_saves_and_rejects_read_only() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
+        let pack = Arc::new(DataPack::load(&root.join("datapack-mini")).unwrap());
+        let guide = read_guide_files(&guide_files_in(&root.join("guide/valid"))).unwrap();
+        let make_session = |writable| {
+            let slots = BTreeMap::from([(
+                1,
+                Loaded {
+                    value: SlotState::default(),
+                    writable,
+                    notices: Vec::new(),
+                },
+            )]);
+            let bank = SlotBank::new(slots, 1, &pack, &guide).unwrap();
+            Session::new(pack.clone(), guide.clone(), bank, &Settings::default()).unwrap()
+        };
+
+        let mut writable = make_session(true);
+        writable.take_slot_saves();
+        writable.set_tree_stage(3).unwrap();
+        let saves = writable.take_slot_saves();
+        assert_eq!(saves.len(), 1);
+        assert_eq!(saves[0].slot, 1);
+        let expected = SlotState {
+            tree_stage: 3,
+            ..writable.active_state().clone()
+        };
+        assert_eq!(saves[0].bytes, exile_core::state::to_json_bytes(&expected));
+        writable.set_tree_stage(3).unwrap();
+        assert!(writable.take_slot_saves().is_empty());
+
+        let mut read_only = make_session(false);
+        assert!(read_only.set_tree_stage(3).is_err());
+        assert_eq!(read_only.active_state().tree_stage, 0);
+        assert!(read_only.take_slot_saves().is_empty());
     }
 }

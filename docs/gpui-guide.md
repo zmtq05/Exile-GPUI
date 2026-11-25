@@ -44,6 +44,8 @@ GPUI·창·입력을 바꿀 때 먼저 열어 볼 현재 구현의 색인이다.
 | 게임 전경의 키·검색·붙여넣기·네 창 토글·획득함 숫자·트리 입력 | `app.rs`: `hook_pump`, `next_menu_input`, `settings_input`. [`omni.rs`](../crates/app/src/omni.rs): `MenuState`, `Purchase`. [`ui/search_menu.rs`](../crates/app/src/ui/search_menu.rs), [`ui/acquire_popup.rs`](../crates/app/src/ui/acquire_popup.rs). [`paste.rs`](../crates/app/src/paste.rs): `PasteWorker` | [`core/input/bindings.rs`](../crates/core/src/input/bindings.rs): `build_tables`의 트리 대응표. [`core/input/machine.rs`](../crates/core/src/input/machine.rs): `ActionPhase::Pending`, [`platform/hook/dispatch.rs`](../crates/platform/src/hook/dispatch.rs): `Dispatcher`의 omni 누름 알림. [`platform/hook/thread.rs`](../crates/platform/src/hook/thread.rs): `HookHandle::set_mode`, 훅의 `ModeEnded`. [`platform/hook/wheel.rs`](../crates/platform/src/hook/wheel.rs): `TreeMouse`, `MouseEvent::Button` | §4.5, §4.7 |
 | omni 복사·화면 감지·누름 판정 합류 | `app.rs`: `hook_pump`, `route_omni_press`, 전경 조정 작업. [`omni.rs`](../crates/app/src/omni.rs): `OmniJoin`, `decide`, `hold_after`. 요청 번호·전경 세대를 대조하고 화면 결과는 확정할 때 현재 맥락을 확인한다. [`capture_worker.rs`](../crates/app/src/capture_worker.rs): `CaptureJob::Detect`. | [`platform/hook/dispatch.rs`](../crates/platform/src/hook/dispatch.rs): `HookEvent::Action { action, at }`의 훅 시각. [`core/item_text.rs`](../crates/core/src/item_text.rs): `parse`. [`core/gem_links.rs`](../crates/core/src/gem_links.rs): `links_for` | §4.5, §4.7 |
 | 젬 링크 창 | [`ui/gem_links.rs`](../crates/app/src/ui/gem_links.rs): `GemLinksView`, `GemLinksWindow`. 획득함 팝업과 같이 `open_hidden_overlay`로 열고 전경 조정 작업이 배치·표시·제거한다. `overlay.rs`: `gem_links_rect` | `platform/window.rs`: `WindowMode::Passive`(클릭 통과) | §4.1–4.2, §4.4 |
+| 트리 도식 창 | [`ui/tree_view.rs`](../crates/app/src/ui/tree_view.rs): `TreeOverlay`, `TreeScreen`. `app.rs`: omni의 `MenuEffect::Tree`와 전경 조정 작업. [`tree_cache.rs`](../crates/app/src/tree_cache.rs): `TreeCache`(백그라운드 읽기, 요청 토큰과 전경 세대 검사 뒤 적용). `session.rs`: `Session::set_tree_stage` | `platform/window.rs`: `WindowMode::Passive`. `core/tree`: 데이터·비교·배치 | §4.2, §4.5, §4.7, §4.13 |
+| 트리 도식 위치 저장 | `overlay.rs`: `tree_rect`, `tree_drag_rect`. `app.rs`: `RuntimeAppState::save_tree_rect`, `SaveQueue` | `platform/mouse_pos.rs`: `cursor_physical`. `AppState.window_rects["tree"]`(물리 픽셀) | §4.2, §4.5, §4.13 |
 | 게임 Ctrl+C 복사·조건부 복원 | [`paste.rs`](../crates/app/src/paste.rs): `PasteWorker::copy`, `PasteOutcome::Copied`. 검색 붙여넣기와 같은 상주 작업자·대기열에서 처리한다. | [`platform/send.rs`](../crates/platform/src/send.rs): `copy_steps`, `run_copy`. [`platform/clipboard.rs`](../crates/platform/src/clipboard.rs): `Saved::capture_with_sequence`, `read_text_with_sequence`, `restore_if_sequence`. 저장 뒤 번호가 바뀌면 송신하지 않고, 읽은 뒤 바뀌면 복원하지 않는다. | §4.5, §4.7 |
 | 가이드·검색 목록 다시 읽기, 사본 알림 | [`watch.rs`](../crates/app/src/watch.rs): 읽기·검사. `app.rs`의 `watch_pump`: 가이드는 `Session`에 적용하고, 검색 목록은 `MenuInput::SearchReloaded`로 보내 메뉴·붙여넣기 상태를 정리한 뒤 교체한다. `copy_notice_pump`: `MenuInput::CopyNotices` → `NoticeWindows` 선택 알림, 버튼은 `ChoiceClick` → `MenuInput::NoticeChoice` | — | §4.7–4.8 |
 | 멈춘 화면의 캡처·선택·저장 | `app.rs`: `start_calibration`. [`capture_worker.rs`](../crates/app/src/capture_worker.rs), [`ui/calibrate.rs`](../crates/app/src/ui/calibrate.rs), [`calibration_store.rs`](../crates/app/src/calibration_store.rs) | [`core/geometry.rs`](../crates/core/src/geometry.rs): 좌표 변환 | §4.10 |
@@ -199,6 +201,12 @@ UI 개편에서 아래를 없앴다. 계획·옛 보고서·Phase 4 기록에 �
 - **권장 — 숨은 동안의 배치는 다시 보일 때:** 클라이언트 사각형이 바뀌어도 숨은 창은 배치하지 않고, 다시 보일 때 `Windows::show_panel`이 현재 사각형으로 복원한다. 보이는 동안 바뀌었다면 표시 조정 뒤 다시 배치한다.
 - **피할 것:** 사용자가 닫은 상태와 자동 숨김 상태를 한 값으로 합치지 않는다(`guide_open`과 `fade_visible`을 따로 두고 표시를 정할 때만 둘 다 본다). 화면과 무관한 설정 값이 바뀔 때 `cx.refresh_windows()`를 부르지 않는다(`UiSettings::apply`는 글꼴·글자 크기가 바뀔 때만 부른다).
 - **검증:** 순수 상태 기계의 단위 시험과 설정 시험은 판정 규칙만 다룬다. 실제 숨김·재표시·유지 조건은 [게임 안 점검표](ingame-checklist.md#가이드)의 가이드-8~11과 설정-7에서 본다.
+
+### 4.13 경로 그리기와 클릭 통과 트리 도식
+
+- **API 확인:** 고정 Zed의 [`canvas`][tree-canvas]는 `pub fn canvas<T>(prepaint: impl 'static + FnOnce(Bounds<Pixels>, &mut Window, &mut App) -> T, paint: impl 'static + FnOnce(Bounds<Pixels>, T, &mut Window, &mut App)) -> Canvas<T>`다. [`PathBuilder`][tree-builder]는 `stroke(width: Pixels) -> Self`, `fill() -> Self`, `move_to(&mut self, to: Point<Pixels>)`, `line_to(&mut self, to: Point<Pixels>)`, [`arc_to(&mut self, radii: Point<Pixels>, x_rotation: Pixels, large_arc: bool, sweep: bool, to: Point<Pixels>)`][tree-arc], [`build(self) -> Result<Path, Error>`][path-build]를 제공한다. [`Window::paint_path`][tree-paint]의 `pub fn paint_path(&mut self, path: Path, color: impl Into<Background>)`는 paint 단계에서만 부른다.
+- **권장:** 트리 좌표와 연결을 상태가 바뀔 때 준비하고, 캔버스 bounds의 논리 픽셀에 맞춰 선을 먼저, 노드 원을 나중에 그린다. 캔버스는 GPUI 입력을 받지 않는다. 물리 커서 샘플링과 위치 적용은 단일 전경 조정 작업에서 하고, 배치·숨김·표시 중에는 `App`을 대여하지 않는다. 훅 모드는 첫 표시 뒤 켠다.
+- **검증:** 순수 시험은 노드 집합과 물리 사각형을 다룬다. 실제 렌더링·클릭 통과·끌기·게임 전경과 입력 복귀는 [미검증]이다.
 
 ## 5. GPUI와 컴포넌트 라이브러리의 경계
 
@@ -366,3 +374,7 @@ UI 개편에서 아래를 없앴다. 계획·옛 보고서·Phase 4 기록에 �
 [win-resize]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui_windows/src/events.rs#L271-L274
 [keystroke-parse]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui/src/platform/keystroke.rs#L120
 [draw-roots]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui/src/window.rs#L3884-L3889
+[tree-canvas]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui/src/elements/canvas.rs#L10-L13
+[tree-builder]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui/src/path_builder.rs#L124-L174
+[tree-arc]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui/src/path_builder.rs#L195-L210
+[tree-paint]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui/src/window.rs#L5238-L5254

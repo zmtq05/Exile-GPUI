@@ -12,5 +12,6 @@ pub mod save_queue;
 pub mod session;
 pub mod slots;
 pub mod tray;
+mod tree_cache;
 pub mod ui;
 pub mod watch;

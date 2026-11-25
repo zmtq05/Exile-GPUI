@@ -34,7 +34,7 @@ use exile_core::{
 use exile_platform::{
     Hwnd, clipboard, elevation,
     game::{self, Game},
-    hook::{GameTarget, HookEvent, HookHandle, HookThread, tick_ms},
+    hook::{GameTarget, HookEvent, HookHandle, HookThread, MouseEvent, tick_ms},
     instance::{message_box, open_folder, single_instance},
     log_reader::{LogMessage, LogReader, LogReaderHandle},
     mouse_pos::cursor_physical,
@@ -62,6 +62,7 @@ use crate::{
     session::{DisplayedStep, NoticeAction, NoticeLevel, Session, UiNotice},
     slots::{ImportTarget, ImportToken, ImportedPob, SlotBank},
     tray::{Tray, TrayCommand},
+    tree_cache::TreeLoaded,
     ui::acquire_popup::{AcquireWindow, Input as AcquireInput, PopupPosition},
     ui::calibrate::{CalibrateEvent, CalibrateView, validate_context},
     ui::character_settings::{CharacterEvent, CharacterSettings},
@@ -70,6 +71,7 @@ use crate::{
     ui::search_menu::{MENU_WIDTH, SearchMenu, SearchMenuEvent, rows_for, window_height},
     ui::settings_window::{SettingsEvent, SettingsWindow, UiSettings},
     ui::toast::{ChoiceClick, NoticeWindows, PublishedNotice},
+    ui::tree_view::{TreeOverlay, TreeTarget},
     ui::{DebugPanel, DebugState, GuidePanel, SessionModel, theme},
     ui::{debug_panel::DebugPanelEvent, fonts, guide_panel::GuidePanelEvent, icon_set::IconSet},
     watch::{self, WatchConfig, WatchResult, Watcher, diagnostics_text},
@@ -465,6 +467,23 @@ impl RuntimeAppState {
             hook.set_debug(self.debug_open);
         }
         self.debug_open
+    }
+
+    fn save_tree_rect(
+        &mut self,
+        rect: PhysicalRect,
+        active_slot: u8,
+        file: &Path,
+        queue: Option<&SaveQueue>,
+    ) -> Option<u64> {
+        self.saved
+            .value
+            .window_rects
+            .insert("tree".into(), rect.into());
+        self.saved.value.active_slot = active_slot;
+        queue
+            .filter(|_| self.saved.writable)
+            .map(|queue| queue.request(file.to_owned(), to_json_bytes(&self.saved.value)))
     }
 
     fn enqueue_shutdown(
@@ -1062,6 +1081,18 @@ impl Attached {
         game::foreground_pid() == Some(self.game.pid) && game::is_alive(&self.game)
     }
 
+    fn tree_target(&self, state: &AppState, generation: u64) -> Option<TreeTarget<'_>> {
+        let hook = self.hook.as_deref()?;
+        self.in_foreground().then(|| TreeTarget {
+            hook,
+            pid: self.game.pid,
+            client: self.rect,
+            scale: self.scale,
+            generation,
+            saved: state.window_rects.get("tree").cloned().map(Into::into),
+        })
+    }
+
     fn request_stop(&self) {
         if let Some(hook) = &self.hook {
             hook.request_stop();
@@ -1109,6 +1140,7 @@ enum MenuInput {
         id: u64,
         result: CaptureResult,
     },
+    TreeLoaded(TreeLoaded),
     Paste(PasteOutcome),
     Omni(OmniInput),
     OmniDeadline,
@@ -1395,7 +1427,7 @@ impl SettingsHost for NativeSettings<'_> {
 }
 
 fn reset_wheel(hook: Option<&HookHandle>) {
-    if let Some(hook) = hook {
+    if let Some(hook) = hook.filter(|hook| hook.mode() == Mode::Wheel) {
         hook.set_mode(Mode::Default);
     }
 }
@@ -2045,6 +2077,10 @@ fn start(
         let _slot_subscription = slot_subscription;
         let mut acquire_window: Option<AcquireWindow> = None;
         let mut gem_links_window: Option<GemLinksWindow> = None;
+        let tree_tx = menu_tx.clone();
+        let mut tree = TreeOverlay::new(move |data| {
+            let _ = tree_tx.try_send(MenuInput::TreeLoaded(data));
+        });
         let mut ready_menu = None;
         let omni_long_ms = settings.timing.omni_long_press_ms;
         let app_file = dirs.state.join("app.json");
@@ -2166,6 +2202,7 @@ fn start(
                 if let Some(popup) = gem_links_window.take() {
                     popup.close(cx);
                 }
+                tree.close(cx, attached.as_ref().and_then(|a| a.hook.as_deref()));
                 windows.notices.close(cx);
                 let mut host = NativeSettings {
                     cx,
@@ -2310,6 +2347,7 @@ fn start(
                     if let Some(popup) = gem_links_window.take() {
                         popup.close(cx);
                     }
+                    tree.close(cx, current.hook.as_deref());
                     reset_wheel(current.hook.as_deref());
                     model.update(cx, |model, cx| {
                         slots.borrow_mut().close(&mut model.session);
@@ -2506,6 +2544,7 @@ fn start(
                     model.session.view_generation()
                 });
                 if menu_state.sync_view_generation(&mut paste_state, generation) {
+                    tree.close(cx, hook);
                     reset_wheel(hook);
                     if let Some(popup) = gem_links_window.take() {
                         popup.close(cx);
@@ -2569,6 +2608,7 @@ fn start(
                 }) {
                     worker.set_foreground(false);
                     worker.set_foreground(model.read_with(cx, |m, _| m.debug.game_foreground));
+                    tree.close(cx, hook);
                     reset_wheel(hook);
                     if let Some(popup) = gem_links_window.take() {
                         popup.close(cx);
@@ -2674,6 +2714,7 @@ fn start(
                         event: HookEvent::Foreground(false),
                         ..
                     } => {
+                        tree.close(cx, hook);
                         if let Some(popup) = gem_links_window.take() {
                             popup.close(cx);
                         }
@@ -2708,12 +2749,66 @@ fn start(
                         );
                         continue;
                     }
+                    MenuInput::Hook {
+                        event: HookEvent::ModeEnded(Mode::Tree),
+                        ..
+                    } => {
+                        if hook.is_none_or(|hook| hook.mode() != Mode::Tree) {
+                            tree.close(cx, hook);
+                        }
+                        continue;
+                    }
+                    MenuInput::TreeLoaded(data) => {
+                        if let Some(target) = attached.as_ref().and_then(|a| {
+                            a.tree_target(&app_state.saved.value, foreground_epoch.current())
+                        }) {
+                            if let Err(notice) = tree.loaded(cx, &model, data, &target) {
+                                windows.notices.push(notice);
+                            }
+                        } else {
+                            tree.close(cx, hook);
+                        }
+                        continue;
+                    }
+                    MenuInput::Hook {
+                        event: HookEvent::Action { action, .. },
+                        generation,
+                    } if TreeOverlay::handles(action.key) => {
+                        if tree.active()
+                            && let Some(target) = attached
+                                .as_ref()
+                                .and_then(|a| a.tree_target(&app_state.saved.value, generation))
+                            && let Err(notice) = tree.action(cx, &model, action, &target)
+                        {
+                            windows.notices.push(notice);
+                        }
+                        continue;
+                    }
+                    MenuInput::Hook {
+                        event: HookEvent::Mouse(MouseEvent::Button { button, down }),
+                        generation,
+                    } => {
+                        if foreground_epoch.accepts(generation)
+                            && let Some(current) = attached.as_ref().filter(|a| a.in_foreground())
+                            && let Some(rect) = tree.button(button, down, current.rect)
+                        {
+                            let active_slot = model.read_with(cx, |m, _| m.session.active_slot());
+                            placement_save = app_state.save_tree_rect(
+                                rect,
+                                active_slot,
+                                &app_file,
+                                queue.borrow().as_ref(),
+                            );
+                        }
+                        continue;
+                    }
                     MenuInput::Omni(input) if input.view_generation == generation => {
                         let current = attached.as_ref().expect("연결");
                         let calibrating =
                             pending_calibration.is_some() || calibration_context.is_some();
                         let selector_open = slots.borrow().is_open();
                         if matches!(input.phase, ActionPhase::Press | ActionPhase::Pending) {
+                            tree.close(cx, hook);
                             let fallback =
                                 model.read_with(cx, |model, _| omni_fallback(&model.session));
                             route_omni_press(
@@ -3226,6 +3321,7 @@ fn start(
                 };
                 match effect {
                     MenuEffect::Open(request) => {
+                        tree.close(cx, hook);
                         let current = attached.as_ref().expect("연결");
                         let context = if request == omni::MenuRequest::CalibrationTargets {
                             refresh_targets = false;
@@ -3286,10 +3382,34 @@ fn start(
                         }
                     }
                     MenuEffect::GuideSelect => {
+                        tree.close(cx, hook);
                         slots.borrow_mut().open(&mut menu_state, &mut paste_state)
                     }
-                    // 트리 도식 창은 별도 작업에서 이 효과를 처리한다.
-                    MenuEffect::Tree => {}
+                    MenuEffect::Tree => {
+                        menu_state.open = None;
+                        paste_state.clear();
+                        paste_state.popup = None;
+                        tree.close(cx, hook);
+                        reset_wheel(hook);
+                        if std::mem::replace(&mut shown[2], false) {
+                            window::hide(menu_hwnd);
+                        }
+                        if let Some(popup) = gem_links_window.take() {
+                            popup.close(cx);
+                        }
+                        if let Some(hook) = hook {
+                            hook.set_acquire_rect(None);
+                        }
+                        if let Some(popup) = acquire_window.take() {
+                            popup.close(cx);
+                        }
+                        if let Some(target) = attached.as_ref().and_then(|a| {
+                            a.tree_target(&app_state.saved.value, foreground_epoch.current())
+                        }) && let Err(notice) = tree.open(cx, &model, &target)
+                        {
+                            windows.notices.push(notice);
+                        }
+                    }
                     MenuEffect::Notice(notice) => windows.notices.push(notice),
                     MenuEffect::Close | MenuEffect::None => {}
                 }
@@ -3474,6 +3594,18 @@ fn start(
                     gem_links_window.take().expect("열린 젬 링크 창").close(cx);
                 }
             }
+            let mut tree_shown = false;
+            if tree.active() {
+                if let Some(target) = attached
+                    .as_ref()
+                    .filter(|_| foreground)
+                    .and_then(|a| a.tree_target(&app_state.saved.value, foreground_epoch.current()))
+                {
+                    tree_shown = tree.sync(&target);
+                } else {
+                    tree.close(cx, attached.as_ref().and_then(|a| a.hook.as_deref()));
+                }
+            }
             let notice_target = attached
                 .as_ref()
                 .filter(|_| foreground)
@@ -3481,7 +3613,7 @@ fn start(
             windows.notices.sync(
                 cx,
                 notice_target,
-                raise_notices || gem_links_shown,
+                raise_notices || gem_links_shown || tree_shown,
                 &on_choice,
             );
             if app_state.debug_open && now >= next_stats {
@@ -3504,6 +3636,9 @@ fn start(
                 Duration::from_millis(100).min(deadline.saturating_duration_since(Instant::now()));
             if acquire_window.as_ref().is_some_and(AcquireWindow::dragging) {
                 delay = delay.min(Duration::from_millis(12));
+            }
+            if let Some(drag_delay) = tree.drag_delay() {
+                delay = delay.min(drag_delay);
             }
             if app_state.debug_open && attached.is_some() {
                 delay = delay.min(next_stats.saturating_duration_since(Instant::now()));

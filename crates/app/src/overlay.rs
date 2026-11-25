@@ -4,7 +4,7 @@
 use std::cell::Cell;
 
 use anyhow::{Result, bail};
-use exile_core::geometry::{PhysicalRect, clamp_into, to_logical};
+use exile_core::geometry::{PhysicalPoint, PhysicalRect, clamp_into, to_logical};
 use exile_platform::window::{self, WindowMode};
 use exile_platform::{Hwnd, capture};
 use gpui::{
@@ -62,6 +62,43 @@ pub fn gem_links_rect(client: PhysicalRect, content_height: u32) -> PhysicalRect
         width,
         height,
     }
+}
+
+/// 트리 도식은 저장한 사각형을 우선하고, 없으면 클라이언트 가운데에 둔다.
+pub fn tree_rect(client: PhysicalRect, saved: Option<PhysicalRect>) -> PhysicalRect {
+    let rect = saved.unwrap_or_else(|| {
+        let width = 1024.min(client.width);
+        let height = 768.min(client.height);
+        PhysicalRect {
+            x: client.x.saturating_add_unsigned((client.width - width) / 2),
+            y: client
+                .y
+                .saturating_add_unsigned((client.height - height) / 2),
+            width,
+            height,
+        }
+    });
+    clamp_into(rect, client)
+}
+
+pub(crate) fn tree_drag_rect(
+    client: PhysicalRect,
+    rect: PhysicalRect,
+    start: PhysicalPoint,
+    cursor: PhysicalPoint,
+) -> PhysicalRect {
+    let offset = |origin, start, cursor| {
+        (i64::from(origin) + i64::from(cursor) - i64::from(start))
+            .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+    };
+    clamp_into(
+        PhysicalRect {
+            x: offset(rect.x, start.x, cursor.x),
+            y: offset(rect.y, start.y, cursor.y),
+            ..rect
+        },
+        client,
+    )
 }
 
 /// 설정 창의 초안 크기(물리 px, 설계 §5.11).
@@ -252,6 +289,90 @@ fn schedule_flush(cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tree_rect_default_is_centered_and_capped() {
+        let client = PhysicalRect {
+            x: -3840,
+            y: 20,
+            width: 3840,
+            height: 2160,
+        };
+        assert_eq!(
+            tree_rect(client, None),
+            PhysicalRect {
+                x: -2432,
+                y: 716,
+                width: 1024,
+                height: 768
+            }
+        );
+        let small = PhysicalRect {
+            width: 800,
+            height: 600,
+            ..client
+        };
+        assert_eq!(tree_rect(small, None), small);
+    }
+
+    #[test]
+    fn tree_rect_saved_wins_and_is_clamped() {
+        let client = PhysicalRect {
+            x: -1000,
+            y: 100,
+            width: 1000,
+            height: 800,
+        };
+        let saved = PhysicalRect {
+            x: -200,
+            y: 0,
+            width: 600,
+            height: 500,
+        };
+        assert_eq!(
+            tree_rect(client, Some(saved)),
+            PhysicalRect {
+                x: -600,
+                y: 100,
+                ..saved
+            }
+        );
+    }
+
+    #[test]
+    fn drag_offset_keeps_window_in_client() {
+        use exile_core::geometry::PhysicalPoint;
+
+        let client = PhysicalRect {
+            x: -800,
+            y: 100,
+            width: 800,
+            height: 600,
+        };
+        let start = PhysicalRect {
+            x: -500,
+            y: 250,
+            width: 300,
+            height: 200,
+        };
+        let cursor = PhysicalPoint { x: -470, y: 270 };
+        assert_eq!(
+            tree_drag_rect(client, start, cursor, PhysicalPoint { x: -370, y: 320 }),
+            PhysicalRect {
+                x: -400,
+                y: 300,
+                ..start
+            }
+        );
+        assert_eq!(
+            tree_drag_rect(client, start, cursor, PhysicalPoint { x: 200, y: -100 }),
+            PhysicalRect {
+                x: -300,
+                y: 100,
+                ..start
+            }
+        );
+    }
 
     #[test]
     fn gem_links_rect_is_centered_and_clamped() {
