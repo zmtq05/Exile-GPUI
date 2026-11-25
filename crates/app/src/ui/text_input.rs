@@ -1,3 +1,5 @@
+// 원본: zed-industries/zed b54cc1d crates/gpui/examples/input.rs, Apache-2.0,
+// Copyright 2022 - 2025 Zed Industries, Inc. 이 저장소에서 고쳐 썼다(THIRD_PARTY_NOTICES.md).
 //! 한 줄 글자 입력 칸. 고정 GPUI의 `EntityInputHandler`(`src/input.rs`)와 `examples/input.rs`를 따른다.
 //!
 //! 글자는 플랫폼 입력 처리기(`WM_CHAR`, IME 조합·확정)로만 들어온다. 키 누름을 글자로 이어 붙이지 않는다.

@@ -1,6 +1,6 @@
 # 제3자 고지
 
-이 저장소는 아래 프로젝트의 코드를 가져와 고쳐 쓴다. 다른 코드 절(Path of Building, GPUI/Zed)은 해당 코드를 가져오는 Phase에 더한다. 데이터 고지는 데이터 팩의 `NOTICE-GGG.txt`, `NOTICE-exile-leveling.txt`에 있으며, Wiki 데이터 고지는 Phase 4에서 더한다.
+이 저장소는 아래 프로젝트의 코드를 가져와 고쳐 쓴다. Path of Building 코드 절은 해당 코드를 가져오는 Phase에 더한다. 데이터 고지는 데이터 팩의 `NOTICE-GGG.txt`, `NOTICE-exile-leveling.txt`에 있다. 팩커는 Wiki 판매 자료를 포함할 때 그 고지를 데이터 팩의 `vendor/LICENSE-vendor-data`에 두며, [README의 데이터 출처 절](README.md#데이터-출처)에도 Wiki 데이터 고지가 있다.
 
 ## exile-leveling
 
@@ -291,3 +291,18 @@ SOFTWARE.
    See the License for the specific language governing permissions and
    limitations under the License.
 ```
+
+## GPUI(Zed)
+
+*   프로젝트: <https://github.com/zed-industries/zed>
+*   커밋: 가져올 때 `b54cc1d0acc8fe3f7581721ee1195516e7581f9d`. 현재 고정 커밋 `05c93905c57a70f4177a59281dd096ddcaf4a3fd`의 같은 예제와도 대조했다.
+*   라이선스: Apache-2.0 (전문은 위 [Apache License 2.0](#apache-license-20)과 같다. 원본 `LICENSE-APACHE`, `crates/gpui/Cargo.toml`의 `license`). Zed 저장소에는 `NOTICE` 파일이 없다.
+*   저작권: Copyright 2022 - 2025 Zed Industries, Inc.
+
+가져온 파일(가져온 파일 머리 주석에 같은 출처가 있다):
+
+| 원본 | 이 저장소 |
+| --- | --- |
+| `crates/gpui/examples/input.rs` | `crates/app/src/ui/text_input.rs` |
+
+고친 곳: 한 줄 입력 칸 컴포넌트만 남겼다. `actions!`·키 바인딩 대신 `on_key_down`에서 편집 키(지우기·이동·Shift 선택·Home·End·Ctrl+A·Enter)만 처리하고 IME 조합 중에는 IME에 맡긴다. 복사·잘라내기·붙여넣기 액션은 없다. 초기값·교체·입력에서 제어 문자를 지우고, 조합이 끝난 `Enter`를 제출 이벤트로 보낸다. 색·크기는 앱 테마와 물리 픽셀 배율을 쓴다. `TextElement`의 요소 단계(배치 요청·커서/선택 사각형 계산·그리기), 마우스 선택, `EntityInputHandler`의 UTF-16 범위 변환은 원본 구조를 따른다.
