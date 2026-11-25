@@ -1,0 +1,111 @@
+use std::collections::BTreeSet;
+
+use crate::pob::TreeSpec;
+
+use super::data::{Node, NodeKind, TreeData, is_cluster};
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct TreeDiff {
+    pub keep: BTreeSet<u32>,
+    pub add: BTreeSet<u32>,
+    pub remove: BTreeSet<u32>,
+    pub missing: usize,
+}
+
+impl TreeDiff {
+    pub fn all(&self) -> BTreeSet<u32> {
+        let mut all = self.keep.clone();
+        all.extend(&self.add);
+        all.extend(&self.remove);
+        all
+    }
+}
+
+/// 본 화면의 차이. 자료에 없는 비클러스터 번호는 두 스펙에서 한 번씩만 센다.
+pub fn diff(prev: Option<&TreeSpec>, cur: &TreeSpec, data: &TreeData) -> TreeDiff {
+    compare(prev, cur, data, View::Main)
+}
+
+/// 각 전직 단계의 첫 스펙을 바로 앞 단계와 비교한다.
+pub fn ascendancy_views(specs: &[&TreeSpec], data: &TreeData) -> [Option<TreeDiff>; 4] {
+    let mut first_by_lab = [None; 4];
+    for &spec in specs {
+        if let n @ 1..=4 = lab(spec, data) {
+            first_by_lab[n as usize - 1].get_or_insert(spec);
+        }
+    }
+    std::array::from_fn(|index| {
+        let cur = first_by_lab[index]?;
+        let prev = index.checked_sub(1).and_then(|prev| first_by_lab[prev]);
+        Some(compare(prev, cur, data, View::Ascendancy))
+    })
+}
+
+/// 전직 시작점은 세되 시작점이 아닌 무료 선택지는 점수에 넣지 않는다.
+pub fn lab(spec: &TreeSpec, data: &TreeData) -> u32 {
+    let points = spec
+        .nodes
+        .iter()
+        .filter_map(|id| data.nodes.get(id))
+        .filter(|node| {
+            is_ascendancy(node)
+                && (node.is_ascendancy_start
+                    || !(node.is_multiple_choice_option || node.is_free_allocate))
+        })
+        .count();
+    (points / 2) as u32
+}
+
+fn is_ascendancy(node: &Node) -> bool {
+    node.ascendancy.is_some() && !node.is_bloodline
+}
+
+#[derive(Clone, Copy)]
+enum View {
+    Main,
+    Ascendancy,
+}
+
+impl View {
+    fn node<'a>(self, id: u32, data: &'a TreeData, missing: &mut usize) -> Option<&'a Node> {
+        if is_cluster(id, data) {
+            return None;
+        }
+        match data.nodes.get(&id) {
+            Some(node) if matches!(self, Self::Main) && node.ascendancy.is_none() => Some(node),
+            Some(node) if matches!(self, Self::Ascendancy) && is_ascendancy(node) => Some(node),
+            None if matches!(self, Self::Main) => {
+                *missing += 1;
+                None
+            }
+            _ => None,
+        }
+    }
+}
+
+fn compare(prev: Option<&TreeSpec>, cur: &TreeSpec, data: &TreeData, view: View) -> TreeDiff {
+    let mut result = TreeDiff::default();
+    for &id in &cur.nodes {
+        let Some(node) = view.node(id, data, &mut result.missing) else {
+            continue;
+        };
+        let unchanged = prev.is_some_and(|prev| {
+            prev.nodes.contains(&id)
+                && (node.kind != NodeKind::Mastery
+                    || prev.mastery_effects.get(&id) == cur.mastery_effects.get(&id))
+        });
+        if unchanged {
+            result.keep.insert(id);
+        } else {
+            result.add.insert(id);
+        }
+    }
+    if let Some(prev) = prev {
+        for &id in prev.nodes.difference(&cur.nodes) {
+            if view.node(id, data, &mut result.missing).is_some() {
+                result.remove.insert(id);
+            }
+        }
+    }
+    result
+}
