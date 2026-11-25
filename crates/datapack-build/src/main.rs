@@ -5,7 +5,7 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 use datapack_build::{
-    anonymize, assets, check, config, convert_route, exceptions, pack, replay, tables, wiki,
+    anonymize, assets, check, config, convert_route, exceptions, pack, replay, tables, tree, wiki,
 };
 
 #[derive(Debug, Parser)]
@@ -32,9 +32,11 @@ enum Command {
     Assets,
     /// Wiki Cargo를 순차 수집해 상인 판매 자료와 P0-5 보고서를 만든다.
     Wiki,
+    /// GGG 패시브 트리와 궤도 각도 자료를 staging에 넣는다.
+    Tree,
     /// 경로 JSON을 git에서 비교할 가이드 TOML로 변환한다. guide/는 건드리지 않는다.
     ConvertRoute,
-    /// 데이터 팩의 가이드를 검사한다.
+    /// 데이터 팩의 가이드와 패시브 트리 자료를 검사한다.
     Check {
         #[arg(long)]
         pack: PathBuf,
@@ -117,6 +119,12 @@ fn run(cli: Cli) -> anyhow::Result<()> {
                         report.passes_p05(),
                         "P0-5 실패: 서버 COUNT 일치·중복 0·고유 젬 95% 조건을 확인하세요"
                     );
+                }
+                Command::Tree => {
+                    let report = tree::run(&cli.build_dir, &cfg)?;
+                    for (tag, bytes) in report.tags.iter().zip(&report.bytes) {
+                        println!("트리 태그: {tag} ({bytes} 바이트)");
+                    }
                 }
                 Command::ConvertRoute => {
                     let ex = exceptions::load(&cli.repo)?;

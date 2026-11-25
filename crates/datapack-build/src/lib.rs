@@ -10,4 +10,5 @@ pub mod pack;
 pub mod replay;
 mod staging;
 pub mod tables;
+pub mod tree;
 pub mod wiki;

@@ -4,9 +4,10 @@
 
 use std::path::Path;
 
-use anyhow::bail;
+use anyhow::{Context, bail};
 use exile_core::datapack::DataPack;
 use exile_core::guide::{self, Guide, guide_files_in, read_guide_files};
+use exile_core::tree::{data::TreeData, version::resolve};
 use exile_core::{Diagnostic, DiagnosticKind, Severity};
 
 pub fn print_diagnostics(diagnostics: &[Diagnostic]) {
@@ -53,8 +54,20 @@ pub fn read_checked(pack_dir: &Path, pack: &DataPack) -> anyhow::Result<Guide> {
     Ok(guide)
 }
 
+pub(crate) fn read_trees(pack: &DataPack) -> anyhow::Result<()> {
+    if let Some(index) = &pack.tree_index {
+        for version in index.versions.keys() {
+            let tree = resolve(version, pack)?;
+            TreeData::load(&tree.path)
+                .with_context(|| format!("트리 자료 검사 실패: {}", tree.path.display()))?;
+        }
+    }
+    Ok(())
+}
+
 pub fn run(pack_dir: &Path) -> anyhow::Result<()> {
     let pack = DataPack::load(pack_dir)?;
+    read_trees(&pack)?;
     read_checked(pack_dir, &pack)?;
     Ok(())
 }

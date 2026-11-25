@@ -473,7 +473,7 @@ fn repo_config_files_load() {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let cfg = config::load(&repo).unwrap();
     assert_eq!(cfg.patch, "3.29.3.4");
-    assert_eq!(cfg.tree_tags, ["3.29.1", "3.28.0"]);
+    assert_eq!(cfg.tree_tags, ["3.30.0", "3.29.1"]);
     assert_eq!(
         cfg.exile_leveling_commit,
         "b7b2dd0ed62ae25cf55c74085fa64a1f4d7cf4ba"
