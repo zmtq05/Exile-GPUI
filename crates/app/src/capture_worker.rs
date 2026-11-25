@@ -95,11 +95,6 @@ pub struct CaptureWorker {
     worker: Option<JoinHandle<()>>,
 }
 impl CaptureWorker {
-    pub fn start(
-        source: impl CaptureSource + Send,
-    ) -> (Self, async_channel::Receiver<(u64, CaptureResult)>) {
-        Self::start_with(move || source)
-    }
     pub fn start_with<S: CaptureSource>(
         factory: impl FnOnce() -> S + Send + 'static,
     ) -> (Self, async_channel::Receiver<(u64, CaptureResult)>) {

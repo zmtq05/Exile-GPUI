@@ -18,7 +18,6 @@ fn pack() -> DataPack {
 
 fn first_set(pack: &DataPack) -> (SlotState, Pob) {
     let pob = pob::parse(include_str!("fixtures/pob/fixed_build.xml"), pack).unwrap();
-    assert_eq!(pob.active_skill_set_index(), Some(5));
     let slot = SlotState {
         skill_set_selection: vec![true, false, false, false, false, false, false, false, false],
         ..SlotState::default()

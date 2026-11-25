@@ -10,6 +10,12 @@ use std::{
     time::Duration,
 };
 
+fn start(
+    source: impl CaptureSource + Send,
+) -> (CaptureWorker, async_channel::Receiver<(u64, CaptureResult)>) {
+    CaptureWorker::start_with(move || source)
+}
+
 fn image(value: u8, width: u32, height: u32) -> Image {
     Image::new(
         width,
@@ -81,7 +87,7 @@ fn receive(rx: &mpsc::Receiver<(u64, CaptureResult)>) -> (u64, CaptureResult) {
 fn first_matching_list_wins() {
     let source = fake(vec![Ok(image(7, 17, 17)), Ok(image(7, 17, 17))]);
     let regions = source.regions.clone();
-    let (worker, rx) = CaptureWorker::start(source);
+    let (worker, rx) = start(source);
     let rx = receive_channel(rx);
     worker.submit(
         1,
@@ -101,7 +107,7 @@ fn first_matching_list_wins() {
 }
 #[test]
 fn no_match_returns_no_match() {
-    let (worker, rx) = CaptureWorker::start(fake(vec![Ok(image(8, 17, 17))]));
+    let (worker, rx) = start(fake(vec![Ok(image(8, 17, 17))]));
     let rx = receive_channel(rx);
     worker.submit(2, detect(vec![target("vendor", 7)], None));
     assert!(matches!(receive(&rx), (2, CaptureResult::NoMatch)));
@@ -109,7 +115,7 @@ fn no_match_returns_no_match() {
 }
 #[test]
 fn capture_error_reports_once_and_menu_stays_closed() {
-    let (worker, rx) = CaptureWorker::start(fake(vec![Err("게임 연결 종료".into())]));
+    let (worker, rx) = start(fake(vec![Err("게임 연결 종료".into())]));
     let rx = receive_channel(rx);
     let mut pending = CaptureState::default();
     let kind = CaptureKind::Detect(exile_core::detect::CaptureContext {
@@ -138,7 +144,7 @@ fn capture_error_reports_once_and_menu_stays_closed() {
 fn failed_capture_saved_only_when_enabled() {
     let dir = std::env::temp_dir().join(format!("exile-failed-capture-{}", std::process::id()));
     assert!(!dir.exists());
-    let (worker, rx) = CaptureWorker::start(fake(vec![Ok(image(8, 17, 17)), Ok(image(9, 17, 17))]));
+    let (worker, rx) = start(fake(vec![Ok(image(8, 17, 17)), Ok(image(9, 17, 17))]));
     let rx = receive_channel(rx);
     worker.submit(1, detect(vec![target("vendor", 7)], None));
     assert!(matches!(receive(&rx), (1, CaptureResult::NoMatch)));
@@ -161,7 +167,7 @@ fn failed_capture_saved_only_when_enabled() {
 }
 #[test]
 fn results_carry_request_id_in_order() {
-    let (worker, rx) = CaptureWorker::start(fake(vec![Ok(image(7, 17, 17)), Ok(image(8, 17, 17))]));
+    let (worker, rx) = start(fake(vec![Ok(image(7, 17, 17)), Ok(image(8, 17, 17))]));
     let rx = receive_channel(rx);
     worker.submit(19, detect(vec![target("first", 7)], None));
     worker.submit(4, detect(vec![target("second", 8)], None));
@@ -177,7 +183,7 @@ fn results_carry_request_id_in_order() {
 fn full_client_captures_source_size_once() {
     let source = fake(vec![Ok(image(5, 32, 24))]);
     let regions = source.regions.clone();
-    let (worker, rx) = CaptureWorker::start(source);
+    let (worker, rx) = start(source);
     let rx = receive_channel(rx);
     worker.submit(3, CaptureJob::FullClient);
     assert!(
@@ -199,7 +205,7 @@ fn full_client_size_error_does_not_capture() {
     let mut source = fake(vec![]);
     source.size = Err("크기 조회 실패".into());
     let regions = source.regions.clone();
-    let (worker, rx) = CaptureWorker::start(source);
+    let (worker, rx) = start(source);
     let rx = receive_channel(rx);
     worker.submit(5, CaptureJob::FullClient);
     assert!(matches!(receive(&rx), (5, CaptureResult::Error(error)) if error == "크기 조회 실패"));
@@ -256,7 +262,7 @@ fn factory_keeps_non_send_source_on_one_worker_thread() {
 fn failed_capture_saves_each_compared_region_only_after_no_match() {
     let dir = std::env::temp_dir().join(format!("exile-failed-regions-{}", std::process::id()));
     assert!(!dir.exists());
-    let (worker, rx) = CaptureWorker::start(fake(vec![
+    let (worker, rx) = start(fake(vec![
         Ok(image(8, 17, 17)),
         Ok(image(9, 17, 17)),
         Ok(image(8, 17, 17)),
@@ -305,7 +311,7 @@ fn failed_capture_saves_each_compared_region_only_after_no_match() {
 fn failed_capture_write_error_preserves_no_match() {
     let path = std::env::temp_dir().join(format!("exile-failed-unwritable-{}", std::process::id()));
     std::fs::write(&path, b"directory blocker").unwrap();
-    let (worker, rx) = CaptureWorker::start(fake(vec![Ok(image(8, 17, 17))]));
+    let (worker, rx) = start(fake(vec![Ok(image(8, 17, 17))]));
     let rx = receive_channel(rx);
     worker.submit(6, detect(vec![target("vendor", 7)], Some(path.clone())));
     assert!(matches!(receive(&rx), (6, CaptureResult::NoMatch)));
@@ -333,7 +339,7 @@ fn blocked_capture_does_not_block_submission_and_remains_serial() {
     }
     let (entered, calls) = mpsc::channel();
     let (release, gate) = mpsc::channel();
-    let (worker, rx) = CaptureWorker::start(Blocked {
+    let (worker, rx) = start(Blocked {
         entered,
         release: gate,
         calls: 0,
@@ -353,7 +359,7 @@ fn blocked_capture_does_not_block_submission_and_remains_serial() {
 }
 #[test]
 fn capture_errors_keep_worker_alive_for_later_requests() {
-    let (worker, rx) = CaptureWorker::start(fake(vec![
+    let (worker, rx) = start(fake(vec![
         Err("초기화 실패".into()),
         Err("초기화 실패".into()),
     ]));
@@ -381,7 +387,7 @@ fn empty_search_region_with_failed_saving_keeps_worker_alive() {
     }
     let dir = std::env::temp_dir().join(format!("exile-empty-region-{}", std::process::id()));
     assert!(!dir.exists());
-    let (worker, rx) = CaptureWorker::start(Regions);
+    let (worker, rx) = start(Regions);
     let rx = receive_channel(rx);
     let mut outside = target("outside", 7);
     outside.rect.x = 100;

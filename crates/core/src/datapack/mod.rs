@@ -2,7 +2,6 @@
 //! 선택적 `game/regex_ko.json`의 GemId 집합은 `DataPack::regex_ko`로 제공한다.
 
 pub mod gems;
-pub mod index;
 pub mod load;
 pub mod meta;
 pub mod names;
@@ -11,7 +10,6 @@ pub mod tree_index;
 pub mod vendor;
 
 pub use gems::{GemColor, GemEntry, Gems};
-pub use index::{Lookup, NameIndex, Table};
 pub use load::{DataPack, LoadError};
 pub use meta::{DATAPACK_FORMAT, GuideSource, Meta};
 pub use names::{AreaEntry, AscendancyEntry, NameEntry, Names, QuestEntry, is_hideout};

@@ -396,13 +396,7 @@ fn skill_set_ids_keep_document_order() {
         [6, 7, 8, 4, 5, 1, 3, 2, 9],
     );
     assert_eq!(pob.active_skill_set, Some(1));
-    assert_eq!(pob.active_skill_set_index(), Some(5));
     assert_eq!(pob.skill_sets[5].title, "Early Game");
-    let mut pob = pob;
-    pob.active_skill_set = Some(99);
-    assert_eq!(pob.active_skill_set_index(), None);
-    pob.active_skill_set = None;
-    assert_eq!(pob.active_skill_set_index(), None);
 }
 
 #[test]

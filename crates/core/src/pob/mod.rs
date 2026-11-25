@@ -26,14 +26,6 @@ pub struct Pob {
     pub warnings: Vec<PobWarning>,
 }
 
-impl Pob {
-    /// Translate PoB's active SkillSet ID to its original document position.
-    pub fn active_skill_set_index(&self) -> Option<usize> {
-        let id = self.active_skill_set?;
-        self.skill_sets.iter().position(|set| set.id == id)
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkillSet {
     pub id: u32,

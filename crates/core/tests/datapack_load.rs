@@ -1,9 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use exile_core::datapack::{
-    Classes, DataPack, GemColor, LoadError, Lookup, NameIndex, Table, VendorReward, is_hideout,
-};
+use exile_core::datapack::{Classes, DataPack, GemColor, LoadError, VendorReward, is_hideout};
 use exile_core::ids::{AreaId, GemId};
 use serde_json::{Value, json};
 
@@ -68,32 +66,6 @@ fn missing_vendor_remains_optional() {
     let t = Temp::new("missing_vendor_remains_optional");
     fs::remove_dir_all(t.0.join("vendor")).unwrap();
     assert!(DataPack::load(&t.0).unwrap().vendor.is_none());
-}
-
-#[test]
-fn lookup_by_name() {
-    let pack = DataPack::load(&fixture()).unwrap();
-    let idx = NameIndex::build(&pack.names);
-    assert_eq!(
-        idx.lookup_ko(Table::Areas, "라이온아이 초소"),
-        Lookup::One("1_1_town".into())
-    );
-    match idx.lookup_ko(Table::Gems, "위상 질주") {
-        Lookup::Many(ids) => {
-            assert_eq!(ids.len(), 2);
-            assert!(ids.windows(2).all(|w| w[0] < w[1]));
-        }
-        other => panic!("Many가 아님: {other:?}"),
-    }
-    assert_eq!(
-        idx.lookup_en(Table::Characters, "Witch"),
-        Lookup::One("Metadata/Characters/Int/Int".into())
-    );
-    assert_eq!(
-        idx.lookup_ko(Table::Gems, "화염구"),
-        Lookup::One("Metadata/Items/Gems/SkillGemFireball".into())
-    );
-    assert_eq!(idx.lookup_ko(Table::Gems, "없는 이름"), Lookup::None);
 }
 
 fn set_pack_format(t: &Temp, version: u32) {

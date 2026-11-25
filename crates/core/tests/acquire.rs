@@ -115,7 +115,6 @@ struct Expected {
 fn fixed_first_set_matches_human_expected() {
     let pack = pack();
     let pob = pob::parse(include_str!("fixtures/pob/fixed_build.xml"), &pack).unwrap();
-    assert_eq!(pob.active_skill_set_index(), Some(5));
     assert_eq!(pob.skill_sets[0].id, 6);
     let slot = SlotState {
         skill_set_selection: vec![true, false, false, false, false, false, false, false, false],
