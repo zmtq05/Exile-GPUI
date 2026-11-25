@@ -97,10 +97,12 @@ v1 = Phase 0~5. G1~G8은 브리프 성공 기준 1~8을 옮긴 것이고, G9~G11
 
 **Q19 답:** 3.29.3.4의 보스 이름용 열은 `MonsterVarieties.Name`, 지역별 보스 참조 열은 `WorldAreas.Bosses_MonsterVarietiesKeys`다(`crates/datapack-build/src/tables.rs`).
 
+**Q22 답:** PoB는 동적 클러스터 노드 번호를 `65536` 이상으로 만든다([PoB `5606cc6`](https://github.com/PathOfBuildingCommunity/PathOfBuilding/commit/5606cc6)). 원본 Exile-UI가 제외하는 GGG 자료의 `expansionJewel.parent`도 확인했다(`modules/leveling tracker.ahk:2968`). v1은 번호가 `>= 65536`이거나 `expansionJewel.parent`가 있는 노드를 클러스터로 제외한다(§9.3).
+
 **공개 전 또는 Phase 0에서 확인할 것(설계로 풀 수 없음)**
 
 *   **Q11. GGG 이용약관에 따른 게임 데이터 재배포**(D21) `[미검증]`.
-*   **Q12. GGG skilltree-export 재배포.** 저장소에 LICENSE 파일이 없다. D21은 트리 데이터를 데이터 팩에 넣기로 했으므로 Q11과 함께 확인한다 `[미검증]`.
+*   **Q12. GGG skilltree-export 재배포.** 트리 저장소의 `3.30.0`·`3.29.1` 태그에 LICENSE 파일이 없다(2026-11-25 확인). D21은 트리 데이터를 데이터 팩에 넣기로 했으므로 Q11과 함께 확인한다. 재배포 권리 [미검증].
 *   **Q13. 카카오 접속 주소(`poe.gdn.gamecdn.net`)와 국제판 CDN이 같은 데이터인지.** [P0-4](../phase0-results.md#p0-4-표-추출)에서 국제판 CDN 3.29.3.4의 1막 한국어 지역 이름 17개가 카카오 로그와 모두 일치했다. 두 CDN의 데이터 전체가 같은지는 [미검증]이다.
 *   **Q14. 사용자 환경에서 게임이 관리자 권한으로 도는지.** [P0-2](../phase0-results.md#p0-2-키-훅) 시험 환경에서는 게임과 앱이 모두 일반 권한으로 실행됐다. 다른 사용자 환경의 권한은 [미검증]이다.
 *   **Q15. 카카오 이용약관의 입력 자동화 규정** `[미검증]`. 설계는 "키 한 번에 동작 한 번"을 넘지 않게 한다.
@@ -114,7 +116,6 @@ Q11·Q12·Q15에서 현재 계획이 허용되지 않거나 허용 여부를 확
 
 *   **Q20. 카카오 게임 창의 창 클래스와 제목** `[미검증]`. 설계는 프로세스 이름(`PathOfExile_KG.exe`, `PathOfExile_x64_KG.exe`)으로 찾으므로 창 클래스와 제목에 기대지 않는다.
 *   **Q21. 은신처 판별 열.** 설계는 "`Id`에 `Hideout`이 들어가면 은신처"로 판정한다(RePoE 데이터에서 146개가 맞음, 예: `PersonalHideout`, `HideoutBaths`). `WorldAreas`에 은신처 표시 열이 있으면 그 열로 바꾼다 `[미검증]`.
-*   **Q22. PoB가 클러스터 주얼 노드를 어떤 번호로 저장하는지** `[미검증]`. 제외 규칙 자체는 원본을 따른다: `data.json` 노드에 `expansionJewel.parent`가 있으면 뺀다(`modules/leveling tracker.ahk:2968`, §9.3). GGG `data.json`에 이 필드가 같은 이름으로 있는지도 함께 확인한다.
 *   **Q24. 네 창 단축키 기본값.** 소유자가 나중에 정한다. 그전까지 빈 문자열(끔)이다. 정할 때 게임 기능 키(F5 은신처 등)와 채팅 명령용으로 비워 둔 F6·F9를 피한다(§4, 개편 설계 §5.15) `[미검증]`.
 *   **Q25. UI 개편의 실환경 [미확인].** (a) 단축키로 설정 창을 열 때 훅이 소비한 키가 `SetForegroundWindow` 허용 조건의 '마지막 입력'으로 인정되는지. (b) 같은 이름의 글꼴이 Windows 설치와 앱 등록 양쪽에 있을 때 DirectWrite가 고르는 쪽(제품은 한쪽만 쓰므로 피한다). (c) PoE 실게임 위에서 비활성 팝업의 창 밖 드래그와 비활성 창 휠 수신(PoE 없이 Win32 단독 실측은 했다). (d) 3.30.0.4 이외 패치의 DDS 코덱(빌더는 BC7만 지원하고 다르면 실패한다). 확인된 것은 Spoqa TTF의 family가 `Spoqa Han Sans Neo`라는 것, 3.30.0.4 아이콘 시트가 DX10 `BC7_UNORM`이라는 것, 원본 화살표 그림이 오른쪽(90°)을 향한다는 것이다.
 
@@ -337,7 +338,7 @@ flowchart LR
 8.  `cargo run -p datapack-build -- --patch <패치> pack`으로 검사한 뒤 포장한다.
 9.  `cargo run -p datapack-build -- check --pack dist/exile-gpui-data-<패치>`와 같은 경로의 `replay`를 실행해 배포 폴더를 판정한다.
 
-**UI 개편 이후(형식 2 팩).** 2번 뒤에 `npm run --prefix tools/extract assets -- --patch <패치>`(같은 패치의 그림·글꼴 추출, 선택은 `tools/datapack/icons.toml`)를, 4번 뒤에 `cargo run -p datapack-build -- --patch <패치> assets`를 더 실행한다. 최종 순서는 `tables` → `assets` → (필요 시 `wiki`) → `pack`이다. `assets`가 실패하면 staging에 `.assets-incomplete` 표지가 남아 `pack`이 거절한다. 게임 패치 CDN은 지난 패치의 그림 번들을 내려 주지 않을 수 있다(3.29.3.5에서 404를 확인했다).
+**UI 개편 이후(형식 2 팩).** 2번 뒤에 `npm run --prefix tools/extract assets -- --patch <패치>`(같은 패치의 그림·글꼴 추출, 선택은 `tools/datapack/icons.toml`)를, 4번 뒤에 `cargo run -p datapack-build -- --patch <패치> assets`를 더 실행한다. Phase 5 전체 팩 순서는 `tables` → `assets` → `wiki` → `tree` → `pack`이다. `assets`가 실패하면 staging에 `.assets-incomplete` 표지가 남아 `pack`이 거절한다. 게임 패치 CDN은 지난 패치의 그림 번들을 내려 주지 않을 수 있다(3.29.3.5에서 404를 확인했다).
 
 #### 2.2 추출할 표
 
@@ -370,11 +371,11 @@ datapack/
     dir_0.png … dir_7.png      방향 화살표 8개
   fonts/
     spoqahansansneo-regular-poe.ttf   게임 한국어 기본 글꼴
-  tree/                   Phase 5 계획
+  tree/
     index.json            PoB treeVersion → GGG 태그, 파일
     orbits.json           16칸, 40칸 궤도 각도
-    3.29.1/data.json      GGG 원본 그대로
-    3.28.0/data.json
+    3.30.0/data.json      GGG 원본 그대로
+    3.29.1/data.json
   vendor/
     vendor_rewards.ko.json
     LICENSE-vendor-data
@@ -395,7 +396,7 @@ datapack/
   "schema_hash": "sha256:<hex>",
   "index_hash": "sha256:<hex>",
   "wiki_fetched_at": "<RFC 3339 시각>",
-  "tree_tags": ["3.29.1", "3.28.0"],
+  "tree_tags": ["3.30.0", "3.29.1"],
   "guide_source": { "exile_leveling": "<커밋>", "repo": "<커밋>" },
   "files": { "game/names.json": "sha256:<hex>" }
 }
@@ -476,7 +477,7 @@ datapack/
 
 #### 2.4 고지
 
-*   **`NOTICE-GGG.txt`**: 게임 데이터, 아이콘·글꼴의 권리·추출 출처와 추출 도구, 패치 번호를 적는다. 트리 태그는 Phase 5에서 붙이며 지금은 `없음`이다. 재배포 권리 확인(Q11, Q12)은 공개 전에 한다.
+*   **`NOTICE-GGG.txt`**: 게임 데이터, 아이콘·글꼴의 권리·추출 출처와 추출 도구, 패치 번호를 적는다. Phase 5부터 트리 태그와 트리 자료·궤도 각도 출처도 적는다. 재배포 권리 확인(Q11, Q12)은 공개 전에 한다.
 *   **`vendor/LICENSE-vendor-data`**: `Source`(Wiki API 주소), `License`(CC BY-NC-SA 3.0 이름), `Original license`(<https://creativecommons.org/licenses/by-nc-sa/3.0/legalcode> 링크이며 전문 복제는 요구하지 않는다), `Wiki Copyrights`(<https://www.poewiki.net/wiki/Project:Copyrights>), `Fetched at`(받은 시각), `Transformation`(젬 문서를 `BaseItemTypes Id`로, 직업 코드를 `Characters Id`로, NPC 이름을 `NPCs Id`로 바꿈, 예외 파일 적용)을 적는다. 이전 설계가 적은 Wiki 링크 `Path_of_Exile_Wiki:Copyrights`는 실제로 생성·승인한 고지의 `Project:Copyrights`로 정정했다. `pack`은 JSON의 `source`·`license`·`fetched_at`과 고지의 해당 항목이 각각 한 번씩 있고 일치하는지 검사하며 맞지 않으면 포장하지 않는다. 원천 고지와 설계 라이선스가 다르면 임의로 바꾸지 않고 소유자 판정 전 배포를 멈춘다.
 *   **화면 출처 표시는 없앴다(UI 개편, 소유자, 2026-11-20)**: 상인 판매 안내 옆 "출처: PoE Wiki (CC BY-NC-SA 3.0)" 표시를 오버레이 크기를 줄이려고 뺐다. 오버레이와 설정 창에는 Wiki 판매 데이터 출처를 보이지 않고, 고지는 데이터 팩의 `vendor/LICENSE-vendor-data`와 README의 `데이터 출처` 절에 둔다. 이 위치가 CC BY-NC-SA 3.0의 출처 표시 요건을 충족하는지는 확인하지 않았다 `[미검증]`.
 *   **README**: 상인 판매 파일 때문에 데이터 팩을 포함한 배포판은 비상업이라는 점, 코드를 상업적으로 쓰려면 이 파일을 빼야 한다는 점을 적는다(R4). `데이터 출처` 절에 Wiki 상인 판매 자료(CC BY-NC-SA 3.0, `vendor/LICENSE-vendor-data`)와 게임 그림·글꼴 추출(`NOTICE-GGG.txt`)을 적는다. 데이터 팩 폴더 안의 가이드를 직접 고치면 교체할 때 사라지므로 `exile-gpui guide copy`를 쓰라는 점도 적는다.
@@ -500,7 +501,7 @@ datapack/
 
 #### 2.7 트리 데이터
 
-*   데이터 팩에는 **현재·직전 리그 버전(`x.y`)마다 가장 새 태그 하나씩** 넣는다. 예를 들어 지금은 `3.29.1`, `3.28.0`이다(GGG 태그 목록 <https://api.github.com/repos/grindinggear/skilltree-export/tags>). v1은 `data.json`만 넣는다.
+*   데이터 팩에는 **현재·직전 리그 버전(`x.y`)마다 가장 새 태그 하나씩** 넣는다. `tools/datapack/build.toml`에 고정한 태그는 `3.30.0`, `3.29.1`이다(GGG 태그 목록 <https://api.github.com/repos/grindinggear/skilltree-export/tags>). GGG 태그별로 `data.json`만 넣는다. `tree/index.json`의 `file`은 `tree/` 기준 상대 경로다(예: `3.30.0/data.json`).
 *   **`tree/orbits.json`**: 16칸 궤도 각도는 GGG README에서 가져온다(`0,30,45,60,90,120,135,150,180,210,225,240,270,300,315,330`, 태그 3.29.1 README). 40칸 궤도 각도는 README에 없으므로, Path of Building(MIT)의 값을 출처와 함께 적는다(`0`부터 `350`까지 10도 간격, 그리고 `45, 135, 225, 315`, PoB `src/Classes/PassiveTree.lua:1040-1061`, 커밋 `3dbca44`). 원본은 각도 표를 코드에 박아 두었다(`modules/leveling tracker.ahk:2756-2757`). 궤도 반지름은 원본처럼 `data.json`에서 읽는다(원본 `:2983`의 `constants.orbitradii`).
 *   `orbits.json`은 `{"16": [각도 16개], "40": [각도 40개]}`다. 배열 색인은 0부터 시작하고 값의 단위는 도다. 16개 배열은 위 목록 그대로다. 40개 배열은 0부터 350까지 10도 간격인 36개 값에 45, 135, 225, 315를 넣어 오름차순으로 정렬한 것이다. 각도 배열 길이가 키의 칸 수와 다르면 읽기 오류다.
 
@@ -699,7 +700,7 @@ id = "a1.strand"
 *   **형식 버전**: 상태 JSON마다 `format_version`이 있다. `app.json`·`guide_copies.json`은 형식 1을 쓰고, 슬롯과 `calibration.json`(UI 개편, 맥락별 목록)은 형식 2를 쓰되 슬롯은 형식 1도, `calibration.json`은 형식 1도 변환해서 읽는다(아래 "형식 2", 14번). 형식을 올릴 때 필요한 이전 버전 변환을 함께 만든다. 해당 파일의 지원 버전보다 새로우면 읽지 않고 알린다. JSON이 깨졌으면 `<파일>.broken-<시각>`으로 이름을 바꾸고 빈 상태로 시작하면서 알린다.
 *   새 형식 파일은 이름을 바꾸거나 덮어쓰거나 삭제하지 않는다. 해당 파일의 임시 기본 상태로 실행하되 그 경로는 읽기 전용으로 표시하고 저장 요청을 건너뛴다. 사용자에게 해당 파일과 지원 버전을 알린다.
 *   **창 위치**처럼 프로그램이 바꾸는 값은 `state\app.json`에만 쓴다. 물리 픽셀, 게임 클라이언트 영역 기준이다.
-*   `state/app.json`은 `{format_version: 1, active_slot: 1, window_rects: {}, dismissed_notices: []}`다. `window_rects`는 창 종류 문자열을 키로 `{x, y, width, height}`의 물리 사각형을 저장한다. 가이드(`guide`)·디버그(`debug`)는 저장된 사각형이 있으면 배치에 쓰며, 획득함 팝업(`acquire_popup`)은 끌어서 놓을 때 저장한다. 검색 목록·보정·가이드 선택 창·설정 창·알림은 이 값을 읽거나 쓰지 않는다. 옛 키 `toast`·`slot`·`regex_menu`는 읽을 때 무시한다. 트리 도식과 젬 링크 키(`tree`, `gem_links`)는 Phase 5 계획이다.
+*   `state/app.json`은 `{format_version: 1, active_slot: 1, window_rects: {}, dismissed_notices: []}`다. `window_rects`는 창 종류 문자열을 키로 `{x, y, width, height}`의 물리 사각형을 저장한다. 가이드(`guide`)·디버그(`debug`)는 저장된 사각형이 있으면 배치에 쓰며, 획득함 팝업(`acquire_popup`)은 끌어서 놓을 때 저장한다. 검색 목록·보정·가이드 선택 창·설정 창·알림은 이 값을 읽거나 쓰지 않는다. 옛 키 `toast`·`slot`·`regex_menu`는 읽을 때 무시한다. Phase 5 창 키는 트리 도식의 `tree`만 쓴다. 젬 링크 안내의 위치는 저장하지 않으며 `gem_links` 키는 쓰지 않는다.
 
 **`settings.toml` 스키마**
 
@@ -801,7 +802,7 @@ name = "상인"
 *   **캐릭터 화면(UI 개편)**: Phase 4의 슬롯 화면은 설정 창의 `캐릭터` 항목(PoB 가져오기·교체, 캐릭터 고르기·삭제, 조건 변경은 진행 초기화 확인 뒤에만 적용, 스킬 세트와 트리 체크, 젬별 막 선택·Skip·획득함 정정)과 게임 중 작은 가이드 선택 창(캐릭터 고르기, PoB로 새 캐릭터 추가)으로 나뉘었다(61번). 삭제는 지울 수 있는 줄 오른쪽 끝의 `삭제` 버튼을 왼쪽 버튼으로 0.5초 이상 누른 뒤 그 버튼 위에서 놓을 때 한 번 일어나며, 일찍 놓기·버튼 밖으로 나감·설정 창 비활성화·슬롯 변경은 취소한다(Phase 4에는 원본 `modules/settings menu.ahk:3246`을 따라 줄에서 오른쪽 버튼 500ms였다). 슬롯은 최대 9개다(원본 `:2892`). 읽기 전용(새 형식) 슬롯은 교체와 삭제를 막는다.
 *   캐릭터명은 개인정보다. 로컬 상태에만 두고 프로그램 로그에는 쓰지 않는다.
 *   슬롯의 `pob.raw`에는 실제 받은 본문만 저장한다. pobb.in 주소를 받은 경우에도 요청 결과 본문을 넣는다. 슬롯을 읽을 때 현재 데이터 팩으로 다시 해석하고 직업·스킬 세트·트리는 실행 중에만 둔다. 재해석은 네트워크를 요청하지 않는다. 실패하면 오류를 알리고 PoB 의존 안내만 쓰지 않는다. 저장된 본문·조건·진행은 지우지 않으며 다른 슬롯 선택과 새 PoB 가져오기는 허용한다.
-*   **슬롯 형식 2(Phase 4부터).** `gem_choices` 값은 `{"act": 1~10}` 또는 `{"skip": true}`이며, 키가 없으면 자동이다. 두 키를 함께 쓰거나 `skip=false`, 범위 밖 `act`는 읽기 오류다. 형식 1은 메모리에서 변환하고 다음 정상 저장 때 2로 쓰며, 형식 3 이상은 읽기 전용이다. `skill_set_selection`과 `tree_selection`은 PoB XML의 문서 위치다. 새 가져오기는 모든 세트와 트리를 체크하고, 저장된 선택은 유지하되 `tree_selection`이 없는 파일은 모두 체크로 읽는다. 전부 false도 유효하다. 선택 수가 맞지 않아도 저장값은 지우지 않는다. `tree_selection`을 도식의 `Q`/`E`에 쓰는 것은 Phase 5 계획이다.
+*   **슬롯 형식 2(Phase 4부터).** `gem_choices` 값은 `{"act": 1~10}` 또는 `{"skip": true}`이며, 키가 없으면 자동이다. 두 키를 함께 쓰거나 `skip=false`, 범위 밖 `act`는 읽기 오류다. 형식 1은 메모리에서 변환하고 다음 정상 저장 때 2로 쓰며, 형식 3 이상은 읽기 전용이다. `skill_set_selection`과 `tree_selection`은 PoB XML의 문서 위치다. 새 가져오기는 모든 세트와 트리를 체크하고, 저장된 선택은 유지하되 `tree_selection`이 없는 파일은 모두 체크로 읽는다. 전부 false도 유효하다. 선택 수가 맞지 않아도 저장값은 지우지 않는다. Phase 5 도식의 `Q`/`E`는 `tree_selection`을 쓴다(§9.3).
 *   **슬롯별 수명과 요청.** `SlotBank`가 슬롯 번호마다 `epoch`, 최신 `request`, 새 슬롯 예약을 관리한다. `begin_import`가 `ImportToken { slot, epoch, request, is_new }`를 발급하고 새 슬롯은 첫 빈 번호를 예약한다. 성공해도 활성 슬롯은 바꾸지 않으며, 실패·취소는 기존 값을 보존하고 예약을 해제한다. 삭제·새 가져오기·확정 편집·자동 보상 기록은 같은 슬롯의 이전 가져오기를 무효화하지만 단순 슬롯 전환은 취소하지 않는다. 창을 닫으면 그 창의 가져오기를, 게임 분리 때는 가이드 선택 창의 가져오기만 취소한다. 종료하면 모두 취소한다. 별도 `view_generation`은 슬롯 전환·확정 편집·가이드 다시 읽기·표시 막 변경에서 메뉴·붙여넣기·캡처를 무효화한다.
 *   **저장 목적지.** 스냅샷은 `{슬롯 번호, epoch, 바이트}`이고 저장 observer가 그때의 번호로 경로를 계산한다(시작 때 경로를 캡처하지 않는다). 삭제도 같은 `SaveQueue`로 가며 한 worker가 같은 경로의 진행 중 쓰기 → 삭제 → 같은 번호 재생성 쓰기를 순서대로 처리한다. 완료는 경로·세대·epoch를 모두 대조해 오래된 완료가 새 슬롯 표시를 바꾸지 않는다. 삭제는 epoch 증가·예약 취소·대기 스냅샷 취소를 먼저 하며 마지막 슬롯을 지우면 비어 있는 슬롯 1로 돌아간다. 새 형식·읽기 전용 경로는 삭제하지 않는다.
 
@@ -868,18 +869,19 @@ stateDiagram-v2
 | 모드 | 막는 키(스캔 코드) | 보기만 하는 키 | 마우스 훅 | 끝나는 조건 |
 | --- | --- | --- | --- | --- |
 | 기본 | F3, F4, omni-key(설정값), 범용 목록 키와 네 창 토글 키(설정한 경우). omni-key가 CapsLock이면 켜짐 상태가 바뀌지 않는다. | 없음 | 없음 | 해당 없음 |
-| 트리 도식 | 기본 + `1`~`4`, `Q`, `W`, `E` | `Alt`: 누르는 동안 도식을 숨긴다 | 오른쪽 버튼 누름/뗌(끌기), 가운데 버튼 누름/뗌(초기화) | omni-key, `Esc`, 게임 패시브 트리 키, 게임 전경 상실 |
+| 트리 도식 | 기본 + 수정키 없는 `1`~`4`, `Q`, `W`, `E` | `Alt`: 누르는 동안 도식을 숨긴다 | 오른쪽 버튼 누름/뗌(끌기), 가운데 버튼 누름/뗌(초기화) | omni-key, `Esc`, 게임 패시브 트리 키(`game_passive_tree`, 기본 `P`), 게임 전경 상실, 마우스 훅 설치 실패 |
 | 휠 넘기기 | 기본 + `Esc` | 없음 | 휠 위/아래를 막음(기본 300ms 간격 제한). 획득함 팝업 위에서는 목록이 스크롤될 때의 휠과 왼쪽 버튼 누름을 통과시킨다. | `Esc`, omni-key, 범용 목록 키, 게임 전경 상실, 팝업 위 왼쪽 버튼 외 마우스 버튼 누름, 진입 또는 마지막 휠 입력 뒤 10초 무입력 |
 
 *   Phase 1에는 omni-key 바인딩을 만들지 않으므로 모든 모드에서 게임에 전달한다. Phase 2부터 표의 omni-key 막기를 적용한다.
 *   휠 넘기기 모드에서는 휠을 검색 문자열 변경에 쓴다. 같은 휠 입력이 게임에도 들어가지 않도록 `WH_MOUSE_LL`에서 막는다. 그래서 이 모드에서도 마우스 훅을 건다(C7).
 *   트리 도식을 닫는 `Esc`와 게임 패시브 트리 키는 게임에도 그대로 넘긴다. 둘 다 게임 트리 창도 닫는 키이므로, 도식과 게임 창이 함께 닫힌다.
 *   휠 넘기기 모드의 `Esc`는 막는다. 이 키를 게임에 전달하면 상인 창이 닫힌다. 원본이 이 경우 `Esc`를 게임에 넘기는지는 `[미검증]`이다(`modules/GUI.ahk:1326`의 안내 문구만 확인).
-*   훅은 종료 키·전경 상실·휠 모드의 클릭과 무입력 마감을 처리해 UI 응답 없이 기본 대응표로 돌아간다. 트리 도식(Phase 5)은 시간 제한과 주기 재감지를 두지 않으며, 막아 둔 마우스 버튼이 모두 떼어진 뒤 마우스 훅을 뗀다.
+*   훅은 종료 키·전경 상실·휠 모드의 클릭과 무입력 마감을 처리해 UI 응답 없이 기본 대응표로 돌아간다. 트리 도식(Phase 5)은 시간 제한과 주기 재감지를 두지 않으며, 막아 둔 마우스 버튼이 모두 떼어진 뒤 마우스 훅을 뗀다. Tree 모드에 진입할 때 마우스 훅 설치가 실패하면 훅이 그 모드를 끝내고 `HookEvent::ModeEnded(Mode::Tree)`를 보낸다.
 *   트리 도식의 1~4와 `W`는 누르고 있는 동안만 다른 화면을 보이는 키라서, 짧게/길게 판정 없이 누름과 뗌을 그대로 UI로 보낸다. `Q`와 `E`는 누를 때마다 이전·다음 트리 스펙으로 바꾼다(슬롯의 `tree_stage`, 범위 끝에서 멈춤). 원본과 같다(`modules/hotkeys.ahk:481-483`).
 *   **권한**: 시작할 때 게임 프로세스의 `TokenElevation`을 확인한다(poe2-oracle `platform/elevation.rs`). 게임만 관리자 권한이면 "훅과 키 보내기가 막힙니다" 알림을 띄운다(R2).
-*   **창 여닫기 키(UI 개편).** `toggle_guide`, `toggle_guide_select`, `toggle_settings`, `toggle_debug`는 기본 대응표의 공통 항목(`entries`)에 누름 동작(`PressRelease`)으로 들어가며 기본·트리 도식·휠 넘기기 대응표가 같은 기본 대응표를 복제하므로 어느 모드에서나 토글한다. 기본값은 빈 문자열이며 이때는 항목을 넣지 않는다(끔). 게임이 전경일 때 누르면 그 키를 게임에 넘기지 않고 창을 토글한다(뗌은 UI 쪽에서 무시한다). 다른 단축키와 같은 키를 주면 `BindingError::Conflict`가 설정 오류로 알린다. 휠 종료 키 `Esc`를 주면 휠 대응표에 `wheel_exit`를 넣을 때 같은 검사로 충돌한다. Phase 5 트리 전용 키와의 충돌은 그때 같은 검사로 다룬다. 설정 창이 활성인 동안에는 게임이 전경이 아니라 이 표가 동작하지 않으므로 창 자신이 키를 받는다(§10.2의 9).
-*   **획득함 숫자 키(UI 개편).** 획득함 팝업이 보이고 게임이 전경일 때만 수정키 없는 윗줄 숫자 `1`~`9` 가운데 줄이 있는 번호를 훅이 가로채 그 줄의 체크를 바꾸고 게임에 넘기지 않는다. 줄이 없는 번호는 가로채지 않고 10번째 이후 줄은 번호가 없어 마우스로만 바꾼다. 같은 숫자에 창 토글 키가 있으면 팝업의 가로채기가 먼저다. 팝업이 떠 있는 동안 채팅에 숫자를 치면 체크가 바뀌고 채팅에는 들어가지 않는다(소유자 수용). 휠 넘기기와 팝업이 함께 있을 때 팝업 목록이 스크롤되지 않으면 휠 정책은 그대로다.
+*   **창 여닫기 키(UI 개편).** `toggle_guide`, `toggle_guide_select`, `toggle_settings`, `toggle_debug`는 기본 대응표의 공통 항목(`entries`)에 누름 동작(`PressRelease`)으로 들어가며 기본·트리 도식·휠 넘기기 대응표가 같은 기본 대응표를 복제하므로 어느 모드에서나 토글한다. 기본값은 빈 문자열이며 이때는 항목을 넣지 않는다(끔). 게임이 전경일 때 누르면 그 키를 게임에 넘기지 않고 창을 토글한다(뗌은 UI 쪽에서 무시한다). 설정 창이 활성인 동안에는 게임이 전경이 아니라 이 표가 동작하지 않으므로 창 자신이 키를 받는다(§10.2의 9).
+*   **단축키 충돌.** 같은 키 조합을 다른 단축키에도 주거나 휠 종료 키 `Esc`를 지정하면 `BindingError::Conflict`다. Phase 5부터 수정키 없는 `Q`/`W`/`E` 및 윗줄 `1`~`4`와 겹치는 사용자 단축키(기존 설정 포함)도 설정 대응표를 만들 때 같은 오류로 거부한다. 게임 연결 때 `단축키 설정 오류`를 알리고 입력 훅을 시작하지 않는다.
+*   **획득함 숫자 키(UI 개편).** 획득함 팝업이 보이고 게임이 전경일 때만 수정키 없는 윗줄 숫자 `1`~`9` 가운데 줄이 있는 번호를 훅이 가로채 그 줄의 체크를 바꾸고 게임에 넘기지 않는다. 줄이 없는 번호는 가로채지 않고 10번째 이후 줄은 번호가 없어 마우스로만 바꾼다. 같은 숫자에 창 토글 키가 있으면 팝업의 가로채기가 먼저지만, **Tree 모드에서는 전직 화면 키 `1`~`4`가 팝업보다 우선**한다. 팝업이 해당 숫자를 가로챌 때에는 채팅에도 들어가지 않는다(소유자 수용). 휠 넘기기와 팝업이 함께 있을 때 팝업 목록이 스크롤되지 않으면 휠 정책은 그대로다.
 
 ### 7. omni-key, 클립보드, 키 보내기
 
@@ -892,8 +894,8 @@ stateDiagram-v2
 | 1 | 대응하지 않는다. 키가 게임으로 간다. |
 | 2, 3 | 캡처 → 보정된 Search-Strings 창을 파일 순서대로 비교 → 첫 일치 창의 목록(항목이 하나면 바로 붙여넣기). 일치가 없으면 아무것도 붙여넣지 않고 "감지 실패" 알림과 직접 고르는 목록을 띄운다. |
 | 4 | 마지막 로그 지역이 마을, 은신처, `1_3_17_1`이면 `omni_long_press_ms`(기본 200ms) 판정: 199ms 뗌은 짧게(Phase 2 흐름), 200ms 도달은 길게(Phase 4 당시에는 상인 정규식 메뉴, UI 개편 뒤에는 메뉴 없이 구매 문자열 바로 붙여넣기와 획득함 팝업, §12). 그 밖의 지역이나 지역 없음은 누르는 즉시 Phase 2 흐름이며 늦은 길게가 없다. 범용 목록 키는 항상 즉시이고 휠 중 omni는 모드 종료만 한다. |
-| UI 개편 | omni-key 지역 판정이 `1_1_1`(황혼의 해안)이면 감지·검색 대신 가이드 선택 창을 열거나 닫는다. 아직 로그 지역을 관측하지 않았다면 슬롯의 저장 지역을 쓴다. 해안은 즉시형(`OmniProfile::Immediate`)이다. Phase 5의 해안 패시브 트리 창 위 omni-key와의 순서는 그때 정한다. |
-| 5 | Ctrl+C 보내기와 캡처를 **동시에** 시작한다. 클립보드에 한국어 아이템 글이 오고 젬이면 젬 링크 안내. 아이템이 아니거나 젬이 아니면 화면 분기: 트리 창이면 도식 열기/닫기 → Phase 4의 마을 길게 → Search-Strings. |
+| UI 개편 | omni-key 지역 판정이 `1_1_1`(황혼의 해안)이면 감지·검색 대신 가이드 선택 창을 열거나 닫는다. 아직 로그 지역을 관측하지 않았다면 슬롯의 저장 지역을 쓴다. 해안은 즉시형(`OmniProfile::Immediate`)이다. Phase 5부터 해안에서도 아이템·트리 확인이 먼저이고, 둘 다 해당하지 않을 때 가이드 선택으로 간다. 이미 열린 가이드 선택 창에서는 omni-key가 닫기만 한다. |
+| 5 | `Immediate`의 `Press` 또는 `ShortLong`의 `Pending`(누름)에서 Ctrl+C 복사와 화면 감지를 동시에 시작한다. 한국어 아이템 글에서 젬을 찾고 `omni_long_press_ms` 이상 눌렀을 때만 젬 링크를 열며 구매하지 않는다. 짧게 누르면 젬 위에서도 젬 링크 없이 화면 분기로 간다. 화면 분기는 트리 창 → 마을·은신처·도서관의 길게(구매) → Search-Strings 순서다. 해안에서는 마지막 Search-Strings 대신 가이드 선택으로 간다. 한 누름에서 분기 결과는 하나만 확정하며 Ctrl+C와 붙여넣기는 각각 최대 한 번이다. |
 | 6 | 아이템 분기에 Context-menu poedb 버튼을 더한다(R10). |
 
 *   **범용 목록 키**(Phase 2부터, `[hotkeys] universal`): 캡처와 감지 없이 `universal` 목록을 띄운다(항목이 하나면 바로 붙여넣기). omni-key의 분기와 따로 동작하고, 누르는 즉시 판정한다. `universal` 목록이 없거나 항목이 비었으면 아무것도 붙여넣지 않고 알린다. 상인 창처럼 화면으로 구별할 필요가 없는 문자열을 위한 길이다.
@@ -901,13 +903,16 @@ stateDiagram-v2
 *   Phase 5에서는 Ctrl+C 대기(`copy_wait_ms`, 기본 100ms)와 캡처를 동시에 한다. 순서대로 하면 아이템이 아닐 때마다 Search-Strings가 최대 100ms 늦어진다. Ctrl+C가 캡처 결과에 영향을 주지 않는지는 `[미검증]`이다. Phase 5 실기 점검에서 확인한다.
 *   은신처는 `Id`에 `Hideout`이 들어간 지역이다(Q21).
 *   `1_3_17_1`은 3막 도서관이다(`data/english/[leveltracker] areas.json:278-281`). 시오사에게 젬을 살 때 상인 정규식을 쓸 수 있도록, 원본처럼 이 지역도 길게 누르기 판정에 넣는다(`modules/omni-key.ahk:207-217`, [`research/repo_exile_ui_harvest.md:180`](../../research/repo_exile_ui_harvest.md)).
-*   **프로필 책임(Phase 4).** `core::input::OmniProfile { Immediate, ShortLong }`가 판정 방식이고 `platform`의 훅은 원자 값(`HookHandle::set_omni_profile`)으로 읽는다. 훅은 새 누름 때 바인딩을 고정하므로 누르는 동안 프로필이 바뀌어도 그 누름은 처음 방식으로 끝난다. 지역→프로필 판정(`app/src/omni.rs::omni_profile`)과 활성화는 `app`의 몫이다. 입력은 가이드의 표시 단계 지역이나 막이 아니라 **앱이 마지막으로 관측한 로그 지역**이다. 이 값은 슬롯 전환·조건 초기화·현재 슬롯 가져오기로 지워지지 않으며 게임 재연결 시 프로필을 정한다. 앱 시작 후 로그 지역을 한 번도 관측하지 않았을 때만 활성 슬롯에 저장된 `last_area`를 대신 쓴다. 짧게(Press)는 기존 화면 감지, 길게는 `MenuEffect::Purchase`로 구매 문자열을 메뉴 없이 바로 붙여넣는다(UI 개편. Phase 4 당시에는 `MenuEffect::OpenRegex`로 정규식 메뉴를 열었다). 보정 화면이 열려 있으면 omni를 막는다.
+*   **프로필 책임.** `core::input::OmniProfile { Immediate, ShortLong }`가 판정 방식이고 `platform`의 훅은 원자 값(`HookHandle::set_omni_profile`)으로 읽는다. 훅은 새 누름 때 바인딩을 고정하므로 누르는 동안 프로필이 바뀌어도 그 누름은 처음 방식으로 끝난다. 지역→프로필 판정(`app/src/omni.rs::omni_profile`)과 활성화는 `app`의 몫이다. 입력은 가이드의 표시 단계 지역이나 막이 아니라 **앱이 마지막으로 관측한 로그 지역**이다. 이 값은 슬롯 전환·조건 초기화·현재 슬롯 가져오기로 지워지지 않으며 게임 재연결 시 프로필을 정한다. 앱 시작 후 로그 지역을 한 번도 관측하지 않았을 때만 활성 슬롯에 저장된 `last_area`를 대신 쓴다. 보정 화면이 열려 있으면 omni를 막는다.
+*   **훅 시각과 합류(Phase 5).** `HookEvent::Action { action, at }`의 `at`은 물리 키 입력의 훅 시각(훅 마감에서 낸 동작은 마감 판정 시각)이다. `Immediate`의 젬 링크 누름 길이는 UI가 이벤트를 처리한 시각이 아니라 이 누름·뗌 시각으로 잰다. 요청 번호와 전경 세대가 맞는 결과만 합류시킨다. 화면에 의존하는 효과를 확정하기 직전에 캡처 결과의 맥락(클라이언트 물리 크기·배율·HDR 등)을 다시 확인한다. 바뀌었으면 캡처 결과를 버리고 불일치 경로를 적용한다.
 
 #### 7.2 클립보드 저장과 복원
 
 `platform::clipboard`는 poe2-oracle의 대기·복원 순서와 개인정보 보호 규칙을 따른다. 원본의 내용 읽기·쓰기는 GPUI를 쓰지만, 이 프로그램은 `platform`의 Win32 API로 구현한다([`research/oracle_research.md:128–130`](../../research/oracle_research.md)).
 
-붙여넣기 전에는 수정키가 모두 떼어지기를 기다린다. 클립보드는 지원하는 텍스트·이미지 형식만 보존한다. 우리가 넣은 내용이 그대로 있을 때만 복원한다. 복사는 새 클립보드 결과를 확인한 뒤 지원하는 이전 내용을 복원한다. 다른 형식은 복원하지 않는다. 폴링 간격·제한 시간·복원 지연과 Win32 호출은 42번에 둔다.
+붙여넣기 전에는 수정키가 모두 떼어지기를 기다린다. 클립보드는 지원하는 텍스트·이미지 형식만 보존한다. 우리가 넣은 내용이 그대로 있을 때만 복원한다. 폴링 간격·제한 시간·복원 지연과 Win32 호출은 42번에 둔다.
+
+**Ctrl+C 복사(Phase 5).** 저장물과 기준 변경 번호를 같은 `OpenClipboard` 세션에서 얻는다. Ctrl+C 송신 직전 번호가 다르면 보내지 않고 `Copied { text: None }`으로 끝낸다. 변경은 `copy_wait_ms` 기한 안에서만 받는다. 복원 토큰은 텍스트를 읽은 `OpenClipboard` 세션 안에서 읽은 번호이며, 별도의 복원 세션 안에서도 번호가 같을 때만 저장물을 복원한다. 클립보드 소유 PID는 검사하지 않는다. 따라서 **Ctrl+C 송신 뒤 읽기 잠금을 얻기 전에 다른 앱이 복사한 내용은 게임 결과와 구분하지 못한다.** 읽기 세션 이후 번호가 바뀌면 새 내용을 덮어쓰지 않는다.
 
 개인정보로 표시된 클립보드 내용은 일반 텍스트로 저장하거나 복원하지 않는다. 원본처럼 `ExcludeClipboardContentFromMonitorProcessing`, `CanIncludeInClipboardHistory`, `CanUploadToCloudClipboard` 표시를 확인한다. 붙여넣기용 텍스트에도 클립보드 기록·클라우드 업로드를 제외하는 개인정보 보호 표시를 붙인다([`research/oracle_research.md:130`](../../research/oracle_research.md)).
 
@@ -924,8 +929,8 @@ Search-Strings와 상인 정규식은 Ctrl+F → Delete → Ctrl+V 순서로 보
 
 #### 7.4 한국어 아이템 글 해석(Phase 5)
 
-*   구분선 `--------`으로 나뉜 첫 덩어리에서 `아이템 종류: `(`ClientStrings.ItemDisplayStringClass` + `": "`)와 `아이템 희귀도: ` 줄을 찾는다. 종류 이름은 `ItemClasses` 한국어 역색인으로 맞춘다.
-*   젬이면 이름을 `BaseItemTypes` 한국어 역색인으로 `Id`에 맞추고(여럿이면 §2.3 표의 순서로 고름), 슬롯 PoB의 링크 묶음 중 그 젬이 든 묶음을 보인다. 젬 링크 안내는 원본 동작을 참고한다([`research/repo_exile_ui_harvest.md:153`](../../research/repo_exile_ui_harvest.md)).
+*   구분선 `--------`으로 나뉜 첫 덩어리에서 `ClientStrings.ItemDisplayStringClass`와 `ItemDisplayStringRarity`의 한국어 값에 `": "`를 붙인 라벨을 찾는다. 종류 이름은 `ItemClasses`의 한국어 이름으로 맞추고, 아이템 이름은 희귀도 바로 다음 줄에서 읽는다.
+*   젬 종류이면 젬 이름을 한국어로 맞춰 `GemId`를 고른다(여럿이면 §2.3 표의 순서로 고름). 슬롯 PoB에서 선택한 스킬 세트의 활성 묶음 중 그 젬이 든 묶음을 보인다(64번). 젬 링크 안내는 원본 동작을 참고한다([`research/repo_exile_ui_harvest.md:153`](../../research/repo_exile_ui_harvest.md)).
 *   비영어 클라이언트에서 원본이 두 번째 Ctrl+C를 보내는 동작(`modules/item-checker.ahk:164-185`)은 Phase 6에서 확인한다(R10).
 
 ### 8. 화면 감지와 캡처
@@ -956,19 +961,19 @@ Search-Strings와 상인 정규식은 Ctrl+F → Delete → Ctrl+V 순서로 보
 
 *   PoB의 값은 `3_29`, `3_29_ruthless`, `3_25_alternate`, `3_25_ruthless_alternate` 같은 모양이다. 목록은 PoB `src/GameVersions.lua`의 `treeVersionList`에 있다(커밋 `3dbca44`).
 *   `^(\d+)_(\d+)(_ruthless)?(_alternate)?$`로 나눈다. 변형이 붙어 있으면 "지원하지 않는 트리 종류"를 알린다(v1).
-*   `tree/index.json`의 `{ "3_29": { "tag": "3.29.1", "file": "data.json" } }`로 찾는다. 없으면 "트리 버전 3.27이 데이터 팩에 없음(있는 버전: 3.29, 3.28)"을 알린다(R8).
-*   같은 리그 버전(`x.y`) 안에서 PoB가 쓴 트리가 데이터 팩 태그와 다를 수 있다(예: `3.25.0`과 `3.25.3d`). 그래서 데이터에 없는 노드 번호는 세어서 경고하고, 있는 노드만 그린다. 얼마나 자주 생기는지는 `[미검증]`이다.
+*   `tree/index.json`의 `{ "3_30": { "tag": "3.30.0", "file": "3.30.0/data.json" } }`로 찾는다. `file`은 `tree/` 기준 상대 경로다. 없으면 "트리 버전 3.27이 데이터 팩에 없음(있는 버전: 3.30, 3.29)"을 알린다(R8).
+*   같은 리그 버전(`x.y`) 안에서 PoB가 쓴 트리가 데이터 팩 태그와 다를 수 있다(예: `3.25.0`과 `3.25.3d`). 그래서 본 화면은 데이터에 없는 비클러스터 노드 번호를 세어서 경고하고, 있는 노드만 그린다(§9.3). 얼마나 자주 생기는지는 `[미검증]`이다.
 *   v1은 데이터 팩의 명시적 대응표를 쓴다. PoB 버전 문자열에서 파일 경로를 추측하는 방식은 변형 트리를 잘못 고를 수 있어 쓰지 않는다.
 
 #### 9.3 노드 집합
 
-트리 스펙 `k`의 이전 집합은 `P = nodes(k−1)`(첫 스펙이면 빈 집합), 현재 집합은 `C = nodes(k)`다. `k`는 슬롯의 `tree_stage`다. PoB를 가져오면 0(첫 트리 스펙)이고, 도식에서 `Q`/`E`로 바꾸면 그 슬롯에 저장한다(§6.4).
+현재 집합 `C`는 슬롯의 `tree_stage`를 기준으로 고른 트리 스펙이고, 이전 집합 `P`는 **선택한 스펙 중 바로 앞**의 집합이다(그런 스펙이 없으면 빈 집합). `tree_stage`는 PoB 문서 위치다. 그 자리가 선택되지 않았으면 다음 선택으로, 다음이 없으면 마지막 선택으로 맞춘다. PoB를 가져오면 `tree_stage`는 0(첫 트리 스펙)이고, 도식에서 `Q`/`E`로 바꾸면 그 슬롯에 저장한다(§6.4).
 
-*   **제외**: 클러스터 주얼 노드는 본 화면에서 뺀다. 원본처럼 `data.json` 노드에 `expansionJewel.parent`가 있으면 뺀다(`modules/leveling tracker.ahk:2968`). PoB 쪽 노드 번호는 Q22로 확인한다.
-*   **본 화면**(전직 노드 제외): 유지 = `P ∩ C`(흰색), 새로 찍을 = `(C − P)` ∪ 양쪽에 다 있지만 특화 효과가 바뀐 특화 노드(초록), 뺄 = `P − C`(빨강). 원본 색과 같다(`:2874-2888`, `:2962-2991`).
-*   **전직 화면**(`1`~`4`를 누르고 있는 동안): 원본 규칙(`:2854-2871`)을 따른다. 트리 스펙마다 전직 노드(`ascendancyName`이 있고 `isBloodline`이 아닌 노드, 시작 노드 포함)의 수에서 `isMultipleChoiceOption` 또는 `isFreeAllocate`인 노드 수를 빼고 2로 나눈 몫을 `lab`이라 한다. 화면 `n`은 `lab == n`인 첫 트리 스펙의 전직 노드이고, 화면 `n−1`과 같은 규칙으로 비교한다. 원본 AHK는 키 대소문자를 가리지 않으므로, `data.json`의 실제 필드 대소문자는 읽을 때 확인한다 `[미검증]`.
+*   **제외**: 노드 번호가 `65536` 이상이거나 GGG 자료에 `expansionJewel.parent`가 있으면 클러스터 주얼 노드로 제외한다(Q22 답). 본 화면에서 두 스펙의 합집합 중 자료에 없는 번호를 셀 때도 클러스터 번호는 제외한다.
+*   **본 화면**(전직 노드 제외): 새로 찍을 = `(C − P)` ∪ 양쪽에 다 있지만 특화 효과가 바뀐 특화 노드(초록), 유지 = `(P ∩ C)`에서 새로 찍을 특화 노드를 뺀 집합(흰색), 뺄 = `P − C`(빨강). 원본 색과 같다(`:2874-2888`, `:2962-2991`).
+*   **전직 화면**(`1`~`4`를 누르고 있는 동안): 원본 규칙(`modules/leveling tracker.ahk:2858-2864`)을 따른다. 스펙마다 전직 노드(`ascendancyName`이 있고 `isBloodline`이 아닌 노드)의 수에서 **시작 노드가 아니면서** `isMultipleChoiceOption` 또는 `isFreeAllocate`인 노드만 빼고 2로 나눈 몫을 `lab`이라 한다. `isFreeAllocate`는 `3.30.0`·`3.29.1` 두 태그에 없어 `false`로 읽는다. 화면 `n`은 PoB 문서 순서에서 `lab == n`인 첫 트리 스펙의 전직 노드를 화면 `n−1`과 같은 규칙으로 비교한다(앞 단계가 없으면 빈 집합).
 *   이 계산은 `core::tree`의 순수 함수다. 성공 기준 6 앞부분은 픽스처로 집합이 정확히 같은지 검사한다.
-*   **트리 선택(UI 개편).** 슬롯의 `tree_selection`(PoB 트리 스펙 문서 순서)이 체크한 트리만 `Q`/`E`가 넘긴다. 새 PoB는 모든 트리를 체크한다. UI 개편은 설정 창 `캐릭터` 항목의 목록과 저장까지 만들고 도식에서의 사용은 Phase 5에서 붙인다. 길이가 PoB 트리 수와 다르면 스킬 세트 선택과 같은 방식으로 알리고 트리 쪽 계획만 멈춘다.
+*   **트리 선택.** 슬롯의 `tree_selection`(PoB 트리 스펙 문서 순서)이 체크한 트리만 `Q`/`E`가 넘긴다. 새 PoB는 모든 트리를 체크한다. 길이가 PoB 트리 수와 다르면 오류를 알리고 도식을 열지 않는다.
 
 #### 9.4 위치 계산과 그리기
 
@@ -1089,6 +1094,12 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
 | UI 개편(Phase 4와 5 사이) | 젬 색(`GemColor`), 가이드 형식 2(글 속 `{@이름}`), 페이지 8줄 검사(`PageTooLong`), 맥락별 보정(`calibration.json` 형식 2), `[ui]`·네 창 단축키 설정과 `tree_selection` | 설정 창 전용 활성화(`show_settings_window`), 글꼴 설치 판정(`family_installed`), 네 창 단축키·획득함 숫자 가로채기, 키 이름과 로컬 시각 | 공통 테마, 게임 아이콘, 가이드 높이 맞춤, 짧은/선택 알림, 획득함 팝업, 설정 창(`캐릭터`·`화면`, 한 줄 한글 IME 입력), 가이드 선택 창, 검색 목록과 대상 우선 보정 화면, 디버그 네 묶음과 줄 모델 | `assets`(그림·글꼴 추출과 PNG 생성), 데이터 팩 형식 2 |
 | 5 | 트리 집합과 위치, 아이템 글 해석 | Ctrl+C 복사 | 트리 도식, 젬 링크 안내 | 트리 데이터 |
 | 6(v1 이후) | poedb 주소 만들기 | 두 번째 Ctrl+C 확인 | Context-menu, 앱 내 편집기(`text_area.rs`), 통합 설정 | 없음 |
+
+**Exile-UI와 다르게 둔 v1 동작(Phase 6 후보)**
+
+*   트리 노드는 직선으로 연결한다. 같은 궤도에서의 곡선 연결, 주얼 소켓을 주요 노드 크기로 표시, 최소 선 폭, 특화 노드의 효과 번호, 별도 보기 범위 여백은 두지 않는다.
+*   `Q`/`E`는 양끝에서 조용히 멈춘다. PoB 트리 문서 순서를 뒤집거나 빈 트리를 자동으로 건너뛰지 않는다.
+*   젬 링크는 선택된 세트의 해당 묶음을 한 창에 보인다. 세트별 보기·휠 넘기기·커서 근처 배치·끌기는 지원하지 않는다.
 
 *   사용자용 CLI 하위 명령(`id`, `guide copy`, `guide reset`)은 같은 실행 파일에 둔다. 명령으로 실행하면 부모 콘솔에 붙어(`AttachConsole(ATTACH_PARENT_PROCESS)`) 결과를 출력한다. 개발용 명령(`check`, `replay`)은 `datapack-build`에 둔다.
 *   **단일 실행**: GUI로 시작하면 이름 있는 뮤텍스(`Local\Exile-GPUI`)를 잡는다. 이미 잡혀 있으면 "이미 실행 중입니다" 메시지 상자를 띄우고 끝난다. 훅이 두 번 걸려 키 막기와 붙여넣기가 겹치는 것을 막기 위해서다. CLI 하위 명령은 뮤텍스를 잡지 않으므로 앱이 도는 중에도 쓸 수 있다.
@@ -1308,7 +1319,7 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
 | 3 | 19(사용자 사본), 21(`particle.rs`), 31(Phase 3 몫), 49(`cli.rs`), 56, 58(알림 버튼), 84(한국어 문장 직접 작성). 22·60·73·85는 삭제(2026-11-17) | 성공 기준 5와 G10의 [Phase 3 필수 4단계](../ingame-checklist.md#필수-점검-phase-3)를 Phase 5 계획 전에 소유자가 점검하고 판정한다. 점검은 아직 [미검증]이며 `docs/phase3-results.md`는 점검 뒤 작성한다. 1~10막 한국어 문장의 용어·말투 전체 확인(G5)은 별도 소유자 확인 대기다. |
 | 4 | 시작 때 P0-5(70). 그 뒤 29, 30(`acquire`, `regex`), 31·32(Phase 4 몫), 38·50·52·53·55(Phase 4 몫), 61~63, 75(상인 자료 포장), 76(Phase 4 몫) | P0-5 결과(승인된 COUNT 기준), 성공 기준 3, 7, 8과 G9의 상인 자료 분리·고지, G11. [Phase 4 판정 완료](../phase4-results.md#판정): 통과(소유자 보고 기준, 2026-11-20). 게임 판정은 필수 7단계에 한하며 선택 점검 40행 중 39행은 별도 [미검증]이다. |
 | UI 개편 | 57, 58, 59, 61, 63, 4, 10, 13, 14, 16, 18, 20, 21, 27, 35, 38, 50~53, 55, 66, 72, 75, 78, 84, 87(UI 개편 몫), 8·12·30·88(2026-11-25 추가분) | [개편 설계 §7](2026-11-20-ui-redesign.md#7-끝내는-조건). [자동 검사 기록](../ingame-checklist.md#자동-검사)의 `48ebd35` 실행에서 build·clippy·fmt는 종료 0, workspace test는 종료 101이었다. 이 기록은 후속 커밋의 판정이 아니다. 3.30.0.4 `tables`의 빈 한국어 이름 실패 원인은 `6e5355e`에서 바꿨다(§2.2). 소유자 게임과 같은 패치의 완성 팩, 새 UI 게임 점검, Phase 2B 필수 6단계와 Phase 3 필수 4단계는 [미검증]이다. 원래는 그 전에 Phase 5를 계획하지 않기로 했으나 소유자 결정(2026-11-25)으로 관문을 유예하고 Phase 5 계획을 먼저 쓴다(§0). |
-| 5 | 28, 30(`tree`), 31·32(Phase 5 몫), 64, 71 | 성공 기준 6 |
+| 5 | 28, 30(`tree`), 31·32(Phase 5 몫), 38, 42, 43, 51, 55, 64, 71, 75 | 성공 기준 6. [Phase 5 자동 검사](../ingame-checklist.md#phase-5-자동-검사)에 명령별 결과를, 같은 점검표의 에이전트 대조와 소유자 게임 점검에는 각각 별도 근거를 기록한다. |
 
 **판정 구분.** 2026-11-17에는 소유자가 Phase 2B·3 게임 판정을 유예하고 Phase 4에 착수하도록 승인했다. 소유자 결정(2026-11-20)으로 Phase 2B는 [필수 6단계](../ingame-checklist.md#필수-점검-phase-2b), Phase 3은 [필수 4단계](../ingame-checklist.md#필수-점검-phase-3)만 통과하면 판정할 수 있으며 소유자가 Phase 5 계획 전에 실행한다. 선택 점검이 [미검증]이어도 판정을 막지 않는다. 게임 점검은 실행 전까지 [미검증]이며 `docs/phase2-results.md`·`docs/phase3-results.md`는 점검 뒤 작성한다. 1~10막 전체 용어·말투(G5)는 별도 소유자 확인 대기이며 2B 저장 화면 픽스처(계획 Task 5)는 게임 점검이 아니므로 유예를 유지한다.
 
@@ -1324,7 +1335,7 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
 
 기존 참고 원본(`concepts_brief.md`, `concepts_brief.history.md`, `research/*`, `Exile-UI/`, `KakaoClient*.txt`)은 바꾸지 않는다. 아래 경로는 저장소 루트 기준이다.
 
-아래 번호는 진행 순서의 파일 항목이다. Phase 5 이상의 경로와 시그니처는 계획이며, 착수 전에 앞 Phase 구현 및 `Cargo.toml`·`Cargo.lock`과 대조한다.
+아래 번호는 진행 순서의 파일 항목이다. `구현(Phase 5)`는 현재 코드의 경로와 시그니처다. 아직 구현되지 않은 Phase의 경로와 시그니처는 계획이며, 착수 전에 현재 코드 및 `Cargo.toml`·`Cargo.lock`과 대조한다.
 
 #### 저장소 루트
 
@@ -1500,7 +1511,7 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
 
 ##### 28. `crates/core/src/item_text.rs` (Create, Phase 5)
 
-*   **Proposed Changes**: `parse(clip, datapack) -> Option<ItemText { class: ItemClassId, rarity, name, base: Option<GemId> }>`. 라벨은 `ClientStrings`의 한국어 값 + `": "`이다(§7.4).
+*   **구현(Phase 5)**: `parse(clip: &str, pack: &DataPack) -> Option<ItemText>`, `ItemText { class: ItemClassId, rarity: String, name: String, gem: Option<GemId> }`. 라벨은 `ClientStrings`의 한국어 값 + `": "`이다(§7.4).
 *   **왜**: D19(한국어 아이템 파서는 v1 범위)와 젬 링크 안내.
 
 ##### 29. `crates/core/src/pob/mod.rs`, `decode.rs`, `xml.rs`, `gems.rs`, `link.rs` (Create, Phase 4)
@@ -1508,18 +1519,19 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
 *   **Proposed Changes**: `link.rs`: `parse_pobbin(&str) -> Option<PobbinRef { user: Option<String>, id }>`, `raw_url(&PobbinRef) -> String`. `decode.rs`: `decode(input: &str) -> Result<Vec<u8>, PobError>`. §9.1의 입력 2MiB 제한(바깥 ASCII 공백을 지우기 전 크기), 바깥 ASCII 공백 제거, base64(URL-safe와 표준, 패딩 유무), zlib(64MiB+1까지만 읽어 초과는 `TooLarge`), 원시 XML(지운 안쪽 바이트를 다시 직렬화하지 않음). base64 위치는 원래 입력의 바이트 위치다. `xml.rs`: `parse_xml(xml: &[u8], pack: &DataPack) -> Result<Pob, PobError>`. 필요한 필드만 스트리밍으로 읽고 DTD와 사용자 정의 엔티티는 무시하는 하위 트리 안에서도 거부하며 `Import`·`Items`·`Notes` 하위 트리는 건너뛰고 Import 값은 결과에 저장하지 않는다. 선언 앞의 공백·주석은 잘못된 XML이다. `gems.rs`: `resolve(name_spec, pack) -> Option<GemId>`는 이름 정확 일치 → `nameSpec + " Support"` 순으로 찾고 Royale을 제외한 뒤 보상/판매 포함 → 낮은 요구 레벨 → `Id` 순으로 고른다. `mod.rs`: `parse(raw, pack) -> Result<Pob, PobError>`, `Pob { class, ascendancy, bandit, active_skill_set, skill_sets, active_spec, specs, warnings }`, `Pob::active_skill_set_index()`, `PobError { Empty, InvalidLink, Network(NetworkFailure { Timeout, Transport, Http(u16) }), NotFound, TooLarge { limit }, Base64 { offset }, Zlib, Xml { line, column, message }, NoSkillSet }`. 오류 표시에 raw·XML 조각·개인 URL을 넣지 않는다. 슬롯을 읽을 때도 저장된 본문을 같은 해석 경로로 처리한다.
 *   **왜**: D25와 성공 기준 8. 네트워크 요청은 `app`이 한다(62번).
 
-##### 30. `crates/core/src/acquire.rs`, `regex.rs`, `tree/mod.rs`, `tree/data.rs`, `tree/version.rs`, `tree/sets.rs`, `tree/layout.rs` (Create, Phase 4~5)
+##### 30. `crates/core/src/acquire.rs`, `regex.rs`, `tree/mod.rs`, `tree/data.rs`, `tree/version.rs`, `tree/sets.rs`, `tree/layout.rs`, `tree/stage.rs` (Create, Phase 4~5)
 
 *   **Proposed Changes**:
     *   `acquire.rs`: `plan(slot: &SlotState, pob: &Pob, pack: &DataPack) -> BuildPlan`. `SlotState`는 영속 자료, `Pob`는 파생 해석, `BuildPlan`은 선택과 팩에서 계산한 안내이며 원문을 매번 해석하지 않는다. `BuildPlan { gems: BTreeMap<GemId, GemPlan>, lines_by_offer: BTreeMap<OfferId, Vec<AcquireLine>>, lines_by_quest: BTreeMap<QuestId, Vec<AcquireLine>> }`, `GemPlan { gem, candidates: Vec<Candidate>, selected: Option<Candidate>, availability, skipped, acquired }`, `Candidate { source, act, offer: Option<OfferId>, quest, npc }`, `Availability { Yes, No, Unknown }`, `Source { Quest, Vendor, Unknown }`, `BuildPlan::vendor_targets(act) -> Vec<GemId>`(그 막에서 사기로 한 미획득·비Skip 젬, 중복 없음). 정렬·offer 용량·Skip/acquired 제외·고른 막 규칙은 §3.5다. 보상 offer가 없는 퀘스트(예: `a6q4`)의 구매 젬은 §3.5의 소유자 승인(2026-11-20)에 따라 가짜 offer를 `Candidate`나 `lines_by_offer`에 만들지 않고 `lines_by_quest`에 둔다.
     *   `regex.rs`: `vendor_regex(gems: &[GemId], pack: &DataPack) -> Result<Vec<String>, RegexError>`(§12). `RegexError { MissingGem(GemId), NameTooLong(GemId) }`. 본문은 246자 이하, 전체는 250자 이하이고 빈 입력은 빈 목록이다.
     *   **구현(UI 개편)**: `BuildPlan::vendor_targets(act)`는 구매로 고른 미획득·비Skip 젬 중 선택 후보의 막이 `act`인 젬과, 선택 후보의 막이 `act`보다 앞이고 `act`에 그 젬을 파는 상인 후보(`Candidate { source: Vendor, act }`)가 있는 이월 젬을 중복 없이 `GemId` 사전순으로 돌려준다(`GemPlan::purchase_candidates(act)`, §12). `BuildPlan.vendor_offers_by_quest`(구매 후보 퀘스트의 첫 보상 offer, 뒤 막 포함)는 `view::purchase_marker`가 구매 줄 anchor를 찾을 때 쓴다. `regex.rs`와 정규식 문자열 생성 규칙은 그대로이며 메뉴 대신 바로 붙여넣기에 쓴다(§12).
     *   **구현(UI 개편 추가)**: `acquire.rs`의 `plan`은 후보를 모으기 전에 `pob.class`에 해당하는 `STARTER_GEMS`와 공통 `EXCLUDED_SUPPORT_GEMS`를 `GemId`로 거른다(§3.5, D21 예외). 제외 젬은 `BuildPlan`에 들어가지 않으며 보상 offer 배정에도 참여하지 않는다.
-    *   `tree/data.rs`: GGG `data.json`에서 쓰는 필드만 읽는 타입.
-    *   `tree/version.rs`: `resolve(tree_version, index) -> Result<TreeRef, TreeVersionError>`(§9.2).
-    *   `tree/sets.rs`: `diff(prev, cur, data) -> TreeDiff { keep, add, remove, ascendancy_views }`(§9.3).
-    *   `tree/layout.rs`: `position(node, data, orbits) -> (f32, f32)`, `bounds(nodes)`(§9.4).
-        *   그룹 좌표 `(gx, gy)`, 궤도 `o`, 궤도 안 번호 `i`, 그 궤도의 칸 수 `n`일 때 각도 θ는 `n = 16`이면 16칸 표, `n = 40`이면 40칸 표, 그 밖이면 `360·i/n`도(위쪽에서 시계 방향)다. 위치는 `(gx + r·sin θ, gy − r·cos θ)`이고 `r`은 `data.json`의 궤도 반지름이다. 정확한 필드 이름은 `data.json`을 읽을 때 확인한다.
+    *   **구현(Phase 5)**: `tree/data.rs`: `TreeData::from_json(bytes: &[u8]) -> Result<TreeData, TreeDataError>`, `TreeData::load(path: &Path) -> Result<TreeData, TreeDataError>`, `is_cluster(id: u32, data: &TreeData) -> bool`.
+    *   **구현(Phase 5)**: `tree/version.rs`: `resolve(tree_version: &str, pack: &DataPack) -> Result<TreeRef, TreeVersionError>`(§9.2).
+    *   **구현(Phase 5)**: `tree/sets.rs`: `diff(prev: Option<&TreeSpec>, cur: &TreeSpec, data: &TreeData) -> TreeDiff`, `ascendancy_views(specs: &[&TreeSpec], data: &TreeData) -> [Option<TreeDiff>; 4]`, `lab(spec: &TreeSpec, data: &TreeData) -> u32`(§9.3).
+    *   **구현(Phase 5)**: `tree/layout.rs`: `position(node: &Node, data: &TreeData, orbits: &Orbits) -> Option<(f32, f32)>`, `bounds(points: impl IntoIterator<Item = (f32, f32)>) -> Option<Bounds>`, `fit(bounds: Bounds, width: f32, height: f32, margin: f32) -> Fit`(§9.4).
+        *   그룹 좌표 `(gx, gy)`, 궤도 `o`, 궤도 안 번호 `i`, 그 궤도의 칸 수 `n`일 때 각도 θ는 `n = 16`이면 16칸 표, `n = 40`이면 40칸 표, 그 밖이면 `360·i/n`도(위쪽에서 시계 방향)다. 위치는 `(gx + r·sin θ, gy − r·cos θ)`이고 `r`은 `data.json`의 `constants.orbitRadii`에서 읽는다.
+    *   **구현(Phase 5)**: `tree/stage.rs`: `pair(tree_stage: u32, selection: &[bool]) -> Option<StagePair>`, `step(tree_stage: u32, selection: &[bool], forward: bool) -> Option<u32>`(§9.3).
 *   **왜**: 성공 기준 3, 6, 7.
 
 ##### 31. `crates/core/tests/*.rs` (Create)
@@ -1602,6 +1614,7 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
     *   `wheel.rs`의 `WheelGate`는 휠 전송 간격과 10초 무입력을 판정한다. 팝업 위 휠과 클릭의 예외는 §6.4를 따른다.
     *   마감 타이머: `Dispatcher::next_deadline`의 가장 이른 기한에 스레드 타이머(`SetTimer`, 창 없음)를 건다. 지난 기한은 즉시 처리하고 `WM_TIMER`에서도 `on_deadline(GetTickCount())`를 부른다. 마감 처리의 현재 시각인 `GetTickCount`는 `KBDLLHOOKSTRUCT.time`과 같은 시계다.
     *   `tick_ms() -> u32`(`GetTickCount`): 훅과 UI의 진행 함수가 같은 시계를 쓴다.
+*   **구현(Phase 5)**: `HookEvent::Action { action: Action, at: u32 }`, `HookEvent::ModeEnded(Mode)`, `HookHandle::set_mode(&self, mode: Mode)`. `Dispatcher::on_key(&mut self, ev: KeyEvent, game_foreground: bool, mode: Mode, profile: OmniProfile) -> Option<Verdict>`는 기본 모드의 `ShortLong` omni 누름에 `ActionPhase::Pending`을 내고, Tree 모드의 전직 숫자를 획득함 숫자보다 먼저 처리한다(§6.4, §7.1).
 *   **왜**: R2 설계 규칙과 성공 기준 2. 판정과 막기를 한 스레드에 두어, 막은 키의 뗌이 판정에서 빠지지 않는다(§6.1, §6.2).
 
 ##### 39. `crates/platform/src/file_id.rs`, `log_reader.rs` (Create)
@@ -1622,13 +1635,14 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
 ##### 42. `crates/platform/src/clipboard.rs` (Create, Phase 2, poe2-oracle `platform/clipboard_poll.rs`에서)
 
 *   **구현**: `Saved::capture() -> Result<Saved, ClipboardError>`(`CF_UNICODETEXT`, `CF_DIBV5`), `set_private_text(saved: &Saved, text: &str) -> Result<(), ClipboardError>`, `restore_if_unchanged(saved: &Saved, ours: &str) -> Result<Restore, ClipboardError>`. 파일 목록·HTML 등 다른 형식은 복원하지 않는다. 개인정보 표시 확인과 기록·클라우드 업로드 제외 표시는 §7.2를 따른다. `PasteWorker`는 Shift·Ctrl·Alt·Win이 모두 떼어질 때까지 5ms 간격으로 최대 500ms 기다리고 클립보드를 저장한다. 게임 전경을 확인하고 텍스트를 게시한 뒤 43번의 키를 보낸다. 마지막 키 송신 뒤 120ms 대기와 1ms 타이머 해상도 요청(`FineTimer::begin`)은 호출부가 맡는다. 복원은 쓰기 번호·식별 표시·원문을 확인해 아직 우리 쓰기일 때만 한다.
-*   **복사 계획(Phase 5)**: 저장 → `sequence()`로 `GetClipboardSequenceNumber` 기록 → Ctrl+C → 5ms마다 번호를 확인하며 최대 `copy_wait_ms` 대기(`wait_change` 계획) → `read_text()` → 복원 순서다(`oracle:…/platform/clipboard_poll.rs:223-320`).
+*   **복사 계획(Phase 5)**: 붙여넣기와 같은 상주 작업자에서 수정키 해제 대기(최대 500ms) → `OpenClipboard` 한 세션에서 저장물과 기준 번호 획득 → 전경·취소·번호 확인 → Ctrl+C 최대 한 번 순서다. C 누름 직전에도 번호가 다르면 송신하지 않고 `Copied { text: None }`을 돌려준다. 송신 직후 즉시 번호를 보고 이후 최대 5ms 간격으로 `copy_wait_ms` 기한 안에서만 변경을 받는다. 변경이 없으면 읽거나 복원하지 않는다. 텍스트를 읽은 세션에서 얻은 번호를 복원 토큰으로 쓰고 복원 세션에서 번호가 같을 때만 저장물을 복원한다. 클립보드 소유 PID는 검사하지 않으므로 송신 후 읽기 잠금 전에 다른 앱이 복사한 내용은 게임 결과와 구분하지 못한다(§7.2).
+*   **구현(Phase 5)**: `Saved::capture_with_sequence() -> Result<(Self, u32), ClipboardError>`, `sequence() -> u32`, `read_text_with_sequence() -> Option<(u32, Option<String>)>`, `restore_if_sequence(saved: &Saved, seq: u32) -> Result<Restore, ClipboardError>`. 앱의 작업자 API는 `PasteWorker::copy(&self, id: u64, copy_wait_ms: u32)`와 `PasteOutcome::Copied { id: u64, text: Option<String> }`이다.
 *   **왜**: 성공 기준 4의 클립보드 복원과 R9.
 
 ##### 43. `crates/platform/src/send.rs` (Create, poe2-oracle `platform/synth_input.rs`에서)
 
 *   **구현**: `Step { Down(u16), Up(u16), Wait(u32) }`, `paste_steps(paste_delay_ms: u32) -> Vec<Step>`, `wait_modifiers_released(timeout_ms: u32) -> bool`, `run(steps: &[Step], cancel: &AtomicBool, still_ok: impl FnMut() -> bool) -> bool`. `run`은 키 누름 직전마다 호출자가 지정한 대상을 재확인하고, 취소·대상 불일치·송신 실패 때 이 실행에서 누른 키를 뗀다. `SendInput`의 `dwExtraInfo`는 `INPUT_MARK = 0x45475549`다. Ctrl+F → `paste_delay_ms`(기본 100ms) → Delete → Ctrl+V 순서로 보내며 Enter는 없다(§7.3). F·V를 뗀 뒤 Ctrl을 떼기 전에는 10ms 기다린다.
-*   **복사 계획(Phase 5)**: `send_copy()`로 Ctrl+C를 보낸다.
+*   **구현(Phase 5)**: `copy_steps() -> Vec<Step>`, `run_copy(steps: &[Step], cancel: &AtomicBool, still_ok: impl FnMut() -> bool) -> bool`. C를 뗀 뒤 10ms 기다리고 Ctrl을 뗀다. 취소나 뗌 실패가 나도 C 누름을 보냈다면 `true`를 반환해 호출자가 변경을 확인하고 조건부 복원하게 한다.
 *   **왜**: R2의 자기 입력 거르기와 R9 순서.
 
 ##### 44. `crates/platform/src/capture/{mod,wgc,hdr}.rs` (Create, Phase 2)
@@ -1677,8 +1691,9 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
 
 *   **구현**: 고정 패널은 `open_overlay(cx, mode, rect, scale, show, build) -> Result<(WindowHandle<V>, Hwnd)>`로 연다. GPUI의 투명 `PopUp`을 숨긴 채 만들고 `HasWindowHandle`로 HWND를 잡는다. 전경 작업은 `App` 대여 밖에서 `adopt`를 부른 뒤 `cx.update` 안의 `request_place`로 배치 요청만 대기열에 넣는다. `cx.update`가 끝나면 대여 밖에서 `flush_deferred`로 Win32 배치를 적용하고 요청한 경우 `show`를 부른다. 동적 알림과 획득함 팝업은 `open_hidden_overlay`로 만든 뒤 소유자가 배치·표시·제거를 맡는다. 동기 Win32 호출에 `App::defer`는 쓰지 않는다(§10.2의 5).
 *   **구현(UI 개편)**: 일반 설정 창은 `open_overlay`가 아니라 `open_settings_window`(`WindowKind::Normal`, `show: false`, 제목 표시줄 없음, 이동·크기·최소화 없음)로 따로 연다. 숨김 창 생성 코드(`hidden_options`, `open_hidden`)는 두 함수가 공유한다. 사각형은 `settings_rect(client, work)`(순수 함수)가 정한다. 가이드 창의 높이·위치는 `guide_rect(client, saved, content_height)`가 정한다(아랫변 고정, 저장된 `guide`가 있으면 그 `x`·너비·아랫변을 쓰고 높이만 내용에 맞춘다). 창을 닫을 때는 `close_overlay`(배치 대기열 `forget` + 창 제거)만 부르며 게임이나 다른 창을 활성화하지 않는다.
+*   **구현(Phase 5)**: `tree_rect(client: PhysicalRect, saved: Option<PhysicalRect>) -> PhysicalRect`, `tree_drag_rect(client: PhysicalRect, rect: PhysicalRect, start: PhysicalPoint, cursor: PhysicalPoint) -> PhysicalRect`, `gem_links_rect(client: PhysicalRect, content_height: u32) -> PhysicalRect`.
 
-기본 위치는 게임 클라이언트 기준이다. 가이드는 너비 640px, 가운데, 아랫변에서 높이의 2% 위에 고정한다. 디버그는 `(W-664, 24, 640, 내용 높이)`다. 검색 목록은 커서 오른쪽 아래 12px(너비 360px, 높이 상한 480px), 보정 화면은 클라이언트 전체, 가이드 선택 창은 가운데, 획득함 팝업은 가운데 위쪽(높이의 15%)에 둔다. 알림은 58번, 저장 위치는 §4를 따른다. 일반 설정 창은 물리 1200×860을 게임 클라이언트 또는 주 모니터 작업 영역 가운데에 놓고 작업 영역 안으로 맞춘다. Phase 5의 기본 크기는 젬 링크 안내 400×260, 트리 도식 `min(1024, W)×min(768, H)`이며 클라이언트 가운데에 둔다. 저장된 사각형이 있으면 기본값보다 우선하고, 어느 경우든 창 크기를 클라이언트 크기 이하로 줄인 뒤 안으로 맞춘다. `W`, `H`는 게임 클라이언트의 물리 크기다.
+기본 위치는 게임 클라이언트 기준이다. 가이드는 너비 640px, 가운데, 아랫변에서 높이의 2% 위에 고정한다. 디버그는 `(W-664, 24, 640, 내용 높이)`다. 검색 목록은 커서 오른쪽 아래 12px(너비 360px, 높이 상한 480px), 보정 화면은 클라이언트 전체, 가이드 선택 창은 가운데, 획득함 팝업은 가운데 위쪽(높이의 15%)에 둔다. 알림은 58번, 저장 위치는 §4를 따른다. 일반 설정 창은 물리 1200×860을 게임 클라이언트 또는 주 모니터 작업 영역 가운데에 놓고 작업 영역 안으로 맞춘다. Phase 5 트리 도식은 저장한 `tree` 사각형을 우선하고, 없으면 `min(1024, W)×min(768, H)`를 클라이언트 가운데에 둔다. 젬 링크는 너비 400px, 측정된 내용 높이로 클라이언트 가운데에 두고 저장하지 않는다. 두 창 모두 클라이언트 크기 이하로 줄여서 안으로 맞춘다. `W`, `H`는 게임 클라이언트의 물리 크기다.
 *   **왜**: R1 대응과 v1 전경 규칙.
 
 ##### 52. `crates/app/src/session.rs` (Create)
@@ -1704,8 +1719,8 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
 ##### 55. `crates/app/src/omni.rs`, `paste.rs` (Create, Phase 2)
 
 *   **구현**: `omni.rs`는 §7.1의 해당 분기를 만들고 캡처·감지 결과에 따라 목록과 알림을 띄운다. `paste.rs`의 `PasteWorker`는 붙여넣기 요청을 상주 작업자 하나에서 받은 순서대로 처리한다. 각 요청은 클립보드 저장부터 조건부 복원까지 끝내고 다음 요청을 시작한다. 전경 상실로 대기 요청은 취소하고 진행 중 요청은 추가 키 송신을 멈춘 뒤 조건부 복원까지 처리한다(§7.2). `capture_worker.rs`의 `CaptureWorker`는 게임 연결 동안 전용 스레드에서 `WgcSource`와 WGC 세션을 소유하며, 감지 영역·보정용 전체 클라이언트 캡처를 직렬 처리하고 연결이 끝나면 같은 스레드에서 해제한다.
-*   **계획(Phase 5)**: §7.1의 v1 최종 흐름대로 Ctrl+C와 캡처를 동시에 시작하고 패시브 트리 창 감지 결과에 따라 트리 도식을 열거나 닫는다. 붙여넣기와 복사 요청은 같은 직렬 대기열에 넣는다. 개발 Phase를 고르는 실행 옵션이나 Cargo feature는 만들지 않는다.
-*   **구현(Phase 4, UI 개편에서 바뀜)**: `omni.rs`의 `omni_profile`은 그대로다. Phase 4의 정규식 메뉴(`MenuEffect::OpenRegex`, `MenuState::open_regex`·`on_regex_event`)는 없앴다. 마을·은신처·도서관에서 omni-key를 길게 누르면 `MenuEffect::Purchase`가 구매 대상(`Purchase`·`PurchaseRow`, 이월 포함, §12)의 문자열을 모아 메뉴 없이 `PasteWorker`에 바로 제출하고, 붙여넣은 직후 획득함 팝업을 연다(개편 설계 §5.9, 63번). 살 젬이 없으면 붙여넣지 않고 알림 `이 막에서 살 젬이 없습니다`만 띄운다. `paste.rs`의 `PasteSelection { label, entry }`와 `WheelSession { selection: Arc<PasteSelection>, cursor }`는 대기 중 요청과 휠이 선택 당시의 `Entry` 스냅샷 하나를 공유하며 사용자 목록·항목 인덱스 역참조는 없다. 생성 문자열도 같은 `PasteWorker`로 제출하고 로그에는 라벨만 남긴다. 대기 중 요청 id는 view generation과 묶여 지운 뒤 도착한 옛 `Done`은 무시한다. 마지막 관측 지역이 `1_1_1`(황혼의 해안)이면 omni-key는 감지·검색 대신 가이드 선택 창을 열거나 닫는다(§7.1). 휠 넘기기와 팝업이 함께 있을 때의 휠 우선순위는 §6.4를 따른다.
+*   **구현(Phase 5)**: omni 누름에서 Ctrl+C와 캡처를 함께 요청하고 `OmniJoin`이 복사·감지·누름 판정 결과를 합류시킨다(§7.1). 패시브 트리 감지가 우선인 화면 분기와 달리, 열린 도식에서 omni는 훅이 모드를 끝내고 닫기만 한다(§6.4). 붙여넣기와 복사는 같은 상주 작업자·직렬 대기열을 쓴다(42번). 개발 Phase를 고르는 실행 옵션이나 Cargo feature는 없다.
+*   **구현(Phase 4, UI 개편에서 바뀜)**: Phase 4의 정규식 메뉴(`MenuEffect::OpenRegex`, `MenuState::open_regex`·`on_regex_event`)는 없앴다. `MenuEffect::Purchase`가 구매 대상(`Purchase`·`PurchaseRow`, 이월 포함, §12)의 문자열을 모아 메뉴 없이 `PasteWorker`에 바로 제출하고, 붙여넣은 직후 획득함 팝업을 연다(개편 설계 §5.9, 63번). 살 젬이 없으면 붙여넣지 않고 알림 `이 막에서 살 젬이 없습니다`만 띄운다. `paste.rs`의 `PasteSelection { label, entry }`와 `WheelSession { selection: Arc<PasteSelection>, cursor }`는 대기 중 요청과 휠이 선택 당시의 `Entry` 스냅샷 하나를 공유하며 사용자 목록·항목 인덱스 역참조는 없다. 생성 문자열도 같은 `PasteWorker`로 제출하고 로그에는 라벨만 남긴다. 대기 중 요청 id는 view generation과 묶여 지운 뒤 도착한 옛 `Done`은 무시한다. 현재 구매·해안의 분기 순서는 §7.1, 휠과 팝업의 입력 우선순위는 §6.4를 따른다.
 *   **왜**: R9의 Phase별 분기 표와 성공 기준 4.
 
 ##### 56. `crates/app/src/watch.rs` (Create, Phase 3)
@@ -1757,7 +1772,9 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
 
 ##### 64. `crates/app/src/ui/tree_view.rs`, `gem_links.rs` (Create, Phase 5)
 
-*   **Proposed Changes**: 트리 도식은 `TreeDiff`와 `layout`으로 노드와 연결선을 그린다. `W`를 누르면 전체 보기, `1`~`4`를 누르면 전직 화면, `Alt`를 누르면 숨긴다. `Q`/`E`는 슬롯의 `tree_stage`를 하나 줄이거나 늘리되 설정 창 `캐릭터` 항목에서 체크한 트리 스펙(`tree_selection`: UI 개편이 목록과 저장을 만들었고 사용은 이 Phase에서 붙인다, §4)만 넘기며(범위 끝에서 멈춤) §4의 저장을 요청하고 바로 다시 그린다. 오른쪽 끌기로 이동하고 위치를 물리 픽셀로 저장하며, 가운데 버튼으로 창 위치만 기본 사각형으로 되돌린다(§9.4). 열릴 때 트리 도식 입력 모드를 켜고, §6.4의 조건에서 닫는다. 젬 링크 안내는 §10.1의 클릭 통과 창으로 그 젬이 든 링크 묶음을 보인다. omni-key를 놓아도 유지하고, 다음 omni-key나 게임 전경 상실 때 닫는다. v1은 젬 안내 창의 끌기와 휠 스킬 세트 선택을 지원하지 않는다. 스킬 세트는 설정 창 `캐릭터` 항목에서 고른 값을 사용한다. 별도 키·마우스 입력 모드는 만들지 않는다. 두 화면은 UI 개편이 만든 공통 테마·게임 아이콘·단어 색(57번)을 그대로 쓴다.
+*   **구현(Phase 5)**: `TreeOverlay::open(&mut self, cx: &mut AsyncApp, model: &Entity<SessionModel>, target: &TreeTarget<'_>) -> Result<(), UiNotice>`, `GemLinksWindow::open(cx: &mut AsyncApp, mut view: GemLinksView, client: PhysicalRect, scale: f32) -> anyhow::Result<Self>`. 젬 묶음은 `core::gem_links::links_for(pob: &Pob, skill_set_selection: &[bool], gem: &GemId) -> Result<Vec<LinkGroup>, LinksError>`가 고른다.
+*   트리 도식은 `TreeDiff`와 `layout`으로 노드와 연결선을 그린다. `W`를 누르면 전체 보기, `1`~`4`를 누르면 전직 화면, `Alt`를 누르면 숨긴다. `Q`/`E`는 체크한 트리 스펙만 넘기고(범위 끝에서 멈춤) 슬롯의 `tree_stage`를 저장한다(§9.3). 오른쪽 끌기로 이동한 위치를 물리 픽셀로 저장하며, 가운데 버튼으로 창 위치만 기본 사각형으로 되돌린다(§9.4). 열릴 때 트리 도식 입력 모드를 켜고 §6.4의 조건에서 닫는다.
+*   젬 링크 안내는 클릭 통과 창이다. 설정 창에서 고른 스킬 세트 중 일치하는 묶음을 최대 6개 보이고 나머지는 `외 N개`로 요약한다. omni-key를 놓아도 유지하고, 다음 omni-key나 게임 전경 상실 때 닫는다. 별도 입력 모드는 없다.
 *   **왜**: 성공 기준 6과 D19.
 
 ##### 65. `crates/app/examples/overlay_check.rs` (Create, Phase 0, 남김)
@@ -1793,7 +1810,7 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
 
 ##### 71. `crates/datapack-build/src/tree.rs` (Create)
 
-*   **Proposed Changes**: `tools/datapack/build.toml`의 태그 목록에 맞춰 `https://raw.githubusercontent.com/grindinggear/skilltree-export/<tag>/data.json`을 받는다. 바이트를 그대로 `tree/<tag>/data.json`에 쓰고, `tree/index.json`과 `tree/orbits.json`을 쓴다. 궤도 파일 형식과 순서는 §2.7을 따른다.
+*   **구현(Phase 5)**: `run(build_dir: &Path, cfg: &BuildConfig) -> anyhow::Result<TreeReport>`, `index(tags: &[String]) -> anyhow::Result<TreeIndex>`. `tools/datapack/build.toml`에 고정한 태그별 `data.json`을 `https://raw.githubusercontent.com/grindinggear/skilltree-export/<tag>/data.json`에서 받아 검사하고 원본 바이트 그대로 staging의 `tree/<tag>/data.json`에 쓴다. 같은 `tree/`에 인덱스와 궤도 파일을 쓴다(§2.7). `pack`은 로컬 staging의 트리 자료를 사용한다.
 *   **왜**: R8, §2.7.
 
 ##### 72. `crates/datapack-build/src/convert_route.rs` (Create)
@@ -1812,9 +1829,10 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
 
 ##### 75. `crates/datapack-build/src/pack.rs` (Create)
 
-*   **구현**: staging 자료와 저장소 `guide/`로 `dist/exile-gpui-data-<patch>/`를 만든다. `NOTICE-GGG.txt`, `NOTICE-exile-leveling.txt`, `meta.json`을 쓰고 검사한 뒤 폴더 내용을 zip의 `datapack/` 아래에 넣는다. `converted/`는 넣지 않는다. 트리 포장은 Phase 5 계획이며 지금은 `meta.tree_tags`가 빈 배열이다.
+*   **구현**: staging 자료와 저장소 `guide/`로 `dist/exile-gpui-data-<patch>/`를 만든다. `NOTICE-GGG.txt`, `NOTICE-exile-leveling.txt`, `meta.json`을 쓰고 검사한 뒤 폴더 내용을 zip의 `datapack/` 아래에 넣는다. `converted/`는 넣지 않는다.
 *   **구현(Phase 4, `pack.rs`)**: `run(build_dir, repo, cfg) -> Result<PathBuf>`는 유지한다. staging의 `game/`을 복사하고 `vendor/vendor_rewards.ko.json`과 `vendor/LICENSE-vendor-data`는 둘 다 있을 때만 검증해 복사한다. 한쪽만 있거나 일반 파일이 아니면 실패하고 둘 다 없으면 가이드 전용 팩을 만든다. 검증은 JSON `source`가 Wiki API 주소, `license`가 `CC BY-NC-SA 3.0`, `fetched_at`이 UTC RFC 3339 초 단위 시각이며 고지의 `Source`·`License`·`Original license`·`Wiki Copyrights`·`Fetched at`이 각각 한 번씩 있고 승인된 값·JSON과 일치하는 것이다. 전체 vendor 스키마는 기존 `DataPack::load` 검사가 맡는다. `meta.wiki_fetched_at`은 vendor가 있으면 그 `fetched_at`, 없으면 `null`이고 vendor 두 파일과 `game/regex_ko.json`의 해시가 `files`에 들어간다. 실패한 팩·build-cache·원본 PoB는 배포하지 않고 같은 입력이면 같은 zip이다.
 *   **구현(UI 개편)**: 형식 2 팩은 PNG 18개(종류 10개·방향 8개)와 `fonts/spoqahansansneo-regular-poe.ttf`를 포장한다. `pack`은 에셋 누락, `.assets-incomplete` 표지, 명시적 `color` 누락을 거부한다. `assets`와 `pack`은 패치별 `.assets-pack.lock`을 쓴다. 팩과 가이드의 형식은 별개다(§2.3, §3.1).
+*   **구현(Phase 5)**: 설정에 트리 태그가 있으면 staging의 `tree/`에 각 태그의 원본·인덱스·궤도 파일이 있어야 한다. `tree/`를 팩에 넣고 `meta.tree_tags`와 트리 출처 고지를 채운다. `tree`도 같은 패치별 `.assets-pack.lock`을 쓴다(71번).
 *   **왜**: D21과 실행 파일/데이터 팩 분리.
 
 ##### 76. `crates/datapack-build/tests/convert_route.rs`, `wiki_map.rs`, `anonymize.rs` (Create)
@@ -1853,7 +1871,7 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
 
 ##### 82. `tools/datapack/build.toml` (Create)
 
-*   **Proposed Changes**: `patch = "3.29.3.4"`, `tree_tags = ["3.29.1", "3.28.0"]`, `exile_leveling_commit = "b7b2dd0ed62ae25cf55c74085fa64a1f4d7cf4ba"`, 데이터 팩에 넣을 `ClientStrings` `Id` 목록(`ItemDisplayStringClass`, `ItemDisplayStringRarity` 두 개).
+*   **구현**: 기본 `patch = "3.29.3.4"`, `tree_tags = ["3.30.0", "3.29.1"]`, `exile_leveling_commit = "b7b2dd0ed62ae25cf55c74085fa64a1f4d7cf4ba"`, 데이터 팩에 넣을 `ClientStrings` `Id` 목록(`ItemDisplayStringClass`, `ItemDisplayStringRarity` 두 개).
 *   **왜**: 데이터 팩을 만드는 입력을 한 파일에 고정한다.
 
 ##### 83. `tools/datapack/exceptions.toml` (Create)
