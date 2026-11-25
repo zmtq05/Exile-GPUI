@@ -1,28 +1,26 @@
 //! Resolve English PoB names using pack data, never an inferred metadata ID.
 
-use crate::datapack::DataPack;
+use crate::datapack::{DataPack, NameEntry};
 use crate::ids::GemId;
 
 /// Exact English names take precedence over the optional ` Support` suffix.
 /// Duplicate names prefer obtainable gems, then level, then metadata ID.
 pub fn resolve(name_spec: &str, pack: &DataPack) -> Option<GemId> {
-    candidate(name_spec, pack, false)
-        .or_else(|| candidate(name_spec, pack, true))
+    candidate(pack, |name| name.en == name_spec)
+        .or_else(|| {
+            candidate(pack, |name| {
+                name.en.strip_suffix(" Support") == Some(name_spec)
+            })
+        })
         .cloned()
 }
 
-fn candidate<'a>(name_spec: &str, pack: &'a DataPack, support_suffix: bool) -> Option<&'a GemId> {
+/// 언어에 관계없이 같은 순서로 이름 일치 후보를 고른다.
+pub(crate) fn candidate(pack: &DataPack, matches: impl Fn(&NameEntry) -> bool) -> Option<&GemId> {
     pack.names
         .gems
         .iter()
-        .filter(|(id, name)| {
-            !id.as_str().contains("Royale")
-                && if support_suffix {
-                    name.en.strip_suffix(" Support") == Some(name_spec)
-                } else {
-                    name.en == name_spec
-                }
-        })
+        .filter(|(id, name)| matches(name) && !id.as_str().contains("Royale"))
         .filter_map(|(id, _)| {
             let entry = pack.gems.get(id)?;
             let obtainable =

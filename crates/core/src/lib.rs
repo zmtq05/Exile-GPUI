@@ -1,12 +1,14 @@
 pub mod acquire;
 pub mod datapack;
 pub mod detect;
+pub mod gem_links;
 pub mod geometry;
 pub mod guide;
 pub mod guide_fade;
 pub mod http_identity;
 pub mod ids;
 pub mod input;
+pub mod item_text;
 pub mod log;
 pub mod patch;
 pub mod paths;

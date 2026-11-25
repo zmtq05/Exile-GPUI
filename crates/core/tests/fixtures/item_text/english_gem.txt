@@ -1,0 +1,5 @@
+Item Class: Skill Gems
+Rarity: Gem
+Fireball
+--------
+Synthetic fixture text.
