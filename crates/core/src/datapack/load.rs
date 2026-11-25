@@ -127,7 +127,22 @@ impl DataPack {
         let tree_dir = dir.join("tree");
         let (mut tree_index, mut orbits) = (None, None);
         if tree_dir.is_dir() {
-            tree_index = read_optional::<TreeIndex>(&tree_dir.join("index.json"))?;
+            let index_file = tree_dir.join("index.json");
+            tree_index = read_optional::<TreeIndex>(&index_file)?;
+            if let Some(index) = &tree_index
+                && let Some((version, entry)) = index
+                    .versions
+                    .iter()
+                    .find(|(_, entry)| !entry.has_relative_file())
+            {
+                return Err(LoadError::Invalid {
+                    file: index_file,
+                    message: format!(
+                        "트리 버전 {version}의 파일 경로가 올바르지 않습니다: {}",
+                        entry.file
+                    ),
+                });
+            }
             let file = tree_dir.join("orbits.json");
             orbits = read_optional::<Orbits>(&file)?;
             if let Some(o) = &orbits {

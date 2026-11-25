@@ -17,6 +17,7 @@ pub mod replay;
 pub mod search_strings;
 pub mod settings;
 pub mod state;
+pub mod tree;
 
 pub use settings::*;
 
