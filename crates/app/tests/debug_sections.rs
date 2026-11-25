@@ -464,16 +464,11 @@ fn omni_press(
     context: Result<CaptureContext, String>,
     templates: &exile_app::omni::TemplateCache,
 ) -> exile_app::omni::MenuEffect {
-    exile_app::omni::on_action(
-        menu,
-        Action {
-            key: ActionKey::Omni,
-            phase: ActionPhase::Press,
-        },
-        search,
-        || context,
-        templates,
-    )
+    use exile_app::omni::Fallback;
+    let id = menu.begin_omni(0, OmniProfile::Immediate, 0, Fallback::Search);
+    assert!(menu.prepare_detection(context, search, templates).is_none());
+    assert!(menu.omni_copy(id, 0, None));
+    menu.omni_effect(0, |_| None, search)
 }
 
 fn template_for(id: &str, context: CaptureContext) -> exile_app::omni::TemplateCache {
@@ -548,20 +543,20 @@ fn failed_context_lookup_keeps_the_last_context_and_records_a_capture_error() {
 fn completed_detection_records_the_list_name_or_the_capture_error() {
     use exile_app::{
         capture_worker::CaptureResult,
-        omni::{self, CaptureKind, MenuState},
+        omni::{Fallback, MenuState},
     };
     let search = search(&[("vendor", "상인")]);
     let templates = template_for("vendor", context(false));
     let mut menu = MenuState::default();
     let mut complete = |result| {
-        omni::complete_capture(
-            &mut menu,
-            CaptureKind::Detect(context(false)),
-            result,
-            Ok(context(false)),
-            &search,
-            &templates,
+        let id = menu.begin_omni(0, OmniProfile::Immediate, 0, Fallback::Search);
+        assert!(
+            menu.prepare_detection(Ok(context(false)), &search, &templates)
+                .is_some()
         );
+        assert!(menu.omni_copy(id, 0, None));
+        assert!(menu.complete_capture(id, 0, result, || Ok(context(false)), &search, &templates));
+        menu.omni_effect(0, |_| None, &search);
         menu.take_detect_outcome()
     };
     assert_eq!(
@@ -585,22 +580,29 @@ fn completed_detection_records_the_list_name_or_the_capture_error() {
 fn result_for_a_changed_screen_is_not_recorded_as_a_detection() {
     use exile_app::{
         capture_worker::CaptureResult,
-        omni::{self, CaptureKind, MenuState},
+        omni::{Fallback, MenuState, TemplateCache},
     };
     let search = search(&[("vendor", "상인")]);
     // 요청 때(SDR)의 보정만 있고 지금(HDR)은 없다.
     let templates = template_for("vendor", context(false));
     let mut menu = MenuState::default();
-    omni::complete_capture(
-        &mut menu,
-        CaptureKind::Detect(context(false)),
+    let id = menu.begin_omni(0, OmniProfile::Immediate, 0, Fallback::Search);
+    assert!(
+        menu.prepare_detection(Ok(context(false)), &search, &templates)
+            .is_some()
+    );
+    assert!(menu.complete_capture(
+        id,
+        0,
         CaptureResult::Detected {
-            list_id: "vendor".into(),
+            list_id: "vendor".into()
         },
-        Ok(context(true)),
+        || Ok(context(true)),
         &search,
         &templates,
-    );
+    ));
+    assert!(menu.omni_copy(id, 0, None));
+    menu.omni_effect(0, |_| None, &search);
     assert_eq!(menu.last_context, Some(context(true)));
     assert_eq!(
         menu.take_detect_outcome(),
@@ -609,14 +611,21 @@ fn result_for_a_changed_screen_is_not_recorded_as_a_detection() {
     );
     // 쓸 수 없게 된 목록이 없으면 아무 결과도 남기지 않는다.
     let mut menu = MenuState::default();
-    omni::complete_capture(
-        &mut menu,
-        CaptureKind::Detect(context(false)),
-        CaptureResult::NoMatch,
-        Ok(context(true)),
-        &search,
-        &omni::TemplateCache::default(),
+    let id = menu.begin_omni(0, OmniProfile::Immediate, 0, Fallback::Search);
+    assert!(
+        menu.prepare_detection(Ok(context(false)), &search, &templates)
+            .is_some()
     );
+    assert!(menu.complete_capture(
+        id,
+        0,
+        CaptureResult::NoMatch,
+        || Ok(context(true)),
+        &search,
+        &TemplateCache::default(),
+    ));
+    assert!(menu.omni_copy(id, 0, None));
+    menu.omni_effect(0, |_| None, &search);
     assert_eq!(menu.take_detect_outcome(), None);
     assert_eq!(menu.last_context, Some(context(true)));
 }

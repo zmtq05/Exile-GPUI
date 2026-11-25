@@ -50,6 +50,20 @@ pub fn guide_rect(
     }
 }
 
+/// 젬 링크 창은 내용 높이로, 게임 클라이언트 안의 가운데에 둔다.
+pub fn gem_links_rect(client: PhysicalRect, content_height: u32) -> PhysicalRect {
+    let width = 400.min(client.width);
+    let height = content_height.min(client.height);
+    PhysicalRect {
+        x: client.x.saturating_add_unsigned((client.width - width) / 2),
+        y: client
+            .y
+            .saturating_add_unsigned((client.height - height) / 2),
+        width,
+        height,
+    }
+}
+
 /// 설정 창의 초안 크기(물리 px, 설계 §5.11).
 const SETTINGS_SIZE: (u32, u32) = (1200, 860);
 
@@ -233,4 +247,34 @@ fn schedule_flush(cx: &mut App) {
         }
     })
     .detach();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gem_links_rect_is_centered_and_clamped() {
+        let client = PhysicalRect {
+            x: -1200,
+            y: 100,
+            width: 1000,
+            height: 600,
+        };
+        assert_eq!(
+            gem_links_rect(client, 170),
+            PhysicalRect {
+                x: -900,
+                y: 315,
+                width: 400,
+                height: 170
+            }
+        );
+        let small = PhysicalRect {
+            width: 300,
+            height: 160,
+            ..client
+        };
+        assert_eq!(gem_links_rect(small, 170), small);
+    }
 }

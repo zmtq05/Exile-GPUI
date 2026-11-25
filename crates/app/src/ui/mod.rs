@@ -9,6 +9,7 @@ pub mod calibrate;
 pub mod character_settings;
 pub mod debug_panel;
 pub mod debug_sections;
+pub mod gem_links;
 pub mod guide_panel;
 pub mod guide_select;
 pub mod search_menu;

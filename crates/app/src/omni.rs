@@ -8,9 +8,12 @@ use crate::{
 use exile_core::{
     datapack::{Names, is_hideout},
     detect::{CalibrationEntry, CaptureContext, Image},
+    gem_links::{LinkGroup, LinksError, links_for},
     geometry::{PhysicalPoint, PhysicalRect},
     ids::{AreaId, GemId},
     input::{Action, ActionKey, ActionPhase, OmniProfile},
+    item_text::ItemText,
+    pob::Pob,
     regex::vendor_regex,
     search_strings::{
         Cursor, DEFAULT_SEARCH_STRINGS_TOML, Entry, EntryBody, PASSIVE_TREE_ID, SearchStrings,
@@ -36,6 +39,121 @@ pub fn omni_profile(area: Option<&AreaId>, names: &Names) -> OmniProfile {
     } else {
         OmniProfile::Immediate
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hold {
+    Down,
+    Short,
+    Long,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fallback {
+    Search,
+    GuideSelect,
+}
+
+pub struct OmniJoin {
+    pub id: u64,
+    pub generation: u64,
+    pub profile: OmniProfile,
+    /// 바깥 `None`은 대기 중, `Some(None)`은 복사할 아이템 글이 없다는 결과다.
+    pub copy: Option<Option<String>>,
+    pub capture: Option<CaptureResult>,
+    pub hold: Hold,
+}
+
+pub enum Decision {
+    Wait,
+    Gem(GemId),
+    Tree,
+    Purchase,
+    Search(CaptureResult),
+    GuideSelect,
+}
+
+pub fn decide(
+    join: &OmniJoin,
+    item: impl Fn(&str) -> Option<ItemText>,
+    fallback: Fallback,
+) -> Decision {
+    let Some(copy) = &join.copy else {
+        return Decision::Wait;
+    };
+    if let Some(gem) = copy.as_deref().and_then(item).and_then(|item| item.gem) {
+        match join.hold {
+            Hold::Down => return Decision::Wait,
+            Hold::Long => return Decision::Gem(gem),
+            Hold::Short => {}
+        }
+    }
+    let Some(capture) = &join.capture else {
+        return Decision::Wait;
+    };
+    if matches!(capture, CaptureResult::Detected { list_id } if list_id == PASSIVE_TREE_ID) {
+        return Decision::Tree;
+    }
+    if join.profile == OmniProfile::ShortLong {
+        match join.hold {
+            Hold::Down => return Decision::Wait,
+            Hold::Long => return Decision::Purchase,
+            Hold::Short => {}
+        }
+    }
+    match (fallback, capture) {
+        (_, CaptureResult::FullClient(_)) => unreachable!("omni 감지에 보정 이미지가 들어왔습니다"),
+        (Fallback::Search, _) => Decision::Search(capture.clone()),
+        (Fallback::GuideSelect, _) => Decision::GuideSelect,
+    }
+}
+
+pub fn hold_after(pressed_at: u32, now: u32, released: bool, long_ms: u32) -> Hold {
+    if now.wrapping_sub(pressed_at) >= long_ms {
+        Hold::Long
+    } else if released {
+        Hold::Short
+    } else {
+        Hold::Down
+    }
+}
+
+pub(crate) fn gem_link_groups(
+    pob: Option<&Pob>,
+    selection: &[bool],
+    gem: &GemId,
+    name: &str,
+) -> Result<Vec<LinkGroup>, UiNotice> {
+    let notice = |text: &str| UiNotice::new("gem-links", text, NoticeLevel::Info);
+    let pob = pob.ok_or_else(|| notice("PoB가 없습니다"))?;
+    match links_for(pob, selection, gem) {
+        Ok(groups) if groups.is_empty() => Err(UiNotice::new(
+            "gem-links",
+            format!("PoB 링크에 없는 젬입니다: {name}"),
+            NoticeLevel::Info,
+        )),
+        Ok(groups) => Ok(groups),
+        Err(LinksError::SelectionMismatch { .. }) => {
+            Err(notice("스킬 세트 선택이 PoB와 맞지 않습니다"))
+        }
+        Err(LinksError::NoneSelected) => Err(notice("선택한 스킬 세트가 없습니다")),
+    }
+}
+
+struct OmniPress {
+    join: OmniJoin,
+    pressed_at: u32,
+    fallback: Fallback,
+    timer_armed: bool,
+    screen: ScreenState,
+    invalid: Vec<String>,
+}
+
+enum ScreenState {
+    Normal,
+    NoTargets,
+    HdrUnknown,
+    Changed,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -70,6 +188,7 @@ pub struct MenuState {
     pub open: Option<MenuRequest>,
     pub capture: CaptureState,
     pub exit: CursorExit,
+    omni: Option<OmniPress>,
     /// 감지 때 마지막으로 구한 캡처 맥락.
     pub last_context: Option<CaptureContext>,
     outcome: Option<DetectOutcome>,
@@ -105,16 +224,12 @@ pub enum MenuEffect {
     None,
     Open(MenuRequest),
     Purchase,
+    Tree,
+    GemLinks(GemId),
+    GuideSelect,
     Close,
-    PasteNow {
-        list_id: String,
-        entry_index: usize,
-    },
+    PasteNow { list_id: String, entry_index: usize },
     Notice(UiNotice),
-    Detect {
-        targets: Vec<DetectTarget>,
-        invalid: Vec<String>,
-    },
 }
 
 /// 한 보정 대상이 현재 맥락에서 쓸 수 있는지와, 쓸 수 없다면 그 이유.
@@ -286,6 +401,264 @@ impl TemplateRevision {
 }
 
 impl MenuState {
+    pub fn close_menu_for_omni(&mut self) -> bool {
+        self.clear_omni();
+        self.open.take().is_some()
+    }
+
+    /// 복사와 감지가 번호를 공유한다. 캡처 없이도 번호는 재사용하지 않는다.
+    pub fn begin_omni(
+        &mut self,
+        generation: u64,
+        profile: OmniProfile,
+        pressed_at: u32,
+        fallback: Fallback,
+    ) -> u64 {
+        self.capture.clear();
+        let id = self.capture.reserve_id();
+        self.omni = Some(OmniPress {
+            join: OmniJoin {
+                id,
+                generation,
+                profile,
+                copy: None,
+                capture: None,
+                hold: Hold::Down,
+            },
+            pressed_at,
+            fallback,
+            timer_armed: false,
+            screen: ScreenState::Normal,
+            invalid: Vec::new(),
+        });
+        id
+    }
+
+    /// 유효한 대상이 없으면 작업자에 보내지 않고 화면 결과만 채운다.
+    pub fn prepare_detection(
+        &mut self,
+        current: Result<CaptureContext, String>,
+        search: &SearchStrings,
+        templates: &TemplateCache,
+    ) -> Option<Vec<DetectTarget>> {
+        let press = self.omni.as_mut().expect("omni 누름");
+        let Ok(current) = current else {
+            press.screen = ScreenState::HdrUnknown;
+            press.join.capture = Some(CaptureResult::NoMatch);
+            return None;
+        };
+        self.last_context = Some(current.clone());
+        let mut targets = Vec::new();
+        for (id, name) in detection_lists(search) {
+            if let Some(template) = templates.get_for(id, &current) {
+                targets.push(DetectTarget {
+                    list_id: id.to_owned(),
+                    rect: template.entry.rect.clone().into(),
+                    template: Arc::clone(&template.image),
+                });
+            } else if templates.has_entries(id) {
+                press.invalid.push(name.to_owned());
+            }
+        }
+        if targets.is_empty() {
+            press.screen = ScreenState::NoTargets;
+            press.join.capture = Some(CaptureResult::NoMatch);
+            None
+        } else {
+            self.capture.pending = Some((
+                press.join.id,
+                CaptureKind::Detect(current),
+                press.join.generation,
+            ));
+            Some(targets)
+        }
+    }
+
+    pub fn omni_copy(&mut self, id: u64, generation: u64, text: Option<String>) -> bool {
+        let Some(press) = self.omni.as_mut().filter(|press| {
+            press.join.id == id && press.join.generation == generation && press.join.copy.is_none()
+        }) else {
+            return false;
+        };
+        press.join.copy = Some(text);
+        true
+    }
+
+    /// 현재 세대의 감지 결과만 합류한다. 보정 화면의 전체 이미지는 별도 경로로 처리한다.
+    pub fn complete_capture(
+        &mut self,
+        id: u64,
+        generation: u64,
+        result: CaptureResult,
+        current: impl FnOnce() -> Result<CaptureContext, String>,
+        search: &SearchStrings,
+        templates: &TemplateCache,
+    ) -> bool {
+        let Some(press) = self
+            .omni
+            .as_mut()
+            .filter(|press| press.join.id == id && press.join.generation == generation)
+        else {
+            return false;
+        };
+        let Some(CaptureKind::Detect(request)) = self.capture.finish(id, generation) else {
+            return false;
+        };
+        let result = if matches!(&result, CaptureResult::Error(_)) {
+            result
+        } else {
+            match current() {
+                Ok(current) => {
+                    let result = if request == current {
+                        result
+                    } else {
+                        press.screen = ScreenState::Changed;
+                        press.invalid = detection_lists(search)
+                            .filter(|(id, _)| {
+                                templates.get_for(id, &request).is_some()
+                                    && templates.get_for(id, &current).is_none()
+                            })
+                            .map(|(_, name)| name.to_owned())
+                            .collect();
+                        CaptureResult::NoMatch
+                    };
+                    self.last_context = Some(current);
+                    result
+                }
+                Err(_) => {
+                    press.screen = ScreenState::HdrUnknown;
+                    CaptureResult::NoMatch
+                }
+            }
+        };
+        press.join.capture = Some(result);
+        true
+    }
+
+    pub fn omni_hold(
+        &mut self,
+        generation: u64,
+        phase: ActionPhase,
+        now: u32,
+        long_ms: u32,
+    ) -> bool {
+        let Some(press) = self.waiting_hold(generation) else {
+            return false;
+        };
+        press.join.hold = match (press.join.profile, phase) {
+            (OmniProfile::ShortLong, ActionPhase::Short) => Hold::Short,
+            (OmniProfile::ShortLong, ActionPhase::Long) => Hold::Long,
+            (OmniProfile::Immediate, ActionPhase::Release) => {
+                hold_after(press.pressed_at, now, true, long_ms)
+            }
+            _ => return false,
+        };
+        press.timer_armed = false;
+        true
+    }
+
+    pub(crate) fn omni_timer(&mut self, generation: u64, now: u32, long_ms: u32) -> bool {
+        let Some(press) = self
+            .waiting_hold(generation)
+            .filter(|press| press.timer_armed)
+        else {
+            return false;
+        };
+        press.join.hold = hold_after(press.pressed_at, now, false, long_ms);
+        press.timer_armed = press.join.hold == Hold::Down;
+        !press.timer_armed
+    }
+
+    fn waiting_hold(&mut self, generation: u64) -> Option<&mut OmniPress> {
+        self.omni
+            .as_mut()
+            .filter(|press| press.join.generation == generation && press.join.hold == Hold::Down)
+    }
+
+    pub(crate) fn omni_delay(&self, generation: u64, now: u32, long_ms: u32) -> Option<u32> {
+        let press = self
+            .omni
+            .as_ref()
+            .filter(|press| press.timer_armed && press.join.generation == generation)?;
+        Some(long_ms.saturating_sub(now.wrapping_sub(press.pressed_at)))
+    }
+
+    pub fn omni_effect(
+        &mut self,
+        generation: u64,
+        item: impl Fn(&str) -> Option<ItemText>,
+        search: &SearchStrings,
+    ) -> MenuEffect {
+        let Some(press) = self
+            .omni
+            .as_mut()
+            .filter(|press| press.join.generation == generation)
+        else {
+            return MenuEffect::None;
+        };
+        let copied_gem = Cell::new(false);
+        let decision = decide(
+            &press.join,
+            |text| {
+                let item = item(text);
+                copied_gem.set(item.as_ref().is_some_and(|item| item.gem.is_some()));
+                item
+            },
+            press.fallback,
+        );
+        if matches!(decision, Decision::Wait) {
+            press.timer_armed = press.join.profile == OmniProfile::Immediate
+                && press.join.hold == Hold::Down
+                && copied_gem.get();
+            return MenuEffect::None;
+        }
+
+        let press = self.omni.take().expect("판정한 omni 요청");
+        self.capture.clear();
+        match decision {
+            Decision::Gem(gem) => MenuEffect::GemLinks(gem),
+            Decision::Tree => {
+                self.outcome = Some(DetectOutcome::List("패시브 트리".into()));
+                MenuEffect::Tree
+            }
+            Decision::Purchase => MenuEffect::Purchase,
+            Decision::GuideSelect => MenuEffect::GuideSelect,
+            Decision::Search(result) => self.search_effect(result, press, search),
+            Decision::Wait => unreachable!(),
+        }
+    }
+
+    fn search_effect(
+        &mut self,
+        result: CaptureResult,
+        press: OmniPress,
+        search: &SearchStrings,
+    ) -> MenuEffect {
+        match press.screen {
+            ScreenState::HdrUnknown => hdr_unknown(self),
+            ScreenState::Normal | ScreenState::NoTargets | ScreenState::Changed => {
+                let needs_calibration = !press.invalid.is_empty()
+                    && matches!(press.screen, ScreenState::NoTargets | ScreenState::Changed);
+                invalid_notice(self, &press.invalid);
+                let effect = if matches!(press.screen, ScreenState::Changed) {
+                    MenuEffect::None
+                } else {
+                    capture_result(self, result, search)
+                };
+                if needs_calibration {
+                    self.outcome = Some(DetectOutcome::NeedsCalibration(press.invalid));
+                }
+                effect
+            }
+        }
+    }
+
+    pub(crate) fn clear_omni(&mut self) {
+        if self.omni.take().is_some() {
+            self.capture.clear();
+        }
+    }
+
     pub fn take_notices(&mut self) -> Vec<UiNotice> {
         std::mem::take(&mut self.notices)
     }
@@ -308,6 +681,7 @@ impl MenuState {
         self.open = None;
         self.exit.reset();
         paste.popup = None;
+        self.clear_omni();
         self.capture.clear();
         paste.clear();
     }
@@ -325,8 +699,13 @@ pub struct CaptureState {
 }
 impl CaptureState {
     pub fn begin(&mut self, kind: CaptureKind, generation: u64) -> u64 {
+        let id = self.reserve_id();
+        self.pending = Some((id, kind, generation));
+        id
+    }
+
+    fn reserve_id(&mut self) -> u64 {
         self.next_id += 1;
-        self.pending = Some((self.next_id, kind, generation));
         self.next_id
     }
     pub fn clear(&mut self) {
@@ -365,58 +744,19 @@ impl ForegroundEpoch {
     }
 }
 
-pub fn on_action(
-    state: &mut MenuState,
-    action: Action,
-    search: &SearchStrings,
-    context: impl FnOnce() -> Result<CaptureContext, String>,
-    templates: &TemplateCache,
-) -> MenuEffect {
+fn detection_lists(search: &SearchStrings) -> impl Iterator<Item = (&str, &str)> {
+    std::iter::once((PASSIVE_TREE_ID, "패시브 트리")).chain(
+        search
+            .detect_lists()
+            .filter(|list| list.id != PASSIVE_TREE_ID)
+            .map(|list| (list.id.as_str(), list.name.as_str())),
+    )
+}
+
+pub fn on_action(state: &mut MenuState, action: Action, search: &SearchStrings) -> MenuEffect {
     match (action.key, action.phase) {
-        (ActionKey::Omni, ActionPhase::Long) => {
-            state.capture.clear();
-            state.open = None;
-            MenuEffect::Purchase
-        }
-        (ActionKey::Omni, ActionPhase::Press | ActionPhase::Short) => {
-            state.capture.clear();
-            if state.open.take().is_some() {
-                return MenuEffect::Close;
-            }
-            let current = match context() {
-                Ok(context) => {
-                    state.last_context = Some(context.clone());
-                    context
-                }
-                Err(_) => return hdr_unknown(state),
-            };
-            let mut targets = Vec::new();
-            let mut invalid = Vec::new();
-            for list in search
-                .detect_lists()
-                .filter(|list| list.id != PASSIVE_TREE_ID)
-            {
-                if let Some(template) = templates.get_for(&list.id, &current) {
-                    targets.push(DetectTarget {
-                        list_id: list.id.clone(),
-                        rect: template.entry.rect.clone().into(),
-                        template: Arc::clone(&template.image),
-                    });
-                } else if templates.has_entries(&list.id) {
-                    invalid.push(list.name.clone());
-                }
-            }
-            if targets.is_empty() {
-                invalid_notice(state, invalid.clone());
-                let effect = capture_result(state, CaptureResult::NoMatch, search);
-                if !invalid.is_empty() {
-                    state.outcome = Some(DetectOutcome::NeedsCalibration(invalid));
-                }
-                return effect;
-            }
-            MenuEffect::Detect { targets, invalid }
-        }
         (ActionKey::Universal, ActionPhase::Press) => {
+            state.clear_omni();
             state.capture.clear();
             if state.open == Some(MenuRequest::Universal) {
                 state.open = None;
@@ -450,8 +790,6 @@ pub fn on_hook_event(
     paste: &mut PasteState,
     event: exile_platform::hook::HookEvent,
     search: &SearchStrings,
-    context: impl FnOnce() -> Result<CaptureContext, String>,
-    templates: &TemplateCache,
     editor_open: bool,
 ) -> MenuEffect {
     match event {
@@ -459,10 +797,11 @@ pub fn on_hook_event(
             if editor_open && matches!(action.key, ActionKey::Omni | ActionKey::Universal) {
                 return MenuEffect::None;
             }
-            on_action(state, action, search, context, templates)
+            on_action(state, action, search)
         }
         exile_platform::hook::HookEvent::Foreground(false) => {
             state.open = None;
+            state.clear_omni();
             state.capture.clear();
             paste.clear();
             MenuEffect::None
@@ -475,7 +814,7 @@ pub fn on_hook_event(
     }
 }
 
-pub fn invalid_notice(state: &mut MenuState, names: Vec<String>) {
+fn invalid_notice(state: &mut MenuState, names: &[String]) {
     if !names.is_empty() {
         state.notices.push(UiNotice::new(
             "calibration-invalid",
@@ -493,48 +832,9 @@ fn open(state: &mut MenuState, request: MenuRequest) -> MenuEffect {
 
 /// 전체 목록의 `화면 보정` 줄(또는 트레이 보정)이 같은 선택 경로로 대상 목록을 연다.
 pub fn open_calibration_targets(state: &mut MenuState) -> MenuEffect {
+    state.clear_omni();
     state.capture.clear();
     open(state, MenuRequest::CalibrationTargets)
-}
-
-/// 현재 맥락을 확인한 뒤에만 기다리던 감지 결과를 메뉴나 붙여넣기로 바꾼다.
-pub fn complete_capture(
-    state: &mut MenuState,
-    request: CaptureKind,
-    result: CaptureResult,
-    current: Result<CaptureContext, String>,
-    search: &SearchStrings,
-    templates: &TemplateCache,
-) -> MenuEffect {
-    let CaptureKind::Detect(request_context) = request else {
-        return MenuEffect::None;
-    };
-    if matches!(&result, CaptureResult::Error(_)) {
-        return capture_result(state, result, search);
-    }
-    let current = match current {
-        Ok(current) => current,
-        Err(_) => return hdr_unknown(state),
-    };
-    state.last_context = Some(current.clone());
-    if request_context != current {
-        // 맥락이 바뀐 뒤에 도착한 결과는 감지 결과로 남기지 않는다.
-        let invalid: Vec<String> = search
-            .detect_lists()
-            .filter(|list| list.id != PASSIVE_TREE_ID)
-            .filter(|list| {
-                templates.get_for(&list.id, &request_context).is_some()
-                    && templates.get_for(&list.id, &current).is_none()
-            })
-            .map(|list| list.name.clone())
-            .collect();
-        if !invalid.is_empty() {
-            state.outcome = Some(DetectOutcome::NeedsCalibration(invalid.clone()));
-        }
-        invalid_notice(state, invalid);
-        return MenuEffect::None;
-    }
-    capture_result(state, result, search)
 }
 
 fn hdr_unknown(state: &mut MenuState) -> MenuEffect {
@@ -1012,5 +1312,292 @@ mod tests {
         );
         assert!(revision.apply(old_read, &mut templates).is_empty());
         assert_eq!(templates.0["vendor"][0].as_ref().err().unwrap(), "새 보정");
+    }
+}
+
+#[cfg(test)]
+mod join_tests {
+    use super::*;
+    use exile_core::guide::Bandit;
+
+    fn join(
+        profile: OmniProfile,
+        text: Option<&str>,
+        capture: CaptureResult,
+        hold: Hold,
+    ) -> OmniJoin {
+        OmniJoin {
+            id: 1,
+            generation: 2,
+            profile,
+            copy: Some(text.map(str::to_owned)),
+            capture: Some(capture),
+            hold,
+        }
+    }
+
+    fn item(text: &str) -> Option<ItemText> {
+        let (class, gem) = match text {
+            "젬" => ("Active Skill Gem", Some("Fireball".into())),
+            "화폐" => ("Stackable Currency", None),
+            _ => return None,
+        };
+        Some(ItemText {
+            class: class.into(),
+            rarity: "일반".into(),
+            name: text.into(),
+            gem,
+        })
+    }
+
+    fn tree() -> CaptureResult {
+        CaptureResult::Detected {
+            list_id: PASSIVE_TREE_ID.into(),
+        }
+    }
+
+    #[test]
+    fn waits_until_copy_result() {
+        let mut request = join(OmniProfile::Immediate, None, tree(), Hold::Down);
+        request.copy = None;
+        assert!(matches!(
+            decide(&request, item, Fallback::Search),
+            Decision::Wait
+        ));
+    }
+
+    #[test]
+    fn gem_waits_for_hold() {
+        for profile in [OmniProfile::Immediate, OmniProfile::ShortLong] {
+            let request = join(profile, Some("젬"), tree(), Hold::Down);
+            assert!(matches!(
+                decide(&request, item, Fallback::Search),
+                Decision::Wait
+            ));
+        }
+    }
+
+    #[test]
+    fn gem_long_wins_over_tree_and_purchase() {
+        let mut request = join(OmniProfile::ShortLong, Some("젬"), tree(), Hold::Long);
+        assert!(
+            matches!(decide(&request, item, Fallback::Search), Decision::Gem(gem) if gem.as_str() == "Fireball")
+        );
+        request.capture = None;
+        assert!(matches!(
+            decide(&request, item, Fallback::Search),
+            Decision::Gem(_)
+        ));
+    }
+
+    #[test]
+    fn gem_short_falls_to_screen() {
+        let request = join(OmniProfile::ShortLong, Some("젬"), tree(), Hold::Short);
+        assert!(matches!(
+            decide(&request, item, Fallback::Search),
+            Decision::Tree
+        ));
+        for profile in [OmniProfile::Immediate, OmniProfile::ShortLong] {
+            let request = join(profile, Some("젬"), CaptureResult::NoMatch, Hold::Short);
+            assert!(matches!(
+                decide(&request, item, Fallback::Search),
+                Decision::Search(CaptureResult::NoMatch)
+            ));
+        }
+    }
+
+    #[test]
+    fn gem_not_in_pob_is_notice_not_fallthrough() {
+        let request = join(OmniProfile::ShortLong, Some("젬"), tree(), Hold::Long);
+        let Decision::Gem(gem) = decide(&request, item, Fallback::Search) else {
+            panic!("길게 누른 젬이 다른 동작으로 넘어감");
+        };
+        let pob = Pob {
+            class: "Witch".into(),
+            ascendancy: None,
+            bandit: Bandit::None,
+            active_skill_set: None,
+            skill_sets: vec![exile_core::pob::SkillSet {
+                id: 1,
+                title: "기본".into(),
+                groups: Vec::new(),
+            }],
+            active_spec: None,
+            specs: Vec::new(),
+            warnings: Vec::new(),
+        };
+        assert_eq!(
+            gem_link_groups(Some(&pob), &[true], &gem, "화염구")
+                .unwrap_err()
+                .text,
+            "PoB 링크에 없는 젬입니다: 화염구"
+        );
+    }
+
+    #[test]
+    fn non_gem_item_falls_to_screen_without_waiting_hold() {
+        let request = join(OmniProfile::ShortLong, Some("화폐"), tree(), Hold::Down);
+        assert!(matches!(
+            decide(&request, item, Fallback::Search),
+            Decision::Tree
+        ));
+    }
+
+    #[test]
+    fn immediate_non_item_decides_without_hold() {
+        let mut request = join(
+            OmniProfile::Immediate,
+            None,
+            CaptureResult::NoMatch,
+            Hold::Down,
+        );
+        assert!(matches!(
+            decide(&request, item, Fallback::Search),
+            Decision::Search(CaptureResult::NoMatch)
+        ));
+        request.capture = None;
+        assert!(matches!(
+            decide(&request, item, Fallback::Search),
+            Decision::Wait
+        ));
+    }
+
+    #[test]
+    fn tree_detected_beats_long_purchase() {
+        let request = join(OmniProfile::ShortLong, None, tree(), Hold::Long);
+        assert!(matches!(
+            decide(&request, item, Fallback::Search),
+            Decision::Tree
+        ));
+    }
+
+    #[test]
+    fn shortlong_waits_for_short_or_long_when_not_item_or_tree() {
+        let mut request = join(
+            OmniProfile::ShortLong,
+            None,
+            CaptureResult::NoMatch,
+            Hold::Down,
+        );
+        assert!(matches!(
+            decide(&request, item, Fallback::Search),
+            Decision::Wait
+        ));
+        request.hold = Hold::Long;
+        assert!(matches!(
+            decide(&request, item, Fallback::Search),
+            Decision::Purchase
+        ));
+        request.hold = Hold::Short;
+        assert!(matches!(
+            decide(&request, item, Fallback::Search),
+            Decision::Search(CaptureResult::NoMatch)
+        ));
+    }
+
+    #[test]
+    fn coast_fallback_opens_guide_select() {
+        let request = join(
+            OmniProfile::Immediate,
+            None,
+            CaptureResult::NoMatch,
+            Hold::Down,
+        );
+        assert!(matches!(
+            decide(&request, item, Fallback::GuideSelect),
+            Decision::GuideSelect
+        ));
+    }
+
+    #[test]
+    fn capture_error_is_search_error() {
+        let request = join(
+            OmniProfile::Immediate,
+            None,
+            CaptureResult::Error("오류".into()),
+            Hold::Down,
+        );
+        assert!(
+            matches!(decide(&request, item, Fallback::Search), Decision::Search(CaptureResult::Error(error)) if error == "오류")
+        );
+    }
+
+    #[test]
+    fn hold_after_boundaries() {
+        assert_eq!(hold_after(1000, 1199, false, 200), Hold::Down);
+        assert_eq!(hold_after(1000, 1200, false, 200), Hold::Long);
+        assert_eq!(hold_after(1000, 1150, true, 200), Hold::Short);
+        assert_eq!(hold_after(1000, 1200, true, 200), Hold::Long);
+        assert_eq!(hold_after(u32::MAX - 50, 150, false, 200), Hold::Long);
+    }
+
+    #[test]
+    fn immediate_timer_arms_only_while_a_gem_is_held() {
+        let mut menu = MenuState::default();
+        let search = SearchStrings { lists: Vec::new() };
+        for (text, expected) in [(None, None), (Some("화폐"), None), (Some("젬"), Some(150))] {
+            let id = menu.begin_omni(1, OmniProfile::Immediate, 100, Fallback::Search);
+            assert_eq!(menu.omni_delay(1, 150, 200), None);
+            assert!(menu.omni_copy(id, 1, text.map(str::to_owned)));
+            assert!(matches!(
+                menu.omni_effect(1, item, &search),
+                MenuEffect::None
+            ));
+            assert_eq!(menu.omni_delay(1, 150, 200), expected);
+            assert_eq!(menu.omni_delay(2, 150, 200), None);
+        }
+        assert!(!menu.omni_timer(1, 299, 200));
+        assert!(menu.omni_timer(1, 300, 200));
+        assert!(matches!(
+            menu.omni_effect(1, item, &search),
+            MenuEffect::GemLinks(_)
+        ));
+        assert_eq!(menu.omni_delay(1, 300, 200), None);
+    }
+
+    #[test]
+    fn immediate_release_before_copy_never_arms_long_hold() {
+        let mut menu = MenuState::default();
+        let search = SearchStrings { lists: Vec::new() };
+        let id = menu.begin_omni(1, OmniProfile::Immediate, 100, Fallback::GuideSelect);
+        assert!(menu.omni_hold(1, ActionPhase::Release, 299, 200));
+        assert!(
+            menu.prepare_detection(Err("HDR".into()), &search, &TemplateCache::default(),)
+                .is_none()
+        );
+        assert!(menu.omni_copy(id, 1, Some("젬".into())));
+        assert!(matches!(
+            menu.omni_effect(1, item, &search),
+            MenuEffect::GuideSelect
+        ));
+        assert!(!menu.omni_timer(1, 301, 200));
+    }
+
+    #[test]
+    fn stale_join_results_cannot_replace_or_reopen_a_request() {
+        let mut state = MenuState::default();
+        let search = SearchStrings { lists: Vec::new() };
+        let mut paste = PasteState::default();
+        let first = state.begin_omni(1, OmniProfile::ShortLong, 100, Fallback::Search);
+        let latest = state.begin_omni(2, OmniProfile::ShortLong, 200, Fallback::Search);
+        assert!(!state.omni_copy(first, 2, Some("젬".into())));
+        assert!(!state.omni_copy(latest, 1, Some("젬".into())));
+        assert!(!state.omni_hold(1, ActionPhase::Long, 400, 200));
+        assert!(state.omni_copy(latest, 2, Some("젬".into())));
+        assert!(state.omni_hold(2, ActionPhase::Long, 400, 200));
+        assert!(matches!(
+            state.omni_effect(2, item, &search),
+            MenuEffect::GemLinks(_)
+        ));
+        assert!(!state.omni_copy(latest, 2, None));
+        assert!(!state.omni_hold(2, ActionPhase::Short, 410, 200));
+        assert!(matches!(
+            state.omni_effect(2, item, &search),
+            MenuEffect::None
+        ));
+
+        let next = state.begin_omni(2, OmniProfile::Immediate, 500, Fallback::Search);
+        assert!(state.sync_view_generation(&mut paste, 1));
+        assert!(!state.omni_copy(next, 2, Some("젬".into())));
     }
 }

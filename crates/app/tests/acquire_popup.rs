@@ -85,7 +85,7 @@ fn shown(id: u64) -> ShownPurchase {
 
 #[test]
 fn hidden_preparation_does_not_save_until_first_show() {
-    use exile_app::omni::{self, MenuState, TemplateCache};
+    use exile_app::omni::{self, MenuState};
     use exile_platform::hook::HookEvent;
     let mut session = fixture(2);
     let mut paste = PasteState::default();
@@ -97,8 +97,6 @@ fn hidden_preparation_does_not_save_until_first_show() {
         &mut paste,
         HookEvent::Foreground(false),
         &exile_core::search_strings::SearchStrings { lists: vec![] },
-        || unreachable!(),
-        &TemplateCache::default(),
         false,
     );
     assert!(
@@ -313,7 +311,7 @@ fn scrolling_keeps_absolute_click_targets_and_close_outside_the_list() {
 
 #[test]
 fn foreground_loss_hides_without_losing_the_list_and_region_entry_closes_it() {
-    use exile_app::omni::{self, MenuState, TemplateCache};
+    use exile_app::omni::{self, MenuState};
     use exile_platform::hook::HookEvent;
     let mut session = fixture(1);
     let mut paste = PasteState::default();
@@ -328,8 +326,6 @@ fn foreground_loss_hides_without_losing_the_list_and_region_entry_closes_it() {
             &mut paste,
             HookEvent::Foreground(foreground),
             &search,
-            || unreachable!(),
-            &TemplateCache::default(),
             false,
         );
         let shown = exile_app::app::panel_visibility(

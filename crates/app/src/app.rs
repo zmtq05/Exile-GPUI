@@ -3,12 +3,10 @@
 use std::{
     cell::RefCell,
     collections::BTreeMap,
-    future::{Future, poll_fn},
+    future::Future,
     path::{Path, PathBuf},
-    pin::pin,
     rc::{Rc, Weak},
     sync::Arc,
-    task::Poll,
     time::{Duration, Instant, SystemTime},
 };
 
@@ -24,6 +22,7 @@ use exile_core::{
     guide_fade::GuideFade,
     http_identity,
     input::{Action, ActionKey, ActionPhase, Mode, OmniProfile, build_tables},
+    item_text,
     log::LogEvent,
     paths,
     pob::PobError,
@@ -57,7 +56,7 @@ use crate::{
     overlay::{
         close_overlay, guide_rect, open_overlay, open_settings_window, request_place, settings_rect,
     },
-    paste::{PasteRequest, PasteWorker, Win32Backend},
+    paste::{PasteOutcome, PasteRequest, PasteWorker, Win32Backend},
     pobbin,
     save_queue::{SaveQueue, SaveTracker},
     session::{DisplayedStep, NoticeAction, NoticeLevel, Session, UiNotice},
@@ -66,6 +65,7 @@ use crate::{
     ui::acquire_popup::{AcquireWindow, Input as AcquireInput, PopupPosition},
     ui::calibrate::{CalibrateEvent, CalibrateView, validate_context},
     ui::character_settings::{CharacterEvent, CharacterSettings},
+    ui::gem_links::{GemLinksView, GemLinksWindow},
     ui::guide_select::{self, GuideSelect, GuideSelectEvent},
     ui::search_menu::{MENU_WIDTH, SearchMenu, SearchMenuEvent, rows_for, window_height},
     ui::settings_window::{SettingsEvent, SettingsWindow, UiSettings},
@@ -411,13 +411,18 @@ impl RuntimeAppState {
     /// Consume guide and debug toggles here; only current action events may reach other commands.
     fn next_menu_input(
         &mut self,
-        input: &async_channel::Receiver<MenuInput>,
+        mut next: impl FnMut() -> Option<MenuInput>,
         attached: bool,
         epoch: &omni::ForegroundEpoch,
         foreground: impl Fn() -> bool,
         hook: Option<&dyn DebugRecording>,
     ) -> Option<MenuInput> {
-        while let Ok(event) = input.try_recv() {
+        while let Some(event) = next() {
+            if let MenuInput::Omni { generation, .. } = &event
+                && (!attached || !epoch.accepts(*generation) || !foreground())
+            {
+                continue;
+            }
             if let MenuInput::Hook {
                 event: HookEvent::Action(action),
                 generation,
@@ -671,19 +676,6 @@ fn guide_select_input(
                 }),
             ..
         } => true,
-        MenuInput::Hook {
-            event:
-                HookEvent::Action(Action {
-                    key: ActionKey::Omni,
-                    phase: ActionPhase::Press,
-                }),
-            ..
-        } if session
-            .last_area_for_omni()
-            .is_some_and(|area| area.as_str() == "1_1_1") =>
-        {
-            true
-        }
         MenuInput::CoastEntered => false,
         MenuInput::Ui {
             event: SearchMenuEvent::GuideSelect,
@@ -697,6 +689,44 @@ fn guide_select_input(
         slots.open(menu, paste);
     }
     true
+}
+
+fn omni_fallback(session: &Session) -> omni::Fallback {
+    if session
+        .last_area_for_omni()
+        .is_some_and(|area| area.as_str() == "1_1_1")
+    {
+        omni::Fallback::GuideSelect
+    } else {
+        omni::Fallback::Search
+    }
+}
+
+fn omni_press_profile(phase: ActionPhase, editor_open: bool) -> Option<OmniProfile> {
+    if editor_open {
+        return None;
+    }
+    match phase {
+        ActionPhase::Press => Some(OmniProfile::Immediate),
+        ActionPhase::Pending => Some(OmniProfile::ShortLong),
+        _ => None,
+    }
+}
+
+fn resolve_omni(
+    cx: &mut AsyncApp,
+    model: &Entity<SessionModel>,
+    menu: &mut MenuState,
+    generation: u64,
+    search: &SearchStrings,
+) -> MenuEffect {
+    model.read_with(cx, |model, _| {
+        menu.omni_effect(
+            generation,
+            |clip| item_text::parse(clip, model.session.pack()),
+            search,
+        )
+    })
 }
 
 /// Where a failed import is shown. A settings window shows it in its own error line; a
@@ -941,6 +971,10 @@ struct Attached {
 }
 
 impl Attached {
+    fn in_foreground(&self) -> bool {
+        game::foreground_pid() == Some(self.game.pid) && game::is_alive(&self.game)
+    }
+
     fn request_stop(&self) {
         if let Some(hook) = &self.hook {
             hook.request_stop();
@@ -988,6 +1022,14 @@ enum MenuInput {
         id: u64,
         result: CaptureResult,
     },
+    Paste(PasteOutcome),
+    Omni {
+        phase: ActionPhase,
+        at: u32,
+        generation: u64,
+        view_generation: u64,
+    },
+    OmniDeadline,
     Hook {
         event: HookEvent,
         generation: u64,
@@ -1454,6 +1496,17 @@ fn hook_pump(
                                 generation: foreground_epoch.current(),
                             });
                         }
+                        HookEvent::Action(Action {
+                            key: ActionKey::Omni,
+                            phase,
+                        }) => {
+                            let _ = menu_tx.try_send(MenuInput::Omni {
+                                phase,
+                                at: tick_ms(),
+                                generation: foreground_epoch.current(),
+                                view_generation: model.session.view_generation(),
+                            });
+                        }
                         HookEvent::Action(_) | HookEvent::Mouse(_) | HookEvent::ModeEnded(_) => {
                             let _ = menu_tx.try_send(MenuInput::Hook {
                                 event: next,
@@ -1899,6 +1952,9 @@ fn start(
         let _calibrate_subscription = calibrate_subscription;
         let _slot_subscription = slot_subscription;
         let mut acquire_window: Option<AcquireWindow> = None;
+        let mut gem_links_window: Option<GemLinksWindow> = None;
+        let mut ready_menu = None;
+        let omni_long_ms = settings.timing.omni_long_press_ms;
         let app_file = dirs.state.join("app.json");
         let mut placement_save = None;
         let mut menu_state = MenuState::default();
@@ -1907,7 +1963,6 @@ fn start(
         let mut capture_rx: Option<async_channel::Receiver<(u64, CaptureResult)>> = None;
         let mut templates = TemplateCache::default();
         let mut template_revision = TemplateRevision::default();
-        let mut detect_context: Option<CaptureContext> = None;
         let mut pending_calibration: Option<CalibrationCapture> = None;
         let mut calibration_context: Option<Result<CaptureContext, String>> = None;
         let mut calibration_id = 0;
@@ -2014,6 +2069,9 @@ fn start(
                 // 저장이 지연돼도 첫 await 전에 창과 입력·대기 요청부터 정리한다.
                 windows.hide();
                 if let Some(popup) = acquire_window.take() {
+                    popup.close(cx);
+                }
+                if let Some(popup) = gem_links_window.take() {
                     popup.close(cx);
                 }
                 windows.notices.close(cx);
@@ -2142,7 +2200,7 @@ fn start(
                     app_state.guide_fade = GuideFadeWatch::default();
                     worker.set_foreground(false);
                     worker.set_target(None);
-                    if menu_state.capture.pending_id().is_some() {
+                    if pending_calibration.is_some() {
                         windows.notices.push(UiNotice::new(
                             "capture-error",
                             "화면 캡처 실패: 게임 연결이 끊겼습니다",
@@ -2155,6 +2213,9 @@ fn start(
                     calibration_context = None;
                     calibrate.update(cx, |view, cx| view.clear(cx));
                     if let Some(popup) = acquire_window.take() {
+                        popup.close(cx);
+                    }
+                    if let Some(popup) = gem_links_window.take() {
                         popup.close(cx);
                     }
                     reset_wheel(current.hook.as_deref());
@@ -2352,12 +2413,27 @@ fn start(
                 });
                 if menu_state.sync_view_generation(&mut paste_state, generation) {
                     reset_wheel(hook);
+                    if let Some(popup) = gem_links_window.take() {
+                        popup.close(cx);
+                    }
                     pending_calibration = None;
                     calibration_context = None;
                     calibrate.update(cx, |view, cx| view.clear(cx));
                 }
                 let Some(event) = app_state.next_menu_input(
-                    &menu_rx,
+                    || {
+                        ready_menu
+                            .take()
+                            .or_else(|| menu_rx.try_recv().ok())
+                            .or_else(|| {
+                                (menu_state.omni_delay(
+                                    foreground_epoch.current(),
+                                    tick_ms(),
+                                    omni_long_ms,
+                                ) == Some(0))
+                                .then_some(MenuInput::OmniDeadline)
+                            })
+                    },
                     attached.is_some(),
                     &foreground_epoch,
                     || {
@@ -2399,7 +2475,9 @@ fn start(
                     worker.set_foreground(false);
                     worker.set_foreground(model.read_with(cx, |m, _| m.debug.game_foreground));
                     reset_wheel(hook);
-                    detect_context = None;
+                    if let Some(popup) = gem_links_window.take() {
+                        popup.close(cx);
+                    }
                     pending_calibration = None;
                     calibration_context = None;
                     calibrate.update(cx, |view, cx| view.clear(cx));
@@ -2501,13 +2579,14 @@ fn start(
                         event: HookEvent::Foreground(false),
                         ..
                     } => {
+                        if let Some(popup) = gem_links_window.take() {
+                            popup.close(cx);
+                        }
                         omni::on_hook_event(
                             &mut menu_state,
                             &mut paste_state,
                             HookEvent::Foreground(false),
                             &search,
-                            || unreachable!(),
-                            &templates,
                             false,
                         );
                         pending_calibration = None;
@@ -2530,10 +2609,160 @@ fn start(
                             &mut paste_state,
                             HookEvent::ModeEnded(Mode::Wheel),
                             &search,
-                            || unreachable!(),
-                            &templates,
                             false,
                         );
+                        continue;
+                    }
+                    MenuInput::Omni {
+                        phase,
+                        at,
+                        generation: epoch,
+                        view_generation,
+                    } if view_generation == generation => {
+                        let calibrating =
+                            pending_calibration.is_some() || calibration_context.is_some();
+                        let selector_open = slots.borrow().is_open();
+                        let editor_open = calibrating || selector_open;
+                        if let Some(profile) = omni_press_profile(phase, editor_open) {
+                            let close_menu = menu_state.close_menu_for_omni();
+                            let close_gems = gem_links_window
+                                .take()
+                                .map(|popup| popup.close(cx))
+                                .is_some();
+                            if close_menu || close_gems {
+                                paste_state.clear();
+                                reset_wheel(hook);
+                                continue;
+                            }
+                            let fallback =
+                                model.read_with(cx, |model, _| omni_fallback(&model.session));
+                            let current = attached.as_ref().expect("연결");
+                            paste_state.clear();
+                            reset_wheel(hook);
+                            let id = menu_state.begin_omni(epoch, profile, at, fallback);
+                            worker.copy(id, settings.timing.copy_wait_ms);
+                            if let Some(targets) = menu_state.prepare_detection(
+                                attached_context(current),
+                                &search,
+                                &templates,
+                            ) {
+                                let client_size = menu_state
+                                    .last_context
+                                    .as_ref()
+                                    .expect("감지 맥락")
+                                    .client_size;
+                                current.capture.as_ref().expect("캡처 작업자").submit(
+                                    id,
+                                    CaptureJob::Detect {
+                                        targets,
+                                        client_size,
+                                        tolerance: settings.capture.tolerance.min(255) as u8,
+                                        save_failed: settings
+                                            .debug
+                                            .save_failed_captures
+                                            .then(|| dirs.logs.join("failed-captures")),
+                                    },
+                                );
+                            }
+                            MenuEffect::None
+                        } else if !calibrating
+                            && selector_open
+                            && omni_press_profile(phase, false).is_some()
+                        {
+                            model.update(cx, |model, _| {
+                                if omni_fallback(&model.session) == omni::Fallback::GuideSelect {
+                                    slots.borrow_mut().close(&mut model.session);
+                                }
+                            });
+                            continue;
+                        } else if !editor_open
+                            && menu_state.omni_hold(epoch, phase, at, omni_long_ms)
+                        {
+                            resolve_omni(cx, &model, &mut menu_state, epoch, &search)
+                        } else {
+                            continue;
+                        }
+                    }
+                    MenuInput::OmniDeadline => {
+                        let epoch = foreground_epoch.current();
+                        if !attached.as_ref().is_some_and(Attached::in_foreground)
+                            || !model.read_with(cx, |model, _| model.debug.game_foreground)
+                        {
+                            menu_state.clear_omni();
+                            continue;
+                        }
+                        if !menu_state.omni_timer(epoch, tick_ms(), omni_long_ms) {
+                            continue;
+                        }
+                        resolve_omni(cx, &model, &mut menu_state, epoch, &search)
+                    }
+                    MenuInput::Paste(PasteOutcome::Copied { id, text }) => {
+                        let epoch = foreground_epoch.current();
+                        if !attached.as_ref().is_some_and(Attached::in_foreground)
+                            || !model.read_with(cx, |model, _| model.debug.game_foreground)
+                            || !menu_state.omni_copy(id, epoch, text)
+                        {
+                            continue;
+                        }
+                        resolve_omni(cx, &model, &mut menu_state, epoch, &search)
+                    }
+                    MenuInput::Paste(outcome) => {
+                        let was_wheel = paste_state.wheel.is_some();
+                        let foreground = attached
+                            .as_ref()
+                            .is_some_and(|a| game::foreground_pid() == Some(a.game.pid))
+                            && model.read_with(cx, |model, _| model.debug.game_foreground);
+                        let purchase = model.read_with(cx, |model, _| {
+                            paste_state
+                                .ready_purchase(&outcome, &model.session, foreground)
+                                .cloned()
+                        });
+                        let mut can_open = true;
+                        if let Some(purchase) = purchase {
+                            if let Some(old) = acquire_window.take() {
+                                old.close(cx);
+                            }
+                            let current = attached.as_ref().expect("foreground attachment");
+                            match AcquireWindow::open(
+                                cx,
+                                &model,
+                                purchase,
+                                current.rect,
+                                current.scale,
+                                current.hook.as_ref(),
+                                &acquire_input,
+                            ) {
+                                Ok(window) => acquire_window = Some(window),
+                                Err(error) => {
+                                    can_open = false;
+                                    windows.notices.push(UiNotice::new(
+                                        "purchase-popup",
+                                        error.to_string(),
+                                        NoticeLevel::Error,
+                                    ));
+                                }
+                            }
+                        }
+                        let notice = if can_open {
+                            model.read_with(cx, |model, _| {
+                                paste_state.complete(outcome, &model.session, foreground)
+                            })
+                        } else {
+                            paste_state.outcome(outcome)
+                        };
+                        if let Some(notice) = notice {
+                            if !was_wheel && paste_state.wheel.is_some() {
+                                if let Some(hook) =
+                                    attached.as_ref().and_then(|a| a.hook.as_deref())
+                                {
+                                    hook.set_mode(Mode::Wheel);
+                                } else {
+                                    paste_state.clear();
+                                    continue;
+                                }
+                            }
+                            windows.notices.push(notice);
+                        }
                         continue;
                     }
                     MenuInput::Hook {
@@ -2545,20 +2774,6 @@ fn start(
                             &mut paste_state,
                             HookEvent::Action(action),
                             &search,
-                            || {
-                                let current = attached.as_ref().expect("연결");
-                                let rect = game::client_rect(current.game.hwnd)
-                                    .map_err(|error| error.to_string())?;
-                                let context = current_context(
-                                    CaptureMethod::GraphicsCapture,
-                                    current.game.hwnd,
-                                    (rect.width, rect.height),
-                                    game::dpi_scale(current.game.hwnd),
-                                )?;
-                                detect_context = Some(context.clone());
-                                Ok(context)
-                            },
-                            &templates,
                             pending_calibration.is_some()
                                 || calibration_context.is_some()
                                 || slots.borrow().is_open(),
@@ -2860,45 +3075,23 @@ fn start(
                             }
                             continue;
                         }
-                        let Some(request) =
-                            menu_state.capture.finish(id, foreground_epoch.current())
-                        else {
+                        let Some(current) = attached.as_ref().filter(|a| a.in_foreground()) else {
                             continue;
                         };
-                        if !matches!(&request, CaptureKind::Detect(_)) {
-                            continue;
-                        }
-                        let Some(current) = attached.as_ref() else {
-                            continue;
-                        };
-                        let result = if !game::is_alive(&current.game) {
-                            CaptureResult::Error("게임 연결이 끊겼습니다".into())
-                        } else {
-                            result
-                        };
-                        if !matches!(&result, CaptureResult::Error(_))
-                            && game::foreground_pid() != Some(current.game.pid)
+                        let epoch = foreground_epoch.current();
+                        if !model.read_with(cx, |model, _| model.debug.game_foreground)
+                            || !menu_state.complete_capture(
+                                id,
+                                epoch,
+                                result,
+                                || attached_context(current),
+                                &search,
+                                &templates,
+                            )
                         {
                             continue;
                         }
-                        let context = game::client_rect(current.game.hwnd)
-                            .map_err(|error| error.to_string())
-                            .and_then(|rect| {
-                                current_context(
-                                    CaptureMethod::GraphicsCapture,
-                                    current.game.hwnd,
-                                    (rect.width, rect.height),
-                                    game::dpi_scale(current.game.hwnd),
-                                )
-                            });
-                        omni::complete_capture(
-                            &mut menu_state,
-                            request,
-                            result,
-                            context,
-                            &search,
-                            &templates,
-                        )
+                        resolve_omni(cx, &model, &mut menu_state, epoch, &search)
                     }
                     _ => continue,
                 };
@@ -2940,32 +3133,34 @@ fn start(
                             &mut windows.notices,
                         );
                     }
-                    MenuEffect::Detect { targets, invalid } => {
-                        omni::invalid_notice(&mut menu_state, invalid);
-                        let context = detect_context.take().expect("감지 맥락");
-                        let client_size = context.client_size;
-                        let id = menu_state
-                            .capture
-                            .begin(CaptureKind::Detect(context), foreground_epoch.current());
-                        attached
-                            .as_ref()
-                            .expect("연결")
-                            .capture
-                            .as_ref()
-                            .expect("캡처 작업자")
-                            .submit(
-                                id,
-                                CaptureJob::Detect {
-                                    targets,
-                                    client_size,
-                                    tolerance: settings.capture.tolerance.min(255) as u8,
-                                    save_failed: settings
-                                        .debug
-                                        .save_failed_captures
-                                        .then(|| dirs.logs.join("failed-captures")),
-                                },
-                            );
+                    MenuEffect::GemLinks(gem) => {
+                        let view = model.read_with(cx, |model, _| {
+                            let session = &model.session;
+                            let pack = session.pack();
+                            let groups = omni::gem_link_groups(
+                                session.active_pob(),
+                                &session.active_state().skill_set_selection,
+                                &gem,
+                                &pack.names.gems[&gem].ko,
+                            )?;
+                            Ok::<_, UiNotice>(GemLinksView::new(pack, &gem, groups))
+                        });
+                        match view {
+                            Ok(view) => {
+                                let current = attached.as_ref().expect("연결");
+                                match GemLinksWindow::open(cx, view, current.rect, current.scale) {
+                                    Ok(popup) => gem_links_window = Some(popup),
+                                    Err(error) => log::warn!("젬 링크 창 열기 실패: {error}"),
+                                }
+                            }
+                            Err(notice) => windows.notices.push(notice),
+                        }
                     }
+                    MenuEffect::GuideSelect => {
+                        slots.borrow_mut().open(&mut menu_state, &mut paste_state)
+                    }
+                    // 트리 도식 창은 별도 작업에서 이 효과를 처리한다.
+                    MenuEffect::Tree => {}
                     MenuEffect::Notice(notice) => windows.notices.push(notice),
                     MenuEffect::Close | MenuEffect::None => {}
                 }
@@ -3002,62 +3197,6 @@ fn start(
                     }
                 });
             }
-            while let Ok(outcome) = outcomes.try_recv() {
-                let was_wheel = paste_state.wheel.is_some();
-                let foreground = attached
-                    .as_ref()
-                    .is_some_and(|a| game::foreground_pid() == Some(a.game.pid))
-                    && model.read_with(cx, |model, _| model.debug.game_foreground);
-                let purchase = model.read_with(cx, |model, _| {
-                    paste_state
-                        .ready_purchase(&outcome, &model.session, foreground)
-                        .cloned()
-                });
-                let mut can_open = true;
-                if let Some(purchase) = purchase {
-                    if let Some(old) = acquire_window.take() {
-                        old.close(cx);
-                    }
-                    let current = attached.as_ref().expect("foreground attachment");
-                    match AcquireWindow::open(
-                        cx,
-                        &model,
-                        purchase,
-                        current.rect,
-                        current.scale,
-                        current.hook.as_ref(),
-                        &acquire_input,
-                    ) {
-                        Ok(window) => acquire_window = Some(window),
-                        Err(error) => {
-                            can_open = false;
-                            windows.notices.push(UiNotice::new(
-                                "purchase-popup",
-                                error.to_string(),
-                                NoticeLevel::Error,
-                            ));
-                        }
-                    }
-                }
-                let notice = if can_open {
-                    model.read_with(cx, |model, _| {
-                        paste_state.complete(outcome, &model.session, foreground)
-                    })
-                } else {
-                    paste_state.outcome(outcome)
-                };
-                if let Some(notice) = notice {
-                    if !was_wheel && paste_state.wheel.is_some() {
-                        if let Some(hook) = attached.as_ref().and_then(|a| a.hook.as_deref()) {
-                            hook.set_mode(Mode::Wheel);
-                        } else {
-                            paste_state.clear();
-                            continue;
-                        }
-                    }
-                    windows.notices.push(notice);
-                }
-            }
             // 표시/숨김은 이 전경 작업 하나에서만, await 없이 순서대로 적용한다.
             // 이벤트별 작업을 만들지 않아 오래된 표시 요청이 최신 전경 상태를 덮지 않는다.
             let fade_timeout = if attached.is_some() && app_state.guide_open {
@@ -3072,11 +3211,12 @@ fn start(
             let menu_open = menu_state.open.is_some();
             let slots_open = slots.borrow().is_open();
             let popup_open = paste_state.popup.is_some() && acquire_window.is_some();
+            let gem_links_open = gem_links_window.is_some();
             let (foreground, active_slot, fade_visible, next_fade_check) =
                 model.read_with(cx, |model, _| {
                     let foreground = model.debug.game_foreground;
                     let placement = windows.guide_placement;
-                    let hold = menu_open || slots_open || popup_open
+                    let hold = menu_open || slots_open || popup_open || gem_links_open
                         // 게임이 배경에서 연결되어 첫 배치도 못 한 가이드를 미리 숨기지 않는다.
                         || (placement.is_none() && !foreground);
                     let (visible, next) = app_state.guide_fade.update(
@@ -3190,13 +3330,31 @@ fn start(
                 }
                 shown[index] = visible;
             }
+            let mut gem_links_shown = false;
+            if let Some(popup) = &mut gem_links_window {
+                if let Some(current) = attached
+                    .as_ref()
+                    .filter(|a| foreground && a.in_foreground())
+                {
+                    gem_links_shown = popup.place(cx, current.rect, || current.in_foreground());
+                }
+                if !attached
+                    .as_ref()
+                    .is_some_and(|a| foreground && a.in_foreground())
+                {
+                    gem_links_window.take().expect("열린 젬 링크 창").close(cx);
+                }
+            }
             let notice_target = attached
                 .as_ref()
                 .filter(|_| foreground)
                 .map(|current| (current.rect, current.scale, current.game.pid));
-            windows
-                .notices
-                .sync(cx, notice_target, raise_notices, &on_choice);
+            windows.notices.sync(
+                cx,
+                notice_target,
+                raise_notices || gem_links_shown,
+                &on_choice,
+            );
             if app_state.debug_open && now >= next_stats {
                 next_stats = now + Duration::from_millis(500);
                 if let Some(current) = &attached
@@ -3227,31 +3385,58 @@ fn start(
             if let Some(deadline) = next_fade_check {
                 delay = delay.min(deadline.saturating_duration_since(Instant::now()));
             }
-            // 캡처 결과와 타이머를 함께 기다린다. GPU 작업 자체를 전경에서 기다리지 않는다.
-            let result = {
-                let timer = cx.background_executor().timer(delay);
-                let receive = async {
+            if let Some(remaining) =
+                menu_state.omni_delay(foreground_epoch.current(), tick_ms(), omni_long_ms)
+            {
+                delay = delay.min(Duration::from_millis(u64::from(remaining)));
+            }
+            // 입력·작업자 결과·타이머를 함께 기다리되, 표시 구간은 await 없이 끝낸다.
+            enum Wake {
+                Menu(Option<MenuInput>),
+                Capture(Option<(u64, CaptureResult)>),
+                Paste(PasteOutcome),
+                Timer,
+            }
+            let wake = {
+                use futures::FutureExt as _;
+                let input = menu_rx.recv().map(|result| Wake::Menu(result.ok())).fuse();
+                let capture = async {
                     match capture_rx.as_ref() {
-                        Some(rx) => Some(rx.recv().await),
+                        Some(rx) => Wake::Capture(rx.recv().await.ok()),
                         None => std::future::pending().await,
                     }
-                };
-                let mut timer = pin!(timer);
-                let mut receive = pin!(receive);
-                poll_fn(|task| {
-                    if let Poll::Ready(result) = receive.as_mut().poll(task) {
-                        return Poll::Ready(result);
+                }
+                .fuse();
+                let paste = async {
+                    match outcomes.recv().await {
+                        Ok(outcome) => Wake::Paste(outcome),
+                        Err(_) => std::future::pending().await,
                     }
-                    timer.as_mut().poll(task).map(|()| None)
-                })
-                .await
+                }
+                .fuse();
+                let timer = cx
+                    .background_executor()
+                    .timer(delay)
+                    .map(|()| Wake::Timer)
+                    .fuse();
+                futures::pin_mut!(input, capture, paste, timer);
+                futures::select_biased! {
+                    event = input => event,
+                    event = capture => event,
+                    event = paste => event,
+                    event = timer => event,
+                }
             };
-            match result {
-                Some(Ok((id, result))) => {
+            match wake {
+                Wake::Menu(event) => ready_menu = event,
+                Wake::Capture(Some((id, result))) => {
                     let _ = menu_tx.try_send(MenuInput::Capture { id, result });
                 }
-                Some(Err(_)) => capture_rx = None,
-                None => {}
+                Wake::Capture(None) => capture_rx = None,
+                Wake::Paste(outcome) => {
+                    let _ = menu_tx.try_send(MenuInput::Paste(outcome));
+                }
+                Wake::Timer => {}
             }
         }
     })
@@ -3269,6 +3454,7 @@ mod tests {
         progress::StepPos,
         state::{AppState, RectJson, SlotProgress},
     };
+    use std::pin::pin;
 
     #[derive(Default)]
     struct RecordingHook(RefCell<Vec<OmniProfile>>);
@@ -3347,28 +3533,9 @@ mod tests {
                 event: SearchMenuEvent::GuideSelect,
                 generation: 1,
             },
-            key(ActionKey::Omni, ActionPhase::Press),
         ] {
             if matches!(&entry, MenuInput::Ui { .. }) {
                 menu.open = Some(omni::MenuRequest::All);
-            }
-            if matches!(
-                &entry,
-                MenuInput::Hook {
-                    event: HookEvent::Action(Action {
-                        key: ActionKey::Omni,
-                        ..
-                    }),
-                    ..
-                }
-            ) {
-                session.apply_log(
-                    &LogEvent::AreaGenerated {
-                        area: "1_1_1".into(),
-                        level: 1,
-                    },
-                    0,
-                );
             }
             assert!(guide_select_input(
                 &entry,
@@ -3402,33 +3569,13 @@ mod tests {
             },
             1,
         );
-        assert!(!guide_select_input(
-            &key(ActionKey::Omni, ActionPhase::Press),
-            &mut slots,
-            &mut session,
-            &mut menu,
-            &mut paste
-        ));
+        assert_eq!(omni_fallback(&session), omni::Fallback::Search);
     }
 
     #[test]
     fn saved_coast_routes_omni_before_the_first_log() {
-        let mut session = reconnect_session(slot_with_saved_area("1_1_1"));
-        let mut slots = SlotOverlay::default();
-        assert!(guide_select_input(
-            &MenuInput::Hook {
-                event: HookEvent::Action(Action {
-                    key: ActionKey::Omni,
-                    phase: ActionPhase::Press
-                }),
-                generation: 1,
-            },
-            &mut slots,
-            &mut session,
-            &mut MenuState::default(),
-            &mut PasteState::default()
-        ));
-        assert!(slots.is_open());
+        let session = reconnect_session(slot_with_saved_area("1_1_1"));
+        assert_eq!(omni_fallback(&session), omni::Fallback::GuideSelect);
     }
 
     #[test]
@@ -3692,7 +3839,7 @@ mod tests {
             })
             .unwrap();
             assert!(matches!(
-                state.next_menu_input(&rx, true, &epoch, || false, None),
+                state.next_menu_input(|| rx.try_recv().ok(), true, &epoch, || false, None),
                 Some(MenuInput::Hook { .. })
             ));
             if !request_first {
@@ -3700,16 +3847,16 @@ mod tests {
             }
             assert!(
                 state
-                    .next_menu_input(&rx, true, &epoch, || false, None)
+                    .next_menu_input(|| rx.try_recv().ok(), true, &epoch, || false, None)
                     .is_none()
             );
             assert!(
-                matches!(state.next_menu_input(&rx, true, &epoch, || true, None),
+                matches!(state.next_menu_input(|| rx.try_recv().ok(), true, &epoch, || true, None),
                 Some(MenuInput::Ui { event: SearchMenuEvent::Calibrate, generation }) if generation == epoch.current())
             );
             assert!(
                 state
-                    .next_menu_input(&rx, true, &epoch, || true, None)
+                    .next_menu_input(|| rx.try_recv().ok(), true, &epoch, || true, None)
                     .is_none()
             );
         }
@@ -3755,7 +3902,13 @@ mod tests {
                     generation,
                 })
                 .unwrap();
-            let rest = state.next_menu_input(&menu_rx, true, &epoch, || foreground, Some(&hook));
+            let rest = state.next_menu_input(
+                || menu_rx.try_recv().ok(),
+                true,
+                &epoch,
+                || foreground,
+                Some(&hook),
+            );
             assert!(rest.is_none(), "토글 입력은 다른 명령으로 넘어가지 않는다");
         };
         let now = epoch.current();
@@ -3850,7 +4003,13 @@ mod tests {
             cx.run_until_parked();
             let foreground = model.read_with(&cx, |m, _| m.debug.game_foreground);
             while state
-                .next_menu_input(&menu_rx, true, &epoch, || foreground, None)
+                .next_menu_input(
+                    || menu_rx.try_recv().ok(),
+                    true,
+                    &epoch,
+                    || foreground,
+                    None,
+                )
                 .is_some()
             {}
             let visible = panel_visibility(
@@ -4018,9 +4177,13 @@ mod tests {
         let mut drain = |app: &TestAppContext, host: &mut RecordingSettings| {
             app.run_until_parked();
             let foreground = model.read_with(app, |m, _| m.debug.game_foreground);
-            while let Some(event) =
-                state.next_menu_input(&menu_rx, true, &epoch, || foreground, None)
-            {
+            while let Some(event) = state.next_menu_input(
+                || menu_rx.try_recv().ok(),
+                true,
+                &epoch,
+                || foreground,
+                None,
+            ) {
                 if let Some(result) = settings_input(&mut door, host, &event) {
                     result.unwrap();
                 }
@@ -4649,28 +4812,57 @@ mod tests {
         let mut menu = MenuState::default();
         let mut paste = PasteState::default();
         let search = SearchStrings { lists: vec![] };
-        let templates = TemplateCache::default();
-        for (key, editor_open) in [
-            (ActionKey::Omni, true),
-            (ActionKey::Universal, true),
-            (ActionKey::Omni, false),
+        for (phase, profile) in [
+            (ActionPhase::Press, OmniProfile::Immediate),
+            (ActionPhase::Pending, OmniProfile::ShortLong),
         ] {
+            assert_eq!(
+                omni_press_profile(phase, true),
+                None,
+                "보정 중에는 omni 요청을 시작하지 않는다"
+            );
+            assert_eq!(omni_press_profile(phase, false), Some(profile));
+        }
+        for editor_open in [true, false] {
             let effect = omni::on_hook_event(
                 &mut menu,
                 &mut paste,
                 HookEvent::Action(Action {
-                    key,
+                    key: ActionKey::Universal,
                     phase: ActionPhase::Press,
                 }),
                 &search,
-                || {
-                    assert!(!editor_open, "보정 중에는 캡처하지 않는다");
-                    Err("HDR".into())
-                },
-                &templates,
                 editor_open,
             );
             assert_eq!(matches!(effect, MenuEffect::None), editor_open);
+        }
+    }
+
+    #[test]
+    fn calibration_and_slots_block_omni() {
+        let mut state = MenuState::default();
+        let mut paste = PasteState::default();
+        let mut slots = SlotOverlay::default();
+        for calibrating in [true, false] {
+            if !calibrating {
+                slots.open(&mut state, &mut paste);
+            }
+            let capture = calibrating.then(|| state.capture.begin(CaptureKind::FullClient, 0));
+            for phase in [
+                ActionPhase::Press,
+                ActionPhase::Pending,
+                ActionPhase::Short,
+                ActionPhase::Long,
+            ] {
+                assert_eq!(
+                    omni_press_profile(phase, calibrating || slots.is_open()),
+                    None
+                );
+                assert!(!state.omni_hold(0, phase, 200, 200));
+                assert!(state.open.is_none());
+                assert_eq!(state.capture.pending_id(), capture);
+                assert!(paste.pending_id().is_none());
+            }
         }
     }
 

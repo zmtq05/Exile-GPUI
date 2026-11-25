@@ -34,7 +34,7 @@ pub enum CaptureJob {
     },
     FullClient,
 }
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum CaptureResult {
     Detected { list_id: String },
     NoMatch,

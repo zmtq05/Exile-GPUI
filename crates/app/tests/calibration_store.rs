@@ -7,11 +7,11 @@ use std::{
 use exile_app::{
     calibration_store::{load_templates, png_bytes, save_template},
     capture_worker::CaptureResult,
-    omni::{self, CaptureKind, MenuEffect, MenuState, cache_templates},
+    omni::{Fallback, MenuEffect, MenuState, cache_templates},
 };
 use exile_core::{
     detect::{CalibrationEntry, CaptureContext, CaptureMethod, Image},
-    input::{Action, ActionKey, ActionPhase},
+    input::OmniProfile,
     search_strings::{List, SearchStrings},
     state::{RectJson, calibration::Calibration, load_or_default, save_atomic},
 };
@@ -147,49 +147,69 @@ fn round_trip_context_reuses_its_own_png() {
         }],
     };
     let mut menu = MenuState::default();
-    let mut detect = |context: &CaptureContext| {
-        omni::on_action(
-            &mut menu,
-            Action {
-                key: ActionKey::Omni,
-                phase: ActionPhase::Press,
-            },
-            &search,
-            || Ok(context.clone()),
-            &cache,
-        )
-    };
     for (entry, image) in saved {
         let template = cache.get_for(&entry.id, &entry.context).unwrap();
         assert_eq!(template.entry, entry);
         assert_eq!(*template.image, image);
-        let MenuEffect::Detect { targets, invalid } = detect(&entry.context) else {
-            panic!("보정된 맥락에서 감지하지 않았습니다: {:?}", entry.context);
-        };
-        assert!(invalid.is_empty());
+        let id = menu.begin_omni(0, OmniProfile::Immediate, 0, Fallback::Search);
+        let targets = menu
+            .prepare_detection(Ok(entry.context.clone()), &search, &cache)
+            .unwrap_or_else(|| panic!("보정된 맥락에서 감지하지 않았습니다: {:?}", entry.context));
         assert_eq!(targets.len(), 1);
         assert_eq!(*targets[0].template, image);
+        assert!(menu.omni_copy(id, 0, None));
+        assert!(menu.complete_capture(
+            id,
+            0,
+            CaptureResult::Detected { list_id: entry.id },
+            || Ok(entry.context),
+            &search,
+            &cache,
+        ));
+        assert!(matches!(
+            menu.omni_effect(0, |_| None, &search),
+            MenuEffect::Notice(_)
+        ));
+        assert!(menu.take_notices().is_empty());
     }
     let unknown = CaptureContext {
         method: CaptureMethod::PrintWindow,
         ..base.context.clone()
     };
     assert!(cache.get_for(&base.id, &unknown).is_none());
-    assert!(matches!(detect(&unknown), MenuEffect::Open(_)));
+    let id = menu.begin_omni(0, OmniProfile::Immediate, 0, Fallback::Search);
+    assert!(
+        menu.prepare_detection(Ok(unknown), &search, &cache)
+            .is_none()
+    );
+    assert!(menu.omni_copy(id, 0, None));
+    assert!(matches!(
+        menu.omni_effect(0, |_| None, &search),
+        MenuEffect::Open(_)
+    ));
 
     let mut menu = MenuState::default();
-    let effect = omni::complete_capture(
-        &mut menu,
-        CaptureKind::Detect(base.context.clone()),
+    let id = menu.begin_omni(0, OmniProfile::Immediate, 0, Fallback::Search);
+    assert!(
+        menu.prepare_detection(Ok(base.context.clone()), &search, &cache)
+            .is_some()
+    );
+    assert!(menu.complete_capture(
+        id,
+        0,
         CaptureResult::Detected { list_id: base.id },
-        Ok(CaptureContext {
+        || Ok(CaptureContext {
             hdr: true,
             ..base.context
         }),
         &search,
         &cache,
-    );
-    assert!(matches!(effect, MenuEffect::None));
+    ));
+    assert!(menu.omni_copy(id, 0, None));
+    assert!(matches!(
+        menu.omni_effect(0, |_| None, &search),
+        MenuEffect::None
+    ));
     assert!(menu.take_notices().is_empty());
 }
 

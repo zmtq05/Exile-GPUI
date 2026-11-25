@@ -1,0 +1,209 @@
+//! 클릭을 통과시키는 젬 링크 표시. 창의 배치와 수명은 전경 조정 작업이 맡는다.
+use std::{cell::Cell, rc::Rc};
+
+use exile_core::{
+    datapack::DataPack, gem_links::LinkGroup, geometry::PhysicalRect, guide::SpanKind, ids::GemId,
+};
+use exile_platform::{
+    Hwnd,
+    window::{self, WindowMode},
+};
+use gpui::{
+    AsyncApp, Context, FontWeight, Render, Rgba, SharedString, Window, WindowHandle, div,
+    prelude::*,
+};
+
+use super::theme::{self, Theme};
+use crate::overlay::{
+    adopt_overlay, close_overlay, gem_links_rect, open_hidden_overlay, request_place,
+};
+
+struct GemLabel {
+    name: SharedString,
+    color: Rgba,
+    target: bool,
+}
+
+impl GemLabel {
+    fn new(pack: &DataPack, gem: Option<&GemId>, name_spec: &str, target: bool) -> Self {
+        Self {
+            name: gem
+                .and_then(|gem| pack.names.gems.get(gem))
+                .map_or_else(|| name_spec.into(), |name| name.ko.as_str().into()),
+            color: gem
+                .and_then(|gem| pack.gems.get(gem))
+                .map_or(theme::TEXT, |gem| {
+                    theme::span_color(SpanKind::Gem(gem.color))
+                }),
+            target,
+        }
+    }
+}
+
+struct Group {
+    heading: SharedString,
+    gems: Vec<GemLabel>,
+}
+
+pub struct GemLinksView {
+    title: GemLabel,
+    groups: Vec<Group>,
+    remaining: Option<SharedString>,
+    width: u32,
+    measured: Rc<Cell<u32>>,
+}
+
+impl GemLinksView {
+    pub(crate) fn new(pack: &DataPack, gem: &GemId, groups: Vec<LinkGroup>) -> Self {
+        const LIMIT: usize = 6;
+        let extra = groups.len().saturating_sub(LIMIT);
+        Self {
+            title: GemLabel::new(pack, Some(gem), gem.as_str(), false),
+            groups: groups
+                .into_iter()
+                .take(LIMIT)
+                .map(|group| Group {
+                    heading: format!("{} · {}", group.set_title, group.label).into(),
+                    gems: group
+                        .gems
+                        .into_iter()
+                        .map(|gem| {
+                            GemLabel::new(pack, gem.gem.as_ref(), &gem.name_spec, gem.target)
+                        })
+                        .collect(),
+                })
+                .collect(),
+            remaining: (extra > 0).then(|| format!("외 {extra}개").into()),
+            width: 0,
+            measured: Rc::default(),
+        }
+    }
+}
+
+impl Render for GemLinksView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let scale = window.scale_factor();
+        let theme = cx.global::<Theme>();
+        let measured = Rc::clone(&self.measured);
+        let panel = theme::panel(theme, scale)
+            .flex_shrink_0()
+            .w(theme::px(self.width as f32, scale))
+            .child(
+                div()
+                    .text_color(self.title.color)
+                    .child(self.title.name.clone()),
+            )
+            .children(self.groups.iter().map(|group| {
+                div()
+                    .child(
+                        div()
+                            .text_color(theme::MUTED_TEXT)
+                            .child(group.heading.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap_x(theme.px(theme::GAP, scale))
+                            .children(group.gems.iter().map(|gem| {
+                                div()
+                                    .min_w_0()
+                                    .max_w_full()
+                                    .text_color(gem.color)
+                                    .when(gem.target, |row| row.font_weight(FontWeight::BOLD))
+                                    .child(gem.name.clone())
+                            })),
+                    )
+            }))
+            .children(
+                self.remaining
+                    .iter()
+                    .map(|remaining| div().text_color(theme::MUTED_TEXT).child(remaining.clone())),
+            );
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .on_children_prepainted(move |bounds, _, _| {
+                measured.set((f32::from(bounds[0].size.height) * scale).ceil() as u32);
+            })
+            .child(panel)
+    }
+}
+
+pub(crate) struct GemLinksWindow {
+    handle: WindowHandle<GemLinksView>,
+    hwnd: Hwnd,
+    measured: Rc<Cell<u32>>,
+    width: u32,
+    placed: Option<PhysicalRect>,
+}
+
+impl GemLinksWindow {
+    pub fn open(
+        cx: &mut AsyncApp,
+        mut view: GemLinksView,
+        client: PhysicalRect,
+        scale: f32,
+    ) -> anyhow::Result<Self> {
+        let initial = gem_links_rect(client, 1);
+        view.width = initial.width;
+        let measured = Rc::clone(&view.measured);
+        let (handle, hwnd) =
+            cx.update(|cx| open_hidden_overlay(cx, initial, scale, |_, _| view))?;
+        if let Err(error) = adopt_overlay(hwnd, WindowMode::Passive) {
+            close_overlay(cx, &handle, Some(hwnd));
+            return Err(error);
+        }
+        if measured.get() == 0 {
+            close_overlay(cx, &handle, Some(hwnd));
+            anyhow::bail!("젬 링크 창의 내용 높이를 측정하지 못했습니다");
+        }
+        Ok(Self {
+            handle,
+            hwnd,
+            measured,
+            width: initial.width,
+            placed: None,
+        })
+    }
+
+    pub fn place(
+        &mut self,
+        cx: &mut AsyncApp,
+        client: PhysicalRect,
+        foreground: impl Fn() -> bool,
+    ) -> bool {
+        let rect = gem_links_rect(client, self.measured.get());
+        if self.width != rect.width {
+            self.width = rect.width;
+            let _ = self.handle.update(cx, |view, _, cx| {
+                view.width = rect.width;
+                cx.notify();
+            });
+        }
+        if self.placed == Some(rect) {
+            return false;
+        }
+        cx.update(|cx| request_place(cx, self.hwnd, rect));
+        window::flush_deferred();
+        if self.placed.is_some() {
+            self.placed = Some(rect);
+            return false;
+        }
+        if !foreground() {
+            return false;
+        }
+        window::show(self.hwnd);
+        self.placed = Some(rect);
+        true
+    }
+
+    pub fn close(self, cx: &mut AsyncApp) {
+        if self.placed.is_some() {
+            window::hide(self.hwnd);
+        }
+        close_overlay(cx, &self.handle, Some(self.hwnd));
+    }
+}
