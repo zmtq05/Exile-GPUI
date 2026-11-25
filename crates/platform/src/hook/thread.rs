@@ -1,8 +1,8 @@
-//! 키보드 훅과 휠 모드의 마우스 훅 스레드. 키 판정은 `Dispatcher`가 맡는다.
+//! 키보드 훅과 트리·휠 모드의 마우스 훅 스레드. 키 판정은 `Dispatcher`가 맡는다.
 //!
 //! 콜백 상태는 훅 스레드의 `thread_local!`에만 있다. 콜백은 할당하거나 기다리지 않는다.
-//! `set_mode`는 다음 키부터 원자적으로 표를 바꾼다. 마우스 훅의 설치와 해제는 스레드 메시지로 처리한다.
-//! 휠 모드의 종료는 UI를 기다리지 않으며 종료 키의 반복과 뗌도 막는다.
+//! `set_mode`는 다음 키부터 원자적으로 표를 바꾼다. 마우스 훅은 이 스레드에서 관리한다.
+//! 트리·휠 모드의 종료는 UI를 기다리지 않으며 막은 입력의 뗌도 막는다.
 //! 휠은 설정 간격으로만 보내고, 막힌 휠까지 포함한 마지막 휠 또는 진입 뒤 10초면 종료한다.
 //! 모드와 세대 번호를 하나의 원자 값에 저장해 빠른 재진입과 이전 세션의 종료를 구별한다.
 //! 휠 진입 세대도 같은 값에 남겨 중간 모드를 관측하지 못해도 이전 omni 판정을 취소한다.
@@ -28,12 +28,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetWindowThreadProcessId, HC_ACTION, HHOOK, KBDLLHOOKSTRUCT, KillTimer, LLKHF_EXTENDED,
     LLKHF_INJECTED, MSG, MSLLHOOKSTRUCT, PM_NOREMOVE, PeekMessageW, PostThreadMessageW, SetTimer,
     SetWindowsHookExW, UnhookWindowsHookEx, WH_KEYBOARD_LL, WH_MOUSE_LL, WINEVENT_OUTOFCONTEXT,
-    WM_APP, WM_KEYDOWN, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MOUSEWHEEL, WM_QUIT, WM_RBUTTONDOWN,
-    WM_SYSKEYDOWN, WM_TIMER, WM_XBUTTONDOWN,
+    WM_APP, WM_KEYDOWN, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEWHEEL, WM_QUIT,
+    WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN, WM_TIMER, WM_XBUTTONDOWN,
 };
 
 use super::dispatch::{Dispatcher, HookEvent, HookStats, KeyEvent, emit};
-use super::wheel::WheelGate;
+use super::wheel::{MouseButton, TreeMouse, WheelGate};
 use crate::{Hwnd, INPUT_MARK, PhysicalRect};
 
 const WM_SET_DEBUG: u32 = WM_APP + 1;
@@ -144,6 +144,7 @@ struct State {
     controls: Arc<Controls>,
     seen_wheel_epoch: u32,
     mouse_hook: Option<HHOOK>,
+    tree_mouse: TreeMouse,
     wheel: Option<WheelGate>,
     wheel_token: u64,
     wheel_throttle_ms: u32,
@@ -330,6 +331,7 @@ fn run(
         controls,
         seen_wheel_epoch: 0,
         mouse_hook: None,
+        tree_mouse: TreeMouse::default(),
         wheel: None,
         wheel_token: 0,
         wheel_throttle_ms,
@@ -487,26 +489,32 @@ fn publish_mouse_state(s: &State) {
 }
 
 fn remove_mouse_hook(s: &mut State) {
-    if let Some(hook) = s.mouse_hook.take() {
+    if !s.tree_mouse.needs_hook(Mode::Default)
+        && let Some(hook) = s.mouse_hook.take()
+    {
         // SAFETY: 우리가 건 훅이며 막힌 마우스 버튼은 없다.
         let _ = unsafe { UnhookWindowsHookEx(hook) };
     }
     publish_mouse_state(s);
 }
 
-fn install_mouse_hook(s: &mut State) {
+fn install_mouse_hook(s: &mut State, token: u64) {
     // SAFETY: 콜백은 훅 스레드의 메시지 루프에서 실행한다.
     let result = unsafe { GetModuleHandleW(None) }.and_then(|module| unsafe {
         SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_proc), Some(HINSTANCE(module.0)), 0)
     });
-    finish_mouse_install(s, result);
+    finish_mouse_install(s, token, result);
 }
 
-fn finish_mouse_install(s: &mut State, result: windows::core::Result<HHOOK>) {
+fn finish_mouse_install(s: &mut State, token: u64, result: windows::core::Result<HHOOK>) {
     match result {
         Ok(hook) => s.mouse_hook = Some(hook),
         Err(e) => {
             log::warn!("마우스 훅 설치 실패: {e}");
+            if mode_from_token(token) == Mode::Tree {
+                end_mode(s, token);
+                return;
+            }
         }
     }
     publish_mouse_state(s);
@@ -526,23 +534,27 @@ fn refresh_wheel(s: &mut State, token: u64, now: u32) {
 
 fn sync_mode_at(s: &mut State, now: u32) {
     let token = s.observe_mode();
-    if mode_from_token(token) == Mode::Wheel {
+    let mode = mode_from_token(token);
+    if mode == Mode::Wheel {
         if s.wheel_token != token {
             remove_mouse_hook(s);
         }
         refresh_wheel(s, token, now);
-        if s.mouse_hook.is_none() {
-            install_mouse_hook(s);
-        }
     } else {
-        remove_mouse_hook(s);
         s.wheel = None;
+    }
+    if !s.tree_mouse.needs_hook(mode) {
+        remove_mouse_hook(s);
+    } else if s.mouse_hook.is_none() {
+        install_mouse_hook(s, token);
+    } else {
         publish_mouse_state(s);
     }
 }
 
-fn end_wheel(s: &mut State, token: u64) {
-    if mode_from_token(token) != Mode::Wheel
+fn end_mode(s: &mut State, token: u64) {
+    let mode = mode_from_token(token);
+    if mode == Mode::Default
         || s.controls
             .mode
             .compare_exchange(
@@ -555,10 +567,9 @@ fn end_wheel(s: &mut State, token: u64) {
     {
         return;
     }
-    remove_mouse_hook(s);
     s.wheel = None;
-    publish_mouse_state(s);
-    emit(&s.tx, HookEvent::ModeEnded(Mode::Wheel), &s.stats);
+    remove_mouse_hook(s);
+    emit(&s.tx, HookEvent::ModeEnded(mode), &s.stats);
 }
 
 unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -580,7 +591,30 @@ fn handle_mouse(wparam: WPARAM, lparam: LPARAM) -> bool {
     let mut consumed = false;
     with_state(|s| {
         let token = s.observe_mode();
-        if mode_from_token(token) != Mode::Wheel {
+        let mode = mode_from_token(token);
+        if let Some((button, down)) = match wparam.0 as u32 {
+            WM_RBUTTONDOWN => Some((MouseButton::Right, true)),
+            WM_RBUTTONUP => Some((MouseButton::Right, false)),
+            WM_MBUTTONDOWN => Some((MouseButton::Middle, true)),
+            WM_MBUTTONUP => Some((MouseButton::Middle, false)),
+            _ => None,
+        } {
+            let (blocked, event) =
+                s.tree_mouse
+                    .on_button(button, down, mode == Mode::Tree && s.game_foreground);
+            if blocked {
+                consumed = true;
+                s.stats.last_event_ms.store(tick_ms(), Ordering::Relaxed);
+                if let Some(event) = event {
+                    emit(&s.tx, HookEvent::Mouse(event), &s.stats);
+                }
+                if !down && !s.tree_mouse.needs_hook(load_mode(&s.controls.mode)) {
+                    remove_mouse_hook(s);
+                }
+                return;
+            }
+        }
+        if mode != Mode::Wheel {
             return;
         }
         if !s.game_foreground {
@@ -613,9 +647,7 @@ fn handle_mouse(wparam: WPARAM, lparam: LPARAM) -> bool {
                     emit(&s.tx, HookEvent::Mouse(event), &s.stats);
                 }
             }
-            WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN => {
-                end_wheel(s, token)
-            }
+            WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN => end_mode(s, token),
             _ => {}
         }
     });
@@ -695,16 +727,21 @@ fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut State)) ->
             );
         }
         if let Some(action) = verdict.action {
-            if mode == Mode::Wheel
-                && action.phase == ActionPhase::Press
-                && matches!(
-                    action.key,
-                    ActionKey::WheelExit | ActionKey::Omni | ActionKey::Universal
-                )
-            {
+            let ends_only = match (mode, action.key) {
+                (Mode::Wheel, ActionKey::WheelExit | ActionKey::Omni | ActionKey::Universal)
+                | (Mode::Tree, ActionKey::Omni) => action.phase == ActionPhase::Press,
+                _ => false,
+            };
+            if ends_only {
                 state.dispatcher.cancel_key(event.index);
-                end_wheel(state, token);
+                end_mode(state, token);
             } else {
+                if mode == Mode::Tree
+                    && action.key == ActionKey::TreeClose
+                    && action.phase == ActionPhase::Press
+                {
+                    end_mode(state, token);
+                }
                 emit(&state.tx, HookEvent::Action(action), &state.stats);
             }
         }
@@ -761,8 +798,9 @@ fn on_timer(id: usize) {
             emit_deadlines(s, tick_ms());
             rearm_deadline(s);
         } else if id == s.watchdog_timer {
-            if load_mode(&s.controls.mode) != Mode::Wheel
-                || (s.game_foreground && s.mouse_hook.is_none())
+            let mode = load_mode(&s.controls.mode);
+            if mode == Mode::Default
+                || (mode == Mode::Wheel && s.game_foreground && s.mouse_hook.is_none())
             {
                 sync_mode(s);
             }
@@ -770,7 +808,7 @@ fn on_timer(id: usize) {
                 .as_ref()
                 .is_some_and(|gate| gate.idle_expired(tick_ms()))
             {
-                end_wheel(s, s.wheel_token);
+                end_mode(s, s.wheel_token);
             }
             watchdog(s);
         }
@@ -799,7 +837,10 @@ fn reinstall(s: &mut State, modifier_sides: impl FnOnce() -> [u8; 4]) {
         // SAFETY: 우리가 건 훅이다.
         let _ = unsafe { UnhookWindowsHookEx(hook) };
     }
-    remove_mouse_hook(s);
+    let mode = load_mode(&s.controls.mode);
+    if mode != Mode::Tree {
+        remove_mouse_hook(s);
+    }
     s.last_reinstall_ms = tick_ms();
     match install_hook() {
         Ok(hook) => {
@@ -819,8 +860,9 @@ fn reinstall(s: &mut State, modifier_sides: impl FnOnce() -> [u8; 4]) {
             log::warn!("키 훅 설치 실패: {e}");
         }
     }
-    if load_mode(&s.controls.mode) == Mode::Wheel {
-        install_mouse_hook(s);
+    let token = s.controls.mode.load(Ordering::Acquire);
+    if mode_from_token(token) == Mode::Wheel && s.mouse_hook.is_none() {
+        install_mouse_hook(s, token);
     }
 }
 
@@ -852,7 +894,7 @@ fn set_foreground_with(s: &mut State, game: bool, modifier_sides: impl FnOnce() 
         return;
     }
     if !game {
-        end_wheel(s, s.controls.mode.load(Ordering::Acquire));
+        end_mode(s, s.controls.mode.load(Ordering::Acquire));
     }
     s.game_foreground = game;
     s.dispatcher.reset();
@@ -866,6 +908,7 @@ fn set_foreground_with(s: &mut State, game: bool, modifier_sides: impl FnOnce() 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::hook::MouseEvent;
     use exile_core::{
         input::{Action, build_tables},
         settings::Settings,
@@ -905,6 +948,7 @@ mod tests {
                 seen_wheel_epoch: 0,
                 wheel_token: Mode::Wheel as u64,
                 mouse_hook: None,
+                tree_mouse: TreeMouse::default(),
                 wheel: Some(WheelGate::new(300, now)),
                 wheel_throttle_ms: 300,
                 popup: None,
@@ -913,17 +957,45 @@ mod tests {
         )
     }
 
+    fn mouse_install_error() -> windows::core::Error {
+        windows::core::Error::from_hresult(windows::core::HRESULT(0x80070005u32 as i32))
+    }
+
     #[test]
     fn mouse_install_failure_leaves_keyboard_status_alone() {
-        let (mut state, _) = wheel_state();
-        finish_mouse_install(
-            &mut state,
-            Err(windows::core::Error::from_hresult(windows::core::HRESULT(
-                0x80070005u32 as i32,
-            ))),
-        );
+        let (mut state, rx) = wheel_state();
+        let token = state.observe_mode();
+        finish_mouse_install(&mut state, token, Err(mouse_install_error()));
         assert_eq!(snapshot(&state.stats).last_install_error, None);
         assert!(!snapshot(&state.stats).mouse_hook_installed);
+        assert_eq!(load_mode(&state.controls.mode), Mode::Wheel);
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn tree_mouse_install_failure_ends_mode_before_next_key() {
+        let (controls, rx) = tree_keyboard();
+        with_state(|s| {
+            let token = s.observe_mode();
+            finish_mouse_install(s, token, Err(mouse_install_error()));
+        });
+        assert_eq!(load_mode(&controls.mode), Mode::Default);
+        assert_eq!(rx.try_recv(), Ok(HookEvent::ModeEnded(Mode::Tree)));
+        assert!(!key_input(0x10, true, 100));
+        assert!(!key_input(0x10, false, 101));
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn stale_tree_mouse_install_failure_does_not_end_new_entry() {
+        let (controls, rx) = tree_keyboard();
+        with_state(|s| {
+            let token = s.observe_mode();
+            let next = store_mode(&controls.mode, Mode::Tree);
+            finish_mouse_install(s, token, Err(mouse_install_error()));
+            assert_eq!(controls.mode.load(Ordering::Acquire), next);
+        });
+        assert!(rx.try_recv().is_err());
     }
 
     fn key_input(index: u16, pressed: bool, time: u32) -> bool {
@@ -952,6 +1024,248 @@ mod tests {
         let controls = Arc::clone(&state.controls);
         STATE.with(|slot| *slot.borrow_mut() = Some(state));
         (controls, rx)
+    }
+
+    #[track_caller]
+    fn expect_action(rx: &async_channel::Receiver<HookEvent>, key: ActionKey, phase: ActionPhase) {
+        assert_eq!(rx.try_recv(), Ok(HookEvent::Action(Action { key, phase })));
+    }
+
+    fn tree_keyboard() -> (Arc<Controls>, async_channel::Receiver<HookEvent>) {
+        let (controls, rx) = short_long_keyboard();
+        store_mode(&controls.mode, Mode::Tree);
+        (controls, rx)
+    }
+
+    #[test]
+    fn tree_ascendancy_takes_precedence_over_active_acquire_digits() {
+        let (controls, rx) = tree_keyboard();
+        controls.publish_digits(5, 73);
+        for row in 1..=4 {
+            let scan = u16::from(row) + 1;
+            assert!(key_input(scan, true, 100));
+            expect_action(&rx, ActionKey::TreeAscendancy(row), ActionPhase::Press);
+            assert!(key_input(scan, false, 101));
+            expect_action(&rx, ActionKey::TreeAscendancy(row), ActionPhase::Release);
+        }
+        assert!(key_input(6, true, 102));
+        assert_eq!(
+            rx.try_recv(),
+            Ok(HookEvent::AcquireDigit {
+                row: 5,
+                generation: 73
+            })
+        );
+        assert!(key_input(6, false, 103));
+        assert!(rx.try_recv().is_err());
+
+        store_mode(&controls.mode, Mode::Default);
+        assert!(key_input(2, true, 104));
+        assert_eq!(
+            rx.try_recv(),
+            Ok(HookEvent::AcquireDigit {
+                row: 1,
+                generation: 73
+            })
+        );
+        assert!(key_input(2, false, 105));
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn shortlong_omni_emits_pending_then_short() {
+        let (controls, rx) = short_long_keyboard();
+        assert!(key_input(0x3a, true, 100));
+        expect_action(&rx, ActionKey::Omni, ActionPhase::Pending);
+        assert!(key_input(0x3a, true, 101));
+        assert!(rx.try_recv().is_err());
+        controls
+            .omni_profile
+            .store(OmniProfile::Immediate as u8, Ordering::Relaxed);
+        assert!(key_input(0x3a, false, 299));
+        expect_action(&rx, ActionKey::Omni, ActionPhase::Short);
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn shortlong_omni_emits_pending_then_long() {
+        let (_, rx) = short_long_keyboard();
+        assert!(key_input(0x3a, true, 100));
+        expect_action(&rx, ActionKey::Omni, ActionPhase::Pending);
+        with_state(|s| emit_deadlines(s, 299));
+        assert!(rx.try_recv().is_err());
+        with_state(|s| emit_deadlines(s, 300));
+        expect_action(&rx, ActionKey::Omni, ActionPhase::Long);
+        assert!(key_input(0x3a, false, 301));
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn immediate_omni_emits_press_and_release() {
+        let (controls, rx) = short_long_keyboard();
+        controls
+            .omni_profile
+            .store(OmniProfile::Immediate as u8, Ordering::Relaxed);
+        assert!(key_input(0x3a, true, 100));
+        expect_action(&rx, ActionKey::Omni, ActionPhase::Press);
+        controls
+            .omni_profile
+            .store(OmniProfile::ShortLong as u8, Ordering::Relaxed);
+        with_state(|s| emit_deadlines(s, 300));
+        assert!(rx.try_recv().is_err());
+        assert!(key_input(0x3a, false, 301));
+        expect_action(&rx, ActionKey::Omni, ActionPhase::Release);
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn guide_keys_never_emit_pending() {
+        let (_, rx) = short_long_keyboard();
+        for (index, key) in [(0x3d, ActionKey::GuidePrev), (0x3e, ActionKey::GuideNext)] {
+            assert!(key_input(index, true, 100));
+            assert!(rx.try_recv().is_err());
+            assert!(key_input(index, false, 101));
+            expect_action(&rx, key, ActionPhase::Short);
+        }
+    }
+
+    #[test]
+    fn tree_mode_ends_on_esc_passed_to_game() {
+        for index in [0x01, 0x19] {
+            let (controls, rx) = tree_keyboard();
+            assert!(!key_input(index, true, 100));
+            assert_eq!(load_mode(&controls.mode), Mode::Default);
+            assert_eq!(rx.try_recv(), Ok(HookEvent::ModeEnded(Mode::Tree)));
+            expect_action(&rx, ActionKey::TreeClose, ActionPhase::Press);
+            assert!(!key_input(index, true, 101));
+            assert!(rx.try_recv().is_err());
+            assert!(!key_input(index, false, 102));
+            expect_action(&rx, ActionKey::TreeClose, ActionPhase::Release);
+            assert!(!key_input(0x10, true, 103));
+            assert!(rx.try_recv().is_err());
+        }
+    }
+
+    #[test]
+    fn tree_mode_omni_closes_without_action() {
+        for profile in [OmniProfile::Immediate, OmniProfile::ShortLong] {
+            let (controls, rx) = tree_keyboard();
+            controls
+                .omni_profile
+                .store(profile as u8, Ordering::Relaxed);
+            assert!(key_input(0x3a, true, 100));
+            assert_eq!(load_mode(&controls.mode), Mode::Default);
+            assert_eq!(rx.try_recv(), Ok(HookEvent::ModeEnded(Mode::Tree)));
+            assert!(key_input(0x3a, true, 101));
+            with_state(|s| emit_deadlines(s, 300));
+            assert!(key_input(0x3a, false, 301));
+            assert!(rx.try_recv().is_err());
+        }
+    }
+
+    #[test]
+    fn tree_key_release_stays_blocked_after_mode_end() {
+        let (_, rx) = tree_keyboard();
+        assert!(key_input(0x10, true, 100));
+        expect_action(&rx, ActionKey::TreePrev, ActionPhase::Press);
+        assert!(!key_input(0x01, true, 101));
+        assert_eq!(rx.try_recv(), Ok(HookEvent::ModeEnded(Mode::Tree)));
+        expect_action(&rx, ActionKey::TreeClose, ActionPhase::Press);
+        assert!(key_input(0x10, true, 102));
+        assert!(rx.try_recv().is_err());
+        assert!(key_input(0x10, false, 103));
+        expect_action(&rx, ActionKey::TreePrev, ActionPhase::Release);
+        assert!(!key_input(0x10, true, 104));
+    }
+
+    #[test]
+    fn observed_alt_updates_modifiers_and_pairs_release_across_modes() {
+        let (controls, rx) = tree_keyboard();
+        assert!(!key_input(0x38, true, 100));
+        expect_action(&rx, ActionKey::TreeHide, ActionPhase::Press);
+        assert!(!key_input(0x38, true, 101));
+        assert!(rx.try_recv().is_err());
+        assert!(!key_input(0x10, true, 102));
+        assert!(!key_input(0x10, false, 103));
+        store_mode(&controls.mode, Mode::Default);
+        assert!(!key_input(0x38, false, 104));
+        expect_action(&rx, ActionKey::TreeHide, ActionPhase::Release);
+        store_mode(&controls.mode, Mode::Tree);
+        assert!(key_input(0x10, true, 105));
+        expect_action(&rx, ActionKey::TreePrev, ActionPhase::Press);
+    }
+
+    fn mouse_input(message: u32, x: i32, y: i32) -> bool {
+        let mouse = MSLLHOOKSTRUCT {
+            pt: windows::Win32::Foundation::POINT { x, y },
+            ..Default::default()
+        };
+        handle_mouse(
+            WPARAM(message as usize),
+            LPARAM(&mouse as *const _ as isize),
+        )
+    }
+
+    #[test]
+    fn right_button_blocked_regardless_of_cursor_and_paired() {
+        let (controls, rx) = tree_keyboard();
+        assert!(mouse_input(WM_RBUTTONDOWN, -1000, 2000));
+        assert_eq!(rx.try_recv(), Ok(button_event(MouseButton::Right, true)));
+        with_state(|s| set_foreground(s, false));
+        assert_eq!(load_mode(&controls.mode), Mode::Default);
+        assert_eq!(rx.try_recv(), Ok(HookEvent::ModeEnded(Mode::Tree)));
+        assert_eq!(rx.try_recv(), Ok(HookEvent::Foreground(false)));
+        with_state(|s| assert!(s.tree_mouse.needs_hook(Mode::Default)));
+        assert!(mouse_input(WM_RBUTTONUP, 0, 0));
+        assert_eq!(rx.try_recv(), Ok(button_event(MouseButton::Right, false)));
+        with_state(|s| assert!(!s.tree_mouse.needs_hook(Mode::Default)));
+        assert!(!mouse_input(WM_RBUTTONDOWN, 0, 0));
+        assert!(!mouse_input(WM_RBUTTONUP, 0, 0));
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn left_button_and_wheel_pass_in_tree_mode() {
+        use windows::Win32::UI::WindowsAndMessaging::WM_LBUTTONUP;
+
+        let (controls, rx) = tree_keyboard();
+        for message in [WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEWHEEL] {
+            assert!(!mouse_input(message, 0, 0));
+        }
+        assert_eq!(load_mode(&controls.mode), Mode::Tree);
+        assert!(rx.try_recv().is_err());
+    }
+
+    fn button_event(button: MouseButton, down: bool) -> HookEvent {
+        HookEvent::Mouse(MouseEvent::Button { button, down })
+    }
+
+    #[test]
+    fn middle_button_emits_button_event() {
+        let (_, rx) = tree_keyboard();
+        assert!(!mouse_input(WM_MBUTTONUP, 0, 0));
+        assert!(mouse_input(WM_MBUTTONDOWN, 0, 0));
+        assert_eq!(rx.try_recv(), Ok(button_event(MouseButton::Middle, true)));
+        assert!(mouse_input(WM_MBUTTONUP, 0, 0));
+        assert_eq!(rx.try_recv(), Ok(button_event(MouseButton::Middle, false)));
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn tree_mouse_keeps_hook_until_both_blocked_buttons_are_up() {
+        let mut mouse = TreeMouse::default();
+        let (right, middle) = (MouseButton::Right, MouseButton::Middle);
+        let edge = |button, down| (true, Some(MouseEvent::Button { button, down }));
+        assert!(mouse.needs_hook(Mode::Tree));
+        assert_eq!(mouse.on_button(right, true, true), edge(right, true));
+        assert_eq!(mouse.on_button(middle, true, true), edge(middle, true));
+        assert!(mouse.needs_hook(Mode::Default));
+        assert_eq!(mouse.on_button(right, true, false), (true, None));
+        assert_eq!(mouse.on_button(right, false, false), edge(right, false));
+        assert!(mouse.needs_hook(Mode::Default));
+        assert_eq!(mouse.on_button(right, true, false), (false, None));
+        assert_eq!(mouse.on_button(middle, false, false), edge(middle, false));
+        assert!(!mouse.needs_hook(Mode::Default));
     }
 
     #[test]
@@ -1008,7 +1322,7 @@ mod tests {
             .index();
 
         assert!(key_input(index, true, 100));
-        assert!(rx.try_recv().is_err());
+        expect_action(&rx, ActionKey::Omni, ActionPhase::Pending);
         // 두 UI 원자 갱신 사이에는 훅 콜백이나 메시지 처리가 없다.
         store_mode(&controls.mode, Mode::Wheel);
         store_mode(&controls.mode, Mode::Default);
@@ -1016,7 +1330,7 @@ mod tests {
         assert!(rx.try_recv().is_err());
 
         assert!(key_input(index, true, 400));
-        assert!(rx.try_recv().is_err());
+        expect_action(&rx, ActionKey::Omni, ActionPhase::Pending);
         assert!(key_input(index, false, 599));
         assert_eq!(
             rx.try_recv(),
@@ -1040,6 +1354,7 @@ mod tests {
             .index();
 
         assert!(key_input(index, true, 100));
+        expect_action(&rx, ActionKey::Omni, ActionPhase::Pending);
         assert!(key_input(guide, true, 100));
         assert!(rx.try_recv().is_err());
         store_mode(&controls.mode, Mode::Wheel);

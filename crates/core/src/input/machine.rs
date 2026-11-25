@@ -21,6 +21,8 @@ pub enum ActionKey {
 pub enum ActionPhase {
     Press,
     Release,
+    /// 짧게/길게 판정할 omni의 누름 알림. 판정 결과는 나중에 따로 온다.
+    Pending,
     Short,
     Long,
 }

@@ -399,7 +399,10 @@ fn short_before_200_long_at_200_only_once() {
     let profile = OmniProfile::ShortLong;
     let mut due = Vec::new();
 
-    assert_eq!(omni_press(&mut d, index, Mode::Default, profile, 0), None);
+    assert_eq!(
+        omni_press(&mut d, index, Mode::Default, profile, 0),
+        Some(omni_action(ActionPhase::Pending))
+    );
     assert_eq!(d.next_deadline(0), Some(200));
     d.on_deadline(199, |action| due.push(action));
     assert!(due.is_empty());
@@ -414,7 +417,7 @@ fn short_before_200_long_at_200_only_once() {
     let start = u32::MAX - 100;
     assert_eq!(
         omni_press(&mut d, index, Mode::Default, profile, start),
-        None
+        Some(omni_action(ActionPhase::Pending))
     );
     assert_eq!(d.next_deadline(start), Some(99));
     d.on_deadline(98, |action| due.push(action));
@@ -439,7 +442,7 @@ fn profile_changes_mid_press_are_latched() {
 
     assert_eq!(
         omni_press(&mut d, index, Mode::Default, short_long, 0),
-        None
+        Some(omni_action(ActionPhase::Pending))
     );
     assert_eq!(omni_press(&mut d, index, Mode::Tree, immediate, 100), None);
     assert_eq!(d.next_deadline(100), Some(200));
@@ -465,7 +468,7 @@ fn profile_changes_mid_press_are_latched() {
     assert_eq!(up.action, Some(omni_action(ActionPhase::Release)));
     assert_eq!(
         omni_press(&mut d, index, Mode::Default, short_long, 600),
-        None,
+        Some(omni_action(ActionPhase::Pending))
     );
     assert_eq!(d.next_deadline(600), Some(800));
 }
@@ -509,7 +512,7 @@ fn omni_machine_is_preallocated_without_shortlong_binding() {
             OmniProfile::ShortLong,
             20
         ),
-        None,
+        Some(omni_action(ActionPhase::Pending)),
     );
     assert_eq!(d.next_deadline(20), Some(370));
 }
@@ -519,7 +522,10 @@ fn wheel_exit_cancels_pending_omni_long() {
     let index = omni_index(&Settings::default());
     let mut d = dispatcher();
     let profile = OmniProfile::ShortLong;
-    assert_eq!(omni_press(&mut d, index, Mode::Default, profile, 0), None);
+    assert_eq!(
+        omni_press(&mut d, index, Mode::Default, profile, 0),
+        Some(omni_action(ActionPhase::Pending))
+    );
     assert_eq!(d.next_deadline(0), Some(200));
 
     let escape = d
@@ -574,7 +580,10 @@ fn reset_cancels_omni_judgment_but_keeps_consuming_held_key() {
     let index = omni_index(&Settings::default());
     let mut d = dispatcher();
     let profile = OmniProfile::ShortLong;
-    assert_eq!(omni_press(&mut d, index, Mode::Default, profile, 0), None);
+    assert_eq!(
+        omni_press(&mut d, index, Mode::Default, profile, 0),
+        Some(omni_action(ActionPhase::Pending))
+    );
     d.reset();
     assert_eq!(d.next_deadline(10), None);
     assert_eq!(omni_press(&mut d, index, Mode::Default, profile, 100), None);
@@ -583,7 +592,10 @@ fn reset_cancels_omni_judgment_but_keeps_consuming_held_key() {
         .unwrap();
     assert!(up.consume);
     assert_eq!(up.action, None);
-    assert_eq!(omni_press(&mut d, index, Mode::Default, profile, 220), None);
+    assert_eq!(
+        omni_press(&mut d, index, Mode::Default, profile, 220),
+        Some(omni_action(ActionPhase::Pending))
+    );
     assert_eq!(d.next_deadline(220), Some(420));
 }
 

@@ -6,6 +6,7 @@ use exile_core::input::{
     Action, ActionKey, ActionPhase, Binding, BindingKind, Bindings, KeyMachine, Mode, OmniProfile,
     RawKey,
 };
+use exile_core::settings::Modifiers;
 
 use super::wheel::MouseEvent;
 
@@ -200,7 +201,15 @@ impl Dispatcher {
         match binding.kind {
             BindingKind::ShortLong => {
                 let raw = if pressed { RawKey::Down } else { RawKey::Up };
-                self.machine(binding.action)?.on_event(raw, time)
+                let result = self.machine(binding.action)?.on_event(raw, time);
+                if pressed && binding.action == ActionKey::Omni {
+                    Some(Action {
+                        key: ActionKey::Omni,
+                        phase: ActionPhase::Pending,
+                    })
+                } else {
+                    result
+                }
             }
             BindingKind::PressRelease | BindingKind::Observe => Some(Action {
                 key: binding.action,
@@ -247,6 +256,20 @@ impl Dispatcher {
         let slot = ev.index as usize;
         let in_range = slot < KEYS;
 
+        // 관찰 바인딩으로 뗌을 처리하기 전에도 좌우 수정키 상태부터 갱신한다.
+        let modifier = MODIFIER_KEYS.iter().find(|m| m.index == ev.index);
+        if let Some(m) = modifier {
+            let sides = &mut self.sides[bit_slot(m.bit)];
+            if ev.pressed {
+                *sides |= m.side;
+            } else {
+                *sides &= !m.side;
+            }
+            if m.bit != Modifiers::ALT {
+                return Self::verdict(ev, false, None);
+            }
+        }
+
         // 2. 고정된 바인딩이 있는 키의 뗌은 전경·모드와 상관없이 마무리한다.
         if !ev.pressed && in_range {
             if let Some(binding) = self.latched[slot].take() {
@@ -260,17 +283,6 @@ impl Dispatcher {
             if std::mem::take(&mut self.passed[slot]) {
                 return Self::verdict(ev, false, None);
             }
-        }
-
-        // 수정키 상태는 전경과 상관없이 갱신한다. 게임 밖에서 뗀 수정키가 눌린 채로 남지 않게 하기 위해서다.
-        if let Some(m) = MODIFIER_KEYS.iter().find(|m| m.index == ev.index) {
-            let sides = &mut self.sides[bit_slot(m.bit)];
-            if ev.pressed {
-                *sides |= m.side;
-            } else {
-                *sides &= !m.side;
-            }
-            return Self::verdict(ev, false, None);
         }
 
         // 자동 반복: 처음 내린 판정(고정 바인딩 또는 전달)을 그대로 따르고 다시 판정하지 않는다.
@@ -298,26 +310,37 @@ impl Dispatcher {
         if !ev.pressed {
             return Self::verdict(ev, false, None);
         }
-        let modifiers = self.modifier_bits();
-        if modifiers == 0 && (2..2 + u16::from(self.acquire_digits.0)).contains(&ev.index) {
+        // Alt 자체는 다른 수정키와 무관하게 관찰하고, Q/W/E·숫자 등은 정확히 일치시킨다.
+        let modifiers = if modifier.is_some() {
+            0
+        } else {
+            self.modifier_bits()
+        };
+        let binding = self.tables[mode as usize].get(ev.index, modifiers);
+        // 트리의 전직 숫자만 획득함 팝업보다 먼저 처리한다.
+        if modifiers == 0
+            && (2..2 + u16::from(self.acquire_digits.0)).contains(&ev.index)
+            && !matches!(
+                binding.map(|b| b.action),
+                Some(ActionKey::TreeAscendancy(_))
+            )
+        {
             self.blocked[slot] = true;
             let mut verdict = Self::verdict(ev, true, None)?;
             verdict.acquire_digit = Some((ev.index as u8 - 1, self.acquire_digits.1));
             return Some(verdict);
         }
-        let Some(mut binding) = self.tables[mode as usize].get(ev.index, modifiers) else {
+        let Some(mut binding) = binding else {
             self.passed[slot] = true;
             return Self::verdict(ev, false, None);
         };
-        if binding.action == ActionKey::Omni {
-            binding.kind = if mode != Mode::Wheel && profile == OmniProfile::ShortLong {
-                BindingKind::ShortLong
-            } else {
-                BindingKind::PressRelease
-            };
+        if binding.action == ActionKey::Omni
+            && mode == Mode::Default
+            && profile == OmniProfile::ShortLong
+        {
+            binding.kind = BindingKind::ShortLong;
         }
         self.latched[slot] = Some(binding);
-
         // 5. 판정.
         let action = self.feed(binding, true, ev.time);
 
@@ -328,7 +351,7 @@ impl Dispatcher {
         Self::verdict(ev, binding.consume, action)
     }
 
-    /// 모드를 끝낸 키는 뗌까지 막되 동작을 더 보내지 않는다.
+    /// 모드를 끝내기만 하는 막힌 키는 뗌까지 막되 동작을 더 보내지 않는다.
     pub(super) fn cancel_key(&mut self, index: u16) {
         self.latched[index as usize] = None;
     }

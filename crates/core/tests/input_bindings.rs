@@ -9,6 +9,8 @@ fn fake(h: &Hotkey) -> Result<ResolvedKey, String> {
         KeyName::F(4) => 0x3E,
         KeyName::CapsLock => 0x3A,
         KeyName::Esc => 0x01,
+        KeyName::Letter(b'Q') => 0x10,
+        KeyName::Letter(b'P') => 0x19,
         _ => return Err("no".into()),
     };
     Ok(ResolvedKey {
@@ -106,7 +108,6 @@ fn universal_bound_only_when_set() {
 fn wheel_table_adds_esc_exit() {
     let tables = build_tables(&Settings::default(), fake).unwrap();
     assert_eq!(tables[Mode::Default as usize].get(0x01, 0), None);
-    assert_eq!(tables[Mode::Tree as usize].get(0x01, 0), None);
     assert_eq!(
         tables[Mode::Wheel as usize].get(0x01, 0),
         Some(Binding {
@@ -119,6 +120,90 @@ fn wheel_table_adds_esc_exit() {
         tables[Mode::Wheel as usize].get(0x01, Modifiers::CTRL),
         None
     );
+}
+
+#[test]
+fn tree_table_adds_tree_keys_only_in_tree_mode() {
+    let [default, tree, wheel] = build_tables(&Settings::default(), fake).unwrap();
+    for (scan, action) in [
+        (0x10, ActionKey::TreePrev),
+        (0x11, ActionKey::TreeOverview),
+        (0x12, ActionKey::TreeNext),
+        (0x02, ActionKey::TreeAscendancy(1)),
+        (0x03, ActionKey::TreeAscendancy(2)),
+        (0x04, ActionKey::TreeAscendancy(3)),
+        (0x05, ActionKey::TreeAscendancy(4)),
+    ] {
+        assert_eq!(default.get(scan, 0), None);
+        assert_eq!(
+            tree.get(scan, 0),
+            Some(Binding {
+                action,
+                consume: true,
+                kind: BindingKind::PressRelease,
+            })
+        );
+        assert_eq!(wheel.get(scan, 0), None);
+    }
+}
+
+#[test]
+fn tree_close_keys_are_observed() {
+    let close = Some(Binding {
+        action: ActionKey::TreeClose,
+        consume: false,
+        kind: BindingKind::Observe,
+    });
+    let [_, tree, _] = build_tables(&Settings::default(), fake).unwrap();
+    assert_eq!(tree.get(0x01, 0), close);
+    assert_eq!(tree.get(0x19, 0), close);
+
+    let [_, tree, _] = configured_tables("[hotkeys]\ngame_passive_tree = 'Ctrl+F2'\n").unwrap();
+    assert_eq!(tree.get(0x01, 0), close);
+    assert_eq!(tree.get(0x3C, Modifiers::CTRL), close);
+    assert_eq!(tree.get(0x19, 0), None);
+
+    let [_, tree, _] = configured_tables("[hotkeys]\ngame_passive_tree = 'Esc'\n").unwrap();
+    assert_eq!(tree.get(0x01, 0), close);
+}
+
+#[test]
+fn alt_is_observed_tree_hide() {
+    let [default, tree, wheel] = build_tables(&Settings::default(), fake).unwrap();
+    for scan in [0x38, 0x138] {
+        assert_eq!(default.get(scan, 0), None);
+        assert_eq!(
+            tree.get(scan, 0),
+            Some(Binding {
+                action: ActionKey::TreeHide,
+                consume: false,
+                kind: BindingKind::Observe,
+            })
+        );
+        assert_eq!(wheel.get(scan, 0), None);
+    }
+}
+
+#[test]
+fn hotkey_on_tree_key_conflicts() {
+    assert_eq!(
+        configured_tables("[hotkeys]\ntoggle_debug = 'Q'\n").err(),
+        Some(BindingError::Conflict {
+            first: "toggle_debug",
+            second: "tree_q",
+        })
+    );
+}
+
+#[test]
+fn modified_tree_keys_are_not_bound() {
+    for text in ["", "[hotkeys]\ntoggle_debug = 'Ctrl+Q'\n"] {
+        let [default, tree, _] = configured_tables(text).unwrap();
+        assert_eq!(
+            tree.get(0x10, Modifiers::CTRL),
+            default.get(0x10, Modifiers::CTRL)
+        );
+    }
 }
 
 #[test]
