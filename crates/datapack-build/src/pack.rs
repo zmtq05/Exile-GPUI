@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{Context, bail, ensure};
-use exile_core::datapack::{DATAPACK_FORMAT, DataPack, GuideSource, Meta};
+use exile_core::datapack::{DATAPACK_FORMAT, DataPack, GuideSource, Meta, TreeIndex};
 use exile_core::guide::guide_files_in;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -71,15 +71,35 @@ fn files_in(
     Ok(())
 }
 
-fn copy_game(staging: &Path, output: &Path) -> anyhow::Result<()> {
+fn copy_staged_dir(staging: &Path, output: &Path, dir: &str) -> anyhow::Result<()> {
     let mut files = BTreeMap::new();
-    files_in(staging, Path::new("game"), &mut files)?;
+    files_in(staging, Path::new(dir), &mut files)?;
     for (relative, source) in files {
         let dest = output.join(relative);
         fs::create_dir_all(dest.parent().context("출력 상위 폴더가 없습니다")?)?;
         fs::copy(source, dest)?;
     }
     Ok(())
+}
+
+fn copy_tree(staging: &Path, output: &Path, tags: &[String]) -> anyhow::Result<Option<TreeIndex>> {
+    let Some(first) = tags.first() else {
+        return Ok(None);
+    };
+    let index = crate::tree::index(tags)?;
+    let tree = staging.join("tree");
+    for tag in tags {
+        ensure!(
+            tree.join(tag).join("data.json").is_file(),
+            "트리 자료가 없습니다: {tag}. `datapack-build tree`를 먼저 실행하세요"
+        );
+    }
+    ensure!(
+        tree.join("index.json").is_file() && tree.join("orbits.json").is_file(),
+        "트리 자료가 없습니다: {first}. `datapack-build tree`를 먼저 실행하세요"
+    );
+    copy_staged_dir(staging, output, "tree")?;
+    Ok(Some(index))
 }
 
 /// A v1 table without `color` is readable by the app but cannot be published as v2.
@@ -302,7 +322,7 @@ fn git_revision(repo: &Path) -> String {
 }
 
 /// 기존 배포 폴더와 zip은 먼저 지운다. 실패한 포장은 둘 다 남기지 않는다.
-/// staging에서 game/, 필수 아이콘·글꼴 및 검증한 선택적 vendor 자료를 가져온다.
+/// staging에서 게임, 아이콘·글꼴, 트리 및 선택적 상인 자료를 가져온다.
 pub fn run(build_dir: &Path, repo: &Path, cfg: &BuildConfig) -> anyhow::Result<PathBuf> {
     let _lock = crate::staging::Lock::acquire(&build_dir.join("pack-staging").join(&cfg.patch))?;
     let dist = repo.join("dist");
@@ -342,9 +362,10 @@ fn build(
             .join("extract-meta.json"),
     )?)?;
     let staging = build_dir.join("pack-staging").join(&cfg.patch);
-    copy_game(&staging, output)?;
+    copy_staged_dir(&staging, output, "game")?;
     require_gem_colors(&output.join("game/gems.json"))?;
     copy_assets(&staging, output)?;
+    let tree_index = copy_tree(&staging, output, &cfg.tree_tags)?;
     let wiki_fetched_at = copy_vendor(&staging, output)?;
     fs::create_dir_all(output.join("guide"))?;
     for source in guide_files_in(&repo.join("guide")) {
@@ -358,8 +379,14 @@ fn build(
     fs::write(
         output.join("NOTICE-GGG.txt"),
         format!(
-            "Path of Exile의 이름, 문구, 패시브 트리 데이터는 Grinding Gear Games의 권리다. 이 파일들은 게임 데이터에서 추출했다.\n아이콘과 글꼴 또한 아래와 같은 패치의 게임 데이터에서 추출했다.\n추출 도구: {}\n패치: {}\n트리 태그: 없음\n",
-            extract.tool, cfg.patch
+            "Path of Exile의 이름, 문구, 패시브 트리 데이터는 Grinding Gear Games의 권리다. 이 파일들은 게임 데이터에서 추출했다.\n아이콘과 글꼴 또한 아래와 같은 패치의 게임 데이터에서 추출했다.\n추출 도구: {}\n패치: {}\n트리 태그: {}\n패시브 트리 자료: https://github.com/grindinggear/skilltree-export (태그별 data.json 원본 바이트)\n궤도 각도 출처: GGG skilltree-export 3.29.1 README (16칸), Path of Building PassiveTree.lua (3dbca44, MIT, 40칸)\n",
+            extract.tool,
+            cfg.patch,
+            if cfg.tree_tags.is_empty() {
+                "없음".into()
+            } else {
+                cfg.tree_tags.join(", ")
+            },
         ),
     )?;
     let license = fs::read_to_string(repo.join("tools/extract/vendor/exile-leveling/LICENSE"))
@@ -386,7 +413,7 @@ fn build(
         schema_hash: format!("sha256:{}", extract.schema_sha256),
         index_hash: format!("sha256:{}", extract.index_sha256),
         wiki_fetched_at,
-        tree_tags: vec![],
+        tree_tags: cfg.tree_tags.clone(),
         guide_source: GuideSource {
             exile_leveling: cfg.exile_leveling_commit.clone(),
             repo: revision,
@@ -396,6 +423,11 @@ fn build(
     let json = serde_json::to_string_pretty(&meta)? + "\n";
     fs::write(output.join("meta.json"), json)?;
     let pack = DataPack::load(output)?;
+    ensure!(
+        pack.tree_index == tree_index,
+        "트리 인덱스가 설정된 태그와 다릅니다. `datapack-build tree`를 다시 실행하세요"
+    );
+    crate::check::read_trees(&pack)?;
     crate::check::read_checked(output, &pack)?;
     files.insert("meta.json".into(), output.join("meta.json"));
     let mut zip = zip::ZipWriter::new(fs::File::create(zip_path)?);

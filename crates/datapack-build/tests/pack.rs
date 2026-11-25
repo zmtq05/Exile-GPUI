@@ -3,13 +3,21 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use datapack_build::{config::BuildConfig, pack};
+use datapack_build::{check, config::BuildConfig, pack};
 use exile_core::datapack::DataPack;
+use exile_core::tree::{data::TreeData, version::resolve};
 use sha2::{Digest, Sha256};
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
 const VENDOR_JSON_PATH: &str = "vendor/vendor_rewards.ko.json";
 const VENDOR_LICENSE_PATH: &str = "vendor/LICENSE-vendor-data";
+const TREE_FILES: [&str; 4] = [
+    "tree/3.30.0/data.json",
+    "tree/3.29.1/data.json",
+    "tree/index.json",
+    "tree/orbits.json",
+];
+const TREE_DATA: &str = r#"{ "nodes": {"10": {}}, "groups": {}, "constants": {"orbitRadii":[0], "skillsPerOrbit":[1]} }"#;
 const ICON_NAMES: [&str; 18] = [
     "quest",
     "quest_item",
@@ -103,12 +111,27 @@ impl Repo {
             b"\x00\x01\x00\x00synthetic staging bytes",
         )
         .unwrap();
+        for path in &TREE_FILES[..2] {
+            let path = staging.join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, TREE_DATA).unwrap();
+        }
+        fs::write(
+            staging.join("tree/index.json"),
+            r#"{"3_30":{"tag":"3.30.0","file":"3.30.0/data.json"},"3_29":{"tag":"3.29.1","file":"3.29.1/data.json"}}"#,
+        )
+        .unwrap();
+        fs::write(
+            staging.join("tree/orbits.json"),
+            serde_json::to_vec(&serde_json::json!({"16": vec![0; 16], "40": vec![0; 40]})).unwrap(),
+        )
+        .unwrap();
         Self(root)
     }
     fn cfg(&self) -> BuildConfig {
         BuildConfig {
             patch: "3.29.3.4".into(),
-            tree_tags: vec!["3.29.1".into()],
+            tree_tags: vec!["3.30.0".into(), "3.29.1".into()],
             exile_leveling_commit: "b7b2dd0ed62ae25cf55c74085fa64a1f4d7cf4ba".into(),
             client_strings: vec![],
         }
@@ -162,7 +185,6 @@ fn pack_is_loadable_hashed_and_reproducible() {
     assert_eq!(data.meta.schema_hash, "sha256:abc");
     assert_eq!(data.meta.index_hash, "sha256:def");
     assert_eq!(data.meta.extractor, "pathofexile-dat@16.0.1");
-    assert!(data.meta.tree_tags.is_empty());
     assert!(data.meta.wiki_fetched_at.is_none());
     assert_eq!(
         data.meta.guide_source.exile_leveling,
@@ -171,7 +193,10 @@ fn pack_is_loadable_hashed_and_reproducible() {
     assert_eq!(data.meta.guide_source.repo, "unknown");
     assert!(data.meta.tool_version.ends_with(" (unknown)"));
     assert!(!folder.join("build-cache").exists());
-    assert_eq!(data.meta.files.len(), 8 + ICON_NAMES.len() + 1);
+    assert_eq!(
+        data.meta.files.len(),
+        8 + ICON_NAMES.len() + 1 + TREE_FILES.len()
+    );
     assert!(data.meta.files.contains_key("game/regex_ko.json"));
     assert!(data.regex_ko.is_empty());
     for (path, hash) in &data.meta.files {
@@ -212,6 +237,79 @@ fn pack_is_loadable_hashed_and_reproducible() {
     repo.run().unwrap();
     assert!(!folder.join("obsolete.txt").exists());
     assert_eq!(fs::read(zip).unwrap(), first);
+}
+
+#[test]
+fn pack_copies_tree_and_writes_tags_to_meta_and_notice() {
+    use std::io::Read;
+
+    let repo = Repo::new();
+    let folder = repo.run().unwrap();
+    let data = DataPack::load(&folder).unwrap();
+    assert_eq!(data.meta.tree_tags, ["3.30.0", "3.29.1"]);
+    let mut archive = zip::ZipArchive::new(fs::File::open(repo.zip()).unwrap()).unwrap();
+    for path in TREE_FILES {
+        let expected = fs::read(repo.staging().join(path)).unwrap();
+        assert_eq!(fs::read(folder.join(path)).unwrap(), expected, "{path}");
+        let mut bytes = Vec::new();
+        archive
+            .by_name(&format!("datapack/{path}"))
+            .unwrap()
+            .read_to_end(&mut bytes)
+            .unwrap();
+        assert_eq!(bytes, expected, "{path}");
+        assert!(data.meta.files.contains_key(path), "{path}");
+    }
+    for (version, path) in [("3_30", TREE_FILES[0]), ("3_29", TREE_FILES[1])] {
+        let tree = resolve(version, &data).unwrap();
+        assert_eq!(tree.path, folder.join(path));
+        assert!(TreeData::load(&tree.path).unwrap().nodes.contains_key(&10));
+    }
+    let notice = fs::read_to_string(folder.join("NOTICE-GGG.txt")).unwrap();
+    assert!(
+        notice
+            .lines()
+            .any(|line| line == "트리 태그: 3.30.0, 3.29.1")
+    );
+    assert!(notice.lines().any(|line| {
+        line == "패시브 트리 자료: https://github.com/grindinggear/skilltree-export (태그별 data.json 원본 바이트)"
+    }));
+}
+
+#[test]
+fn pack_fails_without_tree_staging() {
+    let repo = Repo::new();
+    fs::remove_dir_all(repo.staging().join("tree")).unwrap();
+    assert_eq!(
+        repo.run().unwrap_err().to_string(),
+        "트리 자료가 없습니다: 3.30.0. `datapack-build tree`를 먼저 실행하세요"
+    );
+    repo.assert_unpublished();
+}
+
+#[test]
+fn pack_rejects_missing_configured_tree_file() {
+    let repo = Repo::new();
+    fs::remove_file(repo.staging().join(TREE_FILES[1])).unwrap();
+    assert_eq!(
+        repo.run().unwrap_err().to_string(),
+        "트리 자료가 없습니다: 3.29.1. `datapack-build tree`를 먼저 실행하세요"
+    );
+    repo.assert_unpublished();
+}
+
+#[test]
+fn check_rejects_broken_tree_file() {
+    let repo = Repo::new();
+    let folder = repo.run().unwrap();
+    for &relative in &TREE_FILES[..2] {
+        let path = folder.join(relative);
+        fs::write(&path, "{}").unwrap();
+        let error = format!("{:#}", check::run(&folder).unwrap_err());
+        assert!(error.replace('\\', "/").contains(relative), "{error}");
+        assert!(error.contains("트리 JSON이 올바르지 않습니다"), "{error}");
+        fs::write(path, TREE_DATA).unwrap();
+    }
 }
 
 #[test]
