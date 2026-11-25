@@ -2,30 +2,50 @@
 
 ## 1. 적용 범위와 근거
 
-이 문서는 Exile-GPUI에서 창·뷰·입력·비동기 작업을 고칠 때 참고하는 가이드다. 작업 파일은 §2, GPUI 계약은 §3, 권장 패턴과 안티패턴은 §4, 검증 범위는 §6에서 찾는다.
+이 문서는 Exile-GPUI의 `app`·`platform`에서 창·뷰·입력·비동기 작업을 고칠 때 참고하는 가이드다. 작업 파일은 §2, GPUI 계약은 §3, 권장 패턴과 안티패턴은 §4, 검증 방법과 결과 기록 위치는 §6, 이 문서를 고치는 규칙은 §8에 있다. 기능 규칙(값·문구·조건)은 [설계](designs/exile-gpui.md)에, 판정과 통과 여부는 [게임 안 점검표](ingame-checklist.md)와 `docs/phaseN-results.md`에 있으며 이 문서에 옮겨 적지 않는다.
+
+**읽는 범위:** 아래 "반드시 지킬 규칙"은 GPUI·Win32 창·입력을 건드리는 모든 작업에 적용한다. 그런 작업은 §2에서 해당 행을 찾아 그 행의 레시피와 §3을 읽는다. 문서 전체는 창 정책이나 GPUI 고정 커밋을 바꿀 때 읽는다.
+
+### 반드시 지킬 규칙
+
+1. GPUI는 Zed 고정 커밋 `05c93905c57a70f4177a59281dd096ddcaf4a3fd`의 소스로 판단한다. crates.io의 같은 버전이나 최신 문서로 대체하지 않는다(아래 "근거").
+2. [설계](designs/exile-gpui.md)상 게임 중 오버레이는 게임 전경을 가져오지 않는다. `App::activate`·`Window::activate_window`는 [`clippy.toml`](../clippy.toml)이 막는다. 활성화 예외는 일반 설정 창 하나이며 `platform::window::show_settings_window`에서만 한다(§4.2).
+3. 오버레이는 숨김·비포커스 `PopUp`으로 열고 처음 보이기 전에 `platform`이 `adopt`한다. 여러 창의 표시·숨김은 단일 전경 조정 작업에서 `await` 없이 차례로 적용한다(§4.2).
+4. `SetWindowPos`·`ShowWindow`처럼 동기 창 메시지를 보낼 수 있는 Win32 호출은 App을 대여하지 않은 메인 스레드 구간에서만 한다. render·update·observer·`defer`·next-frame 콜백·`cx.update` 클로저 안에서는 부르지 않는다(§4.2).
+5. 게임이 전경일 때의 키 입력은 OS 훅 경로로 받는다. GPUI 키맵·`track_focus`·`on_key_down`으로 옮기지 않는다(§4.5).
+6. 무거운 동기 작업은 백그라운드나 작업자 스레드에서 하고, 늦게 온 결과는 요청 토큰으로 검사한 뒤 반영한다(§4.7, §4.11).
+7. 캡처 이미지를 바꾸거나 비울 때 `drop_image`를 부르고, 창 갱신 중이면 `Some(window)`를 넘긴다(§4.10).
+8. Win32 스타일·입력·좌표는 `platform`, GPUI 창과 뷰는 `app`, UI와 무관한 데이터·판정은 `core`에 둔다.
+9. 실행하지 않은 빌드·시험·화면·IME·게임 점검은 [미검증]으로 적는다. 정적 소스 확인, 자동 시험, PoE 없는 단독 실측은 게임 증거가 아니다(§6).
+
+### 근거
 
 - **API 기준:** [Zed 고정 소스][overview] `05c93905c57a70f4177a59281dd096ddcaf4a3fd`. [workspace manifest](../Cargo.toml)와 [잠금 파일](../Cargo.lock)의 `gpui`, `gpui_platform`, `http_client`, `reqwest_client`는 이 커밋을 사용한다. manifest의 버전([`gpui` 0.2.2][gpui-manifest], [`gpui_platform` 0.1.0][platform-manifest])이 같아도 crates.io 소스로 대체하지 않는다. Rust는 [고정 Zed 툴체인][toolchain] 및 [프로젝트 설정](../rust-toolchain.toml)의 `1.100.0`을 따른다.
 - **외부 사용례:** Zed 앱과 PoE2 Oracle `25b75b5e5c5e456e1557eacbfc0beaf0f1f472b4`를 참고한다. [Oracle manifest][oracle-manifest]는 이 프로젝트의 현재 고정 커밋이 아닌 이전 커밋 `b54cc1d`에 고정되어 있다. Oracle은 외부 사용례일 뿐, 창 관리 정책이나 PoE1/카카오 동작이 같다는 근거는 아니다.
-- **프로젝트 규칙:** [설계](designs/exile-gpui.md)상 게임 중 오버레이는 게임 전경을 가져오지 않는다. 예외는 일반 설정 창 하나이며 활성화는 `platform`의 설정 창 전용 Win32 함수 한 곳에서만 한다(§4.2). Win32 스타일·입력·좌표는 `platform`, GPUI 창과 뷰는 `app`, UI와 무관한 데이터·판정은 `core`에 둔다.
 
-`API 확인`은 고정 소스의 계약, `외부 사용례`는 다른 앱의 선택, `권장`은 이 프로젝트에 적용할 방법을 뜻한다. 예를 들어 [공식 소유권 설명][ownership]의 `insert_entity`/`new_entity` 표현보다 고정 예제의 `cx.new(...)`를 따른다. 정적 소스 확인은 실행 증거가 아니며, 기존 실행 결과는 §6에서 원기록에 연결한다.
+### 표기
+
+- `API 확인`은 고정 소스의 계약, `외부 사용례`는 다른 앱의 선택, `권장`은 이 프로젝트에 적용할 방법이다. `피할 것`은 이 프로젝트에서 금지했거나 실제로 문제를 일으킨 방법, `경계 구분`은 비슷해 보이는 API의 차이, `검증`은 확인 방법과 그 방법이 다루지 않는 범위다.
+- `[미검증]`은 실행하지 않은 빌드·시험·화면·게임 점검이다. `[미확인]`은 소스나 실행으로 사실을 확정하지 못한 것이다(예: 같은 이름 글꼴을 DirectWrite가 어느 쪽으로 고르는지).
+- 공식 설명과 고정 예제가 다르면 고정 예제를 따른다. 예를 들어 [공식 소유권 설명][ownership]의 `insert_entity`/`new_entity` 표현보다 고정 예제의 `cx.new(...)`를 따른다.
 
 ## 2. 먼저 찾을 코드
 
 ### 프로젝트 코드 지도
 
-Phase 0~4와 UI 개편(Phase 4와 5 사이)의 구현에서 GPUI를 바꿀 때 먼저 열어 볼 파일 색인이다. **아래 파일은 수정·대조 대상 위치이지, 검증 없이 복제할 모범 사례가 아니다.** 기능 범위와 후속 계획(Phase 5 트리·젬 링크, Phase 6 편집기)은 [설계](designs/exile-gpui.md#진행-순서), 사용자 조작은 [README](../README.md), 실제 게임 판정은 [게임 안 점검표](ingame-checklist.md)를 따른다. 계획의 경로·시그니처를 현재 구현처럼 인용하지 않는다.
+GPUI·창·입력을 바꿀 때 먼저 열어 볼 현재 구현의 색인이다. **아래 파일은 수정·대조 대상 위치이지, 검증 없이 복제할 모범 사례가 아니다.** 기능 범위와 후속 계획(Phase 5 트리·젬 링크, Phase 6 편집기)은 [설계](designs/exile-gpui.md#진행-순서), 사용자 조작은 [README](../README.md)를 따른다. 계획의 경로·시그니처를 현재 구현처럼 인용하지 않는다. 표의 경로는 각 크레이트의 `src/` 기준이다.
 
-| 변경할 작업 | 먼저 볼 구현 | 레시피 |
-| --- | --- | --- |
-| 창 생성·표시·숨김·재배치 | [`app.rs`](../crates/app/src/app.rs)의 `run`, `Windows::show_panel`, `panel_visibility`, `panel_rect` → [`overlay.rs`](../crates/app/src/overlay.rs)의 `open_overlay`, `open_hidden_overlay`, `request_place`, `guide_rect`, `close_overlay` → [`platform/window.rs`](../crates/platform/src/window.rs)의 `adopt`, `WindowMode`, `hide`, `place`/`flush_deferred`/`forget` | §4.1–4.2 |
-| 일반 설정 창(활성화·한글 입력·글꼴) | [`overlay.rs`](../crates/app/src/overlay.rs)의 `open_settings_window`, `settings_rect` → [`platform/window.rs`](../crates/platform/src/window.rs)의 `show_settings_window`, `settings_work_area` → `app.rs`의 `SettingsDoor`, `settings_input`, `NativeSettings` → [`settings_window.rs`](../crates/app/src/ui/settings_window.rs)의 `SettingsWindow`, `UiSettings`, `closes_settings`, [`text_input.rs`](../crates/app/src/ui/text_input.rs)의 `TextInput` → [`fonts.rs`](../crates/app/src/ui/fonts.rs)의 `resolve_theme`, [`platform/fonts.rs`](../crates/platform/src/fonts.rs)의 `family_installed` | §3 고정 SHA 사실, §4.2, §4.6 |
-| 진행·알림·한국어 레이아웃 | [`session.rs`](../crates/app/src/session.rs)의 `Session` → [`ui/mod.rs`](../crates/app/src/ui/mod.rs)의 `SessionModel` → [`guide_panel.rs`](../crates/app/src/ui/guide_panel.rs), [`debug_panel.rs`](../crates/app/src/ui/debug_panel.rs)와 순수 줄 모델 [`debug_sections.rs`](../crates/app/src/ui/debug_sections.rs), [`toast.rs`](../crates/app/src/ui/toast.rs)의 `NoticeWindows`(짧은 알림·선택 알림), [`theme.rs`](../crates/app/src/ui/theme.rs), [`icon_set.rs`](../crates/app/src/ui/icon_set.rs), [`icons.rs`](../crates/app/src/ui/icons.rs)(알림 영역 아이콘만) | §4.3–4.4, §4.8–4.9 |
-| 게임 전경의 키·검색·붙여넣기·네 창 토글·획득함 숫자 | [`platform/hook/`](../crates/platform/src/hook/)의 훅과 [`core/input/bindings.rs`](../crates/core/src/input/bindings.rs)의 `build_tables` → `app.rs`의 `hook_pump`, `next_menu_input`, `settings_input` → [`omni.rs`](../crates/app/src/omni.rs)의 `MenuState`, `Purchase` → [`search_menu.rs`](../crates/app/src/ui/search_menu.rs) / [`acquire_popup.rs`](../crates/app/src/ui/acquire_popup.rs) → [`paste.rs`](../crates/app/src/paste.rs)의 `PasteWorker` | §4.5, §4.7 |
-| 가이드·검색 목록 다시 읽기, 사본 알림 | [`watch.rs`](../crates/app/src/watch.rs)에서 읽고 검사 → `app.rs::watch_pump`에서 가이드는 `Session`에 적용하고, 검색 목록은 `MenuInput::SearchReloaded`로 보내 메뉴 입력 처리에서 메뉴·붙여넣기 상태를 정리한 뒤 교체한다 → 사본 알림은 `copy_notice_pump`와 `MenuInput::CopyNotices`를 거쳐 `NoticeWindows`의 선택 알림에 표시하고 버튼은 `ChoiceClick` → `MenuInput::NoticeChoice`로 돌아온다 | §4.7–4.8 |
-| 멈춘 화면의 캡처·선택·저장 | `app.rs::start_calibration` → [`capture_worker.rs`](../crates/app/src/capture_worker.rs), [`calibrate.rs`](../crates/app/src/ui/calibrate.rs), [`calibration_store.rs`](../crates/app/src/calibration_store.rs); 좌표 변환은 [`core/geometry.rs`](../crates/core/src/geometry.rs) | §4.10 |
-| PoB 가져오기·캐릭터·저장 완료 | [`character_settings.rs`](../crates/app/src/ui/character_settings.rs)(설정 창 `캐릭터`)와 [`guide_select.rs`](../crates/app/src/ui/guide_select.rs)(가이드 선택 창) → `app.rs::SlotOverlay`(`ImportJob`), [`pobbin.rs`](../crates/app/src/pobbin.rs) → [`slots.rs`](../crates/app/src/slots.rs)의 `ImportToken` → [`save_queue.rs`](../crates/app/src/save_queue.rs)의 `SaveTracker` | §4.7, §4.11 |
-| 실환경 창·훅 진단 | [`overlay_check.rs`](../crates/app/examples/overlay_check.rs), [`hook_check.rs`](../crates/platform/examples/hook_check.rs): 역할이 다른 별도 도구 | §6 |
+| 변경할 작업 | `app` | `platform`·`core` | 레시피 |
+| --- | --- | --- | --- |
+| 창 생성·표시·숨김·재배치 | [`app.rs`](../crates/app/src/app.rs): `run`, `Windows::show_panel`, `panel_visibility`, `panel_rect`. [`overlay.rs`](../crates/app/src/overlay.rs): `open_overlay`, `open_hidden_overlay`, `request_place`, `guide_rect`, `close_overlay` | [`platform/window.rs`](../crates/platform/src/window.rs): `adopt`, `WindowMode`, `hide`, `place`, `flush_deferred`, `forget` | §4.1–4.2 |
+| 일반 설정 창(활성화·한글 입력·글꼴) | `overlay.rs`: `open_settings_window`, `settings_rect`. `app.rs`: `SettingsDoor`, `settings_input`, `NativeSettings`. [`ui/settings_window.rs`](../crates/app/src/ui/settings_window.rs): `SettingsWindow`, `UiSettings`, `closes_settings`. [`ui/text_input.rs`](../crates/app/src/ui/text_input.rs): `TextInput`. [`ui/fonts.rs`](../crates/app/src/ui/fonts.rs): `resolve_theme` | `platform/window.rs`: `show_settings_window`, `settings_work_area`. [`platform/fonts.rs`](../crates/platform/src/fonts.rs): `family_installed` | §3, §4.2, §4.6 |
+| 진행·알림·한국어 레이아웃 | [`session.rs`](../crates/app/src/session.rs): `Session`. [`ui/mod.rs`](../crates/app/src/ui/mod.rs): `SessionModel`. [`ui/guide_panel.rs`](../crates/app/src/ui/guide_panel.rs), [`ui/debug_panel.rs`](../crates/app/src/ui/debug_panel.rs), 순수 줄 모델 [`ui/debug_sections.rs`](../crates/app/src/ui/debug_sections.rs). [`ui/toast.rs`](../crates/app/src/ui/toast.rs): `NoticeWindows`(짧은 알림·선택 알림). [`ui/theme.rs`](../crates/app/src/ui/theme.rs), [`ui/icon_set.rs`](../crates/app/src/ui/icon_set.rs), [`ui/icons.rs`](../crates/app/src/ui/icons.rs)(알림 영역 아이콘만) | — | §4.3–4.4, §4.8–4.9 |
+| 가이드 자동 숨김 | `app.rs`: `GuideFadeWatch`, `Windows::guide_placement`, 전경 작업의 `fade_visible`·`next_fade_check`. `session.rs`: `guide_page_generation`, `in_town`. `ui/settings_window.rs`의 `화면` 항목 | [`core/guide_fade.rs`](../crates/core/src/guide_fade.rs): `GuideFade`. [`core/settings.rs`](../crates/core/src/settings.rs): `save_ui`. [`platform/mouse_pos.rs`](../crates/platform/src/mouse_pos.rs): `cursor_physical` | §4.12 |
+| 게임 전경의 키·검색·붙여넣기·네 창 토글·획득함 숫자 | `app.rs`: `hook_pump`, `next_menu_input`, `settings_input`. [`omni.rs`](../crates/app/src/omni.rs): `MenuState`, `Purchase`. [`ui/search_menu.rs`](../crates/app/src/ui/search_menu.rs), [`ui/acquire_popup.rs`](../crates/app/src/ui/acquire_popup.rs). [`paste.rs`](../crates/app/src/paste.rs): `PasteWorker` | [`platform/hook/`](../crates/platform/src/hook/). [`core/input/bindings.rs`](../crates/core/src/input/bindings.rs): `build_tables` | §4.5, §4.7 |
+| 가이드·검색 목록 다시 읽기, 사본 알림 | [`watch.rs`](../crates/app/src/watch.rs): 읽기·검사. `app.rs`의 `watch_pump`: 가이드는 `Session`에 적용하고, 검색 목록은 `MenuInput::SearchReloaded`로 보내 메뉴·붙여넣기 상태를 정리한 뒤 교체한다. `copy_notice_pump`: `MenuInput::CopyNotices` → `NoticeWindows` 선택 알림, 버튼은 `ChoiceClick` → `MenuInput::NoticeChoice` | — | §4.7–4.8 |
+| 멈춘 화면의 캡처·선택·저장 | `app.rs`: `start_calibration`. [`capture_worker.rs`](../crates/app/src/capture_worker.rs), [`ui/calibrate.rs`](../crates/app/src/ui/calibrate.rs), [`calibration_store.rs`](../crates/app/src/calibration_store.rs) | [`core/geometry.rs`](../crates/core/src/geometry.rs): 좌표 변환 | §4.10 |
+| PoB 가져오기·캐릭터·저장 완료 | [`ui/character_settings.rs`](../crates/app/src/ui/character_settings.rs)(설정 창 `캐릭터`), [`ui/guide_select.rs`](../crates/app/src/ui/guide_select.rs)(가이드 선택 창). `app.rs`: `SlotOverlay`(`ImportJob`). [`pobbin.rs`](../crates/app/src/pobbin.rs). [`slots.rs`](../crates/app/src/slots.rs): `ImportToken`. [`save_queue.rs`](../crates/app/src/save_queue.rs): `SaveTracker` | — | §4.7, §4.11 |
+| 실환경 창·훅 진단(역할이 다른 별도 도구) | [`examples/overlay_check.rs`](../crates/app/examples/overlay_check.rs) | [`platform` `examples/hook_check.rs`](../crates/platform/examples/hook_check.rs) | §6 |
 
 ### 삭제한 창과 대체 위치
 
@@ -68,12 +88,12 @@ UI 개편에서 아래를 없앴다. 계획·옛 보고서·Phase 4 기록에 �
 - **수명:** `Task`를 버리면 취소되고 `detach`하면 작업이 계속된다. `WeakEntity::update`는 Entity가 해제되면 실패할 수 있다. `AsyncApp`도 약한 App 참조를 쓰지만 일부 접근은 종료 뒤 panic할 수 있으므로 weak만으로 종료를 처리하지 않는다. 근거: [Task][task], [entity_map.rs][entity-map], [async_context.rs][async-context].
 - **포커스:** GPUI 키맵은 앱 창의 내부 포커스 경로에 적용된다. 앱 전역 `on_action`도 Win32 전역 단축키가 아니다. 비활성 오버레이의 게임 입력은 OS 훅에서 받는다.
 
-### 고정 SHA에서 확인한 UI 개편 API 사실
+### 고정 커밋에서 확인한 Windows·글꼴·입력 사실
 
 정적 소스 확인이며 실행 증거가 아니다. 실행으로 본 것은 따로 표시한다.
 
-- **숨김 창의 첫 그리기:** `App::open_window`는 창을 만든 뒤 반환하기 전에 `window.draw(cx)`를 동기로 한 번 부른다([`app.rs:1690-1695`][open-window-draw], Windows에서 첫 렌더 경합 때문이라는 주석). `show: false`와 무관하므로 숨긴 채 만든 알림·팝업 창도 첫 draw가 생성 직후 실행된다. `TestAppContext::skip_drawing()`을 켠 시험에서도 동기 `draw` 호출은 그대로지만 [`draw_roots`는 건너뛰므로](https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui/src/window.rs#L3884-L3889) 그 호출만으로는 배치·그리기가 실행됐다고 볼 수 없다.
-- **글꼴 등록과 설치 판정:** `TextSystem::add_fonts`([`text_system.rs:302`][add-fonts])는 글꼴 등록에 성공하면 글꼴 해석 캐시를 비우고 generation을 올린다. 창별 줄 배치 캐시는 [generation 변경을 감지하면][font-layout-generation] 비워진다. `all_font_names`(같은 파일 `:291`)는 등록한 글꼴도 포함하며, Windows에서는 패밀리마다 현재 로캘 이름(없으면 `en-US`)을 하나만 고른다. 갱신 전 개발 PC(한국어 Windows)에서 220개 중 `맑은 고딕`은 있고 `Malgun Gothic`은 없었다(일회성 탐침, 갱신 후 [미검증]). 그래서 설치 판정은 `all_font_names` 또는 `platform::fonts::family_installed`(DirectWrite `FindFamilyName`, 모든 지역화 이름)로 한다. 같은 이름을 설치와 앱 등록 양쪽에 두었을 때 DirectWrite의 선택은 [미검증]이라 한쪽만 둔다.
+- **숨김 창의 첫 그리기:** `App::open_window`는 창을 만든 뒤 반환하기 전에 `window.draw(cx)`를 동기로 한 번 부른다([`app.rs:1690-1695`][open-window-draw], Windows에서 첫 렌더 경합 때문이라는 주석). `show: false`와 무관하므로 숨긴 채 만든 알림·팝업 창도 첫 draw가 생성 직후 실행된다. `TestAppContext::skip_drawing()`을 켠 시험에서도 동기 `draw` 호출은 그대로지만 [`draw_roots`는 건너뛰므로][draw-roots] 그 호출만으로는 배치·그리기가 실행됐다고 볼 수 없다.
+- **글꼴 등록과 설치 판정:** `TextSystem::add_fonts`([`text_system.rs:302`][add-fonts])는 글꼴 등록에 성공하면 글꼴 해석 캐시를 비우고 generation을 올린다. 창별 줄 배치 캐시는 [generation 변경을 감지하면][font-layout-generation] 비워진다. `all_font_names`(같은 파일 `:291`)는 등록한 글꼴도 포함하며, Windows에서는 패밀리마다 현재 로캘 이름(없으면 `en-US`)을 하나만 고른다. 갱신 전 개발 PC(한국어 Windows)에서 220개 중 `맑은 고딕`은 있고 `Malgun Gothic`은 없었다(일회성 탐침, 갱신 후 [미검증]). 그래서 설치 판정은 `all_font_names` 또는 `platform::fonts::family_installed`(DirectWrite `FindFamilyName`, 모든 지역화 이름)로 한다. 같은 이름을 설치와 앱 등록 양쪽에 두었을 때 DirectWrite의 선택은 [미확인]이라 한쪽만 둔다.
 - **미설치 글꼴 이름:** `TextSystem::resolve_font`는 글꼴을 찾지 못하면 대체 목록을 차례로 시도하고, 성공한 대체 결과는 캐시에 남기며 모두 없을 때만 패닉한다([`text_system.rs:570-630`][resolve-font]). 갱신 전 개발 PC에서는 미설치 이름이 `Segoe UI`로 대체되어 멈추지 않았다(일회성 탐침, 갱신 후 [미검증]). 앱은 미설치 이름을 GPUI에 넘기지 않는다. 그때 한글 표시 모양은 [미검증]이다.
 - **입력과 커서:** `EntityInputHandler`([`input.rs`][input-api])와 `Window::handle_input`·`ElementInputHandler`로 IME 조합을 받는다(§4.6). 보정 화면은 `CursorStyle::Crosshair`([`platform.rs:3124`][cursor-crosshair])를 쓴다.
 - **창 활성 상태:** `Window::is_window_active`([`window.rs:3369`][window-active])로 읽고 `Window::activate_window`는 금지다(§4.2). `Context::observe_window_activation`([`context.rs:410`][observe-activation])으로 활성 상실을 받는 삭제 홀드 취소는 GPUI 시험 창이 활성화되지 않아 자동 시험 밖이다(`Window::is_window_active`를 뗌 시점에 검사하는 경로는 시험한다).
@@ -92,7 +112,7 @@ UI 개편에서 아래를 없앴다. 계획·옛 보고서·Phase 4 기록에 �
 - **권장 — 생성·숨김·재표시 순서를 분리:** 숨김(`show: false`)·비포커스(`focus: false`) `PopUp`으로 열고, `platform`이 비활성 Win32 정책을 적용한 뒤 표시한다. 배치 요청은 대기열에 넣기만 하고, `App` 대여 밖 전경 작업에서 `adopt` → (필요 시 `exclude_from_capture`) → `flush_deferred` → 필요 시 `show` 순으로 적용한다. `flush_deferred`는 그 창만이 아니라 스레드의 대기열 전체를 적용하므로, 여러 창을 연달아 만들면 아직 `adopt`하지 않은 다른 창의 배치가 먼저 적용될 수 있다. 보장되는 것은 각 창이 **처음 보이기 전에** `adopt`된다는 점이다. 스왑체인 메모리 절감을 위해 `1×1`로 축소한 뒤 숨기는 정책에서는, 다시 보일 때 반드시 원래 물리 사각형으로 복원(`place` → `flush_deferred`)한 뒤 보인다. 여러 패널의 표시·숨김은 단일 전경 조정 작업에서 `await` 없이 직렬 적용해 오래된 요청이 최신 전경 상태를 덮지 않게 하고, 알림 창은 편집 화면 위에서 보이도록 마지막에 올린다. 근거: [WindowOptions][platform-api], [GPUI의 Windows 창 생성·활성화][windows-window].
 - **권장 — 두 입력 모드를 구분:** `Passive`는 `WS_EX_LAYERED | WS_EX_TRANSPARENT`로 클릭을 아래 창에 넘긴다([Microsoft의 layered window 계약][win-layered]). `Interactive`는 클릭을 받되 `WM_MOUSEACTIVATE`에서 `MA_NOACTIVATE`로 활성화만 막는다. `MA_NOACTIVATEANDEAT`는 클릭도 버린다([Microsoft 메시지 계약][win-mouseactivate]). 두 모드 모두 `WS_EX_NOACTIVATE`를 유지하고 `SW_SHOWNOACTIVATE`·`SWP_NOACTIVATE`로 표시·배치한다.
 - **피할 것 — 옵션을 보증으로 해석:** `PopUp`은 Windows에서 topmost/toolwindow를 고를 뿐이고 투명 배경은 입력 투과가 아니다. [고정 GPUI의 `WM_MOUSEACTIVATE` 처리][windows-events]는 `MA_ACTIVATE`를 반환한다. `Window::activate_window`는 Windows에서 합성 `VK_MENU` 입력까지 보낼 수 있으며, `App::activate`와 함께 [`clippy.toml`](../clippy.toml)로 v1 사용을 차단한다.
-- **피할 것 — 대여 중 Win32 재진입:** `SetWindowPos`, `ShowWindow`처럼 동기 창 메시지를 보낼 수 있는 호출은 render/update/observer, `defer`, next-frame 콜백에서 직접 실행하지 않는다. `cx.spawn`으로 옮겨도 그 안의 `cx.update` 클로저에서는 다시 대여 중이다. **App을 대여하지 않은 메인 스레드 구간**에서 실행한다. 프로젝트의 `overlay_check`에서는 `defer` 경로의 resize/move 콜백이 `RefCell already borrowed`로 버려진 바 있다.
+- **피할 것 — 대여 중 Win32 재진입:** `SetWindowPos`, `ShowWindow`처럼 동기 창 메시지를 보낼 수 있는 호출은 render/update/observer, `defer`, next-frame 콜백에서 직접 실행하지 않는다. `cx.spawn`으로 옮겨도 그 안의 `cx.update` 클로저에서는 다시 대여 중이다. **App을 대여하지 않은 메인 스레드 구간**에서 실행한다. 프로젝트의 `overlay_check`에서는 `defer` 경로의 resize/move 콜백이 `RefCell already borrowed`로 버려진 바 있다. 고정 커밋 `05c9390`은 모니터가 바뀔 때의 `display_changed` 통지만 실행기로 미룬다([`events.rs:961`][win-set-display]). `WM_MOVE`·`WM_SIZE`의 `moved`·`resize` 콜백은 여전히 메시지 안에서 동기로 꺼내 부르므로([`events.rs:199`][win-moved], [`:271`][win-resize]) 이 규칙은 그대로다.
 - **피할 것 — raw HWND를 장수 참조로 사용:** 창 파괴 시 지연 작업과 배치를 취소하거나 해당 창 세대와 대조한다. `forget`은 배치 대기열만 비우며, HWND를 이미 캡처한 작업을 취소하지 않는다. [`IsWindow`][win-iswindow]만으로 핸들 재사용을 구분할 수 없다(현재 `open_overlay`의 한계는 §7 참고).
 - **예외 — 일반 설정 창(활성화 허용 한 곳):** 설정 창은 오버레이가 아니라 `open_settings_window`(`WindowKind::Normal`)로 만든 일반 창이다. 활성화는 `platform::window::show_settings_window` 한 곳(`SW_RESTORE`/`SW_SHOW` 뒤 `SetForegroundWindow`)에서만 한다. `platform`은 GPUI에 의존하지 않으므로 `App::activate`·`Window::activate_window`는 쓰지 않으며 [`clippy.toml`](../clippy.toml)의 두 금지는 예외 없이 그대로다. 합성 Alt나 `AttachThreadInput`으로 전경 잠금을 우회하지 않고, 거부되면(`E_ACCESSDENIED`) 경고 로그만 남긴다. 닫을 때는 `close_overlay`(배치 대기열 `forget` + 창 제거)만 부르고 게임을 다시 활성화하지 않는다. 활성 설정 창에서는 게임이 전경이 아니라 훅 대응표가 동작하지 않으므로, 창이 `capture_key_down`(CapsLock은 `on_modifiers_changed`)으로 `toggle_settings` 키를 받아 닫는다(`closes_settings`). 정적 소스 확인과 자동 시험은 있으나 실게임 전경과, 단축키로 열 때 훅이 소비한 키가 `SetForegroundWindow` 허용 조건의 '마지막 입력'으로 인정되는지는 [미확인]이다.
 - **검증:** 두 모드의 클릭 수신 대상과 게임 전경을 각각 확인한다. 첫 표시 예약 직후 닫기·빠른 재생성·다른 모니터 이동도 점검한다. 반복·주입 Alt·물리 좌표·성능 기준은 §6을 따른다.
@@ -115,8 +135,9 @@ UI 개편에서 아래를 없앴다. 계획·옛 보고서·Phase 4 기록에 �
 
 - **권장 — v1 비활성 오버레이는 마우스 이벤트로 연결:** `on_click`, `on_mouse_down`/`on_mouse_up`/`on_mouse_up_out`에 `cx.listener`를 붙여 뷰의 `&mut Self`를 연결한다. 배경으로 마우스 이벤트 전파를 막을 때는 `stop_propagation`을 호출한다. 전경 상실·상태 전이 직후의 stale 클릭은 상태 세대와 전경 상태로 거른다.
 - **피할 것 — `on_hover`를 커서 이탈의 보증으로 해석:** [고정 `div.rs`][div]에서 클릭·드래그 리스너가 있는 요소는 왼쪽 버튼을 누른 채 마우스가 조금만 움직여도, 아직 요소 안에 있는데 `on_hover(false)`가 올 수 있다. GPUI는 `MouseExitEvent`에도 hover를 해제하지만, Windows의 `WM_MOUSELEAVE`는 창의 hover 상태를 갱신할 뿐 그 이벤트를 보내지 않는다([고정 `events.rs`][windows-events]). `HoverListenerMode::InputModalityIndependent`는 키보드 입력 때 hover 판정을 끄는 동작만 없앤다. hover 표시, 누른 채 요소 밖으로 나간 취소(`on_mouse_up_out`), 창 전체 이탈을 서로 다른 조건으로 처리한다.
+- **피할 것 — 창을 다시 그리면 hover가 갱신된다고 가정:** 고정 커밋은 버튼을 누르지 않았고 창이 마지막으로 기록한 좌표와 같은 `WM_MOUSEMOVE`를 버린다([`events.rs:372-379`][win-same-move]). 이 좌표는 창마다 하나이고 이탈 때도 지우지 않는다. 그래서 포인터가 멈춘 채 내용이 바뀌거나, 숨겼던 창이 같은 자리에 다시 보이면 실제로 움직이기 전까지 GPUI의 hover 상태가 이전 값으로 남을 수 있다. 표시·숨김이나 내용 교체 뒤 강조가 맞아야 하는 상태는 hover 이벤트에 맡기지 않고 뷰 상태로 정한다. 실제 화면 확인은 [GPUI 갱신 점검표](ingame-checklist.md#gpui-고정-커밋-갱신-점검표) 8번이며 [미검증]이다.
 - **권장 — 포커스가 있는 창(향후 편집기 등)의 앱 내부 키 조작:** [입력 예제][input-example]의 `actions!`, `cx.bind_keys`, `key_context`, `track_focus`, `on_action(cx.listener(...))`를 따른다. 액션 bubble은 기본적으로 중단되므로 다음 핸들러에도 보내려면 `propagate`를 호출한다. 근거: [context.rs][context], [div.rs][div].
-- **피할 것:** [`KeyBinding::new`][binding]은 키 문자열로 `&'static str`을 받고 잘못된 키 문자열·context predicate에는 panic하므로 사용자 설정 파싱에 쓰지 않는다. 짧게/길게 누르기 판정을 `on_click`으로 대체하지 않고, v1 비활성 오버레이(`focus: false`)의 전역 키나 창 조작을 `track_focus`/GPUI 키맵으로 옮기지 않는다.
+- **피할 것:** [`KeyBinding::new`][binding]은 키 문자열로 `&'static str`을 받고 잘못된 키 문자열·context predicate에는 panic하므로 사용자 설정 파싱에 쓰지 않는다. 고정 커밋에서는 [`Keystroke::parse`][keystroke-parse]도 `&'static str`만 받으므로(`#65970`) 실행 중 만든 문자열을 넘길 수 없다. 사용자 단축키는 `core::settings::Hotkey`로 해석한다. 짧게/길게 누르기 판정을 `on_click`으로 대체하지 않고, v1 비활성 오버레이(`focus: false`)의 전역 키나 창 조작을 `track_focus`/GPUI 키맵으로 옮기지 않는다.
 - **권장 — 게임 전경의 창 토글·획득함 숫자는 훅 경로:** 네 `toggle_*` 키는 기본 대응표(`build_tables`)에 누름 동작으로 들어가 게임 전경에서 훅이 소비한다. 획득함 팝업의 윗줄 숫자 `1`~`9`는 팝업이 보이고 게임이 전경일 때만 `HookHandle::set_acquire_digits`로 훅이 가로챈다(팝업이 우선). 이것을 GPUI 키맵·`on_key_down`으로 옮기지 않는다. 팝업 위 휠은 팝업 목록이 스크롤될 때만 훅이 통과시킨다(`set_acquire_rect`). 팝업을 끄는 동안에는 창 밖에서 뗌이 배달되지 않아도 끝나도록 12ms마다 `cursor_physical`·`primary_button_down`(읽기 전용)을 읽는다.
 - **검증:** 비활성 오버레이는 클릭·길게 누르기·이탈 취소 뒤 게임 전경 유지와 중복·stale 발동 차단을 확인한다. 게임 전경의 전역 키 누름·뗌·길게 누르기는 별도 훅 경로를 점검하고, 향후 포커스 창의 액션은 의도한 context에서만 발동하고 부모·자식에서 중복 적용되지 않는지 본다.
 
@@ -162,8 +183,19 @@ UI 개편에서 아래를 없앴다. 계획·옛 보고서·Phase 4 기록에 �
 - **권장 — 받아오기와 해석을 분리:** 앱이 [`ReqwestClient`][reqwest-ua]를 만들고 [`App::set_http_client`][app]로 등록한다. UA는 소유자 결정대로 `Exile-GPUI/<버전>`만 쓴다. 네트워크 요청은 링크 입력에만 쓰며, base64·압축·XML 해석은 백그라운드에서 실행한다. 기존 슬롯의 저장 원문을 재해석할 때는 요청하지 않는다.
 - **권장 — 요청과 본문을 함께 제한:** [`get(..., false)`][http-get]으로 리다이렉트를 끄고, `AsyncBody`를 2MiB+1바이트까지만 읽어 초과를 판정한다. 요청 전송부터 본문 읽기까지 하나의 future로 묶어 [10초 타이머][http-timer]와 경주시킨다. 타이머는 부하로 늦게 완료될 수 있고, 그 뒤의 파싱 시간까지 제한하지는 않는다.
 - **피할 것 — 취소를 확대 해석:** 타이머가 이기면 대기 중인 future를 버린다. 고정 [`ReqwestClient::send`][reqwest-cancel]의 abort-on-drop은 응답을 얻는 요청 작업의 핸들에 적용된다. 후속 본문 읽기는 스트림을 버리는 경계이며 같은 abort 핸들의 보장을 받는다고 설명하지 않는다.
-- **권장 — 화면 수명과 저장 대상 고정:** 슬롯·epoch·요청을 토큰으로 고정하고 슬롯별 `Task` 소유자가 같은 슬롯의 이전 작업을 교체한다. 같은 슬롯의 확정 편집이나 보상 획득은 이전 토큰을 무효화한다. 창을 닫으면 그 창에서 시작한 작업을, 종료 때는 모든 작업을 취소한다. 게임 분리 때는 가이드 선택 창 작업만 취소하고 일반 설정 창의 가져오기는 유지한다. Alt+Tab이나 다른 슬롯 선택만으로는 유효한 요청을 취소하지 않는다. 적용 시점에도 토큰을 검사한다.
+- **권장 — 요청 대상을 토큰으로 고정:** 요청은 대상(슬롯·epoch·요청 번호)을 고정한 토큰으로 묶고, 대상별 `Task` 소유자가 같은 대상의 이전 작업을 교체한다. 결과를 적용할 때도 토큰을 다시 검사한다. 창을 닫거나 앱을 끝낼 때는 그 범위의 `Task`를 버려 취소한다. 어떤 사건이 토큰을 무효화하고 어느 창의 작업을 언제 취소하는지는 [설계 §4의 "슬롯별 수명과 요청"](designs/exile-gpui.md#4-슬롯-설정-상태q6)을 따른다.
 - **검증:** 가짜 `HttpClient`와 GPUI 테스트 디스패처의 수동 타이머로 실패와 시간·크기 경계를 재현한다. 승인 링크의 정상 가져오기는 Phase 4 필수 소유자 점검에 포함되지만, 실제 404·네트워크 끊김·10초/2MiB 경계는 [선택 점검](ingame-checklist.md#선택-점검)에서 [미검증]이다.
+
+### 4.12 시간과 커서에 따라 패널 숨기기
+
+가이드 자동 숨김이 이 패턴을 쓴다. 유지 조건·시간·설정 같은 기능 규칙은 [설계 §3.8](designs/exile-gpui.md#38-진행-모델)과 [§4](designs/exile-gpui.md#4-슬롯-설정-상태q6)를 따른다.
+
+- **권장 — 판정과 시계를 분리:** 표시 여부와 만료 시각은 `core`의 순수 상태 기계(`GuideFade::update`)가 정하고, 앱은 그 결과를 `panel_visibility`의 입력으로만 넘긴다. 표시·숨김은 다른 패널과 같은 단일 전경 조정 작업에서 적용하고(§4.2), 만료 시각은 그 작업이 다음에 기다릴 시간(`background_executor().timer(delay)`)에 합친다. 기능마다 GPUI 타이머 `Task`나 `request_animation_frame`을 따로 두지 않는다.
+- **권장 — 클릭 통과 창의 커서 위치는 Win32 좌표로 판정:** `Passive`(`WS_EX_TRANSPARENT`) 창은 GPUI 마우스·hover 이벤트를 받지 않는다. `cursor_physical`을 필요한 동안만 주기적으로(가이드는 약 100ms) 읽어 앱이 마지막으로 배치한 물리 사각형과 `PhysicalRect::contains`로 비교한다. 숨긴 창은 `hide`가 1×1로 줄이므로 HWND의 현재 크기를 읽지 않는다.
+- **권장 — 숨은 창의 변화는 모델에서 감지:** 숨은 창은 그려지지 않으므로 렌더 호출이나 `notify`로 변화를 알아내지 않는다. 모델의 세대 값(가이드는 `Session::guide_page_generation`)이 바뀌면 실제 표시 대상을 이전 값과 비교한다.
+- **권장 — 숨은 동안의 배치는 다시 보일 때:** 클라이언트 사각형이 바뀌어도 숨은 창은 배치하지 않고, 다시 보일 때 `Windows::show_panel`이 현재 사각형으로 복원한다. 보이는 동안 바뀌었다면 표시 조정 뒤 다시 배치한다.
+- **피할 것:** 사용자가 닫은 상태와 자동 숨김 상태를 한 값으로 합치지 않는다(`guide_open`과 `fade_visible`을 따로 두고 표시를 정할 때만 둘 다 본다). 화면과 무관한 설정 값이 바뀔 때 `cx.refresh_windows()`를 부르지 않는다(`UiSettings::apply`는 글꼴·글자 크기가 바뀔 때만 부른다).
+- **검증:** 순수 상태 기계의 단위 시험과 설정 시험은 판정 규칙만 다룬다. 실제 숨김·재표시·유지 조건은 [게임 안 점검표](ingame-checklist.md#가이드)의 가이드-8~11과 설정-7에서 본다.
 
 ## 5. GPUI와 컴포넌트 라이브러리의 경계
 
@@ -182,12 +214,25 @@ UI 개편에서 아래를 없앴다. 계획·옛 보고서·Phase 4 기록에 �
 3. 창·입력 정책을 바꿨다면 `cargo run -p exile-app --release --example overlay_check -- --exe <게임 실행 파일>`과 `cargo run -p exile-platform --release --example hook_check -- --exe <게임 실행 파일>`을 같은 구간에 실행한다. 전자는 스타일·전경·좌표·표시/숨김 반복을, 후자는 식별 표시 없는 주입 Alt와 기록 손실(`overflow`)을 확인한다. 한국어 표시와 클릭 통과·상호작용은 실제 화면에서 보고, GPU 합성은 별도로 측정한다.
 4. 게임 내 기능은 [게임 안 점검표](ingame-checklist.md)의 해당 조건을 따른다. 빌드·헤드리스 GPUI 테스트·파일 대조가 통과해도 실제 전경, 클릭 통과, GPU 합성, 한국어 IME까지 확인한 것은 아니다.
 
-### 설계 기준과 이미 기록된 결과
+### 결과 기록 위치와 해석
 
-- **P0-1 오버레이:** 설계 조건은 4K/150%의 테두리 없는 DX12 카카오 PoE1, 버튼 20회 클릭 후 전경 유지, 식별 표시 없는 주입 Alt 0개, 10분 표시/숨김 반복 중 재진입 패닉 없음, 물리 좌표 일치다. PresentMon으로 같은 장면의 오버레이 없음/있음을 각각 60초씩 3회 측정해 평균 프레임 시간 증가 **0.5ms 이내**인지와 `PresentMode`를 기록한다. [Phase 0 원기록](phase0-results.md#p0-1-오버레이)에서 이 조건을 통과했다. 패닉이 없었다는 것이지 버려진 resize/move 콜백이 없었다는 뜻은 아니다(§4.2). 또 표시 프레임의 평균 프레임 시간 증가가 +0.033ms여도 합성 모드로 바뀌며 표시 지연이 약 6.1ms 늘었다. 프레임 시간과 표시 지연을 같은 지표로 보지 않는다.
-- **Phase 4:** [판정 기록](phase4-results.md#판정)상 소유자 보고로 필수 게임 점검 7단계가 통과했다. 슬롯 화면·정규식 메뉴의 전경 유지와 정상 코드·링크 가져오기는 이 범위다. 자동 검사와 G9 파일 대조는 별도 증거이며, 선택 점검이나 [Phase 2B·3 유예 항목](designs/exile-gpui.md#진행-순서)까지 통과한 것은 아니다.
-- **Phase 1·2B·3:** [Phase 1 판정](phase1-results.md#판정)은 보류 상태다. Phase 2B 필수 6단계와 Phase 3 필수 4단계의 소유자 점검은 Phase 5 계획 전에 남아 있다. 한글 문장 표시 결과를 한국어 IME 입력 확인으로 해석하지 않는다.
-- **UI 개편(Phase 4와 5 사이):** 구현과 자동 시험(GPUI 시험 창, 순수 함수, Win32 단독 탐침)은 있으나 소유자 게임 판정은 [미검증]이다. 게임 점검은 [UI 개편 절](ingame-checklist.md#ui-개편-소유자-점검)과 Phase 2B 필수 6단계·Phase 3 필수 4단계를 새 UI로 한다. 다음은 정적 확인이나 PoE 없는 단독 실측이며 게임 증거가 아니다: 숨김 창 첫 draw(§3), 비활성 `WS_EX_NOACTIVATE` 창의 클릭·창 밖 이동·휠 수신, 미설치 글꼴의 `Segoe UI` 대체. 자동 시험 밖에 남은 것: 실제 PoE 위의 전경 유지·클릭 통과·한글 IME, 단축키로 연 설정 창의 `SetForegroundWindow` 허용, 설정 창 비활성화 순간의 삭제 홀드 취소(`observe_window_activation` 구독), 같은 이름 글꼴의 DirectWrite 선택([미확인]).
+판정·통과 여부와 측정값은 이 문서에 옮겨 적지 않는다. 아래 원기록을 본다.
+
+| 범위 | 기준 | 결과 |
+| --- | --- | --- |
+| P0-1 오버레이(전경 유지·주입 Alt·재진입·물리 좌표·PresentMon) | [설계 §11](designs/exile-gpui.md#11-phase-0-시험-계획과-분기) | [Phase 0 결과](phase0-results.md#p0-1-오버레이) |
+| Phase 1~4 | [설계 진행 순서](designs/exile-gpui.md#진행-순서) | [Phase 1 판정](phase1-results.md#판정), [Phase 2B 필수 점검](ingame-checklist.md#필수-점검-phase-2b), [Phase 3 필수 점검](ingame-checklist.md#필수-점검-phase-3), [Phase 4 판정](phase4-results.md#판정) |
+| UI 개편과 이후 추가분(설정 창, 획득함, 가이드 자동 숨김 등) | [UI 개편 설계 §7](designs/2026-11-20-ui-redesign.md#7-끝내는-조건) | [UI 개편 소유자 점검](ingame-checklist.md#ui-개편-소유자-점검)(에이전트 대조·실측 표와 인계 항목 포함) |
+| GPUI 고정 커밋 갱신 | [설계 §10.4](designs/exile-gpui.md#104-gpui-고정-커밋-갱신-점검표) | [GPUI 갱신 점검표](ingame-checklist.md#gpui-고정-커밋-갱신-점검표) |
+
+결과를 읽을 때는 다음을 구분한다.
+
+- 정적 소스 확인, 자동 시험(GPUI 시험 창·순수 함수), PoE 없는 Win32 단독 실측은 게임 증거가 아니다. 소유자 게임 보고와 따로 적는다.
+- 재진입 패닉이 없었다는 기록은 버려진 resize/move 콜백이 없었다는 뜻이 아니다(§4.2).
+- 평균 프레임 시간과 표시 지연은 다른 지표다. P0-1은 프레임 시간 기준을 통과했지만 오버레이가 보이는 동안 합성 모드로 바뀌어 표시 지연이 늘었다.
+- 한글 문장 표시를 한국어 IME 입력 확인으로 해석하지 않는다.
+- 필수 점검 통과를 선택 점검이나 유예 항목의 통과로 넓히지 않는다.
+- GPUI 고정 커밋을 올리기 전의 실행 결과를 새 커밋의 결과로 옮겨 적지 않는다.
 
 ### 업스트림 예제는 별도 환경에서 실행
 
@@ -204,7 +249,22 @@ UI 개편에서 아래를 없앴다. 계획·옛 보고서·Phase 4 기록에 �
 
 예를 들어 가이드에서 긴 한국어 문장의 배치를 고칠 때는 §2의 `app.rs::panel_rect`·`overlay::guide_rect`·`guide_panel.rs`·`theme.rs`에서 현재 패널 크기와 높이 제약을 확인하고 §4.4에서 스케일링·목록 방식을 고른다. 검증은 긴 문장·좁은 창·150% 배율에서 잘림과 행 선택을 보고, 창 정책까지 손댔다면 §6의 전경 점검을 추가한다.
 
-버전을 올릴 때는 [GPUI 고정 커밋 갱신 점검표](ingame-checklist.md#gpui-고정-커밋-갱신-점검표)([설계 §10.4](designs/exile-gpui.md#104-gpui-고정-커밋-갱신-점검표))를 따른다. manifest·잠금 파일·`rust-toolchain.toml`·이 가이드의 SHA를 함께 대조하고 API 계약·대표 예제·Windows 창/메시지 코드의 차이를 읽는다. SHA만 일괄 치환하지 않는다. 구현 경로가 바뀌면 §2를, 판정이 바뀌면 원기록과 §6의 연결을 갱신한다. 실행하지 않은 항목은 [미검증]으로 둔다.
+### 이 문서를 고칠 때
+
+- **기능 작업에서:** §2의 파일·심볼을 옮기거나 지우거나 새 창·입력 경로를 더하면 같은 변경에서 §2를 고친다. 창·입력 정책이나 GPUI 사용 패턴(새 API, 새 금지, 새로 확인한 함정)이 바뀌면 §1 "반드시 지킬 규칙"과 §4의 해당 레시피를 고친다. 기능 규칙만 바뀌면 설계·README·점검표를 고치고, 이 문서는 그 절을 링크만 한다.
+- **기록:** 판정·통과 여부와 측정값은 점검표와 결과 문서에만 적고 §6에는 위치만 둔다.
+- **절 번호:** 다시 매기지 않는다. 코드 주석과 [`clippy.toml`](../clippy.toml)이 §4.2·§4.5·§4.10처럼 번호로 가리킨다. 새 레시피는 §4 끝에 다음 번호로 붙인다. 레시피를 없애면 제목과 "삭제: 대체 위치" 한 줄을 남긴다.
+- **가리키는 방법:** 다른 문서·계획·코드 주석에서 이 문서를 가리킬 때는 줄 번호 대신 절 번호나 절 제목을 쓴다. 지난 계획의 줄 번호 인용은 당시 기록이라 고치지 않는다.
+- **Zed 인용:** 본문에 permalink를 직접 쓰지 않고 아래 "근거 링크"의 참조 정의로 둔다. 커밋을 올릴 때 한 곳에서 대조하기 위해서다.
+- **규칙 블록:** §1 "반드시 지킬 규칙"은 10줄 이내로 유지한다. [`AGENTS.md`](../AGENTS.md)와 서브에이전트에게 주는 context가 이 블록을 옮겨 쓴다.
+
+### GPUI 고정 커밋을 올릴 때
+
+[GPUI 고정 커밋 갱신 점검표](ingame-checklist.md#gpui-고정-커밋-갱신-점검표)([설계 §10.4](designs/exile-gpui.md#104-gpui-고정-커밋-갱신-점검표))를 따른다. manifest·잠금 파일·`rust-toolchain.toml`·이 가이드의 SHA를 함께 대조하고 API 계약·대표 예제·Windows 창/메시지 코드의 차이를 읽는다. SHA만 일괄 치환하지 않는다. 근거 링크의 줄 범위를 새 소스에서 다시 찾고, 링크한 코드가 바뀐 곳은 본문 주장을 다시 확인한다. 커밋 사이의 계약 변화는 아래 갱신 기록에 남기고, 점검 결과는 점검표에 적는다. 실행하지 않은 항목은 [미검증]으로 둔다.
+
+### 고정 커밋 갱신 기록
+
+- **`b54cc1d` → `05c9390`(2026-11-25, Rust `1.98.1` → `1.100.0`):** 코드 수정은 [갱신 설계 §5.3](designs/2026-11-25-gpui-upgrade.md#53-시험-빌드에서-확인한-수정-목록)에 있다. 이 문서에 반영한 계약 변화는 `Element`의 `IntoElement` 일괄 구현과 비제네릭 `Path`(§4.9), `Keystroke::parse`의 `&'static str`(§4.5), `ScrollEvent`와 `debug_selector` 기록 조건(§6), 글꼴 등록의 generation 무효화(§3), UAX #14 줄바꿈(§4.4)이다. `gpui_windows`의 `PopUp` 스타일, `activate`의 합성 `VK_MENU`, `WM_MOUSEACTIVATE`의 `MA_ACTIVATE`, `WM_NCHITTEST`는 그대로다. 모니터 변경 통지를 실행기로 미루는 것(`#66855`, §4.2)과 같은 좌표의 `WM_MOUSEMOVE`를 버리는 것(`#55739`, §4.5)이 바뀌었다. 정적 확인이며 게임 결과는 GPUI 갱신 점검표에 있다.
 
 ## 근거 링크
 
@@ -297,3 +357,9 @@ UI 개편에서 아래를 없앴다. 계획·옛 보고서·Phase 4 기록에 �
 [element-into]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui/src/element.rs#L145-L150
 [debug-selector]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui/src/elements/div.rs#L902-L924
 [scroll-event]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui/src/interactive.rs#L520-L555
+[win-set-display]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui_windows/src/events.rs#L958-L972
+[win-same-move]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui_windows/src/events.rs#L372-L379
+[win-moved]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui_windows/src/events.rs#L199-L202
+[win-resize]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui_windows/src/events.rs#L271-L274
+[keystroke-parse]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui/src/platform/keystroke.rs#L120
+[draw-roots]: https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui/src/window.rs#L3884-L3889

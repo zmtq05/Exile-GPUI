@@ -642,7 +642,7 @@ Z: 여유 공간을 확인한 뒤(`target/`은 수십 GB가 될 수 있다) 저�
 
 | 항목 | 방법 | 결과 | 한계 |
 | --- | --- | --- | --- |
-| 숨김(`show: false`) GPUI 창의 첫 그리기 | 고정 Zed `crates/gpui/src/app.rs:1363-1368` 소스 대조 | `open_window`가 반환 전에 `draw`를 한 번 부른다 | 소스 확인이며 실제 게임 위 실행이 아니다 |
+| 숨김(`show: false`) GPUI 창의 첫 그리기 | 고정 Zed `05c9390`의 `crates/gpui/src/app.rs:1690-1695` 소스 대조(2026-11-25 GPUI 갱신 뒤 다시 대조) | `open_window`가 반환 전에 `draw`를 한 번 부른다 | 소스 확인이며 실제 게임 위 실행이 아니다 |
 | Spoqa TTF 내부 family | 3.30.0.4 실제 파일의 이름 표(name ID 1) | `Spoqa Han Sans Neo` | 다른 패치 파일은 확인하지 않았다 |
 | DDS 코덱 | 3.30.0.4 아이콘 시트 다섯 개 | 모두 DX10 `BC7_UNORM`, 밉 12개. 빌더는 BC7만 지원하고 다르면 실패한다 | 다른 패치는 [미확인] |
 | 방향 그림 | 원본 `Common/FourIconArrowSmall` | 오른쪽(90°)을 향한다 | 실제 오버레이 육안 확인은 [미검증] |
