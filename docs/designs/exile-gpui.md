@@ -1,7 +1,7 @@
 # Exile-GPUI: 카카오 PoE1 클라이언트용 Rust + GPUI 오버레이
 
 *   **Author:** zmtq05
-*   **Status:** Proposed
+*   **Status:** 계속 갱신하는 기준 설계. Phase별 구현·판정 상태는 [진행 순서](#진행-순서) 표에 적는다.
 *   **Date:** 2026-11-07
 *   **기준 문서:** [concepts_brief.md](../../concepts_brief.md) (용어, 설계 원칙 1~4, 결정 D1~D25, 성공 기준 1~8, 위험 R1~R11). 이 문서의 "설계 원칙 N"은 브리프의 "설계 원칙" 절을 가리킨다. 검토 이력은 [concepts_brief.history.md](../../concepts_brief.history.md). 조사 보고서 인용(`research/…`)은 저장소 루트의 [research/](../../research/) 폴더를 가리킨다.
 *   **UI 개편 반영:** [UI 개편 설계](2026-11-20-ui-redesign.md)(Phase 4와 5 사이의 별도 단계)가 바꾼 결정과 파일 항목을 이 문서에 반영했다(2026-11-21). 개편 설계의 "기존 설계에서 바뀌는 것"(§6)을 점검표로 삼았고, 바뀌기 전의 서술이 필요한 곳은 "Phase 4 당시" 표기로 남겼다. 구현 확인과 소유자 게임 판정은 구분하며 게임 판정은 모두 [미검증]이다.
@@ -915,8 +915,8 @@ Search-Strings와 상인 정규식은 Ctrl+F → Delete → Ctrl+V 순서로 보
 
 **Enter 관문 이력.** 실기 확인 전에는 붙여넣기 뒤 Enter를 보내는 순서를 기준으로 삼았다. 일반 상태, 채팅 입력 열림, Ctrl+F 포커스 실패를 기능별로 확인하고, Enter가 필요하면서 채팅 전송을 막을 수 없으면 소유자가 범위를 다시 정하기로 했다.
 
-*   **Search-Strings 관문 결과(소유자, 2026-11-11)**: 일반 상태에서 Enter 없이 강조가 적용되고, 채팅 입력이 열린 상태에서는 당시 앱이 보낸 Enter가 문자열을 채팅으로 전송했다. 그래서 송신 순서에서 Enter를 뺐다(43번). Enter를 뺀 순서에서 채팅 열림·포커스 실패 두 상태는 [미검증]이다([게임 안 점검표](../ingame-checklist.md)).
-*   **상인 정규식(Phase 4)**: Search-Strings와 같은 `PasteWorker` 순서와 전경 재확인·조건부 복원을 쓴다. Enter를 추정으로 다시 넣거나 켜고 끄는 설정을 만들지 않는다. 게임 판정은 필수 7단계로 한정한다(소유자, 2026-11-20). 여기에는 상인 검색·강조와 채팅 오전송 여부를 보는 필수 3단계가 포함되며, 일반·채팅 열림·Ctrl+F 포커스 실패를 따로 보는 세 상태는 [선택 점검](../ingame-checklist.md#선택-점검)으로 남아 모두 [미검증]이다. 선택 점검은 판정을 막지 않는다.
+*   **Search-Strings 관문 결과(소유자, 2026-11-11)**: 일반 상태에서 Enter 없이 강조가 적용되고, 채팅 입력이 열린 상태에서는 당시 앱이 보낸 Enter가 문자열을 채팅으로 전송했다. 그래서 송신 순서에서 Enter를 뺐다(43번). Enter를 뺀 순서에서 채팅 열림·포커스 실패 두 상태는 [선택 점검 (Phase 2B)](../ingame-checklist.md#선택-점검-phase-2b)에 남아 [미검증]이다.
+*   **상인 정규식(Phase 4)**: Search-Strings와 같은 `PasteWorker` 순서와 전경 재확인·조건부 복원을 쓴다. Enter를 추정으로 다시 넣거나 켜고 끄는 설정을 만들지 않는다. 게임 판정은 필수 7단계로 한정한다(소유자, 2026-11-20). 필수 점검 3번에서 상인 검색·강조와 채팅 오전송 여부를 보며, 일반·채팅 열림·Ctrl+F 포커스 실패를 따로 보는 세 상태는 [Phase 4 선택 점검](../ingame-checklist.md#선택-점검)에 남아 모두 [미검증]이다. 선택 점검은 판정을 막지 않는다.
 
 *   omni-key 한 번에 붙여넣기는 최대 한 번, 휠 한 칸에 한 번이다. "키 한 번에 동작 한 번"을 넘지 않는다(Q15).
 
@@ -1384,7 +1384,7 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
 *   **Proposed Changes**: 문자열 새 타입 `AreaId`, `QuestId`, `OfferId`, `NpcId`, `GemId`(`BaseItemTypes Id`), `MonsterId`, `ClassId`, `AscendancyId`, `ItemClassId`, `StepId`. 종류가 붙은 참조 `TypedRef`와 `parse("area:1_1_3") -> Result<TypedRef>`.
 *   **왜**: 이름이 아니라 `Id`로 참조한다는 원칙(D10, R5)을 타입으로 강제한다.
 
-##### 10. `crates/core/src/datapack/mod.rs`, `meta.rs`, `names.rs`, `gems.rs`, `rewards.rs`, `vendor.rs`, `tree_index.rs`, `load.rs`, `index.rs` (Create)
+##### 10. `crates/core/src/datapack/mod.rs`, `meta.rs`, `names.rs`, `gems.rs`, `rewards.rs`, `vendor.rs`, `tree_index.rs`, `load.rs` (Create)와 `index.rs` (삭제, 2026-11-25)
 
 *   **Proposed Changes**:
     *   `meta.rs`: §2.3의 `meta.json` 타입. `wiki_fetched_at`은 선택 필드다. `DATAPACK_FORMAT = 2`이며 로더는 형식 1과 2를 읽고, 3 이상은 젬 JSON을 읽기 전에 `NewerFormat`으로 거부한다.
@@ -1394,7 +1394,7 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
     *   `vendor.rs`: `vendor_rewards.ko.json` 타입. `classes`는 `enum Classes { All, List(Vec<ClassId>) }`이고, 빈 목록은 역직렬화 오류로 처리한다.
     *   `tree_index.rs`: `tree/index.json`, `orbits.json` 타입.
     *   `load.rs`: `DataPack::load(dir) -> Result<DataPack, LoadError>`. JSON 해석 오류에는 파일·줄·열이 있다. 지원 범위보다 새 형식은 `LoadError::NewerFormat`이고 해시는 검사하지 않는다(§2.3). `game/{names,quest_rewards,gems}.json`과 `guide/`는 필수다. `vendor/`가 있으면 판매 JSON을 읽고, `tree/index.json`과 `tree/orbits.json`은 각각 있을 때만 읽는다.
-    *   `index.rs`: 영어/한국어 → `Id` 역색인. `lookup_ko(table, name) -> Lookup { One(Id), Many(Vec<Id>), None }`.
+    *   `index.rs`(삭제): 영어/한국어 → `Id` 역색인이었으나 제품 코드에서 쓰지 않아 2026-11-25에 삭제했다.
 *   **왜**: 데이터 팩 형식의 정의가 있는 유일한 곳이다. `datapack-build`는 같은 타입으로 파일을 쓴다.
 
 ##### 11. `crates/core/src/patch.rs` (Create)
