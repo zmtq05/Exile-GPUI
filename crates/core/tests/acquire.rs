@@ -281,6 +281,100 @@ fn reward_offer_grants_only_one_choice() {
 }
 
 #[test]
+fn starter_gems_do_not_reserve_quest_rewards() {
+    let fireball = "Metadata/Items/Gems/SkillGemFireball";
+    let freezing_pulse = "Metadata/Items/Gems/SkillGemFreezingPulse";
+    let gems = [fireball, freezing_pulse];
+    let (slot, mut pob, mut pack) = setup(&gems);
+    pob.class = "Metadata/Characters/Int/Int".into();
+    quest(&mut pack, "shared", "quest", 1, &gems);
+    let offer = OfferId::from("shared");
+    for choice in &mut pack.quest_rewards.offers.get_mut(&offer).unwrap().choices {
+        choice.classes = vec![pob.class.clone()];
+    }
+
+    let build = acquire::plan(&slot, &pob, &pack);
+    assert!(!build.gems.contains_key(&fireball.into()));
+    let [reward] = build.lines_by_offer[&offer].as_slice() else {
+        panic!("expected one reward from the shared offer");
+    };
+    assert_eq!(reward.gem, GemId::from(freezing_pulse));
+    assert_eq!(reward.source, Source::Quest);
+}
+
+#[test]
+fn plans_only_exclude_the_build_class_starters_and_universal_supports() {
+    let starters = [
+        (
+            "Metadata/Characters/Int/Int",
+            "Metadata/Items/Gems/SkillGemFireball",
+            "Metadata/Items/Gems/SupportGemArcaneSurge",
+        ),
+        (
+            "Metadata/Characters/DexInt/DexInt",
+            "Metadata/Items/Gems/SkillGemViperStrike",
+            "Metadata/Items/Gems/SupportGemLesserPoison",
+        ),
+        (
+            "Metadata/Characters/Dex/Dex",
+            "Metadata/Items/Gems/SkillGemBurningArrow",
+            "Metadata/Items/Gems/SupportGemOnslaught",
+        ),
+        (
+            "Metadata/Characters/StrDex/StrDex",
+            "Metadata/Items/Gems/SkillGemDoubleStrike",
+            "Metadata/Items/Gems/SupportGemChanceToBleed",
+        ),
+        (
+            "Metadata/Characters/Str/Str",
+            "Metadata/Items/Gems/SkillGemHeavyStrike",
+            "Metadata/Items/Gems/SupportGemRuthless",
+        ),
+        (
+            "Metadata/Characters/StrInt/StrInt",
+            "Metadata/Items/Gems/SkillGemHolyStrike",
+            "Metadata/Items/Gems/SupportGemHallow",
+        ),
+        (
+            "Metadata/Characters/StrDexInt/StrDexInt",
+            "Metadata/Items/Gems/SkillGemThrownWeapon",
+            "Metadata/Items/Gems/SupportGemPrismaticBurst",
+        ),
+    ];
+    let universal = [
+        "Metadata/Items/Gems/SupportGemAdditionalLevel",
+        "Metadata/Items/Gems/SupportGemAdditionalQuality",
+        "Metadata/Items/Gems/SupportGemAdditionalXP",
+    ];
+    let gems: Vec<_> = starters
+        .iter()
+        .flat_map(|&(_, active, support)| [active, support])
+        .chain(universal)
+        .collect();
+    let (slot, mut pob, mut pack) = setup(&gems);
+    for gem in gems {
+        vendor(&mut pack, gem, "shop", 1);
+    }
+
+    for (class, _, _) in starters {
+        pob.class = class.into();
+        let mut expected: Vec<_> = starters
+            .iter()
+            .filter(|&&(owner, _, _)| owner != class)
+            .flat_map(|&(_, active, support)| [GemId::from(active), GemId::from(support)])
+            .collect();
+        expected.sort_unstable();
+        let build = acquire::plan(&slot, &pob, &pack);
+        assert_eq!(
+            build.gems.keys().cloned().collect::<Vec<_>>(),
+            expected,
+            "{class}"
+        );
+        assert_eq!(build.vendor_targets(1), expected, "{class}");
+    }
+}
+
+#[test]
 fn offer_conflict_uses_vendor_fallback() {
     let (slot, pob, mut pack) = setup(&["B", "A"]);
     quest(&mut pack, "shared", "quest", 1, &["B", "A"]);

@@ -418,7 +418,7 @@ fn purchase_marker_uses_first_anchor_or_town_fallback() {
 
     let mut pack = DataPack::load(&manifest().join("tests/fixtures/datapack-mini")).unwrap();
     let pob = pob::parse(
-        r#"<PathOfBuilding><Build className="Witch"/><Skills><SkillSet id="1"><Skill><Gem nameSpec="Fireball"/></Skill></SkillSet></Skills></PathOfBuilding>"#,
+        r#"<PathOfBuilding><Build className="Shadow"/><Skills><SkillSet id="1"><Skill><Gem nameSpec="Fireball"/></Skill></SkillSet></Skills></PathOfBuilding>"#,
         &pack,
     )
     .unwrap();

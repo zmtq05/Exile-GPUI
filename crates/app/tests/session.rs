@@ -389,7 +389,7 @@ fn acquisition_fixture() -> (Arc<DataPack>, Guide, SlotState) {
         .unwrap()
         .choices = vec![Choice {
         gem: FIREBALL.into(),
-        classes: vec!["Metadata/Characters/Int/Int".into()],
+        classes: vec!["Metadata/Characters/DexInt/DexInt".into()],
     }];
     let vendor = pack.vendor.as_mut().unwrap();
     vendor.rewards = [FREEZING, SURGE]
@@ -425,7 +425,7 @@ fn acquisition_fixture() -> (Arc<DataPack>, Guide, SlotState) {
         .collect();
     let slot = SlotState {
         pob: Some(PobRaw {
-            raw: r#"<PathOfBuilding><Build className="Witch"/><Skills activeSkillSet="9"><SkillSet id="9"><Skill><Gem nameSpec="Fireball"/><Gem nameSpec="Freezing Pulse"/><Gem nameSpec="Arcane Surge Support"/></Skill></SkillSet></Skills></PathOfBuilding>"#.into(),
+            raw: r#"<PathOfBuilding><Build className="Shadow"/><Skills activeSkillSet="9"><SkillSet id="9"><Skill><Gem nameSpec="Fireball"/><Gem nameSpec="Freezing Pulse"/><Gem nameSpec="Arcane Surge Support"/></Skill></SkillSet></Skills></PathOfBuilding>"#.into(),
             imported_at: "synthetic".into(),
         }),
         skill_set_selection: vec![true],
@@ -599,6 +599,44 @@ fn reward_navigation_rejects_only_the_superseded_import() {
         action(&mut s, ActionKey::GuideNext, ActionPhase::Short);
         assert!(s.finish_import(current, Ok(imported()), "synthetic"));
     }
+}
+
+#[test]
+fn starter_gems_stay_out_of_purchase_without_losing_saved_records() {
+    use exile_app::{omni::PasteState, paste::PasteOutcome};
+    use exile_core::{regex::vendor_regex, state::GemChoice};
+
+    let (mut pack, guide, mut slot) = acquisition_fixture();
+    let raw = &mut slot.pob.as_mut().unwrap().raw;
+    *raw = raw.replace(r#"className="Shadow""#, r#"className="Witch""#);
+    slot.gem_choices.insert(FIREBALL.into(), GemChoice::Act(1));
+    slot.acquired.push(SURGE.into());
+    let rewards = &mut Arc::make_mut(&mut pack).vendor.as_mut().unwrap().rewards;
+    let mut fireball = rewards[0].clone();
+    fireball.gem = FIREBALL.into();
+    rewards.push(fireball);
+    let expected = vendor_regex(&[FREEZING.into()], &pack).unwrap();
+
+    let mut session = new_session(pack, guide, slot.clone(), true, &Settings::default()).unwrap();
+    let mut paste = PasteState::default();
+    let request = paste.purchase(&session).unwrap();
+    assert_eq!(request.text, expected[0]);
+    let id = request.id;
+    paste.complete(PasteOutcome::Done { id, restored: true }, &session, true);
+    let [row] = paste.popup.as_ref().unwrap().rows.as_slice() else {
+        panic!("only Freezing Pulse should appear in the purchase popup");
+    };
+    assert_eq!(row.gem.as_str(), FREEZING);
+
+    action(&mut session, ActionKey::GuideNext, ActionPhase::Short);
+    let saved = session.take_slot_saves().pop().unwrap();
+    let mut original_records = session.active_state().clone();
+    original_records.gem_choices = slot.gem_choices;
+    original_records.acquired = slot.acquired;
+    assert_eq!(
+        saved.bytes,
+        exile_core::state::to_json_bytes(&original_records)
+    );
 }
 
 #[test]

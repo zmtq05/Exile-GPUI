@@ -15,6 +15,64 @@ use crate::{
     state::{GemChoice, SlotState, validate_skill_selection},
 };
 
+// D21의 소유자 승인 예외: Exile-UI `leveling tracker.ahk`의 시작 젬·제외 젬 목록.
+const STARTER_GEMS: [(&str, [&str; 2]); 7] = [
+    (
+        "Metadata/Characters/Int/Int",
+        [
+            "Metadata/Items/Gems/SkillGemFireball",
+            "Metadata/Items/Gems/SupportGemArcaneSurge",
+        ],
+    ),
+    (
+        "Metadata/Characters/DexInt/DexInt",
+        [
+            "Metadata/Items/Gems/SkillGemViperStrike",
+            "Metadata/Items/Gems/SupportGemLesserPoison",
+        ],
+    ),
+    (
+        "Metadata/Characters/Dex/Dex",
+        [
+            "Metadata/Items/Gems/SkillGemBurningArrow",
+            "Metadata/Items/Gems/SupportGemOnslaught",
+        ],
+    ),
+    (
+        "Metadata/Characters/StrDex/StrDex",
+        [
+            "Metadata/Items/Gems/SkillGemDoubleStrike",
+            "Metadata/Items/Gems/SupportGemChanceToBleed",
+        ],
+    ),
+    (
+        "Metadata/Characters/Str/Str",
+        [
+            "Metadata/Items/Gems/SkillGemHeavyStrike",
+            "Metadata/Items/Gems/SupportGemRuthless",
+        ],
+    ),
+    (
+        "Metadata/Characters/StrInt/StrInt",
+        [
+            "Metadata/Items/Gems/SkillGemHolyStrike",
+            "Metadata/Items/Gems/SupportGemHallow",
+        ],
+    ),
+    (
+        "Metadata/Characters/StrDexInt/StrDexInt",
+        [
+            "Metadata/Items/Gems/SkillGemThrownWeapon",
+            "Metadata/Items/Gems/SupportGemPrismaticBurst",
+        ],
+    ),
+];
+const EXCLUDED_SUPPORT_GEMS: [&str; 3] = [
+    "Metadata/Items/Gems/SupportGemAdditionalLevel",
+    "Metadata/Items/Gems/SupportGemAdditionalQuality",
+    "Metadata/Items/Gems/SupportGemAdditionalXP",
+];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Availability {
     Yes,
@@ -121,6 +179,10 @@ pub fn plan(slot: &SlotState, pob: &Pob, pack: &DataPack) -> BuildPlan {
         return build;
     }
 
+    let starters = STARTER_GEMS
+        .iter()
+        .find(|(class, _)| *class == pob.class.as_str())
+        .map_or(&[][..], |(_, gems)| gems.as_slice());
     let mut sources: BTreeMap<&GemId, GemSources> = BTreeMap::new();
     for (set, &selected) in pob.skill_sets.iter().zip(&slot.skill_set_selection) {
         if !selected {
@@ -128,7 +190,10 @@ pub fn plan(slot: &SlotState, pob: &Pob, pack: &DataPack) -> BuildPlan {
         }
         for group in set.groups.iter().filter(|group| group.enabled) {
             for gem in group.gems.iter().filter(|gem| gem.enabled) {
-                if let Some(id) = &gem.gem {
+                if let Some(id) = &gem.gem
+                    && !starters.contains(&id.as_str())
+                    && !EXCLUDED_SUPPORT_GEMS.contains(&id.as_str())
+                {
                     sources.entry(id).or_default();
                 }
             }
