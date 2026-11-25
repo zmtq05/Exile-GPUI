@@ -158,7 +158,18 @@ impl Saved {
     }
 
     pub fn capture() -> Result<Self, ClipboardError> {
-        let _open = Clipboard::open()?;
+        let open = Clipboard::open()?;
+        Self::capture_open(&open)
+    }
+
+    /// 저장 내용과 번호를 같은 클립보드 열기 구간에서 얻는다.
+    pub fn capture_with_sequence() -> Result<(Self, u32), ClipboardError> {
+        let open = Clipboard::open()?;
+        let saved = Self::capture_open(&open)?;
+        Ok((saved, sequence()))
+    }
+
+    fn capture_open(_open: &Clipboard) -> Result<Self, ClipboardError> {
         // 같은 열기 구간 안에서 표시를 먼저 확인한다. 판정과 읽기 사이에 다른 쓰기가 없다.
         if holds_private_content()? {
             return Ok(Self::private());

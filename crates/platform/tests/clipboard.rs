@@ -198,7 +198,8 @@ fn restore_skipped_when_clipboard_changed() {
 
 fn copy_restore_skips_new_user_content() {
     write_public("이전 내용");
-    let saved = Saved::capture().unwrap();
+    let (saved, saved_seq) = Saved::capture_with_sequence().unwrap();
+    assert_eq!(saved_seq, sequence());
     write_public("게임 복사 내용");
     let (copied, text) = read_text_with_sequence().unwrap();
     assert_eq!(text.as_deref(), Some("게임 복사 내용"));
@@ -226,7 +227,12 @@ fn copy_restore_empties_instead_of_republishing_private_content() {
         restore_if_sequence(&saved, sequence()).unwrap(),
         Restore::Restored
     );
-    assert!(read_text().is_none());
+    let _open = Clipboard::open();
+    unsafe {
+        SetLastError(ERROR_SUCCESS);
+        assert_eq!(EnumClipboardFormats(0), 0);
+        assert_eq!(GetLastError(), ERROR_SUCCESS);
+    }
 }
 
 fn same_public_text_does_not_authorize_restore() {

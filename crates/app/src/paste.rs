@@ -61,6 +61,8 @@ pub trait PasteBackend: Send + 'static {
     type Saved: Send;
     fn wait_modifiers_released(&mut self, timeout_ms: u32) -> bool;
     fn save(&mut self) -> Result<Self::Saved, String>;
+    /// 저장 내용과 같은 클립보드 열기 구간에서 확보한 번호를 반환한다.
+    fn save_with_sequence(&mut self) -> Result<(Self::Saved, u32), String>;
     /// `pid` 게임 프로세스가 지금 전경 창을 가졌는지 확인한다.
     fn game_foreground(&mut self, pid: u32) -> bool;
     /// 비운 뒤 게시가 실패하면 닫기 전에 `saved`를 되돌린다.
@@ -69,8 +71,9 @@ pub trait PasteBackend: Send + 'static {
     fn send(&mut self, steps: &[Step], cancel: &AtomicBool, pid: u32) -> bool;
     fn sleep_ms(&mut self, ms: u32);
     fn restore_if_unchanged(&mut self, saved: &Self::Saved, ours: &str) -> Result<bool, String>;
+    /// 키 누름 직전에도 게임 전경과 저장 당시 번호를 확인한다.
     /// C 누름을 송신했다면 이후 취소나 키 뗌 실패에도 true로 알린다.
-    fn send_copy(&mut self, steps: &[Step], cancel: &AtomicBool, pid: u32) -> bool;
+    fn send_copy(&mut self, steps: &[Step], cancel: &AtomicBool, pid: u32, seq: u32) -> bool;
     fn sequence(&mut self) -> u32;
     /// 열기에 성공하면 읽지 못한 경우에도 같은 열기 구간의 번호를 반환한다.
     fn read_text_if_public(&mut self) -> Option<(u32, Option<String>)>;
@@ -93,6 +96,10 @@ impl PasteBackend for Win32Backend {
 
     fn save(&mut self) -> Result<Self::Saved, String> {
         clipboard::Saved::capture().map_err(|error| error.to_string())
+    }
+
+    fn save_with_sequence(&mut self) -> Result<(Self::Saved, u32), String> {
+        clipboard::Saved::capture_with_sequence().map_err(|error| error.to_string())
     }
 
     fn game_foreground(&mut self, pid: u32) -> bool {
@@ -122,9 +129,11 @@ impl PasteBackend for Win32Backend {
             .map_err(|error| error.to_string())
     }
 
-    fn send_copy(&mut self, steps: &[Step], cancel: &AtomicBool, pid: u32) -> bool {
+    fn send_copy(&mut self, steps: &[Step], cancel: &AtomicBool, pid: u32, seq: u32) -> bool {
         let _timer = clipboard::FineTimer::begin();
-        send::run_copy(steps, cancel, || owns_foreground(pid))
+        send::run_copy(steps, cancel, || {
+            owns_foreground(pid) && clipboard::sequence() == seq
+        })
     }
 
     fn sequence(&mut self) -> u32 {
@@ -394,26 +403,27 @@ fn perform_copy(
     if cancelled() || !backend.wait_modifiers_released(500) || cancelled() {
         return None;
     }
-    let saved = backend.save().ok()?;
-    let seq0 = backend.sequence();
+    let (saved, seq0) = backend.save_with_sequence().ok()?;
     let pid = target.filter(|&pid| !cancelled() && backend.game_foreground(pid))?;
-    if seq0 == 0 || !backend.send_copy(steps, cancel, pid) {
+    if seq0 == 0 || backend.sequence() != seq0 || !backend.send_copy(steps, cancel, pid, seq0) {
         return None;
     }
 
     // C가 송신되었으면 취소되어도 게임이 남긴 클립보드는 조건부로 복원한다.
-    let started = Instant::now();
-    let timeout = Duration::from_millis(u64::from(wait_ms));
-    loop {
-        let seq = backend.sequence();
-        if seq != 0 && seq != seq0 {
-            break;
-        }
-        let remaining = timeout.saturating_sub(started.elapsed());
+    let deadline = Instant::now() + Duration::from_millis(u64::from(wait_ms));
+    // 송신 당시 이미 완료된 복사는 대기 설정이 0이어도 즉시 관측할 수 있다.
+    let mut seq = backend.sequence();
+    while seq == 0 || seq == seq0 {
+        let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
             return None;
         }
         backend.sleep_ms(remaining.as_millis().clamp(1, 5) as u32);
+        seq = backend.sequence();
+        // 수면 중 기한을 넘긴 경우, 새 번호가 보여도 게임 응답으로 취급하지 않는다.
+        if Instant::now() >= deadline {
+            return None;
+        }
     }
     let (seq, text) = backend.read_text_if_public()?;
     if seq == 0 || seq == seq0 {

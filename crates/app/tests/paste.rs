@@ -51,6 +51,8 @@ struct Fake {
     replace_after_read: bool,
     sequence_at_read: Option<u32>,
     cancel_after_copy: bool,
+    replace_after_save: bool,
+    replace_after_sleep: bool,
 }
 impl Fake {
     fn new() -> Self {
@@ -73,6 +75,8 @@ impl Fake {
             replace_after_read: false,
             sequence_at_read: None,
             cancel_after_copy: false,
+            replace_after_save: false,
+            replace_after_sleep: false,
         }
     }
     fn record(&self, call: Call) {
@@ -90,8 +94,17 @@ impl PasteBackend for Fake {
         if self.save_error {
             Err("save failed".into())
         } else {
-            Ok(*self.clipboard.lock().unwrap())
+            let saved = *self.clipboard.lock().unwrap();
+            if self.replace_after_save {
+                *self.clipboard.lock().unwrap() = Some("new user copy");
+                self.sequence = 7;
+            }
+            Ok(saved)
         }
+    }
+    fn save_with_sequence(&mut self) -> Result<(Self::Saved, u32), String> {
+        let seq = self.sequence;
+        self.save().map(|saved| (saved, seq))
     }
     fn game_foreground(&mut self, pid: u32) -> bool {
         self.record(Call::Foreground(pid));
@@ -128,7 +141,12 @@ impl PasteBackend for Fake {
     }
     fn sleep_ms(&mut self, ms: u32) {
         self.record(Call::Sleep(ms));
-        if self.copied.is_none() {
+        if std::mem::take(&mut self.replace_after_sleep) {
+            // 작업자가 재개되기 전에 대기 기한이 만료되고 사용자가 새로 복사한다.
+            std::thread::sleep(Duration::from_millis(150));
+            *self.clipboard.lock().unwrap() = Some("new user copy");
+            self.sequence = 7;
+        } else if self.copied.is_none() {
             std::thread::sleep(Duration::from_millis(u64::from(ms)));
         }
     }
@@ -137,11 +155,14 @@ impl PasteBackend for Fake {
         self.restored.clone()
     }
 
-    fn send_copy(&mut self, steps: &[Step], cancel: &AtomicBool, pid: u32) -> bool {
+    fn send_copy(&mut self, steps: &[Step], cancel: &AtomicBool, pid: u32, seq: u32) -> bool {
+        if self.sequence != seq {
+            return false;
+        }
         self.record(Call::Copy(steps.to_vec(), pid));
         if let Some(text) = self.copied {
             *self.clipboard.lock().unwrap() = Some(text);
-            self.sequence = 6;
+            self.sequence += 1;
         }
         if self.cancel_after_copy {
             cancel.store(true, Ordering::SeqCst);
@@ -248,7 +269,7 @@ fn copy_reads_new_text_and_restores_previous() {
     let calls = fake.calls.clone();
     let clipboard = fake.clipboard.clone();
     let (worker, rx) = start(fake);
-    worker.copy(1, 100);
+    worker.copy(1, 0);
     assert_eq!(
         receive(&rx),
         PasteOutcome::Copied {
@@ -262,8 +283,8 @@ fn copy_reads_new_text_and_restores_previous() {
         [
             Call::Wait(500),
             Call::Save,
-            Call::Sequence(5),
             Call::Foreground(GAME),
+            Call::Sequence(5),
             Call::Copy(copy_steps(), GAME),
             Call::Sequence(6),
             Call::ReadPublic,
@@ -327,6 +348,42 @@ fn copy_without_change_does_not_restore_and_returns_none() {
 }
 
 #[test]
+fn copy_rejects_change_observed_after_polling_deadline() {
+    let mut fake = Fake::new();
+    fake.copied = None;
+    fake.replace_after_sleep = true;
+    let calls = fake.calls.clone();
+    let clipboard = fake.clipboard.clone();
+    let (worker, rx) = start(fake);
+    worker.copy(1, 100);
+    assert_eq!(receive(&rx), PasteOutcome::Copied { id: 1, text: None });
+    assert_eq!(*clipboard.lock().unwrap(), Some("new user copy"));
+    let calls = calls.lock().unwrap();
+    assert!(calls.contains(&Call::Sleep(5)));
+    assert!(
+        !calls
+            .iter()
+            .any(|call| matches!(call, Call::ReadPublic | Call::RestoreSequence(..)))
+    );
+}
+
+#[test]
+fn copy_does_not_send_when_saved_clipboard_was_replaced() {
+    let mut fake = Fake::new();
+    fake.replace_after_save = true;
+    let calls = fake.calls.clone();
+    let clipboard = fake.clipboard.clone();
+    let (worker, rx) = start(fake);
+    worker.copy(1, 100);
+    assert_eq!(receive(&rx), PasteOutcome::Copied { id: 1, text: None });
+    assert_eq!(*clipboard.lock().unwrap(), Some("new user copy"));
+    assert!(!calls.lock().unwrap().iter().any(|call| matches!(
+        call,
+        Call::Copy(..) | Call::ReadPublic | Call::RestoreSequence(..)
+    )));
+}
+
+#[test]
 fn user_copy_during_read_is_not_overwritten() {
     let mut fake = Fake::new();
     fake.replace_after_read = true;
@@ -375,12 +432,7 @@ fn game_not_foreground_sends_nothing() {
     assert_eq!(receive(&rx), PasteOutcome::Copied { id: 1, text: None });
     assert_eq!(
         *calls.lock().unwrap(),
-        [
-            Call::Wait(500),
-            Call::Save,
-            Call::Sequence(5),
-            Call::Foreground(GAME)
-        ]
+        [Call::Wait(500), Call::Save, Call::Foreground(GAME)]
     );
 }
 
