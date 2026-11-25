@@ -64,12 +64,12 @@ pub struct OmniJoin {
     pub hold: Hold,
 }
 
-pub enum Decision {
+pub enum Decision<C = CaptureResult> {
     Wait,
     Gem(GemId),
     Tree,
     Purchase,
-    Search(CaptureResult),
+    Search(C),
     GuideSelect,
 }
 
@@ -78,6 +78,22 @@ pub fn decide(
     item: impl Fn(&str) -> Option<ItemText>,
     fallback: Fallback,
 ) -> Decision {
+    decide_by(join, item, fallback, |capture| match capture {
+        CaptureResult::Detected { list_id } => CaptureResult::Detected {
+            list_id: list_id.clone(),
+        },
+        CaptureResult::NoMatch => CaptureResult::NoMatch,
+        CaptureResult::Error(error) => CaptureResult::Error(error.clone()),
+        CaptureResult::FullClient(_) => unreachable!("omni 감지에 보정 이미지가 들어왔습니다"),
+    })
+}
+
+fn decide_by<C>(
+    join: &OmniJoin,
+    item: impl Fn(&str) -> Option<ItemText>,
+    fallback: Fallback,
+    search_result: impl FnOnce(&CaptureResult) -> C,
+) -> Decision<C> {
     let Some(copy) = &join.copy else {
         return Decision::Wait;
     };
@@ -88,6 +104,14 @@ pub fn decide(
             Hold::Short => {}
         }
     }
+    decide_screen(join, fallback, search_result)
+}
+
+fn decide_screen<C>(
+    join: &OmniJoin,
+    fallback: Fallback,
+    search_result: impl FnOnce(&CaptureResult) -> C,
+) -> Decision<C> {
     let Some(capture) = &join.capture else {
         return Decision::Wait;
     };
@@ -103,7 +127,7 @@ pub fn decide(
     }
     match (fallback, capture) {
         (_, CaptureResult::FullClient(_)) => unreachable!("omni 감지에 보정 이미지가 들어왔습니다"),
-        (Fallback::Search, _) => Decision::Search(capture.clone()),
+        (Fallback::Search, _) => Decision::Search(search_result(capture)),
         (Fallback::GuideSelect, _) => Decision::GuideSelect,
     }
 }
@@ -151,6 +175,7 @@ struct OmniPress {
 
 enum ScreenState {
     Normal,
+    Captured(CaptureContext),
     NoTargets,
     HdrUnknown,
     Changed,
@@ -401,7 +426,7 @@ impl TemplateRevision {
 }
 
 impl MenuState {
-    pub fn close_menu_for_omni(&mut self) -> bool {
+    pub(crate) fn close_menu_for_omni(&mut self) -> bool {
         self.clear_omni();
         self.open.take().is_some()
     }
@@ -485,15 +510,7 @@ impl MenuState {
     }
 
     /// 현재 세대의 감지 결과만 합류한다. 보정 화면의 전체 이미지는 별도 경로로 처리한다.
-    pub fn complete_capture(
-        &mut self,
-        id: u64,
-        generation: u64,
-        result: CaptureResult,
-        current: impl FnOnce() -> Result<CaptureContext, String>,
-        search: &SearchStrings,
-        templates: &TemplateCache,
-    ) -> bool {
+    pub fn complete_capture(&mut self, id: u64, generation: u64, result: CaptureResult) -> bool {
         let Some(press) = self
             .omni
             .as_mut()
@@ -504,33 +521,9 @@ impl MenuState {
         let Some(CaptureKind::Detect(request)) = self.capture.finish(id, generation) else {
             return false;
         };
-        let result = if matches!(&result, CaptureResult::Error(_)) {
-            result
-        } else {
-            match current() {
-                Ok(current) => {
-                    let result = if request == current {
-                        result
-                    } else {
-                        press.screen = ScreenState::Changed;
-                        press.invalid = detection_lists(search)
-                            .filter(|(id, _)| {
-                                templates.get_for(id, &request).is_some()
-                                    && templates.get_for(id, &current).is_none()
-                            })
-                            .map(|(_, name)| name.to_owned())
-                            .collect();
-                        CaptureResult::NoMatch
-                    };
-                    self.last_context = Some(current);
-                    result
-                }
-                Err(_) => {
-                    press.screen = ScreenState::HdrUnknown;
-                    CaptureResult::NoMatch
-                }
-            }
-        };
+        if !matches!(result, CaptureResult::Error(_)) {
+            press.screen = ScreenState::Captured(request);
+        }
         press.join.capture = Some(result);
         true
     }
@@ -588,6 +581,8 @@ impl MenuState {
         generation: u64,
         item: impl Fn(&str) -> Option<ItemText>,
         search: &SearchStrings,
+        current: impl FnOnce() -> Result<CaptureContext, String>,
+        templates: &TemplateCache,
     ) -> MenuEffect {
         let Some(press) = self
             .omni
@@ -597,7 +592,7 @@ impl MenuState {
             return MenuEffect::None;
         };
         let copied_gem = Cell::new(false);
-        let decision = decide(
+        let mut decision = decide_by(
             &press.join,
             |text| {
                 let item = item(text);
@@ -605,6 +600,7 @@ impl MenuState {
                 item
             },
             press.fallback,
+            |_| (),
         );
         if matches!(decision, Decision::Wait) {
             press.timer_armed = press.join.profile == OmniProfile::Immediate
@@ -613,7 +609,39 @@ impl MenuState {
             return MenuEffect::None;
         }
 
-        let press = self.omni.take().expect("판정한 omni 요청");
+        // 감지가 먼저 와도 복사·뗌을 기다리는 동안 바뀐 화면으로 붙여넣지 않는다.
+        if !matches!(decision, Decision::Gem(_))
+            && let ScreenState::Captured(request) = &press.screen
+        {
+            press.screen = match current() {
+                Ok(current) => {
+                    let screen = if *request == current {
+                        ScreenState::Normal
+                    } else {
+                        press.invalid = detection_lists(search)
+                            .filter(|(id, _)| {
+                                templates.get_for(id, request).is_some()
+                                    && templates.get_for(id, &current).is_none()
+                            })
+                            .map(|(_, name)| name.to_owned())
+                            .collect();
+                        ScreenState::Changed
+                    };
+                    self.last_context = Some(current);
+                    screen
+                }
+                Err(_) => ScreenState::HdrUnknown,
+            };
+            if !matches!(press.screen, ScreenState::Normal) {
+                press.join.capture = Some(CaptureResult::NoMatch);
+                decision = decide_screen(&press.join, press.fallback, |_| ());
+                if matches!(decision, Decision::Wait) {
+                    return MenuEffect::None;
+                }
+            }
+        }
+
+        let mut press = self.omni.take().expect("판정한 omni 요청");
         self.capture.clear();
         match decision {
             Decision::Gem(gem) => MenuEffect::GemLinks(gem),
@@ -623,7 +651,10 @@ impl MenuState {
             }
             Decision::Purchase => MenuEffect::Purchase,
             Decision::GuideSelect => MenuEffect::GuideSelect,
-            Decision::Search(result) => self.search_effect(result, press, search),
+            Decision::Search(()) => {
+                let result = press.join.capture.take().expect("검색에 사용할 감지 결과");
+                self.search_effect(result, press, search)
+            }
             Decision::Wait => unreachable!(),
         }
     }
@@ -650,6 +681,7 @@ impl MenuState {
                 }
                 effect
             }
+            ScreenState::Captured(_) => unreachable!("검사하지 않은 검색 결과"),
         }
     }
 
@@ -793,7 +825,7 @@ pub fn on_hook_event(
     editor_open: bool,
 ) -> MenuEffect {
     match event {
-        exile_platform::hook::HookEvent::Action(action) => {
+        exile_platform::hook::HookEvent::Action { action, .. } => {
             if editor_open && matches!(action.key, ActionKey::Omni | ActionKey::Universal) {
                 return MenuEffect::None;
             }
@@ -1540,7 +1572,13 @@ mod join_tests {
             assert_eq!(menu.omni_delay(1, 150, 200), None);
             assert!(menu.omni_copy(id, 1, text.map(str::to_owned)));
             assert!(matches!(
-                menu.omni_effect(1, item, &search),
+                menu.omni_effect(
+                    1,
+                    item,
+                    &search,
+                    || unreachable!(),
+                    &TemplateCache::default()
+                ),
                 MenuEffect::None
             ));
             assert_eq!(menu.omni_delay(1, 150, 200), expected);
@@ -1549,7 +1587,13 @@ mod join_tests {
         assert!(!menu.omni_timer(1, 299, 200));
         assert!(menu.omni_timer(1, 300, 200));
         assert!(matches!(
-            menu.omni_effect(1, item, &search),
+            menu.omni_effect(
+                1,
+                item,
+                &search,
+                || unreachable!(),
+                &TemplateCache::default()
+            ),
             MenuEffect::GemLinks(_)
         ));
         assert_eq!(menu.omni_delay(1, 300, 200), None);
@@ -1567,7 +1611,13 @@ mod join_tests {
         );
         assert!(menu.omni_copy(id, 1, Some("젬".into())));
         assert!(matches!(
-            menu.omni_effect(1, item, &search),
+            menu.omni_effect(
+                1,
+                item,
+                &search,
+                || unreachable!(),
+                &TemplateCache::default()
+            ),
             MenuEffect::GuideSelect
         ));
         assert!(!menu.omni_timer(1, 301, 200));
@@ -1586,13 +1636,25 @@ mod join_tests {
         assert!(state.omni_copy(latest, 2, Some("젬".into())));
         assert!(state.omni_hold(2, ActionPhase::Long, 400, 200));
         assert!(matches!(
-            state.omni_effect(2, item, &search),
+            state.omni_effect(
+                2,
+                item,
+                &search,
+                || unreachable!(),
+                &TemplateCache::default()
+            ),
             MenuEffect::GemLinks(_)
         ));
         assert!(!state.omni_copy(latest, 2, None));
         assert!(!state.omni_hold(2, ActionPhase::Short, 410, 200));
         assert!(matches!(
-            state.omni_effect(2, item, &search),
+            state.omni_effect(
+                2,
+                item,
+                &search,
+                || unreachable!(),
+                &TemplateCache::default()
+            ),
             MenuEffect::None
         ));
 

@@ -742,7 +742,14 @@ fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut State)) ->
                 {
                     end_mode(state, token);
                 }
-                emit(&state.tx, HookEvent::Action(action), &state.stats);
+                emit(
+                    &state.tx,
+                    HookEvent::Action {
+                        action,
+                        at: event.time,
+                    },
+                    &state.stats,
+                );
             }
         }
         if state.debug && state.game_foreground {
@@ -761,7 +768,9 @@ fn emit_deadlines(state: &mut State, now: u32) {
         stats,
         ..
     } = state;
-    dispatcher.on_deadline(now, |a| emit(tx, HookEvent::Action(a), stats));
+    dispatcher.on_deadline(now, |action| {
+        emit(tx, HookEvent::Action { action, at: now }, stats)
+    });
 }
 
 /// 가장 이른 기한에 맞춰 스레드 타이머를 다시 건다. 이미 지났으면 바로 `on_deadline`을 부른다.
@@ -1028,7 +1037,10 @@ mod tests {
 
     #[track_caller]
     fn expect_action(rx: &async_channel::Receiver<HookEvent>, key: ActionKey, phase: ActionPhase) {
-        assert_eq!(rx.try_recv(), Ok(HookEvent::Action(Action { key, phase })));
+        let Ok(HookEvent::Action { action, .. }) = rx.try_recv() else {
+            panic!("훅 동작이 전달되지 않았습니다");
+        };
+        assert_eq!(action, Action { key, phase });
     }
 
     fn tree_keyboard() -> (Arc<Controls>, async_channel::Receiver<HookEvent>) {
@@ -1115,6 +1127,29 @@ mod tests {
         assert!(rx.try_recv().is_err());
         assert!(key_input(0x3a, false, 301));
         expect_action(&rx, ActionKey::Omni, ActionPhase::Release);
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn omni_delivers_physical_key_times_with_both_events_queued() {
+        let (controls, rx) = short_long_keyboard();
+        controls
+            .omni_profile
+            .store(OmniProfile::Immediate as u8, Ordering::Relaxed);
+        assert!(key_input(0x3a, true, 100));
+        assert!(key_input(0x3a, false, 350));
+        for (phase, at) in [(ActionPhase::Press, 100), (ActionPhase::Release, 350)] {
+            assert_eq!(
+                rx.try_recv(),
+                Ok(HookEvent::Action {
+                    action: Action {
+                        key: ActionKey::Omni,
+                        phase
+                    },
+                    at
+                }),
+            );
+        }
         assert!(rx.try_recv().is_err());
     }
 
@@ -1334,10 +1369,13 @@ mod tests {
         assert!(key_input(index, false, 599));
         assert_eq!(
             rx.try_recv(),
-            Ok(HookEvent::Action(Action {
-                key: ActionKey::Omni,
-                phase: ActionPhase::Short,
-            })),
+            Ok(HookEvent::Action {
+                action: Action {
+                    key: ActionKey::Omni,
+                    phase: ActionPhase::Short
+                },
+                at: 599,
+            }),
         );
         assert!(rx.try_recv().is_err());
     }
@@ -1367,10 +1405,13 @@ mod tests {
         with_state(|s| emit_deadlines(s, 1100));
         assert_eq!(
             rx.try_recv(),
-            Ok(HookEvent::Action(Action {
-                key: ActionKey::GuideNext,
-                phase: ActionPhase::Long,
-            })),
+            Ok(HookEvent::Action {
+                action: Action {
+                    key: ActionKey::GuideNext,
+                    phase: ActionPhase::Long
+                },
+                at: 1100,
+            }),
         );
         assert!(key_input(guide, false, 1101));
         assert!(rx.try_recv().is_err());

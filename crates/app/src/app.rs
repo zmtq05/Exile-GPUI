@@ -418,13 +418,13 @@ impl RuntimeAppState {
         hook: Option<&dyn DebugRecording>,
     ) -> Option<MenuInput> {
         while let Some(event) = next() {
-            if let MenuInput::Omni { generation, .. } = &event
-                && (!attached || !epoch.accepts(*generation) || !foreground())
+            if let MenuInput::Omni(input) = &event
+                && (!attached || !epoch.accepts(input.generation) || !foreground())
             {
                 continue;
             }
             if let MenuInput::Hook {
-                event: HookEvent::Action(action),
+                event: HookEvent::Action { action, .. },
                 generation,
             } = &event
             {
@@ -670,10 +670,14 @@ fn guide_select_input(
     let toggle = match event {
         MenuInput::Hook {
             event:
-                HookEvent::Action(Action {
-                    key: ActionKey::ToggleGuideSelect,
-                    phase: ActionPhase::Press,
-                }),
+                HookEvent::Action {
+                    action:
+                        Action {
+                            key: ActionKey::ToggleGuideSelect,
+                            phase: ActionPhase::Press,
+                        },
+                    ..
+                },
             ..
         } => true,
         MenuInput::CoastEntered => false,
@@ -702,15 +706,93 @@ fn omni_fallback(session: &Session) -> omni::Fallback {
     }
 }
 
-fn omni_press_profile(phase: ActionPhase, editor_open: bool) -> Option<OmniProfile> {
-    if editor_open {
-        return None;
+#[derive(Clone, Copy)]
+struct OmniInput {
+    phase: ActionPhase,
+    at: u32,
+    generation: u64,
+    view_generation: u64,
+}
+
+struct OmniBarriers {
+    calibrating: bool,
+    selector_open: bool,
+    links_open: bool,
+    fallback: omni::Fallback,
+}
+
+enum OmniCommand {
+    CloseLinks,
+    CloseSelector,
+    ResetPaste,
+    Copy(u64),
+    Detect {
+        id: u64,
+        targets: Vec<crate::capture_worker::DetectTarget>,
+        client_size: (u32, u32),
+    },
+}
+
+/// 누름을 처리할 때만 참. 실제 복사·캡처 제출은 이 경로가 낸 명령으로만 한다.
+fn route_omni_press(
+    menu: &mut MenuState,
+    input: OmniInput,
+    barriers: OmniBarriers,
+    search: &SearchStrings,
+    templates: &TemplateCache,
+    context: impl FnOnce() -> Result<CaptureContext, String>,
+    mut submit: impl FnMut(OmniCommand),
+) -> bool {
+    let profile = match input.phase {
+        ActionPhase::Press => OmniProfile::Immediate,
+        ActionPhase::Pending => OmniProfile::ShortLong,
+        _ => return false,
+    };
+    if barriers.calibrating {
+        return true;
     }
-    match phase {
-        ActionPhase::Press => Some(OmniProfile::Immediate),
-        ActionPhase::Pending => Some(OmniProfile::ShortLong),
-        _ => None,
+    if barriers.selector_open {
+        if barriers.fallback == omni::Fallback::GuideSelect {
+            submit(OmniCommand::CloseSelector);
+        }
+        return true;
     }
+    let close_menu = menu.close_menu_for_omni();
+    if barriers.links_open {
+        submit(OmniCommand::CloseLinks);
+    }
+    submit(OmniCommand::ResetPaste);
+    if close_menu || barriers.links_open {
+        return true;
+    }
+    let id = menu.begin_omni(input.generation, profile, input.at, barriers.fallback);
+    submit(OmniCommand::Copy(id));
+    let context = context();
+    let client_size = context.as_ref().ok().map(|context| context.client_size);
+    if let Some(targets) = menu.prepare_detection(context, search, templates) {
+        submit(OmniCommand::Detect {
+            id,
+            targets,
+            client_size: client_size.expect("감지 맥락"),
+        });
+    }
+    true
+}
+
+fn hook_inbox_drained(hooks: Option<&async_channel::Receiver<HookEvent>>) -> bool {
+    hooks.is_none_or(async_channel::Receiver::is_empty)
+}
+
+fn take_menu_input(
+    ready: &mut Option<MenuInput>,
+    menu: &async_channel::Receiver<MenuInput>,
+    hooks: Option<&async_channel::Receiver<HookEvent>>,
+    due: impl FnOnce() -> bool,
+) -> Option<MenuInput> {
+    ready.take().or_else(|| menu.try_recv().ok()).or_else(|| {
+        // 메뉴까지 릴레이되지 않은 물리 뗌도 타이머보다 먼저 처리한다.
+        (hook_inbox_drained(hooks) && due()).then_some(MenuInput::OmniDeadline)
+    })
 }
 
 fn resolve_omni(
@@ -719,12 +801,16 @@ fn resolve_omni(
     menu: &mut MenuState,
     generation: u64,
     search: &SearchStrings,
+    current: &Attached,
+    templates: &TemplateCache,
 ) -> MenuEffect {
     model.read_with(cx, |model, _| {
         menu.omni_effect(
             generation,
             |clip| item_text::parse(clip, model.session.pack()),
             search,
+            || attached_context(current),
+            templates,
         )
     })
 }
@@ -965,6 +1051,7 @@ struct Attached {
     rect: PhysicalRect,
     scale: f32,
     hook: Option<Rc<HookHandle>>,
+    hook_rx: Option<async_channel::Receiver<HookEvent>>,
     log: Option<LogReaderHandle>,
     pumps: Vec<Task<()>>,
     capture: Option<CaptureWorker>,
@@ -1023,12 +1110,7 @@ enum MenuInput {
         result: CaptureResult,
     },
     Paste(PasteOutcome),
-    Omni {
-        phase: ActionPhase,
-        at: u32,
-        generation: u64,
-        view_generation: u64,
-    },
+    Omni(OmniInput),
     OmniDeadline,
     Hook {
         event: HookEvent,
@@ -1152,10 +1234,14 @@ fn settings_input<H: SettingsHost>(
     match event {
         MenuInput::Hook {
             event:
-                HookEvent::Action(Action {
-                    key: ActionKey::ToggleSettings,
-                    phase,
-                }),
+                HookEvent::Action {
+                    action:
+                        Action {
+                            key: ActionKey::ToggleSettings,
+                            phase,
+                        },
+                    ..
+                },
             ..
         } => Some(match phase {
             ActionPhase::Press if door.is_open(host) => {
@@ -1496,18 +1582,24 @@ fn hook_pump(
                                 generation: foreground_epoch.current(),
                             });
                         }
-                        HookEvent::Action(Action {
-                            key: ActionKey::Omni,
-                            phase,
-                        }) => {
-                            let _ = menu_tx.try_send(MenuInput::Omni {
+                        HookEvent::Action {
+                            action:
+                                Action {
+                                    key: ActionKey::Omni,
+                                    phase,
+                                },
+                            at,
+                        } => {
+                            let _ = menu_tx.try_send(MenuInput::Omni(OmniInput {
                                 phase,
-                                at: tick_ms(),
+                                at,
                                 generation: foreground_epoch.current(),
                                 view_generation: model.session.view_generation(),
-                            });
+                            }));
                         }
-                        HookEvent::Action(_) | HookEvent::Mouse(_) | HookEvent::ModeEnded(_) => {
+                        HookEvent::Action { .. }
+                        | HookEvent::Mouse(_)
+                        | HookEvent::ModeEnded(_) => {
                             let _ = menu_tx.try_send(MenuInput::Hook {
                                 event: next,
                                 generation: foreground_epoch.current(),
@@ -1516,7 +1608,7 @@ fn hook_pump(
                         HookEvent::Record(_) => {}
                     }
                     match next {
-                        HookEvent::Action(action) => {
+                        HookEvent::Action { action, .. } => {
                             model.session.apply_action(action, tick_ms());
                             let (max, display) = model.session.max_and_display();
                             log::info!(
@@ -2293,6 +2385,7 @@ fn start(
                         rect,
                         scale,
                         hook: None,
+                        hook_rx: None,
                         log: None,
                         pumps: Vec::new(),
                         capture: None,
@@ -2314,6 +2407,7 @@ fn start(
                                 Ok((hook, rx)) => {
                                     hook.set_debug(app_state.debug_open);
                                     current.hook = Some(Rc::new(hook));
+                                    current.hook_rx = Some(rx.clone());
                                     current.pumps.push(cx.update(|cx| {
                                         hook_pump(
                                             cx,
@@ -2422,17 +2516,18 @@ fn start(
                 }
                 let Some(event) = app_state.next_menu_input(
                     || {
-                        ready_menu
-                            .take()
-                            .or_else(|| menu_rx.try_recv().ok())
-                            .or_else(|| {
-                                (menu_state.omni_delay(
+                        take_menu_input(
+                            &mut ready_menu,
+                            &menu_rx,
+                            attached.as_ref().and_then(|a| a.hook_rx.as_ref()),
+                            || {
+                                menu_state.omni_delay(
                                     foreground_epoch.current(),
                                     tick_ms(),
                                     omni_long_ms,
-                                ) == Some(0))
-                                .then_some(MenuInput::OmniDeadline)
-                            })
+                                ) == Some(0)
+                            },
+                        )
                     },
                     attached.is_some(),
                     &foreground_epoch,
@@ -2613,98 +2708,131 @@ fn start(
                         );
                         continue;
                     }
-                    MenuInput::Omni {
-                        phase,
-                        at,
-                        generation: epoch,
-                        view_generation,
-                    } if view_generation == generation => {
+                    MenuInput::Omni(input) if input.view_generation == generation => {
+                        let current = attached.as_ref().expect("연결");
                         let calibrating =
                             pending_calibration.is_some() || calibration_context.is_some();
                         let selector_open = slots.borrow().is_open();
-                        let editor_open = calibrating || selector_open;
-                        if let Some(profile) = omni_press_profile(phase, editor_open) {
-                            let close_menu = menu_state.close_menu_for_omni();
-                            let close_gems = gem_links_window
-                                .take()
-                                .map(|popup| popup.close(cx))
-                                .is_some();
-                            if close_menu || close_gems {
-                                paste_state.clear();
-                                reset_wheel(hook);
-                                continue;
-                            }
+                        if matches!(input.phase, ActionPhase::Press | ActionPhase::Pending) {
                             let fallback =
                                 model.read_with(cx, |model, _| omni_fallback(&model.session));
-                            let current = attached.as_ref().expect("연결");
-                            paste_state.clear();
-                            reset_wheel(hook);
-                            let id = menu_state.begin_omni(epoch, profile, at, fallback);
-                            worker.copy(id, settings.timing.copy_wait_ms);
-                            if let Some(targets) = menu_state.prepare_detection(
-                                attached_context(current),
+                            route_omni_press(
+                                &mut menu_state,
+                                input,
+                                OmniBarriers {
+                                    calibrating,
+                                    selector_open,
+                                    links_open: gem_links_window.is_some(),
+                                    fallback,
+                                },
                                 &search,
                                 &templates,
-                            ) {
-                                let client_size = menu_state
-                                    .last_context
-                                    .as_ref()
-                                    .expect("감지 맥락")
-                                    .client_size;
-                                current.capture.as_ref().expect("캡처 작업자").submit(
-                                    id,
-                                    CaptureJob::Detect {
+                                || attached_context(current),
+                                |command| match command {
+                                    OmniCommand::CloseLinks => {
+                                        if let Some(popup) = gem_links_window.take() {
+                                            popup.close(cx);
+                                        }
+                                    }
+                                    OmniCommand::CloseSelector => model.update(cx, |model, _| {
+                                        slots.borrow_mut().close(&mut model.session)
+                                    }),
+                                    OmniCommand::ResetPaste => {
+                                        paste_state.clear();
+                                        reset_wheel(hook);
+                                    }
+                                    OmniCommand::Copy(id) => {
+                                        worker.copy(id, settings.timing.copy_wait_ms)
+                                    }
+                                    OmniCommand::Detect {
+                                        id,
                                         targets,
                                         client_size,
-                                        tolerance: settings.capture.tolerance.min(255) as u8,
-                                        save_failed: settings
-                                            .debug
-                                            .save_failed_captures
-                                            .then(|| dirs.logs.join("failed-captures")),
-                                    },
-                                );
-                            }
+                                    } => {
+                                        current.capture.as_ref().expect("캡처 작업자").submit(
+                                            id,
+                                            CaptureJob::Detect {
+                                                targets,
+                                                client_size,
+                                                tolerance: settings.capture.tolerance.min(255)
+                                                    as u8,
+                                                save_failed: settings
+                                                    .debug
+                                                    .save_failed_captures
+                                                    .then(|| dirs.logs.join("failed-captures")),
+                                            },
+                                        );
+                                    }
+                                },
+                            );
                             MenuEffect::None
                         } else if !calibrating
-                            && selector_open
-                            && omni_press_profile(phase, false).is_some()
+                            && !selector_open
+                            && menu_state.omni_hold(
+                                input.generation,
+                                input.phase,
+                                input.at,
+                                omni_long_ms,
+                            )
                         {
-                            model.update(cx, |model, _| {
-                                if omni_fallback(&model.session) == omni::Fallback::GuideSelect {
-                                    slots.borrow_mut().close(&mut model.session);
-                                }
-                            });
-                            continue;
-                        } else if !editor_open
-                            && menu_state.omni_hold(epoch, phase, at, omni_long_ms)
-                        {
-                            resolve_omni(cx, &model, &mut menu_state, epoch, &search)
+                            resolve_omni(
+                                cx,
+                                &model,
+                                &mut menu_state,
+                                input.generation,
+                                &search,
+                                current,
+                                &templates,
+                            )
                         } else {
                             continue;
                         }
                     }
                     MenuInput::OmniDeadline => {
                         let epoch = foreground_epoch.current();
-                        if !attached.as_ref().is_some_and(Attached::in_foreground)
-                            || !model.read_with(cx, |model, _| model.debug.game_foreground)
-                        {
+                        let Some(current) = attached.as_ref().filter(|a| a.in_foreground()) else {
+                            menu_state.clear_omni();
+                            continue;
+                        };
+                        if !hook_inbox_drained(current.hook_rx.as_ref()) {
+                            continue;
+                        }
+                        if !model.read_with(cx, |model, _| model.debug.game_foreground) {
                             menu_state.clear_omni();
                             continue;
                         }
                         if !menu_state.omni_timer(epoch, tick_ms(), omni_long_ms) {
                             continue;
                         }
-                        resolve_omni(cx, &model, &mut menu_state, epoch, &search)
+                        resolve_omni(
+                            cx,
+                            &model,
+                            &mut menu_state,
+                            epoch,
+                            &search,
+                            current,
+                            &templates,
+                        )
                     }
                     MenuInput::Paste(PasteOutcome::Copied { id, text }) => {
                         let epoch = foreground_epoch.current();
-                        if !attached.as_ref().is_some_and(Attached::in_foreground)
-                            || !model.read_with(cx, |model, _| model.debug.game_foreground)
+                        let Some(current) = attached.as_ref().filter(|a| a.in_foreground()) else {
+                            continue;
+                        };
+                        if !model.read_with(cx, |model, _| model.debug.game_foreground)
                             || !menu_state.omni_copy(id, epoch, text)
                         {
                             continue;
                         }
-                        resolve_omni(cx, &model, &mut menu_state, epoch, &search)
+                        resolve_omni(
+                            cx,
+                            &model,
+                            &mut menu_state,
+                            epoch,
+                            &search,
+                            current,
+                            &templates,
+                        )
                     }
                     MenuInput::Paste(outcome) => {
                         let was_wheel = paste_state.wheel.is_some();
@@ -2766,13 +2894,13 @@ fn start(
                         continue;
                     }
                     MenuInput::Hook {
-                        event: HookEvent::Action(action),
+                        event: event @ HookEvent::Action { .. },
                         ..
                     } => {
                         let effect = omni::on_hook_event(
                             &mut menu_state,
                             &mut paste_state,
-                            HookEvent::Action(action),
+                            event,
                             &search,
                             pending_calibration.is_some()
                                 || calibration_context.is_some()
@@ -3080,18 +3208,19 @@ fn start(
                         };
                         let epoch = foreground_epoch.current();
                         if !model.read_with(cx, |model, _| model.debug.game_foreground)
-                            || !menu_state.complete_capture(
-                                id,
-                                epoch,
-                                result,
-                                || attached_context(current),
-                                &search,
-                                &templates,
-                            )
+                            || !menu_state.complete_capture(id, epoch, result)
                         {
                             continue;
                         }
-                        resolve_omni(cx, &model, &mut menu_state, epoch, &search)
+                        resolve_omni(
+                            cx,
+                            &model,
+                            &mut menu_state,
+                            epoch,
+                            &search,
+                            current,
+                            &templates,
+                        )
                     }
                     _ => continue,
                 };
@@ -3385,8 +3514,9 @@ fn start(
             if let Some(deadline) = next_fade_check {
                 delay = delay.min(deadline.saturating_duration_since(Instant::now()));
             }
-            if let Some(remaining) =
-                menu_state.omni_delay(foreground_epoch.current(), tick_ms(), omni_long_ms)
+            if hook_inbox_drained(attached.as_ref().and_then(|a| a.hook_rx.as_ref()))
+                && let Some(remaining) =
+                    menu_state.omni_delay(foreground_epoch.current(), tick_ms(), omni_long_ms)
             {
                 delay = delay.min(Duration::from_millis(u64::from(remaining)));
             }
@@ -3523,7 +3653,10 @@ mod tests {
         let mut paste = PasteState::default();
         let mut slots = SlotOverlay::default();
         let key = |key, phase| MenuInput::Hook {
-            event: HookEvent::Action(Action { key, phase }),
+            event: HookEvent::Action {
+                action: Action { key, phase },
+                at: 0,
+            },
             generation: 1,
         };
         for entry in [
@@ -3895,10 +4028,13 @@ mod tests {
         let press = |state: &mut RuntimeAppState, phase, generation, foreground| {
             menus
                 .try_send(MenuInput::Hook {
-                    event: HookEvent::Action(Action {
-                        key: ActionKey::ToggleDebug,
-                        phase,
-                    }),
+                    event: HookEvent::Action {
+                        action: Action {
+                            key: ActionKey::ToggleDebug,
+                            phase,
+                        },
+                        at: 0,
+                    },
                     generation,
                 })
                 .unwrap();
@@ -3947,11 +4083,12 @@ mod tests {
     fn hidden_guide_keeps_log_progress() {
         use exile_core::input::Action;
         use gpui::TestAppContext;
-        let key = |phase| {
-            HookEvent::Action(Action {
+        let key = |phase| HookEvent::Action {
+            action: Action {
                 key: ActionKey::ToggleGuide,
                 phase,
-            })
+            },
+            at: 0,
         };
         let (pack, guide) = app_fixtures();
         let home = std::env::temp_dir().join(format!("guide-toggle-{}", std::process::id()));
@@ -4129,11 +4266,12 @@ mod tests {
 
         use crate::ui::theme::Theme;
 
-        let toggle = |phase| {
-            HookEvent::Action(Action {
+        let toggle = |phase| HookEvent::Action {
+            action: Action {
                 key: ActionKey::ToggleSettings,
                 phase,
-            })
+            },
+            at: 0,
         };
         let mut app = TestAppContext::single();
         app.update(|cx| {
@@ -4806,31 +4944,23 @@ mod tests {
     }
 
     #[test]
-    fn calibration_ignores_omni_and_universal() {
+    fn calibration_ignores_universal() {
         use exile_core::input::{Action, ActionKey, ActionPhase};
 
         let mut menu = MenuState::default();
         let mut paste = PasteState::default();
         let search = SearchStrings { lists: vec![] };
-        for (phase, profile) in [
-            (ActionPhase::Press, OmniProfile::Immediate),
-            (ActionPhase::Pending, OmniProfile::ShortLong),
-        ] {
-            assert_eq!(
-                omni_press_profile(phase, true),
-                None,
-                "보정 중에는 omni 요청을 시작하지 않는다"
-            );
-            assert_eq!(omni_press_profile(phase, false), Some(profile));
-        }
         for editor_open in [true, false] {
             let effect = omni::on_hook_event(
                 &mut menu,
                 &mut paste,
-                HookEvent::Action(Action {
-                    key: ActionKey::Universal,
-                    phase: ActionPhase::Press,
-                }),
+                HookEvent::Action {
+                    action: Action {
+                        key: ActionKey::Universal,
+                        phase: ActionPhase::Press,
+                    },
+                    at: 0,
+                },
                 &search,
                 editor_open,
             );
@@ -4839,31 +4969,210 @@ mod tests {
     }
 
     #[test]
-    fn calibration_and_slots_block_omni() {
-        let mut state = MenuState::default();
-        let mut paste = PasteState::default();
-        let mut slots = SlotOverlay::default();
-        for calibrating in [true, false] {
-            if !calibrating {
-                slots.open(&mut state, &mut paste);
-            }
-            let capture = calibrating.then(|| state.capture.begin(CaptureKind::FullClient, 0));
-            for phase in [
-                ActionPhase::Press,
-                ActionPhase::Pending,
-                ActionPhase::Short,
-                ActionPhase::Long,
+    fn omni_press_router_submits_only_when_no_overlay_blocks_it() {
+        use crate::calibration_store::Template;
+        use exile_core::{detect::Image, search_strings::List};
+        let context = CaptureContext {
+            method: CaptureMethod::GraphicsCapture,
+            hdr: false,
+            client_size: (1920, 1080),
+            scale: 1.0,
+        };
+        let templates = omni::cache_templates(
+            [(
+                "vendor".into(),
+                vec![Ok(Template {
+                    entry: CalibrationEntry {
+                        id: "vendor".into(),
+                        rect: PhysicalRect {
+                            x: 0,
+                            y: 0,
+                            width: 8,
+                            height: 8,
+                        }
+                        .into(),
+                        context: context.clone(),
+                        saved_at: String::new(),
+                    },
+                    image: Image::new(8, 8, vec![0; 8 * 8 * 4]).unwrap(),
+                })],
+            )]
+            .into(),
+        );
+        let search = SearchStrings {
+            lists: vec![List {
+                id: "vendor".into(),
+                name: "상인".into(),
+                entries: Vec::new(),
+            }],
+        };
+        for phase in [ActionPhase::Press, ActionPhase::Pending] {
+            for (request, links_open, calibrating, selector_open) in [
+                (Some(omni::MenuRequest::All), false, false, false),
+                (Some(omni::MenuRequest::Universal), false, false, false),
+                (
+                    Some(omni::MenuRequest::Detected("vendor".into())),
+                    false,
+                    false,
+                    false,
+                ),
+                (None, true, false, false),
+                (None, false, true, false),
+                (None, false, false, true),
+                (None, false, false, false),
             ] {
-                assert_eq!(
-                    omni_press_profile(phase, calibrating || slots.is_open()),
-                    None
-                );
-                assert!(!state.omni_hold(0, phase, 200, 200));
-                assert!(state.open.is_none());
-                assert_eq!(state.capture.pending_id(), capture);
-                assert!(paste.pending_id().is_none());
+                let allowed = request.is_none() && !links_open && !calibrating && !selector_open;
+                let mut menu = MenuState::default();
+                menu.open = request;
+                let calibration =
+                    calibrating.then(|| menu.capture.begin(CaptureKind::FullClient, 0));
+                let mut commands = Vec::new();
+                assert!(route_omni_press(
+                    &mut menu,
+                    OmniInput {
+                        phase,
+                        at: 100,
+                        generation: 0,
+                        view_generation: 1
+                    },
+                    OmniBarriers {
+                        calibrating,
+                        selector_open,
+                        links_open,
+                        fallback: omni::Fallback::Search
+                    },
+                    &search,
+                    &templates,
+                    || {
+                        assert!(allowed, "닫기나 편집 중에는 캡처 맥락을 조회하지 않는다");
+                        Ok(context.clone())
+                    },
+                    |command| commands.push(command),
+                ));
+                assert!(menu.open.is_none());
+                if allowed {
+                    assert!(matches!(
+                        commands.as_slice(),
+                        [OmniCommand::ResetPaste, OmniCommand::Copy(copy), OmniCommand::Detect { id, targets, .. }]
+                            if copy == id && targets.len() == 1 && targets[0].list_id == "vendor"
+                    ));
+                } else {
+                    assert!(!commands.iter().any(|cmd| matches!(
+                        cmd,
+                        OmniCommand::Copy(_) | OmniCommand::Detect { .. }
+                    )));
+                    assert_eq!(
+                        commands
+                            .iter()
+                            .any(|cmd| matches!(cmd, OmniCommand::CloseLinks)),
+                        links_open
+                    );
+                    assert_eq!(menu.capture.pending_id(), calibration);
+                    assert!(!menu.omni_hold(0, ActionPhase::Release, 300, 200));
+                }
             }
         }
+    }
+
+    #[test]
+    fn omni_hook_times_survive_batch_and_queued_release_precedes_deadline() {
+        let mut cx = gpui::TestAppContext::single();
+        let model = cx.new(|_| SessionModel {
+            session: empty_session(),
+            debug: DebugState::default(),
+            force_redraw: false,
+        });
+        let (hooks, hook_rx) = async_channel::unbounded();
+        let (menus, menu_rx) = async_channel::unbounded();
+        let (worker, _) = PasteWorker::start(Win32Backend, 0);
+        let epoch = Rc::new(omni::ForegroundEpoch::default());
+        let _pump =
+            cx.update(|cx| hook_pump(cx, model, hook_rx.clone(), menus, Rc::new(worker), epoch));
+        let input = |phase, at| HookEvent::Action {
+            action: Action {
+                key: ActionKey::Omni,
+                phase,
+            },
+            at,
+        };
+        let search = SearchStrings { lists: Vec::new() };
+        let templates = TemplateCache::default();
+        let gem = |_: &str| {
+            Some(item_text::ItemText {
+                class: "Active Skill Gem".into(),
+                rarity: "일반".into(),
+                name: "화염구".into(),
+                gem: Some("Fireball".into()),
+            })
+        };
+        let effect = |state: &mut MenuState| {
+            state.omni_effect(
+                0,
+                gem,
+                &search,
+                || panic!("감지 작업을 보내지 않은 누름"),
+                &templates,
+            )
+        };
+        let start = |state: &mut MenuState, press: OmniInput| {
+            let mut copy = None;
+            assert!(route_omni_press(
+                state,
+                press,
+                OmniBarriers {
+                    calibrating: false,
+                    selector_open: false,
+                    links_open: false,
+                    fallback: omni::Fallback::GuideSelect
+                },
+                &search,
+                &templates,
+                || Err("HDR".into()),
+                |command| if let OmniCommand::Copy(id) = command {
+                    copy = Some(id)
+                },
+            ));
+            assert!(state.omni_copy(copy.unwrap(), 0, Some("젬".into())));
+            assert!(matches!(effect(state), MenuEffect::None));
+        };
+        let take = |state: &MenuState, now| {
+            take_menu_input(&mut None, &menu_rx, Some(&hook_rx), || {
+                state.omni_delay(0, now, 200) == Some(0)
+            })
+        };
+        let mut state = MenuState::default();
+        hooks.try_send(input(ActionPhase::Press, 100)).unwrap();
+        hooks.try_send(input(ActionPhase::Release, 350)).unwrap();
+        cx.run_until_parked();
+        let Some(MenuInput::Omni(press)) = take(&state, 400) else {
+            panic!("누름이 전달되지 않았다")
+        };
+        start(&mut state, press);
+        let Some(MenuInput::Omni(release)) = take(&state, 400) else {
+            panic!("뗌이 기한보다 먼저여야 한다")
+        };
+        assert!(state.omni_hold(0, release.phase, release.at, 200));
+        assert!(matches!(effect(&mut state), MenuEffect::GemLinks(_)));
+
+        hooks.try_send(input(ActionPhase::Press, 1000)).unwrap();
+        cx.run_until_parked();
+        let Some(MenuInput::Omni(press)) = take(&state, 1000) else {
+            panic!("다음 누름이 전달되지 않았다")
+        };
+        start(&mut state, press);
+        hooks.try_send(input(ActionPhase::Release, 1150)).unwrap();
+        assert_eq!(state.omni_delay(0, 1250, 200), Some(0));
+        assert!(
+            take(&state, 1250).is_none(),
+            "훅 큐의 뗌을 타이머가 앞서지 않는다"
+        );
+        cx.run_until_parked();
+        let Some(MenuInput::Omni(release)) = take(&state, 1250) else {
+            panic!("이미 받은 뗌이 기한보다 먼저여야 한다")
+        };
+        assert!(state.omni_hold(0, release.phase, release.at, 200));
+        assert!(matches!(effect(&mut state), MenuEffect::GuideSelect));
+        assert!(take(&state, 1250).is_none(), "뗌이 기한을 취소한다");
     }
 
     fn capture_request(id: u64, target: &str) -> CalibrationCapture {

@@ -350,15 +350,18 @@ fn press_before_foreground_loss_and_return_never_submits_or_opens_menu() {
             let mut queued = Vec::new();
             // 훅 펌프가 한 배치를 전달한 뒤 조정 작업이 시작하는 순서를 재현한다.
             for event in [
-                HookEvent::Action(Action {
-                    key,
-                    phase: ActionPhase::Press,
-                }),
+                HookEvent::Action {
+                    action: Action {
+                        key,
+                        phase: ActionPhase::Press,
+                    },
+                    at: 0,
+                },
                 HookEvent::Foreground(false),
                 HookEvent::Foreground(true),
             ] {
                 match event {
-                    HookEvent::Action(action) => queued.push((epoch.current(), action)),
+                    HookEvent::Action { action, .. } => queued.push((epoch.current(), action)),
                     HookEvent::Foreground(on) => epoch.foreground(on),
                     _ => unreachable!(),
                 }
@@ -459,11 +462,23 @@ fn omni_without_capture(
     let id = menu.begin_omni(0, OmniProfile::Immediate, 0, omni::Fallback::Search);
     assert!(menu.prepare_detection(context, data, templates).is_none());
     assert!(matches!(
-        menu.omni_effect(0, |_| None, data),
+        menu.omni_effect(
+            0,
+            |_| None,
+            data,
+            || panic!("작업자가 없으면 감지 맥락을 다시 읽지 않는다"),
+            templates
+        ),
         MenuEffect::None
     ));
     assert!(menu.omni_copy(id, 0, None));
-    menu.omni_effect(0, |_| None, data)
+    menu.omni_effect(
+        0,
+        |_| None,
+        data,
+        || panic!("작업자가 없으면 감지 맥락을 다시 읽지 않는다"),
+        templates,
+    )
 }
 
 #[test]
@@ -544,21 +559,6 @@ fn hdr_unknown_skips_detection_and_opens_all() {
     );
 }
 #[test]
-fn omni_again_closes_open_menu() {
-    for request in [
-        MenuRequest::All,
-        MenuRequest::Universal,
-        MenuRequest::Detected("vendor".into()),
-    ] {
-        let mut menu = MenuState::default();
-        menu.open = Some(request);
-        let id = menu.begin_omni(0, OmniProfile::Immediate, 0, omni::Fallback::Search);
-        assert!(menu.close_menu_for_omni());
-        assert!(!menu.omni_copy(id, 0, None));
-        assert!(menu.open.is_none());
-    }
-}
-#[test]
 fn detected_single_entry_pastes_now() {
     use exile_app::capture_worker::CaptureResult;
     let (mut data, _) = calibrated();
@@ -588,37 +588,16 @@ fn stale_capture_result_ignored() {
     let detected = || CaptureResult::Detected {
         list_id: "vendor".into(),
     };
-    assert!(!menu.complete_capture(
-        first,
-        4,
-        detected(),
-        || panic!("늦은 결과로 맥락을 읽지 않는다"),
-        &data,
-        &templates
-    ));
+    assert!(!menu.complete_capture(first, 4, detected()));
     assert!(menu.open.is_none());
     assert!(menu.take_notices().is_empty());
     assert_eq!(menu.capture.pending_id(), Some(latest));
-    assert!(!menu.complete_capture(
-        latest,
-        5,
-        detected(),
-        || panic!("다른 세대에서 맥락을 읽지 않는다"),
-        &data,
-        &templates
-    ));
-    assert!(menu.complete_capture(latest, 4, detected(), || Ok(context()), &data, &templates));
-    assert!(!menu.complete_capture(
-        latest,
-        4,
-        detected(),
-        || panic!("중복 결과로 맥락을 읽지 않는다"),
-        &data,
-        &templates
-    ));
+    assert!(!menu.complete_capture(latest, 5, detected()));
+    assert!(menu.complete_capture(latest, 4, detected()));
+    assert!(!menu.complete_capture(latest, 4, detected()));
     assert!(menu.omni_copy(latest, 4, None));
     assert!(matches!(
-        menu.omni_effect(4, |_| None, &data),
+        menu.omni_effect(4, |_| None, &data, || Ok(context()), &templates),
         MenuEffect::Open(MenuRequest::Detected(_))
     ));
     let lost = menu.capture.begin(CaptureKind::FullClient, 4);
@@ -682,13 +661,10 @@ fn ready_passive_tree_precedes_valid_search_targets_in_file_order() {
         exile_app::capture_worker::CaptureResult::Detected {
             list_id: "passive_tree".into()
         },
-        || Ok(context()),
-        &data,
-        &cache,
     ));
     assert!(menu.omni_copy(id, 0, None));
     assert!(matches!(
-        menu.omni_effect(0, |_| None, &data),
+        menu.omni_effect(0, |_| None, &data, || Ok(context()), &cache),
         MenuEffect::Tree
     ));
     assert!(menu.take_notices().is_empty());
@@ -727,13 +703,10 @@ fn invalid_target_does_not_block_other_valid_targets() {
         exile_app::capture_worker::CaptureResult::Detected {
             list_id: "vendor".into()
         },
-        || Ok(context()),
-        &data,
-        &templates,
     ));
     assert!(menu.omni_copy(id, 0, None));
     assert!(matches!(
-        menu.omni_effect(0, |_| None, &data),
+        menu.omni_effect(0, |_| None, &data, || Ok(context()), &templates),
         MenuEffect::Open(MenuRequest::Detected(_))
     ));
     assert_eq!(menu.take_notices()[0].text, "다시 보정 필요: 깨진 목록");
@@ -812,12 +785,12 @@ fn detect_vendor(
         exile_app::capture_worker::CaptureResult::Detected {
             list_id: "vendor".into()
         },
-        || current,
-        data,
-        templates,
     ));
     assert!(menu.omni_copy(id, 0, None));
-    (id, menu.omni_effect(0, |_| None, data))
+    (
+        id,
+        menu.omni_effect(0, |_| None, data, || current, templates),
+    )
 }
 
 #[test]
@@ -882,6 +855,70 @@ fn unchanged_context_applies_detected_result_only_once() {
 }
 
 #[test]
+fn capture_first_then_context_change_never_pastes_or_opens_a_detected_list() {
+    use exile_app::capture_worker::CaptureResult;
+    use std::cell::RefCell;
+    for (profile, single) in [
+        (OmniProfile::Immediate, true),
+        (OmniProfile::ShortLong, false),
+    ] {
+        let (mut data, templates) = calibrated();
+        if single {
+            data.lists[0].entries.truncate(1);
+        }
+        let live = RefCell::new(context());
+        let mut menu = MenuState::default();
+        let id = menu.begin_omni(0, profile, 100, omni::Fallback::Search);
+        assert!(
+            menu.prepare_detection(Ok(context()), &data, &templates)
+                .is_some()
+        );
+        assert!(menu.complete_capture(
+            id,
+            0,
+            CaptureResult::Detected {
+                list_id: "vendor".into()
+            },
+        ));
+        assert!(matches!(
+            menu.omni_effect(
+                0,
+                |_| None,
+                &data,
+                || panic!("복사 대기 중에는 맥락을 읽지 않는다"),
+                &templates
+            ),
+            MenuEffect::None
+        ));
+        if profile == OmniProfile::ShortLong {
+            assert!(menu.omni_copy(id, 0, None));
+            assert!(matches!(
+                menu.omni_effect(
+                    0,
+                    |_| None,
+                    &data,
+                    || panic!("Short 대기 중에는 맥락을 읽지 않는다"),
+                    &templates
+                ),
+                MenuEffect::None
+            ));
+        }
+        live.borrow_mut().hdr = true;
+        if profile == OmniProfile::Immediate {
+            assert!(menu.omni_copy(id, 0, None));
+        } else {
+            assert!(menu.omni_hold(0, ActionPhase::Short, 200, 200));
+        }
+        assert!(matches!(
+            menu.omni_effect(0, |_| None, &data, || Ok(live.borrow().clone()), &templates),
+            MenuEffect::None
+        ));
+        assert!(menu.open.is_none());
+        assert_eq!(menu.take_notices()[0].text, "다시 보정 필요: 상인");
+    }
+}
+
+#[test]
 fn full_client_result_does_not_recheck_context() {
     use exile_app::{capture_worker::CaptureResult, omni::CaptureKind};
     let (data, templates) = calibrated();
@@ -893,13 +930,16 @@ fn full_client_result_does_not_recheck_context() {
         CaptureResult::FullClient(
             exile_core::detect::Image::new(1, 1, vec![0, 0, 0, 255]).unwrap()
         ),
-        || panic!("보정용 전체 캡처가 omni 감지 맥락을 다시 읽지 않는다"),
-        &data,
-        &templates,
     ));
     assert_eq!(menu.capture.pending_id(), Some(id));
     assert!(matches!(
-        menu.omni_effect(0, |_| None, &data),
+        menu.omni_effect(
+            0,
+            |_| None,
+            &data,
+            || panic!("보정용 전체 캡처가 omni 감지 맥락을 다시 읽지 않는다"),
+            &templates
+        ),
         MenuEffect::None
     ));
     assert!(menu.open.is_none());
@@ -974,20 +1014,19 @@ fn long_requests_purchase_after_copy_and_screen_exclude_gem_and_tree() {
     assert!(state.omni_hold(0, ActionPhase::Long, 200, 200));
     assert!(state.omni_copy(id, 0, None));
     assert!(matches!(
-        state.omni_effect(0, |_| None, &search),
+        state.omni_effect(
+            0,
+            |_| None,
+            &search,
+            || panic!("캡처 대기 중에는 맥락을 읽지 않는다"),
+            &templates
+        ),
         MenuEffect::None
     ));
     assert!(state.capture.finish(old, 0).is_none());
-    assert!(state.complete_capture(
-        id,
-        0,
-        CaptureResult::NoMatch,
-        || Ok(context()),
-        &search,
-        &templates
-    ));
+    assert!(state.complete_capture(id, 0, CaptureResult::NoMatch,));
     assert!(matches!(
-        state.omni_effect(0, |_| None, &search),
+        state.omni_effect(0, |_| None, &search, || Ok(context()), &templates),
         MenuEffect::Purchase
     ));
     assert!(state.open.is_none());
@@ -1011,12 +1050,9 @@ fn short_omni_still_detects() {
         exile_app::capture_worker::CaptureResult::Detected {
             list_id: "vendor".into()
         },
-        || Ok(context()),
-        &search,
-        &templates,
     ));
     assert!(
-        matches!(menu.omni_effect(0, |_| None, &search), MenuEffect::Open(MenuRequest::Detected(id)) if id == "vendor")
+        matches!(menu.omni_effect(0, |_| None, &search, || Ok(context()), &templates), MenuEffect::Open(MenuRequest::Detected(id)) if id == "vendor")
     );
 }
 

@@ -110,13 +110,13 @@ fn main() {
                         ),
                     }
                 }
-                HookEvent::Action(a) => {
+                HookEvent::Action { action: a, at } => {
                     totals.actions += 1;
                     *totals
                         .per_action
                         .entry(format!("{:?} {:?}", a.key, a.phase))
                         .or_insert(0) += 1;
-                    println!("act  {} {:?} {:?}", tick_ms(), a.key, a.phase);
+                    println!("act  {} {:?} {:?}", at, a.key, a.phase);
                 }
                 HookEvent::Foreground(on) => {
                     totals.foreground_changes += 1;

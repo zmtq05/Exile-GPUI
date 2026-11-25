@@ -158,16 +158,9 @@ fn round_trip_context_reuses_its_own_png() {
         assert_eq!(targets.len(), 1);
         assert_eq!(*targets[0].template, image);
         assert!(menu.omni_copy(id, 0, None));
-        assert!(menu.complete_capture(
-            id,
-            0,
-            CaptureResult::Detected { list_id: entry.id },
-            || Ok(entry.context),
-            &search,
-            &cache,
-        ));
+        assert!(menu.complete_capture(id, 0, CaptureResult::Detected { list_id: entry.id },));
         assert!(matches!(
-            menu.omni_effect(0, |_| None, &search),
+            menu.omni_effect(0, |_| None, &search, || Ok(entry.context), &cache),
             MenuEffect::Notice(_)
         ));
         assert!(menu.take_notices().is_empty());
@@ -184,7 +177,13 @@ fn round_trip_context_reuses_its_own_png() {
     );
     assert!(menu.omni_copy(id, 0, None));
     assert!(matches!(
-        menu.omni_effect(0, |_| None, &search),
+        menu.omni_effect(
+            0,
+            |_| None,
+            &search,
+            || panic!("캡처가 없으면 맥락을 다시 읽지 않는다"),
+            &cache
+        ),
         MenuEffect::Open(_)
     ));
 
@@ -194,20 +193,19 @@ fn round_trip_context_reuses_its_own_png() {
         menu.prepare_detection(Ok(base.context.clone()), &search, &cache)
             .is_some()
     );
-    assert!(menu.complete_capture(
-        id,
-        0,
-        CaptureResult::Detected { list_id: base.id },
-        || Ok(CaptureContext {
-            hdr: true,
-            ..base.context
-        }),
-        &search,
-        &cache,
-    ));
+    assert!(menu.complete_capture(id, 0, CaptureResult::Detected { list_id: base.id },));
     assert!(menu.omni_copy(id, 0, None));
     assert!(matches!(
-        menu.omni_effect(0, |_| None, &search),
+        menu.omni_effect(
+            0,
+            |_| None,
+            &search,
+            || Ok(CaptureContext {
+                hdr: true,
+                ..base.context
+            }),
+            &cache
+        ),
         MenuEffect::None
     ));
     assert!(menu.take_notices().is_empty());

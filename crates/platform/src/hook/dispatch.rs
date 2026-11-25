@@ -15,8 +15,15 @@ const MODIFIER_SETS: u8 = 16;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HookEvent {
-    Action(Action),
-    AcquireDigit { row: u8, generation: u64 },
+    /// 키의 Win32 타임스탬프, 또는 훅이 길게 누름을 판정한 시각.
+    Action {
+        action: Action,
+        at: u32,
+    },
+    AcquireDigit {
+        row: u8,
+        generation: u64,
+    },
     Foreground(bool),
     Record(InputRecord),
     Mouse(MouseEvent),

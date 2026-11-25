@@ -468,7 +468,13 @@ fn omni_press(
     let id = menu.begin_omni(0, OmniProfile::Immediate, 0, Fallback::Search);
     assert!(menu.prepare_detection(context, search, templates).is_none());
     assert!(menu.omni_copy(id, 0, None));
-    menu.omni_effect(0, |_| None, search)
+    menu.omni_effect(
+        0,
+        |_| None,
+        search,
+        || panic!("캡처가 없으면 맥락을 다시 읽지 않는다"),
+        templates,
+    )
 }
 
 fn template_for(id: &str, context: CaptureContext) -> exile_app::omni::TemplateCache {
@@ -555,8 +561,8 @@ fn completed_detection_records_the_list_name_or_the_capture_error() {
                 .is_some()
         );
         assert!(menu.omni_copy(id, 0, None));
-        assert!(menu.complete_capture(id, 0, result, || Ok(context(false)), &search, &templates));
-        menu.omni_effect(0, |_| None, &search);
+        assert!(menu.complete_capture(id, 0, result));
+        menu.omni_effect(0, |_| None, &search, || Ok(context(false)), &templates);
         menu.take_detect_outcome()
     };
     assert_eq!(
@@ -597,12 +603,9 @@ fn result_for_a_changed_screen_is_not_recorded_as_a_detection() {
         CaptureResult::Detected {
             list_id: "vendor".into()
         },
-        || Ok(context(true)),
-        &search,
-        &templates,
     ));
     assert!(menu.omni_copy(id, 0, None));
-    menu.omni_effect(0, |_| None, &search);
+    menu.omni_effect(0, |_| None, &search, || Ok(context(true)), &templates);
     assert_eq!(menu.last_context, Some(context(true)));
     assert_eq!(
         menu.take_detect_outcome(),
@@ -616,16 +619,15 @@ fn result_for_a_changed_screen_is_not_recorded_as_a_detection() {
         menu.prepare_detection(Ok(context(false)), &search, &templates)
             .is_some()
     );
-    assert!(menu.complete_capture(
-        id,
-        0,
-        CaptureResult::NoMatch,
-        || Ok(context(true)),
-        &search,
-        &TemplateCache::default(),
-    ));
+    assert!(menu.complete_capture(id, 0, CaptureResult::NoMatch,));
     assert!(menu.omni_copy(id, 0, None));
-    menu.omni_effect(0, |_| None, &search);
+    menu.omni_effect(
+        0,
+        |_| None,
+        &search,
+        || Ok(context(true)),
+        &TemplateCache::default(),
+    );
     assert_eq!(menu.take_detect_outcome(), None);
     assert_eq!(menu.last_context, Some(context(true)));
 }
