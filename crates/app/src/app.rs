@@ -2081,6 +2081,7 @@ fn start(
         let mut tree = TreeOverlay::new(move |data| {
             let _ = tree_tx.try_send(MenuInput::TreeLoaded(data));
         });
+        let mut detection_ticket = None;
         let mut ready_menu = None;
         let omni_long_ms = settings.timing.omni_long_press_ms;
         let app_file = dirs.state.join("app.json");
@@ -2329,14 +2330,13 @@ fn start(
                     app_state.guide_fade = GuideFadeWatch::default();
                     worker.set_foreground(false);
                     worker.set_target(None);
-                    if pending_calibration.is_some() {
-                        windows.notices.push(UiNotice::new(
-                            "capture-error",
-                            "화면 캡처 실패: 게임 연결이 끊겼습니다",
-                            NoticeLevel::Error,
-                        ));
+                    if let Some(notice) = menu_state.disconnect(
+                        &mut paste_state,
+                        foreground_epoch.current(),
+                        pending_calibration.is_some(),
+                    ) {
+                        windows.notices.push(notice);
                     }
-                    menu_state.invalidate(&mut paste_state);
                     capture_rx = None;
                     pending_calibration = None;
                     calibration_context = None;
@@ -2785,12 +2785,17 @@ fn start(
                         continue;
                     }
                     MenuInput::Hook {
-                        event: HookEvent::Mouse(MouseEvent::Button { button, down }),
+                        event:
+                            HookEvent::Mouse(MouseEvent::Button {
+                                button,
+                                down,
+                                point,
+                            }),
                         generation,
                     } => {
                         if foreground_epoch.accepts(generation)
                             && let Some(current) = attached.as_ref().filter(|a| a.in_foreground())
-                            && let Some(rect) = tree.button(button, down, current.rect)
+                            && let Some(rect) = tree.button(button, down, point, current.rect)
                         {
                             let active_slot = model.read_with(cx, |m, _| m.session.active_slot());
                             placement_save = app_state.save_tree_rect(
@@ -2844,6 +2849,7 @@ fn start(
                                         targets,
                                         client_size,
                                     } => {
+                                        detection_ticket = hook.map(HookHandle::mode_ticket);
                                         current.capture.as_ref().expect("캡처 작업자").submit(
                                             id,
                                             CaptureJob::Detect {
@@ -2978,6 +2984,7 @@ fn start(
                                 if let Some(hook) =
                                     attached.as_ref().and_then(|a| a.hook.as_deref())
                                 {
+                                    tree.close(cx, Some(hook));
                                     hook.set_mode(Mode::Wheel);
                                 } else {
                                     paste_state.clear();
@@ -3319,9 +3326,16 @@ fn start(
                     }
                     _ => continue,
                 };
+                if matches!(effect, MenuEffect::Tree)
+                    && detection_ticket != hook.map(HookHandle::mode_ticket)
+                {
+                    continue;
+                }
+                if effect.closes_tree() {
+                    tree.close(cx, hook);
+                }
                 match effect {
                     MenuEffect::Open(request) => {
-                        tree.close(cx, hook);
                         let current = attached.as_ref().expect("연결");
                         let context = if request == omni::MenuRequest::CalibrationTargets {
                             refresh_targets = false;
@@ -3382,14 +3396,12 @@ fn start(
                         }
                     }
                     MenuEffect::GuideSelect => {
-                        tree.close(cx, hook);
                         slots.borrow_mut().open(&mut menu_state, &mut paste_state)
                     }
                     MenuEffect::Tree => {
                         menu_state.open = None;
                         paste_state.clear();
                         paste_state.popup = None;
-                        tree.close(cx, hook);
                         reset_wheel(hook);
                         if std::mem::replace(&mut shown[2], false) {
                             window::hide(menu_hwnd);
@@ -3405,7 +3417,8 @@ fn start(
                         }
                         if let Some(target) = attached.as_ref().and_then(|a| {
                             a.tree_target(&app_state.saved.value, foreground_epoch.current())
-                        }) && let Err(notice) = tree.open(cx, &model, &target)
+                        }) && let Some(ticket) = detection_ticket.take()
+                            && let Err(notice) = tree.open(cx, &model, &target, ticket)
                         {
                             windows.notices.push(notice);
                         }
@@ -3598,7 +3611,11 @@ fn start(
             if tree.active() {
                 if let Some(target) = attached
                     .as_ref()
-                    .filter(|_| foreground)
+                    .filter(|a| {
+                        foreground
+                            && (!tree.displayed()
+                                || a.hook.as_ref().is_some_and(|h| h.mode() == Mode::Tree))
+                    })
                     .and_then(|a| a.tree_target(&app_state.saved.value, foreground_epoch.current()))
                 {
                     tree_shown = tree.sync(&target);
@@ -5207,6 +5224,25 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn disconnect_reports_live_detection_once_but_not_after_foreground_loss() {
+        let mut state = MenuState::default();
+        let mut paste = PasteState::default();
+        let ctx = exile_core::detect::CaptureContext {
+            client_size: (800, 600),
+            scale: 1.,
+            hdr: false,
+            method: CaptureMethod::GraphicsCapture,
+        };
+        state
+            .capture
+            .begin(omni::CaptureKind::Detect(ctx.clone()), 9);
+        assert!(state.disconnect(&mut paste, 9, false).is_some());
+        assert!(state.disconnect(&mut paste, 9, false).is_none());
+        state.capture.begin(omni::CaptureKind::Detect(ctx), 9);
+        assert!(state.disconnect(&mut paste, 10, false).is_none());
     }
 
     #[test]

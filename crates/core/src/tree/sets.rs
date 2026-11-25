@@ -27,9 +27,12 @@ pub fn diff(prev: Option<&TreeSpec>, cur: &TreeSpec, data: &TreeData) -> TreeDif
 }
 
 /// 각 전직 단계의 첫 스펙을 바로 앞 단계와 비교한다.
-pub fn ascendancy_views(specs: &[&TreeSpec], data: &TreeData) -> [Option<TreeDiff>; 4] {
+pub fn ascendancy_views<'a>(
+    specs: impl IntoIterator<Item = &'a TreeSpec>,
+    data: &TreeData,
+) -> [Option<TreeDiff>; 4] {
     let mut first_by_lab = [None; 4];
-    for &spec in specs {
+    for spec in specs {
         if let n @ 1..=4 = lab(spec, data) {
             first_by_lab[n as usize - 1].get_or_insert(spec);
         }

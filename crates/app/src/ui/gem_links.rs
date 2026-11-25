@@ -2,7 +2,11 @@
 use std::{cell::Cell, rc::Rc};
 
 use exile_core::{
-    datapack::DataPack, gem_links::LinkGroup, geometry::PhysicalRect, guide::SpanKind, ids::GemId,
+    datapack::DataPack,
+    gem_links::LinkGroup,
+    geometry::{PhysicalRect, physical_height_ceil},
+    guide::SpanKind,
+    ids::GemId,
 };
 use exile_platform::{
     Hwnd,
@@ -126,7 +130,7 @@ impl Render for GemLinksView {
             .flex_col()
             .overflow_hidden()
             .on_children_prepainted(move |bounds, _, _| {
-                measured.set((f32::from(bounds[0].size.height) * scale).ceil() as u32);
+                measured.set(physical_height_ceil(bounds[0].size.height.into(), scale));
             })
             .child(panel)
     }

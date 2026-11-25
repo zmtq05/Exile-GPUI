@@ -91,6 +91,28 @@ fn universal_single_entry_pastes_now() {
         matches!(press(&mut MenuState::default(), ActionKey::Universal, &search(&["a"])), MenuEffect::PasteNow { list_id, entry_index: 0 } if list_id == "universal")
     );
 }
+
+#[test]
+fn single_scrollable_universal_entry_releases_tree_before_wheel() {
+    let mut data = search(&["a"]);
+    data.lists[0].entries[0].body = EntryBody::Strings(vec!["a".into(), "b".into()]);
+    let effect = press(&mut MenuState::default(), ActionKey::Universal, &data);
+    assert!(effect.closes_tree());
+    let MenuEffect::PasteNow {
+        list_id,
+        entry_index,
+    } = effect
+    else {
+        panic!()
+    };
+    let mut paste = PasteState::default();
+    let request = paste.pick(&data, &list_id, entry_index).unwrap().unwrap();
+    paste.outcome(PasteOutcome::Done {
+        id: request.id,
+        restored: true,
+    });
+    assert_eq!(paste.step(false).unwrap().unwrap().text, "b");
+}
 #[test]
 fn universal_single_disabled_entry_notifies() {
     assert!(matches!(
@@ -669,6 +691,45 @@ fn ready_passive_tree_precedes_valid_search_targets_in_file_order() {
     ));
     assert!(menu.take_notices().is_empty());
 }
+
+#[test]
+fn invalidated_town_long_tree_never_becomes_purchase() {
+    let (data, mut entries) = calibrated_templates();
+    entries.insert("passive_tree".into(), entries["vendor"].clone());
+    let templates = omni::cache_templates(entries);
+    for current in [
+        Ok(exile_core::detect::CaptureContext {
+            hdr: true,
+            ..context()
+        }),
+        Err("맥락 없음".into()),
+    ] {
+        let mut menu = MenuState::default();
+        let id = menu.begin_omni(0, OmniProfile::ShortLong, 0, omni::Fallback::Search);
+        assert!(
+            menu.prepare_detection(Ok(context()), &data, &templates)
+                .is_some()
+        );
+        assert!(menu.complete_capture(
+            id,
+            0,
+            exile_app::capture_worker::CaptureResult::Detected {
+                list_id: "passive_tree".into()
+            }
+        ));
+        assert!(menu.omni_hold(0, ActionPhase::Long, 200, 200));
+        assert!(menu.omni_copy(id, 0, None));
+        assert!(matches!(
+            menu.omni_effect(0, |_| None, &data, || current, &templates),
+            MenuEffect::None
+        ));
+        assert!(menu.open.is_none() && menu.take_notices().is_empty());
+        assert!(matches!(
+            menu.omni_effect(0, |_| None, &data, || panic!("종료된 요청"), &templates),
+            MenuEffect::None
+        ));
+    }
+}
 #[test]
 fn detected_menu_has_only_its_items_and_no_header_or_calibrate() {
     let (mut data, _) = calibrated();
@@ -813,31 +874,18 @@ fn hdr_changed_after_request_discards_detected_result() {
         assert!(matches!(effect, MenuEffect::None));
         assert!(menu.open.is_none());
         assert_eq!(menu.capture.pending_id(), None);
-        assert_eq!(
-            menu.take_notices()
-                .into_iter()
-                .map(|n| n.text)
-                .collect::<Vec<_>>(),
-            ["다시 보정 필요: 상인"]
-        );
+        assert!(menu.take_notices().is_empty());
     }
 }
 
 #[test]
-fn hdr_query_failure_after_request_opens_manual_menu_without_pasting() {
+fn hdr_query_failure_after_request_ends_without_notice_or_menu() {
     let (mut data, templates) = calibrated();
     data.lists[0].entries.truncate(1);
     let mut menu = MenuState::default();
     let (_, effect) = detect_vendor(&mut menu, &data, &templates, Err("HDR 조회 실패".into()));
-    assert!(matches!(effect, MenuEffect::Open(MenuRequest::All)));
-    assert_eq!(menu.open, Some(MenuRequest::All));
-    assert_eq!(
-        menu.take_notices()
-            .into_iter()
-            .map(|n| n.text)
-            .collect::<Vec<_>>(),
-        ["HDR 상태를 확인하지 못해 화면 감지를 건너뜁니다"]
-    );
+    assert!(matches!(effect, MenuEffect::None));
+    assert!(menu.open.is_none() && menu.take_notices().is_empty());
 }
 
 #[test]
@@ -914,7 +962,7 @@ fn capture_first_then_context_change_never_pastes_or_opens_a_detected_list() {
             MenuEffect::None
         ));
         assert!(menu.open.is_none());
-        assert_eq!(menu.take_notices()[0].text, "다시 보정 필요: 상인");
+        assert!(menu.take_notices().is_empty());
     }
 }
 
@@ -968,13 +1016,7 @@ fn size_scale_and_method_changes_after_request_discard_detected_result() {
         let (_, effect) = detect_vendor(&mut menu, &data, &templates, Ok(current));
         assert!(matches!(effect, MenuEffect::None));
         assert!(menu.open.is_none());
-        assert_eq!(
-            menu.take_notices()
-                .into_iter()
-                .map(|n| n.text)
-                .collect::<Vec<_>>(),
-            ["다시 보정 필요: 상인"]
-        );
+        assert!(menu.take_notices().is_empty());
     }
 }
 

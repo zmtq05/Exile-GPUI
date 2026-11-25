@@ -51,7 +51,7 @@ pub fn links_for(
             }
             let ids = enabled
                 .clone()
-                .map(|entry| entry.gem.as_ref())
+                .map(|entry| entry.gem.as_ref().ok_or(entry.name_spec.as_str()))
                 .collect::<Vec<_>>();
             if seen.insert((group.label.as_str(), ids)) {
                 links.push(LinkGroup {

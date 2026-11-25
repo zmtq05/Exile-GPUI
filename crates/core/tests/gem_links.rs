@@ -108,6 +108,31 @@ fn identical_groups_across_sets_are_listed_once() {
 }
 
 #[test]
+fn unresolved_names_distinguish_otherwise_identical_links() {
+    let mut pob = fixed_build();
+    let groups = &mut pob.skill_sets[0].groups;
+    let mut first = groups[0].clone();
+    first.gems.truncate(1);
+    first.gems.push(PobGem {
+        name_spec: "A".into(),
+        enabled: true,
+        gem: None,
+        xml_gem_id: None,
+    });
+    let mut second = first.clone();
+    second.gems[1].name_spec = "B".into();
+    *groups = vec![first.clone(), second, first];
+    let links = links_for(&pob, &selected(0), &KINETIC_BOLT.into()).unwrap();
+    assert_eq!(
+        links
+            .iter()
+            .map(|g| g.gems[1].name_spec.as_str())
+            .collect::<Vec<_>>(),
+        ["A", "B"]
+    );
+}
+
+#[test]
 fn target_flag_marks_queried_gem() {
     let links = links_for(&fixed_build(), &selected(0), &ADDED_LIGHTNING.into()).unwrap();
     assert_eq!(

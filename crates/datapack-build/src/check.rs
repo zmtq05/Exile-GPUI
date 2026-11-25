@@ -5,7 +5,7 @@
 use std::path::Path;
 
 use anyhow::{Context, bail};
-use exile_core::datapack::DataPack;
+use exile_core::datapack::{DataPack, TreeIndex};
 use exile_core::guide::{self, Guide, guide_files_in, read_guide_files};
 use exile_core::tree::{data::TreeData, version::resolve};
 use exile_core::{Diagnostic, DiagnosticKind, Severity};
@@ -54,7 +54,17 @@ pub fn read_checked(pack_dir: &Path, pack: &DataPack) -> anyhow::Result<Guide> {
     Ok(guide)
 }
 
-pub(crate) fn read_trees(pack: &DataPack) -> anyhow::Result<()> {
+pub(crate) fn read_trees(pack: &DataPack, expected: Option<&TreeIndex>) -> anyhow::Result<()> {
+    if let Some(expected) = expected {
+        anyhow::ensure!(
+            pack.tree_index.as_ref() == Some(expected),
+            "트리 인덱스가 설정된 태그와 다릅니다. `datapack-build tree`를 다시 실행하세요"
+        );
+        anyhow::ensure!(
+            pack.orbits.is_some(),
+            "데이터 팩에 트리 각도 자료가 없습니다"
+        );
+    }
     if let Some(index) = &pack.tree_index {
         for version in index.versions.keys() {
             let tree = resolve(version, pack)?;
@@ -67,7 +77,10 @@ pub(crate) fn read_trees(pack: &DataPack) -> anyhow::Result<()> {
 
 pub fn run(pack_dir: &Path) -> anyhow::Result<()> {
     let pack = DataPack::load(pack_dir)?;
-    read_trees(&pack)?;
+    let expected = (!pack.meta.tree_tags.is_empty())
+        .then(|| crate::tree::index(&pack.meta.tree_tags))
+        .transpose()?;
+    read_trees(&pack, expected.as_ref())?;
     read_checked(pack_dir, &pack)?;
     Ok(())
 }

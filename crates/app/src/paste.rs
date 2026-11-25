@@ -70,13 +70,19 @@ pub trait PasteBackend: Send + 'static {
     /// 키 누름 직전마다 `pid`가 전경인지 확인한다. 아니면 `cancel`을 켜고 누른 키를 뗀 뒤 false.
     fn send(&mut self, steps: &[Step], cancel: &AtomicBool, pid: u32) -> bool;
     fn sleep_ms(&mut self, ms: u32);
+    fn now(&self) -> Instant {
+        Instant::now()
+    }
     fn restore_if_unchanged(&mut self, saved: &Self::Saved, ours: &str) -> Result<bool, String>;
     /// 키 누름 직전에도 게임 전경과 저장 당시 번호를 확인한다.
     /// C 누름을 송신했다면 이후 취소나 키 뗌 실패에도 true로 알린다.
     fn send_copy(&mut self, steps: &[Step], cancel: &AtomicBool, pid: u32, seq: u32) -> bool;
     fn sequence(&mut self) -> u32;
-    /// 열기에 성공하면 읽지 못한 경우에도 같은 열기 구간의 번호를 반환한다.
-    fn read_text_if_public(&mut self) -> Option<(u32, Option<String>)>;
+    /// 같은 열기 구간에서 소유자를 확인하고 허용된 경우에만 읽기와 번호 확인을 한다.
+    fn read_text_if_public(
+        &mut self,
+        accept: impl FnOnce(Option<u32>) -> bool,
+    ) -> Option<(u32, Option<String>)>;
     fn restore_if_sequence(
         &mut self,
         saved: &Self::Saved,
@@ -140,8 +146,11 @@ impl PasteBackend for Win32Backend {
         clipboard::sequence()
     }
 
-    fn read_text_if_public(&mut self) -> Option<(u32, Option<String>)> {
-        clipboard::read_text_with_sequence()
+    fn read_text_if_public(
+        &mut self,
+        accept: impl FnOnce(Option<u32>) -> bool,
+    ) -> Option<(u32, Option<String>)> {
+        clipboard::read_text_with_sequence(accept)
     }
 
     fn restore_if_sequence(
@@ -410,22 +419,27 @@ fn perform_copy(
     }
 
     // C가 송신되었으면 취소되어도 게임이 남긴 클립보드는 조건부로 복원한다.
-    let deadline = Instant::now() + Duration::from_millis(u64::from(wait_ms));
+    let mut deadline = backend.now() + Duration::from_millis(u64::from(wait_ms));
     // 송신 당시 이미 완료된 복사는 대기 설정이 0이어도 즉시 관측할 수 있다.
     let mut seq = backend.sequence();
     while seq == 0 || seq == seq0 {
-        let remaining = deadline.saturating_duration_since(Instant::now());
+        let now = backend.now();
+        if cancelled() {
+            deadline = deadline.min(now + Duration::from_millis(120));
+        }
+        let remaining = deadline.saturating_duration_since(now);
         if remaining.is_zero() {
             return None;
         }
         backend.sleep_ms(remaining.as_millis().clamp(1, 5) as u32);
         seq = backend.sequence();
         // 수면 중 기한을 넘긴 경우, 새 번호가 보여도 게임 응답으로 취급하지 않는다.
-        if Instant::now() >= deadline {
+        if backend.now() >= deadline {
             return None;
         }
     }
-    let (seq, text) = backend.read_text_if_public()?;
+    let (seq, text) =
+        backend.read_text_if_public(|owner| owner.is_none_or(|owner| owner == pid))?;
     if seq == 0 || seq == seq0 {
         return None;
     }

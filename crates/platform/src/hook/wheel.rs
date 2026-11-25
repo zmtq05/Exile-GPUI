@@ -1,5 +1,6 @@
 //! 모드별 마우스 입력 판정. 콜백에서 할당하거나 기다리지 않는다.
 
+use exile_core::geometry::PhysicalPoint;
 use exile_core::input::Mode;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -10,8 +11,14 @@ pub enum MouseButton {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MouseEvent {
-    Wheel { up: bool },
-    Button { button: MouseButton, down: bool },
+    Wheel {
+        up: bool,
+    },
+    Button {
+        button: MouseButton,
+        down: bool,
+        point: PhysicalPoint,
+    },
 }
 
 /// 막은 버튼의 뗌은 모드와 게임 전경이 바뀌어도 이 훅에서 처리한다.
@@ -30,6 +37,7 @@ impl TreeMouse {
         button: MouseButton,
         down: bool,
         tree_foreground: bool,
+        point: PhysicalPoint,
     ) -> (bool, Option<MouseEvent>) {
         let bit = match button {
             MouseButton::Right => 1,
@@ -47,7 +55,14 @@ impl TreeMouse {
             }
             self.blocked &= !bit;
         }
-        (true, Some(MouseEvent::Button { button, down }))
+        (
+            true,
+            Some(MouseEvent::Button {
+                button,
+                down,
+                point,
+            }),
+        )
     }
 }
 

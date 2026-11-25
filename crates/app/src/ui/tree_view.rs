@@ -223,6 +223,12 @@ fn selected_tree(session: &Session, stage: Option<u32>) -> Result<(StagePair, Tr
     let pair = pair(stage.unwrap_or(state.tree_stage), &state.tree_selection)
         .ok_or_else(|| tree_notice("선택한 트리가 없습니다"))?;
     let tref = resolve(&pob.specs[pair.cur].tree_version, session.pack()).map_err(tree_notice)?;
+    if pair
+        .prev
+        .is_some_and(|prev| pob.specs[prev].tree_version != pob.specs[pair.cur].tree_version)
+    {
+        return Err(tree_notice("이전 트리 스펙의 버전이 현재와 다릅니다"));
+    }
     if session.pack().orbits.is_none() {
         return Err(tree_notice("데이터 팩에 트리 각도 자료가 없습니다"));
     }
@@ -243,6 +249,7 @@ struct StageDiagram {
 
 struct TreeView {
     data: Arc<TreeData>,
+    cur: usize,
     stage: StageDiagram,
     ascendancy: [Option<Rc<Diagram>>; 4],
     held: Vec<TreeScreen>,
@@ -252,7 +259,8 @@ impl TreeView {
     fn new(session: &Session, pair: StagePair, data: Arc<TreeData>) -> Self {
         Self {
             stage: Self::stage(session, pair, &data),
-            ascendancy: Self::ascendancy(session, &data),
+            cur: pair.cur,
+            ascendancy: Self::ascendancy(session, pair.cur, &data),
             data,
             held: Vec::new(),
         }
@@ -260,8 +268,12 @@ impl TreeView {
 
     fn set_stage(&mut self, session: &Session, pair: StagePair, data: Arc<TreeData>) {
         self.stage = Self::stage(session, pair, &data);
-        if !Arc::ptr_eq(&self.data, &data) {
-            self.ascendancy = Self::ascendancy(session, &data);
+        let specs = &session.active_pob().expect("검사한 PoB").specs;
+        let old = std::mem::replace(&mut self.cur, pair.cur);
+        if !Arc::ptr_eq(&self.data, &data)
+            || specs[old].tree_version != specs[pair.cur].tree_version
+        {
+            self.ascendancy = Self::ascendancy(session, pair.cur, &data);
             self.held.retain(|screen| match *screen {
                 TreeScreen::Ascendancy(n) => self.ascendancy[usize::from(n - 1)].is_some(),
                 _ => true,
@@ -294,15 +306,11 @@ impl TreeView {
         }
     }
 
-    fn ascendancy(session: &Session, data: &TreeData) -> [Option<Rc<Diagram>>; 4] {
-        let specs: Vec<_> = session
-            .active_pob()
-            .expect("검사한 PoB")
-            .specs
-            .iter()
-            .collect();
+    fn ascendancy(session: &Session, cur: usize, data: &TreeData) -> [Option<Rc<Diagram>>; 4] {
+        let specs = &session.active_pob().expect("검사한 PoB").specs;
+        let version = &specs[cur].tree_version;
         let orbits = session.pack().orbits.as_ref().expect("검사한 각도 자료");
-        ascendancy_views(&specs, data)
+        ascendancy_views(specs.iter().filter(|s| &s.tree_version == version), data)
             .map(|view| view.map(|sets| Rc::new(Diagram::new(&sets, data, orbits))))
     }
 
@@ -380,8 +388,22 @@ impl Render for TreeView {
     }
 }
 
+pub(crate) trait TreeInput {
+    fn ticket(&self) -> u64;
+    fn enter(&self, ticket: u64) -> bool;
+}
+
+impl TreeInput for HookHandle {
+    fn ticket(&self) -> u64 {
+        self.mode_ticket()
+    }
+    fn enter(&self, ticket: u64) -> bool {
+        self.enter_tree(ticket)
+    }
+}
+
 pub(crate) struct TreeTarget<'a> {
-    pub hook: &'a HookHandle,
+    pub hook: &'a dyn TreeInput,
     pub pid: u32,
     pub client: PhysicalRect,
     pub scale: f32,
@@ -393,6 +415,37 @@ struct Drag {
     start: PhysicalPoint,
     rect: PhysicalRect,
     next: Instant,
+}
+
+impl Drag {
+    fn button(
+        active: &mut Option<Self>,
+        rect: PhysicalRect,
+        button: MouseButton,
+        down: bool,
+        point: PhysicalPoint,
+        client: PhysicalRect,
+    ) -> Option<PhysicalRect> {
+        match (button, down) {
+            (MouseButton::Right, true) => {
+                *active = Some(Self {
+                    start: point,
+                    rect,
+                    next: Instant::now() + Duration::from_millis(16),
+                });
+                None
+            }
+            (MouseButton::Right, false) => {
+                let drag = active.take()?;
+                Some(tree_drag_rect(client, drag.rect, drag.start, point))
+            }
+            (MouseButton::Middle, true) => {
+                *active = None;
+                Some(tree_rect(client, None))
+            }
+            (MouseButton::Middle, false) => None,
+        }
+    }
 }
 
 struct TreeWindow {
@@ -410,6 +463,7 @@ impl TreeWindow {
         cx: &mut AsyncApp,
         view: TreeView,
         target: &TreeTarget<'_>,
+        ticket: u64,
     ) -> anyhow::Result<Option<Self>> {
         let rect = tree_rect(target.client, target.saved);
         let (handle, hwnd) =
@@ -420,12 +474,16 @@ impl TreeWindow {
         }
         window::place(hwnd, rect);
         window::flush_deferred();
-        if game::foreground_pid() != Some(target.pid) {
+        if game::foreground_pid() != Some(target.pid) || target.hook.ticket() != ticket {
             close_overlay(cx, &handle, Some(hwnd));
             return Ok(None);
         }
         window::show(hwnd);
-        target.hook.set_mode(Mode::Tree);
+        if !target.hook.enter(ticket) {
+            window::hide(hwnd);
+            close_overlay(cx, &handle, Some(hwnd));
+            return Ok(None);
+        }
         Ok(Some(Self {
             handle,
             hwnd,
@@ -470,36 +528,6 @@ impl TreeWindow {
         false
     }
 
-    fn button(
-        &mut self,
-        button: MouseButton,
-        down: bool,
-        client: PhysicalRect,
-    ) -> Option<PhysicalRect> {
-        match (button, down) {
-            (MouseButton::Right, true) => {
-                self.drag = cursor_physical().map(|start| Drag {
-                    start,
-                    rect: self.rect,
-                    next: Instant::now() + Duration::from_millis(16),
-                });
-                None
-            }
-            (MouseButton::Right, false) => {
-                let drag = self.drag.take()?;
-                Some(cursor_physical().map_or_else(
-                    || tree_rect(client, Some(self.rect)),
-                    |cursor| tree_drag_rect(client, drag.rect, drag.start, cursor),
-                ))
-            }
-            (MouseButton::Middle, true) => {
-                self.drag = None;
-                Some(tree_rect(client, None))
-            }
-            (MouseButton::Middle, false) => None,
-        }
-    }
-
     fn close(self, cx: &mut AsyncApp) {
         if self.visible {
             window::hide(self.hwnd);
@@ -512,6 +540,7 @@ struct PendingTree {
     stage: Option<u32>,
     pair: StagePair,
     generation: u64,
+    ticket: u64,
 }
 
 /// 한 창과 요청 하나를 전경 작업과 함께 소유한다.
@@ -536,13 +565,18 @@ impl TreeOverlay {
         self.window.is_some() || self.pending.is_some()
     }
 
+    pub(crate) fn displayed(&self) -> bool {
+        self.window.is_some()
+    }
+
     pub(crate) fn open(
         &mut self,
         cx: &mut AsyncApp,
         model: &Entity<SessionModel>,
         target: &TreeTarget<'_>,
+        ticket: u64,
     ) -> Result<(), UiNotice> {
-        self.request(cx, model, None, target)
+        self.request(cx, model, None, target, ticket)
     }
 
     fn request(
@@ -551,17 +585,23 @@ impl TreeOverlay {
         model: &Entity<SessionModel>,
         stage: Option<u32>,
         target: &TreeTarget<'_>,
+        ticket: u64,
     ) -> Result<(), UiNotice> {
+        if target.hook.ticket() != ticket {
+            return Ok(());
+        }
         let (pair, tref) = model.read_with(cx, |m, _| selected_tree(&m.session, stage))?;
+        let request = PendingTree {
+            stage,
+            pair,
+            generation: target.generation,
+            ticket,
+        };
         if let Some(data) = self.cache.get_or_load(&tref, cx) {
             self.pending = None;
-            self.apply(cx, model, stage, pair, data, target)
+            self.apply(cx, model, request, data, target)
         } else {
-            self.pending = Some(PendingTree {
-                stage,
-                pair,
-                generation: target.generation,
-            });
+            self.pending = Some(request);
             Ok(())
         }
     }
@@ -576,7 +616,7 @@ impl TreeOverlay {
         if !self
             .pending
             .as_ref()
-            .is_some_and(|p| p.generation == target.generation)
+            .is_some_and(|p| p.generation == target.generation && p.ticket == target.hook.ticket())
         {
             self.cancel_load();
             return Ok(());
@@ -584,19 +624,24 @@ impl TreeOverlay {
         let Some(data) = self.cache.finish(loaded) else {
             return Ok(());
         };
-        let PendingTree { stage, pair, .. } = self.pending.take().expect("기다리는 트리 요청");
-        self.apply(cx, model, stage, pair, data.map_err(tree_notice)?, target)
+        let request = self.pending.take().expect("기다리는 트리 요청");
+        self.apply(cx, model, request, data.map_err(tree_notice)?, target)
     }
 
     fn apply(
         &mut self,
         cx: &mut AsyncApp,
         model: &Entity<SessionModel>,
-        stage: Option<u32>,
-        pair: StagePair,
+        request: PendingTree,
         data: Arc<TreeData>,
         target: &TreeTarget<'_>,
     ) -> Result<(), UiNotice> {
+        let PendingTree {
+            stage,
+            pair,
+            ticket,
+            ..
+        } = request;
         if let Some(stage) = stage {
             let Some(window) = &self.window else {
                 return Ok(());
@@ -616,7 +661,7 @@ impl TreeOverlay {
                 .map_err(tree_notice)?
         } else {
             let view = model.read_with(cx, |m, _| TreeView::new(&m.session, pair, data));
-            self.window = TreeWindow::open(cx, view, target).map_err(tree_notice)?;
+            self.window = TreeWindow::open(cx, view, target, ticket).map_err(tree_notice)?;
             self.raised = self.window.is_some();
             Ok(())
         }
@@ -670,7 +715,7 @@ impl TreeOverlay {
                     )
                 });
                 if let Some(stage) = stage {
-                    self.request(cx, model, Some(stage), target)?;
+                    self.request(cx, model, Some(stage), target, target.hook.ticket())?;
                 }
                 return Ok(());
             }
@@ -691,9 +736,11 @@ impl TreeOverlay {
         &mut self,
         button: MouseButton,
         down: bool,
+        point: PhysicalPoint,
         client: PhysicalRect,
     ) -> Option<PhysicalRect> {
-        self.window.as_mut()?.button(button, down, client)
+        let window = self.window.as_mut()?;
+        Drag::button(&mut window.drag, window.rect, button, down, point, client)
     }
 
     pub(crate) fn sync(&mut self, target: &TreeTarget<'_>) -> bool {
@@ -741,6 +788,184 @@ mod tests {
             mastery_effects: Default::default(),
             class_id: 0,
             ascendancy_id: 0,
+        }
+    }
+
+    fn session_for(case: &str) -> Session {
+        use exile_core::{
+            datapack::{DataPack, TreeIndex, TreeIndexEntry},
+            guide::{guide_files_in, read_guide_files},
+            pob::xml,
+        };
+        let fixtures =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
+        let mut pack = DataPack::load(&fixtures.join("datapack-mini")).unwrap();
+        pack.dir = fixtures.clone();
+        pack.tree_index = Some(TreeIndex {
+            versions: [(
+                "3_29".into(),
+                TreeIndexEntry {
+                    tag: "3.29.1".into(),
+                    file: if case == "load" {
+                        "absent.json"
+                    } else {
+                        "data-3.29.1.json"
+                    }
+                    .into(),
+                },
+            )]
+            .into(),
+        });
+        pack.orbits = (case != "orbits").then(|| Orbits {
+            o16: vec![0.; 16],
+            o40: vec![0.; 40],
+        });
+        let guide = read_guide_files(&guide_files_in(&fixtures.join("guide/valid"))).unwrap();
+        let mut bank = crate::slots::SlotBank::new(BTreeMap::new(), 1, &pack, &guide).unwrap();
+        if case != "pob" {
+            let mut pob = xml::parse_xml(
+                include_bytes!("../../../core/tests/fixtures/pob/fixed_build.xml"),
+                &pack,
+            )
+            .unwrap();
+            let mut foreign = spec(&[1, 2]);
+            foreign.tree_version = "3_29_ruthless".into();
+            pob.specs = vec![foreign, spec(&[])];
+            if case == "version" {
+                pob.specs[1].tree_version = "3_28".into();
+            }
+            let slot = bank.entries.get_mut(&1).unwrap();
+            slot.pob = Some(pob);
+            slot.state.tree_stage = 1;
+            slot.state.tree_selection = match case {
+                "selection" => vec![true],
+                "empty" => vec![false, false],
+                "mixed" => vec![true, true],
+                _ => vec![false, true],
+            };
+        }
+        Session::new(Arc::new(pack), guide, bank, &Default::default()).unwrap()
+    }
+
+    #[test]
+    fn foreign_ascendancy_candidate_does_not_activate_hold() {
+        let session = session_for("asc");
+        let (pair, _) = selected_tree(&session, None).unwrap();
+        let data = TreeData::from_json(br#"{"nodes":{"1":{"group":1,"ascendancyName":"A"},"2":{"group":1,"ascendancyName":"A"}},"groups":{"1":{"x":0,"y":0}},"constants":{"orbitRadii":[],"skillsPerOrbit":[]}}"#).unwrap();
+        let mut view = TreeView::new(&session, pair, Arc::new(data));
+        assert!(view.hold(TreeScreen::Overview, ActionPhase::Press));
+        assert!(!view.hold(TreeScreen::Ascendancy(1), ActionPhase::Press));
+        assert_eq!(view.held, [TreeScreen::Overview]);
+    }
+
+    #[test]
+    fn rejected_open_and_stale_completion_never_publish_window_or_mode() {
+        use std::cell::Cell;
+        struct Input(Cell<u64>);
+        impl TreeInput for Input {
+            fn ticket(&self) -> u64 {
+                self.0.get()
+            }
+            fn enter(&self, _: u64) -> bool {
+                panic!("거부된 요청이 모드에 진입했습니다")
+            }
+        }
+        for (case, message) in [
+            ("pob", "PoB가 없습니다"),
+            ("selection", "트리 선택이 PoB와 맞지 않습니다"),
+            ("empty", "선택한 트리가 없습니다"),
+            ("version", "트리 버전"),
+            ("orbits", "각도 자료"),
+            ("load", "트리"),
+            ("mixed", "이전 트리 스펙의 버전이 현재와 다릅니다"),
+            ("closed", ""),
+        ] {
+            let mut app = gpui::TestAppContext::single();
+            let model = app.new(|_| SessionModel {
+                session: session_for(case),
+                debug: Default::default(),
+                force_redraw: false,
+            });
+            let input = Input(Cell::new(0));
+            let target = TreeTarget {
+                hook: &input,
+                generation: 1,
+                pid: 123,
+                saved: None,
+                scale: 1.,
+                client: PhysicalRect {
+                    x: 0,
+                    y: 0,
+                    width: 800,
+                    height: 600,
+                },
+            };
+            let (tx, rx) = std::sync::mpsc::channel();
+            let mut overlay = TreeOverlay::new(move |result| tx.send(result).unwrap());
+            let mut cx = app.to_async();
+            let mut notices: Vec<_> = overlay
+                .open(&mut cx, &model, &target, 0)
+                .err()
+                .into_iter()
+                .collect();
+            if case == "closed" {
+                assert!(overlay.active());
+                input.0.set(256);
+            }
+            app.run_until_parked();
+            for loaded in rx.try_iter() {
+                notices.extend(overlay.loaded(&mut cx, &model, loaded, &target).err());
+            }
+            assert!(!overlay.active() && app.windows().is_empty(), "{case}");
+            if case == "closed" {
+                assert!(notices.is_empty());
+            } else {
+                assert_eq!(notices.len(), 1, "{case}");
+                assert!(
+                    notices[0].text.contains(message),
+                    "{case}: {:?}",
+                    notices[0]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn queued_drag_uses_button_points_not_later_cursor() {
+        let client = PhysicalRect {
+            x: 0,
+            y: 0,
+            width: 800,
+            height: 600,
+        };
+        let rect = PhysicalRect {
+            x: 100,
+            y: 100,
+            width: 320,
+            height: 320,
+        };
+        let mut drag = None;
+        for (down, x, y) in [(true, 10, 50), (false, 40, 110)] {
+            let result = Drag::button(
+                &mut drag,
+                rect,
+                MouseButton::Right,
+                down,
+                PhysicalPoint { x, y },
+                client,
+            );
+            if down {
+                assert_eq!(result, None);
+            } else {
+                assert_eq!(
+                    result,
+                    Some(PhysicalRect {
+                        x: 130,
+                        y: 160,
+                        ..rect
+                    })
+                );
+            }
         }
     }
 

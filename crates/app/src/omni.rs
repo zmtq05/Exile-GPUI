@@ -178,7 +178,6 @@ enum ScreenState {
     Captured(CaptureContext),
     NoTargets,
     HdrUnknown,
-    Changed,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -255,6 +254,15 @@ pub enum MenuEffect {
     Close,
     PasteNow { list_id: String, entry_index: usize },
     Notice(UiNotice),
+}
+
+impl MenuEffect {
+    pub fn closes_tree(&self) -> bool {
+        matches!(
+            self,
+            Self::Open(_) | Self::PasteNow { .. } | Self::GuideSelect | Self::Tree
+        )
+    }
 }
 
 /// 한 보정 대상이 현재 맥락에서 쓸 수 있는지와, 쓸 수 없다면 그 이유.
@@ -592,7 +600,7 @@ impl MenuState {
             return MenuEffect::None;
         };
         let copied_gem = Cell::new(false);
-        let mut decision = decide_by(
+        let decision = decide_by(
             &press.join,
             |text| {
                 let item = item(text);
@@ -613,32 +621,28 @@ impl MenuState {
         if !matches!(decision, Decision::Gem(_))
             && let ScreenState::Captured(request) = &press.screen
         {
-            press.screen = match current() {
-                Ok(current) => {
-                    let screen = if *request == current {
-                        ScreenState::Normal
-                    } else {
-                        press.invalid = detection_lists(search)
-                            .filter(|(id, _)| {
-                                templates.get_for(id, request).is_some()
-                                    && templates.get_for(id, &current).is_none()
-                            })
-                            .map(|(_, name)| name.to_owned())
-                            .collect();
-                        ScreenState::Changed
-                    };
-                    self.last_context = Some(current);
-                    screen
+            let live = current();
+            let valid = live.as_ref().is_ok_and(|current| current == request);
+            if let Ok(current) = live {
+                if !valid {
+                    let invalid: Vec<_> = detection_lists(search)
+                        .filter(|(id, _)| {
+                            templates.get_for(id, request).is_some()
+                                && templates.get_for(id, &current).is_none()
+                        })
+                        .map(|(_, name)| name.to_owned())
+                        .collect();
+                    if !invalid.is_empty() {
+                        self.outcome = Some(DetectOutcome::NeedsCalibration(invalid));
+                    }
                 }
-                Err(_) => ScreenState::HdrUnknown,
-            };
-            if !matches!(press.screen, ScreenState::Normal) {
-                press.join.capture = Some(CaptureResult::NoMatch);
-                decision = decide_screen(&press.join, press.fallback, |_| ());
-                if matches!(decision, Decision::Wait) {
-                    return MenuEffect::None;
-                }
+                self.last_context = Some(current);
             }
+            if !valid {
+                self.clear_omni();
+                return MenuEffect::None;
+            }
+            press.screen = ScreenState::Normal;
         }
 
         let mut press = self.omni.take().expect("판정한 omni 요청");
@@ -667,15 +671,11 @@ impl MenuState {
     ) -> MenuEffect {
         match press.screen {
             ScreenState::HdrUnknown => hdr_unknown(self),
-            ScreenState::Normal | ScreenState::NoTargets | ScreenState::Changed => {
-                let needs_calibration = !press.invalid.is_empty()
-                    && matches!(press.screen, ScreenState::NoTargets | ScreenState::Changed);
+            ScreenState::Normal | ScreenState::NoTargets => {
+                let needs_calibration =
+                    !press.invalid.is_empty() && matches!(press.screen, ScreenState::NoTargets);
                 invalid_notice(self, &press.invalid);
-                let effect = if matches!(press.screen, ScreenState::Changed) {
-                    MenuEffect::None
-                } else {
-                    capture_result(self, result, search)
-                };
+                let effect = capture_result(self, result, search);
                 if needs_calibration {
                     self.outcome = Some(DetectOutcome::NeedsCalibration(press.invalid));
                 }
@@ -707,6 +707,28 @@ impl MenuState {
         paste.view_generation = generation;
         self.invalidate(paste);
         true
+    }
+
+    pub(crate) fn disconnect(
+        &mut self,
+        paste: &mut PasteState,
+        generation: u64,
+        calibrating: bool,
+    ) -> Option<UiNotice> {
+        let live =
+            self.capture.pending.as_ref().is_some_and(|(_, kind, g)| {
+                *g == generation && matches!(kind, CaptureKind::Detect(_))
+            }) || self.omni.as_ref().is_some_and(|p| {
+                p.join.generation == generation && matches!(p.screen, ScreenState::Captured(_))
+            });
+        self.invalidate(paste);
+        (calibrating || live).then(|| {
+            UiNotice::new(
+                "capture-error",
+                "화면 캡처 실패: 게임 연결이 끊겼습니다",
+                NoticeLevel::Error,
+            )
+        })
     }
 
     pub(crate) fn invalidate(&mut self, paste: &mut PasteState) {

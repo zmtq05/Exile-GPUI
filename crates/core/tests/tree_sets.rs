@@ -72,11 +72,10 @@ fn main_view_matches_expected() {
 #[test]
 fn ascendancy_views_match_expected() {
     let pob = fixed_pob();
-    let specs: Vec<_> = pob.specs.iter().collect();
-    assert_eq!(specs.len(), 9);
+    assert_eq!(pob.specs.len(), 9);
     let mut expected = expected().ascendancy_views;
     assert_eq!(
-        ascendancy_views(&specs, &data()),
+        ascendancy_views(&pob.specs, &data()),
         ["1", "2", "3", "4"].map(|key| expected.remove(key).map(|d| d.with_missing(0)))
     );
     assert!(expected.is_empty());
@@ -150,6 +149,6 @@ fn lab_counts_start_but_not_free_choices_or_bloodlines() {
     .unwrap();
     let spec = spec(1..=8);
     assert_eq!(lab(&spec, &data), 1);
-    let [first, ..] = ascendancy_views(&[&spec], &data);
+    let [first, ..] = ascendancy_views([&spec], &data);
     assert_eq!(first.unwrap().add, BTreeSet::from([1, 2, 3, 4, 5]));
 }

@@ -201,7 +201,7 @@ fn copy_restore_skips_new_user_content() {
     let (saved, saved_seq) = Saved::capture_with_sequence().unwrap();
     assert_eq!(saved_seq, sequence());
     write_public("게임 복사 내용");
-    let (copied, text) = read_text_with_sequence().unwrap();
+    let (copied, text) = read_text_with_sequence(|_| true).unwrap();
     assert_eq!(text.as_deref(), Some("게임 복사 내용"));
     write_public("새 사용자 내용");
     assert_eq!(
@@ -217,7 +217,7 @@ fn copy_restore_empties_instead_of_republishing_private_content() {
         let _open = Clipboard::open();
         put(format("ExcludeClipboardContentFromMonitorProcessing"), &[1]);
     }
-    let (private_seq, text) = read_text_with_sequence().unwrap();
+    let (private_seq, text) = read_text_with_sequence(|_| true).unwrap();
     assert!(text.is_none());
     assert_eq!(private_seq, sequence());
     let saved = Saved::capture().unwrap();

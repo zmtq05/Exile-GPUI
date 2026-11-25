@@ -14,6 +14,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 use std::thread::JoinHandle;
 
+use exile_core::geometry::PhysicalPoint;
 use exile_core::input::{ActionKey, ActionPhase, Bindings, Mode, OmniProfile};
 use exile_core::settings::Timing;
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
@@ -144,6 +145,7 @@ struct State {
     controls: Arc<Controls>,
     seen_wheel_epoch: u32,
     mouse_hook: Option<HHOOK>,
+    unhook_mouse: fn(HHOOK),
     tree_mouse: TreeMouse,
     wheel: Option<WheelGate>,
     wheel_token: u64,
@@ -246,6 +248,26 @@ impl HookHandle {
         load_mode(&self.controls.mode)
     }
 
+    pub fn mode_ticket(&self) -> u64 {
+        self.controls.mode.load(Ordering::Acquire)
+    }
+
+    /// 기본 모드에서 감지한 뒤 종료 키나 다른 모드 전환이 없을 때만 진입한다.
+    pub fn enter_tree(&self, ticket: u64) -> bool {
+        let next = next_token(ticket, Mode::Tree);
+        if mode_from_token(ticket) != Mode::Default
+            || self
+                .controls
+                .mode
+                .compare_exchange(ticket, next, Ordering::AcqRel, Ordering::Acquire)
+                .is_err()
+        {
+            return false;
+        }
+        self.post(WM_SET_MODE, WPARAM(next as usize));
+        true
+    }
+
     /// 다음 새 omni 누름부터 적용한다. 이미 눌린 키의 판정은 바꾸지 않는다.
     pub fn set_omni_profile(&self, profile: OmniProfile) {
         self.controls
@@ -331,6 +353,7 @@ fn run(
         controls,
         seen_wheel_epoch: 0,
         mouse_hook: None,
+        unhook_mouse,
         tree_mouse: TreeMouse::default(),
         wheel: None,
         wheel_token: 0,
@@ -407,7 +430,7 @@ fn run(
                 let _ = UnhookWindowsHookEx(hook);
             }
             if let Some(hook) = s.mouse_hook.take() {
-                let _ = UnhookWindowsHookEx(hook);
+                (s.unhook_mouse)(hook);
             }
             if !s.win_event.is_invalid() {
                 let _ = UnhookWinEvent(s.win_event);
@@ -488,12 +511,16 @@ fn publish_mouse_state(s: &State) {
     s.stats.mouse_state.store(bits, Ordering::Release);
 }
 
+fn unhook_mouse(hook: HHOOK) {
+    // SAFETY: 이 스레드가 설치한 훅을 한 번만 해제한다.
+    let _ = unsafe { UnhookWindowsHookEx(hook) };
+}
+
 fn remove_mouse_hook(s: &mut State) {
     if !s.tree_mouse.needs_hook(Mode::Default)
         && let Some(hook) = s.mouse_hook.take()
     {
-        // SAFETY: 우리가 건 훅이며 막힌 마우스 버튼은 없다.
-        let _ = unsafe { UnhookWindowsHookEx(hook) };
+        (s.unhook_mouse)(hook);
     }
     publish_mouse_state(s);
 }
@@ -599,9 +626,15 @@ fn handle_mouse(wparam: WPARAM, lparam: LPARAM) -> bool {
             WM_MBUTTONUP => Some((MouseButton::Middle, false)),
             _ => None,
         } {
-            let (blocked, event) =
-                s.tree_mouse
-                    .on_button(button, down, mode == Mode::Tree && s.game_foreground);
+            let (blocked, event) = s.tree_mouse.on_button(
+                button,
+                down,
+                mode == Mode::Tree && s.game_foreground,
+                PhysicalPoint {
+                    x: mouse.pt.x,
+                    y: mouse.pt.y,
+                },
+            );
             if blocked {
                 consumed = true;
                 s.stats.last_event_ms.store(tick_ms(), Ordering::Relaxed);
@@ -719,6 +752,23 @@ fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut State)) ->
         else {
             return false;
         };
+        if mode == Mode::Default
+            && state.game_foreground
+            && event.pressed
+            && !verdict.consume
+            && state.dispatcher.tree_close_key(event.index)
+        {
+            // 게임으로 통과하는 종료 키도 아직 표시되지 않은 트리의 진입 표를 만료시킨다.
+            if let Err(newer) = state.controls.mode.compare_exchange(
+                token,
+                next_token(token, Mode::Default),
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) && mode_from_token(newer) == Mode::Tree
+            {
+                end_mode(state, newer);
+            }
+        }
         if let Some((row, generation)) = verdict.acquire_digit {
             emit(
                 &state.tx,
@@ -957,6 +1007,7 @@ mod tests {
                 seen_wheel_epoch: 0,
                 wheel_token: Mode::Wheel as u64,
                 mouse_hook: None,
+                unhook_mouse,
                 tree_mouse: TreeMouse::default(),
                 wheel: Some(WheelGate::new(300, now)),
                 wheel_throttle_ms: 300,
@@ -1165,6 +1216,18 @@ mod tests {
     }
 
     #[test]
+    fn default_tree_close_gestures_expire_the_pending_open_ticket() {
+        for key in [0x01, 0x19] {
+            let (controls, _) = short_long_keyboard();
+            let ticket = controls.mode.load(Ordering::Acquire);
+            assert!(!key_input(key, true, 100));
+            assert_ne!(controls.mode.load(Ordering::Acquire), ticket);
+            assert_eq!(load_mode(&controls.mode), Mode::Default);
+            assert!(!key_input(key, false, 101));
+        }
+    }
+
+    #[test]
     fn tree_mode_ends_on_esc_passed_to_game() {
         for index in [0x01, 0x19] {
             let (controls, rx) = tree_keyboard();
@@ -1244,8 +1307,23 @@ mod tests {
     #[test]
     fn right_button_blocked_regardless_of_cursor_and_paired() {
         let (controls, rx) = tree_keyboard();
+        use std::cell::Cell;
+        thread_local! { static REMOVED: Cell<u32> = const { Cell::new(0) }; }
+        with_state(|s| {
+            s.mouse_hook = Some(HHOOK(std::ptr::dangling_mut()));
+            s.unhook_mouse = |_| REMOVED.with(|count| count.set(count.get() + 1));
+        });
         assert!(mouse_input(WM_RBUTTONDOWN, -1000, 2000));
-        assert_eq!(rx.try_recv(), Ok(button_event(MouseButton::Right, true)));
+        assert_eq!(
+            rx.try_recv(),
+            Ok(HookEvent::Mouse(MouseEvent::Button {
+                button: MouseButton::Right,
+                down: true,
+                point: PhysicalPoint { x: -1000, y: 2000 }
+            }))
+        );
+        assert!(mouse_input(WM_MBUTTONDOWN, 0, 0));
+        assert_eq!(rx.try_recv(), Ok(button_event(MouseButton::Middle, true)));
         with_state(|s| set_foreground(s, false));
         assert_eq!(load_mode(&controls.mode), Mode::Default);
         assert_eq!(rx.try_recv(), Ok(HookEvent::ModeEnded(Mode::Tree)));
@@ -1253,7 +1331,10 @@ mod tests {
         with_state(|s| assert!(s.tree_mouse.needs_hook(Mode::Default)));
         assert!(mouse_input(WM_RBUTTONUP, 0, 0));
         assert_eq!(rx.try_recv(), Ok(button_event(MouseButton::Right, false)));
-        with_state(|s| assert!(!s.tree_mouse.needs_hook(Mode::Default)));
+        REMOVED.with(|count| assert_eq!(count.get(), 0));
+        assert!(mouse_input(WM_MBUTTONUP, 0, 0));
+        assert_eq!(rx.try_recv(), Ok(button_event(MouseButton::Middle, false)));
+        REMOVED.with(|count| assert_eq!(count.get(), 1));
         assert!(!mouse_input(WM_RBUTTONDOWN, 0, 0));
         assert!(!mouse_input(WM_RBUTTONUP, 0, 0));
         assert!(rx.try_recv().is_err());
@@ -1272,7 +1353,11 @@ mod tests {
     }
 
     fn button_event(button: MouseButton, down: bool) -> HookEvent {
-        HookEvent::Mouse(MouseEvent::Button { button, down })
+        HookEvent::Mouse(MouseEvent::Button {
+            button,
+            down,
+            point: PhysicalPoint { x: 0, y: 0 },
+        })
     }
 
     #[test]
@@ -1290,16 +1375,35 @@ mod tests {
     fn tree_mouse_keeps_hook_until_both_blocked_buttons_are_up() {
         let mut mouse = TreeMouse::default();
         let (right, middle) = (MouseButton::Right, MouseButton::Middle);
-        let edge = |button, down| (true, Some(MouseEvent::Button { button, down }));
+        let point = PhysicalPoint { x: 1, y: 2 };
+        let edge = |button, down| {
+            (
+                true,
+                Some(MouseEvent::Button {
+                    button,
+                    down,
+                    point,
+                }),
+            )
+        };
         assert!(mouse.needs_hook(Mode::Tree));
-        assert_eq!(mouse.on_button(right, true, true), edge(right, true));
-        assert_eq!(mouse.on_button(middle, true, true), edge(middle, true));
+        assert_eq!(mouse.on_button(right, true, true, point), edge(right, true));
+        assert_eq!(
+            mouse.on_button(middle, true, true, point),
+            edge(middle, true)
+        );
         assert!(mouse.needs_hook(Mode::Default));
-        assert_eq!(mouse.on_button(right, true, false), (true, None));
-        assert_eq!(mouse.on_button(right, false, false), edge(right, false));
+        assert_eq!(mouse.on_button(right, true, false, point), (true, None));
+        assert_eq!(
+            mouse.on_button(right, false, false, point),
+            edge(right, false)
+        );
         assert!(mouse.needs_hook(Mode::Default));
-        assert_eq!(mouse.on_button(right, true, false), (false, None));
-        assert_eq!(mouse.on_button(middle, false, false), edge(middle, false));
+        assert_eq!(mouse.on_button(right, true, false, point), (false, None));
+        assert_eq!(
+            mouse.on_button(middle, false, false, point),
+            edge(middle, false)
+        );
         assert!(!mouse.needs_hook(Mode::Default));
     }
 

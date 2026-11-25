@@ -43,7 +43,8 @@ use windows::Win32::System::Memory::{
 };
 use windows::Win32::System::Ole::{CF_DIBV5, CF_UNICODETEXT};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DestroyWindow, HWND_MESSAGE, WINDOW_EX_STYLE, WINDOW_STYLE,
+    CreateWindowExW, DestroyWindow, GetWindowThreadProcessId, HWND_MESSAGE, WINDOW_EX_STYLE,
+    WINDOW_STYLE,
 };
 use windows::core::{Owned, w};
 
@@ -295,8 +296,20 @@ pub fn read_text() -> Option<String> {
 }
 
 /// 읽기와 같은 열기 구간에서 읽은 (또는 개인정보로 건너뛴) 내용의 번호를 기록한다.
-pub fn read_text_with_sequence() -> Option<(u32, Option<String>)> {
+pub fn read_text_with_sequence(
+    accept: impl FnOnce(Option<u32>) -> bool,
+) -> Option<(u32, Option<String>)> {
     let _open = Clipboard::open().ok()?;
+    // SAFETY: 클립보드를 연 동안 소유 창을 조회한다. 창은 있지만 PID 조회 실패면
+    // 0을 넘겨 소유 창 자체가 없는 경우와 구분한다.
+    let owner = unsafe { GetClipboardOwner() }.ok().map(|hwnd| {
+        let mut pid = 0;
+        unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+        pid
+    });
+    if !accept(owner) {
+        return None;
+    }
     let text = read_open_text();
     // 지연 게시 형식은 내용을 가져올 때 번호가 바뀔 수 있다.
     Some((sequence(), text))

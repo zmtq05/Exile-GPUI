@@ -423,11 +423,7 @@ fn build(
     let json = serde_json::to_string_pretty(&meta)? + "\n";
     fs::write(output.join("meta.json"), json)?;
     let pack = DataPack::load(output)?;
-    ensure!(
-        pack.tree_index == tree_index,
-        "트리 인덱스가 설정된 태그와 다릅니다. `datapack-build tree`를 다시 실행하세요"
-    );
-    crate::check::read_trees(&pack)?;
+    crate::check::read_trees(&pack, tree_index.as_ref())?;
     crate::check::read_checked(output, &pack)?;
     files.insert("meta.json".into(), output.join("meta.json"));
     let mut zip = zip::ZipWriter::new(fs::File::create(zip_path)?);

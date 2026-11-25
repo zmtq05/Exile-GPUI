@@ -313,6 +313,27 @@ fn check_rejects_broken_tree_file() {
 }
 
 #[test]
+fn check_requires_declared_index_entries_and_orbits() {
+    let repo = Repo::new();
+    let folder = repo.run().unwrap();
+    for (file, replacement) in [
+        ("index.json", None),
+        ("index.json", Some("{}")),
+        ("orbits.json", None),
+    ] {
+        let path = folder.join("tree").join(file);
+        let original = fs::read(&path).unwrap();
+        if let Some(text) = replacement {
+            fs::write(&path, text).unwrap();
+        } else {
+            fs::remove_file(&path).unwrap();
+        }
+        assert!(check::run(&folder).is_err(), "{file} {replacement:?}");
+        fs::write(path, original).unwrap();
+    }
+}
+
+#[test]
 fn all_staged_assets_reach_pack_zip_and_meta() {
     use std::io::Read;
 

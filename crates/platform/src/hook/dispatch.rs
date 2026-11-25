@@ -194,6 +194,12 @@ impl Dispatcher {
         bits
     }
 
+    pub(super) fn tree_close_key(&self, index: u16) -> bool {
+        self.tables[Mode::Tree as usize]
+            .get(index, self.modifier_bits())
+            .is_some_and(|b| b.action == ActionKey::TreeClose)
+    }
+
     fn machine(&mut self, key: ActionKey) -> Option<&mut KeyMachine> {
         if key == ActionKey::Omni {
             return Some(&mut self.omni_machine);
