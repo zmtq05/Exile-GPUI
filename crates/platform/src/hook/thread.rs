@@ -498,19 +498,23 @@ fn remove_mouse_hook(s: &mut State) {
     publish_mouse_state(s);
 }
 
-fn install_mouse_hook(s: &mut State) {
+fn install_mouse_hook(s: &mut State, token: u64) {
     // SAFETY: 콜백은 훅 스레드의 메시지 루프에서 실행한다.
     let result = unsafe { GetModuleHandleW(None) }.and_then(|module| unsafe {
         SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_proc), Some(HINSTANCE(module.0)), 0)
     });
-    finish_mouse_install(s, result);
+    finish_mouse_install(s, token, result);
 }
 
-fn finish_mouse_install(s: &mut State, result: windows::core::Result<HHOOK>) {
+fn finish_mouse_install(s: &mut State, token: u64, result: windows::core::Result<HHOOK>) {
     match result {
         Ok(hook) => s.mouse_hook = Some(hook),
         Err(e) => {
             log::warn!("마우스 훅 설치 실패: {e}");
+            if mode_from_token(token) == Mode::Tree {
+                end_mode(s, token);
+                return;
+            }
         }
     }
     publish_mouse_state(s);
@@ -542,7 +546,7 @@ fn sync_mode_at(s: &mut State, now: u32) {
     if !s.tree_mouse.needs_hook(mode) {
         remove_mouse_hook(s);
     } else if s.mouse_hook.is_none() {
-        install_mouse_hook(s);
+        install_mouse_hook(s, token);
     } else {
         publish_mouse_state(s);
     }
@@ -856,8 +860,9 @@ fn reinstall(s: &mut State, modifier_sides: impl FnOnce() -> [u8; 4]) {
             log::warn!("키 훅 설치 실패: {e}");
         }
     }
-    if load_mode(&s.controls.mode) == Mode::Wheel && s.mouse_hook.is_none() {
-        install_mouse_hook(s);
+    let token = s.controls.mode.load(Ordering::Acquire);
+    if mode_from_token(token) == Mode::Wheel && s.mouse_hook.is_none() {
+        install_mouse_hook(s, token);
     }
 }
 
@@ -952,17 +957,45 @@ mod tests {
         )
     }
 
+    fn mouse_install_error() -> windows::core::Error {
+        windows::core::Error::from_hresult(windows::core::HRESULT(0x80070005u32 as i32))
+    }
+
     #[test]
     fn mouse_install_failure_leaves_keyboard_status_alone() {
-        let (mut state, _) = wheel_state();
-        finish_mouse_install(
-            &mut state,
-            Err(windows::core::Error::from_hresult(windows::core::HRESULT(
-                0x80070005u32 as i32,
-            ))),
-        );
+        let (mut state, rx) = wheel_state();
+        let token = state.observe_mode();
+        finish_mouse_install(&mut state, token, Err(mouse_install_error()));
         assert_eq!(snapshot(&state.stats).last_install_error, None);
         assert!(!snapshot(&state.stats).mouse_hook_installed);
+        assert_eq!(load_mode(&state.controls.mode), Mode::Wheel);
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn tree_mouse_install_failure_ends_mode_before_next_key() {
+        let (controls, rx) = tree_keyboard();
+        with_state(|s| {
+            let token = s.observe_mode();
+            finish_mouse_install(s, token, Err(mouse_install_error()));
+        });
+        assert_eq!(load_mode(&controls.mode), Mode::Default);
+        assert_eq!(rx.try_recv(), Ok(HookEvent::ModeEnded(Mode::Tree)));
+        assert!(!key_input(0x10, true, 100));
+        assert!(!key_input(0x10, false, 101));
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn stale_tree_mouse_install_failure_does_not_end_new_entry() {
+        let (controls, rx) = tree_keyboard();
+        with_state(|s| {
+            let token = s.observe_mode();
+            let next = store_mode(&controls.mode, Mode::Tree);
+            finish_mouse_install(s, token, Err(mouse_install_error()));
+            assert_eq!(controls.mode.load(Ordering::Acquire), next);
+        });
+        assert!(rx.try_recv().is_err());
     }
 
     fn key_input(index: u16, pressed: bool, time: u32) -> bool {
@@ -1002,6 +1035,41 @@ mod tests {
         let (controls, rx) = short_long_keyboard();
         store_mode(&controls.mode, Mode::Tree);
         (controls, rx)
+    }
+
+    #[test]
+    fn tree_ascendancy_takes_precedence_over_active_acquire_digits() {
+        let (controls, rx) = tree_keyboard();
+        controls.publish_digits(5, 73);
+        for row in 1..=4 {
+            let scan = u16::from(row) + 1;
+            assert!(key_input(scan, true, 100));
+            expect_action(&rx, ActionKey::TreeAscendancy(row), ActionPhase::Press);
+            assert!(key_input(scan, false, 101));
+            expect_action(&rx, ActionKey::TreeAscendancy(row), ActionPhase::Release);
+        }
+        assert!(key_input(6, true, 102));
+        assert_eq!(
+            rx.try_recv(),
+            Ok(HookEvent::AcquireDigit {
+                row: 5,
+                generation: 73
+            })
+        );
+        assert!(key_input(6, false, 103));
+        assert!(rx.try_recv().is_err());
+
+        store_mode(&controls.mode, Mode::Default);
+        assert!(key_input(2, true, 104));
+        assert_eq!(
+            rx.try_recv(),
+            Ok(HookEvent::AcquireDigit {
+                row: 1,
+                generation: 73
+            })
+        );
+        assert!(key_input(2, false, 105));
+        assert!(rx.try_recv().is_err());
     }
 
     #[test]

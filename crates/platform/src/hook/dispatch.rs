@@ -316,13 +316,21 @@ impl Dispatcher {
         } else {
             self.modifier_bits()
         };
-        if modifiers == 0 && (2..2 + u16::from(self.acquire_digits.0)).contains(&ev.index) {
+        let binding = self.tables[mode as usize].get(ev.index, modifiers);
+        // 트리의 전직 숫자만 획득함 팝업보다 먼저 처리한다.
+        if modifiers == 0
+            && (2..2 + u16::from(self.acquire_digits.0)).contains(&ev.index)
+            && !matches!(
+                binding.map(|b| b.action),
+                Some(ActionKey::TreeAscendancy(_))
+            )
+        {
             self.blocked[slot] = true;
             let mut verdict = Self::verdict(ev, true, None)?;
             verdict.acquire_digit = Some((ev.index as u8 - 1, self.acquire_digits.1));
             return Some(verdict);
         }
-        let Some(mut binding) = self.tables[mode as usize].get(ev.index, modifiers) else {
+        let Some(mut binding) = binding else {
             self.passed[slot] = true;
             return Self::verdict(ev, false, None);
         };
