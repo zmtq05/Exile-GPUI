@@ -6,6 +6,7 @@
 //! 이미 게시한 텍스트는 취소되어도 마지막 송신 뒤 120ms를 기다려 조건부 복원한다.
 //! 게시 후 쓰기 마무리가 실패해도 송신만 건너뛰고 대기와 조건부 복원을 수행한다.
 //! 텍스트 게시 전 실패는 platform이 같은 열기 구간에서 저장 내용을 되돌린 뒤 실패로 알린다.
+//! 복사는 읽기 구간에서 확인한 번호가 그대로일 때만 저장 내용을 복원한다.
 //! 개인정보 판정과 원문 일치 비교는 platform에 맡기며 로그에는 label과 결과 종류만 남긴다.
 
 use std::sync::{
@@ -14,7 +15,7 @@ use std::sync::{
     mpsc,
 };
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use exile_core::search_strings::{Cursor, Entry, TooLong};
 use exile_platform::{
@@ -34,6 +35,7 @@ pub enum PasteOutcome {
     ModifiersHeld { id: u64 },
     Cancelled { id: u64 },
     Failed { id: u64, error: String },
+    Copied { id: u64, text: Option<String> },
 }
 
 impl PasteOutcome {
@@ -42,7 +44,8 @@ impl PasteOutcome {
             Self::Done { id, .. }
             | Self::ModifiersHeld { id }
             | Self::Cancelled { id }
-            | Self::Failed { id, .. } => *id,
+            | Self::Failed { id, .. }
+            | Self::Copied { id, .. } => *id,
         }
     }
 }
@@ -66,6 +69,16 @@ pub trait PasteBackend: Send + 'static {
     fn send(&mut self, steps: &[Step], cancel: &AtomicBool, pid: u32) -> bool;
     fn sleep_ms(&mut self, ms: u32);
     fn restore_if_unchanged(&mut self, saved: &Self::Saved, ours: &str) -> Result<bool, String>;
+    /// C 누름을 송신했다면 이후 취소나 키 뗌 실패에도 true로 알린다.
+    fn send_copy(&mut self, steps: &[Step], cancel: &AtomicBool, pid: u32) -> bool;
+    fn sequence(&mut self) -> u32;
+    /// 열기에 성공하면 읽지 못한 경우에도 같은 열기 구간의 번호를 반환한다.
+    fn read_text_if_public(&mut self) -> Option<(u32, Option<String>)>;
+    fn restore_if_sequence(
+        &mut self,
+        saved: &Self::Saved,
+        seq: u32,
+    ) -> Result<clipboard::Restore, String>;
 }
 
 pub struct Win32Backend;
@@ -108,6 +121,27 @@ impl PasteBackend for Win32Backend {
             .map(|result| result == clipboard::Restore::Restored)
             .map_err(|error| error.to_string())
     }
+
+    fn send_copy(&mut self, steps: &[Step], cancel: &AtomicBool, pid: u32) -> bool {
+        let _timer = clipboard::FineTimer::begin();
+        send::run_copy(steps, cancel, || owns_foreground(pid))
+    }
+
+    fn sequence(&mut self) -> u32 {
+        clipboard::sequence()
+    }
+
+    fn read_text_if_public(&mut self) -> Option<(u32, Option<String>)> {
+        clipboard::read_text_with_sequence()
+    }
+
+    fn restore_if_sequence(
+        &mut self,
+        saved: &Self::Saved,
+        seq: u32,
+    ) -> Result<clipboard::Restore, String> {
+        clipboard::restore_if_sequence(saved, seq).map_err(|error| error.to_string())
+    }
 }
 
 fn owns_foreground(pid: u32) -> bool {
@@ -125,8 +159,13 @@ struct Shared {
     state: Mutex<State>,
 }
 
+enum Request {
+    Paste(PasteRequest),
+    Copy { id: u64, wait_ms: u32 },
+}
+
 struct Queued {
-    request: PasteRequest,
+    request: Request,
     generation: u64,
     foreground: bool,
     target: Option<u32>,
@@ -160,7 +199,8 @@ impl PasteWorker {
         let (done, outcomes) = async_channel::unbounded();
         let worker_shared = Arc::clone(&shared);
         let worker = thread::spawn(move || {
-            let steps = send::paste_steps(paste_delay_ms);
+            let paste_steps = send::paste_steps(paste_delay_ms);
+            let copy_steps = send::copy_steps();
             while let Ok(Message::Request(queued)) = requests.recv() {
                 // 등록과 전경 상실을 같은 잠금으로 직렬화하여 취소 신호 유실을 막는다.
                 let cancel = Arc::new(AtomicBool::new(false));
@@ -175,20 +215,30 @@ impl PasteWorker {
                     }
                     state.active = Some(Arc::clone(&cancel));
                 }
-                let mut outcome = perform(
-                    &mut backend,
-                    &queued.request,
-                    queued.target,
-                    &steps,
-                    &cancel,
-                );
+                let mut outcome = match &queued.request {
+                    Request::Paste(request) => {
+                        perform(&mut backend, request, queued.target, &paste_steps, &cancel)
+                    }
+                    Request::Copy { id, wait_ms } => PasteOutcome::Copied {
+                        id: *id,
+                        text: perform_copy(
+                            &mut backend,
+                            queued.target,
+                            &copy_steps,
+                            *wait_ms,
+                            &cancel,
+                        ),
+                    },
+                };
                 {
                     let mut state = worker_shared.state.lock().expect("paste state poisoned");
                     // 완료와 전경 상실의 경계도 같은 잠금에서 결정한다.
                     if cancel.load(Ordering::SeqCst) {
-                        outcome = PasteOutcome::Cancelled {
-                            id: queued.request.id,
-                        };
+                        if let PasteOutcome::Copied { text, .. } = &mut outcome {
+                            *text = None;
+                        } else {
+                            outcome = PasteOutcome::Cancelled { id: outcome.id() };
+                        }
                     }
                     state.active = None;
                 }
@@ -197,8 +247,14 @@ impl PasteWorker {
                     PasteOutcome::ModifiersHeld { .. } => "ModifiersHeld",
                     PasteOutcome::Cancelled { .. } => "Cancelled",
                     PasteOutcome::Failed { .. } => "Failed",
+                    PasteOutcome::Copied { .. } => "Copied",
                 };
-                log::info!("붙여넣기 label={} outcome={kind}", queued.request.label);
+                match &queued.request {
+                    Request::Paste(request) => {
+                        log::info!("붙여넣기 label={} outcome={kind}", request.label);
+                    }
+                    Request::Copy { .. } => log::info!("복사 outcome={kind}"),
+                }
                 // 수신자가 닫혀도 대기 중인 요청의 처리와 복원은 계속한다.
                 let _ = done.send_blocking(outcome);
             }
@@ -214,9 +270,20 @@ impl PasteWorker {
     }
 
     pub fn submit(&self, req: PasteRequest) {
+        self.enqueue(Request::Paste(req));
+    }
+
+    pub fn copy(&self, id: u64, copy_wait_ms: u32) {
+        self.enqueue(Request::Copy {
+            id,
+            wait_ms: copy_wait_ms,
+        });
+    }
+
+    fn enqueue(&self, request: Request) {
         let state = self.shared.state.lock().expect("paste state poisoned");
         let queued = Queued {
-            request: req,
+            request,
             generation: self.shared.generation.load(Ordering::SeqCst),
             foreground: state.foreground,
             target: state.target,
@@ -314,6 +381,48 @@ fn perform(
         },
         Ok(restored) => PasteOutcome::Done { id, restored },
     }
+}
+
+fn perform_copy(
+    backend: &mut impl PasteBackend,
+    target: Option<u32>,
+    steps: &[Step],
+    wait_ms: u32,
+    cancel: &AtomicBool,
+) -> Option<String> {
+    let cancelled = || cancel.load(Ordering::SeqCst);
+    if cancelled() || !backend.wait_modifiers_released(500) || cancelled() {
+        return None;
+    }
+    let saved = backend.save().ok()?;
+    let seq0 = backend.sequence();
+    let pid = target.filter(|&pid| !cancelled() && backend.game_foreground(pid))?;
+    if seq0 == 0 || !backend.send_copy(steps, cancel, pid) {
+        return None;
+    }
+
+    // C가 송신되었으면 취소되어도 게임이 남긴 클립보드는 조건부로 복원한다.
+    let started = Instant::now();
+    let timeout = Duration::from_millis(u64::from(wait_ms));
+    loop {
+        let seq = backend.sequence();
+        if seq != 0 && seq != seq0 {
+            break;
+        }
+        let remaining = timeout.saturating_sub(started.elapsed());
+        if remaining.is_zero() {
+            return None;
+        }
+        backend.sleep_ms(remaining.as_millis().clamp(1, 5) as u32);
+    }
+    let (seq, text) = backend.read_text_if_public()?;
+    if seq == 0 || seq == seq0 {
+        return None;
+    }
+    if backend.restore_if_sequence(&saved, seq).is_err() {
+        log::warn!("복사 클립보드를 복원하지 못했습니다");
+    }
+    text
 }
 
 pub struct PasteSelection {

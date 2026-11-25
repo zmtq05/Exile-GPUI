@@ -18,7 +18,7 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-//! 텍스트와 DIBV5만 저장하고, 우리 텍스트가 남아 있을 때만 복원한다.
+//! 텍스트와 DIBV5만 저장하고, 확인한 쓰기가 여전히 남아 있을 때만 복원한다.
 //!
 //! 저장 전 개인정보 표시를 먼저 확인하며 표시가 있으면 원문을 읽지 않는다.
 //! 개인정보 Saved의 조건부 복원은 비우기만 한다. 파일 목록과 HTML 등은 보존하지 않는다.
@@ -280,6 +280,18 @@ pub fn sequence() -> u32 {
 /// 외부 개인정보는 읽지 않는다. 이전 내용 보존에는 `Saved::capture`를 쓴다.
 pub fn read_text() -> Option<String> {
     let _open = Clipboard::open().ok()?;
+    read_open_text()
+}
+
+/// 읽기와 같은 열기 구간에서 읽은 (또는 개인정보로 건너뛴) 내용의 번호를 기록한다.
+pub fn read_text_with_sequence() -> Option<(u32, Option<String>)> {
+    let _open = Clipboard::open().ok()?;
+    let text = read_open_text();
+    // 지연 게시 형식은 내용을 가져올 때 번호가 바뀔 수 있다.
+    Some((sequence(), text))
+}
+
+fn read_open_text() -> Option<String> {
     if !may_read_current().ok()? {
         return None;
     }
@@ -291,7 +303,7 @@ pub fn read_text() -> Option<String> {
 /// 원문이 같아도 쓰기 번호와 식별 표시가 우리 것이 아니면 읽거나 복원하지 않는다.
 /// 게시 마무리 실패로 쓰기 번호를 모르면 개인정보 제외 표시를 유지한 채 복원을 건너뛴다.
 pub fn restore_if_unchanged(saved: &Saved, ours: &str) -> Result<Restore, ClipboardError> {
-    let _open = Clipboard::open()?;
+    let open = Clipboard::open()?;
     if !is_our_current_write()? || !may_read_current()? {
         return Ok(Restore::Skipped);
     }
@@ -307,6 +319,29 @@ pub fn restore_if_unchanged(saved: &Saved, ours: &str) -> Result<Restore, Clipbo
         return Ok(Restore::Skipped);
     }
     drop(current);
+    restore_saved(&open, saved)
+}
+
+/// 클립보드를 열고 번호를 비교한 뒤, 같은 열기 구간에서 지원하는 저장 내용을 복원한다.
+/// 호출자가 본 내용이 바뀌었거나 번호가 없으면 현재 내용은 건드리지 않는다.
+pub fn restore_if_sequence(saved: &Saved, seq: u32) -> Result<Restore, ClipboardError> {
+    let open = Clipboard::open()?;
+    restore_when_current(sequence(), seq, || restore_saved(&open, saved))
+}
+
+fn restore_when_current(
+    current: u32,
+    expected: u32,
+    restore: impl FnOnce() -> Result<Restore, ClipboardError>,
+) -> Result<Restore, ClipboardError> {
+    if matches_write_sequence(current, expected) {
+        restore()
+    } else {
+        Ok(Restore::Skipped)
+    }
+}
+
+fn restore_saved(_open: &Clipboard, saved: &Saved) -> Result<Restore, ClipboardError> {
     // 비우기 전에 메모리를 준비하여 할당 실패로 현재 내용이 사라지지 않게 한다.
     let text = saved.text.as_deref().map(allocate).transpose()?;
     let dib = saved.dib.as_deref().map(allocate).transpose()?;
@@ -555,6 +590,26 @@ mod tests {
         assert!(!matches_write_sequence(43, 42));
         assert!(!matches_write_sequence(0, 0));
         assert!(matches_write_sequence(42, 42));
+    }
+
+    #[test]
+    fn copy_restore_only_runs_for_the_observed_sequence() {
+        for (current, expected, result) in [
+            (6, 6, Restore::Restored),
+            (7, 6, Restore::Skipped),
+            (0, 0, Restore::Skipped),
+        ] {
+            let mut restored = false;
+            assert_eq!(
+                restore_when_current(current, expected, || {
+                    restored = true;
+                    Ok(Restore::Restored)
+                })
+                .unwrap(),
+                result
+            );
+            assert_eq!(restored, result == Restore::Restored);
+        }
     }
 
     // 실제 클립보드를 열지 않고 쓰기 전 검사만 확인한다. NUL에서 끝나는 텍스트는 잘린 채 붙는다.

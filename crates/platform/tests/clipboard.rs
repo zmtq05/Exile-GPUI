@@ -1,8 +1,8 @@
 #![cfg(windows)]
 
 use exile_platform::clipboard::{
-    ClipboardError, FineTimer, Restore, Saved, read_text, restore_if_unchanged, sequence,
-    set_private_text,
+    ClipboardError, FineTimer, Restore, Saved, read_text, read_text_with_sequence,
+    restore_if_sequence, restore_if_unchanged, sequence, set_private_text,
 };
 use windows::Win32::Foundation::{
     ERROR_SUCCESS, GetLastError, HANDLE, HGLOBAL, HWND, SetLastError,
@@ -166,6 +166,8 @@ fn clipboard_contract() {
     private_clipboard_not_saved();
     set_private_text_marks_history_exclusion();
     dibv5_round_trip();
+    copy_restore_skips_new_user_content();
+    copy_restore_empties_instead_of_republishing_private_content();
     unsupported_start_is_rejected_without_changes();
 }
 fn round_trip_restores_text() {
@@ -193,6 +195,40 @@ fn restore_skipped_when_clipboard_changed() {
     );
     assert_eq!(read_text().as_deref(), Some("사용자가 바꾼 내용"));
 }
+
+fn copy_restore_skips_new_user_content() {
+    write_public("이전 내용");
+    let saved = Saved::capture().unwrap();
+    write_public("게임 복사 내용");
+    let (copied, text) = read_text_with_sequence().unwrap();
+    assert_eq!(text.as_deref(), Some("게임 복사 내용"));
+    write_public("새 사용자 내용");
+    assert_eq!(
+        restore_if_sequence(&saved, copied).unwrap(),
+        Restore::Skipped
+    );
+    assert_eq!(read_text().as_deref(), Some("새 사용자 내용"));
+}
+
+fn copy_restore_empties_instead_of_republishing_private_content() {
+    write_public("저장하지 않는 시험 내용");
+    {
+        let _open = Clipboard::open();
+        put(format("ExcludeClipboardContentFromMonitorProcessing"), &[1]);
+    }
+    let (private_seq, text) = read_text_with_sequence().unwrap();
+    assert!(text.is_none());
+    assert_eq!(private_seq, sequence());
+    let saved = Saved::capture().unwrap();
+    assert!(saved.is_private());
+    write_public("게임 복사 내용");
+    assert_eq!(
+        restore_if_sequence(&saved, sequence()).unwrap(),
+        Restore::Restored
+    );
+    assert!(read_text().is_none());
+}
+
 fn same_public_text_does_not_authorize_restore() {
     write_public("이전 내용");
     let saved = Saved::capture().unwrap();
