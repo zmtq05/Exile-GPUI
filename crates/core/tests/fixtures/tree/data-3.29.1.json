@@ -1,0 +1,7290 @@
+{
+  "groups": {
+    "50": {
+      "x": -9609.67,
+      "y": -116.185,
+      "isProxy": true,
+      "orbits": [
+        2
+      ],
+      "background": {
+        "image": "PSGroupBackground2"
+      },
+      "nodes": [
+        "36931"
+      ]
+    },
+    "57": {
+      "x": -9204.17,
+      "y": -818.535,
+      "isProxy": true,
+      "orbits": [
+        2
+      ],
+      "background": {
+        "image": "PSGroupBackground2"
+      },
+      "nodes": [
+        "14993"
+      ]
+    },
+    "58": {
+      "x": -9143.74,
+      "y": 613.015,
+      "isProxy": true,
+      "orbits": [
+        2
+      ],
+      "background": {
+        "image": "PSGroupBackground2"
+      },
+      "nodes": [
+        "24970"
+      ]
+    },
+    "70": {
+      "x": -8798.67,
+      "y": -116.185,
+      "isProxy": true,
+      "orbits": [
+        3
+      ],
+      "background": {
+        "image": "PSGroupBackground3",
+        "isHalfImage": true
+      },
+      "nodes": [
+        "49080",
+        "17219",
+        "44169"
+      ]
+    },
+    "86": {
+      "x": -8302.22,
+      "y": -2419.3,
+      "orbits": [
+        0,
+        2,
+        3
+      ],
+      "background": {
+        "image": "PSGroupBackground3",
+        "isHalfImage": true
+      },
+      "nodes": [
+        "29061",
+        "55993",
+        "41251",
+        "13164"
+      ]
+    },
+    "106": {
+      "x": -8031.67,
+      "y": -34.185,
+      "orbits": [
+        1
+      ],
+      "background": {
+        "image": "PSGroupBackground1"
+      },
+      "nodes": [
+        "26712",
+        "35288",
+        "55190"
+      ]
+    },
+    "119": {
+      "x": -7671.71,
+      "y": -3403.6,
+      "orbits": [
+        0
+      ],
+      "nodes": [
+        "26270"
+      ]
+    },
+    "120": {
+      "x": -7671.71,
+      "y": -2419.3,
+      "orbits": [
+        0
+      ],
+      "nodes": [
+        "60472"
+      ]
+    },
+    "121": {
+      "x": -7671.71,
+      "y": -1435.31,
+      "orbits": [
+        0
+      ],
+      "nodes": [
+        "23027"
+      ]
+    },
+    "122": {
+      "x": -7671.71,
+      "y": -734.625,
+      "orbits": [
+        0
+      ],
+      "nodes": [
+        "44202"
+      ]
+    },
+    "123": {
+      "x": -7671.71,
+      "y": 6.815,
+      "orbits": [
+        0
+      ],
+      "nodes": [
+        "29353"
+      ]
+    },
+    "124": {
+      "x": -7671.71,
+      "y": 156.555,
+      "orbits": [
+        4
+      ],
+      "nodes": [
+        "63282"
+      ]
+    },
+    "125": {
+      "x": -7671.71,
+      "y": 1342.17,
+      "orbits": [
+        0
+      ],
+      "nodes": [
+        "59928"
+      ]
+    },
+    "126": {
+      "x": -7671.71,
+      "y": 2423.75,
+      "orbits": [
+        0
+      ],
+      "nodes": [
+        "63723"
+      ]
+    },
+    "127": {
+      "x": -7671.71,
+      "y": 3504.75,
+      "orbits": [
+        0
+      ],
+      "nodes": [
+        "5233"
+      ]
+    },
+    "128": {
+      "x": -7670.75,
+      "y": 4000.99,
+      "orbits": [
+        0,
+        2
+      ],
+      "background": {
+        "image": "PSGroupBackground2"
+      },
+      "nodes": [
+        "16810",
+        "48813",
+        "10851",
+        "861"
+      ]
+    },
+    "148": {
+      "x": -6982.69,
+      "y": 3147.9,
+      "orbits": [
+        0,
+        2
+      ],
+      "background": {
+        "image": "PSGroupBackground2"
+      },
+      "nodes": [
+        "55676",
+        "33287"
+      ]
+    },
+    "150": {
+      "x": -6915.5,
+      "y": 1795.43,
+      "orbits": [
+        0,
+        2
+      ],
+      "background": {
+        "image": "PSGroupBackground2"
+      },
+      "nodes": [
+        "30380",
+        "53118"
+      ]
+    },
+    "151": {
+      "x": -6915.5,
+      "y": 2421.91,
+      "orbits": [
+        2
+      ],
+      "background": {
+        "image": "PSGroupBackground2"
+      },
+      "nodes": [
+        "26725",
+        "48109",
+        "37326",
+        "62429"
+      ]
+    },
+    "152": {
+      "x": -6901.83,
+      "y": -2419.3,
+      "orbits": [
+        0,
+        3
+      ],
+      "background": {
+        "image": "PSGroupBackground3",
+        "isHalfImage": true
+      },
+      "nodes": [
+        "37999",
+        "26196",
+        "11730",
+        "34173",
+        "27575",
+        "34171"
+      ]
+    },
+    "154": {
+      "x": -6820.83,
+      "y": -3264.82,
+      "orbits": [
+        0,
+        2
+      ],
+      "background": {
+        "image": "PSGroupBackground2"
+      },
+      "nodes": [
+        "46897",
+        "35958",
+        "30393"
+      ]
+    },
+    "155": {
+      "x": -6820.83,
+      "y": -1575.6,
+      "orbits": [
+        0,
+        2
+      ],
+      "background": {
+        "image": "PSGroupBackground2"
+      },
+      "nodes": [
+        "36949",
+        "6712"
+      ]
+    },
+    "159": {
+      "x": -6747.23,
+      "y": -5004.88,
+      "orbits": [
+        0
+      ],
+      "nodes": [
+        "64210"
+      ]
+    },
+    "163": {
+      "x": -6666.6,
+      "y": -4474.34,
+      "orbits": [
+        0,
+        2
+      ],
+      "background": {
+        "image": "PSGroupBackground2"
+      },
+      "nodes": [
+        "5935",
+        "32932",
+        "47197",
+        "21974",
+        "25831"
+      ]
+    },
+    "166": {
+      "x": -6469.34,
+      "y": 4904.94,
+      "orbits": [
+        0
+      ],
+      "nodes": [
+        "3644"
+      ]
+    },
+    "167": {
+      "x": -6469.34,
+      "y": 5399.76,
+      "orbits": [
+        0,
+        2
+      ],
+      "background": {
+        "image": "PSGroupBackground2"
+      },
+      "nodes": [
+        "17527",
+        "9402",
+        "44191"
+      ]
+    },
+    "169": {
+      "x": -6403.61,
+      "y": -6278.51,
+      "orbits": [
+        0
+      ],
+      "nodes": [
+        "63425"
+      ]
+    },
+    "174": {
+      "x": -6186.4,
+      "y": -4863.83,
+      "orbits": [
+        0,
+        2
+      ],
+      "background": {
+        "image": "PSGroupBackground2"
+      },
+      "nodes": [
+        "58218",
+        "5743",
+        "9386",
+        "14057"
+      ]
+    },
+    "177": {
+      "x": -6150.77,
+      "y": -6037.94,
+      "orbits": [
+        0
+      ],
+      "nodes": [
+        "7444"
+      ]
+    },
+    "186": {
+      "x": -5850.88,
+      "y": -5700.01,
+      "orbits": [
+        0,
+        2
+      ],
+      "background": {
+        "image": "PSGroupBackground2"
+      },
+      "nodes": [
+        "46842",
+        "16123",
+        "63398",
+        "36452"
+      ]
+    },
+    "189": {
+      "x": -5751.73,
+      "y": -4474.34,
+      "orbits": [
+        0,
+        2
+      ],
+      "background": {
+        "image": "PSGroupBackground2"
+      },
+      "nodes": [
+        "38921",
+        "19919",
+        "55743",
+        "6967"
+      ]
+    },
+    "190": {
+      "x": -5749.1,
+      "y": 8386.24,
+      "isProxy": true,
+      "orbits": [
+        2
+      ],
+      "background": {
+        "image": "PSGroupBackground2"
+      },
+      "nodes": [
+        "61666"
+      ]
+    },
+    "202": {
+      "x": -5519.05,
+      "y": -8281.17,
+      "isProxy": true,
+      "orbits": [
+        2
+      ],
+      "background": {
+        "image": "PSGroupBackground2"
+      },
+      "nodes": [
+        "12613"
+      ]
+    },
+    "215": {
+      "x": -5343.6,
+      "y": 9088.58,
+      "isProxy": true,
+      "orbits": [
+        2
+      ],
+      "background": {
+        "image": "PSGroupBackground2"
+      },
+      "nodes": [
+        "51198"
+      ]
+    },
+    "224": {
+      "x": -5113.54,
+      "y": -8983.51,
+      "isProxy": true,
+      "orbits": [
+        2
+      ],
+      "background": {
+        "image": "PSGroupBackground2"
+      },
+      "nodes": [
+        "16218"
+      ]
+    },
+    "226": {
+      "x": -4938.1,
+      "y": 8386.24,
+      "isProxy": true,
+      "orbits": [
+        3
+      ],
+      "background": {
+        "image": "PSGroupBackground3",
+        "isHalfImage": true
+      },
+      "nodes": [
+        "10532",
+        "23756",
+        "46519"
+      ]
+    },
+    "237": {
+      "x": -4769.38,
+      "y": -4529.03,
+      "orbits": [
+        4
+      ],
+      "nodes": [
+        "6764"
+      ]
+    },
+    "241": {
+      "x": -4708.05,
+      "y": -8281.17,
+      "isProxy": true,
+      "orbits": [
+        3
+      ],
+      "background": {
+        "image": "PSGroupBackground3",
+        "isHalfImage": true
+      },
+      "nodes": [
+        "29712",
+        "48679",
+        "9408"
+      ]
+    },
+    "243": {
+      "x": -4532.6,
+      "y": 9088.58,
+      "isProxy": true,
+      "orbits": [
+        2
+      ],
+      "background": {
+        "image": "PSGroupBackground2"
+      },
+      "nodes": [
+        "23984"
+      ]
+    },
+    "244": {
+      "x": -4483.59,
+      "y": 7763,
+      "orbits": [
+        1
+      ],
+      "background": {
+        "image": "PSGroupBackground1"
+      },
+      "nodes": [
+        "2491"
+      ]
+    },
+    "258": {
+      "x": -4395.06,
+      "y": -7575.06,
+      "orbits": [
+        1
+      ],
+      "background": {
+        "image": "PSGroupBackground1"
+      },
+      "nodes": [
+        "52502",
+        "20987",
+        "7960"
+      ]
+    },
+    "259": {
+      "x": -4390.35,
+      "y": -6640.4,
+      "orbits": [
+        0,
+        2
+      ],
+      "background": {
+        "image": "PSGroupBackground2"
+      },
+      "nodes": [
+        "45558",
+        "12246",
+        "22577",
+        "6770"
+      ]
+    },
+    "263": {
+      "x": -4302.55,
+      "y": -8983.51,
+      "isProxy": true,
+      "orbits": [
+        2
+      ],
+      "background": {
+        "image": "PSGroupBackground2"
+      },
+      "nodes": [
+        "2311"
+      ]
+    },
+    "268": {
+      "x": -4247.05,
+      "y": -7237.92,
+      "orbits": [
+        0
+      ],
+      "nodes": [
+        "36678"
+      ]
+    },
+    "299": {
+      "x": -3613,
+      "y": -4066.11,
+      "orbits": [
+        0,
+        2,
+        3
+      ],
+      "background": {
+        "image": "PSGroupBackground3",
+        "isHalfImage": true
+      },
+      "nodes": [
+        "11820"
+      ]
+    },
+    "319": {
+      "x": -3163.95,
+      "y": -6892.09,
+      "orbits": [],
+      "nodes": [
+        "63447",
+        "39841"
+      ]
+    },
+    "323": {
+      "x": -3037.77,
+      "y": -4544.11,
+      "orbits": [
+        0,
+        2
+      ],
+      "background": {
+        "image": "PSGroupBackground2"
+      },
+      "nodes": [
+        "52742"
+      ]
+    },
+    "326": {
+      "x": -2956.77,
+      "y": -5001.88,
+      "orbits": [
+        0
+      ],
+      "nodes": [
+        "46340"
+      ]
+    },
+    "331": {
+      "x": -2804.43,
+      "y": -4229.06,
+      "orbits": [
+        0
+      ],
+      "nodes": [
+        "34098"
+      ]
+    },
+    "337": {
+      "x": -2703.05,
+      "y": -6978.28,
+      "orbits": [
+        0,
+        2
+      ],
+      "background": {
+        "image": "PSGroupBackground2"
+      },
+      "nodes": [
+        "23659",
+        "33864",
+        "27307",
+        "50029"
+      ]
+    },
+    "340": {
+      "x": -2628.79,
+      "y": -3732.47,
+      "orbits": [
+        0,
+        2
+      ],
+      "background": {
+        "image": "PSGroupBackground2"
+      },
+      "nodes": [
+        "21330"
+      ]
+    },
+    "343": {
+      "x": -2562.75,
+      "y": -5615.56,
+      "orbits": [],
+      "nodes": [
+        "42760",
+        "7938"
+      ]
+    },
+    "347": {
+      "x": -2451.83,
+      "y": -4127.28,
+      "orbits": [
+        0
+      ],
+      "nodes": [
+        "60398"
+      ]
+    },
+    "350": {
+      "x": -2370.83,
+      "y": -4539.58,
+      "orbits": [
+        0,
+        2
+      ],
+      "background": {
+        "image": "PSGroupBackground2"
+      },
+      "nodes": [
+        "53802"
+      ]
+    },
+    "359": {
+      "x": -2151.7,
+      "y": -7793.46,
+      "orbits": [
+        0,
+        2
+      ],
+      "background": {
+        "image": "PSGroupBackground2"
+      },
+      "nodes": [
+        "34723",
+        "12888",
+        "16954",
+        "12783",
+        "9261"
+      ]
+    },
+    "364": {
+      "x": -2061.53,
+      "y": -3613.27,
+      "orbits": [
+        2
+      ],
+      "background": {
+        "image": "PSGroupBackground2"
+      },
+      "nodes": [
+        "7388",
+        "36634"
+      ]
+    },
+    "367": {
+      "x": -1908.32,
+      "y": -10461,
+      "orbits": [
+        0,
+        2,
+        3,
+        4
+      ],
+      "background": {
+        "image": "PSGroupBackground3",
+        "isHalfImage": true
+      },
+      "nodes": [
+        "37492",
+        "27096",
+        "62504",
+        "43242",
+        "47630",
+        "32417",
+        "6728",
+        "48124",
+        "18378"
+      ]
+    },
+    "374": {
+      "x": -1780.16,
+      "y": -4359.11,
+      "orbits": [
+        0
+      ],
+      "nodes": [
+        "31875"
+      ]
+    },
+    "379": {
+      "x": -1637.17,
+      "y": -6342.73,
+      "orbits": [
+        0,
+        2
+      ],
+      "background": {
+        "image": "PSGroupBackground2"
+      },
+      "nodes": [
+        "54657",
+        "34157",
+        "9432"
+      ]
+    },
+    "387": {
+      "x": -1378.34,
+      "y": -4501.31,
+      "orbits": [
+        0
+      ],
+      "nodes": [
+        "4397"
+      ]
+    },
+    "390": {
+      "x": -1351.78,
+      "y": -6767.07,
+      "orbits": [
+        0,
+        2
+      ],
+      "background": {
+        "image": "PSGroupBackground2"
+      },
+      "nodes": [
+        "21958",
+        "33755",
+        "14936",
+        "12125"
+      ]
+    },
+    "396": {
+      "x": -1081.71,
+      "y": -7490.3,
+      "orbits": [
+        0
+      ],
+      "nodes": [
+        "44184"
+      ]
+    },
+    "397": {
+      "x": -1072.84,
+      "y": -5361.29,
+      "orbits": [
+        0,
+        2,
+        3
+      ],
+      "background": {
+        "image": "PSGroupBackground3",
+        "isHalfImage": true
+      },
+      "nodes": [
+        "4184",
+        "44955"
+      ]
+    },
+    "398": {
+      "x": -1071.71,
+      "y": -6040.67,
+      "orbits": [
+        0
+      ],
+      "nodes": [
+        "1031"
+      ]
+    },
+    "405": {
+      "x": -812.165,
+      "y": -6767.07,
+      "orbits": [
+        0,
+        2
+      ],
+      "background": {
+        "image": "PSGroupBackground2"
+      },
+      "nodes": [
+        "24362",
+        "29781",
+        "53188"
+      ]
+    },
+    "421": {
+      "x": -482.865,
+      "y": -4439.48,
+      "orbits": [],
+      "nodes": [
+        "36542",
+        "37569"
+      ]
+    },
+    "426": {
+      "x": -140.875,
+      "y": -10537.2,
+      "orbits": [
+        0,
+        2,
+        3,
+        4
+      ],
+      "background": {
+        "image": "PSGroupBackground3",
+        "isHalfImage": true
+      },
+      "nodes": [
+        "61259",
+        "57197",
+        "58998",
+        "27038",
+        "37114",
+        "19595",
+        "54279",
+        "56461",
+        "16023"
+      ]
+    },
+    "429": {
+      "x": -4.175,
+      "y": -6767.07,
+      "orbits": [
+        2
+      ],
+      "background": {
+        "image": "PSGroupBackground2"
+      },
+      "nodes": [
+        "15117",
+        "61419",
+        "20528",
+        "56158"
+      ]
+    },
+    "431": {
+      "x": -4.055,
+      "y": -7490.3,
+      "orbits": [
+        0
+      ],
+      "nodes": [
+        "4367"
+      ]
+    },
+    "433": {
+      "x": -4.055,
+      "y": -4501.31,
+      "orbits": [
+        2,
+        4
+      ],
+      "background": {
+        "image": "PSGroupBackground2"
+      },
+      "nodes": [
+        "53493",
+        "27929",
+        "48362",
+        "27203",
+        "11420",
+        "1346",
+        "16790",
+        "21934",
+        "36774",
+        "17579",
+        "33296",
+        "11659",
+        "11128",
+        "8135"
+      ]
+    },
+    "434": {
+      "x": -4.055,
+      "y": -3179.89,
+      "orbits": [
+        0,
+        3
+      ],
+      "background": {
+        "image": "PSGroupBackground3",
+        "isHalfImage": true
+      },
+      "nodes": [
+        "57264",
+        "54447"
+      ]
+    },
+    "468": {
+      "x": 722.345,
+      "y": -8082.92,
+      "orbits": [
+        0,
+        2,
+        3
+      ],
+      "background": {
+        "image": "PSGroupBackground3",
+        "isHalfImage": true
+      },
+      "nodes": [
+        "40609",
+        "22090",
+        "5972",
+        "36412",
+        "8833",
+        "60170"
+      ]
+    },
+    "478": {
+      "x": 1063.6,
+      "y": -7490.3,
+      "orbits": [
+        0
+      ],
+      "nodes": [
+        "19501"
+      ]
+    },
+    "480": {
+      "x": 1063.6,
+      "y": -5547.36,
+      "orbits": [
+        4
+      ],
+      "nodes": [
+        "11551"
+      ]
+    },
+    "483": {
+      "x": 1146.06,
+      "y": -6404.42,
+      "orbits": [
+        0,
+        2
+      ],
+      "background": {
+        "image": "PSGroupBackground2"
+      },
+      "nodes": [
+        "63067",
+        "50472",
+        "22972"
+      ]
+    },
+    "490": {
+      "x": 1370.46,
+      "y": -4501.31,
+      "orbits": [
+        0
+      ],
+      "nodes": [
+        "8948"
+      ]
+    },
+    "496": {
+      "x": 1502.02,
+      "y": -7229.07,
+      "orbits": [
+        0,
+        2
+      ],
+      "background": {
+        "image": "PSGroupBackground2"
+      },
+      "nodes": [
+        "15167",
+        "24872",
+        "34506",
+        "26393"
+      ]
+    },
+    "518": {
+      "x": 2089.86,
+      "y": -7229.07,
+      "orbits": [
+        0,
+        2
+      ],
+      "background": {
+        "image": "PSGroupBackground2"
+      },
+      "nodes": [
+        "63482",
+        "13961",
+        "62697",
+        "26557"
+      ]
+    },
+    "539": {
+      "x": 2529.89,
+      "y": -5616.94,
+      "orbits": [],
+      "nodes": [
+        "38176",
+        "49651"
+      ]
+    },
+    "550": {
+      "x": 2860.54,
+      "y": -6834.73,
+      "orbits": [
+        0,
+        2
+      ],
+      "background": {
+        "image": "PSGroupBackground2"
+      },
+      "nodes": [
+        "27709",
+        "38849",
+        "22647",
+        "40271"
+      ]
+    },
+    "551": {
+      "x": 2890.2,
+      "y": -7275.12,
+      "orbits": [
+        0,
+        2
+      ],
+      "background": {
+        "image": "PSGroupBackground2"
+      },
+      "nodes": [
+        "51219",
+        "13232",
+        "9567",
+        "55230"
+      ]
+    },
+    "553": {
+      "x": 2960.24,
+      "y": -6757.65,
+      "orbits": [],
+      "nodes": [
+        "5296",
+        "33310"
+      ]
+    },
+    "572": {
+      "x": 3375.98,
+      "y": -8293.26,
+      "orbits": [
+        0,
+        3
+      ],
+      "background": {
+        "image": "PSGroupBackground3",
+        "isHalfImage": true
+      },
+      "nodes": [
+        "41476",
+        "16243",
+        "53828",
+        "52031",
+        "52848",
+        "27879",
+        "39521",
+        "48878",
+        "51524",
+        "51146"
+      ]
+    },
+    "573": {
+      "x": 3379.59,
+      "y": -7182.02,
+      "orbits": [
+        0,
+        2
+      ],
+      "background": {
+        "image": "PSGroupBackground2"
+      },
+      "nodes": [
+        "53290",
+        "40483",
+        "62849"
+      ]
+    },
+    "611": {
+      "x": 4216.21,
+      "y": -7241.65,
+      "orbits": [
+        0
+      ],
+      "nodes": [
+        "49605"
+      ]
+    },
+    "625": {
+      "x": 4308.13,
+      "y": 9222.16,
+      "isProxy": true,
+      "orbits": [
+        2
+      ],
+      "background": {
+        "image": "PSGroupBackground2"
+      },
+      "nodes": [
+        "3109"
+      ]
+    },
+    "628": {
+      "x": 4405.04,
+      "y": 7808.4,
+      "orbits": [
+        1
+      ],
+      "background": {
+        "image": "PSGroupBackground1"
+      },
+      "nodes": [
+        "46882"
+      ]
+    },
+    "631": {
+      "x": 4432.23,
+      "y": -7533.79,
+      "orbits": [
+        1
+      ],
+      "background": {
+        "image": "PSGroupBackground1"
+      },
+      "nodes": [
+        "21984",
+        "22618",
+        "21033"
+      ]
+    },
+    "632": {
+      "x": 4481.73,
+      "y": -8861.99,
+      "isProxy": true,
+      "orbits": [
+        2
+      ],
+      "background": {
+        "image": "PSGroupBackground2"
+      },
+      "nodes": [
+        "9797"
+      ]
+    },
+    "644": {
+      "x": 4715,
+      "y": 8517.45,
+      "isProxy": true,
+      "orbits": [
+        3
+      ],
+      "background": {
+        "image": "PSGroupBackground3",
+        "isHalfImage": true
+      },
+      "nodes": [
+        "22994",
+        "40400",
+        "46393"
+      ]
+    },
+    "652": {
+      "x": 4887.73,
+      "y": -8158.76,
+      "isProxy": true,
+      "orbits": [
+        3
+      ],
+      "background": {
+        "image": "PSGroupBackground3",
+        "isHalfImage": true
+      },
+      "nodes": [
+        "64583",
+        "61288",
+        "13170"
+      ]
+    },
+    "660": {
+      "x": 5121.5,
+      "y": 9221.52,
+      "isProxy": true,
+      "orbits": [
+        2
+      ],
+      "background": {
+        "image": "PSGroupBackground2"
+      },
+      "nodes": [
+        "12161"
+      ]
+    },
+    "666": {
+      "x": 5293.73,
+      "y": -8861.99,
+      "isProxy": true,
+      "orbits": [
+        2
+      ],
+      "background": {
+        "image": "PSGroupBackground2"
+      },
+      "nodes": [
+        "41876"
+      ]
+    },
+    "677": {
+      "x": 5485.88,
+      "y": -6503.88,
+      "orbits": [
+        0
+      ],
+      "nodes": [
+        "60440"
+      ]
+    },
+    "679": {
+      "x": 5528,
+      "y": 8517.45,
+      "isProxy": true,
+      "orbits": [
+        2
+      ],
+      "background": {
+        "image": "PSGroupBackground2"
+      },
+      "nodes": [
+        "61305"
+      ]
+    },
+    "686": {
+      "x": 5699.73,
+      "y": -8158.76,
+      "isProxy": true,
+      "orbits": [
+        2
+      ],
+      "background": {
+        "image": "PSGroupBackground2"
+      },
+      "nodes": [
+        "59585"
+      ]
+    },
+    "691": {
+      "x": 5787.26,
+      "y": -6677.88,
+      "orbits": [
+        0
+      ],
+      "nodes": [
+        "11455"
+      ]
+    },
+    "711": {
+      "x": 6166.98,
+      "y": -4894.82,
+      "orbits": [
+        0,
+        2
+      ],
+      "background": {
+        "image": "PSGroupBackground2"
+      },
+      "nodes": [
+        "18769",
+        "61653"
+      ]
+    },
+    "729": {
+      "x": 6711.3,
+      "y": -5797.25,
+      "orbits": [
+        0
+      ],
+      "nodes": [
+        "36858"
+      ]
+    },
+    "736": {
+      "x": 6872.67,
+      "y": -3422.68,
+      "orbits": [
+        0,
+        2
+      ],
+      "background": {
+        "image": "PSGroupBackground2"
+      },
+      "nodes": [
+        "32176",
+        "60259",
+        "1215"
+      ]
+    },
+    "739": {
+      "x": 6925.46,
+      "y": -2949.8,
+      "orbits": [
+        0,
+        2
+      ],
+      "background": {
+        "image": "PSGroupBackground2"
+      },
+      "nodes": [
+        "63228",
+        "10495",
+        "42804"
+      ]
+    },
+    "740": {
+      "x": 6925.46,
+      "y": -2222.54,
+      "orbits": [
+        0,
+        3
+      ],
+      "background": {
+        "image": "PSGroupBackground3",
+        "isHalfImage": true
+      },
+      "nodes": [
+        "27656",
+        "61834",
+        "25411"
+      ]
+    },
+    "747": {
+      "x": 7201.69,
+      "y": -4559.48,
+      "orbits": [
+        0
+      ],
+      "nodes": [
+        "53456"
+      ]
+    },
+    "755": {
+      "x": 7364.98,
+      "y": -3542.49,
+      "orbits": [
+        0
+      ],
+      "nodes": [
+        "35255"
+      ]
+    },
+    "759": {
+      "x": 7469.86,
+      "y": -4880.42,
+      "orbits": [
+        0
+      ],
+      "nodes": [
+        "24426"
+      ]
+    },
+    "760": {
+      "x": 7684,
+      "y": -3341.7,
+      "orbits": [
+        0
+      ],
+      "nodes": [
+        "18182"
+      ]
+    },
+    "761": {
+      "x": 7684,
+      "y": -2222.56,
+      "orbits": [
+        0
+      ],
+      "nodes": [
+        "56295"
+      ]
+    },
+    "773": {
+      "x": 8038.44,
+      "y": 47.815,
+      "orbits": [
+        1
+      ],
+      "background": {
+        "image": "PSGroupBackground1"
+      },
+      "nodes": [
+        "32763"
+      ]
+    },
+    "783": {
+      "x": 8807.45,
+      "y": 129.815,
+      "isProxy": true,
+      "orbits": [
+        3
+      ],
+      "background": {
+        "image": "PSGroupBackground3",
+        "isHalfImage": true
+      },
+      "nodes": [
+        "6910",
+        "49684",
+        "33753"
+      ]
+    },
+    "784": {
+      "x": 9213.95,
+      "y": -574.265,
+      "isProxy": true,
+      "orbits": [
+        2
+      ],
+      "background": {
+        "image": "PSGroupBackground2"
+      },
+      "nodes": [
+        "18436"
+      ]
+    },
+    "785": {
+      "x": 9213.95,
+      "y": 833.895,
+      "isProxy": true,
+      "orbits": [
+        2
+      ],
+      "background": {
+        "image": "PSGroupBackground2"
+      },
+      "nodes": [
+        "22748"
+      ]
+    },
+    "788": {
+      "x": 9620.45,
+      "y": 129.815,
+      "isProxy": true,
+      "orbits": [
+        2
+      ],
+      "background": {
+        "image": "PSGroupBackground2"
+      },
+      "nodes": [
+        "11150"
+      ]
+    }
+  },
+  "nodes": {
+    "root": {
+      "group": 0,
+      "orbit": 0,
+      "orbitIndex": 0,
+      "out": [
+        "54447"
+      ],
+      "in": []
+    },
+    "36931": {
+      "skill": 36931,
+      "name": "Small Jewel Socket",
+      "icon": "Art/2DArt/SkillIcons/passives/MasteryBlank.png",
+      "isJewelSocket": true,
+      "expansionJewel": {
+        "size": 0,
+        "index": 0,
+        "proxy": "49951",
+        "parent": "17219"
+      },
+      "stats": [],
+      "group": 50,
+      "orbit": 2,
+      "orbitIndex": 12,
+      "out": [],
+      "in": []
+    },
+    "14993": {
+      "skill": 14993,
+      "name": "Small Jewel Socket",
+      "icon": "Art/2DArt/SkillIcons/passives/MasteryBlank.png",
+      "isJewelSocket": true,
+      "expansionJewel": {
+        "size": 0,
+        "index": 0,
+        "proxy": "22046",
+        "parent": "44169"
+      },
+      "stats": [],
+      "group": 57,
+      "orbit": 2,
+      "orbitIndex": 15,
+      "out": [],
+      "in": []
+    },
+    "24970": {
+      "skill": 24970,
+      "name": "Small Jewel Socket",
+      "icon": "Art/2DArt/SkillIcons/passives/MasteryBlank.png",
+      "isJewelSocket": true,
+      "expansionJewel": {
+        "size": 0,
+        "index": 0,
+        "proxy": "3854",
+        "parent": "49080"
+      },
+      "stats": [],
+      "group": 58,
+      "orbit": 2,
+      "orbitIndex": 9,
+      "out": [],
+      "in": []
+    },
+    "49080": {
+      "skill": 49080,
+      "name": "Medium Jewel Socket",
+      "icon": "Art/2DArt/SkillIcons/passives/MasteryBlank.png",
+      "isJewelSocket": true,
+      "expansionJewel": {
+        "size": 1,
+        "index": 0,
+        "proxy": "25441",
+        "parent": "55190"
+      },
+      "stats": [],
+      "group": 70,
+      "orbit": 3,
+      "orbitIndex": 9,
+      "out": [],
+      "in": [
+        "17219"
+      ]
+    },
+    "17219": {
+      "skill": 17219,
+      "name": "Medium Jewel Socket",
+      "icon": "Art/2DArt/SkillIcons/passives/MasteryBlank.png",
+      "isJewelSocket": true,
+      "expansionJewel": {
+        "size": 1,
+        "index": 1,
+        "proxy": "28018",
+        "parent": "55190"
+      },
+      "stats": [],
+      "group": 70,
+      "orbit": 3,
+      "orbitIndex": 12,
+      "out": [
+        "49080"
+      ],
+      "in": [
+        "44169"
+      ]
+    },
+    "44169": {
+      "skill": 44169,
+      "name": "Medium Jewel Socket",
+      "icon": "Art/2DArt/SkillIcons/passives/MasteryBlank.png",
+      "isJewelSocket": true,
+      "expansionJewel": {
+        "size": 1,
+        "index": 2,
+        "proxy": "53203",
+        "parent": "55190"
+      },
+      "stats": [],
+      "group": 70,
+      "orbit": 3,
+      "orbitIndex": 15,
+      "out": [
+        "17219"
+      ],
+      "in": []
+    },
+    "29061": {
+      "skill": 29061,
+      "name": "Elemental Damage",
+      "icon": "Art/2DArt/SkillIcons/passives/elementaldamage.png",
+      "stats": [
+        "10% increased Elemental Damage"
+      ],
+      "group": 86,
+      "orbit": 3,
+      "orbitIndex": 4,
+      "out": [
+        "55993"
+      ],
+      "in": [
+        "60472"
+      ]
+    },
+    "55993": {
+      "skill": 55993,
+      "name": "Elemental Damage",
+      "icon": "Art/2DArt/SkillIcons/passives/elementaldamage.png",
+      "stats": [
+        "12% increased Elemental Damage"
+      ],
+      "group": 86,
+      "orbit": 2,
+      "orbitIndex": 4,
+      "out": [
+        "41251"
+      ],
+      "in": [
+        "29061"
+      ]
+    },
+    "41251": {
+      "skill": 41251,
+      "name": "Ailment Effect",
+      "icon": "Art/2DArt/SkillIcons/passives/elementaldamage.png",
+      "stats": [
+        "20% increased Effect of Non-Damaging Ailments"
+      ],
+      "reminderText": [
+        "(Ailments that do not deal Damage are Scorched, Chilled, Frozen, Brittle, Shocked, and Sapped)"
+      ],
+      "group": 86,
+      "orbit": 2,
+      "orbitIndex": 0,
+      "out": [
+        "13164"
+      ],
+      "in": [
+        "55993"
+      ]
+    },
+    "13164": {
+      "skill": 13164,
+      "name": "Divine Judgement",
+      "icon": "Art/2DArt/SkillIcons/passives/CelestialPunishment.png",
+      "isNotable": true,
+      "recipe": [
+        "SepiaOil",
+        "TealOil",
+        "BlackOil"
+      ],
+      "stats": [
+        "50% increased Elemental Damage"
+      ],
+      "group": 86,
+      "orbit": 2,
+      "orbitIndex": 12,
+      "out": [],
+      "in": [
+        "41251"
+      ]
+    },
+    "26712": {
+      "skill": 26712,
+      "name": "Armour",
+      "icon": "Art/2DArt/SkillIcons/passives/dmgreduction.png",
+      "stats": [
+        "8% increased Armour"
+      ],
+      "group": 106,
+      "orbit": 1,
+      "orbitIndex": 4,
+      "out": [
+        "55190"
+      ],
+      "in": [
+        "35288"
+      ]
+    },
+    "35288": {
+      "skill": 35288,
+      "name": "Armour",
+      "icon": "Art/2DArt/SkillIcons/passives/dmgreduction.png",
+      "stats": [
+        "8% increased Armour"
+      ],
+      "group": 106,
+      "orbit": 1,
+      "orbitIndex": 2,
+      "out": [
+        "26712"
+      ],
+      "in": [
+        "29353"
+      ]
+    },
+    "55190": {
+      "skill": 55190,
+      "name": "Large Jewel Socket",
+      "icon": "Art/2DArt/SkillIcons/passives/MasteryBlank.png",
+      "isJewelSocket": true,
+      "expansionJewel": {
+        "size": 2,
+        "index": 2,
+        "proxy": "30275"
+      },
+      "stats": [],
+      "group": 106,
+      "orbit": 1,
+      "orbitIndex": 0,
+      "out": [],
+      "in": [
+        "26712"
+      ]
+    },
+    "26270": {
+      "skill": 26270,
+      "name": "Intelligence",
+      "icon": "Art/2DArt/SkillIcons/passives/plusintelligence.png",
+      "grantedIntelligence": 10,
+      "stats": [
+        "+10 to Intelligence"
+      ],
+      "group": 119,
+      "orbit": 0,
+      "orbitIndex": 0,
+      "out": [],
+      "in": [
+        "60472",
+        "46897",
+        "64210"
+      ]
+    },
+    "60472": {
+      "skill": 60472,
+      "name": "Strength",
+      "icon": "Art/2DArt/SkillIcons/passives/plusstrength.png",
+      "grantedStrength": 10,
+      "stats": [
+        "+10 to Strength"
+      ],
+      "group": 120,
+      "orbit": 0,
+      "orbitIndex": 0,
+      "out": [
+        "23027",
+        "26270",
+        "29061"
+      ],
+      "in": [
+        "34171"
+      ]
+    },
+    "23027": {
+      "skill": 23027,
+      "name": "Strength",
+      "icon": "Art/2DArt/SkillIcons/passives/plusstrength.png",
+      "grantedStrength": 10,
+      "stats": [
+        "+10 to Strength"
+      ],
+      "group": 121,
+      "orbit": 0,
+      "orbitIndex": 0,
+      "out": [],
+      "in": [
+        "60472",
+        "44202",
+        "6712"
+      ]
+    },
+    "44202": {
+      "skill": 44202,
+      "name": "Strength",
+      "icon": "Art/2DArt/SkillIcons/passives/plusstrength.png",
+      "grantedStrength": 10,
+      "stats": [
+        "+10 to Strength"
+      ],
+      "group": 122,
+      "orbit": 0,
+      "orbitIndex": 0,
+      "out": [
+        "29353",
+        "23027"
+      ],
+      "in": []
+    },
+    "29353": {
+      "skill": 29353,
+      "name": "Strength",
+      "icon": "Art/2DArt/SkillIcons/passives/plusstrength.png",
+      "grantedStrength": 10,
+      "stats": [
+        "+10 to Strength"
+      ],
+      "group": 123,
+      "orbit": 0,
+      "orbitIndex": 0,
+      "out": [
+        "35288"
+      ],
+      "in": [
+        "44202",
+        "63282"
+      ]
+    },
+    "63282": {
+      "skill": 63282,
+      "name": "Strength",
+      "icon": "Art/2DArt/SkillIcons/passives/plusstrength.png",
+      "grantedStrength": 10,
+      "stats": [
+        "+10 to Strength"
+      ],
+      "group": 124,
+      "orbit": 4,
+      "orbitIndex": 20,
+      "out": [
+        "29353",
+        "59928"
+      ],
+      "in": []
+    },
+    "59928": {
+      "skill": 59928,
+      "name": "Strength",
+      "icon": "Art/2DArt/SkillIcons/passives/plusstrength.png",
+      "grantedStrength": 10,
+      "stats": [
+        "+10 to Strength"
+      ],
+      "group": 125,
+      "orbit": 0,
+      "orbitIndex": 0,
+      "out": [
+        "63723"
+      ],
+      "in": [
+        "63282",
+        "30380"
+      ]
+    },
+    "63723": {
+      "skill": 63723,
+      "name": "Strength",
+      "icon": "Art/2DArt/SkillIcons/passives/plusstrength.png",
+      "grantedStrength": 10,
+      "stats": [
+        "+10 to Strength"
+      ],
+      "group": 126,
+      "orbit": 0,
+      "orbitIndex": 0,
+      "out": [
+        "5233"
+      ],
+      "in": [
+        "59928",
+        "48109",
+        "62429"
+      ]
+    },
+    "5233": {
+      "skill": 5233,
+      "name": "Strength",
+      "icon": "Art/2DArt/SkillIcons/passives/plusstrength.png",
+      "grantedStrength": 10,
+      "stats": [
+        "+10 to Strength"
+      ],
+      "group": 127,
+      "orbit": 0,
+      "orbitIndex": 0,
+      "out": [
+        "3644",
+        "10851"
+      ],
+      "in": [
+        "63723",
+        "55676"
+      ]
+    },
+    "16810": {
+      "skill": 16810,
+      "name": "Shield Mastery",
+      "icon": "Art/2DArt/SkillIcons/passives/MasteryGroupShield.png",
+      "isMastery": true,
+      "inactiveIcon": "Art/2DArt/SkillIcons/passives/MasteryPassiveIcons/PassiveMasteryShieldInactive.png",
+      "activeIcon": "Art/2DArt/SkillIcons/passives/MasteryPassiveIcons/PassiveMasteryShieldActive.png",
+      "activeEffectImage": "Art/2DArt/UIImages/InGame/PassiveMastery/MasteryBackgroundGraphic/MasteryShieldPattern.png",
+      "masteryEffects": [
+        {
+          "effect": 45263,
+          "stats": [
+            "30% chance to Avoid being Stunned while holding a Shield"
+          ]
+        },
+        {
+          "effect": 30612,
+          "stats": [
+            "+1% Chance to Block Attack Damage per 5% Chance to Block on Equipped Shield"
+          ]
+        },
+        {
+          "effect": 10059,
+          "stats": [
+            "Intimidate Enemies for 4 seconds on Block while holding a Shield"
+          ]
+        },
+        {
+          "effect": 50228,
+          "stats": [
+            "20% chance to Avoid Elemental Ailments while holding a Shield"
+          ]
+        },
+        {
+          "effect": 35302,
+          "stats": [
+            "2% increased Attack Damage per 75 Armour or Evasion Rating on Shield"
+          ]
+        },
+        {
+          "effect": 45307,
+          "stats": [
+            "+1% to Critical Strike Multiplier per 10 Maximum Energy Shield on Shield"
+          ]
+        }
+      ],
+      "stats": [],
+      "group": 128,
+      "orbit": 0,
+      "orbitIndex": 0,
+      "out": [],
+      "in": [
+        "861"
+      ]
+    },
+    "48813": {
+      "skill": 48813,
+      "name": "Shield Damage and Block",
+      "icon": "Art/2DArt/SkillIcons/passives/ShieldAttackDamage.png",
+      "stats": [
+        "+3% Chance to Block Attack Damage while holding a Shield",
+        "10% increased Physical Attack Damage while holding a Shield",
+        "Attack Skills deal 10% increased Damage with Ailments while holding a Shield"
+      ],
+      "reminderText": [
+        "(Ailments that deal Damage are Bleeding, Ignited, and Poisoned)"
+      ],
+      "group": 128,
+      "orbit": 2,
+      "orbitIndex": 4,
+      "out": [
+        "10851"
+      ],
+      "in": [
+        "861"
+      ]
+    },
+    "10851": {
+      "skill": 10851,
+      "name": "Shield Damage",
+      "icon": "Art/2DArt/SkillIcons/passives/ShieldAttackDamage.png",
+      "stats": [
+        "12% increased Physical Attack Damage while holding a Shield",
+        "Attack Skills deal 12% increased Damage with Ailments while holding a Shield"
+      ],
+      "reminderText": [
+        "(Ailments that deal Damage are Bleeding, Ignited, and Poisoned)"
+      ],
+      "group": 128,
+      "orbit": 2,
+      "orbitIndex": 0,
+      "out": [],
+      "in": [
+        "5233",
+        "48813"
+      ]
+    },
+    "861": {
+      "skill": 861,
+      "name": "Aggressive Bastion",
+      "icon": "Art/2DArt/SkillIcons/passives/ShieldAttackDamage.png",
+      "isNotable": true,
+      "recipe": [
+        "VerdantOil",
+        "VioletOil",
+        "BlackOil"
+      ],
+      "stats": [
+        "+8% Chance to Block Attack Damage while holding a Shield",
+        "30% increased Physical Attack Damage while holding a Shield",
+        "Attack Skills deal 30% increased Damage with Ailments while holding a Shield",
+        "10% chance to gain an Endurance Charge on Kill while holding a Shield"
+      ],
+      "reminderText": [
+        "(Ailments that deal Damage are Bleeding, Ignited, and Poisoned)"
+      ],
+      "group": 128,
+      "orbit": 2,
+      "orbitIndex": 8,
+      "out": [
+        "48813",
+        "16810"
+      ],
+      "in": []
+    },
+    "55676": {
+      "skill": 55676,
+      "name": "Life and Armour",
+      "icon": "Art/2DArt/SkillIcons/passives/increased armor.png",
+      "stats": [
+        "8% increased Armour",
+        "4% increased maximum Life"
+      ],
+      "group": 148,
+      "orbit": 2,
+      "orbitIndex": 11,
+      "out": [
+        "5233"
+      ],
+      "in": [
+        "33287"
+      ]
+    },
+    "33287": {
+      "skill": 33287,
+      "name": "Juggernaut",
+      "icon": "Art/2DArt/SkillIcons/passives/increased armor.png",
+      "isNotable": true,
+      "recipe": [
+        "AmberOil",
+        "TealOil",
+        "OpalescentOil"
+      ],
+      "stats": [
+        "24% increased Armour",
+        "8% increased maximum Life"
+      ],
+      "group": 148,
+      "orbit": 2,
+      "orbitIndex": 15,
+      "out": [
+        "55676"
+      ],
+      "in": []
+    },
+    "30380": {
+      "skill": 30380,
+      "name": "Life and Elemental Resistances",
+      "icon": "Art/2DArt/SkillIcons/passives/life1.png",
+      "stats": [
+        "4% increased maximum Life",
+        "+3% to all Elemental Resistances"
+      ],
+      "group": 150,
+      "orbit": 2,
+      "orbitIndex": 12,
+      "out": [
+        "59928"
+      ],
+      "in": [
+        "53118"
+      ]
+    },
+    "53118": {
+      "skill": 53118,
+      "name": "Barbarism",
+      "icon": "Art/2DArt/SkillIcons/passives/titanicmight.png",
+      "isNotable": true,
+      "recipe": [
+        "OpalescentOil",
+        "OpalescentOil",
+        "GoldenOil"
+      ],
+      "stats": [
+        "8% increased maximum Life",
+        "+1% to maximum Fire Resistance",
+        "+8% to Fire Resistance"
+      ],
+      "reminderText": [
+        "(Maximum Resistances cannot be raised above 90%)"
+      ],
+      "group": 150,
+      "orbit": 2,
+      "orbitIndex": 8,
+      "out": [
+        "30380"
+      ],
+      "in": []
+    },
+    "26725": {
+      "skill": 26725,
+      "name": "Basic Jewel Socket",
+      "icon": "Art/2DArt/SkillIcons/passives/MasteryBlank.png",
+      "isJewelSocket": true,
+      "stats": [],
+      "group": 151,
+      "orbit": 2,
+      "orbitIndex": 8,
+      "out": [
+        "62429"
+      ],
+      "in": []
+    },
+    "48109": {
+      "skill": 48109,
+      "name": "Life Regeneration per Endurance Charge",
+      "icon": "Art/2DArt/SkillIcons/passives/chargestr.png",
+      "stats": [
+        "Regenerate 0.2% of Life per second per Endurance Charge"
+      ],
+      "group": 151,
+      "orbit": 2,
+      "orbitIndex": 13,
+      "out": [
+        "63723"
+      ],
+      "in": [
+        "37326"
+      ]
+    },
+    "37326": {
+      "skill": 37326,
+      "name": "Stamina",
+      "icon": "Art/2DArt/SkillIcons/passives/chargestr.png",
+      "isNotable": true,
+      "recipe": [
+        "BlackOil",
+        "BlackOil",
+        "SilverOil"
+      ],
+      "stats": [
+        "+1 to Maximum Endurance Charges"
+      ],
+      "group": 151,
+      "orbit": 2,
+      "orbitIndex": 0,
+      "out": [
+        "48109"
+      ],
+      "in": []
+    },
+    "62429": {
+      "skill": 62429,
+      "name": "Strength",
+      "icon": "Art/2DArt/SkillIcons/passives/plusstrength.png",
+      "grantedStrength": 10,
+      "stats": [
+        "+10 to Strength"
+      ],
+      "group": 151,
+      "orbit": 2,
+      "orbitIndex": 11,
+      "out": [
+        "63723"
+      ],
+      "in": [
+        "26725"
+      ]
+    },
+    "37999": {
+      "skill": 37999,
+      "name": "Intelligence",
+      "icon": "Art/2DArt/SkillIcons/passives/plusintelligence.png",
+      "grantedIntelligence": 10,
+      "stats": [
+        "+10 to Intelligence"
+      ],
+      "group": 152,
+      "orbit": 3,
+      "orbitIndex": 4,
+      "out": [
+        "34173"
+      ],
+      "in": [
+        "26196"
+      ]
+    },
+    "26196": {
+      "skill": 26196,
+      "name": "Basic Jewel Socket",
+      "icon": "Art/2DArt/SkillIcons/passives/MasteryBlank.png",
+      "isJewelSocket": true,
+      "stats": [],
+      "group": 152,
+      "orbit": 0,
+      "orbitIndex": 0,
+      "out": [
+        "37999",
+        "34171"
+      ],
+      "in": []
+    },
+    "11730": {
+      "skill": 11730,
+      "name": "Endurance",
+      "icon": "Art/2DArt/SkillIcons/passives/chargestr.png",
+      "isNotable": true,
+      "recipe": [
+        "ClearOil",
+        "BlackOil",
+        "GoldenOil"
+      ],
+      "stats": [
+        "+1 to Maximum Endurance Charges"
+      ],
+      "group": 152,
+      "orbit": 3,
+      "orbitIndex": 9,
+      "out": [],
+      "in": [
+        "34171"
+      ]
+    },
+    "34173": {
+      "skill": 34173,
+      "name": "Overcharge",
+      "icon": "Art/2DArt/SkillIcons/passives/chargeint.png",
+      "isNotable": true,
+      "recipe": [
+        "CrimsonOil",
+        "BlackOil",
+        "SilverOil"
+      ],
+      "stats": [
+        "+1 to Maximum Power Charges"
+      ],
+      "group": 152,
+      "orbit": 3,
+      "orbitIndex": 1,
+      "out": [
+        "27575"
+      ],
+      "in": [
+        "37999"
+      ]
+    },
+    "27575": {
+      "skill": 27575,
+      "name": "Power Charge Duration",
+      "icon": "Art/2DArt/SkillIcons/passives/chargeint.png",
+      "stats": [
+        "20% increased Power Charge Duration"
+      ],
+      "group": 152,
+      "orbit": 3,
+      "orbitIndex": 15,
+      "out": [
+        "34171"
+      ],
+      "in": [
+        "34173"
+      ]
+    },
+    "34171": {
+      "skill": 34171,
+      "name": "Strength",
+      "icon": "Art/2DArt/SkillIcons/passives/plusstrength.png",
+      "grantedStrength": 10,
+      "stats": [
+        "+10 to Strength"
+      ],
+      "group": 152,
+      "orbit": 3,
+      "orbitIndex": 12,
+      "out": [
+        "11730",
+        "60472"
+      ],
+      "in": [
+        "26196",
+        "27575"
+      ]
+    },
+    "46897": {
+      "skill": 46897,
+      "name": "Armour and Energy Shield",
+      "icon": "Art/2DArt/SkillIcons/passives/ArmourAndEnergyShieldNode.png",
+      "stats": [
+        "8% increased Armour",
+        "5% increased maximum Energy Shield"
+      ],
+      "group": 154,
+      "orbit": 2,
+      "orbitIndex": 15,
+      "out": [
+        "26270"
+      ],
+      "in": [
+        "35958"
+      ]
+    },
+    "35958": {
+      "skill": 35958,
+      "name": "Faith and Steel",
+      "icon": "Art/2DArt/SkillIcons/passives/bodysoul.png",
+      "isNotable": true,
+      "recipe": [
+        "SepiaOil",
+        "BlackOil",
+        "GoldenOil"
+      ],
+      "stats": [
+        "15% increased Armour",
+        "10% increased maximum Energy Shield",
+        "+8% to all Elemental Resistances"
+      ],
+      "group": 154,
+      "orbit": 2,
+      "orbitIndex": 9,
+      "out": [
+        "46897",
+        "30393"
+      ],
+      "in": []
+    },
+    "30393": {
+      "skill": 30393,
+      "name": "Armour and Energy Shield Mastery",
+      "icon": "Art/2DArt/SkillIcons/passives/MasteryGroupEnergyShield.png",
+      "isMastery": true,
+      "inactiveIcon": "Art/2DArt/SkillIcons/passives/MasteryPassiveIcons/PassiveMasteryArmourAndEnergyShieldInactive.png",
+      "activeIcon": "Art/2DArt/SkillIcons/passives/MasteryPassiveIcons/PassiveMasteryArmourAndEnergyShieldActive.png",
+      "activeEffectImage": "Art/2DArt/UIImages/InGame/PassiveMastery/MasteryBackgroundGraphic/MasteryArmourAndEnergyShieldPattern.png",
+      "masteryEffects": [
+        {
+          "effect": 40578,
+          "stats": [
+            "2% chance to Defend with 150% of Armour per 5% missing Energy Shield"
+          ],
+          "reminderText": [
+            "(Armour is treated as this percentage of its actual value, only for calculating damage mitigation)"
+          ]
+        },
+        {
+          "effect": 37614,
+          "stats": [
+            "Recover 5% of Energy Shield over 1 second when you take Physical Damage from an Enemy Hit"
+          ]
+        },
+        {
+          "effect": 16215,
+          "stats": [
+            "You take 20% reduced Extra Damage from Critical Strikes"
+          ]
+        },
+        {
+          "effect": 18301,
+          "stats": [
+            "Increases and Reductions to Armour also apply to Energy\nShield Recharge Rate at 20% of their value"
+          ]
+        },
+        {
+          "effect": 8653,
+          "stats": [
+            "100% increased Armour and Energy Shield from Equipped Body Armour if Equipped Helmet,\nGloves and Boots all have Armour and Energy Shield"
+          ]
+        },
+        {
+          "effect": 65504,
+          "stats": [
+            "20% reduced Effect of Curses on you"
+          ]
+        }
+      ],
+      "stats": [],
+      "group": 154,
+      "orbit": 0,
+      "orbitIndex": 0,
+      "out": [],
+      "in": [
+        "35958"
+      ]
+    },
+    "36949": {
+      "skill": 36949,
+      "name": "Devotion",
+      "icon": "Art/2DArt/SkillIcons/passives/titanicmight.png",
+      "isNotable": true,
+      "recipe": [
+        "CrimsonOil",
+        "CrimsonOil",
+        "SilverOil"
+      ],
+      "stats": [
+        "10% increased maximum Life",
+        "25% increased Effect of Consecrated Ground you create"
+      ],
+      "group": 155,
+      "orbit": 2,
+      "orbitIndex": 15,
+      "out": [],
+      "in": [
+        "6712"
+      ]
+    },
+    "6712": {
+      "skill": 6712,
+      "name": "Life",
+      "icon": "Art/2DArt/SkillIcons/passives/life1.png",
+      "stats": [
+        "6% increased maximum Life"
+      ],
+      "group": 155,
+      "orbit": 2,
+      "orbitIndex": 9,
+      "out": [
+        "36949",
+        "23027"
+      ],
+      "in": []
+    },
+    "64210": {
+      "skill": 64210,
+      "name": "Intelligence",
+      "icon": "Art/2DArt/SkillIcons/passives/plusintelligence.png",
+      "grantedIntelligence": 10,
+      "stats": [
+        "+10 to Intelligence"
+      ],
+      "group": 159,
+      "orbit": 0,
+      "orbitIndex": 0,
+      "out": [
+        "26270",
+        "5935"
+      ],
+      "in": [
+        "5743",
+        "7444"
+      ]
+    },
+    "5935": {
+      "skill": 5935,
+      "name": "Aura Area of Effect",
+      "icon": "Art/2DArt/SkillIcons/passives/auraareaofeffect.png",
+      "stats": [
+        "12% increased Area of Effect of Aura Skills"
+      ],
+      "group": 163,
+      "orbit": 2,
+      "orbitIndex": 15,
+      "out": [],
+      "in": [
+        "64210",
+        "25831"
+      ]
+    },
+    "32932": {
+      "skill": 32932,
+      "name": "Sovereignty",
+      "icon": "Art/2DArt/SkillIcons/passives/sovereignty.png",
+      "isNotable": true,
+      "recipe": [
+        "SilverOil",
+        "SilverOil",
+        "SilverOil"
+      ],
+      "stats": [
+        "12% increased Mana Reservation Efficiency of Skills",
+        "10% increased effect of Non-Curse Auras from your Skills"
+      ],
+      "group": 163,
+      "orbit": 2,
+      "orbitIndex": 5,
+      "out": [
+        "21974",
+        "47197"
+      ],
+      "in": []
+    },
+    "47197": {
+      "skill": 47197,
+      "name": "Reservation Mastery",
+      "icon": "Art/2DArt/SkillIcons/passives/MasteryAuras.png",
+      "isMastery": true,
+      "inactiveIcon": "Art/2DArt/SkillIcons/passives/MasteryPassiveIcons/PassiveMasteryReservationInactive.png",
+      "activeIcon": "Art/2DArt/SkillIcons/passives/MasteryPassiveIcons/PassiveMasteryReservationActive.png",
+      "activeEffectImage": "Art/2DArt/UIImages/InGame/PassiveMastery/MasteryBackgroundGraphic/MasteryReservationPattern.png",
+      "masteryEffects": [
+        {
+          "effect": 28638,
+          "stats": [
+            "8% increased Damage for each of your Aura or Herald Skills affecting you"
+          ]
+        },
+        {
+          "effect": 34383,
+          "stats": [
+            "+1% to all maximum Elemental Resistances if you have Reserved Life and Mana"
+          ],
+          "reminderText": [
+            "(Maximum Resistances cannot be raised above 90%)"
+          ]
+        },
+        {
+          "effect": 23621,
+          "stats": [
+            "20% increased Life Reservation Efficiency of Skills"
+          ]
+        },
+        {
+          "effect": 56471,
+          "stats": [
+            "30% increased Area of Effect of Aura Skills"
+          ]
+        },
+        {
+          "effect": 61097,
+          "stats": [
+            "Auras from your Skills have 10% increased Effect on you"
+          ]
+        },
+        {
+          "effect": 12046,
+          "stats": [
+            "Non-Curse Aura Skills have 50% increased Duration"
+          ]
+        }
+      ],
+      "stats": [],
+      "group": 163,
+      "orbit": 0,
+      "orbitIndex": 0,
+      "out": [],
+      "in": [
+        "32932"
+      ]
+    },
+    "21974": {
+      "skill": 21974,
+      "name": "Reservation Efficiency",
+      "icon": "Art/2DArt/SkillIcons/passives/manareservationreduction.png",
+      "stats": [
+        "8% increased Mana Reservation Efficiency of Skills"
+      ],
+      "group": 163,
+      "orbit": 2,
+      "orbitIndex": 9,
+      "out": [
+        "25831"
+      ],
+      "in": [
+        "32932"
+      ]
+    },
+    "25831": {
+      "skill": 25831,
+      "name": "Reservation Efficiency",
+      "icon": "Art/2DArt/SkillIcons/passives/manareservationreduction.png",
+      "stats": [
+        "8% increased Mana Reservation Efficiency of Skills"
+      ],
+      "group": 163,
+      "orbit": 2,
+      "orbitIndex": 12,
+      "out": [
+        "5935"
+      ],
+      "in": [
+        "21974"
+      ]
+    },
+    "3644": {
+      "skill": 3644,
+      "name": "Strength",
+      "icon": "Art/2DArt/SkillIcons/passives/plusstrength.png",
+      "grantedStrength": 10,
+      "stats": [
+        "+10 to Strength"
+      ],
+      "group": 166,
+      "orbit": 0,
+      "orbitIndex": 0,
+      "out": [
+        "9402"
+      ],
+      "in": [
+        "5233"
+      ]
+    },
+    "17527": {
+      "skill": 17527,
+      "name": "Block",
+      "icon": "Art/2DArt/SkillIcons/passives/blockstr.png",
+      "stats": [
+        "+4% Chance to Block Attack Damage while Dual Wielding or holding a Shield"
+      ],
+      "group": 167,
+      "orbit": 2,
+      "orbitIndex": 4,
+      "out": [
+        "44191"
+      ],
+      "in": [
+        "9402"
+      ]
+    },
+    "9402": {
+      "skill": 9402,
+      "name": "Block",
+      "icon": "Art/2DArt/SkillIcons/passives/blockstr.png",
+      "stats": [
+        "+4% Chance to Block Attack Damage while Dual Wielding or holding a Shield"
+      ],
+      "group": 167,
+      "orbit": 2,
+      "orbitIndex": 0,
+      "out": [
+        "17527"
+      ],
+      "in": [
+        "3644"
+      ]
+    },
+    "44191": {
+      "skill": 44191,
+      "name": "As The Mountain",
+      "icon": "Art/2DArt/SkillIcons/passives/GenericBlockNotable1.png",
+      "isNotable": true,
+      "recipe": [
+        "BlackOil",
+        "BlackOil",
+        "OpalescentOil"
+      ],
+      "stats": [
+        "+12% Chance to Block Attack Damage while Dual Wielding or holding a Shield",
+        "+3% to maximum Chance to Block Attack Damage"
+      ],
+      "reminderText": [
+        "(Maximum Chance to Block Attack Damage cannot be raised above 90%)"
+      ],
+      "group": 167,
+      "orbit": 2,
+      "orbitIndex": 8,
+      "out": [],
+      "in": [
+        "17527"
+      ]
+    },
+    "63425": {
+      "skill": 63425,
+      "name": "Zealot's Oath",
+      "icon": "Art/2DArt/SkillIcons/passives/liferegentoenergyshield.png",
+      "isKeystone": true,
+      "stats": [
+        "Life Regeneration is applied to Energy Shield instead"
+      ],
+      "flavourText": [
+        "Tear my flesh and splinter my bones. You will never break my spirit."
+      ],
+      "group": 169,
+      "orbit": 0,
+      "orbitIndex": 0,
+      "out": [],
+      "in": [
+        "7444"
+      ]
+    },
+    "58218": {
+      "skill": 58218,
+      "name": "Purity of Flesh",
+      "icon": "Art/2DArt/SkillIcons/passives/life1.png",
+      "isNotable": true,
+      "recipe": [
+        "ClearOil",
+        "BlackOil",
+        "SilverOil"
+      ],
+      "stats": [
+        "8% increased maximum Energy Shield",
+        "10% increased maximum Life",
+        "+8% to Chaos Resistance"
+      ],
+      "group": 174,
+      "orbit": 2,
+      "orbitIndex": 7,
+      "out": [],
+      "in": [
+        "5743"
+      ]
+    },
+    "5743": {
+      "skill": 5743,
+      "name": "Life and Energy Shield",
+      "icon": "Art/2DArt/SkillIcons/passives/life1.png",
+      "stats": [
+        "4% increased maximum Energy Shield",
+        "5% increased maximum Life"
+      ],
+      "group": 174,
+      "orbit": 2,
+      "orbitIndex": 11,
+      "out": [
+        "64210",
+        "58218"
+      ],
+      "in": [
+        "9386"
+      ]
+    },
+    "9386": {
+      "skill": 9386,
+      "name": "Life and Energy Shield",
+      "icon": "Art/2DArt/SkillIcons/passives/life1.png",
+      "stats": [
+        "4% increased maximum Energy Shield",
+        "5% increased maximum Life"
+      ],
+      "group": 174,
+      "orbit": 2,
+      "orbitIndex": 15,
+      "out": [
+        "5743"
+      ],
+      "in": [
+        "14057"
+      ]
+    },
+    "14057": {
+      "skill": 14057,
+      "name": "Life and Energy Shield",
+      "icon": "Art/2DArt/SkillIcons/passives/life1.png",
+      "stats": [
+        "4% increased maximum Energy Shield",
+        "5% increased maximum Life"
+      ],
+      "group": 174,
+      "orbit": 2,
+      "orbitIndex": 3,
+      "out": [
+        "9386",
+        "6764"
+      ],
+      "in": []
+    },
+    "7444": {
+      "skill": 7444,
+      "name": "Intelligence",
+      "icon": "Art/2DArt/SkillIcons/passives/plusintelligence.png",
+      "grantedIntelligence": 10,
+      "stats": [
+        "+10 to Intelligence"
+      ],
+      "group": 177,
+      "orbit": 0,
+      "orbitIndex": 0,
+      "out": [
+        "64210",
+        "63425"
+      ],
+      "in": [
+        "63398",
+        "36678"
+      ]
+    },
+    "46842": {
+      "skill": 46842,
+      "name": "Arcane Potency",
+      "icon": "Art/2DArt/SkillIcons/passives/arcanepotency.png",
+      "isNotable": true,
+      "recipe": [
+        "AzureOil",
+        "BlackOil",
+        "SilverOil"
+      ],
+      "stats": [
+        "30% increased Spell Critical Strike Chance",
+        "+30% to Critical Strike Multiplier for Spell Damage"
+      ],
+      "group": 186,
+      "orbit": 2,
+      "orbitIndex": 9,
+      "out": [
+        "36452",
+        "16123"
+      ],
+      "in": []
+    },
+    "16123": {
+      "skill": 16123,
+      "name": "Critical Mastery",
+      "icon": "Art/2DArt/SkillIcons/passives/MasteryGroupCrit.png",
+      "isMastery": true,
+      "inactiveIcon": "Art/2DArt/SkillIcons/passives/MasteryPassiveIcons/PassiveMasteryCriticalInactive.png",
+      "activeIcon": "Art/2DArt/SkillIcons/passives/MasteryPassiveIcons/PassiveMasteryCriticalActive.png",
+      "activeEffectImage": "Art/2DArt/UIImages/InGame/PassiveMastery/MasteryBackgroundGraphic/MasteryCriticalsPattern.png",
+      "masteryEffects": [
+        {
+          "effect": 9986,
+          "stats": [
+            "50% increased Effect of non-Damaging Ailments you inflict with Critical Strikes"
+          ],
+          "reminderText": [
+            "(Ailments that do not deal Damage are Scorched, Chilled, Frozen, Brittle, Shocked, and Sapped)"
+          ]
+        },
+        {
+          "effect": 2987,
+          "stats": [
+            "+25% to Critical Strike Multiplier against Unique Enemies"
+          ]
+        },
+        {
+          "effect": 59734,
+          "stats": [
+            "Stuns from Critical Strikes have 100% increased Duration"
+          ]
+        },
+        {
+          "effect": 38070,
+          "stats": [
+            "+3 to Level of all Critical Support Gems"
+          ]
+        },
+        {
+          "effect": 61534,
+          "stats": [
+            "You take 30% reduced Extra Damage from Critical Strikes"
+          ]
+        },
+        {
+          "effect": 52684,
+          "stats": [
+            "150% increased Critical Strike Chance against Enemies that are on Full Life"
+          ]
+        }
+      ],
+      "stats": [],
+      "group": 186,
+      "orbit": 0,
+      "orbitIndex": 0,
+      "out": [],
+      "in": [
+        "46842"
+      ]
+    },
+    "63398": {
+      "skill": 63398,
+      "name": "Spell Critical Strike Chance",
+      "icon": "Art/2DArt/SkillIcons/passives/spellcritical.png",
+      "stats": [
+        "20% increased Spell Critical Strike Chance"
+      ],
+      "group": 186,
+      "orbit": 2,
+      "orbitIndex": 0,
+      "out": [
+        "7444"
+      ],
+      "in": [
+        "36452"
+      ]
+    },
+    "36452": {
+      "skill": 36452,
+      "name": "Spell Critical Strike Multiplier",
+      "icon": "Art/2DArt/SkillIcons/passives/SpellMultiplyer2.png",
+      "stats": [
+        "+10% to Critical Strike Multiplier for Spell Damage"
+      ],
+      "group": 186,
+      "orbit": 2,
+      "orbitIndex": 3,
+      "out": [
+        "63398"
+      ],
+      "in": [
+        "46842"
+      ]
+    },
+    "38921": {
+      "skill": 38921,
+      "name": "Block Mastery",
+      "icon": "Art/2DArt/SkillIcons/passives/MasteryGroupShield.png",
+      "isMastery": true,
+      "inactiveIcon": "Art/2DArt/SkillIcons/passives/MasteryPassiveIcons/PassiveMasteryBlockInactive.png",
+      "activeIcon": "Art/2DArt/SkillIcons/passives/MasteryPassiveIcons/PassiveMasteryBlockActive.png",
+      "activeEffectImage": "Art/2DArt/UIImages/InGame/PassiveMastery/MasteryBackgroundGraphic/MasteryBlockPattern.png",
+      "masteryEffects": [
+        {
+          "effect": 55013,
+          "stats": [
+            "+2% to maximum Chance to Block Attack Damage"
+          ],
+          "reminderText": [
+            "(Maximum Chance to Block Attack Damage cannot be raised above 90%)"
+          ]
+        },
+        {
+          "effect": 44840,
+          "stats": [
+            "+2% to maximum Chance to Block Spell Damage"
+          ],
+          "reminderText": [
+            "(Maximum Chance to Block Spell Damage cannot be raised above 90%)"
+          ]
+        },
+        {
+          "effect": 23442,
+          "stats": [
+            "20 Life gained when you Block",
+            "20 Mana gained when you Block"
+          ]
+        },
+        {
+          "effect": 4500,
+          "stats": [
+            "+1% Chance to Block Spell Damage per 5% Chance to Block Attack Damage"
+          ]
+        }
+      ],
+      "stats": [],
+      "group": 189,
+      "orbit": 0,
+      "orbitIndex": 0,
+      "out": [],
+      "in": [
+        "6967"
+      ]
+    },
+    "19919": {
+      "skill": 19919,
+      "name": "Spell Block",
+      "icon": "Art/2DArt/SkillIcons/passives/ShieldNodeOffensive.png",
+      "stats": [
+        "+3% chance to Block Spell Damage while holding a Staff or Shield"
+      ],
+      "group": 189,
+      "orbit": 2,
+      "orbitIndex": 1,
+      "out": [
+        "55743",
+        "6764"
+      ],
+      "in": []
+    },
+    "55743": {
+      "skill": 55743,
+      "name": "Spell Block",
+      "icon": "Art/2DArt/SkillIcons/passives/ShieldNodeOffensive.png",
+      "stats": [
+        "+4% chance to Block Spell Damage while holding a Staff or Shield"
+      ],
+      "group": 189,
+      "orbit": 2,
+      "orbitIndex": 15,
+      "out": [
+        "6967"
+      ],
+      "in": [
+        "19919"
+      ]
+    },
+    "6967": {
+      "skill": 6967,
+      "name": "Safeguard",
+      "icon": "Art/2DArt/SkillIcons/passives/GenericSpellBlockNotable.png",
+      "isNotable": true,
+      "recipe": [
+        "VerdantOil",
+        "AzureOil",
+        "BlackOil"
+      ],
+      "stats": [
+        "+3% to maximum Chance to Block Spell Damage",
+        "Recover 50 Energy Shield when you Block Spell Damage",
+        "+10% chance to Block Spell Damage while holding a Staff or Shield"
+      ],
+      "reminderText": [
+        "(Maximum Chance to Block Spell Damage cannot be raised above 90%)"
+      ],
+      "group": 189,
+      "orbit": 2,
+      "orbitIndex": 11,
+      "out": [
+        "38921"
+      ],
+      "in": [
+        "55743"
+      ]
+    },
+    "61666": {
+      "skill": 61666,
+      "name": "Small Jewel Socket",
+      "icon": "Art/2DArt/SkillIcons/passives/MasteryBlank.png",
+      "isJewelSocket": true,
+      "expansionJewel": {
+        "size": 0,
+        "index": 0,
+        "proxy": "35070",
+        "parent": "46519"
+      },
+      "stats": [],
+      "group": 190,
+      "orbit": 2,
+      "orbitIndex": 12,
+      "out": [],
+      "in": []
+    },
+    "12613": {
+      "skill": 12613,
+      "name": "Small Jewel Socket",
+      "icon": "Art/2DArt/SkillIcons/passives/MasteryBlank.png",
+      "isJewelSocket": true,
+      "expansionJewel": {
+        "size": 0,
+        "index": 0,
+        "proxy": "40114",
+        "parent": "29712"
+      },
+      "stats": [],
+      "group": 202,
+      "orbit": 2,
+      "orbitIndex": 12,
+      "out": [],
+      "in": []
+    },
+    "51198": {
+      "skill": 51198,
+      "name": "Small Jewel Socket",
+      "icon": "Art/2DArt/SkillIcons/passives/MasteryBlank.png",
+      "isJewelSocket": true,
+      "expansionJewel": {
+        "size": 0,
+        "index": 0,
+        "proxy": "27475",
+        "parent": "23756"
+      },
+      "stats": [],
+      "group": 215,
+      "orbit": 2,
+      "orbitIndex": 9,
+      "out": [],
+      "in": []
+    },
+    "16218": {
+      "skill": 16218,
+      "name": "Small Jewel Socket",
+      "icon": "Art/2DArt/SkillIcons/passives/MasteryBlank.png",
+      "isJewelSocket": true,
+      "expansionJewel": {
+        "size": 0,
+        "index": 0,
+        "proxy": "18361",
+        "parent": "48679"
+      },
+      "stats": [],
+      "group": 224,
+      "orbit": 2,
+      "orbitIndex": 15,
+      "out": [],
+      "in": []
+    },
+    "10532": {
+      "skill": 10532,
+      "name": "Medium Jewel Socket",
+      "icon": "Art/2DArt/SkillIcons/passives/MasteryBlank.png",
+      "isJewelSocket": true,
+      "expansionJewel": {
+        "size": 1,
+        "index": 0,
+        "proxy": "37898",
+        "parent": "2491"
+      },
+      "stats": [],
+      "group": 226,
+      "orbit": 3,
+      "orbitIndex": 7,
+      "out": [],
+      "in": [
+        "23756"
+      ]
+    },
+    "23756": {
+      "skill": 23756,
+      "name": "Medium Jewel Socket",
+      "icon": "Art/2DArt/SkillIcons/passives/MasteryBlank.png",
+      "isJewelSocket": true,
+      "expansionJewel": {
+        "size": 1,
+        "index": 1,
+        "proxy": "64166",
+        "parent": "2491"
+      },
+      "stats": [],
+      "group": 226,
+      "orbit": 3,
+      "orbitIndex": 9,
+      "out": [
+        "10532",
+        "46519"
+      ],
+      "in": []
+    },
+    "46519": {
+      "skill": 46519,
+      "name": "Medium Jewel Socket",
+      "icon": "Art/2DArt/SkillIcons/passives/MasteryBlank.png",
+      "isJewelSocket": true,
+      "expansionJewel": {
+        "size": 1,
+        "index": 2,
+        "proxy": "58355",
+        "parent": "2491"
+      },
+      "stats": [],
+      "group": 226,
+      "orbit": 3,
+      "orbitIndex": 12,
+      "out": [],
+      "in": [
+        "23756"
+      ]
+    },
+    "6764": {
+      "skill": 6764,
+      "name": "Intelligence",
+      "icon": "Art/2DArt/SkillIcons/passives/plusintelligence.png",
+      "grantedIntelligence": 10,
+      "stats": [
+        "+10 to Intelligence"
+      ],
+      "group": 237,
+      "orbit": 4,
+      "orbitIndex": 31,
+      "out": [],
+      "in": [
+        "14057",
+        "19919"
+      ]
+    },
+    "29712": {
+      "skill": 29712,
+      "name": "Medium Jewel Socket",
+      "icon": "Art/2DArt/SkillIcons/passives/MasteryBlank.png",
+      "isJewelSocket": true,
+      "expansionJewel": {
+        "size": 1,
+        "index": 0,
+        "proxy": "55706",
+        "parent": "7960"
+      },
+      "stats": [],
+      "group": 241,
+      "orbit": 3,
+      "orbitIndex": 12,
+      "out": [],
+      "in": [
+        "48679"
+      ]
+    },
+    "48679": {
+      "skill": 48679,
+      "name": "Medium Jewel Socket",
+      "icon": "Art/2DArt/SkillIcons/passives/MasteryBlank.png",
+      "isJewelSocket": true,
+      "expansionJewel": {
+        "size": 1,
+        "index": 1,
+        "proxy": "26661",
+        "parent": "7960"
+      },
+      "stats": [],
+      "group": 241,
+      "orbit": 3,
+      "orbitIndex": 15,
+      "out": [
+        "29712"
+      ],
+      "in": [
+        "9408"
+      ]
+    },
+    "9408": {
+      "skill": 9408,
+      "name": "Medium Jewel Socket",
+      "icon": "Art/2DArt/SkillIcons/passives/MasteryBlank.png",
+      "isJewelSocket": true,
+      "expansionJewel": {
+        "size": 1,
+        "index": 2,
+        "proxy": "13201",
+        "parent": "7960"
+      },
+      "stats": [],
+      "group": 241,
+      "orbit": 3,
+      "orbitIndex": 1,
+      "out": [
+        "48679"
+      ],
+      "in": []
+    },
+    "23984": {
+      "skill": 23984,
+      "name": "Small Jewel Socket",
+      "icon": "Art/2DArt/SkillIcons/passives/MasteryBlank.png",
+      "isJewelSocket": true,
+      "expansionJewel": {
+        "size": 0,
+        "index": 0,
+        "proxy": "48128",
+        "parent": "10532"
+      },
+      "stats": [],
+      "group": 243,
+      "orbit": 2,
+      "orbitIndex": 7,
+      "out": [],
+      "in": []
+    },
+    "2491": {
+      "skill": 2491,
+      "name": "Large Jewel Socket",
+      "icon": "Art/2DArt/SkillIcons/passives/MasteryBlank.png",
+      "isJewelSocket": true,
+      "expansionJewel": {
+        "size": 2,
+        "index": 3,
+        "proxy": "28650"
+      },
+      "stats": [],
+      "group": 244,
+      "orbit": 1,
+      "orbitIndex": 5,
+      "out": [],
+      "in": []
+    },
+    "52502": {
+      "skill": 52502,
+      "name": "Elemental Damage",
+      "icon": "Art/2DArt/SkillIcons/passives/elementaldamage.png",
+      "stats": [
+        "6% increased Elemental Damage"
+      ],
+      "group": 258,
+      "orbit": 1,
+      "orbitIndex": 5,
+      "out": [
+        "7960"
+      ],
+      "in": [
+        "20987"
+      ]
+    },
+    "20987": {
+      "skill": 20987,
+      "name": "Elemental Damage",
+      "icon": "Art/2DArt/SkillIcons/passives/elementaldamage.png",
+      "stats": [
+        "6% increased Elemental Damage"
+      ],
+      "group": 258,
+      "orbit": 1,
+      "orbitIndex": 3,
+      "out": [
+        "52502"
+      ],
+      "in": [
+        "36678"
+      ]
+    },
+    "7960": {
+      "skill": 7960,
+      "name": "Large Jewel Socket",
+      "icon": "Art/2DArt/SkillIcons/passives/MasteryBlank.png",
+      "isJewelSocket": true,
+      "expansionJewel": {
+        "size": 2,
+        "index": 0,
+        "proxy": "43989"
+      },
+      "stats": [],
+      "group": 258,
+      "orbit": 1,
+      "orbitIndex": 1,
+      "out": [],
+      "in": [
+        "52502"
+      ]
+    },
+    "45558": {
+      "skill": 45558,
+      "name": "Shield Mastery",
+      "icon": "Art/2DArt/SkillIcons/passives/MasteryGroupShield.png",
+      "isMastery": true,
+      "inactiveIcon": "Art/2DArt/SkillIcons/passives/MasteryPassiveIcons/PassiveMasteryShieldInactive.png",
+      "activeIcon": "Art/2DArt/SkillIcons/passives/MasteryPassiveIcons/PassiveMasteryShieldActive.png",
+      "activeEffectImage": "Art/2DArt/UIImages/InGame/PassiveMastery/MasteryBackgroundGraphic/MasteryShieldPattern.png",
+      "masteryEffects": [
+        {
+          "effect": 45263,
+          "stats": [
+            "30% chance to Avoid being Stunned while holding a Shield"
+          ]
+        },
+        {
+          "effect": 30612,
+          "stats": [
+            "+1% Chance to Block Attack Damage per 5% Chance to Block on Equipped Shield"
+          ]
+        },
+        {
+          "effect": 10059,
+          "stats": [
+            "Intimidate Enemies for 4 seconds on Block while holding a Shield"
+          ]
+        },
+        {
+          "effect": 50228,
+          "stats": [
+            "20% chance to Avoid Elemental Ailments while holding a Shield"
+          ]
+        },
+        {
+          "effect": 35302,
+          "stats": [
+            "2% increased Attack Damage per 75 Armour or Evasion Rating on Shield"
+          ]
+        },
+        {
+          "effect": 45307,
+          "stats": [
+            "+1% to Critical Strike Multiplier per 10 Maximum Energy Shield on Shield"
+          ]
+        }
+      ],
+      "stats": [],
+      "group": 259,
+      "orbit": 0,
+      "orbitIndex": 0,
+      "out": [],
+      "in": [
+        "6770"
+      ]
+    },
+    "12246": {
+      "skill": 12246,
+      "name": "Energy Shield",
+      "icon": "Art/2DArt/SkillIcons/passives/ShieldNodeOffensive.png",
+      "stats": [
+        "30% increased Energy Shield from Equipped Shield"
+      ],
+      "group": 259,
+      "orbit": 2,
+      "orbitIndex": 3,
+      "out": [],
+      "in": [
+        "22577",
+        "36678"
+      ]
+    },
+    "22577": {
+      "skill": 22577,
+      "name": "Block Recovery and Energy Shield",
+      "icon": "Art/2DArt/SkillIcons/passives/ShieldNodeOffensive.png",
+      "stats": [
+        "50% increased Block Recovery",
+        "50% increased Energy Shield from Equipped Shield"
+      ],
+      "group": 259,
+      "orbit": 2,
+      "orbitIndex": 15,
+      "out": [
+        "6770",
+        "12246"
+      ],
+      "in": []
+    },
+    "6770": {
+      "skill": 6770,
+      "name": "Arcane Guarding",
+      "icon": "Art/2DArt/SkillIcons/passives/ShieldNotable.png",
+      "isNotable": true,
+      "recipe": [
+        "ClearOil",
+        "TealOil",
+        "BlackOil"
+      ],
+      "stats": [
+        "+10% Chance to Block Spell Damage while holding a Shield",
+        "60% increased Energy Shield from Equipped Shield"
+      ],
+      "group": 259,
+      "orbit": 2,
+      "orbitIndex": 11,
+      "out": [
+        "45558"
+      ],
+      "in": [
+        "22577"
+      ]
+    },
+    "2311": {
+      "skill": 2311,
+      "name": "Small Jewel Socket",
+      "icon": "Art/2DArt/SkillIcons/passives/MasteryBlank.png",
+      "isJewelSocket": true,
+      "expansionJewel": {
+        "size": 0,
+        "index": 0,
+        "proxy": "7956",
+        "parent": "9408"
+      },
+      "stats": [],
+      "group": 263,
+      "orbit": 2,
+      "orbitIndex": 1,
+      "out": [],
+      "in": []
+    },
+    "36678": {
+      "skill": 36678,
+      "name": "Intelligence",
+      "icon": "Art/2DArt/SkillIcons/passives/plusintelligence.png",
+      "grantedIntelligence": 10,
+      "stats": [
+        "+10 to Intelligence"
+      ],
+      "group": 268,
+      "orbit": 0,
+      "orbitIndex": 0,
+      "out": [
+        "42760",
+        "7444",
+        "20987",
+        "12246"
+      ],
+      "in": [
+        "39841"
+      ]
+    },
+    "11820": {
+      "skill": 11820,
+      "name": "Anointed Flesh",
+      "icon": "Art/2DArt/SkillIcons/passives/ElementalAilmentResistance.png",
+      "isNotable": true,
+      "recipe": [
+        "IndigoOil",
+        "GoldenOil",
+        "GoldenOil"
+      ],
+      "stats": [
+        "+1% to all maximum Elemental Resistances",
+        "20% reduced Elemental Ailment Duration on you",
+        "20% reduced Effect of Chill and Shock on you"
+      ],
+      "reminderText": [
+        "(Maximum Resistances cannot be raised above 90%)",
+        "(Elemental Ailments are Ignited, Scorched, Chilled, Frozen, Brittle, Shocked, and Sapped)"
+      ],
+      "group": 299,
+      "orbit": 3,
+      "orbitIndex": 0,
+      "out": [],
+      "in": []
+    },
+    "63447": {
+      "skill": 63447,
+      "name": "Intelligence",
+      "icon": "Art/2DArt/SkillIcons/passives/plusintelligence.png",
+      "grantedIntelligence": 10,
+      "stats": [
+        "+10 to Intelligence"
+      ],
+      "group": 319,
+      "orbit": 6,
+      "orbitIndex": 9,
+      "out": [
+        "44184",
+        "12888"
+      ],
+      "in": [
+        "39841",
+        "33864"
+      ]
+    },
+    "39841": {
+      "skill": 39841,
+      "name": "Intelligence",
+      "icon": "Art/2DArt/SkillIcons/passives/plusintelligence.png",
+      "grantedIntelligence": 10,
+      "stats": [
+        "+10 to Intelligence"
+      ],
+      "group": 319,
+      "orbit": 6,
+      "orbitIndex": 66,
+      "out": [
+        "63447",
+        "36678"
+      ],
+      "in": []
+    },
+    "52742": {
+      "skill": 52742,
+      "name": "Hasty Demise",
+      "icon": "Art/2DArt/SkillIcons/passives/ManaNotable.png",
+      "isNotable": true,
+      "recipe": [
+        "IndigoOil",
+        "VioletOil",
+        "GoldenOil"
+      ],
+      "stats": [
+        "30% increased Damage Over Time with Spell Skills",
+        "8% increased Cast Speed",
+        "10% reduced Skill Effect Duration"
+      ],
+      "group": 323,
+      "orbit": 2,
+      "orbitIndex": 15,
+      "out": [],
+      "in": []
+    },
+    "46340": {
+      "skill": 46340,
+      "name": "Intelligence",
+      "icon": "Art/2DArt/SkillIcons/passives/plusintelligence.png",
+      "grantedIntelligence": 10,
+      "stats": [
+        "+10 to Intelligence"
+      ],
+      "group": 326,
+      "orbit": 0,
+      "orbitIndex": 0,
+      "out": [
+        "42760"
+      ],
+      "in": [
+        "60398"
+      ]
+    },
+    "34098": {
+      "skill": 34098,
+      "name": "Mind Over Matter",
+      "icon": "Art/2DArt/SkillIcons/passives/heroicspirit.png",
+      "isKeystone": true,
+      "stats": [
+        "40% of Damage is taken from Mana before Life"
+      ],
+      "flavourText": [
+        "While the mind endures, so too will the body."
+      ],
+      "group": 331,
+      "orbit": 0,
+      "orbitIndex": 0,
+      "out": [
+        "60398"
+      ],
+      "in": []
+    },
+    "23659": {
+      "skill": 23659,
+      "name": "Energy Shield",
+      "icon": "Art/2DArt/SkillIcons/passives/energyshield.png",
+      "stats": [
+        "6% increased maximum Energy Shield"
+      ],
+      "group": 337,
+      "orbit": 2,
+      "orbitIndex": 0,
+      "out": [
+        "50029"
+      ],
+      "in": [
+        "33864"
+      ]
+    },
+    "33864": {
+      "skill": 33864,
+      "name": "Energy Shield",
+      "icon": "Art/2DArt/SkillIcons/passives/energyshield.png",
+      "stats": [
+        "6% increased maximum Energy Shield"
+      ],
+      "group": 337,
+      "orbit": 2,
+      "orbitIndex": 3,
+      "out": [
+        "63447",
+        "23659"
+      ],
+      "in": []
+    },
+    "27307": {
+      "skill": 27307,
+      "name": "Energy Shield Mastery",
+      "icon": "Art/2DArt/SkillIcons/passives/MasteryGroupEnergyShield.png",
+      "isMastery": true,
+      "inactiveIcon": "Art/2DArt/SkillIcons/passives/MasteryPassiveIcons/PassiveMasteryEnergyInactive.png",
+      "activeIcon": "Art/2DArt/SkillIcons/passives/MasteryPassiveIcons/PassiveMasteryEnergyActive.png",
+      "activeEffectImage": "Art/2DArt/UIImages/InGame/PassiveMastery/MasteryBackgroundGraphic/MasteryEnergyPattern.png",
+      "masteryEffects": [
+        {
+          "effect": 51424,
+          "stats": [
+            "Light Radius is based on Energy Shield instead of Life",
+            "30% increased Light Radius"
+          ]
+        },
+        {
+          "effect": 30520,
+          "stats": [
+            "10% less Physical Damage Taken while on Full Energy Shield"
+          ]
+        },
+        {
+          "effect": 571,
+          "stats": [
+            "50% of your Energy Shield is added to your Stun Threshold"
+          ],
+          "reminderText": [
+            "(The Stun Threshold determines how much Damage can Stun something)"
+          ]
+        },
+        {
+          "effect": 35810,
+          "stats": [
+            "Regenerate 2% of Energy Shield per second"
+          ]
+        },
+        {
+          "effect": 29586,
+          "stats": [
+            "30% of Chaos Damage taken does not bypass Energy Shield"
+          ]
+        },
+        {
+          "effect": 31556,
+          "stats": [
+            "100% increased Energy Shield from Equipped Helmet"
+          ]
+        }
+      ],
+      "stats": [],
+      "group": 337,
+      "orbit": 0,
+      "orbitIndex": 0,
+      "out": [],
+      "in": [
+        "50029"
+      ]
+    },
+    "50029": {
+      "skill": 50029,
+      "name": "Unnatural Calm",
+      "icon": "Art/2DArt/SkillIcons/passives/arcane focus.png",
+      "isNotable": true,
+      "recipe": [
+        "VerdantOil",
+        "GoldenOil",
+        "GoldenOil"
+      ],
+      "stats": [
+        "18% increased maximum Energy Shield",
+        "15% increased Energy Shield Recharge Rate",
+        "+1% to maximum Lightning Resistance"
+      ],
+      "reminderText": [
+        "(Maximum Resistances cannot be raised above 90%)"
+      ],
+      "group": 337,
+      "orbit": 2,
+      "orbitIndex": 12,
+      "out": [
+        "27307"
+      ],
+      "in": [
+        "23659"
+      ]
+    },
+    "21330": {
+      "skill": 21330,
+      "name": "Quick Recovery",
+      "icon": "Art/2DArt/SkillIcons/passives/QuickRecovery.png",
+      "isNotable": true,
+      "recipe": [
+        "TealOil",
+        "TealOil",
+        "GoldenOil"
+      ],
+      "stats": [
+        "7% increased maximum Life",
+        "20% increased Mana Regeneration Rate",
+        "Regenerate 0.8% of Life per second"
+      ],
+      "group": 340,
+      "orbit": 2,
+      "orbitIndex": 7,
+      "out": [],
+      "in": []
+    },
+    "42760": {
+      "skill": 42760,
+      "name": "Intelligence",
+      "icon": "Art/2DArt/SkillIcons/passives/plusintelligence.png",
+      "grantedIntelligence": 10,
+      "stats": [
+        "+10 to Intelligence"
+      ],
+      "group": 343,
+      "orbit": 6,
+      "orbitIndex": 56,
+      "out": [],
+      "in": [
+        "36678",
+        "46340"
+      ]
+    },
+    "7938": {
+      "skill": 7938,
+      "name": "Intelligence",
+      "icon": "Art/2DArt/SkillIcons/passives/plusintelligence.png",
+      "grantedIntelligence": 10,
+      "stats": [
+        "+10 to Intelligence"
+      ],
+      "group": 343,
+      "orbit": 6,
+      "orbitIndex": 12,
+      "out": [
+        "1031",
+        "34157"
+      ],
+      "in": [
+        "4397"
+      ]
+    },
+    "60398": {
+      "skill": 60398,
+      "name": "Intelligence",
+      "icon": "Art/2DArt/SkillIcons/passives/plusintelligence.png",
+      "grantedIntelligence": 10,
+      "stats": [
+        "+10 to Intelligence"
+      ],
+      "group": 347,
+      "orbit": 0,
+      "orbitIndex": 0,
+      "out": [
+        "46340"
+      ],
+      "in": [
+        "34098",
+        "7388",
+        "31875"
+      ]
+    },
+    "53802": {
+      "skill": 53802,
+      "name": "Essence Extraction",
+      "icon": "Art/2DArt/SkillIcons/passives/ManaFlasksOften.png",
+      "isNotable": true,
+      "recipe": [
+        "CrimsonOil",
+        "CrimsonOil",
+        "BlackOil"
+      ],
+      "stats": [
+        "25% increased Flask Charges gained",
+        "15% increased Mana Recovery Rate during Effect of any Mana Flask"
+      ],
+      "group": 350,
+      "orbit": 2,
+      "orbitIndex": 0,
+      "out": [],
+      "in": []
+    },
+    "34723": {
+      "skill": 34723,
+      "name": "Charge Mastery",
+      "icon": "Art/2DArt/SkillIcons/passives/EnduranceFrenzyChargeMastery.png",
+      "isMastery": true,
+      "inactiveIcon": "Art/2DArt/SkillIcons/passives/MasteryPassiveIcons/PassiveMasteryChargesInactive.png",
+      "activeIcon": "Art/2DArt/SkillIcons/passives/MasteryPassiveIcons/PassiveMasteryChargesActive.png",
+      "activeEffectImage": "Art/2DArt/UIImages/InGame/PassiveMastery/MasteryBackgroundGraphic/MasteryChargesPattern.png",
+      "masteryEffects": [
+        {
+          "effect": 28720,
+          "stats": [
+            "Cannot be Ignited while at maximum Endurance Charges"
+          ]
+        },
+        {
+          "effect": 48661,
+          "stats": [
+            "Cannot be Chilled while at maximum Frenzy Charges"
+          ]
+        },
+        {
+          "effect": 14100,
+          "stats": [
+            "Cannot be Shocked while at maximum Power Charges"
+          ]
+        },
+        {
+          "effect": 29652,
+          "stats": [
+            "100% increased Charge Duration"
+          ]
+        },
+        {
+          "effect": 40307,
+          "stats": [
+            "3% increased Damage per Endurance, Frenzy or Power Charge"
+          ]
+        },
+        {
+          "effect": 19142,
+          "stats": [
+            "Nearby Enemies cannot gain Power, Frenzy or Endurance Charges"
+          ]
+        }
+      ],
+      "stats": [],
+      "group": 359,
+      "orbit": 0,
+      "orbitIndex": 0,
+      "out": [],
+      "in": [
+        "9261"
+      ]
+    },
+    "12888": {
+      "skill": 12888,
+      "name": "Mana Regeneration per Power Charge",
+      "icon": "Art/2DArt/SkillIcons/passives/chargeint.png",
+      "stats": [
+        "8% increased Mana Regeneration Rate per Power Charge"
+      ],
+      "group": 359,
+      "orbit": 2,
+      "orbitIndex": 9,
+      "out": [
+        "16954"
+      ],
+      "in": [
+        "63447"
+      ]
+    },
+    "16954": {
+      "skill": 16954,
+      "name": "Critical Strike Chance per Power Charge",
+      "icon": "Art/2DArt/SkillIcons/passives/chargeint.png",
+      "stats": [
+        "8% increased Critical Strike Chance per Power Charge"
+      ],
+      "group": 359,
+      "orbit": 2,
+      "orbitIndex": 7,
+      "out": [
+        "12783"
+      ],
+      "in": [
+        "12888"
+      ]
+    },
+    "12783": {
+      "skill": 12783,
+      "name": "Critical Strike Multiplier per Power Charge",
+      "icon": "Art/2DArt/SkillIcons/passives/chargeint.png",
+      "stats": [
+        "+5% to Critical Strike Multiplier per Power Charge"
+      ],
+      "group": 359,
+      "orbit": 2,
+      "orbitIndex": 4,
+      "out": [
+        "9261"
+      ],
+      "in": [
+        "16954"
+      ]
+    },
+    "9261": {
+      "skill": 9261,
+      "name": "Disciple of the Forbidden",
+      "icon": "Art/2DArt/SkillIcons/passives/PowerChargeNotable.png",
+      "isNotable": true,
+      "recipe": [
+        "BlackOil",
+        "BlackOil",
+        "BlackOil"
+      ],
+      "stats": [
+        "+1 to Minimum Power Charges",
+        "8% chance to gain a Power Charge on Kill",
+        "8% increased Damage per Power Charge"
+      ],
+      "group": 359,
+      "orbit": 2,
+      "orbitIndex": 1,
+      "out": [
+        "34723"
+      ],
+      "in": [
+        "12783"
+      ]
+    },
+    "7388": {
+      "skill": 7388,
+      "name": "Intelligence",
+      "icon": "Art/2DArt/SkillIcons/passives/plusintelligence.png",
+      "grantedIntelligence": 10,
+      "stats": [
+        "+10 to Intelligence"
+      ],
+      "group": 364,
+      "orbit": 2,
+      "orbitIndex": 13,
+      "out": [
+        "60398",
+        "36634"
+      ],
+      "in": []
+    },
+    "36634": {
+      "skill": 36634,
+      "name": "Basic Jewel Socket",
+      "icon": "Art/2DArt/SkillIcons/passives/MasteryBlank.png",
+      "isJewelSocket": true,
+      "stats": [],
+      "group": 364,
+      "orbit": 2,
+      "orbitIndex": 1,
+      "out": [],
+      "in": [
+        "7388"
+      ]
+    },
+    "37492": {
+      "skill": 37492,
+      "name": "Vile Bastion",
+      "icon": "Art/2DArt/SkillIcons/passives/Occultist/SoulCatalyst.png",
+      "isNotable": true,
+      "ascendancyName": "Occultist",
+      "stats": [
+        "Regenerate 100 Energy Shield per second",
+        "Cannot Be Stunned while you have Energy Shield",
+        "Maximum Energy Shield is increased by Chance to Block Spell Damage"
+      ],
+      "group": 367,
+      "orbit": 3,
+      "orbitIndex": 5,
+      "out": [],
+      "in": [
+        "48124"
+      ]
+    },
+    "27096": {
+      "skill": 27096,
+      "name": "Void Beacon",
+      "icon": "Art/2DArt/SkillIcons/passives/Occultist/VoidBeacon.png",
+      "isNotable": true,
+      "ascendancyName": "Occultist",
+      "stats": [
+        "Nearby Enemies have -20% to Cold Resistance",
+        "Nearby Enemies have -20% to Chaos Resistance",
+        "Nearby Enemies have 100% reduced Life Regeneration rate"
+      ],
+      "group": 367,
+      "orbit": 3,
+      "orbitIndex": 9,
+      "out": [
+        "43242"
+      ],
+      "in": [
+        "32417"
+      ]
+    },
+    "62504": {
+      "skill": 62504,
+      "name": "Forbidden Power",
+      "icon": "Art/2DArt/SkillIcons/passives/Occultist/VowOfDamnation.png",
+      "isNotable": true,
+      "ascendancyName": "Occultist",
+      "stats": [
+        "6% increased Area of Effect per Power Charge",
+        "6% increased Damage per Power Charge",
+        "Gain a Power Charge after Spending a total of 200 Mana",
+        "+1 to Maximum Power Charges"
+      ],
+      "group": 367,
+      "orbit": 4,
+      "orbitIndex": 9,
+      "out": [],
+      "in": [
+        "6728"
+      ]
+    },
+    "43242": {
+      "skill": 43242,
+      "name": "Energy Shield, Cold Damage",
+      "icon": "Art/2DArt/SkillIcons/passives/Occultist/EnergyShieldCold.png",
+      "ascendancyName": "Occultist",
+      "stats": [
+        "10% increased Cold Damage",
+        "6% increased maximum Energy Shield"
+      ],
+      "group": 367,
+      "orbit": 4,
+      "orbitIndex": 22,
+      "out": [
+        "47630"
+      ],
+      "in": [
+        "27096"
+      ]
+    },
+    "47630": {
+      "skill": 47630,
+      "name": "Frigid Wake",
+      "icon": "Art/2DArt/SkillIcons/passives/Occultist/FrigidWake.png",
+      "isNotable": true,
+      "ascendancyName": "Occultist",
+      "stats": [
+        "Cannot be Chilled",
+        "Cannot be Frozen",
+        "15% more Cold Damage",
+        "Every 4 seconds, 50% chance to Freeze nearby Non-Frozen Enemies for 0.4 seconds",
+        "Nearby Chilled Enemies deal 10% reduced Damage with Hits"
+      ],
+      "reminderText": [
+        "(Freeze lowers Enemy Action Speed to zero, preventing them from acting. Duration is based on the Cold Damage of the Hit)"
+      ],
+      "group": 367,
+      "orbit": 4,
+      "orbitIndex": 20,
+      "out": [],
+      "in": [
+        "43242"
+      ]
+    },
+    "32417": {
+      "skill": 32417,
+      "name": "Energy Shield, Cold and Chaos Damage",
+      "icon": "Art/2DArt/SkillIcons/passives/Occultist/IncreasedEnergyShieldAttackAndCastSpeed.png",
+      "ascendancyName": "Occultist",
+      "stats": [
+        "10% increased Cold Damage",
+        "10% increased Chaos Damage",
+        "6% increased maximum Energy Shield"
+      ],
+      "group": 367,
+      "orbit": 2,
+      "orbitIndex": 9,
+      "out": [
+        "27096"
+      ],
+      "in": [
+        "18378"
+      ]
+    },
+    "6728": {
+      "skill": 6728,
+      "name": "Energy Shield, Power Charge Duration",
+      "icon": "Art/2DArt/SkillIcons/passives/Occultist/IncreasedEnergyShieldCriticalStrikeChance.png",
+      "ascendancyName": "Occultist",
+      "stats": [
+        "6% increased maximum Energy Shield",
+        "15% increased Power Charge Duration"
+      ],
+      "group": 367,
+      "orbit": 2,
+      "orbitIndex": 4,
+      "out": [
+        "62504"
+      ],
+      "in": [
+        "18378"
+      ]
+    },
+    "48124": {
+      "skill": 48124,
+      "name": "Energy Shield, Energy Shield Recharge Rate",
+      "icon": "Art/2DArt/SkillIcons/passives/Occultist/IncreasedEnergyShieldMaximumMana.png",
+      "ascendancyName": "Occultist",
+      "stats": [
+        "6% increased maximum Energy Shield",
+        "15% increased Energy Shield Recharge Rate"
+      ],
+      "group": 367,
+      "orbit": 2,
+      "orbitIndex": 7,
+      "out": [
+        "37492"
+      ],
+      "in": [
+        "18378"
+      ]
+    },
+    "18378": {
+      "skill": 18378,
+      "name": "Occultist",
+      "icon": "Art/2DArt/SkillIcons/passives/damage.png",
+      "ascendancyName": "Occultist",
+      "isAscendancyStart": true,
+      "stats": [],
+      "group": 367,
+      "orbit": 0,
+      "orbitIndex": 0,
+      "out": [
+        "48124",
+        "6728",
+        "32417"
+      ],
+      "in": [
+        "54447"
+      ]
+    },
+    "31875": {
+      "skill": 31875,
+      "name": "Strength",
+      "icon": "Art/2DArt/SkillIcons/passives/plusstrength.png",
+      "grantedStrength": 10,
+      "stats": [
+        "+10 to Strength"
+      ],
+      "group": 374,
+      "orbit": 0,
+      "orbitIndex": 0,
+      "out": [
+        "4397",
+        "60398"
+      ],
+      "in": []
+    },
+    "54657": {
+      "skill": 54657,
+      "name": "Cast Speed",
+      "icon": "Art/2DArt/SkillIcons/passives/castspeed.png",
+      "stats": [
+        "4% increased Cast Speed"
+      ],
+      "group": 379,
+      "orbit": 2,
+      "orbitIndex": 5,
+      "out": [
+        "34157",
+        "9432"
+      ],
+      "in": []
+    },
+    "34157": {
+      "skill": 34157,
+      "name": "Cast Speed",
+      "icon": "Art/2DArt/SkillIcons/passives/castspeed.png",
+      "stats": [
+        "4% increased Cast Speed"
+      ],
+      "group": 379,
+      "orbit": 2,
+      "orbitIndex": 9,
+      "out": [],
+      "in": [
+        "7938",
+        "54657"
+      ]
+    },
+    "9432": {
+      "skill": 9432,
+      "name": "Mental Rapidity",
+      "icon": "Art/2DArt/SkillIcons/passives/MentalRapidity.png",
+      "isNotable": true,
+      "recipe": [
+        "SepiaOil",
+        "VioletOil",
+        "BlackOil"
+      ],
+      "stats": [
+        "10% increased Cast Speed",
+        "30% increased Mana Regeneration Rate"
+      ],
+      "group": 379,
+      "orbit": 2,
+      "orbitIndex": 1,
+      "out": [],
+      "in": [
+        "54657"
+      ]
+    },
+    "4397": {
+      "skill": 4397,
+      "name": "Intelligence",
+      "icon": "Art/2DArt/SkillIcons/passives/plusintelligence.png",
+      "grantedIntelligence": 10,
+      "stats": [
+        "+10 to Intelligence"
+      ],
+      "group": 387,
+      "orbit": 0,
+      "orbitIndex": 0,
+      "out": [
+        "36542",
+        "11420",
+        "7938"
+      ],
+      "in": [
+        "31875"
+      ]
+    },
+    "21958": {
+      "skill": 21958,
+      "name": "Cruel Preparation",
+      "icon": "Art/2DArt/SkillIcons/passives/thickskin.png",
+      "isNotable": true,
+      "recipe": [
+        "TealOil",
+        "BlackOil",
+        "SilverOil"
+      ],
+      "stats": [
+        "10% increased maximum Life",
+        "+5% to all Elemental Resistances"
+      ],
+      "group": 390,
+      "orbit": 2,
+      "orbitIndex": 12,
+      "out": [
+        "14936",
+        "12125"
+      ],
+      "in": [
+        "33755"
+      ]
+    },
+    "33755": {
+      "skill": 33755,
+      "name": "Life",
+      "icon": "Art/2DArt/SkillIcons/passives/life1.png",
+      "stats": [
+        "6% increased maximum Life"
+      ],
+      "group": 390,
+      "orbit": 2,
+      "orbitIndex": 8,
+      "out": [
+        "1031",
+        "21958"
+      ],
+      "in": []
+    },
+    "14936": {
+      "skill": 14936,
+      "name": "Life",
+      "icon": "Art/2DArt/SkillIcons/passives/life1.png",
+      "stats": [
+        "6% increased maximum Life"
+      ],
+      "group": 390,
+      "orbit": 2,
+      "orbitIndex": 0,
+      "out": [
+        "44184"
+      ],
+      "in": [
+        "21958"
+      ]
+    },
+    "12125": {
+      "skill": 12125,
+      "name": "Life Mastery",
+      "icon": "Art/2DArt/SkillIcons/passives/MasteryGroupLife.png",
+      "isMastery": true,
+      "inactiveIcon": "Art/2DArt/SkillIcons/passives/MasteryPassiveIcons/PassiveMasteryLifeInactive.png",
+      "activeIcon": "Art/2DArt/SkillIcons/passives/MasteryPassiveIcons/PassiveMasteryLifeActive.png",
+      "activeEffectImage": "Art/2DArt/UIImages/InGame/PassiveMastery/MasteryBackgroundGraphic/MasteryLifePattern.png",
+      "masteryEffects": [
+        {
+          "effect": 64381,
+          "stats": [
+            "10% more Maximum Life if you have at least 6 Life Masteries allocated"
+          ]
+        },
+        {
+          "effect": 34242,
+          "stats": [
+            "15% increased maximum Life if there are no Life Modifiers on Equipped Body Armour"
+          ]
+        },
+        {
+          "effect": 47642,
+          "stats": [
+            "+30 to maximum Life"
+          ]
+        },
+        {
+          "effect": 31822,
+          "stats": [
+            "You count as on Low Life while at 55% of maximum Life or below"
+          ]
+        },
+        {
+          "effect": 21468,
+          "stats": [
+            "You count as on Full Life while at 90% of maximum Life or above"
+          ]
+        },
+        {
+          "effect": 38454,
+          "stats": [
+            "Skills Cost Life instead of 15% of Mana Cost"
+          ]
+        }
+      ],
+      "stats": [],
+      "group": 390,
+      "orbit": 0,
+      "orbitIndex": 0,
+      "out": [],
+      "in": [
+        "21958"
+      ]
+    },
+    "44184": {
+      "skill": 44184,
+      "name": "Intelligence",
+      "icon": "Art/2DArt/SkillIcons/passives/plusintelligence.png",
+      "grantedIntelligence": 10,
+      "stats": [
+        "+10 to Intelligence"
+      ],
+      "group": 396,
+      "orbit": 0,
+      "orbitIndex": 0,
+      "out": [
+        "29781"
+      ],
+      "in": [
+        "63447",
+        "14936",
+        "4367"
+      ]
+    },
+    "4184": {
+      "skill": 4184,
+      "name": "Elemental Damage",
+      "icon": "Art/2DArt/SkillIcons/passives/elementaldamage.png",
+      "stats": [
+        "10% increased Elemental Damage"
+      ],
+      "group": 397,
+      "orbit": 3,
+      "orbitIndex": 8,
+      "out": [
+        "11420"
+      ],
+      "in": [
+        "44955"
+      ]
+    },
+    "44955": {
+      "skill": 44955,
+      "name": "Frost Walker",
+      "icon": "Art/2DArt/SkillIcons/passives/frostborn.png",
+      "isNotable": true,
+      "recipe": [
+        "VerdantOil",
+        "VioletOil",
+        "OpalescentOil"
+      ],
+      "stats": [
+        "25% increased Cold Damage",
+        "5% increased Cast Speed with Cold Skills",
+        "+15% to Cold Resistance"
+      ],
+      "group": 397,
+      "orbit": 3,
+      "orbitIndex": 4,
+      "out": [
+        "4184"
+      ],
+      "in": []
+    },
+    "1031": {
+      "skill": 1031,
+      "name": "Intelligence",
+      "icon": "Art/2DArt/SkillIcons/passives/plusintelligence.png",
+      "grantedIntelligence": 10,
+      "stats": [
+        "+10 to Intelligence"
+      ],
+      "group": 398,
+      "orbit": 0,
+      "orbitIndex": 0,
+      "out": [],
+      "in": [
+        "7938",
+        "33755"
+      ]
+    },
+    "24362": {
+      "skill": 24362,
+      "name": "Deep Thoughts",
+      "icon": "Art/2DArt/SkillIcons/passives/deepthoughts.png",
+      "isNotable": true,
+      "recipe": [
+        "ClearOil",
+        "VerdantOil",
+        "VioletOil"
+      ],
+      "grantedIntelligence": 20,
+      "stats": [
+        "20% increased maximum Mana",
+        "20% increased Mana Regeneration Rate",
+        "+20 to Intelligence"
+      ],
+      "group": 405,
+      "orbit": 2,
+      "orbitIndex": 4,
+      "out": [
+        "29781",
+        "53188"
+      ],
+      "in": []
+    },
+    "29781": {
+      "skill": 29781,
+      "name": "Mana",
+      "icon": "Art/2DArt/SkillIcons/passives/mana.png",
+      "stats": [
+        "8% increased maximum Mana"
+      ],
+      "group": 405,
+      "orbit": 2,
+      "orbitIndex": 0,
+      "out": [],
+      "in": [
+        "44184",
+        "24362"
+      ]
+    },
+    "53188": {
+      "skill": 53188,
+      "name": "Mana Mastery",
+      "icon": "Art/2DArt/SkillIcons/passives/MasteryGroupMana.png",
+      "isMastery": true,
+      "inactiveIcon": "Art/2DArt/SkillIcons/passives/MasteryPassiveIcons/PassiveMasteryManaInactive.png",
+      "activeIcon": "Art/2DArt/SkillIcons/passives/MasteryPassiveIcons/PassiveMasteryManaActive.png",
+      "activeEffectImage": "Art/2DArt/UIImages/InGame/PassiveMastery/MasteryBackgroundGraphic/MasteryManaPattern.png",
+      "masteryEffects": [
+        {
+          "effect": 2902,
+          "stats": [
+            "Regenerate 5 Mana per second"
+          ]
+        },
+        {
+          "effect": 55886,
+          "stats": [
+            "Recover 10% of Mana over 1 second when you use a Guard Skill"
+          ]
+        },
+        {
+          "effect": 59064,
+          "stats": [
+            "10% of Damage taken Recouped as Mana"
+          ],
+          "reminderText": [
+            "(Only Damage from Hits can be Recouped, over 4 seconds following the Hit)"
+          ]
+        },
+        {
+          "effect": 12119,
+          "stats": [
+            "15% increased Mana Cost Efficiency"
+          ]
+        },
+        {
+          "effect": 64642,
+          "stats": [
+            "10% chance to Recover 10% of Mana when you use a Skill"
+          ]
+        },
+        {
+          "effect": 64875,
+          "stats": [
+            "12% increased Mana Reservation Efficiency of Skills"
+          ]
+        }
+      ],
+      "stats": [],
+      "group": 405,
+      "orbit": 0,
+      "orbitIndex": 0,
+      "out": [],
+      "in": [
+        "24362"
+      ]
+    },
+    "36542": {
+      "skill": 36542,
+      "name": "Intelligence",
+      "icon": "Art/2DArt/SkillIcons/passives/plusintelligence.png",
+      "grantedIntelligence": 10,
+      "stats": [
+        "+10 to Intelligence"
+      ],
+      "group": 421,
+      "orbit": 6,
+      "orbitIndex": 50,
+      "out": [],
+      "in": [
+        "4397",
+        "37569"
+      ]
+    },
+    "37569": {
+      "skill": 37569,
+      "name": "Intelligence",
+      "icon": "Art/2DArt/SkillIcons/passives/plusintelligence.png",
+      "grantedIntelligence": 10,
+      "stats": [
+        "+10 to Intelligence"
+      ],
+      "group": 421,
+      "orbit": 6,
+      "orbitIndex": 42,
+      "out": [
+        "36542",
+        "57264"
+      ],
+      "in": []
+    },
+    "61259": {
+      "skill": 61259,
+      "name": "Mastermind of Discord",
+      "icon": "Art/2DArt/SkillIcons/passives/Elementalist/PrimevalForce.png",
+      "isNotable": true,
+      "ascendancyName": "Elementalist",
+      "stats": [
+        "Exposure you inflict applies an extra -25% to the affected Resistance",
+        "Regenerate 1% of Mana per second if you've inflicted Exposure Recently"
+      ],
+      "reminderText": [
+        "(Recently refers to the past 4 seconds)"
+      ],
+      "group": 426,
+      "orbit": 3,
+      "orbitIndex": 11,
+      "out": [
+        "19595"
+      ],
+      "in": [
+        "37114"
+      ]
+    },
+    "57197": {
+      "skill": 57197,
+      "name": "Heart of Destruction",
+      "icon": "Art/2DArt/SkillIcons/passives/Elementalist/PendulumOfDestruction.png",
+      "isNotable": true,
+      "ascendancyName": "Elementalist",
+      "stats": [
+        "Gain Convergence when you Hit a Unique Enemy, no more than once every 8 seconds",
+        "60% increased Area of Effect while you don't have Convergence"
+      ],
+      "reminderText": [
+        "(Convergence grants 30% more Elemental Damage and lasts 4 seconds)"
+      ],
+      "group": 426,
+      "orbit": 4,
+      "orbitIndex": 29,
+      "out": [],
+      "in": [
+        "19595"
+      ]
+    },
+    "58998": {
+      "skill": 58998,
+      "name": "Elemental Damage, Lightning Ailment Effect",
+      "icon": "Art/2DArt/SkillIcons/passives/Elementalist/ElementalDamageFreezeShockIgnite.png",
+      "ascendancyName": "Elementalist",
+      "stats": [
+        "10% increased Elemental Damage",
+        "10% increased Effect of Lightning Ailments"
+      ],
+      "reminderText": [
+        "(Lightning Ailments are Shocked and Sapped)"
+      ],
+      "group": 426,
+      "orbit": 3,
+      "orbitIndex": 7,
+      "out": [
+        "27038"
+      ],
+      "in": [
+        "16023"
+      ]
+    },
+    "27038": {
+      "skill": 27038,
+      "name": "Shaper of Storms",
+      "icon": "Art/2DArt/SkillIcons/passives/Elementalist/ShockSpecialisation.png",
+      "isNotable": true,
+      "ascendancyName": "Elementalist",
+      "stats": [
+        "Hits always Shock",
+        "Shocks from your Hits always increase Damage taken by at least 25%",
+        "All Damage can Shock"
+      ],
+      "reminderText": [
+        "(Shock increases Damage taken by up to 50%, depending on the amount of Lightning Damage in the hit, for 2 seconds)"
+      ],
+      "group": 426,
+      "orbit": 4,
+      "orbitIndex": 17,
+      "out": [],
+      "in": [
+        "58998"
+      ]
+    },
+    "37114": {
+      "skill": 37114,
+      "name": "Elemental Damage, Attack and Cast Speed",
+      "icon": "Art/2DArt/SkillIcons/passives/Elementalist/ElementalDamageAttackCasteSpeed.png",
+      "ascendancyName": "Elementalist",
+      "stats": [
+        "10% increased Elemental Damage",
+        "4% increased Attack and Cast Speed"
+      ],
+      "group": 426,
+      "orbit": 2,
+      "orbitIndex": 11,
+      "out": [
+        "61259"
+      ],
+      "in": [
+        "16023"
+      ]
+    },
+    "19595": {
+      "skill": 19595,
+      "name": "Elemental Damage, Attack and Cast Speed",
+      "icon": "Art/2DArt/SkillIcons/passives/Elementalist/ElementalDamageAttackCasteSpeed.png",
+      "ascendancyName": "Elementalist",
+      "stats": [
+        "10% increased Elemental Damage",
+        "4% increased Attack and Cast Speed"
+      ],
+      "group": 426,
+      "orbit": 4,
+      "orbitIndex": 27,
+      "out": [
+        "57197"
+      ],
+      "in": [
+        "61259"
+      ]
+    },
+    "54279": {
+      "skill": 54279,
+      "name": "Elemental Damage and Resistances",
+      "icon": "Art/2DArt/SkillIcons/passives/Elementalist/ElementalDamageElementalResistances.png",
+      "ascendancyName": "Elementalist",
+      "stats": [
+        "+6% to all Elemental Resistances",
+        "10% increased Elemental Damage"
+      ],
+      "group": 426,
+      "orbit": 2,
+      "orbitIndex": 5,
+      "out": [],
+      "in": [
+        "56461",
+        "16023"
+      ]
+    },
+    "56461": {
+      "skill": 56461,
+      "name": "Liege of the Primordial",
+      "icon": "Art/2DArt/SkillIcons/passives/Elementalist/LiegeOfThePrimordial.png",
+      "isNotable": true,
+      "ascendancyName": "Elementalist",
+      "stats": [
+        "Summoned Golems are Immune to Elemental Damage",
+        "Summoned Golems are Resummoned 4 seconds after being Killed",
+        "+2 to maximum number of Summoned Golems"
+      ],
+      "group": 426,
+      "orbit": 3,
+      "orbitIndex": 5,
+      "out": [
+        "54279"
+      ],
+      "in": []
+    },
+    "16023": {
+      "skill": 16023,
+      "name": "Elementalist",
+      "icon": "Art/2DArt/SkillIcons/passives/damage.png",
+      "ascendancyName": "Elementalist",
+      "isAscendancyStart": true,
+      "stats": [],
+      "group": 426,
+      "orbit": 0,
+      "orbitIndex": 0,
+      "out": [
+        "37114",
+        "54279",
+        "58998"
+      ],
+      "in": [
+        "54447"
+      ]
+    },
+    "15117": {
+      "skill": 15117,
+      "name": "Intelligence",
+      "icon": "Art/2DArt/SkillIcons/passives/plusintelligence.png",
+      "grantedIntelligence": 10,
+      "stats": [
+        "+10 to Intelligence"
+      ],
+      "group": 429,
+      "orbit": 2,
+      "orbitIndex": 1,
+      "out": [
+        "4367",
+        "61419"
+      ],
+      "in": []
+    },
+    "61419": {
+      "skill": 61419,
+      "name": "Basic Jewel Socket",
+      "icon": "Art/2DArt/SkillIcons/passives/MasteryBlank.png",
+      "isJewelSocket": true,
+      "stats": [],
+      "group": 429,
+      "orbit": 2,
+      "orbitIndex": 4,
+      "out": [],
+      "in": [
+        "15117"
+      ]
+    },
+    "20528": {
+      "skill": 20528,
+      "name": "Instability",
+      "icon": "Art/2DArt/SkillIcons/passives/chargeint.png",
+      "isNotable": true,
+      "recipe": [
+        "VerdantOil",
+        "SilverOil",
+        "SilverOil"
+      ],
+      "stats": [
+        "+1 to Maximum Power Charges"
+      ],
+      "group": 429,
+      "orbit": 2,
+      "orbitIndex": 12,
+      "out": [
+        "56158"
+      ],
+      "in": []
+    },
+    "56158": {
+      "skill": 56158,
+      "name": "Spell Damage per Power Charge",
+      "icon": "Art/2DArt/SkillIcons/passives/chargeint.png",
+      "stats": [
+        "4% increased Spell Damage per Power Charge"
+      ],
+      "group": 429,
+      "orbit": 2,
+      "orbitIndex": 15,
+      "out": [],
+      "in": [
+        "20528",
+        "4367"
+      ]
+    },
+    "4367": {
+      "skill": 4367,
+      "name": "Intelligence",
+      "icon": "Art/2DArt/SkillIcons/passives/plusintelligence.png",
+      "grantedIntelligence": 10,
+      "stats": [
+        "+10 to Intelligence"
+      ],
+      "group": 431,
+      "orbit": 0,
+      "orbitIndex": 0,
+      "out": [
+        "19501",
+        "44184",
+        "56158"
+      ],
+      "in": [
+        "15117"
+      ]
+    },
+    "53493": {
+      "skill": 53493,
+      "name": "Annihilation",
+      "icon": "Art/2DArt/SkillIcons/passives/Annihilation.png",
+      "isNotable": true,
+      "recipe": [
+        "ClearOil",
+        "ClearOil",
+        "BlackOil"
+      ],
+      "stats": [
+        "50% increased Spell Critical Strike Chance",
+        "+15% to Critical Strike Multiplier for Spell Damage"
+      ],
+      "group": 433,
+      "orbit": 5,
+      "orbitIndex": 60,
+      "out": [
+        "16790"
+      ],
+      "in": []
+    },
+    "27929": {
+      "skill": 27929,
+      "name": "Deep Wisdom",
+      "icon": "Art/2DArt/SkillIcons/passives/deepwisdom.png",
+      "isNotable": true,
+      "recipe": [
+        "SepiaOil",
+        "TealOil",
+        "TealOil"
+      ],
+      "grantedIntelligence": 20,
+      "stats": [
+        "+20 to maximum Energy Shield",
+        "+20 to maximum Mana",
+        "+20 to Intelligence"
+      ],
+      "group": 433,
+      "orbit": 6,
+      "orbitIndex": 18,
+      "out": [
+        "8948"
+      ],
+      "in": [
+        "11659"
+      ]
+    },
+    "48362": {
+      "skill": 48362,
+      "name": "Mana and Life",
+      "icon": "Art/2DArt/SkillIcons/passives/lifemana.png",
+      "stats": [
+        "5% increased maximum Life",
+        "8% increased maximum Mana"
+      ],
+      "group": 433,
+      "orbit": 2,
+      "orbitIndex": 13,
+      "out": [
+        "27203"
+      ],
+      "in": [
+        "11420"
+      ]
+    },
+    "27203": {
+      "skill": 27203,
+      "name": "Heart and Soul",
+      "icon": "Art/2DArt/SkillIcons/passives/HeartandSoul.png",
+      "isNotable": true,
+      "recipe": [
+        "SepiaOil",
+        "CrimsonOil",
+        "GoldenOil"
+      ],
+      "stats": [
+        "8% increased maximum Life",
+        "12% increased maximum Mana"
+      ],
+      "group": 433,
+      "orbit": 2,
+      "orbitIndex": 0,
+      "out": [],
+      "in": [
+        "48362"
+      ]
+    },
+    "11420": {
+      "skill": 11420,
+      "name": "Arcanist's Dominion",
+      "icon": "Art/2DArt/SkillIcons/passives/ElementalDominion2.png",
+      "isNotable": true,
+      "recipe": [
+        "ClearOil",
+        "CrimsonOil",
+        "BlackOil"
+      ],
+      "grantedIntelligence": 20,
+      "stats": [
+        "20% increased Spell Damage",
+        "5% increased Cast Speed",
+        "+20 to Intelligence"
+      ],
+      "group": 433,
+      "orbit": 6,
+      "orbitIndex": 54,
+      "out": [
+        "48362"
+      ],
+      "in": [
+        "4397",
+        "4184",
+        "1346",
+        "21934",
+        "11128"
+      ]
+    },
+    "1346": {
+      "skill": 1346,
+      "name": "Spell Critical Strike Chance",
+      "icon": "Art/2DArt/SkillIcons/passives/spellcritical.png",
+      "stats": [
+        "20% increased Spell Critical Strike Chance"
+      ],
+      "group": 433,
+      "orbit": 6,
+      "orbitIndex": 64,
+      "out": [
+        "11420"
+      ],
+      "in": [
+        "16790"
+      ]
+    },
+    "16790": {
+      "skill": 16790,
+      "name": "Spell Critical Strike Chance",
+      "icon": "Art/2DArt/SkillIcons/passives/spellcritical.png",
+      "stats": [
+        "25% increased Spell Critical Strike Chance"
+      ],
+      "group": 433,
+      "orbit": 5,
+      "orbitIndex": 65,
+      "out": [
+        "1346"
+      ],
+      "in": [
+        "53493"
+      ]
+    },
+    "21934": {
+      "skill": 21934,
+      "name": "Spell Damage",
+      "icon": "Art/2DArt/SkillIcons/passives/damagespells.png",
+      "stats": [
+        "10% increased Spell Damage"
+      ],
+      "group": 433,
+      "orbit": 6,
+      "orbitIndex": 51,
+      "out": [
+        "11420"
+      ],
+      "in": [
+        "17579"
+      ]
+    },
+    "36774": {
+      "skill": 36774,
+      "name": "Spell Damage",
+      "icon": "Art/2DArt/SkillIcons/passives/damagespells.png",
+      "stats": [
+        "10% increased Spell Damage"
+      ],
+      "group": 433,
+      "orbit": 6,
+      "orbitIndex": 45,
+      "out": [
+        "17579"
+      ],
+      "in": [
+        "33296"
+      ]
+    },
+    "17579": {
+      "skill": 17579,
+      "name": "Spell Damage",
+      "icon": "Art/2DArt/SkillIcons/passives/damagespells.png",
+      "stats": [
+        "10% increased Spell Damage"
+      ],
+      "group": 433,
+      "orbit": 6,
+      "orbitIndex": 48,
+      "out": [
+        "21934"
+      ],
+      "in": [
+        "36774"
+      ]
+    },
+    "33296": {
+      "skill": 33296,
+      "name": "Spell Damage",
+      "icon": "Art/2DArt/SkillIcons/passives/damagespells.png",
+      "stats": [
+        "12% increased Spell Damage"
+      ],
+      "group": 433,
+      "orbit": 6,
+      "orbitIndex": 42,
+      "out": [
+        "36774"
+      ],
+      "in": [
+        "57264"
+      ]
+    },
+    "11659": {
+      "skill": 11659,
+      "name": "Avoid Interruption while Casting and Elemental Resistances",
+      "icon": "Art/2DArt/SkillIcons/passives/castavoidinterruption.png",
+      "stats": [
+        "+3% to all Elemental Resistances",
+        "15% chance to Ignore Stuns while Casting"
+      ],
+      "group": 433,
+      "orbit": 2,
+      "orbitIndex": 5,
+      "out": [
+        "27929",
+        "8135"
+      ],
+      "in": []
+    },
+    "11128": {
+      "skill": 11128,
+      "name": "Avoid Interruption while Casting and Elemental Resistances",
+      "icon": "Art/2DArt/SkillIcons/passives/castavoidinterruption.png",
+      "stats": [
+        "+3% to all Elemental Resistances",
+        "15% chance to Ignore Stuns while Casting"
+      ],
+      "group": 433,
+      "orbit": 2,
+      "orbitIndex": 11,
+      "out": [
+        "11420"
+      ],
+      "in": [
+        "8135"
+      ]
+    },
+    "8135": {
+      "skill": 8135,
+      "name": "Practical Application",
+      "icon": "Art/2DArt/SkillIcons/passives/castavoidinterruption.png",
+      "isNotable": true,
+      "recipe": [
+        "ClearOil",
+        "ClearOil",
+        "VioletOil"
+      ],
+      "grantedStrength": 20,
+      "grantedDexterity": 20,
+      "stats": [
+        "+10% to all Elemental Resistances",
+        "25% chance to Ignore Stuns while Casting",
+        "+20 to Strength and Dexterity"
+      ],
+      "group": 433,
+      "orbit": 2,
+      "orbitIndex": 8,
+      "out": [
+        "11128"
+      ],
+      "in": [
+        "11659"
+      ]
+    },
+    "57264": {
+      "skill": 57264,
+      "name": "Spell Damage and Mana",
+      "icon": "Art/2DArt/SkillIcons/passives/damagespells.png",
+      "stats": [
+        "16% increased Spell Damage",
+        "+16 to maximum Mana"
+      ],
+      "group": 434,
+      "orbit": 3,
+      "orbitIndex": 15,
+      "out": [
+        "33296"
+      ],
+      "in": [
+        "37569",
+        "54447"
+      ]
+    },
+    "54447": {
+      "skill": 54447,
+      "name": "WITCH",
+      "icon": "Art/2DArt/SkillIcons/passives/blankInt.png",
+      "stats": [],
+      "classStartIndex": 3,
+      "group": 434,
+      "orbit": 0,
+      "orbitIndex": 0,
+      "out": [
+        "57264",
+        "16023",
+        "18378"
+      ],
+      "in": []
+    },
+    "40609": {
+      "skill": 40609,
+      "name": "Cold Damage",
+      "icon": "Art/2DArt/SkillIcons/passives/colddamage.png",
+      "stats": [
+        "16% increased Cold Damage"
+      ],
+      "group": 468,
+      "orbit": 3,
+      "orbitIndex": 3,
+      "out": [
+        "22090"
+      ],
+      "in": [
+        "8833"
+      ]
+    },
+    "22090": {
+      "skill": 22090,
+      "name": "Cold Damage",
+      "icon": "Art/2DArt/SkillIcons/passives/colddamage.png",
+      "stats": [
+        "16% increased Cold Damage"
+      ],
+      "group": 468,
+      "orbit": 3,
+      "orbitIndex": 4,
+      "out": [
+        "36412"
+      ],
+      "in": [
+        "40609"
+      ]
+    },
+    "5972": {
+      "skill": 5972,
+      "name": "Cold Damage",
+      "icon": "Art/2DArt/SkillIcons/passives/colddamage.png",
+      "stats": [
+        "12% increased Cold Damage"
+      ],
+      "group": 468,
+      "orbit": 3,
+      "orbitIndex": 7,
+      "out": [
+        "19501"
+      ],
+      "in": [
+        "36412"
+      ]
+    },
+    "36412": {
+      "skill": 36412,
+      "name": "Cold Damage",
+      "icon": "Art/2DArt/SkillIcons/passives/colddamage.png",
+      "stats": [
+        "16% increased Cold Damage"
+      ],
+      "group": 468,
+      "orbit": 3,
+      "orbitIndex": 5,
+      "out": [
+        "5972"
+      ],
+      "in": [
+        "22090"
+      ]
+    },
+    "8833": {
+      "skill": 8833,
+      "name": "Heart of Ice",
+      "icon": "Art/2DArt/SkillIcons/passives/iceheart.png",
+      "isNotable": true,
+      "recipe": [
+        "CrimsonOil",
+        "OpalescentOil",
+        "GoldenOil"
+      ],
+      "stats": [
+        "30% increased Cold Damage",
+        "Damage Penetrates 6% Cold Resistance"
+      ],
+      "group": 468,
+      "orbit": 3,
+      "orbitIndex": 1,
+      "out": [
+        "40609",
+        "60170"
+      ],
+      "in": []
+    },
+    "60170": {
+      "skill": 60170,
+      "name": "Cold Mastery",
+      "icon": "Art/2DArt/SkillIcons/passives/MasteryGroupCold.png",
+      "isMastery": true,
+      "inactiveIcon": "Art/2DArt/SkillIcons/passives/MasteryPassiveIcons/PassiveMasteryColdInactive.png",
+      "activeIcon": "Art/2DArt/SkillIcons/passives/MasteryPassiveIcons/PassiveMasteryColdActive.png",
+      "activeEffectImage": "Art/2DArt/UIImages/InGame/PassiveMastery/MasteryBackgroundGraphic/MasteryColdPattern.png",
+      "masteryEffects": [
+        {
+          "effect": 4116,
+          "stats": [
+            "40% of Physical Damage Converted to Cold Damage"
+          ]
+        },
+        {
+          "effect": 13267,
+          "stats": [
+            "10% Chance to Inflict Cold Exposure on Hit with Cold Damage"
+          ],
+          "reminderText": [
+            "(Cold Exposure applies -10% to Cold Resistance for 4 seconds)"
+          ]
+        },
+        {
+          "effect": 38814,
+          "stats": [
+            "-30% to Fire Resistance",
+            "+1 to Level of all Cold Skill Gems"
+          ]
+        },
+        {
+          "effect": 33129,
+          "stats": [
+            "+1% to Cold Damage over Time Multiplier for each 4% Overcapped Cold Resistance"
+          ],
+          "reminderText": [
+            "(Overcapped Resistance is the amount by whch Uncapped Resistance is higher than Maximum Resistance)"
+          ]
+        },
+        {
+          "effect": 19495,
+          "stats": [
+            "Chills from your Hits always reduce Action Speed by at least 10%"
+          ]
+        },
+        {
+          "effect": 26782,
+          "stats": [
+            "Enemies permanently take 5% increased Damage for each second they've ever been Frozen by you, up to a maximum of 50%"
+          ]
+        }
+      ],
+      "stats": [],
+      "group": 468,
+      "orbit": 0,
+      "orbitIndex": 0,
+      "out": [],
+      "in": [
+        "8833"
+      ]
+    },
+    "19501": {
+      "skill": 19501,
+      "name": "Intelligence",
+      "icon": "Art/2DArt/SkillIcons/passives/plusintelligence.png",
+      "grantedIntelligence": 10,
+      "stats": [
+        "+10 to Intelligence"
+      ],
+      "group": 478,
+      "orbit": 0,
+      "orbitIndex": 0,
+      "out": [],
+      "in": [
+        "4367",
+        "5972",
+        "15167",
+        "5296"
+      ]
+    },
+    "11551": {
+      "skill": 11551,
+      "name": "Intelligence",
+      "icon": "Art/2DArt/SkillIcons/passives/plusintelligence.png",
+      "grantedIntelligence": 10,
+      "stats": [
+        "+10 to Intelligence"
+      ],
+      "group": 480,
+      "orbit": 4,
+      "orbitIndex": 0,
+      "out": [],
+      "in": [
+        "50472",
+        "38176"
+      ]
+    },
+    "63067": {
+      "skill": 63067,
+      "name": "Wand Damage and Attack Speed",
+      "icon": "Art/2DArt/SkillIcons/passives/WandSpeedAccuracyNode.png",
+      "stats": [
+        "10% increased Damage while wielding a Wand",
+        "4% increased Attack Speed with Wands"
+      ],
+      "group": 483,
+      "orbit": 2,
+      "orbitIndex": 7,
+      "out": [
+        "22972"
+      ],
+      "in": [
+        "50472"
+      ]
+    },
+    "50472": {
+      "skill": 50472,
+      "name": "Wand Damage",
+      "icon": "Art/2DArt/SkillIcons/passives/masterywand.png",
+      "stats": [
+        "14% increased Damage while wielding a Wand"
+      ],
+      "group": 483,
+      "orbit": 2,
+      "orbitIndex": 9,
+      "out": [
+        "63067",
+        "11551"
+      ],
+      "in": []
+    },
+    "22972": {
+      "skill": 22972,
+      "name": "Wandslinger",
+      "icon": "Art/2DArt/SkillIcons/passives/wandslingersprowess.png",
+      "isNotable": true,
+      "recipe": [
+        "TealOil",
+        "TealOil",
+        "CrimsonOil"
+      ],
+      "stats": [
+        "30% increased Damage while wielding a Wand",
+        "10% increased Attack Speed with Wands"
+      ],
+      "group": 483,
+      "orbit": 2,
+      "orbitIndex": 0,
+      "out": [],
+      "in": [
+        "63067"
+      ]
+    },
+    "8948": {
+      "skill": 8948,
+      "name": "Intelligence",
+      "icon": "Art/2DArt/SkillIcons/passives/plusintelligence.png",
+      "grantedIntelligence": 10,
+      "stats": [
+        "+10 to Intelligence"
+      ],
+      "group": 490,
+      "orbit": 0,
+      "orbitIndex": 0,
+      "out": [
+        "38176"
+      ],
+      "in": [
+        "27929"
+      ]
+    },
+    "15167": {
+      "skill": 15167,
+      "name": "Golem Life and Buff Effect",
+      "icon": "Art/2DArt/SkillIcons/passives/GolemsNode.png",
+      "stats": [
+        "20% increased Effect of Buffs granted by your Golems",
+        "Golems have 15% increased Maximum Life"
+      ],
+      "group": 496,
+      "orbit": 2,
+      "orbitIndex": 13,
+      "out": [
+        "19501"
+      ],
+      "in": [
+        "24872"
+      ]
+    },
+    "24872": {
+      "skill": 24872,
+      "name": "Golem Life and Buff Effect",
+      "icon": "Art/2DArt/SkillIcons/passives/GolemsNode.png",
+      "stats": [
+        "20% increased Effect of Buffs granted by your Golems",
+        "Golems have 15% increased Maximum Life"
+      ],
+      "group": 496,
+      "orbit": 2,
+      "orbitIndex": 11,
+      "out": [
+        "15167",
+        "34506"
+      ],
+      "in": []
+    },
+    "34506": {
+      "skill": 34506,
+      "name": "Golem Commander",
+      "icon": "Art/2DArt/SkillIcons/passives/GolemsNotable.png",
+      "isNotable": true,
+      "recipe": [
+        "AzureOil",
+        "SilverOil",
+        "GoldenOil"
+      ],
+      "stats": [
+        "40% increased Effect of Buffs granted by your Golems",
+        "+1 to maximum number of Summoned Golems"
+      ],
+      "group": 496,
+      "orbit": 2,
+      "orbitIndex": 4,
+      "out": [
+        "26393"
+      ],
+      "in": [
+        "24872"
+      ]
+    },
+    "26393": {
+      "skill": 26393,
+      "name": "Minion Defence Mastery",
+      "icon": "Art/2DArt/SkillIcons/passives/MinionMastery.png",
+      "isMastery": true,
+      "inactiveIcon": "Art/2DArt/SkillIcons/passives/MasteryPassiveIcons/PassiveMasteryMinionDefenseInactive.png",
+      "activeIcon": "Art/2DArt/SkillIcons/passives/MasteryPassiveIcons/PassiveMasteryMinionDefenseActive.png",
+      "activeEffectImage": "Art/2DArt/UIImages/InGame/PassiveMastery/MasteryBackgroundGraphic/MasteryMinionDefencePattern.png",
+      "masteryEffects": [
+        {
+          "effect": 61283,
+          "stats": [
+            "Minions have +8% to all maximum Elemental Resistances"
+          ],
+          "reminderText": [
+            "(Maximum Resistances cannot be raised above 90%)"
+          ]
+        },
+        {
+          "effect": 20153,
+          "stats": [
+            "Link Skills can target Damageable Minions"
+          ]
+        },
+        {
+          "effect": 15574,
+          "stats": [
+            "Minions Leech 1% of Damage as Life"
+          ],
+          "reminderText": [
+            "(Leeched Life is recovered over time. Multiple Leeches can occur simultaneously, up to a maximum rate)"
+          ]
+        },
+        {
+          "effect": 58106,
+          "stats": [
+            "Convocation has 40% increased Cooldown Recovery Rate"
+          ]
+        },
+        {
+          "effect": 43400,
+          "stats": [
+            "Minions have 15% reduced Life Recovery rate",
+            "Minions have 30% increased maximum Life"
+          ]
+        },
+        {
+          "effect": 46636,
+          "stats": [
+            "Minions Recover 5% of Life on Minion Death"
+          ]
+        }
+      ],
+      "stats": [],
+      "group": 496,
+      "orbit": 0,
+      "orbitIndex": 0,
+      "out": [],
+      "in": [
+        "34506"
+      ]
+    },
+    "63482": {
+      "skill": 63482,
+      "name": "Lightning Mastery",
+      "icon": "Art/2DArt/SkillIcons/passives/MasteryGroupLightning.png",
+      "isMastery": true,
+      "inactiveIcon": "Art/2DArt/SkillIcons/passives/MasteryPassiveIcons/PassiveMasteryLightningInactive.png",
+      "activeIcon": "Art/2DArt/SkillIcons/passives/MasteryPassiveIcons/PassiveMasteryLightningActive.png",
+      "activeEffectImage": "Art/2DArt/UIImages/InGame/PassiveMastery/MasteryBackgroundGraphic/MasteryLightningPattern.png",
+      "masteryEffects": [
+        {
+          "effect": 53046,
+          "stats": [
+            "40% of Physical Damage Converted to Lightning Damage"
+          ]
+        },
+        {
+          "effect": 64241,
+          "stats": [
+            "60% increased Critical Strike Chance against enemies with Lightning Exposure"
+          ]
+        },
+        {
+          "effect": 50993,
+          "stats": [
+            "+15% to Maximum Effect of Shock"
+          ],
+          "reminderText": [
+            "(Base Maximum Effect of Shock is 50% increased Damage taken)"
+          ]
+        },
+        {
+          "effect": 28569,
+          "stats": [
+            "Shocks you inflict spread to other Enemies within 1 metre"
+          ]
+        },
+        {
+          "effect": 64063,
+          "stats": [
+            "Increases and reductions to Maximum Mana also apply to Shock Effect at 30% of their value"
+          ]
+        },
+        {
+          "effect": 20364,
+          "stats": [
+            "Lightning Damage of Enemies Hitting you while you're Shocked is Unlucky"
+          ],
+          "reminderText": [
+            "(Unlucky things are rolled twice and the worst result used)"
+          ]
+        }
+      ],
+      "stats": [],
+      "group": 518,
+      "orbit": 0,
+      "orbitIndex": 0,
+      "out": [],
+      "in": [
+        "26557"
+      ]
+    },
+    "13961": {
+      "skill": 13961,
+      "name": "Lightning Ailment Effect",
+      "icon": "Art/2DArt/SkillIcons/passives/lightningint.png",
+      "stats": [
+        "20% increased Effect of Lightning Ailments"
+      ],
+      "reminderText": [
+        "(Lightning Ailments are Shocked and Sapped)"
+      ],
+      "group": 518,
+      "orbit": 2,
+      "orbitIndex": 5,
+      "out": [
+        "26557"
+      ],
+      "in": [
+        "62697"
+      ]
+    },
+    "62697": {
+      "skill": 62697,
+      "name": "Shock Chance",
+      "icon": "Art/2DArt/SkillIcons/passives/lightningint.png",
+      "stats": [
+        "15% chance to Shock"
+      ],
+      "reminderText": [
+        "(Shock increases Damage taken by up to 50%, depending on the amount of Lightning Damage in the hit, for 2 seconds)"
+      ],
+      "group": 518,
+      "orbit": 2,
+      "orbitIndex": 3,
+      "out": [
+        "13961"
+      ],
+      "in": [
+        "5296"
+      ]
+    },
+    "26557": {
+      "skill": 26557,
+      "name": "Static Blows",
+      "icon": "Art/2DArt/SkillIcons/passives/staticshield.png",
+      "isNotable": true,
+      "recipe": [
+        "TealOil",
+        "VioletOil",
+        "CrimsonOil"
+      ],
+      "stats": [
+        "30% increased Damage if you have Shocked an Enemy Recently",
+        "50% increased Duration of Lightning Ailments",
+        "30% increased Effect of Lightning Ailments"
+      ],
+      "reminderText": [
+        "(Recently refers to the past 4 seconds)",
+        "(Lightning Ailments are Shocked and Sapped)"
+      ],
+      "group": 518,
+      "orbit": 2,
+      "orbitIndex": 12,
+      "out": [
+        "63482"
+      ],
+      "in": [
+        "13961"
+      ]
+    },
+    "38176": {
+      "skill": 38176,
+      "name": "Intelligence",
+      "icon": "Art/2DArt/SkillIcons/passives/plusintelligence.png",
+      "grantedIntelligence": 10,
+      "stats": [
+        "+10 to Intelligence"
+      ],
+      "group": 539,
+      "orbit": 6,
+      "orbitIndex": 60,
+      "out": [
+        "11551",
+        "49651"
+      ],
+      "in": [
+        "8948"
+      ]
+    },
+    "49651": {
+      "skill": 49651,
+      "name": "Intelligence",
+      "icon": "Art/2DArt/SkillIcons/passives/plusintelligence.png",
+      "grantedIntelligence": 10,
+      "stats": [
+        "+10 to Intelligence"
+      ],
+      "group": 539,
+      "orbit": 6,
+      "orbitIndex": 0,
+      "out": [
+        "5296"
+      ],
+      "in": [
+        "38176",
+        "27709"
+      ]
+    },
+    "27709": {
+      "skill": 27709,
+      "name": "Ignite Chance",
+      "icon": "Art/2DArt/SkillIcons/passives/firedamageint.png",
+      "stats": [
+        "15% chance to Ignite"
+      ],
+      "reminderText": [
+        "(Ignite deals Fire Damage over time, based on the base Fire Damage of the Skill, for 4 seconds)"
+      ],
+      "group": 550,
+      "orbit": 2,
+      "orbitIndex": 9,
+      "out": [
+        "49651",
+        "22647"
+      ],
+      "in": []
+    },
+    "38849": {
+      "skill": 38849,
+      "name": "Searing Heat",
+      "icon": "Art/2DArt/SkillIcons/passives/SearingHeat.png",
+      "isNotable": true,
+      "recipe": [
+        "AmberOil",
+        "AzureOil",
+        "SilverOil"
+      ],
+      "stats": [
+        "Ignites you inflict deal Damage 15% faster"
+      ],
+      "reminderText": [
+        "(They will deal the same total damage over a shorter duration)"
+      ],
+      "group": 550,
+      "orbit": 2,
+      "orbitIndex": 4,
+      "out": [
+        "40271"
+      ],
+      "in": [
+        "22647"
+      ]
+    },
+    "22647": {
+      "skill": 22647,
+      "name": "Ignite Chance",
+      "icon": "Art/2DArt/SkillIcons/passives/firedamageint.png",
+      "stats": [
+        "15% chance to Ignite"
+      ],
+      "reminderText": [
+        "(Ignite deals Fire Damage over time, based on the base Fire Damage of the Skill, for 4 seconds)"
+      ],
+      "group": 550,
+      "orbit": 2,
+      "orbitIndex": 15,
+      "out": [
+        "38849"
+      ],
+      "in": [
+        "27709"
+      ]
+    },
+    "40271": {
+      "skill": 40271,
+      "name": "Fire Mastery",
+      "icon": "Art/2DArt/SkillIcons/passives/MasteryGroupFire.png",
+      "isMastery": true,
+      "inactiveIcon": "Art/2DArt/SkillIcons/passives/MasteryPassiveIcons/PassiveMasteryFireInactive.png",
+      "activeIcon": "Art/2DArt/SkillIcons/passives/MasteryPassiveIcons/PassiveMasteryFireActive.png",
+      "activeEffectImage": "Art/2DArt/UIImages/InGame/PassiveMastery/MasteryBackgroundGraphic/MasteryFirePattern.png",
+      "masteryEffects": [
+        {
+          "effect": 24180,
+          "stats": [
+            "Fire Exposure you inflict applies an extra -5% to Fire Resistance"
+          ]
+        },
+        {
+          "effect": 65020,
+          "stats": [
+            "40% of Physical Damage Converted to Fire Damage"
+          ]
+        },
+        {
+          "effect": 37,
+          "stats": [
+            "Burning Enemies you kill have a 3% chance to Explode, dealing a tenth of their maximum Life as Fire Damage"
+          ]
+        },
+        {
+          "effect": 36313,
+          "stats": [
+            "+12% to Fire Damage over Time Multiplier",
+            "50% increased Ignite Duration on you"
+          ]
+        },
+        {
+          "effect": 55308,
+          "stats": [
+            "Regenerate 1 Life per second for each 1% Uncapped Fire Resistance"
+          ],
+          "reminderText": [
+            "(Uncapped Resistance is the value Resistance would have if ignoring Maximum Resistance)"
+          ]
+        },
+        {
+          "effect": 6216,
+          "stats": [
+            "Critical Strikes do not inherently Ignite",
+            "100% increased Damage with Hits against Ignited Enemies"
+          ]
+        }
+      ],
+      "stats": [],
+      "group": 550,
+      "orbit": 0,
+      "orbitIndex": 0,
+      "out": [],
+      "in": [
+        "38849"
+      ]
+    },
+    "51219": {
+      "skill": 51219,
+      "name": "Energy Shield Leech",
+      "icon": "Art/2DArt/SkillIcons/passives/EnergyshieldLeechPassivessmall.png",
+      "stats": [
+        "0.3% of Spell Damage Leeched as Energy Shield"
+      ],
+      "reminderText": [
+        "(Leeched Energy Shield is recovered over time. Multiple Leeches can occur simultaneously, up to a maximum rate)"
+      ],
+      "group": 551,
+      "orbit": 2,
+      "orbitIndex": 3,
+      "out": [
+        "13232"
+      ],
+      "in": [
+        "33310"
+      ]
+    },
+    "13232": {
+      "skill": 13232,
+      "name": "Increased Energy Shield Leeched",
+      "icon": "Art/2DArt/SkillIcons/passives/EnergyshieldLeechPassivessmall.png",
+      "stats": [
+        "30% increased total Recovery per second from Energy Shield Leech"
+      ],
+      "group": 551,
+      "orbit": 2,
+      "orbitIndex": 15,
+      "out": [
+        "9567"
+      ],
+      "in": [
+        "51219"
+      ]
+    },
+    "9567": {
+      "skill": 9567,
+      "name": "Light Eater",
+      "icon": "Art/2DArt/SkillIcons/passives/SoulSiphoning.png",
+      "isNotable": true,
+      "recipe": [
+        "AzureOil",
+        "VioletOil",
+        "CrimsonOil"
+      ],
+      "stats": [
+        "0.8% of Spell Damage Leeched as Energy Shield",
+        "30% increased Maximum total Energy Shield Recovery per second from Leech",
+        "24% increased Damage while on Full Energy Shield"
+      ],
+      "reminderText": [
+        "(Leeched Energy Shield is recovered over time. Multiple Leeches can occur simultaneously, up to a maximum rate)"
+      ],
+      "group": 551,
+      "orbit": 2,
+      "orbitIndex": 11,
+      "out": [
+        "55230"
+      ],
+      "in": [
+        "13232"
+      ]
+    },
+    "55230": {
+      "skill": 55230,
+      "name": "Leech Mastery",
+      "icon": "Art/2DArt/SkillIcons/passives/MasteryGroupEnergyShieldMana.png",
+      "isMastery": true,
+      "inactiveIcon": "Art/2DArt/SkillIcons/passives/MasteryPassiveIcons/PassiveMasteryLeechInactive.png",
+      "activeIcon": "Art/2DArt/SkillIcons/passives/MasteryPassiveIcons/PassiveMasteryLeechActive.png",
+      "activeEffectImage": "Art/2DArt/UIImages/InGame/PassiveMastery/MasteryBackgroundGraphic/MasteryLeechPattern.png",
+      "masteryEffects": [
+        {
+          "effect": 62252,
+          "stats": [
+            "5% of Leech is Instant"
+          ]
+        },
+        {
+          "effect": 2249,
+          "stats": [
+            "40% increased Armour and Evasion Rating while Leeching"
+          ]
+        },
+        {
+          "effect": 5995,
+          "stats": [
+            "25% more Damage with Hits against Enemies that cannot have Life Leeched from them"
+          ]
+        },
+        {
+          "effect": 53627,
+          "stats": [
+            "25% of Damage taken Recouped as Life if Leech was removed by Filling Unreserved Life Recently"
+          ],
+          "reminderText": [
+            "(Recently refers to the past 4 seconds)",
+            "(Only Damage from Hits can be Recouped, over 4 seconds following the Hit)"
+          ]
+        },
+        {
+          "effect": 57298,
+          "stats": [
+            "100% increased total Recovery per second from Life, Mana, or Energy Shield Leech"
+          ],
+          "reminderText": [
+            "(Leeched Life is recovered over time. Multiple Leeches can occur simultaneously, up to a maximum rate)",
+            "(Leeched Mana is recovered over time. Multiple Leeches can occur simultaneously, up to a maximum rate)",
+            "(Leeched Energy Shield is recovered over time. Multiple Leeches can occur simultaneously, up to a maximum rate)"
+          ]
+        },
+        {
+          "effect": 52876,
+          "stats": [
+            "25% increased Maximum total Life, Mana and Energy Shield Recovery per second from Leech"
+          ]
+        }
+      ],
+      "stats": [],
+      "group": 551,
+      "orbit": 0,
+      "orbitIndex": 0,
+      "out": [],
+      "in": [
+        "9567"
+      ]
+    },
+    "5296": {
+      "skill": 5296,
+      "name": "Intelligence",
+      "icon": "Art/2DArt/SkillIcons/passives/plusintelligence.png",
+      "grantedIntelligence": 10,
+      "stats": [
+        "+10 to Intelligence"
+      ],
+      "group": 553,
+      "orbit": 6,
+      "orbitIndex": 66,
+      "out": [
+        "33310",
+        "19501",
+        "62697"
+      ],
+      "in": [
+        "49651"
+      ]
+    },
+    "33310": {
+      "skill": 33310,
+      "name": "Intelligence",
+      "icon": "Art/2DArt/SkillIcons/passives/plusintelligence.png",
+      "grantedIntelligence": 10,
+      "stats": [
+        "+10 to Intelligence"
+      ],
+      "group": 553,
+      "orbit": 6,
+      "orbitIndex": 6,
+      "out": [
+        "51219",
+        "53290"
+      ],
+      "in": [
+        "5296",
+        "39521",
+        "49605"
+      ]
+    },
+    "41476": {
+      "skill": 41476,
+      "name": "Elder Power",
+      "icon": "Art/2DArt/SkillIcons/passives/elderpower.png",
+      "isNotable": true,
+      "recipe": [
+        "TealOil",
+        "TealOil",
+        "VioletOil"
+      ],
+      "stats": [
+        "10% increased Wand Damage per Power Charge",
+        "10% chance to gain a Power Charge on Kill"
+      ],
+      "group": 572,
+      "orbit": 3,
+      "orbitIndex": 13,
+      "out": [
+        "52848",
+        "53828"
+      ],
+      "in": []
+    },
+    "16243": {
+      "skill": 16243,
+      "name": "Fusillade",
+      "icon": "Art/2DArt/SkillIcons/passives/fussilade.png",
+      "isNotable": true,
+      "recipe": [
+        "SepiaOil",
+        "VerdantOil",
+        "VerdantOil"
+      ],
+      "stats": [
+        "15% increased Attack Speed with Wands",
+        "30% increased Accuracy Rating with Wands"
+      ],
+      "group": 572,
+      "orbit": 3,
+      "orbitIndex": 3,
+      "out": [
+        "48878",
+        "27879",
+        "53828"
+      ],
+      "in": []
+    },
+    "53828": {
+      "skill": 53828,
+      "name": "Wand Mastery",
+      "icon": "Art/2DArt/SkillIcons/passives/MasteryGroupWand.png",
+      "isMastery": true,
+      "inactiveIcon": "Art/2DArt/SkillIcons/passives/MasteryPassiveIcons/PassiveMasteryWandInactive.png",
+      "activeIcon": "Art/2DArt/SkillIcons/passives/MasteryPassiveIcons/PassiveMasteryWandActive.png",
+      "activeEffectImage": "Art/2DArt/UIImages/InGame/PassiveMastery/MasteryBackgroundGraphic/MasteryWandPattern.png",
+      "masteryEffects": [
+        {
+          "effect": 16545,
+          "stats": [
+            "10% chance to gain a Power Charge on Critical Strike with Wands"
+          ]
+        },
+        {
+          "effect": 26785,
+          "stats": [
+            "25% increased Mana Reservation Efficiency of Skills Supported by Spellslinger"
+          ]
+        },
+        {
+          "effect": 42540,
+          "stats": [
+            "Wand Attacks fire an additional Projectile"
+          ]
+        },
+        {
+          "effect": 61352,
+          "stats": [
+            "Attacks have 100% Arcane Might while wielding a Wand"
+          ],
+          "reminderText": [
+            "(Arcane Might causes Increases and Reductions to Spell Damage to also apply to Attack Damage at that percentage of their value)"
+          ]
+        },
+        {
+          "effect": 15133,
+          "stats": [
+            "0.5% of Attack Damage Leeched as Life",
+            "0.5% of Attack Damage Leeched as Mana"
+          ],
+          "reminderText": [
+            "(Leeched Life is recovered over time. Multiple Leeches can occur simultaneously, up to a maximum rate)",
+            "(Leeched Mana is recovered over time. Multiple Leeches can occur simultaneously, up to a maximum rate)"
+          ]
+        },
+        {
+          "effect": 63280,
+          "stats": [
+            "Intelligence is added to Accuracy Rating with Wands"
+          ]
+        }
+      ],
+      "stats": [],
+      "group": 572,
+      "orbit": 0,
+      "orbitIndex": 0,
+      "out": [],
+      "in": [
+        "41476",
+        "16243",
+        "52031"
+      ]
+    },
+    "52031": {
+      "skill": 52031,
+      "name": "Disintegration",
+      "icon": "Art/2DArt/SkillIcons/passives/masterywand.png",
+      "isNotable": true,
+      "recipe": [
+        "VioletOil",
+        "BlackOil",
+        "BlackOil"
+      ],
+      "grantedIntelligence": 20,
+      "stats": [
+        "60% increased Critical Strike Chance with Wands",
+        "+30% to Critical Strike Multiplier with Wands",
+        "+20 to Intelligence"
+      ],
+      "group": 572,
+      "orbit": 3,
+      "orbitIndex": 0,
+      "out": [
+        "53828"
+      ],
+      "in": [
+        "52848",
+        "27879"
+      ]
+    },
+    "52848": {
+      "skill": 52848,
+      "name": "Wand Critical Strike Chance and Multiplier",
+      "icon": "Art/2DArt/SkillIcons/passives/WandCritical.png",
+      "stats": [
+        "30% increased Critical Strike Chance with Wands",
+        "+12% to Critical Strike Multiplier with Wands"
+      ],
+      "group": 572,
+      "orbit": 3,
+      "orbitIndex": 15,
+      "out": [
+        "52031"
+      ],
+      "in": [
+        "41476"
+      ]
+    },
+    "27879": {
+      "skill": 27879,
+      "name": "Wand Critical Strike Chance and Multiplier",
+      "icon": "Art/2DArt/SkillIcons/passives/WandCritical.png",
+      "stats": [
+        "30% increased Critical Strike Chance with Wands",
+        "+12% to Critical Strike Multiplier with Wands"
+      ],
+      "group": 572,
+      "orbit": 3,
+      "orbitIndex": 1,
+      "out": [
+        "52031"
+      ],
+      "in": [
+        "16243"
+      ]
+    },
+    "39521": {
+      "skill": 39521,
+      "name": "Wand Damage",
+      "icon": "Art/2DArt/SkillIcons/passives/masterywand.png",
+      "stats": [
+        "Wand Attacks deal 12% increased Damage with Hits and Ailments"
+      ],
+      "reminderText": [
+        "(Ailments that deal Damage are Bleeding, Ignited, and Poisoned)"
+      ],
+      "group": 572,
+      "orbit": 3,
+      "orbitIndex": 8,
+      "out": [
+        "33310"
+      ],
+      "in": [
+        "51146"
+      ]
+    },
+    "48878": {
+      "skill": 48878,
+      "name": "Wand Attack Speed and Accuracy",
+      "icon": "Art/2DArt/SkillIcons/passives/WandSpeedAccuracyNode.png",
+      "stats": [
+        "4% increased Attack Speed with Wands",
+        "8% increased Accuracy Rating with Wands"
+      ],
+      "group": 572,
+      "orbit": 3,
+      "orbitIndex": 4,
+      "out": [
+        "51524"
+      ],
+      "in": [
+        "16243"
+      ]
+    },
+    "51524": {
+      "skill": 51524,
+      "name": "Wand Attack Speed and Accuracy",
+      "icon": "Art/2DArt/SkillIcons/passives/WandSpeedAccuracyNode.png",
+      "stats": [
+        "4% increased Attack Speed with Wands",
+        "8% increased Accuracy Rating with Wands"
+      ],
+      "group": 572,
+      "orbit": 3,
+      "orbitIndex": 5,
+      "out": [
+        "51146"
+      ],
+      "in": [
+        "48878"
+      ]
+    },
+    "51146": {
+      "skill": 51146,
+      "name": "Wand Attack Speed and Accuracy",
+      "icon": "Art/2DArt/SkillIcons/passives/WandSpeedAccuracyNode.png",
+      "stats": [
+        "4% increased Attack Speed with Wands",
+        "8% increased Accuracy Rating with Wands"
+      ],
+      "group": 572,
+      "orbit": 3,
+      "orbitIndex": 7,
+      "out": [
+        "39521"
+      ],
+      "in": [
+        "51524"
+      ]
+    },
+    "53290": {
+      "skill": 53290,
+      "name": "Chill Effect",
+      "icon": "Art/2DArt/SkillIcons/passives/colddamage.png",
+      "stats": [
+        "20% increased Effect of Chill"
+      ],
+      "group": 573,
+      "orbit": 2,
+      "orbitIndex": 1,
+      "out": [
+        "40483"
+      ],
+      "in": [
+        "33310"
+      ]
+    },
+    "40483": {
+      "skill": 40483,
+      "name": "Chill Effect",
+      "icon": "Art/2DArt/SkillIcons/passives/colddamage.png",
+      "stats": [
+        "20% increased Effect of Chill"
+      ],
+      "group": 573,
+      "orbit": 2,
+      "orbitIndex": 4,
+      "out": [
+        "62849"
+      ],
+      "in": [
+        "53290"
+      ]
+    },
+    "62849": {
+      "skill": 62849,
+      "name": "Glacial Cage",
+      "icon": "Art/2DArt/SkillIcons/passives/ChillThemedNotable.png",
+      "isNotable": true,
+      "recipe": [
+        "VerdantOil",
+        "IndigoOil",
+        "CrimsonOil"
+      ],
+      "stats": [
+        "Enemies permanently take 1% increased Damage for each second they've ever been Chilled by you, up to a maximum of 10%"
+      ],
+      "group": 573,
+      "orbit": 2,
+      "orbitIndex": 7,
+      "out": [],
+      "in": [
+        "40483"
+      ]
+    },
+    "49605": {
+      "skill": 49605,
+      "name": "Intelligence",
+      "icon": "Art/2DArt/SkillIcons/passives/plusintelligence.png",
+      "grantedIntelligence": 10,
+      "stats": [
+        "+10 to Intelligence"
+      ],
+      "group": 611,
+      "orbit": 0,
+      "orbitIndex": 0,
+      "out": [
+        "60440",
+        "22618",
+        "33310"
+      ],
+      "in": []
+    },
+    "3109": {
+      "skill": 3109,
+      "name": "Small Jewel Socket",
+      "icon": "Art/2DArt/SkillIcons/passives/MasteryBlank.png",
+      "isJewelSocket": true,
+      "expansionJewel": {
+        "size": 0,
+        "index": 0,
+        "proxy": "37147",
+        "parent": "46393"
+      },
+      "stats": [],
+      "group": 625,
+      "orbit": 2,
+      "orbitIndex": 9,
+      "out": [],
+      "in": []
+    },
+    "46882": {
+      "skill": 46882,
+      "name": "Large Jewel Socket",
+      "icon": "Art/2DArt/SkillIcons/passives/MasteryBlank.png",
+      "isJewelSocket": true,
+      "expansionJewel": {
+        "size": 2,
+        "index": 1,
+        "proxy": "25134"
+      },
+      "stats": [],
+      "group": 628,
+      "orbit": 1,
+      "orbitIndex": 4,
+      "out": [],
+      "in": []
+    },
+    "21984": {
+      "skill": 21984,
+      "name": "Large Jewel Socket",
+      "icon": "Art/2DArt/SkillIcons/passives/MasteryBlank.png",
+      "isJewelSocket": true,
+      "expansionJewel": {
+        "size": 2,
+        "index": 5,
+        "proxy": "18756"
+      },
+      "stats": [],
+      "group": 631,
+      "orbit": 1,
+      "orbitIndex": 2,
+      "out": [],
+      "in": [
+        "21033"
+      ]
+    },
+    "22618": {
+      "skill": 22618,
+      "name": "Mana",
+      "icon": "Art/2DArt/SkillIcons/passives/mana.png",
+      "stats": [
+        "4% increased maximum Mana"
+      ],
+      "group": 631,
+      "orbit": 1,
+      "orbitIndex": 4,
+      "out": [
+        "21033"
+      ],
+      "in": [
+        "49605"
+      ]
+    },
+    "21033": {
+      "skill": 21033,
+      "name": "Mana",
+      "icon": "Art/2DArt/SkillIcons/passives/mana.png",
+      "stats": [
+        "4% increased maximum Mana"
+      ],
+      "group": 631,
+      "orbit": 1,
+      "orbitIndex": 0,
+      "out": [
+        "21984"
+      ],
+      "in": [
+        "22618"
+      ]
+    },
+    "9797": {
+      "skill": 9797,
+      "name": "Small Jewel Socket",
+      "icon": "Art/2DArt/SkillIcons/passives/MasteryBlank.png",
+      "isJewelSocket": true,
+      "expansionJewel": {
+        "size": 0,
+        "index": 0,
+        "proxy": "63754",
+        "parent": "64583"
+      },
+      "stats": [],
+      "group": 632,
+      "orbit": 2,
+      "orbitIndex": 15,
+      "out": [],
+      "in": []
+    },
+    "22994": {
+      "skill": 22994,
+      "name": "Medium Jewel Socket",
+      "icon": "Art/2DArt/SkillIcons/passives/MasteryBlank.png",
+      "isJewelSocket": true,
+      "expansionJewel": {
+        "size": 1,
+        "index": 0,
+        "proxy": "51233",
+        "parent": "46882"
+      },
+      "stats": [],
+      "group": 644,
+      "orbit": 3,
+      "orbitIndex": 4,
+      "out": [],
+      "in": [
+        "40400"
+      ]
+    },
+    "40400": {
+      "skill": 40400,
+      "name": "Medium Jewel Socket",
+      "icon": "Art/2DArt/SkillIcons/passives/MasteryBlank.png",
+      "isJewelSocket": true,
+      "expansionJewel": {
+        "size": 1,
+        "index": 1,
+        "proxy": "57194",
+        "parent": "46882"
+      },
+      "stats": [],
+      "group": 644,
+      "orbit": 3,
+      "orbitIndex": 7,
+      "out": [
+        "22994"
+      ],
+      "in": [
+        "46393"
+      ]
+    },
+    "46393": {
+      "skill": 46393,
+      "name": "Medium Jewel Socket",
+      "icon": "Art/2DArt/SkillIcons/passives/MasteryBlank.png",
+      "isJewelSocket": true,
+      "expansionJewel": {
+        "size": 1,
+        "index": 2,
+        "proxy": "35853",
+        "parent": "46882"
+      },
+      "stats": [],
+      "group": 644,
+      "orbit": 3,
+      "orbitIndex": 9,
+      "out": [
+        "40400"
+      ],
+      "in": []
+    },
+    "64583": {
+      "skill": 64583,
+      "name": "Medium Jewel Socket",
+      "icon": "Art/2DArt/SkillIcons/passives/MasteryBlank.png",
+      "isJewelSocket": true,
+      "expansionJewel": {
+        "size": 1,
+        "index": 0,
+        "proxy": "58194",
+        "parent": "21984"
+      },
+      "stats": [],
+      "group": 652,
+      "orbit": 3,
+      "orbitIndex": 15,
+      "out": [
+        "61288"
+      ],
+      "in": []
+    },
+    "61288": {
+      "skill": 61288,
+      "name": "Medium Jewel Socket",
+      "icon": "Art/2DArt/SkillIcons/passives/MasteryBlank.png",
+      "isJewelSocket": true,
+      "expansionJewel": {
+        "size": 1,
+        "index": 1,
+        "proxy": "34013",
+        "parent": "21984"
+      },
+      "stats": [],
+      "group": 652,
+      "orbit": 3,
+      "orbitIndex": 1,
+      "out": [
+        "13170"
+      ],
+      "in": [
+        "64583"
+      ]
+    },
+    "13170": {
+      "skill": 13170,
+      "name": "Medium Jewel Socket",
+      "icon": "Art/2DArt/SkillIcons/passives/MasteryBlank.png",
+      "isJewelSocket": true,
+      "expansionJewel": {
+        "size": 1,
+        "index": 2,
+        "proxy": "24452",
+        "parent": "21984"
+      },
+      "stats": [],
+      "group": 652,
+      "orbit": 3,
+      "orbitIndex": 4,
+      "out": [],
+      "in": [
+        "61288"
+      ]
+    },
+    "12161": {
+      "skill": 12161,
+      "name": "Small Jewel Socket",
+      "icon": "Art/2DArt/SkillIcons/passives/MasteryBlank.png",
+      "isJewelSocket": true,
+      "expansionJewel": {
+        "size": 0,
+        "index": 0,
+        "proxy": "44470",
+        "parent": "40400"
+      },
+      "stats": [],
+      "group": 660,
+      "orbit": 2,
+      "orbitIndex": 7,
+      "out": [],
+      "in": []
+    },
+    "41876": {
+      "skill": 41876,
+      "name": "Small Jewel Socket",
+      "icon": "Art/2DArt/SkillIcons/passives/MasteryBlank.png",
+      "isJewelSocket": true,
+      "expansionJewel": {
+        "size": 0,
+        "index": 0,
+        "proxy": "54600",
+        "parent": "61288"
+      },
+      "stats": [],
+      "group": 666,
+      "orbit": 2,
+      "orbitIndex": 1,
+      "out": [],
+      "in": []
+    },
+    "60440": {
+      "skill": 60440,
+      "name": "Intelligence",
+      "icon": "Art/2DArt/SkillIcons/passives/plusintelligence.png",
+      "grantedIntelligence": 10,
+      "stats": [
+        "+10 to Intelligence"
+      ],
+      "group": 677,
+      "orbit": 0,
+      "orbitIndex": 0,
+      "out": [
+        "11455"
+      ],
+      "in": [
+        "49605",
+        "36858"
+      ]
+    },
+    "61305": {
+      "skill": 61305,
+      "name": "Small Jewel Socket",
+      "icon": "Art/2DArt/SkillIcons/passives/MasteryBlank.png",
+      "isJewelSocket": true,
+      "expansionJewel": {
+        "size": 0,
+        "index": 0,
+        "proxy": "35313",
+        "parent": "22994"
+      },
+      "stats": [],
+      "group": 679,
+      "orbit": 2,
+      "orbitIndex": 4,
+      "out": [],
+      "in": []
+    },
+    "59585": {
+      "skill": 59585,
+      "name": "Small Jewel Socket",
+      "icon": "Art/2DArt/SkillIcons/passives/MasteryBlank.png",
+      "isJewelSocket": true,
+      "expansionJewel": {
+        "size": 0,
+        "index": 0,
+        "proxy": "27819",
+        "parent": "13170"
+      },
+      "stats": [],
+      "group": 686,
+      "orbit": 2,
+      "orbitIndex": 4,
+      "out": [],
+      "in": []
+    },
+    "11455": {
+      "skill": 11455,
+      "name": "Chaos Inoculation",
+      "icon": "Art/2DArt/SkillIcons/passives/KeystoneChaosInoculation.png",
+      "isKeystone": true,
+      "stats": [
+        "Maximum Life becomes 1, Immune to Chaos Damage"
+      ],
+      "flavourText": [
+        "Give up everything in pursuit of greatness - even life itself."
+      ],
+      "group": 691,
+      "orbit": 0,
+      "orbitIndex": 0,
+      "out": [],
+      "in": [
+        "60440"
+      ]
+    },
+    "18769": {
+      "skill": 18769,
+      "name": "Written in Blood",
+      "icon": "Art/2DArt/SkillIcons/passives/WritteninBlood.png",
+      "isNotable": true,
+      "recipe": [
+        "SepiaOil",
+        "VioletOil",
+        "GoldenOil"
+      ],
+      "grantedStrength": 10,
+      "stats": [
+        "10% increased maximum Energy Shield",
+        "10% increased maximum Life",
+        "+10 to Strength"
+      ],
+      "group": 711,
+      "orbit": 2,
+      "orbitIndex": 13,
+      "out": [],
+      "in": [
+        "61653"
+      ]
+    },
+    "61653": {
+      "skill": 61653,
+      "name": "Life and Energy Shield",
+      "icon": "Art/2DArt/SkillIcons/passives/LifeAndEnergyShield.png",
+      "stats": [
+        "5% increased maximum Energy Shield",
+        "5% increased maximum Life"
+      ],
+      "group": 711,
+      "orbit": 2,
+      "orbitIndex": 1,
+      "out": [
+        "18769"
+      ],
+      "in": [
+        "36858"
+      ]
+    },
+    "36858": {
+      "skill": 36858,
+      "name": "Intelligence",
+      "icon": "Art/2DArt/SkillIcons/passives/plusintelligence.png",
+      "grantedIntelligence": 10,
+      "stats": [
+        "+10 to Intelligence"
+      ],
+      "group": 729,
+      "orbit": 0,
+      "orbitIndex": 0,
+      "out": [
+        "60440",
+        "61653",
+        "53456"
+      ],
+      "in": []
+    },
+    "32176": {
+      "skill": 32176,
+      "name": "Soul Thief",
+      "icon": "Art/2DArt/SkillIcons/passives/newenergyshield.png",
+      "isNotable": true,
+      "recipe": [
+        "SepiaOil",
+        "CrimsonOil",
+        "OpalescentOil"
+      ],
+      "stats": [
+        "15% increased Evasion Rating",
+        "10% increased maximum Energy Shield",
+        "Recover 2% of Energy Shield on Kill"
+      ],
+      "group": 736,
+      "orbit": 2,
+      "orbitIndex": 15,
+      "out": [
+        "60259",
+        "1215"
+      ],
+      "in": []
+    },
+    "60259": {
+      "skill": 60259,
+      "name": "Evasion and Energy Shield",
+      "icon": "Art/2DArt/SkillIcons/passives/EvasionandEnergyShieldNode.png",
+      "stats": [
+        "8% increased Evasion Rating",
+        "5% increased maximum Energy Shield"
+      ],
+      "group": 736,
+      "orbit": 2,
+      "orbitIndex": 5,
+      "out": [
+        "18182"
+      ],
+      "in": [
+        "32176"
+      ]
+    },
+    "1215": {
+      "skill": 1215,
+      "name": "Evasion and Energy Shield Mastery",
+      "icon": "Art/2DArt/SkillIcons/passives/MasteryGroupEnergyShield.png",
+      "isMastery": true,
+      "inactiveIcon": "Art/2DArt/SkillIcons/passives/MasteryPassiveIcons/PassiveMasteryEvasionAndEnergyShieldInactive.png",
+      "activeIcon": "Art/2DArt/SkillIcons/passives/MasteryPassiveIcons/PassiveMasteryEvasionAndEnergyShieldActive.png",
+      "activeEffectImage": "Art/2DArt/UIImages/InGame/PassiveMastery/MasteryBackgroundGraphic/MasteryEvasionAndEnergyShieldPattern.png",
+      "masteryEffects": [
+        {
+          "effect": 11541,
+          "stats": [
+            "30% increased Evasion Rating while you have Energy Shield"
+          ]
+        },
+        {
+          "effect": 46099,
+          "stats": [
+            "20% increased Energy Shield Recovery Rate if you haven't been Hit Recently"
+          ],
+          "reminderText": [
+            "(Recently refers to the past 4 seconds)"
+          ]
+        },
+        {
+          "effect": 47151,
+          "stats": [
+            "20% increased Maximum Energy Shield if both Equipped Left and Right Rings have an Explicit Evasion Modifier",
+            "40% increased Energy Shield Recharge Rate if Equipped Amulet has an Explicit Evasion Modifier"
+          ]
+        },
+        {
+          "effect": 38423,
+          "stats": [
+            "100% increased Evasion Rating if Energy Shield Recharge has started in the past 2 seconds"
+          ]
+        },
+        {
+          "effect": 4606,
+          "stats": [
+            "1% increased Evasion Rating per 10 Intelligence",
+            "Dexterity provides no inherent bonus to Evasion Rating"
+          ]
+        },
+        {
+          "effect": 27103,
+          "stats": [
+            "Every 4 seconds, Regenerate Energy Shield equal to 1% of Evasion Rating over 1 second"
+          ]
+        }
+      ],
+      "stats": [],
+      "group": 736,
+      "orbit": 0,
+      "orbitIndex": 0,
+      "out": [],
+      "in": [
+        "32176"
+      ]
+    },
+    "63228": {
+      "skill": 63228,
+      "name": "Mana",
+      "icon": "Art/2DArt/SkillIcons/passives/mana.png",
+      "stats": [
+        "8% increased maximum Mana"
+      ],
+      "group": 739,
+      "orbit": 2,
+      "orbitIndex": 3,
+      "out": [
+        "18182"
+      ],
+      "in": [
+        "42804"
+      ]
+    },
+    "10495": {
+      "skill": 10495,
+      "name": "Mana Mastery",
+      "icon": "Art/2DArt/SkillIcons/passives/MasteryGroupMana.png",
+      "isMastery": true,
+      "inactiveIcon": "Art/2DArt/SkillIcons/passives/MasteryPassiveIcons/PassiveMasteryManaInactive.png",
+      "activeIcon": "Art/2DArt/SkillIcons/passives/MasteryPassiveIcons/PassiveMasteryManaActive.png",
+      "activeEffectImage": "Art/2DArt/UIImages/InGame/PassiveMastery/MasteryBackgroundGraphic/MasteryManaPattern.png",
+      "masteryEffects": [
+        {
+          "effect": 2902,
+          "stats": [
+            "Regenerate 5 Mana per second"
+          ]
+        },
+        {
+          "effect": 55886,
+          "stats": [
+            "Recover 10% of Mana over 1 second when you use a Guard Skill"
+          ]
+        },
+        {
+          "effect": 59064,
+          "stats": [
+            "10% of Damage taken Recouped as Mana"
+          ],
+          "reminderText": [
+            "(Only Damage from Hits can be Recouped, over 4 seconds following the Hit)"
+          ]
+        },
+        {
+          "effect": 12119,
+          "stats": [
+            "15% increased Mana Cost Efficiency"
+          ]
+        },
+        {
+          "effect": 64642,
+          "stats": [
+            "10% chance to Recover 10% of Mana when you use a Skill"
+          ]
+        },
+        {
+          "effect": 64875,
+          "stats": [
+            "12% increased Mana Reservation Efficiency of Skills"
+          ]
+        }
+      ],
+      "stats": [],
+      "group": 739,
+      "orbit": 0,
+      "orbitIndex": 0,
+      "out": [],
+      "in": [
+        "42804"
+      ]
+    },
+    "42804": {
+      "skill": 42804,
+      "name": "Mind Drinker",
+      "icon": "Art/2DArt/SkillIcons/passives/minddrinker.png",
+      "isNotable": true,
+      "recipe": [
+        "VerdantOil",
+        "TealOil",
+        "TealOil"
+      ],
+      "stats": [
+        "20% increased maximum Mana",
+        "Recover 2% of Mana on Kill"
+      ],
+      "group": 739,
+      "orbit": 2,
+      "orbitIndex": 7,
+      "out": [
+        "63228",
+        "10495"
+      ],
+      "in": []
+    },
+    "27656": {
+      "skill": 27656,
+      "name": "Intelligence",
+      "icon": "Art/2DArt/SkillIcons/passives/plusintelligence.png",
+      "grantedIntelligence": 10,
+      "stats": [
+        "+10 to Intelligence"
+      ],
+      "group": 740,
+      "orbit": 3,
+      "orbitIndex": 4,
+      "out": [
+        "56295"
+      ],
+      "in": [
+        "61834",
+        "25411"
+      ]
+    },
+    "61834": {
+      "skill": 61834,
+      "name": "Basic Jewel Socket",
+      "icon": "Art/2DArt/SkillIcons/passives/MasteryBlank.png",
+      "isJewelSocket": true,
+      "stats": [],
+      "group": 740,
+      "orbit": 0,
+      "orbitIndex": 0,
+      "out": [
+        "27656"
+      ],
+      "in": []
+    },
+    "25411": {
+      "skill": 25411,
+      "name": "Infused",
+      "icon": "Art/2DArt/SkillIcons/passives/chargeint.png",
+      "isNotable": true,
+      "recipe": [
+        "CrimsonOil",
+        "SilverOil",
+        "SilverOil"
+      ],
+      "stats": [
+        "+1 to Maximum Power Charges"
+      ],
+      "group": 740,
+      "orbit": 3,
+      "orbitIndex": 0,
+      "out": [
+        "27656"
+      ],
+      "in": []
+    },
+    "53456": {
+      "skill": 53456,
+      "name": "Intelligence",
+      "icon": "Art/2DArt/SkillIcons/passives/plusintelligence.png",
+      "grantedIntelligence": 10,
+      "stats": [
+        "+10 to Intelligence"
+      ],
+      "group": 747,
+      "orbit": 0,
+      "orbitIndex": 0,
+      "out": [
+        "18182"
+      ],
+      "in": [
+        "36858",
+        "24426"
+      ]
+    },
+    "35255": {
+      "skill": 35255,
+      "name": "Ghost Dance",
+      "icon": "Art/2DArt/SkillIcons/passives/Trickster/AcrobaticWillpower.png",
+      "isKeystone": true,
+      "stats": [
+        "Cannot Recover Energy Shield to above Evasion Rating\nEvery 2 seconds, gain a Ghost Shroud, up to a maximum of 3\nWhen Hit, lose a Ghost Shroud to Recover Energy Shield equal to 3% of your Evasion Rating"
+      ],
+      "flavourText": [
+        "Surround yourself with the dead,",
+        "so that you may avoid joining them."
+      ],
+      "group": 755,
+      "orbit": 0,
+      "orbitIndex": 0,
+      "out": [
+        "18182"
+      ],
+      "in": []
+    },
+    "24426": {
+      "skill": 24426,
+      "name": "Ghost Reaver",
+      "icon": "Art/2DArt/SkillIcons/passives/ghostreaver.png",
+      "isKeystone": true,
+      "stats": [
+        "Leech Energy Shield instead of Life\nMaximum total Energy Shield Recovery per second from Leech is doubled\nCannot Recharge Energy Shield"
+      ],
+      "flavourText": [
+        "I will wear your ghost, and you will die twice: against me, and for me."
+      ],
+      "group": 759,
+      "orbit": 0,
+      "orbitIndex": 0,
+      "out": [
+        "53456"
+      ],
+      "in": []
+    },
+    "18182": {
+      "skill": 18182,
+      "name": "Intelligence",
+      "icon": "Art/2DArt/SkillIcons/passives/plusintelligence.png",
+      "grantedIntelligence": 10,
+      "stats": [
+        "+10 to Intelligence"
+      ],
+      "group": 760,
+      "orbit": 0,
+      "orbitIndex": 0,
+      "out": [],
+      "in": [
+        "60259",
+        "63228",
+        "53456",
+        "35255",
+        "56295"
+      ]
+    },
+    "56295": {
+      "skill": 56295,
+      "name": "Intelligence",
+      "icon": "Art/2DArt/SkillIcons/passives/plusintelligence.png",
+      "grantedIntelligence": 10,
+      "stats": [
+        "+10 to Intelligence"
+      ],
+      "group": 761,
+      "orbit": 0,
+      "orbitIndex": 0,
+      "out": [
+        "18182"
+      ],
+      "in": [
+        "27656"
+      ]
+    },
+    "32763": {
+      "skill": 32763,
+      "name": "Large Jewel Socket",
+      "icon": "Art/2DArt/SkillIcons/passives/MasteryBlank.png",
+      "isJewelSocket": true,
+      "expansionJewel": {
+        "size": 2,
+        "index": 4,
+        "proxy": "48132"
+      },
+      "stats": [],
+      "group": 773,
+      "orbit": 1,
+      "orbitIndex": 3,
+      "out": [],
+      "in": []
+    },
+    "6910": {
+      "skill": 6910,
+      "name": "Medium Jewel Socket",
+      "icon": "Art/2DArt/SkillIcons/passives/MasteryBlank.png",
+      "isJewelSocket": true,
+      "expansionJewel": {
+        "size": 1,
+        "index": 0,
+        "proxy": "35926",
+        "parent": "32763"
+      },
+      "stats": [],
+      "group": 783,
+      "orbit": 3,
+      "orbitIndex": 1,
+      "out": [],
+      "in": [
+        "49684"
+      ]
+    },
+    "49684": {
+      "skill": 49684,
+      "name": "Medium Jewel Socket",
+      "icon": "Art/2DArt/SkillIcons/passives/MasteryBlank.png",
+      "isJewelSocket": true,
+      "expansionJewel": {
+        "size": 1,
+        "index": 1,
+        "proxy": "33833",
+        "parent": "32763"
+      },
+      "stats": [],
+      "group": 783,
+      "orbit": 3,
+      "orbitIndex": 4,
+      "out": [
+        "6910"
+      ],
+      "in": [
+        "33753"
+      ]
+    },
+    "33753": {
+      "skill": 33753,
+      "name": "Medium Jewel Socket",
+      "icon": "Art/2DArt/SkillIcons/passives/MasteryBlank.png",
+      "isJewelSocket": true,
+      "expansionJewel": {
+        "size": 1,
+        "index": 2,
+        "proxy": "50179",
+        "parent": "32763"
+      },
+      "stats": [],
+      "group": 783,
+      "orbit": 3,
+      "orbitIndex": 7,
+      "out": [
+        "49684"
+      ],
+      "in": []
+    },
+    "18436": {
+      "skill": 18436,
+      "name": "Small Jewel Socket",
+      "icon": "Art/2DArt/SkillIcons/passives/MasteryBlank.png",
+      "isJewelSocket": true,
+      "expansionJewel": {
+        "size": 0,
+        "index": 0,
+        "proxy": "36414",
+        "parent": "6910"
+      },
+      "stats": [],
+      "group": 784,
+      "orbit": 2,
+      "orbitIndex": 1,
+      "out": [],
+      "in": []
+    },
+    "22748": {
+      "skill": 22748,
+      "name": "Small Jewel Socket",
+      "icon": "Art/2DArt/SkillIcons/passives/MasteryBlank.png",
+      "isJewelSocket": true,
+      "expansionJewel": {
+        "size": 0,
+        "index": 0,
+        "proxy": "56439",
+        "parent": "33753"
+      },
+      "stats": [],
+      "group": 785,
+      "orbit": 2,
+      "orbitIndex": 7,
+      "out": [],
+      "in": []
+    },
+    "11150": {
+      "skill": 11150,
+      "name": "Small Jewel Socket",
+      "icon": "Art/2DArt/SkillIcons/passives/MasteryBlank.png",
+      "isJewelSocket": true,
+      "expansionJewel": {
+        "size": 0,
+        "index": 0,
+        "proxy": "10643",
+        "parent": "49684"
+      },
+      "stats": [],
+      "group": 788,
+      "orbit": 2,
+      "orbitIndex": 4,
+      "out": [],
+      "in": []
+    }
+  },
+  "constants": {
+    "skillsPerOrbit": [
+      1,
+      6,
+      16,
+      16,
+      40,
+      72,
+      72
+    ],
+    "orbitRadii": [
+      0,
+      82,
+      162,
+      335,
+      493,
+      662,
+      846
+    ]
+  }
+}
