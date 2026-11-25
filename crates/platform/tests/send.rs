@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use exile_platform::INPUT_MARK;
-use exile_platform::send::{Step, paste_steps};
+use exile_platform::send::{Step, copy_steps, paste_steps};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_KEYBOARD, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, VK_RETURN,
 };
@@ -50,6 +50,15 @@ fn paste_steps_never_send_enter() {
 #[test]
 fn paste_delay_is_configurable() {
     assert_eq!(paste_steps(250)[5], Step::Wait(250));
+}
+
+#[test]
+fn copy_steps_are_ctrl_c_without_enter() {
+    use Step::{Down, Up, Wait};
+    assert_eq!(
+        copy_steps(),
+        vec![Down(0x11), Down(0x43), Up(0x43), Wait(10), Up(0x11)]
+    );
 }
 
 #[derive(Default)]
@@ -126,6 +135,23 @@ fn run_stops_and_releases_when_cancelled() {
                 ]
             )
         });
+    }
+}
+
+#[test]
+fn sent_copy_key_still_requires_cleanup_after_cancellation() {
+    let steps = execution::copy_steps();
+    for (cancel_after, fail_at, sent_c) in [
+        (Some(1), None, false),
+        (None, Some(2), false),
+        (Some(2), None, true),
+        (None, Some(3), true),
+    ] {
+        reset(cancel_after, fail_at);
+        assert_eq!(
+            CANCEL.with(|cancel| execution::run_copy_with(&steps, cancel, || true, capture)),
+            sent_c
+        );
     }
 }
 

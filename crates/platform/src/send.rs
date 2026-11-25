@@ -1,4 +1,4 @@
-//! 게임 검색창의 붙여넣기 키 순서와 주입 입력 실행.
+//! 게임에서 복사와 검색창 붙여넣기에 쓸 키 순서와 주입 입력 실행.
 //! 실기 관문에서 Enter 없이 검색·강조가 적용되고 Enter는 채팅으로 전송함을 확인하여 보내지 않는다.
 //! 키 누름 직전마다 호출자의 대상 확인을 거친다.
 //! 취소, 대상 확인 실패, 송신 실패 시 이 실행이 누른 키를 누른 반대 순서로 뗀다.
@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT,
     KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, MAPVK_VK_TO_VSC, MapVirtualKeyW, SendInput,
-    VIRTUAL_KEY, VK_CONTROL, VK_DELETE, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_RCONTROL,
-    VK_RMENU, VK_RSHIFT, VK_RWIN,
+    VIRTUAL_KEY, VK_C, VK_CONTROL, VK_DELETE, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN,
+    VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_RWIN,
 };
 
 use crate::INPUT_MARK;
@@ -37,6 +37,18 @@ pub fn paste_steps(paste_delay_ms: u32) -> Vec<Step> {
         Down(VK_CONTROL.0),
         Down(u16::from(b'V')),
         Up(u16::from(b'V')),
+        Wait(10),
+        Up(VK_CONTROL.0),
+    ]
+}
+
+/// Ctrl+C만 보낸다. C를 떼고 Ctrl을 떼기 전 10ms 기다린다.
+pub fn copy_steps() -> Vec<Step> {
+    use Step::{Down, Up, Wait};
+    vec![
+        Down(VK_CONTROL.0),
+        Down(VK_C.0),
+        Up(VK_C.0),
         Wait(10),
         Up(VK_CONTROL.0),
     ]
@@ -102,17 +114,45 @@ fn key_input(vk: u16, up: bool) -> INPUT {
 /// 취소, 대상 확인 실패, 송신 실패이면 누른 키를 모두 떼고 false를 돌려준다.
 /// Wait 단계 자체는 지정한 대기가 끝난 뒤 다음 취소 확인으로 넘어간다.
 pub fn run(steps: &[Step], cancel: &AtomicBool, still_ok: impl FnMut() -> bool) -> bool {
-    run_with(steps, cancel, still_ok, |inputs| {
-        // SAFETY: INPUT 배열의 수명과 크기가 호출 동안 유효하다.
-        unsafe { SendInput(inputs, std::mem::size_of::<INPUT>() as i32) }
-    })
+    run_with(steps, cancel, still_ok, send_inputs)
+}
+
+/// C 누름이 송신됐으면 이후 취소나 키 뗌 실패와 관계없이 클립보드를 확인해야 한다.
+pub fn run_copy(steps: &[Step], cancel: &AtomicBool, still_ok: impl FnMut() -> bool) -> bool {
+    run_copy_with(steps, cancel, still_ok, send_inputs)
+}
+
+fn send_inputs(inputs: &[INPUT]) -> u32 {
+    // SAFETY: INPUT 배열의 수명과 크기가 호출 동안 유효하다.
+    unsafe { SendInput(inputs, std::mem::size_of::<INPUT>() as i32) }
+}
+
+pub(crate) fn run_copy_with(
+    steps: &[Step],
+    cancel: &AtomicBool,
+    still_ok: impl FnMut() -> bool,
+    send: fn(&[INPUT]) -> u32,
+) -> bool {
+    let mut sent_c = false;
+    run_steps(steps, cancel, still_ok, send, |vk| sent_c |= vk == VK_C.0);
+    sent_c
 }
 
 pub(crate) fn run_with(
     steps: &[Step],
     cancel: &AtomicBool,
+    still_ok: impl FnMut() -> bool,
+    send: fn(&[INPUT]) -> u32,
+) -> bool {
+    run_steps(steps, cancel, still_ok, send, |_| {})
+}
+
+fn run_steps(
+    steps: &[Step],
+    cancel: &AtomicBool,
     mut still_ok: impl FnMut() -> bool,
     send: fn(&[INPUT]) -> u32,
+    mut on_down: impl FnMut(u16),
 ) -> bool {
     // u16 키 공간 전체를 담아 추가 할당 없이 성공한 누름의 순서를 보존한다.
     let mut held = [0u16; 65536];
@@ -146,6 +186,7 @@ pub(crate) fn run_with(
             held_len -= 1;
         }
         if !up {
+            on_down(vk);
             held[held_len] = vk;
             held_len += 1;
         }

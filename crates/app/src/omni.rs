@@ -768,7 +768,8 @@ impl PasteState {
         session: &Session,
         foreground: bool,
     ) -> Option<UiNotice> {
-        if self.pending_id() != Some(outcome.id()) {
+        if matches!(outcome, PasteOutcome::Copied { .. }) || self.pending_id() != Some(outcome.id())
+        {
             return None;
         }
         if !foreground
@@ -953,6 +954,9 @@ impl PasteState {
         Some(Ok(self.request(snapshot, text)))
     }
     pub fn outcome(&mut self, outcome: PasteOutcome) -> Option<UiNotice> {
+        if matches!(outcome, PasteOutcome::Copied { .. }) {
+            return None;
+        }
         let id = outcome.id();
         let pending = self.pending.as_ref()?;
         if pending.id != id || pending.view_generation != self.view_generation {
@@ -982,7 +986,7 @@ impl PasteState {
                 format!("붙여넣기 실패: {error}"),
                 NoticeLevel::Error,
             )),
-            PasteOutcome::Cancelled { .. } => None,
+            PasteOutcome::Cancelled { .. } | PasteOutcome::Copied { .. } => None,
         }
     }
 }
