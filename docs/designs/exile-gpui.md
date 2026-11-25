@@ -877,6 +877,7 @@ stateDiagram-v2
 *   트리 도식을 닫는 `Esc`와 게임 패시브 트리 키는 게임에도 그대로 넘긴다. 둘 다 게임 트리 창도 닫는 키이므로, 도식과 게임 창이 함께 닫힌다.
 *   휠 넘기기 모드의 `Esc`는 막는다. 이 키를 게임에 전달하면 상인 창이 닫힌다. 원본이 이 경우 `Esc`를 게임에 넘기는지는 `[미검증]`이다(`modules/GUI.ahk:1326`의 안내 문구만 확인).
 *   훅은 종료 키·전경 상실·휠 모드의 클릭과 무입력 마감을 처리해 UI 응답 없이 기본 대응표로 돌아간다. 트리 도식(Phase 5)은 시간 제한과 주기 재감지를 두지 않으며, 막아 둔 마우스 버튼이 모두 떼어진 뒤 마우스 훅을 뗀다. Tree 모드에 진입할 때 마우스 훅 설치가 실패하면 훅이 그 모드를 끝내고 `HookEvent::ModeEnded(Mode::Tree)`를 보낸다.
+*   감지 뒤 자료를 읽는 동안 기본 모드로 통과한 `Esc`·게임 트리 키도 모드의 갱신 번호를 바꿔 첫 표시를 취소한다. 범용 목록이 한 항목을 바로 붙여넣을 때도 도식을 먼저 닫는다. 전경 조정 작업은 실제 훅 모드가 Tree가 아니면 남은 도식 창을 닫는다.
 *   트리 도식의 1~4와 `W`는 누르고 있는 동안만 다른 화면을 보이는 키라서, 짧게/길게 판정 없이 누름과 뗌을 그대로 UI로 보낸다. `Q`와 `E`는 누를 때마다 이전·다음 트리 스펙으로 바꾼다(슬롯의 `tree_stage`, 범위 끝에서 멈춤). 원본과 같다(`modules/hotkeys.ahk:481-483`).
 *   **권한**: 시작할 때 게임 프로세스의 `TokenElevation`을 확인한다(poe2-oracle `platform/elevation.rs`). 게임만 관리자 권한이면 "훅과 키 보내기가 막힙니다" 알림을 띄운다(R2).
 *   **창 여닫기 키(UI 개편).** `toggle_guide`, `toggle_guide_select`, `toggle_settings`, `toggle_debug`는 기본 대응표의 공통 항목(`entries`)에 누름 동작(`PressRelease`)으로 들어가며 기본·트리 도식·휠 넘기기 대응표가 같은 기본 대응표를 복제하므로 어느 모드에서나 토글한다. 기본값은 빈 문자열이며 이때는 항목을 넣지 않는다(끔). 게임이 전경일 때 누르면 그 키를 게임에 넘기지 않고 창을 토글한다(뗌은 UI 쪽에서 무시한다). 설정 창이 활성인 동안에는 게임이 전경이 아니라 이 표가 동작하지 않으므로 창 자신이 키를 받는다(§10.2의 9).
@@ -904,7 +905,7 @@ stateDiagram-v2
 *   은신처는 `Id`에 `Hideout`이 들어간 지역이다(Q21).
 *   `1_3_17_1`은 3막 도서관이다(`data/english/[leveltracker] areas.json:278-281`). 시오사에게 젬을 살 때 상인 정규식을 쓸 수 있도록, 원본처럼 이 지역도 길게 누르기 판정에 넣는다(`modules/omni-key.ahk:207-217`, [`research/repo_exile_ui_harvest.md:180`](../../research/repo_exile_ui_harvest.md)).
 *   **프로필 책임.** `core::input::OmniProfile { Immediate, ShortLong }`가 판정 방식이고 `platform`의 훅은 원자 값(`HookHandle::set_omni_profile`)으로 읽는다. 훅은 새 누름 때 바인딩을 고정하므로 누르는 동안 프로필이 바뀌어도 그 누름은 처음 방식으로 끝난다. 지역→프로필 판정(`app/src/omni.rs::omni_profile`)과 활성화는 `app`의 몫이다. 입력은 가이드의 표시 단계 지역이나 막이 아니라 **앱이 마지막으로 관측한 로그 지역**이다. 이 값은 슬롯 전환·조건 초기화·현재 슬롯 가져오기로 지워지지 않으며 게임 재연결 시 프로필을 정한다. 앱 시작 후 로그 지역을 한 번도 관측하지 않았을 때만 활성 슬롯에 저장된 `last_area`를 대신 쓴다. 보정 화면이 열려 있으면 omni를 막는다.
-*   **훅 시각과 합류(Phase 5).** `HookEvent::Action { action, at }`의 `at`은 물리 키 입력의 훅 시각(훅 마감에서 낸 동작은 마감 판정 시각)이다. `Immediate`의 젬 링크 누름 길이는 UI가 이벤트를 처리한 시각이 아니라 이 누름·뗌 시각으로 잰다. 요청 번호와 전경 세대가 맞는 결과만 합류시킨다. 화면에 의존하는 효과를 확정하기 직전에 캡처 결과의 맥락(클라이언트 물리 크기·배율·HDR 등)을 다시 확인한다. 바뀌었으면 캡처 결과를 버리고 불일치 경로를 적용한다.
+*   **훅 시각과 합류(Phase 5).** `HookEvent::Action { action, at }`의 `at`은 물리 키 입력 또는 훅 마감 시각이다. 젬 링크의 누름 길이는 이 시각으로 잰다. 요청 번호와 전경 세대가 맞는 결과만 합류시킨다. 화면 분기 직전 크기·배율·HDR 등 캡처 맥락이 바뀌거나 읽을 수 없으면 불일치(`NoMatch`)로 간주하지 않는다. 그 요청은 구매·붙여넣기·메뉴·알림 없이 끝낸다.
 
 #### 7.2 클립보드 저장과 복원
 
@@ -912,7 +913,7 @@ stateDiagram-v2
 
 붙여넣기 전에는 수정키가 모두 떼어지기를 기다린다. 클립보드는 지원하는 텍스트·이미지 형식만 보존한다. 우리가 넣은 내용이 그대로 있을 때만 복원한다. 폴링 간격·제한 시간·복원 지연과 Win32 호출은 42번에 둔다.
 
-**Ctrl+C 복사(Phase 5).** 저장물과 기준 변경 번호를 같은 `OpenClipboard` 세션에서 얻는다. Ctrl+C 송신 직전 번호가 다르면 보내지 않고 `Copied { text: None }`으로 끝낸다. 변경은 `copy_wait_ms` 기한 안에서만 받는다. 복원 토큰은 텍스트를 읽은 `OpenClipboard` 세션 안에서 읽은 번호이며, 별도의 복원 세션 안에서도 번호가 같을 때만 저장물을 복원한다. 클립보드 소유 PID는 검사하지 않는다. 따라서 **Ctrl+C 송신 뒤 읽기 잠금을 얻기 전에 다른 앱이 복사한 내용은 게임 결과와 구분하지 못한다.** 읽기 세션 이후 번호가 바뀌면 새 내용을 덮어쓰지 않는다.
+**Ctrl+C 복사(Phase 5).** 저장물과 기준 변경 번호를 같은 `OpenClipboard` 세션에서 얻는다. 송신 직전 번호가 다르면 보내지 않는다. 송신 뒤에는 `copy_wait_ms`까지 변경을 기다리되 취소를 확인하면 복원 대기를 최대 120ms로 줄인다. 읽기 세션 안에서 `GetClipboardOwner`를 확인한다. 소유 창이 게임 PID의 창이 아니면 읽거나 복원하지 않고 `Copied { text: None }`을 돌려준다. 게임 창이거나 소유 창이 NULL이면 개인정보 표시를 먼저 확인하고 읽는다. 지연 렌더링까지 끝난 그 세션의 번호를 복원 토큰으로 쓰며 복원 세션에서도 번호가 같아야 복원한다. **게임과 다른 앱이 모두 NULL 소유자로 쓰면 출처를 구분할 수 없다.**
 
 개인정보로 표시된 클립보드 내용은 일반 텍스트로 저장하거나 복원하지 않는다. 원본처럼 `ExcludeClipboardContentFromMonitorProcessing`, `CanIncludeInClipboardHistory`, `CanUploadToCloudClipboard` 표시를 확인한다. 붙여넣기용 텍스트에도 클립보드 기록·클라우드 업로드를 제외하는 개인정보 보호 표시를 붙인다([`research/oracle_research.md:130`](../../research/oracle_research.md)).
 
@@ -974,12 +975,14 @@ Search-Strings와 상인 정규식은 Ctrl+F → Delete → Ctrl+V 순서로 보
 *   **전직 화면**(`1`~`4`를 누르고 있는 동안): 원본 규칙(`modules/leveling tracker.ahk:2858-2864`)을 따른다. 스펙마다 전직 노드(`ascendancyName`이 있고 `isBloodline`이 아닌 노드)의 수에서 **시작 노드가 아니면서** `isMultipleChoiceOption` 또는 `isFreeAllocate`인 노드만 빼고 2로 나눈 몫을 `lab`이라 한다. `isFreeAllocate`는 `3.30.0`·`3.29.1` 두 태그에 없어 `false`로 읽는다. 화면 `n`은 PoB 문서 순서에서 `lab == n`인 첫 트리 스펙의 전직 노드를 화면 `n−1`과 같은 규칙으로 비교한다(앞 단계가 없으면 빈 집합).
 *   이 계산은 `core::tree`의 순수 함수다. 성공 기준 6 앞부분은 픽스처로 집합이 정확히 같은지 검사한다.
 *   **트리 선택.** 슬롯의 `tree_selection`(PoB 트리 스펙 문서 순서)이 체크한 트리만 `Q`/`E`가 넘긴다. 새 PoB는 모든 트리를 체크한다. 길이가 PoB 트리 수와 다르면 오류를 알리고 도식을 열지 않는다.
+*   본 화면에서 이전 선택 스펙과 현재 스펙의 `treeVersion`이 다르면 `이전 트리 스펙의 버전이 현재와 다릅니다` 한 건만 알리고 해당 비교를 열지 않는다. 전직 후보는 체크 여부와 무관하게 현재 버전 문자열과 같은 스펙만 쓴다.
 
 #### 9.4 위치 계산과 그리기
 
 *   노드 위치는 GGG 그룹·궤도 데이터와 데이터 팩의 각도 표로 계산한다. 계산식은 30번 `tree/layout.rs`에 둔다.
 *   그리는 것은 그릴 노드와, 양 끝이 모두 그릴 노드인 연결선(v1은 직선)이다. 노드 크기(트리 좌표 기준 반지름)는 원본 값을 쓴다: 직업 시작 200, 특화 100, 키스톤 100, 주요 60, 일반 40, 연결선 두께 10(`modules/leveling tracker.ahk:2759`).
 *   보기 범위는 그릴 노드의 경계 상자에 맞춘다. `W`를 누르고 있으면 `P ∪ C` 전체를 보인다. 게임이 전경이고 트리 도식 모드인 동안 오른쪽·가운데 버튼의 누름/뗌은 커서 위치와 무관하게 막는다. 오른쪽 끌기는 창 위치를 바꾸고, 가운데 버튼은 도식 창을 기본 사각형(51번)으로 되돌려 저장한다. `tree_stage`와 비교 집합은 바꾸지 않는다. 막은 누름의 뗌은 모드가 끝나도 짝을 맞춰 막는다. 창 위치는 물리 픽셀로 `state\app.json`에 저장하고, 게임 클라이언트 영역 안으로 맞춘다(성공 기준 6).
+*   오른쪽 버튼 이벤트에는 훅에서 받은 물리 점을 담는다. 누름·뗌의 두 점으로 최종 이동량을 계산하며, 중간 배치만 16ms 간격으로 커서를 읽는다.
 *   GPUI 경로 그리기로 시작한다. Phase 5 트리 도식을 켠 측정이 P0-1과 같은 평균 프레임 시간 증가 0.5ms 기준을 넘고 GPUI 경로 최적화로 해결되지 않으면 `tiny-skia` 비트맵으로 바꾼다(R8). 이 전환의 실효성은 `[미검증]`이다.
 
 ### 10. 오버레이 창과 HWND 경계(Q8)
@@ -1635,8 +1638,8 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
 ##### 42. `crates/platform/src/clipboard.rs` (Create, Phase 2, poe2-oracle `platform/clipboard_poll.rs`에서)
 
 *   **구현**: `Saved::capture() -> Result<Saved, ClipboardError>`(`CF_UNICODETEXT`, `CF_DIBV5`), `set_private_text(saved: &Saved, text: &str) -> Result<(), ClipboardError>`, `restore_if_unchanged(saved: &Saved, ours: &str) -> Result<Restore, ClipboardError>`. 파일 목록·HTML 등 다른 형식은 복원하지 않는다. 개인정보 표시 확인과 기록·클라우드 업로드 제외 표시는 §7.2를 따른다. `PasteWorker`는 Shift·Ctrl·Alt·Win이 모두 떼어질 때까지 5ms 간격으로 최대 500ms 기다리고 클립보드를 저장한다. 게임 전경을 확인하고 텍스트를 게시한 뒤 43번의 키를 보낸다. 마지막 키 송신 뒤 120ms 대기와 1ms 타이머 해상도 요청(`FineTimer::begin`)은 호출부가 맡는다. 복원은 쓰기 번호·식별 표시·원문을 확인해 아직 우리 쓰기일 때만 한다.
-*   **복사 계획(Phase 5)**: 붙여넣기와 같은 상주 작업자에서 수정키 해제 대기(최대 500ms) → `OpenClipboard` 한 세션에서 저장물과 기준 번호 획득 → 전경·취소·번호 확인 → Ctrl+C 최대 한 번 순서다. C 누름 직전에도 번호가 다르면 송신하지 않고 `Copied { text: None }`을 돌려준다. 송신 직후 즉시 번호를 보고 이후 최대 5ms 간격으로 `copy_wait_ms` 기한 안에서만 변경을 받는다. 변경이 없으면 읽거나 복원하지 않는다. 텍스트를 읽은 세션에서 얻은 번호를 복원 토큰으로 쓰고 복원 세션에서 번호가 같을 때만 저장물을 복원한다. 클립보드 소유 PID는 검사하지 않으므로 송신 후 읽기 잠금 전에 다른 앱이 복사한 내용은 게임 결과와 구분하지 못한다(§7.2).
-*   **구현(Phase 5)**: `Saved::capture_with_sequence() -> Result<(Self, u32), ClipboardError>`, `sequence() -> u32`, `read_text_with_sequence() -> Option<(u32, Option<String>)>`, `restore_if_sequence(saved: &Saved, seq: u32) -> Result<Restore, ClipboardError>`. 앱의 작업자 API는 `PasteWorker::copy(&self, id: u64, copy_wait_ms: u32)`와 `PasteOutcome::Copied { id: u64, text: Option<String> }`이다.
+*   **Ctrl+C 복사(Phase 5)**: 붙여넣기와 같은 상주 작업자가 수정키 해제를 최대 500ms 기다리고 저장물·번호를 얻은 뒤 전경·취소·번호를 확인해 Ctrl+C를 최대 한 번 보낸다. 송신 직후와 이후 최대 5ms 간격으로 변경을 확인한다. 읽기 세션의 소유 창 검사, 취소 뒤 남은 대기와 조건부 복원은 §7.2를 따른다.
+*   **구현(Phase 5)**: `Saved::capture_with_sequence() -> Result<(Self, u32), ClipboardError>`, `sequence() -> u32`, `read_text_with_sequence(accept: impl FnOnce(Option<u32>) -> bool) -> Option<(u32, Option<String>)>`, `restore_if_sequence(saved: &Saved, seq: u32) -> Result<Restore, ClipboardError>`. `accept`에는 소유 창 PID(`None`은 소유 창 없음)를 넘긴다. 앱의 작업자 API는 `PasteWorker::copy(&self, id: u64, copy_wait_ms: u32)`와 `PasteOutcome::Copied { id: u64, text: Option<String> }`이다.
 *   **왜**: 성공 기준 4의 클립보드 복원과 R9.
 
 ##### 43. `crates/platform/src/send.rs` (Create, poe2-oracle `platform/synth_input.rs`에서)
