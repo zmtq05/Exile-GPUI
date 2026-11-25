@@ -1,8 +1,54 @@
-//! 휠 전송 간격과 무입력 만료 판정. 콜백에서 할당하거나 기다리지 않는다.
+//! 모드별 마우스 입력 판정. 콜백에서 할당하거나 기다리지 않는다.
+
+use exile_core::input::Mode;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MouseButton {
+    Right,
+    Middle,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MouseEvent {
     Wheel { up: bool },
+    Button { button: MouseButton, down: bool },
+}
+
+/// 막은 버튼의 뗌은 모드와 게임 전경이 바뀌어도 이 훅에서 처리한다.
+#[derive(Default)]
+pub(super) struct TreeMouse {
+    blocked: u8,
+}
+
+impl TreeMouse {
+    pub fn needs_hook(&self, mode: Mode) -> bool {
+        mode != Mode::Default || self.blocked != 0
+    }
+
+    pub fn on_button(
+        &mut self,
+        button: MouseButton,
+        down: bool,
+        tree_foreground: bool,
+    ) -> (bool, Option<MouseEvent>) {
+        let bit = match button {
+            MouseButton::Right => 1,
+            MouseButton::Middle => 2,
+        };
+        let blocked = self.blocked & bit != 0;
+        if down {
+            if blocked || !tree_foreground {
+                return (blocked, None);
+            }
+            self.blocked |= bit;
+        } else {
+            if !blocked {
+                return (false, None);
+            }
+            self.blocked &= !bit;
+        }
+        (true, Some(MouseEvent::Button { button, down }))
+    }
 }
 
 pub struct WheelGate {

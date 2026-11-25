@@ -48,12 +48,12 @@ fn acquire_digit_takes_precedence_over_window_toggle() {
     };
     use exile_platform::hook::{Dispatcher, KeyEvent};
     let mut settings = Settings::default();
-    settings.hotkeys.toggle_guide = Some(Hotkey::parse("2").unwrap());
+    settings.hotkeys.toggle_guide = Some(Hotkey::parse("5").unwrap());
     let mut d = Dispatcher::new(build_tables(&settings, resolve).unwrap(), 1000, 200);
     let key = |d: &mut Dispatcher, pressed, foreground| {
         d.on_key(
             KeyEvent {
-                index: 3,
+                index: 6,
                 pressed,
                 time: 10,
                 injected: false,
@@ -65,17 +65,17 @@ fn acquire_digit_takes_precedence_over_window_toggle() {
         )
         .unwrap()
     };
-    d.set_acquire_digits(2, u64::MAX);
+    d.set_acquire_digits(5, u64::MAX);
     let down = key(&mut d, true, true);
     assert!(down.consume);
-    assert_eq!(down.acquire_digit, Some((2, u64::MAX)));
+    assert_eq!(down.acquire_digit, Some((5, u64::MAX)));
     assert_eq!(down.action, None);
     d.set_acquire_digits(0, 0);
     let repeat = key(&mut d, true, false);
     assert!(repeat.consume && repeat.acquire_digit.is_none() && repeat.action.is_none());
     let up = key(&mut d, false, false);
     assert!(up.consume && up.acquire_digit.is_none() && up.action.is_none());
-    for count in [0, 1] {
+    for count in [0, 4] {
         d.set_acquire_digits(count, 18);
         assert_eq!(
             key(&mut d, true, true).action.unwrap().key,

@@ -93,6 +93,15 @@ pub fn build_tables(
     resolve: impl Fn(&Hotkey) -> Result<ResolvedKey, String>,
 ) -> Result<[Bindings; 3], BindingError> {
     const COMMON_BINDINGS: usize = 8;
+    const TREE_KEYS: [(&str, u8, u16, ActionKey); 7] = [
+        ("tree_q", b'Q', 0x10, ActionKey::TreePrev),
+        ("tree_w", b'W', 0x11, ActionKey::TreeOverview),
+        ("tree_e", b'E', 0x12, ActionKey::TreeNext),
+        ("tree_1", b'1', 0x02, ActionKey::TreeAscendancy(1)),
+        ("tree_2", b'2', 0x03, ActionKey::TreeAscendancy(2)),
+        ("tree_3", b'3', 0x04, ActionKey::TreeAscendancy(3)),
+        ("tree_4", b'4', 0x05, ActionKey::TreeAscendancy(4)),
+    ];
     let entries: [_; COMMON_BINDINGS] = [
         (
             "guide_prev",
@@ -143,61 +152,133 @@ pub fn build_tables(
             BindingKind::PressRelease,
         ),
     ];
-    let mut placed = [None; COMMON_BINDINGS + 1]; // 휠 종료 키 포함
+    // 휠 종료, 트리 종료 둘, 좌우 Alt를 더한 정적 항목 수.
+    let mut placed = [None; COMMON_BINDINGS + TREE_KEYS.len() + 5];
     let mut placed_len = 0;
-    let mut insert =
-        |table: &mut Bindings, setting: &'static str, hotkey: &Hotkey, action, kind| {
-            let key =
-                resolve(hotkey).map_err(|message| BindingError::Resolve { setting, message })?;
-            let index = key.index();
-            let slot =
-                table
-                    .slot_mut(index, key.modifiers)
-                    .ok_or_else(|| BindingError::Resolve {
-                        setting,
-                        message: format!(
-                            "대응표 범위를 벗어난 키: 색인 {index}, 수정키 {}",
-                            key.modifiers
-                        ),
-                    })?;
-            if slot.is_some() {
-                let first = placed
-                    .iter()
-                    .flatten()
-                    .find(|(i, m, _)| *i == index && *m == key.modifiers)
-                    .map_or(setting, |p| p.2);
-                return Err(BindingError::Conflict {
-                    first,
-                    second: setting,
-                });
-            }
-            *slot = Some(Binding {
-                action,
-                consume: true,
-                kind,
+    let resolve_setting = |setting, hotkey: &Hotkey| {
+        resolve(hotkey).map_err(|message| BindingError::Resolve { setting, message })
+    };
+    let mut insert = |table: &mut Bindings, mode, setting, key: ResolvedKey, action, kind| {
+        let index = key.index();
+        let slot = table
+            .slot_mut(index, key.modifiers)
+            .ok_or_else(|| BindingError::Resolve {
+                setting,
+                message: format!(
+                    "대응표 범위를 벗어난 키: 색인 {index}, 수정키 {}",
+                    key.modifiers
+                ),
+            })?;
+        if slot.is_some() {
+            let first = placed
+                .iter()
+                .flatten()
+                .find(|(i, m, _, owner)| {
+                    *i == index
+                        && *m == key.modifiers
+                        && (*owner == Mode::Default || *owner == mode)
+                })
+                .map_or(setting, |p| p.2);
+            return Err(BindingError::Conflict {
+                first,
+                second: setting,
             });
-            placed[placed_len] = Some((index, key.modifiers, setting));
-            placed_len += 1;
-            Ok(())
-        };
+        }
+        *slot = Some(Binding {
+            action,
+            consume: kind != BindingKind::Observe,
+            kind,
+        });
+        placed[placed_len] = Some((index, key.modifiers, setting, mode));
+        placed_len += 1;
+        Ok(())
+    };
     let mut default = Bindings::empty();
     for (setting, hotkey, action, kind) in entries {
         if let Some(hotkey) = hotkey {
-            insert(&mut default, setting, hotkey, action, kind)?;
+            insert(
+                &mut default,
+                Mode::Default,
+                setting,
+                resolve_setting(setting, hotkey)?,
+                action,
+                kind,
+            )?;
         }
     }
-    // 트리 전용 키는 Phase 5에서 추가한다.
-    let tree = default.clone();
     let mut wheel = default.clone();
     insert(
         &mut wheel,
+        Mode::Wheel,
         "wheel_exit",
-        &Hotkey {
-            modifiers: Modifiers(0),
-            key: KeyName::Esc,
-        },
+        resolve_setting(
+            "wheel_exit",
+            &Hotkey {
+                modifiers: Modifiers(0),
+                key: KeyName::Esc,
+            },
+        )?,
         ActionKey::WheelExit,
         BindingKind::PressRelease,
     )?;
+
+    let mut tree = default.clone();
+    for (setting, vk, scan, action) in TREE_KEYS {
+        insert(
+            &mut tree,
+            Mode::Tree,
+            setting,
+            ResolvedKey {
+                vk: vk.into(),
+                scan,
+                extended: false,
+                modifiers: 0,
+            },
+            action,
+            BindingKind::PressRelease,
+        )?;
+    }
+    let escape = ResolvedKey {
+        vk: 0x1B,
+        scan: 0x01,
+        extended: false,
+        modifiers: 0,
+    };
+    insert(
+        &mut tree,
+        Mode::Tree,
+        "tree_esc",
+        escape,
+        ActionKey::TreeClose,
+        BindingKind::Observe,
+    )?;
+    let passive_tree = resolve_setting("game_passive_tree", &settings.hotkeys.game_passive_tree)?;
+    // 게임 트리 키도 Esc면 같은 조합 하나만 등록한다.
+    if (passive_tree.index(), passive_tree.modifiers) != (escape.index(), escape.modifiers) {
+        insert(
+            &mut tree,
+            Mode::Tree,
+            "game_passive_tree",
+            passive_tree,
+            ActionKey::TreeClose,
+            BindingKind::Observe,
+        )?;
+    }
+    for (setting, vk, extended) in [("tree_lalt", 0xA4, false), ("tree_ralt", 0xA5, true)] {
+        // VK_LMENU / VK_RMENU는 단독 Hotkey로 파싱할 수 없다.
+        insert(
+            &mut tree,
+            Mode::Tree,
+            setting,
+            ResolvedKey {
+                vk,
+                scan: 0x38,
+                extended,
+                modifiers: 0,
+            },
+            ActionKey::TreeHide,
+            BindingKind::Observe,
+        )?;
+    }
     Ok([default, tree, wheel])
 }
