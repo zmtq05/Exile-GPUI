@@ -7,8 +7,8 @@ mod staging;
 mod offline {
     include!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/tree.rs"));
 
-    use std::io::{BufRead, BufReader, ErrorKind, Write};
-    use std::net::{Shutdown, TcpListener};
+    use std::io::{self, BufRead, BufReader, ErrorKind, Read, Write};
+    use std::net::{Shutdown, TcpListener, TcpStream};
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::mpsc;
@@ -78,14 +78,47 @@ mod offline {
                         "HTTP/1.1 {code} Fixture\r\nConnection: close\r\nContent-Length: {}\r\nLocation: /redirected\r\n\r\n{body}",
                         body.len()
                     );
+                    let stream = reader.get_mut();
                     stream.write_all(response.as_bytes()).unwrap();
                     stream.shutdown(Shutdown::Write).unwrap();
+                    // Windows에서 응답 직후 닫으면 연결이 재설정될 수 있다.
+                    // 읽기 시간 제한 안에서 상대 EOF까지 비운 뒤 소켓을 닫는다.
+                    io::copy(&mut reader, &mut io::sink()).expect("트리 시험 서버에서 상대 EOF 읽기");
                 }
             });
             let result = client(&url);
             drop(finished);
             (result, worker.join().unwrap())
         })
+    }
+
+    #[test]
+    fn fixture_drains_peer_after_sending_response() {
+        let (result, requests) = with_server(&[(200, "ok")], |url| {
+            let mut peer = TcpStream::connect(url.strip_prefix("http://").unwrap())?;
+            let timeout = Some(Duration::from_secs(5));
+            peer.set_read_timeout(timeout)?;
+            peer.set_write_timeout(timeout)?;
+            let body_bytes = 4 * 1024 * 1024;
+            write!(
+                peer,
+                "POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: {body_bytes}\r\n\r\n"
+            )?;
+            let mut response = Vec::new();
+            peer.read_to_end(&mut response)?;
+            assert!(response.ends_with(b"\r\n\r\nok"));
+
+            // 응답 EOF 뒤에 송신 버퍼보다 큰 본문을 보내 실제로 상대가 읽는지 확인한다.
+            let chunk = [0; 4096];
+            for _ in 0..body_bytes / chunk.len() {
+                peer.write_all(&chunk)
+                    .context("응답 EOF 이후 요청 본문 전송")?;
+            }
+            peer.shutdown(Shutdown::Write)?;
+            Ok(())
+        });
+        result.unwrap();
+        assert_eq!(request_paths(&requests), ["/"]);
     }
 
     fn request_paths(requests: &[String]) -> Vec<&str> {
