@@ -1,4 +1,4 @@
-//! 키보드 훅과 트리·휠 모드의 마우스 훅 스레드. 키 판정은 `Dispatcher`가 맡는다.
+//! 키보드와 마우스 훅 스레드. 키 판정은 `Dispatcher`가 맡는다.
 //!
 //! 콜백 상태는 훅 스레드의 `thread_local!`에만 있다. 콜백은 할당하거나 기다리지 않는다.
 //! `set_mode`는 다음 키부터 원자적으로 표를 바꾼다. 마우스 훅은 이 스레드에서 관리한다.
@@ -41,6 +41,7 @@ const WM_SET_DEBUG: u32 = WM_APP + 1;
 const WM_SIMULATE_LOSS: u32 = WM_APP + 2;
 const WM_SET_MODE: u32 = WM_APP + 3;
 const WM_SIMULATE_FOREGROUND: u32 = WM_APP + 4;
+const WM_SYNC_ITEM_MENU: u32 = WM_APP + 5;
 
 const WATCHDOG_PERIOD_MS: u32 = 1000;
 const SILENCE_LIMIT_MS: u32 = 10_000;
@@ -107,6 +108,7 @@ struct Controls {
     // Separate publications: moving the mouse hit box never races a digit.
     digits: AtomicU64,
     popup: RwLock<Option<(PhysicalRect, bool)>>,
+    item_menu: ItemMenuWatch,
 }
 
 impl Controls {
@@ -124,6 +126,63 @@ impl Controls {
         } else {
             OmniProfile::Immediate
         }
+    }
+}
+
+/// 전경 조정 작업만 쓰고, 훅은 물리 사각형과 창 ID를 한 게시로 읽는다.
+#[derive(Default)]
+struct ItemMenuWatch {
+    revision: AtomicU64,
+    id: AtomicU64,
+    origin: AtomicU64,
+    size: AtomicU64,
+}
+
+impl ItemMenuWatch {
+    fn id(&self) -> u64 {
+        self.id.load(Ordering::SeqCst)
+    }
+
+    /// 마우스 훅의 필요 여부가 바뀌었는지 반환한다. ID 0은 관찰하지 않는 상태다.
+    fn set(&self, menu: Option<(u64, PhysicalRect)>) -> bool {
+        let was_open = self.id() != 0;
+        let id = menu.map_or(0, |(id, _)| id);
+        self.revision.fetch_add(1, Ordering::SeqCst);
+        if let Some((_, rect)) = menu {
+            debug_assert_ne!(id, 0);
+            self.origin.store(
+                u64::from(rect.x as u32) << 32 | u64::from(rect.y as u32),
+                Ordering::SeqCst,
+            );
+            self.size.store(
+                u64::from(rect.width) << 32 | u64::from(rect.height),
+                Ordering::SeqCst,
+            );
+        }
+        self.id.store(id, Ordering::SeqCst);
+        self.revision.fetch_add(1, Ordering::SeqCst);
+        was_open != (id != 0)
+    }
+
+    fn outside(&self, point: PhysicalPoint) -> Option<u64> {
+        // 한 번만 시도한다. 게시와 겹친 입력을 기다리거나 섞인 좌표로 판정하지 않는다.
+        let before = self.revision.load(Ordering::SeqCst);
+        let id = self.id();
+        if id == 0 || before & 1 != 0 {
+            return None;
+        }
+        let origin = self.origin.load(Ordering::SeqCst);
+        let size = self.size.load(Ordering::SeqCst);
+        if before != self.revision.load(Ordering::SeqCst) {
+            return None;
+        }
+        let rect = PhysicalRect {
+            x: (origin >> 32) as i32,
+            y: origin as i32,
+            width: (size >> 32) as u32,
+            height: size as u32,
+        };
+        (!rect.contains(point)).then_some(id)
     }
 }
 
@@ -189,6 +248,7 @@ impl HookThread {
             omni_profile: AtomicU8::new(OmniProfile::Immediate as u8),
             digits: AtomicU64::default(),
             popup: RwLock::default(),
+            item_menu: ItemMenuWatch::default(),
         });
         let thread_controls = Arc::clone(&controls);
         let wheel_throttle_ms = timing.wheel_throttle_ms;
@@ -236,6 +296,13 @@ impl HookHandle {
     pub fn set_acquire_rect(&self, popup: Option<(PhysicalRect, bool)>) {
         if *self.controls.popup.read().expect("popup rect") != popup {
             *self.controls.popup.write().expect("popup rect") = popup;
+        }
+    }
+
+    /// 전경 조정 작업이 보이는 메뉴의 창 ID(0이 아님)와 물리 사각형을 게시한다.
+    pub fn set_item_menu(&self, menu: Option<(u64, PhysicalRect)>) {
+        if self.controls.item_menu.set(menu) {
+            self.post(WM_SYNC_ITEM_MENU, WPARAM(0));
         }
     }
 
@@ -405,6 +472,7 @@ fn run(
                     sync_mode(s);
                 }
             }),
+            WM_SYNC_ITEM_MENU => with_state(sync_mode),
             WM_SIMULATE_FOREGROUND => with_state(|s| set_foreground(s, msg.wParam.0 != 0)),
             WM_SIMULATE_LOSS => with_state(|s| {
                 if let Some(hook) = s.hook.take() {
@@ -516,6 +584,10 @@ fn unhook_mouse(hook: HHOOK) {
     let _ = unsafe { UnhookWindowsHookEx(hook) };
 }
 
+fn item_menu_needs_mouse(s: &State) -> bool {
+    s.game_foreground && s.controls.item_menu.id() != 0
+}
+
 fn remove_mouse_hook(s: &mut State) {
     if !s.tree_mouse.needs_hook(Mode::Default)
         && let Some(hook) = s.mouse_hook.take()
@@ -562,15 +634,16 @@ fn refresh_wheel(s: &mut State, token: u64, now: u32) {
 fn sync_mode_at(s: &mut State, now: u32) {
     let token = s.observe_mode();
     let mode = mode_from_token(token);
+    let menu_needs_mouse = item_menu_needs_mouse(s);
     if mode == Mode::Wheel {
-        if s.wheel_token != token {
+        if s.wheel_token != token && !menu_needs_mouse {
             remove_mouse_hook(s);
         }
         refresh_wheel(s, token, now);
     } else {
         s.wheel = None;
     }
-    if !s.tree_mouse.needs_hook(mode) {
+    if !s.tree_mouse.needs_hook(mode) && !menu_needs_mouse {
         remove_mouse_hook(s);
     } else if s.mouse_hook.is_none() {
         install_mouse_hook(s, token);
@@ -595,7 +668,11 @@ fn end_mode(s: &mut State, token: u64) {
         return;
     }
     s.wheel = None;
-    remove_mouse_hook(s);
+    if item_menu_needs_mouse(s) {
+        publish_mouse_state(s);
+    } else {
+        remove_mouse_hook(s);
+    }
     emit(&s.tx, HookEvent::ModeEnded(mode), &s.stats);
 }
 
@@ -617,9 +694,19 @@ fn handle_mouse(wparam: WPARAM, lparam: LPARAM) -> bool {
     }
     let mut consumed = false;
     with_state(|s| {
+        let message = wparam.0 as u32;
+        if message == WM_LBUTTONDOWN
+            && s.game_foreground
+            && let Some(id) = s.controls.item_menu.outside(PhysicalPoint {
+                x: mouse.pt.x,
+                y: mouse.pt.y,
+            })
+        {
+            emit(&s.tx, HookEvent::DismissItemMenu { id }, &s.stats);
+        }
         let token = s.observe_mode();
         let mode = mode_from_token(token);
-        if let Some((button, down)) = match wparam.0 as u32 {
+        if let Some((button, down)) = match message {
             WM_RBUTTONDOWN => Some((MouseButton::Right, true)),
             WM_RBUTTONUP => Some((MouseButton::Right, false)),
             WM_MBUTTONDOWN => Some((MouseButton::Middle, true)),
@@ -641,7 +728,10 @@ fn handle_mouse(wparam: WPARAM, lparam: LPARAM) -> bool {
                 if let Some(event) = event {
                     emit(&s.tx, HookEvent::Mouse(event), &s.stats);
                 }
-                if !down && !s.tree_mouse.needs_hook(load_mode(&s.controls.mode)) {
+                if !down
+                    && !s.tree_mouse.needs_hook(load_mode(&s.controls.mode))
+                    && !item_menu_needs_mouse(s)
+                {
                     remove_mouse_hook(s);
                 }
                 return;
@@ -655,12 +745,12 @@ fn handle_mouse(wparam: WPARAM, lparam: LPARAM) -> bool {
         }
         s.stats.last_event_ms.store(tick_ms(), Ordering::Relaxed);
         refresh_wheel(s, token, tick_ms());
-        if matches!(wparam.0 as u32, WM_MOUSEWHEEL | WM_LBUTTONDOWN) {
+        if matches!(message, WM_MOUSEWHEEL | WM_LBUTTONDOWN) {
             if let Ok(popup) = s.controls.popup.try_read() {
                 s.popup = *popup;
             }
             if let Some((rect, overflow)) = s.popup
-                && (overflow || wparam.0 as u32 == WM_LBUTTONDOWN)
+                && (overflow || message == WM_LBUTTONDOWN)
                 && (0..i64::from(rect.width)).contains(&(i64::from(mouse.pt.x) - i64::from(rect.x)))
                 && (0..i64::from(rect.height))
                     .contains(&(i64::from(mouse.pt.y) - i64::from(rect.y)))
@@ -668,7 +758,7 @@ fn handle_mouse(wparam: WPARAM, lparam: LPARAM) -> bool {
                 return;
             }
         }
-        match wparam.0 as u32 {
+        match message {
             WM_MOUSEWHEEL => {
                 consumed = true;
                 let up = (mouse.mouseData >> 16) as u16 as i16 > 0;
@@ -746,10 +836,27 @@ fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut State)) ->
                 .dispatcher
                 .set_acquire_digits((digits & 15) as u8, digits >> 4);
         }
-        let Some(verdict) = state
-            .dispatcher
-            .on_key(event, state.game_foreground, mode, profile)
-        else {
+        // Esc의 첫 누름은 다른 모드의 키 대응표보다 보이는 메뉴가 우선한다.
+        let menu_id = if state.game_foreground && event.pressed && event.index == 0x01 {
+            state.controls.item_menu.id()
+        } else {
+            0
+        };
+        let verdict = if menu_id != 0
+            && let Some(verdict) = state.dispatcher.pass_menu_escape(event)
+        {
+            emit(
+                &state.tx,
+                HookEvent::DismissItemMenu { id: menu_id },
+                &state.stats,
+            );
+            Some(verdict)
+        } else {
+            state
+                .dispatcher
+                .on_key(event, state.game_foreground, mode, profile)
+        };
+        let Some(verdict) = verdict else {
             return false;
         };
         if mode == Mode::Default
@@ -897,7 +1004,7 @@ fn reinstall(s: &mut State, modifier_sides: impl FnOnce() -> [u8; 4]) {
         let _ = unsafe { UnhookWindowsHookEx(hook) };
     }
     let mode = load_mode(&s.controls.mode);
-    if mode != Mode::Tree {
+    if mode != Mode::Tree && !item_menu_needs_mouse(s) {
         remove_mouse_hook(s);
     }
     s.last_reinstall_ms = tick_ms();
@@ -920,7 +1027,8 @@ fn reinstall(s: &mut State, modifier_sides: impl FnOnce() -> [u8; 4]) {
         }
     }
     let token = s.controls.mode.load(Ordering::Acquire);
-    if mode_from_token(token) == Mode::Wheel && s.mouse_hook.is_none() {
+    if s.mouse_hook.is_none() && (mode_from_token(token) == Mode::Wheel || item_menu_needs_mouse(s))
+    {
         install_mouse_hook(s, token);
     }
 }
@@ -952,10 +1060,15 @@ fn set_foreground_with(s: &mut State, game: bool, modifier_sides: impl FnOnce() 
     if game == s.game_foreground {
         return;
     }
-    if !game {
-        end_mode(s, s.controls.mode.load(Ordering::Acquire));
-    }
     s.game_foreground = game;
+    if !game {
+        let token = s.controls.mode.load(Ordering::Acquire);
+        if mode_from_token(token) == Mode::Default {
+            remove_mouse_hook(s);
+        } else {
+            end_mode(s, token);
+        }
+    }
     s.dispatcher.reset();
     rearm_deadline(s);
     emit(&s.tx, HookEvent::Foreground(game), &s.stats);
@@ -1003,6 +1116,7 @@ mod tests {
                     omni_profile: AtomicU8::new(OmniProfile::Immediate as u8),
                     digits: AtomicU64::default(),
                     popup: RwLock::default(),
+                    item_menu: ItemMenuWatch::default(),
                 }),
                 seen_wheel_epoch: 0,
                 wheel_token: Mode::Wheel as u64,
@@ -1084,6 +1198,89 @@ mod tests {
         let controls = Arc::clone(&state.controls);
         STATE.with(|slot| *slot.borrow_mut() = Some(state));
         (controls, rx)
+    }
+
+    const ITEM_RECT: PhysicalRect = PhysicalRect {
+        x: -200,
+        y: 50,
+        width: 30,
+        height: 20,
+    };
+
+    #[test]
+    fn outside_click_notifies_and_passes_to_game() {
+        let (controls, rx) = short_long_keyboard();
+        controls.item_menu.set(Some((41, ITEM_RECT)));
+        for (x, y) in [(-201, 50), (-170, 69), (-171, 70)] {
+            assert!(!mouse_input(WM_LBUTTONDOWN, x, y));
+            assert_eq!(rx.try_recv(), Ok(HookEvent::DismissItemMenu { id: 41 }));
+        }
+    }
+
+    #[test]
+    fn click_inside_menu_does_not_close() {
+        use windows::Win32::UI::WindowsAndMessaging::WM_LBUTTONUP;
+
+        let (controls, rx) = short_long_keyboard();
+        controls.item_menu.set(Some((41, ITEM_RECT)));
+        assert!(!mouse_input(WM_LBUTTONDOWN, -200, 50));
+        assert!(!mouse_input(WM_LBUTTONDOWN, -171, 69));
+        assert!(!mouse_input(WM_LBUTTONUP, 0, 0));
+        assert!(!mouse_input(WM_RBUTTONDOWN, 0, 0));
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn escape_closes_menu_and_passes_to_game() {
+        let (controls, rx) = short_long_keyboard();
+        // Wheel mode normally consumes Esc; the visible menu must win.
+        store_mode(&controls.mode, Mode::Wheel);
+        controls.item_menu.set(Some((41, ITEM_RECT)));
+        assert!(!key_input(0x01, true, 100));
+        assert_eq!(rx.try_recv(), Ok(HookEvent::DismissItemMenu { id: 41 }));
+        controls.item_menu.set(Some((42, ITEM_RECT)));
+        assert!(!key_input(0x01, true, 101));
+        assert!(!key_input(0x01, false, 102));
+        assert!(rx.try_recv().is_err());
+        assert!(!key_input(0x01, true, 103));
+        controls.item_menu.set(None);
+        assert_eq!(rx.try_recv(), Ok(HookEvent::DismissItemMenu { id: 42 }));
+        assert!(!key_input(0x01, false, 104));
+        assert!(key_input(0x01, true, 105));
+        assert_eq!(rx.try_recv(), Ok(HookEvent::ModeEnded(Mode::Wheel)));
+    }
+
+    #[test]
+    fn modified_escape_and_background_input_do_not_dismiss() {
+        let (controls, rx) = short_long_keyboard();
+        controls.item_menu.set(Some((41, ITEM_RECT)));
+        for modifier in [0x1d, 0x2a, 0x38, 0x15b] {
+            let _ = key_input(modifier, true, 100);
+            assert!(!key_input(0x01, true, 101));
+            assert!(!key_input(0x01, false, 102));
+            let _ = key_input(modifier, false, 103);
+        }
+        with_state(|s| s.game_foreground = false);
+        assert!(!key_input(0x01, true, 104));
+        assert!(!mouse_input(WM_LBUTTONDOWN, 0, 0));
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn no_events_when_menu_closed() {
+        let (controls, rx) = short_long_keyboard();
+        for time in [100, 110] {
+            assert!(!mouse_input(WM_LBUTTONDOWN, 0, 0));
+            assert!(!key_input(0x01, true, time));
+            assert!(!key_input(0x01, false, time + 1));
+            assert!(rx.try_recv().is_err());
+            if time == 100 {
+                controls.item_menu.set(Some((41, ITEM_RECT)));
+                assert!(!mouse_input(WM_LBUTTONDOWN, 0, 0));
+                assert_eq!(rx.try_recv(), Ok(HookEvent::DismissItemMenu { id: 41 }));
+                controls.item_menu.set(None);
+            }
+        }
     }
 
     #[track_caller]

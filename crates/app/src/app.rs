@@ -1212,6 +1212,7 @@ fn take_dismissed_item_menu<W>(
     open: &mut Option<W>,
     event: &MenuInput,
     view_generation: u64,
+    visible_id: impl FnOnce(&W) -> Option<u64>,
 ) -> Option<W> {
     match event {
         MenuInput::Omni(input)
@@ -1224,6 +1225,10 @@ fn take_dismissed_item_menu<W>(
             event: HookEvent::Foreground(false),
             ..
         } => open.take(),
+        MenuInput::Hook {
+            event: HookEvent::DismissItemMenu { id },
+            ..
+        } if open.as_ref().and_then(visible_id) == Some(*id) => open.take(),
         _ => None,
     }
 }
@@ -1334,11 +1339,21 @@ impl OpenItemMenu {
         if first {
             window::show(self.hwnd);
         }
+        if let Some(hook) = current.hook.as_deref() {
+            hook.set_item_menu(Some((self.handle.window_id().as_u64(), rect)));
+        }
         first
     }
 
-    fn close(self, cx: &mut AsyncApp) {
+    fn visible_id(&self) -> Option<u64> {
+        self.placed.map(|_| self.handle.window_id().as_u64())
+    }
+
+    fn close(self, cx: &mut AsyncApp, hook: Option<&HookHandle>) {
         if self.placed.is_some() {
+            if let Some(hook) = hook {
+                hook.set_item_menu(None);
+            }
             window::hide(self.hwnd);
         }
         close_overlay(cx, &self.handle, Some(self.hwnd));
@@ -1798,6 +1813,7 @@ fn hook_pump(
                             }));
                         }
                         HookEvent::Action { .. }
+                        | HookEvent::DismissItemMenu { .. }
                         | HookEvent::Mouse(_)
                         | HookEvent::ModeEnded(_) => {
                             let _ = menu_tx.try_send(MenuInput::Hook {
@@ -1823,6 +1839,7 @@ fn hook_pump(
                         }
                         HookEvent::Record(record) => model.debug.push_record(record),
                         HookEvent::AcquireDigit { .. }
+                        | HookEvent::DismissItemMenu { .. }
                         | HookEvent::Mouse(_)
                         | HookEvent::ModeEnded(_) => {}
                     }
@@ -2588,7 +2605,7 @@ fn start(
                         popup.close(cx);
                     }
                     if let Some(popup) = item_menu_window.take() {
-                        popup.close(cx);
+                        popup.close(cx, current.hook.as_deref());
                     }
                     tree.close(cx, current.hook.as_deref());
                     reset_wheel(current.hook.as_deref());
@@ -2793,7 +2810,7 @@ fn start(
                         popup.close(cx);
                     }
                     if let Some(popup) = item_menu_window.take() {
-                        popup.close(cx);
+                        popup.close(cx, hook);
                     }
                     pending_calibration = None;
                     calibration_context = None;
@@ -2829,10 +2846,13 @@ fn start(
                 if matches!(event, MenuInput::RestartStarted) {
                     break 'running;
                 }
-                if let Some(popup) =
-                    take_dismissed_item_menu(&mut item_menu_window, &event, generation)
-                {
-                    popup.close(cx);
+                if let Some(popup) = take_dismissed_item_menu(
+                    &mut item_menu_window,
+                    &event,
+                    generation,
+                    OpenItemMenu::visible_id,
+                ) {
+                    popup.close(cx, hook);
                 }
                 let mut host = NativeSettings {
                     cx,
@@ -2868,7 +2888,7 @@ fn start(
                         popup.close(cx);
                     }
                     if let Some(popup) = item_menu_window.take() {
-                        popup.close(cx);
+                        popup.close(cx, hook);
                     }
                     pending_calibration = None;
                     calibration_context = None;
@@ -3285,7 +3305,9 @@ fn start(
                         && attached.as_ref().is_some_and(Attached::in_foreground) =>
                     {
                         let mut popup = item_menu_window.take().expect("열린 아이템 메뉴");
-                        match popup.links.swap_remove(index).open(open_url) {
+                        let link = popup.links.swap_remove(index);
+                        popup.close(cx, hook);
+                        match link.open(open_url) {
                             Ok(Some(level)) => {
                                 // 저장 사본은 게시 중 오류 복구용이다. 성공한 쓰기는 복원하지 않는다.
                                 let result = cx
@@ -3315,7 +3337,6 @@ fn start(
                                 ));
                             }
                         }
-                        popup.close(cx);
                         continue;
                     }
                     MenuInput::Ui {
@@ -3646,7 +3667,7 @@ fn start(
                         | MenuEffect::ItemMenu(_)
                 ) && let Some(popup) = item_menu_window.take()
                 {
-                    popup.close(cx);
+                    popup.close(cx, hook);
                 }
                 match effect {
                     MenuEffect::Open(request) => {
@@ -3942,7 +3963,10 @@ fn start(
                 }) {
                     item_menu_shown = popup.place(cx, current);
                 } else {
-                    item_menu_window.take().expect("열린 아이템 메뉴").close(cx);
+                    item_menu_window
+                        .take()
+                        .expect("열린 아이템 메뉴")
+                        .close(cx, attached.as_ref().and_then(|a| a.hook.as_deref()));
                 }
             }
             let mut tree_shown = false;
@@ -4060,7 +4084,7 @@ fn start(
             }
         }
         if let Some(popup) = item_menu_window {
-            popup.close(cx);
+            popup.close(cx, attached.as_ref().and_then(|a| a.hook.as_deref()));
         }
         graceful_quit(
             cx,
@@ -5513,7 +5537,7 @@ mod tests {
             };
             let mut open = Some("old menu");
             assert_eq!(
-                take_dismissed_item_menu(&mut open, &MenuInput::Omni(input), 4),
+                take_dismissed_item_menu(&mut open, &MenuInput::Omni(input), 4, |_| None),
                 Some("old menu")
             );
             let mut commands = Vec::new();
@@ -5546,12 +5570,43 @@ mod tests {
             event: HookEvent::Foreground(on),
             generation: 1,
         };
-        assert_eq!(take_dismissed_item_menu(&mut open, &event(true), 1), None);
         assert_eq!(
-            take_dismissed_item_menu(&mut open, &event(false), 1),
+            take_dismissed_item_menu(&mut open, &event(true), 1, |_| None),
+            None
+        );
+        assert_eq!(
+            take_dismissed_item_menu(&mut open, &event(false), 1, |_| None),
             Some(42)
         );
         assert!(open.is_none());
+    }
+
+    #[test]
+    fn outside_click_closes_menu() {
+        let mut open = Some(41);
+        let dismiss = MenuInput::Hook {
+            event: HookEvent::DismissItemMenu { id: 41 },
+            generation: 1,
+        };
+        assert_eq!(
+            take_dismissed_item_menu(&mut open, &dismiss, 1, |id| Some(*id)),
+            Some(41)
+        );
+        assert!(open.is_none());
+    }
+
+    #[test]
+    fn delayed_dismissal_cannot_close_replacement_menu() {
+        let mut open = Some(42);
+        let stale = MenuInput::Hook {
+            event: HookEvent::DismissItemMenu { id: 41 },
+            generation: 1,
+        };
+        assert_eq!(
+            take_dismissed_item_menu(&mut open, &stale, 1, |id| Some(*id)),
+            None
+        );
+        assert_eq!(open, Some(42));
     }
 
     #[test]

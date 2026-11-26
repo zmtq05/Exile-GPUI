@@ -24,6 +24,10 @@ pub enum HookEvent {
         row: u8,
         generation: u64,
     },
+    /// 관찰한 입력은 게임으로 통과시키며, ID는 입력 당시 보이던 메뉴의 것이다.
+    DismissItemMenu {
+        id: u64,
+    },
     Foreground(bool),
     Record(InputRecord),
     Mouse(MouseEvent),
@@ -249,6 +253,21 @@ impl Dispatcher {
                 action,
             },
         })
+    }
+
+    /// 이미 판정한 반복과 뗌은 첫 누름과 같은 경로를 따른다.
+    pub(super) fn pass_menu_escape(&mut self, ev: KeyEvent) -> Option<Verdict> {
+        let slot = ev.index as usize;
+        if ev.ours
+            || self.passed[slot]
+            || self.blocked[slot]
+            || self.latched[slot].is_some()
+            || self.modifier_bits() != 0
+        {
+            return None;
+        }
+        self.passed[slot] = true;
+        Self::verdict(ev, false, None)
     }
 
     pub fn on_key(

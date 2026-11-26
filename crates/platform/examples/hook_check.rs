@@ -124,6 +124,7 @@ fn main() {
                 }
                 HookEvent::Mouse(event) => println!("mouse {} {event:?}", tick_ms()),
                 HookEvent::AcquireDigit { .. } => {}
+                HookEvent::DismissItemMenu { id } => println!("menu {} dismiss={id}", tick_ms()),
                 HookEvent::ModeEnded(mode) => println!("mode {} ended={mode:?}", tick_ms()),
             }
         }
