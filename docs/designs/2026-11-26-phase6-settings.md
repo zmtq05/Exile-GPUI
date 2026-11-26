@@ -1,7 +1,7 @@
 # Phase 6: 통합 설정의 나머지 항목
 
 *   **Author:** zmtq05
-*   **Status:** 설계, 소유자 승인 대기
+*   **Status:** 구현 반영, 소유자 점검 [미검증]
 *   **Date:** 2026-11-26
 *   **기준 문서:** [Exile-GPUI 설계](exile-gpui.md)(§4 설정, §13 Phase 6), [UI 개편 설계](2026-11-20-ui-redesign.md)(§5.7 일반 설정 창, §5.11 배치 초안). GPUI 작업은 [GPUI 실전 가이드](../gpui-guide.md) §1과 §2의 "일반 설정 창" 행을 따른다.
 
