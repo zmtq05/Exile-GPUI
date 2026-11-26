@@ -4,7 +4,7 @@
     "Id": "Metadata/Items/Currency/CurrencyWeaponQuality",
     "Name": "대장장이의 숫돌",
     "DropLevel": 1,
-    "ItemClassesKey": null
+    "ItemClassesKey": 0
   },
   {
     "_index": 1,

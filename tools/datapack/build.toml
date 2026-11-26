@@ -2,4 +2,20 @@
 patch = "3.29.3.4"
 tree_tags = ["3.30.0", "3.29.1"]
 exile_leveling_commit = "b7b2dd0ed62ae25cf55c74085fa64a1f4d7cf4ba"
-client_strings = ["ItemDisplayStringClass", "ItemDisplayStringRarity"]
+client_strings = [
+    "ItemDisplayStringClass",
+    "ItemDisplayStringRarity",
+    "ItemDisplayStringNormal",
+    "ItemDisplayStringMagic",
+    "ItemDisplayStringRare",
+    "ItemDisplayStringUnique",
+    "ItemDisplayStringCurrency",
+    "ItemDisplayStringGem",
+    "ItemDisplayStringItemLevel",
+    "ItemPopupUnidentified",
+    "QualityItem",
+    "SynthesisedItem",
+    "ItemDisplayCompletionReward",
+    "ItemDisplayFoilReliquaryReward",
+    "ModDescriptionLineUnique",
+]

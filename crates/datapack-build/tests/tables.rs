@@ -161,6 +161,186 @@ fn builds_mini_tables() {
     assert_eq!(report.rows["WorldAreas"], names.areas.len());
     assert_eq!(report.rows["BaseItemTypes"], names.gems.len());
     assert_eq!(report.rows["QuestRewards"], rewards.offers.len());
+    assert_eq!(report.rows["items.bases"], 18);
+    assert_eq!(report.rows["items.uniques"], 0);
+}
+
+fn build_item_fixture(
+    test: &str,
+    bases: &[(&str, &str, &str)],
+    words: &[(u32, &str, &str)],
+) -> (Value, String) {
+    let dir = scratch(test);
+    let raw = dir.join("raw");
+    let out = dir.join("out");
+    copy_dir(&fixture(), &raw);
+    for lang in ["English", "Korean"] {
+        let korean = lang == "Korean";
+        let tables = raw.join("tables").join(lang);
+        let base_path = tables.join("BaseItemTypes.json");
+        let mut rows: Vec<Value> = read(base_path.clone());
+        let first = rows.len();
+        for (offset, (id, en, ko)) in bases.iter().enumerate() {
+            // Korean row positions can differ; the base and its armour must still join.
+            let index = if korean {
+                bases.len() - 1 - offset
+            } else {
+                offset
+            };
+            rows.push(json!({
+                "_index": first + index, "Id": id, "Name": if korean { ko } else { en },
+                "ItemClassesKey": 1, "DropLevel": 1
+            }));
+        }
+        rows[first..].sort_by_key(|row| row["_index"].as_u64().unwrap());
+        fs::write(base_path, serde_json::to_vec(&rows).unwrap()).unwrap();
+        let armour = if bases.is_empty() {
+            json!([])
+        } else {
+            json!([{
+                "_index": 0, "BaseItemTypesKey": if korean { rows.len() - 1 } else { first },
+                "ArmourMin": 2, "EvasionMin": 1, "EnergyShieldMin": 0, "EnergyShieldMax": 8
+            }])
+        };
+        fs::write(tables.join("ArmourTypes.json"), armour.to_string()).unwrap();
+        let words: Vec<_> = words
+            .iter()
+            .enumerate()
+            .map(|(index, (list, en, ko))| {
+                json!({
+                    "_index": index, "Wordlist": list, "Text": en,
+                    "Text2": if korean { ko } else { "" }
+                })
+            })
+            .collect();
+        fs::write(
+            tables.join("Words.json"),
+            serde_json::to_vec(&words).unwrap(),
+        )
+        .unwrap();
+    }
+    let report = tables::run(&raw, &cfg(), &Exceptions::default(), &out).unwrap();
+    (read(out.join("game/items.json")), report.to_string())
+}
+
+#[test]
+fn items_join_class_and_defence() {
+    let (items, _) = build_item_fixture(
+        "items_join",
+        &[
+            ("hybrid", "Hybrid Amulet", "혼합 목걸이"),
+            ("plain", "Plain Amulet", "민무늬 목걸이"),
+        ],
+        &[],
+    );
+    assert_eq!(
+        items["bases"]["hybrid"],
+        json!({
+            "en": "Hybrid Amulet", "ko": "혼합 목걸이", "class": "Amulet",
+            "armour": true, "evasion": true, "energy_shield": false
+        })
+    );
+    assert_eq!(
+        items["bases"]["plain"],
+        json!({
+            "en": "Plain Amulet", "ko": "민무늬 목걸이", "class": "Amulet",
+            "armour": false, "evasion": false, "energy_shield": false
+        })
+    );
+    assert_eq!(
+        items["bases"][format!("{GEMS}SkillGemFireball")]["en"],
+        "Fireball"
+    );
+}
+
+#[test]
+fn items_skip_royale_and_empty_korean() {
+    let (items, _) = build_item_fixture(
+        "items_skip",
+        &[
+            ("TestRoyale", "Royale Test", "왕도 견본"),
+            ("untranslated", "Untranslated", ""),
+        ],
+        &[],
+    );
+    let bases = items["bases"].as_object().unwrap();
+    assert!(!bases.contains_key("TestRoyale"));
+    assert!(!bases.contains_key("untranslated"));
+}
+
+#[test]
+fn items_drop_korean_name_with_two_english() {
+    let (items, report) = build_item_fixture(
+        "items_collision",
+        &[
+            ("test-a", "First", "충돌 이름"),
+            ("test-b", "Second", "충돌 이름"),
+            ("test-c", "First", "충돌 이름"),
+        ],
+        &[],
+    );
+    let bases = items["bases"].as_object().unwrap();
+    assert!(
+        !bases.contains_key("test-a")
+            && !bases.contains_key("test-b")
+            && !bases.contains_key("test-c")
+    );
+    assert!(
+        report
+            .lines()
+            .any(|line| ["경고", "충돌 이름", "First", "Second"]
+                .iter()
+                .all(|part| line.contains(part))),
+        "{report}"
+    );
+}
+
+#[test]
+fn items_keep_same_pair_once() {
+    let (items, _) = build_item_fixture(
+        "items_repeat",
+        &[
+            ("test-a", "Repeated", "중복 이름"),
+            ("test-b", "Repeated", "중복 이름"),
+        ],
+        &[],
+    );
+    let bases = items["bases"].as_object().unwrap();
+    assert_eq!(
+        bases
+            .values()
+            .filter(|row| row["ko"] == "중복 이름")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn uniques_same_rules() {
+    let (items, report) = build_item_fixture(
+        "items_uniques",
+        &[],
+        &[
+            (6, "First Unique", "고유 견본"),
+            (6, "First Unique", "고유 견본"),
+            (6, "Other Unique", "충돌 고유"),
+            (6, "Another Unique", "충돌 고유"),
+            (6, "Untranslated Unique", ""),
+            (5, "Not Unique", "다른 목록"),
+        ],
+    );
+    assert_eq!(
+        items["uniques"],
+        json!([{ "en": "First Unique", "ko": "고유 견본" }])
+    );
+    assert!(
+        report.lines().any(
+            |line| ["경고", "충돌 고유", "Other Unique", "Another Unique"]
+                .iter()
+                .all(|part| line.contains(part))
+        ),
+        "{report}"
+    );
 }
 
 #[test]
@@ -185,7 +365,8 @@ fn gem_color_maps_known_gems() {
         {
             let base = bases.len();
             bases.push(json!({
-                "_index": base, "Id": format!("{GEMS}{id}"), "Name": name, "DropLevel": 1
+                "_index": base, "Id": format!("{GEMS}{id}"), "Name": name, "DropLevel": 1,
+                "ItemClassesKey": 2
             }));
             gems.push(json!({
                 "_index": gems.len(), "BaseItemTypesKey": base, "IsSupport": false,
@@ -253,6 +434,7 @@ fn deterministic_output() {
         "game/quest_rewards.json",
         "game/gems.json",
         "game/regex_ko.json",
+        "game/items.json",
         "build-cache/area_bosses.json",
     ] {
         let bytes = fs::read(a.join(file)).unwrap();
@@ -480,7 +662,23 @@ fn repo_config_files_load() {
     );
     assert_eq!(
         cfg.client_strings,
-        ["ItemDisplayStringClass", "ItemDisplayStringRarity"]
+        [
+            "ItemDisplayStringClass",
+            "ItemDisplayStringRarity",
+            "ItemDisplayStringNormal",
+            "ItemDisplayStringMagic",
+            "ItemDisplayStringRare",
+            "ItemDisplayStringUnique",
+            "ItemDisplayStringCurrency",
+            "ItemDisplayStringGem",
+            "ItemDisplayStringItemLevel",
+            "ItemPopupUnidentified",
+            "QualityItem",
+            "SynthesisedItem",
+            "ItemDisplayCompletionReward",
+            "ItemDisplayFoilReliquaryReward",
+            "ModDescriptionLineUnique",
+        ]
     );
     let ex = exceptions::load(&repo).unwrap();
     assert!(

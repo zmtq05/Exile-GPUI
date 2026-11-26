@@ -4,7 +4,7 @@
     "Id": "Metadata/Items/Currency/CurrencyWeaponQuality",
     "Name": "Blacksmith's Whetstone",
     "DropLevel": 1,
-    "ItemClassesKey": null
+    "ItemClassesKey": 0
   },
   {
     "_index": 1,

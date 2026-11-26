@@ -119,17 +119,96 @@ fn v2_gems_keep_color() {
 }
 
 #[test]
-fn later_format_is_rejected_before_gem_parse() {
-    let t = Temp::new("later_format_is_rejected_before_gem_parse");
-    set_pack_format(&t, 3);
+fn load_rejects_format4() {
+    let t = Temp::new("load_rejects_format4");
+    set_pack_format(&t, 4);
     fs::write(t.0.join("game/gems.json"), "{").unwrap();
     assert_eq!(
         DataPack::load(&t.0).unwrap_err(),
         LoadError::NewerFormat {
-            found: 3,
-            supported: 2,
+            found: 4,
+            supported: 3,
         }
     );
+}
+
+#[test]
+fn load_format3_missing_items_is_error() {
+    let t = Temp::new("load_format3_missing_items_is_error");
+    set_pack_format(&t, 3);
+    assert_eq!(
+        DataPack::load(&t.0).unwrap_err(),
+        LoadError::Missing {
+            file: t.0.join("game/items.json")
+        }
+    );
+}
+
+#[test]
+fn load_format3_rejects_unknown_item_fields() {
+    let t = Temp::new("load_format3_rejects_unknown_item_fields");
+    set_pack_format(&t, 3);
+    let file = t.0.join("game/items.json");
+    fs::write(&file, r#"{"bases":{},"uniques":[],"extra":0}"#).unwrap();
+    assert!(
+        matches!(DataPack::load(&t.0), Err(LoadError::Parse { file: path, .. }) if path == file)
+    );
+}
+
+fn format3_with_items(test: &str) -> Temp {
+    let t = Temp::new(test);
+    set_pack_format(&t, 3);
+    fs::write(
+        t.0.join("game/items.json"),
+        r#"{
+            "bases": {
+                "ring": {
+                    "en": "Ring", "ko": "링", "class": "Ring",
+                    "armour": false, "evasion": false, "energy_shield": false
+                },
+                "leather_ring": {
+                    "en": "Leather Ring", "ko": "가죽 링", "class": "Ring",
+                    "armour": true, "evasion": true, "energy_shield": false
+                }
+            },
+            "uniques": [{"en": "Test Unique", "ko": "고유 견본"}]
+        }"#,
+    )
+    .unwrap();
+    t
+}
+
+#[test]
+fn load_format3_reads_items() {
+    let t = format3_with_items("load_format3_reads_items");
+    let pack = DataPack::load(&t.0).unwrap();
+    let base = &pack.items.bases["leather_ring"];
+    assert_eq!(base.en, "Leather Ring");
+    assert_eq!(base.class.as_str(), "Ring");
+    assert!(base.armour && base.evasion && !base.energy_shield);
+    assert_eq!(pack.base_by_ko("가죽 링"), Some(base));
+    assert_eq!(pack.base_by_ko("가죽"), None);
+    assert_eq!(pack.unique_en("고유 견본"), Some("Test Unique"));
+    assert_eq!(pack.unique_en("고유"), None);
+}
+
+#[test]
+fn load_format2_without_items_is_empty() {
+    let t = Temp::new("load_format2_without_items_is_empty");
+    set_pack_format(&t, 2);
+    let pack = DataPack::load(&t.0).unwrap();
+    assert_eq!(pack.items, exile_core::datapack::items::Items::default());
+}
+
+#[test]
+fn longest_base_in_prefers_longer() {
+    let t = format3_with_items("longest_base_in_prefers_longer");
+    let pack = DataPack::load(&t.0).unwrap();
+    assert_eq!(
+        pack.longest_base_in("강인한 가죽 링"),
+        Some(&pack.items.bases["leather_ring"])
+    );
+    assert_eq!(pack.longest_base_in("견본"), None);
 }
 
 #[test]

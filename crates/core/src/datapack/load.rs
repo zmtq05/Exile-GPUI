@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use serde::de::DeserializeOwned;
 
 use super::gems::Gems;
+use super::items::{BaseEntry, Items};
 use super::meta::{DATAPACK_FORMAT, Meta};
 use super::names::Names;
 use super::rewards::QuestRewards;
@@ -40,6 +41,10 @@ pub struct DataPack {
     pub names: Names,
     pub quest_rewards: QuestRewards,
     pub gems: Gems,
+    /// Item names and defences from format 3. The lookup indexes are built at load time.
+    pub items: Items,
+    base_id_by_ko: BTreeMap<String, String>,
+    unique_index_by_ko: BTreeMap<String, usize>,
     /// Optional `game/regex_ko.json`; old packs without it use English names.
     pub regex_ko: BTreeSet<GemId>,
     pub vendor: Option<VendorRewards>,
@@ -110,6 +115,22 @@ impl DataPack {
         let names = read_json(&game.join("names.json"))?;
         let quest_rewards = read_json(&game.join("quest_rewards.json"))?;
         let gems = read_json(&game.join("gems.json"))?;
+        let items: Items = if meta.format_version >= 3 {
+            read_json(&game.join("items.json"))?
+        } else {
+            Items::default()
+        };
+        let base_id_by_ko = items
+            .bases
+            .iter()
+            .map(|(id, entry)| (entry.ko.clone(), id.clone()))
+            .collect();
+        let unique_index_by_ko = items
+            .uniques
+            .iter()
+            .enumerate()
+            .map(|(index, entry)| (entry.ko.clone(), index))
+            .collect();
         let regex_ko = read_optional(&game.join("regex_ko.json"))?.unwrap_or_default();
 
         let guide = dir.join("guide");
@@ -165,11 +186,32 @@ impl DataPack {
             names,
             quest_rewards,
             gems,
+            items,
+            base_id_by_ko,
+            unique_index_by_ko,
             regex_ko,
             vendor,
             tree_index,
             orbits,
         })
+    }
+
+    pub fn base_by_ko(&self, ko: &str) -> Option<&BaseEntry> {
+        self.items.bases.get(self.base_id_by_ko.get(ko)?)
+    }
+
+    pub fn longest_base_in(&self, name: &str) -> Option<&BaseEntry> {
+        let (_, id) = self
+            .base_id_by_ko
+            .iter()
+            .filter(|(ko, _)| name.contains(ko.as_str()))
+            .max_by_key(|(ko, _)| ko.chars().count())?;
+        self.items.bases.get(id)
+    }
+
+    pub fn unique_en(&self, ko: &str) -> Option<&str> {
+        let entry = self.items.uniques.get(*self.unique_index_by_ko.get(ko)?)?;
+        Some(entry.en.as_str())
     }
 
     pub fn patch(&self) -> Result<PatchVersion, PatchError> {

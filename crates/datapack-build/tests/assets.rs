@@ -385,7 +385,7 @@ fn stages_only_the_expected_font_family_without_rewriting_it() {
 }
 
 #[test]
-fn legacy_staged_gems_cannot_be_published_as_format_two() {
+fn legacy_staged_gems_cannot_be_published_without_colors() {
     let build = Build::new();
     build.prepare_pack();
     build.stage();

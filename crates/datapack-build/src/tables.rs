@@ -2,14 +2,15 @@
 //!
 //! 행 번호(`_index`)는 이 추출 안의 조인에만 쓰고, 저장은 모두 `Id`로 한다(설계 §2.2).
 
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::path::Path;
 
 use anyhow::{Context, bail};
 use exile_core::datapack::{
-    AreaEntry, AscendancyEntry, Choice, GemEntry, Gems, NameEntry, Names, Offer, QuestEntry,
-    QuestRewards,
+    AreaEntry, AscendancyEntry, BaseEntry, Choice, GemEntry, Gems, Items, NameEntry, Names, Offer,
+    QuestEntry, QuestRewards,
 };
 use exile_core::ids::{
     AreaId, AscendancyId, ClassId, GemId, ItemClassId, MonsterId, NpcId, OfferId, QuestId,
@@ -33,6 +34,7 @@ pub struct TablesReport {
     pub duplicate_gem_names: Vec<(String, Vec<GemId>)>,
     /// 한국어 이름이 비어 원본 이름을 쓴 행(`표 Id: 원본 이름`).
     pub english_fallback: Vec<String>,
+    pub item_name_warnings: Vec<String>,
 }
 
 impl fmt::Display for TablesReport {
@@ -49,6 +51,9 @@ impl fmt::Display for TablesReport {
         for (name, ids) in &self.duplicate_gem_names {
             let ids: Vec<&str> = ids.iter().map(GemId::as_str).collect();
             writeln!(f, "  {name}: {}", ids.join(", "))?;
+        }
+        for warning in &self.item_name_warnings {
+            writeln!(f, "  경고: {warning}")?;
         }
         writeln!(
             f,
@@ -113,7 +118,8 @@ mod raw {
 
     rows! {
         Ascendancy { Id: String, Name: String, Character: usize } id = yes;
-        BaseItemTypes { Id: String, Name: String, DropLevel: u32 } id = yes;
+        ArmourTypes { BaseItemTypesKey: usize, ArmourMin: i32, EvasionMin: i32, EnergyShieldMin: i32 } id = no;
+        BaseItemTypes { Id: String, Name: String, DropLevel: u32, ItemClassesKey: usize } id = yes;
         Characters { Id: String, Name: String } id = yes;
         ClientStrings { Id: String, Text: String } id = yes;
         ItemClasses { Id: String, Name: String } id = yes;
@@ -136,6 +142,7 @@ mod raw {
             IsTown: bool,
             Bosses_MonsterVarietiesKeys: Vec<usize>,
         } id = yes;
+        Words { Wordlist: u32, Text: String, Text2: String } id = no;
     }
 }
 
@@ -197,9 +204,49 @@ fn load_rows<T: Row>(raw_dir: &Path, lang: &str, table: &str) -> anyhow::Result<
     Ok(rows)
 }
 
+/// 한국어 이름을 Id로 조인한 뒤 영어 `_index` 순으로 보관한다.
+struct BaseRows {
+    en: Vec<raw::BaseItemTypes>,
+    ko: Vec<String>,
+}
+
+impl BaseRows {
+    fn load(raw_dir: &Path) -> anyhow::Result<Self> {
+        let en = load_rows::<raw::BaseItemTypes>(raw_dir, "English", "BaseItemTypes")?;
+        let localized = load_rows::<raw::BaseItemTypes>(raw_dir, "Korean", "BaseItemTypes")?;
+        let mut names = HashMap::with_capacity(localized.len());
+        for row in localized {
+            match names.entry(row.Id) {
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    entry.insert(row.Name);
+                }
+                std::collections::hash_map::Entry::Occupied(entry) => {
+                    bail!("BaseItemTypes: 한국어 Id {}가 두 번 나옵니다", entry.key());
+                }
+            }
+        }
+        let ko = en
+            .iter()
+            .map(|row| {
+                names.remove(&row.Id).with_context(|| {
+                    format!("BaseItemTypes: 한국어 Id {}를 조인할 수 없습니다", row.Id)
+                })
+            })
+            .collect::<anyhow::Result<Vec<_>>>()?;
+        if !names.is_empty() {
+            bail!(
+                "BaseItemTypes: 영어 행에 없는 한국어 Id가 {}개입니다",
+                names.len()
+            );
+        }
+        Ok(Self { en, ko })
+    }
+}
+
 struct Tables {
+    armour_types: Vec<raw::ArmourTypes>,
     ascendancy: Pair<raw::Ascendancy>,
-    base_item_types: Pair<raw::BaseItemTypes>,
+    base_item_types: BaseRows,
     characters: Pair<raw::Characters>,
     client_strings: Pair<raw::ClientStrings>,
     item_classes: Pair<raw::ItemClasses>,
@@ -211,13 +258,15 @@ struct Tables {
     quest_rewards: Pair<raw::QuestRewards>,
     skill_gems: Pair<raw::SkillGems>,
     world_areas: Pair<raw::WorldAreas>,
+    words: Pair<raw::Words>,
 }
 
 impl Tables {
     fn load(raw_dir: &Path) -> anyhow::Result<Self> {
         Ok(Self {
+            armour_types: load_rows(raw_dir, "English", "ArmourTypes")?,
             ascendancy: Pair::load(raw_dir, "Ascendancy")?,
-            base_item_types: Pair::load(raw_dir, "BaseItemTypes")?,
+            base_item_types: BaseRows::load(raw_dir)?,
             characters: Pair::load(raw_dir, "Characters")?,
             client_strings: Pair::load(raw_dir, "ClientStrings")?,
             item_classes: Pair::load(raw_dir, "ItemClasses")?,
@@ -229,6 +278,7 @@ impl Tables {
             quest_rewards: Pair::load(raw_dir, "QuestRewards")?,
             skill_gems: Pair::load(raw_dir, "SkillGems")?,
             world_areas: Pair::load(raw_dir, "WorldAreas")?,
+            words: Pair::load(raw_dir, "Words")?,
         })
     }
 }
@@ -263,7 +313,6 @@ impl Ctx {
         key: K,
         value: V,
     ) {
-        use std::collections::btree_map::Entry;
         match map.entry(key) {
             Entry::Vacant(v) => {
                 v.insert(value);
@@ -271,6 +320,116 @@ impl Ctx {
             Entry::Occupied(o) => self.err(format!("{table}: Id {}가 두 번 나옵니다", o.key())),
         }
     }
+}
+
+struct NameGroup<'a, T> {
+    en: &'a str,
+    first: T,
+    conflicting_english: BTreeSet<&'a str>,
+}
+
+fn unambiguous_names<'a, T>(
+    table: &str,
+    rows: impl Iterator<Item = (&'a str, &'a str, T)>,
+    warnings: &mut Vec<String>,
+) -> impl Iterator<Item = (&'a str, &'a str, T)> {
+    let mut names = BTreeMap::new();
+    for (ko, en, row) in rows.filter(|(ko, _, _)| !ko.trim().is_empty()) {
+        match names.entry(ko) {
+            Entry::Vacant(entry) => {
+                entry.insert(NameGroup {
+                    en,
+                    first: row,
+                    conflicting_english: BTreeSet::new(),
+                });
+            }
+            Entry::Occupied(mut entry) => {
+                let group = entry.get_mut();
+                if group.en != en {
+                    group.conflicting_english.insert(en);
+                }
+            }
+        }
+    }
+    names.retain(|ko, group| {
+        if group.conflicting_english.is_empty() {
+            return true;
+        }
+        group.conflicting_english.insert(group.en);
+        warnings.push(format!(
+            "{table}: 한국어 이름 {ko:?} 제외 (영어 이름: {})",
+            group
+                .conflicting_english
+                .iter()
+                .copied()
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+        false
+    });
+    names
+        .into_iter()
+        .map(|(ko, group)| (ko, group.en, group.first))
+}
+
+fn build_items(t: &Tables, ctx: &mut Ctx, warnings: &mut Vec<String>) -> Items {
+    let mut defence = vec![[false; 3]; t.base_item_types.en.len()];
+    for row in &t.armour_types {
+        if let Some(flags) = defence.get_mut(row.BaseItemTypesKey) {
+            *flags = [
+                row.ArmourMin > 0,
+                row.EvasionMin > 0,
+                row.EnergyShieldMin > 0,
+            ];
+        } else {
+            ctx.err(format!(
+                "ArmourTypes 행 {}: 없는 BaseItemTypes 행 {}",
+                row.index, row.BaseItemTypesKey
+            ));
+        }
+    }
+    let base_rows = t
+        .base_item_types
+        .en
+        .iter()
+        .zip(&t.base_item_types.ko)
+        .filter(|(e, _)| !e.Id.contains("Royale"))
+        .map(|(e, ko)| (ko.as_str(), e.Name.as_str(), e));
+    let bases = unambiguous_names("BaseItemTypes", base_rows, warnings)
+        .filter_map(|(ko, en, row)| {
+            let Some(class) = t.item_classes.en.get(row.ItemClassesKey) else {
+                ctx.err(format!(
+                    "BaseItemTypes {}: 없는 ItemClasses 행 {}",
+                    row.Id, row.ItemClassesKey
+                ));
+                return None;
+            };
+            let [armour, evasion, energy_shield] = defence[row.index];
+            Some((
+                row.Id.clone(),
+                BaseEntry {
+                    en: en.to_owned(),
+                    ko: ko.to_owned(),
+                    class: ItemClassId::from(class.Id.as_str()),
+                    armour,
+                    evasion,
+                    energy_shield,
+                },
+            ))
+        })
+        .collect();
+    let unique_rows = t
+        .words
+        .rows()
+        .filter(|(e, k)| e.Wordlist == 6 && k.Wordlist == 6)
+        .map(|(e, k)| (k.Text2.as_str(), e.Text.as_str(), ()));
+    let uniques = unambiguous_names("Words", unique_rows, warnings)
+        .map(|(ko, en, ())| NameEntry {
+            en: en.to_owned(),
+            ko: ko.to_owned(),
+        })
+        .collect();
+    Items { bases, uniques }
 }
 
 /// `^[12]_\d+_`
@@ -450,7 +609,7 @@ pub fn run(
         let ko = ctx.ko(
             "BaseItemTypes",
             &base.Id,
-            &t.base_item_types.ko[base.index].Name,
+            &t.base_item_types.ko[base.index],
             &base.Name,
         );
         let id = GemId::from(base.Id.as_str());
@@ -712,6 +871,8 @@ pub fn run(
         );
     }
     let rewards = QuestRewards { offers };
+    let mut item_name_warnings = Vec::new();
+    let items = build_items(&t, &mut ctx, &mut item_name_warnings);
 
     // 검사.
     for err in ex.validate(&names) {
@@ -805,11 +966,14 @@ pub fn run(
         ("MonsterVarieties".to_owned(), names.monsters.len()),
         ("ClientStrings".to_owned(), names.client_strings.len()),
         ("QuestRewards".to_owned(), rewards.offers.len()),
+        ("items.bases".to_owned(), items.bases.len()),
+        ("items.uniques".to_owned(), items.uniques.len()),
     ]);
 
     write_json(&out_dir.join("game/names.json"), &names)?;
     write_json(&out_dir.join("game/quest_rewards.json"), &rewards)?;
     write_json(&out_dir.join("game/gems.json"), &gems)?;
+    write_json(&out_dir.join("game/items.json"), &items)?;
     let regex_ko: BTreeSet<&GemId> = ex
         .korean_search_gem
         .iter()
@@ -822,6 +986,7 @@ pub fn run(
         rows,
         duplicate_gem_names,
         english_fallback: ctx.english_fallback,
+        item_name_warnings,
     })
 }
 

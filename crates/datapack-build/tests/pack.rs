@@ -75,11 +75,16 @@ impl Repo {
             &fixtures.join("datapack-mini/game"),
             &root.join("build/pack-staging/3.29.3.4/game"),
         );
-        // These packaging/provenance fixtures use the large guide's game IDs, in v2 schema.
+        // These packaging/provenance fixtures use the large guide's game IDs.
         let gems = root.join("build/pack-staging/3.29.3.4/game/gems.json");
         let table: exile_core::datapack::Gems =
             serde_json::from_slice(&fs::read(&gems).unwrap()).unwrap();
         fs::write(gems, serde_json::to_vec(&table).unwrap()).unwrap();
+        fs::write(
+            root.join("build/pack-staging/3.29.3.4/game/items.json"),
+            r#"{"bases":{},"uniques":[{"en":"Test Unique","ko":"고유 견본"}]}"#,
+        )
+        .unwrap();
         copy_dir(&fixtures.join("guide/valid"), &root.join("guide"));
         let license = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../tools/extract/vendor/exile-leveling/LICENSE");
@@ -182,6 +187,7 @@ fn pack_is_loadable_hashed_and_reproducible() {
     let folder = repo.run().unwrap();
     assert_eq!(folder, repo.output());
     let data = DataPack::load(&folder).unwrap();
+    assert_eq!(data.meta.format_version, 3);
     assert_eq!(data.meta.schema_hash, "sha256:abc");
     assert_eq!(data.meta.index_hash, "sha256:def");
     assert_eq!(data.meta.extractor, "pathofexile-dat@16.0.1");
@@ -195,9 +201,11 @@ fn pack_is_loadable_hashed_and_reproducible() {
     assert!(!folder.join("build-cache").exists());
     assert_eq!(
         data.meta.files.len(),
-        8 + ICON_NAMES.len() + 1 + TREE_FILES.len()
+        9 + ICON_NAMES.len() + 1 + TREE_FILES.len()
     );
     assert!(data.meta.files.contains_key("game/regex_ko.json"));
+    assert!(data.meta.files.contains_key("game/items.json"));
+    assert_eq!(data.unique_en("고유 견본"), Some("Test Unique"));
     assert!(data.regex_ko.is_empty());
     for (path, hash) in &data.meta.files {
         let digest = Sha256::digest(fs::read(folder.join(path)).unwrap());
