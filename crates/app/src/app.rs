@@ -902,14 +902,17 @@ fn apply_slot_event(
 /// 시작 오류는 진입점에서 메시지 상자로 표시한다.
 pub fn run() -> Result<()> {
     let restart_request = restart::take_from_env();
-    let wait_error = restart_request
+    let wait = restart_request
         .as_ref()
-        .and_then(|request| wait_process_exit(request.pid, Duration::from_secs(15)).err());
-    let Some(_instance) = single_instance("Local\\Exile-GPUI") else {
-        if let Some(error) = wait_error {
-            // 로그 파일은 단일 실행에 성공한 프로세스만 연다.
-            eprintln!("재시작 전 프로세스 대기 실패: {error}");
-        }
+        .map(|request| wait_process_exit(request.pid, Duration::from_secs(15)));
+    if let Some(Err(error)) = &wait {
+        // 기존 프로세스가 사용하는 로그 파일은 열지 않는다.
+        eprintln!("재시작 전 프로세스 대기 실패: {error}");
+    }
+    let Some(_instance) = restart::may_check_single_instance(wait.as_ref())
+        .then(|| single_instance("Local\\Exile-GPUI"))
+        .flatten()
+    else {
         message_box("이미 실행 중입니다");
         return Ok(());
     };
@@ -917,9 +920,6 @@ pub fn run() -> Result<()> {
     let dirs = AppDirs::resolve()?;
     dirs.ensure()?;
     logging::init(&dirs)?;
-    if let Some(error) = wait_error {
-        log::warn!("재시작 전 프로세스 대기 실패: {error}");
-    }
     if let Some(error) = dpi_error {
         log::warn!("DPI 설정 실패: {error}");
     }

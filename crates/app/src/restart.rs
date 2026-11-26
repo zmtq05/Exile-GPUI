@@ -26,6 +26,11 @@ pub fn take_from_env() -> Option<RestartRequest> {
     parse(value.to_str()?)
 }
 
+/// 다시 시작이면 이전 프로세스가 끝났음을 확인해야 단일 실행을 검사한다.
+pub fn may_check_single_instance<E>(wait: Option<&Result<bool, E>>) -> bool {
+    matches!(wait, None | Some(Ok(true)))
+}
+
 pub fn spawn(section: SettingsSection) -> io::Result<()> {
     // main은 인자가 있으면 CLI로 간다. 환경의 나머지 값은 그대로 물려준다.
     Command::new(env::current_exe()?)

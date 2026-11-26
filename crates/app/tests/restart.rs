@@ -1,5 +1,5 @@
 use exile_app::{
-    restart::{parse, take_from_env},
+    restart::{may_check_single_instance, parse, take_from_env},
     ui::settings_window::SettingsSection,
 };
 
@@ -37,5 +37,22 @@ fn take_from_env_removes_variable() {
             expected
         );
         assert!(std::env::var_os("EXILE_GPUI_RESTART").is_none());
+    }
+}
+
+#[test]
+fn startup_checks_single_instance_only_after_exit_or_without_restart() {
+    for (wait, starts) in [
+        (None, true),
+        (Some(Ok(true)), true),
+        (Some(Ok(false)), false),
+        (Some(Err("OpenProcess failed")), false),
+    ] {
+        // 단일 실행 뮤텍스가 비어 있어도 실패한 대기 뒤에는 잡지 않는다.
+        let available_singleton = || Some(());
+        let instance = may_check_single_instance(wait.as_ref())
+            .then(available_singleton)
+            .flatten();
+        assert_eq!(instance.is_some(), starts, "{wait:?}");
     }
 }
