@@ -773,7 +773,7 @@ fn validate_conflict_marks_last_edited_only() {
     pending.hotkeys.omni = Hotkey::parse("Q").unwrap();
     let errors = validate(&pending, Some(SettingKey::Omni), |_, _| true, resolve);
     assert_eq!(errors.len(), 1);
-    assert_eq!(errors[0].key, SettingKey::Omni);
+    assert_eq!(errors[0].key, Some(SettingKey::Omni));
     assert_eq!(errors[0].message, "트리 도식의 Q과(와) 같은 키입니다");
     assert!(!errors[0].warning);
 }
@@ -791,17 +791,37 @@ fn validate_optional_hotkeys_conflict_both_fields() {
             .collect::<Vec<_>>(),
         [
             (
-                SettingKey::Universal,
+                Some(SettingKey::Universal),
                 "가이드 보이기/숨기기과(와) 같은 키입니다",
                 false
             ),
             (
-                SettingKey::ToggleGuide,
+                Some(SettingKey::ToggleGuide),
                 "범용 목록과(와) 같은 키입니다",
                 false
             ),
         ]
     );
+}
+
+#[test]
+fn validate_marks_only_the_last_edited_optional_hotkey_in_a_conflict() {
+    let mut pending = Settings::default();
+    pending.hotkeys.universal = Some(Hotkey::parse("F6").unwrap());
+    pending.hotkeys.toggle_guide = pending.hotkeys.universal;
+    for (key, message) in [
+        (
+            SettingKey::Universal,
+            "가이드 보이기/숨기기과(와) 같은 키입니다",
+        ),
+        (SettingKey::ToggleGuide, "범용 목록과(와) 같은 키입니다"),
+    ] {
+        let errors = validate(&pending, Some(key), |_, _| true, resolve);
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].key, Some(key));
+        assert_eq!(errors[0].message, message);
+        assert!(!errors[0].warning);
+    }
 }
 
 #[test]
@@ -834,14 +854,16 @@ fn validate_empty_exe_names_and_missing_path_warning() {
         resolve,
     );
     assert_eq!(errors.len(), 2);
-    assert!(errors.iter().any(|e| e.key == SettingKey::GameExeNames
-        && e.message == "실행 파일 이름이 하나 이상 있어야 합니다"
-        && !e.warning));
     assert!(
-        errors.iter().any(|e| e.key == SettingKey::DatapackDir
-            && e.message == "경로가 없습니다"
-            && e.warning)
+        errors
+            .iter()
+            .any(|e| e.key == Some(SettingKey::GameExeNames)
+                && e.message == "실행 파일 이름이 하나 이상 있어야 합니다"
+                && !e.warning)
     );
+    assert!(errors.iter().any(|e| e.key == Some(SettingKey::DatapackDir)
+        && e.message == "경로가 없습니다"
+        && e.warning));
 }
 
 #[test]
@@ -861,10 +883,45 @@ fn validate_reports_numeric_range_and_unresolved_hotkey() {
         },
     );
     assert_eq!(errors.len(), 2);
-    assert!(errors.iter().any(|e| e.key == SettingKey::WheelThrottleMs
-        && e.message == "0~5000 사이여야 합니다"
-        && !e.warning));
-    assert!(errors.iter().any(|e| e.key == SettingKey::Omni
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.key == Some(SettingKey::WheelThrottleMs)
+                && e.message == "0~5000 사이여야 합니다"
+                && !e.warning)
+    );
+    assert!(errors.iter().any(|e| e.key == Some(SettingKey::Omni)
         && e.message == "이 키를 이 키보드에서 찾을 수 없습니다"
         && !e.warning));
+}
+
+#[test]
+fn validate_and_save_both_reject_unresolved_fixed_wheel_binding() {
+    let settings = Settings::default();
+    let dir = TestDir::new("unresolved-fixed-wheel");
+    let file = dir.file();
+    let resolve_without_esc = |hotkey: &Hotkey| {
+        if hotkey.key == KeyName::Esc {
+            Err("Esc가 없는 키보드".into())
+        } else {
+            resolve(hotkey)
+        }
+    };
+    assert!(matches!(
+        save_settings(&file, &settings, &settings, resolve_without_esc),
+        Err(SettingsSaveError::Binding(BindingError::Resolve {
+            setting: "wheel_exit",
+            ..
+        }))
+    ));
+    assert!(!file.exists());
+
+    let errors = validate(&settings, None, |_, _| true, resolve_without_esc);
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0].key, None);
+    assert_eq!(
+        errors[0].message,
+        "휠 넘기기의 Esc: 이 키를 이 키보드에서 찾을 수 없습니다"
+    );
+    assert!(!errors[0].warning);
 }

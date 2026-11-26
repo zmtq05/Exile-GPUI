@@ -597,7 +597,8 @@ pub fn changed_edits(base: &Settings, pending: &Settings) -> Vec<SettingEdit> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FieldError {
-    pub key: SettingKey,
+    /// 편집할 칸이 없는 오류는 `None`이다.
+    pub key: Option<SettingKey>,
     pub message: String,
     pub warning: bool,
 }
@@ -676,7 +677,7 @@ pub fn validate(
     ] {
         if !range.contains(&value) {
             errors.push(FieldError {
-                key,
+                key: Some(key),
                 message: range_message(&range),
                 warning: false,
             });
@@ -684,34 +685,46 @@ pub fn validate(
     }
     if pending.paths.game_exe_names.is_empty() {
         errors.push(FieldError {
-            key: GameExeNames,
+            key: Some(GameExeNames),
             message: "실행 파일 이름이 하나 이상 있어야 합니다".into(),
             warning: false,
         });
     }
     match build_tables(pending, resolve) {
-        Err(BindingError::Resolve { setting, .. }) => {
-            if let Some(key) = binding_key(setting) {
-                errors.push(FieldError {
-                    key,
-                    message: UNRESOLVED_KEY_MESSAGE.into(),
-                    warning: false,
-                });
-            }
+        Err(error @ BindingError::Resolve { setting, .. }) => {
+            let key = binding_key(setting);
+            errors.push(FieldError {
+                key,
+                message: if key.is_some() {
+                    UNRESOLVED_KEY_MESSAGE.into()
+                } else {
+                    BindingSaveMessage(&error).to_string()
+                },
+                warning: false,
+            });
         }
-        Err(BindingError::Conflict { first, second }) => {
+        Err(error @ BindingError::Conflict { first, second }) => {
             let first_key = binding_key(first);
             let second_key = binding_key(second);
-            let edited_key = last_edited
-                .filter(|edited| first_key == Some(*edited) || second_key == Some(*edited));
-            for (key, other) in [(first_key, second), (second_key, first)] {
-                if let Some(key) = key.filter(|key| edited_key.is_none_or(|edited| edited == *key))
-                {
-                    errors.push(FieldError {
-                        key,
-                        message: format!("{}과(와) 같은 키입니다", binding_label(other)),
-                        warning: false,
-                    });
+            if first_key.is_none() && second_key.is_none() {
+                errors.push(FieldError {
+                    key: None,
+                    message: BindingSaveMessage(&error).to_string(),
+                    warning: false,
+                });
+            } else {
+                let edited_key = last_edited
+                    .filter(|edited| first_key == Some(*edited) || second_key == Some(*edited));
+                for (key, other) in [(first_key, second), (second_key, first)] {
+                    if let Some(key) =
+                        key.filter(|key| edited_key.is_none_or(|edited| edited == *key))
+                    {
+                        errors.push(FieldError {
+                            key: Some(key),
+                            message: format!("{}과(와) 같은 키입니다", binding_label(other)),
+                            warning: false,
+                        });
+                    }
                 }
             }
         }
@@ -725,7 +738,7 @@ pub fn validate(
     ] {
         if !path.is_empty() && !path_exists(path, key == LogFile) {
             errors.push(FieldError {
-                key,
+                key: Some(key),
                 message: "경로가 없습니다".into(),
                 warning: true,
             });
