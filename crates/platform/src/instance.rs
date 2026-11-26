@@ -59,12 +59,25 @@ pub fn message_box(text: &str) {
 /// 탐색기로 폴더를 연다.
 pub fn open_folder(path: &Path) -> Result<(), String> {
     let path_w: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    shell_open(&path_w)
+        .map_err(|code| format!("폴더를 열지 못했습니다 ({}): 코드 {code}", path.display()))
+}
+
+/// 아이템 메뉴의 HTTPS 주소만 기본 브라우저에 넘긴다.
+pub fn open_url(url: &str) -> Result<(), String> {
+    if !url.starts_with("https://") || url.contains('\0') {
+        return Err("HTTPS 주소가 아닙니다".into());
+    }
+    shell_open(&wide(url)).map_err(|code| format!("주소를 열지 못했습니다: 코드 {code}"))
+}
+
+fn shell_open(target: &[u16]) -> Result<(), isize> {
     // SAFETY: 문자열은 NUL로 끝나며 호출 동안 살아 있다.
     let result = unsafe {
         ShellExecuteW(
             None,
             w!("open"),
-            PCWSTR(path_w.as_ptr()),
+            PCWSTR(target.as_ptr()),
             PCWSTR::null(),
             PCWSTR::null(),
             SW_SHOWNORMAL,
@@ -72,12 +85,5 @@ pub fn open_folder(path: &Path) -> Result<(), String> {
     };
     // 32 이하는 실패 코드다.
     let code = result.0 as isize;
-    if code > 32 {
-        Ok(())
-    } else {
-        Err(format!(
-            "폴더를 열지 못했습니다 ({}): 코드 {code}",
-            path.display()
-        ))
-    }
+    if code > 32 { Ok(()) } else { Err(code) }
 }

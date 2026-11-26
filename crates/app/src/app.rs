@@ -14,7 +14,7 @@ use anyhow::{Context as _, Result};
 use exile_core::{
     datapack::DataPack,
     detect::{CalibrationEntry, CaptureContext, CaptureMethod},
-    geometry::{PhysicalRect, clamp_into},
+    geometry::{PhysicalPoint, PhysicalRect, clamp_into},
     guide::{
         Guide,
         sources::{SourceDirs, keep_copy, load_guide, reset_act, stale_copies},
@@ -22,6 +22,7 @@ use exile_core::{
     guide_fade::GuideFade,
     http_identity,
     input::{Action, ActionKey, ActionPhase, Mode, OmniProfile, build_tables},
+    item_menu::ItemMenu,
     item_text,
     log::LogEvent,
     paths,
@@ -35,7 +36,7 @@ use exile_platform::{
     Hwnd, clipboard, elevation,
     game::{self, Game},
     hook::{GameTarget, HookEvent, HookHandle, HookThread, MouseEvent, tick_ms},
-    instance::{message_box, open_folder, single_instance},
+    instance::{message_box, open_folder, open_url, single_instance},
     log_reader::{LogMessage, LogReader, LogReaderHandle},
     mouse_pos::cursor_physical,
     process::wait_process_exit,
@@ -43,7 +44,7 @@ use exile_platform::{
 };
 use gpui::{
     App, AppContext as _, AsyncApp, BackgroundExecutor, Context, Entity, Subscription, Task,
-    WindowHandle,
+    WindowHandle, WindowId,
 };
 
 use crate::{
@@ -55,7 +56,8 @@ use crate::{
         TemplateStore, TemplateUpdate,
     },
     overlay::{
-        close_overlay, guide_rect, open_overlay, open_settings_window, request_place, settings_rect,
+        adopt_overlay, close_overlay, guide_rect, open_hidden_overlay, open_overlay,
+        open_settings_window, request_place, settings_rect,
     },
     paste::{PasteOutcome, PasteRequest, PasteWorker, Win32Backend},
     pobbin, restart,
@@ -69,6 +71,7 @@ use crate::{
     ui::character_settings::{CharacterEvent, CharacterSettings},
     ui::gem_links::{GemLinksView, GemLinksWindow},
     ui::guide_select::{self, GuideSelect, GuideSelectEvent},
+    ui::item_menu::{ItemMenuEvent, ItemMenuWindow},
     ui::search_menu::{MENU_WIDTH, SearchMenu, SearchMenuEvent, rows_for, window_height},
     ui::settings_window::{
         ApplyResult, SettingsEvent, SettingsSection, SettingsWindow, UiSettings,
@@ -1163,6 +1166,11 @@ enum MenuInput {
         event: SearchMenuEvent,
         generation: u64,
     },
+    ItemPicked {
+        window: WindowId,
+        index: usize,
+        generation: u64,
+    },
     Acquire {
         id: u64,
         event: AcquireInput,
@@ -1197,6 +1205,144 @@ enum MenuInput {
     /// 그 번호로 연 설정 창의 닫기(`✕`, 창의 자체 단축키, 창 닫기).
     SettingsClose(u64),
     RestartStarted,
+}
+
+/// 메뉴를 닫는 입력을 소비하지 않는다. 특히 같은 omni 누름이 복사와 감지를 새로 시작해야 한다.
+fn take_dismissed_item_menu<W>(
+    open: &mut Option<W>,
+    event: &MenuInput,
+    view_generation: u64,
+) -> Option<W> {
+    match event {
+        MenuInput::Omni(input)
+            if input.view_generation == view_generation
+                && matches!(input.phase, ActionPhase::Press | ActionPhase::Pending) =>
+        {
+            open.take()
+        }
+        MenuInput::Hook {
+            event: HookEvent::Foreground(false),
+            ..
+        } => open.take(),
+        _ => None,
+    }
+}
+
+struct ItemLinks {
+    urls: Vec<String>,
+    clipboard_after: Option<String>,
+}
+
+impl ItemLinks {
+    fn open(
+        self,
+        mut open_url: impl FnMut(&str) -> Result<(), String>,
+    ) -> Result<Option<String>, String> {
+        // 하나가 실패해도 나머지 주소는 순서대로 시도하되 레벨은 남기지 않는다.
+        let mut result = Ok(self.clipboard_after);
+        for url in self.urls {
+            if let Err(error) = open_url(&url) {
+                result = Err(error);
+            }
+        }
+        result
+    }
+}
+
+struct OpenItemMenu {
+    handle: WindowHandle<ItemMenuWindow>,
+    hwnd: Hwnd,
+    _subscription: Subscription,
+    links: Vec<ItemLinks>,
+    cursor: Option<PhysicalPoint>,
+    placed: Option<PhysicalRect>,
+    generation: u64,
+}
+
+impl OpenItemMenu {
+    fn open(
+        cx: &mut AsyncApp,
+        menu: ItemMenu,
+        current: &Attached,
+        generation: u64,
+        tx: async_channel::Sender<MenuInput>,
+    ) -> Result<Self> {
+        let cursor = cursor_physical();
+        let (labels, links): (Vec<_>, Vec<_>) = menu
+            .entries
+            .into_iter()
+            .map(|entry| {
+                (
+                    entry.label.into(),
+                    ItemLinks {
+                        urls: entry.urls,
+                        clipboard_after: entry.clipboard_after,
+                    },
+                )
+            })
+            .unzip();
+        let mut subscription = None;
+        let (handle, hwnd) = cx.update(|cx| {
+            let height =
+                ItemMenuWindow::height(labels.len(), cx.global::<theme::Theme>().font_size);
+            let rect = cursor_menu_rect(current.rect, cursor, height);
+            open_hidden_overlay(cx, rect, current.scale, |window, cx| {
+                let window = window.window_handle().window_id();
+                subscription = Some(cx.subscribe(
+                    &cx.entity(),
+                    move |_, _, &ItemMenuEvent::Picked(index), _| {
+                        let _ = tx.try_send(MenuInput::ItemPicked {
+                            window,
+                            index,
+                            generation,
+                        });
+                    },
+                ));
+                ItemMenuWindow::new(labels)
+            })
+        })?;
+        if let Err(error) = adopt_overlay(hwnd, WindowMode::Interactive) {
+            close_overlay(cx, &handle, Some(hwnd));
+            return Err(error);
+        }
+        Ok(Self {
+            handle,
+            hwnd,
+            _subscription: subscription.expect("메뉴 구독"),
+            links,
+            cursor,
+            placed: None,
+            generation,
+        })
+    }
+
+    fn place(&mut self, cx: &mut AsyncApp, current: &Attached) -> bool {
+        let rect = cx.update(|cx| {
+            let height =
+                ItemMenuWindow::height(self.links.len(), cx.global::<theme::Theme>().font_size);
+            cursor_menu_rect(current.rect, self.cursor, height)
+        });
+        if self.placed == Some(rect) {
+            return false;
+        }
+        window::place(self.hwnd, rect);
+        window::flush_deferred();
+        if !current.in_foreground() {
+            return false;
+        }
+        let first = self.placed.replace(rect).is_none();
+        if first {
+            window::show(self.hwnd);
+        }
+        first
+    }
+
+    fn close(self, cx: &mut AsyncApp) {
+        if self.placed.is_some() {
+            window::hide(self.hwnd);
+        }
+        close_overlay(cx, &self.handle, Some(self.hwnd));
+    }
 }
 
 /// 설정 창을 실제로 열고 보이고 닫는 쪽. 앱에서는 GPUI 창과 `platform`의 설정 창 전용 함수다.
@@ -1588,7 +1734,14 @@ fn menu_rect(client: PhysicalRect, anchor: Option<PhysicalRect>, height: u32) ->
     if let Some(anchor) = anchor {
         return menu_rect_at(client, anchor.x, anchor.y, height);
     }
-    let cursor = cursor_physical();
+    cursor_menu_rect(client, cursor_physical(), height)
+}
+
+fn cursor_menu_rect(
+    client: PhysicalRect,
+    cursor: Option<PhysicalPoint>,
+    height: u32,
+) -> PhysicalRect {
     menu_rect_at(
         client,
         cursor.map_or(client.x, |p| p.x).saturating_add(12),
@@ -2248,6 +2401,7 @@ fn start(
         let _slot_subscription = slot_subscription;
         let mut acquire_window: Option<AcquireWindow> = None;
         let mut gem_links_window: Option<GemLinksWindow> = None;
+        let mut item_menu_window: Option<OpenItemMenu> = None;
         let tree_tx = menu_tx.clone();
         let mut tree = TreeOverlay::new(move |data| {
             let _ = tree_tx.try_send(MenuInput::TreeLoaded(data));
@@ -2431,6 +2585,9 @@ fn start(
                         popup.close(cx);
                     }
                     if let Some(popup) = gem_links_window.take() {
+                        popup.close(cx);
+                    }
+                    if let Some(popup) = item_menu_window.take() {
                         popup.close(cx);
                     }
                     tree.close(cx, current.hook.as_deref());
@@ -2635,6 +2792,9 @@ fn start(
                     if let Some(popup) = gem_links_window.take() {
                         popup.close(cx);
                     }
+                    if let Some(popup) = item_menu_window.take() {
+                        popup.close(cx);
+                    }
                     pending_calibration = None;
                     calibration_context = None;
                     calibrate.update(cx, |view, cx| view.clear(cx));
@@ -2669,6 +2829,11 @@ fn start(
                 if matches!(event, MenuInput::RestartStarted) {
                     break 'running;
                 }
+                if let Some(popup) =
+                    take_dismissed_item_menu(&mut item_menu_window, &event, generation)
+                {
+                    popup.close(cx);
+                }
                 let mut host = NativeSettings {
                     cx,
                     wiring: &settings_wiring,
@@ -2700,6 +2865,9 @@ fn start(
                     tree.close(cx, hook);
                     reset_wheel(hook);
                     if let Some(popup) = gem_links_window.take() {
+                        popup.close(cx);
+                    }
+                    if let Some(popup) = item_menu_window.take() {
                         popup.close(cx);
                     }
                     pending_calibration = None;
@@ -3103,6 +3271,53 @@ fn start(
                         }
                         effect
                     }
+                    MenuInput::ItemPicked {
+                        window,
+                        index,
+                        generation,
+                    } if foreground_epoch.accepts(generation)
+                        && item_menu_window.as_ref().is_some_and(|popup| {
+                            popup.handle.window_id() == window
+                                && popup.placed.is_some()
+                                && index < popup.links.len()
+                        })
+                        && model.read_with(cx, |m, _| m.debug.game_foreground)
+                        && attached.as_ref().is_some_and(Attached::in_foreground) =>
+                    {
+                        let mut popup = item_menu_window.take().expect("열린 아이템 메뉴");
+                        match popup.links.swap_remove(index).open(open_url) {
+                            Ok(Some(level)) => {
+                                // 저장 사본은 게시 중 오류 복구용이다. 성공한 쓰기는 복원하지 않는다.
+                                let result = cx
+                                    .background_executor()
+                                    .spawn(async move {
+                                        clipboard::set_private_text(
+                                            &clipboard::Saved::capture()?,
+                                            &level,
+                                        )
+                                    })
+                                    .await;
+                                if let Err(error) = result {
+                                    windows.notices.push(UiNotice::new(
+                                        "item-level",
+                                        error.to_string(),
+                                        NoticeLevel::Error,
+                                    ));
+                                }
+                            }
+                            Ok(None) => {}
+                            Err(error) => {
+                                log::warn!("아이템 링크 열기 실패: {error}");
+                                windows.notices.push(UiNotice::new(
+                                    "item-url",
+                                    "주소를 열지 못했습니다",
+                                    NoticeLevel::Error,
+                                ));
+                            }
+                        }
+                        popup.close(cx);
+                        continue;
+                    }
                     MenuInput::Ui {
                         event:
                             SearchMenuEvent::Pick {
@@ -3423,6 +3638,16 @@ fn start(
                 if effect.closes_tree() {
                     tree.close(cx, hook);
                 }
+                if matches!(
+                    effect,
+                    MenuEffect::Open(_)
+                        | MenuEffect::Tree
+                        | MenuEffect::GuideSelect
+                        | MenuEffect::ItemMenu(_)
+                ) && let Some(popup) = item_menu_window.take()
+                {
+                    popup.close(cx);
+                }
                 match effect {
                     MenuEffect::Open(request) => {
                         let current = attached.as_ref().expect("연결");
@@ -3485,7 +3710,17 @@ fn start(
                         }
                     }
                     MenuEffect::ItemMenu(menu) => {
-                        log::debug!("아이템 링크 메뉴: {}개 항목", menu.entries.len());
+                        let current = attached.as_ref().expect("연결");
+                        match OpenItemMenu::open(
+                            cx,
+                            menu,
+                            current,
+                            foreground_epoch.current(),
+                            menu_tx.clone(),
+                        ) {
+                            Ok(popup) => item_menu_window = Some(popup),
+                            Err(error) => log::warn!("아이템 링크 메뉴 열기 실패: {error}"),
+                        }
                     }
                     MenuEffect::GuideSelect => {
                         slots.borrow_mut().open(&mut menu_state, &mut paste_state)
@@ -3571,6 +3806,7 @@ fn start(
                     let foreground = model.debug.game_foreground;
                     let placement = windows.guide_placement;
                     let hold = menu_open || slots_open || popup_open || gem_links_open
+                        || item_menu_window.is_some()
                         // 게임이 배경에서 연결되어 첫 배치도 못 한 가이드를 미리 숨기지 않는다.
                         || (placement.is_none() && !foreground);
                     let (visible, next) = app_state.guide_fade.update(
@@ -3699,6 +3935,16 @@ fn start(
                     gem_links_window.take().expect("열린 젬 링크 창").close(cx);
                 }
             }
+            let mut item_menu_shown = false;
+            if let Some(popup) = &mut item_menu_window {
+                if let Some(current) = attached.as_ref().filter(|a| {
+                    foreground && foreground_epoch.accepts(popup.generation) && a.in_foreground()
+                }) {
+                    item_menu_shown = popup.place(cx, current);
+                } else {
+                    item_menu_window.take().expect("열린 아이템 메뉴").close(cx);
+                }
+            }
             let mut tree_shown = false;
             if tree.active() {
                 if let Some(target) = attached
@@ -3722,7 +3968,7 @@ fn start(
             windows.notices.sync(
                 cx,
                 notice_target,
-                raise_notices || gem_links_shown || tree_shown,
+                raise_notices || gem_links_shown || item_menu_shown || tree_shown,
                 &on_choice,
             );
             if app_state.debug_open && now >= next_stats {
@@ -3812,6 +4058,9 @@ fn start(
                 }
                 Wake::Timer => {}
             }
+        }
+        if let Some(popup) = item_menu_window {
+            popup.close(cx);
         }
         graceful_quit(
             cx,
@@ -5250,6 +5499,117 @@ mod tests {
                 editor_open,
             );
             assert_eq!(matches!(effect, MenuEffect::None), editor_open);
+        }
+    }
+
+    #[test]
+    fn next_omni_closes_menu_and_processes_press() {
+        for phase in [ActionPhase::Press, ActionPhase::Pending] {
+            let input = OmniInput {
+                phase,
+                at: 13,
+                generation: 5,
+                view_generation: 4,
+            };
+            let mut open = Some("old menu");
+            assert_eq!(
+                take_dismissed_item_menu(&mut open, &MenuInput::Omni(input), 4),
+                Some("old menu")
+            );
+            let mut commands = Vec::new();
+            assert!(route_omni_press(
+                &mut MenuState::default(),
+                input,
+                OmniBarriers {
+                    calibrating: false,
+                    selector_open: false,
+                    links_open: false,
+                    fallback: omni::Fallback::Search,
+                },
+                &SearchStrings { lists: vec![] },
+                &TemplateCache::default(),
+                || Err("no capture".into()),
+                |cmd| commands.push(cmd)
+            ));
+            assert!(matches!(
+                commands.as_slice(),
+                [OmniCommand::ResetPaste, OmniCommand::Copy(_)]
+            ));
+            assert!(open.is_none());
+        }
+    }
+
+    #[test]
+    fn foreground_loss_closes_menu() {
+        let mut open = Some(42);
+        let event = |on| MenuInput::Hook {
+            event: HookEvent::Foreground(on),
+            generation: 1,
+        };
+        assert_eq!(take_dismissed_item_menu(&mut open, &event(true), 1), None);
+        assert_eq!(
+            take_dismissed_item_menu(&mut open, &event(false), 1),
+            Some(42)
+        );
+        assert!(open.is_none());
+    }
+
+    #[test]
+    fn menu_placement_clamped_to_client() {
+        use exile_core::geometry::PhysicalPoint;
+        let client = PhysicalRect {
+            x: -950,
+            y: 40,
+            width: 900,
+            height: 600,
+        };
+        let place = |x, y| cursor_menu_rect(client, Some(PhysicalPoint { x, y }), 200);
+        assert_eq!(
+            place(-900, 100),
+            PhysicalRect {
+                x: -888,
+                y: 112,
+                width: 360,
+                height: 200
+            }
+        );
+        assert_eq!(
+            place(-51, 639),
+            PhysicalRect {
+                x: -410,
+                y: 440,
+                width: 360,
+                height: 200
+            }
+        );
+    }
+
+    #[test]
+    fn opens_urls_in_order_and_releases_level_only_after_success() {
+        for (failure, level) in [
+            (None, Some("83")),
+            (None, None),
+            (Some("second"), Some("83")),
+        ] {
+            let links = ItemLinks {
+                urls: ["first", "second", "third"].map(String::from).into(),
+                clipboard_after: level.map(String::from),
+            };
+            let mut opened = Vec::new();
+            let result = links.open(|url| {
+                opened.push(url.to_owned());
+                if Some(url) == failure {
+                    Err("shell".into())
+                } else {
+                    Ok(())
+                }
+            });
+            assert_eq!(opened, ["first", "second", "third"]);
+            if failure.is_some() {
+                assert!(result.is_err());
+            } else {
+                assert_eq!(result.unwrap().as_deref(), level);
+            }
         }
     }
 

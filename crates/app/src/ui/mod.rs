@@ -13,6 +13,7 @@ pub mod gem_links;
 pub mod guide_panel;
 pub mod guide_select;
 pub mod hotkey_record;
+pub mod item_menu;
 pub mod pending_settings;
 pub mod search_menu;
 pub mod settings_window;
