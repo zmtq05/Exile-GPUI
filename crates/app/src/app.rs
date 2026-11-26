@@ -1262,11 +1262,13 @@ enum ItemMenuPlacement {
     Close,
 }
 
+/// `place_hidden`은 숨긴 채 배치한 뒤 창의 실제 물리 사각형을 준다. 게임이 전경이 아니거나 읽지 못하면 `None`.
+/// 실제 사각형이 요청과 같을 때만 훅에 게시하고 표시한다.
 fn sync_item_menu_placement(
     placed: &mut Option<PhysicalRect>,
     rect: PhysicalRect,
     prepared: impl FnOnce() -> Option<bool>,
-    place_hidden: impl FnOnce() -> bool,
+    place_hidden: impl FnOnce() -> Option<PhysicalRect>,
     arm: impl FnOnce(),
     show: impl FnOnce(),
 ) -> ItemMenuPlacement {
@@ -1279,7 +1281,7 @@ fn sync_item_menu_placement(
     }
     match prepared() {
         None => ItemMenuPlacement::Waiting,
-        Some(true) if place_hidden() => {
+        Some(true) if place_hidden() == Some(rect) => {
             arm();
             show();
             *placed = Some(rect);
@@ -1378,7 +1380,8 @@ impl OpenItemMenu {
             || {
                 window::place(self.hwnd, rect);
                 window::flush_deferred();
-                current.in_foreground()
+                // 배치 실패는 로그에만 남으므로 실제 사각형을 다시 읽는다.
+                window::outer_rect(self.hwnd).filter(|_| current.in_foreground())
             },
             || hook.activate_item_menu(id, rect),
             || window::show(self.hwnd),
@@ -5675,7 +5678,7 @@ mod tests {
                 || prepared.get(),
                 || {
                     calls.borrow_mut().push("place");
-                    true
+                    Some(rect)
                 },
                 || calls.borrow_mut().push("arm"),
                 || calls.borrow_mut().push("show"),
@@ -5687,6 +5690,32 @@ mod tests {
         assert_eq!(sync(), ItemMenuPlacement::Shown);
         assert_eq!(*calls.borrow(), ["place", "arm", "show"]);
         assert_eq!(placed, Some(rect));
+    }
+
+    #[test]
+    fn item_menu_not_armed_or_shown_unless_placed_at_requested_rect() {
+        let rect = PhysicalRect {
+            x: -200,
+            y: 50,
+            width: 30,
+            height: 20,
+        };
+        // 배치 실패(실제 사각형을 못 읽음·게임이 전경이 아님)나 다른 자리에 놓인 창.
+        for actual in [None, Some(PhysicalRect { x: 0, ..rect })] {
+            let mut placed = None;
+            assert_eq!(
+                sync_item_menu_placement(
+                    &mut placed,
+                    rect,
+                    || Some(true),
+                    || actual,
+                    || panic!("요청과 다른 사각형을 게시하지 않는다"),
+                    || panic!("배치되지 않은 창을 표시하지 않는다"),
+                ),
+                ItemMenuPlacement::Close
+            );
+            assert_eq!(placed, None);
+        }
     }
 
     #[test]

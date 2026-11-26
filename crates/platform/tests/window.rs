@@ -4,14 +4,14 @@ use std::sync::Once;
 
 use exile_platform::diag::{ex_style, window_rect};
 use exile_platform::window::{
-    WindowMode, adopt, flush_deferred, forget, has_deferred, place, set_mode,
+    WindowMode, adopt, flush_deferred, forget, has_deferred, outer_rect, place, set_mode,
 };
 use exile_platform::{Hwnd, PhysicalRect};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, RegisterClassW, WINDOW_EX_STYLE, WNDCLASSW, WS_EX_LAYERED,
-    WS_EX_NOACTIVATE, WS_EX_TRANSPARENT, WS_OVERLAPPEDWINDOW,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, RegisterClassW, WINDOW_EX_STYLE, WNDCLASSW,
+    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TRANSPARENT, WS_OVERLAPPEDWINDOW,
 };
 use windows::core::w;
 
@@ -100,6 +100,24 @@ fn place_is_deferred_until_flush() {
     flush_deferred();
     assert!(!has_deferred());
     assert_eq!(window_rect(h), r);
+}
+
+#[test]
+fn outer_rect_reads_actual_placement() {
+    let h = test_window();
+    adopt(h, WindowMode::Interactive).unwrap();
+    let r = PhysicalRect {
+        x: 140,
+        y: 160,
+        width: 320,
+        height: 200,
+    };
+    place(h, r);
+    assert_ne!(outer_rect(h), Some(r));
+    flush_deferred();
+    assert_eq!(outer_rect(h), Some(r));
+    unsafe { DestroyWindow(HWND(h.0 as *mut _)) }.unwrap();
+    assert_eq!(outer_rect(h), None);
 }
 
 #[test]

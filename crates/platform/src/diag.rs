@@ -2,15 +2,14 @@
 
 use std::mem::size_of;
 
-use windows::Win32::Foundation::{HWND, POINT, RECT};
+use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP,
     MOUSEEVENTF_MOVE, MOUSEEVENTF_VIRTUALDESK, MOUSEINPUT, SendInput,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     GA_ROOT, GWL_EXSTYLE, GetAncestor, GetForegroundWindow, GetSystemMetrics, GetWindowLongPtrW,
-    GetWindowRect, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
-    WindowFromPoint,
+    SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, WindowFromPoint,
 };
 
 use crate::{Hwnd, INPUT_MARK, PhysicalPoint, PhysicalRect};
@@ -25,21 +24,12 @@ fn from_hwnd(hwnd: HWND) -> Option<Hwnd> {
 
 /// 창의 바깥 사각형(화면 물리 좌표). 실패하면 0 크기.
 pub fn window_rect(hwnd: Hwnd) -> PhysicalRect {
-    let mut rect = RECT::default();
-    if unsafe { GetWindowRect(to_hwnd(hwnd), &mut rect) }.is_err() {
-        return PhysicalRect {
-            x: 0,
-            y: 0,
-            width: 0,
-            height: 0,
-        };
-    }
-    PhysicalRect {
-        x: rect.left,
-        y: rect.top,
-        width: (rect.right - rect.left).max(0) as u32,
-        height: (rect.bottom - rect.top).max(0) as u32,
-    }
+    crate::window::outer_rect(hwnd).unwrap_or(PhysicalRect {
+        x: 0,
+        y: 0,
+        width: 0,
+        height: 0,
+    })
 }
 
 /// 창의 확장 스타일(`GWL_EXSTYLE`).

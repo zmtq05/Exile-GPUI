@@ -10,16 +10,17 @@
 //! `adopt`, `set_mode`, `show`, `hide`, `flush_deferred`, `show_settings_window`는 메시지를 창
 //! 프로시저로 동기로 보낸다. GPUI가 `App` 대여를 쥐고 있는 동안(GPUI 콜백, `update`, `defer` 안)에는
 //! 부르지 않는다. 그러면 GPUI의 `on_resize`/`on_moved`가 `RefCell already borrowed`로 버려진다.
-//! `cx.spawn`한 전경 실행기 작업에서 부른다. `place`, `forget`, `has_deferred`, `settings_work_area`는
-//! 어디서든 안전하다. `flush_deferred` 뒤에도 새 항목이 대기열에 남아 있을 수 있다(적용 중 `place`가
-//! 불린 경우).
+//! `cx.spawn`한 전경 실행기 작업에서 부른다. `place`, `forget`, `has_deferred`, `outer_rect`,
+//! `settings_work_area`는 어디서든 안전하다. `flush_deferred` 뒤에도 새 항목이 대기열에 남아 있을 수
+//! 있다(적용 중 `place`가 불린 경우).
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
 
 use windows::Win32::Foundation::{
-    E_ACCESSDENIED, GetLastError, HWND, LPARAM, LRESULT, POINT, SetLastError, WIN32_ERROR, WPARAM,
+    E_ACCESSDENIED, GetLastError, HWND, LPARAM, LRESULT, POINT, RECT, SetLastError, WIN32_ERROR,
+    WPARAM,
 };
 use windows::Win32::Graphics::Dwm::{
     DWM_WINDOW_CORNER_PREFERENCE, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE,
@@ -31,9 +32,9 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallWindowProcW, GWL_EXSTYLE, GWL_STYLE, GWLP_WNDPROC, GetWindowLongPtrW, HWND_TOPMOST,
-    IsIconic, MA_NOACTIVATE, SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWNOACTIVATE, SWP_FRAMECHANGED,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow,
+    CallWindowProcW, GWL_EXSTYLE, GWL_STYLE, GWLP_WNDPROC, GetWindowLongPtrW, GetWindowRect,
+    HWND_TOPMOST, IsIconic, MA_NOACTIVATE, SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWNOACTIVATE,
+    SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow,
     SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowPos, ShowWindow, WDA_EXCLUDEFROMCAPTURE,
     WDA_NONE, WM_MOUSEACTIVATE, WM_NCDESTROY, WNDPROC, WS_CAPTION, WS_EX_CLIENTEDGE,
     WS_EX_DLGMODALFRAME, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_STATICEDGE, WS_EX_TRANSPARENT,
@@ -239,6 +240,20 @@ pub fn flush_deferred() {
 /// 닫힌 창의 미처리 배치 요청을 지운다.
 pub fn forget(hwnd: Hwnd) {
     DEFERRED.with_borrow_mut(|queue| queue.retain(|(queued, _)| *queued != hwnd));
+}
+
+/// 창의 실제 바깥 사각형(화면 물리 좌표). 창이 없거나 읽지 못하면 `None`.
+/// `flush_deferred`는 배치 실패를 로그에만 남기므로, 배치가 맞았는지는 이것으로 확인한다.
+pub fn outer_rect(hwnd: Hwnd) -> Option<PhysicalRect> {
+    let mut rect = RECT::default();
+    // 메시지를 보내지 않는다.
+    unsafe { GetWindowRect(to_hwnd(hwnd), &mut rect) }.ok()?;
+    Some(PhysicalRect {
+        x: rect.left,
+        y: rect.top,
+        width: (rect.right - rect.left).max(0) as u32,
+        height: (rect.bottom - rect.top).max(0) as u32,
+    })
 }
 
 /// 창을 활성화하지 않고 보이고 최상위로 올린다.
