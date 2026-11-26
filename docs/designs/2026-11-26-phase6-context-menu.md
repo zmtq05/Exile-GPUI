@@ -215,7 +215,7 @@ Phase 5의 판정(`app::omni::decide`)을 다음 순서로 바꾼다. 모두 한
 | 고유 속성 | `ModDescriptionLineUnique` | `고유 속성 부여` |
 | 삿된 고유 | `MutatedUniqueName` | `삿된 {0}`(영어 `Foulborn {0}`) |
 
-*   PoE1 게임 표에 Exceptional 아이템 이름 템플릿이 없어 제외(소유자 결정 2026-11-26). `EldritchCurrencyTier4.Text`의 `특출난`은 엘드리치 화폐 등급이며 아이템 이름 접두어 템플릿이 아니다. 이름에서 제거하는 접두어는 위 두 이름 템플릿의 `{0}` 앞 문자열뿐이다.
+*   PoE1 게임 표에 Exceptional 아이템 이름 템플릿이 없어 제외(소유자 결정 2026-11-26). `EldritchCurrencyTier4.Text`의 `특출난`은 엘드리치 화폐 등급이며 아이템 이름 접두어 템플릿이 아니다. 아이템 글의 이름에서 제거하는 접두어는 `QualityItem`·`SynthesisedItem` 두 이름 템플릿의 `{0}` 앞 문자열뿐이다. `MutatedUniqueName`의 접두어(`삿된 `)는 고유 표를 찾을 때만 지운다(§7.4의 2).
 *   결전 템플릿은 `UltimatumItemisedTrialItemRequirement` = `필요한 대가: {0}`, `UltimatumItemisedTrialItemRequirementQuantity` = `필요한 대가: {0} {1}개`, `UltimatumItemisedTrialReward` = `보상: {0}`, `UltimatumItemisedTrialRewardQuantity` = `보상: {1} {0}개`. `Sacrificed Currency`/`희생된 화폐` 라벨은 없으므로 이 네 ID를 추가하지 않고 **1b·1c 모두 숨긴 뒤 일반 항목으로 간다**(소유자 확인). 결전 베이스 `BaseItemTypes.Id`는 `Metadata/Items/Ultimatum/ItemisedTrial`(`Inscribed Ultimatum` / `새겨진 결전`)이다.
 *   `items_cannon`(`Trarthan Cannon` / `트라투스 대포`)은 16503판 `data/{english,ko-KR}/client.txt`의 PoE2 전용 블록에 있고, 대상 PoE1의 `BaseItemTypes.Id`/`Name`에는 해당 베이스가 없다. poedb 예외에서 제외한다(소유자 결정 2026-11-26).
 
