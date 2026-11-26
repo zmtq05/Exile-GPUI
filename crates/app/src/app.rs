@@ -1254,6 +1254,41 @@ impl ItemLinks {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ItemMenuPlacement {
+    Waiting,
+    Shown,
+    Unchanged,
+    Close,
+}
+
+fn sync_item_menu_placement(
+    placed: &mut Option<PhysicalRect>,
+    rect: PhysicalRect,
+    prepared: impl FnOnce() -> Option<bool>,
+    place_hidden: impl FnOnce() -> bool,
+    arm: impl FnOnce(),
+    show: impl FnOnce(),
+) -> ItemMenuPlacement {
+    if let Some(placed) = *placed {
+        return if placed == rect {
+            ItemMenuPlacement::Unchanged
+        } else {
+            ItemMenuPlacement::Close
+        };
+    }
+    match prepared() {
+        None => ItemMenuPlacement::Waiting,
+        Some(true) if place_hidden() => {
+            arm();
+            show();
+            *placed = Some(rect);
+            ItemMenuPlacement::Shown
+        }
+        Some(_) => ItemMenuPlacement::Close,
+    }
+}
+
 struct OpenItemMenu {
     handle: WindowHandle<ItemMenuWindow>,
     hwnd: Hwnd,
@@ -1272,6 +1307,10 @@ impl OpenItemMenu {
         generation: u64,
         tx: async_channel::Sender<MenuInput>,
     ) -> Result<Self> {
+        let hook = current
+            .hook
+            .as_deref()
+            .context("아이템 메뉴용 훅이 없습니다")?;
         let cursor = cursor_physical();
         let (labels, links): (Vec<_>, Vec<_>) = menu
             .entries
@@ -1310,6 +1349,7 @@ impl OpenItemMenu {
             close_overlay(cx, &handle, Some(hwnd));
             return Err(error);
         }
+        hook.prepare_item_menu(handle.window_id().as_u64());
         Ok(Self {
             handle,
             hwnd,
@@ -1321,28 +1361,28 @@ impl OpenItemMenu {
         })
     }
 
-    fn place(&mut self, cx: &mut AsyncApp, current: &Attached) -> bool {
+    fn place(&mut self, cx: &mut AsyncApp, current: &Attached) -> ItemMenuPlacement {
+        let Some(hook) = current.hook.as_deref() else {
+            return ItemMenuPlacement::Close;
+        };
         let rect = cx.update(|cx| {
             let height =
                 ItemMenuWindow::height(self.links.len(), cx.global::<theme::Theme>().font_size);
             cursor_menu_rect(current.rect, self.cursor, height)
         });
-        if self.placed == Some(rect) {
-            return false;
-        }
-        window::place(self.hwnd, rect);
-        window::flush_deferred();
-        if !current.in_foreground() {
-            return false;
-        }
-        let first = self.placed.replace(rect).is_none();
-        if first {
-            window::show(self.hwnd);
-        }
-        if let Some(hook) = current.hook.as_deref() {
-            hook.set_item_menu(Some((self.handle.window_id().as_u64(), rect)));
-        }
-        first
+        let id = self.handle.window_id().as_u64();
+        sync_item_menu_placement(
+            &mut self.placed,
+            rect,
+            || hook.item_menu_mouse_prepared(id),
+            || {
+                window::place(self.hwnd, rect);
+                window::flush_deferred();
+                current.in_foreground()
+            },
+            || hook.activate_item_menu(id, rect),
+            || window::show(self.hwnd),
+        )
     }
 
     fn visible_id(&self) -> Option<u64> {
@@ -1351,10 +1391,10 @@ impl OpenItemMenu {
 
     fn close(self, cx: &mut AsyncApp, hook: Option<&HookHandle>) {
         if self.placed.is_some() {
-            if let Some(hook) = hook {
-                hook.set_item_menu(None);
-            }
             window::hide(self.hwnd);
+        }
+        if let Some(hook) = hook {
+            hook.clear_item_menu();
         }
         close_overlay(cx, &self.handle, Some(self.hwnd));
     }
@@ -3957,16 +3997,24 @@ fn start(
                 }
             }
             let mut item_menu_shown = false;
+            let mut item_menu_waiting = false;
             if let Some(popup) = &mut item_menu_window {
-                if let Some(current) = attached.as_ref().filter(|a| {
-                    foreground && foreground_epoch.accepts(popup.generation) && a.in_foreground()
-                }) {
-                    item_menu_shown = popup.place(cx, current);
-                } else {
-                    item_menu_window
+                let placement = attached
+                    .as_ref()
+                    .filter(|a| {
+                        foreground
+                            && foreground_epoch.accepts(popup.generation)
+                            && a.in_foreground()
+                    })
+                    .map_or(ItemMenuPlacement::Close, |a| popup.place(cx, a));
+                match placement {
+                    ItemMenuPlacement::Shown => item_menu_shown = true,
+                    ItemMenuPlacement::Waiting => item_menu_waiting = true,
+                    ItemMenuPlacement::Unchanged => {}
+                    ItemMenuPlacement::Close => item_menu_window
                         .take()
                         .expect("열린 아이템 메뉴")
-                        .close(cx, attached.as_ref().and_then(|a| a.hook.as_deref()));
+                        .close(cx, attached.as_ref().and_then(|a| a.hook.as_deref())),
                 }
             }
             let mut tree_shown = false;
@@ -4013,7 +4061,7 @@ fn start(
             };
             let mut delay =
                 Duration::from_millis(100).min(deadline.saturating_duration_since(Instant::now()));
-            if acquire_window.as_ref().is_some_and(AcquireWindow::dragging) {
+            if item_menu_waiting || acquire_window.as_ref().is_some_and(AcquireWindow::dragging) {
                 delay = delay.min(Duration::from_millis(12));
             }
             if let Some(drag_delay) = tree.drag_delay() {
@@ -5607,6 +5655,66 @@ mod tests {
             None
         );
         assert_eq!(open, Some(42));
+    }
+
+    #[test]
+    fn item_menu_stays_hidden_until_mouse_hook_prepares_then_arms_before_show() {
+        let rect = PhysicalRect {
+            x: -200,
+            y: 50,
+            width: 30,
+            height: 20,
+        };
+        let mut placed = None;
+        let prepared = std::cell::Cell::new(None);
+        let calls = std::cell::RefCell::new(Vec::new());
+        let mut sync = || {
+            sync_item_menu_placement(
+                &mut placed,
+                rect,
+                || prepared.get(),
+                || {
+                    calls.borrow_mut().push("place");
+                    true
+                },
+                || calls.borrow_mut().push("arm"),
+                || calls.borrow_mut().push("show"),
+            )
+        };
+        assert_eq!(sync(), ItemMenuPlacement::Waiting);
+        assert!(calls.borrow().is_empty());
+        prepared.set(Some(true));
+        assert_eq!(sync(), ItemMenuPlacement::Shown);
+        assert_eq!(*calls.borrow(), ["place", "arm", "show"]);
+        assert_eq!(placed, Some(rect));
+    }
+
+    #[test]
+    fn changed_visible_item_menu_rect_requests_close_instead_of_moving() {
+        let rect = PhysicalRect {
+            x: -200,
+            y: 50,
+            width: 30,
+            height: 20,
+        };
+        let mut placed = Some(rect);
+        for changed in [
+            PhysicalRect { x: -199, ..rect },
+            PhysicalRect { height: 41, ..rect },
+        ] {
+            assert_eq!(
+                sync_item_menu_placement(
+                    &mut placed,
+                    changed,
+                    || panic!("보인 창을 다시 준비하지 않는다"),
+                    || panic!("보인 창을 옮기지 않는다"),
+                    || panic!("다른 사각형을 게시하지 않는다"),
+                    || panic!("다른 사각형에 표시하지 않는다"),
+                ),
+                ItemMenuPlacement::Close
+            );
+        }
+        assert_eq!(placed, Some(rect));
     }
 
     #[test]

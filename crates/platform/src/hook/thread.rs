@@ -129,10 +129,12 @@ impl Controls {
     }
 }
 
-/// 전경 조정 작업만 쓰고, 훅은 물리 사각형과 창 ID를 한 게시로 읽는다.
+/// 앱이 준비 요청과 관찰을 쓰고, 훅 스레드가 그 요청 ID의 설치 결과를 게시한다.
 #[derive(Default)]
 struct ItemMenuWatch {
-    revision: AtomicU64,
+    requested: AtomicU64,
+    ready: AtomicU64,
+    failed: AtomicU64,
     id: AtomicU64,
     origin: AtomicU64,
     size: AtomicU64,
@@ -143,37 +145,49 @@ impl ItemMenuWatch {
         self.id.load(Ordering::SeqCst)
     }
 
-    /// 마우스 훅의 필요 여부가 바뀌었는지 반환한다. ID 0은 관찰하지 않는 상태다.
-    fn set(&self, menu: Option<(u64, PhysicalRect)>) -> bool {
-        let was_open = self.id() != 0;
-        let id = menu.map_or(0, |(id, _)| id);
-        self.revision.fetch_add(1, Ordering::SeqCst);
-        if let Some((_, rect)) = menu {
-            debug_assert_ne!(id, 0);
-            self.origin.store(
-                u64::from(rect.x as u32) << 32 | u64::from(rect.y as u32),
-                Ordering::SeqCst,
-            );
-            self.size.store(
-                u64::from(rect.width) << 32 | u64::from(rect.height),
-                Ordering::SeqCst,
-            );
+    fn prepare(&self, id: u64) {
+        debug_assert_ne!(id, 0);
+        self.requested.store(id, Ordering::Release);
+    }
+
+    fn prepared(&self, id: u64) -> Option<bool> {
+        if self.ready.load(Ordering::Acquire) == id {
+            Some(true)
+        } else if self.failed.load(Ordering::Acquire) == id {
+            Some(false)
+        } else {
+            None
         }
+    }
+
+    fn activate(&self, id: u64, rect: PhysicalRect) {
+        debug_assert_ne!(id, 0);
+        debug_assert_eq!(self.id(), 0);
+        self.origin.store(
+            u64::from(rect.x as u32) << 32 | u64::from(rect.y as u32),
+            Ordering::SeqCst,
+        );
+        self.size.store(
+            u64::from(rect.width) << 32 | u64::from(rect.height),
+            Ordering::SeqCst,
+        );
         self.id.store(id, Ordering::SeqCst);
-        self.revision.fetch_add(1, Ordering::SeqCst);
-        was_open != (id != 0)
+    }
+
+    fn clear(&self) -> bool {
+        self.id.store(0, Ordering::SeqCst);
+        self.requested.swap(0, Ordering::AcqRel) != 0
     }
 
     fn outside(&self, point: PhysicalPoint) -> Option<u64> {
-        // 한 번만 시도한다. 게시와 겹친 입력을 기다리거나 섞인 좌표로 판정하지 않는다.
-        let before = self.revision.load(Ordering::SeqCst);
+        // 사각형은 ID가 꺼져 있을 때만 쓴다. 서로 다른 창의 값을 섞지 않는다.
         let id = self.id();
-        if id == 0 || before & 1 != 0 {
+        if id == 0 {
             return None;
         }
         let origin = self.origin.load(Ordering::SeqCst);
         let size = self.size.load(Ordering::SeqCst);
-        if before != self.revision.load(Ordering::SeqCst) {
+        if id != self.id() {
             return None;
         }
         let rect = PhysicalRect {
@@ -299,9 +313,25 @@ impl HookHandle {
         }
     }
 
-    /// 전경 조정 작업이 보이는 메뉴의 창 ID(0이 아님)와 물리 사각형을 게시한다.
-    pub fn set_item_menu(&self, menu: Option<(u64, PhysicalRect)>) {
-        if self.controls.item_menu.set(menu) {
+    /// 숨겨진 메뉴의 ID로 마우스 훅 설치를 요청한다. 아직 입력을 관찰하지 않는다.
+    pub fn prepare_item_menu(&self, id: u64) {
+        self.controls.item_menu.prepare(id);
+        self.post(WM_SYNC_ITEM_MENU, WPARAM(0));
+    }
+
+    /// `None`은 대기, `Some(false)`는 해당 창의 설치 실패다.
+    pub fn item_menu_mouse_prepared(&self, id: u64) -> Option<bool> {
+        self.controls.item_menu.prepared(id)
+    }
+
+    /// 설치 확인과 숨겨진 창의 배치를 끝낸 뒤, 표시 직전에 관찰을 켠다.
+    pub fn activate_item_menu(&self, id: u64, rect: PhysicalRect) {
+        self.controls.item_menu.activate(id, rect);
+    }
+
+    /// 숨겨진 창의 준비 취소와 보였던 창의 관찰 종료에 모두 쓴다.
+    pub fn clear_item_menu(&self) {
+        if self.controls.item_menu.clear() {
             self.post(WM_SYNC_ITEM_MENU, WPARAM(0));
         }
     }
@@ -585,24 +615,24 @@ fn unhook_mouse(hook: HHOOK) {
 }
 
 fn item_menu_needs_mouse(s: &State) -> bool {
-    s.game_foreground && s.controls.item_menu.id() != 0
+    s.controls.item_menu.requested.load(Ordering::Acquire) != 0
 }
 
 fn remove_mouse_hook(s: &mut State) {
     if !s.tree_mouse.needs_hook(Mode::Default)
         && let Some(hook) = s.mouse_hook.take()
     {
+        s.controls.item_menu.ready.store(0, Ordering::Release);
         (s.unhook_mouse)(hook);
     }
     publish_mouse_state(s);
 }
 
-fn install_mouse_hook(s: &mut State, token: u64) {
+fn install_mouse_hook() -> windows::core::Result<HHOOK> {
     // SAFETY: 콜백은 훅 스레드의 메시지 루프에서 실행한다.
-    let result = unsafe { GetModuleHandleW(None) }.and_then(|module| unsafe {
+    unsafe { GetModuleHandleW(None) }.and_then(|module| unsafe {
         SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_proc), Some(HINSTANCE(module.0)), 0)
-    });
-    finish_mouse_install(s, token, result);
+    })
 }
 
 fn finish_mouse_install(s: &mut State, token: u64, result: windows::core::Result<HHOOK>) {
@@ -620,7 +650,7 @@ fn finish_mouse_install(s: &mut State, token: u64, result: windows::core::Result
 }
 
 fn sync_mode(s: &mut State) {
-    sync_mode_at(s, tick_ms());
+    sync_mode_at(s, tick_ms(), install_mouse_hook);
 }
 
 fn refresh_wheel(s: &mut State, token: u64, now: u32) {
@@ -631,10 +661,16 @@ fn refresh_wheel(s: &mut State, token: u64, now: u32) {
     }
 }
 
-fn sync_mode_at(s: &mut State, now: u32) {
+fn sync_mode_at(s: &mut State, now: u32, install: impl FnOnce() -> windows::core::Result<HHOOK>) {
     let token = s.observe_mode();
     let mode = mode_from_token(token);
-    let menu_needs_mouse = item_menu_needs_mouse(s);
+    let menu_id = s.controls.item_menu.requested.load(Ordering::Acquire);
+    let prepared = if menu_id != 0 {
+        s.controls.item_menu.prepared(menu_id)
+    } else {
+        None
+    };
+    let menu_needs_mouse = menu_id != 0 && prepared != Some(false);
     if mode == Mode::Wheel {
         if s.wheel_token != token && !menu_needs_mouse {
             remove_mouse_hook(s);
@@ -646,9 +682,19 @@ fn sync_mode_at(s: &mut State, now: u32) {
     if !s.tree_mouse.needs_hook(mode) && !menu_needs_mouse {
         remove_mouse_hook(s);
     } else if s.mouse_hook.is_none() {
-        install_mouse_hook(s, token);
+        finish_mouse_install(s, token, install());
     } else {
         publish_mouse_state(s);
+    }
+    if menu_needs_mouse && prepared.is_none() {
+        // 설치 중 다른 요청이 올라와도 시작할 때 관측한 ID에만 응답한다.
+        let menu = &s.controls.item_menu;
+        let result = if s.mouse_hook.is_some() {
+            &menu.ready
+        } else {
+            &menu.failed
+        };
+        result.store(menu_id, Ordering::Release);
     }
 }
 
@@ -1029,7 +1075,7 @@ fn reinstall(s: &mut State, modifier_sides: impl FnOnce() -> [u8; 4]) {
     let token = s.controls.mode.load(Ordering::Acquire);
     if s.mouse_hook.is_none() && (mode_from_token(token) == Mode::Wheel || item_menu_needs_mouse(s))
     {
-        install_mouse_hook(s, token);
+        finish_mouse_install(s, token, install_mouse_hook());
     }
 }
 
@@ -1063,10 +1109,10 @@ fn set_foreground_with(s: &mut State, game: bool, modifier_sides: impl FnOnce() 
     s.game_foreground = game;
     if !game {
         let token = s.controls.mode.load(Ordering::Acquire);
-        if mode_from_token(token) == Mode::Default {
-            remove_mouse_hook(s);
-        } else {
+        if mode_from_token(token) != Mode::Default {
             end_mode(s, token);
+        } else if !item_menu_needs_mouse(s) {
+            remove_mouse_hook(s);
         }
     }
     s.dispatcher.reset();
@@ -1208,9 +1254,58 @@ mod tests {
     };
 
     #[test]
+    fn item_menu_preparation_waits_for_install_and_leaves_input_unchanged_until_armed() {
+        let (controls, rx) = short_long_keyboard();
+        let menu = &controls.item_menu;
+        menu.prepare(41);
+        assert_eq!(menu.prepared(41), None);
+        assert!(!mouse_input(WM_LBUTTONDOWN, 0, 0));
+        assert!(!key_input(0x01, true, 100));
+        assert!(!key_input(0x01, false, 101));
+        assert!(rx.try_recv().is_err());
+
+        with_state(|state| {
+            state.unhook_mouse = |_| {};
+            sync_mode_at(state, 102, || {
+                assert_eq!(menu.prepared(41), None);
+                Ok(HHOOK(std::ptr::dangling_mut()))
+            });
+        });
+        assert_eq!(menu.prepared(41), Some(true));
+        assert!(!mouse_input(WM_LBUTTONDOWN, 0, 0));
+        assert!(rx.try_recv().is_err());
+
+        menu.activate(41, ITEM_RECT);
+        assert!(!mouse_input(WM_LBUTTONDOWN, 0, 0));
+        assert_eq!(rx.try_recv(), Ok(HookEvent::DismissItemMenu { id: 41 }));
+        assert!(!key_input(0x01, true, 103));
+        assert_eq!(rx.try_recv(), Ok(HookEvent::DismissItemMenu { id: 41 }));
+
+        menu.clear();
+        with_state(|state| {
+            sync_mode_at(state, 104, || panic!("닫힌 메뉴에는 설치하지 않는다"));
+            assert!(state.mouse_hook.is_none());
+        });
+        assert!(!mouse_input(WM_LBUTTONDOWN, 0, 0));
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn item_menu_preparation_failure_is_acknowledged_for_only_that_window() {
+        let (controls, _rx) = short_long_keyboard();
+        let menu = &controls.item_menu;
+        menu.prepare(41);
+        with_state(|state| sync_mode_at(state, 100, || Err(mouse_install_error())));
+        assert_eq!(menu.prepared(41), Some(false));
+        menu.clear();
+        menu.prepare(42);
+        assert_eq!(menu.prepared(42), None);
+    }
+
+    #[test]
     fn outside_click_notifies_and_passes_to_game() {
         let (controls, rx) = short_long_keyboard();
-        controls.item_menu.set(Some((41, ITEM_RECT)));
+        controls.item_menu.activate(41, ITEM_RECT);
         for (x, y) in [(-201, 50), (-170, 69), (-171, 70)] {
             assert!(!mouse_input(WM_LBUTTONDOWN, x, y));
             assert_eq!(rx.try_recv(), Ok(HookEvent::DismissItemMenu { id: 41 }));
@@ -1222,7 +1317,7 @@ mod tests {
         use windows::Win32::UI::WindowsAndMessaging::WM_LBUTTONUP;
 
         let (controls, rx) = short_long_keyboard();
-        controls.item_menu.set(Some((41, ITEM_RECT)));
+        controls.item_menu.activate(41, ITEM_RECT);
         assert!(!mouse_input(WM_LBUTTONDOWN, -200, 50));
         assert!(!mouse_input(WM_LBUTTONDOWN, -171, 69));
         assert!(!mouse_input(WM_LBUTTONUP, 0, 0));
@@ -1235,15 +1330,16 @@ mod tests {
         let (controls, rx) = short_long_keyboard();
         // Wheel mode normally consumes Esc; the visible menu must win.
         store_mode(&controls.mode, Mode::Wheel);
-        controls.item_menu.set(Some((41, ITEM_RECT)));
+        controls.item_menu.activate(41, ITEM_RECT);
         assert!(!key_input(0x01, true, 100));
         assert_eq!(rx.try_recv(), Ok(HookEvent::DismissItemMenu { id: 41 }));
-        controls.item_menu.set(Some((42, ITEM_RECT)));
+        controls.item_menu.clear();
+        controls.item_menu.activate(42, ITEM_RECT);
         assert!(!key_input(0x01, true, 101));
         assert!(!key_input(0x01, false, 102));
         assert!(rx.try_recv().is_err());
         assert!(!key_input(0x01, true, 103));
-        controls.item_menu.set(None);
+        controls.item_menu.clear();
         assert_eq!(rx.try_recv(), Ok(HookEvent::DismissItemMenu { id: 42 }));
         assert!(!key_input(0x01, false, 104));
         assert!(key_input(0x01, true, 105));
@@ -1253,7 +1349,7 @@ mod tests {
     #[test]
     fn modified_escape_and_background_input_do_not_dismiss() {
         let (controls, rx) = short_long_keyboard();
-        controls.item_menu.set(Some((41, ITEM_RECT)));
+        controls.item_menu.activate(41, ITEM_RECT);
         for modifier in [0x1d, 0x2a, 0x38, 0x15b] {
             let _ = key_input(modifier, true, 100);
             assert!(!key_input(0x01, true, 101));
@@ -1275,10 +1371,10 @@ mod tests {
             assert!(!key_input(0x01, false, time + 1));
             assert!(rx.try_recv().is_err());
             if time == 100 {
-                controls.item_menu.set(Some((41, ITEM_RECT)));
+                controls.item_menu.activate(41, ITEM_RECT);
                 assert!(!mouse_input(WM_LBUTTONDOWN, 0, 0));
                 assert_eq!(rx.try_recv(), Ok(HookEvent::DismissItemMenu { id: 41 }));
-                controls.item_menu.set(None);
+                controls.item_menu.clear();
             }
         }
     }
@@ -1909,7 +2005,7 @@ mod tests {
             state.wheel = Some(old);
             store_mode(&state.controls.mode, Mode::Default);
             store_mode(&state.controls.mode, Mode::Wheel);
-            sync_mode_at(&mut state, now);
+            sync_mode_at(&mut state, now, install_mouse_hook);
             remove_mouse_hook(&mut state);
             let gate = state.wheel.as_mut().unwrap();
             assert!(!gate.idle_expired(now.wrapping_add(1)));
