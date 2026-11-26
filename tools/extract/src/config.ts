@@ -1,6 +1,6 @@
 // 추출할 표, 언어, 한국어 확인용 값(설계 §2.1의 1, §2.2)
 
-export const TABLES = ["BaseItemTypes", "SkillGems", "WorldAreas", "Quest", "QuestRewards", "QuestRewardOffers", "NPCs", "NPCTalk", "Characters", "Ascendancy", "ItemClasses", "ClientStrings", "MonsterVarieties"] as const;
+export const TABLES = ["BaseItemTypes", "ArmourTypes", "Words", "SkillGems", "WorldAreas", "Quest", "QuestRewards", "QuestRewardOffers", "NPCs", "NPCTalk", "Characters", "Ascendancy", "ItemClasses", "ClientStrings", "MonsterVarieties"] as const;
 
 export const LANGUAGES = ["English", "Korean"] as const;
 

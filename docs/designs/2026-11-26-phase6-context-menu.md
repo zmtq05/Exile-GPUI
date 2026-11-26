@@ -93,7 +93,7 @@ Phase 5의 판정(`app::omni::decide`)을 다음 순서로 바꾼다. 모두 한
 | 값 | 원본 규칙 | 이 설계 |
 | --- | --- | --- |
 | 희귀도 | `아이템 희귀도:` 값 | 일반·마법·희귀·고유·화폐 등 열거형. 한국어 값은 `ClientStrings`에서 얻는다. |
-| 이름 | 희귀도 다음 줄에서 `exceptional `·`superior `·`synthesised `를 지움(`item-checker.ahk:194,196`) | 희귀도 다음 줄. 같은 세 접두어의 한국어 값(`ClientStrings`)을 지운다. 베이스 줄에서도 `synthesised `에 해당하는 값을 지운다. |
+| 이름 | 희귀도 다음 줄에서 `exceptional `·`superior `·`synthesised `를 지움(`item-checker.ahk:194,196`) | 희귀도 다음 줄에서 `QualityItem`·`SynthesisedItem`의 한국어 텍스트 중 `{0}` 앞 문자열만 지운다. 베이스 줄에서는 `SynthesisedItem` 접두어만 지운다(§8). |
 | 베이스 | 이름 다음 줄. 구분선이면 없음. 없으면 미확인·일반은 이름, 그 밖(비영어)은 이름에 들어 있는 베이스 중 가장 긴 것(`item-checker.ahk:218-244`) | 같다. 후보는 §7.3의 베이스 표 한국어 이름이다. |
 | 베이스 ID | 영어 베이스 DB 조회 | 한국어 베이스 이름 → §7.3 베이스 표의 ID. 못 찾으면 없음. |
 | 미확인 | `\r\n미확인\r\n` 포함 | 같다(줄 단위). |
@@ -143,7 +143,7 @@ Phase 5의 판정(`app::omni::decide`)을 다음 순서로 바꾼다. 모두 한
 *   **poedb 주소:** `https://poedb.tw/kr/<페이지><앵커>`. 언어는 `kr` 고정(`ko-KR/client.txt:57`).
     *   군 주얼: `Cluster_Jewel`(전체) 또는 `Small_`·`Medium_`·`Large_Cluster_Jewel`, 앵커 `#EnchantmentModifiers`.
     *   Runic 베이스: 종류가 장화면 `Runic_Sabatons`, 투구면 `Runic_Crown`, 그 밖은 `Runic_Gauntlets`.
-    *   베이스가 `Unset Ring`·`Iron Flask`·`Bone Ring`·`Convoking Wand`·`Bone Spirit Shield`·`Silver Flask`·대포(`items_cannon`)이거나 종류가 주얼·강탈이면 영어 베이스 이름(공백→`_`).
+    *   베이스가 `Unset Ring`·`Iron Flask`·`Bone Ring`·`Convoking Wand`·`Bone Spirit Shield`·`Silver Flask`이거나 종류가 주얼·강탈이면 영어 베이스 이름(공백→`_`).
     *   그 밖은 영어 종류(공백→`_`) + 방어 속성 접미사(`_str`·`_dex`·`_int`를 이 순서로 해당하는 만큼).
     *   앵커: 고유 `#VaalOrbCorruptedImplicit`, 군 주얼 `#EnchantmentModifiers`, 그 밖 `#ModifiersCalc`.
     *   원본은 대소문자 무시 비교와 대소문자 구분 비교(`LLK_PatternMatch`)를 섞는다. 영어 이름 비교의 대소문자 규칙은 원본 비교 하나하나를 따른다.
@@ -180,6 +180,73 @@ Phase 5의 판정(`app::omni::decide`)을 다음 순서로 바꾼다. 모두 한
 *   **`ClientStrings` ID:** 아이템 레벨, 미확인, 지도 보상, 반짝이, 고유 속성, 최후통첩 희생·보상·희생된 화폐 라벨의 ID와 한국어 값. `ko-KR/client.txt`와 대조한다.
 *   **군단 지도자 이름:** 게임 표에서 한국어·영어 대응을 얻을 수 있는지. 없으면 §7.4의 상수표.
 *   **한국어 이름 충돌 수:** §7.3 규칙으로 버려지는 베이스·고유 이름 목록.
+
+### 확인 결과
+
+대상: `tools/datapack/build.toml`의 `3.29.3.4`, `tools/extract/schema/schema.min.json` 버전 7의 PoE1 표. 아래 JSON은 `build/raw/3.29.3.4/tables/{English,Korean}/` 기준이다.
+
+| 원천 | 열과 조인 |
+| --- | --- |
+| `BaseItemTypes.json`, `ItemClasses.json` | 언어 간 베이스 이름은 `BaseItemTypes.Id`로 조인한 `Name`. 종류는 `BaseItemTypes.ItemClassesKey` → 같은 언어의 `ItemClasses._index` → `ItemClasses.Id`. 베이스 5,461행, 종류 103행, 미해결 키 0개(언어별). |
+| `ArmourTypes.json` | `BaseItemTypesKey` → `BaseItemTypes._index`. `ArmourMin`, `EvasionMin`, `EnergyShieldMin`(모두 i32)이 각각 `> 0`이면 참. 최댓값 열은 `ArmourMax`, `EvasionMax`, `EnergyShieldMax`. 양쪽 DAT는 같은 색인 위치이고 481행 모두 베이스 키가 해소된다. |
+| `Words.json` | `Wordlist = 6`인 행을 양쪽 `_index`로 조인해 영어 `Text`와 한국어 `Text2`를 사용한다. 한국어 DAT의 `Text`는 영어다. 양쪽 4,117행 중 고유 이름 1,644행, 빈 영·한 이름 0개. 예: `_index = 1368`, `Mageblood` → `마법사의 피`. `uniques`를 비우지 않는다. |
+| `UniqueStashLayout.datc64` | 스키마의 `WordsKey` → `Words._index`; 별도 이름 열 없음. 양쪽 색인 위치가 같고, 캐시에 없는 `Folders/0/data.datcl64.bundle.bin`은 CDN 404로 행 대조 [미검증]. `Words`를 직접 쓰므로 추출에 추가하지 않는다. |
+
+`ArmourTypes`와 `Words`를 추출 목록에 추가했다. 스키마상 `Words.Text`·`Text2`에 번역 플래그가 없지만, 추출기는 `Data/Korean/Words.datc64`를 먼저 조회하므로 별도 변경 없이 실제 한국어 파일을 읽는다.
+
+#### ClientStrings
+
+`ClientStrings.json`의 `Id`와 한국어 `Text` 원문이다. `ItemDisplayStringClass`(`아이템 종류`)와 `ItemDisplayStringRarity`(`아이템 희귀도`)는 기존 설정을 유지한다. Task 2는 아래 표의 ID를 `client_strings`에 추가한다. 16503판 `data/ko-KR/client.txt`의 화면 라벨에는 종류·희귀도·아이템 레벨·지도 보상 뒤에 콜론이 붙지만, 게임 표의 해당 `Text`에는 콜론이 없다. 이름·보상 템플릿의 `{0}` 앞 공백은 원문 그대로다.
+
+| 용도 | `Id` | 한국어 `Text` |
+| --- | --- | --- |
+| 일반 | `ItemDisplayStringNormal` | `일반` |
+| 마법 | `ItemDisplayStringMagic` | `마법` |
+| 희귀 | `ItemDisplayStringRare` | `희귀` |
+| 고유 | `ItemDisplayStringUnique` | `고유` |
+| 화폐 | `ItemDisplayStringCurrency` | `화폐` |
+| 젬 | `ItemDisplayStringGem` | `젬` |
+| 아이템 레벨 | `ItemDisplayStringItemLevel` | `아이템 레벨` |
+| 미확인 | `ItemPopupUnidentified` | `미확인` |
+| Superior | `QualityItem` | `상급 {0}` |
+| Synthesised | `SynthesisedItem` | `결합된 {0}` |
+| 지도 보상 | `ItemDisplayCompletionReward` | `보상` |
+| 지도 보상 Foil | `ItemDisplayFoilReliquaryReward` | `반짝이 {0}` |
+| 고유 속성 | `ModDescriptionLineUnique` | `고유 속성 부여` |
+
+*   PoE1 게임 표에 Exceptional 아이템 이름 템플릿이 없어 제외(소유자 결정 2026-11-26). `EldritchCurrencyTier4.Text`의 `특출난`은 엘드리치 화폐 등급이며 아이템 이름 접두어 템플릿이 아니다. 이름에서 제거하는 접두어는 위 두 이름 템플릿의 `{0}` 앞 문자열뿐이다.
+*   결전 템플릿은 `UltimatumItemisedTrialItemRequirement` = `필요한 대가: {0}`, `UltimatumItemisedTrialItemRequirementQuantity` = `필요한 대가: {0} {1}개`, `UltimatumItemisedTrialReward` = `보상: {0}`, `UltimatumItemisedTrialRewardQuantity` = `보상: {1} {0}개`. `Sacrificed Currency`/`희생된 화폐` 라벨은 없으므로 이 네 ID를 추가하지 않고 **1b·1c 모두 숨긴 뒤 일반 항목으로 간다**(소유자 확인). 결전 베이스 `BaseItemTypes.Id`는 `Metadata/Items/Ultimatum/ItemisedTrial`(`Inscribed Ultimatum` / `새겨진 결전`)이다.
+*   `items_cannon`(`Trarthan Cannon` / `트라투스 대포`)은 16503판 `data/{english,ko-KR}/client.txt`의 PoE2 전용 블록에 있고, 대상 PoE1의 `BaseItemTypes.Id`/`Name`에는 해당 베이스가 없다. poedb 예외에서 제외한다(소유자 결정 2026-11-26).
+
+#### 군단 지도자
+
+게임 표에서 완전한 15쌍을 확인하지 못했다. `LegionFactions.Id`는 진영 ID, `LegionMonsterVarieties`는 몬스터 등의 참조 표다. 양쪽 `AlternatePassiveSkills.Id`/`Name`에 지도자 이름이 없고, `MonsterVarieties.Name`과 `NPCs.Name`은 일부만 제공한다. `AlternateTreeVersions`의 확인된 스키마 열은 `Id`뿐이며 DAT는 CDN 404로 [미검증]. §7.4의 상수표는 16503판 `data/{english,ko-KR}/client.txt`의 각 `seed_*` 그룹을 순서대로 대조한 다음 15쌍이다.
+
+| 주얼 | 한국어 → 영어 |
+| --- | --- |
+| 1 Glorious Vanity | 아후아나 → Ahuana, 도리아니 → Doryani, 지바콰 → Xibaqua |
+| 2 Lethal Pride | 아코야 → Akoya, 카옴 → Kaom, 라키아타 → Rakiata |
+| 3 Brutal Restraint | 아세나스 → Asenath, 발바라 → Balbala, 나시마 → Nasima |
+| 4 Militant Faith | 아배리우스 → Avarius, 도미누스 → Dominus, 막사리우스 → Maxarius |
+| 5 Elegant Hubris | 카디로 → Cadiro, 카스피로 → Caspiro, 빅타리오 → Victario |
+
+#### 버릴 한국어 이름 (§7.3)
+
+베이스는 언어 간 `Id`를 맞추고, `Id`에 `Royale`이 들어 있거나 한국어 `Name`이 빈 행을 제외했다(4,874행, 한국어 이름 4,300개). 고유 이름은 `Words.Wordlist = 6`의 영어 `Text`·한국어 `Text2`를 이용했다(1,644행, 한국어 이름 1,642개). 같은 한국어에 서로 다른 영어가 연결된 값은 다음과 같다.
+
+| 종류 | 버릴 한국어 이름 | 서로 다른 영어 이름 |
+| --- | --- | --- |
+| 베이스 | 곰 부적 | `Ursa Talisman` / `Ursine Charm` |
+| 베이스 | 구타하는 울기생체 | `Battering Uulgraft` / `Spiking Uulgraft` |
+| 베이스 | 무거운 화살통 | `Heavy Arrow Quiver` / `Heavy Quiver` |
+| 베이스 | 전쟁군주 | `The Warlord` / `Warlord` |
+| 베이스 | 진노 | `The Wrath` / `Wrath` |
+| 베이스 | 천공의 돌 | `Celestial Stone` / `The Celestial Stone` |
+| 베이스 | 히네코라의 머리카락 | `Hinekora's Hair` / `Hinekora's Lock` |
+| 고유 | 먼지처럼 사라져라 | `Army of Bones` / `To Dust` |
+| 고유 | 웅힐의 고리 | `Ungil's Coil` / `Ungils's Coil` |
+
+실제 게임 화면 및 복사 텍스트 대조는 [미검증].
 
 ## 9. 검증
 
@@ -221,3 +288,5 @@ Phase 5의 판정(`app::omni::decide`)을 다음 순서로 바꾼다. 모두 한
 *   poedb·Craft of Exile 대상 종류는 원본 베이스 DB의 39개 종류 목록을 `core` 상수로 옮겨 정한다(§7.4).
 *   데이터 팩 형식 2도 계속 읽는다(일부 항목만 보임).
 *   주소 열기 실패 알림 문구 `주소를 열지 못했습니다`.
+*   `Exceptional` 아이템 이름 접두어는 PoE1 게임 표에 템플릿이 없어 제외한다(소유자 결정 2026-11-26, §8).
+*   대포(`items_cannon`)는 PoE2 전용이라 PoE1 poedb 예외에서 제외한다(소유자 결정 2026-11-26, §8).
