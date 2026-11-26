@@ -829,4 +829,52 @@ fn advanced_path_input_accepts_composition() {
     assert!(opened.shows("settings-log_file-warning"));
     assert!(!opened.shows("settings-apply-disabled"));
     assert!(opened.shows("settings-change-count:변경 2개"));
+    opened.click("settings-log_file");
+    opened.cx.simulate_keystrokes("end");
+    input.update_in(opened.cx, |input, window, cx| {
+        input.replace_and_mark_text_in_range(None, "끝", None, window, cx);
+    });
+    opened.click("settings-section-입력");
+    assert!(!opened.shows("settings-apply-disabled"));
+    opened.click("settings-section-고급");
+    input.read_with(opened.cx, |input, _| {
+        assert!(!input.is_composing());
+        assert_eq!(input.text(), "게임.log끝");
+    });
+}
+
+#[test]
+fn external_empty_executables_prevent_write_and_restart() {
+    let (mut opened, _dir, path) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Input);
+    opened.click("settings-copy_wait_ms-plus");
+    let external = "[paths]\ngame_exe_names = []\n";
+    std::fs::write(&path, external).unwrap();
+    opened.click("settings-apply");
+    opened.cx.run_until_parked();
+    assert_eq!(std::fs::read_to_string(path).unwrap(), external);
+    assert!(opened.shows("settings-apply-error"));
+    assert!(opened.events.borrow().is_empty());
+}
+
+#[test]
+fn recorded_alt_f4_consumes_repeats_until_fresh_press() {
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Input);
+    opened.click("settings-guide_next");
+    assert_recording_consumes(&mut opened, "alt-f4", false);
+    assert!(opened.shows("settings-guide_next-value:Alt+F4"));
+    assert_recording_consumes(&mut opened, "alt-f4", true);
+    assert!(opened.events.borrow().is_empty());
+    // A fresh press is again available to the native Alt+F4 handler.
+    assert!(opened.cx.update(|window, cx| {
+        window
+            .dispatch_event(
+                gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
+                    keystroke: key("alt-f4"),
+                    is_held: false,
+                    prefer_character_input: false,
+                }),
+                cx,
+            )
+            .propagate
+    }));
 }

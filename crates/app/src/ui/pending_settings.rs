@@ -1,8 +1,6 @@
-use std::path::Path;
-
 use exile_core::{
     input::ResolvedKey,
-    settings::{FieldError, Hotkey, SettingKey, Settings, changed_edits, validate},
+    settings::{FieldError, Hotkey, SettingKey, Settings, changed_count, validate},
 };
 
 pub enum PendingValue {
@@ -25,32 +23,21 @@ pub struct PendingSettings {
 
 impl PendingSettings {
     pub fn new(base: Settings) -> Self {
-        Self::new_with(
-            base,
-            |path, is_file| {
-                let path = Path::new(path);
-                if is_file {
-                    path.is_file()
-                } else {
-                    path.is_dir()
-                }
-            },
-            exile_platform::keys::resolve,
-        )
+        Self::new_with(base, exile_platform::keys::resolve)
     }
 
     pub fn new_with(
         base: Settings,
-        path_exists: impl Fn(&str, bool) -> bool + 'static,
         resolve: impl Fn(&Hotkey) -> Result<ResolvedKey, String> + 'static,
     ) -> Self {
+        let errors = validate(&base, None, &resolve);
         Self {
             pending: base.clone(),
             base,
             invalid_numbers: Vec::new(),
-            errors: Vec::new(),
+            errors,
             validate: Box::new(move |pending, last_edited| {
-                validate(pending, last_edited, &path_exists, &resolve)
+                validate(pending, last_edited, &resolve)
             }),
         }
     }
@@ -68,6 +55,12 @@ impl PendingSettings {
         use PendingValue::*;
         use SettingKey::*;
 
+        if let Text(text) = &value
+            && self.path(key).is_some_and(|path| path != text)
+        {
+            self.errors
+                .retain(|error| error.key != Some(key) || !error.warning);
+        }
         let pending = &mut self.pending;
         match (key, value) {
             (GameDir, Text(path)) => pending.paths.game_dir = path,
@@ -104,7 +97,7 @@ impl PendingSettings {
             _ => panic!("{}.{}에 맞지 않는 대기 값", key.section(), key.name()),
         }
         self.invalid_numbers.retain(|&invalid| invalid != key);
-        self.revalidate(key);
+        self.revalidate(Some(key));
     }
 
     pub fn set_number_text(&mut self, key: SettingKey, text: &str) {
@@ -114,12 +107,39 @@ impl PendingSettings {
             if !self.invalid_numbers.contains(&key) {
                 self.invalid_numbers.push(key);
             }
-            self.revalidate(key);
+            self.revalidate(Some(key));
         }
     }
 
-    fn revalidate(&mut self, last_edited: SettingKey) {
-        self.errors = (self.validate)(&self.pending, Some(last_edited));
+    pub fn path(&self, key: SettingKey) -> Option<&str> {
+        match key {
+            SettingKey::GameDir => Some(&self.pending.paths.game_dir),
+            SettingKey::LogFile => Some(&self.pending.paths.log_file),
+            SettingKey::GuideDir => Some(&self.pending.paths.guide_dir),
+            SettingKey::DatapackDir => Some(&self.pending.paths.datapack_dir),
+            _ => None,
+        }
+    }
+
+    pub fn path_checked(&mut self, key: SettingKey, path: &str, exists: bool) {
+        if path.is_empty() || self.path(key) != Some(path) {
+            return;
+        }
+        self.errors
+            .retain(|error| error.key != Some(key) || !error.warning);
+        if !exists {
+            self.errors.push(FieldError {
+                key: Some(key),
+                message: "경로가 없습니다".into(),
+                warning: true,
+            });
+        }
+    }
+
+    fn revalidate(&mut self, last_edited: Option<SettingKey>) {
+        let mut errors = (self.validate)(&self.pending, last_edited);
+        errors.extend(self.errors.drain(..).filter(|error| error.warning));
+        self.errors = errors;
         // 해석할 수 없는 글자가 남은 칸에는 이전 숫자의 범위 오류 대신 해석 오류를 보인다.
         self.errors.retain(|error| {
             error
@@ -135,13 +155,22 @@ impl PendingSettings {
     }
 
     pub fn revert(&mut self) {
+        self.errors.retain(|error| match error.key {
+            Some(SettingKey::GameDir) => self.pending.paths.game_dir == self.base.paths.game_dir,
+            Some(SettingKey::LogFile) => self.pending.paths.log_file == self.base.paths.log_file,
+            Some(SettingKey::DatapackDir) => {
+                self.pending.paths.datapack_dir == self.base.paths.datapack_dir
+            }
+            Some(SettingKey::GuideDir) => self.pending.paths.guide_dir == self.base.paths.guide_dir,
+            _ => false,
+        });
         self.pending.clone_from(&self.base);
         self.invalid_numbers.clear();
-        self.errors.clear();
+        self.revalidate(None);
     }
 
     pub fn changed_count(&self) -> usize {
-        changed_edits(&self.base, &self.pending).len()
+        changed_count(&self.base, &self.pending)
     }
 
     pub fn errors(&self) -> &[FieldError] {

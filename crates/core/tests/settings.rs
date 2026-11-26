@@ -708,7 +708,7 @@ fn save_settings_rejects_conflict_from_external_edit() {
     let base = Settings::default();
     let mut pending = base.clone();
     pending.hotkeys.guide_prev = Hotkey::parse("F5").unwrap();
-    assert!(validate(&pending, None, |_, _| true, resolve).is_empty());
+    assert!(validate(&pending, None, resolve).is_empty());
     assert!(matches!(
         save_settings(&file, &base, &pending, resolve),
         Err(SettingsSaveError::Binding(BindingError::Conflict {
@@ -771,7 +771,7 @@ fn save_settings_merges_only_changed_keys_with_external_edits() {
 fn validate_conflict_marks_last_edited_only() {
     let mut pending = Settings::default();
     pending.hotkeys.omni = Hotkey::parse("Q").unwrap();
-    let errors = validate(&pending, Some(SettingKey::Omni), |_, _| true, resolve);
+    let errors = validate(&pending, Some(SettingKey::Omni), resolve);
     assert_eq!(errors.len(), 1);
     assert_eq!(errors[0].key, Some(SettingKey::Omni));
     assert_eq!(errors[0].message, "트리 도식의 Q과(와) 같은 키입니다");
@@ -783,7 +783,7 @@ fn validate_optional_hotkeys_conflict_both_fields() {
     let mut pending = Settings::default();
     pending.hotkeys.universal = Some(Hotkey::parse("F6").unwrap());
     pending.hotkeys.toggle_guide = pending.hotkeys.universal;
-    let errors = validate(&pending, None, |_, _| true, resolve);
+    let errors = validate(&pending, None, resolve);
     assert_eq!(
         errors
             .iter()
@@ -816,7 +816,7 @@ fn validate_marks_only_the_last_edited_optional_hotkey_in_a_conflict() {
         ),
         (SettingKey::ToggleGuide, "범용 목록과(와) 같은 키입니다"),
     ] {
-        let errors = validate(&pending, Some(key), |_, _| true, resolve);
+        let errors = validate(&pending, Some(key), resolve);
         assert_eq!(errors.len(), 1);
         assert_eq!(errors[0].key, Some(key));
         assert_eq!(errors[0].message, message);
@@ -828,32 +828,15 @@ fn validate_marks_only_the_last_edited_optional_hotkey_in_a_conflict() {
 fn validate_allows_game_passive_tree_esc() {
     let mut pending = Settings::default();
     pending.hotkeys.game_passive_tree = Hotkey::parse("Esc").unwrap();
-    assert!(validate(&pending, None, |_, _| true, resolve).is_empty());
+    assert!(validate(&pending, None, resolve).is_empty());
 }
 
 #[test]
-fn validate_empty_exe_names_and_missing_path_warning() {
+fn validate_empty_exe_names() {
     let mut pending = Settings::default();
     pending.paths.game_exe_names.clear();
-    pending.paths.datapack_dir = "Z:/없음".into();
-    pending.paths.log_file = "Z:/게임/로그.txt".into();
-    let errors = validate(
-        &pending,
-        None,
-        |path, is_file| match path {
-            "Z:/없음" => {
-                assert!(!is_file);
-                false
-            }
-            "Z:/게임/로그.txt" => {
-                assert!(is_file);
-                true
-            }
-            _ => panic!("자동 경로는 확인하지 않습니다: {path:?}"),
-        },
-        resolve,
-    );
-    assert_eq!(errors.len(), 2);
+    let errors = validate(&pending, None, resolve);
+    assert_eq!(errors.len(), 1);
     assert!(
         errors
             .iter()
@@ -861,27 +844,19 @@ fn validate_empty_exe_names_and_missing_path_warning() {
                 && e.message == "실행 파일 이름이 하나 이상 있어야 합니다"
                 && !e.warning)
     );
-    assert!(errors.iter().any(|e| e.key == Some(SettingKey::DatapackDir)
-        && e.message == "경로가 없습니다"
-        && e.warning));
 }
 
 #[test]
 fn validate_reports_numeric_range_and_unresolved_hotkey() {
     let mut pending = Settings::default();
     pending.timing.wheel_throttle_ms = 5001;
-    let errors = validate(
-        &pending,
-        None,
-        |_, _| true,
-        |hotkey| {
-            if hotkey.key == KeyName::CapsLock {
-                Err("해당 키가 없는 키보드".into())
-            } else {
-                resolve(hotkey)
-            }
-        },
-    );
+    let errors = validate(&pending, None, |hotkey| {
+        if hotkey.key == KeyName::CapsLock {
+            Err("해당 키가 없는 키보드".into())
+        } else {
+            resolve(hotkey)
+        }
+    });
     assert_eq!(errors.len(), 2);
     assert!(
         errors
@@ -916,7 +891,7 @@ fn validate_and_save_both_reject_unresolved_fixed_wheel_binding() {
     ));
     assert!(!file.exists());
 
-    let errors = validate(&settings, None, |_, _| true, resolve_without_esc);
+    let errors = validate(&settings, None, resolve_without_esc);
     assert_eq!(errors.len(), 1);
     assert_eq!(errors[0].key, None);
     assert_eq!(
@@ -924,4 +899,41 @@ fn validate_and_save_both_reject_unresolved_fixed_wheel_binding() {
         "휠 넘기기의 Esc: 이 키를 이 키보드에서 찾을 수 없습니다"
     );
     assert!(!errors[0].warning);
+}
+
+#[test]
+fn exe_array_append_preserves_commented_crlf_slots() {
+    let dir = TestDir::new("exe-array");
+    let file = dir.file();
+    let before =
+        "[paths]\r\ngame_exe_names = [\r\n  'a.exe', # first\r\n  \"b.exe\", # last\r\n]\r\n";
+    fs::write(&file, before).unwrap();
+    let base = Settings::parse(&file, before).unwrap();
+    let mut next = base.clone();
+    next.paths.game_exe_names.push("c.exe".into());
+    save_settings(&file, &base, &next, resolve).unwrap();
+    assert_eq!(
+        fs::read_to_string(file).unwrap(),
+        before.replace("# last\r\n", "# last\r\n  \"c.exe\",\r\n")
+    );
+}
+
+#[test]
+fn blank_exe_name_is_not_a_game_executable() {
+    let mut settings = Settings::default();
+    settings.paths.game_exe_names = vec!["   ".into()];
+    assert!(
+        validate(&settings, None, resolve)
+            .iter()
+            .any(|e| e.key == Some(SettingKey::GameExeNames) && !e.warning)
+    );
+}
+
+#[test]
+fn change_count_includes_array_and_optional_key_without_toml_edits() {
+    let base = Settings::default();
+    let mut next = base.clone();
+    next.paths.game_exe_names.push("second.exe".into());
+    next.hotkeys.toggle_debug = Some(Hotkey::parse("F8").unwrap());
+    assert_eq!(changed_count(&base, &next), 2);
 }

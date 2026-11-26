@@ -1,13 +1,16 @@
 //! 다시 시작해서 적용하는 설정(Phase 6 설계 §7.1–7.4).
 
-use std::ops::RangeInclusive;
+use std::{ops::RangeInclusive, path::Path};
 
 use exile_core::settings::{
     COPY_WAIT_MS_RANGE, FieldError, Hotkey, LONG_PRESS_MS_RANGE, LOOKAHEAD_STEPS_RANGE,
     PASTE_DELAY_MS_RANGE, SettingKey, Settings, TOLERANCE_RANGE, WHEEL_THROTTLE_MS_RANGE,
     binding_label, save_settings,
 };
-use gpui::{App, Context, Div, Entity, SharedString, Subscription, Task, Window, div, prelude::*};
+use gpui::{
+    App, Context, Div, Entity, EntityInputHandler as _, SharedString, Subscription, Task, Window,
+    div, prelude::*,
+};
 
 use super::{ERROR_TEXT, SettingsEvent, SettingsWindow, TextInput};
 use crate::ui::{
@@ -162,6 +165,7 @@ impl EditInput {
                     view.edits.after_edit();
                 } else {
                     view.edits.set(key, PendingValue::Text(text.to_owned()));
+                    view.edits.probe_path(key, cx);
                 }
                 cx.notify();
             } else if composition_changed {
@@ -214,7 +218,7 @@ impl SettingsEdits {
         };
         let timings = TIMINGS.map(&mut numbers);
         let detection = DETECTION.map(numbers);
-        Self {
+        let edits = Self {
             pending: PendingSettings::new(base),
             paths,
             timings,
@@ -225,7 +229,34 @@ impl SettingsEdits {
             saving: None,
             restarting: false,
             save_error: None,
+        };
+        for (key, ..) in PATHS {
+            edits.probe_path(key, cx);
         }
+        edits
+    }
+
+    fn probe_path(&self, key: SettingKey, cx: &mut Context<SettingsWindow>) {
+        let Some(path) = self.pending.path(key).filter(|s| !s.is_empty()) else {
+            return;
+        };
+        let path = path.to_owned();
+        let probe = cx.background_executor().spawn(async move {
+            let exists = if key == LogFile {
+                Path::new(&path).is_file()
+            } else {
+                Path::new(&path).is_dir()
+            };
+            (path, exists)
+        });
+        cx.spawn(async move |view, cx| {
+            let (path, exists) = probe.await;
+            let _ = view.update(cx, |view, cx| {
+                view.edits.pending.path_checked(key, &path, exists);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn fields(&self) -> impl Iterator<Item = &EditInput> {
@@ -258,10 +289,16 @@ impl SettingsEdits {
         self.pending.revert();
         self.after_edit();
         self.cancel_recording();
-        let base = self.pending.base();
-        for field in &mut self.paths {
-            field.reset(path_text(base, field.key), cx);
+        for index in 0..self.paths.len() {
+            let key = self.paths[index].key;
+            let text = path_text(self.pending.base(), key);
+            let changed = self.paths[index].committed != text;
+            self.paths[index].reset(text, cx);
+            if changed {
+                self.probe_path(key, cx);
+            }
         }
+        let base = self.pending.base();
         for (input, field) in self
             .timings
             .iter_mut()
@@ -301,6 +338,25 @@ impl SettingsEdits {
 }
 
 impl SettingsWindow {
+    pub(super) fn finish_composition(
+        &self,
+        keep: Option<SettingKey>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        for input in self
+            .edits
+            .fields()
+            .filter(|field| Some(field.key) != keep)
+            .map(|field| &field.entity)
+            .chain([&self.input])
+        {
+            if input.read(cx).is_composing() {
+                input.update(cx, |input, cx| input.unmark_text(window, cx));
+            }
+        }
+    }
+
     /// 경로·실행 파일 이름·숫자 칸의 한 줄 편집기. 키 기록 칸은 글자 입력을 받지 않는다.
     pub fn edit_input(&self, key: SettingKey) -> Option<&Entity<TextInput>> {
         self.edits
@@ -539,6 +595,7 @@ impl SettingsWindow {
                 control.on_mouse_down(
                     gpui::MouseButton::Left,
                     cx.listener(move |this, _, window, cx| {
+                        this.finish_composition(None, window, cx);
                         this.edits.recording = Some(Recording {
                             key,
                             unsupported: false,
@@ -663,6 +720,9 @@ impl SettingsWindow {
                 .child(SharedString::from(text));
         }
         field
+            .capture_any_mouse_down(cx.listener(move |this, _, window, cx| {
+                this.finish_composition(Some(key), window, cx);
+            }))
             .child(
                 div()
                     .flex()

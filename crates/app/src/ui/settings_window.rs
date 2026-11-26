@@ -287,6 +287,7 @@ pub struct SettingsWindow {
     font_error: bool,
     hotkey: Option<Hotkey>,
     capslock: bool,
+    consume_recorded_repeats: bool,
     section: SettingsSection,
     font_list: UniformListScrollHandle,
     edits: SettingsEdits,
@@ -354,6 +355,7 @@ impl SettingsWindow {
             font_error: false,
             hotkey,
             capslock: window.capslock().on,
+            consume_recorded_repeats: false,
             section,
             font_list: UniformListScrollHandle::new(),
             edits,
@@ -471,6 +473,15 @@ impl SettingsWindow {
     }
 
     fn handle_key(&mut self, key: LocalKey<'_>, window: &Window, cx: &mut Context<Self>) {
+        if let LocalKey::Down { is_held, .. } = key {
+            if self.consume_recorded_repeats && is_held {
+                cx.stop_propagation();
+                return;
+            }
+            if !is_held {
+                self.consume_recorded_repeats = false;
+            }
+        }
         let mapper = cx.keyboard_mapper().clone();
         let shifted = move |keystroke| mapper.map_key_equivalent(keystroke, false).inner().clone();
         if let Some(field) = self.edits.recording_key() {
@@ -490,7 +501,10 @@ impl SettingsWindow {
                 RecordOutcome::Cancel => {
                     self.edits.cancel_recording();
                 }
-                RecordOutcome::Recorded(hotkey) => self.edits.recorded(field, hotkey),
+                RecordOutcome::Recorded(hotkey) => {
+                    self.consume_recorded_repeats = true;
+                    self.edits.recorded(field, hotkey);
+                }
             }
             cx.notify();
             return;
@@ -733,6 +747,7 @@ impl Render for SettingsWindow {
                     .id(section.label())
                     .on_click(cx.listener(move |this, _, window, cx| {
                         if this.section != section {
+                            this.finish_composition(None, window, cx);
                             this.character.update(cx, |view, _| view.reset());
                             this.edits.cancel_recording();
                             match section {

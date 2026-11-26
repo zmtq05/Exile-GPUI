@@ -21,7 +21,7 @@ fn resolve(hotkey: &Hotkey) -> Result<ResolvedKey, String> {
 }
 
 fn model() -> PendingSettings {
-    PendingSettings::new_with(Settings::default(), |_, _| false, resolve)
+    PendingSettings::new_with(Settings::default(), resolve)
 }
 
 #[test]
@@ -135,10 +135,12 @@ fn invalid_number_text_persists_until_that_field_is_corrected() {
 
 #[test]
 fn warning_does_not_block() {
-    let mut model = PendingSettings::new_with(Settings::default(), |_, is_file| is_file, resolve);
+    let mut model = model();
     model.set(SettingKey::LogFile, PendingValue::Text("client.txt".into()));
+    model.path_checked(SettingKey::LogFile, "client.txt", true);
     assert!(model.errors().is_empty());
     model.set(SettingKey::GameDir, PendingValue::Text("없는 폴더".into()));
+    model.path_checked(SettingKey::GameDir, "없는 폴더", false);
     assert_eq!(
         model.errors(),
         &[FieldError {
@@ -152,16 +154,12 @@ fn warning_does_not_block() {
 
 #[test]
 fn non_field_error_blocks_apply() {
-    let mut model = PendingSettings::new_with(
-        Settings::default(),
-        |_, _| true,
-        |hotkey| {
-            if hotkey.key == KeyName::Esc {
-                return Err("휠 종료 키를 찾지 못했습니다".into());
-            }
-            resolve(hotkey)
-        },
-    );
+    let mut model = PendingSettings::new_with(Settings::default(), |hotkey| {
+        if hotkey.key == KeyName::Esc {
+            return Err("휠 종료 키를 찾지 못했습니다".into());
+        }
+        resolve(hotkey)
+    });
     model.set(SettingKey::Panel, PendingValue::Bool(true));
     assert!(
         model
@@ -170,4 +168,25 @@ fn non_field_error_blocks_apply() {
             .any(|error| error.key.is_none() && !error.warning)
     );
     assert!(model.has_errors());
+}
+
+#[test]
+fn initial_conflict_marks_both_fields_without_an_edit() {
+    let mut base = Settings::default();
+    base.hotkeys.guide_prev = base.hotkeys.guide_next;
+    let model = PendingSettings::new_with(base, resolve);
+    assert_eq!(
+        model.errors().iter().map(|e| e.key).collect::<Vec<_>>(),
+        [Some(SettingKey::GuidePrev), Some(SettingKey::GuideNext)]
+    );
+}
+
+#[test]
+fn late_missing_path_result_cannot_warn_for_new_value() {
+    let mut model = model();
+    model.set(SettingKey::LogFile, PendingValue::Text("old.log".into()));
+    model.set(SettingKey::LogFile, PendingValue::Text("new.log".into()));
+    model.path_checked(SettingKey::LogFile, "new.log", true);
+    model.path_checked(SettingKey::LogFile, "old.log", false);
+    assert!(model.errors().is_empty());
 }

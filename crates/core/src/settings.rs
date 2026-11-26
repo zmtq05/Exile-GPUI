@@ -8,7 +8,7 @@ use std::{
 
 use serde::Deserialize;
 use serde::de::{self, Deserializer};
-use toml_edit::{Document, Item, Table, Value};
+use toml_edit::{Array, Document, Item, RawString, Table, Value};
 
 use crate::input::bindings::{BindingError, ResolvedKey, build_tables};
 use crate::state::store::{StoreError, save_atomic_bytes};
@@ -585,6 +585,10 @@ fn changed_values<'a>(
     })
 }
 
+pub fn changed_count(base: &Settings, pending: &Settings) -> usize {
+    changed_values(base, pending).count()
+}
+
 pub fn changed_edits(base: &Settings, pending: &Settings) -> Vec<SettingEdit> {
     changed_values(base, pending)
         .map(|(key, value)| SettingEdit {
@@ -637,10 +641,22 @@ fn binding_key(name: &str) -> Option<SettingKey> {
 
 const UNRESOLVED_KEY_MESSAGE: &str = "이 키를 이 키보드에서 찾을 수 없습니다";
 
+fn check_game_executables(settings: &Settings) -> Result<(), SettingsSaveError> {
+    if settings
+        .paths
+        .game_exe_names
+        .iter()
+        .any(|name| !name.trim().is_empty())
+    {
+        Ok(())
+    } else {
+        Err(SettingsSaveError::NoGameExecutable)
+    }
+}
+
 pub fn validate(
     pending: &Settings,
     last_edited: Option<SettingKey>,
-    path_exists: impl Fn(&str, bool) -> bool,
     resolve: impl Fn(&Hotkey) -> Result<ResolvedKey, String>,
 ) -> Vec<FieldError> {
     use SettingKey::*;
@@ -683,10 +699,10 @@ pub fn validate(
             });
         }
     }
-    if pending.paths.game_exe_names.is_empty() {
+    if let Err(error) = check_game_executables(pending) {
         errors.push(FieldError {
             key: Some(GameExeNames),
-            message: "실행 파일 이름이 하나 이상 있어야 합니다".into(),
+            message: error.to_string(),
             warning: false,
         });
     }
@@ -730,20 +746,6 @@ pub fn validate(
         }
         Ok(_) => {}
     }
-    for (key, path) in [
-        (GameDir, &pending.paths.game_dir),
-        (LogFile, &pending.paths.log_file),
-        (DatapackDir, &pending.paths.datapack_dir),
-        (GuideDir, &pending.paths.guide_dir),
-    ] {
-        if !path.is_empty() && !path_exists(path, key == LogFile) {
-            errors.push(FieldError {
-                key: Some(key),
-                message: "경로가 없습니다".into(),
-                warning: true,
-            });
-        }
-    }
     errors
 }
 
@@ -773,6 +775,8 @@ pub enum SettingsSaveError {
     InvalidGuideFadeSeconds(u8),
     #[error("편집한 설정이 입력한 값과 일치하지 않습니다")]
     Mismatch,
+    #[error("실행 파일 이름이 하나 이상 있어야 합니다")]
+    NoGameExecutable,
     #[error("{}", BindingSaveMessage(.0))]
     Binding(BindingError),
     #[error("설정을 저장하지 못했습니다: {0}")]
@@ -863,6 +867,98 @@ fn insert_into_section(
     Ok(at)
 }
 
+fn raw<'a>(raw: &'a RawString, text: &'a str) -> &'a str {
+    raw.as_str()
+        .unwrap_or_else(|| &text[raw.span().expect("원문 장식 범위")])
+}
+
+// Array의 Display는 장식에서 CR을 제거한다. 기존 슬롯은 원문 범위로 써서
+// 줄 끝과 리터럴 표기까지 보존하고, 새 값만 TOML 문자열로 인코딩한다.
+fn edit_names_array(text: &str, old: &Array, new: &Array, out: &mut String) {
+    let mut slots = old.clone();
+    while slots.len() > new.len() {
+        slots.remove(slots.len() - 1);
+    }
+    let mut trailing = raw(old.trailing(), text);
+    let mut new_prefix = " ".to_owned();
+    if new.len() > old.len() {
+        let last = old.iter().last();
+        let prefix = last
+            .and_then(|v| v.decor().prefix())
+            .map(|p| raw(p, text))
+            .unwrap_or("");
+        let suffix = last
+            .and_then(|v| v.decor().suffix())
+            .map(|p| raw(p, text))
+            .unwrap_or("");
+        // 마지막 이름 뒤의 같은 줄 주석은 새 이름 앞으로, 닫는 줄은 계속 맨 뒤로 둔다.
+        if !old.trailing_comma()
+            && !suffix.is_empty()
+            && let Some(last) = slots.len().checked_sub(1)
+        {
+            trailing = suffix;
+            slots.get_mut(last).unwrap().decor_mut().set_suffix("");
+        }
+        if let Some((_, indent)) = prefix.rsplit_once('\n') {
+            let (_, newline) = adjacent_line_end(prefix, prefix.len());
+            new_prefix = format!("{newline}{indent}");
+        } else if old.is_empty() && !trailing.contains('\n') {
+            new_prefix.clear();
+        }
+    }
+    for (index, value) in new.iter().enumerate() {
+        if let Some(previous) = slots.get(index) {
+            if previous.as_str() != value.as_str() {
+                slots.replace(index, value.clone());
+            }
+        } else {
+            let mut value = value.clone();
+            if index == old.len()
+                && let Some(lf) = trailing.find('\n')
+            {
+                let line = trailing[..lf].trim_end_matches('\r');
+                let newline = if trailing[..lf].ends_with('\r') {
+                    "\r\n"
+                } else {
+                    "\n"
+                };
+                let indent = new_prefix.rsplit('\n').next().unwrap_or("");
+                value
+                    .decor_mut()
+                    .set_prefix(format!("{line}{newline}{indent}"));
+                trailing = &trailing[lf + 1 - newline.len()..];
+            } else {
+                value.decor_mut().set_prefix(new_prefix.as_str());
+            }
+            slots.push_formatted(value);
+        }
+    }
+    out.push('[');
+    for (i, value) in slots.iter().enumerate() {
+        if i != 0 {
+            out.push(',');
+        }
+        if let Some(prefix) = value.decor().prefix() {
+            out.push_str(raw(prefix, text));
+        }
+        if let Some(span) = value.span() {
+            out.push_str(&text[span]);
+        } else if let Value::String(string) = value {
+            out.push_str(&string.display_repr());
+        } else {
+            write!(out, "{value}").unwrap();
+        }
+        if let Some(suffix) = value.decor().suffix() {
+            out.push_str(raw(suffix, text));
+        }
+    }
+    if slots.trailing_comma() && !slots.is_empty() {
+        out.push(',');
+    }
+    out.push_str(trailing);
+    out.push(']');
+}
+
 fn edit_settings_text(text: &mut String, edits: &[SettingEdit]) -> Result<(), SettingsSaveError> {
     let document = Document::parse(text.as_str())?;
     let mut patches = Vec::with_capacity(edits.len());
@@ -877,7 +973,11 @@ fn edit_settings_text(text: &mut String, edits: &[SettingEdit]) -> Result<(), Se
         if let Some(value) = value {
             let span = value.span().ok_or(SettingsSaveError::MissingSpan)?;
             let start = replacement.len();
-            write!(replacement, "{}", edit.value).unwrap();
+            if let (Some(old), Some(new)) = (value.as_array(), edit.value.as_array()) {
+                edit_names_array(text, old, new, &mut replacement);
+            } else {
+                write!(replacement, "{}", edit.value).unwrap();
+            }
             patches.push(TextEdit {
                 span,
                 replacement: start..replacement.len(),
@@ -969,6 +1069,7 @@ pub fn save_settings(
     if changed_values(base, pending).any(|(key, value)| key.value(&parsed) != value) {
         return Err(SettingsSaveError::Mismatch);
     }
+    check_game_executables(&parsed)?;
     build_tables(&parsed, resolve).map_err(SettingsSaveError::Binding)?;
     save_atomic_bytes(path, text.as_bytes())?;
     Ok(())
