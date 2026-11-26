@@ -205,6 +205,16 @@ Exile-UI 근거: `Exile-UI/modules/settings menu.ahk`의 `Settings_hotkeys`/`Set
 
 Alt 조합이 오지 않으면 구현을 멈추고 소유자에게 묻는다. 선택지는 Alt 조합 기록 포기, §6.2의 창 프로시저 방식이다.
 
+### 확인 결과
+
+Zed `05c93905`의 Windows 소스를 정적으로 확인했다. GPUI 근거 경로는 Zed 체크아웃 루트 기준이며, 실제 키 입력은 [미검증]이다.
+
+*   **Alt 조합·F10:** GPUI가 관리하는 창의 `WM_SYSKEYDOWN`은 `WM_KEYDOWN`과 같은 경로로, `TranslateMessage`·`DispatchMessageW` 전에 `KeyDownEvent`로 전달된다(`crates/gpui_windows/src/platform.rs:575-588,1175-1191,1320-1336`, `crates/gpui_windows/src/events.rs:426-450,1573-1610`). 창 콜백은 포커스 경로의 키 처리로 넘긴다. 매칭된 키 바인딩이나 앞선 리스너가 소비하지 않으면 캡처 리스너와 버블 리스너(`on_key_down`)가 받는다(`crates/gpui/src/window.rs:2285-2296,6348-6353,6642-6643,6728-6805,6857-6874,6900-6929`, `crates/gpui/src/elements/div.rs:516-545`).
+    `Alt+F4`·`Alt+Space`·`F10`을 먼저 거르는 분기는 없다. GPUI가 전파를 중단하면 기본 Windows 처리를 건너뛴다. 전파가 유지되거나 키 변환·입력 콜백을 사용할 수 없으면 일반 Win32 처리로 넘긴다. 창 프로시저는 `WM_SYSKEYDOWN`·`WM_SYSCHAR`·`WM_SYSCOMMAND`를 `DefWindowProcW`로 넘기므로 시스템 메뉴나 창 닫기 기본 동작이 가능하다. 메시지 펌프를 거치지 않고 창 프로시저에 직접 온 `WM_SYSKEYDOWN`은 `KeyDownEvent`로 바뀌지 않는다. Windows가 `WM_CLOSE`를 보내면 GPUI 닫기 콜백이 받는다(`crates/gpui_windows/src/platform.rs:581-588,1184-1191`, `crates/gpui_windows/src/window.rs:1468-1479`, `crates/gpui_windows/src/events.rs:99-109,149-169,318-322,426-450`).
+*   **Win 수정키:** `current_modifiers`는 `GetKeyState`로 왼쪽·오른쪽 Win 중 하나라도 눌렸으면 `platform: true`를 만들고 Windows의 `function`은 항상 `false`로 둔다. Win 자체와 CapsLock은 키 누름 대신 상태가 바뀔 때 `ModifiersChanged`를 보낸다. 설정 창은 기존 `LocalKey::Capslock` 경로에서 잠금 상태 변화를 확인한다(`crates/gpui_windows/src/events.rs:1539-1575,1785-1805`; 앱 `crates/app/src/ui/settings_window.rs:221-225,694-699`).
+*   **Tab·Enter·Space:** 각각 `tab`·`enter`·`space`인 `KeyDownEvent`로 들어온다(`crates/gpui_windows/src/events.rs:426-450,1580-1586,1631-1650`). GPUI는 키맵을 리스너보다 먼저 검사하므로 바인딩이 있으면 이벤트를 보류하거나 소비할 수 있다. 다만 기본 키맵은 비어 있고, `focus_next`·`focus_prev`는 명시적으로 호출하는 API이지 Tab을 자동 처리하는 경로가 아니다(`crates/gpui/src/window.rs:2798-2818,6728-6805`, `crates/gpui/src/app.rs:1056,2868-2872`, `crates/gpui/src/keymap.rs:16-23`). `crates/app`에서 `bind_keys`·`KeyBinding` 등록은 찾지 못했다. 기존 설정 창의 `capture_key_down`은 자식의 버블 단계보다 앞서므로, 포커스된 글꼴 입력 칸의 Enter 제출이나 GPUI 요소의 Enter·Space 키를 뗄 때의 클릭 변환보다 먼저 받는다. 전파된 키의 `WM_CHAR`는 키 누름 처리 뒤에 생기는 별도 문자 입력이다. Tab·Enter에 해당하는 제어문자는 걸러지고 Space는 입력 처리기가 있으면 삽입할 수 있다(`crates/gpui/src/window.rs:6900-6929`, `crates/gpui/src/elements/div.rs:3125-3189`, `crates/gpui_windows/src/platform.rs:581-588`, `crates/gpui_windows/src/events.rs:470-477,1415-1444`; 앱 `crates/app/src/ui/settings_window.rs:679-693`, `crates/app/src/ui/text_input.rs:185-188,412-416`).
+*   **Shift+숫자·반복:** 숫자열 `VK_0`~`VK_9`에 Shift가 눌리면 `key`는 자판에 따른 Shift 문자로 바뀌고, 변환이 성공하면 `modifiers.shift`를 지운다(예: 미국 자판의 `Shift+1`은 `key = "!"`). `key_char`는 Shift를 지우기 전에 실제 키 상태로 `ToUnicode`를 호출해 얻은 별도 입력 문자다(다른 수정키·자판에 따라 `key`와 다르거나 없을 수 있다). `is_held`는 두 키 누름 메시지에서 모두 `lParam`의 이전 키 상태 비트 30을 사용하므로 첫 누름은 `false`, 자동 반복은 `true`다(`crates/gpui_windows/src/keyboard.rs:148-160,174-207,209-238,241-247`, `crates/gpui_windows/src/events.rs:426-436,1631-1698`, `crates/gpui_windows/src/platform.rs:1184-1191`).
+
 ## 9. 검증
 
 자동 검사(구현자가 실행해 결과를 기록):
