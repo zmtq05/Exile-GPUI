@@ -11,8 +11,8 @@ use exile_app::{
     overlay::settings_rect,
     ui::{
         settings_window::{
-            LocalKey, SaveState, SettingsEvent, SettingsSection, SettingsWindow, UiSettings,
-            closes_settings,
+            ApplyResult, LocalKey, SaveState, SettingsEvent, SettingsSection, SettingsWindow,
+            UiSettings, closes_settings,
         },
         text_input::TextInput,
         theme::Theme,
@@ -63,30 +63,35 @@ struct Opened {
     input: Entity<TextInput>,
     settings: Entity<UiSettings>,
     events: Rc<RefCell<Vec<SettingsEvent>>>,
+    outcomes: Rc<RefCell<Vec<ApplyResult>>>,
     cx: &'static mut VisualTestContext,
 }
 
-fn open_with(settings: UiSettings, hotkey: Option<Hotkey>) -> Opened {
-    let mut opened = open_on_character(settings, hotkey);
+fn open_with(ui: Ui, path: PathBuf, hotkey: Option<Hotkey>) -> Opened {
+    let mut opened = open_on_character(ui, path, hotkey);
     opened.click("settings-section-화면");
     opened
 }
 
-fn open_on_character(settings: UiSettings, hotkey: Option<Hotkey>) -> Opened {
+fn open_on_character(ui: Ui, path: PathBuf, hotkey: Option<Hotkey>) -> Opened {
     open_configured(
-        settings,
-        Settings {
-            hotkeys: exile_core::settings::Hotkeys {
-                toggle_settings: hotkey,
+        UiSettings::new(
+            Settings {
+                ui,
+                hotkeys: exile_core::settings::Hotkeys {
+                    toggle_settings: hotkey,
+                    ..Default::default()
+                },
                 ..Default::default()
             },
-            ..Default::default()
-        },
+            path,
+            |_| Ok(()),
+        ),
         SettingsSection::Character,
     )
 }
 
-fn open_configured(settings: UiSettings, base: Settings, section: SettingsSection) -> Opened {
+fn open_configured(settings: UiSettings, section: SettingsSection) -> Opened {
     let mut app = TestAppContext::single();
     app.update(|cx| {
         cx.set_global(Theme {
@@ -112,13 +117,19 @@ fn open_configured(settings: UiSettings, base: Settings, section: SettingsSectio
         force_redraw: false,
     });
     let handle = app.add_window(move |window, cx| {
-        SettingsWindow::new(model, session, fonts, base, section, window, cx)
+        SettingsWindow::new(model, session, fonts, section, window, cx)
     });
     let view = handle.root(&mut app).unwrap();
     let cx = VisualTestContext::from_window(*handle, &app).into_mut();
     let events = Rc::new(RefCell::new(Vec::new()));
     let sink = Rc::clone(&events);
+    let outcomes = Rc::new(RefCell::new(Vec::new()));
+    let applied = Rc::clone(&outcomes);
     cx.update(|_, cx| {
+        cx.subscribe(&settings, move |_, outcome: &ApplyResult, _| {
+            applied.borrow_mut().push(outcome.clone())
+        })
+        .detach();
         cx.subscribe(&view, move |_, event: &SettingsEvent, _| {
             sink.borrow_mut().push(event.clone())
         })
@@ -131,13 +142,14 @@ fn open_configured(settings: UiSettings, base: Settings, section: SettingsSectio
         input,
         settings,
         events,
+        outcomes,
         cx,
     }
 }
 
 fn open(initial: Ui) -> (Opened, TempDir) {
     let dir = TempDir::new();
-    let opened = open_with(UiSettings::new(initial, dir.0.join("settings.toml")), None);
+    let opened = open_with(initial, dir.0.join("settings.toml"), None);
     (opened, dir)
 }
 
@@ -167,7 +179,7 @@ impl Opened {
             .iter()
             .filter_map(|event| match event {
                 SettingsEvent::Changed(ui) => Some(ui.clone()),
-                SettingsEvent::Close | SettingsEvent::ApplyRestart { .. } => None,
+                SettingsEvent::Close => None,
             })
             .collect()
     }
@@ -203,10 +215,7 @@ fn size_change_keeps_resolved_font_and_saves_configured_name() {
 #[test]
 fn choosing_display_focuses_font_without_clicking_input() {
     let dir = TempDir::new();
-    let mut opened = open_on_character(
-        UiSettings::new(ui("Gulim", 14), dir.0.join("settings.toml")),
-        None,
-    );
+    let mut opened = open_on_character(ui("Gulim", 14), dir.0.join("settings.toml"), None);
     assert!(!opened.shows("settings-font-apply"));
     opened.click("settings-section-화면");
     opened.cx.simulate_keystrokes("ctrl-a");
@@ -299,7 +308,7 @@ fn last_queued_value_is_saved_and_a_failed_save_keeps_the_applied_value() {
     let dir = TempDir::new();
     let path = dir.0.join("settings.toml");
     std::fs::write(&path, DEFAULT_SETTINGS_TOML).unwrap();
-    let opened = open_with(UiSettings::new(Ui::default(), path.clone()), None);
+    let opened = open_with(Ui::default(), path.clone(), None);
     let Opened { settings, cx, .. } = opened;
     settings.update(cx, |settings, cx| {
         for size in [15, 16, 17] {
@@ -424,7 +433,8 @@ fn capslock(was_on: bool, event: &ModifiersChangedEvent) -> LocalKey<'_> {
 fn inactive_window_ignores_the_hotkey_and_the_close_box_closes() {
     let dir = TempDir::new();
     let mut opened = open_with(
-        UiSettings::new(ui("Gulim", 14), dir.0.join("settings.toml")),
+        ui("Gulim", 14),
+        dir.0.join("settings.toml"),
         Some(Hotkey::parse("F2").unwrap()),
     );
     // A fresh test window is not the active OS window.
@@ -545,11 +555,7 @@ fn open_pending_on(source: &str, section: SettingsSection) -> (Opened, TempDir, 
 
 fn reopen_pending(path: &std::path::Path, section: SettingsSection) -> Opened {
     let base = Settings::parse(path, &std::fs::read_to_string(path).unwrap()).unwrap();
-    open_configured(
-        UiSettings::new(base.ui.clone(), path.to_owned()),
-        base,
-        section,
-    )
+    open_configured(UiSettings::new(base, path.to_owned(), |_| Ok(())), section)
 }
 
 fn record(opened: &mut Opened, field: &'static str, stroke: &str) {
@@ -729,10 +735,8 @@ fn apply_writes_only_changed_keys_and_emits_restart() {
         "# 설정 보존\n[timing]\ncopy_wait_ms = 110 # 대기\npaste_delay_ms = 100\n"
     );
     assert_eq!(
-        opened.events.borrow().as_slice(),
-        [SettingsEvent::ApplyRestart {
-            section: SettingsSection::Input
-        }]
+        opened.outcomes.borrow().as_slice(),
+        [ApplyResult::RestartStarted(SettingsSection::Input)]
     );
 }
 
@@ -752,31 +756,62 @@ fn apply_failure_shows_error_in_band_and_no_event() {
             .starts_with("설정 파일을 해석하지 못했습니다 (")
     }));
     assert!(opened.events.borrow().is_empty());
+    assert!(matches!(
+        opened.outcomes.borrow().as_slice(),
+        [ApplyResult::SaveFailed(_)]
+    ));
     assert_eq!(std::fs::read_to_string(path).unwrap(), "[broken");
 }
 
 #[test]
-fn restart_failure_shows_manual_restart_in_apply_band() {
-    let (mut opened, _dir, path) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Input);
+fn spawn_failure_rebases_editor_before_correction_and_retry() {
+    let dir = TempDir::new();
+    let path = dir.0.join("settings.toml");
+    let source = "[timing]\ncopy_wait_ms = 100 # kept\npaste_delay_ms = 100\n";
+    std::fs::write(&path, source).unwrap();
+    static ATTEMPTS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let mut opened = open_configured(
+        UiSettings::new(Settings::default(), path.clone(), |_| {
+            if ATTEMPTS.fetch_add(1, Ordering::Relaxed) == 0 {
+                Err(std::io::Error::other("spawn failed"))
+            } else {
+                Ok(())
+            }
+        }),
+        SettingsSection::Input,
+    );
     opened.click("settings-copy_wait_ms-plus");
     opened.click("settings-apply");
     opened.cx.run_until_parked();
-    let saved = std::fs::read_to_string(&path).unwrap();
-    assert_ne!(saved, DEFAULT_SETTINGS_TOML);
-    assert!(opened.shows("settings-apply-disabled"));
-    opened
-        .view
-        .update(opened.cx, |view, cx| view.restart_failed(cx));
-    opened.cx.run_until_parked();
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        "[timing]\ncopy_wait_ms = 110 # kept\npaste_delay_ms = 100\n"
+    );
+    assert!(opened.shows("settings-change-count:변경 0개"));
     assert!(opened.shows("settings-apply-error"));
-    assert!(opened.shows("settings-apply"));
+    assert!(opened.shows("settings-apply-disabled"));
     opened.view.read_with(opened.cx, |view, _| {
         assert_eq!(
             view.apply_save_error(),
             Some("저장했지만 다시 시작하지 못했습니다. 앱을 직접 다시 켜 주세요")
         );
     });
-    assert_eq!(std::fs::read_to_string(path).unwrap(), saved);
+    opened.click("settings-copy_wait_ms-minus");
+    opened.click("settings-paste_delay_ms-plus");
+    assert!(opened.shows("settings-change-count:변경 2개"));
+    opened.click("settings-apply");
+    opened.cx.run_until_parked();
+    assert_eq!(
+        std::fs::read_to_string(path).unwrap(),
+        "[timing]\ncopy_wait_ms = 100 # kept\npaste_delay_ms = 110\n"
+    );
+    assert_eq!(
+        opened.outcomes.borrow().as_slice(),
+        [
+            ApplyResult::RestartFailed,
+            ApplyResult::RestartStarted(SettingsSection::Input)
+        ]
+    );
 }
 
 #[test]
@@ -854,6 +889,9 @@ fn external_empty_executables_prevent_write_and_restart() {
     assert_eq!(std::fs::read_to_string(path).unwrap(), external);
     assert!(opened.shows("settings-apply-error"));
     assert!(opened.events.borrow().is_empty());
+    assert!(
+        matches!(opened.outcomes.borrow().as_slice(), [ApplyResult::SaveFailed(error)] if error == "실행 파일 이름이 하나 이상 있어야 합니다")
+    );
 }
 
 #[test]
@@ -877,4 +915,46 @@ fn recorded_alt_f4_consumes_repeats_until_fresh_press() {
             )
             .propagate
     }));
+}
+
+#[test]
+fn initial_missing_path_warns_without_an_edit() {
+    let (mut opened, _dir, _) = open_pending_on(
+        "[paths]\nlog_file = '?:/missing.log'\n",
+        SettingsSection::Advanced,
+    );
+    assert!(opened.shows("settings-log_file-warning"));
+    assert!(!opened.shows("settings-apply-band"));
+}
+
+#[test]
+fn field_and_recording_focus_commit_the_departing_input() {
+    use exile_core::settings::SettingKey;
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Input);
+    for (key, input_id, target) in [
+        (
+            SettingKey::CopyWaitMs,
+            "settings-copy_wait_ms",
+            "settings-paste_delay_ms",
+        ),
+        (
+            SettingKey::PasteDelayMs,
+            "settings-paste_delay_ms",
+            "settings-guide_next",
+        ),
+    ] {
+        opened.click(input_id);
+        let field = opened
+            .view
+            .read_with(opened.cx, |view, _| view.edit_input(key).unwrap().clone());
+        field.update_in(opened.cx, |input, window, cx| {
+            input.replace_and_mark_text_in_range(Some(0..3), "120", None, window, cx)
+        });
+        opened.click(target);
+        field.read_with(opened.cx, |input, _| {
+            assert_eq!(input.text(), "120");
+            assert!(!input.is_composing());
+        });
+    }
+    assert!(opened.shows("settings-change-count:변경 2개"));
 }

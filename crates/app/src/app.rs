@@ -43,7 +43,7 @@ use exile_platform::{
 };
 use gpui::{
     App, AppContext as _, AsyncApp, BackgroundExecutor, Context, Entity, Subscription, Task,
-    WeakEntity, WindowHandle,
+    WindowHandle,
 };
 
 use crate::{
@@ -70,7 +70,9 @@ use crate::{
     ui::gem_links::{GemLinksView, GemLinksWindow},
     ui::guide_select::{self, GuideSelect, GuideSelectEvent},
     ui::search_menu::{MENU_WIDTH, SearchMenu, SearchMenuEvent, rows_for, window_height},
-    ui::settings_window::{SettingsEvent, SettingsSection, SettingsWindow, UiSettings},
+    ui::settings_window::{
+        ApplyResult, SettingsEvent, SettingsSection, SettingsWindow, UiSettings,
+    },
     ui::toast::{ChoiceClick, NoticeWindows, PublishedNotice},
     ui::tree_view::{TreeOverlay, TreeTarget},
     ui::{DebugPanel, DebugState, GuidePanel, SessionModel, theme},
@@ -1193,10 +1195,7 @@ enum MenuInput {
     },
     /// 그 번호로 연 설정 창의 닫기(`✕`, 창의 자체 단축키, 창 닫기).
     SettingsClose(u64),
-    Restart {
-        view: WeakEntity<SettingsWindow>,
-        section: SettingsSection,
-    },
+    RestartStarted,
 }
 
 /// 설정 창을 실제로 열고 보이고 닫는 쪽. 앱에서는 GPUI 창과 `platform`의 설정 창 전용 함수다.
@@ -1313,18 +1312,12 @@ fn settings_events(
     tx: async_channel::Sender<MenuInput>,
     id: u64,
 ) -> impl FnMut(Entity<SettingsWindow>, &SettingsEvent, &mut App) + 'static {
-    move |view, event, cx| match event {
+    move |_, event, cx| match event {
         SettingsEvent::Changed(ui) => {
             settings.update(cx, |settings, cx| settings.apply(ui.clone(), cx));
         }
         SettingsEvent::Close => {
             let _ = tx.try_send(MenuInput::SettingsClose(id));
-        }
-        SettingsEvent::ApplyRestart { section } => {
-            let _ = tx.try_send(MenuInput::Restart {
-                view: view.downgrade(),
-                section: *section,
-            });
         }
     }
 }
@@ -1351,7 +1344,6 @@ struct SettingsWiring {
     model: Entity<SessionModel>,
     slots: Rc<RefCell<SlotOverlay>>,
     settings: Entity<UiSettings>,
-    base: Settings,
     tx: async_channel::Sender<MenuInput>,
 }
 
@@ -1377,7 +1369,6 @@ impl SettingsHost for NativeSettings<'_> {
                     wiring.settings.clone(),
                     wiring.model.clone(),
                     fonts,
-                    wiring.base.clone(),
                     section,
                     window,
                     cx,
@@ -1973,12 +1964,7 @@ async fn graceful_quit(cx: &mut AsyncApp, shutdown: Shutdown<'_>) {
     if let Some(task) = copy_task {
         task.await;
     }
-    let saving = settings_wiring
-        .settings
-        .update(cx, |settings, _| settings.take_saving());
-    if let Some(save) = saving {
-        save.await;
-    }
+    UiSettings::drain_saves(&settings_wiring.settings, cx).await;
     let queue = queue.borrow_mut().take();
     let app_generation = queue.as_ref().and_then(|queue| {
         model.update(cx, |model, _| {
@@ -2237,13 +2223,23 @@ fn start(
     let settings_wiring = SettingsWiring {
         model: model.clone(),
         slots: slots.clone(),
-        settings: cx.new(|_| UiSettings::new(settings.ui.clone(), dirs.settings_file.clone())),
-        base: settings.clone(),
+        settings: cx
+            .new(|_| UiSettings::new(settings.clone(), dirs.settings_file.clone(), restart::spawn)),
         tx: menu_tx.clone(),
     };
+    let restart_tx = menu_tx.clone();
+    let restart_subscription = cx.subscribe(
+        &settings_wiring.settings,
+        move |_, outcome: &ApplyResult, _| {
+            if matches!(outcome, ApplyResult::RestartStarted(_)) {
+                let _ = restart_tx.try_send(MenuInput::RestartStarted);
+            }
+        },
+    );
     cx.spawn(async move |cx| {
         // 구독과 저장 작업자의 수명은 앱 조정 작업에 묶는다.
         let _observer = observer;
+        let _restart_subscription = restart_subscription;
         let _guide_subscription = guide_subscription;
         let _debug_subscription = debug_subscription;
         let _menu_subscription = menu_subscription;
@@ -2669,17 +2665,8 @@ fn start(
                 ) else {
                     break;
                 };
-                if let MenuInput::Restart { view, section } = event {
-                    match restart::spawn(section) {
-                        // Only this loop spawns a replacement. Leaving it before the
-                        // first await also prevents another spawn during shutdown.
-                        Ok(()) => break 'running,
-                        Err(error) => {
-                            log::warn!("저장 후 앱을 다시 시작하지 못했습니다: {error}");
-                            let _ = view.update(cx, |view, cx| view.restart_failed(cx));
-                        }
-                    }
-                    continue;
+                if matches!(event, MenuInput::RestartStarted) {
+                    break 'running;
                 }
                 let mut host = NativeSettings {
                     cx,
@@ -4553,7 +4540,7 @@ mod tests {
 
     #[test]
     fn active_settings_closes_on_its_own_hotkey() {
-        use exile_core::{input::Action, settings::Ui};
+        use exile_core::input::Action;
         use gpui::{Modifiers, TestAppContext, VisualTestContext};
 
         use crate::ui::theme::Theme;
@@ -4624,9 +4611,9 @@ mod tests {
         // The window the door opens first (id 1); its close box and changes use the app's wiring.
         let dir = std::env::temp_dir().join(format!("settings-toggle-{}", std::process::id()));
         let settings_file = dir.join("settings.toml");
-        let ui_settings = app.new(|_| UiSettings::new(Ui::default(), settings_file.clone()));
         let mut base = Settings::default();
         base.hotkeys.toggle_settings = Some(exile_core::settings::Hotkey::parse("F2").unwrap());
+        let ui_settings = app.new(|_| UiSettings::new(base, settings_file.clone(), restart::spawn));
         let model_for_window = ui_settings.clone();
         let session_for_window = model.clone();
         let handle = app.add_window(move |window, cx| {
@@ -4634,7 +4621,6 @@ mod tests {
                 model_for_window,
                 session_for_window,
                 vec!["Gulim".into()],
-                base,
                 SettingsSection::Character,
                 window,
                 cx,

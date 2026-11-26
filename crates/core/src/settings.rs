@@ -880,30 +880,42 @@ fn edit_names_array(text: &str, old: &Array, new: &Array, out: &mut String) {
         slots.remove(slots.len() - 1);
     }
     let mut trailing = raw(old.trailing(), text);
-    let mut new_prefix = " ".to_owned();
+    let last = old.len().checked_sub(1).and_then(|i| old.get(i));
+    let last_suffix = last
+        .and_then(|v| v.decor().suffix())
+        .map_or("", |s| raw(s, text));
+    let mut retained_comment = "";
+    let mut comment_newline = "";
+    if let Some(removed) = old.get(new.len()) {
+        // 쉼표 뒤 같은 줄 주석은 다음 값의 prefix에 저장된다. 그 값을 잘라도
+        // 남은 마지막 이름의 주석과 닫는 괄호 앞 장식은 버리지 않는다.
+        let prefix = removed.decor().prefix().map_or("", |p| raw(p, text));
+        if let Some(lf) = prefix.find('\n') {
+            let line = prefix[..lf].trim_end_matches('\r');
+            if !new.is_empty() && line.contains('#') {
+                retained_comment = line;
+                comment_newline = &prefix[line.len()..=lf];
+            }
+        }
+        if !old.trailing_comma() && !last_suffix.is_empty() {
+            trailing = last_suffix;
+        }
+    }
+    let mut new_prefix = " ";
     if new.len() > old.len() {
-        let last = old.iter().last();
         let prefix = last
             .and_then(|v| v.decor().prefix())
-            .map(|p| raw(p, text))
-            .unwrap_or("");
-        let suffix = last
-            .and_then(|v| v.decor().suffix())
-            .map(|p| raw(p, text))
-            .unwrap_or("");
+            .map_or("", |p| raw(p, text));
         // 마지막 이름 뒤의 같은 줄 주석은 새 이름 앞으로, 닫는 줄은 계속 맨 뒤로 둔다.
         if !old.trailing_comma()
-            && !suffix.is_empty()
+            && !last_suffix.is_empty()
             && let Some(last) = slots.len().checked_sub(1)
         {
-            trailing = suffix;
+            trailing = last_suffix;
             slots.get_mut(last).unwrap().decor_mut().set_suffix("");
         }
-        if let Some((_, indent)) = prefix.rsplit_once('\n') {
-            let (_, newline) = adjacent_line_end(prefix, prefix.len());
-            new_prefix = format!("{newline}{indent}");
-        } else if old.is_empty() && !trailing.contains('\n') {
-            new_prefix.clear();
+        if let Some(lf) = prefix.rfind('\n') {
+            new_prefix = &prefix[lf - usize::from(prefix[..lf].ends_with('\r'))..];
         }
     }
     for (index, value) in new.iter().enumerate() {
@@ -927,8 +939,8 @@ fn edit_names_array(text: &str, old: &Array, new: &Array, out: &mut String) {
                     .decor_mut()
                     .set_prefix(format!("{line}{newline}{indent}"));
                 trailing = &trailing[lf + 1 - newline.len()..];
-            } else {
-                value.decor_mut().set_prefix(new_prefix.as_str());
+            } else if index != 0 {
+                value.decor_mut().set_prefix(new_prefix);
             }
             slots.push_formatted(value);
         }
@@ -954,6 +966,10 @@ fn edit_names_array(text: &str, old: &Array, new: &Array, out: &mut String) {
     }
     if slots.trailing_comma() && !slots.is_empty() {
         out.push(',');
+    }
+    out.push_str(retained_comment);
+    if !retained_comment.is_empty() && !trailing.starts_with(['\r', '\n']) {
+        out.push_str(comment_newline);
     }
     out.push_str(trailing);
     out.push(']');
@@ -1064,7 +1080,7 @@ pub fn save_settings(
     base: &Settings,
     pending: &Settings,
     resolve: impl Fn(&Hotkey) -> Result<ResolvedKey, String>,
-) -> Result<(), SettingsSaveError> {
+) -> Result<Settings, SettingsSaveError> {
     let (text, parsed) = prepare_save(path, &changed_edits(base, pending))?;
     if changed_values(base, pending).any(|(key, value)| key.value(&parsed) != value) {
         return Err(SettingsSaveError::Mismatch);
@@ -1072,7 +1088,7 @@ pub fn save_settings(
     check_game_executables(&parsed)?;
     build_tables(&parsed, resolve).map_err(SettingsSaveError::Binding)?;
     save_atomic_bytes(path, text.as_bytes())?;
-    Ok(())
+    Ok(parsed)
 }
 
 /// 주석이나 다른 설정을 보존하며 화면 설정 네 값만 원자적으로 저장한다.

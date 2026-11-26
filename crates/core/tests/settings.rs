@@ -937,3 +937,36 @@ fn change_count_includes_array_and_optional_key_without_toml_edits() {
     next.hotkeys.toggle_debug = Some(Hotkey::parse("F8").unwrap());
     assert_eq!(changed_count(&base, &next), 2);
 }
+
+#[test]
+fn replacing_and_truncating_names_keeps_retained_comment_and_array_footer() {
+    let dir = TestDir::new("exe-array-shrink");
+    let file = dir.file();
+    let before =
+        "[paths]\r\ngame_exe_names = [\r\n  'a.exe', # first\r\n  'b.exe',\r\n  # footer\r\n]\r\n";
+    fs::write(&file, before).unwrap();
+    let base = Settings::parse(&file, before).unwrap();
+    let mut next = base.clone();
+    next.paths.game_exe_names = vec!["renamed.exe".into()];
+    save_settings(&file, &base, &next, resolve).unwrap();
+    assert_eq!(
+        fs::read_to_string(file).unwrap(),
+        "[paths]\r\ngame_exe_names = [\r\n  \"renamed.exe\", # first\r\n  # footer\r\n]\r\n"
+    );
+}
+
+#[test]
+fn appending_without_trailing_comma_preserves_closing_line_and_inline_comment() {
+    let dir = TestDir::new("exe-array-no-comma");
+    let file = dir.file();
+    let before = "[paths]\ngame_exe_names = [\n\t'first.exe' # first\n]\n";
+    fs::write(&file, before).unwrap();
+    let base = Settings::parse(&file, before).unwrap();
+    let mut next = base.clone();
+    next.paths.game_exe_names.push("second.exe".into());
+    save_settings(&file, &base, &next, resolve).unwrap();
+    assert_eq!(
+        fs::read_to_string(file).unwrap(),
+        "[paths]\ngame_exe_names = [\n\t'first.exe', # first\n\t\"second.exe\"\n]\n"
+    );
+}

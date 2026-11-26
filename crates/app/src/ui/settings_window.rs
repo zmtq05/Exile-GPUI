@@ -5,13 +5,12 @@
 //! `[ui]`는 [`SettingsEvent::Changed`]로 즉시 적용하고 앱의 [`UiSettings`]에서 저장한다.
 //! `입력`·`고급`은 창에만 대기시키고 파일 저장에 성공해야 다시 시작을 요청한다.
 
-use std::{
-    path::PathBuf,
-    sync::{Arc, Mutex},
-};
+use futures::lock::Mutex;
+use std::{io, path::PathBuf, sync::Arc};
 
 use exile_core::settings::{
-    GUIDE_FADE_SECONDS_RANGE, Hotkey, KeyName, Modifiers as HotkeyModifiers, Settings, Ui, save_ui,
+    GUIDE_FADE_SECONDS_RANGE, Hotkey, KeyName, Modifiers as HotkeyModifiers, Settings, Ui,
+    save_settings, save_ui,
 };
 use gpui::{
     AsyncApp, Context, Entity, EventEmitter, FocusHandle, Focusable as _, Keystroke, Modifiers,
@@ -45,8 +44,14 @@ pub enum SettingsEvent {
     Changed(Ui),
     /// `✕`, 창의 자체 단축키, 창 닫기(Alt+F4)가 모두 이 하나로 온다.
     Close,
-    /// 대기 값을 저장했으므로 같은 항목을 열면서 다시 시작한다.
-    ApplyRestart { section: SettingsSection },
+}
+
+/// 앱 소유 저장 작업의 결과. 창을 닫아도 성공한 재시작은 조정 작업에 전달한다.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ApplyResult {
+    RestartStarted(SettingsSection),
+    RestartFailed,
+    SaveFailed(String),
 }
 
 /// 설정 창 왼쪽 항목 목록.
@@ -96,6 +101,11 @@ fn font_family_installed(name: &str) -> bool {
 /// 저장이 실패해도 적용한 값은 실행 중 그대로 둔다.
 pub struct UiSettings {
     ui: Ui,
+    base: Settings,
+    running_hotkey: Option<Hotkey>,
+    restart: fn(SettingsSection) -> io::Result<()>,
+    applying: bool,
+    apply_task: Option<Task<()>>,
     path: PathBuf,
     // `[ui]`와 다시 시작용 저장은 같은 파일의 읽기-변경-교체를 겹치지 않는다.
     file_write: Arc<Mutex<()>>,
@@ -138,10 +148,21 @@ impl SaveState {
     }
 }
 
+impl EventEmitter<ApplyResult> for UiSettings {}
+
 impl UiSettings {
-    pub fn new(ui: Ui, path: PathBuf) -> Self {
+    pub fn new(
+        base: Settings,
+        path: PathBuf,
+        restart: fn(SettingsSection) -> io::Result<()>,
+    ) -> Self {
         Self {
-            ui,
+            ui: base.ui.clone(),
+            running_hotkey: base.hotkeys.toggle_settings,
+            base,
+            restart,
+            applying: false,
+            apply_task: None,
             path,
             file_write: Arc::default(),
             queue: SaveState::default(),
@@ -177,9 +198,62 @@ impl UiSettings {
         cx.notify();
     }
 
-    /// 종료 때 마지막 값의 저장이 끝날 때까지 기다릴 작업.
-    pub fn take_saving(&mut self) -> Option<Task<()>> {
-        self.saving.take()
+    /// 창을 닫은 뒤 두 저장 경로의 마지막 결과까지 처리해야 종료할 수 있다.
+    pub(crate) async fn drain_saves(model: &Entity<Self>, cx: &mut AsyncApp) {
+        let saves = model.update(cx, |model, _| {
+            [model.saving.take(), model.apply_task.take()]
+        });
+        for save in saves.into_iter().flatten() {
+            save.await;
+        }
+    }
+
+    fn submit_apply(
+        &mut self,
+        pending: &Settings,
+        section: SettingsSection,
+        cx: &mut Context<Self>,
+    ) {
+        if self.applying {
+            return;
+        }
+        self.applying = true;
+        let (base, pending) = (self.base.clone(), pending.clone());
+        let (path, lock, restart) = (self.path.clone(), self.file_write.clone(), self.restart);
+        let write = cx.background_executor().spawn(async move {
+            let result = {
+                let _guard = lock.lock().await;
+                save_settings(&path, &base, &pending, exile_platform::keys::resolve)
+            };
+            match result {
+                Ok(saved) => {
+                    let outcome = match restart(section) {
+                        Ok(()) => ApplyResult::RestartStarted(section),
+                        Err(error) => {
+                            log::warn!("저장 후 앱을 다시 시작하지 못했습니다: {error}");
+                            ApplyResult::RestartFailed
+                        }
+                    };
+                    (Some(saved), outcome)
+                }
+                Err(error) => {
+                    log::warn!("설정을 저장하지 못했습니다: {error}");
+                    (None, ApplyResult::SaveFailed(error.to_string()))
+                }
+            }
+        });
+        self.apply_task = Some(cx.spawn(async move |model, cx| {
+            let (saved, outcome) = write.await;
+            let _ = model.update(cx, |model, cx| {
+                if let Some(saved) = saved {
+                    model.base = saved;
+                }
+                model.applying = matches!(outcome, ApplyResult::RestartStarted(_));
+                model.apply_task = None;
+                cx.emit(outcome);
+                cx.notify();
+            });
+        }));
     }
 
     async fn save_pending(this: WeakEntity<Self>, cx: &mut AsyncApp) {
@@ -196,7 +270,7 @@ impl UiSettings {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    let _write = file_write.lock().expect("설정 파일 저장 잠금");
+                    let _write = file_write.lock().await;
                     save_ui(&path, &ui).map_err(|error| error.to_string())
                 })
                 .await;
@@ -291,7 +365,7 @@ pub struct SettingsWindow {
     section: SettingsSection,
     font_list: UniformListScrollHandle,
     edits: SettingsEdits,
-    _subscriptions: [Subscription; 4],
+    _subscriptions: [Subscription; 5],
 }
 
 impl EventEmitter<SettingsEvent> for SettingsWindow {}
@@ -303,7 +377,6 @@ impl SettingsWindow {
         settings: Entity<UiSettings>,
         model: Entity<SessionModel>,
         fonts: Vec<String>,
-        base: Settings,
         section: SettingsSection,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -311,8 +384,9 @@ impl SettingsWindow {
         let ui = settings.read(cx).ui().clone();
         let character = cx.new(|cx| CharacterSettings::new(model, window, cx));
         let input = cx.new(|cx| TextInput::new(ui.font_family.clone(), cx));
-        let hotkey = base.hotkeys.toggle_settings;
-        let edits = SettingsEdits::new(base, cx);
+        let model = settings.read(cx);
+        let hotkey = model.running_hotkey;
+        let edits = SettingsEdits::new(model.base.clone(), model.applying, cx);
         let subscriptions = [
             cx.subscribe(&input, |this, _, event: &TextInputEvent, cx| match event {
                 TextInputEvent::Submit => this.apply_typed(cx),
@@ -323,6 +397,10 @@ impl SettingsWindow {
                 }
             }),
             cx.observe(&settings, |_, _, cx| cx.notify()),
+            cx.subscribe(&settings, |this, model, result: &ApplyResult, cx| {
+                this.edits.apply_finished(&model, result, cx);
+                cx.notify();
+            }),
             cx.observe_window_activation(window, |this, window, cx| {
                 if !window.is_window_active() && this.edits.cancel_recording() {
                     cx.notify();
@@ -803,5 +881,114 @@ impl Render for SettingsWindow {
                     .id("settings-close")
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::Close))),
             )
+    }
+}
+
+#[cfg(test)]
+mod apply_lifetime_tests {
+    use super::*;
+    use gpui::{TestAppContext, VisualTestContext};
+    use std::{
+        cell::Cell,
+        rc::Rc,
+        sync::atomic::{AtomicUsize, Ordering},
+    };
+
+    #[test]
+    fn closing_during_apply_restarts_once_and_quit_drains_the_writer() {
+        static STARTS: AtomicUsize = AtomicUsize::new(0);
+        for quit in [false, true] {
+            let before = STARTS.load(Ordering::Relaxed);
+            let path = std::env::temp_dir().join(format!(
+                "exile-apply-lifetime-{}-{quit}.toml",
+                std::process::id()
+            ));
+            let source = "[timing]\ncopy_wait_ms = 100\n";
+            std::fs::write(&path, source).unwrap();
+            let mut app = TestAppContext::single();
+            app.update(|cx| {
+                cx.set_global(Theme {
+                    font_family: "Malgun Gothic".into(),
+                    font_size: 14,
+                })
+            });
+            let settings = app.new(|_| {
+                UiSettings::new(Settings::default(), path.clone(), |_| {
+                    // 닫기 사례에서는 새 프로세스가 시작되지 않아 같은 앱에서 다시 창을 연다.
+                    if STARTS.fetch_add(1, Ordering::Relaxed) == 0 {
+                        Err(io::Error::other("spawn failed"))
+                    } else {
+                        Ok(())
+                    }
+                })
+            });
+            let lock = settings.read_with(&app, |s, _| s.file_write.clone());
+            let gate = lock.try_lock().unwrap();
+            let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
+            let pack = Arc::new(
+                exile_core::datapack::DataPack::load(&root.join("datapack-mini")).unwrap(),
+            );
+            let guide = exile_core::guide::read_guide_files(&exile_core::guide::guide_files_in(
+                &root.join("guide/valid"),
+            ))
+            .unwrap();
+            let bank = crate::slots::SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
+            let session = app.new(|_| SessionModel {
+                session: crate::session::Session::new(pack, guide, bank, &Settings::default())
+                    .unwrap(),
+                debug: Default::default(),
+                force_redraw: false,
+            });
+            let open_window = |window: &mut Window, cx: &mut Context<SettingsWindow>| {
+                SettingsWindow::new(
+                    settings.clone(),
+                    session.clone(),
+                    Vec::new(),
+                    SettingsSection::Input,
+                    window,
+                    cx,
+                )
+            };
+            let handle = app.add_window(open_window);
+            let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+            cx.run_until_parked();
+            for id in ["settings-copy_wait_ms-plus", "settings-apply"] {
+                let center = cx.debug_bounds(id).unwrap().center();
+                cx.simulate_click(center, Modifiers::default());
+            }
+            cx.update(|window, _| window.remove_window());
+            let drained = Rc::new(Cell::new(false));
+            if quit {
+                let model = settings.clone();
+                let drained = drained.clone();
+                app.update(|cx| {
+                    cx.spawn(async move |cx| {
+                        UiSettings::drain_saves(&model, cx).await;
+                        drained.set(true);
+                    })
+                    .detach()
+                });
+            }
+            app.run_until_parked();
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
+            assert!(!drained.get());
+            assert_eq!(STARTS.load(Ordering::Relaxed), before);
+            drop(gate);
+            app.run_until_parked();
+            assert_eq!(STARTS.load(Ordering::Relaxed), before + 1);
+            assert_eq!(drained.get(), quit);
+            assert_eq!(
+                std::fs::read_to_string(&path).unwrap(),
+                "[timing]\ncopy_wait_ms = 110\n"
+            );
+            if !quit {
+                let reopened = app.add_window(open_window);
+                let cx = VisualTestContext::from_window(*reopened, &app).into_mut();
+                cx.run_until_parked();
+                assert!(cx.debug_bounds("settings-copy_wait_ms-value:110").is_some());
+                assert!(cx.debug_bounds("settings-apply-band").is_none());
+            }
+            std::fs::remove_file(path).unwrap();
+        }
     }
 }

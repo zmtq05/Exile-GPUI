@@ -5,14 +5,14 @@ use std::{ops::RangeInclusive, path::Path};
 use exile_core::settings::{
     COPY_WAIT_MS_RANGE, FieldError, Hotkey, LONG_PRESS_MS_RANGE, LOOKAHEAD_STEPS_RANGE,
     PASTE_DELAY_MS_RANGE, SettingKey, Settings, TOLERANCE_RANGE, WHEEL_THROTTLE_MS_RANGE,
-    binding_label, save_settings,
+    binding_label,
 };
 use gpui::{
-    App, Context, Div, Entity, EntityInputHandler as _, SharedString, Subscription, Task, Window,
-    div, prelude::*,
+    App, Context, Div, Entity, EntityInputHandler as _, SharedString, Subscription, Window, div,
+    prelude::*,
 };
 
-use super::{ERROR_TEXT, SettingsEvent, SettingsWindow, TextInput};
+use super::{ApplyResult, ERROR_TEXT, SettingsWindow, TextInput, UiSettings};
 use crate::ui::{
     pending_settings::{PendingSettings, PendingValue},
     theme::{self, ButtonKind, Theme},
@@ -203,14 +203,12 @@ pub(super) struct SettingsEdits {
     detection: [EditInput; DETECTION.len()],
     changed: usize,
     recording: Option<Recording>,
-    request_token: u64,
-    saving: Option<Task<()>>,
-    restarting: bool,
+    saving: bool,
     save_error: Option<String>,
 }
 
 impl SettingsEdits {
-    pub(super) fn new(base: Settings, cx: &mut Context<SettingsWindow>) -> Self {
+    pub(super) fn new(base: Settings, saving: bool, cx: &mut Context<SettingsWindow>) -> Self {
         let paths =
             PATHS.map(|(key, _, _, _)| EditInput::new(key, path_text(&base, key), false, cx));
         let mut numbers = |field: NumberField| {
@@ -225,9 +223,7 @@ impl SettingsEdits {
             detection,
             changed: 0,
             recording: None,
-            request_token: 0,
-            saving: None,
-            restarting: false,
+            saving,
             save_error: None,
         };
         for (key, ..) in PATHS {
@@ -314,7 +310,27 @@ impl SettingsEdits {
     }
 
     fn is_saving(&self) -> bool {
-        self.saving.is_some()
+        self.saving
+    }
+
+    pub(super) fn apply_finished(
+        &mut self,
+        model: &Entity<UiSettings>,
+        result: &ApplyResult,
+        cx: &mut Context<SettingsWindow>,
+    ) {
+        self.saving = model.read(cx).applying;
+        if !matches!(result, ApplyResult::SaveFailed(_)) {
+            self.pending.set_base(&model.read(cx).base);
+            self.revert(cx);
+        }
+        self.save_error = match result {
+            ApplyResult::SaveFailed(error) => Some(error.clone()),
+            ApplyResult::RestartFailed => {
+                Some("저장했지만 다시 시작하지 못했습니다. 앱을 직접 다시 켜 주세요".into())
+            }
+            ApplyResult::RestartStarted(_) => None,
+        };
     }
 
     pub(super) fn recording_key(&self) -> Option<SettingKey> {
@@ -370,17 +386,9 @@ impl SettingsWindow {
         self.edits.save_error.as_deref()
     }
 
-    pub fn restart_failed(&mut self, cx: &mut Context<Self>) {
-        self.edits.restarting = false;
-        self.edits.save_error =
-            Some("저장했지만 다시 시작하지 못했습니다. 앱을 직접 다시 켜 주세요".into());
-        cx.notify();
-    }
-
     fn can_apply(&self, cx: &App) -> bool {
         self.edits.changed != 0
             && !self.edits.is_saving()
-            && !self.edits.restarting
             && !self.edits.pending.has_errors()
             && !self
                 .edits
@@ -398,38 +406,13 @@ impl SettingsWindow {
         if !self.can_apply(cx) {
             return;
         }
-        let settings = self.settings.read(cx);
-        let path = settings.path.clone();
-        let file_write = settings.file_write.clone();
-        let base = self.edits.pending.base().clone();
-        let pending = self.edits.pending.pending().clone();
-        let section = self.section;
-        self.edits.request_token += 1;
-        let token = self.edits.request_token;
+        self.edits.saving = true;
         self.edits.save_error = None;
         self.edits.cancel_recording();
         window.focus(&self.focus_handle, cx);
-        let write = cx.background_executor().spawn(async move {
-            let _write = file_write.lock().expect("설정 파일 저장 잠금");
-            save_settings(&path, &base, &pending, exile_platform::keys::resolve)
+        self.settings.update(cx, |settings, cx| {
+            settings.submit_apply(self.edits.pending.pending(), self.section, cx)
         });
-        self.edits.saving = Some(cx.spawn(async move |this, cx| {
-            let result = write.await;
-            let _ = this.update(cx, |this, cx| {
-                if this.edits.request_token != token {
-                    return;
-                }
-                this.edits.saving = None;
-                match result {
-                    Ok(()) => {
-                        this.edits.restarting = true;
-                        cx.emit(SettingsEvent::ApplyRestart { section });
-                    }
-                    Err(error) => this.edits.save_error = Some(error.to_string()),
-                }
-                cx.notify();
-            });
-        }));
         cx.notify();
     }
 

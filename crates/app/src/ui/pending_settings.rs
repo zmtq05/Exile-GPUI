@@ -154,6 +154,10 @@ impl PendingSettings {
             }));
     }
 
+    pub(super) fn set_base(&mut self, saved: &Settings) {
+        self.base.clone_from(saved);
+    }
+
     pub fn revert(&mut self) {
         self.errors.retain(|error| match error.key {
             Some(SettingKey::GameDir) => self.pending.paths.game_dir == self.base.paths.game_dir,
