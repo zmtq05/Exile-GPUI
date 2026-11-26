@@ -102,7 +102,8 @@ pub fn parse(clip: &str, pack: &DataPack) -> Option<ItemText> {
         None if unidentified || rarity == Rarity::Normal => Some(name),
         None => pack
             .base_by_ko(name)
-            .or_else(|| pack.longest_base_in(name))
+            .filter(|base| base.class == *class)
+            .or_else(|| pack.longest_base_in(name, class))
             .map(|base| base.ko.as_str()),
     };
     let map_reward = map_reward.map(|reward| {

@@ -167,7 +167,7 @@ fn format3_with_items(test: &str) -> Temp {
                     "armour": false, "evasion": false, "energy_shield": false
                 },
                 "leather": {
-                    "en": "Leather", "ko": "가죽", "class": "Ring",
+                    "en": "Leather", "ko": "가죽", "class": "Gloves",
                     "armour": false, "evasion": false, "energy_shield": false
                 },
                 "leather_ring": {
@@ -208,11 +208,18 @@ fn load_format2_without_items_is_empty() {
 fn longest_base_in_prefers_longer() {
     let t = format3_with_items("longest_base_in_prefers_longer");
     let pack = DataPack::load(&t.0).unwrap();
+    let ring = "Ring".into();
     assert_eq!(
-        pack.longest_base_in("강인한 가죽 링"),
+        pack.longest_base_in("강인한 가죽 링", &ring),
         Some(&pack.items.bases["leather_ring"])
     );
-    assert_eq!(pack.longest_base_in("견본"), None);
+    assert_eq!(pack.longest_base_in("견본", &ring), None);
+    // 다른 종류의 베이스는 후보가 아니다.
+    assert_eq!(pack.longest_base_in("강인한 가죽", &ring), None);
+    assert_eq!(
+        pack.longest_base_in("강인한 가죽", &"Gloves".into()),
+        Some(&pack.items.bases["leather"])
+    );
 }
 
 #[test]

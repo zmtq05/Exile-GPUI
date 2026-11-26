@@ -12,7 +12,7 @@ use super::names::Names;
 use super::rewards::QuestRewards;
 use super::tree_index::{Orbits, TreeIndex};
 use super::vendor::VendorRewards;
-use crate::ids::GemId;
+use crate::ids::{GemId, ItemClassId};
 use crate::patch::{PatchError, PatchVersion};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -200,13 +200,14 @@ impl DataPack {
         self.items.bases.get(self.base_id_by_ko.get(ko)?)
     }
 
-    pub fn longest_base_in(&self, name: &str) -> Option<&BaseEntry> {
-        let (_, id) = self
-            .base_id_by_ko
+    /// `name`에 들어 있는 `class` 종류의 베이스 가운데 한국어 이름이 가장 긴 것.
+    pub fn longest_base_in(&self, name: &str, class: &ItemClassId) -> Option<&BaseEntry> {
+        self.base_id_by_ko
             .iter()
             .filter(|(ko, _)| name.contains(ko.as_str()))
-            .max_by_key(|(ko, _)| ko.chars().count())?;
-        self.items.bases.get(id)
+            .filter_map(|(_, id)| self.items.bases.get(id))
+            .filter(|base| base.class == *class)
+            .max_by_key(|base| base.ko.chars().count())
     }
 
     pub fn unique_en(&self, ko: &str) -> Option<&str> {

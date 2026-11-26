@@ -53,6 +53,10 @@ fn pack_with_bases(test: &str) -> DataPack {
                 "Ring": {
                     "en": "Ring", "ko": "반지", "class": "Ring",
                     "armour": false, "evasion": false, "energy_shield": false
+                },
+                "Trinket": {
+                    "en": "Trinket", "ko": "장신구", "class": "Amulet",
+                    "armour": false, "evasion": false, "energy_shield": false
                 }
             },
             "uniques": []
@@ -282,6 +286,15 @@ fn magic_without_known_base_has_none() {
     let pack = pack_with_bases("unknown");
     let clip = "아이템 종류: 반지\n아이템 희귀도: 마법\n강인한 장신구\n--------";
     for_each_newline(clip, &pack, |item| assert!(item.base.is_none()));
+}
+
+#[test]
+fn magic_base_only_from_same_class() {
+    let pack = pack_with_bases("other_class");
+    for name in ["강인한 장신구", "장신구"] {
+        let clip = format!("아이템 종류: 반지\n아이템 희귀도: 마법\n{name}\n--------");
+        for_each_newline(&clip, &pack, |item| assert!(item.base.is_none(), "{name}"));
+    }
 }
 
 #[test]

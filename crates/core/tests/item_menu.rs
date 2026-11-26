@@ -63,6 +63,7 @@ fn fixture(version: u8) -> DataPack {
             ("MiscMapItem", "Inscribed Ultimatum", "새겨진 결전"),
             ("Amulet", "Lone Antler Talisman", "외뿔 부적"),
             ("AnimalCharm", "Lupine Charm", "늑대 부적"),
+            ("DivinationCard", "The Sigil", "부적"),
         ] {
             bases.insert(ko.to_owned(), json!({"class":class, "en":en, "ko":ko, "armour":class=="Gloves", "evasion":class=="Gloves", "energy_shield":false}));
         }
@@ -488,6 +489,21 @@ fn currency_gets_no_poedb() {
     assert_eq!(
         labels(&menu("화폐", "화폐", "화폐 파편", "")),
         ["wiki: currency splinter"]
+    );
+}
+#[test]
+fn name_inference_ignores_other_class_base() {
+    // 충돌로 버린 `곰 부적` 안에 점술 카드 베이스 `부적`이 들어 있다.
+    let m = menu("목걸이", "마법", "강인한 곰 부적", "");
+    assert_eq!(labels(&m), ["wiki: amulets", MODS, CRAFT]);
+    let urls: Vec<_> = m.entries.iter().flat_map(|e| &e.urls).collect();
+    assert_eq!(
+        urls,
+        [
+            "https://www.poewiki.net/wiki/Amulets",
+            "https://poedb.tw/kr/Amulets#ModifiersCalc",
+            "https://www.craftofexile.com/?game=poe1",
+        ]
     );
 }
 #[test]
