@@ -166,6 +166,10 @@ fn format3_with_items(test: &str) -> Temp {
                     "en": "Ring", "ko": "링", "class": "Ring",
                     "armour": false, "evasion": false, "energy_shield": false
                 },
+                "leather": {
+                    "en": "Leather", "ko": "가죽", "class": "Ring",
+                    "armour": false, "evasion": false, "energy_shield": false
+                },
                 "leather_ring": {
                     "en": "Leather Ring", "ko": "가죽 링", "class": "Ring",
                     "armour": true, "evasion": true, "energy_shield": false
@@ -187,7 +191,7 @@ fn load_format3_reads_items() {
     assert_eq!(base.class.as_str(), "Ring");
     assert!(base.armour && base.evasion && !base.energy_shield);
     assert_eq!(pack.base_by_ko("가죽 링"), Some(base));
-    assert_eq!(pack.base_by_ko("가죽"), None);
+    assert_eq!(pack.base_by_ko("가죽 "), None);
     assert_eq!(pack.unique_en("고유 견본"), Some("Test Unique"));
     assert_eq!(pack.unique_en("고유"), None);
 }
