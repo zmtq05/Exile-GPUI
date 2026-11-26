@@ -28,7 +28,7 @@ Exile-GPUI는 Path of Exile 1 한국(카카오) 클라이언트 위에 뜨는 Wi
 
 유지관리자는 빌드 도구를 돌리고 저장소의 가이드와 데이터 팩을 관리하는 사람이다. Windows 관리자 권한과는 다른 뜻이다.
 
-v1 이후 [Phase 6 통합 설정](2026-11-26-phase6-settings.md)을 구현했다. 설정 창의 `입력`에서는 단축키와 `[timing]`을, `고급`에서는 경로·진행·감지·디버그 값을 고치고 재시작으로 적용한다(§4). Context-menu의 poedb 버튼과 앱 내 가이드 편집기는 Phase 6의 별도 과제다.
+v1 이후 [Phase 6 통합 설정](2026-11-26-phase6-settings.md)과 [아이템 링크 메뉴](2026-11-26-phase6-context-menu.md)를 구현했다. 설정 창의 `입력`에서는 단축키와 `[timing]`을, `고급`에서는 경로·진행·감지·디버그 값을 고치고 재시작으로 적용한다(§4). 한국어 아이템 위에서는 poedb 등을 여는 링크 메뉴를 쓸 수 있다(§7.1). 앱 내 가이드 편집기는 Phase 6의 별도 과제다.
 
 ## The Problem
 
@@ -36,7 +36,7 @@ Exile-UI는 AHK로 만든 PoE 오버레이다. 사용자는 캠페인에서 Exil
 
 1.  **가이드가 진행되지 않는다.** 카카오 게임은 이벤트를 `logs\KakaoClient.txt`에 쓴다. Exile-UI는 `LatestClient.txt`가 있으면 그 파일을 읽는데, 카카오의 `LatestClient.txt`에는 시작 직후 4줄만 있다. 그래서 지역을 옮겨도 가이드가 넘어가지 않는다(브리프 R6).
 2.  **F3/F4 입력이 누락된다.** 마우스 클릭은 실패하지 않는다. 원본 코드를 읽어 찾은 원인 후보는 다섯 개다(재현은 하지 않았다, 브리프 R2). (1) 다시 그리는 동안 가이드 창 핸들이 아직 보이지 않는 새 창을 가리켜 단축키 조건이 거짓이 된다(`modules/leveling tracker.ahk:2012`, `:146`). (2) 길게 누르기 판정을 기다리는 동안 같은 키의 다음 누름이 버려진다(`:403-405`, `:467-469`). (3) 다시 그리기 중복 방지 가드가 키에 따른 다시 그리기를 건너뛴다(`:3164-3167`). (4) 페이드 기능이 켜져 있으면 숨은 창이라 단축키 조건이 거짓이 된다(`:591-600`, 기본값은 꺼짐). (5) 50ms마다 도는 주 루프가 `Critical`로 돌아 조건 검사가 `#IfTimeout`을 넘길 수 있다(`Exile UI.ahk:102`, `:811`).
-3.  **장비 위 poedb modifiers 버튼이 없다.** 한국어 클라이언트는 언어가 `unknown`으로 잡혀 omni-key가 아이템 위에서 멈추는 것으로 보인다(`modules/languages.ahk:14-15`, `modules/omni-key.ahk:45-49`). 사용자 증상과 같은 원인인지는 `[미검증]`. 이 기능은 Phase 6이다.
+3.  **장비 위 poedb modifiers 버튼이 없다.** 한국어 데이터가 있는 Exile-UI 16503판에서 언어는 `unknown`이 아니다. 영문 이름만 있는 베이스 DB에서 한국어 베이스의 종류를 찾지 못해 poedb 항목이 만들어지지 않고, Wiki·Craft of Exile 항목은 영어 클라이언트 전용이라 빈 메뉴가 사라진다. [아이템 링크 메뉴 설계 §1.1](2026-11-26-phase6-context-menu.md#11-원본이-한국어에서-동작하지-않은-이유정적-확인)의 정적 확인이며 게임 안 확인은 [미검증]이다.
 4.  **설정 화면 개선.** v1은 일반 설정 창에 `화면`·`캐릭터`만 두고 나머지는 텍스트로 고치는 방식이었다. [Phase 6 통합 설정](2026-11-26-phase6-settings.md)은 `입력`·`고급`에서 단축키·경로·`[timing]` 등 나머지 값을 고치고 재시작으로 적용하는 방식으로 구현했다(§4).
 
 1~3은 Exile-UI를 MIT 포크해 고쳐도 해결된다. 원작자가 코드 기여를 받지 않는 문제도 포크로 해결되므로 재작성의 근거는 아니다. 재작성의 실제 근거는 "직접 만들고 싶다"이며(D2), 이 문서는 이를 목표로 받아들인다. 재작성에서는 오버레이 창, 입력 훅, 화면 감지, 데이터 파이프라인까지 새로 만들어야 한다. 이 비용을 줄이려고 두 가지를 지킨다.
@@ -66,7 +66,7 @@ v1 = Phase 0~5. G1~G8은 브리프 성공 기준 1~8을 옮긴 것이고, G9~G11
     *   도식이 열려 있는 동안만 지정 키가 막힌다. 닫힘 이벤트를 처리한 뒤 다음 키 이벤트부터 기본 대응표를 쓴다. 이미 누름을 막은 키의 뗌은 계속 막는다(§6.1).
 *   **G7. 젬 획득 안내(성공 기준 7).** 고정 픽스처와 직업에 대해 획득 계획 대상 PoB 젬의 퀘스트 보상(게임 표)은 해당 단계 줄 끝에, 상인 판매(Wiki)는 막별 구매 안내와 획득함 팝업에 나온다(대상 정의는 §3.5, 구매는 §12). 데이터가 없는 대상 젬은 `획득처 미상`이다.
 *   **G8. PoB 가져오기(성공 기준 8).** 픽스처 목록(URL-safe base64, 패딩 유무, 공백 포함, 손상된 코드, 여러 스킬 세트와 트리 스펙, pobb.in 일반 링크와 사용자 링크, 없는 pobb.in 링크, 네트워크 끊김)을 모두 예상대로 해석하거나, 어디가 잘못됐는지 알려 주는 오류를 낸다.
-*   **G9. 데이터 팩 분리.** 실행 파일에 게임 데이터와 Wiki 데이터가 없다(젬 획득 계획의 제외 목록만 D21 예외, §0·§3.5). 데이터 팩의 패치 번호가 로그 `Web root`의 패치 번호와 다르면 경고한다. 상인 판매 데이터는 별도 파일과 CC BY-NC-SA 3.0 고지를 가진다(D20, D21). `pack`은 상인 판매 JSON과 고지가 둘 다 있고 출처·라이선스·시각이 서로 맞을 때만 둘을 함께 포장하며, 한쪽만 있거나 맞지 않으면 배포물을 만들지 않는다. 둘 다 없는 가이드 전용 팩은 허용한다(§2.3, 75번). UI 개편 이후 형식 2 팩은 게임 그림 PNG와 글꼴도 포함하며 모두 같은 패치의 게임 데이터에서 뽑는다. Wiki 판매 출처는 화면이 아니라 `vendor/LICENSE-vendor-data`와 README의 `데이터 출처` 절에 둔다(§2.4).
+*   **G9. 데이터 팩 분리.** 실행 파일에 게임 데이터와 Wiki 데이터가 없다(젬 획득 계획의 제외 목록만 D21 예외, §0·§3.5). 데이터 팩의 패치 번호가 로그 `Web root`의 패치 번호와 다르면 경고한다. 상인 판매 데이터는 별도 파일과 CC BY-NC-SA 3.0 고지를 가진다(D20, D21). `pack`은 상인 판매 JSON과 고지가 둘 다 있고 출처·라이선스·시각이 서로 맞을 때만 둘을 함께 포장하며, 한쪽만 있거나 맞지 않으면 배포물을 만들지 않는다. 둘 다 없는 가이드 전용 팩은 허용한다(§2.3, 75번). 데이터 팩의 게임 그림 PNG·글꼴·아이템 이름 및 종류는 같은 패치의 게임 데이터에서 뽑는다(§2.3). Wiki 판매 출처는 화면이 아니라 `vendor/LICENSE-vendor-data`와 README의 `데이터 출처` 절에 둔다(§2.4).
 *   **G10. 외부 편집 후 다시 읽기.** 가이드와 `search_strings.toml`을 외부 편집기로 고치면 프로그램이 다시 읽는다. 가이드는 데이터 팩 빌드 때와 같은 검사기를 쓴다. 가이드와 검색 목록 모두 오류가 나면 파일·줄 번호를 알리고 직전 정상 내용을 유지한다(§3.7).
 *   **G11. 슬롯.** 슬롯은 최대 9개다. 슬롯을 바꿔도 각 슬롯의 PoB, 조건(밴딧, 리그 시작, 도서관), 스킬 세트·트리 선택, 젬별 막 선택·Skip, 진행 위치, "획득함" 체크가 그대로 남는다. 요청 중 슬롯 선택·삭제·재가져오기가 다른 슬롯이나 새로 재사용한 번호를 덮어쓰지 않는다(§4). 슬롯 고르기·PoB 가져오기·삭제는 UI 개편 뒤 설정 창의 `캐릭터` 항목과 게임 중 가이드 선택 창에서 한다(61번).
 
@@ -82,7 +82,7 @@ v1 = Phase 0~5. G1~G8은 브리프 성공 기준 1~8을 옮긴 것이고, G9~G11
 *   **실행 파일에 게임 데이터나 Wiki 데이터를 넣는 것**(D21, 젬 획득 계획의 제외 목록만 예외, §0·§3.5).
 *   **Exile-UI 형식 호환과 Exile-UI 코드 수정**(D14). Exile-UI 언어 팩, 설정, 가이드 형식을 읽지 않는다.
 *   **Exile-UI와의 동시 실행.** 지원하지 않고 감지나 경고도 하지 않는다(D24). F3 초기화 되돌리기도 두지 않는다.
-*   **v1 이후 기능.** UI 개편에서 일반 설정 창의 `화면`·`캐릭터`를 만들었고, [Phase 6 통합 설정](2026-11-26-phase6-settings.md)에서 단축키·경로·`[timing]` 등을 편집하는 `입력`·`고급`을 더했다(§4). 이 항목의 변경을 실행 중에 적용하거나 외부에서 고친 `settings.toml`을 감시하지 않는다. Context-menu poedb 버튼과 앱 내 가이드 편집기는 별도 과제다.
+*   **v1 이후 기능.** UI 개편에서 일반 설정 창의 `화면`·`캐릭터`를 만들었고, [Phase 6 통합 설정](2026-11-26-phase6-settings.md)에서 단축키·경로·`[timing]` 등을 편집하는 `입력`·`고급`을 더했다(§4). 이 항목의 변경을 실행 중에 적용하거나 외부에서 고친 `settings.toml`을 감시하지 않는다. [아이템 링크 메뉴](2026-11-26-phase6-context-menu.md)도 v1 이후에 구현했으며, 앱 내 가이드 편집기는 별도 과제다.
 *   **게임 중 오버레이의 글자 입력.** PoB는 클립보드에서 읽고(D25), 가이드와 검색 목록은 외부 편집기로 고친다(D7, D23). 한 줄 한글 IME 입력 칸(예: `화면`의 글꼴 이름, `고급`의 경로)은 일반 설정 창에만 둔다(§10.2의 9, 61번). 게임 중 오버레이에는 글자 입력 칸이 없다. 화면 목록은 §10.1에 있다. 보정 화면은 사각형 끌기와 저장 버튼을 쓴다(§8).
 
 ## Open Questions
@@ -211,6 +211,7 @@ Q11·Q12·Q15에서 현재 계획이 허용되지 않거나 허용 여부를 확
 | 기본 글꼴과 글자 크기 | 기본은 게임 글꼴 `Spoqa Han Sans Neo`(데이터 팩 `fonts/`를 앱이 등록, 같은 이름이 설치되어 있으면 설치된 것을 씀)이고 팩에 없거나 등록에 실패하면 `Malgun Gothic`이다. `[ui] font_family`·`font_size`(8~48, 기본 14)를 설정 창에서 바꿔 바로 적용하고 저장한다. | 소유자, 2026-11-20. 설치 우선·대체는 빌더 결정 |
 | 가이드 자동 숨김 | 기본은 꺼짐이다. 켜면 마지막 보임 계기 뒤 지정 시간(1~60초, 기본 5초)이 지났을 때 표시만 즉시 숨기며 진행은 계속한다. 유지 조건 중에는 보이고 시간이 흐르지 않는다. `toggle_guide`로 닫은 상태가 우선한다(§3.8, §4). | 소유자, 2026-11-25. 유지 조건이 끝나면 시간을 새로 세는 것은 빌더 결정 |
 | 데이터 팩 형식 2 | `DATAPACK_FORMAT = 2`: `icons/`, `fonts/`, `gems.json`의 젬 색. 팩 로더는 형식 1과 2를 읽는다. 가이드 형식은 별개로 §3.1을 따른다. | 빌더 결정, 2026-11-20 |
+| 데이터 팩 형식 3 | `DATAPACK_FORMAT = 3`: `game/items.json`을 추가한다. 로더는 구형 팩의 아이템 표를 비워 읽는다(§2.3). | [아이템 링크 메뉴 설계 §7.3](2026-11-26-phase6-context-menu.md#73-데이터-팩-형식-3) |
 | 가이드 형식 2 | `GUIDE_FORMAT = 2`: 모든 가이드 아이콘은 관련 문구 바로 앞 `{@이름}`이다. 단계 `icons` 필드와 아이콘 추론을 없애고 형식 1 가이드는 거부한다(§3.1, §3.3). | 소유자 |
 | Wiki 판매 출처 표시 | 오버레이와 설정 창에서 빼고 데이터 팩의 `vendor/LICENSE-vendor-data`와 README `데이터 출처` 절에 둔다(§2.4). | 소유자, 2026-11-20 |
 | 구매·획득함 | 정규식 메뉴를 없애고 omni-key 길게로 구매 문자열을 바로 붙여넣은 뒤 획득함 팝업을 띄운다. 구매 대상은 고른 막이 표시 중인 막인 젬과, 표시 중인 막에 상인 후보가 있는 이월 젬이다. 1막은 빈 체크, 2막부터 모두 체크로 뜨며 체크가 곧 획득함 기록이다. 숫자 키 `1`~`9`로 바꾸고 훅이 가로챈다. 앞으로 지난 퀘스트 보상은 자동으로 획득함에 기록한다. | 소유자, 2026-11-20 |
@@ -220,7 +221,7 @@ Q11·Q12·Q15에서 현재 계획이 허용되지 않거나 허용 여부를 확
 | 디버그 패널 | 네 묶음 두 열 표, 제목·스크롤 없음, 최근 입력 20줄, 키 이름과 로컬 시각. 마지막 키 입력 시각과 재연결 횟수는 보이지 않는다. 순수 함수 `debug_sections`가 줄을 만든다. | 소유자, 2026-11-20 |
 | 창 여닫기 단축키 | `[hotkeys]`의 `toggle_guide`, `toggle_guide_select`, `toggle_settings`, `toggle_debug`. 기본값은 빈 문자열(끔)이며 소유자가 나중에 정한다. 기본 대응표의 공통 항목이라 게임 전경에서 누르면 게임에 넘기지 않고 토글한다. 활성 설정 창은 자체 키 처리로 같은 키에 닫힌다. 가이드 닫힘은 저장하지 않는다. | 소유자, 2026-11-20. 이름과 세부는 빌더 결정 |
 | Phase 5 계획 관문 유예 | UI 개편 소유자 게임 점검, 소유자 게임과 같은 패치의 완성 데이터 팩, 새 UI로 하는 Phase 2B 필수 6단계·Phase 3 필수 4단계 점검을 마치기 전에 Phase 5 계획을 쓰고 착수한다. 이 점검들은 실행 전까지 [미검증]이며 판정과 결과 문서는 점검 뒤 작성한다. 앞 단계의 판정을 대신하지 않는다. | 소유자 결정, 2026-11-25 |
-| 젬 링크 여는 조건(Phase 5) | Exile-UI처럼 젬 위에서 omni를 `omni_long_press_ms`(기본 200ms) 이상 누르고 있을 때만 젬 링크 안내를 연다. 이때 마을 길게의 구매 붙여넣기는 하지 않는다. 짧게 누르면 젬이어도 젬 링크 없이 화면 분기(트리 창 → Search-Strings)로 간다(원본은 이 경우 아무것도 하지 않는다). 연 뒤에는 omni를 놓아도 유지하고 다음 omni·전경 상실에 닫는다(64번). 그리기·젬 링크 세부에서 원본과 다르게 둔 것은 Phase 6 후보로 남긴다. | 소유자, 2026-11-26 |
+| 젬 링크 여는 조건(Phase 5) | Exile-UI처럼 젬 위에서 omni를 `omni_long_press_ms`(기본 200ms) 이상 누르고 있을 때만 젬 링크 안내를 연다. 이때 마을 길게의 구매 붙여넣기는 하지 않는다. 짧게 누르면 Phase 5에서는 화면 분기로 갔으나 Phase 6부터는 [아이템 링크 메뉴](2026-11-26-phase6-context-menu.md#71-omni-분기)로 간다. 젬 링크 안내는 omni를 놓아도 유지하고 다음 omni·전경 상실에 닫는다(64번). | 소유자, 2026-11-26. Phase 6 변경은 아이템 링크 메뉴 설계 |
 
 **브리프와 다르게 정한 것(소유자 확정, 2026-11-07)**
 
@@ -338,11 +339,13 @@ flowchart LR
 8.  `cargo run -p datapack-build -- --patch <패치> pack`으로 검사한 뒤 포장한다.
 9.  `cargo run -p datapack-build -- check --pack dist/exile-gpui-data-<패치>`와 같은 경로의 `replay`를 실행해 배포 폴더를 판정한다.
 
-**UI 개편 이후(형식 2 팩).** 2번 뒤에 `npm run --prefix tools/extract assets -- --patch <패치>`(같은 패치의 그림·글꼴 추출, 선택은 `tools/datapack/icons.toml`)를, 4번 뒤에 `cargo run -p datapack-build -- --patch <패치> assets`를 더 실행한다. Phase 5 전체 팩 순서는 `tables` → `assets` → `wiki` → `tree` → `pack`이다. `assets`가 실패하면 staging에 `.assets-incomplete` 표지가 남아 `pack`이 거절한다. 게임 패치 CDN은 지난 패치의 그림 번들을 내려 주지 않을 수 있다(3.29.3.5에서 404를 확인했다).
+**UI 개편 이후 에셋.** 2번 뒤에 `npm run --prefix tools/extract assets -- --patch <패치>`(같은 패치의 그림·글꼴 추출, 선택은 `tools/datapack/icons.toml`)를, 4번 뒤에 `cargo run -p datapack-build -- --patch <패치> assets`를 더 실행한다. 전체 팩(형식 3) 순서는 `tables` → `assets` → `wiki` → `tree` → `pack`이다. `assets`가 실패하면 staging에 `.assets-incomplete` 표지가 남아 `pack`이 거절한다. 게임 패치 CDN은 지난 패치의 그림 번들을 내려 주지 않을 수 있다(3.29.3.5에서 404를 확인했다).
 
 #### 2.2 추출할 표
 
 브리프 R4의 표 가운데 이 설계가 읽는 것만 뽑는다: `BaseItemTypes`, `SkillGems`, `WorldAreas`, `Quest`, `QuestRewards`, `QuestRewardOffers`, `NPCs`, `NPCTalk`, `Characters`, `Ascendancy`, `ItemClasses`, `ClientStrings`, `MonsterVarieties`. `GemTags`, `ClientStrings2`, `GemEffects`, `GrantedEffects`는 뽑지 않는다. 표시용 젬 색은 `SkillGems.GemColour`에서 읽으며 정규식 순서에는 쓰지 않는다(§12).
+
+아이템 링크용 `game/items.json`에는 `ArmourTypes`와 `Words`도 추출한다. `BaseItemTypes.ItemClassesKey`로 이미 추출하는 `ItemClasses`와 연결한다([아이템 링크 메뉴 설계 §8 확인 결과](2026-11-26-phase6-context-menu.md#확인-결과)).
 
 조사에서 실제로 본 행 수: `BaseItemTypes` 5,461, `SkillGems` 847, `WorldAreas` 1,935, `Quest` 212, `NPCs` 820, `ItemClasses` 103, `ClientStrings` 8,497([`research/korean_data_research.md:179-189`](../../research/korean_data_research.md)), `QuestRewards` 1,356, `QuestRewardOffers` 140, `NPCTalk` 3,994, `Characters` 7, `Ascendancy` 21([`research/gem_reward_tables.md:49-60`](../../research/gem_reward_tables.md)).
 
@@ -365,6 +368,7 @@ datapack/
     names.json            표별 { Id: { en, ko, 필요한 열 } }
     quest_rewards.json
     gems.json
+    items.json           베이스의 영·한 이름·종류·방어 속성, 고유 아이템의 영·한 이름
     regex_ko.json         선택. 한국어로 검색할 젬 Id 배열
   icons/
     quest.png, quest_item.png, … crafting.png   종류별 게임 그림 PNG 10개
@@ -389,7 +393,7 @@ datapack/
 
 ```json
 {
-  "format_version": 2,
+  "format_version": 3,
   "patch": "3.29.3.4",
   "tool_version": "datapack-build <버전> (<저장소 커밋>)",
   "extractor": "pathofexile-dat@16.0.1",
@@ -398,14 +402,15 @@ datapack/
   "wiki_fetched_at": "<RFC 3339 시각>",
   "tree_tags": ["3.30.0", "3.29.1"],
   "guide_source": { "exile_leveling": "<커밋>", "repo": "<커밋>" },
-  "files": { "game/names.json": "sha256:<hex>" }
+  "files": { "game/names.json": "sha256:<hex>", "game/items.json": "sha256:<hex>" }
 }
 ```
 
 *   `files`에는 `meta.json` 자체를 제외한 팩 파일 목록과 SHA-256 해시가 들어간다. 배포 산출물 대조와 `pack` 시험에 쓰며, 프로그램 시작이나 `datapack-build check`에서 해시를 검사하지 않는다. JSON/TOML 읽기 오류는 해시 검사와 별개이고, 서명이 없는 해시는 의도적 변경을 막지 못한다. 가이드 사용자 사본의 원본 변경 알림(§3.7)은 `files`를 쓰지 않고 팩의 가이드 파일 바이트에서 SHA-256을 직접 계산해 `base_hash`와 비교한다.
 *   `wiki_fetched_at`은 vendor 자료가 있으면 vendor JSON의 `fetched_at`과 같고 없으면 `null`이다. `files`에는 vendor 두 파일과 `game/regex_ko.json`(있을 때)도 들어간다.
 *   `format_version`이 실행 파일이 아는 것보다 새로우면 데이터 팩을 읽지 않고 알린다. 상태 JSON과 같은 규칙이다(§4).
-*   **형식 2(UI 개편).** 팩 로더는 `DATAPACK_FORMAT` 1과 2를 읽는다. 가이드 형식은 별개이며 2만 읽는다(§3.1). 형식 2 배포 팩에는 `icons/`의 종류별 PNG 10개와 `dir_0.png`~`dir_7.png`, `fonts/spoqahansansneo-regular-poe.ttf`가 필요하다. 방향 PNG는 빌드 도구가 45도씩 미리 돌린 것이며, 변환 가이드의 방향 글자는 별도로 렌더링한다(§3.6). 처치 그림은 임시이고, 에셋은 같은 패치에서 뽑는다.
+*   **형식 3(아이템 링크 메뉴).** `game/items.json`을 필수로 읽고, 포장할 때 `meta.json`의 `files`에도 목록과 해시를 넣는다. 형식 2도 읽되 아이템 표는 비운다. 기존 형식 1 읽기도 유지된다. 가이드 형식은 별개이며 2만 읽는다(§3.1).
+*   **형식 2부터의 에셋(UI 개편).** 배포 팩에는 `icons/`의 종류별 PNG 10개와 `dir_0.png`~`dir_7.png`, `fonts/spoqahansansneo-regular-poe.ttf`가 필요하다. 방향 PNG는 빌드 도구가 45도씩 미리 돌린 것이며, 변환 가이드의 방향 글자는 별도로 렌더링한다(§3.6). 처치 그림은 임시이고, 에셋은 같은 패치에서 뽑는다.
 
 **`game/names.json` 스키마**
 
@@ -449,7 +454,13 @@ datapack/
 { "<BaseItemTypes Id>": { "support": false, "vaal": false, "required_level": 1, "color": "int" } }
 ```
 
-`support`·`vaal`은 불리언, `required_level`은 요구 레벨이다. `color`는 `SkillGems.GemColour`에서 `"str"`·`"dex"`·`"int"`·`"white"`(1~4 순서)로 변환한다. 로더는 생략된 색을 `"white"`로 읽지만 형식 2를 포장할 때는 `pack`이 모든 젬에 색을 요구한다.
+`support`·`vaal`은 불리언, `required_level`은 요구 레벨이다. `color`는 `SkillGems.GemColour`에서 `"str"`·`"dex"`·`"int"`·`"white"`(1~4 순서)로 변환한다. 로더는 생략된 색을 `"white"`로 읽지만 현재 팩을 포장할 때는 `pack`이 모든 젬에 색을 요구한다.
+
+**`game/items.json`**
+
+*   `bases`: `BaseItemTypes.Id` → `{ en, ko, class, armour, evasion, energy_shield }`. `class`는 `ItemClasses.Id`이고, 세 방어 속성은 `ArmourTypes`의 해당 최솟값이 0보다 크면 각각 참이다.
+*   `uniques`: 고유 아이템의 `{ en, ko }` 목록이다. `Words`의 `Wordlist = 6`에서 영어 `Text`와 한국어 `Text2`를 맞춘다.
+*   빌더는 같은 한국어 이름이 서로 다른 영어 이름을 가리키면 그 매핑을 넣지 않는다([아이템 링크 메뉴 설계 §7.3](2026-11-26-phase6-context-menu.md#73-데이터-팩-형식-3)).
 
 **`game/regex_ko.json`(선택)**
 
@@ -510,7 +521,7 @@ datapack/
 #### 3.1 파일과 스키마
 
 *   막마다 TOML 파일 하나(`act-N.toml`)를 둔다. 파일 맨 위 `[meta]`에는 `format_version`, `act`, `datapack_min`(가이드가 요구하는 최소 데이터 팩의 리그 버전 `x.y`)을 적는다.
-*   가이드 형식은 `GUIDE_FORMAT = 2`다. `text`와 `sub`에서만 아이콘을 지정하며 단계 `icons` 필드는 없다. 형식 1은 거부한다. 사용자 사본이라면 `guide reset <막|all>`로 백업하고 형식 2 데이터 팩 가이드로 돌아간다(§3.7).
+*   가이드 형식은 `GUIDE_FORMAT = 2`다. `text`와 `sub`에서만 아이콘을 지정하며 단계 `icons` 필드는 없다. 형식 1은 거부한다. 사용자 사본이라면 `guide reset <막|all>`로 백업하고 데이터 팩의 기본 가이드로 돌아간다(§3.7).
 *   구간은 `[[section]]`, 단계는 `[[section.step]]`이다. 구간은 exile-leveling의 `#section`에서 온다. 파일 순서가 곧 가이드 순서다.
 *   알 수 없는 필드는 오류다.
 *   빌드 도구와 앱은 데이터 팩의 `meta.patch`에서 `x.y`를 읽어 `datapack_min`과 비교한다. 낮으면 요구 버전과 현재 버전을 가이드 검사 오류로 알린다. 시작 때는 GUI 시작을 중단하고, 실행 중 다시 읽기에서는 이전 정상 가이드를 유지한다(§3.7).
@@ -909,8 +920,8 @@ stateDiagram-v2
 | 2, 3 | 캡처 → 보정된 Search-Strings 창을 파일 순서대로 비교 → 첫 일치 창의 목록(항목이 하나면 바로 붙여넣기). 일치가 없으면 아무것도 붙여넣지 않고 "감지 실패" 알림과 직접 고르는 목록을 띄운다. |
 | 4 | 마지막 로그 지역이 마을, 은신처, `1_3_17_1`이면 `omni_long_press_ms`(기본 200ms) 판정: 199ms 뗌은 짧게(Phase 2 흐름), 200ms 도달은 길게(Phase 4 당시에는 상인 정규식 메뉴, UI 개편 뒤에는 메뉴 없이 구매 문자열 바로 붙여넣기와 획득함 팝업, §12). 그 밖의 지역이나 지역 없음은 누르는 즉시 Phase 2 흐름이며 늦은 길게가 없다. 범용 목록 키는 항상 즉시이고 휠 중 omni는 모드 종료만 한다. |
 | UI 개편 | omni-key 지역 판정이 `1_1_1`(황혼의 해안)이면 감지·검색 대신 가이드 선택 창을 열거나 닫는다. 아직 로그 지역을 관측하지 않았다면 슬롯의 저장 지역을 쓴다. 해안은 즉시형(`OmniProfile::Immediate`)이다. Phase 5부터 해안에서도 아이템·트리 확인이 먼저이고, 둘 다 해당하지 않을 때 가이드 선택으로 간다. 이미 열린 가이드 선택 창에서는 omni-key가 닫기만 한다. |
-| 5 | `Immediate`의 `Press` 또는 `ShortLong`의 `Pending`(누름)에서 Ctrl+C 복사와 화면 감지를 동시에 시작한다. 한국어 아이템 글에서 젬을 찾고 `omni_long_press_ms` 이상 눌렀을 때만 젬 링크를 열며 구매하지 않는다. 짧게 누르면 젬 위에서도 젬 링크 없이 화면 분기로 간다. 화면 분기는 트리 창 → 마을·은신처·도서관의 길게(구매) → Search-Strings 순서다. 해안에서는 마지막 Search-Strings 대신 가이드 선택으로 간다. 한 누름에서 분기 결과는 하나만 확정하며 Ctrl+C와 붙여넣기는 각각 최대 한 번이다. |
-| 6 | 아이템 분기에 Context-menu poedb 버튼을 더한다(R10). |
+| 5 | `Immediate`의 `Press` 또는 `ShortLong`의 `Pending`(누름)에서 Ctrl+C 복사와 화면 감지를 동시에 시작한다. 한국어 아이템 글에서 젬을 찾고 `omni_long_press_ms` 이상 눌렀을 때만 젬 링크를 열며 구매하지 않는다. v1에서는 젬을 짧게 누르면 화면 분기로 갔으나 Phase 6부터는 [아이템 링크 메뉴 설계 §7.1](2026-11-26-phase6-context-menu.md#71-omni-분기)을 따른다. 화면 분기는 트리 창 → 마을·은신처·도서관의 길게(구매) → Search-Strings 순서다. 해안에서는 마지막 Search-Strings 대신 가이드 선택으로 간다. 한 누름에서 분기 결과는 하나만 확정하며 Ctrl+C와 붙여넣기는 각각 최대 한 번이다. |
+| 6 | [아이템 링크 메뉴 설계 §7.1](2026-11-26-phase6-context-menu.md#71-omni-분기): 복사한 글이 아이템이면 화면 감지 결과를 버린다. 젬 위에서 길게 누르면 젬 링크, 짧게 누르면 아이템 링크 메뉴로 간다. 그 밖의 아이템은 누름 길이를 기다리지 않고 메뉴를 판정한다. 항목이 없으면 아무것도 하지 않는다. 복사가 비었거나 아이템 글이 아니면 기존 화면 분기로 간다. |
 
 *   **범용 목록 키**(Phase 2부터, `[hotkeys] universal`): 캡처와 감지 없이 `universal` 목록을 띄운다(항목이 하나면 바로 붙여넣기). omni-key의 분기와 따로 동작하고, 누르는 즉시 판정한다. `universal` 목록이 없거나 항목이 비었으면 아무것도 붙여넣지 않고 알린다. 상인 창처럼 화면으로 구별할 필요가 없는 문자열을 위한 길이다.
 *   분기 순서는 원본과 같다. 아이템이 먼저이고, 화면 확인은 트리 창부터 한다(`modules/omni-key.ahk:1-115`, `:118-217`).
@@ -945,7 +956,7 @@ Search-Strings와 상인 정규식은 Ctrl+F → Delete → Ctrl+V 순서로 보
 
 *   구분선 `--------`으로 나뉜 첫 덩어리에서 `ClientStrings.ItemDisplayStringClass`와 `ItemDisplayStringRarity`의 한국어 값에 `": "`를 붙인 라벨을 찾는다. 종류 이름은 `ItemClasses`의 한국어 이름으로 맞추고, 아이템 이름은 희귀도 바로 다음 줄에서 읽는다.
 *   젬 종류이면 젬 이름을 한국어로 맞춰 `GemId`를 고른다(여럿이면 §2.3 표의 순서로 고름). 슬롯 PoB에서 선택한 스킬 세트의 활성 묶음 중 그 젬이 든 묶음을 보인다(64번). 젬 링크 안내는 원본 동작을 참고한다([`research/repo_exile_ui_harvest.md:153`](../../research/repo_exile_ui_harvest.md)).
-*   비영어 클라이언트에서 원본이 두 번째 Ctrl+C를 보내는 동작(`modules/item-checker.ahk:164-185`)은 Phase 6에서 확인한다(R10).
+*   비영어 클라이언트에 두 번째 Ctrl+C를 보내던 동작은 원본 16503판에서 꺼져 있다([아이템 링크 메뉴 설계 §1.1](2026-11-26-phase6-context-menu.md#11-원본이-한국어에서-동작하지-않은-이유정적-확인)). 여기서도 한 누름에 Ctrl+C는 최대 한 번이다. 확장한 아이템 글 해석은 [같은 설계 §7.2](2026-11-26-phase6-context-menu.md#72-아이템-글-해석-확장coreitem_text)를 따른다.
 
 ### 8. 화면 감지와 캡처
 
@@ -1110,8 +1121,9 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
 | UI 개편(Phase 4와 5 사이) | 젬 색(`GemColor`), 가이드 형식 2(글 속 `{@이름}`), 페이지 8줄 검사(`PageTooLong`), 맥락별 보정(`calibration.json` 형식 2), `[ui]`·네 창 단축키 설정과 `tree_selection` | 설정 창 전용 활성화(`show_settings_window`), 글꼴 설치 판정(`family_installed`), 네 창 단축키·획득함 숫자 가로채기, 키 이름과 로컬 시각 | 공통 테마, 게임 아이콘, 가이드 높이 맞춤, 짧은/선택 알림, 획득함 팝업, 설정 창(`캐릭터`·`화면`, 한 줄 한글 IME 입력), 가이드 선택 창, 검색 목록과 대상 우선 보정 화면, 디버그 네 묶음과 줄 모델 | `assets`(그림·글꼴 추출과 PNG 생성), 데이터 팩 형식 2 |
 | 5 | 트리 집합과 위치, 아이템 글 해석 | Ctrl+C 복사 | 트리 도식, 젬 링크 안내 | 트리 데이터 |
 | 6(v1 이후) | 설정 범위·단축키 검사, 바꾼 값만 병합·저장 | 옛 프로세스 종료 대기 | [통합 설정](2026-11-26-phase6-settings.md): `입력`·`고급`, 키 기록, 대기 변경, 재시작 | 없음 |
+| 6(v1 이후) | 아이템 글 해석 확장, 링크 항목·주소 판정 | `open_url`, 메뉴 밖 클릭·`Esc` 관찰 | [아이템 링크 메뉴](2026-11-26-phase6-context-menu.md): 아이템 우선 omni 분기, 비활성 메뉴 창·링크 열기 | 데이터 팩 형식 3, `game/items.json` |
 
-Context-menu poedb 버튼(주소 만들기, 두 번째 Ctrl+C 확인)과 앱 내 가이드 편집기(`text_area.rs`)는 같은 Phase 6의 별도 과제이며 통합 설정에는 포함하지 않는다.
+앱 내 가이드 편집기(`text_area.rs`)는 같은 Phase 6의 별도 과제이며 통합 설정과 아이템 링크 메뉴에는 포함하지 않는다.
 
 **Exile-UI와 다르게 둔 v1 동작(Phase 6 후보)**
 
@@ -1304,7 +1316,7 @@ Context-menu poedb 버튼(주소 만들기, 두 번째 Ctrl+C 확인)과 앱 내
 | R7 상인 정규식 | §12, §11 P0-6 |
 | R8 PoB 임포트와 트리 도식 | §9 |
 | R9 omni-key, 클립보드, 키 보내기 | §7 |
-| R10 Context-menu poedb 버튼 | Phase 6(v1 밖) |
+| R10 Context-menu poedb 버튼 | [Phase 6 아이템 링크 메뉴 설계 §7](2026-11-26-phase6-context-menu.md#7-결정-사항), §7.1·§7.4 |
 | R11 설정, 상태, 시험 | §4, Verification Plan |
 
 **이 설계 단계에서 새로 생긴 위험**
@@ -1339,6 +1351,7 @@ Context-menu poedb 버튼(주소 만들기, 두 번째 Ctrl+C 확인)과 앱 내
 | UI 개편 | 57, 58, 59, 61, 63, 4, 10, 13, 14, 16, 18, 20, 21, 27, 35, 38, 50~53, 55, 66, 72, 75, 78, 84, 87(UI 개편 몫), 8·12·30·88(2026-11-25 추가분) | [개편 설계 §7](2026-11-20-ui-redesign.md#7-끝내는-조건). [자동 검사 기록](../ingame-checklist.md#자동-검사)의 `48ebd35` 실행에서 build·clippy·fmt는 종료 0, workspace test는 종료 101이었다. 이 기록은 후속 커밋의 판정이 아니다. 3.30.0.4 `tables`의 빈 한국어 이름 실패 원인은 `6e5355e`에서 바꿨다(§2.2). 소유자 게임과 같은 패치의 완성 팩, 새 UI 게임 점검, Phase 2B 필수 6단계와 Phase 3 필수 4단계는 [미검증]이다. 원래는 그 전에 Phase 5를 계획하지 않기로 했으나 소유자 결정(2026-11-25)으로 관문을 유예하고 Phase 5 계획을 먼저 쓴다(§0). |
 | 5 | 28, 30(`tree`), 31·32(Phase 5 몫), 38, 42, 43, 51, 55, 64, 71, 75 | 성공 기준 6. [Phase 5 자동 검사](../ingame-checklist.md#phase-5-자동-검사)에 명령별 결과를, 같은 점검표의 에이전트 대조와 소유자 게임 점검에는 각각 별도 근거를 기록한다. |
 | 6(v1 이후, 통합 설정) | [Phase 6 설계 §7](2026-11-26-phase6-settings.md#7-결정-사항)의 설정 검사·저장, 프로세스 대기, `입력`·`고급`과 재시작 | [Phase 6 설계 §9 검증](2026-11-26-phase6-settings.md#9-검증). [Phase 6: 통합 설정 점검표](../ingame-checklist.md#phase-6-통합-설정)에 자동 검사와 소유자 게임 점검을 따로 기록한다. 소유자 점검은 [미검증]이다. |
+| 6(v1 이후, 아이템 링크 메뉴) | [아이템 링크 메뉴 설계 §7](2026-11-26-phase6-context-menu.md#7-결정-사항)의 아이템 해석·데이터 팩·omni 분기·메뉴 창 | [설계 §9 검증](2026-11-26-phase6-context-menu.md#9-검증). [Phase 6: 아이템 링크 메뉴 점검표](../ingame-checklist.md#phase-6-아이템-링크-메뉴)에 자동 검사와 소유자 게임 점검을 따로 기록한다. 소유자 점검은 [미검증]이다. |
 
 **판정 구분.** 2026-11-17에는 소유자가 Phase 2B·3 게임 판정을 유예하고 Phase 4에 착수하도록 승인했다. 소유자 결정(2026-11-20)으로 Phase 2B는 [필수 6단계](../ingame-checklist.md#필수-점검-phase-2b), Phase 3은 [필수 4단계](../ingame-checklist.md#필수-점검-phase-3)만 통과하면 판정할 수 있으며 소유자가 Phase 5 계획 전에 실행한다. 선택 점검이 [미검증]이어도 판정을 막지 않는다. 게임 점검은 실행 전까지 [미검증]이며 `docs/phase2-results.md`·`docs/phase3-results.md`는 점검 뒤 작성한다. 1~10막 전체 용어·말투(G5)는 별도 소유자 확인 대기이며 2B 저장 화면 픽스처(계획 Task 5)는 게임 점검이 아니므로 유예를 유지한다.
 
@@ -1937,7 +1950,7 @@ Context-menu poedb 버튼(주소 만들기, 두 번째 Ctrl+C 확인)과 앱 내
 *   **Unit/Integration Tests**: `cargo test -p exile-core`(Windows와 Linux), `cargo test -p datapack-build`. 시험 목록은 31번과 76번이다.
 *   **Static Analysis & Linting**: `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`.
 *   **Test Coverage Requirement**: 줄 비율 목표는 두지 않는다. 게임 없는 시험은 31번을 따르며 저장 화면 비교는 유예다. pobb.in의 실제 404·연결 실패는 62번의 선택 점검이며 Phase 4 필수 판정에 넣지 않는다.
-*   **데이터 팩**: §2.1의 유지관리자 순서를 따른다. 상인 자료를 포함한 형식 2 팩은 Rust 쪽에서 `tables` → `assets` → `wiki` → `pack` 순서이며, 배포 폴더를 `check`·`replay`로 검사한다. Wiki 판정은 70번을 따른다.
+*   **데이터 팩**: §2.1의 유지관리자 순서를 따른다. 상인·트리 자료를 포함한 형식 3 팩은 Rust 쪽에서 `tables` → `assets` → `wiki` → `tree` → `pack` 순서이며, 배포 폴더를 `check`·`replay`로 검사한다. Wiki 판정은 70번을 따른다.
 *   **오프라인 재생(성공 기준 1)**: `cargo run -p datapack-build -- replay --pack <데이터 팩 폴더>`가 16개 조합 × 세 변형에서 실패 0으로 끝난다.
 *   **Phase 0**: `cargo run -p exile-platform --example hook_check`, `cargo run -p exile-app --example overlay_check`, PresentMon 측정 결과는 [Phase 0 결과](../phase0-results.md)에 있다. **Phase 2 시작 이력(P0-3)**: 당시 `capture_compare` 비교 결과도 같은 파일에 있으며, 예제는 WGC 채택 뒤 제거했다.
 *   **E2E(게임 안)**: 각 Phase의 성공 기준과 추가 목표 G9~G11의 해당 항목은 진행 순서의 종료 조건과 `docs/ingame-checklist.md`를 따른다. 게임 안 점검은 소유자 보고로 기록하며, G9의 팩 파일·라이선스 대조와 자동 검사는 게임 판정과 구분한다. F4 50회 시험은 게임 로그 읽기를 멈추고, 입력 기록의 누름 수와 진행 이동 수가 같은지 강제 다시 그리기 켬/끔에서 각각 확인한다. 각 누름은 100ms 미만이고 누름 시작 간격은 150~250ms다. 실제 캠페인 시험은 가이드를 따라 진행할 때 자동 진행 실패로 손으로 옮긴 횟수가 막당 1회 이하여야 한다. 1~10막 진행 중 수동 이동 횟수, Search-Strings 감지와 클립보드 복원, 상인 정규식 강조, 트리 도식 노드와 150% 배치, 키 막기와 풀림을 확인한다.
