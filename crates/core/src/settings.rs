@@ -1,6 +1,6 @@
 use std::{
     cmp::Reverse,
-    fmt::Write as _,
+    fmt::{self, Write as _},
     fs, io,
     ops::{Range, RangeInclusive},
     path::Path,
@@ -10,6 +10,7 @@ use serde::Deserialize;
 use serde::de::{self, Deserializer};
 use toml_edit::{Document, Item, Table, Value};
 
+use crate::input::bindings::{BindingError, ResolvedKey, build_tables};
 use crate::state::store::{StoreError, save_atomic_bytes};
 use crate::{Diagnostic, DiagnosticKind, line_col};
 
@@ -238,7 +239,12 @@ impl Default for Hotkeys {
 }
 
 /// 길게 누르기 시간(ms)의 허용 범위. 판정이 부호 있는 32비트 거리로 시각을 비교하므로 2^31 미만이어야 한다.
-const LONG_PRESS_MS_RANGE: std::ops::RangeInclusive<u32> = 1..=60_000;
+pub const LONG_PRESS_MS_RANGE: RangeInclusive<u32> = 1..=60_000;
+pub const COPY_WAIT_MS_RANGE: RangeInclusive<u32> = 0..=2000;
+pub const PASTE_DELAY_MS_RANGE: RangeInclusive<u32> = 0..=2000;
+pub const WHEEL_THROTTLE_MS_RANGE: RangeInclusive<u32> = 0..=5000;
+pub const LOOKAHEAD_STEPS_RANGE: RangeInclusive<u32> = 0..=20;
+pub const TOLERANCE_RANGE: RangeInclusive<u32> = 0..=255;
 
 fn long_press_ms<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
     let ms = u32::deserialize(d)?;
@@ -253,6 +259,39 @@ fn long_press_ms<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
     }
 }
 
+fn range_message(range: &RangeInclusive<u32>) -> String {
+    format!("{}~{} 사이여야 합니다", range.start(), range.end())
+}
+
+fn in_range<'de, D: Deserializer<'de>>(d: D, range: RangeInclusive<u32>) -> Result<u32, D::Error> {
+    let value = u32::deserialize(d)?;
+    if range.contains(&value) {
+        Ok(value)
+    } else {
+        Err(de::Error::custom(range_message(&range)))
+    }
+}
+
+fn copy_wait_ms<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    in_range(d, COPY_WAIT_MS_RANGE)
+}
+
+fn paste_delay_ms<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    in_range(d, PASTE_DELAY_MS_RANGE)
+}
+
+fn wheel_throttle_ms<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    in_range(d, WHEEL_THROTTLE_MS_RANGE)
+}
+
+fn lookahead_steps<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    in_range(d, LOOKAHEAD_STEPS_RANGE)
+}
+
+fn tolerance<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    in_range(d, TOLERANCE_RANGE)
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Timing {
@@ -260,8 +299,11 @@ pub struct Timing {
     pub long_press_ms: u32,
     #[serde(deserialize_with = "long_press_ms")]
     pub omni_long_press_ms: u32,
+    #[serde(deserialize_with = "copy_wait_ms")]
     pub copy_wait_ms: u32,
+    #[serde(deserialize_with = "paste_delay_ms")]
     pub paste_delay_ms: u32,
+    #[serde(deserialize_with = "wheel_throttle_ms")]
     pub wheel_throttle_ms: u32,
 }
 
@@ -280,6 +322,7 @@ impl Default for Timing {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Progress {
+    #[serde(deserialize_with = "lookahead_steps")]
     pub lookahead_steps: u32,
 }
 
@@ -292,6 +335,7 @@ impl Default for Progress {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Capture {
+    #[serde(deserialize_with = "tolerance")]
     pub tolerance: u32,
 }
 
@@ -331,9 +375,9 @@ fn guide_fade_seconds<'de, D: Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
     if GUIDE_FADE_SECONDS_RANGE.contains(&seconds) {
         Ok(seconds)
     } else {
-        Err(de::Error::custom(UiSaveError::InvalidGuideFadeSeconds(
-            seconds,
-        )))
+        Err(de::Error::custom(
+            SettingsSaveError::InvalidGuideFadeSeconds(seconds),
+        ))
     }
 }
 
@@ -432,17 +476,275 @@ impl Settings {
     }
 }
 
+#[derive(PartialEq, Eq)]
+enum SettingValue<'a> {
+    Text(&'a str),
+    Names(&'a [String]),
+    Hotkey(&'a Hotkey),
+    OptionalHotkey(&'a Option<Hotkey>),
+    Number(&'a u32),
+    Flag(&'a bool),
+}
+
+impl SettingValue<'_> {
+    fn into_toml(self) -> Value {
+        match self {
+            Self::Text(text) => Value::from(text),
+            Self::Names(names) => Value::Array(names.iter().map(String::as_str).collect()),
+            Self::Hotkey(hotkey) | Self::OptionalHotkey(Some(hotkey)) => {
+                Value::from(hotkey.label())
+            }
+            Self::OptionalHotkey(None) => Value::from(""),
+            Self::Number(number) => Value::from(i64::from(*number)),
+            Self::Flag(flag) => Value::from(*flag),
+        }
+    }
+}
+
+// 절·키 이름과 값을 같은 목록에서 가져와 저장할 필드의 순서를 고정한다.
+macro_rules! setting_keys {
+    ($($section:ident { $($key:ident => $field:ident: $value:ident),+ $(,)? }),+ $(,)?) => {
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+        pub enum SettingKey {
+            $($( $key, )+)+
+        }
+
+        impl SettingKey {
+            pub const ALL: [Self; 24] = [$($( Self::$key, )+)+];
+
+            pub const fn section(self) -> &'static str {
+                match self {
+                    $($( Self::$key )|+ => stringify!($section),)+
+                }
+            }
+
+            pub const fn name(self) -> &'static str {
+                match self {
+                    $($( Self::$key => stringify!($field), )+)+
+                }
+            }
+
+            fn value(self, settings: &Settings) -> SettingValue<'_> {
+                match self {
+                    $($( Self::$key => SettingValue::$value(&settings.$section.$field), )+)+
+                }
+            }
+        }
+    };
+}
+
+setting_keys! {
+    paths {
+        GameDir => game_dir: Text,
+        LogFile => log_file: Text,
+        DatapackDir => datapack_dir: Text,
+        GuideDir => guide_dir: Text,
+        GameExeNames => game_exe_names: Names,
+    },
+    hotkeys {
+        GuidePrev => guide_prev: Hotkey,
+        GuideNext => guide_next: Hotkey,
+        Omni => omni: Hotkey,
+        GamePassiveTree => game_passive_tree: Hotkey,
+        Universal => universal: OptionalHotkey,
+        ToggleGuide => toggle_guide: OptionalHotkey,
+        ToggleGuideSelect => toggle_guide_select: OptionalHotkey,
+        ToggleSettings => toggle_settings: OptionalHotkey,
+        ToggleDebug => toggle_debug: OptionalHotkey,
+    },
+    timing {
+        LongPressMs => long_press_ms: Number,
+        OmniLongPressMs => omni_long_press_ms: Number,
+        CopyWaitMs => copy_wait_ms: Number,
+        PasteDelayMs => paste_delay_ms: Number,
+        WheelThrottleMs => wheel_throttle_ms: Number,
+    },
+    progress { LookaheadSteps => lookahead_steps: Number },
+    capture { Tolerance => tolerance: Number },
+    debug {
+        Panel => panel: Flag,
+        ForceRedraw => force_redraw: Flag,
+        SaveFailedCaptures => save_failed_captures: Flag,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub struct SettingEdit {
+    pub section: &'static str,
+    pub key: &'static str,
+    pub value: Value,
+}
+
+fn changed_values<'a>(
+    base: &'a Settings,
+    pending: &'a Settings,
+) -> impl Iterator<Item = (SettingKey, SettingValue<'a>)> {
+    SettingKey::ALL.into_iter().filter_map(move |key| {
+        let value = key.value(pending);
+        (key.value(base) != value).then_some((key, value))
+    })
+}
+
+pub fn changed_edits(base: &Settings, pending: &Settings) -> Vec<SettingEdit> {
+    changed_values(base, pending)
+        .map(|(key, value)| SettingEdit {
+            section: key.section(),
+            key: key.name(),
+            value: value.into_toml(),
+        })
+        .collect()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FieldError {
+    pub key: SettingKey,
+    pub message: String,
+    pub warning: bool,
+}
+
+pub fn binding_label(name: &'static str) -> &'static str {
+    match name {
+        "guide_prev" => "이전 단계",
+        "guide_next" => "다음 단계",
+        "omni" => "omni 키",
+        "game_passive_tree" => "패시브 트리",
+        "universal" => "범용 목록",
+        "toggle_guide" => "가이드 보이기/숨기기",
+        "toggle_guide_select" => "가이드 선택 창",
+        "toggle_settings" => "설정 창",
+        "toggle_debug" => "디버그 패널",
+        "tree_q" => "트리 도식의 Q",
+        "tree_w" => "트리 도식의 W",
+        "tree_e" => "트리 도식의 E",
+        "tree_1" => "트리 도식의 1",
+        "tree_2" => "트리 도식의 2",
+        "tree_3" => "트리 도식의 3",
+        "tree_4" => "트리 도식의 4",
+        "tree_esc" => "트리 도식의 Esc",
+        "tree_lalt" => "트리 도식의 왼쪽 Alt",
+        "tree_ralt" => "트리 도식의 오른쪽 Alt",
+        "wheel_exit" => "휠 넘기기의 Esc",
+        _ => name,
+    }
+}
+
+fn binding_key(name: &str) -> Option<SettingKey> {
+    SettingKey::ALL
+        .into_iter()
+        .find(|key| key.section() == "hotkeys" && key.name() == name)
+}
+
+const UNRESOLVED_KEY_MESSAGE: &str = "이 키를 이 키보드에서 찾을 수 없습니다";
+
+pub fn validate(
+    pending: &Settings,
+    last_edited: Option<SettingKey>,
+    path_exists: impl Fn(&str, bool) -> bool,
+    resolve: impl Fn(&Hotkey) -> Result<ResolvedKey, String>,
+) -> Vec<FieldError> {
+    use SettingKey::*;
+
+    let mut errors = Vec::new();
+    for (key, value, range) in [
+        (
+            LongPressMs,
+            pending.timing.long_press_ms,
+            LONG_PRESS_MS_RANGE,
+        ),
+        (
+            OmniLongPressMs,
+            pending.timing.omni_long_press_ms,
+            LONG_PRESS_MS_RANGE,
+        ),
+        (CopyWaitMs, pending.timing.copy_wait_ms, COPY_WAIT_MS_RANGE),
+        (
+            PasteDelayMs,
+            pending.timing.paste_delay_ms,
+            PASTE_DELAY_MS_RANGE,
+        ),
+        (
+            WheelThrottleMs,
+            pending.timing.wheel_throttle_ms,
+            WHEEL_THROTTLE_MS_RANGE,
+        ),
+        (
+            LookaheadSteps,
+            pending.progress.lookahead_steps,
+            LOOKAHEAD_STEPS_RANGE,
+        ),
+        (Tolerance, pending.capture.tolerance, TOLERANCE_RANGE),
+    ] {
+        if !range.contains(&value) {
+            errors.push(FieldError {
+                key,
+                message: range_message(&range),
+                warning: false,
+            });
+        }
+    }
+    if pending.paths.game_exe_names.is_empty() {
+        errors.push(FieldError {
+            key: GameExeNames,
+            message: "실행 파일 이름이 하나 이상 있어야 합니다".into(),
+            warning: false,
+        });
+    }
+    match build_tables(pending, resolve) {
+        Err(BindingError::Resolve { setting, .. }) => {
+            if let Some(key) = binding_key(setting) {
+                errors.push(FieldError {
+                    key,
+                    message: UNRESOLVED_KEY_MESSAGE.into(),
+                    warning: false,
+                });
+            }
+        }
+        Err(BindingError::Conflict { first, second }) => {
+            let first_key = binding_key(first);
+            let second_key = binding_key(second);
+            let edited_key = last_edited
+                .filter(|edited| first_key == Some(*edited) || second_key == Some(*edited));
+            for (key, other) in [(first_key, second), (second_key, first)] {
+                if let Some(key) = key.filter(|key| edited_key.is_none_or(|edited| edited == *key))
+                {
+                    errors.push(FieldError {
+                        key,
+                        message: format!("{}과(와) 같은 키입니다", binding_label(other)),
+                        warning: false,
+                    });
+                }
+            }
+        }
+        Ok(_) => {}
+    }
+    for (key, path) in [
+        (GameDir, &pending.paths.game_dir),
+        (LogFile, &pending.paths.log_file),
+        (DatapackDir, &pending.paths.datapack_dir),
+        (GuideDir, &pending.paths.guide_dir),
+    ] {
+        if !path.is_empty() && !path_exists(path, key == LogFile) {
+            errors.push(FieldError {
+                key,
+                message: "경로가 없습니다".into(),
+                warning: true,
+            });
+        }
+    }
+    errors
+}
+
 #[derive(Debug, thiserror::Error)]
-pub enum UiSaveError {
+pub enum SettingsSaveError {
     #[error("설정 파일을 읽지 못했습니다: {0}")]
     Read(#[source] io::Error),
     #[error("설정 파일을 해석하지 못했습니다 ({}행 {}열): {}", .0.line, .0.column, .0.message)]
     InvalidSettings(Diagnostic),
     #[error("설정 파일을 해석하지 못했습니다: {0}")]
     Parse(#[from] toml_edit::TomlError),
-    #[error("설정 파일의 [ui] 절이 표가 아닙니다")]
+    #[error("설정 파일의 편집할 절이 표가 아닙니다")]
     NotATable,
-    #[error("설정 파일의 [ui] 편집 위치를 찾을 수 없습니다")]
+    #[error("설정 파일의 편집 위치를 찾을 수 없습니다")]
     MissingSpan,
     #[error(
         "{0}은(는) 허용 범위 {min}..={max}px 밖입니다",
@@ -456,14 +758,37 @@ pub enum UiSaveError {
         max = GUIDE_FADE_SECONDS_RANGE.end()
     )]
     InvalidGuideFadeSeconds(u8),
-    #[error("화면 설정을 저장하지 못했습니다: {0}")]
+    #[error("편집한 설정이 입력한 값과 일치하지 않습니다")]
+    Mismatch,
+    #[error("{}", BindingSaveMessage(.0))]
+    Binding(BindingError),
+    #[error("설정을 저장하지 못했습니다: {0}")]
     Save(#[from] StoreError),
 }
 
-struct UiEdit {
-    name: &'static str,
-    value: Value,
-    span: Option<Range<usize>>,
+struct BindingSaveMessage<'a>(&'a BindingError);
+
+impl fmt::Display for BindingSaveMessage<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            BindingError::Resolve { setting, .. } => {
+                write!(f, "{}: {UNRESOLVED_KEY_MESSAGE}", binding_label(setting))
+            }
+            BindingError::Conflict { first, second } => {
+                write!(
+                    f,
+                    "{}과(와) {}에 같은 키가 지정되어 있습니다",
+                    binding_label(first),
+                    binding_label(second)
+                )
+            }
+        }
+    }
+}
+
+struct TextEdit {
+    span: Range<usize>,
+    replacement: Range<usize>,
 }
 
 // 줄의 내용을 다 지난 뒤 기존 줄 끝을 건드리지 않고 새 줄을 끼워 넣는다.
@@ -484,117 +809,184 @@ fn adjacent_line_end(text: &str, after: usize) -> (usize, &'static str) {
     }
 }
 
-fn missing_ui_insert(
+fn insert_into_section(
     text: &str,
-    section: Option<&Item>,
-    edits: &[UiEdit],
+    section: &str,
+    item: &Item,
+    edits: &[&SettingEdit],
     patch: &mut String,
-) -> Result<usize, UiSaveError> {
-    let last_value_end = edits
+) -> Result<usize, SettingsSaveError> {
+    // 빠진 키만 바꾸더라도 기존 키의 마지막 값 뒤에 삽입한다.
+    let last_value_end = item
+        .as_table_like()
+        .ok_or(SettingsSaveError::NotATable)?
         .iter()
-        .filter_map(|edit| edit.span.as_ref().map(|span| span.end))
+        .filter_map(|(_, value)| value.span().map(|span| span.end))
         .max();
-    let (at, mut separator, next_separator, key_prefix) = match section {
-        Some(item) if item.is_inline_table() => match last_value_end {
-            Some(end) => (end, ", ", ", ", ""),
+    let (at, mut separator, next_separator) = if item.is_inline_table() {
+        match last_value_end {
+            Some(end) => (end, ", ", ", "),
             None => {
-                let start = item.span().ok_or(UiSaveError::MissingSpan)?.start;
-                (start + 1, "", ", ", "")
+                let start = item.span().ok_or(SettingsSaveError::MissingSpan)?.start;
+                (start + 1, "", ", ")
             }
-        },
-        Some(item) => {
-            let after = last_value_end
-                .or_else(|| item.span().map(|span| span.end))
-                .ok_or(UiSaveError::MissingSpan)?;
-            let (at, newline) = adjacent_line_end(text, after);
-            let key_prefix = if item.as_table().is_some_and(Table::is_dotted) {
-                "ui."
-            } else {
-                ""
-            };
-            (at, newline, newline, key_prefix)
         }
-        None => {
-            let (at, newline) = adjacent_line_end(text, text.len());
-            if !text.is_empty() && !text.ends_with('\n') {
-                patch.push_str(newline);
-            }
-            patch.push_str("[ui]");
-            (at, newline, newline, "")
-        }
+    } else {
+        let after = last_value_end
+            .or_else(|| item.span().map(|span| span.end))
+            .ok_or(SettingsSaveError::MissingSpan)?;
+        let (at, newline) = adjacent_line_end(text, after);
+        (at, newline, newline)
     };
-    for edit in edits.iter().filter(|edit| edit.span.is_none()) {
-        write!(
-            patch,
-            "{separator}{key_prefix}{} = {}",
-            edit.name, edit.value
-        )
-        .unwrap();
+    let dotted = item.as_table().is_some_and(Table::is_dotted);
+    for edit in edits {
+        patch.push_str(separator);
+        if dotted {
+            write!(patch, "{section}.").unwrap();
+        }
+        write!(patch, "{} = {}", edit.key, edit.value).unwrap();
         separator = next_separator;
-    }
-    if section.is_none() && (text.is_empty() || text.ends_with('\n')) {
-        patch.push_str(next_separator);
     }
     Ok(at)
 }
 
-/// 주석이나 다른 설정을 보존하며 화면 설정 네 값만 원자적으로 저장한다.
-pub fn save_ui(path: &Path, ui: &Ui) -> Result<(), UiSaveError> {
-    if !FONT_SIZE_RANGE.contains(&ui.font_size) {
-        return Err(UiSaveError::InvalidFontSize(ui.font_size));
-    }
-    if !GUIDE_FADE_SECONDS_RANGE.contains(&ui.guide_fade_seconds) {
-        return Err(UiSaveError::InvalidGuideFadeSeconds(ui.guide_fade_seconds));
-    }
-    let mut text = match fs::read_to_string(path) {
-        Ok(text) => {
-            Settings::parse(path, &text).map_err(UiSaveError::InvalidSettings)?;
-            text
-        }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => DEFAULT_SETTINGS_TOML.to_owned(),
-        Err(error) => return Err(UiSaveError::Read(error)),
-    };
+fn edit_settings_text(text: &mut String, edits: &[SettingEdit]) -> Result<(), SettingsSaveError> {
     let document = Document::parse(text.as_str())?;
-    let section = document.get("ui");
-    let table = section
-        .map(|item| item.as_table_like().ok_or(UiSaveError::NotATable))
-        .transpose()?;
-    let edit_for = |name, value| {
-        let span = table
-            .and_then(|table| table.get(name))
-            .map(|item| item.span().ok_or(UiSaveError::MissingSpan))
-            .transpose()?;
-        Ok::<_, UiSaveError>(UiEdit { name, value, span })
-    };
-    let mut edits = [
-        edit_for("font_family", Value::from(ui.font_family.as_str()))?,
-        edit_for("font_size", Value::from(i64::from(ui.font_size)))?,
-        edit_for("guide_fade", Value::from(ui.guide_fade))?,
-        edit_for(
-            "guide_fade_seconds",
-            Value::from(i64::from(ui.guide_fade_seconds)),
-        )?,
-    ];
-    let mut patch = String::new();
-    let insertion = if edits.iter().any(|edit| edit.span.is_none()) {
-        Some(missing_ui_insert(&text, section, &edits, &mut patch)?)
-    } else {
-        None
-    };
+    let mut patches = Vec::with_capacity(edits.len());
+    let mut replacement = String::new();
+    let mut missing: Vec<(&str, Vec<&SettingEdit>)> = Vec::new();
+    for edit in edits {
+        let value = document
+            .get(edit.section)
+            .map(|item| item.as_table_like().ok_or(SettingsSaveError::NotATable))
+            .transpose()?
+            .and_then(|table| table.get(edit.key));
+        if let Some(value) = value {
+            let span = value.span().ok_or(SettingsSaveError::MissingSpan)?;
+            let start = replacement.len();
+            write!(replacement, "{}", edit.value).unwrap();
+            patches.push(TextEdit {
+                span,
+                replacement: start..replacement.len(),
+            });
+        } else if let Some((_, section_edits)) = missing
+            .iter_mut()
+            .find(|(section, _)| *section == edit.section)
+        {
+            section_edits.push(edit);
+        } else {
+            missing.push((edit.section, vec![edit]));
+        }
+    }
+
+    let (_, newline) = adjacent_line_end(text, text.len());
+    let has_final_newline = text.ends_with('\n');
+    let mut new_sections = String::new();
+    for (section, section_edits) in missing {
+        if let Some(item) = document.get(section) {
+            let start = replacement.len();
+            let at = insert_into_section(text, section, item, &section_edits, &mut replacement)?;
+            patches.push(TextEdit {
+                span: at..at,
+                replacement: start..replacement.len(),
+            });
+        } else {
+            if !new_sections.is_empty() || (!text.is_empty() && !has_final_newline) {
+                new_sections.push_str(newline);
+            }
+            write!(new_sections, "[{section}]").unwrap();
+            for edit in section_edits {
+                write!(new_sections, "{newline}{} = {}", edit.key, edit.value).unwrap();
+            }
+        }
+    }
     drop(document);
 
     // 뒤에서부터 고쳐 앞쪽 값의 원문 바이트 위치를 그대로 쓴다.
-    if let Some(at) = insertion {
-        text.insert_str(at, &patch);
+    patches.sort_unstable_by_key(|patch| {
+        (Reverse(patch.span.start), Reverse(patch.replacement.start))
+    });
+    // 같은 값을 여러 번 지정한 편집은 마지막 치환만 적용한다.
+    patches.dedup_by(|later, earlier| later.span == earlier.span && !later.span.is_empty());
+    let was_empty = text.is_empty();
+    for patch in patches {
+        text.replace_range(patch.span, &replacement[patch.replacement]);
     }
-    edits.sort_unstable_by_key(|edit| Reverse(edit.span.as_ref().map(|span| span.start)));
-    for edit in edits {
-        if let Some(span) = edit.span {
-            patch.clear();
-            write!(patch, "{}", edit.value).unwrap();
-            text.replace_range(span, &patch);
+    if !new_sections.is_empty() {
+        text.push_str(&new_sections);
+        if was_empty || has_final_newline {
+            text.push_str(newline);
         }
     }
+    Ok(())
+}
+
+fn prepare_save(
+    path: &Path,
+    edits: &[SettingEdit],
+) -> Result<(String, Settings), SettingsSaveError> {
+    let mut text = match fs::read_to_string(path) {
+        Ok(text) => {
+            Settings::parse(path, &text).map_err(SettingsSaveError::InvalidSettings)?;
+            text
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => DEFAULT_SETTINGS_TOML.to_owned(),
+        Err(error) => return Err(SettingsSaveError::Read(error)),
+    };
+    edit_settings_text(&mut text, edits)?;
+    let parsed = Settings::parse(path, &text).map_err(SettingsSaveError::InvalidSettings)?;
+    Ok((text, parsed))
+}
+
+/// 원문의 다른 값을 보존하며 편집한 설정을 원자적으로 저장하고, 재해석 결과를 돌려준다.
+pub fn save_edits(path: &Path, edits: &[SettingEdit]) -> Result<Settings, SettingsSaveError> {
+    let (text, parsed) = prepare_save(path, edits)?;
     save_atomic_bytes(path, text.as_bytes())?;
+    Ok(parsed)
+}
+
+/// 바꾼 키만 최신 파일에 병합하고, 바꾼 값과 병합된 단축키를 확인한 뒤 저장한다.
+pub fn save_settings(
+    path: &Path,
+    base: &Settings,
+    pending: &Settings,
+    resolve: impl Fn(&Hotkey) -> Result<ResolvedKey, String>,
+) -> Result<(), SettingsSaveError> {
+    let (text, parsed) = prepare_save(path, &changed_edits(base, pending))?;
+    if changed_values(base, pending).any(|(key, value)| key.value(&parsed) != value) {
+        return Err(SettingsSaveError::Mismatch);
+    }
+    build_tables(&parsed, resolve).map_err(SettingsSaveError::Binding)?;
+    save_atomic_bytes(path, text.as_bytes())?;
+    Ok(())
+}
+
+/// 주석이나 다른 설정을 보존하며 화면 설정 네 값만 원자적으로 저장한다.
+pub fn save_ui(path: &Path, ui: &Ui) -> Result<(), SettingsSaveError> {
+    if !FONT_SIZE_RANGE.contains(&ui.font_size) {
+        return Err(SettingsSaveError::InvalidFontSize(ui.font_size));
+    }
+    if !GUIDE_FADE_SECONDS_RANGE.contains(&ui.guide_fade_seconds) {
+        return Err(SettingsSaveError::InvalidGuideFadeSeconds(
+            ui.guide_fade_seconds,
+        ));
+    }
+    let edit_for = |key, value| SettingEdit {
+        section: "ui",
+        key,
+        value,
+    };
+    save_edits(
+        path,
+        &[
+            edit_for("font_family", Value::from(ui.font_family.as_str())),
+            edit_for("font_size", Value::from(i64::from(ui.font_size))),
+            edit_for("guide_fade", Value::from(ui.guide_fade)),
+            edit_for(
+                "guide_fade_seconds",
+                Value::from(i64::from(ui.guide_fade_seconds)),
+            ),
+        ],
+    )?;
     Ok(())
 }
