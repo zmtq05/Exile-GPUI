@@ -678,6 +678,7 @@ fn repo_config_files_load() {
             "ItemDisplayCompletionReward",
             "ItemDisplayFoilReliquaryReward",
             "ModDescriptionLineUnique",
+            "MutatedUniqueName",
         ]
     );
     let ex = exceptions::load(&repo).unwrap();

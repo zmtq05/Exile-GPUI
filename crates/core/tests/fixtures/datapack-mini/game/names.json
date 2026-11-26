@@ -1126,6 +1126,10 @@
       "en": "Unique Modifier",
       "ko": "고유 속성 부여"
     },
+    "MutatedUniqueName": {
+      "en": "Foulborn {0}",
+      "ko": "삿된 {0}"
+    },
     "QualityItem": {
       "en": "Superior {0}",
       "ko": "상급 {0}"

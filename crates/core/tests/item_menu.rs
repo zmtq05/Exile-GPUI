@@ -67,7 +67,7 @@ fn fixture(version: u8) -> DataPack {
         ] {
             bases.insert(ko.to_owned(), json!({"class":class, "en":en, "ko":ko, "armour":class=="Gloves", "evasion":class=="Gloves", "energy_shield":false}));
         }
-        let items = json!({"bases":bases, "uniques":[{"ko":"저주 장갑", "en":"Foulborn Grasp"}]});
+        let items = json!({"bases":bases, "uniques":[{"ko":"저주 장갑", "en":"Grasp"}]});
         fs::write(dir.join("game/items.json"), items.to_string()).unwrap();
     }
     let mut pack = DataPack::load(&dir).unwrap();
@@ -171,6 +171,30 @@ fn unique_with_defence_vaal_poedb() {
 fn unidentified_unique_no_name_wiki() {
     assert_eq!(
         labels(&menu("장갑", "고유", "저주 장갑\n잠금 장갑", "미확인")),
+        [VAAL]
+    );
+}
+#[test]
+fn foulborn_unique_uses_original_unique_name() {
+    // 게임 `Words`에는 삿된 접두어 없는 고유 이름만 있다.
+    let m = menu("장갑", "고유", "삿된 저주 장갑\n잠금 장갑", "");
+    assert_eq!(labels(&m), ["wiki: grasp", VAAL]);
+    link(
+        &m,
+        "wiki: grasp",
+        "https://www.poewiki.net/wiki/Grasp",
+        None,
+    );
+    let mut pack = PACK.clone();
+    pack.names.client_strings.remove("MutatedUniqueName");
+    assert_eq!(
+        labels(&menu_in(
+            &pack,
+            "장갑",
+            "고유",
+            "삿된 저주 장갑\n잠금 장갑",
+            ""
+        )),
         [VAAL]
     );
 }

@@ -124,7 +124,7 @@ Phase 5의 판정(`app::omni::decide`)을 다음 순서로 바꾼다. 모두 한
 | 1a | `wiki: <보상>` | 지도류(아래)이고 지도 보상 줄이 있음. 이 경우 1a만 보인다 | Wiki(보상의 영어 베이스 이름) |
 | 1b | `wiki: inscribed ultimatum` | 각인된 최후통첩이고 희생 줄이 있음. 1a가 아닐 때. 이 경우 1b·1c만 보인다 | Wiki(`Inscribed Ultimatum`) |
 | 1c | `wiki: <희생>[ && <보상>]` | 1b이고 "희생된 화폐"가 아님 | 희생·보상의 영어 베이스 이름마다 Wiki 하나씩. 메뉴를 열 때 클립보드에 `^(<희생>[|<보상>])$`(공백은 `.`)를 넣는다(원본 `omni-key.ahk:390-397`). 정규식은 한국어 이름으로 만든다 |
-| 2 | `wiki: <이름>` | 미확인 고유가 아니고, 베이스가 있거나 희귀도가 마법·희귀·화폐가 아님(또는 이름에 "파편") | Wiki(고유가 아니고 베이스가 있으면 베이스의 영어 이름, 아니면 아이템 이름의 영어 이름. `Foulborn` 제거) |
+| 2 | `wiki: <이름>` | 미확인 고유가 아니고, 베이스가 있거나 희귀도가 마법·희귀·화폐가 아님(또는 이름에 "파편") | Wiki(고유가 아니고 베이스가 있으면 베이스의 영어 이름, 아니면 아이템 이름의 영어 이름. 원본의 `Foulborn` 제거는 고유 이름에서 `MutatedUniqueName`(`삿된 {0}`)의 `{0}` 앞 접두어를 지운 뒤 고유 표를 찾는 것으로 옮긴다. 게임 `Words`에는 접두어 없는 이름만 있다. 이 라벨이 없는 팩에서는 지우지 않는다) |
 | 3 | `wiki: <종류>` | 고유가 아니고 종류가 있음(원본의 DB 종류·정수·갑충석·기폭제·성유·기억·액체 감정 조건, `omni-key.ahk:408-420`) | Wiki(영어 종류 또는 원본의 대체 이름). Runic 베이스면 표시에 `runic `을 붙인다 |
 | 4 | `poe.db: 속성 부여` | 3의 안에서 군 주얼이 아니고 베이스 표의 종류이거나 강탈 장비 | poedb(아래) + 아이템 레벨을 클립보드에 |
 | 5 | `craft of exile` | 3의 안에서 확인된 아이템이고 정수·갑충석·기폭제·성유가 아니며 베이스 표의 종류 | `https://www.craftofexile.com/?game=poe1` |
@@ -213,6 +213,7 @@ Phase 5의 판정(`app::omni::decide`)을 다음 순서로 바꾼다. 모두 한
 | 지도 보상 | `ItemDisplayCompletionReward` | `보상` |
 | 지도 보상 Foil | `ItemDisplayFoilReliquaryReward` | `반짝이 {0}` |
 | 고유 속성 | `ModDescriptionLineUnique` | `고유 속성 부여` |
+| 삿된 고유 | `MutatedUniqueName` | `삿된 {0}`(영어 `Foulborn {0}`) |
 
 *   PoE1 게임 표에 Exceptional 아이템 이름 템플릿이 없어 제외(소유자 결정 2026-11-26). `EldritchCurrencyTier4.Text`의 `특출난`은 엘드리치 화폐 등급이며 아이템 이름 접두어 템플릿이 아니다. 이름에서 제거하는 접두어는 위 두 이름 템플릿의 `{0}` 앞 문자열뿐이다.
 *   결전 템플릿은 `UltimatumItemisedTrialItemRequirement` = `필요한 대가: {0}`, `UltimatumItemisedTrialItemRequirementQuantity` = `필요한 대가: {0} {1}개`, `UltimatumItemisedTrialReward` = `보상: {0}`, `UltimatumItemisedTrialRewardQuantity` = `보상: {1} {0}개`. `Sacrificed Currency`/`희생된 화폐` 라벨은 없으므로 이 네 ID를 추가하지 않고 **1b·1c 모두 숨긴 뒤 일반 항목으로 간다**(소유자 확인). 결전 베이스 `BaseItemTypes.Id`는 `Metadata/Items/Ultimatum/ItemisedTrial`(`Inscribed Ultimatum` / `새겨진 결전`)이다.

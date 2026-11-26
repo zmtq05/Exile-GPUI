@@ -1,6 +1,6 @@
 //! Link menu for a parsed PoE1 item. All name-based decisions use English pack data.
 
-use std::{borrow::Cow, fmt::Write};
+use std::fmt::Write;
 
 use crate::datapack::{BaseEntry, DataPack};
 use crate::item_text::{ItemText, Rarity};
@@ -283,7 +283,18 @@ pub fn build(item: &ItemText, clip: &str, pack: &DataPack) -> ItemMenu {
     // No Sacrificed Currency label in PoE1 ClientStrings: Ultimatums use these ordinary rules.
     let unique = item.rarity == Rarity::Unique;
     let name = if unique {
-        pack.unique_en(&item.name)
+        // 삿된(Foulborn) 고유는 원래 고유의 Wiki로 간다. `Words`에는 접두어 없는 이름만 있다.
+        let mutated = pack
+            .names
+            .client_strings
+            .get("MutatedUniqueName")
+            .and_then(|entry| entry.ko.split_once("{0}"))
+            .map(|(prefix, _)| prefix);
+        pack.unique_en(
+            mutated
+                .and_then(|prefix| item.name.strip_prefix(prefix))
+                .unwrap_or(&item.name),
+        )
     } else if item.base.as_deref() == Some(&item.name) {
         base_en
     } else {
@@ -300,14 +311,7 @@ pub fn build(item: &ItemText, clip: &str, pack: &DataPack) -> ItemMenu {
             name
         }
     {
-        let target = if find_ci(target, "foulborn ").is_some() {
-            let mut clean = String::with_capacity(target.len() - "foulborn ".len());
-            push_replaced_ci(&mut clean, target, "foulborn ", "");
-            Cow::Owned(clean)
-        } else {
-            Cow::Borrowed(target)
-        };
-        menu.wiki(&target, base_en, class, false);
+        menu.wiki(target, base_en, class, false);
     }
 
     let mut wiki_class = None;
