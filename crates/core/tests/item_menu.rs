@@ -67,7 +67,10 @@ fn fixture(version: u8) -> DataPack {
         ] {
             bases.insert(ko.to_owned(), json!({"class":class, "en":en, "ko":ko, "armour":class=="Gloves", "evasion":class=="Gloves", "energy_shield":false}));
         }
-        let items = json!({"bases":bases, "uniques":[{"ko":"저주 장갑", "en":"Grasp"}]});
+        let items = json!({"bases":bases, "uniques":[
+            {"ko":"저주 장갑", "en":"Grasp"},
+            {"ko":"마법사의 피", "en":"Mageblood"},
+        ]});
         fs::write(dir.join("game/items.json"), items.to_string()).unwrap();
     }
     let mut pack = DataPack::load(&dir).unwrap();
@@ -487,6 +490,17 @@ fn map_reward_wiki_only() {
         assert!(labels(&m).contains(&"wiki: maps"));
         assert!(!labels(&m).contains(&"wiki: unset ring"));
     }
+}
+#[test]
+fn foil_unique_map_reward_single_wiki() {
+    let m = menu("지도", "일반", "견본 해도", "보상: 반짝이 마법사의 피");
+    assert_eq!(labels(&m), ["wiki: mageblood"]);
+    link(
+        &m,
+        "wiki: mageblood",
+        "https://www.poewiki.net/wiki/Mageblood",
+        None,
+    );
 }
 #[test]
 fn inscribed_ultimatum_only_general_entries() {

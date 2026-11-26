@@ -275,8 +275,13 @@ pub fn build(item: &ItemText, clip: &str, pack: &DataPack) -> ItemMenu {
     if base_en.is_some_and(map_like)
         && let Some(reward) = &item.map_reward
     {
-        if let Some(reward) = pack.base_by_ko(reward) {
-            menu.wiki(&reward.en, base_en, class, false);
+        // 보상은 베이스 표, 없으면 고유 표에서 찾는다. 충돌 이름은 빌드에서 이미 빠졌다.
+        if let Some(reward) = pack
+            .base_by_ko(reward)
+            .map(|b| b.en.as_str())
+            .or_else(|| pack.unique_en(reward))
+        {
+            menu.wiki(reward, base_en, class, false);
         }
         return menu;
     }
