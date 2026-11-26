@@ -19,6 +19,7 @@ use gpui::{
 use super::{
     SessionModel,
     character_settings::CharacterSettings,
+    hotkey_record::gpui_key_name,
     text_input::{TextInput, TextInputEvent},
     theme::{self, ButtonKind, Theme},
 };
@@ -224,16 +225,8 @@ pub fn closes_settings(
                 && event.modifiers == modifiers
         }
         LocalKey::Down { keystroke, is_held } => {
-            let key = match hotkey.key {
-                KeyName::F(n) => format!("f{n}"),
-                KeyName::Letter(c) => char::from(c).to_ascii_lowercase().to_string(),
-                KeyName::Digit(n) => n.to_string(),
-                KeyName::Backtick => "`".into(),
-                KeyName::Tab => "tab".into(),
-                KeyName::Space => "space".into(),
-                KeyName::Esc => "escape".into(),
-                KeyName::Enter => "enter".into(),
-                KeyName::CapsLock => return false,
+            let Some(key) = gpui_key_name(hotkey.key) else {
+                return false;
             };
             let mut expected = Keystroke {
                 modifiers,
