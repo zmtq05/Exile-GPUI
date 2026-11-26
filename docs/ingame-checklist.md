@@ -910,12 +910,14 @@ Phase 4 표의 필수 7단계 통과 기록(소유자 보고, 2026-11-20)은 그
 
 ### Phase 6 아이템 링크 메뉴 자동 검사
 
+아래 SHA는 최종 리뷰 수정까지 끝난 구현 커밋이다. 이 커밋 위의 변경은 이 표를 채운 문서 커밋뿐이다. 2026-11-26 에이전트(컨트롤러)가 실행했다. `cargo test --workspace`는 1270개 통과, 0개 실패, 12개 무시다. 데이터 팩 재빌드와 게임 화면 점검은 이 표에 포함되지 않는다([미검증]).
+
 | 검사 대상 커밋 SHA | 명령 | 종료 코드 | 실패 시험 |
 | --- | --- | --- | --- |
-| [미검증] | `cargo build --workspace` | [미검증] | [미검증] |
-| [미검증] | `cargo test --workspace` | [미검증] | [미검증] |
-| [미검증] | `cargo clippy --workspace --all-targets -- -D warnings` | [미검증] | [미검증] |
-| [미검증] | `cargo fmt --all --check` | [미검증] | [미검증] |
+| `d3a688861b352833d975c65d3d62a34e76e41189` | `cargo build --workspace` | 0 | — |
+| `d3a688861b352833d975c65d3d62a34e76e41189` | `cargo test --workspace` | 0 | 없음 |
+| `d3a688861b352833d975c65d3d62a34e76e41189` | `cargo clippy --workspace --all-targets -- -D warnings` | 0 | — |
+| `d3a688861b352833d975c65d3d62a34e76e41189` | `cargo fmt --all --check` | 0 | — |
 
 ### 소유자 게임 점검
 
