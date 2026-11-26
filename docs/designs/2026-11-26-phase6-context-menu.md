@@ -92,11 +92,11 @@ Phase 5의 판정(`app::omni::decide`)을 다음 순서로 바꾼다. 모두 한
 
 | 값 | 원본 규칙 | 이 설계 |
 | --- | --- | --- |
-| 희귀도 | `아이템 희귀도:` 값 | 일반·마법·희귀·고유·화폐 등 열거형. 한국어 값은 `ClientStrings`에서 얻는다. |
+| 희귀도 | `아이템 희귀도:` 값 | 일반·마법·희귀·고유·화폐 등 열거형. 한국어 값은 `ClientStrings`에서 얻는다. 값이 남은 라벨과 맞지 않고 희귀도 값 라벨이 팩에 하나라도 없으면 "알 수 없음"이다(그 밖의 값은 "기타"). |
 | 이름 | 희귀도 다음 줄에서 `exceptional `·`superior `·`synthesised `를 지움(`item-checker.ahk:194,196`) | 희귀도 다음 줄에서 `QualityItem`·`SynthesisedItem`의 한국어 텍스트 중 `{0}` 앞 문자열만 지운다. 베이스 줄에서는 `SynthesisedItem` 접두어만 지운다(§8). |
 | 베이스 | 이름 다음 줄. 구분선이면 없음. 없으면 미확인·일반은 이름, 그 밖(비영어)은 이름에 들어 있는 베이스 중 가장 긴 것(`item-checker.ahk:218-244`) | 같다. 후보는 §7.3 베이스 표에서 아이템 글의 종류(`ItemClasses.Id`)와 같은 베이스의 한국어 이름이다. 충돌로 버린 이름(예: `천공의 돌`) 안에 다른 종류의 짧은 베이스(`천공` 젬)가 들어 있어도 그 베이스로 잇지 않는다. |
 | 베이스 ID | 영어 베이스 DB 조회 | 한국어 베이스 이름 → §7.3 베이스 표의 ID. 못 찾으면 없음. |
-| 미확인 | `\r\n미확인\r\n` 포함 | 같다(줄 단위). |
+| 미확인 | `\r\n미확인\r\n` 포함 | 같다(줄 단위). `ItemPopupUnidentified` 라벨이 팩에 없으면 "알 수 없음"이다. |
 | 아이템 레벨 | `아이템 레벨:` 줄의 `: ` 뒤 | 같다. |
 | 소켓 수 | 반지·벨트·목걸이가 아닌 아이템에서 끝 글자가 `R/G/B/W/A/S`인 줄의 `: ` 뒤 글자 수(공백·`-` 제외)(`omni-key.ahk:640-641`) | 같다. 원본처럼 라벨을 보지 않는다. |
 | 지도 보상 | `보상:` 뒤 줄 끝까지, `반짝이 ` 제거 | 같다. |
@@ -113,7 +113,7 @@ Phase 5의 판정(`app::omni::decide`)을 다음 순서로 바꾼다. 모두 한
 *   넣는 베이스: 한국어 이름이 있고 `Id`에 `Royale`이 없는 `BaseItemTypes` 전부. 젬도 포함한다(Wiki 정확 이름). 
 *   **한국어 이름 충돌:** 같은 한국어 이름에 영어 이름이 둘 이상이면 그 한국어 이름은 넣지 않고 빌드 로그에 경고를 남긴다. 영어 이름까지 같으면 한 행으로 본다. 고유 이름도 같다. 기존 `ItemClasses` 중복 검사와 같은 방식이다.
 *   추출(`tools/extract/src/config.ts`의 `TABLES`)에 `ArmourTypes`와 고유 이름 원천 표를 더하고, `BaseItemTypes` 행 선언에 `ItemClassesKey`를 더한다.
-*   **로더 호환:** 새 로더는 형식 2와 3을 받는다. 형식 2(`items.json` 없음)는 빈 표로 읽는다. 그러면 베이스·고유 대응이 필요한 항목은 보이지 않고, 종류만으로 되는 항목은 보인다. 형식 1→2 때와 같은 방식이다. 앱 동봉 팩은 형식 3으로 다시 만든다.
+*   **로더 호환:** 새 로더는 형식 2와 3을 받는다. 형식 2(`items.json` 없음)는 빈 표로 읽는다. 그러면 베이스·고유 대응이 필요한 항목은 보이지 않는다. 또 조건 판정에 필요한 `ClientStrings` 라벨이 팩에 없으면 그 조건은 "알 수 없음"이고, 그 조건에 걸린 항목은 숨긴다(§4). 희귀도 값 라벨이 없으면 고유인지 알 수 없어 1a 말고는 2·3·4·4'·5·6·7·8·9가 숨고, 미확인 라벨이 없으면 확인 여부를 알 수 없어 5·10·11과 고유의 2가 숨는다. 실제 형식 2 배포 팩의 `ClientStrings`에는 종류·희귀도 머리줄 라벨 두 개만 있으므로 메뉴는 거의 항상 비고, 아이템 위 omni는 아무 일도 하지 않는다(젬을 길게 누른 젬 링크는 그대로). 게임 표에서 호환 라벨을 따로 공급하지 않는다. 앱 동봉 팩은 형식 3으로 다시 만든다.
 
 ### 7.4 메뉴 항목
 
@@ -136,7 +136,7 @@ Phase 5의 판정(`app::omni::decide`)을 다음 순서로 바꾼다. 모두 한
 | 10 | `vilsol's calculator` | 확인된 무궁한 주얼(Timeless Jewel)이고 글에 고유 속성 표시가 있음 | `https://vilsol.github.io/timeless-jewels/tree?jewel=<번호>&conqueror=<영어 지도자, 첫 글자 대문자>&seed=<시드>&mode=seed`. 지도자·시드를 못 읽으면 항목을 보이지 않는다(원본은 실패해도 연다) |
 | 11 | `chromatic calculator` | 확인되고 소켓이 있음 | `https://siveran.github.io/calc.html` |
 
-*   **"베이스 표의 종류"(장비 종류 집합):** 원본 베이스 DB의 `_classes` 39개다. `Amulets`, `Talismans`, `One Hand Axes`, `Two Hand Axes`, `Belts`, `Body Armours`, `Boots`, `Bows`, `Claws`, `Daggers`, `Rune Daggers`, `Life Flasks`, `Mana Flasks`, `Hybrid Flasks`, `Utility Flasks`, `Gloves`, `Grafts`, `Helmets`, `Jewels`, `Abyss Jewels`, `Cluster Jewels`, `Charm Jewels`, `One Hand Maces`, `Sceptres`, `Two Hand Maces`, `Quivers`, `Rings`, `Shields`, `Staves`, `Warstaves`, `One Hand Swords`, `Thrusting One Hand Swords`, `Two Hand Swords`, `Tinctures`, `Wands`, `Heist Gear`, `Heist Tools`, `Heist Cloaks`, `Heist Brooches`(`data/global/item bases.json`). `core`에 이 영어 이름 목록을 상수로 두고 `ItemClasses`의 영어 이름(`names.item_classes[...].en`)과 비교한다. 데이터 팩 `items.json`에 들어간 종류 전부가 아니다. 원본에 없던 종류(젬, 화폐 등)에 poedb·Craft of Exile 항목이 생기지 않게 하기 위해서다. 주소의 "영어 종류"도 이 영어 이름이다. 형식 2 팩에서도 이 집합과 종류만으로 3번 항목과 4번 항목(방어 속성 접미사 없이)은 판정할 수 있다.
+*   **"베이스 표의 종류"(장비 종류 집합):** 원본 베이스 DB의 `_classes` 39개다. `Amulets`, `Talismans`, `One Hand Axes`, `Two Hand Axes`, `Belts`, `Body Armours`, `Boots`, `Bows`, `Claws`, `Daggers`, `Rune Daggers`, `Life Flasks`, `Mana Flasks`, `Hybrid Flasks`, `Utility Flasks`, `Gloves`, `Grafts`, `Helmets`, `Jewels`, `Abyss Jewels`, `Cluster Jewels`, `Charm Jewels`, `One Hand Maces`, `Sceptres`, `Two Hand Maces`, `Quivers`, `Rings`, `Shields`, `Staves`, `Warstaves`, `One Hand Swords`, `Thrusting One Hand Swords`, `Two Hand Swords`, `Tinctures`, `Wands`, `Heist Gear`, `Heist Tools`, `Heist Cloaks`, `Heist Brooches`(`data/global/item bases.json`). `core`에 이 영어 이름 목록을 상수로 두고 `ItemClasses`의 영어 이름(`names.item_classes[...].en`)과 비교한다. 데이터 팩 `items.json`에 들어간 종류 전부가 아니다. 원본에 없던 종류(젬, 화폐 등)에 poedb·Craft of Exile 항목이 생기지 않게 하기 위해서다. 주소의 "영어 종류"도 이 영어 이름이다. 3번 이하 항목은 "고유가 아님"을 알아야 하므로, 희귀도 값 라벨이 없는 형식 2 팩에서는 보이지 않는다(§7.3 로더 호환).
 *   **지도류 판정:** 원본은 영어 이름에 `Map`·`Chart`·`Invitation`·`Blueprint:`·`Contract:`·`Expedition Logbook`이 있고 `Doryani`·`Maple`이 없는지 본다(`omni-key.ahk:312,372`). 이 설계는 베이스의 영어 이름에 같은 규칙을 적용한다. 원본에서는 보상 줄이 없는 비고유 지도류가 지도 정보 기능으로 가고, 그 기능이 꺼져 있으면 메뉴로도 가지 않는다(`omni-key.ahk:312-321,350-352`). 지도 정보 기능이 없으므로 이 설계에서는 메뉴로 보내고, 해당 항목이 있으면 보인다.
 *   **각인된 최후통첩:** 원본은 영어 라벨(`requires sacrifice:`, `reward:`, `sacrificed currency`)로 읽는다. 한국어 라벨은 `ClientStrings`에서 찾는다. 찾지 못하면 1b·1c를 보이지 않고 일반 항목으로 간다.
 *   **Wiki 주소:** `https://www.poewiki.net/wiki/<대상>`. 공백은 `_`, 정확히 `body_armours`면 `Body_armour`, Runic 베이스면 앞에 `Runic_base_type#`, `Jewels`는 `jewel`, 강탈 장비 종류면 `Rogue's_equipment#<종류에서 heist 제거>`(`omni-key.ahk:525-531`). 원본의 이 변환을 그대로 옮긴다.
@@ -287,7 +287,7 @@ Phase 5의 판정(`app::omni::decide`)을 다음 순서로 바꾼다. 모두 한
 *   군단 지도자·시드를 못 읽으면 vilsol 항목을 숨긴다(원본은 그래도 연다).
 *   lab 가져오기·브라우저 툴팁은 하지 않는다.
 *   poedb·Craft of Exile 대상 종류는 원본 베이스 DB의 39개 종류 목록을 `core` 상수로 옮겨 정한다(§7.4).
-*   데이터 팩 형식 2도 계속 읽는다. Craft of Exile은 베이스·고유 이름 대응이 필요하지 않으므로 해당 조건을 충족하면 형식 2에서도 보인다.
+*   데이터 팩 형식 2도 계속 읽는다. 조건 판정에 필요한 `ClientStrings` 라벨이 없으면 그 조건은 알 수 없음으로 보고 그 조건에 걸린 항목을 숨긴다(희귀도 "기타"를 "고유 아님"으로 보지 않는다). 실제 형식 2 팩에는 희귀도 값·미확인 라벨이 없어 메뉴가 거의 비거나 아무 일도 하지 않는다. 게임 표에서 호환 라벨을 공급하지 않는다(§7.3).
 *   주소 열기 실패 알림 문구 `주소를 열지 못했습니다`.
 *   `Exceptional` 아이템 이름 접두어는 PoE1 게임 표에 템플릿이 없어 제외한다(소유자 결정 2026-11-26, §8).
 *   대포(`items_cannon`)는 PoE2 전용이라 PoE1 poedb 예외에서 제외한다(소유자 결정 2026-11-26, §8).

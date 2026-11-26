@@ -94,7 +94,7 @@ fn active_and_support_gems_resolve_to_id() {
     ] {
         let item = parse(&fx(file), &pack).unwrap();
         assert_eq!(item.class.as_str(), class);
-        assert_eq!(item.rarity, Rarity::Gem);
+        assert_eq!(item.rarity, Some(Rarity::Gem));
         assert_eq!(item.name, name);
         assert_eq!(item.gem, Some(GemId::from(id)));
     }
@@ -117,7 +117,7 @@ fn non_gem_item_has_no_gem() {
     let clip = fx("currency.txt").replace("합성 교환권", "화염구");
     let item = parse(&clip, &pack).unwrap();
     assert_eq!(item.class.as_str(), "Currency");
-    assert_eq!(item.rarity, Rarity::Currency);
+    assert_eq!(item.rarity, Some(Rarity::Currency));
     assert_eq!(item.name, "화염구");
     assert_eq!(item.gem, None);
 }
@@ -318,10 +318,18 @@ fn item_level_and_sockets() {
 
 #[test]
 fn unidentified_flag() {
-    let pack = pack();
+    let mut pack = pack();
     for (line, expected) in [("미확인", true), ("상태: 미확인", false), ("", false)] {
         let clip = format!("아이템 종류: 반지\n아이템 희귀도: 고유\n견본\n--------\n{line}");
-        for_each_newline(&clip, &pack, |item| assert_eq!(item.unidentified, expected));
+        for_each_newline(&clip, &pack, |item| {
+            assert_eq!(item.unidentified, Some(expected))
+        });
+    }
+    // 라벨이 없으면 확인됐는지 알 수 없다.
+    pack.names.client_strings.remove("ItemPopupUnidentified");
+    for line in ["미확인", ""] {
+        let clip = format!("아이템 종류: 반지\n아이템 희귀도: 고유\n견본\n--------\n{line}");
+        for_each_newline(&clip, &pack, |item| assert_eq!(item.unidentified, None));
     }
 }
 
@@ -362,7 +370,9 @@ fn rarity_values_from_client_strings() {
         ("Gem", "젬", Rarity::Gem),
     ] {
         let clip = format!("아이템 종류: 반지\n아이템 희귀도: {display}\n견본\n--------");
-        for_each_newline(&clip, &pack, |item| assert_eq!(item.rarity, expected));
+        for_each_newline(&clip, &pack, |item| {
+            assert_eq!(item.rarity, Some(expected.clone()))
+        });
         let new_display = format!("견본 {display}");
         pack.names
             .client_strings
@@ -371,12 +381,30 @@ fn rarity_values_from_client_strings() {
             .ko
             .clone_from(&new_display);
         let clip = format!("아이템 종류: 반지\n아이템 희귀도: {new_display}\n견본\n--------");
-        for_each_newline(&clip, &pack, |item| assert_eq!(item.rarity, expected));
+        for_each_newline(&clip, &pack, |item| {
+            assert_eq!(item.rarity, Some(expected.clone()))
+        });
     }
     let clip = "아이템 종류: 반지\n아이템 희귀도: 찾을 수 없는 희귀도\n견본\n--------";
     for_each_newline(clip, &pack, |item| {
-        assert_eq!(item.rarity, Rarity::Other("찾을 수 없는 희귀도".into()));
+        assert_eq!(
+            item.rarity,
+            Some(Rarity::Other("찾을 수 없는 희귀도".into()))
+        );
     });
+}
+
+#[test]
+fn rarity_unknown_without_every_value_label() {
+    let mut pack = pack();
+    pack.names.client_strings.remove("ItemDisplayStringUnique");
+    let rarity = |display: &str| {
+        let clip = format!("아이템 종류: 반지\n아이템 희귀도: {display}\n견본\n--------");
+        parse(&clip, &pack).unwrap().rarity
+    };
+    // 남은 라벨과 맞으면 그 희귀도, 아니면 고유인지 알 수 없다.
+    assert_eq!(rarity("희귀"), Some(Rarity::Rare));
+    assert_eq!(rarity("고유"), None);
 }
 
 #[test]
@@ -390,10 +418,10 @@ fn missing_optional_client_strings_preserve_the_item() {
     });
     let clip = "아이템 종류: 지도\n아이템 희귀도: 고유\n상급 견본 지도\n결합된 일반 지도\n--------\n미확인\n아이템 레벨: 83\n보상: 반짝이 견본\n{ 고유 속성 부여 }";
     for_each_newline(clip, &pack, |item| {
-        assert_eq!(item.rarity, Rarity::Other("고유".into()));
+        assert_eq!(item.rarity, None);
         assert_eq!(item.name, "상급 견본 지도");
         assert_eq!(item.base.as_deref(), Some("결합된 일반 지도"));
-        assert!(!item.unidentified);
+        assert_eq!(item.unidentified, None);
         assert_eq!(item.item_level, None);
         assert_eq!(item.map_reward, None);
         assert!(!item.unique_modifier);

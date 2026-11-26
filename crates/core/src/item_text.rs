@@ -18,11 +18,13 @@ pub enum Rarity {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ItemText {
     pub class: ItemClassId,
-    pub rarity: Rarity,
+    /// 팩에 희귀도 값 라벨이 모자라 판정할 수 없으면 `None`. `Rarity::Other`는 모든 라벨과 다른 값이다.
+    pub rarity: Option<Rarity>,
     pub name: String,
     pub gem: Option<GemId>,
     pub base: Option<String>,
-    pub unidentified: bool,
+    /// 팩에 미확인 라벨이 없으면 `None`(확인 여부를 알 수 없다).
+    pub unidentified: Option<bool>,
     pub item_level: Option<u32>,
     pub sockets: u8,
     pub map_reward: Option<String>,
@@ -52,6 +54,7 @@ pub fn parse(clip: &str, pack: &DataPack) -> Option<ItemText> {
         .item_classes
         .iter()
         .find(|(_, entry)| entry.ko == class_name)?;
+    let mut every_label = true;
     let rarity = [
         ("ItemDisplayStringNormal", Rarity::Normal),
         ("ItemDisplayStringMagic", Rarity::Magic),
@@ -61,8 +64,12 @@ pub fn parse(clip: &str, pack: &DataPack) -> Option<ItemText> {
         ("ItemDisplayStringGem", Rarity::Gem),
     ]
     .into_iter()
-    .find_map(|(id, rarity)| (client_string(id) == Some(rarity_text)).then_some(rarity))
-    .unwrap_or_else(|| Rarity::Other(rarity_text.to_owned()));
+    .find_map(|(id, rarity)| {
+        let label = client_string(id);
+        every_label &= label.is_some();
+        (label == Some(rarity_text)).then_some(rarity)
+    })
+    .or_else(|| every_label.then(|| Rarity::Other(rarity_text.to_owned())));
 
     let quality = template_prefix("QualityItem");
     let synthesised = template_prefix("SynthesisedItem");
@@ -97,9 +104,10 @@ pub fn parse(clip: &str, pack: &DataPack) -> Option<ItemText> {
             sockets = u8::try_from(count).unwrap_or(u8::MAX);
         }
     }
+    let unidentified = unidentified_label.is_some().then_some(unidentified);
     let base = match header.next() {
         Some(base) => Some(strip_template_prefix(base, synthesised)),
-        None if unidentified || rarity == Rarity::Normal => Some(name),
+        None if unidentified == Some(true) || rarity == Some(Rarity::Normal) => Some(name),
         None => pack
             .base_by_ko(name)
             .filter(|base| base.class == *class)

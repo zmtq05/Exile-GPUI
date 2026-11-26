@@ -286,8 +286,10 @@ pub fn build(item: &ItemText, clip: &str, pack: &DataPack) -> ItemMenu {
         return menu;
     }
     // No Sacrificed Currency label in PoE1 ClientStrings: Ultimatums use these ordinary rules.
-    let unique = item.rarity == Rarity::Unique;
-    let name = if unique {
+    // 희귀도·확인 여부를 알 수 없으면(라벨 없는 팩) 그 조건에 걸린 항목을 숨긴다.
+    let unique = item.rarity.as_ref().map(|rarity| *rarity == Rarity::Unique);
+    let identified = item.unidentified == Some(false);
+    let name = if unique == Some(true) {
         // 삿된(Foulborn) 고유는 원래 고유의 Wiki로 간다. `Words`에는 접두어 없는 이름만 있다.
         let mutated = pack
             .names
@@ -300,17 +302,22 @@ pub fn build(item: &ItemText, clip: &str, pack: &DataPack) -> ItemMenu {
                 .and_then(|prefix| item.name.strip_prefix(prefix))
                 .unwrap_or(&item.name),
         )
+    } else if unique.is_none() {
+        None
     } else if item.base.as_deref() == Some(&item.name) {
         base_en
     } else {
         pack.base_by_ko(&item.name).map(|b| b.en.as_str())
     };
     let english_name = name.unwrap_or("");
-    if !(unique && item.unidentified)
+    if (unique == Some(false) || identified)
         && (item.base.is_some()
             || english_name.contains("Splinter")
-            || !matches!(item.rarity, Rarity::Magic | Rarity::Rare | Rarity::Currency))
-        && let Some(target) = if !unique && item.base.is_some() {
+            || !matches!(
+                item.rarity,
+                Some(Rarity::Magic | Rarity::Rare | Rarity::Currency)
+            ))
+        && let Some(target) = if unique == Some(false) && item.base.is_some() {
             base_en
         } else {
             name
@@ -320,7 +327,9 @@ pub fn build(item: &ItemText, clip: &str, pack: &DataPack) -> ItemMenu {
     }
 
     let mut wiki_class = None;
-    if !unique && let Some(class) = class {
+    if unique == Some(false)
+        && let Some(class) = class
+    {
         let equipment = EQUIPMENT_CLASSES
             .iter()
             .copied()
@@ -350,7 +359,7 @@ pub fn build(item: &ItemText, clip: &str, pack: &DataPack) -> ItemMenu {
                     item.item_level,
                 );
             }
-            if !item.unidentified
+            if identified
                 && equipment.is_some()
                 && !matches!(special, Some("Essence" | "Scarab" | "Catalyst" | "Oil"))
             {
@@ -361,7 +370,7 @@ pub fn build(item: &ItemText, clip: &str, pack: &DataPack) -> ItemMenu {
                 );
             }
         }
-    } else if unique
+    } else if unique == Some(true)
         && let (Some(class), Some(b)) = (class, base)
         && (b.armour || b.evasion || b.energy_shield)
     {
@@ -397,7 +406,7 @@ pub fn build(item: &ItemText, clip: &str, pack: &DataPack) -> ItemMenu {
             }
         }
     }
-    if !item.unidentified
+    if identified
         && base_en.is_some_and(|b| b.eq_ignore_ascii_case("Timeless Jewel"))
         && item.unique_modifier
         && let Some(l) = parse_legion(clip)
@@ -411,7 +420,7 @@ pub fn build(item: &ItemText, clip: &str, pack: &DataPack) -> ItemMenu {
         .unwrap();
         menu.add("vilsol's calculator", url, None);
     }
-    if !item.unidentified && item.sockets != 0 {
+    if identified && item.sockets != 0 {
         menu.add(
             "chromatic calculator",
             "https://siveran.github.io/calc.html",

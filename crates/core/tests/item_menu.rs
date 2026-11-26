@@ -26,6 +26,21 @@ fn fixture(version: u8) -> DataPack {
     ] {
         fs::copy(mini.join(file), dir.join(file)).unwrap();
     }
+    if version == 2 {
+        // 형식 2 배포 팩의 `ClientStrings`에는 종류·희귀도 머리줄 라벨 두 개만 있다.
+        let file = dir.join("game/names.json");
+        let mut names: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        names["ClientStrings"]
+            .as_object_mut()
+            .unwrap()
+            .retain(|id, _| {
+                matches!(
+                    id.as_str(),
+                    "ItemDisplayStringClass" | "ItemDisplayStringRarity"
+                )
+            });
+        fs::write(&file, names.to_string()).unwrap();
+    }
     let mut meta: Value =
         serde_json::from_slice(&fs::read(mini.join("meta.json")).unwrap()).unwrap();
     meta["format_version"] = version.into();
@@ -545,24 +560,61 @@ fn name_inference_ignores_other_class_base() {
     );
 }
 #[test]
-fn format2_pack_class_only_entries() {
-    let m = menu_in(&OLD, "장갑", "희귀", "손\n잠금 장갑", "아이템 레벨: 84");
-    assert_eq!(labels(&m), ["wiki: gloves", MODS, CRAFT]);
-    link(
-        &m,
-        MODS,
-        "https://poedb.tw/kr/Gloves#ModifiersCalc",
-        Some("84"),
+fn format2_old_labels_hide_rarity_and_identified_entries() {
+    // 희귀도 값·미확인 라벨이 없으면 고유인지, 확인됐는지 알 수 없다.
+    for (class, rarity, header) in [
+        ("장갑", "희귀", "손\n잠금 장갑"),
+        ("장갑", "고유", "저주 장갑\n잠금 장갑"),
+        ("주얼", "일반", "큰 군 주얼"),
+    ] {
+        let m = menu_in(&OLD, class, rarity, header, "아이템 레벨: 84\n홈: R-G");
+        assert!(m.entries.is_empty(), "{rarity} {header}: {:?}", labels(&m));
+    }
+}
+#[test]
+fn unknown_rarity_hides_rarity_entries() {
+    let mut pack = PACK.clone();
+    pack.names.client_strings.remove("ItemDisplayStringUnique");
+    let m = menu_in(
+        &pack,
+        "장갑",
+        "고유",
+        "저주 장갑\n잠금 장갑",
+        "아이템 레벨: 70",
+    );
+    assert!(m.entries.is_empty(), "{:?}", labels(&m));
+    // 남은 라벨과 맞는 희귀도는 그대로 읽는다.
+    assert_eq!(
+        labels(&menu_in(&pack, "장갑", "희귀", "손\n잠금 장갑", "")),
+        ["wiki: clasped mitts", "wiki: gloves", MODS, CRAFT]
+    );
+}
+#[test]
+fn unknown_identified_hides_identified_only_entries() {
+    let mut pack = PACK.clone();
+    pack.names.client_strings.remove("ItemPopupUnidentified");
+    assert_eq!(
+        labels(&menu_in(
+            &pack,
+            "장갑",
+            "희귀",
+            "손\n잠금 장갑",
+            "홈: R-G B"
+        )),
+        ["wiki: clasped mitts", "wiki: gloves", MODS]
     );
     assert_eq!(
-        labels(&menu_in(&OLD, "주얼", "일반", "큰 군 주얼", "")),
-        ["wiki: jewels", CRAFT]
+        labels(&menu_in(&pack, "장갑", "고유", "저주 장갑\n잠금 장갑", "")),
+        [VAAL]
     );
-    assert!(
-        menu_in(&OLD, "장갑", "고유", "저주 장갑\n잠금 장갑", "")
-            .entries
-            .is_empty()
+    let timeless = menu_in(
+        &pack,
+        "주얼",
+        "고유",
+        "견본 고유\n무궁한 주얼",
+        "고유 속성 부여\n2 부가 속성\n카옴 (90)\n12345 카옴(군단) 99\n카디로(7)",
     );
+    assert!(timeless.entries.is_empty(), "{:?}", labels(&timeless));
 }
 #[test]
 fn korean_name_unmapped_hides_entry() {
