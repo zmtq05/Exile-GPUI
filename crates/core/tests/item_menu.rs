@@ -1,0 +1,516 @@
+use std::{fs, path::Path, sync::LazyLock};
+
+use exile_core::datapack::{BaseEntry, DataPack, NameEntry};
+use exile_core::item_menu::{ItemMenu, PoedbPage, build, parse_legion, poedb_url, wiki_url};
+use exile_core::item_text::parse;
+use serde_json::{Value, json};
+
+const MINI: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/datapack-mini");
+const MODS: &str = "poe.db: 속성 부여";
+const VAAL: &str = "poe.db: 바알 속성 부여";
+const CRAFT: &str = "craft of exile";
+
+// Only hand-made item texts and bilingual data; exercise the loader's real name indexes.
+static PACK: LazyLock<DataPack> = LazyLock::new(|| fixture(3));
+static OLD: LazyLock<DataPack> = LazyLock::new(|| fixture(2));
+
+fn fixture(version: u8) -> DataPack {
+    let dir = std::env::temp_dir().join(format!("item_menu-{}-{version}", std::process::id()));
+    let mini = Path::new(MINI);
+    fs::create_dir_all(dir.join("game")).unwrap();
+    fs::create_dir_all(dir.join("guide")).unwrap();
+    for file in [
+        "game/names.json",
+        "game/gems.json",
+        "game/quest_rewards.json",
+    ] {
+        fs::copy(mini.join(file), dir.join(file)).unwrap();
+    }
+    let mut meta: Value =
+        serde_json::from_slice(&fs::read(mini.join("meta.json")).unwrap()).unwrap();
+    meta["format_version"] = version.into();
+    fs::write(dir.join("meta.json"), meta.to_string()).unwrap();
+    if version == 3 {
+        let mut bases = serde_json::Map::new();
+        for (class, en, ko) in [
+            ("Gloves", "Clasped Mitts", "잠금 장갑"),
+            ("Ring", "Unset Ring", "빈 홈 반지"),
+            ("Boots", "Runic Greaves", "룬 경갑"),
+            ("HeistEquipmentTool", "Lockpick", "자물쇠 따개"),
+            ("Jewel", "Cobalt Jewel", "푸른 주얼"),
+            ("Jewel", "Large Cluster Jewel", "큰 군 주얼"),
+            ("Jewel", "Medium Cluster Jewel", "중형 군 주얼"),
+            ("Jewel", "Small Cluster Jewel", "소형 군 주얼"),
+            ("Jewel", "Timeless Jewel", "무궁한 주얼"),
+            ("Currency", "Clear Oil", "투명 성유"),
+            ("Currency", "Clear oil", "소문자 성유"),
+            ("Currency", "Deafening Essence of Woe", "비애의 정수"),
+            ("Currency", "Test Scarab", "견본 갑충석"),
+            ("Currency", "Test Catalyst", "견본 기폭제"),
+            ("Currency", "Test Memory of Fire", "불의 기억"),
+            ("Currency", "Potent Liquid Ire", "강력한 분노"),
+            ("Currency", "Liquid Fear", "액체 공포"),
+            ("Currency", "Currency Splinter", "화폐 파편"),
+            (
+                "MapFragment",
+                "Offering to the Goddess",
+                "여신에게 바치는 공물",
+            ),
+            ("Map", "Sample Chart", "견본 해도"),
+            ("Map", "Doryani Map", "도리아니 지도"),
+            ("Map", "Maple Map", "단풍 지도"),
+            ("Map", "sample map", "소문자 지도"),
+            ("MiscMapItem", "Inscribed Ultimatum", "새겨진 결전"),
+            ("Amulet", "Lone Antler Talisman", "외뿔 부적"),
+            ("AnimalCharm", "Lupine Charm", "늑대 부적"),
+        ] {
+            bases.insert(ko.to_owned(), json!({"class":class, "en":en, "ko":ko, "armour":class=="Gloves", "evasion":class=="Gloves", "energy_shield":false}));
+        }
+        let items = json!({"bases":bases, "uniques":[{"ko":"저주 장갑", "en":"Foulborn Grasp"}]});
+        fs::write(dir.join("game/items.json"), items.to_string()).unwrap();
+    }
+    let mut pack = DataPack::load(&dir).unwrap();
+    fs::remove_dir_all(dir).unwrap();
+    for (id, en, ko) in [
+        ("Gloves", "Gloves", "장갑"),
+        ("Boots", "Boots", "장화"),
+        ("Jewel", "Jewels", "주얼"),
+        ("HeistEquipmentTool", "Heist Tools", "강탈 도구"),
+        ("MapFragment", "Map Fragments", "지도 조각"),
+        ("MiscMapItem", "Misc Map Items", "기타 지도 아이템"),
+        ("AnimalCharm", "Charms", "부적"),
+    ] {
+        pack.names.item_classes.insert(
+            id.into(),
+            NameEntry {
+                en: en.into(),
+                ko: ko.into(),
+            },
+        );
+    }
+    pack
+}
+
+fn menu_in(pack: &DataPack, class: &str, rarity: &str, header: &str, props: &str) -> ItemMenu {
+    let clip =
+        format!("아이템 종류: {class}\n아이템 희귀도: {rarity}\n{header}\n--------\n{props}");
+    build(&parse(&clip, pack).unwrap(), &clip, pack)
+}
+fn menu(class: &str, rarity: &str, header: &str, props: &str) -> ItemMenu {
+    menu_in(&PACK, class, rarity, header, props)
+}
+fn labels(menu: &ItemMenu) -> Vec<&str> {
+    menu.entries
+        .iter()
+        .map(|entry| entry.label.as_str())
+        .collect()
+}
+fn link(menu: &ItemMenu, label: &str, url: &str, copy: Option<&str>) {
+    let entry = menu
+        .entries
+        .iter()
+        .find(|e| e.label == label)
+        .unwrap_or_else(|| panic!("{label} not in {:?}", labels(menu)));
+    assert_eq!(entry.urls, [url]);
+    assert_eq!(entry.clipboard_after.as_deref(), copy);
+}
+
+#[test]
+fn rare_armour_evasion_gloves() {
+    let m = menu("장갑", "희귀", "이름 없는 손\n잠금 장갑", "아이템 레벨: 84");
+    assert_eq!(
+        labels(&m),
+        ["wiki: clasped mitts", "wiki: gloves", MODS, CRAFT]
+    );
+    link(
+        &m,
+        "wiki: clasped mitts",
+        "https://www.poewiki.net/wiki/Clasped_Mitts",
+        None,
+    );
+    link(
+        &m,
+        MODS,
+        "https://poedb.tw/kr/Gloves_str_dex#ModifiersCalc",
+        Some("84"),
+    );
+    link(&m, CRAFT, "https://www.craftofexile.com/?game=poe1", None);
+}
+#[test]
+fn body_armour_wiki_special_case() {
+    link(
+        &menu("갑옷", "마법", "알 수 없는 갑옷", ""),
+        "wiki: body armours",
+        "https://www.poewiki.net/wiki/Body_armour",
+        None,
+    );
+}
+#[test]
+fn unique_with_defence_vaal_poedb() {
+    let m = menu("장갑", "고유", "저주 장갑\n잠금 장갑", "아이템 레벨: 70");
+    assert_eq!(labels(&m), ["wiki: grasp", VAAL]);
+    link(
+        &m,
+        "wiki: grasp",
+        "https://www.poewiki.net/wiki/Grasp",
+        None,
+    );
+    link(
+        &m,
+        VAAL,
+        "https://poedb.tw/kr/Gloves_str_dex#VaalOrbCorruptedImplicit",
+        Some("70"),
+    );
+    assert_eq!(
+        labels(&menu("장갑", "고유", "미등록 고유\n잠금 장갑", "")),
+        [VAAL]
+    );
+}
+#[test]
+fn unidentified_unique_no_name_wiki() {
+    assert_eq!(
+        labels(&menu("장갑", "고유", "저주 장갑\n잠금 장갑", "미확인")),
+        [VAAL]
+    );
+}
+#[test]
+fn runic_base_poedb_and_wiki() {
+    let m = menu("장화", "일반", "룬 경갑", "");
+    link(
+        &m,
+        MODS,
+        "https://poedb.tw/kr/Runic_Sabatons#ModifiersCalc",
+        None,
+    );
+    link(
+        &m,
+        "wiki: runic boots",
+        "https://www.poewiki.net/wiki/Runic_base_type#Boots",
+        None,
+    );
+    link(
+        &m,
+        "wiki: runic greaves",
+        "https://www.poewiki.net/wiki/Runic_base_type#Runic_Greaves",
+        None,
+    );
+}
+#[test]
+fn special_base_uses_base_page() {
+    link(
+        &menu("반지", "일반", "빈 홈 반지", ""),
+        MODS,
+        "https://poedb.tw/kr/Unset_Ring#ModifiersCalc",
+        None,
+    );
+    let mut base = BaseEntry {
+        en: String::new(),
+        ko: String::new(),
+        class: "Sample".into(),
+        armour: true,
+        evasion: true,
+        energy_shield: true,
+    };
+    for (class, en, page) in [
+        ("Utility Flasks", "IRON Flask", "IRON_Flask"),
+        ("Rings", "Bone Ring", "Bone_Ring"),
+        ("Wands", "Convoking Wand", "Convoking_Wand"),
+        ("Shields", "Bone Spirit Shield", "Bone_Spirit_Shield"),
+        ("Utility Flasks", "Silver Flask", "Silver_Flask"),
+        ("Helmets", "Runic Helm", "Runic_Crown"),
+        ("Gloves", "Runic Mitts", "Runic_Gauntlets"),
+        ("Gloves", "runic mitts", "Gloves_str_dex_int"),
+    ] {
+        base.en = en.into();
+        assert_eq!(
+            poedb_url(class, Some(&base), PoedbPage::Modifiers),
+            format!("https://poedb.tw/kr/{page}#ModifiersCalc")
+        );
+    }
+    assert_eq!(
+        wiki_url("Gloves", Some("runic mitts"), None),
+        "https://www.poewiki.net/wiki/Runic_base_type#Gloves"
+    );
+    assert_eq!(
+        wiki_url("ABYSS JEWELS", None, None),
+        "https://www.poewiki.net/wiki/ABYSS_jewel"
+    );
+}
+#[test]
+fn jewel_class_uses_base_page() {
+    let m = menu("주얼", "일반", "푸른 주얼", "");
+    link(
+        &m,
+        MODS,
+        "https://poedb.tw/kr/Cobalt_Jewel#ModifiersCalc",
+        None,
+    );
+    link(
+        &m,
+        "wiki: jewels",
+        "https://www.poewiki.net/wiki/jewel",
+        None,
+    );
+}
+#[test]
+fn heist_rogue_equipment_wiki() {
+    let m = menu("강탈 도구", "일반", "자물쇠 따개", "");
+    for label in ["wiki: lockpick", "wiki: heist tools"] {
+        link(
+            &m,
+            label,
+            "https://www.poewiki.net/wiki/Rogue's_equipment#Tools",
+            None,
+        );
+    }
+    link(&m, MODS, "https://poedb.tw/kr/Lockpick#ModifiersCalc", None);
+}
+#[test]
+fn large_cluster_entries_and_calc() {
+    let m = menu("주얼", "일반", "큰 군 주얼", "아이템 레벨: 81");
+    assert_eq!(
+        labels(&m),
+        [
+            "wiki: large cluster jewel",
+            "wiki: cluster jewels",
+            CRAFT,
+            "poe.db: all clusters",
+            "poe.db: large clusters",
+            "cluster calc"
+        ]
+    );
+    link(
+        &m,
+        "poe.db: all clusters",
+        "https://poedb.tw/kr/Cluster_Jewel#EnchantmentModifiers",
+        Some("81"),
+    );
+    link(
+        &m,
+        "poe.db: large clusters",
+        "https://poedb.tw/kr/Large_Cluster_Jewel#EnchantmentModifiers",
+        Some("81"),
+    );
+    link(&m, "cluster calc", "https://clusters.poetools.dev/", None);
+}
+#[test]
+fn medium_cluster_no_calc() {
+    for (ko, size) in [("중형 군 주얼", "Medium"), ("소형 군 주얼", "Small")] {
+        let m = menu("주얼", "일반", ko, "");
+        assert!(!labels(&m).contains(&"cluster calc"));
+        link(
+            &m,
+            &format!("poe.db: {} clusters", size.to_ascii_lowercase()),
+            &format!("https://poedb.tw/kr/{size}_Cluster_Jewel#EnchantmentModifiers"),
+            None,
+        );
+    }
+}
+#[test]
+fn original_db_subclasses() {
+    for (class, ko, label, db) in [
+        ("목걸이", "외뿔 부적", "wiki: talismans", "Talismans"),
+        ("부적", "늑대 부적", "wiki: charm jewels", "Lupine_Charm"),
+    ] {
+        let m = menu(class, "일반", ko, "");
+        assert!(labels(&m).contains(&label));
+        link(
+            &m,
+            MODS,
+            &format!("https://poedb.tw/kr/{db}#ModifiersCalc"),
+            None,
+        );
+    }
+}
+#[test]
+fn oil_blight_helper() {
+    let m = menu("화폐", "화폐", "투명 성유", "");
+    assert_eq!(
+        labels(&m),
+        ["wiki: clear oil", "wiki: oil", "raelys' blight-helper"]
+    );
+    link(
+        &m,
+        "raelys' blight-helper",
+        "https://blight.raelys.com/",
+        None,
+    );
+    assert_eq!(
+        labels(&menu("화폐", "화폐", "소문자 성유", "")),
+        ["wiki: clear oil"]
+    );
+}
+#[test]
+fn special_currency_class_names() {
+    for (ko, target) in [
+        ("비애의 정수", "Essence"),
+        ("견본 갑충석", "Scarab"),
+        ("견본 기폭제", "Catalyst"),
+        ("불의 기억", "Memory"),
+        ("강력한 분노", "Liquid emotion"),
+        ("액체 공포", "Liquid emotion"),
+    ] {
+        let m = menu("화폐", "화폐", ko, "");
+        link(
+            &m,
+            &format!("wiki: {}", target.to_ascii_lowercase()),
+            &format!("https://www.poewiki.net/wiki/{}", target.replace(' ', "_")),
+            None,
+        );
+    }
+}
+#[test]
+fn goddess_offering_poelab() {
+    link(
+        &menu("지도 조각", "일반", "여신에게 바치는 공물", ""),
+        "poelab.com",
+        "https://www.poelab.com/",
+        None,
+    );
+}
+#[test]
+fn sockets_chromatic() {
+    let m = menu("장갑", "희귀", "손\n잠금 장갑", "홈: R-G B");
+    assert_eq!(labels(&m).last(), Some(&"chromatic calculator"));
+    link(
+        &m,
+        "chromatic calculator",
+        "https://siveran.github.io/calc.html",
+        None,
+    );
+    assert_eq!(
+        labels(&menu("장갑", "희귀", "손\n잠금 장갑", "홈: R-G B\n미확인")),
+        ["wiki: clasped mitts", "wiki: gloves", MODS]
+    );
+}
+#[test]
+fn timeless_jewel_vilsol() {
+    let m = menu(
+        "주얼",
+        "고유",
+        "견본 고유\n무궁한 주얼",
+        "고유 속성 부여\n2 부가 속성\n카옴 (90)\n12345 카옴(군단) 99\n카디로(7)",
+    );
+    link(
+        &m,
+        "vilsol's calculator",
+        "https://vilsol.github.io/timeless-jewels/tree?jewel=2&conqueror=Kaom&seed=12345&mode=seed",
+        None,
+    );
+    for (jewel, ko, en) in [
+        (1, "아후아나", "Ahuana"),
+        (1, "도리아니", "Doryani"),
+        (1, "지바콰", "Xibaqua"),
+        (2, "아코야", "Akoya"),
+        (2, "카옴", "Kaom"),
+        (2, "라키아타", "Rakiata"),
+        (3, "아세나스", "Asenath"),
+        (3, "발바라", "Balbala"),
+        (3, "나시마", "Nasima"),
+        (4, "아배리우스", "Avarius"),
+        (4, "도미누스", "Dominus"),
+        (4, "막사리우스", "Maxarius"),
+        (5, "카디로", "Cadiro"),
+        (5, "카스피로", "Caspiro"),
+        (5, "빅타리오", "Victario"),
+    ] {
+        let result = parse_legion(&format!("{ko}(808)")).unwrap();
+        assert_eq!(
+            (result.jewel, result.conqueror, result.seed),
+            (jewel, en, 808)
+        );
+    }
+}
+#[test]
+fn timeless_jewel_unparsable_no_entry() {
+    for props in [
+        "고유 속성 부여\n카옴(군단)\n123",
+        "고유 속성 부여\n카옴 (11)",
+        "카옴(12)",
+        "미확인\n고유 속성 부여\n카옴(12)",
+        "고유 속성 부여\n카옴(4294967296)",
+    ] {
+        assert!(
+            menu("주얼", "고유", "견본 고유\n무궁한 주얼", props)
+                .entries
+                .is_empty()
+        );
+    }
+}
+#[test]
+fn map_reward_wiki_only() {
+    let m = menu(
+        "지도",
+        "일반",
+        "견본 해도",
+        "보상: 반짝이 빈 홈 반지\n홈: B-B",
+    );
+    assert_eq!(labels(&m), ["wiki: unset ring"]);
+    link(
+        &m,
+        "wiki: unset ring",
+        "https://www.poewiki.net/wiki/Unset_Ring",
+        None,
+    );
+    assert!(
+        menu("지도", "일반", "견본 해도", "보상: 등록되지 않은 보상")
+            .entries
+            .is_empty()
+    );
+    for name in ["도리아니 지도", "단풍 지도", "소문자 지도"] {
+        let m = menu("지도", "일반", name, "보상: 빈 홈 반지");
+        assert!(labels(&m).contains(&"wiki: maps"));
+        assert!(!labels(&m).contains(&"wiki: unset ring"));
+    }
+}
+#[test]
+fn inscribed_ultimatum_only_general_entries() {
+    let plain = menu("기타 지도 아이템", "일반", "새겨진 결전", "");
+    let m = menu(
+        "기타 지도 아이템",
+        "일반",
+        "새겨진 결전",
+        "필요한 대가: 투명 성유\n보상: 빈 홈 반지",
+    );
+    assert_eq!(m, plain);
+    assert_eq!(
+        labels(&m),
+        ["wiki: inscribed ultimatum", "wiki: misc map items"]
+    );
+    assert!(
+        m.entries
+            .iter()
+            .all(|e| e.clipboard_after.is_none() && e.urls.len() == 1)
+    );
+}
+#[test]
+fn currency_gets_no_poedb() {
+    assert_eq!(
+        labels(&menu("화폐", "화폐", "화폐 파편", "")),
+        ["wiki: currency splinter"]
+    );
+}
+#[test]
+fn format2_pack_class_only_entries() {
+    let m = menu_in(&OLD, "장갑", "희귀", "손\n잠금 장갑", "아이템 레벨: 84");
+    assert_eq!(labels(&m), ["wiki: gloves", MODS, CRAFT]);
+    link(
+        &m,
+        MODS,
+        "https://poedb.tw/kr/Gloves#ModifiersCalc",
+        Some("84"),
+    );
+    assert_eq!(
+        labels(&menu_in(&OLD, "주얼", "일반", "큰 군 주얼", "")),
+        ["wiki: jewels", CRAFT]
+    );
+    assert!(
+        menu_in(&OLD, "장갑", "고유", "저주 장갑\n잠금 장갑", "")
+            .entries
+            .is_empty()
+    );
+}
+#[test]
+fn korean_name_unmapped_hides_entry() {
+    assert!(menu("화폐", "화폐", "미등록 화폐", "").entries.is_empty());
+}

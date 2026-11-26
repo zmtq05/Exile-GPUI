@@ -1,0 +1,459 @@
+//! Link menu for a parsed PoE1 item. All name-based decisions use English pack data.
+
+use std::{borrow::Cow, fmt::Write};
+
+use crate::datapack::{BaseEntry, DataPack};
+use crate::item_text::{ItemText, Rarity};
+
+/// `_classes` in Exile-UI 16503's PoE1 base database (not all game item classes).
+pub const EQUIPMENT_CLASSES: [&str; 39] = [
+    "Amulets",
+    "Talismans",
+    "One Hand Axes",
+    "Two Hand Axes",
+    "Belts",
+    "Body Armours",
+    "Boots",
+    "Bows",
+    "Claws",
+    "Daggers",
+    "Rune Daggers",
+    "Life Flasks",
+    "Mana Flasks",
+    "Hybrid Flasks",
+    "Utility Flasks",
+    "Gloves",
+    "Grafts",
+    "Helmets",
+    "Jewels",
+    "Abyss Jewels",
+    "Cluster Jewels",
+    "Charm Jewels",
+    "One Hand Maces",
+    "Sceptres",
+    "Two Hand Maces",
+    "Quivers",
+    "Rings",
+    "Shields",
+    "Staves",
+    "Warstaves",
+    "One Hand Swords",
+    "Thrusting One Hand Swords",
+    "Two Hand Swords",
+    "Tinctures",
+    "Wands",
+    "Heist Gear",
+    "Heist Tools",
+    "Heist Cloaks",
+    "Heist Brooches",
+];
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ItemMenu {
+    pub entries: Vec<MenuEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MenuEntry {
+    pub label: String,
+    pub urls: Vec<String>,
+    /// Copy only after opening the URLs successfully.
+    pub clipboard_after: Option<String>,
+}
+
+impl ItemMenu {
+    fn add(&mut self, label: impl Into<String>, url: impl Into<String>, level: Option<u32>) {
+        self.entries.push(MenuEntry {
+            label: label.into(),
+            urls: vec![url.into()],
+            clipboard_after: level.map(|n| n.to_string()),
+        });
+    }
+
+    fn wiki(&mut self, target: &str, base: Option<&str>, class: Option<&str>, runic_label: bool) {
+        let prefix = if runic_label {
+            "wiki: runic "
+        } else {
+            "wiki: "
+        };
+        let mut label = format!("{prefix}{target}");
+        label.make_ascii_lowercase();
+        self.add(label, wiki_url(target, base, class), None);
+    }
+}
+
+// AHK InStr (by default), =, LLK_HasVal and StrReplace ignore case. In contrast,
+// LLK_PatternMatch defaults to case-sensitive substring matching. The needles are ASCII.
+fn find_ci(text: &str, needle: &str) -> Option<usize> {
+    text.as_bytes()
+        .windows(needle.len())
+        .position(|s| s.eq_ignore_ascii_case(needle.as_bytes()))
+}
+fn contains_ci(text: &str, needle: &str) -> bool {
+    find_ci(text, needle).is_some()
+}
+
+fn push_replaced_ci(out: &mut String, mut text: &str, needle: &str, replacement: &str) {
+    while let Some(pos) = find_ci(text, needle) {
+        out.push_str(&text[..pos]);
+        out.push_str(replacement);
+        text = &text[pos + needle.len()..];
+    }
+    out.push_str(text);
+}
+
+pub fn wiki_url(target: &str, base_en: Option<&str>, class_en: Option<&str>) -> String {
+    const WIKI: &str = "https://www.poewiki.net/wiki/";
+    let mut url = String::with_capacity(WIKI.len() + target.len() + 20);
+    url.push_str(WIKI);
+    if let Some(class) = class_en.filter(|c| contains_ci(c, "heist ")) {
+        url.push_str("Rogue's_equipment#");
+        push_replaced_ci(&mut url, class, "heist ", "");
+    } else if target.eq_ignore_ascii_case("body armours")
+        || target.eq_ignore_ascii_case("body_armours")
+    {
+        url.push_str("Body_armour");
+    } else {
+        if base_en.is_some_and(|b| contains_ci(b, "Runic ")) {
+            url.push_str("Runic_base_type#");
+        }
+        for (i, word) in target.split(' ').enumerate() {
+            if i != 0 {
+                url.push('_');
+            }
+            push_replaced_ci(&mut url, word, "Jewels", "jewel");
+        }
+    }
+    url
+}
+
+fn cluster_size(base: &str) -> &'static str {
+    if contains_ci(base, "small") {
+        "Small"
+    } else if contains_ci(base, "medium") {
+        "Medium"
+    } else {
+        "Large"
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PoedbPage {
+    Modifiers,
+    VaalImplicits,
+    AllClusters,
+}
+
+pub fn poedb_url(class_en: &str, base: Option<&BaseEntry>, page: PoedbPage) -> String {
+    const ROOT: &str = "https://poedb.tw/kr/";
+    let name = base.map_or("", |b| b.en.as_str());
+    let mut url = String::with_capacity(ROOT.len() + class_en.len().max(name.len()) + 35);
+    url.push_str(ROOT);
+    if page == PoedbPage::AllClusters || contains_ci(name, "Cluster Jewel") {
+        if page != PoedbPage::AllClusters {
+            url.push_str(cluster_size(name));
+            url.push('_');
+        }
+        url.push_str("Cluster_Jewel");
+    } else if name.contains("Runic ") {
+        // InStr(item.itembase, "Runic ", 1)
+        url.push_str(if class_en.eq_ignore_ascii_case("boots") {
+            "Runic_Sabatons"
+        } else if class_en.eq_ignore_ascii_case("helmets") {
+            "Runic_Crown"
+        } else {
+            "Runic_Gauntlets"
+        });
+    } else {
+        let use_base = [
+            "Unset Ring",
+            "Iron Flask",
+            "Bone Ring",
+            "Convoking Wand",
+            "Bone Spirit Shield",
+            "Silver Flask",
+        ]
+        .iter()
+        .any(|s| name.eq_ignore_ascii_case(s))
+            || requires_base_page(class_en);
+        let path = if use_base { name } else { class_en };
+        url.extend(path.chars().map(|c| if c == ' ' { '_' } else { c }));
+        if !use_base && let Some(b) = base {
+            if b.armour {
+                url.push_str("_str");
+            }
+            if b.evasion {
+                url.push_str("_dex");
+            }
+            if b.energy_shield {
+                url.push_str("_int");
+            }
+        }
+    }
+    let anchor = if page == PoedbPage::VaalImplicits {
+        "#VaalOrbCorruptedImplicit"
+    } else if contains_ci(&url[ROOT.len()..], "cluster_jewel") {
+        "#EnchantmentModifiers"
+    } else {
+        "#ModifiersCalc"
+    };
+    url.push_str(anchor);
+    url
+}
+
+fn requires_base_page(class: &str) -> bool {
+    contains_ci(class, "jewels") || contains_ci(class, "heist")
+}
+
+// The game's item class is sometimes broader than the original base DB's class.
+// Do not infer a subtype from Korean text (or a missing format-2 base).
+fn menu_class<'a>(class: &'a str, base: Option<&str>) -> &'a str {
+    match base {
+        Some(b) if class.eq_ignore_ascii_case("Jewels") && contains_ci(b, "Cluster Jewel") => {
+            "Cluster Jewels"
+        }
+        Some(b) if class.eq_ignore_ascii_case("Amulets") && b.ends_with(" Talisman") => "Talismans",
+        Some("Lupine Charm" | "Corvine Charm" | "Ursine Charm")
+            if class.eq_ignore_ascii_case("Charms") =>
+        {
+            "Charm Jewels"
+        }
+        _ => class,
+    }
+}
+
+fn map_like(base: &str) -> bool {
+    !["Doryani", "Maple"].iter().any(|s| base.contains(s))
+        && [
+            "Map",
+            "Chart",
+            "Invitation",
+            "Blueprint:",
+            "Contract:",
+            "Expedition Logbook",
+        ]
+        .iter()
+        .any(|s| base.contains(s))
+}
+
+fn special_class(name: &str) -> Option<&'static str> {
+    // LLK_PatternMatch returns the first word of the first matching pattern.
+    [
+        ("Essence of", "Essence"),
+        ("Scarab", "Scarab"),
+        ("Catalyst", "Catalyst"),
+        (" Oil", "Oil"),
+        ("Memory of ", "Memory"),
+    ]
+    .into_iter()
+    .find_map(|(needle, class)| name.contains(needle).then_some(class))
+}
+
+fn liquid_emotion(name: &str) -> bool {
+    // ^(Potent\s){0,1}(Diluted|Liquid|Concentrated)\s
+    let space = |c: char| c.is_ascii_whitespace() || c == '\x0b';
+    let name = name
+        .strip_prefix("Potent")
+        .and_then(|s| s.strip_prefix(space))
+        .unwrap_or(name);
+    ["Diluted", "Liquid", "Concentrated"].iter().any(|s| {
+        name.strip_prefix(s)
+            .is_some_and(|rest| rest.starts_with(space))
+    })
+}
+
+pub fn build(item: &ItemText, clip: &str, pack: &DataPack) -> ItemMenu {
+    let mut menu = ItemMenu::default();
+    let base = item.base.as_deref().and_then(|ko| pack.base_by_ko(ko));
+    let base_en = base.map(|b| b.en.as_str());
+    let class = pack
+        .names
+        .item_classes
+        .get(&item.class)
+        .map(|c| menu_class(&c.en, base_en))
+        .filter(|c| !c.is_empty());
+    if base_en.is_some_and(map_like)
+        && let Some(reward) = &item.map_reward
+    {
+        if let Some(reward) = pack.base_by_ko(reward) {
+            menu.wiki(&reward.en, base_en, class, false);
+        }
+        return menu;
+    }
+    // No Sacrificed Currency label in PoE1 ClientStrings: Ultimatums use these ordinary rules.
+    let unique = item.rarity == Rarity::Unique;
+    let name = if unique {
+        pack.unique_en(&item.name)
+    } else if item.base.as_deref() == Some(&item.name) {
+        base_en
+    } else {
+        pack.base_by_ko(&item.name).map(|b| b.en.as_str())
+    };
+    let english_name = name.unwrap_or("");
+    if !(unique && item.unidentified)
+        && (item.base.is_some()
+            || english_name.contains("Splinter")
+            || !matches!(item.rarity, Rarity::Magic | Rarity::Rare | Rarity::Currency))
+        && let Some(target) = if !unique && item.base.is_some() {
+            base_en
+        } else {
+            name
+        }
+    {
+        let target = if find_ci(target, "foulborn ").is_some() {
+            let mut clean = String::with_capacity(target.len() - "foulborn ".len());
+            push_replaced_ci(&mut clean, target, "foulborn ", "");
+            Cow::Owned(clean)
+        } else {
+            Cow::Borrowed(target)
+        };
+        menu.wiki(&target, base_en, class, false);
+    }
+
+    let mut wiki_class = None;
+    if !unique && let Some(class) = class {
+        let equipment = EQUIPMENT_CLASSES
+            .iter()
+            .copied()
+            .find(|c| c.eq_ignore_ascii_case(class));
+        let special = special_class(english_name);
+        wiki_class = equipment.or_else(|| {
+            if liquid_emotion(english_name) {
+                Some("Liquid emotion")
+            } else {
+                special.or_else(|| (!contains_ci(class, "currency")).then_some(class))
+            }
+        });
+        if let Some(target) = wiki_class {
+            menu.wiki(
+                target,
+                base_en,
+                Some(class),
+                base_en.is_some_and(|b| contains_ci(b, "Runic ")),
+            );
+            if !target.eq_ignore_ascii_case("Cluster Jewels")
+                && (equipment.is_some() || contains_ci(class, "heist"))
+                && (base.is_some() || !requires_base_page(class))
+            {
+                menu.add(
+                    "poe.db: 속성 부여",
+                    poedb_url(class, base, PoedbPage::Modifiers),
+                    item.item_level,
+                );
+            }
+            if !item.unidentified
+                && equipment.is_some()
+                && !matches!(special, Some("Essence" | "Scarab" | "Catalyst" | "Oil"))
+            {
+                menu.add(
+                    "craft of exile",
+                    "https://www.craftofexile.com/?game=poe1",
+                    None,
+                );
+            }
+        }
+    } else if unique
+        && let (Some(class), Some(b)) = (class, base)
+        && (b.armour || b.evasion || b.energy_shield)
+    {
+        menu.add(
+            "poe.db: 바알 속성 부여",
+            poedb_url(class, base, PoedbPage::VaalImplicits),
+            item.item_level,
+        );
+    }
+    if contains_ci(english_name, "to the goddess") {
+        menu.add("poelab.com", "https://www.poelab.com/", None);
+    }
+    if wiki_class.is_some_and(|c| c.eq_ignore_ascii_case("oil")) {
+        menu.add("raelys' blight-helper", "https://blight.raelys.com/", None);
+    }
+    if let Some(class) = wiki_class.filter(|c| c.eq_ignore_ascii_case("Cluster Jewels")) {
+        menu.add(
+            "poe.db: all clusters",
+            poedb_url(class, base, PoedbPage::AllClusters),
+            item.item_level,
+        );
+        if let Some(name) = base_en {
+            let size = cluster_size(name);
+            let mut label = format!("poe.db: {size} clusters");
+            label.make_ascii_lowercase();
+            menu.add(
+                label,
+                poedb_url(class, base, PoedbPage::Modifiers),
+                item.item_level,
+            );
+            if size == "Large" {
+                menu.add("cluster calc", "https://clusters.poetools.dev/", None);
+            }
+        }
+    }
+    if !item.unidentified
+        && base_en.is_some_and(|b| b.eq_ignore_ascii_case("Timeless Jewel"))
+        && item.unique_modifier
+        && let Some(l) = parse_legion(clip)
+    {
+        let mut url = String::with_capacity(105);
+        write!(
+            url,
+            "https://vilsol.github.io/timeless-jewels/tree?jewel={}&conqueror={}&seed={}&mode=seed",
+            l.jewel, l.conqueror, l.seed
+        )
+        .unwrap();
+        menu.add("vilsol's calculator", url, None);
+    }
+    if !item.unidentified && item.sockets != 0 {
+        menu.add(
+            "chromatic calculator",
+            "https://siveran.github.io/calc.html",
+            None,
+        );
+    }
+    menu
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Legion {
+    pub jewel: u8,
+    pub conqueror: &'static str,
+    pub seed: u32,
+}
+
+// 16503 data/{ko-KR,english}/client.txt seed_* groups, in Vilsol jewel-number order.
+const LEADERS: [(&str, &str, u8); 15] = [
+    ("아후아나", "Ahuana", 1),
+    ("도리아니", "Doryani", 1),
+    ("지바콰", "Xibaqua", 1),
+    ("아코야", "Akoya", 2),
+    ("카옴", "Kaom", 2),
+    ("라키아타", "Rakiata", 2),
+    ("아세나스", "Asenath", 3),
+    ("발바라", "Balbala", 3),
+    ("나시마", "Nasima", 3),
+    ("아배리우스", "Avarius", 4),
+    ("도미누스", "Dominus", 4),
+    ("막사리우스", "Maxarius", 4),
+    ("카디로", "Cadiro", 5),
+    ("카스피로", "Caspiro", 5),
+    ("빅타리오", "Victario", 5),
+];
+
+pub fn parse_legion(clip: &str) -> Option<Legion> {
+    for line in clip.lines() {
+        for (pos, _) in line.match_indices('(') {
+            if let Some(&(_, conqueror, jewel)) =
+                LEADERS.iter().find(|(ko, _, _)| line[..pos].ends_with(ko))
+            {
+                let digits = line
+                    .split(|c: char| !c.is_ascii_digit())
+                    .find(|s| !s.is_empty())?;
+                return Some(Legion {
+                    jewel,
+                    conqueror,
+                    seed: digits.parse().ok()?,
+                });
+            }
+        }
+    }
+    None
+}
