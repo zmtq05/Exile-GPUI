@@ -827,9 +827,10 @@ fn resolve_omni(
     templates: &TemplateCache,
 ) -> MenuEffect {
     model.read_with(cx, |model, _| {
+        let pack = model.session.pack().as_ref();
         menu.omni_effect(
             generation,
-            |clip| item_text::parse(clip, model.session.pack()),
+            |clip| item_text::parse(clip, pack).map(|item| (item, pack)),
             search,
             || attached_context(current),
             templates,
@@ -3483,6 +3484,9 @@ fn start(
                             Err(notice) => windows.notices.push(notice),
                         }
                     }
+                    MenuEffect::ItemMenu(menu) => {
+                        log::debug!("아이템 링크 메뉴: {}개 항목", menu.entries.len());
+                    }
                     MenuEffect::GuideSelect => {
                         slots.borrow_mut().open(&mut menu_state, &mut paste_state)
                     }
@@ -5377,8 +5381,10 @@ mod tests {
     #[test]
     fn omni_hook_times_survive_batch_and_queued_release_precedes_deadline() {
         let mut cx = gpui::TestAppContext::single();
+        let session = empty_session();
+        let pack = Arc::clone(session.pack());
         let model = cx.new(|_| SessionModel {
-            session: empty_session(),
+            session,
             debug: DebugState::default(),
             force_redraw: false,
         });
@@ -5397,20 +5403,7 @@ mod tests {
         };
         let search = SearchStrings { lists: Vec::new() };
         let templates = TemplateCache::default();
-        let gem = |_: &str| {
-            Some(item_text::ItemText {
-                class: "Active Skill Gem".into(),
-                rarity: item_text::Rarity::Gem,
-                name: "화염구".into(),
-                gem: Some("Fireball".into()),
-                base: None,
-                unidentified: false,
-                item_level: None,
-                sockets: 0,
-                map_reward: None,
-                unique_modifier: false,
-            })
-        };
+        let gem = |clip: &str| item_text::parse(clip, &pack).map(|item| (item, pack.as_ref()));
         let effect = |state: &mut MenuState| {
             state.omni_effect(
                 0,
@@ -5438,7 +5431,8 @@ mod tests {
                     copy = Some(id)
                 },
             ));
-            assert!(state.omni_copy(copy.unwrap(), 0, Some("젬".into())));
+            let clip = include_str!("../../core/tests/fixtures/item_text/gem_active.txt");
+            assert!(state.omni_copy(copy.unwrap(), 0, Some(clip.into())));
             assert!(matches!(effect(state), MenuEffect::None));
         };
         let take = |state: &MenuState, now| {
@@ -5477,7 +5471,7 @@ mod tests {
             panic!("이미 받은 뗌이 기한보다 먼저여야 한다")
         };
         assert!(state.omni_hold(0, release.phase, release.at, 200));
-        assert!(matches!(effect(&mut state), MenuEffect::GuideSelect));
+        assert!(matches!(effect(&mut state), MenuEffect::ItemMenu(_)));
         assert!(take(&state, 1250).is_none(), "뗌이 기한을 취소한다");
     }
 

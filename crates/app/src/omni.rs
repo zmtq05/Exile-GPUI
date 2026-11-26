@@ -1,4 +1,4 @@
-//! 화면 감지·검색 메뉴와 최신 캡처/붙여넣기 세션을 GPUI 없이 판정한다.
+//! 아이템·화면 감지와 최신 캡처/붙여넣기 세션을 GPUI 없이 판정한다.
 use crate::{
     calibration_store::{LoadedTemplates, load_templates, save_template},
     capture_worker::{CaptureResult, DetectTarget},
@@ -6,12 +6,13 @@ use crate::{
     session::{NoticeLevel, Session, UiNotice},
 };
 use exile_core::{
-    datapack::{Names, is_hideout},
+    datapack::{DataPack, Names, is_hideout},
     detect::{CalibrationEntry, CaptureContext, Image},
     gem_links::{LinkGroup, LinksError, links_for},
     geometry::{PhysicalPoint, PhysicalRect},
     ids::{AreaId, GemId},
     input::{Action, ActionKey, ActionPhase, OmniProfile},
+    item_menu::{self, ItemMenu},
     item_text::ItemText,
     pob::Pob,
     regex::vendor_regex,
@@ -66,19 +67,22 @@ pub struct OmniJoin {
 
 pub enum Decision<C = CaptureResult> {
     Wait,
+    WaitForGemHold,
     Gem(GemId),
+    ItemMenu(ItemMenu),
+    None,
     Tree,
     Purchase,
     Search(C),
     GuideSelect,
 }
 
-pub fn decide(
+pub fn decide<'p>(
     join: &OmniJoin,
-    item: impl Fn(&str) -> Option<ItemText>,
+    parse: impl FnOnce(&str) -> Option<(ItemText, &'p DataPack)>,
     fallback: Fallback,
 ) -> Decision {
-    decide_by(join, item, fallback, |capture| match capture {
+    decide_by(join, parse, fallback, |capture| match capture {
         CaptureResult::Detected { list_id } => CaptureResult::Detected {
             list_id: list_id.clone(),
         },
@@ -88,21 +92,32 @@ pub fn decide(
     })
 }
 
-fn decide_by<C>(
+fn decide_by<'p, C>(
     join: &OmniJoin,
-    item: impl Fn(&str) -> Option<ItemText>,
+    parse: impl FnOnce(&str) -> Option<(ItemText, &'p DataPack)>,
     fallback: Fallback,
     search_result: impl FnOnce(&CaptureResult) -> C,
 ) -> Decision<C> {
     let Some(copy) = &join.copy else {
         return Decision::Wait;
     };
-    if let Some(gem) = copy.as_deref().and_then(item).and_then(|item| item.gem) {
-        match join.hold {
-            Hold::Down => return Decision::Wait,
-            Hold::Long => return Decision::Gem(gem),
-            Hold::Short => {}
+    if let Some(clip) = copy.as_deref()
+        && let Some((item, pack)) = parse(clip)
+    {
+        if join.hold == Hold::Long
+            && let Some(gem) = item.gem
+        {
+            return Decision::Gem(gem);
         }
+        if join.hold == Hold::Down && item.gem.is_some() {
+            return Decision::WaitForGemHold;
+        }
+        let menu = item_menu::build(&item, clip, pack);
+        return if menu.entries.is_empty() {
+            Decision::None
+        } else {
+            Decision::ItemMenu(menu)
+        };
     }
     decide_screen(join, fallback, search_result)
 }
@@ -250,6 +265,7 @@ pub enum MenuEffect {
     Purchase,
     Tree,
     GemLinks(GemId),
+    ItemMenu(ItemMenu),
     GuideSelect,
     Close,
     PasteNow { list_id: String, entry_index: usize },
@@ -584,10 +600,10 @@ impl MenuState {
         Some(long_ms.saturating_sub(now.wrapping_sub(press.pressed_at)))
     }
 
-    pub fn omni_effect(
+    pub fn omni_effect<'p>(
         &mut self,
         generation: u64,
-        item: impl Fn(&str) -> Option<ItemText>,
+        parse: impl FnOnce(&str) -> Option<(ItemText, &'p DataPack)>,
         search: &SearchStrings,
         current: impl FnOnce() -> Result<CaptureContext, String>,
         templates: &TemplateCache,
@@ -599,27 +615,18 @@ impl MenuState {
         else {
             return MenuEffect::None;
         };
-        let copied_gem = Cell::new(false);
-        let decision = decide_by(
-            &press.join,
-            |text| {
-                let item = item(text);
-                copied_gem.set(item.as_ref().is_some_and(|item| item.gem.is_some()));
-                item
-            },
-            press.fallback,
-            |_| (),
-        );
-        if matches!(decision, Decision::Wait) {
+        let decision = decide_by(&press.join, parse, press.fallback, |_| ());
+        if matches!(decision, Decision::Wait | Decision::WaitForGemHold) {
             press.timer_armed = press.join.profile == OmniProfile::Immediate
-                && press.join.hold == Hold::Down
-                && copied_gem.get();
+                && matches!(decision, Decision::WaitForGemHold);
             return MenuEffect::None;
         }
 
         // 감지가 먼저 와도 복사·뗌을 기다리는 동안 바뀐 화면으로 붙여넣지 않는다.
-        if !matches!(decision, Decision::Gem(_))
-            && let ScreenState::Captured(request) = &press.screen
+        if matches!(
+            decision,
+            Decision::Tree | Decision::Purchase | Decision::Search(()) | Decision::GuideSelect
+        ) && let ScreenState::Captured(request) = &press.screen
         {
             let live = current();
             let valid = live.as_ref().is_ok_and(|current| current == request);
@@ -649,6 +656,8 @@ impl MenuState {
         self.capture.clear();
         match decision {
             Decision::Gem(gem) => MenuEffect::GemLinks(gem),
+            Decision::ItemMenu(menu) => MenuEffect::ItemMenu(menu),
+            Decision::None => MenuEffect::None,
             Decision::Tree => {
                 self.outcome = Some(DetectOutcome::List("패시브 트리".into()));
                 MenuEffect::Tree
@@ -659,7 +668,7 @@ impl MenuState {
                 let result = press.join.capture.take().expect("검색에 사용할 감지 결과");
                 self.search_effect(result, press, search)
             }
-            Decision::Wait => unreachable!(),
+            Decision::Wait | Decision::WaitForGemHold => unreachable!(),
         }
     }
 
@@ -1372,8 +1381,19 @@ mod tests {
 #[cfg(test)]
 mod join_tests {
     use super::*;
-    use exile_core::guide::Bandit;
-    use exile_core::item_text::Rarity;
+    use exile_core::{detect::CaptureMethod, guide::Bandit, item_menu::MenuEntry, item_text};
+    use std::sync::LazyLock;
+
+    static PACK: LazyLock<DataPack> = LazyLock::new(|| {
+        let root =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/datapack-mini");
+        DataPack::load(&root).unwrap()
+    });
+    const GEM: &str = include_str!("../../core/tests/fixtures/item_text/gem_active.txt");
+    const CURRENCY: &str = include_str!("../../core/tests/fixtures/item_text/currency.txt");
+    const CHAT: &str = include_str!("../../core/tests/fixtures/item_text/chat.txt");
+    const RING: &str = "아이템 종류: 반지\n아이템 희귀도: 일반\n견본 반지\n--------\n";
+    const FIREBALL: &str = "Metadata/Items/Gems/SkillGemFireball";
 
     fn join(
         profile: OmniProfile,
@@ -1391,30 +1411,30 @@ mod join_tests {
         }
     }
 
-    fn item(text: &str) -> Option<ItemText> {
-        let (class, rarity, gem) = match text {
-            "젬" => ("Active Skill Gem", Rarity::Gem, Some("Fireball".into())),
-            "화폐" => ("Stackable Currency", Rarity::Currency, None),
-            _ => return None,
-        };
-        Some(ItemText {
-            class: class.into(),
-            rarity,
-            name: text.into(),
-            gem,
-            base: None,
-            unidentified: false,
-            item_level: None,
-            sockets: 0,
-            map_reward: None,
-            unique_modifier: false,
-        })
+    fn item(text: &str) -> Option<(ItemText, &'static DataPack)> {
+        item_text::parse(text, &PACK).map(|item| (item, &*PACK))
     }
 
     fn tree() -> CaptureResult {
         CaptureResult::Detected {
             list_id: PASSIVE_TREE_ID.into(),
         }
+    }
+
+    fn stash() -> CaptureResult {
+        CaptureResult::Detected {
+            list_id: "stash".into(),
+        }
+    }
+
+    fn pending_capture(menu: &mut MenuState, id: u64) {
+        let ctx = CaptureContext {
+            hdr: false,
+            client_size: (1920, 1080),
+            scale: 1.0,
+            method: CaptureMethod::GraphicsCapture,
+        };
+        menu.capture.pending = Some((id, CaptureKind::Detect(ctx), 1));
     }
 
     #[test]
@@ -1430,19 +1450,19 @@ mod join_tests {
     #[test]
     fn gem_waits_for_hold() {
         for profile in [OmniProfile::Immediate, OmniProfile::ShortLong] {
-            let request = join(profile, Some("젬"), tree(), Hold::Down);
+            let request = join(profile, Some(GEM), tree(), Hold::Down);
             assert!(matches!(
                 decide(&request, item, Fallback::Search),
-                Decision::Wait
+                Decision::WaitForGemHold
             ));
         }
     }
 
     #[test]
-    fn gem_long_wins_over_tree_and_purchase() {
-        let mut request = join(OmniProfile::ShortLong, Some("젬"), tree(), Hold::Long);
+    fn gem_long_press_still_gem_links() {
+        let mut request = join(OmniProfile::ShortLong, Some(GEM), tree(), Hold::Long);
         assert!(
-            matches!(decide(&request, item, Fallback::Search), Decision::Gem(gem) if gem.as_str() == "Fireball")
+            matches!(decide(&request, item, Fallback::Search), Decision::Gem(gem) if gem.as_str() == FIREBALL)
         );
         request.capture = None;
         assert!(matches!(
@@ -1452,24 +1472,23 @@ mod join_tests {
     }
 
     #[test]
-    fn gem_short_falls_to_screen() {
-        let request = join(OmniProfile::ShortLong, Some("젬"), tree(), Hold::Short);
-        assert!(matches!(
-            decide(&request, item, Fallback::Search),
-            Decision::Tree
-        ));
+    fn gem_short_press_opens_menu() {
         for profile in [OmniProfile::Immediate, OmniProfile::ShortLong] {
-            let request = join(profile, Some("젬"), CaptureResult::NoMatch, Hold::Short);
+            let request = join(profile, Some(GEM), tree(), Hold::Short);
             assert!(matches!(
                 decide(&request, item, Fallback::Search),
-                Decision::Search(CaptureResult::NoMatch)
+                Decision::ItemMenu(ItemMenu { entries }) if entries == [MenuEntry {
+                    label: "wiki: skill gems".into(),
+                    urls: vec!["https://www.poewiki.net/wiki/Skill_Gems".into()],
+                    clipboard_after: None,
+                }]
             ));
         }
     }
 
     #[test]
     fn gem_not_in_pob_is_notice_not_fallthrough() {
-        let request = join(OmniProfile::ShortLong, Some("젬"), tree(), Hold::Long);
+        let request = join(OmniProfile::ShortLong, Some(GEM), tree(), Hold::Long);
         let Decision::Gem(gem) = decide(&request, item, Fallback::Search) else {
             panic!("길게 누른 젬이 다른 동작으로 넘어감");
         };
@@ -1496,31 +1515,96 @@ mod join_tests {
     }
 
     #[test]
-    fn non_gem_item_falls_to_screen_without_waiting_hold() {
-        let request = join(OmniProfile::ShortLong, Some("화폐"), tree(), Hold::Down);
+    fn item_copy_opens_menu_without_waiting_for_capture() {
+        let mut menu = MenuState::default();
+        let search = SearchStrings { lists: Vec::new() };
+        let templates = TemplateCache::default();
+        let id = menu.begin_omni(1, OmniProfile::ShortLong, 100, Fallback::Search);
+        pending_capture(&mut menu, id);
+        assert!(menu.omni_copy(id, 1, Some(RING.into())));
+        let effect = menu.omni_effect(1, item, &search, || unreachable!(), &templates);
+        assert!(matches!(
+            effect,
+            MenuEffect::ItemMenu(menu) if menu.entries.first().is_some_and(|entry|
+                entry.urls == ["https://www.poewiki.net/wiki/Rings"])
+        ));
+        assert_eq!(menu.capture.pending_id(), None);
+        assert!(!menu.complete_capture(id, 1, stash()));
+        assert!(!menu.omni_hold(1, ActionPhase::Long, 300, 200));
+    }
+
+    #[test]
+    fn item_with_no_entries_does_nothing() {
+        let request = join(OmniProfile::Immediate, Some(CURRENCY), stash(), Hold::Down);
         assert!(matches!(
             decide(&request, item, Fallback::Search),
-            Decision::Tree
+            Decision::None
         ));
     }
 
     #[test]
-    fn immediate_non_item_decides_without_hold() {
-        let mut request = join(
-            OmniProfile::Immediate,
-            None,
+    fn stash_item_short_press_never_searches() {
+        let mut menu = MenuState::default();
+        let search = SearchStrings { lists: Vec::new() };
+        let templates = TemplateCache::default();
+        let id = menu.begin_omni(1, OmniProfile::ShortLong, 100, Fallback::Search);
+        pending_capture(&mut menu, id);
+        assert!(menu.complete_capture(id, 1, stash()));
+        assert!(menu.omni_hold(1, ActionPhase::Short, 150, 200));
+        assert!(menu.omni_copy(id, 1, Some(RING.into())));
+        let effect = menu.omni_effect(
+            1,
+            item,
+            &search,
+            || panic!("아이템에 화면 감지 맥락을 검사함"),
+            &templates,
+        );
+        assert!(matches!(effect, MenuEffect::ItemMenu(_)));
+        assert_eq!(menu.take_detect_outcome(), None);
+    }
+
+    #[test]
+    fn non_item_copy_goes_to_screen_branch() {
+        let request = join(OmniProfile::Immediate, Some(CHAT), stash(), Hold::Down);
+        assert!(matches!(
+            decide(&request, item, Fallback::Search),
+            Decision::Search(CaptureResult::Detected { list_id }) if list_id == "stash"
+        ));
+    }
+
+    #[test]
+    fn item_long_press_in_town_no_purchase() {
+        let request = join(
+            OmniProfile::ShortLong,
+            Some(RING),
             CaptureResult::NoMatch,
-            Hold::Down,
+            Hold::Long,
         );
         assert!(matches!(
             decide(&request, item, Fallback::Search),
-            Decision::Search(CaptureResult::NoMatch)
+            Decision::ItemMenu(_)
         ));
-        request.capture = None;
-        assert!(matches!(
-            decide(&request, item, Fallback::Search),
-            Decision::Wait
-        ));
+    }
+
+    #[test]
+    fn empty_copy_goes_to_screen_branch() {
+        for clip in [None, Some("")] {
+            let mut request = join(
+                OmniProfile::Immediate,
+                clip,
+                CaptureResult::NoMatch,
+                Hold::Down,
+            );
+            assert!(matches!(
+                decide(&request, item, Fallback::Search),
+                Decision::Search(CaptureResult::NoMatch)
+            ));
+            request.capture = None;
+            assert!(matches!(
+                decide(&request, item, Fallback::Search),
+                Decision::Wait
+            ));
+        }
     }
 
     #[test]
@@ -1596,7 +1680,7 @@ mod join_tests {
     fn immediate_timer_arms_only_while_a_gem_is_held() {
         let mut menu = MenuState::default();
         let search = SearchStrings { lists: Vec::new() };
-        for (text, expected) in [(None, None), (Some("화폐"), None), (Some("젬"), Some(150))] {
+        for (text, expected) in [(None, None), (Some(CURRENCY), None), (Some(GEM), Some(150))] {
             let id = menu.begin_omni(1, OmniProfile::Immediate, 100, Fallback::Search);
             assert_eq!(menu.omni_delay(1, 150, 200), None);
             assert!(menu.omni_copy(id, 1, text.map(str::to_owned)));
@@ -1638,7 +1722,7 @@ mod join_tests {
             menu.prepare_detection(Err("HDR".into()), &search, &TemplateCache::default(),)
                 .is_none()
         );
-        assert!(menu.omni_copy(id, 1, Some("젬".into())));
+        assert!(menu.omni_copy(id, 1, Some(GEM.into())));
         assert!(matches!(
             menu.omni_effect(
                 1,
@@ -1647,7 +1731,7 @@ mod join_tests {
                 || unreachable!(),
                 &TemplateCache::default()
             ),
-            MenuEffect::GuideSelect
+            MenuEffect::ItemMenu(_)
         ));
         assert!(!menu.omni_timer(1, 301, 200));
     }
@@ -1659,10 +1743,10 @@ mod join_tests {
         let mut paste = PasteState::default();
         let first = state.begin_omni(1, OmniProfile::ShortLong, 100, Fallback::Search);
         let latest = state.begin_omni(2, OmniProfile::ShortLong, 200, Fallback::Search);
-        assert!(!state.omni_copy(first, 2, Some("젬".into())));
-        assert!(!state.omni_copy(latest, 1, Some("젬".into())));
+        assert!(!state.omni_copy(first, 2, Some(GEM.into())));
+        assert!(!state.omni_copy(latest, 1, Some(GEM.into())));
         assert!(!state.omni_hold(1, ActionPhase::Long, 400, 200));
-        assert!(state.omni_copy(latest, 2, Some("젬".into())));
+        assert!(state.omni_copy(latest, 2, Some(GEM.into())));
         assert!(state.omni_hold(2, ActionPhase::Long, 400, 200));
         assert!(matches!(
             state.omni_effect(
@@ -1689,6 +1773,6 @@ mod join_tests {
 
         let next = state.begin_omni(2, OmniProfile::Immediate, 500, Fallback::Search);
         assert!(state.sync_view_generation(&mut paste, 1));
-        assert!(!state.omni_copy(next, 2, Some("젬".into())));
+        assert!(!state.omni_copy(next, 2, Some(GEM.into())));
     }
 }
