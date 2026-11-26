@@ -5,23 +5,45 @@ use crate::pob::gems;
 pub const GEM_CLASSES: [&str; 2] = ["Active Skill Gem", "Support Skill Gem"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ItemText {
-    pub class: ItemClassId,
-    pub rarity: String,
-    pub name: String,
-    pub gem: Option<GemId>,
+pub enum Rarity {
+    Normal,
+    Magic,
+    Rare,
+    Unique,
+    Currency,
+    Gem,
+    Other(String),
 }
 
-/// 한국어 아이템 글의 첫 덩어리만 해석한다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemText {
+    pub class: ItemClassId,
+    pub rarity: Rarity,
+    pub name: String,
+    pub gem: Option<GemId>,
+    pub base: Option<String>,
+    pub unidentified: bool,
+    pub item_level: Option<u32>,
+    pub sockets: u8,
+    pub map_reward: Option<String>,
+    pub unique_modifier: bool,
+}
+
+/// 한국어 아이템 글의 첫 덩어리와 링크 메뉴에 필요한 속성을 해석한다.
 pub fn parse(clip: &str, pack: &DataPack) -> Option<ItemText> {
     let strings = &pack.names.client_strings;
-    let class_label = &strings.get("ItemDisplayStringClass")?.ko;
-    let rarity_label = &strings.get("ItemDisplayStringRarity")?.ko;
+    let client_string = |id: &str| strings.get(id).map(|entry| entry.ko.as_str());
+    let template_prefix = |id| {
+        let (prefix, _) = client_string(id)?.split_once("{0}")?;
+        Some(prefix)
+    };
+    let class_label = client_string("ItemDisplayStringClass")?;
+    let rarity_label = client_string("ItemDisplayStringRarity")?;
     let mut header = clip.lines().take_while(|&line| line != "--------");
     let class_name = header
         .clone()
         .find_map(|line| label_value(line, class_label))?;
-    let rarity = header
+    let rarity_text = header
         .by_ref()
         .find_map(|line| label_value(line, rarity_label))?;
     let name = header.next()?;
@@ -30,6 +52,64 @@ pub fn parse(clip: &str, pack: &DataPack) -> Option<ItemText> {
         .item_classes
         .iter()
         .find(|(_, entry)| entry.ko == class_name)?;
+    let rarity = [
+        ("ItemDisplayStringNormal", Rarity::Normal),
+        ("ItemDisplayStringMagic", Rarity::Magic),
+        ("ItemDisplayStringRare", Rarity::Rare),
+        ("ItemDisplayStringUnique", Rarity::Unique),
+        ("ItemDisplayStringCurrency", Rarity::Currency),
+        ("ItemDisplayStringGem", Rarity::Gem),
+    ]
+    .into_iter()
+    .find_map(|(id, rarity)| (client_string(id) == Some(rarity_text)).then_some(rarity))
+    .unwrap_or_else(|| Rarity::Other(rarity_text.to_owned()));
+
+    let quality = template_prefix("QualityItem");
+    let synthesised = template_prefix("SynthesisedItem");
+    let name = match quality.and_then(|prefix| name.strip_prefix(prefix)) {
+        Some(rest) => strip_template_prefix(rest, synthesised),
+        None => strip_template_prefix(strip_template_prefix(name, synthesised), quality),
+    };
+    let unidentified_label = client_string("ItemPopupUnidentified");
+    let item_level_label = client_string("ItemDisplayStringItemLevel");
+    let reward_label = client_string("ItemDisplayCompletionReward");
+    let has_sockets = !matches!(class.as_str(), "Ring" | "Belt" | "Amulet");
+    let mut unidentified = false;
+    let mut item_level = None;
+    let mut sockets = 0;
+    let mut map_reward = None;
+    for line in clip.lines() {
+        unidentified |= unidentified_label == Some(line);
+        if item_level.is_none() {
+            item_level = item_level_label
+                .and_then(|label| label_value(line, label))
+                .and_then(|value| value.parse().ok());
+        }
+        if map_reward.is_none() {
+            map_reward = reward_label.and_then(|label| label_value(line, label));
+        }
+        // 원본은 소켓 라벨 대신 줄 끝의 색상 코드로 판정한다.
+        if has_sockets
+            && line.ends_with(['R', 'G', 'B', 'W', 'A', 'S'])
+            && let Some((_, value)) = line.split_once(": ")
+        {
+            let count = value.chars().filter(|&c| !matches!(c, ' ' | '-')).count();
+            sockets = u8::try_from(count).unwrap_or(u8::MAX);
+        }
+    }
+    let base = match header.next() {
+        Some(base) => Some(strip_template_prefix(base, synthesised)),
+        None if unidentified || rarity == Rarity::Normal => Some(name),
+        None => pack
+            .base_by_ko(name)
+            .or_else(|| pack.longest_base_in(name))
+            .map(|base| base.ko.as_str()),
+    };
+    let map_reward = map_reward.map(|reward| {
+        strip_template_prefix(reward, template_prefix("ItemDisplayFoilReliquaryReward"))
+    });
+    let unique_modifier =
+        client_string("ModDescriptionLineUnique").is_some_and(|label| clip.contains(label));
     let gem = if GEM_CLASSES.contains(&class.as_str()) {
         gems::candidate(pack, |entry| entry.ko == name).cloned()
     } else {
@@ -37,10 +117,22 @@ pub fn parse(clip: &str, pack: &DataPack) -> Option<ItemText> {
     };
     Some(ItemText {
         class: class.clone(),
-        rarity: rarity.to_owned(),
+        rarity,
         name: name.to_owned(),
         gem,
+        base: base.map(str::to_owned),
+        unidentified,
+        item_level,
+        sockets,
+        map_reward: map_reward.map(str::to_owned),
+        unique_modifier,
     })
+}
+
+fn strip_template_prefix<'a>(value: &'a str, prefix: Option<&str>) -> &'a str {
+    prefix
+        .and_then(|prefix| value.strip_prefix(prefix))
+        .unwrap_or(value)
 }
 
 fn label_value<'a>(line: &'a str, label: &str) -> Option<&'a str> {

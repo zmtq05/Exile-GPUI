@@ -3,14 +3,68 @@ use std::path::Path;
 
 use exile_core::datapack::{Choice, DataPack, NameEntry, Offer};
 use exile_core::ids::GemId;
-use exile_core::item_text::parse;
+use exile_core::item_text::{ItemText, Rarity, parse};
 
 const FIREBALL: &str = "Metadata/Items/Gems/SkillGemFireball";
 const ADDED_FIRE: &str = "Metadata/Items/Gems/SupportGemAddedFireDamage";
+const MINI_PACK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/datapack-mini");
 
 fn pack() -> DataPack {
-    DataPack::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/datapack-mini"))
-        .unwrap()
+    DataPack::load(Path::new(MINI_PACK)).unwrap()
+}
+
+fn pack_with_bases(test: &str) -> DataPack {
+    struct Temp(std::path::PathBuf);
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    let dir = std::env::temp_dir().join(format!("item_text-{test}-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let temp = Temp(dir);
+    fs::create_dir(temp.0.join("guide")).unwrap();
+    fs::create_dir(temp.0.join("game")).unwrap();
+    let mini = Path::new(MINI_PACK);
+    for file in [
+        "game/names.json",
+        "game/gems.json",
+        "game/quest_rewards.json",
+    ] {
+        fs::copy(mini.join(file), temp.0.join(file)).unwrap();
+    }
+    let mut meta: serde_json::Value =
+        serde_json::from_slice(&fs::read(mini.join("meta.json")).unwrap()).unwrap();
+    meta["format_version"] = 3.into();
+    fs::write(temp.0.join("meta.json"), meta.to_string()).unwrap();
+    fs::write(
+        temp.0.join("game/items.json"),
+        r#"{
+            "bases": {
+                "GoldRing": {
+                    "en": "Gold Ring", "ko": "금반지", "class": "Ring",
+                    "armour": false, "evasion": false, "energy_shield": false
+                },
+                "IronRing": {
+                    "en": "Iron Ring", "ko": "철제 반지", "class": "Ring",
+                    "armour": false, "evasion": false, "energy_shield": false
+                },
+                "Ring": {
+                    "en": "Ring", "ko": "반지", "class": "Ring",
+                    "armour": false, "evasion": false, "energy_shield": false
+                }
+            },
+            "uniques": []
+        }"#,
+    )
+    .unwrap();
+    DataPack::load(&temp.0).unwrap()
+}
+
+fn for_each_newline(clip: &str, pack: &DataPack, check: impl Fn(ItemText)) {
+    check(parse(clip, pack).unwrap());
+    check(parse(&clip.replace('\n', "\r\n"), pack).unwrap());
 }
 
 fn fx(name: &str) -> String {
@@ -36,7 +90,7 @@ fn active_and_support_gems_resolve_to_id() {
     ] {
         let item = parse(&fx(file), &pack).unwrap();
         assert_eq!(item.class.as_str(), class);
-        assert_eq!(item.rarity, "젬");
+        assert_eq!(item.rarity, Rarity::Gem);
         assert_eq!(item.name, name);
         assert_eq!(item.gem, Some(GemId::from(id)));
     }
@@ -59,7 +113,7 @@ fn non_gem_item_has_no_gem() {
     let clip = fx("currency.txt").replace("합성 교환권", "화염구");
     let item = parse(&clip, &pack).unwrap();
     assert_eq!(item.class.as_str(), "Currency");
-    assert_eq!(item.rarity, "화폐");
+    assert_eq!(item.rarity, Rarity::Currency);
     assert_eq!(item.name, "화염구");
     assert_eq!(item.gem, None);
 }
@@ -165,4 +219,170 @@ fn unrecognized_class_or_incomplete_first_block_is_none() {
     ] {
         assert!(parse(clip, &pack).is_none());
     }
+}
+
+#[test]
+fn superior_prefix_removed_from_name() {
+    let pack = pack();
+    let clip = "아이템 종류: 스킬 젬\n아이템 희귀도: 젬\n상급 화염구\n--------";
+    for_each_newline(clip, &pack, |item| {
+        assert_eq!(item.name, "화염구");
+        assert_eq!(item.gem, Some(FIREBALL.into()));
+    });
+}
+
+#[test]
+fn rare_reads_base_from_fourth_line() {
+    let pack = pack();
+    let clip = "아이템 종류: 반지\n아이템 희귀도: 희귀\n결합된 어둠의 손길\n결합된 상급 철제 반지\n--------";
+    for_each_newline(clip, &pack, |item| {
+        assert_eq!(item.name, "어둠의 손길");
+        assert_eq!(item.base.as_deref(), Some("상급 철제 반지"));
+    });
+}
+
+#[test]
+fn normal_uses_name_as_base() {
+    let pack = pack();
+    for name in ["상급 결합된 철제 반지", "결합된 상급 철제 반지"] {
+        let clip = format!("아이템 종류: 반지\n아이템 희귀도: 일반\n{name}\n--------");
+        for_each_newline(&clip, &pack, |item| {
+            assert_eq!(item.name, "철제 반지");
+            assert_eq!(item.base.as_deref(), Some("철제 반지"));
+        });
+    }
+
+    let clip = "아이템 종류: 반지\n아이템 희귀도: 일반\n특출난 철제 반지\n--------";
+    for_each_newline(clip, &pack, |item| {
+        assert_eq!(item.name, "특출난 철제 반지");
+        assert_eq!(item.base.as_deref(), Some("특출난 철제 반지"));
+    });
+}
+
+#[test]
+fn unidentified_uses_name_as_base() {
+    let pack = pack();
+    let clip = "아이템 종류: 반지\n아이템 희귀도: 고유\n철제 반지\n--------\n미확인";
+    for_each_newline(clip, &pack, |item| {
+        assert_eq!(item.base.as_deref(), Some("철제 반지"));
+    });
+}
+
+#[test]
+fn magic_base_longest_match() {
+    let pack = pack_with_bases("longest");
+    let clip = "아이템 종류: 반지\n아이템 희귀도: 마법\n강인한 금반지와 철제 반지\n--------";
+    for_each_newline(clip, &pack, |item| {
+        assert_eq!(item.base.as_deref(), Some("철제 반지"));
+    });
+}
+
+#[test]
+fn magic_without_known_base_has_none() {
+    let pack = pack_with_bases("unknown");
+    let clip = "아이템 종류: 반지\n아이템 희귀도: 마법\n강인한 장신구\n--------";
+    for_each_newline(clip, &pack, |item| assert!(item.base.is_none()));
+}
+
+#[test]
+fn item_level_and_sockets() {
+    let pack = pack();
+    for (class, sockets) in [("갑옷", 4), ("반지", 0), ("허리띠", 0), ("목걸이", 0)] {
+        let clip = format!(
+            "아이템 종류: {class}\n아이템 희귀도: 일반\n견본\n--------\n홈: R-G-B G\n--------\n아이템 레벨: 83"
+        );
+        for_each_newline(&clip, &pack, |item| {
+            assert_eq!(item.item_level, Some(83));
+            assert_eq!(item.sockets, sockets, "{class}");
+        });
+    }
+    let clip = "아이템 종류: 갑옷\n아이템 희귀도: 일반\n견본\n--------\n다른 라벨: W-A-S\n아이템 레벨: 알 수 없음";
+    for_each_newline(clip, &pack, |item| {
+        assert_eq!(item.item_level, None);
+        assert_eq!(item.sockets, 3);
+    });
+}
+
+#[test]
+fn unidentified_flag() {
+    let pack = pack();
+    for (line, expected) in [("미확인", true), ("상태: 미확인", false), ("", false)] {
+        let clip = format!("아이템 종류: 반지\n아이템 희귀도: 고유\n견본\n--------\n{line}");
+        for_each_newline(&clip, &pack, |item| assert_eq!(item.unidentified, expected));
+    }
+}
+
+#[test]
+fn map_reward_strips_foil() {
+    let pack = pack();
+    for reward in ["반짝이 희생의 조각", "희생의 조각"] {
+        let clip = format!(
+            "아이템 종류: 지도\n아이템 희귀도: 고유\n견본 지도\n--------\n보상: {reward}\n다른 줄: 견본"
+        );
+        for_each_newline(&clip, &pack, |item| {
+            assert_eq!(item.map_reward.as_deref(), Some("희생의 조각"));
+        });
+    }
+}
+
+#[test]
+fn unique_modifier_flag() {
+    let pack = pack();
+    for (line, expected) in [("{ 고유 속성 부여 }", true), ("일반 속성 부여", false)] {
+        let clip =
+            format!("아이템 종류: 반지\n아이템 희귀도: 고유\n견본\n철제 반지\n--------\n{line}");
+        for_each_newline(&clip, &pack, |item| {
+            assert_eq!(item.unique_modifier, expected)
+        });
+    }
+}
+
+#[test]
+fn rarity_values_from_client_strings() {
+    let mut pack = pack();
+    for (suffix, display, expected) in [
+        ("Normal", "일반", Rarity::Normal),
+        ("Magic", "마법", Rarity::Magic),
+        ("Rare", "희귀", Rarity::Rare),
+        ("Unique", "고유", Rarity::Unique),
+        ("Currency", "화폐", Rarity::Currency),
+        ("Gem", "젬", Rarity::Gem),
+    ] {
+        let clip = format!("아이템 종류: 반지\n아이템 희귀도: {display}\n견본\n--------");
+        for_each_newline(&clip, &pack, |item| assert_eq!(item.rarity, expected));
+        let new_display = format!("견본 {display}");
+        pack.names
+            .client_strings
+            .get_mut(&format!("ItemDisplayString{suffix}"))
+            .unwrap()
+            .ko
+            .clone_from(&new_display);
+        let clip = format!("아이템 종류: 반지\n아이템 희귀도: {new_display}\n견본\n--------");
+        for_each_newline(&clip, &pack, |item| assert_eq!(item.rarity, expected));
+    }
+    let clip = "아이템 종류: 반지\n아이템 희귀도: 찾을 수 없는 희귀도\n견본\n--------";
+    for_each_newline(clip, &pack, |item| {
+        assert_eq!(item.rarity, Rarity::Other("찾을 수 없는 희귀도".into()));
+    });
+}
+
+#[test]
+fn missing_optional_client_strings_preserve_the_item() {
+    let mut pack = pack();
+    pack.names.client_strings.retain(|id, _| {
+        matches!(
+            id.as_str(),
+            "ItemDisplayStringClass" | "ItemDisplayStringRarity"
+        )
+    });
+    let clip = "아이템 종류: 지도\n아이템 희귀도: 고유\n상급 견본 지도\n결합된 일반 지도\n--------\n미확인\n아이템 레벨: 83\n보상: 반짝이 견본\n{ 고유 속성 부여 }";
+    for_each_newline(clip, &pack, |item| {
+        assert_eq!(item.rarity, Rarity::Other("고유".into()));
+        assert_eq!(item.name, "상급 견본 지도");
+        assert_eq!(item.base.as_deref(), Some("결합된 일반 지도"));
+        assert!(!item.unidentified);
+        assert_eq!(item.item_level, None);
+        assert_eq!(item.map_reward, None);
+        assert!(!item.unique_modifier);
+    });
 }

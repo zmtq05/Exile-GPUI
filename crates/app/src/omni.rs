@@ -1373,6 +1373,7 @@ mod tests {
 mod join_tests {
     use super::*;
     use exile_core::guide::Bandit;
+    use exile_core::item_text::Rarity;
 
     fn join(
         profile: OmniProfile,
@@ -1391,16 +1392,22 @@ mod join_tests {
     }
 
     fn item(text: &str) -> Option<ItemText> {
-        let (class, gem) = match text {
-            "젬" => ("Active Skill Gem", Some("Fireball".into())),
-            "화폐" => ("Stackable Currency", None),
+        let (class, rarity, gem) = match text {
+            "젬" => ("Active Skill Gem", Rarity::Gem, Some("Fireball".into())),
+            "화폐" => ("Stackable Currency", Rarity::Currency, None),
             _ => return None,
         };
         Some(ItemText {
             class: class.into(),
-            rarity: "일반".into(),
+            rarity,
             name: text.into(),
             gem,
+            base: None,
+            unidentified: false,
+            item_level: None,
+            sockets: 0,
+            map_reward: None,
+            unique_modifier: false,
         })
     }
 

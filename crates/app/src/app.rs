@@ -5400,9 +5400,15 @@ mod tests {
         let gem = |_: &str| {
             Some(item_text::ItemText {
                 class: "Active Skill Gem".into(),
-                rarity: "일반".into(),
+                rarity: item_text::Rarity::Gem,
                 name: "화염구".into(),
                 gem: Some("Fireball".into()),
+                base: None,
+                unidentified: false,
+                item_level: None,
+                sockets: 0,
+                map_reward: None,
+                unique_modifier: false,
             })
         };
         let effect = |state: &mut MenuState| {

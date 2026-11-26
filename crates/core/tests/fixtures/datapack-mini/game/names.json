@@ -837,9 +837,25 @@
       "en": "Amulets",
       "ko": "목걸이"
     },
+    "Belt": {
+      "en": "Belts",
+      "ko": "허리띠"
+    },
+    "Body Armour": {
+      "en": "Body Armours",
+      "ko": "갑옷"
+    },
     "Currency": {
       "en": "Currency",
       "ko": "화폐"
+    },
+    "Map": {
+      "en": "Maps",
+      "ko": "지도"
+    },
+    "Ring": {
+      "en": "Rings",
+      "ko": "반지"
     },
     "Support Skill Gem": {
       "en": "Support Gems",
@@ -1058,13 +1074,65 @@
     }
   },
   "ClientStrings": {
+    "ItemDisplayCompletionReward": {
+      "en": "Reward",
+      "ko": "보상"
+    },
+    "ItemDisplayFoilReliquaryReward": {
+      "en": "Foil {0}",
+      "ko": "반짝이 {0}"
+    },
     "ItemDisplayStringClass": {
       "en": "Item Class",
       "ko": "아이템 종류"
     },
+    "ItemDisplayStringCurrency": {
+      "en": "Currency",
+      "ko": "화폐"
+    },
+    "ItemDisplayStringGem": {
+      "en": "Gem",
+      "ko": "젬"
+    },
+    "ItemDisplayStringItemLevel": {
+      "en": "Item Level",
+      "ko": "아이템 레벨"
+    },
+    "ItemDisplayStringMagic": {
+      "en": "Magic",
+      "ko": "마법"
+    },
+    "ItemDisplayStringNormal": {
+      "en": "Normal",
+      "ko": "일반"
+    },
+    "ItemDisplayStringRare": {
+      "en": "Rare",
+      "ko": "희귀"
+    },
     "ItemDisplayStringRarity": {
       "en": "Rarity",
       "ko": "아이템 희귀도"
+    },
+    "ItemDisplayStringUnique": {
+      "en": "Unique",
+      "ko": "고유"
+    },
+    "ItemPopupUnidentified": {
+      "en": "Unidentified",
+      "ko": "미확인"
+    },
+    "ModDescriptionLineUnique": {
+      "en": "Unique Modifier",
+      "ko": "고유 속성 부여"
+    },
+    "QualityItem": {
+      "en": "Superior {0}",
+      "ko": "상급 {0}"
+    },
+    "SynthesisedItem": {
+      "en": "Synthesised {0}",
+      "ko": "결합된 {0}"
     }
   }
 }
