@@ -7,3 +7,4 @@ KakaoClient*.txt
 *.log
 dist/
 .superpowers/
+.omp/
