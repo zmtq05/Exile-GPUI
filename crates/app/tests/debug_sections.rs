@@ -9,6 +9,7 @@ use exile_app::ui::debug_sections::{
 };
 use exile_core::detect::{CaptureContext, CaptureMethod};
 use exile_core::input::{Action, ActionKey, ActionPhase, OmniProfile};
+use exile_core::item_text::NotParsed;
 use exile_core::log::LogTime;
 use exile_platform::hook::{InputRecord, StatsSnapshot};
 
@@ -470,7 +471,7 @@ fn omni_press(
     assert!(menu.omni_copy(id, 0, None));
     menu.omni_effect(
         0,
-        |_| None,
+        |_| Err(NotParsed::NotItem),
         search,
         || panic!("캡처가 없으면 맥락을 다시 읽지 않는다"),
         templates,
@@ -562,7 +563,13 @@ fn completed_detection_records_the_list_name_or_the_capture_error() {
         );
         assert!(menu.omni_copy(id, 0, None));
         assert!(menu.complete_capture(id, 0, result));
-        menu.omni_effect(0, |_| None, &search, || Ok(context(false)), &templates);
+        menu.omni_effect(
+            0,
+            |_| Err(NotParsed::NotItem),
+            &search,
+            || Ok(context(false)),
+            &templates,
+        );
         menu.take_detect_outcome()
     };
     assert_eq!(
@@ -605,7 +612,13 @@ fn result_for_a_changed_screen_is_not_recorded_as_a_detection() {
         },
     ));
     assert!(menu.omni_copy(id, 0, None));
-    menu.omni_effect(0, |_| None, &search, || Ok(context(true)), &templates);
+    menu.omni_effect(
+        0,
+        |_| Err(NotParsed::NotItem),
+        &search,
+        || Ok(context(true)),
+        &templates,
+    );
     assert_eq!(menu.last_context, Some(context(true)));
     assert_eq!(
         menu.take_detect_outcome(),
@@ -623,7 +636,7 @@ fn result_for_a_changed_screen_is_not_recorded_as_a_detection() {
     assert!(menu.omni_copy(id, 0, None));
     menu.omni_effect(
         0,
-        |_| None,
+        |_| Err(NotParsed::NotItem),
         &search,
         || Ok(context(true)),
         &TemplateCache::default(),

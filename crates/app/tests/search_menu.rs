@@ -7,6 +7,7 @@ use exile_core::{
     datapack::DataPack,
     ids::AreaId,
     input::{Action, ActionKey, ActionPhase, OmniProfile},
+    item_text::NotParsed,
     search_strings::{Entry, EntryBody, List, SearchStrings},
 };
 
@@ -486,7 +487,7 @@ fn omni_without_capture(
     assert!(matches!(
         menu.omni_effect(
             0,
-            |_| None,
+            |_| Err(NotParsed::NotItem),
             data,
             || panic!("작업자가 없으면 감지 맥락을 다시 읽지 않는다"),
             templates
@@ -496,7 +497,7 @@ fn omni_without_capture(
     assert!(menu.omni_copy(id, 0, None));
     menu.omni_effect(
         0,
-        |_| None,
+        |_| Err(NotParsed::NotItem),
         data,
         || panic!("작업자가 없으면 감지 맥락을 다시 읽지 않는다"),
         templates,
@@ -619,7 +620,13 @@ fn stale_capture_result_ignored() {
     assert!(!menu.complete_capture(latest, 4, detected()));
     assert!(menu.omni_copy(latest, 4, None));
     assert!(matches!(
-        menu.omni_effect(4, |_| None, &data, || Ok(context()), &templates),
+        menu.omni_effect(
+            4,
+            |_| Err(NotParsed::NotItem),
+            &data,
+            || Ok(context()),
+            &templates
+        ),
         MenuEffect::Open(MenuRequest::Detected(_))
     ));
     let lost = menu.capture.begin(CaptureKind::FullClient, 4);
@@ -686,7 +693,13 @@ fn ready_passive_tree_precedes_valid_search_targets_in_file_order() {
     ));
     assert!(menu.omni_copy(id, 0, None));
     assert!(matches!(
-        menu.omni_effect(0, |_| None, &data, || Ok(context()), &cache),
+        menu.omni_effect(
+            0,
+            |_| Err(NotParsed::NotItem),
+            &data,
+            || Ok(context()),
+            &cache
+        ),
         MenuEffect::Tree
     ));
     assert!(menu.take_notices().is_empty());
@@ -720,12 +733,24 @@ fn invalidated_town_long_tree_never_becomes_purchase() {
         assert!(menu.omni_hold(0, ActionPhase::Long, 200, 200));
         assert!(menu.omni_copy(id, 0, None));
         assert!(matches!(
-            menu.omni_effect(0, |_| None, &data, || current, &templates),
+            menu.omni_effect(
+                0,
+                |_| Err(NotParsed::NotItem),
+                &data,
+                || current,
+                &templates
+            ),
             MenuEffect::None
         ));
         assert!(menu.open.is_none() && menu.take_notices().is_empty());
         assert!(matches!(
-            menu.omni_effect(0, |_| None, &data, || panic!("종료된 요청"), &templates),
+            menu.omni_effect(
+                0,
+                |_| Err(NotParsed::NotItem),
+                &data,
+                || panic!("종료된 요청"),
+                &templates
+            ),
             MenuEffect::None
         ));
     }
@@ -767,7 +792,13 @@ fn invalid_target_does_not_block_other_valid_targets() {
     ));
     assert!(menu.omni_copy(id, 0, None));
     assert!(matches!(
-        menu.omni_effect(0, |_| None, &data, || Ok(context()), &templates),
+        menu.omni_effect(
+            0,
+            |_| Err(NotParsed::NotItem),
+            &data,
+            || Ok(context()),
+            &templates
+        ),
         MenuEffect::Open(MenuRequest::Detected(_))
     ));
     assert_eq!(menu.take_notices()[0].text, "다시 보정 필요: 깨진 목록");
@@ -850,7 +881,7 @@ fn detect_vendor(
     assert!(menu.omni_copy(id, 0, None));
     (
         id,
-        menu.omni_effect(0, |_| None, data, || current, templates),
+        menu.omni_effect(0, |_| Err(NotParsed::NotItem), data, || current, templates),
     )
 }
 
@@ -931,7 +962,7 @@ fn capture_first_then_context_change_never_pastes_or_opens_a_detected_list() {
         assert!(matches!(
             menu.omni_effect(
                 0,
-                |_| None,
+                |_| Err(NotParsed::NotItem),
                 &data,
                 || panic!("복사 대기 중에는 맥락을 읽지 않는다"),
                 &templates
@@ -943,7 +974,7 @@ fn capture_first_then_context_change_never_pastes_or_opens_a_detected_list() {
             assert!(matches!(
                 menu.omni_effect(
                     0,
-                    |_| None,
+                    |_| Err(NotParsed::NotItem),
                     &data,
                     || panic!("Short 대기 중에는 맥락을 읽지 않는다"),
                     &templates
@@ -958,7 +989,13 @@ fn capture_first_then_context_change_never_pastes_or_opens_a_detected_list() {
             assert!(menu.omni_hold(0, ActionPhase::Short, 200, 200));
         }
         assert!(matches!(
-            menu.omni_effect(0, |_| None, &data, || Ok(live.borrow().clone()), &templates),
+            menu.omni_effect(
+                0,
+                |_| Err(NotParsed::NotItem),
+                &data,
+                || Ok(live.borrow().clone()),
+                &templates
+            ),
             MenuEffect::None
         ));
         assert!(menu.open.is_none());
@@ -983,7 +1020,7 @@ fn full_client_result_does_not_recheck_context() {
     assert!(matches!(
         menu.omni_effect(
             0,
-            |_| None,
+            |_| Err(NotParsed::NotItem),
             &data,
             || panic!("보정용 전체 캡처가 omni 감지 맥락을 다시 읽지 않는다"),
             &templates
@@ -1058,7 +1095,7 @@ fn long_requests_purchase_after_copy_and_screen_exclude_gem_and_tree() {
     assert!(matches!(
         state.omni_effect(
             0,
-            |_| None,
+            |_| Err(NotParsed::NotItem),
             &search,
             || panic!("캡처 대기 중에는 맥락을 읽지 않는다"),
             &templates
@@ -1068,7 +1105,13 @@ fn long_requests_purchase_after_copy_and_screen_exclude_gem_and_tree() {
     assert!(state.capture.finish(old, 0).is_none());
     assert!(state.complete_capture(id, 0, CaptureResult::NoMatch,));
     assert!(matches!(
-        state.omni_effect(0, |_| None, &search, || Ok(context()), &templates),
+        state.omni_effect(
+            0,
+            |_| Err(NotParsed::NotItem),
+            &search,
+            || Ok(context()),
+            &templates
+        ),
         MenuEffect::Purchase
     ));
     assert!(state.open.is_none());
@@ -1094,7 +1137,7 @@ fn short_omni_still_detects() {
         },
     ));
     assert!(
-        matches!(menu.omni_effect(0, |_| None, &search, || Ok(context()), &templates), MenuEffect::Open(MenuRequest::Detected(id)) if id == "vendor")
+        matches!(menu.omni_effect(0, |_| Err(NotParsed::NotItem), &search, || Ok(context()), &templates), MenuEffect::Open(MenuRequest::Detected(id)) if id == "vendor")
     );
 }
 

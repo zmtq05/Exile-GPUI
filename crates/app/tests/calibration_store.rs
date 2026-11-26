@@ -12,6 +12,7 @@ use exile_app::{
 use exile_core::{
     detect::{CalibrationEntry, CaptureContext, CaptureMethod, Image},
     input::OmniProfile,
+    item_text::NotParsed,
     search_strings::{List, SearchStrings},
     state::{RectJson, calibration::Calibration, load_or_default, save_atomic},
 };
@@ -160,7 +161,13 @@ fn round_trip_context_reuses_its_own_png() {
         assert!(menu.omni_copy(id, 0, None));
         assert!(menu.complete_capture(id, 0, CaptureResult::Detected { list_id: entry.id },));
         assert!(matches!(
-            menu.omni_effect(0, |_| None, &search, || Ok(entry.context), &cache),
+            menu.omni_effect(
+                0,
+                |_| Err(NotParsed::NotItem),
+                &search,
+                || Ok(entry.context),
+                &cache
+            ),
             MenuEffect::Notice(_)
         ));
         assert!(menu.take_notices().is_empty());
@@ -179,7 +186,7 @@ fn round_trip_context_reuses_its_own_png() {
     assert!(matches!(
         menu.omni_effect(
             0,
-            |_| None,
+            |_| Err(NotParsed::NotItem),
             &search,
             || panic!("캡처가 없으면 맥락을 다시 읽지 않는다"),
             &cache
@@ -198,7 +205,7 @@ fn round_trip_context_reuses_its_own_png() {
     assert!(matches!(
         menu.omni_effect(
             0,
-            |_| None,
+            |_| Err(NotParsed::NotItem),
             &search,
             || Ok(CaptureContext {
                 hdr: true,

@@ -13,7 +13,7 @@ use exile_core::{
     ids::{AreaId, GemId},
     input::{Action, ActionKey, ActionPhase, OmniProfile},
     item_menu::{self, ItemMenu},
-    item_text::ItemText,
+    item_text::{GEM_CLASSES, ItemText, NotParsed},
     pob::Pob,
     regex::vendor_regex,
     search_strings::{
@@ -79,7 +79,7 @@ pub enum Decision<C = CaptureResult> {
 
 pub fn decide<'p>(
     join: &OmniJoin,
-    parse: impl FnOnce(&str) -> Option<(ItemText, &'p DataPack)>,
+    parse: impl FnOnce(&str) -> Result<(ItemText, &'p DataPack), NotParsed>,
     fallback: Fallback,
 ) -> Decision {
     decide_by(join, parse, fallback, |capture| match capture {
@@ -94,30 +94,35 @@ pub fn decide<'p>(
 
 fn decide_by<'p, C>(
     join: &OmniJoin,
-    parse: impl FnOnce(&str) -> Option<(ItemText, &'p DataPack)>,
+    parse: impl FnOnce(&str) -> Result<(ItemText, &'p DataPack), NotParsed>,
     fallback: Fallback,
     search_result: impl FnOnce(&CaptureResult) -> C,
 ) -> Decision<C> {
     let Some(copy) = &join.copy else {
         return Decision::Wait;
     };
-    if let Some(clip) = copy.as_deref()
-        && let Some((item, pack)) = parse(clip)
-    {
-        if join.hold == Hold::Long
-            && let Some(gem) = item.gem
-        {
-            return Decision::Gem(gem);
+    if let Some(clip) = copy.as_deref() {
+        match parse(clip) {
+            Ok((item, pack)) => {
+                if GEM_CLASSES.contains(&item.class.as_str()) {
+                    match join.hold {
+                        Hold::Down => return Decision::WaitForGemHold,
+                        // 젬 ID가 없으면 젬 링크를 만들 수 없다. 메뉴나 화면 분기로 가지 않는다.
+                        Hold::Long => return item.gem.map_or(Decision::None, Decision::Gem),
+                        Hold::Short => {}
+                    }
+                }
+                let menu = item_menu::build(&item, clip, pack);
+                return if menu.entries.is_empty() {
+                    Decision::None
+                } else {
+                    Decision::ItemMenu(menu)
+                };
+            }
+            // 아이템 글이지만 종류를 모르면 메뉴 항목이 없다. 화면 분기로 넘기지 않는다.
+            Err(NotParsed::Unresolved) => return Decision::None,
+            Err(NotParsed::NotItem) => {}
         }
-        if join.hold == Hold::Down && item.gem.is_some() {
-            return Decision::WaitForGemHold;
-        }
-        let menu = item_menu::build(&item, clip, pack);
-        return if menu.entries.is_empty() {
-            Decision::None
-        } else {
-            Decision::ItemMenu(menu)
-        };
     }
     decide_screen(join, fallback, search_result)
 }
@@ -603,7 +608,7 @@ impl MenuState {
     pub fn omni_effect<'p>(
         &mut self,
         generation: u64,
-        parse: impl FnOnce(&str) -> Option<(ItemText, &'p DataPack)>,
+        parse: impl FnOnce(&str) -> Result<(ItemText, &'p DataPack), NotParsed>,
         search: &SearchStrings,
         current: impl FnOnce() -> Result<CaptureContext, String>,
         templates: &TemplateCache,
@@ -1411,7 +1416,7 @@ mod join_tests {
         }
     }
 
-    fn item(text: &str) -> Option<(ItemText, &'static DataPack)> {
+    fn item(text: &str) -> Result<(ItemText, &'static DataPack), NotParsed> {
         item_text::parse(text, &PACK).map(|item| (item, &*PACK))
     }
 
@@ -1536,6 +1541,59 @@ mod join_tests {
     #[test]
     fn item_with_no_entries_does_nothing() {
         let request = join(OmniProfile::Immediate, Some(CURRENCY), stash(), Hold::Down);
+        assert!(matches!(
+            decide(&request, item, Fallback::Search),
+            Decision::None
+        ));
+    }
+
+    #[test]
+    fn gem_class_without_id_waits_then_menu_or_nothing() {
+        let text = GEM.replace("화염구", "미등록 젬");
+        for profile in [OmniProfile::Immediate, OmniProfile::ShortLong] {
+            let decision = |hold| {
+                decide(
+                    &join(profile, Some(&text), tree(), hold),
+                    item,
+                    Fallback::Search,
+                )
+            };
+            assert!(matches!(decision(Hold::Down), Decision::WaitForGemHold));
+            assert!(matches!(
+                decision(Hold::Short),
+                Decision::ItemMenu(ItemMenu { entries }) if entries[0].label == "wiki: skill gems"
+            ));
+            // 젬 ID가 없으면 젬 링크를 만들 수 없다. 메뉴나 화면 분기로 가지 않는다.
+            assert!(matches!(decision(Hold::Long), Decision::None));
+        }
+    }
+
+    /// 아이템 머리줄은 있지만 팩에 없는 종류(새 패치의 종류 등).
+    const UNKNOWN_CLASS: &str =
+        "아이템 종류: 견본 새 종류\n아이템 희귀도: 일반\n견본 아이템\n--------\n";
+
+    #[test]
+    fn unknown_class_item_on_stash_short_press_does_nothing() {
+        let request = join(
+            OmniProfile::ShortLong,
+            Some(UNKNOWN_CLASS),
+            stash(),
+            Hold::Short,
+        );
+        assert!(matches!(
+            decide(&request, item, Fallback::Search),
+            Decision::None
+        ));
+    }
+
+    #[test]
+    fn unknown_class_item_long_press_in_town_never_purchases() {
+        let request = join(
+            OmniProfile::ShortLong,
+            Some(UNKNOWN_CLASS),
+            CaptureResult::NoMatch,
+            Hold::Long,
+        );
         assert!(matches!(
             decide(&request, item, Fallback::Search),
             Decision::None

@@ -31,29 +31,41 @@ pub struct ItemText {
     pub unique_modifier: bool,
 }
 
+/// 클립보드 글을 [`ItemText`]로 읽지 못한 이유.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotParsed {
+    /// 종류·희귀도 머리줄이 없다. 아이템 글이 아니다.
+    NotItem,
+    /// 아이템 머리줄은 있지만 종류가 팩에 없거나 이름 줄이 없다. 메뉴 항목을 만들 수 없다.
+    Unresolved,
+}
+
 /// 한국어 아이템 글의 첫 덩어리와 링크 메뉴에 필요한 속성을 해석한다.
-pub fn parse(clip: &str, pack: &DataPack) -> Option<ItemText> {
+pub fn parse(clip: &str, pack: &DataPack) -> Result<ItemText, NotParsed> {
     let strings = &pack.names.client_strings;
     let client_string = |id: &str| strings.get(id).map(|entry| entry.ko.as_str());
     let template_prefix = |id| {
         let (prefix, _) = client_string(id)?.split_once("{0}")?;
         Some(prefix)
     };
-    let class_label = client_string("ItemDisplayStringClass")?;
-    let rarity_label = client_string("ItemDisplayStringRarity")?;
+    let class_label = client_string("ItemDisplayStringClass").ok_or(NotParsed::NotItem)?;
+    let rarity_label = client_string("ItemDisplayStringRarity").ok_or(NotParsed::NotItem)?;
     let mut header = clip.lines().take_while(|&line| line != "--------");
     let class_name = header
         .clone()
-        .find_map(|line| label_value(line, class_label))?;
+        .find_map(|line| label_value(line, class_label))
+        .ok_or(NotParsed::NotItem)?;
     let rarity_text = header
         .by_ref()
-        .find_map(|line| label_value(line, rarity_label))?;
-    let name = header.next()?;
+        .find_map(|line| label_value(line, rarity_label))
+        .ok_or(NotParsed::NotItem)?;
+    let name = header.next().ok_or(NotParsed::Unresolved)?;
     let (class, _) = pack
         .names
         .item_classes
         .iter()
-        .find(|(_, entry)| entry.ko == class_name)?;
+        .find(|(_, entry)| entry.ko == class_name)
+        .ok_or(NotParsed::Unresolved)?;
     let mut every_label = true;
     let rarity = [
         ("ItemDisplayStringNormal", Rarity::Normal),
@@ -124,7 +136,7 @@ pub fn parse(clip: &str, pack: &DataPack) -> Option<ItemText> {
     } else {
         None
     };
-    Some(ItemText {
+    Ok(ItemText {
         class: class.clone(),
         rarity,
         name: name.to_owned(),

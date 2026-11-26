@@ -3,7 +3,7 @@ use std::path::Path;
 
 use exile_core::datapack::{Choice, DataPack, NameEntry, Offer};
 use exile_core::ids::GemId;
-use exile_core::item_text::{ItemText, Rarity, parse};
+use exile_core::item_text::{ItemText, NotParsed, Rarity, parse};
 
 const FIREBALL: &str = "Metadata/Items/Gems/SkillGemFireball";
 const ADDED_FIRE: &str = "Metadata/Items/Gems/SupportGemAddedFireDamage";
@@ -107,7 +107,7 @@ fn crlf_is_same_as_lf() {
     let crlf = fx("gem_crlf.txt");
     assert_eq!(crlf, lf.replace('\n', "\r\n"));
     let expected = parse(&lf, &pack).unwrap();
-    assert_eq!(parse(&crlf, &pack), Some(expected));
+    assert_eq!(parse(&crlf, &pack), Ok(expected));
 }
 
 #[test]
@@ -123,12 +123,12 @@ fn non_gem_item_has_no_gem() {
 }
 
 #[test]
-fn not_an_item_is_none() {
+fn not_an_item_is_not_item() {
     let pack = pack();
     for file in ["english_gem.txt", "chat.txt"] {
-        assert!(parse(&fx(file), &pack).is_none(), "{file}");
+        assert_eq!(parse(&fx(file), &pack), Err(NotParsed::NotItem), "{file}");
     }
-    assert!(parse("", &pack).is_none());
+    assert_eq!(parse("", &pack), Err(NotParsed::NotItem));
 }
 
 #[test]
@@ -191,12 +191,12 @@ fn duplicate_korean_name_prefers_obtainable_then_level_then_id() {
 }
 
 #[test]
-fn missing_client_string_in_pack_is_none_not_panic() {
+fn missing_header_label_in_pack_is_not_item_not_panic() {
     let clip = fx("gem_active.txt");
     let mut pack = pack();
     for key in ["ItemDisplayStringClass", "ItemDisplayStringRarity"] {
         let name = pack.names.client_strings.remove(key).unwrap();
-        assert!(parse(&clip, &pack).is_none(), "{key}");
+        assert_eq!(parse(&clip, &pack), Err(NotParsed::NotItem), "{key}");
         pack.names.client_strings.insert(key.into(), name);
     }
 }
@@ -214,14 +214,20 @@ fn header_labels_come_from_the_pack() {
 }
 
 #[test]
-fn unrecognized_class_or_incomplete_first_block_is_none() {
+fn incomplete_first_block_is_not_item() {
+    let clip = "아이템 종류: 스킬 젬\n--------\n아이템 희귀도: 젬\n화염구";
+    assert_eq!(parse(clip, &pack()), Err(NotParsed::NotItem));
+}
+
+#[test]
+fn item_header_with_unknown_class_or_no_name_is_unresolved() {
+    // 아이템 머리줄이 있으면 아이템이다. 종류를 모르거나 이름이 없어도 아이템 글이 아니라고 보지 않는다.
     let pack = pack();
     for clip in [
         "아이템 종류: 합성 분류\n아이템 희귀도: 젬\n화염구\n--------",
-        "아이템 종류: 스킬 젬\n--------\n아이템 희귀도: 젬\n화염구",
         "아이템 종류: 스킬 젬\n아이템 희귀도: 젬\n--------\n화염구",
     ] {
-        assert!(parse(clip, &pack).is_none());
+        assert_eq!(parse(clip, &pack), Err(NotParsed::Unresolved), "{clip}");
     }
 }
 
