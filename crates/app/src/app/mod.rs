@@ -1,0 +1,629 @@
+//! 실제 앱의 시작, 게임 연결과 종료를 조정한다.
+
+mod coordinator;
+mod item_menu;
+mod pumps;
+mod settings_door;
+mod slots;
+mod windows;
+
+#[cfg(test)]
+mod tests;
+
+pub use slots::{ImportOrigin, SlotImportError, SlotOverlay, read_slot_clipboard};
+pub use windows::panel_visibility;
+
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::{Duration, Instant, SystemTime},
+};
+
+use anyhow::{Context as _, Result};
+use exile_core::{
+    datapack::DataPack,
+    detect::CaptureContext,
+    geometry::PhysicalRect,
+    guide::{
+        Guide,
+        sources::{SourceDirs, load_guide},
+    },
+    guide_fade::GuideFade,
+    http_identity,
+    input::{ActionKey, ActionPhase, OmniProfile},
+    paths,
+    search_strings::SearchStrings,
+    settings::{DEFAULT_SETTINGS_TOML, Settings},
+    state::store::utc_civil,
+    state::{AppState, Loaded, SlotState, load_or_default, slot_path, to_json_bytes},
+};
+use exile_platform::{
+    hook::HookEvent,
+    instance::{message_box, single_instance},
+    mouse_pos::cursor_physical,
+    process::wait_process_exit,
+};
+use gpui::WindowId;
+
+use crate::{
+    capture_worker::{CaptureResult, DetectTarget},
+    dirs::AppDirs,
+    logging,
+    omni::{self, MenuState, TemplateCache, TemplateUpdate},
+    paste::PasteOutcome,
+    restart,
+    save_queue::{SaveQueue, SaveTracker},
+    session::{DisplayedStep, NoticeAction, NoticeLevel, Session, UiNotice},
+    slots::{ImportToken, ImportedPob, SlotBank},
+    tree_cache::TreeLoaded,
+    ui::{
+        acquire_popup::Input as AcquireInput,
+        calibrate::CalibrateEvent,
+        fonts,
+        icon_set::IconSet,
+        search_menu::SearchMenuEvent,
+        settings_window::SettingsSection,
+        toast::{ChoiceClick, PublishedNotice},
+    },
+    watch::{self, WatchConfig, WatchResult, Watcher, diagnostics_text},
+};
+
+use pumps::{CopyNoticeFiles, DebugRecording};
+
+fn load_slots(home: &Path) -> Result<BTreeMap<u8, Loaded<SlotState>>> {
+    let mut loaded = BTreeMap::new();
+    for slot in 1..=9 {
+        let path = slot_path(home, slot)?;
+        if path.try_exists().unwrap_or(true) {
+            loaded.insert(slot, load_or_default::<SlotState>(&path));
+        }
+    }
+    Ok(loaded)
+}
+
+/// Startup restoration of the stored slot files. Each saved raw export is parsed
+/// locally into its plan; restoration has no HTTP client and never fetches.
+fn restore_slot_bank(
+    home: &Path,
+    active_slot: u8,
+    pack: &DataPack,
+    guide: &Guide,
+) -> Result<SlotBank> {
+    SlotBank::new(load_slots(home)?, active_slot, pack, guide).map_err(anyhow::Error::msg)
+}
+
+fn restore_startup_session(
+    home: &Path,
+    app_state_path: &Path,
+    pack: Arc<DataPack>,
+    guide: Guide,
+    settings: &Settings,
+) -> Result<(RuntimeAppState, Session)> {
+    let mut app_state = load_or_default::<AppState>(app_state_path);
+    let bank = restore_slot_bank(home, app_state.value.active_slot, &pack, &guide)?;
+    let session =
+        Session::new(pack, guide, bank, settings).map_err(|notice| anyhow::anyhow!(notice.text))?;
+    app_state.value.active_slot = session.active_slot();
+    Ok((
+        RuntimeAppState {
+            saved: app_state,
+            guide_open: true,
+            guide_fade: GuideFadeWatch::default(),
+            debug_open: settings.debug.panel,
+            tray_calibration: false,
+        },
+        session,
+    ))
+}
+
+fn enqueue_slots(
+    session: &mut Session,
+    home: &Path,
+    queue: &SaveQueue,
+    tracker: &mut SaveTracker,
+    final_save: bool,
+) {
+    // Remove first: an old in-flight write can finish, but never after deletion
+    // or the latest recreated slot's snapshot.
+    for removal in session.take_slot_removals() {
+        let path = slot_path(home, removal.slot).expect("valid slot");
+        let generation = queue.remove(path.clone());
+        tracker.record(path, generation, removal.slot, removal.epoch);
+    }
+    let snapshots = if final_save {
+        session.final_slot_saves()
+    } else {
+        session.take_slot_saves()
+    };
+    for snapshot in snapshots {
+        let path = slot_path(home, snapshot.slot).expect("valid slot");
+        let generation = queue.request(path.clone(), snapshot.bytes);
+        tracker.record(path, generation, snapshot.slot, snapshot.epoch);
+    }
+}
+
+fn load_settings(path: &Path, notices: &mut Vec<UiNotice>) -> Settings {
+    let parsed = std::fs::read_to_string(path)
+        .map_err(|error| format!("{}: {error}", path.display()))
+        .and_then(|text| {
+            Settings::parse(path, &text)
+                .map_err(|d| format!("{}:{}: {}", d.file.display(), d.line, d.message))
+        });
+    match parsed {
+        Ok(settings) => settings,
+        Err(error) => {
+            notices.push(UiNotice::new(
+                "settings",
+                format!("설정을 읽지 못해 기본값을 사용합니다\n{error}"),
+                NoticeLevel::Error,
+            ));
+            Settings::default()
+        }
+    }
+}
+
+pub(crate) fn startup_settings(dirs: &AppDirs, notices: &mut Vec<UiNotice>) -> Result<Settings> {
+    if !dirs.settings_file.exists() {
+        std::fs::write(&dirs.settings_file, DEFAULT_SETTINGS_TOML)?;
+    }
+    Ok(load_settings(&dirs.settings_file, notices))
+}
+
+pub(crate) fn pack_directory(dirs: &AppDirs, settings: &Settings) -> Result<PathBuf> {
+    let exe = std::env::current_exe()?;
+    Ok(paths::datapack_dir(
+        &settings.paths.datapack_dir,
+        exe.parent().context("실행 파일 폴더가 없습니다")?,
+        &dirs.home,
+    ))
+}
+
+/// Only `saved` is restored and written to app.json. Visibility starts afresh.
+struct RuntimeAppState {
+    saved: Loaded<AppState>,
+    guide_open: bool,
+    guide_fade: GuideFadeWatch,
+    debug_open: bool,
+    tray_calibration: bool,
+}
+
+#[derive(Default)]
+struct GuideFadeWatch {
+    fade: GuideFade,
+    page: Option<(u64, u8, DisplayedStep)>,
+    cursor: Option<(Instant, bool)>,
+}
+
+impl GuideFadeWatch {
+    fn update(
+        &mut self,
+        now: Instant,
+        timeout: Option<Duration>,
+        session: &Session,
+        placement: Option<PhysicalRect>,
+        hold: bool,
+    ) -> (bool, Option<Instant>) {
+        if timeout.is_none() {
+            self.cursor = None;
+            self.page = None;
+            return self.fade.update(now, timeout, false, false);
+        }
+
+        let (next_cursor_check, cursor_inside) = match self.cursor {
+            Some((next, inside)) if now < next => (next, inside),
+            _ => {
+                let next = now + Duration::from_millis(100);
+                let inside = cursor_physical()
+                    .zip(placement)
+                    .is_some_and(|(cursor, rect)| rect.contains(cursor));
+                self.cursor = Some((next, inside));
+                (next, inside)
+            }
+        };
+
+        // 숨겨진 가이드도 그리기와 별개로 실제 페이지가 바뀌었는지 판정한다.
+        let previous = self.page.as_ref();
+        let generation = session.guide_page_generation();
+        let page_changed = if previous.is_some_and(|(old, _, _)| *old == generation) {
+            false
+        } else {
+            let slot = session.active_slot();
+            let page = session.displayed();
+            let changed = previous
+                .is_some_and(|(_, old_slot, old_page)| *old_slot != slot || *old_page != page);
+            self.page = Some((generation, slot, page));
+            changed
+        };
+
+        let hold = hold || cursor_inside || session.in_town();
+        let (visible, deadline) = self.fade.update(now, timeout, hold, page_changed);
+        let next = deadline.map_or(next_cursor_check, |deadline| {
+            deadline.min(next_cursor_check)
+        });
+        (visible, Some(next))
+    }
+}
+
+impl RuntimeAppState {
+    /// Consume guide and debug toggles here; only current action events may reach other commands.
+    fn next_menu_input(
+        &mut self,
+        mut next: impl FnMut() -> Option<MenuInput>,
+        attached: bool,
+        epoch: &omni::ForegroundEpoch,
+        foreground: impl Fn() -> bool,
+        hook: Option<&dyn DebugRecording>,
+    ) -> Option<MenuInput> {
+        while let Some(event) = next() {
+            if let MenuInput::Omni(input) = &event
+                && (!attached || !epoch.accepts(input.generation) || !foreground())
+            {
+                continue;
+            }
+            if let MenuInput::Hook {
+                event: HookEvent::Action { action, .. },
+                generation,
+            } = &event
+            {
+                if !attached || !epoch.accepts(*generation) || !foreground() {
+                    continue;
+                }
+                if action.key == ActionKey::ToggleGuide {
+                    if action.phase == ActionPhase::Press {
+                        self.guide_open = !self.guide_open;
+                        self.guide_fade = GuideFadeWatch::default();
+                    }
+                    continue;
+                }
+                if action.key == ActionKey::ToggleDebug {
+                    if action.phase == ActionPhase::Press {
+                        self.toggle_debug(hook);
+                    }
+                    continue;
+                }
+            }
+            return Some(event);
+        }
+        if self.tray_calibration && attached && foreground() {
+            self.tray_calibration = false;
+            return Some(MenuInput::Ui {
+                event: SearchMenuEvent::Calibrate,
+                generation: epoch.current(),
+            });
+        }
+        None
+    }
+
+    /// Tray menu and the `toggle_debug` hotkey both land here: the panel and the hook's
+    /// recording switch change together. Returns whether the panel is now open.
+    fn toggle_debug(&mut self, hook: Option<&dyn DebugRecording>) -> bool {
+        self.debug_open = !self.debug_open;
+        if let Some(hook) = hook {
+            hook.set_debug(self.debug_open);
+        }
+        self.debug_open
+    }
+
+    fn save_tree_rect(
+        &mut self,
+        rect: PhysicalRect,
+        active_slot: u8,
+        file: &Path,
+        queue: Option<&SaveQueue>,
+    ) -> Option<u64> {
+        self.saved
+            .value
+            .window_rects
+            .insert("tree".into(), rect.into());
+        self.saved.value.active_slot = active_slot;
+        queue
+            .filter(|_| self.saved.writable)
+            .map(|queue| queue.request(file.to_owned(), to_json_bytes(&self.saved.value)))
+    }
+
+    fn enqueue_shutdown(
+        &mut self,
+        session: &mut Session,
+        home: &Path,
+        app_file: &Path,
+        queue: &SaveQueue,
+        tracker: &mut SaveTracker,
+    ) -> Option<u64> {
+        enqueue_slots(session, home, queue, tracker, true);
+        self.saved.value.active_slot = session.active_slot();
+        self.saved
+            .writable
+            .then(|| queue.request(app_file.to_owned(), to_json_bytes(&self.saved.value)))
+    }
+}
+
+fn omni_fallback(session: &Session) -> omni::Fallback {
+    if session
+        .last_area_for_omni()
+        .is_some_and(|area| area.as_str() == "1_1_1")
+    {
+        omni::Fallback::GuideSelect
+    } else {
+        omni::Fallback::Search
+    }
+}
+
+#[derive(Clone, Copy)]
+struct OmniInput {
+    phase: ActionPhase,
+    at: u32,
+    generation: u64,
+    view_generation: u64,
+}
+
+struct OmniBarriers {
+    calibrating: bool,
+    selector_open: bool,
+    links_open: bool,
+    fallback: omni::Fallback,
+}
+
+enum OmniCommand {
+    CloseLinks,
+    CloseSelector,
+    ResetPaste,
+    Copy(u64),
+    Detect {
+        id: u64,
+        targets: Vec<DetectTarget>,
+        client_size: (u32, u32),
+    },
+}
+
+/// 누름을 처리할 때만 참. 실제 복사·캡처 제출은 이 경로가 낸 명령으로만 한다.
+fn route_omni_press(
+    menu: &mut MenuState,
+    input: OmniInput,
+    barriers: OmniBarriers,
+    search: &SearchStrings,
+    templates: &TemplateCache,
+    context: impl FnOnce() -> Result<CaptureContext, String>,
+    mut submit: impl FnMut(OmniCommand),
+) -> bool {
+    let profile = match input.phase {
+        ActionPhase::Press => OmniProfile::Immediate,
+        ActionPhase::Pending => OmniProfile::ShortLong,
+        _ => return false,
+    };
+    if barriers.calibrating {
+        return true;
+    }
+    if barriers.selector_open {
+        if barriers.fallback == omni::Fallback::GuideSelect {
+            submit(OmniCommand::CloseSelector);
+        }
+        return true;
+    }
+    let close_menu = menu.close_menu_for_omni();
+    if barriers.links_open {
+        submit(OmniCommand::CloseLinks);
+    }
+    submit(OmniCommand::ResetPaste);
+    if close_menu || barriers.links_open {
+        return true;
+    }
+    let id = menu.begin_omni(input.generation, profile, input.at, barriers.fallback);
+    submit(OmniCommand::Copy(id));
+    let context = context();
+    let client_size = context.as_ref().ok().map(|context| context.client_size);
+    if let Some(targets) = menu.prepare_detection(context, search, templates) {
+        submit(OmniCommand::Detect {
+            id,
+            targets,
+            client_size: client_size.expect("감지 맥락"),
+        });
+    }
+    true
+}
+
+fn hook_inbox_drained(hooks: Option<&async_channel::Receiver<HookEvent>>) -> bool {
+    hooks.is_none_or(async_channel::Receiver::is_empty)
+}
+
+fn take_menu_input(
+    ready: &mut Option<MenuInput>,
+    menu: &async_channel::Receiver<MenuInput>,
+    hooks: Option<&async_channel::Receiver<HookEvent>>,
+    due: impl FnOnce() -> bool,
+) -> Option<MenuInput> {
+    ready.take().or_else(|| menu.try_recv().ok()).or_else(|| {
+        // 메뉴까지 릴레이되지 않은 물리 뗌도 타이머보다 먼저 처리한다.
+        (hook_inbox_drained(hooks) && due()).then_some(MenuInput::OmniDeadline)
+    })
+}
+
+fn saved_at(time: SystemTime) -> String {
+    let (year, month, day, hour, minute, second) = utc_civil(time);
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
+}
+
+struct Startup {
+    search: SearchStrings,
+    watch: Option<(Watcher, async_channel::Receiver<WatchResult>)>,
+    copy_files: Option<CopyNoticeFiles>,
+    notices: Vec<PublishedNotice>,
+    restart_section: Option<SettingsSection>,
+}
+
+enum MenuInput {
+    CoastEntered,
+    GuideHeight(u32),
+    DebugHeight(u32),
+    Capture {
+        id: u64,
+        result: CaptureResult,
+    },
+    TreeLoaded(TreeLoaded),
+    Paste(PasteOutcome),
+    Omni(OmniInput),
+    OmniDeadline,
+    Hook {
+        event: HookEvent,
+        generation: u64,
+    },
+    Ui {
+        event: SearchMenuEvent,
+        generation: u64,
+    },
+    ItemPicked {
+        window: WindowId,
+        index: usize,
+        generation: u64,
+    },
+    Acquire {
+        id: u64,
+        event: AcquireInput,
+        generation: u64,
+    },
+    Calibration {
+        event: CalibrateEvent,
+        generation: u64,
+    },
+    CalibrationSaved {
+        id: u64,
+        name: String,
+        result: Result<TemplateUpdate, String>,
+    },
+    SlotImport {
+        origin: ImportOrigin,
+        token: ImportToken,
+        result: Result<ImportedPob, SlotImportError>,
+    },
+    SearchReloaded(Result<SearchStrings, UiNotice>),
+    TemplatesReloaded(TemplateUpdate),
+    GuideReloadFailed,
+    NoticeChoice {
+        click: ChoiceClick,
+        generation: u64,
+    },
+    CopyNotices {
+        outcome: Option<PublishedNotice>,
+        notices: Vec<PublishedNotice>,
+        completed: Option<NoticeAction>,
+    },
+    /// 그 번호로 연 설정 창의 닫기(`✕`, 창의 자체 단축키, 창 닫기).
+    SettingsClose(u64),
+    RestartStarted,
+}
+
+/// 시작 오류는 진입점에서 메시지 상자로 표시한다.
+pub fn run() -> Result<()> {
+    let restart_request = restart::take_from_env();
+    let wait = restart_request
+        .as_ref()
+        .map(|request| wait_process_exit(request.pid, Duration::from_secs(15)));
+    if let Some(Err(error)) = &wait {
+        // 기존 프로세스가 사용하는 로그 파일은 열지 않는다.
+        eprintln!("재시작 전 프로세스 대기 실패: {error}");
+    }
+    let Some(_instance) = restart::may_check_single_instance(wait.as_ref())
+        .then(|| single_instance("Local\\Exile-GPUI"))
+        .flatten()
+    else {
+        message_box("이미 실행 중입니다");
+        return Ok(());
+    };
+    let dpi_error = exile_platform::dpi::enable_per_monitor_v2().err();
+    let dirs = AppDirs::resolve()?;
+    dirs.ensure()?;
+    logging::init(&dirs)?;
+    if let Some(error) = dpi_error {
+        log::warn!("DPI 설정 실패: {error}");
+    }
+    let mut settings_notices = Vec::new();
+    let settings = startup_settings(&dirs, &mut settings_notices)?;
+    let mut startup_notices: Vec<_> = settings_notices
+        .into_iter()
+        .map(PublishedNotice::capture)
+        .collect();
+    let (search, search_notice) = omni::load_search_strings(&dirs.search_strings_file);
+    startup_notices.extend(search_notice.map(PublishedNotice::capture));
+    let pack_dir = pack_directory(&dirs, &settings)?;
+    let pack = Arc::new(
+        DataPack::load(&pack_dir).with_context(|| format!("데이터 팩: {}", pack_dir.display()))?,
+    );
+    let guide_dir =
+        (!settings.paths.guide_dir.is_empty()).then(|| Path::new(&settings.paths.guide_dir));
+    let source_dirs = SourceDirs {
+        guide_dir,
+        user_dir: &dirs.user_guide,
+        pack_dir: &pack_dir,
+    };
+    let (guide, warnings) = load_guide(&source_dirs, &pack)
+        .map_err(|diagnostics| anyhow::anyhow!(diagnostics_text(&diagnostics)))?;
+    for warning in warnings {
+        log::warn!("{}", diagnostics_text(&[warning]));
+    }
+    let copy_files = guide_dir.is_none().then(|| CopyNoticeFiles {
+        user_dir: dirs.user_guide.clone(),
+        pack_dir: pack_dir.clone(),
+        copies_file: dirs.guide_copies_file.clone(),
+    });
+    let (app_state, mut session) = restore_startup_session(
+        &dirs.home,
+        &dirs.state.join("app.json"),
+        pack,
+        guide,
+        &settings,
+    )?;
+    startup_notices.extend(
+        session
+            .take_notices()
+            .into_iter()
+            .map(PublishedNotice::capture),
+    );
+    for notice in &app_state.saved.notices {
+        startup_notices.push(PublishedNotice::capture(UiNotice::new(
+            notice.file.to_string_lossy(),
+            notice.message.clone(),
+            NoticeLevel::Error,
+        )));
+    }
+    let watch = match watch::spawn(WatchConfig {
+        guide_dir: guide_dir.map(Path::to_path_buf),
+        user_guide: dirs.user_guide.clone(),
+        pack_dir: pack_dir.clone(),
+        home: dirs.home.clone(),
+        search_strings_file: dirs.search_strings_file.clone(),
+        pack: Arc::clone(session.pack()),
+    }) {
+        Ok(watch) => Some(watch),
+        Err(error) => {
+            log::error!("파일 변경 감시 시작 실패: {error}");
+            startup_notices.push(PublishedNotice::capture(UiNotice::new(
+                "watch-start",
+                "파일 변경 감시를 시작하지 못했습니다. 고친 뒤에는 다시 켜야 합니다",
+                NoticeLevel::Error,
+            )));
+            None
+        }
+    };
+    let startup = Startup {
+        search,
+        watch,
+        copy_files,
+        notices: startup_notices,
+        restart_section: restart_request.map(|request| request.section),
+    };
+    let user_agent = http_identity::user_agent(env!("CARGO_PKG_VERSION"))?;
+    let http_client = Arc::new(
+        reqwest_client::ReqwestClient::proxy_and_user_agent(None, &user_agent)
+            .context("앱 HTTP 클라이언트를 초기화하지 못했습니다")?,
+    );
+    gpui_platform::application().run(move |cx| {
+        cx.set_http_client(http_client);
+        fonts::install(&settings.ui, &pack_dir, cx);
+        cx.set_global(IconSet::load(&pack_dir));
+        if let Err(error) = coordinator::start(cx, dirs, settings, startup, app_state, session) {
+            message_box(&format!("{error:#}"));
+            cx.quit();
+        }
+    });
+    Ok(())
+}

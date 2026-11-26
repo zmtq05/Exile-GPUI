@@ -1,0 +1,2160 @@
+use super::{item_menu::*, pumps::*, settings_door::*, slots::*, windows::*, *};
+use crate::{
+    omni::{CaptureKind, MenuEffect, PasteState, TemplateStore},
+    paste::{PasteWorker, Win32Backend},
+    slots::ImportTarget,
+    ui::{
+        DebugState, SessionModel,
+        character_settings::CharacterEvent,
+        settings_window::{SettingsWindow, UiSettings},
+    },
+    watch::diagnostics_text,
+};
+use exile_core::{
+    detect::{CalibrationEntry, CaptureMethod},
+    geometry::PhysicalRect,
+    guide::{guide_files_in, read_guide_files},
+    ids::{AreaId, StepId},
+    input::Action,
+    item_text,
+    log::LogEvent,
+    progress::StepPos,
+    state::{AppState, GuideCopies, RectJson, SlotProgress},
+};
+use exile_platform::hook::HookHandle;
+use exile_platform::log_reader::LogMessage;
+use gpui::{AppContext as _, BackgroundExecutor};
+use std::cell::RefCell;
+use std::pin::pin;
+use std::rc::{Rc, Weak};
+
+#[derive(Default)]
+struct RecordingHook(RefCell<Vec<OmniProfile>>);
+
+impl OmniProfileSink for RecordingHook {
+    fn set_omni_profile(&self, profile: OmniProfile) {
+        self.0.borrow_mut().push(profile);
+    }
+}
+
+fn app_fixtures() -> (Arc<DataPack>, Guide) {
+    let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
+    let pack = Arc::new(DataPack::load(&fixtures.join("datapack-mini")).unwrap());
+    let guide = read_guide_files(&guide_files_in(&fixtures.join("guide/valid"))).unwrap();
+    (pack, guide)
+}
+
+fn slot_with_saved_area(area: &str) -> SlotState {
+    let start = StepPos {
+        act: 1,
+        step: StepId("a1-001".into()),
+    };
+    SlotState {
+        progress: Some(SlotProgress {
+            max: start.clone(),
+            display: start,
+            last_area: Some(AreaId(area.into())),
+        }),
+        ..SlotState::default()
+    }
+}
+
+fn reconnect_session(first_slot: SlotState) -> Session {
+    let (pack, guide) = app_fixtures();
+    let other_slot = slot_with_saved_area("1_1_9a");
+    let load = |value| Loaded {
+        value,
+        writable: true,
+        notices: Vec::new(),
+    };
+    let bank = SlotBank::new(
+        [(1, load(first_slot)), (2, load(other_slot))].into(),
+        1,
+        &pack,
+        &guide,
+    )
+    .unwrap();
+    Session::new(pack, guide, bank, &Settings::default()).unwrap()
+}
+
+fn connect_recording_hook(session: &Session) -> RecordingHook {
+    let (_tx, rx) = async_channel::unbounded();
+    let (hook, _) = connect_hook(
+        Ok((RecordingHook::default(), rx)),
+        session,
+        &mut DebugState::default(),
+    )
+    .unwrap();
+    hook
+}
+
+#[test]
+fn toggle_guide_select_uses_the_same_window_as_existing_entries() {
+    let mut session = reconnect_session(slot_with_saved_area("1_1_9a"));
+    let mut menu = MenuState::default();
+    let mut paste = PasteState::default();
+    let mut slots = SlotOverlay::default();
+    let key = |key, phase| MenuInput::Hook {
+        event: HookEvent::Action {
+            action: Action { key, phase },
+            at: 0,
+        },
+        generation: 1,
+    };
+    for entry in [
+        key(ActionKey::ToggleGuideSelect, ActionPhase::Press),
+        MenuInput::CoastEntered,
+        MenuInput::Ui {
+            event: SearchMenuEvent::GuideSelect,
+            generation: 1,
+        },
+    ] {
+        if matches!(&entry, MenuInput::Ui { .. }) {
+            menu.open = Some(omni::MenuRequest::All);
+        }
+        assert!(guide_select_input(
+            &entry,
+            &mut slots,
+            &mut session,
+            &mut menu,
+            &mut paste
+        ));
+        assert!(slots.is_open());
+        guide_select_input(
+            &key(ActionKey::ToggleGuideSelect, ActionPhase::Release),
+            &mut slots,
+            &mut session,
+            &mut menu,
+            &mut paste,
+        );
+        assert!(slots.is_open());
+        assert!(guide_select_input(
+            &key(ActionKey::ToggleGuideSelect, ActionPhase::Press),
+            &mut slots,
+            &mut session,
+            &mut menu,
+            &mut paste
+        ));
+        assert!(!slots.is_open());
+    }
+    session.apply_log(
+        &LogEvent::AreaGenerated {
+            area: "1_1_9a".into(),
+            level: 3,
+        },
+        1,
+    );
+    assert_eq!(omni_fallback(&session), omni::Fallback::Search);
+}
+
+#[test]
+fn saved_coast_routes_omni_before_the_first_log() {
+    let session = reconnect_session(slot_with_saved_area("1_1_1"));
+    assert_eq!(omni_fallback(&session), omni::Fallback::GuideSelect);
+}
+
+#[test]
+fn coast_log_opens_once_per_entry_and_departing_keeps_the_selector_open() {
+    let mut app = gpui::TestAppContext::single();
+    let model = app.new(|_| SessionModel {
+        session: reconnect_session(slot_with_saved_area("1_1_1")),
+        debug: DebugState::default(),
+        force_redraw: false,
+    });
+    let (logs, rx) = async_channel::unbounded();
+    let (tx, events) = async_channel::unbounded();
+    let (notices, _) = async_channel::unbounded();
+    let _pump = app.update(|cx| {
+        log_pump(
+            cx,
+            model.clone(),
+            rx,
+            notices,
+            Weak::<HookHandle>::new(),
+            tx,
+        )
+    });
+    let mut slots = SlotOverlay::default();
+    let mut menu = MenuState::default();
+    let mut paste = PasteState::default();
+    for (area, close_first, expected) in [
+        ("1_1_1", false, true),
+        ("1_1_1", true, false),
+        ("1_1_town", false, false),
+        ("1_1_1", false, true),
+        ("1_1_town", false, true),
+    ] {
+        if close_first {
+            model.update(&mut app, |m, _| slots.close(&mut m.session));
+        }
+        logs.try_send(LogMessage::Event(LogEvent::AreaGenerated {
+            area: area.into(),
+            level: 1,
+        }))
+        .unwrap();
+        app.run_until_parked();
+        while let Ok(event) = events.try_recv() {
+            model.update(&mut app, |m, _| {
+                guide_select_input(&event, &mut slots, &mut m.session, &mut menu, &mut paste)
+            });
+        }
+        assert_eq!(slots.is_open(), expected);
+    }
+    drop(_pump);
+    drop(logs);
+    app.run_until_parked();
+    drop(model);
+}
+
+fn empty_session() -> Session {
+    use exile_core::guide::{guide_files_in, read_guide_files};
+    let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
+    let pack = Arc::new(DataPack::load(&fixtures.join("datapack-mini")).unwrap());
+    let guide = read_guide_files(&guide_files_in(&fixtures.join("guide/valid"))).unwrap();
+    let bank = SlotBank::new(BTreeMap::new(), 1, &pack, &guide).unwrap();
+    Session::new(pack, guide, bank, &Settings::default()).unwrap()
+}
+
+/// Starts a parked import per origin; dropping a job's task drops its receiver, which
+/// shows up as `is_canceled` on the returned senders.
+fn start_origin_jobs(
+    slots: &mut SlotOverlay,
+    session: &mut Session,
+    executor: &BackgroundExecutor,
+) -> (
+    futures::channel::oneshot::Sender<()>,
+    futures::channel::oneshot::Sender<()>,
+    ImportToken,
+    ImportToken,
+) {
+    use futures::channel::oneshot;
+    let (guide_tx, guide_rx) = oneshot::channel::<()>();
+    let (settings_tx, settings_rx) = oneshot::channel::<()>();
+    let guide = slots
+        .start_import(session, ImportOrigin::Guide, ImportTarget::New, |_| {
+            executor.spawn(async move {
+                let _ = guide_rx.await;
+            })
+        })
+        .unwrap();
+    let settings = slots
+        .start_import(
+            session,
+            ImportOrigin::Settings(7),
+            ImportTarget::Current,
+            |_| {
+                executor.spawn(async move {
+                    let _ = settings_rx.await;
+                })
+            },
+        )
+        .unwrap();
+    (guide_tx, settings_tx, guide, settings)
+}
+
+#[test]
+fn closing_the_selector_cancels_only_guide_imports_and_closing_settings_only_its_own() {
+    use gpui::TestDispatcher;
+    let dispatcher = Arc::new(TestDispatcher::new(21));
+    let executor = BackgroundExecutor::new(dispatcher.clone());
+    let mut session = empty_session();
+    let mut slots = SlotOverlay::default();
+
+    let (guide, settings, guide_token, settings_token) =
+        start_origin_jobs(&mut slots, &mut session, &executor);
+    dispatcher.run_until_parked();
+    slots.close(&mut session);
+    dispatcher.run_until_parked();
+    assert!(guide.is_canceled(), "the selector's import ends with it");
+    assert!(!settings.is_canceled(), "a settings import survives");
+    assert!(!session.import_is_current(guide_token));
+    assert!(session.import_is_current(settings_token));
+    // Game detach only closes the selector; the settings import keeps running.
+    slots.close(&mut session);
+    dispatcher.run_until_parked();
+    assert!(!settings.is_canceled());
+
+    let mut session = empty_session();
+    let mut slots = SlotOverlay::default();
+    let (guide, settings, guide_token, settings_token) =
+        start_origin_jobs(&mut slots, &mut session, &executor);
+    dispatcher.run_until_parked();
+    slots.cancel_origin(&mut session, ImportOrigin::Settings(8));
+    dispatcher.run_until_parked();
+    assert!(
+        !guide.is_canceled() && !settings.is_canceled(),
+        "another window's id"
+    );
+    slots.cancel_origin(&mut session, ImportOrigin::Settings(7));
+    dispatcher.run_until_parked();
+    assert!(settings.is_canceled());
+    assert!(
+        !guide.is_canceled(),
+        "closing settings keeps the selector's import"
+    );
+    assert!(session.import_is_current(guide_token));
+    assert!(!session.import_is_current(settings_token));
+}
+
+#[test]
+fn import_errors_go_to_their_own_window() {
+    use ImportErrorRoute::*;
+    for (origin, open, expected) in [
+        (ImportOrigin::Guide, None, Notice),
+        (ImportOrigin::Guide, Some(3), Notice),
+        (ImportOrigin::Settings(3), Some(3), SettingsLine),
+        (ImportOrigin::Settings(2), Some(3), Discard),
+        (ImportOrigin::Settings(3), None, Discard),
+    ] {
+        assert_eq!(
+            import_error_route(origin, open),
+            expected,
+            "{origin:?} {open:?}"
+        );
+    }
+}
+
+#[test]
+fn guide_select_inputs_need_attachment_current_epoch_foreground_and_no_calibration() {
+    let epoch = omni::ForegroundEpoch::default();
+    epoch.foreground(true);
+    let ui = |generation| MenuInput::Ui {
+        event: SearchMenuEvent::GuideSelect,
+        generation,
+    };
+    let current = epoch.current();
+    let stale = current.wrapping_sub(1);
+    for (event, attached, calibrating, foreground, expected) in [
+        (ui(current), true, false, true, true),
+        (ui(stale), true, false, true, false),
+        (ui(current), true, false, false, false),
+        (ui(current), false, false, true, false),
+        (ui(current), true, true, true, false),
+        (MenuInput::CoastEntered, true, false, true, true),
+        (MenuInput::CoastEntered, true, true, true, false),
+        (MenuInput::CoastEntered, false, false, true, false),
+    ] {
+        assert_eq!(
+            guide_select_allowed(&event, attached, calibrating, foreground, &epoch),
+            expected
+        );
+    }
+}
+
+/// A settings window that vanished without a close input.
+#[derive(Default)]
+struct VanishedSettings(Vec<u64>);
+
+impl SettingsHost for VanishedSettings {
+    type Window = u64;
+
+    fn open(&mut self, id: u64, _: SettingsSection) -> Result<u64> {
+        Ok(id)
+    }
+
+    fn alive(&mut self, _: &u64) -> bool {
+        false
+    }
+
+    fn gone(&mut self, id: u64) {
+        self.0.push(id);
+    }
+
+    fn show(&mut self, _: &u64) -> Result<()> {
+        Ok(())
+    }
+
+    fn close(&mut self, _: u64) {
+        panic!("a vanished window is not closed again");
+    }
+}
+
+#[test]
+fn a_vanished_settings_window_reports_its_id_once() {
+    let mut door = SettingsDoor::<u64>::default();
+    let mut host = VanishedSettings::default();
+    door.open = Some((4, 4));
+    assert!(!door.is_open(&mut host));
+    assert!(!door.is_open(&mut host));
+    assert_eq!(host.0, [4]);
+}
+
+#[derive(Default)]
+struct RecordingDebug(RefCell<Vec<bool>>);
+
+impl DebugRecording for RecordingDebug {
+    fn set_debug(&self, on: bool) {
+        self.0.borrow_mut().push(on);
+    }
+}
+
+#[test]
+fn tray_calibration_outlives_foreground_loss_in_either_order() {
+    for request_first in [false, true] {
+        let (tx, rx) = async_channel::unbounded();
+        let epoch = omni::ForegroundEpoch::default();
+        let mut state = RuntimeAppState {
+            saved: Loaded {
+                value: AppState::default(),
+                writable: false,
+                notices: vec![],
+            },
+            guide_open: true,
+            guide_fade: GuideFadeWatch::default(),
+            debug_open: false,
+            tray_calibration: false,
+        };
+        if request_first {
+            state.tray_calibration = true;
+        }
+        epoch.foreground(false);
+        tx.try_send(MenuInput::Hook {
+            event: HookEvent::Foreground(false),
+            generation: epoch.current(),
+        })
+        .unwrap();
+        assert!(matches!(
+            state.next_menu_input(|| rx.try_recv().ok(), true, &epoch, || false, None),
+            Some(MenuInput::Hook { .. })
+        ));
+        if !request_first {
+            state.tray_calibration = true;
+        }
+        assert!(
+            state
+                .next_menu_input(|| rx.try_recv().ok(), true, &epoch, || false, None)
+                .is_none()
+        );
+        assert!(
+            matches!(state.next_menu_input(|| rx.try_recv().ok(), true, &epoch, || true, None),
+            Some(MenuInput::Ui { event: SearchMenuEvent::Calibrate, generation }) if generation == epoch.current())
+        );
+        assert!(
+            state
+                .next_menu_input(|| rx.try_recv().ok(), true, &epoch, || true, None)
+                .is_none()
+        );
+    }
+}
+
+#[test]
+fn first_keyboard_install_failure_reaches_debug_state_without_a_handle() {
+    let session = reconnect_session(slot_with_saved_area("1_1_1"));
+    let mut debug = DebugState::default();
+    let failure = std::io::Error::from_raw_os_error(1428);
+    assert!(connect_hook::<RecordingHook>(Err(failure), &session, &mut debug).is_err());
+    assert!(debug.key_start_error.as_deref().unwrap().contains("1428"));
+    let (_, rx) = async_channel::unbounded();
+    connect_hook(Ok((RecordingHook::default(), rx)), &session, &mut debug).unwrap();
+    assert!(debug.key_start_error.is_none());
+}
+
+#[test]
+fn toggle_debug_shares_tray_state() {
+    let (menus, menu_rx) = async_channel::unbounded();
+    let epoch = omni::ForegroundEpoch::default();
+    let mut state = RuntimeAppState {
+        saved: Loaded {
+            value: AppState::default(),
+            writable: false,
+            notices: Vec::new(),
+        },
+        guide_open: true,
+        guide_fade: GuideFadeWatch::default(),
+        debug_open: false,
+        tray_calibration: false,
+    };
+    let hook = RecordingDebug::default();
+    let hook_log = || hook.0.borrow().clone();
+    // 훅이 전달한 단축키 입력. 연결·전경·세대 확인은 `next_menu_input`이 한다.
+    let press = |state: &mut RuntimeAppState, phase, generation, foreground| {
+        menus
+            .try_send(MenuInput::Hook {
+                event: HookEvent::Action {
+                    action: Action {
+                        key: ActionKey::ToggleDebug,
+                        phase,
+                    },
+                    at: 0,
+                },
+                generation,
+            })
+            .unwrap();
+        let rest = state.next_menu_input(
+            || menu_rx.try_recv().ok(),
+            true,
+            &epoch,
+            || foreground,
+            Some(&hook),
+        );
+        assert!(rest.is_none(), "토글 입력은 다른 명령으로 넘어가지 않는다");
+    };
+    let now = epoch.current();
+
+    // 트레이로 켜면 단축키 누름이 끈다.
+    assert!(state.toggle_debug(Some(&hook)));
+    assert!(state.debug_open);
+    assert_eq!(hook_log(), [true]);
+    press(&mut state, ActionPhase::Release, now, true);
+    assert!(state.debug_open, "뗌은 패널을 바꾸지 않는다");
+    assert_eq!(hook_log(), [true], "뗌은 기록 설정도 바꾸지 않는다");
+    press(&mut state, ActionPhase::Press, now, true);
+    assert!(!state.debug_open);
+    assert_eq!(hook_log(), [true, false]);
+
+    // 단축키로 켜면 트레이가 끈다.
+    press(&mut state, ActionPhase::Press, now, true);
+    assert!(state.debug_open);
+    assert!(!state.toggle_debug(Some(&hook)));
+    assert!(!state.debug_open);
+    assert_eq!(hook_log(), [true, false, true, false]);
+
+    // 전경이 아니거나 지난 세대의 누름은 아무것도 바꾸지 않는다.
+    press(&mut state, ActionPhase::Press, now, false);
+    press(&mut state, ActionPhase::Press, now.wrapping_sub(1), true);
+    assert!(!state.debug_open);
+    assert_eq!(hook_log(), [true, false, true, false]);
+
+    // 훅이 아직 없어도 패널 상태는 바뀐다(연결할 때 이 값을 훅에 준다).
+    assert!(state.toggle_debug(None));
+    assert!(state.debug_open);
+    assert_eq!(hook_log(), [true, false, true, false]);
+}
+
+#[test]
+fn hidden_guide_keeps_log_progress() {
+    use exile_core::input::Action;
+    use gpui::TestAppContext;
+    let key = |phase| HookEvent::Action {
+        action: Action {
+            key: ActionKey::ToggleGuide,
+            phase,
+        },
+        at: 0,
+    };
+    let (pack, guide) = app_fixtures();
+    let home = std::env::temp_dir().join(format!("guide-toggle-{}", std::process::id()));
+    let path = home.join("state/app.json");
+    let restore = || {
+        restore_startup_session(
+            &home,
+            &path,
+            pack.clone(),
+            guide.clone(),
+            &Settings::default(),
+        )
+        .unwrap()
+    };
+    let (mut state, session) = restore();
+    let mut cx = TestAppContext::single();
+    let model = cx.new(|_| SessionModel {
+        session,
+        debug: DebugState::default(),
+        force_redraw: false,
+    });
+    let (hooks, hook_rx) = async_channel::unbounded();
+    let (menus, menu_rx) = async_channel::unbounded();
+    let (logs, log_rx) = async_channel::unbounded();
+    let (notices, _notices_rx) = async_channel::unbounded();
+    let (worker, _outcomes) = PasteWorker::start(Win32Backend, 0);
+    let epoch = Rc::new(omni::ForegroundEpoch::default());
+    let _hook_task = cx.update(|cx| {
+        hook_pump(
+            cx,
+            model.clone(),
+            hook_rx,
+            menus.clone(),
+            Rc::new(worker),
+            epoch.clone(),
+        )
+    });
+    let _log_task = cx.update(|cx| {
+        log_pump(
+            cx,
+            model.clone(),
+            log_rx,
+            notices,
+            Weak::<HookHandle>::new(),
+            menus.clone(),
+        )
+    });
+    let observe = |state: &mut RuntimeAppState| {
+        cx.run_until_parked();
+        let foreground = model.read_with(&cx, |m, _| m.debug.game_foreground);
+        while state
+            .next_menu_input(
+                || menu_rx.try_recv().ok(),
+                true,
+                &epoch,
+                || foreground,
+                None,
+            )
+            .is_some()
+        {}
+        let visible = panel_visibility(
+            true,
+            foreground,
+            state.guide_open,
+            false,
+            false,
+            false,
+            false,
+            false,
+        );
+        visible[0].then(|| model.read_with(&cx, |m, _| m.session.displayed().step_id))
+    };
+    hooks.try_send(HookEvent::Foreground(true)).unwrap();
+    assert_eq!(observe(&mut state).as_deref(), Some("a1-001"));
+    menus
+        .try_send(MenuInput::Hook {
+            event: key(ActionPhase::Press),
+            generation: epoch.current().wrapping_sub(1),
+        })
+        .unwrap();
+    assert_eq!(
+        observe(&mut state).as_deref(),
+        Some("a1-001"),
+        "stale press must not hide"
+    );
+    hooks.try_send(key(ActionPhase::Press)).unwrap();
+    assert_eq!(observe(&mut state), None);
+    hooks.try_send(key(ActionPhase::Release)).unwrap();
+    assert_eq!(observe(&mut state), None);
+    logs.try_send(LogMessage::Event(LogEvent::AreaGenerated {
+        area: "1_1_town".into(),
+        level: 1,
+    }))
+    .unwrap();
+    assert_eq!(observe(&mut state), None);
+    hooks.try_send(key(ActionPhase::Press)).unwrap();
+    assert_eq!(observe(&mut state).as_deref(), Some("a1-003"));
+    hooks.try_send(key(ActionPhase::Press)).unwrap();
+    assert_eq!(observe(&mut state), None);
+    drop((hooks, logs));
+    cx.run_until_parked();
+
+    let (done, done_rx) = async_channel::unbounded();
+    let queue = SaveQueue::start(done);
+    cx.update(|cx| {
+        model.update(cx, |m, _| {
+            state.enqueue_shutdown(
+                &mut m.session,
+                &home,
+                &path,
+                &queue,
+                &mut SaveTracker::default(),
+            )
+        })
+    });
+    queue.shutdown();
+    while let Ok(done) = done_rx.try_recv() {
+        done.result.unwrap();
+    }
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        to_json_bytes(&AppState::default())
+    );
+    let (fresh, resumed) = restore();
+    assert!(
+        panel_visibility(
+            true,
+            true,
+            fresh.guide_open,
+            false,
+            false,
+            false,
+            false,
+            false
+        )[0]
+    );
+    assert_eq!(resumed.displayed().step_id, "a1-003");
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+/// Stands in for the GPUI window and `platform::window::show_settings_window`.
+#[derive(Default)]
+struct RecordingSettings(Vec<String>);
+
+impl SettingsHost for RecordingSettings {
+    type Window = u64;
+
+    fn open(&mut self, id: u64, section: SettingsSection) -> Result<u64> {
+        self.0.push(format!("open {id} {}", section.token()));
+        Ok(id)
+    }
+
+    fn alive(&mut self, _: &u64) -> bool {
+        true
+    }
+
+    fn gone(&mut self, id: u64) {
+        self.0.push(format!("gone {id}"));
+    }
+
+    fn show(&mut self, window: &u64) -> Result<()> {
+        self.0.push(format!("show {window}"));
+        Ok(())
+    }
+
+    fn close(&mut self, window: u64) {
+        self.0.push(format!("close {window}"));
+    }
+}
+
+#[test]
+fn settings_door_passes_section_to_the_new_window() {
+    let mut door = SettingsDoor::default();
+    let mut host = RecordingSettings::default();
+    door.open(&mut host, SettingsSection::Advanced).unwrap();
+    assert_eq!(host.0, ["open 1 advanced", "show 1"]);
+}
+
+#[test]
+fn active_settings_closes_on_its_own_hotkey() {
+    use exile_core::input::Action;
+    use gpui::{Modifiers, TestAppContext, VisualTestContext};
+
+    use crate::ui::theme::Theme;
+
+    let toggle = |phase| HookEvent::Action {
+        action: Action {
+            key: ActionKey::ToggleSettings,
+            phase,
+        },
+        at: 0,
+    };
+    let mut app = TestAppContext::single();
+    app.update(|cx| {
+        cx.set_global(Theme {
+            font_family: "Malgun Gothic".into(),
+            font_size: 14,
+        })
+    });
+    let model = app.new(|_| SessionModel {
+        session: reconnect_session(slot_with_saved_area("1_1_town")),
+        debug: DebugState::default(),
+        force_redraw: false,
+    });
+    let (hooks, hook_rx) = async_channel::unbounded();
+    let (menus, menu_rx) = async_channel::unbounded();
+    let (worker, _outcomes) = PasteWorker::start(Win32Backend, 0);
+    let epoch = Rc::new(omni::ForegroundEpoch::default());
+    let _hook_task = app.update(|cx| {
+        hook_pump(
+            cx,
+            model.clone(),
+            hook_rx,
+            menus.clone(),
+            Rc::new(worker),
+            epoch.clone(),
+        )
+    });
+    let mut state = RuntimeAppState {
+        saved: Loaded {
+            value: AppState::default(),
+            writable: false,
+            notices: Vec::new(),
+        },
+        guide_open: true,
+        guide_fade: GuideFadeWatch::default(),
+        debug_open: false,
+        tray_calibration: false,
+    };
+    let mut door = SettingsDoor::default();
+    let mut host = RecordingSettings::default();
+    let mut drain = |app: &TestAppContext, host: &mut RecordingSettings| {
+        app.run_until_parked();
+        let foreground = model.read_with(app, |m, _| m.debug.game_foreground);
+        while let Some(event) = state.next_menu_input(
+            || menu_rx.try_recv().ok(),
+            true,
+            &epoch,
+            || foreground,
+            None,
+        ) {
+            if let Some(result) = settings_input(&mut door, host, &event) {
+                result.unwrap();
+            }
+        }
+        std::mem::take(&mut host.0)
+    };
+
+    // The window the door opens first (id 1); its close box and changes use the app's wiring.
+    let dir = std::env::temp_dir().join(format!("settings-toggle-{}", std::process::id()));
+    let settings_file = dir.join("settings.toml");
+    let mut base = Settings::default();
+    base.hotkeys.toggle_settings = Some(exile_core::settings::Hotkey::parse("F2").unwrap());
+    let ui_settings = app.new(|_| UiSettings::new(base, settings_file.clone(), restart::spawn));
+    let model_for_window = ui_settings.clone();
+    let session_for_window = model.clone();
+    let handle = app.add_window(move |window, cx| {
+        SettingsWindow::new(
+            model_for_window,
+            session_for_window,
+            vec!["Gulim".into()],
+            SettingsSection::Character,
+            window,
+            cx,
+        )
+    });
+    let view = handle.root(&mut app).unwrap();
+    let _events = app.update(|cx| {
+        cx.subscribe(
+            &view,
+            settings_events(ui_settings.clone(), menus.clone(), 1),
+        )
+    });
+    let window = VisualTestContext::from_window(*handle, &app).into_mut();
+    window.run_until_parked();
+    let mut click = |selector| {
+        let bounds = window.debug_bounds(selector).unwrap();
+        window.simulate_click(bounds.center(), Modifiers::default());
+    };
+
+    // Opened by the hook while the game is in the foreground; the release does nothing.
+    hooks.try_send(HookEvent::Foreground(true)).unwrap();
+    assert!(drain(&app, &mut host).is_empty());
+    hooks.try_send(toggle(ActionPhase::Press)).unwrap();
+    assert_eq!(drain(&app, &mut host), ["open 1 character", "show 1"]);
+    hooks.try_send(toggle(ActionPhase::Release)).unwrap();
+    assert!(drain(&app, &mut host).is_empty());
+
+    // The settings window took the foreground: hook presses no longer count. The
+    // window closes itself (its hotkey and ✕ share one close event) and requests
+    // no activation of the game or any other window.
+    hooks.try_send(HookEvent::Foreground(false)).unwrap();
+    hooks.try_send(toggle(ActionPhase::Press)).unwrap();
+    assert!(drain(&app, &mut host).is_empty());
+    click("settings-section-화면");
+    click("settings-size-plus");
+    assert_eq!(app.read(|cx| cx.global::<Theme>().font_size), 15);
+    click("settings-close");
+    assert_eq!(drain(&app, &mut host), ["close 1"]);
+
+    // Reopened, then closed again by the hook after the user returns to the game.
+    hooks.try_send(HookEvent::Foreground(true)).unwrap();
+    hooks.try_send(toggle(ActionPhase::Press)).unwrap();
+    assert_eq!(drain(&app, &mut host), ["open 2 character", "show 2"]);
+    hooks.try_send(HookEvent::Foreground(false)).unwrap();
+    hooks.try_send(HookEvent::Foreground(true)).unwrap();
+    hooks.try_send(toggle(ActionPhase::Press)).unwrap();
+    assert_eq!(drain(&app, &mut host), ["close 2"]);
+
+    // A stale press and a late close from an earlier window leave the new window open.
+    menus
+        .try_send(MenuInput::Hook {
+            event: toggle(ActionPhase::Press),
+            generation: epoch.current().wrapping_sub(1),
+        })
+        .unwrap();
+    assert!(drain(&app, &mut host).is_empty());
+    hooks.try_send(toggle(ActionPhase::Press)).unwrap();
+    assert_eq!(drain(&app, &mut host), ["open 3 character", "show 3"]);
+    click("settings-close");
+    assert!(drain(&app, &mut host).is_empty());
+    // The tray entry uses the same open path and only raises the open window.
+    door.open(&mut host, SettingsSection::Character).unwrap();
+    assert_eq!(std::mem::take(&mut host.0), ["show 3"]);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn fresh_hook_uses_saved_area_before_first_log() {
+    let mut session = reconnect_session(slot_with_saved_area("1_3_17_1"));
+    let hook = connect_recording_hook(&session);
+    assert_eq!(*hook.0.borrow(), [OmniProfile::ShortLong]);
+
+    session.select_slot(2).unwrap();
+    let hook = connect_recording_hook(&session);
+    assert_eq!(*hook.0.borrow(), [OmniProfile::Immediate]);
+}
+
+#[test]
+fn last_logged_area_not_displayed_act_controls_profile() {
+    let (pack, guide) = app_fixtures();
+    let second_act_town = StepPos {
+        step: StepId("a2-001".into()),
+        act: 2,
+    };
+    let loaded = Loaded {
+        value: SlotState {
+            progress: Some(SlotProgress {
+                max: second_act_town.clone(),
+                display: second_act_town,
+                last_area: None,
+            }),
+            ..SlotState::default()
+        },
+        writable: true,
+        notices: Vec::new(),
+    };
+    let bank = SlotBank::new([(1, loaded)].into(), 1, &pack, &guide).unwrap();
+    let mut session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
+    let shown = session.displayed();
+    assert_eq!(shown.act, 2);
+    assert_eq!(shown.step_id, "a2-001");
+    assert!(shown.target_area.is_some());
+    assert_eq!(
+        omni::omni_profile(Some(&AreaId("1_2_town".into())), &session.pack().names),
+        OmniProfile::ShortLong,
+    );
+
+    for (time, id, expected) in [
+        (1000, "1_1_9a", OmniProfile::Immediate),
+        (1001, "1_3_17_1", OmniProfile::ShortLong),
+    ] {
+        let area = AreaId(id.into());
+        session.apply_log(
+            &LogEvent::AreaGenerated {
+                level: 1,
+                area: area.clone(),
+            },
+            time,
+        );
+        assert_eq!(session.last_area(), Some(&area));
+        assert_eq!(session.displayed().step_id, "a2-001");
+        restore_omni_profile(&session, |profile| assert_eq!(profile, expected));
+    }
+}
+
+fn check_reconnect_after_slot_edit(edit: impl FnOnce(&mut Session)) {
+    use gpui::{AppContext as _, TestAppContext};
+
+    let session = reconnect_session(SlotState::default());
+    assert_eq!(session.active_slot(), 1);
+
+    let mut cx = TestAppContext::single();
+    let model = cx.new(|_| SessionModel {
+        session,
+        debug: DebugState::default(),
+        force_redraw: false,
+    });
+    let area_event = |area: &str| {
+        LogMessage::Event(LogEvent::AreaGenerated {
+            area: AreaId(area.into()),
+            level: 12,
+        })
+    };
+    let first = Rc::new(RecordingHook::default());
+    let (log_tx, log_rx) = async_channel::unbounded();
+    let (notice_tx, _notices) = async_channel::unbounded();
+    let first_hook = Rc::downgrade(&first) as Weak<dyn OmniProfileSink>;
+    let (menus, _inputs) = async_channel::unbounded();
+    let pump = cx.update(|app| {
+        log_pump(
+            app,
+            model.clone(),
+            log_rx,
+            notice_tx,
+            first_hook,
+            menus.clone(),
+        )
+    });
+    log_tx.try_send(area_event("1_3_17_1")).unwrap();
+    cx.run_until_parked();
+    assert_eq!(*first.0.borrow(), [OmniProfile::ShortLong]);
+
+    model.update(&mut cx, |model, _| edit(&mut model.session));
+    drop(pump);
+    let second = Rc::new(model.read_with(&cx, |model, _| connect_recording_hook(&model.session)));
+    assert_eq!(*second.0.borrow(), [OmniProfile::ShortLong]);
+
+    let (log_tx, log_rx) = async_channel::unbounded();
+    let (notice_tx, _notices) = async_channel::unbounded();
+    let second_hook = Rc::downgrade(&second) as Weak<dyn OmniProfileSink>;
+    let pump = cx.update(|app| log_pump(app, model.clone(), log_rx, notice_tx, second_hook, menus));
+    log_tx.try_send(area_event("1_1_9a")).unwrap();
+    cx.run_until_parked();
+    assert_eq!(
+        *second.0.borrow(),
+        [OmniProfile::ShortLong, OmniProfile::Immediate]
+    );
+
+    drop(pump);
+    cx.run_until_parked();
+    drop(model);
+    cx.run_until_parked();
+}
+
+#[test]
+fn reconnect_keeps_observed_town_after_slot_selection() {
+    check_reconnect_after_slot_edit(|session| {
+        session.select_slot(2).unwrap();
+        assert_eq!(session.last_area().unwrap().as_str(), "1_1_9a");
+    });
+}
+
+#[test]
+fn reconnect_keeps_observed_town_after_conditions_reset() {
+    use exile_core::guide::Conditions;
+
+    check_reconnect_after_slot_edit(|session| {
+        session
+            .set_conditions(Conditions {
+                library: true,
+                ..Conditions::default()
+            })
+            .unwrap();
+        assert!(session.last_area().is_none());
+    });
+}
+
+#[test]
+fn reconnect_keeps_observed_town_after_current_slot_import() {
+    check_reconnect_after_slot_edit(|session| {
+        let raw = include_str!("../../../core/tests/fixtures/pob/fixed_build.xml");
+        let imported = ImportedPob {
+            raw: raw.into(),
+            pob: exile_core::pob::parse(raw, session.pack()).unwrap(),
+        };
+        let token = session.begin_import(ImportTarget::Current).unwrap();
+        assert!(session.finish_import(token, Ok(imported), "synthetic"));
+        assert!(session.last_area().is_none());
+    });
+}
+
+#[test]
+fn startup_reparses_stored_raw_without_rewriting_slots() {
+    use exile_core::{
+        pob,
+        state::{PobRaw, initial_skill_selection, store::save_atomic},
+    };
+
+    const CODE: &str = include_str!("../../../core/tests/fixtures/pob/urlsafe_unpadded.txt");
+    const XML: &str = include_str!("../../../core/tests/fixtures/pob/fixed_build.xml");
+
+    let (pack, guide) = app_fixtures();
+    let name = format!("exile-pobbin-startup-restore-{}", std::process::id());
+    let home = std::env::temp_dir().join(name);
+    let _ = std::fs::remove_dir_all(&home);
+    let app_state_path = home.join("state/app.json");
+    save_atomic(
+        &app_state_path,
+        &AppState {
+            active_slot: 3,
+            ..AppState::default()
+        },
+    )
+    .unwrap();
+
+    let parsed = pob::parse(CODE, &pack).unwrap();
+    let stored = |raw: &str, imported_at: &str| SlotState {
+        pob: Some(PobRaw {
+            raw: raw.into(),
+            imported_at: imported_at.into(),
+        }),
+        skill_set_selection: initial_skill_selection(&parsed),
+        ..SlotState::default()
+    };
+    let slots = [
+        (1, stored(CODE, "stored-one")),
+        (3, stored(XML, "stored-three")),
+    ];
+    let files = slots.each_ref().map(|(number, state)| {
+        let path = slot_path(&home, *number).unwrap();
+        save_atomic(&path, state).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        (path, bytes)
+    });
+
+    let (app_state, mut session) =
+        restore_startup_session(&home, &app_state_path, pack, guide, &Settings::default()).unwrap();
+    assert_eq!(app_state.saved.value.active_slot, 3);
+    assert_eq!(session.active_slot(), 3);
+    for (number, state) in &slots {
+        assert_eq!(session.slot_state(*number).unwrap(), state);
+    }
+    assert_eq!(session.active_pob(), Some(&parsed));
+    assert!(session.active_plan().is_some());
+    assert!(session.take_slot_saves().is_empty());
+    for (path, bytes) in files {
+        assert_eq!(std::fs::read(path).unwrap(), bytes);
+    }
+    let slots_dir = home.join("state/slots");
+    assert_eq!(std::fs::read_dir(slots_dir).unwrap().count(), 2);
+
+    session.select_slot(1).unwrap();
+    assert_eq!(session.active_pob(), Some(&parsed));
+    assert!(session.active_plan().is_some());
+    assert!(session.take_slot_saves().is_empty());
+    std::fs::remove_dir_all(&home).unwrap();
+}
+
+#[test]
+fn search_reload_invalidates_pending_paste_before_templates_finish() {
+    use futures::{FutureExt as _, channel::oneshot};
+
+    let parse = |name| {
+        SearchStrings::parse(
+            Path::new("synthetic-search.toml"),
+            &format!(
+                "[[list]]\nid = \"universal\"\nname = \"{name}\"\n\
+                 [[list.entry]]\nname = \"검색\"\nstrings = [\"x\"]\n"
+            ),
+        )
+        .unwrap()
+    };
+    let mut search = parse("이전");
+    let mut paste = PasteState::default();
+    let pending = paste
+        .pick_generated("상인 정규식".into(), vec!["^x$".into(), "^y$".into()])
+        .unwrap()
+        .unwrap();
+    let mut menu = MenuState::default();
+    menu.open = Some(omni::MenuRequest::Universal);
+    let (send, events) = async_channel::unbounded();
+    let (release, held) = oneshot::channel();
+    let mut publication = pin!(publish_search_reload(&send, parse("새 목록"), async {
+        held.await.unwrap();
+        TemplateStore::new(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests"))
+            .reload_templates()
+    }));
+
+    assert!(publication.as_mut().now_or_never().is_none());
+    let MenuInput::SearchReloaded(result) = events.try_recv().expect("list before templates")
+    else {
+        panic!("expected immediate search reload");
+    };
+    let notice = apply_search_reload(&mut menu, &mut paste, &mut search, result);
+    assert_eq!(notice.key, "search-reload");
+    assert_eq!(search.lists[0].name, "새 목록");
+    assert!(menu.open.is_none());
+    assert!(paste.pending_id().is_none());
+    assert!(
+        paste
+            .outcome(crate::paste::PasteOutcome::Done {
+                id: pending.id,
+                restored: true,
+            })
+            .is_none()
+    );
+    assert!(paste.wheel.is_none());
+    assert!(events.is_empty(), "template refresh is still pending");
+
+    release.send(()).unwrap();
+    assert_eq!(publication.as_mut().now_or_never(), Some(true));
+    assert!(matches!(
+        events.try_recv(),
+        Ok(MenuInput::TemplatesReloaded(_))
+    ));
+}
+
+#[test]
+fn confirmed_slot_edit_cancels_only_its_stale_import() {
+    use exile_core::guide::{Conditions, guide_files_in, read_guide_files};
+    use futures::channel::oneshot;
+    use gpui::{AppContext as _, TestAppContext, TestDispatcher};
+
+    let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
+    let pack = Arc::new(DataPack::load(&fixtures.join("datapack-mini")).unwrap());
+    let guide = read_guide_files(&guide_files_in(&fixtures.join("guide/valid"))).unwrap();
+    let bank = SlotBank::new(BTreeMap::new(), 1, &pack, &guide).unwrap();
+    let session = Session::new(pack.clone(), guide, bank, &Settings::default()).unwrap();
+    let mut app = TestAppContext::single();
+    let model = app.new(|_| SessionModel {
+        session,
+        debug: DebugState {
+            game_foreground: true,
+            ..DebugState::default()
+        },
+        force_redraw: false,
+    });
+    let dispatcher = Arc::new(TestDispatcher::new(15));
+    let executor = BackgroundExecutor::new(dispatcher.clone());
+    let (edited, pending_edit) = oneshot::channel::<()>();
+    let (other, pending_other) = oneshot::channel::<()>();
+    let (events, _) = async_channel::unbounded();
+    let mut slots = SlotOverlay::default();
+    model.update(&mut app, |model, _| {
+        slots
+            .start_import(
+                &mut model.session,
+                ImportOrigin::Settings(1),
+                ImportTarget::Current,
+                |_| {
+                    executor.spawn(async move {
+                        let _ = pending_edit.await;
+                    })
+                },
+            )
+            .unwrap();
+        slots
+            .start_import(
+                &mut model.session,
+                ImportOrigin::Guide,
+                ImportTarget::New,
+                |_| {
+                    executor.spawn(async move {
+                        let _ = pending_other.await;
+                    })
+                },
+            )
+            .unwrap();
+    });
+    dispatcher.run_until_parked();
+    assert!(!edited.is_canceled());
+    assert!(!other.is_canceled());
+
+    let conditions = Conditions {
+        library: true,
+        ..Conditions::default()
+    };
+    model.update(&mut app, |model, cx| {
+        apply_slot_event(
+            model,
+            cx,
+            &mut slots,
+            &CharacterEvent::ConfirmConditions(conditions),
+            ImportOrigin::Settings(1),
+            &events,
+        )
+        .unwrap();
+        assert_eq!(model.session.active_state().conditions, conditions);
+        assert_eq!(
+            model.session.begin_import(ImportTarget::New).unwrap().slot,
+            3
+        );
+    });
+    dispatcher.run_until_parked();
+    assert!(edited.is_canceled());
+    assert!(!other.is_canceled());
+}
+
+fn stale_fixture(name: &str) -> (PathBuf, AppDirs, PathBuf) {
+    let root = std::env::temp_dir().join(format!("exile-stale-{name}-{}", std::process::id()));
+    let dirs = AppDirs {
+        state: root.join("state"),
+        slots: root.join("state/slots"),
+        calibration_file: root.join("state/calibration.json"),
+        calibration_dir: root.join("state/calibration"),
+        logs: root.join("logs"),
+        settings_file: root.join("settings.toml"),
+        search_strings_file: root.join("search_strings.toml"),
+        user_guide: root.join("guide"),
+        guide_copies_file: root.join("state/guide_copies.json"),
+        home: root.clone(),
+    };
+    dirs.ensure().unwrap();
+    let pack = root.join("pack");
+    std::fs::create_dir_all(pack.join("guide")).unwrap();
+    for act in [1, 3] {
+        let name = format!("act-{act}.toml");
+        std::fs::write(pack.join("guide").join(&name), "이전 원본").unwrap();
+        exile_core::guide::sources::copy_act(
+            act,
+            &dirs.user_guide,
+            &pack,
+            &dirs.guide_copies_file,
+            "3.29",
+        )
+        .unwrap();
+        std::fs::write(pack.join("guide").join(name), "새 원본").unwrap();
+    }
+    (root, dirs, pack)
+}
+
+#[test]
+fn stale_notice_per_act_with_two_actions() {
+    let (root, dirs, pack) = stale_fixture("notices");
+    let copies = load_or_default::<GuideCopies>(&dirs.guide_copies_file).value;
+    let notices = stale_notices(&copies, &dirs.user_guide, &pack);
+    assert_eq!(notices.len(), 2);
+    for (notice, act) in notices.iter().zip([1, 3]) {
+        assert_eq!(notice.key, format!("stale-copy-{act}"));
+        assert_eq!(
+            notice.actions,
+            vec![
+                NoticeAction::ResetCopy { act },
+                NoticeAction::KeepCopy { act }
+            ]
+        );
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn copy_keep_then_no_notice() {
+    let (root, dirs, pack_dir) = stale_fixture("keep");
+    let files = CopyNoticeFiles {
+        user_dir: dirs.user_guide.clone(),
+        copies_file: dirs.guide_copies_file.clone(),
+        pack_dir,
+    };
+    let action = select_copy_notice(&files, NoticeAction::KeepCopy { act: 1 });
+    assert!(
+        apply_notice_action(action, &files, "20261117010203")
+            .unwrap()
+            .is_none()
+    );
+    let notices = files.notices();
+    assert_eq!(notices.len(), 1);
+    assert_eq!(notices[0].key, "stale-copy-3");
+    assert_eq!(
+        std::fs::read_to_string(dirs.user_guide.join("act-1.toml")).unwrap(),
+        "이전 원본"
+    );
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn copy_reset_then_no_notice_and_backup_exists() {
+    let (root, dirs, pack_dir) = stale_fixture("reset");
+    let files = CopyNoticeFiles {
+        user_dir: dirs.user_guide.clone(),
+        copies_file: dirs.guide_copies_file.clone(),
+        pack_dir,
+    };
+    let action = select_copy_notice(&files, NoticeAction::ResetCopy { act: 1 });
+    let notice = apply_notice_action(action, &files, "20261117010203")
+        .unwrap()
+        .unwrap();
+    assert!(notice.actions.is_empty());
+    assert_eq!(notice.level, NoticeLevel::Info);
+    assert_eq!(files.notices()[0].key, "stale-copy-3");
+    assert_eq!(files.notices().len(), 1);
+    assert!(!dirs.user_guide.join("act-1.toml").exists());
+    assert_eq!(
+        std::fs::read_to_string(dirs.user_guide.join("backup/act-1.toml.20261117010203")).unwrap(),
+        "이전 원본"
+    );
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+fn select_copy_notice(files: &CopyNoticeFiles, action: NoticeAction) -> NoticeAction {
+    let mut queue = crate::ui::toast::NoticeQueue::default();
+    let mut notices = files.notices().into_iter();
+    let target = queue.push(notices.next().unwrap(), None);
+    let other = queue.push(notices.next().unwrap(), None);
+    let chosen = queue.choose(target, action).unwrap();
+    assert!(queue.get(target).is_none());
+    assert!(queue.get(other).is_some());
+    chosen
+}
+
+#[test]
+fn copy_reset_collision_returns_error_without_removing_copy() {
+    let (root, dirs, pack_dir) = stale_fixture("collision");
+    let files = CopyNoticeFiles {
+        user_dir: dirs.user_guide.clone(),
+        copies_file: dirs.guide_copies_file.clone(),
+        pack_dir,
+    };
+    std::fs::create_dir_all(dirs.user_guide.join("backup")).unwrap();
+    std::fs::write(
+        dirs.user_guide.join("backup/act-1.toml.20261117010203"),
+        "기존 백업",
+    )
+    .unwrap();
+    let error = apply_notice_action(NoticeAction::ResetCopy { act: 1 }, &files, "20261117010203")
+        .unwrap_err();
+    assert_eq!(error.level, NoticeLevel::Error);
+    assert!(error.actions.is_empty());
+    assert!(dirs.user_guide.join("act-1.toml").exists());
+    assert_eq!(files.notices().len(), 2);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn reload_diagnostics_use_file_names_lines_and_overflow_count() {
+    let diagnostics = (1..=7)
+        .map(|line| exile_core::Diagnostic {
+            file: PathBuf::from("parent/act-3.toml"),
+            line,
+            column: 1,
+            severity: exile_core::Severity::Error,
+            kind: exile_core::DiagnosticKind::Parse,
+            message: "검사 실패".into(),
+            suggestions: Vec::new(),
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        diagnostics_text(&diagnostics),
+        "act-3.toml:1: 검사 실패\nact-3.toml:2: 검사 실패\nact-3.toml:3: 검사 실패\nact-3.toml:4: 검사 실패\nact-3.toml:5: 검사 실패\n외 2건"
+    );
+}
+
+#[test]
+fn calibrate_requires_attachment_and_foreground() {
+    assert_eq!(
+        panel_visibility(false, true, true, false, false, true, false, false),
+        [false; 6]
+    );
+    assert_eq!(
+        panel_visibility(true, false, true, false, false, true, false, false),
+        [false; 6]
+    );
+    assert_eq!(
+        panel_visibility(true, true, true, false, false, true, false, false),
+        [true, false, false, true, false, false]
+    );
+    assert!(!panel_visibility(true, true, true, false, false, false, false, false)[3]);
+}
+
+#[test]
+fn calibration_ignores_universal() {
+    use exile_core::input::{Action, ActionKey, ActionPhase};
+
+    let mut menu = MenuState::default();
+    let mut paste = PasteState::default();
+    let search = SearchStrings { lists: vec![] };
+    for editor_open in [true, false] {
+        let effect = omni::on_hook_event(
+            &mut menu,
+            &mut paste,
+            HookEvent::Action {
+                action: Action {
+                    key: ActionKey::Universal,
+                    phase: ActionPhase::Press,
+                },
+                at: 0,
+            },
+            &search,
+            editor_open,
+        );
+        assert_eq!(matches!(effect, MenuEffect::None), editor_open);
+    }
+}
+
+#[test]
+fn next_omni_closes_menu_and_processes_press() {
+    for phase in [ActionPhase::Press, ActionPhase::Pending] {
+        let input = OmniInput {
+            phase,
+            at: 13,
+            generation: 5,
+            view_generation: 4,
+        };
+        let mut open = Some("old menu");
+        assert_eq!(
+            take_dismissed_item_menu(&mut open, &MenuInput::Omni(input), 4, |_| None),
+            Some("old menu")
+        );
+        let mut commands = Vec::new();
+        assert!(route_omni_press(
+            &mut MenuState::default(),
+            input,
+            OmniBarriers {
+                calibrating: false,
+                selector_open: false,
+                links_open: false,
+                fallback: omni::Fallback::Search,
+            },
+            &SearchStrings { lists: vec![] },
+            &TemplateCache::default(),
+            || Err("no capture".into()),
+            |cmd| commands.push(cmd)
+        ));
+        assert!(matches!(
+            commands.as_slice(),
+            [OmniCommand::ResetPaste, OmniCommand::Copy(_)]
+        ));
+        assert!(open.is_none());
+    }
+}
+
+#[test]
+fn foreground_loss_closes_menu() {
+    let mut open = Some(42);
+    let event = |on| MenuInput::Hook {
+        event: HookEvent::Foreground(on),
+        generation: 1,
+    };
+    assert_eq!(
+        take_dismissed_item_menu(&mut open, &event(true), 1, |_| None),
+        None
+    );
+    assert_eq!(
+        take_dismissed_item_menu(&mut open, &event(false), 1, |_| None),
+        Some(42)
+    );
+    assert!(open.is_none());
+}
+
+#[test]
+fn outside_click_closes_menu() {
+    let mut open = Some(41);
+    let dismiss = MenuInput::Hook {
+        event: HookEvent::DismissItemMenu { id: 41 },
+        generation: 1,
+    };
+    assert_eq!(
+        take_dismissed_item_menu(&mut open, &dismiss, 1, |id| Some(*id)),
+        Some(41)
+    );
+    assert!(open.is_none());
+}
+
+#[test]
+fn delayed_dismissal_cannot_close_replacement_menu() {
+    let mut open = Some(42);
+    let stale = MenuInput::Hook {
+        event: HookEvent::DismissItemMenu { id: 41 },
+        generation: 1,
+    };
+    assert_eq!(
+        take_dismissed_item_menu(&mut open, &stale, 1, |id| Some(*id)),
+        None
+    );
+    assert_eq!(open, Some(42));
+}
+
+#[test]
+fn item_menu_stays_hidden_until_mouse_hook_prepares_then_arms_before_show() {
+    let rect = PhysicalRect {
+        x: -200,
+        y: 50,
+        width: 30,
+        height: 20,
+    };
+    let mut placed = None;
+    let prepared = std::cell::Cell::new(None);
+    let calls = std::cell::RefCell::new(Vec::new());
+    let mut sync = || {
+        sync_item_menu_placement(
+            &mut placed,
+            rect,
+            || prepared.get(),
+            || {
+                calls.borrow_mut().push("place");
+                Some(rect)
+            },
+            || calls.borrow_mut().push("arm"),
+            || calls.borrow_mut().push("show"),
+        )
+    };
+    assert_eq!(sync(), ItemMenuPlacement::Waiting);
+    assert!(calls.borrow().is_empty());
+    prepared.set(Some(true));
+    assert_eq!(sync(), ItemMenuPlacement::Shown);
+    assert_eq!(*calls.borrow(), ["place", "arm", "show"]);
+    assert_eq!(placed, Some(rect));
+}
+
+#[test]
+fn item_menu_not_armed_or_shown_unless_placed_at_requested_rect() {
+    let rect = PhysicalRect {
+        x: -200,
+        y: 50,
+        width: 30,
+        height: 20,
+    };
+    // 배치 실패(실제 사각형을 못 읽음·게임이 전경이 아님)나 다른 자리에 놓인 창.
+    for actual in [None, Some(PhysicalRect { x: 0, ..rect })] {
+        let mut placed = None;
+        assert_eq!(
+            sync_item_menu_placement(
+                &mut placed,
+                rect,
+                || Some(true),
+                || actual,
+                || panic!("요청과 다른 사각형을 게시하지 않는다"),
+                || panic!("배치되지 않은 창을 표시하지 않는다"),
+            ),
+            ItemMenuPlacement::Close
+        );
+        assert_eq!(placed, None);
+    }
+}
+
+#[test]
+fn changed_visible_item_menu_rect_requests_close_instead_of_moving() {
+    let rect = PhysicalRect {
+        x: -200,
+        y: 50,
+        width: 30,
+        height: 20,
+    };
+    let mut placed = Some(rect);
+    for changed in [
+        PhysicalRect { x: -199, ..rect },
+        PhysicalRect { height: 41, ..rect },
+    ] {
+        assert_eq!(
+            sync_item_menu_placement(
+                &mut placed,
+                changed,
+                || panic!("보인 창을 다시 준비하지 않는다"),
+                || panic!("보인 창을 옮기지 않는다"),
+                || panic!("다른 사각형을 게시하지 않는다"),
+                || panic!("다른 사각형에 표시하지 않는다"),
+            ),
+            ItemMenuPlacement::Close
+        );
+    }
+    assert_eq!(placed, Some(rect));
+}
+
+#[test]
+fn menu_placement_clamped_to_client() {
+    use exile_core::geometry::PhysicalPoint;
+    let client = PhysicalRect {
+        x: -950,
+        y: 40,
+        width: 900,
+        height: 600,
+    };
+    let place = |x, y| cursor_menu_rect(client, Some(PhysicalPoint { x, y }), 200);
+    assert_eq!(
+        place(-900, 100),
+        PhysicalRect {
+            x: -888,
+            y: 112,
+            width: 360,
+            height: 200
+        }
+    );
+    assert_eq!(
+        place(-51, 639),
+        PhysicalRect {
+            x: -410,
+            y: 440,
+            width: 360,
+            height: 200
+        }
+    );
+}
+
+#[test]
+fn opens_urls_in_order_and_releases_level_only_after_success() {
+    for (failure, level) in [
+        (None, Some("83")),
+        (None, None),
+        (Some("second"), Some("83")),
+    ] {
+        let links = ItemLinks {
+            urls: ["first", "second", "third"].map(String::from).into(),
+            clipboard_after: level.map(String::from),
+        };
+        let mut opened = Vec::new();
+        let result = links.open(|url| {
+            opened.push(url.to_owned());
+            if Some(url) == failure {
+                Err("shell".into())
+            } else {
+                Ok(())
+            }
+        });
+        assert_eq!(opened, ["first", "second", "third"]);
+        if failure.is_some() {
+            assert!(result.is_err());
+        } else {
+            assert_eq!(result.unwrap().as_deref(), level);
+        }
+    }
+}
+
+#[test]
+fn omni_press_router_submits_only_when_no_overlay_blocks_it() {
+    use crate::calibration_store::Template;
+    use exile_core::{detect::Image, search_strings::List};
+    let context = CaptureContext {
+        method: CaptureMethod::GraphicsCapture,
+        hdr: false,
+        client_size: (1920, 1080),
+        scale: 1.0,
+    };
+    let templates = omni::cache_templates(
+        [(
+            "vendor".into(),
+            vec![Ok(Template {
+                entry: CalibrationEntry {
+                    id: "vendor".into(),
+                    rect: PhysicalRect {
+                        x: 0,
+                        y: 0,
+                        width: 8,
+                        height: 8,
+                    }
+                    .into(),
+                    context: context.clone(),
+                    saved_at: String::new(),
+                },
+                image: Image::new(8, 8, vec![0; 8 * 8 * 4]).unwrap(),
+            })],
+        )]
+        .into(),
+    );
+    let search = SearchStrings {
+        lists: vec![List {
+            id: "vendor".into(),
+            name: "상인".into(),
+            entries: Vec::new(),
+        }],
+    };
+    for phase in [ActionPhase::Press, ActionPhase::Pending] {
+        for (request, links_open, calibrating, selector_open) in [
+            (Some(omni::MenuRequest::All), false, false, false),
+            (Some(omni::MenuRequest::Universal), false, false, false),
+            (
+                Some(omni::MenuRequest::Detected("vendor".into())),
+                false,
+                false,
+                false,
+            ),
+            (None, true, false, false),
+            (None, false, true, false),
+            (None, false, false, true),
+            (None, false, false, false),
+        ] {
+            let allowed = request.is_none() && !links_open && !calibrating && !selector_open;
+            let mut menu = MenuState::default();
+            menu.open = request;
+            let calibration = calibrating.then(|| menu.capture.begin(CaptureKind::FullClient, 0));
+            let mut commands = Vec::new();
+            assert!(route_omni_press(
+                &mut menu,
+                OmniInput {
+                    phase,
+                    at: 100,
+                    generation: 0,
+                    view_generation: 1
+                },
+                OmniBarriers {
+                    calibrating,
+                    selector_open,
+                    links_open,
+                    fallback: omni::Fallback::Search
+                },
+                &search,
+                &templates,
+                || {
+                    assert!(allowed, "닫기나 편집 중에는 캡처 맥락을 조회하지 않는다");
+                    Ok(context.clone())
+                },
+                |command| commands.push(command),
+            ));
+            assert!(menu.open.is_none());
+            if allowed {
+                assert!(matches!(
+                    commands.as_slice(),
+                    [OmniCommand::ResetPaste, OmniCommand::Copy(copy), OmniCommand::Detect { id, targets, .. }]
+                        if copy == id && targets.len() == 1 && targets[0].list_id == "vendor"
+                ));
+            } else {
+                assert!(
+                    !commands.iter().any(|cmd| matches!(
+                        cmd,
+                        OmniCommand::Copy(_) | OmniCommand::Detect { .. }
+                    ))
+                );
+                assert_eq!(
+                    commands
+                        .iter()
+                        .any(|cmd| matches!(cmd, OmniCommand::CloseLinks)),
+                    links_open
+                );
+                assert_eq!(menu.capture.pending_id(), calibration);
+                assert!(!menu.omni_hold(0, ActionPhase::Release, 300, 200));
+            }
+        }
+    }
+}
+
+#[test]
+fn disconnect_reports_live_detection_once_but_not_after_foreground_loss() {
+    let mut state = MenuState::default();
+    let mut paste = PasteState::default();
+    let ctx = exile_core::detect::CaptureContext {
+        client_size: (800, 600),
+        scale: 1.,
+        hdr: false,
+        method: CaptureMethod::GraphicsCapture,
+    };
+    state
+        .capture
+        .begin(omni::CaptureKind::Detect(ctx.clone()), 9);
+    assert!(state.disconnect(&mut paste, 9, false).is_some());
+    assert!(state.disconnect(&mut paste, 9, false).is_none());
+    state.capture.begin(omni::CaptureKind::Detect(ctx), 9);
+    assert!(state.disconnect(&mut paste, 10, false).is_none());
+}
+
+#[test]
+fn omni_hook_times_survive_batch_and_queued_release_precedes_deadline() {
+    let mut cx = gpui::TestAppContext::single();
+    let session = empty_session();
+    let pack = Arc::clone(session.pack());
+    let model = cx.new(|_| SessionModel {
+        session,
+        debug: DebugState::default(),
+        force_redraw: false,
+    });
+    let (hooks, hook_rx) = async_channel::unbounded();
+    let (menus, menu_rx) = async_channel::unbounded();
+    let (worker, _) = PasteWorker::start(Win32Backend, 0);
+    let epoch = Rc::new(omni::ForegroundEpoch::default());
+    let _pump =
+        cx.update(|cx| hook_pump(cx, model, hook_rx.clone(), menus, Rc::new(worker), epoch));
+    let input = |phase, at| HookEvent::Action {
+        action: Action {
+            key: ActionKey::Omni,
+            phase,
+        },
+        at,
+    };
+    let search = SearchStrings { lists: Vec::new() };
+    let templates = TemplateCache::default();
+    let gem = |clip: &str| item_text::parse(clip, &pack).map(|item| (item, pack.as_ref()));
+    let effect = |state: &mut MenuState| {
+        state.omni_effect(
+            0,
+            gem,
+            &search,
+            || panic!("감지 작업을 보내지 않은 누름"),
+            &templates,
+        )
+    };
+    let start = |state: &mut MenuState, press: OmniInput| {
+        let mut copy = None;
+        assert!(route_omni_press(
+            state,
+            press,
+            OmniBarriers {
+                calibrating: false,
+                selector_open: false,
+                links_open: false,
+                fallback: omni::Fallback::GuideSelect
+            },
+            &search,
+            &templates,
+            || Err("HDR".into()),
+            |command| if let OmniCommand::Copy(id) = command {
+                copy = Some(id)
+            },
+        ));
+        let clip = include_str!("../../../core/tests/fixtures/item_text/gem_active.txt");
+        assert!(state.omni_copy(copy.unwrap(), 0, Some(clip.into())));
+        assert!(matches!(effect(state), MenuEffect::None));
+    };
+    let take = |state: &MenuState, now| {
+        take_menu_input(&mut None, &menu_rx, Some(&hook_rx), || {
+            state.omni_delay(0, now, 200) == Some(0)
+        })
+    };
+    let mut state = MenuState::default();
+    hooks.try_send(input(ActionPhase::Press, 100)).unwrap();
+    hooks.try_send(input(ActionPhase::Release, 350)).unwrap();
+    cx.run_until_parked();
+    let Some(MenuInput::Omni(press)) = take(&state, 400) else {
+        panic!("누름이 전달되지 않았다")
+    };
+    start(&mut state, press);
+    let Some(MenuInput::Omni(release)) = take(&state, 400) else {
+        panic!("뗌이 기한보다 먼저여야 한다")
+    };
+    assert!(state.omni_hold(0, release.phase, release.at, 200));
+    assert!(matches!(effect(&mut state), MenuEffect::GemLinks(_)));
+
+    hooks.try_send(input(ActionPhase::Press, 1000)).unwrap();
+    cx.run_until_parked();
+    let Some(MenuInput::Omni(press)) = take(&state, 1000) else {
+        panic!("다음 누름이 전달되지 않았다")
+    };
+    start(&mut state, press);
+    hooks.try_send(input(ActionPhase::Release, 1150)).unwrap();
+    assert_eq!(state.omni_delay(0, 1250, 200), Some(0));
+    assert!(
+        take(&state, 1250).is_none(),
+        "훅 큐의 뗌을 타이머가 앞서지 않는다"
+    );
+    cx.run_until_parked();
+    let Some(MenuInput::Omni(release)) = take(&state, 1250) else {
+        panic!("이미 받은 뗌이 기한보다 먼저여야 한다")
+    };
+    assert!(state.omni_hold(0, release.phase, release.at, 200));
+    assert!(matches!(effect(&mut state), MenuEffect::ItemMenu(_)));
+    assert!(take(&state, 1250).is_none(), "뗌이 기한을 취소한다");
+}
+
+fn capture_request(id: u64, target: &str) -> CalibrationCapture {
+    CalibrationCapture {
+        id,
+        context: Err("HDR".into()),
+        target: omni::CalibrationTarget {
+            id: target.into(),
+            name: target.into(),
+        },
+    }
+}
+
+#[test]
+fn late_full_client_cannot_replace_newer_request() {
+    let mut menu = MenuState::default();
+    let old = menu.capture.begin(CaptureKind::FullClient, 0);
+    let latest = menu.capture.begin(CaptureKind::FullClient, 0);
+    let mut pending = Some(capture_request(latest, "vendor"));
+    assert!(finish_calibration_capture(&mut menu, &mut pending, old, 0).is_none());
+    assert_eq!(menu.capture.pending_id(), Some(latest));
+    let (_, target) = finish_calibration_capture(&mut menu, &mut pending, latest, 0).unwrap();
+    assert_eq!(target.id, "vendor");
+    assert!(finish_calibration_capture(&mut menu, &mut pending, latest, 0).is_none());
+    let old = menu.capture.begin(CaptureKind::FullClient, 0);
+    pending = Some(capture_request(old, "vendor"));
+    menu.capture.clear();
+    assert!(finish_calibration_capture(&mut menu, &mut pending, old, 0).is_none());
+    let old = menu.capture.begin(CaptureKind::FullClient, 0);
+    pending = Some(capture_request(old, "vendor"));
+    let context = CaptureContext {
+        method: CaptureMethod::GraphicsCapture,
+        hdr: false,
+        client_size: (32, 24),
+        scale: 1.0,
+    };
+    let detect = menu.capture.begin(CaptureKind::Detect(context), 0);
+    assert!(finish_calibration_capture(&mut menu, &mut pending, old, 0).is_none());
+    assert_eq!(menu.capture.pending_id(), Some(detect));
+    assert!(pending.is_none());
+    let old = menu.capture.begin(CaptureKind::FullClient, 0);
+    pending = Some(capture_request(old, "vendor"));
+    assert!(finish_calibration_capture(&mut menu, &mut pending, old, 1).is_none());
+}
+
+#[test]
+fn late_capture_for_a_replaced_target_does_not_open_the_screen() {
+    let mut menu = MenuState::default();
+    let first = menu.capture.begin(CaptureKind::FullClient, 0);
+    let mut pending = Some(capture_request(first, "vendor"));
+    assert_eq!(pending.as_ref().unwrap().target.id, "vendor");
+    // 사용자가 다시 대상을 골라 새 요청이 먼저 대기 자리를 차지한다.
+    let second = menu.capture.begin(CaptureKind::FullClient, 0);
+    pending = Some(capture_request(second, "stash"));
+    assert!(finish_calibration_capture(&mut menu, &mut pending, first, 0).is_none());
+    let (_, target) = finish_calibration_capture(&mut menu, &mut pending, second, 0).unwrap();
+    assert_eq!(target.id, "stash");
+}
+
+#[test]
+fn calibration_without_attachment_cancels_detection_and_notifies() {
+    let mut menu = MenuState::default();
+    menu.capture.begin(CaptureKind::FullClient, 0);
+    let target = omni::CalibrationTarget {
+        id: "vendor".into(),
+        name: "상인".into(),
+    };
+    let notice = start_calibration(None, &mut menu, 0, target).err().unwrap();
+    assert_eq!(notice.text, "게임에 연결된 뒤 보정할 수 있습니다");
+    assert!(menu.capture.pending_id().is_none());
+    assert!(menu.open.is_none());
+}
+
+#[test]
+fn list_window_changes_height_in_place_and_stays_inside_the_client() {
+    let client = PhysicalRect {
+        x: 0,
+        y: 0,
+        width: 1000,
+        height: 600,
+    };
+    let anchor = menu_rect_at(client, 100, 150, 100);
+    assert_eq!((anchor.x, anchor.y), (100, 150));
+    // 높이가 480으로 자라면 왼쪽 위 x는 그대로이고 아래가 클라이언트를 넘지 않게 위로 민다.
+    let taller = menu_rect(client, Some(anchor), 480);
+    assert_eq!((taller.x, taller.y, taller.width), (100, 120, 360));
+    assert_eq!(taller.y + taller.height as i32, 600);
+    // 짧아지면 위 y는 앵커 그대로.
+    let shorter = menu_rect(client, Some(anchor), 60);
+    assert_eq!((shorter.x, shorter.y, shorter.height), (100, 150, 60));
+}
+
+#[test]
+fn calibration_timestamp_is_utc_rfc3339() {
+    assert_eq!(saved_at(SystemTime::UNIX_EPOCH), "1970-01-01T00:00:00Z");
+    assert_eq!(
+        saved_at(SystemTime::UNIX_EPOCH + Duration::from_secs(1_709_251_199)),
+        "2024-02-29T23:59:59Z"
+    );
+}
+
+#[test]
+fn menu_requires_attachment_and_foreground() {
+    assert_eq!(
+        panel_visibility(false, true, true, true, true, false, false, false),
+        [false; 6]
+    );
+    assert_eq!(
+        panel_visibility(true, false, true, true, true, false, false, false),
+        [false; 6]
+    );
+    assert_eq!(
+        panel_visibility(true, true, true, false, true, false, false, false),
+        [true, false, true, false, false, false]
+    );
+    assert_eq!(
+        panel_visibility(true, true, true, false, false, false, false, false),
+        [true, false, false, false, false, false]
+    );
+}
+
+#[test]
+fn unreadable_settings_use_defaults_without_overwriting() {
+    let path = std::env::temp_dir().join(format!("exile-settings-{}.toml", std::process::id()));
+    std::fs::write(&path, [0xff, 0xfe]).unwrap();
+    let mut notices = Vec::new();
+    let settings = load_settings(&path, &mut notices);
+    assert_eq!(
+        settings.progress.lookahead_steps,
+        Settings::default().progress.lookahead_steps
+    );
+    assert_eq!(notices.len(), 1);
+    assert_eq!(notices[0].key, "settings");
+    assert!(notices[0].text.contains(&path.display().to_string()));
+    assert_eq!(std::fs::read(&path).unwrap(), [0xff, 0xfe]);
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn panel_visibility_requires_attachment_and_game_foreground() {
+    for (attached, foreground, debug, expected) in [
+        (false, false, true, [false; 6]),
+        (false, true, true, [false; 6]),
+        (true, false, true, [false; 6]),
+        (true, true, false, [true, false, false, false, false, false]),
+        (true, true, true, [true, true, false, false, false, false]),
+    ] {
+        assert_eq!(
+            panel_visibility(
+                attached, foreground, true, debug, false, false, false, false
+            ),
+            expected,
+            "attached={attached} foreground={foreground} debug={debug}"
+        );
+    }
+}
+
+#[test]
+fn default_panels_are_client_relative_and_clamped() {
+    let client = PhysicalRect {
+        x: 100,
+        y: 200,
+        width: 1200,
+        height: 800,
+    };
+    let rects = [0, 1].map(|i| panel_rect(&AppState::default(), client, i, 240, 360));
+    assert_eq!(
+        rects[0],
+        PhysicalRect {
+            x: 380,
+            y: 744,
+            width: 640,
+            height: 240
+        }
+    );
+    assert_eq!(
+        rects[1],
+        PhysicalRect {
+            x: 636,
+            y: 224,
+            width: 640,
+            height: 360
+        }
+    );
+    let selector = guide_select_rect(client, (250, 120));
+    assert_eq!(
+        selector,
+        PhysicalRect {
+            x: 575,
+            y: 540,
+            width: 250,
+            height: 120
+        }
+    );
+    let narrow = guide_select_rect(
+        PhysicalRect {
+            x: 0,
+            y: 0,
+            width: 180,
+            height: 90,
+        },
+        (250, 120),
+    );
+    assert_eq!((narrow.width, narrow.height), (180, 90));
+    let tiny = PhysicalRect {
+        x: -800,
+        y: 0,
+        width: 320,
+        height: 200,
+    };
+    for rect in [0, 1].map(|i| panel_rect(&AppState::default(), tiny, i, 240, 360)) {
+        assert!(rect.x >= tiny.x && rect.y >= tiny.y);
+        assert!(rect.x + rect.width as i32 <= tiny.x + tiny.width as i32);
+        assert!(rect.y + rect.height as i32 <= tiny.y + tiny.height as i32);
+    }
+}
+
+#[test]
+fn saved_rectangles_are_clamped_without_mutating_state() {
+    let mut state = AppState::default();
+    state.window_rects.insert(
+        "guide".into(),
+        RectJson {
+            x: 50,
+            y: 60,
+            width: 900,
+            height: 700,
+        },
+    );
+    let client = PhysicalRect {
+        x: 100,
+        y: 200,
+        width: 500,
+        height: 400,
+    };
+    assert_eq!(panel_rect(&state, client, 0, 1000, 360), client);
+    assert_eq!(state.window_rects["guide"].x, 50);
+}
+
+#[test]
+fn debug_panel_height_follows_its_content_even_with_a_saved_rectangle() {
+    let client = PhysicalRect {
+        x: 0,
+        y: 0,
+        width: 1200,
+        height: 800,
+    };
+    let default = panel_rect(&AppState::default(), client, 1, 240, 310);
+    assert_eq!(
+        (default.x, default.y, default.width, default.height),
+        (536, 24, 640, 310)
+    );
+    let mut state = AppState::default();
+    state.window_rects.insert(
+        "debug".into(),
+        RectJson {
+            x: 100,
+            y: 50,
+            width: 500,
+            height: 360,
+        },
+    );
+    assert_eq!(
+        panel_rect(&state, client, 1, 240, 520),
+        PhysicalRect {
+            x: 100,
+            y: 50,
+            width: 500,
+            height: 520
+        }
+    );
+    // 내용이 클라이언트보다 길면 클라이언트 안으로 줄이고 위로 민다.
+    let tall = panel_rect(&state, client, 1, 240, 2000);
+    assert_eq!((tall.y, tall.height), (0, 800));
+}
+
+#[test]
+fn newer_slot_is_not_treated_as_missing() {
+    let home = std::env::temp_dir().join(format!(
+        "exile-startup-{}-{}",
+        std::process::id(),
+        exile_platform::hook::tick_ms()
+    ));
+    std::fs::create_dir_all(home.join("state/slots")).unwrap();
+    let path = home.join("state/slots/2.json");
+    let bytes = b"{\"format_version\":999}";
+    std::fs::write(&path, bytes).unwrap();
+    let loaded = load_slots(&home).unwrap();
+    assert_eq!(loaded.len(), 1);
+    assert!(!loaded[&2].writable);
+    assert!(!home.join("state/slots/1.json").exists());
+    assert_eq!(std::fs::read(path).unwrap(), bytes);
+    std::fs::remove_dir_all(home).unwrap();
+}

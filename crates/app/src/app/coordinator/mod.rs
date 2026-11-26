@@ -1,0 +1,999 @@
+mod menu;
+mod panels;
+
+use std::{
+    cell::RefCell,
+    path::PathBuf,
+    rc::{Rc, Weak},
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+use anyhow::Result;
+use exile_core::{
+    detect::CaptureContext, geometry::PhysicalRect, input::build_tables, paths,
+    search_strings::SearchStrings, settings::Settings,
+};
+use exile_platform::{
+    Hwnd, elevation,
+    game::{self, Game},
+    hook::{GameTarget, HookEvent, HookHandle, HookThread},
+    instance::open_folder,
+    log_reader::LogReader,
+    window::{self, WindowMode},
+};
+use gpui::{App, AppContext as _, AsyncApp, Entity, Subscription, Task};
+
+use super::{
+    MenuInput, RuntimeAppState, Startup, enqueue_slots,
+    item_menu::OpenItemMenu,
+    pumps::{
+        CopyNoticeInput, DebugRecording, OmniProfileSink, connect_hook, copy_notice_pump,
+        hook_pump, log_pump, watch_pump,
+    },
+    settings_door::{
+        NativeSettings, OpenSettings, SettingsDoor, SettingsWiring, settings_open_failed,
+    },
+    slots::{ImportOrigin, SlotOverlay},
+    windows::{Attached, CalibrationCapture, Windows, calibration_notice, reset_wheel},
+};
+use crate::{
+    capture_worker::{CaptureResult, CaptureWorker, WgcSource},
+    dirs::AppDirs,
+    omni::{self, MenuState, PasteState, TemplateCache, TemplateRevision, TemplateStore},
+    overlay::{open_overlay, request_place},
+    paste::{PasteOutcome, PasteWorker, Win32Backend},
+    restart,
+    save_queue::{SaveDone, SaveQueue, SaveTracker},
+    session::{NoticeLevel, Session, UiNotice},
+    tray::{Tray, TrayCommand},
+    ui::{
+        DebugPanel, DebugState, GuidePanel, SessionModel,
+        acquire_popup::{AcquireWindow, Input as AcquireInput},
+        calibrate::{CalibrateEvent, CalibrateView},
+        debug_panel::DebugPanelEvent,
+        gem_links::GemLinksWindow,
+        guide_panel::GuidePanelEvent,
+        guide_select::{self, GuideSelect, GuideSelectEvent},
+        search_menu::{SearchMenu, SearchMenuEvent},
+        settings_window::{ApplyResult, SettingsSection, UiSettings},
+        theme,
+        toast::{ChoiceClick, NoticeWindows, PublishedNotice},
+        tree_view::TreeOverlay,
+    },
+    watch::Watcher,
+};
+
+struct Coordinator {
+    _subscriptions: Vec<Subscription>,
+    dirs: AppDirs,
+    app_file: PathBuf,
+    settings: Settings,
+    tray: Tray,
+    model: Entity<SessionModel>,
+    menu: Entity<SearchMenu>,
+    calibrate: Entity<CalibrateView>,
+    menu_hwnd: Hwnd,
+    calibrate_hwnd: Hwnd,
+    menu_tx: async_channel::Sender<MenuInput>,
+    menu_rx: async_channel::Receiver<MenuInput>,
+    notice_tx: async_channel::Sender<PublishedNotice>,
+    notice_rx: async_channel::Receiver<PublishedNotice>,
+    done_rx: async_channel::Receiver<SaveDone>,
+    outcomes: async_channel::Receiver<PasteOutcome>,
+    acquire_input: Rc<dyn Fn(u64, AcquireInput)>,
+    on_choice: Rc<dyn Fn(ChoiceClick)>,
+    foreground_epoch: Rc<omni::ForegroundEpoch>,
+    worker: Rc<PasteWorker>,
+    queue: Rc<RefCell<Option<SaveQueue>>>,
+    tracker: Rc<RefCell<SaveTracker>>,
+    slots: Rc<RefCell<SlotOverlay>>,
+    template_store: Arc<TemplateStore>,
+    settings_wiring: SettingsWiring,
+    app_state: RuntimeAppState,
+    windows: Windows,
+    search: SearchStrings,
+    watcher: Option<Watcher>,
+    watch_task: Option<Task<()>>,
+    copy_tx: Option<async_channel::Sender<CopyNoticeInput>>,
+    copy_task: Option<Task<()>>,
+    acquire_window: Option<AcquireWindow>,
+    gem_links_window: Option<GemLinksWindow>,
+    item_menu_window: Option<OpenItemMenu>,
+    tree: TreeOverlay,
+    detection_ticket: Option<u64>,
+    ready_menu: Option<MenuInput>,
+    placement_save: Option<u64>,
+    menu_state: MenuState,
+    paste_state: PasteState,
+    attached: Option<Attached>,
+    capture_rx: Option<async_channel::Receiver<(u64, CaptureResult)>>,
+    templates: TemplateCache,
+    template_revision: TemplateRevision,
+    pending_calibration: Option<CalibrationCapture>,
+    calibration_context: Option<Result<CaptureContext, String>>,
+    calibration_id: u64,
+    calibration_save: Option<Task<()>>,
+    shown: [bool; 6],
+    settings_door: SettingsDoor<OpenSettings>,
+    paused: bool,
+    next_search: Instant,
+    next_check: Instant,
+    next_stats: Instant,
+}
+
+pub(super) fn start(
+    cx: &mut App,
+    dirs: AppDirs,
+    settings: Settings,
+    startup: Startup,
+    app_state: RuntimeAppState,
+    session: Session,
+) -> Result<()> {
+    let tray = Tray::create()?;
+    let model = cx.new(|_| SessionModel {
+        session,
+        debug: DebugState::default(),
+        force_redraw: settings.debug.force_redraw,
+    });
+    let initial = PhysicalRect {
+        x: 0,
+        y: 0,
+        width: 640,
+        height: 360,
+    };
+    let (menu_tx, menu_rx) = async_channel::unbounded();
+    let guide_tx = menu_tx.clone();
+    let mut guide_subscription = None;
+    let (_, guide_hwnd) = open_overlay(cx, WindowMode::Passive, initial, 1.0, false, |_, cx| {
+        // Subscribe before open_window's first layout.
+        guide_subscription = Some(cx.subscribe(
+            &cx.entity(),
+            move |_, _, event: &GuidePanelEvent, _| {
+                let GuidePanelEvent::ContentHeight(height) = *event;
+                let _ = guide_tx.try_send(MenuInput::GuideHeight(height));
+            },
+        ));
+        GuidePanel::new(model.clone(), cx)
+    })?;
+    let debug_tx = menu_tx.clone();
+    let mut debug_subscription = None;
+    let (_, debug_hwnd) = open_overlay(cx, WindowMode::Passive, initial, 1.0, false, |_, cx| {
+        // Subscribe before open_window's first layout.
+        debug_subscription = Some(cx.subscribe(
+            &cx.entity(),
+            move |_, _, event: &DebugPanelEvent, _| {
+                let DebugPanelEvent::ContentHeight(height) = *event;
+                let _ = debug_tx.try_send(MenuInput::DebugHeight(height));
+            },
+        ));
+        DebugPanel::new(model.clone(), cx)
+    })?;
+    let ui_tx = menu_tx.clone();
+    let foreground_epoch = Rc::new(omni::ForegroundEpoch::default());
+    let ui_epoch = foreground_epoch.clone();
+    let mut menu_entity = None;
+    let (_, menu_hwnd) =
+        open_overlay(cx, WindowMode::Interactive, initial, 1.0, false, |_, cx| {
+            menu_entity = Some(cx.entity());
+            SearchMenu::default()
+        })?;
+    let menu = menu_entity.expect("검색 메뉴 엔티티");
+    let menu_subscription = cx.subscribe(&menu, move |_, event: &SearchMenuEvent, _| {
+        let _ = ui_tx.try_send(MenuInput::Ui {
+            event: event.clone(),
+            generation: ui_epoch.current(),
+        });
+    });
+    let calibrate_tx = menu_tx.clone();
+    let calibrate_epoch = foreground_epoch.clone();
+    let mut calibrate_entity = None;
+    let (_, calibrate_hwnd) =
+        open_overlay(cx, WindowMode::Interactive, initial, 1.0, false, |_, cx| {
+            calibrate_entity = Some(cx.entity());
+            CalibrateView::default()
+        })?;
+    let calibrate = calibrate_entity.expect("보정 화면 엔티티");
+    let calibrate_subscription = cx.subscribe(&calibrate, move |_, event: &CalibrateEvent, _| {
+        let _ = calibrate_tx.try_send(MenuInput::Calibration {
+            event: *event,
+            generation: calibrate_epoch.current(),
+        });
+    });
+    let mut slot_entity = None;
+    let (_, slot_hwnd) =
+        open_overlay(cx, WindowMode::Interactive, initial, 1.0, false, |_, cx| {
+            slot_entity = Some(cx.entity());
+            GuideSelect::new(model.clone(), cx)
+        })?;
+    let slot_view = slot_entity.expect("가이드 선택 창 엔티티");
+    let acquire_tx = menu_tx.clone();
+    let acquire_epoch = foreground_epoch.clone();
+    let acquire_input: Rc<dyn Fn(u64, AcquireInput)> = Rc::new(move |id, event| {
+        let _ = acquire_tx.try_send(MenuInput::Acquire {
+            id,
+            event,
+            generation: acquire_epoch.current(),
+        });
+    });
+    let (worker, outcomes) = PasteWorker::start(Win32Backend, settings.timing.paste_delay_ms);
+    worker.set_foreground(false);
+    let worker = Rc::new(worker);
+    let windows = Windows {
+        hwnds: [guide_hwnd, debug_hwnd, menu_hwnd, calibrate_hwnd, slot_hwnd],
+        notices: NoticeWindows::default(),
+        select_size: guide_select::physical_size(14, 1),
+        guide_height: initial.height,
+        guide_placement: None,
+        debug_height: initial.height,
+        menu_rect: initial,
+    };
+    let (notice_tx, notice_rx) = async_channel::unbounded();
+    let session_notices = notice_tx.clone();
+    let (done_tx, done_rx) = async_channel::unbounded();
+    let queue = Rc::new(RefCell::new(Some(SaveQueue::start(done_tx))));
+    let observer_queue = queue.clone();
+    let tracker = Rc::new(RefCell::new(SaveTracker::default()));
+    let observer_tracker = tracker.clone();
+    let observer_home = dirs.home.clone();
+    let observer_worker = Rc::downgrade(&worker);
+    let observer_epoch = foreground_epoch.clone();
+    let mut observed_view = model.read(cx).session.view_generation();
+    let observer = cx.observe(&model, move |model, cx| {
+        model.update(cx, |model, _| {
+            let generation = model.session.view_generation();
+            if observed_view != generation {
+                observed_view = generation;
+                observer_epoch.foreground(false);
+                if let Some(worker) = observer_worker.upgrade() {
+                    worker.set_foreground(false);
+                    worker.set_foreground(model.debug.game_foreground);
+                }
+            }
+            if let Some(queue) = observer_queue.borrow().as_ref() {
+                enqueue_slots(
+                    &mut model.session,
+                    &observer_home,
+                    queue,
+                    &mut observer_tracker.borrow_mut(),
+                    false,
+                );
+            }
+            for notice in model.session.take_notices() {
+                let _ = session_notices.try_send(PublishedNotice::capture(notice));
+            }
+        });
+    });
+    let slots = Rc::new(RefCell::new(SlotOverlay::default()));
+    let ui_slots = Rc::clone(&slots);
+    let slot_model = model.clone();
+    let slot_tx = menu_tx.clone();
+    let slot_notices = notice_tx.clone();
+    let slot_subscription = cx.subscribe(&slot_view, move |_, event: &GuideSelectEvent, cx| {
+        let result = slot_model.update(cx, |model, cx| {
+            let mut slots = ui_slots.borrow_mut();
+            if !slots.is_open() || !model.debug.game_foreground {
+                return Ok(());
+            }
+            match event {
+                GuideSelectEvent::Import => super::slots::apply_slot_event(
+                    model,
+                    cx,
+                    &mut slots,
+                    &crate::ui::character_settings::CharacterEvent::Import(
+                        crate::slots::ImportTarget::New,
+                    ),
+                    ImportOrigin::Guide,
+                    &slot_tx,
+                ),
+                GuideSelectEvent::Select(_) | GuideSelectEvent::Close => {
+                    if let GuideSelectEvent::Select(number) = event {
+                        model.session.select_slot(*number)?;
+                    }
+                    slots.close(&mut model.session);
+                    cx.notify();
+                    Ok(())
+                }
+            }
+        });
+        if let Err(notice) = result {
+            let _ = slot_notices.try_send(PublishedNotice::capture(notice));
+        }
+    });
+    let Startup {
+        search,
+        watch,
+        copy_files,
+        notices: startup_notices,
+        restart_section,
+    } = startup;
+    let (copy_tx, copy_rx) = async_channel::unbounded();
+    let copy_task = copy_files.map(|files| copy_notice_pump(cx, files, copy_rx, menu_tx.clone()));
+    let copy_tx = copy_task.as_ref().map(|_| copy_tx);
+    if let Some(tx) = &copy_tx {
+        // The first result populates the choices and remembers plain file diagnostics.
+        let _ = tx.try_send(CopyNoticeInput::Recheck);
+    }
+    let choice_tx = menu_tx.clone();
+    let choice_epoch = foreground_epoch.clone();
+    let on_choice: Rc<dyn Fn(ChoiceClick)> = Rc::new(move |click| {
+        let _ = choice_tx.try_send(MenuInput::NoticeChoice {
+            click,
+            generation: choice_epoch.current(),
+        });
+    });
+    let template_store = Arc::new(TemplateStore::new(dirs.state.clone()));
+    let (watcher, watch_task) = match watch {
+        Some((watcher, rx)) => (
+            Some(watcher),
+            Some(watch_pump(
+                cx,
+                model.clone(),
+                rx,
+                menu_tx.clone(),
+                notice_tx.clone(),
+                Arc::clone(&template_store),
+                copy_tx.clone(),
+            )),
+        ),
+        None => (None, None),
+    };
+    // 실행 중 `[ui]` 값과 그 저장은 설정 창이 닫혀도 이어지도록 앱 조정 작업이 소유한다.
+    let settings_wiring = SettingsWiring {
+        model: model.clone(),
+        slots: slots.clone(),
+        settings: cx
+            .new(|_| UiSettings::new(settings.clone(), dirs.settings_file.clone(), restart::spawn)),
+        tx: menu_tx.clone(),
+    };
+    let restart_tx = menu_tx.clone();
+    let restart_subscription = cx.subscribe(
+        &settings_wiring.settings,
+        move |_, outcome: &ApplyResult, _| {
+            if matches!(outcome, ApplyResult::RestartStarted(_)) {
+                let _ = restart_tx.try_send(MenuInput::RestartStarted);
+            }
+        },
+    );
+    let subscriptions = vec![
+        observer,
+        restart_subscription,
+        guide_subscription.expect("가이드 높이 구독"),
+        debug_subscription.expect("디버그 높이 구독"),
+        menu_subscription,
+        calibrate_subscription,
+        slot_subscription,
+    ];
+    let tree_tx = menu_tx.clone();
+    let tree = TreeOverlay::new(move |data| {
+        let _ = tree_tx.try_send(MenuInput::TreeLoaded(data));
+    });
+    let now = Instant::now();
+    let app_file = dirs.state.join("app.json");
+    let coordinator = Coordinator {
+        _subscriptions: subscriptions,
+        dirs,
+        app_file,
+        settings,
+        tray,
+        model,
+        menu,
+        calibrate,
+        menu_hwnd,
+        calibrate_hwnd,
+        menu_tx,
+        menu_rx,
+        notice_tx,
+        notice_rx,
+        done_rx,
+        outcomes,
+        acquire_input,
+        on_choice,
+        foreground_epoch,
+        worker,
+        queue,
+        tracker,
+        slots,
+        template_store,
+        settings_wiring,
+        app_state,
+        windows,
+        search,
+        watcher,
+        watch_task,
+        copy_tx,
+        copy_task,
+        acquire_window: None,
+        gem_links_window: None,
+        item_menu_window: None,
+        tree,
+        detection_ticket: None,
+        ready_menu: None,
+        placement_save: None,
+        menu_state: MenuState::default(),
+        paste_state: PasteState::default(),
+        attached: None,
+        capture_rx: None,
+        templates: TemplateCache::default(),
+        template_revision: TemplateRevision::default(),
+        pending_calibration: None,
+        calibration_context: None,
+        calibration_id: 0,
+        calibration_save: None,
+        shown: [false; 6],
+        settings_door: SettingsDoor::default(),
+        paused: false,
+        next_search: now,
+        next_check: now,
+        next_stats: now,
+    };
+    cx.spawn(async move |cx| {
+        coordinator.run(cx, startup_notices, restart_section).await;
+    })
+    .detach();
+    Ok(())
+}
+
+impl Coordinator {
+    async fn run(
+        mut self,
+        cx: &mut AsyncApp,
+        startup_notices: Vec<PublishedNotice>,
+        restart_section: Option<SettingsSection>,
+    ) {
+        for notice in startup_notices {
+            self.windows.notices.publish(notice);
+        }
+        log::info!("startup ready; waiting for game");
+        if let Some(section) = restart_section {
+            self.open_settings(cx, section, None);
+        }
+        loop {
+            let prev_select_size = self.windows.select_size;
+            self.windows.select_size = {
+                let font_size = cx.update(|cx| cx.global::<theme::Theme>().font_size);
+                let rows = self.model.read_with(cx, |m, _| m.session.occupied_slots());
+                guide_select::physical_size(font_size, rows)
+            };
+            let prev_guide_height = self.windows.guide_height;
+            let prev_debug_height = self.windows.debug_height;
+            self.poll_fallback_foreground(cx);
+            if self.poll_tray(cx) {
+                break;
+            }
+            self.drain_save_and_notices(cx);
+            let now = Instant::now();
+            let (mut refresh_targets, mut guide_client_changed) =
+                self.poll_attachment(cx, now).await;
+            // 커서 이탈은 보이는 목록 창의 물리 사각형으로 판정한다(요소 on_hover에 의존하지 않는다).
+            if self.shown[2]
+                && self.menu_state.open.is_some()
+                && self.menu_state.exit.left(
+                    exile_platform::mouse_pos::cursor_physical(),
+                    self.windows.menu_rect,
+                )
+            {
+                self.menu_state.open = None;
+            }
+            if self
+                .drain_menu_inputs(cx, &mut refresh_targets, &mut guide_client_changed)
+                .await
+            {
+                break;
+            }
+            if refresh_targets {
+                self.refresh_calibration_targets(cx);
+            }
+            let (next_fade_check, item_menu_waiting) = self.sync_panels(
+                cx,
+                prev_select_size,
+                prev_guide_height,
+                prev_debug_height,
+                guide_client_changed,
+            );
+            self.poll_debug_stats(cx, now);
+            let delay = self.next_wait_delay(next_fade_check, item_menu_waiting);
+            self.wait_next(cx, delay).await;
+        }
+        self.graceful_quit(cx).await;
+    }
+
+    fn open_settings(&mut self, cx: &mut AsyncApp, section: SettingsSection, game: Option<Hwnd>) {
+        let mut host = NativeSettings {
+            cx,
+            wiring: &self.settings_wiring,
+            game,
+        };
+        if let Err(error) = self.settings_door.open(&mut host, section) {
+            self.windows.notices.push(settings_open_failed(error));
+        }
+    }
+
+    fn close_transient_overlays(&mut self, cx: &mut AsyncApp) {
+        let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());
+        self.tree.close(cx, hook);
+        reset_wheel(hook);
+        if let Some(popup) = self.gem_links_window.take() {
+            popup.close(cx);
+        }
+        if let Some(popup) = self.item_menu_window.take() {
+            popup.close(cx, hook);
+        }
+        self.pending_calibration = None;
+        self.calibration_context = None;
+        self.calibrate.update(cx, |view, cx| view.clear(cx));
+    }
+
+    fn poll_fallback_foreground(&mut self, cx: &mut AsyncApp) {
+        let Some(current) = self.attached.as_ref().filter(|c| c.hook.is_none()) else {
+            return;
+        };
+        let foreground = game::foreground_pid() == Some(current.game.pid);
+        let changed = self.model.update(cx, |model, cx| {
+            if model.debug.game_foreground == foreground {
+                return false;
+            }
+            model.debug.game_foreground = foreground;
+            cx.notify();
+            true
+        });
+        if changed {
+            self.foreground_epoch.foreground(foreground);
+            self.worker.set_foreground(foreground);
+            let _ = self.menu_tx.try_send(MenuInput::Hook {
+                event: HookEvent::Foreground(foreground),
+                generation: self.foreground_epoch.current(),
+            });
+        }
+    }
+
+    fn poll_tray(&mut self, cx: &mut AsyncApp) -> bool {
+        for command in self.tray.poll() {
+            match command {
+                TrayCommand::OpenSettings => {
+                    let game = self.attached.as_ref().map(|current| current.game.hwnd);
+                    self.open_settings(cx, SettingsSection::Character, game);
+                }
+                TrayCommand::OpenSettingsFolder => {
+                    if let Err(error) = open_folder(&self.dirs.home) {
+                        self.windows.notices.push(UiNotice::new(
+                            "open-folder",
+                            error,
+                            NoticeLevel::Error,
+                        ));
+                    }
+                }
+                TrayCommand::Calibrate => {
+                    if self.attached.is_none() {
+                        self.windows.notices.push(calibration_notice(
+                            "게임에 연결된 뒤 보정할 수 있습니다",
+                            NoticeLevel::Error,
+                        ));
+                    } else if !self.slots.borrow().is_open() {
+                        self.app_state.tray_calibration = true;
+                    }
+                }
+                TrayCommand::ToggleDebug => {
+                    let hook = self
+                        .attached
+                        .as_ref()
+                        .and_then(|current| current.hook.as_deref());
+                    let on = self
+                        .app_state
+                        .toggle_debug(hook.map(|hook| hook as &dyn DebugRecording));
+                    log::info!("debug visible={on}");
+                }
+                TrayCommand::ToggleLogPause => {
+                    self.paused = !self.paused;
+                    if let Some(current) = &self.attached
+                        && let Some(log) = &current.log
+                    {
+                        log.set_paused(self.paused);
+                    }
+                    self.model.update(cx, |model, cx| {
+                        model.debug.log_paused = self.paused;
+                        cx.notify();
+                    });
+                    log::info!("log paused={}", self.paused);
+                }
+                TrayCommand::Quit => return true,
+            }
+        }
+        false
+    }
+
+    fn drain_save_and_notices(&mut self, cx: &mut AsyncApp) {
+        while let Ok(done) = self.done_rx.try_recv() {
+            let current = if done.path == self.app_file {
+                self.placement_save == Some(done.generation)
+            } else {
+                self.model.read_with(cx, |model, _| {
+                    self.tracker
+                        .borrow()
+                        .accepts(&done, |slot| model.session.slot_epoch(slot))
+                })
+            };
+            if current && let Err(error) = done.result {
+                if done.path != self.app_file
+                    && let Some((_, window)) = &self.settings_door.open
+                {
+                    window.character.update(cx, |v, cx| {
+                        v.set_error(Some(format!("저장 실패: {error}")), cx)
+                    });
+                    continue;
+                }
+                self.windows.notices.push(UiNotice::new(
+                    "save-error",
+                    format!("저장 실패: {error}"),
+                    NoticeLevel::Error,
+                ));
+            }
+        }
+        while let Ok(notice) = self.notice_rx.try_recv() {
+            self.windows.notices.publish(notice);
+        }
+    }
+
+    async fn poll_attachment(&mut self, cx: &mut AsyncApp, now: Instant) -> (bool, bool) {
+        let refresh_targets = now >= self.next_check;
+        let mut guide_client_changed = false;
+        if self.attached.is_some() && now >= self.next_check {
+            self.next_check = now + Duration::from_millis(250);
+            let alive = game::is_alive(&self.attached.as_ref().expect("attached").game);
+            if !alive {
+                self.detach_game(cx).await;
+            } else {
+                let current = self.attached.as_mut().expect("attached");
+                if let Ok(rect) = game::client_rect(current.game.hwnd) {
+                    let scale = game::dpi_scale(current.game.hwnd);
+                    if rect != current.rect || scale != current.scale {
+                        if self.calibration_context.is_some() {
+                            let captured_size = self.calibrate.read_with(cx, |view, _| {
+                                view.state
+                                    .as_ref()
+                                    .map(|state| (state.image.width, state.image.height))
+                            });
+                            if captured_size != Some((rect.width, rect.height)) {
+                                self.calibration_context = None;
+                                self.calibrate.update(cx, |view, cx| view.clear(cx));
+                                self.windows.notices.push(calibration_notice(
+                                    "클라이언트 크기가 바뀌어 보정을 취소했습니다",
+                                    NoticeLevel::Error,
+                                ));
+                            } else {
+                                cx.update(|cx| request_place(cx, self.calibrate_hwnd, rect));
+                            }
+                        }
+                        cx.update(|cx| {
+                            self.windows
+                                .place(cx, &self.app_state.saved.value, rect, &[1, 4])
+                        });
+                        guide_client_changed = true;
+                        current.rect = rect;
+                        current.scale = scale;
+                        log::info!("game placement rect={rect:?} scale={scale}");
+                    }
+                }
+            }
+        }
+        if self.attached.is_none()
+            && now >= self.next_search
+            && let Some(game) = {
+                self.next_search = now + Duration::from_secs(3);
+                game::find_game(&self.settings.paths.game_exe_names)
+            }
+            && let Ok(rect) = game::client_rect(game.hwnd)
+        {
+            self.attach_game(cx, now, game, rect).await;
+        }
+        (refresh_targets, guide_client_changed)
+    }
+
+    async fn detach_game(&mut self, cx: &mut AsyncApp) {
+        let current = self.attached.take().expect("attached");
+        self.windows.hide();
+        self.app_state.tray_calibration = false;
+        self.windows.notices.hide();
+        self.shown = [false; 6];
+        self.windows.guide_placement = None;
+        self.app_state.guide_fade = Default::default();
+        self.worker.set_foreground(false);
+        self.worker.set_target(None);
+        if let Some(notice) = self.menu_state.disconnect(
+            &mut self.paste_state,
+            self.foreground_epoch.current(),
+            self.pending_calibration.is_some(),
+        ) {
+            self.windows.notices.push(notice);
+        }
+        self.capture_rx = None;
+        self.pending_calibration = None;
+        self.calibration_context = None;
+        self.calibrate.update(cx, |view, cx| view.clear(cx));
+        if let Some(popup) = self.acquire_window.take() {
+            popup.close(cx);
+        }
+        if let Some(popup) = self.gem_links_window.take() {
+            popup.close(cx);
+        }
+        if let Some(popup) = self.item_menu_window.take() {
+            popup.close(cx, current.hook.as_deref());
+        }
+        self.tree.close(cx, current.hook.as_deref());
+        reset_wheel(current.hook.as_deref());
+        self.model.update(cx, |model, cx| {
+            self.slots.borrow_mut().close(&mut model.session);
+            model.debug.game_foreground = false;
+            cx.notify();
+        });
+        current.stop(cx).await;
+        // 종료 중 펌프가 비운 옛 연결의 입력도 모두 무효화한다.
+        self.foreground_epoch.foreground(false);
+        self.worker.set_foreground(false);
+        self.model.update(cx, |model, cx| {
+            model.debug.game_foreground = false;
+            model.debug.stats = None;
+            model.debug.key_start_error = None;
+            cx.notify();
+        });
+        log::info!("game detached; waiting");
+        self.next_search = Instant::now();
+    }
+
+    async fn attach_game(
+        &mut self,
+        cx: &mut AsyncApp,
+        now: Instant,
+        game: Game,
+        rect: PhysicalRect,
+    ) {
+        let scale = game::dpi_scale(game.hwnd);
+        if !elevation::self_elevated() {
+            match elevation::is_elevated(game.pid) {
+                Ok(true) => self.windows.notices.push(UiNotice::new(
+                    "elevation",
+                    "훅과 키 보내기가 막힙니다",
+                    NoticeLevel::Error,
+                )),
+                Err(error) if error.code().0 as u32 == 0x80070005 => self.windows.notices.push(
+                    UiNotice::new("elevation", "훅과 키 보내기가 막힙니다", NoticeLevel::Error),
+                ),
+                Err(error) => log::warn!("게임 권한 확인 실패: {error}"),
+                Ok(false) => {}
+            }
+        }
+        let mut current = Attached {
+            game,
+            rect,
+            scale,
+            hook: None,
+            hook_rx: None,
+            log: None,
+            pumps: Vec::new(),
+            capture: None,
+        };
+        match build_tables(&self.settings, exile_platform::keys::resolve) {
+            Ok(tables) => {
+                let created = HookThread::start(
+                    GameTarget {
+                        pid: current.game.pid,
+                        hwnd: current.game.hwnd,
+                    },
+                    tables,
+                    &self.settings.timing,
+                );
+                let connected = self.model.update(cx, |model, _| {
+                    connect_hook(created, &model.session, &mut model.debug)
+                });
+                match connected {
+                    Ok((hook, rx)) => {
+                        hook.set_debug(self.app_state.debug_open);
+                        current.hook = Some(Rc::new(hook));
+                        current.hook_rx = Some(rx.clone());
+                        current.pumps.push(cx.update(|cx| {
+                            hook_pump(
+                                cx,
+                                self.model.clone(),
+                                rx,
+                                self.menu_tx.clone(),
+                                self.worker.clone(),
+                                self.foreground_epoch.clone(),
+                            )
+                        }));
+                    }
+                    Err(error) => self.windows.notices.push(UiNotice::new(
+                        "hook",
+                        format!("훅 시작 실패: {error}"),
+                        NoticeLevel::Error,
+                    )),
+                }
+            }
+            Err(error) => self.windows.notices.push(UiNotice::new(
+                "bindings",
+                format!("단축키 설정 오류: {error:?}"),
+                NoticeLevel::Error,
+            )),
+        }
+        let log_path = paths::log_file(&self.settings.paths, &current.game.exe_path);
+        let (tx, rx) = async_channel::bounded(1024);
+        match LogReader::spawn(log_path.clone(), tx) {
+            Ok(reader) => {
+                reader.set_paused(self.paused);
+                current.log = Some(reader);
+                let hook: Weak<dyn OmniProfileSink> = match current.hook.as_ref() {
+                    Some(hook) => Rc::downgrade(hook) as Weak<dyn OmniProfileSink>,
+                    None => Weak::<HookHandle>::new(),
+                };
+                current.pumps.push(cx.update(|cx| {
+                    log_pump(
+                        cx,
+                        self.model.clone(),
+                        rx,
+                        self.notice_tx.clone(),
+                        hook,
+                        self.menu_tx.clone(),
+                    )
+                }));
+            }
+            Err(error) => self.windows.notices.push(UiNotice::new(
+                "log-start",
+                format!("로그 시작 실패: {error}"),
+                NoticeLevel::Error,
+            )),
+        }
+        self.model.update(cx, |model, cx| {
+            model.debug.game_foreground = game::foreground_pid() == Some(current.game.pid);
+            cx.notify();
+        });
+        let hwnd = current.game.hwnd;
+        let (capture, results) = CaptureWorker::start_with(move || WgcSource::new(hwnd));
+        current.capture = Some(capture);
+        self.capture_rx = Some(results);
+        let store = Arc::clone(&self.template_store);
+        let update = cx
+            .background_executor()
+            .spawn(async move { store.reload_templates() })
+            .await;
+        for notice in self.template_revision.apply(update, &mut self.templates) {
+            self.windows.notices.push(notice);
+        }
+        self.worker.set_target(Some(current.game.pid));
+        self.worker.set_foreground(
+            self.model
+                .read_with(cx, |model, _| model.debug.game_foreground),
+        );
+        log::info!(
+            "game attached pid={} rect={rect:?} scale={scale} log={}",
+            current.game.pid,
+            log_path.display()
+        );
+        self.attached = Some(current);
+        self.next_check = now + Duration::from_millis(250);
+    }
+
+    async fn graceful_quit(self, cx: &mut AsyncApp) {
+        let Self {
+            _subscriptions,
+            tray,
+            mut windows,
+            acquire_window,
+            gem_links_window,
+            mut tree,
+            mut settings_door,
+            settings_wiring,
+            watcher,
+            watch_task,
+            copy_tx,
+            worker,
+            mut menu_state,
+            mut paste_state,
+            mut pending_calibration,
+            mut calibration_context,
+            calibrate,
+            capture_rx,
+            attached,
+            calibration_save,
+            copy_task,
+            queue,
+            tracker,
+            mut app_state,
+            dirs,
+            app_file,
+            done_rx,
+            item_menu_window,
+            ..
+        } = self;
+        let _keep = (_subscriptions, tray);
+        let model = &settings_wiring.model;
+        let slots = &settings_wiring.slots;
+        let home = &dirs.home;
+        if let Some(popup) = item_menu_window {
+            popup.close(cx, attached.as_ref().and_then(|a| a.hook.as_deref()));
+        }
+        // 저장이 지연돼도 첫 await 전에 창과 입력·대기 요청부터 정리한다.
+        windows.hide();
+        if let Some(popup) = acquire_window {
+            popup.close(cx);
+        }
+        if let Some(popup) = gem_links_window {
+            popup.close(cx);
+        }
+        tree.close(cx, attached.as_ref().and_then(|a| a.hook.as_deref()));
+        windows.notices.close(cx);
+        let mut host = NativeSettings {
+            cx,
+            wiring: &settings_wiring,
+            game: None,
+        };
+        settings_door.close(&mut host, None);
+        drop(watcher);
+        drop(watch_task);
+        if let Some(tx) = &copy_tx {
+            tx.close();
+        }
+        model.update(cx, |model, _| slots.borrow_mut().close(&mut model.session));
+        worker.set_foreground(false);
+        menu_state.invalidate(&mut paste_state);
+        reset_wheel(attached.as_ref().and_then(|a| a.hook.as_deref()));
+        pending_calibration.take();
+        calibration_context.take();
+        calibrate.update(cx, |view, cx| view.clear(cx));
+        drop(capture_rx);
+        if let Some(current) = attached {
+            current.stop(cx).await;
+        }
+        let worker = Rc::try_unwrap(worker)
+            .ok()
+            .expect("훅 펌프 종료 후 붙여넣기 작업자");
+        cx.background_executor()
+            .spawn(async move {
+                worker.stop();
+            })
+            .await;
+        if let Some(save) = calibration_save {
+            save.await;
+        }
+        if let Some(task) = copy_task {
+            task.await;
+        }
+        UiSettings::drain_saves(&settings_wiring.settings, cx).await;
+        let queue = queue.borrow_mut().take();
+        let app_generation = queue.as_ref().and_then(|queue| {
+            model.update(cx, |model, _| {
+                app_state.enqueue_shutdown(
+                    &mut model.session,
+                    home,
+                    &app_file,
+                    queue,
+                    &mut tracker.borrow_mut(),
+                )
+            })
+        });
+        cx.background_executor()
+            .spawn(async move {
+                if let Some(queue) = queue {
+                    queue.shutdown();
+                }
+            })
+            .await;
+        while let Ok(done) = done_rx.try_recv() {
+            let current = if done.path == app_file {
+                app_generation == Some(done.generation)
+            } else {
+                model.read_with(cx, |model, _| {
+                    tracker
+                        .borrow()
+                        .accepts(&done, |slot| model.session.slot_epoch(slot))
+                })
+            };
+            if current && let Err(error) = done.result {
+                log::error!("최종 저장 실패: {error}");
+            }
+        }
+        for hwnd in windows.hwnds {
+            window::forget(hwnd);
+        }
+        log::info!("graceful quit complete");
+        cx.update(|cx| cx.quit());
+    }
+}

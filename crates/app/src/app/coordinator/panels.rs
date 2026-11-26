@@ -1,0 +1,371 @@
+use std::time::{Duration, Instant};
+
+use exile_core::input::Mode;
+use exile_platform::{game, hook::tick_ms, window};
+use gpui::AsyncApp;
+
+use super::Coordinator;
+use crate::{
+    app::{MenuInput, hook_inbox_drained, item_menu::ItemMenuPlacement, windows::panel_visibility},
+    capture_worker::CaptureResult,
+    paste::PasteOutcome,
+    session::UiNotice,
+    ui::acquire_popup::{AcquireWindow, PopupPosition},
+};
+
+impl Coordinator {
+    // 표시/숨김은 이 전경 작업 하나에서만, await 없이 순서대로 적용한다.
+    // 이벤트별 작업을 만들지 않아 오래된 표시 요청이 최신 전경 상태를 덮지 않는다.
+    pub(super) fn sync_panels(
+        &mut self,
+        cx: &mut AsyncApp,
+        prev_select_size: (u32, u32),
+        prev_guide_height: u32,
+        prev_debug_height: u32,
+        guide_client_changed: bool,
+    ) -> (Option<Instant>, bool) {
+        let fade_timeout = if self.attached.is_some() && self.app_state.guide_open {
+            self.settings_wiring.settings.read_with(cx, |settings, _| {
+                let ui = settings.ui();
+                ui.guide_fade
+                    .then(|| Duration::from_secs(u64::from(ui.guide_fade_seconds)))
+            })
+        } else {
+            None
+        };
+        let menu_open = self.menu_state.open.is_some();
+        let slots_open = self.slots.borrow().is_open();
+        let popup_open = self.paste_state.popup.is_some() && self.acquire_window.is_some();
+        let gem_links_open = self.gem_links_window.is_some();
+        let (foreground, active_slot, fade_visible, next_fade_check) =
+            self.model.read_with(cx, |model, _| {
+                let foreground = model.debug.game_foreground;
+                let placement = self.windows.guide_placement;
+                let hold = menu_open
+                    || slots_open
+                    || popup_open
+                    || gem_links_open
+                    || self.item_menu_window.is_some()
+                    // 게임이 배경에서 연결되어 첫 배치도 못 한 가이드를 미리 숨기지 않는다.
+                    || (placement.is_none() && !foreground);
+                let (visible, next) = self.app_state.guide_fade.update(
+                    Instant::now(),
+                    fade_timeout,
+                    &model.session,
+                    placement,
+                    hold,
+                );
+                (foreground, model.session.active_slot(), visible, next)
+            });
+        let desired = panel_visibility(
+            self.attached.is_some(),
+            foreground,
+            self.app_state.guide_open && fade_visible,
+            self.app_state.debug_open,
+            menu_open,
+            self.calibration_context.is_some(),
+            slots_open,
+            self.paste_state.popup.is_some()
+                && self
+                    .attached
+                    .as_ref()
+                    .is_some_and(|a| game::foreground_pid() == Some(a.game.pid)),
+        );
+        if self.paste_state.popup.is_none()
+            && let Some(old) = self.acquire_window.take()
+        {
+            old.close(cx);
+        }
+        let popup_input = if let Some(popup) = &mut self.acquire_window {
+            if desired[5] {
+                let current = self.attached.as_ref().expect("visible purchase");
+                popup
+                    .place(
+                        cx,
+                        current.rect,
+                        PopupPosition {
+                            saved: &mut self.app_state.saved,
+                            file: &self.app_file,
+                            queue: &self.queue,
+                            active_slot,
+                            latest: &mut self.placement_save,
+                        },
+                        || game::foreground_pid() == Some(current.game.pid),
+                    )
+                    .and_then(|(hit_box, shown)| {
+                        if let Some(shown) = shown
+                            && let Err(error) = self.model.update(cx, |model, cx| {
+                                if self.paste_state.popup_shown(&mut model.session, shown)? {
+                                    cx.notify();
+                                }
+                                Ok::<(), UiNotice>(())
+                            })
+                        {
+                            self.windows.notices.push(error);
+                            self.paste_state.popup = None;
+                            popup.hide();
+                            None
+                        } else {
+                            Some(hit_box)
+                        }
+                    })
+            } else {
+                popup.hide();
+                None
+            }
+        } else {
+            None
+        };
+        if let Some(hook) = self.attached.as_ref().and_then(|a| a.hook.as_ref()) {
+            hook.set_acquire_rect(popup_input);
+        }
+        if desired[4]
+            && self.shown[4]
+            && prev_select_size != self.windows.select_size
+            && let Some(current) = &self.attached
+        {
+            cx.update(|cx| {
+                self.windows
+                    .place(cx, &self.app_state.saved.value, current.rect, &[4])
+            });
+        }
+        if desired[0]
+            && self.shown[0]
+            && (guide_client_changed || prev_guide_height != self.windows.guide_height)
+            && let Some(current) = &self.attached
+        {
+            cx.update(|cx| {
+                self.windows
+                    .place(cx, &self.app_state.saved.value, current.rect, &[0])
+            });
+        }
+        if desired[1]
+            && self.shown[1]
+            && prev_debug_height != self.windows.debug_height
+            && let Some(current) = &self.attached
+        {
+            cx.update(|cx| {
+                self.windows
+                    .place(cx, &self.app_state.saved.value, current.rect, &[1])
+            });
+        }
+        // Raise notices last, so new panels do not cover the choices.
+        let raise_notices = desired
+            .iter()
+            .zip(self.shown)
+            .any(|(&visible, was)| visible && !was);
+        self.shown[5] = desired[5];
+        for (index, visible) in desired
+            .into_iter()
+            .take(self.windows.hwnds.len())
+            .enumerate()
+        {
+            if visible == self.shown[index] {
+                continue;
+            }
+            if visible {
+                let current = self
+                    .attached
+                    .as_ref()
+                    .expect("visible panels require attachment");
+                self.windows.show_panel(
+                    index,
+                    &self.app_state.saved.value,
+                    current.rect,
+                    current.scale,
+                );
+            } else {
+                window::hide(self.windows.hwnds[index]);
+            }
+            self.shown[index] = visible;
+        }
+        let mut gem_links_shown = false;
+        if let Some(popup) = &mut self.gem_links_window {
+            if let Some(current) = self
+                .attached
+                .as_ref()
+                .filter(|a| foreground && a.in_foreground())
+            {
+                gem_links_shown = popup.place(cx, current.rect, || current.in_foreground());
+            }
+            if !self
+                .attached
+                .as_ref()
+                .is_some_and(|a| foreground && a.in_foreground())
+            {
+                self.gem_links_window
+                    .take()
+                    .expect("열린 젬 링크 창")
+                    .close(cx);
+            }
+        }
+        let mut item_menu_shown = false;
+        let mut item_menu_waiting = false;
+        if let Some(popup) = &mut self.item_menu_window {
+            let placement = self
+                .attached
+                .as_ref()
+                .filter(|a| {
+                    foreground
+                        && self.foreground_epoch.accepts(popup.generation)
+                        && a.in_foreground()
+                })
+                .map_or(ItemMenuPlacement::Close, |a| popup.place(cx, a));
+            match placement {
+                ItemMenuPlacement::Shown => item_menu_shown = true,
+                ItemMenuPlacement::Waiting => item_menu_waiting = true,
+                ItemMenuPlacement::Unchanged => {}
+                ItemMenuPlacement::Close => self
+                    .item_menu_window
+                    .take()
+                    .expect("열린 아이템 메뉴")
+                    .close(cx, self.attached.as_ref().and_then(|a| a.hook.as_deref())),
+            }
+        }
+        let mut tree_shown = false;
+        if self.tree.active() {
+            if let Some(target) = self
+                .attached
+                .as_ref()
+                .filter(|a| {
+                    foreground
+                        && (!self.tree.displayed()
+                            || a.hook.as_ref().is_some_and(|h| h.mode() == Mode::Tree))
+                })
+                .and_then(|a| {
+                    a.tree_target(&self.app_state.saved.value, self.foreground_epoch.current())
+                })
+            {
+                tree_shown = self.tree.sync(&target);
+            } else {
+                self.tree
+                    .close(cx, self.attached.as_ref().and_then(|a| a.hook.as_deref()));
+            }
+        }
+        let notice_target = self
+            .attached
+            .as_ref()
+            .filter(|_| foreground)
+            .map(|current| (current.rect, current.scale, current.game.pid));
+        self.windows.notices.sync(
+            cx,
+            notice_target,
+            raise_notices || gem_links_shown || item_menu_shown || tree_shown,
+            &self.on_choice,
+        );
+        (next_fade_check, item_menu_waiting)
+    }
+
+    pub(super) fn poll_debug_stats(&mut self, cx: &mut AsyncApp, now: Instant) {
+        if self.app_state.debug_open && now >= self.next_stats {
+            self.next_stats = now + Duration::from_millis(500);
+            if let Some(current) = &self.attached
+                && let Some(hook) = &current.hook
+            {
+                self.model.update(cx, |model, cx| {
+                    model.debug.stats = Some(hook.stats());
+                    cx.notify();
+                });
+            }
+        }
+    }
+
+    pub(super) fn next_wait_delay(
+        &self,
+        next_fade_check: Option<Instant>,
+        item_menu_waiting: bool,
+    ) -> Duration {
+        let deadline = if self.attached.is_some() {
+            self.next_check
+        } else {
+            self.next_search
+        };
+        let mut delay =
+            Duration::from_millis(100).min(deadline.saturating_duration_since(Instant::now()));
+        if item_menu_waiting
+            || self
+                .acquire_window
+                .as_ref()
+                .is_some_and(AcquireWindow::dragging)
+        {
+            delay = delay.min(Duration::from_millis(12));
+        }
+        if let Some(drag_delay) = self.tree.drag_delay() {
+            delay = delay.min(drag_delay);
+        }
+        if self.app_state.debug_open && self.attached.is_some() {
+            delay = delay.min(self.next_stats.saturating_duration_since(Instant::now()));
+        }
+        if let Some(deadline) = self.windows.notices.deadline() {
+            delay = delay.min(deadline.saturating_duration_since(Instant::now()));
+        }
+        if let Some(deadline) = next_fade_check {
+            delay = delay.min(deadline.saturating_duration_since(Instant::now()));
+        }
+        if hook_inbox_drained(self.attached.as_ref().and_then(|a| a.hook_rx.as_ref()))
+            && let Some(remaining) = self.menu_state.omni_delay(
+                self.foreground_epoch.current(),
+                tick_ms(),
+                self.settings.timing.omni_long_press_ms,
+            )
+        {
+            delay = delay.min(Duration::from_millis(u64::from(remaining)));
+        }
+        delay
+    }
+
+    pub(super) async fn wait_next(&mut self, cx: &mut AsyncApp, delay: Duration) {
+        // 입력·작업자 결과·타이머를 함께 기다리되, 표시 구간은 await 없이 끝낸다.
+        enum Wake {
+            Menu(Option<MenuInput>),
+            Capture(Option<(u64, CaptureResult)>),
+            Paste(PasteOutcome),
+            Timer,
+        }
+        let wake = {
+            use futures::FutureExt as _;
+            let input = self
+                .menu_rx
+                .recv()
+                .map(|result| Wake::Menu(result.ok()))
+                .fuse();
+            let capture = async {
+                match self.capture_rx.as_ref() {
+                    Some(rx) => Wake::Capture(rx.recv().await.ok()),
+                    None => std::future::pending().await,
+                }
+            }
+            .fuse();
+            let paste = async {
+                match self.outcomes.recv().await {
+                    Ok(outcome) => Wake::Paste(outcome),
+                    Err(_) => std::future::pending().await,
+                }
+            }
+            .fuse();
+            let timer = cx
+                .background_executor()
+                .timer(delay)
+                .map(|()| Wake::Timer)
+                .fuse();
+            futures::pin_mut!(input, capture, paste, timer);
+            futures::select_biased! {
+                event = input => event,
+                event = capture => event,
+                event = paste => event,
+                event = timer => event,
+            }
+        };
+        match wake {
+            Wake::Menu(event) => self.ready_menu = event,
+            Wake::Capture(Some((id, result))) => {
+                let _ = self.menu_tx.try_send(MenuInput::Capture { id, result });
+            }
+            Wake::Capture(None) => self.capture_rx = None,
+            Wake::Paste(outcome) => {
+                let _ = self.menu_tx.try_send(MenuInput::Paste(outcome));
+            }
+            Wake::Timer => {}
+        }
+    }
+}
