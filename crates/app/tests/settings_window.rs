@@ -756,6 +756,30 @@ fn apply_failure_shows_error_in_band_and_no_event() {
 }
 
 #[test]
+fn restart_failure_shows_manual_restart_in_apply_band() {
+    let (mut opened, _dir, path) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Input);
+    opened.click("settings-copy_wait_ms-plus");
+    opened.click("settings-apply");
+    opened.cx.run_until_parked();
+    let saved = std::fs::read_to_string(&path).unwrap();
+    assert_ne!(saved, DEFAULT_SETTINGS_TOML);
+    assert!(opened.shows("settings-apply-disabled"));
+    opened
+        .view
+        .update(opened.cx, |view, cx| view.restart_failed(cx));
+    opened.cx.run_until_parked();
+    assert!(opened.shows("settings-apply-error"));
+    assert!(opened.shows("settings-apply"));
+    opened.view.read_with(opened.cx, |view, _| {
+        assert_eq!(
+            view.apply_save_error(),
+            Some("저장했지만 다시 시작하지 못했습니다. 앱을 직접 다시 켜 주세요")
+        );
+    });
+    assert_eq!(std::fs::read_to_string(path).unwrap(), saved);
+}
+
+#[test]
 fn closing_discards_pending() {
     let (mut opened, _dir, path) = open_pending(DEFAULT_SETTINGS_TOML);
     opened.click("settings-section-입력");

@@ -201,6 +201,7 @@ pub(super) struct SettingsEdits {
     recording: Option<Recording>,
     request_token: u64,
     saving: Option<Task<()>>,
+    restarting: bool,
     save_error: Option<String>,
 }
 
@@ -222,6 +223,7 @@ impl SettingsEdits {
             recording: None,
             request_token: 0,
             saving: None,
+            restarting: false,
             save_error: None,
         }
     }
@@ -271,7 +273,7 @@ impl SettingsEdits {
     }
 
     pub(super) fn show_band(&self) -> bool {
-        self.changed != 0 || self.pending.has_errors()
+        self.changed != 0 || self.pending.has_errors() || self.save_error.is_some()
     }
 
     fn is_saving(&self) -> bool {
@@ -307,14 +309,22 @@ impl SettingsWindow {
             .map(|field| &field.entity)
     }
 
-    /// 가장 최근에 실패한 다시 시작용 저장의 오류.
+    /// 다시 시작 적용 띠에 표시할 오류.
     pub fn apply_save_error(&self) -> Option<&str> {
         self.edits.save_error.as_deref()
+    }
+
+    pub fn restart_failed(&mut self, cx: &mut Context<Self>) {
+        self.edits.restarting = false;
+        self.edits.save_error =
+            Some("저장했지만 다시 시작하지 못했습니다. 앱을 직접 다시 켜 주세요".into());
+        cx.notify();
     }
 
     fn can_apply(&self, cx: &App) -> bool {
         self.edits.changed != 0
             && !self.edits.is_saving()
+            && !self.edits.restarting
             && !self.edits.pending.has_errors()
             && !self
                 .edits
@@ -355,7 +365,10 @@ impl SettingsWindow {
                 }
                 this.edits.saving = None;
                 match result {
-                    Ok(()) => cx.emit(SettingsEvent::ApplyRestart { section }),
+                    Ok(()) => {
+                        this.edits.restarting = true;
+                        cx.emit(SettingsEvent::ApplyRestart { section });
+                    }
                     Err(error) => this.edits.save_error = Some(error.to_string()),
                 }
                 cx.notify();

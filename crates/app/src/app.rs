@@ -38,11 +38,12 @@ use exile_platform::{
     instance::{message_box, open_folder, single_instance},
     log_reader::{LogMessage, LogReader, LogReaderHandle},
     mouse_pos::cursor_physical,
+    process::wait_process_exit,
     window::{self, WindowMode},
 };
 use gpui::{
     App, AppContext as _, AsyncApp, BackgroundExecutor, Context, Entity, Subscription, Task,
-    WindowHandle,
+    WeakEntity, WindowHandle,
 };
 
 use crate::{
@@ -57,8 +58,8 @@ use crate::{
         close_overlay, guide_rect, open_overlay, open_settings_window, request_place, settings_rect,
     },
     paste::{PasteOutcome, PasteRequest, PasteWorker, Win32Backend},
-    pobbin,
-    save_queue::{SaveQueue, SaveTracker},
+    pobbin, restart,
+    save_queue::{SaveDone, SaveQueue, SaveTracker},
     session::{DisplayedStep, NoticeAction, NoticeLevel, Session, UiNotice},
     slots::{ImportTarget, ImportToken, ImportedPob, SlotBank},
     tray::{Tray, TrayCommand},
@@ -900,7 +901,15 @@ fn apply_slot_event(
 
 /// 시작 오류는 진입점에서 메시지 상자로 표시한다.
 pub fn run() -> Result<()> {
+    let restart_request = restart::take_from_env();
+    let wait_error = restart_request
+        .as_ref()
+        .and_then(|request| wait_process_exit(request.pid, Duration::from_secs(15)).err());
     let Some(_instance) = single_instance("Local\\Exile-GPUI") else {
+        if let Some(error) = wait_error {
+            // 로그 파일은 단일 실행에 성공한 프로세스만 연다.
+            eprintln!("재시작 전 프로세스 대기 실패: {error}");
+        }
         message_box("이미 실행 중입니다");
         return Ok(());
     };
@@ -908,6 +917,9 @@ pub fn run() -> Result<()> {
     let dirs = AppDirs::resolve()?;
     dirs.ensure()?;
     logging::init(&dirs)?;
+    if let Some(error) = wait_error {
+        log::warn!("재시작 전 프로세스 대기 실패: {error}");
+    }
     if let Some(error) = dpi_error {
         log::warn!("DPI 설정 실패: {error}");
     }
@@ -979,10 +991,12 @@ pub fn run() -> Result<()> {
             None
         }
     };
-    let files = StartupFiles {
+    let startup = Startup {
         search,
         watch,
         copy_files,
+        notices: startup_notices,
+        restart_section: restart_request.map(|request| request.section),
     };
     let user_agent = http_identity::user_agent(env!("CARGO_PKG_VERSION"))?;
     let http_client = Arc::new(
@@ -993,15 +1007,7 @@ pub fn run() -> Result<()> {
         cx.set_http_client(http_client);
         fonts::install(&settings.ui, &pack_dir, cx);
         cx.set_global(IconSet::load(&pack_dir));
-        if let Err(error) = start(
-            cx,
-            dirs,
-            settings,
-            files,
-            app_state,
-            session,
-            startup_notices,
-        ) {
+        if let Err(error) = start(cx, dirs, settings, startup, app_state, session) {
             message_box(&format!("{error:#}"));
             cx.quit();
         }
@@ -1009,10 +1015,12 @@ pub fn run() -> Result<()> {
     Ok(())
 }
 
-struct StartupFiles {
+struct Startup {
     search: SearchStrings,
     watch: Option<(Watcher, async_channel::Receiver<WatchResult>)>,
     copy_files: Option<CopyNoticeFiles>,
+    notices: Vec<PublishedNotice>,
+    restart_section: Option<SettingsSection>,
 }
 struct Windows {
     hwnds: [Hwnd; 5],
@@ -1185,13 +1193,17 @@ enum MenuInput {
     },
     /// 그 번호로 연 설정 창의 닫기(`✕`, 창의 자체 단축키, 창 닫기).
     SettingsClose(u64),
+    Restart {
+        view: WeakEntity<SettingsWindow>,
+        section: SettingsSection,
+    },
 }
 
 /// 설정 창을 실제로 열고 보이고 닫는 쪽. 앱에서는 GPUI 창과 `platform`의 설정 창 전용 함수다.
 trait SettingsHost {
     type Window;
     /// 창을 숨긴 채 만들고 배치한다. `id`는 그 창의 닫기 입력에 붙는다.
-    fn open(&mut self, id: u64) -> Result<Self::Window>;
+    fn open(&mut self, id: u64, section: SettingsSection) -> Result<Self::Window>;
     fn alive(&mut self, window: &Self::Window) -> bool;
     /// The window vanished without a close input. Its imports end with it.
     fn gone(&mut self, id: u64);
@@ -1201,7 +1213,7 @@ trait SettingsHost {
     fn close(&mut self, window: Self::Window);
 }
 
-/// 설정 창 하나의 수명. 트레이 `설정`과 `toggle_settings`로 여는 길은 같은 [`SettingsDoor::open`]이다.
+/// 설정 창 하나의 수명. 트레이, `toggle_settings`, 재시작 모두 [`SettingsDoor::open`]으로 연다.
 struct SettingsDoor<W> {
     open: Option<(u64, W)>,
     last_id: u64,
@@ -1229,11 +1241,15 @@ impl<W> SettingsDoor<W> {
         self.open.is_some()
     }
 
-    /// 없으면 열고, 있으면 그 창을 다시 앞으로 올린다. 활성화 실패는 창을 보인 채 기록만 한다.
-    fn open(&mut self, host: &mut impl SettingsHost<Window = W>) -> Result<()> {
+    /// 없으면 지정 항목으로 열고, 있으면 그 창을 다시 앞으로 올린다. 활성화 실패는 기록만 한다.
+    fn open(
+        &mut self,
+        host: &mut impl SettingsHost<Window = W>,
+        section: SettingsSection,
+    ) -> Result<()> {
         if !self.is_open(host) {
             self.last_id += 1;
-            let window = host.open(self.last_id)?;
+            let window = host.open(self.last_id, section)?;
             self.open = Some((self.last_id, window));
         }
         let (_, window) = self.open.as_ref().expect("방금 연 설정 창");
@@ -1280,7 +1296,7 @@ fn settings_input<H: SettingsHost>(
                 door.close(host, None);
                 Ok(())
             }
-            ActionPhase::Press => door.open(host),
+            ActionPhase::Press => door.open(host, SettingsSection::Character),
             _ => Ok(()),
         }),
         MenuInput::SettingsClose(id) => {
@@ -1291,14 +1307,13 @@ fn settings_input<H: SettingsHost>(
     }
 }
 
-/// 창의 값 변경은 실행 중 값과 저장으로, 닫기는 조정 작업으로 보낸다.
+/// 창의 값 변경은 실행 중 값과 저장으로, 닫기와 재시작은 조정 작업으로 보낸다.
 fn settings_events(
     settings: Entity<UiSettings>,
     tx: async_channel::Sender<MenuInput>,
-    settings_file: PathBuf,
     id: u64,
 ) -> impl FnMut(Entity<SettingsWindow>, &SettingsEvent, &mut App) + 'static {
-    move |_, event, cx| match event {
+    move |view, event, cx| match event {
         SettingsEvent::Changed(ui) => {
             settings.update(cx, |settings, cx| settings.apply(ui.clone(), cx));
         }
@@ -1306,11 +1321,10 @@ fn settings_events(
             let _ = tx.try_send(MenuInput::SettingsClose(id));
         }
         SettingsEvent::ApplyRestart { section } => {
-            log::info!(
-                "설정 저장 완료: {} (다시 시작 요청: {})",
-                settings_file.display(),
-                section.token(),
-            );
+            let _ = tx.try_send(MenuInput::Restart {
+                view: view.downgrade(),
+                section: *section,
+            });
         }
     }
 }
@@ -1332,12 +1346,11 @@ struct OpenSettings {
     _events: [Subscription; 2],
 }
 
-/// 설정 창을 열 때 쓰는 앱 쪽 값. 실행 중 설정, 저장 파일, 닫기 입력을 받을 곳.
+/// 설정 창을 열 때 쓰는 앱 쪽 값. 실행 중 설정과 창의 입력을 받을 곳.
 struct SettingsWiring {
     model: Entity<SessionModel>,
     slots: Rc<RefCell<SlotOverlay>>,
     settings: Entity<UiSettings>,
-    settings_file: PathBuf,
     base: Settings,
     tx: async_channel::Sender<MenuInput>,
 }
@@ -1352,7 +1365,7 @@ struct NativeSettings<'a> {
 impl SettingsHost for NativeSettings<'_> {
     type Window = OpenSettings;
 
-    fn open(&mut self, id: u64) -> Result<OpenSettings> {
+    fn open(&mut self, id: u64, section: SettingsSection) -> Result<OpenSettings> {
         let (work, scale) = window::settings_work_area(self.game)?;
         let client = self.game.and_then(|hwnd| game::client_rect(hwnd).ok());
         let rect = settings_rect(client, work);
@@ -1365,7 +1378,7 @@ impl SettingsHost for NativeSettings<'_> {
                     wiring.model.clone(),
                     fonts,
                     wiring.base.clone(),
-                    SettingsSection::Character,
+                    section,
                     window,
                     cx,
                 )
@@ -1373,12 +1386,7 @@ impl SettingsHost for NativeSettings<'_> {
             let view = handle.update(cx, |_, _, cx| cx.entity())?;
             let events = cx.subscribe(
                 &view,
-                settings_events(
-                    wiring.settings.clone(),
-                    wiring.tx.clone(),
-                    wiring.settings_file.clone(),
-                    id,
-                ),
+                settings_events(wiring.settings.clone(), wiring.tx.clone(), id),
             );
             let character = view.read(cx).character.clone();
             let model = wiring.model.clone();
@@ -1860,14 +1868,164 @@ fn watch_pump(
     })
 }
 
+/// 조정 작업이 끝날 때만 넘기는 창·작업자·저장 작업의 소유권과 참조.
+struct Shutdown<'a> {
+    windows: Windows,
+    acquire_window: Option<AcquireWindow>,
+    gem_links_window: Option<GemLinksWindow>,
+    tree: TreeOverlay,
+    settings_door: SettingsDoor<OpenSettings>,
+    settings_wiring: &'a SettingsWiring,
+    watcher: Option<Watcher>,
+    watch_task: Option<Task<()>>,
+    copy_tx: Option<async_channel::Sender<CopyNoticeInput>>,
+    worker: Rc<PasteWorker>,
+    menu_state: MenuState,
+    paste_state: PasteState,
+    pending_calibration: Option<CalibrationCapture>,
+    calibration_context: Option<Result<CaptureContext, String>>,
+    calibrate: Entity<CalibrateView>,
+    capture_rx: Option<async_channel::Receiver<(u64, CaptureResult)>>,
+    attached: Option<Attached>,
+    calibration_save: Option<Task<()>>,
+    copy_task: Option<Task<()>>,
+    queue: &'a RefCell<Option<SaveQueue>>,
+    tracker: &'a RefCell<SaveTracker>,
+    app_state: RuntimeAppState,
+    home: &'a Path,
+    app_file: &'a Path,
+    done_rx: async_channel::Receiver<SaveDone>,
+}
+
+async fn graceful_quit(cx: &mut AsyncApp, shutdown: Shutdown<'_>) {
+    let Shutdown {
+        mut windows,
+        acquire_window,
+        gem_links_window,
+        mut tree,
+        mut settings_door,
+        settings_wiring,
+        watcher,
+        watch_task,
+        copy_tx,
+        worker,
+        mut menu_state,
+        mut paste_state,
+        mut pending_calibration,
+        mut calibration_context,
+        calibrate,
+        capture_rx,
+        attached,
+        calibration_save,
+        copy_task,
+        queue,
+        tracker,
+        mut app_state,
+        home,
+        app_file,
+        done_rx,
+    } = shutdown;
+    let model = &settings_wiring.model;
+    let slots = &settings_wiring.slots;
+    // 저장이 지연돼도 첫 await 전에 창과 입력·대기 요청부터 정리한다.
+    windows.hide();
+    if let Some(popup) = acquire_window {
+        popup.close(cx);
+    }
+    if let Some(popup) = gem_links_window {
+        popup.close(cx);
+    }
+    tree.close(cx, attached.as_ref().and_then(|a| a.hook.as_deref()));
+    windows.notices.close(cx);
+    let mut host = NativeSettings {
+        cx,
+        wiring: settings_wiring,
+        game: None,
+    };
+    settings_door.close(&mut host, None);
+    drop(watcher);
+    drop(watch_task);
+    if let Some(tx) = &copy_tx {
+        tx.close();
+    }
+    model.update(cx, |model, _| slots.borrow_mut().close(&mut model.session));
+    worker.set_foreground(false);
+    menu_state.invalidate(&mut paste_state);
+    reset_wheel(attached.as_ref().and_then(|a| a.hook.as_deref()));
+    pending_calibration.take();
+    calibration_context.take();
+    calibrate.update(cx, |view, cx| view.clear(cx));
+    drop(capture_rx);
+    if let Some(current) = attached {
+        current.stop(cx).await;
+    }
+    let worker = Rc::try_unwrap(worker)
+        .ok()
+        .expect("훅 펌프 종료 후 붙여넣기 작업자");
+    cx.background_executor()
+        .spawn(async move {
+            worker.stop();
+        })
+        .await;
+    if let Some(save) = calibration_save {
+        save.await;
+    }
+    if let Some(task) = copy_task {
+        task.await;
+    }
+    let saving = settings_wiring
+        .settings
+        .update(cx, |settings, _| settings.take_saving());
+    if let Some(save) = saving {
+        save.await;
+    }
+    let queue = queue.borrow_mut().take();
+    let app_generation = queue.as_ref().and_then(|queue| {
+        model.update(cx, |model, _| {
+            app_state.enqueue_shutdown(
+                &mut model.session,
+                home,
+                app_file,
+                queue,
+                &mut tracker.borrow_mut(),
+            )
+        })
+    });
+    cx.background_executor()
+        .spawn(async move {
+            if let Some(queue) = queue {
+                queue.shutdown();
+            }
+        })
+        .await;
+    while let Ok(done) = done_rx.try_recv() {
+        let current = if done.path == app_file {
+            app_generation == Some(done.generation)
+        } else {
+            model.read_with(cx, |model, _| {
+                tracker
+                    .borrow()
+                    .accepts(&done, |slot| model.session.slot_epoch(slot))
+            })
+        };
+        if current && let Err(error) = done.result {
+            log::error!("최종 저장 실패: {error}");
+        }
+    }
+    for hwnd in windows.hwnds {
+        window::forget(hwnd);
+    }
+    log::info!("graceful quit complete");
+    cx.update(|cx| cx.quit());
+}
+
 fn start(
     cx: &mut App,
     dirs: AppDirs,
     settings: Settings,
-    files: StartupFiles,
+    startup: Startup,
     mut app_state: RuntimeAppState,
     session: Session,
-    startup_notices: Vec<PublishedNotice>,
 ) -> Result<()> {
     let tray = Tray::create()?;
     let model = cx.new(|_| SessionModel {
@@ -2037,14 +2195,15 @@ fn start(
             let _ = slot_notices.try_send(PublishedNotice::capture(notice));
         }
     });
-    let StartupFiles {
+    let Startup {
         mut search,
         watch,
         copy_files,
-    } = files;
+        notices: startup_notices,
+        restart_section,
+    } = startup;
     let (copy_tx, copy_rx) = async_channel::unbounded();
-    let mut copy_task =
-        copy_files.map(|files| copy_notice_pump(cx, files, copy_rx, menu_tx.clone()));
+    let copy_task = copy_files.map(|files| copy_notice_pump(cx, files, copy_rx, menu_tx.clone()));
     let copy_tx = copy_task.as_ref().map(|_| copy_tx);
     if let Some(tx) = &copy_tx {
         // The first result populates the choices and remembers plain file diagnostics.
@@ -2059,7 +2218,7 @@ fn start(
         });
     });
     let template_store = Arc::new(TemplateStore::new(dirs.state.clone()));
-    let (mut watcher, mut watch_task) = match watch {
+    let (watcher, watch_task) = match watch {
         Some((watcher, rx)) => (
             Some(watcher),
             Some(watch_pump(
@@ -2079,7 +2238,6 @@ fn start(
         model: model.clone(),
         slots: slots.clone(),
         settings: cx.new(|_| UiSettings::new(settings.ui.clone(), dirs.settings_file.clone())),
-        settings_file: dirs.settings_file.clone(),
         base: settings.clone(),
         tx: menu_tx.clone(),
     };
@@ -2122,7 +2280,17 @@ fn start(
             windows.notices.publish(notice);
         }
         log::info!("startup ready; waiting for game");
-        loop {
+        if let Some(section) = restart_section {
+            let mut host = NativeSettings {
+                cx,
+                wiring: &settings_wiring,
+                game: None,
+            };
+            if let Err(error) = settings_door.open(&mut host, section) {
+                windows.notices.push(settings_open_failed(error));
+            }
+        }
+        'running: loop {
             let previous_select_size = windows.select_size;
             windows.select_size = {
                 let font_size = cx.update(|cx| cx.global::<theme::Theme>().font_size);
@@ -2151,7 +2319,6 @@ fn start(
                     });
                 }
             }
-            let mut quit = false;
             for command in tray.poll() {
                 match command {
                     TrayCommand::OpenSettings => {
@@ -2160,7 +2327,9 @@ fn start(
                             wiring: &settings_wiring,
                             game: attached.as_ref().map(|current| current.game.hwnd),
                         };
-                        if let Err(error) = settings_door.open(&mut host) {
+                        if let Err(error) =
+                            settings_door.open(&mut host, SettingsSection::Character)
+                        {
                             windows.notices.push(settings_open_failed(error));
                         }
                     }
@@ -2204,104 +2373,8 @@ fn start(
                         });
                         log::info!("log paused={paused}");
                     }
-                    TrayCommand::Quit => {
-                        quit = true;
-                        break;
-                    }
+                    TrayCommand::Quit => break 'running,
                 }
-            }
-            if quit {
-                // 저장이 지연돼도 첫 await 전에 창과 입력·대기 요청부터 정리한다.
-                windows.hide();
-                if let Some(popup) = acquire_window.take() {
-                    popup.close(cx);
-                }
-                if let Some(popup) = gem_links_window.take() {
-                    popup.close(cx);
-                }
-                tree.close(cx, attached.as_ref().and_then(|a| a.hook.as_deref()));
-                windows.notices.close(cx);
-                let mut host = NativeSettings {
-                    cx,
-                    wiring: &settings_wiring,
-                    game: None,
-                };
-                settings_door.close(&mut host, None);
-                drop(watcher.take());
-                drop(watch_task.take());
-                if let Some(tx) = &copy_tx {
-                    tx.close();
-                }
-                model.update(cx, |model, _| slots.borrow_mut().close(&mut model.session));
-                worker.set_foreground(false);
-                menu_state.invalidate(&mut paste_state);
-                reset_wheel(attached.as_ref().and_then(|a| a.hook.as_deref()));
-                pending_calibration.take();
-                calibration_context.take();
-                calibrate.update(cx, |view, cx| view.clear(cx));
-                capture_rx.take();
-                if let Some(current) = attached.take() {
-                    current.stop(cx).await;
-                }
-                let worker = Rc::try_unwrap(worker)
-                    .ok()
-                    .expect("훅 펌프 종료 후 붙여넣기 작업자");
-                cx.background_executor()
-                    .spawn(async move {
-                        worker.stop();
-                    })
-                    .await;
-                if let Some(save) = calibration_save.take() {
-                    save.await;
-                }
-                if let Some(task) = copy_task.take() {
-                    task.await;
-                }
-                let saving = settings_wiring
-                    .settings
-                    .update(cx, |settings, _| settings.take_saving());
-                if let Some(save) = saving {
-                    save.await;
-                }
-                let queue = queue.borrow_mut().take();
-                let app_generation = queue.as_ref().and_then(|queue| {
-                    model.update(cx, |model, _| {
-                        app_state.enqueue_shutdown(
-                            &mut model.session,
-                            &dirs.home,
-                            &app_file,
-                            queue,
-                            &mut tracker.borrow_mut(),
-                        )
-                    })
-                });
-                cx.background_executor()
-                    .spawn(async move {
-                        if let Some(queue) = queue {
-                            queue.shutdown();
-                        }
-                    })
-                    .await;
-                while let Ok(done) = done_rx.try_recv() {
-                    let current = if done.path == app_file {
-                        app_generation == Some(done.generation)
-                    } else {
-                        model.read_with(cx, |model, _| {
-                            tracker
-                                .borrow()
-                                .accepts(&done, |slot| model.session.slot_epoch(slot))
-                        })
-                    };
-                    if current && let Err(error) = done.result {
-                        log::error!("최종 저장 실패: {error}");
-                    }
-                }
-                for hwnd in windows.hwnds {
-                    window::forget(hwnd);
-                }
-                log::info!("graceful quit complete");
-                cx.update(|cx| cx.quit());
-                break;
             }
             while let Ok(done) = done_rx.try_recv() {
                 let current = if done.path == app_file {
@@ -2596,6 +2669,18 @@ fn start(
                 ) else {
                     break;
                 };
+                if let MenuInput::Restart { view, section } = event {
+                    match restart::spawn(section) {
+                        // Only this loop spawns a replacement. Leaving it before the
+                        // first await also prevents another spawn during shutdown.
+                        Ok(()) => break 'running,
+                        Err(error) => {
+                            log::warn!("저장 후 앱을 다시 시작하지 못했습니다: {error}");
+                            let _ = view.update(cx, |view, cx| view.restart_failed(cx));
+                        }
+                    }
+                    continue;
+                }
                 let mut host = NativeSettings {
                     cx,
                     wiring: &settings_wiring,
@@ -3737,6 +3822,37 @@ fn start(
                 Wake::Timer => {}
             }
         }
+        graceful_quit(
+            cx,
+            Shutdown {
+                windows,
+                acquire_window,
+                gem_links_window,
+                tree,
+                settings_door,
+                settings_wiring: &settings_wiring,
+                watcher,
+                watch_task,
+                copy_tx,
+                worker,
+                menu_state,
+                paste_state,
+                pending_calibration,
+                calibration_context,
+                calibrate,
+                capture_rx,
+                attached,
+                calibration_save,
+                copy_task,
+                queue: &queue,
+                tracker: &tracker,
+                app_state,
+                home: &dirs.home,
+                app_file: &app_file,
+                done_rx,
+            },
+        )
+        .await;
     })
     .detach();
     Ok(())
@@ -4074,7 +4190,7 @@ mod tests {
     impl SettingsHost for VanishedSettings {
         type Window = u64;
 
-        fn open(&mut self, id: u64) -> Result<u64> {
+        fn open(&mut self, id: u64, _: SettingsSection) -> Result<u64> {
             Ok(id)
         }
 
@@ -4404,8 +4520,8 @@ mod tests {
     impl SettingsHost for RecordingSettings {
         type Window = u64;
 
-        fn open(&mut self, id: u64) -> Result<u64> {
-            self.0.push(format!("open {id}"));
+        fn open(&mut self, id: u64, section: SettingsSection) -> Result<u64> {
+            self.0.push(format!("open {id} {}", section.token()));
             Ok(id)
         }
 
@@ -4425,6 +4541,14 @@ mod tests {
         fn close(&mut self, window: u64) {
             self.0.push(format!("close {window}"));
         }
+    }
+
+    #[test]
+    fn settings_door_passes_section_to_the_new_window() {
+        let mut door = SettingsDoor::default();
+        let mut host = RecordingSettings::default();
+        door.open(&mut host, SettingsSection::Advanced).unwrap();
+        assert_eq!(host.0, ["open 1 advanced", "show 1"]);
     }
 
     #[test]
@@ -4520,7 +4644,7 @@ mod tests {
         let _events = app.update(|cx| {
             cx.subscribe(
                 &view,
-                settings_events(ui_settings.clone(), menus.clone(), settings_file, 1),
+                settings_events(ui_settings.clone(), menus.clone(), 1),
             )
         });
         let window = VisualTestContext::from_window(*handle, &app).into_mut();
@@ -4534,7 +4658,7 @@ mod tests {
         hooks.try_send(HookEvent::Foreground(true)).unwrap();
         assert!(drain(&app, &mut host).is_empty());
         hooks.try_send(toggle(ActionPhase::Press)).unwrap();
-        assert_eq!(drain(&app, &mut host), ["open 1", "show 1"]);
+        assert_eq!(drain(&app, &mut host), ["open 1 character", "show 1"]);
         hooks.try_send(toggle(ActionPhase::Release)).unwrap();
         assert!(drain(&app, &mut host).is_empty());
 
@@ -4553,7 +4677,7 @@ mod tests {
         // Reopened, then closed again by the hook after the user returns to the game.
         hooks.try_send(HookEvent::Foreground(true)).unwrap();
         hooks.try_send(toggle(ActionPhase::Press)).unwrap();
-        assert_eq!(drain(&app, &mut host), ["open 2", "show 2"]);
+        assert_eq!(drain(&app, &mut host), ["open 2 character", "show 2"]);
         hooks.try_send(HookEvent::Foreground(false)).unwrap();
         hooks.try_send(HookEvent::Foreground(true)).unwrap();
         hooks.try_send(toggle(ActionPhase::Press)).unwrap();
@@ -4568,11 +4692,11 @@ mod tests {
             .unwrap();
         assert!(drain(&app, &mut host).is_empty());
         hooks.try_send(toggle(ActionPhase::Press)).unwrap();
-        assert_eq!(drain(&app, &mut host), ["open 3", "show 3"]);
+        assert_eq!(drain(&app, &mut host), ["open 3 character", "show 3"]);
         click("settings-close");
         assert!(drain(&app, &mut host).is_empty());
         // The tray entry uses the same open path and only raises the open window.
-        door.open(&mut host).unwrap();
+        door.open(&mut host, SettingsSection::Character).unwrap();
         assert_eq!(std::mem::take(&mut host.0), ["show 3"]);
         let _ = std::fs::remove_dir_all(dir);
     }
