@@ -27,7 +27,7 @@ use exile_core::{
     paths,
     pob::PobError,
     search_strings::SearchStrings,
-    settings::{DEFAULT_SETTINGS_TOML, Hotkey, Settings},
+    settings::{DEFAULT_SETTINGS_TOML, Settings},
     state::store::utc_civil,
     state::{AppState, GuideCopies, Loaded, SlotState, load_or_default, slot_path, to_json_bytes},
 };
@@ -69,7 +69,7 @@ use crate::{
     ui::gem_links::{GemLinksView, GemLinksWindow},
     ui::guide_select::{self, GuideSelect, GuideSelectEvent},
     ui::search_menu::{MENU_WIDTH, SearchMenu, SearchMenuEvent, rows_for, window_height},
-    ui::settings_window::{SettingsEvent, SettingsWindow, UiSettings},
+    ui::settings_window::{SettingsEvent, SettingsSection, SettingsWindow, UiSettings},
     ui::toast::{ChoiceClick, NoticeWindows, PublishedNotice},
     ui::tree_view::{TreeOverlay, TreeTarget},
     ui::{DebugPanel, DebugState, GuidePanel, SessionModel, theme},
@@ -1295,6 +1295,7 @@ fn settings_input<H: SettingsHost>(
 fn settings_events(
     settings: Entity<UiSettings>,
     tx: async_channel::Sender<MenuInput>,
+    settings_file: PathBuf,
     id: u64,
 ) -> impl FnMut(Entity<SettingsWindow>, &SettingsEvent, &mut App) + 'static {
     move |_, event, cx| match event {
@@ -1303,6 +1304,13 @@ fn settings_events(
         }
         SettingsEvent::Close => {
             let _ = tx.try_send(MenuInput::SettingsClose(id));
+        }
+        SettingsEvent::ApplyRestart { section } => {
+            log::info!(
+                "설정 저장 완료: {} (다시 시작 요청: {})",
+                settings_file.display(),
+                section.token(),
+            );
         }
     }
 }
@@ -1324,12 +1332,13 @@ struct OpenSettings {
     _events: [Subscription; 2],
 }
 
-/// 설정 창을 열 때 쓰는 앱 쪽 값. 실행 중 `[ui]`(저장 포함), 창의 자체 단축키, 닫기 입력을 받을 곳.
+/// 설정 창을 열 때 쓰는 앱 쪽 값. 실행 중 설정, 저장 파일, 닫기 입력을 받을 곳.
 struct SettingsWiring {
     model: Entity<SessionModel>,
     slots: Rc<RefCell<SlotOverlay>>,
     settings: Entity<UiSettings>,
-    hotkey: Option<Hotkey>,
+    settings_file: PathBuf,
+    base: Settings,
     tx: async_channel::Sender<MenuInput>,
 }
 
@@ -1355,7 +1364,8 @@ impl SettingsHost for NativeSettings<'_> {
                     wiring.settings.clone(),
                     wiring.model.clone(),
                     fonts,
-                    wiring.hotkey,
+                    wiring.base.clone(),
+                    SettingsSection::Character,
                     window,
                     cx,
                 )
@@ -1363,7 +1373,12 @@ impl SettingsHost for NativeSettings<'_> {
             let view = handle.update(cx, |_, _, cx| cx.entity())?;
             let events = cx.subscribe(
                 &view,
-                settings_events(wiring.settings.clone(), wiring.tx.clone(), id),
+                settings_events(
+                    wiring.settings.clone(),
+                    wiring.tx.clone(),
+                    wiring.settings_file.clone(),
+                    id,
+                ),
             );
             let character = view.read(cx).character.clone();
             let model = wiring.model.clone();
@@ -2064,7 +2079,8 @@ fn start(
         model: model.clone(),
         slots: slots.clone(),
         settings: cx.new(|_| UiSettings::new(settings.ui.clone(), dirs.settings_file.clone())),
-        hotkey: settings.hotkeys.toggle_settings,
+        settings_file: dirs.settings_file.clone(),
+        base: settings.clone(),
         tx: menu_tx.clone(),
     };
     cx.spawn(async move |cx| {
@@ -4483,8 +4499,10 @@ mod tests {
 
         // The window the door opens first (id 1); its close box and changes use the app's wiring.
         let dir = std::env::temp_dir().join(format!("settings-toggle-{}", std::process::id()));
-        let ui_settings = app.new(|_| UiSettings::new(Ui::default(), dir.join("settings.toml")));
-        let hotkey = Some(Hotkey::parse("F2").unwrap());
+        let settings_file = dir.join("settings.toml");
+        let ui_settings = app.new(|_| UiSettings::new(Ui::default(), settings_file.clone()));
+        let mut base = Settings::default();
+        base.hotkeys.toggle_settings = Some(exile_core::settings::Hotkey::parse("F2").unwrap());
         let model_for_window = ui_settings.clone();
         let session_for_window = model.clone();
         let handle = app.add_window(move |window, cx| {
@@ -4492,7 +4510,8 @@ mod tests {
                 model_for_window,
                 session_for_window,
                 vec!["Gulim".into()],
-                hotkey,
+                base,
+                SettingsSection::Character,
                 window,
                 cx,
             )
@@ -4501,7 +4520,7 @@ mod tests {
         let _events = app.update(|cx| {
             cx.subscribe(
                 &view,
-                settings_events(ui_settings.clone(), menus.clone(), 1),
+                settings_events(ui_settings.clone(), menus.clone(), settings_file, 1),
             )
         });
         let window = VisualTestContext::from_window(*handle, &app).into_mut();

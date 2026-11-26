@@ -1,14 +1,17 @@
 //! 일반 설정 창(설계 §5.7). 게임 중 오버레이가 아니라 활성화되어 키보드 포커스를 받는 일반 창이다.
-//! 왼쪽은 항목 목록, 오른쪽은 고른 항목의 내용이다. 이 창의 오류는 짧은 알림이 아니라 해당 항목 안의
-//! 오류색 한 줄로 보인다(게임이 전경이 아니라 짧은 알림이 보이지 않기 때문).
+//! 왼쪽은 항목 목록, 오른쪽은 고른 항목의 내용이다. 오류는 짧은 알림이 아니라 설정 칸이나
+//! 적용 띠에 보인다(게임이 전경이 아니라 짧은 알림이 보이지 않기 때문).
 //!
-//! 창은 값을 바꾸면 [`SettingsEvent::Changed`]를 보낼 뿐이다. 실행 중 적용과 `[ui]` 저장은
-//! 앱이 소유한 [`UiSettings`]가 맡는다. 창을 닫아도 진행 중인 저장은 이어진다.
+//! `[ui]`는 [`SettingsEvent::Changed`]로 즉시 적용하고 앱의 [`UiSettings`]에서 저장한다.
+//! `입력`·`고급`은 창에만 대기시키고 파일 저장에 성공해야 다시 시작을 요청한다.
 
-use std::path::PathBuf;
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex},
+};
 
 use exile_core::settings::{
-    GUIDE_FADE_SECONDS_RANGE, Hotkey, KeyName, Modifiers as HotkeyModifiers, Ui, save_ui,
+    GUIDE_FADE_SECONDS_RANGE, Hotkey, KeyName, Modifiers as HotkeyModifiers, Settings, Ui, save_ui,
 };
 use gpui::{
     AsyncApp, Context, Entity, EventEmitter, FocusHandle, Focusable as _, Keystroke, Modifiers,
@@ -19,10 +22,15 @@ use gpui::{
 use super::{
     SessionModel,
     character_settings::CharacterSettings,
-    hotkey_record::gpui_key_name,
+    hotkey_record::{RecordOutcome, gpui_key_name, record_key},
     text_input::{TextInput, TextInputEvent},
     theme::{self, ButtonKind, Theme},
 };
+
+#[path = "settings_edit.rs"]
+mod editing;
+
+use editing::SettingsEdits;
 
 /// 설계 §5.13의 오류 글자색. 설정 창 오류 줄도 같은 색을 쓴다.
 const ERROR_TEXT: u32 = 0xF2C2B8;
@@ -37,22 +45,43 @@ pub enum SettingsEvent {
     Changed(Ui),
     /// `✕`, 창의 자체 단축키, 창 닫기(Alt+F4)가 모두 이 하나로 온다.
     Close,
+    /// 대기 값을 저장했으므로 같은 항목을 열면서 다시 시작한다.
+    ApplyRestart { section: SettingsSection },
 }
 
-/// 왼쪽 항목 목록. 이 순서대로 보인다. Phase 6과 이후 작업이 항목을 더한다.
+/// 설정 창 왼쪽 항목 목록.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SettingsSection {
     Character,
     Display,
+    Input,
+    Advanced,
 }
 
 impl SettingsSection {
-    const ALL: [SettingsSection; 2] = [Self::Character, Self::Display];
+    const ALL: [Self; 4] = [Self::Character, Self::Display, Self::Input, Self::Advanced];
+
+    pub fn token(self) -> &'static str {
+        match self {
+            Self::Character => "character",
+            Self::Display => "display",
+            Self::Input => "input",
+            Self::Advanced => "advanced",
+        }
+    }
+
+    pub fn from_token(token: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|section| section.token() == token)
+    }
 
     fn label(self) -> &'static str {
         match self {
-            SettingsSection::Character => "캐릭터",
-            SettingsSection::Display => "화면",
+            Self::Character => "캐릭터",
+            Self::Display => "화면",
+            Self::Input => "입력",
+            Self::Advanced => "고급",
         }
     }
 }
@@ -68,6 +97,8 @@ fn font_family_installed(name: &str) -> bool {
 pub struct UiSettings {
     ui: Ui,
     path: PathBuf,
+    // `[ui]`와 다시 시작용 저장은 같은 파일의 읽기-변경-교체를 겹치지 않는다.
+    file_write: Arc<Mutex<()>>,
     queue: SaveState,
     saving: Option<Task<()>>,
 }
@@ -112,6 +143,7 @@ impl UiSettings {
         Self {
             ui,
             path,
+            file_write: Arc::default(),
             queue: SaveState::default(),
             saving: None,
         }
@@ -156,14 +188,17 @@ impl UiSettings {
                 settings
                     .queue
                     .take_next()
-                    .map(|ui| (ui, settings.path.clone()))
+                    .map(|ui| (ui, settings.path.clone(), settings.file_write.clone()))
             });
-            let Ok(Some((ui, path))) = job else {
+            let Ok(Some((ui, path, file_write))) = job else {
                 return;
             };
             let result = cx
                 .background_executor()
-                .spawn(async move { save_ui(&path, &ui).map_err(|error| error.to_string()) })
+                .spawn(async move {
+                    let _write = file_write.lock().expect("설정 파일 저장 잠금");
+                    save_ui(&path, &ui).map_err(|error| error.to_string())
+                })
                 .await;
             if let Err(error) = &result {
                 log::warn!("[ui] 저장 실패: {error}");
@@ -254,7 +289,8 @@ pub struct SettingsWindow {
     capslock: bool,
     section: SettingsSection,
     font_list: UniformListScrollHandle,
-    _subscriptions: [Subscription; 2],
+    edits: SettingsEdits,
+    _subscriptions: [Subscription; 4],
 }
 
 impl EventEmitter<SettingsEvent> for SettingsWindow {}
@@ -266,18 +302,31 @@ impl SettingsWindow {
         settings: Entity<UiSettings>,
         model: Entity<SessionModel>,
         fonts: Vec<String>,
-        hotkey: Option<Hotkey>,
+        base: Settings,
+        section: SettingsSection,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let ui = settings.read(cx).ui().clone();
         let character = cx.new(|cx| CharacterSettings::new(model, window, cx));
         let input = cx.new(|cx| TextInput::new(ui.font_family.clone(), cx));
+        let hotkey = base.hotkeys.toggle_settings;
+        let edits = SettingsEdits::new(base, cx);
         let subscriptions = [
             cx.subscribe(&input, |this, _, event: &TextInputEvent, cx| match event {
                 TextInputEvent::Submit => this.apply_typed(cx),
             }),
+            cx.observe(&input, |this, _, cx| {
+                if this.edits.show_band() {
+                    cx.notify();
+                }
+            }),
             cx.observe(&settings, |_, _, cx| cx.notify()),
+            cx.observe_window_activation(window, |this, window, cx| {
+                if !window.is_window_active() && this.edits.cancel_recording() {
+                    cx.notify();
+                }
+            }),
         ];
         let mut fonts: Vec<SharedString> = fonts.into_iter().map(SharedString::from).collect();
         fonts.sort_unstable();
@@ -290,7 +339,11 @@ impl SettingsWindow {
         });
         // 설정 창 안의 포커스만 정한다. 창의 활성화는 platform이 한다.
         let focus_handle = cx.focus_handle();
-        window.focus(&focus_handle, cx);
+        if section == SettingsSection::Display {
+            window.focus(&input.read(cx).focus_handle(cx), cx);
+        } else {
+            window.focus(&focus_handle, cx);
+        }
         Self {
             focus_handle,
             character,
@@ -301,8 +354,9 @@ impl SettingsWindow {
             font_error: false,
             hotkey,
             capslock: window.capslock().on,
-            section: SettingsSection::Character,
+            section,
             font_list: UniformListScrollHandle::new(),
+            edits,
             _subscriptions: subscriptions,
         }
     }
@@ -416,9 +470,31 @@ impl SettingsWindow {
         }
     }
 
-    fn close_on_hotkey(&mut self, key: LocalKey<'_>, window: &Window, cx: &mut Context<Self>) {
+    fn handle_key(&mut self, key: LocalKey<'_>, window: &Window, cx: &mut Context<Self>) {
         let mapper = cx.keyboard_mapper().clone();
         let shifted = move |keystroke| mapper.map_key_equivalent(keystroke, false).inner().clone();
+        if let Some(field) = self.edits.recording_key() {
+            // KeyDown 전파를 멈춰야 WM_SYSKEYDOWN이 시스템 메뉴나 창 닫기로 가지 않는다.
+            cx.stop_propagation();
+            // 재활성화 전에 들어오는 합성 CapsLock 변화는 기록하지 않는다.
+            if matches!(key, LocalKey::Capslock { .. }) && !window.is_window_active() {
+                return;
+            }
+            match record_key(
+                key,
+                &shifted,
+                field == exile_core::settings::SettingKey::GamePassiveTree,
+            ) {
+                RecordOutcome::Pending => return,
+                RecordOutcome::Unsupported => self.edits.unsupported_key(),
+                RecordOutcome::Cancel => {
+                    self.edits.cancel_recording();
+                }
+                RecordOutcome::Recorded(hotkey) => self.edits.recorded(field, hotkey),
+            }
+            cx.notify();
+            return;
+        }
         if closes_settings(
             self.hotkey.as_ref(),
             window.is_window_active(),
@@ -637,6 +713,8 @@ impl Render for SettingsWindow {
                 .min_h_0()
                 .child(self.character.clone()),
             SettingsSection::Display => self.display_section(scale, cx),
+            SettingsSection::Input => self.input_section(scale, cx),
+            SettingsSection::Advanced => self.advanced_section(scale, cx),
         };
         let theme = cx.global::<Theme>();
         let mut nav = theme::padded(div(), theme, scale)
@@ -656,11 +734,14 @@ impl Render for SettingsWindow {
                     .on_click(cx.listener(move |this, _, window, cx| {
                         if this.section != section {
                             this.character.update(cx, |view, _| view.reset());
+                            this.edits.cancel_recording();
                             match section {
                                 SettingsSection::Display => {
                                     window.focus(&this.input.read(cx).focus_handle(cx), cx)
                                 }
-                                SettingsSection::Character => window.focus(&this.focus_handle, cx),
+                                SettingsSection::Character
+                                | SettingsSection::Input
+                                | SettingsSection::Advanced => window.focus(&this.focus_handle, cx),
                             }
                         }
                         this.section = section;
@@ -671,11 +752,11 @@ impl Render for SettingsWindow {
         }
         theme::panel_frame(theme, scale)
             .size_full()
-            .flex_row()
+            .flex_col()
             .gap_0()
             .track_focus(&self.focus_handle)
             .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-                this.close_on_hotkey(
+                this.handle_key(
                     LocalKey::Down {
                         keystroke: &event.keystroke,
                         is_held: event.is_held,
@@ -687,11 +768,20 @@ impl Render for SettingsWindow {
             .on_modifiers_changed(
                 cx.listener(|this, event: &ModifiersChangedEvent, window, cx| {
                     let was_on = std::mem::replace(&mut this.capslock, event.capslock.on);
-                    this.close_on_hotkey(LocalKey::Capslock { was_on, event }, window, cx);
+                    this.handle_key(LocalKey::Capslock { was_on, event }, window, cx);
                 }),
             )
-            .child(nav)
-            .child(theme::padded(content, theme, scale))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .child(nav)
+                    .child(theme::padded(content, theme, scale)),
+            )
+            .when(self.edits.show_band(), |frame| {
+                frame.child(self.apply_band(scale, cx))
+            })
             .child(
                 theme::close_button(theme, scale)
                     .debug_selector(|| "settings-close".into())

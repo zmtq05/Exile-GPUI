@@ -1,4 +1,4 @@
-//! 일반 설정 창의 `화면` 항목, `[ui]` 즉시 적용·저장, 자체 단축키 닫기와 기본 자리.
+//! 일반 설정 창의 항목 전환, 즉시 적용, 키 기록, 다시 시작용 저장.
 
 use std::{
     cell::RefCell,
@@ -11,7 +11,8 @@ use exile_app::{
     overlay::settings_rect,
     ui::{
         settings_window::{
-            LocalKey, SaveState, SettingsEvent, SettingsWindow, UiSettings, closes_settings,
+            LocalKey, SaveState, SettingsEvent, SettingsSection, SettingsWindow, UiSettings,
+            closes_settings,
         },
         text_input::TextInput,
         theme::Theme,
@@ -72,6 +73,20 @@ fn open_with(settings: UiSettings, hotkey: Option<Hotkey>) -> Opened {
 }
 
 fn open_on_character(settings: UiSettings, hotkey: Option<Hotkey>) -> Opened {
+    open_configured(
+        settings,
+        Settings {
+            hotkeys: exile_core::settings::Hotkeys {
+                toggle_settings: hotkey,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+        SettingsSection::Character,
+    )
+}
+
+fn open_configured(settings: UiSettings, base: Settings, section: SettingsSection) -> Opened {
     let mut app = TestAppContext::single();
     app.update(|cx| {
         cx.set_global(Theme {
@@ -97,7 +112,7 @@ fn open_on_character(settings: UiSettings, hotkey: Option<Hotkey>) -> Opened {
         force_redraw: false,
     });
     let handle = app.add_window(move |window, cx| {
-        SettingsWindow::new(model, session, fonts, hotkey, window, cx)
+        SettingsWindow::new(model, session, fonts, base, section, window, cx)
     });
     let view = handle.root(&mut app).unwrap();
     let cx = VisualTestContext::from_window(*handle, &app).into_mut();
@@ -152,7 +167,7 @@ impl Opened {
             .iter()
             .filter_map(|event| match event {
                 SettingsEvent::Changed(ui) => Some(ui.clone()),
-                SettingsEvent::Close => None,
+                SettingsEvent::Close | SettingsEvent::ApplyRestart { .. } => None,
             })
             .collect()
     }
@@ -515,4 +530,279 @@ fn a_family_the_system_knows_under_another_language_name_is_installed() {
         [ui("Malgun Gothic", 14), ui("맑은 고딕", 14)]
     );
     assert!(!opened.shows("settings-font-error"));
+}
+
+fn open_pending(source: &str) -> (Opened, TempDir, PathBuf) {
+    open_pending_on(source, SettingsSection::Character)
+}
+
+fn open_pending_on(source: &str, section: SettingsSection) -> (Opened, TempDir, PathBuf) {
+    let dir = TempDir::new();
+    let path = dir.0.join("settings.toml");
+    std::fs::write(&path, source).unwrap();
+    (reopen_pending(&path, section), dir, path)
+}
+
+fn reopen_pending(path: &std::path::Path, section: SettingsSection) -> Opened {
+    let base = Settings::parse(path, &std::fs::read_to_string(path).unwrap()).unwrap();
+    open_configured(
+        UiSettings::new(base.ui.clone(), path.to_owned()),
+        base,
+        section,
+    )
+}
+
+fn record(opened: &mut Opened, field: &'static str, stroke: &str) {
+    opened.click(field);
+    assert!(opened.shows("settings-recording"));
+    opened.cx.simulate_keystrokes(stroke);
+}
+
+fn assert_recording_consumes(opened: &mut Opened, stroke: &'static str, is_held: bool) {
+    let propagate = opened.cx.update(|window, cx| {
+        window
+            .dispatch_event(
+                gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
+                    keystroke: key(stroke),
+                    is_held,
+                    prefer_character_input: false,
+                }),
+                cx,
+            )
+            .propagate
+    });
+    opened.cx.run_until_parked();
+    assert!(
+        !propagate,
+        "{stroke} must not reach the Windows default key handler"
+    );
+}
+
+#[test]
+fn sections_are_character_display_input_advanced() {
+    let (opened, _dir, _) = open_pending(DEFAULT_SETTINGS_TOML);
+    let positions = [
+        "settings-section-캐릭터",
+        "settings-section-화면",
+        "settings-section-입력",
+        "settings-section-고급",
+    ]
+    .map(|section| opened.cx.debug_bounds(section).unwrap().top());
+    assert!(positions.windows(2).all(|pair| pair[0] < pair[1]));
+    for (section, token) in [
+        (SettingsSection::Character, "character"),
+        (SettingsSection::Display, "display"),
+        (SettingsSection::Input, "input"),
+        (SettingsSection::Advanced, "advanced"),
+    ] {
+        assert_eq!(section.token(), token);
+        assert_eq!(SettingsSection::from_token(token), Some(section));
+    }
+    assert_eq!(SettingsSection::from_token("unknown"), None);
+}
+
+#[test]
+fn clicking_a_key_field_records_next_key_and_shows_apply_band() {
+    let (mut opened, _dir, _) = open_pending(DEFAULT_SETTINGS_TOML);
+    opened.click("settings-section-입력");
+    record(&mut opened, "settings-guide_next", "f6");
+    assert!(opened.shows("settings-guide_next-value:F6"));
+    assert!(opened.shows("settings-change-count:변경 1개"));
+    opened.click("settings-section-고급");
+    assert!(opened.shows("settings-change-count:변경 1개"));
+    opened.click("settings-section-입력");
+    assert!(opened.shows("settings-guide_next-value:F6"));
+}
+
+#[test]
+fn escape_cancels_recording_keeps_value() {
+    let (mut opened, _dir, _) = open_pending(DEFAULT_SETTINGS_TOML);
+    opened.click("settings-section-입력");
+    opened.click("settings-guide_next");
+    assert!(opened.shows("settings-recording"));
+    assert_recording_consumes(&mut opened, "escape", false);
+    assert!(!opened.shows("settings-recording"));
+    assert!(opened.shows("settings-guide_next-value:F4"));
+    assert!(!opened.shows("settings-apply-band"));
+}
+
+#[test]
+fn game_passive_tree_records_escape() {
+    let (mut opened, _dir, _) = open_pending(DEFAULT_SETTINGS_TOML);
+    opened.click("settings-section-입력");
+    record(&mut opened, "settings-game_passive_tree", "escape");
+    assert!(!opened.shows("settings-recording"));
+    assert!(opened.shows("settings-game_passive_tree-value:Esc"));
+}
+
+#[test]
+fn clicking_outside_cancels_recording() {
+    let (mut opened, _dir, _) = open_pending(DEFAULT_SETTINGS_TOML);
+    opened.click("settings-section-입력");
+    opened.click("settings-guide_next");
+    assert!(opened.shows("settings-recording"));
+    opened.click("settings-section-입력");
+    assert!(!opened.shows("settings-recording"));
+    opened.cx.simulate_keystrokes("f6");
+    assert!(opened.shows("settings-guide_next-value:F4"));
+    assert!(!opened.shows("settings-apply-band"));
+}
+
+#[test]
+fn recording_suppresses_settings_close_hotkey() {
+    let (mut opened, _dir, _) = open_pending("[hotkeys]\ntoggle_settings = \"F10\"\n");
+    opened.click("settings-section-입력");
+    opened.click("settings-guide_next");
+    assert!(opened.shows("settings-recording"));
+    assert_recording_consumes(&mut opened, "f10", true);
+    assert!(opened.shows("settings-recording"));
+    assert_recording_consumes(&mut opened, "up", false);
+    assert!(opened.shows("settings-unsupported-key"));
+    assert!(opened.shows("settings-recording"));
+    assert_recording_consumes(&mut opened, "f10", false);
+    assert!(opened.events.borrow().is_empty());
+    assert!(opened.shows("settings-guide_next-value:F10"));
+    assert!(opened.shows("settings-guide_next-error:설정 창과(와) 같은 키입니다"));
+}
+
+#[test]
+fn conflict_disables_apply() {
+    let (mut opened, _dir, path) = open_pending(DEFAULT_SETTINGS_TOML);
+    opened.click("settings-section-입력");
+    record(&mut opened, "settings-omni", "q");
+    assert!(opened.shows("settings-omni-error:트리 도식의 Q과(와) 같은 키입니다"));
+    assert!(opened.shows("settings-apply-disabled"));
+    opened.click("settings-apply-disabled");
+    assert!(opened.events.borrow().is_empty());
+    assert_eq!(
+        std::fs::read_to_string(path).unwrap(),
+        DEFAULT_SETTINGS_TOML
+    );
+}
+
+#[test]
+fn clear_sets_optional_hotkey_to_none() {
+    let (mut opened, _dir, _) = open_pending("[hotkeys]\nuniversal = \"F8\"\n");
+    opened.click("settings-section-입력");
+    assert!(opened.shows("settings-universal-value:F8"));
+    opened.click("settings-universal-clear");
+    assert!(opened.shows("settings-universal-value:(없음)"));
+    assert!(opened.shows("settings-change-count:변경 1개"));
+    assert!(!opened.shows("settings-guide_next-clear"));
+}
+
+#[test]
+fn timing_steps_by_ten_and_stops_at_range_end() {
+    let (mut opened, _dir, _) = open_pending("[timing]\ncopy_wait_ms = 0\n");
+    opened.click("settings-section-입력");
+    opened.click("settings-omni_long_press_ms-plus");
+    assert!(opened.shows("settings-omni_long_press_ms-value:210"));
+    assert!(opened.shows("settings-copy_wait_ms-minus-disabled"));
+    opened.click("settings-copy_wait_ms-minus-disabled");
+    assert!(opened.shows("settings-copy_wait_ms-value:0"));
+    assert!(opened.shows("settings-change-count:변경 1개"));
+}
+
+#[test]
+fn revert_restores_base() {
+    let (mut opened, _dir, _) = open_pending(DEFAULT_SETTINGS_TOML);
+    opened.click("settings-section-입력");
+    record(&mut opened, "settings-omni", "q");
+    opened.click("settings-revert");
+    assert!(opened.shows("settings-omni-value:CapsLock"));
+    assert!(!opened.shows("settings-omni-error:트리 도식의 Q과(와) 같은 키입니다"));
+    assert!(!opened.shows("settings-apply-band"));
+}
+
+#[test]
+fn apply_writes_only_changed_keys_and_emits_restart() {
+    let source = "# 설정 보존\n[timing]\ncopy_wait_ms = 100 # 대기\npaste_delay_ms = 100\n";
+    let (mut opened, _dir, path) = open_pending(source);
+    opened.click("settings-section-입력");
+    opened.click("settings-copy_wait_ms-plus");
+    assert!(opened.events.borrow().is_empty());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
+    opened.click("settings-apply");
+    opened.cx.run_until_parked();
+    assert_eq!(
+        std::fs::read_to_string(path).unwrap(),
+        "# 설정 보존\n[timing]\ncopy_wait_ms = 110 # 대기\npaste_delay_ms = 100\n"
+    );
+    assert_eq!(
+        opened.events.borrow().as_slice(),
+        [SettingsEvent::ApplyRestart {
+            section: SettingsSection::Input
+        }]
+    );
+}
+
+#[test]
+fn apply_failure_shows_error_in_band_and_no_event() {
+    let (mut opened, _dir, path) = open_pending(DEFAULT_SETTINGS_TOML);
+    opened.click("settings-section-입력");
+    opened.click("settings-copy_wait_ms-plus");
+    std::fs::write(&path, "[broken").unwrap();
+    opened.click("settings-apply");
+    opened.cx.run_until_parked();
+    assert!(opened.shows("settings-apply-band"));
+    assert!(opened.shows("settings-apply-error"));
+    assert!(opened.view.read_with(opened.cx, |view, _| {
+        view.apply_save_error()
+            .unwrap()
+            .starts_with("설정 파일을 해석하지 못했습니다 (")
+    }));
+    assert!(opened.events.borrow().is_empty());
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "[broken");
+}
+
+#[test]
+fn closing_discards_pending() {
+    let (mut opened, _dir, path) = open_pending(DEFAULT_SETTINGS_TOML);
+    opened.click("settings-section-입력");
+    record(&mut opened, "settings-guide_next", "f6");
+    opened.click("settings-close");
+    assert_eq!(opened.events.borrow().as_slice(), [SettingsEvent::Close]);
+    opened.cx.update(|window, _| window.remove_window());
+    let mut reopened = reopen_pending(&path, SettingsSection::Character);
+    reopened.click("settings-section-입력");
+    assert!(reopened.shows("settings-guide_next-value:F4"));
+    assert!(!reopened.shows("settings-apply-band"));
+}
+
+#[test]
+fn advanced_path_input_accepts_composition() {
+    let (mut opened, _dir, path) =
+        open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Advanced);
+    opened.click("settings-lookahead_steps-plus");
+    assert!(!opened.shows("settings-apply-disabled"));
+    opened.click("settings-log_file");
+    let input = opened.view.read_with(opened.cx, |view, _| {
+        view.edit_input(exile_core::settings::SettingKey::LogFile)
+            .unwrap()
+            .clone()
+    });
+    input.update_in(opened.cx, |input, window, cx| {
+        input.replace_and_mark_text_in_range(None, "ㄱ", None, window, cx);
+    });
+    opened.cx.run_until_parked();
+    assert!(input.read_with(opened.cx, |input, _| input.is_composing()));
+    assert!(opened.shows("settings-apply-disabled"));
+    opened.click("settings-apply-disabled");
+    assert!(opened.events.borrow().is_empty());
+    assert_eq!(
+        std::fs::read_to_string(path).unwrap(),
+        DEFAULT_SETTINGS_TOML
+    );
+
+    input.update_in(opened.cx, |input, window, cx| {
+        input.replace_text_in_range(None, "게임.log", window, cx);
+    });
+    opened.cx.run_until_parked();
+    assert_eq!(
+        input.read_with(opened.cx, |input, _| input.text().to_owned()),
+        "게임.log"
+    );
+    assert!(opened.shows("settings-log_file-warning"));
+    assert!(!opened.shows("settings-apply-disabled"));
+    assert!(opened.shows("settings-change-count:변경 2개"));
 }
