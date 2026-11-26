@@ -871,12 +871,14 @@ Phase 4 표의 필수 7단계 통과 기록(소유자 보고, 2026-11-20)은 그
 
 ### Phase 6 자동 검사
 
-| 검사 커밋 | 명령 | 종료 코드 | 실패 시험 |
+아래 SHA는 최종 리뷰 수정 구현 커밋이다. 이 커밋 위의 변경은 이 표를 채운 문서 커밋뿐이다. 2026-11-26 에이전트가 실행했다. 실행할 때의 커밋은 `f5d3cf9`였고, 커밋 메시지만 한국어로 바꾸어 아래 SHA가 되었다. 두 커밋의 파일 트리는 같다. `cargo test --workspace`는 1191개 통과, 0개 실패, 12개 무시다.
+
+| 검사 대상 커밋 | 명령 | 종료 코드 | 실패 시험 |
 | --- | --- | --- | --- |
-| [미검증] | `cargo build --workspace` | [미검증] | [미검증] |
-| [미검증] | `cargo test --workspace` | [미검증] | [미검증] |
-| [미검증] | `cargo clippy --workspace --all-targets -- -D warnings` | [미검증] | [미검증] |
-| [미검증] | `cargo fmt --all --check` | [미검증] | [미검증] |
+| `45f4c0bc68758d6aaa91f31e7f2ef726311291c9` | `cargo build --workspace` | 0 | — |
+| `45f4c0bc68758d6aaa91f31e7f2ef726311291c9` | `cargo test --workspace` | 0 | 없음 |
+| `45f4c0bc68758d6aaa91f31e7f2ef726311291c9` | `cargo clippy --workspace --all-targets -- -D warnings` | 0 | — |
+| `45f4c0bc68758d6aaa91f31e7f2ef726311291c9` | `cargo fmt --all --check` | 0 | — |
 
 ### 소유자 게임 점검
 
