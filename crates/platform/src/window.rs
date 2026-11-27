@@ -337,16 +337,16 @@ pub fn settings_work_area(near: Option<Hwnd>) -> windows::core::Result<(Physical
     ))
 }
 
-/// 일반 설정 창을 보이고 전경으로 올린다. 앱이 창을 활성화하는 곳은 여기 하나다(설계 §5.7 정책 예외).
+/// 설정 창을 보이고 전경으로 올린다. 앱이 창을 활성화하는 곳은 여기 하나다(설계 §5.7 정책 예외).
 ///
-/// 설정 창은 처음부터 비활성 스타일 없이 만든 일반 창(작업 표시줄 아이콘이 있는 `WS_EX_APPWINDOW`)이라
-/// [`adopt`]하지 않는다. DWM 테두리·둥근 모서리만 끄고, 최소화되어 있으면 되돌려 보인다.
+/// 설정 창은 작업 표시줄 단추가 없는 맨 위 고정 툴 창(`WS_EX_TOOLWINDOW | WS_EX_TOPMOST`)이지만 비활성 스타일
+/// 없이 만들어 [`adopt`]하지 않는다. DWM 테두리·둥근 모서리만 끄고, 최소화되어 있으면 되돌려 보인다.
 ///
 /// Windows는 전경 잠금 때문에 `SetForegroundWindow`를 거부할 수 있다. 호출 프로세스가 전경 프로세스이거나
 /// 마지막 입력을 받았을 때 등만 허용한다(Microsoft `SetForegroundWindow` 문서). 거부되면 창은 보이지만
-/// 활성화되지 않고(Windows가 작업 표시줄 단추를 깜박인다) `E_ACCESSDENIED`를 돌려준다. 합성 입력(`Alt`)이나
-/// 다른 스레드에 입력을 붙이는 방법(`AttachThreadInput`)으로 잠금을 우회하지 않는다. 게임 키 입력과
-/// 섞이거나 게임 스레드와 입력 상태를 나누게 되기 때문이다.
+/// 활성화되지 않고 `E_ACCESSDENIED`를 돌려준다. 맨 위 고정이라 맨 위 고정이 아닌 게임 창보다는 위에 놓인다.
+/// 합성 입력(`Alt`)이나 다른 스레드에 입력을 붙이는 방법(`AttachThreadInput`)으로 잠금을 우회하지 않는다.
+/// 게임 키 입력과 섞이거나 게임 스레드와 입력 상태를 나누게 되기 때문이다.
 pub fn show_settings_window(hwnd: Hwnd) -> windows::core::Result<()> {
     let h = to_hwnd(hwnd);
     square_frame(h);

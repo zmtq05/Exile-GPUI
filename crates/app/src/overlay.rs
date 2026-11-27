@@ -176,9 +176,10 @@ pub(crate) fn open_hidden_overlay<V: 'static + Render>(
     open_hidden(cx, options, build)
 }
 
-/// 일반 설정 창을 숨긴 채 연다(`WindowKind::Normal`: 작업 표시줄 아이콘, 비활성·툴창 스타일 없음).
-/// 호출자가 App 대여 밖에서 `rect`로 배치한 뒤 `window::show_settings_window`로 보이고 활성화한다.
-/// 제목 표시줄은 앱이 그리고(`설정` 제목 줄), 창 제목은 작업 표시줄에 보인다.
+/// 설정 창을 숨긴 채 연다. `WindowKind::PopUp`(`WS_EX_TOOLWINDOW | WS_EX_TOPMOST`)이라 작업 표시줄 단추가 없고
+/// 맨 위에 고정된다(Exile-UI의 `+ToolWindow +AlwaysOnTop`과 같은 조합). 오버레이와 달리 `adopt`하지 않으므로
+/// 활성화를 막는 스타일이 없다. 호출자가 App 대여 밖에서 `rect`로 배치한 뒤 `window::show_settings_window`로
+/// 보이고 활성화한다. 제목 표시줄은 앱이 그린다(`설정` 제목 줄).
 pub(crate) fn open_settings_window<V: 'static + Render>(
     cx: &mut App,
     rect: PhysicalRect,
@@ -186,7 +187,7 @@ pub(crate) fn open_settings_window<V: 'static + Render>(
     build: impl FnOnce(&mut Window, &mut Context<V>) -> V,
 ) -> Result<(WindowHandle<V>, Hwnd)> {
     let options = WindowOptions {
-        kind: WindowKind::Normal,
+        kind: WindowKind::PopUp,
         titlebar: Some(TitlebarOptions {
             title: Some("설정".into()),
             appears_transparent: true,
