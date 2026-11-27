@@ -216,8 +216,9 @@ impl CharacterSettings {
         let theme = cx.global::<Theme>();
         let number = row.number;
         let can_delete = row.can_delete();
-        let pick = theme::selectable(number == active, theme, scale)
-            .when(row.occupied, |item| theme::settings_hover(item, scale))
+        let selected = number == active;
+        let pick = theme::selectable(selected, theme, scale)
+            .when(row.occupied, |item| theme::settings_hover(item, selected))
             .flex_1()
             .child(format!("{number} · {}", row.label));
         let row = div().flex().items_center().child(Self::action(
@@ -242,7 +243,7 @@ impl CharacterSettings {
         let bounds = self.bounds.clone();
         let delete = theme::settings_hover(
             theme::selectable(false, theme, scale).border_color(theme::BUTTON_BORDER),
-            scale,
+            false,
         );
         row.child(
             div()
@@ -321,6 +322,10 @@ fn checkbox(label: impl gpui::IntoElement, checked: bool, theme: &Theme, scale: 
         .flex()
         .items_center()
         .gap(theme.px(4., scale))
+        .px(theme.px(6., scale))
+        .py(theme.px(2., scale))
+        .border(theme::px(theme::BORDER_WIDTH, scale))
+        .border_color(gpui::transparent_black())
         .child(theme::checkbox(checked, theme, scale))
         .child(label)
 }
@@ -352,8 +357,8 @@ impl Render for CharacterSettings {
         let writable = rows[usize::from(active - 1)].writable;
         let state = session.active_state();
         let draft = self.draft.unwrap_or(state.conditions);
-        let stage = |id: &'static str, item: Div, conditions| {
-            item.when(writable, |item| theme::settings_hover(item, scale))
+        let stage = |id: &'static str, item: Div, selected, conditions| {
+            item.when(writable, |item| theme::settings_hover(item, selected))
                 .id(id)
                 .when(writable, |item| {
                     item.on_click(cx.listener(move |view, _, _, cx| {
@@ -434,9 +439,11 @@ impl Render for CharacterSettings {
                     ]
                     .into_iter()
                     .map(|(bandit, label)| {
+                        let selected = bandit == draft.bandit;
                         stage(
                             label,
-                            theme::selectable(bandit == draft.bandit, theme, scale).child(label),
+                            theme::selectable(selected, theme, scale).child(label),
+                            selected,
                             Conditions { bandit, ..draft },
                         )
                     }),
@@ -447,6 +454,7 @@ impl Render for CharacterSettings {
                     .child(stage(
                         "league-start",
                         checkbox("리그 시작", draft.league_start, theme, scale),
+                        false,
                         Conditions {
                             league_start: !draft.league_start,
                             ..draft
@@ -455,6 +463,7 @@ impl Render for CharacterSettings {
                     .child(stage(
                         "library",
                         checkbox("도서관", draft.library, theme, scale),
+                        false,
                         Conditions {
                             library: !draft.library,
                             ..draft
@@ -513,7 +522,7 @@ impl Render for CharacterSettings {
                         theme,
                         scale,
                     )
-                    .when(sets_enabled, |item| theme::settings_hover(item, scale));
+                    .when(sets_enabled, |item| theme::settings_hover(item, false));
                     Self::action(
                         item,
                         CharacterEvent::SkillSet(i, !checked),
@@ -538,7 +547,7 @@ impl Render for CharacterSettings {
                         theme,
                         scale,
                     )
-                    .when(trees_enabled, |item| theme::settings_hover(item, scale));
+                    .when(trees_enabled, |item| theme::settings_hover(item, false));
                     Self::action(
                         item,
                         CharacterEvent::Tree(i, !checked),
@@ -548,15 +557,24 @@ impl Render for CharacterSettings {
                     )
                     .debug_selector(move || format!("character-tree-{i}"))
                 }));
-            left = left.child(div().flex().child(sets).child(trees));
+            left = left.child(
+                div()
+                    .flex()
+                    .gap(theme.px(8., scale))
+                    .child(sets)
+                    .child(trees),
+            );
         }
         let rule_color = gpui::rgb(0x3A3A3A);
-        let mut visible_gems = session
-            .active_plan()
+        let plan = session.active_plan();
+        let mut visible_gems = plan
             .into_iter()
             .flat_map(|plan| plan.gems.values())
             .filter(|gem| !self.unacquired_only || !gem.acquired)
             .peekable();
+        let no_unacquired = self.unacquired_only
+            && plan.is_some_and(|plan| !plan.gems.is_empty())
+            && visible_gems.peek().is_none();
         let right = column()
             .min_h_0()
             .id("character-gems")
@@ -585,6 +603,15 @@ impl Render for CharacterSettings {
                     .id("character-gems-list")
                     .overflow_y_scroll()
                     .gap(theme.px(4., scale))
+                    .when(no_unacquired, |list| {
+                        list.child(
+                            div()
+                                .flex_shrink_0()
+                                .text_color(theme::MUTED_TEXT)
+                                .debug_selector(|| "character-gems-unacquired-empty".into())
+                                .child("미획득 젬이 없습니다"),
+                        )
+                    })
                     .children(std::iter::from_fn(|| {
                         let gem = visible_gems.next()?;
                         Some(gem_row(session, gem, writable, generation, scale, cx).when(
@@ -725,14 +752,12 @@ fn gem_row(
         )
         .children(source.map(|s| div().text_color(theme::MUTED_TEXT).child(s)));
     let choose = |label: String, value| {
-        CharacterSettings::action(
-            theme::selectable(
-                session.active_state().gem_choices.get(&gem.gem).copied() == value,
-                theme,
-                scale,
-            )
+        let selected = session.active_state().gem_choices.get(&gem.gem).copied() == value;
+        let item = theme::selectable(selected, theme, scale)
             .child(label)
-            .when(writable, |item| theme::settings_hover(item, scale)),
+            .when(writable, |item| theme::settings_hover(item, selected));
+        CharacterSettings::action(
+            item,
             CharacterEvent::Choice(gem.gem.clone(), value),
             generation,
             writable,
@@ -757,7 +782,7 @@ fn gem_row(
         .child(choose("건너뛰기".into(), Some(GemChoice::Skip)))
         .child(CharacterSettings::action(
             checkbox("획득함", gem.acquired, theme, scale)
-                .when(writable, |item| theme::settings_hover(item, scale)),
+                .when(writable, |item| theme::settings_hover(item, false)),
             CharacterEvent::Acquired(gem.gem.clone(), !gem.acquired),
             generation,
             writable,

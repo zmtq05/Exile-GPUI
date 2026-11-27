@@ -110,7 +110,12 @@ impl Render for GemLinksView {
         let panel = theme::panel(theme, scale)
             .flex_shrink_0()
             .w(theme::px(self.width as f32, scale))
-            .child(self.title.chip(theme, scale).self_start())
+            .child(
+                div()
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(self.title.color)
+                    .child(self.title.name.clone()),
+            )
             .children(self.groups.iter().flat_map(|group| {
                 [
                     div()

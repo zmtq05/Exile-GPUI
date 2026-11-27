@@ -541,7 +541,7 @@ impl SettingsWindow {
                             .px(theme.px(6., scale))
                             .border(theme::px(theme::BORDER_WIDTH, scale))
                             .border_color(gpui::transparent_black())
-                            .when(ready, |control| theme::settings_hover(control, scale))
+                            .when(ready, |control| theme::settings_hover(control, false))
                             .id(key.name())
                             .debug_selector(move || format!("settings-{}", key.name()))
                             .child(theme::checkbox(checked, theme, scale))
@@ -786,10 +786,11 @@ impl SettingsWindow {
                     .text_color(theme::MUTED_TEXT)
                     .child(help),
             )
-            .children(issues.map(field_issue))
+            .children(issues.map(|error| field_issue(error).pl(label_width)))
             .when(unsupported, |row| {
                 row.child(
                     issue("지원하지 않는 키입니다".into(), false)
+                        .pl(label_width)
                         .debug_selector(|| "settings-unsupported-key".into()),
                 )
             })

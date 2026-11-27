@@ -542,6 +542,8 @@ impl SettingsWindow {
     }
 
     fn pick_font(&mut self, name: SharedString, cx: &mut Context<Self>) {
+        // Keep the current results when the click fills the input.
+        str::clone_into(&name, &mut self.font_query);
         self.input
             .update(cx, |input, cx| input.set_text(name.to_string(), cx));
         self.apply_font(&name, cx);
@@ -694,7 +696,8 @@ impl SettingsWindow {
                             let selected = name.eq_ignore_ascii_case(&this.ui.font_family);
                             let picked = name.clone();
                             let selector = format!("settings-font-row:{name}");
-                            theme::settings_hover(theme::selectable(selected, theme, scale), scale)
+                            let row = theme::selectable(selected, theme, scale);
+                            theme::settings_hover(row, selected)
                                 .h(row_height)
                                 .flex()
                                 .items_center()
@@ -871,17 +874,12 @@ impl Render for SettingsWindow {
             .w(theme.px(110., scale))
             .gap(theme.px(2., scale))
             .border_r(theme::px(theme::BORDER_WIDTH, scale))
-            .border_color(theme::BUTTON_BORDER)
-            .child(
-                theme::title_row()
-                    .w_full()
-                    .pb(theme.px(4., scale))
-                    .window_control_area(WindowControlArea::Drag),
-            );
+            .border_color(theme::BUTTON_BORDER);
         for section in SettingsSection::ALL {
-            let row = theme::selectable(section == self.section, theme, scale);
+            let selected = section == self.section;
+            let row = theme::selectable(selected, theme, scale);
             nav = nav.child(
-                theme::settings_hover(row, scale)
+                theme::settings_hover(row, selected)
                     .debug_selector(move || format!("settings-section-{}", section.label()))
                     .id(section.label())
                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -925,6 +923,22 @@ impl Render for SettingsWindow {
                     let was_on = std::mem::replace(&mut this.capslock, event.capslock.on);
                     this.handle_key(LocalKey::Capslock { was_on, event }, window, cx);
                 }),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_shrink_0()
+                    // Reserve the right end for the absolute close button.
+                    .pr(theme.px(18., scale))
+                    .border_b(theme::px(theme::BORDER_WIDTH, scale))
+                    .border_color(theme::BUTTON_BORDER)
+                    .child(
+                        theme::title_row()
+                            .flex_1()
+                            .px(theme.px(10., scale))
+                            .py(theme.px(4., scale))
+                            .window_control_area(WindowControlArea::Drag),
+                    ),
             )
             .child(
                 div()

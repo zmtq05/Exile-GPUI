@@ -295,15 +295,24 @@ fn missing_font_shows_an_error_without_changing_anything() {
 }
 
 #[test]
-fn font_rows_are_sorted_unique_and_a_click_fills_and_applies() {
-    let (mut opened, _dir) = open(ui("Gulim", 14));
+fn font_rows_are_sorted_and_unique() {
+    let (opened, _dir) = open(ui("Gulim", 14));
     let rows = opened
         .view
         .read_with(opened.cx, |view, _| view.font_names().to_vec());
     assert_eq!(rows, ["Batang", "Gulim", "굴림", "굴림체"]);
+}
+
+#[test]
+fn picking_a_font_applies_it_without_collapsing_the_list() {
+    let (mut opened, _dir) = open(ui("Gulim", 14));
+    assert!(opened.shows("settings-font-row:Batang"));
+    assert!(opened.shows("settings-font-row:Gulim"));
     opened.click("settings-font-row:굴림");
     assert_eq!(opened.input_text(), "굴림");
     assert_eq!(opened.changes(), [ui("굴림", 14)]);
+    assert!(opened.shows("settings-font-row:Batang"));
+    assert!(opened.shows("settings-font-row:Gulim"));
 }
 
 #[test]

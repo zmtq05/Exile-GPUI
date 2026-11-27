@@ -143,19 +143,26 @@ pub fn settings_button(
     theme: &Theme,
     scale: f32,
 ) -> Div {
-    button(label, kind, theme, scale).when(kind != ButtonKind::Disabled, |button| {
-        button
-            .cursor_pointer()
-            .hover(|style| style.bg(color(0x4A4A4A)))
-    })
+    let button = button(label, kind, theme, scale);
+    let border = match kind {
+        ButtonKind::Normal => color(0x9A9A9A),
+        ButtonKind::Primary => color(0xD4C36A),
+        ButtonKind::Disabled => return button,
+    };
+    button
+        .cursor_pointer()
+        .hover(|style| style.bg(color(0x282828)).border_color(border))
 }
 
-/// Give clickable settings rows a hover border without changing their layout on hover.
-pub fn settings_hover(element: Div, scale: f32) -> Div {
-    element
-        .border(px(BORDER_WIDTH, scale))
-        .cursor_pointer()
-        .hover(|style| style.border_color(color(0x4A4A4A)))
+/// Highlight clickable settings rows without replacing their selected border.
+pub fn settings_hover(element: Div, selected: bool) -> Div {
+    element.cursor_pointer().hover(|style| {
+        if selected {
+            style.bg(color(0x242424))
+        } else {
+            style.border_color(color(0x7A7A7A))
+        }
+    })
 }
 
 pub fn selectable(selected: bool, theme: &Theme, scale: f32) -> Div {

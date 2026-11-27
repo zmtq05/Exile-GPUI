@@ -377,18 +377,24 @@ impl Render for CalibrateView {
                         .text_color(theme::MUTED_TEXT)
                         .child("영역을 끌어 고르세요"),
                 )
-                .children(selection.map(|rect| {
+                .child(
                     div()
-                        .text_color(theme::MUTED_TEXT)
-                        .child(format!("{} × {} px", rect.width, rect.height))
-                }))
-                .when(
-                    selection.is_some_and(|rect| !selection_large_enough(rect)),
-                    |panel| {
-                        panel.child(div().text_color(gpui::rgb(0xF2C2B8)).child(format!(
-                            "최소 {MIN_SELECTION_PX}×{MIN_SELECTION_PX} px 이상 선택하세요"
-                        )))
-                    },
+                        .flex_shrink_0()
+                        .truncate()
+                        .text_color(
+                            if selection.is_some_and(|rect| !selection_large_enough(rect)) {
+                                gpui::rgb(0xF2C2B8)
+                            } else {
+                                theme::MUTED_TEXT
+                            },
+                        )
+                        .child(match selection {
+                            Some(rect) => format!(
+                                "{} × {} px (최소 {MIN_SELECTION_PX}×{MIN_SELECTION_PX})",
+                                rect.width, rect.height
+                            ),
+                            None => format!("최소 {MIN_SELECTION_PX}×{MIN_SELECTION_PX} px"),
+                        }),
                 )
                 .child(
                     theme::button(

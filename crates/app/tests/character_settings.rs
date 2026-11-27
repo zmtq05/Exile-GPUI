@@ -88,7 +88,7 @@ fn skill_and_tree_lists_are_independent_columns_beside_gems() {
     let set = cx.debug_bounds("character-set-8").unwrap();
     let tree = cx.debug_bounds("character-tree-8").unwrap();
     let gems = cx.debug_bounds("character-gems").unwrap();
-    assert!(set.right() <= tree.left() && tree.right() <= gems.left());
+    assert!(set.right() < tree.left() && tree.right() <= gems.left());
     assert!(set.bottom() <= px(820.) && tree.bottom() <= px(820.));
     let rule = cx.debug_bounds("character-controls-rule").unwrap();
     let divider = cx.debug_bounds("character-column-rule").unwrap();
@@ -135,6 +135,26 @@ fn skill_and_tree_lists_are_independent_columns_beside_gems() {
     cx.simulate_click(pos, Modifiers::default());
     assert!(cx.debug_bounds(acquired).is_none());
     assert!(cx.debug_bounds(missing).is_some());
+    let empty = "character-gems-unacquired-empty";
+    assert!(cx.debug_bounds(empty).is_none());
+    model.update(cx, |model, cx| {
+        let missing: Vec<_> = model
+            .session
+            .active_plan()
+            .unwrap()
+            .gems
+            .values()
+            .filter(|gem| !gem.acquired)
+            .map(|gem| gem.gem.clone())
+            .collect();
+        for gem in missing {
+            model.session.set_acquired(&gem, true).unwrap();
+        }
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds(empty).is_some());
+    assert!(cx.debug_bounds(missing).is_none());
     let pos = cx
         .debug_bounds("character-gem-filter-false")
         .unwrap()
@@ -142,6 +162,7 @@ fn skill_and_tree_lists_are_independent_columns_beside_gems() {
     cx.simulate_click(pos, Modifiers::default());
     assert!(cx.debug_bounds(acquired).is_some());
     assert!(cx.debug_bounds(missing).is_some());
+    assert!(cx.debug_bounds(empty).is_none());
     assert!(
         events.borrow().is_empty(),
         "the filter is local to the view"
