@@ -146,9 +146,10 @@ impl OpenItemMenu {
             .unzip();
         let mut subscription = None;
         let (handle, hwnd) = cx.update(|cx| {
-            let height =
-                ItemMenuWindow::height(labels.len(), cx.global::<theme::Theme>().font_size);
-            let rect = cursor_menu_rect(current.rect, cursor, height);
+            let font_size = cx.global::<theme::Theme>().font_size;
+            let width = ItemMenuWindow::width(font_size, current.rect.width);
+            let height = ItemMenuWindow::height(labels.len(), font_size);
+            let rect = cursor_menu_rect(current.rect, cursor, width, height);
             open_hidden_overlay(cx, rect, current.scale, |window, cx| {
                 let window = window.window_handle().window_id();
                 subscription = Some(cx.subscribe(
@@ -185,9 +186,10 @@ impl OpenItemMenu {
             return ItemMenuPlacement::Close;
         };
         let rect = cx.update(|cx| {
-            let height =
-                ItemMenuWindow::height(self.links.len(), cx.global::<theme::Theme>().font_size);
-            cursor_menu_rect(current.rect, self.cursor, height)
+            let font_size = cx.global::<theme::Theme>().font_size;
+            let width = ItemMenuWindow::width(font_size, current.rect.width);
+            let height = ItemMenuWindow::height(self.links.len(), font_size);
+            cursor_menu_rect(current.rect, self.cursor, width, height)
         });
         let id = self.handle.window_id().as_u64();
         sync_item_menu_placement(

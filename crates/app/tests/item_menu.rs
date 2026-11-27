@@ -6,6 +6,14 @@ use exile_app::ui::{
 };
 use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext};
 
+#[test]
+fn item_menu_width_scales_up_to_the_client_width() {
+    assert_eq!(ItemMenuWindow::width(14, 1000), 240);
+    assert_eq!(ItemMenuWindow::width(15, 1000), 258);
+    assert_eq!(ItemMenuWindow::width(28, 1000), 480);
+    assert_eq!(ItemMenuWindow::width(28, 400), 400);
+}
+
 fn open(app: &mut TestAppContext) -> (Entity<ItemMenuWindow>, &mut VisualTestContext) {
     app.update(|cx| {
         cx.set_global(Theme {

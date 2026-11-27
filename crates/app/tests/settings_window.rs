@@ -92,6 +92,15 @@ fn open_on_character(ui: Ui, path: PathBuf, hotkey: Option<Hotkey>) -> Opened {
 }
 
 fn open_configured(settings: UiSettings, section: SettingsSection) -> Opened {
+    let fonts = FONTS.iter().map(|name| (*name).to_owned()).collect();
+    open_configured_with_fonts(settings, section, fonts)
+}
+
+fn open_configured_with_fonts(
+    settings: UiSettings,
+    section: SettingsSection,
+    fonts: Vec<String>,
+) -> Opened {
     let mut app = TestAppContext::single();
     app.update(|cx| {
         cx.set_global(Theme {
@@ -101,7 +110,6 @@ fn open_configured(settings: UiSettings, section: SettingsSection) -> Opened {
     });
     let settings = app.new(|_| settings);
     let model = settings.clone();
-    let fonts = FONTS.iter().map(|name| (*name).to_owned()).collect();
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
     let pack = std::sync::Arc::new(
         exile_core::datapack::DataPack::load(&root.join("datapack-mini")).unwrap(),
@@ -240,10 +248,16 @@ fn installed_name_applies_with_enter_and_with_apply() {
 fn enter_during_composition_does_not_apply_a_partial_font() {
     let (mut opened, _dir) = open(ui("Gulim", 14));
     opened.type_name("굴림");
+    assert!(opened.shows("settings-font-row:굴림"));
+    assert!(opened.shows("settings-font-row:굴림체"));
     // The IME is still composing 체: neither 굴림체 nor a partial name is applied.
     opened.input.update_in(opened.cx, |input, window, cx| {
         input.replace_and_mark_text_in_range(None, "ㅊ", None, window, cx);
     });
+    opened.cx.run_until_parked();
+    assert!(opened.shows("settings-font-row:굴림"));
+    assert!(opened.shows("settings-font-row:굴림체"));
+    assert!(!opened.shows("settings-font-empty"));
     opened.cx.simulate_keystrokes("enter");
     opened.input.update_in(opened.cx, |input, window, cx| {
         input.replace_and_mark_text_in_range(None, "체", None, window, cx);
@@ -254,6 +268,9 @@ fn enter_during_composition_does_not_apply_a_partial_font() {
     opened.input.update_in(opened.cx, |input, window, cx| {
         input.replace_text_in_range(None, "체", window, cx);
     });
+    opened.cx.run_until_parked();
+    assert!(!opened.shows("settings-font-row:굴림"));
+    assert!(opened.shows("settings-font-row:굴림체"));
     opened.cx.simulate_keystrokes("enter");
     assert_eq!(opened.changes(), [ui("굴림체", 14)]);
 }
@@ -290,6 +307,64 @@ fn font_rows_are_sorted_unique_and_a_click_fills_and_applies() {
 }
 
 #[test]
+fn font_filter_matches_a_substring_ignoring_case_and_recovers_from_no_matches() {
+    let (mut opened, _dir) = open(ui("Gulim", 14));
+    opened.type_name("aTa");
+    assert!(opened.shows("settings-font-row:Batang"));
+    assert!(!opened.shows("settings-font-row:Gulim"));
+
+    opened.type_name("No Such Font");
+    assert!(opened.shows("settings-font-empty"));
+    assert!(!opened.shows("settings-font-row:Batang"));
+    assert!(!opened.shows("settings-font-error"));
+
+    opened.type_name("");
+    assert!(!opened.shows("settings-font-empty"));
+    assert!(opened.shows("settings-font-row:Batang"));
+    assert!(opened.shows("settings-font-row:Gulim"));
+    assert!(opened.changes().is_empty());
+}
+
+#[test]
+fn entering_display_scrolls_the_current_font_into_view() {
+    let dir = TempDir::new();
+    // The endpoints must be farther apart than one viewport: Nearest can leave the
+    // first row partly visible when scrolling to the last row of a short list.
+    let fonts = (0..64).map(|i| format!("Fixture Font {i:02}")).collect();
+    let settings = UiSettings::new(
+        Settings {
+            ui: ui("Fixture Font 63", 14),
+            ..Default::default()
+        },
+        dir.0.join("settings.toml"),
+        |_| Ok(()),
+    );
+    let mut opened = open_configured_with_fonts(settings, SettingsSection::Character, fonts);
+    opened
+        .cx
+        .simulate_resize(gpui::size(gpui::px(600.), gpui::px(240.)));
+    opened.cx.run_until_parked();
+    opened.click("settings-section-화면");
+    let list = opened.cx.debug_bounds("settings-font-list").unwrap();
+    let first = opened.cx.debug_bounds("settings-font-row:Fixture Font 00");
+    let last = opened
+        .cx
+        .debug_bounds("settings-font-row:Fixture Font 63")
+        .unwrap();
+    assert!(
+        first.is_none() && last.top() >= list.top() && last.bottom() <= list.bottom(),
+        "list: {list:?}; first row: {first:?}; last row: {last:?}",
+    );
+
+    opened.type_name("");
+    assert!(opened.shows("settings-font-row:Fixture Font 00"));
+    assert!(!opened.shows("settings-font-row:Fixture Font 63"));
+    opened.click("settings-section-캐릭터");
+    opened.click("settings-section-화면");
+    assert!(opened.shows("settings-font-row:Fixture Font 63"));
+}
+
+#[test]
 fn font_size_steps_by_one_and_stops_at_8_and_48() {
     let (mut opened, _dir) = open(ui("Gulim", 47));
     opened.click("settings-size-plus");
@@ -301,6 +376,41 @@ fn font_size_steps_by_one_and_stops_at_8_and_48() {
     opened.click("settings-size-minus");
     opened.click("settings-size-plus");
     assert_eq!(opened.changes(), [ui("Gulim", 8), ui("Gulim", 9)]);
+}
+
+#[test]
+fn guide_fade_seconds_can_only_change_when_auto_hide_is_enabled() {
+    let initial = Ui {
+        guide_fade: true,
+        guide_fade_seconds: 5,
+        ..ui("Gulim", 14)
+    };
+    let (mut opened, _dir) = open(initial.clone());
+    opened.click("settings-guide-fade");
+    opened.click("settings-guide-fade-minus");
+    opened.click("settings-guide-fade-plus");
+    assert_eq!(
+        opened.changes(),
+        [Ui {
+            guide_fade: false,
+            ..initial.clone()
+        }]
+    );
+
+    opened.click("settings-guide-fade");
+    opened.click("settings-guide-fade-minus");
+    opened.click("settings-guide-fade-plus");
+    assert_eq!(
+        opened.changes()[1..],
+        [
+            initial.clone(),
+            Ui {
+                guide_fade_seconds: 4,
+                ..initial.clone()
+            },
+            initial
+        ]
+    );
 }
 
 #[test]

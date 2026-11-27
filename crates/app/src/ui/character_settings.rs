@@ -29,9 +29,18 @@ pub enum CharacterEvent {
     Import(ImportTarget),
     ConfirmConditions(Conditions),
     SkillSet(usize, bool),
+    SkillSetsAll(bool),
     Tree(usize, bool),
+    TreesAll(bool),
     Choice(GemId, Option<GemChoice>),
     Acquired(GemId, bool),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeleteRelease {
+    Confirmed(u8),
+    TooShort,
+    Canceled,
 }
 
 #[derive(Default)]
@@ -66,12 +75,15 @@ impl DeleteHold {
         active: bool,
         generation: u64,
         now: u32,
-    ) -> Option<u8> {
+    ) -> DeleteRelease {
         self.track(position, active, generation);
-        self.0
-            .take()
-            .filter(|p| now.wrapping_sub(p.start) >= 500)
-            .map(|p| p.slot)
+        match self.0.take() {
+            Some(press) if now.wrapping_sub(press.start) >= 500 => {
+                DeleteRelease::Confirmed(press.slot)
+            }
+            Some(_) => DeleteRelease::TooShort,
+            None => DeleteRelease::Canceled,
+        }
     }
 }
 
@@ -93,20 +105,13 @@ impl Default for HoldEnv {
     }
 }
 
-/// Painted geometry shared between prepaint and paint of one frame: where the rule between
-/// the character list and the conditions sits, and the horizontal extent of both columns.
-#[derive(Default)]
-struct RuleLayout {
-    separator: Cell<Option<Bounds<Pixels>>>,
-    columns: Cell<Option<Bounds<Pixels>>>,
-}
-
 pub struct CharacterSettings {
     model: Entity<SessionModel>,
     hold: DeleteHold,
     env: HoldEnv,
     bounds: Rc<[Cell<Option<Bounds<Pixels>>>; 9]>,
-    rule: Rc<RuleLayout>,
+    delete_hint: bool,
+    unacquired_only: bool,
     draft: Option<Conditions>,
     error: Option<String>,
     _subscriptions: [Subscription; 2],
@@ -144,7 +149,8 @@ impl CharacterSettings {
             hold: Default::default(),
             env,
             bounds: Rc::new(Default::default()),
-            rule: Rc::default(),
+            delete_hint: false,
+            unacquired_only: false,
             draft: None,
             error: None,
             _subscriptions: subscriptions,
@@ -152,7 +158,14 @@ impl CharacterSettings {
     }
     pub(crate) fn reset(&mut self) {
         self.hold.0 = None;
+        self.delete_hint = false;
         self.draft = None;
+    }
+
+    fn dismiss_delete_hint(&mut self, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.delete_hint) {
+            cx.notify();
+        }
     }
     pub(crate) fn set_error(&mut self, error: Option<String>, cx: &mut Context<Self>) {
         self.error = error;
@@ -174,7 +187,9 @@ impl CharacterSettings {
             CharacterEvent::Import(ImportTarget::Current) => "import-current".into(),
             CharacterEvent::ConfirmConditions(_) => "confirm-conditions".into(),
             CharacterEvent::Tree(i, _) => ("tree", *i).into(),
+            CharacterEvent::TreesAll(selected) => ("trees-all", *selected as usize).into(),
             CharacterEvent::SkillSet(i, _) => ("set", *i).into(),
+            CharacterEvent::SkillSetsAll(selected) => ("sets-all", *selected as usize).into(),
             CharacterEvent::Acquired(..) => "acquired".into(),
             CharacterEvent::Choice(_, choice) => match choice {
                 None => "auto".into(),
@@ -183,12 +198,11 @@ impl CharacterSettings {
             },
         };
         item.id(id).when(enabled, |item| {
-            item.cursor_pointer()
-                .on_click(cx.listener(move |view, _, _, cx| {
-                    if view.model.read(cx).session.view_generation() == generation {
-                        cx.emit(event.clone());
-                    }
-                }))
+            item.on_click(cx.listener(move |view, _, _, cx| {
+                if view.model.read(cx).session.view_generation() == generation {
+                    cx.emit(event.clone());
+                }
+            }))
         })
     }
     fn slot_row(
@@ -203,6 +217,7 @@ impl CharacterSettings {
         let number = row.number;
         let can_delete = row.can_delete();
         let pick = theme::selectable(number == active, theme, scale)
+            .when(row.occupied, |item| theme::settings_hover(item, scale))
             .flex_1()
             .child(format!("{number} · {}", row.label));
         let row = div().flex().items_center().child(Self::action(
@@ -225,15 +240,18 @@ impl CharacterSettings {
                 (self.env.clock_ms)().wrapping_sub(p.start).min(500) as f32 / 500.
             });
         let bounds = self.bounds.clone();
+        let delete = theme::settings_hover(
+            theme::selectable(false, theme, scale).border_color(theme::BUTTON_BORDER),
+            scale,
+        );
         row.child(
             div()
                 .on_children_prepainted(move |children, _, _| {
                     bounds[index].set(children.first().copied())
                 })
                 .child(
-                    theme::selectable(false, theme, scale)
+                    delete
                         .relative()
-                        .border_color(theme::BUTTON_BORDER)
                         .child(
                             div()
                                 .absolute()
@@ -266,14 +284,21 @@ impl CharacterSettings {
                         .on_mouse_up(
                             MouseButton::Left,
                             cx.listener(move |this, event: &gpui::MouseUpEvent, window, cx| {
-                                if let Some(slot) = this.hold.release(
+                                if this.hold.0.as_ref().is_none_or(|p| p.slot != number) {
+                                    return;
+                                }
+                                match this.hold.release(
                                     event.position,
                                     (this.env.window_active)(window),
                                     this.model.read(cx).session.view_generation(),
                                     (this.env.clock_ms)(),
-                                ) && slot == number
-                                {
-                                    cx.emit(CharacterEvent::Delete(slot));
+                                ) {
+                                    DeleteRelease::Confirmed(slot) => {
+                                        this.delete_hint = false;
+                                        cx.emit(CharacterEvent::Delete(slot));
+                                    }
+                                    DeleteRelease::TooShort => this.delete_hint = true,
+                                    DeleteRelease::Canceled => {}
                                 }
                                 cx.notify();
                             }),
@@ -309,6 +334,13 @@ fn row(theme: &Theme, scale: f32) -> Div {
         .flex_wrap()
         .gap(theme.px(4., scale))
 }
+
+fn small_button(label: &'static str, kind: ButtonKind, theme: &Theme, scale: f32) -> Div {
+    theme::settings_button(label, kind, theme, scale)
+        .h(theme.px(22., scale))
+        .px(theme.px(6., scale))
+}
+
 impl Render for CharacterSettings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let scale = window.scale_factor();
@@ -321,19 +353,35 @@ impl Render for CharacterSettings {
         let state = session.active_state();
         let draft = self.draft.unwrap_or(state.conditions);
         let stage = |id: &'static str, item: Div, conditions| {
-            item.id(id).when(writable, |item| {
-                item.on_click(cx.listener(move |view, _, _, cx| {
-                    if view.model.read(cx).session.view_generation() == generation {
-                        view.draft = Some(conditions);
-                        cx.notify();
-                    }
-                }))
-            })
+            item.when(writable, |item| theme::settings_hover(item, scale))
+                .id(id)
+                .when(writable, |item| {
+                    item.on_click(cx.listener(move |view, _, _, cx| {
+                        if view.model.read(cx).session.view_generation() == generation {
+                            view.draft = Some(conditions);
+                            cx.notify();
+                        }
+                    }))
+                })
         };
-        let kind = if writable {
-            ButtonKind::Normal
-        } else {
-            ButtonKind::Disabled
+        let button_kind = |enabled| {
+            if enabled {
+                ButtonKind::Normal
+            } else {
+                ButtonKind::Disabled
+            }
+        };
+        let import_button = |label, target, enabled| {
+            Self::action(
+                theme::settings_button(label, button_kind(enabled), theme, scale)
+                    .max_w_full()
+                    .h_auto()
+                    .min_h(theme.px(theme::BUTTON_HEIGHT, scale)),
+                CharacterEvent::Import(target),
+                generation,
+                enabled,
+                cx,
+            )
         };
         let mut left = div()
             .flex()
@@ -343,19 +391,11 @@ impl Render for CharacterSettings {
             .gap(theme.px(3., scale))
             .child(
                 row(theme, scale)
-                    .child(Self::action(
-                        theme::button("PoB 가져오기", ButtonKind::Normal, theme, scale),
-                        CharacterEvent::Import(ImportTarget::New),
-                        generation,
-                        true,
-                        cx,
-                    ))
-                    .child(Self::action(
-                        theme::button("PoB 교체", kind, theme, scale),
-                        CharacterEvent::Import(ImportTarget::Current),
-                        generation,
+                    .child(import_button("클립보드 → 새 슬롯", ImportTarget::New, true))
+                    .child(import_button(
+                        "클립보드 → 현재 슬롯",
+                        ImportTarget::Current,
                         writable,
-                        cx,
                     )),
             )
             .children(
@@ -367,16 +407,22 @@ impl Render for CharacterSettings {
                 rows.into_iter()
                     .map(|r| self.slot_row(r, active, generation, scale, cx)),
             )
-            .child({
-                let prepaint = self.rule.clone();
-                canvas(
-                    move |bounds, _, _| prepaint.separator.set(Some(bounds)),
-                    |_, _, _, _| (),
+            .when(self.delete_hint, |left| {
+                left.child(
+                    div()
+                        .text_color(theme::MUTED_TEXT)
+                        .debug_selector(|| "character-delete-hint".into())
+                        .child("삭제하려면 0.5초 길게 누르세요"),
                 )
-                .w_full()
-                .h(theme::px(1., scale))
-                .flex_shrink_0()
             })
+            .child(
+                div()
+                    .w_full()
+                    .h(theme.px(1., scale))
+                    .bg(theme::BORDER)
+                    .flex_shrink_0()
+                    .debug_selector(|| "character-controls-rule".into()),
+            )
             .child("조건")
             .child(
                 row(theme, scale).child("도적:").children(
@@ -419,14 +465,14 @@ impl Render for CharacterSettings {
             left = left.child("진행 위치가 처음으로 돌아갑니다").child(
                 row(theme, scale)
                     .child(Self::action(
-                        theme::button("적용", ButtonKind::Primary, theme, scale),
+                        theme::settings_button("적용", ButtonKind::Primary, theme, scale),
                         CharacterEvent::ConfirmConditions(draft),
                         generation,
                         writable,
                         cx,
                     ))
                     .child(
-                        theme::button("취소", ButtonKind::Normal, theme, scale)
+                        theme::settings_button("취소", ButtonKind::Normal, theme, scale)
                             .id("cancel-conditions")
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.draft = None;
@@ -436,53 +482,125 @@ impl Render for CharacterSettings {
             );
         }
         if let Some(pob) = session.active_pob() {
+            let selection_header = |title, group, enabled, event: fn(bool) -> CharacterEvent| {
+                row(theme, scale)
+                    .child(title)
+                    .children([("모두", true), ("해제", false)].map(|(label, selected)| {
+                        Self::action(
+                            small_button(label, button_kind(enabled), theme, scale),
+                            event(selected),
+                            generation,
+                            enabled,
+                            cx,
+                        )
+                        .debug_selector(move || format!("character-{group}-all-{selected}"))
+                    }))
+            };
+            let sets_enabled = writable && state.skill_set_selection.len() == pob.skill_sets.len();
+            let trees_enabled = writable && state.tree_selection.len() == pob.specs.len();
             let sets = column()
-                .child("스킬 세트")
+                .child(selection_header(
+                    "스킬 세트",
+                    "sets",
+                    sets_enabled,
+                    CharacterEvent::SkillSetsAll,
+                ))
                 .children(pob.skill_sets.iter().enumerate().map(|(i, set)| {
                     let checked = state.skill_set_selection.get(i).copied().unwrap_or(false);
+                    let item = checkbox(
+                        div().flex_1().min_w_0().child(set.title.clone()),
+                        checked,
+                        theme,
+                        scale,
+                    )
+                    .when(sets_enabled, |item| theme::settings_hover(item, scale));
                     Self::action(
-                        checkbox(set.title.clone(), checked, theme, scale),
+                        item,
                         CharacterEvent::SkillSet(i, !checked),
                         generation,
-                        writable && state.skill_set_selection.len() == pob.skill_sets.len(),
+                        sets_enabled,
                         cx,
                     )
                     .debug_selector(move || format!("character-set-{i}"))
                 }));
             let trees = column()
-                .child("트리")
+                .child(selection_header(
+                    "트리",
+                    "trees",
+                    trees_enabled,
+                    CharacterEvent::TreesAll,
+                ))
                 .children(pob.specs.iter().enumerate().map(|(i, tree)| {
                     let checked = state.tree_selection.get(i).copied().unwrap_or(false);
+                    let item = checkbox(
+                        div().flex_1().min_w_0().child(tree.title.clone()),
+                        checked,
+                        theme,
+                        scale,
+                    )
+                    .when(trees_enabled, |item| theme::settings_hover(item, scale));
                     Self::action(
-                        checkbox(tree.title.clone(), checked, theme, scale),
+                        item,
                         CharacterEvent::Tree(i, !checked),
                         generation,
-                        writable && state.tree_selection.len() == pob.specs.len(),
+                        trees_enabled,
                         cx,
                     )
                     .debug_selector(move || format!("character-tree-{i}"))
                 }));
             left = left.child(div().flex().child(sets).child(trees));
         }
+        let rule_color = gpui::rgb(0x3A3A3A);
+        let mut visible_gems = session
+            .active_plan()
+            .into_iter()
+            .flat_map(|plan| plan.gems.values())
+            .filter(|gem| !self.unacquired_only || !gem.acquired)
+            .peekable();
         let right = column()
             .min_h_0()
             .id("character-gems")
             .debug_selector(|| "character-gems".into())
-            .overflow_y_scroll()
-            .child("젬")
-            .children(
-                session
-                    .active_plan()
-                    .into_iter()
-                    .flat_map(|plan| plan.gems.values())
-                    .map(|gem| gem_row(session, gem, writable, generation, scale, cx)),
+            .child(row(theme, scale).flex_shrink_0().child("젬").children(
+                [("전체", false), ("미획득", true)].map(|(label, unacquired_only)| {
+                    let kind = if self.unacquired_only == unacquired_only {
+                        ButtonKind::Primary
+                    } else {
+                        ButtonKind::Normal
+                    };
+                    small_button(label, kind, theme, scale)
+                        .id(("gem-filter", unacquired_only as usize))
+                        .debug_selector(move || format!("character-gem-filter-{unacquired_only}"))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if this.unacquired_only != unacquired_only {
+                                this.unacquired_only = unacquired_only;
+                                cx.notify();
+                            }
+                        }))
+                }),
+            ))
+            .child(
+                column()
+                    .min_h_0()
+                    .id("character-gems-list")
+                    .overflow_y_scroll()
+                    .gap(theme.px(4., scale))
+                    .children(std::iter::from_fn(|| {
+                        let gem = visible_gems.next()?;
+                        Some(gem_row(session, gem, writable, generation, scale, cx).when(
+                            visible_gems.peek().is_some(),
+                            |row| {
+                                row.pb(theme.px(4., scale))
+                                    .border_b(theme::px(1., scale))
+                                    .border_color(rule_color)
+                            },
+                        ))
+                    })),
             );
         // Win32 captures the mouse on button down. Listen in the capture phase,
         // including moves outside our element/window, rather than using hover.
         let view = cx.weak_entity();
         let env = self.env;
-        let columns = self.rule.clone();
-        let paint = self.rule.clone();
         if self
             .hold
             .0
@@ -495,10 +613,13 @@ impl Render for CharacterSettings {
             .size_full()
             .flex()
             .gap(theme.px(8., scale))
-            .on_children_prepainted(move |children, _, _| {
-                if let [left, right, ..] = children.as_slice() {
-                    columns.columns.set(Some(left.union(right)));
-                }
+            .when(self.delete_hint, |root| {
+                // Dismiss on release, so the hint cannot shift the next click's target
+                // between mouse down and mouse up.
+                root.capture_any_mouse_up(cx.listener(|this, _, _, cx| {
+                    this.dismiss_delete_hint(cx);
+                }))
+                .on_scroll(cx.listener(|this, _, _, cx| this.dismiss_delete_hint(cx)))
             })
             .child(
                 column()
@@ -507,25 +628,19 @@ impl Render for CharacterSettings {
                     .overflow_y_scroll()
                     .child(left),
             )
+            .child(
+                div()
+                    .w(theme::px(1., scale))
+                    .h_full()
+                    .flex_shrink_0()
+                    .bg(rule_color)
+                    .debug_selector(|| "character-column-rule".into()),
+            )
             .child(right)
             .child(
                 canvas(
                     |_, _, _| (),
                     move |_, _, window, _| {
-                        // Paint outside the left scroll mask, but not above/below its viewport.
-                        if let (Some(rule), Some(columns)) =
-                            (paint.separator.get(), paint.columns.get())
-                            && rule.top() >= columns.top()
-                            && rule.bottom() <= columns.bottom()
-                        {
-                            window.paint_quad(gpui::fill(
-                                Bounds::new(
-                                    gpui::point(columns.left(), rule.top()),
-                                    gpui::size(columns.size.width, rule.size.height),
-                                ),
-                                theme::BORDER,
-                            ));
-                        }
                         window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
                             if phase == gpui::DispatchPhase::Capture {
                                 let _ = view.update(cx, |this, cx| {
@@ -616,7 +731,8 @@ fn gem_row(
                 theme,
                 scale,
             )
-            .child(label),
+            .child(label)
+            .when(writable, |item| theme::settings_hover(item, scale)),
             CharacterEvent::Choice(gem.gem.clone(), value),
             generation,
             writable,
@@ -640,7 +756,8 @@ fn gem_row(
         )
         .child(choose("건너뛰기".into(), Some(GemChoice::Skip)))
         .child(CharacterSettings::action(
-            checkbox("획득함", gem.acquired, theme, scale),
+            checkbox("획득함", gem.acquired, theme, scale)
+                .when(writable, |item| theme::settings_hover(item, scale)),
             CharacterEvent::Acquired(gem.gem.clone(), !gem.acquired),
             generation,
             writable,
@@ -648,6 +765,7 @@ fn gem_row(
         ));
     div()
         .id(gem.gem.as_str().to_owned())
+        .debug_selector(|| format!("character-gem-{}", gem.gem.as_str()))
         .flex_shrink_0()
         .child(header)
         .child(choices)

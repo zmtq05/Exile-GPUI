@@ -14,8 +14,8 @@ use exile_core::settings::{
 };
 use gpui::{
     AsyncApp, Context, Entity, EventEmitter, FocusHandle, Focusable as _, Keystroke, Modifiers,
-    ModifiersChangedEvent, SharedString, Subscription, Task, UniformListScrollHandle, WeakEntity,
-    Window, div, prelude::*, uniform_list,
+    ModifiersChangedEvent, ScrollStrategy, SharedString, Subscription, Task,
+    UniformListScrollHandle, WeakEntity, Window, WindowControlArea, div, prelude::*, uniform_list,
 };
 
 use super::{
@@ -357,6 +357,9 @@ pub struct SettingsWindow {
     /// 이 창에서 마지막으로 보낸 값(열 때는 실행 중 값).
     ui: Ui,
     fonts: Vec<SharedString>,
+    font_search_keys: Vec<String>,
+    filtered_fonts: Vec<usize>,
+    font_query: String,
     input: Entity<TextInput>,
     font_error: bool,
     hotkey: Option<Hotkey>,
@@ -391,8 +394,8 @@ impl SettingsWindow {
             cx.subscribe(&input, |this, _, event: &TextInputEvent, cx| match event {
                 TextInputEvent::Submit => this.apply_typed(cx),
             }),
-            cx.observe(&input, |this, _, cx| {
-                if this.edits.show_band() {
+            cx.observe(&input, |this, input, cx| {
+                if this.update_font_filter(input.read(cx)) || this.edits.show_band() {
                     cx.notify();
                 }
             }),
@@ -410,6 +413,10 @@ impl SettingsWindow {
         let mut fonts: Vec<SharedString> = fonts.into_iter().map(SharedString::from).collect();
         fonts.sort_unstable();
         fonts.dedup();
+        let font_search_keys = fonts.iter().map(|font| font.to_lowercase()).collect();
+        let filtered_fonts = (0..fonts.len()).collect();
+        // 처음에는 전체 목록에서 적용된 글꼴을 보여 주고, 입력을 편집하면 검색한다.
+        let font_query = input.read(cx).text().to_owned();
         // 창 닫기(Alt+F4 등)도 `✕`와 같은 닫기 경로로 보낸다. 창은 앱이 없앤다.
         let view = cx.weak_entity();
         window.on_window_should_close(cx, move |_, cx| {
@@ -418,17 +425,15 @@ impl SettingsWindow {
         });
         // 설정 창 안의 포커스만 정한다. 창의 활성화는 platform이 한다.
         let focus_handle = cx.focus_handle();
-        if section == SettingsSection::Display {
-            window.focus(&input.read(cx).focus_handle(cx), cx);
-        } else {
-            window.focus(&focus_handle, cx);
-        }
-        Self {
+        let this = Self {
             focus_handle,
             character,
             settings,
             ui,
             fonts,
+            font_search_keys,
+            filtered_fonts,
+            font_query,
             input,
             font_error: false,
             hotkey,
@@ -438,7 +443,14 @@ impl SettingsWindow {
             font_list: UniformListScrollHandle::new(),
             edits,
             _subscriptions: subscriptions,
+        };
+        if section == SettingsSection::Display {
+            this.scroll_to_current_font();
+            window.focus(&this.input.read(cx).focus_handle(cx), cx);
+        } else {
+            window.focus(&this.focus_handle, cx);
         }
+        this
     }
 
     pub fn input(&self) -> &Entity<TextInput> {
@@ -452,6 +464,36 @@ impl SettingsWindow {
     /// 목록에 보이는 글꼴 이름(정렬·중복 제거).
     pub fn font_names(&self) -> &[SharedString] {
         &self.fonts
+    }
+
+    fn update_font_filter(&mut self, input: &TextInput) -> bool {
+        if input.is_composing() || input.text() == self.font_query {
+            return false;
+        }
+        input.text().clone_into(&mut self.font_query);
+        let query = self.font_query.to_lowercase();
+        self.filtered_fonts.clear();
+        self.filtered_fonts.extend(
+            self.font_search_keys
+                .iter()
+                .enumerate()
+                .filter_map(|(index, name)| name.contains(query.as_str()).then_some(index)),
+        );
+        if !self.filtered_fonts.is_empty() {
+            self.font_list.scroll_to_item(0, ScrollStrategy::Top);
+        }
+        true
+    }
+
+    fn scroll_to_current_font(&self) {
+        if let Some(index) = self
+            .filtered_fonts
+            .iter()
+            .position(|&index| self.fonts[index].eq_ignore_ascii_case(&self.ui.font_family))
+        {
+            self.font_list
+                .scroll_to_item(index, ScrollStrategy::Nearest);
+        }
     }
 
     /// 이미 적용된 값과 같으면 아무것도 보내지 않는다(테마 재설정·다시 그리기·재저장 방지).
@@ -531,6 +573,9 @@ impl SettingsWindow {
     }
 
     fn step_guide_fade_seconds(&mut self, delta: i8, cx: &mut Context<Self>) {
+        if !self.ui.guide_fade {
+            return;
+        }
         let seconds = self
             .ui
             .guide_fade_seconds
@@ -615,30 +660,41 @@ impl SettingsWindow {
                 .debug_selector(move || selector.into())
                 .child(text)
         };
-        let size_button = |text: &'static str, enabled: bool, selector: &'static str| {
+        let step_button = |delta,
+                           enabled,
+                           selector: &'static str,
+                           step: fn(&mut Self, i8, &mut Context<Self>)| {
             let kind = if enabled {
                 ButtonKind::Normal
             } else {
                 ButtonKind::Disabled
             };
-            theme::button(text, kind, theme, scale)
+            theme::settings_button(if delta < 0 { "−" } else { "+" }, kind, theme, scale)
                 .debug_selector(move || selector.into())
                 .id(selector)
+                .when(enabled, |button| {
+                    button.on_click(cx.listener(move |this, _, _, cx| step(this, delta, cx)))
+                })
         };
-        let fonts =
+        let fonts = if self.filtered_fonts.is_empty() {
+            label("일치하는 글꼴 없음")
+                .debug_selector(|| "settings-font-empty".into())
+                .into_any_element()
+        } else {
             uniform_list(
                 "settings-fonts",
-                self.fonts.len(),
+                self.filtered_fonts.len(),
                 cx.processor(move |this, range: std::ops::Range<usize>, window, cx| {
                     let scale = window.scale_factor();
                     let theme = cx.global::<Theme>();
-                    this.fonts[range]
+                    this.filtered_fonts[range]
                         .iter()
-                        .map(|name| {
+                        .map(|&index| {
+                            let name = &this.fonts[index];
                             let selected = name.eq_ignore_ascii_case(&this.ui.font_family);
                             let picked = name.clone();
                             let selector = format!("settings-font-row:{name}");
-                            theme::selectable(selected, theme, scale)
+                            theme::settings_hover(theme::selectable(selected, theme, scale), scale)
                                 .h(row_height)
                                 .flex()
                                 .items_center()
@@ -666,11 +722,15 @@ impl SettingsWindow {
                         .collect()
                 }),
             )
+            .debug_selector(|| "settings-font-list".into())
             .track_scroll(&self.font_list)
             .flex_1()
-            .min_h_0();
+            .min_h_0()
+            .into_any_element()
+        };
         let save_error = self.settings.read(cx).save_error().map(SharedString::from);
         let theme = cx.global::<Theme>();
+        let fade_enabled = self.ui.guide_fade;
         div()
             .flex_1()
             .min_w_0()
@@ -694,7 +754,7 @@ impl SettingsWindow {
                             .child(self.input.clone()),
                     )
                     .child(
-                        theme::button("적용", ButtonKind::Primary, theme, scale)
+                        theme::settings_button("적용", ButtonKind::Primary, theme, scale)
                             .debug_selector(|| "settings-font-apply".into())
                             .id("settings-font-apply")
                             .on_click(cx.listener(|this, _, _, cx| this.apply_typed(cx))),
@@ -724,14 +784,12 @@ impl SettingsWindow {
                     .flex_shrink_0()
                     .items_center()
                     .gap(gap)
-                    .child(
-                        size_button(
-                            "−",
-                            self.ui.font_size > FONT_SIZE_MIN,
-                            "settings-size-minus",
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| this.step_size(-1, cx))),
-                    )
+                    .child(step_button(
+                        -1,
+                        self.ui.font_size > FONT_SIZE_MIN,
+                        "settings-size-minus",
+                        Self::step_size,
+                    ))
                     .child(
                         div()
                             .min_w(theme.px(28., scale))
@@ -739,10 +797,12 @@ impl SettingsWindow {
                             .justify_center()
                             .child(self.ui.font_size.to_string()),
                     )
-                    .child(
-                        size_button("+", self.ui.font_size < FONT_SIZE_MAX, "settings-size-plus")
-                            .on_click(cx.listener(|this, _, _, cx| this.step_size(1, cx))),
-                    ),
+                    .child(step_button(
+                        1,
+                        self.ui.font_size < FONT_SIZE_MAX,
+                        "settings-size-plus",
+                        Self::step_size,
+                    )),
             )
             .child(label("가이드 자동 숨김"))
             .child(
@@ -752,42 +812,37 @@ impl SettingsWindow {
                     .items_center()
                     .gap(gap)
                     .child(
-                        if self.ui.guide_fade {
-                            theme::button("켜짐", ButtonKind::Primary, theme, scale)
+                        if fade_enabled {
+                            theme::settings_button("켜짐", ButtonKind::Primary, theme, scale)
                         } else {
-                            theme::button("꺼짐", ButtonKind::Normal, theme, scale)
+                            theme::settings_button("꺼짐", ButtonKind::Normal, theme, scale)
                         }
                         .debug_selector(|| "settings-guide-fade".into())
                         .id("settings-guide-fade")
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_guide_fade(cx))),
                     )
-                    .child(
-                        size_button(
-                            "−",
-                            self.ui.guide_fade_seconds > *GUIDE_FADE_SECONDS_RANGE.start(),
-                            "settings-guide-fade-minus",
-                        )
-                        .on_click(
-                            cx.listener(|this, _, _, cx| this.step_guide_fade_seconds(-1, cx)),
-                        ),
-                    )
+                    .child(step_button(
+                        -1,
+                        fade_enabled
+                            && self.ui.guide_fade_seconds > *GUIDE_FADE_SECONDS_RANGE.start(),
+                        "settings-guide-fade-minus",
+                        Self::step_guide_fade_seconds,
+                    ))
                     .child(
                         div()
                             .min_w(theme.px(44., scale))
                             .flex()
                             .justify_center()
+                            .when(!fade_enabled, |label| label.text_color(theme::MUTED_TEXT))
                             .child(format!("{}초", self.ui.guide_fade_seconds)),
                     )
-                    .child(
-                        size_button(
-                            "+",
-                            self.ui.guide_fade_seconds < *GUIDE_FADE_SECONDS_RANGE.end(),
-                            "settings-guide-fade-plus",
-                        )
-                        .on_click(
-                            cx.listener(|this, _, _, cx| this.step_guide_fade_seconds(1, cx)),
-                        ),
-                    ),
+                    .child(step_button(
+                        1,
+                        fade_enabled
+                            && self.ui.guide_fade_seconds < *GUIDE_FADE_SECONDS_RANGE.end(),
+                        "settings-guide-fade-plus",
+                        Self::step_guide_fade_seconds,
+                    )),
             )
             .when_some(save_error, |section, error| {
                 section.child(error_line(error, "settings-save-error"))
@@ -817,10 +872,16 @@ impl Render for SettingsWindow {
             .gap(theme.px(2., scale))
             .border_r(theme::px(theme::BORDER_WIDTH, scale))
             .border_color(theme::BUTTON_BORDER)
-            .child(theme::title_row().pb(theme.px(4., scale)));
+            .child(
+                theme::title_row()
+                    .w_full()
+                    .pb(theme.px(4., scale))
+                    .window_control_area(WindowControlArea::Drag),
+            );
         for section in SettingsSection::ALL {
+            let row = theme::selectable(section == self.section, theme, scale);
             nav = nav.child(
-                theme::selectable(section == self.section, theme, scale)
+                theme::settings_hover(row, scale)
                     .debug_selector(move || format!("settings-section-{}", section.label()))
                     .id(section.label())
                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -830,7 +891,8 @@ impl Render for SettingsWindow {
                             this.edits.cancel_recording();
                             match section {
                                 SettingsSection::Display => {
-                                    window.focus(&this.input.read(cx).focus_handle(cx), cx)
+                                    this.scroll_to_current_font();
+                                    window.focus(&this.input.read(cx).focus_handle(cx), cx);
                                 }
                                 SettingsSection::Character
                                 | SettingsSection::Input
@@ -877,6 +939,7 @@ impl Render for SettingsWindow {
             })
             .child(
                 theme::close_button(theme, scale)
+                    .cursor_pointer()
                     .debug_selector(|| "settings-close".into())
                     .id("settings-close")
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::Close))),

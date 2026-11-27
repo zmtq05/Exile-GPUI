@@ -547,7 +547,9 @@ impl Render for NoticeView {
             .max_w(width)
             .flex_shrink_0()
             .when(self.level == NoticeLevel::Error, |panel| {
-                panel.text_color(gpui::rgb(0xF2C2B8))
+                panel
+                    .border_color(gpui::rgb(0xB23A2E))
+                    .text_color(gpui::rgb(0xF2C2B8))
             });
         if let Some(on_choice) = &self.on_choice {
             let id = self.id;

@@ -4,7 +4,7 @@ use std::{cell::Cell, rc::Rc};
 use exile_core::{
     datapack::DataPack,
     gem_links::LinkGroup,
-    geometry::{PhysicalRect, physical_height_ceil},
+    geometry::{PhysicalPoint, PhysicalRect, physical_height_ceil},
     guide::SpanKind,
     ids::GemId,
 };
@@ -13,8 +13,8 @@ use exile_platform::{
     window::{self, WindowMode},
 };
 use gpui::{
-    AsyncApp, Context, FontWeight, Render, Rgba, SharedString, Window, WindowHandle, div,
-    prelude::*,
+    AsyncApp, Context, Div, FontWeight, Render, Rgba, SharedString, Window, WindowHandle, div,
+    prelude::*, rgb,
 };
 
 use super::theme::{self, Theme};
@@ -42,6 +42,24 @@ impl GemLabel {
             target,
         }
     }
+
+    fn chip(&self, theme: &Theme, scale: f32) -> Div {
+        div()
+            .min_w_0()
+            .max_w_full()
+            .px(theme.px(5., scale))
+            .py(theme.px(1., scale))
+            .rounded(theme::px(2., scale))
+            .border(theme::px(theme::BORDER_WIDTH, scale))
+            .border_color(if self.target {
+                theme::ACCENT
+            } else {
+                theme::BUTTON_BORDER
+            })
+            .text_color(self.color)
+            .when(self.target, |chip| chip.font_weight(FontWeight::BOLD))
+            .child(self.name.clone())
+    }
 }
 
 struct Group {
@@ -62,7 +80,7 @@ impl GemLinksView {
         const LIMIT: usize = 6;
         let extra = groups.len().saturating_sub(LIMIT);
         Self {
-            title: GemLabel::new(pack, Some(gem), gem.as_str(), false),
+            title: GemLabel::new(pack, Some(gem), gem.as_str(), true),
             groups: groups
                 .into_iter()
                 .take(LIMIT)
@@ -92,32 +110,32 @@ impl Render for GemLinksView {
         let panel = theme::panel(theme, scale)
             .flex_shrink_0()
             .w(theme::px(self.width as f32, scale))
-            .child(
-                div()
-                    .text_color(self.title.color)
-                    .child(self.title.name.clone()),
-            )
-            .children(self.groups.iter().map(|group| {
-                div()
-                    .child(
-                        div()
-                            .text_color(theme::MUTED_TEXT)
-                            .child(group.heading.clone()),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .gap_x(theme.px(theme::GAP, scale))
-                            .children(group.gems.iter().map(|gem| {
-                                div()
-                                    .min_w_0()
-                                    .max_w_full()
-                                    .text_color(gem.color)
-                                    .when(gem.target, |row| row.font_weight(FontWeight::BOLD))
-                                    .child(gem.name.clone())
-                            })),
-                    )
+            .child(self.title.chip(theme, scale).self_start())
+            .children(self.groups.iter().flat_map(|group| {
+                [
+                    div()
+                        .w_full()
+                        .h(theme::px(1., scale))
+                        .bg(rgb(0x3A3A3A))
+                        .flex_shrink_0(),
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(theme.px(3., scale))
+                        .child(
+                            div()
+                                .text_color(theme::MUTED_TEXT)
+                                .child(group.heading.clone()),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .gap_x(theme.px(theme::GAP, scale))
+                                .gap_y(theme.px(3., scale))
+                                .children(group.gems.iter().map(|gem| gem.chip(theme, scale))),
+                        ),
+                ]
             }))
             .children(
                 self.remaining
@@ -140,6 +158,8 @@ pub(crate) struct GemLinksWindow {
     handle: WindowHandle<GemLinksView>,
     hwnd: Hwnd,
     measured: Rc<Cell<u32>>,
+    font_size: u8,
+    cursor: Option<PhysicalPoint>,
     width: u32,
     placed: Option<PhysicalRect>,
 }
@@ -150,12 +170,16 @@ impl GemLinksWindow {
         mut view: GemLinksView,
         client: PhysicalRect,
         scale: f32,
+        cursor: Option<PhysicalPoint>,
     ) -> anyhow::Result<Self> {
-        let initial = gem_links_rect(client, 1);
-        view.width = initial.width;
         let measured = Rc::clone(&view.measured);
-        let (handle, hwnd) =
-            cx.update(|cx| open_hidden_overlay(cx, initial, scale, |_, _| view))?;
+        let ((handle, hwnd), font_size, width) = cx.update(|cx| {
+            let font_size = cx.global::<Theme>().font_size;
+            let initial = gem_links_rect(client, font_size, 1, cursor);
+            view.width = initial.width;
+            open_hidden_overlay(cx, initial, scale, |_, _| view)
+                .map(|opened| (opened, font_size, initial.width))
+        })?;
         if let Err(error) = adopt_overlay(hwnd, WindowMode::Passive) {
             close_overlay(cx, &handle, Some(hwnd));
             return Err(error);
@@ -168,7 +192,9 @@ impl GemLinksWindow {
             handle,
             hwnd,
             measured,
-            width: initial.width,
+            font_size,
+            cursor,
+            width,
             placed: None,
         })
     }
@@ -179,7 +205,7 @@ impl GemLinksWindow {
         client: PhysicalRect,
         foreground: impl Fn() -> bool,
     ) -> bool {
-        let rect = gem_links_rect(client, self.measured.get());
+        let rect = gem_links_rect(client, self.font_size, self.measured.get(), self.cursor);
         if self.width != rect.width {
             self.width = rect.width;
             let _ = self.handle.update(cx, |view, _, cx| {

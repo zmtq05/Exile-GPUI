@@ -1433,14 +1433,14 @@ fn next_omni_closes_menu_and_processes_press() {
         assert!(route_omni_press(
             &mut MenuState::default(),
             input,
+            None,
             OmniBarriers {
                 calibrating: false,
                 selector_open: false,
                 links_open: false,
                 fallback: omni::Fallback::Search,
             },
-            &SearchStrings { lists: vec![] },
-            &TemplateCache::default(),
+            (&SearchStrings { lists: vec![] }, &TemplateCache::default()),
             || Err("no capture".into()),
             |cmd| commands.push(cmd)
         ));
@@ -1586,32 +1586,32 @@ fn changed_visible_item_menu_rect_requests_close_instead_of_moving() {
 
 #[test]
 fn menu_placement_clamped_to_client() {
-    use exile_core::geometry::PhysicalPoint;
     let client = PhysicalRect {
         x: -950,
         y: 40,
         width: 900,
         height: 600,
     };
-    let place = |x, y| cursor_menu_rect(client, Some(PhysicalPoint { x, y }), 200);
+    let place = |x, y| cursor_menu_rect(client, Some(PhysicalPoint { x, y }), 240, 200);
     assert_eq!(
         place(-900, 100),
         PhysicalRect {
             x: -888,
             y: 112,
-            width: 360,
+            width: 240,
             height: 200
         }
     );
     assert_eq!(
         place(-51, 639),
         PhysicalRect {
-            x: -410,
+            x: -290,
             y: 440,
-            width: 360,
+            width: 240,
             height: 200
         }
     );
+    assert_eq!(cursor_menu_rect(client, None, 1000, 800), client);
 }
 
 #[test]
@@ -1709,14 +1709,14 @@ fn omni_press_router_submits_only_when_no_overlay_blocks_it() {
                     generation: 0,
                     view_generation: 1
                 },
+                None,
                 OmniBarriers {
                     calibrating,
                     selector_open,
                     links_open,
                     fallback: omni::Fallback::Search
                 },
-                &search,
-                &templates,
+                (&search, &templates),
                 || {
                     assert!(allowed, "닫기나 편집 중에는 캡처 맥락을 조회하지 않는다");
                     Ok(context.clone())
@@ -1809,14 +1809,14 @@ fn omni_hook_times_survive_batch_and_queued_release_precedes_deadline() {
         assert!(route_omni_press(
             state,
             press,
+            None,
             OmniBarriers {
                 calibrating: false,
                 selector_open: false,
                 links_open: false,
                 fallback: omni::Fallback::GuideSelect
             },
-            &search,
-            &templates,
+            (&search, &templates),
             || Err("HDR".into()),
             |command| if let OmniCommand::Copy(id) = command {
                 copy = Some(id)
@@ -1843,7 +1843,7 @@ fn omni_hook_times_survive_batch_and_queued_release_precedes_deadline() {
         panic!("뗌이 기한보다 먼저여야 한다")
     };
     assert!(state.omni_hold(0, release.phase, release.at, 200));
-    assert!(matches!(effect(&mut state), MenuEffect::GemLinks(_)));
+    assert!(matches!(effect(&mut state), MenuEffect::GemLinks { .. }));
 
     hooks.try_send(input(ActionPhase::Press, 1000)).unwrap();
     cx.run_until_parked();
@@ -1938,6 +1938,77 @@ fn calibration_without_attachment_cancels_detection_and_notifies() {
 }
 
 #[test]
+fn gem_links_keep_the_first_omni_press_cursor() {
+    let session = empty_session();
+    let pack = session.pack();
+    let search = SearchStrings { lists: Vec::new() };
+    let templates = TemplateCache::default();
+    let resolve = |menu: &mut MenuState| {
+        menu.omni_effect(
+            0,
+            |clip| item_text::parse(clip, pack).map(|item| (item, pack.as_ref())),
+            &search,
+            || unreachable!("감지 작업을 보내지 않은 누름"),
+            &templates,
+        )
+    };
+    let barriers = || OmniBarriers {
+        calibrating: false,
+        selector_open: false,
+        links_open: false,
+        fallback: omni::Fallback::Search,
+    };
+    for (first, later) in [
+        (ActionPhase::Press, ActionPhase::Release),
+        (ActionPhase::Pending, ActionPhase::Long),
+    ] {
+        let mut menu = MenuState::default();
+        let first_cursor = PhysicalPoint { x: -380, y: 70 };
+        let press = OmniInput {
+            phase: first,
+            at: 100,
+            generation: 0,
+            view_generation: 0,
+        };
+        let mut copy = None;
+        assert!(route_omni_press(
+            &mut menu,
+            press,
+            Some(first_cursor),
+            barriers(),
+            (&search, &templates),
+            || Err("HDR".into()),
+            |command| if let OmniCommand::Copy(id) = command {
+                copy = Some(id);
+            },
+        ));
+        let clip = include_str!("../../../core/tests/fixtures/item_text/gem_active.txt");
+        assert!(menu.omni_copy(copy.unwrap(), 0, Some(clip.into())));
+        assert!(matches!(resolve(&mut menu), MenuEffect::None));
+
+        let hold = OmniInput {
+            phase: later,
+            at: 350,
+            ..press
+        };
+        assert!(!route_omni_press(
+            &mut menu,
+            hold,
+            Some(PhysicalPoint { x: -310, y: 140 }),
+            barriers(),
+            (&search, &templates),
+            || unreachable!("후속 입력에서 감지 맥락을 다시 조회하지 않는다"),
+            |_| unreachable!("후속 입력에서 누름 명령을 보내지 않는다"),
+        ));
+        assert!(menu.omni_hold(hold.generation, hold.phase, hold.at, 200));
+        assert!(matches!(
+            resolve(&mut menu),
+            MenuEffect::GemLinks { cursor: Some(cursor), .. } if cursor == first_cursor
+        ));
+    }
+}
+
+#[test]
 fn list_window_changes_height_in_place_and_stays_inside_the_client() {
     let client = PhysicalRect {
         x: 0,
@@ -1945,14 +2016,14 @@ fn list_window_changes_height_in_place_and_stays_inside_the_client() {
         width: 1000,
         height: 600,
     };
-    let anchor = menu_rect_at(client, 100, 150, 100);
+    let anchor = menu_rect_at(client, 100, 150, 360, 100);
     assert_eq!((anchor.x, anchor.y), (100, 150));
     // 높이가 480으로 자라면 왼쪽 위 x는 그대로이고 아래가 클라이언트를 넘지 않게 위로 민다.
-    let taller = menu_rect(client, Some(anchor), 480);
-    assert_eq!((taller.x, taller.y, taller.width), (100, 120, 360));
+    let taller = menu_rect(client, Some(anchor), 720, 480);
+    assert_eq!((taller.x, taller.y, taller.width), (100, 120, 720));
     assert_eq!(taller.y + taller.height as i32, 600);
     // 짧아지면 위 y는 앵커 그대로.
-    let shorter = menu_rect(client, Some(anchor), 60);
+    let shorter = menu_rect(client, Some(anchor), 360, 60);
     assert_eq!((shorter.x, shorter.y, shorter.height), (100, 150, 60));
 }
 

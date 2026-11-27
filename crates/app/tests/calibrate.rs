@@ -55,6 +55,19 @@ fn drag_clamped_to_image() {
     select(&mut state, (40, 30), (38, 28));
     assert!(!state.can_save());
 }
+
+#[test]
+fn selection_size_uses_clamped_capture_pixels_during_and_after_drag() {
+    let mut state = state();
+    assert_eq!(state.selection(), None);
+    state.begin_drag(PhysicalPoint { x: 40, y: 20 });
+    state.drag_to(PhysicalPoint { x: 12, y: -3 });
+    let size = |state: &CalibrateState| state.selection().map(|rect| (rect.width, rect.height));
+    assert_eq!(size(&state), Some((20, 20)));
+    state.end_drag();
+    assert_eq!(size(&state), Some((20, 20)));
+}
+
 #[test]
 fn tiny_rect_not_saveable() {
     let mut state = state();
@@ -268,7 +281,7 @@ mod view {
             view.read_with(cx, |view, _| view.target_name().to_owned()),
             "상인"
         );
-        // 대상이 정해져 있어 목록·`취소`는 없고 `✕`와 `저장`만 누를 수 있다.
+        // 대상이 정해져 있어 목록은 없고 `✕`와 `저장`을 이 패널에서 누른다.
         for selector in ["calibrate-save", "calibrate-close"] {
             assert!(cx.debug_bounds(selector).is_some(), "{selector}");
         }
@@ -301,6 +314,7 @@ mod view {
             .crop(rect.unwrap())
             .unwrap();
         assert_eq!(template, original);
+        let save = cx.debug_bounds("calibrate-save").unwrap().center();
         cx.simulate_click(save, Modifiers::default());
         let close = cx.debug_bounds("calibrate-close").unwrap().center();
         cx.simulate_click(close, Modifiers::default());

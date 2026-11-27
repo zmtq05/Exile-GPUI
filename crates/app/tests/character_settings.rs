@@ -1,24 +1,25 @@
-use exile_app::ui::character_settings::DeleteHold;
+use exile_app::ui::character_settings::{DeleteHold, DeleteRelease};
 use gpui::{Bounds, point, px, size};
 
 #[test]
-fn stale_delete_never_removes_a_slot() {
+fn delete_release_distinguishes_short_presses_from_cancellations() {
     let bounds = Bounds::new(point(px(20.), px(10.)), size(px(40.), px(25.)));
     let inside = bounds.center();
     let outside = point(px(19.), inside.y);
     for (position, active, generation, duration, expected) in [
-        (outside, true, 1, 700, None),
-        (inside, false, 1, 700, None),
-        (inside, true, 2, 700, None),
-        (inside, true, 1, 499, None),
-        (inside, true, 1, 500, Some(3)),
+        (outside, true, 1, 499, DeleteRelease::Canceled),
+        (inside, false, 1, 499, DeleteRelease::Canceled),
+        (inside, true, 2, 499, DeleteRelease::Canceled),
+        (inside, true, 1, 499, DeleteRelease::TooShort),
+        (inside, true, 1, 500, DeleteRelease::Confirmed(3)),
     ] {
         let mut held = DeleteHold::default();
         held.begin(3, 1, 10, bounds);
-        held.track(position, active, generation);
-        held.track(inside, true, 1);
-        assert_eq!(held.release(inside, true, 1, 10 + duration), expected);
-        assert_eq!(held.release(inside, true, 1, 1000), None);
+        assert_eq!(
+            held.release(position, active, generation, 10 + duration),
+            expected
+        );
+        assert_eq!(held.release(inside, true, 1, 1000), DeleteRelease::Canceled);
     }
 }
 
@@ -54,6 +55,12 @@ fn skill_and_tree_lists_are_independent_columns_beside_gems() {
     let mut session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
     let token = session.begin_import(ImportTarget::Current).unwrap();
     assert!(session.finish_import(token, Ok(imported), "synthetic"));
+    session
+        .set_acquired(
+            &"Metadata/Items/Gems/SupportGemAddedLightningDamage".into(),
+            true,
+        )
+        .unwrap();
     let mut app = TestAppContext::single();
     app.update(|cx| {
         cx.set_global(Theme {
@@ -83,22 +90,10 @@ fn skill_and_tree_lists_are_independent_columns_beside_gems() {
     let gems = cx.debug_bounds("character-gems").unwrap();
     assert!(set.right() <= tree.left() && tree.right() <= gems.left());
     assert!(set.bottom() <= px(820.) && tree.bottom() <= px(820.));
-    // The window is at scale 1, so device and logical pixels agree.
-    let rule = cx
-        .update(|window, _| window.painted_quads())
-        .into_iter()
-        .find(|q| q.bounds.size.height.as_f32() <= 2. && q.bounds.size.width.as_f32() > 300.)
-        .expect("the 1px rule between the character list and the conditions");
-    let (left, right) = (
-        rule.bounds.origin.x.as_f32(),
-        rule.bounds.origin.x.as_f32() + rule.bounds.size.width.as_f32(),
-    );
-    assert!(
-        left <= f32::from(set.left()) && right >= f32::from(gems.right()) - 0.5,
-        "the rule {left}..{right} spans both columns {:?}..{:?}",
-        set.left(),
-        gems.right()
-    );
+    let rule = cx.debug_bounds("character-controls-rule").unwrap();
+    let divider = cx.debug_bounds("character-column-rule").unwrap();
+    assert!(rule.left() <= set.left() && rule.right() <= divider.left());
+    assert!(divider.right() <= gems.left());
     cx.simulate_click(set.center(), Modifiers::default());
     cx.simulate_click(tree.center(), Modifiers::default());
     assert!(matches!(
@@ -109,6 +104,49 @@ fn skill_and_tree_lists_are_independent_columns_beside_gems() {
         ]
     ));
     events.borrow_mut().clear();
+    for selector in [
+        "character-sets-all-false",
+        "character-sets-all-true",
+        "character-trees-all-false",
+        "character-trees-all-true",
+    ] {
+        let pos = cx.debug_bounds(selector).unwrap().center();
+        cx.simulate_click(pos, Modifiers::default());
+    }
+    assert!(matches!(
+        &events.borrow()[..],
+        [
+            CharacterEvent::SkillSetsAll(false),
+            CharacterEvent::SkillSetsAll(true),
+            CharacterEvent::TreesAll(false),
+            CharacterEvent::TreesAll(true),
+        ]
+    ));
+    events.borrow_mut().clear();
+
+    let acquired = "character-gem-Metadata/Items/Gems/SupportGemAddedLightningDamage";
+    let missing = "character-gem-Metadata/Items/Gems/SkillGemFlameWall";
+    assert!(cx.debug_bounds(acquired).is_some());
+    assert!(cx.debug_bounds(missing).is_some());
+    let pos = cx
+        .debug_bounds("character-gem-filter-true")
+        .unwrap()
+        .center();
+    cx.simulate_click(pos, Modifiers::default());
+    assert!(cx.debug_bounds(acquired).is_none());
+    assert!(cx.debug_bounds(missing).is_some());
+    let pos = cx
+        .debug_bounds("character-gem-filter-false")
+        .unwrap()
+        .center();
+    cx.simulate_click(pos, Modifiers::default());
+    assert!(cx.debug_bounds(acquired).is_some());
+    assert!(cx.debug_bounds(missing).is_some());
+    assert!(
+        events.borrow().is_empty(),
+        "the filter is local to the view"
+    );
+
     cx.update(|window, cx| {
         cx.global_mut::<Theme>().font_size = 48;
         window.refresh();
@@ -253,6 +291,10 @@ mod real_window {
                 .center()
         }
 
+        fn shows_hint(&mut self) -> bool {
+            self.cx.debug_bounds("character-delete-hint").is_some()
+        }
+
         fn deletes(&self) -> usize {
             self.events
                 .borrow()
@@ -290,14 +332,41 @@ mod real_window {
         let mut opened = open(ACTIVE_WINDOW);
         opened.press_and_release(499, |_| {}, None);
         assert_eq!(opened.deletes(), 0, "released too early");
+        assert!(opened.shows_hint());
         opened.press_and_release(500, |_| {}, None);
         assert_eq!(opened.deletes(), 1);
+        assert!(!opened.shows_hint());
         // A release with no hold in progress deletes nothing.
         let inside = opened.button();
         opened
             .cx
             .simulate_mouse_up(inside, MouseButton::Left, Modifiers::default());
         assert_eq!(opened.deletes(), 1);
+    }
+
+    #[test]
+    fn the_delete_hint_clears_on_the_next_action_or_slot_change() {
+        let mut opened = open(ACTIVE_WINDOW);
+        opened.press_and_release(499, |_| {}, None);
+        assert!(opened.shows_hint());
+
+        let filter = opened
+            .cx
+            .debug_bounds("character-gem-filter-true")
+            .unwrap()
+            .center();
+        opened.cx.simulate_click(filter, Modifiers::default());
+        assert!(!opened.shows_hint());
+
+        opened.press_and_release(499, |_| {}, None);
+        assert!(opened.shows_hint());
+        opened.model.update(opened.cx, |model, cx| {
+            model.session.select_slot(2).unwrap();
+            cx.notify();
+        });
+        opened.cx.run_until_parked();
+        assert!(!opened.shows_hint());
+        assert_eq!(opened.deletes(), 0);
     }
 
     #[test]
@@ -318,9 +387,11 @@ mod real_window {
             None,
         );
         assert_eq!(opened.deletes(), 0);
+        assert!(!opened.shows_hint());
         // A release outside the button never deletes either.
         opened.press_and_release(700, |_| {}, Some(point(gems.x, gems.y)));
         assert_eq!(opened.deletes(), 0);
+        assert!(!opened.shows_hint());
     }
 
     #[test]
@@ -342,6 +413,7 @@ mod real_window {
                 None,
             );
             assert_eq!(opened.deletes(), 0);
+            assert!(!opened.shows_hint());
         }
     }
 
@@ -356,5 +428,6 @@ mod real_window {
         let mut opened = open(ACTIVE_WINDOW);
         opened.press_and_release(700, |_| ACTIVE.set(false), None);
         assert_eq!(opened.deletes(), 0);
+        assert!(!opened.shows_hint());
     }
 }

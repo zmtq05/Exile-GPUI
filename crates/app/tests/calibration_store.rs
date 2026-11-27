@@ -152,7 +152,7 @@ fn round_trip_context_reuses_its_own_png() {
         let template = cache.get_for(&entry.id, &entry.context).unwrap();
         assert_eq!(template.entry, entry);
         assert_eq!(*template.image, image);
-        let id = menu.begin_omni(0, OmniProfile::Immediate, 0, Fallback::Search);
+        let id = menu.begin_omni(0, OmniProfile::Immediate, 0, Fallback::Search, None);
         let targets = menu
             .prepare_detection(Ok(entry.context.clone()), &search, &cache)
             .unwrap_or_else(|| panic!("보정된 맥락에서 감지하지 않았습니다: {:?}", entry.context));
@@ -177,7 +177,7 @@ fn round_trip_context_reuses_its_own_png() {
         ..base.context.clone()
     };
     assert!(cache.get_for(&base.id, &unknown).is_none());
-    let id = menu.begin_omni(0, OmniProfile::Immediate, 0, Fallback::Search);
+    let id = menu.begin_omni(0, OmniProfile::Immediate, 0, Fallback::Search, None);
     assert!(
         menu.prepare_detection(Ok(unknown), &search, &cache)
             .is_none()
@@ -195,7 +195,7 @@ fn round_trip_context_reuses_its_own_png() {
     ));
 
     let mut menu = MenuState::default();
-    let id = menu.begin_omni(0, OmniProfile::Immediate, 0, Fallback::Search);
+    let id = menu.begin_omni(0, OmniProfile::Immediate, 0, Fallback::Search, None);
     assert!(
         menu.prepare_detection(Ok(base.context.clone()), &search, &cache)
             .is_some()

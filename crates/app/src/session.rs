@@ -23,7 +23,7 @@ use exile_core::{
     settings::Settings,
     state::{
         GemChoice, PobRaw, SlotState, initial_skill_selection, initial_tree_selection,
-        validate_tree_selection,
+        validate_skill_selection, validate_tree_selection,
     },
 };
 
@@ -442,7 +442,54 @@ impl Session {
         })
     }
 
+    pub fn set_skill_sets_all(&mut self, selected: bool) -> Result<(), UiNotice> {
+        let runtime = self.bank.current();
+        if !runtime.writable {
+            return Err(read_only());
+        }
+        let pob = runtime.pob.as_ref().ok_or_else(|| {
+            UiNotice::new(
+                "skill-selection",
+                "스킬 세트가 없습니다",
+                NoticeLevel::Error,
+            )
+        })?;
+        let selection = &runtime.state.skill_set_selection;
+        validate_skill_selection(selection, pob)
+            .map_err(|error| UiNotice::new("pob-selection", error, NoticeLevel::Error))?;
+        if selection.iter().all(|&value| value == selected) {
+            return Ok(());
+        }
+        let new = vec![selected; selection.len()];
+        self.edit_acquisition(|runtime| {
+            Ok(EditUndo::SkillSets(std::mem::replace(
+                &mut runtime.state.skill_set_selection,
+                new,
+            )))
+        })
+    }
+
     pub fn set_tree_selected(&mut self, index: usize, selected: bool) -> Result<(), UiNotice> {
+        self.edit_tree_selection(|selection| {
+            let value = selection.get_mut(index)?;
+            Some(std::mem::replace(value, selected) != selected)
+        })
+    }
+
+    pub fn set_trees_all(&mut self, selected: bool) -> Result<(), UiNotice> {
+        self.edit_tree_selection(|selection| {
+            let changed = selection.iter().any(|&value| value != selected);
+            if changed {
+                selection.fill(selected);
+            }
+            Some(changed)
+        })
+    }
+
+    fn edit_tree_selection(
+        &mut self,
+        edit: impl FnOnce(&mut [bool]) -> Option<bool>,
+    ) -> Result<(), UiNotice> {
         let runtime = self.bank.current_mut();
         if !runtime.writable {
             return Err(read_only());
@@ -457,13 +504,7 @@ impl Session {
         let pob = runtime.pob.as_ref().ok_or_else(invalid)?;
         validate_tree_selection(&runtime.state.tree_selection, pob)
             .map_err(|e| UiNotice::new("pob-tree-selection", e, NoticeLevel::Error))?;
-        let value = runtime
-            .state
-            .tree_selection
-            .get_mut(index)
-            .ok_or_else(invalid)?;
-        if *value != selected {
-            *value = selected;
+        if edit(&mut runtime.state.tree_selection).ok_or_else(invalid)? {
             runtime.dirty = true;
             self.confirm_edit();
         }
@@ -1069,6 +1110,7 @@ enum EditUndo<'a> {
         index: usize,
         selected: bool,
     },
+    SkillSets(Vec<bool>),
     Choice {
         gem: &'a GemId,
         choice: Option<GemChoice>,
@@ -1085,6 +1127,7 @@ impl EditUndo<'_> {
     fn restore(self, state: &mut SlotState) {
         match self {
             Self::Skill { index, selected } => state.skill_set_selection[index] = selected,
+            Self::SkillSets(selection) => state.skill_set_selection = selection,
             Self::Choice { gem, choice } => match choice {
                 Some(choice) => match state.gem_choices.get_mut(gem) {
                     Some(value) => *value = choice,

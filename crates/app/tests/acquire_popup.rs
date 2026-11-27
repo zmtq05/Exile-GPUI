@@ -242,7 +242,7 @@ fn popup_fits_or_scrolls_and_restores_position_not_stale_dimensions() {
 }
 
 #[test]
-fn scrolling_keeps_absolute_click_targets_and_close_outside_the_list() {
+fn scrolling_keeps_row_click_targets_and_fixed_top_controls() {
     use exile_app::ui::{
         DebugState, SessionModel,
         acquire_popup::{AcquireView, Input},
@@ -287,8 +287,12 @@ fn scrolling_keeps_absolute_click_targets_and_close_outside_the_list() {
     cx.simulate_resize(size(px(240.), px(100.)));
     cx.run_until_parked();
     assert!(measured.get().1 > 100);
-    let first = cx.debug_bounds("purchase-row-0").unwrap().center();
+    let first = cx.debug_bounds("purchase-row-0").unwrap();
     let close = cx.debug_bounds("purchase-close").unwrap();
+    let grip = cx.debug_bounds("purchase-grip").unwrap();
+    assert!(grip.right() <= close.left());
+    assert!(grip.bottom() <= first.top());
+    let first = first.center();
     cx.simulate_click(first, Default::default());
     cx.simulate_event(ScrollEvent {
         position: first,
@@ -300,6 +304,7 @@ fn scrolling_keeps_absolute_click_targets_and_close_outside_the_list() {
     assert!(last.y < px(100.) && last.y > px(0.));
     cx.simulate_click(last, Default::default());
     assert_eq!(cx.debug_bounds("purchase-close").unwrap(), close);
+    assert_eq!(cx.debug_bounds("purchase-grip").unwrap(), grip);
     cx.simulate_click(close.center(), Default::default());
     cx.run_until_parked();
     assert!(

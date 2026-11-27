@@ -19,7 +19,7 @@ use crate::{
     overlay::request_place,
     paste::{PasteRequest, PasteWorker},
     session::{NoticeLevel, UiNotice},
-    ui::{search_menu::MENU_WIDTH, toast::NoticeWindows, tree_view::TreeTarget},
+    ui::{toast::NoticeWindows, tree_view::TreeTarget},
 };
 
 /// Centered in the client area (builder decision): the top-right and top-center
@@ -303,12 +303,18 @@ pub(super) fn finish_calibration_capture(
 }
 
 /// 목록 창 위치. 높이는 내용에 맞추고 클라이언트 안으로 민다.
-pub(super) fn menu_rect_at(client: PhysicalRect, x: i32, y: i32, height: u32) -> PhysicalRect {
+pub(super) fn menu_rect_at(
+    client: PhysicalRect,
+    x: i32,
+    y: i32,
+    width: u32,
+    height: u32,
+) -> PhysicalRect {
     clamp_into(
         PhysicalRect {
             x,
             y,
-            width: MENU_WIDTH,
+            width,
             height,
         },
         client,
@@ -319,23 +325,31 @@ pub(super) fn menu_rect_at(client: PhysicalRect, x: i32, y: i32, height: u32) ->
 pub(super) fn menu_rect(
     client: PhysicalRect,
     anchor: Option<PhysicalRect>,
+    width: u32,
     height: u32,
 ) -> PhysicalRect {
     if let Some(anchor) = anchor {
-        return menu_rect_at(client, anchor.x, anchor.y, height);
+        return menu_rect_at(client, anchor.x, anchor.y, width, height);
     }
-    cursor_menu_rect(client, exile_platform::mouse_pos::cursor_physical(), height)
+    cursor_menu_rect(
+        client,
+        exile_platform::mouse_pos::cursor_physical(),
+        width,
+        height,
+    )
 }
 
 pub(super) fn cursor_menu_rect(
     client: PhysicalRect,
     cursor: Option<PhysicalPoint>,
+    width: u32,
     height: u32,
 ) -> PhysicalRect {
     menu_rect_at(
         client,
         cursor.map_or(client.x, |p| p.x).saturating_add(12),
         cursor.map_or(client.y, |p| p.y).saturating_add(12),
+        width,
         height,
     )
 }

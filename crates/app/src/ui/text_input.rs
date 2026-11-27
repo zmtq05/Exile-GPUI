@@ -2,18 +2,18 @@
 // Copyright 2022 - 2025 Zed Industries, Inc. 이 저장소에서 고쳐 썼다(THIRD_PARTY_NOTICES.md).
 //! 한 줄 글자 입력 칸. 고정 GPUI의 `EntityInputHandler`(`src/input.rs`)와 `examples/input.rs`를 따른다.
 //!
-//! 글자는 플랫폼 입력 처리기(`WM_CHAR`, IME 조합·확정)로만 들어온다. 키 누름을 글자로 이어 붙이지 않는다.
-//! 키 누름은 편집 키(지우기·이동·선택·`Enter`)만 다루며, IME 조합 중에는 그 키도 IME에 맡긴다.
+//! 글자 키는 `WM_CHAR`·IME 입력 처리기에 맡기고, 키 누름을 글자로 이어 붙이지 않는다.
+//! 키 누름은 편집 키(지우기·이동·선택·클립보드·`Enter`)만 다루며, IME 조합 중에는 그 키도 IME에 맡긴다.
 //! 내용과 선택은 UTF-8 바이트 위치로 두고, 입력 처리기 경계에서만 UTF-16 위치로 바꾼다.
 
 use std::{borrow::Cow, ops::Range};
 
 use gpui::{
-    App, Bounds, Context, CursorStyle, Element, ElementId, ElementInputHandler, Entity,
-    EntityInputHandler, EventEmitter, FocusHandle, Focusable, GlobalElementId, KeyDownEvent,
-    LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point,
-    ShapedLine, SharedString, Style, TextRun, UTF16Selection, UnderlineStyle, Window, div, fill,
-    point, prelude::*, px, relative, size,
+    App, Bounds, ClipboardItem, ContentMask, Context, CursorStyle, Element, ElementId,
+    ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable,
+    GlobalElementId, KeyDownEvent, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, PaintQuad, Pixels, Point, ShapedLine, SharedString, Style, TextRun,
+    UTF16Selection, UnderlineStyle, Window, div, fill, point, prelude::*, px, relative, size,
 };
 
 use super::theme;
@@ -32,6 +32,7 @@ pub struct TextInput {
     marked_range: Option<Range<usize>>,
     last_layout: Option<ShapedLine>,
     last_bounds: Option<Bounds<Pixels>>,
+    scroll_x: Pixels,
     is_selecting: bool,
 }
 
@@ -56,6 +57,7 @@ impl TextInput {
             marked_range: None,
             last_layout: None,
             last_bounds: None,
+            scroll_x: Pixels::ZERO,
             is_selecting: false,
         }
     }
@@ -182,6 +184,20 @@ impl TextInput {
                 self.move_to(0, cx);
                 self.select_to(self.content.len(), cx);
             }
+            (key @ ("c" | "x"), true) if !shift => {
+                if !self.selected_range.is_empty() {
+                    let text = self.content[self.selected_range.clone()].to_owned();
+                    cx.write_to_clipboard(ClipboardItem::new_string(text));
+                    if key == "x" {
+                        self.replace_text_in_range(None, "", window, cx);
+                    }
+                }
+            }
+            ("v", true) if !shift => {
+                if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                    self.replace_text_in_range(None, &text, window, cx);
+                }
+            }
             ("enter", false) if !shift => cx.emit(TextInputEvent::Submit),
             _ => return,
         }
@@ -222,7 +238,7 @@ impl TextInput {
         if position.y > bounds.bottom() {
             return self.content.len();
         }
-        line.closest_index_for_x(position.x - bounds.left())
+        line.closest_index_for_x(position.x - bounds.left() + self.scroll_x)
             .min(self.content.len())
     }
 
@@ -376,15 +392,12 @@ impl EntityInputHandler for TextInput {
     ) -> Option<Bounds<Pixels>> {
         let layout = self.last_layout.as_ref()?;
         let range = self.range_from_utf16(&range_utf16);
+        let (left, right) = (bounds.left(), bounds.right());
+        // 조합 범위가 스크롤 영역 밖에 있어도 후보창 기준점은 입력 칸 안에 둔다.
+        let x = |index| (left + layout.x_for_index(index) - self.scroll_x).clamp(left, right);
         Some(Bounds::from_corners(
-            point(
-                bounds.left() + layout.x_for_index(range.start),
-                bounds.top(),
-            ),
-            point(
-                bounds.left() + layout.x_for_index(range.end),
-                bounds.bottom(),
-            ),
+            point(x(range.start), bounds.top()),
+            point(x(range.end), bounds.bottom()),
         ))
     }
 
@@ -395,7 +408,10 @@ impl EntityInputHandler for TextInput {
         _: &mut Context<Self>,
     ) -> Option<usize> {
         let local = self.last_bounds?.localize(&position)?;
-        let index = self.last_layout.as_ref()?.index_for_x(local.x)?;
+        let index = self
+            .last_layout
+            .as_ref()?
+            .index_for_x(local.x + self.scroll_x)?;
         Some(self.offset_to_utf16(index))
     }
 
@@ -440,6 +456,7 @@ struct PrepaintState {
     line: Option<ShapedLine>,
     cursor: Option<PaintQuad>,
     selection: Option<PaintQuad>,
+    scroll_x: Pixels,
 }
 
 impl Element for TextElement {
@@ -518,8 +535,22 @@ impl Element for TextElement {
         let line = window
             .text_system()
             .shape_line(content, font_size, &runs, None);
+        let cursor_x = line.x_for_index(cursor);
+        let line_width = line.width();
+        let scroll_x = if line_width <= bounds.size.width {
+            Pixels::ZERO
+        } else {
+            let visible_width = (bounds.size.width - px(1.)).max(Pixels::ZERO);
+            input
+                .scroll_x
+                .min(line_width - visible_width)
+                .min(cursor_x)
+                .max(cursor_x - visible_width)
+                .max(Pixels::ZERO)
+        };
+        let left = bounds.left() - scroll_x;
         let (selection, cursor) = if selected_range.is_empty() {
-            let x = bounds.left() + line.x_for_index(cursor);
+            let x = left + cursor_x;
             (
                 None,
                 Some(fill(
@@ -531,14 +562,8 @@ impl Element for TextElement {
             (
                 Some(fill(
                     Bounds::from_corners(
-                        point(
-                            bounds.left() + line.x_for_index(selected_range.start),
-                            bounds.top(),
-                        ),
-                        point(
-                            bounds.left() + line.x_for_index(selected_range.end),
-                            bounds.bottom(),
-                        ),
+                        point(left + line.x_for_index(selected_range.start), bounds.top()),
+                        point(left + line.x_for_index(selected_range.end), bounds.bottom()),
                     ),
                     gpui::Rgba {
                         a: 0.35,
@@ -552,6 +577,7 @@ impl Element for TextElement {
             line: Some(line),
             cursor,
             selection,
+            scroll_x,
         }
     }
 
@@ -571,22 +597,26 @@ impl Element for TextElement {
             ElementInputHandler::new(bounds, self.input.clone()),
             cx,
         );
-        if let Some(selection) = prepaint.selection.take() {
-            window.paint_quad(selection);
-        }
         let Some(line) = prepaint.line.take() else {
             return;
         };
-        if let Err(error) = line.paint(
-            bounds.origin,
-            window.line_height(),
-            gpui::TextAlign::Left,
-            None,
-            window,
-            cx,
-        ) {
-            log::warn!("입력 칸 글자를 그리지 못했습니다: {error}");
-        }
+        // 스크롤된 글자와 선택 영역이 입력 칸 안쪽 여백을 덮지 않게 한다.
+        window.with_content_mask(Some(ContentMask { bounds }), |window| {
+            if let Some(selection) = prepaint.selection.take() {
+                window.paint_quad(selection);
+            }
+            let origin = point(bounds.left() - prepaint.scroll_x, bounds.top());
+            if let Err(error) = line.paint(
+                origin,
+                window.line_height(),
+                gpui::TextAlign::Left,
+                None,
+                window,
+                cx,
+            ) {
+                log::warn!("입력 칸 글자를 그리지 못했습니다: {error}");
+            }
+        });
         if focus_handle.is_focused(window)
             && let Some(cursor) = prepaint.cursor.take()
         {
@@ -595,6 +625,7 @@ impl Element for TextElement {
         self.input.update(cx, |input, _| {
             input.last_layout = Some(line);
             input.last_bounds = Some(bounds);
+            input.scroll_x = prepaint.scroll_x;
         });
     }
 }

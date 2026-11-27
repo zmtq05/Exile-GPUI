@@ -466,7 +466,7 @@ fn omni_press(
     templates: &exile_app::omni::TemplateCache,
 ) -> exile_app::omni::MenuEffect {
     use exile_app::omni::Fallback;
-    let id = menu.begin_omni(0, OmniProfile::Immediate, 0, Fallback::Search);
+    let id = menu.begin_omni(0, OmniProfile::Immediate, 0, Fallback::Search, None);
     assert!(menu.prepare_detection(context, search, templates).is_none());
     assert!(menu.omni_copy(id, 0, None));
     menu.omni_effect(
@@ -556,7 +556,7 @@ fn completed_detection_records_the_list_name_or_the_capture_error() {
     let templates = template_for("vendor", context(false));
     let mut menu = MenuState::default();
     let mut complete = |result| {
-        let id = menu.begin_omni(0, OmniProfile::Immediate, 0, Fallback::Search);
+        let id = menu.begin_omni(0, OmniProfile::Immediate, 0, Fallback::Search, None);
         assert!(
             menu.prepare_detection(Ok(context(false)), &search, &templates)
                 .is_some()
@@ -599,7 +599,7 @@ fn result_for_a_changed_screen_is_not_recorded_as_a_detection() {
     // 요청 때(SDR)의 보정만 있고 지금(HDR)은 없다.
     let templates = template_for("vendor", context(false));
     let mut menu = MenuState::default();
-    let id = menu.begin_omni(0, OmniProfile::Immediate, 0, Fallback::Search);
+    let id = menu.begin_omni(0, OmniProfile::Immediate, 0, Fallback::Search, None);
     assert!(
         menu.prepare_detection(Ok(context(false)), &search, &templates)
             .is_some()
@@ -627,7 +627,7 @@ fn result_for_a_changed_screen_is_not_recorded_as_a_detection() {
     );
     // 쓸 수 없게 된 목록이 없으면 아무 결과도 남기지 않는다.
     let mut menu = MenuState::default();
-    let id = menu.begin_omni(0, OmniProfile::Immediate, 0, Fallback::Search);
+    let id = menu.begin_omni(0, OmniProfile::Immediate, 0, Fallback::Search, None);
     assert!(
         menu.prepare_detection(Ok(context(false)), &search, &templates)
             .is_some()

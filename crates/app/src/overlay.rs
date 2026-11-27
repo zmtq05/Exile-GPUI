@@ -50,9 +50,25 @@ pub fn guide_rect(
     }
 }
 
-/// 젬 링크 창은 내용 높이로, 게임 클라이언트 안의 가운데에 둔다.
-pub fn gem_links_rect(client: PhysicalRect, content_height: u32) -> PhysicalRect {
-    let width = 400.min(client.width);
+/// 젬 링크 창은 커서 오른쪽 아래에 두고, 커서를 얻지 못하면 가운데에 둔다.
+pub fn gem_links_rect(
+    client: PhysicalRect,
+    font_size: u8,
+    content_height: u32,
+    cursor: Option<PhysicalPoint>,
+) -> PhysicalRect {
+    let width = (400 * u32::from(font_size)).div_ceil(14).min(client.width);
+    if let Some(cursor) = cursor {
+        return clamp_into(
+            PhysicalRect {
+                x: cursor.x.saturating_add(16),
+                y: cursor.y.saturating_add(16),
+                width,
+                height: content_height,
+            },
+            client,
+        );
+    }
     let height = content_height.min(client.height);
     PhysicalRect {
         x: client.x.saturating_add_unsigned((client.width - width) / 2),
@@ -188,6 +204,7 @@ pub(crate) fn open_settings_window<V: 'static + Render>(
 ) -> Result<(WindowHandle<V>, Hwnd)> {
     let options = WindowOptions {
         kind: WindowKind::PopUp,
+        is_movable: true,
         titlebar: Some(TitlebarOptions {
             title: Some("설정".into()),
             appears_transparent: true,
@@ -384,7 +401,7 @@ mod tests {
             height: 600,
         };
         assert_eq!(
-            gem_links_rect(client, 170),
+            gem_links_rect(client, 14, 170, None),
             PhysicalRect {
                 x: -900,
                 y: 315,
@@ -397,6 +414,40 @@ mod tests {
             height: 160,
             ..client
         };
-        assert_eq!(gem_links_rect(small, 170), small);
+        assert_eq!(gem_links_rect(small, 28, 170, None), small);
+    }
+
+    #[test]
+    fn gem_links_rect_scales_and_clamps_at_the_first_press_cursor() {
+        let client = PhysicalRect {
+            x: -1200,
+            y: 100,
+            width: 1000,
+            height: 600,
+        };
+        let cursor = Some(PhysicalPoint { x: -1120, y: 175 });
+        let tall = gem_links_rect(client, 15, 170, cursor);
+        assert_eq!(
+            tall,
+            PhysicalRect {
+                x: -1104,
+                y: 191,
+                width: 429,
+                height: 170,
+            }
+        );
+        assert_eq!(
+            gem_links_rect(client, 15, 1, cursor),
+            PhysicalRect { height: 1, ..tall }
+        );
+        assert_eq!(
+            gem_links_rect(client, 28, 170, Some(PhysicalPoint { x: -201, y: 699 })),
+            PhysicalRect {
+                x: -1000,
+                y: 530,
+                width: 800,
+                height: 170,
+            }
+        );
     }
 }

@@ -7,7 +7,7 @@
 use anyhow::Context;
 use tray_icon::{
     Icon, TrayIconBuilder, TrayIconEvent,
-    menu::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem},
+    menu::{CheckMenuItem, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem},
 };
 
 use crate::ui::icons::tray_rgba;
@@ -53,8 +53,10 @@ impl MenuIds {
 
 /// 아이콘과 메뉴를 소유한다. 이 값이 해제되면 알림 영역 아이콘도 제거된다.
 pub struct Tray {
-    _icon: tray_icon::TrayIcon,
+    icon: tray_icon::TrayIcon,
     ids: MenuIds,
+    toggle_debug: CheckMenuItem,
+    toggle_log_pause: CheckMenuItem,
 }
 
 impl Tray {
@@ -65,8 +67,8 @@ impl Tray {
         let settings = MenuItem::new("설정", true, None);
         let open_settings = MenuItem::new("설정 폴더 열기", true, None);
         let calibrate = MenuItem::new("화면 보정", true, None);
-        let toggle_debug = MenuItem::new("디버그 패널 켜기/끄기", true, None);
-        let toggle_log_pause = MenuItem::new("로그 읽기 멈춤/계속", true, None);
+        let toggle_debug = CheckMenuItem::new("디버그 패널", true, false, None);
+        let toggle_log_pause = CheckMenuItem::new("로그 읽기 멈춤", true, false, None);
         let separator = PredefinedMenuItem::separator();
         let quit = MenuItem::new("종료", true, None);
         let ids = MenuIds {
@@ -89,11 +91,39 @@ impl Tray {
         .context("알림 영역 메뉴 생성 실패")?;
         let icon = TrayIconBuilder::new()
             .with_icon(icon)
-            .with_tooltip("Exile-GPUI")
+            .with_tooltip("Exile-GPUI (대기 중)")
             .with_menu(Box::new(menu))
             .build()
             .context("알림 영역 아이콘 생성 실패")?;
-        Ok(Self { _icon: icon, ids })
+        Ok(Self {
+            icon,
+            ids,
+            toggle_debug,
+            toggle_log_pause,
+        })
+    }
+
+    /// 메뉴 클릭이 체크를 먼저 뒤집으므로 이전 앱 상태가 아닌 현재 체크와 비교한다.
+    pub fn sync(&self, debug_open: bool, paused: bool) {
+        for (item, actual) in [
+            (&self.toggle_debug, debug_open),
+            (&self.toggle_log_pause, paused),
+        ] {
+            if let Some(checked) = changed_check(item.is_checked(), actual) {
+                item.set_checked(checked);
+            }
+        }
+    }
+
+    pub fn set_connected(&self, connected: bool) {
+        let tooltip = if connected {
+            "Exile-GPUI (연결됨)"
+        } else {
+            "Exile-GPUI (대기 중)"
+        };
+        if let Err(error) = self.icon.set_tooltip(Some(tooltip)) {
+            log::warn!("알림 영역 툴팁 갱신 실패: {error}");
+        }
     }
 
     /// 대기 없이 쌓인 메뉴 명령을 받은 순서대로 반환한다.
@@ -113,9 +143,23 @@ impl Tray {
     }
 }
 
+fn changed_check(shown: bool, actual: bool) -> Option<bool> {
+    (shown != actual).then_some(actual)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn check_sync_updates_only_mismatches_including_auto_toggled_clicks() {
+        assert_eq!(changed_check(false, false), None);
+        assert_eq!(changed_check(true, true), None);
+        // A hotkey can change app state without touching the menu.
+        assert_eq!(changed_check(false, true), Some(true));
+        // An ignored click can change the menu without touching app state.
+        assert_eq!(changed_check(true, false), Some(false));
+    }
 
     #[test]
     fn menu_ids_map_to_commands_and_ignore_unrelated_items() {

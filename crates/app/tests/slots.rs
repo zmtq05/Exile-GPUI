@@ -287,6 +287,8 @@ fn newer_format_slot_cannot_be_deleted_or_overwritten() {
         .is_err()
     );
     assert!(s.set_skill_selected(0, true).is_err());
+    assert!(s.set_skill_sets_all(true).is_err());
+    assert!(s.set_trees_all(true).is_err());
     assert!(
         s.set_gem_choice(&GemId::from(GEM), Some(GemChoice::Skip))
             .is_err()
@@ -461,6 +463,70 @@ fn new_pob_preserves_user_conditions_and_resets_acquisition_and_progress() {
     assert!(state.gem_choices.is_empty());
     assert!(state.acquired.is_empty());
     assert_eq!(s.displayed().step_id, "a1-001");
+}
+
+#[test]
+fn bulk_skill_and_tree_selections_save_once_and_independently() {
+    let home = Home::new();
+    let path = slot_path(&home.0, 1).unwrap();
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let mut s = session(BTreeMap::new(), 1);
+    let token = s.begin_import(ImportTarget::Current).unwrap();
+    assert!(s.finish_import(token, Ok(imported()), "synthetic"));
+    s.take_slot_saves();
+
+    for (set_group, selected, sets, trees) in [
+        (true, false, false, true),
+        (false, false, false, false),
+        (true, true, true, false),
+        (false, true, true, true),
+    ] {
+        let change = if set_group {
+            Session::set_skill_sets_all
+        } else {
+            Session::set_trees_all
+        };
+        let generation = s.view_generation();
+        change(&mut s, selected).unwrap();
+        assert_eq!(s.view_generation(), generation + 1);
+        let saves = s.take_slot_saves();
+        let [save] = saves.as_slice() else {
+            panic!("expected one slot save, got {}", saves.len());
+        };
+        assert_eq!(save.slot, 1);
+        fs::write(&path, &save.bytes).unwrap();
+        let saved = load_or_default::<SlotState>(&path).value;
+        assert_eq!(saved.skill_set_selection, [sets; 9]);
+        assert_eq!(saved.tree_selection, [trees; 9]);
+
+        change(&mut s, selected).unwrap();
+        assert_eq!(s.view_generation(), generation + 1);
+        assert!(s.take_slot_saves().is_empty());
+    }
+}
+
+#[test]
+fn mismatched_saved_selections_cannot_be_bulk_changed() {
+    let state = SlotState {
+        pob: Some(PobRaw {
+            raw: RAW.into(),
+            imported_at: "synthetic".into(),
+        }),
+        skill_set_selection: vec![true],
+        tree_selection: vec![true],
+        ..SlotState::default()
+    };
+    let loaded = Loaded {
+        value: state.clone(),
+        writable: true,
+        notices: Vec::new(),
+    };
+    let mut s = session(BTreeMap::from([(1, loaded)]), 1);
+    assert!(s.active_pob().is_some());
+    assert!(s.set_skill_sets_all(false).is_err());
+    assert!(s.set_trees_all(false).is_err());
+    assert_eq!(s.active_state(), &state);
+    assert!(s.take_slot_saves().is_empty());
 }
 
 #[test]

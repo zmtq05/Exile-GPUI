@@ -7,9 +7,10 @@ use gpui::{
     transparent_black,
 };
 
-/// 창 폭(물리 px). 높이는 내용에 맞추되 `MENU_MAX_HEIGHT`를 넘으면 스크롤한다.
-pub const MENU_WIDTH: u32 = 360;
-pub const MENU_MAX_HEIGHT: u32 = 480;
+/// 글자 크기에 비례하는 창 폭(물리 px). 게임 클라이언트 폭을 넘지 않는다.
+pub fn menu_width(font_size: u8, client_width: u32) -> u32 {
+    (360 * u32::from(font_size)).div_ceil(14).min(client_width)
+}
 
 // 글자 14 기준 물리 px. 렌더와 창 높이 계산이 같은 값을 쓴다.
 const ROW_HEIGHT: f32 = 26.;
@@ -136,13 +137,13 @@ pub fn rows_for(
     rows
 }
 
-/// 내용에 맞춘 창 높이(물리 px). 상하 여백과 테두리를 포함하고 `MENU_MAX_HEIGHT`에서 멈춘다.
+/// 내용에 맞춘 창 높이(물리 px). 상하 여백과 테두리를 포함하며 높이 상한도 글자 크기에 비례한다.
 pub fn window_height(rows: &[MenuRow], font_size: u8) -> u32 {
     let scale = f32::from(font_size) / theme::FONT_SIZE;
     let rows: f32 = rows.iter().map(MenuRow::base_height).sum();
     // panel(): 위아래 여백 8, 테두리는 글자 크기와 무관한 1px 두 변.
     let height = (rows + 2. * 8.) * scale + 2. * theme::BORDER_WIDTH;
-    (height.ceil() as u32).min(MENU_MAX_HEIGHT)
+    (height.ceil() as u32).min((480 * u32::from(font_size)).div_ceil(14))
 }
 
 impl Render for SearchMenu {

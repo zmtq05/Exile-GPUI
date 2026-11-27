@@ -1,14 +1,14 @@
-//! 한 줄 입력 칸: IME 조합·확정·취소와 UTF-16 위치, 편집 키, 키 누름이 글자가 되지 않는 것.
+//! 한 줄 입력 칸: IME 조합·확정·취소, UTF-16 위치, 편집 키·클립보드, 가로 스크롤.
 
 use std::{cell::RefCell, rc::Rc};
 
 use exile_app::ui::{
     text_input::{TextInput, TextInputEvent},
-    theme::Theme,
+    theme::{self, Theme},
 };
 use gpui::{
-    Entity, EntityInputHandler as _, Focusable as _, KeyDownEvent, Keystroke, TestAppContext,
-    VisualTestContext,
+    Bounds, ClipboardItem, Entity, EntityInputHandler as _, Focusable as _, KeyDownEvent,
+    Keystroke, TestAppContext, VisualTestContext, point, px, size,
 };
 
 fn open(text: &str) -> (Entity<TextInput>, &'static mut VisualTestContext) {
@@ -26,6 +26,23 @@ fn open(text: &str) -> (Entity<TextInput>, &'static mut VisualTestContext) {
     cx.update(|window, cx| window.focus(&input.focus_handle(cx), cx));
     cx.run_until_parked();
     (input, cx)
+}
+
+fn narrow_viewport(cx: &mut VisualTestContext) -> Bounds<gpui::Pixels> {
+    cx.simulate_resize(size(px(128.), px(64.)));
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        let scale = window.scale_factor();
+        let border = theme::px(theme::BORDER_WIDTH, scale);
+        let inset = border + cx.global::<Theme>().px(6., scale);
+        Bounds::new(
+            point(inset, border),
+            size(
+                window.viewport_size().width - inset * 2.,
+                window.line_height(),
+            ),
+        )
+    })
 }
 
 #[test]
@@ -183,4 +200,133 @@ fn enter_submits_only_after_composition_ends() {
         input.read_with(cx, |input, _| input.text().to_owned()),
         "굴림체"
     );
+}
+
+#[test]
+fn clipboard_copies_and_cuts_only_the_selection() {
+    let (input, cx) = open("가😀나");
+    cx.simulate_keystrokes("home right shift-right ctrl-c");
+    assert_eq!(
+        cx.read_from_clipboard()
+            .and_then(|item| item.text())
+            .as_deref(),
+        Some("😀")
+    );
+    input.read_with(cx, |input, _| {
+        assert_eq!(input.text(), "가😀나");
+        assert_eq!(input.selection(), 3..7);
+    });
+
+    cx.write_to_clipboard(ClipboardItem::new_string("기존".into()));
+    cx.simulate_keystrokes("ctrl-x");
+    assert_eq!(
+        cx.read_from_clipboard()
+            .and_then(|item| item.text())
+            .as_deref(),
+        Some("😀")
+    );
+    input.read_with(cx, |input, _| {
+        assert_eq!(input.text(), "가나");
+        assert_eq!(input.selection(), 3..3);
+    });
+}
+
+#[test]
+fn clipboard_paste_replaces_the_selection_and_filters_control_characters() {
+    let (input, cx) = open("원본");
+    cx.write_to_clipboard(ClipboardItem::new_string("나\r\n\t😀\u{7f}\u{85}".into()));
+    cx.simulate_keystrokes("ctrl-a ctrl-v");
+    input.read_with(cx, |input, _| {
+        assert_eq!(input.text(), "나😀");
+        assert_eq!(input.selection(), 7..7);
+    });
+}
+
+#[test]
+fn clipboard_shortcuts_are_ignored_during_composition() {
+    let (input, cx) = open("가");
+    cx.write_to_clipboard(ClipboardItem::new_string("기존".into()));
+    input.update_in(cx, |input, window, cx| {
+        input.replace_and_mark_text_in_range(None, "한글", Some(0..1), window, cx);
+    });
+    cx.simulate_keystrokes("ctrl-c ctrl-x ctrl-v");
+    assert_eq!(
+        cx.read_from_clipboard()
+            .and_then(|item| item.text())
+            .as_deref(),
+        Some("기존")
+    );
+    input.update_in(cx, |input, window, cx| {
+        assert_eq!(input.text(), "가한글");
+        assert_eq!(input.selection(), 3..6);
+        assert_eq!(input.marked_text_range(window, cx), Some(1..3));
+    });
+}
+
+#[test]
+fn horizontal_scroll_keeps_ime_bounds_and_mouse_indices_aligned() {
+    let text = format!("{}😀ab", "w".repeat(64));
+    let (input, cx) = open(&text);
+    let viewport = narrow_viewport(cx);
+    let first_glyph_bounds = |cx: &mut VisualTestContext| {
+        input.update_in(cx, |input, window, cx| {
+            input.bounds_for_range(0..1, viewport, window, cx).unwrap()
+        })
+    };
+    assert_eq!(first_glyph_bounds(cx).size.width, px(0.));
+
+    let end = text.encode_utf16().count();
+    let click = input.update_in(cx, |input, window, cx| {
+        let caret = input
+            .bounds_for_range(end..end, viewport, window, cx)
+            .unwrap();
+        assert!((caret.left() - (viewport.right() - px(1.))).as_f32().abs() < 0.01);
+
+        let range = input
+            .bounds_for_range(end - 2..end - 1, viewport, window, cx)
+            .unwrap();
+        let position = point(range.left() + range.size.width / 4., range.center().y);
+        assert!(viewport.contains(&position));
+        assert_eq!(
+            input.character_index_for_point(position, window, cx),
+            Some(end - 2)
+        );
+        position
+    });
+    cx.simulate_click(click, Default::default());
+    let expected = text.len() - 2;
+    assert_eq!(
+        input.read_with(cx, |input, _| input.selection()),
+        expected..expected
+    );
+
+    cx.simulate_keystrokes("home");
+    assert!(first_glyph_bounds(cx).size.width > px(0.));
+    cx.simulate_keystrokes("end");
+    input.update(cx, |input, cx| input.set_text("짧음", cx));
+    cx.run_until_parked();
+    assert!(first_glyph_bounds(cx).size.width > px(0.));
+}
+
+#[test]
+fn long_ime_composition_after_select_all_has_bounds_inside_the_viewport() {
+    let (input, cx) = open(&"a".repeat(64));
+    let viewport = narrow_viewport(cx);
+    cx.simulate_keystrokes("ctrl-a");
+    let composition = "한".repeat(64);
+    input.update_in(cx, |input, window, cx| {
+        input.replace_and_mark_text_in_range(None, &composition, None, window, cx);
+    });
+    cx.run_until_parked();
+
+    input.update_in(cx, |input, window, cx| {
+        assert_eq!(input.text(), composition);
+        let marked = input.marked_text_range(window, cx).unwrap();
+        let bounds = input
+            .bounds_for_range(marked, viewport, window, cx)
+            .unwrap();
+        assert_eq!(bounds.left(), viewport.left());
+        assert!(bounds.right() <= viewport.right());
+        assert!(bounds.size.width > px(0.));
+    });
 }

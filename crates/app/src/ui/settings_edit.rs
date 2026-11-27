@@ -533,21 +533,25 @@ impl SettingsWindow {
                     ]
                     .into_iter()
                     .map(|(key, label, help, checked)| {
+                        let ready = !self.edits.is_saving();
                         let control = div()
                             .flex()
                             .items_center()
                             .self_stretch()
                             .px(theme.px(6., scale))
+                            .border(theme::px(theme::BORDER_WIDTH, scale))
+                            .border_color(gpui::transparent_black())
+                            .when(ready, |control| theme::settings_hover(control, scale))
                             .id(key.name())
                             .debug_selector(move || format!("settings-{}", key.name()))
                             .child(theme::checkbox(checked, theme, scale))
-                            .when(!self.edits.is_saving(), |control| {
+                            .when(ready, |control| {
                                 control.on_click(cx.listener(move |this, _, _, cx| {
                                     this.edits.set(key, PendingValue::Bool(!checked));
                                     cx.notify();
                                 }))
                             });
-                        self.field_row(key, label, div().child(control), help, scale, cx)
+                        self.field_row(key, label, div().flex().child(control), help, scale, cx)
                     }),
                 )
         })
@@ -570,7 +574,7 @@ impl SettingsWindow {
         };
         let debug_label = label.clone();
         let ready = !self.edits.is_saving();
-        let control = theme::button(label, button_kind(ready, editing), theme, scale)
+        let control = theme::settings_button(label, button_kind(ready, editing), theme, scale)
             .min_w(theme.px(119., scale))
             .id(key.name())
             .debug_selector(move || format!("settings-{}-value:{debug_label}", key.name()))
@@ -612,7 +616,7 @@ impl SettingsWindow {
                 ),
                 |row| {
                     row.child(
-                        theme::button(
+                        theme::settings_button(
                             "지우기",
                             button_kind(ready && value.is_some(), false),
                             theme,
@@ -639,7 +643,7 @@ impl SettingsWindow {
         let input = self.edit_input(key).expect("숫자 입력 칸").read(cx);
         let ready = !self.edits.is_saving() && !input.is_composing();
         let button = |label, suffix, enabled, delta| {
-            theme::button(label, button_kind(enabled, false), theme, scale)
+            theme::settings_button(label, button_kind(enabled, false), theme, scale)
                 .id((key.name(), u32::from(delta > 0)))
                 .debug_selector(move || {
                     let state = if enabled { "" } else { "-disabled" };
@@ -741,6 +745,7 @@ impl SettingsWindow {
         cx: &Context<Self>,
     ) -> Div {
         let theme = cx.global::<Theme>();
+        let label_width = theme.px(180., scale);
         let issues = self
             .edits
             .pending
@@ -763,11 +768,23 @@ impl SettingsWindow {
                 div()
                     .flex()
                     .items_center()
-                    .gap(theme.px(9., scale))
                     .min_h(theme.px(25., scale))
-                    .child(div().w(theme.px(180., scale)).flex_shrink_0().child(label))
-                    .child(control)
-                    .child(div().min_w_0().text_color(theme::MUTED_TEXT).child(help)),
+                    .child(
+                        div()
+                            .w(label_width)
+                            .pr(theme.px(9., scale))
+                            .flex_shrink_0()
+                            .child(label),
+                    )
+                    .child(control.flex_1().min_w_0()),
+            )
+            .child(
+                div()
+                    .pl(label_width)
+                    .text_size(theme.px(12., scale))
+                    .line_height(theme.px(16., scale))
+                    .text_color(theme::MUTED_TEXT)
+                    .child(help),
             )
             .children(issues.map(field_issue))
             .when(unsupported, |row| {
@@ -783,8 +800,12 @@ impl SettingsWindow {
         let enabled = self.can_apply(cx);
         let saving = self.edits.is_saving();
         let count: SharedString = format!("변경 {}개", self.edits.changed).into();
-        let control = theme::button(
-            "다시 시작해서 적용",
+        let control = theme::settings_button(
+            if saving {
+                "저장 후 재시작 중…"
+            } else {
+                "다시 시작해서 적용"
+            },
             button_kind(enabled, true),
             theme,
             scale,
@@ -836,15 +857,20 @@ impl SettingsWindow {
                             .child(count),
                     )
                     .child(
-                        theme::button("되돌리기", button_kind(!saving, false), theme, scale)
-                            .id("settings-revert")
-                            .debug_selector(|| "settings-revert".into())
-                            .when(!saving, |button| {
-                                button.on_click(cx.listener(|this, _, _, cx| {
-                                    this.edits.revert(cx);
-                                    cx.notify();
-                                }))
-                            }),
+                        theme::settings_button(
+                            "되돌리기",
+                            button_kind(!saving, false),
+                            theme,
+                            scale,
+                        )
+                        .id("settings-revert")
+                        .debug_selector(|| "settings-revert".into())
+                        .when(!saving, |button| {
+                            button.on_click(cx.listener(|this, _, _, cx| {
+                                this.edits.revert(cx);
+                                cx.notify();
+                            }))
+                        }),
                     )
                     .child(control),
             )

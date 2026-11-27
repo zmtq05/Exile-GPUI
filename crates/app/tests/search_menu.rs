@@ -1,7 +1,7 @@
 use exile_app::{
     omni::{self, MenuEffect, MenuRequest, MenuState, PasteState},
     paste::PasteOutcome,
-    ui::search_menu::{MenuRow, rows_for, window_height},
+    ui::search_menu::{MenuRow, menu_width, rows_for, window_height},
 };
 use exile_core::{
     datapack::DataPack,
@@ -482,7 +482,7 @@ fn omni_without_capture(
     context: Result<exile_core::detect::CaptureContext, String>,
     templates: &omni::TemplateCache,
 ) -> MenuEffect {
-    let id = menu.begin_omni(0, OmniProfile::Immediate, 0, omni::Fallback::Search);
+    let id = menu.begin_omni(0, OmniProfile::Immediate, 0, omni::Fallback::Search, None);
     assert!(menu.prepare_detection(context, data, templates).is_none());
     assert!(matches!(
         menu.omni_effect(
@@ -597,12 +597,12 @@ fn stale_capture_result_ignored() {
     use exile_app::{capture_worker::CaptureResult, omni::CaptureKind};
     let (data, templates) = calibrated();
     let mut menu = MenuState::default();
-    let first = menu.begin_omni(4, OmniProfile::Immediate, 0, omni::Fallback::Search);
+    let first = menu.begin_omni(4, OmniProfile::Immediate, 0, omni::Fallback::Search, None);
     assert!(
         menu.prepare_detection(Ok(context()), &data, &templates)
             .is_some()
     );
-    let latest = menu.begin_omni(4, OmniProfile::Immediate, 10, omni::Fallback::Search);
+    let latest = menu.begin_omni(4, OmniProfile::Immediate, 10, omni::Fallback::Search, None);
     assert_eq!(menu.capture.pending_id(), None);
     assert!(
         menu.prepare_detection(Ok(context()), &data, &templates)
@@ -673,7 +673,7 @@ fn ready_passive_tree_precedes_valid_search_targets_in_file_order() {
     templates.insert("passive_tree".into(), templates["vendor"].clone());
     let cache = omni::cache_templates(templates);
     let mut menu = MenuState::default();
-    let id = menu.begin_omni(0, OmniProfile::Immediate, 0, omni::Fallback::Search);
+    let id = menu.begin_omni(0, OmniProfile::Immediate, 0, omni::Fallback::Search, None);
     let targets = menu
         .prepare_detection(Ok(context()), &data, &cache)
         .unwrap();
@@ -718,7 +718,7 @@ fn invalidated_town_long_tree_never_becomes_purchase() {
         Err("맥락 없음".into()),
     ] {
         let mut menu = MenuState::default();
-        let id = menu.begin_omni(0, OmniProfile::ShortLong, 0, omni::Fallback::Search);
+        let id = menu.begin_omni(0, OmniProfile::ShortLong, 0, omni::Fallback::Search, None);
         assert!(
             menu.prepare_detection(Ok(context()), &data, &templates)
                 .is_some()
@@ -777,7 +777,7 @@ fn invalid_target_does_not_block_other_valid_targets() {
     templates.insert("broken".into(), vec![Err("PNG 없음".into())]);
     let templates = omni::cache_templates(templates);
     let mut menu = MenuState::default();
-    let id = menu.begin_omni(0, OmniProfile::Immediate, 0, omni::Fallback::Search);
+    let id = menu.begin_omni(0, OmniProfile::Immediate, 0, omni::Fallback::Search, None);
     let targets = menu
         .prepare_detection(Ok(context()), &data, &templates)
         .unwrap();
@@ -841,7 +841,7 @@ fn detected_multiple_entries_open_only_detected_list() {
 fn foreground_loss_cancels_waiting_capture_and_closes_menu() {
     let mut menu = MenuState::default();
     menu.open = Some(MenuRequest::All);
-    let id = menu.begin_omni(0, OmniProfile::Immediate, 0, omni::Fallback::Search);
+    let id = menu.begin_omni(0, OmniProfile::Immediate, 0, omni::Fallback::Search, None);
     let (data, templates) = calibrated();
     assert!(
         menu.prepare_detection(Ok(context()), &data, &templates)
@@ -866,7 +866,7 @@ fn detect_vendor(
     templates: &omni::TemplateCache,
     current: Result<exile_core::detect::CaptureContext, String>,
 ) -> (u64, MenuEffect) {
-    let id = menu.begin_omni(0, OmniProfile::Immediate, 0, omni::Fallback::Search);
+    let id = menu.begin_omni(0, OmniProfile::Immediate, 0, omni::Fallback::Search, None);
     assert!(
         menu.prepare_detection(Ok(context()), data, templates)
             .is_some()
@@ -947,7 +947,7 @@ fn capture_first_then_context_change_never_pastes_or_opens_a_detected_list() {
         }
         let live = RefCell::new(context());
         let mut menu = MenuState::default();
-        let id = menu.begin_omni(0, profile, 100, omni::Fallback::Search);
+        let id = menu.begin_omni(0, profile, 100, omni::Fallback::Search, None);
         assert!(
             menu.prepare_detection(Ok(context()), &data, &templates)
                 .is_some()
@@ -1084,7 +1084,7 @@ fn long_requests_purchase_after_copy_and_screen_exclude_gem_and_tree() {
     let mut state = MenuState::default();
     let (search, templates) = calibrated();
     let old = state.capture.begin(omni::CaptureKind::Detect(context()), 0);
-    let id = state.begin_omni(0, OmniProfile::ShortLong, 0, omni::Fallback::Search);
+    let id = state.begin_omni(0, OmniProfile::ShortLong, 0, omni::Fallback::Search, None);
     assert!(
         state
             .prepare_detection(Ok(context()), &search, &templates)
@@ -1122,7 +1122,7 @@ fn long_requests_purchase_after_copy_and_screen_exclude_gem_and_tree() {
 fn short_omni_still_detects() {
     let (search, templates) = calibrated();
     let mut menu = MenuState::default();
-    let id = menu.begin_omni(0, OmniProfile::ShortLong, 0, omni::Fallback::Search);
+    let id = menu.begin_omni(0, OmniProfile::ShortLong, 0, omni::Fallback::Search, None);
     assert!(
         menu.prepare_detection(Ok(context()), &search, &templates)
             .is_some()
@@ -1231,7 +1231,15 @@ fn detected_menu_hides_empty_entries_but_empty_list_still_notifies() {
 }
 
 #[test]
-fn window_height_follows_rows_and_stops_at_480() {
+fn menu_width_scales_up_to_the_client_width() {
+    assert_eq!(menu_width(14, 1000), 360);
+    assert_eq!(menu_width(15, 1000), 386);
+    assert_eq!(menu_width(28, 1000), 720);
+    assert_eq!(menu_width(28, 500), 500);
+}
+
+#[test]
+fn window_height_follows_rows_and_scales_its_cap() {
     let item = |i: usize| MenuRow::Item {
         list_id: "universal".into(),
         entry_index: i,
@@ -1261,6 +1269,8 @@ fn window_height_follows_rows_and_stops_at_480() {
     assert_eq!(window_height(&many, 14), 480);
     assert_eq!(window_height(&many[..17], 14), 26 * 17 + 16 + 2);
     assert_eq!(window_height(&many[..18], 14), 480);
+    assert_eq!(window_height(&many, 15), 515);
+    assert_eq!(window_height(&many, 28), 960);
 }
 
 fn target_ids(rows: &[MenuRow]) -> Vec<(&str, bool)> {

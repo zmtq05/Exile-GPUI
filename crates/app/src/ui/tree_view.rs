@@ -340,15 +340,18 @@ impl Render for TreeView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let scale = window.scale_factor();
         let theme = cx.global::<theme::Theme>();
-        let diagram = Rc::clone(
-            match self.held.last().copied().unwrap_or(TreeScreen::Main) {
-                TreeScreen::Main => &self.stage.main,
-                TreeScreen::Overview => &self.stage.overview,
-                TreeScreen::Ascendancy(n) => self.ascendancy[usize::from(n - 1)]
-                    .as_ref()
-                    .expect("선택한 전직 화면"),
-            },
-        );
+        let (diagram, mode) = match self.held.last().copied().unwrap_or(TreeScreen::Main) {
+            TreeScreen::Main => (&self.stage.main, "기본"),
+            TreeScreen::Overview => (&self.stage.overview, "전체 보기"),
+            TreeScreen::Ascendancy(n) => {
+                let i = usize::from(n - 1);
+                (
+                    self.ascendancy[i].as_ref().expect("선택한 전직 화면"),
+                    ["전직 1", "전직 2", "전직 3", "전직 4"][i],
+                )
+            }
+        };
+        let diagram = Rc::clone(diagram);
         theme::panel(theme, scale)
             .size_full()
             .overflow_hidden()
@@ -384,6 +387,29 @@ impl Render for TreeView {
                 .w_full()
                 .flex_1()
                 .min_h_0(),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .flex_shrink_0()
+                    .gap(theme.px(theme::GAP, scale))
+                    .border_t(theme::px(1., scale))
+                    .border_color(theme::BUTTON_BORDER)
+                    .pt(theme.px(3., scale))
+                    .text_size(theme.px(11., scale))
+                    .line_height(theme.px(15., scale))
+                    .text_color(theme::MUTED_TEXT)
+                    .whitespace_nowrap()
+                    .child(div().flex_shrink_0().child(mode))
+                    .children(
+                        ["● 유지", "● 추가", "● 제거"].into_iter().zip(COLORS).map(
+                            |(label, color)| div().flex_shrink_0().text_color(color).child(label),
+                        ),
+                    )
+                    .child(div().flex_1().min_w_0().truncate().child(
+                        "Q/E 단계 · W 전체 · 1-4 전직 · Alt 숨김 · 우클릭 이동 · 휠클릭 초기화",
+                    )),
             )
     }
 }

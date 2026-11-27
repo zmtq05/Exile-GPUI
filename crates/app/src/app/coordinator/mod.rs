@@ -448,6 +448,7 @@ impl Coordinator {
         if let Some(section) = restart_section {
             self.open_settings(cx, section, None);
         }
+        self.tray.sync(self.app_state.debug_open, self.paused);
         loop {
             let prev_select_size = self.windows.select_size;
             self.windows.select_size = {
@@ -475,10 +476,14 @@ impl Coordinator {
             {
                 self.menu_state.open = None;
             }
-            if self
+            let debug_open = self.app_state.debug_open;
+            let restarting = self
                 .drain_menu_inputs(cx, &mut refresh_targets, &mut guide_client_changed)
-                .await
-            {
+                .await;
+            if debug_open != self.app_state.debug_open {
+                self.tray.sync(self.app_state.debug_open, self.paused);
+            }
+            if restarting {
                 break;
             }
             if refresh_targets {
@@ -548,7 +553,11 @@ impl Coordinator {
     }
 
     fn poll_tray(&mut self, cx: &mut AsyncApp) -> bool {
-        for command in self.tray.poll() {
+        let commands = self.tray.poll();
+        if commands.is_empty() {
+            return false;
+        }
+        for command in commands {
             match command {
                 TrayCommand::OpenSettings => {
                     let game = self.attached.as_ref().map(|current| current.game.hwnd);
@@ -599,6 +608,7 @@ impl Coordinator {
                 TrayCommand::Quit => return true,
             }
         }
+        self.tray.sync(self.app_state.debug_open, self.paused);
         false
     }
 
@@ -691,6 +701,7 @@ impl Coordinator {
 
     async fn detach_game(&mut self, cx: &mut AsyncApp) {
         let current = self.attached.take().expect("attached");
+        self.tray.set_connected(false);
         self.windows.hide();
         self.app_state.tray_calibration = false;
         self.windows.notices.hide();
@@ -868,6 +879,7 @@ impl Coordinator {
             log_path.display()
         );
         self.attached = Some(current);
+        self.tray.set_connected(true);
         self.next_check = now + Duration::from_millis(250);
     }
 

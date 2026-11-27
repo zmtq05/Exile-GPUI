@@ -187,6 +187,7 @@ pub(crate) fn gem_link_groups(
 struct OmniPress {
     join: OmniJoin,
     pressed_at: u32,
+    cursor: Option<PhysicalPoint>,
     fallback: Fallback,
     timer_armed: bool,
     screen: ScreenState,
@@ -269,11 +270,17 @@ pub enum MenuEffect {
     Open(MenuRequest),
     Purchase,
     Tree,
-    GemLinks(GemId),
+    GemLinks {
+        gem: GemId,
+        cursor: Option<PhysicalPoint>,
+    },
     ItemMenu(ItemMenu),
     GuideSelect,
     Close,
-    PasteNow { list_id: String, entry_index: usize },
+    PasteNow {
+        list_id: String,
+        entry_index: usize,
+    },
     Notice(UiNotice),
 }
 
@@ -467,6 +474,7 @@ impl MenuState {
         profile: OmniProfile,
         pressed_at: u32,
         fallback: Fallback,
+        cursor: Option<PhysicalPoint>,
     ) -> u64 {
         self.capture.clear();
         let id = self.capture.reserve_id();
@@ -480,6 +488,7 @@ impl MenuState {
                 hold: Hold::Down,
             },
             pressed_at,
+            cursor,
             fallback,
             timer_armed: false,
             screen: ScreenState::Normal,
@@ -660,7 +669,10 @@ impl MenuState {
         let mut press = self.omni.take().expect("판정한 omni 요청");
         self.capture.clear();
         match decision {
-            Decision::Gem(gem) => MenuEffect::GemLinks(gem),
+            Decision::Gem(gem) => MenuEffect::GemLinks {
+                gem,
+                cursor: press.cursor,
+            },
             Decision::ItemMenu(menu) => MenuEffect::ItemMenu(menu),
             Decision::None => MenuEffect::None,
             Decision::Tree => {
@@ -1524,7 +1536,7 @@ mod join_tests {
         let mut menu = MenuState::default();
         let search = SearchStrings { lists: Vec::new() };
         let templates = TemplateCache::default();
-        let id = menu.begin_omni(1, OmniProfile::ShortLong, 100, Fallback::Search);
+        let id = menu.begin_omni(1, OmniProfile::ShortLong, 100, Fallback::Search, None);
         pending_capture(&mut menu, id);
         assert!(menu.omni_copy(id, 1, Some(RING.into())));
         let effect = menu.omni_effect(1, item, &search, || unreachable!(), &templates);
@@ -1605,7 +1617,7 @@ mod join_tests {
         let mut menu = MenuState::default();
         let search = SearchStrings { lists: Vec::new() };
         let templates = TemplateCache::default();
-        let id = menu.begin_omni(1, OmniProfile::ShortLong, 100, Fallback::Search);
+        let id = menu.begin_omni(1, OmniProfile::ShortLong, 100, Fallback::Search, None);
         pending_capture(&mut menu, id);
         assert!(menu.complete_capture(id, 1, stash()));
         assert!(menu.omni_hold(1, ActionPhase::Short, 150, 200));
@@ -1739,7 +1751,7 @@ mod join_tests {
         let mut menu = MenuState::default();
         let search = SearchStrings { lists: Vec::new() };
         for (text, expected) in [(None, None), (Some(CURRENCY), None), (Some(GEM), Some(150))] {
-            let id = menu.begin_omni(1, OmniProfile::Immediate, 100, Fallback::Search);
+            let id = menu.begin_omni(1, OmniProfile::Immediate, 100, Fallback::Search, None);
             assert_eq!(menu.omni_delay(1, 150, 200), None);
             assert!(menu.omni_copy(id, 1, text.map(str::to_owned)));
             assert!(matches!(
@@ -1765,7 +1777,7 @@ mod join_tests {
                 || unreachable!(),
                 &TemplateCache::default()
             ),
-            MenuEffect::GemLinks(_)
+            MenuEffect::GemLinks { .. }
         ));
         assert_eq!(menu.omni_delay(1, 300, 200), None);
     }
@@ -1774,7 +1786,7 @@ mod join_tests {
     fn immediate_release_before_copy_never_arms_long_hold() {
         let mut menu = MenuState::default();
         let search = SearchStrings { lists: Vec::new() };
-        let id = menu.begin_omni(1, OmniProfile::Immediate, 100, Fallback::GuideSelect);
+        let id = menu.begin_omni(1, OmniProfile::Immediate, 100, Fallback::GuideSelect, None);
         assert!(menu.omni_hold(1, ActionPhase::Release, 299, 200));
         assert!(
             menu.prepare_detection(Err("HDR".into()), &search, &TemplateCache::default(),)
@@ -1799,8 +1811,8 @@ mod join_tests {
         let mut state = MenuState::default();
         let search = SearchStrings { lists: Vec::new() };
         let mut paste = PasteState::default();
-        let first = state.begin_omni(1, OmniProfile::ShortLong, 100, Fallback::Search);
-        let latest = state.begin_omni(2, OmniProfile::ShortLong, 200, Fallback::Search);
+        let first = state.begin_omni(1, OmniProfile::ShortLong, 100, Fallback::Search, None);
+        let latest = state.begin_omni(2, OmniProfile::ShortLong, 200, Fallback::Search, None);
         assert!(!state.omni_copy(first, 2, Some(GEM.into())));
         assert!(!state.omni_copy(latest, 1, Some(GEM.into())));
         assert!(!state.omni_hold(1, ActionPhase::Long, 400, 200));
@@ -1814,7 +1826,7 @@ mod join_tests {
                 || unreachable!(),
                 &TemplateCache::default()
             ),
-            MenuEffect::GemLinks(_)
+            MenuEffect::GemLinks { .. }
         ));
         assert!(!state.omni_copy(latest, 2, None));
         assert!(!state.omni_hold(2, ActionPhase::Short, 410, 200));
@@ -1829,7 +1841,7 @@ mod join_tests {
             MenuEffect::None
         ));
 
-        let next = state.begin_omni(2, OmniProfile::Immediate, 500, Fallback::Search);
+        let next = state.begin_omni(2, OmniProfile::Immediate, 500, Fallback::Search, None);
         assert!(state.sync_view_generation(&mut paste, 1));
         assert!(!state.omni_copy(next, 2, Some(GEM.into())));
     }

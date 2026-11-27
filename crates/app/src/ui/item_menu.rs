@@ -16,6 +16,10 @@ impl ItemMenuWindow {
         Self { labels }
     }
 
+    pub fn width(font_size: u8, client_width: u32) -> u32 {
+        (240 * u32::from(font_size)).div_ceil(14).min(client_width)
+    }
+
     pub(crate) fn height(rows: usize, font_size: u8) -> u32 {
         let scale = f32::from(font_size) / theme::FONT_SIZE;
         ((rows as f32 * theme::BUTTON_HEIGHT + 16.) * scale + 2. * theme::BORDER_WIDTH).ceil()

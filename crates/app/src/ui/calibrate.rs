@@ -16,6 +16,7 @@ use exile_core::guide::SpanKind;
 
 /// 영역 바깥에 덮는 검정 막의 불투명도(설계 §5.10).
 const MASK_ALPHA: f32 = 0.55;
+const MIN_SELECTION_PX: u32 = 8;
 
 /// 영역 밖에 덮는 막의 색: 검정 55%.
 pub fn mask_color() -> Rgba {
@@ -25,6 +26,10 @@ pub fn mask_color() -> Rgba {
         b: 0.,
         a: MASK_ALPHA,
     }
+}
+
+fn selection_large_enough(rect: PhysicalRect) -> bool {
+    rect.width >= MIN_SELECTION_PX && rect.height >= MIN_SELECTION_PX
 }
 
 pub struct CalibrateState {
@@ -74,12 +79,14 @@ impl CalibrateState {
         }
         self.rect
     }
+    /// 확정된 영역 또는 드래그 중인 영역의 캡처 원본 좌표.
+    pub fn selection(&self) -> Option<PhysicalRect> {
+        self.drag_rect().or(self.rect)
+    }
     pub fn can_save(&self) -> bool {
         self.drag.is_none()
             && self.target.is_some()
-            && self
-                .rect
-                .is_some_and(|rect| rect.width >= 8 && rect.height >= 8)
+            && self.rect.is_some_and(selection_large_enough)
     }
     /// 저장 픽셀은 멈춘 원본에서만 자른다. 어두운 막은 표시 전용이라 여기에 들어오지 않는다.
     pub fn template(&self) -> Option<Image> {
@@ -155,6 +162,7 @@ pub struct CalibrateView {
     pub state: Option<CalibrateState>,
     render_image: Option<Arc<RenderImage>>,
     target_name: String,
+    panel_left: bool,
 }
 impl EventEmitter<CalibrateEvent> for CalibrateView {}
 impl CalibrateView {
@@ -278,7 +286,7 @@ impl Render for CalibrateView {
                 .h(theme::px(state.image.height as f32, scale))
                 .object_fit(ObjectFit::Fill),
         );
-        let selection = state.drag_rect().or(state.rect);
+        let selection = state.selection();
         let bounds = PhysicalRect {
             x: 0,
             y: 0,
@@ -312,6 +320,10 @@ impl Render for CalibrateView {
         }
         let can_save = state.can_save();
         let theme = cx.global::<Theme>();
+        let inset = theme::px(12., scale);
+        let width = theme
+            .px(240., scale)
+            .min((window.viewport_size().width - inset * 2.).max(gpui::px(0.)));
         let save = cx.listener(|view, _, _, cx| {
             if view.state.as_ref().is_some_and(CalibrateState::can_save) {
                 cx.emit(CalibrateEvent::Save);
@@ -322,25 +334,61 @@ impl Render for CalibrateView {
             theme::panel(theme, scale)
                 .id("calibrate-controls")
                 .absolute()
-                .right(theme::px(12.0, scale))
-                .top(theme::px(12.0, scale))
-                .w(theme::px(240.0, scale))
+                .when(self.panel_left, |panel| panel.left(inset))
+                .when(!self.panel_left, |panel| panel.right(inset))
+                .top(inset)
+                .w(width)
                 .cursor_default()
                 // 버튼이나 빈 패널 여백 위에서 시작한 누름은 영역 선택으로 전파하지 않는다.
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(
                     div()
+                        .flex()
+                        .items_center()
                         .flex_shrink_0()
+                        .gap(theme.px(6., scale))
                         .pr(theme.px(18., scale))
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(theme::span_color(SpanKind::Npc))
-                        .child(self.target_name.clone()),
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(theme::span_color(SpanKind::Npc))
+                                .child(self.target_name.clone()),
+                        )
+                        .child(
+                            theme::button(
+                                if self.panel_left { "→" } else { "←" },
+                                ButtonKind::Normal,
+                                theme,
+                                scale,
+                            )
+                            .id("calibrate-move")
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.panel_left = !view.panel_left;
+                                cx.notify();
+                            })),
+                        ),
                 )
                 .child(
                     div()
                         .flex_shrink_0()
                         .text_color(theme::MUTED_TEXT)
                         .child("영역을 끌어 고르세요"),
+                )
+                .children(selection.map(|rect| {
+                    div()
+                        .text_color(theme::MUTED_TEXT)
+                        .child(format!("{} × {} px", rect.width, rect.height))
+                }))
+                .when(
+                    selection.is_some_and(|rect| !selection_large_enough(rect)),
+                    |panel| {
+                        panel.child(div().text_color(gpui::rgb(0xF2C2B8)).child(format!(
+                            "최소 {MIN_SELECTION_PX}×{MIN_SELECTION_PX} px 이상 선택하세요"
+                        )))
+                    },
                 )
                 .child(
                     theme::button(

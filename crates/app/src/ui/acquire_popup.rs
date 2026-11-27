@@ -208,7 +208,12 @@ impl Render for AcquireView {
                     },
                 )]);
             }
-            let name = div().min_w_0().flex_1().text_color(label.color).child(text);
+            let name = div()
+                .min_w_0()
+                .flex_1()
+                .text_color(label.color)
+                .when(label.checked, |name| name.opacity(0.55))
+                .child(text);
             body = body.child(
                 div()
                     .id(("purchase-row", i))
@@ -232,12 +237,16 @@ impl Render for AcquireView {
             );
         }
         let measured = Rc::clone(&self.measured);
-        let chrome = 2. + 16. * f32::from(theme.font_size) / 14.;
+        let grip_height = theme.px(12., scale);
+        let top_padding = theme.px(3., scale);
+        let bottom_padding = theme.px(8., scale);
+        let gap = theme.px(6., scale);
+        let chrome = grip_height + top_padding + bottom_padding + gap + theme::px(2., scale);
         let list = div()
             .on_children_prepainted(move |bounds, _, _| {
                 measured.set((
                     width,
-                    (f32::from(bounds[0].size.height) * scale + chrome).ceil() as u32,
+                    (f32::from(bounds[0].size.height + chrome) * scale).ceil() as u32,
                 ))
             })
             .id("purchase-scroll")
@@ -251,6 +260,9 @@ impl Render for AcquireView {
         theme::panel(theme, scale)
             .w(theme::px(width as f32, scale))
             .h_full()
+            .pt(top_padding)
+            .pb(bottom_padding)
+            .gap(gap)
             .pr(theme.px(24., scale))
             .on_mouse_down(
                 MouseButton::Left,
@@ -263,6 +275,23 @@ impl Render for AcquireView {
             )
             .on_mouse_up(MouseButton::Left, cx.listener(Self::released))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::released))
+            .child(
+                div()
+                    .h(grip_height)
+                    .flex()
+                    .flex_shrink_0()
+                    .items_center()
+                    .justify_center()
+                    .debug_selector(|| "purchase-grip".into())
+                    .child(
+                        div()
+                            .w(theme.px(32., scale))
+                            .max_w_full()
+                            .h(theme::px(2., scale))
+                            .rounded(theme::px(1., scale))
+                            .bg(theme::BUTTON_BORDER),
+                    ),
+            )
             .child(list)
             .child(
                 theme::close_button(theme, scale)

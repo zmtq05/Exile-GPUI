@@ -241,7 +241,9 @@ pub(super) fn apply_slot_event(
         CharacterEvent::SkillSet(index, selected) => {
             session.set_skill_selected(*index, *selected)?
         }
+        CharacterEvent::SkillSetsAll(selected) => session.set_skill_sets_all(*selected)?,
         CharacterEvent::Tree(index, selected) => session.set_tree_selected(*index, *selected)?,
+        CharacterEvent::TreesAll(selected) => session.set_trees_all(*selected)?,
         CharacterEvent::Choice(gem, choice) => session.set_gem_choice(gem, *choice)?,
         CharacterEvent::Acquired(gem, acquired) => session.set_acquired(gem, *acquired)?,
         CharacterEvent::Import(target) => {

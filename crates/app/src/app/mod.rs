@@ -24,7 +24,7 @@ use anyhow::{Context as _, Result};
 use exile_core::{
     datapack::DataPack,
     detect::CaptureContext,
-    geometry::PhysicalRect,
+    geometry::{PhysicalPoint, PhysicalRect},
     guide::{
         Guide,
         sources::{SourceDirs, load_guide},
@@ -380,9 +380,9 @@ enum OmniCommand {
 fn route_omni_press(
     menu: &mut MenuState,
     input: OmniInput,
+    cursor: Option<PhysicalPoint>,
     barriers: OmniBarriers,
-    search: &SearchStrings,
-    templates: &TemplateCache,
+    (search, templates): (&SearchStrings, &TemplateCache),
     context: impl FnOnce() -> Result<CaptureContext, String>,
     mut submit: impl FnMut(OmniCommand),
 ) -> bool {
@@ -408,7 +408,13 @@ fn route_omni_press(
     if close_menu || barriers.links_open {
         return true;
     }
-    let id = menu.begin_omni(input.generation, profile, input.at, barriers.fallback);
+    let id = menu.begin_omni(
+        input.generation,
+        profile,
+        input.at,
+        barriers.fallback,
+        cursor,
+    );
     submit(OmniCommand::Copy(id));
     let context = context();
     let client_size = context.as_ref().ok().map(|context| context.client_size);

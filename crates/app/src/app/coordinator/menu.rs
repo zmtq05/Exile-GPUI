@@ -10,6 +10,7 @@ use exile_platform::{
     clipboard, game,
     hook::{HookEvent, HookHandle, MouseEvent, tick_ms},
     instance::open_url,
+    mouse_pos::cursor_physical,
     window,
 };
 use gpui::AsyncApp;
@@ -43,7 +44,7 @@ use crate::{
         acquire_popup::{AcquireWindow, Input as AcquireInput},
         calibrate::{CalibrateEvent, validate_context},
         gem_links::{GemLinksView, GemLinksWindow},
-        search_menu::{SearchMenuEvent, rows_for, window_height},
+        search_menu::{SearchMenuEvent, menu_width, rows_for, window_height},
         theme,
         tree_view::TreeOverlay,
     },
@@ -595,6 +596,7 @@ impl Coordinator {
         let calibrating = self.pending_calibration.is_some() || self.calibration_context.is_some();
         let selector_open = self.slots.borrow().is_open();
         if matches!(input.phase, ActionPhase::Press | ActionPhase::Pending) {
+            let cursor = cursor_physical();
             self.tree.close(cx, hook);
             let fallback = self
                 .model
@@ -602,14 +604,14 @@ impl Coordinator {
             route_omni_press(
                 &mut self.menu_state,
                 input,
+                cursor,
                 OmniBarriers {
                     calibrating,
                     selector_open,
                     links_open: self.gem_links_window.is_some(),
                     fallback,
                 },
-                &self.search,
-                &self.templates,
+                (&self.search, &self.templates),
                 || attached_context(current),
                 |command| match command {
                     OmniCommand::CloseLinks => {
@@ -970,9 +972,10 @@ impl Coordinator {
                 if context.is_some() {
                     self.menu_state.last_context = context;
                 }
-                let height =
-                    window_height(&rows, cx.update(|cx| cx.global::<theme::Theme>().font_size));
-                self.windows.menu_rect = menu_rect(current.rect, menu_anchor.take(), height);
+                let font_size = cx.update(|cx| cx.global::<theme::Theme>().font_size);
+                let width = menu_width(font_size, current.rect.width);
+                let height = window_height(&rows, font_size);
+                self.windows.menu_rect = menu_rect(current.rect, menu_anchor.take(), width, height);
                 cx.update(|cx| request_place(cx, self.menu_hwnd, self.windows.menu_rect));
                 self.menu.update(cx, |view, cx| view.set_rows(rows, cx));
             }
@@ -992,7 +995,7 @@ impl Coordinator {
                     &mut self.windows.notices,
                 );
             }
-            MenuEffect::GemLinks(gem) => {
+            MenuEffect::GemLinks { gem, cursor } => {
                 let view = self.model.read_with(cx, |model, _| {
                     let session = &model.session;
                     let pack = session.pack();
@@ -1007,7 +1010,7 @@ impl Coordinator {
                 match view {
                     Ok(view) => {
                         let current = self.attached.as_ref().expect("연결");
-                        match GemLinksWindow::open(cx, view, current.rect, current.scale) {
+                        match GemLinksWindow::open(cx, view, current.rect, current.scale, cursor) {
                             Ok(popup) => self.gem_links_window = Some(popup),
                             Err(error) => log::warn!("젬 링크 창 열기 실패: {error}"),
                         }
