@@ -635,8 +635,7 @@ fn stale_capture_result_ignored() {
 }
 #[test]
 fn omni_in_wheel_mode_does_not_detect() {
-    use exile_core::input::Mode;
-    use exile_platform::hook::HookEvent;
+    use exile_platform::hook::{EndedMode, HookEvent};
     // 훅의 wheel_exit_keys_block_repeat_and_release_without_actions가 실제 handle_key에서
     // omni 누름·반복·뗌을 이 이벤트 하나로 바꾸는 절반을 검사한다.
     let mut data = search(&["a"]);
@@ -649,11 +648,12 @@ fn omni_in_wheel_mode_does_not_detect() {
             restored: true,
         })
         .unwrap();
+    paste.wheel.as_mut().unwrap().epoch = Some(1);
     let mut menu = MenuState::default();
     let effect = omni::on_hook_event(
         &mut menu,
         &mut paste,
-        HookEvent::ModeEnded(Mode::Wheel),
+        HookEvent::ModeEnded(EndedMode::Wheel { epoch: 1 }),
         &data,
         false,
     );
@@ -1450,6 +1450,70 @@ mod view {
         view.update_in(cx, |view, _, cx| view.set_rows(rows, cx));
         cx.run_until_parked();
         (cx, events, subscription)
+    }
+
+    #[test]
+    fn long_labels_fit_their_fixed_height_rows() {
+        let long = "아주 긴 검색 메뉴 라벨 ".repeat(40);
+        let rows = vec![
+            MenuRow::Header(long.clone()),
+            MenuRow::Item {
+                list_id: "test".into(),
+                entry_index: 0,
+                name: long.clone(),
+            },
+            MenuRow::Target {
+                id: "long".into(),
+                name: long,
+                needed: true,
+            },
+            MenuRow::Target {
+                id: "short".into(),
+                name: "짧은 이름".into(),
+                needed: true,
+            },
+        ];
+        let mut app = TestAppContext::single();
+        let (cx, _, _subscription) = open(&mut app, rows);
+        cx.simulate_resize(gpui::size(gpui::px(160.), gpui::px(180.)));
+        cx.run_until_parked();
+        for (row, label) in [
+            ("search-header-0", "search-row-label-0"),
+            ("search-row-1", "search-row-label-1"),
+            ("search-row-2", "search-row-label-2"),
+        ] {
+            let row = cx.debug_bounds(row).unwrap();
+            let label = cx.debug_bounds(label).unwrap();
+            assert!(label.top() >= row.top() && label.bottom() <= row.bottom());
+            assert!(label.left() >= row.left() && label.right() <= row.right());
+        }
+        let label = cx.debug_bounds("search-row-label-2").unwrap();
+        let badge = cx.debug_bounds("search-row-needed-2").unwrap();
+        let short_badge = cx.debug_bounds("search-row-needed-3").unwrap();
+        assert!(label.right() <= badge.left());
+        assert_eq!(badge.size, short_badge.size);
+    }
+
+    #[test]
+    fn explicit_newlines_in_labels_fit_one_line() {
+        let rows = vec![
+            MenuRow::Header("첫째\n둘째".into()),
+            MenuRow::Item {
+                list_id: "test".into(),
+                entry_index: 0,
+                name: "첫째\r\n둘째".into(),
+            },
+        ];
+        let mut app = TestAppContext::single();
+        let (cx, _, _subscription) = open(&mut app, rows);
+        for (row, label) in [
+            ("search-header-0", "search-row-label-0"),
+            ("search-row-1", "search-row-label-1"),
+        ] {
+            let row = cx.debug_bounds(row).unwrap();
+            let label = cx.debug_bounds(label).unwrap();
+            assert!(label.top() >= row.top() && label.bottom() <= row.bottom());
+        }
     }
 
     #[test]

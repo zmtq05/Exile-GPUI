@@ -1,3 +1,4 @@
+use std::net::Ipv6Addr;
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 
@@ -58,25 +59,87 @@ pub fn message_box(text: &str) {
 
 /// 탐색기로 폴더를 연다.
 pub fn open_folder(path: &Path) -> Result<(), String> {
-    let path_w: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
-    shell_open(&path_w)
+    let path_w = folder_target(path)
+        .map_err(|error| format!("폴더를 열지 못했습니다 ({}): {error}", path.display()))?;
+    shell_open(w!("explore"), &path_w)
         .map_err(|code| format!("폴더를 열지 못했습니다 ({}): 코드 {code}", path.display()))
+}
+
+fn folder_target(path: &Path) -> std::io::Result<Vec<u16>> {
+    let mut target: Vec<u16> = path.as_os_str().encode_wide().collect();
+    if target.contains(&0) {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
+    if !std::fs::metadata(path)?.is_dir() {
+        return Err(std::io::ErrorKind::NotADirectory.into());
+    }
+    target.push(0);
+    Ok(target)
 }
 
 /// 아이템 메뉴의 HTTPS 주소만 기본 브라우저에 넘긴다.
 pub fn open_url(url: &str) -> Result<(), String> {
-    if !url.starts_with("https://") || url.contains('\0') {
+    if !valid_https_url(url) {
         return Err("HTTPS 주소가 아닙니다".into());
     }
-    shell_open(&wide(url)).map_err(|code| format!("주소를 열지 못했습니다: 코드 {code}"))
+    shell_open(w!("open"), &wide(url))
+        .map_err(|code| format!("주소를 열지 못했습니다: 코드 {code}"))
 }
 
-fn shell_open(target: &[u16]) -> Result<(), isize> {
+fn valid_https_url(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("https://") else {
+        return false;
+    };
+    if url.len() > 2_048 {
+        return false;
+    }
+    let mut bytes = rest.bytes();
+    while let Some(byte) = bytes.next() {
+        if byte == b'%' {
+            if !bytes.next().is_some_and(|b| b.is_ascii_hexdigit())
+                || !bytes.next().is_some_and(|b| b.is_ascii_hexdigit())
+            {
+                return false;
+            }
+        } else if !byte.is_ascii_alphanumeric() && !b"-._~:/?#[]!$&'()*+,;=".contains(&byte) {
+            return false;
+        }
+    }
+
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    if let Some(ip) = authority.strip_prefix('[') {
+        return ip.split_once(']').is_some_and(|(host, tail)| {
+            host.parse::<Ipv6Addr>().is_ok()
+                && (tail.is_empty() || tail.strip_prefix(':').is_some_and(valid_port))
+        });
+    }
+    let (host, port) = authority
+        .split_once(':')
+        .map_or((authority, None), |(host, port)| (host, Some(port)));
+    let host = host.strip_suffix('.').unwrap_or(host);
+    port.is_none_or(valid_port)
+        && host.len() <= 253
+        && host.split('.').all(|label| {
+            let bytes = label.as_bytes();
+            bytes.len() <= 63
+                && bytes.first().is_some_and(u8::is_ascii_alphanumeric)
+                && bytes.last().is_some_and(u8::is_ascii_alphanumeric)
+                && bytes
+                    .iter()
+                    .all(|b| b.is_ascii_alphanumeric() || *b == b'-')
+        })
+}
+
+fn valid_port(port: &str) -> bool {
+    port.bytes().all(|b| b.is_ascii_digit()) && port.parse::<u16>().is_ok()
+}
+
+fn shell_open(verb: PCWSTR, target: &[u16]) -> Result<(), isize> {
     // SAFETY: 문자열은 NUL로 끝나며 호출 동안 살아 있다.
     let result = unsafe {
         ShellExecuteW(
             None,
-            w!("open"),
+            verb,
             PCWSTR(target.as_ptr()),
             PCWSTR::null(),
             PCWSTR::null(),
@@ -86,4 +149,100 @@ fn shell_open(target: &[u16]) -> Result<(), isize> {
     // 32 이하는 실패 코드다.
     let code = result.0 as isize;
     if code > 32 { Ok(()) } else { Err(code) }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::io::ErrorKind;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    use super::*;
+
+    #[test]
+    fn https_validation_accepts_menu_links_and_optional_port() {
+        for url in [
+            "https://www.poewiki.net/wiki/Rogue's_equipment#Job_Tools%23",
+            "https://poedb.tw/kr/Mj%C3%B6lner#ModifiersCalc",
+            "https://www.craftofexile.com/?game=poe1",
+            "https://www.poelab.com/",
+            "https://blight.raelys.com/",
+            "https://clusters.poetools.dev/",
+            "https://vilsol.github.io/timeless-jewels/tree?jewel=2&conqueror=Kaom&seed=12345&mode=seed",
+            "https://siveran.github.io/calc.html",
+            "https://example.test:443?q=%2f",
+            "https://[2001:db8::1]:443/",
+        ] {
+            assert!(valid_https_url(url), "{url:?}");
+        }
+    }
+
+    #[test]
+    fn https_validation_rejects_malformed_or_forbidden_input() {
+        for url in [
+            "http://example.test/",
+            "https://",
+            "https:///path",
+            "https://?q=1",
+            "https://:443/",
+            "https://example..test/",
+            "https://-example.test/",
+            "https://example.test:/",
+            "https://example.test:65536/",
+            "https://example.test:+443/",
+            "https://[invalid]/",
+            "https://user:pass@example.test/",
+            "https://example.test/%",
+            "https://example.test/%2",
+            "https://example.test/%ZG",
+            "https://example.test/with space",
+            "https://example.test/\r\n",
+            "https://example.test/\u{7f}",
+            "https://example.test/\0",
+            "https://example.test/\"",
+            "https://example.test\\path",
+            "https://example.test/ö",
+            "https://example.test/{path}",
+        ] {
+            assert!(!valid_https_url(url), "{url:?}");
+        }
+    }
+
+    #[test]
+    fn https_validation_limits_the_original_url_to_2048_bytes() {
+        let base = "https://example.test/";
+        let mut url = base.to_owned();
+        url.push_str(&"a".repeat(2_048 - base.len()));
+        assert!(valid_https_url(&url));
+        url.push('a');
+        assert!(!valid_https_url(&url));
+    }
+
+    #[test]
+    fn folder_target_validates_before_calling_shell() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("exile-folder-{}-{stamp}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let file = dir.join("file");
+        fs::write(&file, b"fixture").unwrap();
+        let folder = folder_target(&dir);
+        let ordinary_file = folder_target(&file);
+        let missing = folder_target(&dir.join("missing"));
+        let with_nul = folder_target(&dir.join("sub\0path"));
+        fs::remove_file(file).unwrap();
+        fs::remove_dir(&dir).unwrap();
+
+        assert!(
+            folder
+                .unwrap()
+                .into_iter()
+                .eq(dir.as_os_str().encode_wide().chain([0]))
+        );
+        assert_eq!(ordinary_file.unwrap_err().kind(), ErrorKind::NotADirectory);
+        assert_eq!(missing.unwrap_err().kind(), ErrorKind::NotFound);
+        assert_eq!(with_nul.unwrap_err().kind(), ErrorKind::InvalidInput);
+    }
 }

@@ -4,7 +4,7 @@
 //! UI의 전경 알림은 늦거나 버려질 수 있으므로 클립보드에 쓰기 직전과 키 누름 직전마다 대상 게임
 //! 프로세스가 실제 전경인지 확인하고, 아니면 남은 키를 보내지 않고 취소한다. 대상이 없으면 실행하지 않는다.
 //! 이미 게시한 텍스트는 취소되어도 마지막 송신 뒤 120ms를 기다려 조건부 복원한다.
-//! 게시 후 쓰기 마무리가 실패해도 송신만 건너뛰고 대기와 조건부 복원을 수행한다.
+//! 게시 번호를 확인하지 못하면 키를 보내지 않고 대기한 뒤 복원을 건너뛴다.
 //! 텍스트 게시 전 실패는 platform이 같은 열기 구간에서 저장 내용을 되돌린 뒤 실패로 알린다.
 //! 복사는 읽기 구간에서 확인한 번호가 그대로일 때만 저장 내용을 복원한다.
 //! 개인정보 판정과 원문 일치 비교는 platform에 맡기며 로그에는 label과 결과 종류만 남긴다.
@@ -50,7 +50,7 @@ impl PasteOutcome {
     }
 }
 
-/// 클립보드 게시 후 실패도 복원 경로로 보낼 수 있도록 게시 여부를 보존한다.
+/// 클립보드 게시 후 실패에도 대기할 수 있도록 게시 여부를 보존한다.
 #[derive(Debug, PartialEq, Eq)]
 pub struct SetTextError {
     pub error: String,
@@ -60,25 +60,36 @@ pub struct SetTextError {
 pub trait PasteBackend: Send + 'static {
     type Saved: Send;
     fn wait_modifiers_released(&mut self, timeout_ms: u32) -> bool;
-    fn save(&mut self) -> Result<Self::Saved, String>;
     /// 저장 내용과 같은 클립보드 열기 구간에서 확보한 번호를 반환한다.
     fn save_with_sequence(&mut self) -> Result<(Self::Saved, u32), String>;
     /// `pid` 게임 프로세스가 지금 전경 창을 가졌는지 확인한다.
     fn game_foreground(&mut self, pid: u32) -> bool;
+    /// 저장 번호가 바뀌면 쓰지 않고 `Ok(None)`을 반환한다.
     /// 비운 뒤 게시가 실패하면 닫기 전에 `saved`를 되돌린다.
-    fn set_text(&mut self, saved: &Self::Saved, text: &str) -> Result<(), SetTextError>;
-    /// 키 누름 직전마다 `pid`가 전경인지 확인한다. 아니면 `cancel`을 켜고 누른 키를 뗀 뒤 false.
-    fn send(&mut self, steps: &[Step], cancel: &AtomicBool, pid: u32) -> bool;
+    fn set_text(
+        &mut self,
+        saved: &Self::Saved,
+        text: &str,
+        saved_seq: u32,
+    ) -> Result<Option<u32>, SetTextError>;
+    /// 키 누름 직전마다 게임 전경과 게시 번호를 확인한다. 다르면 취소하고 누른 키를 뗀다.
+    fn send(&mut self, steps: &[Step], cancel: &AtomicBool, pid: u32, seq: u32) -> bool;
     fn sleep_ms(&mut self, ms: u32);
     fn now(&self) -> Instant {
         Instant::now()
     }
-    fn restore_if_unchanged(&mut self, saved: &Self::Saved, ours: &str) -> Result<bool, String>;
+    fn restore_if_unchanged(
+        &mut self,
+        saved: &Self::Saved,
+        ours: &str,
+        seq: u32,
+    ) -> Result<bool, String>;
     /// 키 누름 직전에도 게임 전경과 저장 당시 번호를 확인한다.
     /// C 누름을 송신했다면 이후 취소나 키 뗌 실패에도 true로 알린다.
     fn send_copy(&mut self, steps: &[Step], cancel: &AtomicBool, pid: u32, seq: u32) -> bool;
     fn sequence(&mut self) -> u32;
-    /// 같은 열기 구간에서 소유자를 확인하고 허용된 경우에만 읽기와 번호 확인을 한다.
+    /// 같은 열기 구간에서 소유자와 공개 여부를 확인한다. 소유자 없는 내용이 비공개이거나
+    /// 읽기에 실패하면 복원을 건너뛰도록 `None`을 반환한다.
     fn read_text_if_public(
         &mut self,
         accept: impl FnOnce(Option<u32>) -> bool,
@@ -100,10 +111,6 @@ impl PasteBackend for Win32Backend {
         send::wait_modifiers_released(timeout_ms)
     }
 
-    fn save(&mut self) -> Result<Self::Saved, String> {
-        clipboard::Saved::capture().map_err(|error| error.to_string())
-    }
-
     fn save_with_sequence(&mut self) -> Result<(Self::Saved, u32), String> {
         clipboard::Saved::capture_with_sequence().map_err(|error| error.to_string())
     }
@@ -112,16 +119,25 @@ impl PasteBackend for Win32Backend {
         owns_foreground(pid)
     }
 
-    fn set_text(&mut self, saved: &Self::Saved, text: &str) -> Result<(), SetTextError> {
-        clipboard::set_private_text(saved, text).map_err(|error| SetTextError {
-            published: error.text_was_published(),
-            error: error.to_string(),
+    fn set_text(
+        &mut self,
+        saved: &Self::Saved,
+        text: &str,
+        saved_seq: u32,
+    ) -> Result<Option<u32>, SetTextError> {
+        clipboard::set_private_text_if_sequence(saved, text, saved_seq).map_err(|error| {
+            SetTextError {
+                published: error.text_was_published(),
+                error: error.to_string(),
+            }
         })
     }
 
-    fn send(&mut self, steps: &[Step], cancel: &AtomicBool, pid: u32) -> bool {
+    fn send(&mut self, steps: &[Step], cancel: &AtomicBool, pid: u32, seq: u32) -> bool {
         let _timer = clipboard::FineTimer::begin();
-        send::run(steps, cancel, || owns_foreground(pid))
+        send::run(steps, cancel, || {
+            owns_foreground(pid) && clipboard::sequence() == seq
+        })
     }
 
     fn sleep_ms(&mut self, ms: u32) {
@@ -129,8 +145,13 @@ impl PasteBackend for Win32Backend {
         thread::sleep(Duration::from_millis(u64::from(ms)));
     }
 
-    fn restore_if_unchanged(&mut self, saved: &Self::Saved, ours: &str) -> Result<bool, String> {
-        clipboard::restore_if_unchanged(saved, ours)
+    fn restore_if_unchanged(
+        &mut self,
+        saved: &Self::Saved,
+        ours: &str,
+        seq: u32,
+    ) -> Result<bool, String> {
+        clipboard::restore_if_unchanged(saved, ours, seq)
             .map(|result| result == clipboard::Restore::Restored)
             .map_err(|error| error.to_string())
     }
@@ -312,7 +333,11 @@ impl PasteWorker {
     }
 
     pub fn set_foreground(&self, on: bool) {
-        let mut state = self.shared.state.lock().expect("paste state poisoned");
+        let mut state = self
+            .shared
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         state.foreground = on;
         if !on {
             self.shared.generation.fetch_add(1, Ordering::SeqCst);
@@ -339,8 +364,10 @@ impl Drop for PasteWorker {
     fn drop(&mut self) {
         self.set_foreground(false);
         let _ = self.queue.send(Message::Stop);
-        if let Some(worker) = self.worker.take() {
-            worker.join().expect("paste worker panicked");
+        if let Some(worker) = self.worker.take()
+            && worker.join().is_err()
+        {
+            log::error!("paste worker panicked");
         }
     }
 }
@@ -364,7 +391,7 @@ fn perform(
     if !released {
         return PasteOutcome::ModifiersHeld { id };
     }
-    let saved = match backend.save() {
+    let (saved, saved_seq) = match backend.save_with_sequence() {
         Ok(saved) => saved,
         Err(error) => return PasteOutcome::Failed { id, error },
     };
@@ -372,24 +399,24 @@ fn perform(
     let Some(pid) = target.filter(|&pid| !cancelled() && backend.game_foreground(pid)) else {
         return PasteOutcome::Cancelled { id };
     };
-    let write_error = match backend.set_text(&saved, &request.text) {
-        Ok(()) => None,
-        Err(error) if !error.published => {
+    let seq = match backend.set_text(&saved, &request.text, saved_seq) {
+        Ok(Some(seq)) => seq,
+        Ok(None) => return PasteOutcome::Cancelled { id },
+        Err(error) => {
+            if error.published {
+                backend.sleep_ms(120);
+            }
             return PasteOutcome::Failed {
                 id,
                 error: error.error,
             };
         }
-        Err(error) => Some(error.error),
     };
-    let sent = write_error.is_none() && !cancelled() && backend.send(steps, cancel, pid);
+    let sent = !cancelled() && backend.send(steps, cancel, pid, seq);
     backend.sleep_ms(120);
-    let restored = backend.restore_if_unchanged(&saved, &request.text);
+    let restored = backend.restore_if_unchanged(&saved, &request.text, seq);
     if cancelled() {
         return PasteOutcome::Cancelled { id };
-    }
-    if let Some(error) = write_error {
-        return PasteOutcome::Failed { id, error };
     }
     match restored {
         Err(error) => PasteOutcome::Failed { id, error },
@@ -458,6 +485,7 @@ pub struct PasteSelection {
 pub struct WheelSession {
     pub selection: Arc<PasteSelection>,
     pub cursor: Cursor,
+    pub epoch: Option<u32>,
 }
 
 impl WheelSession {

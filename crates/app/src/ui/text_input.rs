@@ -9,11 +9,12 @@
 use std::{borrow::Cow, ops::Range};
 
 use gpui::{
-    App, Bounds, ClipboardItem, ContentMask, Context, CursorStyle, Element, ElementId,
-    ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable,
-    GlobalElementId, KeyDownEvent, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, PaintQuad, Pixels, Point, ShapedLine, SharedString, Style, TextRun,
-    UTF16Selection, UnderlineStyle, Window, div, fill, point, prelude::*, px, relative, size,
+    App, Bounds, ClipboardItem, ContentMask, Context, CursorStyle, DispatchPhase, Element,
+    ElementId, ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle,
+    Focusable, GlobalElementId, KeyDownEvent, LayoutId, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, ShapedLine, SharedString, Style,
+    TextRun, UTF16Selection, UnderlineStyle, Window, div, fill, point, prelude::*, px, relative,
+    size,
 };
 
 use super::theme;
@@ -218,13 +219,11 @@ impl TextInput {
     }
 
     fn on_mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, _: &mut Context<Self>) {
-        self.is_selecting = false;
+        self.cancel_mouse_selection();
     }
 
-    fn on_mouse_move(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
-        if self.is_selecting {
-            self.select_to(self.index_for_mouse_position(event.position), cx);
-        }
+    pub(super) fn cancel_mouse_selection(&mut self) {
+        self.is_selecting = false;
     }
 
     fn index_for_mouse_position(&self, position: Point<Pixels>) -> usize {
@@ -317,8 +316,9 @@ impl EntityInputHandler for TextInput {
     }
 
     fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        self.marked_range = None;
-        cx.notify();
+        if self.marked_range.take().is_some() {
+            cx.notify();
+        }
     }
 
     /// 확정. 범위가 없으면 조합 중인 글자, 그것도 없으면 선택을 바꾼다. 빈 문자열이면 조합 취소다.
@@ -369,6 +369,9 @@ impl EntityInputHandler for TextInput {
         self.last_layout = None;
         self.marked_range =
             (!new_text.is_empty()).then(|| range.start..range.start + new_text.len());
+        if self.is_composing() {
+            self.cancel_mouse_selection();
+        }
         self.selected_range = match new_selected_range_utf16 {
             Some(selected) => {
                 let start = range.start + utf8_offset(&new_text, selected.start);
@@ -433,7 +436,6 @@ impl Render for TextInput {
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
-            .on_mouse_move(cx.listener(Self::on_mouse_move))
             .flex_1()
             .min_w_0()
             .overflow_hidden()
@@ -597,6 +599,23 @@ impl Element for TextElement {
             ElementInputHandler::new(bounds, self.input.clone()),
             cx,
         );
+        let input = self.input.clone();
+        window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+            if phase != DispatchPhase::Capture || !input.read(cx).is_selecting {
+                return;
+            }
+            input.update(cx, |input, cx| {
+                if event.pressed_button != Some(MouseButton::Left)
+                    || input.is_composing()
+                    || !input.focus_handle.is_focused(window)
+                {
+                    input.cancel_mouse_selection();
+                    cx.notify();
+                } else {
+                    input.select_to(input.index_for_mouse_position(event.position), cx);
+                }
+            });
+        });
         let Some(line) = prepaint.line.take() else {
             return;
         };
@@ -626,6 +645,9 @@ impl Element for TextElement {
             input.last_layout = Some(line);
             input.last_bounds = Some(bounds);
             input.scroll_x = prepaint.scroll_x;
+            if focus_handle.is_focused(window) && input.marked_range.is_some() {
+                window.invalidate_character_coordinates();
+            }
         });
     }
 }

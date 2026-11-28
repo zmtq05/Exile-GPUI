@@ -2,6 +2,7 @@ use datapack_build::anonymize::{AnonymizeError, anonymize, anonymize_range};
 use exile_core::log::parse_line;
 
 const SAMPLE: &str = include_str!("fixtures/log_sample.txt");
+const HEADER: &str = "2026/11/09 12:34:56 100 a1b2 [INFO Client 1]";
 
 #[test]
 fn keeps_only_allowlisted() {
@@ -15,7 +16,7 @@ fn names_replaced_in_order() {
     let output = anonymize(SAMPLE).unwrap();
     assert!(output.contains(": 캐릭터1(위치)"));
     assert!(output.contains(": 캐릭터2(머라우더)"));
-    let repeated = format!("{SAMPLE}2026 [INFO] : 가짜하나(위치) 님이 4레벨이 되었습니다.\n");
+    let repeated = format!("{SAMPLE}{HEADER} : 가짜하나(위치) 님이 4레벨이 되었습니다.\n");
     assert!(
         anonymize(&repeated)
             .unwrap()
@@ -48,7 +49,7 @@ fn checks_names_outside_selected_range_and_never_discloses_them() {
         "지역에서 나갔습니다.",
     ] {
         let input = format!(
-            "x [INFO] Generating level 1 area \"비밀이름\" with seed 1\nx [INFO] : 비밀이름 님이 {suffix}\n"
+            "{HEADER} Generating level 1 area \"비밀이름\" with seed 1\n{HEADER} : 비밀이름 님이 {suffix}\n"
         );
         let error = anonymize_range(&input, Some(1), Some(1)).unwrap_err();
         assert!(matches!(error, AnonymizeError::NameLeft(1)));
@@ -58,9 +59,36 @@ fn checks_names_outside_selected_range_and_never_discloses_them() {
 }
 
 #[test]
-fn detects_name_left_in_prefix() {
-    let input = "가짜하나 [INFO] : 가짜하나(위치) 님이 2레벨이 되었습니다.\n";
-    assert!(matches!(anonymize(input), Err(AnonymizeError::NameLeft(1))));
+fn rejects_nonstandard_headers() {
+    for header in [
+        "가짜하나 [INFO]",
+        "2026/11/9 12:34:56 100 a1b2 [INFO Client 1]",
+        "2026/11/09 12:34-56 100 a1b2 [INFO Client 1]",
+        "2026/11/09 12:34:56  100 a1b2 [INFO Client 1]",
+        "2026/11/09 12:34:56 +100 a1b2 [INFO Client 1]",
+        "2026/11/09 12:34:56 100 A1b2 [INFO Client 1]",
+        "2026/11/09 12:34:56 100 a1b2 [info Client 1]",
+        "2026/11/09 12:34:56 100 a1b2 [INFO Client 가짜하나]",
+    ] {
+        let input = format!("{header} : 가짜하나(위치) 님이 2레벨이 되었습니다.\n");
+        assert_eq!(anonymize(&input).unwrap(), "", "{header}");
+    }
+}
+
+#[test]
+fn rebuilds_web_root_with_only_the_validated_patch() {
+    let input = format!(
+        "{HEADER} Web root: http://private.example/account/patch/3.29.3.4\n\
+         {HEADER} Web root: https://private.example/account/patch/3.29.invalid/\n\
+         {HEADER} Web root: https://private.example/account/patch/3/\n\
+         {HEADER} Web root: https://private.example/account/patch/3.4294967296/\n"
+    );
+    let output = anonymize(&input).unwrap();
+    assert_eq!(
+        output,
+        format!("{HEADER} Web root: https://patch.example/patch/3.29.3.4/\n")
+    );
+    assert!(parse_line(output.trim_end()).is_some());
 }
 
 #[test]

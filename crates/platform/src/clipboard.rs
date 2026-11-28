@@ -48,6 +48,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{Owned, w};
 
+const MAX_PUBLIC_BYTES: usize = 64 * 1024 * 1024;
+
 #[derive(Debug, thiserror::Error)]
 pub enum ClipboardError {
     #[error("클립보드를 열 수 없습니다")]
@@ -68,7 +70,7 @@ pub enum ClipboardError {
 }
 
 impl ClipboardError {
-    /// 텍스트가 게시되었으면 송신하지 않아도 대기와 조건부 복원을 수행해야 한다.
+    /// 텍스트가 게시되었으면 송신하지 않아도 대기한다. 번호를 확보하지 못했으므로 복원은 건너뛴다.
     pub fn text_was_published(&self) -> bool {
         matches!(self, Self::PublishedWrite)
     }
@@ -127,7 +129,7 @@ fn is_our_current_write() -> Result<bool, ClipboardError> {
     if ours == 0 || !present(FORMATS[3]) {
         return Ok(false);
     }
-    let Ok(block) = Block::read(FORMATS[3]) else {
+    let Ok(block) = Block::read(FORMATS[3], isize::MAX as usize) else {
         return Ok(false);
     };
     if block.size < size_of::<[u64; 2]>() {
@@ -175,9 +177,28 @@ impl Saved {
         if holds_private_content()? {
             return Ok(Self::private());
         }
+        Self::capture_public(MAX_PUBLIC_BYTES, Block::read_present)
+    }
+
+    fn capture_public(
+        limit: usize,
+        mut read: impl FnMut(u32, usize) -> Result<Option<Block>, ClipboardError>,
+    ) -> Result<Self, ClipboardError> {
+        let (text, remaining) = match read(CF_UNICODETEXT.0.into(), limit)? {
+            Some(block) => {
+                // Count the entire global block, including NUL and any padding.
+                let remaining = limit - block.size;
+                let text = read_utf16(block)?;
+                (Some(copy_block(text.units())?), remaining)
+            }
+            None => (None, limit),
+        };
+        let dib = read(CF_DIBV5.0.into(), remaining)?
+            .map(read_block)
+            .transpose()?;
         Ok(Self {
-            text: read_utf16()?.map(|text| text.units().to_vec()),
-            dib: read_block(CF_DIBV5.0.into())?,
+            text,
+            dib,
             private: false,
         })
     }
@@ -192,8 +213,25 @@ pub enum Restore {
 /// 텍스트보다 개인정보 표시를 먼저 게시한다. 표시 실패는 쓰기 실패다.
 /// 비우기 전 실패는 `Write`이며 클립보드는 그대로다. 비운 뒤 게시가 실패하면 같은 열기 구간에서
 /// `saved`를 다시 게시해 `RolledBack`을, 되돌리기도 실패하면 `MutatedNotRestored`를 돌려준다.
-/// 오류의 `text_was_published`가 참이면 호출자는 대기 후 조건부 복원을 시도해야 한다.
-pub fn set_private_text(saved: &Saved, text: &str) -> Result<(), ClipboardError> {
+/// 성공하면 재잠금 안에서 확인한 요청별 게시 번호를 돌려준다.
+pub fn set_private_text(saved: &Saved, text: &str) -> Result<u32, ClipboardError> {
+    set_private_text_inner(saved, text, None)?.ok_or(ClipboardError::Write)
+}
+
+/// 저장 시점의 번호가 그대로일 때만 게시한다. 현재 번호가 바뀌었거나 확인할 수 없으면 `Ok(None)`.
+pub fn set_private_text_if_sequence(
+    saved: &Saved,
+    text: &str,
+    saved_seq: u32,
+) -> Result<Option<u32>, ClipboardError> {
+    set_private_text_inner(saved, text, Some(saved_seq))
+}
+
+fn set_private_text_inner(
+    saved: &Saved,
+    text: &str,
+    saved_seq: Option<u32>,
+) -> Result<Option<u32>, ClipboardError> {
     let text = unicode_text(text)?;
     if FORMATS.contains(&0) {
         return Err(ClipboardError::Write);
@@ -204,9 +242,7 @@ pub fn set_private_text(saved: &Saved, text: &str) -> Result<(), ClipboardError>
     let write = NEXT_WRITE.fetch_add(1, Ordering::Relaxed);
     let identity = allocate(&[*PROCESS_COOKIE, write])?;
     let mut open = Clipboard::open()?;
-    OUR_WRITE.store(0, Ordering::Relaxed);
-    OUR_SEQUENCE.store(0, Ordering::Relaxed);
-    replace(
+    if !replace(
         &mut open,
         saved,
         [
@@ -215,14 +251,16 @@ pub fn set_private_text(saved: &Saved, text: &str) -> Result<(), ClipboardError>
             (FORMATS[3], identity),
             (CF_UNICODETEXT.0.into(), text),
         ],
-    )?;
+        saved_seq.is_none_or(|seq| matches_write_sequence(sequence(), seq)),
+    )? {
+        return Ok(None);
+    }
+    OUR_SEQUENCE.store(0, Ordering::Relaxed);
     OUR_WRITE.store(write, Ordering::Relaxed);
     // SAFETY: 쓰기부터 계속 열어 둔 클립보드에서 방금 게시한 메모리 핸들만 조회한다.
     let expected = unsafe { GetClipboardData(CF_UNICODETEXT.0.into()) }
         .map_err(|_| ClipboardError::PublishedWrite)?;
-    open.finish_write(expected)
-        .map_err(|_| ClipboardError::PublishedWrite)?;
-    Ok(())
+    open.finish_write(expected).map(Some)
 }
 
 /// 열린 클립보드 한 구간에서 하는 쓰기. 실패를 넣는 시험은 가짜를 쓴다.
@@ -241,7 +279,11 @@ fn replace<B: Board>(
     board: &mut B,
     saved: &Saved,
     ours: [(u32, B::Memory); 4],
-) -> Result<(), ClipboardError> {
+    can_replace: bool,
+) -> Result<bool, ClipboardError> {
+    if !can_replace {
+        return Ok(false);
+    }
     if !board.empty() {
         return Err(ClipboardError::Write);
     }
@@ -250,7 +292,7 @@ fn replace<B: Board>(
             return Err(roll_back(board, saved));
         }
     }
-    Ok(())
+    Ok(true)
 }
 
 /// 다시 비우고 저장한 형식을 게시한다. 개인정보 Saved는 원문이 없으므로 조건부 복원처럼 비우기만 한다.
@@ -292,10 +334,14 @@ pub fn sequence() -> u32 {
 /// 외부 개인정보는 읽지 않는다. 이전 내용 보존에는 `Saved::capture`를 쓴다.
 pub fn read_text() -> Option<String> {
     let _open = Clipboard::open().ok()?;
-    read_open_text()
+    if !may_read_current().ok()? {
+        return None;
+    }
+    read_open_text().ok().flatten()
 }
 
 /// 읽기와 같은 열기 구간에서 읽은 (또는 개인정보로 건너뛴) 내용의 번호를 기록한다.
+/// 소유 창이 없고 내용이 비공개이거나 읽기에 실패하면 복원에 쓸 번호를 반환하지 않는다.
 pub fn read_text_with_sequence(
     accept: impl FnOnce(Option<u32>) -> bool,
 ) -> Option<(u32, Option<String>)> {
@@ -310,28 +356,64 @@ pub fn read_text_with_sequence(
     if !accept(owner) {
         return None;
     }
-    let text = read_open_text();
+    let text = copy_read_text(owner, may_read_current().unwrap_or(false), read_open_text)?;
     // 지연 게시 형식은 내용을 가져올 때 번호가 바뀔 수 있다.
     Some((sequence(), text))
 }
 
-fn read_open_text() -> Option<String> {
-    if !may_read_current().ok()? {
-        return None;
+fn copy_read_text(
+    owner: Option<u32>,
+    may_read: bool,
+    read: impl FnOnce() -> Result<Option<String>, ClipboardError>,
+) -> Option<Option<String>> {
+    match (may_read, owner) {
+        (false, None) => None,
+        (false, Some(_)) => Some(None),
+        (true, None) => read().ok(),
+        (true, Some(_)) => Some(read().unwrap_or(None)),
     }
-    let text = read_utf16().ok()??;
+}
+
+fn read_open_text() -> Result<Option<String>, ClipboardError> {
+    let Some(text) = read_current_utf16()? else {
+        return Ok(None);
+    };
     let units = text.units();
-    String::from_utf16(&units[..units.len() - 1]).ok()
+    let units = &units[..units.len() - 1];
+    let mut decoded = String::new();
+    decoded
+        .try_reserve_exact(units.len())
+        .map_err(|_| ClipboardError::Read)?;
+    for ch in char::decode_utf16(units.iter().copied()) {
+        let ch = ch.map_err(|_| ClipboardError::Read)?;
+        decoded
+            .try_reserve(ch.len_utf8())
+            .map_err(|_| ClipboardError::Read)?;
+        decoded.push(ch);
+    }
+    Ok(Some(decoded))
 }
 
 /// 원문이 같아도 쓰기 번호와 식별 표시가 우리 것이 아니면 읽거나 복원하지 않는다.
 /// 게시 마무리 실패로 쓰기 번호를 모르면 개인정보 제외 표시를 유지한 채 복원을 건너뛴다.
-pub fn restore_if_unchanged(saved: &Saved, ours: &str) -> Result<Restore, ClipboardError> {
+pub fn restore_if_unchanged(
+    saved: &Saved,
+    ours: &str,
+    seq: u32,
+) -> Result<Restore, ClipboardError> {
     let open = Clipboard::open()?;
-    if !is_our_current_write()? || !may_read_current()? {
+    restore_when_current(sequence(), seq, || restore_our_write(&open, saved, ours))
+}
+
+fn restore_our_write(
+    open: &Clipboard,
+    saved: &Saved,
+    ours: &str,
+) -> Result<Restore, ClipboardError> {
+    if !may_read_current()? || !is_our_current_write()? {
         return Ok(Restore::Skipped);
     }
-    let Some(current) = read_utf16()? else {
+    let Some(current) = read_current_utf16()? else {
         return Ok(Restore::Skipped);
     };
     let units = current.units();
@@ -343,7 +425,7 @@ pub fn restore_if_unchanged(saved: &Saved, ours: &str) -> Result<Restore, Clipbo
         return Ok(Restore::Skipped);
     }
     drop(current);
-    restore_saved(&open, saved)
+    restore_saved(open, saved)
 }
 
 /// 클립보드를 열고 번호를 비교한 뒤, 같은 열기 구간에서 지원하는 저장 내용을 복원한다.
@@ -442,22 +524,27 @@ impl Clipboard {
         Err(ClipboardError::Open)
     }
 
-    fn finish_write(mut self, expected: HANDLE) -> Result<(), ClipboardError> {
+    fn finish_write(mut self, expected: HANDLE) -> Result<u32, ClipboardError> {
         // SAFETY: 이 스레드가 연 클립보드다. 닫을 때 합성 형식의 번호 변경이 완료된다.
-        unsafe { CloseClipboard() }.map_err(|_| ClipboardError::Write)?;
+        unsafe { CloseClipboard() }.map_err(|_| ClipboardError::PublishedWrite)?;
         self.opened = false;
         // 닫기와 번호 조회 사이에 외부 쓰기가 끼어들었는지도 원문 없이 확인한다.
-        Self::lock(self.hwnd)?;
+        Self::lock(self.hwnd).map_err(|_| ClipboardError::PublishedWrite)?;
         self.opened = true;
         // SAFETY: 다시 열린 구간에서 창 소유자와 메모리 핸들만 비교한다.
         let unchanged = unsafe {
             GetClipboardOwner().ok() == Some(self.hwnd)
                 && GetClipboardData(CF_UNICODETEXT.0.into()).ok() == Some(expected)
         };
-        if unchanged {
-            OUR_SEQUENCE.store(sequence(), Ordering::Relaxed);
+        if !unchanged {
+            return Err(ClipboardError::PublishedWrite);
         }
-        Ok(())
+        let seq = sequence();
+        if seq == 0 {
+            return Err(ClipboardError::PublishedWrite);
+        }
+        OUR_SEQUENCE.store(seq, Ordering::Relaxed);
+        Ok(seq)
     }
 }
 impl Drop for Clipboard {
@@ -508,16 +595,32 @@ struct Block {
     size: usize,
 }
 impl Block {
-    fn read(format: u32) -> Result<Self, ClipboardError> {
+    fn read_present(format: u32, remaining: usize) -> Result<Option<Self>, ClipboardError> {
+        if !present(format) {
+            return Ok(None);
+        }
+        Self::read(format, remaining).map(Some)
+    }
+
+    fn read(format: u32, remaining: usize) -> Result<Self, ClipboardError> {
         // SAFETY: 호출자는 클립보드를 열고 있으며 핸들은 Windows 소유다.
-        unsafe {
-            let handle = HGLOBAL(
+        let handle = unsafe {
+            HGLOBAL(
                 GetClipboardData(format)
                     .map_err(|_| ClipboardError::Read)?
                     .0,
-            );
+            )
+        };
+        // SAFETY: 열린 클립보드가 메모리의 수명을 보장한다.
+        unsafe { Self::lock(handle, remaining) }
+    }
+
+    /// The caller must keep the global memory alive until the returned block is dropped.
+    unsafe fn lock(handle: HGLOBAL, remaining: usize) -> Result<Self, ClipboardError> {
+        // SAFETY: 호출자가 수명을 보장하는 전역 메모리를 잠그고 Drop에서 잠금을 해제한다.
+        unsafe {
             let size = GlobalSize(handle);
-            if size == 0 || size > isize::MAX as usize {
+            if size == 0 || size > remaining.min(isize::MAX as usize) {
                 return Err(ClipboardError::Read);
             }
             let pointer = GlobalLock(handle).cast::<u8>();
@@ -539,7 +642,7 @@ impl Drop for Block {
     }
 }
 fn read_dword(format: u32) -> Option<u32> {
-    let block = Block::read(format).ok()?;
+    let block = Block::read(format, isize::MAX as usize).ok()?;
     if block.size < size_of::<u32>() {
         return None;
     }
@@ -556,29 +659,33 @@ impl Text {
         unsafe { std::slice::from_raw_parts(self.block.pointer.cast::<u16>(), self.end + 1) }
     }
 }
-fn read_utf16() -> Result<Option<Text>, ClipboardError> {
-    let format = CF_UNICODETEXT.0.into();
-    if !present(format) {
-        return Ok(None);
-    }
-    let block = Block::read(format)?;
+fn read_current_utf16() -> Result<Option<Text>, ClipboardError> {
+    Block::read_present(CF_UNICODETEXT.0.into(), MAX_PUBLIC_BYTES)?
+        .map(read_utf16)
+        .transpose()
+}
+
+fn read_utf16(block: Block) -> Result<Text, ClipboardError> {
     // SAFETY: GlobalLock은 정렬된 메모리를 제공한다. 전체 UTF-16 단위까지만 읽는다.
-    let units = unsafe { std::slice::from_raw_parts(block.pointer.cast::<u16>(), block.size / 2) };
+    let units = unsafe {
+        std::slice::from_raw_parts(block.pointer.cast::<u16>(), block.size / size_of::<u16>())
+    };
     let end = units
         .iter()
         .position(|&unit| unit == 0)
         .ok_or(ClipboardError::Read)?;
-    Ok(Some(Text { block, end }))
+    Ok(Text { block, end })
 }
-fn read_block(format: u32) -> Result<Option<Vec<u8>>, ClipboardError> {
-    if !present(format) {
-        return Ok(None);
-    }
-    let block = Block::read(format)?;
+fn read_block(block: Block) -> Result<Vec<u8>, ClipboardError> {
     // SAFETY: 전역 메모리의 크기 안에서 잠금이 유지되는 동안 복사한다.
-    Ok(Some(
-        unsafe { std::slice::from_raw_parts(block.pointer, block.size) }.to_vec(),
-    ))
+    copy_block(unsafe { std::slice::from_raw_parts(block.pointer, block.size) })
+}
+fn copy_block<T: Copy>(data: &[T]) -> Result<Vec<T>, ClipboardError> {
+    let mut copy = Vec::new();
+    copy.try_reserve_exact(data.len())
+        .map_err(|_| ClipboardError::Read)?;
+    copy.extend_from_slice(data);
+    Ok(copy)
 }
 fn allocate<T: Copy>(data: &[T]) -> Result<Owned<HGLOBAL>, ClipboardError> {
     // SAFETY: 정확한 크기를 할당하고 잠근 구간 안에서만 복사한다. 실패 시 Owned가 해제한다.
@@ -607,6 +714,48 @@ fn publish(format: u32, memory: Owned<HGLOBAL>) -> Result<(), ClipboardError> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn public_capture_limits_full_text_and_dib_blocks_in_bytes() {
+        let text_units = [0x41u16, 0xAC00, 0, 0, 0, 0, 0, 0];
+        let dib_bytes = [0x5au8; 16];
+        let text = allocate(&text_units).unwrap();
+        let dib = allocate(&dib_bytes).unwrap();
+        let text_size = size_of_val(&text_units);
+        let dib_size = size_of_val(&dib_bytes);
+        // SAFETY: both allocations remain owned by this test.
+        assert_eq!(unsafe { GlobalSize(*text) }, text_size);
+        assert_eq!(unsafe { GlobalSize(*dib) }, dib_size);
+
+        for (has_text, has_dib, bytes) in [
+            (true, false, text_size),
+            (false, true, dib_size),
+            (true, true, text_size + dib_size),
+        ] {
+            let capture = |limit| {
+                Saved::capture_public(limit, |format, remaining| {
+                    let handle = if format == u32::from(CF_UNICODETEXT.0) {
+                        has_text.then_some(*text)
+                    } else {
+                        assert_eq!(format, u32::from(CF_DIBV5.0));
+                        has_dib.then_some(*dib)
+                    };
+                    // SAFETY: each test allocation outlives the block that capture reads.
+                    handle
+                        .map(|handle| unsafe { Block::lock(handle, remaining) })
+                        .transpose()
+                })
+            };
+            let saved = capture(bytes).unwrap();
+            assert!(!saved.is_private());
+            assert_eq!(saved.text.as_deref(), has_text.then_some(&text_units[..3]));
+            assert_eq!(
+                saved.dib.as_deref(),
+                has_dib.then_some(dib_bytes.as_slice())
+            );
+            assert!(matches!(capture(bytes - 1), Err(ClipboardError::Read)));
+        }
+    }
+
     // 게시 마무리 실패로 번호가 0이면 같은 텍스트라도 복원 권한이 없다.
     #[test]
     fn unknown_or_changed_write_sequence_never_authorizes_restore() {
@@ -617,7 +766,29 @@ mod tests {
     }
 
     #[test]
-    fn copy_restore_only_runs_for_the_observed_sequence() {
+    fn changed_capture_sequence_skips_empty_and_publish() {
+        let mut board = FakeBoard::failing(&[]);
+        let can_replace = matches_write_sequence(43, 42);
+        assert!(!replace(&mut board, &public(), OURS, can_replace).unwrap());
+        assert!(board.ops.is_empty());
+    }
+
+    #[test]
+    fn ownerless_public_text_over_budget_yields_no_restore_sequence() {
+        let units = [0x41u16, 0];
+        let memory = allocate(&units).unwrap();
+        let read_over_budget = || {
+            // SAFETY: the test owns the allocation for the entire read.
+            let _block = unsafe { Block::lock(*memory, size_of_val(&units) - 1)? };
+            unreachable!("the public text block exceeds the read budget");
+        };
+        assert_eq!(copy_read_text(None, true, read_over_budget), None);
+        assert_eq!(copy_read_text(None, true, || Ok(None)), Some(None));
+        assert_eq!(copy_read_text(Some(42), true, read_over_budget), Some(None));
+    }
+
+    #[test]
+    fn restore_only_runs_for_the_sequence_observed_by_the_request() {
         for (current, expected, result) in [
             (6, 6, Restore::Restored),
             (7, 6, Restore::Skipped),
@@ -708,7 +879,7 @@ mod tests {
     #[test]
     fn write_publishes_marks_before_text() {
         let mut board = FakeBoard::failing(&[]);
-        assert!(replace(&mut board, &public(), OURS).is_ok());
+        assert!(replace(&mut board, &public(), OURS, true).is_ok());
         assert_eq!(
             board.ops,
             [
@@ -725,7 +896,7 @@ mod tests {
     fn failed_empty_leaves_clipboard_untouched() {
         let mut board = FakeBoard::failing(&[0]);
         assert!(matches!(
-            replace(&mut board, &public(), OURS),
+            replace(&mut board, &public(), OURS, true),
             Err(ClipboardError::Write)
         ));
         assert_eq!(board.ops, [Op::Empty]);
@@ -743,7 +914,7 @@ mod tests {
             let mut board = FakeBoard::failing(&[fail]);
             assert!(
                 matches!(
-                    replace(&mut board, &public(), OURS),
+                    replace(&mut board, &public(), OURS, true),
                     Err(ClipboardError::RolledBack)
                 ),
                 "{fail}"
@@ -764,7 +935,7 @@ mod tests {
         // 다시 비우지 못하면 우리 표시 위에 저장 내용을 섞어 게시하지 않는다.
         let mut board = FakeBoard::failing(&[2, 3]);
         assert!(matches!(
-            replace(&mut board, &public(), OURS),
+            replace(&mut board, &public(), OURS, true),
             Err(ClipboardError::MutatedNotRestored)
         ));
         assert_eq!(
@@ -774,7 +945,7 @@ mod tests {
         // 텍스트를 되돌리지 못해도 이미지는 되돌린다.
         let mut board = FakeBoard::failing(&[1, 3]);
         assert!(matches!(
-            replace(&mut board, &public(), OURS),
+            replace(&mut board, &public(), OURS, true),
             Err(ClipboardError::MutatedNotRestored)
         ));
         assert_eq!(
@@ -794,7 +965,7 @@ mod tests {
     fn private_rollback_only_empties() {
         let mut board = FakeBoard::failing(&[4]);
         assert!(matches!(
-            replace(&mut board, &Saved::private(), OURS),
+            replace(&mut board, &Saved::private(), OURS, true),
             Err(ClipboardError::RolledBack)
         ));
         assert_eq!(

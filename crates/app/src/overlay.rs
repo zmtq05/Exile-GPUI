@@ -120,10 +120,12 @@ pub(crate) fn tree_drag_rect(
 /// 설정 창의 초안 크기(물리 px, 설계 §5.11).
 const SETTINGS_SIZE: (u32, u32) = (1200, 860);
 
-/// 설정 창의 기본 자리. 게임 클라이언트(`client`)가 있으면 그 가운데에 두고 클라이언트보다 크면 줄인다.
-/// 없으면 주 모니터 작업 영역(`work`)의 가운데다. 어느 쪽이든 작업 영역(작업 표시줄 제외) 안에 둔다.
+/// 설정 창의 기본 자리. 게임 클라이언트(`client`)가 비어 있지 않으면 그 가운데에 두고 크기를 맞춘다.
+/// 클라이언트가 없거나 비어 있으면 작업 영역(`work`)의 가운데다. 어느 쪽이든 작업 영역 안에 둔다.
 pub fn settings_rect(client: Option<PhysicalRect>, work: PhysicalRect) -> PhysicalRect {
-    let anchor = client.unwrap_or(work);
+    let anchor = client
+        .filter(|rect| rect.width != 0 && rect.height != 0)
+        .unwrap_or(work);
     let width = SETTINGS_SIZE.0.min(anchor.width);
     let height = SETTINGS_SIZE.1.min(anchor.height);
     let center = anchor.center();
@@ -145,11 +147,11 @@ fn hwnd_of(window: &Window) -> Result<Hwnd> {
     }
 }
 
-/// 보이지 않는 오버레이 창을 열고 전경 작업에서 `adopt` → 배치를 한다.
+/// `overlay_check`용 창을 열고 전경 작업에서 `adopt` → 배치를 한다.
 /// `show`가 true일 때만 이어서 보인다. 이 함수는 `App` 대여 아래(GPUI 콜백, `update`)에서 불리므로,
 /// 창 프로시저로 메시지를 동기로 보내는 `window` 호출을 여기서 직접 하지 않는다.
 /// `adopt`가 실패하면 그 작업이 로그를 남기고 창을 닫는다. `rect`는 화면 물리 픽셀이고
-/// `scale`(DPI 배율)로 GPUI의 논리 픽셀로 바꾼다.
+/// `scale`(DPI 배율)로 GPUI의 논리 픽셀로 바꾼다. 반환 시점에는 아직 `adopt`가 끝나지 않았다.
 pub fn open_overlay<V: 'static + Render>(
     cx: &mut App,
     mode: WindowMode,
@@ -159,8 +161,7 @@ pub fn open_overlay<V: 'static + Render>(
     build: impl FnOnce(&mut Window, &mut Context<V>) -> V,
 ) -> Result<(WindowHandle<V>, Hwnd)> {
     let (handle, hwnd) = open_hidden_overlay(cx, rect, scale, build)?;
-    // Fixed panels live for the app's lifetime. Dynamic owners instead adopt
-    // synchronously in their coordinator after the App borrow ends.
+    // The diagnostic opens these windows for the lifetime of its app.
     cx.spawn(async move |cx| {
         if let Err(error) = adopt_overlay(hwnd, mode) {
             log::error!("adopt({hwnd:?}) failed: {error}");
@@ -266,6 +267,23 @@ pub(crate) fn adopt_overlay(hwnd: Hwnd, mode: WindowMode) -> Result<()> {
     Ok(())
 }
 
+/// Place a new hidden HWND outside the App borrow. Crossing monitors can change the first rect
+/// when GPUI applies the `WM_DPICHANGED` suggestion. Retry once at the destination DPI.
+pub(crate) fn place_first_overlay(hwnd: Hwnd, rect: PhysicalRect) -> bool {
+    first_placement_matches(rect, || {
+        window::place(hwnd, rect);
+        window::flush_deferred();
+        window::outer_rect(hwnd)
+    })
+}
+
+fn first_placement_matches(
+    rect: PhysicalRect,
+    mut place_and_measure: impl FnMut() -> Option<PhysicalRect>,
+) -> bool {
+    place_and_measure() == Some(rect) || place_and_measure() == Some(rect)
+}
+
 /// 창을 닫고 그 HWND의 미처리 배치 요청을 지운다.
 pub(crate) fn close_overlay<C: gpui::AppContext, V: 'static + Render>(
     cx: &mut C,
@@ -307,6 +325,59 @@ fn schedule_flush(cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn initial_placement_retries_once_only_if_the_measured_rect_differs() {
+        let rect = PhysicalRect {
+            x: -200,
+            y: 50,
+            width: 300,
+            height: 100,
+        };
+        let different_dpi = PhysicalRect {
+            width: 450,
+            height: 150,
+            ..rect
+        };
+        for (actual, expected, count) in [
+            ([Some(rect), None], true, 1),
+            ([Some(different_dpi), Some(rect)], true, 2),
+            ([Some(different_dpi), Some(different_dpi)], false, 2),
+            ([None, None], false, 2),
+        ] {
+            let mut measurements = actual.into_iter();
+            assert_eq!(
+                first_placement_matches(rect, || measurements.next().expect("at most two tries")),
+                expected
+            );
+            assert_eq!(measurements.len(), 2 - count);
+        }
+    }
+
+    #[test]
+    fn settings_rect_uses_work_area_for_empty_clients() {
+        let work = PhysicalRect {
+            x: -1700,
+            y: 100,
+            width: 1600,
+            height: 1000,
+        };
+        let expected = PhysicalRect {
+            x: -1500,
+            y: 170,
+            width: 1200,
+            height: 860,
+        };
+        for (width, height) in [(0, 0), (0, 600), (800, 0)] {
+            let client = PhysicalRect {
+                x: 20,
+                y: 40,
+                width,
+                height,
+            };
+            assert_eq!(settings_rect(Some(client), work), expected);
+        }
+    }
 
     #[test]
     fn tree_rect_default_is_centered_and_capped() {

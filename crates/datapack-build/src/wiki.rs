@@ -575,9 +575,19 @@ fn run_with(
     report.server_count = Some(fetched.server_count);
     report.duplicate_rows = fetched.duplicate_rows;
     report.requests = fetched.requests;
+    let match_rate = if report.wiki_gems == 0 {
+        0.0
+    } else {
+        (report.matched_gems as f64) * 100.0 / (report.wiki_gems as f64)
+    };
     ensure!(
-        report.wiki_gems != 0,
-        "Wiki returned no gems; refusing to replace vendor data"
+        report.passes_p05(),
+        "P0-5 실패로 vendor/와 report.json을 교체하지 않습니다: server_count={:?} rows={} duplicate_rows={} matched_gems={}/{} ({match_rate:.2}%)",
+        report.server_count,
+        report.rows,
+        report.duplicate_rows,
+        report.matched_gems,
+        report.wiki_gems,
     );
     let output = build_dir.join("wiki").join(&cfg.patch);
     fs::create_dir_all(&output)?;

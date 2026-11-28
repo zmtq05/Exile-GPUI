@@ -440,6 +440,38 @@ fn acquisition_session() -> Session {
 }
 
 #[test]
+fn reload_accepts_an_exhausted_acquisition_view() {
+    let (pack, mut guide, mut slot) = acquisition_fixture();
+    slot.acquired = [FIREBALL, FREEZING, SURGE].map(Into::into).to_vec();
+    let pos = StepPos {
+        step: "after".into(),
+        act: 1,
+    };
+    slot.progress = Some(SlotProgress {
+        max: pos.clone(),
+        display: pos,
+        last_area: None,
+    });
+    let mut s = new_session(pack, guide.clone(), slot, true, &Settings::default()).unwrap();
+    assert!(!s.displayed().lines.is_empty());
+    s.take_notices();
+    guide.files[0].sections[0]
+        .steps
+        .retain(|step| step.id.as_str() == "reward");
+
+    s.reload_guide(guide).unwrap();
+
+    assert!(s.displayed().lines.is_empty());
+    assert_eq!(s.max_and_display(), ("after".into(), "after".into()));
+    assert!(s.take_slot_saves().is_empty());
+    assert!(s.take_notices().contains(&UiNotice::new(
+        "acquire-update",
+        "현재 조건에 보이는 가이드 단계가 없습니다",
+        NoticeLevel::Error,
+    )));
+}
+
+#[test]
 fn inline_rewards_and_single_purchase_marker_follow_the_anchor() {
     use exile_core::{datapack::GemColor, settings::Hotkey};
     let (mut pack, mut guide, slot) = acquisition_fixture();
@@ -764,8 +796,7 @@ fn forward_move_marks_only_departed_rewards() {
     }
 }
 
-#[test]
-fn passed_reward_survives_an_empty_view_and_reopening() {
+fn last_reward_fixture() -> (Arc<DataPack>, Guide, SlotState) {
     let (mut pack, mut guide, slot) = acquisition_fixture();
     Arc::make_mut(&mut pack)
         .vendor
@@ -777,6 +808,12 @@ fn passed_reward_survives_an_empty_view_and_reopening() {
     steps[2].optional = true;
     steps[2].reward_offers.push("a1q1".into());
     steps.remove(0);
+    (pack, guide, slot)
+}
+
+#[test]
+fn passed_reward_survives_an_empty_view_and_reopening() {
+    let (pack, guide, slot) = last_reward_fixture();
     let settings = Settings::default();
     let mut s = new_session(pack.clone(), guide.clone(), slot, true, &settings).unwrap();
 
@@ -824,6 +861,21 @@ fn passed_reward_survives_an_empty_view_and_reopening() {
     assert_eq!(reopened.last_area(), Some(&AreaId::from("1_1_town")));
     assert!(reopened.displayed().lines.is_empty());
     assert_eq!(reopened.active_state().acquired, [FIREBALL.into()]);
+}
+
+#[test]
+fn empty_view_reloads_with_runtime_progress_before_first_save() {
+    let (pack, guide, slot) = last_reward_fixture();
+    let mut s = new_session(pack, guide.clone(), slot, true, &Settings::default()).unwrap();
+    action(&mut s, ActionKey::GuideNext, ActionPhase::Short);
+    assert!(s.active_state().progress.is_none());
+    assert!(s.displayed().lines.is_empty());
+
+    s.reload_guide(guide).unwrap();
+    assert_eq!(s.take_slot_saves().len(), 1);
+    assert_eq!(s.max_and_display(), ("after".into(), "after".into()));
+    assert!(s.displayed().lines.is_empty());
+    assert_eq!(s.active_state().acquired, [FIREBALL.into()]);
 }
 
 #[test]
@@ -905,9 +957,9 @@ fn reload_recomputes_plan_and_rejects_empty_visible_guide() {
     )
     .unwrap();
     let (_, mut guide, _) = acquisition_fixture();
-    guide.files[0].sections[0]
-        .steps
-        .retain(|step| step.id.as_str() == "reward");
+    let steps = &mut guide.files[0].sections[0].steps;
+    steps.retain(|step| step.id.as_str() == "reward");
+    steps[0].when.league_start = Some(!s.active_state().conditions.league_start);
     let before = s.displayed();
     assert!(s.reload_guide(guide).is_err());
     assert_eq!(s.displayed(), before);

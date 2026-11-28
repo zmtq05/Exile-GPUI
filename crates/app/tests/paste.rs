@@ -11,7 +11,7 @@ use exile_app::paste::{
     WheelSession,
 };
 use exile_core::search_strings::{Entry, EntryBody, NumberRange};
-use exile_platform::clipboard::Restore;
+use exile_platform::clipboard::{ClipboardError, Restore};
 use exile_platform::send::{Step, copy_steps, paste_steps};
 
 #[derive(Debug, PartialEq)]
@@ -48,6 +48,7 @@ struct Fake {
     clipboard: Arc<Mutex<Option<&'static str>>>,
     copied: Option<&'static str>,
     private_copy: bool,
+    read_error: bool,
     replace_after_read: bool,
     sequence_at_read: Option<u32>,
     cancel_after_copy: bool,
@@ -57,6 +58,7 @@ struct Fake {
     privacy_mark: Arc<AtomicBool>,
     now: std::time::Instant,
     replace_after_save: bool,
+    replace_after_publish: bool,
     replace_after_sleep: bool,
 }
 impl Fake {
@@ -77,6 +79,7 @@ impl Fake {
             clipboard: Arc::new(Mutex::new(Some("previous"))),
             copied: Some("item"),
             private_copy: false,
+            read_error: false,
             replace_after_read: false,
             sequence_at_read: None,
             cancel_after_copy: false,
@@ -86,6 +89,7 @@ impl Fake {
             privacy_mark: Arc::default(),
             now: std::time::Instant::now(),
             replace_after_save: false,
+            replace_after_publish: false,
             replace_after_sleep: false,
         }
     }
@@ -99,50 +103,61 @@ impl PasteBackend for Fake {
         self.record(Call::Wait(ms));
         self.modifiers
     }
-    fn save(&mut self) -> Result<Self::Saved, String> {
+    fn save_with_sequence(&mut self) -> Result<(Self::Saved, u32), String> {
         self.record(Call::Save);
         if self.save_error {
-            Err("save failed".into())
+            Err(ClipboardError::Read.to_string())
         } else {
             let saved = *self.clipboard.lock().unwrap();
+            let seq = self.sequence;
             if self.replace_after_save {
                 *self.clipboard.lock().unwrap() = Some("new user copy");
                 self.sequence = 7;
             }
-            Ok(saved)
+            Ok((saved, seq))
         }
-    }
-    fn save_with_sequence(&mut self) -> Result<(Self::Saved, u32), String> {
-        let seq = self.sequence;
-        self.save().map(|saved| (saved, seq))
     }
     fn game_foreground(&mut self, pid: u32) -> bool {
         self.record(Call::Foreground(pid));
         self.game_foreground.load(Ordering::SeqCst)
     }
-    fn set_text(&mut self, _: &Self::Saved, text: &str) -> Result<(), SetTextError> {
-        self.record(Call::Set(text.into()));
+    fn set_text(
+        &mut self,
+        _: &Self::Saved,
+        text: &str,
+        saved_seq: u32,
+    ) -> Result<Option<u32>, SetTextError> {
         if let Some((entered, release)) = self.set_blocked.take() {
             entered.send(()).unwrap();
             release.recv_timeout(Duration::from_secs(10)).unwrap();
         }
+        if saved_seq == 0 || self.sequence != saved_seq {
+            return Ok(None);
+        }
+        self.record(Call::Set(text.into()));
         if self.set_error || self.post_publish_error {
             Err(SetTextError {
                 error: "set failed".into(),
                 published: self.post_publish_error,
             })
         } else {
-            Ok(())
+            self.sequence += 1;
+            let published = self.sequence;
+            if self.replace_after_publish {
+                *self.clipboard.lock().unwrap() = Some("new user copy");
+                self.sequence += 1;
+            }
+            Ok(Some(published))
         }
     }
-    fn send(&mut self, steps: &[Step], cancel: &AtomicBool, pid: u32) -> bool {
+    fn send(&mut self, steps: &[Step], cancel: &AtomicBool, pid: u32, seq: u32) -> bool {
         self.record(Call::Send(steps.to_vec(), pid));
         if let Some((entered, release)) = self.blocked.take() {
             entered.send(()).unwrap();
             release.recv_timeout(Duration::from_secs(10)).unwrap();
         }
         // platform::send::run처럼 키 누름 직전 대상 확인이 실패하면 취소로 기록한다.
-        if !self.game_foreground.load(Ordering::SeqCst) {
+        if !self.game_foreground.load(Ordering::SeqCst) || self.sequence != seq {
             cancel.store(true, Ordering::SeqCst);
         }
         let cancelled = cancel.load(Ordering::SeqCst);
@@ -162,8 +177,19 @@ impl PasteBackend for Fake {
             self.sequence = 7;
         }
     }
-    fn restore_if_unchanged(&mut self, _: &Self::Saved, ours: &str) -> Result<bool, String> {
+    fn restore_if_unchanged(
+        &mut self,
+        saved: &Self::Saved,
+        ours: &str,
+        seq: u32,
+    ) -> Result<bool, String> {
         self.record(Call::Restore(ours.into()));
+        if self.sequence != seq {
+            return Ok(false);
+        }
+        if matches!(self.restored, Ok(true)) {
+            *self.clipboard.lock().unwrap() = *saved;
+        }
         self.restored.clone()
     }
 
@@ -203,14 +229,17 @@ impl PasteBackend for Fake {
                 .is_none()
                 .then_some("replacement");
         }
-        if !accept(self.owner) {
+        if !accept(self.owner) || (self.owner.is_none() && self.private_copy) {
             return None;
         }
         self.record(Call::ReadPublic);
+        if self.owner.is_none() && self.read_error {
+            return None;
+        }
         let mut clipboard = self.clipboard.lock().unwrap();
         self.sequence = self.sequence_at_read.unwrap_or(self.sequence);
         let seq = self.sequence;
-        let text = if self.private_copy {
+        let text = if self.private_copy || self.read_error {
             None
         } else {
             clipboard.map(str::to_owned)
@@ -398,6 +427,52 @@ fn ownerless_game_copy_still_restores() {
         }
     );
     assert_eq!(*board.lock().unwrap(), Some("previous"));
+}
+
+#[test]
+fn ownerless_public_copy_over_budget_is_not_restored() {
+    let mut fake = Fake::new();
+    fake.owner = None;
+    fake.copied = Some("over-budget public copy");
+    fake.read_error = true;
+    let calls = fake.calls.clone();
+    let clipboard = fake.clipboard.clone();
+    let (worker, rx) = start(fake);
+    worker.copy(1, 100);
+    assert_eq!(receive(&rx), PasteOutcome::Copied { id: 1, text: None });
+    assert_eq!(*clipboard.lock().unwrap(), Some("over-budget public copy"));
+    assert_eq!(
+        *calls.lock().unwrap(),
+        [
+            Call::Wait(500),
+            Call::Save,
+            Call::Foreground(GAME),
+            Call::Sequence(5),
+            Call::Copy(copy_steps(), GAME),
+            Call::Sequence(6),
+            Call::ReadPublic,
+        ]
+    );
+}
+
+#[test]
+fn ownerless_private_copy_is_neither_read_nor_restored() {
+    let mut fake = Fake::new();
+    fake.owner = None;
+    fake.private_copy = true;
+    let calls = fake.calls.clone();
+    let board = fake.clipboard.clone();
+    let (worker, rx) = start(fake);
+    worker.copy(1, 0);
+    assert_eq!(receive(&rx), PasteOutcome::Copied { id: 1, text: None });
+    assert_eq!(*board.lock().unwrap(), Some("item"));
+    assert!(
+        !calls
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|call| matches!(call, Call::ReadPublic | Call::RestoreSequence(..)))
+    );
 }
 
 #[test]
@@ -797,6 +872,56 @@ fn game_foreground_lost_at_key_down_cancels_and_restores_without_ui_event() {
     expected.extend([Call::Wait(500), Call::Save, Call::Foreground(GAME)]);
     assert_eq!(*calls.lock().unwrap(), expected);
 }
+
+#[test]
+fn clipboard_replaced_after_publication_cancels_send_and_checks_restore() {
+    let mut fake = Fake::new();
+    fake.replace_after_publish = true;
+    let calls = fake.calls.clone();
+    let cancel_seen = fake.cancel_seen.clone();
+    let (worker, rx) = start(fake);
+    worker.submit(request(1, "x"));
+    assert_eq!(receive(&rx), PasteOutcome::Cancelled { id: 1 });
+    assert!(cancel_seen.load(Ordering::SeqCst));
+    worker.stop();
+    assert_eq!(*calls.lock().unwrap(), expected("x"));
+}
+
+#[test]
+fn clipboard_replaced_after_capture_cancels_before_writing_or_sending() {
+    let mut fake = Fake::new();
+    fake.replace_after_save = true;
+    let calls = fake.calls.clone();
+    let clipboard = fake.clipboard.clone();
+    let (worker, rx) = start(fake);
+    worker.submit(request(1, "x"));
+    assert_eq!(receive(&rx), PasteOutcome::Cancelled { id: 1 });
+    assert_eq!(*clipboard.lock().unwrap(), Some("new user copy"));
+    assert_eq!(
+        *calls.lock().unwrap(),
+        [Call::Wait(500), Call::Save, Call::Foreground(GAME)]
+    );
+}
+
+#[test]
+fn paste_restores_only_the_sequence_published_by_its_request() {
+    let mut fake = Fake::new();
+    fake.replace_after_sleep = true;
+    let calls = fake.calls.clone();
+    let clipboard = fake.clipboard.clone();
+    let (worker, rx) = start(fake);
+    worker.submit(request(1, "x"));
+    assert_eq!(
+        receive(&rx),
+        PasteOutcome::Done {
+            id: 1,
+            restored: false
+        }
+    );
+    assert_eq!(*clipboard.lock().unwrap(), Some("new user copy"));
+    assert_eq!(*calls.lock().unwrap(), expected("x"));
+}
+
 #[test]
 fn modifiers_held_aborts_without_touching_clipboard() {
     let mut fake = Fake::new();
@@ -832,7 +957,7 @@ fn set_text_failure_skips_send() {
 }
 
 #[test]
-fn post_publish_failure_waits_and_restores_before_failed_outcome() {
+fn post_publish_failure_waits_without_restoring_with_an_unknown_sequence() {
     let mut fake = Fake::new();
     fake.post_publish_error = true;
     let calls = fake.calls.clone();
@@ -848,30 +973,6 @@ fn post_publish_failure_waits_and_restores_before_failed_outcome() {
             Call::Foreground(GAME),
             Call::Set("x".into()),
             Call::Sleep(120),
-            Call::Restore("x".into()),
-        ]
-    );
-}
-
-#[test]
-fn post_publish_failure_with_skipped_restore_keeps_failed_outcome() {
-    let mut fake = Fake::new();
-    fake.post_publish_error = true;
-    fake.restored = Ok(false);
-    let calls = fake.calls.clone();
-    let (worker, rx) = start(fake);
-    worker.submit(request(1, "x"));
-    assert!(matches!(receive(&rx), PasteOutcome::Failed { id: 1, error } if error == "set failed"));
-    worker.stop();
-    assert_eq!(
-        *calls.lock().unwrap(),
-        vec![
-            Call::Wait(500),
-            Call::Save,
-            Call::Foreground(GAME),
-            Call::Set("x".into()),
-            Call::Sleep(120),
-            Call::Restore("x".into()),
         ]
     );
 }
@@ -903,15 +1004,22 @@ fn cancellation_after_publication_skips_send_but_waits_and_restores() {
     );
 }
 #[test]
-fn save_failure_skips_write() {
+fn capture_read_failure_skips_clipboard_writes_and_key_sends() {
     let mut fake = Fake::new();
     fake.save_error = true;
     let calls = fake.calls.clone();
     let (worker, rx) = start(fake);
     worker.submit(request(1, "x"));
-    assert!(matches!(receive(&rx), PasteOutcome::Failed { id: 1, .. }));
+    assert!(
+        matches!(receive(&rx), PasteOutcome::Failed { id: 1, error } if error == ClipboardError::Read.to_string())
+    );
+    worker.copy(2, 100);
+    assert_eq!(receive(&rx), PasteOutcome::Copied { id: 2, text: None });
     worker.stop();
-    assert_eq!(*calls.lock().unwrap(), vec![Call::Wait(500), Call::Save]);
+    assert_eq!(
+        *calls.lock().unwrap(),
+        [Call::Wait(500), Call::Save, Call::Wait(500), Call::Save]
+    );
 }
 #[test]
 fn send_failure_still_waits_and_restores() {
@@ -958,6 +1066,7 @@ fn wheel_session_stops_at_end_and_keeps_cursor() {
     };
     let mut session = WheelSession {
         cursor: entry.first(),
+        epoch: None,
         selection: Arc::new(PasteSelection {
             label: "상인/항목".into(),
             entry,
@@ -987,6 +1096,7 @@ fn wheel_session_renders_template_and_propagates_length_error() {
     };
     let mut session = WheelSession {
         cursor: entry.first(),
+        epoch: None,
         selection: Arc::new(PasteSelection {
             label: "상인/숫자".into(),
             entry,

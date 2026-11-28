@@ -5,7 +5,9 @@ use super::{
 };
 use crate::{
     omni::{Purchase, ShownPurchase},
-    overlay::{adopt_overlay, close_overlay, open_hidden_overlay, request_place},
+    overlay::{
+        adopt_overlay, close_overlay, open_hidden_overlay, place_first_overlay, request_place,
+    },
     save_queue::SaveQueue,
 };
 use exile_core::{
@@ -358,6 +360,8 @@ impl PopupPosition<'_> {
     }
 }
 
+pub(crate) type PopupPlacement = ((PhysicalRect, bool), Option<ShownPurchase>);
+
 pub(crate) struct AcquireWindow {
     handle: WindowHandle<AcquireView>,
     hwnd: Hwnd,
@@ -366,6 +370,7 @@ pub(crate) struct AcquireWindow {
     pub generation: u64,
     measured: Rc<Cell<(u32, u32)>>,
     client_width: u32,
+    needs_initial_placement: bool,
     placed: Option<PhysicalRect>,
     drag: Option<Drag>,
 }
@@ -419,6 +424,7 @@ impl AcquireWindow {
             generation,
             measured,
             client_width: client.width,
+            needs_initial_placement: true,
             placed: None,
             drag: None,
         })
@@ -482,7 +488,7 @@ impl AcquireWindow {
         client: PhysicalRect,
         mut position: PopupPosition<'_>,
         foreground: impl Fn() -> bool,
-    ) -> Option<((PhysicalRect, bool), Option<ShownPurchase>)> {
+    ) -> anyhow::Result<Option<PopupPlacement>> {
         if self.client_width != client.width {
             self.client_width = client.width;
             let _ = self.handle.update(cx, |view, _, cx| {
@@ -501,18 +507,27 @@ impl AcquireWindow {
         let (rect, overflow) = position.layout(client, self.measured.get(), &mut self.drag, sample);
         let mut shown = None;
         if self.placed != Some(rect) {
-            cx.update(|cx| request_place(cx, self.hwnd, rect));
-            window::flush_deferred();
+            if self.needs_initial_placement {
+                anyhow::ensure!(
+                    place_first_overlay(self.hwnd, rect),
+                    "획득함 팝업을 요청한 위치에 배치하지 못했습니다"
+                );
+                self.needs_initial_placement = false;
+            } else {
+                cx.update(|cx| request_place(cx, self.hwnd, rect));
+                window::flush_deferred();
+            }
             if self.placed.is_none() {
-                shown = Some(ShownPurchase::present(
-                    self.generation,
-                    foreground,
-                    |visible| self.set_visible(visible),
-                )?);
+                shown = ShownPurchase::present(self.generation, foreground, |visible| {
+                    self.set_visible(visible)
+                });
+                if shown.is_none() {
+                    return Ok(None);
+                }
             }
             self.placed = Some(rect);
         }
-        Some(((rect, overflow), shown))
+        Ok(Some(((rect, overflow), shown)))
     }
 }
 

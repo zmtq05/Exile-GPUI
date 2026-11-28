@@ -1,6 +1,6 @@
 //! 다시 시작해서 적용하는 설정(Phase 6 설계 §7.1–7.4).
 
-use std::{ops::RangeInclusive, path::Path};
+use std::{cell::Cell, ops::RangeInclusive, path::Path, rc::Rc, time::Duration};
 
 use exile_core::settings::{
     COPY_WAIT_MS_RANGE, FieldError, Hotkey, LONG_PRESS_MS_RANGE, LOOKAHEAD_STEPS_RANGE,
@@ -8,8 +8,8 @@ use exile_core::settings::{
     binding_label,
 };
 use gpui::{
-    App, Context, Div, Entity, EntityInputHandler as _, SharedString, Subscription, Window, div,
-    prelude::*,
+    App, Context, Div, Entity, EntityInputHandler as _, FocusHandle, Focusable as _, SharedString,
+    Subscription, Task, Window, div, prelude::*,
 };
 
 use super::{ApplyResult, ERROR_TEXT, SettingsWindow, TextInput, UiSettings};
@@ -142,7 +142,16 @@ struct EditInput {
     // 커서만 옮긴 통지도 오므로 확정된 내용이 달라질 때만 다시 검사한다.
     committed: String,
     composing: bool,
+    path_probe: PathProbe,
     _observer: Subscription,
+}
+
+#[derive(Default)]
+struct PathProbe {
+    timer: Option<Task<()>>,
+    running: Option<Task<()>>,
+    // 타이머가 끝났을 때 기존 탐침이 돌고 있으면 현재 설정값 하나만 대기시킨다.
+    ready: bool,
 }
 
 impl EditInput {
@@ -165,7 +174,7 @@ impl EditInput {
                     view.edits.after_edit();
                 } else {
                     view.edits.set(key, PendingValue::Text(text.to_owned()));
-                    view.edits.probe_path(key, cx);
+                    view.edits.probe_path(key, true, cx);
                 }
                 cx.notify();
             } else if composition_changed {
@@ -177,6 +186,7 @@ impl EditInput {
             entity,
             committed,
             composing: false,
+            path_probe: PathProbe::default(),
             _observer: observer,
         }
     }
@@ -208,7 +218,12 @@ pub(super) struct SettingsEdits {
 }
 
 impl SettingsEdits {
-    pub(super) fn new(base: Settings, saving: bool, cx: &mut Context<SettingsWindow>) -> Self {
+    pub(super) fn new(
+        base: Settings,
+        saving: bool,
+        apply_error: Option<String>,
+        cx: &mut Context<SettingsWindow>,
+    ) -> Self {
         let paths =
             PATHS.map(|(key, _, _, _)| EditInput::new(key, path_text(&base, key), false, cx));
         let mut numbers = |field: NumberField| {
@@ -216,7 +231,7 @@ impl SettingsEdits {
         };
         let timings = TIMINGS.map(&mut numbers);
         let detection = DETECTION.map(numbers);
-        let edits = Self {
+        let mut edits = Self {
             pending: PendingSettings::new(base),
             paths,
             timings,
@@ -224,15 +239,42 @@ impl SettingsEdits {
             changed: 0,
             recording: None,
             saving,
-            save_error: None,
+            save_error: apply_error,
         };
         for (key, ..) in PATHS {
-            edits.probe_path(key, cx);
+            edits.probe_path(key, false, cx);
         }
         edits
     }
 
-    fn probe_path(&self, key: SettingKey, cx: &mut Context<SettingsWindow>) {
+    fn probe_path(&mut self, key: SettingKey, debounce: bool, cx: &mut Context<SettingsWindow>) {
+        let probe = &mut self.field_mut(key).path_probe;
+        probe.timer = None;
+        probe.ready = false;
+        if self.pending.path(key).is_none_or(str::is_empty) {
+            return;
+        }
+        if debounce {
+            let timer = cx.background_executor().timer(Duration::from_millis(300));
+            self.field_mut(key).path_probe.timer = Some(cx.spawn(async move |view, cx| {
+                timer.await;
+                let _ = view.update(cx, |view, cx| {
+                    view.edits.field_mut(key).path_probe.timer = None;
+                    view.edits.start_path_probe(key, cx);
+                });
+            }));
+        } else {
+            self.start_path_probe(key, cx);
+        }
+    }
+
+    fn start_path_probe(&mut self, key: SettingKey, cx: &mut Context<SettingsWindow>) {
+        let state = &mut self.field_mut(key).path_probe;
+        if state.running.is_some() {
+            state.ready = true;
+            return;
+        }
+        state.ready = false;
         let Some(path) = self.pending.path(key).filter(|s| !s.is_empty()) else {
             return;
         };
@@ -245,14 +287,19 @@ impl SettingsEdits {
             };
             (path, exists)
         });
-        cx.spawn(async move |view, cx| {
+        self.field_mut(key).path_probe.running = Some(cx.spawn(async move |view, cx| {
             let (path, exists) = probe.await;
             let _ = view.update(cx, |view, cx| {
-                view.edits.pending.path_checked(key, &path, exists);
-                cx.notify();
+                let state = &mut view.edits.field_mut(key).path_probe;
+                state.running = None;
+                if state.ready {
+                    view.edits.start_path_probe(key, cx);
+                } else if state.timer.is_none() {
+                    view.edits.pending.path_checked(key, &path, exists);
+                    cx.notify();
+                }
             });
-        })
-        .detach();
+        }));
     }
 
     fn fields(&self) -> impl Iterator<Item = &EditInput> {
@@ -285,13 +332,15 @@ impl SettingsEdits {
         self.pending.revert();
         self.after_edit();
         self.cancel_recording();
-        for index in 0..self.paths.len() {
-            let key = self.paths[index].key;
+        for (key, ..) in PATHS {
             let text = path_text(self.pending.base(), key);
-            let changed = self.paths[index].committed != text;
-            self.paths[index].reset(text, cx);
-            if changed {
-                self.probe_path(key, cx);
+            let field = self.field_mut(key);
+            let needs_probe = field.committed != text
+                || field.path_probe.timer.is_some()
+                || field.path_probe.ready;
+            field.reset(text, cx);
+            if needs_probe {
+                self.probe_path(key, false, cx);
             }
         }
         let base = self.pending.base();
@@ -306,7 +355,7 @@ impl SettingsEdits {
     }
 
     pub(super) fn show_band(&self) -> bool {
-        self.changed != 0 || self.pending.has_errors() || self.save_error.is_some()
+        self.changed != 0 || self.pending.has_errors() || self.save_error.is_some() || self.saving
     }
 
     fn is_saving(&self) -> bool {
@@ -324,13 +373,7 @@ impl SettingsEdits {
             self.pending.set_base(&model.read(cx).base);
             self.revert(cx);
         }
-        self.save_error = match result {
-            ApplyResult::SaveFailed(error) => Some(error.clone()),
-            ApplyResult::RestartFailed => {
-                Some("저장했지만 다시 시작하지 못했습니다. 앱을 직접 다시 켜 주세요".into())
-            }
-            ApplyResult::RestartStarted(_) => None,
-        };
+        self.save_error = result.error_message().map(str::to_owned);
     }
 
     pub(super) fn recording_key(&self) -> Option<SettingKey> {
@@ -353,24 +396,123 @@ impl SettingsEdits {
     }
 }
 
+pub(super) struct PendingInputFocus {
+    target: FocusHandle,
+    frame_started: Rc<Cell<bool>>,
+    root_drawn: bool,
+}
+
 impl SettingsWindow {
-    pub(super) fn finish_composition(
-        &self,
-        keep: Option<SettingKey>,
+    pub(super) fn defer_input_focus(
+        &mut self,
+        target: &FocusHandle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.focus_handle.is_focused(window)
+            && let Some(pending) = &mut self.pending_input_focus
+        {
+            pending.target = target.clone();
+            return true;
+        }
+        let leaving_composition = self.rendered_text_input.as_ref().is_some_and(|input| {
+            let input = input.read(cx);
+            input.is_composing() && &input.focus_handle(cx) != target
+        });
+        if !leaving_composition {
+            return false;
+        }
+        window.focus(&self.focus_handle, cx);
+        let frame_started = Rc::new(Cell::new(false));
+        self.pending_input_focus = Some(PendingInputFocus {
+            target: target.clone(),
+            frame_started: frame_started.clone(),
+            root_drawn: false,
+        });
+        // Key dispatch can also draw the root, outside the Windows paint that updates IME.
+        let view = cx.weak_entity();
+        window.on_next_frame(move |window, cx| {
+            frame_started.set(true);
+            let _ = view.update(cx, |this, cx| {
+                if this.pending_input_focus.as_ref().is_some_and(|pending| {
+                    Rc::ptr_eq(&pending.frame_started, &frame_started) && pending.root_drawn
+                }) {
+                    this.focus_input_next_frame(window, cx, frame_started);
+                }
+            });
+        });
+        true
+    }
+
+    fn focused_input(&self, window: &Window, cx: &App) -> Option<&Entity<TextInput>> {
+        std::iter::once(&self.input)
+            .chain(self.edits.fields().map(|field| &field.entity))
+            .find(|input| input.read(cx).focus_handle(cx).is_focused(window))
+    }
+
+    pub(super) fn cancel_text_selections(&self, cx: &mut Context<Self>) {
+        for input in
+            std::iter::once(&self.input).chain(self.edits.fields().map(|field| &field.entity))
+        {
+            input.update(cx, |input, _| input.cancel_mouse_selection());
+        }
+    }
+
+    pub(super) fn update_rendered_input_focus(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let focused = self.focused_input(window, cx).cloned();
+        if self.rendered_text_input == focused {
+            return;
+        }
+        let Some(blurred) = std::mem::replace(&mut self.rendered_text_input, focused) else {
+            return;
+        };
+        blurred.update(cx, |input, _| input.cancel_mouse_selection());
+        if blurred.read(cx).is_composing() {
+            // Notify the parent observer outside the draw, when GPUI delivers notifications.
+            window.defer(cx, move |window, cx| {
+                blurred.update(cx, |input, cx| input.unmark_text(window, cx));
+            });
+        }
+    }
+
+    pub(super) fn focus_input_after_root_draw(
+        &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        for input in self
-            .edits
-            .fields()
-            .filter(|field| Some(field.key) != keep)
-            .map(|field| &field.entity)
-            .chain([&self.input])
+        // The root's on_focus runs after GPUI draws the active window without a text handler.
+        if let Some(pending) = &mut self.pending_input_focus
+            && !pending.root_drawn
         {
-            if input.read(cx).is_composing() {
-                input.update(cx, |input, cx| input.unmark_text(window, cx));
+            pending.root_drawn = true;
+            if pending.frame_started.get() {
+                let frame_started = pending.frame_started.clone();
+                self.focus_input_next_frame(window, cx, frame_started);
             }
         }
+    }
+
+    fn focus_input_next_frame(
+        &self,
+        window: &Window,
+        cx: &Context<Self>,
+        frame_started: Rc<Cell<bool>>,
+    ) {
+        // Stay on the root until the platform frame returns and Windows updates IME.
+        let view = cx.weak_entity();
+        window.on_next_frame(move |window, cx| {
+            let _ = view.update(cx, |this, cx| {
+                if let Some(pending) = this
+                    .pending_input_focus
+                    .take_if(|pending| Rc::ptr_eq(&pending.frame_started, &frame_started))
+                    && window.is_window_active()
+                    && this.focus_handle.is_focused(window)
+                    && pending.target.is_rendered(window)
+                {
+                    window.focus(&pending.target, cx);
+                }
+            });
+        });
     }
 
     /// 경로·실행 파일 이름·숫자 칸의 한 줄 편집기. 키 기록 칸은 글자 입력을 받지 않는다.
@@ -582,7 +724,7 @@ impl SettingsWindow {
                 control.on_mouse_down(
                     gpui::MouseButton::Left,
                     cx.listener(move |this, _, window, cx| {
-                        this.finish_composition(None, window, cx);
+                        this.pending_input_focus = None;
                         this.edits.recording = Some(Recording {
                             key,
                             unsupported: false,
@@ -708,7 +850,11 @@ impl SettingsWindow {
         }
         field
             .capture_any_mouse_down(cx.listener(move |this, _, window, cx| {
-                this.finish_composition(Some(key), window, cx);
+                let target = this.edit_input(key).expect("편집 입력 칸");
+                let target = target.read(cx).focus_handle(cx);
+                if this.defer_input_focus(&target, window, cx) {
+                    cx.stop_propagation();
+                }
             }))
             .child(
                 div()
@@ -820,6 +966,12 @@ impl SettingsWindow {
             }
             .into()
         })
+        .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
+            if !this.can_apply(cx) {
+                window.prevent_default();
+                cx.stop_propagation();
+            }
+        }))
         .when(enabled, |button| {
             button.on_click(cx.listener(|this, _, window, cx| this.apply_edits(window, cx)))
         });

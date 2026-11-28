@@ -14,7 +14,6 @@ use std::{
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
-        mpsc,
     },
     thread::{self, JoinHandle},
     time::SystemTime,
@@ -41,6 +40,9 @@ pub enum CaptureResult {
     FullClient(Image),
     Error(String),
 }
+
+const WORKER_STOPPED: &str = "화면 캡처 작업자가 멈췄습니다";
+
 pub trait CaptureSource: 'static {
     fn capture(&mut self, region: PhysicalRect) -> Result<Image, String>;
     fn client_size(&mut self) -> Result<(u32, u32), String>;
@@ -49,26 +51,28 @@ pub trait CaptureSource: 'static {
 /// `start_with`의 팩터리에서만 생성한다. WGC 객체를 스레드 사이로 옮기지 않는다.
 pub struct WgcSource {
     hwnd: Hwnd,
-    capturer: Result<Capturer, String>,
+    capturer: Option<Capturer>,
 }
 impl WgcSource {
     pub fn new(hwnd: Hwnd) -> Self {
         Self {
             hwnd,
-            capturer: Capturer::new().map_err(|error| error.to_string()),
+            capturer: None,
         }
     }
 }
 impl CaptureSource for WgcSource {
     fn capture(&mut self, region: PhysicalRect) -> Result<Image, String> {
-        self.capturer
-            .as_mut()
-            .map_err(|error| error.clone())?
-            .capture(self.hwnd, region)
-            .map_err(|error| error.to_string())
+        if self.capturer.is_none() {
+            self.capturer = Some(Capturer::new().map_err(|error| error.to_string())?);
+        }
+        let result = self.capturer.as_mut().unwrap().capture(self.hwnd, region);
+        if result.as_ref().is_err_and(|error| error.is_device_lost()) {
+            self.capturer = None;
+        }
+        result.map_err(|error| error.to_string())
     }
     fn client_size(&mut self) -> Result<(u32, u32), String> {
-        self.capturer.as_ref().map_err(|error| error.clone())?;
         game::client_rect(self.hwnd)
             .map(|rect| (rect.width, rect.height))
             .map_err(|error| error.to_string())
@@ -90,7 +94,8 @@ pub fn current_context(
 }
 
 pub struct CaptureWorker {
-    queue: Option<mpsc::Sender<(u64, CaptureJob)>>,
+    queue: Option<async_channel::Sender<(u64, CaptureJob)>>,
+    done: async_channel::Sender<(u64, CaptureResult)>,
     stopping: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
 }
@@ -98,18 +103,51 @@ impl CaptureWorker {
     pub fn start_with<S: CaptureSource>(
         factory: impl FnOnce() -> S + Send + 'static,
     ) -> (Self, async_channel::Receiver<(u64, CaptureResult)>) {
-        let (queue, requests) = mpsc::channel();
+        let (queue, requests) = async_channel::unbounded();
         let (done, results) = async_channel::unbounded();
+        let worker_done = done.clone();
         let stopping = Arc::new(AtomicBool::new(false));
         let stop = stopping.clone();
         let worker = thread::spawn(move || {
+            struct Pending<'a> {
+                in_flight: Option<u64>,
+                rx: &'a async_channel::Receiver<(u64, CaptureJob)>,
+                done: &'a async_channel::Sender<(u64, CaptureResult)>,
+            }
+            impl Drop for Pending<'_> {
+                fn drop(&mut self) {
+                    if !thread::panicking() {
+                        return;
+                    }
+                    // 드레인 도중 새 요청이 수락되지 않도록 먼저 닫는다.
+                    self.rx.close();
+                    let fail = |id| {
+                        let _ = self
+                            .done
+                            .try_send((id, CaptureResult::Error(WORKER_STOPPED.into())));
+                    };
+                    if let Some(id) = self.in_flight {
+                        fail(id);
+                    }
+                    while let Ok((id, _)) = self.rx.try_recv() {
+                        fail(id);
+                    }
+                }
+            }
+            let mut pending = Pending {
+                in_flight: None,
+                rx: &requests,
+                done: &worker_done,
+            };
             let mut source = factory();
-            while let Ok((id, job)) = requests.recv() {
+            while let Ok((id, job)) = requests.recv_blocking() {
                 if stop.load(Ordering::Acquire) {
                     break;
                 }
+                pending.in_flight = Some(id);
                 let result = perform(&mut source, job);
-                if done.send_blocking((id, result)).is_err() {
+                pending.in_flight = None;
+                if worker_done.send_blocking((id, result)).is_err() {
                     break;
                 }
             }
@@ -118,6 +156,7 @@ impl CaptureWorker {
         (
             Self {
                 queue: Some(queue),
+                done,
                 stopping,
                 worker: Some(worker),
             },
@@ -125,11 +164,17 @@ impl CaptureWorker {
         )
     }
     pub fn submit(&self, id: u64, job: CaptureJob) {
-        self.queue
+        if self
+            .queue
             .as_ref()
             .expect("연결된 캡처 작업자")
-            .send((id, job))
-            .expect("캡처 작업자 종료");
+            .try_send((id, job))
+            .is_err()
+        {
+            let _ = self
+                .done
+                .try_send((id, CaptureResult::Error(WORKER_STOPPED.into())));
+        }
     }
     /// 전경 작업에서는 background_executor로 옮겨 호출한다.
     pub fn stop(self) {}
@@ -138,8 +183,10 @@ impl Drop for CaptureWorker {
     fn drop(&mut self) {
         self.stopping.store(true, Ordering::Release);
         self.queue.take();
-        if let Some(worker) = self.worker.take() {
-            worker.join().expect("캡처 작업자 패닉");
+        if let Some(worker) = self.worker.take()
+            && worker.join().is_err()
+        {
+            log::error!("캡처 작업자 패닉");
         }
     }
 }

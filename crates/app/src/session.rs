@@ -150,7 +150,7 @@ impl Session {
     ) -> Result<Session, UiNotice> {
         for runtime in bank.entries.values() {
             if visible_steps(&guide, &runtime.state.conditions, runtime.build.as_ref()).is_empty()
-                && !RuntimeSlot::can_restore_empty_view(
+                && !RuntimeSlot::has_acquired_guide_offer(
                     &runtime.state,
                     &guide,
                     runtime.build.as_ref(),
@@ -319,7 +319,10 @@ impl Session {
                 &guide,
                 &mut notices,
             );
-            if visible_steps(&guide, &runtime.state.conditions, build.as_ref()).is_empty() {
+            // Every runtime slot already has a position to preserve in an exhausted view.
+            if visible_steps(&guide, &runtime.state.conditions, build.as_ref()).is_empty()
+                && !RuntimeSlot::has_acquired_guide_offer(&runtime.state, &guide, build.as_ref())
+            {
                 return Err(UiNotice::new(
                     "guide-reload",
                     "현재 조건에 보이는 가이드 단계가 없습니다",
@@ -331,18 +334,8 @@ impl Session {
         for (slot, build) in plans {
             let runtime = self.bank.entries.get_mut(&slot).expect("validated slot");
             let view = visible_steps(&guide, &runtime.state.conditions, build.as_ref());
-            let change = runtime.progress.relocate(&view);
-            runtime.dirty |= change.max_changed || change.display_changed;
-            if change.notice == Some(ProgressNotice::Relocated) {
-                notices.push(UiNotice::new(
-                    "relocated",
-                    format!(
-                        "가이드가 바뀌어 {}막 처음으로 옮겼습니다",
-                        runtime.progress.display.act
-                    ),
-                    NoticeLevel::Info,
-                ));
-            }
+            runtime.dirty |=
+                RuntimeSlot::relocate_progress(&mut runtime.progress, &view, &mut notices);
             runtime.build = build;
         }
         self.guide = guide;

@@ -102,13 +102,27 @@ fn push_replaced_ci(out: &mut String, mut text: &str, needle: &str, replacement:
     out.push_str(text);
 }
 
+fn push_url_component(url: &mut String, value: &str) {
+    for byte in value.bytes() {
+        match byte {
+            b' ' => url.push('_'),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                url.push(char::from(byte));
+            }
+            _ => write!(url, "%{byte:02X}").unwrap(),
+        }
+    }
+}
+
 pub fn wiki_url(target: &str, base_en: Option<&str>, class_en: Option<&str>) -> String {
     const WIKI: &str = "https://www.poewiki.net/wiki/";
     let mut url = String::with_capacity(WIKI.len() + target.len() + 20);
     url.push_str(WIKI);
     if let Some(class) = class_en.filter(|c| contains_ci(c, "heist ")) {
         url.push_str("Rogue's_equipment#");
-        push_replaced_ci(&mut url, class, "heist ", "");
+        let mut fragment = String::with_capacity(class.len());
+        push_replaced_ci(&mut fragment, class, "heist ", "");
+        push_url_component(&mut url, &fragment);
     } else if target.eq_ignore_ascii_case("body armours")
         || target.eq_ignore_ascii_case("body_armours")
     {
@@ -117,12 +131,9 @@ pub fn wiki_url(target: &str, base_en: Option<&str>, class_en: Option<&str>) -> 
         if base_en.is_some_and(|b| contains_ci(b, "Runic ")) {
             url.push_str("Runic_base_type#");
         }
-        for (i, word) in target.split(' ').enumerate() {
-            if i != 0 {
-                url.push('_');
-            }
-            push_replaced_ci(&mut url, word, "Jewels", "jewel");
-        }
+        let mut name = String::with_capacity(target.len());
+        push_replaced_ci(&mut name, target, "Jewels", "jewel");
+        push_url_component(&mut url, &name);
     }
     url
 }
@@ -176,19 +187,19 @@ pub fn poedb_url(class_en: &str, base: Option<&BaseEntry>, page: PoedbPage) -> S
         .iter()
         .any(|s| name.eq_ignore_ascii_case(s))
             || requires_base_page(class_en);
-        let path = if use_base { name } else { class_en };
-        url.extend(path.chars().map(|c| if c == ' ' { '_' } else { c }));
+        let mut path = String::from(if use_base { name } else { class_en });
         if !use_base && let Some(b) = base {
             if b.armour {
-                url.push_str("_str");
+                path.push_str("_str");
             }
             if b.evasion {
-                url.push_str("_dex");
+                path.push_str("_dex");
             }
             if b.energy_shield {
-                url.push_str("_int");
+                path.push_str("_int");
             }
         }
+        push_url_component(&mut url, &path);
     }
     let anchor = if page == PoedbPage::VaalImplicits {
         "#VaalOrbCorruptedImplicit"
@@ -458,20 +469,24 @@ const LEADERS: [(&str, &str, u8); 15] = [
 
 pub fn parse_legion(clip: &str) -> Option<Legion> {
     for line in clip.lines() {
-        for (pos, _) in line.match_indices('(') {
-            if let Some(&(_, conqueror, jewel)) =
-                LEADERS.iter().find(|(ko, _, _)| line[..pos].ends_with(ko))
-            {
-                let digits = line
-                    .split(|c: char| !c.is_ascii_digit())
-                    .find(|s| !s.is_empty())?;
-                return Some(Legion {
-                    jewel,
-                    conqueror,
-                    seed: digits.parse().ok()?,
-                });
-            }
-        }
+        let Some(&(_, conqueror, jewel)) = line
+            .match_indices('(')
+            .find_map(|(pos, _)| LEADERS.iter().find(|(ko, _, _)| line[..pos].ends_with(ko)))
+        else {
+            continue;
+        };
+        let Some(seed) = line
+            .split(|c: char| !c.is_ascii_digit())
+            .find(|s| !s.is_empty())
+            .and_then(|digits| digits.parse().ok())
+        else {
+            continue;
+        };
+        return Some(Legion {
+            jewel,
+            conqueror,
+            seed,
+        });
     }
     None
 }

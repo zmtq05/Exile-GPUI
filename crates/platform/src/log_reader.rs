@@ -77,11 +77,14 @@ impl LogReaderHandle {
     }
 }
 
-fn startup(path: &Path) -> io::Result<(TailState, Option<String>)> {
+fn startup(
+    path: &Path,
+    cancelled: impl FnMut() -> bool,
+) -> io::Result<(TailState, Option<String>)> {
     let mut file = open_shared(path)?;
     let id = identity(&file)?;
     let len = file.metadata()?.len();
-    let patch = find_last_web_root(len, |offset, buffer| {
+    let patch = find_last_web_root(len, cancelled, |offset, buffer| {
         file.seek(SeekFrom::Start(offset))?;
         file.read(buffer)
     })?;
@@ -117,12 +120,14 @@ fn report_error(
 }
 
 fn run(path: &Path, tx: Sender<LogMessage>, stop: &AtomicBool, paused: &AtomicBool) {
+    let stopped = || stop.load(Ordering::Relaxed) || tx.is_closed();
     let mut last_error = None;
     let mut tail = loop {
-        if stop.load(Ordering::Relaxed) || tx.is_closed() {
+        if stopped() {
             return;
         }
-        match startup(path) {
+        match startup(path, stopped) {
+            _ if stopped() => return,
             Ok((tail, patch)) => {
                 if tx.send_blocking(LogMessage::StartPatch(patch)).is_err() {
                     return;
@@ -149,7 +154,7 @@ fn run(path: &Path, tx: Sender<LogMessage>, stop: &AtomicBool, paused: &AtomicBo
     let mut buffer = vec![0; MAX_READ];
     loop {
         thread::park_timeout(POLL_INTERVAL);
-        if stop.load(Ordering::Relaxed) || tx.is_closed() {
+        if stopped() {
             return;
         }
         let chunk = match read_chunk(path, &mut tail, &mut buffer) {

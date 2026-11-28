@@ -118,16 +118,20 @@ fn usable_file_name(id: &str) -> bool {
         return false;
     }
     // 확장자가 있어도 첫 점 앞의 이름이 장치명이면 Windows에서 쓸 수 없다.
-    let stem = id.split('.').next().unwrap_or(id);
+    let stem = id.split('.').next().unwrap_or(id).trim_end_matches(' ');
     if ["CON", "PRN", "AUX", "NUL"]
         .iter()
         .any(|name| stem.eq_ignore_ascii_case(name))
     {
         return false;
     }
-    !matches!(stem.as_bytes(), [a, b, c, b'1'..=b'9']
-        if (a.eq_ignore_ascii_case(&b'C') && b.eq_ignore_ascii_case(&b'O') && c.eq_ignore_ascii_case(&b'M'))
-            || (a.eq_ignore_ascii_case(&b'L') && b.eq_ignore_ascii_case(&b'P') && c.eq_ignore_ascii_case(&b'T')))
+    !stem.split_at_checked(3).is_some_and(|(prefix, suffix)| {
+        (prefix.eq_ignore_ascii_case("COM") || prefix.eq_ignore_ascii_case("LPT"))
+            && matches!(
+                suffix,
+                "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+            )
+    })
 }
 
 impl SearchStrings {
@@ -145,8 +149,14 @@ impl SearchStrings {
         for list in &raw.list {
             let id_offset = list.id.span().start;
             let id = list.id.get_ref().as_str();
-            if id == PASSIVE_TREE_ID {
+            if id.eq_ignore_ascii_case(PASSIVE_TREE_ID) {
                 return Err(error(id_offset, "passive_tree는 예약된 목록 id입니다"));
+            }
+            if id != UNIVERSAL_ID && id.eq_ignore_ascii_case(UNIVERSAL_ID) {
+                return Err(error(
+                    id_offset,
+                    "범용 목록 id는 소문자 universal로 써야 합니다",
+                ));
             }
             if !usable_file_name(id) {
                 return Err(error(
@@ -154,7 +164,7 @@ impl SearchStrings {
                     "목록 id를 Windows 파일 이름으로 쓸 수 없습니다",
                 ));
             }
-            if !ids.insert(id) {
+            if !ids.insert(id.to_ascii_lowercase()) {
                 return Err(error(id_offset, "목록 id가 중복되었습니다"));
             }
         }

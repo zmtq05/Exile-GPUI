@@ -3,6 +3,7 @@
 use exile_platform::clipboard::{
     ClipboardError, FineTimer, Restore, Saved, read_text, read_text_with_sequence,
     restore_if_sequence, restore_if_unchanged, sequence, set_private_text,
+    set_private_text_if_sequence,
 };
 use windows::Win32::Foundation::{
     ERROR_SUCCESS, GetLastError, HANDLE, HGLOBAL, HWND, SetLastError,
@@ -109,8 +110,8 @@ fn write_public(text: &str) {
 struct Original(Saved);
 impl Drop for Original {
     fn drop(&mut self) {
-        set_private_text(&self.0, "clipboard-test-cleanup").expect("시험 종료 쓰기");
-        restore_if_unchanged(&self.0, "clipboard-test-cleanup").expect("시험 시작 내용 복원");
+        let seq = set_private_text(&self.0, "clipboard-test-cleanup").expect("시험 종료 쓰기");
+        restore_if_unchanged(&self.0, "clipboard-test-cleanup", seq).expect("시험 시작 내용 복원");
     }
 }
 
@@ -160,6 +161,8 @@ fn clipboard_contract() {
     let _timer = FineTimer::begin();
     round_trip_restores_text();
     restore_skipped_when_clipboard_changed();
+    paste_skips_new_content_between_capture_and_publish();
+    paste_does_not_restore_over_a_later_private_write();
     same_public_text_does_not_authorize_restore();
     external_private_text_is_not_read();
     preserved_private_identity_does_not_authorize_read();
@@ -175,11 +178,11 @@ fn round_trip_restores_text() {
     let saved = Saved::capture().unwrap();
     assert!(!saved.is_private());
     let before = sequence();
-    set_private_text(&saved, "우리 내용").unwrap();
+    let seq = set_private_text(&saved, "우리 내용").unwrap();
     assert_ne!(sequence(), before);
     assert_eq!(read_text().as_deref(), Some("우리 내용"));
     assert_eq!(
-        restore_if_unchanged(&saved, "우리 내용").unwrap(),
+        restore_if_unchanged(&saved, "우리 내용", seq).unwrap(),
         Restore::Restored
     );
     assert_eq!(read_text().as_deref(), Some("원래 내용 🦀\r\n두 번째 줄"));
@@ -187,13 +190,42 @@ fn round_trip_restores_text() {
 fn restore_skipped_when_clipboard_changed() {
     write_public("이전 내용");
     let saved = Saved::capture().unwrap();
-    set_private_text(&saved, "우리 내용").unwrap();
+    let seq = set_private_text(&saved, "우리 내용").unwrap();
     write_public("사용자가 바꾼 내용");
     assert_eq!(
-        restore_if_unchanged(&saved, "우리 내용").unwrap(),
+        restore_if_unchanged(&saved, "우리 내용", seq).unwrap(),
         Restore::Skipped
     );
     assert_eq!(read_text().as_deref(), Some("사용자가 바꾼 내용"));
+}
+
+fn paste_skips_new_content_between_capture_and_publish() {
+    write_public("이전 내용");
+    let (saved, saved_seq) = Saved::capture_with_sequence().unwrap();
+    write_public("새 사용자 내용");
+    let replacement_seq = sequence();
+    assert_eq!(
+        set_private_text_if_sequence(&saved, "우리 내용", saved_seq).unwrap(),
+        None
+    );
+    assert_eq!(sequence(), replacement_seq);
+    assert_eq!(read_text().as_deref(), Some("새 사용자 내용"));
+}
+
+fn paste_does_not_restore_over_a_later_private_write() {
+    write_public("이전 내용");
+    let (saved, saved_seq) = Saved::capture_with_sequence().unwrap();
+    let paste_seq = set_private_text_if_sequence(&saved, "같은 문자열", saved_seq)
+        .unwrap()
+        .unwrap();
+    let later_seq = set_private_text(&Saved::capture().unwrap(), "같은 문자열").unwrap();
+    assert_ne!(paste_seq, later_seq);
+    assert_eq!(
+        restore_if_unchanged(&saved, "같은 문자열", paste_seq).unwrap(),
+        Restore::Skipped
+    );
+    assert_eq!(sequence(), later_seq);
+    assert_eq!(read_text().as_deref(), Some("같은 문자열"));
 }
 
 fn copy_restore_skips_new_user_content() {
@@ -238,11 +270,11 @@ fn copy_restore_empties_instead_of_republishing_private_content() {
 fn same_public_text_does_not_authorize_restore() {
     write_public("이전 내용");
     let saved = Saved::capture().unwrap();
-    set_private_text(&saved, "같은 문자열").unwrap();
+    let seq = set_private_text(&saved, "같은 문자열").unwrap();
     write_public("같은 문자열");
     let copied = sequence();
     assert_eq!(
-        restore_if_unchanged(&saved, "같은 문자열").unwrap(),
+        restore_if_unchanged(&saved, "같은 문자열", seq).unwrap(),
         Restore::Skipped
     );
     assert_eq!(sequence(), copied);
@@ -256,7 +288,7 @@ fn external_private_text_is_not_read() {
     ] {
         write_public("이전 내용");
         let saved = Saved::capture().unwrap();
-        set_private_text(&saved, "우리 내용").unwrap();
+        let seq = set_private_text(&saved, "우리 내용").unwrap();
         // 동일한 원문이어도 외부의 새 개인정보 내용이면 읽거나 복원하지 않는다.
         write_public("우리 내용");
         {
@@ -266,7 +298,7 @@ fn external_private_text_is_not_read() {
         let before = sequence();
         assert!(read_text().is_none(), "외부 개인정보를 읽으면 안 됩니다");
         assert_eq!(
-            restore_if_unchanged(&saved, "우리 내용").unwrap(),
+            restore_if_unchanged(&saved, "우리 내용", seq).unwrap(),
             Restore::Skipped
         );
         assert_eq!(sequence(), before, "외부 개인정보를 변경하면 안 됩니다");
@@ -278,7 +310,7 @@ fn external_private_text_is_not_read() {
         let before = sequence();
         assert!(read_text().is_none());
         assert_eq!(
-            restore_if_unchanged(&saved, "우리 내용").unwrap(),
+            restore_if_unchanged(&saved, "우리 내용", seq).unwrap(),
             Restore::Skipped
         );
         assert_eq!(sequence(), before);
@@ -288,7 +320,7 @@ fn preserved_private_identity_does_not_authorize_read() {
     for external in ["외부의 비밀 시험 내용", "우리 내용"] {
         write_public("이전 내용");
         let saved = Saved::capture().unwrap();
-        set_private_text(&saved, "우리 내용").unwrap();
+        let seq = set_private_text(&saved, "우리 내용").unwrap();
         let ours = sequence();
         // 유효한 식별 표시와 두 제외 표시를 그대로 둔 채 외부 작성자가 텍스트만 바꾼다.
         {
@@ -302,7 +334,7 @@ fn preserved_private_identity_does_not_authorize_read() {
             "재게시된 개인정보는 읽으면 안 됩니다"
         );
         assert_eq!(
-            restore_if_unchanged(&saved, "우리 내용").unwrap(),
+            restore_if_unchanged(&saved, "우리 내용", seq).unwrap(),
             Restore::Skipped
         );
         assert_eq!(sequence(), changed);
@@ -337,9 +369,9 @@ fn private_clipboard_not_saved() {
         }
         let saved = Saved::capture().unwrap();
         assert!(saved.is_private());
-        set_private_text(&saved, "우리 내용").unwrap();
+        let seq = set_private_text(&saved, "우리 내용").unwrap();
         assert_eq!(
-            restore_if_unchanged(&saved, "우리 내용").unwrap(),
+            restore_if_unchanged(&saved, "우리 내용", seq).unwrap(),
             Restore::Restored
         );
         assert!(read_text().is_none());
@@ -385,9 +417,9 @@ fn dibv5_round_trip() {
         put(CF_DIBV5.0.into(), &dib);
     }
     let saved = Saved::capture().unwrap();
-    set_private_text(&saved, "우리 내용").unwrap();
+    let seq = set_private_text(&saved, "우리 내용").unwrap();
     assert_eq!(
-        restore_if_unchanged(&saved, "우리 내용").unwrap(),
+        restore_if_unchanged(&saved, "우리 내용", seq).unwrap(),
         Restore::Restored
     );
     assert_eq!(read_text().as_deref(), Some("이미지와 글자"));

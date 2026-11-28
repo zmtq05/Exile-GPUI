@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 use exile_core::log::{LogEvent, parse_line};
+use exile_core::patch::PatchVersion;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum AnonymizeError {
@@ -25,6 +26,33 @@ impl fmt::Display for AnonymizeError {
     }
 }
 impl std::error::Error for AnonymizeError {}
+
+fn split_standard_header(line: &str) -> Option<(&str, &str)> {
+    const TIMESTAMP: &[u8] = b"0000/00/00 00:00:00";
+
+    let (header, message) = line.split_once("] ")?;
+    let (timestamp, fields) = header.split_at_checked(TIMESTAMP.len())?;
+    let (numbers, client) = fields.strip_prefix(' ')?.split_once(" [")?;
+    let (tick, code) = numbers.split_once(' ')?;
+    let (level, pid) = client.split_once(" Client ")?;
+
+    let timestamp_matches = timestamp.bytes().zip(TIMESTAMP).all(|(byte, &pattern)| {
+        if pattern == b'0' {
+            byte.is_ascii_digit()
+        } else {
+            byte == pattern
+        }
+    });
+    let is_decimal = |field: &str| !field.is_empty() && field.bytes().all(|b| b.is_ascii_digit());
+    (timestamp_matches
+        && is_decimal(tick)
+        && !code.is_empty()
+        && code.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        && !level.is_empty()
+        && level.bytes().all(|b| b.is_ascii_uppercase())
+        && is_decimal(pid))
+    .then_some((header, message))
+}
 
 /// 전체 입력의 시스템 메시지에서 이름을 모아 검사한다.
 /// `/whois` 응답은 허용 목록에 없으므로 출력에서 제거한다.
@@ -69,23 +97,34 @@ pub fn anonymize_range(
         if index + 1 < from || index + 1 > to {
             continue;
         }
+        let Some((header, message)) = split_standard_header(line) else {
+            continue;
+        };
         let Some(event) = parse_line(line) else {
             continue;
         };
-        if let LogEvent::LevelUp { character, .. } = event {
-            let name_end = 2 + character.len();
-            let next = replacements.len() + 1;
-            let replacement = replacements
-                .entry(character)
-                .or_insert_with(|| format!("캐릭터{next}"));
-            // parse_line의 레벨업 문법에서 이름은 첫 "] : " 다음에 있다.
-            let (prefix, message) = line.split_once("] ").expect("파서가 확인한 구분자");
-            output.push_str(prefix);
-            output.push_str("] : ");
-            output.push_str(replacement);
-            output.push_str(&message[name_end..]);
-        } else {
-            output.push_str(line);
+        match event {
+            LogEvent::LevelUp { character, .. } => {
+                // parse_line의 레벨업 문법에서 이름은 첫 "] : " 다음에 있다.
+                let name_end = 2 + character.len();
+                let next = replacements.len() + 1;
+                let replacement = replacements
+                    .entry(character)
+                    .or_insert_with(|| format!("캐릭터{next}"));
+                output.push_str(header);
+                output.push_str("] : ");
+                output.push_str(replacement);
+                output.push_str(&message[name_end..]);
+            }
+            LogEvent::WebRoot { patch } => {
+                let Ok(patch) = PatchVersion::parse(&patch) else {
+                    continue;
+                };
+                output.push_str(&format!(
+                    "{header}] Web root: https://patch.example/patch/{patch}/"
+                ));
+            }
+            LogEvent::AreaGenerated { .. } => output.push_str(line),
         }
         output.push('\n');
     }

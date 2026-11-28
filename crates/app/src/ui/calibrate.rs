@@ -6,8 +6,8 @@ use exile_core::{
     geometry::{LogicalRect, PhysicalPoint, PhysicalRect, clamp_into, to_physical},
 };
 use gpui::{
-    Context, EventEmitter, FontWeight, ImageSource, MouseButton, ObjectFit, RenderImage, Rgba,
-    StyledImage, Window, div, img, prelude::*,
+    Context, DispatchPhase, EventEmitter, FontWeight, ImageSource, MouseButton, MouseMoveEvent,
+    ObjectFit, RenderImage, Rgba, StyledImage, Window, canvas, div, img, prelude::*,
 };
 
 use super::theme::{self, ButtonKind, Theme};
@@ -228,6 +228,7 @@ fn physical_point(position: gpui::Point<gpui::Pixels>, scale: f32) -> PhysicalPo
 impl Render for CalibrateView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let scale = window.scale_factor();
+        let view = cx.weak_entity();
         let mut root = div()
             .id("calibrate")
             .relative()
@@ -239,16 +240,6 @@ impl Render for CalibrateView {
                 cx.listener(|view, event: &gpui::MouseDownEvent, window, cx| {
                     if let Some(state) = &mut view.state {
                         state.begin_drag(physical_point(event.position, window.scale_factor()));
-                        cx.notify();
-                    }
-                }),
-            )
-            .on_mouse_move(
-                cx.listener(|view, event: &gpui::MouseMoveEvent, window, cx| {
-                    if let Some(state) = &mut view.state
-                        && state.drag.is_some()
-                    {
-                        state.drag_to(physical_point(event.position, window.scale_factor()));
                         cx.notify();
                     }
                 }),
@@ -276,6 +267,35 @@ impl Render for CalibrateView {
         let (Some(state), Some(image)) = (&self.state, &self.render_image) else {
             return root;
         };
+        root = root.child(
+            canvas(
+                |_, _, _| (),
+                move |_, _, window, _| {
+                    window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                        if phase != DispatchPhase::Capture {
+                            return;
+                        }
+                        let _ = view.update(cx, |view, cx| {
+                            if let Some(state) = &mut view.state
+                                && state.drag.is_some()
+                            {
+                                if event.pressed_button == Some(MouseButton::Left) {
+                                    state.drag_to(physical_point(
+                                        event.position,
+                                        window.scale_factor(),
+                                    ));
+                                } else {
+                                    state.end_drag();
+                                }
+                                cx.notify();
+                            }
+                        });
+                    });
+                },
+            )
+            .absolute()
+            .size_0(),
+        );
         // 명시 크기(물리/DPI)와 Fill로 원본 픽셀을 정확히 클라이언트 물리 픽셀에 대응시킨다.
         root = root.child(
             img(ImageSource::Render(image.clone()))

@@ -323,6 +323,21 @@ fn item_level_and_sockets() {
 }
 
 #[test]
+fn sockets_require_the_entire_value_to_match() {
+    let pack = pack();
+    let header = "아이템 종류: 갑옷\n아이템 희귀도: 일반\n견본\n--------";
+    for value in ["BIS", "WTS", " R", "R ", "R--G", "R  G", "R- G", "R-"] {
+        for (prefix, sockets) in [("", 0), ("홈: R-G B W\n", 4)] {
+            let label = if value == "BIS" { "참고" } else { "Note" };
+            let clip = format!("{header}\n{prefix}{label}: {value}");
+            for_each_newline(&clip, &pack, |item| {
+                assert_eq!(item.sockets, sockets, "{value:?}")
+            });
+        }
+    }
+}
+
+#[test]
 fn unidentified_flag() {
     let mut pack = pack();
     for (line, expected) in [("미확인", true), ("상태: 미확인", false), ("", false)] {

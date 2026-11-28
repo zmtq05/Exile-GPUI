@@ -279,6 +279,7 @@ pub fn show(hwnd: Hwnd) {
 
 /// 창을 1×1로 줄인 뒤 숨긴다. GPUI는 숨은 창에도 창 크기만큼 스왑체인과 텍스처를 쥐고 있다.
 pub fn hide(hwnd: Hwnd) {
+    forget(hwnd);
     let h = to_hwnd(hwnd);
     let result = unsafe {
         SetWindowPos(
@@ -366,5 +367,32 @@ pub fn show_settings_window(hwnd: Hwnd) -> windows::core::Result<()> {
             E_ACCESSDENIED,
             "Windows가 설정 창의 전경 전환을 거부했습니다",
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hide_discards_deferred_placement() {
+        // A fresh thread has a separate placement queue. Null cannot name a real window.
+        std::thread::spawn(|| {
+            let hwnd = Hwnd(0);
+            place(
+                hwnd,
+                PhysicalRect {
+                    x: 10,
+                    y: 20,
+                    width: 300,
+                    height: 200,
+                },
+            );
+            assert!(has_deferred());
+            hide(hwnd);
+            assert!(!has_deferred());
+        })
+        .join()
+        .unwrap();
     }
 }

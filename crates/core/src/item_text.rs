@@ -107,13 +107,15 @@ pub fn parse(clip: &str, pack: &DataPack) -> Result<ItemText, NotParsed> {
         if map_reward.is_none() {
             map_reward = reward_label.and_then(|label| label_value(line, label));
         }
-        // 원본은 소켓 라벨 대신 줄 끝의 색상 코드로 판정한다.
+        // 소켓 라벨 대신 값 전체의 색상 코드와 구분자로 판정한다.
         if has_sockets
-            && line.ends_with(['R', 'G', 'B', 'W', 'A', 'S'])
             && let Some((_, value)) = line.split_once(": ")
+            && value
+                .as_bytes()
+                .split(|&byte| matches!(byte, b' ' | b'-'))
+                .all(|color| matches!(color, [b'R' | b'G' | b'B' | b'W' | b'A' | b'S']))
         {
-            let count = value.chars().filter(|&c| !matches!(c, ' ' | '-')).count();
-            sockets = u8::try_from(count).unwrap_or(u8::MAX);
+            sockets = u8::try_from(value.len().div_ceil(2)).unwrap_or(u8::MAX);
         }
     }
     let unidentified = unidentified_label.is_some().then_some(unidentified);

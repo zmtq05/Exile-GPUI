@@ -14,8 +14,10 @@ pub use slots::{ImportOrigin, SlotImportError, SlotOverlay, read_slot_clipboard}
 pub use windows::panel_visibility;
 
 use std::{
+    cell::Cell,
     collections::BTreeMap,
     path::{Path, PathBuf},
+    rc::Rc,
     sync::Arc,
     time::{Duration, Instant, SystemTime},
 };
@@ -622,14 +624,24 @@ pub fn run() -> Result<()> {
         reqwest_client::ReqwestClient::proxy_and_user_agent(None, &user_agent)
             .context("앱 HTTP 클라이언트를 초기화하지 못했습니다")?,
     );
+    let startup_error = Rc::new(Cell::new(None));
+    let callback_error = Rc::clone(&startup_error);
     gpui_platform::application().run(move |cx| {
         cx.set_http_client(http_client);
         fonts::install(&settings.ui, &pack_dir, cx);
         cx.set_global(IconSet::load(&pack_dir));
-        if let Err(error) = coordinator::start(cx, dirs, settings, startup, app_state, session) {
-            message_box(&format!("{error:#}"));
+        if let Err(error) = coordinator::start(
+            cx,
+            dirs,
+            settings,
+            startup,
+            app_state,
+            session,
+            Rc::clone(&callback_error),
+        ) {
+            callback_error.set(Some(error));
             cx.quit();
         }
     });
-    Ok(())
+    startup_error.take().map_or(Ok(()), Err)
 }

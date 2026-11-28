@@ -2,7 +2,7 @@ mod menu;
 mod panels;
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     path::PathBuf,
     rc::{Rc, Weak},
     sync::Arc,
@@ -22,7 +22,7 @@ use exile_platform::{
     log_reader::LogReader,
     window::{self, WindowMode},
 };
-use gpui::{App, AppContext as _, AsyncApp, Entity, Subscription, Task};
+use gpui::{AnyWindowHandle, App, AppContext as _, AsyncApp, Entity, Subscription, Task};
 
 use super::{
     MenuInput, RuntimeAppState, Startup, enqueue_slots,
@@ -41,7 +41,7 @@ use crate::{
     capture_worker::{CaptureResult, CaptureWorker, WgcSource},
     dirs::AppDirs,
     omni::{self, MenuState, PasteState, TemplateCache, TemplateRevision, TemplateStore},
-    overlay::{open_overlay, request_place},
+    overlay::{adopt_overlay, open_hidden_overlay, request_place},
     paste::{PasteOutcome, PasteWorker, Win32Backend},
     restart,
     save_queue::{SaveDone, SaveQueue, SaveTracker},
@@ -129,6 +129,7 @@ pub(super) fn start(
     startup: Startup,
     app_state: RuntimeAppState,
     session: Session,
+    startup_error: Rc<Cell<Option<anyhow::Error>>>,
 ) -> Result<()> {
     let tray = Tray::create()?;
     let model = cx.new(|_| SessionModel {
@@ -145,7 +146,7 @@ pub(super) fn start(
     let (menu_tx, menu_rx) = async_channel::unbounded();
     let guide_tx = menu_tx.clone();
     let mut guide_subscription = None;
-    let (_, guide_hwnd) = open_overlay(cx, WindowMode::Passive, initial, 1.0, false, |_, cx| {
+    let (guide_handle, guide_hwnd) = open_hidden_overlay(cx, initial, 1.0, |_, cx| {
         // Subscribe before open_window's first layout.
         guide_subscription = Some(cx.subscribe(
             &cx.entity(),
@@ -158,7 +159,7 @@ pub(super) fn start(
     })?;
     let debug_tx = menu_tx.clone();
     let mut debug_subscription = None;
-    let (_, debug_hwnd) = open_overlay(cx, WindowMode::Passive, initial, 1.0, false, |_, cx| {
+    let (debug_handle, debug_hwnd) = open_hidden_overlay(cx, initial, 1.0, |_, cx| {
         // Subscribe before open_window's first layout.
         debug_subscription = Some(cx.subscribe(
             &cx.entity(),
@@ -173,11 +174,10 @@ pub(super) fn start(
     let foreground_epoch = Rc::new(omni::ForegroundEpoch::default());
     let ui_epoch = foreground_epoch.clone();
     let mut menu_entity = None;
-    let (_, menu_hwnd) =
-        open_overlay(cx, WindowMode::Interactive, initial, 1.0, false, |_, cx| {
-            menu_entity = Some(cx.entity());
-            SearchMenu::default()
-        })?;
+    let (menu_handle, menu_hwnd) = open_hidden_overlay(cx, initial, 1.0, |_, cx| {
+        menu_entity = Some(cx.entity());
+        SearchMenu::default()
+    })?;
     let menu = menu_entity.expect("검색 메뉴 엔티티");
     let menu_subscription = cx.subscribe(&menu, move |_, event: &SearchMenuEvent, _| {
         let _ = ui_tx.try_send(MenuInput::Ui {
@@ -188,11 +188,10 @@ pub(super) fn start(
     let calibrate_tx = menu_tx.clone();
     let calibrate_epoch = foreground_epoch.clone();
     let mut calibrate_entity = None;
-    let (_, calibrate_hwnd) =
-        open_overlay(cx, WindowMode::Interactive, initial, 1.0, false, |_, cx| {
-            calibrate_entity = Some(cx.entity());
-            CalibrateView::default()
-        })?;
+    let (calibrate_handle, calibrate_hwnd) = open_hidden_overlay(cx, initial, 1.0, |_, cx| {
+        calibrate_entity = Some(cx.entity());
+        CalibrateView::default()
+    })?;
     let calibrate = calibrate_entity.expect("보정 화면 엔티티");
     let calibrate_subscription = cx.subscribe(&calibrate, move |_, event: &CalibrateEvent, _| {
         let _ = calibrate_tx.try_send(MenuInput::Calibration {
@@ -201,11 +200,42 @@ pub(super) fn start(
         });
     });
     let mut slot_entity = None;
-    let (_, slot_hwnd) =
-        open_overlay(cx, WindowMode::Interactive, initial, 1.0, false, |_, cx| {
-            slot_entity = Some(cx.entity());
-            GuideSelect::new(model.clone(), cx)
-        })?;
+    let (slot_handle, slot_hwnd) = open_hidden_overlay(cx, initial, 1.0, |_, cx| {
+        slot_entity = Some(cx.entity());
+        GuideSelect::new(model.clone(), cx)
+    })?;
+    let fixed_panels: [(AnyWindowHandle, Hwnd, WindowMode, &str); 5] = [
+        (
+            guide_handle.into(),
+            guide_hwnd,
+            WindowMode::Passive,
+            "가이드",
+        ),
+        (
+            debug_handle.into(),
+            debug_hwnd,
+            WindowMode::Passive,
+            "디버그",
+        ),
+        (
+            menu_handle.into(),
+            menu_hwnd,
+            WindowMode::Interactive,
+            "검색",
+        ),
+        (
+            calibrate_handle.into(),
+            calibrate_hwnd,
+            WindowMode::Interactive,
+            "보정",
+        ),
+        (
+            slot_handle.into(),
+            slot_hwnd,
+            WindowMode::Interactive,
+            "가이드 선택",
+        ),
+    ];
     let slot_view = slot_entity.expect("가이드 선택 창 엔티티");
     let acquire_tx = menu_tx.clone();
     let acquire_epoch = foreground_epoch.clone();
@@ -219,15 +249,6 @@ pub(super) fn start(
     let (worker, outcomes) = PasteWorker::start(Win32Backend, settings.timing.paste_delay_ms);
     worker.set_foreground(false);
     let worker = Rc::new(worker);
-    let windows = Windows {
-        hwnds: [guide_hwnd, debug_hwnd, menu_hwnd, calibrate_hwnd, slot_hwnd],
-        notices: NoticeWindows::default(),
-        select_size: guide_select::physical_size(14, 1),
-        guide_height: initial.height,
-        guide_placement: None,
-        debug_height: initial.height,
-        menu_rect: initial,
-    };
     let (notice_tx, notice_rx) = async_channel::unbounded();
     let session_notices = notice_tx.clone();
     let (done_tx, done_rx) = async_channel::unbounded();
@@ -370,7 +391,7 @@ pub(super) fn start(
     });
     let now = Instant::now();
     let app_file = dirs.state.join("app.json");
-    let coordinator = Coordinator {
+    let build_coordinator = move |hwnds: [Hwnd; 5]| Coordinator {
         _subscriptions: subscriptions,
         dirs,
         app_file,
@@ -379,8 +400,8 @@ pub(super) fn start(
         model,
         menu,
         calibrate,
-        menu_hwnd,
-        calibrate_hwnd,
+        menu_hwnd: hwnds[2],
+        calibrate_hwnd: hwnds[3],
         menu_tx,
         menu_rx,
         notice_tx,
@@ -397,7 +418,15 @@ pub(super) fn start(
         template_store,
         settings_wiring,
         app_state,
-        windows,
+        windows: Windows {
+            hwnds,
+            notices: NoticeWindows::default(),
+            select_size: guide_select::physical_size(14, 1),
+            guide_height: initial.height,
+            guide_placement: None,
+            debug_height: initial.height,
+            menu_rect: initial,
+        },
         search,
         watcher,
         watch_task,
@@ -428,7 +457,32 @@ pub(super) fn start(
         next_stats: now,
     };
     cx.spawn(async move |cx| {
-        coordinator.run(cx, startup_notices, restart_section).await;
+        // `adopt` can send Win32 messages synchronously. The App borrow has ended here.
+        for &(_, hwnd, mode, name) in &fixed_panels {
+            if let Err(error) = adopt_overlay(hwnd, mode) {
+                startup_error.set(Some(
+                    error.context(format!("{name} 패널을 초기화하지 못했습니다")),
+                ));
+                cx.update(|cx| {
+                    for (handle, _, _, _) in fixed_panels {
+                        if let Err(error) = handle.update(cx, |_, window, _| window.remove_window())
+                        {
+                            log::warn!("closing fixed panel failed: {error}");
+                        }
+                    }
+                    cx.quit();
+                });
+                return;
+            }
+        }
+        let hwnds = fixed_panels.map(|(_, hwnd, _, _)| hwnd);
+        for hwnd in hwnds {
+            window::place(hwnd, initial);
+        }
+        window::flush_deferred();
+        build_coordinator(hwnds)
+            .run(cx, startup_notices, restart_section)
+            .await;
     })
     .detach();
     Ok(())
@@ -466,16 +520,6 @@ impl Coordinator {
             let now = Instant::now();
             let (mut refresh_targets, mut guide_client_changed) =
                 self.poll_attachment(cx, now).await;
-            // 커서 이탈은 보이는 목록 창의 물리 사각형으로 판정한다(요소 on_hover에 의존하지 않는다).
-            if self.shown[2]
-                && self.menu_state.open.is_some()
-                && self.menu_state.exit.left(
-                    exile_platform::mouse_pos::cursor_physical(),
-                    self.windows.menu_rect,
-                )
-            {
-                self.menu_state.open = None;
-            }
             let debug_open = self.app_state.debug_open;
             let restarting = self
                 .drain_menu_inputs(cx, &mut refresh_targets, &mut guide_client_changed)
@@ -485,6 +529,16 @@ impl Coordinator {
             }
             if restarting {
                 break;
+            }
+            // 커서 이탈은 보이는 목록 창의 물리 사각형으로 판정한다(요소 on_hover에 의존하지 않는다).
+            if self.shown[2]
+                && self.menu_state.open.is_some()
+                && self.menu_state.exit.left(
+                    exile_platform::mouse_pos::cursor_physical(),
+                    self.windows.menu_rect,
+                )
+            {
+                self.menu_state.open = None;
             }
             if refresh_targets {
                 self.refresh_calibration_targets(cx);
@@ -670,13 +724,15 @@ impl Coordinator {
                                     "클라이언트 크기가 바뀌어 보정을 취소했습니다",
                                     NoticeLevel::Error,
                                 ));
-                            } else {
+                            } else if self.shown[3] {
                                 cx.update(|cx| request_place(cx, self.calibrate_hwnd, rect));
                             }
                         }
                         cx.update(|cx| {
-                            self.windows
-                                .place(cx, &self.app_state.saved.value, rect, &[1, 4])
+                            for index in [1, 4].into_iter().filter(|&index| self.shown[index]) {
+                                self.windows
+                                    .place(cx, &self.app_state.saved.value, rect, &[index]);
+                            }
                         });
                         guide_client_changed = true;
                         current.rect = rect;
@@ -852,8 +908,12 @@ impl Coordinator {
                 NoticeLevel::Error,
             )),
         }
+        let game_foreground = current.hook.as_deref().map_or_else(
+            || game::foreground_pid() == Some(current.game.pid),
+            HookHandle::initial_foreground,
+        );
         self.model.update(cx, |model, cx| {
-            model.debug.game_foreground = game::foreground_pid() == Some(current.game.pid);
+            model.debug.game_foreground = game_foreground;
             cx.notify();
         });
         let hwnd = current.game.hwnd;
@@ -915,6 +975,9 @@ impl Coordinator {
             item_menu_window,
             ..
         } = self;
+        settings_wiring
+            .settings
+            .read_with(cx, |s, _| s.begin_quit());
         let _keep = (_subscriptions, tray);
         let model = &settings_wiring.model;
         let slots = &settings_wiring.slots;

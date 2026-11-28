@@ -10,6 +10,51 @@ const MODS: &str = "poe.db: 속성 부여";
 const VAAL: &str = "poe.db: 바알 속성 부여";
 const CRAFT: &str = "craft of exile";
 
+#[test]
+fn item_urls_encode_dynamic_paths_and_fragments() {
+    assert_eq!(
+        wiki_url("Mjölner", None, None),
+        "https://www.poewiki.net/wiki/Mj%C3%B6lner"
+    );
+    assert_eq!(
+        wiki_url("Doryani's Prototype", None, None),
+        "https://www.poewiki.net/wiki/Doryani%27s_Prototype"
+    );
+    assert_eq!(
+        wiki_url("ignored", None, Some("Heist Job Tools#/?%")),
+        "https://www.poewiki.net/wiki/Rogue's_equipment#Job_Tools%23%2F%3F%25"
+    );
+    assert_eq!(
+        wiki_url("Jewels #/?%", Some("Runic Crown"), None),
+        "https://www.poewiki.net/wiki/Runic_base_type#jewel_%23%2F%3F%25"
+    );
+    let base = BaseEntry {
+        en: "Synthetic Gloves".into(),
+        ko: "견본 장갑".into(),
+        class: "Gloves".into(),
+        armour: true,
+        evasion: false,
+        energy_shield: false,
+    };
+    assert_eq!(
+        poedb_url("Mjölner #/?%", Some(&base), PoedbPage::Modifiers),
+        "https://poedb.tw/kr/Mj%C3%B6lner_%23%2F%3F%25_str#ModifiersCalc"
+    );
+}
+
+#[test]
+fn legion_skips_invalid_lines_and_uses_the_first_ascii_number() {
+    for invalid in ["카옴(군단)", "4294967296 카옴(군단) 99"] {
+        assert_eq!(parse_legion(invalid), None);
+        let clip = format!("{invalid}\n12345 카옴(군단) 99");
+        let legion = parse_legion(&clip).unwrap();
+        assert_eq!(
+            (legion.jewel, legion.conqueror, legion.seed),
+            (2, "Kaom", 12345)
+        );
+    }
+}
+
 // Only hand-made item texts and bilingual data; exercise the loader's real name indexes.
 static PACK: LazyLock<DataPack> = LazyLock::new(|| fixture(3));
 static OLD: LazyLock<DataPack> = LazyLock::new(|| fixture(2));

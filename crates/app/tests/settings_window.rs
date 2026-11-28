@@ -5,6 +5,7 @@ use std::{
     path::PathBuf,
     rc::Rc,
     sync::atomic::{AtomicU64, Ordering},
+    time::Duration,
 };
 
 use exile_app::{
@@ -20,11 +21,12 @@ use exile_app::{
 };
 use exile_core::{
     geometry::PhysicalRect,
-    settings::{DEFAULT_SETTINGS_TOML, Hotkey, Settings, Ui},
+    settings::{DEFAULT_SETTINGS_TOML, Hotkey, SettingKey, Settings, Ui},
 };
 use gpui::{
-    AppContext as _, Capslock, Entity, EntityInputHandler as _, Keystroke, Modifiers,
-    ModifiersChangedEvent, TestAppContext, VisualTestContext,
+    AppContext as _, Capslock, Entity, EntityInputHandler as _, Focusable as _, Keystroke,
+    Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent, PlatformInput, TestAppContext,
+    VisualTestContext,
 };
 
 struct TempDir(PathBuf);
@@ -272,6 +274,59 @@ fn enter_during_composition_does_not_apply_a_partial_font() {
     assert!(!opened.shows("settings-font-row:굴림"));
     assert!(opened.shows("settings-font-row:굴림체"));
     opened.cx.simulate_keystrokes("enter");
+    assert_eq!(opened.changes(), [ui("굴림체", 14)]);
+}
+
+#[test]
+fn click_started_during_composition_does_not_apply_the_committed_font() {
+    assert_composing_font_click_is_ignored(false);
+}
+
+#[test]
+fn click_started_before_composition_redraw_does_not_apply_the_committed_font() {
+    assert_composing_font_click_is_ignored(true);
+}
+
+fn assert_composing_font_click_is_ignored(before_redraw: bool) {
+    let (mut opened, _dir) = open(ui("Gulim", 14));
+    opened.type_name("굴림");
+    let position = opened
+        .cx
+        .debug_bounds("settings-font-apply")
+        .unwrap()
+        .center();
+    let down = MouseDownEvent {
+        position,
+        button: MouseButton::Left,
+        modifiers: Modifiers::default(),
+        click_count: 1,
+        first_mouse: false,
+    };
+    let input = opened.input.clone();
+    opened.cx.update(|window, cx| {
+        input.update(cx, |input, cx| {
+            input.replace_and_mark_text_in_range(None, "체", None, window, cx);
+        });
+        if before_redraw {
+            let result = window.dispatch_event(PlatformInput::MouseDown(down.clone()), cx);
+            assert!(!result.propagate);
+        }
+    });
+    if !before_redraw {
+        opened.cx.simulate_event(down);
+    }
+
+    // Composition ends and the button becomes enabled before the mouse is released.
+    opened.input.update_in(opened.cx, |input, window, cx| {
+        input.unmark_text(window, cx);
+    });
+    opened
+        .cx
+        .simulate_mouse_up(position, MouseButton::Left, Modifiers::default());
+    assert!(opened.changes().is_empty());
+    assert!(!opened.shows("settings-font-error"));
+
+    opened.click("settings-font-apply");
     assert_eq!(opened.changes(), [ui("굴림체", 14)]);
 }
 
@@ -948,6 +1003,45 @@ fn closing_discards_pending() {
 }
 
 #[test]
+fn restart_apply_ignores_a_press_before_composition_redraw() {
+    use exile_core::settings::SettingKey;
+
+    let (mut opened, _dir, path) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Input);
+    opened.click("settings-copy_wait_ms-plus");
+    opened.click("settings-copy_wait_ms");
+    let input = opened.view.read_with(opened.cx, |view, _| {
+        view.edit_input(SettingKey::CopyWaitMs).unwrap().clone()
+    });
+    let position = opened.cx.debug_bounds("settings-apply").unwrap().center();
+    opened.cx.update(|window, cx| {
+        input.update(cx, |input, cx| {
+            input.replace_and_mark_text_in_range(Some(0..3), "110", None, window, cx);
+        });
+        let down = MouseDownEvent {
+            position,
+            button: MouseButton::Left,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+            first_mouse: false,
+        };
+        let result = window.dispatch_event(PlatformInput::MouseDown(down), cx);
+        assert!(!result.propagate);
+    });
+    input.update_in(opened.cx, |input, window, cx| input.unmark_text(window, cx));
+    opened.cx.run_until_parked();
+    assert!(opened.shows("settings-apply"));
+    opened
+        .cx
+        .simulate_mouse_up(position, MouseButton::Left, Modifiers::default());
+
+    assert!(opened.outcomes.borrow().is_empty());
+    assert_eq!(
+        std::fs::read_to_string(path).unwrap(),
+        DEFAULT_SETTINGS_TOML
+    );
+}
+
+#[test]
 fn advanced_path_input_accepts_composition() {
     let (mut opened, _dir, path) =
         open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Advanced);
@@ -975,7 +1069,7 @@ fn advanced_path_input_accepts_composition() {
     input.update_in(opened.cx, |input, window, cx| {
         input.replace_text_in_range(None, "게임.log", window, cx);
     });
-    opened.cx.run_until_parked();
+    advance(&mut opened, 300);
     assert_eq!(
         input.read_with(opened.cx, |input, _| input.text().to_owned()),
         "게임.log"
@@ -1046,34 +1140,153 @@ fn initial_missing_path_warns_without_an_edit() {
     assert!(!opened.shows("settings-apply-band"));
 }
 
+fn edit_path(opened: &mut Opened, key: SettingKey, path: &str) {
+    let input = opened
+        .view
+        .read_with(opened.cx, |view, _| view.edit_input(key).unwrap().clone());
+    input.update(opened.cx, |input, cx| input.set_text(path.to_owned(), cx));
+    opened.cx.run_until_parked();
+}
+
+fn advance(opened: &mut Opened, ms: u64) {
+    opened
+        .cx
+        .executor()
+        .advance_clock(Duration::from_millis(ms));
+    opened.cx.run_until_parked();
+}
+
 #[test]
-fn field_and_recording_focus_commit_the_departing_input() {
+fn path_probe_waits_for_the_latest_edit_in_each_field() {
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Advanced);
+    edit_path(&mut opened, SettingKey::LogFile, "?:/first.log");
+    advance(&mut opened, 100);
+    edit_path(&mut opened, SettingKey::GameDir, "?:/game");
+    advance(&mut opened, 199);
+    assert!(!opened.shows("settings-log_file-warning"));
+    assert!(!opened.shows("settings-game_dir-warning"));
+
+    edit_path(&mut opened, SettingKey::LogFile, "?:/latest.log");
+    advance(&mut opened, 1);
+    assert!(!opened.shows("settings-log_file-warning"));
+    advance(&mut opened, 100);
+    assert!(opened.shows("settings-game_dir-warning"));
+    assert!(!opened.shows("settings-log_file-warning"));
+    advance(&mut opened, 198);
+    assert!(!opened.shows("settings-log_file-warning"));
+    advance(&mut opened, 1);
+    assert!(opened.shows("settings-log_file-warning"));
+    assert!(opened.shows("settings-game_dir-warning"));
+}
+
+#[test]
+fn clearing_and_reverting_paths_cancel_waiting_probes() {
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Advanced);
+    edit_path(&mut opened, SettingKey::LogFile, "?:/cleared.log");
+    edit_path(&mut opened, SettingKey::GameDir, "?:/reverted");
+    advance(&mut opened, 299);
+    edit_path(&mut opened, SettingKey::LogFile, "");
+    opened.click("settings-revert");
+    advance(&mut opened, 300);
+    assert!(!opened.shows("settings-log_file-warning"));
+    assert!(!opened.shows("settings-game_dir-warning"));
+    assert!(!opened.shows("settings-apply-band"));
+}
+
+#[test]
+fn inactive_window_does_not_transfer_focus_after_composition() {
+    assert_inactive_window_keeps_root_focus(false);
+}
+
+#[test]
+fn inactive_window_draw_outside_a_platform_frame_does_not_transfer_focus() {
+    assert_inactive_window_keeps_root_focus(true);
+}
+
+fn assert_inactive_window_keeps_root_focus(draw_before_platform_frame: bool) {
     use exile_core::settings::SettingKey;
     let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Input);
-    for (key, input_id, target) in [
-        (
-            SettingKey::CopyWaitMs,
-            "settings-copy_wait_ms",
-            "settings-paste_delay_ms",
-        ),
-        (
-            SettingKey::PasteDelayMs,
-            "settings-paste_delay_ms",
-            "settings-guide_next",
-        ),
-    ] {
-        opened.click(input_id);
-        let field = opened
-            .view
-            .read_with(opened.cx, |view, _| view.edit_input(key).unwrap().clone());
-        field.update_in(opened.cx, |input, window, cx| {
-            input.replace_and_mark_text_in_range(Some(0..3), "120", None, window, cx)
-        });
-        opened.click(target);
-        field.read_with(opened.cx, |input, _| {
-            assert_eq!(input.text(), "120");
-            assert!(!input.is_composing());
+    let root_focus = opened.cx.update(|window, cx| {
+        assert!(!window.is_window_active());
+        window.focused(cx).unwrap()
+    });
+    let [source, target] = opened.view.read_with(opened.cx, |view, _| {
+        [SettingKey::CopyWaitMs, SettingKey::PasteDelayMs]
+            .map(|key| view.edit_input(key).unwrap().clone())
+    });
+    let target_before = target.read_with(opened.cx, |input, _| input.text().to_owned());
+
+    opened.click("settings-copy_wait_ms");
+    source.update_in(opened.cx, |input, window, cx| {
+        assert!(input.focus_handle(cx).is_focused(window));
+        input.replace_and_mark_text_in_range(Some(0..3), "120", None, window, cx);
+    });
+    let position = opened
+        .cx
+        .debug_bounds("settings-paste_delay_ms")
+        .unwrap()
+        .center();
+    opened.cx.update(|window, cx| {
+        let event = MouseDownEvent {
+            position,
+            button: MouseButton::Left,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+            first_mouse: false,
+        };
+        let result = window.dispatch_event(PlatformInput::MouseDown(event), cx);
+        assert!(!result.propagate);
+        assert!(root_focus.is_focused(window));
+        assert!(source.read(cx).is_composing());
+        if !draw_before_platform_frame {
+            // The composing input queued a coordinate refresh before the focus callback.
+            assert_eq!(window.simulate_next_frame(cx), 2);
+            assert!(root_focus.is_focused(window));
+        }
+    });
+
+    // The test context draws the dirty window at the end of the update.
+    opened.cx.simulate_input("9");
+    assert!(opened.cx.update(|window, _| root_focus.is_focused(window)));
+    source.read_with(opened.cx, |input, _| {
+        assert_eq!(input.text(), "120");
+        assert!(!input.is_composing());
+    });
+    if draw_before_platform_frame {
+        opened.cx.update(|window, cx| {
+            assert_eq!(window.simulate_next_frame(cx), 2);
+            assert!(root_focus.is_focused(window));
         });
     }
-    assert!(opened.shows("settings-change-count:변경 2개"));
+    opened.cx.update(|window, cx| {
+        assert_eq!(window.simulate_next_frame(cx), 0);
+        assert!(root_focus.is_focused(window));
+    });
+    opened
+        .cx
+        .simulate_mouse_up(position, MouseButton::Left, Modifiers::default());
+    target.read_with(opened.cx, |input, _| {
+        assert_eq!(input.text(), target_before);
+        assert!(!input.is_composing());
+    });
+    assert!(opened.shows("settings-change-count:변경 1개"));
+}
+
+#[test]
+fn recording_focus_commits_the_departing_input() {
+    use exile_core::settings::SettingKey;
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Input);
+    opened.click("settings-paste_delay_ms");
+    let input = opened.view.read_with(opened.cx, |view, _| {
+        view.edit_input(SettingKey::PasteDelayMs).unwrap().clone()
+    });
+    input.update_in(opened.cx, |input, window, cx| {
+        input.replace_and_mark_text_in_range(Some(0..3), "120", None, window, cx);
+    });
+    opened.click("settings-guide_next");
+    input.read_with(opened.cx, |input, _| {
+        assert_eq!(input.text(), "120");
+        assert!(!input.is_composing());
+    });
+    assert!(opened.shows("settings-change-count:변경 1개"));
 }

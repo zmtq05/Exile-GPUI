@@ -3,7 +3,7 @@ use super::theme::{self, Theme};
 use crate::omni::{MenuRequest, calibration_targets};
 use exile_core::search_strings::SearchStrings;
 use gpui::{
-    Context, EventEmitter, Pixels, ScrollHandle, Window, div, point, prelude::*, rgb,
+    Context, EventEmitter, Pixels, ScrollHandle, SharedString, Window, div, point, prelude::*, rgb,
     transparent_black,
 };
 
@@ -168,6 +168,14 @@ impl Render for SearchMenu {
                 })
                 .debug_selector(move || format!("search-row-{index}"))
         };
+        let label = |index, text: &str| {
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .debug_selector(move || format!("search-row-label-{index}"))
+                .child(SharedString::from(text.replace(['\r', '\n'], " ")))
+        };
         let rows = self.rows.iter().enumerate().map(|(index, row)| match row {
             MenuRow::Header(name) => div()
                 .flex()
@@ -178,7 +186,8 @@ impl Render for SearchMenu {
                 .text_size(theme.px(HEADER_TEXT_SIZE, scale))
                 .line_height(theme.px(16., scale))
                 .text_color(theme::MUTED_TEXT)
-                .child(name.clone())
+                .debug_selector(move || format!("search-header-{index}"))
+                .child(label(index, name))
                 .into_any_element(),
             MenuRow::Separator => div()
                 .flex()
@@ -193,11 +202,11 @@ impl Render for SearchMenu {
                 )
                 .into_any_element(),
             MenuRow::GuideSelect => row_base(index)
-                .child("가이드 선택")
+                .child(label(index, "가이드 선택"))
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(SearchMenuEvent::GuideSelect)))
                 .into_any_element(),
             MenuRow::Calibrate => row_base(index)
-                .child("화면 보정")
+                .child(label(index, "화면 보정"))
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(SearchMenuEvent::Calibrate)))
                 .into_any_element(),
             MenuRow::Item {
@@ -210,7 +219,7 @@ impl Render for SearchMenu {
                     entry_index: *entry_index,
                 };
                 row_base(index)
-                    .child(name.clone())
+                    .child(label(index, name))
                     .on_click(cx.listener(move |_, _, _, cx| cx.emit(event.clone())))
                     .into_any_element()
             }
@@ -218,10 +227,11 @@ impl Render for SearchMenu {
                 let event = SearchMenuEvent::CalibrateTarget { id: id.clone() };
                 row_base(index)
                     .justify_between()
-                    .child(name.clone())
+                    .child(label(index, name))
                     .when(*needed, |row| {
                         row.child(
                             div()
+                                .flex_shrink_0()
                                 .text_color(rgb(ERROR_TEXT))
                                 .debug_selector(move || format!("search-row-needed-{index}"))
                                 .child("필요"),

@@ -6,7 +6,7 @@
 //! `입력`·`고급`은 창에만 대기시키고 파일 저장에 성공해야 다시 시작을 요청한다.
 
 use futures::lock::Mutex;
-use std::{io, path::PathBuf, sync::Arc};
+use std::{cell::Cell, io, path::PathBuf, sync::Arc};
 
 use exile_core::settings::{
     GUIDE_FADE_SECONDS_RANGE, Hotkey, KeyName, Modifiers as HotkeyModifiers, Settings, Ui,
@@ -29,7 +29,7 @@ use super::{
 #[path = "settings_edit.rs"]
 mod editing;
 
-use editing::SettingsEdits;
+use editing::{PendingInputFocus, SettingsEdits};
 
 /// 설계 §5.13의 오류 글자색. 설정 창 오류 줄도 같은 색을 쓴다.
 const ERROR_TEXT: u32 = 0xF2C2B8;
@@ -52,6 +52,18 @@ pub enum ApplyResult {
     RestartStarted(SettingsSection),
     RestartFailed,
     SaveFailed(String),
+}
+
+impl ApplyResult {
+    fn error_message(&self) -> Option<&str> {
+        match self {
+            Self::SaveFailed(error) => Some(error),
+            Self::RestartFailed => {
+                Some("저장했지만 다시 시작하지 못했습니다. 앱을 직접 다시 켜 주세요")
+            }
+            Self::RestartStarted(_) => None,
+        }
+    }
 }
 
 /// 설정 창 왼쪽 항목 목록.
@@ -105,7 +117,9 @@ pub struct UiSettings {
     running_hotkey: Option<Hotkey>,
     restart: fn(SettingsSection) -> io::Result<()>,
     applying: bool,
+    apply_error: Option<String>,
     apply_task: Option<Task<()>>,
+    quitting: Cell<bool>,
     path: PathBuf,
     // `[ui]`와 다시 시작용 저장은 같은 파일의 읽기-변경-교체를 겹치지 않는다.
     file_write: Arc<Mutex<()>>,
@@ -162,7 +176,9 @@ impl UiSettings {
             base,
             restart,
             applying: false,
+            apply_error: None,
             apply_task: None,
+            quitting: Cell::default(),
             path,
             file_write: Arc::default(),
             queue: SaveState::default(),
@@ -198,6 +214,10 @@ impl UiSettings {
         cx.notify();
     }
 
+    pub(crate) fn begin_quit(&self) {
+        self.quitting.set(true);
+    }
+
     /// 창을 닫은 뒤 두 저장 경로의 마지막 결과까지 처리해야 종료할 수 있다.
     pub(crate) async fn drain_saves(model: &Entity<Self>, cx: &mut AsyncApp) {
         let saves = model.update(cx, |model, _| {
@@ -218,39 +238,43 @@ impl UiSettings {
             return;
         }
         self.applying = true;
+        self.apply_error = None;
         let (base, pending) = (self.base.clone(), pending.clone());
-        let (path, lock, restart) = (self.path.clone(), self.file_write.clone(), self.restart);
+        let (path, lock) = (self.path.clone(), self.file_write.clone());
         let write = cx.background_executor().spawn(async move {
-            let result = {
-                let _guard = lock.lock().await;
-                save_settings(&path, &base, &pending, exile_platform::keys::resolve)
-            };
-            match result {
-                Ok(saved) => {
-                    let outcome = match restart(section) {
-                        Ok(()) => ApplyResult::RestartStarted(section),
-                        Err(error) => {
-                            log::warn!("저장 후 앱을 다시 시작하지 못했습니다: {error}");
-                            ApplyResult::RestartFailed
-                        }
-                    };
-                    (Some(saved), outcome)
-                }
-                Err(error) => {
-                    log::warn!("설정을 저장하지 못했습니다: {error}");
-                    (None, ApplyResult::SaveFailed(error.to_string()))
-                }
-            }
+            let _guard = lock.lock().await;
+            save_settings(&path, &base, &pending, exile_platform::keys::resolve)
         });
         self.apply_task = Some(cx.spawn(async move |model, cx| {
-            let (saved, outcome) = write.await;
+            let result = write.await;
             let _ = model.update(cx, |model, cx| {
-                if let Some(saved) = saved {
-                    model.base = saved;
-                }
-                model.applying = matches!(outcome, ApplyResult::RestartStarted(_));
+                let outcome = match result {
+                    Ok(saved) => {
+                        model.base = saved;
+                        // Keep the quit check and process launch together on the main executor.
+                        if model.quitting.get() {
+                            None
+                        } else {
+                            Some(match (model.restart)(section) {
+                                Ok(()) => ApplyResult::RestartStarted(section),
+                                Err(error) => {
+                                    log::warn!("저장 후 앱을 다시 시작하지 못했습니다: {error}");
+                                    ApplyResult::RestartFailed
+                                }
+                            })
+                        }
+                    }
+                    Err(error) => {
+                        log::warn!("설정을 저장하지 못했습니다: {error}");
+                        Some(ApplyResult::SaveFailed(error.to_string()))
+                    }
+                };
+                model.applying = matches!(outcome, Some(ApplyResult::RestartStarted(_)));
                 model.apply_task = None;
-                cx.emit(outcome);
+                if let Some(outcome) = outcome {
+                    model.apply_error = outcome.error_message().map(str::to_owned);
+                    cx.emit(outcome);
+                }
                 cx.notify();
             });
         }));
@@ -352,6 +376,8 @@ pub fn closes_settings(
 
 pub struct SettingsWindow {
     focus_handle: FocusHandle,
+    rendered_text_input: Option<Entity<TextInput>>,
+    pending_input_focus: Option<PendingInputFocus>,
     settings: Entity<UiSettings>,
     pub(crate) character: Entity<CharacterSettings>,
     /// 이 창에서 마지막으로 보낸 값(열 때는 실행 중 값).
@@ -361,6 +387,7 @@ pub struct SettingsWindow {
     filtered_fonts: Vec<usize>,
     font_query: String,
     input: Entity<TextInput>,
+    font_composing: bool,
     font_error: bool,
     hotkey: Option<Hotkey>,
     capslock: bool,
@@ -368,7 +395,7 @@ pub struct SettingsWindow {
     section: SettingsSection,
     font_list: UniformListScrollHandle,
     edits: SettingsEdits,
-    _subscriptions: [Subscription; 5],
+    _subscriptions: [Subscription; 6],
 }
 
 impl EventEmitter<SettingsEvent> for SettingsWindow {}
@@ -389,24 +416,38 @@ impl SettingsWindow {
         let input = cx.new(|cx| TextInput::new(ui.font_family.clone(), cx));
         let model = settings.read(cx);
         let hotkey = model.running_hotkey;
-        let edits = SettingsEdits::new(model.base.clone(), model.applying, cx);
+        let edits = SettingsEdits::new(
+            model.base.clone(),
+            model.applying,
+            model.apply_error.clone(),
+            cx,
+        );
+        let focus_handle = cx.focus_handle();
         let subscriptions = [
             cx.subscribe(&input, |this, _, event: &TextInputEvent, cx| match event {
                 TextInputEvent::Submit => this.apply_typed(cx),
             }),
             cx.observe(&input, |this, input, cx| {
-                if this.update_font_filter(input.read(cx)) || this.edits.show_band() {
+                let input = input.read(cx);
+                let composing = input.is_composing();
+                let composition_changed =
+                    std::mem::replace(&mut this.font_composing, composing) != composing;
+                if this.update_font_filter(input) || composition_changed || this.edits.show_band() {
                     cx.notify();
                 }
             }),
+            cx.on_focus(&focus_handle, window, Self::focus_input_after_root_draw),
             cx.observe(&settings, |_, _, cx| cx.notify()),
             cx.subscribe(&settings, |this, model, result: &ApplyResult, cx| {
                 this.edits.apply_finished(&model, result, cx);
                 cx.notify();
             }),
             cx.observe_window_activation(window, |this, window, cx| {
-                if !window.is_window_active() && this.edits.cancel_recording() {
-                    cx.notify();
+                if !window.is_window_active() {
+                    this.cancel_text_selections(cx);
+                    if this.edits.cancel_recording() {
+                        cx.notify();
+                    }
                 }
             }),
         ];
@@ -424,9 +465,10 @@ impl SettingsWindow {
             false
         });
         // 설정 창 안의 포커스만 정한다. 창의 활성화는 platform이 한다.
-        let focus_handle = cx.focus_handle();
         let this = Self {
             focus_handle,
+            rendered_text_input: None,
+            pending_input_focus: None,
             character,
             settings,
             ui,
@@ -435,6 +477,7 @@ impl SettingsWindow {
             filtered_fonts,
             font_query,
             input,
+            font_composing: false,
             font_error: false,
             hotkey,
             capslock: window.capslock().on,
@@ -734,6 +777,7 @@ impl SettingsWindow {
         let save_error = self.settings.read(cx).save_error().map(SharedString::from);
         let theme = cx.global::<Theme>();
         let fade_enabled = self.ui.guide_fade;
+        let composing = self.input.read(cx).is_composing();
         div()
             .flex_1()
             .min_w_0()
@@ -754,13 +798,36 @@ impl SettingsWindow {
                             .flex_1()
                             .min_w_0()
                             .debug_selector(|| "settings-font-input".into())
+                            .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
+                                let target = this.input.read(cx).focus_handle(cx);
+                                if this.defer_input_focus(&target, window, cx) {
+                                    cx.stop_propagation();
+                                }
+                            }))
                             .child(self.input.clone()),
                     )
                     .child(
-                        theme::settings_button("적용", ButtonKind::Primary, theme, scale)
-                            .debug_selector(|| "settings-font-apply".into())
-                            .id("settings-font-apply")
-                            .on_click(cx.listener(|this, _, _, cx| this.apply_typed(cx))),
+                        theme::settings_button(
+                            "적용",
+                            if composing {
+                                ButtonKind::Disabled
+                            } else {
+                                ButtonKind::Primary
+                            },
+                            theme,
+                            scale,
+                        )
+                        .debug_selector(|| "settings-font-apply".into())
+                        .id("settings-font-apply")
+                        .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
+                            // The rendered click listener can predate the IME composition.
+                            if this.input.read(cx).is_composing() {
+                                cx.stop_propagation();
+                            }
+                        }))
+                        .when(!composing, |button| {
+                            button.on_click(cx.listener(|this, _, _, cx| this.apply_typed(cx)))
+                        }),
                     ),
             )
             .when(self.font_error, |section| {
@@ -855,6 +922,7 @@ impl SettingsWindow {
 
 impl Render for SettingsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.update_rendered_input_focus(window, cx);
         let scale = window.scale_factor();
         let content = match self.section {
             SettingsSection::Character => div()
@@ -884,17 +952,22 @@ impl Render for SettingsWindow {
                     .id(section.label())
                     .on_click(cx.listener(move |this, _, window, cx| {
                         if this.section != section {
-                            this.finish_composition(None, window, cx);
                             this.character.update(cx, |view, _| view.reset());
                             this.edits.cancel_recording();
                             match section {
                                 SettingsSection::Display => {
                                     this.scroll_to_current_font();
-                                    window.focus(&this.input.read(cx).focus_handle(cx), cx);
+                                    let target = this.input.read(cx).focus_handle(cx);
+                                    if !this.defer_input_focus(&target, window, cx) {
+                                        window.focus(&target, cx);
+                                    }
                                 }
                                 SettingsSection::Character
                                 | SettingsSection::Input
-                                | SettingsSection::Advanced => window.focus(&this.focus_handle, cx),
+                                | SettingsSection::Advanced => {
+                                    this.pending_input_focus = None;
+                                    window.focus(&this.focus_handle, cx);
+                                }
                             }
                         }
                         this.section = section;
@@ -964,78 +1037,93 @@ impl Render for SettingsWindow {
 #[cfg(test)]
 mod apply_lifetime_tests {
     use super::*;
-    use gpui::{TestAppContext, VisualTestContext};
+    use gpui::{TestAppContext, TestDispatcher, VisualTestContext, WindowHandle};
     use std::{
         cell::Cell,
         rc::Rc,
         sync::atomic::{AtomicUsize, Ordering},
     };
 
+    const SOURCE: &str = "[timing]\ncopy_wait_ms = 100\n";
+
+    fn setup(
+        app: &mut TestAppContext,
+        case: &str,
+        restart: fn(SettingsSection) -> io::Result<()>,
+    ) -> (PathBuf, Entity<UiSettings>, Entity<SessionModel>) {
+        let path = std::env::temp_dir().join(format!(
+            "exile-apply-lifetime-{}-{case}.toml",
+            std::process::id()
+        ));
+        std::fs::write(&path, SOURCE).unwrap();
+        app.update(|cx| {
+            cx.set_global(Theme {
+                font_family: "Malgun Gothic".into(),
+                font_size: 14,
+            })
+        });
+        let settings = app.new(|_| UiSettings::new(Settings::default(), path.clone(), restart));
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
+        let pack =
+            Arc::new(exile_core::datapack::DataPack::load(&root.join("datapack-mini")).unwrap());
+        let guide = exile_core::guide::read_guide_files(&exile_core::guide::guide_files_in(
+            &root.join("guide/valid"),
+        ))
+        .unwrap();
+        let bank = crate::slots::SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
+        let session = app.new(|_| SessionModel {
+            session: crate::session::Session::new(pack, guide, bank, &Settings::default()).unwrap(),
+            debug: Default::default(),
+            force_redraw: false,
+        });
+        (path, settings, session)
+    }
+
+    fn open_window(
+        app: &mut TestAppContext,
+        settings: &Entity<UiSettings>,
+        session: &Entity<SessionModel>,
+    ) -> WindowHandle<SettingsWindow> {
+        app.add_window(|window, cx| {
+            SettingsWindow::new(
+                settings.clone(),
+                session.clone(),
+                Vec::new(),
+                SettingsSection::Input,
+                window,
+                cx,
+            )
+        })
+    }
+
+    fn submit_and_close(handle: WindowHandle<SettingsWindow>, app: &TestAppContext) {
+        let cx = VisualTestContext::from_window(*handle, app).into_mut();
+        cx.run_until_parked();
+        for id in ["settings-copy_wait_ms-plus", "settings-apply"] {
+            let center = cx.debug_bounds(id).unwrap().center();
+            cx.simulate_click(center, Modifiers::default());
+        }
+        cx.update(|window, _| window.remove_window());
+    }
+
     #[test]
     fn closing_during_apply_restarts_once_and_quit_drains_the_writer() {
         static STARTS: AtomicUsize = AtomicUsize::new(0);
         for quit in [false, true] {
             let before = STARTS.load(Ordering::Relaxed);
-            let path = std::env::temp_dir().join(format!(
-                "exile-apply-lifetime-{}-{quit}.toml",
-                std::process::id()
-            ));
-            let source = "[timing]\ncopy_wait_ms = 100\n";
-            std::fs::write(&path, source).unwrap();
             let mut app = TestAppContext::single();
-            app.update(|cx| {
-                cx.set_global(Theme {
-                    font_family: "Malgun Gothic".into(),
-                    font_size: 14,
-                })
-            });
-            let settings = app.new(|_| {
-                UiSettings::new(Settings::default(), path.clone(), |_| {
-                    // 닫기 사례에서는 새 프로세스가 시작되지 않아 같은 앱에서 다시 창을 연다.
-                    if STARTS.fetch_add(1, Ordering::Relaxed) == 0 {
-                        Err(io::Error::other("spawn failed"))
-                    } else {
-                        Ok(())
-                    }
-                })
-            });
+            let (path, settings, session) =
+                setup(&mut app, if quit { "quit" } else { "close" }, |_| {
+                    STARTS.fetch_add(1, Ordering::Relaxed);
+                    Err(io::Error::other("spawn failed"))
+                });
             let lock = settings.read_with(&app, |s, _| s.file_write.clone());
             let gate = lock.try_lock().unwrap();
-            let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
-            let pack = Arc::new(
-                exile_core::datapack::DataPack::load(&root.join("datapack-mini")).unwrap(),
-            );
-            let guide = exile_core::guide::read_guide_files(&exile_core::guide::guide_files_in(
-                &root.join("guide/valid"),
-            ))
-            .unwrap();
-            let bank = crate::slots::SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
-            let session = app.new(|_| SessionModel {
-                session: crate::session::Session::new(pack, guide, bank, &Settings::default())
-                    .unwrap(),
-                debug: Default::default(),
-                force_redraw: false,
-            });
-            let open_window = |window: &mut Window, cx: &mut Context<SettingsWindow>| {
-                SettingsWindow::new(
-                    settings.clone(),
-                    session.clone(),
-                    Vec::new(),
-                    SettingsSection::Input,
-                    window,
-                    cx,
-                )
-            };
-            let handle = app.add_window(open_window);
-            let cx = VisualTestContext::from_window(*handle, &app).into_mut();
-            cx.run_until_parked();
-            for id in ["settings-copy_wait_ms-plus", "settings-apply"] {
-                let center = cx.debug_bounds(id).unwrap().center();
-                cx.simulate_click(center, Modifiers::default());
-            }
-            cx.update(|window, _| window.remove_window());
+            let handle = open_window(&mut app, &settings, &session);
+            submit_and_close(handle, &app);
             let drained = Rc::new(Cell::new(false));
             if quit {
+                settings.read_with(&app, |s, _| s.begin_quit());
                 let model = settings.clone();
                 let drained = drained.clone();
                 app.update(|cx| {
@@ -1047,25 +1135,90 @@ mod apply_lifetime_tests {
                 });
             }
             app.run_until_parked();
-            assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), SOURCE);
             assert!(!drained.get());
             assert_eq!(STARTS.load(Ordering::Relaxed), before);
             drop(gate);
             app.run_until_parked();
-            assert_eq!(STARTS.load(Ordering::Relaxed), before + 1);
+            assert_eq!(STARTS.load(Ordering::Relaxed), before + usize::from(!quit));
             assert_eq!(drained.get(), quit);
             assert_eq!(
                 std::fs::read_to_string(&path).unwrap(),
                 "[timing]\ncopy_wait_ms = 110\n"
             );
+            settings.read_with(&app, |settings, _| {
+                assert_eq!(settings.base.timing.copy_wait_ms, 110);
+                assert!(!settings.applying);
+            });
             if !quit {
-                let reopened = app.add_window(open_window);
+                let reopened = open_window(&mut app, &settings, &session);
                 let cx = VisualTestContext::from_window(*reopened, &app).into_mut();
                 cx.run_until_parked();
                 assert!(cx.debug_bounds("settings-copy_wait_ms-value:110").is_some());
-                assert!(cx.debug_bounds("settings-apply-band").is_none());
+                assert!(cx.debug_bounds("settings-apply-band").is_some());
+                assert!(cx.debug_bounds("settings-apply-error").is_some());
+                reopened
+                    .read_with(cx, |view, _| {
+                        assert!(
+                            view.apply_save_error()
+                                .unwrap()
+                                .contains("다시 시작하지 못했습니다")
+                        );
+                    })
+                    .unwrap();
             }
             std::fs::remove_file(path).unwrap();
         }
+    }
+
+    #[test]
+    fn quit_after_background_save_prevents_restart() {
+        static STARTS: AtomicUsize = AtomicUsize::new(0);
+        let dispatcher = TestDispatcher::new(0);
+        let mut app = TestAppContext::build(dispatcher.clone(), None);
+        let (path, settings, _) = setup(&mut app, "before-restart", |_| {
+            STARTS.fetch_add(1, Ordering::Relaxed);
+            Ok(())
+        });
+        settings.update(&mut app, |settings, cx| {
+            let mut pending = settings.base.clone();
+            pending.timing.copy_wait_ms = 110;
+            settings.submit_apply(&pending, SettingsSection::Input, cx);
+        });
+
+        // Finish the write while the foreground continuation is still queued.
+        while dispatcher.tick(true) {}
+        let saved = std::fs::read_to_string(&path).unwrap();
+        settings.read_with(&app, |settings, _| settings.begin_quit());
+        app.run_until_parked();
+        std::fs::remove_file(path).unwrap();
+
+        assert_eq!(saved, "[timing]\ncopy_wait_ms = 110\n");
+        assert_eq!(STARTS.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn reopening_during_apply_shows_the_saving_band() {
+        let mut app = TestAppContext::single();
+        let (path, settings, session) = setup(&mut app, "reopen", |_| {
+            Err(io::Error::other("spawn failed"))
+        });
+        let lock = settings.read_with(&app, |s, _| s.file_write.clone());
+        let gate = lock.try_lock().unwrap();
+        let handle = open_window(&mut app, &settings, &session);
+        submit_and_close(handle, &app);
+
+        let reopened = open_window(&mut app, &settings, &session);
+        let cx = VisualTestContext::from_window(*reopened, &app).into_mut();
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("settings-apply-band").is_some());
+        assert!(cx.debug_bounds("settings-apply-disabled").is_some());
+        assert!(cx.debug_bounds("settings-apply-error").is_none());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), SOURCE);
+
+        drop(gate);
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("settings-apply-error").is_some());
+        std::fs::remove_file(path).unwrap();
     }
 }

@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use exile_core::{
     acquire::{self, BuildPlan},
     datapack::DataPack,
-    guide::{Guide, validate_acquire_anchors, visible_steps},
+    guide::{Guide, VisibleStep, validate_acquire_anchors, visible_steps},
     pob::{self, Pob},
     progress::{Progress, ProgressNotice},
     state::{
@@ -324,7 +324,10 @@ impl RuntimeSlot {
         }
         let build = build_plan(&state, pob.as_ref(), pack, guide, notices);
         let view = visible_steps(guide, &state.conditions, build.as_ref());
-        if view.is_empty() && !Self::can_restore_empty_view(&state, guide, build.as_ref()) {
+        if view.is_empty()
+            && (state.progress.is_none()
+                || !Self::has_acquired_guide_offer(&state, guide, build.as_ref()))
+        {
             return Err("현재 조건에 보이는 가이드 단계가 없습니다".into());
         }
         let mut progress = match &state.progress {
@@ -336,23 +339,7 @@ impl RuntimeSlot {
             },
             None => Progress::start(&view),
         };
-        let dirty = if view.is_empty() {
-            notices.push(UiNotice::empty_acquisition_view());
-            false
-        } else {
-            let change = progress.relocate(&view);
-            if change.notice == Some(ProgressNotice::Relocated) {
-                notices.push(UiNotice::new(
-                    "relocated",
-                    format!(
-                        "가이드가 바뀌어 {}막 처음으로 옮겼습니다",
-                        progress.display.act
-                    ),
-                    NoticeLevel::Info,
-                ));
-            }
-            change.max_changed || change.display_changed
-        };
+        let dirty = Self::relocate_progress(&mut progress, &view, notices);
         Ok(Self {
             state,
             writable,
@@ -363,36 +350,57 @@ impl RuntimeSlot {
         })
     }
 
-    /// Acquired rewards and purchases can exhaust the last optional offer in a saved route.
-    pub(crate) fn can_restore_empty_view(
+    /// Preserve progress for a validated empty view. Return whether progress needs saving.
+    pub(crate) fn relocate_progress(
+        progress: &mut Progress,
+        view: &[VisibleStep<'_>],
+        notices: &mut Vec<UiNotice>,
+    ) -> bool {
+        if view.is_empty() {
+            notices.push(UiNotice::empty_acquisition_view());
+            return false;
+        }
+        let change = progress.relocate(view);
+        if change.notice == Some(ProgressNotice::Relocated) {
+            notices.push(UiNotice::new(
+                "relocated",
+                format!(
+                    "가이드가 바뀌어 {}막 처음으로 옮겼습니다",
+                    progress.display.act
+                ),
+                NoticeLevel::Info,
+            ));
+        }
+        change.max_changed || change.display_changed
+    }
+
+    /// Acquired rewards and purchases can exhaust the last optional offer in a route.
+    pub(crate) fn has_acquired_guide_offer(
         state: &SlotState,
         guide: &Guide,
         build: Option<&BuildPlan>,
     ) -> bool {
         let Some(plan) = build else { return false };
-        state.progress.is_some()
-            && plan
-                .gems
-                .values()
-                .filter(|gem| gem.acquired && !gem.skipped)
-                .flat_map(|gem| &gem.candidates)
-                .filter_map(|candidate| {
-                    candidate
-                        .offer
-                        .as_ref()
-                        .or_else(|| plan.vendor_offers_by_quest.get(&candidate.quest))
-                })
-                .any(|offer| {
-                    guide
-                        .files
-                        .iter()
-                        .flat_map(|file| &file.sections)
-                        .flat_map(|section| &section.steps)
-                        .any(|step| {
-                            step.reward_offers.contains(offer)
-                                && step.when.matches(&state.conditions)
-                        })
-                })
+        plan.gems
+            .values()
+            .filter(|gem| gem.acquired && !gem.skipped)
+            .flat_map(|gem| &gem.candidates)
+            .filter_map(|candidate| {
+                candidate
+                    .offer
+                    .as_ref()
+                    .or_else(|| plan.vendor_offers_by_quest.get(&candidate.quest))
+            })
+            .any(|offer| {
+                guide
+                    .files
+                    .iter()
+                    .flat_map(|file| &file.sections)
+                    .flat_map(|section| &section.steps)
+                    .any(|step| {
+                        step.reward_offers.contains(offer) && step.when.matches(&state.conditions)
+                    })
+            })
     }
 }
 

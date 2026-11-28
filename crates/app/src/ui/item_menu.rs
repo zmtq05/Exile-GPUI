@@ -47,7 +47,14 @@ impl Render for ItemMenuWindow {
                         .border_color(theme::ACCENT)
                         .text_color(theme::ACCENT_TEXT)
                 })
-                .child(label.clone())
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .debug_selector(move || format!("item-link-label-{index}"))
+                        .child(SharedString::from(label.replace(['\r', '\n'], " "))),
+                )
                 .on_click(cx.listener(move |_, _, _, cx| cx.emit(ItemMenuEvent::Picked(index))))
         });
         theme::panel(theme, scale).size_full().child(

@@ -15,7 +15,7 @@ use gpui::{AsyncApp, Context, SharedString, Window, WindowHandle, div, prelude::
 
 use super::theme::{self, ButtonKind, Theme};
 use crate::{
-    overlay::{adopt_overlay, close_overlay, open_hidden_overlay, request_place},
+    overlay::{adopt_overlay, close_overlay, open_hidden_overlay},
     session::{NoticeAction, NoticeLevel, UiNotice},
 };
 
@@ -395,7 +395,7 @@ impl NoticeWindows {
                 .find_map(|&(id, rect)| (id == overlay.id).then_some(rect));
             if let Some(rect) = rect {
                 if overlay.placed != Some(rect) {
-                    cx.update(|cx| request_place(cx, overlay.hwnd, rect));
+                    window::place(overlay.hwnd, rect);
                     overlay.placed = Some(rect);
                     place = true;
                 }
@@ -405,6 +405,21 @@ impl NoticeWindows {
         }
         if place {
             window::flush_deferred();
+            // Batch DPI corrections for new HWNDs after the first batch has landed.
+            let mut retry = false;
+            for overlay in self.windows.iter_mut().filter(|w| w.first_placement) {
+                let Some(rect) = overlay.placed else {
+                    continue;
+                };
+                overlay.first_placement = false;
+                if window::outer_rect(overlay.hwnd) != Some(rect) {
+                    window::place(overlay.hwnd, rect);
+                    retry = true;
+                }
+            }
+            if retry {
+                window::flush_deferred();
+            }
         }
         // Native setup may take several frames' worth of time: recheck before
         // showing and starting the clocks, not just when entering the batch.
@@ -415,6 +430,7 @@ impl NoticeWindows {
         // Layout order brings the latest cursor notice, then the choices, to the top.
         for &(id, _) in &self.placements {
             if let Some(overlay) = self.windows.iter_mut().find(|overlay| overlay.id == id)
+                && overlay.placed.is_some()
                 && (!overlay.visible || raise)
             {
                 window::show(overlay.hwnd);
@@ -437,6 +453,7 @@ struct NoticeWindow {
     measured: MeasuredSize,
     visible: bool,
     placed: Option<PhysicalRect>,
+    first_placement: bool,
 }
 
 impl NoticeWindow {
@@ -486,6 +503,7 @@ impl NoticeWindow {
             measured,
             visible: false,
             placed: None,
+            first_placement: true,
         })
     }
 

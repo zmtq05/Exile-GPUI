@@ -83,6 +83,50 @@ fn receive(rx: &mpsc::Receiver<(u64, CaptureResult)>) -> (u64, CaptureResult) {
     rx.recv_timeout(Duration::from_secs(10))
         .expect("캡처 결과 시간 제한")
 }
+
+#[test]
+fn capture_worker_reports_in_flight_queued_and_late_requests_after_panic() {
+    struct Panics {
+        entered: mpsc::Sender<()>,
+        release: mpsc::Receiver<()>,
+    }
+    impl CaptureSource for Panics {
+        fn capture(&mut self, _: PhysicalRect) -> Result<Image, String> {
+            self.entered.send(()).unwrap();
+            self.release.recv_timeout(Duration::from_secs(10)).unwrap();
+            panic!("시험 캡처 패닉");
+        }
+
+        fn client_size(&mut self) -> Result<(u32, u32), String> {
+            Ok((32, 24))
+        }
+    }
+
+    let (entered, capture) = mpsc::channel();
+    let (allow_panic, release) = mpsc::channel();
+    let (worker, rx) = start(Panics { entered, release });
+    let rx = receive_channel(rx);
+    worker.submit(1, CaptureJob::FullClient);
+    capture.recv_timeout(Duration::from_secs(10)).unwrap();
+    worker.submit(2, CaptureJob::FullClient);
+    allow_panic.send(()).unwrap();
+    let expect_error = |expected_id| {
+        let (id, result) = receive(&rx);
+        assert_eq!(id, expected_id);
+        assert!(
+            matches!(result, CaptureResult::Error(error) if error == "화면 캡처 작업자가 멈췄습니다")
+        );
+    };
+    expect_error(1);
+    expect_error(2);
+    worker.submit(3, CaptureJob::FullClient);
+    expect_error(3);
+    drop(worker);
+    assert!(matches!(
+        rx.recv_timeout(Duration::from_secs(10)),
+        Err(mpsc::RecvTimeoutError::Disconnected)
+    ));
+}
 #[test]
 fn first_matching_list_wins() {
     let source = fake(vec![Ok(image(7, 17, 17)), Ok(image(7, 17, 17))]);

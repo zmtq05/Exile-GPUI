@@ -46,6 +46,11 @@ enum State {
     LongFired,
 }
 
+/// 32비트 틱 순환을 허용하고, 시작보다 앞선 시각의 경과값은 0으로 본다.
+pub fn elapsed_ticks(started: u32, now: u32) -> u32 {
+    (now.wrapping_sub(started) as i32).max(0) as u32
+}
+
 /// 짧게/길게 누르기 판정. 시각은 32비트 밀리초이며 순환은 `wrapping_sub`로 처리한다.
 #[derive(Clone, Debug)]
 pub struct KeyMachine {
@@ -79,7 +84,7 @@ impl KeyMachine {
             }
             (State::Down { t0 }, RawKey::Up) => {
                 self.state = State::Idle;
-                let phase = if now.wrapping_sub(t0) < self.long_press_ms {
+                let phase = if elapsed_ticks(t0, now) < self.long_press_ms {
                     ActionPhase::Short
                 } else {
                     ActionPhase::Long
@@ -96,7 +101,7 @@ impl KeyMachine {
 
     pub fn on_deadline(&mut self, now: u32) -> Option<Action> {
         match self.state {
-            State::Down { t0 } if now.wrapping_sub(t0) >= self.long_press_ms => {
+            State::Down { t0 } if elapsed_ticks(t0, now) >= self.long_press_ms => {
                 self.state = State::LongFired;
                 self.action(ActionPhase::Long)
             }

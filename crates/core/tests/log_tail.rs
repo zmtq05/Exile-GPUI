@@ -1,4 +1,5 @@
 use exile_core::log::tail::{FileIdentity, MAX_PARTIAL, TailState, find_last_web_root};
+use std::cell::Cell;
 use std::io;
 const ID: FileIdentity = FileIdentity {
     volume: 1,
@@ -102,13 +103,17 @@ fn invalid_utf8_is_lossy_and_split_utf8_is_joined() {
     );
 }
 fn scan(data: &[u8], max_read: usize) -> io::Result<Option<String>> {
-    find_last_web_root(data.len() as u64, |offset, buffer| {
-        assert!(buffer.len() <= 64 * 1024);
-        let start = offset as usize;
-        let n = buffer.len().min(data.len() - start).min(max_read);
-        buffer[..n].copy_from_slice(&data[start..start + n]);
-        Ok(n)
-    })
+    find_last_web_root(
+        data.len() as u64,
+        || false,
+        |offset, buffer| {
+            assert!(buffer.len() <= MAX_PARTIAL);
+            let start = offset as usize;
+            let n = buffer.len().min(data.len() - start).min(max_read);
+            buffer[..n].copy_from_slice(&data[start..start + n]);
+            Ok(n)
+        },
+    )
 }
 #[test]
 fn web_root_backwards() {
@@ -141,18 +146,56 @@ fn no_web_root() {
     assert_eq!(scan(b"", usize::MAX).unwrap(), None);
     assert_eq!(scan(&vec![b'x'; 200 * 1024], usize::MAX).unwrap(), None);
 }
+
+#[test]
+fn oversized_web_root_line_is_discarded_until_previous_newline() {
+    let suffix = b"] Web root: https://example.invalid/patch/3.29/";
+    let mut line = vec![b'x'; MAX_PARTIAL - suffix.len()];
+    line.extend_from_slice(suffix);
+    assert_eq!(scan(&line, usize::MAX).unwrap().as_deref(), Some("3.29"));
+
+    let mut data = b"[synthetic] Web root: https://example.invalid/patch/3.28/\n".to_vec();
+    let start = data.len();
+    data.resize(start + 32 * MAX_PARTIAL, b'x');
+    data.extend_from_slice(&line);
+
+    assert_eq!(scan(&data[start..], usize::MAX).unwrap(), None);
+    assert_eq!(scan(&data, usize::MAX).unwrap().as_deref(), Some("3.28"));
+}
+
+#[test]
+fn web_root_scan_stops_before_reading_next_block() {
+    let reads = Cell::new(0);
+    let result = find_last_web_root(
+        (8 * MAX_PARTIAL) as u64,
+        || reads.get() == 2,
+        |_, buffer| {
+            reads.set(reads.get() + 1);
+            buffer.fill(b'x');
+            Ok(buffer.len())
+        },
+    );
+
+    assert_eq!(result.unwrap_err().kind(), io::ErrorKind::Interrupted);
+    assert_eq!(reads.get(), 2);
+}
+
 #[test]
 fn web_root_read_errors_propagate() {
     assert_eq!(
-        find_last_web_root(10, |_, _| Err(io::Error::from(
-            io::ErrorKind::PermissionDenied
-        )))
+        find_last_web_root(
+            10,
+            || false,
+            |_, _| Err(io::ErrorKind::PermissionDenied.into())
+        )
         .unwrap_err()
         .kind(),
         io::ErrorKind::PermissionDenied
     );
     assert_eq!(
-        find_last_web_root(10, |_, _| Ok(0)).unwrap_err().kind(),
+        find_last_web_root(10, || false, |_, _| Ok(0))
+            .unwrap_err()
+            .kind(),
         io::ErrorKind::UnexpectedEof
     );
 }

@@ -88,18 +88,20 @@ fn acquire_digit_takes_precedence_over_window_toggle() {
 #[test]
 #[ignore = "대화형 데스크톱 필요: 로컬에서 cargo test -p exile-platform --test hook_thread -- --ignored"]
 fn starts_and_stops_cleanly() {
-    let tables = build_tables(&Settings::default(), resolve).unwrap();
-    let (h, _rx) = HookThread::start(
-        GameTarget {
-            pid: std::process::id(),
-            hwnd: Hwnd(0),
-        },
-        tables,
-        &Settings::default().timing,
-    )
-    .unwrap();
-    std::thread::sleep(std::time::Duration::from_millis(200));
-    assert!(h.stop().is_ok());
+    let (h, rx) = start_hook();
+    assert!(!h.initial_foreground());
+    h.request_stop();
+    wait_until(2_000, || rx.is_closed());
+    h.join().unwrap();
+}
+
+#[test]
+#[ignore = "대화형 데스크톱 필요"]
+fn dropping_handle_stops_hook_thread() {
+    let (h, rx) = start_hook();
+    enter_wheel(&h);
+    drop(h);
+    assert!(rx.is_closed());
 }
 
 fn start_hook() -> (
@@ -130,19 +132,20 @@ fn wait_until(timeout_ms: u64, mut predicate: impl FnMut() -> bool) {
     }
 }
 
-fn enter_wheel(h: &exile_platform::hook::HookHandle) {
-    h.set_mode(exile_core::input::Mode::Wheel);
+fn enter_wheel(h: &exile_platform::hook::HookHandle) -> u32 {
+    let token = h.set_mode(exile_core::input::Mode::Wheel);
     wait_until(2_000, || {
         let stats = h.stats();
         stats.mouse_hook_installed && stats.wheel_active
     });
+    exile_platform::hook::wheel_epoch(token)
 }
 
-fn wait_for_end(rx: &async_channel::Receiver<exile_platform::hook::HookEvent>) {
-    use exile_core::input::Mode;
-    use exile_platform::hook::HookEvent;
+fn wait_for_end(rx: &async_channel::Receiver<exile_platform::hook::HookEvent>, epoch: u32) {
+    use exile_platform::hook::{EndedMode, HookEvent};
     wait_until(2_000, || {
-        std::iter::from_fn(|| rx.try_recv().ok()).any(|e| e == HookEvent::ModeEnded(Mode::Wheel))
+        std::iter::from_fn(|| rx.try_recv().ok())
+            .any(|e| e == HookEvent::ModeEnded(EndedMode::Wheel { epoch }))
     });
     assert!(
         !std::iter::from_fn(|| rx.try_recv().ok()).any(|e| matches!(e, HookEvent::ModeEnded(_)))
@@ -159,9 +162,9 @@ fn foreground_loss_ends_wheel_mode() {
         std::iter::from_fn(|| rx.try_recv().ok())
             .any(|e| e == exile_platform::hook::HookEvent::Foreground(true))
     });
-    enter_wheel(&h);
+    let epoch = enter_wheel(&h);
     h.simulate_foreground(false);
-    wait_for_end(&rx);
+    wait_for_end(&rx, epoch);
     assert_eq!(h.mode(), Mode::Default);
     assert!(!h.stats().mouse_hook_installed);
     assert!(!h.stats().wheel_active);
@@ -216,10 +219,10 @@ fn idle_timer_ends_installed_wheel_session() {
     use exile_core::input::Mode;
     let (h, rx) = start_hook();
     let entry_requested = std::time::Instant::now();
-    enter_wheel(&h);
+    let epoch = enter_wheel(&h);
     wait_until(12_000, || h.mode() == Mode::Default);
     assert!(entry_requested.elapsed() >= std::time::Duration::from_millis(9_900));
-    wait_for_end(&rx);
+    wait_for_end(&rx, epoch);
     assert!(!h.stats().mouse_hook_installed);
     assert!(!h.stats().wheel_active);
     h.stop().unwrap();

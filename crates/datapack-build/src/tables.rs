@@ -785,17 +785,24 @@ pub fn run(
 
     // quest_rule은 조인 뒤에 적용한다.
     for rule in &ex.quest_rule {
+        if rule.skip == Some(true) {
+            pending.retain(|_, p| {
+                if p.quest != rule.quest {
+                    return true;
+                }
+                if rule.gems.is_empty() {
+                    return false;
+                }
+                p.choices.retain(|gem, _| !rule.gems.contains(gem));
+                !p.choices.is_empty()
+            });
+            continue;
+        }
         let in_quest: Vec<OfferId> = pending
             .iter()
             .filter(|(_, p)| p.quest == rule.quest)
             .map(|(id, _)| id.clone())
             .collect();
-        if rule.skip == Some(true) {
-            for id in in_quest {
-                pending.remove(&id);
-            }
-            continue;
-        }
         let Some(target) = &rule.target_offer else {
             continue;
         };

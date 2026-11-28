@@ -51,6 +51,22 @@ fn classify_accepts_only_act_files_in_watched_dirs() {
 }
 
 #[test]
+fn classify_ignores_ascii_case_for_each_watched_path_component() {
+    let home = Path::new("Root/Home");
+    let dirs = [home.join("Guide"), PathBuf::from("Root/Pack/Guide")];
+    for (path, target) in [
+        ("ROOT/hOME/gUiDe/aCt-1.ToMl", Some(Target::Guide)),
+        ("root/pACK/GUIDE/ACT-10.TOML", Some(Target::Guide)),
+        ("root/hoME/Search_Strings.TOML", Some(Target::SearchStrings)),
+        ("ROOT/HOME/GUIDE/ACT-11.TOML", None),
+        ("ROOT/HOME/GUIDE/ACT-03.TOML", None),
+        ("ROOT/HOME/GUIDE/SUB/ACT-1.TOML", None),
+    ] {
+        assert_eq!(watch::classify(Path::new(path), &dirs, home), target);
+    }
+}
+
+#[test]
 fn debounce_waits_for_quiet() {
     let now = Instant::now();
     let mut d = Debounce::default();

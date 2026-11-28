@@ -19,7 +19,7 @@ use gpui::{
 
 use super::theme::{self, Theme};
 use crate::overlay::{
-    adopt_overlay, close_overlay, gem_links_rect, open_hidden_overlay, request_place,
+    adopt_overlay, close_overlay, gem_links_rect, open_hidden_overlay, place_first_overlay,
 };
 
 struct GemLabel {
@@ -221,12 +221,14 @@ impl GemLinksWindow {
         if self.placed == Some(rect) {
             return false;
         }
-        cx.update(|cx| request_place(cx, self.hwnd, rect));
-        window::flush_deferred();
         if self.placed.is_some() {
+            window::place(self.hwnd, rect);
+            window::flush_deferred();
             self.placed = Some(rect);
             return false;
         }
+        // This passive window can show after the DPI retry even if the bounds differ.
+        place_first_overlay(self.hwnd, rect);
         if !foreground() {
             return false;
         }

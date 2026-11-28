@@ -9,7 +9,7 @@ use crate::{
     app::{MenuInput, hook_inbox_drained, item_menu::ItemMenuPlacement, windows::panel_visibility},
     capture_worker::CaptureResult,
     paste::PasteOutcome,
-    session::UiNotice,
+    session::{NoticeLevel, UiNotice},
     ui::acquire_popup::{AcquireWindow, PopupPosition},
 };
 
@@ -71,15 +71,10 @@ impl Coordinator {
                     .as_ref()
                     .is_some_and(|a| game::foreground_pid() == Some(a.game.pid)),
         );
-        if self.paste_state.popup.is_none()
-            && let Some(old) = self.acquire_window.take()
-        {
-            old.close(cx);
-        }
         let popup_input = if let Some(popup) = &mut self.acquire_window {
             if desired[5] {
                 let current = self.attached.as_ref().expect("visible purchase");
-                popup
+                let placement = popup
                     .place(
                         cx,
                         current.rect,
@@ -92,23 +87,31 @@ impl Coordinator {
                         },
                         || game::foreground_pid() == Some(current.game.pid),
                     )
-                    .and_then(|(hit_box, shown)| {
-                        if let Some(shown) = shown
-                            && let Err(error) = self.model.update(cx, |model, cx| {
+                    .map_err(|error| {
+                        UiNotice::new("purchase-popup", error.to_string(), NoticeLevel::Error)
+                    })
+                    .and_then(|placement| {
+                        let Some((hit_box, shown)) = placement else {
+                            return Ok(None);
+                        };
+                        if let Some(shown) = shown {
+                            self.model.update(cx, |model, cx| {
                                 if self.paste_state.popup_shown(&mut model.session, shown)? {
                                     cx.notify();
                                 }
                                 Ok::<(), UiNotice>(())
-                            })
-                        {
-                            self.windows.notices.push(error);
-                            self.paste_state.popup = None;
-                            popup.hide();
-                            None
-                        } else {
-                            Some(hit_box)
+                            })?;
                         }
-                    })
+                        Ok(Some(hit_box))
+                    });
+                match placement {
+                    Ok(hit_box) => hit_box,
+                    Err(error) => {
+                        self.windows.notices.push(error);
+                        self.paste_state.popup = None;
+                        None
+                    }
+                }
             } else {
                 popup.hide();
                 None
@@ -116,6 +119,11 @@ impl Coordinator {
         } else {
             None
         };
+        if self.paste_state.popup.is_none()
+            && let Some(old) = self.acquire_window.take()
+        {
+            old.close(cx);
+        }
         if let Some(hook) = self.attached.as_ref().and_then(|a| a.hook.as_ref()) {
             hook.set_acquire_rect(popup_input);
         }

@@ -92,16 +92,22 @@ fn push_line(lines: &mut Vec<String>, bytes: &[u8]) {
 }
 
 /// 끝에서 64 KiB씩 훑는다. 블록 경계를 넘는 줄과 끝에 줄바꿈 없는 줄도 잇는다.
+/// `MAX_PARTIAL`을 넘는 줄은 통째로 건너뛴다. 블록 사이에 취소되면 `Interrupted`,
 /// 읽는 도중 EOF에 도달하면 `UnexpectedEof`를 반환한다.
 pub fn find_last_web_root(
     len: u64,
+    mut cancelled: impl FnMut() -> bool,
     mut read_at: impl FnMut(u64, &mut [u8]) -> io::Result<usize>,
 ) -> io::Result<Option<String>> {
     let mut buffer = vec![0; MAX_PARTIAL];
     // 뒤에서 모아 줄이 완성될 때만 뒤집어 블록 경계마다 전체 줄을 복사하지 않는다.
     let mut reversed = Vec::new();
+    let mut discarding = false;
     let mut end = len;
     while end > 0 {
+        if cancelled() {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
         let size = end.min(MAX_PARTIAL as u64) as usize;
         let start = end - size as u64;
         let mut filled = 0;
@@ -114,17 +120,27 @@ pub fn find_last_web_root(
         }
         for &byte in buffer[..size].iter().rev() {
             if byte == b'\n' {
-                if let Some(patch) = web_root_reversed(&mut reversed) {
+                if !discarding && let Some(patch) = web_root_reversed(&mut reversed) {
                     return Ok(Some(patch));
                 }
                 reversed.clear();
-            } else {
-                reversed.push(byte);
+                discarding = false;
+            } else if !discarding {
+                if reversed.len() == MAX_PARTIAL {
+                    reversed.clear();
+                    discarding = true;
+                } else {
+                    reversed.push(byte);
+                }
             }
         }
         end = start;
     }
-    Ok(web_root_reversed(&mut reversed))
+    Ok(if discarding {
+        None
+    } else {
+        web_root_reversed(&mut reversed)
+    })
 }
 
 fn web_root_reversed(bytes: &mut [u8]) -> Option<String> {

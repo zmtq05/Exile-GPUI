@@ -79,20 +79,34 @@ fn entries_parse_in_file_order() {
 
 #[test]
 fn reserved_passive_tree_id_rejected_with_line() {
-    let error = parse("# 안내\n[[list]]\nid = 'passive_tree'\nname = '트리'\n").unwrap_err();
-    assert_eq!(error.line, 3);
-    assert_eq!(error.column, 6);
-    assert_eq!(error.file, Path::new("search_strings.toml"));
-    assert_eq!(error.kind, DiagnosticKind::Parse);
-    assert_eq!(error.severity, Severity::Error);
+    for id in ["passive_tree", "Passive_Tree", "PASSIVE_TREE"] {
+        let error = parse(&format!("# 안내\n[[list]]\nid = '{id}'\nname = '트리'\n")).unwrap_err();
+        assert_eq!(error.line, 3);
+        assert_eq!(error.column, 6);
+        assert_eq!(error.file, Path::new("search_strings.toml"));
+        assert_eq!(error.kind, DiagnosticKind::Parse);
+        assert_eq!(error.severity, Severity::Error);
+    }
 }
 
 #[test]
 fn duplicate_id_rejected() {
-    let error =
-        parse("[[list]]\nid = 'vendor'\nname = '상인'\n[[list]]\nid = 'vendor'\nname = '중복'\n")
-            .unwrap_err();
-    assert_eq!(error.line, 5);
+    let first = "[[list]]\nid = 'VeNdOr'\nname = '상인'\n";
+    assert_eq!(parse(first).unwrap().lists[0].id, "VeNdOr");
+    for id in ["VeNdOr", "vendor"] {
+        let error = parse(&format!("{first}[[list]]\nid = '{id}'\nname = '중복'\n")).unwrap_err();
+        assert_eq!((error.line, error.column), (5, 6));
+        assert!(error.message.contains("중복"));
+    }
+}
+
+#[test]
+fn universal_requires_lowercase_at_the_id_value() {
+    for id in ["Universal", "UNIVERSAL"] {
+        let error = parse(&format!("[[list]]\nid = '{id}'\nname = '범용'\n")).unwrap_err();
+        assert_eq!((error.line, error.column), (2, 6));
+        assert!(error.message.contains("소문자 universal"));
+    }
 }
 
 #[test]
@@ -179,6 +193,9 @@ fn id_unusable_as_file_name_rejected() {
         "com9",
         "LPT1",
         "lpt9",
+        "COM¹",
+        "LPT²",
+        "com³",
     ] {
         let id = id
             .replace('\\', "\\\\")
@@ -195,7 +212,14 @@ fn id_unusable_as_file_name_rejected() {
             "{id}"
         );
     }
-    for id in ["con.txt", "NUL.log", "COM1.png", "lPt9.backup.png"] {
+    for id in [
+        "con.txt",
+        "NUL.log",
+        "COM1.png",
+        "lPt9.backup.png",
+        "CON .foo",
+        "lPt³ .foo",
+    ] {
         assert!(
             parse(&format!("[[list]]\nid = '{id}'\nname = '목록'\n")).is_err(),
             "{id}"

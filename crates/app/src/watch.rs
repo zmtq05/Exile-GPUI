@@ -30,11 +30,11 @@ pub enum Target {
 
 pub fn classify(path: &Path, guide_dirs: &[PathBuf], home: &Path) -> Option<Target> {
     let parent = path.parent()?;
-    let name = path.file_name()?.to_str()?;
-    if parent == home && name == "search_strings.toml" {
+    let name = path.file_name()?.to_str()?.to_ascii_lowercase();
+    if same_path(parent, home) && name == "search_strings.toml" {
         return Some(Target::SearchStrings);
     }
-    if guide_dirs.iter().any(|dir| dir == parent) {
+    if guide_dirs.iter().any(|dir| same_path(parent, dir)) {
         let act = name.strip_prefix("act-")?.strip_suffix(".toml")?;
         if matches!(
             act,
@@ -44,6 +44,14 @@ pub fn classify(path: &Path, guide_dirs: &[PathBuf], home: &Path) -> Option<Targ
         }
     }
     None
+}
+
+fn same_path(left: &Path, right: &Path) -> bool {
+    left.components().count() == right.components().count()
+        && left
+            .components()
+            .zip(right.components())
+            .all(|(left, right)| left.as_os_str().eq_ignore_ascii_case(right.as_os_str()))
 }
 
 pub const QUIET: Duration = Duration::from_millis(300);

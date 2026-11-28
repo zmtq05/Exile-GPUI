@@ -324,6 +324,8 @@ fn git_revision(repo: &Path) -> String {
 /// 기존 배포 폴더와 zip은 먼저 지운다. 실패한 포장은 둘 다 남기지 않는다.
 /// staging에서 게임, 아이콘·글꼴, 트리 및 선택적 상인 자료를 가져온다.
 pub fn run(build_dir: &Path, repo: &Path, cfg: &BuildConfig) -> anyhow::Result<PathBuf> {
+    exile_core::patch::PatchVersion::parse(&cfg.patch)
+        .with_context(|| format!("잘못된 패치 번호: {}", cfg.patch))?;
     let _lock = crate::staging::Lock::acquire(&build_dir.join("pack-staging").join(&cfg.patch))?;
     let dist = repo.join("dist");
     fs::create_dir_all(&dist)?;

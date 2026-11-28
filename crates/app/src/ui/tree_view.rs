@@ -33,7 +33,10 @@ use gpui::{
 
 use super::{SessionModel, theme};
 use crate::{
-    overlay::{adopt_overlay, close_overlay, open_hidden_overlay, tree_drag_rect, tree_rect},
+    overlay::{
+        adopt_overlay, close_overlay, open_hidden_overlay, place_first_overlay, tree_drag_rect,
+        tree_rect,
+    },
     session::{NoticeLevel, Session, UiNotice},
     tree_cache::{TreeCache, TreeLoaded},
 };
@@ -498,8 +501,10 @@ impl TreeWindow {
             close_overlay(cx, &handle, Some(hwnd));
             return Err(error);
         }
-        window::place(hwnd, rect);
-        window::flush_deferred();
+        if !place_first_overlay(hwnd, rect) {
+            close_overlay(cx, &handle, Some(hwnd));
+            anyhow::bail!("트리 도식 창을 요청한 위치에 배치하지 못했습니다");
+        }
         if game::foreground_pid() != Some(target.pid) || target.hook.ticket() != ticket {
             close_overlay(cx, &handle, Some(hwnd));
             return Ok(None);

@@ -2,18 +2,22 @@
 //! but their contents and Import attributes are never retained.
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::{Reader, XmlVersion};
 
 use crate::datapack::DataPack;
 use crate::guide::Bandit;
-use crate::ids::{AscendancyId, ClassId};
+use crate::ids::{AscendancyId, ClassId, GemId};
 
 use super::{Pob, PobError, PobGem, PobWarning, SkillGroup, SkillSet, TreeSpec, gems};
 
 type FieldResult<T> = Result<T, &'static str>;
+
+const MAX_DEPTH: usize = 64;
+const MAX_ELEMENTS: usize = 65_536;
+const MAX_GEMS: usize = 4_096;
 
 #[derive(Clone, Copy)]
 enum Scope {
@@ -34,6 +38,8 @@ struct Document {
     active_spec: Option<u32>,
     specs: Vec<TreeSpec>,
     warnings: Vec<PobWarning>,
+    gem_count: usize,
+    resolved_gems: HashMap<String, Option<GemId>>,
     skills_seen: bool,
     tree_seen: bool,
     tree_offset: usize,
@@ -51,6 +57,7 @@ pub fn parse_xml(xml: &[u8], pack: &DataPack) -> Result<Pob, PobError> {
     reader.config_mut().check_comments = true;
     let mut document = Document::default();
     let mut stack = Vec::new();
+    let mut element_count = 0;
     let mut root_seen = false;
     let mut declaration_seen = false;
     loop {
@@ -61,6 +68,13 @@ pub fn parse_xml(xml: &[u8], pack: &DataPack) -> Result<Pob, PobError> {
         let empty = matches!(event, Event::Empty(_));
         match event {
             Event::Start(element) | Event::Empty(element) => {
+                if stack.len() == MAX_DEPTH {
+                    return Err(xml_error(xml, offset, "XML nesting limit exceeded"));
+                }
+                if element_count == MAX_ELEMENTS {
+                    return Err(xml_error(xml, offset, "XML element limit exceeded"));
+                }
+                element_count += 1;
                 // Empty elements do not enter the scope stack.
                 let scope = if let Some(&parent) = stack.last() {
                     document.element(&element, parent, pack, offset)
@@ -226,6 +240,9 @@ impl Document {
                 Ok(Scope::Group(set, index))
             }
             (Scope::Group(set, group), "Gem") => {
+                if self.gem_count == MAX_GEMS {
+                    return Err("Gem limit exceeded");
+                }
                 let mut name_spec = None;
                 let mut xml_gem_id = None;
                 let mut enabled = true;
@@ -241,7 +258,13 @@ impl Document {
                 let name_spec = name_spec
                     .filter(|name| !name.is_empty())
                     .ok_or("missing nameSpec")?;
-                let gem = gems::resolve(&name_spec, pack);
+                let gem = if let Some(cached) = self.resolved_gems.get(&name_spec) {
+                    cached.clone()
+                } else {
+                    let gem = gems::resolve(&name_spec, pack);
+                    self.resolved_gems.insert(name_spec.clone(), gem.clone());
+                    gem
+                };
                 if gem.is_none() {
                     self.warnings.push(PobWarning {
                         name_spec: name_spec.clone(),
@@ -253,6 +276,7 @@ impl Document {
                     gem,
                     enabled,
                 });
+                self.gem_count += 1;
                 Ok(Scope::Ignored)
             }
             (Scope::Root, "Tree") => {

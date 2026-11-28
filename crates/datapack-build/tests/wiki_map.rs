@@ -840,6 +840,74 @@ mod offline {
             "{diagnostics}"
         );
     }
+
+    #[test]
+    fn p05_match_rate_below_threshold_preserves_existing_vendor_and_report() {
+        let temp = Temp::new();
+        let build = temp.0.join("build");
+        let game = build.join("pack-staging/fixture/game");
+        let vendor = build.join("pack-staging/fixture/vendor");
+        let report_path = build.join("wiki/fixture/report.json");
+        std::fs::create_dir_all(&game).unwrap();
+        std::fs::create_dir_all(&vendor).unwrap();
+        std::fs::create_dir_all(report_path.parent().unwrap()).unwrap();
+        let (names, gems, rewards) = super::data();
+        for (file, value) in [
+            ("names.json", serde_json::to_vec(&names).unwrap()),
+            ("gems.json", serde_json::to_vec(&gems).unwrap()),
+            ("quest_rewards.json", serde_json::to_vec(&rewards).unwrap()),
+        ] {
+            std::fs::write(game.join(file), value).unwrap();
+        }
+        write_shop_table(&build);
+        std::fs::create_dir_all(temp.0.join("tools/datapack")).unwrap();
+        std::fs::write(temp.0.join("tools/datapack/exceptions.toml"), "").unwrap();
+        std::fs::write(vendor.join("vendor_rewards.ko.json"), "previous rewards").unwrap();
+        std::fs::write(vendor.join("LICENSE-vendor-data"), "previous license").unwrap();
+        std::fs::write(&report_path, "previous report").unwrap();
+        let cfg = crate::config::BuildConfig {
+            patch: "fixture".into(),
+            tree_tags: vec![],
+            exile_leveling_commit: "fixture".into(),
+            client_strings: vec![],
+        };
+        let unmatched = include_str!("fixtures/cargo_page.json")
+            .replace("\"row_id\": \"1\"", "\"row_id\": \"2\"")
+            .replace(
+                "Metadata/Items/Gems/FixtureA",
+                "Metadata/Items/Gems/UnknownGem",
+            );
+        let (result, requests, extra, diagnostics) = with_server(
+            vec![
+                (200, r#"{"cargoquery":[{"title":{"n":"2"}}]}"#.into()),
+                (200, include_str!("fixtures/cargo_page.json").into()),
+                (200, unmatched),
+                (200, r#"{"cargoquery":[]}"#.into()),
+            ],
+            &Mutex::new(Vec::new()),
+            |url| run_with(&build, &temp.0, &cfg, url, "fixture-time", &mut |_| {}),
+        );
+        let Err(error) = result else {
+            panic!("expected P0-5 failure for 50% match rate; {diagnostics}");
+        };
+        let message = error.to_string();
+        assert!(message.contains("matched_gems=1/2"), "{message}");
+        assert!(message.contains("50.00%"), "{message}");
+        assert_eq!(requests.len(), 4, "{diagnostics}");
+        assert_eq!(extra, 0, "{diagnostics}");
+        assert_eq!(
+            std::fs::read_to_string(vendor.join("vendor_rewards.ko.json")).unwrap(),
+            "previous rewards"
+        );
+        assert_eq!(
+            std::fs::read_to_string(vendor.join("LICENSE-vendor-data")).unwrap(),
+            "previous license"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&report_path).unwrap(),
+            "previous report"
+        );
+    }
 }
 fn data() -> (Names, Gems, QuestRewards) {
     let mut names: Names = serde_json::from_value(serde_json::json!({

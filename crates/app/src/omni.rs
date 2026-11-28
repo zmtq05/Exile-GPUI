@@ -11,7 +11,7 @@ use exile_core::{
     gem_links::{LinkGroup, LinksError, links_for},
     geometry::{PhysicalPoint, PhysicalRect},
     ids::{AreaId, GemId},
-    input::{Action, ActionKey, ActionPhase, OmniProfile},
+    input::{Action, ActionKey, ActionPhase, OmniProfile, elapsed_ticks},
     item_menu::{self, ItemMenu},
     item_text::{GEM_CLASSES, ItemText, NotParsed},
     pob::Pob,
@@ -21,6 +21,7 @@ use exile_core::{
         TooLong, UNIVERSAL_ID,
     },
 };
+use exile_platform::hook::{EndedMode, HookEvent};
 use std::{
     cell::Cell,
     collections::BTreeMap,
@@ -153,7 +154,7 @@ fn decide_screen<C>(
 }
 
 pub fn hold_after(pressed_at: u32, now: u32, released: bool, long_ms: u32) -> Hold {
-    if now.wrapping_sub(pressed_at) >= long_ms {
+    if elapsed_ticks(pressed_at, now) >= long_ms {
         Hold::Long
     } else if released {
         Hold::Short
@@ -611,7 +612,7 @@ impl MenuState {
             .omni
             .as_ref()
             .filter(|press| press.timer_armed && press.join.generation == generation)?;
-        Some(long_ms.saturating_sub(now.wrapping_sub(press.pressed_at)))
+        Some(long_ms.saturating_sub(elapsed_ticks(press.pressed_at, now)))
     }
 
     pub fn omni_effect<'p>(
@@ -868,26 +869,26 @@ pub fn on_action(state: &mut MenuState, action: Action, search: &SearchStrings) 
 pub fn on_hook_event(
     state: &mut MenuState,
     paste: &mut PasteState,
-    event: exile_platform::hook::HookEvent,
+    event: HookEvent,
     search: &SearchStrings,
     editor_open: bool,
 ) -> MenuEffect {
     match event {
-        exile_platform::hook::HookEvent::Action { action, .. } => {
+        HookEvent::Action { action, .. } => {
             if editor_open && matches!(action.key, ActionKey::Omni | ActionKey::Universal) {
                 return MenuEffect::None;
             }
             on_action(state, action, search)
         }
-        exile_platform::hook::HookEvent::Foreground(false) => {
+        HookEvent::Foreground(false) => {
             state.open = None;
             state.clear_omni();
             state.capture.clear();
             paste.clear();
             MenuEffect::None
         }
-        exile_platform::hook::HookEvent::ModeEnded(exile_core::input::Mode::Wheel) => {
-            paste.clear();
+        HookEvent::ModeEnded(EndedMode::Wheel { epoch }) => {
+            paste.end_wheel(epoch);
             MenuEffect::None
         }
         _ => MenuEffect::None,
@@ -1230,6 +1231,24 @@ impl PasteState {
         self.pending = None;
         self.wheel = None;
     }
+
+    fn end_wheel(&mut self, epoch: u32) {
+        if self
+            .wheel
+            .as_ref()
+            .is_some_and(|wheel| wheel.epoch == Some(epoch))
+        {
+            self.wheel = None;
+        }
+        if self
+            .pending
+            .as_ref()
+            .is_some_and(|pending| pending.snapshot.epoch == Some(epoch))
+        {
+            self.pending = None;
+        }
+    }
+
     pub fn pick(
         &mut self,
         search: &SearchStrings,
@@ -1304,6 +1323,7 @@ impl PasteState {
             WheelSession {
                 selection: Arc::new(selection),
                 cursor,
+                epoch: None,
             },
             text,
         )
@@ -1322,6 +1342,17 @@ impl PasteState {
             purchase: None,
         });
         PasteRequest { id, text, label }
+    }
+
+    pub(crate) fn step_for_epoch(
+        &mut self,
+        up: bool,
+        epoch: u32,
+    ) -> Option<Result<PasteRequest, UiNotice>> {
+        if self.wheel.as_ref()?.epoch != Some(epoch) {
+            return None;
+        }
+        self.step(up)
     }
 
     pub fn step(&mut self, up: bool) -> Option<Result<PasteRequest, UiNotice>> {
@@ -1374,6 +1405,105 @@ impl PasteState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stale_wheel_scroll_preserves_new_wheel_position() {
+        let mut paste = PasteState::default();
+        let first = paste
+            .pick_generated("상인".into(), vec!["a".into(), "b".into()])
+            .unwrap()
+            .unwrap();
+        paste.outcome(PasteOutcome::Done {
+            id: first.id,
+            restored: true,
+        });
+        let wheel = paste.wheel.as_mut().unwrap();
+        wheel.epoch = Some(2);
+        let cursor = wheel.cursor;
+
+        assert!(paste.step_for_epoch(false, 1).is_none());
+        assert_eq!(paste.wheel.as_ref().unwrap().cursor, cursor);
+        assert_eq!(paste.pending_id(), None);
+        assert_eq!(paste.step_for_epoch(false, 2).unwrap().unwrap().text, "b");
+    }
+
+    #[test]
+    fn stale_wheel_end_preserves_new_wheel_and_its_paste() {
+        let mut menu = MenuState::default();
+        let mut paste = PasteState::default();
+        let search = SearchStrings { lists: Vec::new() };
+        let first = paste
+            .pick_generated("상인".into(), vec!["a".into(), "b".into()])
+            .unwrap()
+            .unwrap();
+        paste.outcome(PasteOutcome::Done {
+            id: first.id,
+            restored: true,
+        });
+        paste.wheel.as_mut().unwrap().epoch = Some(2);
+        let step = paste.step(false).unwrap().unwrap();
+
+        for epoch in [1, 2] {
+            assert!(matches!(
+                on_hook_event(
+                    &mut menu,
+                    &mut paste,
+                    HookEvent::ModeEnded(EndedMode::Wheel { epoch }),
+                    &search,
+                    false,
+                ),
+                MenuEffect::None
+            ));
+            assert_eq!(
+                paste.wheel.as_ref().and_then(|wheel| wheel.epoch),
+                (epoch == 1).then_some(2)
+            );
+            assert_eq!(paste.pending_id(), (epoch == 1).then_some(step.id));
+        }
+        assert!(
+            paste
+                .outcome(PasteOutcome::Done {
+                    id: step.id,
+                    restored: true,
+                })
+                .is_none()
+        );
+        assert!(paste.wheel.is_none());
+    }
+
+    #[test]
+    fn wheel_end_preserves_direct_paste_and_purchase() {
+        let search = SearchStrings {
+            lists: vec![exile_core::search_strings::List {
+                id: UNIVERSAL_ID.into(),
+                name: "범용".into(),
+                entries: vec![Entry {
+                    name: "검색".into(),
+                    body: EntryBody::Strings(vec!["a".into()]),
+                }],
+            }],
+        };
+        let mut paste = PasteState::default();
+        let direct = paste.pick(&search, UNIVERSAL_ID, 0).unwrap().unwrap();
+        paste.end_wheel(1);
+        assert_eq!(paste.pending_id(), Some(direct.id));
+
+        let purchase = paste
+            .pick_generated("상인".into(), vec!["b".into()])
+            .unwrap()
+            .unwrap();
+        paste.pending.as_mut().unwrap().purchase = Some(Rc::new(Purchase {
+            generation: purchase.id,
+            slot_generation: 0,
+            area_generation: 0,
+            act: 1,
+            rows: Vec::new(),
+        }));
+        paste.end_wheel(1);
+        let pending = paste.pending.as_ref().unwrap();
+        assert_eq!(pending.id, purchase.id);
+        assert_eq!(pending.purchase.as_ref().unwrap().generation, purchase.id);
+    }
 
     #[test]
     fn older_template_read_cannot_replace_newer_calibration_cache() {
@@ -1743,7 +1873,32 @@ mod join_tests {
         assert_eq!(hold_after(1000, 1200, false, 200), Hold::Long);
         assert_eq!(hold_after(1000, 1150, true, 200), Hold::Short);
         assert_eq!(hold_after(1000, 1200, true, 200), Hold::Long);
-        assert_eq!(hold_after(u32::MAX - 50, 150, false, 200), Hold::Long);
+        assert_eq!(hold_after(u32::MAX - 50, 148, false, 200), Hold::Down);
+        assert_eq!(hold_after(u32::MAX - 50, 149, false, 200), Hold::Long);
+        assert_eq!(hold_after(1000, 999, false, 200), Hold::Down);
+        assert_eq!(hold_after(1000, 999, true, 200), Hold::Short);
+    }
+
+    #[test]
+    fn omni_timer_delay_handles_wrapped_and_reversed_ticks() {
+        let mut menu = MenuState::default();
+        let pressed = u32::MAX - 50;
+        let id = menu.begin_omni(1, OmniProfile::Immediate, pressed, Fallback::Search, None);
+        assert!(menu.omni_copy(id, 1, Some(GEM.into())));
+        assert!(matches!(
+            menu.omni_effect(
+                1,
+                item,
+                &SearchStrings { lists: Vec::new() },
+                || unreachable!(),
+                &TemplateCache::default(),
+            ),
+            MenuEffect::None
+        ));
+        assert_eq!(menu.omni_delay(1, pressed - 1, 200), Some(200));
+        assert!(!menu.omni_timer(1, pressed - 1, 200));
+        assert_eq!(menu.omni_delay(1, 148, 200), Some(1));
+        assert!(menu.omni_timer(1, 149, 200));
     }
 
     #[test]

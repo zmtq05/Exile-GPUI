@@ -672,11 +672,15 @@ impl Render for CharacterSettings {
                             if phase == gpui::DispatchPhase::Capture {
                                 let _ = view.update(cx, |this, cx| {
                                     if this.hold.0.is_some() {
-                                        this.hold.track(
-                                            e.position,
-                                            (env.window_active)(window),
-                                            this.model.read(cx).session.view_generation(),
-                                        );
+                                        if e.pressed_button == Some(MouseButton::Left) {
+                                            this.hold.track(
+                                                e.position,
+                                                (env.window_active)(window),
+                                                this.model.read(cx).session.view_generation(),
+                                            );
+                                        } else {
+                                            this.hold.0 = None;
+                                        }
                                         if this.hold.0.is_none() {
                                             cx.notify();
                                         }

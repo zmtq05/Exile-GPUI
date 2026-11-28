@@ -8,7 +8,7 @@ use exile_core::{
 };
 use exile_platform::{
     clipboard, game,
-    hook::{HookEvent, HookHandle, MouseEvent, tick_ms},
+    hook::{EndedMode, HookEvent, HookHandle, MouseEvent, tick_ms, wheel_epoch},
     instance::open_url,
     mouse_pos::cursor_physical,
     window,
@@ -243,20 +243,20 @@ impl Coordinator {
                     continue;
                 }
                 MenuInput::Hook {
-                    event: HookEvent::ModeEnded(Mode::Wheel),
+                    event: event @ HookEvent::ModeEnded(EndedMode::Wheel { .. }),
                     ..
                 } => {
                     omni::on_hook_event(
                         &mut self.menu_state,
                         &mut self.paste_state,
-                        HookEvent::ModeEnded(Mode::Wheel),
+                        event,
                         &self.search,
                         false,
                     );
                     continue;
                 }
                 MenuInput::Hook {
-                    event: HookEvent::ModeEnded(Mode::Tree),
+                    event: HookEvent::ModeEnded(EndedMode::Tree),
                     ..
                 } => {
                     let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());
@@ -434,13 +434,13 @@ impl Coordinator {
                     continue;
                 }
                 MenuInput::Hook {
-                    event: HookEvent::Mouse(MouseEvent::Wheel { up }),
+                    event: HookEvent::Mouse(MouseEvent::Wheel { up, epoch }),
                     generation,
                 } if self.foreground_epoch.accepts(generation)
                     && !self.slots.borrow().is_open() =>
                 {
                     submit_search(
-                        self.paste_state.step(up),
+                        self.paste_state.step_for_epoch(up, epoch),
                         &self.worker,
                         &mut self.windows.notices,
                     );
@@ -728,10 +728,10 @@ impl Coordinator {
             self.paste_state.outcome(outcome)
         };
         if let Some(notice) = notice {
-            if !was_wheel && self.paste_state.wheel.is_some() {
+            if !was_wheel && let Some(wheel) = self.paste_state.wheel.as_mut() {
                 if let Some(hook) = self.attached.as_ref().and_then(|a| a.hook.as_deref()) {
                     self.tree.close(cx, Some(hook));
-                    hook.set_mode(Mode::Wheel);
+                    wheel.epoch = Some(wheel_epoch(hook.set_mode(Mode::Wheel)));
                 } else {
                     self.paste_state.clear();
                     return;
@@ -752,7 +752,8 @@ impl Coordinator {
                 let result = cx
                     .background_executor()
                     .spawn(async move {
-                        clipboard::set_private_text(&clipboard::Saved::capture()?, &level)
+                        let (saved, saved_seq) = clipboard::Saved::capture_with_sequence()?;
+                        clipboard::set_private_text_if_sequence(&saved, &level, saved_seq)
                     })
                     .await;
                 if let Err(error) = result {
@@ -899,12 +900,14 @@ impl Coordinator {
                         current.scale = captured.as_ref().expect("검사한 캡처 맥락").scale;
                         *guide_client_changed = true;
                         cx.update(|cx| {
-                            self.windows.place(
-                                cx,
-                                &self.app_state.saved.value,
-                                current.rect,
-                                &[1, 4],
-                            )
+                            for index in [1, 4].into_iter().filter(|&index| self.shown[index]) {
+                                self.windows.place(
+                                    cx,
+                                    &self.app_state.saved.value,
+                                    current.rect,
+                                    &[index],
+                                );
+                            }
                         });
                         self.calibrate
                             .update(cx, |view, cx| view.set_image(image, &target, cx));
@@ -915,7 +918,9 @@ impl Coordinator {
                         });
                         self.calibration_context = Some(captured);
                         self.calibration_id = id;
-                        cx.update(|cx| request_place(cx, self.calibrate_hwnd, current.rect));
+                        if self.shown[3] {
+                            cx.update(|cx| request_place(cx, self.calibrate_hwnd, current.rect));
+                        }
                     }
                     Err(error) => self
                         .windows
@@ -953,6 +958,8 @@ impl Coordinator {
                 | MenuEffect::Tree
                 | MenuEffect::GuideSelect
                 | MenuEffect::ItemMenu(_)
+                | MenuEffect::Purchase
+                | MenuEffect::PasteNow { .. }
         ) && let Some(popup) = self.item_menu_window.take()
         {
             popup.close(cx, hook);
@@ -976,7 +983,9 @@ impl Coordinator {
                 let width = menu_width(font_size, current.rect.width);
                 let height = window_height(&rows, font_size);
                 self.windows.menu_rect = menu_rect(current.rect, menu_anchor.take(), width, height);
-                cx.update(|cx| request_place(cx, self.menu_hwnd, self.windows.menu_rect));
+                if self.shown[2] {
+                    cx.update(|cx| request_place(cx, self.menu_hwnd, self.windows.menu_rect));
+                }
                 self.menu.update(cx, |view, cx| view.set_rows(rows, cx));
             }
             MenuEffect::Purchase => {

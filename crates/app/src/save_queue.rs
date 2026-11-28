@@ -138,10 +138,14 @@ impl SaveQueue {
 impl Drop for SaveQueue {
     fn drop(&mut self) {
         let (lock, wake) = &*self.shared;
-        lock.lock().expect("save queue mutex poisoned").stopping = true;
+        lock.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .stopping = true;
         wake.notify_one();
-        if let Some(worker) = self.worker.take() {
-            worker.join().expect("save queue worker panicked");
+        if let Some(worker) = self.worker.take()
+            && worker.join().is_err()
+        {
+            log::error!("save queue worker panicked");
         }
     }
 }

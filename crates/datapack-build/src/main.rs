@@ -93,6 +93,8 @@ fn run(cli: Cli) -> anyhow::Result<()> {
             if let Some(patch) = cli.patch {
                 cfg.patch = patch;
             }
+            exile_core::patch::PatchVersion::parse(&cfg.patch)
+                .map_err(|e| anyhow::anyhow!("잘못된 패치 번호 {:?}: {e}", cfg.patch))?;
             match command {
                 Command::Tables => {
                     let ex = exceptions::load(&cli.repo)?;

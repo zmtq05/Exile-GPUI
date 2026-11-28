@@ -8,7 +8,7 @@ use exile_app::ui::{
 };
 use gpui::{
     Bounds, ClipboardItem, Entity, EntityInputHandler as _, Focusable as _, KeyDownEvent,
-    Keystroke, TestAppContext, VisualTestContext, point, px, size,
+    Keystroke, MouseButton, TestAppContext, VisualTestContext, point, px, size,
 };
 
 fn open(text: &str) -> (Entity<TextInput>, &'static mut VisualTestContext) {
@@ -306,6 +306,69 @@ fn horizontal_scroll_keeps_ime_bounds_and_mouse_indices_aligned() {
     input.update(cx, |input, cx| input.set_text("짧음", cx));
     cx.run_until_parked();
     assert!(first_glyph_bounds(cx).size.width > px(0.));
+}
+
+#[test]
+fn drag_selects_outside_the_input_and_stops_when_the_button_is_up() {
+    let (input, cx) = open("abcdef");
+    let viewport = narrow_viewport(cx);
+    let start = point(viewport.left(), viewport.center().y);
+    let outside = point(viewport.right() + px(40.), viewport.bottom() + px(40.));
+    let selection = |cx: &VisualTestContext| input.read_with(cx, |input, _| input.selection());
+
+    cx.simulate_mouse_down(start, MouseButton::Left, Default::default());
+    assert_eq!(selection(cx), 0..0);
+    cx.simulate_mouse_move(outside, Some(MouseButton::Left), Default::default());
+    assert_eq!(selection(cx), 0..6);
+
+    cx.simulate_mouse_move(start, None, Default::default());
+    assert_eq!(selection(cx), 0..6);
+    cx.simulate_mouse_move(
+        start + point(px(4.), px(0.)),
+        MouseButton::Left,
+        Default::default(),
+    );
+    assert_eq!(selection(cx), 0..6);
+}
+
+#[test]
+fn mouse_selection_does_not_resume_after_composition() {
+    let (input, cx) = open("abcdef");
+    let viewport = narrow_viewport(cx);
+    let start = point(viewport.left(), viewport.center().y);
+    let outside = point(viewport.right() + px(40.), viewport.bottom() + px(40.));
+    cx.simulate_mouse_down(start, MouseButton::Left, Default::default());
+    assert_eq!(input.read_with(cx, |input, _| input.selection()), 0..0);
+
+    input.update_in(cx, |input, window, cx| {
+        input.replace_and_mark_text_in_range(None, "한", None, window, cx);
+        input.replace_text_in_range(None, "한", window, cx);
+    });
+    cx.run_until_parked();
+    cx.simulate_mouse_move(outside, MouseButton::Left, Default::default());
+    assert_eq!(input.read_with(cx, |input, _| input.selection()), 3..3);
+}
+
+#[test]
+fn mouse_selection_stops_when_the_input_loses_focus() {
+    let (input, cx) = open("abcdef");
+    let viewport = narrow_viewport(cx);
+    let start = point(viewport.left(), viewport.center().y);
+    let outside = point(viewport.right() + px(40.), viewport.bottom() + px(40.));
+    cx.simulate_mouse_down(start, MouseButton::Left, Default::default());
+    assert_eq!(input.read_with(cx, |input, _| input.selection()), 0..0);
+
+    cx.update(|window, cx| window.blur(cx));
+    cx.simulate_mouse_move(outside, MouseButton::Left, Default::default());
+    assert_eq!(input.read_with(cx, |input, _| input.selection()), 0..0);
+
+    cx.update(|window, cx| window.focus(&input.focus_handle(cx), cx));
+    cx.simulate_mouse_move(
+        outside + point(px(1.), px(0.)),
+        MouseButton::Left,
+        Default::default(),
+    );
+    assert_eq!(input.read_with(cx, |input, _| input.selection()), 0..0);
 }
 
 #[test]

@@ -787,3 +787,52 @@ fn pack_includes_full_exile_leveling_notice_and_hash() {
     let data = DataPack::load(&folder).unwrap();
     assert!(data.meta.files.contains_key("NOTICE-exile-leveling.txt"));
 }
+
+#[test]
+fn invalid_patch_is_rejected_before_touching_paths() {
+    let repo = Repo::new();
+    let scratch = repo.0.join("invalid-patch-check");
+    let build_dir = scratch.join("build");
+    let sentinel = repo.0.join("keep.txt");
+    fs::write(&sentinel, "do not delete").unwrap();
+    fs::create_dir_all(repo.0.join("tools/datapack")).unwrap();
+    fs::write(
+        repo.0.join("tools/datapack/build.toml"),
+        "patch = \"3.29.3.4\"\ntree_tags = []\nexile_leveling_commit = \"test-commit\"\nclient_strings = []\n",
+    )
+    .unwrap();
+
+    for bad_patch in ["../../..", "../escape", "3.29/../../x", "invalid", "3", ""] {
+        let mut cfg = repo.cfg();
+        cfg.patch = bad_patch.into();
+        let err = pack::run(&build_dir, &repo.0, &cfg).unwrap_err();
+        assert!(
+            err.to_string().contains("잘못된 패치 번호"),
+            "{bad_patch:?}: {err}"
+        );
+        assert!(
+            sentinel.exists(),
+            "{bad_patch:?} must not remove repo files"
+        );
+        assert!(!scratch.exists(), "{bad_patch:?} must not create staging");
+        assert!(
+            !repo.0.join("dist").exists(),
+            "{bad_patch:?} must not create dist"
+        );
+
+        let output = Command::new(env!("CARGO_BIN_EXE_datapack-build"))
+            .arg("--repo")
+            .arg(&repo.0)
+            .arg("--build-dir")
+            .arg(&build_dir)
+            .args(["--patch", bad_patch, "tables"])
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{bad_patch:?} must fail in CLI");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("잘못된 패치 번호"),
+            "{bad_patch:?}: {stderr}"
+        );
+    }
+}

@@ -13,6 +13,7 @@ pub enum MouseButton {
 pub enum MouseEvent {
     Wheel {
         up: bool,
+        epoch: u32,
     },
     Button {
         button: MouseButton,
@@ -82,7 +83,7 @@ impl WheelGate {
     }
 
     /// 반환값이 없어도 호출자는 휠 입력을 막는다.
-    pub fn on_wheel(&mut self, up: bool, now: u32) -> Option<MouseEvent> {
+    pub fn on_wheel(&mut self, up: bool, now: u32, epoch: u32) -> Option<MouseEvent> {
         self.last_input = now;
         if self
             .last_sent
@@ -91,7 +92,7 @@ impl WheelGate {
             return None;
         }
         self.last_sent = Some(now);
-        Some(MouseEvent::Wheel { up })
+        Some(MouseEvent::Wheel { up, epoch })
     }
 
     pub fn idle_expired(&self, now: u32) -> bool {

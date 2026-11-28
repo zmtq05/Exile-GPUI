@@ -615,6 +615,42 @@ fn quest_rules_apply_after_join() {
 }
 
 #[test]
+fn quest_rule_skips_only_listed_gems_and_removes_empty_offers() {
+    let ex = Exceptions {
+        quest_rule: vec![rule(
+            "a1q4",
+            &["SkillGemSteelskin", "SkillGemFrostblink", "SkillGemDash"],
+            None,
+            Some(true),
+        )],
+        ..Exceptions::default()
+    };
+    let out = scratch("rules_skip_gems");
+    tables::run(&fixture(), &cfg(), &ex, &out).unwrap();
+    let rewards: QuestRewards = read(out.join("game/quest_rewards.json"));
+
+    let choices = &rewards.offers[&OfferId::from("a1q4")].choices;
+    assert_eq!(choices.len(), 1);
+    assert_eq!(choices[0].gem.as_str(), format!("{GEMS}SkillGemFrostBomb"));
+    assert!(!rewards.offers.contains_key(&OfferId::from("a1q4b")));
+}
+
+#[test]
+fn quest_rule_with_empty_skip_list_removes_all_offers_for_quest() {
+    let ex = Exceptions {
+        quest_rule: vec![rule("a1q4", &[], None, Some(true))],
+        ..Exceptions::default()
+    };
+    let out = scratch("rules_skip_quest");
+    tables::run(&fixture(), &cfg(), &ex, &out).unwrap();
+    let rewards: QuestRewards = read(out.join("game/quest_rewards.json"));
+
+    assert!(!rewards.offers.contains_key(&OfferId::from("a1q4")));
+    assert!(!rewards.offers.contains_key(&OfferId::from("a1q4b")));
+    assert!(rewards.offers.contains_key(&OfferId::from("a2q9b_tencent")));
+}
+
+#[test]
 fn quest_rule_with_unknown_target_offer_fails() {
     let ex = Exceptions {
         quest_rule: vec![rule("a1q4", &["SkillGemSteelskin"], Some("a1q4zz"), None)],

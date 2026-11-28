@@ -13,15 +13,17 @@ pub use wgc::WgcCapturer as Capturer;
 pub const SCREEN_LEVEL: bool = false;
 
 use exile_core::detect::Image;
-use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::Foundation::{E_HANDLE, ERROR_INVALID_WINDOW_HANDLE, HWND, RECT, RO_E_CLOSED};
+use windows::Win32::Graphics::Dxgi::{DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_RESET};
 use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
+use windows::core::HRESULT;
 
 use crate::{Hwnd, PhysicalRect};
 
 #[derive(Debug, thiserror::Error)]
 pub enum CaptureError {
     #[error("캡처 API 오류: {0}")]
-    Api(String),
+    Api(#[source] windows::core::Error),
     #[error("지원하지 않는 캡처 기능: {0}")]
     Unsupported(&'static str),
     #[error("캡처 시간이 초과되었습니다")]
@@ -30,8 +32,19 @@ pub enum CaptureError {
     OutOfClient,
 }
 
+impl CaptureError {
+    pub fn is_device_lost(&self) -> bool {
+        matches!(self, Self::Api(error) if matches!(error.code(), DXGI_ERROR_DEVICE_REMOVED | DXGI_ERROR_DEVICE_RESET))
+    }
+
+    fn is_session_invalid(&self) -> bool {
+        const INVALID_WINDOW: HRESULT = HRESULT::from_win32(ERROR_INVALID_WINDOW_HANDLE.0);
+        matches!(self, Self::Api(error) if matches!(error.code(), RO_E_CLOSED | E_HANDLE | INVALID_WINDOW))
+    }
+}
+
 fn api_error(error: windows::core::Error) -> CaptureError {
-    CaptureError::Api(error.to_string())
+    CaptureError::Api(error)
 }
 
 fn native(hwnd: Hwnd) -> HWND {
@@ -59,4 +72,37 @@ fn empty_image(region: PhysicalRect) -> Option<Image> {
         height: region.height,
         bgra: Vec::new(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::Foundation::E_ACCESSDENIED;
+
+    #[test]
+    fn api_errors_preserve_hresult_and_select_recovery() {
+        for (code, device_lost, session_invalid) in [
+            (DXGI_ERROR_DEVICE_REMOVED, true, false),
+            (DXGI_ERROR_DEVICE_RESET, true, false),
+            (RO_E_CLOSED, false, true),
+            (E_HANDLE, false, true),
+            (
+                HRESULT::from_win32(ERROR_INVALID_WINDOW_HANDLE.0),
+                false,
+                true,
+            ),
+            (E_ACCESSDENIED, false, false),
+        ] {
+            let error = api_error(windows::core::Error::from_hresult(code));
+            assert!(matches!(&error, CaptureError::Api(source) if source.code() == code));
+            assert_eq!(error.is_device_lost(), device_lost);
+            assert_eq!(error.is_session_invalid(), session_invalid);
+        }
+    }
+
+    #[test]
+    fn timeout_keeps_device_and_session() {
+        assert!(!CaptureError::Timeout.is_device_lost());
+        assert!(!CaptureError::Timeout.is_session_invalid());
+    }
 }

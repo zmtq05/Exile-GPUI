@@ -17,7 +17,7 @@ use super::{
     windows::{Attached, cursor_menu_rect},
 };
 use crate::{
-    overlay::{adopt_overlay, close_overlay, open_hidden_overlay},
+    overlay::{adopt_overlay, close_overlay, open_hidden_overlay, place_first_overlay},
     ui::{
         item_menu::{ItemMenuEvent, ItemMenuWindow},
         theme,
@@ -196,12 +196,7 @@ impl OpenItemMenu {
             &mut self.placed,
             rect,
             || hook.item_menu_mouse_prepared(id),
-            || {
-                window::place(self.hwnd, rect);
-                window::flush_deferred();
-                // 배치 실패는 로그에만 남으므로 실제 사각형을 다시 읽는다.
-                window::outer_rect(self.hwnd).filter(|_| current.in_foreground())
-            },
+            || (place_first_overlay(self.hwnd, rect) && current.in_foreground()).then_some(rect),
             || hook.activate_item_menu(id, rect),
             || window::show(self.hwnd),
         )

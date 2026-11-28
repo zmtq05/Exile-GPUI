@@ -31,7 +31,13 @@ pub enum HookEvent {
     Foreground(bool),
     Record(InputRecord),
     Mouse(MouseEvent),
-    ModeEnded(Mode),
+    ModeEnded(EndedMode),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EndedMode {
+    Tree,
+    Wheel { epoch: u32 },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,9 +78,64 @@ pub struct HookStats {
 }
 
 /// 훅 콜백에서 쓰므로 기다리지 않는다. 가득 차면 버리고 `overflow`를 올린다.
-pub fn emit(tx: &async_channel::Sender<HookEvent>, ev: HookEvent, stats: &HookStats) {
+pub fn emit(tx: &async_channel::Sender<HookEvent>, ev: HookEvent, stats: &HookStats) -> bool {
     if tx.try_send(ev).is_err() {
         stats.overflow.fetch_add(1, Ordering::Relaxed);
+        return false;
+    }
+    true
+}
+
+#[derive(Default, PartialEq, Eq)]
+pub(super) enum ForegroundRetry {
+    #[default]
+    None,
+    Lost,
+    Restore,
+}
+
+impl ForegroundRetry {
+    pub(super) fn flush(&mut self, tx: &async_channel::Sender<HookEvent>, game: bool) -> bool {
+        if *self == Self::Lost {
+            if tx.try_send(HookEvent::Foreground(false)).is_err() {
+                return false;
+            }
+            // 빈 자리가 하나씩 생겨도 다음에는 복귀 알림을 보낼 수 있다.
+            *self = Self::Restore;
+        }
+        if *self == Self::Restore {
+            if game && tx.try_send(HookEvent::Foreground(true)).is_err() {
+                return false;
+            }
+            *self = Self::None;
+        }
+        true
+    }
+
+    pub(super) fn emit(
+        &mut self,
+        tx: &async_channel::Sender<HookEvent>,
+        event: HookEvent,
+        stats: &HookStats,
+        game: bool,
+    ) {
+        if *self != Self::None {
+            let flushed = self.flush(tx, game);
+            if matches!(event, HookEvent::Foreground(_)) {
+                return;
+            }
+            if !flushed {
+                stats.overflow.fetch_add(1, Ordering::Relaxed);
+                return;
+            }
+        }
+        if !emit(tx, event, stats) {
+            *self = match event {
+                HookEvent::Foreground(false) => Self::Lost,
+                HookEvent::Foreground(true) => Self::Restore,
+                _ => Self::None,
+            };
+        }
     }
 }
 
@@ -412,6 +473,25 @@ impl Dispatcher {
             .filter_map(|(_, m)| m.deadline())
             .chain(self.omni_machine.deadline())
             .min_by_key(|d| d.wrapping_sub(now) as i32)
+    }
+
+    /// 통과한 키의 뗌이 확인되면 동작을 보내지 않고 소유권과 판정을 정리한다.
+    pub(super) fn reconcile_released_keys(&mut self, mut is_released: impl FnMut(u16) -> bool) {
+        for slot in 0..KEYS {
+            if self.blocked[slot]
+                || (self.latched[slot].is_none() && !self.passed[slot])
+                || !is_released(slot as u16)
+            {
+                continue;
+            }
+            self.passed[slot] = false;
+            if let Some(binding) = self.latched[slot].take()
+                && binding.kind == BindingKind::ShortLong
+                && let Some(machine) = self.machine(binding.action)
+            {
+                machine.reset();
+            }
+        }
     }
 
     /// Cancel timed judgments, not physical key state: modifiers are observed

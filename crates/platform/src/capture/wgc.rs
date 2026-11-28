@@ -1,13 +1,15 @@
-use std::sync::LazyLock;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
 use exile_core::detect::{CaptureMethod, Image};
+use windows::Foundation::TypedEventHandler;
 use windows::Graphics::Capture::{
     Direct3D11CaptureFrame, Direct3D11CaptureFramePool, GraphicsCaptureItem, GraphicsCaptureSession,
 };
 use windows::Graphics::DirectX::{Direct3D11::IDirect3DDevice, DirectXPixelFormat};
 use windows::Graphics::SizeInt32;
-use windows::Win32::Foundation::{HMODULE, POINT, RECT, RPC_E_CHANGED_MODE};
+use windows::Win32::Foundation::{HMODULE, POINT, RECT, RO_E_CLOSED, RPC_E_CHANGED_MODE};
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
@@ -19,7 +21,7 @@ use windows::Win32::System::WinRT::{
     Graphics::Capture::IGraphicsCaptureItemInterop,
     RO_INIT_MULTITHREADED, RoInitialize, RoUninitialize,
 };
-use windows::core::Interface;
+use windows::core::{IInspectable, Interface};
 
 use super::{CaptureError, api_error, client_size, empty_image, native};
 use crate::{Hwnd, PhysicalRect};
@@ -65,6 +67,7 @@ fn initialize() -> Result<(), CaptureError> {
         LazyLock::new(|| unsafe { CoIncrementMTAUsage() }.map(|_| ()));
     MTA.as_ref().map_err(|error| api_error(error.clone()))?;
     // 성공한 초기화만 같은 스레드의 종료 시점에 해제한다.
+    // 초기화 실패도 이 스레드에 캐시되므로 Capturer를 다시 만들어도 복구되지 않는다.
     thread_local! {
         static APARTMENT: Result<Apartment, windows::core::Error> =
             match unsafe { RoInitialize(RO_INIT_MULTITHREADED) } {
@@ -108,8 +111,47 @@ impl Drop for Frame {
     }
 }
 
+struct MappedTexture<'a> {
+    context: &'a ID3D11DeviceContext,
+    texture: &'a ID3D11Texture2D,
+}
+
+impl Drop for MappedTexture<'_> {
+    fn drop(&mut self) {
+        unsafe { self.context.Unmap(self.texture, 0) };
+    }
+}
+
+fn mapped_row_bytes(
+    mapped: &D3D11_MAPPED_SUBRESOURCE,
+    width: u32,
+    height: u32,
+) -> Result<usize, CaptureError> {
+    if mapped.pData.is_null() {
+        return Err(CaptureError::Unsupported("null mapped BGRA data"));
+    }
+    let row_bytes = (width as usize)
+        .checked_mul(4)
+        .ok_or(CaptureError::Unsupported("mapped BGRA row size"))?;
+    let row_pitch = mapped.RowPitch as usize;
+    if row_pitch < row_bytes {
+        return Err(CaptureError::Unsupported("short mapped BGRA row pitch"));
+    }
+    let mapped_len = (height as usize)
+        .saturating_sub(1)
+        .checked_mul(row_pitch)
+        .and_then(|offset| offset.checked_add(row_bytes));
+    if mapped_len.is_none_or(|len| len > isize::MAX as usize) {
+        return Err(CaptureError::Unsupported("mapped BGRA image size"));
+    }
+    Ok(row_bytes)
+}
+
 struct Session {
     hwnd: Hwnd,
+    item: GraphicsCaptureItem,
+    closed_token: i64,
+    closed: Arc<AtomicBool>,
     pool: Direct3D11CaptureFramePool,
     session: GraphicsCaptureSession,
     size: SizeInt32,
@@ -117,8 +159,27 @@ struct Session {
     staging: Option<(ID3D11Texture2D, u32, u32)>,
 }
 
+impl Session {
+    fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::Acquire)
+    }
+
+    fn check_open(&self) -> Result<(), CaptureError> {
+        if self.is_closed() {
+            return Err(api_error(windows::core::Error::from_hresult(RO_E_CLOSED)));
+        }
+        Ok(())
+    }
+
+    fn try_next_frame(&self) -> Result<Option<Frame>, CaptureError> {
+        self.check_open()?;
+        optional_frame(self.pool.TryGetNextFrame()).map(|frame| frame.map(Frame))
+    }
+}
+
 impl Drop for Session {
     fn drop(&mut self) {
+        let _ = self.item.RemoveClosed(self.closed_token);
         let _ = self.session.Close();
         let _ = self.pool.Close();
     }
@@ -180,6 +241,13 @@ impl WgcCapturer {
                 .map_err(api_error)?;
         let item: GraphicsCaptureItem =
             unsafe { interop.CreateForWindow(native(hwnd)) }.map_err(api_error)?;
+        let closed = Arc::new(AtomicBool::new(false));
+        let closed_flag = Arc::clone(&closed);
+        let on_closed = TypedEventHandler::<GraphicsCaptureItem, IInspectable>::new(move |_, _| {
+            closed_flag.store(true, Ordering::Release);
+            Ok(())
+        });
+        let closed_token = item.Closed(&on_closed).map_err(api_error)?;
         let size = item.Size().map_err(api_error)?;
         let pool =
             Direct3D11CaptureFramePool::CreateFreeThreaded(&self.winrt_device, FORMAT, 2, size)
@@ -193,6 +261,9 @@ impl WgcCapturer {
         };
         let session = Session {
             hwnd,
+            item,
+            closed_token,
+            closed,
             pool,
             session,
             size,
@@ -211,6 +282,20 @@ impl WgcCapturer {
     }
 
     pub fn capture(&mut self, hwnd: Hwnd, region: PhysicalRect) -> Result<Image, CaptureError> {
+        if self.session.as_ref().is_some_and(Session::is_closed) {
+            self.session = None;
+        }
+        let result = self.capture_region(hwnd, region);
+        if result
+            .as_ref()
+            .is_err_and(|error| error.is_session_invalid())
+        {
+            self.session = None;
+        }
+        result
+    }
+
+    fn capture_region(&mut self, hwnd: Hwnd, region: PhysicalRect) -> Result<Image, CaptureError> {
         initialize()?;
         client_size(hwnd, region)?;
         if let Some(image) = empty_image(region) {
@@ -226,15 +311,11 @@ impl WgcCapturer {
         let session = self.session.as_mut().unwrap();
         let deadline = Instant::now() + Duration::from_millis(100);
         loop {
-            let frames = std::iter::from_fn(|| {
-                optional_frame(session.pool.TryGetNextFrame())
-                    .transpose()
-                    .map(|frame| frame.map(Frame))
-            });
+            let frames = std::iter::from_fn(|| session.try_next_frame().transpose());
             let frame = select_capture_frame(frames, || {
                 loop {
-                    if let Some(frame) = optional_frame(session.pool.TryGetNextFrame())? {
-                        return Ok(Some(Frame(frame)));
+                    if let Some(frame) = session.try_next_frame()? {
+                        return Ok(Some(frame));
                     }
                     if Instant::now() >= deadline {
                         return Ok(None);
@@ -242,6 +323,7 @@ impl WgcCapturer {
                     std::thread::sleep(Duration::from_millis(1));
                 }
             })?;
+            session.check_open()?;
             if let Some(frame) = frame {
                 let size = frame.0.ContentSize().map_err(api_error)?;
                 if size != session.size {
@@ -367,23 +449,24 @@ impl WgcCapturer {
             self.context
                 .CopySubresourceRegion(staging, 0, 0, 0, 0, source, 0, Some(&area));
         }
-        let row_bytes = width as usize * 4;
-        let mut bgra = Vec::with_capacity(row_bytes * height as usize);
         let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
         unsafe {
             self.context
                 .Map(staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
         }
         .map_err(api_error)?;
+        let _mapping = MappedTexture {
+            context: &self.context,
+            texture: staging,
+        };
+        let row_bytes = mapped_row_bytes(&mapped, width, height)?;
+        let mut bgra = Vec::with_capacity(row_bytes * height as usize);
         for row in 0..height as usize {
             let offset = row * mapped.RowPitch as usize;
             let pixels = unsafe {
                 std::slice::from_raw_parts(mapped.pData.cast::<u8>().add(offset), row_bytes)
             };
             bgra.extend_from_slice(pixels);
-        }
-        unsafe {
-            self.context.Unmap(staging, 0);
         }
         Ok(Image {
             width,
@@ -395,8 +478,35 @@ impl WgcCapturer {
 
 #[cfg(test)]
 mod tests {
-    use super::{CacheUpdate, CaptureError, Image, select_capture_frame, update_cached_frame};
+    use super::{
+        CacheUpdate, CaptureError, D3D11_MAPPED_SUBRESOURCE, Image, mapped_row_bytes,
+        select_capture_frame, update_cached_frame,
+    };
     use std::cell::RefCell;
+
+    #[test]
+    fn mapped_rows_require_data_and_enough_pitch() {
+        let mut mapped = D3D11_MAPPED_SUBRESOURCE {
+            RowPitch: 8,
+            ..Default::default()
+        };
+        assert!(mapped_row_bytes(&mapped, 2, 2).is_err());
+
+        mapped.pData = std::ptr::NonNull::dangling().as_ptr();
+        assert!(mapped_row_bytes(&mapped, 3, 2).is_err());
+        assert_eq!(mapped_row_bytes(&mapped, 2, 2).unwrap(), 8);
+        assert_eq!(mapped_row_bytes(&mapped, 1, 2).unwrap(), 4);
+    }
+
+    #[test]
+    fn mapped_rows_reject_an_unaddressable_image() {
+        let mapped = D3D11_MAPPED_SUBRESOURCE {
+            pData: std::ptr::NonNull::dangling().as_ptr(),
+            RowPitch: u32::MAX,
+            ..Default::default()
+        };
+        assert!(mapped_row_bytes(&mapped, 1, u32::MAX).is_err());
+    }
 
     #[test]
     fn selection_releases_older_frames_before_waiting_and_fallback_after_selection() {

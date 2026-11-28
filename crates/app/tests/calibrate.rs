@@ -321,6 +321,105 @@ mod view {
         assert_eq!(*events.borrow(), ["save", "cancel"]);
     }
 
+    #[test]
+    fn dragging_outside_the_window_updates_and_finishes_the_selection() {
+        let mut app = TestAppContext::single();
+        app.update(|cx| {
+            cx.set_global(Theme {
+                font_family: "Malgun Gothic".into(),
+                font_size: 14,
+            })
+        });
+        let (view, cx) = app.add_window_view(|_, _| CalibrateView::default());
+        view.update_in(cx, |view, _, cx| {
+            view.set_image(
+                Image::new(64, 48, vec![0; 64 * 48 * 4]).unwrap(),
+                &CalibrationTarget {
+                    id: "vendor".into(),
+                    name: "상인".into(),
+                },
+                cx,
+            )
+        });
+        cx.simulate_resize(gpui::size(px(240.), px(160.)));
+        cx.run_until_parked();
+        let scale = cx.update(|window, _| window.scale_factor());
+        let at = |x: f32, y: f32| point(px(x / scale), px(y / scale));
+        let outside = point(px(300.), px(200.));
+        cx.simulate_mouse_down(at(8., 8.), MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_move(at(30., 30.), MouseButton::Left, Modifiers::default());
+        let preview = cx.debug_bounds("calibrate-selection").unwrap();
+        cx.simulate_mouse_move(outside, MouseButton::Left, Modifiers::default());
+        let selected = PhysicalRect {
+            x: 8,
+            y: 8,
+            width: 56,
+            height: 40,
+        };
+        view.read_with(cx, |view, _| {
+            let state = view.state.as_ref().unwrap();
+            assert!(state.drag.is_some());
+            assert_eq!(state.selection(), Some(selected));
+        });
+        let expanded = cx.debug_bounds("calibrate-selection").unwrap();
+        assert_eq!(expanded.origin, preview.origin);
+        assert_eq!(expanded.size, gpui::size(px(56. / scale), px(40. / scale)));
+
+        cx.simulate_mouse_move(point(px(-10.), px(-10.)), None, Modifiers::default());
+        view.read_with(cx, |view, _| {
+            let state = view.state.as_ref().unwrap();
+            assert!(state.drag.is_none());
+            assert_eq!(state.rect, Some(selected));
+        });
+    }
+
+    #[test]
+    fn releasing_outside_the_window_commits_clamped_selection() {
+        let mut app = TestAppContext::single();
+        app.update(|cx| {
+            cx.set_global(Theme {
+                font_family: "Malgun Gothic".into(),
+                font_size: 14,
+            })
+        });
+        let (view, cx) = app.add_window_view(|_, _| CalibrateView::default());
+        view.update_in(cx, |view, _, cx| {
+            view.set_image(
+                Image::new(64, 48, vec![0; 64 * 48 * 4]).unwrap(),
+                &CalibrationTarget {
+                    id: "vendor".into(),
+                    name: "상인".into(),
+                },
+                cx,
+            )
+        });
+        cx.simulate_resize(gpui::size(px(240.), px(160.)));
+        cx.run_until_parked();
+        let scale = cx.update(|window, _| window.scale_factor());
+        let at = |x: f32, y: f32| point(px(x / scale), px(y / scale));
+        cx.simulate_mouse_down(at(8., 8.), MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_move(at(30., 30.), MouseButton::Left, Modifiers::default());
+        // 마지막 이동 좌표와 다른 창 밖 좌표에서 버튼을 뗀다.
+        cx.simulate_mouse_up(
+            point(px(300.), px(200.)),
+            MouseButton::Left,
+            Modifiers::default(),
+        );
+        view.read_with(cx, |view, _| {
+            let state = view.state.as_ref().unwrap();
+            assert!(state.drag.is_none());
+            assert_eq!(
+                state.rect,
+                Some(PhysicalRect {
+                    x: 8,
+                    y: 8,
+                    width: 56,
+                    height: 40,
+                })
+            );
+        });
+    }
+
     fn mask(index: usize) -> &'static str {
         Box::leak(format!("calibrate-mask-{index}").into_boxed_str())
     }

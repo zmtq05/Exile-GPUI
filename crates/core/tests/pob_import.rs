@@ -352,6 +352,60 @@ fn assert_xml_error(input: &[u8]) -> PobError {
     error
 }
 
+fn assert_xml_limit_at_second_line(input: &str, message: &str) {
+    assert_eq!(
+        assert_xml_error(input.as_bytes()),
+        PobError::Xml {
+            line: 2,
+            column: 1,
+            message: message.into()
+        }
+    );
+}
+
+#[test]
+fn xml_depth_includes_root_and_ignored_start_and_empty_elements() {
+    let at_depth = |nested: usize, leaf: &str| {
+        document(&format!(
+            "<Skills><SkillSet id='1'/></Skills><Notes>{}\n{leaf}{}</Notes>",
+            "<Ignored>".repeat(nested),
+            "</Ignored>".repeat(nested),
+        ))
+    };
+    for leaf in ["<Leaf/>", "<Leaf></Leaf>"] {
+        assert!(xml::parse_xml(at_depth(61, leaf).as_bytes(), &pack()).is_ok());
+        assert_xml_limit_at_second_line(&at_depth(62, leaf), "XML nesting limit exceeded");
+    }
+}
+
+#[test]
+fn xml_element_limit_includes_empty_elements_in_ignored_subtrees() {
+    let leaves = "<Ignored/>".repeat(65_536 - 5);
+    let at_count = |extra: &str| {
+        document(&format!(
+            "<Skills><SkillSet id='1'/></Skills><Items>{leaves}\n{extra}</Items>"
+        ))
+    };
+    assert!(xml::parse_xml(at_count("").as_bytes(), &pack()).is_ok());
+    assert_xml_limit_at_second_line(&at_count("<Ignored/>"), "XML element limit exceeded");
+}
+
+#[test]
+fn xml_gem_limit_counts_retained_gems_across_sets() {
+    let gems = "<Gem nameSpec='Fireball'/>".repeat(2_048);
+    let body = |extra: &str| {
+        format!(
+            "<Skills><SkillSet id='1'><Skill>{gems}</Skill></SkillSet>\
+            <SkillSet id='2'><Skill>{gems}\n{extra}</Skill></SkillSet></Skills><Import><Gem/></Import>"
+        )
+    };
+    let pob = parsed(&body(""));
+    for set in &pob.skill_sets {
+        assert_eq!(set.groups[0].gems.len(), 2_048);
+    }
+    assert_xml_limit_at_second_line(&document(&body("<Gem/>")), "Gem limit exceeded");
+}
+
 #[test]
 fn fixed_build_has_nine_sets_and_nine_specs() {
     let pob = xml::parse_xml(&fixture("fixed_build.xml"), &pack()).unwrap();
@@ -532,6 +586,40 @@ fn unknown_gems_warn_without_aborting() {
     assert_eq!(
         gems[1].gem,
         Some(GemId::from("Metadata/Items/Gems/SkillGemFireball"))
+    );
+}
+
+#[test]
+fn repeated_name_specs_preserve_resolution_and_warning_order() {
+    let pob = parsed(concat!(
+        "<Skills><SkillSet id='1'><Skill>",
+        "<Gem nameSpec='Fireball'/><Gem nameSpec='Unknown A'/><Gem nameSpec='Momentum'/>",
+        "</Skill><Skill>",
+        "<Gem nameSpec='Unknown B'/><Gem nameSpec='Fire&#98;all'/><Gem nameSpec='Unknown A'/>",
+        "<Gem nameSpec='Momentum'/><Gem nameSpec='Unknown B'/></Skill></SkillSet></Skills>"
+    ));
+    let resolved: Vec<_> = pob.skill_sets[0]
+        .groups
+        .iter()
+        .flat_map(|group| &group.gems)
+        .map(|gem| gem.gem.as_ref().map(GemId::as_str))
+        .collect();
+    let fireball = Some("Metadata/Items/Gems/SkillGemFireball");
+    let momentum = Some("Metadata/Items/Gems/SupportGemOnslaught");
+    assert_eq!(
+        resolved,
+        [
+            fireball, None, momentum, None, fireball, None, momentum, None
+        ]
+    );
+    let warnings: Vec<_> = pob
+        .warnings
+        .iter()
+        .map(|warning| warning.name_spec.as_str())
+        .collect();
+    assert_eq!(
+        warnings,
+        ["Unknown A", "Unknown B", "Unknown A", "Unknown B"]
     );
 }
 
