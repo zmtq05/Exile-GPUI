@@ -1,0 +1,11 @@
+mod calibration_store;
+mod capture_worker;
+mod cli;
+mod hotkey_record;
+mod logging;
+mod pending_settings;
+mod pobbin;
+mod save_queue;
+mod session;
+mod slots;
+mod watch;

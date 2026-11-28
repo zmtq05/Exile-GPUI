@@ -231,15 +231,19 @@ fn duplicates<K: Ord + std::fmt::Debug>(
 }
 
 fn is_date(s: &str) -> bool {
-    let b = s.as_bytes();
-    if b.len() != 10 || b[4] != b'-' || b[7] != b'-' {
-        return false;
+    const FORMAT: &str = "%Y-%m-%d";
+    jiff::civil::Date::strptime(FORMAT, s)
+        .is_ok_and(|date| date.year() >= 0 && date.strftime(FORMAT).to_string() == s)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_date;
+
+    #[test]
+    fn exception_date_must_exist_in_calendar() {
+        assert!(!is_date("2026-02-31"));
+        assert!(is_date("2026-02-28"));
+        assert!(is_date("2024-02-29"));
     }
-    let digits = |r: std::ops::Range<usize>| b[r].iter().all(u8::is_ascii_digit);
-    if !(digits(0..4) && digits(5..7) && digits(8..10)) {
-        return false;
-    }
-    let month: u32 = s[5..7].parse().unwrap_or(0);
-    let day: u32 = s[8..10].parse().unwrap_or(0);
-    (1..=12).contains(&month) && (1..=31).contains(&day)
 }

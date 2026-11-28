@@ -1,0 +1,956 @@
+use exile_core::input::bindings::{BindingError, ResolvedKey};
+use exile_core::settings::*;
+use exile_core::*;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+
+#[test]
+fn hotkey_plain_and_case_insensitive() {
+    assert_eq!(Hotkey::parse("F4").unwrap().key, KeyName::F(4));
+    let h = Hotkey::parse("ctrl+shift+q").unwrap();
+    assert_eq!(h.modifiers.0, Modifiers::CTRL | Modifiers::SHIFT);
+    assert_eq!(h.key, KeyName::Letter(b'Q'));
+    assert_eq!(Hotkey::parse("capslock").unwrap().key, KeyName::CapsLock);
+}
+
+#[test]
+fn hotkey_errors() {
+    assert!(matches!(
+        Hotkey::parse("F25"),
+        Err(HotkeyError::UnknownName(_))
+    ));
+    assert!(matches!(
+        Hotkey::parse("Ctrl+Ctrl+Q"),
+        Err(HotkeyError::DuplicateModifier(_))
+    ));
+    assert!(matches!(
+        Hotkey::parse("Ctrl"),
+        Err(HotkeyError::ModifierOnly)
+    ));
+    assert!(matches!(
+        Hotkey::parse("Q+W"),
+        Err(HotkeyError::MultipleKeys)
+    ));
+    assert!(matches!(Hotkey::parse("Ctrl+"), Err(HotkeyError::Empty)));
+    assert!(matches!(Hotkey::parse(""), Err(HotkeyError::Empty)));
+}
+
+#[test]
+fn default_text_equals_default_struct() {
+    assert_eq!(
+        Settings::parse(Path::new("settings.toml"), DEFAULT_SETTINGS_TOML).unwrap(),
+        Settings::default()
+    );
+}
+
+#[test]
+fn bad_hotkey_reports_line() {
+    let text = "[hotkeys]\nguide_prev = \"F3\"\nguide_next = \"F99\"\n";
+    let d = Settings::parse(Path::new("settings.toml"), text).unwrap_err();
+    assert_eq!((d.line, d.kind), (3, DiagnosticKind::Parse));
+}
+
+#[test]
+fn unknown_field_is_error() {
+    assert!(Settings::parse(Path::new("s.toml"), "[timing]\nlong_pres_ms = 900\n").is_err());
+}
+
+fn timing_error(line_text: &str) -> Diagnostic {
+    let text = format!("[timing]\ncopy_wait_ms = 100\n{line_text}\n");
+    Settings::parse(Path::new("settings.toml"), &text).unwrap_err()
+}
+
+#[test]
+fn long_press_zero_is_rejected_at_its_line() {
+    let d = timing_error("long_press_ms = 0");
+    assert_eq!((d.line, d.kind), (3, DiagnosticKind::Parse));
+}
+
+#[test]
+fn long_press_above_limit_is_rejected_at_its_line() {
+    let d = timing_error("long_press_ms = 60001");
+    assert_eq!((d.line, d.kind), (3, DiagnosticKind::Parse));
+}
+
+#[test]
+fn omni_long_press_u32_max_is_rejected() {
+    let d = timing_error("omni_long_press_ms = 4294967295");
+    assert_eq!((d.line, d.kind), (3, DiagnosticKind::Parse));
+}
+
+#[test]
+fn long_press_upper_bound_is_accepted() {
+    let s = Settings::parse(
+        Path::new("settings.toml"),
+        "[timing]\nlong_press_ms = 60000\nomni_long_press_ms = 1\n",
+    )
+    .unwrap();
+    assert_eq!(
+        (s.timing.long_press_ms, s.timing.omni_long_press_ms),
+        (60000, 1)
+    );
+}
+
+#[test]
+fn copy_wait_ms_out_of_range_is_parse_error_with_line() {
+    for (section, assignment) in [
+        ("timing", "copy_wait_ms = 5000"),
+        ("timing", "paste_delay_ms = 2001"),
+        ("timing", "wheel_throttle_ms = 5001"),
+        ("progress", "lookahead_steps = 21"),
+        ("capture", "tolerance = 256"),
+    ] {
+        let text = format!("[{section}]\n{assignment}\n");
+        let d = Settings::parse(Path::new("settings.toml"), &text).unwrap_err();
+        assert_eq!((d.line, d.kind), (2, DiagnosticKind::Parse), "{assignment}");
+    }
+}
+
+#[test]
+fn general_numeric_bounds_are_inclusive() {
+    for (copy, paste, wheel, steps, tolerance) in [(0, 0, 0, 0, 0), (2000, 2000, 5000, 20, 255)] {
+        let text = format!(
+            "[timing]\ncopy_wait_ms = {copy}\npaste_delay_ms = {paste}\nwheel_throttle_ms = {wheel}\n\
+             [progress]\nlookahead_steps = {steps}\n[capture]\ntolerance = {tolerance}\n"
+        );
+        let settings = Settings::parse(Path::new("settings.toml"), &text).unwrap();
+        assert_eq!(
+            (
+                settings.timing.copy_wait_ms,
+                settings.timing.paste_delay_ms,
+                settings.timing.wheel_throttle_ms,
+                settings.progress.lookahead_steps,
+                settings.capture.tolerance,
+            ),
+            (copy, paste, wheel, steps, tolerance)
+        );
+    }
+}
+
+#[test]
+fn universal_empty_string_is_none() {
+    let s = Settings::parse(Path::new("settings.toml"), "[hotkeys]\nuniversal = \"\"\n").unwrap();
+    assert_eq!(s.hotkeys.universal, None);
+}
+
+#[test]
+fn universal_parses_f2() {
+    let s = Settings::parse(
+        Path::new("settings.toml"),
+        "[hotkeys]\nuniversal = \"F2\"\n",
+    )
+    .unwrap();
+    assert_eq!(
+        s.hotkeys.universal,
+        Some(Hotkey {
+            modifiers: Modifiers(0),
+            key: KeyName::F(2)
+        })
+    );
+}
+
+#[test]
+fn missing_universal_is_none() {
+    let s = Settings::parse(
+        Path::new("settings.toml"),
+        "[hotkeys]\nomni = \"CapsLock\"\n",
+    )
+    .unwrap();
+    assert_eq!(s.hotkeys.universal, None);
+}
+
+#[test]
+fn invalid_universal_reports_line() {
+    let d = Settings::parse(
+        Path::new("settings.toml"),
+        "[hotkeys]\nuniversal = \"F99\"\n",
+    )
+    .unwrap_err();
+    assert_eq!((d.line, d.kind), (2, DiagnosticKind::Parse));
+}
+
+#[test]
+fn missing_ui_fields_use_physical_font_defaults() {
+    let path = Path::new("settings.toml");
+    let legacy_text = "[debug]\npanel = true\n";
+    let settings = Settings::parse(path, legacy_text).unwrap();
+    assert_eq!(
+        settings.ui,
+        Ui {
+            font_family: "Spoqa Han Sans Neo".into(),
+            font_size: 14,
+            guide_fade: false,
+            guide_fade_seconds: 5,
+        }
+    );
+    let settings = Settings::parse(path, "[ui]\nfont_family = 'Malgun Gothic'\n").unwrap();
+    assert_eq!(settings.ui.font_family, "Malgun Gothic");
+    assert_eq!(settings.ui.font_size, 14);
+    assert!(!settings.ui.guide_fade);
+    assert_eq!(settings.ui.guide_fade_seconds, 5);
+}
+
+#[test]
+fn font_size_bounds_are_inclusive() {
+    let path = Path::new("settings.toml");
+    for size in [8, 48] {
+        let text = format!("[ui]\nfont_size = {size}\n");
+        assert_eq!(Settings::parse(path, &text).unwrap().ui.font_size, size);
+    }
+    for size in [7, 49] {
+        let text = format!("[ui]\nfont_size = {size}\n");
+        let err = Settings::parse(path, &text).unwrap_err();
+        assert_eq!((err.line, err.kind), (2, DiagnosticKind::Parse));
+    }
+}
+
+#[test]
+fn guide_fade_seconds_bounds_are_inclusive() {
+    let path = Path::new("settings.toml");
+    for seconds in [1, 60] {
+        let text = format!("[ui]\nguide_fade = true\nguide_fade_seconds = {seconds}\n");
+        let ui = Settings::parse(path, &text).unwrap().ui;
+        assert!(ui.guide_fade);
+        assert_eq!(ui.guide_fade_seconds, seconds);
+    }
+    for seconds in [0, 61] {
+        let text = format!("[ui]\nguide_fade_seconds = {seconds}\n");
+        let err = Settings::parse(path, &text).unwrap_err();
+        assert_eq!((err.line, err.kind), (2, DiagnosticKind::Parse));
+    }
+}
+
+struct TestDir(tempfile::TempDir);
+
+impl TestDir {
+    fn new() -> Self {
+        Self(tempfile::tempdir().unwrap())
+    }
+
+    fn file(&self) -> PathBuf {
+        self.0.path().join("settings.toml")
+    }
+}
+
+fn custom_ui() -> Ui {
+    Ui {
+        font_family: "Malgun Gothic".into(),
+        font_size: 21,
+        guide_fade: true,
+        guide_fade_seconds: 12,
+    }
+}
+
+#[test]
+fn save_ui_preserves_comments_order_and_other_settings() {
+    let dir = TestDir::new();
+    let file = dir.file();
+    let before = r#"# 사용자 설정
+[debug] # 진단 설정
+panel = true
+
+[ui] # 화면 설정
+  font_size  =  17 # 물리 px
+# 글꼴 주석
+font_family = "Original" # 글꼴 이름
+guide_fade = false # 자동 숨김
+guide_fade_seconds = 5 # 표시 시간
+
+[hotkeys]
+omni = "`" # 변경하지 않음
+# 마지막 주석
+"#;
+    fs::write(&file, before).unwrap();
+    let ui = custom_ui();
+    save_ui(&file, &ui).unwrap();
+    let saved = fs::read_to_string(&file).unwrap();
+    assert_eq!(
+        saved,
+        before
+            .replace("=  17", "=  21")
+            .replace("\"Original\"", "\"Malgun Gothic\"")
+            .replace("guide_fade = false", "guide_fade = true")
+            .replace("guide_fade_seconds = 5", "guide_fade_seconds = 12")
+    );
+    let parsed = Settings::parse(&file, &saved).unwrap();
+    assert_eq!(parsed.ui, ui);
+    assert!(parsed.debug.panel);
+}
+
+#[test]
+fn save_ui_adds_missing_section_without_replacing_legacy_settings() {
+    let dir = TestDir::new();
+    let file = dir.file();
+    let before = "# 사용자 설정\n[debug]\npanel = true # 표시\n";
+    fs::write(&file, before).unwrap();
+    let ui = custom_ui();
+    save_ui(&file, &ui).unwrap();
+    let saved = fs::read_to_string(&file).unwrap();
+    assert!(saved.starts_with(before));
+    let parsed = Settings::parse(&file, &saved).unwrap();
+    assert_eq!(parsed.ui, ui);
+    assert!(parsed.debug.panel);
+}
+
+#[test]
+fn save_ui_creates_full_default_file_with_selected_font() {
+    let dir = TestDir::new();
+    let file = dir.file();
+    let ui = custom_ui();
+    save_ui(&file, &ui).unwrap();
+    let saved = fs::read_to_string(&file).unwrap();
+    assert_eq!(
+        saved,
+        DEFAULT_SETTINGS_TOML
+            .replace(
+                "font_family = \"Spoqa Han Sans Neo\"",
+                "font_family = \"Malgun Gothic\""
+            )
+            .replace("font_size = 14", "font_size = 21")
+            .replace("guide_fade = false", "guide_fade = true")
+            .replace("guide_fade_seconds = 5", "guide_fade_seconds = 12")
+    );
+    assert_eq!(
+        Settings::parse(&file, &saved).unwrap(),
+        Settings {
+            ui,
+            ..Settings::default()
+        }
+    );
+}
+
+#[test]
+fn save_ui_leaves_unreadable_or_unparseable_file_untouched() {
+    let dir = TestDir::new();
+    let file = dir.file();
+    for before in [
+        &b"# invalid UTF-8: \xFF\n"[..],
+        b"[ui\nfont_size = 17\n",
+        b"ui = 17\n",
+    ] {
+        fs::write(&file, before).unwrap();
+        assert!(save_ui(&file, &custom_ui()).is_err());
+        assert_eq!(fs::read(&file).unwrap(), before);
+    }
+}
+
+#[test]
+fn save_ui_preserves_crlf_and_every_byte_outside_the_four_values() {
+    let dir = TestDir::new();
+    let file = dir.file();
+    let before = concat!(
+        "# 사용자 설정\r\n",
+        "[ui] # 화면\r\n",
+        "font_family  = \"Original\" # 글꼴\r\n",
+        "# 물리 px\r\n",
+        "font_size = 17 # 크기\r\n",
+        "guide_fade = false # 자동 숨김\r\n",
+        "guide_fade_seconds = 5 # 표시 시간\r\n",
+        "\r\n",
+        "[debug]\r\n",
+        "panel = true # 표시\r\n",
+    );
+    for before in [before, before.trim_end_matches("\r\n")] {
+        fs::write(&file, before).unwrap();
+        save_ui(&file, &custom_ui()).unwrap();
+        let expected = before
+            .replace("\"Original\"", "\"Malgun Gothic\"")
+            .replace("= 17", "= 21")
+            .replace("guide_fade = false", "guide_fade = true")
+            .replace("guide_fade_seconds = 5", "guide_fade_seconds = 12");
+        assert_eq!(fs::read(&file).unwrap(), expected.as_bytes());
+    }
+}
+
+#[test]
+fn save_ui_replaces_only_the_four_values_with_mixed_line_endings() {
+    let dir = TestDir::new();
+    let file = dir.file();
+    let before = concat!(
+        "[ui] # 화면\r\n",
+        "font_size  = 8 # 크기\r\n",
+        "# 글꼴\r\n",
+        "font_family = 'Original'\r\n",
+        "guide_fade = false\r\n",
+        "guide_fade_seconds = 5\r\n",
+        "\r\n",
+        "[debug] # 진단\n",
+        "panel = true # 표시\n",
+        "# 파일 끝",
+    );
+    fs::write(&file, before).unwrap();
+    save_ui(&file, &custom_ui()).unwrap();
+    let expected = before
+        .replace("= 8", "= 21")
+        .replace("'Original'", "\"Malgun Gothic\"")
+        .replace("guide_fade = false", "guide_fade = true")
+        .replace("guide_fade_seconds = 5", "guide_fade_seconds = 12");
+    assert_eq!(fs::read(&file).unwrap(), expected.as_bytes());
+}
+
+#[test]
+fn save_ui_inserts_only_missing_entries_and_uses_the_adjacent_line_ending() {
+    let dir = TestDir::new();
+    let file = dir.file();
+    let ui = custom_ui();
+    for (before, expected) in [
+        (
+            "[ui] # 화면\r\n[debug]\npanel = true\n",
+            concat!(
+                "[ui] # 화면\r\nfont_family = \"Malgun Gothic\"\r\nfont_size = 21\r\n",
+                "guide_fade = true\r\nguide_fade_seconds = 12\r\n[debug]\npanel = true\n",
+            ),
+        ),
+        (
+            "[ui]\nfont_family = 'Original' # 글꼴\r\n[debug]\npanel = true\n",
+            concat!(
+                "[ui]\nfont_family = \"Malgun Gothic\" # 글꼴\r\nfont_size = 21\r\n",
+                "guide_fade = true\r\nguide_fade_seconds = 12\r\n[debug]\npanel = true\n",
+            ),
+        ),
+        (
+            "[debug]\npanel = true\r\n",
+            concat!(
+                "[debug]\npanel = true\r\n[ui]\r\nfont_family = \"Malgun Gothic\"\r\nfont_size = 21\r\n",
+                "guide_fade = true\r\nguide_fade_seconds = 12\r\n",
+            ),
+        ),
+        (
+            "ui.font_size = 17 # 크기\r\n[debug]\npanel = true\n",
+            concat!(
+                "ui.font_size = 21 # 크기\r\nui.font_family = \"Malgun Gothic\"\r\n",
+                "ui.guide_fade = true\r\nui.guide_fade_seconds = 12\r\n[debug]\npanel = true\n",
+            ),
+        ),
+        (
+            "ui = { font_size = 17 } # 화면\r\n[debug]\npanel = true\n",
+            concat!(
+                "ui = { font_size = 21, font_family = \"Malgun Gothic\", ",
+                "guide_fade = true, guide_fade_seconds = 12 } # 화면\r\n[debug]\npanel = true\n",
+            ),
+        ),
+        (
+            "ui = {} # 화면\r\n[debug]\npanel = true\n",
+            concat!(
+                "ui = {font_family = \"Malgun Gothic\", font_size = 21, ",
+                "guide_fade = true, guide_fade_seconds = 12} # 화면\r\n[debug]\npanel = true\n",
+            ),
+        ),
+    ] {
+        fs::write(&file, before).unwrap();
+        save_ui(&file, &ui).unwrap();
+        let saved = fs::read_to_string(&file).unwrap();
+        assert_eq!(saved, expected);
+        assert_eq!(Settings::parse(&file, &saved).unwrap().ui, ui);
+    }
+}
+
+#[test]
+fn save_ui_leaves_settings_with_invalid_hotkey_untouched() {
+    let dir = TestDir::new();
+    let file = dir.file();
+    let before = b"[hotkeys]\nomni = 'F99'\n";
+    fs::write(&file, before).unwrap();
+    assert!(save_ui(&file, &custom_ui()).is_err());
+    assert_eq!(fs::read(&file).unwrap(), before);
+}
+
+#[test]
+fn save_ui_rejects_invalid_font_size_without_creating_or_replacing_settings() {
+    let dir = TestDir::new();
+    let existing = dir.file();
+    let missing = dir.0.path().join("missing.toml");
+    let before = b"[ui]\nfont_size = 14\n";
+    fs::write(&existing, before).unwrap();
+    for font_size in [7, 49] {
+        let ui = Ui {
+            font_size,
+            ..custom_ui()
+        };
+        assert!(save_ui(&existing, &ui).is_err(), "font size {font_size}");
+        assert_eq!(fs::read(&existing).unwrap(), before);
+        assert!(save_ui(&missing, &ui).is_err(), "font size {font_size}");
+        assert!(!missing.try_exists().unwrap());
+    }
+}
+
+#[test]
+fn save_ui_rejects_invalid_guide_fade_seconds_without_replacing_settings() {
+    let dir = TestDir::new();
+    let file = dir.file();
+    let before = b"[ui]\nguide_fade = false\n";
+    fs::write(&file, before).unwrap();
+    for guide_fade_seconds in [0, 61] {
+        let ui = Ui {
+            guide_fade_seconds,
+            ..custom_ui()
+        };
+        assert!(matches!(
+            save_ui(&file, &ui),
+            Err(SettingsSaveError::InvalidGuideFadeSeconds(seconds)) if seconds == guide_fade_seconds
+        ));
+        assert_eq!(fs::read(&file).unwrap(), before);
+    }
+}
+
+#[test]
+fn backtick_parses_in_any_hotkey_and_uses_keycap_label() {
+    let settings = Settings::parse(
+        Path::new("settings.toml"),
+        "[hotkeys]\nomni = \"`\"\nguide_prev = \"Ctrl+`\"\n",
+    )
+    .unwrap();
+    assert_eq!(settings.hotkeys.omni.key, KeyName::Backtick);
+    assert_eq!(settings.hotkeys.guide_prev.key, KeyName::Backtick);
+    assert_eq!(settings.hotkeys.omni.label(), "`");
+    assert_eq!(settings.hotkeys.guide_prev.label(), "Ctrl+`");
+    for (text, label) in [
+        ("ctrl+f2", "Ctrl+F2"),
+        ("capslock", "CapsLock"),
+        ("win+alt+shift+ctrl+q", "Ctrl+Shift+Alt+Win+Q"),
+        ("alt+0", "Alt+0"),
+    ] {
+        assert_eq!(Hotkey::parse(text).unwrap().label(), label);
+    }
+}
+
+#[test]
+fn window_toggle_keys_are_optional_independently() {
+    let path = Path::new("settings.toml");
+    let toggles = |h: Hotkeys| {
+        [
+            h.toggle_guide,
+            h.toggle_guide_select,
+            h.toggle_settings,
+            h.toggle_debug,
+        ]
+    };
+    for text in [
+        "",
+        DEFAULT_SETTINGS_TOML,
+        "[hotkeys]\ntoggle_guide = ''\ntoggle_guide_select = ''\ntoggle_settings = ''\ntoggle_debug = ''\n",
+    ] {
+        let settings = Settings::parse(path, text).unwrap();
+        assert_eq!(settings.hotkeys.omni.key, KeyName::CapsLock);
+        assert_eq!(toggles(settings.hotkeys), [None; 4]);
+    }
+    let mixed = Settings::parse(
+        path,
+        "[hotkeys]\ntoggle_guide = ''\ntoggle_guide_select = 'Ctrl+F2'\ntoggle_settings = ''\ntoggle_debug = 'Shift+F8'\n",
+    )
+    .unwrap();
+    assert_eq!(
+        toggles(mixed.hotkeys),
+        [
+            None,
+            Some(Hotkey {
+                modifiers: Modifiers(Modifiers::CTRL),
+                key: KeyName::F(2),
+            }),
+            None,
+            Some(Hotkey {
+                modifiers: Modifiers(Modifiers::SHIFT),
+                key: KeyName::F(8),
+            }),
+        ]
+    );
+}
+
+// The fixed tree bindings in build_tables use scan codes, not virtual keys.
+fn resolve(hotkey: &Hotkey) -> Result<ResolvedKey, String> {
+    let scan = match hotkey.key {
+        KeyName::Letter(b'Q') => 0x10,
+        KeyName::Letter(b'W') => 0x11,
+        KeyName::Letter(b'E') => 0x12,
+        KeyName::Letter(c) => 0x80 + u16::from(c - b'A'),
+        KeyName::Digit(d @ 1..=4) => u16::from(d) + 1,
+        KeyName::Digit(d) => 0xA0 + u16::from(d),
+        KeyName::F(n) => 0xB0 + u16::from(n),
+        KeyName::Esc => 0x01,
+        KeyName::CapsLock => 0x3A,
+        KeyName::Tab => 0x0F,
+        KeyName::Space => 0x39,
+        KeyName::Enter => 0x1C,
+        KeyName::Backtick => 0x29,
+    };
+    Ok(ResolvedKey {
+        vk: scan,
+        scan,
+        extended: false,
+        modifiers: hotkey.modifiers.0,
+    })
+}
+
+#[test]
+fn changed_edits_lists_only_differences_in_order() {
+    let base = Settings::default();
+    let mut pending = base.clone();
+    pending.hotkeys.omni = Hotkey::parse("ctrl+q").unwrap();
+    pending.hotkeys.toggle_debug = Some(Hotkey::parse("F9").unwrap());
+    let edits = changed_edits(&base, &pending);
+    assert_eq!(
+        edits
+            .iter()
+            .map(|e| (e.section, e.key, e.value.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            ("hotkeys", "omni", Some("Ctrl+Q")),
+            ("hotkeys", "toggle_debug", Some("F9"))
+        ]
+    );
+}
+
+fn edit(
+    section: &'static str,
+    key: &'static str,
+    value: impl Into<toml_edit::Value>,
+) -> SettingEdit {
+    SettingEdit {
+        section,
+        key,
+        value: value.into(),
+    }
+}
+
+#[test]
+fn save_edits_preserves_comments_crlf_and_other_values() {
+    let dir = TestDir::new();
+    let file = dir.file();
+    let before = DEFAULT_SETTINGS_TOML.replace('\n', "\r\n");
+    fs::write(&file, &before).unwrap();
+    let saved = save_edits(&file, &[edit("timing", "copy_wait_ms", 50)]).unwrap();
+    assert_eq!(saved.timing.copy_wait_ms, 50);
+    assert_eq!(
+        fs::read(&file).unwrap(),
+        before
+            .replace("copy_wait_ms = 100", "copy_wait_ms = 50")
+            .as_bytes()
+    );
+}
+
+#[test]
+fn save_edits_inline_and_dotted_tables() {
+    let dir = TestDir::new();
+    let file = dir.file();
+    let before = "hotkeys = { omni = \"F2\" }\r\ntiming.copy_wait_ms = 50 # 보존\r\n";
+    fs::write(&file, before).unwrap();
+    let saved = save_edits(
+        &file,
+        &[
+            edit("hotkeys", "omni", "F7"),
+            edit("timing", "copy_wait_ms", 70),
+            edit("hotkeys", "universal", "F6"),
+        ],
+    )
+    .unwrap();
+    assert_eq!(saved.hotkeys.omni, Hotkey::parse("F7").unwrap());
+    assert_eq!(saved.hotkeys.universal, Some(Hotkey::parse("F6").unwrap()));
+    assert_eq!(saved.timing.copy_wait_ms, 70);
+    assert_eq!(
+        fs::read_to_string(&file).unwrap(),
+        "hotkeys = { omni = \"F7\", universal = \"F6\" }\r\ntiming.copy_wait_ms = 70 # 보존\r\n"
+    );
+}
+
+#[test]
+fn save_edits_creates_missing_section() {
+    let dir = TestDir::new();
+    let file = dir.file();
+    let before = "# 보존\r\n[timing]\r\ncopy_wait_ms = 50 # 주석\r\n";
+    fs::write(&file, before).unwrap();
+    let saved = save_edits(&file, &[edit("debug", "panel", true)]).unwrap();
+    assert!(saved.debug.panel);
+    assert_eq!(
+        fs::read_to_string(&file).unwrap(),
+        format!("{before}[debug]\r\npanel = true\r\n")
+    );
+}
+
+#[test]
+fn save_edits_refuses_unparsable_file() {
+    let dir = TestDir::new();
+    let file = dir.file();
+    let before = "[timing]\ncopy_wait_ms = \"x\"\n";
+    fs::write(&file, before).unwrap();
+    let err = save_edits(&file, &[edit("timing", "copy_wait_ms", 50)]).unwrap_err();
+    assert!(matches!(&err, SettingsSaveError::InvalidSettings(d) if d.line == 2));
+    assert!(
+        err.to_string()
+            .starts_with("설정 파일을 해석하지 못했습니다 (2행 ")
+    );
+    assert_eq!(fs::read_to_string(&file).unwrap(), before);
+}
+
+#[test]
+fn save_settings_rejects_conflict_from_external_edit() {
+    let dir = TestDir::new();
+    let file = dir.file();
+    let before = "[hotkeys]\nguide_next = \"F5\"\n";
+    fs::write(&file, before).unwrap();
+    let base = Settings::default();
+    let mut pending = base.clone();
+    pending.hotkeys.guide_prev = Hotkey::parse("F5").unwrap();
+    assert!(validate(&pending, None, resolve).is_empty());
+    assert!(matches!(
+        save_settings(&file, &base, &pending, resolve),
+        Err(SettingsSaveError::Binding(BindingError::Conflict {
+            first: "guide_prev",
+            second: "guide_next",
+        }))
+    ));
+    assert_eq!(fs::read_to_string(&file).unwrap(), before);
+}
+
+#[test]
+fn save_settings_rejects_changed_key_that_does_not_round_trip() {
+    let dir = TestDir::new();
+    let file = dir.file();
+    let before = "[hotkeys]\nomni = \"F2\"\n";
+    fs::write(&file, before).unwrap();
+    let base = Settings::default();
+    let mut pending = base.clone();
+    // A manually constructed lowercase letter parses back as uppercase.
+    pending.hotkeys.omni.key = KeyName::Letter(b'q');
+    assert!(matches!(
+        save_settings(&file, &base, &pending, resolve),
+        Err(SettingsSaveError::Mismatch)
+    ));
+    assert_eq!(fs::read_to_string(&file).unwrap(), before);
+}
+
+#[test]
+fn save_settings_merges_only_changed_keys_with_external_edits() {
+    let dir = TestDir::new();
+    let file = dir.file();
+    let before = concat!(
+        "hotkeys = { toggle_debug = 'F9', guide_next = 'F10' } # 보존\r\n",
+        "timing.copy_wait_ms = 150 # 외부 편집",
+    );
+    fs::write(&file, before).unwrap();
+    let mut base = Settings::default();
+    base.hotkeys.toggle_debug = Some(Hotkey::parse("F8").unwrap());
+    let mut pending = base.clone();
+    pending.paths.game_exe_names = vec!["게임.exe".into(), "Other.exe".into()];
+    pending.hotkeys.toggle_debug = None;
+    pending.timing.paste_delay_ms = 150;
+    pending.debug.panel = true;
+    save_settings(&file, &base, &pending, resolve).unwrap();
+    assert_eq!(
+        fs::read_to_string(&file).unwrap(),
+        concat!(
+            "hotkeys = { toggle_debug = \"\", guide_next = 'F10' } # 보존\r\n",
+            "timing.copy_wait_ms = 150 # 외부 편집\r\n",
+            "timing.paste_delay_ms = 150\r\n",
+            "[paths]\r\n",
+            "game_exe_names = [\"게임.exe\", \"Other.exe\"]\r\n",
+            "[debug]\r\n",
+            "panel = true",
+        )
+    );
+}
+
+#[test]
+fn validate_conflict_marks_last_edited_only() {
+    let mut pending = Settings::default();
+    pending.hotkeys.omni = Hotkey::parse("Q").unwrap();
+    let errors = validate(&pending, Some(SettingKey::Omni), resolve);
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0].key, Some(SettingKey::Omni));
+    assert_eq!(errors[0].message, "트리 도식의 Q과(와) 같은 키입니다");
+    assert!(!errors[0].warning);
+}
+
+#[test]
+fn validate_optional_hotkeys_conflict_both_fields() {
+    let mut pending = Settings::default();
+    pending.hotkeys.universal = Some(Hotkey::parse("F6").unwrap());
+    pending.hotkeys.toggle_guide = pending.hotkeys.universal;
+    let errors = validate(&pending, None, resolve);
+    assert_eq!(
+        errors
+            .iter()
+            .map(|e| (e.key, e.message.as_str(), e.warning))
+            .collect::<Vec<_>>(),
+        [
+            (
+                Some(SettingKey::Universal),
+                "가이드 보이기/숨기기과(와) 같은 키입니다",
+                false
+            ),
+            (
+                Some(SettingKey::ToggleGuide),
+                "범용 목록과(와) 같은 키입니다",
+                false
+            ),
+        ]
+    );
+}
+
+#[test]
+fn validate_marks_only_the_last_edited_optional_hotkey_in_a_conflict() {
+    let mut pending = Settings::default();
+    pending.hotkeys.universal = Some(Hotkey::parse("F6").unwrap());
+    pending.hotkeys.toggle_guide = pending.hotkeys.universal;
+    for (key, message) in [
+        (
+            SettingKey::Universal,
+            "가이드 보이기/숨기기과(와) 같은 키입니다",
+        ),
+        (SettingKey::ToggleGuide, "범용 목록과(와) 같은 키입니다"),
+    ] {
+        let errors = validate(&pending, Some(key), resolve);
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].key, Some(key));
+        assert_eq!(errors[0].message, message);
+        assert!(!errors[0].warning);
+    }
+}
+
+#[test]
+fn validate_allows_game_passive_tree_esc() {
+    let mut pending = Settings::default();
+    pending.hotkeys.game_passive_tree = Hotkey::parse("Esc").unwrap();
+    assert!(validate(&pending, None, resolve).is_empty());
+}
+
+#[test]
+fn validate_empty_exe_names() {
+    let mut pending = Settings::default();
+    pending.paths.game_exe_names.clear();
+    let errors = validate(&pending, None, resolve);
+    assert_eq!(errors.len(), 1);
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.key == Some(SettingKey::GameExeNames)
+                && e.message == "실행 파일 이름이 하나 이상 있어야 합니다"
+                && !e.warning)
+    );
+}
+
+#[test]
+fn validate_reports_numeric_range_and_unresolved_hotkey() {
+    let mut pending = Settings::default();
+    pending.timing.wheel_throttle_ms = 5001;
+    let errors = validate(&pending, None, |hotkey| {
+        if hotkey.key == KeyName::CapsLock {
+            Err("해당 키가 없는 키보드".into())
+        } else {
+            resolve(hotkey)
+        }
+    });
+    assert_eq!(errors.len(), 2);
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.key == Some(SettingKey::WheelThrottleMs)
+                && e.message == "0~5000 사이여야 합니다"
+                && !e.warning)
+    );
+    assert!(errors.iter().any(|e| e.key == Some(SettingKey::Omni)
+        && e.message == "이 키를 이 키보드에서 찾을 수 없습니다"
+        && !e.warning));
+}
+
+#[test]
+fn validate_and_save_both_reject_unresolved_fixed_wheel_binding() {
+    let settings = Settings::default();
+    let dir = TestDir::new();
+    let file = dir.file();
+    let resolve_without_esc = |hotkey: &Hotkey| {
+        if hotkey.key == KeyName::Esc {
+            Err("Esc가 없는 키보드".into())
+        } else {
+            resolve(hotkey)
+        }
+    };
+    assert!(matches!(
+        save_settings(&file, &settings, &settings, resolve_without_esc),
+        Err(SettingsSaveError::Binding(BindingError::Resolve {
+            setting: "wheel_exit",
+            ..
+        }))
+    ));
+    assert!(!file.exists());
+
+    let errors = validate(&settings, None, resolve_without_esc);
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0].key, None);
+    assert_eq!(
+        errors[0].message,
+        "휠 넘기기의 Esc: 이 키를 이 키보드에서 찾을 수 없습니다"
+    );
+    assert!(!errors[0].warning);
+}
+
+#[test]
+fn exe_array_append_preserves_commented_crlf_slots() {
+    let dir = TestDir::new();
+    let file = dir.file();
+    let before =
+        "[paths]\r\ngame_exe_names = [\r\n  'a.exe', # first\r\n  \"b.exe\", # last\r\n]\r\n";
+    fs::write(&file, before).unwrap();
+    let base = Settings::parse(&file, before).unwrap();
+    let mut next = base.clone();
+    next.paths.game_exe_names.push("c.exe".into());
+    save_settings(&file, &base, &next, resolve).unwrap();
+    assert_eq!(
+        fs::read_to_string(file).unwrap(),
+        before.replace("# last\r\n", "# last\r\n  \"c.exe\",\r\n")
+    );
+}
+
+#[test]
+fn blank_exe_name_is_not_a_game_executable() {
+    let mut settings = Settings::default();
+    settings.paths.game_exe_names = vec!["   ".into()];
+    assert!(
+        validate(&settings, None, resolve)
+            .iter()
+            .any(|e| e.key == Some(SettingKey::GameExeNames) && !e.warning)
+    );
+}
+
+#[test]
+fn change_count_includes_array_and_optional_key_without_toml_edits() {
+    let base = Settings::default();
+    let mut next = base.clone();
+    next.paths.game_exe_names.push("second.exe".into());
+    next.hotkeys.toggle_debug = Some(Hotkey::parse("F8").unwrap());
+    assert_eq!(changed_count(&base, &next), 2);
+}
+
+#[test]
+fn replacing_and_truncating_names_keeps_retained_comment_and_array_footer() {
+    let dir = TestDir::new();
+    let file = dir.file();
+    let before =
+        "[paths]\r\ngame_exe_names = [\r\n  'a.exe', # first\r\n  'b.exe',\r\n  # footer\r\n]\r\n";
+    fs::write(&file, before).unwrap();
+    let base = Settings::parse(&file, before).unwrap();
+    let mut next = base.clone();
+    next.paths.game_exe_names = vec!["renamed.exe".into()];
+    save_settings(&file, &base, &next, resolve).unwrap();
+    assert_eq!(
+        fs::read_to_string(file).unwrap(),
+        "[paths]\r\ngame_exe_names = [\r\n  \"renamed.exe\", # first\r\n  # footer\r\n]\r\n"
+    );
+}
+
+#[test]
+fn appending_without_trailing_comma_preserves_closing_line_and_inline_comment() {
+    let dir = TestDir::new();
+    let file = dir.file();
+    let before = "[paths]\ngame_exe_names = [\n\t'first.exe' # first\n]\n";
+    fs::write(&file, before).unwrap();
+    let base = Settings::parse(&file, before).unwrap();
+    let mut next = base.clone();
+    next.paths.game_exe_names.push("second.exe".into());
+    save_settings(&file, &base, &next, resolve).unwrap();
+    assert_eq!(
+        fs::read_to_string(file).unwrap(),
+        "[paths]\ngame_exe_names = [\n\t'first.exe', # first\n\t\"second.exe\"\n]\n"
+    );
+}

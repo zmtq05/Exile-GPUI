@@ -123,12 +123,14 @@ impl DataPack {
         let base_id_by_ko = items
             .bases
             .iter()
+            .filter(|(_, entry)| !entry.ko.is_empty())
             .map(|(id, entry)| (entry.ko.clone(), id.clone()))
             .collect();
         let unique_index_by_ko = items
             .uniques
             .iter()
             .enumerate()
+            .filter(|(_, entry)| !entry.ko.is_empty())
             .map(|(index, entry)| (entry.ko.clone(), index))
             .collect();
         let regex_ko = read_optional(&game.join("regex_ko.json"))?.unwrap_or_default();

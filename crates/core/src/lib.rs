@@ -21,6 +21,7 @@ pub mod search_strings;
 pub mod settings;
 pub mod state;
 pub mod tree;
+mod url_encoding;
 
 pub use settings::*;
 

@@ -1,8 +1,8 @@
 use super::machine::ActionKey;
 use crate::settings::{Hotkey, KeyName, Modifiers, Settings};
 
-const KEYS: usize = 512;
-const MODIFIER_SETS: usize = 16;
+pub const KEYS: usize = 512;
+pub const MODIFIER_SETS: usize = 16;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BindingKind {

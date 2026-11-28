@@ -7,11 +7,24 @@ use crate::geometry::PhysicalRect;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AppState {
+    #[serde(deserialize_with = "super::deserialize_state_format")]
     pub format_version: u32,
+    #[serde(deserialize_with = "deserialize_active_slot")]
     pub active_slot: u8,
     #[serde(deserialize_with = "read_window_rects")]
     pub window_rects: BTreeMap<String, RectJson>,
     pub dismissed_notices: Vec<String>,
+}
+
+fn deserialize_active_slot<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<u8, D::Error> {
+    let slot = u8::deserialize(deserializer)?;
+    if (1..=9).contains(&slot) {
+        Ok(slot)
+    } else {
+        Err(serde::de::Error::custom("활성 슬롯은 1~9여야 합니다"))
+    }
 }
 
 fn read_window_rects<'de, D: serde::Deserializer<'de>>(
@@ -54,11 +67,7 @@ impl Default for AppState {
     }
 }
 
-impl Versioned for AppState {
-    fn format_version(&self) -> u32 {
-        self.format_version
-    }
-}
+impl Versioned for AppState {}
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct RectJson {

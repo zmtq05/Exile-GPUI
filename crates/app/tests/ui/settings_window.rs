@@ -1,0 +1,1267 @@
+//! 일반 설정 창의 항목 전환, 즉시 적용, 키 기록, 다시 시작용 저장.
+
+use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::atomic::Ordering, time::Duration};
+
+use exile_app::{
+    overlay::settings_rect,
+    ui::{
+        settings_window::{
+            ApplyResult, LocalKey, SaveState, SettingsEvent, SettingsSection, SettingsWindow,
+            UiSettings, closes_settings,
+        },
+        text_input::TextInput,
+        theme::Theme,
+    },
+};
+use exile_core::{
+    geometry::PhysicalRect,
+    settings::{DEFAULT_SETTINGS_TOML, Hotkey, SettingKey, Settings, Ui},
+};
+use gpui::{
+    AppContext as _, Capslock, Entity, EntityInputHandler as _, Focusable as _, Keystroke,
+    Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent, PlatformInput, TestAppContext,
+    VisualTestContext,
+};
+
+use tempfile::TempDir;
+
+fn ui(font_family: &str, font_size: u8) -> Ui {
+    Ui {
+        font_family: font_family.into(),
+        font_size,
+        ..Ui::default()
+    }
+}
+
+const FONTS: [&str; 5] = ["Gulim", "Batang", "굴림체", "Gulim", "굴림"];
+
+struct Opened {
+    view: Entity<SettingsWindow>,
+    input: Entity<TextInput>,
+    settings: Entity<UiSettings>,
+    events: Rc<RefCell<Vec<SettingsEvent>>>,
+    outcomes: Rc<RefCell<Vec<ApplyResult>>>,
+    cx: &'static mut VisualTestContext,
+}
+
+fn open_with(ui: Ui, path: PathBuf, hotkey: Option<Hotkey>) -> Opened {
+    let mut opened = open_on_character(ui, path, hotkey);
+    opened.click("settings-section-화면");
+    opened
+}
+
+fn open_on_character(ui: Ui, path: PathBuf, hotkey: Option<Hotkey>) -> Opened {
+    open_configured(
+        UiSettings::new(
+            Settings {
+                ui,
+                hotkeys: exile_core::settings::Hotkeys {
+                    toggle_settings: hotkey,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            path,
+            |_| Ok(()),
+        ),
+        SettingsSection::Character,
+    )
+}
+
+fn open_configured(settings: UiSettings, section: SettingsSection) -> Opened {
+    let fonts = FONTS.iter().map(|name| (*name).to_owned()).collect();
+    open_configured_with_fonts(settings, section, fonts)
+}
+
+fn open_configured_with_fonts(
+    settings: UiSettings,
+    section: SettingsSection,
+    fonts: Vec<String>,
+) -> Opened {
+    let mut app = TestAppContext::single();
+    app.update(|cx| {
+        cx.set_global(Theme {
+            font_family: "Malgun Gothic".into(),
+            font_size: 14,
+        })
+    });
+    let settings = app.new(|_| settings);
+    let model = settings.clone();
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
+    let pack = std::sync::Arc::new(
+        exile_core::datapack::DataPack::load(&root.join("datapack-mini")).unwrap(),
+    );
+    let guide = exile_core::guide::read_guide_files(&exile_core::guide::guide_files_in(
+        &root.join("guide/valid"),
+    ))
+    .unwrap();
+    let bank = exile_app::slots::SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
+    let session = app.new(|_| exile_app::ui::SessionModel {
+        session: exile_app::session::Session::new(pack, guide, bank, &Settings::default()).unwrap(),
+        debug: Default::default(),
+        force_redraw: false,
+    });
+    let handle = app.add_window(move |window, cx| {
+        SettingsWindow::new(model, session, fonts, section, window, cx)
+    });
+    let view = handle.root(&mut app).unwrap();
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let sink = Rc::clone(&events);
+    let outcomes = Rc::new(RefCell::new(Vec::new()));
+    let applied = Rc::clone(&outcomes);
+    cx.update(|_, cx| {
+        cx.subscribe(&settings, move |_, outcome: &ApplyResult, _| {
+            applied.borrow_mut().push(outcome.clone())
+        })
+        .detach();
+        cx.subscribe(&view, move |_, event: &SettingsEvent, _| {
+            sink.borrow_mut().push(event.clone())
+        })
+        .detach()
+    });
+    cx.run_until_parked();
+    let input = view.read_with(cx, |view, _| view.input().clone());
+    Opened {
+        view,
+        input,
+        settings,
+        events,
+        outcomes,
+        cx,
+    }
+}
+
+fn open(initial: Ui) -> (Opened, TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let opened = open_with(initial, dir.path().join("settings.toml"), None);
+    (opened, dir)
+}
+
+impl Opened {
+    fn click(&mut self, selector: &'static str) {
+        let bounds = self
+            .cx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} is not rendered"));
+        self.cx
+            .simulate_click(bounds.center(), Modifiers::default());
+    }
+
+    fn shows(&mut self, selector: &'static str) -> bool {
+        self.cx.debug_bounds(selector).is_some()
+    }
+
+    fn type_name(&mut self, name: &str) {
+        self.click("settings-font-input");
+        self.cx.simulate_keystrokes("ctrl-a backspace");
+        self.cx.simulate_input(name);
+    }
+
+    fn changes(&self) -> Vec<Ui> {
+        self.events
+            .borrow()
+            .iter()
+            .filter_map(|event| match event {
+                SettingsEvent::Changed(ui) => Some(ui.clone()),
+                SettingsEvent::Close => None,
+            })
+            .collect()
+    }
+
+    fn input_text(&mut self) -> String {
+        self.input
+            .read_with(self.cx, |input, _| input.text().to_owned())
+    }
+}
+
+#[test]
+fn configured_font_input_is_single_line_without_changing_the_setting() {
+    let (mut opened, _dir) = open(ui("A\nB", 14));
+    assert_eq!(opened.input_text(), "AB");
+    assert!(opened.changes().is_empty());
+    opened
+        .input
+        .update(opened.cx, |input, cx| input.set_text("C\tD", cx));
+    assert_eq!(opened.input_text(), "CD");
+}
+
+#[test]
+fn size_change_keeps_resolved_font_and_saves_configured_name() {
+    let (opened, _dir) = open(ui("Absent Family", 14));
+    opened.settings.update(opened.cx, |settings, cx| {
+        settings.apply(ui("Absent Family", 15), cx);
+        assert_eq!(settings.ui().font_family, "Absent Family");
+        assert_eq!(cx.global::<Theme>().font_family.as_ref(), "Malgun Gothic");
+        assert_eq!(cx.global::<Theme>().font_size, 15);
+    });
+}
+
+#[test]
+fn choosing_display_focuses_font_without_clicking_input() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut opened = open_on_character(ui("Gulim", 14), dir.path().join("settings.toml"), None);
+    assert!(!opened.shows("settings-font-apply"));
+    opened.click("settings-section-화면");
+    opened.cx.simulate_keystrokes("ctrl-a");
+    opened.cx.simulate_input("Batang");
+    assert_eq!(opened.input_text(), "Batang");
+}
+
+#[test]
+fn installed_name_applies_with_enter_and_with_apply() {
+    let (mut opened, _dir) = open(ui("Gulim", 14));
+    opened.type_name("batang");
+    opened.cx.simulate_keystrokes("enter");
+    // The installed list's spelling is what the theme and settings.toml receive.
+    assert_eq!(opened.changes(), [ui("Batang", 14)]);
+    opened.type_name("굴림체");
+    opened.click("settings-font-apply");
+    assert_eq!(opened.changes(), [ui("Batang", 14), ui("굴림체", 14)]);
+    assert!(!opened.shows("settings-font-error"));
+}
+
+#[test]
+fn enter_during_composition_does_not_apply_a_partial_font() {
+    let (mut opened, _dir) = open(ui("Gulim", 14));
+    opened.type_name("굴림");
+    assert!(opened.shows("settings-font-row:굴림"));
+    assert!(opened.shows("settings-font-row:굴림체"));
+    // The IME is still composing 체: neither 굴림체 nor a partial name is applied.
+    opened.input.update_in(opened.cx, |input, window, cx| {
+        input.replace_and_mark_text_in_range(None, "ㅊ", None, window, cx);
+    });
+    opened.cx.run_until_parked();
+    assert!(opened.shows("settings-font-row:굴림"));
+    assert!(opened.shows("settings-font-row:굴림체"));
+    assert!(!opened.shows("settings-font-empty"));
+    opened.cx.simulate_keystrokes("enter");
+    opened.input.update_in(opened.cx, |input, window, cx| {
+        input.replace_and_mark_text_in_range(None, "체", None, window, cx);
+    });
+    opened.cx.simulate_keystrokes("enter");
+    assert!(opened.changes().is_empty());
+    assert!(!opened.shows("settings-font-error"));
+    opened.input.update_in(opened.cx, |input, window, cx| {
+        input.replace_text_in_range(None, "체", window, cx);
+    });
+    opened.cx.run_until_parked();
+    assert!(!opened.shows("settings-font-row:굴림"));
+    assert!(opened.shows("settings-font-row:굴림체"));
+    opened.cx.simulate_keystrokes("enter");
+    assert_eq!(opened.changes(), [ui("굴림체", 14)]);
+}
+
+#[test]
+fn click_started_during_composition_does_not_apply_the_committed_font() {
+    assert_composing_font_click_is_ignored(false);
+}
+
+#[test]
+fn click_started_before_composition_redraw_does_not_apply_the_committed_font() {
+    assert_composing_font_click_is_ignored(true);
+}
+
+fn assert_composing_font_click_is_ignored(before_redraw: bool) {
+    let (mut opened, _dir) = open(ui("Gulim", 14));
+    opened.type_name("굴림");
+    let position = opened
+        .cx
+        .debug_bounds("settings-font-apply")
+        .unwrap()
+        .center();
+    let down = MouseDownEvent {
+        position,
+        button: MouseButton::Left,
+        modifiers: Modifiers::default(),
+        click_count: 1,
+        first_mouse: false,
+    };
+    let input = opened.input.clone();
+    opened.cx.update(|window, cx| {
+        input.update(cx, |input, cx| {
+            input.replace_and_mark_text_in_range(None, "체", None, window, cx);
+        });
+        if before_redraw {
+            let result = window.dispatch_event(PlatformInput::MouseDown(down.clone()), cx);
+            assert!(!result.propagate);
+        }
+    });
+    if !before_redraw {
+        opened.cx.simulate_event(down);
+    }
+
+    // Composition ends and the button becomes enabled before the mouse is released.
+    opened.input.update_in(opened.cx, |input, window, cx| {
+        input.unmark_text(window, cx);
+    });
+    opened
+        .cx
+        .simulate_mouse_up(position, MouseButton::Left, Modifiers::default());
+    assert!(opened.changes().is_empty());
+    assert!(!opened.shows("settings-font-error"));
+
+    opened.click("settings-font-apply");
+    assert_eq!(opened.changes(), [ui("굴림체", 14)]);
+}
+
+#[test]
+fn missing_font_shows_an_error_without_changing_anything() {
+    let (mut opened, _dir) = open(ui("Gulim", 14));
+    opened.type_name("No Such Font");
+    opened.cx.simulate_keystrokes("enter");
+    assert!(opened.changes().is_empty());
+    assert!(opened.shows("settings-font-error"));
+    assert_eq!(
+        opened
+            .view
+            .read_with(opened.cx, |view, _| view.ui().clone()),
+        ui("Gulim", 14)
+    );
+    opened.type_name("Batang");
+    opened.click("settings-font-apply");
+    assert_eq!(opened.changes(), [ui("Batang", 14)]);
+    assert!(!opened.shows("settings-font-error"));
+}
+
+#[test]
+fn font_rows_are_sorted_and_unique() {
+    let (opened, _dir) = open(ui("Gulim", 14));
+    let rows = opened
+        .view
+        .read_with(opened.cx, |view, _| view.font_names().to_vec());
+    assert_eq!(rows, ["Batang", "Gulim", "굴림", "굴림체"]);
+}
+
+#[test]
+fn picking_a_font_applies_it_without_collapsing_the_list() {
+    let (mut opened, _dir) = open(ui("Gulim", 14));
+    assert!(opened.shows("settings-font-row:Batang"));
+    assert!(opened.shows("settings-font-row:Gulim"));
+    opened.click("settings-font-row:굴림");
+    assert_eq!(opened.input_text(), "굴림");
+    assert_eq!(opened.changes(), [ui("굴림", 14)]);
+    assert!(opened.shows("settings-font-row:Batang"));
+    assert!(opened.shows("settings-font-row:Gulim"));
+}
+
+#[test]
+fn font_filter_matches_a_substring_ignoring_case_and_recovers_from_no_matches() {
+    let (mut opened, _dir) = open(ui("Gulim", 14));
+    opened.type_name("aTa");
+    assert!(opened.shows("settings-font-row:Batang"));
+    assert!(!opened.shows("settings-font-row:Gulim"));
+
+    opened.type_name("No Such Font");
+    assert!(opened.shows("settings-font-empty"));
+    assert!(!opened.shows("settings-font-row:Batang"));
+    assert!(!opened.shows("settings-font-error"));
+
+    opened.type_name("");
+    assert!(!opened.shows("settings-font-empty"));
+    assert!(opened.shows("settings-font-row:Batang"));
+    assert!(opened.shows("settings-font-row:Gulim"));
+    assert!(opened.changes().is_empty());
+}
+
+#[test]
+fn entering_display_scrolls_the_current_font_into_view() {
+    let dir = tempfile::tempdir().unwrap();
+    // The endpoints must be farther apart than one viewport: Nearest can leave the
+    // first row partly visible when scrolling to the last row of a short list.
+    let fonts = (0..64).map(|i| format!("Fixture Font {i:02}")).collect();
+    let settings = UiSettings::new(
+        Settings {
+            ui: ui("Fixture Font 63", 14),
+            ..Default::default()
+        },
+        dir.path().join("settings.toml"),
+        |_| Ok(()),
+    );
+    let mut opened = open_configured_with_fonts(settings, SettingsSection::Character, fonts);
+    opened
+        .cx
+        .simulate_resize(gpui::size(gpui::px(600.), gpui::px(240.)));
+    opened.cx.run_until_parked();
+    opened.click("settings-section-화면");
+    let list = opened.cx.debug_bounds("settings-font-list").unwrap();
+    let first = opened.cx.debug_bounds("settings-font-row:Fixture Font 00");
+    let last = opened
+        .cx
+        .debug_bounds("settings-font-row:Fixture Font 63")
+        .unwrap();
+    assert!(
+        first.is_none() && last.top() >= list.top() && last.bottom() <= list.bottom(),
+        "list: {list:?}; first row: {first:?}; last row: {last:?}",
+    );
+
+    opened.type_name("");
+    assert!(opened.shows("settings-font-row:Fixture Font 00"));
+    assert!(!opened.shows("settings-font-row:Fixture Font 63"));
+    opened.click("settings-section-캐릭터");
+    opened.click("settings-section-화면");
+    assert!(opened.shows("settings-font-row:Fixture Font 63"));
+}
+
+#[test]
+fn font_size_steps_by_one_and_stops_at_8_and_48() {
+    let (mut opened, _dir) = open(ui("Gulim", 47));
+    opened.click("settings-size-plus");
+    opened.click("settings-size-plus");
+    assert_eq!(opened.changes(), [ui("Gulim", 48)]);
+
+    let (mut opened, _dir) = open(ui("Gulim", 9));
+    opened.click("settings-size-minus");
+    opened.click("settings-size-minus");
+    opened.click("settings-size-plus");
+    assert_eq!(opened.changes(), [ui("Gulim", 8), ui("Gulim", 9)]);
+}
+
+#[test]
+fn guide_fade_seconds_can_only_change_when_auto_hide_is_enabled() {
+    let initial = Ui {
+        guide_fade: true,
+        guide_fade_seconds: 5,
+        ..ui("Gulim", 14)
+    };
+    let (mut opened, _dir) = open(initial.clone());
+    opened.click("settings-guide-fade");
+    opened.click("settings-guide-fade-minus");
+    opened.click("settings-guide-fade-plus");
+    assert_eq!(
+        opened.changes(),
+        [Ui {
+            guide_fade: false,
+            ..initial.clone()
+        }]
+    );
+
+    opened.click("settings-guide-fade");
+    opened.click("settings-guide-fade-minus");
+    opened.click("settings-guide-fade-plus");
+    assert_eq!(
+        opened.changes()[1..],
+        [
+            initial.clone(),
+            Ui {
+                guide_fade_seconds: 4,
+                ..initial.clone()
+            },
+            initial
+        ]
+    );
+}
+
+#[test]
+fn last_queued_value_is_saved_and_a_failed_save_keeps_the_applied_value() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.toml");
+    std::fs::write(&path, DEFAULT_SETTINGS_TOML).unwrap();
+    let opened = open_with(Ui::default(), path.clone(), None);
+    let Opened { settings, cx, .. } = opened;
+    settings.update(cx, |settings, cx| {
+        for size in [15, 16, 17] {
+            settings.apply(ui("Batang", size), cx);
+        }
+    });
+    cx.run_until_parked();
+    let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(saved.ui, ui("Batang", 17));
+    assert_eq!(cx.read(|cx| cx.global::<Theme>().font_size), 17);
+    assert!(settings.read_with(cx, |s, _| s.save_error().is_none()));
+
+    // A file the app would reject is never overwritten; the screen keeps the new value.
+    let broken = "[ui\nfont_size = 14\n";
+    std::fs::write(&path, broken).unwrap();
+    settings.update(cx, |settings, cx| settings.apply(ui("Gulim", 20), cx));
+    cx.run_until_parked();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), broken);
+    assert!(settings.read_with(cx, |s, _| s.save_error().is_some()));
+    assert_eq!(
+        settings.read_with(cx, |s, _| s.ui().clone()),
+        ui("Gulim", 20)
+    );
+    let theme = cx.read(|cx| {
+        let theme = cx.global::<Theme>();
+        (theme.font_family.to_string(), theme.font_size)
+    });
+    assert_eq!(theme, ("Gulim".to_owned(), 20));
+    // The error is a line inside the settings window, not a short notice.
+    assert!(cx.debug_bounds("settings-save-error").is_some());
+
+    std::fs::write(&path, DEFAULT_SETTINGS_TOML).unwrap();
+    settings.update(cx, |settings, cx| settings.apply(ui("Gulim", 21), cx));
+    cx.run_until_parked();
+    assert!(settings.read_with(cx, |s, _| s.save_error().is_none()));
+    assert!(cx.debug_bounds("settings-save-error").is_none());
+}
+
+/// GPUI on Windows reports Shift+digit as the shifted character without Shift
+/// (the platform keyboard mapper's `map_key_equivalent`). This is a US layout.
+fn us_layout(mut keystroke: Keystroke) -> Keystroke {
+    if keystroke.modifiers.shift {
+        keystroke.modifiers.shift = false;
+        keystroke.key = match keystroke.key.as_str() {
+            "1" => "!".into(),
+            "`" => "~".into(),
+            other => other.into(),
+        };
+    }
+    keystroke
+}
+
+fn key(source: &'static str) -> Keystroke {
+    Keystroke::parse(source).unwrap()
+}
+
+fn down(keystroke: &Keystroke) -> LocalKey<'_> {
+    LocalKey::Down {
+        keystroke,
+        is_held: false,
+    }
+}
+
+fn closes(hotkey: &Option<Hotkey>, active: bool, local: LocalKey<'_>) -> bool {
+    closes_settings(hotkey.as_ref(), active, local, &us_layout)
+}
+
+#[test]
+fn active_settings_closes_on_its_own_hotkey() {
+    let hotkey = |text| Some(Hotkey::parse(text).unwrap());
+    let f2 = hotkey("Ctrl+F2");
+    // The same key and the same modifier set, pressed in the active settings window.
+    assert!(closes(&f2, true, down(&key("ctrl-f2"))));
+    // An empty setting, another key, another modifier set, or an inactive window.
+    assert!(!closes(&None, true, down(&key("ctrl-f2"))));
+    assert!(!closes(&f2, true, down(&key("ctrl-f3"))));
+    assert!(!closes(&f2, true, down(&key("f2"))));
+    assert!(!closes(&f2, true, down(&key("ctrl-shift-f2"))));
+    assert!(!closes(&f2, false, down(&key("ctrl-f2"))));
+    // Auto-repeat of the key that opened the window is not a new press.
+    assert!(!closes(
+        &f2,
+        true,
+        LocalKey::Down {
+            keystroke: &key("ctrl-f2"),
+            is_held: true,
+        }
+    ));
+    // Letters, the backtick and shifted keys follow GPUI's Windows key names.
+    assert!(closes(&hotkey("S"), true, down(&key("s"))));
+    assert!(closes(&hotkey("`"), true, down(&key("`"))));
+    assert!(closes(&hotkey("Shift+`"), true, down(&key("~"))));
+    assert!(closes(&hotkey("Shift+1"), true, down(&key("!"))));
+    assert!(!closes(&hotkey("Shift+1"), true, down(&key("1"))));
+    assert!(closes(&hotkey("Esc"), true, down(&key("escape"))));
+
+    // GPUI reports CapsLock as a lock-state change, not a key press. The change
+    // GPUI synthesizes while the window is being activated arrives inactive.
+    let caps = hotkey("CapsLock");
+    let none = Modifiers::none();
+    assert!(closes(&caps, true, capslock(false, &flip(true, none))));
+    assert!(closes(&caps, true, capslock(true, &flip(false, none))));
+    assert!(!closes(&caps, false, capslock(false, &flip(true, none))));
+    assert!(!closes(&caps, true, capslock(true, &flip(true, none))));
+    let ctrl = Modifiers::control();
+    assert!(!closes(&caps, true, capslock(false, &flip(true, ctrl))));
+    assert!(!closes(&f2, true, capslock(false, &flip(true, ctrl))));
+}
+
+fn flip(on: bool, modifiers: Modifiers) -> ModifiersChangedEvent {
+    ModifiersChangedEvent {
+        modifiers,
+        capslock: Capslock { on },
+    }
+}
+
+fn capslock(was_on: bool, event: &ModifiersChangedEvent) -> LocalKey<'_> {
+    LocalKey::Capslock { was_on, event }
+}
+
+#[test]
+fn inactive_window_ignores_the_hotkey_and_the_close_box_closes() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut opened = open_with(
+        ui("Gulim", 14),
+        dir.path().join("settings.toml"),
+        Some(Hotkey::parse("F2").unwrap()),
+    );
+    // A fresh test window is not the active OS window.
+    opened.cx.simulate_keystrokes("f2");
+    assert!(opened.events.borrow().is_empty());
+    opened.click("settings-close");
+    assert!(matches!(
+        opened.events.borrow().as_slice(),
+        [SettingsEvent::Close]
+    ));
+}
+
+#[test]
+fn settings_window_is_centered_and_limited_to_the_available_area() {
+    let rect = |x, y, width, height| PhysicalRect {
+        x,
+        y,
+        width,
+        height,
+    };
+    let work = rect(0, 0, 3840, 2112);
+    // On the game client's center.
+    assert_eq!(
+        settings_rect(Some(rect(0, 0, 3840, 2160)), work),
+        rect(1320, 650, 1200, 860)
+    );
+    // A small windowed client shrinks the draft size.
+    assert_eq!(
+        settings_rect(Some(rect(100, 50, 1024, 768)), work),
+        rect(100, 50, 1024, 768)
+    );
+    // No game: the primary monitor's work area.
+    assert_eq!(
+        settings_rect(None, rect(0, 0, 1920, 1040)),
+        rect(360, 90, 1200, 860)
+    );
+    assert_eq!(
+        settings_rect(None, rect(0, 0, 1280, 680)),
+        rect(40, 0, 1200, 680)
+    );
+}
+
+#[test]
+fn save_runs_one_at_a_time_keeps_the_last_value_and_ignores_stale_results() {
+    let mut queue = SaveState::default();
+    // (a) The first request starts the worker; requests made while it runs only queue.
+    assert!(queue.request(ui("Gulim", 15)));
+    assert_eq!(queue.take_next(), Some(ui("Gulim", 15)));
+    assert!(!queue.request(ui("Gulim", 16)));
+    assert!(!queue.request(ui("Gulim", 17)));
+    // The older write fails while a newer value waits: that result is stale, no error line.
+    queue.finished(Err("disk".into()));
+    assert_eq!(queue.error(), None);
+    // (b) Only the last value is written next, then the worker stops.
+    assert_eq!(queue.take_next(), Some(ui("Gulim", 17)));
+    assert_eq!(queue.take_next(), None);
+    // A request after the worker stopped starts a new one.
+    assert!(queue.request(ui("Gulim", 18)));
+
+    // The latest write failing shows its error, and a newer success clears it (c).
+    let mut queue = SaveState::default();
+    assert!(queue.request(ui("Gulim", 15)));
+    queue.take_next();
+    queue.finished(Err("disk".into()));
+    assert_eq!(queue.error(), Some("저장 실패: disk"));
+    assert!(!queue.request(ui("Gulim", 16)));
+    assert_eq!(queue.take_next(), Some(ui("Gulim", 16)));
+    queue.finished(Ok(()));
+    assert_eq!(queue.error(), None);
+
+    // A failure that is overtaken by a newer queued value never hides that value's result.
+    let mut queue = SaveState::default();
+    assert!(queue.request(ui("Gulim", 15)));
+    queue.take_next();
+    assert!(!queue.request(ui("Gulim", 16)));
+    queue.finished(Err("disk".into()));
+    queue.take_next();
+    queue.finished(Ok(()));
+    assert_eq!(queue.error(), None);
+}
+
+#[test]
+fn applying_the_current_value_again_emits_nothing() {
+    let (mut opened, _dir) = open(ui("Gulim", 14));
+    opened.type_name("gulim");
+    opened.cx.simulate_keystrokes("enter");
+    opened.click("settings-font-apply");
+    opened.click("settings-font-row:Gulim");
+    assert!(opened.changes().is_empty());
+}
+
+#[test]
+fn a_family_the_system_knows_under_another_language_name_is_installed() {
+    // Depends on the real system fonts: Windows ships Malgun Gothic, whose Korean
+    // name `맑은 고딕` is the only one a Korean-locale font list contains.
+    let (mut opened, _dir) = open(ui("Gulim", 14));
+    opened.type_name("Malgun Gothic");
+    opened.cx.simulate_keystrokes("enter");
+    opened.type_name("맑은 고딕");
+    opened.cx.simulate_keystrokes("enter");
+    assert_eq!(
+        opened.changes(),
+        [ui("Malgun Gothic", 14), ui("맑은 고딕", 14)]
+    );
+    assert!(!opened.shows("settings-font-error"));
+}
+
+fn open_pending(source: &str) -> (Opened, TempDir, PathBuf) {
+    open_pending_on(source, SettingsSection::Character)
+}
+
+fn open_pending_on(source: &str, section: SettingsSection) -> (Opened, TempDir, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.toml");
+    std::fs::write(&path, source).unwrap();
+    (reopen_pending(&path, section), dir, path)
+}
+
+fn reopen_pending(path: &std::path::Path, section: SettingsSection) -> Opened {
+    let base = Settings::parse(path, &std::fs::read_to_string(path).unwrap()).unwrap();
+    open_configured(UiSettings::new(base, path.to_owned(), |_| Ok(())), section)
+}
+
+fn record(opened: &mut Opened, field: &'static str, stroke: &str) {
+    opened.click(field);
+    assert!(opened.shows("settings-recording"));
+    opened.cx.simulate_keystrokes(stroke);
+}
+
+fn assert_recording_consumes(opened: &mut Opened, stroke: &'static str, is_held: bool) {
+    let propagate = opened.cx.update(|window, cx| {
+        window
+            .dispatch_event(
+                gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
+                    keystroke: key(stroke),
+                    is_held,
+                    prefer_character_input: false,
+                }),
+                cx,
+            )
+            .propagate
+    });
+    opened.cx.run_until_parked();
+    assert!(
+        !propagate,
+        "{stroke} must not reach the Windows default key handler"
+    );
+}
+
+#[test]
+fn sections_are_character_display_input_advanced() {
+    let (opened, _dir, _) = open_pending(DEFAULT_SETTINGS_TOML);
+    let positions = [
+        "settings-section-캐릭터",
+        "settings-section-화면",
+        "settings-section-입력",
+        "settings-section-고급",
+    ]
+    .map(|section| opened.cx.debug_bounds(section).unwrap().top());
+    assert!(positions.windows(2).all(|pair| pair[0] < pair[1]));
+    for (section, token) in [
+        (SettingsSection::Character, "character"),
+        (SettingsSection::Display, "display"),
+        (SettingsSection::Input, "input"),
+        (SettingsSection::Advanced, "advanced"),
+    ] {
+        assert_eq!(section.token(), token);
+        assert_eq!(SettingsSection::from_token(token), Some(section));
+    }
+    assert_eq!(SettingsSection::from_token("unknown"), None);
+}
+
+#[test]
+fn clicking_a_key_field_records_next_key_and_shows_apply_band() {
+    let (mut opened, _dir, _) = open_pending(DEFAULT_SETTINGS_TOML);
+    opened.click("settings-section-입력");
+    record(&mut opened, "settings-guide_next", "f6");
+    assert!(opened.shows("settings-guide_next-value:F6"));
+    assert!(opened.shows("settings-change-count:변경 1개"));
+    opened.click("settings-section-고급");
+    assert!(opened.shows("settings-change-count:변경 1개"));
+    opened.click("settings-section-입력");
+    assert!(opened.shows("settings-guide_next-value:F6"));
+}
+
+#[test]
+fn escape_cancels_recording_keeps_value() {
+    let (mut opened, _dir, _) = open_pending(DEFAULT_SETTINGS_TOML);
+    opened.click("settings-section-입력");
+    opened.click("settings-guide_next");
+    assert!(opened.shows("settings-recording"));
+    assert_recording_consumes(&mut opened, "escape", false);
+    assert!(!opened.shows("settings-recording"));
+    assert!(opened.shows("settings-guide_next-value:F4"));
+    assert!(!opened.shows("settings-apply-band"));
+}
+
+#[test]
+fn game_passive_tree_records_escape() {
+    let (mut opened, _dir, _) = open_pending(DEFAULT_SETTINGS_TOML);
+    opened.click("settings-section-입력");
+    record(&mut opened, "settings-game_passive_tree", "escape");
+    assert!(!opened.shows("settings-recording"));
+    assert!(opened.shows("settings-game_passive_tree-value:Esc"));
+}
+
+#[test]
+fn clicking_outside_cancels_recording() {
+    let (mut opened, _dir, _) = open_pending(DEFAULT_SETTINGS_TOML);
+    opened.click("settings-section-입력");
+    opened.click("settings-guide_next");
+    assert!(opened.shows("settings-recording"));
+    opened.click("settings-section-입력");
+    assert!(!opened.shows("settings-recording"));
+    opened.cx.simulate_keystrokes("f6");
+    assert!(opened.shows("settings-guide_next-value:F4"));
+    assert!(!opened.shows("settings-apply-band"));
+}
+
+#[test]
+fn recording_suppresses_settings_close_hotkey() {
+    let (mut opened, _dir, _) = open_pending("[hotkeys]\ntoggle_settings = \"F10\"\n");
+    opened.click("settings-section-입력");
+    opened.click("settings-guide_next");
+    assert!(opened.shows("settings-recording"));
+    assert_recording_consumes(&mut opened, "f10", true);
+    assert!(opened.shows("settings-recording"));
+    assert_recording_consumes(&mut opened, "up", false);
+    assert!(opened.shows("settings-unsupported-key"));
+    assert!(opened.shows("settings-recording"));
+    assert_recording_consumes(&mut opened, "f10", false);
+    assert!(opened.events.borrow().is_empty());
+    assert!(opened.shows("settings-guide_next-value:F10"));
+    assert!(opened.shows("settings-guide_next-error:설정 창과(와) 같은 키입니다"));
+}
+
+#[test]
+fn conflict_disables_apply() {
+    let (mut opened, _dir, path) = open_pending(DEFAULT_SETTINGS_TOML);
+    opened.click("settings-section-입력");
+    record(&mut opened, "settings-omni", "q");
+    assert!(opened.shows("settings-omni-error:트리 도식의 Q과(와) 같은 키입니다"));
+    assert!(opened.shows("settings-apply-disabled"));
+    opened.click("settings-apply-disabled");
+    assert!(opened.events.borrow().is_empty());
+    assert_eq!(
+        std::fs::read_to_string(path).unwrap(),
+        DEFAULT_SETTINGS_TOML
+    );
+}
+
+#[test]
+fn clear_sets_optional_hotkey_to_none() {
+    let (mut opened, _dir, _) = open_pending("[hotkeys]\nuniversal = \"F8\"\n");
+    opened.click("settings-section-입력");
+    assert!(opened.shows("settings-universal-value:F8"));
+    opened.click("settings-universal-clear");
+    assert!(opened.shows("settings-universal-value:(없음)"));
+    assert!(opened.shows("settings-change-count:변경 1개"));
+    assert!(!opened.shows("settings-guide_next-clear"));
+}
+
+#[test]
+fn timing_steps_by_ten_and_stops_at_range_end() {
+    let (mut opened, _dir, _) = open_pending("[timing]\ncopy_wait_ms = 0\n");
+    opened.click("settings-section-입력");
+    opened.click("settings-omni_long_press_ms-plus");
+    assert!(opened.shows("settings-omni_long_press_ms-value:210"));
+    assert!(opened.shows("settings-copy_wait_ms-minus-disabled"));
+    opened.click("settings-copy_wait_ms-minus-disabled");
+    assert!(opened.shows("settings-copy_wait_ms-value:0"));
+    assert!(opened.shows("settings-change-count:변경 1개"));
+}
+
+#[test]
+fn revert_restores_base() {
+    let (mut opened, _dir, _) = open_pending(DEFAULT_SETTINGS_TOML);
+    opened.click("settings-section-입력");
+    record(&mut opened, "settings-omni", "q");
+    opened.click("settings-revert");
+    assert!(opened.shows("settings-omni-value:CapsLock"));
+    assert!(!opened.shows("settings-omni-error:트리 도식의 Q과(와) 같은 키입니다"));
+    assert!(!opened.shows("settings-apply-band"));
+}
+
+#[test]
+fn apply_writes_only_changed_keys_and_emits_restart() {
+    let source = "# 설정 보존\n[timing]\ncopy_wait_ms = 100 # 대기\npaste_delay_ms = 100\n";
+    let (mut opened, _dir, path) = open_pending(source);
+    opened.click("settings-section-입력");
+    opened.click("settings-copy_wait_ms-plus");
+    assert!(opened.events.borrow().is_empty());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
+    opened.click("settings-apply");
+    opened.cx.run_until_parked();
+    assert_eq!(
+        std::fs::read_to_string(path).unwrap(),
+        "# 설정 보존\n[timing]\ncopy_wait_ms = 110 # 대기\npaste_delay_ms = 100\n"
+    );
+    assert_eq!(
+        opened.outcomes.borrow().as_slice(),
+        [ApplyResult::RestartStarted(SettingsSection::Input)]
+    );
+}
+
+#[test]
+fn apply_failure_shows_error_in_band_and_no_event() {
+    let (mut opened, _dir, path) = open_pending(DEFAULT_SETTINGS_TOML);
+    opened.click("settings-section-입력");
+    opened.click("settings-copy_wait_ms-plus");
+    std::fs::write(&path, "[broken").unwrap();
+    opened.click("settings-apply");
+    opened.cx.run_until_parked();
+    assert!(opened.shows("settings-apply-band"));
+    assert!(opened.shows("settings-apply-error"));
+    assert!(opened.view.read_with(opened.cx, |view, _| {
+        view.apply_save_error()
+            .unwrap()
+            .starts_with("설정 파일을 해석하지 못했습니다 (")
+    }));
+    assert!(opened.events.borrow().is_empty());
+    assert!(matches!(
+        opened.outcomes.borrow().as_slice(),
+        [ApplyResult::SaveFailed(_)]
+    ));
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "[broken");
+}
+
+#[test]
+fn spawn_failure_rebases_editor_before_correction_and_retry() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.toml");
+    let source = "[timing]\ncopy_wait_ms = 100 # kept\npaste_delay_ms = 100\n";
+    std::fs::write(&path, source).unwrap();
+    static ATTEMPTS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let mut opened = open_configured(
+        UiSettings::new(Settings::default(), path.clone(), |_| {
+            if ATTEMPTS.fetch_add(1, Ordering::Relaxed) == 0 {
+                Err(std::io::Error::other("spawn failed"))
+            } else {
+                Ok(())
+            }
+        }),
+        SettingsSection::Input,
+    );
+    opened.click("settings-copy_wait_ms-plus");
+    opened.click("settings-apply");
+    opened.cx.run_until_parked();
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        "[timing]\ncopy_wait_ms = 110 # kept\npaste_delay_ms = 100\n"
+    );
+    assert!(opened.shows("settings-change-count:변경 0개"));
+    assert!(opened.shows("settings-apply-error"));
+    assert!(opened.shows("settings-apply-disabled"));
+    opened.view.read_with(opened.cx, |view, _| {
+        assert_eq!(
+            view.apply_save_error(),
+            Some("저장했지만 다시 시작하지 못했습니다. 앱을 직접 다시 켜 주세요")
+        );
+    });
+    opened.click("settings-copy_wait_ms-minus");
+    opened.click("settings-paste_delay_ms-plus");
+    assert!(opened.shows("settings-change-count:변경 2개"));
+    opened.click("settings-apply");
+    opened.cx.run_until_parked();
+    assert_eq!(
+        std::fs::read_to_string(path).unwrap(),
+        "[timing]\ncopy_wait_ms = 100 # kept\npaste_delay_ms = 110\n"
+    );
+    assert_eq!(
+        opened.outcomes.borrow().as_slice(),
+        [
+            ApplyResult::RestartFailed,
+            ApplyResult::RestartStarted(SettingsSection::Input)
+        ]
+    );
+}
+
+#[test]
+fn closing_discards_pending() {
+    let (mut opened, _dir, path) = open_pending(DEFAULT_SETTINGS_TOML);
+    opened.click("settings-section-입력");
+    record(&mut opened, "settings-guide_next", "f6");
+    opened.click("settings-close");
+    assert_eq!(opened.events.borrow().as_slice(), [SettingsEvent::Close]);
+    opened.cx.update(|window, _| window.remove_window());
+    let mut reopened = reopen_pending(&path, SettingsSection::Character);
+    reopened.click("settings-section-입력");
+    assert!(reopened.shows("settings-guide_next-value:F4"));
+    assert!(!reopened.shows("settings-apply-band"));
+}
+
+#[test]
+fn restart_apply_ignores_a_press_before_composition_redraw() {
+    use exile_core::settings::SettingKey;
+
+    let (mut opened, _dir, path) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Input);
+    opened.click("settings-copy_wait_ms-plus");
+    opened.click("settings-copy_wait_ms");
+    let input = opened.view.read_with(opened.cx, |view, _| {
+        view.edit_input(SettingKey::CopyWaitMs).unwrap().clone()
+    });
+    let position = opened.cx.debug_bounds("settings-apply").unwrap().center();
+    opened.cx.update(|window, cx| {
+        input.update(cx, |input, cx| {
+            input.replace_and_mark_text_in_range(Some(0..3), "110", None, window, cx);
+        });
+        let down = MouseDownEvent {
+            position,
+            button: MouseButton::Left,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+            first_mouse: false,
+        };
+        let result = window.dispatch_event(PlatformInput::MouseDown(down), cx);
+        assert!(!result.propagate);
+    });
+    input.update_in(opened.cx, |input, window, cx| input.unmark_text(window, cx));
+    opened.cx.run_until_parked();
+    assert!(opened.shows("settings-apply"));
+    opened
+        .cx
+        .simulate_mouse_up(position, MouseButton::Left, Modifiers::default());
+
+    assert!(opened.outcomes.borrow().is_empty());
+    assert_eq!(
+        std::fs::read_to_string(path).unwrap(),
+        DEFAULT_SETTINGS_TOML
+    );
+}
+
+#[test]
+fn advanced_path_input_accepts_composition() {
+    let (mut opened, _dir, path) =
+        open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Advanced);
+    opened.click("settings-lookahead_steps-plus");
+    assert!(!opened.shows("settings-apply-disabled"));
+    opened.click("settings-log_file");
+    let input = opened.view.read_with(opened.cx, |view, _| {
+        view.edit_input(exile_core::settings::SettingKey::LogFile)
+            .unwrap()
+            .clone()
+    });
+    input.update_in(opened.cx, |input, window, cx| {
+        input.replace_and_mark_text_in_range(None, "ㄱ", None, window, cx);
+    });
+    opened.cx.run_until_parked();
+    assert!(input.read_with(opened.cx, |input, _| input.is_composing()));
+    assert!(opened.shows("settings-apply-disabled"));
+    opened.click("settings-apply-disabled");
+    assert!(opened.events.borrow().is_empty());
+    assert_eq!(
+        std::fs::read_to_string(path).unwrap(),
+        DEFAULT_SETTINGS_TOML
+    );
+
+    input.update_in(opened.cx, |input, window, cx| {
+        input.replace_text_in_range(None, "게임.log", window, cx);
+    });
+    advance(&mut opened, 300);
+    assert_eq!(
+        input.read_with(opened.cx, |input, _| input.text().to_owned()),
+        "게임.log"
+    );
+    assert!(opened.shows("settings-log_file-warning"));
+    assert!(!opened.shows("settings-apply-disabled"));
+    assert!(opened.shows("settings-change-count:변경 2개"));
+    opened.click("settings-log_file");
+    opened.cx.simulate_keystrokes("end");
+    input.update_in(opened.cx, |input, window, cx| {
+        input.replace_and_mark_text_in_range(None, "끝", None, window, cx);
+    });
+    opened.click("settings-section-입력");
+    assert!(!opened.shows("settings-apply-disabled"));
+    opened.click("settings-section-고급");
+    input.read_with(opened.cx, |input, _| {
+        assert!(!input.is_composing());
+        assert_eq!(input.text(), "게임.log끝");
+    });
+}
+
+#[test]
+fn external_empty_executables_prevent_write_and_restart() {
+    let (mut opened, _dir, path) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Input);
+    opened.click("settings-copy_wait_ms-plus");
+    let external = "[paths]\ngame_exe_names = []\n";
+    std::fs::write(&path, external).unwrap();
+    opened.click("settings-apply");
+    opened.cx.run_until_parked();
+    assert_eq!(std::fs::read_to_string(path).unwrap(), external);
+    assert!(opened.shows("settings-apply-error"));
+    assert!(opened.events.borrow().is_empty());
+    assert!(
+        matches!(opened.outcomes.borrow().as_slice(), [ApplyResult::SaveFailed(error)] if error == "실행 파일 이름이 하나 이상 있어야 합니다")
+    );
+}
+
+#[test]
+fn recorded_alt_f4_consumes_repeats_until_fresh_press() {
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Input);
+    opened.click("settings-guide_next");
+    assert_recording_consumes(&mut opened, "alt-f4", false);
+    assert!(opened.shows("settings-guide_next-value:Alt+F4"));
+    assert_recording_consumes(&mut opened, "alt-f4", true);
+    assert!(opened.events.borrow().is_empty());
+    // A fresh press is again available to the native Alt+F4 handler.
+    assert!(opened.cx.update(|window, cx| {
+        window
+            .dispatch_event(
+                gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
+                    keystroke: key("alt-f4"),
+                    is_held: false,
+                    prefer_character_input: false,
+                }),
+                cx,
+            )
+            .propagate
+    }));
+}
+
+#[test]
+fn initial_missing_path_warns_without_an_edit() {
+    let (mut opened, _dir, _) = open_pending_on(
+        "[paths]\nlog_file = '?:/missing.log'\n",
+        SettingsSection::Advanced,
+    );
+    assert!(opened.shows("settings-log_file-warning"));
+    assert!(!opened.shows("settings-apply-band"));
+}
+
+fn edit_path(opened: &mut Opened, key: SettingKey, path: &str) {
+    let input = opened
+        .view
+        .read_with(opened.cx, |view, _| view.edit_input(key).unwrap().clone());
+    input.update(opened.cx, |input, cx| input.set_text(path.to_owned(), cx));
+    opened.cx.run_until_parked();
+}
+
+fn advance(opened: &mut Opened, ms: u64) {
+    opened
+        .cx
+        .executor()
+        .advance_clock(Duration::from_millis(ms));
+    opened.cx.run_until_parked();
+}
+
+#[test]
+fn path_probe_waits_for_the_latest_edit_in_each_field() {
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Advanced);
+    edit_path(&mut opened, SettingKey::LogFile, "?:/first.log");
+    advance(&mut opened, 100);
+    edit_path(&mut opened, SettingKey::GameDir, "?:/game");
+    advance(&mut opened, 199);
+    assert!(!opened.shows("settings-log_file-warning"));
+    assert!(!opened.shows("settings-game_dir-warning"));
+
+    edit_path(&mut opened, SettingKey::LogFile, "?:/latest.log");
+    advance(&mut opened, 1);
+    assert!(!opened.shows("settings-log_file-warning"));
+    advance(&mut opened, 100);
+    assert!(opened.shows("settings-game_dir-warning"));
+    assert!(!opened.shows("settings-log_file-warning"));
+    advance(&mut opened, 198);
+    assert!(!opened.shows("settings-log_file-warning"));
+    advance(&mut opened, 1);
+    assert!(opened.shows("settings-log_file-warning"));
+    assert!(opened.shows("settings-game_dir-warning"));
+}
+
+#[test]
+fn clearing_and_reverting_paths_cancel_waiting_probes() {
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Advanced);
+    edit_path(&mut opened, SettingKey::LogFile, "?:/cleared.log");
+    edit_path(&mut opened, SettingKey::GameDir, "?:/reverted");
+    advance(&mut opened, 299);
+    edit_path(&mut opened, SettingKey::LogFile, "");
+    opened.click("settings-revert");
+    advance(&mut opened, 300);
+    assert!(!opened.shows("settings-log_file-warning"));
+    assert!(!opened.shows("settings-game_dir-warning"));
+    assert!(!opened.shows("settings-apply-band"));
+}
+
+#[test]
+fn inactive_window_does_not_transfer_focus_after_composition() {
+    assert_inactive_window_keeps_root_focus(false);
+}
+
+#[test]
+fn inactive_window_draw_outside_a_platform_frame_does_not_transfer_focus() {
+    assert_inactive_window_keeps_root_focus(true);
+}
+
+fn assert_inactive_window_keeps_root_focus(draw_before_platform_frame: bool) {
+    use exile_core::settings::SettingKey;
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Input);
+    let root_focus = opened.cx.update(|window, cx| {
+        assert!(!window.is_window_active());
+        window.focused(cx).unwrap()
+    });
+    let [source, target] = opened.view.read_with(opened.cx, |view, _| {
+        [SettingKey::CopyWaitMs, SettingKey::PasteDelayMs]
+            .map(|key| view.edit_input(key).unwrap().clone())
+    });
+    let target_before = target.read_with(opened.cx, |input, _| input.text().to_owned());
+
+    opened.click("settings-copy_wait_ms");
+    source.update_in(opened.cx, |input, window, cx| {
+        assert!(input.focus_handle(cx).is_focused(window));
+        input.replace_and_mark_text_in_range(Some(0..3), "120", None, window, cx);
+    });
+    let position = opened
+        .cx
+        .debug_bounds("settings-paste_delay_ms")
+        .unwrap()
+        .center();
+    opened.cx.update(|window, cx| {
+        let event = MouseDownEvent {
+            position,
+            button: MouseButton::Left,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+            first_mouse: false,
+        };
+        let result = window.dispatch_event(PlatformInput::MouseDown(event), cx);
+        assert!(!result.propagate);
+        assert!(root_focus.is_focused(window));
+        assert!(source.read(cx).is_composing());
+        if !draw_before_platform_frame {
+            // The composing input queued a coordinate refresh before the focus callback.
+            assert_eq!(window.simulate_next_frame(cx), 2);
+            assert!(root_focus.is_focused(window));
+        }
+    });
+
+    // The test context draws the dirty window at the end of the update.
+    opened.cx.simulate_input("9");
+    assert!(opened.cx.update(|window, _| root_focus.is_focused(window)));
+    source.read_with(opened.cx, |input, _| {
+        assert_eq!(input.text(), "120");
+        assert!(!input.is_composing());
+    });
+    if draw_before_platform_frame {
+        opened.cx.update(|window, cx| {
+            assert_eq!(window.simulate_next_frame(cx), 2);
+            assert!(root_focus.is_focused(window));
+        });
+    }
+    opened.cx.update(|window, cx| {
+        assert_eq!(window.simulate_next_frame(cx), 0);
+        assert!(root_focus.is_focused(window));
+    });
+    opened
+        .cx
+        .simulate_mouse_up(position, MouseButton::Left, Modifiers::default());
+    target.read_with(opened.cx, |input, _| {
+        assert_eq!(input.text(), target_before);
+        assert!(!input.is_composing());
+    });
+    assert!(opened.shows("settings-change-count:변경 1개"));
+}
+
+#[test]
+fn recording_focus_commits_the_departing_input() {
+    use exile_core::settings::SettingKey;
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Input);
+    opened.click("settings-paste_delay_ms");
+    let input = opened.view.read_with(opened.cx, |view, _| {
+        view.edit_input(SettingKey::PasteDelayMs).unwrap().clone()
+    });
+    input.update_in(opened.cx, |input, window, cx| {
+        input.replace_and_mark_text_in_range(Some(0..3), "120", None, window, cx);
+    });
+    opened.click("settings-guide_next");
+    input.read_with(opened.cx, |input, _| {
+        assert_eq!(input.text(), "120");
+        assert!(!input.is_composing());
+    });
+    assert!(opened.shows("settings-change-count:변경 1개"));
+}

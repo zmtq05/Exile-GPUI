@@ -11,7 +11,7 @@
 
 use std::sync::{
     Arc, Mutex,
-    atomic::{AtomicBool, AtomicU64, Ordering},
+    atomic::{AtomicBool, Ordering},
     mpsc,
 };
 use std::thread::{self, JoinHandle};
@@ -188,14 +188,10 @@ fn owns_foreground(pid: u32) -> bool {
 }
 
 struct State {
+    generation: u64,
     foreground: bool,
     target: Option<u32>,
     active: Option<Arc<AtomicBool>>,
-}
-
-struct Shared {
-    generation: AtomicU64,
-    state: Mutex<State>,
 }
 
 enum Request {
@@ -216,7 +212,7 @@ enum Message {
 }
 
 pub struct PasteWorker {
-    shared: Arc<Shared>,
+    shared: Arc<Mutex<State>>,
     queue: mpsc::Sender<Message>,
     worker: Option<JoinHandle<()>>,
 }
@@ -226,14 +222,12 @@ impl PasteWorker {
         mut backend: impl PasteBackend,
         paste_delay_ms: u32,
     ) -> (PasteWorker, async_channel::Receiver<PasteOutcome>) {
-        let shared = Arc::new(Shared {
-            generation: AtomicU64::new(0),
-            state: Mutex::new(State {
-                foreground: true,
-                target: None,
-                active: None,
-            }),
-        });
+        let shared = Arc::new(Mutex::new(State {
+            generation: 0,
+            foreground: true,
+            target: None,
+            active: None,
+        }));
         let (queue, requests) = mpsc::channel();
         let (done, outcomes) = async_channel::unbounded();
         let worker_shared = Arc::clone(&shared);
@@ -244,11 +238,11 @@ impl PasteWorker {
                 // 등록과 전경 상실을 같은 잠금으로 직렬화하여 취소 신호 유실을 막는다.
                 let cancel = Arc::new(AtomicBool::new(false));
                 {
-                    let mut state = worker_shared.state.lock().expect("paste state poisoned");
+                    let mut state = worker_shared.lock().expect("paste state poisoned");
                     if !queued.foreground
                         || !state.foreground
                         || queued.target.is_none()
-                        || queued.generation != worker_shared.generation.load(Ordering::SeqCst)
+                        || queued.generation != state.generation
                     {
                         cancel.store(true, Ordering::SeqCst);
                     }
@@ -270,7 +264,7 @@ impl PasteWorker {
                     },
                 };
                 {
-                    let mut state = worker_shared.state.lock().expect("paste state poisoned");
+                    let mut state = worker_shared.lock().expect("paste state poisoned");
                     // 완료와 전경 상실의 경계도 같은 잠금에서 결정한다.
                     if cancel.load(Ordering::SeqCst) {
                         if let PasteOutcome::Copied { text, .. } = &mut outcome {
@@ -320,10 +314,10 @@ impl PasteWorker {
     }
 
     fn enqueue(&self, request: Request) {
-        let state = self.shared.state.lock().expect("paste state poisoned");
+        let state = self.shared.lock().expect("paste state poisoned");
         let queued = Queued {
             request,
-            generation: self.shared.generation.load(Ordering::SeqCst),
+            generation: state.generation,
             foreground: state.foreground,
             target: state.target,
         };
@@ -335,12 +329,11 @@ impl PasteWorker {
     pub fn set_foreground(&self, on: bool) {
         let mut state = self
             .shared
-            .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         state.foreground = on;
         if !on {
-            self.shared.generation.fetch_add(1, Ordering::SeqCst);
+            state.generation = state.generation.wrapping_add(1);
             if let Some(cancel) = &state.active {
                 cancel.store(true, Ordering::SeqCst);
             }
@@ -350,7 +343,7 @@ impl PasteWorker {
     /// 붙여넣을 게임 프로세스. 게임 연결 때 정하고 끊길 때 지운다.
     /// 제출 때의 대상을 요청에 묶으며 대상이 없으면 실행하지 않는다.
     pub fn set_target(&self, pid: Option<u32>) {
-        let mut state = self.shared.state.lock().expect("paste state poisoned");
+        let mut state = self.shared.lock().expect("paste state poisoned");
         state.target = pid;
     }
 

@@ -5,7 +5,6 @@ use std::{
     fs,
     io::{self, Read, Write},
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
 };
 
 use sha2::{Digest, Sha256};
@@ -158,27 +157,17 @@ pub fn copy_act(
         return Ok(CopyOutcome::SkippedExists);
     }
     let bytes = fs::read(&source).map_err(|error| error.to_string())?;
-    static NEXT_COPY: AtomicU64 = AtomicU64::new(0);
-    let temporary = user_dir.join(format!(
-        ".{name}.{}-{}.tmp",
-        std::process::id(),
-        NEXT_COPY.fetch_add(1, Ordering::Relaxed)
-    ));
     fs::create_dir_all(user_dir).map_err(|error| error.to_string())?;
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temporary)
+    let mut temp = tempfile::NamedTempFile::new_in(user_dir).map_err(|error| error.to_string())?;
+    temp.write_all(&bytes)
+        .and_then(|()| temp.as_file().sync_all())
         .map_err(|error| error.to_string())?;
-    let written = file.write_all(&bytes).and_then(|()| file.sync_all());
-    drop(file);
-    if let Err(error) = written {
-        fs::remove_file(&temporary)
-            .map_err(|cleanup| format!("{error}; 임시 파일 삭제 실패: {cleanup}"))?;
-        return Err(error.to_string());
-    }
-    if publish_copy(&temporary, &target)? == CopyOutcome::SkippedExists {
-        return Ok(CopyOutcome::SkippedExists);
+    match temp.persist_noclobber(&target) {
+        Ok(_) => {}
+        Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => {
+            return Ok(CopyOutcome::SkippedExists);
+        }
+        Err(error) => return Err(error.error.to_string()),
     }
     let base_hash = hash_hex(&Sha256::digest(&bytes));
     let result = update_atomic::<GuideCopies>(copies_file, |copies| {
@@ -196,22 +185,6 @@ pub fn copy_act(
         return Err(error.to_string());
     }
     Ok(CopyOutcome::Copied)
-}
-
-/// 완성한 임시 파일을 기존 사본을 대체하지 않고 놓은 뒤 임시 이름을 지운다.
-fn publish_copy(temporary: &Path, target: &Path) -> Result<CopyOutcome, String> {
-    let linked = fs::hard_link(temporary, target);
-    fs::remove_file(temporary).map_err(|cleanup| match &linked {
-        Ok(()) => format!("임시 파일 삭제 실패: {cleanup}"),
-        Err(error) => format!("{error}; 임시 파일 삭제 실패: {cleanup}"),
-    })?;
-    match linked {
-        Ok(()) => Ok(CopyOutcome::Copied),
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-            Ok(CopyOutcome::SkippedExists)
-        }
-        Err(error) => Err(error.to_string()),
-    }
 }
 
 /// 사본을 먼저 보관한 뒤 원본 정보에서 해당 막만 지운다.
@@ -272,43 +245,4 @@ pub fn keep_copy(act: u8, pack_dir: &Path, copies_file: &Path) -> Result<(), Str
     })
     .map_err(|error| error.to_string())?;
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn publishing_copy_preserves_existing_target_and_removes_temporary() {
-        let dir = std::env::temp_dir().join(format!(
-            "exile-sources-publish-existing-{}",
-            std::process::id()
-        ));
-        fs::create_dir_all(&dir).unwrap();
-        let temporary = dir.join(".act-3.toml.pending");
-        let target = dir.join("act-3.toml");
-        fs::write(&temporary, "팩 사본").unwrap();
-        fs::write(&target, "경쟁 프로세스 사본").unwrap();
-        assert_eq!(
-            publish_copy(&temporary, &target).unwrap(),
-            CopyOutcome::SkippedExists
-        );
-        assert_eq!(fs::read_to_string(&target).unwrap(), "경쟁 프로세스 사본");
-        assert!(!temporary.exists());
-        fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn publishing_copy_failure_removes_temporary() {
-        let dir = std::env::temp_dir().join(format!(
-            "exile-sources-publish-failure-{}",
-            std::process::id()
-        ));
-        fs::create_dir_all(&dir).unwrap();
-        let temporary = dir.join(".act-3.toml.pending");
-        fs::write(&temporary, "팩 사본").unwrap();
-        assert!(publish_copy(&temporary, &dir.join("missing/act-3.toml")).is_err());
-        assert!(!temporary.exists());
-        fs::remove_dir_all(dir).unwrap();
-    }
 }

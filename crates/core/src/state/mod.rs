@@ -25,6 +25,15 @@ pub const STATE_FORMAT: u32 = 1;
 
 pub trait Versioned {
     const SUPPORTED_FORMAT: u32 = STATE_FORMAT;
+}
 
-    fn format_version(&self) -> u32;
+pub(super) fn deserialize_state_format<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<u32, D::Error> {
+    let version = serde::Deserialize::deserialize(deserializer)?;
+    if version == STATE_FORMAT {
+        Ok(version)
+    } else {
+        Err(serde::de::Error::custom("지원하지 않는 상태 형식입니다"))
+    }
 }

@@ -22,6 +22,13 @@ use crate::{
     ui::{toast::NoticeWindows, tree_view::TreeTarget},
 };
 
+pub(super) const PANEL_GUIDE: usize = 0;
+pub(super) const PANEL_DEBUG: usize = 1;
+pub(super) const PANEL_SEARCH: usize = 2;
+pub(super) const PANEL_CALIBRATE: usize = 3;
+pub(super) const PANEL_GUIDE_SELECT: usize = 4;
+pub(super) const PANEL_ACQUIRE: usize = 5;
+
 /// Centered in the client area (builder decision): the top-right and top-center
 /// default positions already belong to choice notices and the acquisition popup.
 pub(super) fn guide_select_rect(client: PhysicalRect, (width, height): (u32, u32)) -> PhysicalRect {
@@ -47,9 +54,9 @@ pub(super) fn panel_rect(
     let saved = |name| state.window_rects.get(name).cloned().map(Into::into);
     let w = i64::from(client.width);
     let (name, x, width, height) = match index {
-        0 => return crate::overlay::guide_rect(client, saved("guide"), guide_height),
-        1 => ("debug", w - 664, 640, debug_height),
-        4 => unreachable!("guide select size depends on its content"),
+        PANEL_GUIDE => return crate::overlay::guide_rect(client, saved("guide"), guide_height),
+        PANEL_DEBUG => ("debug", w - 664, 640, debug_height),
+        PANEL_GUIDE_SELECT => unreachable!("guide select size depends on its content"),
         _ => unreachable!("not a fixed panel"),
     };
     let rect = saved(name).unwrap_or(PhysicalRect {
@@ -104,7 +111,7 @@ impl Windows {
         index: usize,
     ) -> PhysicalRect {
         match index {
-            4 => guide_select_rect(client, self.select_size),
+            PANEL_GUIDE_SELECT => guide_select_rect(client, self.select_size),
             _ => panel_rect(state, client, index, self.guide_height, self.debug_height),
         }
     }
@@ -118,7 +125,7 @@ impl Windows {
     ) {
         for &index in panels {
             let rect = self.rect(state, client, index);
-            if index == 0 {
+            if index == PANEL_GUIDE {
                 self.guide_placement = Some(rect);
             }
             request_place(cx, self.hwnds[index], rect);
@@ -127,22 +134,16 @@ impl Windows {
 
     // cx.spawn 전경 작업에서만 호출한다. hide가 줄인 크기를 표시 전에 복원한다.
     // 배치는 물리 픽셀이므로 DPI 배율을 다시 곱하지 않는다.
-    pub(super) fn show_panel(
-        &mut self,
-        index: usize,
-        state: &AppState,
-        client: PhysicalRect,
-        _scale: f32,
-    ) {
+    pub(super) fn show_panel(&mut self, index: usize, state: &AppState, client: PhysicalRect) {
         let rect = match index {
-            2 => self.menu_rect,
-            3 => client,
+            PANEL_SEARCH => self.menu_rect,
+            PANEL_CALIBRATE => client,
             _ => self.rect(state, client, index),
         };
         window::place(self.hwnds[index], rect);
         window::flush_deferred();
         window::show(self.hwnds[index]);
-        if index == 0 {
+        if index == PANEL_GUIDE {
             self.guide_placement = Some(rect);
         }
     }

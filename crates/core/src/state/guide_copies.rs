@@ -6,6 +6,7 @@ use super::{STATE_FORMAT, Versioned};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GuideCopies {
+    #[serde(deserialize_with = "super::deserialize_state_format")]
     pub format_version: u32,
     pub files: BTreeMap<String, GuideCopy>,
 }
@@ -19,11 +20,7 @@ impl Default for GuideCopies {
     }
 }
 
-impl Versioned for GuideCopies {
-    fn format_version(&self) -> u32 {
-        self.format_version
-    }
-}
+impl Versioned for GuideCopies {}
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct GuideCopy {

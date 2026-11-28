@@ -87,28 +87,9 @@ impl DeleteHold {
     }
 }
 
-/// The clock and window-activity sources of the delete hold. The defaults are the real
-/// millisecond clock and the settings window's OS activation state; windows tests supply
-/// deterministic ones (GPUI's test platform has no public way to activate a window).
-#[derive(Clone, Copy)]
-pub struct HoldEnv {
-    pub clock_ms: fn() -> u32,
-    pub window_active: fn(&Window) -> bool,
-}
-
-impl Default for HoldEnv {
-    fn default() -> Self {
-        Self {
-            clock_ms: tick_ms,
-            window_active: Window::is_window_active,
-        }
-    }
-}
-
 pub struct CharacterSettings {
     model: Entity<SessionModel>,
     hold: DeleteHold,
-    env: HoldEnv,
     bounds: Rc<[Cell<Option<Bounds<Pixels>>>; 9]>,
     delete_hint: bool,
     unacquired_only: bool,
@@ -119,15 +100,6 @@ pub struct CharacterSettings {
 impl EventEmitter<CharacterEvent> for CharacterSettings {}
 impl CharacterSettings {
     pub fn new(model: Entity<SessionModel>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        Self::with_env(model, HoldEnv::default(), window, cx)
-    }
-
-    pub fn with_env(
-        model: Entity<SessionModel>,
-        env: HoldEnv,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
         let mut generation = model.read(cx).session.view_generation();
         let subscriptions = [
             cx.observe(&model, move |this, model, cx| {
@@ -139,7 +111,7 @@ impl CharacterSettings {
                 cx.notify();
             }),
             cx.observe_window_activation(window, |this, window, cx| {
-                if !(this.env.window_active)(window) && this.hold.0.take().is_some() {
+                if !window.is_window_active() && this.hold.0.take().is_some() {
                     cx.notify();
                 }
             }),
@@ -147,7 +119,6 @@ impl CharacterSettings {
         Self {
             model,
             hold: Default::default(),
-            env,
             bounds: Rc::new(Default::default()),
             delete_hint: false,
             unacquired_only: false,
@@ -182,7 +153,7 @@ impl CharacterSettings {
         // Gem controls are scoped by the gem row; document indices identify sets and trees.
         let id: gpui::ElementId = match &event {
             CharacterEvent::Select(n) => ("slot", usize::from(*n)).into(),
-            CharacterEvent::Delete(n) => ("delete", usize::from(*n)).into(),
+            CharacterEvent::Delete(_) => unreachable!("삭제 버튼은 길게 누르기로 별도 구성"),
             CharacterEvent::Import(ImportTarget::New) => "import-new".into(),
             CharacterEvent::Import(ImportTarget::Current) => "import-current".into(),
             CharacterEvent::ConfirmConditions(_) => "confirm-conditions".into(),
@@ -238,7 +209,7 @@ impl CharacterSettings {
             .as_ref()
             .filter(|p| p.slot == number)
             .map_or(0., |p| {
-                (self.env.clock_ms)().wrapping_sub(p.start).min(500) as f32 / 500.
+                tick_ms().wrapping_sub(p.start).min(500) as f32 / 500.
             });
         let bounds = self.bounds.clone();
         let delete = theme::settings_hover(
@@ -264,20 +235,14 @@ impl CharacterSettings {
                         )
                         .child(div().relative().child("삭제"))
                         .id(("delete", index))
-                        .debug_selector(move || format!("character-delete-{number}"))
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |this, _, window, cx| {
-                                if (this.env.window_active)(window)
+                                if window.is_window_active()
                                     && this.model.read(cx).session.view_generation() == generation
                                     && let Some(bounds) = this.bounds[index].get()
                                 {
-                                    this.hold.begin(
-                                        number,
-                                        generation,
-                                        (this.env.clock_ms)(),
-                                        bounds,
-                                    );
+                                    this.hold.begin(number, generation, tick_ms(), bounds);
                                     cx.notify();
                                 }
                             }),
@@ -290,9 +255,9 @@ impl CharacterSettings {
                                 }
                                 match this.hold.release(
                                     event.position,
-                                    (this.env.window_active)(window),
+                                    window.is_window_active(),
                                     this.model.read(cx).session.view_generation(),
-                                    (this.env.clock_ms)(),
+                                    tick_ms(),
                                 ) {
                                     DeleteRelease::Confirmed(slot) => {
                                         this.delete_hint = false;
@@ -416,7 +381,6 @@ impl Render for CharacterSettings {
                 left.child(
                     div()
                         .text_color(theme::MUTED_TEXT)
-                        .debug_selector(|| "character-delete-hint".into())
                         .child("삭제하려면 0.5초 길게 누르세요"),
                 )
             })
@@ -627,12 +591,11 @@ impl Render for CharacterSettings {
         // Win32 captures the mouse on button down. Listen in the capture phase,
         // including moves outside our element/window, rather than using hover.
         let view = cx.weak_entity();
-        let env = self.env;
         if self
             .hold
             .0
             .as_ref()
-            .is_some_and(|p| (env.clock_ms)().wrapping_sub(p.start) < 500)
+            .is_some_and(|p| tick_ms().wrapping_sub(p.start) < 500)
         {
             window.request_animation_frame();
         }
@@ -675,7 +638,7 @@ impl Render for CharacterSettings {
                                         if e.pressed_button == Some(MouseButton::Left) {
                                             this.hold.track(
                                                 e.position,
-                                                (env.window_active)(window),
+                                                window.is_window_active(),
                                                 this.model.read(cx).session.view_generation(),
                                             );
                                         } else {

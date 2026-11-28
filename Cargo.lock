@@ -1349,6 +1349,7 @@ dependencies = [
  "env_logger",
  "exile-core",
  "image",
+ "jiff",
  "log",
  "serde",
  "serde_json",
@@ -1747,6 +1748,8 @@ dependencies = [
  "notify",
  "raw-window-handle",
  "reqwest_client",
+ "same-file",
+ "tempfile",
  "tray-icon",
 ]
 
@@ -1756,11 +1759,15 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "flate2",
+ "jiff",
+ "percent-encoding",
  "quick-xml 0.42.0",
  "regex",
  "serde",
  "serde_json",
  "sha2 0.11.1",
+ "strsim",
+ "tempfile",
  "thiserror 2.0.21",
  "toml 1.2.1+spec-1.1.0",
  "toml_edit 0.25.19+spec-1.1.0",
@@ -1774,6 +1781,7 @@ dependencies = [
  "exile-core",
  "log",
  "thiserror 2.0.21",
+ "url",
  "windows 0.62.2",
 ]
 

@@ -63,10 +63,6 @@ impl<'de> Deserialize<'de> for Calibration {
 
 impl Versioned for Calibration {
     const SUPPORTED_FORMAT: u32 = CALIBRATION_FORMAT;
-
-    fn format_version(&self) -> u32 {
-        self.format_version
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

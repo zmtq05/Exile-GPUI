@@ -1,4 +1,7 @@
+use percent_encoding::utf8_percent_encode;
+
 use super::PobbinRef;
+use crate::url_encoding::ENCODE_SET;
 
 /// Classifies the design's exact pobb.in link shape, without network access.
 /// Input must match in full; surrounding whitespace is the caller's concern.
@@ -11,7 +14,11 @@ pub fn parse_pobbin(text: &str) -> Option<PobbinRef> {
     let first = segments.next()?;
     let (user, id) = match (segments.next(), segments.next(), segments.next()) {
         (None, None, None) => (None, first),
-        (Some(user), Some(id), None) if first == "u" && !user.is_empty() => (Some(user), id),
+        (Some(user), Some(id), None)
+            if first == "u" && !user.is_empty() && user != "." && user != ".." =>
+        {
+            (Some(user), id)
+        }
         _ => return None,
     };
     if id.is_empty()
@@ -46,14 +53,9 @@ pub fn raw_url(reference: &PobbinRef) -> String {
 }
 
 fn push_segment(url: &mut String, segment: &str) {
-    const HEX: &[u8; 16] = b"0123456789ABCDEF";
-    for byte in segment.bytes() {
-        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
-            url.push(byte as char);
-        } else {
-            url.push('%');
-            url.push(HEX[(byte >> 4) as usize] as char);
-            url.push(HEX[(byte & 0x0f) as usize] as char);
-        }
+    match segment {
+        "." => url.push_str("%2E"),
+        ".." => url.push_str("%2E%2E"),
+        _ => url.extend(utf8_percent_encode(segment, ENCODE_SET)),
     }
 }

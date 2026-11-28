@@ -1,0 +1,587 @@
+use std::{collections::BTreeMap, fs, path::PathBuf, sync::Arc};
+
+use exile_app::{
+    save_queue::{SaveQueue, SaveTracker},
+    session::Session,
+    slots::{ImportTarget, ImportedPob, SlotBank},
+};
+use exile_core::{
+    datapack::DataPack,
+    guide::{Bandit, Conditions, Guide, guide_files_in, read_guide_files},
+    ids::GemId,
+    input::{Action, ActionKey, ActionPhase},
+    log::LogEvent,
+    pob::{self, PobError},
+    settings::Settings,
+    state::{GemChoice, Loaded, PobRaw, SlotState, load_or_default, slot_path},
+};
+
+const RAW: &str = include_str!("../../../core/tests/fixtures/pob/fixed_build.xml");
+const GEM: &str = "Metadata/Items/Gems/SkillGemFireball";
+
+fn fixtures() -> (Arc<DataPack>, Guide) {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
+    let pack = Arc::new(DataPack::load(&root.join("datapack-mini")).unwrap());
+    let guide = read_guide_files(&guide_files_in(&root.join("guide/valid"))).unwrap();
+    (pack, guide)
+}
+
+fn session(loaded: BTreeMap<u8, Loaded<SlotState>>, active: u8) -> Session {
+    let (pack, guide) = fixtures();
+    let bank = SlotBank::new(loaded, active, &pack, &guide).unwrap();
+    Session::new(pack, guide, bank, &Settings::default()).unwrap()
+}
+
+fn imported() -> ImportedPob {
+    let (pack, _) = fixtures();
+    ImportedPob {
+        raw: RAW.into(),
+        pob: pob::parse(RAW, &pack).unwrap(),
+    }
+}
+
+fn add(s: &mut Session) -> u8 {
+    let token = s.begin_import(ImportTarget::New).unwrap();
+    assert!(s.finish_import(token, Ok(imported()), "synthetic"));
+    assert_eq!(s.slot_state(token.slot).unwrap().tree_selection, [true; 9]);
+    token.slot
+}
+
+fn next(s: &mut Session) {
+    s.apply_action(
+        Action {
+            key: ActionKey::GuideNext,
+            phase: ActionPhase::Short,
+        },
+        100,
+    );
+}
+
+#[test]
+fn switch_during_save_uses_snapshot_slot() {
+    let home = tempfile::tempdir().unwrap();
+    let mut s = session(BTreeMap::new(), 1);
+    let second = add(&mut s);
+    s.take_slot_saves();
+    next(&mut s);
+    let snapshots = s.take_slot_saves();
+    assert_eq!(snapshots.len(), 1);
+    assert_eq!(snapshots[0].slot, 1);
+    s.select_slot(second).unwrap();
+    let (tx, _) = async_channel::unbounded();
+    let queue = SaveQueue::start(tx);
+    for snapshot in snapshots {
+        queue.request(
+            slot_path(home.path(), snapshot.slot).unwrap(),
+            snapshot.bytes,
+        );
+    }
+    queue.shutdown();
+    let first = load_or_default::<SlotState>(&slot_path(home.path(), 1).unwrap()).value;
+    assert_eq!(first.progress.unwrap().display.step.as_str(), "a1-003");
+    assert!(!slot_path(home.path(), second).unwrap().exists());
+}
+
+#[test]
+fn save_completions_are_checked_by_path_and_generation() {
+    use exile_app::save_queue::SaveDone;
+    let mut s = session(BTreeMap::new(), 1);
+    let mut tracker = SaveTracker::default();
+    let path = PathBuf::from("slot-1");
+    let epoch = s.slot_epoch(1).unwrap();
+    tracker.record(path.clone(), 2, 1, epoch);
+    let mut done = SaveDone {
+        path: path.clone(),
+        generation: 1,
+        result: Err("old".into()),
+    };
+    assert!(!tracker.accepts(&done, |slot| s.slot_epoch(slot)));
+    done.generation = 2;
+    done.path = PathBuf::from("slot-2");
+    assert!(!tracker.accepts(&done, |slot| s.slot_epoch(slot)));
+    done.path = path;
+    assert!(tracker.accepts(&done, |slot| s.slot_epoch(slot)));
+    s.delete_slot(1).unwrap();
+    assert!(!tracker.accepts(&done, |slot| s.slot_epoch(slot)));
+}
+
+#[test]
+fn delete_then_recreate_rejects_old_import_epoch() {
+    let mut s = session(BTreeMap::new(), 1);
+    let old = s.begin_import(ImportTarget::Current).unwrap();
+    next(&mut s);
+    s.delete_slot(1).unwrap();
+    let new = s.begin_import(ImportTarget::Current).unwrap();
+    assert_ne!(old.epoch, new.epoch);
+    assert!(!s.finish_import(old, Ok(imported()), "old"));
+    assert!(s.finish_import(new, Ok(imported()), "new"));
+    assert_eq!(
+        s.slot_state(1).unwrap().pob.as_ref().unwrap().imported_at,
+        "new"
+    );
+}
+
+#[test]
+fn nine_slots_roundtrip_raw_conditions_progress_and_acquired() {
+    let home = tempfile::tempdir().unwrap();
+    let mut s = session(BTreeMap::new(), 1);
+    let first = s.begin_import(ImportTarget::Current).unwrap();
+    assert!(s.finish_import(first, Ok(imported()), "first"));
+    for expected in 2..=9 {
+        assert_eq!(add(&mut s), expected);
+    }
+    for number in 1..=9 {
+        s.select_slot(number).unwrap();
+        s.set_conditions(Conditions {
+            bandit: Bandit::Alira,
+            league_start: number % 2 == 0,
+            library: true,
+        })
+        .unwrap();
+        s.set_acquired(&GemId::from(GEM), true).unwrap();
+        s.set_gem_choice(&GemId::from(GEM), Some(GemChoice::Skip))
+            .unwrap();
+        next(&mut s);
+        s.apply_log(
+            &LogEvent::AreaGenerated {
+                level: 1,
+                area: "synthetic-off-route".into(),
+            },
+            101,
+        );
+    }
+    let (tx, _) = async_channel::unbounded();
+    let queue = SaveQueue::start(tx);
+    let snapshots = s.final_slot_saves();
+    assert_eq!(snapshots.len(), 9);
+    for snapshot in snapshots {
+        queue.request(
+            slot_path(home.path(), snapshot.slot).unwrap(),
+            snapshot.bytes,
+        );
+    }
+    queue.shutdown();
+    let loaded = (1..=9)
+        .map(|n| {
+            (
+                n,
+                load_or_default::<SlotState>(&slot_path(home.path(), n).unwrap()),
+            )
+        })
+        .collect();
+    let mut restored = session(loaded, 9);
+    for number in 1..=9 {
+        restored.select_slot(number).unwrap();
+        let state = restored.slot_state(number).unwrap();
+        assert_eq!(state.format_version, 2);
+        assert_eq!(state.pob.as_ref().unwrap().raw, RAW);
+        assert_eq!(
+            state.conditions,
+            Conditions {
+                bandit: Bandit::Alira,
+                league_start: number % 2 == 0,
+                library: true,
+            }
+        );
+        assert_eq!(state.acquired, [GemId::from(GEM)]);
+        assert_eq!(state.gem_choices[&GemId::from(GEM)], GemChoice::Skip);
+        assert_eq!(
+            state
+                .progress
+                .as_ref()
+                .unwrap()
+                .last_area
+                .as_ref()
+                .unwrap()
+                .as_str(),
+            "synthetic-off-route"
+        );
+        assert_eq!(restored.displayed().step_id, "a1-003");
+        assert!(restored.build_plan().is_some());
+    }
+}
+
+#[test]
+fn tenth_slot_is_rejected() {
+    let mut s = session(BTreeMap::new(), 1);
+    let mut tokens = Vec::new();
+    for expected in 2..=9 {
+        let token = s.begin_import(ImportTarget::New).unwrap();
+        assert_eq!(token.slot, expected);
+        tokens.push(token);
+    }
+    assert!(s.begin_import(ImportTarget::New).is_err());
+    s.cancel_import(tokens.pop().unwrap());
+    assert_eq!(s.begin_import(ImportTarget::New).unwrap().slot, 9);
+}
+
+#[test]
+fn failed_import_creates_no_new_slot() {
+    let mut s = session(BTreeMap::new(), 1);
+    let token = s.begin_import(ImportTarget::New).unwrap();
+    assert!(s.take_slot_saves().is_empty());
+    assert!(!s.finish_import(token, Err(PobError::Empty), "failed"));
+    assert!(s.slot_state(2).is_none());
+    assert!(s.take_slot_saves().is_empty());
+    assert_eq!(s.begin_import(ImportTarget::New).unwrap().slot, 2);
+    assert!(
+        s.take_notices()
+            .iter()
+            .any(|notice| notice.key == "pob-import")
+    );
+}
+
+#[test]
+fn switch_does_not_cancel_other_slots_latest_import() {
+    let mut s = session(BTreeMap::new(), 1);
+    let second = add(&mut s);
+    let first = s.begin_import(ImportTarget::Current).unwrap();
+    s.select_slot(second).unwrap();
+    assert!(s.finish_import(first, Ok(imported()), "first"));
+    assert_eq!(s.active_slot(), second);
+    assert_eq!(
+        s.slot_state(1).unwrap().pob.as_ref().unwrap().imported_at,
+        "first"
+    );
+}
+
+#[test]
+fn newer_format_slot_cannot_be_deleted_or_overwritten() {
+    let home = tempfile::tempdir().unwrap();
+    let path = slot_path(home.path(), 1).unwrap();
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let bytes = b"{\"format_version\":999}";
+    fs::write(&path, bytes).unwrap();
+    let mut s = session(
+        BTreeMap::from([(1, load_or_default::<SlotState>(&path))]),
+        1,
+    );
+    assert!(s.delete_slot(1).is_err());
+    assert!(s.begin_import(ImportTarget::Current).is_err());
+    assert!(
+        s.set_conditions(Conditions {
+            library: true,
+            ..Conditions::default()
+        })
+        .is_err()
+    );
+    assert!(s.set_skill_selected(0, true).is_err());
+    assert!(s.set_skill_sets_all(true).is_err());
+    assert!(s.set_trees_all(true).is_err());
+    assert!(
+        s.set_gem_choice(&GemId::from(GEM), Some(GemChoice::Skip))
+            .is_err()
+    );
+    assert!(s.set_acquired(&GemId::from(GEM), true).is_err());
+    next(&mut s);
+    assert!(s.final_slot_saves().is_empty());
+    assert!(s.take_slot_removals().is_empty());
+    assert_eq!(s.begin_import(ImportTarget::New).unwrap().slot, 2);
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+}
+
+#[test]
+fn delete_last_slot_creates_clean_slot_one() {
+    let mut s = session(BTreeMap::new(), 1);
+    let second = add(&mut s);
+    s.delete_slot(1).unwrap();
+    s.select_slot(second).unwrap();
+    next(&mut s);
+    s.delete_slot(second).unwrap();
+    assert_eq!(s.active_slot(), 1);
+    assert_eq!(s.slot_state(1).unwrap(), &SlotState::default());
+    assert_eq!(s.displayed().step_id, "a1-001");
+    let snapshots = s.take_slot_saves();
+    assert_eq!(snapshots.len(), 1);
+    assert_eq!(snapshots[0].slot, 1);
+    assert_eq!(
+        s.take_slot_removals()
+            .iter()
+            .map(|removal| removal.slot)
+            .collect::<Vec<_>>(),
+        [1, 2]
+    );
+}
+
+#[test]
+fn stored_raw_reparse_failure_preserves_saved_state() {
+    let state = SlotState {
+        pob: Some(PobRaw {
+            raw: "broken synthetic export".into(),
+            imported_at: "original".into(),
+        }),
+        skill_set_selection: vec![false, true],
+        acquired: vec![GEM.into()],
+        ..SlotState::default()
+    };
+    let loaded = Loaded {
+        value: state.clone(),
+        writable: true,
+        notices: Vec::new(),
+    };
+    let mut s = session(BTreeMap::from([(1, loaded)]), 1);
+    assert!(s.build_plan().is_none());
+    assert_eq!(s.slot_state(1).unwrap(), &state);
+    assert!(s.take_slot_saves().is_empty());
+    let token = s.begin_import(ImportTarget::Current).unwrap();
+    assert!(!s.finish_import(token, Err(PobError::Empty), "failed"));
+    assert_eq!(s.slot_state(1).unwrap(), &state);
+}
+
+#[test]
+fn condition_confirmation_resets_only_target_progress() {
+    let mut s = session(BTreeMap::new(), 1);
+    let second = add(&mut s);
+    next(&mut s);
+    s.select_slot(second).unwrap();
+    next(&mut s);
+    let generation = s.view_generation();
+    s.set_conditions(Conditions {
+        library: true,
+        ..Conditions::default()
+    })
+    .unwrap();
+    assert!(s.view_generation() > generation);
+    assert_eq!(s.displayed().step_id, "a1-001");
+    s.select_slot(1).unwrap();
+    assert_eq!(s.displayed().step_id, "a1-003");
+}
+
+#[test]
+fn confirmed_edit_rejects_late_import() {
+    for edit in 0..4 {
+        let mut s = session(BTreeMap::new(), 1);
+        let initial = s.begin_import(ImportTarget::Current).unwrap();
+        assert!(s.finish_import(initial, Ok(imported()), "initial"));
+        let late = s.begin_import(ImportTarget::Current).unwrap();
+        let generation = s.view_generation();
+        match edit {
+            0 => s
+                .set_conditions(Conditions {
+                    library: true,
+                    ..Conditions::default()
+                })
+                .unwrap(),
+            1 => s.set_skill_selected(0, true).unwrap(),
+            2 => s
+                .set_gem_choice(&GemId::from(GEM), Some(GemChoice::Skip))
+                .unwrap(),
+            _ => s.set_acquired(&GemId::from(GEM), true).unwrap(),
+        }
+        assert!(s.view_generation() > generation);
+        assert!(!s.finish_import(late, Ok(imported()), "late"));
+        assert_eq!(
+            s.slot_state(1).unwrap().pob.as_ref().unwrap().imported_at,
+            "initial"
+        );
+    }
+}
+
+#[test]
+fn cancelled_new_import_releases_reservation() {
+    let mut s = session(BTreeMap::new(), 1);
+    let old = s.begin_import(ImportTarget::New).unwrap();
+    s.cancel_import(old);
+    let new = s.begin_import(ImportTarget::New).unwrap();
+    assert_eq!(new.slot, old.slot);
+    assert_ne!(new.request, old.request);
+    s.cancel_import(old);
+    assert!(!s.finish_import(old, Ok(imported()), "old"));
+    assert!(s.finish_import(new, Ok(imported()), "new"));
+}
+
+#[test]
+fn old_cancel_does_not_cancel_new_request() {
+    let mut s = session(BTreeMap::new(), 1);
+    let old = s.begin_import(ImportTarget::Current).unwrap();
+    let new = s.begin_import(ImportTarget::Current).unwrap();
+    s.cancel_import(old);
+    assert!(s.finish_import(new, Ok(imported()), "new"));
+    assert!(!s.finish_import(old, Ok(imported()), "old"));
+}
+
+#[test]
+fn new_import_does_not_steal_active_slot() {
+    let mut s = session(BTreeMap::new(), 1);
+    let generation = s.view_generation();
+    assert_eq!(add(&mut s), 2);
+    assert_eq!(s.active_slot(), 1);
+    assert_eq!(s.view_generation(), generation);
+    s.select_slot(2).unwrap();
+    assert!(s.view_generation() > generation);
+}
+
+#[test]
+fn new_pob_preserves_user_conditions_and_resets_acquisition_and_progress() {
+    let mut s = session(BTreeMap::new(), 1);
+    s.set_conditions(Conditions {
+        bandit: Bandit::Oak,
+        league_start: false,
+        library: true,
+    })
+    .unwrap();
+    s.set_acquired(&GEM.into(), true).unwrap();
+    s.set_gem_choice(&GEM.into(), Some(GemChoice::Skip))
+        .unwrap();
+    next(&mut s);
+    let token = s.begin_import(ImportTarget::Current).unwrap();
+    let value = imported();
+    let bandit = value.pob.bandit;
+    assert!(s.finish_import(token, Ok(value), "new"));
+    let state = s.slot_state(1).unwrap();
+    assert_eq!(
+        state.conditions,
+        Conditions {
+            bandit,
+            league_start: false,
+            library: true,
+        }
+    );
+    assert_eq!(state.skill_set_selection, [true; 9]);
+    assert_eq!(state.tree_selection, [true; 9]);
+    assert!(state.gem_choices.is_empty());
+    assert!(state.acquired.is_empty());
+    assert_eq!(s.displayed().step_id, "a1-001");
+}
+
+#[test]
+fn bulk_skill_and_tree_selections_save_once_and_independently() {
+    let home = tempfile::tempdir().unwrap();
+    let path = slot_path(home.path(), 1).unwrap();
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let mut s = session(BTreeMap::new(), 1);
+    let token = s.begin_import(ImportTarget::Current).unwrap();
+    assert!(s.finish_import(token, Ok(imported()), "synthetic"));
+    s.take_slot_saves();
+
+    for (set_group, selected, sets, trees) in [
+        (true, false, false, true),
+        (false, false, false, false),
+        (true, true, true, false),
+        (false, true, true, true),
+    ] {
+        let change = if set_group {
+            Session::set_skill_sets_all
+        } else {
+            Session::set_trees_all
+        };
+        let generation = s.view_generation();
+        change(&mut s, selected).unwrap();
+        assert_eq!(s.view_generation(), generation + 1);
+        let saves = s.take_slot_saves();
+        let [save] = saves.as_slice() else {
+            panic!("expected one slot save, got {}", saves.len());
+        };
+        assert_eq!(save.slot, 1);
+        fs::write(&path, &save.bytes).unwrap();
+        let saved = load_or_default::<SlotState>(&path).value;
+        assert_eq!(saved.skill_set_selection, [sets; 9]);
+        assert_eq!(saved.tree_selection, [trees; 9]);
+
+        change(&mut s, selected).unwrap();
+        assert_eq!(s.view_generation(), generation + 1);
+        assert!(s.take_slot_saves().is_empty());
+    }
+}
+
+#[test]
+fn mismatched_saved_selections_cannot_be_bulk_changed() {
+    let state = SlotState {
+        pob: Some(PobRaw {
+            raw: RAW.into(),
+            imported_at: "synthetic".into(),
+        }),
+        skill_set_selection: vec![true],
+        tree_selection: vec![true],
+        ..SlotState::default()
+    };
+    let loaded = Loaded {
+        value: state.clone(),
+        writable: true,
+        notices: Vec::new(),
+    };
+    let mut s = session(BTreeMap::from([(1, loaded)]), 1);
+    assert!(s.active_pob().is_some());
+    assert!(s.set_skill_sets_all(false).is_err());
+    assert!(s.set_trees_all(false).is_err());
+    assert_eq!(s.active_state(), &state);
+    assert!(s.take_slot_saves().is_empty());
+}
+
+#[test]
+fn rejected_condition_edit_keeps_progress_generation_and_import() {
+    let (pack, mut guide) = fixtures();
+    for file in &mut guide.files {
+        for section in &mut file.sections {
+            for step in &mut section.steps {
+                step.when.library = Some(false);
+            }
+        }
+    }
+    let bank = SlotBank::new(BTreeMap::new(), 1, &pack, &guide).unwrap();
+    let mut s = Session::new(pack, guide, bank, &Settings::default()).unwrap();
+    next(&mut s);
+    let before = s.max_and_display();
+    let generation = s.view_generation();
+    let token = s.begin_import(ImportTarget::Current).unwrap();
+    assert!(
+        s.set_conditions(Conditions {
+            library: true,
+            ..Conditions::default()
+        })
+        .is_err()
+    );
+    assert_eq!(s.max_and_display(), before);
+    assert_eq!(s.view_generation(), generation);
+    assert!(s.finish_import(token, Ok(imported()), "still-current"));
+}
+
+#[test]
+fn reload_relocates_inactive_slots_and_shutdown_cancels_all_imports() {
+    let mut s = session(BTreeMap::new(), 1);
+    add(&mut s);
+    let (_, mut guide) = fixtures();
+    guide.files[0].sections[0].steps.remove(0);
+    let generation = s.view_generation();
+    s.reload_guide(guide).unwrap();
+    assert!(s.view_generation() > generation);
+    s.select_slot(2).unwrap();
+    assert_eq!(s.displayed().step_id, "a1-002");
+    let token = s.begin_import(ImportTarget::Current).unwrap();
+    s.final_slot_saves();
+    assert!(!s.finish_import(token, Ok(imported()), "after-shutdown"));
+}
+
+#[test]
+fn deletion_discards_dirty_snapshot_and_reuses_number_with_new_epoch() {
+    let mut s = session(BTreeMap::new(), 1);
+    let second = add(&mut s);
+    s.select_slot(second).unwrap();
+    let old = s.begin_import(ImportTarget::Current).unwrap();
+    next(&mut s);
+    s.delete_slot(second).unwrap();
+    assert!(s.take_slot_saves().is_empty());
+    let new = s.begin_import(ImportTarget::New).unwrap();
+    assert_eq!(new.slot, second);
+    assert_ne!(new.epoch, old.epoch);
+    assert!(!s.finish_import(old, Ok(imported()), "old"));
+    assert!(s.finish_import(new, Ok(imported()), "new"));
+    let saves = s.take_slot_saves();
+    assert_eq!(saves.len(), 1);
+    assert_eq!(saves[0].slot, second);
+    assert_eq!(saves[0].epoch, new.epoch);
+}
+
+#[test]
+fn last_deletion_invalidates_reserved_replacement_number() {
+    let mut s = session(BTreeMap::new(), 1);
+    let second = add(&mut s);
+    s.delete_slot(1).unwrap();
+    let reservation = s.begin_import(ImportTarget::New).unwrap();
+    assert_eq!(reservation.slot, 1);
+    s.delete_slot(second).unwrap();
+    assert_eq!(s.active_slot(), 1);
+    assert!(!s.finish_import(reservation, Ok(imported()), "stale-reservation"));
+    assert_eq!(s.slot_state(1).unwrap(), &SlotState::default());
+    assert_eq!(s.begin_import(ImportTarget::New).unwrap().slot, 2);
+}

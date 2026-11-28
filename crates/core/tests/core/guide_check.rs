@@ -1,0 +1,376 @@
+use std::path::{Path, PathBuf};
+
+use exile_core::datapack::DataPack;
+use exile_core::guide::check::check;
+use exile_core::guide::view::{Guide, guide_files_in, read_guide_files};
+use exile_core::{Diagnostic, DiagnosticKind};
+
+fn manifest() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).to_path_buf()
+}
+
+fn pack() -> DataPack {
+    DataPack::load(&manifest().join("tests/fixtures/datapack-mini")).unwrap()
+}
+
+fn guide_of(paths: &[PathBuf]) -> Guide {
+    read_guide_files(paths).unwrap()
+}
+
+fn fixture(rel: &str) -> (PathBuf, String) {
+    let path = manifest().join("tests/fixtures/guide").join(rel);
+    let text = std::fs::read_to_string(&path).unwrap();
+    (path, text)
+}
+
+fn line_containing(text: &str, needle: &str) -> u32 {
+    text.lines().position(|l| l.contains(needle)).unwrap() as u32 + 1
+}
+
+fn check_one(rel: &str) -> (Vec<Diagnostic>, String) {
+    let (path, text) = fixture(rel);
+    (check(&guide_of(&[path]), &pack()), text)
+}
+
+#[test]
+fn valid_guide_has_no_diagnostics() {
+    let files = guide_files_in(&manifest().join("tests/fixtures/guide/valid"));
+    assert_eq!(files.len(), 2);
+    assert_eq!(check(&guide_of(&files), &pack()), Vec::new());
+}
+
+#[test]
+fn bad_inline_icon_reports_its_text_line() {
+    let (path, text) = fixture("bad_icon.toml");
+    let diags = check(&guide_of(std::slice::from_ref(&path)), &pack());
+    assert_eq!(diags.len(), 1);
+    assert_eq!(diags[0].kind, DiagnosticKind::Parse);
+    assert_eq!(diags[0].line, line_containing(&text, "{@teleport}"));
+    assert_eq!(diags[0].file, path);
+    assert!(
+        diags[0]
+            .message
+            .contains("알 수 없는 아이콘 이름 'teleport'")
+    );
+}
+
+#[test]
+fn empty_section() {
+    let (d, text) = check_one("empty_section.toml");
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert_eq!(d[0].kind, DiagnosticKind::EmptySection);
+    assert_eq!(d[0].line, line_containing(&text, "id = \"empty-section\""));
+}
+
+#[test]
+fn unknown_id_with_suggestion() {
+    let (d, text) = check_one("unknown_id.toml");
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert_eq!(d[0].kind, DiagnosticKind::UnknownId);
+    assert_eq!(
+        d[0].line,
+        line_containing(&text, "target_area = \"1_1_31\"")
+    );
+    assert!(d[0].suggestions.contains(&"1_1_3".to_owned()));
+}
+
+#[test]
+fn duplicate_id_across_files() {
+    let dir = manifest().join("tests/fixtures/guide/duplicate_id");
+    let (d, text) = {
+        let files = guide_files_in(&dir);
+        let text = std::fs::read_to_string(dir.join("act-2.toml")).unwrap();
+        (check(&guide_of(&files), &pack()), text)
+    };
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert_eq!(d[0].kind, DiagnosticKind::DuplicateId);
+    assert!(d[0].file.ends_with("act-2.toml"));
+    assert_eq!(d[0].line, line_containing(&text, "id = \"a1-007\""));
+    assert!(d[0].message.contains("act-1.toml:"), "{}", d[0].message);
+}
+
+#[test]
+fn duplicate_act_number() {
+    let (path, _) = fixture("valid/act-1.toml");
+    let dir = tempfile::tempdir().unwrap();
+    let copy = dir.path().join("dup-act.toml");
+    std::fs::copy(&path, &copy).unwrap();
+    let d = check(&guide_of(&[path, copy.clone()]), &pack());
+    assert!(
+        d.iter()
+            .any(|d| d.kind == DiagnosticKind::DuplicateId && d.file == copy && d.line == 3)
+    );
+}
+
+#[test]
+fn missing_placeholder() {
+    let (d, text) = check_one("missing_placeholder.toml");
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert_eq!(d[0].kind, DiagnosticKind::MissingPlaceholder);
+    assert_eq!(d[0].line, line_containing(&text, "{place}"));
+    assert!(d[0].message.contains("place"));
+}
+
+#[test]
+fn kind_mismatch() {
+    let (d, text) = check_one("kind_mismatch.toml");
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert_eq!(d[0].kind, DiagnosticKind::KindMismatch);
+    assert_eq!(d[0].line, line_containing(&text, "item:x"));
+}
+
+#[test]
+fn datapack_too_old() {
+    let (d, text) = check_one("datapack_too_old.toml");
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert_eq!(d[0].kind, DiagnosticKind::Parse);
+    assert_eq!(d[0].line, line_containing(&text, "datapack_min"));
+    assert!(d[0].message.contains("3.30") && d[0].message.contains("3.29"));
+}
+
+// ---- 인라인 가이드 ----
+
+fn doc(min: &str, step_body: &str) -> String {
+    format!(
+        "[meta]\nformat_version = 2\nact = 1\ndatapack_min = \"{min}\"\n\n[[section]]\nid = \"s\"\n\n[[section.step]]\nid = \"x\"\n{step_body}\n"
+    )
+}
+
+fn inline(text: &str) -> Guide {
+    let file = exile_core::guide::parse_file(Path::new("mem/act-1.toml"), text).unwrap();
+    Guide::new(vec![file])
+}
+
+fn check_inline(text: &str) -> Vec<Diagnostic> {
+    check(&inline(text), &pack())
+}
+
+const OK_BODY: &str = "target_area = \"1_1_1\"\ntext = \"t\"";
+
+#[test]
+fn inline_baseline_is_clean() {
+    assert_eq!(check_inline(&doc("3.29", OK_BODY)), Vec::new());
+}
+
+#[test]
+fn inline_icons_do_not_need_refs() {
+    let text = doc(
+        "3.29",
+        "target_area = \"1_1_1\"\ntext = \"{@quest_item} 물품 획득\"\nsub = [\"{@dir_3} 이동\"]",
+    );
+    assert_eq!(check_inline(&text), Vec::new());
+}
+
+#[test]
+fn hidden_boundary_combines_into_nine_lines() {
+    let text = doc(
+        "3.29",
+        &format!(
+            r#"
+target_area = "1_1_3"
+text = "이전 지역"
+
+[[section.step]]
+id = "page-start"
+{OK_BODY}
+sub = ["a", "b", "c"]
+
+[[section.step]]
+id = "boundary"
+target_area = "1_1_3"
+text = "도서관을 건너뛸 때 방문"
+when = {{ library = false }}
+
+[[section.step]]
+id = "return"
+{OK_BODY}
+sub = ["d", "e", "f"]
+
+[[section.step]]
+id = "extra"
+{OK_BODY}
+when = {{ bandit = ["oak"], league_start = false }}
+"#
+        ),
+    );
+
+    let diagnostics = check_inline(&text);
+    assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+    let warning = &diagnostics[0];
+    assert_eq!(warning.kind, DiagnosticKind::PageTooLong);
+    assert_eq!(warning.line, line_containing(&text, "id = \"page-start\""));
+    for detail in [
+        "1_1_1",
+        "page-start",
+        "bandit=Oak",
+        "league_start=false",
+        "library=true",
+        "9줄",
+    ] {
+        assert!(warning.message.contains(detail), "{warning:?}");
+    }
+}
+
+#[test]
+fn eight_lines_are_allowed() {
+    let text = doc(
+        "3.29",
+        &format!(
+            "{OK_BODY}\nsub = [\"a\", \"b\", \"c\", \"d\", \"e\", \"f\", \"g\"]\nrecommended_level = 4"
+        ),
+    );
+    assert_eq!(check_inline(&text), Vec::new());
+}
+
+#[test]
+fn missing_target_area_unless_passing() {
+    let text = doc("3.29", "text = \"t\"");
+    let d = check_inline(&text);
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert_eq!(d[0].kind, DiagnosticKind::UnknownId);
+    assert_eq!(d[0].line, line_containing(&text, "[[section.step]]"));
+    assert!(d[0].message.contains("target_area"));
+
+    let passing = doc("3.29", "passing = true\ntext = \"t\"");
+    assert_eq!(check_inline(&passing), Vec::new());
+}
+
+#[test]
+fn empty_section_depends_on_conditions() {
+    let text = doc(
+        "3.29",
+        &format!("{OK_BODY}\nwhen = {{ league_start = true }}"),
+    );
+    let d = check_inline(&text);
+    assert_eq!(d.len(), 2, "{d:?}");
+    let section = d
+        .iter()
+        .find(|d| d.line == line_containing(&text, "id = \"s\""))
+        .unwrap();
+    assert_eq!(section.kind, DiagnosticKind::EmptySection);
+    assert!(section.message.contains("league_start=false"));
+    assert!(!section.message.contains("league_start=true"));
+
+    assert_eq!(check_inline(&doc("3.29", OK_BODY)), Vec::new());
+}
+
+#[test]
+fn datapack_min_compares_numbers_not_strings() {
+    assert_eq!(check_inline(&doc("3.9", OK_BODY)), Vec::new());
+}
+
+#[test]
+fn unparseable_datapack_min() {
+    let text = doc("abc", OK_BODY);
+    let d = check_inline(&text);
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert_eq!(d[0].kind, DiagnosticKind::Parse);
+    assert_eq!(d[0].line, line_containing(&text, "datapack_min"));
+}
+
+#[test]
+fn unparseable_pack_patch() {
+    let mut p = pack();
+    p.meta.patch = "bad".to_owned();
+    let d = check(&inline(&doc("3.29", OK_BODY)), &p);
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert_eq!(d[0].kind, DiagnosticKind::Parse);
+    assert_eq!(d[0].line, 1);
+    assert!(d[0].file.ends_with("meta.json"));
+}
+
+#[test]
+fn unknown_quest() {
+    let text = doc("3.29", &format!("{OK_BODY}\nquest = \"nope\""));
+    let d = check_inline(&text);
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert_eq!(d[0].kind, DiagnosticKind::UnknownId);
+    assert_eq!(d[0].line, line_containing(&text, "quest = "));
+}
+
+#[test]
+fn unknown_reward_offer() {
+    let text = doc(
+        "3.29",
+        &format!("{OK_BODY}\nreward_offers = [\"a1q1\", \"nope\"]"),
+    );
+    let d = check_inline(&text);
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert_eq!(d[0].kind, DiagnosticKind::UnknownId);
+    assert_eq!(d[0].line, line_containing(&text, "reward_offers"));
+    assert!(d[0].message.contains("nope"));
+}
+
+#[test]
+fn unknown_ref_has_suggestions() {
+    let text = doc(
+        "3.29",
+        "target_area = \"1_1_1\"\ntext = \"{a}\"\nrefs = { a = \"area:1_1_31\" }",
+    );
+    let d = check_inline(&text);
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert_eq!(d[0].kind, DiagnosticKind::UnknownId);
+    assert_eq!(d[0].line, line_containing(&text, "refs = "));
+    assert!(d[0].suggestions.contains(&"1_1_3".to_owned()));
+}
+
+#[test]
+fn template_parse_failure_in_text() {
+    let text = doc("3.29", "target_area = \"1_1_1\"\ntext = \"{a\"");
+    let d = check_inline(&text);
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert_eq!(d[0].kind, DiagnosticKind::Parse);
+    assert_eq!(d[0].line, line_containing(&text, "text = "));
+}
+
+#[test]
+fn template_parse_failure_in_sub() {
+    let text = doc(
+        "3.29",
+        "target_area = \"1_1_1\"\ntext = \"t\"\nsub = [\"fine\", \"}\"]",
+    );
+    let d = check_inline(&text);
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert_eq!(d[0].kind, DiagnosticKind::Parse);
+    assert_eq!(d[0].line, line_containing(&text, "sub = "));
+}
+
+#[test]
+fn missing_placeholder_in_sub_only() {
+    let text = doc(
+        "3.29",
+        "target_area = \"1_1_1\"\ntext = \"t\"\nsub = [\"use {b}\"]",
+    );
+    let d = check_inline(&text);
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert_eq!(d[0].kind, DiagnosticKind::MissingPlaceholder);
+    assert_eq!(d[0].line, line_containing(&text, "sub = "));
+    assert!(d[0].message.contains('b'));
+}
+
+#[test]
+fn file_without_sections_is_rejected_at_meta_act() {
+    let text = "section = []\n[meta]\nformat_version = 2\nact = 1\ndatapack_min = \"3.29\"\n";
+    let files = guide_files_in(&manifest().join("tests/fixtures/guide/valid"));
+    let mut guide = guide_of(&files);
+    guide.files[0] = inline(text).files.remove(0);
+    let diagnostics = check(&guide, &pack());
+    assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+    assert_eq!(diagnostics[0].kind, DiagnosticKind::EmptySection);
+    assert_eq!(diagnostics[0].line, 4);
+}
+
+#[test]
+fn globally_empty_combinations_are_reported_once_at_first_meta_act() {
+    let text = doc(
+        "3.29",
+        &format!("{OK_BODY}\nwhen = {{ league_start = true }}"),
+    );
+    let diagnostics = check_inline(&text);
+    let global: Vec<_> = diagnostics.iter().filter(|d| d.line == 3).collect();
+    assert_eq!(global.len(), 1, "{diagnostics:?}");
+    assert_eq!(global[0].kind, DiagnosticKind::EmptySection);
+    assert_eq!(global[0].message.matches("league_start=false").count(), 8);
+    assert!(!global[0].message.contains("league_start=true"));
+    assert_eq!(diagnostics.len(), 2, "{diagnostics:?}");
+}

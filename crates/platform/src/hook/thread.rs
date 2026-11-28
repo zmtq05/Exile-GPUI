@@ -49,7 +49,6 @@ use crate::{Hwnd, INPUT_MARK, PhysicalRect};
 const WM_SET_DEBUG: u32 = WM_APP + 1;
 const WM_SIMULATE_LOSS: u32 = WM_APP + 2;
 const WM_SET_MODE: u32 = WM_APP + 3;
-const WM_SIMULATE_FOREGROUND: u32 = WM_APP + 4;
 const WM_SYNC_ITEM_MENU: u32 = WM_APP + 5;
 
 const WATCHDOG_PERIOD_MS: u32 = 1000;
@@ -415,10 +414,6 @@ impl HookHandle {
             .store(profile as u8, Ordering::Relaxed);
     }
 
-    pub fn simulate_foreground(&self, on: bool) {
-        self.post(WM_SIMULATE_FOREGROUND, WPARAM(on as usize));
-    }
-
     pub fn set_debug(&self, on: bool) {
         self.post(WM_SET_DEBUG, WPARAM(on as usize));
     }
@@ -577,7 +572,6 @@ fn run(stop: &StopSignal) {
                     }
                 }),
                 WM_SYNC_ITEM_MENU => with_state(sync_mode),
-                WM_SIMULATE_FOREGROUND => with_state(|s| set_foreground(s, msg.wParam.0 != 0)),
                 WM_SIMULATE_LOSS => with_state(|s| {
                     if let Some(hook) = s.hook.take() {
                         // SAFETY: 우리가 건 훅이다.
@@ -1183,7 +1177,7 @@ fn reinstall(s: &mut State, modifier_sides: impl FnOnce() -> [u8; 4]) {
             s.retry_install = false;
             s.dispatcher.sync_modifiers(modifier_sides());
             // 비활성 데스크톱에서도 GetAsyncKeyState가 0을 반환할 수 있다.
-            if crate::game::foreground_pid() == Some(s.target_pid) {
+            if (s.foreground_pid)() == Some(s.target_pid) {
                 s.dispatcher
                     .reconcile_released_keys(|index| async_key_down(index) == Some(false));
             }
@@ -2011,6 +2005,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "대화형 데스크톱 필요: 실제 전역 키보드 훅 설치"]
     fn missed_control_release_during_hook_gap_does_not_modify_digits() {
         let (controls, rx) = short_long_keyboard();
         controls.publish_digits(1, 73);
@@ -2181,6 +2176,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "대화형 데스크톱 필요: 실제 전역 키보드 훅 설치"]
     fn held_ctrl_survives_focus_loss_and_return_before_popup_digit() {
         let (controls, rx) = short_long_keyboard();
         controls.publish_digits(1, 73);
@@ -2368,7 +2364,8 @@ mod tests {
             state.wheel = Some(old);
             store_mode(&state.controls.mode, Mode::Default);
             let epoch = wheel_epoch(store_mode(&state.controls.mode, Mode::Wheel));
-            sync_mode_at(&mut state, now, install_mouse_hook);
+            state.unhook_mouse = |_| {};
+            sync_mode_at(&mut state, now, || Ok(HHOOK(std::ptr::dangling_mut())));
             remove_mouse_hook(&mut state);
             let gate = state.wheel.as_mut().unwrap();
             assert!(!gate.idle_expired(now.wrapping_add(1)));

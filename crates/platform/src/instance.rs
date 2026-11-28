@@ -1,4 +1,3 @@
-use std::net::Ipv6Addr;
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 
@@ -107,31 +106,33 @@ fn valid_https_url(url: &str) -> bool {
     }
 
     let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    if let Some(ip) = authority.strip_prefix('[') {
-        return ip.split_once(']').is_some_and(|(host, tail)| {
-            host.parse::<Ipv6Addr>().is_ok()
-                && (tail.is_empty() || tail.strip_prefix(':').is_some_and(valid_port))
-        });
+    // Keep the raw authority checks before URL parsing normalizes the input.
+    if authority.is_empty() || authority.ends_with(':') || authority.contains('%') {
+        return false;
     }
-    let (host, port) = authority
-        .split_once(':')
-        .map_or((authority, None), |(host, port)| (host, Some(port)));
-    let host = host.strip_suffix('.').unwrap_or(host);
-    port.is_none_or(valid_port)
-        && host.len() <= 253
-        && host.split('.').all(|label| {
-            let bytes = label.as_bytes();
-            bytes.len() <= 63
-                && bytes.first().is_some_and(u8::is_ascii_alphanumeric)
-                && bytes.last().is_some_and(u8::is_ascii_alphanumeric)
-                && bytes
-                    .iter()
-                    .all(|b| b.is_ascii_alphanumeric() || *b == b'-')
-        })
-}
-
-fn valid_port(port: &str) -> bool {
-    port.bytes().all(|b| b.is_ascii_digit()) && port.parse::<u16>().is_ok()
+    let Ok(parsed) = url::Url::parse(url) else {
+        return false;
+    };
+    if parsed.scheme() != "https" || !parsed.username().is_empty() || parsed.password().is_some() {
+        return false;
+    }
+    match parsed.host() {
+        Some(url::Host::Ipv4(_) | url::Host::Ipv6(_)) => true,
+        Some(url::Host::Domain(host)) => {
+            let host = host.strip_suffix('.').unwrap_or(host);
+            host.len() <= 253
+                && host.split('.').all(|label| {
+                    let bytes = label.as_bytes();
+                    bytes.len() <= 63
+                        && bytes.first().is_some_and(u8::is_ascii_alphanumeric)
+                        && bytes.last().is_some_and(u8::is_ascii_alphanumeric)
+                        && bytes
+                            .iter()
+                            .all(|b| b.is_ascii_alphanumeric() || *b == b'-')
+                })
+        }
+        None => false,
+    }
 }
 
 fn shell_open(verb: PCWSTR, target: &[u16]) -> Result<(), isize> {

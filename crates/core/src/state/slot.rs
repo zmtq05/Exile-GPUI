@@ -137,10 +137,6 @@ impl Serialize for SlotState {
 
 impl Versioned for SlotState {
     const SUPPORTED_FORMAT: u32 = SLOT_FORMAT;
-
-    fn format_version(&self) -> u32 {
-        self.format_version
-    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

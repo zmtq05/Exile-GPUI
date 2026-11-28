@@ -30,7 +30,8 @@ use crate::{
         },
         take_menu_input,
         windows::{
-            Attached, attached_context, calibration_notice, finish_calibration_capture, menu_rect,
+            Attached, PANEL_CALIBRATE, PANEL_DEBUG, PANEL_GUIDE_SELECT, PANEL_SEARCH,
+            attached_context, calibration_notice, finish_calibration_capture, menu_rect,
             reset_wheel, start_calibration, submit_search,
         },
     },
@@ -900,7 +901,10 @@ impl Coordinator {
                         current.scale = captured.as_ref().expect("검사한 캡처 맥락").scale;
                         *guide_client_changed = true;
                         cx.update(|cx| {
-                            for index in [1, 4].into_iter().filter(|&index| self.shown[index]) {
+                            for index in [PANEL_DEBUG, PANEL_GUIDE_SELECT]
+                                .into_iter()
+                                .filter(|&index| self.shown[index])
+                            {
                                 self.windows.place(
                                     cx,
                                     &self.app_state.saved.value,
@@ -918,7 +922,7 @@ impl Coordinator {
                         });
                         self.calibration_context = Some(captured);
                         self.calibration_id = id;
-                        if self.shown[3] {
+                        if self.shown[PANEL_CALIBRATE] {
                             cx.update(|cx| request_place(cx, self.calibrate_hwnd, current.rect));
                         }
                     }
@@ -983,7 +987,7 @@ impl Coordinator {
                 let width = menu_width(font_size, current.rect.width);
                 let height = window_height(&rows, font_size);
                 self.windows.menu_rect = menu_rect(current.rect, menu_anchor.take(), width, height);
-                if self.shown[2] {
+                if self.shown[PANEL_SEARCH] {
                     cx.update(|cx| request_place(cx, self.menu_hwnd, self.windows.menu_rect));
                 }
                 self.menu.update(cx, |view, cx| view.set_rows(rows, cx));
@@ -1049,7 +1053,7 @@ impl Coordinator {
                 self.paste_state.clear();
                 self.paste_state.popup = None;
                 reset_wheel(hook);
-                if std::mem::replace(&mut self.shown[2], false) {
+                if std::mem::replace(&mut self.shown[PANEL_SEARCH], false) {
                     window::hide(self.menu_hwnd);
                 }
                 if let Some(popup) = self.gem_links_window.take() {

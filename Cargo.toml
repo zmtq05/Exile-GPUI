@@ -34,6 +34,12 @@ ureq = "3"
 clap = "4"
 zip = "9"
 image = { version = "0.25", default-features = false, features = ["png"] }
+jiff = { version = "0.2", default-features = false, features = ["std"] }
+percent-encoding = "2.3"
+same-file = "1"
+strsim = "0.11"
+tempfile = "3"
+url = "2.5"
 
 [profile.release]
 lto = "thin"

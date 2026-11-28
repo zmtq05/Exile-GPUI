@@ -6,15 +6,15 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::{ErrorKind, Read, Write};
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{Context, bail, ensure};
 use exile_core::datapack::{DATAPACK_FORMAT, DataPack, GuideSource, Meta, TreeIndex};
 use exile_core::guide::guide_files_in;
+use exile_core::guide::sources::file_hash;
 use serde::Deserialize;
-use sha2::{Digest, Sha256};
 use zip::write::SimpleFileOptions;
 
 use crate::assets;
@@ -104,27 +104,15 @@ fn copy_tree(staging: &Path, output: &Path, tags: &[String]) -> anyhow::Result<O
 
 /// A v1 table without `color` is readable by the app but cannot be published as v2.
 fn require_gem_colors(path: &Path) -> anyhow::Result<()> {
-    use serde::de::{Deserializer as _, IgnoredAny, MapAccess, Visitor};
     #[derive(Deserialize)]
     struct Gem {
         #[serde(rename = "color")]
         _color: exile_core::datapack::GemColor,
     }
-    struct Table;
-    impl<'de> Visitor<'de> for Table {
-        type Value = ();
-        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            f.write_str("a gem table with explicit colors")
-        }
-        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
-            while map.next_entry::<IgnoredAny, Gem>()?.is_some() {}
-            Ok(())
-        }
-    }
     let file = std::io::BufReader::new(fs::File::open(path)?);
-    serde_json::Deserializer::from_reader(file)
-        .deserialize_map(Table)
-        .with_context(|| format!("{}: 형식 2 젬 color 검사 실패", path.display()))
+    serde_json::from_reader::<_, BTreeMap<String, Gem>>(file)
+        .with_context(|| format!("{}: 형식 2 젬 color 검사 실패", path.display()))?;
+    Ok(())
 }
 
 fn copy_assets(staging: &Path, output: &Path) -> anyhow::Result<()> {
@@ -164,62 +152,9 @@ fn vendor_file_present(path: &Path) -> anyhow::Result<bool> {
 
 // wiki writes RFC 3339 in UTC, at whole-second precision.
 fn valid_wiki_timestamp(timestamp: &str) -> bool {
-    let bytes = timestamp.as_bytes();
-    if !matches!(
-        bytes,
-        [
-            _,
-            _,
-            _,
-            _,
-            b'-',
-            _,
-            _,
-            b'-',
-            _,
-            _,
-            b'T',
-            _,
-            _,
-            b':',
-            _,
-            _,
-            b':',
-            _,
-            _,
-            b'Z'
-        ]
-    ) {
-        return false;
-    }
-    let number = |start: usize, end: usize| {
-        bytes[start..end].iter().try_fold(0_u16, |value, &digit| {
-            digit
-                .is_ascii_digit()
-                .then(|| value * 10 + u16::from(digit - b'0'))
-        })
-    };
-    let (Some(year), Some(month), Some(day), Some(hour), Some(minute), Some(second)) = (
-        number(0, 4),
-        number(5, 7),
-        number(8, 10),
-        number(11, 13),
-        number(14, 16),
-        number(17, 19),
-    ) else {
-        return false;
-    };
-    let days = match month {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        4 | 6 | 9 | 11 => 30,
-        2 => {
-            let leap =
-                year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
-            28 + u16::from(leap)
-        }
-        _ => return false,
-    };
-    (1..=days).contains(&day) && hour < 24 && minute < 60 && second < 60
+    const FORMAT: &str = "%Y-%m-%dT%H:%M:%SZ";
+    jiff::civil::DateTime::strptime(FORMAT, timestamp)
+        .is_ok_and(|date| date.year() >= 0 && date.strftime(FORMAT).to_string() == timestamp)
 }
 
 fn notice_value<'a>(notice: &'a str, field: &str) -> Option<&'a str> {
@@ -288,24 +223,8 @@ fn copy_vendor(staging: &Path, output: &Path) -> anyhow::Result<Option<String>> 
 }
 
 fn hash_file(path: &Path) -> anyhow::Result<String> {
-    let mut file = fs::File::open(path)?;
-    let mut digest = Sha256::new();
-    let mut buffer = [0_u8; 65536];
-    loop {
-        let read = file.read(&mut buffer)?;
-        if read == 0 {
-            break;
-        }
-        digest.update(&buffer[..read]);
-    }
-    let bytes = digest.finalize();
-    let mut hash = String::with_capacity(71);
-    hash.push_str("sha256:");
-    for byte in bytes {
-        use std::fmt::Write;
-        write!(hash, "{byte:02x}")?;
-    }
-    Ok(hash)
+    let hex = file_hash(path)?;
+    Ok(format!("sha256:{hex}"))
 }
 
 fn git_revision(repo: &Path) -> String {

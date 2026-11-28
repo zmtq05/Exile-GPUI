@@ -1,0 +1,194 @@
+use exile_app::ui::character_settings::{DeleteHold, DeleteRelease};
+use gpui::{Bounds, point, px, size};
+
+#[test]
+fn delete_release_distinguishes_short_presses_from_cancellations() {
+    let bounds = Bounds::new(point(px(20.), px(10.)), size(px(40.), px(25.)));
+    let inside = bounds.center();
+    let outside = point(px(19.), inside.y);
+    for (position, active, generation, duration, expected) in [
+        (outside, true, 1, 499, DeleteRelease::Canceled),
+        (inside, false, 1, 499, DeleteRelease::Canceled),
+        (inside, true, 2, 499, DeleteRelease::Canceled),
+        (inside, true, 1, 499, DeleteRelease::TooShort),
+        (inside, true, 1, 500, DeleteRelease::Confirmed(3)),
+    ] {
+        let mut held = DeleteHold::default();
+        held.begin(3, 1, 10, bounds);
+        assert_eq!(
+            held.release(position, active, generation, 10 + duration),
+            expected
+        );
+        assert_eq!(held.release(inside, true, 1, 1000), DeleteRelease::Canceled);
+    }
+}
+
+#[test]
+fn skill_and_tree_lists_are_independent_columns_beside_gems() {
+    use exile_app::{
+        session::Session,
+        slots::{ImportTarget, ImportedPob, SlotBank},
+        ui::{
+            SessionModel,
+            character_settings::{CharacterEvent, CharacterSettings},
+            icon_set::IconSet,
+            theme::Theme,
+        },
+    };
+    use exile_core::{
+        datapack::DataPack,
+        guide::{guide_files_in, read_guide_files},
+        pob,
+        settings::Settings,
+    };
+    use gpui::{AppContext as _, Modifiers, TestAppContext};
+    use std::{cell::RefCell, path::Path, rc::Rc, sync::Arc};
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
+    let pack = Arc::new(DataPack::load(&root.join("datapack-mini")).unwrap());
+    let guide = read_guide_files(&guide_files_in(&root.join("guide/valid"))).unwrap();
+    let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
+    let raw = include_str!("../../../core/tests/fixtures/pob/fixed_build.xml");
+    let imported = ImportedPob {
+        raw: raw.into(),
+        pob: pob::parse(raw, &pack).unwrap(),
+    };
+    let mut session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
+    let token = session.begin_import(ImportTarget::Current).unwrap();
+    assert!(session.finish_import(token, Ok(imported), "synthetic"));
+    session
+        .set_acquired(
+            &"Metadata/Items/Gems/SupportGemAddedLightningDamage".into(),
+            true,
+        )
+        .unwrap();
+    let mut app = TestAppContext::single();
+    app.update(|cx| {
+        cx.set_global(Theme {
+            font_family: "Malgun Gothic".into(),
+            font_size: 14,
+        });
+        cx.set_global(IconSet::load(&root.join("datapack-mini")));
+    });
+    let model = app.new(|_| SessionModel {
+        session,
+        debug: Default::default(),
+        force_redraw: false,
+    });
+    let (view, cx) = app.add_window_view(|w, cx| CharacterSettings::new(model.clone(), w, cx));
+    cx.simulate_scale_factor_change(1.);
+    cx.simulate_resize(size(px(1060.), px(820.)));
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let sink = events.clone();
+    let _sub = cx.update(|_, cx| {
+        cx.subscribe(&view, move |_, e: &CharacterEvent, _| {
+            sink.borrow_mut().push(e.clone())
+        })
+    });
+    cx.run_until_parked();
+    let set = cx.debug_bounds("character-set-8").unwrap();
+    let tree = cx.debug_bounds("character-tree-8").unwrap();
+    let gems = cx.debug_bounds("character-gems").unwrap();
+    assert!(set.right() < tree.left() && tree.right() <= gems.left());
+    assert!(set.bottom() <= px(820.) && tree.bottom() <= px(820.));
+    let rule = cx.debug_bounds("character-controls-rule").unwrap();
+    let divider = cx.debug_bounds("character-column-rule").unwrap();
+    assert!(rule.left() <= set.left() && rule.right() <= divider.left());
+    assert!(divider.right() <= gems.left());
+    cx.simulate_click(set.center(), Modifiers::default());
+    cx.simulate_click(tree.center(), Modifiers::default());
+    assert!(matches!(
+        &events.borrow()[..],
+        [
+            CharacterEvent::SkillSet(8, false),
+            CharacterEvent::Tree(8, false)
+        ]
+    ));
+    events.borrow_mut().clear();
+    for selector in [
+        "character-sets-all-false",
+        "character-sets-all-true",
+        "character-trees-all-false",
+        "character-trees-all-true",
+    ] {
+        let pos = cx.debug_bounds(selector).unwrap().center();
+        cx.simulate_click(pos, Modifiers::default());
+    }
+    assert!(matches!(
+        &events.borrow()[..],
+        [
+            CharacterEvent::SkillSetsAll(false),
+            CharacterEvent::SkillSetsAll(true),
+            CharacterEvent::TreesAll(false),
+            CharacterEvent::TreesAll(true),
+        ]
+    ));
+    events.borrow_mut().clear();
+
+    let acquired = "character-gem-Metadata/Items/Gems/SupportGemAddedLightningDamage";
+    let missing = "character-gem-Metadata/Items/Gems/SkillGemFlameWall";
+    assert!(cx.debug_bounds(acquired).is_some());
+    assert!(cx.debug_bounds(missing).is_some());
+    let pos = cx
+        .debug_bounds("character-gem-filter-true")
+        .unwrap()
+        .center();
+    cx.simulate_click(pos, Modifiers::default());
+    assert!(cx.debug_bounds(acquired).is_none());
+    assert!(cx.debug_bounds(missing).is_some());
+    let empty = "character-gems-unacquired-empty";
+    assert!(cx.debug_bounds(empty).is_none());
+    model.update(cx, |model, cx| {
+        let missing: Vec<_> = model
+            .session
+            .active_plan()
+            .unwrap()
+            .gems
+            .values()
+            .filter(|gem| !gem.acquired)
+            .map(|gem| gem.gem.clone())
+            .collect();
+        for gem in missing {
+            model.session.set_acquired(&gem, true).unwrap();
+        }
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds(empty).is_some());
+    assert!(cx.debug_bounds(missing).is_none());
+    let pos = cx
+        .debug_bounds("character-gem-filter-false")
+        .unwrap()
+        .center();
+    cx.simulate_click(pos, Modifiers::default());
+    assert!(cx.debug_bounds(acquired).is_some());
+    assert!(cx.debug_bounds(missing).is_some());
+    assert!(cx.debug_bounds(empty).is_none());
+    assert!(
+        events.borrow().is_empty(),
+        "the filter is local to the view"
+    );
+
+    cx.update(|window, cx| {
+        cx.global_mut::<Theme>().font_size = 48;
+        window.refresh();
+    });
+    cx.simulate_resize(size(px(1000.), px(320.)));
+    cx.simulate_event(gpui::ScrollEvent {
+        position: point(px(120.), px(140.)),
+        delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-20000.))),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+    for selector in ["character-set-8", "character-tree-8"] {
+        let pos = cx.debug_bounds(selector).unwrap().center();
+        assert!((px(0.)..px(320.)).contains(&pos.y), "{selector}: {pos:?}");
+        cx.simulate_click(pos, Modifiers::default());
+    }
+    assert!(matches!(
+        &events.borrow()[..],
+        [
+            CharacterEvent::SkillSet(8, false),
+            CharacterEvent::Tree(8, false)
+        ]
+    ));
+}

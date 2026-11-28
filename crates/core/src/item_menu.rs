@@ -2,8 +2,11 @@
 
 use std::fmt::Write;
 
+use percent_encoding::utf8_percent_encode;
+
 use crate::datapack::{BaseEntry, DataPack};
 use crate::item_text::{ItemText, Rarity};
+use crate::url_encoding::ENCODE_SET;
 
 /// `_classes` in Exile-UI 16503's PoE1 base database (not all game item classes).
 pub const EQUIPMENT_CLASSES: [&str; 39] = [
@@ -103,14 +106,11 @@ fn push_replaced_ci(out: &mut String, mut text: &str, needle: &str, replacement:
 }
 
 fn push_url_component(url: &mut String, value: &str) {
-    for byte in value.bytes() {
-        match byte {
-            b' ' => url.push('_'),
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
-                url.push(char::from(byte));
-            }
-            _ => write!(url, "%{byte:02X}").unwrap(),
+    for (index, part) in value.split(' ').enumerate() {
+        if index != 0 {
+            url.push('_');
         }
+        url.extend(utf8_percent_encode(part, ENCODE_SET));
     }
 }
 

@@ -3,15 +3,12 @@
 use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 
 use exile_core::input::{
-    Action, ActionKey, ActionPhase, Binding, BindingKind, Bindings, KeyMachine, Mode, OmniProfile,
-    RawKey,
+    Action, ActionKey, ActionPhase, Binding, BindingKind, Bindings, KEYS, KeyMachine,
+    MODIFIER_SETS, Mode, OmniProfile, RawKey,
 };
 use exile_core::settings::Modifiers;
 
 use super::wheel::MouseEvent;
-
-const KEYS: usize = 512;
-const MODIFIER_SETS: u8 = 16;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HookEvent {
@@ -215,7 +212,7 @@ impl Dispatcher {
         let mut machines: Vec<(ActionKey, KeyMachine)> = Vec::new();
         for table in &tables {
             for index in 0..KEYS as u16 {
-                for modifiers in 0..MODIFIER_SETS {
+                for modifiers in 0..MODIFIER_SETS as u8 {
                     let Some(b) = table.get(index, modifiers) else {
                         continue;
                     };

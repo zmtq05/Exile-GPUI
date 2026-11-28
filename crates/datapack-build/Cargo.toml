@@ -10,6 +10,7 @@ dds = { version = "0.2", default-features = false }
 env_logger.workspace = true
 exile-core = { path = "../core" }
 image.workspace = true
+jiff.workspace = true
 log.workspace = true
 serde.workspace = true
 serde_json.workspace = true

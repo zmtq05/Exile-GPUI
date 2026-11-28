@@ -44,7 +44,7 @@ pub fn omni_profile(area: Option<&AreaId>, names: &Names) -> OmniProfile {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Hold {
+enum Hold {
     Down,
     Short,
     Long,
@@ -56,17 +56,17 @@ pub enum Fallback {
     GuideSelect,
 }
 
-pub struct OmniJoin {
-    pub id: u64,
-    pub generation: u64,
-    pub profile: OmniProfile,
+struct OmniJoin {
+    id: u64,
+    generation: u64,
+    profile: OmniProfile,
     /// 바깥 `None`은 대기 중, `Some(None)`은 복사할 아이템 글이 없다는 결과다.
-    pub copy: Option<Option<String>>,
-    pub capture: Option<CaptureResult>,
-    pub hold: Hold,
+    copy: Option<Option<String>>,
+    capture: Option<CaptureResult>,
+    hold: Hold,
 }
 
-pub enum Decision<C = CaptureResult> {
+enum Decision<C> {
     Wait,
     WaitForGemHold,
     Gem(GemId),
@@ -76,21 +76,6 @@ pub enum Decision<C = CaptureResult> {
     Purchase,
     Search(C),
     GuideSelect,
-}
-
-pub fn decide<'p>(
-    join: &OmniJoin,
-    parse: impl FnOnce(&str) -> Result<(ItemText, &'p DataPack), NotParsed>,
-    fallback: Fallback,
-) -> Decision {
-    decide_by(join, parse, fallback, |capture| match capture {
-        CaptureResult::Detected { list_id } => CaptureResult::Detected {
-            list_id: list_id.clone(),
-        },
-        CaptureResult::NoMatch => CaptureResult::NoMatch,
-        CaptureResult::Error(error) => CaptureResult::Error(error.clone()),
-        CaptureResult::FullClient(_) => unreachable!("omni 감지에 보정 이미지가 들어왔습니다"),
-    })
 }
 
 fn decide_by<'p, C>(
@@ -153,7 +138,7 @@ fn decide_screen<C>(
     }
 }
 
-pub fn hold_after(pressed_at: u32, now: u32, released: bool, long_ms: u32) -> Hold {
+fn hold_after(pressed_at: u32, now: u32, released: bool, long_ms: u32) -> Hold {
     if elapsed_ticks(pressed_at, now) >= long_ms {
         Hold::Long
     } else if released {
@@ -1531,6 +1516,21 @@ mod join_tests {
     use exile_core::{detect::CaptureMethod, guide::Bandit, item_menu::MenuEntry, item_text};
     use std::sync::LazyLock;
 
+    fn decide_for_test<'p>(
+        join: &OmniJoin,
+        parse: impl FnOnce(&str) -> Result<(ItemText, &'p DataPack), NotParsed>,
+        fallback: Fallback,
+    ) -> Decision<CaptureResult> {
+        decide_by(join, parse, fallback, |capture| match capture {
+            CaptureResult::Detected { list_id } => CaptureResult::Detected {
+                list_id: list_id.clone(),
+            },
+            CaptureResult::NoMatch => CaptureResult::NoMatch,
+            CaptureResult::Error(error) => CaptureResult::Error(error.clone()),
+            CaptureResult::FullClient(_) => unreachable!("omni 감지에 보정 이미지가 들어왔습니다"),
+        })
+    }
+
     static PACK: LazyLock<DataPack> = LazyLock::new(|| {
         let root =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/datapack-mini");
@@ -1589,7 +1589,7 @@ mod join_tests {
         let mut request = join(OmniProfile::Immediate, None, tree(), Hold::Down);
         request.copy = None;
         assert!(matches!(
-            decide(&request, item, Fallback::Search),
+            decide_for_test(&request, item, Fallback::Search),
             Decision::Wait
         ));
     }
@@ -1599,7 +1599,7 @@ mod join_tests {
         for profile in [OmniProfile::Immediate, OmniProfile::ShortLong] {
             let request = join(profile, Some(GEM), tree(), Hold::Down);
             assert!(matches!(
-                decide(&request, item, Fallback::Search),
+                decide_for_test(&request, item, Fallback::Search),
                 Decision::WaitForGemHold
             ));
         }
@@ -1609,11 +1609,11 @@ mod join_tests {
     fn gem_long_press_still_gem_links() {
         let mut request = join(OmniProfile::ShortLong, Some(GEM), tree(), Hold::Long);
         assert!(
-            matches!(decide(&request, item, Fallback::Search), Decision::Gem(gem) if gem.as_str() == FIREBALL)
+            matches!(decide_for_test(&request, item, Fallback::Search), Decision::Gem(gem) if gem.as_str() == FIREBALL)
         );
         request.capture = None;
         assert!(matches!(
-            decide(&request, item, Fallback::Search),
+            decide_for_test(&request, item, Fallback::Search),
             Decision::Gem(_)
         ));
     }
@@ -1623,7 +1623,7 @@ mod join_tests {
         for profile in [OmniProfile::Immediate, OmniProfile::ShortLong] {
             let request = join(profile, Some(GEM), tree(), Hold::Short);
             assert!(matches!(
-                decide(&request, item, Fallback::Search),
+                decide_for_test(&request, item, Fallback::Search),
                 Decision::ItemMenu(ItemMenu { entries }) if entries == [MenuEntry {
                     label: "wiki: skill gems".into(),
                     urls: vec!["https://www.poewiki.net/wiki/Skill_Gems".into()],
@@ -1636,7 +1636,7 @@ mod join_tests {
     #[test]
     fn gem_not_in_pob_is_notice_not_fallthrough() {
         let request = join(OmniProfile::ShortLong, Some(GEM), tree(), Hold::Long);
-        let Decision::Gem(gem) = decide(&request, item, Fallback::Search) else {
+        let Decision::Gem(gem) = decide_for_test(&request, item, Fallback::Search) else {
             panic!("길게 누른 젬이 다른 동작으로 넘어감");
         };
         let pob = Pob {
@@ -1684,7 +1684,7 @@ mod join_tests {
     fn item_with_no_entries_does_nothing() {
         let request = join(OmniProfile::Immediate, Some(CURRENCY), stash(), Hold::Down);
         assert!(matches!(
-            decide(&request, item, Fallback::Search),
+            decide_for_test(&request, item, Fallback::Search),
             Decision::None
         ));
     }
@@ -1694,7 +1694,7 @@ mod join_tests {
         let text = GEM.replace("화염구", "미등록 젬");
         for profile in [OmniProfile::Immediate, OmniProfile::ShortLong] {
             let decision = |hold| {
-                decide(
+                decide_for_test(
                     &join(profile, Some(&text), tree(), hold),
                     item,
                     Fallback::Search,
@@ -1723,7 +1723,7 @@ mod join_tests {
             Hold::Short,
         );
         assert!(matches!(
-            decide(&request, item, Fallback::Search),
+            decide_for_test(&request, item, Fallback::Search),
             Decision::None
         ));
     }
@@ -1737,7 +1737,7 @@ mod join_tests {
             Hold::Long,
         );
         assert!(matches!(
-            decide(&request, item, Fallback::Search),
+            decide_for_test(&request, item, Fallback::Search),
             Decision::None
         ));
     }
@@ -1767,7 +1767,7 @@ mod join_tests {
     fn non_item_copy_goes_to_screen_branch() {
         let request = join(OmniProfile::Immediate, Some(CHAT), stash(), Hold::Down);
         assert!(matches!(
-            decide(&request, item, Fallback::Search),
+            decide_for_test(&request, item, Fallback::Search),
             Decision::Search(CaptureResult::Detected { list_id }) if list_id == "stash"
         ));
     }
@@ -1781,7 +1781,7 @@ mod join_tests {
             Hold::Long,
         );
         assert!(matches!(
-            decide(&request, item, Fallback::Search),
+            decide_for_test(&request, item, Fallback::Search),
             Decision::ItemMenu(_)
         ));
     }
@@ -1796,12 +1796,12 @@ mod join_tests {
                 Hold::Down,
             );
             assert!(matches!(
-                decide(&request, item, Fallback::Search),
+                decide_for_test(&request, item, Fallback::Search),
                 Decision::Search(CaptureResult::NoMatch)
             ));
             request.capture = None;
             assert!(matches!(
-                decide(&request, item, Fallback::Search),
+                decide_for_test(&request, item, Fallback::Search),
                 Decision::Wait
             ));
         }
@@ -1811,7 +1811,7 @@ mod join_tests {
     fn tree_detected_beats_long_purchase() {
         let request = join(OmniProfile::ShortLong, None, tree(), Hold::Long);
         assert!(matches!(
-            decide(&request, item, Fallback::Search),
+            decide_for_test(&request, item, Fallback::Search),
             Decision::Tree
         ));
     }
@@ -1825,17 +1825,17 @@ mod join_tests {
             Hold::Down,
         );
         assert!(matches!(
-            decide(&request, item, Fallback::Search),
+            decide_for_test(&request, item, Fallback::Search),
             Decision::Wait
         ));
         request.hold = Hold::Long;
         assert!(matches!(
-            decide(&request, item, Fallback::Search),
+            decide_for_test(&request, item, Fallback::Search),
             Decision::Purchase
         ));
         request.hold = Hold::Short;
         assert!(matches!(
-            decide(&request, item, Fallback::Search),
+            decide_for_test(&request, item, Fallback::Search),
             Decision::Search(CaptureResult::NoMatch)
         ));
     }
@@ -1849,7 +1849,7 @@ mod join_tests {
             Hold::Down,
         );
         assert!(matches!(
-            decide(&request, item, Fallback::GuideSelect),
+            decide_for_test(&request, item, Fallback::GuideSelect),
             Decision::GuideSelect
         ));
     }
@@ -1863,7 +1863,7 @@ mod join_tests {
             Hold::Down,
         );
         assert!(
-            matches!(decide(&request, item, Fallback::Search), Decision::Search(CaptureResult::Error(error)) if error == "오류")
+            matches!(decide_for_test(&request, item, Fallback::Search), Decision::Search(CaptureResult::Error(error)) if error == "오류")
         );
     }
 

@@ -35,7 +35,10 @@ use super::{
         NativeSettings, OpenSettings, SettingsDoor, SettingsWiring, settings_open_failed,
     },
     slots::{ImportOrigin, SlotOverlay},
-    windows::{Attached, CalibrationCapture, Windows, calibration_notice, reset_wheel},
+    windows::{
+        Attached, CalibrationCapture, PANEL_CALIBRATE, PANEL_DEBUG, PANEL_GUIDE_SELECT,
+        PANEL_SEARCH, Windows, calibration_notice, reset_wheel,
+    },
 };
 use crate::{
     capture_worker::{CaptureResult, CaptureWorker, WgcSource},
@@ -400,8 +403,8 @@ pub(super) fn start(
         model,
         menu,
         calibrate,
-        menu_hwnd: hwnds[2],
-        calibrate_hwnd: hwnds[3],
+        menu_hwnd: hwnds[PANEL_SEARCH],
+        calibrate_hwnd: hwnds[PANEL_CALIBRATE],
         menu_tx,
         menu_rx,
         notice_tx,
@@ -531,7 +534,7 @@ impl Coordinator {
                 break;
             }
             // 커서 이탈은 보이는 목록 창의 물리 사각형으로 판정한다(요소 on_hover에 의존하지 않는다).
-            if self.shown[2]
+            if self.shown[PANEL_SEARCH]
                 && self.menu_state.open.is_some()
                 && self.menu_state.exit.left(
                     exile_platform::mouse_pos::cursor_physical(),
@@ -724,12 +727,15 @@ impl Coordinator {
                                     "클라이언트 크기가 바뀌어 보정을 취소했습니다",
                                     NoticeLevel::Error,
                                 ));
-                            } else if self.shown[3] {
+                            } else if self.shown[PANEL_CALIBRATE] {
                                 cx.update(|cx| request_place(cx, self.calibrate_hwnd, rect));
                             }
                         }
                         cx.update(|cx| {
-                            for index in [1, 4].into_iter().filter(|&index| self.shown[index]) {
+                            for index in [PANEL_DEBUG, PANEL_GUIDE_SELECT]
+                                .into_iter()
+                                .filter(|&index| self.shown[index])
+                            {
                                 self.windows
                                     .place(cx, &self.app_state.saved.value, rect, &[index]);
                             }

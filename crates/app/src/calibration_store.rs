@@ -4,7 +4,7 @@
 
 use std::{
     collections::BTreeMap,
-    fs::{self, File, OpenOptions},
+    fs::{self, File},
     io::{self, Cursor},
     path::{Path, PathBuf},
     time::{Duration, SystemTime},
@@ -212,43 +212,37 @@ fn prepare_template_at(
         entry.id,
         scale.to_bits()
     );
-    let (name, path, temporary, mut file) = loop {
-        let (year, month, day, hour, minute, second) = utc_civil(time);
+    let mut temp = tempfile::NamedTempFile::new_in(&directory)
+        .map_err(|e| format!("PNG 임시 파일 생성 실패: {e}"))?;
+    rgba.write_to(&mut temp, ImageFormat::Png)
+        .map_err(|e| format!("PNG 저장 실패: {e}"))?;
+    temp.as_file()
+        .sync_all()
+        .map_err(|e| format!("PNG 동기화 실패: {e}"))?;
+
+    let (name, path) = loop {
+        let civil = utc_civil(time);
+        let (year, month, day, hour, minute, second) = civil;
         let name =
             format!("{prefix}-{year:04}{month:02}{day:02}{hour:02}{minute:02}{second:02}.png");
         let path = png_path(state_dir, &name)?;
-        let temporary = path.with_extension("png.tmp");
-        if !path
-            .try_exists()
-            .map_err(|e| format!("PNG 경로 확인 실패: {e}"))?
-            && !reserves_png_name(&state, &name)
-        {
-            match OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&temporary)
-            {
-                Ok(file) => break (name, path, temporary, file),
-                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-                Err(error) => return Err(format!("PNG 임시 파일 생성 실패: {error}")),
+        if !reserves_png_name(&state, &name) {
+            match temp.persist_noclobber(&path) {
+                Ok(_) => break (name, path),
+                Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => {
+                    temp = error.file;
+                }
+                Err(error) => return Err(format!("PNG 교체 실패: {}", error.error)),
             }
         }
         // 같은 초의 현재 PNG를 덮어쓰지 않고 다음 빈 초의 이름을 쓴다.
+        if civil == (9999, 12, 31, 23, 59, 59) {
+            return Err("PNG 파일 시각 범위를 넘었습니다".into());
+        }
         time = time
             .checked_add(Duration::from_secs(1))
             .ok_or("PNG 파일 시각 범위를 넘었습니다")?;
     };
-    let write = rgba
-        .write_to(&mut file, ImageFormat::Png)
-        .map_err(|e| format!("PNG 저장 실패: {e}"))
-        .and_then(|()| file.sync_all().map_err(|e| format!("PNG 동기화 실패: {e}")));
-    drop(file);
-    let write = write
-        .and_then(|()| fs::rename(&temporary, &path).map_err(|e| format!("PNG 교체 실패: {e}")));
-    if let Err(error) = write {
-        remove_png(&temporary);
-        return Err(error);
-    }
     Ok(PreparedTemplate {
         path,
         stored: StoredCalibration { entry, png: name },
@@ -304,18 +298,15 @@ fn remove_unreferenced_png(state_dir: &Path, state: &Calibration, name: &str) {
             return;
         }
     };
-    let Ok(candidate) = path.canonicalize() else {
-        return;
-    };
     // Windows에서 다른 표기의 파일명도 같은 파일로 해석될 수 있다.
     // 남은 참조를 확실하게 확인하지 못하면 원본을 보존한다.
     for reference in state.entries.values().flatten() {
         let Ok(reference_path) = png_path(state_dir, &reference.png) else {
             continue;
         };
-        match reference_path.canonicalize() {
-            Ok(resolved) if resolved == candidate => return,
-            Ok(_) => {}
+        match same_file::is_same_file(&path, &reference_path) {
+            Ok(true) => return,
+            Ok(false) => {}
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(_) => return,
         }
@@ -376,14 +367,18 @@ mod tests {
         let prefix = "vendor-1920x1080-100-sdr-graphics_capture-3f800000";
         let old = dir.join(format!("calibration/{prefix}-20240229235959.png"));
         assert!(old.is_file());
+        let occupied = dir.join(format!("calibration/{prefix}-20240301000000.png"));
+        fs::write(&occupied, b"unreferenced file").unwrap();
         super::save_template_at(&dir, entry.clone(), &second, time).unwrap();
         let state = load_or_default::<Calibration>(&dir.join("calibration.json")).value;
         assert_eq!(
             state.entries["vendor"][0].png,
-            format!("{prefix}-20240301000000.png")
+            format!("{prefix}-20240301000001.png")
         );
         assert_eq!(state.entries["vendor"][0].entry, entry);
         assert!(!old.exists());
+        assert_eq!(fs::read(occupied).unwrap(), b"unreferenced file");
+        assert_eq!(fs::read_dir(dir.join("calibration")).unwrap().count(), 2);
         let (templates, _) = super::load_templates(&dir);
         assert_eq!(templates["vendor"][0].as_ref().unwrap().image, second);
         fs::remove_dir_all(dir).unwrap();

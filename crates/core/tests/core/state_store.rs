@@ -1,0 +1,588 @@
+use std::{collections::BTreeMap, fs, path::PathBuf};
+
+use exile_core::{
+    guide::{Bandit, Conditions},
+    ids::{AreaId, GemId, StepId},
+    progress::StepPos,
+    state::{
+        AppState, GemChoice, GuideCopies, GuideCopy, PobRaw, RectJson, SlotProgress, SlotState,
+        StoreError, load_or_default, save_atomic, save_atomic_bytes, slot_path, to_json_bytes,
+        update_atomic,
+    },
+};
+
+struct TestDir(tempfile::TempDir);
+impl TestDir {
+    fn new() -> Self {
+        Self(tempfile::tempdir().unwrap())
+    }
+    fn file(&self) -> PathBuf {
+        self.0.path().join("state/test.json")
+    }
+}
+#[test]
+fn missing_file_defaults() {
+    let dir = TestDir::new();
+    let loaded = load_or_default::<AppState>(&dir.file());
+    assert_eq!(loaded.value, AppState::default());
+    assert_eq!(loaded.value.format_version, 1);
+    assert_eq!(loaded.value.active_slot, 1);
+    assert!(loaded.writable);
+    assert!(loaded.notices.is_empty());
+    assert!(!dir.file().exists());
+}
+
+#[test]
+fn roundtrip() {
+    let dir = TestDir::new();
+    let pos = StepPos {
+        step: StepId::from("a1.hillock.kill"),
+        act: 1,
+    };
+    let state = SlotState {
+        character_name: "TestCharacter".into(),
+        conditions: Conditions {
+            bandit: Bandit::Alira,
+            league_start: false,
+            library: true,
+        },
+        pob: Some(PobRaw {
+            raw: "encoded".into(),
+            imported_at: "2026-11-09T00:00:00Z".into(),
+        }),
+        skill_set_selection: vec![true, false],
+        tree_selection: vec![false, true],
+        gem_choices: BTreeMap::from([(GemId::from("Fireball"), GemChoice::Act(2))]),
+        acquired: vec![GemId::from("Fireball")],
+        progress: Some(SlotProgress {
+            max: pos.clone(),
+            display: pos,
+            last_area: Some(AreaId::from("1_1_1")),
+        }),
+        tree_stage: 2,
+        ..SlotState::default()
+    };
+    save_atomic(&dir.file(), &state).unwrap();
+    let loaded = load_or_default::<SlotState>(&dir.file());
+    assert_eq!(loaded.value, state);
+    assert!(loaded.writable);
+    assert!(loaded.notices.is_empty());
+    assert!(!dir.file().with_extension("json.tmp").exists());
+    assert_eq!(fs::read(dir.file()).unwrap().last(), Some(&b'\n'));
+}
+
+#[test]
+fn atomic_saves_do_not_reuse_another_writers_temporary() {
+    use std::io::{Seek, SeekFrom, Write};
+
+    let dir = TestDir::new();
+    let path = dir.file();
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let temporary = path.with_extension("json.tmp");
+    let long = b"{\"value\":\"a much longer JSON document\"}\n";
+    let short = b"{}\n";
+    for bytes in [short.as_slice(), long.as_slice()] {
+        let mut other = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary)
+            .unwrap();
+        other.write_all(long).unwrap();
+        save_atomic_bytes(&path, bytes).unwrap();
+        // 다른 쓰기 핸들이 살아 있어도 저장한 파일의 바이트가 바뀌면 안 된다.
+        other.seek(SeekFrom::Start(0)).unwrap();
+        other.write_all(long).unwrap();
+        drop(other);
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+        assert_eq!(fs::read(&temporary).unwrap(), long);
+        fs::remove_file(&temporary).unwrap();
+        assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
+    }
+}
+
+#[test]
+fn atomic_save_removes_temporary_after_rename_failure() {
+    let dir = TestDir::new();
+    let path = dir.file();
+    fs::create_dir_all(&path).unwrap();
+    assert!(matches!(
+        save_atomic_bytes(&path, b"{}\n"),
+        Err(StoreError::Io(_))
+    ));
+    let entries = fs::read_dir(path.parent().unwrap())
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect::<Vec<_>>();
+    assert_eq!(entries, vec![path]);
+}
+
+#[test]
+fn broken_file_moved_aside() {
+    let dir = TestDir::new();
+    let bytes = b"{\"format_version\": 1,";
+    save_atomic_bytes(&dir.file(), bytes).unwrap();
+    let loaded = load_or_default::<AppState>(&dir.file());
+    assert_eq!(loaded.value, AppState::default());
+    assert!(loaded.writable);
+    assert_eq!(loaded.notices.len(), 1);
+    assert_eq!(loaded.notices[0].file, dir.file());
+    assert!(!dir.file().exists());
+    let entries: Vec<_> = fs::read_dir(dir.file().parent().unwrap())
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    assert_eq!(entries.len(), 1);
+    let name = entries[0].file_name().unwrap().to_str().unwrap();
+    let stamp = name.strip_prefix("test.json.broken-").unwrap();
+    assert_eq!(stamp.len(), 16);
+    assert_eq!(&stamp[8..9], "T");
+    assert_eq!(&stamp[15..], "Z");
+    assert!(
+        stamp[..8]
+            .bytes()
+            .chain(stamp[9..15].bytes())
+            .all(|b| b.is_ascii_digit())
+    );
+    assert_eq!(fs::read(&entries[0]).unwrap(), bytes);
+}
+
+#[test]
+fn newer_format_untouched() {
+    let dir = TestDir::new();
+    for version in [2_u64, u64::MAX] {
+        let bytes = format!("{{\"format_version\": {version}, \"x\": 1}}");
+        save_atomic_bytes(&dir.file(), bytes.as_bytes()).unwrap();
+        let loaded = load_or_default::<AppState>(&dir.file());
+        assert_eq!(loaded.value, AppState::default());
+        assert!(!loaded.writable);
+        assert_eq!(loaded.notices.len(), 1);
+        assert_eq!(loaded.notices[0].file, dir.file());
+        assert!(loaded.notices[0].message.contains('1'));
+        assert!(
+            matches!(update_atomic::<AppState>(&dir.file(), |_| panic!("must not mutate")), Err(StoreError::NotWritable(p)) if p == dir.file())
+        );
+        let copies = load_or_default::<GuideCopies>(&dir.file());
+        assert!(!copies.writable);
+        assert_eq!(copies.notices.len(), 1);
+        assert_eq!(fs::read(dir.file()).unwrap(), bytes.as_bytes());
+    }
+}
+
+#[test]
+fn update_rereads() {
+    let dir = TestDir::new();
+    let _stale = load_or_default::<GuideCopies>(&dir.file());
+    let mut other = GuideCopies::default();
+    other.files.insert(
+        "guide/act-1.toml".into(),
+        GuideCopy {
+            base_hash: "first".into(),
+            pack_patch: "3.29".into(),
+        },
+    );
+    save_atomic(&dir.file(), &other).unwrap();
+    let updated = update_atomic::<GuideCopies>(&dir.file(), |value| {
+        value.files.insert(
+            "guide/act-2.toml".into(),
+            GuideCopy {
+                base_hash: "second".into(),
+                pack_patch: "3.29".into(),
+            },
+        );
+    })
+    .unwrap();
+    assert_eq!(updated.files.len(), 2);
+    assert_eq!(updated.files["guide/act-1.toml"].base_hash, "first");
+    assert_eq!(updated.files["guide/act-2.toml"].base_hash, "second");
+    assert_eq!(load_or_default::<GuideCopies>(&dir.file()).value, updated);
+}
+
+#[test]
+fn slot_range() {
+    let dir = TestDir::new();
+    for n in [0, 10, 255] {
+        assert!(matches!(slot_path(dir.0.path(), n), Err(StoreError::SlotOutOfRange(v)) if v == n));
+    }
+    assert_eq!(
+        slot_path(dir.0.path(), 9).unwrap(),
+        dir.0.path().join("state/slots/9.json")
+    );
+    assert_eq!(
+        slot_path(dir.0.path(), 1).unwrap(),
+        dir.0.path().join("state/slots/1.json")
+    );
+}
+
+#[test]
+fn slot_json_shape() {
+    let json: serde_json::Value =
+        serde_json::from_slice(&to_json_bytes(&SlotState::default())).unwrap();
+    assert_eq!(
+        json,
+        serde_json::json!({
+            "format_version": 2, "character_name": "",
+            "conditions": { "bandit": "none", "league_start": true, "library": false },
+            "pob": null, "skill_set_selection": [], "tree_selection": [], "gem_choices": {},
+            "acquired": [], "progress": null, "tree_stage": 0
+        })
+    );
+}
+
+#[test]
+fn unknown_fields_are_accepted() {
+    let dir = TestDir::new();
+    let mut json = serde_json::to_value(AppState::default()).unwrap();
+    json["extra"] = serde_json::json!({ "future": true });
+    save_atomic(&dir.file(), &json).unwrap();
+    let loaded = load_or_default::<AppState>(&dir.file());
+    assert_eq!(loaded.value, AppState::default());
+    assert!(loaded.notices.is_empty());
+    assert!(dir.file().exists());
+}
+
+#[test]
+fn invalid_schema_is_broken() {
+    let dir = TestDir::new();
+    save_atomic_bytes(
+        &dir.file(),
+        b"{\"format_version\":1,\"active_slot\":\"wrong\"}",
+    )
+    .unwrap();
+    let loaded = load_or_default::<AppState>(&dir.file());
+    assert_eq!(loaded.value, AppState::default());
+    assert!(loaded.writable);
+    assert_eq!(loaded.notices.len(), 1);
+    assert!(!dir.file().exists());
+}
+
+#[test]
+fn io_failure_does_not_allow_overwrite() {
+    let dir = TestDir::new();
+    let loaded = load_or_default::<AppState>(dir.0.path());
+    assert!(!loaded.writable);
+    assert_eq!(loaded.notices.len(), 1);
+    assert!(matches!(
+        save_atomic_bytes(&dir.0.path().join("missing/file"), b"test"),
+        Ok(())
+    ));
+    let blocker = dir.0.path().join("blocker");
+    fs::write(&blocker, b"file").unwrap();
+    assert!(matches!(
+        save_atomic(&blocker.join("child"), &AppState::default()),
+        Err(StoreError::Io(_))
+    ));
+}
+
+#[test]
+fn serialization_failure_returns_json_error() {
+    let dir = TestDir::new();
+    let invalid = BTreeMap::from([((1, 2), true)]);
+    assert!(matches!(
+        save_atomic(&dir.file(), &invalid),
+        Err(StoreError::Json(_))
+    ));
+    assert!(!dir.file().exists());
+}
+
+#[test]
+fn calibration_json_shape() {
+    use exile_core::detect::{CalibrationEntry, CaptureContext, CaptureMethod};
+    use exile_core::state::calibration::{Calibration, StoredCalibration};
+
+    let state = Calibration {
+        entries: BTreeMap::from([(
+            "상인".into(),
+            vec![StoredCalibration {
+                entry: CalibrationEntry {
+                    id: "상인".into(),
+                    rect: RectJson {
+                        x: 10,
+                        y: 20,
+                        width: 2,
+                        height: 1,
+                    },
+                    context: CaptureContext {
+                        method: CaptureMethod::GraphicsCapture,
+                        hdr: false,
+                        client_size: (1920, 1080),
+                        scale: 1.5,
+                    },
+                    saved_at: "2026-11-17T01:02:03Z".into(),
+                },
+                png: "상인-20261117010203.png".into(),
+            }],
+        )]),
+        ..Calibration::default()
+    };
+    let json: serde_json::Value = serde_json::from_slice(&to_json_bytes(&state)).unwrap();
+    assert_eq!(
+        json,
+        serde_json::json!({
+            "format_version": 2,
+            "entries": {
+                "상인": [{
+                    "id": "상인",
+                    "rect": { "x": 10, "y": 20, "width": 2, "height": 1 },
+                    "context": {
+                        "method": "graphics_capture", "hdr": false,
+                        "client_size": [1920, 1080], "scale": 1.5
+                    },
+                    "saved_at": "2026-11-17T01:02:03Z",
+                    "png": "상인-20261117010203.png"
+                }]
+            }
+        })
+    );
+    let dir = TestDir::new();
+    save_atomic(&dir.file(), &state).unwrap();
+    assert_eq!(load_or_default::<Calibration>(&dir.file()).value, state);
+}
+
+#[test]
+fn reading_v1_calibration_preserves_file_until_next_save() {
+    use exile_core::state::calibration::Calibration;
+
+    let dir = TestDir::new();
+    let bytes = br#"{
+        "format_version": 1,
+        "entries": {
+            "vendor": {
+                "id": "vendor",
+                "rect": { "x": 10, "y": 20, "width": 2, "height": 1 },
+                "context": {
+                    "method": "graphics_capture", "hdr": false,
+                    "client_size": [1920, 1080], "scale": 1.5
+                },
+                "saved_at": "2026-11-17T01:02:03Z",
+                "png": "vendor-20261117010203.png"
+            }
+        }
+    }"#;
+    save_atomic_bytes(&dir.file(), bytes).unwrap();
+    let loaded = load_or_default::<Calibration>(&dir.file());
+    assert!(loaded.writable);
+    assert!(loaded.notices.is_empty());
+    assert_eq!(fs::read(dir.file()).unwrap(), bytes);
+    assert_eq!(loaded.value.format_version, 2);
+
+    save_atomic(&dir.file(), &loaded.value).unwrap();
+    let saved: serde_json::Value = serde_json::from_slice(&fs::read(dir.file()).unwrap()).unwrap();
+    let mut expected: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+    expected["format_version"] = serde_json::json!(2);
+    let entry = expected["entries"]["vendor"].take();
+    expected["entries"]["vendor"] = serde_json::json!([entry]);
+    assert_eq!(saved, expected);
+}
+
+#[test]
+fn newer_calibration_format_untouched() {
+    use exile_core::state::calibration::Calibration;
+
+    let dir = TestDir::new();
+    let bytes = b"{\"format_version\":3,\"future\":true}";
+    save_atomic_bytes(&dir.file(), bytes).unwrap();
+    let loaded = load_or_default::<Calibration>(&dir.file());
+    assert!(!loaded.writable);
+    assert_eq!(loaded.value, Calibration::default());
+    assert_eq!(loaded.notices.len(), 1);
+    assert!(matches!(
+        update_atomic::<Calibration>(&dir.file(), |_| panic!("must not mutate")),
+        Err(StoreError::NotWritable(_))
+    ));
+    assert_eq!(fs::read(dir.file()).unwrap(), bytes);
+}
+
+#[test]
+fn utc_civil_known_times() {
+    use exile_core::state::store::utc_civil;
+    use std::time::{Duration, UNIX_EPOCH};
+
+    assert_eq!(utc_civil(UNIX_EPOCH), (1970, 1, 1, 0, 0, 0));
+    assert_eq!(
+        utc_civil(UNIX_EPOCH + Duration::from_secs(1_709_251_199)),
+        (2024, 2, 29, 23, 59, 59)
+    );
+}
+
+#[test]
+fn v1_slot_migrates_without_losing_raw_progress_choices() {
+    let dir = TestDir::new();
+    let bytes = br#"{
+        "format_version": 1,
+        "character_name": "",
+        "conditions": {"bandit":"alira","league_start":false,"library":true},
+        "pob": {"raw":"  synthetic-export\nunchanged  ","imported_at":"2026-11-17T00:00:00Z"},
+        "skill_set_selection": [false,true,false],
+        "gem_choices": {"Fireball":{"act":2},"Arc":{"act":10}},
+        "acquired": ["Fireball"],
+        "progress": {
+            "max":{"step":"a2.saved.max","act":2},
+            "display":{"step":"a1.saved.display","act":1},
+            "last_area":"1_1_1"
+        },
+        "tree_stage": 7
+    }"#;
+    save_atomic_bytes(&dir.file(), bytes).unwrap();
+    let loaded = load_or_default::<SlotState>(&dir.file());
+    assert!(loaded.writable);
+    assert!(loaded.notices.is_empty());
+    assert_eq!(loaded.value.format_version, 2);
+    assert_eq!(
+        loaded.value.gem_choices[&GemId::from("Fireball")],
+        GemChoice::Act(2)
+    );
+    assert_eq!(
+        fs::read(dir.file()).unwrap(),
+        bytes,
+        "load must not autosave"
+    );
+    let mut expected: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+    expected["format_version"] = serde_json::json!(2);
+    assert_eq!(serde_json::to_value(&loaded.value).unwrap(), expected);
+    save_atomic(&dir.file(), &loaded.value).unwrap();
+    let saved: serde_json::Value = serde_json::from_slice(&fs::read(dir.file()).unwrap()).unwrap();
+    assert_eq!(saved, expected);
+    assert_eq!(
+        load_or_default::<SlotState>(&dir.file()).value,
+        loaded.value
+    );
+}
+
+#[test]
+fn newer_slot_is_untouched() {
+    let dir = TestDir::new();
+    for version in [3_u64, u64::MAX] {
+        // Deliberately incompatible typed fields: the version gate must run first.
+        let bytes = format!("{{\"format_version\":{version},\"gem_choices\":false}}\r\n");
+        save_atomic_bytes(&dir.file(), bytes.as_bytes()).unwrap();
+        let loaded = load_or_default::<SlotState>(&dir.file());
+        assert!(!loaded.writable);
+        assert_eq!(loaded.value, SlotState::default());
+        assert_eq!(loaded.notices.len(), 1);
+        assert!(loaded.notices[0].message.contains('2'));
+        assert!(matches!(
+            update_atomic::<SlotState>(&dir.file(), |_| panic!("must not mutate")),
+            Err(StoreError::NotWritable(_))
+        ));
+        assert_eq!(fs::read(dir.file()).unwrap(), bytes.as_bytes());
+        assert_eq!(
+            fs::read_dir(dir.file().parent().unwrap()).unwrap().count(),
+            1
+        );
+    }
+}
+
+fn assert_duplicate_slot_choice_is_broken(choice: &str) {
+    for version in [1, 2] {
+        let dir = TestDir::new();
+        // Build complete raw JSON: parsing into Value here would hide the duplicate.
+        let bytes = format!(
+            r#"{{
+                "format_version": {version},
+                "character_name": "",
+                "conditions": {{"bandit":"none","league_start":true,"library":false}},
+                "pob": null,
+                "skill_set_selection": [],
+                "gem_choices": {{"Fireball":{choice}}},
+                "acquired": [],
+                "progress": null,
+                "tree_stage": 0
+            }}"#
+        );
+        save_atomic_bytes(&dir.file(), bytes.as_bytes()).unwrap();
+        let loaded = load_or_default::<SlotState>(&dir.file());
+        assert_eq!(loaded.value, SlotState::default());
+        assert!(loaded.writable);
+        assert_eq!(loaded.notices.len(), 1);
+        assert!(!dir.file().exists());
+        let entries: Vec<_> = fs::read_dir(dir.file().parent().unwrap())
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        assert_eq!(entries.len(), 1);
+        assert!(
+            entries[0]
+                .file_name()
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .starts_with("test.json.broken-")
+        );
+        assert_eq!(fs::read(&entries[0]).unwrap(), bytes.as_bytes());
+    }
+}
+
+#[test]
+fn duplicate_act_in_loaded_slot_is_broken_not_last_value() {
+    assert_duplicate_slot_choice_is_broken(r#"{"act":2,"act":3}"#);
+}
+
+#[test]
+fn duplicate_skip_in_loaded_slot_is_broken_not_last_value() {
+    assert_duplicate_slot_choice_is_broken(r#"{"skip":false,"skip":true}"#);
+}
+
+#[test]
+fn format_zero_and_out_of_range_active_slot_are_treated_as_broken() {
+    for (name, raw) in [
+        (
+            "app_format_zero",
+            r#"{"format_version":0,"active_slot":1,"window_rects":{},"dismissed_notices":[]}"#,
+        ),
+        (
+            "app_slot_zero",
+            r#"{"format_version":1,"active_slot":0,"window_rects":{},"dismissed_notices":[]}"#,
+        ),
+        (
+            "app_slot_ten",
+            r#"{"format_version":1,"active_slot":10,"window_rects":{},"dismissed_notices":[]}"#,
+        ),
+    ] {
+        let dir = TestDir::new();
+        save_atomic_bytes(&dir.file(), raw.as_bytes()).unwrap();
+        let loaded = load_or_default::<AppState>(&dir.file());
+        assert_eq!(loaded.value, AppState::default(), "{name}");
+        assert_eq!(loaded.value.format_version, 1, "{name}");
+        assert_eq!(loaded.value.active_slot, 1, "{name}");
+        assert!(loaded.writable, "{name}");
+        assert_eq!(loaded.notices.len(), 1, "{name}");
+        assert!(!dir.file().exists(), "{name}");
+        let entries: Vec<_> = fs::read_dir(dir.file().parent().unwrap())
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        assert_eq!(entries.len(), 1, "{name}");
+        assert!(
+            entries[0]
+                .file_name()
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .starts_with("test.json.broken-"),
+            "{name}"
+        );
+    }
+
+    let dir = TestDir::new();
+    let raw = br#"{"format_version":0,"files":{}}"#;
+    save_atomic_bytes(&dir.file(), raw).unwrap();
+    let loaded = load_or_default::<GuideCopies>(&dir.file());
+    assert_eq!(loaded.value, GuideCopies::default());
+    assert_eq!(loaded.value.format_version, 1);
+    assert!(loaded.writable);
+    assert_eq!(loaded.notices.len(), 1);
+    assert!(!dir.file().exists());
+    let entries: Vec<_> = fs::read_dir(dir.file().parent().unwrap())
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert_eq!(entries.len(), 1);
+    assert!(
+        entries[0]
+            .file_name()
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .starts_with("test.json.broken-")
+    );
+}

@@ -1,8 +1,7 @@
 use std::{
-    fs::{self, OpenOptions},
+    fs,
     io::{self, Write},
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -135,41 +134,14 @@ pub fn save_atomic<T: Serialize>(path: &Path, value: &T) -> Result<(), StoreErro
 /// 저장마다 같은 폴더에 전용 임시 파일을 만들고 완성한 파일만 교체한다.
 pub fn save_atomic_bytes(path: &Path, bytes: &[u8]) -> Result<(), StoreError> {
     let save = || -> io::Result<()> {
-        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-            fs::create_dir_all(parent)?;
+        let parent = path.parent().filter(|p| !p.as_os_str().is_empty());
+        if let Some(dir) = parent {
+            fs::create_dir_all(dir)?;
         }
-        static NEXT_SAVE: AtomicU64 = AtomicU64::new(0);
-        let (temporary, mut file) = loop {
-            let temporary = suffixed_path(
-                path,
-                &format!(
-                    ".{}.{}.tmp",
-                    std::process::id(),
-                    NEXT_SAVE.fetch_add(1, Ordering::Relaxed)
-                ),
-            );
-            match OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&temporary)
-            {
-                Ok(file) => break (temporary, file),
-                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-                Err(error) => return Err(error),
-            }
-        };
-        let written = file.write_all(bytes).and_then(|()| file.sync_all());
-        drop(file);
-        let result = written.and_then(|()| fs::rename(&temporary, path));
-        if let Err(error) = result {
-            fs::remove_file(&temporary).map_err(|cleanup| {
-                io::Error::new(
-                    error.kind(),
-                    format!("{error}; 임시 파일 삭제 실패: {cleanup}"),
-                )
-            })?;
-            return Err(error);
-        }
+        let mut temp = tempfile::NamedTempFile::new_in(parent.unwrap_or_else(|| Path::new(".")))?;
+        temp.write_all(bytes)?;
+        temp.as_file().sync_all()?;
+        temp.persist(path).map_err(|error| error.error)?;
         Ok(())
     };
     save().map_err(|e| StoreError::Io(e.to_string()))
@@ -190,25 +162,27 @@ pub fn update_atomic<T: Versioned + Default + Serialize + DeserializeOwned>(
 
 /// Unix epoch 이후의 UTC (년, 월, 일, 시, 분, 초). epoch 이전은 epoch으로 취급한다.
 pub fn utc_civil(time: SystemTime) -> (i64, i64, i64, u64, u64, u64) {
-    let seconds = time
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
-    let days = (seconds / 86_400) as i64 + 719_468;
-    let era = days / 146_097;
-    let day_of_era = days - era * 146_097;
-    let year_of_era =
-        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
-    let mut year = year_of_era + era * 400;
-    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let month_prime = (5 * day_of_year + 2) / 153;
-    let day = day_of_year - (153 * month_prime + 2) / 5 + 1;
-    let month = month_prime + if month_prime < 10 { 3 } else { -9 };
-    year += i64::from(month <= 2);
-    let hour = seconds / 3600 % 24;
-    let minute = seconds / 60 % 60;
-    let second = seconds % 60;
-    (year, month, day, hour, minute, second)
+    utc_civil_secs(
+        time.duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs(),
+    )
+}
+
+/// Unix epoch부터 흐른 초를 UTC (년, 월, 일, 시, 분, 초)로 바꾼다. 9999년 끝에서 포화한다.
+pub fn utc_civil_secs(seconds: u64) -> (i64, i64, i64, u64, u64, u64) {
+    let seconds = i64::try_from(seconds).unwrap_or(i64::MAX);
+    // Jiff reserves room in Timestamp for non-UTC offsets, so add to the civil epoch.
+    let epoch = jiff::tz::Offset::UTC.to_datetime(jiff::Timestamp::UNIX_EPOCH);
+    let date = epoch.saturating_add(jiff::SignedDuration::from_secs(seconds));
+    (
+        i64::from(date.year()),
+        i64::from(date.month()),
+        i64::from(date.day()),
+        date.hour() as u64,
+        date.minute() as u64,
+        date.second() as u64,
+    )
 }
 
 fn utc_stamp(time: SystemTime) -> String {

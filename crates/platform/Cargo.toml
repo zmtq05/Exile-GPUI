@@ -8,6 +8,7 @@ exile-core = { path = "../core" }
 async-channel.workspace = true
 log.workspace = true
 thiserror.workspace = true
+url.workspace = true
 windows = { workspace = true, features = [
     "Graphics_Capture",
     "Graphics_DirectX_Direct3D11",

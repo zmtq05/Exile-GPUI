@@ -6,7 +6,11 @@ use gpui::AsyncApp;
 
 use super::Coordinator;
 use crate::{
-    app::{MenuInput, hook_inbox_drained, item_menu::ItemMenuPlacement, windows::panel_visibility},
+    app::{
+        MenuInput, hook_inbox_drained,
+        item_menu::ItemMenuPlacement,
+        windows::{PANEL_ACQUIRE, PANEL_DEBUG, PANEL_GUIDE, PANEL_GUIDE_SELECT, panel_visibility},
+    },
     capture_worker::CaptureResult,
     paste::PasteOutcome,
     session::{NoticeLevel, UiNotice},
@@ -72,7 +76,7 @@ impl Coordinator {
                     .is_some_and(|a| game::foreground_pid() == Some(a.game.pid)),
         );
         let popup_input = if let Some(popup) = &mut self.acquire_window {
-            if desired[5] {
+            if desired[PANEL_ACQUIRE] {
                 let current = self.attached.as_ref().expect("visible purchase");
                 let placement = popup
                     .place(
@@ -127,34 +131,46 @@ impl Coordinator {
         if let Some(hook) = self.attached.as_ref().and_then(|a| a.hook.as_ref()) {
             hook.set_acquire_rect(popup_input);
         }
-        if desired[4]
-            && self.shown[4]
+        if desired[PANEL_GUIDE_SELECT]
+            && self.shown[PANEL_GUIDE_SELECT]
             && prev_select_size != self.windows.select_size
             && let Some(current) = &self.attached
         {
             cx.update(|cx| {
-                self.windows
-                    .place(cx, &self.app_state.saved.value, current.rect, &[4])
+                self.windows.place(
+                    cx,
+                    &self.app_state.saved.value,
+                    current.rect,
+                    &[PANEL_GUIDE_SELECT],
+                )
             });
         }
-        if desired[0]
-            && self.shown[0]
+        if desired[PANEL_GUIDE]
+            && self.shown[PANEL_GUIDE]
             && (guide_client_changed || prev_guide_height != self.windows.guide_height)
             && let Some(current) = &self.attached
         {
             cx.update(|cx| {
-                self.windows
-                    .place(cx, &self.app_state.saved.value, current.rect, &[0])
+                self.windows.place(
+                    cx,
+                    &self.app_state.saved.value,
+                    current.rect,
+                    &[PANEL_GUIDE],
+                )
             });
         }
-        if desired[1]
-            && self.shown[1]
+        if desired[PANEL_DEBUG]
+            && self.shown[PANEL_DEBUG]
             && prev_debug_height != self.windows.debug_height
             && let Some(current) = &self.attached
         {
             cx.update(|cx| {
-                self.windows
-                    .place(cx, &self.app_state.saved.value, current.rect, &[1])
+                self.windows.place(
+                    cx,
+                    &self.app_state.saved.value,
+                    current.rect,
+                    &[PANEL_DEBUG],
+                )
             });
         }
         // Raise notices last, so new panels do not cover the choices.
@@ -162,7 +178,7 @@ impl Coordinator {
             .iter()
             .zip(self.shown)
             .any(|(&visible, was)| visible && !was);
-        self.shown[5] = desired[5];
+        self.shown[PANEL_ACQUIRE] = desired[PANEL_ACQUIRE];
         for (index, visible) in desired
             .into_iter()
             .take(self.windows.hwnds.len())
@@ -176,12 +192,8 @@ impl Coordinator {
                     .attached
                     .as_ref()
                     .expect("visible panels require attachment");
-                self.windows.show_panel(
-                    index,
-                    &self.app_state.saved.value,
-                    current.rect,
-                    current.scale,
-                );
+                self.windows
+                    .show_panel(index, &self.app_state.saved.value, current.rect);
             } else {
                 window::hide(self.windows.hwnds[index]);
             }

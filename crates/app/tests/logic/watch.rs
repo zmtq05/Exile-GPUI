@@ -1,0 +1,232 @@
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::Arc,
+    thread,
+    time::{Duration, Instant},
+};
+
+use exile_app::{
+    omni::reload_search_strings,
+    watch::{self, Debounce, Target, WatchConfig, WatchResult},
+};
+use exile_core::datapack::DataPack;
+
+#[test]
+fn classify_accepts_only_act_files_in_watched_dirs() {
+    let home = Path::new("home");
+    let dirs = vec![home.join("guide"), PathBuf::from("pack/guide")];
+    for name in ["act-1.toml", "act-3.toml", "act-10.toml"] {
+        assert_eq!(
+            watch::classify(&dirs[0].join(name), &dirs, home),
+            Some(Target::Guide)
+        );
+    }
+    for name in [
+        "act-0.toml",
+        "act-11.toml",
+        "act-03.toml",
+        "act-3.toml.tmp",
+        "backup/act-3.toml.20261117",
+        "settings.toml",
+        "sub/act-3.toml",
+    ] {
+        assert_eq!(watch::classify(&dirs[0].join(name), &dirs, home), None);
+    }
+    assert_eq!(
+        watch::classify(&home.join("search_strings.toml"), &dirs, home),
+        Some(Target::SearchStrings)
+    );
+    assert_eq!(
+        watch::classify(&dirs[0].join("search_strings.toml"), &dirs, home),
+        None
+    );
+    assert_eq!(
+        watch::classify(Path::new("other/act-3.toml"), &dirs, home),
+        None
+    );
+}
+
+#[test]
+fn classify_ignores_ascii_case_for_each_watched_path_component() {
+    let home = Path::new("Root/Home");
+    let dirs = [home.join("Guide"), PathBuf::from("Root/Pack/Guide")];
+    for (path, target) in [
+        ("ROOT/hOME/gUiDe/aCt-1.ToMl", Some(Target::Guide)),
+        ("root/pACK/GUIDE/ACT-10.TOML", Some(Target::Guide)),
+        ("root/hoME/Search_Strings.TOML", Some(Target::SearchStrings)),
+        ("ROOT/HOME/GUIDE/ACT-11.TOML", None),
+        ("ROOT/HOME/GUIDE/ACT-03.TOML", None),
+        ("ROOT/HOME/GUIDE/SUB/ACT-1.TOML", None),
+    ] {
+        assert_eq!(watch::classify(Path::new(path), &dirs, home), target);
+    }
+}
+
+#[test]
+fn debounce_waits_for_quiet() {
+    let now = Instant::now();
+    let mut d = Debounce::default();
+    d.touch(Target::Guide, now);
+    d.touch(Target::Guide, now + Duration::from_millis(200));
+    assert_eq!(d.next_deadline(), Some(now + Duration::from_millis(500)));
+    assert!(d.due(now + Duration::from_millis(499)).is_empty());
+    assert_eq!(d.due(now + Duration::from_millis(500)), [Target::Guide]);
+    assert!(d.due(now + Duration::from_secs(1)).is_empty());
+    assert_eq!(d.next_deadline(), None);
+}
+
+#[test]
+fn debounce_targets_independent() {
+    let now = Instant::now();
+    let mut d = Debounce::default();
+    d.touch(Target::Guide, now);
+    d.touch(Target::SearchStrings, now + Duration::from_millis(100));
+    assert_eq!(d.due(now + Duration::from_millis(300)), [Target::Guide]);
+    assert_eq!(
+        d.due(now + Duration::from_millis(400)),
+        [Target::SearchStrings]
+    );
+}
+
+struct Fixture {
+    home: tempfile::TempDir,
+    pack: Arc<DataPack>,
+}
+impl Fixture {
+    fn new() -> Self {
+        let home = tempfile::tempdir().unwrap();
+        fs::create_dir_all(home.path().join("guide")).unwrap();
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
+        let pack = Arc::new(DataPack::load(&root.join("datapack-mini")).unwrap());
+        Self { home, pack }
+    }
+    fn spawn(&self) -> (watch::Watcher, async_channel::Receiver<WatchResult>) {
+        watch::spawn(WatchConfig {
+            guide_dir: Some(self.home.path().join("guide")),
+            user_guide: self.home.path().join("unused"),
+            pack_dir: self.home.path().join("pack"),
+            home: self.home.path().to_path_buf(),
+            search_strings_file: self.home.path().join("search_strings.toml"),
+            pack: self.pack.clone(),
+        })
+        .unwrap()
+    }
+    fn write_guide(&self, name: &str) {
+        fs::write(
+            self.home.path().join("guide").join(name),
+            include_str!("../../../core/tests/fixtures/guide/valid/act-1.toml"),
+        )
+        .unwrap();
+    }
+}
+fn receive(rx: &async_channel::Receiver<WatchResult>) -> WatchResult {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match rx.try_recv() {
+            Ok(result) => return result,
+            Err(async_channel::TryRecvError::Empty) if Instant::now() < deadline => {
+                thread::sleep(Duration::from_millis(10))
+            }
+            Err(error) => panic!("감시 결과 대기 실패: {error}"),
+        }
+    }
+}
+fn assert_quiet(rx: &async_channel::Receiver<WatchResult>) {
+    thread::sleep(Duration::from_millis(800));
+    assert!(matches!(
+        rx.try_recv(),
+        Err(async_channel::TryRecvError::Empty)
+    ));
+}
+
+#[test]
+fn rename_into_place_triggers_reload() {
+    let f = Fixture::new();
+    let (watcher, rx) = f.spawn();
+    f.write_guide("act-1.toml.tmp");
+    fs::rename(
+        f.home.path().join("guide/act-1.toml.tmp"),
+        f.home.path().join("guide/act-1.toml"),
+    )
+    .unwrap();
+    assert!(matches!(receive(&rx), WatchResult::Guide(Ok(_))));
+    assert_quiet(&rx);
+    drop(watcher);
+}
+
+#[test]
+fn burst_of_writes_coalesces() {
+    let f = Fixture::new();
+    let (watcher, rx) = f.spawn();
+    for _ in 0..5 {
+        f.write_guide("act-1.toml");
+        thread::sleep(Duration::from_millis(15));
+    }
+    assert!(matches!(receive(&rx), WatchResult::Guide(Ok(_))));
+    assert_quiet(&rx);
+    drop(watcher);
+}
+
+#[test]
+fn broken_guide_reports_err_with_line() {
+    let f = Fixture::new();
+    let (watcher, rx) = f.spawn();
+    fs::write(
+        f.home.path().join("guide/act-1.toml"),
+        "[meta]\nformat_version = 2\nact = [\n",
+    )
+    .unwrap();
+    let WatchResult::Guide(Err(errors)) = receive(&rx) else {
+        panic!("가이드 오류가 필요합니다")
+    };
+    assert!(
+        errors
+            .iter()
+            .any(|d| d.line >= 3 && d.file.ends_with("act-1.toml"))
+    );
+    drop(watcher);
+}
+
+#[test]
+fn dropping_watcher_closes_results_promptly() {
+    let f = Fixture::new();
+    let (watcher, rx) = f.spawn();
+    drop(watcher);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !rx.is_closed() && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(rx.is_closed());
+}
+
+#[test]
+fn search_save_reloads_and_missing_file_is_not_recreated() {
+    let f = Fixture::new();
+    let (watcher, rx) = f.spawn();
+    let path = f.home.path().join("search_strings.toml");
+    fs::write(
+        &path,
+        exile_core::search_strings::DEFAULT_SEARCH_STRINGS_TOML,
+    )
+    .unwrap();
+    assert!(matches!(receive(&rx), WatchResult::SearchStrings(Ok(_))));
+    fs::remove_file(&path).unwrap();
+    assert!(matches!(receive(&rx), WatchResult::SearchStrings(Err(_))));
+    assert!(!path.exists());
+    drop(watcher);
+}
+
+#[test]
+fn reload_search_strings_error_has_line_and_creates_no_file() {
+    let f = Fixture::new();
+    let path = f.home.path().join("search_strings.toml");
+    let error = reload_search_strings(&path).unwrap_err();
+    assert!(error.text.contains("search_strings.toml:1:"));
+    assert_eq!(error.key, "search-reload");
+    assert!(!path.exists());
+    fs::write(&path, "# 시험\n[list\n").unwrap();
+    let error = reload_search_strings(&path).unwrap_err();
+    assert!(error.text.contains("search_strings.toml:2:"));
+    assert_eq!(fs::read_to_string(path).unwrap(), "# 시험\n[list\n");
+}
