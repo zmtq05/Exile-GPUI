@@ -65,10 +65,10 @@ impl Tray {
         let (rgba, _, _) = tray_rgba();
         let icon = Icon::from_rgba(rgba, 32, 32).context("알림 영역 아이콘 변환 실패")?;
         let settings = MenuItem::new("설정", true, None);
-        let open_settings = MenuItem::new("설정 폴더 열기", true, None);
+        let open_settings = MenuItem::new("설정 폴더", true, None);
         let calibrate = MenuItem::new("화면 보정", true, None);
-        let toggle_debug = CheckMenuItem::new("디버그 패널", true, false, None);
-        let toggle_log_pause = CheckMenuItem::new("로그 읽기 멈춤", true, false, None);
+        let toggle_debug = CheckMenuItem::new("디버그", true, false, None);
+        let toggle_log_pause = CheckMenuItem::new("로그 멈춤", true, false, None);
         let separator = PredefinedMenuItem::separator();
         let quit = MenuItem::new("종료", true, None);
         let ids = MenuIds {
@@ -91,7 +91,7 @@ impl Tray {
         .context("알림 영역 메뉴 생성 실패")?;
         let icon = TrayIconBuilder::new()
             .with_icon(icon)
-            .with_tooltip("Exile-GPUI (대기 중)")
+            .with_tooltip("Exile-GPUI (대기)")
             .with_menu(Box::new(menu))
             .build()
             .context("알림 영역 아이콘 생성 실패")?;
@@ -119,7 +119,7 @@ impl Tray {
         let tooltip = if connected {
             "Exile-GPUI (연결됨)"
         } else {
-            "Exile-GPUI (대기 중)"
+            "Exile-GPUI (대기)"
         };
         if let Err(error) = self.icon.set_tooltip(Some(tooltip)) {
             log::warn!("알림 영역 툴팁 갱신 실패: {error}");

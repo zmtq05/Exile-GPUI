@@ -111,7 +111,7 @@ fn number_text_not_a_number_is_error() {
         model.errors(),
         &[FieldError {
             key: Some(SettingKey::CopyWaitMs),
-            message: "숫자를 입력해 주세요".into(),
+            message: "숫자 입력".into(),
             warning: false,
         }]
     );
@@ -145,7 +145,7 @@ fn warning_does_not_block() {
         model.errors(),
         &[FieldError {
             key: Some(SettingKey::GameDir),
-            message: "경로가 없습니다".into(),
+            message: "경로 없음".into(),
             warning: true,
         }]
     );

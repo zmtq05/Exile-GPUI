@@ -54,8 +54,8 @@ impl NoticeAction {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::ResetCopy { .. } => "기본으로 되돌리기",
-            Self::KeepCopy { .. } => "사본 유지",
+            Self::ResetCopy { .. } => "기본으로",
+            Self::KeepCopy { .. } => "유지",
         }
     }
 }
@@ -204,7 +204,7 @@ impl Session {
                 SlotSummary {
                     number,
                     label: entry.map_or_else(
-                        || "비어 있음".into(),
+                        || "—".into(),
                         |entry| {
                             let profession = entry.pob.as_ref().and_then(|pob| {
                                 let names = &self.pack.names;

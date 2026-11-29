@@ -776,7 +776,7 @@ fn validate_optional_hotkeys_conflict_both_fields() {
         [
             (
                 Some(SettingKey::Universal),
-                "가이드 보이기/숨기기과(와) 같은 키입니다",
+                "가이드 표시과(와) 같은 키입니다",
                 false
             ),
             (
@@ -794,10 +794,7 @@ fn validate_marks_only_the_last_edited_optional_hotkey_in_a_conflict() {
     pending.hotkeys.universal = Some(Hotkey::parse("F6").unwrap());
     pending.hotkeys.toggle_guide = pending.hotkeys.universal;
     for (key, message) in [
-        (
-            SettingKey::Universal,
-            "가이드 보이기/숨기기과(와) 같은 키입니다",
-        ),
+        (SettingKey::Universal, "가이드 표시과(와) 같은 키입니다"),
         (SettingKey::ToggleGuide, "범용 목록과(와) 같은 키입니다"),
     ] {
         let errors = validate(&pending, Some(key), resolve);

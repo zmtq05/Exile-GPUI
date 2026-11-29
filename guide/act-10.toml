@@ -9,7 +9,7 @@ id = "a10"
   [[section.step]]
   id = "a10.2_9_town.d22165"
   target_area = "2_9_town" # 하이게이트 / Highgate
-  text = "{@waypoint}거점 ➞ {area}"
+  text = "{@waypoint}➞ {area}"
   refs = { area = "area:2_10_town" }
 
   [[section.step]]
@@ -21,8 +21,8 @@ id = "a10"
   [[section.step]]
   id = "a10.2_10_1.ea5d1e"
   target_area = "2_10_1" # 대성당 옥상 / The Cathedral Rooftop
-  text = "➞ 대성당 꼭대기, {@kill}역병날개 처치"
-  sub = ["↑ 방향으로 이동"]
+  text = "➞ 대성당 꼭대기, {@kill}역병날개"
+  sub = ["↑"]
 
   [[section.step]]
   id = "a10.2_10_1.8b513d"
@@ -33,39 +33,39 @@ id = "a10"
   [[section.step]]
   id = "a10.2_10_2.824ec9"
   target_area = "2_10_2" # 파괴된 광장 / The Ravaged Square
-  text = "광장에 {@portal}포탈 열기"
+  text = "광장 {@portal}"
 
   [[section.step]]
   id = "a10.2_10_2.223695"
   target_area = "2_10_2" # 파괴된 광장 / The Ravaged Square
   text = "{@area_move}➞ {area}"
   refs = { area = "area:2_10_7" }
-  sub = ["↓ 방향으로 이동"]
+  sub = ["↓"]
 
   [[section.step]]
   id = "a10.2_10_7.d22165"
   target_area = "2_10_7" # 관리 구역 / The Control Blocks
-  text = "{@waypoint}거점 ➞ {area}"
+  text = "{@waypoint}➞ {area}"
   refs = { area = "area:2_10_town" }
 
   [[section.step]]
   id = "a10.2_10_town.146960"
   target_area = "2_10_town" # 오리아스 부두 / Oriath Docks
-  text = "{@quest}{quest} 완료 보고"
+  text = "{@quest}{quest}"
   refs = { quest = "quest:a10q1" }
   quest = "a10q1"
 
   [[section.step]]
   id = "a10.2_10_town.de54da"
   target_area = "2_10_town" # 오리아스 부두 / Oriath Docks
-  text = "{@portal}포탈 이용 ➞ {area}"
+  text = "{@portal}➞ {area}"
   refs = { area = "area:2_10_2" }
 
   [[section.step]]
   id = "a10.2_10_2.3781a0"
   target_area = "2_10_2" # 파괴된 광장 / The Ravaged Square
-  text = "{@waypoint}거점 활성화"
-  sub = ["↗ 방향으로 이동"]
+  text = "{@waypoint}거점"
+  sub = ["↗"]
 
   [[section.step]]
   id = "a10.2_10_2.5e48b9"
@@ -78,67 +78,67 @@ id = "a10"
   id = "a10.2_10_9.99c091"
   target_area = "2_10_9" # 납골당 / The Ossuary
   when = { league_start = true }
-  text = "{@crafting}조합법 획득: 카오스 피해 - 2단계"
+  text = "{@crafting}카오스 피해 2"
 
   [[section.step]]
   id = "a10.2_10_9.aab95c"
   target_area = "2_10_9" # 납골당 / The Ossuary
   when = { league_start = true }
-  text = "{@trial}전직 시험 완료"
-  sub = ["지그재그 벽 직전의 스위치 작동, 반대편으로 이동해 숨겨진 젬: 무아지경의 렌즈 접근"]
+  text = "{@trial}전직 시험"
+  sub = ["지그재그 앞 스위치 · 렌즈 젬"]
 
   [[section.step]]
   id = "a10.2_10_9.38b6c7"
   target_area = "2_10_9" # 납골당 / The Ossuary
   when = { league_start = true }
-  text = "{@logout}로그아웃 ➞ {area}"
+  text = "{@logout}➞ {area}"
   refs = { area = "area:2_10_town" }
 
   [[section.step]]
   id = "a10.2_10_town.0c82ad"
   target_area = "2_10_town" # 오리아스 부두 / Oriath Docks
-  text = "{@waypoint}거점 ➞ {area}"
+  text = "{@waypoint}➞ {area}"
   refs = { area = "area:2_10_7" }
 
   [[section.step]]
   id = "a10.2_10_7.dec46c"
   target_area = "2_10_7" # 관리 구역 / The Control Blocks
-  text = "{@kill}{monster:을} 찾아 처치"
+  text = "{@kill}{monster}"
   refs = { monster = "monster:Metadata/Monsters/Vilenta/Vilenta" }
 
   [[section.step]]
   id = "a10.2_10_7.2cc274"
   target_area = "2_10_7" # 관리 구역 / The Control Blocks
-  text = "{@logout}로그아웃 ➞ {area}"
+  text = "{@logout}➞ {area}"
   refs = { area = "area:2_10_town" }
 
   [[section.step]]
   id = "a10.2_10_town.0a933f"
   target_area = "2_10_town" # 오리아스 부두 / Oriath Docks
-  text = "{@quest}{quest} 완료 보고"
+  text = "{@quest}{quest}"
   refs = { quest = "quest:a10q6" }
   quest = "a10q6"
 
   [[section.step]]
   id = "a10.2_10_town.f792c9"
   target_area = "2_10_town" # 오리아스 부두 / Oriath Docks
-  text = "{@waypoint}거점 ➞ {area}"
+  text = "{@waypoint}➞ {area}"
   refs = { area = "area:Labyrinth_Airlock" }
 
   [[section.step]]
   id = "a10.Labyrinth_Airlock.89be25"
   target_area = "Labyrinth_Airlock" # 지망자의 광장 / Aspirants' Plaza
-  text = "{@trial}전직(무자비한 미궁)"
+  text = "{@trial}3차 전직"
 
   [[section.step]]
   id = "a10.2_10_town.f53f8a"
   target_area = "2_10_town" # 오리아스 부두 / Oriath Docks
-  text = "{@crafting}조합법 획득: 이중 저항 - 3단계"
+  text = "{@crafting}이중 저항 3"
 
   [[section.step]]
   id = "a10.2_10_town.5fe478"
   target_area = "2_10_town" # 오리아스 부두 / Oriath Docks
-  text = "{@waypoint}거점 ➞ {area}"
+  text = "{@waypoint}➞ {area}"
   refs = { area = "area:2_10_2" }
 
   [[section.step]]
@@ -146,56 +146,56 @@ id = "a10"
   target_area = "2_10_2" # 파괴된 광장 / The Ravaged Square
   text = "{@area_move}➞ {area}"
   refs = { area = "area:2_10_3" }
-  sub = ["↘ 방향으로 이동"]
+  sub = ["↘"]
 
   [[section.step]]
   id = "a10.2_10_3.c5c460"
   target_area = "2_10_3" # 타오르는 법정 / The Torched Courts
   text = "{@area_move}➞ {area}"
   refs = { area = "area:2_10_4" }
-  sub = ["시계 방향으로 돌아 이동"]
+  sub = ["시계방향"]
 
   [[section.step]]
   id = "a10.2_10_4.6a468e"
   target_area = "2_10_4" # 무너진 방 / The Desecrated Chambers
-  text = "{@crafting}조합법 획득: 정확도 - 2단계"
+  text = "{@crafting}정확도 2"
 
   [[section.step]]
   id = "a10.2_10_4.8e0b15"
   target_area = "2_10_4" # 무너진 방 / The Desecrated Chambers
-  text = "➞ 순결의 지성소, {@kill}{monster:을} 처치, {@quest_item}정화의 지팡이 획득"
+  text = "➞ 순결의 지성소, {@kill}{monster}, {@quest_item}정화의 지팡이"
   refs = { monster = "monster:Metadata/Monsters/AvariusCasticus/AvariusCasticusWickerman" }
-  sub = ["↖ 방향으로 이동, 반시계 방향 나선 경로"]
+  sub = ["↖ 반시계 나선"]
 
   [[section.step]]
   id = "a10.2_10_4.2cc274"
   target_area = "2_10_4" # 무너진 방 / The Desecrated Chambers
-  text = "{@logout}로그아웃 ➞ {area}"
+  text = "{@logout}➞ {area}"
   refs = { area = "area:2_10_town" }
 
   [[section.step]]
   id = "a10.2_10_town.59c6fc"
   target_area = "2_10_town" # 오리아스 부두 / Oriath Docks
-  text = "배넌과 대화"
+  text = "배넌 대화"
 
   [[section.step]]
   id = "a10.2_10_town.13c1b0"
   target_area = "2_10_town" # 오리아스 부두 / Oriath Docks
-  text = "{@quest}{quest} 완료 보고"
+  text = "{@quest}{quest}"
   refs = { quest = "quest:a10q2" }
   quest = "a10q2"
 
   [[section.step]]
   id = "a10.2_10_town.5fe478.2"
   target_area = "2_10_town" # 오리아스 부두 / Oriath Docks
-  text = "{@waypoint}거점 ➞ {area}"
+  text = "{@waypoint}➞ {area}"
   refs = { area = "area:2_10_2" }
 
   [[section.step]]
   id = "a10.2_10_2.124af9"
   target_area = "2_10_2" # 파괴된 광장 / The Ravaged Square
-  text = "이노센스와 대화"
-  sub = ["↗ 방향으로 이동"]
+  text = "이노센스 대화"
+  sub = ["↗"]
 
   [[section.step]]
   id = "a10.2_10_2.d07c76"
@@ -212,29 +212,29 @@ id = "a10"
   [[section.step]]
   id = "a10.2_10_6.038d1c"
   target_area = "2_10_6" # 먹이통 / The Feeding Trough
-  text = "{@crafting}조합법 획득: 생명력 및 마나 - 3단계"
+  text = "{@crafting}생명·마나 3"
 
   [[section.step]]
   id = "a10.2_10_6.266798"
   target_area = "2_10_6" # 먹이통 / The Feeding Trough
-  text = "씬과 대화"
+  text = "씬 대화"
 
   [[section.step]]
   id = "a10.2_10_6.bbdec4"
   target_area = "2_10_6" # 먹이통 / The Feeding Trough
-  text = "➞ 허기의 제단, {@kill}{monster:을} 처치"
+  text = "➞ 허기의 제단, {@kill}{monster}"
   refs = { monster = "monster:Metadata/Monsters/KitavaBoss/KitavaFinal" }
 
   [[section.step]]
   id = "a10.2_10_6.77f589"
   target_area = "2_10_6" # 먹이통 / The Feeding Trough
-  text = "씬과 대화 ➞ {area}"
+  text = "씬 ➞ {area}"
   refs = { area = "area:2_10_town" }
 
   [[section.step]]
   id = "a10.2_10_town.f8caf7"
   target_area = "2_10_town" # 오리아스 부두 / Oriath Docks
-  text = "릴리 로스와 대화, 오리아스에서 출항"
+  text = "릴리 출항"
 
   [[section.step]]
   id = "a10.2_10_town.9ae7ff"
@@ -245,22 +245,22 @@ id = "a10"
   [[section.step]]
   id = "a10.2_11_endgame_town.0603af"
   target_area = "2_11_endgame_town" # 카루이의 바닷가 / Karui Shores
-  text = "{@crafting}조합법 획득: 이동 속도 및 플라스크 인챈트 - 3단계"
+  text = "{@crafting}이속·플라스크 3"
 
   [[section.step]]
   id = "a10.2_11_endgame_town.f5452c"
   target_area = "2_11_endgame_town" # 카루이의 바닷가 / Karui Shores
   when = { bandit = ["none"] }
-  text = "{@quest}{quest} 완료 보고"
+  text = "{@quest}{quest}"
   refs = { quest = "quest:a10q3" }
-  sub = ["채팅에 /passives 입력, 퀘스트 패시브 스킬 포인트 24개를 모두 받았는지 확인"]
+  sub = ["/passives (24)"]
   quest = "a10q3"
 
   [[section.step]]
   id = "a10.2_11_endgame_town.49ba85"
   target_area = "2_11_endgame_town" # 카루이의 바닷가 / Karui Shores
   when = { bandit = ["alira", "kraityn", "oak"] }
-  text = "{@quest}{quest} 완료 보고"
+  text = "{@quest}{quest}"
   refs = { quest = "quest:a10q3" }
-  sub = ["채팅에 /passives 입력, 퀘스트 패시브 스킬 포인트 23개를 모두 받았는지 확인"]
+  sub = ["/passives (23)"]
   quest = "a10q3"

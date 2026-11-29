@@ -23,13 +23,13 @@ id = "a2"
   target_area = "1_2_town" # 숲 야영지 / The Forest Encampment
   text = "{@area_move}➞ {area}"
   refs = { area = "area:1_2_2" }
-  sub = ["↗ 방향으로 이동"]
+  sub = ["↗"]
 
   [[section.step]]
   id = "a2.1_2_2.d34d4b"
   target_area = "1_2_2" # 버려진 경작지 / The Old Fields
   when = { league_start = true }
-  text = "{area:을} 찾아 {@portal}포탈 설치"
+  text = "{area} {@portal}"
   refs = { area = "area:1_2_2a" }
 
   [[section.step]]
@@ -37,21 +37,21 @@ id = "a2"
   target_area = "1_2_2" # 버려진 경작지 / The Old Fields
   text = "{@area_move}➞ {area}"
   refs = { area = "area:1_2_3" }
-  sub = ["길을 따라 이동"]
+  sub = ["길 따라"]
 
   [[section.step]]
   id = "a2.1_2_3.543673"
   target_area = "1_2_3" # 갈림길 / The Crossroads
   when = { league_start = true }
-  text = "{@waypoint}거점 ➞ {area}"
+  text = "{@waypoint}➞ {area}"
   refs = { area = "area:1_2_town" }
-  sub = ["길을 따라 이동"]
+  sub = ["길 따라"]
 
   [[section.step]]
   id = "a2.1_2_town.b82901"
   target_area = "1_2_town" # 숲 야영지 / The Forest Encampment
   when = { league_start = true }
-  text = "{@portal}포탈 이용 ➞ {area}"
+  text = "{@portal}➞ {area}"
   refs = { area = "area:1_2_2" }
 
   [[section.step]]
@@ -65,21 +65,21 @@ id = "a2"
   id = "a2.1_2_2a.518c89"
   target_area = "1_2_2a" # 굴 / The Den
   when = { league_start = true }
-  text = "{@kill}{monster:을} 찾아 처치"
+  text = "{@kill}{monster}"
   refs = { monster = "monster:Metadata/Monsters/Beasts/BeastBossWhite" }
 
   [[section.step]]
   id = "a2.1_2_2a.7d1e17"
   target_area = "1_2_2a" # 굴 / The Den
   when = { league_start = true }
-  text = "{@logout}로그아웃 ➞ {area}"
+  text = "{@logout}➞ {area}"
   refs = { area = "area:1_2_town" }
 
   [[section.step]]
   id = "a2.1_2_town.6db622"
   target_area = "1_2_town" # 숲 야영지 / The Forest Encampment
   when = { league_start = true }
-  text = "{@quest}{quest} 완료 보고"
+  text = "{@quest}{quest}"
   refs = { quest = "quest:a2q10" }
   quest = "a2q10"
 
@@ -87,52 +87,52 @@ id = "a2"
   id = "a2.1_2_town.e973ef"
   target_area = "1_2_town" # 숲 야영지 / The Forest Encampment
   when = { league_start = true }
-  text = "{@waypoint}거점 ➞ {area}"
+  text = "{@waypoint}➞ {area}"
   refs = { area = "area:1_2_3" }
 
   [[section.step]]
   id = "a2.1_2_3.c7c5b0"
   target_area = "1_2_3" # 갈림길 / The Crossroads
   when = { league_start = false }
-  text = "{@waypoint}거점 활성화"
+  text = "{@waypoint}거점"
 
   [[section.step]]
   id = "a2.1_2_3.4f5df7"
   target_area = "1_2_3" # 갈림길 / The Crossroads
   text = "{@area_move}➞ {area}"
   refs = { area = "area:1_2_6_1" }
-  sub = ["↖ 방향으로 이동"]
+  sub = ["↖"]
 
   [[section.step]]
   id = "a2.1_2_6_1.cad9d6"
   target_area = "1_2_6_1" # 죄악의 방 1층 / The Chamber of Sins Level 1
   text = "{@area_move}➞ {area}"
   refs = { area = "area:1_2_6_2" }
-  sub = ["{@waypoint}거점과 같은 방향으로 이동"]
+  sub = ["{@waypoint}같은 방향"]
 
   [[section.step]]
   id = "a2.1_2_6_2.38426f"
   target_area = "1_2_6_2" # 죄악의 방 2층 / The Chamber of Sins Level 2
   when = { league_start = true }
-  text = "{@trial}전직 시험 완료"
+  text = "{@trial}전직 시험"
 
   [[section.step]]
   id = "a2.1_2_6_2.0e790e"
   target_area = "1_2_6_2" # 죄악의 방 2층 / The Chamber of Sins Level 2
-  text = "{@kill}{monster:을} 처치, {@quest_item}사악한 젬 획득"
+  text = "{@kill}{monster}, {@quest_item}사악한 젬"
   refs = { monster = "monster:Metadata/Monsters/DemonFourLegged/BossFourLeggedDemon" }
-  sub = ["긴 복도 찾기", "권장 레벨: 14-15"]
+  sub = ["긴 복도", "Lv.14-15"]
 
   [[section.step]]
   id = "a2.1_2_6_2.2ae909"
   target_area = "1_2_6_2" # 죄악의 방 2층 / The Chamber of Sins Level 2
-  text = "{@logout}로그아웃 ➞ {area}"
+  text = "{@logout}➞ {area}"
   refs = { area = "area:1_2_town" }
 
   [[section.step]]
   id = "a2.1_2_town.fb3c56"
   target_area = "1_2_town" # 숲 야영지 / The Forest Encampment
-  text = "{@quest}{quest} 완료 보고"
+  text = "{@quest}{quest}"
   refs = { quest = "quest:a2q6" }
   quest = "a2q6"
   reward_offers = ["a2q6"]
@@ -140,7 +140,7 @@ id = "a2"
   [[section.step]]
   id = "a2.1_2_town.c9b3ce"
   target_area = "1_2_town" # 숲 야영지 / The Forest Encampment
-  text = "{@waypoint}거점 ➞ {area}"
+  text = "{@waypoint}➞ {area}"
   refs = { area = "area:1_2_3" }
 
   [[section.step]]
@@ -148,20 +148,20 @@ id = "a2"
   target_area = "1_2_3" # 갈림길 / The Crossroads
   text = "{@area_move}➞ {area}"
   refs = { area = "area:1_2_15" }
-  sub = ["↘ 방향으로 이동"]
+  sub = ["↘"]
 
   [[section.step]]
   id = "a2.1_2_15.c41499"
   target_area = "1_2_15" # 몰락한 성소 유적 / The Fellshrine Ruins
   text = "{@area_move}➞ {area}"
   refs = { area = "area:1_2_5_1" }
-  sub = ["길을 따라 이동"]
+  sub = ["길 따라"]
 
   [[section.step]]
   id = "a2.1_2_5_1.38426f"
   target_area = "1_2_5_1" # 지하실 1층 / The Crypt Level 1
   when = { league_start = true }
-  text = "{@trial}전직 시험 완료"
+  text = "{@trial}전직 시험"
 
   [[section.step]]
   id = "a2.1_2_5_1.6b4ecb"
@@ -172,18 +172,18 @@ id = "a2"
   [[section.step]]
   id = "a2.1_2_5_2.ddb1b8"
   target_area = "1_2_5_2" # 지하실 2층 / The Crypt Level 2
-  text = "{@quest_item}제단을 찾아 {@quest_item}황금의 손 획득"
+  text = "{@quest_item}제단 · 황금의 손"
 
   [[section.step]]
   id = "a2.1_2_5_2.2ae909"
   target_area = "1_2_5_2" # 지하실 2층 / The Crypt Level 2
-  text = "{@logout}로그아웃 ➞ {area}"
+  text = "{@logout}➞ {area}"
   refs = { area = "area:1_2_town" }
 
   [[section.step]]
   id = "a2.1_2_town.35b3cf"
   target_area = "1_2_town" # 숲 야영지 / The Forest Encampment
-  text = "{@quest}{quest} 완료 보고"
+  text = "{@quest}{quest}"
   refs = { quest = "quest:a2q5" }
   quest = "a2q5"
 
@@ -192,51 +192,51 @@ id = "a2"
   target_area = "1_2_town" # 숲 야영지 / The Forest Encampment
   text = "{@area_move}➞ {area}"
   refs = { area = "area:1_2_7" }
-  sub = ["↙ 방향으로 이동"]
+  sub = ["↙"]
 
   [[section.step]]
   id = "a2.1_2_7.d89dd0"
   target_area = "1_2_7" # 강변길 / The Riverways
-  text = "{@waypoint}거점 활성화"
-  sub = ["길을 따라 이동"]
+  text = "{@waypoint}거점"
+  sub = ["길 따라"]
 
   [[section.step]]
   id = "a2.1_2_7.f12bc1"
   target_area = "1_2_7" # 강변길 / The Riverways
   text = "{@area_move}➞ {area}"
   refs = { area = "area:1_2_9" }
-  sub = ["길을 따라 이동"]
+  sub = ["길 따라"]
 
   [[section.step]]
   id = "a2.1_2_9.d89dd0"
   target_area = "1_2_9" # 서쪽 숲 / The Western Forest
-  text = "{@waypoint}거점 활성화"
-  sub = ["길을 따라 이동"]
+  text = "{@waypoint}거점"
+  sub = ["길 따라"]
 
   [[section.step]]
   id = "a2.1_2_9.79cea9"
   target_area = "1_2_9" # 서쪽 숲 / The Western Forest
   text = "{@area_move}➞ {area}"
   refs = { area = "area:1_2_10" }
-  sub = ["길을 기준으로 {@waypoint}거점 반대편 탐색"]
+  sub = ["길 건너 {@waypoint}반대편"]
 
   [[section.step]]
   id = "a2.1_2_10.63a82d"
   target_area = "1_2_10" # 거미의 방 / The Weaver's Chambers
-  text = "➞ 거미의 둥지, {@kill}{monster:을} 처치, {@quest_item}말리가로의 가시 획득"
+  text = "➞ 거미의 둥지, {@kill}{monster}, {@quest_item}말리가로의 가시"
   refs = { monster = "monster:Metadata/Monsters/Spiders/SpiderBossWeaver" }
-  sub = ["← 방향으로 이동, 막히면 ↗ 방향으로 이동", "권장 레벨: 16"]
+  sub = ["←, 막히면 ↗", "Lv.16"]
 
   [[section.step]]
   id = "a2.1_2_10.2ae909"
   target_area = "1_2_10" # 거미의 방 / The Weaver's Chambers
-  text = "{@logout}로그아웃 ➞ {area}"
+  text = "{@logout}➞ {area}"
   refs = { area = "area:1_2_town" }
 
   [[section.step]]
   id = "a2.1_2_town.83b6b2"
   target_area = "1_2_town" # 숲 야영지 / The Forest Encampment
-  text = "{@quest}{quest} 완료 보고"
+  text = "{@quest}{quest}"
   refs = { quest = "quest:a2q4" }
   quest = "a2q4"
   reward_offers = ["a2q4"]
@@ -245,7 +245,7 @@ id = "a2"
   id = "a2.1_2_town.9b046f"
   target_area = "1_2_town" # 숲 야영지 / The Forest Encampment
   when = { bandit = ["none"] }
-  text = "{@waypoint}거점 ➞ {area}"
+  text = "{@waypoint}➞ {area}"
   refs = { area = "area:1_2_3" }
 
   [[section.step]]
@@ -254,28 +254,28 @@ id = "a2"
   when = { bandit = ["none"] }
   text = "{@area_move}➞ {area}"
   refs = { area = "area:1_2_4" }
-  sub = ["↗ 방향으로 이동"]
+  sub = ["↗"]
 
   [[section.step]]
   id = "a2.1_2_4.891fb8"
   target_area = "1_2_4" # 부서진 다리 / The Broken Bridge
   when = { bandit = ["none"] }
-  text = "{@kill}{monster:을} 처치, {@quest_item}크레이틴의 목걸이 획득"
+  text = "{@kill}{monster}, {@quest_item}크레이틴의 목걸이"
   refs = { monster = "monster:Metadata/Monsters/BanditLeaderDexInt/BanditLeaderKraityn" }
-  sub = ["길을 따라 이동"]
+  sub = ["길 따라"]
 
   [[section.step]]
   id = "a2.1_2_4.f5fd2e"
   target_area = "1_2_4" # 부서진 다리 / The Broken Bridge
   when = { bandit = ["none"] }
-  text = "{@logout}로그아웃 ➞ {area}"
+  text = "{@logout}➞ {area}"
   refs = { area = "area:1_2_town" }
 
   [[section.step]]
   id = "a2.1_2_town.72ee10"
   target_area = "1_2_town" # 숲 야영지 / The Forest Encampment
   when = { bandit = ["none"] }
-  text = "{@waypoint}거점 ➞ {area}"
+  text = "{@waypoint}➞ {area}"
   refs = { area = "area:1_2_7" }
 
   [[section.step]]
@@ -284,57 +284,57 @@ id = "a2"
   when = { bandit = ["none"] }
   text = "{@area_move}➞ {area}"
   refs = { area = "area:1_2_12" }
-  sub = ["{@waypoint}거점 근처 기둥 2개를 찾아 오솔길을 따라 이동"]
+  sub = ["{@waypoint}기둥 2 · 샛길"]
 
   [[section.step]]
   id = "a2.1_2_12.5e766a"
   target_area = "1_2_12" # 습지대 / The Wetlands
   when = { bandit = ["none"] }
-  text = "{@kill}{monster:을} 찾아 처치, {@quest_item}오크의 목걸이 획득"
+  text = "{@kill}{monster}, {@quest_item}오크의 목걸이"
   refs = { monster = "monster:Metadata/Monsters/BanditLeaderStrDex/BanditLeaderOak" }
 
   [[section.step]]
   id = "a2.1_2_12.8241c2"
   target_area = "1_2_12" # 습지대 / The Wetlands
   when = { bandit = ["none"] }
-  text = "{@waypoint}거점 ➞ {area}"
+  text = "{@waypoint}➞ {area}"
   refs = { area = "area:1_2_9" }
-  sub = ["야영지 입구 반대 방향 탐색"]
+  sub = ["입구 반대편"]
 
   [[section.step]]
   id = "a2.1_2_9.40f74e"
   target_area = "1_2_9" # 서쪽 숲 / The Western Forest
   when = { bandit = ["none"] }
-  text = "{@kill}{monster:을} 처치, {@quest_item}알리라의 목걸이 획득"
+  text = "{@kill}{monster}, {@quest_item}알리라의 목걸이"
   refs = { monster = "monster:Metadata/Monsters/BanditLeaderInt/BanditLeaderAlira" }
-  sub = ["↓ 방향으로 이동하며 길에 붙은 횃불 찾기", "횃불 방향의 오솔길을 따라 이동"]
+  sub = ["↓ 횃불 샛길"]
 
   [[section.step]]
   id = "a2.1_2_9.8f6f4f"
   target_area = "1_2_9" # 서쪽 숲 / The Western Forest
   when = { bandit = ["none"] }
-  text = "{@kill}{monster:을} 처치"
+  text = "{@kill}{monster}"
   refs = { monster = "monster:Metadata/Monsters/Axis/Lieutenant/LieutenantLetter" }
-  sub = ["길을 따라 ↙ 방향으로 이동"]
+  sub = ["길 따라 ↙"]
 
   [[section.step]]
   id = "a2.1_2_9.0526db"
   target_area = "1_2_9" # 서쪽 숲 / The Western Forest
   when = { bandit = ["none"] }
-  text = "{@quest_item}마석의 상징 획득, {@quest_item}마석의 봉인 활성화"
+  text = "{@quest_item}마석 상징 · 봉인"
 
   [[section.step]]
   id = "a2.1_2_9.f5fd2e"
   target_area = "1_2_9" # 서쪽 숲 / The Western Forest
   when = { bandit = ["none"] }
-  text = "{@logout}로그아웃 ➞ {area}"
+  text = "{@logout}➞ {area}"
   refs = { area = "area:1_2_town" }
 
   [[section.step]]
   id = "a2.1_2_town.192e73"
   target_area = "1_2_town" # 숲 야영지 / The Forest Encampment
   when = { bandit = ["none"] }
-  text = "{@quest}{quest} 완료 보고, {@quest_item}정점 획득"
+  text = "{@quest}{quest}, {@quest_item}정점"
   refs = { quest = "quest:a2q7" }
   quest = "a2q7"
 
@@ -342,14 +342,14 @@ id = "a2"
   id = "a2.1_2_town.956756"
   target_area = "1_2_town" # 숲 야영지 / The Forest Encampment
   when = { bandit = ["none"] }
-  text = "{@waypoint}거점 ➞ {area}"
+  text = "{@waypoint}➞ {area}"
   refs = { area = "area:1_1_town" }
 
   [[section.step]]
   id = "a2.1_1_town.8124dc"
   target_area = "1_1_town" # 라이온아이 초소 / Lioneye's Watch
   when = { bandit = ["none"] }
-  text = "{@quest}{quest} 완료 보고"
+  text = "{@quest}{quest}"
   refs = { quest = "quest:a1q9" }
   quest = "a1q9"
 
@@ -357,21 +357,21 @@ id = "a2"
   id = "a2.1_1_town.77b149"
   target_area = "1_1_town" # 라이온아이 초소 / Lioneye's Watch
   when = { bandit = ["none"] }
-  text = "{@waypoint}거점 ➞ {area}"
+  text = "{@waypoint}➞ {area}"
   refs = { area = "area:1_2_12" }
 
   [[section.step]]
   id = "a2.1_2_12.72db9d"
   target_area = "1_2_12" # 습지대 / The Wetlands
   when = { bandit = ["none"] }
-  text = "{@quest_item}나무 뿌리에 독 사용 ➞ {area}"
+  text = "{@quest_item}나무 뿌리 ➞ {area}"
   refs = { area = "area:1_2_11" }
 
   [[section.step]]
   id = "a2.1_2_11.92878d"
   target_area = "1_2_11" # 바알 유적 / The Vaal Ruins
   when = { bandit = ["alira"] }
-  text = "{@waypoint}거점 ➞ {area}"
+  text = "{@waypoint}➞ {area}"
   refs = { area = "area:1_2_3" }
 
   [[section.step]]
@@ -380,28 +380,28 @@ id = "a2"
   when = { bandit = ["alira"] }
   text = "{@area_move}➞ {area}"
   refs = { area = "area:1_2_4" }
-  sub = ["↗ 방향으로 이동"]
+  sub = ["↗"]
 
   [[section.step]]
   id = "a2.1_2_4.0cddce"
   target_area = "1_2_4" # 부서진 다리 / The Broken Bridge
   when = { bandit = ["alira"] }
-  text = "{@kill}{monster:을} 처치, {@quest_item}크레이틴의 목걸이 획득"
+  text = "{@kill}{monster}, {@quest_item}크레이틴의 목걸이"
   refs = { monster = "monster:Metadata/Monsters/BanditLeaderDexInt/BanditLeaderKraityn" }
-  sub = ["길을 따라 이동"]
+  sub = ["길 따라"]
 
   [[section.step]]
   id = "a2.1_2_4.bd761c"
   target_area = "1_2_4" # 부서진 다리 / The Broken Bridge
   when = { bandit = ["alira"] }
-  text = "{@logout}로그아웃 ➞ {area}"
+  text = "{@logout}➞ {area}"
   refs = { area = "area:1_2_town" }
 
   [[section.step]]
   id = "a2.1_2_town.e113a2"
   target_area = "1_2_town" # 숲 야영지 / The Forest Encampment
   when = { bandit = ["alira"] }
-  text = "{@waypoint}거점 ➞ {area}"
+  text = "{@waypoint}➞ {area}"
   refs = { area = "area:1_2_7" }
 
   [[section.step]]
@@ -410,64 +410,64 @@ id = "a2"
   when = { bandit = ["alira"] }
   text = "{@area_move}➞ {area}"
   refs = { area = "area:1_2_12" }
-  sub = ["{@waypoint}거점 근처 기둥 2개를 찾아 오솔길을 따라 이동"]
+  sub = ["{@waypoint}기둥 2 · 샛길"]
 
   [[section.step]]
   id = "a2.1_2_12.3f0371"
   target_area = "1_2_12" # 습지대 / The Wetlands
   when = { bandit = ["alira"] }
-  text = "{@kill}{monster:을} 찾아 처치, {@quest_item}오크의 목걸이 획득"
+  text = "{@kill}{monster}, {@quest_item}오크의 목걸이"
   refs = { monster = "monster:Metadata/Monsters/BanditLeaderStrDex/BanditLeaderOak" }
 
   [[section.step]]
   id = "a2.1_2_12.6ca2b5"
   target_area = "1_2_12" # 습지대 / The Wetlands
   when = { bandit = ["alira"] }
-  text = "{@waypoint}거점 ➞ {area}"
+  text = "{@waypoint}➞ {area}"
   refs = { area = "area:1_2_9" }
-  sub = ["야영지 입구 반대 방향 탐색"]
+  sub = ["입구 반대편"]
 
   [[section.step]]
   id = "a2.1_2_9.46fb56"
   target_area = "1_2_9" # 서쪽 숲 / The Western Forest
   when = { bandit = ["alira"] }
-  text = "{@kill}{monster:을} 돕고 {@quest_item}정점 획득"
+  text = "{monster} 돕기, {@quest_item}정점"
   refs = { monster = "monster:Metadata/Monsters/BanditLeaderInt/BanditLeaderAlira" }
-  sub = ["↓ 방향으로 이동하며 길에 붙은 횃불 찾기", "횃불 방향의 오솔길을 따라 이동"]
+  sub = ["↓ 횃불 샛길"]
 
   [[section.step]]
   id = "a2.1_2_9.bcbbbb"
   target_area = "1_2_9" # 서쪽 숲 / The Western Forest
   when = { bandit = ["alira"] }
-  text = "{@kill}{monster:을} 처치"
+  text = "{@kill}{monster}"
   refs = { monster = "monster:Metadata/Monsters/Axis/Lieutenant/LieutenantLetter" }
-  sub = ["길을 따라 ↙ 방향으로 이동"]
+  sub = ["길 따라 ↙"]
 
   [[section.step]]
   id = "a2.1_2_9.02914a"
   target_area = "1_2_9" # 서쪽 숲 / The Western Forest
   when = { bandit = ["alira"] }
-  text = "{@quest_item}마석의 상징 획득, {@quest_item}마석의 봉인 활성화"
+  text = "{@quest_item}마석 상징 · 봉인"
 
   [[section.step]]
   id = "a2.1_2_9.bd761c"
   target_area = "1_2_9" # 서쪽 숲 / The Western Forest
   when = { bandit = ["alira"] }
-  text = "{@logout}로그아웃 ➞ {area}"
+  text = "{@logout}➞ {area}"
   refs = { area = "area:1_2_town" }
 
   [[section.step]]
   id = "a2.1_2_town.c9eabd"
   target_area = "1_2_town" # 숲 야영지 / The Forest Encampment
   when = { bandit = ["alira"] }
-  text = "{@waypoint}거점 ➞ {area}"
+  text = "{@waypoint}➞ {area}"
   refs = { area = "area:1_1_town" }
 
   [[section.step]]
   id = "a2.1_1_town.a4f8ee"
   target_area = "1_1_town" # 라이온아이 초소 / Lioneye's Watch
   when = { bandit = ["alira"] }
-  text = "{@quest}{quest} 완료 보고"
+  text = "{@quest}{quest}"
   refs = { quest = "quest:a1q9" }
   quest = "a1q9"
 
@@ -475,21 +475,21 @@ id = "a2"
   id = "a2.1_1_town.fa2396"
   target_area = "1_1_town" # 라이온아이 초소 / Lioneye's Watch
   when = { bandit = ["alira"] }
-  text = "{@waypoint}거점 ➞ {area}"
+  text = "{@waypoint}➞ {area}"
   refs = { area = "area:1_2_12" }
 
   [[section.step]]
   id = "a2.1_2_12.6bd1a2"
   target_area = "1_2_12" # 습지대 / The Wetlands
   when = { bandit = ["alira"] }
-  text = "{@quest_item}나무 뿌리에 독 사용 ➞ {area}"
+  text = "{@quest_item}나무 뿌리 ➞ {area}"
   refs = { area = "area:1_2_11" }
 
   [[section.step]]
   id = "a2.1_2_11.4ae03d"
   target_area = "1_2_11" # 바알 유적 / The Vaal Ruins
   when = { bandit = ["kraityn"] }
-  text = "{@waypoint}거점 ➞ {area}"
+  text = "{@waypoint}➞ {area}"
   refs = { area = "area:1_2_7" }
 
   [[section.step]]
@@ -498,64 +498,64 @@ id = "a2"
   when = { bandit = ["kraityn"] }
   text = "{@area_move}➞ {area}"
   refs = { area = "area:1_2_12" }
-  sub = ["{@waypoint}거점 근처 기둥 2개를 찾아 오솔길을 따라 이동"]
+  sub = ["{@waypoint}기둥 2 · 샛길"]
 
   [[section.step]]
   id = "a2.1_2_12.1232da"
   target_area = "1_2_12" # 습지대 / The Wetlands
   when = { bandit = ["kraityn"] }
-  text = "{@kill}{monster:을} 찾아 처치, {@quest_item}오크의 목걸이 획득"
+  text = "{@kill}{monster}, {@quest_item}오크의 목걸이"
   refs = { monster = "monster:Metadata/Monsters/BanditLeaderStrDex/BanditLeaderOak" }
 
   [[section.step]]
   id = "a2.1_2_12.e74197"
   target_area = "1_2_12" # 습지대 / The Wetlands
   when = { bandit = ["kraityn"] }
-  text = "{@waypoint}거점 ➞ {area}"
+  text = "{@waypoint}➞ {area}"
   refs = { area = "area:1_2_9" }
-  sub = ["야영지 입구 반대 방향 탐색"]
+  sub = ["입구 반대편"]
 
   [[section.step]]
   id = "a2.1_2_9.a14a53"
   target_area = "1_2_9" # 서쪽 숲 / The Western Forest
   when = { bandit = ["kraityn"] }
-  text = "{@kill}{monster:을} 처치, {@quest_item}알리라의 목걸이 획득"
+  text = "{@kill}{monster}, {@quest_item}알리라의 목걸이"
   refs = { monster = "monster:Metadata/Monsters/BanditLeaderInt/BanditLeaderAlira" }
-  sub = ["↓ 방향으로 이동하며 길에 붙은 횃불 찾기", "횃불 방향의 오솔길을 따라 이동"]
+  sub = ["↓ 횃불 샛길"]
 
   [[section.step]]
   id = "a2.1_2_9.979ec0"
   target_area = "1_2_9" # 서쪽 숲 / The Western Forest
   when = { bandit = ["kraityn"] }
-  text = "{@kill}{monster:을} 처치"
+  text = "{@kill}{monster}"
   refs = { monster = "monster:Metadata/Monsters/Axis/Lieutenant/LieutenantLetter" }
-  sub = ["길을 따라 ↙ 방향으로 이동"]
+  sub = ["길 따라 ↙"]
 
   [[section.step]]
   id = "a2.1_2_9.73bc29"
   target_area = "1_2_9" # 서쪽 숲 / The Western Forest
   when = { bandit = ["kraityn"] }
-  text = "{@quest_item}마석의 상징 획득, {@quest_item}마석의 봉인 활성화"
+  text = "{@quest_item}마석 상징 · 봉인"
 
   [[section.step]]
   id = "a2.1_2_9.abc7b6"
   target_area = "1_2_9" # 서쪽 숲 / The Western Forest
   when = { bandit = ["kraityn"] }
-  text = "{@logout}로그아웃 ➞ {area}"
+  text = "{@logout}➞ {area}"
   refs = { area = "area:1_2_town" }
 
   [[section.step]]
   id = "a2.1_2_town.bf74d8"
   target_area = "1_2_town" # 숲 야영지 / The Forest Encampment
   when = { bandit = ["kraityn"] }
-  text = "{@waypoint}거점 ➞ {area}"
+  text = "{@waypoint}➞ {area}"
   refs = { area = "area:1_1_town" }
 
   [[section.step]]
   id = "a2.1_1_town.5c476f"
   target_area = "1_1_town" # 라이온아이 초소 / Lioneye's Watch
   when = { bandit = ["kraityn"] }
-  text = "{@quest}{quest} 완료 보고"
+  text = "{@quest}{quest}"
   refs = { quest = "quest:a1q9" }
   quest = "a1q9"
 
@@ -563,7 +563,7 @@ id = "a2"
   id = "a2.1_1_town.c7e34b"
   target_area = "1_1_town" # 라이온아이 초소 / Lioneye's Watch
   when = { bandit = ["kraityn"] }
-  text = "{@waypoint}거점 ➞ {area}"
+  text = "{@waypoint}➞ {area}"
   refs = { area = "area:1_2_3" }
 
   [[section.step]]
@@ -572,42 +572,42 @@ id = "a2"
   when = { bandit = ["kraityn"] }
   text = "{@area_move}➞ {area}"
   refs = { area = "area:1_2_4" }
-  sub = ["↗ 방향으로 이동"]
+  sub = ["↗"]
 
   [[section.step]]
   id = "a2.1_2_4.269985"
   target_area = "1_2_4" # 부서진 다리 / The Broken Bridge
   when = { bandit = ["kraityn"] }
-  text = "{@kill}{monster:을} 돕고 {@quest_item}정점 획득"
+  text = "{monster} 돕기, {@quest_item}정점"
   refs = { monster = "monster:Metadata/Monsters/BanditLeaderDexInt/BanditLeaderKraityn" }
-  sub = ["길을 따라 이동"]
+  sub = ["길 따라"]
 
   [[section.step]]
   id = "a2.1_2_4.462bd4"
   target_area = "1_2_4" # 부서진 다리 / The Broken Bridge
   when = { bandit = ["kraityn"] }
-  text = "{@logout}로그아웃 ➞ {area}"
+  text = "{@logout}➞ {area}"
   refs = { area = "area:1_1_town" }
 
   [[section.step]]
   id = "a2.1_1_town.61e147"
   target_area = "1_1_town" # 라이온아이 초소 / Lioneye's Watch
   when = { bandit = ["kraityn"] }
-  text = "{@waypoint}거점 ➞ {area}"
+  text = "{@waypoint}➞ {area}"
   refs = { area = "area:1_2_12" }
 
   [[section.step]]
   id = "a2.1_2_12.70bd6a"
   target_area = "1_2_12" # 습지대 / The Wetlands
   when = { bandit = ["kraityn"] }
-  text = "{@quest_item}나무 뿌리에 독 사용 ➞ {area}"
+  text = "{@quest_item}나무 뿌리 ➞ {area}"
   refs = { area = "area:1_2_11" }
 
   [[section.step]]
   id = "a2.1_2_11.13829f"
   target_area = "1_2_11" # 바알 유적 / The Vaal Ruins
   when = { bandit = ["oak"] }
-  text = "{@waypoint}거점 ➞ {area}"
+  text = "{@waypoint}➞ {area}"
   refs = { area = "area:1_2_3" }
 
   [[section.step]]
@@ -616,71 +616,71 @@ id = "a2"
   when = { bandit = ["oak"] }
   text = "{@area_move}➞ {area}"
   refs = { area = "area:1_2_4" }
-  sub = ["↗ 방향으로 이동"]
+  sub = ["↗"]
 
   [[section.step]]
   id = "a2.1_2_4.156ad1"
   target_area = "1_2_4" # 부서진 다리 / The Broken Bridge
   when = { bandit = ["oak"] }
-  text = "{@kill}{monster:을} 처치, {@quest_item}크레이틴의 목걸이 획득"
+  text = "{@kill}{monster}, {@quest_item}크레이틴의 목걸이"
   refs = { monster = "monster:Metadata/Monsters/BanditLeaderDexInt/BanditLeaderKraityn" }
-  sub = ["길을 따라 이동"]
+  sub = ["길 따라"]
 
   [[section.step]]
   id = "a2.1_2_4.6ba8ce"
   target_area = "1_2_4" # 부서진 다리 / The Broken Bridge
   when = { bandit = ["oak"] }
-  text = "{@logout}로그아웃 ➞ {area}"
+  text = "{@logout}➞ {area}"
   refs = { area = "area:1_2_town" }
 
   [[section.step]]
   id = "a2.1_2_town.4dc2d9"
   target_area = "1_2_town" # 숲 야영지 / The Forest Encampment
   when = { bandit = ["oak"] }
-  text = "{@waypoint}거점 ➞ {area}"
+  text = "{@waypoint}➞ {area}"
   refs = { area = "area:1_2_9" }
 
   [[section.step]]
   id = "a2.1_2_9.67cd51"
   target_area = "1_2_9" # 서쪽 숲 / The Western Forest
   when = { bandit = ["oak"] }
-  text = "{@kill}{monster:을} 처치, {@quest_item}알리라의 목걸이 획득"
+  text = "{@kill}{monster}, {@quest_item}알리라의 목걸이"
   refs = { monster = "monster:Metadata/Monsters/BanditLeaderInt/BanditLeaderAlira" }
-  sub = ["↓ 방향으로 이동하며 길에 붙은 횃불 찾기", "횃불 방향의 오솔길을 따라 이동"]
+  sub = ["↓ 횃불 샛길"]
 
   [[section.step]]
   id = "a2.1_2_9.d0a5b1"
   target_area = "1_2_9" # 서쪽 숲 / The Western Forest
   when = { bandit = ["oak"] }
-  text = "{@kill}{monster:을} 처치"
+  text = "{@kill}{monster}"
   refs = { monster = "monster:Metadata/Monsters/Axis/Lieutenant/LieutenantLetter" }
-  sub = ["길을 따라 ↙ 방향으로 이동"]
+  sub = ["길 따라 ↙"]
 
   [[section.step]]
   id = "a2.1_2_9.e0ff46"
   target_area = "1_2_9" # 서쪽 숲 / The Western Forest
   when = { bandit = ["oak"] }
-  text = "{@quest_item}마석의 상징 획득, {@quest_item}마석의 봉인 활성화"
+  text = "{@quest_item}마석 상징 · 봉인"
 
   [[section.step]]
   id = "a2.1_2_9.6ba8ce"
   target_area = "1_2_9" # 서쪽 숲 / The Western Forest
   when = { bandit = ["oak"] }
-  text = "{@logout}로그아웃 ➞ {area}"
+  text = "{@logout}➞ {area}"
   refs = { area = "area:1_2_town" }
 
   [[section.step]]
   id = "a2.1_2_town.b15db9"
   target_area = "1_2_town" # 숲 야영지 / The Forest Encampment
   when = { bandit = ["oak"] }
-  text = "{@waypoint}거점 ➞ {area}"
+  text = "{@waypoint}➞ {area}"
   refs = { area = "area:1_1_town" }
 
   [[section.step]]
   id = "a2.1_1_town.717b9f"
   target_area = "1_1_town" # 라이온아이 초소 / Lioneye's Watch
   when = { bandit = ["oak"] }
-  text = "{@quest}{quest} 완료 보고"
+  text = "{@quest}{quest}"
   refs = { quest = "quest:a1q9" }
   quest = "a1q9"
 
@@ -688,7 +688,7 @@ id = "a2"
   id = "a2.1_1_town.9f4416"
   target_area = "1_1_town" # 라이온아이 초소 / Lioneye's Watch
   when = { bandit = ["oak"] }
-  text = "{@waypoint}거점 ➞ {area}"
+  text = "{@waypoint}➞ {area}"
   refs = { area = "area:1_2_7" }
 
   [[section.step]]
@@ -697,29 +697,29 @@ id = "a2"
   when = { bandit = ["oak"] }
   text = "{@area_move}➞ {area}"
   refs = { area = "area:1_2_12" }
-  sub = ["{@waypoint}거점 근처 기둥 2개를 찾아 오솔길을 따라 이동"]
+  sub = ["{@waypoint}기둥 2 · 샛길"]
 
   [[section.step]]
   id = "a2.1_2_12.6f83d1"
   target_area = "1_2_12" # 습지대 / The Wetlands
   when = { bandit = ["oak"] }
-  text = "{@kill}{monster:을} 찾아 돕고 {@quest_item}정점 획득"
+  text = "{monster} 돕기, {@quest_item}정점"
   refs = { monster = "monster:Metadata/Monsters/BanditLeaderStrDex/BanditLeaderOak" }
 
   [[section.step]]
   id = "a2.1_2_12.8d2f3f"
   target_area = "1_2_12" # 습지대 / The Wetlands
   when = { bandit = ["oak"] }
-  text = "{@quest_item}나무 뿌리에 독 사용 ➞ {area}"
+  text = "{@quest_item}나무 뿌리 ➞ {area}"
   refs = { area = "area:1_2_11" }
-  sub = ["야영지 입구 반대 방향 탐색"]
+  sub = ["입구 반대편"]
 
   [[section.step]]
   id = "a2.1_2_11.f436b4"
   target_area = "1_2_11" # 바알 유적 / The Vaal Ruins
   text = "{@area_move}➞ {area}"
   refs = { area = "area:1_2_8" }
-  sub = ["S자 또는 L자 경로가 출구로 연결"]
+  sub = ["S/L자 경로"]
 
   [[section.step]]
   id = "a2.1_2_8.32f465"
@@ -730,7 +730,7 @@ id = "a2"
   [[section.step]]
   id = "a2.1_2_14_2.f5869b"
   target_area = "1_2_14_2" # 암굴 / The Caverns
-  text = "{@crafting}조합법 획득: 바알 스킬 피해 - 1단계"
+  text = "{@crafting}바알 스킬 피해 1"
 
   [[section.step]]
   id = "a2.1_2_14_2.2293fe"
@@ -741,10 +741,10 @@ id = "a2"
   [[section.step]]
   id = "a2.1_2_14_3.59a827"
   target_area = "1_2_14_3" # 고대 피라미드 / The Ancient Pyramid
-  text = "➞ 피라미드 최상층, {@kill}바알 신령 처치"
-  sub = ["첫 층 출구는 나머지 모서리 3곳 중 한 곳", "이후 층 출구는 입구에서 대각선 건너편", "권장 레벨: 20-22"]
+  text = "➞ 최상층, {@kill}바알 신령"
+  sub = ["1층 모서리 · 이후 대각선", "Lv.20-22"]
 
   [[section.step]]
   id = "a2.1_2_14_3.42eca6"
   target_area = "1_2_14_3" # 고대 피라미드 / The Ancient Pyramid
-  text = "{@crafting}조합법 획득: 주문 피해 - 1단계"
+  text = "{@crafting}주문 피해 1"

@@ -48,11 +48,7 @@ impl Render for GuidePanel {
             model.session.patch_state(),
             PatchState::DifferentMinor { .. }
         ) {
-            body = body.child(
-                div()
-                    .text_color(theme::WARNING)
-                    .child("다른 리그의 데이터 팩입니다. 이름과 가이드가 틀릴 수 있습니다."),
-            );
+            body = body.child(div().text_color(theme::WARNING).child("다른 리그 팩"));
         }
         for line in step.lines {
             let rich_line = |spans| theme::rich_line(spans, line.skipped, icons, theme, scale);
@@ -64,7 +60,7 @@ impl Render for GuidePanel {
             body = body.child(
                 div()
                     .text_color(theme::MUTED_TEXT)
-                    .child(format!("권장 레벨: {level}")),
+                    .child(format!("Lv.{level}")),
             );
         }
         let view = cx.weak_entity();

@@ -130,7 +130,7 @@ impl PendingSettings {
         if !exists {
             self.errors.push(FieldError {
                 key: Some(key),
-                message: "경로가 없습니다".into(),
+                message: "경로 없음".into(),
                 warning: true,
             });
         }
@@ -149,7 +149,7 @@ impl PendingSettings {
         self.errors
             .extend(self.invalid_numbers.iter().map(|&key| FieldError {
                 key: Some(key),
-                message: "숫자를 입력해 주세요".into(),
+                message: "숫자 입력".into(),
                 warning: false,
             }));
     }

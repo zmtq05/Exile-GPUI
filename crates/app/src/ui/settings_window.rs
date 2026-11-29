@@ -58,9 +58,7 @@ impl ApplyResult {
     fn error_message(&self) -> Option<&str> {
         match self {
             Self::SaveFailed(error) => Some(error),
-            Self::RestartFailed => {
-                Some("저장했지만 다시 시작하지 못했습니다. 앱을 직접 다시 켜 주세요")
-            }
+            Self::RestartFailed => Some("저장됨 · 직접 재시작 필요"),
             Self::RestartStarted(_) => None,
         }
     }
@@ -722,7 +720,7 @@ impl SettingsWindow {
                 })
         };
         let fonts = if self.filtered_fonts.is_empty() {
-            label("일치하는 글꼴 없음")
+            label("일치 없음")
                 .debug_selector(|| "settings-font-empty".into())
                 .into_any_element()
         } else {
@@ -831,10 +829,7 @@ impl SettingsWindow {
                     ),
             )
             .when(self.font_error, |section| {
-                section.child(error_line(
-                    "설치되지 않은 글꼴".into(),
-                    "settings-font-error",
-                ))
+                section.child(error_line("미설치 글꼴".into(), "settings-font-error"))
             })
             .child(
                 div()
@@ -847,7 +842,7 @@ impl SettingsWindow {
                     .border_color(theme::BUTTON_BORDER)
                     .child(fonts),
             )
-            .child(label("글자 크기"))
+            .child(label("크기"))
             .child(
                 div()
                     .flex()
@@ -874,7 +869,7 @@ impl SettingsWindow {
                         Self::step_size,
                     )),
             )
-            .child(label("가이드 자동 숨김"))
+            .child(label("자동 숨김"))
             .child(
                 div()
                     .flex()
@@ -883,9 +878,9 @@ impl SettingsWindow {
                     .gap(gap)
                     .child(
                         if fade_enabled {
-                            theme::settings_button("켜짐", ButtonKind::Primary, theme, scale)
+                            theme::settings_button("켬", ButtonKind::Primary, theme, scale)
                         } else {
-                            theme::settings_button("꺼짐", ButtonKind::Normal, theme, scale)
+                            theme::settings_button("끔", ButtonKind::Normal, theme, scale)
                         }
                         .debug_selector(|| "settings-guide-fade".into())
                         .id("settings-guide-fade")
@@ -1162,7 +1157,7 @@ mod apply_lifetime_tests {
                         assert!(
                             view.apply_save_error()
                                 .unwrap()
-                                .contains("다시 시작하지 못했습니다")
+                                .contains("직접 재시작 필요")
                         );
                     })
                     .unwrap();

@@ -367,64 +367,49 @@ impl Render for CharacterSettings {
             .gap(theme.px(3., scale))
             .child(
                 row(theme, scale)
-                    .child(import_button("클립보드 → 새 슬롯", ImportTarget::New, true))
-                    .child(import_button(
-                        "클립보드 → 현재 슬롯",
-                        ImportTarget::Current,
-                        writable,
-                    ))
+                    .child(import_button("PoB → 새 슬롯", ImportTarget::New, true))
+                    .child(import_button("PoB → 현재", ImportTarget::Current, writable))
                     .child(
-                        theme::settings_button(
-                            "진척도 초기화",
-                            button_kind(writable),
-                            theme,
-                            scale,
-                        )
-                        .max_w_full()
-                        .h_auto()
-                        .min_h(theme.px(theme::BUTTON_HEIGHT, scale))
-                        .id("reset-progress")
-                        .debug_selector(|| "character-reset-progress".into())
-                        .when(writable, |item| {
-                            item.on_click(cx.listener(move |view, _, _, cx| {
-                                if view.model.read(cx).session.view_generation() == generation {
-                                    view.draft = None;
-                                    view.confirm_reset = !view.confirm_reset;
-                                    cx.notify();
-                                }
-                            }))
-                        }),
+                        theme::settings_button("초기화", button_kind(writable), theme, scale)
+                            .max_w_full()
+                            .h_auto()
+                            .min_h(theme.px(theme::BUTTON_HEIGHT, scale))
+                            .id("reset-progress")
+                            .debug_selector(|| "character-reset-progress".into())
+                            .when(writable, |item| {
+                                item.on_click(cx.listener(move |view, _, _, cx| {
+                                    if view.model.read(cx).session.view_generation() == generation {
+                                        view.draft = None;
+                                        view.confirm_reset = !view.confirm_reset;
+                                        cx.notify();
+                                    }
+                                }))
+                            }),
                     ),
             )
             .when(self.confirm_reset && writable, |left| {
-                left.child("현재 슬롯의 진행 위치·젬 획득함·트리 단계·캐릭터명을 초기화합니다")
-                    .child(
-                        row(theme, scale)
-                            .child(
-                                Self::action(
-                                    theme::settings_button(
-                                        "초기화",
-                                        ButtonKind::Primary,
-                                        theme,
-                                        scale,
-                                    ),
-                                    CharacterEvent::ResetProgress,
-                                    generation,
-                                    writable,
-                                    cx,
-                                )
-                                .debug_selector(|| "character-reset-confirm".into()),
+                left.child("진행·젬·트리·이름 초기화?").child(
+                    row(theme, scale)
+                        .child(
+                            Self::action(
+                                theme::settings_button("초기화", ButtonKind::Primary, theme, scale),
+                                CharacterEvent::ResetProgress,
+                                generation,
+                                writable,
+                                cx,
                             )
-                            .child(
-                                theme::settings_button("취소", ButtonKind::Normal, theme, scale)
-                                    .id("cancel-reset-progress")
-                                    .debug_selector(|| "character-reset-cancel".into())
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.confirm_reset = false;
-                                        cx.notify();
-                                    })),
-                            ),
-                    )
+                            .debug_selector(|| "character-reset-confirm".into()),
+                        )
+                        .child(
+                            theme::settings_button("취소", ButtonKind::Normal, theme, scale)
+                                .id("cancel-reset-progress")
+                                .debug_selector(|| "character-reset-cancel".into())
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.confirm_reset = false;
+                                    cx.notify();
+                                })),
+                        ),
+                )
             })
             .children(
                 self.error
@@ -439,7 +424,7 @@ impl Render for CharacterSettings {
                 left.child(
                     div()
                         .text_color(theme::MUTED_TEXT)
-                        .child("삭제하려면 0.5초 길게 누르세요"),
+                        .child("0.5초 길게 누르기"),
                 )
             })
             .child(
@@ -493,7 +478,7 @@ impl Render for CharacterSettings {
                     )),
             );
         if self.draft.is_some() && draft != state.conditions {
-            left = left.child("진행 위치가 처음으로 돌아갑니다").child(
+            left = left.child("진행 초기화됨").child(
                 row(theme, scale)
                     .child(Self::action(
                         theme::settings_button("적용", ButtonKind::Primary, theme, scale),
@@ -631,7 +616,7 @@ impl Render for CharacterSettings {
                                 .flex_shrink_0()
                                 .text_color(theme::MUTED_TEXT)
                                 .debug_selector(|| "character-gems-unacquired-empty".into())
-                                .child("미획득 젬이 없습니다"),
+                                .child("없음"),
                         )
                     })
                     .children(std::iter::from_fn(|| {
@@ -739,7 +724,7 @@ fn gem_row(
             Source::Quest => (
                 Some(Icon::Quest),
                 Some(format!(
-                    "{}막 {} · 보상",
+                    "{}막 {} 보상",
                     c.act,
                     names
                         .quests
@@ -750,7 +735,7 @@ fn gem_row(
             Source::Vendor => (
                 Some(Icon::Buy),
                 Some(format!(
-                    "{}막 {} 판매",
+                    "{}막 {}",
                     c.act,
                     names
                         .npcs
@@ -766,8 +751,8 @@ fn gem_row(
     }
     let source = source.or_else(|| match gem.availability {
         Availability::Yes => None,
-        Availability::No => Some("해당 직업 획득 불가".into()),
-        Availability::Unknown => Some("획득처 미상".into()),
+        Availability::No => Some("획득 불가".into()),
+        Availability::Unknown => Some("미상".into()),
     });
     header = header
         .child(
@@ -804,9 +789,9 @@ fn gem_row(
                 .filter(|(_, yes)| *yes)
                 .map(|(i, _)| choose(format!("{i}막"), Some(GemChoice::Act(i as u8)))),
         )
-        .child(choose("건너뛰기".into(), Some(GemChoice::Skip)))
+        .child(choose("제외".into(), Some(GemChoice::Skip)))
         .child(CharacterSettings::action(
-            checkbox("획득함", gem.acquired, theme, scale)
+            checkbox("획득", gem.acquired, theme, scale)
                 .when(writable, |item| theme::settings_hover(item, false)),
             CharacterEvent::Acquired(gem.gem.clone(), !gem.acquired),
             generation,

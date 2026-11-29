@@ -15,9 +15,9 @@ id = "a5"
   [[section.step]]
   id = "a5.1_5_1.bc287e"
   target_area = "1_5_1" # 노예 감호소 / The Slave Pens
-  text = "{@kill}{monster:을} 찾아 처치"
+  text = "{@kill}{monster}"
   refs = { monster = "monster:Metadata/Monsters/TemplarSlaveDriver/TemplarSlaveDriverBoss" }
-  sub = ["목매달린 카루이를 찾을 때까지 ↓ 방향으로 이동", "시계 방향으로 돌아 ← 방향으로 이동"]
+  sub = ["↓ 목매달린 카루이 · 시계방향 ←"]
 
   [[section.step]]
   id = "a5.1_5_1.9285e1"
@@ -28,7 +28,7 @@ id = "a5"
   [[section.step]]
   id = "a5.1_5_town.90dea2"
   target_area = "1_5_town" # 감시탑 / Overseer's Tower
-  text = "{@quest}{quest} 완료 보고"
+  text = "{@quest}{quest}"
   refs = { quest = "quest:a5q1b" }
   quest = "a5q1b"
 
@@ -41,15 +41,15 @@ id = "a5"
   [[section.step]]
   id = "a5.1_5_2.87a681"
   target_area = "1_5_2" # 관리 구역 / The Control Blocks
-  text = "{@quest_item}타락 감지기를 찾아 획득"
-  sub = ["최대한 ← 방향으로 이동"]
+  text = "{@quest_item}타락 감지기"
+  sub = ["끝까지 ←"]
 
   [[section.step]]
   id = "a5.1_5_2.050319"
   target_area = "1_5_2" # 관리 구역 / The Control Blocks
-  text = "{@kill}{monster:을} 찾아 처치, {@quest_item}열의의 눈 획득"
+  text = "{@kill}{monster}, {@quest_item}열의의 눈"
   refs = { monster = "monster:Metadata/Monsters/BlackguardInquisitor/Bloodwing" }
-  sub = ["{@quest_item}타락 감지기에서 ↗ 방향으로 이동"]
+  sub = ["{@quest_item}감지기에서 ↗"]
 
   [[section.step]]
   id = "a5.1_5_2.deaa90"
@@ -62,58 +62,58 @@ id = "a5"
   target_area = "1_5_3" # 오리아스 광장 / Oriath Square
   text = "{@area_move}➞ {area}"
   refs = { area = "area:1_5_4" }
-  sub = ["↗ 방향으로 이동"]
+  sub = ["↗"]
 
   [[section.step]]
   id = "a5.1_5_4.065d0e"
   target_area = "1_5_4" # 템플러의 법정 / The Templar Courts
   text = "{@area_move}➞ {area}"
   refs = { area = "area:1_5_5" }
-  sub = ["시계 방향으로 돌아 이동", "레벨 올리기: 40-42"]
+  sub = ["시계방향", "Lv.40-42"]
 
   [[section.step]]
   id = "a5.1_5_5.b716c6"
   target_area = "1_5_5" # 결백의 방 / The Chamber of Innocence
-  text = "{@crafting}조합법 획득: 이동 속도 및 전력 공격 - 2단계"
+  text = "{@crafting}이속·전력 2"
 
   [[section.step]]
   id = "a5.1_5_5.ffa04f"
   target_area = "1_5_5" # 결백의 방 / The Chamber of Innocence
-  text = "➞ 순결의 지성소, {@kill}{monster:을} 처치"
+  text = "➞ 순결의 지성소, {@kill}{monster}"
   refs = { monster = "monster:Metadata/Monsters/AvariusCasticus/AvariusCasticus" }
-  sub = ["↖ 방향으로 이동, 반시계 방향 나선 경로"]
+  sub = ["↖ 반시계 나선"]
 
   [[section.step]]
   id = "a5.1_5_5.902c58"
   target_area = "1_5_5" # 결백의 방 / The Chamber of Innocence
-  text = "{@logout}로그아웃 ➞ {area}"
+  text = "{@logout}➞ {area}"
   refs = { area = "area:1_5_town" }
 
   [[section.step]]
   id = "a5.1_5_town.f89260"
   target_area = "1_5_town" # 감시탑 / Overseer's Tower
-  text = "{@quest}{quest} 완료 보고"
+  text = "{@quest}{quest}"
   refs = { quest = "quest:a5q2" }
   quest = "a5q2"
 
   [[section.step]]
   id = "a5.1_5_town.e8ba74"
   target_area = "1_5_town" # 감시탑 / Overseer's Tower
-  text = "{@quest}{quest} 완료 보고"
+  text = "{@quest}{quest}"
   refs = { quest = "quest:a5q3" }
   quest = "a5q3"
 
   [[section.step]]
   id = "a5.1_5_town.692620"
   target_area = "1_5_town" # 감시탑 / Overseer's Tower
-  text = "{@quest}{quest} 완료 보고"
+  text = "{@quest}{quest}"
   refs = { quest = "quest:a5q4" }
   quest = "a5q4"
 
   [[section.step]]
   id = "a5.1_5_town.986e28"
   target_area = "1_5_town" # 감시탑 / Overseer's Tower
-  text = "{@waypoint}거점 ➞ {area}"
+  text = "{@waypoint}➞ {area}"
   refs = { area = "area:1_5_5" }
 
   [[section.step]]
@@ -127,13 +127,13 @@ id = "a5"
   target_area = "1_5_4b" # 타오르는 법정 / The Torched Courts
   text = "{@area_move}➞ {area}"
   refs = { area = "area:1_5_3b" }
-  sub = ["반시계 방향으로 돌아 이동"]
+  sub = ["반시계방향"]
 
   [[section.step]]
   id = "a5.1_5_3b.e6bd93"
   target_area = "1_5_3b" # 멸망한 광장 / The Ruined Square
-  text = "{@waypoint}거점 활성화"
-  sub = ["↖ 방향으로 이동"]
+  text = "{@waypoint}거점"
+  sub = ["↖"]
 
   [[section.step]]
   id = "a5.1_5_3b.6746c5"
@@ -144,23 +144,23 @@ id = "a5"
   [[section.step]]
   id = "a5.1_5_6.ca1f75"
   target_area = "1_5_6" # 납골당 / The Ossuary
-  text = "{@quest_item}정화의 징표를 찾아 획득"
+  text = "{@quest_item}정화의 징표"
 
   [[section.step]]
   id = "a5.1_5_6.548dd8"
   target_area = "1_5_6" # 납골당 / The Ossuary
-  text = "{@crafting}조합법 획득: 물리 피해 - 2단계"
+  text = "{@crafting}물리 피해 2"
 
   [[section.step]]
   id = "a5.1_5_6.902c58"
   target_area = "1_5_6" # 납골당 / The Ossuary
-  text = "{@logout}로그아웃 ➞ {area}"
+  text = "{@logout}➞ {area}"
   refs = { area = "area:1_5_town" }
 
   [[section.step]]
   id = "a5.1_5_town.e6dfba"
   target_area = "1_5_town" # 감시탑 / Overseer's Tower
-  text = "{@waypoint}거점 ➞ {area}"
+  text = "{@waypoint}➞ {area}"
   refs = { area = "area:1_5_3b" }
 
   [[section.step]]
@@ -168,35 +168,36 @@ id = "a5"
   target_area = "1_5_3b" # 멸망한 광장 / The Ruined Square
   text = "{@area_move}➞ {area}"
   refs = { area = "area:1_5_7" }
-  sub = ["↙ 방향으로 이동해 광장 찾기", "↓ 방향으로 이동"]
+  sub = ["↙ 광장 · ↓"]
 
   [[section.step]]
   id = "a5.1_5_7.798147"
   target_area = "1_5_7" # 성유물 보관실 / The Reliquary
-  text = "{@quest_item}키타바의 고난 3개 찾기, 지도 모서리 탐색"
+  text = "{@quest_item}키타바의 고난 3"
+  sub = ["모서리"]
 
   [[section.step]]
   id = "a5.1_5_7.c8a3f2"
   target_area = "1_5_7" # 성유물 보관실 / The Reliquary
-  text = "{@crafting}조합법 획득: 정확도 - 1단계"
+  text = "{@crafting}정확도 1"
 
   [[section.step]]
   id = "a5.1_5_7.902c58"
   target_area = "1_5_7" # 성유물 보관실 / The Reliquary
-  text = "{@logout}로그아웃 ➞ {area}"
+  text = "{@logout}➞ {area}"
   refs = { area = "area:1_5_town" }
 
   [[section.step]]
   id = "a5.1_5_town.c371a4"
   target_area = "1_5_town" # 감시탑 / Overseer's Tower
-  text = "{@quest}{quest} 완료 보고"
+  text = "{@quest}{quest}"
   refs = { quest = "quest:a5q7" }
   quest = "a5q7"
 
   [[section.step]]
   id = "a5.1_5_town.e6dfba.2"
   target_area = "1_5_town" # 감시탑 / Overseer's Tower
-  text = "{@waypoint}거점 ➞ {area}"
+  text = "{@waypoint}➞ {area}"
   refs = { area = "area:1_5_3b" }
 
   [[section.step]]
@@ -204,15 +205,15 @@ id = "a5"
   target_area = "1_5_3b" # 멸망한 광장 / The Ruined Square
   text = "{@area_move}➞ {area}"
   refs = { area = "area:1_5_8" }
-  sub = ["↙ 방향으로 이동"]
+  sub = ["↙"]
 
   [[section.step]]
   id = "a5.1_5_8.30e481"
   target_area = "1_5_8" # 대성당 옥상 / The Cathedral Rooftop
-  text = "➞ 대성당 꼭대기, {@kill}{monster:을} 처치"
+  text = "➞ 대성당 꼭대기, {@kill}{monster}"
   refs = { monster = "monster:Metadata/Monsters/KitavaBoss/Kitava1" }
 
   [[section.step]]
   id = "a5.1_5_8.4fd488"
   target_area = "1_5_8" # 대성당 옥상 / The Cathedral Rooftop
-  text = "릴리 로스와 대화, 레이클라스트로 출항"
+  text = "릴리 출항"

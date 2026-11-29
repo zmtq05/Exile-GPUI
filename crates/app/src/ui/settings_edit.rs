@@ -20,43 +20,17 @@ use crate::ui::{
 
 use SettingKey::*;
 
-const PATHS: [(SettingKey, &str, Option<&str>, &str); 5] = [
-    (
-        LogFile,
-        "로그 파일",
-        Some(r"자동: 게임 폴더\logs\KakaoClient.txt"),
-        "진행을 감지하는 게임 로그입니다.",
-    ),
-    (
-        GameDir,
-        "게임 폴더",
-        Some("자동: 감지한 게임 실행 파일의 폴더"),
-        "게임이 설치된 폴더입니다.",
-    ),
-    (
-        DatapackDir,
-        "데이터 팩 폴더",
-        Some("자동: 실행 파일 옆 datapack 폴더, 없으면 앱 데이터의 datapack 폴더"),
-        "게임 데이터가 들어 있는 폴더입니다.",
-    ),
-    (
-        GuideDir,
-        "가이드 폴더(유지관리자)",
-        Some("자동: 사용자 guide 폴더, 없으면 데이터 팩의 guide 폴더"),
-        "기본 가이드 대신 읽을 폴더입니다.",
-    ),
-    (
-        GameExeNames,
-        "게임 실행 파일 이름",
-        None,
-        "쉼표로 이름을 나눕니다.",
-    ),
+const PATHS: [(SettingKey, &str, Option<&str>); 5] = [
+    (LogFile, "로그 파일", Some("자동")),
+    (GameDir, "게임 폴더", Some("자동")),
+    (DatapackDir, "데이터 팩", Some("자동")),
+    (GuideDir, "가이드 폴더", Some("자동")),
+    (GameExeNames, "실행 파일", None),
 ];
 
 struct NumberField {
     key: SettingKey,
     label: &'static str,
-    help: &'static str,
     range: RangeInclusive<u32>,
     step: i32,
     value: fn(&Settings) -> u32,
@@ -65,24 +39,21 @@ struct NumberField {
 const TIMINGS: [NumberField; 5] = [
     NumberField {
         key: OmniLongPressMs,
-        label: "omni 길게 누름",
-        help: "omni 키를 길게 누른 것으로 판정하는 시간입니다.",
+        label: "omni 길게",
         range: LONG_PRESS_MS_RANGE,
         step: 10,
         value: |s| s.timing.omni_long_press_ms,
     },
     NumberField {
         key: LongPressMs,
-        label: "F3/F4 길게 누름",
-        help: "이전·다음 단계 키를 길게 누른 것으로 판정하는 시간입니다.",
+        label: "F3/F4 길게",
         range: LONG_PRESS_MS_RANGE,
         step: 10,
         value: |s| s.timing.long_press_ms,
     },
     NumberField {
         key: CopyWaitMs,
-        label: "Ctrl+C 뒤 대기",
-        help: "복사한 뒤 클립보드를 읽기 전에 기다리는 시간입니다.",
+        label: "복사 대기",
         range: COPY_WAIT_MS_RANGE,
         step: 10,
         value: |s| s.timing.copy_wait_ms,
@@ -90,15 +61,13 @@ const TIMINGS: [NumberField; 5] = [
     NumberField {
         key: PasteDelayMs,
         label: "붙여넣기 간격",
-        help: "자동 붙여넣기 입력 사이에 기다리는 시간입니다.",
         range: PASTE_DELAY_MS_RANGE,
         step: 10,
         value: |s| s.timing.paste_delay_ms,
     },
     NumberField {
         key: WheelThrottleMs,
-        label: "휠 넘김 간격",
-        help: "휠로 단계를 연달아 넘길 때의 최소 간격입니다.",
+        label: "휠 간격",
         range: WHEEL_THROTTLE_MS_RANGE,
         step: 10,
         value: |s| s.timing.wheel_throttle_ms,
@@ -108,16 +77,14 @@ const TIMINGS: [NumberField; 5] = [
 const DETECTION: [NumberField; 2] = [
     NumberField {
         key: LookaheadSteps,
-        label: "자동 진행 앞보기(페이지)",
-        help: "현재 쪽 뒤로 자동 진행 조건을 확인할 범위입니다.",
+        label: "앞보기",
         range: LOOKAHEAD_STEPS_RANGE,
         step: 1,
         value: |s| s.progress.lookahead_steps,
     },
     NumberField {
         key: Tolerance,
-        label: "화면 감지 허용 오차",
-        help: "화면을 비교할 때 허용하는 색상 차이입니다.",
+        label: "감지 오차",
         range: TOLERANCE_RANGE,
         step: 1,
         value: |s| s.capture.tolerance,
@@ -224,8 +191,7 @@ impl SettingsEdits {
         apply_error: Option<String>,
         cx: &mut Context<SettingsWindow>,
     ) -> Self {
-        let paths =
-            PATHS.map(|(key, _, _, _)| EditInput::new(key, path_text(&base, key), false, cx));
+        let paths = PATHS.map(|(key, _, _)| EditInput::new(key, path_text(&base, key), false, cx));
         let mut numbers = |field: NumberField| {
             EditInput::new(field.key, (field.value)(&base).to_string(), true, cx)
         };
@@ -563,58 +529,24 @@ impl SettingsWindow {
         let theme = cx.global::<Theme>();
         section("settings-input-scroll", theme, scale, |content| {
             content
-                .child(heading("프로그램 단축키", theme, scale))
+                .child(heading("단축키", theme, scale))
                 .children(
                     [
-                        (
-                            GuidePrev,
-                            Some(keys.guide_prev),
-                            "가이드의 이전 단계로 이동합니다.",
-                        ),
-                        (
-                            GuideNext,
-                            Some(keys.guide_next),
-                            "가이드의 다음 단계로 이동합니다.",
-                        ),
-                        (
-                            Omni,
-                            Some(keys.omni),
-                            "커서 아래 대상에 맞는 기능을 실행합니다.",
-                        ),
-                        (
-                            Universal,
-                            keys.universal,
-                            "대상과 관계없이 범용 목록을 엽니다.",
-                        ),
-                        (ToggleGuide, keys.toggle_guide, "가이드 표시를 전환합니다."),
-                        (
-                            ToggleGuideSelect,
-                            keys.toggle_guide_select,
-                            "가이드 선택 창을 엽니다.",
-                        ),
-                        (
-                            ToggleSettings,
-                            keys.toggle_settings,
-                            "설정 창을 열거나 닫습니다.",
-                        ),
-                        (
-                            ToggleDebug,
-                            keys.toggle_debug,
-                            "디버그 패널 표시를 전환합니다.",
-                        ),
+                        (GuidePrev, Some(keys.guide_prev)),
+                        (GuideNext, Some(keys.guide_next)),
+                        (Omni, Some(keys.omni)),
+                        (Universal, keys.universal),
+                        (ToggleGuide, keys.toggle_guide),
+                        (ToggleGuideSelect, keys.toggle_guide_select),
+                        (ToggleSettings, keys.toggle_settings),
+                        (ToggleDebug, keys.toggle_debug),
                     ]
                     .into_iter()
-                    .map(|(key, value, help)| self.key_row(key, value, help, scale, cx)),
+                    .map(|(key, value)| self.key_row(key, value, scale, cx)),
                 )
-                .child(heading("게임 키 (게임 설정과 같게)", theme, scale))
-                .child(self.key_row(
-                    GamePassiveTree,
-                    Some(keys.game_passive_tree),
-                    "프로그램이 가로채지 않습니다. 트리 도식을 닫을 때를 알기 위해 씁니다.",
-                    scale,
-                    cx,
-                ))
-                .child(heading("키 입력 타이밍 (ms)", theme, scale))
+                .child(heading("게임 키", theme, scale))
+                .child(self.key_row(GamePassiveTree, Some(keys.game_passive_tree), scale, cx))
+                .child(heading("타이밍 (ms)", theme, scale))
                 .children(
                     TIMINGS
                         .iter()
@@ -628,24 +560,17 @@ impl SettingsWindow {
         let debug = &self.edits.pending.pending().debug;
         section("settings-advanced-scroll", theme, scale, |content| {
             content
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .text_color(theme::MUTED_TEXT)
-                        .child("보통은 바꿀 필요가 없습니다. 비워 두면 자동입니다."),
-                )
                 .child(heading("경로", theme, scale))
-                .children(PATHS.into_iter().map(|(key, label, placeholder, help)| {
+                .children(PATHS.into_iter().map(|(key, label, placeholder)| {
                     self.field_row(
                         key,
                         label,
                         self.text_field(key, placeholder, scale, cx),
-                        help,
                         scale,
                         cx,
                     )
                 }))
-                .child(heading("진행 · 감지", theme, scale))
+                .child(heading("감지", theme, scale))
                 .children(
                     DETECTION
                         .iter()
@@ -654,27 +579,16 @@ impl SettingsWindow {
                 .child(heading("디버그", theme, scale))
                 .children(
                     [
-                        (
-                            Panel,
-                            "디버그 패널",
-                            "프로그램의 진단 정보를 표시합니다.",
-                            debug.panel,
-                        ),
-                        (
-                            ForceRedraw,
-                            "강제 다시 그리기",
-                            "같은 내용도 다시 그려 성능을 비교합니다.",
-                            debug.force_redraw,
-                        ),
+                        (Panel, "디버그 패널", debug.panel),
+                        (ForceRedraw, "강제 재그리기", debug.force_redraw),
                         (
                             SaveFailedCaptures,
-                            "실패한 캡처 저장",
-                            "판독에 실패한 화면 캡처를 저장합니다.",
+                            "실패 캡처 저장",
                             debug.save_failed_captures,
                         ),
                     ]
                     .into_iter()
-                    .map(|(key, label, help, checked)| {
+                    .map(|(key, label, checked)| {
                         let ready = !self.edits.is_saving();
                         let control = div()
                             .flex()
@@ -693,7 +607,7 @@ impl SettingsWindow {
                                     cx.notify();
                                 }))
                             });
-                        self.field_row(key, label, div().flex().child(control), help, scale, cx)
+                        self.field_row(key, label, div().flex().child(control), scale, cx)
                     }),
                 )
         })
@@ -703,14 +617,13 @@ impl SettingsWindow {
         &self,
         key: SettingKey,
         value: Option<Hotkey>,
-        help: &'static str,
         scale: f32,
         cx: &Context<Self>,
     ) -> Div {
         let theme = cx.global::<Theme>();
         let editing = self.edits.recording_key() == Some(key);
         let label: SharedString = if editing {
-            "키를 누르세요…".into()
+            "키 입력…".into()
         } else {
             value.map_or_else(|| "(없음)".into(), |key| key.label().into())
         };
@@ -759,7 +672,7 @@ impl SettingsWindow {
                 |row| {
                     row.child(
                         theme::settings_button(
-                            "지우기",
+                            "해제",
                             button_kind(ready && value.is_some(), false),
                             theme,
                             scale,
@@ -775,7 +688,7 @@ impl SettingsWindow {
                     )
                 },
             );
-        self.field_row(key, binding_label(key.name()), control, help, scale, cx)
+        self.field_row(key, binding_label(key.name()), control, scale, cx)
     }
 
     fn number_row(&self, field: &'static NumberField, scale: f32, cx: &Context<Self>) -> Div {
@@ -823,7 +736,7 @@ impl SettingsWindow {
                 ready && value < *field.range.end(),
                 field.step,
             ));
-        self.field_row(key, field.label, control, field.help, scale, cx)
+        self.field_row(key, field.label, control, scale, cx)
     }
 
     fn text_field(
@@ -886,12 +799,11 @@ impl SettingsWindow {
         key: SettingKey,
         label: &'static str,
         control: Div,
-        help: &'static str,
         scale: f32,
         cx: &Context<Self>,
     ) -> Div {
         let theme = cx.global::<Theme>();
-        let label_width = theme.px(180., scale);
+        let label_width = theme.px(130., scale);
         let issues = self
             .edits
             .pending
@@ -924,18 +836,10 @@ impl SettingsWindow {
                     )
                     .child(control.flex_1().min_w_0()),
             )
-            .child(
-                div()
-                    .pl(label_width)
-                    .text_size(theme.px(12., scale))
-                    .line_height(theme.px(16., scale))
-                    .text_color(theme::MUTED_TEXT)
-                    .child(help),
-            )
             .children(issues.map(|error| field_issue(error).pl(label_width)))
             .when(unsupported, |row| {
                 row.child(
-                    issue("지원하지 않는 키입니다".into(), false)
+                    issue("지원 불가".into(), false)
                         .pl(label_width)
                         .debug_selector(|| "settings-unsupported-key".into()),
                 )
@@ -949,9 +853,9 @@ impl SettingsWindow {
         let count: SharedString = format!("변경 {}개", self.edits.changed).into();
         let control = theme::settings_button(
             if saving {
-                "저장 후 재시작 중…"
+                "재시작 중…"
             } else {
-                "다시 시작해서 적용"
+                "재시작 적용"
             },
             button_kind(enabled, true),
             theme,

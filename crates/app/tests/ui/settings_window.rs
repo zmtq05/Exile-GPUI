@@ -940,10 +940,7 @@ fn spawn_failure_rebases_editor_before_correction_and_retry() {
     assert!(opened.shows("settings-apply-error"));
     assert!(opened.shows("settings-apply-disabled"));
     opened.view.read_with(opened.cx, |view, _| {
-        assert_eq!(
-            view.apply_save_error(),
-            Some("저장했지만 다시 시작하지 못했습니다. 앱을 직접 다시 켜 주세요")
-        );
+        assert_eq!(view.apply_save_error(), Some("저장됨 · 직접 재시작 필요"));
     });
     opened.click("settings-copy_wait_ms-minus");
     opened.click("settings-paste_delay_ms-plus");

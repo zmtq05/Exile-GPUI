@@ -140,14 +140,10 @@ pub fn validate_context(
     current: &Result<CaptureContext, String>,
     image_size: (u32, u32),
 ) -> Result<(), String> {
-    let captured = captured
-        .as_ref()
-        .map_err(|_| "HDR 상태를 확인하지 못해 보정을 저장할 수 없습니다")?;
-    let current = current
-        .as_ref()
-        .map_err(|_| "HDR 상태를 확인하지 못해 보정을 저장할 수 없습니다")?;
+    let captured = captured.as_ref().map_err(|_| "HDR 확인 실패")?;
+    let current = current.as_ref().map_err(|_| "HDR 확인 실패")?;
     if captured != current || captured.client_size != image_size {
-        return Err("게임 화면의 맥락이 바뀌었습니다. ✕로 닫고 다시 보정해 주세요".into());
+        return Err("화면 변경됨 · 다시 보정".into());
     }
     Ok(())
 }
@@ -391,31 +387,24 @@ impl Render for CalibrateView {
                             })),
                         ),
                 )
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .text_color(theme::MUTED_TEXT)
-                        .child("영역을 끌어 고르세요"),
-                )
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .truncate()
-                        .text_color(
-                            if selection.is_some_and(|rect| !selection_large_enough(rect)) {
+                .when_some(selection, |panel, rect| {
+                    let too_small = !selection_large_enough(rect);
+                    panel.child(
+                        div()
+                            .flex_shrink_0()
+                            .truncate()
+                            .text_color(if too_small {
                                 gpui::rgb(0xF2C2B8)
                             } else {
                                 theme::MUTED_TEXT
-                            },
-                        )
-                        .child(match selection {
-                            Some(rect) => format!(
-                                "{} × {} px (최소 {MIN_SELECTION_PX}×{MIN_SELECTION_PX})",
-                                rect.width, rect.height
-                            ),
-                            None => format!("최소 {MIN_SELECTION_PX}×{MIN_SELECTION_PX} px"),
-                        }),
-                )
+                            })
+                            .child(if too_small {
+                                format!("{}×{} (<{MIN_SELECTION_PX})", rect.width, rect.height)
+                            } else {
+                                format!("{}×{}", rect.width, rect.height)
+                            }),
+                    )
+                })
                 .child(
                     theme::button(
                         "저장",

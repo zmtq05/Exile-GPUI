@@ -39,7 +39,7 @@ pub(super) fn stale_notices(
             let act = copy.act;
             UiNotice {
                 key: format!("stale-copy-{act}"),
-                text: format!("기본 가이드 {act}막이 바뀌었습니다. 사용자 사본은 이전 기준입니다"),
+                text: format!("{act}막 기본 가이드 변경됨"),
                 level: NoticeLevel::Info,
                 actions: vec![
                     NoticeAction::ResetCopy { act },
@@ -85,7 +85,7 @@ pub(super) fn apply_notice_action(
             reset_act(act, &files.user_dir, &files.copies_file, stamp).map(|_| {
                 Some(UiNotice::new(
                     format!("copy-action-{act}"),
-                    format!("{act}막을 기본 가이드로 되돌렸습니다"),
+                    format!("{act}막 기본 복원"),
                     NoticeLevel::Info,
                 ))
             })
@@ -387,11 +387,7 @@ pub(super) fn apply_search_reload(
     match result {
         Ok(loaded) => {
             *search = loaded;
-            UiNotice::new(
-                "search-reload",
-                "검색 문자열을 다시 읽었습니다",
-                NoticeLevel::Info,
-            )
+            UiNotice::new("search-reload", "검색 목록 갱신", NoticeLevel::Info)
         }
         Err(notice) => {
             log::warn!("{}", notice.text);

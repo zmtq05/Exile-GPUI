@@ -200,8 +200,8 @@ fn render_notice(notice: &UiNotice, width: u32) -> ((u32, u32), Clicks) {
     let (_, cx) =
         app.add_window_view(|_, _| NoticeView::new(id, notice, on_choice, (width, 120), size));
     cx.run_until_parked();
-    const RESET: &str = "notice-button:기본으로 되돌리기";
-    const KEEP: &str = "notice-button:사본 유지";
+    const RESET: &str = "notice-button:기본으로";
+    const KEEP: &str = "notice-button:유지";
     for selector in [KEEP, RESET] {
         match cx.debug_bounds(selector) {
             Some(bounds) => {

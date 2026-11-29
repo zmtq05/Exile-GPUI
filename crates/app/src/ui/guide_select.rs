@@ -73,7 +73,7 @@ impl Render for GuideSelect {
             .size_full()
             .child(list)
             .child(
-                theme::button("PoB 가져오기", ButtonKind::Normal, theme, scale)
+                theme::button("가져오기", ButtonKind::Normal, theme, scale)
                     .id("guide-import")
                     .debug_selector(|| "guide-import".into())
                     .on_click(send(GuideSelectEvent::Import)),
