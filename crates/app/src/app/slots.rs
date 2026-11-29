@@ -237,6 +237,7 @@ pub(super) fn apply_slot_event(
     match event {
         CharacterEvent::Select(slot) => session.select_slot(*slot)?,
         CharacterEvent::Delete(slot) => session.delete_slot(*slot)?,
+        CharacterEvent::ResetProgress => session.reset_progress()?,
         CharacterEvent::ConfirmConditions(conditions) => session.set_conditions(*conditions)?,
         CharacterEvent::SkillSet(index, selected) => {
             session.set_skill_selected(*index, *selected)?

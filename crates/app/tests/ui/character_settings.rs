@@ -168,6 +168,29 @@ fn skill_and_tree_lists_are_independent_columns_beside_gems() {
         "the filter is local to the view"
     );
 
+    assert!(cx.debug_bounds("character-reset-confirm").is_none());
+    let reset_pos = cx
+        .debug_bounds("character-reset-progress")
+        .unwrap()
+        .center();
+    cx.simulate_click(reset_pos, Modifiers::default());
+    assert!(cx.debug_bounds("character-reset-confirm").is_some());
+    assert!(events.borrow().is_empty());
+    let cancel_pos = cx.debug_bounds("character-reset-cancel").unwrap().center();
+    cx.simulate_click(cancel_pos, Modifiers::default());
+    assert!(cx.debug_bounds("character-reset-confirm").is_none());
+    assert!(events.borrow().is_empty());
+    cx.simulate_click(reset_pos, Modifiers::default());
+    let confirm_pos = cx.debug_bounds("character-reset-confirm").unwrap().center();
+    cx.simulate_click(confirm_pos, Modifiers::default());
+    assert!(matches!(
+        &events.borrow()[..],
+        [CharacterEvent::ResetProgress]
+    ));
+    events.borrow_mut().clear();
+    let cancel_pos = cx.debug_bounds("character-reset-cancel").unwrap().center();
+    cx.simulate_click(cancel_pos, Modifiers::default());
+
     cx.update(|window, cx| {
         cx.global_mut::<Theme>().font_size = 48;
         window.refresh();

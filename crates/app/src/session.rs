@@ -377,6 +377,42 @@ impl Session {
         Ok(())
     }
 
+    /// Reset the current slot's progress, acquired gems, tree stage, and character name,
+    /// while preserving its PoB, conditions, skill/tree selections, and gem act/skip choices.
+    pub fn reset_progress(&mut self) -> Result<(), UiNotice> {
+        if !self.bank.current().writable {
+            return Err(read_only());
+        }
+        let runtime = self.bank.current_mut();
+        let old_acquired = std::mem::take(&mut runtime.state.acquired);
+        let mut notices = Vec::new();
+        let build = build_plan(
+            &runtime.state,
+            runtime.pob.as_ref(),
+            &self.pack,
+            &self.guide,
+            &mut notices,
+        );
+        let view = visible_steps(&self.guide, &runtime.state.conditions, build.as_ref());
+        if view.is_empty() {
+            runtime.state.acquired = old_acquired;
+            return Err(UiNotice::new(
+                "reset-progress",
+                "현재 조건에 보이는 가이드 단계가 없습니다",
+                NoticeLevel::Error,
+            ));
+        }
+        runtime.state.character_name.clear();
+        runtime.state.tree_stage = 0;
+        runtime.state.progress = None;
+        runtime.progress = Progress::start(&view);
+        runtime.build = build;
+        runtime.dirty = true;
+        self.notices.extend(notices);
+        self.confirm_edit();
+        Ok(())
+    }
+
     /// Replace acquisition inputs atomically, retaining invalid saved selections
     /// while disabling only PoB planning, as on startup.
     pub fn update_acquisition(

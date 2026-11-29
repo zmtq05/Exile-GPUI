@@ -1197,3 +1197,93 @@ fn rejected_individual_acquisition_edits_keep_state_plan_and_import() {
         );
     }
 }
+
+#[test]
+fn reset_progress_clears_slot_progress_and_keeps_build_settings() {
+    use exile_app::slots::ImportTarget;
+    use exile_core::{
+        guide::{Bandit, Conditions},
+        state::GemChoice,
+    };
+
+    let (pack, guide, mut slot) = acquisition_fixture();
+    slot.character_name = "TestHero".into();
+    slot.conditions = Conditions {
+        bandit: Bandit::Alira,
+        league_start: false,
+        library: true,
+    };
+    slot.tree_selection = vec![true, false];
+    slot.tree_stage = 3;
+    slot.gem_choices.insert(FIREBALL.into(), GemChoice::Act(2));
+    slot.acquired = vec![FIREBALL.into(), FREEZING.into()];
+    let mut s = new_session(pack, guide, slot, true, &Settings::default()).unwrap();
+    action(&mut s, ActionKey::GuideNext, ActionPhase::Short);
+    s.apply_log(
+        &LogEvent::AreaGenerated {
+            level: 2,
+            area: AreaId("1_1_town".into()),
+        },
+        3000,
+    );
+    s.take_slot_saves();
+    let generation = s.view_generation();
+    let token = s.begin_import(ImportTarget::Current).unwrap();
+
+    s.reset_progress().unwrap();
+
+    let state = s.slot_state(1).unwrap();
+    assert_eq!(s.max_and_display(), ("start".into(), "start".into()));
+    assert_eq!(s.last_area(), None);
+    assert!(state.acquired.is_empty());
+    assert!(state.character_name.is_empty());
+    assert_eq!(state.tree_stage, 0);
+    assert!(state.pob.is_some());
+    assert_eq!(
+        state.conditions,
+        Conditions {
+            bandit: Bandit::Alira,
+            league_start: false,
+            library: true,
+        }
+    );
+    assert_eq!(state.skill_set_selection, vec![true]);
+    assert_eq!(state.tree_selection, vec![true, false]);
+    assert_eq!(
+        state.gem_choices.get(&FIREBALL.into()),
+        Some(&GemChoice::Act(2))
+    );
+    assert!(
+        !s.build_plan().unwrap().gems[&FIREBALL.into()].acquired,
+        "build plan must reflect cleared acquisitions"
+    );
+    assert!(s.view_generation() > generation);
+    assert_eq!(s.take_slot_saves().len(), 1);
+    assert!(
+        !s.finish_import(
+            token,
+            Err(exile_core::pob::PobError::Empty),
+            "stale-after-reset"
+        ),
+        "reset must invalidate in-flight imports for the active slot"
+    );
+}
+
+#[test]
+fn reset_progress_rejects_read_only_slot() {
+    let (pack, guide, mut slot) = acquisition_fixture();
+    slot.character_name = "Locked".into();
+    slot.acquired = vec![FIREBALL.into()];
+    slot.tree_stage = 2;
+    let mut s = new_session(pack, guide, slot, false, &Settings::default()).unwrap();
+    action(&mut s, ActionKey::GuideNext, ActionPhase::Short);
+    let generation = s.view_generation();
+
+    assert!(s.reset_progress().is_err());
+
+    let state = s.slot_state(1).unwrap();
+    assert_eq!(state.character_name, "Locked");
+    assert_eq!(state.acquired, vec![FIREBALL.into()]);
+    assert_eq!(state.tree_stage, 2);
+    assert_eq!(s.view_generation(), generation);
+}

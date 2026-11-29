@@ -1,0 +1,26 @@
+### 라이선스 요약
+
+{{#each overview}}
+- {{{name}}} ({{count}})
+{{/each}}
+
+### 라이선스별 크레이트 및 전문
+
+{{#each licenses}}
+#### {{{name}}}
+
+사용 크레이트:
+{{#each used_by}}
+- [{{crate.name}} {{crate.version}}]({{#if crate.repository}}{{crate.repository}}{{else}}https://crates.io/crates/{{crate.name}}{{/if}})
+{{/each}}
+
+<details>
+<summary>{{{name}}} 전문</summary>
+
+````text
+{{{text}}}
+````
+
+</details>
+
+{{/each}}

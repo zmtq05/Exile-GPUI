@@ -26,6 +26,7 @@ use std::{cell::Cell, rc::Rc};
 pub enum CharacterEvent {
     Select(u8),
     Delete(u8),
+    ResetProgress,
     Import(ImportTarget),
     ConfirmConditions(Conditions),
     SkillSet(usize, bool),
@@ -92,6 +93,7 @@ pub struct CharacterSettings {
     hold: DeleteHold,
     bounds: Rc<[Cell<Option<Bounds<Pixels>>>; 9]>,
     delete_hint: bool,
+    confirm_reset: bool,
     unacquired_only: bool,
     draft: Option<Conditions>,
     error: Option<String>,
@@ -121,6 +123,7 @@ impl CharacterSettings {
             hold: Default::default(),
             bounds: Rc::new(Default::default()),
             delete_hint: false,
+            confirm_reset: false,
             unacquired_only: false,
             draft: None,
             error: None,
@@ -130,6 +133,7 @@ impl CharacterSettings {
     pub(crate) fn reset(&mut self) {
         self.hold.0 = None;
         self.delete_hint = false;
+        self.confirm_reset = false;
         self.draft = None;
     }
 
@@ -154,6 +158,7 @@ impl CharacterSettings {
         let id: gpui::ElementId = match &event {
             CharacterEvent::Select(n) => ("slot", usize::from(*n)).into(),
             CharacterEvent::Delete(_) => unreachable!("삭제 버튼은 길게 누르기로 별도 구성"),
+            CharacterEvent::ResetProgress => "confirm-reset-progress".into(),
             CharacterEvent::Import(ImportTarget::New) => "import-new".into(),
             CharacterEvent::Import(ImportTarget::Current) => "import-current".into(),
             CharacterEvent::ConfirmConditions(_) => "confirm-conditions".into(),
@@ -328,6 +333,7 @@ impl Render for CharacterSettings {
                 .when(writable, |item| {
                     item.on_click(cx.listener(move |view, _, _, cx| {
                         if view.model.read(cx).session.view_generation() == generation {
+                            view.confirm_reset = false;
                             view.draft = Some(conditions);
                             cx.notify();
                         }
@@ -366,8 +372,60 @@ impl Render for CharacterSettings {
                         "클립보드 → 현재 슬롯",
                         ImportTarget::Current,
                         writable,
-                    )),
+                    ))
+                    .child(
+                        theme::settings_button(
+                            "진척도 초기화",
+                            button_kind(writable),
+                            theme,
+                            scale,
+                        )
+                        .max_w_full()
+                        .h_auto()
+                        .min_h(theme.px(theme::BUTTON_HEIGHT, scale))
+                        .id("reset-progress")
+                        .debug_selector(|| "character-reset-progress".into())
+                        .when(writable, |item| {
+                            item.on_click(cx.listener(move |view, _, _, cx| {
+                                if view.model.read(cx).session.view_generation() == generation {
+                                    view.draft = None;
+                                    view.confirm_reset = !view.confirm_reset;
+                                    cx.notify();
+                                }
+                            }))
+                        }),
+                    ),
             )
+            .when(self.confirm_reset && writable, |left| {
+                left.child("현재 슬롯의 진행 위치·젬 획득함·트리 단계·캐릭터명을 초기화합니다")
+                    .child(
+                        row(theme, scale)
+                            .child(
+                                Self::action(
+                                    theme::settings_button(
+                                        "초기화",
+                                        ButtonKind::Primary,
+                                        theme,
+                                        scale,
+                                    ),
+                                    CharacterEvent::ResetProgress,
+                                    generation,
+                                    writable,
+                                    cx,
+                                )
+                                .debug_selector(|| "character-reset-confirm".into()),
+                            )
+                            .child(
+                                theme::settings_button("취소", ButtonKind::Normal, theme, scale)
+                                    .id("cancel-reset-progress")
+                                    .debug_selector(|| "character-reset-cancel".into())
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.confirm_reset = false;
+                                        cx.notify();
+                                    })),
+                            ),
+                    )
+            })
             .children(
                 self.error
                     .as_ref()
