@@ -10,7 +10,10 @@ pub mod guide_copies;
 pub mod slot;
 pub mod store;
 
-pub use app_state::{AppState, RectJson};
+pub use app_state::{
+    AppState, DEFAULT_TREE_OPACITY, DEFAULT_TREE_SCALE, RectJson, TREE_OPACITY_MAX,
+    TREE_OPACITY_MIN, TREE_SCALE_MAX, TREE_SCALE_MIN,
+};
 pub use guide_copies::{GuideCopies, GuideCopy};
 pub use slot::{
     GemChoice, PobRaw, SLOT_FORMAT, SlotProgress, SlotState, initial_skill_selection,

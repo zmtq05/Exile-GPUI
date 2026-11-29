@@ -4,7 +4,10 @@
 use std::cell::Cell;
 
 use anyhow::{Result, bail};
-use exile_core::geometry::{PhysicalPoint, PhysicalRect, clamp_into, to_logical};
+use exile_core::{
+    geometry::{PhysicalPoint, PhysicalRect, clamp_into, to_logical},
+    tree::layout::{Bounds as TreeBounds, fit as tree_fit},
+};
 use exile_platform::window::{self, WindowMode};
 use exile_platform::{Hwnd, capture};
 use gpui::{
@@ -112,6 +115,177 @@ pub(crate) fn tree_drag_rect(
             x: offset(rect.x, start.x, cursor.x),
             y: offset(rect.y, start.y, cursor.y),
             ..rect
+        },
+        client,
+    )
+}
+
+pub(crate) const TREE_HEADER_HEIGHT: f32 = 26.0;
+pub(crate) const TREE_FOOTER_HEIGHT: f32 = 22.0;
+pub(crate) const TREE_GAP: f32 = 4.0;
+pub(crate) const TREE_CANVAS_MARGIN: f32 = 2.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TreeChrome {
+    pub header: u32,
+    pub footer: u32,
+    pub gap: u32,
+    pub min_width: u32,
+}
+
+impl TreeChrome {
+    pub(crate) fn for_font(font_size: u8) -> Self {
+        let ratio = f32::from(font_size) / 14.0;
+        Self {
+            header: (TREE_HEADER_HEIGHT * ratio).ceil() as u32,
+            footer: (TREE_FOOTER_HEIGHT * ratio).ceil() as u32,
+            gap: (TREE_GAP * ratio).ceil() as u32,
+            min_width: (320.0 * ratio).ceil() as u32,
+        }
+    }
+
+    pub(crate) fn height(self) -> u32 {
+        self.header + self.footer + self.gap * 2
+    }
+
+    pub(crate) fn canvas_top(self) -> u32 {
+        self.header + self.gap
+    }
+}
+
+/// 인게임 패시브 트리 기본 배율(`client.height / 10000`)에 사용자 배율(%)을 곱한 물리 스케일.
+pub(crate) fn tree_physical_scale(client_height: u32, tree_scale: u8) -> f32 {
+    (client_height as f32 / 10_000.0) * (f32::from(tree_scale) / 100.0)
+}
+
+/// 캔버스 영역(`width × height`) 안에 도식을 그릴 때의 실제 배율과 오프셋.
+pub(crate) fn tree_canvas_transform(
+    bounds: TreeBounds,
+    width: f32,
+    height: f32,
+    margin: f32,
+    desired_scale: Option<f32>,
+) -> (f32, f32, f32) {
+    let fitted = tree_fit(bounds, width, height, margin);
+    let scale = match desired_scale {
+        Some(desired) if desired > 0.0 => desired.min(fitted.scale),
+        _ => fitted.scale,
+    };
+    let span_x = bounds.max_x - bounds.min_x;
+    let span_y = bounds.max_y - bounds.min_y;
+    let offset_x = (width - span_x * scale) * 0.5 - bounds.min_x * scale;
+    let offset_y = (height - span_y * scale) * 0.5 - bounds.min_y * scale;
+    (scale, offset_x, offset_y)
+}
+
+/// 도식 경계와 물리 배율로 트리 창의 물리 크기를 정한다.
+pub(crate) fn tree_window_size(
+    client: PhysicalRect,
+    bounds: Option<TreeBounds>,
+    phys_scale: f32,
+    chrome: TreeChrome,
+) -> (u32, u32) {
+    if client.width == 0 || client.height == 0 {
+        return (client.width, client.height);
+    }
+    let Some(bounds) = bounds.filter(|_| phys_scale > 0.0) else {
+        return (1024.min(client.width), 768.min(client.height));
+    };
+    let span_x = (bounds.max_x - bounds.min_x).max(0.0);
+    let span_y = (bounds.max_y - bounds.min_y).max(0.0);
+    let pad = TREE_CANVAS_MARGIN * 2.0;
+    let width = ((span_x * phys_scale + pad).ceil() as u32)
+        .max(chrome.min_width)
+        .min(client.width)
+        .max(1);
+    let height = ((span_y * phys_scale + pad).ceil() as u32)
+        .saturating_add(chrome.height())
+        .min(client.height)
+        .max(1);
+    (width, height)
+}
+
+/// 저장 위치가 있으면 그 왼쪽 위를 유지하고, 없으면 클라이언트 가운데에 `(width, height)`로 둔다.
+pub(crate) fn tree_rect_for_size(
+    client: PhysicalRect,
+    saved: Option<PhysicalRect>,
+    (width, height): (u32, u32),
+) -> PhysicalRect {
+    let width = width.min(client.width);
+    let height = height.min(client.height);
+    let rect = match saved {
+        Some(saved) => PhysicalRect {
+            x: saved.x,
+            y: saved.y,
+            width,
+            height,
+        },
+        None => PhysicalRect {
+            x: client.x.saturating_add_unsigned((client.width - width) / 2),
+            y: client
+                .y
+                .saturating_add_unsigned((client.height - height) / 2),
+            width,
+            height,
+        },
+    };
+    clamp_into(rect, client)
+}
+
+/// 트리 좌표 `(ax, ay)`가 현재 창 사각형에서 그려지는 물리 화면 좌표.
+pub(crate) fn tree_anchor_screen(
+    rect: PhysicalRect,
+    bounds: TreeBounds,
+    phys_scale: f32,
+    chrome: TreeChrome,
+    (ax, ay): (f32, f32),
+) -> (f32, f32) {
+    let canvas_w = rect.width as f32;
+    let canvas_h = rect.height.saturating_sub(chrome.height()) as f32;
+    let (scale, ox, oy) = tree_canvas_transform(
+        bounds,
+        canvas_w,
+        canvas_h,
+        TREE_CANVAS_MARGIN,
+        Some(phys_scale),
+    );
+    (
+        rect.x as f32 + ox + ax * scale,
+        (rect.y + chrome.canvas_top() as i32) as f32 + oy + ay * scale,
+    )
+}
+
+/// 트리 좌표 `(ax, ay)`가 물리 화면 좌표 `(sx, sy)`에 머물도록 새 창 사각형을 계산한다.
+pub(crate) fn tree_rect_for_anchor(
+    client: PhysicalRect,
+    bounds: TreeBounds,
+    phys_scale: f32,
+    chrome: TreeChrome,
+    (ax, ay): (f32, f32),
+    (sx, sy): (f32, f32),
+) -> PhysicalRect {
+    let (width, height) = tree_window_size(client, Some(bounds), phys_scale, chrome);
+    let canvas_w = width as f32;
+    let canvas_h = height.saturating_sub(chrome.height()) as f32;
+    let (scale, ox, oy) = tree_canvas_transform(
+        bounds,
+        canvas_w,
+        canvas_h,
+        TREE_CANVAS_MARGIN,
+        Some(phys_scale),
+    );
+    let x = (sx - (ox + ax * scale))
+        .round()
+        .clamp(i32::MIN as f32, i32::MAX as f32) as i32;
+    let y = (sy - chrome.canvas_top() as f32 - (oy + ay * scale))
+        .round()
+        .clamp(i32::MIN as f32, i32::MAX as f32) as i32;
+    clamp_into(
+        PhysicalRect {
+            x,
+            y,
+            width,
+            height,
         },
         client,
     )
@@ -461,6 +635,51 @@ mod tests {
                 ..start
             }
         );
+    }
+
+    #[test]
+    fn tree_scale_matches_game_ratio_and_preserves_anchor_across_stage_and_zoom() {
+        let client = PhysicalRect {
+            x: -3840,
+            y: 0,
+            width: 3840,
+            height: 2160,
+        };
+        let chrome = TreeChrome::for_font(14);
+        let scale100 = tree_physical_scale(client.height, 100);
+        assert!((scale100 - 0.216).abs() < 1e-6);
+
+        let stage1 = TreeBounds {
+            min_x: -910.0,
+            min_y: -4723.0,
+            max_x: 1410.0,
+            max_y: -2980.0,
+        };
+        let anchor = (-4.0, -3180.0);
+        let size1 = tree_window_size(client, Some(stage1), scale100, chrome);
+        let rect1 = tree_rect_for_size(client, None, size1);
+        let screen1 = tree_anchor_screen(rect1, stage1, scale100, chrome, anchor);
+
+        // 단계가 커져도 시작 노드(anchor)의 화면 좌표가 그대로 유지된다.
+        let stage2 = TreeBounds {
+            min_x: -2400.0,
+            min_y: -6000.0,
+            max_x: 2400.0,
+            max_y: -2980.0,
+        };
+        let rect2 = tree_rect_for_anchor(client, stage2, scale100, chrome, anchor, screen1);
+        let screen2 = tree_anchor_screen(rect2, stage2, scale100, chrome, anchor);
+        assert!((screen2.0 - screen1.0).abs() <= 1.0);
+        assert!((screen2.1 - screen1.1).abs() <= 1.0);
+
+        // 배율을 바꿔도 시작 노드(anchor)의 화면 좌표가 그대로 유지된다.
+        let scale110 = tree_physical_scale(client.height, 110);
+        let rect_zoomed = tree_rect_for_anchor(client, stage1, scale110, chrome, anchor, screen1);
+        let screen_zoomed = tree_anchor_screen(rect_zoomed, stage1, scale110, chrome, anchor);
+        assert!((screen_zoomed.0 - screen1.0).abs() <= 1.0);
+        assert!((screen_zoomed.1 - screen1.1).abs() <= 1.0);
+        assert!(rect_zoomed.width > rect1.width);
+        assert!(rect_zoomed.height > rect1.height);
     }
 
     #[test]

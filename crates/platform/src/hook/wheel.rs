@@ -2,6 +2,7 @@
 
 use exile_core::geometry::PhysicalPoint;
 use exile_core::input::Mode;
+use exile_core::settings::Modifiers;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MouseButton {
@@ -10,10 +11,20 @@ pub enum MouseButton {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TreeWheel {
+    Resize,
+    Opacity,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MouseEvent {
     Wheel {
         up: bool,
         epoch: u32,
+    },
+    TreeWheel {
+        kind: TreeWheel,
+        up: bool,
     },
     Button {
         button: MouseButton,
@@ -64,6 +75,18 @@ impl TreeMouse {
                 point,
             }),
         )
+    }
+
+    pub fn on_wheel(tree_foreground: bool, modifiers: u8, up: bool) -> (bool, Option<MouseEvent>) {
+        if !tree_foreground {
+            return (false, None);
+        }
+        let kind = match modifiers {
+            Modifiers::CTRL => TreeWheel::Resize,
+            Modifiers::SHIFT => TreeWheel::Opacity,
+            _ => return (false, None),
+        };
+        (true, Some(MouseEvent::TreeWheel { kind, up }))
     }
 }
 

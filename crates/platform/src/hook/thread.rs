@@ -898,6 +898,21 @@ fn handle_mouse(wparam: WPARAM, lparam: LPARAM) -> bool {
                 return;
             }
         }
+        if message == WM_MOUSEWHEEL && mode == Mode::Tree {
+            let delta = (mouse.mouseData >> 16) as u16 as i16;
+            if delta != 0 {
+                let (blocked, event) =
+                    TreeMouse::on_wheel(s.game_foreground, s.dispatcher.modifier_bits(), delta > 0);
+                if blocked {
+                    consumed = true;
+                    s.stats.last_event_ms.store(tick_ms(), Ordering::Relaxed);
+                    if let Some(event) = event {
+                        s.emit(HookEvent::Mouse(event));
+                    }
+                    return;
+                }
+            }
+        }
         if mode != Mode::Wheel {
             return;
         }
@@ -1865,6 +1880,78 @@ mod tests {
             assert!(!mouse_input(message, 0, 0));
         }
         assert_eq!(load_mode(&controls.mode), Mode::Tree);
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn ctrl_and_shift_wheel_adjust_tree_while_plain_wheel_passes() {
+        use super::super::wheel::TreeWheel;
+
+        let wheel = |delta: i16| {
+            let mouse = MSLLHOOKSTRUCT {
+                mouseData: u32::from(delta as u16) << 16,
+                ..Default::default()
+            };
+            handle_mouse(
+                WPARAM(WM_MOUSEWHEEL as usize),
+                LPARAM(&mouse as *const _ as isize),
+            )
+        };
+        let (controls, rx) = tree_keyboard();
+        assert!(!wheel(120));
+        assert!(!wheel(-120));
+        assert!(rx.try_recv().is_err());
+
+        // Ctrl+휠: 크기 조절
+        assert!(!key_input(0x1D, true, 100));
+        assert!(wheel(120));
+        assert_eq!(
+            rx.try_recv(),
+            Ok(HookEvent::Mouse(MouseEvent::TreeWheel {
+                kind: TreeWheel::Resize,
+                up: true,
+            }))
+        );
+        assert!(wheel(-120));
+        assert_eq!(
+            rx.try_recv(),
+            Ok(HookEvent::Mouse(MouseEvent::TreeWheel {
+                kind: TreeWheel::Resize,
+                up: false,
+            }))
+        );
+
+        // Ctrl+Shift 동시 입력은 통과
+        assert!(!key_input(0x2A, true, 101));
+        assert!(!wheel(120));
+        assert!(rx.try_recv().is_err());
+
+        // Shift+휠: 투명도 조절
+        assert!(!key_input(0x1D, false, 102));
+        assert!(wheel(120));
+        assert_eq!(
+            rx.try_recv(),
+            Ok(HookEvent::Mouse(MouseEvent::TreeWheel {
+                kind: TreeWheel::Opacity,
+                up: true,
+            }))
+        );
+        assert!(wheel(-120));
+        assert_eq!(
+            rx.try_recv(),
+            Ok(HookEvent::Mouse(MouseEvent::TreeWheel {
+                kind: TreeWheel::Opacity,
+                up: false,
+            }))
+        );
+
+        // 전경 상실 뒤에는 통과
+        with_state(|s| set_foreground(s, false));
+        assert_eq!(load_mode(&controls.mode), Mode::Default);
+        assert_eq!(rx.try_recv(), Ok(HookEvent::ModeEnded(EndedMode::Tree)));
+        assert_eq!(rx.try_recv(), Ok(HookEvent::Foreground(false)));
+        assert!(!wheel(120));
+        assert!(!key_input(0x2A, false, 103));
         assert!(rx.try_recv().is_err());
     }
 

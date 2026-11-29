@@ -244,6 +244,10 @@ impl Coordinator {
         }
         let mut tree_shown = false;
         if self.tree.active() {
+            let font_size = self
+                .settings_wiring
+                .settings
+                .read_with(cx, |s, _| s.ui().font_size);
             if let Some(target) = self
                 .attached
                 .as_ref()
@@ -253,10 +257,14 @@ impl Coordinator {
                             || a.hook.as_ref().is_some_and(|h| h.mode() == Mode::Tree))
                 })
                 .and_then(|a| {
-                    a.tree_target(&self.app_state.saved.value, self.foreground_epoch.current())
+                    a.tree_target(
+                        &self.app_state.saved.value,
+                        font_size,
+                        self.foreground_epoch.current(),
+                    )
                 })
             {
-                tree_shown = self.tree.sync(&target);
+                tree_shown = self.tree.sync(cx, &target);
             } else {
                 self.tree
                     .close(cx, self.attached.as_ref().and_then(|a| a.hook.as_deref()));

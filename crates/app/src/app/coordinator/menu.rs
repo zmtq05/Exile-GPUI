@@ -8,7 +8,7 @@ use exile_core::{
 };
 use exile_platform::{
     clipboard, game,
-    hook::{EndedMode, HookEvent, HookHandle, MouseEvent, tick_ms, wheel_epoch},
+    hook::{EndedMode, HookEvent, HookHandle, MouseEvent, TreeWheel, tick_ms, wheel_epoch},
     instance::open_url,
     mouse_pos::cursor_physical,
     window,
@@ -47,7 +47,7 @@ use crate::{
         gem_links::{GemLinksView, GemLinksWindow},
         search_menu::{SearchMenuEvent, menu_width, rows_for, window_height},
         theme,
-        tree_view::TreeOverlay,
+        tree_view::{TreeButtonAction, TreeOverlay},
     },
 };
 
@@ -268,11 +268,30 @@ impl Coordinator {
                 }
                 MenuInput::TreeLoaded(data) => {
                     let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());
+                    let font_size = self
+                        .settings_wiring
+                        .settings
+                        .read_with(cx, |s, _| s.ui().font_size);
                     if let Some(target) = self.attached.as_ref().and_then(|a| {
-                        a.tree_target(&self.app_state.saved.value, self.foreground_epoch.current())
+                        a.tree_target(
+                            &self.app_state.saved.value,
+                            font_size,
+                            self.foreground_epoch.current(),
+                        )
                     }) {
-                        if let Err(notice) = self.tree.loaded(cx, &self.model, data, &target) {
-                            self.windows.notices.push(notice);
+                        match self.tree.loaded(cx, &self.model, data, &target) {
+                            Ok(Some(rect)) => {
+                                let active_slot =
+                                    self.model.read_with(cx, |m, _| m.session.active_slot());
+                                self.placement_save = self.app_state.save_tree_rect(
+                                    rect,
+                                    active_slot,
+                                    &self.app_file,
+                                    self.queue.borrow().as_ref(),
+                                );
+                            }
+                            Ok(None) => {}
+                            Err(notice) => self.windows.notices.push(notice),
                         }
                     } else {
                         self.tree.close(cx, hook);
@@ -283,14 +302,29 @@ impl Coordinator {
                     event: HookEvent::Action { action, .. },
                     generation,
                 } if TreeOverlay::handles(action.key) => {
-                    if self.tree.active()
-                        && let Some(target) = self
-                            .attached
-                            .as_ref()
-                            .and_then(|a| a.tree_target(&self.app_state.saved.value, generation))
-                        && let Err(notice) = self.tree.action(cx, &self.model, action, &target)
-                    {
-                        self.windows.notices.push(notice);
+                    if self.tree.active() {
+                        let font_size = self
+                            .settings_wiring
+                            .settings
+                            .read_with(cx, |s, _| s.ui().font_size);
+                        if let Some(target) = self.attached.as_ref().and_then(|a| {
+                            a.tree_target(&self.app_state.saved.value, font_size, generation)
+                        }) {
+                            match self.tree.action(cx, &self.model, action, &target) {
+                                Ok(Some(rect)) => {
+                                    let active_slot =
+                                        self.model.read_with(cx, |m, _| m.session.active_slot());
+                                    self.placement_save = self.app_state.save_tree_rect(
+                                        rect,
+                                        active_slot,
+                                        &self.app_file,
+                                        self.queue.borrow().as_ref(),
+                                    );
+                                }
+                                Ok(None) => {}
+                                Err(notice) => self.windows.notices.push(notice),
+                            }
+                        }
                     }
                     continue;
                 }
@@ -303,17 +337,86 @@ impl Coordinator {
                         }),
                     generation,
                 } => {
-                    if self.foreground_epoch.accepts(generation)
-                        && let Some(current) = self.attached.as_ref().filter(|a| a.in_foreground())
-                        && let Some(rect) = self.tree.button(button, down, point, current.rect)
-                    {
-                        let active_slot = self.model.read_with(cx, |m, _| m.session.active_slot());
-                        self.placement_save = self.app_state.save_tree_rect(
-                            rect,
-                            active_slot,
-                            &self.app_file,
-                            self.queue.borrow().as_ref(),
-                        );
+                    if self.foreground_epoch.accepts(generation) {
+                        let font_size = self
+                            .settings_wiring
+                            .settings
+                            .read_with(cx, |s, _| s.ui().font_size);
+                        if let Some(target) = self.attached.as_ref().and_then(|a| {
+                            a.tree_target(&self.app_state.saved.value, font_size, generation)
+                        }) && let Some(change) =
+                            self.tree.button(cx, button, down, point, &target)
+                        {
+                            let active_slot =
+                                self.model.read_with(cx, |m, _| m.session.active_slot());
+                            self.placement_save = match change {
+                                TreeButtonAction::Moved(rect) => self.app_state.save_tree_rect(
+                                    rect,
+                                    active_slot,
+                                    &self.app_file,
+                                    self.queue.borrow().as_ref(),
+                                ),
+                                TreeButtonAction::Reset { rect, scale } => {
+                                    self.app_state.save_tree_rect_and_scale(
+                                        rect,
+                                        scale,
+                                        active_slot,
+                                        &self.app_file,
+                                        self.queue.borrow().as_ref(),
+                                    )
+                                }
+                            };
+                        }
+                    }
+                    continue;
+                }
+                MenuInput::Hook {
+                    event: HookEvent::Mouse(MouseEvent::TreeWheel { kind, up }),
+                    generation,
+                } => {
+                    if self.foreground_epoch.accepts(generation) {
+                        match kind {
+                            TreeWheel::Resize => {
+                                let font_size = self
+                                    .settings_wiring
+                                    .settings
+                                    .read_with(cx, |s, _| s.ui().font_size);
+                                if let Some(target) = self.attached.as_ref().and_then(|a| {
+                                    a.tree_target(
+                                        &self.app_state.saved.value,
+                                        font_size,
+                                        generation,
+                                    )
+                                }) && let Some((scale, rect)) = self.tree.zoom(cx, &target, up)
+                                {
+                                    let active_slot =
+                                        self.model.read_with(cx, |m, _| m.session.active_slot());
+                                    self.placement_save = self.app_state.save_tree_rect_and_scale(
+                                        rect,
+                                        scale,
+                                        active_slot,
+                                        &self.app_file,
+                                        self.queue.borrow().as_ref(),
+                                    );
+                                }
+                            }
+                            TreeWheel::Opacity => {
+                                if self.attached.as_ref().is_some_and(|a| a.in_foreground()) {
+                                    let opacity = self.app_state.saved.value.tree_opacity;
+                                    if let Some(next) = self.tree.set_opacity(cx, opacity, up) {
+                                        let active_slot = self
+                                            .model
+                                            .read_with(cx, |m, _| m.session.active_slot());
+                                        self.placement_save = self.app_state.save_tree_opacity(
+                                            next,
+                                            active_slot,
+                                            &self.app_file,
+                                            self.queue.borrow().as_ref(),
+                                        );
+                                    }
+                                }
+                            }
+                        }
                     }
                     continue;
                 }
@@ -1065,8 +1168,16 @@ impl Coordinator {
                 if let Some(popup) = self.acquire_window.take() {
                     popup.close(cx);
                 }
+                let font_size = self
+                    .settings_wiring
+                    .settings
+                    .read_with(cx, |s, _| s.ui().font_size);
                 if let Some(target) = self.attached.as_ref().and_then(|a| {
-                    a.tree_target(&self.app_state.saved.value, self.foreground_epoch.current())
+                    a.tree_target(
+                        &self.app_state.saved.value,
+                        font_size,
+                        self.foreground_epoch.current(),
+                    )
                 }) && let Some(ticket) = self.detection_ticket.take()
                     && let Err(notice) = self.tree.open(cx, &self.model, &target, ticket)
                 {

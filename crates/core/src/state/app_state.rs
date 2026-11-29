@@ -5,6 +5,48 @@ use serde::{Deserialize, Serialize};
 use super::{STATE_FORMAT, Versioned};
 use crate::geometry::PhysicalRect;
 
+pub const TREE_OPACITY_MIN: u8 = 20;
+pub const TREE_OPACITY_MAX: u8 = 100;
+pub const DEFAULT_TREE_OPACITY: u8 = 100;
+
+pub const TREE_SCALE_MIN: u8 = 40;
+pub const TREE_SCALE_MAX: u8 = 200;
+pub const DEFAULT_TREE_SCALE: u8 = 100;
+
+fn default_tree_opacity() -> u8 {
+    DEFAULT_TREE_OPACITY
+}
+
+fn deserialize_tree_opacity<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<u8, D::Error> {
+    let opacity = u8::deserialize(deserializer)?;
+    if (TREE_OPACITY_MIN..=TREE_OPACITY_MAX).contains(&opacity) {
+        Ok(opacity)
+    } else {
+        Err(serde::de::Error::custom(format!(
+            "트리 투명도는 {TREE_OPACITY_MIN}~{TREE_OPACITY_MAX}여야 합니다"
+        )))
+    }
+}
+
+fn default_tree_scale() -> u8 {
+    DEFAULT_TREE_SCALE
+}
+
+fn deserialize_tree_scale<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<u8, D::Error> {
+    let scale = u8::deserialize(deserializer)?;
+    if (TREE_SCALE_MIN..=TREE_SCALE_MAX).contains(&scale) {
+        Ok(scale)
+    } else {
+        Err(serde::de::Error::custom(format!(
+            "트리 배율은 {TREE_SCALE_MIN}~{TREE_SCALE_MAX}여야 합니다"
+        )))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AppState {
     #[serde(deserialize_with = "super::deserialize_state_format")]
@@ -14,6 +56,16 @@ pub struct AppState {
     #[serde(deserialize_with = "read_window_rects")]
     pub window_rects: BTreeMap<String, RectJson>,
     pub dismissed_notices: Vec<String>,
+    #[serde(
+        default = "default_tree_opacity",
+        deserialize_with = "deserialize_tree_opacity"
+    )]
+    pub tree_opacity: u8,
+    #[serde(
+        default = "default_tree_scale",
+        deserialize_with = "deserialize_tree_scale"
+    )]
+    pub tree_scale: u8,
 }
 
 fn deserialize_active_slot<'de, D: serde::Deserializer<'de>>(
@@ -63,6 +115,8 @@ impl Default for AppState {
             active_slot: 1,
             window_rects: BTreeMap::new(),
             dismissed_notices: Vec::new(),
+            tree_opacity: DEFAULT_TREE_OPACITY,
+            tree_scale: DEFAULT_TREE_SCALE,
         }
     }
 }
@@ -121,5 +175,63 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["acquire_popup", "guide"]
         );
+        assert_eq!(read.tree_opacity, DEFAULT_TREE_OPACITY);
+        assert_eq!(read.tree_scale, DEFAULT_TREE_SCALE);
+    }
+
+    #[test]
+    fn tree_opacity_and_scale_default_when_missing_and_validate_range() {
+        let legacy = serde_json::json!({
+            "format_version": 1,
+            "active_slot": 1,
+            "window_rects": {},
+            "dismissed_notices": [],
+        });
+        let loaded: AppState = serde_json::from_value(legacy).unwrap();
+        assert_eq!(loaded.tree_opacity, DEFAULT_TREE_OPACITY);
+        assert_eq!(loaded.tree_scale, DEFAULT_TREE_SCALE);
+
+        for valid in [TREE_OPACITY_MIN, 65, TREE_OPACITY_MAX] {
+            let doc = serde_json::json!({
+                "format_version": 1,
+                "active_slot": 1,
+                "window_rects": {},
+                "dismissed_notices": [],
+                "tree_opacity": valid,
+            });
+            let loaded: AppState = serde_json::from_value(doc).unwrap();
+            assert_eq!(loaded.tree_opacity, valid);
+        }
+        for invalid in [0u8, TREE_OPACITY_MIN - 1, TREE_OPACITY_MAX + 1] {
+            let doc = serde_json::json!({
+                "format_version": 1,
+                "active_slot": 1,
+                "window_rects": {},
+                "dismissed_notices": [],
+                "tree_opacity": invalid,
+            });
+            assert!(serde_json::from_value::<AppState>(doc).is_err());
+        }
+        for valid in [TREE_SCALE_MIN, 100, TREE_SCALE_MAX] {
+            let doc = serde_json::json!({
+                "format_version": 1,
+                "active_slot": 1,
+                "window_rects": {},
+                "dismissed_notices": [],
+                "tree_scale": valid,
+            });
+            let loaded: AppState = serde_json::from_value(doc).unwrap();
+            assert_eq!(loaded.tree_scale, valid);
+        }
+        for invalid in [0u8, TREE_SCALE_MIN - 1, TREE_SCALE_MAX + 1] {
+            let doc = serde_json::json!({
+                "format_version": 1,
+                "active_slot": 1,
+                "window_rects": {},
+                "dismissed_notices": [],
+                "tree_scale": invalid,
+            });
+            assert!(serde_json::from_value::<AppState>(doc).is_err());
+        }
     }
 }

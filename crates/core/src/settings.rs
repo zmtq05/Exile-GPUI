@@ -619,7 +619,6 @@ pub fn binding_label(name: &'static str) -> &'static str {
         "toggle_settings" => "설정 창",
         "toggle_debug" => "디버그 패널",
         "tree_q" => "트리 도식의 Q",
-        "tree_w" => "트리 도식의 W",
         "tree_e" => "트리 도식의 E",
         "tree_1" => "트리 도식의 1",
         "tree_2" => "트리 도식의 2",

@@ -324,6 +324,39 @@ impl RuntimeAppState {
             .map(|queue| queue.request(file.to_owned(), to_json_bytes(&self.saved.value)))
     }
 
+    fn save_tree_rect_and_scale(
+        &mut self,
+        rect: PhysicalRect,
+        scale: u8,
+        active_slot: u8,
+        file: &Path,
+        queue: Option<&SaveQueue>,
+    ) -> Option<u64> {
+        self.saved
+            .value
+            .window_rects
+            .insert("tree".into(), rect.into());
+        self.saved.value.tree_scale = scale;
+        self.saved.value.active_slot = active_slot;
+        queue
+            .filter(|_| self.saved.writable)
+            .map(|queue| queue.request(file.to_owned(), to_json_bytes(&self.saved.value)))
+    }
+
+    fn save_tree_opacity(
+        &mut self,
+        opacity: u8,
+        active_slot: u8,
+        file: &Path,
+        queue: Option<&SaveQueue>,
+    ) -> Option<u64> {
+        self.saved.value.tree_opacity = opacity;
+        self.saved.value.active_slot = active_slot;
+        queue
+            .filter(|_| self.saved.writable)
+            .map(|queue| queue.request(file.to_owned(), to_json_bytes(&self.saved.value)))
+    }
+
     fn enqueue_shutdown(
         &mut self,
         session: &mut Session,

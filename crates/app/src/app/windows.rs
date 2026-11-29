@@ -172,7 +172,12 @@ impl Attached {
         game::foreground_pid() == Some(self.game.pid) && game::is_alive(&self.game)
     }
 
-    pub(super) fn tree_target(&self, state: &AppState, generation: u64) -> Option<TreeTarget<'_>> {
+    pub(super) fn tree_target(
+        &self,
+        state: &AppState,
+        font_size: u8,
+        generation: u64,
+    ) -> Option<TreeTarget<'_>> {
         let hook = self.hook.as_deref()?;
         self.in_foreground().then(|| TreeTarget {
             hook,
@@ -181,6 +186,9 @@ impl Attached {
             scale: self.scale,
             generation,
             saved: state.window_rects.get("tree").cloned().map(Into::into),
+            opacity: state.tree_opacity,
+            tree_scale: state.tree_scale,
+            font_size,
         })
     }
 

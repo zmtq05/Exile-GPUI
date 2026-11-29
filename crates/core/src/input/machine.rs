@@ -10,7 +10,6 @@ pub enum ActionKey {
     ToggleDebug,
     TreePrev,
     TreeNext,
-    TreeOverview,
     TreeAscendancy(u8),
     TreeHide,
     TreeClose,
