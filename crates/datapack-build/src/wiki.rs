@@ -597,7 +597,7 @@ fn run_with(
         fs::write(
             temporary.join("LICENSE-vendor-data"),
             format!(
-                "Source: Path of Exile Wiki — {ENDPOINT}\nLicense: Creative Commons Attribution-NonCommercial-ShareAlike 3.0 Unported (CC BY-NC-SA 3.0)\nOriginal license: https://creativecommons.org/licenses/by-nc-sa/3.0/legalcode\nWiki Copyrights: https://www.poewiki.net/wiki/Project:Copyrights\nFetched at: {fetched_at}\nTransformation: Cargo vendor_rewards/items join; metadata/title gem matching; Character class-code mapping; quest/NPC resolution; approved exceptions. Korean names remain in game/names.json. Unresolved rows and skipped-rule counts are recorded in report.json.\n"
+                "Source: Path of Exile Wiki — {ENDPOINT}\nOriginal authors: Path of Exile Wiki contributors (https://www.poewiki.net/)\nLicense: Creative Commons Attribution-NonCommercial-ShareAlike 3.0 Unported (CC BY-NC-SA 3.0)\nOriginal license: https://creativecommons.org/licenses/by-nc-sa/3.0/legalcode\nWiki Copyrights: https://www.poewiki.net/wiki/Project:Copyrights\nFetched at: {fetched_at}\nTransformation: Cargo vendor_rewards/items join; metadata/title gem matching; Character class-code mapping; quest/NPC resolution; approved exceptions. Korean names remain in game/names.json. Unresolved rows and skipped-rule counts are recorded in report.json.\n"
             ),
         )?;
         fs::write(&temporary_report, serde_json::to_vec_pretty(&report)?)?;
@@ -1372,6 +1372,7 @@ mod tests {
                 &diagnostics,
             );
             for expected in [
+                "Original authors: Path of Exile Wiki contributors (https://www.poewiki.net/)",
                 "CC BY-NC-SA 3.0",
                 "https://creativecommons.org/licenses/by-nc-sa/3.0/legalcode",
                 "https://www.poewiki.net/wiki/Project:Copyrights",

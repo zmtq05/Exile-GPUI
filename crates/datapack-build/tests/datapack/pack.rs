@@ -57,6 +57,7 @@ const VENDOR_JSON: &str = r#"{
 }"#;
 const VENDOR_LICENSE: &str = concat!(
     "Source: Path of Exile Wiki — https://www.poewiki.net/w/api.php\r\n",
+    "Original authors: Path of Exile Wiki contributors (https://www.poewiki.net/)\r\n",
     "License: Creative Commons Attribution-NonCommercial-ShareAlike 3.0 Unported (CC BY-NC-SA 3.0)\r\n",
     "Original license: https://creativecommons.org/licenses/by-nc-sa/3.0/legalcode\r\n",
     "Wiki Copyrights: https://www.poewiki.net/wiki/Project:Copyrights\r\n",
