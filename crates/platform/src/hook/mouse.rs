@@ -1,0 +1,188 @@
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::atomic::Ordering;
+
+use exile_core::geometry::PhysicalPoint;
+use exile_core::input::Mode;
+use windows::Win32::Foundation::{HINSTANCE, LPARAM, LRESULT, WPARAM};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::WindowsAndMessaging::{
+    CallNextHookEx, HC_ACTION, HHOOK, MSLLHOOKSTRUCT, SetWindowsHookExW, UnhookWindowsHookEx,
+    WH_MOUSE_LL, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEWHEEL, WM_RBUTTONDOWN,
+    WM_RBUTTONUP, WM_XBUTTONDOWN,
+};
+
+use super::dispatch::HookEvent;
+use super::foreground::refresh_foreground;
+use super::mode::{end_mode, load_mode, mode_from_token, refresh_wheel, wheel_epoch};
+use super::state::{State, with_state};
+use super::thread::tick_ms;
+use super::wheel::{MouseButton, TreeMouse};
+use crate::INPUT_MARK;
+
+pub(super) fn publish_mouse_state(s: &State) {
+    let bits = u8::from(s.mouse_hook.is_some()) | (u8::from(s.wheel.is_some()) << 1);
+    s.stats.mouse_state.store(bits, Ordering::Release);
+}
+
+pub(super) fn unhook_mouse(hook: HHOOK) {
+    // SAFETY: 이 스레드가 설치한 훅을 한 번만 해제한다.
+    let _ = unsafe { UnhookWindowsHookEx(hook) };
+}
+
+pub(super) fn item_menu_needs_mouse(s: &State) -> bool {
+    s.controls.item_menu.requested.load(Ordering::Acquire) != 0
+}
+
+pub(super) fn remove_mouse_hook(s: &mut State) {
+    if !s.tree_mouse.needs_hook(Mode::Default)
+        && let Some(hook) = s.mouse_hook.take()
+    {
+        s.controls.item_menu.ready.store(0, Ordering::Release);
+        (s.unhook_mouse)(hook);
+    }
+    publish_mouse_state(s);
+}
+
+pub(super) fn install_mouse_hook() -> windows::core::Result<HHOOK> {
+    // SAFETY: 콜백은 훅 스레드의 메시지 루프에서 실행한다.
+    unsafe { GetModuleHandleW(None) }.and_then(|module| unsafe {
+        SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_proc), Some(HINSTANCE(module.0)), 0)
+    })
+}
+
+pub(super) fn finish_mouse_install(
+    s: &mut State,
+    token: u64,
+    result: windows::core::Result<HHOOK>,
+) {
+    match result {
+        Ok(hook) => s.mouse_hook = Some(hook),
+        Err(_) => {
+            if mode_from_token(token) == Mode::Tree {
+                end_mode(s, token);
+                return;
+            }
+        }
+    }
+    publish_mouse_state(s);
+}
+
+unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    let consumed = code == HC_ACTION as i32
+        && catch_unwind(AssertUnwindSafe(|| handle_mouse(wparam, lparam))).unwrap_or(false);
+    if consumed {
+        return LRESULT(1);
+    }
+    // SAFETY: 받은 인자를 그대로 넘긴다.
+    unsafe { CallNextHookEx(None, code, wparam, lparam) }
+}
+
+pub(super) fn handle_mouse(wparam: WPARAM, lparam: LPARAM) -> bool {
+    // SAFETY: WH_MOUSE_LL의 HC_ACTION은 유효한 구조체를 준다.
+    let mouse = unsafe { &*(lparam.0 as *const MSLLHOOKSTRUCT) };
+    if mouse.dwExtraInfo == INPUT_MARK {
+        return false;
+    }
+    let mut consumed = false;
+    with_state(|s| {
+        let message = wparam.0 as u32;
+        // An unknown PID clears foreground, but owned button releases still need pairing.
+        if !refresh_foreground(s) && !matches!(message, WM_RBUTTONUP | WM_MBUTTONUP) {
+            return;
+        }
+        if message == WM_LBUTTONDOWN
+            && s.game_foreground
+            && let Some(id) = s.controls.item_menu.outside(PhysicalPoint {
+                x: mouse.pt.x,
+                y: mouse.pt.y,
+            })
+        {
+            s.emit(HookEvent::DismissItemMenu { id });
+        }
+        let token = s.observe_mode();
+        let mode = mode_from_token(token);
+        if let Some((button, down)) = match message {
+            WM_RBUTTONDOWN => Some((MouseButton::Right, true)),
+            WM_RBUTTONUP => Some((MouseButton::Right, false)),
+            WM_MBUTTONDOWN => Some((MouseButton::Middle, true)),
+            WM_MBUTTONUP => Some((MouseButton::Middle, false)),
+            _ => None,
+        } {
+            let (blocked, event) = s.tree_mouse.on_button(
+                button,
+                down,
+                mode == Mode::Tree && s.game_foreground,
+                PhysicalPoint {
+                    x: mouse.pt.x,
+                    y: mouse.pt.y,
+                },
+            );
+            if blocked {
+                consumed = true;
+                s.stats.last_event_ms.store(tick_ms(), Ordering::Relaxed);
+                if let Some(event) = event {
+                    s.emit(HookEvent::Mouse(event));
+                }
+                if !down
+                    && !s.tree_mouse.needs_hook(load_mode(&s.controls.mode))
+                    && !item_menu_needs_mouse(s)
+                {
+                    remove_mouse_hook(s);
+                }
+                return;
+            }
+        }
+        if message == WM_MOUSEWHEEL && mode == Mode::Tree {
+            let delta = (mouse.mouseData >> 16) as u16 as i16;
+            if delta != 0 {
+                let (blocked, event) =
+                    TreeMouse::on_wheel(s.game_foreground, s.dispatcher.modifier_bits(), delta > 0);
+                if blocked {
+                    consumed = true;
+                    s.stats.last_event_ms.store(tick_ms(), Ordering::Relaxed);
+                    if let Some(event) = event {
+                        s.emit(HookEvent::Mouse(event));
+                    }
+                    return;
+                }
+            }
+        }
+        if mode != Mode::Wheel {
+            return;
+        }
+        if !s.game_foreground {
+            return;
+        }
+        s.stats.last_event_ms.store(tick_ms(), Ordering::Relaxed);
+        refresh_wheel(s, token, tick_ms());
+        if matches!(message, WM_MOUSEWHEEL | WM_LBUTTONDOWN) {
+            if let Ok(popup) = s.controls.popup.try_read() {
+                s.popup = *popup;
+            }
+            if let Some((rect, overflow)) = s.popup
+                && (overflow || message == WM_LBUTTONDOWN)
+                && (0..i64::from(rect.width)).contains(&(i64::from(mouse.pt.x) - i64::from(rect.x)))
+                && (0..i64::from(rect.height))
+                    .contains(&(i64::from(mouse.pt.y) - i64::from(rect.y)))
+            {
+                return;
+            }
+        }
+        match message {
+            WM_MOUSEWHEEL => {
+                consumed = true;
+                let up = (mouse.mouseData >> 16) as u16 as i16 > 0;
+                if let Some(event) = s
+                    .wheel
+                    .as_mut()
+                    .and_then(|gate| gate.on_wheel(up, tick_ms(), wheel_epoch(token)))
+                {
+                    s.emit(HookEvent::Mouse(event));
+                }
+            }
+            WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN => end_mode(s, token),
+            _ => {}
+        }
+    });
+    consumed
+}
