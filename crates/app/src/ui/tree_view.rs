@@ -24,21 +24,21 @@ use exile_core::{
     },
 };
 use exile_platform::{
-    Hwnd, game,
+    game,
     hook::{HookHandle, MouseButton},
     mouse_pos::cursor_physical,
     window::{self, WindowMode},
 };
 use gpui::{
     AsyncApp, Bounds, Context, Entity, FillOptions, FillRule, PathBuilder, PathStyle, Pixels,
-    Point, Render, Rgba, SharedString, Window, WindowHandle, canvas, div, point, prelude::*, px,
+    Point, Render, Rgba, SharedString, Window, canvas, div, point, prelude::*, px,
 };
 
 use super::{SessionModel, theme};
 use crate::{
     overlay::{
-        TREE_CANVAS_MARGIN, TREE_FOOTER_HEIGHT, TREE_GAP, TREE_HEADER_HEIGHT, TreeChrome,
-        adopt_overlay, close_overlay, open_hidden_overlay, place_first_overlay, tree_anchor_screen,
+        OverlayWindow, TREE_CANVAS_MARGIN, TREE_FOOTER_HEIGHT, TREE_GAP, TREE_HEADER_HEIGHT,
+        TreeChrome, adopt_overlay, open_hidden_overlay, place_first_overlay, tree_anchor_screen,
         tree_canvas_transform, tree_drag_rect, tree_physical_scale, tree_rect_for_anchor,
         tree_rect_for_size, tree_window_size,
     },
@@ -603,8 +603,7 @@ impl Drag {
 }
 
 struct TreeWindow {
-    handle: WindowHandle<TreeView>,
-    hwnd: Hwnd,
+    window: OverlayWindow<TreeView>,
     rect: PhysicalRect,
     bounds: Option<TreeBounds>,
     anchor: Option<(f32, f32)>,
@@ -629,29 +628,28 @@ impl TreeWindow {
         let phys_scale = tree_physical_scale(target.client.height, target.tree_scale);
         let size = tree_window_size(target.client, bounds, phys_scale, chrome);
         let rect = tree_rect_for_size(target.client, target.saved, size);
-        let (handle, hwnd) =
-            cx.update(|cx| open_hidden_overlay(cx, rect, target.scale, |_, _| view))?;
+        let opened = cx.update(|cx| open_hidden_overlay(cx, rect, target.scale, |_, _| view))?;
+        let hwnd = opened.hwnd();
         if let Err(error) = adopt_overlay(hwnd, WindowMode::Passive) {
-            close_overlay(cx, &handle, Some(hwnd));
+            opened.close(cx);
             return Err(error);
         }
         if !place_first_overlay(hwnd, rect) {
-            close_overlay(cx, &handle, Some(hwnd));
+            opened.close(cx);
             anyhow::bail!("트리 도식 창을 요청한 위치에 배치하지 못했습니다");
         }
         if game::foreground_pid() != Some(target.pid) || target.hook.ticket() != ticket {
-            close_overlay(cx, &handle, Some(hwnd));
+            opened.close(cx);
             return Ok(None);
         }
         window::show(hwnd);
         if !target.hook.enter(ticket) {
             window::hide(hwnd);
-            close_overlay(cx, &handle, Some(hwnd));
+            opened.close(cx);
             return Ok(None);
         }
         Ok(Some(Self {
-            handle,
-            hwnd,
+            window: opened,
             rect,
             bounds,
             anchor,
@@ -667,7 +665,7 @@ impl TreeWindow {
         if self.client_height != target.client.height || self.tree_scale != target.tree_scale {
             self.client_height = target.client.height;
             self.tree_scale = target.tree_scale;
-            let _ = self.handle.update(cx, |view, _, cx| {
+            let _ = self.window.handle().update(cx, |view, _, cx| {
                 view.client_height = target.client.height;
                 view.tree_scale = target.tree_scale;
                 cx.notify();
@@ -693,16 +691,16 @@ impl TreeWindow {
         self.rect = rect;
         if self.hide_keys > 0 {
             if std::mem::replace(&mut self.visible, false) {
-                window::hide(self.hwnd);
+                window::hide(self.window.hwnd());
             }
             return false;
         }
         if moved || !self.visible {
-            window::place(self.hwnd, rect);
+            window::place(self.window.hwnd(), rect);
             window::flush_deferred();
         }
         if !self.visible && game::foreground_pid() == Some(target.pid) {
-            window::show(self.hwnd);
+            window::show(self.window.hwnd());
             self.visible = true;
             return true;
         }
@@ -711,9 +709,9 @@ impl TreeWindow {
 
     fn close(self, cx: &mut AsyncApp) {
         if self.visible {
-            window::hide(self.hwnd);
+            window::hide(self.window.hwnd());
         }
-        close_overlay(cx, &self.handle, Some(self.hwnd));
+        self.window.close(cx);
     }
 }
 
@@ -833,7 +831,8 @@ impl TreeOverlay {
             let old_bounds = window.bounds;
             let old_anchor = window.anchor;
             let (new_bounds, new_anchor) = window
-                .handle
+                .window
+                .handle()
                 .update(cx, |view, _, cx| {
                     model.update(cx, |m, cx| {
                         m.session.set_tree_stage(stage)?;
@@ -946,7 +945,8 @@ impl TreeOverlay {
             _ => return Ok(None),
         };
         window
-            .handle
+            .window
+            .handle()
             .update(cx, |view, _, cx| {
                 if view.hold(screen, action.phase) {
                     cx.notify();
@@ -979,7 +979,7 @@ impl TreeOverlay {
         )?;
         if let TreeButtonAction::Reset { scale, .. } = result {
             window.tree_scale = scale;
-            let _ = window.handle.update(cx, |view, _, cx| {
+            let _ = window.window.handle().update(cx, |view, _, cx| {
                 view.tree_scale = scale;
                 cx.notify();
             });
@@ -1014,7 +1014,7 @@ impl TreeOverlay {
             tree_rect_for_size(target.client, target.saved, new_size)
         };
         window.tree_scale = next_scale;
-        if let Err(error) = window.handle.update(cx, |view, _, cx| {
+        if let Err(error) = window.window.handle().update(cx, |view, _, cx| {
             view.tree_scale = next_scale;
             cx.notify();
         }) {
@@ -1029,7 +1029,7 @@ impl TreeOverlay {
         if next == current {
             return None;
         }
-        if let Err(error) = window.handle.update(cx, |view, _, cx| {
+        if let Err(error) = window.window.handle().update(cx, |view, _, cx| {
             view.opacity = next;
             cx.notify();
         }) {

@@ -24,7 +24,7 @@ use exile_platform::{
     log_reader::LogReader,
     window::{self, WindowMode},
 };
-use gpui::{AnyWindowHandle, App, AppContext as _, AsyncApp, Entity, Subscription, Task};
+use gpui::{App, AppContext as _, AsyncApp, Entity, Subscription, Task};
 
 use self::{calibration::Calibration, overlays::TransientOverlays};
 use super::{
@@ -142,7 +142,7 @@ pub(super) fn start(
     let (menu_tx, menu_rx) = async_channel::unbounded();
     let guide_tx = menu_tx.clone();
     let mut guide_subscription = None;
-    let (guide_handle, guide_hwnd) = open_hidden_overlay(cx, initial, 1.0, |_, cx| {
+    let guide = open_hidden_overlay(cx, initial, 1.0, |_, cx| {
         // Subscribe before open_window's first layout.
         guide_subscription = Some(cx.subscribe(
             &cx.entity(),
@@ -155,7 +155,7 @@ pub(super) fn start(
     })?;
     let debug_tx = menu_tx.clone();
     let mut debug_subscription = None;
-    let (debug_handle, debug_hwnd) = open_hidden_overlay(cx, initial, 1.0, |_, cx| {
+    let debug = open_hidden_overlay(cx, initial, 1.0, |_, cx| {
         // Subscribe before open_window's first layout.
         debug_subscription = Some(cx.subscribe(
             &cx.entity(),
@@ -170,7 +170,7 @@ pub(super) fn start(
     let foreground_epoch = Rc::new(omni::ForegroundEpoch::default());
     let ui_epoch = foreground_epoch.clone();
     let mut menu_entity = None;
-    let (menu_handle, menu_hwnd) = open_hidden_overlay(cx, initial, 1.0, |_, cx| {
+    let menu_panel = open_hidden_overlay(cx, initial, 1.0, |_, cx| {
         menu_entity = Some(cx.entity());
         SearchMenu::default()
     })?;
@@ -184,7 +184,7 @@ pub(super) fn start(
     let calibrate_tx = menu_tx.clone();
     let calibrate_epoch = foreground_epoch.clone();
     let mut calibrate_entity = None;
-    let (calibrate_handle, calibrate_hwnd) = open_hidden_overlay(cx, initial, 1.0, |_, cx| {
+    let calibrate_panel = open_hidden_overlay(cx, initial, 1.0, |_, cx| {
         calibrate_entity = Some(cx.entity());
         CalibrateView::default()
     })?;
@@ -196,41 +196,18 @@ pub(super) fn start(
         });
     });
     let mut slot_entity = None;
-    let (slot_handle, slot_hwnd) = open_hidden_overlay(cx, initial, 1.0, |_, cx| {
+    let slot_panel = open_hidden_overlay(cx, initial, 1.0, |_, cx| {
         slot_entity = Some(cx.entity());
         GuideSelect::new(model.clone(), cx)
     })?;
-    let fixed_panels: [(AnyWindowHandle, Hwnd, WindowMode, &str); 5] = [
-        (
-            guide_handle.into(),
-            guide_hwnd,
-            WindowMode::Passive,
-            "가이드",
-        ),
-        (
-            debug_handle.into(),
-            debug_hwnd,
-            WindowMode::Passive,
-            "디버그",
-        ),
-        (
-            menu_handle.into(),
-            menu_hwnd,
-            WindowMode::Interactive,
-            "검색",
-        ),
-        (
-            calibrate_handle.into(),
-            calibrate_hwnd,
-            WindowMode::Interactive,
-            "보정",
-        ),
-        (
-            slot_handle.into(),
-            slot_hwnd,
-            WindowMode::Interactive,
-            "가이드 선택",
-        ),
+    let menu_hwnd = menu_panel.hwnd();
+    let calibrate_hwnd = calibrate_panel.hwnd();
+    let fixed_panels = [
+        (guide.hwnd(), WindowMode::Passive, "가이드"),
+        (debug.hwnd(), WindowMode::Passive, "디버그"),
+        (menu_hwnd, WindowMode::Interactive, "검색"),
+        (calibrate_hwnd, WindowMode::Interactive, "보정"),
+        (slot_panel.hwnd(), WindowMode::Interactive, "가이드 선택"),
     ];
     let slot_view = slot_entity.expect("가이드 선택 창 엔티티");
     let acquire_tx = menu_tx.clone();
@@ -394,13 +371,13 @@ pub(super) fn start(
         menu,
         calibration: Calibration {
             view: calibrate,
-            hwnd: hwnds[PANEL_CALIBRATE],
+            hwnd: calibrate_hwnd,
             pending: None,
             context: None,
             id: 0,
             save: None,
         },
-        menu_hwnd: hwnds[PANEL_SEARCH],
+        menu_hwnd,
         menu_tx,
         menu_rx,
         notice_tx,
@@ -455,24 +432,23 @@ pub(super) fn start(
     };
     cx.spawn(async move |cx| {
         // `adopt` can send Win32 messages synchronously. The App borrow has ended here.
-        for &(_, hwnd, mode, name) in &fixed_panels {
+        for &(hwnd, mode, name) in &fixed_panels {
             if let Err(error) = adopt_overlay(hwnd, mode) {
                 startup_error.set(Some(
                     error.context(format!("{name} 패널을 초기화하지 못했습니다")),
                 ));
                 cx.update(|cx| {
-                    for (handle, _, _, _) in fixed_panels {
-                        if let Err(error) = handle.update(cx, |_, window, _| window.remove_window())
-                        {
-                            log::warn!("closing fixed panel failed: {error}");
-                        }
-                    }
+                    guide.close(cx);
+                    debug.close(cx);
+                    menu_panel.close(cx);
+                    calibrate_panel.close(cx);
+                    slot_panel.close(cx);
                     cx.quit();
                 });
                 return;
             }
         }
-        let hwnds = fixed_panels.map(|(_, hwnd, _, _)| hwnd);
+        let hwnds = fixed_panels.map(|(hwnd, _, _)| hwnd);
         for hwnd in hwnds {
             window::place(hwnd, initial);
         }

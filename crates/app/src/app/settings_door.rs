@@ -3,14 +3,14 @@ use std::{cell::RefCell, rc::Rc};
 use anyhow::Result;
 use exile_core::input::{Action, ActionKey, ActionPhase};
 use exile_platform::{Hwnd, game, hook::HookEvent, window};
-use gpui::{App, AsyncApp, Entity, Subscription, WindowHandle};
+use gpui::{App, AsyncApp, Entity, Subscription};
 
 use super::{
     MenuInput,
     slots::{ImportOrigin, SlotOverlay, apply_slot_event},
 };
 use crate::{
-    overlay::{close_overlay, open_settings_window, request_place, settings_rect},
+    overlay::{OverlayWindow, open_settings_window, request_place, settings_rect},
     session::{NoticeLevel, UiNotice},
     ui::{
         SessionModel,
@@ -153,10 +153,9 @@ pub(super) fn settings_open_failed(error: anyhow::Error) -> UiNotice {
 }
 
 pub(super) struct OpenSettings {
-    pub(super) handle: WindowHandle<SettingsWindow>,
+    window: OverlayWindow<SettingsWindow>,
     pub(super) id: u64,
     pub(super) character: Entity<CharacterSettings>,
-    pub(super) hwnd: Hwnd,
     pub(super) _events: [Subscription; 2],
 }
 
@@ -183,9 +182,9 @@ impl SettingsHost for NativeSettings<'_> {
         let client = self.game.and_then(|hwnd| game::client_rect(hwnd).ok());
         let rect = settings_rect(client, work);
         let wiring = self.wiring;
-        let (handle, hwnd, character, events) = self.cx.update(|cx| -> Result<_> {
+        let (open, character, events) = self.cx.update(|cx| -> Result<_> {
             let fonts = cx.text_system().all_font_names();
-            let (handle, hwnd) = open_settings_window(cx, rect, scale, |window, cx| {
+            let open = open_settings_window(cx, rect, scale, |window, cx| {
                 SettingsWindow::new(
                     wiring.settings.clone(),
                     wiring.model.clone(),
@@ -195,7 +194,7 @@ impl SettingsHost for NativeSettings<'_> {
                     cx,
                 )
             })?;
-            let view = handle.update(cx, |_, _, cx| cx.entity())?;
+            let view = open.handle().update(cx, |_, _, cx| cx.entity())?;
             let events = cx.subscribe(
                 &view,
                 settings_events(wiring.settings.clone(), wiring.tx.clone(), id),
@@ -219,30 +218,29 @@ impl SettingsHost for NativeSettings<'_> {
                     view.set_error(result.err().map(|n| n.text), cx)
                 });
             });
-            Ok((handle, hwnd, character, [events, edits]))
+            Ok((open, character, [events, edits]))
         })?;
         // 보이기 전에 물리 사각형을 맞춘다. 다른 DPI 모니터로 옮기면 GPUI가 `WM_DPICHANGED`의 제안
         // 사각형으로 크기를 바꾸므로(고정 `gpui_windows/src/events.rs` `handle_dpi_changed_msg`)
         // 옮긴 모니터에서 한 번 더 맞춘다.
         for _ in 0..2 {
-            self.cx.update(|cx| request_place(cx, hwnd, rect));
+            self.cx.update(|cx| request_place(cx, open.hwnd(), rect));
             window::flush_deferred();
         }
         Ok(OpenSettings {
             id,
             character,
-            handle,
-            hwnd,
+            window: open,
             _events: events,
         })
     }
 
-    fn alive(&mut self, window: &OpenSettings) -> bool {
-        window.handle.update(self.cx, |_, _, _| ()).is_ok()
+    fn alive(&mut self, open: &OpenSettings) -> bool {
+        open.window.handle().update(self.cx, |_, _, _| ()).is_ok()
     }
 
-    fn show(&mut self, window: &OpenSettings) -> Result<()> {
-        window::show_settings_window(window.hwnd)?;
+    fn show(&mut self, open: &OpenSettings) -> Result<()> {
+        window::show_settings_window(open.window.hwnd())?;
         Ok(())
     }
 
@@ -255,8 +253,8 @@ impl SettingsHost for NativeSettings<'_> {
         });
     }
 
-    fn close(&mut self, window: OpenSettings) {
-        self.gone(window.id);
-        close_overlay(self.cx, &window.handle, Some(window.hwnd));
+    fn close(&mut self, open: OpenSettings) {
+        self.gone(open.id);
+        open.window.close(self.cx);
     }
 }

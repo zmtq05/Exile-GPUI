@@ -5,19 +5,18 @@ use exile_core::{
     item_menu::ItemMenu,
 };
 use exile_platform::{
-    Hwnd,
     hook::{HookEvent, HookHandle},
     mouse_pos::cursor_physical,
     window::{self, WindowMode},
 };
-use gpui::{AsyncApp, Subscription, WindowHandle};
+use gpui::{AsyncApp, Subscription};
 
 use super::{
     MenuInput,
     windows::{Attached, cursor_menu_rect},
 };
 use crate::{
-    overlay::{adopt_overlay, close_overlay, open_hidden_overlay, place_first_overlay},
+    overlay::{OverlayWindow, adopt_overlay, open_hidden_overlay, place_first_overlay},
     ui::{
         item_menu::{ItemMenuEvent, ItemMenuWindow},
         theme,
@@ -107,8 +106,7 @@ pub(super) fn sync_item_menu_placement(
 }
 
 pub(super) struct OpenItemMenu {
-    pub(super) handle: WindowHandle<ItemMenuWindow>,
-    pub(super) hwnd: Hwnd,
+    pub(super) window: OverlayWindow<ItemMenuWindow>,
     pub(super) _subscription: Subscription,
     pub(super) links: Vec<ItemLinks>,
     pub(super) cursor: Option<PhysicalPoint>,
@@ -143,7 +141,7 @@ impl OpenItemMenu {
             })
             .unzip();
         let mut subscription = None;
-        let (handle, hwnd) = cx.update(|cx| {
+        let opened = cx.update(|cx| {
             let font_size = cx.global::<theme::Theme>().font_size;
             let width = ItemMenuWindow::width(font_size, current.rect.width);
             let height = ItemMenuWindow::height(labels.len(), font_size);
@@ -163,14 +161,13 @@ impl OpenItemMenu {
                 ItemMenuWindow::new(labels)
             })
         })?;
-        if let Err(error) = adopt_overlay(hwnd, WindowMode::Interactive) {
-            close_overlay(cx, &handle, Some(hwnd));
+        if let Err(error) = adopt_overlay(opened.hwnd(), WindowMode::Interactive) {
+            opened.close(cx);
             return Err(error);
         }
-        hook.prepare_item_menu(handle.window_id().as_u64());
+        hook.prepare_item_menu(opened.handle().window_id().as_u64());
         Ok(Self {
-            handle,
-            hwnd,
+            window: opened,
             _subscription: subscription.expect("메뉴 구독"),
             links,
             cursor,
@@ -189,28 +186,30 @@ impl OpenItemMenu {
             let height = ItemMenuWindow::height(self.links.len(), font_size);
             cursor_menu_rect(current.rect, self.cursor, width, height)
         });
-        let id = self.handle.window_id().as_u64();
+        let id = self.window.handle().window_id().as_u64();
+        let hwnd = self.window.hwnd();
         sync_item_menu_placement(
             &mut self.placed,
             rect,
             || hook.item_menu_mouse_prepared(id),
-            || (place_first_overlay(self.hwnd, rect) && current.in_foreground()).then_some(rect),
+            || (place_first_overlay(hwnd, rect) && current.in_foreground()).then_some(rect),
             || hook.activate_item_menu(id, rect),
-            || window::show(self.hwnd),
+            || window::show(hwnd),
         )
     }
 
     pub(super) fn visible_id(&self) -> Option<u64> {
-        self.placed.map(|_| self.handle.window_id().as_u64())
+        self.placed
+            .map(|_| self.window.handle().window_id().as_u64())
     }
 
     pub(super) fn close(self, cx: &mut AsyncApp, hook: Option<&HookHandle>) {
         if self.placed.is_some() {
-            window::hide(self.hwnd);
+            window::hide(self.window.hwnd());
         }
         if let Some(hook) = hook {
             hook.clear_item_menu();
         }
-        close_overlay(cx, &self.handle, Some(self.hwnd));
+        self.window.close(cx);
     }
 }

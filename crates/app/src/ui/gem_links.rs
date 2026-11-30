@@ -8,18 +8,14 @@ use exile_core::{
     guide::SpanKind,
     ids::GemId,
 };
-use exile_platform::{
-    Hwnd,
-    window::{self, WindowMode},
-};
+use exile_platform::window::{self, WindowMode};
 use gpui::{
-    AsyncApp, Context, Div, FontWeight, Render, Rgba, SharedString, Window, WindowHandle, div,
-    prelude::*, rgb,
+    AsyncApp, Context, Div, FontWeight, Render, Rgba, SharedString, Window, div, prelude::*, rgb,
 };
 
 use super::theme::{self, Theme};
 use crate::overlay::{
-    adopt_overlay, close_overlay, gem_links_rect, open_hidden_overlay, place_first_overlay,
+    OverlayWindow, adopt_overlay, gem_links_rect, open_hidden_overlay, place_first_overlay,
 };
 
 struct GemLabel {
@@ -160,8 +156,7 @@ impl Render for GemLinksView {
 }
 
 pub(crate) struct GemLinksWindow {
-    handle: WindowHandle<GemLinksView>,
-    hwnd: Hwnd,
+    window: OverlayWindow<GemLinksView>,
     measured: Rc<Cell<u32>>,
     font_size: u8,
     cursor: Option<PhysicalPoint>,
@@ -178,24 +173,23 @@ impl GemLinksWindow {
         cursor: Option<PhysicalPoint>,
     ) -> anyhow::Result<Self> {
         let measured = Rc::clone(&view.measured);
-        let ((handle, hwnd), font_size, width) = cx.update(|cx| {
+        let (opened, font_size, width) = cx.update(|cx| {
             let font_size = cx.global::<Theme>().font_size;
             let initial = gem_links_rect(client, font_size, 1, cursor);
             view.width = initial.width;
             open_hidden_overlay(cx, initial, scale, |_, _| view)
                 .map(|opened| (opened, font_size, initial.width))
         })?;
-        if let Err(error) = adopt_overlay(hwnd, WindowMode::Passive) {
-            close_overlay(cx, &handle, Some(hwnd));
+        if let Err(error) = adopt_overlay(opened.hwnd(), WindowMode::Passive) {
+            opened.close(cx);
             return Err(error);
         }
         if measured.get() == 0 {
-            close_overlay(cx, &handle, Some(hwnd));
+            opened.close(cx);
             anyhow::bail!("젬 링크 창의 내용 높이를 측정하지 못했습니다");
         }
         Ok(Self {
-            handle,
-            hwnd,
+            window: opened,
             measured,
             font_size,
             cursor,
@@ -213,7 +207,7 @@ impl GemLinksWindow {
         let rect = gem_links_rect(client, self.font_size, self.measured.get(), self.cursor);
         if self.width != rect.width {
             self.width = rect.width;
-            let _ = self.handle.update(cx, |view, _, cx| {
+            let _ = self.window.handle().update(cx, |view, _, cx| {
                 view.width = rect.width;
                 cx.notify();
             });
@@ -222,25 +216,25 @@ impl GemLinksWindow {
             return false;
         }
         if self.placed.is_some() {
-            window::place(self.hwnd, rect);
+            window::place(self.window.hwnd(), rect);
             window::flush_deferred();
             self.placed = Some(rect);
             return false;
         }
         // This passive window can show after the DPI retry even if the bounds differ.
-        place_first_overlay(self.hwnd, rect);
+        place_first_overlay(self.window.hwnd(), rect);
         if !foreground() {
             return false;
         }
-        window::show(self.hwnd);
+        window::show(self.window.hwnd());
         self.placed = Some(rect);
         true
     }
 
     pub fn close(self, cx: &mut AsyncApp) {
         if self.placed.is_some() {
-            window::hide(self.hwnd);
+            window::hide(self.window.hwnd());
         }
-        close_overlay(cx, &self.handle, Some(self.hwnd));
+        self.window.close(cx);
     }
 }

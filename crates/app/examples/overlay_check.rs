@@ -308,7 +308,7 @@ fn main() -> ExitCode {
                     clicks: 0,
                 },
             )?;
-            Ok([passive.1, interactive.1, schematic.1])
+            Ok([passive.hwnd(), interactive.hwnd(), schematic.hwnd()])
         })();
         let [passive, interactive, schematic] = match opened {
             Ok(hwnds) => hwnds,

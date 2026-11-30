@@ -7,15 +7,15 @@ use std::{
 
 use exile_core::geometry::{PhysicalPoint, PhysicalRect, clamp_into};
 use exile_platform::{
-    Hwnd, game,
+    game,
     mouse_pos::cursor_physical,
     window::{self, WindowMode},
 };
-use gpui::{AsyncApp, Context, SharedString, Window, WindowHandle, div, prelude::*};
+use gpui::{AsyncApp, Context, SharedString, Window, div, prelude::*};
 
 use super::theme::{self, ButtonKind, Theme};
 use crate::{
-    overlay::{adopt_overlay, close_overlay, open_hidden_overlay},
+    overlay::{OverlayWindow, adopt_overlay, open_hidden_overlay},
     session::{NoticeAction, NoticeLevel, UiNotice},
 };
 
@@ -333,16 +333,12 @@ impl NoticeWindows {
     ) {
         self.queue.expire(Instant::now());
         let viewport = client.map(|(rect, _, _)| (rect.width.min(MAX_WIDTH), rect.height));
-        self.windows.retain(|overlay| {
-            if self.queue.get(overlay.id).is_none()
+        for overlay in self.windows.extract_if(.., |overlay| {
+            self.queue.get(overlay.id).is_none()
                 || viewport.is_some_and(|size| size != overlay.viewport)
-            {
-                overlay.close(cx);
-                false
-            } else {
-                true
-            }
-        });
+        }) {
+            overlay.close(cx);
+        }
         let Some((client, scale, pid)) =
             client.filter(|(rect, _, _)| rect.width > 0 && rect.height > 0)
         else {
@@ -395,7 +391,7 @@ impl NoticeWindows {
                 .find_map(|&(id, rect)| (id == overlay.id).then_some(rect));
             if let Some(rect) = rect {
                 if overlay.placed != Some(rect) {
-                    window::place(overlay.hwnd, rect);
+                    window::place(overlay.window.hwnd(), rect);
                     overlay.placed = Some(rect);
                     place = true;
                 }
@@ -412,8 +408,8 @@ impl NoticeWindows {
                     continue;
                 };
                 overlay.first_placement = false;
-                if window::outer_rect(overlay.hwnd) != Some(rect) {
-                    window::place(overlay.hwnd, rect);
+                if window::outer_rect(overlay.window.hwnd()) != Some(rect) {
+                    window::place(overlay.window.hwnd(), rect);
                     retry = true;
                 }
             }
@@ -433,7 +429,7 @@ impl NoticeWindows {
                 && overlay.placed.is_some()
                 && (!overlay.visible || raise)
             {
-                window::show(overlay.hwnd);
+                window::show(overlay.window.hwnd());
                 if !overlay.visible {
                     self.queue.first_shown(id, Instant::now());
                     overlay.visible = true;
@@ -447,8 +443,7 @@ pub type MeasuredSize = Rc<Cell<Option<(u32, u32)>>>;
 
 struct NoticeWindow {
     id: NoticeId,
-    handle: WindowHandle<NoticeView>,
-    hwnd: Hwnd,
+    window: OverlayWindow<NoticeView>,
     viewport: (u32, u32),
     measured: MeasuredSize,
     visible: bool,
@@ -474,7 +469,7 @@ impl NoticeWindow {
             (width, client.height),
             Rc::clone(&measured),
         );
-        let (handle, hwnd) = cx.update(|cx| {
+        let opened = cx.update(|cx| {
             open_hidden_overlay(
                 cx,
                 PhysicalRect {
@@ -491,14 +486,13 @@ impl NoticeWindow {
         } else {
             WindowMode::Passive
         };
-        if let Err(error) = adopt_overlay(hwnd, mode) {
-            close_overlay(cx, &handle, Some(hwnd));
+        if let Err(error) = adopt_overlay(opened.hwnd(), mode) {
+            opened.close(cx);
             return Err(error);
         }
         Ok(Self {
             id: entry.id,
-            handle,
-            hwnd,
+            window: opened,
             viewport: (width, client.height),
             measured,
             visible: false,
@@ -509,14 +503,14 @@ impl NoticeWindow {
 
     fn hide(&mut self) {
         if self.visible {
-            window::hide(self.hwnd);
+            window::hide(self.window.hwnd());
             self.visible = false;
             self.placed = None;
         }
     }
 
-    fn close(&self, cx: &mut AsyncApp) {
-        close_overlay(cx, &self.handle, Some(self.hwnd));
+    fn close(self, cx: &mut AsyncApp) {
+        self.window.close(cx);
     }
 }
 

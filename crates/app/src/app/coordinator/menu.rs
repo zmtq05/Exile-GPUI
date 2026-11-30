@@ -581,7 +581,7 @@ impl Coordinator {
                     generation,
                 } if self.foreground_epoch.accepts(generation)
                     && self.overlays.item_menu.as_ref().is_some_and(|popup| {
-                        popup.handle.window_id() == window
+                        popup.window.handle().window_id() == window
                             && popup.placed.is_some()
                             && index < popup.links.len()
                     })

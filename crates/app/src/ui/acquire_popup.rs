@@ -6,7 +6,7 @@ use super::{
 use crate::{
     omni::{Purchase, ShownPurchase},
     overlay::{
-        adopt_overlay, close_overlay, open_hidden_overlay, place_first_overlay, request_place,
+        OverlayWindow, adopt_overlay, open_hidden_overlay, place_first_overlay, request_place,
     },
     save_queue::SaveQueue,
 };
@@ -16,13 +16,12 @@ use exile_core::{
     state::{AppState, Loaded, to_json_bytes},
 };
 use exile_platform::{
-    Hwnd,
     mouse_pos::{cursor_physical, primary_button_down},
     window::{self, WindowMode},
 };
 use gpui::{
-    AsyncApp, Context, Entity, MouseButton, Render, SharedString, Subscription, Window,
-    WindowHandle, div, prelude::*,
+    AsyncApp, Context, Entity, MouseButton, Render, SharedString, Subscription, Window, div,
+    prelude::*,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -363,8 +362,7 @@ impl PopupPosition<'_> {
 pub(crate) type PopupPlacement = ((PhysicalRect, bool), Option<ShownPurchase>);
 
 pub(crate) struct AcquireWindow {
-    handle: WindowHandle<AcquireView>,
-    hwnd: Hwnd,
+    window: OverlayWindow<AcquireView>,
     hook: Option<std::rc::Weak<exile_platform::hook::HookHandle>>,
     digits: u8,
     pub generation: u64,
@@ -387,7 +385,7 @@ impl AcquireWindow {
         let generation = purchase.generation;
         let digits = purchase.rows.len().min(9) as u8;
         let measured = Rc::new(Cell::new((0, 0)));
-        let (handle, hwnd) = cx.update(|cx| {
+        let opened = cx.update(|cx| {
             open_hidden_overlay(
                 cx,
                 PhysicalRect {
@@ -408,17 +406,16 @@ impl AcquireWindow {
                 },
             )
         })?;
-        if let Err(error) = adopt_overlay(hwnd, WindowMode::Interactive) {
-            close_overlay(cx, &handle, Some(hwnd));
+        if let Err(error) = adopt_overlay(opened.hwnd(), WindowMode::Interactive) {
+            opened.close(cx);
             return Err(error);
         }
         if measured.get().1 == 0 {
-            close_overlay(cx, &handle, Some(hwnd));
+            opened.close(cx);
             anyhow::bail!("획득함 목록 크기를 측정하지 못했습니다");
         }
         Ok(Self {
-            handle,
-            hwnd,
+            window: opened,
             hook: hook.map(Rc::downgrade),
             digits,
             generation,
@@ -430,7 +427,7 @@ impl AcquireWindow {
         })
     }
     pub fn toggle(&self, index: usize, cx: &mut AsyncApp) {
-        let _ = self.handle.update(cx, |view, _, cx| {
+        let _ = self.window.handle().update(cx, |view, _, cx| {
             view.labels[index].checked = !view.labels[index].checked;
             cx.notify();
         });
@@ -464,9 +461,9 @@ impl AcquireWindow {
             },
             |visible| {
                 if visible {
-                    window::show(self.hwnd)
+                    window::show(self.window.hwnd())
                 } else {
-                    window::hide(self.hwnd)
+                    window::hide(self.window.hwnd())
                 }
             },
         );
@@ -479,7 +476,7 @@ impl AcquireWindow {
     }
     pub fn close(mut self, cx: &mut AsyncApp) {
         self.hide();
-        close_overlay(cx, &self.handle, Some(self.hwnd));
+        self.window.close(cx);
     }
     /// Return a hit box only after native presentation. Foreground can change while flushing layout.
     pub fn place(
@@ -491,7 +488,7 @@ impl AcquireWindow {
     ) -> anyhow::Result<Option<PopupPlacement>> {
         if self.client_width != client.width {
             self.client_width = client.width;
-            let _ = self.handle.update(cx, |view, _, cx| {
+            let _ = self.window.handle().update(cx, |view, _, cx| {
                 view.client_width = client.width;
                 cx.notify();
             });
@@ -509,12 +506,12 @@ impl AcquireWindow {
         if self.placed != Some(rect) {
             if self.needs_initial_placement {
                 anyhow::ensure!(
-                    place_first_overlay(self.hwnd, rect),
+                    place_first_overlay(self.window.hwnd(), rect),
                     "획득함 팝업을 요청한 위치에 배치하지 못했습니다"
                 );
                 self.needs_initial_placement = false;
             } else {
-                cx.update(|cx| request_place(cx, self.hwnd, rect));
+                cx.update(|cx| request_place(cx, self.window.hwnd(), rect));
                 window::flush_deferred();
             }
             if self.placed.is_none() {

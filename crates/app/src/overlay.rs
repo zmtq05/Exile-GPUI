@@ -321,6 +321,27 @@ fn hwnd_of(window: &Window) -> Result<Hwnd> {
     }
 }
 
+/// GPUI 창과 그 네이티브 핸들. 닫을 때는 `close`만 쓴다. 그래야 `platform`의 미룬 배치도 함께 지운다.
+/// 값을 버려도 창은 닫히지 않는다(고정 패널은 앱이 끝날 때까지 산다).
+pub struct OverlayWindow<V: 'static> {
+    handle: WindowHandle<V>,
+    hwnd: Hwnd,
+}
+
+impl<V: 'static + Render> OverlayWindow<V> {
+    pub fn handle(&self) -> WindowHandle<V> {
+        self.handle
+    }
+
+    pub fn hwnd(&self) -> Hwnd {
+        self.hwnd
+    }
+
+    pub fn close<C: gpui::AppContext>(self, cx: &mut C) {
+        close_window(cx, &self.handle, Some(self.hwnd));
+    }
+}
+
 /// `overlay_check`용 창을 열고 전경 작업에서 `adopt` → 배치를 한다.
 /// `show`가 true일 때만 이어서 보인다. 이 함수는 `App` 대여 아래(GPUI 콜백, `update`)에서 불리므로,
 /// 창 프로시저로 메시지를 동기로 보내는 `window` 호출을 여기서 직접 하지 않는다.
@@ -333,13 +354,15 @@ pub fn open_overlay<V: 'static + Render>(
     scale: f32,
     show: bool,
     build: impl FnOnce(&mut Window, &mut Context<V>) -> V,
-) -> Result<(WindowHandle<V>, Hwnd)> {
-    let (handle, hwnd) = open_hidden_overlay(cx, rect, scale, build)?;
-    // The diagnostic opens these windows for the lifetime of its app.
+) -> Result<OverlayWindow<V>> {
+    let opened = open_hidden_overlay(cx, rect, scale, build)?;
+    let hwnd = opened.hwnd();
+    let handle = opened.handle();
+    // 진단 예제는 창을 앱 수명 동안 쓰지만, 예약된 adopt가 실패하면 여기서 닫는다.
     cx.spawn(async move |cx| {
         if let Err(error) = adopt_overlay(hwnd, mode) {
             log::error!("adopt({hwnd:?}) failed: {error}");
-            close_overlay(cx, &handle, Some(hwnd));
+            OverlayWindow { handle, hwnd }.close(cx);
             return;
         }
         cx.update(|cx| request_place(cx, hwnd, rect));
@@ -349,7 +372,7 @@ pub fn open_overlay<V: 'static + Render>(
         }
     })
     .detach();
-    Ok((handle, hwnd))
+    Ok(opened)
 }
 
 pub(crate) fn open_hidden_overlay<V: 'static + Render>(
@@ -357,7 +380,7 @@ pub(crate) fn open_hidden_overlay<V: 'static + Render>(
     rect: PhysicalRect,
     scale: f32,
     build: impl FnOnce(&mut Window, &mut Context<V>) -> V,
-) -> Result<(WindowHandle<V>, Hwnd)> {
+) -> Result<OverlayWindow<V>> {
     let options = WindowOptions {
         kind: WindowKind::PopUp,
         focus: false,
@@ -376,7 +399,7 @@ pub(crate) fn open_settings_window<V: 'static + Render>(
     rect: PhysicalRect,
     scale: f32,
     build: impl FnOnce(&mut Window, &mut Context<V>) -> V,
-) -> Result<(WindowHandle<V>, Hwnd)> {
+) -> Result<OverlayWindow<V>> {
     let options = WindowOptions {
         kind: WindowKind::PopUp,
         is_movable: true,
@@ -410,7 +433,7 @@ fn open_hidden<V: 'static + Render>(
     cx: &mut App,
     options: WindowOptions,
     build: impl FnOnce(&mut Window, &mut Context<V>) -> V,
-) -> Result<(WindowHandle<V>, Hwnd)> {
+) -> Result<OverlayWindow<V>> {
     let mut hwnd = None;
     let handle = cx.open_window(options, |window, cx| {
         hwnd = Some(hwnd_of(window));
@@ -419,7 +442,7 @@ fn open_hidden<V: 'static + Render>(
     let hwnd = match hwnd {
         Some(Ok(hwnd)) => hwnd,
         Some(Err(error)) => {
-            close_overlay(cx, &handle, None);
+            close_window(cx, &handle, None);
             return Err(error);
         }
         None => bail!("open_window did not build the root view"),
@@ -427,7 +450,7 @@ fn open_hidden<V: 'static + Render>(
 
     // GPUI applies the initial rect only on its activation path when show is
     // false. The caller must place the native window before it is shown.
-    Ok((handle, hwnd))
+    Ok(OverlayWindow { handle, hwnd })
 }
 
 /// Apply native overlay styles on the main thread, outside the App borrow.
@@ -459,7 +482,7 @@ fn first_placement_matches(
 }
 
 /// 창을 닫고 그 HWND의 미처리 배치 요청을 지운다.
-pub(crate) fn close_overlay<C: gpui::AppContext, V: 'static + Render>(
+fn close_window<C: gpui::AppContext, V: 'static + Render>(
     cx: &mut C,
     handle: &WindowHandle<V>,
     hwnd: Option<Hwnd>,

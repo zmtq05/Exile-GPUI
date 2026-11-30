@@ -414,3 +414,8 @@
 - 자동 검사: `cargo fmt --all --check` 통과, `cargo clippy --workspace --all-targets -- -D warnings` 통과, `cargo test -p exile-platform` 164 통과·0 실패·12 무시(새 시험 `window::tests::subclass_blocks_activation_and_reinstalls_cleanly` 포함, 무시 처리 없이 실행됨). `rg -n "GWLP_WNDPROC|WRAPPED" crates/platform/src/window.rs` 0건.
 - 에이전트 대조(reviewer 1회): 권고 1건 반영 — `SetWindowSubclass` 실패는 `GetLastError`가 보장되지 않으므로 `E_FAIL`과 명시 메시지로 돌려준다. 리뷰어 정적 확인: 모든 `adopt` 호출은 창을 만든 스레드에서 App 대여 밖에 실행되고, 고정 GPUI는 `GWLP_USERDATA`만 써 프로시저 교체와 충돌하지 않으며, 시스템 `comctl32.dll`이 세 함수를 이름으로 내보낸다.
 - [미검증] 게임 점검 ⑤(검색 목록·획득함·아이템 메뉴·젬 링크·트리 창 클릭 시 게임 전경 유지), 실제 앱 실행 파일에서의 서브클래스 설치.
+
+### E2단계: 오버레이 창 핸들과 HWND를 `OverlayWindow`로 묶기
+- 자동 검사: `cargo fmt --all --check` 통과, `cargo clippy --workspace --all-targets -- -D warnings` 통과, `cargo test -p exile-app` 514 통과·0 실패, `cargo build -p exile-app --examples` 통과. `rg -n "close_overlay" crates/app docs/gpui-guide.md` 0건. `rg -n "WindowHandle<" crates/app/src`는 `overlay.rs` 안 3건과 설정 창 시험 함수의 반환형·인자 2건뿐이다.
+- 에이전트 대조(reviewer 1회): 권고 1건, 잔여(수용). 진단 예제 전용 `open_overlay`는 예약한 `adopt` 작업에 핸들·HWND 사본을 남겨, `adopt` 실패 시 그 작업이 창을 닫고 호출자 쪽 `OverlayWindow`는 닫힌 창을 가리킨다. 단계 전 `(WindowHandle, Hwnd)` 반환과 같은 동작이다. 제품 경로는 해당하지 않는다: 임시 창은 `adopt`를 끝낸 뒤 값을 보관하고, `start`의 고정 패널은 `adopt` 작업이 `OverlayWindow`를 소유한 채 실패 시 닫으며 성공한 뒤에만 조정자를 만든다.
+- [미검증] 게임 점검 ⑤·⑦(임시 창 열기·닫기, 설정 창 열기·닫기), `overlay_check` 예제 실행.
