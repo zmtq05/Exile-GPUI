@@ -1,7 +1,7 @@
 //! 검사한 게임 데이터, 가이드와 선택적 상인 자료를 재현 가능한 zip으로 포장한다.
 //!
 //! `datapack-build [--patch <패치>] [--build-dir build] [--repo .] pack`.
-//! `dist/exile-gpui-data-<패치>/`와 같은 이름의 zip을 만든다.
+//! `dist/exile-gpui-data-<리그>-<내용ID>/`와 같은 이름의 zip을 만든다.
 
 use std::borrow::Cow;
 use std::cmp::Reverse;
@@ -21,9 +21,9 @@ use zip::write::SimpleFileOptions;
 
 use crate::assets;
 use crate::config::BuildConfig;
+use crate::content::{ContentHashes, VENDOR_JSON, VENDOR_NOTICE};
+use crate::staging;
 
-const VENDOR_JSON: &str = "vendor/vendor_rewards.ko.json";
-const VENDOR_NOTICE: &str = "vendor/LICENSE-vendor-data";
 const WIKI_SOURCE: &str = "https://www.poewiki.net/w/api.php";
 const WIKI_LICENSE: &str = "CC BY-NC-SA 3.0";
 const WIKI_LICENSE_NOTICE: &str =
@@ -288,34 +288,45 @@ fn git_revision(repo: &Path) -> String {
         .unwrap_or_else(|| "unknown".to_owned())
 }
 
-/// 기존 배포 폴더와 zip은 먼저 지운다. 실패한 포장은 둘 다 남기지 않는다.
+/// 모든 검사와 zip 생성이 끝난 뒤 배포한다. 실패하면 기존 배포물을 유지한다.
 /// staging에서 게임, 아이콘·글꼴, 트리 및 선택적 상인 자료를 가져온다.
 pub fn run(build_dir: &Path, repo: &Path, cfg: &BuildConfig) -> anyhow::Result<PathBuf> {
     let patch_league = PatchVersion::parse(&cfg.patch)
         .with_context(|| format!("잘못된 패치 번호: {}", cfg.patch))?
         .league();
-    let _lock = crate::staging::Lock::acquire(&build_dir.join("pack-staging").join(&cfg.patch))?;
+    let _lock = staging::Lock::acquire(&build_dir.join("pack-staging").join(&cfg.patch))?;
     let dist = repo.join("dist");
     fs::create_dir_all(&dist)?;
-    let name = format!("exile-gpui-data-{}", cfg.patch);
-    let output = dist.join(&name);
-    let zip_path = dist.join(format!("{name}.zip"));
-    if output.exists() {
-        fs::remove_dir_all(&output)?;
-    }
-    if zip_path.exists() {
-        fs::remove_file(&zip_path)?;
-    }
-    fs::create_dir_all(&output)?;
-    let result = build(build_dir, repo, cfg, patch_league, &output, &zip_path);
-    if let Err(error) = result {
-        fs::remove_dir_all(&output).context("실패한 배포 폴더를 지우지 못했습니다")?;
-        if zip_path.exists() {
-            fs::remove_file(&zip_path).context("실패한 zip을 지우지 못했습니다")?;
+    let (temporary, backup) =
+        staging::generation_paths(&dist, "pack", "", &staging::generation_id()?);
+    fs::create_dir(&temporary)?;
+    let result = (|| {
+        let folder = temporary.join("datapack");
+        let zip_path = temporary.join("datapack.zip");
+        fs::create_dir(&folder)?;
+        let id = build(build_dir, repo, cfg, patch_league, &folder, &zip_path)?;
+        let (major, minor) = patch_league;
+        let output = dist.join(format!("exile-gpui-data-{major}.{minor}-{id}"));
+        let zip = output.with_added_extension("zip");
+        // 다른 핫픽스라도 내용이 같으면 같은 배포 경로에 설치한다.
+        let _dist_lock = staging::Lock::acquire(&dist)?;
+        let previous = output.exists().then_some(backup.as_path());
+        staging::replace_dir(&folder, &output, previous, || {
+            fs::rename(&zip_path, &zip).with_context(|| format!("zip 설치 실패: {}", zip.display()))
+        })?;
+        if let Some(previous) = previous {
+            remove_temporary(previous);
         }
-        return Err(error);
+        Ok(output)
+    })();
+    remove_temporary(&temporary);
+    result
+}
+
+fn remove_temporary(path: &Path) {
+    if let Err(error) = fs::remove_dir_all(path) {
+        eprintln!("임시 배포 폴더 제거 실패: {}: {error}", path.display());
     }
-    Ok(output)
 }
 
 fn build(
@@ -325,7 +336,7 @@ fn build(
     patch_league: (u32, u32),
     output: &Path,
     zip_path: &Path,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<String> {
     let extract: ExtractMeta = serde_json::from_str(&fs::read_to_string(
         build_dir
             .join("raw")
@@ -396,6 +407,7 @@ fn build(
     let pack = DataPack::load(output)?;
     crate::check::read_trees(&pack, None)?;
     crate::check::read_checked(output, &pack)?;
+    let id = ContentHashes::read(output, &meta.files)?.id();
     files.insert("meta.json".into(), output.join("meta.json"));
     let mut zip = zip::ZipWriter::new(fs::File::create(zip_path)?);
     let options = SimpleFileOptions::default()
@@ -406,5 +418,5 @@ fn build(
         std::io::copy(&mut fs::File::open(path)?, &mut zip)?;
     }
     zip.finish()?.flush()?;
-    Ok(())
+    Ok(id)
 }

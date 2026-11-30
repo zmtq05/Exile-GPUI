@@ -114,22 +114,26 @@ impl Build {
         .unwrap();
     }
 
-    fn stage_and_pack(&self) {
+    fn stage_and_pack(&self) -> PathBuf {
         self.stage();
-        let output = self.run("pack");
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        let mut cfg = datapack_build::config::load(&self.0).unwrap();
+        cfg.patch = PATCH.into();
+        datapack_build::pack::run(&self.0.join("build"), &self.0, &cfg).unwrap()
     }
 
-    fn assert_pack_unpublished(&self, output: Output) {
+    fn assert_pack_failure(&self, output: Output, published: Option<&Path>) {
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert_eq!(output.status.code(), Some(1), "{stderr}");
-        let dist = self.0.join("dist");
-        assert!(!dist.join(format!("exile-gpui-data-{PATCH}")).exists());
-        assert!(!dist.join(format!("exile-gpui-data-{PATCH}.zip")).exists());
+        let entries = fs::read_dir(self.0.join("dist"))
+            .unwrap()
+            .filter(|entry| entry.as_ref().unwrap().file_name() != ".assets-pack.lock");
+        if let Some(folder) = published {
+            assert!(folder.is_dir());
+            assert!(folder.with_added_extension("zip").is_file());
+            assert_eq!(entries.count(), 2);
+        } else {
+            assert_eq!(entries.count(), 0);
+        }
     }
 }
 
@@ -395,14 +399,14 @@ fn legacy_staged_gems_cannot_be_published_without_colors() {
     fs::copy(old, build.staging().join("game/gems.json")).unwrap();
     let output = build.run("pack");
     assert!(String::from_utf8_lossy(&output.stderr).contains("color"));
-    build.assert_pack_unpublished(output);
+    build.assert_pack_failure(output, None);
 }
 
 #[test]
 fn competing_asset_or_pack_command_cannot_touch_owned_staging() {
     let build = Build::new();
     build.prepare_pack();
-    build.stage_and_pack();
+    let published = build.stage_and_pack();
     let lock = build.staging().join(".assets-pack.lock");
     let owner = fs::OpenOptions::new()
         .read(true)
@@ -415,16 +419,11 @@ fn competing_asset_or_pack_command_cannot_touch_owned_staging() {
         let output = build.run(command);
         assert!(!output.status.success());
         assert!(String::from_utf8_lossy(&output.stderr).contains(".assets-pack.lock"));
-        assert!(
-            build
-                .0
-                .join(format!("dist/exile-gpui-data-{PATCH}.zip"))
-                .exists()
-        );
+        assert!(published.with_added_extension("zip").is_file());
     }
     drop(owner);
     build.assert_rejected("spoqahansansneo-regular-poe.ttf");
-    build.assert_pack_unpublished(build.run("pack"));
+    build.assert_pack_failure(build.run("pack"), Some(&published));
 }
 
 #[test]
@@ -434,10 +433,10 @@ fn unlocked_staging_lock_file_allows_assets_and_pack() {
     let lock = build.staging().join(".assets-pack.lock");
     fs::File::create_new(&lock).unwrap();
 
-    build.stage_and_pack();
+    let published = build.stage_and_pack();
 
     assert!(lock.is_file());
-    let zip = build.0.join(format!("dist/exile-gpui-data-{PATCH}.zip"));
+    let zip = published.with_added_extension("zip");
     let archive = zip::ZipArchive::new(fs::File::open(zip).unwrap()).unwrap();
     assert!(
         !archive
@@ -466,14 +465,14 @@ fn wiki_cannot_touch_owned_staging() {
 fn a_failed_asset_rebuild_cannot_publish_stale_or_partial_assets() {
     let build = Build::new();
     build.prepare_pack();
-    build.stage_and_pack();
+    let published = build.stage_and_pack();
 
     fs::remove_file(build.raw().join(FONT)).unwrap();
     build.assert_rejected("spoqahansansneo-regular-poe.ttf");
-    build.assert_pack_unpublished(build.run("pack"));
+    build.assert_pack_failure(build.run("pack"), Some(&published));
 
     fs::write(build.raw().join(FONT), ttf(FAMILY)).unwrap();
-    build.stage_and_pack();
+    assert_eq!(build.stage_and_pack(), published);
 
     // This second sheet is processed after the nine icons on test.dds.
     fs::write(build.raw().join("icons/sheets/z-invalid.dds"), dds(98)).unwrap();
@@ -487,7 +486,7 @@ fn a_failed_asset_rebuild_cannot_publish_stale_or_partial_assets() {
     direction["width"] = json!(41);
     build.write_manifest(&bad_crop);
     build.assert_rejected("direction");
-    build.assert_pack_unpublished(build.run("pack"));
+    build.assert_pack_failure(build.run("pack"), Some(&published));
 }
 
 #[cfg(windows)]
@@ -497,7 +496,7 @@ fn read_only_staged_font_cannot_bypass_a_failed_asset_rebuild() {
 
     let build = Build::new();
     build.prepare_pack();
-    build.stage_and_pack();
+    let published = build.stage_and_pack();
 
     let staged_font = build.staging().join(FONT);
     let original_permissions = fs::metadata(&staged_font).unwrap().permissions();
@@ -522,5 +521,5 @@ fn read_only_staged_font_cannot_bypass_a_failed_asset_rebuild() {
         "{}",
         String::from_utf8_lossy(&assets.stderr)
     );
-    build.assert_pack_unpublished(pack);
+    build.assert_pack_failure(pack, Some(&published));
 }

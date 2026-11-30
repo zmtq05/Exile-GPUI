@@ -4,7 +4,7 @@ Path of Exile 1 한국(카카오) 클라이언트용 Windows 오버레이다. Ru
 
 ## 실행 파일과 데이터 팩
 
-배포본을 받을 때는 실행 파일과 사용할 게임 패치에 맞는 데이터 팩 zip을 **따로** 받는다. 실행 파일은 `exile-gpui.exe`다. 공개 다운로드 주소와 배포 자산 제공 여부는 [미검증]이며, 이 문서는 아직 확인되지 않은 다운로드 링크를 제공하지 않는다.
+배포본을 받을 때는 실행 파일과 사용할 게임 리그에 맞는 데이터 팩 zip을 **따로** 받는다. 실행 파일은 `exile-gpui.exe`다. 공개 다운로드 주소와 배포 자산 제공 여부는 [미검증]이며, 이 문서는 아직 확인되지 않은 다운로드 링크를 제공하지 않는다.
 
 1. 실행 파일을 원하는 폴더에 둔다.
 2. 데이터 팩 zip을 풀고, 팩 내용이 들어 있는 폴더를 `datapack\`으로 둔다. 기본 위치는 다음 둘 중 하나다.
@@ -14,6 +14,8 @@ Path of Exile 1 한국(카카오) 클라이언트용 Windows 오버레이다. Ru
 4. 게임을 테두리 없는 전체 화면으로 실행하고 `exile-gpui.exe`를 켠다. 게임을 찾기 전에는 기다리며, 연결된 게임이 전경에 있을 때 가이드가 나타난다.
 
 새 데이터 팩으로 바꿀 때는 알림 영역의 **종료**로 프로그램을 끈다. 기존 팩을 따로 보관하고, 새 zip을 풀어 사용 중인 `datapack/` 폴더를 **통째로 바꾼 뒤** 다시 켠다. 파일 일부만 덮어써서 서로 다른 패치 파일을 섞지 않는다. 사용자 설정과 `state\`는 데이터 팩 교체 대상이 아니다.
+
+게임과 데이터 팩의 리그가 다르면 가이드에 `다른 리그의 데이터 팩입니다. 이름과 가이드가 틀릴 수 있습니다.` 경고 띠가 뜬다. 같은 리그에서 핫픽스만 다르면 경고나 알림이 없다.
 
 데이터 팩 안의 가이드를 직접 고치면 다음 팩 교체 때 변경이 사라진다. 아래 **가이드 사본과 CLI**의 `guide copy`로 사용자 사본을 만든 뒤 외부 편집기로 고친다.
 
@@ -54,8 +56,6 @@ GGG 자료의 재배포 권한과 별개다. 코드만 사용하는 경우에도
 | 획득함 팝업이 보일 때 윗줄 숫자 `1`~`9` | 그 번호 줄의 체크를 바꾼다. 게임에는 전달하지 않는다. 도식이 열린 동안 `1`~`4`는 도식이 먼저 받는다 |
 
 F3/F4는 짧게 누르면 키를 뗄 때 판정한다. 길게 누르기는 누르고 있는 동안 기준 시간에 도달하면 한 번 적용한다. 자동 반복으로 여러 칸 이동하지 않는다. 범용 목록 키는 누를 때 동작한다.
-
-게임과 데이터 팩의 리그가 다르면 가이드에 경고 띠를 보인다. 핫픽스만 다르면 같은 버전에 대해 실행 중 알림을 한 번 낸다.
 
 omni-key의 구매 가능 지역은 **마지막 로그 지역**으로 정한다. 가이드에 표시 중인 막이 아니다. 누르고 있는 동안 지역이 바뀌어도 누를 때 정한 방식을 끝까지 쓴다. 범용 목록 키는 항상 즉시 동작한다.
 
@@ -278,9 +278,11 @@ cargo run -p datapack-build -- assets
 cargo run -p datapack-build -- wiki
 cargo run -p datapack-build -- tree
 cargo run -p datapack-build -- pack
-cargo run -p datapack-build -- check --pack dist/exile-gpui-data-<패치>
-cargo run -p datapack-build -- replay --pack dist/exile-gpui-data-<패치>
+cargo run -p datapack-build -- check --pack dist/exile-gpui-data-<리그>-<내용ID>
+cargo run -p datapack-build -- replay --pack dist/exile-gpui-data-<리그>-<내용ID>
 ```
+
+배포 폴더와 zip 이름에는 리그(`x.y`)와 내용 ID 8자가 들어간다. `datapack-build diff <이전 팩 폴더> <새 팩 폴더>`는 설정이나 네트워크 없이 두 팩의 실제 파일이 기록된 해시와 일치하는지 검사한 뒤 추가·삭제·변경 파일을 보여 준다(`cargo run -p datapack-build -- diff …`로 실행). 패치 번호는 어느 패치 자료로 만들었는지 남기는 기록이다. 같은 리그에서 내용 ID가 같으면 새로 배포하지 않는다.
 
 추출 도구와 `datapack-build`의 빌드 명령은 `--patch`를 생략하거나 `--patch latest`로 주면 [poe-tool-dev/latest-patch-version](https://github.com/poe-tool-dev/latest-patch-version)의 `latest.txt`(GGG 공식 자료 아님)에서 PoE1 최신 패치 번호를 받아 `최신 패치: <패치>`로 출력한다. 명령마다 번호를 새로 받으므로 그 사이 패치가 나오면 단계끼리 번호가 달라진다. 한 번의 갱신에서 모든 단계가 같은 번호를 쓰려면 첫 출력의 번호를 이후 명령에 `--patch <패치>`로 넘긴다.
 

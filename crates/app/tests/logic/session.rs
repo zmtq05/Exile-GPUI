@@ -121,12 +121,7 @@ fn patch_warnings() {
         patch: "3.29.3.1.4".into(),
     };
     s.apply_log(&hotfix, 0);
-    let notices = s.take_notices();
-    assert_eq!(notices.len(), 1);
-    assert_eq!(notices[0].key, "patch-hotfix:3.29.3.1.4");
-    assert_eq!(s.patch_state(), &PatchState::Hotfix("3.29.3.1.4".into()));
-    s.apply_start_patch(Some("3.29.3.4"));
-    s.apply_log(&hotfix, 0);
+    assert_eq!(s.patch_state(), &PatchState::Same);
     assert!(s.take_notices().is_empty());
     s.apply_log(
         &LogEvent::WebRoot {

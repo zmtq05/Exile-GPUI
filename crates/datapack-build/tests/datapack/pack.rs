@@ -146,14 +146,8 @@ impl Repo {
     fn run(&self) -> anyhow::Result<PathBuf> {
         pack::run(&self.0.join("build"), &self.0, &self.cfg())
     }
-    fn output(&self) -> PathBuf {
-        self.0.join("dist/exile-gpui-data-3.29.3.4")
-    }
     fn staging(&self) -> PathBuf {
         self.0.join("build/pack-staging/3.29.3.4")
-    }
-    fn zip(&self) -> PathBuf {
-        self.0.join("dist/exile-gpui-data-3.29.3.4.zip")
     }
     fn stage_vendor(&self) {
         let staging = self.staging();
@@ -162,8 +156,18 @@ impl Repo {
         fs::write(staging.join(VENDOR_LICENSE_PATH), VENDOR_LICENSE).unwrap();
     }
     fn assert_unpublished(&self) {
-        assert!(!self.output().exists());
-        assert!(!self.zip().exists());
+        assert_eq!(self.dist_entry_count(), 0);
+    }
+    fn assert_only_pack(&self, folder: &Path) {
+        assert!(folder.is_dir());
+        assert!(folder.with_added_extension("zip").is_file());
+        assert_eq!(self.dist_entry_count(), 2);
+    }
+    fn dist_entry_count(&self) -> usize {
+        fs::read_dir(self.0.join("dist"))
+            .unwrap()
+            .filter(|entry| entry.as_ref().unwrap().file_name() != ".assets-pack.lock")
+            .count()
     }
 }
 impl Drop for Repo {
@@ -187,7 +191,10 @@ fn copy_dir(from: &Path, to: &Path) {
 fn pack_is_loadable_hashed_and_reproducible() {
     let repo = Repo::new();
     let folder = repo.run().unwrap();
-    assert_eq!(folder, repo.output());
+    let name = folder.file_name().unwrap().to_str().unwrap();
+    let id = name.strip_prefix("exile-gpui-data-3.29-").unwrap();
+    assert_eq!(id.len(), 8);
+    assert!(id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
     let data = DataPack::load(&folder).unwrap();
     assert_eq!(data.meta.format_version, 3);
     assert_eq!(data.meta.schema_hash, "sha256:abc");
@@ -216,10 +223,7 @@ fn pack_is_loadable_hashed_and_reproducible() {
         assert!(!path.contains('\\'));
     }
     assert!(!data.meta.files.contains_key("meta.json"));
-    let zip = folder
-        .parent()
-        .unwrap()
-        .join("exile-gpui-data-3.29.3.4.zip");
+    let zip = folder.with_added_extension("zip");
     let first = fs::read(&zip).unwrap();
     let mut archive = zip::ZipArchive::new(std::io::Cursor::new(&first)).unwrap();
     let mut names = vec![];
@@ -244,7 +248,7 @@ fn pack_is_loadable_hashed_and_reproducible() {
     sorted.sort();
     assert_eq!(names, sorted);
     fs::write(folder.join("obsolete.txt"), "stale").unwrap();
-    repo.run().unwrap();
+    assert_eq!(repo.run().unwrap(), folder);
     assert!(!folder.join("obsolete.txt").exists());
     assert_eq!(fs::read(zip).unwrap(), first);
 }
@@ -257,7 +261,8 @@ fn pack_copies_tree_and_writes_tags_to_meta_and_notice() {
     let folder = repo.run().unwrap();
     let data = DataPack::load(&folder).unwrap();
     assert_eq!(data.meta.tree_tags, ["3.29.1b", "3.28.0g"]);
-    let mut archive = zip::ZipArchive::new(fs::File::open(repo.zip()).unwrap()).unwrap();
+    let mut archive =
+        zip::ZipArchive::new(fs::File::open(folder.with_added_extension("zip")).unwrap()).unwrap();
     for path in TREE_FILES {
         let expected = fs::read(repo.staging().join(path)).unwrap();
         assert_eq!(fs::read(folder.join(path)).unwrap(), expected, "{path}");
@@ -299,7 +304,8 @@ fn pack_includes_legacy_comparison_and_resolves_missing_league() {
     let tree = resolve("3_27", &data).unwrap();
     assert_eq!(tree.legacy.as_deref(), Some("3_27"));
     assert_eq!(tree.path, folder.join(TREE_FILES[0]));
-    let mut archive = zip::ZipArchive::new(fs::File::open(repo.zip()).unwrap()).unwrap();
+    let mut archive =
+        zip::ZipArchive::new(fs::File::open(folder.with_added_extension("zip")).unwrap()).unwrap();
     assert!(archive.by_name(&format!("datapack/{path}")).is_ok());
     assert!(data.meta.files.contains_key(path));
     let notice = fs::read_to_string(folder.join("NOTICE-GGG.txt")).unwrap();
@@ -434,7 +440,8 @@ fn all_staged_assets_reach_pack_zip_and_meta() {
     fs::write(staging.join("icons/source.dds"), b"not an output").unwrap();
     let folder = repo.run().unwrap();
     let data = DataPack::load(&folder).unwrap();
-    let mut archive = zip::ZipArchive::new(fs::File::open(repo.zip()).unwrap()).unwrap();
+    let mut archive =
+        zip::ZipArchive::new(fs::File::open(folder.with_added_extension("zip")).unwrap()).unwrap();
     for path in ICON_NAMES
         .iter()
         .map(|name| format!("icons/{name}.png"))
@@ -462,7 +469,7 @@ fn all_staged_assets_reach_pack_zip_and_meta() {
 #[test]
 fn missing_staged_asset_cannot_publish_pack() {
     let repo = Repo::new();
-    repo.run().unwrap();
+    let published = repo.run().unwrap();
     let icon = repo.staging().join("icons/dir_7.png");
     for path in [&icon, &repo.staging().join(FONT_PATH)] {
         let bytes = fs::read(path).unwrap();
@@ -472,7 +479,7 @@ fn missing_staged_asset_cannot_publish_pack() {
             error.contains(path.file_name().unwrap().to_str().unwrap()),
             "{error}"
         );
-        repo.assert_unpublished();
+        repo.assert_only_pack(&published);
         fs::write(path, bytes).unwrap();
     }
 }
@@ -486,7 +493,8 @@ fn vendor_json_and_license_are_both_packaged() {
     fs::write(repo.staging().join("vendor/report.json"), "{}").unwrap();
     fs::write(repo.staging().join("build-cache/private.pob"), "fixture").unwrap();
     let folder = repo.run().unwrap();
-    let mut archive = zip::ZipArchive::new(fs::File::open(repo.zip()).unwrap()).unwrap();
+    let mut archive =
+        zip::ZipArchive::new(fs::File::open(folder.with_added_extension("zip")).unwrap()).unwrap();
     for (path, bytes) in [
         (VENDOR_JSON_PATH, VENDOR_JSON.as_bytes()),
         (VENDOR_LICENSE_PATH, VENDOR_LICENSE.as_bytes()),
@@ -509,21 +517,21 @@ fn vendor_json_and_license_are_both_packaged() {
 #[test]
 fn vendor_without_license_fails_pack() {
     let repo = Repo::new();
-    repo.run().unwrap();
+    let published = repo.run().unwrap();
     repo.stage_vendor();
     fs::remove_file(repo.staging().join(VENDOR_LICENSE_PATH)).unwrap();
     assert!(repo.run().is_err());
-    repo.assert_unpublished();
+    repo.assert_only_pack(&published);
 }
 
 #[test]
 fn license_without_vendor_json_fails_pack() {
     let repo = Repo::new();
-    repo.run().unwrap();
+    let published = repo.run().unwrap();
     repo.stage_vendor();
     fs::remove_file(repo.staging().join(VENDOR_JSON_PATH)).unwrap();
     assert!(repo.run().is_err());
-    repo.assert_unpublished();
+    repo.assert_only_pack(&published);
 }
 
 #[test]
@@ -531,7 +539,7 @@ fn nonregular_vendor_files_cannot_publish_pack() {
     for relative in [VENDOR_JSON_PATH, VENDOR_LICENSE_PATH] {
         let repo = Repo::new();
         repo.stage_vendor();
-        repo.run().unwrap();
+        let published = repo.run().unwrap();
         let path = repo.staging().join(relative);
         fs::remove_file(&path).unwrap();
         // A directory exercises nonregular rejection without symlink privileges.
@@ -542,7 +550,7 @@ fn nonregular_vendor_files_cannot_publish_pack() {
             .strip_prefix("일반 파일이 아닌 항목: ")
             .unwrap_or_else(|| panic!("expected nonregular file rejection: {error}"));
         assert_eq!(Path::new(rejected_path), path.as_path());
-        repo.assert_unpublished();
+        repo.assert_only_pack(&published);
     }
 }
 
@@ -677,20 +685,34 @@ fn matching_invalid_vendor_timestamps_cannot_publish_pack() {
 }
 
 #[test]
-fn invalid_guide_removes_output_and_stale_zip() {
+fn invalid_guide_cannot_replace_a_completed_pack() {
     let repo = Repo::new();
-    repo.run().unwrap();
+    let published = repo.run().unwrap();
+    let zip = fs::read(published.with_added_extension("zip")).unwrap();
     fs::write(repo.0.join("guide/act-1.toml"), "broken = [").unwrap();
     assert!(repo.run().is_err());
-    assert!(!repo.output().exists());
-    assert!(
-        !repo
-            .output()
-            .parent()
-            .unwrap()
-            .join("exile-gpui-data-3.29.3.4.zip")
-            .exists()
+    repo.assert_only_pack(&published);
+    DataPack::load(&published).unwrap();
+    assert_eq!(
+        fs::read(published.with_added_extension("zip")).unwrap(),
+        zip
     );
+}
+
+#[test]
+fn pack_cannot_install_while_dist_is_locked() {
+    let repo = Repo::new();
+    let published = repo.run().unwrap();
+    let path = repo.0.join("dist").join(".assets-pack.lock");
+    let owner = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&path)
+        .unwrap();
+    owner.try_lock().unwrap();
+    let error = repo.run().unwrap_err().to_string();
+    assert!(error.contains(path.to_str().unwrap()), "{error}");
+    repo.assert_only_pack(&published);
 }
 
 #[test]
@@ -698,7 +720,7 @@ fn missing_guides_cannot_publish_pack() {
     let repo = Repo::new();
     fs::remove_dir_all(repo.0.join("guide")).unwrap();
     assert!(repo.run().is_err());
-    assert!(!repo.output().exists());
+    repo.assert_unpublished();
 }
 
 #[test]
@@ -729,6 +751,155 @@ fn cli_check_and_replay_work_without_build_config() {
         .unwrap();
     assert_eq!(output.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&output.stdout).contains("오류 Parse:"));
+}
+
+fn run_diff(repo: &Repo, old: &Path, new: &Path) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_datapack-build"))
+        .current_dir(&repo.0)
+        .arg("diff")
+        .arg(old)
+        .arg(new)
+        .output()
+        .unwrap()
+}
+
+fn diff(repo: &Repo, old: &Path, new: &Path) -> String {
+    let output = run_diff(repo, old, new);
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).unwrap()
+}
+
+fn write_diff_pack(root: &Path, patch: &str, files: &[(&str, &str)]) {
+    let files: std::collections::BTreeMap<_, _> = files
+        .iter()
+        .map(|&(relative, contents)| {
+            let path = root.join(relative);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, contents).unwrap();
+            let hash = Sha256::digest(contents);
+            let hex: String = hash.iter().map(|b| format!("{b:02x}")).collect();
+            (relative, format!("sha256:{hex}"))
+        })
+        .collect();
+    let meta = serde_json::json!({ "patch": patch, "files": files });
+    fs::write(root.join("meta.json"), meta.to_string()).unwrap();
+}
+
+#[test]
+fn diff_ignores_provenance_and_normalizes_vendor_json() {
+    let repo = Repo::new();
+    let old = repo.0.join("old");
+    let new = repo.0.join("new");
+    for (folder, patch, vendor, provenance) in [
+        (
+            &old,
+            "3.29.3.4",
+            r#"{"rewards":[{"gem":"G","act":1}],"fetched_at":"old"}"#,
+            "0",
+        ),
+        (
+            &new,
+            "3.29.3.5",
+            r#"{ "fetched_at": "new", "rewards": [ { "act": 1, "gem": "G" } ] }"#,
+            "1",
+        ),
+    ] {
+        write_diff_pack(
+            folder,
+            patch,
+            &[
+                ("game/gems.json", "old game bytes"),
+                (VENDOR_JSON_PATH, vendor),
+                (VENDOR_LICENSE_PATH, provenance),
+                ("NOTICE-GGG.txt", provenance),
+                ("NOTICE-exile-leveling.txt", provenance),
+            ],
+        );
+    }
+    assert_eq!(
+        diff(&repo, &old, &new),
+        "자료 패치: 3.29.3.4 → 3.29.3.5\n내용 같음 (624df6c7)\n"
+    );
+}
+
+#[test]
+fn changed_game_file_changes_pack_name_and_diff() {
+    let repo = Repo::new();
+    let old = repo.run().unwrap();
+    fs::write(
+        repo.staging().join("game/items.json"),
+        r#"{"bases":{},"uniques":[{"en":"Changed","ko":"고유 견본"}]}"#,
+    )
+    .unwrap();
+    let new = repo.run().unwrap();
+    assert_ne!(old, new);
+    let id = |folder: &Path| {
+        folder
+            .file_name()
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .strip_prefix("exile-gpui-data-3.29-")
+            .unwrap()
+            .to_owned()
+    };
+    let (old_id, new_id) = (id(&old), id(&new));
+    assert_eq!(
+        diff(&repo, &old, &new),
+        format!(
+            "자료 패치: 3.29.3.4 → 3.29.3.4\n변경: game/items.json\n바뀐 파일 1개 ({old_id} → {new_id})\n"
+        )
+    );
+}
+
+#[test]
+fn diff_lists_added_and_removed_paths_in_order() {
+    let repo = Repo::new();
+    let old = repo.0.join("old");
+    let new = repo.0.join("new");
+    for (folder, files) in [
+        (&old, ["game/b.json", "game/c.json"]),
+        (&new, ["game/a.json", "game/d.json"]),
+    ] {
+        write_diff_pack(folder, "3.29.3.4", &files.map(|path| (path, "{}")));
+    }
+    let output = diff(&repo, &old, &new);
+    assert!(output.contains(
+        "\n추가: game/a.json\n삭제: game/b.json\n삭제: game/c.json\n추가: game/d.json\n바뀐 파일 4개 ("
+    ));
+}
+
+#[test]
+fn diff_rejects_modified_or_missing_manifest_files() {
+    let repo = Repo::new();
+    let old = repo.0.join("old");
+    let new = repo.0.join("new");
+    let relative = "game/gems.json";
+    for folder in [&old, &new] {
+        write_diff_pack(folder, "3.29.3.4", &[(relative, "{}")]);
+    }
+    let path = new.join(relative);
+    for (contents, expected) in [
+        (Some("changed"), "팩 파일 해시 불일치"),
+        (None, "팩 파일 읽기 실패"),
+    ] {
+        if let Some(contents) = contents {
+            fs::write(&path, contents).unwrap();
+        } else {
+            fs::remove_file(&path).unwrap();
+        }
+        let output = run_diff(&repo, &old, &new);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{stderr}");
+        assert!(output.stdout.is_empty());
+        assert!(stderr.contains(expected), "{stderr}");
+        assert!(stderr.contains(path.to_str().unwrap()), "{stderr}");
+    }
 }
 
 #[test]
@@ -764,7 +935,7 @@ fn semantic_guide_error_removes_pack() {
         .replace("target_area = \"1_1_1\"", "target_area = \"not-an-area\"");
     fs::write(path, text).unwrap();
     assert!(repo.run().is_err());
-    assert!(!repo.output().exists());
+    repo.assert_unpublished();
 }
 
 #[test]
@@ -808,16 +979,24 @@ fn cli_pack_uses_build_config_and_cli_patch() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let pack = DataPack::load(&repo.output()).unwrap();
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let path = stdout
+        .lines()
+        .last()
+        .unwrap()
+        .strip_prefix("출력: ")
+        .unwrap();
+    let folder = Path::new(path);
+    let pack = DataPack::load(folder).unwrap();
     assert!(pack.meta.tree_tags.is_empty());
-    assert!(!repo.output().join("tree").exists());
+    assert!(!folder.join("tree").exists());
     assert_eq!(pack.meta.guide_source.exile_leveling, "test-commit");
-    let notice = fs::read_to_string(repo.output().join("NOTICE-GGG.txt")).unwrap();
+    let notice = fs::read_to_string(folder.join("NOTICE-GGG.txt")).unwrap();
     assert!(notice.contains("Path of Exile의 이름, 문구, 패시브 트리 데이터는 Grinding Gear Games의 권리다. 이 파일들은 게임 데이터에서 추출했다."));
     assert!(notice.contains("pathofexile-dat@16.0.1"));
     assert!(notice.contains("3.29.3.4"));
     assert!(notice.contains("트리 태그: 없음"));
-    let metadata = fs::read_to_string(repo.output().join("meta.json")).unwrap();
+    let metadata = fs::read_to_string(folder.join("meta.json")).unwrap();
     assert!(metadata.ends_with("}\n"));
 }
 

@@ -5,7 +5,8 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 use datapack_build::{
-    anonymize, assets, check, config, convert_route, exceptions, pack, replay, tables, tree, wiki,
+    anonymize, assets, check, config, content, convert_route, exceptions, pack, replay, tables,
+    tree, wiki,
 };
 
 #[derive(Debug, Parser)]
@@ -41,6 +42,8 @@ enum Command {
         #[arg(long)]
         pack: PathBuf,
     },
+    /// 두 데이터 팩의 배포 자료를 비교한다.
+    Diff { old: PathBuf, new: PathBuf },
     /// 가이드의 조건 조합과 경로 변형을 재생한다.
     Replay {
         #[arg(long)]
@@ -76,6 +79,7 @@ fn run(cli: Cli) -> anyhow::Result<()> {
     // 읽기 전용 명령과 로그 익명화는 빌드 설정이 없어도 실행할 수 있다.
     match cli.command {
         Command::Check { pack } => check::run(&pack),
+        Command::Diff { old, new } => content::diff(&old, &new),
         Command::Replay { pack, lookahead } => replay::run(&pack, lookahead),
         Command::AnonymizeLog {
             input,

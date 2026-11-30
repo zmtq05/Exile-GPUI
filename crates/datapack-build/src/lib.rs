@@ -4,6 +4,7 @@ pub mod anonymize;
 pub mod assets;
 pub mod check;
 pub mod config;
+pub mod content;
 pub mod convert_route;
 pub mod exceptions;
 pub mod pack;

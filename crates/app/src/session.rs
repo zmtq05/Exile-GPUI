@@ -1,11 +1,7 @@
 //! GPUI-free session: ordered inputs, Korean name rendering and slot snapshots.
 //! Character names stay in slot state and never enter notices or logs.
 
-use std::{
-    collections::{BTreeMap, HashSet},
-    ops::Range,
-    sync::Arc,
-};
+use std::{collections::BTreeMap, ops::Range, sync::Arc};
 
 use exile_core::{
     acquire::{BuildPlan, Source},
@@ -35,9 +31,12 @@ use crate::slots::{
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PatchState {
     Unknown,
+    /// 같은 리그(핫픽스 차이 포함).
     Same,
-    Hotfix(String),
-    DifferentMinor { pack: String, log: String },
+    DifferentMinor {
+        pack: String,
+        log: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -138,7 +137,6 @@ pub struct Session {
     notices: Vec<UiNotice>,
     off_route: Option<AreaId>,
     last_observed_area: Option<AreaId>,
-    seen_hotfixes: HashSet<String>,
 }
 
 impl Session {
@@ -177,7 +175,6 @@ impl Session {
             notices,
             off_route: None,
             last_observed_area: None,
-            seen_hotfixes: HashSet::new(),
         })
     }
 
@@ -892,17 +889,7 @@ impl Session {
             return;
         };
         self.patch = match compare(&pack_version, &log_version) {
-            PatchMatch::Same => PatchState::Same,
-            PatchMatch::HotfixOnly => {
-                if self.seen_hotfixes.insert(log.to_owned()) {
-                    self.notices.push(UiNotice::new(
-                        format!("patch-hotfix:{log}"),
-                        "게임과 데이터 팩의 핫픽스 버전이 다릅니다",
-                        NoticeLevel::Info,
-                    ));
-                }
-                PatchState::Hotfix(log.to_owned())
-            }
+            PatchMatch::Same | PatchMatch::HotfixOnly => PatchState::Same,
             PatchMatch::DifferentMinor => PatchState::DifferentMinor {
                 pack: self.pack.meta.patch.clone(),
                 log: log.to_owned(),
