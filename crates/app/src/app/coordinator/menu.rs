@@ -148,7 +148,7 @@ impl Coordinator {
                 return true;
             }
             if let Some(popup) = take_dismissed_item_menu(
-                &mut self.item_menu_window,
+                &mut self.overlays.item_menu,
                 &event,
                 OpenItemMenu::visible_id,
             ) {
@@ -168,7 +168,7 @@ impl Coordinator {
             if guide_select_allowed(
                 &event,
                 self.attached.is_some(),
-                self.pending_calibration.is_some() || self.calibration_context.is_some(),
+                self.calibration.is_active(),
                 self.model.read_with(cx, |m, _| m.debug.game_foreground),
                 &self.foreground_epoch,
             ) && self.model.update(cx, |m, _| {
@@ -285,7 +285,7 @@ impl Coordinator {
                     } else {
                         self.menu_state.invalidate(&mut self.paste_state);
                     }
-                    self.pending_calibration = None;
+                    self.calibration.pending = None;
                     self.foreground_epoch.foreground(false);
                     self.worker.set_foreground(false);
                     self.worker
@@ -305,8 +305,8 @@ impl Coordinator {
                     ..
                 } => {
                     let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());
-                    self.tree.close(cx, hook);
-                    if let Some(popup) = self.gem_links_window.take() {
+                    self.overlays.tree.close(cx, hook);
+                    if let Some(popup) = self.overlays.gem_links.take() {
                         popup.close(cx);
                     }
                     omni::on_hook_event(
@@ -316,9 +316,11 @@ impl Coordinator {
                         &self.search,
                         false,
                     );
-                    self.pending_calibration = None;
-                    self.calibrate.update(cx, |view, cx| view.end_drag(cx));
-                    if let Some(popup) = &mut self.acquire_window {
+                    self.calibration.pending = None;
+                    self.calibration
+                        .view
+                        .update(cx, |view, cx| view.end_drag(cx));
+                    if let Some(popup) = &mut self.overlays.acquire {
                         if let Some(hook) = hook {
                             hook.set_acquire_rect(None);
                         }
@@ -346,7 +348,7 @@ impl Coordinator {
                 } => {
                     let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());
                     if hook.is_none_or(|hook| hook.mode() != Mode::Tree) {
-                        self.tree.close(cx, hook);
+                        self.overlays.tree.close(cx, hook);
                     }
                     continue;
                 }
@@ -363,7 +365,7 @@ impl Coordinator {
                             self.foreground_epoch.current(),
                         )
                     }) {
-                        match self.tree.loaded(cx, &self.model, data, &target) {
+                        match self.overlays.tree.loaded(cx, &self.model, data, &target) {
                             Ok(Some(rect)) => {
                                 let active_slot =
                                     self.model.read_with(cx, |m, _| m.session.active_slot());
@@ -378,7 +380,7 @@ impl Coordinator {
                             Err(notice) => self.windows.notices.push(notice),
                         }
                     } else {
-                        self.tree.close(cx, hook);
+                        self.overlays.tree.close(cx, hook);
                     }
                     continue;
                 }
@@ -386,7 +388,7 @@ impl Coordinator {
                     event: HookEvent::Action { action, .. },
                     generation,
                 } if TreeOverlay::handles(action.key) => {
-                    if self.tree.active() {
+                    if self.overlays.tree.active() {
                         let font_size = self
                             .settings_wiring
                             .settings
@@ -394,7 +396,7 @@ impl Coordinator {
                         if let Some(target) = self.attached.as_ref().and_then(|a| {
                             a.tree_target(&self.app_state.saved.value, font_size, generation)
                         }) {
-                            match self.tree.action(cx, &self.model, action, &target) {
+                            match self.overlays.tree.action(cx, &self.model, action, &target) {
                                 Ok(Some(rect)) => {
                                     let active_slot =
                                         self.model.read_with(cx, |m, _| m.session.active_slot());
@@ -429,7 +431,7 @@ impl Coordinator {
                         if let Some(target) = self.attached.as_ref().and_then(|a| {
                             a.tree_target(&self.app_state.saved.value, font_size, generation)
                         }) && let Some(change) =
-                            self.tree.button(cx, button, down, point, &target)
+                            self.overlays.tree.button(cx, button, down, point, &target)
                         {
                             let active_slot =
                                 self.model.read_with(cx, |m, _| m.session.active_slot());
@@ -471,7 +473,8 @@ impl Coordinator {
                                         font_size,
                                         generation,
                                     )
-                                }) && let Some((scale, rect)) = self.tree.zoom(cx, &target, up)
+                                }) && let Some((scale, rect)) =
+                                    self.overlays.tree.zoom(cx, &target, up)
                                 {
                                     let active_slot =
                                         self.model.read_with(cx, |m, _| m.session.active_slot());
@@ -487,7 +490,9 @@ impl Coordinator {
                             TreeWheel::Opacity => {
                                 if self.attached.as_ref().is_some_and(|a| a.in_foreground()) {
                                     let opacity = self.app_state.saved.value.tree_opacity;
-                                    if let Some(next) = self.tree.set_opacity(cx, opacity, up) {
+                                    if let Some(next) =
+                                        self.overlays.tree.set_opacity(cx, opacity, up)
+                                    {
                                         let active_slot = self
                                             .model
                                             .read_with(cx, |m, _| m.session.active_slot());
@@ -554,9 +559,7 @@ impl Coordinator {
                         &mut self.paste_state,
                         event,
                         &self.search,
-                        self.pending_calibration.is_some()
-                            || self.calibration_context.is_some()
-                            || self.slots.borrow().is_open(),
+                        self.calibration.is_active() || self.slots.borrow().is_open(),
                     );
                     if !matches!(effect, MenuEffect::None) {
                         self.paste_state.clear();
@@ -569,7 +572,7 @@ impl Coordinator {
                     index,
                     generation,
                 } if self.foreground_epoch.accepts(generation)
-                    && self.item_menu_window.as_ref().is_some_and(|popup| {
+                    && self.overlays.item_menu.as_ref().is_some_and(|popup| {
                         popup.handle.window_id() == window
                             && popup.placed.is_some()
                             && index < popup.links.len()
@@ -649,7 +652,7 @@ impl Coordinator {
                         ));
                         continue;
                     }
-                    if self.calibration_context.is_some() {
+                    if self.calibration.context.is_some() {
                         continue;
                     }
                     // 메뉴에서 눌렀다면 같은 자리에, 트레이라면 기본 자리에 연다.
@@ -657,7 +660,7 @@ impl Coordinator {
                         .then_some(self.windows.menu_rect);
                     self.menu_state.invalidate(&mut self.paste_state);
                     reset_wheel(self.attached.as_ref().and_then(|a| a.hook.as_deref()));
-                    self.pending_calibration = None;
+                    self.calibration.pending = None;
                     omni::open_calibration_targets(&mut self.menu_state)
                 }
                 MenuInput::Ui {
@@ -674,7 +677,7 @@ impl Coordinator {
                         .into_iter()
                         .find(|target| target.id == id);
                     if let Some(target) = target
-                        && self.calibration_context.is_none()
+                        && self.calibration.context.is_none()
                     {
                         match start_calibration(
                             self.attached.as_ref(),
@@ -682,7 +685,7 @@ impl Coordinator {
                             self.foreground_epoch.current(),
                             target,
                         ) {
-                            Ok(request) => self.pending_calibration = Some(request),
+                            Ok(request) => self.calibration.pending = Some(request),
                             Err(notice) => self.windows.notices.push(notice),
                         }
                     }
@@ -690,18 +693,18 @@ impl Coordinator {
                 }
                 MenuInput::Calibration { event, generation }
                     if self.foreground_epoch.accepts(generation)
-                        && self.calibration_context.is_some() =>
+                        && self.calibration.context.is_some() =>
                 {
                     self.handle_calibration_event(cx, event);
                     continue;
                 }
                 MenuInput::CalibrationSaved { id, name, result } => {
-                    self.calibration_save = None;
+                    self.calibration.save = None;
                     match result {
                         Ok(update) => {
-                            if self.calibration_id == id {
-                                self.calibration_context = None;
-                                self.calibrate.update(cx, |view, cx| view.clear(cx));
+                            if self.calibration.id == id {
+                                self.calibration.context = None;
+                                self.calibration.view.update(cx, |view, cx| view.clear(cx));
                             }
                             self.windows.notices.push(calibration_notice(
                                 format!("{name} 보정을 저장했습니다"),
@@ -722,7 +725,8 @@ impl Coordinator {
                 }
                 MenuInput::Capture { id, result } => {
                     if self
-                        .pending_calibration
+                        .calibration
+                        .pending
                         .as_ref()
                         .is_some_and(|pending| pending.id == id)
                     {
@@ -781,11 +785,11 @@ impl Coordinator {
     fn handle_omni_input(&mut self, cx: &mut AsyncApp, input: OmniInput) -> Option<MenuEffect> {
         let current = self.attached.as_ref().expect("연결");
         let hook = current.hook.as_deref();
-        let calibrating = self.pending_calibration.is_some() || self.calibration_context.is_some();
+        let calibrating = self.calibration.is_active();
         let selector_open = self.slots.borrow().is_open();
         if matches!(input.phase, ActionPhase::Press | ActionPhase::Pending) {
             let cursor = cursor_physical();
-            self.tree.close(cx, hook);
+            self.overlays.tree.close(cx, hook);
             let fallback = self
                 .model
                 .read_with(cx, |model, _| omni_fallback(&model.session));
@@ -796,14 +800,14 @@ impl Coordinator {
                 OmniBarriers {
                     calibrating,
                     selector_open,
-                    links_open: self.gem_links_window.is_some(),
+                    links_open: self.overlays.gem_links.is_some(),
                     fallback,
                 },
                 (&self.search, &self.templates),
                 || attached_context(current),
                 |command| match command {
                     OmniCommand::CloseLinks => {
-                        if let Some(popup) = self.gem_links_window.take() {
+                        if let Some(popup) = self.overlays.gem_links.take() {
                             popup.close(cx);
                         }
                     }
@@ -883,7 +887,7 @@ impl Coordinator {
         });
         let mut can_open = true;
         if let Some(purchase) = purchase {
-            if let Some(old) = self.acquire_window.take() {
+            if let Some(old) = self.overlays.acquire.take() {
                 old.close(cx);
             }
             let current = self.attached.as_ref().expect("foreground attachment");
@@ -896,7 +900,7 @@ impl Coordinator {
                 current.hook.as_ref(),
                 &self.acquire_input,
             ) {
-                Ok(window) => self.acquire_window = Some(window),
+                Ok(window) => self.overlays.acquire = Some(window),
                 Err(error) => {
                     can_open = false;
                     self.windows.notices.push(UiNotice::new(
@@ -918,7 +922,7 @@ impl Coordinator {
         if let Some(notice) = notice {
             if !was_wheel && let Some(wheel) = self.paste_state.wheel.as_mut() {
                 if let Some(hook) = self.attached.as_ref().and_then(|a| a.hook.as_deref()) {
-                    self.tree.close(cx, Some(hook));
+                    self.overlays.tree.close(cx, Some(hook));
                     wheel.epoch = Some(wheel_epoch(hook.set_mode(Mode::Wheel)));
                 } else {
                     self.paste_state.clear();
@@ -931,7 +935,7 @@ impl Coordinator {
 
     async fn handle_item_picked(&mut self, cx: &mut AsyncApp, index: usize) {
         let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());
-        let mut popup = self.item_menu_window.take().expect("열린 아이템 메뉴");
+        let mut popup = self.overlays.item_menu.take().expect("열린 아이템 메뉴");
         let link = popup.links.swap_remove(index);
         popup.close(cx, hook);
         match link.open(open_url) {
@@ -966,7 +970,8 @@ impl Coordinator {
 
     fn handle_acquire_input(&mut self, cx: &mut AsyncApp, id: u64, event: AcquireInput) {
         let Some(window) = self
-            .acquire_window
+            .overlays
+            .acquire
             .as_mut()
             .filter(|window| window.generation == id && window.visible())
         else {
@@ -995,13 +1000,11 @@ impl Coordinator {
 
     fn handle_calibration_event(&mut self, cx: &mut AsyncApp, event: CalibrateEvent) {
         if matches!(event, CalibrateEvent::Cancel) {
-            self.calibration_context = None;
-            self.pending_calibration = None;
             self.menu_state.capture.clear();
-            self.calibrate.update(cx, |view, cx| view.clear(cx));
+            self.calibration.cancel(cx);
             return;
         }
-        if self.calibration_save.is_some() {
+        if self.calibration.save.is_some() {
             return;
         }
         let Some(current) = self.attached.as_ref().filter(|current| {
@@ -1010,8 +1013,8 @@ impl Coordinator {
             return;
         };
         let context = attached_context(current);
-        let captured = self.calibration_context.as_ref().expect("열린 보정 화면");
-        let prepared: Result<_, String> = self.calibrate.read_with(cx, |view, _| {
+        let captured = self.calibration.context.as_ref().expect("열린 보정 화면");
+        let prepared: Result<_, String> = self.calibration.view.read_with(cx, |view, _| {
             let state = view.state.as_ref().ok_or("보정 화면이 닫혔습니다")?;
             validate_context(captured, &context, (state.image.width, state.image.height))?;
             if !state.can_save() {
@@ -1041,8 +1044,8 @@ impl Coordinator {
         };
         let store = Arc::clone(&self.template_store);
         let save_tx = self.menu_tx.clone();
-        let id = self.calibration_id;
-        self.calibration_save = Some(cx.background_executor().spawn(async move {
+        let id = self.calibration.id;
+        self.calibration.save = Some(cx.background_executor().spawn(async move {
             let result = store.save(entry, &image);
             let _ = save_tx.try_send(MenuInput::CalibrationSaved { id, name, result });
         }));
@@ -1057,7 +1060,7 @@ impl Coordinator {
     ) {
         let Some((captured, target)) = finish_calibration_capture(
             &mut self.menu_state,
-            &mut self.pending_calibration,
+            &mut self.calibration.pending,
             id,
             self.foreground_epoch.current(),
         ) else {
@@ -1100,17 +1103,18 @@ impl Coordinator {
                                 );
                             }
                         });
-                        self.calibrate
+                        self.calibration
+                            .view
                             .update(cx, |view, cx| view.set_image(image, &target, cx));
                         self.model.update(cx, |model, cx| {
                             if model.debug.record_context(context.ok()) {
                                 cx.notify();
                             }
                         });
-                        self.calibration_context = Some(captured);
-                        self.calibration_id = id;
+                        self.calibration.context = Some(captured);
+                        self.calibration.id = id;
                         if self.shown[PANEL_CALIBRATE] {
-                            cx.update(|cx| request_place(cx, self.calibrate_hwnd, current.rect));
+                            cx.update(|cx| request_place(cx, self.calibration.hwnd, current.rect));
                         }
                     }
                     Err(error) => self
@@ -1141,7 +1145,7 @@ impl Coordinator {
             return;
         }
         if effect.closes_tree() {
-            self.tree.close(cx, hook);
+            self.overlays.tree.close(cx, hook);
         }
         if matches!(
             effect,
@@ -1151,7 +1155,7 @@ impl Coordinator {
                 | MenuEffect::ItemMenu(_)
                 | MenuEffect::Purchase
                 | MenuEffect::PasteNow { .. }
-        ) && let Some(popup) = self.item_menu_window.take()
+        ) && let Some(popup) = self.overlays.item_menu.take()
         {
             popup.close(cx, hook);
         }
@@ -1211,7 +1215,7 @@ impl Coordinator {
                     Ok(view) => {
                         let current = self.attached.as_ref().expect("연결");
                         match GemLinksWindow::open(cx, view, current.rect, current.scale, cursor) {
-                            Ok(popup) => self.gem_links_window = Some(popup),
+                            Ok(popup) => self.overlays.gem_links = Some(popup),
                             Err(error) => log::warn!("젬 링크 창 열기 실패: {error}"),
                         }
                     }
@@ -1227,7 +1231,7 @@ impl Coordinator {
                     self.foreground_epoch.current(),
                     self.menu_tx.clone(),
                 ) {
-                    Ok(popup) => self.item_menu_window = Some(popup),
+                    Ok(popup) => self.overlays.item_menu = Some(popup),
                     Err(error) => log::warn!("아이템 링크 메뉴 열기 실패: {error}"),
                 }
             }
@@ -1243,13 +1247,13 @@ impl Coordinator {
                 if std::mem::replace(&mut self.shown[PANEL_SEARCH], false) {
                     window::hide(self.menu_hwnd);
                 }
-                if let Some(popup) = self.gem_links_window.take() {
+                if let Some(popup) = self.overlays.gem_links.take() {
                     popup.close(cx);
                 }
                 if let Some(hook) = hook {
                     hook.set_acquire_rect(None);
                 }
-                if let Some(popup) = self.acquire_window.take() {
+                if let Some(popup) = self.overlays.acquire.take() {
                     popup.close(cx);
                 }
                 let font_size = self
@@ -1263,7 +1267,7 @@ impl Coordinator {
                         self.foreground_epoch.current(),
                     )
                 }) && let Some(ticket) = self.detection_ticket.take()
-                    && let Err(notice) = self.tree.open(cx, &self.model, &target, ticket)
+                    && let Err(notice) = self.overlays.tree.open(cx, &self.model, &target, ticket)
                 {
                     self.windows.notices.push(notice);
                 }

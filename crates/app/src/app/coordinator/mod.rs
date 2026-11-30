@@ -1,4 +1,6 @@
+mod calibration;
 mod menu;
+mod overlays;
 mod panels;
 
 use std::{
@@ -11,8 +13,8 @@ use std::{
 
 use anyhow::Result;
 use exile_core::{
-    detect::CaptureContext, geometry::PhysicalRect, input::build_tables, paths,
-    search_strings::SearchStrings, settings::Settings,
+    geometry::PhysicalRect, input::build_tables, paths, search_strings::SearchStrings,
+    settings::Settings,
 };
 use exile_platform::{
     Hwnd, elevation,
@@ -24,9 +26,9 @@ use exile_platform::{
 };
 use gpui::{AnyWindowHandle, App, AppContext as _, AsyncApp, Entity, Subscription, Task};
 
+use self::{calibration::Calibration, overlays::TransientOverlays};
 use super::{
     MenuInput, RuntimeAppState, Startup, enqueue_slots,
-    item_menu::OpenItemMenu,
     pumps::{
         CopyNoticeInput, DebugRecording, apply_log_event, connect_hook, copy_notice_pump,
         hook_pump, log_pump, watch_pump,
@@ -36,8 +38,8 @@ use super::{
     },
     slots::{ImportOrigin, SlotOverlay},
     windows::{
-        Attached, CalibrationCapture, PANEL_CALIBRATE, PANEL_DEBUG, PANEL_GUIDE_SELECT,
-        PANEL_SEARCH, Windows, calibration_notice, reset_wheel,
+        Attached, PANEL_CALIBRATE, PANEL_DEBUG, PANEL_GUIDE_SELECT, PANEL_SEARCH, Windows,
+        calibration_notice, reset_wheel,
     },
 };
 use crate::{
@@ -52,10 +54,9 @@ use crate::{
     tray::{Tray, TrayCommand},
     ui::{
         DebugPanel, DebugState, GuidePanel, SessionModel,
-        acquire_popup::{AcquireWindow, Input as AcquireInput},
+        acquire_popup::Input as AcquireInput,
         calibrate::{CalibrateEvent, CalibrateView},
         debug_panel::DebugPanelEvent,
-        gem_links::GemLinksWindow,
         guide_panel::GuidePanelEvent,
         guide_select::{self, GuideSelect, GuideSelectEvent},
         search_menu::{SearchMenu, SearchMenuEvent},
@@ -75,9 +76,8 @@ struct Coordinator {
     tray: Tray,
     model: Entity<SessionModel>,
     menu: Entity<SearchMenu>,
-    calibrate: Entity<CalibrateView>,
+    calibration: Calibration,
     menu_hwnd: Hwnd,
-    calibrate_hwnd: Hwnd,
     menu_tx: async_channel::Sender<MenuInput>,
     menu_rx: async_channel::Receiver<MenuInput>,
     notice_tx: async_channel::Sender<PublishedNotice>,
@@ -100,10 +100,7 @@ struct Coordinator {
     watch_task: Option<Task<()>>,
     copy_tx: Option<async_channel::Sender<CopyNoticeInput>>,
     copy_task: Option<Task<()>>,
-    acquire_window: Option<AcquireWindow>,
-    gem_links_window: Option<GemLinksWindow>,
-    item_menu_window: Option<OpenItemMenu>,
-    tree: TreeOverlay,
+    overlays: TransientOverlays,
     detection_ticket: Option<u64>,
     ready_menu: Option<MenuInput>,
     placement_save: Option<u64>,
@@ -113,10 +110,6 @@ struct Coordinator {
     capture_rx: Option<async_channel::Receiver<(u64, CaptureResult)>>,
     templates: TemplateCache,
     template_revision: TemplateRevision,
-    pending_calibration: Option<CalibrationCapture>,
-    calibration_context: Option<Result<CaptureContext, String>>,
-    calibration_id: u64,
-    calibration_save: Option<Task<()>>,
     shown: [bool; 6],
     settings_door: SettingsDoor<OpenSettings>,
     paused: bool,
@@ -399,9 +392,15 @@ pub(super) fn start(
         tray,
         model,
         menu,
-        calibrate,
+        calibration: Calibration {
+            view: calibrate,
+            hwnd: hwnds[PANEL_CALIBRATE],
+            pending: None,
+            context: None,
+            id: 0,
+            save: None,
+        },
         menu_hwnd: hwnds[PANEL_SEARCH],
-        calibrate_hwnd: hwnds[PANEL_CALIBRATE],
         menu_tx,
         menu_rx,
         notice_tx,
@@ -432,10 +431,12 @@ pub(super) fn start(
         watch_task,
         copy_tx,
         copy_task,
-        acquire_window: None,
-        gem_links_window: None,
-        item_menu_window: None,
-        tree,
+        overlays: TransientOverlays {
+            acquire: None,
+            gem_links: None,
+            item_menu: None,
+            tree,
+        },
         detection_ticket: None,
         ready_menu: None,
         placement_save: None,
@@ -445,10 +446,6 @@ pub(super) fn start(
         capture_rx: None,
         templates: TemplateCache::default(),
         template_revision: TemplateRevision::default(),
-        pending_calibration: None,
-        calibration_context: None,
-        calibration_id: 0,
-        calibration_save: None,
         shown: [false; 6],
         settings_door: SettingsDoor::default(),
         paused: false,
@@ -570,17 +567,8 @@ impl Coordinator {
 
     fn close_transient_overlays(&mut self, cx: &mut AsyncApp) {
         let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());
-        self.tree.close(cx, hook);
-        reset_wheel(hook);
-        if let Some(popup) = self.gem_links_window.take() {
-            popup.close(cx);
-        }
-        if let Some(popup) = self.item_menu_window.take() {
-            popup.close(cx, hook);
-        }
-        self.pending_calibration = None;
-        self.calibration_context = None;
-        self.calibrate.update(cx, |view, cx| view.clear(cx));
+        self.overlays.close_transient(cx, hook);
+        self.calibration.cancel(cx);
     }
 
     fn poll_fallback_foreground(&mut self, cx: &mut AsyncApp) {
@@ -711,21 +699,21 @@ impl Coordinator {
                 if let Ok(rect) = game::client_rect(current.game.hwnd) {
                     let scale = game::dpi_scale(current.game.hwnd);
                     if rect != current.rect || scale != current.scale {
-                        if self.calibration_context.is_some() {
-                            let captured_size = self.calibrate.read_with(cx, |view, _| {
+                        if self.calibration.context.is_some() {
+                            let captured_size = self.calibration.view.read_with(cx, |view, _| {
                                 view.state
                                     .as_ref()
                                     .map(|state| (state.image.width, state.image.height))
                             });
                             if captured_size != Some((rect.width, rect.height)) {
-                                self.calibration_context = None;
-                                self.calibrate.update(cx, |view, cx| view.clear(cx));
+                                self.calibration.context = None;
+                                self.calibration.view.update(cx, |view, cx| view.clear(cx));
                                 self.windows.notices.push(calibration_notice(
                                     "클라이언트 크기가 바뀌어 보정을 취소했습니다",
                                     NoticeLevel::Error,
                                 ));
                             } else if self.shown[PANEL_CALIBRATE] {
-                                cx.update(|cx| request_place(cx, self.calibrate_hwnd, rect));
+                                cx.update(|cx| request_place(cx, self.calibration.hwnd, rect));
                             }
                         }
                         cx.update(|cx| {
@@ -772,25 +760,16 @@ impl Coordinator {
         if let Some(notice) = self.menu_state.disconnect(
             &mut self.paste_state,
             self.foreground_epoch.current(),
-            self.pending_calibration.is_some(),
+            self.calibration.pending.is_some(),
         ) {
             self.windows.notices.push(notice);
         }
         self.capture_rx = None;
-        self.pending_calibration = None;
-        self.calibration_context = None;
-        self.calibrate.update(cx, |view, cx| view.clear(cx));
-        if let Some(popup) = self.acquire_window.take() {
+        self.calibration.cancel(cx);
+        if let Some(popup) = self.overlays.acquire.take() {
             popup.close(cx);
         }
-        if let Some(popup) = self.gem_links_window.take() {
-            popup.close(cx);
-        }
-        if let Some(popup) = self.item_menu_window.take() {
-            popup.close(cx, current.hook.as_deref());
-        }
-        self.tree.close(cx, current.hook.as_deref());
-        reset_wheel(current.hook.as_deref());
+        self.overlays.close_transient(cx, current.hook.as_deref());
         self.model.update(cx, |model, cx| {
             self.slots.borrow_mut().close(&mut model.session);
             model.debug.game_foreground = false;
@@ -946,9 +925,13 @@ impl Coordinator {
             _subscriptions,
             tray,
             mut windows,
-            acquire_window,
-            gem_links_window,
-            mut tree,
+            overlays:
+                TransientOverlays {
+                    acquire,
+                    gem_links,
+                    item_menu,
+                    mut tree,
+                },
             mut settings_door,
             settings_wiring,
             watcher,
@@ -957,12 +940,9 @@ impl Coordinator {
             worker,
             mut menu_state,
             mut paste_state,
-            mut pending_calibration,
-            mut calibration_context,
-            calibrate,
+            mut calibration,
             capture_rx,
             attached,
-            calibration_save,
             copy_task,
             queue,
             tracker,
@@ -970,7 +950,6 @@ impl Coordinator {
             dirs,
             app_file,
             done_rx,
-            item_menu_window,
             ready_menu,
             menu_rx,
             ..
@@ -982,15 +961,15 @@ impl Coordinator {
         let model = &settings_wiring.model;
         let slots = &settings_wiring.slots;
         let home = &dirs.home;
-        if let Some(popup) = item_menu_window {
+        if let Some(popup) = item_menu {
             popup.close(cx, attached.as_ref().and_then(|a| a.hook.as_deref()));
         }
         // 저장이 지연돼도 첫 await 전에 창과 입력·대기 요청부터 정리한다.
         windows.hide();
-        if let Some(popup) = acquire_window {
+        if let Some(popup) = acquire {
             popup.close(cx);
         }
-        if let Some(popup) = gem_links_window {
+        if let Some(popup) = gem_links {
             popup.close(cx);
         }
         tree.close(cx, attached.as_ref().and_then(|a| a.hook.as_deref()));
@@ -1010,9 +989,7 @@ impl Coordinator {
         worker.set_foreground(false);
         menu_state.invalidate(&mut paste_state);
         reset_wheel(attached.as_ref().and_then(|a| a.hook.as_deref()));
-        pending_calibration.take();
-        calibration_context.take();
-        calibrate.update(cx, |view, cx| view.clear(cx));
+        calibration.cancel(cx);
         drop(capture_rx);
         if let Some(current) = attached {
             current.stop(cx).await;
@@ -1025,7 +1002,7 @@ impl Coordinator {
                 worker.stop();
             })
             .await;
-        if let Some(save) = calibration_save {
+        if let Some(save) = calibration.save {
             save.await;
         }
         if let Some(task) = copy_task {

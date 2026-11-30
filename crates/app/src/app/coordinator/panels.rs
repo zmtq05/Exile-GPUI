@@ -39,8 +39,8 @@ impl Coordinator {
         };
         let menu_open = self.menu_state.open.is_some();
         let slots_open = self.slots.borrow().is_open();
-        let popup_open = self.paste_state.popup.is_some() && self.acquire_window.is_some();
-        let gem_links_open = self.gem_links_window.is_some();
+        let popup_open = self.paste_state.popup.is_some() && self.overlays.acquire.is_some();
+        let gem_links_open = self.overlays.gem_links.is_some();
         let (foreground, active_slot, fade_visible, next_fade_check) =
             self.model.read_with(cx, |model, _| {
                 let foreground = model.debug.game_foreground;
@@ -49,7 +49,7 @@ impl Coordinator {
                     || slots_open
                     || popup_open
                     || gem_links_open
-                    || self.item_menu_window.is_some()
+                    || self.overlays.item_menu.is_some()
                     // 게임이 배경에서 연결되어 첫 배치도 못 한 가이드를 미리 숨기지 않는다.
                     || (placement.is_none() && !foreground);
                 let (visible, next) = self.app_state.guide_fade.update(
@@ -67,7 +67,7 @@ impl Coordinator {
             self.app_state.guide_open && fade_visible,
             self.app_state.debug_open,
             menu_open,
-            self.calibration_context.is_some(),
+            self.calibration.context.is_some(),
             slots_open,
             self.paste_state.popup.is_some()
                 && self
@@ -75,7 +75,7 @@ impl Coordinator {
                     .as_ref()
                     .is_some_and(|a| game::foreground_pid() == Some(a.game.pid)),
         );
-        let popup_input = if let Some(popup) = &mut self.acquire_window {
+        let popup_input = if let Some(popup) = &mut self.overlays.acquire {
             if desired[PANEL_ACQUIRE] {
                 let current = self.attached.as_ref().expect("visible purchase");
                 let placement = popup
@@ -124,7 +124,7 @@ impl Coordinator {
             None
         };
         if self.paste_state.popup.is_none()
-            && let Some(old) = self.acquire_window.take()
+            && let Some(old) = self.overlays.acquire.take()
         {
             old.close(cx);
         }
@@ -200,7 +200,7 @@ impl Coordinator {
             self.shown[index] = visible;
         }
         let mut gem_links_shown = false;
-        if let Some(popup) = &mut self.gem_links_window {
+        if let Some(popup) = &mut self.overlays.gem_links {
             if let Some(current) = self
                 .attached
                 .as_ref()
@@ -213,7 +213,8 @@ impl Coordinator {
                 .as_ref()
                 .is_some_and(|a| foreground && a.in_foreground())
             {
-                self.gem_links_window
+                self.overlays
+                    .gem_links
                     .take()
                     .expect("열린 젬 링크 창")
                     .close(cx);
@@ -221,7 +222,7 @@ impl Coordinator {
         }
         let mut item_menu_shown = false;
         let mut item_menu_waiting = false;
-        if let Some(popup) = &mut self.item_menu_window {
+        if let Some(popup) = &mut self.overlays.item_menu {
             let placement = self
                 .attached
                 .as_ref()
@@ -236,14 +237,15 @@ impl Coordinator {
                 ItemMenuPlacement::Waiting => item_menu_waiting = true,
                 ItemMenuPlacement::Unchanged => {}
                 ItemMenuPlacement::Close => self
-                    .item_menu_window
+                    .overlays
+                    .item_menu
                     .take()
                     .expect("열린 아이템 메뉴")
                     .close(cx, self.attached.as_ref().and_then(|a| a.hook.as_deref())),
             }
         }
         let mut tree_shown = false;
-        if self.tree.active() {
+        if self.overlays.tree.active() {
             let font_size = self
                 .settings_wiring
                 .settings
@@ -253,7 +255,7 @@ impl Coordinator {
                 .as_ref()
                 .filter(|a| {
                     foreground
-                        && (!self.tree.displayed()
+                        && (!self.overlays.tree.displayed()
                             || a.hook.as_ref().is_some_and(|h| h.mode() == Mode::Tree))
                 })
                 .and_then(|a| {
@@ -264,9 +266,10 @@ impl Coordinator {
                     )
                 })
             {
-                tree_shown = self.tree.sync(cx, &target);
+                tree_shown = self.overlays.tree.sync(cx, &target);
             } else {
-                self.tree
+                self.overlays
+                    .tree
                     .close(cx, self.attached.as_ref().and_then(|a| a.hook.as_deref()));
             }
         }
@@ -312,13 +315,14 @@ impl Coordinator {
             Duration::from_millis(100).min(deadline.saturating_duration_since(Instant::now()));
         if item_menu_waiting
             || self
-                .acquire_window
+                .overlays
+                .acquire
                 .as_ref()
                 .is_some_and(AcquireWindow::dragging)
         {
             delay = delay.min(Duration::from_millis(12));
         }
-        if let Some(drag_delay) = self.tree.drag_delay() {
+        if let Some(drag_delay) = self.overlays.tree.drag_delay() {
             delay = delay.min(drag_delay);
         }
         if self.app_state.debug_open && self.attached.is_some() {
