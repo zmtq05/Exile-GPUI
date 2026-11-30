@@ -9,7 +9,7 @@ use std::{
 
 use exile_core::{
     datapack::tree_index::Orbits,
-    geometry::{PhysicalPoint, PhysicalRect, clamp_into, physical_to_logical},
+    geometry::{PhysicalPoint, PhysicalRect, physical_to_logical},
     input::{Action, ActionKey, ActionPhase, Mode},
     state::{
         DEFAULT_TREE_SCALE, TREE_OPACITY_MAX, TREE_OPACITY_MIN, TREE_SCALE_MAX, TREE_SCALE_MIN,
@@ -17,7 +17,7 @@ use exile_core::{
     },
     tree::{
         data::{NodeKind, TreeData, is_cluster},
-        layout::{Bounds as TreeBounds, LINE_WIDTH, bounds, position},
+        layout::{Bounds as TreeBounds, EdgeGeometry, LINE_WIDTH, bounds, edge_geometry, position},
         sets::{TreeDiff, ascendancy_views, diff},
         stage::{StagePair, pair, step},
         version::{TreeRef, changed_nodes, resolve},
@@ -30,17 +30,18 @@ use exile_platform::{
     window::{self, WindowMode},
 };
 use gpui::{
-    AsyncApp, Bounds, Context, Entity, FillOptions, FillRule, PathBuilder, PathStyle, Pixels,
-    Point, Render, Rgba, SharedString, Window, canvas, div, point, prelude::*, px,
+    App, AsyncApp, Bounds, Context, Entity, FillOptions, FillRule, PathBuilder, PathStyle, Pixels,
+    Point, Render, Rgba, SharedString, TextAlign, TextRun, Window, canvas, div, font, point,
+    prelude::*, px,
 };
 
 use super::{SessionModel, theme};
 use crate::{
     overlay::{
-        OverlayWindow, TREE_CANVAS_MARGIN, TREE_FOOTER_HEIGHT, TREE_GAP, TREE_HEADER_HEIGHT,
-        TreeChrome, adopt_overlay, open_hidden_overlay, place_first_overlay, tree_anchor_screen,
-        tree_canvas_transform, tree_drag_rect, tree_physical_scale, tree_rect_for_anchor,
-        tree_rect_for_size, tree_window_size,
+        OverlayWindow, TREE_CANVAS_MARGIN, adopt_overlay, open_hidden_overlay,
+        place_overlay_and_measure, tree_anchor_screen, tree_canvas_transform, tree_drag_rect,
+        tree_header_rect, tree_physical_scale, tree_rect_for_anchor, tree_rect_for_size,
+        tree_window_size,
     },
     session::{NoticeLevel, Session, UiNotice},
     tree_cache::{TreeCache, TreeLoaded},
@@ -58,29 +59,13 @@ impl TreeScreen {
     }
 }
 
-pub fn visible_sets(
-    screen: TreeScreen,
-    main: &TreeDiff,
-    asc: &[Option<TreeDiff>; 4],
-) -> Option<TreeDiff> {
-    let comparison = match screen {
-        TreeScreen::Ascendancy(n) => asc[TreeScreen::ascendancy_index(n)?].as_ref()?,
-        TreeScreen::Main => main,
-    };
-    Some(TreeDiff {
-        keep: comparison.keep.clone(),
-        add: comparison.add.clone(),
-        remove: comparison.remove.clone(),
-        missing: comparison.missing,
-    })
-}
-
 const COLORS: [gpui::Rgba; 3] = [theme::TREE_KEEP, theme::TREE_ADD, theme::TREE_REMOVE];
 const CHANGE_RING_WIDTH: f32 = 8.;
 const STRIP_BACKGROUND: Rgba = Rgba {
     a: 0.72,
     ..theme::BACKGROUND
 };
+const HEADER_PADDING: f32 = 8.;
 const OPACITY_STEP: u8 = 5;
 const SCALE_STEP: u8 = 2;
 
@@ -110,8 +95,9 @@ struct DrawNode {
 
 struct Diagram {
     nodes: Vec<DrawNode>,
+    mastery_labels: Vec<((f32, f32), SharedString)>,
     changed_count: usize,
-    edges: Vec<(usize, usize)>,
+    edges: Vec<(EdgeGeometry, usize)>,
     bounds: Option<TreeBounds>,
     anchor: Option<(f32, f32)>,
 }
@@ -124,8 +110,9 @@ impl Diagram {
         changed: Option<&BTreeSet<u32>>,
     ) -> Self {
         let mut nodes = Vec::with_capacity(sets.keep.len() + sets.add.len() + sets.remove.len());
+        let mut mastery_labels = Vec::new();
         let mut changed_count = 0;
-        let mut indices = BTreeMap::new();
+        let mut visible = BTreeMap::new();
         let mut class_start = None;
         for (color, ids) in [&sets.keep, &sets.add, &sets.remove]
             .into_iter()
@@ -138,16 +125,22 @@ impl Diagram {
                 if is_cluster(id, data) {
                     continue;
                 }
-                let Some((x, y)) = position(node, data, orbits) else {
+                let Some(position) = position(node, data, orbits) else {
                     continue;
                 };
+                let (x, y) = position.point;
                 if x.is_finite() && y.is_finite() {
                     if node.kind == NodeKind::ClassStart && class_start.is_none() {
                         class_start = Some((x, y));
                     }
                     let changed = changed.is_some_and(|ids| ids.contains(&id));
                     changed_count += usize::from(changed);
-                    indices.insert(id, nodes.len());
+                    visible.insert(id, (position, color));
+                    if node.kind == NodeKind::Mastery
+                        && let Some(ordinal) = sets.mastery_ordinals.get(&id)
+                    {
+                        mastery_labels.push(((x, y), ordinal.to_string().into()));
+                    }
                     nodes.push(DrawNode {
                         x,
                         y,
@@ -158,28 +151,34 @@ impl Diagram {
                 }
             }
         }
-        let bounds = bounds(nodes.iter().flat_map(|node| {
+        let mut edges = Vec::new();
+        for (&id, (start, start_color)) in &visible {
+            for &neighbor in &data.nodes[&id].out {
+                if let Some((end, end_color)) = visible.get(&neighbor)
+                    && (id < neighbor
+                        || (id > neighbor && !data.nodes[&neighbor].out.contains(&id)))
+                {
+                    edges.push((edge_geometry(start, end), (*start_color).max(*end_color)));
+                }
+            }
+        }
+        let node_extents = nodes.iter().flat_map(|node| {
             let radius = node.radius + if node.changed { CHANGE_RING_WIDTH } else { 0. };
             [
                 (node.x - radius, node.y - radius),
                 (node.x + radius, node.y + radius),
             ]
-        }));
+        });
+        let arc_extents = edges
+            .iter()
+            .filter_map(|(edge, _)| edge.arc_extent())
+            .flatten();
+        let bounds = bounds(node_extents.chain(arc_extents));
         let anchor = class_start
             .or_else(|| bounds.map(|b| ((b.min_x + b.max_x) * 0.5, (b.min_y + b.max_y) * 0.5)));
-        let mut edges = Vec::new();
-        for (&id, &from) in &indices {
-            for &neighbor in &data.nodes[&id].out {
-                if let Some(&to) = indices.get(&neighbor)
-                    && (id < neighbor
-                        || (id > neighbor && !data.nodes[&neighbor].out.contains(&id)))
-                {
-                    edges.push((from, to));
-                }
-            }
-        }
         Self {
             nodes,
+            mastery_labels,
             changed_count,
             edges,
             bounds,
@@ -187,7 +186,13 @@ impl Diagram {
         }
     }
 
-    fn paint(&self, area: Bounds<Pixels>, window: &mut Window, phys_scale: Option<f32>) {
+    fn paint(
+        &self,
+        area: Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut App,
+        phys_scale: Option<f32>,
+    ) {
         let Some(bounds) = self.bounds else { return };
         let scale_factor = window.scale_factor();
         let margin = physical_to_logical(TREE_CANVAS_MARGIN, scale_factor);
@@ -202,19 +207,25 @@ impl Diagram {
         if scale <= 0. {
             return;
         }
-        let center = |node: &DrawNode| {
-            area.origin + point(px(node.x * scale + offset_x), px(node.y * scale + offset_y))
+        let to_canvas = |(x, y): (f32, f32)| {
+            area.origin + point(px(x * scale + offset_x), px(y * scale + offset_y))
         };
         // 색마다 경로 하나를 만들고, 선을 먼저 그려 노드 원이 선 끝을 덮게 한다.
         let mut lines: [_; 3] = std::array::from_fn(|_| None);
-        for &(a, b) in &self.edges {
-            let (a, b) = (&self.nodes[a], &self.nodes[b]);
-            let (start, end) = (center(a), center(b));
+        for (edge, color) in &self.edges {
+            let (start, end) = (to_canvas(edge.start), to_canvas(edge.end));
             if start != end {
-                let path = lines[a.color.max(b.color)]
+                let path = lines[*color]
                     .get_or_insert_with(|| PathBuilder::stroke(px(LINE_WIDTH * scale)));
                 path.move_to(start);
-                path.line_to(end);
+                if let Some(arc) = edge.arc {
+                    let radius = px(arc.radius * scale);
+                    // 끝점에 적용한 변환이 arc_to가 복원하는 중심에도 적용된다.
+                    // 화면의 y축은 아래로 증가하므로 Lyon의 양의 sweep은 시계 방향이다.
+                    path.arc_to(point(radius, radius), px(0.), false, arc.clockwise, end);
+                } else {
+                    path.line_to(end);
+                }
             }
         }
         let mut circles: [_; 3] = std::array::from_fn(|_| None);
@@ -226,7 +237,7 @@ impl Diagram {
                     fill_rule: FillRule::NonZero,
                 }))
             });
-            let p = center(node);
+            let p = to_canvas((node.x, node.y));
             let radius = px(node.radius * scale);
             circle(path, p, radius);
             if node.changed {
@@ -245,6 +256,42 @@ impl Diagram {
                     Ok(path) => window.paint_path(path, color),
                     Err(error) => log::warn!("트리 경로를 그리지 못했습니다: {error}"),
                 }
+            }
+        }
+
+        let font_size = px(NodeKind::Mastery.radius() * scale * 1.4);
+        if self.mastery_labels.is_empty() || f32::from(font_size) * scale_factor < 8. {
+            return;
+        }
+        let mut run = TextRun {
+            len: 0,
+            font: font(cx.global::<theme::Theme>().font_family.clone()).bold(),
+            color: gpui::black(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        for &(center, ref text) in &self.mastery_labels {
+            run.len = text.len();
+            let text_system = window.text_system();
+            let line =
+                text_system.shape_line(text.clone(), font_size, std::slice::from_ref(&run), None);
+            let Some(glyph_run) = line.runs.first() else {
+                continue;
+            };
+            let digit_height = text_system.cap_height(glyph_run.font_id, font_size);
+            // 행 상자가 아닌 숫자 높이가 노드 가운데에 오도록 기준선을 맞춘다.
+            let origin =
+                to_canvas(center) + point(line.width() * -0.5, digit_height * 0.5 - line.ascent);
+            if let Err(error) = line.paint(
+                origin,
+                line.ascent + line.descent,
+                TextAlign::Left,
+                None,
+                window,
+                cx,
+            ) {
+                log::warn!("숙련 효과 번호를 그리지 못했습니다: {error}");
             }
         }
     }
@@ -382,7 +429,11 @@ impl TreeView {
         let warnings = header_warnings(sets.missing, main.changed_count, tref.legacy.is_some());
         StageDiagram {
             main: Rc::new(main),
-            title: cur.title.as_str().into(),
+            title: if cur.title.contains(['\r', '\n']) {
+                cur.title.replace(['\r', '\n'], " ").into()
+            } else {
+                cur.title.as_str().into()
+            },
             counter: format!("{}/{}", pair.position + 1, pair.count).into(),
             replacement: tref.legacy.as_deref().map(|legacy| {
                 format!("{} → {}", league_label(legacy), league_label(&tref.version)).into()
@@ -424,107 +475,132 @@ impl TreeView {
             _ => false,
         }
     }
+
+    fn screen(&self) -> TreeScreen {
+        self.held.last().copied().unwrap_or(TreeScreen::Main)
+    }
 }
 
 impl Render for TreeView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let scale = window.scale_factor();
-        let theme = cx.global::<theme::Theme>();
-        let screen = self.held.last().copied().unwrap_or(TreeScreen::Main);
-        let (diagram, mode) = match screen {
-            TreeScreen::Main => (&self.stage.main, None),
-            TreeScreen::Ascendancy(n) => {
-                let i = usize::from(n - 1);
-                (
-                    self.ascendancy[i].as_ref().expect("선택한 전직 화면"),
-                    Some(["전직 1", "전직 2", "전직 3", "전직 4"][i]),
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let diagram = Rc::clone(match self.screen() {
+            TreeScreen::Main => &self.stage.main,
+            TreeScreen::Ascendancy(n) => self.ascendancy[usize::from(n - 1)]
+                .as_ref()
+                .expect("선택한 전직 화면"),
+        });
+        let phys_scale = Some(tree_physical_scale(self.client_height, self.tree_scale));
+        div()
+            .size_full()
+            .overflow_hidden()
+            .opacity(f32::from(self.opacity) / 100.)
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |area, (), window, cx| diagram.paint(area, window, cx, phys_scale),
                 )
+                .size_full(),
+            )
+    }
+}
+
+struct TreeHeaderView {
+    tree: Entity<TreeView>,
+}
+
+impl TreeHeaderView {
+    fn gap(tree: &TreeView) -> f32 {
+        if tree.stage.replacement.is_some() {
+            4.
+        } else {
+            theme::GAP
+        }
+    }
+
+    fn labels(tree: &TreeView) -> impl Iterator<Item = (SharedString, Option<Rgba>)> + '_ {
+        let mode = match tree.screen() {
+            TreeScreen::Main => None,
+            TreeScreen::Ascendancy(n) => {
+                Some(["전직 1", "전직 2", "전직 3", "전직 4"][usize::from(n - 1)])
             }
         };
-        let diagram = Rc::clone(diagram);
-        let phys_scale = Some(tree_physical_scale(self.client_height, self.tree_scale));
-        let alpha = f32::from(self.opacity) / 100.;
-        let strip = |height| {
-            div()
-                .flex()
-                .items_center()
-                .flex_shrink_0()
-                .h(theme.px(height, scale))
-                .gap(theme.px(theme::GAP, scale))
-                .px(theme.px(8., scale))
-                .bg(STRIP_BACKGROUND)
-                .rounded(theme::px(3., scale))
+        mode.into_iter()
+            .map(|text| (text.into(), Some(theme::MUTED_TEXT)))
+            .chain([(tree.stage.title.clone(), None)])
+            .chain(
+                tree.stage
+                    .replacement
+                    .iter()
+                    .chain([&tree.stage.counter])
+                    .map(|text| (text.clone(), Some(theme::MUTED_TEXT))),
+            )
+            .chain(
+                tree.stage
+                    .warnings
+                    .iter()
+                    .flatten()
+                    .map(|text| (text.clone(), Some(theme::WARNING))),
+            )
+    }
+
+    fn content_width(tree: &TreeView, window: &Window, cx: &App, scale: f32) -> u32 {
+        let theme = cx.global::<theme::Theme>();
+        let font_size = theme.px(theme::FONT_SIZE, scale);
+        let gap = theme.px(Self::gap(tree), scale);
+        let mut width = theme.px(2. * HEADER_PADDING, scale);
+        let mut run = TextRun {
+            len: 0,
+            font: font(theme.font_family.clone()),
+            color: theme::TEXT.into(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
         };
+        for (index, (text, _)) in Self::labels(tree).enumerate() {
+            if index != 0 {
+                width += gap;
+            }
+            if !text.is_empty() {
+                run.len = text.len();
+                // GPUI의 텍스트 요소와 같이 각 줄의 논리 너비를 올림한다.
+                width += window
+                    .text_system()
+                    .layout_line(text, font_size, std::slice::from_ref(&run), None)
+                    .width
+                    .ceil();
+            }
+        }
+        (f32::from(width) * scale).ceil() as u32
+    }
+}
+
+impl Render for TreeHeaderView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let tree = self.tree.read(cx);
+        let theme = cx.global::<theme::Theme>();
+        let scale = window.scale_factor();
         div()
             .size_full()
             .overflow_hidden()
             .flex()
-            .flex_col()
-            .gap(theme.px(TREE_GAP, scale))
-            .opacity(alpha)
+            .items_center()
+            .gap(theme.px(Self::gap(tree), scale))
+            .px(theme.px(HEADER_PADDING, scale))
+            .bg(STRIP_BACKGROUND)
+            .rounded(theme::px(3., scale))
+            .opacity(f32::from(tree.opacity) / 100.)
             .font_family(theme.font_family.clone())
             .text_size(theme.px(theme::FONT_SIZE, scale))
             .line_height(theme.px(theme::FONT_SIZE * 1.35, scale))
             .text_color(theme::TEXT)
-            .child(
-                strip(TREE_HEADER_HEIGHT)
-                    .when(self.stage.replacement.is_some(), |header| {
-                        header.gap(theme.px(4., scale)).whitespace_nowrap()
-                    })
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .child(self.stage.title.clone()),
-                    )
-                    .children(self.stage.replacement.iter().map(|text| {
-                        div()
-                            .flex_shrink_0()
-                            .text_color(theme::MUTED_TEXT)
-                            .child(text.clone())
-                    }))
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .text_color(theme::MUTED_TEXT)
-                            .child(self.stage.counter.clone()),
-                    )
-                    .children(self.stage.warnings.iter().flatten().map(|text| {
-                        div()
-                            .flex_shrink_0()
-                            .text_color(theme::WARNING)
-                            .child(text.clone())
-                    })),
-            )
-            .child(
-                canvas(
-                    |_, _, _| (),
-                    move |area, (), window, _| diagram.paint(area, window, phys_scale),
-                )
-                .w_full()
-                .flex_1()
-                .min_h_0(),
-            )
-            .child(
-                strip(TREE_FOOTER_HEIGHT)
-                    .text_size(theme.px(11., scale))
-                    .line_height(theme.px(15., scale))
-                    .text_color(theme::MUTED_TEXT)
-                    .whitespace_nowrap()
-                    .when_some(mode, |footer, mode| {
-                        footer.child(div().flex_shrink_0().child(mode))
-                    })
-                    .children(
-                        ["● 유지", "● 추가", "● 제거"].into_iter().zip(COLORS).map(
-                            |(label, color)| div().flex_shrink_0().text_color(color).child(label),
-                        ),
-                    )
-                    .child(div().ml_auto().flex_shrink_0().child(format!(
-                        "배율 {}% · 투명 {}%",
-                        self.tree_scale, self.opacity
-                    ))),
-            )
+            .whitespace_nowrap()
+            .children(Self::labels(tree).map(|(text, color)| {
+                let label = div().child(text);
+                match color {
+                    Some(color) => label.flex_shrink_0().text_color(color),
+                    None => label.flex_1().min_w_0().truncate(),
+                }
+            }))
     }
 }
 
@@ -587,7 +663,7 @@ impl Drag {
             (MouseButton::Right, false) => {
                 let drag = active.take()?;
                 Some(TreeButtonAction::Moved(tree_drag_rect(
-                    client, drag.rect, drag.start, point,
+                    drag.rect, drag.start, point,
                 )))
             }
             (MouseButton::Middle, true) => {
@@ -604,6 +680,10 @@ impl Drag {
 
 struct TreeWindow {
     window: OverlayWindow<TreeView>,
+    header: OverlayWindow<TreeHeaderView>,
+    header_rect: Option<PhysicalRect>,
+    header_width: Option<u32>,
+    header_font: (u8, f32),
     rect: PhysicalRect,
     bounds: Option<TreeBounds>,
     anchor: Option<(f32, f32)>,
@@ -624,93 +704,237 @@ impl TreeWindow {
     ) -> anyhow::Result<Option<Self>> {
         let bounds = view.stage.main.bounds;
         let anchor = view.stage.main.anchor;
-        let chrome = TreeChrome::for_font(target.font_size);
         let phys_scale = tree_physical_scale(target.client.height, target.tree_scale);
-        let size = tree_window_size(target.client, bounds, phys_scale, chrome);
+        let size = tree_window_size(bounds, phys_scale);
         let rect = tree_rect_for_size(target.client, target.saved, size);
         let opened = cx.update(|cx| open_hidden_overlay(cx, rect, target.scale, |_, _| view))?;
-        let hwnd = opened.hwnd();
-        if let Err(error) = adopt_overlay(hwnd, WindowMode::Passive) {
-            opened.close(cx);
-            return Err(error);
-        }
-        if !place_first_overlay(hwnd, rect) {
-            opened.close(cx);
-            anyhow::bail!("트리 도식 창을 요청한 위치에 배치하지 못했습니다");
-        }
-        if game::foreground_pid() != Some(target.pid) || target.hook.ticket() != ticket {
-            opened.close(cx);
-            return Ok(None);
-        }
-        window::show(hwnd);
-        if !target.hook.enter(ticket) {
-            window::hide(hwnd);
-            opened.close(cx);
-            return Ok(None);
-        }
-        Ok(Some(Self {
+        let header = opened
+            .handle()
+            .update(cx, |tree, window, cx| {
+                (
+                    cx.entity(),
+                    TreeHeaderView::content_width(tree, window, cx, target.scale),
+                )
+            })
+            .and_then(|(tree, width)| {
+                let rect = tree_header_rect(target.client, width, target.font_size);
+                cx.update(|cx| {
+                    open_hidden_overlay(cx, rect, target.scale, |_, _| TreeHeaderView { tree })
+                })
+                .map(|header| (header, width, rect))
+            });
+        let (header, header_width, header_rect) = match header {
+            Ok(header) => header,
+            Err(error) => {
+                opened.close(cx);
+                return Err(error);
+            }
+        };
+        let mut tree = Self {
             window: opened,
+            header,
+            header_rect: None,
+            header_width: Some(header_width),
+            header_font: (target.font_size, target.scale),
             rect,
             bounds,
             anchor,
             client_height: target.client.height,
             tree_scale: target.tree_scale,
-            visible: true,
+            visible: false,
             hide_keys: 0,
             drag: None,
-        }))
+        };
+        let hwnd = tree.window.hwnd();
+        let header_hwnd = tree.header.hwnd();
+        if let Err(error) = adopt_overlay(hwnd, WindowMode::Passive)
+            .and_then(|()| adopt_overlay(header_hwnd, WindowMode::Passive))
+        {
+            tree.close(cx);
+            return Err(error);
+        }
+        if place_overlay_and_measure(hwnd, rect) != Some(rect) {
+            tree.close(cx);
+            anyhow::bail!("트리 도식 창을 요청한 위치에 배치하지 못했습니다");
+        }
+        if game::foreground_pid() != Some(target.pid) || target.hook.ticket() != ticket {
+            tree.close(cx);
+            return Ok(None);
+        }
+        tree.show();
+        tree.place_header(header_rect);
+        if !target.hook.enter(ticket) {
+            tree.close(cx);
+            return Ok(None);
+        }
+        Ok(Some(tree))
     }
 
-    fn sync(&mut self, cx: &mut AsyncApp, target: &TreeTarget<'_>) -> bool {
-        if self.client_height != target.client.height || self.tree_scale != target.tree_scale {
-            self.client_height = target.client.height;
-            self.tree_scale = target.tree_scale;
-            let _ = self.window.handle().update(cx, |view, _, cx| {
-                view.client_height = target.client.height;
-                view.tree_scale = target.tree_scale;
-                cx.notify();
-            });
+    fn show(&mut self) {
+        window::show(self.window.hwnd());
+        self.visible = true;
+    }
+
+    fn place_header(&mut self, rect: PhysicalRect) -> bool {
+        if self.header_rect == Some(rect) {
+            return false;
         }
+        let hwnd = self.header.hwnd();
+        let hidden = self.header_rect.is_none();
+        let result = window::place_now(hwnd, rect).and_then(|()| {
+            if hidden {
+                window::try_show(hwnd)
+            } else {
+                Ok(())
+            }
+        });
+        if let Err(error) = result {
+            log::warn!("트리 도식 헤더를 배치하거나 표시하지 못했습니다: {error}");
+            window::hide(hwnd);
+            self.header_rect = None;
+            return false;
+        }
+        self.header_rect = Some(rect);
+        hidden
+    }
+
+    fn sync_header(&mut self, cx: &mut AsyncApp, target: &TreeTarget<'_>) -> bool {
+        let header_font = (target.font_size, target.scale);
+        let width = match self.header_width {
+            Some(width) if self.header_font == header_font => width,
+            _ => match self.header.handle().update(cx, |header, window, cx| {
+                TreeHeaderView::content_width(header.tree.read(cx), window, cx, target.scale)
+            }) {
+                Ok(width) => {
+                    self.header_width = Some(width);
+                    self.header_font = header_font;
+                    width
+                }
+                Err(error) => {
+                    log::warn!("트리 도식 헤더 너비를 갱신하지 못했습니다: {error}");
+                    self.hide_header();
+                    return false;
+                }
+            },
+        };
+        self.place_header(tree_header_rect(target.client, width, target.font_size))
+    }
+
+    fn hide_header(&mut self) {
+        if self.header_rect.take().is_some() {
+            window::hide(self.header.hwnd());
+        }
+    }
+
+    fn hide(&mut self) {
+        self.hide_header();
+        if std::mem::replace(&mut self.visible, false) {
+            window::hide(self.window.hwnd());
+        }
+    }
+
+    fn update_layout(&mut self, cx: &mut AsyncApp, target: &TreeTarget<'_>, scale: u8) -> bool {
+        if self.client_height == target.client.height && self.tree_scale == scale {
+            return false;
+        }
+        self.client_height = target.client.height;
+        self.tree_scale = scale;
+        if let Err(error) = self.window.handle().update(cx, |view, _, cx| {
+            view.client_height = target.client.height;
+            view.tree_scale = scale;
+            cx.notify();
+        }) {
+            log::warn!("트리 도식 크기를 갱신하지 못했습니다: {error}");
+        }
+        true
+    }
+
+    fn place_final(
+        &mut self,
+        cx: &mut AsyncApp,
+        target: &TreeTarget<'_>,
+        rect: PhysicalRect,
+        scale: u8,
+    ) -> Option<PhysicalRect> {
+        // 숨김 중에는 1×1 HWND를 건드리지 않고, 재표시할 사각형을 기록한다.
+        let place = self.visible && self.hide_keys == 0;
+        let actual = if place {
+            place_overlay_and_measure(self.window.hwnd(), rect)?
+        } else {
+            rect
+        };
+        if let Some(drag) = &mut self.drag {
+            // 끄는 중 단계가 바뀌었다면 다음 드래그 샘플이 변경된 크기와 위치를 유지한다.
+            drag.rect = tree_drag_rect(
+                PhysicalRect {
+                    width: actual.width,
+                    height: actual.height,
+                    ..drag.rect
+                },
+                PhysicalPoint {
+                    x: self.rect.x,
+                    y: self.rect.y,
+                },
+                PhysicalPoint {
+                    x: actual.x,
+                    y: actual.y,
+                },
+            );
+        }
+        self.rect = actual;
+        self.update_layout(cx, target, scale);
+        Some(actual)
+    }
+
+    fn sync(&mut self, cx: &mut AsyncApp, target: &TreeTarget<'_>) -> anyhow::Result<bool> {
+        let layout_changed = self.update_layout(cx, target, target.tree_scale);
         let now = Instant::now();
         let rect = if let Some(drag) = &mut self.drag {
             if now >= drag.next {
                 drag.next = now + Duration::from_millis(16);
                 cursor_physical().map_or(self.rect, |cursor| {
-                    tree_drag_rect(target.client, drag.rect, drag.start, cursor)
+                    tree_drag_rect(drag.rect, drag.start, cursor)
                 })
             } else {
                 self.rect
             }
         } else {
-            let chrome = TreeChrome::for_font(target.font_size);
-            let phys_scale = tree_physical_scale(target.client.height, target.tree_scale);
-            let size = tree_window_size(target.client, self.bounds, phys_scale, chrome);
+            let size = if layout_changed {
+                let phys_scale = tree_physical_scale(target.client.height, target.tree_scale);
+                tree_window_size(self.bounds, phys_scale)
+            } else {
+                // 최종 배치에서 실측한 크기를 주기적인 sync가 덮어쓰지 않는다.
+                (self.rect.width, self.rect.height)
+            };
             tree_rect_for_size(target.client, target.saved, size)
         };
         let moved = self.rect != rect;
         self.rect = rect;
         if self.hide_keys > 0 {
-            if std::mem::replace(&mut self.visible, false) {
-                window::hide(self.window.hwnd());
-            }
-            return false;
+            self.hide();
+            return Ok(false);
         }
-        if moved || !self.visible {
-            window::place(self.window.hwnd(), rect);
+        let hwnd = self.window.hwnd();
+        let raised = !self.visible;
+        if raised {
+            let Some(actual) = place_overlay_and_measure(hwnd, rect) else {
+                anyhow::bail!("트리 도식 창의 복원 위치를 확인하지 못했습니다");
+            };
+            self.rect = actual;
+            if game::foreground_pid() != Some(target.pid) {
+                return Ok(false);
+            }
+            self.show();
+        } else if moved {
+            window::place(hwnd, rect);
             window::flush_deferred();
         }
-        if !self.visible && game::foreground_pid() == Some(target.pid) {
-            window::show(self.window.hwnd());
-            self.visible = true;
-            return true;
-        }
-        false
+        Ok(self.sync_header(cx, target) || raised)
     }
 
-    fn close(self, cx: &mut AsyncApp) {
-        if self.visible {
-            window::hide(self.window.hwnd());
-        }
+    fn close(mut self, cx: &mut AsyncApp) {
+        self.hide();
+        self.header.close(cx);
         self.window.close(cx);
     }
 }
@@ -723,7 +947,7 @@ struct PendingTree {
     ticket: u64,
 }
 
-/// 한 창과 요청 하나를 전경 작업과 함께 소유한다.
+/// 도식·헤더 창 한 쌍과 요청 하나를 전경 작업과 함께 소유한다.
 pub(crate) struct TreeOverlay {
     cache: TreeCache,
     pending: Option<PendingTree>,
@@ -846,33 +1070,22 @@ impl TreeOverlay {
                 .map_err(tree_notice)??;
             window.bounds = new_bounds;
             window.anchor = new_anchor;
-            let chrome = TreeChrome::for_font(target.font_size);
+            window.header_width = None;
             let phys_scale = tree_physical_scale(target.client.height, target.tree_scale);
-            let old_size = tree_window_size(target.client, old_bounds, phys_scale, chrome);
-            let old_rect = tree_rect_for_size(target.client, target.saved, old_size);
+            let old_rect = window.rect;
             let next_rect = match (old_bounds, old_anchor, new_bounds, new_anchor) {
                 (Some(ob), Some(oa), Some(nb), Some(na))
                     if (oa.0 - na.0).abs() < 1e-2 && (oa.1 - na.1).abs() < 1e-2 =>
                 {
-                    let screen = tree_anchor_screen(old_rect, ob, phys_scale, chrome, oa);
-                    tree_rect_for_anchor(target.client, nb, phys_scale, chrome, na, screen)
+                    let screen = tree_anchor_screen(old_rect, ob, phys_scale, oa);
+                    tree_rect_for_anchor(nb, phys_scale, na, screen)
                 }
                 _ => {
-                    let (width, height) =
-                        tree_window_size(target.client, new_bounds, phys_scale, chrome);
-                    let center = old_rect.center();
-                    clamp_into(
-                        PhysicalRect {
-                            x: center.x.saturating_sub((width / 2) as i32),
-                            y: center.y.saturating_sub((height / 2) as i32),
-                            width,
-                            height,
-                        },
-                        target.client,
-                    )
+                    let size = tree_window_size(new_bounds, phys_scale);
+                    tree_rect_for_size(old_rect, None, size)
                 }
             };
-            Ok(Some(next_rect))
+            Ok(window.place_final(cx, target, next_rect, target.tree_scale))
         } else {
             let view = model.read_with(cx, |m, _| {
                 TreeView::new(
@@ -944,15 +1157,20 @@ impl TreeOverlay {
             // Esc·게임 트리 키는 훅이 ModeEnded를 먼저 보낸다.
             _ => return Ok(None),
         };
-        window
+        let changed = window
             .window
             .handle()
             .update(cx, |view, _, cx| {
-                if view.hold(screen, action.phase) {
+                let changed = view.hold(screen, action.phase);
+                if changed {
                     cx.notify();
                 }
+                changed
             })
             .map_err(tree_notice)?;
+        if changed {
+            window.header_width = None;
+        }
         Ok(None)
     }
 
@@ -965,9 +1183,8 @@ impl TreeOverlay {
         target: &TreeTarget<'_>,
     ) -> Option<TreeButtonAction> {
         let window = self.window.as_mut()?;
-        let chrome = TreeChrome::for_font(target.font_size);
         let default_phys = tree_physical_scale(target.client.height, DEFAULT_TREE_SCALE);
-        let default_size = tree_window_size(target.client, window.bounds, default_phys, chrome);
+        let default_size = tree_window_size(window.bounds, default_phys);
         let result = Drag::button(
             &mut window.drag,
             window.rect,
@@ -977,14 +1194,28 @@ impl TreeOverlay {
             target.client,
             default_size,
         )?;
-        if let TreeButtonAction::Reset { scale, .. } = result {
-            window.tree_scale = scale;
-            let _ = window.window.handle().update(cx, |view, _, cx| {
-                view.tree_scale = scale;
-                cx.notify();
-            });
+        match result {
+            TreeButtonAction::Moved(rect) => {
+                let phys = tree_physical_scale(target.client.height, target.tree_scale);
+                let (width, height) = tree_window_size(window.bounds, phys);
+                window
+                    .place_final(
+                        cx,
+                        target,
+                        PhysicalRect {
+                            width,
+                            height,
+                            ..rect
+                        },
+                        target.tree_scale,
+                    )
+                    .map(TreeButtonAction::Moved)
+            }
+            TreeButtonAction::Reset { rect, scale } => {
+                let rect = window.place_final(cx, target, rect, scale)?;
+                Some(TreeButtonAction::Reset { rect, scale })
+            }
         }
-        Some(result)
     }
 
     pub(crate) fn zoom(
@@ -1001,26 +1232,18 @@ impl TreeOverlay {
         if next_scale == target.tree_scale {
             return None;
         }
-        let chrome = TreeChrome::for_font(target.font_size);
         let old_phys = tree_physical_scale(target.client.height, target.tree_scale);
         let new_phys = tree_physical_scale(target.client.height, next_scale);
-        let old_size = tree_window_size(target.client, window.bounds, old_phys, chrome);
-        let old_rect = tree_rect_for_size(target.client, target.saved, old_size);
+        let old_rect = window.rect;
         let new_rect = if let (Some(bounds), Some(anchor)) = (window.bounds, window.anchor) {
-            let screen = tree_anchor_screen(old_rect, bounds, old_phys, chrome, anchor);
-            tree_rect_for_anchor(target.client, bounds, new_phys, chrome, anchor, screen)
+            let screen = tree_anchor_screen(old_rect, bounds, old_phys, anchor);
+            tree_rect_for_anchor(bounds, new_phys, anchor, screen)
         } else {
-            let new_size = tree_window_size(target.client, window.bounds, new_phys, chrome);
+            let new_size = tree_window_size(window.bounds, new_phys);
             tree_rect_for_size(target.client, target.saved, new_size)
         };
-        window.tree_scale = next_scale;
-        if let Err(error) = window.window.handle().update(cx, |view, _, cx| {
-            view.tree_scale = next_scale;
-            cx.notify();
-        }) {
-            log::warn!("트리 배율을 갱신하지 못했습니다: {error}");
-        }
-        Some((next_scale, new_rect))
+        let rect = window.place_final(cx, target, new_rect, next_scale)?;
+        Some((next_scale, rect))
     }
 
     pub(crate) fn set_opacity(&self, cx: &mut AsyncApp, current: u8, up: bool) -> Option<u8> {
@@ -1039,9 +1262,16 @@ impl TreeOverlay {
         Some(next)
     }
 
-    pub(crate) fn sync(&mut self, cx: &mut AsyncApp, target: &TreeTarget<'_>) -> bool {
-        let raised = self.window.as_mut().is_some_and(|w| w.sync(cx, target));
-        std::mem::take(&mut self.raised) || raised
+    pub(crate) fn sync(
+        &mut self,
+        cx: &mut AsyncApp,
+        target: &TreeTarget<'_>,
+    ) -> anyhow::Result<bool> {
+        let raised = match &mut self.window {
+            Some(window) => window.sync(cx, target)?,
+            None => false,
+        };
+        Ok(std::mem::take(&mut self.raised) || raised)
     }
 
     pub(crate) fn drag_delay(&self) -> Option<Duration> {
@@ -1268,39 +1498,6 @@ mod tests {
                 ));
             }
         }
-    }
-
-    #[test]
-    fn ascendancy_screen_without_view_is_none() {
-        let main = TreeDiff {
-            keep: [2].into(),
-            ..Default::default()
-        };
-        let asc = std::array::from_fn(|_| None);
-        assert!(visible_sets(TreeScreen::Ascendancy(3), &main, &asc).is_none());
-    }
-
-    #[test]
-    fn cluster_only_difference_keeps_non_cluster_nodes() {
-        let data = TreeData::from_json(
-            br#"{
-            "nodes":{"1":{"group":1},"2":{"group":1,"expansionJewel":{"parent":1}}},
-            "groups":{"1":{"x":0,"y":0}},"constants":{"orbitRadii":[],"skillsPerOrbit":[]}
-        }"#,
-        )
-        .unwrap();
-        let prev = spec(&[1, 2]);
-        let cur = spec(&[1, 65536]);
-        let main = diff(Some(&prev), &cur, &data);
-        let asc = std::array::from_fn(|_| None);
-        let visible = visible_sets(TreeScreen::Main, &main, &asc).unwrap();
-        assert_eq!(
-            visible,
-            TreeDiff {
-                keep: [1].into(),
-                ..Default::default()
-            }
-        );
     }
 
     #[test]

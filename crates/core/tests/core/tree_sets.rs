@@ -12,6 +12,7 @@ struct ExpectedSets {
     #[serde(flatten)]
     main: ExpectedDiff,
     missing: usize,
+    mastery_ordinals: BTreeMap<u32, usize>,
     ascendancy_views: BTreeMap<String, ExpectedDiff>,
 }
 
@@ -29,6 +30,7 @@ impl ExpectedDiff {
             add: self.add,
             remove: self.remove,
             missing,
+            ..TreeDiff::default()
         }
     }
 }
@@ -63,7 +65,9 @@ fn main_view_matches_expected() {
     let pob = fixed_pob();
     let expected = expected();
     let d = diff(Some(&pob.specs[6]), &pob.specs[7], &data());
-    assert_eq!(d, expected.main.with_missing(expected.missing));
+    let mut main = expected.main.with_missing(expected.missing);
+    main.mastery_ordinals = expected.mastery_ordinals;
+    assert_eq!(d, main);
     let all = d.all();
     assert_eq!(all.len(), 129);
     assert!(all.contains(&4367) && all.contains(&1215) && all.contains(&1031));
@@ -83,22 +87,41 @@ fn ascendancy_views_match_expected() {
 
 #[test]
 fn clusters_never_drawn_or_counted_missing() {
-    let d = diff(None, &spec([65536, 65600, 36931, 2491]), &data());
-    assert_eq!(d.all(), BTreeSet::from([2491]));
-    assert_eq!(d.missing, 0);
+    let data = data();
+    let regular = spec([2491]);
+    let with_clusters = spec([65536, 65600, 36931, 2491]);
+    for (prev, cur) in [(&regular, &with_clusters), (&with_clusters, &regular)] {
+        assert_eq!(
+            diff(Some(prev), cur, &data),
+            TreeDiff {
+                keep: BTreeSet::from([2491]),
+                ..TreeDiff::default()
+            }
+        );
+    }
 }
 
 #[test]
-fn mastery_effect_change_is_add_not_keep() {
+fn mastery_ordinal_uses_tree_effect_order() {
+    let data = data();
+    let mastery = &data.nodes[&1215];
+    assert_eq!(mastery.mastery_ordinal(46099), Some(2));
+    assert_eq!(mastery.mastery_ordinal(0), None);
+    assert_eq!(data.nodes[&861].mastery_ordinal(46099), None);
+}
+
+#[test]
+fn mastery_effect_change_is_add_and_uses_current_ordinal() {
     let data = data();
     let mut prev = spec([1215, 12125, 861]);
-    let mut cur = prev.clone();
-    prev.mastery_effects = BTreeMap::from([(1215, 1), (12125, 3), (861, 1)]);
-    cur.mastery_effects = BTreeMap::from([(1215, 2), (12125, 3), (861, 2)]);
+    let mut cur = spec([1215, 12125, 861, 26393, 30393]);
+    prev.mastery_effects = BTreeMap::from([(1215, 11541), (12125, 34242), (861, 1)]);
+    cur.mastery_effects = BTreeMap::from([(1215, 46099), (12125, 34242), (861, 2), (26393, 0)]);
     let d = diff(Some(&prev), &cur, &data);
     assert_eq!(d.keep, BTreeSet::from([861, 12125]));
-    assert_eq!(d.add, BTreeSet::from([1215]));
+    assert_eq!(d.add, BTreeSet::from([1215, 26393, 30393]));
     assert!(d.remove.is_empty());
+    assert_eq!(d.mastery_ordinals, BTreeMap::from([(1215, 2), (12125, 2)]));
 }
 
 #[test]

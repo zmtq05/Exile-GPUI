@@ -1,6 +1,6 @@
 use exile_core::datapack::tree_index::Orbits;
 use exile_core::tree::data::{Group, Node, NodeKind, TreeData};
-use exile_core::tree::layout::{Bounds, bounds, fit, position};
+use exile_core::tree::layout::{Bounds, OrbitArc, bounds, edge_geometry, fit, position};
 
 fn data() -> TreeData {
     TreeData {
@@ -32,6 +32,7 @@ fn node(orbit: u32, orbit_index: u32) -> Node {
         orbit_index,
         out: vec![],
         kind: NodeKind::Normal,
+        mastery_effects: vec![],
         ascendancy: None,
         is_bloodline: false,
         is_multiple_choice_option: false,
@@ -51,19 +52,22 @@ fn close(actual: (f32, f32), expected: (f32, f32)) {
 #[test]
 fn orbit16_uses_table() {
     let (d, o) = (data(), orbits());
-    close(position(&node(2, 4), &d, &o).unwrap(), (262.0, -50.0));
+    close(position(&node(2, 4), &d, &o).unwrap().point, (262.0, -50.0));
     // 4번 90°는 등분으로도 같은 값이 나오므로 1번(30°)도 확인한다.
-    close(position(&node(3, 1), &d, &o).unwrap(), (267.5, -340.1185));
+    close(
+        position(&node(3, 1), &d, &o).unwrap().point,
+        (267.5, -340.1185),
+    );
 }
 
 #[test]
 fn orbit40_uses_table() {
     close(
-        position(&node(4, 5), &data(), &orbits()).unwrap(),
+        position(&node(4, 5), &data(), &orbits()).unwrap().point,
         (448.60364, -398.60364),
     );
     close(
-        position(&node(4, 1), &data(), &orbits()).unwrap(),
+        position(&node(4, 1), &data(), &orbits()).unwrap().point,
         (185.60855, -535.5102),
     );
 }
@@ -71,7 +75,7 @@ fn orbit40_uses_table() {
 #[test]
 fn other_orbits_divide_evenly() {
     close(
-        position(&node(1, 1), &data(), &orbits()).unwrap(),
+        position(&node(1, 1), &data(), &orbits()).unwrap().point,
         (171.01408, -91.0),
     );
 }
@@ -80,7 +84,7 @@ fn other_orbits_divide_evenly() {
 fn orbit0_is_group_center_and_no_group_is_none() {
     let (d, o) = (data(), orbits());
     let mut n = node(0, 0);
-    close(position(&n, &d, &o).unwrap(), (100.0, -50.0));
+    close(position(&n, &d, &o).unwrap().point, (100.0, -50.0));
     n.group = None;
     assert_eq!(position(&n, &d, &o), None);
     n.group = Some(2);
@@ -93,6 +97,89 @@ fn out_of_range_orbit_and_index_have_no_position() {
     assert_eq!(position(&node(7, 0), &d, &o), None);
     assert_eq!(position(&node(1, 6), &d, &o), None);
     assert_eq!(position(&node(2, 16), &d, &o), None);
+}
+
+#[test]
+fn same_nonzero_orbit_in_a_group_uses_the_orbit_circle() {
+    let (d, o) = (data(), orbits());
+    let start = position(&node(2, 1), &d, &o).unwrap();
+    let end = position(&node(2, 4), &d, &o).unwrap();
+    let edge = edge_geometry(&start, &end);
+    close(edge.start, (181.0, -190.2961));
+    close(edge.end, (262.0, -50.0));
+    assert_eq!(
+        edge.arc,
+        Some(OrbitArc {
+            center: (100.0, -50.0),
+            radius: 162.0,
+            clockwise: true,
+        })
+    );
+}
+
+#[test]
+fn disparate_groups_or_orbits_and_orbit_zero_use_straight_edges() {
+    let (mut d, o) = (data(), orbits());
+    d.groups.insert(2, Group { x: 260.0, y: 180.0 });
+    let mut other_group = node(2, 4);
+    other_group.group = Some(2);
+    for (start, end, expected_start, expected_end) in [
+        (node(2, 0), other_group, (100.0, -212.0), (422.0, 180.0)),
+        (node(2, 0), node(3, 0), (100.0, -212.0), (100.0, -385.0)),
+        (node(0, 0), node(0, 0), (100.0, -50.0), (100.0, -50.0)),
+    ] {
+        let start = position(&start, &d, &o).unwrap();
+        let end = position(&end, &d, &o).unwrap();
+        let edge = edge_geometry(&start, &end);
+        assert!(edge.arc.is_none());
+        close(edge.start, expected_start);
+        close(edge.end, expected_end);
+    }
+}
+
+#[test]
+fn arc_takes_short_side_across_zero_in_both_directions() {
+    let (d, o) = (data(), orbits());
+    let a = position(&node(3, 15), &d, &o).unwrap(); // 330°
+    let b = position(&node(3, 1), &d, &o).unwrap(); // 30°
+    let clockwise = edge_geometry(&a, &b);
+    let counterclockwise = edge_geometry(&b, &a);
+    assert!(clockwise.arc.unwrap().clockwise);
+    assert!(!counterclockwise.arc.unwrap().clockwise);
+    for edge in [clockwise, counterclockwise] {
+        let [top_left, bottom_right] = edge.arc_extent().unwrap();
+        close(top_left, (-72.5, -390.0));
+        close(bottom_right, (272.5, -335.1185));
+    }
+}
+
+#[test]
+fn half_circle_uses_same_side_when_endpoints_are_reversed() {
+    let (d, o) = (data(), orbits());
+    let right = position(&node(2, 4), &d, &o).unwrap();
+    let left = position(&node(2, 12), &d, &o).unwrap();
+    let forward = edge_geometry(&left, &right);
+    let reverse = edge_geometry(&right, &left);
+    assert!(forward.arc.unwrap().clockwise);
+    assert!(!reverse.arc.unwrap().clockwise);
+    assert_eq!(forward.arc_extent(), reverse.arc_extent());
+}
+
+#[test]
+fn actual_link_in_3291_crosses_zero_on_its_group_orbit() {
+    let data = TreeData::from_json(include_bytes!("../fixtures/tree/data-3.29.1.json")).unwrap();
+    let orbits = orbits();
+    let (a, b) = (&data.nodes[&5296], &data.nodes[&33310]);
+    assert!(a.out.contains(&b.id) || b.out.contains(&a.id));
+    let edge = edge_geometry(
+        &position(a, &data, &orbits).unwrap(),
+        &position(b, &data, &orbits).unwrap(),
+    );
+    let arc = edge.arc.unwrap();
+    let group = data.groups[&553];
+    assert_eq!(arc.center, (group.x, group.y));
+    assert_eq!(arc.radius, 846.0);
+    assert!(arc.clockwise);
 }
 
 #[test]

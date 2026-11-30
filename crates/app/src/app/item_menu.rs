@@ -16,7 +16,7 @@ use super::{
     windows::{Attached, cursor_menu_rect},
 };
 use crate::{
-    overlay::{OverlayWindow, adopt_overlay, open_hidden_overlay, place_first_overlay},
+    overlay::{OverlayWindow, adopt_overlay, open_hidden_overlay, place_overlay_and_measure},
     ui::{
         item_menu::{ItemMenuEvent, ItemMenuWindow},
         theme,
@@ -192,7 +192,10 @@ impl OpenItemMenu {
             &mut self.placed,
             rect,
             || hook.item_menu_mouse_prepared(id),
-            || (place_first_overlay(hwnd, rect) && current.in_foreground()).then_some(rect),
+            || {
+                (place_overlay_and_measure(hwnd, rect) == Some(rect) && current.in_foreground())
+                    .then_some(rect)
+            },
             || hook.activate_item_menu(id, rect),
             || window::show(hwnd),
         )

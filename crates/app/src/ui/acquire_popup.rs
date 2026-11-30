@@ -6,7 +6,7 @@ use super::{
 use crate::{
     omni::{Purchase, ShownPurchase},
     overlay::{
-        OverlayWindow, adopt_overlay, open_hidden_overlay, place_first_overlay, request_place,
+        OverlayWindow, adopt_overlay, open_hidden_overlay, place_overlay_and_measure, request_place,
     },
     save_queue::SaveQueue,
 };
@@ -506,7 +506,7 @@ impl AcquireWindow {
         if self.placed != Some(rect) {
             if self.needs_initial_placement {
                 anyhow::ensure!(
-                    place_first_overlay(self.window.hwnd(), rect),
+                    place_overlay_and_measure(self.window.hwnd(), rect) == Some(rect),
                     "획득함 팝업을 요청한 위치에 배치하지 못했습니다"
                 );
                 self.needs_initial_placement = false;

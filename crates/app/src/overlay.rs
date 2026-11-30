@@ -83,25 +83,7 @@ pub fn gem_links_rect(
     }
 }
 
-/// 트리 도식은 저장한 사각형을 우선하고, 없으면 클라이언트 가운데에 둔다.
-pub fn tree_rect(client: PhysicalRect, saved: Option<PhysicalRect>) -> PhysicalRect {
-    let rect = saved.unwrap_or_else(|| {
-        let width = 1024.min(client.width);
-        let height = 768.min(client.height);
-        PhysicalRect {
-            x: client.x.saturating_add_unsigned((client.width - width) / 2),
-            y: client
-                .y
-                .saturating_add_unsigned((client.height - height) / 2),
-            width,
-            height,
-        }
-    });
-    clamp_into(rect, client)
-}
-
 pub(crate) fn tree_drag_rect(
-    client: PhysicalRect,
     rect: PhysicalRect,
     start: PhysicalPoint,
     cursor: PhysicalPoint,
@@ -110,46 +92,29 @@ pub(crate) fn tree_drag_rect(
         (i64::from(origin) + i64::from(cursor) - i64::from(start))
             .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
     };
-    clamp_into(
-        PhysicalRect {
-            x: offset(rect.x, start.x, cursor.x),
-            y: offset(rect.y, start.y, cursor.y),
-            ..rect
-        },
-        client,
-    )
+    PhysicalRect {
+        x: offset(rect.x, start.x, cursor.x),
+        y: offset(rect.y, start.y, cursor.y),
+        ..rect
+    }
 }
 
-pub(crate) const TREE_HEADER_HEIGHT: f32 = 26.0;
-pub(crate) const TREE_FOOTER_HEIGHT: f32 = 22.0;
-pub(crate) const TREE_GAP: f32 = 4.0;
+const TREE_HEADER_HEIGHT: f32 = 26.0;
 pub(crate) const TREE_CANVAS_MARGIN: f32 = 2.0;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct TreeChrome {
-    pub header: u32,
-    pub footer: u32,
-    pub gap: u32,
-    pub min_width: u32,
-}
-
-impl TreeChrome {
-    pub(crate) fn for_font(font_size: u8) -> Self {
-        let ratio = f32::from(font_size) / 14.0;
-        Self {
-            header: (TREE_HEADER_HEIGHT * ratio).ceil() as u32,
-            footer: (TREE_FOOTER_HEIGHT * ratio).ceil() as u32,
-            gap: (TREE_GAP * ratio).ceil() as u32,
-            min_width: (320.0 * ratio).ceil() as u32,
-        }
-    }
-
-    pub(crate) fn height(self) -> u32 {
-        self.header + self.footer + self.gap * 2
-    }
-
-    pub(crate) fn canvas_top(self) -> u32 {
-        self.header + self.gap
+/// 내용 너비를 게임 클라이언트 너비로 제한하고 윗변 가운데에 둔다.
+pub(crate) fn tree_header_rect(
+    client: PhysicalRect,
+    content_width: u32,
+    font_size: u8,
+) -> PhysicalRect {
+    let width = content_width.min(client.width);
+    let offset = i64::from((client.width - width) / 2);
+    PhysicalRect {
+        x: (i64::from(client.x) + offset).min(i64::from(i32::MAX)) as i32,
+        y: client.y,
+        width,
+        height: (TREE_HEADER_HEIGHT * (f32::from(font_size) / 14.0)).ceil() as u32,
     }
 }
 
@@ -179,30 +144,18 @@ pub(crate) fn tree_canvas_transform(
 }
 
 /// 도식 경계와 물리 배율로 트리 창의 물리 크기를 정한다.
-pub(crate) fn tree_window_size(
-    client: PhysicalRect,
-    bounds: Option<TreeBounds>,
-    phys_scale: f32,
-    chrome: TreeChrome,
-) -> (u32, u32) {
-    if client.width == 0 || client.height == 0 {
-        return (client.width, client.height);
-    }
+pub(crate) fn tree_window_size(bounds: Option<TreeBounds>, phys_scale: f32) -> (u32, u32) {
     let Some(bounds) = bounds.filter(|_| phys_scale > 0.0) else {
-        return (1024.min(client.width), 768.min(client.height));
+        return (1024, 768);
     };
     let span_x = (bounds.max_x - bounds.min_x).max(0.0);
     let span_y = (bounds.max_y - bounds.min_y).max(0.0);
     let pad = TREE_CANVAS_MARGIN * 2.0;
-    let width = ((span_x * phys_scale + pad).ceil() as u32)
-        .max(chrome.min_width)
-        .min(client.width)
-        .max(1);
-    let height = ((span_y * phys_scale + pad).ceil() as u32)
-        .saturating_add(chrome.height())
-        .min(client.height)
-        .max(1);
-    (width, height)
+    let width = ((span_x * phys_scale + pad).ceil() as u32).max(1);
+    let height = ((span_y * phys_scale + pad).ceil() as u32).max(1);
+    // Win32의 너비·높이는 부호 있는 정수다.
+    let max = i32::MAX as u32;
+    (width.min(max), height.min(max))
 }
 
 /// 저장 위치가 있으면 그 왼쪽 위를 유지하고, 없으면 클라이언트 가운데에 `(width, height)`로 둔다.
@@ -211,9 +164,11 @@ pub(crate) fn tree_rect_for_size(
     saved: Option<PhysicalRect>,
     (width, height): (u32, u32),
 ) -> PhysicalRect {
-    let width = width.min(client.width);
-    let height = height.min(client.height);
-    let rect = match saved {
+    let centered = |origin, available, size| {
+        let offset = (i64::from(available) - i64::from(size)) / 2;
+        (i64::from(origin) + offset).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+    };
+    match saved {
         Some(saved) => PhysicalRect {
             x: saved.x,
             y: saved.y,
@@ -221,15 +176,12 @@ pub(crate) fn tree_rect_for_size(
             height,
         },
         None => PhysicalRect {
-            x: client.x.saturating_add_unsigned((client.width - width) / 2),
-            y: client
-                .y
-                .saturating_add_unsigned((client.height - height) / 2),
+            x: centered(client.x, client.width, width),
+            y: centered(client.y, client.height, height),
             width,
             height,
         },
-    };
-    clamp_into(rect, client)
+    }
 }
 
 /// 트리 좌표 `(ax, ay)`가 현재 창 사각형에서 그려지는 물리 화면 좌표.
@@ -237,58 +189,48 @@ pub(crate) fn tree_anchor_screen(
     rect: PhysicalRect,
     bounds: TreeBounds,
     phys_scale: f32,
-    chrome: TreeChrome,
     (ax, ay): (f32, f32),
 ) -> (f32, f32) {
-    let canvas_w = rect.width as f32;
-    let canvas_h = rect.height.saturating_sub(chrome.height()) as f32;
     let (scale, ox, oy) = tree_canvas_transform(
         bounds,
-        canvas_w,
-        canvas_h,
+        rect.width as f32,
+        rect.height as f32,
         TREE_CANVAS_MARGIN,
         Some(phys_scale),
     );
     (
         rect.x as f32 + ox + ax * scale,
-        (rect.y + chrome.canvas_top() as i32) as f32 + oy + ay * scale,
+        rect.y as f32 + oy + ay * scale,
     )
 }
 
 /// 트리 좌표 `(ax, ay)`가 물리 화면 좌표 `(sx, sy)`에 머물도록 새 창 사각형을 계산한다.
 pub(crate) fn tree_rect_for_anchor(
-    client: PhysicalRect,
     bounds: TreeBounds,
     phys_scale: f32,
-    chrome: TreeChrome,
     (ax, ay): (f32, f32),
     (sx, sy): (f32, f32),
 ) -> PhysicalRect {
-    let (width, height) = tree_window_size(client, Some(bounds), phys_scale, chrome);
-    let canvas_w = width as f32;
-    let canvas_h = height.saturating_sub(chrome.height()) as f32;
+    let (width, height) = tree_window_size(Some(bounds), phys_scale);
     let (scale, ox, oy) = tree_canvas_transform(
         bounds,
-        canvas_w,
-        canvas_h,
+        width as f32,
+        height as f32,
         TREE_CANVAS_MARGIN,
         Some(phys_scale),
     );
     let x = (sx - (ox + ax * scale))
         .round()
         .clamp(i32::MIN as f32, i32::MAX as f32) as i32;
-    let y = (sy - chrome.canvas_top() as f32 - (oy + ay * scale))
+    let y = (sy - (oy + ay * scale))
         .round()
         .clamp(i32::MIN as f32, i32::MAX as f32) as i32;
-    clamp_into(
-        PhysicalRect {
-            x,
-            y,
-            width,
-            height,
-        },
-        client,
-    )
+    PhysicalRect {
+        x,
+        y,
+        width,
+        height,
+    }
 }
 
 /// 설정 창의 초안 크기(물리 px, 설계 §5.11).
@@ -464,21 +406,26 @@ pub(crate) fn adopt_overlay(hwnd: Hwnd, mode: WindowMode) -> Result<()> {
     Ok(())
 }
 
-/// Place a new hidden HWND outside the App borrow. Crossing monitors can change the first rect
-/// when GPUI applies the `WM_DPICHANGED` suggestion. Retry once at the destination DPI.
-pub(crate) fn place_first_overlay(hwnd: Hwnd, rect: PhysicalRect) -> bool {
-    first_placement_matches(rect, || {
+/// Place an HWND outside the App borrow. If GPUI applies a different `WM_DPICHANGED`
+/// suggestion, retry once at the destination DPI. Return the last measured physical rect.
+pub(crate) fn place_overlay_and_measure(hwnd: Hwnd, rect: PhysicalRect) -> Option<PhysicalRect> {
+    measure_placement_with_retry(rect, || {
         window::place(hwnd, rect);
         window::flush_deferred();
         window::outer_rect(hwnd)
     })
 }
 
-fn first_placement_matches(
+fn measure_placement_with_retry(
     rect: PhysicalRect,
     mut place_and_measure: impl FnMut() -> Option<PhysicalRect>,
-) -> bool {
-    place_and_measure() == Some(rect) || place_and_measure() == Some(rect)
+) -> Option<PhysicalRect> {
+    let measured = place_and_measure();
+    if measured == Some(rect) {
+        measured
+    } else {
+        place_and_measure()
+    }
 }
 
 /// 창을 닫고 그 HWND의 미처리 배치 요청을 지운다.
@@ -524,7 +471,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn initial_placement_retries_once_only_if_the_measured_rect_differs() {
+    fn placement_retries_once_and_returns_the_last_measurement() {
         let rect = PhysicalRect {
             x: -200,
             y: 50,
@@ -536,15 +483,23 @@ mod tests {
             height: 150,
             ..rect
         };
+        let adjusted = PhysicalRect {
+            x: rect.x - 20,
+            height: 125,
+            ..different_dpi
+        };
         for (actual, expected, count) in [
-            ([Some(rect), None], true, 1),
-            ([Some(different_dpi), Some(rect)], true, 2),
-            ([Some(different_dpi), Some(different_dpi)], false, 2),
-            ([None, None], false, 2),
+            ([Some(rect), None], Some(rect), 1),
+            ([Some(different_dpi), Some(rect)], Some(rect), 2),
+            ([Some(different_dpi), Some(adjusted)], Some(adjusted), 2),
+            ([Some(different_dpi), None], None, 2),
+            ([None, Some(rect)], Some(rect), 2),
         ] {
             let mut measurements = actual.into_iter();
             assert_eq!(
-                first_placement_matches(rect, || measurements.next().expect("at most two tries")),
+                measure_placement_with_retry(rect, || measurements
+                    .next()
+                    .expect("at most two tries")),
                 expected
             );
             assert_eq!(measurements.len(), 2 - count);
@@ -577,32 +532,28 @@ mod tests {
     }
 
     #[test]
-    fn tree_rect_default_is_centered_and_capped() {
+    fn tree_rect_centers_default_size_even_when_bigger_than_client() {
         let client = PhysicalRect {
             x: -3840,
             y: 20,
-            width: 3840,
-            height: 2160,
-        };
-        assert_eq!(
-            tree_rect(client, None),
-            PhysicalRect {
-                x: -2432,
-                y: 716,
-                width: 1024,
-                height: 768
-            }
-        );
-        let small = PhysicalRect {
             width: 800,
             height: 600,
-            ..client
         };
-        assert_eq!(tree_rect(small, None), small);
+        let scale = tree_physical_scale(client.height, 100);
+        let size = tree_window_size(None, scale);
+        assert_eq!(
+            tree_rect_for_size(client, None, size),
+            PhysicalRect {
+                x: -3952,
+                y: -64,
+                width: 1024,
+                height: 768,
+            }
+        );
     }
 
     #[test]
-    fn tree_rect_saved_wins_and_is_clamped() {
+    fn tree_rect_keeps_saved_position_outside_client() {
         let client = PhysicalRect {
             x: -1000,
             y: 100,
@@ -610,31 +561,23 @@ mod tests {
             height: 800,
         };
         let saved = PhysicalRect {
-            x: -200,
-            y: 0,
+            x: 80,
+            y: -50,
             width: 600,
             height: 500,
         };
         assert_eq!(
-            tree_rect(client, Some(saved)),
+            tree_rect_for_size(client, Some(saved), (1300, 550)),
             PhysicalRect {
-                x: -600,
-                y: 100,
+                width: 1300,
+                height: 550,
                 ..saved
             }
         );
     }
 
     #[test]
-    fn drag_offset_keeps_window_in_client() {
-        use exile_core::geometry::PhysicalPoint;
-
-        let client = PhysicalRect {
-            x: -800,
-            y: 100,
-            width: 800,
-            height: 600,
-        };
+    fn tree_drag_rect_follows_cursor_beyond_client() {
         let start = PhysicalRect {
             x: -500,
             y: 250,
@@ -643,32 +586,74 @@ mod tests {
         };
         let cursor = PhysicalPoint { x: -470, y: 270 };
         assert_eq!(
-            tree_drag_rect(client, start, cursor, PhysicalPoint { x: -370, y: 320 }),
+            tree_drag_rect(start, cursor, PhysicalPoint { x: 200, y: -100 }),
             PhysicalRect {
-                x: -400,
-                y: 300,
-                ..start
-            }
-        );
-        assert_eq!(
-            tree_drag_rect(client, start, cursor, PhysicalPoint { x: 200, y: -100 }),
-            PhysicalRect {
-                x: -300,
-                y: 100,
+                x: 170,
+                y: -120,
                 ..start
             }
         );
     }
 
     #[test]
-    fn tree_scale_matches_game_ratio_and_preserves_anchor_across_stage_and_zoom() {
+    fn tree_header_centers_at_client_top_and_clamps_to_client_width() {
+        let client = PhysicalRect {
+            x: 40,
+            y: 100,
+            width: 800,
+            height: 600,
+        };
+        assert_eq!(
+            tree_header_rect(client, 300, 14),
+            PhysicalRect {
+                x: 290,
+                y: 100,
+                width: 300,
+                height: 26,
+            }
+        );
+        assert_eq!(
+            tree_header_rect(client, 900, 15),
+            PhysicalRect {
+                height: 28,
+                ..client
+            }
+        );
+        let client = PhysicalRect {
+            x: -1200,
+            y: -500,
+            ..client
+        };
+        assert_eq!(
+            tree_header_rect(client, 300, 14),
+            PhysicalRect {
+                x: -950,
+                y: -500,
+                width: 300,
+                height: 26,
+            }
+        );
+    }
+
+    #[test]
+    fn tree_window_fits_only_the_canvas() {
+        let bounds = TreeBounds {
+            min_x: -80.0,
+            min_y: -100.0,
+            max_x: 80.0,
+            max_y: 100.0,
+        };
+        assert_eq!(tree_window_size(Some(bounds), 1.0), (164, 204));
+    }
+
+    #[test]
+    fn tree_scale_and_stage_preserve_anchor_even_when_zoom_exceeds_client() {
         let client = PhysicalRect {
             x: -3840,
             y: 0,
-            width: 3840,
+            width: 600,
             height: 2160,
         };
-        let chrome = TreeChrome::for_font(14);
         let scale100 = tree_physical_scale(client.height, 100);
         assert!((scale100 - 0.216).abs() < 1e-6);
 
@@ -679,9 +664,9 @@ mod tests {
             max_y: -2980.0,
         };
         let anchor = (-4.0, -3180.0);
-        let size1 = tree_window_size(client, Some(stage1), scale100, chrome);
+        let size1 = tree_window_size(Some(stage1), scale100);
         let rect1 = tree_rect_for_size(client, None, size1);
-        let screen1 = tree_anchor_screen(rect1, stage1, scale100, chrome, anchor);
+        let screen1 = tree_anchor_screen(rect1, stage1, scale100, anchor);
 
         // 단계가 커져도 시작 노드(anchor)의 화면 좌표가 그대로 유지된다.
         let stage2 = TreeBounds {
@@ -690,18 +675,19 @@ mod tests {
             max_x: 2400.0,
             max_y: -2980.0,
         };
-        let rect2 = tree_rect_for_anchor(client, stage2, scale100, chrome, anchor, screen1);
-        let screen2 = tree_anchor_screen(rect2, stage2, scale100, chrome, anchor);
+        let rect2 = tree_rect_for_anchor(stage2, scale100, anchor, screen1);
+        let screen2 = tree_anchor_screen(rect2, stage2, scale100, anchor);
         assert!((screen2.0 - screen1.0).abs() <= 1.0);
         assert!((screen2.1 - screen1.1).abs() <= 1.0);
 
         // 배율을 바꿔도 시작 노드(anchor)의 화면 좌표가 그대로 유지된다.
-        let scale110 = tree_physical_scale(client.height, 110);
-        let rect_zoomed = tree_rect_for_anchor(client, stage1, scale110, chrome, anchor, screen1);
-        let screen_zoomed = tree_anchor_screen(rect_zoomed, stage1, scale110, chrome, anchor);
+        let scale200 = tree_physical_scale(client.height, 200);
+        let rect_zoomed = tree_rect_for_anchor(stage1, scale200, anchor, screen1);
+        let screen_zoomed = tree_anchor_screen(rect_zoomed, stage1, scale200, anchor);
         assert!((screen_zoomed.0 - screen1.0).abs() <= 1.0);
         assert!((screen_zoomed.1 - screen1.1).abs() <= 1.0);
-        assert!(rect_zoomed.width > rect1.width);
+        assert!(rect_zoomed.width > client.width);
+        assert!(rect_zoomed.x < client.x);
         assert!(rect_zoomed.height > rect1.height);
     }
 

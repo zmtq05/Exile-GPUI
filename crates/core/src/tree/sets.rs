@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::pob::TreeSpec;
 
@@ -9,6 +9,7 @@ pub struct TreeDiff {
     pub keep: BTreeSet<u32>,
     pub add: BTreeSet<u32>,
     pub remove: BTreeSet<u32>,
+    pub mastery_ordinals: BTreeMap<u32, usize>,
     pub missing: usize,
 }
 
@@ -92,10 +93,17 @@ fn compare(prev: Option<&TreeSpec>, cur: &TreeSpec, data: &TreeData, view: View)
         let Some(node) = view.node(id, data, &mut result.missing) else {
             continue;
         };
+        let mastery = node.kind == NodeKind::Mastery;
+        let effect = if mastery {
+            cur.mastery_effects.get(&id)
+        } else {
+            None
+        };
+        if let Some(ordinal) = effect.and_then(|&effect| node.mastery_ordinal(effect)) {
+            result.mastery_ordinals.insert(id, ordinal);
+        }
         let unchanged = prev.is_some_and(|prev| {
-            prev.nodes.contains(&id)
-                && (node.kind != NodeKind::Mastery
-                    || prev.mastery_effects.get(&id) == cur.mastery_effects.get(&id))
+            prev.nodes.contains(&id) && (!mastery || prev.mastery_effects.get(&id) == effect)
         });
         if unchanged {
             result.keep.insert(id);
@@ -105,8 +113,15 @@ fn compare(prev: Option<&TreeSpec>, cur: &TreeSpec, data: &TreeData, view: View)
     }
     if let Some(prev) = prev {
         for &id in prev.nodes.difference(&cur.nodes) {
-            if view.node(id, data, &mut result.missing).is_some() {
-                result.remove.insert(id);
+            let Some(node) = view.node(id, data, &mut result.missing) else {
+                continue;
+            };
+            result.remove.insert(id);
+            if node.kind == NodeKind::Mastery
+                && let Some(&effect) = prev.mastery_effects.get(&id)
+                && let Some(ordinal) = node.mastery_ordinal(effect)
+            {
+                result.mastery_ordinals.insert(id, ordinal);
             }
         }
     }

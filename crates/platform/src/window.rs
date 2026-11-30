@@ -7,10 +7,10 @@
 //!
 //! # Re-entrancy
 //!
-//! `adopt`, `set_mode`, `show`, `hide`, `flush_deferred`, `show_settings_window`는 메시지를 창
-//! 프로시저로 동기로 보낸다. GPUI가 `App` 대여를 쥐고 있는 동안(GPUI 콜백, `update`, `defer` 안)에는
-//! 부르지 않는다. 그러면 GPUI의 `on_resize`/`on_moved`가 `RefCell already borrowed`로 버려진다.
-//! `cx.spawn`한 전경 실행기 작업에서 부른다. `place`, `forget`, `has_deferred`, `outer_rect`,
+//! `adopt`, `set_mode`, `show`/`try_show`, `hide`, `place_now`, `flush_deferred`, `show_settings_window`는
+//! 메시지를 창 프로시저로 동기로 보낸다. GPUI가 `App` 대여를 쥐고 있는 동안(GPUI 콜백, `update`,
+//! `defer` 안)에는 부르지 않는다. 그러면 GPUI의 `on_resize`/`on_moved`가 `RefCell already borrowed`로
+//! 버려진다. `cx.spawn`한 전경 실행기 작업에서 부른다. `place`, `forget`, `has_deferred`, `outer_rect`,
 //! `settings_work_area`는 어디서든 안전하다. `flush_deferred` 뒤에도 새 항목이 대기열에 남아 있을 수
 //! 있다(적용 중 `place`가 불린 경우).
 
@@ -202,20 +202,24 @@ pub fn flush_deferred() {
     // 적용 중 `place`가 다시 불려도 대기열이 빌려진 채가 아니도록 먼저 꺼낸다.
     let queue = DEFERRED.with_borrow_mut(std::mem::take);
     for (hwnd, rect) in queue {
-        let result = unsafe {
-            SetWindowPos(
-                to_hwnd(hwnd),
-                None,
-                rect.x,
-                rect.y,
-                rect.width as i32,
-                rect.height as i32,
-                SWP_NOACTIVATE | SWP_NOZORDER,
-            )
-        };
-        if let Err(error) = result {
+        if let Err(error) = place_now(hwnd, rect) {
             log::warn!("SetWindowPos({hwnd:?}) failed: {error}");
         }
+    }
+}
+
+/// App 대여 밖에서 사각형을 한 번 적용하고 Win32 호출 결과를 돌려준다.
+pub fn place_now(hwnd: Hwnd, rect: PhysicalRect) -> windows::core::Result<()> {
+    unsafe {
+        SetWindowPos(
+            to_hwnd(hwnd),
+            None,
+            rect.x,
+            rect.y,
+            rect.width as i32,
+            rect.height as i32,
+            SWP_NOACTIVATE | SWP_NOZORDER,
+        )
     }
 }
 
@@ -240,10 +244,17 @@ pub fn outer_rect(hwnd: Hwnd) -> Option<PhysicalRect> {
 
 /// 창을 활성화하지 않고 보이고 최상위로 올린다.
 pub fn show(hwnd: Hwnd) {
+    if let Err(error) = try_show(hwnd) {
+        log::warn!("SetWindowPos(topmost, {hwnd:?}) failed: {error}");
+    }
+}
+
+/// App 대여 밖에서 비활성 표시를 적용하고 최상위 배치의 Win32 호출 결과를 돌려준다.
+pub fn try_show(hwnd: Hwnd) -> windows::core::Result<()> {
     let h = to_hwnd(hwnd);
     // 반환은 이전 가시성이지 오류가 아니다.
     let _ = unsafe { ShowWindow(h, SW_SHOWNOACTIVATE) };
-    let result = unsafe {
+    unsafe {
         SetWindowPos(
             h,
             Some(HWND_TOPMOST),
@@ -253,9 +264,6 @@ pub fn show(hwnd: Hwnd) {
             0,
             SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
         )
-    };
-    if let Err(error) = result {
-        log::warn!("SetWindowPos(topmost, {hwnd:?}) failed: {error}");
     }
 }
 

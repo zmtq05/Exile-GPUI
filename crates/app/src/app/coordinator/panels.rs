@@ -250,7 +250,7 @@ impl Coordinator {
                 .settings_wiring
                 .settings
                 .read_with(cx, |s, _| s.ui().font_size);
-            if let Some(target) = self
+            if let Some(shown) = self
                 .attached
                 .as_ref()
                 .filter(|a| {
@@ -265,8 +265,15 @@ impl Coordinator {
                         self.foreground_epoch.current(),
                     )
                 })
+                .and_then(|target| {
+                    self.overlays
+                        .tree
+                        .sync(cx, &target)
+                        .inspect_err(|error| log::warn!("{error}"))
+                        .ok()
+                })
             {
-                tree_shown = self.overlays.tree.sync(cx, &target);
+                tree_shown = shown;
             } else {
                 self.overlays
                     .tree

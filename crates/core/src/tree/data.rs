@@ -23,12 +23,26 @@ pub struct Node {
     pub orbit_index: u32,
     pub out: Vec<u32>,
     pub kind: NodeKind,
+    pub mastery_effects: Vec<u32>,
     pub ascendancy: Option<String>,
     pub is_bloodline: bool,
     pub is_multiple_choice_option: bool,
     pub is_free_allocate: bool,
     pub is_ascendancy_start: bool,
     pub cluster_child: bool,
+}
+
+impl Node {
+    /// PoB의 효과 ID를 트리 자료에 나열된 1부터 시작하는 순번으로 바꾼다.
+    pub fn mastery_ordinal(&self, effect: u32) -> Option<usize> {
+        if self.kind != NodeKind::Mastery {
+            return None;
+        }
+        self.mastery_effects
+            .iter()
+            .position(|&id| id == effect)
+            .map(|index| index + 1)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -118,6 +132,7 @@ struct NodeJson {
     #[serde(deserialize_with = "present")]
     class_start_index: bool,
     is_mastery: bool,
+    mastery_effects: Vec<MasteryEffectJson>,
     is_keystone: bool,
     is_notable: bool,
     ascendancy_name: Option<String>,
@@ -148,6 +163,14 @@ impl NodeJson {
             orbit_index: self.orbit_index,
             out: self.out,
             kind,
+            mastery_effects: if kind == NodeKind::Mastery {
+                self.mastery_effects
+                    .into_iter()
+                    .map(|effect| effect.effect)
+                    .collect()
+            } else {
+                Vec::new()
+            },
             ascendancy: self.ascendancy_name,
             is_bloodline: self.is_bloodline,
             is_multiple_choice_option: self.is_multiple_choice_option,
@@ -156,6 +179,11 @@ impl NodeJson {
             cluster_child: self.expansion_jewel.is_some_and(|jewel| jewel.parent),
         }
     }
+}
+
+#[derive(Deserialize)]
+struct MasteryEffectJson {
+    effect: u32,
 }
 
 #[derive(Deserialize)]
