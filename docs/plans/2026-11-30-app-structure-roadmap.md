@@ -419,3 +419,9 @@
 - 자동 검사: `cargo fmt --all --check` 통과, `cargo clippy --workspace --all-targets -- -D warnings` 통과, `cargo test -p exile-app` 514 통과·0 실패, `cargo build -p exile-app --examples` 통과. `rg -n "close_overlay" crates/app docs/gpui-guide.md` 0건. `rg -n "WindowHandle<" crates/app/src`는 `overlay.rs` 안 3건과 설정 창 시험 함수의 반환형·인자 2건뿐이다.
 - 에이전트 대조(reviewer 1회): 권고 1건, 잔여(수용). 진단 예제 전용 `open_overlay`는 예약한 `adopt` 작업에 핸들·HWND 사본을 남겨, `adopt` 실패 시 그 작업이 창을 닫고 호출자 쪽 `OverlayWindow`는 닫힌 창을 가리킨다. 단계 전 `(WindowHandle, Hwnd)` 반환과 같은 동작이다. 제품 경로는 해당하지 않는다: 임시 창은 `adopt`를 끝낸 뒤 값을 보관하고, `start`의 고정 패널은 `adopt` 작업이 `OverlayWindow`를 소유한 채 실패 시 닫으며 성공한 뒤에만 조정자를 만든다.
 - [미검증] 게임 점검 ⑤·⑦(임시 창 열기·닫기, 설정 창 열기·닫기), `overlay_check` 예제 실행.
+
+### 최종 전체 검사
+- Z: 여유 공간 376 GB 확인 뒤 실행.
+- `cargo build --workspace` 통과. `cargo clippy --workspace --all-targets -- -D warnings` 통과. `cargo fmt --all --check` 통과.
+- `cargo test --workspace`: 첫 실행에서 이 작업이 건드리지 않은 `datapack-build`의 루프백 시험 3개가 실패하고 cargo가 다음 시험 바이너리로 넘어가지 않았다(`tree::tests::http_error_is_not_retried_and_leaves_no_index`, `tree::tests::downloads_selected_trees_and_compares_legacy_nodes_against_latest`, `wiki::tests::offline::local_fixture_keeps_listening_after_server_failure_until_client_completion`; 리뷰 M-13 계열). 바로 이어 `cargo test --workspace --no-fail-fast`로 다시 실행하자 19개 시험 바이너리 모두 1352 통과·0 실패·13 무시. 위 세 시험은 실행에 따라 결과가 달라진다.
+- [미검증] 수동 게임 점검 ①~⑦ 전부(가이드 다음/이전 키, 지역 이동 진행 갱신과 해안 진입 시 선택 창, 가이드 파일 재로드 알림, 아이템 링크 레벨 항목과 클립보드, 임시 창 클릭 시 전경 유지(H-7), 트리 모드와 붙여넣기 휠 세션, 설정 창 열기·닫기).
