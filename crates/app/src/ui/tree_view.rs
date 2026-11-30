@@ -1,6 +1,7 @@
 //! 클릭 통과 트리 도식. 자료·입력·배치는 앱의 전경 조정 작업이 소유한다.
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
+    fmt,
     rc::Rc,
     sync::Arc,
     time::{Duration, Instant},
@@ -19,7 +20,7 @@ use exile_core::{
         layout::{Bounds as TreeBounds, LINE_WIDTH, bounds, position},
         sets::{TreeDiff, ascendancy_views, diff},
         stage::{StagePair, pair, step},
-        version::{TreeRef, resolve},
+        version::{TreeRef, changed_nodes, resolve},
     },
 };
 use exile_platform::{
@@ -30,7 +31,7 @@ use exile_platform::{
 };
 use gpui::{
     AsyncApp, Bounds, Context, Entity, FillOptions, FillRule, PathBuilder, PathStyle, Pixels,
-    Render, Rgba, SharedString, Window, WindowHandle, canvas, div, point, prelude::*, px,
+    Point, Render, Rgba, SharedString, Window, WindowHandle, canvas, div, point, prelude::*, px,
 };
 
 use super::{SessionModel, theme};
@@ -75,6 +76,7 @@ pub fn visible_sets(
 }
 
 const COLORS: [gpui::Rgba; 3] = [theme::TREE_KEEP, theme::TREE_ADD, theme::TREE_REMOVE];
+const CHANGE_RING_WIDTH: f32 = 8.;
 const STRIP_BACKGROUND: Rgba = Rgba {
     a: 0.72,
     ..theme::BACKGROUND
@@ -103,18 +105,26 @@ struct DrawNode {
     y: f32,
     radius: f32,
     color: usize,
+    changed: bool,
 }
 
 struct Diagram {
     nodes: Vec<DrawNode>,
+    changed_count: usize,
     edges: Vec<(usize, usize)>,
     bounds: Option<TreeBounds>,
     anchor: Option<(f32, f32)>,
 }
 
 impl Diagram {
-    fn new(sets: &TreeDiff, data: &TreeData, orbits: &Orbits) -> Self {
+    fn new(
+        sets: &TreeDiff,
+        data: &TreeData,
+        orbits: &Orbits,
+        changed: Option<&BTreeSet<u32>>,
+    ) -> Self {
         let mut nodes = Vec::with_capacity(sets.keep.len() + sets.add.len() + sets.remove.len());
+        let mut changed_count = 0;
         let mut indices = BTreeMap::new();
         let mut class_start = None;
         for (color, ids) in [&sets.keep, &sets.add, &sets.remove]
@@ -135,20 +145,24 @@ impl Diagram {
                     if node.kind == NodeKind::ClassStart && class_start.is_none() {
                         class_start = Some((x, y));
                     }
+                    let changed = changed.is_some_and(|ids| ids.contains(&id));
+                    changed_count += usize::from(changed);
                     indices.insert(id, nodes.len());
                     nodes.push(DrawNode {
                         x,
                         y,
                         radius: node.kind.radius(),
                         color,
+                        changed,
                     });
                 }
             }
         }
         let bounds = bounds(nodes.iter().flat_map(|node| {
+            let radius = node.radius + if node.changed { CHANGE_RING_WIDTH } else { 0. };
             [
-                (node.x - node.radius, node.y - node.radius),
-                (node.x + node.radius, node.y + node.radius),
+                (node.x - radius, node.y - radius),
+                (node.x + radius, node.y + radius),
             ]
         }));
         let anchor = class_start
@@ -166,6 +180,7 @@ impl Diagram {
         }
         Self {
             nodes,
+            changed_count,
             edges,
             bounds,
             anchor,
@@ -203,6 +218,8 @@ impl Diagram {
             }
         }
         let mut circles: [_; 3] = std::array::from_fn(|_| None);
+        let mut rings = None;
+        let ring_width = px(CHANGE_RING_WIDTH * scale);
         for node in &self.nodes {
             let path = circles[node.color].get_or_insert_with(|| {
                 PathBuilder::fill().with_style(PathStyle::Fill(FillOptions {
@@ -211,18 +228,17 @@ impl Diagram {
             });
             let p = center(node);
             let radius = px(node.radius * scale);
-            let radii = point(radius, radius);
-            let left = point(p.x - radius, p.y);
-            let right = point(p.x + radius, p.y);
-            path.move_to(left);
-            path.arc_to(radii, px(0.), false, true, right);
-            path.arc_to(radii, px(0.), false, true, left);
-            path.close();
+            circle(path, p, radius);
+            if node.changed {
+                let ring = rings.get_or_insert_with(|| PathBuilder::stroke(ring_width));
+                circle(ring, p, radius + ring_width * 0.5);
+            }
         }
         for (path, color) in lines
             .into_iter()
             .zip(COLORS)
             .chain(circles.into_iter().zip(COLORS))
+            .chain([(rings, theme::WARNING)])
         {
             if let Some(builder) = path {
                 match builder.build() {
@@ -232,6 +248,16 @@ impl Diagram {
             }
         }
     }
+}
+
+fn circle(path: &mut PathBuilder, center: Point<Pixels>, radius: Pixels) {
+    let radii = point(radius, radius);
+    let left = point(center.x - radius, center.y);
+    let right = point(center.x + radius, center.y);
+    path.move_to(left);
+    path.arc_to(radii, px(0.), false, true, right);
+    path.arc_to(radii, px(0.), false, true, left);
+    path.close();
 }
 
 fn selected_tree(session: &Session, stage: Option<u32>) -> Result<(StagePair, TreeRef), UiNotice> {
@@ -260,11 +286,27 @@ fn tree_notice(text: impl ToString) -> UiNotice {
     UiNotice::new("tree", text.to_string(), NoticeLevel::Error)
 }
 
+fn league_label(version: &str) -> impl fmt::Display + '_ {
+    fmt::from_fn(move |f| match version.split_once('_') {
+        Some((major, minor)) => write!(f, "{major}.{minor}"),
+        None => f.write_str(version),
+    })
+}
+
+fn header_warnings(missing: usize, changed: usize, legacy: bool) -> [Option<SharedString>; 3] {
+    [
+        (missing > 0).then(|| format!("누락 {missing}").into()),
+        (changed > 0).then(|| format!("변경 {changed}").into()),
+        (legacy && (changed > 0 || missing > 0)).then(|| "새 PoB 필요".into()),
+    ]
+}
+
 struct StageDiagram {
     main: Rc<Diagram>,
     title: SharedString,
     counter: SharedString,
-    missing: Option<SharedString>,
+    replacement: Option<SharedString>,
+    warnings: [Option<SharedString>; 3],
 }
 
 struct TreeView {
@@ -282,15 +324,17 @@ impl TreeView {
     fn new(
         session: &Session,
         pair: StagePair,
+        tref: &TreeRef,
         data: Arc<TreeData>,
         opacity: u8,
         tree_scale: u8,
         client_height: u32,
     ) -> Self {
+        let changed = changed_nodes(tref, session.pack());
         Self {
-            stage: Self::stage(session, pair, &data),
+            stage: Self::stage(session, pair, tref, &data, changed),
             cur: pair.cur,
-            ascendancy: Self::ascendancy(session, pair.cur, &data),
+            ascendancy: Self::ascendancy(session, pair.cur, &data, changed),
             data,
             held: Vec::new(),
             opacity: opacity.clamp(TREE_OPACITY_MIN, TREE_OPACITY_MAX),
@@ -299,14 +343,21 @@ impl TreeView {
         }
     }
 
-    fn set_stage(&mut self, session: &Session, pair: StagePair, data: Arc<TreeData>) {
-        self.stage = Self::stage(session, pair, &data);
+    fn set_stage(
+        &mut self,
+        session: &Session,
+        pair: StagePair,
+        tref: &TreeRef,
+        data: Arc<TreeData>,
+    ) {
+        let changed = changed_nodes(tref, session.pack());
+        self.stage = Self::stage(session, pair, tref, &data, changed);
         let specs = &session.active_pob().expect("검사한 PoB").specs;
         let old = std::mem::replace(&mut self.cur, pair.cur);
         if !Arc::ptr_eq(&self.data, &data)
             || specs[old].tree_version != specs[pair.cur].tree_version
         {
-            self.ascendancy = Self::ascendancy(session, pair.cur, &data);
+            self.ascendancy = Self::ascendancy(session, pair.cur, &data, changed);
             self.held.retain(|screen| match *screen {
                 TreeScreen::Ascendancy(n) => self.ascendancy[usize::from(n - 1)].is_some(),
                 _ => true,
@@ -315,26 +366,42 @@ impl TreeView {
         }
     }
 
-    fn stage(session: &Session, pair: StagePair, data: &TreeData) -> StageDiagram {
+    fn stage(
+        session: &Session,
+        pair: StagePair,
+        tref: &TreeRef,
+        data: &TreeData,
+        changed: Option<&BTreeSet<u32>>,
+    ) -> StageDiagram {
         let specs = &session.active_pob().expect("검사한 PoB").specs;
         let orbits = session.pack().orbits.as_ref().expect("검사한 각도 자료");
         let prev = pair.prev.map(|index| &specs[index]);
         let cur = &specs[pair.cur];
-        let main = diff(prev, cur, data);
+        let sets = diff(prev, cur, data);
+        let main = Diagram::new(&sets, data, orbits, changed);
+        let warnings = header_warnings(sets.missing, main.changed_count, tref.legacy.is_some());
         StageDiagram {
-            main: Rc::new(Diagram::new(&main, data, orbits)),
+            main: Rc::new(main),
             title: cur.title.as_str().into(),
             counter: format!("{}/{}", pair.position + 1, pair.count).into(),
-            missing: (main.missing > 0).then(|| format!("누락 {}", main.missing).into()),
+            replacement: tref.legacy.as_deref().map(|legacy| {
+                format!("{} → {}", league_label(legacy), league_label(&tref.version)).into()
+            }),
+            warnings,
         }
     }
 
-    fn ascendancy(session: &Session, cur: usize, data: &TreeData) -> [Option<Rc<Diagram>>; 4] {
+    fn ascendancy(
+        session: &Session,
+        cur: usize,
+        data: &TreeData,
+        changed: Option<&BTreeSet<u32>>,
+    ) -> [Option<Rc<Diagram>>; 4] {
         let specs = &session.active_pob().expect("검사한 PoB").specs;
         let version = &specs[cur].tree_version;
         let orbits = session.pack().orbits.as_ref().expect("검사한 각도 자료");
         ascendancy_views(specs.iter().filter(|s| &s.tree_version == version), data)
-            .map(|view| view.map(|sets| Rc::new(Diagram::new(&sets, data, orbits))))
+            .map(|view| view.map(|sets| Rc::new(Diagram::new(&sets, data, orbits, changed))))
     }
 
     fn hold(&mut self, screen: TreeScreen, phase: ActionPhase) -> bool {
@@ -401,6 +468,9 @@ impl Render for TreeView {
             .text_color(theme::TEXT)
             .child(
                 strip(TREE_HEADER_HEIGHT)
+                    .when(self.stage.replacement.is_some(), |header| {
+                        header.gap(theme.px(4., scale)).whitespace_nowrap()
+                    })
                     .child(
                         div()
                             .flex_1()
@@ -408,13 +478,19 @@ impl Render for TreeView {
                             .truncate()
                             .child(self.stage.title.clone()),
                     )
+                    .children(self.stage.replacement.iter().map(|text| {
+                        div()
+                            .flex_shrink_0()
+                            .text_color(theme::MUTED_TEXT)
+                            .child(text.clone())
+                    }))
                     .child(
                         div()
                             .flex_shrink_0()
                             .text_color(theme::MUTED_TEXT)
                             .child(self.stage.counter.clone()),
                     )
-                    .children(self.stage.missing.iter().map(|text| {
+                    .children(self.stage.warnings.iter().flatten().map(|text| {
                         div()
                             .flex_shrink_0()
                             .text_color(theme::WARNING)
@@ -644,6 +720,7 @@ impl TreeWindow {
 struct PendingTree {
     stage: Option<u32>,
     pair: StagePair,
+    tref: TreeRef,
     generation: u64,
     ticket: u64,
 }
@@ -699,10 +776,11 @@ impl TreeOverlay {
         let request = PendingTree {
             stage,
             pair,
+            tref,
             generation: target.generation,
             ticket,
         };
-        if let Some(data) = self.cache.get_or_load(&tref, cx) {
+        if let Some(data) = self.cache.get_or_load(&request.tref, cx) {
             self.pending = None;
             self.apply(cx, model, request, data, target)
         } else {
@@ -744,6 +822,7 @@ impl TreeOverlay {
         let PendingTree {
             stage,
             pair,
+            tref,
             ticket,
             ..
         } = request;
@@ -758,7 +837,7 @@ impl TreeOverlay {
                 .update(cx, |view, _, cx| {
                     model.update(cx, |m, cx| {
                         m.session.set_tree_stage(stage)?;
-                        view.set_stage(&m.session, pair, data);
+                        view.set_stage(&m.session, pair, &tref, data);
                         cx.notify();
                         Ok(())
                     })?;
@@ -800,6 +879,7 @@ impl TreeOverlay {
                 TreeView::new(
                     &m.session,
                     pair,
+                    &tref,
                     data,
                     target.opacity,
                     target.tree_scale,
@@ -1067,9 +1147,9 @@ mod tests {
     #[test]
     fn foreign_ascendancy_candidate_does_not_activate_hold() {
         let session = session_for("asc");
-        let (pair, _) = selected_tree(&session, None).unwrap();
+        let (pair, tref) = selected_tree(&session, None).unwrap();
         let data = TreeData::from_json(br#"{"nodes":{"1":{"group":1,"ascendancyName":"A"},"2":{"group":1,"ascendancyName":"A"}},"groups":{"1":{"x":0,"y":0}},"constants":{"orbitRadii":[],"skillsPerOrbit":[]}}"#).unwrap();
-        let mut view = TreeView::new(&session, pair, Arc::new(data), 100, 100, 2160);
+        let mut view = TreeView::new(&session, pair, &tref, Arc::new(data), 100, 100, 2160);
         assert!(!view.hold(TreeScreen::Ascendancy(1), ActionPhase::Press));
         assert!(view.held.is_empty());
     }
@@ -1220,6 +1300,58 @@ mod tests {
                 keep: [1].into(),
                 ..Default::default()
             }
+        );
+    }
+
+    #[test]
+    fn only_drawable_changed_nodes_get_rings_and_count_toward_the_warning() {
+        let data = TreeData::from_json(
+            br#"{
+                "nodes":{
+                    "1":{"group":1},"2":{"group":2},"3":{},
+                    "4":{"group":1,"expansionJewel":{"parent":1}},"6":{"group":1}
+                },
+                "groups":{"1":{"x":0,"y":0},"2":{"x":100,"y":0}},
+                "constants":{"orbitRadii":[],"skillsPerOrbit":[]}
+            }"#,
+        )
+        .unwrap();
+        let sets = TreeDiff {
+            keep: [1, 2, 3, 4, 5].into(),
+            ..Default::default()
+        };
+        let orbits = Orbits {
+            o16: vec![],
+            o40: vec![],
+        };
+        let diagram = Diagram::new(&sets, &data, &orbits, Some(&[1, 3, 4, 5, 6].into()));
+        let marked: Vec<_> = diagram
+            .nodes
+            .iter()
+            .filter_map(|node| node.changed.then_some(node.x))
+            .collect();
+        assert_eq!(marked, [0.]);
+        assert_eq!(
+            header_warnings(sets.missing, diagram.changed_count, true),
+            [None, Some("변경 1".into()), Some("새 PoB 필요".into())]
+        );
+
+        let diagram = Diagram::new(&sets, &data, &orbits, Some(&[3, 4, 5, 6].into()));
+        assert_eq!(
+            header_warnings(sets.missing, diagram.changed_count, true),
+            [None, None, None]
+        );
+    }
+
+    #[test]
+    fn missing_nodes_need_a_new_pob_only_when_showing_a_replacement_tree() {
+        assert_eq!(
+            header_warnings(2, 0, true),
+            [Some("누락 2".into()), None, Some("새 PoB 필요".into())]
+        );
+        assert_eq!(
+            header_warnings(2, 0, false),
+            [Some("누락 2".into()), None, None]
         );
     }
 

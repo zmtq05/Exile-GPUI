@@ -16,5 +16,5 @@ pub use load::{DataPack, LoadError};
 pub use meta::{DATAPACK_FORMAT, GuideSource, Meta};
 pub use names::{AreaEntry, AscendancyEntry, NameEntry, Names, QuestEntry, is_hideout};
 pub use rewards::{Choice, Offer, QuestRewards};
-pub use tree_index::{Orbits, TreeIndex, TreeIndexEntry};
+pub use tree_index::{Orbits, TreeChangeEntry, TreeChanges, TreeIndex, TreeIndexEntry};
 pub use vendor::{Classes, Unresolved, VendorReward, VendorRewards};

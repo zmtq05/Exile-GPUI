@@ -10,7 +10,7 @@ use super::items::{BaseEntry, Items};
 use super::meta::{DATAPACK_FORMAT, Meta};
 use super::names::Names;
 use super::rewards::QuestRewards;
-use super::tree_index::{Orbits, TreeIndex};
+use super::tree_index::{Orbits, TreeChanges, TreeIndex};
 use super::vendor::VendorRewards;
 use crate::ids::{GemId, ItemClassId};
 use crate::patch::{PatchError, PatchVersion};
@@ -50,6 +50,8 @@ pub struct DataPack {
     pub vendor: Option<VendorRewards>,
     pub tree_index: Option<TreeIndex>,
     pub orbits: Option<Orbits>,
+    /// Optional `tree/changes.json`; its `target` is always in `tree_index`.
+    pub tree_changes: Option<TreeChanges>,
 }
 
 fn read_text(file: &Path) -> Result<String, LoadError> {
@@ -148,7 +150,7 @@ impl DataPack {
         };
 
         let tree_dir = dir.join("tree");
-        let (mut tree_index, mut orbits) = (None, None);
+        let (mut tree_index, mut orbits, mut tree_changes) = (None, None, None);
         if tree_dir.is_dir() {
             let index_file = tree_dir.join("index.json");
             tree_index = read_optional::<TreeIndex>(&index_file)?;
@@ -180,6 +182,26 @@ impl DataPack {
                     }
                 }
             }
+            let file = tree_dir.join("changes.json");
+            tree_changes = read_optional::<TreeChanges>(&file)?;
+            if let Some(changes) = &tree_changes {
+                let versions = tree_index.as_ref().map(|index| &index.versions);
+                let message = if !versions.is_some_and(|v| v.contains_key(&changes.target)) {
+                    Some(format!(
+                        "대상 트리 버전 {}이 트리 인덱스에 없습니다",
+                        changes.target
+                    ))
+                } else {
+                    changes
+                        .versions
+                        .keys()
+                        .find(|version| versions.is_some_and(|v| v.contains_key(*version)))
+                        .map(|version| format!("트리 버전 {version}은 트리 인덱스에도 있습니다"))
+                };
+                if let Some(message) = message {
+                    return Err(LoadError::Invalid { file, message });
+                }
+            }
         }
 
         Ok(DataPack {
@@ -195,6 +217,7 @@ impl DataPack {
             vendor,
             tree_index,
             orbits,
+            tree_changes,
         })
     }
 

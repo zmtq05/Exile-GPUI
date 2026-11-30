@@ -29,7 +29,7 @@ impl Build {
         fs::create_dir_all(build.0.join("tools/datapack")).unwrap();
         fs::write(
             build.0.join("tools/datapack/build.toml"),
-            "patch = 'unused'\ntree_tags = []\nexile_leveling_commit = 'fixture'\nclient_strings = []\n",
+            "tree_leagues = 0\nexile_leveling_commit = 'fixture'\nclient_strings = []\n",
         )
         .unwrap();
         fs::create_dir_all(build.raw().join("icons/sheets")).unwrap();
@@ -88,7 +88,8 @@ impl Build {
             &builder.join("tests/fixtures/raw-mini"),
             &datapack_build::config::BuildConfig {
                 patch: PATCH.into(),
-                tree_tags: vec![],
+                tree_leagues: 0,
+                tree_legacy_leagues: 0,
                 exile_leveling_commit: "fixture".into(),
                 client_strings: vec![
                     "ItemDisplayStringClass".into(),

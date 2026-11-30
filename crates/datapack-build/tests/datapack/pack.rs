@@ -12,12 +12,13 @@ static NEXT: AtomicU64 = AtomicU64::new(0);
 const VENDOR_JSON_PATH: &str = "vendor/vendor_rewards.ko.json";
 const VENDOR_LICENSE_PATH: &str = "vendor/LICENSE-vendor-data";
 const TREE_FILES: [&str; 4] = [
-    "tree/3.30.0/data.json",
-    "tree/3.29.1/data.json",
+    "tree/3.29.1b/data.json",
+    "tree/3.28.0g/data.json",
     "tree/index.json",
     "tree/orbits.json",
 ];
 const TREE_DATA: &str = r#"{ "nodes": {"10": {}}, "groups": {}, "constants": {"orbitRadii":[0], "skillsPerOrbit":[1]} }"#;
+const TREE_CHANGES: &str = r#"{"target":"3_29","versions":{"3_27":{"tag":"3.27.0g","changed":[10]},"3_9":{"tag":"3.9.0","changed":[]}}}"#;
 const ICON_NAMES: [&str; 18] = [
     "quest",
     "quest_item",
@@ -123,7 +124,7 @@ impl Repo {
         }
         fs::write(
             staging.join("tree/index.json"),
-            r#"{"3_30":{"tag":"3.30.0","file":"3.30.0/data.json"},"3_29":{"tag":"3.29.1","file":"3.29.1/data.json"}}"#,
+            r#"{"3_29":{"tag":"3.29.1b","file":"3.29.1b/data.json"},"3_28":{"tag":"3.28.0g","file":"3.28.0g/data.json"}}"#,
         )
         .unwrap();
         fs::write(
@@ -136,7 +137,8 @@ impl Repo {
     fn cfg(&self) -> BuildConfig {
         BuildConfig {
             patch: "3.29.3.4".into(),
-            tree_tags: vec!["3.30.0".into(), "3.29.1".into()],
+            tree_leagues: 2,
+            tree_legacy_leagues: 0,
             exile_leveling_commit: "b7b2dd0ed62ae25cf55c74085fa64a1f4d7cf4ba".into(),
             client_strings: vec![],
         }
@@ -254,7 +256,7 @@ fn pack_copies_tree_and_writes_tags_to_meta_and_notice() {
     let repo = Repo::new();
     let folder = repo.run().unwrap();
     let data = DataPack::load(&folder).unwrap();
-    assert_eq!(data.meta.tree_tags, ["3.30.0", "3.29.1"]);
+    assert_eq!(data.meta.tree_tags, ["3.29.1b", "3.28.0g"]);
     let mut archive = zip::ZipArchive::new(fs::File::open(repo.zip()).unwrap()).unwrap();
     for path in TREE_FILES {
         let expected = fs::read(repo.staging().join(path)).unwrap();
@@ -268,7 +270,7 @@ fn pack_copies_tree_and_writes_tags_to_meta_and_notice() {
         assert_eq!(bytes, expected, "{path}");
         assert!(data.meta.files.contains_key(path), "{path}");
     }
-    for (version, path) in [("3_30", TREE_FILES[0]), ("3_29", TREE_FILES[1])] {
+    for (version, path) in [("3_29", TREE_FILES[0]), ("3_28", TREE_FILES[1])] {
         let tree = resolve(version, &data).unwrap();
         assert_eq!(tree.path, folder.join(path));
         assert!(TreeData::load(&tree.path).unwrap().nodes.contains_key(&10));
@@ -277,11 +279,93 @@ fn pack_copies_tree_and_writes_tags_to_meta_and_notice() {
     assert!(
         notice
             .lines()
-            .any(|line| line == "트리 태그: 3.30.0, 3.29.1")
+            .any(|line| line == "트리 태그: 3.29.1b, 3.28.0g")
     );
     assert!(notice.lines().any(|line| {
         line == "패시브 트리 자료: https://github.com/grindinggear/skilltree-export (태그별 data.json 원본 바이트)"
     }));
+}
+
+#[test]
+fn pack_includes_legacy_comparison_and_resolves_missing_league() {
+    let repo = Repo::new();
+    let mut cfg = repo.cfg();
+    cfg.tree_legacy_leagues = 2;
+    let path = "tree/changes.json";
+    fs::write(repo.staging().join(path), TREE_CHANGES).unwrap();
+
+    let folder = pack::run(&repo.0.join("build"), &repo.0, &cfg).unwrap();
+    let data = DataPack::load(&folder).unwrap();
+    let tree = resolve("3_27", &data).unwrap();
+    assert_eq!(tree.legacy.as_deref(), Some("3_27"));
+    assert_eq!(tree.path, folder.join(TREE_FILES[0]));
+    let mut archive = zip::ZipArchive::new(fs::File::open(repo.zip()).unwrap()).unwrap();
+    assert!(archive.by_name(&format!("datapack/{path}")).is_ok());
+    assert!(data.meta.files.contains_key(path));
+    let notice = fs::read_to_string(folder.join("NOTICE-GGG.txt")).unwrap();
+    assert!(
+        notice
+            .lines()
+            .any(|line| line == "지난 리그 비교 태그: 3.27.0g, 3.9.0")
+    );
+}
+
+#[test]
+fn pack_requires_exact_tree_league_count() {
+    let repo = Repo::new();
+    let mut cfg = repo.cfg();
+    for requested in [1, 3] {
+        cfg.tree_leagues = requested;
+        let error = pack::run(&repo.0.join("build"), &repo.0, &cfg).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "트리 자료가 없습니다. `datapack-build tree`를 먼저 실행하세요"
+        );
+        repo.assert_unpublished();
+    }
+}
+
+#[test]
+fn pack_requires_exact_legacy_league_count() {
+    let repo = Repo::new();
+    let changes = repo.staging().join("tree/changes.json");
+    fs::write(&changes, TREE_CHANGES).unwrap();
+    let mut cfg = repo.cfg();
+    for requested in [0, 1, 3] {
+        cfg.tree_legacy_leagues = requested;
+        let error = pack::run(&repo.0.join("build"), &repo.0, &cfg).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "지난 리그 트리 비교 자료가 설정과 다릅니다. `datapack-build tree`를 먼저 실행하세요"
+        );
+        repo.assert_unpublished();
+    }
+
+    fs::remove_file(changes).unwrap();
+    cfg.tree_leagues = 0;
+    let error = pack::run(&repo.0.join("build"), &repo.0, &cfg).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "지난 리그 트리 비교 자료가 설정과 다릅니다. `datapack-build tree`를 먼저 실행하세요"
+    );
+    repo.assert_unpublished();
+}
+
+#[test]
+fn pack_rejects_tree_league_newer_than_build_patch() {
+    let repo = Repo::new();
+    let tree = repo.staging().join("tree");
+    fs::rename(tree.join("3.28.0g"), tree.join("3.100.0")).unwrap();
+    fs::write(
+        tree.join("index.json"),
+        r#"{"3_29":{"tag":"3.29.1b","file":"3.29.1b/data.json"},"3_100":{"tag":"3.100.0","file":"3.100.0/data.json"}}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        repo.run().unwrap_err().to_string(),
+        "트리 자료가 없습니다. `datapack-build tree`를 먼저 실행하세요"
+    );
+    repo.assert_unpublished();
 }
 
 #[test]
@@ -290,18 +374,18 @@ fn pack_fails_without_tree_staging() {
     fs::remove_dir_all(repo.staging().join("tree")).unwrap();
     assert_eq!(
         repo.run().unwrap_err().to_string(),
-        "트리 자료가 없습니다: 3.30.0. `datapack-build tree`를 먼저 실행하세요"
+        "트리 자료가 없습니다. `datapack-build tree`를 먼저 실행하세요"
     );
     repo.assert_unpublished();
 }
 
 #[test]
-fn pack_rejects_missing_configured_tree_file() {
+fn pack_rejects_missing_indexed_tree_file() {
     let repo = Repo::new();
     fs::remove_file(repo.staging().join(TREE_FILES[1])).unwrap();
     assert_eq!(
         repo.run().unwrap_err().to_string(),
-        "트리 자료가 없습니다: 3.29.1. `datapack-build tree`를 먼저 실행하세요"
+        "트리 자료가 없습니다: 3.28.0g. `datapack-build tree`를 먼저 실행하세요"
     );
     repo.assert_unpublished();
 }
@@ -703,10 +787,14 @@ fn replay_failure_prints_combination_variant_step_area_and_count() {
 }
 
 #[test]
-fn cli_pack_uses_build_config_and_patch_override() {
+fn cli_pack_uses_build_config_and_cli_patch() {
     let repo = Repo::new();
     fs::create_dir_all(repo.0.join("tools/datapack")).unwrap();
-    fs::write(repo.0.join("tools/datapack/build.toml"), "patch = \"unused\"\ntree_tags = []\nexile_leveling_commit = \"test-commit\"\nclient_strings = []\n").unwrap();
+    fs::write(
+        repo.0.join("tools/datapack/build.toml"),
+        "tree_leagues = 0\nexile_leveling_commit = \"test-commit\"\nclient_strings = []\n",
+    )
+    .unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_datapack-build"))
         .arg("--repo")
         .arg(&repo.0)
@@ -721,6 +809,8 @@ fn cli_pack_uses_build_config_and_patch_override() {
         String::from_utf8_lossy(&output.stderr)
     );
     let pack = DataPack::load(&repo.output()).unwrap();
+    assert!(pack.meta.tree_tags.is_empty());
+    assert!(!repo.output().join("tree").exists());
     assert_eq!(pack.meta.guide_source.exile_leveling, "test-commit");
     let notice = fs::read_to_string(repo.output().join("NOTICE-GGG.txt")).unwrap();
     assert!(notice.contains("Path of Exile의 이름, 문구, 패시브 트리 데이터는 Grinding Gear Games의 권리다. 이 파일들은 게임 데이터에서 추출했다."));
@@ -756,7 +846,7 @@ fn invalid_patch_is_rejected_before_touching_paths() {
     fs::create_dir_all(repo.0.join("tools/datapack")).unwrap();
     fs::write(
         repo.0.join("tools/datapack/build.toml"),
-        "patch = \"3.29.3.4\"\ntree_tags = []\nexile_leveling_commit = \"test-commit\"\nclient_strings = []\n",
+        "tree_leagues = 0\nexile_leveling_commit = \"test-commit\"\nclient_strings = []\n",
     )
     .unwrap();
 

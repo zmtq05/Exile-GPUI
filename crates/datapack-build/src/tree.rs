@@ -1,17 +1,22 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 use std::time::Duration;
 
 use anyhow::{Context, ensure};
-use exile_core::datapack::{Orbits, TreeIndex, TreeIndexEntry};
+use exile_core::datapack::{Orbits, TreeChangeEntry, TreeChanges, TreeIndex, TreeIndexEntry};
 use exile_core::http_identity::user_agent;
+use exile_core::patch::PatchVersion;
 use exile_core::tree::data::TreeData;
+use serde::Deserialize;
+use serde_json::Value;
 
 use crate::config::BuildConfig;
 use crate::staging;
 
 const BASE_URL: &str = "https://raw.githubusercontent.com/grindinggear/skilltree-export";
+const TAGS_URL: &str = "https://api.github.com/repos/grindinggear/skilltree-export/tags";
+const TAGS_PER_PAGE: usize = 100;
 const MAX_BODY_BYTES: u64 = 32 * 1024 * 1024;
 
 #[derive(Debug)]
@@ -21,26 +26,27 @@ pub struct TreeReport {
 }
 
 pub fn run(build_dir: &Path, cfg: &BuildConfig) -> anyhow::Result<TreeReport> {
+    let patch = PatchVersion::parse(&cfg.patch).context("잘못된 패치 번호")?;
     let staging = build_dir.join("pack-staging").join(&cfg.patch);
-    run_with(BASE_URL, &staging, &cfg.tree_tags)
+    run_with(
+        BASE_URL,
+        TAGS_URL,
+        &staging,
+        patch.league(),
+        cfg.tree_leagues,
+        cfg.tree_legacy_leagues,
+    )
 }
 
 pub(crate) fn index(tags: &[String]) -> anyhow::Result<TreeIndex> {
     let mut versions = BTreeMap::new();
     for tag in tags {
-        let mut parts = tag.split('.');
-        let (Some(major), Some(minor), Some(revision), None) =
-            (parts.next(), parts.next(), parts.next(), parts.next())
-        else {
-            anyhow::bail!("트리 태그는 x.y.z 형식이어야 합니다: {tag}");
+        let Some((league, _, _)) = tag_parts(tag) else {
+            anyhow::bail!(
+                "트리 태그는 x.y.z 형식 또는 소문자 접미사가 붙은 형식이어야 합니다: {tag}"
+            );
         };
-        ensure!(
-            [major, minor, revision]
-                .iter()
-                .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit())),
-            "트리 태그는 x.y.z 형식이어야 합니다: {tag}"
-        );
-        let version = format!("{major}_{minor}");
+        let version = version_key(league);
         ensure!(
             !versions.contains_key(&version),
             "중복 트리 리그 버전: {version}"
@@ -56,6 +62,83 @@ pub(crate) fn index(tags: &[String]) -> anyhow::Result<TreeIndex> {
     Ok(TreeIndex { versions })
 }
 
+fn tag_parts(tag: &str) -> Option<((u32, u32), &str, &str)> {
+    let mut parts = tag.split('.');
+    let (Some(major), Some(minor), Some(patch), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return None;
+    };
+    let revision = patch.trim_end_matches(|c: char| c.is_ascii_lowercase());
+    let suffix = &patch[revision.len()..];
+    if [major, minor, revision]
+        .iter()
+        .any(|part| part.is_empty() || !part.bytes().all(|byte| byte.is_ascii_digit()))
+    {
+        return None;
+    }
+    Some(((major.parse().ok()?, minor.parse().ok()?), revision, suffix))
+}
+
+// 앞의 0을 뺀 자릿수와 숫자 문자열을 차례로 비교하면 정수 범위에 제한받지 않는다.
+fn decimal_order(part: &str) -> (usize, &str) {
+    let digits = part.trim_start_matches('0');
+    (digits.len(), digits)
+}
+
+fn version_key((major, minor): (u32, u32)) -> String {
+    format!("{major}_{minor}")
+}
+
+pub(crate) fn version_order(version: &str) -> Option<(u32, u32)> {
+    let (major, minor) = version.split_once('_')?;
+    Some((major.parse().ok()?, minor.parse().ok()?))
+}
+
+pub(crate) fn latest_version(index: &TreeIndex) -> Option<&str> {
+    index
+        .versions
+        .keys()
+        .max_by_key(|version| version_order(version))
+        .map(String::as_str)
+}
+
+fn select_tags<'a>(
+    available: impl IntoIterator<Item = &'a str>,
+    ceiling: (u32, u32),
+    tree_leagues: u32,
+    legacy_leagues: u32,
+) -> (Vec<String>, Vec<(String, &'a str)>) {
+    if tree_leagues == 0 {
+        return (Vec::new(), Vec::new());
+    }
+    let mut latest = BTreeMap::new();
+    for tag in available {
+        let Some((league, revision, suffix)) = tag_parts(tag) else {
+            continue;
+        };
+        if league > ceiling {
+            continue;
+        }
+        let revision = (decimal_order(revision), suffix);
+        let entry = latest.entry(league).or_insert((revision, tag));
+        if revision > entry.0 {
+            *entry = (revision, tag);
+        }
+    }
+    let mut sorted = latest.into_iter().rev();
+    let trees = sorted
+        .by_ref()
+        .take(tree_leagues as usize)
+        .map(|(_, (_, tag))| tag.to_owned())
+        .collect();
+    let legacy = sorted
+        .take(legacy_leagues as usize)
+        .map(|(league, (_, tag))| (version_key(league), tag))
+        .collect();
+    (trees, legacy)
+}
+
 fn orbits() -> Orbits {
     // 설계 §2.7: GGG 3.29.1 README와 PoB PassiveTree.lua (3dbca44, MIT).
     let o16 = vec![
@@ -68,12 +151,11 @@ fn orbits() -> Orbits {
     Orbits { o16, o40 }
 }
 
-fn fetch(agent: &ureq::Agent, base_url: &str, tag: &str) -> anyhow::Result<Vec<u8>> {
-    let url = format!("{base_url}/{tag}/data.json");
-    let mut response = agent.get(&url).call()?;
+fn fetch(agent: &ureq::Agent, url: &str) -> anyhow::Result<Vec<u8>> {
+    let mut response = agent.get(url).call()?;
     ensure!(
         response.status().is_success(),
-        "트리 HTTP 상태: {}",
+        "HTTP 상태: {}",
         response.status()
     );
     Ok(response
@@ -83,8 +165,119 @@ fn fetch(agent: &ureq::Agent, base_url: &str, tag: &str) -> anyhow::Result<Vec<u
         .read_to_vec()?)
 }
 
-fn run_with(base_url: &str, staging: &Path, tags: &[String]) -> anyhow::Result<TreeReport> {
-    let index = index(tags)?;
+fn fetch_tree(agent: &ureq::Agent, base_url: &str, tag: &str) -> anyhow::Result<Vec<u8>> {
+    fetch(agent, &format!("{base_url}/{tag}/data.json"))
+}
+
+#[derive(Deserialize)]
+struct GitHubTag {
+    name: String,
+}
+
+fn fetch_tags(agent: &ureq::Agent, tags_url: &str) -> anyhow::Result<Vec<GitHubTag>> {
+    let mut tags = Vec::new();
+    for page in 1.. {
+        let url = format!("{tags_url}?per_page={TAGS_PER_PAGE}&page={page}");
+        let data = fetch(agent, &url)
+            .with_context(|| format!("GGG 트리 태그 목록 요청 실패: {page}쪽"))?;
+        let batch: Vec<GitHubTag> = serde_json::from_slice(&data)
+            .with_context(|| format!("GGG 트리 태그 목록 검사 실패: {page}쪽"))?;
+        let last = batch.len() < TAGS_PER_PAGE;
+        tags.extend(batch);
+        if last {
+            break;
+        }
+    }
+    Ok(tags)
+}
+
+struct ComparisonNode<'a> {
+    raw: &'a Value,
+    position: Option<(f64, f64)>,
+    neighbors: BTreeSet<u32>,
+}
+
+impl ComparisonNode<'_> {
+    fn differs(&self, other: &Self) -> bool {
+        let a = self.raw;
+        let b = other.raw;
+        let empty = Value::Array(Vec::new());
+        let zero = Value::from(0u32);
+        self.position != other.position
+            || self.neighbors != other.neighbors
+            || ["orbit", "orbitIndex"]
+                .into_iter()
+                .any(|key| a.get(key).unwrap_or(&zero) != b.get(key).unwrap_or(&zero))
+            || ["name", "ascendancyName"]
+                .into_iter()
+                .any(|key| a.get(key) != b.get(key))
+            || ["isKeystone", "isNotable", "isMastery", "isJewelSocket"]
+                .into_iter()
+                .any(|key| {
+                    a.get(key).unwrap_or(&Value::Bool(false))
+                        != b.get(key).unwrap_or(&Value::Bool(false))
+                })
+            || ["stats", "masteryEffects"]
+                .into_iter()
+                .any(|key| a.get(key).unwrap_or(&empty) != b.get(key).unwrap_or(&empty))
+            || a.get("classStartIndex").is_some() != b.get("classStartIndex").is_some()
+    }
+}
+
+fn comparison_nodes(tree: &Value) -> anyhow::Result<BTreeMap<u32, ComparisonNode<'_>>> {
+    let mut groups = BTreeMap::new();
+    for (id, group) in tree["groups"].as_object().context("트리 그룹이 없습니다")? {
+        let id: u32 = id.parse().context("잘못된 트리 그룹 번호")?;
+        let x = group["x"].as_f64().context("잘못된 트리 그룹 x 좌표")?;
+        let y = group["y"].as_f64().context("잘못된 트리 그룹 y 좌표")?;
+        groups.insert(id, (x, y));
+    }
+    let mut nodes = BTreeMap::new();
+    for (id, raw) in tree["nodes"].as_object().context("트리 노드가 없습니다")? {
+        if id == "root" {
+            continue;
+        }
+        let id: u32 = id.parse().context("잘못된 트리 노드 번호")?;
+        let position = raw
+            .get("group")
+            .filter(|group| !group.is_null())
+            .map(|group| -> anyhow::Result<_> {
+                let group = u32::try_from(group.as_u64().context("잘못된 트리 그룹 번호")?)?;
+                groups
+                    .get(&group)
+                    .copied()
+                    .with_context(|| format!("노드 {id}의 트리 그룹이 없습니다: {group}"))
+            })
+            .transpose()?;
+        let mut neighbors = BTreeSet::new();
+        for key in ["out", "in"] {
+            if let Some(ids) = raw.get(key) {
+                for neighbor in ids.as_array().context("잘못된 트리 연결 목록")? {
+                    let neighbor = neighbor.as_str().context("잘못된 트리 연결 번호")?;
+                    neighbors.insert(neighbor.parse().context("잘못된 트리 연결 번호")?);
+                }
+            }
+        }
+        nodes.insert(
+            id,
+            ComparisonNode {
+                raw,
+                position,
+                neighbors,
+            },
+        );
+    }
+    Ok(nodes)
+}
+
+fn run_with(
+    base_url: &str,
+    tags_url: &str,
+    staging: &Path,
+    ceiling: (u32, u32),
+    tree_leagues: u32,
+    legacy_leagues: u32,
+) -> anyhow::Result<TreeReport> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .user_agent(user_agent(env!("CARGO_PKG_VERSION"))?)
         .max_redirects(0)
@@ -92,20 +285,84 @@ fn run_with(base_url: &str, staging: &Path, tags: &[String]) -> anyhow::Result<T
         .build()
         .into();
     let _lock = staging::Lock::acquire(staging)?;
+    let available = if tree_leagues > 0 {
+        fetch_tags(&agent, tags_url)?
+    } else {
+        Vec::new()
+    };
+    let (tags, legacy) = select_tags(
+        available.iter().map(|tag| tag.name.as_str()),
+        ceiling,
+        tree_leagues,
+        legacy_leagues,
+    );
+    ensure!(
+        tags.len() == tree_leagues as usize,
+        "팩에 넣을 트리 리그가 부족합니다 (tree_leagues: 선택 {}개, 요청 {tree_leagues}개)",
+        tags.len()
+    );
+    ensure!(
+        legacy.len() == legacy_leagues as usize,
+        "비교할 지난 트리 리그가 부족합니다 (tree_legacy_leagues: 선택 {}개, 요청 {legacy_leagues}개)",
+        legacy.len()
+    );
+    let index = index(&tags)?;
+    let target = latest_version(&index).filter(|_| !legacy.is_empty());
+    let target_tag = target.map(|version| index.versions[version].tag.as_str());
     let (temporary, backup) =
         staging::generation_paths(staging, "tree", "", &staging::generation_id()?);
     let tree = staging.join("tree");
     fs::create_dir(&temporary)?;
     let result = (|| -> anyhow::Result<TreeReport> {
         let mut bytes = Vec::with_capacity(tags.len());
-        for tag in tags {
-            let data = fetch(&agent, base_url, tag)
+        let mut target_bytes = Vec::new();
+        for tag in &tags {
+            let data = fetch_tree(&agent, base_url, tag)
                 .with_context(|| format!("트리 자료 요청 실패: {tag}"))?;
             TreeData::from_json(&data).with_context(|| format!("트리 자료 검사 실패: {tag}"))?;
             let dir = temporary.join(tag);
             fs::create_dir(&dir)?;
             fs::write(dir.join("data.json"), &data)?;
             bytes.push(data.len() as u64);
+            if target_tag == Some(tag.as_str()) {
+                target_bytes = data;
+            }
+        }
+        if let Some(target) = target {
+            let target_json: Value = serde_json::from_slice(&target_bytes)?;
+            drop(target_bytes);
+            let target_nodes = comparison_nodes(&target_json)
+                .with_context(|| format!("비교 대상 트리 자료 검사 실패: {target}"))?;
+            let mut versions = BTreeMap::new();
+            for (version, tag) in legacy {
+                let data = fetch_tree(&agent, base_url, tag)
+                    .with_context(|| format!("지난 리그 트리 자료 요청 실패: {tag}"))?;
+                let read_error = || format!("지난 리그 트리 자료 검사 실패: {tag}");
+                let past: Value = serde_json::from_slice(&data).with_context(read_error)?;
+                let past_nodes = comparison_nodes(&past).with_context(read_error)?;
+                let changed = past_nodes
+                    .into_iter()
+                    .filter_map(|(id, past)| {
+                        let target = target_nodes.get(&id)?;
+                        past.differs(target).then_some(id)
+                    })
+                    .collect();
+                versions.insert(
+                    version,
+                    TreeChangeEntry {
+                        tag: tag.to_owned(),
+                        changed,
+                    },
+                );
+            }
+            let changes = TreeChanges {
+                target: target.to_owned(),
+                versions,
+            };
+            fs::write(
+                temporary.join("changes.json"),
+                serde_json::to_vec_pretty(&changes)?,
+            )?;
         }
         fs::write(
             temporary.join("index.json"),
@@ -121,10 +378,7 @@ fn run_with(base_url: &str, staging: &Path, tags: &[String]) -> anyhow::Result<T
         if let Some(previous) = previous {
             remove_temporary(previous);
         }
-        Ok(TreeReport {
-            tags: tags.to_vec(),
-            bytes,
-        })
+        Ok(TreeReport { tags, bytes })
     })();
     if result.is_err() {
         remove_temporary(&temporary);
@@ -233,25 +487,43 @@ mod tests {
             .collect()
     }
 
+    const PACK_TAGS: &str = r#"[{"name":"3.30.0"},{"name":"3.29.1"}]"#;
+
+    fn run_fixture(url: &str, staging: &Staging, tree_leagues: u32) -> anyhow::Result<TreeReport> {
+        run_with(
+            url,
+            &format!("{url}/tags"),
+            &staging.0,
+            (3, 30),
+            tree_leagues,
+            0,
+        )
+    }
+
     #[test]
     fn writes_bytes_index_and_orbits() {
         let staging = Staging::new();
         let tree = staging.0.join("tree");
         fs::create_dir(&tree).unwrap();
         fs::write(tree.join("old.json"), b"old generation").unwrap();
-        let tags = ["3.30.0".into(), "3.29.1".into()];
         let previous = TREE.replace("10", "200");
-        let (report, requests) = with_server(&[(200, TREE), (200, &previous)], |url| {
-            run_with(url, &staging.0, &tags)
-        });
+        let (report, requests) =
+            with_server(&[(200, PACK_TAGS), (200, TREE), (200, &previous)], |url| {
+                run_fixture(url, &staging, 2)
+            });
         let report = report.unwrap();
-        assert_eq!(report.tags, tags);
+        assert_eq!(report.tags, ["3.30.0", "3.29.1"]);
         assert_eq!(report.bytes, [TREE.len() as u64, previous.len() as u64]);
         assert_eq!(
             request_paths(&requests),
-            ["/3.30.0/data.json", "/3.29.1/data.json"]
+            [
+                "/tags?per_page=100&page=1",
+                "/3.30.0/data.json",
+                "/3.29.1/data.json"
+            ]
         );
         assert!(!tree.join("old.json").exists());
+        assert!(!tree.join("changes.json").exists());
         assert_eq!(
             fs::read(tree.join("3.30.0/data.json")).unwrap(),
             TREE.as_bytes()
@@ -289,32 +561,152 @@ mod tests {
     }
 
     #[test]
+    fn selects_pack_and_legacy_exports_at_or_below_the_patch_league() {
+        let available = [
+            "3.25.3d",
+            "3.27.0",
+            "3.29.0f",
+            "3.30.0a",
+            "3.31.0",
+            "3.28.0-rc1",
+            "3.28.0G",
+            "3.27.0g",
+            "3.25.0",
+            "3.25.2z",
+            "3.25.3c",
+            "3.24.0",
+            "3.30.0",
+        ];
+        let (trees, legacy) = select_tags(available, (3, 30), 2, 2);
+        assert_eq!(trees, ["3.30.0a", "3.29.0f"]);
+        assert_eq!(
+            legacy,
+            [("3_27".into(), "3.27.0g"), ("3_25".into(), "3.25.3d")]
+        );
+    }
+
+    #[test]
+    fn fails_before_downloading_trees_if_either_league_count_is_short() {
+        let tags = r#"[{"name":"3.31.0"},{"name":"3.30.0"},{"name":"3.29.1"}]"#;
+        for (tree_leagues, legacy_leagues, expected) in [
+            (3, 0, "tree_leagues: 선택 2개, 요청 3개"),
+            (1, 2, "tree_legacy_leagues: 선택 1개, 요청 2개"),
+        ] {
+            let staging = Staging::new();
+            let (result, requests) = with_server(&[(200, tags)], |url| {
+                run_with(
+                    url,
+                    &format!("{url}/tags"),
+                    &staging.0,
+                    (3, 30),
+                    tree_leagues,
+                    legacy_leagues,
+                )
+            });
+            let error = result.unwrap_err().to_string();
+            assert!(error.contains(expected), "{error}");
+            assert_eq!(request_paths(&requests), ["/tags?per_page=100&page=1"]);
+            assert!(!staging.0.join("tree").exists());
+        }
+    }
+
+    #[test]
+    fn downloads_selected_trees_and_compares_legacy_nodes_against_latest() {
+        let staging = Staging::new();
+        let past = r#"{
+            "nodes": {
+                "root": {},
+                "10": {"group": 1},
+                "11": {"out": ["10"], "in": ["12"]},
+                "12": {"stats": ["+1 to Dexterity"]},
+                "13": {"group": 2, "orbit": 1, "out": ["12"], "classStartIndex": 1},
+                "14": {},
+                "16": {}
+            },
+            "groups": {"1": {"x": 0, "y": 0}, "2": {"x": 10, "y": 20}},
+            "constants": {"orbitRadii": [0, 20], "skillsPerOrbit": [1, 6]}
+        }"#;
+        let target = r#"{
+            "nodes": {
+                "root": {},
+                "10": {"group": 3},
+                "11": {"in": ["10"]},
+                "12": {"stats": ["+2 to Dexterity"]},
+                "13": {"group": 4, "orbit": 1, "in": ["12", "12"], "classStartIndex": 2,
+                       "isNotable": false, "isJewelSocket": false, "stats": [], "masteryEffects": []},
+                "15": {},
+                "16": {"orbit": 0, "orbitIndex": 0}
+            },
+            "groups": {"3": {"x": 1, "y": 0}, "4": {"x": 10, "y": 20}},
+            "constants": {"orbitRadii": [0, 20], "skillsPerOrbit": [1, 6]}
+        }"#;
+        let first_page = format!("[{}]", [r#"{"name":"3.28.0"}"#; TAGS_PER_PAGE].join(","));
+        let second_page = r#"[{"name":"3.100.0a"},{"name":"3.29.1"},{"name":"3.28.0g"}]"#;
+        let (report, requests) = with_server(
+            &[
+                (200, &first_page),
+                (200, second_page),
+                (200, target),
+                (200, past),
+                (200, past),
+            ],
+            |url| run_with(url, &format!("{url}/tags"), &staging.0, (3, 100), 2, 1),
+        );
+        report.unwrap();
+        assert_eq!(
+            request_paths(&requests),
+            [
+                "/tags?per_page=100&page=1",
+                "/tags?per_page=100&page=2",
+                "/3.100.0a/data.json",
+                "/3.29.1/data.json",
+                "/3.28.0g/data.json",
+            ]
+        );
+        let tree = staging.0.join("tree");
+        let index: TreeIndex =
+            serde_json::from_slice(&fs::read(tree.join("index.json")).unwrap()).unwrap();
+        assert_eq!(index.versions["3_100"].file, "3.100.0a/data.json");
+        assert_eq!(index.versions["3_29"].file, "3.29.1/data.json");
+        let changes: TreeChanges =
+            serde_json::from_slice(&fs::read(tree.join("changes.json")).unwrap()).unwrap();
+        assert_eq!(changes.target, "3_100");
+        assert_eq!(changes.versions["3_28"].tag, "3.28.0g");
+        assert_eq!(
+            changes.versions["3_28"].changed,
+            BTreeSet::from([10, 11, 12])
+        );
+        assert!(!tree.join("3.28.0g").exists());
+    }
+
+    #[test]
     fn sends_app_user_agent() {
         let staging = Staging::new();
-        let (result, requests) = with_server(&[(200, TREE)], |url| {
-            run_with(url, &staging.0, &["3.30.0".into()])
+        let (result, requests) = with_server(&[(200, PACK_TAGS), (200, TREE)], |url| {
+            run_fixture(url, &staging, 1)
         });
         result.unwrap();
-        let value = requests[0].lines().find_map(|line| {
-            let (name, value) = line.split_once(':')?;
-            name.eq_ignore_ascii_case("user-agent")
-                .then(|| value.trim())
-        });
-        assert_eq!(
-            value,
-            Some(concat!("Exile-GPUI/", env!("CARGO_PKG_VERSION")))
-        );
+        for request in requests {
+            let value = request.lines().find_map(|line| {
+                let (name, value) = line.split_once(':')?;
+                name.eq_ignore_ascii_case("user-agent")
+                    .then(|| value.trim())
+            });
+            assert_eq!(
+                value,
+                Some(concat!("Exile-GPUI/", env!("CARGO_PKG_VERSION")))
+            );
+        }
     }
 
     #[test]
     fn http_error_is_not_retried_and_leaves_no_index() {
         let staging = Staging::new();
-        let (result, requests) = with_server(&[(404, "not found")], |url| {
-            run_with(url, &staging.0, &["3.30.0".into()])
-        });
+        let (result, requests) =
+            with_server(&[(404, "not found")], |url| run_fixture(url, &staging, 1));
         let error = format!("{:#}", result.unwrap_err());
         assert!(error.contains("404"), "{error}");
-        assert_eq!(request_paths(&requests), ["/3.30.0/data.json"]);
+        assert_eq!(request_paths(&requests), ["/tags?per_page=100&page=1"]);
         assert!(!staging.0.join("tree/index.json").exists());
     }
 
@@ -322,25 +714,30 @@ mod tests {
     fn redirects_are_not_followed() {
         let staging = Staging::new();
         let (result, requests) = with_server(&[(302, ""), (200, TREE)], |url| {
-            run_with(url, &staging.0, &["3.30.0".into()])
+            run_fixture(url, &staging, 1)
         });
         let error = format!("{:#}", result.unwrap_err());
         assert!(error.contains("302"), "{error}");
-        assert_eq!(request_paths(&requests), ["/3.30.0/data.json"]);
+        assert_eq!(request_paths(&requests), ["/tags?per_page=100&page=1"]);
         assert!(!staging.0.join("tree").exists());
     }
 
     #[test]
     fn invalid_json_fails_before_writing_index() {
         let staging = Staging::new();
-        let (result, requests) = with_server(&[(200, TREE), (200, "{}")], |url| {
-            run_with(url, &staging.0, &["3.30.0".into(), "3.29.1".into()])
-        });
+        let (result, requests) =
+            with_server(&[(200, PACK_TAGS), (200, TREE), (200, "{}")], |url| {
+                run_fixture(url, &staging, 2)
+            });
         let error = format!("{:#}", result.unwrap_err());
         assert!(error.contains("트리 JSON이 올바르지 않습니다"), "{error}");
         assert_eq!(
             request_paths(&requests),
-            ["/3.30.0/data.json", "/3.29.1/data.json"]
+            [
+                "/tags?per_page=100&page=1",
+                "/3.30.0/data.json",
+                "/3.29.1/data.json"
+            ]
         );
         assert!(!staging.0.join("tree").exists());
         assert_eq!(fs::read_dir(&staging.0).unwrap().count(), 1);
@@ -354,8 +751,8 @@ mod tests {
         fs::create_dir_all(tree.join("3.30.0")).unwrap();
         fs::write(tree.join("index.json"), b"previous index").unwrap();
         fs::write(tree.join("3.30.0/data.json"), b"previous data").unwrap();
-        let (result, _) = with_server(&[(200, TREE), (200, "{")], |url| {
-            run_with(url, &staging.0, &["3.30.0".into(), "3.29.1".into()])
+        let (result, _) = with_server(&[(200, PACK_TAGS), (200, TREE), (200, "{")], |url| {
+            run_fixture(url, &staging, 2)
         });
         assert!(result.is_err());
         assert_eq!(
@@ -372,22 +769,15 @@ mod tests {
 
     #[test]
     fn tag_must_be_x_y_z() {
-        let staging = Staging::new();
-        let (result, requests) =
-            with_server(&[], |url| run_with(url, &staging.0, &["3.30".into()]));
-        let error = result.unwrap_err().to_string();
+        let error = index(&["3.30".into()]).unwrap_err().to_string();
         assert!(error.contains("x.y.z"), "{error}");
-        assert!(requests.is_empty());
     }
 
     #[test]
     fn duplicate_league_version_is_rejected() {
-        let staging = Staging::new();
-        let (result, requests) = with_server(&[], |url| {
-            run_with(url, &staging.0, &["3.30.0".into(), "3.30.1".into()])
-        });
-        let error = result.unwrap_err().to_string();
+        let error = index(&["3.30.0".into(), "3.30.1b".into()])
+            .unwrap_err()
+            .to_string();
         assert!(error.contains("3_30"), "{error}");
-        assert!(requests.is_empty());
     }
 }

@@ -512,9 +512,10 @@ datapack/
 
 #### 2.7 트리 데이터
 
-*   데이터 팩에는 **현재·직전 리그 버전(`x.y`)마다 가장 새 태그 하나씩** 넣는다. `tools/datapack/build.toml`에 고정한 태그는 `3.30.0`, `3.29.1`이다(GGG 태그 목록 <https://api.github.com/repos/grindinggear/skilltree-export/tags>). GGG 태그별로 `data.json`만 넣는다. `tree/index.json`의 `file`은 `tree/` 기준 상대 경로다(예: `3.30.0/data.json`).
+*   데이터 팩에는 **최신 리그 버전(`x.y`)부터 `build.toml`의 `tree_leagues`개(현재 2)** 리그마다 가장 새 태그 하나씩 넣는다. `tree` 명령이 GGG 태그 목록 <https://api.github.com/repos/grindinggear/skilltree-export/tags>에서 빌드 패치의 리그 이하만 골라(게임보다 새 리그의 미리보기 트리는 넣지 않는다), 리그마다 가장 새 태그(`x.y.z` 뒤 소문자 접미사 허용, `-rc` 같은 태그 제외)를 쓴다. GGG 태그별로 `data.json`만 넣는다. `tree/index.json`의 `file`은 `tree/` 기준 상대 경로다(예: `3.30.0/data.json`). `pack`은 트리 태그를 다시 고르지 않고 staging의 `tree/index.json`을 기준으로 `meta.tree_tags`와 고지를 채운다(패치 번호를 생략하거나 `latest`로 지정하면 최신 번호 조회에만 네트워크를 쓴다). `tree_leagues`와 `tree_legacy_leagues`가 요청한 수만큼 리그를 고를 수 없으면 `tree`는 실패하며, `pack`도 인덱스와 비교 자료의 리그 수가 각각 설정과 정확히 맞아야 포장한다.
 *   **`tree/orbits.json`**: 16칸 궤도 각도는 GGG README에서 가져온다(`0,30,45,60,90,120,135,150,180,210,225,240,270,300,315,330`, 태그 3.29.1 README). 40칸 궤도 각도는 README에 없으므로, Path of Building(MIT)의 값을 출처와 함께 적는다(`0`부터 `350`까지 10도 간격, 그리고 `45, 135, 225, 315`, PoB `src/Classes/PassiveTree.lua:1040-1061`, 커밋 `3dbca44`). 원본은 각도 표를 코드에 박아 두었다(`modules/leveling tracker.ahk:2756-2757`). 궤도 반지름은 원본처럼 `data.json`에서 읽는다(원본 `:2983`의 `constants.orbitradii`).
 *   `orbits.json`은 `{"16": [각도 16개], "40": [각도 40개]}`다. 배열 색인은 0부터 시작하고 값의 단위는 도다. 16개 배열은 위 목록 그대로다. 40개 배열은 0부터 350까지 10도 간격인 36개 값에 45, 135, 225, 315를 넣어 오름차순으로 정렬한 것이다. 각도 배열 길이가 키의 칸 수와 다르면 읽기 오류다.
+*   **`tree/changes.json`(선택, 2026-11-30 소유자 결정)**: 같은 고르기에서 팩에 넣는 리그 다음으로 오래된 리그 `tree_legacy_leagues`개(현재 3)의 가장 새 태그를, 팩의 가장 높은 리그 버전(`target`)과 비교해 바뀐 노드 번호를 담는다. `pack`은 이 파일에 기록된 태그를 `NOTICE-GGG.txt`에 적는다. 모양은 `{"target": "3_30", "versions": {"3_28": {"tag": "3.28.0", "changed": [노드 번호…]}}}`다. 두 버전에 모두 있는 노드 중 위치(그룹 좌표·`orbit`·`orbitIndex`), 연결(`out`∪`in`), 효과(`name`·`stats`·종류·`ascendancyName`·`masteryEffects` 등)가 하나라도 다르면 바뀐 노드다. `target`에 없는 노드는 넣지 않는다. 빌드 도구는 지난 태그의 `data.json`을 비교에만 쓰고 팩에 넣지 않는다. `target`이 `tree/index.json`에 없거나 `versions`의 버전이 인덱스에도 있으면 읽기 오류다. 같은 리그 버전 안의 태그 차이는 비교하지 않는다(§9.2).
 
 ### 3. 가이드(Q3)
 
@@ -986,7 +987,7 @@ Search-Strings와 상인 정규식은 Ctrl+F → Delete → Ctrl+V 순서로 보
 
 *   PoB의 값은 `3_29`, `3_29_ruthless`, `3_25_alternate`, `3_25_ruthless_alternate` 같은 모양이다. 목록은 PoB `src/GameVersions.lua`의 `treeVersionList`에 있다(커밋 `3dbca44`).
 *   `^(\d+)_(\d+)(_ruthless)?(_alternate)?$`로 나눈다. 변형이 붙어 있으면 "지원하지 않는 트리 종류"를 알린다(v1).
-*   `tree/index.json`의 `{ "3_30": { "tag": "3.30.0", "file": "3.30.0/data.json" } }`로 찾는다. `file`은 `tree/` 기준 상대 경로다. 없으면 "트리 버전 3.27이 데이터 팩에 없음(있는 버전: 3.30, 3.29)"을 알린다(R8).
+*   `tree/index.json`의 `{ "3_30": { "tag": "3.30.0", "file": "3.30.0/data.json" } }`로 찾는다. `file`은 `tree/` 기준 상대 경로다. 인덱스에 없고 `tree/changes.json`(§2.7)에 있는 버전은 `target` 자료로 대신 그린다. 헤더에 `3.28 → 3.30`을 보이고, 그린 노드 중 바뀐 노드에 고리를 두른다. 본 화면의 헤더에는 누락된 노드와 바뀐 노드가 있으면 각각 `누락 N`과 `변경 N`을 표시하고, 둘 중 하나라도 있으면 `새 PoB 필요`를 함께 경고한다. 저장된 슬롯의 PoB 원문·진행·선택은 바꾸지 않는다. 둘 다 없으면 "트리 버전 3.27이 데이터 팩에 없음(있는 버전: 3.30, 3.29)"을 알린다(R8).
 *   같은 리그 버전(`x.y`) 안에서 PoB가 쓴 트리가 데이터 팩 태그와 다를 수 있다(예: `3.25.0`과 `3.25.3d`). 그래서 본 화면은 데이터에 없는 비클러스터 노드 번호를 세어서 경고하고, 있는 노드만 그린다(§9.3). 얼마나 자주 생기는지는 `[미검증]`이다.
 *   v1은 데이터 팩의 명시적 대응표를 쓴다. PoB 버전 문자열에서 파일 경로를 추측하는 방식은 변형 트리를 잘못 고를 수 있어 쓰지 않는다.
 
@@ -1821,7 +1822,7 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
 
 *   **Proposed Changes**: 패키지 이름 `datapack-build`. 의존: `exile-core`, `clap`, `ureq`, `serde_json`, `toml_edit`, `sha2`, `zip`, `log`, `env_logger`. 공통 인자는 `--patch`, `--build-dir build/`, `--repo .`이고, `check`와 `replay`는 `--pack <데이터 팩 폴더>`로 기준 데이터 팩을 받는다. Phase 1 명령은 `tables`, `convert-route`, `check`, `replay`, `anonymize-log`, `pack`이다. Phase 3은 명령을 추가하지 않는다(2026-11-17). Phase 4에 `wiki`, Phase 5에 `tree`를 더한다.
 
-`--patch`가 `build.toml`의 `patch`보다 먼저다. 가공 산출물은 `<build-dir>/pack-staging/<patch>/` 아래에 쓴다.
+빌드 명령은 `--patch`를 생략하거나 `latest`로 주면 PoE1 최신 패치를 쓴다. 가공 산출물은 `<build-dir>/pack-staging/<patch>/` 아래에 쓴다.
 *   **구현(UI 개편)**: `assets` 명령(`assets.rs`)을 더했다. `build/raw/<패치>/icons/manifest.json`·시트 DDS와 TTF를 읽어 staging에 PNG 18개와 글꼴을 만든다. DDS는 3.30.0.4에서 관측한 DXGI `BC7_UNORM` 첫 밉만 해제하고, 다른 코덱이 나오면 묵살하지 않고 빌드를 실패시킨다. 방향 그림은 `Common/FourIconArrowSmall`을 `points`로 위(0)에 맞춰 시계 방향 45도씩 돌려 만든다(직각은 픽셀 그대로, 그 밖의 각도는 보간). 글꼴은 TTF 이름 표의 family(ID 1)를 확인한다. `assets`가 실패하면 staging에 `.assets-incomplete` 표지를 남겨 `pack`이 거절한다. `check`는 배포 팩의 가이드 페이지 줄 수 초과(§3.2의 5)를 오류로, 앱 시작·다시 읽기는 경고로 다룬다.
 *   **왜**: Q1의 Rust 쪽.
 
@@ -1843,7 +1844,7 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
 
 ##### 71. `crates/datapack-build/src/tree.rs` (Create)
 
-*   **구현(Phase 5)**: `run(build_dir: &Path, cfg: &BuildConfig) -> anyhow::Result<TreeReport>`, `index(tags: &[String]) -> anyhow::Result<TreeIndex>`. `tools/datapack/build.toml`에 고정한 태그별 `data.json`을 `https://raw.githubusercontent.com/grindinggear/skilltree-export/<tag>/data.json`에서 받아 검사하고 원본 바이트 그대로 staging의 `tree/<tag>/data.json`에 쓴다. 같은 `tree/`에 인덱스와 궤도 파일을 쓴다(§2.7). `pack`은 로컬 staging의 트리 자료를 사용한다.
+*   **구현(Phase 5)**: `run(build_dir: &Path, cfg: &BuildConfig) -> anyhow::Result<TreeReport>`, `index(tags: &[String]) -> anyhow::Result<TreeIndex>`. GGG 태그 목록에서 빌드 패치의 리그 이하를 높은 순으로 골라 `tree_leagues`개 리그의 최신 태그별 `data.json`을 `https://raw.githubusercontent.com/grindinggear/skilltree-export/<tag>/data.json`에서 받아 검사하고 원본 바이트 그대로 staging의 `tree/<tag>/data.json`에 쓴다. 같은 `tree/`에 인덱스와 궤도 파일을 쓰고, `tree_legacy_leagues`가 0보다 크면 지난 리그 비교 자료를 쓴다(§2.7). `pack`은 로컬 staging의 트리 자료를 사용한다.
 *   **왜**: R8, §2.7.
 
 ##### 72. `crates/datapack-build/src/convert_route.rs` (Create)
@@ -1865,7 +1866,7 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
 *   **구현**: staging 자료와 저장소 `guide/`로 `dist/exile-gpui-data-<patch>/`를 만든다. `NOTICE-GGG.txt`, `NOTICE-exile-leveling.txt`, `meta.json`을 쓰고 검사한 뒤 폴더 내용을 zip의 `datapack/` 아래에 넣는다. `converted/`는 넣지 않는다.
 *   **구현(Phase 4, `pack.rs`)**: `run(build_dir, repo, cfg) -> Result<PathBuf>`는 유지한다. staging의 `game/`을 복사하고 `vendor/vendor_rewards.ko.json`과 `vendor/LICENSE-vendor-data`는 둘 다 있을 때만 검증해 복사한다. 한쪽만 있거나 일반 파일이 아니면 실패하고 둘 다 없으면 가이드 전용 팩을 만든다. 검증은 JSON `source`가 Wiki API 주소, `license`가 `CC BY-NC-SA 3.0`, `fetched_at`이 UTC RFC 3339 초 단위 시각이며 고지의 `Source`·`License`·`Original license`·`Wiki Copyrights`·`Fetched at`이 각각 한 번씩 있고 승인된 값·JSON과 일치하는 것이다. 전체 vendor 스키마는 기존 `DataPack::load` 검사가 맡는다. `meta.wiki_fetched_at`은 vendor가 있으면 그 `fetched_at`, 없으면 `null`이고 vendor 두 파일과 `game/regex_ko.json`의 해시가 `files`에 들어간다. 실패한 팩·build-cache·원본 PoB는 배포하지 않고 같은 입력이면 같은 zip이다.
 *   **구현(UI 개편)**: 형식 2 팩은 PNG 18개(종류 10개·방향 8개)와 `fonts/spoqahansansneo-regular-poe.ttf`를 포장한다. `pack`은 에셋 누락, `.assets-incomplete` 표지, 명시적 `color` 누락을 거부한다. `assets`와 `pack`은 패치별 `.assets-pack.lock`을 쓴다. 팩과 가이드의 형식은 별개다(§2.3, §3.1).
-*   **구현(Phase 5)**: 설정에 트리 태그가 있으면 staging의 `tree/`에 각 태그의 원본·인덱스·궤도 파일이 있어야 한다. `tree/`를 팩에 넣고 `meta.tree_tags`와 트리 출처 고지를 채운다. `tree`도 같은 패치별 `.assets-pack.lock`을 쓴다(71번).
+*   **구현(Phase 5)**: 설정의 `tree_leagues`가 0보다 크면 staging의 `tree/`에 인덱스·궤도 파일과 인덱스가 가리키는 원본이 있어야 한다. `tree/`를 팩에 넣고 인덱스의 태그로 `meta.tree_tags`와 트리 출처 고지를 채운다. `tree`도 같은 패치별 `.assets-pack.lock`을 쓴다(71번).
 *   **왜**: D21과 실행 파일/데이터 팩 분리.
 
 ##### 76. `crates/datapack-build/tests/convert_route.rs`, `wiki_map.rs`, `anonymize.rs` (Create)
@@ -1904,7 +1905,7 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
 
 ##### 82. `tools/datapack/build.toml` (Create)
 
-*   **구현**: 기본 `patch = "3.29.3.4"`, `tree_tags = ["3.30.0", "3.29.1"]`, `exile_leveling_commit = "b7b2dd0ed62ae25cf55c74085fa64a1f4d7cf4ba"`, 데이터 팩에 넣을 `ClientStrings` `Id` 목록(형식 2까지 `ItemDisplayStringClass`, `ItemDisplayStringRarity` 두 개. 형식 3부터 아이템 링크 메뉴 라벨을 더한다, [아이템 링크 메뉴 설계](2026-11-26-phase6-context-menu.md) §8).
+*   **구현**: `tree_leagues = 2`, `tree_legacy_leagues = 3`, `exile_leveling_commit = "b7b2dd0ed62ae25cf55c74085fa64a1f4d7cf4ba"`, 데이터 팩에 넣을 `ClientStrings` `Id` 목록(형식 2까지 `ItemDisplayStringClass`, `ItemDisplayStringRarity` 두 개. 형식 3부터 아이템 링크 메뉴 라벨을 더한다, [아이템 링크 메뉴 설계](2026-11-26-phase6-context-menu.md) §8). 패치 번호는 이 파일에 두지 않는다.
 *   **왜**: 데이터 팩을 만드는 입력을 한 파일에 고정한다.
 
 ##### 83. `tools/datapack/exceptions.toml` (Create)

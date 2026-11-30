@@ -1,4 +1,4 @@
-// 사용: npm run assets -- --patch <패치>
+// 사용: npm run assets [-- --patch <패치|latest>]
 // 표와 같은 PoE1 패치의 원본 시트와 글꼴을 build/raw/<patch>/에 쓴다.
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -10,7 +10,7 @@ const FONT_PATH = `art/2dart/fonts/${FONT_FILE}`;
 const SPEC_PATH = path.join(REPO_ROOT, "tools", "datapack", "icons.toml");
 
 async function main(): Promise<void> {
-  const patch = parsePatch("assets");
+  const patch = await parsePatch("assets");
   const spec = parseIconSpec(await readFile(SPEC_PATH, "utf8"));
   const { readGameFile } = await openPatch(patch);
   const { manifest, sheets } = await collectIconAssets(patch, spec, readGameFile);

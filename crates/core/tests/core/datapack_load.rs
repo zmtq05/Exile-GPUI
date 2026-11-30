@@ -56,6 +56,50 @@ fn missing_vendor_remains_optional() {
     assert!(DataPack::load(t.path()).unwrap().vendor.is_none());
 }
 
+#[test]
+fn missing_tree_changes_remains_optional() {
+    let t = copy_fixture();
+    let tree = t.path().join("tree");
+    fs::create_dir_all(&tree).unwrap();
+    fs::write(
+        tree.join("index.json"),
+        r#"{"3_30":{"tag":"3.30.0","file":"3.30.0/data.json"}}"#,
+    )
+    .unwrap();
+    assert!(DataPack::load(t.path()).unwrap().tree_changes.is_none());
+}
+
+#[test]
+fn tree_changes_rejects_missing_target_or_indexed_legacy_version() {
+    let t = copy_fixture();
+    let tree = t.path().join("tree");
+    fs::create_dir_all(&tree).unwrap();
+    fs::write(
+        tree.join("index.json"),
+        r#"{
+            "3_30":{"tag":"3.30.0","file":"3.30.0/data.json"},
+            "3_29":{"tag":"3.29.0","file":"3.29.0/data.json"}
+        }"#,
+    )
+    .unwrap();
+    let changes = tree.join("changes.json");
+    for (target, legacy) in [("3_31", "3_28"), ("3_30", "3_29")] {
+        fs::write(
+            &changes,
+            json!({
+                "target": target,
+                "versions": { (legacy): { "tag": legacy.replace('_', ".") + ".0", "changed": [123] } }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert!(
+            matches!(DataPack::load(t.path()), Err(LoadError::Invalid { file, .. }) if file == changes),
+            "target={target}, legacy={legacy}"
+        );
+    }
+}
+
 fn set_pack_format(t: &tempfile::TempDir, version: u32) {
     let path = t.path().join("meta.json");
     let mut meta: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();

@@ -1274,7 +1274,8 @@ mod tests {
             std::fs::write(vendor.join("LICENSE-vendor-data"), "previous license").unwrap();
             let cfg = crate::config::BuildConfig {
                 patch: "fixture".into(),
-                tree_tags: vec![],
+                tree_leagues: 0,
+                tree_legacy_leagues: 0,
                 exile_leveling_commit: "fixture".into(),
                 client_strings: vec![],
             };
@@ -1437,7 +1438,8 @@ mod tests {
                 .unwrap();
             let cfg = crate::config::BuildConfig {
                 patch: "fixture".into(),
-                tree_tags: vec![],
+                tree_leagues: 0,
+                tree_legacy_leagues: 0,
                 exile_leveling_commit: "fixture".into(),
                 client_strings: vec![],
             };
@@ -1530,7 +1532,8 @@ mod tests {
             std::fs::write(&report_path, "previous report").unwrap();
             let cfg = crate::config::BuildConfig {
                 patch: "fixture".into(),
-                tree_tags: vec![],
+                tree_leagues: 0,
+                tree_legacy_leagues: 0,
                 exile_leveling_commit: "fixture".into(),
                 client_strings: vec![],
             };

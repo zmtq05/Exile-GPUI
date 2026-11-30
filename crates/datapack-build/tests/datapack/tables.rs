@@ -19,7 +19,8 @@ fn fixture() -> PathBuf {
 fn cfg() -> BuildConfig {
     BuildConfig {
         patch: "3.29.3.4".into(),
-        tree_tags: vec![],
+        tree_leagues: 0,
+        tree_legacy_leagues: 0,
         exile_leveling_commit: String::new(),
         client_strings: vec![
             "ItemDisplayStringClass".into(),
@@ -691,6 +692,15 @@ fn repo_config_files_load() {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     config::load(&repo).unwrap();
     exceptions::load(&repo).unwrap();
+}
+
+#[test]
+fn build_config_rejects_patch_field() {
+    let err = toml::from_str::<BuildConfig>(
+        "patch = '3.29.3.4'\ntree_leagues = 0\nexile_leveling_commit = 'fixture'\nclient_strings = []\n",
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("unknown field `patch`"), "{err}");
 }
 
 #[test]

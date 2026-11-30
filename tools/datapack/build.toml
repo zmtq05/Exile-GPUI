@@ -1,6 +1,9 @@
-# 데이터 팩 빌드 설정 (설계 §2.1). `datapack-build --patch`가 없으면 `patch`를 쓴다.
-patch = "3.29.3.4"
-tree_tags = ["3.30.0", "3.29.1"]
+# 데이터 팩 빌드 설정 (설계 §2.1). 패치 번호는 여기 적지 않는다.
+# `--patch`를 주지 않으면 PoE1 최신 패치를 쓴다.
+# 게임 패치의 리그까지 최신 순으로 팩에 담을 트리 수. 0이면 생략.
+tree_leagues = 2
+# GGG 태그에서 자동으로 골라 최신 트리와 비교할 지난 리그 수. 0이면 생략.
+tree_legacy_leagues = 3
 exile_leveling_commit = "b7b2dd0ed62ae25cf55c74085fa64a1f4d7cf4ba"
 client_strings = [
     "ItemDisplayStringClass",

@@ -4,6 +4,7 @@
 //! `dist/exile-gpui-data-<패치>/`와 같은 이름의 zip을 만든다.
 
 use std::borrow::Cow;
+use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{ErrorKind, Write};
@@ -11,9 +12,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{Context, bail, ensure};
-use exile_core::datapack::{DATAPACK_FORMAT, DataPack, GuideSource, Meta, TreeIndex};
+use exile_core::datapack::{DATAPACK_FORMAT, DataPack, GuideSource, Meta, TreeChanges, TreeIndex};
 use exile_core::guide::guide_files_in;
 use exile_core::guide::sources::file_hash;
+use exile_core::patch::PatchVersion;
 use serde::Deserialize;
 use zip::write::SimpleFileOptions;
 
@@ -82,24 +84,70 @@ fn copy_staged_dir(staging: &Path, output: &Path, dir: &str) -> anyhow::Result<(
     Ok(())
 }
 
-fn copy_tree(staging: &Path, output: &Path, tags: &[String]) -> anyhow::Result<Option<TreeIndex>> {
-    let Some(first) = tags.first() else {
-        return Ok(None);
-    };
-    let index = crate::tree::index(tags)?;
+fn copy_tree(
+    staging: &Path,
+    output: &Path,
+    cfg: &BuildConfig,
+    patch_league: (u32, u32),
+) -> anyhow::Result<(Vec<String>, String)> {
+    const STALE_TREE: &str = "트리 자료가 없습니다. `datapack-build tree`를 먼저 실행하세요";
+    const STALE_CHANGES: &str =
+        "지난 리그 트리 비교 자료가 설정과 다릅니다. `datapack-build tree`를 먼저 실행하세요";
     let tree = staging.join("tree");
-    for tag in tags {
+    let changes_path = tree.join("changes.json");
+    if cfg.tree_leagues == 0 {
         ensure!(
-            tree.join(tag).join("data.json").is_file(),
-            "트리 자료가 없습니다: {tag}. `datapack-build tree`를 먼저 실행하세요"
+            cfg.tree_legacy_leagues == 0 && !changes_path.exists(),
+            STALE_CHANGES
+        );
+        return Ok((Vec::new(), "없음".into()));
+    }
+    let bytes = fs::read(tree.join("index.json")).context(STALE_TREE)?;
+    let index: TreeIndex = serde_json::from_slice(&bytes).context(STALE_TREE)?;
+    ensure!(
+        index.versions.len() == cfg.tree_leagues as usize && tree.join("orbits.json").is_file(),
+        STALE_TREE
+    );
+    let mut entries: Vec<_> = index.versions.iter().collect();
+    entries.sort_unstable_by_key(|(version, _)| Reverse(crate::tree::version_order(version)));
+    let tags: Vec<_> = entries.iter().map(|(_, entry)| entry.tag.clone()).collect();
+    ensure!(
+        index == crate::tree::index(&tags).context(STALE_TREE)?
+            && crate::tree::version_order(entries[0].0)
+                .is_some_and(|league| league <= patch_league),
+        STALE_TREE
+    );
+    for (_, entry) in &entries {
+        ensure!(
+            tree.join(&entry.file).is_file(),
+            "트리 자료가 없습니다: {}. `datapack-build tree`를 먼저 실행하세요",
+            entry.tag
         );
     }
-    ensure!(
-        tree.join("index.json").is_file() && tree.join("orbits.json").is_file(),
-        "트리 자료가 없습니다: {first}. `datapack-build tree`를 먼저 실행하세요"
-    );
+    let legacy_tags = if cfg.tree_legacy_leagues > 0 {
+        let bytes = fs::read(&changes_path).context(STALE_CHANGES)?;
+        let changes: TreeChanges = serde_json::from_slice(&bytes).context(STALE_CHANGES)?;
+        ensure!(
+            changes.target.as_str() == entries[0].0.as_str()
+                && changes.versions.len() == cfg.tree_legacy_leagues as usize,
+            STALE_CHANGES
+        );
+        let mut entries: Vec<_> = changes.versions.into_iter().collect();
+        entries.sort_unstable_by_key(|(version, _)| Reverse(crate::tree::version_order(version)));
+        let mut tags = String::new();
+        for (i, (_, entry)) in entries.into_iter().enumerate() {
+            if i != 0 {
+                tags.push_str(", ");
+            }
+            tags.push_str(&entry.tag);
+        }
+        tags
+    } else {
+        ensure!(!changes_path.exists(), STALE_CHANGES);
+        "없음".into()
+    };
     copy_staged_dir(staging, output, "tree")?;
-    Ok(Some(index))
+    Ok((tags, legacy_tags))
 }
 
 /// A v1 table without `color` is readable by the app but cannot be published as v2.
@@ -243,8 +291,9 @@ fn git_revision(repo: &Path) -> String {
 /// 기존 배포 폴더와 zip은 먼저 지운다. 실패한 포장은 둘 다 남기지 않는다.
 /// staging에서 게임, 아이콘·글꼴, 트리 및 선택적 상인 자료를 가져온다.
 pub fn run(build_dir: &Path, repo: &Path, cfg: &BuildConfig) -> anyhow::Result<PathBuf> {
-    exile_core::patch::PatchVersion::parse(&cfg.patch)
-        .with_context(|| format!("잘못된 패치 번호: {}", cfg.patch))?;
+    let patch_league = PatchVersion::parse(&cfg.patch)
+        .with_context(|| format!("잘못된 패치 번호: {}", cfg.patch))?
+        .league();
     let _lock = crate::staging::Lock::acquire(&build_dir.join("pack-staging").join(&cfg.patch))?;
     let dist = repo.join("dist");
     fs::create_dir_all(&dist)?;
@@ -258,7 +307,7 @@ pub fn run(build_dir: &Path, repo: &Path, cfg: &BuildConfig) -> anyhow::Result<P
         fs::remove_file(&zip_path)?;
     }
     fs::create_dir_all(&output)?;
-    let result = build(build_dir, repo, cfg, &output, &zip_path);
+    let result = build(build_dir, repo, cfg, patch_league, &output, &zip_path);
     if let Err(error) = result {
         fs::remove_dir_all(&output).context("실패한 배포 폴더를 지우지 못했습니다")?;
         if zip_path.exists() {
@@ -273,6 +322,7 @@ fn build(
     build_dir: &Path,
     repo: &Path,
     cfg: &BuildConfig,
+    patch_league: (u32, u32),
     output: &Path,
     zip_path: &Path,
 ) -> anyhow::Result<()> {
@@ -286,7 +336,7 @@ fn build(
     copy_staged_dir(&staging, output, "game")?;
     require_gem_colors(&output.join("game/gems.json"))?;
     copy_assets(&staging, output)?;
-    let tree_index = copy_tree(&staging, output, &cfg.tree_tags)?;
+    let (tree_tags, legacy_tags) = copy_tree(&staging, output, cfg, patch_league)?;
     let wiki_fetched_at = copy_vendor(&staging, output)?;
     fs::create_dir_all(output.join("guide"))?;
     for source in guide_files_in(&repo.join("guide")) {
@@ -300,13 +350,13 @@ fn build(
     fs::write(
         output.join("NOTICE-GGG.txt"),
         format!(
-            "Path of Exile의 이름, 문구, 패시브 트리 데이터는 Grinding Gear Games의 권리다. 이 파일들은 게임 데이터에서 추출했다.\n아이콘과 글꼴 또한 아래와 같은 패치의 게임 데이터에서 추출했다.\n추출 도구: {}\n패치: {}\n트리 태그: {}\n패시브 트리 자료: https://github.com/grindinggear/skilltree-export (태그별 data.json 원본 바이트)\n궤도 각도 출처: GGG skilltree-export 3.29.1 README (16칸), Path of Building PassiveTree.lua (3dbca44, MIT, 40칸)\n",
+            "Path of Exile의 이름, 문구, 패시브 트리 데이터는 Grinding Gear Games의 권리다. 이 파일들은 게임 데이터에서 추출했다.\n아이콘과 글꼴 또한 아래와 같은 패치의 게임 데이터에서 추출했다.\n추출 도구: {}\n패치: {}\n트리 태그: {}\n지난 리그 비교 태그: {legacy_tags}\n패시브 트리 자료: https://github.com/grindinggear/skilltree-export (태그별 data.json 원본 바이트)\n궤도 각도 출처: GGG skilltree-export 3.29.1 README (16칸), Path of Building PassiveTree.lua (3dbca44, MIT, 40칸)\n",
             extract.tool,
             cfg.patch,
-            if cfg.tree_tags.is_empty() {
+            if tree_tags.is_empty() {
                 "없음".into()
             } else {
-                cfg.tree_tags.join(", ")
+                tree_tags.join(", ")
             },
         ),
     )?;
@@ -334,7 +384,7 @@ fn build(
         schema_hash: format!("sha256:{}", extract.schema_sha256),
         index_hash: format!("sha256:{}", extract.index_sha256),
         wiki_fetched_at,
-        tree_tags: cfg.tree_tags.clone(),
+        tree_tags,
         guide_source: GuideSource {
             exile_leveling: cfg.exile_leveling_commit.clone(),
             repo: revision,
@@ -344,7 +394,7 @@ fn build(
     let json = serde_json::to_string_pretty(&meta)? + "\n";
     fs::write(output.join("meta.json"), json)?;
     let pack = DataPack::load(output)?;
-    crate::check::read_trees(&pack, tree_index.as_ref())?;
+    crate::check::read_trees(&pack, None)?;
     crate::check::read_checked(output, &pack)?;
     files.insert("meta.json".into(), output.join("meta.json"));
     let mut zip = zip::ZipWriter::new(fs::File::create(zip_path)?);

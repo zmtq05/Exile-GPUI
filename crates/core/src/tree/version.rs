@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::LazyLock;
@@ -11,9 +12,12 @@ static TREE_VERSION: LazyLock<Regex> =
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TreeRef {
+    /// 실제로 읽을 자료의 버전.
     pub version: String,
     pub tag: String,
     pub path: PathBuf,
+    /// PoB 버전이 데이터 팩에 없어 `tree/changes.json`의 `target`으로 대신 그릴 때 PoB 버전.
+    pub legacy: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -84,7 +88,16 @@ pub fn resolve(tree_version: &str, pack: &DataPack) -> Result<TreeRef, TreeVersi
     }
 
     let index = pack.tree_index.as_ref();
-    let Some(entry) = index.and_then(|index| index.versions.get(tree_version)) else {
+    let (version, legacy) = match pack.tree_changes.as_ref() {
+        Some(changes)
+            if !index.is_some_and(|index| index.versions.contains_key(tree_version))
+                && changes.versions.contains_key(tree_version) =>
+        {
+            (changes.target.as_str(), Some(tree_version.to_owned()))
+        }
+        _ => (tree_version, None),
+    };
+    let Some(entry) = index.and_then(|index| index.versions.get(version)) else {
         let mut available: Vec<_> = index
             .map(|index| index.versions.keys().cloned().collect())
             .unwrap_or_default();
@@ -100,8 +113,15 @@ pub fn resolve(tree_version: &str, pack: &DataPack) -> Result<TreeRef, TreeVersi
     let mut path = pack.dir.join("tree");
     path.push(&entry.file);
     Ok(TreeRef {
-        version: tree_version.to_owned(),
+        version: version.to_owned(),
         tag: entry.tag.clone(),
         path,
+        legacy,
     })
+}
+
+/// `tref`가 지난 리그 버전을 대신 그리는 것이면 그 버전에서 바뀐 노드 번호.
+pub fn changed_nodes<'a>(tref: &TreeRef, pack: &'a DataPack) -> Option<&'a BTreeSet<u32>> {
+    let legacy = tref.legacy.as_ref()?;
+    Some(&pack.tree_changes.as_ref()?.versions.get(legacy)?.changed)
 }

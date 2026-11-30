@@ -37,7 +37,7 @@ GGG 자료의 재배포 권한과 별개다. 코드만 사용하는 경우에도
 
 - **Path of Exile Wiki의 상인 판매 자료.** `vendor/vendor_rewards.ko.json`은 [Path of Exile Wiki](https://www.poewiki.net/)의 Cargo 자료(`vendor_rewards`)에서 가져와 젬·직업·NPC를 게임 `Id`로 바꾼 것이다. [CC BY-NC-SA 3.0](https://creativecommons.org/licenses/by-nc-sa/3.0/legalcode)이므로 이 파일을 포함한 배포판은 **비상업용**이고, 재배포 시 출처·변환 고지와 동일조건변경허락 조건을 지켜야 한다. 출처 주소, 라이선스, 받은 시각, 변환 내용은 데이터 팩의 `vendor/LICENSE-vendor-data`에 있다. UI 개편에서 오버레이와 설정 창에서는 이 출처 표시를 뺐다(소유자 결정, 2026-11-20). 그래서 이 고지는 `vendor/LICENSE-vendor-data`와 이 절에만 있다. 이 위치가 CC BY-NC-SA 3.0의 출처 표시 요건을 충족하는지는 확인하지 않았다 [미검증].
 - **게임 데이터에서 추출한 이름·표·그림·글꼴.** 이름 사전, 퀘스트 보상, 가이드 아이콘 그림(`icons/`의 PNG 18개), 게임 한국어 기본 글꼴(`fonts/`의 Spoqa Han Sans Neo)은 같은 패치의 게임 데이터(국제판 패치 CDN)에서 직접 추출한 것이다. 권리는 Grinding Gear Games(GGG)에 있고 데이터 팩의 `NOTICE-GGG.txt`에 추출 도구·패치 번호와 함께 적는다. Exile-UI 저장소의 그림 파일은 쓰지 않는다. 실행 파일에는 그림과 글꼴이 들어 있지 않다. GGG 자료의 재배포 권리 확인은 공개 전 과제이며 [미검증]이다.
-- **패시브 트리 자료.** GGG의 [skilltree-export](https://github.com/grindinggear/skilltree-export)에서 고정 태그 `3.30.0`, `3.29.1`의 `data.json`을 받아 데이터 팩에 넣는다. 자료와 궤도 각도 출처는 `NOTICE-GGG.txt`에 적는다. 트리 자료의 재배포 권리는 [미검증]이다(설계의 Q12).
+- **패시브 트리 자료.** GGG의 [skilltree-export](https://github.com/grindinggear/skilltree-export) 태그 목록에서 빌드 패치 이하의 최신 리그 두 개를 골라 그 `data.json`을 데이터 팩에 넣는다. 자료와 궤도 각도 출처는 `NOTICE-GGG.txt`에 적는다. 트리 자료의 재배포 권리는 [미검증]이다(설계의 Q12).
 
 ## 기본 조작
 
@@ -261,28 +261,30 @@ guide_fade_seconds = 5  # 자동 숨김까지의 시간(초), 1~60
 경로 원문 사본과 추출 자료를 갱신한 뒤 저장소 루트에서 다음 흐름을 따른다([설계 §2.1](docs/designs/exile-gpui.md#21-흐름)).
 
 ```text
-cargo run -p datapack-build -- --patch <패치> convert-route
+cargo run -p datapack-build -- convert-route
 git diff tools/datapack/converted/
 ```
 
 `tools/datapack/converted/`는 영어 경로 변경을 보는 참고 자료이며 앱과 데이터 팩은 읽지 않는다. diff를 보고 필요한 변경을 `guide/`의 한국어 문장에 손으로 반영하고, 기존 단계 `Id`는 바꾸지 않는다. Exile-UI 힌트 옮기기는 사람이 하는 별도 작업이며 현재 한국어화에 포함하지 않았다.
 
-형식 3 데이터 팩은 `tables`에서 `game/items.json`을 만들고 `pack`에서 `meta.json`의 파일 목록과 해시에 넣는다. 같은 패치의 그림과 글꼴도 추출해 넣는다. 전체 팩은 **`tables` → `assets` → `wiki` → `tree` → `pack`** 순서로 만든다. `wiki`는 `tables`가 만든 게임 표를 쓴다. `tree`는 `tools/datapack/build.toml`의 고정 태그를 내려받아 준비하며, 앱은 트리 자료를 네트워크에서 받지 않는다.
+형식 3 데이터 팩은 `tables`에서 `game/items.json`을 만들고 `pack`에서 `meta.json`의 파일 목록과 해시에 넣는다. 같은 패치의 그림과 글꼴도 추출해 넣는다. 전체 팩은 **`tables` → `assets` → `wiki` → `tree` → `pack`** 순서로 만든다. `wiki`는 `tables`가 만든 게임 표를 쓴다. `tree`는 GGG 태그 목록에서 빌드 패치의 리그 이하를 높은 순으로 골라, `tools/datapack/build.toml`의 `tree_leagues`개 리그의 최신 트리를 팩에 넣고, 그다음 `tree_legacy_leagues`개 리그는 트리를 넣지 않고 최신 트리와 비교한 `tree/changes.json`만 넣는다. 앱은 트리 자료를 네트워크에서 받지 않으며, 지난 리그 PoB는 최신 트리 위에 그리고 바뀐 노드를 표시한다(설계 §2.7, §9.2). 빌드 패치가 오래되면 트리도 그 리그 기준으로 골라지므로 `--patch <패치>`를 지정할 때는 다른 단계와 같은 번호를 준다.
 같은 패치의 `assets`·`tree`·`pack`은 동시에 실행하지 않는다. 한 명령이 staging의 `.assets-pack.lock`을 소유하면 다른 명령은 출력을 건드리지 않고 실패한다. 비정상 종료 후 잠금이 남으면 관련 명령이 모두 종료됐는지 확인한 뒤에만 그 잠금 파일을 지운다. `.assets-incomplete`는 지우지 말고 `assets`를 성공시킨다. 구형 staging에는 `items.json`이나 `gems.json`의 `color`가 없을 수 있으므로 형식 3을 만들 때는 표 추출과 `tables`부터 갱신한다.
 
 ```text
-npm run --prefix tools/extract tables -- --patch <패치>
-npm run --prefix tools/extract assets -- --patch <패치>
-cargo run -p datapack-build -- --patch <패치> tables
-cargo run -p datapack-build -- --patch <패치> assets
-cargo run -p datapack-build -- --patch <패치> wiki
-cargo run -p datapack-build -- --patch <패치> tree
-cargo run -p datapack-build -- --patch <패치> pack
+npm run --prefix tools/extract tables
+npm run --prefix tools/extract assets
+cargo run -p datapack-build -- tables
+cargo run -p datapack-build -- assets
+cargo run -p datapack-build -- wiki
+cargo run -p datapack-build -- tree
+cargo run -p datapack-build -- pack
 cargo run -p datapack-build -- check --pack dist/exile-gpui-data-<패치>
 cargo run -p datapack-build -- replay --pack dist/exile-gpui-data-<패치>
 ```
 
-`pack`은 이미 준비된 로컬 파일만 읽는다. 설정에 트리 태그가 있으면 `tree`로 준비한 파일이 필요하다. 상인 판매 JSON과 고지 파일 중 하나만 있거나 메타데이터가 서로 맞지 않으면 배포물을 만들지 않는다. 두 판매 파일이 모두 없는 팩에는 판매 안내가 없다.
+추출 도구와 `datapack-build`의 빌드 명령은 `--patch`를 생략하거나 `--patch latest`로 주면 [poe-tool-dev/latest-patch-version](https://github.com/poe-tool-dev/latest-patch-version)의 `latest.txt`(GGG 공식 자료 아님)에서 PoE1 최신 패치 번호를 받아 `최신 패치: <패치>`로 출력한다. 명령마다 번호를 새로 받으므로 그 사이 패치가 나오면 단계끼리 번호가 달라진다. 한 번의 갱신에서 모든 단계가 같은 번호를 쓰려면 첫 출력의 번호를 이후 명령에 `--patch <패치>`로 넘긴다.
+
+`pack`은 패치 번호를 정한 뒤 이미 준비된 로컬 파일만 읽는다. `tree_leagues`가 0보다 크면 `tree`로 준비한 파일이 필요하며 리그 수는 `tree_leagues`와 `tree_legacy_leagues` 설정에 각각 맞아야 한다. 상인 판매 JSON과 고지 파일 중 하나만 있거나 메타데이터가 서로 맞지 않으면 배포물을 만들지 않는다. 두 판매 파일이 모두 없는 팩에는 판매 안내가 없다.
 
 `assets`는 `tools/datapack/icons.toml`이 가리키는 같은 패치의 그림과 한국어 기본 글꼴을 게임 번들에서 꺼낸 것으로 `icons/`의 PNG 18개(종류 10개와 방향 8개)와 `fonts/`를 만든다. 지난 패치의 그림 번들은 CDN이 내려 주지 않을 수 있고(3.29.3.5에서 404를 확인했다) 그 패치에 없는 그림·시트·글꼴이면 패치와 누락 경로를 보이고 실패한다. 아이콘 시트는 3.30.0.4에서 관측한 DX10 `BC7_UNORM`만 해제하며 다른 코덱이 나오면 실패한다(다른 패치의 코덱은 [미확인]). `assets`가 실패하면 `pack`이 배포물을 만들지 않는다. 처치 아이콘(`InGame/MonsterDanger`)은 임시 그림이며 실제 오버레이에서 소유자가 다시 정한다.
 

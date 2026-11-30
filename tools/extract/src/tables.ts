@@ -1,4 +1,4 @@
-// 사용: npm run tables -- --patch <패치>
+// 사용: npm run tables [-- --patch <패치|latest>]
 // CDN 색인과 번들에서 표를 읽어 build/raw/<patch>/tables/{English,Korean}/<표>.json 을 쓴다.
 import { createHash } from "node:crypto";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -73,7 +73,7 @@ function buildColumns(table: SchemaTable, datFile: DatFile): { spec: ColumnSpec;
 }
 
 async function main(): Promise<void> {
-  const patch = parsePatch("tables");
+  const patch = await parsePatch("tables");
 
   const schemaBytes = new Uint8Array(await readFile(SCHEMA_PATH));
   const schema = JSON.parse(Buffer.from(schemaBytes).toString("utf8")) as SchemaFile;

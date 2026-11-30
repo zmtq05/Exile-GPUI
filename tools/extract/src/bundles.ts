@@ -6,6 +6,8 @@ import { decompressSliceInBundle, decompressedBundleSize, getFileInfo, readIndex
 export const EXTRACT_DIR = path.resolve(import.meta.dirname, "..");
 export const REPO_ROOT = path.resolve(EXTRACT_DIR, "..", "..");
 const CACHE_ROOT = path.join(EXTRACT_DIR, ".cache");
+// poe-tool-dev가 관리하는 PoE1 최신 패치 번호. GGG 공식 자료는 아니다.
+const LATEST_PATCH_URL = "https://raw.githubusercontent.com/poe-tool-dev/latest-patch-version/main/latest.txt";
 
 export type ReadGameFile = (fullPath: string) => Promise<Uint8Array | null>;
 
@@ -15,14 +17,19 @@ export class MissingGamePath extends Error {
   }
 }
 
-export function parsePatch(command: "tables" | "assets"): string {
-  let patch: string | undefined;
+export async function parsePatch(command: "tables" | "assets"): Promise<string> {
+  let patch: string;
   try {
-    patch = parseArgs({ options: { patch: { type: "string" } }, strict: true }).values.patch;
+    patch = parseArgs({ options: { patch: { type: "string" } }, strict: true }).values.patch ?? "latest";
   } catch (error) {
-    throw new Error(`${(error as Error).message}\n사용법: npm run ${command} -- --patch <패치>`);
+    throw new Error(`${(error as Error).message}\n사용법: npm run ${command} [-- --patch <패치|latest>]`);
   }
-  if (!patch) throw new Error(`--patch <패치> 인자가 필요하다. 예: npm run ${command} -- --patch 3.29.3.4`);
+  if (patch === "latest") {
+    const response = await fetch(LATEST_PATCH_URL);
+    if (!response.ok) throw new Error(`${LATEST_PATCH_URL} 응답이 ${response.status}이다.`);
+    patch = (await response.text()).trim();
+    console.log(`최신 패치: ${patch}`);
+  }
   // 경로와 URL에 그대로 쓰므로 3.x 패치 번호 모양만 받는다.
   if (!/^3(\.\d+)+$/.test(patch)) throw new Error(`패치 번호 모양이 맞지 않는다: ${patch} (예: 3.29.3.4)`);
   return patch;

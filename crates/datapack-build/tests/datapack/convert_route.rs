@@ -552,7 +552,7 @@ fn cli_rejects_route_commit_mismatch_without_writing_guides() {
         .arg(&build)
         .args(["--repo"])
         .arg(&root)
-        .arg("convert-route")
+        .args(["--patch", "3.29.3.4", "convert-route"])
         .output()
         .unwrap();
     assert!(!output.status.success());

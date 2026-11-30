@@ -1,8 +1,9 @@
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use exile_core::datapack::{DataPack, LoadError};
-use exile_core::tree::version::{TreeVersionError, resolve};
+use exile_core::tree::version::{TreeVersionError, changed_nodes, resolve};
 use serde_json::json;
 
 const INDEX: &str = r#"{
@@ -38,6 +39,16 @@ impl Temp {
         t
     }
 
+    fn with_changes() -> Self {
+        let t = Self::new(INDEX);
+        fs::write(
+            t.0.path().join("tree/changes.json"),
+            r#"{"target":"3_30","versions":{"3_28":{"tag":"3.28.0","changed":[123,456]}}}"#,
+        )
+        .unwrap();
+        t
+    }
+
     fn write_index(&self, index: &str) {
         let tree = self.0.path().join("tree");
         fs::create_dir_all(&tree).unwrap();
@@ -47,19 +58,41 @@ impl Temp {
 
 #[test]
 fn resolves_league_version() {
-    let t = Temp::new(INDEX);
+    let t = Temp::with_changes();
     let pack = DataPack::load(t.0.path()).unwrap();
     let tree = resolve("3_29", &pack).unwrap();
     assert_eq!(tree.version, "3_29");
     assert_eq!(tree.tag, "3.29.1");
     assert_eq!(tree.path, t.0.path().join("tree").join("3.29.1/data.json"));
+    assert_eq!(tree.legacy, None);
+    assert_eq!(changed_nodes(&tree, &pack), None);
+}
+
+#[test]
+fn resolves_legacy_version_to_target_with_changed_nodes() {
+    let t = Temp::with_changes();
+    let pack = DataPack::load(t.0.path()).unwrap();
+    let tree = resolve("3_28", &pack).unwrap();
+    assert_eq!(tree.version, "3_30");
+    assert_eq!(tree.tag, "3.30.0");
+    assert_eq!(tree.path, t.0.path().join("tree").join("3.30.0/data.json"));
+    assert_eq!(tree.legacy.as_deref(), Some("3_28"));
+    assert_eq!(
+        changed_nodes(&tree, &pack),
+        Some(&BTreeSet::from([123, 456]))
+    );
 }
 
 #[test]
 fn rejects_variants() {
-    let t = Temp::new(INDEX);
+    let t = Temp::with_changes();
     let pack = DataPack::load(t.0.path()).unwrap();
-    for v in ["3_29_ruthless", "3_25_alternate", "3_25_ruthless_alternate"] {
+    for v in [
+        "3_29_ruthless",
+        "3_28_ruthless",
+        "3_25_alternate",
+        "3_25_ruthless_alternate",
+    ] {
         assert!(matches!(
             resolve(v, &pack),
             Err(TreeVersionError::UnsupportedVariant(_))
@@ -69,15 +102,19 @@ fn rejects_variants() {
 
 #[test]
 fn missing_version_lists_available_newest_first() {
-    let t = Temp::new(INDEX);
+    let t = Temp::with_changes();
     let pack = DataPack::load(t.0.path()).unwrap();
     let e = resolve("3_27", &pack).unwrap_err();
+    assert!(matches!(
+        &e,
+        TreeVersionError::Missing { available, .. } if available == &["3_30", "3_29"]
+    ));
     assert_eq!(
         e.to_string(),
         "트리 버전 3.27이 데이터 팩에 없음(있는 버전: 3.30, 3.29)"
     );
 
-    t.write_index(
+    let t = Temp::new(
         r#"{
             "3_9": {"tag":"3.9.0", "file":"3.9.0/data.json"},
             "3_10": {"tag":"3.10.0", "file":"3.10.0/data.json"},

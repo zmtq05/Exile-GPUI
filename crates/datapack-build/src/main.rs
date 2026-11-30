@@ -11,7 +11,7 @@ use datapack_build::{
 #[derive(Debug, Parser)]
 #[command(name = "datapack-build", about = "Exile-GPUI 데이터 팩 빌드 도구")]
 struct Cli {
-    /// 패치 번호. 없으면 `tools/datapack/build.toml`의 `patch`.
+    /// 패치 번호 또는 `latest`. 없으면 PoE1 최신 패치.
     #[arg(long)]
     patch: Option<String>,
     /// 추출 결과와 가공 산출물 폴더.
@@ -90,9 +90,14 @@ fn run(cli: Cli) -> anyhow::Result<()> {
         }
         command => {
             let mut cfg = config::load(&cli.repo)?;
-            if let Some(patch) = cli.patch {
-                cfg.patch = patch;
-            }
+            cfg.patch = match cli.patch {
+                Some(patch) if patch != "latest" => patch,
+                _ => {
+                    let latest = config::latest_patch()?;
+                    println!("최신 패치: {latest}");
+                    latest
+                }
+            };
             exile_core::patch::PatchVersion::parse(&cfg.patch)
                 .map_err(|e| anyhow::anyhow!("잘못된 패치 번호 {:?}: {e}", cfg.patch))?;
             match command {
