@@ -32,6 +32,7 @@
 - 실행하지 않은 빌드·시험·UI·IME·게임 점검은 통과로 적지 않고 [미검증]으로 둔다.
 - 전체 검사: `cargo build --workspace`, `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --all --check`.
 - `target/`은 수십 GB까지 커진다. 전체 빌드 전에 Z: 여유 공간을 확인한다.
+- 빌드·시험 전에 `exile-gpui.exe`가 실행 중이면(`target\debug\exile-gpui.exe` 잠금으로 링크가 실패한다) 묻지 않고 종료한다(소유자 지시, 2026-12-01). 별도 `CARGO_TARGET_DIR`로 우회하지 않는다.
 
 ## 서브에이전트 위임
 
