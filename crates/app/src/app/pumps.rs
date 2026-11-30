@@ -1,7 +1,7 @@
 use std::{
     future::Future,
     path::PathBuf,
-    rc::{Rc, Weak},
+    rc::Rc,
     sync::Arc,
     time::{Duration, SystemTime},
 };
@@ -14,7 +14,7 @@ use exile_core::{
     state::{GuideCopies, load_or_default, store::utc_civil},
 };
 use exile_platform::{
-    hook::{HookEvent, HookHandle, tick_ms},
+    hook::{HookEvent, HookHandle},
     log_reader::LogMessage,
 };
 use gpui::{App, AppContext as _, Entity, Task};
@@ -25,7 +25,7 @@ use crate::{
     paste::PasteWorker,
     session::{NoticeAction, NoticeLevel, Session, UiNotice},
     ui::{DebugState, SessionModel, acquire_popup::Input as AcquireInput, toast::PublishedNotice},
-    watch::{self, WatchResult},
+    watch::WatchResult,
 };
 
 pub(super) fn stale_notices(
@@ -184,6 +184,28 @@ pub(super) fn restore_hook_profile(session: &Session, hook: &dyn OmniProfileSink
     restore_omni_profile(session, |profile| hook.set_omni_profile(profile));
 }
 
+/// 로그 사건 하나를 세션에 적용한다. 지역 생성이면 훅의 입력 방식을 다시 맞춘다.
+/// 이 사건으로 `on_coast()`가 거짓에서 참이 되었으면 `true`를 돌려준다.
+pub(super) fn apply_log_event(
+    session: &mut Session,
+    event: &LogEvent,
+    now: u32,
+    hook: Option<&dyn OmniProfileSink>,
+) -> bool {
+    let area_logged = matches!(event, LogEvent::AreaGenerated { .. });
+    let was_coast = session.on_coast();
+    session.apply_log(event, now);
+    if area_logged && let Some(hook) = hook {
+        restore_hook_profile(session, hook);
+    }
+    let (max, display) = session.max_and_display();
+    log::info!(
+        "log applied: max={max} display={display} area={}",
+        session.last_area().map_or("-", |a| a.0.as_str())
+    );
+    area_logged && !was_coast && session.on_coast()
+}
+
 pub(super) fn connect_hook<H: OmniProfileSink>(
     created: std::io::Result<(H, async_channel::Receiver<HookEvent>)>,
     session: &Session,
@@ -239,7 +261,6 @@ pub(super) fn hook_pump(
                                 phase,
                                 at,
                                 generation: foreground_epoch.current(),
-                                view_generation: model.session.view_generation(),
                             }));
                         }
                         HookEvent::Action { .. }
@@ -254,21 +275,13 @@ pub(super) fn hook_pump(
                         HookEvent::Record(_) => {}
                     }
                     match next {
-                        HookEvent::Action { action, .. } => {
-                            model.session.apply_action(action, tick_ms());
-                            let (max, display) = model.session.max_and_display();
-                            log::info!(
-                                "action {:?} {:?}: max={max} display={display}",
-                                action.key,
-                                action.phase
-                            );
-                        }
                         HookEvent::Foreground(on) => {
                             model.debug.game_foreground = on;
                             log::info!("game foreground={on}");
                         }
                         HookEvent::Record(record) => model.debug.push_record(record),
-                        HookEvent::AcquireDigit { .. }
+                        HookEvent::Action { .. }
+                        | HookEvent::AcquireDigit { .. }
                         | HookEvent::DismissItemMenu { .. }
                         | HookEvent::Mouse(_)
                         | HookEvent::ModeEnded(_) => {}
@@ -297,38 +310,20 @@ pub(super) fn log_pump(
     model: Entity<SessionModel>,
     rx: async_channel::Receiver<LogMessage>,
     notice_tx: async_channel::Sender<PublishedNotice>,
-    hook: Weak<dyn OmniProfileSink>,
     menu_tx: async_channel::Sender<MenuInput>,
 ) -> Task<()> {
     cx.spawn(async move |cx| {
         while let Ok(first) = rx.recv().await {
-            let force_redraw = model.update(cx, |model, cx| {
+            let force_redraw = model.update(cx, |model, _| {
                 let mut event = Some(first);
-                let mut changed = false;
                 while let Some(next) = event {
-                    // 줄 시각만 바뀐 것은 다시 그릴 이유가 아니다. 디버그 패널은 통계 갱신 때 읽는다.
-                    changed |= !matches!(next, LogMessage::LastLine(_));
                     match next {
                         LogMessage::Event(event) => {
-                            let area_logged = matches!(&event, LogEvent::AreaGenerated { .. });
-                            let was_coast = model.session.on_coast();
-                            model.session.apply_log(&event, tick_ms());
-                            if area_logged && !was_coast && model.session.on_coast() {
-                                let _ = menu_tx.try_send(MenuInput::CoastEntered);
-                            }
-                            if area_logged && let Some(hook) = hook.upgrade() {
-                                restore_hook_profile(&model.session, &*hook);
-                            }
-                            let (max, display) = model.session.max_and_display();
-                            log::info!(
-                                "log applied: max={max} display={display} area={}",
-                                model.session.last_area().map_or("-", |a| a.0.as_str())
-                            );
+                            let _ = menu_tx.try_send(MenuInput::Log(event));
                         }
                         LogMessage::LastLine(time) => model.debug.last_log_line = Some(time),
                         LogMessage::StartPatch(patch) => {
-                            model.session.apply_start_patch(patch.as_deref());
-                            log::info!("start patch={}", patch.as_deref().unwrap_or("unknown"));
+                            let _ = menu_tx.try_send(MenuInput::StartPatch(patch));
                         }
                         LogMessage::Oversized(_) => {
                             let _ = notice_tx.try_send(PublishedNotice::capture(UiNotice::new(
@@ -343,9 +338,6 @@ pub(super) fn log_pump(
                         break;
                     }
                     event = rx.try_recv().ok();
-                }
-                if changed {
-                    cx.notify();
                 }
                 model.force_redraw
             });
@@ -398,31 +390,18 @@ pub(super) fn apply_search_reload(
 
 pub(super) fn watch_pump(
     cx: &mut App,
-    model: Entity<SessionModel>,
     rx: async_channel::Receiver<WatchResult>,
     menu_tx: async_channel::Sender<MenuInput>,
-    notice_tx: async_channel::Sender<PublishedNotice>,
     templates: Arc<TemplateStore>,
-    copy_tx: Option<async_channel::Sender<CopyNoticeInput>>,
 ) -> Task<()> {
     cx.spawn(async move |cx| {
         while let Ok(result) = rx.recv().await {
-            let notice = match result {
+            match result {
                 WatchResult::Guide(result) => {
-                    let (notice, applied) = model.update(cx, |model, cx| {
-                        let generation = model.session.view_generation();
-                        let notice = watch::apply_guide_reload(&mut model.session, result);
-                        let applied = model.session.view_generation() != generation;
-                        cx.notify();
-                        (notice, applied)
-                    });
-                    if !applied && menu_tx.try_send(MenuInput::GuideReloadFailed).is_err() {
+                    if menu_tx.try_send(MenuInput::GuideReload(result)).is_err() {
                         break;
                     }
-                    if let Some(tx) = &copy_tx {
-                        let _ = tx.try_send(CopyNoticeInput::Recheck);
-                    }
-                    notice
+                    continue;
                 }
                 WatchResult::SearchStrings(Ok(search)) => {
                     let load_templates = async {
@@ -445,12 +424,6 @@ pub(super) fn watch_pump(
                     }
                     continue;
                 }
-            };
-            if notice_tx
-                .try_send(PublishedNotice::capture(notice))
-                .is_err()
-            {
-                break;
             }
         }
     })

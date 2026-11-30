@@ -4,7 +4,7 @@ mod panels;
 use std::{
     cell::{Cell, RefCell},
     path::PathBuf,
-    rc::{Rc, Weak},
+    rc::Rc,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -17,7 +17,7 @@ use exile_core::{
 use exile_platform::{
     Hwnd, elevation,
     game::{self, Game},
-    hook::{GameTarget, HookEvent, HookHandle, HookThread},
+    hook::{GameTarget, HookEvent, HookHandle, HookThread, tick_ms},
     instance::open_folder,
     log_reader::LogReader,
     window::{self, WindowMode},
@@ -28,7 +28,7 @@ use super::{
     MenuInput, RuntimeAppState, Startup, enqueue_slots,
     item_menu::OpenItemMenu,
     pumps::{
-        CopyNoticeInput, DebugRecording, OmniProfileSink, connect_hook, copy_notice_pump,
+        CopyNoticeInput, DebugRecording, apply_log_event, connect_hook, copy_notice_pump,
         hook_pump, log_pump, watch_pump,
     },
     settings_door::{
@@ -352,12 +352,9 @@ pub(super) fn start(
             Some(watcher),
             Some(watch_pump(
                 cx,
-                model.clone(),
                 rx,
                 menu_tx.clone(),
-                notice_tx.clone(),
                 Arc::clone(&template_store),
-                copy_tx.clone(),
             )),
         ),
         None => (None, None),
@@ -893,17 +890,12 @@ impl Coordinator {
             Ok(reader) => {
                 reader.set_paused(self.paused);
                 current.log = Some(reader);
-                let hook: Weak<dyn OmniProfileSink> = match current.hook.as_ref() {
-                    Some(hook) => Rc::downgrade(hook) as Weak<dyn OmniProfileSink>,
-                    None => Weak::<HookHandle>::new(),
-                };
                 current.pumps.push(cx.update(|cx| {
                     log_pump(
                         cx,
                         self.model.clone(),
                         rx,
                         self.notice_tx.clone(),
-                        hook,
                         self.menu_tx.clone(),
                     )
                 }));
@@ -979,6 +971,8 @@ impl Coordinator {
             app_file,
             done_rx,
             item_menu_window,
+            ready_menu,
+            menu_rx,
             ..
         } = self;
         settings_wiring
@@ -1039,8 +1033,23 @@ impl Coordinator {
         }
         UiSettings::drain_saves(&settings_wiring.settings, cx).await;
         let queue = queue.borrow_mut().take();
-        let app_generation = queue.as_ref().and_then(|queue| {
-            model.update(cx, |model, _| {
+        let app_generation = model.update(cx, |model, _| {
+            // 펌프가 넘긴 마지막 로그까지 반영한 뒤 저장한다.
+            let pending = ready_menu
+                .into_iter()
+                .chain(std::iter::from_fn(|| menu_rx.try_recv().ok()));
+            for input in pending {
+                match input {
+                    MenuInput::Log(event) => {
+                        apply_log_event(&mut model.session, &event, tick_ms(), None);
+                    }
+                    MenuInput::StartPatch(patch) => {
+                        model.session.apply_start_patch(patch.as_deref());
+                    }
+                    _ => {}
+                }
+            }
+            queue.as_ref().and_then(|queue| {
                 app_state.enqueue_shutdown(
                     &mut model.session,
                     home,

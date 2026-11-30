@@ -21,12 +21,12 @@ use exile_core::{
     progress::StepPos,
     state::{AppState, GuideCopies, RectJson, SlotProgress},
 };
-use exile_platform::hook::HookHandle;
+use exile_platform::hook::tick_ms;
 use exile_platform::log_reader::LogMessage;
 use gpui::{AppContext as _, BackgroundExecutor};
 use std::cell::RefCell;
 use std::pin::pin;
-use std::rc::{Rc, Weak};
+use std::rc::Rc;
 
 #[derive(Default)]
 struct RecordingHook(RefCell<Vec<OmniProfile>>);
@@ -161,19 +161,6 @@ fn coast_log_opens_once_per_entry_and_departing_keeps_the_selector_open() {
         debug: DebugState::default(),
         force_redraw: false,
     });
-    let (logs, rx) = async_channel::unbounded();
-    let (tx, events) = async_channel::unbounded();
-    let (notices, _) = async_channel::unbounded();
-    let _pump = app.update(|cx| {
-        log_pump(
-            cx,
-            model.clone(),
-            rx,
-            notices,
-            Weak::<HookHandle>::new(),
-            tx,
-        )
-    });
     let mut slots = SlotOverlay::default();
     let mut menu = MenuState::default();
     let mut paste = PasteState::default();
@@ -187,23 +174,30 @@ fn coast_log_opens_once_per_entry_and_departing_keeps_the_selector_open() {
         if close_first {
             model.update(&mut app, |m, _| slots.close(&mut m.session));
         }
-        logs.try_send(LogMessage::Event(LogEvent::AreaGenerated {
-            area: area.into(),
-            level: 1,
-        }))
-        .unwrap();
-        app.run_until_parked();
-        while let Ok(event) = events.try_recv() {
+        let entered = model.update(&mut app, |m, _| {
+            apply_log_event(
+                &mut m.session,
+                &LogEvent::AreaGenerated {
+                    area: area.into(),
+                    level: 1,
+                },
+                0,
+                None,
+            )
+        });
+        if entered {
             model.update(&mut app, |m, _| {
-                guide_select_input(&event, &mut slots, &mut m.session, &mut menu, &mut paste)
+                guide_select_input(
+                    &MenuInput::CoastEntered,
+                    &mut slots,
+                    &mut m.session,
+                    &mut menu,
+                    &mut paste,
+                )
             });
         }
         assert_eq!(slots.is_open(), expected);
     }
-    drop(_pump);
-    drop(logs);
-    app.run_until_parked();
-    drop(model);
 }
 
 fn empty_session() -> Session {
@@ -568,29 +562,32 @@ fn hidden_guide_keeps_log_progress() {
             epoch.clone(),
         )
     });
-    let _log_task = cx.update(|cx| {
-        log_pump(
-            cx,
-            model.clone(),
-            log_rx,
-            notices,
-            Weak::<HookHandle>::new(),
-            menus.clone(),
-        )
-    });
-    let observe = |state: &mut RuntimeAppState| {
+    let _log_task = cx.update(|cx| log_pump(cx, model.clone(), log_rx, notices, menus.clone()));
+    let mut observe = |state: &mut RuntimeAppState| {
         cx.run_until_parked();
         let foreground = model.read_with(&cx, |m, _| m.debug.game_foreground);
-        while state
-            .next_menu_input(
-                || menu_rx.try_recv().ok(),
-                true,
-                &epoch,
-                || foreground,
-                None,
-            )
-            .is_some()
-        {}
+        while let Some(event) = state.next_menu_input(
+            || menu_rx.try_recv().ok(),
+            true,
+            &epoch,
+            || foreground,
+            None,
+        ) {
+            match event {
+                MenuInput::Log(event) => {
+                    model.update(&mut cx, |m, _| {
+                        apply_log_event(&mut m.session, &event, tick_ms(), None);
+                    });
+                }
+                MenuInput::Hook {
+                    event: HookEvent::Action { action, .. },
+                    ..
+                } => {
+                    model.update(&mut cx, |m, _| m.session.apply_action(action, tick_ms()));
+                }
+                _ => {}
+            }
+        }
         let visible = panel_visibility(
             true,
             foreground,
@@ -929,51 +926,37 @@ fn check_reconnect_after_slot_edit(edit: impl FnOnce(&mut Session)) {
         debug: DebugState::default(),
         force_redraw: false,
     });
-    let area_event = |area: &str| {
-        LogMessage::Event(LogEvent::AreaGenerated {
-            area: AreaId(area.into()),
-            level: 12,
-        })
+    let area_event = |area: &str| LogEvent::AreaGenerated {
+        area: AreaId(area.into()),
+        level: 12,
     };
-    let first = Rc::new(RecordingHook::default());
-    let (log_tx, log_rx) = async_channel::unbounded();
-    let (notice_tx, _notices) = async_channel::unbounded();
-    let first_hook = Rc::downgrade(&first) as Weak<dyn OmniProfileSink>;
-    let (menus, _inputs) = async_channel::unbounded();
-    let pump = cx.update(|app| {
-        log_pump(
-            app,
-            model.clone(),
-            log_rx,
-            notice_tx,
-            first_hook,
-            menus.clone(),
-        )
+    let first = RecordingHook::default();
+    model.update(&mut cx, |m, _| {
+        apply_log_event(
+            &mut m.session,
+            &area_event("1_3_17_1"),
+            tick_ms(),
+            Some(&first),
+        );
     });
-    log_tx.try_send(area_event("1_3_17_1")).unwrap();
-    cx.run_until_parked();
     assert_eq!(*first.0.borrow(), [OmniProfile::ShortLong]);
 
     model.update(&mut cx, |model, _| edit(&mut model.session));
-    drop(pump);
-    let second = Rc::new(model.read_with(&cx, |model, _| connect_recording_hook(&model.session)));
+    let second = model.read_with(&cx, |model, _| connect_recording_hook(&model.session));
     assert_eq!(*second.0.borrow(), [OmniProfile::ShortLong]);
 
-    let (log_tx, log_rx) = async_channel::unbounded();
-    let (notice_tx, _notices) = async_channel::unbounded();
-    let second_hook = Rc::downgrade(&second) as Weak<dyn OmniProfileSink>;
-    let pump = cx.update(|app| log_pump(app, model.clone(), log_rx, notice_tx, second_hook, menus));
-    log_tx.try_send(area_event("1_1_9a")).unwrap();
-    cx.run_until_parked();
+    model.update(&mut cx, |m, _| {
+        apply_log_event(
+            &mut m.session,
+            &area_event("1_1_9a"),
+            tick_ms(),
+            Some(&second),
+        );
+    });
     assert_eq!(
         *second.0.borrow(),
         [OmniProfile::ShortLong, OmniProfile::Immediate]
     );
-
-    drop(pump);
-    cx.run_until_parked();
-    drop(model);
-    cx.run_until_parked();
 }
 
 #[test]
@@ -1422,11 +1405,10 @@ fn next_omni_closes_menu_and_processes_press() {
             phase,
             at: 13,
             generation: 5,
-            view_generation: 4,
         };
         let mut open = Some("old menu");
         assert_eq!(
-            take_dismissed_item_menu(&mut open, &MenuInput::Omni(input), 4, |_| None),
+            take_dismissed_item_menu(&mut open, &MenuInput::Omni(input), |_| None),
             Some("old menu")
         );
         let mut commands = Vec::new();
@@ -1460,11 +1442,11 @@ fn foreground_loss_closes_menu() {
         generation: 1,
     };
     assert_eq!(
-        take_dismissed_item_menu(&mut open, &event(true), 1, |_| None),
+        take_dismissed_item_menu(&mut open, &event(true), |_| None),
         None
     );
     assert_eq!(
-        take_dismissed_item_menu(&mut open, &event(false), 1, |_| None),
+        take_dismissed_item_menu(&mut open, &event(false), |_| None),
         Some(42)
     );
     assert!(open.is_none());
@@ -1478,7 +1460,7 @@ fn outside_click_closes_menu() {
         generation: 1,
     };
     assert_eq!(
-        take_dismissed_item_menu(&mut open, &dismiss, 1, |id| Some(*id)),
+        take_dismissed_item_menu(&mut open, &dismiss, |id| Some(*id)),
         Some(41)
     );
     assert!(open.is_none());
@@ -1492,7 +1474,7 @@ fn delayed_dismissal_cannot_close_replacement_menu() {
         generation: 1,
     };
     assert_eq!(
-        take_dismissed_item_menu(&mut open, &stale, 1, |id| Some(*id)),
+        take_dismissed_item_menu(&mut open, &stale, |id| Some(*id)),
         None
     );
     assert_eq!(open, Some(42));
@@ -1707,7 +1689,6 @@ fn omni_press_router_submits_only_when_no_overlay_blocks_it() {
                     phase,
                     at: 100,
                     generation: 0,
-                    view_generation: 1
                 },
                 None,
                 OmniBarriers {
@@ -1968,7 +1949,6 @@ fn gem_links_keep_the_first_omni_press_cursor() {
             phase: first,
             at: 100,
             generation: 0,
-            view_generation: 0,
         };
         let mut copy = None;
         assert!(route_omni_press(

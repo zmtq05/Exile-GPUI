@@ -28,13 +28,11 @@ use crate::{
 pub(super) fn take_dismissed_item_menu<W>(
     open: &mut Option<W>,
     event: &MenuInput,
-    view_generation: u64,
     visible_id: impl FnOnce(&W) -> Option<u64>,
 ) -> Option<W> {
     match event {
         MenuInput::Omni(input)
-            if input.view_generation == view_generation
-                && matches!(input.phase, ActionPhase::Press | ActionPhase::Pending) =>
+            if matches!(input.phase, ActionPhase::Press | ActionPhase::Pending) =>
         {
             open.take()
         }

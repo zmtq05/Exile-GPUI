@@ -24,6 +24,7 @@ use std::{
 
 use anyhow::{Context as _, Result};
 use exile_core::{
+    Diagnostic,
     datapack::DataPack,
     detect::CaptureContext,
     geometry::{PhysicalPoint, PhysicalRect},
@@ -34,6 +35,7 @@ use exile_core::{
     guide_fade::GuideFade,
     http_identity,
     input::{ActionKey, ActionPhase, OmniProfile},
+    log::LogEvent,
     paths,
     search_strings::SearchStrings,
     settings::{DEFAULT_SETTINGS_TOML, Settings},
@@ -389,7 +391,6 @@ struct OmniInput {
     phase: ActionPhase,
     at: u32,
     generation: u64,
-    view_generation: u64,
 }
 
 struct OmniBarriers {
@@ -494,6 +495,12 @@ struct Startup {
 
 enum MenuInput {
     CoastEntered,
+    /// 로그에서 읽은 사건. 조정자가 받은 순서대로 `Session`에 적용한다.
+    Log(LogEvent),
+    /// 로그 시작부에서 읽은 패치 버전.
+    StartPatch(Option<String>),
+    /// 가이드 파일을 다시 읽은 결과. 조정자가 `watch::apply_guide_reload`로 적용한다.
+    GuideReload(Result<(Guide, Vec<Diagnostic>), Vec<Diagnostic>>),
     GuideHeight(u32),
     DebugHeight(u32),
     Capture {

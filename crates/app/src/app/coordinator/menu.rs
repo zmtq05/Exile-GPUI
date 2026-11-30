@@ -1,4 +1,7 @@
-use std::{sync::Arc, time::SystemTime};
+use std::{
+    sync::Arc,
+    time::{Duration, SystemTime},
+};
 
 use exile_core::{
     detect::CaptureMethod,
@@ -21,7 +24,9 @@ use crate::{
         MenuInput, OmniBarriers, OmniCommand, OmniInput, hook_inbox_drained,
         item_menu::{OpenItemMenu, take_dismissed_item_menu},
         omni_fallback,
-        pumps::{CopyNoticeInput, DebugRecording, apply_search_reload},
+        pumps::{
+            CopyNoticeInput, DebugRecording, OmniProfileSink, apply_log_event, apply_search_reload,
+        },
         route_omni_press, saved_at,
         settings_door::{NativeSettings, settings_input, settings_open_failed},
         slots::{
@@ -47,11 +52,22 @@ use crate::{
         gem_links::{GemLinksView, GemLinksWindow},
         search_menu::{SearchMenuEvent, menu_width, rows_for, window_height},
         theme,
+        toast::PublishedNotice,
         tree_view::{TreeButtonAction, TreeOverlay},
     },
+    watch,
 };
 
 impl Coordinator {
+    /// 디버그 강제 다시 그리기: 세션을 바꾼 입력마다 전경 실행기를 양보해 그 사이 렌더링이 돌게 한다.
+    async fn yield_for_forced_redraw(&self, cx: &mut AsyncApp) {
+        if self.model.read_with(cx, |model, _| model.force_redraw) {
+            cx.background_executor()
+                .timer(Duration::from_millis(16))
+                .await;
+        }
+    }
+
     pub(super) async fn drain_menu_inputs(
         &mut self,
         cx: &mut AsyncApp,
@@ -104,13 +120,36 @@ impl Coordinator {
             ) else {
                 break;
             };
+            if let MenuInput::Hook {
+                event: HookEvent::Action { action, .. },
+                ..
+            } = &event
+            {
+                let action = *action;
+                let changed = self.model.update(cx, |model, cx| {
+                    let before = model.force_redraw.then(|| model.session.max_and_display());
+                    model.session.apply_action(action, tick_ms());
+                    let (max, display) = model.session.max_and_display();
+                    log::info!(
+                        "action {:?} {:?}: max={max} display={display}",
+                        action.key,
+                        action.phase
+                    );
+                    cx.notify();
+                    before.is_some_and(|(old_max, old_display)| {
+                        old_max != max || old_display != display
+                    })
+                });
+                if changed {
+                    self.yield_for_forced_redraw(cx).await;
+                }
+            }
             if matches!(event, MenuInput::RestartStarted) {
                 return true;
             }
             if let Some(popup) = take_dismissed_item_menu(
                 &mut self.item_menu_window,
                 &event,
-                generation,
                 OpenItemMenu::visible_id,
             ) {
                 popup.close(cx, self.attached.as_ref().and_then(|a| a.hook.as_deref()));
@@ -149,6 +188,51 @@ impl Coordinator {
             }
             let mut menu_anchor: Option<PhysicalRect> = None;
             let effect = match event {
+                MenuInput::Log(event) => {
+                    let hook = self
+                        .attached
+                        .as_ref()
+                        .and_then(|a| a.hook.as_deref())
+                        .map(|hook| hook as &dyn OmniProfileSink);
+                    let entered_coast = self.model.update(cx, |model, cx| {
+                        let entered = apply_log_event(&mut model.session, &event, tick_ms(), hook);
+                        cx.notify();
+                        entered
+                    });
+                    if entered_coast {
+                        // 방금 꺼낸 입력이 대기 칸을 비웠다. 다음 입력으로 선택 창 열기를 처리한다.
+                        debug_assert!(self.ready_menu.is_none());
+                        self.ready_menu = Some(MenuInput::CoastEntered);
+                    }
+                    self.yield_for_forced_redraw(cx).await;
+                    continue;
+                }
+                MenuInput::StartPatch(patch) => {
+                    self.model.update(cx, |model, cx| {
+                        model.session.apply_start_patch(patch.as_deref());
+                        cx.notify();
+                    });
+                    log::info!("start patch={}", patch.as_deref().unwrap_or("unknown"));
+                    continue;
+                }
+                MenuInput::GuideReload(result) => {
+                    let (notice, applied) = self.model.update(cx, |model, cx| {
+                        let before = model.session.view_generation();
+                        let notice = watch::apply_guide_reload(&mut model.session, result);
+                        cx.notify();
+                        (notice, model.session.view_generation() != before)
+                    });
+                    if !applied {
+                        debug_assert!(self.ready_menu.is_none());
+                        self.ready_menu = Some(MenuInput::GuideReloadFailed);
+                    }
+                    if let Some(tx) = &self.copy_tx {
+                        let _ = tx.try_send(CopyNoticeInput::Recheck);
+                    }
+                    let _ = self.notice_tx.try_send(PublishedNotice::capture(notice));
+                    self.yield_for_forced_redraw(cx).await;
+                    continue;
+                }
                 MenuInput::GuideHeight(height) => {
                     self.windows.guide_height = height;
                     continue;
@@ -420,7 +504,7 @@ impl Coordinator {
                     }
                     continue;
                 }
-                MenuInput::Omni(input) if input.view_generation == generation => {
+                MenuInput::Omni(input) => {
                     let Some(effect) = self.handle_omni_input(cx, input) else {
                         continue;
                     };
