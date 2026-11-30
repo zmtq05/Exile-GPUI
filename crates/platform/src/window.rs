@@ -15,12 +15,10 @@
 //! 있다(적용 중 `place`가 불린 경우).
 
 use std::cell::RefCell;
-use std::collections::HashMap;
-use std::sync::{LazyLock, Mutex};
 
 use windows::Win32::Foundation::{
-    E_ACCESSDENIED, GetLastError, HWND, LPARAM, LRESULT, POINT, RECT, SetLastError, WIN32_ERROR,
-    WPARAM,
+    E_ACCESSDENIED, E_FAIL, GetLastError, HWND, LPARAM, LRESULT, POINT, RECT, SetLastError,
+    WIN32_ERROR, WPARAM,
 };
 use windows::Win32::Graphics::Dwm::{
     DWM_WINDOW_CORNER_PREFERENCE, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE,
@@ -31,14 +29,15 @@ use windows::Win32::Graphics::Gdi::{
     MonitorFromPoint, MonitorFromWindow,
 };
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallWindowProcW, GWL_EXSTYLE, GWL_STYLE, GWLP_WNDPROC, GetWindowLongPtrW, GetWindowRect,
-    HWND_TOPMOST, IsIconic, MA_NOACTIVATE, SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWNOACTIVATE,
-    SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow,
+    GWL_EXSTYLE, GWL_STYLE, GetWindowLongPtrW, GetWindowRect, HWND_TOPMOST, IsIconic,
+    MA_NOACTIVATE, SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWNOACTIVATE, SWP_FRAMECHANGED,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow,
     SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowPos, ShowWindow, WDA_EXCLUDEFROMCAPTURE,
-    WDA_NONE, WM_MOUSEACTIVATE, WM_NCDESTROY, WNDPROC, WS_CAPTION, WS_EX_CLIENTEDGE,
-    WS_EX_DLGMODALFRAME, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_STATICEDGE, WS_EX_TRANSPARENT,
-    WS_EX_WINDOWEDGE, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
+    WDA_NONE, WM_MOUSEACTIVATE, WM_NCDESTROY, WS_CAPTION, WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME,
+    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_STATICEDGE, WS_EX_TRANSPARENT, WS_EX_WINDOWEDGE,
+    WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
 };
 
 use crate::{Hwnd, PhysicalRect};
@@ -54,17 +53,6 @@ pub enum WindowMode {
 
 fn to_hwnd(hwnd: Hwnd) -> HWND {
     HWND(hwnd.0 as *mut _)
-}
-
-/// 감싼 창의 원래 프로시저. 창 핸들 값으로 찾는다. 항목은 창과 함께(`WM_NCDESTROY`) 사라진다.
-/// Windows가 나중 창에 같은 핸들 값을 다시 주기 때문이다.
-static WRAPPED: LazyLock<Mutex<HashMap<isize, isize>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
-
-fn wrapped() -> std::sync::MutexGuard<'static, HashMap<isize, isize>> {
-    WRAPPED
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 thread_local! {
@@ -88,46 +76,40 @@ fn set_long(
     Ok(())
 }
 
-/// `WM_MOUSEACTIVATE`에 `MA_NOACTIVATE`로 답하고, 나머지는 원래 프로시저로 넘긴다.
-unsafe extern "system" fn overlay_proc(
+/// 같은 프로시저와 식별자로 다시 설치하면 기존 서브클래스가 갱신된다.
+const OVERLAY_SUBCLASS_ID: usize = 1;
+
+/// `WM_MOUSEACTIVATE`에 `MA_NOACTIVATE`로 답하고, 나머지는 다음 프로시저로 넘긴다.
+/// 패닉할 코드가 없어 `catch_unwind`를 두지 않는다.
+unsafe extern "system" fn overlay_subclass_proc(
     hwnd: HWND,
     message: u32,
     wparam: WPARAM,
     lparam: LPARAM,
+    _id: usize,
+    _data: usize,
 ) -> LRESULT {
-    let previous = wrapped().get(&(hwnd.0 as isize)).copied().unwrap_or(0);
     if message == WM_MOUSEACTIVATE {
         return LRESULT(MA_NOACTIVATE as isize);
     }
     if message == WM_NCDESTROY {
-        wrapped().remove(&(hwnd.0 as isize));
+        // 파괴 전에 서브클래스를 떼고 다음 프로시저로 넘긴다.
+        let _ =
+            unsafe { RemoveWindowSubclass(hwnd, Some(overlay_subclass_proc), OVERLAY_SUBCLASS_ID) };
     }
-    // SAFETY: `previous`는 `GetWindowLongPtrW(GWLP_WNDPROC)`가 준 프로시저 주소이고, 0이면 `None`이다.
-    let previous: WNDPROC = unsafe { std::mem::transmute::<isize, WNDPROC>(previous) };
-    unsafe { CallWindowProcW(previous, hwnd, message, wparam, lparam) }
+    unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
 }
 
 /// 창 프로시저를 한 번만 감싼다.
 fn wrap(hwnd: HWND) -> windows::core::Result<()> {
-    let wrapper: unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT = overlay_proc;
-    let wrapper = wrapper as usize as isize;
-    let current = unsafe { GetWindowLongPtrW(hwnd, GWLP_WNDPROC) };
-    if current == 0 {
-        return Err(windows::core::Error::from_thread());
+    // SAFETY: 이 스레드가 만든 창이다(`adopt`는 창을 만든 스레드에서만 부른다).
+    if unsafe { SetWindowSubclass(hwnd, Some(overlay_subclass_proc), OVERLAY_SUBCLASS_ID, 0) }
+        .as_bool()
+    {
+        Ok(())
+    } else {
+        Err(windows::core::Error::new(E_FAIL, "SetWindowSubclass 실패"))
     }
-    let mut map = wrapped();
-    if current == wrapper || map.contains_key(&(hwnd.0 as isize)) {
-        // 이미 감쌌다. 자기 자신에게 이어 붙이지 않는다.
-        return Ok(());
-    }
-    // 바꾸기 전에 적어 둔다: 프로시저는 바로 다음 메시지에서 이 항목을 찾는다.
-    map.insert(hwnd.0 as isize, current);
-    drop(map);
-    if let Err(error) = set_long(hwnd, GWLP_WNDPROC, wrapper) {
-        wrapped().remove(&(hwnd.0 as isize));
-        return Err(error);
-    }
-    Ok(())
 }
 
 /// 창을 오버레이로 만든다: 테두리 없는 `WS_POPUP`, 비활성화, 그다음 모드, 마지막으로 DWM 테두리·모서리 없음.
@@ -372,6 +354,11 @@ pub fn show_settings_window(hwnd: Hwnd) -> windows::core::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DestroyWindow, SendMessageW, WINDOW_EX_STYLE,
+    };
+    use windows::core::w;
+
     use super::*;
 
     #[test]
@@ -391,6 +378,41 @@ mod tests {
             assert!(has_deferred());
             hide(hwnd);
             assert!(!has_deferred());
+        })
+        .join()
+        .unwrap();
+    }
+
+    #[test]
+    fn subclass_blocks_activation_and_reinstalls_cleanly() {
+        std::thread::spawn(|| {
+            for _ in 0..2 {
+                let h = unsafe {
+                    CreateWindowExW(
+                        WINDOW_EX_STYLE(0),
+                        w!("STATIC"),
+                        w!(""),
+                        WS_POPUP,
+                        0,
+                        0,
+                        10,
+                        10,
+                        None,
+                        None,
+                        None,
+                        None,
+                    )
+                }
+                .expect("숨은 테스트 창을 만들 수 있어야 한다");
+                let hwnd = Hwnd(h.0 as isize);
+                adopt(hwnd, WindowMode::Interactive).unwrap();
+                adopt(hwnd, WindowMode::Interactive).unwrap();
+                assert_eq!(
+                    unsafe { SendMessageW(h, WM_MOUSEACTIVATE, None, None) },
+                    LRESULT(MA_NOACTIVATE as isize),
+                );
+                unsafe { DestroyWindow(h) }.unwrap();
+            }
         })
         .join()
         .unwrap();
