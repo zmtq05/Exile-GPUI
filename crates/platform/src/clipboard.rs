@@ -122,10 +122,10 @@ fn matches_write_sequence(current: u32, ours: u32) -> bool {
 fn is_our_current_write() -> Result<bool, ClipboardError> {
     // 식별 표시는 재게시될 수 있으므로 번호가 달라지면 원문이나 식별 표시를 읽지 않는다.
     let current = sequence();
-    if !matches_write_sequence(current, OUR_SEQUENCE.load(Ordering::Relaxed)) {
+    if !matches_write_sequence(current, OUR_SEQUENCE.load(Ordering::Acquire)) {
         return Ok(false);
     }
-    let ours = OUR_WRITE.load(Ordering::Relaxed);
+    let ours = OUR_WRITE.load(Ordering::Acquire);
     if ours == 0 || !present(FORMATS[3]) {
         return Ok(false);
     }
@@ -255,8 +255,8 @@ fn set_private_text_inner(
     )? {
         return Ok(None);
     }
-    OUR_SEQUENCE.store(0, Ordering::Relaxed);
-    OUR_WRITE.store(write, Ordering::Relaxed);
+    OUR_SEQUENCE.store(0, Ordering::Release);
+    OUR_WRITE.store(write, Ordering::Release);
     // SAFETY: 쓰기부터 계속 열어 둔 클립보드에서 방금 게시한 메모리 핸들만 조회한다.
     let expected = unsafe { GetClipboardData(CF_UNICODETEXT.0.into()) }
         .map_err(|_| ClipboardError::PublishedWrite)?;
@@ -543,7 +543,7 @@ impl Clipboard {
         if seq == 0 {
             return Err(ClipboardError::PublishedWrite);
         }
-        OUR_SEQUENCE.store(seq, Ordering::Relaxed);
+        OUR_SEQUENCE.store(seq, Ordering::Release);
         Ok(seq)
     }
 }

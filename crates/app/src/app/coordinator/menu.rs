@@ -10,7 +10,7 @@ use exile_core::{
     item_text,
 };
 use exile_platform::{
-    clipboard, game,
+    game,
     hook::{EndedMode, HookEvent, HookHandle, MouseEvent, TreeWheel, tick_ms, wheel_epoch},
     instance::open_url,
     mouse_pos::cursor_physical,
@@ -533,6 +533,14 @@ impl Coordinator {
                     }
                     self.resolve_omni(cx, epoch)
                 }
+                MenuInput::Paste(PasteOutcome::WriteFailed { error }) => {
+                    self.windows.notices.push(UiNotice::new(
+                        "item-level",
+                        error,
+                        NoticeLevel::Error,
+                    ));
+                    continue;
+                }
                 MenuInput::Paste(PasteOutcome::Copied { id, text }) => {
                     let epoch = self.foreground_epoch.current();
                     if !self.attached.as_ref().is_some_and(Attached::in_foreground) {
@@ -580,7 +588,7 @@ impl Coordinator {
                     && self.model.read_with(cx, |m, _| m.debug.game_foreground)
                     && self.attached.as_ref().is_some_and(Attached::in_foreground) =>
                 {
-                    self.handle_item_picked(cx, index).await;
+                    self.handle_item_picked(cx, index);
                     continue;
                 }
                 MenuInput::Ui {
@@ -933,29 +941,13 @@ impl Coordinator {
         }
     }
 
-    async fn handle_item_picked(&mut self, cx: &mut AsyncApp, index: usize) {
+    fn handle_item_picked(&mut self, cx: &mut AsyncApp, index: usize) {
         let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());
         let mut popup = self.overlays.item_menu.take().expect("열린 아이템 메뉴");
         let link = popup.links.swap_remove(index);
         popup.close(cx, hook);
         match link.open(open_url) {
-            Ok(Some(level)) => {
-                // 저장 사본은 게시 중 오류 복구용이다. 성공한 쓰기는 복원하지 않는다.
-                let result = cx
-                    .background_executor()
-                    .spawn(async move {
-                        let (saved, saved_seq) = clipboard::Saved::capture_with_sequence()?;
-                        clipboard::set_private_text_if_sequence(&saved, &level, saved_seq)
-                    })
-                    .await;
-                if let Err(error) = result {
-                    self.windows.notices.push(UiNotice::new(
-                        "item-level",
-                        error.to_string(),
-                        NoticeLevel::Error,
-                    ));
-                }
-            }
+            Ok(Some(level)) => self.worker.write(level),
             Ok(None) => {}
             Err(error) => {
                 log::warn!("아이템 링크 열기 실패: {error}");

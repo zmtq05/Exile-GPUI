@@ -1,9 +1,9 @@
 //! 상주 작업자 하나가 요청을 제출 순서대로 끝까지 처리한다.
 //!
-//! 전경 상실은 세대와 진행 중인 요청의 취소 플래그를 함께 바꾼다.
-//! UI의 전경 알림은 늦거나 버려질 수 있으므로 클립보드에 쓰기 직전과 키 누름 직전마다 대상 게임
-//! 프로세스가 실제 전경인지 확인하고, 아니면 남은 키를 보내지 않고 취소한다. 대상이 없으면 실행하지 않는다.
-//! 이미 게시한 텍스트는 취소되어도 마지막 송신 뒤 120ms를 기다려 조건부 복원한다.
+//! 게임 복사·붙여넣기는 전경 상실 시 세대와 진행 중인 요청의 취소 플래그를 함께 바꾼다.
+//! UI의 전경 알림은 늦거나 버려질 수 있으므로 게임 붙여넣기의 게시 직전과 키 누름 직전마다
+//! 대상 게임 프로세스가 실제 전경인지 확인하고, 아니면 남은 키를 보내지 않고 취소한다.
+//! 게임 붙여넣기로 이미 게시한 텍스트는 취소되어도 마지막 송신 뒤 120ms를 기다려 조건부 복원한다.
 //! 게시 번호를 확인하지 못하면 키를 보내지 않고 대기한 뒤 복원을 건너뛴다.
 //! 텍스트 게시 전 실패는 platform이 같은 열기 구간에서 저장 내용을 되돌린 뒤 실패로 알린다.
 //! 복사는 읽기 구간에서 확인한 번호가 그대로일 때만 저장 내용을 복원한다.
@@ -36,16 +36,18 @@ pub enum PasteOutcome {
     Cancelled { id: u64 },
     Failed { id: u64, error: String },
     Copied { id: u64, text: Option<String> },
+    WriteFailed { error: String },
 }
 
 impl PasteOutcome {
-    pub(crate) fn id(&self) -> u64 {
+    pub(crate) fn id(&self) -> Option<u64> {
         match self {
             Self::Done { id, .. }
             | Self::ModifiersHeld { id }
             | Self::Cancelled { id }
             | Self::Failed { id, .. }
-            | Self::Copied { id, .. } => *id,
+            | Self::Copied { id, .. } => Some(*id),
+            Self::WriteFailed { .. } => None,
         }
     }
 }
@@ -197,6 +199,7 @@ struct State {
 enum Request {
     Paste(PasteRequest),
     Copy { id: u64, wait_ms: u32 },
+    Write { text: String },
 }
 
 struct Queued {
@@ -235,6 +238,16 @@ impl PasteWorker {
             let paste_steps = send::paste_steps(paste_delay_ms);
             let copy_steps = send::copy_steps();
             while let Ok(Message::Request(queued)) = requests.recv() {
+                if let Request::Write { text } = &queued.request {
+                    match perform_write(&mut backend, text) {
+                        Ok(()) => log::info!("클립보드 쓰기 outcome=Written"),
+                        Err(error) => {
+                            log::info!("클립보드 쓰기 outcome=WriteFailed");
+                            let _ = done.send_blocking(PasteOutcome::WriteFailed { error });
+                        }
+                    }
+                    continue;
+                }
                 // 등록과 전경 상실을 같은 잠금으로 직렬화하여 취소 신호 유실을 막는다.
                 let cancel = Arc::new(AtomicBool::new(false));
                 {
@@ -248,20 +261,25 @@ impl PasteWorker {
                     }
                     state.active = Some(Arc::clone(&cancel));
                 }
-                let mut outcome = match &queued.request {
-                    Request::Paste(request) => {
-                        perform(&mut backend, request, queued.target, &paste_steps, &cancel)
-                    }
-                    Request::Copy { id, wait_ms } => PasteOutcome::Copied {
-                        id: *id,
-                        text: perform_copy(
-                            &mut backend,
-                            queued.target,
-                            &copy_steps,
-                            *wait_ms,
-                            &cancel,
-                        ),
-                    },
+                let (mut outcome, label) = match &queued.request {
+                    Request::Paste(request) => (
+                        perform(&mut backend, request, queued.target, &paste_steps, &cancel),
+                        Some(&request.label),
+                    ),
+                    Request::Copy { id, wait_ms } => (
+                        PasteOutcome::Copied {
+                            id: *id,
+                            text: perform_copy(
+                                &mut backend,
+                                queued.target,
+                                &copy_steps,
+                                *wait_ms,
+                                &cancel,
+                            ),
+                        },
+                        None,
+                    ),
+                    Request::Write { .. } => unreachable!(),
                 };
                 {
                     let mut state = worker_shared.lock().expect("paste state poisoned");
@@ -269,8 +287,8 @@ impl PasteWorker {
                     if cancel.load(Ordering::SeqCst) {
                         if let PasteOutcome::Copied { text, .. } = &mut outcome {
                             *text = None;
-                        } else {
-                            outcome = PasteOutcome::Cancelled { id: outcome.id() };
+                        } else if let Some(id) = outcome.id() {
+                            outcome = PasteOutcome::Cancelled { id };
                         }
                     }
                     state.active = None;
@@ -281,12 +299,12 @@ impl PasteWorker {
                     PasteOutcome::Cancelled { .. } => "Cancelled",
                     PasteOutcome::Failed { .. } => "Failed",
                     PasteOutcome::Copied { .. } => "Copied",
+                    PasteOutcome::WriteFailed { .. } => "WriteFailed",
                 };
-                match &queued.request {
-                    Request::Paste(request) => {
-                        log::info!("붙여넣기 label={} outcome={kind}", request.label);
-                    }
-                    Request::Copy { .. } => log::info!("복사 outcome={kind}"),
+                if let Some(label) = label {
+                    log::info!("붙여넣기 label={label} outcome={kind}");
+                } else {
+                    log::info!("복사 outcome={kind}");
                 }
                 // 수신자가 닫혀도 대기 중인 요청의 처리와 복원은 계속한다.
                 let _ = done.send_blocking(outcome);
@@ -311,6 +329,13 @@ impl PasteWorker {
             id,
             wait_ms: copy_wait_ms,
         });
+    }
+
+    /// 게임 키 입력 없이 클립보드에 비공개 문자열을 쓴다. 다른 요청과 같은 순서로 처리한다.
+    /// 브라우저가 전경을 가져가도 써야 하므로 전경·세대·대상 검사를 하지 않는다.
+    /// 실패만 `PasteOutcome::WriteFailed`로 알린다.
+    pub fn write(&self, text: String) {
+        self.enqueue(Request::Write { text });
     }
 
     fn enqueue(&self, request: Request) {
@@ -347,7 +372,7 @@ impl PasteWorker {
         state.target = pid;
     }
 
-    /// 진행 중인 요청과 대기 요청을 취소하고 조건부 복원이 끝날 때까지 기다린다.
+    /// 게임 복사·붙여넣기를 취소하고, 조건부 복원과 대기 중인 문자열 쓰기가 끝날 때까지 기다린다.
     pub fn stop(self) {
         // Drop과 같은 종료 경로를 쓴다.
     }
@@ -467,6 +492,14 @@ fn perform_copy(
         log::warn!("복사 클립보드를 복원하지 못했습니다");
     }
     text
+}
+
+fn perform_write(backend: &mut impl PasteBackend, text: &str) -> Result<(), String> {
+    let (saved, saved_seq) = backend.save_with_sequence()?;
+    backend
+        .set_text(&saved, text, saved_seq)
+        .map(|_| ())
+        .map_err(|error| error.error)
 }
 
 pub struct PasteSelection {

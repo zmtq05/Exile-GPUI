@@ -398,3 +398,8 @@
 - 자동 검사: `cargo fmt --all --check` 통과, `cargo clippy --workspace --all-targets -- -D warnings` 통과, `cargo test -p exile-app` 512 통과·0 실패. 옛 필드 참조 `rg` 0건.
 - 에이전트 대조(reviewer 1회): 권고 1건 반영 — 보정 화면의 사용자 취소 분기도 `Calibration::cancel`을 쓴다.
 - [미검증] 게임 점검 ⑤(임시 창 클릭 시 전경 유지), 보정 화면 열기·취소, 게임 종료·재연결 시 임시 창 정리.
+
+### C단계: 아이템 링크 클립보드 쓰기를 붙여넣기 작업자로 일원화
+- 자동 검사: `cargo fmt --all --check` 통과, `cargo clippy --workspace --all-targets -- -D warnings` 통과, `cargo test -p exile-app` 514 통과·0 실패(새 시험 `write_publishes_without_keys_even_when_backgrounded`, `write_failure_reports_write_failed` 포함). `rg -n "clipboard::" crates/app/src --glob '!paste.rs' --glob '!slots.rs'` 0건.
+- 에이전트 대조(reviewer 1회): 권고 1건. 설정 창 입력칸의 `Ctrl+C`·`Ctrl+X`(`ui/text_input.rs`)는 GPUI 클립보드로 직접 쓴다. 사용자가 설정 창에 포커스를 둔 상태의 일반 편집 복사이므로 이 단계의 예외로 두고 옮기지 않았다. 게임 키 입력과 얽힌 클립보드 쓰기(복사·붙여넣기·아이템 링크 레벨)는 모두 `PasteWorker` 한 스레드에서 처리한다.
+- [미검증] 게임 점검 ④(아이템 링크 메뉴의 레벨 항목 선택 후 브라우저 열림과 클립보드 레벨 문자열).

@@ -35,7 +35,7 @@ struct Fake {
     calls: Arc<Mutex<Vec<Call>>>,
     modifiers: bool,
     save_error: bool,
-    set_error: bool,
+    set_error: Option<&'static str>,
     post_publish_error: bool,
     set_blocked: Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>,
     send_ok: bool,
@@ -67,7 +67,7 @@ impl Fake {
             calls: Arc::default(),
             modifiers: true,
             save_error: false,
-            set_error: false,
+            set_error: None,
             send_ok: true,
             restored: Ok(true),
             blocked: None,
@@ -135,9 +135,12 @@ impl PasteBackend for Fake {
             return Ok(None);
         }
         self.record(Call::Set(text.into()));
-        if self.set_error || self.post_publish_error {
+        if let Some(error) = self
+            .set_error
+            .or(self.post_publish_error.then_some("set failed"))
+        {
             Err(SetTextError {
-                error: "set failed".into(),
+                error: error.into(),
                 published: self.post_publish_error,
             })
         } else {
@@ -304,6 +307,41 @@ fn receive(rx: &async_channel::Receiver<PasteOutcome>) -> PasteOutcome {
             }
         }
     }
+}
+
+#[test]
+fn write_publishes_without_keys_even_when_backgrounded() {
+    let fake = Fake::new();
+    fake.game_foreground.store(false, Ordering::SeqCst);
+    let calls = fake.calls.clone();
+    let (worker, rx) = start(fake);
+    worker.set_target(None);
+    worker.set_foreground(false);
+    worker.write("레벨 12".into());
+    worker.stop();
+
+    assert_eq!(
+        *calls.lock().unwrap(),
+        [Call::Save, Call::Set("레벨 12".into())]
+    );
+    assert_eq!(rx.try_recv(), Err(async_channel::TryRecvError::Closed));
+}
+
+#[test]
+fn write_failure_reports_write_failed() {
+    let mut fake = Fake::new();
+    fake.set_error = Some("쓰기 실패");
+    let (worker, rx) = start(fake);
+    worker.write("레벨 12".into());
+    worker.stop();
+
+    assert_eq!(
+        receive(&rx),
+        PasteOutcome::WriteFailed {
+            error: "쓰기 실패".into(),
+        }
+    );
+    assert_eq!(rx.try_recv(), Err(async_channel::TryRecvError::Closed));
 }
 
 // 대기값, 단계 순서, 복원 누락을 검출한다.
@@ -939,7 +977,7 @@ fn modifiers_held_aborts_without_touching_clipboard() {
 #[test]
 fn set_text_failure_skips_send() {
     let mut fake = Fake::new();
-    fake.set_error = true;
+    fake.set_error = Some("set failed");
     let calls = fake.calls.clone();
     let (worker, rx) = start(fake);
     worker.submit(request(1, "x"));
