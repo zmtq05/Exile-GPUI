@@ -267,6 +267,8 @@ git diff tools/datapack/converted/
 
 `tools/datapack/converted/`는 영어 경로 변경을 보는 참고 자료이며 앱과 데이터 팩은 읽지 않는다. diff를 보고 필요한 변경을 `guide/`의 한국어 문장에 손으로 반영하고, 기존 단계 `Id`는 바꾸지 않는다. Exile-UI 힌트 옮기기는 사람이 하는 별도 작업이며 현재 한국어화에 포함하지 않았다.
 
+게임 안 점검용 팩은 저장소 루트에서 PowerShell로 `.\tools\datapack\refresh-pack.ps1`을 실행하면 된다. 실행 중인 앱(`exile-gpui`)은 시작할 때와 설치 직전에 강제로 종료한다. 최신 패치 하나를 정해 팩을 만들고 검사한 뒤, 기존 팩을 백업하고 사용자 폴더의 `datapack\`을 통째로 교체한다. `-Patch <번호>`로 패치를 고정하거나 `-NoInstall`로 생성·검사만 할 수 있다. `-SkipWiki`는 Wiki 수집을 건너뛰며, 그 패치의 상인 자료가 미리 준비된 경우에만 판매 안내가 들어간다. 설치 위치는 기본적으로 `EXILE_GPUI_HOME` 또는 `%APPDATA%\Exile-GPUI` 아래이며, `-Home D:\exile-test`로 바꿨다면 앱도 `EXILE_GPUI_HOME`을 같은 폴더로 지정해 켠다. 실행 파일 옆 `datapack\`이나 `[paths] datapack_dir`가 있으면 그쪽이 우선한다.
+
 형식 3 데이터 팩은 `tables`에서 `game/items.json`을 만들고 `pack`에서 `meta.json`의 파일 목록과 해시에 넣는다. 같은 패치의 그림과 글꼴도 추출해 넣는다. 전체 팩은 **`tables` → `assets` → `wiki` → `tree` → `pack`** 순서로 만든다. `wiki`는 `tables`가 만든 게임 표를 쓴다. `tree`는 GGG 태그 목록에서 빌드 패치의 리그 이하를 높은 순으로 골라, `tools/datapack/build.toml`의 `tree_leagues`개 리그의 최신 트리를 팩에 넣고, 그다음 `tree_legacy_leagues`개 리그는 트리를 넣지 않고 최신 트리와 비교한 `tree/changes.json`만 넣는다. 앱은 트리 자료를 네트워크에서 받지 않으며, 지난 리그 PoB는 최신 트리 위에 그리고 바뀐 노드를 표시한다(설계 §2.7, §9.2). 빌드 패치가 오래되면 트리도 그 리그 기준으로 골라지므로 `--patch <패치>`를 지정할 때는 다른 단계와 같은 번호를 준다.
 같은 패치의 `assets`·`tree`·`pack`은 동시에 실행하지 않는다. 한 명령이 staging의 `.assets-pack.lock`을 소유하면 다른 명령은 출력을 건드리지 않고 실패한다. 비정상 종료 후 잠금이 남으면 관련 명령이 모두 종료됐는지 확인한 뒤에만 그 잠금 파일을 지운다. `.assets-incomplete`는 지우지 말고 `assets`를 성공시킨다. 구형 staging에는 `items.json`이나 `gems.json`의 `color`가 없을 수 있으므로 형식 3을 만들 때는 표 추출과 `tables`부터 갱신한다.
 
