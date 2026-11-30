@@ -4,7 +4,7 @@
 *   **Status:** 계속 갱신하는 기준 설계. Phase별 구현·판정 상태는 [진행 순서](#진행-순서) 표에 적는다.
 *   **Date:** 2026-11-07
 *   **기준 문서:** [concepts_brief.md](../../concepts_brief.md) (용어, 설계 원칙 1~4, 결정 D1~D25, 성공 기준 1~8, 위험 R1~R11). 이 문서의 "설계 원칙 N"은 브리프의 "설계 원칙" 절을 가리킨다. 검토 이력은 [concepts_brief.history.md](../../concepts_brief.history.md). 조사 보고서 인용(`research/…`)은 저장소 루트의 [research/](../../research/) 폴더를 가리킨다.
-*   **UI 개편 반영:** [UI 개편 설계](2026-11-20-ui-redesign.md)(Phase 4와 5 사이의 별도 단계)가 바꾼 결정과 파일 항목을 이 문서에 반영했다(2026-11-21). 개편 설계의 "기존 설계에서 바뀌는 것"(§6)을 점검표로 삼았고, 바뀌기 전의 서술이 필요한 곳은 "Phase 4 당시" 표기로 남겼다. 구현 확인과 소유자 게임 판정은 구분하며 게임 판정은 모두 [미검증]이다.
+*   **UI 개편 반영:** [UI 개편 설계](2026-11-20-ui-redesign.md)(Phase 4와 5 사이의 별도 단계)가 바꾼 결정과 파일 항목을 이 문서에 반영했다(2026-11-21). 개편 설계의 "기존 설계에서 바뀌는 것"(§6)을 점검표로 삼았고, 바뀌기 전의 서술이 필요한 곳은 "Phase 4 당시" 표기로 남겼다. 구현 확인과 소유자 게임 판정은 구분한다. Phase 2B·3의 필수 점검과 Phase 5의 G6 점검은 2026-12-01에 통과했고, UI 개편 소유자 점검 등 남은 게임 점검은 [미검증]이다.
 
 인용 표기는 브리프의 "인용 규칙"을 따른다. 접두사 없는 `파일:줄`은 Exile-UI(커밋 `67d1a36`)의 동작 근거다. `el:`는 웹 기반 캠페인 가이드 `HeartofPhos/exile-leveling`이고, `copilot:`는 Rust와 Tauri로 만든 PoE1 캠페인 오버레이 `andrewli8/poe-campaign-copilot`이다. `oracle:`, `el:`, `copilot:`의 저장소와 고정 커밋은 브리프의 "인용 규칙" 표를 따르며 `zed:`의 저장소도 같은 표를 따른다. `zed:` 인용은 브리프 표의 당시 커밋이 아니라 현재 GPUI 고정 커밋(§10.4, `05c93905`)을 기준으로 한다. `oracle:…`은 `oracle:crates/poe2-oracle/src`를 줄인 표기다. 그 밖의 저장소(Path of Building, pasteofexile)는 인용하는 곳에 저장소 이름과 커밋을 함께 적는다. 직접 확인하지 않은 주장은 `[미검증]`으로 표시한다.
 
@@ -220,7 +220,7 @@ Q11·Q12·Q15에서 현재 계획이 허용되지 않거나 허용 여부를 확
 | 보정 | 대상을 먼저 고르고(`필요` 표시) 멈춘 화면을 검정 55% 막으로 덮어(선택 영역 제외) 원본에서 잘라 저장하며, 맥락(캡처 방식·HDR·크기·배율)마다 따로 저장한다(`calibration.json` 형식 2). 이 흐름은 바뀔 가능성이 높다. | 소유자, 2026-11-20 |
 | 디버그 패널 | 네 묶음 두 열 표, 제목·스크롤 없음, 최근 입력 20줄, 키 이름과 로컬 시각. 마지막 키 입력 시각과 재연결 횟수는 보이지 않는다. 순수 함수 `debug_sections`가 줄을 만든다. | 소유자, 2026-11-20 |
 | 창 여닫기 단축키 | `[hotkeys]`의 `toggle_guide`, `toggle_guide_select`, `toggle_settings`, `toggle_debug`. 기본값은 빈 문자열(끔)이며 소유자가 나중에 정한다. 기본 대응표의 공통 항목이라 게임 전경에서 누르면 게임에 넘기지 않고 토글한다. 활성 설정 창은 자체 키 처리로 같은 키에 닫힌다. 가이드 닫힘은 저장하지 않는다. | 소유자, 2026-11-20. 이름과 세부는 빌더 결정 |
-| Phase 5 계획 관문 유예 | UI 개편 소유자 게임 점검, 소유자 게임과 같은 패치의 완성 데이터 팩, 새 UI로 하는 Phase 2B 필수 6단계·Phase 3 필수 4단계 점검을 마치기 전에 Phase 5 계획을 쓰고 착수한다. 이 점검들은 실행 전까지 [미검증]이며 판정과 결과 문서는 점검 뒤 작성한다. 앞 단계의 판정을 대신하지 않는다. | 소유자 결정, 2026-11-25 |
+| Phase 5 계획 관문 유예 | UI 개편 소유자 게임 점검, 소유자 게임과 같은 패치의 완성 데이터 팩, 새 UI로 하는 Phase 2B 필수 6단계·Phase 3 필수 4단계 점검을 마치기 전에 Phase 5 계획을 쓰고 착수하기로 했다. 이 유예는 앞 단계의 판정을 대신하지 않는다. Phase 2B·3 필수 점검은 2026-12-01에 통과했다([Phase 2 결과](../phase2-results.md#판정), [Phase 3 결과](../phase3-results.md#판정)). UI 개편 소유자 점검과 소유자 게임과 같은 패치의 완성 데이터 팩은 [미검증]이다. | 소유자 결정, 2026-11-25 |
 | 젬 링크 여는 조건(Phase 5) | Exile-UI처럼 젬 위에서 omni를 `omni_long_press_ms`(기본 200ms) 이상 누르고 있을 때만 젬 링크 안내를 연다. 이때 마을 길게의 구매 붙여넣기는 하지 않는다. 짧게 누르면 Phase 5에서는 화면 분기로 갔으나 Phase 6부터는 [아이템 링크 메뉴](2026-11-26-phase6-context-menu.md#71-omni-분기)로 간다. 젬 링크 안내는 omni를 놓아도 유지하고 다음 omni·전경 상실에 닫는다(64번). | 소유자, 2026-11-26. Phase 6 변경은 아이템 링크 메뉴 설계 |
 
 **브리프와 다르게 정한 것(소유자 확정, 2026-11-07)**
@@ -902,7 +902,7 @@ stateDiagram-v2
 *   휠 넘기기 모드에서는 휠을 검색 문자열 변경에 쓴다. 같은 휠 입력이 게임에도 들어가지 않도록 `WH_MOUSE_LL`에서 막는다. 그래서 이 모드에서도 마우스 훅을 건다(C7).
 *   트리 도식을 닫는 `Esc`와 게임 패시브 트리 키는 게임에도 그대로 넘긴다. 둘 다 게임 트리 창도 닫는 키이므로, 도식과 게임 창이 함께 닫힌다.
 *   휠 넘기기 모드의 `Esc`는 막는다. 이 키를 게임에 전달하면 상인 창이 닫힌다. 원본이 이 경우 `Esc`를 게임에 넘기는지는 `[미검증]`이다(`modules/GUI.ahk:1326`의 안내 문구만 확인).
-*   훅은 종료 키·전경 상실·휠 모드의 클릭과 무입력 마감을 처리해 UI 응답 없이 기본 대응표로 돌아간다. 트리 도식(Phase 5)은 시간 제한과 주기 재감지를 두지 않으며, 막아 둔 마우스 버튼이 모두 떼어진 뒤 마우스 훅을 뗀다. Tree 모드에 진입할 때 마우스 훅 설치가 실패하면 훅이 그 모드를 끝내고 `HookEvent::ModeEnded(Mode::Tree)`를 보낸다.
+*   훅은 종료 키·전경 상실·휠 모드의 클릭과 무입력 마감을 처리해 UI 응답 없이 기본 대응표로 돌아간다. 트리 도식(Phase 5)은 시간 제한과 주기 재감지를 두지 않으며, 막아 둔 마우스 버튼이 모두 떼어진 뒤 마우스 훅을 뗀다. Tree 모드에 진입할 때 마우스 훅 설치가 실패하면 훅이 그 모드를 끝내고 `HookEvent::ModeEnded(EndedMode::Tree)`를 보낸다.
 *   감지 뒤 자료를 읽는 동안 기본 모드로 통과한 `Esc`·게임 트리 키도 모드의 갱신 번호를 바꿔 첫 표시를 취소한다. 범용 목록이 한 항목을 바로 붙여넣을 때도 도식을 먼저 닫는다. 전경 조정 작업은 실제 훅 모드가 Tree가 아니면 남은 도식 창을 닫는다.
 *   트리 도식의 1~4는 누르고 있는 동안만 다른 화면을 보이는 키라서, 짧게/길게 판정 없이 누름과 뗌을 그대로 UI로 보낸다. `Q`와 `E`는 누를 때마다 이전·다음 트리 스펙으로 바꾼다(슬롯의 `tree_stage`, 범위 끝에서 멈춤). 원본과 같다(`modules/hotkeys.ahk:481-483`). `W` 전체 보기는 `6afe59e`에서 제거했다.
 *   **권한**: 시작할 때 게임 프로세스의 `TokenElevation`을 확인한다(poe2-oracle `platform/elevation.rs`). 게임만 관리자 권한이면 "훅과 키 보내기가 막힙니다" 알림을 띄운다(R2).
@@ -965,7 +965,7 @@ Search-Strings와 상인 정규식은 Ctrl+F → Delete → Ctrl+V 순서로 보
 *   **캡처 인터페이스**: `platform::capture`는 게임 클라이언트 영역의 물리 픽셀 사각형을 BGRA8 이미지로 돌려준다. P0-3의 네 방식 비교 뒤 WGC를 채택해 그 방식만 남겼다(소유자, 2026-11-11, Q10).
 *   **비교(`core::detect`)**: 저장한 사각형을 사방 8픽셀 넓히고 클라이언트 영역과 겹치는 범위에서 기준 이미지를 밀어 가며 비교한다. 모든 픽셀의 B·G·R 채널 차이가 `tolerance`(기본 15, `modules/screen-checks.ahk:55`) 이하이면 일치로 본다. 알파는 무시한다. 처음 일치한 창을 쓴다. v1은 이 픽셀 비교 하나만 쓰며 상관도·불일치 비율 판정을 추가하지 않는다. 움직이는 내용이 섞이면 고정 영역으로 다시 보정한다.
 *   **검사 순서**: 트리 창(Phase 5) → `search_strings.toml`의 목록 순서(`universal` 제외). 원본도 처음 일치한 목록을 연다(`modules/omni-key.ahk:207-243`).
-*   **기준 영역 고르기**: 같은 종류의 창이 여럿이면(상인마다 이름이 다른 상인 창) 이름이 아니라 그 종류의 창에 공통인 고정 영역을 고른다. 그래야 한 목록이 그 종류 전체에 맞는다. P0-3의 상인 창 측정은 끝났으며, 같은 영역이 다른 상인에게도 일치하는지는 후속 점검으로 남았다 [미검증].
+*   **기준 영역 고르기**: 같은 종류의 창이 여럿이면(상인마다 이름이 다른 상인 창) 이름이 아니라 그 종류의 창에 공통인 고정 영역을 고른다. 그래야 한 목록이 그 종류 전체에 맞는다. P0-3의 상인 창 측정은 끝났으며, 같은 영역이 다른 상인에게도 일치하는지는 후속 점검으로 남았다. 2026-12-01 Phase 2B 필수 점검에서 같은 보정으로 다른 상인의 `구입` 창을 감지해 통과했다([Phase 2 결과](../phase2-results.md)).
 *   **보정 메타데이터**(`state\calibration.json`, 형식 2): 이미지마다 캡처 방식, HDR 상태, 클라이언트 크기(물리 픽셀), 배율, 보정 시각을 적는다. 같은 대상도 이 맥락마다 따로 저장해, 맥락 조합마다 한 번만 보정하고 돌아가면 예전 보정을 쓴다. 같은 대상·같은 맥락으로 저장하면 그 항목만 바꾸고, 조회와 `필요` 판정은 지금 맥락과 같은 보정을 찾는다. 지금 맥락과 같은 보정이 없으면 무효로 표시하고 "다시 보정 필요"를 보인다(R3). 오래된 맥락의 보정을 지우는 화면은 만들지 않았다. HDR 상태는 DXGI 출력의 색 공간으로 판단한다.
 *   **보정 화면("이 영역 캡처")**: 검색 목록의 `화면 보정`이나 트레이 메뉴로 들어가 **보정 대상을 먼저 고른다**(`필요` 표시, 59번). 게임 클라이언트 전체를 찍어 멈춘 화면을 상호작용 창에 띄우고 검정 55% 막으로 덮되 고른 영역은 원래 밝기로 두며 십자 커서를 쓴다. 사용자가 왼쪽 버튼으로 끌어 사각형을 그리고 조작 창의 `저장`을 누르면 PNG와 사각형을 저장한다. 저장하는 PNG는 막이 아니라 멈춘 원본에서 자른다. 대상은 `search_strings.toml`의 목록 `id`(`universal` 제외)와 패시브 트리 창의 예약 `id = passive_tree`다. 이 ID는 검색 목록 이름으로 쓸 수 없다. 두 종류 모두 같은 보정 자료를 저장하므로 글자 입력이 필요 없다.
 *   **좌표**: 게임 관련 좌표는 모두 물리 픽셀이다. GPUI 논리 픽셀로 바꾸는 함수는 `core::geometry` 한 곳에만 두고, 배율 값은 `platform`이 `GetDpiForWindow`로 준다(R3).
@@ -1359,9 +1359,9 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
 | 6(v1 이후, 통합 설정) | [Phase 6 설계 §7](2026-11-26-phase6-settings.md#7-결정-사항)의 설정 검사·저장, 프로세스 대기, `입력`·`고급`과 재시작 | [Phase 6 설계 §9 검증](2026-11-26-phase6-settings.md#9-검증). [Phase 6: 통합 설정 점검표](../ingame-checklist.md#phase-6-통합-설정)에 자동 검사와 소유자 게임 점검을 따로 기록한다. 소유자 점검은 [미검증]이다. |
 | 6(v1 이후, 아이템 링크 메뉴) | [아이템 링크 메뉴 설계 §7](2026-11-26-phase6-context-menu.md#7-결정-사항)의 아이템 해석·데이터 팩·omni 분기·메뉴 창 | [설계 §9 검증](2026-11-26-phase6-context-menu.md#9-검증). [Phase 6: 아이템 링크 메뉴 점검표](../ingame-checklist.md#phase-6-아이템-링크-메뉴)에 자동 검사와 소유자 게임 점검을 따로 기록한다. 소유자 점검은 [미검증]이다. |
 
-**판정 구분.** 2026-11-17에는 소유자가 Phase 2B·3 게임 판정을 유예하고 Phase 4에 착수하도록 승인했다. 소유자 결정(2026-11-20)으로 Phase 2B는 [필수 6단계](../ingame-checklist.md#필수-점검-phase-2b), Phase 3은 [필수 4단계](../ingame-checklist.md#필수-점검-phase-3)만 통과하면 판정할 수 있으며 소유자가 Phase 5 계획 전에 실행한다. 선택 점검이 [미검증]이어도 판정을 막지 않는다. 게임 점검은 실행 전까지 [미검증]이며 `docs/phase2-results.md`·`docs/phase3-results.md`는 점검 뒤 작성한다. 1~10막 전체 용어·말투(G5)는 별도 소유자 확인 대기이며 2B 저장 화면 픽스처(계획 Task 5)는 게임 점검이 아니므로 유예를 유지한다.
+**판정 구분.** 2026-11-17에는 소유자가 Phase 2B·3 게임 판정을 유예하고 Phase 4에 착수하도록 승인했다. 소유자 결정(2026-11-20)에 따라 Phase 2B는 [필수 6단계](../ingame-checklist.md#필수-점검-phase-2b), Phase 3은 [필수 4단계](../ingame-checklist.md#필수-점검-phase-3)로 판정했으며, 2026-12-01에 모두 통과했다([Phase 2 결과](../phase2-results.md#판정), [Phase 3 결과](../phase3-results.md#판정)). 선택 점검과 1~10막 전체 용어·말투(G5)는 [미검증]이며, 선택 점검은 판정을 막지 않는다. 2B 저장 화면 픽스처(계획 Task 5)는 게임 점검이 아니므로 유예를 유지한다. 소유자 결정(2026-12-01)으로 남은 게임 점검은 [남은 소유자 게임 점검](../owner-checks-todo.md)의 치명적 항목만 진행하고 나머지는 [미검증]으로 둔다.
 
-**UI 개편 관문.** Phase 5 계획 전에 소유자가 [UI 개편 점검](../ingame-checklist.md#ui-개편-소유자-점검)과 Phase 2B 필수 6단계·Phase 3 필수 4단계를 새 UI로 점검한다. 자동 검사 결과, 에이전트가 파일·소스로 대조한 것, PoE 없이 한 Win32 실측, 소유자 게임 보고는 서로 다른 증거이며 하나로 다른 하나를 대신하지 않는다. 기존 Phase 1~4의 판정과 소유자 보고 기록은 바꾸지 않는다. 소유자 결정(2026-11-25)으로 이 관문을 유예하고 Phase 5 계획을 먼저 쓴다(§0 "Phase 5 계획 관문 유예"). 유예한 점검은 [미검증]으로 남는다.
+**UI 개편 관문.** 원래는 Phase 5 계획 전에 소유자가 [UI 개편 점검](../ingame-checklist.md#ui-개편-소유자-점검)과 Phase 2B 필수 6단계·Phase 3 필수 4단계를 새 UI로 점검하기로 했다. 자동 검사 결과, 에이전트가 파일·소스로 대조한 것, PoE 없이 한 Win32 실측, 소유자 게임 보고는 서로 다른 증거이며 하나로 다른 하나를 대신하지 않는다. 기존 Phase 1~4의 판정과 소유자 보고 기록은 바꾸지 않는다. 소유자 결정(2026-11-25)으로 이 관문을 유예하고 Phase 5 계획을 먼저 쓰기로 했다(§0 "Phase 5 계획 관문 유예"). Phase 2B·3 필수 점검은 2026-12-01에 통과했다([Phase 2 결과](../phase2-results.md#판정), [Phase 3 결과](../phase3-results.md#판정)). UI 개편 소유자 점검은 [미검증]이다.
 
 [Phase 4 결과](../phase4-results.md)는 구현의 승인 계약 반영, 자동 검사(각 명령의 종료 코드와 실패), 소유자 게임 판정을 구분한다. 자동 검사에서 알려진 HDR 단독 실패가 나와도 숨기거나 ignore로 바꾸지 않는다. 소유자가 [Phase 4 필수 점검](../ingame-checklist.md#필수-점검) 7단계만 게임 판정 범위로 정했고 이 범위에서 통과했다(소유자 보고, 2026-11-20). 자동 시험·정적 확인·합성 자료·G9 파일 대조는 실제 게임 전경·성능·한국어 검색 결과의 증거가 아니다. `acquire/expected.json`과 `oracle-notes.txt`의 기대값 대조는 Exile-UI 로직·자료와 일치해 소유자가 승인했으며 상인 NPC는 미대조다(소유자, 2026-11-20).
 
@@ -1549,7 +1549,7 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
 
 ##### 28. `crates/core/src/item_text.rs` (Create, Phase 5)
 
-*   **구현(Phase 5)**: `parse(clip: &str, pack: &DataPack) -> Option<ItemText>`, `ItemText { class: ItemClassId, rarity: String, name: String, gem: Option<GemId> }`. 라벨은 `ClientStrings`의 한국어 값 + `": "`이다(§7.4).
+*   **현재 구현**: `parse(clip: &str, pack: &DataPack) -> Result<ItemText, NotParsed>`, `ItemText { class: ItemClassId, rarity: Option<Rarity>, name: String, gem: Option<GemId>, base: Option<String>, unidentified: Option<bool>, item_level: Option<u32>, sockets: u8, map_reward: Option<String>, unique_modifier: bool }`. 종류·희귀도 머리줄은 `ClientStrings`의 한국어 값 + `": "`으로 찾는다(§7.4).
 *   **왜**: D19(한국어 아이템 파서는 v1 범위)와 젬 링크 안내.
 
 ##### 29. `crates/core/src/pob/mod.rs`, `decode.rs`, `xml.rs`, `gems.rs`, `link.rs` (Create, Phase 4)
@@ -1566,7 +1566,7 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
     *   **구현(UI 개편 추가)**: `acquire.rs`의 `plan`은 후보를 모으기 전에 `pob.class`에 해당하는 `STARTER_GEMS`와 공통 `EXCLUDED_SUPPORT_GEMS`를 `GemId`로 거른다(§3.5, D21 예외). 제외 젬은 `BuildPlan`에 들어가지 않으며 보상 offer 배정에도 참여하지 않는다.
     *   **구현(Phase 5)**: `tree/data.rs`: `TreeData::from_json(bytes: &[u8]) -> Result<TreeData, TreeDataError>`, `TreeData::load(path: &Path) -> Result<TreeData, TreeDataError>`, `is_cluster(id: u32, data: &TreeData) -> bool`.
     *   **구현(Phase 5)**: `tree/version.rs`: `resolve(tree_version: &str, pack: &DataPack) -> Result<TreeRef, TreeVersionError>`(§9.2).
-    *   **구현(Phase 5)**: `tree/sets.rs`: `diff(prev: Option<&TreeSpec>, cur: &TreeSpec, data: &TreeData) -> TreeDiff`, `ascendancy_views(specs: &[&TreeSpec], data: &TreeData) -> [Option<TreeDiff>; 4]`, `lab(spec: &TreeSpec, data: &TreeData) -> u32`(§9.3).
+    *   **구현(Phase 5)**: `tree/sets.rs`: `diff(prev: Option<&TreeSpec>, cur: &TreeSpec, data: &TreeData) -> TreeDiff`, `ascendancy_views<'a>(specs: impl IntoIterator<Item = &'a TreeSpec>, data: &TreeData) -> [Option<TreeDiff>; 4]`, `lab(spec: &TreeSpec, data: &TreeData) -> u32`(§9.3).
     *   **구현(Phase 5)**: `tree/layout.rs`: `position(node: &Node, data: &TreeData, orbits: &Orbits) -> Option<NodePosition>`, `edge_geometry(start: &NodePosition, end: &NodePosition) -> EdgeGeometry`, `bounds(points: impl IntoIterator<Item = (f32, f32)>) -> Option<Bounds>`, `fit(bounds: Bounds, width: f32, height: f32, margin: f32) -> Fit`(§9.4).
         *   그룹 좌표 `(gx, gy)`, 궤도 `o`, 궤도 안 번호 `i`, 그 궤도의 칸 수 `n`일 때 각도 θ는 `n = 16`이면 16칸 표, `n = 40`이면 40칸 표, 그 밖이면 `360·i/n`도(위쪽에서 시계 방향)다. 위치는 `(gx + r·sin θ, gy − r·cos θ)`이고 `r`은 `data.json`의 `constants.orbitRadii`에서 읽는다.
     *   **구현(Phase 5)**: `tree/stage.rs`: `pair(tree_stage: u32, selection: &[bool]) -> Option<StagePair>`, `step(tree_stage: u32, selection: &[bool], forward: bool) -> Option<u32>`(§9.3).
@@ -1652,7 +1652,7 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
     *   `wheel.rs`의 `WheelGate`는 휠 전송 간격과 10초 무입력을 판정한다. 팝업 위 휠과 클릭의 예외는 §6.4를 따른다.
     *   마감 타이머: `Dispatcher::next_deadline`의 가장 이른 기한에 스레드 타이머(`SetTimer`, 창 없음)를 건다. 지난 기한은 즉시 처리하고 `WM_TIMER`에서도 `on_deadline(GetTickCount())`를 부른다. 마감 처리의 현재 시각인 `GetTickCount`는 `KBDLLHOOKSTRUCT.time`과 같은 시계다.
     *   `tick_ms() -> u32`(`GetTickCount`): 훅과 UI의 진행 함수가 같은 시계를 쓴다.
-*   **구현(Phase 5)**: `HookEvent::Action { action: Action, at: u32 }`, `HookEvent::ModeEnded(Mode)`, `HookHandle::set_mode(&self, mode: Mode)`. `Dispatcher::on_key(&mut self, ev: KeyEvent, game_foreground: bool, mode: Mode, profile: OmniProfile) -> Option<Verdict>`는 기본 모드의 `ShortLong` omni 누름에 `ActionPhase::Pending`을 내고, Tree 모드의 전직 숫자를 획득함 숫자보다 먼저 처리한다(§6.4, §7.1).
+*   **구현(Phase 5)**: `HookEvent::Action { action: Action, at: u32 }`, `HookEvent::ModeEnded(EndedMode)`, `HookHandle::set_mode(&self, mode: Mode) -> u64`(이 전환의 모드 토큰). `Dispatcher::on_key(&mut self, ev: KeyEvent, game_foreground: bool, mode: Mode, profile: OmniProfile) -> Option<Verdict>`는 기본 모드의 `ShortLong` omni 누름에 `ActionPhase::Pending`을 내고, Tree 모드의 전직 숫자를 획득함 숫자보다 먼저 처리한다(§6.4, §7.1).
 *   **왜**: R2 설계 규칙과 성공 기준 2. 판정과 막기를 한 스레드에 두어, 막은 키의 뗌이 판정에서 빠지지 않는다(§6.1, §6.2).
 
 ##### 39. `crates/platform/src/file_id.rs`, `log_reader.rs` (Create)
