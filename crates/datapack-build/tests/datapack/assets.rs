@@ -7,6 +7,7 @@ use image::RgbaImage;
 use serde_json::{Value, json};
 
 const PATCH: &str = "3.29.3.4";
+const SOURCE_PATCH: &str = "3.29.3.3";
 const FONT: &str = "fonts/spoqahansansneo-regular-poe.ttf";
 const FAMILY: &str = "Spoqa Han Sans Neo";
 const CLEAR: [u8; 4] = [248, 4, 16, 0];
@@ -52,16 +53,17 @@ impl Build {
         fs::write(self.raw().join("icons/manifest.json"), manifest.to_string()).unwrap();
     }
 
-    fn run(&self, command: &str) -> Output {
+    fn run(&self, args: &[&str]) -> Output {
         Command::new(env!("CARGO_BIN_EXE_datapack-build"))
             .current_dir(&self.0)
-            .args(["--patch", PATCH, command])
+            .args(["--patch", PATCH])
+            .args(args)
             .output()
             .unwrap()
     }
 
     fn stage(&self) {
-        let output = self.run("assets");
+        let output = self.run(&["assets"]);
         assert!(
             output.status.success(),
             "{}",
@@ -76,7 +78,7 @@ impl Build {
     }
 
     fn assert_rejected(&self, input: &str) {
-        let output = self.run("assets");
+        let output = self.run(&["assets"]);
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert_eq!(output.status.code(), Some(1), "{stderr}");
         assert!(stderr.contains(input), "{stderr}");
@@ -363,12 +365,63 @@ fn invalid_crop_is_an_error() {
 }
 
 #[test]
-fn manifest_must_match_patch_and_include_required_icons() {
+fn stages_assets_from_an_earlier_patch_under_the_pack_patch() {
     let build = Build::new();
-    let mut other_patch = manifest();
-    other_patch["patch"] = json!("other-patch");
-    build.write_manifest(&other_patch);
-    build.assert_rejected("other-patch");
+    let mut earlier_manifest = manifest();
+    earlier_manifest["patch"] = json!(SOURCE_PATCH);
+    build.write_manifest(&earlier_manifest);
+    let source = build.raw().with_file_name(SOURCE_PATCH);
+    fs::rename(build.raw(), &source).unwrap();
+
+    let output = build.run(&["assets", "--from", SOURCE_PATCH]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(build.png("quest").dimensions(), (4, 8));
+    assert_eq!(
+        fs::read(build.staging().join(FONT)).unwrap(),
+        fs::read(source.join(FONT)).unwrap()
+    );
+    assert_eq!(
+        fs::read_to_string(build.staging().join("build-cache/assets_patch.txt")).unwrap(),
+        SOURCE_PATCH
+    );
+    assert!(!build.staging().with_file_name(SOURCE_PATCH).exists());
+}
+
+#[test]
+fn manifest_must_match_the_source_patch_not_the_pack_patch() {
+    let build = Build::new();
+    fs::rename(build.raw(), build.raw().with_file_name(SOURCE_PATCH)).unwrap();
+
+    let output = build.run(&["assets", "--from", SOURCE_PATCH]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains(&format!(
+            "아이콘 manifest 패치 {PATCH} != 원본 패치 {SOURCE_PATCH}"
+        )),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn source_patch_must_be_a_patch_number() {
+    let build = Build::new();
+    for source in ["../escape", "latest"] {
+        let output = build.run(&["assets", "--from", source]);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{stderr}");
+        assert!(stderr.contains("잘못된 에셋 원본 패치 번호"), "{stderr}");
+    }
+    assert!(!build.staging().exists());
+}
+
+#[test]
+fn manifest_must_include_required_icons() {
+    let build = Build::new();
     let mut missing_icon = manifest();
     missing_icon["icons"].as_array_mut().unwrap().remove(0);
     build.write_manifest(&missing_icon);
@@ -397,7 +450,7 @@ fn legacy_staged_gems_cannot_be_published_without_colors() {
     let old = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../core/tests/fixtures/datapack-mini/game/gems.json");
     fs::copy(old, build.staging().join("game/gems.json")).unwrap();
-    let output = build.run("pack");
+    let output = build.run(&["pack"]);
     assert!(String::from_utf8_lossy(&output.stderr).contains("color"));
     build.assert_pack_failure(output, None);
 }
@@ -416,14 +469,14 @@ fn competing_asset_or_pack_command_cannot_touch_owned_staging() {
     owner.try_lock().unwrap();
     fs::remove_file(build.raw().join(FONT)).unwrap();
     for command in ["assets", "pack"] {
-        let output = build.run(command);
+        let output = build.run(&[command]);
         assert!(!output.status.success());
         assert!(String::from_utf8_lossy(&output.stderr).contains(".assets-pack.lock"));
         assert!(published.with_added_extension("zip").is_file());
     }
     drop(owner);
     build.assert_rejected("spoqahansansneo-regular-poe.ttf");
-    build.assert_pack_failure(build.run("pack"), Some(&published));
+    build.assert_pack_failure(build.run(&["pack"]), Some(&published));
 }
 
 #[test]
@@ -453,7 +506,7 @@ fn wiki_cannot_touch_owned_staging() {
     let owner = fs::File::create_new(staging.join(".assets-pack.lock")).unwrap();
     owner.try_lock().unwrap();
 
-    let output = build.run("wiki");
+    let output = build.run(&["wiki"]);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(1), "{stderr}");
     assert!(stderr.contains(".assets-pack.lock"), "{stderr}");
@@ -469,7 +522,7 @@ fn a_failed_asset_rebuild_cannot_publish_stale_or_partial_assets() {
 
     fs::remove_file(build.raw().join(FONT)).unwrap();
     build.assert_rejected("spoqahansansneo-regular-poe.ttf");
-    build.assert_pack_failure(build.run("pack"), Some(&published));
+    build.assert_pack_failure(build.run(&["pack"]), Some(&published));
 
     fs::write(build.raw().join(FONT), ttf(FAMILY)).unwrap();
     assert_eq!(build.stage_and_pack(), published);
@@ -486,7 +539,7 @@ fn a_failed_asset_rebuild_cannot_publish_stale_or_partial_assets() {
     direction["width"] = json!(41);
     build.write_manifest(&bad_crop);
     build.assert_rejected("direction");
-    build.assert_pack_failure(build.run("pack"), Some(&published));
+    build.assert_pack_failure(build.run(&["pack"]), Some(&published));
 }
 
 #[cfg(windows)]
@@ -510,8 +563,8 @@ fn read_only_staged_font_cannot_bypass_a_failed_asset_rebuild() {
         .share_mode(0x1 | 0x2) // FILE_SHARE_READ | FILE_SHARE_WRITE, without FILE_SHARE_DELETE.
         .open(&staged_font)
         .unwrap();
-    let assets = build.run("assets");
-    let pack = build.run("pack");
+    let assets = build.run(&["assets"]);
+    let pack = build.run(&["pack"]);
     drop(deny_delete);
     fs::set_permissions(&staged_font, original_permissions).unwrap();
 

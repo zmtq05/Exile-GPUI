@@ -1,4 +1,4 @@
-//! 같은 패치의 DDS 시트와 TTF를 팩 staging용 에셋으로 가공한다.
+//! 원본 패치의 DDS 시트와 TTF를 팩 staging용 에셋으로 가공한다.
 
 use std::collections::BTreeSet;
 use std::fs::{self, File};
@@ -28,6 +28,7 @@ const DIRECTION_STEPS: std::ops::Range<i32> = 0..8;
 const FONT_PATH: &str = "fonts/spoqahansansneo-regular-poe.ttf";
 const FONT_FAMILY: &str = "Spoqa Han Sans Neo";
 pub(crate) const INCOMPLETE_FILE: &str = ".assets-incomplete";
+pub(crate) const SOURCE_PATCH_FILE: &str = "build-cache/assets_patch.txt";
 
 #[derive(Deserialize)]
 struct Manifest {
@@ -62,8 +63,8 @@ fn direction_path(step: i32) -> String {
     format!("icons/dir_{step}.png")
 }
 
-/// `raw/<patch>`의 manifest, DDS, TTF로 `pack-staging/<patch>`의 에셋을 만든다.
-pub fn run(build_dir: &Path, cfg: &BuildConfig) -> anyhow::Result<()> {
+/// `raw/<원본 패치>`의 manifest, DDS, TTF로 `pack-staging/<팩 패치>`의 에셋을 만든다.
+pub fn run(build_dir: &Path, cfg: &BuildConfig, source_patch: &str) -> anyhow::Result<()> {
     let staging = build_dir.join("pack-staging").join(&cfg.patch);
     let staged_font = staging.join(FONT_PATH);
     let _lock = crate::staging::Lock::acquire(&staging)?;
@@ -79,7 +80,7 @@ pub fn run(build_dir: &Path, cfg: &BuildConfig) -> anyhow::Result<()> {
         }
     }
 
-    let raw = build_dir.join("raw").join(&cfg.patch);
+    let raw = build_dir.join("raw").join(source_patch);
     let icons_dir = raw.join("icons");
     let manifest_path = icons_dir.join("manifest.json");
     let mut manifest: Manifest = serde_json::from_reader(BufReader::new(
@@ -88,10 +89,9 @@ pub fn run(build_dir: &Path, cfg: &BuildConfig) -> anyhow::Result<()> {
     ))
     .with_context(|| format!("{} JSON 오류", manifest_path.display()))?;
     ensure!(
-        manifest.patch == cfg.patch,
-        "아이콘 manifest 패치 {} != {}",
-        manifest.patch,
-        cfg.patch
+        manifest.patch == source_patch,
+        "아이콘 manifest 패치 {} != 원본 패치 {source_patch}",
+        manifest.patch
     );
     validate_icons(&manifest.icons)?;
     let font_path = raw.join(FONT_PATH);
@@ -132,6 +132,10 @@ pub fn run(build_dir: &Path, cfg: &BuildConfig) -> anyhow::Result<()> {
         let _ = fs::remove_file(&pending_font);
     }
     result.with_context(|| format!("{} 확정 실패", staged_font.display()))?;
+    let source_patch_file = staging.join(SOURCE_PATCH_FILE);
+    fs::create_dir_all(source_patch_file.parent().unwrap())?;
+    fs::write(&source_patch_file, source_patch)
+        .with_context(|| format!("{} 쓰기 실패", source_patch_file.display()))?;
     fs::remove_file(&incomplete).with_context(|| format!("{} 제거 실패", incomplete.display()))
 }
 

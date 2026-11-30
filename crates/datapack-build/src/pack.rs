@@ -163,7 +163,7 @@ fn require_gem_colors(path: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn copy_assets(staging: &Path, output: &Path) -> anyhow::Result<()> {
+fn copy_assets(staging: &Path, output: &Path) -> anyhow::Result<String> {
     let incomplete = staging.join(assets::INCOMPLETE_FILE);
     match fs::symlink_metadata(&incomplete) {
         Ok(_) => bail!("staging 에셋 생성 미완료: {}", incomplete.display()),
@@ -172,6 +172,19 @@ fn copy_assets(staging: &Path, output: &Path) -> anyhow::Result<()> {
             return Err(error).with_context(|| format!("{} 확인 실패", incomplete.display()));
         }
     }
+    let source_patch_file = staging.join(assets::SOURCE_PATCH_FILE);
+    let source_patch = fs::read_to_string(&source_patch_file).with_context(|| {
+        format!(
+            "staging 에셋 원본 패치를 읽을 수 없습니다: {}. `datapack-build assets`를 다시 실행하세요",
+            source_patch_file.display()
+        )
+    })?;
+    PatchVersion::parse(&source_patch).with_context(|| {
+        format!(
+            "{}: 잘못된 패치 번호 {source_patch:?}",
+            source_patch_file.display()
+        )
+    })?;
     fs::create_dir(output.join("icons"))?;
     fs::create_dir(output.join("fonts"))?;
     for relative in assets::staged_files() {
@@ -186,7 +199,7 @@ fn copy_assets(staging: &Path, output: &Path) -> anyhow::Result<()> {
         fs::copy(&source, output.join(relative))
             .with_context(|| format!("staging 에셋 복사 실패: {}", source.display()))?;
     }
-    Ok(())
+    Ok(source_patch)
 }
 
 fn vendor_file_present(path: &Path) -> anyhow::Result<bool> {
@@ -346,7 +359,7 @@ fn build(
     let staging = build_dir.join("pack-staging").join(&cfg.patch);
     copy_staged_dir(&staging, output, "game")?;
     require_gem_colors(&output.join("game/gems.json"))?;
-    copy_assets(&staging, output)?;
+    let assets_patch = copy_assets(&staging, output)?;
     let (tree_tags, legacy_tags) = copy_tree(&staging, output, cfg, patch_league)?;
     let wiki_fetched_at = copy_vendor(&staging, output)?;
     fs::create_dir_all(output.join("guide"))?;
@@ -361,7 +374,7 @@ fn build(
     fs::write(
         output.join("NOTICE-GGG.txt"),
         format!(
-            "Path of Exile의 이름, 문구, 패시브 트리 데이터는 Grinding Gear Games의 권리다. 이 파일들은 게임 데이터에서 추출했다.\n아이콘과 글꼴 또한 아래와 같은 패치의 게임 데이터에서 추출했다.\n추출 도구: {}\n패치: {}\n트리 태그: {}\n지난 리그 비교 태그: {legacy_tags}\n패시브 트리 자료: https://github.com/grindinggear/skilltree-export (태그별 data.json 원본 바이트)\n궤도 각도 출처: GGG skilltree-export 3.29.1 README (16칸), Path of Building PassiveTree.lua (3dbca44, MIT, 40칸)\n",
+            "Path of Exile의 이름, 문구, 패시브 트리 데이터는 Grinding Gear Games의 권리다. 이 파일들은 게임 데이터에서 추출했다.\n아이콘과 글꼴 또한 게임 데이터에서 추출했다.\n추출 도구: {}\n패치: {}\n아이콘·글꼴 추출 패치: {assets_patch}\n트리 태그: {}\n지난 리그 비교 태그: {legacy_tags}\n패시브 트리 자료: https://github.com/grindinggear/skilltree-export (태그별 data.json 원본 바이트)\n궤도 각도 출처: GGG skilltree-export 3.29.1 README (16칸), Path of Building PassiveTree.lua (3dbca44, MIT, 40칸)\n",
             extract.tool,
             cfg.patch,
             if tree_tags.is_empty() {

@@ -9,10 +9,14 @@
     Wiki 수집을 생략합니다. 해당 패치에 이미 준비된 상인 자료가 있으면 사용합니다.
 .PARAMETER NoInstall
     데이터 팩을 만들고 검사만 합니다. 설치 폴더를 변경하지 않습니다.
+.PARAMETER AssetsFrom
+    아이콘·글꼴을 이 패치의 build\raw\<패치>\에서 재사용합니다. 지정하면 그림·글꼴 추출(npm assets)을 건너뜁니다.
 .EXAMPLE
     .\tools\datapack\refresh-pack.ps1
 .EXAMPLE
     .\tools\datapack\refresh-pack.ps1 -Home D:\exile-test -SkipWiki
+.EXAMPLE
+    .\tools\datapack\refresh-pack.ps1 -AssetsFrom 3.29.3.4
 #>
 [CmdletBinding()]
 param(
@@ -20,6 +24,7 @@ param(
     [Alias('Home')]
     [string]$InstallHome,
     [switch]$SkipWiki,
+    [string]$AssetsFrom,
     [switch]$NoInstall
 )
 
@@ -77,6 +82,9 @@ $Patch = $Patch.Trim()
 if ($Patch -notmatch '^3(\.\d+)+$') {
     throw "잘못된 패치 번호: '$Patch'"
 }
+if ($AssetsFrom -and $AssetsFrom -notmatch '^3(\.\d+)+$') {
+    throw "잘못된 에셋 원본 패치 번호: '$AssetsFrom'"
+}
 $installLabel = '설치 안 함 (-NoInstall)'
 if ($installDir) {
     $installLabel = $installDir
@@ -95,6 +103,10 @@ try {
         Invoke-Step '추출 도구 의존성 설치' 'npm.cmd' @('ci', '--prefix', 'tools/extract')
     }
     foreach ($step in 'tables', 'assets') {
+        if ($step -eq 'assets' -and $AssetsFrom) {
+            Write-Host "==> 게임 자료 추출: assets 생략 ($AssetsFrom 에셋 재사용)"
+            continue
+        }
         Invoke-Step "게임 자료 추출: $step" 'npm.cmd' @('run', '--prefix', 'tools/extract', $step, '--', '--patch', $Patch)
     }
 
@@ -105,7 +117,11 @@ try {
             Write-Host '==> wiki 생략 (-SkipWiki)'
             continue
         }
-        Invoke-Step "팩 자료 준비: $step" $builder @('--patch', $Patch, $step)
+        $stepArgs = @('--patch', $Patch, $step)
+        if ($step -eq 'assets' -and $AssetsFrom) {
+            $stepArgs += @('--from', $AssetsFrom)
+        }
+        Invoke-Step "팩 자료 준비: $step" $builder $stepArgs
     }
     $packPath = Invoke-Step '팩 생성: pack' $builder @('--patch', $Patch, 'pack') | ForEach-Object {
         Write-Host $_

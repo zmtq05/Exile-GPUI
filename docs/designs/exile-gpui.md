@@ -340,7 +340,7 @@ flowchart LR
 8.  `cargo run -p datapack-build -- --patch <패치> pack`으로 검사한 뒤 포장한다.
 9.  `cargo run -p datapack-build -- check --pack dist/exile-gpui-data-<리그>-<내용ID>`와 같은 경로의 `replay`를 실행해 배포 폴더를 판정한다.
 
-**UI 개편 이후 에셋.** 2번 뒤에 `npm run --prefix tools/extract assets -- --patch <패치>`(같은 패치의 그림·글꼴 추출, 선택은 `tools/datapack/icons.toml`)를, 4번 뒤에 `cargo run -p datapack-build -- --patch <패치> assets`를 더 실행한다. 전체 팩(형식 3) 순서는 `tables` → `assets` → `wiki` → `tree` → `pack`이다. `assets`가 실패하면 staging에 `.assets-incomplete` 표지가 남아 `pack`이 거절한다. 게임 패치 CDN은 지난 패치의 그림 번들을 내려 주지 않을 수 있다(3.29.3.5에서 404를 확인했다).
+**UI 개편 이후 에셋.** 2번 뒤에 `npm run --prefix tools/extract assets -- --patch <패치>`(같은 패치의 그림·글꼴 추출, 선택은 `tools/datapack/icons.toml`)를, 4번 뒤에 `cargo run -p datapack-build -- --patch <패치> assets`를 더 실행한다. 전체 팩(형식 3) 순서는 `tables` → `assets` → `wiki` → `tree` → `pack`이다. `assets`가 실패하면 staging에 `.assets-incomplete` 표지가 남아 `pack`이 거절한다. 그림 번들을 CDN에서 받을 수 없을 때(3.29.3.5에서 404를 확인했다)는 이전에 추출해 보관한 `build/raw/<이전패치>/icons/`와 `build/raw/<이전패치>/fonts/`를 `cargo run -p datapack-build -- --patch <새패치> assets --from <이전패치>`로 재사용할 수 있다. `pack`은 `NOTICE-GGG.txt`에 아이콘·글꼴 추출 패치를 별도로 적는다.
 
 #### 2.2 추출할 표
 
@@ -411,7 +411,7 @@ datapack/
 *   `wiki_fetched_at`은 vendor 자료가 있으면 vendor JSON의 `fetched_at`과 같고 없으면 `null`이다. `files`에는 vendor 두 파일과 `game/regex_ko.json`(있을 때)도 들어간다.
 *   `format_version`이 실행 파일이 아는 것보다 새로우면 데이터 팩을 읽지 않고 알린다. 상태 JSON과 같은 규칙이다(§4).
 *   **형식 3(아이템 링크 메뉴).** `game/items.json`을 필수로 읽고, 포장할 때 `meta.json`의 `files`에도 목록과 해시를 넣는다. 형식 2도 읽되 아이템 표는 비운다. 형식 2 팩에는 희귀도 값·미확인 라벨도 없어 판정할 수 없는 조건의 메뉴 항목은 숨으므로 아이템 링크 메뉴는 거의 항상 빈다([아이템 링크 메뉴 설계](2026-11-26-phase6-context-menu.md) §7.3). 기존 형식 1 읽기도 유지된다. 가이드 형식은 별개이며 2만 읽는다(§3.1).
-*   **형식 2부터의 에셋(UI 개편).** 배포 팩에는 `icons/`의 종류별 PNG 10개와 `dir_0.png`~`dir_7.png`, `fonts/spoqahansansneo-regular-poe.ttf`가 필요하다. 방향 PNG는 빌드 도구가 45도씩 미리 돌린 것이며, 변환 가이드의 방향 글자는 별도로 렌더링한다(§3.6). 처치 그림은 임시이고, 에셋은 같은 패치에서 뽑는다.
+*   **형식 2부터의 에셋(UI 개편).** 배포 팩에는 `icons/`의 종류별 PNG 10개와 `dir_0.png`~`dir_7.png`, `fonts/spoqahansansneo-regular-poe.ttf`가 필요하다. 방향 PNG는 빌드 도구가 45도씩 미리 돌린 것이며, 변환 가이드의 방향 글자는 별도로 렌더링한다(§3.6). 처치 그림은 임시다. 에셋은 기본적으로 팩과 같은 패치에서 뽑되, `assets --from <이전패치>`로 이전 추출분을 쓸 수 있다(§2.1).
 
 **`game/names.json` 스키마**
 

@@ -30,7 +30,11 @@ enum Command {
     /// 추출한 표를 조인해 `game/*.json`과 `build-cache/area_bosses.json`을 만든다.
     Tables,
     /// 추출한 DDS 시트와 글꼴로 `icons/*.png`와 `fonts/*.ttf`를 만든다.
-    Assets,
+    Assets {
+        /// 에셋 원본을 읽을 `build/raw/<패치>`의 패치 번호. 없으면 `--patch`와 같다.
+        #[arg(long)]
+        from: Option<String>,
+    },
     /// Wiki Cargo를 순차 수집해 상인 판매 자료와 P0-5 보고서를 만든다.
     Wiki,
     /// GGG 패시브 트리와 궤도 각도 자료를 staging에 넣는다.
@@ -113,7 +117,14 @@ fn run(cli: Cli) -> anyhow::Result<()> {
                     println!("{report}");
                     println!("출력: {}", out_dir.display());
                 }
-                Command::Assets => assets::run(&cli.build_dir, &cfg)?,
+                Command::Assets { from } => {
+                    if let Some(source) = &from {
+                        exile_core::patch::PatchVersion::parse(source).map_err(|e| {
+                            anyhow::anyhow!("잘못된 에셋 원본 패치 번호 {source:?}: {e}")
+                        })?;
+                    }
+                    assets::run(&cli.build_dir, &cfg, from.as_deref().unwrap_or(&cfg.patch))?;
+                }
                 Command::Wiki => {
                     let report = wiki::run(&cli.build_dir, &cli.repo, &cfg)?;
                     println!(

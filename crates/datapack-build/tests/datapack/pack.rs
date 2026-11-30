@@ -40,6 +40,8 @@ const ICON_NAMES: [&str; 18] = [
     "dir_7",
 ];
 const FONT_PATH: &str = "fonts/spoqahansansneo-regular-poe.ttf";
+const ASSETS_PATCH_PATH: &str = "build-cache/assets_patch.txt";
+const ASSETS_PATCH: &str = "3.29.3.3";
 const VENDOR_JSON: &str = r#"{
   "source": "https://www.poewiki.net/w/api.php",
   "license": "CC BY-NC-SA 3.0",
@@ -107,6 +109,7 @@ impl Repo {
         let staging = root.join("build/pack-staging/3.29.3.4");
         fs::create_dir_all(staging.join("icons")).unwrap();
         fs::create_dir_all(staging.join("fonts")).unwrap();
+        fs::write(staging.join(ASSETS_PATCH_PATH), ASSETS_PATCH).unwrap();
         for (i, name) in ICON_NAMES.iter().enumerate() {
             image::RgbaImage::from_pixel(1, 1, image::Rgba([i as u8, 20, 30, 255]))
                 .save(staging.join(format!("icons/{name}.png")))
@@ -464,6 +467,18 @@ fn all_staged_assets_reach_pack_zip_and_meta() {
     }
     assert!(!folder.join("icons/source.dds").exists());
     assert!(!data.meta.files.contains_key("icons/source.dds"));
+    assert!(!folder.join(ASSETS_PATCH_PATH).exists());
+    assert!(!data.meta.files.contains_key(ASSETS_PATCH_PATH));
+    assert!(
+        archive
+            .by_name(&format!("datapack/{ASSETS_PATCH_PATH}"))
+            .is_err()
+    );
+    let notice = fs::read_to_string(folder.join("NOTICE-GGG.txt")).unwrap();
+    let pack_patch_line = format!("패치: {}", data.meta.patch);
+    let assets_patch_line = format!("아이콘·글꼴 추출 패치: {ASSETS_PATCH}");
+    assert!(notice.lines().any(|line| line == pack_patch_line));
+    assert!(notice.lines().any(|line| line == assets_patch_line));
 }
 
 #[test]
@@ -482,6 +497,18 @@ fn missing_staged_asset_cannot_publish_pack() {
         repo.assert_only_pack(&published);
         fs::write(path, bytes).unwrap();
     }
+}
+
+#[test]
+fn missing_asset_source_patch_cannot_publish_pack() {
+    let repo = Repo::new();
+    fs::remove_file(repo.staging().join(ASSETS_PATCH_PATH)).unwrap();
+    let error = format!("{:#}", repo.run().unwrap_err());
+    assert!(
+        error.contains("`datapack-build assets`를 다시 실행하세요"),
+        "{error}"
+    );
+    repo.assert_unpublished();
 }
 
 #[test]
