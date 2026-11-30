@@ -22,7 +22,7 @@ id = "a7"
   id = "a7.2_7_1.1c529d"
   target_area = "2_7_1" # 부서진 다리 / The Broken Bridge
   when = { league_start = true }
-  text = "{@quest_item}은갑 목걸이"
+  text = "{@quest_item:은갑 목걸이}"
   sub = ["길 따라 · 부서진 {@waypoint}"]
 
   [[section.step]]
@@ -35,7 +35,7 @@ id = "a7"
   [[section.step]]
   id = "a7.2_7_2.b3ea2a"
   target_area = "2_7_2" # 갈림길 / The Crossroads
-  text = "{@waypoint}거점"
+  text = "{@waypoint}활성화"
 
   [[section.step]]
   id = "a7.2_7_2.28b9cb"
@@ -71,7 +71,7 @@ id = "a7"
   [[section.step]]
   id = "a7.2_7_4.e5da8d"
   target_area = "2_7_4" # 지하실 / The Crypt
-  text = "{@quest_item}말리가로의 지도"
+  text = "{@quest_item:말리가로의 지도}"
 
   [[section.step]]
   id = "a7.2_7_4.eff5dc"
@@ -100,12 +100,12 @@ id = "a7"
   [[section.step]]
   id = "a7.2_7_5_1.b3ea2a"
   target_area = "2_7_5_1" # 죄악의 방 1층 / The Chamber of Sins Level 1
-  text = "{@waypoint}거점"
+  text = "{@waypoint}활성화"
 
   [[section.step]]
   id = "a7.2_7_5_1.4bd5fb"
   target_area = "2_7_5_1" # 죄악의 방 1층 / The Chamber of Sins Level 1
-  text = "{@quest_item}지도 장치"
+  text = "{@quest_item:지도 장치}"
 
   [[section.step]]
   id = "a7.2_7_5_1.b56eb5"
@@ -116,7 +116,7 @@ id = "a7"
   [[section.step]]
   id = "a7.2_7_5_map.e541ac"
   target_area = "2_7_5_map" # 말리가로의 지성소 / Maligaro's Sanctum
-  text = "➞ 말리가로의 작업장, {@kill}{monster}, {@quest_item}검은 독액"
+  text = "➞ 말리가로의 작업장, {@kill}{monster}, {@quest_item:검은 독액}"
   refs = { monster = "monster:Metadata/Monsters/Maligaro/Maligaro2" }
   sub = ["외곽 · 대각선 모서리 다리"]
 
@@ -150,7 +150,7 @@ id = "a7"
   [[section.step]]
   id = "a7.2_7_5_1.d0996d"
   target_area = "2_7_5_1" # 죄악의 방 1층 / The Chamber of Sins Level 1
-  text = "{@quest}{quest}, {@quest_item}흑요석 열쇠"
+  text = "{@quest}{quest}, {@quest_item:흑요석 열쇠}"
   refs = { quest = "quest:a7q3" }
   quest = "a7q3"
 
@@ -202,7 +202,7 @@ id = "a7"
   [[section.step]]
   id = "a7.2_7_8.b3ea2a"
   target_area = "2_7_8" # 북쪽 숲 / The Northern Forest
-  text = "{@waypoint}거점"
+  text = "{@waypoint}활성화"
 
   [[section.step]]
   id = "a7.2_7_8.54f7da"
@@ -218,7 +218,7 @@ id = "a7"
   [[section.step]]
   id = "a7.2_7_10.bd614d"
   target_area = "2_7_10" # 둑길 / The Causeway
-  text = "{@quest_item}키샤라의 별"
+  text = "{@quest_item:키샤라의 별}"
 
   [[section.step]]
   id = "a7.2_7_10.a69e84"
@@ -229,7 +229,7 @@ id = "a7"
   [[section.step]]
   id = "a7.2_7_11.1230ca"
   target_area = "2_7_11" # 바알 도시 / The Vaal City
-  text = "{@waypoint}거점"
+  text = "{@waypoint}활성화"
 
   [[section.step]]
   id = "a7.2_7_11.0b16c9"
@@ -246,7 +246,7 @@ id = "a7"
   [[section.step]]
   id = "a7.2_7_9.2076fc"
   target_area = "2_7_9" # 공포의 잡목림 / The Dread Thicket
-  text = "{@quest_item}반딧불이 7"
+  text = "{@quest_item:반딧불이} 7"
 
   [[section.step]]
   id = "a7.2_7_9.59fda4"

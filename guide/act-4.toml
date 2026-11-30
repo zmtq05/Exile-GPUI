@@ -27,7 +27,7 @@ id = "a4"
   [[section.step]]
   id = "a4.1_4_2.1e8df7"
   target_area = "1_4_2" # 말라붙은 호수 / The Dried Lake
-  text = "{@kill}{monster}, {@quest_item}데쉬렛의 깃발"
+  text = "{@kill}{monster}, {@quest_item:데쉬렛의 깃발}"
   refs = { monster = "monster:Metadata/Monsters/Voll/VollBoss" }
 
   [[section.step]]
@@ -44,7 +44,7 @@ id = "a4"
   [[section.step]]
   id = "a4.1_4_town.e37adf"
   target_area = "1_4_town" # 하이게이트 / Highgate
-  text = "{@quest_item}데쉬렛 봉인"
+  text = "{@quest_item:데쉬렛 봉인}"
 
   [[section.step]]
   id = "a4.1_4_town.9baae3"
@@ -74,7 +74,7 @@ id = "a4"
   [[section.step]]
   id = "a4.1_4_3_2.d6626d"
   target_area = "1_4_3_2" # 광산 2층 / The Mines Level 2
-  text = "{@quest_item}데쉬렛 해방"
+  text = "{@quest_item:데쉬렛} 해방"
 
   [[section.step]]
   id = "a4.1_4_3_2.f68b03"
@@ -109,7 +109,7 @@ id = "a4"
   [[section.step]]
   id = "a4.1_3_town.d673d1"
   target_area = "1_3_town" # 사안 야영지 / The Sarn Encampment
-  text = "{@area_move}➞ {area}, {@waypoint}거점"
+  text = "{@area_move}➞ {area}, {@waypoint}활성화"
   refs = { area = "area:Labyrinth_Airlock" }
 
   [[section.step]]
@@ -172,7 +172,7 @@ id = "a4"
   [[section.step]]
   id = "a4.1_4_4_3.6a25c0"
   target_area = "1_4_4_3" # 카옴의 요새 / Kaom's Stronghold
-  text = "➞ 왕의 칼데라, {@kill}{monster}, {@quest_item}광분의 눈"
+  text = "➞ 왕의 칼데라, {@kill}{monster}, {@quest_item:광분의 눈}"
   refs = { monster = "monster:Metadata/Monsters/Kaom/KaomBoss" }
 
   [[section.step]]
@@ -190,7 +190,7 @@ id = "a4"
   [[section.step]]
   id = "a4.1_4_5_2.aedf1e"
   target_area = "1_4_5_2" # 대 투기장 / The Grand Arena
-  text = "➞ 칼날의 경기장, {@kill}{monster}, {@quest_item}갈망의 눈"
+  text = "➞ 칼날의 경기장, {@kill}{monster}, {@quest_item:갈망의 눈}"
   refs = { monster = "monster:Metadata/Monsters/Daresso/DaressoBoss" }
   sub = ["↙ 후 ← 유지"]
 
@@ -248,19 +248,19 @@ id = "a4"
   [[section.step]]
   id = "a4.1_4_6_3.f63aec"
   target_area = "1_4_6_3" # 수확소 / The Harvest
-  text = "{@kill}{monster}, {@quest_item}허파"
+  text = "{@kill}{monster}, {@quest_item:허파}"
   refs = { monster = "monster:Metadata/Monsters/Doedre/Doedre" }
 
   [[section.step]]
   id = "a4.1_4_6_3.95ba05"
   target_area = "1_4_6_3" # 수확소 / The Harvest
-  text = "{@kill}{monster}, {@quest_item}심장"
+  text = "{@kill}{monster}, {@quest_item:심장}"
   refs = { monster = "monster:Metadata/Monsters/Maligaro/Maligaro" }
 
   [[section.step]]
   id = "a4.1_4_6_3.5d5505"
   target_area = "1_4_6_3" # 수확소 / The Harvest
-  text = "{@kill}{monster}, {@quest_item}창자"
+  text = "{@kill}{monster}, {@quest_item:창자}"
   refs = { monster = "monster:Metadata/Monsters/Shavronne/Shavronne" }
 
   [[section.step]]
@@ -303,4 +303,4 @@ id = "a4"
   [[section.step]]
   id = "a4.1_4_7.6dea78"
   target_area = "1_4_7" # 오르막길 / The Ascent
-  text = "{@quest_item}공명기 · 오리아스 포탈"
+  text = "{@quest_item:공명기 · 오리아스 포탈}"

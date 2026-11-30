@@ -27,7 +27,7 @@ id = "a9"
   [[section.step]]
   id = "a9.2_9_3.249160"
   target_area = "2_9_3" # 바스티리 사막 / The Vastiri Desert
-  text = "{@waypoint}거점"
+  text = "{@waypoint}활성화"
   sub = ["→"]
 
   [[section.step]]
@@ -38,7 +38,7 @@ id = "a9"
   [[section.step]]
   id = "a9.2_9_3.0c92d3"
   target_area = "2_9_3" # 바스티리 사막 / The Vastiri Desert
-  text = "{@quest_item}태풍의 칼"
+  text = "{@quest_item:태풍의 칼}"
 
   [[section.step]]
   id = "a9.2_9_3.ca8f45"
@@ -50,7 +50,7 @@ id = "a9"
   [[section.step]]
   id = "a9.2_9_5.cd4164"
   target_area = "2_9_5" # 구릉 / The Foothills
-  text = "{@waypoint}거점"
+  text = "{@waypoint}활성화"
   sub = ["↗ 절벽 · ↖"]
 
   [[section.step]]
@@ -62,7 +62,7 @@ id = "a9"
   [[section.step]]
   id = "a9.2_9_6.e80146"
   target_area = "2_9_6" # 끓어오르는 호수 / The Boiling Lake
-  text = "{@kill}{monster}, {@quest_item}바실리스크의 독"
+  text = "{@kill}{monster}, {@quest_item:바실리스크의 독}"
   refs = { monster = "monster:Metadata/Monsters/GemMonster/IguanaBossPhoenix" }
   sub = ["↗ 석화 병사"]
 
@@ -92,7 +92,7 @@ id = "a9"
   [[section.step]]
   id = "a9.2_9_town.dea126"
   target_area = "2_9_town" # 하이게이트 / Highgate
-  text = "{@quest}{quest}, {@quest_item}병에 담긴 태풍"
+  text = "{@quest}{quest}, {@quest_item:병에 담긴 태풍}"
   refs = { quest = "quest:a9q5" }
   quest = "a9q5"
 
@@ -162,7 +162,7 @@ id = "a9"
   [[section.step]]
   id = "a9.2_9_8.e6bd93"
   target_area = "2_9_8" # 채석장 / The Quarry
-  text = "{@waypoint}거점"
+  text = "{@waypoint}활성화"
   sub = ["↖"]
 
   [[section.step]]
@@ -173,7 +173,7 @@ id = "a9"
   [[section.step]]
   id = "a9.2_9_8.689287"
   target_area = "2_9_8" # 채석장 / The Quarry
-  text = "➞ 바람의 성소, {@kill}{monster}, {@quest_item}세케마의 깃털"
+  text = "➞ 바람의 성소, {@kill}{monster}, {@quest_item:세케마의 깃털}"
   refs = { monster = "monster:Metadata/Monsters/Garukhan/Garukhan" }
   sub = ["↗ / ↙"]
 
@@ -212,7 +212,7 @@ id = "a9"
   [[section.step]]
   id = "a9.2_9_9.f0699f"
   target_area = "2_9_9" # 제련소 / The Refinery
-  text = "{@kill}{monster}, {@quest_item}트라탄 화약"
+  text = "{@kill}{monster}, {@quest_item:트라탄 화약}"
   refs = { monster = "monster:Metadata/Monsters/GeneralAdus/GeneralAdus" }
   sub = ["↗ 선로 따라"]
 

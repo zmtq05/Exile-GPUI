@@ -64,10 +64,11 @@ pub fn span_color(kind: SpanKind) -> Rgba {
             TEXT
         }
         SpanKind::Muted => MUTED_TEXT,
-        SpanKind::Area => color(0xE7C06A),
-        SpanKind::Quest => color(0xFFD23F),
+        SpanKind::Area => color(0xFEC076),
+        SpanKind::Quest => color(0xFFDB1F),
+        SpanKind::QuestItem => color(0x00FF00),
         SpanKind::Npc => color(0xF2F2F2),
-        SpanKind::Monster => color(0xFF8A5C),
+        SpanKind::Monster => color(0xFF8111),
         SpanKind::Buy => color(0xD24DFF),
         SpanKind::Direction => color(0xFFB347),
         SpanKind::Gem(GemColor::Str) => color(0xE5483A),

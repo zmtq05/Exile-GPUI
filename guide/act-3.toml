@@ -51,7 +51,7 @@ id = "a3"
   [[section.step]]
   id = "a3.1_3_3_1.8e27c5"
   target_area = "1_3_3_1" # 화장터 / The Crematorium
-  text = "{@kill}{monster}, {@quest_item}톨먼의 팔찌"
+  text = "{@kill}{monster}, {@quest_item:톨먼의 팔찌}"
   refs = { monster = "monster:Metadata/Monsters/Axis/PietyEscape" }
 
   [[section.step]]
@@ -68,7 +68,7 @@ id = "a3"
   [[section.step]]
   id = "a3.1_3_town.31938e"
   target_area = "1_3_town" # 사안 야영지 / The Sarn Encampment
-  text = "클라리사, {@quest_item}하수도 열쇠"
+  text = "클라리사, {@quest_item:하수도 열쇠}"
 
   [[section.step]]
   id = "a3.1_3_town.05cb4a"
@@ -94,17 +94,17 @@ id = "a3"
   [[section.step]]
   id = "a3.1_3_10_1.274fab"
   target_area = "1_3_10_1" # 하수도 / The Sewers
-  text = "{@quest_item}백금 흉상 1"
+  text = "{@quest_item:백금 흉상} 1"
 
   [[section.step]]
   id = "a3.1_3_10_1.b3ea2a"
   target_area = "1_3_10_1" # 하수도 / The Sewers
-  text = "{@waypoint}거점"
+  text = "{@waypoint}활성화"
 
   [[section.step]]
   id = "a3.1_3_10_1.753a47"
   target_area = "1_3_10_1" # 하수도 / The Sewers
-  text = "{@quest_item}백금 흉상 2"
+  text = "{@quest_item:백금 흉상} 2"
 
   [[section.step]]
   id = "a3.1_3_10_1.a20751"
@@ -115,7 +115,7 @@ id = "a3"
   [[section.step]]
   id = "a3.1_3_5.b3ea2a"
   target_area = "1_3_5" # 장터 / The Marketplace
-  text = "{@waypoint}거점"
+  text = "{@waypoint}활성화"
 
   [[section.step]]
   id = "a3.1_3_5.e2646c"
@@ -166,13 +166,13 @@ id = "a3"
   [[section.step]]
   id = "a3.1_3_7.e6bd93"
   target_area = "1_3_7" # 전쟁터 / The Battlefront
-  text = "{@waypoint}거점"
+  text = "{@waypoint}활성화"
   sub = ["↖"]
 
   [[section.step]]
   id = "a3.1_3_7.f29395"
   target_area = "1_3_7" # 전쟁터 / The Battlefront
-  text = "{@quest_item}끈 감개"
+  text = "{@quest_item:끈 감개}"
   sub = ["↙"]
 
   [[section.step]]
@@ -209,7 +209,7 @@ id = "a3"
   [[section.step]]
   id = "a3.1_3_9.9829c8"
   target_area = "1_3_9" # 항구 / The Docks
-  text = "{@quest_item}마석 아황산염"
+  text = "{@quest_item:마석 아황산염}"
 
   [[section.step]]
   id = "a3.1_3_9.467f99"
@@ -238,7 +238,7 @@ id = "a3"
   [[section.step]]
   id = "a3.1_3_8_2.c74415"
   target_area = "1_3_8_2" # 솔라리스 사원 2층 / The Solaris Temple Level 2
-  text = "{@quest}{quest}, {@quest_item}지옥불 활석"
+  text = "{@quest}{quest}, {@quest_item:지옥불 활석}"
   refs = { quest = "quest:a3q5" }
   quest = "a3q5"
 
@@ -251,7 +251,7 @@ id = "a3"
   [[section.step]]
   id = "a3.1_3_10_1.2af697"
   target_area = "1_3_10_1" # 하수도 / The Sewers
-  text = "{@quest_item}산 송장 제거"
+  text = "{@quest_item:산 송장} 제거"
 
   [[section.step]]
   id = "a3.1_3_10_1.6b0704"
@@ -267,7 +267,7 @@ id = "a3"
   [[section.step]]
   id = "a3.1_3_13.b3ea2a"
   target_area = "1_3_13" # 칠흑의 군단 주둔지 / The Ebony Barracks
-  text = "{@waypoint}거점"
+  text = "{@waypoint}활성화"
 
   [[section.step]]
   id = "a3.1_3_13.64b620"
@@ -291,7 +291,7 @@ id = "a3"
   [[section.step]]
   id = "a3.1_3_14_2.b53fbc"
   target_area = "1_3_14_2" # 루나리스 사원 2층 / The Lunaris Temple Level 2
-  text = "{@kill}{monster}, {@quest_item}탑 열쇠"
+  text = "{@kill}{monster}, {@quest_item:탑 열쇠}"
   refs = { monster = "monster:Metadata/Monsters/Axis/PietyBoss" }
   sub = ["오르는 계단 · 수레 1대 쪽"]
 
@@ -337,7 +337,7 @@ id = "a3"
   [[section.step]]
   id = "a3.1_3_15.d89dd0"
   target_area = "1_3_15" # 황실 정원 / The Imperial Gardens
-  text = "{@waypoint}거점"
+  text = "{@waypoint}활성화"
   sub = ["길 따라"]
 
   [[section.step]]
@@ -379,7 +379,7 @@ id = "a3"
   id = "a3.1_3_17_1.93b8d3"
   target_area = "1_3_17_1" # 도서관 / The Library
   when = { library = true }
-  text = "{@waypoint}거점"
+  text = "{@waypoint}활성화"
 
   [[section.step]]
   id = "a3.1_3_17_1.c2d3f8"
@@ -399,7 +399,7 @@ id = "a3"
   id = "a3.1_3_17_2.2d8a17"
   target_area = "1_3_17_2" # 문서 보관소 / The Archives
   when = { library = true }
-  text = "{@quest_item}황금 책자 4"
+  text = "{@quest_item:황금 책자} 4"
 
   [[section.step]]
   id = "a3.1_3_17_2.226fe0"

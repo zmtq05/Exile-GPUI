@@ -1,4 +1,4 @@
-//! 문장 자리표시(`{name}`, `{name:조사}`)와 글 속 아이콘(`{@icon}`) 읽기.
+//! 문장 자리표시(`{name}`, `{name:조사}`)와 글 속 아이콘(`{@icon}`, `{@quest_item:이름}`) 읽기.
 
 use std::collections::BTreeMap;
 
@@ -47,6 +47,8 @@ pub enum Piece {
         name: String,
         particle: Option<Particle>,
     },
+    /// `{@quest_item:이름}`: 퀘스트 물품 아이콘과 이름.
+    QuestItem(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,6 +63,7 @@ pub enum SpanKind {
     Muted,
     Area,
     Quest,
+    QuestItem,
     Npc,
     Monster,
     Buy,
@@ -83,6 +86,8 @@ pub enum TemplateError {
     UnknownIcon { at: usize, name: String },
     #[error("짝 없는 '}}'입니다 (위치 {at})")]
     StrayClose { at: usize },
+    #[error("퀘스트 물품 이름이 비었습니다 (위치 {at})")]
+    EmptyQuestItem { at: usize },
 }
 
 fn flush(text: &mut String, pieces: &mut Vec<Piece>) {
@@ -118,6 +123,14 @@ pub fn parse_template(s: &str) -> Result<Vec<Piece>, TemplateError> {
                 let end = end.ok_or(TemplateError::Unclosed { at })?;
                 let body = &s[body_start..end];
                 if let Some(name) = body.strip_prefix('@') {
+                    if let Some(label) = name.strip_prefix("quest_item:") {
+                        if label.is_empty() {
+                            return Err(TemplateError::EmptyQuestItem { at });
+                        }
+                        flush(&mut text, &mut pieces);
+                        pieces.push(Piece::QuestItem(label.to_owned()));
+                        continue;
+                    }
                     let icon =
                         Icon::deserialize(StrDeserializer::<serde::de::value::Error>::new(name))
                             .map_err(|_| TemplateError::UnknownIcon {
@@ -180,6 +193,16 @@ pub fn render_spans(
                 text: String::new(),
                 kind: SpanKind::Icon(*icon),
             }),
+            Piece::QuestItem(label) => {
+                out.push(Span {
+                    text: String::new(),
+                    kind: SpanKind::Icon(Icon::QuestItem),
+                });
+                out.push(Span {
+                    text: label.clone(),
+                    kind: SpanKind::QuestItem,
+                });
+            }
             Piece::Slot { name, particle } => {
                 if let Some(reference) = refs.get(name).and_then(|r| TypedRef::parse(r).ok())
                     && let Some(ko) = pack.names.ko(&reference)

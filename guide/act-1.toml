@@ -36,7 +36,7 @@ id = "a1"
   id = "a1.1_1_2.6b4e7a"
   target_area = "1_1_2" # 해안 지대 / The Coast
   when = { league_start = true }
-  text = "{@waypoint}거점"
+  text = "{@waypoint}활성화"
 
   [[section.step]]
   id = "a1.1_1_2.5ea458"
@@ -47,7 +47,7 @@ id = "a1"
   [[section.step]]
   id = "a1.1_1_3.4a5909"
   target_area = "1_1_3" # 갯벌 / The Mud Flats
-  text = "{@quest_item}상형 문자 3"
+  text = "{@quest_item:상형 문자} 3"
   sub = ["물줄기 따라 둥지 3"]
 
   [[section.step]]
@@ -74,7 +74,7 @@ id = "a1"
   id = "a1.1_1_2a.5589a8"
   target_area = "1_1_2a" # 물결 섬 / The Tidal Island
   when = { league_start = true }
-  text = "{@kill}{monster}, {@quest_item}약품 상자"
+  text = "{@kill}{monster}, {@quest_item:약품 상자}"
   refs = { monster = "monster:Metadata/Monsters/Cannibal/CannibalMaleBossHailrake" }
   sub = ["←, 절벽이면 →", "Lv.4"]
 
@@ -247,7 +247,7 @@ id = "a1"
   [[section.step]]
   id = "a1.1_1_9.1dde64"
   target_area = "1_1_9" # 배들의 묘지 / The Ship Graveyard
-  text = "{@kill}{monster}, {@quest_item}올플레임"
+  text = "{@kill}{monster}, {@quest_item:올플레임}"
   refs = { monster = "monster:Metadata/Monsters/Skeletons/SkeletonBossFairgraves" }
 
   [[section.step]]

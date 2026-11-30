@@ -58,7 +58,7 @@ id = "a8"
   [[section.step]]
   id = "a8.2_8_8.6180d7"
   target_area = "2_8_8" # 부두 / The Quay
-  text = "{@quest_item}영원의 앙크"
+  text = "{@quest_item:영원의 앙크}"
   sub = ["← 벽 따라"]
 
   [[section.step]]
@@ -102,7 +102,7 @@ id = "a8"
   [[section.step]]
   id = "a8.2_8_12_1.b3ea2a"
   target_area = "2_8_12_1" # 솔라리스 사원 1층 / The Solaris Temple Level 1
-  text = "{@waypoint}거점"
+  text = "{@waypoint}활성화"
 
   [[section.step]]
   id = "a8.2_8_12_1.2828b6"
@@ -113,7 +113,7 @@ id = "a8"
   [[section.step]]
   id = "a8.2_8_12_2.f17858"
   target_area = "2_8_12_2" # 솔라리스 사원 2층 / The Solaris Temple Level 2
-  text = "{@kill}{monster}, {@quest_item}태양의 보주"
+  text = "{@kill}{monster}, {@quest_item:태양의 보주}"
   refs = { monster = "monster:Metadata/Monsters/GuardianOfSolaris/GuardianOfSolaris" }
 
   [[section.step]]
@@ -176,7 +176,7 @@ id = "a8"
   [[section.step]]
   id = "a8.2_8_6.e6bd93"
   target_area = "2_8_6" # 루나리스 중앙 광장 / The Lunaris Concourse
-  text = "{@waypoint}거점"
+  text = "{@waypoint}활성화"
   sub = ["↖"]
 
   [[section.step]]
@@ -194,7 +194,7 @@ id = "a8"
   [[section.step]]
   id = "a8.2_8_7_2.1f5512"
   target_area = "2_8_7_2" # 루나리스 사원 2층 / The Lunaris Temple Level 2
-  text = "{@kill}{monster}, {@quest_item}달의 보주"
+  text = "{@kill}{monster}, {@quest_item:달의 보주}"
   refs = { monster = "monster:Metadata/Monsters/GuardianOfLunaris/GuardianOfLunaris" }
 
   [[section.step]]

@@ -99,6 +99,37 @@ fn render_keeps_inline_icon_between_text_spans() {
 }
 
 #[test]
+fn quest_item_label_renders_icon_then_colored_name() {
+    use exile_core::guide::Icon;
+
+    let pack = DataPack::load(&manifest().join("tests/fixtures/datapack-mini")).unwrap();
+    let pieces = parse_template("{@quest_item:상형 문자} 3").unwrap();
+    assert_eq!(
+        pieces,
+        [
+            Piece::QuestItem("상형 문자".to_owned()),
+            Piece::Text(" 3".to_owned()),
+        ]
+    );
+    let spans = render_spans(&pieces, &BTreeMap::new(), &pack);
+    assert_eq!(
+        spans
+            .iter()
+            .map(|span| (span.kind, span.text.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            (SpanKind::Icon(Icon::QuestItem), ""),
+            (SpanKind::QuestItem, "상형 문자"),
+            (SpanKind::Plain, " 3"),
+        ]
+    );
+    assert_eq!(
+        parse_template("앞{@quest_item:}"),
+        Err(TemplateError::EmptyQuestItem { at: "앞".len() })
+    );
+}
+
+#[test]
 fn render_splits_each_direction_from_surrounding_plain_text() {
     use SpanKind::{Direction, Plain};
 
@@ -234,7 +265,7 @@ fn template_reads_icons_by_serde_name() {
 
 #[test]
 fn template_rejects_invalid_icon_names_at_the_opening_brace() {
-    for name in ["x", "", "quest_item:을"] {
+    for name in ["x", "", "kill:을"] {
         assert_eq!(
             parse_template(&format!("앞{{@{name}}}")),
             Err(TemplateError::UnknownIcon {

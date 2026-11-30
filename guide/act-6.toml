@@ -51,7 +51,7 @@ id = "a6"
   [[section.step]]
   id = "a6.2_6_4.3d094b"
   target_area = "2_6_4" # 갯벌 / The Mud Flats
-  text = "{@kill}{monster}, {@quest_item}점령자의 눈"
+  text = "{@kill}{monster}, {@quest_item:점령자의 눈}"
   refs = { monster = "monster:Metadata/Monsters/KaomWarrior/KaruiElder1" }
   sub = ["↗ 모서리 · 집 근처"]
 
@@ -179,7 +179,7 @@ id = "a6"
   [[section.step]]
   id = "a6.2_6_10.d89dd0"
   target_area = "2_6_10" # 강변길 / The Riverways
-  text = "{@waypoint}거점"
+  text = "{@waypoint}활성화"
   sub = ["길 따라"]
 
   [[section.step]]
@@ -245,7 +245,7 @@ id = "a6"
   [[section.step]]
   id = "a6.2_6_13.a55ff8"
   target_area = "2_6_13" # 분노의 암굴 / The Cavern of Anger
-  text = "{@quest_item}검은 깃발"
+  text = "{@quest_item:검은 깃발}"
 
   [[section.step]]
   id = "a6.2_6_13.c856cd"
@@ -262,12 +262,12 @@ id = "a6"
   [[section.step]]
   id = "a6.2_6_14.938712"
   target_area = "2_6_14" # 등대 / The Beacon
-  text = "{@quest_item}연료 카트"
+  text = "{@quest_item:연료 카트}"
 
   [[section.step]]
   id = "a6.2_6_14.efb9fa"
   target_area = "2_6_14" # 등대 / The Beacon
-  text = "{@quest_item}등대 점화 · 깃발"
+  text = "{@quest_item:등대} 점화 · {@quest_item:깃발}"
 
   [[section.step]]
   id = "a6.2_6_14.13cb99"

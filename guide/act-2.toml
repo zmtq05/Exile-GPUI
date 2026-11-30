@@ -94,7 +94,7 @@ id = "a2"
   id = "a2.1_2_3.c7c5b0"
   target_area = "1_2_3" # 갈림길 / The Crossroads
   when = { league_start = false }
-  text = "{@waypoint}거점"
+  text = "{@waypoint}활성화"
 
   [[section.step]]
   id = "a2.1_2_3.4f5df7"
@@ -119,7 +119,7 @@ id = "a2"
   [[section.step]]
   id = "a2.1_2_6_2.0e790e"
   target_area = "1_2_6_2" # 죄악의 방 2층 / The Chamber of Sins Level 2
-  text = "{@kill}{monster}, {@quest_item}사악한 젬"
+  text = "{@kill}{monster}, {@quest_item:사악한 젬}"
   refs = { monster = "monster:Metadata/Monsters/DemonFourLegged/BossFourLeggedDemon" }
   sub = ["긴 복도", "Lv.14-15"]
 
@@ -172,7 +172,7 @@ id = "a2"
   [[section.step]]
   id = "a2.1_2_5_2.ddb1b8"
   target_area = "1_2_5_2" # 지하실 2층 / The Crypt Level 2
-  text = "{@quest_item}제단 · 황금의 손"
+  text = "{@quest_item:제단 · 황금의 손}"
 
   [[section.step]]
   id = "a2.1_2_5_2.2ae909"
@@ -197,7 +197,7 @@ id = "a2"
   [[section.step]]
   id = "a2.1_2_7.d89dd0"
   target_area = "1_2_7" # 강변길 / The Riverways
-  text = "{@waypoint}거점"
+  text = "{@waypoint}활성화"
   sub = ["길 따라"]
 
   [[section.step]]
@@ -210,7 +210,7 @@ id = "a2"
   [[section.step]]
   id = "a2.1_2_9.d89dd0"
   target_area = "1_2_9" # 서쪽 숲 / The Western Forest
-  text = "{@waypoint}거점"
+  text = "{@waypoint}활성화"
   sub = ["길 따라"]
 
   [[section.step]]
@@ -223,7 +223,7 @@ id = "a2"
   [[section.step]]
   id = "a2.1_2_10.63a82d"
   target_area = "1_2_10" # 거미의 방 / The Weaver's Chambers
-  text = "➞ 거미의 둥지, {@kill}{monster}, {@quest_item}말리가로의 가시"
+  text = "➞ 거미의 둥지, {@kill}{monster}, {@quest_item:말리가로의 가시}"
   refs = { monster = "monster:Metadata/Monsters/Spiders/SpiderBossWeaver" }
   sub = ["←, 막히면 ↗", "Lv.16"]
 
@@ -260,7 +260,7 @@ id = "a2"
   id = "a2.1_2_4.891fb8"
   target_area = "1_2_4" # 부서진 다리 / The Broken Bridge
   when = { bandit = ["none"] }
-  text = "{@kill}{monster}, {@quest_item}크레이틴의 목걸이"
+  text = "{@kill}{monster}, {@quest_item:크레이틴의 목걸이}"
   refs = { monster = "monster:Metadata/Monsters/BanditLeaderDexInt/BanditLeaderKraityn" }
   sub = ["길 따라"]
 
@@ -290,7 +290,7 @@ id = "a2"
   id = "a2.1_2_12.5e766a"
   target_area = "1_2_12" # 습지대 / The Wetlands
   when = { bandit = ["none"] }
-  text = "{@kill}{monster}, {@quest_item}오크의 목걸이"
+  text = "{@kill}{monster}, {@quest_item:오크의 목걸이}"
   refs = { monster = "monster:Metadata/Monsters/BanditLeaderStrDex/BanditLeaderOak" }
 
   [[section.step]]
@@ -305,7 +305,7 @@ id = "a2"
   id = "a2.1_2_9.40f74e"
   target_area = "1_2_9" # 서쪽 숲 / The Western Forest
   when = { bandit = ["none"] }
-  text = "{@kill}{monster}, {@quest_item}알리라의 목걸이"
+  text = "{@kill}{monster}, {@quest_item:알리라의 목걸이}"
   refs = { monster = "monster:Metadata/Monsters/BanditLeaderInt/BanditLeaderAlira" }
   sub = ["↓ 횃불 샛길"]
 
@@ -321,7 +321,7 @@ id = "a2"
   id = "a2.1_2_9.0526db"
   target_area = "1_2_9" # 서쪽 숲 / The Western Forest
   when = { bandit = ["none"] }
-  text = "{@quest_item}마석 상징 · 봉인"
+  text = "{@quest_item:마석 상징 · 봉인}"
 
   [[section.step]]
   id = "a2.1_2_9.f5fd2e"
@@ -334,7 +334,7 @@ id = "a2"
   id = "a2.1_2_town.192e73"
   target_area = "1_2_town" # 숲 야영지 / The Forest Encampment
   when = { bandit = ["none"] }
-  text = "{@quest}{quest}, {@quest_item}정점"
+  text = "{@quest}{quest}, {@quest_item:정점}"
   refs = { quest = "quest:a2q7" }
   quest = "a2q7"
 
@@ -364,7 +364,7 @@ id = "a2"
   id = "a2.1_2_12.72db9d"
   target_area = "1_2_12" # 습지대 / The Wetlands
   when = { bandit = ["none"] }
-  text = "{@quest_item}나무 뿌리 ➞ {area}"
+  text = "{@quest_item:나무 뿌리} ➞ {area}"
   refs = { area = "area:1_2_11" }
 
   [[section.step]]
@@ -386,7 +386,7 @@ id = "a2"
   id = "a2.1_2_4.0cddce"
   target_area = "1_2_4" # 부서진 다리 / The Broken Bridge
   when = { bandit = ["alira"] }
-  text = "{@kill}{monster}, {@quest_item}크레이틴의 목걸이"
+  text = "{@kill}{monster}, {@quest_item:크레이틴의 목걸이}"
   refs = { monster = "monster:Metadata/Monsters/BanditLeaderDexInt/BanditLeaderKraityn" }
   sub = ["길 따라"]
 
@@ -416,7 +416,7 @@ id = "a2"
   id = "a2.1_2_12.3f0371"
   target_area = "1_2_12" # 습지대 / The Wetlands
   when = { bandit = ["alira"] }
-  text = "{@kill}{monster}, {@quest_item}오크의 목걸이"
+  text = "{@kill}{monster}, {@quest_item:오크의 목걸이}"
   refs = { monster = "monster:Metadata/Monsters/BanditLeaderStrDex/BanditLeaderOak" }
 
   [[section.step]]
@@ -431,7 +431,7 @@ id = "a2"
   id = "a2.1_2_9.46fb56"
   target_area = "1_2_9" # 서쪽 숲 / The Western Forest
   when = { bandit = ["alira"] }
-  text = "{monster} 돕기, {@quest_item}정점"
+  text = "{monster} 돕기, {@quest_item:정점}"
   refs = { monster = "monster:Metadata/Monsters/BanditLeaderInt/BanditLeaderAlira" }
   sub = ["↓ 횃불 샛길"]
 
@@ -447,7 +447,7 @@ id = "a2"
   id = "a2.1_2_9.02914a"
   target_area = "1_2_9" # 서쪽 숲 / The Western Forest
   when = { bandit = ["alira"] }
-  text = "{@quest_item}마석 상징 · 봉인"
+  text = "{@quest_item:마석 상징 · 봉인}"
 
   [[section.step]]
   id = "a2.1_2_9.bd761c"
@@ -482,7 +482,7 @@ id = "a2"
   id = "a2.1_2_12.6bd1a2"
   target_area = "1_2_12" # 습지대 / The Wetlands
   when = { bandit = ["alira"] }
-  text = "{@quest_item}나무 뿌리 ➞ {area}"
+  text = "{@quest_item:나무 뿌리} ➞ {area}"
   refs = { area = "area:1_2_11" }
 
   [[section.step]]
@@ -504,7 +504,7 @@ id = "a2"
   id = "a2.1_2_12.1232da"
   target_area = "1_2_12" # 습지대 / The Wetlands
   when = { bandit = ["kraityn"] }
-  text = "{@kill}{monster}, {@quest_item}오크의 목걸이"
+  text = "{@kill}{monster}, {@quest_item:오크의 목걸이}"
   refs = { monster = "monster:Metadata/Monsters/BanditLeaderStrDex/BanditLeaderOak" }
 
   [[section.step]]
@@ -519,7 +519,7 @@ id = "a2"
   id = "a2.1_2_9.a14a53"
   target_area = "1_2_9" # 서쪽 숲 / The Western Forest
   when = { bandit = ["kraityn"] }
-  text = "{@kill}{monster}, {@quest_item}알리라의 목걸이"
+  text = "{@kill}{monster}, {@quest_item:알리라의 목걸이}"
   refs = { monster = "monster:Metadata/Monsters/BanditLeaderInt/BanditLeaderAlira" }
   sub = ["↓ 횃불 샛길"]
 
@@ -535,7 +535,7 @@ id = "a2"
   id = "a2.1_2_9.73bc29"
   target_area = "1_2_9" # 서쪽 숲 / The Western Forest
   when = { bandit = ["kraityn"] }
-  text = "{@quest_item}마석 상징 · 봉인"
+  text = "{@quest_item:마석 상징 · 봉인}"
 
   [[section.step]]
   id = "a2.1_2_9.abc7b6"
@@ -578,7 +578,7 @@ id = "a2"
   id = "a2.1_2_4.269985"
   target_area = "1_2_4" # 부서진 다리 / The Broken Bridge
   when = { bandit = ["kraityn"] }
-  text = "{monster} 돕기, {@quest_item}정점"
+  text = "{monster} 돕기, {@quest_item:정점}"
   refs = { monster = "monster:Metadata/Monsters/BanditLeaderDexInt/BanditLeaderKraityn" }
   sub = ["길 따라"]
 
@@ -600,7 +600,7 @@ id = "a2"
   id = "a2.1_2_12.70bd6a"
   target_area = "1_2_12" # 습지대 / The Wetlands
   when = { bandit = ["kraityn"] }
-  text = "{@quest_item}나무 뿌리 ➞ {area}"
+  text = "{@quest_item:나무 뿌리} ➞ {area}"
   refs = { area = "area:1_2_11" }
 
   [[section.step]]
@@ -622,7 +622,7 @@ id = "a2"
   id = "a2.1_2_4.156ad1"
   target_area = "1_2_4" # 부서진 다리 / The Broken Bridge
   when = { bandit = ["oak"] }
-  text = "{@kill}{monster}, {@quest_item}크레이틴의 목걸이"
+  text = "{@kill}{monster}, {@quest_item:크레이틴의 목걸이}"
   refs = { monster = "monster:Metadata/Monsters/BanditLeaderDexInt/BanditLeaderKraityn" }
   sub = ["길 따라"]
 
@@ -644,7 +644,7 @@ id = "a2"
   id = "a2.1_2_9.67cd51"
   target_area = "1_2_9" # 서쪽 숲 / The Western Forest
   when = { bandit = ["oak"] }
-  text = "{@kill}{monster}, {@quest_item}알리라의 목걸이"
+  text = "{@kill}{monster}, {@quest_item:알리라의 목걸이}"
   refs = { monster = "monster:Metadata/Monsters/BanditLeaderInt/BanditLeaderAlira" }
   sub = ["↓ 횃불 샛길"]
 
@@ -660,7 +660,7 @@ id = "a2"
   id = "a2.1_2_9.e0ff46"
   target_area = "1_2_9" # 서쪽 숲 / The Western Forest
   when = { bandit = ["oak"] }
-  text = "{@quest_item}마석 상징 · 봉인"
+  text = "{@quest_item:마석 상징 · 봉인}"
 
   [[section.step]]
   id = "a2.1_2_9.6ba8ce"
@@ -703,14 +703,14 @@ id = "a2"
   id = "a2.1_2_12.6f83d1"
   target_area = "1_2_12" # 습지대 / The Wetlands
   when = { bandit = ["oak"] }
-  text = "{monster} 돕기, {@quest_item}정점"
+  text = "{monster} 돕기, {@quest_item:정점}"
   refs = { monster = "monster:Metadata/Monsters/BanditLeaderStrDex/BanditLeaderOak" }
 
   [[section.step]]
   id = "a2.1_2_12.8d2f3f"
   target_area = "1_2_12" # 습지대 / The Wetlands
   when = { bandit = ["oak"] }
-  text = "{@quest_item}나무 뿌리 ➞ {area}"
+  text = "{@quest_item:나무 뿌리} ➞ {area}"
   refs = { area = "area:1_2_11" }
   sub = ["입구 반대편"]
 

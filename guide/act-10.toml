@@ -64,7 +64,7 @@ id = "a10"
   [[section.step]]
   id = "a10.2_10_2.3781a0"
   target_area = "2_10_2" # 파괴된 광장 / The Ravaged Square
-  text = "{@waypoint}거점"
+  text = "{@waypoint}활성화"
   sub = ["↗"]
 
   [[section.step]]
@@ -163,7 +163,7 @@ id = "a10"
   [[section.step]]
   id = "a10.2_10_4.8e0b15"
   target_area = "2_10_4" # 무너진 방 / The Desecrated Chambers
-  text = "➞ 순결의 지성소, {@kill}{monster}, {@quest_item}정화의 지팡이"
+  text = "➞ 순결의 지성소, {@kill}{monster}, {@quest_item:정화의 지팡이}"
   refs = { monster = "monster:Metadata/Monsters/AvariusCasticus/AvariusCasticusWickerman" }
   sub = ["↖ 반시계 나선"]
 

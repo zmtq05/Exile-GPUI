@@ -41,15 +41,15 @@ id = "a5"
   [[section.step]]
   id = "a5.1_5_2.87a681"
   target_area = "1_5_2" # 관리 구역 / The Control Blocks
-  text = "{@quest_item}타락 감지기"
+  text = "{@quest_item:타락 감지기}"
   sub = ["끝까지 ←"]
 
   [[section.step]]
   id = "a5.1_5_2.050319"
   target_area = "1_5_2" # 관리 구역 / The Control Blocks
-  text = "{@kill}{monster}, {@quest_item}열의의 눈"
+  text = "{@kill}{monster}, {@quest_item:열의의 눈}"
   refs = { monster = "monster:Metadata/Monsters/BlackguardInquisitor/Bloodwing" }
-  sub = ["{@quest_item}감지기에서 ↗"]
+  sub = ["{@quest_item:감지기}에서 ↗"]
 
   [[section.step]]
   id = "a5.1_5_2.deaa90"
@@ -132,7 +132,7 @@ id = "a5"
   [[section.step]]
   id = "a5.1_5_3b.e6bd93"
   target_area = "1_5_3b" # 멸망한 광장 / The Ruined Square
-  text = "{@waypoint}거점"
+  text = "{@waypoint}활성화"
   sub = ["↖"]
 
   [[section.step]]
@@ -144,7 +144,7 @@ id = "a5"
   [[section.step]]
   id = "a5.1_5_6.ca1f75"
   target_area = "1_5_6" # 납골당 / The Ossuary
-  text = "{@quest_item}정화의 징표"
+  text = "{@quest_item:정화의 징표}"
 
   [[section.step]]
   id = "a5.1_5_6.548dd8"
@@ -173,7 +173,7 @@ id = "a5"
   [[section.step]]
   id = "a5.1_5_7.798147"
   target_area = "1_5_7" # 성유물 보관실 / The Reliquary
-  text = "{@quest_item}키타바의 고난 3"
+  text = "{@quest_item:키타바의 고난} 3"
   sub = ["모서리"]
 
   [[section.step]]
