@@ -64,8 +64,8 @@
 
 ## 5. 소유자 결정·실측이 필요한 것
 
-1. C-2 ③ 1안이 실패하면 2안(`CPS_CANCEL`, 조합 취소 정책) 채택 여부
-2. H-5 ② AltGr: 실제 키보드 배열
+1. ~~C-2 ③ 1안이 실패하면 2안(`CPS_CANCEL`, 조합 취소 정책) 채택 여부~~ — 1안 통과(소유자 보고, 2026-11-30)로 결정할 필요 없음
+2. ~~H-5 ② AltGr: 실제 키보드 배열~~ — 해당 없음(소유자 결정, 2026-12-01)
 3. 실측: DPI가 다른 모니터 구성에서 아이템 메뉴·획득 팝업, 한국어 IME 입력칸 전환, 관리자 창·UAC를 거친 뒤 단축키·마우스 버튼 고착
 
 ## 6. 진행 기록
@@ -121,10 +121,10 @@
     - 자동 검사: `settings_window` 42개(`enter_during_composition_does_not_apply_a_partial_font` 유지 + 조합 중 클릭 비적용 시험 포함), `text_input` 10개 통과.
     - 에이전트 대조: 고정 GPUI `05c9390` `elements/div.rs` `pending_mouse_down` 경로 대조.
     - 실제 한국어 IME 동작: [미검증].
-  - **C-2 ③(입력칸 사이 OS 조합 누출 — 1안 구현, 소유자 실측 대기)**: `crates/app/src/ui/{settings_window,settings_edit,text_input}.rs`, `crates/app/tests/settings_window.rs`. 1안만 구현(다른 칸 조합 중 클릭 시 mouse-down 소비 → `SettingsWindow` 루트 포커스 → 루트 `on_focus`·그리기 프레임 후 다음 프레임에 대상 칸 포커스; `defer_in` 우회 제거). 2안(`ImmNotifyIME(CPS_CANCEL)`) 미구현.
+  - **C-2 ③(입력칸 사이 OS 조합 누출 — 1안 구현, 소유자 실측 통과)**: `crates/app/src/ui/{settings_window,settings_edit,text_input}.rs`, `crates/app/tests/settings_window.rs`. 1안만 구현(다른 칸 조합 중 클릭 시 mouse-down 소비 → `SettingsWindow` 루트 포커스 → 루트 `on_focus`·그리기 프레임 후 다음 프레임에 대상 칸 포커스; `defer_in` 우회 제거). 2안(`ImmNotifyIME(CPS_CANCEL)`) 미구현.
     - 자동 검사: 비활성 `VisualTestContext` 한계(공개 창 활성화 API 부재) 안에서 포커스 전환 보류·조합 유지 시험 통과.
     - 에이전트 대조: 고정 GPUI `05c9390`의 `on_focus`, paint 끝 `update_ime_enabled` true→false 전환 순서 대조.
-    - 소유자 게임/IME 보고: [미검증] — 실제 한국어 IME에서 앞 칸에 최종 글자 1회 유지·다음 칸 미누출 실측 전에는 완료로 적지 않음.
+    - 소유자 IME 보고(2026-11-30): 통과 — 설정 창 한 칸에서 한글 조합 중 다른 칸을 클릭했을 때 앞 칸에 글자가 한 번 남고 새 칸에는 들어가지 않음. 2안은 채택하지 않는다.
   - **H-3(다중 DPI 첫 배치 — 구현 완료, 소유자 실측 대기)**: `crates/app/src/overlay.rs`(`place_first_overlay`), `crates/app/src/app/item_menu.rs`, `crates/app/src/ui/acquire_popup.rs`, `crates/app/src/app/coordinator/panels.rs`. 새 HWND 첫 배치에서만 `place` → `flush_deferred` → `outer_rect` 불일치 시 1회 재시도 후 일치할 때만 훅 무장·표시. 토스트 일괄 flush와 트리 드래그 보존.
     - 자동 검사: `acquire_popup` 8개 및 `exile-app --lib` 첫 배치 재시도 단위 시험 통과.
     - 에이전트 대조: `reviewer-astra-fast` 정적 대조 통과.
@@ -159,7 +159,7 @@
     - 자동 검사: `exile-app` `notices` 포함 전체 시험 통과.
     - 에이전트 대조: `reviewer-astra-fast` 지적(2차 불일치 루프 방지) 반영 및 App 대여 밖 호출 확인.
     - 소유자 실측: [미검증] — 혼합 DPI 환경에서 젬 링크·토스트·트리 첫 표시와 드래그 확인 전에는 완료로 적지 않음.
-  - **H-5 ②(AltGr — 소유자 결정 대기로 미구현)**: `crates/platform/src/hook/dispatch.rs` `MODIFIER_KEYS` 미수정. 소유자의 실제 키보드 배열 확인 후 결정 필요.
+  - **H-5 ②(AltGr — 해당 없음, 구현하지 않음)**: `crates/platform/src/hook/dispatch.rs` `MODIFIER_KEYS` 미수정. 에이전트 대조(2026-11-30): 소유자 PC의 입력 언어는 한국어(`00000412`) 하나이고 키보드 계층 드라이버는 `kbd101a.dll`(오른쪽 Alt = 한/영)이라 AltGr 합성 Ctrl이 생기지 않는다. 소유자가 2026-12-01에 "해당 없음"으로 결정했다.
   - **3단계 최종 전체 검사** (Z: 여유 공간 416.83 GB): `cargo build --workspace`, `cargo test --workspace` (92개 스위트, 1,326개 통과, 0개 실패, 12개 ignored), `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --all --check` 모두 종료 코드 0 통과.
 - 후속 단계 (원 보고서 잔여 High 3건 + 주요 Medium 9건 — Paseo `architect-opus`·`reviewer-astra-fast` 검증/리뷰, `worker-sol-fast` 구현):
   - **H-9(URL 퍼센트 인코딩 및 `open_url`/`open_folder` 방어)**: `crates/core/src/item_menu.rs`, `crates/core/tests/item_menu.rs`, `crates/platform/src/instance.rs`. 동적 경로·프래그먼트만 공백→`_` 및 UTF-8 `%HH` 인코딩(고정 앵커·계산기 쿼리 보존), `open_url` 2,048바이트·ASCII URI·`%HH`·명시적 `https://`·유효 authority 검증, `open_folder` 내부 NUL 거부·`is_dir()` 확인·`"explore"` 동사 사용.
