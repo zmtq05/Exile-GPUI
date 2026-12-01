@@ -680,12 +680,22 @@ impl Coordinator {
                     ));
                     continue;
                 }
-                MenuInput::Paste(PasteOutcome::ChatFailed { error }) => {
+                MenuInput::Paste(PasteOutcome::ChatFailed { error, elevation }) => {
                     self.windows.notices.push(UiNotice::new(
                         "chat-macro",
                         format!("채팅 매크로 실패: {error}"),
                         NoticeLevel::Error,
                     ));
+                    if let Some(notice) = elevation {
+                        self.windows.notices.push(notice);
+                    }
+                    continue;
+                }
+                MenuInput::Paste(PasteOutcome::InputBlocked { id, notice }) => {
+                    if let Some(id) = id {
+                        self.handle_paste_outcome(cx, PasteOutcome::Cancelled { id });
+                    }
+                    self.windows.notices.push(notice);
                     continue;
                 }
                 MenuInput::Paste(PasteOutcome::Copied { id, text }) => {

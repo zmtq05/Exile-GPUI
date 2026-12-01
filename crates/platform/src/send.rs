@@ -6,7 +6,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use windows::Win32::{
-    Foundation::POINT,
+    Foundation::{ERROR_ACCESS_DENIED, ERROR_SUCCESS, GetLastError, POINT, SetLastError},
     UI::{
         Input::KeyboardAndMouse::{
             GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBD_EVENT_FLAGS,
@@ -95,13 +95,12 @@ pub fn right_click_at(pid: u32, point: PhysicalPoint) -> bool {
         },
     };
     let inputs = [click(MOUSEEVENTF_RIGHTDOWN), click(MOUSEEVENTF_RIGHTUP)];
-    match send_inputs(&inputs) {
-        2 => true,
-        1 => {
-            let _ = send_inputs(&inputs[1..]);
+    match send_tap(&inputs) {
+        Ok(()) => true,
+        Err(SendFailure { blocked, .. }) => {
+            warn_if_blocked(blocked);
             false
         }
-        _ => false,
     }
 }
 
@@ -194,26 +193,30 @@ pub(crate) fn replay_key_tap(index: u16) {
         keyboard_input(0, scan, flags),
         keyboard_input(0, scan, flags | KEYEVENTF_KEYUP),
     ];
-    let sent = send_inputs(&inputs);
-    if sent != 2 {
-        if sent == 1 {
-            let _ = send_inputs(&inputs[1..]);
-        }
-        log::warn!("키 {index:#05x} 재생 입력 {sent}/2개 전송");
+    if let Err(SendFailure { sent, blocked }) = send_tap(&inputs) {
+        let reason = if blocked { BLOCKED_REASON } else { "" };
+        log::warn!("키 {index:#05x} 재생 입력 {sent}/2개 전송{reason}");
     }
 }
 
 /// 단계마다 취소를 확인하고, 키 누름 직전마다 `still_ok`로 대상이 아직 맞는지 확인한다.
 /// 대상 확인이 실패하면 남은 키를 보내지 않고 `cancel`을 켜서 취소로 기록한다.
-/// 취소, 대상 확인 실패, 송신 실패이면 누른 키를 모두 떼고 false를 돌려준다.
+/// 취소, 대상 확인 실패, 송신 실패이면 누른 키를 떼고 멈춘 이유를 돌려준다.
 /// Wait 단계 자체는 지정한 대기가 끝난 뒤 다음 취소 확인으로 넘어간다.
-pub fn run(steps: &[Step], cancel: &AtomicBool, still_ok: impl FnMut() -> bool) -> bool {
+pub fn run(steps: &[Step], cancel: &AtomicBool, still_ok: impl FnMut() -> bool) -> SendRun {
     run_with(steps, cancel, still_ok, send_inputs)
 }
 
 /// C 누름이 송신됐으면 이후 취소나 키 뗌 실패와 관계없이 클립보드를 확인해야 한다.
 pub fn run_copy(steps: &[Step], cancel: &AtomicBool, still_ok: impl FnMut() -> bool) -> bool {
     run_copy_with(steps, cancel, still_ok, send_inputs)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SendRun {
+    Done,
+    Stopped,
+    Blocked,
 }
 
 /// 채팅 명령이 어디까지 송신됐는지.
@@ -227,8 +230,12 @@ pub enum ChatRun {
     Sent,
 }
 
-/// Enter 누름 횟수로 채팅 명령의 송신 단계를 알린다. 이후 취소나 키 뗌 실패와 관계없다.
-pub fn run_chat(steps: &[Step], cancel: &AtomicBool, still_ok: impl FnMut() -> bool) -> ChatRun {
+/// Enter 누름 횟수로 판단한 채팅 송신 단계와 전체 송신 결과를 알린다.
+pub fn run_chat(
+    steps: &[Step],
+    cancel: &AtomicBool,
+    still_ok: impl FnMut() -> bool,
+) -> (ChatRun, SendRun) {
     run_chat_with(steps, cancel, still_ok, send_inputs)
 }
 
@@ -236,29 +243,67 @@ fn run_chat_with(
     steps: &[Step],
     cancel: &AtomicBool,
     still_ok: impl FnMut() -> bool,
-    send: fn(&[INPUT]) -> u32,
-) -> ChatRun {
+    send: fn(&[INPUT]) -> Result<(), SendFailure>,
+) -> (ChatRun, SendRun) {
     let mut enters = 0;
-    run_steps(steps, cancel, still_ok, send, |vk| {
+    let result = run_steps(steps, cancel, still_ok, send, |vk| {
         enters += u32::from(vk == VK_RETURN.0);
     });
-    match enters {
+    let progress = match enters {
         0 => ChatRun::Untouched,
         1 => ChatRun::Stranded,
         _ => ChatRun::Sent,
-    }
+    };
+    (progress, result)
 }
 
-fn send_inputs(inputs: &[INPUT]) -> u32 {
+const BLOCKED_REASON: &str = ": ERROR_ACCESS_DENIED (UIPI 가능성)";
+
+struct SendFailure {
+    sent: u32,
+    blocked: bool,
+}
+
+fn send_inputs(inputs: &[INPUT]) -> Result<(), SendFailure> {
     // SAFETY: INPUT 배열의 수명과 크기가 호출 동안 유효하다.
-    unsafe { SendInput(inputs, std::mem::size_of::<INPUT>() as i32) }
+    let (sent, error) = unsafe {
+        // SendInput이 오류를 설정하지 않았을 때 이전 호출의 오류를 차단으로 오인하지 않는다.
+        SetLastError(ERROR_SUCCESS);
+        let sent = SendInput(inputs, std::mem::size_of::<INPUT>() as i32);
+        if sent as usize == inputs.len() {
+            return Ok(());
+        }
+        (sent, GetLastError())
+    };
+    Err(SendFailure {
+        sent,
+        blocked: error == ERROR_ACCESS_DENIED,
+    })
+}
+
+fn send_tap(inputs: &[INPUT; 2]) -> Result<(), SendFailure> {
+    send_inputs(inputs).map_err(|mut failure| {
+        if failure.sent == 1 {
+            failure.blocked |= matches!(
+                send_inputs(&inputs[1..]),
+                Err(SendFailure { blocked: true, .. })
+            );
+        }
+        failure
+    })
+}
+
+fn warn_if_blocked(blocked: bool) {
+    if blocked {
+        log::warn!("SendInput 입력 차단{BLOCKED_REASON}");
+    }
 }
 
 fn run_copy_with(
     steps: &[Step],
     cancel: &AtomicBool,
     still_ok: impl FnMut() -> bool,
-    send: fn(&[INPUT]) -> u32,
+    send: fn(&[INPUT]) -> Result<(), SendFailure>,
 ) -> bool {
     let mut sent_c = false;
     run_steps(steps, cancel, still_ok, send, |vk| sent_c |= vk == VK_C.0);
@@ -269,8 +314,8 @@ fn run_with(
     steps: &[Step],
     cancel: &AtomicBool,
     still_ok: impl FnMut() -> bool,
-    send: fn(&[INPUT]) -> u32,
-) -> bool {
+    send: fn(&[INPUT]) -> Result<(), SendFailure>,
+) -> SendRun {
     run_steps(steps, cancel, still_ok, send, |_| {})
 }
 
@@ -278,21 +323,19 @@ fn run_steps(
     steps: &[Step],
     cancel: &AtomicBool,
     mut still_ok: impl FnMut() -> bool,
-    send: fn(&[INPUT]) -> u32,
+    send: fn(&[INPUT]) -> Result<(), SendFailure>,
     mut on_down: impl FnMut(u16),
-) -> bool {
+) -> SendRun {
     let mut held = Vec::with_capacity(4);
     for step in steps {
         if cancel.load(Ordering::Relaxed) {
-            release_held(&held, send);
-            return false;
+            return release_held(&held, send, false);
         }
         let (vk, up) = match *step {
             Step::Down(vk) => {
                 if !still_ok() {
                     cancel.store(true, Ordering::Relaxed);
-                    release_held(&held, send);
-                    return false;
+                    return release_held(&held, send, false);
                 }
                 (vk, false)
             }
@@ -302,9 +345,8 @@ fn run_steps(
                 continue;
             }
         };
-        if send(&[key_input(vk, up)]) != 1 {
-            release_held(&held, send);
-            return false;
+        if let Err(failure) = send(&[key_input(vk, up)]) {
+            return release_held(&held, send, failure.blocked);
         }
         if let Some(index) = held.iter().position(|&key| key == vk) {
             held.remove(index);
@@ -315,15 +357,28 @@ fn run_steps(
         }
     }
     if cancel.load(Ordering::Relaxed) {
-        release_held(&held, send);
-        return false;
+        return release_held(&held, send, false);
     }
-    true
+    SendRun::Done
 }
 
-fn release_held(held: &[u16], send: fn(&[INPUT]) -> u32) {
+fn release_held(
+    held: &[u16],
+    send: fn(&[INPUT]) -> Result<(), SendFailure>,
+    send_blocked: bool,
+) -> SendRun {
+    let mut blocked = send_blocked;
     for &vk in held.iter().rev() {
-        let _ = send(&[key_input(vk, true)]);
+        blocked |= matches!(
+            send(&[key_input(vk, true)]),
+            Err(SendFailure { blocked: true, .. })
+        );
+    }
+    warn_if_blocked(blocked);
+    if send_blocked {
+        SendRun::Blocked
+    } else {
+        SendRun::Stopped
     }
 }
 
@@ -392,7 +447,7 @@ mod tests {
         static CANCEL: AtomicBool = const { AtomicBool::new(false) };
     }
 
-    fn capture(inputs: &[INPUT]) -> u32 {
+    fn capture(inputs: &[INPUT]) -> Result<(), SendFailure> {
         CAPTURE.with_borrow_mut(|state| {
             for input in inputs {
                 assert_eq!(input.r#type, INPUT_KEYBOARD);
@@ -410,9 +465,12 @@ mod tests {
                 CANCEL.with(|cancel| cancel.store(true, Ordering::Relaxed));
             }
             if state.fail_at == Some(state.keys.len()) {
-                0
+                Err(SendFailure {
+                    sent: 0,
+                    blocked: false,
+                })
             } else {
-                inputs.len() as u32
+                Ok(())
             }
         })
     }
@@ -441,7 +499,7 @@ mod tests {
                     capture,
                 )
             });
-            assert!(!result);
+            assert_eq!(result, SendRun::Stopped);
             CAPTURE.with_borrow(|state| {
                 assert_eq!(
                     state.keys,
@@ -478,7 +536,10 @@ mod tests {
         reset(None, None);
         CANCEL.with(|cancel| {
             cancel.store(true, Ordering::Relaxed);
-            assert!(!run_with(&[Step::Down(0x11)], cancel, || true, capture));
+            assert_eq!(
+                run_with(&[Step::Down(0x11)], cancel, || true, capture),
+                SendRun::Stopped
+            );
         });
         CAPTURE.with_borrow(|state| assert!(state.keys.is_empty()));
     }
@@ -488,7 +549,10 @@ mod tests {
         use Step::{Down, Up};
         reset(None, None);
         let steps = [Down(0x2E), Up(0x2E), Down(0x56), Up(0x56)];
-        assert!(CANCEL.with(|cancel| run_with(&steps, cancel, || true, capture)));
+        assert_eq!(
+            CANCEL.with(|cancel| run_with(&steps, cancel, || true, capture)),
+            SendRun::Done
+        );
         CAPTURE.with_borrow(|state| {
             assert_eq!(
                 state.keys,
@@ -507,7 +571,10 @@ mod tests {
     fn failed_send_stops_and_releases_held_keys() {
         reset(None, Some(2));
         let steps = [Step::Down(0x11), Step::Down(0x56), Step::Down(0x0D)];
-        assert!(!CANCEL.with(|cancel| run_with(&steps, cancel, || true, capture)));
+        assert_eq!(
+            CANCEL.with(|cancel| run_with(&steps, cancel, || true, capture)),
+            SendRun::Stopped
+        );
         CAPTURE.with_borrow(|state| {
             assert_eq!(
                 state.keys,
@@ -523,7 +590,10 @@ mod tests {
     #[test]
     fn cancellation_after_last_step_releases_key() {
         reset(Some(1), None);
-        assert!(!CANCEL.with(|cancel| run_with(&[Step::Down(0x11)], cancel, || true, capture)));
+        assert_eq!(
+            CANCEL.with(|cancel| run_with(&[Step::Down(0x11)], cancel, || true, capture)),
+            SendRun::Stopped
+        );
         CAPTURE.with_borrow(|state| {
             assert_eq!(state.keys, vec![(0x11, false, false), (0x11, true, false)])
         });
@@ -541,7 +611,10 @@ mod tests {
             Down(0x11),
             Down(0x0D),
         ];
-        assert!(!CANCEL.with(|cancel| run_with(&steps, cancel, || true, capture)));
+        assert_eq!(
+            CANCEL.with(|cancel| run_with(&steps, cancel, || true, capture)),
+            SendRun::Stopped
+        );
         CAPTURE.with_borrow(|state| {
             assert_eq!(
                 &state.keys[5..],
@@ -577,7 +650,7 @@ mod tests {
                 capture,
             )
         });
-        assert!(!sent);
+        assert_eq!(sent, SendRun::Stopped);
         assert_eq!(checks, 4, "누름마다 한 번씩만 확인한다");
         assert!(CANCEL.with(|cancel| cancel.load(Ordering::Relaxed)));
         CAPTURE.with_borrow(|state| {
@@ -626,7 +699,7 @@ mod tests {
                     capture,
                 )
             });
-            assert!(!sent);
+            assert_eq!(sent, SendRun::Stopped);
             assert!(CANCEL.with(|cancel| cancel.load(Ordering::Relaxed)));
             CAPTURE.with_borrow(|state| assert_eq!(state.keys, expected, "{lost_at}"));
         }
@@ -669,11 +742,59 @@ mod tests {
         ] {
             reset(cancel_after, fail_at);
             assert_eq!(
-                CANCEL.with(|cancel| run_chat_with(&steps, cancel, || true, capture)),
+                CANCEL
+                    .with(|cancel| run_chat_with(&steps, cancel, || true, capture))
+                    .0,
                 expected,
                 "{cancel_after:?} {fail_at:?}"
             );
         }
+    }
+
+    fn capture_blocked(inputs: &[INPUT]) -> Result<(), SendFailure> {
+        capture(inputs).map_err(|failure| SendFailure {
+            blocked: true,
+            ..failure
+        })
+    }
+
+    #[test]
+    fn cancellation_still_releases_all_keys_when_cleanup_is_blocked() {
+        use Step::Down;
+        reset(Some(2), Some(3));
+        let steps = [Down(0x11), Down(0x41), Down(0x56)];
+        assert_eq!(
+            CANCEL.with(|cancel| run_with(&steps, cancel, || true, capture_blocked)),
+            SendRun::Stopped
+        );
+        CAPTURE.with_borrow(|state| {
+            assert_eq!(
+                &state.keys[2..],
+                &[(0x41, true, false), (0x11, true, false)]
+            );
+        });
+    }
+
+    #[test]
+    fn blocked_chat_releases_held_keys_in_reverse_and_preserves_progress() {
+        use Step::{Down, Up};
+        reset(None, Some(5));
+        let steps = [
+            Down(0x0D),
+            Up(0x0D),
+            Down(0x11),
+            Down(0x41),
+            Down(0x56),
+            Down(0x0D),
+        ];
+        let run = CANCEL.with(|cancel| run_chat_with(&steps, cancel, || true, capture_blocked));
+        assert_eq!(run, (ChatRun::Stranded, SendRun::Blocked));
+        CAPTURE.with_borrow(|state| {
+            assert_eq!(
+                &state.keys[5..],
+                &[(0x41, true, false), (0x11, true, false)]
+            );
+        });
     }
 
     #[test]
@@ -681,7 +802,7 @@ mod tests {
         reset(None, None);
         assert_eq!(
             CANCEL.with(|cancel| run_chat_with(&chat_steps(0), cancel, || false, capture)),
-            ChatRun::Untouched
+            (ChatRun::Untouched, SendRun::Stopped)
         );
         CAPTURE.with_borrow(|state| assert!(state.keys.is_empty()));
     }

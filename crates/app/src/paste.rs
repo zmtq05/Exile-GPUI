@@ -21,8 +21,10 @@ use std::time::{Duration, Instant};
 use exile_core::search_strings::{Cursor, Entry, TooLong};
 use exile_platform::{
     clipboard, game,
-    send::{self, ChatRun, Step},
+    send::{self, ChatRun, SendRun, Step},
 };
+
+use crate::session::{NoticeLevel, UiNotice};
 
 pub struct PasteRequest {
     pub id: u64,
@@ -31,16 +33,53 @@ pub struct PasteRequest {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum PasteOutcome {
-    Done { id: u64, restored: bool },
-    ModifiersHeld { id: u64 },
-    Cancelled { id: u64 },
-    Failed { id: u64, error: String },
-    Copied { id: u64, text: Option<String> },
-    WriteFailed { error: String },
-    ChatFailed { error: String },
+    Done {
+        id: u64,
+        restored: bool,
+    },
+    ModifiersHeld {
+        id: u64,
+    },
+    Cancelled {
+        id: u64,
+    },
+    Failed {
+        id: u64,
+        error: String,
+    },
+    Copied {
+        id: u64,
+        text: Option<String>,
+    },
+    WriteFailed {
+        error: String,
+    },
+    ChatFailed {
+        error: String,
+        elevation: Option<UiNotice>,
+    },
+    InputBlocked {
+        id: Option<u64>,
+        notice: UiNotice,
+    },
 }
 
 impl PasteOutcome {
+    fn elevation_notice() -> UiNotice {
+        UiNotice::new(
+            "elevation",
+            "키 보내기가 막혔습니다. 게임이 관리자 권한이면 앱도 관리자 권한으로 실행하세요",
+            NoticeLevel::Error,
+        )
+    }
+
+    fn input_blocked(id: Option<u64>) -> Self {
+        Self::InputBlocked {
+            id,
+            notice: Self::elevation_notice(),
+        }
+    }
+
     pub(crate) fn id(&self) -> Option<u64> {
         match self {
             Self::Done { id, .. }
@@ -48,6 +87,7 @@ impl PasteOutcome {
             | Self::Cancelled { id }
             | Self::Failed { id, .. }
             | Self::Copied { id, .. } => Some(*id),
+            Self::InputBlocked { id, .. } => *id,
             Self::WriteFailed { .. } | Self::ChatFailed { .. } => None,
         }
     }
@@ -76,9 +116,15 @@ pub trait PasteBackend: Send + 'static {
         saved_seq: u32,
     ) -> Result<Option<u32>, SetTextError>;
     /// 키 누름 직전마다 게임 전경과 게시 번호를 확인한다. 다르면 취소하고 누른 키를 뗀다.
-    fn send(&mut self, steps: &[Step], cancel: &AtomicBool, pid: u32, seq: u32) -> bool;
-    /// 채팅 명령용 `send`. Enter 누름 횟수로 송신 단계를 알린다.
-    fn send_chat(&mut self, steps: &[Step], cancel: &AtomicBool, pid: u32, seq: u32) -> ChatRun;
+    fn send(&mut self, steps: &[Step], cancel: &AtomicBool, pid: u32, seq: u32) -> SendRun;
+    /// 채팅 명령용 `send`. Enter 누름 횟수로 판단한 송신 단계와 전체 송신 결과를 알린다.
+    fn send_chat(
+        &mut self,
+        steps: &[Step],
+        cancel: &AtomicBool,
+        pid: u32,
+        seq: u32,
+    ) -> (ChatRun, SendRun);
     fn sleep_ms(&mut self, ms: u32);
     fn now(&self) -> Instant {
         Instant::now()
@@ -138,14 +184,20 @@ impl PasteBackend for Win32Backend {
         })
     }
 
-    fn send(&mut self, steps: &[Step], cancel: &AtomicBool, pid: u32, seq: u32) -> bool {
+    fn send(&mut self, steps: &[Step], cancel: &AtomicBool, pid: u32, seq: u32) -> SendRun {
         let _timer = clipboard::FineTimer::begin();
         send::run(steps, cancel, || {
             owns_foreground(pid) && clipboard::sequence() == seq
         })
     }
 
-    fn send_chat(&mut self, steps: &[Step], cancel: &AtomicBool, pid: u32, seq: u32) -> ChatRun {
+    fn send_chat(
+        &mut self,
+        steps: &[Step],
+        cancel: &AtomicBool,
+        pid: u32,
+        seq: u32,
+    ) -> (ChatRun, SendRun) {
         let _timer = clipboard::FineTimer::begin();
         send::run_chat(steps, cancel, || {
             owns_foreground(pid) && clipboard::sequence() == seq
@@ -222,7 +274,10 @@ enum PasteFailure {
     Cancelled,
     Failed(String),
     /// 첫 Enter 뒤에 멈춰 채팅 입력란에 명령이 남았을 수 있다. 취소와 무관하게 알린다.
-    Stranded,
+    Stranded {
+        blocked: bool,
+    },
+    InputBlocked,
 }
 
 struct Queued {
@@ -310,7 +365,11 @@ impl PasteWorker {
                                 .map(|()| false),
                             ),
                         };
-                        let result = if finish() && !matches!(result, Err(PasteFailure::Stranded)) {
+                        let result = if finish()
+                            && !matches!(
+                                result,
+                                Err(PasteFailure::Stranded { .. } | PasteFailure::InputBlocked)
+                            ) {
                             Err(PasteFailure::Cancelled)
                         } else {
                             result
@@ -325,7 +384,10 @@ impl PasteWorker {
                                 Err(PasteFailure::Failed(error)) => {
                                     PasteOutcome::Failed { id: *id, error }
                                 }
-                                Err(PasteFailure::Stranded) => {
+                                Err(PasteFailure::InputBlocked) => {
+                                    PasteOutcome::input_blocked(Some(*id))
+                                }
+                                Err(PasteFailure::Stranded { .. }) => {
                                     unreachable!("검색 붙여넣기는 채팅 입력란을 열지 않는다")
                                 }
                             },
@@ -340,15 +402,20 @@ impl PasteWorker {
                                 }
                                 Err(PasteFailure::ModifiersHeld) => PasteOutcome::ChatFailed {
                                     error: "수정키가 눌려 있어 전송하지 않았습니다".into(),
+                                    elevation: None,
                                 },
                                 Err(PasteFailure::Failed(error)) => {
-                                    PasteOutcome::ChatFailed { error }
+                                    PasteOutcome::ChatFailed { error, elevation: None }
                                 }
-                                Err(PasteFailure::Stranded) => PasteOutcome::ChatFailed {
+                                Err(PasteFailure::Stranded { blocked }) => PasteOutcome::ChatFailed {
                                     error:
                                         "채팅 명령 전송이 중단됐습니다. 채팅 입력란을 확인하세요"
                                             .into(),
+                                    elevation: blocked.then(PasteOutcome::elevation_notice),
                                 },
+                                Err(PasteFailure::InputBlocked) => {
+                                    PasteOutcome::input_blocked(None)
+                                }
                             },
                         };
                         (operation, outcome)
@@ -374,6 +441,7 @@ impl PasteWorker {
                     PasteOutcome::Copied { .. } => "Copied",
                     PasteOutcome::WriteFailed { .. } => "WriteFailed",
                     PasteOutcome::ChatFailed { .. } => "ChatFailed",
+                    PasteOutcome::InputBlocked { .. } => "InputBlocked",
                 };
                 log::info!("{operation} outcome={kind}");
                 // 수신자가 닫혀도 대기 중인 요청의 처리와 복원은 계속한다.
@@ -513,15 +581,24 @@ fn perform(
     cancel: &AtomicBool,
 ) -> Result<bool, PasteFailure> {
     let (saved, seq, pid) = publish(backend, text, target, cancel)?;
-    let sent = !cancel.load(Ordering::SeqCst) && backend.send(steps, cancel, pid, seq);
+    let sent = if cancel.load(Ordering::SeqCst) {
+        SendRun::Stopped
+    } else {
+        backend.send(steps, cancel, pid, seq)
+    };
     backend.sleep_ms(120);
     let restored = backend.restore_if_unchanged(&saved, text, seq);
+    if sent == SendRun::Blocked {
+        return Err(PasteFailure::InputBlocked);
+    }
     if cancel.load(Ordering::SeqCst) {
         return Err(PasteFailure::Cancelled);
     }
     match restored {
         Err(error) => Err(PasteFailure::Failed(error)),
-        Ok(_) if !sent => Err(PasteFailure::Failed("키 송신에 실패했습니다".into())),
+        Ok(_) if sent != SendRun::Done => {
+            Err(PasteFailure::Failed("키 송신에 실패했습니다".into()))
+        }
         Ok(restored) => Ok(restored),
     }
 }
@@ -536,19 +613,23 @@ fn perform_chat(
     cancel: &AtomicBool,
 ) -> Result<(), PasteFailure> {
     let (saved, seq, pid) = publish(backend, text, target, cancel)?;
-    let run = if cancel.load(Ordering::SeqCst) {
-        ChatRun::Untouched
+    let (run, sent) = if cancel.load(Ordering::SeqCst) {
+        (ChatRun::Untouched, SendRun::Stopped)
     } else {
         backend.send_chat(steps, cancel, pid, seq)
     };
     match run {
         ChatRun::Sent => Ok(()),
-        ChatRun::Stranded => Err(PasteFailure::Stranded),
+        ChatRun::Stranded => Err(PasteFailure::Stranded {
+            blocked: sent == SendRun::Blocked,
+        }),
         ChatRun::Untouched => {
             // 키를 보내지 않았으므로 붙여넣기가 클립보드를 읽을 일이 없어 바로 복원한다.
-            backend
-                .restore_if_unchanged(&saved, text, seq)
-                .map_err(PasteFailure::Failed)?;
+            let restored = backend.restore_if_unchanged(&saved, text, seq);
+            if sent == SendRun::Blocked {
+                return Err(PasteFailure::InputBlocked);
+            }
+            restored.map_err(PasteFailure::Failed)?;
             if cancel.load(Ordering::SeqCst) {
                 Err(PasteFailure::Cancelled)
             } else {

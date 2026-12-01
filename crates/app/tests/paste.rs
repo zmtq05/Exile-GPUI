@@ -10,9 +10,10 @@ use exile_app::paste::{
     PasteBackend, PasteOutcome, PasteRequest, PasteSelection, PasteWorker, SetTextError,
     WheelSession,
 };
+use exile_app::session::{NoticeLevel, UiNotice};
 use exile_core::search_strings::{Entry, EntryBody, NumberRange};
 use exile_platform::clipboard::{ClipboardError, Restore};
-use exile_platform::send::{ChatRun, Step, chat_steps, copy_steps, paste_steps};
+use exile_platform::send::{ChatRun, SendRun, Step, chat_steps, copy_steps, paste_steps};
 
 #[derive(Debug, PartialEq)]
 enum Call {
@@ -39,7 +40,7 @@ struct Fake {
     set_error: Option<&'static str>,
     post_publish_error: bool,
     set_blocked: Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>,
-    send_ok: bool,
+    send_run: SendRun,
     restored: Result<bool, String>,
     blocked: Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>,
     cancel_seen: Arc<AtomicBool>,
@@ -61,7 +62,7 @@ struct Fake {
     replace_after_save: bool,
     replace_after_publish: bool,
     replace_after_sleep: bool,
-    chat_run: ChatRun,
+    chat_run: (ChatRun, SendRun),
 }
 impl Fake {
     fn new() -> Self {
@@ -70,7 +71,7 @@ impl Fake {
             modifiers: true,
             save_error: false,
             set_error: None,
-            send_ok: true,
+            send_run: SendRun::Done,
             restored: Ok(true),
             blocked: None,
             cancel_seen: Arc::default(),
@@ -93,7 +94,7 @@ impl Fake {
             replace_after_save: false,
             replace_after_publish: false,
             replace_after_sleep: false,
-            chat_run: ChatRun::Sent,
+            chat_run: (ChatRun::Sent, SendRun::Done),
         }
     }
     fn record(&self, call: Call) {
@@ -156,7 +157,7 @@ impl PasteBackend for Fake {
             Ok(Some(published))
         }
     }
-    fn send(&mut self, steps: &[Step], cancel: &AtomicBool, pid: u32, seq: u32) -> bool {
+    fn send(&mut self, steps: &[Step], cancel: &AtomicBool, pid: u32, seq: u32) -> SendRun {
         self.record(Call::Send(steps.to_vec(), pid));
         if let Some((entered, release)) = self.blocked.take() {
             entered.send(()).unwrap();
@@ -168,9 +169,19 @@ impl PasteBackend for Fake {
         }
         let cancelled = cancel.load(Ordering::SeqCst);
         self.cancel_seen.store(cancelled, Ordering::SeqCst);
-        self.send_ok && !cancelled
+        if cancelled {
+            SendRun::Stopped
+        } else {
+            self.send_run
+        }
     }
-    fn send_chat(&mut self, steps: &[Step], _: &AtomicBool, pid: u32, _: u32) -> ChatRun {
+    fn send_chat(
+        &mut self,
+        steps: &[Step],
+        _: &AtomicBool,
+        pid: u32,
+        _: u32,
+    ) -> (ChatRun, SendRun) {
         self.record(Call::Chat(steps.to_vec(), pid));
         self.chat_run
     }
@@ -399,13 +410,13 @@ fn chat_command_waits_after_opening_and_is_not_restored() {
 #[test]
 fn chat_stopped_after_opening_notifies_without_restoring() {
     let mut fake = Fake::new();
-    fake.chat_run = ChatRun::Stranded;
+    fake.chat_run = (ChatRun::Stranded, SendRun::Stopped);
     let calls = fake.calls.clone();
     let (worker, rx) = start(fake);
     worker.submit_chat("/exit".into());
     assert!(matches!(
         receive(&rx),
-        PasteOutcome::ChatFailed { error }
+        PasteOutcome::ChatFailed { error, elevation: None }
             if error == "채팅 명령 전송이 중단됐습니다. 채팅 입력란을 확인하세요"
     ));
     worker.stop();
@@ -422,7 +433,7 @@ fn chat_stopped_after_opening_notifies_without_restoring() {
 #[test]
 fn chat_without_any_key_restores_clipboard() {
     let mut fake = Fake::new();
-    fake.chat_run = ChatRun::Untouched;
+    fake.chat_run = (ChatRun::Untouched, SendRun::Stopped);
     let calls = fake.calls.clone();
     let (worker, rx) = start(fake);
     worker.submit_chat("/exit".into());
@@ -432,6 +443,61 @@ fn chat_without_any_key_restores_clipboard() {
         calls.lock().unwrap().last(),
         Some(&Call::Restore("/exit".into()))
     );
+}
+
+#[test]
+fn blocked_chat_notices_and_restoration_follow_progress() {
+    for run in [ChatRun::Untouched, ChatRun::Stranded, ChatRun::Sent] {
+        let mut fake = Fake::new();
+        fake.chat_run = (run, SendRun::Blocked);
+        let calls = fake.calls.clone();
+        let (worker, rx) = start(fake);
+        worker.submit_chat("/exit".into());
+        let elevation = || {
+            UiNotice::new(
+                "elevation",
+                "키 보내기가 막혔습니다. 게임이 관리자 권한이면 앱도 관리자 권한으로 실행하세요",
+                NoticeLevel::Error,
+            )
+        };
+        match run {
+            ChatRun::Untouched => assert_eq!(
+                receive(&rx),
+                PasteOutcome::InputBlocked {
+                    id: None,
+                    notice: elevation()
+                }
+            ),
+            ChatRun::Stranded => assert_eq!(
+                receive(&rx),
+                PasteOutcome::ChatFailed {
+                    error: "채팅 명령 전송이 중단됐습니다. 채팅 입력란을 확인하세요".into(),
+                    elevation: Some(elevation()),
+                }
+            ),
+            ChatRun::Sent => {
+                // 같은 대기열의 검색 결과가 먼저 오면 완료된 채팅은 알리지 않은 것이다.
+                worker.submit(request(1, "search"));
+                assert_eq!(
+                    receive(&rx),
+                    PasteOutcome::Done {
+                        id: 1,
+                        restored: true
+                    }
+                );
+            }
+        }
+        worker.stop();
+        assert!(rx.try_recv().is_err(), "{run:?}");
+        assert_eq!(
+            calls
+                .lock()
+                .unwrap()
+                .contains(&Call::Restore("/exit".into())),
+            run == ChatRun::Untouched,
+            "{run:?}"
+        );
+    }
 }
 
 #[test]
@@ -1134,7 +1200,7 @@ fn capture_read_failure_skips_clipboard_writes_and_key_sends() {
 #[test]
 fn send_failure_still_waits_and_restores() {
     let mut fake = Fake::new();
-    fake.send_ok = false;
+    fake.send_run = SendRun::Stopped;
     let calls = fake.calls.clone();
     let (worker, rx) = start(fake);
     worker.submit(request(1, "x"));
