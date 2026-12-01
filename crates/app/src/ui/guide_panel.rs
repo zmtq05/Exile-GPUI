@@ -1,4 +1,6 @@
 //! A passive, intrinsically sized guide. Measure the body, not the clipped window.
+use std::borrow::Cow;
+
 use exile_core::timer::{TimerStatus, format_time};
 use gpui::{Context, Entity, EventEmitter, Subscription, Window, div, prelude::*};
 
@@ -7,7 +9,6 @@ use super::{
     icon_set::IconSet,
     theme::{self, Theme},
 };
-use crate::session::PatchState;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GuidePanelEvent {
@@ -45,11 +46,12 @@ impl Render for GuidePanel {
             .w_full()
             .flex_shrink_0()
             .gap(theme.px(3., scale));
-        if matches!(
-            model.session.patch_state(),
-            PatchState::DifferentMinor { .. }
-        ) {
-            body = body.child(div().text_color(theme::WARNING).child("다른 리그 팩"));
+        if let Some(warning) = model.session.guide_warning() {
+            let banner = div().text_color(theme::WARNING);
+            body = body.child(match warning {
+                Cow::Borrowed(text) => banner.child(text),
+                Cow::Owned(text) => banner.child(text),
+            });
         }
         if model.session.guide_missing() {
             body = body.child(

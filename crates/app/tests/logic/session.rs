@@ -15,6 +15,7 @@ use exile_core::{
     state::{Loaded, SlotProgress, SlotState, store::load_or_default},
 };
 
+use exile_platform::log_reader::LogStatus;
 fn text(spans: &[Span]) -> String {
     spans.iter().map(|span| span.text.as_str()).collect()
 }
@@ -139,6 +140,44 @@ fn patch_warnings() {
             log: "3.28.0".into()
         }
     );
+}
+
+#[test]
+fn log_health_warning_takes_precedence_until_the_reader_recovers() {
+    let mut s = session(true);
+    s.apply_start_patch(Some("3.28.0"));
+    assert_eq!(s.guide_warning().as_deref(), Some("다른 리그 팩"));
+    let path = PathBuf::from("synthetic.log");
+    for (kind, label) in [
+        (std::io::ErrorKind::NotFound, "파일 없음"),
+        (std::io::ErrorKind::PermissionDenied, "읽기 오류"),
+    ] {
+        s.apply_log_status(LogStatus::Unreadable {
+            path: path.clone(),
+            kind,
+            reason: "합성 오류".into(),
+        });
+        assert_eq!(s.log_status_label(), label);
+        assert_eq!(
+            s.guide_warning().as_deref(),
+            Some(
+                "게임 로그를 읽지 못합니다: synthetic.log. 가이드가 자동으로 넘어가지 않습니다. [paths] log_file을 확인하세요"
+            ),
+        );
+    }
+    s.apply_log_status(LogStatus::Stale { path });
+    assert_eq!(s.log_status_label(), "오래된 파일");
+    assert_eq!(
+        s.guide_warning().as_deref(),
+        Some(
+            "게임이 이 로그에 쓰지 않습니다: synthetic.log. 가이드가 자동으로 넘어가지 않습니다. [paths] log_file을 확인하세요"
+        ),
+    );
+    s.apply_log_status(LogStatus::Healthy);
+    assert_eq!(s.log_status_label(), "정상");
+    assert_eq!(s.guide_warning().as_deref(), Some("다른 리그 팩"));
+    s.apply_start_patch(None);
+    assert!(s.guide_warning().is_none());
 }
 
 #[test]

@@ -22,7 +22,8 @@ use exile_platform::{
     game::{self, Game},
     hook::{GameTarget, HookEvent, HookHandle, HookThread, tick_ms},
     instance::open_folder,
-    log_reader::LogReader,
+    log_reader::{LogReader, LogStatus},
+    process,
     window::{self, WindowMode},
 };
 use gpui::{App, AppContext as _, AsyncApp, Entity, Subscription, Task};
@@ -832,6 +833,8 @@ impl Coordinator {
             model.debug.game_foreground = false;
             model.debug.stats = None;
             model.debug.key_start_error = None;
+            model.session.reset_log_status();
+            model.debug.last_log_line = None;
             cx.notify();
         });
         log::info!("game detached; waiting");
@@ -956,8 +959,20 @@ impl Coordinator {
                 );
             },
         );
+        let game_foreground = current.hook.as_deref().map_or_else(
+            || game::foreground_pid() == Some(current.game.pid),
+            HookHandle::initial_foreground,
+        );
+        self.model.update(cx, |model, cx| {
+            sample_campaign_timer(model, game_foreground);
+            model.debug.game_foreground = game_foreground;
+            model.session.reset_log_status();
+            model.debug.last_log_line = None;
+            cx.notify();
+        });
+        let game_started = process::start_time(current.game.pid);
         let (tx, rx) = async_channel::bounded(1024);
-        match LogReader::spawn(log_path.clone(), tx) {
+        match LogReader::spawn(log_path.clone(), game_started, tx) {
             Ok(reader) => {
                 reader.set_paused(self.paused);
                 current.log = Some(reader);
@@ -971,21 +986,15 @@ impl Coordinator {
                     )
                 }));
             }
-            Err(error) => self.windows.notices.push(UiNotice::new(
-                "log-start",
-                format!("로그 시작 실패: {error}"),
-                NoticeLevel::Error,
-            )),
+            Err(error) => self.model.update(cx, |model, cx| {
+                model.session.apply_log_status(LogStatus::Unreadable {
+                    path: log_path.clone(),
+                    kind: error.kind(),
+                    reason: format!("로그 스레드 시작 실패: {error}"),
+                });
+                cx.notify();
+            }),
         }
-        let game_foreground = current.hook.as_deref().map_or_else(
-            || game::foreground_pid() == Some(current.game.pid),
-            HookHandle::initial_foreground,
-        );
-        self.model.update(cx, |model, cx| {
-            sample_campaign_timer(model, game_foreground);
-            model.debug.game_foreground = game_foreground;
-            cx.notify();
-        });
         let hwnd = current.game.hwnd;
         let (capture, results) = CaptureWorker::start_with(move || WgcSource::new(hwnd));
         current.capture = Some(capture);

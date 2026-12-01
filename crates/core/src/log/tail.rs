@@ -13,6 +13,7 @@ pub struct FileIdentity {
 /// 호출자가 한 번에 읽는 바이트 수의 상한.
 pub const MAX_READ: usize = 1 << 20;
 pub const MAX_PARTIAL: usize = 64 * 1024;
+pub const WEB_ROOT_SEARCH_LIMIT: u64 = 16 * 1024 * 1024;
 
 pub struct TailState {
     identity: Option<FileIdentity>,
@@ -91,7 +92,8 @@ fn push_line(lines: &mut Vec<String>, bytes: &[u8]) {
     }
 }
 
-/// 끝에서 64 KiB씩 훑는다. 블록 경계를 넘는 줄과 끝에 줄바꿈 없는 줄도 잇는다.
+/// 끝에서 최대 [`WEB_ROOT_SEARCH_LIMIT`]까지 64 KiB씩 훑는다. 블록 경계를 넘는 줄과
+/// 끝에 줄바꿈 없는 줄도 잇되, 상한에서 잘린 줄은 해석하지 않는다.
 /// `MAX_PARTIAL`을 넘는 줄은 통째로 건너뛴다. 블록 사이에 취소되면 `Interrupted`,
 /// 읽는 도중 EOF에 도달하면 `UnexpectedEof`를 반환한다.
 pub fn find_last_web_root(
@@ -104,11 +106,12 @@ pub fn find_last_web_root(
     let mut reversed = Vec::new();
     let mut discarding = false;
     let mut end = len;
-    while end > 0 {
+    let limit = len.saturating_sub(WEB_ROOT_SEARCH_LIMIT);
+    while end > limit {
         if cancelled() {
             return Err(io::ErrorKind::Interrupted.into());
         }
-        let size = end.min(MAX_PARTIAL as u64) as usize;
+        let size = (end - limit).min(MAX_PARTIAL as u64) as usize;
         let start = end - size as u64;
         let mut filled = 0;
         while filled < size {
@@ -136,7 +139,7 @@ pub fn find_last_web_root(
         }
         end = start;
     }
-    Ok(if discarding {
+    Ok(if discarding || limit > 0 {
         None
     } else {
         web_root_reversed(&mut reversed)

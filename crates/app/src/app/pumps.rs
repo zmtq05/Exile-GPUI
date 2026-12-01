@@ -335,14 +335,18 @@ pub(super) fn log_pump(
 ) -> Task<()> {
     cx.spawn(async move |cx| {
         while let Ok(first) = rx.recv().await {
-            let force_redraw = model.update(cx, |model, _| {
+            let force_redraw = model.update(cx, |model, cx| {
+                let mut changed = false;
                 let mut event = Some(first);
                 while let Some(next) = event {
                     match next {
                         LogMessage::Event(event) => {
                             let _ = menu_tx.try_send(MenuInput::Log(event));
                         }
-                        LogMessage::LastLine(time) => model.debug.last_log_line = Some(time),
+                        LogMessage::LastLine(time) => {
+                            changed |= model.debug.last_log_line != Some(time);
+                            model.debug.last_log_line = Some(time);
+                        }
                         LogMessage::StartPatch(patch) => {
                             let _ = menu_tx.try_send(MenuInput::StartPatch(patch));
                         }
@@ -353,12 +357,17 @@ pub(super) fn log_pump(
                                 NoticeLevel::Error,
                             )));
                         }
-                        LogMessage::Error(error) => log::error!("로그 읽기 실패: {error}"),
+                        LogMessage::Status(status) => {
+                            changed |= model.session.apply_log_status(status);
+                        }
                     }
                     if model.force_redraw {
                         break;
                     }
                     event = rx.try_recv().ok();
+                }
+                if changed {
+                    cx.notify();
                 }
                 model.force_redraw
             });

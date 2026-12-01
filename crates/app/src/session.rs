@@ -2,6 +2,7 @@
 //! Character names stay in slot state and never enter notices or logs.
 
 use std::{
+    borrow::Cow,
     collections::BTreeMap,
     ops::Range,
     path::PathBuf,
@@ -30,6 +31,7 @@ use exile_core::{
     },
     timer::{CampaignClock, CampaignCsv, CampaignTimer, Split, TimerDisplay},
 };
+use exile_platform::log_reader::LogStatus;
 
 use crate::slots::{
     ImportTarget, ImportToken, ImportedPob, RuntimeSlot, SlotBank, SlotRemoval, SlotSnapshot,
@@ -143,6 +145,7 @@ pub struct Session {
     lookahead: usize,
     omni_label: String,
     patch: PatchState,
+    log_status: LogStatus,
     notices: Vec<UiNotice>,
     last_observed_area: Option<AreaId>,
     campaign_timer_enabled: bool,
@@ -187,6 +190,7 @@ impl Session {
             lookahead: settings.progress.lookahead_steps as usize,
             omni_label: settings.hotkeys.omni.label(),
             patch: PatchState::Unknown,
+            log_status: LogStatus::Healthy,
             notices,
             last_observed_area: None,
             campaign_timer_enabled: settings.ui.campaign_timer,
@@ -1236,6 +1240,54 @@ impl Session {
 
     pub fn patch_state(&self) -> &PatchState {
         &self.patch
+    }
+
+    pub fn apply_log_status(&mut self, status: LogStatus) -> bool {
+        if self.log_status == status {
+            return false;
+        }
+        match &status {
+            LogStatus::Healthy => log::info!("게임 로그를 다시 읽습니다"),
+            LogStatus::Unreadable { path, reason, .. } => {
+                log::warn!("게임 로그를 읽지 못합니다: {}: {reason}", path.display());
+            }
+            LogStatus::Stale { path } => {
+                log::warn!("게임이 이 로그에 쓰지 않습니다: {}", path.display());
+            }
+        }
+        self.log_status = status;
+        true
+    }
+
+    pub(crate) fn reset_log_status(&mut self) {
+        self.log_status = LogStatus::Healthy;
+    }
+
+    pub fn log_status_label(&self) -> &'static str {
+        match self.log_status {
+            LogStatus::Healthy => "정상",
+            LogStatus::Unreadable {
+                kind: std::io::ErrorKind::NotFound,
+                ..
+            } => "파일 없음",
+            LogStatus::Unreadable { .. } => "읽기 오류",
+            LogStatus::Stale { .. } => "오래된 파일",
+        }
+    }
+
+    pub fn guide_warning(&self) -> Option<Cow<'static, str>> {
+        let (problem, path) = match &self.log_status {
+            LogStatus::Unreadable { path, .. } => ("게임 로그를 읽지 못합니다", path),
+            LogStatus::Stale { path } => ("게임이 이 로그에 쓰지 않습니다", path),
+            LogStatus::Healthy => {
+                return matches!(self.patch, PatchState::DifferentMinor { .. })
+                    .then_some(Cow::Borrowed("다른 리그 팩"));
+            }
+        };
+        Some(Cow::Owned(format!(
+            "{problem}: {}. 가이드가 자동으로 넘어가지 않습니다. [paths] log_file을 확인하세요",
+            path.display(),
+        )))
     }
 
     pub fn take_notices(&mut self) -> Vec<UiNotice> {

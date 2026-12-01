@@ -1,6 +1,7 @@
 #![cfg(windows)]
 
 use std::fs::{self, OpenOptions};
+use std::io::ErrorKind;
 use std::io::Write;
 use std::os::windows::fs::OpenOptionsExt;
 use std::path::PathBuf;
@@ -13,7 +14,7 @@ use exile_core::ids::AreaId;
 use exile_core::log::tail::MAX_PARTIAL;
 use exile_core::log::{LogEvent, LogTime};
 use exile_platform::file_id::{identity, open_shared};
-use exile_platform::log_reader::{LogMessage, LogReader, LogReaderHandle};
+use exile_platform::log_reader::{LogMessage, LogReader, LogReaderHandle, LogStatus};
 
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
 
@@ -40,7 +41,7 @@ impl TempLog {
 
     fn start(&self) -> (LogReaderHandle, Receiver<LogMessage>) {
         let (tx, rx) = async_channel::bounded(1024);
-        (LogReader::spawn(self.path.clone(), tx).unwrap(), rx)
+        (LogReader::spawn(self.path.clone(), None, tx).unwrap(), rx)
     }
 
     fn append(&self, contents: &str) {
@@ -134,8 +135,9 @@ fn rotated_file_read_from_start() {
     let log = TempLog::new(Some(&area_line("old")));
     let (handle, rx) = log.start();
     assert_eq!(receive(&rx), LogMessage::StartPatch(None));
-    fs::remove_file(&log.path).unwrap();
-    fs::write(&log.path, area_line("replacement")).unwrap();
+    let replacement = log.path.with_file_name("replacement.log");
+    fs::write(&replacement, area_line("replacement")).unwrap();
+    fs::rename(replacement, &log.path).unwrap();
     assert_eq!(receive(&rx), event("replacement"));
     assert_quiet(&rx);
     stop(handle);
@@ -169,12 +171,19 @@ fn missing_file_reports_once_and_reads_first_file_from_start() {
     let log = TempLog::new(None);
     let (handle, rx) = log.start();
     assert_eq!(receive(&rx), LogMessage::StartPatch(None));
-    assert!(matches!(receive(&rx), LogMessage::Error(_)));
+    assert!(matches!(receive(&rx),
+        LogMessage::Status(LogStatus::Unreadable { path, kind: ErrorKind::NotFound, reason })
+        if path == log.path && !reason.is_empty()
+    ));
     assert_quiet(&rx);
     fs::write(&log.path, area_line("created")).unwrap();
+    assert_eq!(receive(&rx), LogMessage::Status(LogStatus::Healthy));
     assert_eq!(receive(&rx), event("created"));
     fs::remove_file(&log.path).unwrap();
-    assert!(matches!(receive(&rx), LogMessage::Error(_)));
+    assert!(matches!(receive(&rx),
+        LogMessage::Status(LogStatus::Unreadable { path, kind: ErrorKind::NotFound, .. })
+        if path == log.path
+    ));
     assert_quiet(&rx);
     stop(handle);
 }
@@ -231,7 +240,7 @@ fn shared_handle_allows_writer_and_replacement_identity() {
 fn stop_unblocks_full_channel_without_draining() {
     let log = TempLog::new(Some(""));
     let (tx, rx) = async_channel::bounded(1);
-    let handle = LogReader::spawn(log.path.clone(), tx).unwrap();
+    let handle = LogReader::spawn(log.path.clone(), None, tx).unwrap();
     assert_eq!(receive(&rx), LogMessage::StartPatch(None));
     log.append(&(area_line("first") + &area_line("second") + &area_line("third")));
     let deadline = Instant::now() + Duration::from_secs(2);
@@ -272,9 +281,13 @@ fn startup_sharing_failure_retries_without_replaying_existing_lines() {
         .open(&log.path)
         .unwrap();
     let (handle, rx) = log.start();
-    assert!(matches!(receive(&rx), LogMessage::Error(_)));
+    assert!(matches!(receive(&rx),
+        LogMessage::Status(LogStatus::Unreadable { path, kind, reason })
+        if path == log.path && kind != ErrorKind::NotFound && !reason.is_empty()
+    ));
     assert_quiet(&rx);
     drop(exclusive);
+    assert_eq!(receive(&rx), LogMessage::Status(LogStatus::Healthy));
     assert_eq!(
         receive(&rx),
         LogMessage::StartPatch(Some("3.29.3.3".into()))

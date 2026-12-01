@@ -1,10 +1,31 @@
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use windows::Win32::{
-    Foundation::{ERROR_INVALID_PARAMETER, WAIT_OBJECT_0, WAIT_TIMEOUT},
-    System::Threading::{INFINITE, OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject},
+    Foundation::{ERROR_INVALID_PARAMETER, FILETIME, WAIT_OBJECT_0, WAIT_TIMEOUT},
+    System::Threading::{
+        GetProcessTimes, INFINITE, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+        PROCESS_SYNCHRONIZE, WaitForSingleObject,
+    },
 };
 use windows::core::{Error, HRESULT, Owned, Result};
+
+/// 프로세스 생성 시각. 프로세스가 없거나 조회할 수 없으면 `None`.
+pub fn start_time(pid: u32) -> Option<SystemTime> {
+    // SAFETY: 단순 값 인자이며 핸들은 상속하지 않는다.
+    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
+    // SAFETY: 방금 열어 소유한 핸들이며 `Owned`가 모든 경로에서 닫는다.
+    let handle = unsafe { Owned::new(handle) };
+    let [mut created, mut exited, mut kernel, mut user] = [FILETIME::default(); 4];
+    // SAFETY: 핸들과 네 개의 출력 자리는 호출이 끝날 때까지 유효하다.
+    unsafe { GetProcessTimes(*handle, &mut created, &mut exited, &mut kernel, &mut user) }.ok()?;
+    // FILETIME은 1601년부터 100 ns 단위다. Unix 기준 시각으로 옮긴다.
+    let ticks = (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime);
+    let ticks = ticks.checked_sub(116_444_736_000_000_000)?;
+    UNIX_EPOCH.checked_add(Duration::new(
+        ticks / 10_000_000,
+        (ticks % 10_000_000) as u32 * 100,
+    ))
+}
 
 /// 프로세스가 이미 없거나 대기 중 끝나면 `true`, 시간이 지나면 `false`.
 pub fn wait_process_exit(pid: u32, timeout: Duration) -> Result<bool> {

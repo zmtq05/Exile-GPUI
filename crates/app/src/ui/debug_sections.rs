@@ -55,6 +55,7 @@ pub struct DebugInputs<'a> {
     pub key_start_error: Option<&'a str>,
     pub game_foreground: bool,
     pub log_paused: bool,
+    pub log_status: &'static str,
     pub force_redraw: bool,
     pub omni_profile: OmniProfile,
     pub screen: Option<&'a CaptureContext>,
@@ -175,7 +176,8 @@ fn status_rows(inputs: &DebugInputs) -> Vec<DebugRow> {
     let log = plain(
         "로그",
         format!(
-            "{} · 강제 다시 그리기 {}",
+            "{} · {} · 강제 다시 그리기 {}",
+            inputs.log_status,
             if inputs.log_paused {
                 "멈춤"
             } else {

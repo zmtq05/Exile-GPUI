@@ -1,6 +1,11 @@
-use exile_core::log::tail::{FileIdentity, MAX_PARTIAL, TailState, find_last_web_root};
+use exile_core::log::is_stale_log;
+use exile_core::log::tail::{
+    FileIdentity, MAX_PARTIAL, TailState, WEB_ROOT_SEARCH_LIMIT, find_last_web_root,
+};
 use std::cell::Cell;
 use std::io;
+use std::time::{Duration, UNIX_EPOCH};
+
 const ID: FileIdentity = FileIdentity {
     volume: 1,
     index: 2,
@@ -103,11 +108,16 @@ fn invalid_utf8_is_lossy_and_split_utf8_is_joined() {
     );
 }
 fn scan(data: &[u8], max_read: usize) -> io::Result<Option<String>> {
+    scan_after(data, max_read, 0)
+}
+
+fn scan_after(data: &[u8], max_read: usize, earliest_offset: u64) -> io::Result<Option<String>> {
     find_last_web_root(
         data.len() as u64,
         || false,
         |offset, buffer| {
             assert!(buffer.len() <= MAX_PARTIAL);
+            assert!(offset >= earliest_offset);
             let start = offset as usize;
             let n = buffer.len().min(data.len() - start).min(max_read);
             buffer[..n].copy_from_slice(&data[start..start + n]);
@@ -145,6 +155,20 @@ fn web_root_at_file_start_and_unterminated_end() {
 fn no_web_root() {
     assert_eq!(scan(b"", usize::MAX).unwrap(), None);
     assert_eq!(scan(&vec![b'x'; 200 * 1024], usize::MAX).unwrap(), None);
+}
+
+#[test]
+fn web_root_search_does_not_read_beyond_its_limit_or_parse_a_cut_line() {
+    let line = b"[synthetic] Web root: https://example.invalid/patch/3.29/\n";
+    let mut data = vec![b'\n'; WEB_ROOT_SEARCH_LIMIT as usize + 1];
+    data[..line.len()].copy_from_slice(line);
+    assert_eq!(scan_after(&data, usize::MAX, 1).unwrap(), None);
+    assert_eq!(
+        scan(&data[..data.len() - 1], usize::MAX)
+            .unwrap()
+            .as_deref(),
+        Some("3.29")
+    );
 }
 
 #[test]
@@ -198,4 +222,38 @@ fn web_root_read_errors_propagate() {
             .kind(),
         io::ErrorKind::UnexpectedEof
     );
+}
+
+#[test]
+fn stale_log_requires_grace_no_activity_and_an_older_modification_time() {
+    let grace = Duration::from_secs(60);
+    let started = UNIX_EPOCH + Duration::from_secs(100);
+    let older = started - Duration::from_millis(5_001);
+    assert!(is_stale_log(grace, false, Some(older), Some(started)));
+    for (elapsed, activity, modified, game_started) in [
+        (
+            grace - Duration::from_millis(1),
+            false,
+            Some(older),
+            Some(started),
+        ),
+        (grace, true, Some(older), Some(started)),
+        (
+            grace,
+            false,
+            Some(started - Duration::from_secs(5)),
+            Some(started),
+        ),
+        (grace, false, Some(started), Some(started)),
+        (
+            grace,
+            false,
+            Some(started + Duration::from_secs(1)),
+            Some(started),
+        ),
+        (grace, false, Some(older), None),
+        (grace, false, None, Some(started)),
+    ] {
+        assert!(!is_stale_log(elapsed, activity, modified, game_started));
+    }
 }

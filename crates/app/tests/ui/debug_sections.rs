@@ -67,6 +67,7 @@ impl Fixture {
             key_start_error: None,
             game_foreground: false,
             log_paused: false,
+            log_status: "정상",
             force_redraw: false,
             omni_profile: OmniProfile::Immediate,
             screen: self.screen.as_ref(),
@@ -172,6 +173,7 @@ fn input_mode_and_omni_key_style_are_readable() {
     inputs.omni_profile = OmniProfile::ShortLong;
     inputs.game_foreground = true;
     inputs.log_paused = true;
+    inputs.log_status = "오래된 파일";
     inputs.force_redraw = true;
     let sections = debug_sections(&inputs);
     let status = &sections[0].rows;
@@ -182,7 +184,10 @@ fn input_mode_and_omni_key_style_are_readable() {
         (foreground.value.as_str(), foreground.tone),
         ("예", DebugTone::Good)
     );
-    assert_eq!(row(status, "로그").value, "멈춤 · 강제 다시 그리기 켬");
+    assert_eq!(
+        row(status, "로그").value,
+        "오래된 파일 · 멈춤 · 강제 다시 그리기 켬"
+    );
 
     fixture.hook = Some(StatsSnapshot {
         mouse_hook_installed: true,
@@ -203,7 +208,10 @@ fn input_mode_and_omni_key_style_are_readable() {
         (foreground.value.as_str(), foreground.tone),
         ("아니요", DebugTone::Normal)
     );
-    assert_eq!(row(status, "로그").value, "읽는 중 · 강제 다시 그리기 끔");
+    assert_eq!(
+        row(status, "로그").value,
+        "정상 · 읽는 중 · 강제 다시 그리기 끔"
+    );
 }
 
 #[test]
@@ -605,6 +613,7 @@ fn debug_state_stamps_the_detection_when_it_is_applied() {
         key_start_error: None,
         game_foreground: true,
         log_paused: false,
+        log_status: "정상",
         force_redraw: false,
         omni_profile: OmniProfile::Immediate,
         screen: debug.capture_context.as_ref(),

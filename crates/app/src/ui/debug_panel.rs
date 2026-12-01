@@ -163,6 +163,7 @@ impl Render for DebugPanel {
             key_start_error: model.debug.key_start_error.as_deref(),
             game_foreground: model.debug.game_foreground,
             log_paused: model.debug.log_paused,
+            log_status: session.log_status_label(),
             force_redraw: model.force_redraw,
             omni_profile: omni::omni_profile(
                 session.game(),
