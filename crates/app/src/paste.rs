@@ -36,6 +36,7 @@ pub enum PasteOutcome {
     Failed { id: u64, error: String },
     Copied { id: u64, text: Option<String> },
     WriteFailed { error: String },
+    ChatFailed { error: String },
 }
 
 impl PasteOutcome {
@@ -46,7 +47,7 @@ impl PasteOutcome {
             | Self::Cancelled { id }
             | Self::Failed { id, .. }
             | Self::Copied { id, .. } => Some(*id),
-            Self::WriteFailed { .. } => None,
+            Self::WriteFailed { .. } | Self::ChatFailed { .. } => None,
         }
     }
 }
@@ -196,9 +197,20 @@ struct State {
 }
 
 enum Request {
-    Paste(PasteRequest),
+    Paste { kind: PasteKind, text: String },
     Copy { id: u64, wait_ms: u32 },
     Write { text: String },
+}
+
+enum PasteKind {
+    Search(u64),
+    Chat,
+}
+
+enum PasteFailure {
+    ModifiersHeld,
+    Cancelled,
+    Failed(String),
 }
 
 struct Queued {
@@ -235,6 +247,7 @@ impl PasteWorker {
         let worker_shared = Arc::clone(&shared);
         let worker = thread::spawn(move || {
             let paste_steps = send::paste_steps(paste_delay_ms);
+            let chat_steps = send::chat_steps();
             let copy_steps = send::copy_steps();
             while let Ok(Message::Request(queued)) = requests.recv() {
                 if let Request::Write { text } = &queued.request {
@@ -260,38 +273,67 @@ impl PasteWorker {
                     }
                     state.active = Some(Arc::clone(&cancel));
                 }
-                let (operation, mut outcome) = match &queued.request {
-                    Request::Paste(request) => (
-                        "붙여넣기",
-                        perform(&mut backend, request, queued.target, &paste_steps, &cancel),
-                    ),
-                    Request::Copy { id, wait_ms } => (
-                        "복사",
-                        PasteOutcome::Copied {
-                            id: *id,
-                            text: perform_copy(
-                                &mut backend,
-                                queued.target,
-                                &copy_steps,
-                                *wait_ms,
-                                &cancel,
-                            ),
-                        },
-                    ),
+                // 완료와 전경 상실의 경계도 등록과 같은 잠금에서 결정한다.
+                let finish = || {
+                    let mut state = worker_shared.lock().expect("paste state poisoned");
+                    state.active = None;
+                    cancel.load(Ordering::SeqCst)
+                };
+                let (operation, outcome) = match &queued.request {
+                    Request::Paste { kind, text } => {
+                        let (operation, steps) = match kind {
+                            PasteKind::Search(_) => ("붙여넣기", paste_steps.as_slice()),
+                            PasteKind::Chat => ("채팅 명령", chat_steps.as_slice()),
+                        };
+                        let result = perform(&mut backend, text, queued.target, steps, &cancel);
+                        let result = if finish() {
+                            Err(PasteFailure::Cancelled)
+                        } else {
+                            result
+                        };
+                        let outcome = match kind {
+                            PasteKind::Search(id) => match result {
+                                Ok(restored) => PasteOutcome::Done { id: *id, restored },
+                                Err(PasteFailure::Cancelled) => PasteOutcome::Cancelled { id: *id },
+                                Err(PasteFailure::ModifiersHeld) => {
+                                    PasteOutcome::ModifiersHeld { id: *id }
+                                }
+                                Err(PasteFailure::Failed(error)) => {
+                                    PasteOutcome::Failed { id: *id, error }
+                                }
+                            },
+                            PasteKind::Chat => match result {
+                                Ok(_) => {
+                                    log::info!("{operation} outcome=Done");
+                                    continue;
+                                }
+                                Err(PasteFailure::Cancelled) => {
+                                    log::info!("{operation} outcome=Cancelled");
+                                    continue;
+                                }
+                                Err(PasteFailure::ModifiersHeld) => PasteOutcome::ChatFailed {
+                                    error: "수정키가 눌려 있어 전송하지 않았습니다".into(),
+                                },
+                                Err(PasteFailure::Failed(error)) => {
+                                    PasteOutcome::ChatFailed { error }
+                                }
+                            },
+                        };
+                        (operation, outcome)
+                    }
+                    Request::Copy { id, wait_ms } => {
+                        let text = perform_copy(
+                            &mut backend,
+                            queued.target,
+                            &copy_steps,
+                            *wait_ms,
+                            &cancel,
+                        );
+                        let text = if finish() { None } else { text };
+                        ("복사", PasteOutcome::Copied { id: *id, text })
+                    }
                     Request::Write { .. } => unreachable!(),
                 };
-                {
-                    let mut state = worker_shared.lock().expect("paste state poisoned");
-                    // 완료와 전경 상실의 경계도 같은 잠금에서 결정한다.
-                    if cancel.load(Ordering::SeqCst) {
-                        if let PasteOutcome::Copied { text, .. } = &mut outcome {
-                            *text = None;
-                        } else if let Some(id) = outcome.id() {
-                            outcome = PasteOutcome::Cancelled { id };
-                        }
-                    }
-                    state.active = None;
-                }
                 let kind = match &outcome {
                     PasteOutcome::Done { .. } => "Done",
                     PasteOutcome::ModifiersHeld { .. } => "ModifiersHeld",
@@ -299,6 +341,7 @@ impl PasteWorker {
                     PasteOutcome::Failed { .. } => "Failed",
                     PasteOutcome::Copied { .. } => "Copied",
                     PasteOutcome::WriteFailed { .. } => "WriteFailed",
+                    PasteOutcome::ChatFailed { .. } => "ChatFailed",
                 };
                 log::info!("{operation} outcome={kind}");
                 // 수신자가 닫혀도 대기 중인 요청의 처리와 복원은 계속한다.
@@ -316,7 +359,17 @@ impl PasteWorker {
     }
 
     pub fn submit(&self, req: PasteRequest) {
-        self.enqueue(Request::Paste(req));
+        self.enqueue(Request::Paste {
+            kind: PasteKind::Search(req.id),
+            text: req.text,
+        });
+    }
+
+    pub fn submit_chat(&self, text: String) {
+        self.enqueue(Request::Paste {
+            kind: PasteKind::Chat,
+            text,
+        });
     }
 
     pub fn copy(&self, id: u64, copy_wait_ms: u32) {
@@ -387,57 +440,47 @@ impl Drop for PasteWorker {
 
 fn perform(
     backend: &mut impl PasteBackend,
-    request: &PasteRequest,
+    text: &str,
     target: Option<u32>,
     steps: &[Step],
     cancel: &AtomicBool,
-) -> PasteOutcome {
-    let id = request.id;
+) -> Result<bool, PasteFailure> {
     let cancelled = || cancel.load(Ordering::SeqCst);
     if cancelled() {
-        return PasteOutcome::Cancelled { id };
+        return Err(PasteFailure::Cancelled);
     }
     let released = backend.wait_modifiers_released(500);
     if cancelled() {
-        return PasteOutcome::Cancelled { id };
+        return Err(PasteFailure::Cancelled);
     }
     if !released {
-        return PasteOutcome::ModifiersHeld { id };
+        return Err(PasteFailure::ModifiersHeld);
     }
-    let (saved, saved_seq) = match backend.save_with_sequence() {
-        Ok(saved) => saved,
-        Err(error) => return PasteOutcome::Failed { id, error },
-    };
+    let (saved, saved_seq) = backend.save_with_sequence().map_err(PasteFailure::Failed)?;
     // UI의 전경 알림은 늦거나 버려질 수 있으므로 클립보드를 바꾸기 직전에 실제 전경을 확인한다.
     let Some(pid) = target.filter(|&pid| !cancelled() && backend.game_foreground(pid)) else {
-        return PasteOutcome::Cancelled { id };
+        return Err(PasteFailure::Cancelled);
     };
-    let seq = match backend.set_text(&saved, &request.text, saved_seq) {
+    let seq = match backend.set_text(&saved, text, saved_seq) {
         Ok(Some(seq)) => seq,
-        Ok(None) => return PasteOutcome::Cancelled { id },
+        Ok(None) => return Err(PasteFailure::Cancelled),
         Err(error) => {
             if error.published {
                 backend.sleep_ms(120);
             }
-            return PasteOutcome::Failed {
-                id,
-                error: error.error,
-            };
+            return Err(PasteFailure::Failed(error.error));
         }
     };
     let sent = !cancelled() && backend.send(steps, cancel, pid, seq);
     backend.sleep_ms(120);
-    let restored = backend.restore_if_unchanged(&saved, &request.text, seq);
+    let restored = backend.restore_if_unchanged(&saved, text, seq);
     if cancelled() {
-        return PasteOutcome::Cancelled { id };
+        return Err(PasteFailure::Cancelled);
     }
     match restored {
-        Err(error) => PasteOutcome::Failed { id, error },
-        Ok(_) if !sent => PasteOutcome::Failed {
-            id,
-            error: "키 송신에 실패했습니다".into(),
-        },
-        Ok(restored) => PasteOutcome::Done { id, restored },
+        Err(error) => Err(PasteFailure::Failed(error)),
+        Ok(_) if !sent => Err(PasteFailure::Failed("키 송신에 실패했습니다".into())),
+        Ok(restored) => Ok(restored),
     }
 }
 

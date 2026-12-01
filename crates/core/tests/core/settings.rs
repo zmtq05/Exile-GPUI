@@ -46,6 +46,79 @@ fn default_text_equals_default_struct() {
 }
 
 #[test]
+fn chat_macros_default_and_hotkey_parsing() {
+    let defaults = Settings::parse(Path::new("settings.toml"), "").unwrap();
+    assert_eq!(defaults.hotkeys.fast_travel, None);
+    assert_eq!(defaults.hotkeys.custom_macros, None);
+    assert_eq!(
+        defaults.chat_macros.fast_travel,
+        [
+            "kingsmarch",
+            "monastery",
+            "menagerie",
+            "heist",
+            "sanctum",
+            "delve",
+            "guild"
+        ]
+    );
+    assert_eq!(defaults.chat_macros.custom, ["/exit", "/dnd"]);
+
+    let enabled = Settings::parse(
+        Path::new("settings.toml"),
+        "[hotkeys]\nfast_travel = 'Ctrl+F6'\ncustom_macros = 'Alt+F7'",
+    )
+    .unwrap();
+    assert_eq!(
+        enabled.hotkeys.fast_travel,
+        Some(Hotkey::parse("Ctrl+F6").unwrap())
+    );
+    assert_eq!(
+        enabled.hotkeys.custom_macros,
+        Some(Hotkey::parse("Alt+F7").unwrap())
+    );
+}
+
+#[test]
+fn chat_macros_reject_invalid_destinations_and_commands() {
+    for invalid in [
+        "fast_travel = ['hideout']",
+        "fast_travel = ['guild', 'guild']",
+        "custom = ['  ']",
+        r#"custom = ["/dnd\n/exit"]"#,
+        r#"custom = ["/dnd\r"]"#,
+        "custom = ['/a', '/b', '/c', '/d', '/e', '/f', '/g', '/h', '/i', '/j']",
+    ] {
+        let error = Settings::parse(
+            Path::new("settings.toml"),
+            &format!("[chat_macros]\n{invalid}"),
+        )
+        .unwrap_err();
+        assert_eq!(
+            (error.line, error.kind),
+            (2, DiagnosticKind::Parse),
+            "{invalid}"
+        );
+    }
+}
+
+#[test]
+fn chat_macro_list_editor_preserves_literal_commas_and_quotes() {
+    let key = SettingKey::CustomMacroCommands;
+    let mut settings = Settings::default();
+    let commands = ["/dnd 자리 비움, 잠시", "/afk \"돌아옴\""];
+    settings.chat_macros.custom = commands.map(str::to_owned).into();
+    assert_eq!(
+        parse_chat_macro_list(key, &chat_macro_list_text(&settings, key)).unwrap(),
+        commands
+    );
+    assert!(parse_chat_macro_list(key, "[42]").is_err());
+    assert!(
+        parse_chat_macro_list(SettingKey::FastTravelDestinations, "['guild', 'guild']").is_err()
+    );
+}
+
+#[test]
 fn bad_hotkey_reports_line() {
     let text = "[hotkeys]\nguide_prev = \"F3\"\nguide_next = \"F99\"\n";
     let d = Settings::parse(Path::new("settings.toml"), text).unwrap_err();
@@ -774,6 +847,36 @@ fn save_settings_merges_only_changed_keys_with_external_edits() {
             "panel = true",
         )
     );
+}
+
+#[test]
+fn chat_macro_settings_round_trip_preserves_comments() {
+    let dir = TestDir::new();
+    let file = dir.file();
+    let before = concat!(
+        "[hotkeys]\nfast_travel = '' # travel key\ncustom_macros = 'Alt+F7'\n",
+        "[chat_macros]\nfast_travel = ['guild'] # destinations\ncustom = ['/dnd'] # commands\n",
+    );
+    fs::write(&file, before).unwrap();
+    let base = Settings::parse(&file, before).unwrap();
+    let mut pending = base.clone();
+    pending.hotkeys.fast_travel = Some(Hotkey::parse("Ctrl+F6").unwrap());
+    pending.hotkeys.custom_macros = None;
+    pending.chat_macros.fast_travel.push("heist".into());
+    pending
+        .chat_macros
+        .custom
+        .push("/afk 잠시, 곧 돌아옴".into());
+
+    assert_eq!(
+        save_settings(&file, &base, &pending, resolve).unwrap(),
+        pending
+    );
+    let saved = fs::read_to_string(&file).unwrap();
+    assert_eq!(Settings::parse(&file, &saved).unwrap(), pending);
+    assert!(saved.contains("fast_travel = \"Ctrl+F6\" # travel key"));
+    assert!(saved.contains("fast_travel = ['guild', \"heist\"] # destinations"));
+    assert!(saved.contains("custom = ['/dnd', \"/afk 잠시, 곧 돌아옴\"] # commands"));
 }
 
 #[test]

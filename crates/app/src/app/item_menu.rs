@@ -9,7 +9,7 @@ use exile_platform::{
     mouse_pos::cursor_physical,
     window::{self, WindowMode},
 };
-use gpui::{AsyncApp, Subscription};
+use gpui::{AsyncApp, SharedString, Subscription};
 
 use super::{
     MenuInput,
@@ -105,19 +105,56 @@ pub(super) fn sync_item_menu_placement(
     }
 }
 
+pub(super) enum ItemMenuChoice {
+    Link(ItemLinks),
+    Chat(String),
+}
+
 pub(super) struct OpenItemMenu {
     pub(super) window: OverlayWindow<ItemMenuWindow>,
     pub(super) _subscription: Subscription,
-    pub(super) links: Vec<ItemLinks>,
+    pub(super) choices: Vec<ItemMenuChoice>,
     pub(super) cursor: Option<PhysicalPoint>,
     pub(super) placed: Option<PhysicalRect>,
     pub(super) generation: u64,
 }
 
 impl OpenItemMenu {
-    pub(super) fn open(
+    pub(super) fn open_links(
         cx: &mut AsyncApp,
         menu: ItemMenu,
+        current: &Attached,
+        generation: u64,
+        tx: async_channel::Sender<MenuInput>,
+    ) -> Result<Self> {
+        let rows = menu.entries.into_iter().map(|entry| {
+            (
+                entry.label.into(),
+                ItemMenuChoice::Link(ItemLinks {
+                    urls: entry.urls,
+                    clipboard_after: entry.clipboard_after,
+                }),
+            )
+        });
+        Self::open(cx, rows, current, generation, tx)
+    }
+
+    pub(super) fn open_commands(
+        cx: &mut AsyncApp,
+        commands: Vec<String>,
+        current: &Attached,
+        generation: u64,
+        tx: async_channel::Sender<MenuInput>,
+    ) -> Result<Self> {
+        let rows = commands
+            .into_iter()
+            .map(|command| (command.as_str().into(), ItemMenuChoice::Chat(command)));
+        Self::open(cx, rows, current, generation, tx)
+    }
+
+    fn open(
+        cx: &mut AsyncApp,
+        rows: impl Iterator<Item = (SharedString, ItemMenuChoice)>,
         current: &Attached,
         generation: u64,
         tx: async_channel::Sender<MenuInput>,
@@ -125,21 +162,9 @@ impl OpenItemMenu {
         let hook = current
             .hook
             .as_deref()
-            .context("아이템 메뉴용 훅이 없습니다")?;
+            .context("선택 메뉴용 훅이 없습니다")?;
         let cursor = cursor_physical();
-        let (labels, links): (Vec<_>, Vec<_>) = menu
-            .entries
-            .into_iter()
-            .map(|entry| {
-                (
-                    entry.label.into(),
-                    ItemLinks {
-                        urls: entry.urls,
-                        clipboard_after: entry.clipboard_after,
-                    },
-                )
-            })
-            .unzip();
+        let (labels, choices): (Vec<_>, Vec<_>) = rows.unzip();
         let mut subscription = None;
         let opened = cx.update(|cx| {
             let font_size = cx.global::<theme::Theme>().font_size;
@@ -169,7 +194,7 @@ impl OpenItemMenu {
         Ok(Self {
             window: opened,
             _subscription: subscription.expect("메뉴 구독"),
-            links,
+            choices,
             cursor,
             placed: None,
             generation,
@@ -183,7 +208,7 @@ impl OpenItemMenu {
         let rect = cx.update(|cx| {
             let font_size = cx.global::<theme::Theme>().font_size;
             let width = ItemMenuWindow::width(font_size, current.rect.width);
-            let height = ItemMenuWindow::height(self.links.len(), font_size);
+            let height = ItemMenuWindow::height(self.choices.len(), font_size);
             cursor_menu_rect(current.rect, self.cursor, width, height)
         });
         let id = self.window.handle().window_id().as_u64();

@@ -1,4 +1,4 @@
-//! 게임에서 복사와 검색창 붙여넣기에 쓸 키 순서와 주입 입력 실행.
+//! 게임에서 복사, 검색창 붙여넣기, 채팅 명령에 쓸 키 순서와 주입 입력 실행.
 //! Enter는 게임 채팅으로 전송될 수 있어 검색에서 보내지 않는다.
 //! 키 누름 직전마다 호출자의 대상 확인을 거친다.
 //! 취소, 대상 확인 실패, 송신 실패 시 이 실행이 누른 키를 누른 반대 순서로 뗀다.
@@ -13,7 +13,7 @@ use windows::Win32::{
             KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, MAPVK_VK_TO_VSC, MOUSE_EVENT_FLAGS,
             MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEINPUT, MapVirtualKeyW, SendInput,
             VIRTUAL_KEY, VK_C, VK_CONTROL, VK_DELETE, VK_ESCAPE, VK_LCONTROL, VK_LMENU, VK_LSHIFT,
-            VK_LWIN, VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_RWIN,
+            VK_LWIN, VK_RCONTROL, VK_RETURN, VK_RMENU, VK_RSHIFT, VK_RWIN,
         },
         WindowsAndMessaging::{GetWindowThreadProcessId, WindowFromPoint},
     },
@@ -45,6 +45,23 @@ pub fn paste_steps(paste_delay_ms: u32) -> Vec<Step> {
         Up(u16::from(b'V')),
         Wait(10),
         Up(VK_CONTROL.0),
+    ]
+}
+
+/// 채팅창을 열고 남아 있던 입력을 바꾼 뒤 명령을 전송한다.
+pub fn chat_steps() -> [Step; 10] {
+    use Step::{Down, Up};
+    [
+        Down(VK_RETURN.0),
+        Up(VK_RETURN.0),
+        Down(VK_CONTROL.0),
+        Down(u16::from(b'A')),
+        Up(u16::from(b'A')),
+        Down(u16::from(b'V')),
+        Up(u16::from(b'V')),
+        Up(VK_CONTROL.0),
+        Down(VK_RETURN.0),
+        Up(VK_RETURN.0),
     ]
 }
 

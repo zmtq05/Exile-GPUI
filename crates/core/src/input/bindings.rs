@@ -94,7 +94,7 @@ pub fn build_tables(
     settings: &Settings,
     resolve: impl Fn(&Hotkey) -> Result<ResolvedKey, String>,
 ) -> Result<[Bindings; 3], BindingError> {
-    const COMMON_BINDINGS: usize = 9;
+    const COMMON_BINDINGS: usize = 11;
     const TREE_KEYS: [(&str, u8, u16, ActionKey); 6] = [
         ("tree_q", b'Q', 0x10, ActionKey::TreePrev),
         ("tree_e", b'E', 0x12, ActionKey::TreeNext),
@@ -157,6 +157,18 @@ pub fn build_tables(
             settings.hotkeys.toggle_debug.as_ref(),
             ActionKey::ToggleDebug,
             BindingKind::PressRelease,
+        ),
+        (
+            "fast_travel",
+            settings.hotkeys.fast_travel.as_ref(),
+            ActionKey::FastTravel,
+            BindingKind::ShortLong,
+        ),
+        (
+            "custom_macros",
+            settings.hotkeys.custom_macros.as_ref(),
+            ActionKey::CustomMacros,
+            BindingKind::ShortLong,
         ),
     ];
     // 휠 종료, 트리 종료 둘, 좌우 Alt를 더한 정적 항목 수.

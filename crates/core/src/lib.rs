@@ -1,4 +1,5 @@
 pub mod acquire;
+pub mod chat_macros;
 pub mod datapack;
 pub mod detect;
 pub mod game;

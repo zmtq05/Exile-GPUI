@@ -9,6 +9,8 @@ pub enum ActionKey {
     ToggleGuideSelect,
     ToggleSettings,
     ToggleDebug,
+    FastTravel,
+    CustomMacros,
     TreePrev,
     TreeNext,
     TreeAscendancy(u8),

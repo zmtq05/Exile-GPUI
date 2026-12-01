@@ -4,6 +4,7 @@ use std::{
 };
 
 use exile_core::{
+    chat_macros,
     detect::CaptureMethod,
     game::Game,
     geometry::PhysicalRect,
@@ -23,7 +24,7 @@ use super::Coordinator;
 use crate::{
     app::{
         MenuInput, OmniBarriers, OmniCommand, OmniInput, hook_inbox_drained,
-        item_menu::{OpenItemMenu, take_dismissed_item_menu},
+        item_menu::{ItemMenuChoice, OpenItemMenu, take_dismissed_item_menu},
         menu_widget::OpenMenuWidget,
         omni_fallback,
         pumps::{
@@ -134,6 +135,10 @@ impl Coordinator {
             {
                 if action.key == ActionKey::GuideHint {
                     self.overlays.guide_hint.key(cx, action.phase, *generation);
+                    continue;
+                }
+                if matches!(action.key, ActionKey::FastTravel | ActionKey::CustomMacros) {
+                    self.handle_chat_macro(cx, *action, *generation);
                     continue;
                 }
                 let action = *action;
@@ -661,6 +666,14 @@ impl Coordinator {
                     ));
                     continue;
                 }
+                MenuInput::Paste(PasteOutcome::ChatFailed { error }) => {
+                    self.windows.notices.push(UiNotice::new(
+                        "chat-macro",
+                        format!("채팅 매크로 실패: {error}"),
+                        NoticeLevel::Error,
+                    ));
+                    continue;
+                }
                 MenuInput::Paste(PasteOutcome::Copied { id, text }) => {
                     let epoch = self.foreground_epoch.current();
                     if !self.attached.as_ref().is_some_and(Attached::in_foreground) {
@@ -703,7 +716,7 @@ impl Coordinator {
                     && self.overlays.item_menu.as_ref().is_some_and(|popup| {
                         popup.window.handle().window_id() == window
                             && popup.placed.is_some()
-                            && index < popup.links.len()
+                            && index < popup.choices.len()
                     })
                     && self.model.read_with(cx, |m, _| m.debug.game_foreground)
                     && self.attached.as_ref().is_some_and(Attached::in_foreground) =>
@@ -1146,11 +1159,66 @@ impl Coordinator {
         }
     }
 
+    fn handle_chat_macro(&mut self, cx: &mut AsyncApp, action: Action, generation: u64) {
+        let Some(current) = self.attached.as_ref().filter(|a| a.in_foreground()) else {
+            return;
+        };
+        let settings = &self.settings.chat_macros;
+        let hook = current.hook.as_deref();
+        if action.phase == ActionPhase::Short {
+            let command = match action.key {
+                ActionKey::FastTravel => Some(chat_macros::fast_travel_short()),
+                ActionKey::CustomMacros => chat_macros::custom_short(settings),
+                _ => None,
+            };
+            if let Some(command) = command {
+                if let Some(popup) = self.overlays.item_menu.take() {
+                    popup.close(cx, hook);
+                }
+                self.worker.submit_chat(command.to_owned());
+            }
+            return;
+        }
+        let commands = match (action.key, action.phase) {
+            (ActionKey::FastTravel, ActionPhase::Long) => {
+                chat_macros::fast_travel_menu(settings, self.settings.game)
+            }
+            (ActionKey::CustomMacros, ActionPhase::Long) => {
+                chat_macros::custom_menu(settings).to_vec()
+            }
+            _ => return,
+        };
+        if commands.is_empty() {
+            return;
+        }
+        if let Some(popup) = self.overlays.item_menu.take() {
+            popup.close(cx, hook);
+        }
+        if let Some(popup) = self.overlays.menu_widget.take() {
+            popup.close(cx, hook);
+        }
+        if let Some(popup) = self.overlays.gem_cut.take() {
+            popup.close(cx, hook);
+        }
+        self.menu_state.open = None;
+        match OpenItemMenu::open_commands(cx, commands, current, generation, self.menu_tx.clone()) {
+            Ok(popup) => self.overlays.item_menu = Some(popup),
+            Err(error) => log::warn!("채팅 매크로 메뉴 열기 실패: {error}"),
+        }
+    }
+
     fn handle_item_picked(&mut self, cx: &mut AsyncApp, index: usize) {
         let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());
         let mut popup = self.overlays.item_menu.take().expect("열린 아이템 메뉴");
-        let link = popup.links.swap_remove(index);
+        let choice = popup.choices.swap_remove(index);
         popup.close(cx, hook);
+        let link = match choice {
+            ItemMenuChoice::Link(link) => link,
+            ItemMenuChoice::Chat(command) => {
+                self.worker.submit_chat(command);
+                return;
+            }
+        };
         match link.open(open_url) {
             Ok(Some(level)) => self.worker.write(level),
             Ok(None) => {}
@@ -1476,7 +1544,7 @@ impl Coordinator {
             }
             MenuEffect::ItemMenu(menu) => {
                 let current = self.attached.as_ref().expect("연결");
-                match OpenItemMenu::open(
+                match OpenItemMenu::open_links(
                     cx,
                     menu,
                     current,

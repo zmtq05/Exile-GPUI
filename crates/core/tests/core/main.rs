@@ -1,4 +1,5 @@
 mod acquire;
+mod chat_macros;
 mod datapack_load;
 mod detect;
 mod diagnostic;

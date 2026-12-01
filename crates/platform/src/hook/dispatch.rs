@@ -252,10 +252,10 @@ impl Dispatcher {
                     {
                         continue;
                     }
-                    let timeout = if b.kind == BindingKind::ObserveHold {
-                        GUIDE_HINT_HOLD_MS
-                    } else {
-                        long_press_ms
+                    let timeout = match (b.kind, b.action) {
+                        (BindingKind::ObserveHold, _) => GUIDE_HINT_HOLD_MS,
+                        (_, ActionKey::FastTravel | ActionKey::CustomMacros) => omni_long_press_ms,
+                        _ => long_press_ms,
                     };
                     machines.push((b.action, KeyMachine::new(b.action, timeout)));
                 }

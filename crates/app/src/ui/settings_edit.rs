@@ -5,7 +5,7 @@ use std::{cell::Cell, ops::RangeInclusive, path::Path, rc::Rc, time::Duration};
 use exile_core::settings::{
     COPY_WAIT_MS_RANGE, FieldError, Hotkey, LONG_PRESS_MS_RANGE, LOOKAHEAD_STEPS_RANGE,
     PASTE_DELAY_MS_RANGE, SettingKey, Settings, TOLERANCE_RANGE, WHEEL_THROTTLE_MS_RANGE,
-    binding_label,
+    binding_label, chat_macro_list_text,
 };
 use gpui::{
     App, Context, Div, Entity, EntityInputHandler as _, FocusHandle, Focusable as _, SharedString,
@@ -28,6 +28,10 @@ const PATHS: [PathField; 5] = [
     (GameExeNames, "실행 파일", None),
     (DatapackDir, "데이터 팩", Some("자동")),
     GUIDE_PATH,
+];
+const CHAT_LISTS: [(SettingKey, &str); 2] = [
+    (FastTravelDestinations, "이동 목적지"),
+    (CustomMacroCommands, "사용자 명령"),
 ];
 
 struct NumberField {
@@ -92,7 +96,7 @@ const CAPTURE_TOLERANCE: NumberField = NumberField {
 };
 const OTHER_NUMBERS: [NumberField; 2] = [LOOKAHEAD, CAPTURE_TOLERANCE];
 
-const HOTKEYS: [SettingKey; 9] = [
+const HOTKEYS: [SettingKey; 11] = [
     GuidePrev,
     GuideNext,
     GuideHint,
@@ -102,6 +106,8 @@ const HOTKEYS: [SettingKey; 9] = [
     ToggleGuideSelect,
     ToggleSettings,
     ToggleDebug,
+    FastTravel,
+    CustomMacros,
 ];
 const DEBUG_FLAGS: [(SettingKey, &str); 2] =
     [(Panel, "디버그 패널"), (ForceRedraw, "강제 다시 그리기")];
@@ -145,6 +151,7 @@ pub(super) fn measure_labels(
             .chain([GamePassiveTree])
             .map(|key| width(binding_label(key.name())))
             .chain(TIMINGS.iter().map(|field| width(field.label)))
+            .chain(CHAT_LISTS.map(|(_, label)| width(label)))
             .fold(gpui::px(0.), gpui::Pixels::max),
         SettingsSection::ScreenChecks => {
             width(CAPTURE_TOLERANCE.label).max(width(SAVE_FAILED_CAPTURE_LABEL))
@@ -163,7 +170,11 @@ fn value_help(key: SettingKey) -> Option<&'static str> {
         CopyWaitMs => "아이템 정보를 복사한 뒤 클립보드를 읽기까지 기다리는 시간입니다.",
         PasteDelayMs => "검색 문자열을 붙여넣을 때 다음 입력 전까지 기다리는 시간입니다.",
         WheelThrottleMs => "연달아 돌린 휠을 새 붙여넣기로 처리하는 최소 간격입니다.",
-        OmniLongPressMs => "omni 키를 길게 눌렀다고 판단하는 시간입니다.",
+        OmniLongPressMs => "omni 키나 채팅 매크로 키를 길게 눌렀다고 판단하는 시간입니다.",
+        FastTravelDestinations => "허용할 이동 목적지를 메뉴 순서대로 입력합니다. 예: [\"guild\"]",
+        CustomMacroCommands => {
+            "첫 명령은 짧게 눌렀을 때, 이후 명령은 길게 눌렀을 때의 메뉴에 씁니다. 예: [\"/exit\", \"/dnd\"]"
+        }
         LongPressMs => "이전·다음 단계 단축키를 길게 눌렀다고 판단하는 시간입니다.",
         _ => return None,
     })
@@ -231,6 +242,9 @@ impl EditInput {
                 if numeric {
                     view.edits.pending.set_number_text(key, text);
                     view.edits.after_edit();
+                } else if matches!(key, FastTravelDestinations | CustomMacroCommands) {
+                    view.edits.pending.set_chat_macro_text(key, text);
+                    view.edits.after_edit();
                 } else {
                     view.edits.set(key, PendingValue::Text(text.to_owned()));
                     view.edits.probe_path(key, true, cx);
@@ -268,6 +282,7 @@ struct Recording {
 pub(super) struct SettingsEdits {
     pending: PendingSettings,
     paths: [EditInput; PATHS.len()],
+    chat_lists: [EditInput; CHAT_LISTS.len()],
     timings: [EditInput; TIMINGS.len()],
     other_numbers: [EditInput; OTHER_NUMBERS.len()],
     changed: usize,
@@ -284,6 +299,8 @@ impl SettingsEdits {
         cx: &mut Context<SettingsWindow>,
     ) -> Self {
         let paths = PATHS.map(|(key, _, _)| EditInput::new(key, path_text(&base, key), false, cx));
+        let chat_lists = CHAT_LISTS
+            .map(|(key, _)| EditInput::new(key, chat_macro_list_text(&base, key), false, cx));
         let mut numbers = |field: NumberField| {
             EditInput::new(field.key, (field.value)(&base).to_string(), true, cx)
         };
@@ -292,6 +309,7 @@ impl SettingsEdits {
         let mut edits = Self {
             pending: PendingSettings::new(base),
             paths,
+            chat_lists,
             timings,
             other_numbers,
             changed: 0,
@@ -363,6 +381,7 @@ impl SettingsEdits {
     fn fields(&self) -> impl Iterator<Item = &EditInput> {
         self.paths
             .iter()
+            .chain(&self.chat_lists)
             .chain(&self.timings)
             .chain(&self.other_numbers)
     }
@@ -370,6 +389,7 @@ impl SettingsEdits {
     fn field_mut(&mut self, key: SettingKey) -> &mut EditInput {
         self.paths
             .iter_mut()
+            .chain(&mut self.chat_lists)
             .chain(&mut self.timings)
             .chain(&mut self.other_numbers)
             .find(|field| field.key == key)
@@ -402,6 +422,9 @@ impl SettingsEdits {
             }
         }
         let base = self.pending.base();
+        for input in &mut self.chat_lists {
+            input.reset(chat_macro_list_text(base, input.key), cx);
+        }
         for (input, field) in self
             .timings
             .iter_mut()
@@ -577,7 +600,7 @@ impl SettingsWindow {
         self.rendered_text_input.is_some()
     }
 
-    /// 경로·실행 파일 이름·숫자 칸의 한 줄 편집기. 키 기록 칸은 글자 입력을 받지 않는다.
+    /// 경로·문자열 목록·숫자 칸의 한 줄 편집기. 키 기록 칸은 글자 입력을 받지 않는다.
     pub fn edit_input(&self, key: SettingKey) -> Option<&Entity<TextInput>> {
         self.edits
             .fields()
@@ -641,6 +664,8 @@ impl SettingsWindow {
                         keys.toggle_guide_select,
                         keys.toggle_settings,
                         keys.toggle_debug,
+                        keys.fast_travel,
+                        keys.custom_macros,
                     ])
                     .map(|(key, value)| self.key_row(key, value, scale, cx)),
             )
@@ -652,6 +677,12 @@ impl SettingsWindow {
                     .iter()
                     .map(|field| self.number_row(field, scale, cx)),
             )
+            .child(theme::settings_heading(
+                "채팅 매크로 목록 (TOML 배열)",
+                theme,
+                scale,
+            ))
+            .children(CHAT_LISTS.map(|(key, label)| self.path_row(key, label, None, scale, cx)))
     }
 
     pub(super) fn debug_flags(&self, scale: f32, cx: &Context<Self>) -> impl Iterator<Item = Div> {
@@ -800,6 +831,8 @@ impl SettingsWindow {
                         | ToggleGuideSelect
                         | ToggleSettings
                         | ToggleDebug
+                        | FastTravel
+                        | CustomMacros
                 ),
                 |row| {
                     row.child(
@@ -881,13 +914,17 @@ impl SettingsWindow {
         let input = self.edit_input(key).expect("편집 입력 칸");
         let text = input.read(cx).text();
         let theme = cx.global::<Theme>();
+        let selector = match key {
+            FastTravelDestinations => "fast_travel_destinations",
+            _ => key.name(),
+        };
         let field = div()
             .relative()
             .flex()
             .items_center()
             .flex_1()
             .min_w_0()
-            .debug_selector(move || format!("settings-{}", key.name()));
+            .debug_selector(move || format!("settings-{selector}"));
         if self.edits.is_saving() {
             return field
                 .text_color(theme::MUTED_TEXT)
@@ -906,7 +943,7 @@ impl SettingsWindow {
                     .flex()
                     .flex_1()
                     .min_w_0()
-                    .debug_selector(|| format!("settings-{}-value:{text}", key.name()))
+                    .debug_selector(|| format!("settings-{selector}-value:{text}"))
                     .child(input.clone()),
             )
             .when_some(

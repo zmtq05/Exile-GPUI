@@ -11,6 +11,7 @@ use serde::de::{self, Deserializer};
 use toml::de::{DeTable, DeValue, Deserializer as TomlDeserializer};
 use toml_edit::{Array, Document, Item, RawString, Table, Value};
 
+use crate::chat_macros::{ChatMacros, check_destinations, normalize_commands};
 use crate::game::Game;
 use crate::input::bindings::{BindingError, ResolvedKey, build_tables};
 use crate::state::store::{StoreError, save_atomic_bytes};
@@ -220,6 +221,10 @@ pub struct Hotkeys {
     pub toggle_settings: Option<Hotkey>,
     #[serde(deserialize_with = "optional_hotkey")]
     pub toggle_debug: Option<Hotkey>,
+    #[serde(deserialize_with = "optional_hotkey")]
+    pub fast_travel: Option<Hotkey>,
+    #[serde(deserialize_with = "optional_hotkey")]
+    pub custom_macros: Option<Hotkey>,
 }
 
 impl Default for Hotkeys {
@@ -239,6 +244,8 @@ impl Default for Hotkeys {
             toggle_guide_select: None,
             toggle_settings: None,
             toggle_debug: None,
+            fast_travel: None,
+            custom_macros: None,
         }
     }
 }
@@ -420,6 +427,7 @@ pub struct Settings {
     pub game: Game,
     pub paths: Paths,
     pub hotkeys: Hotkeys,
+    pub chat_macros: ChatMacros,
     pub timing: Timing,
     pub progress: Progress,
     pub capture: Capture,
@@ -445,6 +453,12 @@ toggle_guide = ""
 toggle_guide_select = ""
 toggle_settings = ""
 toggle_debug = ""
+fast_travel = ""
+custom_macros = ""
+
+[chat_macros]
+fast_travel = ["kingsmarch", "monastery", "menagerie", "heist", "sanctum", "delve", "guild"]
+custom = ["/exit", "/dnd"]
 
 [timing]
 long_press_ms = 1000
@@ -557,7 +571,7 @@ macro_rules! setting_keys {
         }
 
         impl SettingKey {
-            pub const ALL: [Self; 25] = [$($( Self::$key, )+)+];
+            pub const ALL: [Self; 29] = [$($( Self::$key, )+)+];
 
             pub const fn section(self) -> &'static str {
                 match self {
@@ -599,6 +613,12 @@ setting_keys! {
         ToggleGuideSelect => toggle_guide_select: OptionalHotkey,
         ToggleSettings => toggle_settings: OptionalHotkey,
         ToggleDebug => toggle_debug: OptionalHotkey,
+        FastTravel => fast_travel: OptionalHotkey,
+        CustomMacros => custom_macros: OptionalHotkey,
+    },
+    chat_macros {
+        FastTravelDestinations => fast_travel: Names,
+        CustomMacroCommands => custom: Names,
     },
     timing {
         LongPressMs => long_press_ms: Number,
@@ -614,6 +634,32 @@ setting_keys! {
         ForceRedraw => force_redraw: Flag,
         SaveFailedCaptures => save_failed_captures: Flag,
     },
+}
+
+/// 한 줄 설정 칸에서도 설정 파일과 같은 배열 표기를 쓴다.
+pub fn chat_macro_list_text(settings: &Settings, key: SettingKey) -> String {
+    key.value(settings).into_toml().to_string()
+}
+
+pub fn parse_chat_macro_list(key: SettingKey, text: &str) -> Result<Vec<String>, String> {
+    let value = text
+        .parse::<Value>()
+        .map_err(|error| error.message().to_owned())?;
+    let array = value.as_array().ok_or("문자열 배열을 입력해 주세요")?;
+    let mut list = array
+        .iter()
+        .map(|item| {
+            item.as_str()
+                .map(str::to_owned)
+                .ok_or("문자열만 입력해 주세요")
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    match key {
+        SettingKey::FastTravelDestinations => check_destinations(&list),
+        SettingKey::CustomMacroCommands => normalize_commands(&mut list),
+        _ => unreachable!("채팅 매크로 목록이 아닙니다"),
+    }?;
+    Ok(list)
 }
 
 #[derive(Debug, Clone)]
@@ -667,6 +713,8 @@ pub fn binding_label(name: &'static str) -> &'static str {
         "toggle_guide_select" => "가이드 선택",
         "toggle_settings" => "설정 창",
         "toggle_debug" => "디버그 패널",
+        "fast_travel" => "빠른 이동 매크로",
+        "custom_macros" => "사용자 매크로",
         "tree_q" => "트리 도식의 Q",
         "tree_e" => "트리 도식의 E",
         "tree_1" => "트리 도식의 1",

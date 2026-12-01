@@ -1,6 +1,8 @@
 use exile_core::{
     input::ResolvedKey,
-    settings::{FieldError, Hotkey, SettingKey, Settings, changed_count, validate},
+    settings::{
+        FieldError, Hotkey, SettingKey, Settings, changed_count, parse_chat_macro_list, validate,
+    },
 };
 
 pub enum PendingValue {
@@ -16,7 +18,7 @@ type Validate = dyn Fn(&Settings, Option<SettingKey>) -> Vec<FieldError>;
 pub struct PendingSettings {
     base: Settings,
     pending: Settings,
-    invalid_numbers: Vec<SettingKey>,
+    invalid_text: Vec<(SettingKey, String)>,
     errors: Vec<FieldError>,
     validate: Box<Validate>,
 }
@@ -34,7 +36,7 @@ impl PendingSettings {
         Self {
             pending: base.clone(),
             base,
-            invalid_numbers: Vec::new(),
+            invalid_text: Vec::new(),
             errors,
             validate: Box::new(move |pending, last_edited| {
                 validate(pending, last_edited, &resolve)
@@ -85,6 +87,8 @@ impl PendingSettings {
             (ToggleGuideSelect, Hotkey(key)) => pending.hotkeys.toggle_guide_select = key,
             (ToggleSettings, Hotkey(key)) => pending.hotkeys.toggle_settings = key,
             (ToggleDebug, Hotkey(key)) => pending.hotkeys.toggle_debug = key,
+            (FastTravel, Hotkey(key)) => pending.hotkeys.fast_travel = key,
+            (CustomMacros, Hotkey(key)) => pending.hotkeys.custom_macros = key,
             (LongPressMs, Number(value)) => pending.timing.long_press_ms = value,
             (OmniLongPressMs, Number(value)) => pending.timing.omni_long_press_ms = value,
             (CopyWaitMs, Number(value)) => pending.timing.copy_wait_ms = value,
@@ -97,7 +101,7 @@ impl PendingSettings {
             (SaveFailedCaptures, Bool(value)) => pending.debug.save_failed_captures = value,
             _ => panic!("{}.{}에 맞지 않는 대기 값", key.section(), key.name()),
         }
-        self.invalid_numbers.retain(|&invalid| invalid != key);
+        self.clear_invalid_text(key);
         self.revalidate(Some(key));
     }
 
@@ -105,11 +109,35 @@ impl PendingSettings {
         if let Ok(value) = text.trim().parse() {
             self.set(key, PendingValue::Number(value));
         } else {
-            if !self.invalid_numbers.contains(&key) {
-                self.invalid_numbers.push(key);
-            }
-            self.revalidate(Some(key));
+            self.set_invalid_text(key, "숫자 입력".into());
         }
+    }
+
+    pub fn set_chat_macro_text(&mut self, key: SettingKey, text: &str) {
+        match parse_chat_macro_list(key, text) {
+            Ok(list) => {
+                match key {
+                    SettingKey::FastTravelDestinations => {
+                        self.pending.chat_macros.fast_travel = list
+                    }
+                    SettingKey::CustomMacroCommands => self.pending.chat_macros.custom = list,
+                    _ => unreachable!("채팅 매크로 목록이 아닙니다"),
+                }
+                self.clear_invalid_text(key);
+                self.revalidate(Some(key));
+            }
+            Err(error) => self.set_invalid_text(key, error),
+        }
+    }
+
+    fn clear_invalid_text(&mut self, key: SettingKey) {
+        self.invalid_text.retain(|(invalid, _)| *invalid != key);
+    }
+
+    fn set_invalid_text(&mut self, key: SettingKey, message: String) {
+        self.clear_invalid_text(key);
+        self.invalid_text.push((key, message));
+        self.revalidate(Some(key));
     }
 
     pub fn path(&self, key: SettingKey) -> Option<&str> {
@@ -141,18 +169,15 @@ impl PendingSettings {
         let mut errors = (self.validate)(&self.pending, last_edited);
         errors.extend(self.errors.drain(..).filter(|error| error.warning));
         self.errors = errors;
-        // 해석할 수 없는 글자가 남은 칸에는 이전 숫자의 범위 오류 대신 해석 오류를 보인다.
-        self.errors.retain(|error| {
-            error
-                .key
-                .is_none_or(|key| !self.invalid_numbers.contains(&key))
-        });
-        self.errors
-            .extend(self.invalid_numbers.iter().map(|&key| FieldError {
-                key: Some(key),
-                message: "숫자 입력".into(),
+        // 해석할 수 없는 글자가 남은 칸에는 이전 값의 오류 대신 해석 오류를 보인다.
+        for (key, message) in &self.invalid_text {
+            self.errors.retain(|error| error.key != Some(*key));
+            self.errors.push(FieldError {
+                key: Some(*key),
+                message: message.clone(),
                 warning: false,
-            }));
+            });
+        }
     }
 
     pub(super) fn set_base(&mut self, saved: &Settings) {
@@ -170,7 +195,7 @@ impl PendingSettings {
             _ => false,
         });
         self.pending.clone_from(&self.base);
-        self.invalid_numbers.clear();
+        self.invalid_text.clear();
         self.revalidate(None);
     }
 

@@ -1429,6 +1429,7 @@ impl PasteState {
             )),
             PasteOutcome::Cancelled { .. }
             | PasteOutcome::Copied { .. }
+            | PasteOutcome::ChatFailed { .. }
             | PasteOutcome::WriteFailed { .. } => None,
         }
     }
