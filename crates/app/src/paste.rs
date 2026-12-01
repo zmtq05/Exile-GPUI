@@ -4,6 +4,7 @@
 //! UI의 전경 알림은 늦거나 버려질 수 있으므로 게임 붙여넣기의 게시 직전과 키 누름 직전마다
 //! 대상 게임 프로세스가 실제 전경인지 확인하고, 아니면 남은 키를 보내지 않고 취소한다.
 //! 게임 붙여넣기로 이미 게시한 텍스트는 취소되어도 마지막 송신 뒤 120ms를 기다려 조건부 복원한다.
+//! 채팅 명령은 게임이 지연되면 복원한 내용을 읽을 수 있어 키를 보낸 뒤에는 복원하지 않는다.
 //! 게시 번호를 확인하지 못하면 키를 보내지 않고 대기한 뒤 복원을 건너뛴다.
 //! 텍스트 게시 전 실패는 platform이 같은 열기 구간에서 저장 내용을 되돌린 뒤 실패로 알린다.
 //! 복사는 읽기 구간에서 확인한 번호가 그대로일 때만 저장 내용을 복원한다.
@@ -20,7 +21,7 @@ use std::time::{Duration, Instant};
 use exile_core::search_strings::{Cursor, Entry, TooLong};
 use exile_platform::{
     clipboard, game,
-    send::{self, Step},
+    send::{self, ChatRun, Step},
 };
 
 pub struct PasteRequest {
@@ -76,6 +77,8 @@ pub trait PasteBackend: Send + 'static {
     ) -> Result<Option<u32>, SetTextError>;
     /// 키 누름 직전마다 게임 전경과 게시 번호를 확인한다. 다르면 취소하고 누른 키를 뗀다.
     fn send(&mut self, steps: &[Step], cancel: &AtomicBool, pid: u32, seq: u32) -> bool;
+    /// 채팅 명령용 `send`. Enter 누름 횟수로 송신 단계를 알린다.
+    fn send_chat(&mut self, steps: &[Step], cancel: &AtomicBool, pid: u32, seq: u32) -> ChatRun;
     fn sleep_ms(&mut self, ms: u32);
     fn now(&self) -> Instant {
         Instant::now()
@@ -138,6 +141,13 @@ impl PasteBackend for Win32Backend {
     fn send(&mut self, steps: &[Step], cancel: &AtomicBool, pid: u32, seq: u32) -> bool {
         let _timer = clipboard::FineTimer::begin();
         send::run(steps, cancel, || {
+            owns_foreground(pid) && clipboard::sequence() == seq
+        })
+    }
+
+    fn send_chat(&mut self, steps: &[Step], cancel: &AtomicBool, pid: u32, seq: u32) -> ChatRun {
+        let _timer = clipboard::FineTimer::begin();
+        send::run_chat(steps, cancel, || {
             owns_foreground(pid) && clipboard::sequence() == seq
         })
     }
@@ -211,6 +221,8 @@ enum PasteFailure {
     ModifiersHeld,
     Cancelled,
     Failed(String),
+    /// 첫 Enter 뒤에 멈춰 채팅 입력란에 명령이 남았을 수 있다. 취소와 무관하게 알린다.
+    Stranded,
 }
 
 struct Queued {
@@ -247,7 +259,7 @@ impl PasteWorker {
         let worker_shared = Arc::clone(&shared);
         let worker = thread::spawn(move || {
             let paste_steps = send::paste_steps(paste_delay_ms);
-            let chat_steps = send::chat_steps();
+            let chat_steps = send::chat_steps(paste_delay_ms);
             let copy_steps = send::copy_steps();
             while let Ok(Message::Request(queued)) = requests.recv() {
                 if let Request::Write { text } = &queued.request {
@@ -281,12 +293,24 @@ impl PasteWorker {
                 };
                 let (operation, outcome) = match &queued.request {
                     Request::Paste { kind, text } => {
-                        let (operation, steps) = match kind {
-                            PasteKind::Search(_) => ("붙여넣기", paste_steps.as_slice()),
-                            PasteKind::Chat => ("채팅 명령", chat_steps.as_slice()),
+                        let (operation, result) = match kind {
+                            PasteKind::Search(_) => (
+                                "붙여넣기",
+                                perform(&mut backend, text, queued.target, &paste_steps, &cancel),
+                            ),
+                            PasteKind::Chat => (
+                                "채팅 명령",
+                                perform_chat(
+                                    &mut backend,
+                                    text,
+                                    queued.target,
+                                    &chat_steps,
+                                    &cancel,
+                                )
+                                .map(|()| false),
+                            ),
                         };
-                        let result = perform(&mut backend, text, queued.target, steps, &cancel);
-                        let result = if finish() {
+                        let result = if finish() && !matches!(result, Err(PasteFailure::Stranded)) {
                             Err(PasteFailure::Cancelled)
                         } else {
                             result
@@ -300,6 +324,9 @@ impl PasteWorker {
                                 }
                                 Err(PasteFailure::Failed(error)) => {
                                     PasteOutcome::Failed { id: *id, error }
+                                }
+                                Err(PasteFailure::Stranded) => {
+                                    unreachable!("검색 붙여넣기는 채팅 입력란을 열지 않는다")
                                 }
                             },
                             PasteKind::Chat => match result {
@@ -317,6 +344,11 @@ impl PasteWorker {
                                 Err(PasteFailure::Failed(error)) => {
                                     PasteOutcome::ChatFailed { error }
                                 }
+                                Err(PasteFailure::Stranded) => PasteOutcome::ChatFailed {
+                                    error:
+                                        "채팅 명령 전송이 중단됐습니다. 채팅 입력란을 확인하세요"
+                                            .into(),
+                                },
                             },
                         };
                         (operation, outcome)
@@ -438,13 +470,13 @@ impl Drop for PasteWorker {
     }
 }
 
-fn perform(
-    backend: &mut impl PasteBackend,
+/// 취소 확인, 수정키 대기, 클립보드 저장, 전경 확인, 게시까지 하고 저장본·게시 번호·대상을 돌려준다.
+fn publish<B: PasteBackend>(
+    backend: &mut B,
     text: &str,
     target: Option<u32>,
-    steps: &[Step],
     cancel: &AtomicBool,
-) -> Result<bool, PasteFailure> {
+) -> Result<(B::Saved, u32, u32), PasteFailure> {
     let cancelled = || cancel.load(Ordering::SeqCst);
     if cancelled() {
         return Err(PasteFailure::Cancelled);
@@ -461,26 +493,68 @@ fn perform(
     let Some(pid) = target.filter(|&pid| !cancelled() && backend.game_foreground(pid)) else {
         return Err(PasteFailure::Cancelled);
     };
-    let seq = match backend.set_text(&saved, text, saved_seq) {
-        Ok(Some(seq)) => seq,
-        Ok(None) => return Err(PasteFailure::Cancelled),
+    match backend.set_text(&saved, text, saved_seq) {
+        Ok(Some(seq)) => Ok((saved, seq, pid)),
+        Ok(None) => Err(PasteFailure::Cancelled),
         Err(error) => {
             if error.published {
                 backend.sleep_ms(120);
             }
-            return Err(PasteFailure::Failed(error.error));
+            Err(PasteFailure::Failed(error.error))
         }
-    };
-    let sent = !cancelled() && backend.send(steps, cancel, pid, seq);
+    }
+}
+
+fn perform(
+    backend: &mut impl PasteBackend,
+    text: &str,
+    target: Option<u32>,
+    steps: &[Step],
+    cancel: &AtomicBool,
+) -> Result<bool, PasteFailure> {
+    let (saved, seq, pid) = publish(backend, text, target, cancel)?;
+    let sent = !cancel.load(Ordering::SeqCst) && backend.send(steps, cancel, pid, seq);
     backend.sleep_ms(120);
     let restored = backend.restore_if_unchanged(&saved, text, seq);
-    if cancelled() {
+    if cancel.load(Ordering::SeqCst) {
         return Err(PasteFailure::Cancelled);
     }
     match restored {
         Err(error) => Err(PasteFailure::Failed(error)),
         Ok(_) if !sent => Err(PasteFailure::Failed("키 송신에 실패했습니다".into())),
         Ok(restored) => Ok(restored),
+    }
+}
+
+/// 채팅 명령은 키를 하나라도 보냈으면 복원하지 않는다. 게임이 지연되면 Ctrl+V가 복원된 내용을 읽어
+/// 공개 채팅으로 보낼 수 있다. 첫 Enter 뒤에 멈추면 입력란에 명령이 남으므로 `Stranded`로 알린다.
+fn perform_chat(
+    backend: &mut impl PasteBackend,
+    text: &str,
+    target: Option<u32>,
+    steps: &[Step],
+    cancel: &AtomicBool,
+) -> Result<(), PasteFailure> {
+    let (saved, seq, pid) = publish(backend, text, target, cancel)?;
+    let run = if cancel.load(Ordering::SeqCst) {
+        ChatRun::Untouched
+    } else {
+        backend.send_chat(steps, cancel, pid, seq)
+    };
+    match run {
+        ChatRun::Sent => Ok(()),
+        ChatRun::Stranded => Err(PasteFailure::Stranded),
+        ChatRun::Untouched => {
+            // 키를 보내지 않았으므로 붙여넣기가 클립보드를 읽을 일이 없어 바로 복원한다.
+            backend
+                .restore_if_unchanged(&saved, text, seq)
+                .map_err(PasteFailure::Failed)?;
+            if cancel.load(Ordering::SeqCst) {
+                Err(PasteFailure::Cancelled)
+            } else {
+                Err(PasteFailure::Failed("키 송신에 실패했습니다".into()))
+            }
+        }
     }
 }
 

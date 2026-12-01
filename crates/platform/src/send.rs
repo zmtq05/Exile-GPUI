@@ -48,12 +48,13 @@ pub fn paste_steps(paste_delay_ms: u32) -> Vec<Step> {
     ]
 }
 
-/// 채팅창을 열고 남아 있던 입력을 바꾼 뒤 명령을 전송한다.
-pub fn chat_steps() -> [Step; 10] {
-    use Step::{Down, Up};
+/// 채팅창을 열고 `paste_delay_ms`만큼 기다린 뒤 남아 있던 입력을 바꾸고 명령을 전송한다.
+pub fn chat_steps(paste_delay_ms: u32) -> [Step; 11] {
+    use Step::{Down, Up, Wait};
     [
         Down(VK_RETURN.0),
         Up(VK_RETURN.0),
+        Wait(paste_delay_ms),
         Down(VK_CONTROL.0),
         Down(u16::from(b'A')),
         Up(u16::from(b'A')),
@@ -199,6 +200,39 @@ pub fn run(steps: &[Step], cancel: &AtomicBool, still_ok: impl FnMut() -> bool) 
 /// C 누름이 송신됐으면 이후 취소나 키 뗌 실패와 관계없이 클립보드를 확인해야 한다.
 pub fn run_copy(steps: &[Step], cancel: &AtomicBool, still_ok: impl FnMut() -> bool) -> bool {
     run_copy_with(steps, cancel, still_ok, send_inputs)
+}
+
+/// 채팅 명령이 어디까지 송신됐는지.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChatRun {
+    /// 첫 Enter를 보내지 않았다. 채팅 입력란은 그대로다.
+    Untouched,
+    /// 첫 Enter만 보냈다. 채팅 입력란에 명령이 남았을 수 있다.
+    Stranded,
+    /// 마지막 Enter 누름까지 보냈다.
+    Sent,
+}
+
+/// Enter 누름 횟수로 채팅 명령의 송신 단계를 알린다. 이후 취소나 키 뗌 실패와 관계없다.
+pub fn run_chat(steps: &[Step], cancel: &AtomicBool, still_ok: impl FnMut() -> bool) -> ChatRun {
+    run_chat_with(steps, cancel, still_ok, send_inputs)
+}
+
+fn run_chat_with(
+    steps: &[Step],
+    cancel: &AtomicBool,
+    still_ok: impl FnMut() -> bool,
+    send: fn(&[INPUT]) -> u32,
+) -> ChatRun {
+    let mut enters = 0;
+    run_steps(steps, cancel, still_ok, send, |vk| {
+        enters += u32::from(vk == VK_RETURN.0);
+    });
+    match enters {
+        0 => ChatRun::Untouched,
+        1 => ChatRun::Stranded,
+        _ => ChatRun::Sent,
+    }
 }
 
 fn send_inputs(inputs: &[INPUT]) -> u32 {
@@ -582,5 +616,59 @@ mod tests {
             assert!(CANCEL.with(|cancel| cancel.load(Ordering::Relaxed)));
             CAPTURE.with_borrow(|state| assert_eq!(state.keys, expected, "{lost_at}"));
         }
+    }
+
+    #[test]
+    fn chat_steps_wait_after_opening_chat() {
+        use Step::{Down, Up, Wait};
+        assert_eq!(
+            chat_steps(100),
+            [
+                Down(0x0D),
+                Up(0x0D),
+                Wait(100),
+                Down(0x11),
+                Down(0x41),
+                Up(0x41),
+                Down(0x56),
+                Up(0x56),
+                Up(0x11),
+                Down(0x0D),
+                Up(0x0D),
+            ]
+        );
+    }
+
+    // 첫 Enter 뒤 마지막 Enter 누름 전에 멈추면 채팅 입력란에 명령이 남는다.
+    #[test]
+    fn chat_run_reports_how_far_it_got() {
+        let steps = chat_steps(0);
+        for (cancel_after, fail_at, expected) in [
+            (None, Some(1), ChatRun::Untouched),
+            (Some(1), None, ChatRun::Stranded),
+            (None, Some(2), ChatRun::Stranded),
+            (Some(4), None, ChatRun::Stranded),
+            (None, Some(9), ChatRun::Stranded),
+            (Some(9), None, ChatRun::Sent),
+            (None, Some(10), ChatRun::Sent),
+            (None, None, ChatRun::Sent),
+        ] {
+            reset(cancel_after, fail_at);
+            assert_eq!(
+                CANCEL.with(|cancel| run_chat_with(&steps, cancel, || true, capture)),
+                expected,
+                "{cancel_after:?} {fail_at:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn chat_run_with_lost_target_before_first_enter_is_untouched() {
+        reset(None, None);
+        assert_eq!(
+            CANCEL.with(|cancel| run_chat_with(&chat_steps(0), cancel, || false, capture)),
+            ChatRun::Untouched
+        );
+        CAPTURE.with_borrow(|state| assert!(state.keys.is_empty()));
     }
 }

@@ -12,7 +12,7 @@ use exile_app::paste::{
 };
 use exile_core::search_strings::{Entry, EntryBody, NumberRange};
 use exile_platform::clipboard::{ClipboardError, Restore};
-use exile_platform::send::{Step, copy_steps, paste_steps};
+use exile_platform::send::{ChatRun, Step, chat_steps, copy_steps, paste_steps};
 
 #[derive(Debug, PartialEq)]
 enum Call {
@@ -21,6 +21,7 @@ enum Call {
     Foreground(u32),
     Set(String),
     Send(Vec<Step>, u32),
+    Chat(Vec<Step>, u32),
     Sleep(u32),
     Restore(String),
     Copy(Vec<Step>, u32),
@@ -60,6 +61,7 @@ struct Fake {
     replace_after_save: bool,
     replace_after_publish: bool,
     replace_after_sleep: bool,
+    chat_run: ChatRun,
 }
 impl Fake {
     fn new() -> Self {
@@ -91,6 +93,7 @@ impl Fake {
             replace_after_save: false,
             replace_after_publish: false,
             replace_after_sleep: false,
+            chat_run: ChatRun::Sent,
         }
     }
     fn record(&self, call: Call) {
@@ -166,6 +169,10 @@ impl PasteBackend for Fake {
         let cancelled = cancel.load(Ordering::SeqCst);
         self.cancel_seen.store(cancelled, Ordering::SeqCst);
         self.send_ok && !cancelled
+    }
+    fn send_chat(&mut self, steps: &[Step], _: &AtomicBool, pid: u32, _: u32) -> ChatRun {
+        self.record(Call::Chat(steps.to_vec(), pid));
+        self.chat_run
     }
     fn now(&self) -> std::time::Instant {
         self.now
@@ -359,6 +366,72 @@ fn request_runs_in_design_order() {
     ));
     worker.stop();
     assert_eq!(*calls.lock().unwrap(), expected("x"));
+}
+
+// 채팅 명령은 키를 보낸 뒤 복원하지 않는다. 복원하면 지연된 Ctrl+V가 이전 클립보드를 공개 채팅에 보낼 수 있다.
+#[test]
+fn chat_command_waits_after_opening_and_is_not_restored() {
+    let fake = Fake::new();
+    let calls = fake.calls.clone();
+    let (worker, rx) = start(fake);
+    worker.submit_chat("/exit".into());
+    // 성공한 채팅 명령은 결과를 알리지 않으므로 마지막 호출이 기록될 때까지 기다린다.
+    let start = std::time::Instant::now();
+    while calls.lock().unwrap().len() < 5 {
+        assert!(start.elapsed() < Duration::from_secs(10), "chat timed out");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    worker.stop();
+    assert_eq!(
+        *calls.lock().unwrap(),
+        vec![
+            Call::Wait(500),
+            Call::Save,
+            Call::Foreground(GAME),
+            Call::Set("/exit".into()),
+            Call::Chat(chat_steps(100).to_vec(), GAME),
+        ]
+    );
+    assert!(rx.try_recv().is_err());
+}
+
+// 첫 Enter 뒤에 멈추면 입력란에 명령이 남으므로 알리고, 클립보드는 건드리지 않는다.
+#[test]
+fn chat_stopped_after_opening_notifies_without_restoring() {
+    let mut fake = Fake::new();
+    fake.chat_run = ChatRun::Stranded;
+    let calls = fake.calls.clone();
+    let (worker, rx) = start(fake);
+    worker.submit_chat("/exit".into());
+    assert!(matches!(
+        receive(&rx),
+        PasteOutcome::ChatFailed { error }
+            if error == "채팅 명령 전송이 중단됐습니다. 채팅 입력란을 확인하세요"
+    ));
+    worker.stop();
+    assert!(
+        !calls
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|call| matches!(call, Call::Restore(_) | Call::Sleep(_)))
+    );
+}
+
+// 키를 하나도 보내지 않았으면 기존처럼 바로 복원한다.
+#[test]
+fn chat_without_any_key_restores_clipboard() {
+    let mut fake = Fake::new();
+    fake.chat_run = ChatRun::Untouched;
+    let calls = fake.calls.clone();
+    let (worker, rx) = start(fake);
+    worker.submit_chat("/exit".into());
+    assert!(matches!(receive(&rx), PasteOutcome::ChatFailed { .. }));
+    worker.stop();
+    assert_eq!(
+        calls.lock().unwrap().last(),
+        Some(&Call::Restore("/exit".into()))
+    );
 }
 
 #[test]
