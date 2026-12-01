@@ -4,8 +4,7 @@ use exile_core::input::ResolvedKey;
 use exile_core::settings::{Hotkey, KeyName};
 use windows::Win32::System::SystemInformation::{GetLocalTime, GetTickCount};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, GetKeyNameTextW, GetLastInputInfo, LASTINPUTINFO, MAPVK_VK_TO_VSC_EX,
-    MapVirtualKeyW, VK_OEM_3,
+    GetKeyNameTextW, GetLastInputInfo, LASTINPUTINFO, MAPVK_VK_TO_VSC_EX, MapVirtualKeyW, VK_OEM_3,
 };
 
 fn virtual_key(key: KeyName) -> Result<u16, String> {
@@ -41,12 +40,6 @@ pub fn resolve(hotkey: &Hotkey) -> Result<ResolvedKey, String> {
         extended: prefix == 0xE0 || prefix == 0xE1,
         modifiers: hotkey.modifiers.0,
     })
-}
-
-/// 첫 누름에서 고정된 단축키의 본체 키가 아직 눌려 있는지 확인한다.
-pub fn key_is_down(key: KeyName) -> bool {
-    // SAFETY: 가상 키만 넘겨 현재 상태를 상위 비트로 읽는다.
-    virtual_key(key).is_ok_and(|vk| unsafe { GetAsyncKeyState(i32::from(vk)) < 0 })
 }
 
 /// `GetKeyNameTextW`의 `lParam`. 스캔 코드는 비트 16–23, 확장 비트는 비트 24다.

@@ -7,7 +7,7 @@ use exile_core::input::{
     Action, ActionKey, ActionPhase, BindingKind, Mode, OmniProfile, build_tables,
 };
 use exile_core::settings::{Hotkey, Settings};
-use exile_platform::hook::{Dispatcher, HookEvent, HookStats, KeyEvent, emit};
+use exile_platform::hook::{Dispatcher, HookEvent, HookStats, KeyEvent, ReplayTap, emit};
 use exile_platform::keys;
 
 // F4(0x3E) -> GuideNext, Ctrl+F5(0x3F, CTRL) -> GuidePrev.
@@ -30,32 +30,152 @@ fn ev(index: u16, pressed: bool, time: u32) -> KeyEvent {
 }
 
 #[test]
-fn guide_hint_never_consumes_and_releases_only_after_opening() {
-    let mut dispatcher = dispatcher();
-    let send = |dispatcher: &mut Dispatcher, pressed, time| {
-        let verdict = dispatcher
-            .on_key(ev(0x0F, pressed, time), true, Mode::Default, Immediate)
+fn guide_hint_short_tap_replays_the_bound_extended_scan_and_modifiers() {
+    let mut settings = Settings::default();
+    let hint = Hotkey::parse("Ctrl+Enter").unwrap();
+    settings.hotkeys.guide_hint = Some(hint);
+    let tables = build_tables(&settings, |hotkey| {
+        let mut resolved = keys::resolve(hotkey)?;
+        if *hotkey == hint {
+            resolved.extended = true;
+        }
+        Ok(resolved)
+    })
+    .unwrap();
+    let mut d = Dispatcher::new(tables, 1000, 200);
+    let index = 0x11c;
+    let start = u32::MAX - 100;
+    d.on_key(ev(0x1d, true, start - 1), true, Mode::Default, Immediate);
+    for time in [start, start + 50] {
+        let down = d
+            .on_key(ev(index, true, time), true, Mode::Default, Immediate)
+            .unwrap();
+        assert!(down.consume);
+        assert_eq!(down.action, None);
+        assert_eq!(down.replay_tap, None);
+    }
+    d.on_key(ev(0x1d, false, start + 60), true, Mode::Default, Immediate);
+    let up = d
+        .on_key(
+            ev(index, false, start.wrapping_add(199)),
+            true,
+            Mode::Default,
+            Immediate,
+        )
+        .unwrap();
+    assert!(up.consume);
+    assert_eq!(
+        up.replay_tap,
+        Some(ReplayTap {
+            scan: index,
+            modifiers: hint.modifiers.0
+        })
+    );
+    assert_eq!(up.action, None);
+    d.on_deadline(start.wrapping_add(200), |_| panic!("짧게 뗀 뒤 힌트 표시"));
+}
+
+#[test]
+fn guide_hint_long_hold_never_replays_with_or_without_a_timer() {
+    let mut d = dispatcher();
+    let key = |d: &mut Dispatcher, pressed, time| {
+        let verdict = d
+            .on_key(ev(0x0f, pressed, time), true, Mode::Default, Immediate)
+            .unwrap();
+        assert!(verdict.consume);
+        assert_eq!(verdict.replay_tap, None);
+        verdict
+    };
+    let hint = |phase| Action {
+        key: ActionKey::GuideHint,
+        phase,
+    };
+    assert_eq!(key(&mut d, true, 100).action, None);
+    assert_eq!(key(&mut d, true, 150).action, None);
+    d.on_deadline(299, |_| panic!("200 ms 전에 표시"));
+    let mut actions = Vec::new();
+    d.on_deadline(300, |action| actions.push(action));
+    assert_eq!(actions, [hint(ActionPhase::Long)]);
+    assert_eq!(key(&mut d, true, 310).action, None);
+    let up = key(&mut d, false, 320);
+    assert_eq!(up.action, Some(hint(ActionPhase::Release)));
+    assert_eq!(up.trailing_action, None);
+
+    for (start, elapsed) in [(500, 200), (900, 201)] {
+        assert_eq!(key(&mut d, true, start).action, None);
+        let up = key(&mut d, false, start + elapsed);
+        assert_eq!(up.action, Some(hint(ActionPhase::Long)));
+        assert_eq!(up.trailing_action, Some(hint(ActionPhase::Release)));
+        d.on_deadline(start + elapsed + 1, |_| panic!("뗀 뒤 다시 표시"));
+    }
+}
+
+#[test]
+fn guide_hint_uses_release_timestamp_even_if_the_timer_has_fired() {
+    let mut d = dispatcher();
+    let scan = 0x0f;
+    let start = u32::MAX - 100;
+    for (elapsed, replay) in [(199, Some(ReplayTap { scan, modifiers: 0 })), (200, None)] {
+        let down = d
+            .on_key(ev(scan, true, start), true, Mode::Default, Immediate)
+            .unwrap();
+        assert!(down.consume);
+        let mut opened = None;
+        d.on_deadline(start.wrapping_add(201), |action| opened = Some(action));
+        assert_eq!(
+            opened,
+            Some(Action {
+                key: ActionKey::GuideHint,
+                phase: ActionPhase::Long
+            })
+        );
+        let up = d
+            .on_key(
+                ev(scan, false, start.wrapping_add(elapsed)),
+                true,
+                Mode::Default,
+                Immediate,
+            )
+            .unwrap();
+        assert!(up.consume);
+        assert_eq!(up.replay_tap, replay);
+        assert_eq!(
+            up.action,
+            Some(Action {
+                key: ActionKey::GuideHint,
+                phase: ActionPhase::Release
+            })
+        );
+        assert_eq!(up.trailing_action, None);
+    }
+}
+
+#[test]
+fn guide_hint_does_not_intercept_background_or_unbound_modifier_combos() {
+    let mut d = dispatcher();
+    let key = |d: &mut Dispatcher, index, pressed, time, foreground| {
+        let verdict = d
+            .on_key(
+                ev(index, pressed, time),
+                foreground,
+                Mode::Default,
+                Immediate,
+            )
             .unwrap();
         assert!(!verdict.consume);
-        verdict.action.map(|action| (action.key, action.phase))
+        assert_eq!(verdict.action, None);
+        assert_eq!(verdict.replay_tap, None);
     };
-    assert_eq!(send(&mut dispatcher, true, 100), None);
-    assert_eq!(send(&mut dispatcher, false, 299), None);
-    assert_eq!(send(&mut dispatcher, true, 500), None);
-    assert_eq!(send(&mut dispatcher, true, 550), None);
-    assert_eq!(dispatcher.next_deadline(550), Some(700));
-    dispatcher.on_deadline(699, |_| panic!("200 ms 전에 표시"));
-    let mut opened = Vec::new();
-    dispatcher.on_deadline(700, |action| opened.push((action.key, action.phase)));
-    assert_eq!(opened, [(ActionKey::GuideHint, ActionPhase::Long)]);
-    assert_eq!(
-        send(&mut dispatcher, false, 701),
-        Some((ActionKey::GuideHint, ActionPhase::Release))
-    );
-    dispatcher.on_deadline(800, |_| panic!("뗀 뒤 다시 표시"));
-    assert_eq!(send(&mut dispatcher, true, 900), None);
-    assert_eq!(send(&mut dispatcher, false, 1101), None);
-    dispatcher.on_deadline(1102, |_| panic!("타이머 전에 뗀 뒤 표시"));
+    key(&mut d, 0x0f, true, 100, false);
+    key(&mut d, 0x0f, true, 120, true);
+    key(&mut d, 0x0f, false, 130, true);
+    for modifier in [0x2a, 0x38] {
+        key(&mut d, modifier, true, 200, true);
+        key(&mut d, 0x0f, true, 210, true);
+        key(&mut d, modifier, false, 220, true);
+        key(&mut d, 0x0f, true, 230, true);
+        key(&mut d, 0x0f, false, 240, true);
+    }
 }
 
 #[test]

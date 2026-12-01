@@ -17,7 +17,7 @@ use super::dispatch::{ESC_SCAN, EscapeEffect, HookEvent, KeyEvent};
 use super::foreground::refresh_foreground;
 use super::mode::{end_mode, mode_from_token, next_token};
 use super::state::{STATE, State};
-use super::thread::{WM_REPLAY_ESCAPE, tick_ms};
+use super::thread::{WM_REPLAY_KEY_TAPS, tick_ms};
 use crate::INPUT_MARK;
 use windows::Win32::System::Threading::GetCurrentThreadId;
 
@@ -119,10 +119,10 @@ pub(super) fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut
         let Some(state) = guard.as_mut() else {
             return false;
         };
-        // 전경을 모르면 새 누름은 막지 않는다. 이미 막은 ESC의 반복과 뗌은 짝을 맞춘다.
+        // 전경을 모르면 새 누름은 막지 않되 이미 막은 탭 판정 키의 반복은 계속 막는다.
         if !refresh_foreground(state)
             && event.pressed
-            && !(event.index == ESC_SCAN && state.dispatcher.owns_escape())
+            && !state.dispatcher.owns_tap_key(event.index)
         {
             return false;
         }
@@ -172,19 +172,6 @@ pub(super) fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut
                 EscapeEffect::SkipModifiedReplay => {
                     log::debug!("ESC를 누르는 동안 수정키가 눌려 재생하지 않습니다");
                 }
-                EscapeEffect::Replay => {
-                    state.pending_escape_taps += 1;
-                    // 콜백이 끝난 뒤 메시지 루프가 깨어나 ESC를 재생한다.
-                    // SAFETY: 현재 스레드로 보내는 인자 없는 스레드 메시지다.
-                    let _ = unsafe {
-                        PostThreadMessageW(
-                            GetCurrentThreadId(),
-                            WM_REPLAY_ESCAPE,
-                            WPARAM(0),
-                            LPARAM(0),
-                        )
-                    };
-                }
                 EscapeEffect::Open => state.emit(HookEvent::EscapeLongPress),
                 EscapeEffect::Dismiss if gem_cut_id != 0 => {
                     state.emit(HookEvent::GemCutEscape { id: gem_cut_id });
@@ -218,6 +205,25 @@ pub(super) fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut
         let Some(verdict) = verdict else {
             return false;
         };
+        if let Some(tap) = verdict.replay_tap {
+            let pending = &mut state.pending_key_taps;
+            if pending.len() == pending.capacity() {
+                state.stats.overflow.fetch_add(1, Ordering::Relaxed);
+            } else {
+                pending.push_back(tap);
+                if pending.len() == 1 {
+                    // SAFETY: 콜백 뒤 재생을 위해 현재 스레드에 인자 없는 메시지를 보낸다.
+                    let _ = unsafe {
+                        PostThreadMessageW(
+                            GetCurrentThreadId(),
+                            WM_REPLAY_KEY_TAPS,
+                            WPARAM(0),
+                            LPARAM(0),
+                        )
+                    };
+                }
+            }
+        }
         if mode == Mode::Default
             && state.game_foreground
             && event.pressed
@@ -254,10 +260,11 @@ pub(super) fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut
                 {
                     end_mode(state, token);
                 }
-                state.emit(HookEvent::Action {
-                    action,
-                    at: event.time,
-                });
+                if state.emit_action(action, event.time)
+                    && let Some(action) = verdict.trailing_action
+                {
+                    state.emit_action(action, event.time);
+                }
             }
         }
         if state.debug && state.game_foreground {
@@ -288,14 +295,22 @@ pub(super) fn emit_deadlines(state: &mut State, now: u32) {
         stats,
         ..
     } = state;
+    let mut hint = None;
     dispatcher.on_deadline(now, |action| {
-        foreground_retry.emit(
-            tx,
-            HookEvent::Action { action, at: now },
-            stats,
-            *game_foreground,
-        );
+        if action.key == ActionKey::GuideHint {
+            hint = Some(action);
+        } else {
+            foreground_retry.emit(
+                tx,
+                HookEvent::Action { action, at: now },
+                stats,
+                *game_foreground,
+            );
+        }
     });
+    if let Some(action) = hint {
+        state.emit_action(action, now);
+    }
 }
 
 /// 가장 이른 기한에 맞춰 스레드 타이머를 다시 건다. 이미 지났으면 바로 `on_deadline`을 부른다.

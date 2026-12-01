@@ -45,7 +45,7 @@ pub enum RawKey {
 enum State {
     Idle,
     Down { t0: u32 },
-    LongFired,
+    LongFired { t0: u32 },
 }
 
 /// 32비트 틱 순환을 허용하고, 시작보다 앞선 시각의 경과값은 0으로 본다.
@@ -93,7 +93,7 @@ impl KeyMachine {
                 };
                 self.action(phase)
             }
-            (State::LongFired, RawKey::Up) => {
+            (State::LongFired { .. }, RawKey::Up) => {
                 self.state = State::Idle;
                 None
             }
@@ -101,26 +101,38 @@ impl KeyMachine {
         }
     }
 
-    /// 누르고 있는 동안에만 유효한 동작은 기한으로 열고 뗄 때 닫는다.
+    /// 뗌이 늦게 배달되더라도 입력 시각이 기한 전이면 짧은 탭이다.
     pub fn on_hold_event(&mut self, ev: RawKey, now: u32) -> Option<Action> {
-        match ev {
-            RawKey::Down => self.on_event(ev, now),
-            RawKey::Up => {
-                let opened = matches!(self.state, State::LongFired);
-                self.reset();
-                if opened {
-                    self.action(ActionPhase::Release)
-                } else {
-                    None
-                }
-            }
+        if let (State::LongFired { t0 }, RawKey::Up) = (self.state, ev) {
+            self.reset();
+            return self.action(if elapsed_ticks(t0, now) < self.long_press_ms {
+                ActionPhase::Short
+            } else {
+                ActionPhase::Release
+            });
+        }
+        self.on_event(ev, now)
+    }
+
+    pub fn is_hold_open(&self) -> bool {
+        matches!(self.state, State::LongFired { .. })
+    }
+
+    /// 누름 판정을 취소하고, 이미 열린 동작만 닫는다.
+    pub fn cancel_hold(&mut self) -> Option<Action> {
+        let opened = self.is_hold_open();
+        self.reset();
+        if opened {
+            self.action(ActionPhase::Release)
+        } else {
+            None
         }
     }
 
     pub fn on_deadline(&mut self, now: u32) -> Option<Action> {
         match self.state {
             State::Down { t0 } if elapsed_ticks(t0, now) >= self.long_press_ms => {
-                self.state = State::LongFired;
+                self.state = State::LongFired { t0 };
                 self.action(ActionPhase::Long)
             }
             _ => None,

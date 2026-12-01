@@ -43,15 +43,15 @@ fn modifiers_must_match_exactly() {
 }
 
 #[test]
-fn guide_hint_observes_tab_and_conflicts_with_other_shortcuts() {
+fn guide_hint_consumes_tab_and_conflicts_with_other_shortcuts() {
     let mut settings = Settings::default();
     let tables = build_tables(&settings, fake).unwrap();
     assert_eq!(
         tables[0].get(0x0F, 0),
         Some(Binding {
             action: ActionKey::GuideHint,
-            consume: false,
-            kind: BindingKind::ObserveHold,
+            consume: true,
+            kind: BindingKind::HoldTap,
         })
     );
     settings.hotkeys.toggle_guide = settings.hotkeys.guide_hint;

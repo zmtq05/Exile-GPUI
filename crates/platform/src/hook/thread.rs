@@ -8,6 +8,7 @@
 //! 휠 진입 세대도 같은 값에 남겨 중간 모드를 관측하지 못해도 이전 omni 판정을 취소한다.
 //! 게임이 이미 배경일 때의 마우스 입력과 다른 창 사이의 전경 알림은 전달하며, 실제 게임 전경 손실만 종료한다.
 
+use std::collections::VecDeque;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
@@ -31,12 +32,14 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::controls::{Controls, MenuWatch};
-use super::dispatch::{Dispatcher, ForegroundRetry, HookEvent, HookStats};
+use super::dispatch::{
+    Dispatcher, ForegroundRetry, HookEvent, HookStats, modifier_bits_from_sides,
+};
 use super::foreground::{foreground_proc, refresh_foreground, watchdog};
 use super::keyboard::{emit_deadlines, keyboard_proc, physical_modifier_sides, rearm_deadline};
 use super::mode::{end_mode, load_mode, mode_from_token, next_token, store_mode, sync_mode};
 use super::mouse::{remove_mouse_hook, unhook_mouse};
-use super::state::{STATE, State, with_state};
+use super::state::{KEY_TAP_CAPACITY, STATE, State, with_state};
 use super::wheel::TreeMouse;
 use crate::{Hwnd, PhysicalRect};
 
@@ -44,7 +47,7 @@ const WM_SET_DEBUG: u32 = WM_APP + 1;
 const WM_SIMULATE_LOSS: u32 = WM_APP + 2;
 const WM_SET_MODE: u32 = WM_APP + 3;
 const WM_SYNC_MENUS: u32 = WM_APP + 5;
-pub(super) const WM_REPLAY_ESCAPE: u32 = WM_APP + 6;
+pub(super) const WM_REPLAY_KEY_TAPS: u32 = WM_APP + 6;
 
 const WATCHDOG_PERIOD_MS: u32 = 1000;
 pub(super) const SILENCE_LIMIT_MS: u32 = 10_000;
@@ -377,7 +380,8 @@ fn initialize(
         win_event: HWINEVENTHOOK::default(),
         watchdog_timer: 0,
         deadline_timer: 0,
-        pending_escape_taps: 0,
+        pending_key_taps: VecDeque::with_capacity(KEY_TAP_CAPACITY),
+        pending_hint_release: None,
         controls,
         seen_wheel_epoch: 0,
         mouse_hook: None,
@@ -435,7 +439,7 @@ fn run(stop: &StopSignal) {
             // SAFETY: `msg`는 쓸 수 있는 자리다. 훅 콜백은 대기/이 호출 안에서 실행된다.
             let have_message = unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE) }.as_bool();
             if !stop.stopping.load(Ordering::Acquire) {
-                replay_escape_taps();
+                replay_key_taps();
             }
             if !have_message {
                 break;
@@ -453,7 +457,7 @@ fn run(stop: &StopSignal) {
                 }),
                 WM_SYNC_MENUS => with_state(sync_mode),
                 WM_SIMULATE_LOSS => with_state(|s| {
-                    s.cancel_escape();
+                    s.cancel_tap_holds(tick_ms());
                     if let Some(hook) = s.hook.take() {
                         // SAFETY: 우리가 건 훅이다.
                         let _ = unsafe { UnhookWindowsHookEx(hook) };
@@ -491,29 +495,30 @@ fn run(stop: &StopSignal) {
     }
 }
 
-fn replay_escape_taps() {
-    let mut pending = 0;
-    with_state(|s| {
-        let taps = std::mem::take(&mut s.pending_escape_taps);
-        if taps == 0 || !s.game_foreground || (s.foreground_pid)() != Some(s.target_pid) {
-            return;
-        }
-        if s.dispatcher.modifier_bits() != 0 {
-            log::debug!("ESC 재생 직전에 수정키가 눌려 재생하지 않습니다");
-        } else {
-            pending = taps;
-        }
-    });
-    // PeekMessageW가 반환해 콜백이 끝났으며, SendInput 전에 훅 상태 대여도 풀었다.
-    for _ in 0..pending {
-        if physical_modifier_sides()
-            .into_iter()
-            .any(|sides| sides != 0)
-        {
-            log::debug!("ESC 재생 직전에 수정키가 눌려 재생하지 않습니다");
-            break;
-        }
-        crate::send::replay_escape();
+fn replay_key_taps() {
+    loop {
+        let mut index = None;
+        with_state(|s| {
+            if s.pending_key_taps.is_empty() {
+                return;
+            }
+            if !s.game_foreground || (s.foreground_pid)() != Some(s.target_pid) {
+                s.pending_key_taps.clear();
+                return;
+            }
+            let tracked = s.dispatcher.modifier_bits();
+            let physical = modifier_bits_from_sides(physical_modifier_sides());
+            while let Some(tap) = s.pending_key_taps.pop_front() {
+                if tracked == tap.modifiers && physical == tap.modifiers {
+                    index = Some(tap.scan);
+                    break;
+                }
+                log::debug!("키 재생 직전에 수정키 조합이 바인딩과 달라 재생하지 않습니다");
+            }
+        });
+        let Some(index) = index else { break };
+        // PeekMessageW가 반환해 콜백이 끝났으며, SendInput 전에 훅 상태 대여도 풀었다.
+        crate::send::replay_key_tap(index);
     }
 }
 

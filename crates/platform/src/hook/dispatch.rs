@@ -17,7 +17,6 @@ const GUIDE_HINT_HOLD_MS: u32 = 200;
 pub(super) enum EscapeEffect {
     None,
     Started,
-    Replay,
     SkipModifiedReplay,
     Open,
     Dismiss,
@@ -81,9 +80,18 @@ pub struct InputRecord {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReplayTap {
+    pub scan: u16,
+    pub modifiers: u8,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Verdict {
     pub consume: bool,
     pub action: Option<Action>,
+    /// 기한 알림보다 긴 뗌이 먼저 도착하면 열고 바로 닫는다.
+    pub trailing_action: Option<Action>,
+    pub replay_tap: Option<ReplayTap>,
     pub acquire_digit: Option<(u8, u64)>,
     pub record: InputRecord,
 }
@@ -139,24 +147,26 @@ impl ForegroundRetry {
         event: HookEvent,
         stats: &HookStats,
         game: bool,
-    ) {
+    ) -> bool {
         if *self != Self::None {
             let flushed = self.flush(tx, game);
             if matches!(event, HookEvent::Foreground(_)) {
-                return;
+                return flushed;
             }
             if !flushed {
                 stats.overflow.fetch_add(1, Ordering::Relaxed);
-                return;
+                return false;
             }
         }
-        if !emit(tx, event, stats) {
+        let sent = emit(tx, event, stats);
+        if !sent {
             *self = match event {
                 HookEvent::Foreground(false) => Self::Lost,
                 HookEvent::Foreground(true) => Self::Restore,
                 _ => Self::None,
             };
         }
+        sent
     }
 }
 
@@ -215,6 +225,16 @@ fn bit_slot(bit: u8) -> usize {
     bit.trailing_zeros() as usize
 }
 
+pub(super) fn modifier_bits_from_sides(sides: [u8; 4]) -> u8 {
+    let mut bits = 0;
+    for (slot, held) in sides.into_iter().enumerate() {
+        if held != 0 {
+            bits |= 1 << slot;
+        }
+    }
+    bits
+}
+
 struct EscapeHold {
     deadline: u32,
     modified: bool,
@@ -230,8 +250,8 @@ pub struct Dispatcher {
     machines: Vec<(ActionKey, KeyMachine)>,
     /// 수정키 종류(Ctrl, Shift, Alt, Win)별 좌우 눌림 비트(좌=1, 우=2).
     sides: [u8; 4],
-    /// 누름 때 고정한 바인딩. 뗌까지 유지한다.
-    latched: Box<[Option<Binding>; KEYS]>,
+    /// 누름 때 고정한 바인딩과 수정키 조합. 뗌까지 유지한다.
+    latched: Box<[Option<(Binding, u8)>; KEYS]>,
     blocked: Box<[bool; KEYS]>,
     /// 전달하기로 한 채 눌려 있는 키. 뗌까지 계속 전달한다.
     passed: Box<[bool; KEYS]>,
@@ -246,14 +266,14 @@ impl Dispatcher {
                     let Some(b) = table.get(index, modifiers) else {
                         continue;
                     };
-                    if !matches!(b.kind, BindingKind::ShortLong | BindingKind::ObserveHold)
+                    if !matches!(b.kind, BindingKind::ShortLong | BindingKind::HoldTap)
                         || b.action == ActionKey::Omni
                         || machines.iter().any(|(k, _)| *k == b.action)
                     {
                         continue;
                     }
                     let timeout = match (b.kind, b.action) {
-                        (BindingKind::ObserveHold, _) => GUIDE_HINT_HOLD_MS,
+                        (BindingKind::HoldTap, _) => GUIDE_HINT_HOLD_MS,
                         (_, ActionKey::FastTravel | ActionKey::CustomMacros) => omni_long_press_ms,
                         _ => long_press_ms,
                     };
@@ -283,13 +303,7 @@ impl Dispatcher {
     }
 
     pub(super) fn modifier_bits(&self) -> u8 {
-        let mut bits = 0;
-        for (slot, sides) in self.sides.iter().enumerate() {
-            if *sides != 0 {
-                bits |= 1 << slot;
-            }
-        }
-        bits
+        modifier_bits_from_sides(self.sides)
     }
 
     pub(super) fn tree_close_key(&self, index: u16) -> bool {
@@ -310,7 +324,7 @@ impl Dispatcher {
 
     fn feed(&mut self, binding: Binding, pressed: bool, time: u32) -> Option<Action> {
         match binding.kind {
-            BindingKind::ShortLong => {
+            BindingKind::ShortLong | BindingKind::HoldTap => {
                 let raw = if pressed { RawKey::Down } else { RawKey::Up };
                 let result = self.machine(binding.action)?.on_event(raw, time);
                 if pressed && binding.action == ActionKey::Omni {
@@ -321,10 +335,6 @@ impl Dispatcher {
                 } else {
                     result
                 }
-            }
-            BindingKind::ObserveHold => {
-                let raw = if pressed { RawKey::Down } else { RawKey::Up };
-                self.machine(binding.action)?.on_hold_event(raw, time)
             }
             BindingKind::PressRelease | BindingKind::Observe => Some(Action {
                 key: binding.action,
@@ -341,6 +351,8 @@ impl Dispatcher {
         Some(Verdict {
             consume,
             action,
+            trailing_action: None,
+            replay_tap: None,
             acquire_digit: None,
             record: InputRecord {
                 time: ev.time,
@@ -353,8 +365,12 @@ impl Dispatcher {
         })
     }
 
-    pub(super) fn owns_escape(&self) -> bool {
-        self.blocked[usize::from(ESC_SCAN)]
+    pub(super) fn owns_tap_key(&self, index: u16) -> bool {
+        let slot = usize::from(index);
+        self.blocked.get(slot) == Some(&true)
+            && (index == ESC_SCAN
+                || self.latched[slot]
+                    .is_some_and(|(binding, _)| binding.kind == BindingKind::HoldTap))
     }
 
     pub(super) fn widget_escape(
@@ -366,6 +382,7 @@ impl Dispatcher {
     ) -> Option<(Verdict, EscapeEffect)> {
         let slot = usize::from(ESC_SCAN);
         let can_open = game && default_without_item_menu && !widget_open;
+        let mut replay_tap = None;
         let effect = if !ev.pressed {
             let hold = self.escape_hold.take()?;
             self.blocked[slot] = false;
@@ -375,7 +392,11 @@ impl Dispatcher {
                 if hold.modified {
                     EscapeEffect::SkipModifiedReplay
                 } else {
-                    EscapeEffect::Replay
+                    replay_tap = Some(ReplayTap {
+                        scan: ev.index,
+                        modifiers: 0,
+                    });
+                    EscapeEffect::None
                 }
             } else {
                 // Windows 타이머보다 뗌이 먼저 배달되어도 입력 시각을 기준으로 판정한다.
@@ -402,11 +423,18 @@ impl Dispatcher {
                 EscapeEffect::Started
             }
         };
-        Self::verdict(ev, true, None).map(|verdict| (verdict, effect))
+        Self::verdict(ev, true, None).map(|mut verdict| {
+            verdict.replay_tap = replay_tap;
+            (verdict, effect)
+        })
     }
 
     pub(super) fn cancel_escape(&mut self) {
         self.escape_hold = None;
+    }
+
+    pub(super) fn cancel_guide_hint(&mut self) -> Option<Action> {
+        self.machine(ActionKey::GuideHint)?.cancel_hold()
     }
 
     pub(super) fn expire_escape(&mut self, now: u32) -> bool {
@@ -474,10 +502,34 @@ impl Dispatcher {
 
         // 2. 고정된 바인딩이 있는 키의 뗌은 전경·모드와 상관없이 마무리한다.
         if !ev.pressed && in_range {
-            if let Some(binding) = self.latched[slot].take() {
+            if let Some((binding, modifiers)) = self.latched[slot].take() {
                 let consume = std::mem::take(&mut self.blocked[slot]);
-                let action = self.feed(binding, false, ev.time);
-                return Self::verdict(ev, consume, action);
+                if binding.kind != BindingKind::HoldTap {
+                    let action = self.feed(binding, false, ev.time);
+                    return Self::verdict(ev, consume, action);
+                }
+                let machine = self.machine(binding.action)?;
+                let was_open = machine.is_hold_open();
+                let action = machine.on_hold_event(RawKey::Up, ev.time);
+                let release = Action {
+                    key: binding.action,
+                    phase: ActionPhase::Release,
+                };
+                let mut verdict = Self::verdict(ev, consume, action)?;
+                match action.map(|action| action.phase) {
+                    Some(ActionPhase::Short) => {
+                        // 타이머가 먼저 열린 경우에도 실제로는 짧은 탭이다.
+                        verdict.action = was_open.then_some(release);
+                        verdict.record.action = verdict.action;
+                        verdict.replay_tap = game_foreground.then_some(ReplayTap {
+                            scan: ev.index,
+                            modifiers,
+                        });
+                    }
+                    Some(ActionPhase::Long) => verdict.trailing_action = Some(release),
+                    _ => {}
+                }
+                return Some(verdict);
             }
             if std::mem::take(&mut self.blocked[slot]) {
                 return Self::verdict(ev, true, None);
@@ -519,7 +571,7 @@ impl Dispatcher {
             self.modifier_bits()
         };
         let binding = self.tables[mode as usize].get(ev.index, modifiers);
-        // 트리 전직과 게임에 넘겨야 하는 그림 힌트 키는 획득함보다 우선한다.
+        // 트리 전직과 그림 힌트 단축키는 획득함보다 우선한다.
         if modifiers == 0
             && (2..2 + u16::from(self.acquire_digits.0)).contains(&ev.index)
             && !matches!(
@@ -542,7 +594,7 @@ impl Dispatcher {
         {
             binding.kind = BindingKind::ShortLong;
         }
-        self.latched[slot] = Some(binding);
+        self.latched[slot] = Some((binding, modifiers));
         // 5. 판정.
         let action = self.feed(binding, true, ev.time);
 
@@ -595,15 +647,7 @@ impl Dispatcher {
                 continue;
             }
             self.passed[slot] = false;
-            if let Some(binding) = self.latched[slot].take()
-                && matches!(
-                    binding.kind,
-                    BindingKind::ShortLong | BindingKind::ObserveHold
-                )
-                && let Some(machine) = self.machine(binding.action)
-            {
-                machine.reset();
-            }
+            self.latched[slot] = None;
         }
     }
 

@@ -151,12 +151,7 @@ impl Coordinator {
             return false;
         };
         let Some(current) = self.attached.as_ref().filter(|current| {
-            self.foreground_epoch.accepts(hold.generation)
-                && current.in_foreground()
-                // 기존 패널 조정 주기로 훅이 놓친 뗌도 정리한다.
-                && self.settings.hotkeys.guide_hint.is_some_and(|hotkey| {
-                    exile_platform::keys::key_is_down(hotkey.key)
-                })
+            self.foreground_epoch.accepts(hold.generation) && current.in_foreground()
         }) else {
             hold.close(cx);
             return false;

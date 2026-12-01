@@ -10,7 +10,7 @@ pub enum BindingKind {
     ShortLong,
     PressRelease,
     Observe,
-    ObserveHold,
+    HoldTap,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -120,7 +120,7 @@ pub fn build_tables(
             "guide_hint",
             settings.hotkeys.guide_hint.as_ref(),
             ActionKey::GuideHint,
-            BindingKind::ObserveHold,
+            BindingKind::HoldTap,
         ),
         (
             "omni",
@@ -205,7 +205,7 @@ pub fn build_tables(
         }
         *slot = Some(Binding {
             action,
-            consume: !matches!(kind, BindingKind::Observe | BindingKind::ObserveHold),
+            consume: kind != BindingKind::Observe,
             kind,
         });
         placed[placed_len] = Some((index, key.modifiers, setting, mode));

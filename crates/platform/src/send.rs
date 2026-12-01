@@ -10,10 +10,11 @@ use windows::Win32::{
     UI::{
         Input::KeyboardAndMouse::{
             GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBD_EVENT_FLAGS,
-            KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, MAPVK_VK_TO_VSC, MOUSE_EVENT_FLAGS,
-            MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEINPUT, MapVirtualKeyW, SendInput,
-            VIRTUAL_KEY, VK_C, VK_CONTROL, VK_DELETE, VK_ESCAPE, VK_LCONTROL, VK_LMENU, VK_LSHIFT,
-            VK_LWIN, VK_RCONTROL, VK_RETURN, VK_RMENU, VK_RSHIFT, VK_RWIN,
+            KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE,
+            MAPVK_VK_TO_VSC, MOUSE_EVENT_FLAGS, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP,
+            MOUSEINPUT, MapVirtualKeyW, SendInput, VIRTUAL_KEY, VK_C, VK_CONTROL, VK_DELETE,
+            VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_RCONTROL, VK_RETURN, VK_RMENU, VK_RSHIFT,
+            VK_RWIN,
         },
         WindowsAndMessaging::{GetWindowThreadProcessId, WindowFromPoint},
     },
@@ -163,13 +164,18 @@ fn key_input(vk: u16, up: bool) -> INPUT {
     if vk == VK_DELETE.0 {
         flags |= KEYEVENTF_EXTENDEDKEY;
     }
+    // SAFETY: 가상 키를 스캔 코드로 변환하는 순수 조회다.
+    let scan = unsafe { MapVirtualKeyW(u32::from(vk), MAPVK_VK_TO_VSC) } as u16;
+    keyboard_input(vk, scan, flags)
+}
+
+fn keyboard_input(vk: u16, scan: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
     INPUT {
         r#type: INPUT_KEYBOARD,
         Anonymous: INPUT_0 {
             ki: KEYBDINPUT {
                 wVk: VIRTUAL_KEY(vk),
-                // SAFETY: 가상 키를 스캔 코드로 변환하는 순수 조회다.
-                wScan: unsafe { MapVirtualKeyW(u32::from(vk), MAPVK_VK_TO_VSC) } as u16,
+                wScan: scan,
                 dwFlags: flags,
                 time: 0,
                 dwExtraInfo: INPUT_MARK,
@@ -178,14 +184,22 @@ fn key_input(vk: u16, up: bool) -> INPUT {
     }
 }
 
-pub(crate) fn replay_escape() {
-    let inputs = [key_input(VK_ESCAPE.0, false), key_input(VK_ESCAPE.0, true)];
+pub(crate) fn replay_key_tap(index: u16) {
+    let mut flags = KEYEVENTF_SCANCODE;
+    if index & 0x100 != 0 {
+        flags |= KEYEVENTF_EXTENDEDKEY;
+    }
+    let scan = index & 0xff;
+    let inputs = [
+        keyboard_input(0, scan, flags),
+        keyboard_input(0, scan, flags | KEYEVENTF_KEYUP),
+    ];
     let sent = send_inputs(&inputs);
     if sent != 2 {
         if sent == 1 {
             let _ = send_inputs(&inputs[1..]);
         }
-        log::warn!("ESC 재생 입력 {sent}/2개 전송");
+        log::warn!("키 {index:#05x} 재생 입력 {sent}/2개 전송");
     }
 }
 

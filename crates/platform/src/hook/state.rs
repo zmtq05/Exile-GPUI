@@ -1,15 +1,19 @@
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
+use exile_core::input::{Action, ActionKey, ActionPhase};
 use windows::Win32::UI::Accessibility::HWINEVENTHOOK;
 use windows::Win32::UI::WindowsAndMessaging::HHOOK;
 
 use super::controls::Controls;
-use super::dispatch::{Dispatcher, ForegroundRetry, HookEvent, HookStats};
+use super::dispatch::{Dispatcher, ForegroundRetry, HookEvent, HookStats, ReplayTap};
 use super::mode::wheel_epoch;
 use super::wheel::{TreeMouse, WheelGate};
 use crate::PhysicalRect;
+
+pub(super) const KEY_TAP_CAPACITY: usize = 16;
 
 /// 훅 스레드 안에서만 쓰는 상태.
 pub(super) struct State {
@@ -28,7 +32,9 @@ pub(super) struct State {
     pub(super) win_event: HWINEVENTHOOK,
     pub(super) watchdog_timer: usize,
     pub(super) deadline_timer: usize,
-    pub(super) pending_escape_taps: u32,
+    /// 시작할 때 공간을 확보하고 훅 콜백에서는 늘리지 않는다.
+    pub(super) pending_key_taps: VecDeque<ReplayTap>,
+    pub(super) pending_hint_release: Option<u32>,
     pub(super) controls: Arc<Controls>,
     pub(super) seen_wheel_epoch: u32,
     pub(super) mouse_hook: Option<HHOOK>,
@@ -48,9 +54,57 @@ impl State {
             .emit(&self.tx, event, &self.stats, self.game_foreground);
     }
 
-    pub(super) fn cancel_escape(&mut self) {
+    pub(super) fn emit_action(&mut self, action: Action, at: u32) -> bool {
+        let hint = action.key == ActionKey::GuideHint;
+        if hint && action.phase == ActionPhase::Long && !self.flush_hint_release() {
+            self.stats.overflow.fetch_add(1, Ordering::Relaxed);
+            return false;
+        }
+        let sent = self.foreground_retry.emit(
+            &self.tx,
+            HookEvent::Action { action, at },
+            &self.stats,
+            self.game_foreground,
+        );
+        if hint && action.phase == ActionPhase::Release {
+            self.pending_hint_release = if sent {
+                None
+            } else {
+                self.pending_hint_release.or(Some(at))
+            };
+        }
+        sent
+    }
+
+    /// 가득 찬 이벤트 큐 때문에 닫기가 유실되지 않도록 다음 열기보다 먼저 전달한다.
+    pub(super) fn flush_hint_release(&mut self) -> bool {
+        let Some(at) = self.pending_hint_release else {
+            return true;
+        };
+        if !self.foreground_retry.flush(&self.tx, self.game_foreground)
+            || self
+                .tx
+                .try_send(HookEvent::Action {
+                    action: Action {
+                        key: ActionKey::GuideHint,
+                        phase: ActionPhase::Release,
+                    },
+                    at,
+                })
+                .is_err()
+        {
+            return false;
+        }
+        self.pending_hint_release = None;
+        true
+    }
+
+    pub(super) fn cancel_tap_holds(&mut self, at: u32) {
         self.dispatcher.cancel_escape();
-        self.pending_escape_taps = 0;
+        self.pending_key_taps.clear();
+        if let Some(action) = self.dispatcher.cancel_guide_hint() {
+            self.emit_action(action, at);
+        }
     }
 
     /// 키와 타이머는 현재 모드만 아니라 마지막으로 관측한 뒤의 휠 진입도 반영한다.

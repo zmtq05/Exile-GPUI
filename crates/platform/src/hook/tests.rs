@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::RwLock;
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
@@ -17,7 +18,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::dispatch::{
-    Dispatcher, ESC_SCAN, EndedMode, ForegroundRetry, HookEvent, HookStats, KeyEvent,
+    Dispatcher, ESC_SCAN, EndedMode, ForegroundRetry, HookEvent, HookStats, KeyEvent, ReplayTap,
 };
 use super::wheel::{MouseButton, TreeMouse, WheelGate};
 use super::{controls::*, foreground::*, keyboard::*, mode::*, mouse::*, state::*, thread::*};
@@ -51,7 +52,8 @@ fn wheel_state() -> (State, async_channel::Receiver<HookEvent>) {
             win_event: HWINEVENTHOOK(std::ptr::dangling_mut()),
             watchdog_timer: 1,
             deadline_timer: 0,
-            pending_escape_taps: 0,
+            pending_key_taps: VecDeque::with_capacity(KEY_TAP_CAPACITY),
+            pending_hint_release: None,
             controls: Arc::new(Controls {
                 mode: AtomicU64::new(Mode::Wheel as u64),
                 omni_profile: AtomicU8::new(OmniProfile::Immediate as u8),
@@ -294,12 +296,26 @@ fn short_escape_queues_one_replay_and_marked_inputs_do_not_reenter() {
     let before = down.wrapping_add(249);
     with_state(|s| emit_deadlines(s, before));
     assert!(key_input(ESC_SCAN, false, before));
-    with_state(|s| assert_eq!(s.pending_escape_taps, 1));
+    with_state(|s| {
+        assert_eq!(
+            s.pending_key_taps,
+            [ReplayTap {
+                scan: ESC_SCAN,
+                modifiers: 0
+            }]
+        )
+    });
     assert!(!marked_key_input(ESC_SCAN, true, before, INPUT_MARK));
     assert!(!marked_key_input(ESC_SCAN, false, before + 1, INPUT_MARK));
     with_state(|s| {
         emit_deadlines(s, before + 300);
-        assert_eq!(s.pending_escape_taps, 1);
+        assert_eq!(
+            s.pending_key_taps,
+            [ReplayTap {
+                scan: ESC_SCAN,
+                modifiers: 0
+            }]
+        );
     });
     assert!(rx.try_recv().is_err());
 }
@@ -318,13 +334,21 @@ fn escape_tap_is_not_replayed_after_a_modifier_was_pressed() {
             if !released_before_escape {
                 assert!(!key_input(modifier, false, 140));
             }
-            with_state(|s| assert_eq!(s.pending_escape_taps, 0));
+            with_state(|s| assert!(s.pending_key_taps.is_empty()));
             assert!(rx.try_recv().is_err());
         }
     }
     assert!(key_input(ESC_SCAN, true, 200));
     assert!(key_input(ESC_SCAN, false, 230));
-    with_state(|s| assert_eq!(s.pending_escape_taps, 1));
+    with_state(|s| {
+        assert_eq!(
+            s.pending_key_taps,
+            [ReplayTap {
+                scan: ESC_SCAN,
+                modifiers: 0
+            }]
+        )
+    });
 }
 
 #[test]
@@ -341,7 +365,7 @@ fn hold_opens_once_and_swallows_repeats_and_release() {
     assert!(key_input(ESC_SCAN, false, 370));
     with_state(|s| {
         emit_deadlines(s, 700);
-        assert_eq!(s.pending_escape_taps, 0);
+        assert!(s.pending_key_taps.is_empty());
     });
     assert!(rx.try_recv().is_err());
 }
@@ -354,7 +378,7 @@ fn release_at_the_deadline_opens_even_if_the_timer_has_not_run() {
         assert!(key_input(ESC_SCAN, false, down + elapsed));
         assert_eq!(rx.try_recv(), Ok(HookEvent::EscapeLongPress));
     }
-    with_state(|s| assert_eq!(s.pending_escape_taps, 0));
+    with_state(|s| assert!(s.pending_key_taps.is_empty()));
     assert!(rx.try_recv().is_err());
 }
 
@@ -373,7 +397,7 @@ fn visible_escape_menu_only_dismisses_and_keeps_the_escape_pair() {
     assert!(key_input(ESC_SCAN, false, 130));
     with_state(|s| {
         emit_deadlines(s, 400);
-        assert_eq!(s.pending_escape_taps, 0);
+        assert!(s.pending_key_taps.is_empty());
     });
     assert!(rx.try_recv().is_err());
 }
@@ -405,23 +429,82 @@ fn gem_cut_alt_passes_to_game_and_escape_closes_only_the_panel() {
     assert!(key_input(ESC_SCAN, false, 130));
     with_state(|s| {
         emit_deadlines(s, 400);
-        assert_eq!(s.pending_escape_taps, 0);
+        assert!(s.pending_key_taps.is_empty());
     });
     assert!(rx.try_recv().is_err());
 }
 
 #[test]
-fn losing_foreground_cancels_escape_even_when_the_pid_is_unknown() {
+fn losing_foreground_cancels_tap_holds_even_when_the_pid_is_unknown() {
+    for scan in [ESC_SCAN, 0x0f] {
+        let (_, rx) = short_long_keyboard();
+        let down = tick_ms();
+        assert!(key_input(scan, true, down));
+        with_state(|s| s.win_event = HWINEVENTHOOK::default());
+        assert!(key_input(scan, true, down.wrapping_add(10)));
+        assert_eq!(rx.try_recv(), Ok(HookEvent::Foreground(false)));
+        with_state(|s| emit_deadlines(s, down.wrapping_add(300)));
+        assert!(key_input(scan, false, down.wrapping_add(310)));
+        assert!(!key_input(scan, true, down.wrapping_add(320)));
+        with_state(|s| assert!(s.pending_key_taps.is_empty()));
+        assert!(rx.try_recv().is_err());
+    }
+}
+
+#[test]
+fn losing_hook_releases_an_open_hint_without_replaying_the_abandoned_press() {
     let (_, rx) = short_long_keyboard();
-    let down = tick_ms();
-    assert!(key_input(ESC_SCAN, true, down));
-    with_state(|s| s.win_event = HWINEVENTHOOK::default());
-    assert!(key_input(ESC_SCAN, true, down.wrapping_add(10)));
-    assert_eq!(rx.try_recv(), Ok(HookEvent::Foreground(false)));
-    with_state(|s| emit_deadlines(s, down.wrapping_add(300)));
-    assert!(key_input(ESC_SCAN, false, down.wrapping_add(310)));
-    assert!(!key_input(ESC_SCAN, true, down.wrapping_add(320)));
-    with_state(|s| assert_eq!(s.pending_escape_taps, 0));
+    let scan = 0x0f;
+    let hint = |phase, at| HookEvent::Action {
+        action: Action {
+            key: ActionKey::GuideHint,
+            phase,
+        },
+        at,
+    };
+    assert!(key_input(scan, true, 100));
+    with_state(|s| emit_deadlines(s, 300));
+    assert_eq!(rx.try_recv(), Ok(hint(ActionPhase::Long, 300)));
+    with_state(|s| s.cancel_tap_holds(301));
+    assert_eq!(rx.try_recv(), Ok(hint(ActionPhase::Release, 301)));
+
+    assert!(key_input(scan, true, 302));
+    assert!(key_input(scan, false, 320));
+    with_state(|s| assert!(s.pending_key_taps.is_empty()));
+    assert!(key_input(scan, true, 400));
+    assert!(key_input(scan, false, 410));
+    with_state(|s| assert_eq!(s.pending_key_taps, [ReplayTap { scan, modifiers: 0 }]));
+    assert!(rx.try_recv().is_err());
+}
+
+#[test]
+fn hint_release_retries_if_the_event_queue_fills_after_opening() {
+    let _ = short_long_keyboard();
+    let (tx, rx) = async_channel::bounded(1);
+    with_state(|s| s.tx = tx);
+
+    assert!(key_input(0x0f, true, 100));
+    with_state(|s| emit_deadlines(s, 300));
+    assert!(key_input(0x0f, false, 301));
+    expect_action(&rx, ActionKey::GuideHint, ActionPhase::Long);
+    with_state(watchdog);
+    assert_eq!(
+        rx.try_recv(),
+        Ok(HookEvent::Action {
+            action: Action {
+                key: ActionKey::GuideHint,
+                phase: ActionPhase::Release
+            },
+            at: 301,
+        })
+    );
+
+    // 이미 뗀 길게 누름의 열기 알림이 유실됐으면 닫기를 따로 보내지 않는다.
+    with_state(|s| s.emit(HookEvent::EscapeLongPress));
+    assert!(key_input(0x0f, true, 400));
+    assert!(key_input(0x0f, false, 600));
+    assert_eq!(rx.try_recv(), Ok(HookEvent::EscapeLongPress));
+    with_state(watchdog);
     assert!(rx.try_recv().is_err());
 }
 
@@ -441,7 +524,7 @@ fn modified_escape_does_not_start_a_hold_or_dismiss_the_widget() {
             assert!(rx.try_recv().is_err());
         }
     }
-    with_state(|s| assert_eq!(s.pending_escape_taps, 0));
+    with_state(|s| assert!(s.pending_key_taps.is_empty()));
 }
 
 #[test]
