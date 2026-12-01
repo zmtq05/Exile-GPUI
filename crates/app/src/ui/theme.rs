@@ -137,33 +137,56 @@ pub fn button(label: impl Into<SharedString>, kind: ButtonKind, theme: &Theme, s
         .child(label.into())
 }
 
-/// An interactive button for the settings window, not for inactive overlays.
+/// Compact text controls, used only in the active settings window.
 pub fn settings_button(
     label: impl Into<SharedString>,
     kind: ButtonKind,
     theme: &Theme,
     scale: f32,
 ) -> Div {
-    let button = button(label, kind, theme, scale);
-    let border = match kind {
-        ButtonKind::Normal => color(0x9A9A9A),
-        ButtonKind::Primary => color(0xD4C36A),
-        ButtonKind::Disabled => return button,
-    };
-    button
-        .cursor_pointer()
-        .hover(|style| style.bg(color(0x282828)).border_color(border))
+    let button = div()
+        .flex()
+        .items_center()
+        .justify_center()
+        .flex_shrink_0()
+        .px(theme.px(5., scale))
+        .py(theme.px(2., scale))
+        .whitespace_nowrap()
+        .text_color(match kind {
+            ButtonKind::Normal => gpui::white(),
+            ButtonKind::Primary => ACCENT_TEXT.into(),
+            ButtonKind::Disabled => MUTED_TEXT.into(),
+        })
+        .child(label.into());
+    if kind == ButtonKind::Disabled {
+        button
+    } else {
+        settings_hover(button)
+    }
 }
 
-/// Highlight clickable settings rows without replacing their selected border.
-pub fn settings_hover(element: Div, selected: bool) -> Div {
-    element.cursor_pointer().hover(|style| {
-        if selected {
-            style.bg(color(0x242424))
-        } else {
-            style.border_color(color(0x7A7A7A))
-        }
-    })
+pub fn settings_hover(element: Div) -> Div {
+    element
+        .cursor_pointer()
+        .hover(|style| style.bg(color(0x282828)))
+}
+
+pub(super) fn settings_choice(selected: bool, theme: &Theme, scale: f32) -> Div {
+    div()
+        .px(theme.px(5., scale))
+        .py(theme.px(2., scale))
+        .when(selected, |row| {
+            row.text_color(ACCENT_TEXT).bg(color(0x26241A))
+        })
+}
+
+pub(super) fn settings_heading(label: &'static str, theme: &Theme, scale: f32) -> Div {
+    div()
+        .flex_shrink_0()
+        .pt(theme.px(5., scale))
+        .font_weight(FontWeight::BOLD)
+        .underline()
+        .child(label)
 }
 
 pub fn selectable(selected: bool, theme: &Theme, scale: f32) -> Div {

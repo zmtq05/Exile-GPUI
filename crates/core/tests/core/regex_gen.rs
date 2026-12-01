@@ -3,17 +3,33 @@ use std::path::PathBuf;
 
 use exile_core::{
     acquire,
-    datapack::{DataPack, GemColor, GemEntry, NameEntry},
+    datapack::{DataPack, GemColor, GemEntry, GemKind, NameEntry},
+    game::Game,
+    gem_cut,
     ids::GemId,
-    pob::{self, Pob},
+    pob::{self, Pob, PobGem, SkillGroup, SkillSet},
     regex::{RegexError, vendor_regex},
     state::{GemChoice, SlotState},
 };
 use regex::{Regex, RegexBuilder};
 
 fn pack() -> DataPack {
-    DataPack::load(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/datapack-mini"))
-        .unwrap()
+    DataPack::load(
+        &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/datapack-mini"),
+        Game::Poe1,
+    )
+    .unwrap()
+}
+
+#[test]
+fn poe2_does_not_generate_vendor_regexes() {
+    let mut pack = pack();
+    let gem = pack.gems.keys().next().unwrap().clone();
+    pack.meta.game = Game::Poe2;
+    assert_eq!(
+        vendor_regex(&[gem], &pack),
+        Err(RegexError::UnsupportedGame)
+    );
 }
 
 fn first_set(pack: &DataPack) -> (SlotState, Pob) {
@@ -57,6 +73,7 @@ fn add(pack: &mut DataPack, id: &str, en: &str, ko: &str, support: bool) -> GemI
             vaal: false,
             required_level: 1,
             color: GemColor::White,
+            kind: None,
         },
     );
     id
@@ -328,4 +345,108 @@ fn empty_input_returns_no_patterns_and_unknown_ids_error() {
         vendor_regex(std::slice::from_ref(&id), &pack),
         Err(RegexError::MissingGem(id))
     );
+}
+
+fn cut_group(label: &str, gems: &[&GemId]) -> SkillGroup {
+    SkillGroup {
+        enabled: true,
+        label: label.into(),
+        slot: None,
+        gems: gems
+            .iter()
+            .map(|&id| PobGem {
+                name_spec: id.to_string(),
+                xml_gem_id: None,
+                gem: Some(id.clone()),
+                enabled: true,
+            })
+            .collect(),
+    }
+}
+
+#[test]
+fn gem_cut_filters_groups_and_only_searches_matching_korean_gems() {
+    let mut pack = pack();
+    pack.meta.game = Game::Poe2;
+    let skill = add(&mut pack, "skill", "Sample Skill", "기술 (견본)", false);
+    let spirit = add(&mut pack, "spirit", "Sample Spirit", "정신력 젬", false);
+    let support = add(&mut pack, "support", "Sample Support", "강화 보조", true);
+    let disabled = add(
+        &mut pack,
+        "disabled",
+        "Disabled Support",
+        "비활성 보조",
+        true,
+    );
+    pack.gems.get_mut(&skill).unwrap().kind = Some(GemKind::Skill);
+    pack.gems.get_mut(&spirit).unwrap().kind = Some(GemKind::Spirit);
+    pack.gems.get_mut(&support).unwrap().color = GemColor::Dex;
+    let mut set = SkillSet {
+        id: 7,
+        title: "견본".into(),
+        groups: vec![
+            cut_group("스킬", &[&skill, &support, &disabled]),
+            cut_group("정신력", &[&spirit, &support, &skill]),
+            cut_group("단일 보조", &[&support]),
+            cut_group("비활성", &[&skill]),
+            cut_group("역순", &[&spirit, &skill]),
+        ],
+    };
+    set.groups[0].gems[2].enabled = false;
+    set.groups[3].enabled = false;
+    let skill_set = gem_cut::for_set(&set, GemKind::Skill, &pack).unwrap();
+    assert_eq!(
+        skill_set.groups.iter().map(|g| g.label).collect::<Vec<_>>(),
+        ["스킬"]
+    );
+    assert_eq!(skill_set.groups[0].patterns, [r"^(기술.\(견본\))$"]);
+    assert_eq!(skill_set.groups[0].gems[1].name, "강화 보조");
+    assert_eq!(skill_set.groups[0].gems[1].color, GemColor::Dex);
+
+    let spirit_set = gem_cut::for_set(&set, GemKind::Spirit, &pack).unwrap();
+    assert_eq!(
+        spirit_set
+            .groups
+            .iter()
+            .map(|g| g.label)
+            .collect::<Vec<_>>(),
+        ["정신력", "역순"]
+    );
+    assert_eq!(spirit_set.all_patterns, ["^(정신력.젬)$"]);
+    assert_eq!(spirit_set.groups[0].patterns, spirit_set.all_patterns);
+
+    let support_set = gem_cut::for_set(&set, GemKind::Support, &pack).unwrap();
+    assert_eq!(
+        support_set
+            .groups
+            .iter()
+            .map(|g| g.label)
+            .collect::<Vec<_>>(),
+        ["스킬", "정신력", "단일 보조"]
+    );
+    assert_eq!(support_set.all_patterns, ["^(강화.보조)$"]);
+    for group in support_set.groups {
+        assert_eq!(group.patterns, support_set.all_patterns);
+    }
+}
+
+#[test]
+fn gem_cut_preserves_every_name_when_the_search_spans_pages() {
+    let mut pack = pack();
+    let first_name = format!("{} A", "가".repeat(124));
+    let second_name = format!("{} B", "나".repeat(124));
+    let first = add(&mut pack, "first", "First", &first_name, false);
+    let second = add(&mut pack, "second", "Second", &second_name, false);
+    let set = SkillSet {
+        id: 1,
+        title: "견본".into(),
+        groups: vec![cut_group("긴 검색", &[&first, &second])],
+    };
+    let cut = gem_cut::for_set(&set, GemKind::Skill, &pack).unwrap();
+    assert_eq!(cut.groups[0].patterns, cut.all_patterns);
+    assert!(cut.all_patterns.iter().all(|s| s.chars().count() <= 250));
+    let patterns = matchers(&cut.all_patterns);
+    assert!(matches(&patterns, &first_name));
+    assert!(matches(&patterns, &second_name));
+    assert!(!matches(&patterns, &format!("앞{first_name}")));
 }

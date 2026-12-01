@@ -13,6 +13,7 @@ use std::process::Command;
 
 use anyhow::{Context, bail, ensure};
 use exile_core::datapack::{DATAPACK_FORMAT, DataPack, GuideSource, Meta, TreeChanges, TreeIndex};
+use exile_core::game::Game;
 use exile_core::guide::guide_files_in;
 use exile_core::guide::sources::file_hash;
 use exile_core::patch::PatchVersion;
@@ -33,6 +34,8 @@ const WIKI_COPYRIGHTS: &str = "https://www.poewiki.net/wiki/Project:Copyrights";
 
 #[derive(Deserialize)]
 struct ExtractMeta {
+    #[serde(default)]
+    game: Game,
     tool: String,
     schema_sha256: String,
     index_sha256: String,
@@ -302,24 +305,40 @@ fn git_revision(repo: &Path) -> String {
 }
 
 /// 모든 검사와 zip 생성이 끝난 뒤 배포한다. 실패하면 기존 배포물을 유지한다.
-/// staging에서 게임, 아이콘·글꼴, 트리 및 선택적 상인 자료를 가져온다.
+/// PoE1은 `dist/`에 버전별로, PoE2는 게임별 빌드 폴더의 `datapack-poe2`에 배포한다.
 pub fn run(build_dir: &Path, repo: &Path, cfg: &BuildConfig) -> anyhow::Result<PathBuf> {
     let patch_league = PatchVersion::parse(&cfg.patch)
         .with_context(|| format!("잘못된 패치 번호: {}", cfg.patch))?
         .league();
+    let (dist, root_name) = match cfg.game {
+        Game::Poe1 => (repo.join("dist"), "datapack"),
+        Game::Poe2 => (build_dir.to_owned(), "datapack-poe2"),
+    };
     let _lock = staging::Lock::acquire(&build_dir.join("pack-staging").join(&cfg.patch))?;
-    let dist = repo.join("dist");
     fs::create_dir_all(&dist)?;
     let (temporary, backup) =
         staging::generation_paths(&dist, "pack", "", &staging::generation_id()?);
     fs::create_dir(&temporary)?;
     let result = (|| {
-        let folder = temporary.join("datapack");
-        let zip_path = temporary.join("datapack.zip");
+        let folder = temporary.join(root_name);
+        let zip_path = temporary.join("pack.zip");
         fs::create_dir(&folder)?;
-        let id = build(build_dir, repo, cfg, patch_league, &folder, &zip_path)?;
-        let (major, minor) = patch_league;
-        let output = dist.join(format!("exile-gpui-data-{major}.{minor}-{id}"));
+        let id = build(
+            build_dir,
+            repo,
+            cfg,
+            patch_league,
+            &folder,
+            &zip_path,
+            root_name,
+        )?;
+        let output = match cfg.game {
+            Game::Poe1 => {
+                let (major, minor) = patch_league;
+                dist.join(format!("exile-gpui-data-{major}.{minor}-{id}"))
+            }
+            Game::Poe2 => dist.join(root_name),
+        };
         let zip = output.with_added_extension("zip");
         // 다른 핫픽스라도 내용이 같으면 같은 배포 경로에 설치한다.
         let _dist_lock = staging::Lock::acquire(&dist)?;
@@ -349,6 +368,7 @@ fn build(
     patch_league: (u32, u32),
     output: &Path,
     zip_path: &Path,
+    root_name: &str,
 ) -> anyhow::Result<String> {
     let extract: ExtractMeta = serde_json::from_str(&fs::read_to_string(
         build_dir
@@ -356,43 +376,79 @@ fn build(
             .join(&cfg.patch)
             .join("extract-meta.json"),
     )?)?;
+    ensure!(
+        extract.game == cfg.game,
+        "추출 자료 게임 {} != {}",
+        extract.game.token(),
+        cfg.game.token()
+    );
     let staging = build_dir.join("pack-staging").join(&cfg.patch);
-    copy_staged_dir(&staging, output, "game")?;
+    match cfg.game {
+        Game::Poe1 => copy_staged_dir(&staging, output, "game")?,
+        Game::Poe2 => {
+            fs::create_dir(output.join("game"))?;
+            for file in ["game/names.json", "game/gems.json", "game/items.json"] {
+                fs::copy(staging.join(file), output.join(file))
+                    .with_context(|| format!("staging 게임 자료 복사 실패: {file}"))?;
+            }
+        }
+    }
     require_gem_colors(&output.join("game/gems.json"))?;
     let assets_patch = copy_assets(&staging, output)?;
-    let (tree_tags, legacy_tags) = copy_tree(&staging, output, cfg, patch_league)?;
-    let wiki_fetched_at = copy_vendor(&staging, output)?;
-    fs::create_dir_all(output.join("guide"))?;
-    for source in guide_files_in(&repo.join("guide")) {
-        fs::copy(
-            &source,
-            output
-                .join("guide")
-                .join(source.file_name().context("가이드 파일 이름이 없습니다")?),
-        )?;
+    let (tree_tags, legacy_tags) = if cfg.game == Game::Poe1 {
+        copy_tree(&staging, output, cfg, patch_league)?
+    } else {
+        (Vec::new(), String::new())
+    };
+    let (wiki_fetched_at, guide_source) = match cfg.game {
+        Game::Poe1 => (copy_vendor(&staging, output)?, repo.join("guide")),
+        Game::Poe2 => (None, repo.join("guide-poe2")),
+    };
+    let files = guide_files_in(&guide_source);
+    let has_guide = !files.is_empty();
+    if cfg.game == Game::Poe1 || has_guide {
+        let guide = output.join("guide");
+        fs::create_dir_all(&guide)?;
+        for source in files {
+            fs::copy(
+                &source,
+                guide.join(source.file_name().context("가이드 파일 이름이 없습니다")?),
+            )?;
+        }
     }
-    fs::write(
-        output.join("NOTICE-GGG.txt"),
-        format!(
-            "Path of Exile의 이름, 문구, 패시브 트리 데이터는 Grinding Gear Games의 권리다. 이 파일들은 게임 데이터에서 추출했다.\n아이콘과 글꼴 또한 게임 데이터에서 추출했다.\n추출 도구: {}\n패치: {}\n아이콘·글꼴 추출 패치: {assets_patch}\n트리 태그: {}\n지난 리그 비교 태그: {legacy_tags}\n패시브 트리 자료: https://github.com/grindinggear/skilltree-export (태그별 data.json 원본 바이트)\n궤도 각도 출처: GGG skilltree-export 3.29.1 README (16칸), Path of Building PassiveTree.lua (3dbca44, MIT, 40칸)\n",
-            extract.tool,
-            cfg.patch,
-            if tree_tags.is_empty() {
+    if cfg.game == Game::Poe1 {
+        let license = fs::read_to_string(repo.join("tools/extract/vendor/exile-leveling/LICENSE"))
+            .context("exile-leveling MIT 라이선스를 읽지 못했습니다")?;
+        fs::write(
+            output.join("NOTICE-exile-leveling.txt"),
+            format!(
+                "원본: https://github.com/HeartofPhos/exile-leveling\n커밋: {}\nguide/ 문구는 exile-leveling 경로 자료에서 파생했습니다.\n\n{license}",
+                cfg.exile_leveling_commit
+            ),
+        )?;
+    } else if has_guide {
+        let notice = "NOTICE-Exile-UI.txt";
+        fs::copy(guide_source.join(notice), output.join(notice))
+            .context("Exile-UI MIT 고지 파일을 복사하지 못했습니다")?;
+    }
+    let notice = match cfg.game {
+        Game::Poe1 => {
+            let tags = if tree_tags.is_empty() {
                 "없음".into()
             } else {
                 tree_tags.join(", ")
-            },
+            };
+            format!(
+                "Path of Exile의 이름, 문구, 패시브 트리 데이터는 Grinding Gear Games의 권리다. 이 파일들은 게임 데이터에서 추출했다.\n아이콘과 글꼴 또한 게임 데이터에서 추출했다.\n추출 도구: {}\n패치: {}\n아이콘·글꼴 추출 패치: {assets_patch}\n트리 태그: {tags}\n지난 리그 비교 태그: {legacy_tags}\n패시브 트리 자료: https://github.com/grindinggear/skilltree-export (태그별 data.json 원본 바이트)\n궤도 각도 출처: GGG skilltree-export 3.29.1 README (16칸), Path of Building PassiveTree.lua (3dbca44, MIT, 40칸)\n",
+                extract.tool, cfg.patch,
+            )
+        }
+        Game::Poe2 => format!(
+            "Path of Exile 2의 이름, 문구, 아이콘, 글꼴은 Grinding Gear Games의 권리다.\n이름·문구·아이콘·글꼴 원본: https://patch-poe2.poecdn.com\n추출 도구: {}\n패치: {}\n아이콘·글꼴 추출 패치: {assets_patch}\n",
+            extract.tool, cfg.patch,
         ),
-    )?;
-    let license = fs::read_to_string(repo.join("tools/extract/vendor/exile-leveling/LICENSE"))
-        .context("exile-leveling MIT 라이선스를 읽지 못했습니다")?;
-    fs::write(
-        output.join("NOTICE-exile-leveling.txt"),
-        format!(
-            "원본: https://github.com/HeartofPhos/exile-leveling\n커밋: {}\nguide/ 문구는 exile-leveling 경로 자료에서 파생했습니다.\n\n{license}",
-            cfg.exile_leveling_commit
-        ),
-    )?;
+    };
+    fs::write(output.join("NOTICE-GGG.txt"), notice)?;
     let mut files = BTreeMap::new();
     files_in(output, Path::new(""), &mut files)?;
     let hashes = files
@@ -402,6 +458,7 @@ fn build(
     let revision = git_revision(repo);
     let meta = Meta {
         format_version: DATAPACK_FORMAT,
+        game: cfg.game,
         patch: cfg.patch.clone(),
         tool_version: format!("datapack-build {} ({revision})", env!("CARGO_PKG_VERSION")),
         extractor: extract.tool,
@@ -410,16 +467,18 @@ fn build(
         wiki_fetched_at,
         tree_tags,
         guide_source: GuideSource {
-            exile_leveling: cfg.exile_leveling_commit.clone(),
+            exile_leveling: (cfg.game == Game::Poe1).then(|| cfg.exile_leveling_commit.clone()),
             repo: revision,
         },
         files: hashes,
     };
     let json = serde_json::to_string_pretty(&meta)? + "\n";
     fs::write(output.join("meta.json"), json)?;
-    let pack = DataPack::load(output)?;
-    crate::check::read_trees(&pack, None)?;
-    crate::check::read_checked(output, &pack)?;
+    let pack = DataPack::load(output, cfg.game)?;
+    if cfg.game == Game::Poe1 {
+        crate::check::read_trees(&pack, None)?;
+    }
+    crate::check::check_pack_guide(output, &pack)?;
     let id = ContentHashes::read(output, &meta.files)?.id();
     files.insert("meta.json".into(), output.join("meta.json"));
     let mut zip = zip::ZipWriter::new(fs::File::create(zip_path)?);
@@ -427,7 +486,7 @@ fn build(
         .compression_method(zip::CompressionMethod::Stored)
         .last_modified_time(zip::DateTime::from_date_and_time(1980, 1, 1, 0, 0, 0)?);
     for (relative, path) in files {
-        zip.start_file(format!("datapack/{relative}"), options)?;
+        zip.start_file(format!("{root_name}/{relative}"), options)?;
         std::io::copy(&mut fs::File::open(path)?, &mut zip)?;
     }
     zip.finish()?.flush()?;

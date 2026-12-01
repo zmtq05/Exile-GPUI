@@ -50,6 +50,13 @@ impl Render for GuidePanel {
         ) {
             body = body.child(div().text_color(theme::WARNING).child("다른 리그 팩"));
         }
+        if model.session.guide_missing() {
+            body = body.child(
+                div()
+                    .text_color(theme::MUTED_TEXT)
+                    .child("PoE2 가이드는 아직 없습니다"),
+            );
+        }
         for line in step.lines {
             let rich_line = |spans| theme::rich_line(spans, line.skipped, icons, theme, scale);
             body = body

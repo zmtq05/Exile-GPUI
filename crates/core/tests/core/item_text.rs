@@ -1,16 +1,17 @@
 use std::fs;
 use std::path::Path;
 
-use exile_core::datapack::{Choice, DataPack, NameEntry, Offer};
-use exile_core::ids::GemId;
-use exile_core::item_text::{ItemText, NotParsed, Rarity, parse};
+use exile_core::datapack::{Choice, DataPack, GemKind, NameEntry, Offer};
+use exile_core::game::Game;
+use exile_core::ids::{GemId, ItemClassId};
+use exile_core::item_text::{GemItem, ItemText, NotParsed, Rarity, parse};
 
 const FIREBALL: &str = "Metadata/Items/Gems/SkillGemFireball";
 const ADDED_FIRE: &str = "Metadata/Items/Gems/SupportGemAddedFireDamage";
 const MINI_PACK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/datapack-mini");
 
 fn pack() -> DataPack {
-    DataPack::load(Path::new(MINI_PACK)).unwrap()
+    DataPack::load(Path::new(MINI_PACK), Game::Poe1).unwrap()
 }
 
 fn pack_with_bases() -> DataPack {
@@ -54,7 +55,7 @@ fn pack_with_bases() -> DataPack {
         }"#,
     )
     .unwrap();
-    DataPack::load(temp.path()).unwrap()
+    DataPack::load(temp.path(), Game::Poe1).unwrap()
 }
 
 fn for_each_newline(clip: &str, pack: &DataPack, check: impl Fn(ItemText)) {
@@ -87,7 +88,7 @@ fn active_and_support_gems_resolve_to_id() {
         assert_eq!(item.class.as_str(), class);
         assert_eq!(item.rarity, Some(Rarity::Gem));
         assert_eq!(item.name, name);
-        assert_eq!(item.gem, Some(GemId::from(id)));
+        assert_eq!(item.gem, Some(GemItem::Cut(Some(GemId::from(id)))));
     }
 }
 
@@ -118,7 +119,7 @@ fn unknown_gem_name_keeps_class_but_no_id() {
     let item = parse(&clip, &pack()).unwrap();
     assert_eq!(item.class.as_str(), "Active Skill Gem");
     assert_eq!(item.name, "합성 젬 이름");
-    assert_eq!(item.gem, None);
+    assert_eq!(item.gem, Some(GemItem::Cut(None)));
 }
 
 #[test]
@@ -159,16 +160,17 @@ fn duplicate_korean_name_prefers_obtainable_then_level_then_id() {
     vendor.rewards.push(reward);
 
     let resolve = |pack: &DataPack| parse(&clip, pack).unwrap().gem;
-    assert_eq!(resolve(&pack), Some("Synthetic/ZQuest".into()));
+    let cut_gem = |id: &str| Some(GemItem::Cut(Some(id.into())));
+    assert_eq!(resolve(&pack), cut_gem("Synthetic/ZQuest"));
     pack.gems
         .get_mut(&GemId::from("Synthetic/BVendor"))
         .unwrap()
         .required_level = 20;
-    assert_eq!(resolve(&pack), Some("Synthetic/BVendor".into()));
+    assert_eq!(resolve(&pack), cut_gem("Synthetic/BVendor"));
     pack.vendor = None;
-    assert_eq!(resolve(&pack), Some("Synthetic/ZQuest".into()));
+    assert_eq!(resolve(&pack), cut_gem("Synthetic/ZQuest"));
     pack.quest_rewards.offers.clear();
-    assert_eq!(resolve(&pack), Some("Synthetic/AUnobtainable".into()));
+    assert_eq!(resolve(&pack), cut_gem("Synthetic/AUnobtainable"));
 }
 
 #[test]
@@ -191,7 +193,10 @@ fn header_labels_come_from_the_pack() {
         .get_mut("ItemDisplayStringClass")
         .unwrap()
         .ko = "합성 분류".into();
-    assert_eq!(parse(&clip, &pack).unwrap().gem, Some(FIREBALL.into()));
+    assert_eq!(
+        parse(&clip, &pack).unwrap().gem,
+        Some(GemItem::Cut(Some(FIREBALL.into())))
+    );
 }
 
 #[test]
@@ -218,7 +223,7 @@ fn superior_prefix_removed_from_name() {
     let clip = "아이템 종류: 스킬 젬\n아이템 희귀도: 젬\n상급 화염구\n--------";
     for_each_newline(clip, &pack, |item| {
         assert_eq!(item.name, "화염구");
-        assert_eq!(item.gem, Some(FIREBALL.into()));
+        assert_eq!(item.gem, Some(GemItem::Cut(Some(FIREBALL.into()))));
     });
 }
 
@@ -428,4 +433,110 @@ fn missing_optional_client_strings_preserve_the_item() {
         assert_eq!(item.map_reward, None);
         assert!(!item.unique_modifier);
     });
+}
+
+fn poe2_pack() -> DataPack {
+    let mut pack = pack();
+    pack.meta.game = Game::Poe2;
+    pack
+}
+
+/// Synthetic header from pack labels; the real PoE2 Korean clipboard shape is unconfirmed.
+fn poe2_clip(pack: &DataPack, class_line: Option<&str>, rarity_id: &str, name: &str) -> String {
+    let strings = &pack.names.client_strings;
+    let class = class_line.map_or(String::new(), |class| {
+        format!("{}: {class}\n", strings["ItemDisplayStringClass"].ko)
+    });
+    format!(
+        "{class}{}: {}\n{name}\n--------\n레벨: 5",
+        strings["ItemDisplayStringRarity"].ko, strings[rarity_id].ko,
+    )
+}
+
+#[test]
+fn poe2_cut_gem_requires_localized_gem_rarity() {
+    let pack = poe2_pack();
+    let class = &pack.names.item_classes[&ItemClassId::from("Support Skill Gem")].ko;
+    let name = &pack.names.gems[&GemId::from(ADDED_FIRE)].ko;
+    let clip = poe2_clip(&pack, Some(class), "ItemDisplayStringGem", name);
+    for_each_newline(&clip, &pack, |item| {
+        assert_eq!(item.gem, Some(GemItem::Cut(Some(ADDED_FIRE.into()))));
+    });
+    let currency = poe2_clip(&pack, Some(class), "ItemDisplayStringCurrency", name);
+    assert_eq!(parse(&currency, &pack).unwrap().gem, None);
+}
+
+#[test]
+fn poe2_uncut_gems_use_localized_item_classes_instead_of_title_suffixes() {
+    let mut pack = poe2_pack();
+    for (id, en, ko, kind) in [
+        (
+            "UncutSkillGemStackable",
+            "Uncut Skill Gems",
+            "합성 미가공 스킬 종류",
+            GemKind::Skill,
+        ),
+        (
+            "UncutSupportGemStackable",
+            "Uncut Support Gems",
+            "합성 미가공 보조 종류",
+            GemKind::Support,
+        ),
+        (
+            "UncutReservationGemStackable",
+            "Uncut Spirit Gems",
+            "합성 미가공 정신력 종류",
+            GemKind::Spirit,
+        ),
+    ] {
+        pack.names.item_classes.insert(
+            id.into(),
+            NameEntry {
+                en: en.into(),
+                ko: ko.into(),
+            },
+        );
+        let name = "합성 미가공 젬 (레벨 5)";
+        let clip = poe2_clip(&pack, Some(ko), "ItemDisplayStringCurrency", name);
+        for_each_newline(&clip, &pack, |item| {
+            assert_eq!(item.name, name);
+            assert_eq!(item.rarity, Some(Rarity::Currency));
+            assert_eq!(item.gem, Some(GemItem::Uncut(kind)));
+        });
+    }
+    let currency = &pack.names.item_classes[&ItemClassId::from("Currency")].ko;
+    let ordinary = poe2_clip(
+        &pack,
+        Some(currency),
+        "ItemDisplayStringCurrency",
+        "합성 미가공 젬",
+    );
+    assert_eq!(parse(&ordinary, &pack).unwrap().gem, None);
+}
+
+#[test]
+fn poe2_meta_gem_with_blank_class_is_resolved_from_its_name() {
+    let pack = poe2_pack();
+    let name = &pack.names.gems[&GemId::from(FIREBALL)].ko;
+    for class_line in [Some(""), None] {
+        let clip = poe2_clip(&pack, class_line, "ItemDisplayStringGem", name);
+        for_each_newline(&clip, &pack, |item| {
+            assert_eq!(item.class.as_str(), "");
+            assert_eq!(item.gem, Some(GemItem::Cut(Some(FIREBALL.into()))));
+        });
+    }
+    let unknown = poe2_clip(&pack, None, "ItemDisplayStringGem", "합성 미확인 젬");
+    assert_eq!(
+        parse(&unknown, &pack).unwrap().gem,
+        Some(GemItem::Cut(None))
+    );
+    let normal = poe2_clip(&pack, None, "ItemDisplayStringNormal", name);
+    assert_eq!(parse(&normal, &pack), Err(NotParsed::NotItem));
+}
+
+#[test]
+fn poe1_still_requires_a_class_line() {
+    let pack = pack();
+    let clip = poe2_clip(&pack, None, "ItemDisplayStringGem", "화염구");
+    assert_eq!(parse(&clip, &pack), Err(NotParsed::NotItem));
 }

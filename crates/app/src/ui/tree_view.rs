@@ -9,6 +9,7 @@ use std::{
 
 use exile_core::{
     datapack::tree_index::Orbits,
+    game::Game,
     geometry::{PhysicalPoint, PhysicalRect, physical_to_logical},
     input::{Action, ActionKey, ActionPhase, Mode},
     state::{
@@ -308,6 +309,9 @@ fn circle(path: &mut PathBuilder, center: Point<Pixels>, radius: Pixels) {
 }
 
 fn selected_tree(session: &Session, stage: Option<u32>) -> Result<(StagePair, TreeRef), UiNotice> {
+    if session.game() == Game::Poe2 {
+        return Err(tree_notice("PoE2에서는 게임 안 빌드 플래너를 사용하세요"));
+    }
     let pob = session
         .active_pob()
         .ok_or_else(|| tree_notice("PoB가 없습니다"))?;
@@ -1326,7 +1330,7 @@ mod tests {
         };
         let fixtures =
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
-        let mut pack = DataPack::load(&fixtures.join("datapack-mini")).unwrap();
+        let mut pack = DataPack::load(&fixtures.join("datapack-mini"), Game::Poe1).unwrap();
         pack.dir = fixtures.clone();
         pack.tree_index = Some(TreeIndex {
             versions: [(

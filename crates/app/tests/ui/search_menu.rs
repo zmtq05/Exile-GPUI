@@ -5,6 +5,7 @@ use exile_app::{
 };
 use exile_core::{
     datapack::DataPack,
+    game::Game,
     ids::AreaId,
     input::{Action, ActionKey, ActionPhase, OmniProfile},
     item_text::NotParsed,
@@ -13,7 +14,7 @@ use exile_core::{
 
 fn profile_test_pack() -> DataPack {
     let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
-    DataPack::load(&fixtures.join("datapack-mini")).unwrap()
+    DataPack::load(&fixtures.join("datapack-mini"), Game::Poe1).unwrap()
 }
 
 #[test]
@@ -21,7 +22,7 @@ fn town_hideout_library_use_short_long() {
     let pack = profile_test_pack();
     for id in ["1_1_town", "SyntheticHideoutVariant", "1_3_17_1"] {
         assert_eq!(
-            omni::omni_profile(Some(&AreaId(id.into())), &pack.names),
+            omni::omni_profile(Game::Poe1, Some(&AreaId(id.into())), &pack.names),
             OmniProfile::ShortLong,
             "{id}",
         );
@@ -38,13 +39,13 @@ fn unknown_and_field_area_are_immediate() {
         "other_1_3_17_1",
     ] {
         assert_eq!(
-            omni::omni_profile(Some(&AreaId(id.into())), &pack.names),
+            omni::omni_profile(Game::Poe1, Some(&AreaId(id.into())), &pack.names),
             OmniProfile::Immediate,
             "{id}",
         );
     }
     assert_eq!(
-        omni::omni_profile(None, &pack.names),
+        omni::omni_profile(Game::Poe1, None, &pack.names),
         OmniProfile::Immediate
     );
 }
@@ -1281,14 +1282,16 @@ fn target_ids(rows: &[MenuRow]) -> Vec<(&str, bool)> {
 }
 
 #[test]
-fn calibration_targets_are_detect_lists_plus_passive_tree_whatever_was_detected() {
+fn calibration_targets_include_the_passive_tree_only_for_poe1() {
     let (mut data, _) = calibrated();
     data.lists.extend(search(&["x"]).lists);
     let mut second = data.lists[0].clone();
     second.id = "stash".into();
     second.name = "보관함".into();
     data.lists.insert(1, second);
-    let rows = rows_for(&MenuRequest::CalibrationTargets, &data, &|id| id == "stash");
+    let rows = rows_for(&MenuRequest::CalibrationTargets(Game::Poe1), &data, &|id| {
+        id == "stash"
+    });
     assert_eq!(
         target_ids(&rows),
         [("vendor", false), ("stash", true), ("passive_tree", false)]
@@ -1297,11 +1300,10 @@ fn calibration_targets_are_detect_lists_plus_passive_tree_whatever_was_detected(
         &rows[2],
         MenuRow::Target { name, .. } if name == "패시브 트리"
     ));
-    // 열려 있던 검색 결과(Detected)와 무관하다.
-    assert_eq!(
-        rows,
-        rows_for(&MenuRequest::CalibrationTargets, &data, &|id| id == "stash")
-    );
+    let poe2 = rows_for(&MenuRequest::CalibrationTargets(Game::Poe2), &data, &|id| {
+        id == "stash"
+    });
+    assert_eq!(target_ids(&poe2), [("vendor", false), ("stash", true)]);
 }
 
 #[test]
@@ -1332,7 +1334,9 @@ fn need_distinguishes_missing_mismatched_and_unreadable_calibration() {
     let empty = omni::cache_templates([("vendor".into(), vec![])].into());
     assert_eq!(empty.calibration_need("vendor", &context()), NotCalibrated);
     let mut menu = exile_app::ui::search_menu::SearchMenu::default();
-    menu.rows = rows_for(&MenuRequest::CalibrationTargets, &data, &|_| false);
+    menu.rows = rows_for(&MenuRequest::CalibrationTargets(Game::Poe1), &data, &|_| {
+        false
+    });
     assert!(menu.refresh_calibration(&cache, None));
     assert!(target_ids(&menu.rows).contains(&("passive_tree", true)));
     assert!(target_ids(&menu.rows).contains(&("vendor", false)));
@@ -1357,9 +1361,9 @@ fn opening_targets_cancels_a_waiting_capture_and_resets_the_cursor_exit() {
     assert!(!menu.exit.left(inside, window));
     assert!(matches!(
         omni::open_calibration_targets(&mut menu),
-        MenuEffect::Open(MenuRequest::CalibrationTargets)
+        MenuEffect::Open(MenuRequest::CalibrationTargets(Game::Poe1))
     ));
-    assert_eq!(menu.open, Some(MenuRequest::CalibrationTargets));
+    assert_eq!(menu.open, Some(MenuRequest::CalibrationTargets(Game::Poe1)));
     assert!(menu.capture.pending_id().is_none());
     // 새 목록은 다시 들어온 뒤에야 나감으로 닫힌다.
     assert!(!menu.exit.left(Some(PhysicalPoint { x: 0, y: 0 }), window));
@@ -1561,7 +1565,7 @@ mod view {
     #[test]
     fn target_rows_emit_their_id_and_mark_needed_ones() {
         let (data, _) = calibrated();
-        let rows = rows_for(&MenuRequest::CalibrationTargets, &data, &|id| {
+        let rows = rows_for(&MenuRequest::CalibrationTargets(Game::Poe1), &data, &|id| {
             id == "passive_tree"
         });
         let mut app = TestAppContext::single();

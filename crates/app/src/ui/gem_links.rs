@@ -72,11 +72,16 @@ pub struct GemLinksView {
 }
 
 impl GemLinksView {
-    pub(crate) fn new(pack: &DataPack, gem: &GemId, groups: Vec<LinkGroup>) -> Self {
+    pub(crate) fn new(pack: &DataPack, gem: Option<&GemId>, groups: Vec<LinkGroup>) -> Self {
         const LIMIT: usize = 6;
         let extra = groups.len().saturating_sub(LIMIT);
         Self {
-            title: GemLabel::new(pack, Some(gem), gem.as_str(), true),
+            title: GemLabel::new(
+                pack,
+                gem,
+                gem.map_or("PoB 젬 링크", GemId::as_str),
+                gem.is_some(),
+            ),
             groups: groups
                 .into_iter()
                 .take(LIMIT)

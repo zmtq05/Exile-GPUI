@@ -2,10 +2,11 @@
 //!
 //! `datapack-build check --pack <폴더>`: 오류가 있으면 종료 코드 1.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, bail};
 use exile_core::datapack::{DataPack, TreeIndex};
+use exile_core::game::Game;
 use exile_core::guide::{self, Guide, guide_files_in, read_guide_files};
 use exile_core::tree::{data::TreeData, version::resolve};
 use exile_core::{Diagnostic, DiagnosticKind, Severity};
@@ -28,16 +29,26 @@ pub fn print_diagnostics(diagnostics: &[Diagnostic]) {
     }
 }
 
-/// pack과 replay도 이 경로로 가이드를 읽고 검사한다.
+/// 반드시 있어야 하는 가이드를 읽고 검사한다.
 pub fn read_checked(pack_dir: &Path, pack: &DataPack) -> anyhow::Result<Guide> {
-    let files = guide_files_in(&pack_dir.join("guide"));
-    if files.is_empty() {
-        bail!(
-            "{}에 가이드 파일이 없습니다",
-            pack_dir.join("guide").display()
-        );
+    let dir = pack_dir.join("guide");
+    read_checked_files(&dir, &guide_files_in(&dir), pack)
+}
+
+pub(crate) fn check_pack_guide(pack_dir: &Path, pack: &DataPack) -> anyhow::Result<()> {
+    let dir = pack_dir.join("guide");
+    let files = guide_files_in(&dir);
+    if pack.meta.game == Game::Poe1 || !files.is_empty() {
+        read_checked_files(&dir, &files, pack)?;
     }
-    let guide = read_guide_files(&files).map_err(|diagnostics| {
+    Ok(())
+}
+
+fn read_checked_files(dir: &Path, files: &[PathBuf], pack: &DataPack) -> anyhow::Result<Guide> {
+    if files.is_empty() {
+        bail!("{}에 가이드 파일이 없습니다", dir.display());
+    }
+    let guide = read_guide_files(files).map_err(|diagnostics| {
         print_diagnostics(&diagnostics);
         anyhow::anyhow!("가이드를 읽지 못했습니다")
     })?;
@@ -75,12 +86,13 @@ pub(crate) fn read_trees(pack: &DataPack, expected: Option<&TreeIndex>) -> anyho
     Ok(())
 }
 
-pub fn run(pack_dir: &Path) -> anyhow::Result<()> {
-    let pack = DataPack::load(pack_dir)?;
-    let expected = (!pack.meta.tree_tags.is_empty())
-        .then(|| crate::tree::index(&pack.meta.tree_tags))
-        .transpose()?;
-    read_trees(&pack, expected.as_ref())?;
-    read_checked(pack_dir, &pack)?;
-    Ok(())
+pub fn run(pack_dir: &Path, game: Game) -> anyhow::Result<()> {
+    let pack = DataPack::load(pack_dir, game)?;
+    if game == Game::Poe1 {
+        let expected = (!pack.meta.tree_tags.is_empty())
+            .then(|| crate::tree::index(&pack.meta.tree_tags))
+            .transpose()?;
+        read_trees(&pack, expected.as_ref())?;
+    }
+    check_pack_guide(pack_dir, &pack)
 }

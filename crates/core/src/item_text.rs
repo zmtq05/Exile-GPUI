@@ -1,8 +1,15 @@
-use crate::datapack::DataPack;
+use crate::datapack::{DataPack, GemKind};
+use crate::game::Game;
 use crate::ids::{GemId, ItemClassId};
 use crate::pob::gems;
 
-pub const GEM_CLASSES: [&str; 2] = ["Active Skill Gem", "Support Skill Gem"];
+const GEM_CLASSES: [&str; 2] = ["Active Skill Gem", "Support Skill Gem"];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GemItem {
+    Cut(Option<GemId>),
+    Uncut(GemKind),
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Rarity {
@@ -21,7 +28,7 @@ pub struct ItemText {
     /// 팩에 희귀도 값 라벨이 모자라 판정할 수 없으면 `None`. `Rarity::Other`는 모든 라벨과 다른 값이다.
     pub rarity: Option<Rarity>,
     pub name: String,
-    pub gem: Option<GemId>,
+    pub gem: Option<GemItem>,
     pub base: Option<String>,
     /// 팩에 미확인 라벨이 없으면 `None`(확인 여부를 알 수 없다).
     pub unidentified: Option<bool>,
@@ -51,21 +58,30 @@ pub fn parse(clip: &str, pack: &DataPack) -> Result<ItemText, NotParsed> {
     let class_label = client_string("ItemDisplayStringClass").ok_or(NotParsed::NotItem)?;
     let rarity_label = client_string("ItemDisplayStringRarity").ok_or(NotParsed::NotItem)?;
     let mut header = clip.lines().take_while(|&line| line != "--------");
-    let class_name = header
-        .clone()
-        .find_map(|line| label_value(line, class_label))
-        .ok_or(NotParsed::NotItem)?;
+    let class_name = header.clone().find_map(|line| {
+        label_value(line, class_label)
+            .or_else(|| (line.strip_prefix(class_label)? == ":").then_some(""))
+    });
+    // PoE2 meta gems have an empty ItemClasses label in the pack, so only PoE1 requires a class line.
+    if class_name.is_none() && pack.meta.game == Game::Poe1 {
+        return Err(NotParsed::NotItem);
+    }
     let rarity_text = header
         .by_ref()
         .find_map(|line| label_value(line, rarity_label))
         .ok_or(NotParsed::NotItem)?;
     let name = header.next().ok_or(NotParsed::Unresolved)?;
-    let (class, _) = pack
-        .names
-        .item_classes
-        .iter()
-        .find(|(_, entry)| entry.ko == class_name)
-        .ok_or(NotParsed::Unresolved)?;
+    let class = match class_name {
+        Some(class_name) if !class_name.is_empty() => Some(
+            pack.names
+                .item_classes
+                .iter()
+                .find(|(_, entry)| entry.ko == class_name)
+                .map(|(id, _)| id.clone())
+                .ok_or(NotParsed::Unresolved)?,
+        ),
+        _ => None,
+    };
     let mut every_label = true;
     let rarity = [
         ("ItemDisplayStringNormal", Rarity::Normal),
@@ -92,7 +108,10 @@ pub fn parse(clip: &str, pack: &DataPack) -> Result<ItemText, NotParsed> {
     let unidentified_label = client_string("ItemPopupUnidentified");
     let item_level_label = client_string("ItemDisplayStringItemLevel");
     let reward_label = client_string("ItemDisplayCompletionReward");
-    let has_sockets = !matches!(class.as_str(), "Ring" | "Belt" | "Amulet");
+    let has_sockets = !matches!(
+        class.as_ref().map(ItemClassId::as_str),
+        Some("Ring" | "Belt" | "Amulet")
+    );
     let mut unidentified = false;
     let mut item_level = None;
     let mut sockets = 0;
@@ -124,8 +143,12 @@ pub fn parse(clip: &str, pack: &DataPack) -> Result<ItemText, NotParsed> {
         None if unidentified == Some(true) || rarity == Some(Rarity::Normal) => Some(name),
         None => pack
             .base_by_ko(name)
-            .filter(|base| base.class == *class)
-            .or_else(|| pack.longest_base_in(name, class))
+            .filter(|base| Some(&base.class) == class.as_ref())
+            .or_else(|| {
+                class
+                    .as_ref()
+                    .and_then(|class| pack.longest_base_in(name, class))
+            })
             .map(|base| base.ko.as_str()),
     };
     let map_reward = map_reward.map(|reward| {
@@ -133,13 +156,25 @@ pub fn parse(clip: &str, pack: &DataPack) -> Result<ItemText, NotParsed> {
     });
     let unique_modifier =
         client_string("ModDescriptionLineUnique").is_some_and(|label| clip.contains(label));
-    let gem = if GEM_CLASSES.contains(&class.as_str()) {
-        gems::candidate(pack, |entry| entry.ko == name).cloned()
-    } else {
-        None
+    let resolve_gem = || gems::candidate(pack, |entry| entry.ko == name).cloned();
+    let gem = match (pack.meta.game, class.as_ref().map(ItemClassId::as_str)) {
+        (Game::Poe1, Some(class)) if GEM_CLASSES.contains(&class) => {
+            Some(GemItem::Cut(resolve_gem()))
+        }
+        (Game::Poe2, Some("UncutSkillGemStackable")) => Some(GemItem::Uncut(GemKind::Skill)),
+        (Game::Poe2, Some("UncutSupportGemStackable")) => Some(GemItem::Uncut(GemKind::Support)),
+        (Game::Poe2, Some("UncutReservationGemStackable")) => Some(GemItem::Uncut(GemKind::Spirit)),
+        (Game::Poe2, _) if rarity == Some(Rarity::Gem) => Some(GemItem::Cut(resolve_gem())),
+        _ => None,
+    };
+    let class = match class {
+        Some(class) => class,
+        None if gem.is_some() => ItemClassId::from(""),
+        None if class_name.is_none() => return Err(NotParsed::NotItem),
+        None => return Err(NotParsed::Unresolved),
     };
     Ok(ItemText {
-        class: class.clone(),
+        class,
         rarity,
         name: name.to_owned(),
         gem,

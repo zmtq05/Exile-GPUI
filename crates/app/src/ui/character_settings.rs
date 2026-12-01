@@ -11,6 +11,7 @@ use crate::{
 use exile_core::{
     acquire::{Availability, GemPlan, Source},
     datapack::GemColor,
+    game::Game,
     guide::{Bandit, Conditions, Icon, SpanKind},
     ids::GemId,
     state::GemChoice,
@@ -193,8 +194,8 @@ impl CharacterSettings {
         let number = row.number;
         let can_delete = row.can_delete();
         let selected = number == active;
-        let pick = theme::selectable(selected, theme, scale)
-            .when(row.occupied, |item| theme::settings_hover(item, selected))
+        let pick = theme::settings_choice(selected, theme, scale)
+            .when(row.occupied, theme::settings_hover)
             .flex_1()
             .child(format!("{number} · {}", row.label));
         let row = div().flex().items_center().child(Self::action(
@@ -217,10 +218,7 @@ impl CharacterSettings {
                 tick_ms().wrapping_sub(p.start).min(500) as f32 / 500.
             });
         let bounds = self.bounds.clone();
-        let delete = theme::settings_hover(
-            theme::selectable(false, theme, scale).border_color(theme::BUTTON_BORDER),
-            false,
-        );
+        let delete = theme::settings_hover(theme::settings_choice(false, theme, scale));
         row.child(
             div()
                 .on_children_prepainted(move |children, _, _| {
@@ -236,7 +234,7 @@ impl CharacterSettings {
                                 .top_0()
                                 .h_full()
                                 .w(gpui::relative(fill))
-                                .bg(theme::ACCENT),
+                                .bg(theme::BUTTON_BORDER),
                         )
                         .child(div().relative().child("삭제"))
                         .id(("delete", index))
@@ -294,8 +292,6 @@ fn checkbox(label: impl gpui::IntoElement, checked: bool, theme: &Theme, scale: 
         .gap(theme.px(4., scale))
         .px(theme.px(6., scale))
         .py(theme.px(2., scale))
-        .border(theme::px(theme::BORDER_WIDTH, scale))
-        .border_color(gpui::transparent_black())
         .child(theme::checkbox(checked, theme, scale))
         .child(label)
 }
@@ -310,25 +306,21 @@ fn row(theme: &Theme, scale: f32) -> Div {
         .gap(theme.px(4., scale))
 }
 
-fn small_button(label: &'static str, kind: ButtonKind, theme: &Theme, scale: f32) -> Div {
-    theme::settings_button(label, kind, theme, scale)
-        .h(theme.px(22., scale))
-        .px(theme.px(6., scale))
-}
-
 impl Render for CharacterSettings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let scale = window.scale_factor();
         let theme = cx.global::<Theme>();
         let session = &self.model.read(cx).session;
+        let poe1 = session.game() == Game::Poe1;
         let generation = session.view_generation();
         let active = session.active_slot();
         let rows = session.slot_summaries();
         let writable = rows[usize::from(active - 1)].writable;
         let state = session.active_state();
         let draft = self.draft.unwrap_or(state.conditions);
-        let stage = |id: &'static str, item: Div, selected, conditions| {
-            item.when(writable, |item| theme::settings_hover(item, selected))
+        let stage = |id: &'static str, item: Div, conditions| {
+            item.when(writable, theme::settings_hover)
+                .debug_selector(move || format!("character-condition-{id}"))
                 .id(id)
                 .when(writable, |item| {
                     item.on_click(cx.listener(move |view, _, _, cx| {
@@ -349,10 +341,7 @@ impl Render for CharacterSettings {
         };
         let import_button = |label, target, enabled| {
             Self::action(
-                theme::settings_button(label, button_kind(enabled), theme, scale)
-                    .max_w_full()
-                    .h_auto()
-                    .min_h(theme.px(theme::BUTTON_HEIGHT, scale)),
+                theme::settings_button(label, button_kind(enabled), theme, scale),
                 CharacterEvent::Import(target),
                 generation,
                 enabled,
@@ -365,15 +354,13 @@ impl Render for CharacterSettings {
             .min_w_0()
             .flex_shrink_0()
             .gap(theme.px(3., scale))
+            .child(theme::settings_heading("캐릭터와 PoB", theme, scale))
             .child(
                 row(theme, scale)
                     .child(import_button("PoB → 새 슬롯", ImportTarget::New, true))
                     .child(import_button("PoB → 현재", ImportTarget::Current, writable))
                     .child(
                         theme::settings_button("초기화", button_kind(writable), theme, scale)
-                            .max_w_full()
-                            .h_auto()
-                            .min_h(theme.px(theme::BUTTON_HEIGHT, scale))
                             .id("reset-progress")
                             .debug_selector(|| "character-reset-progress".into())
                             .when(writable, |item| {
@@ -388,11 +375,16 @@ impl Render for CharacterSettings {
                     ),
             )
             .when(self.confirm_reset && writable, |left| {
-                left.child("진행·젬·트리·이름 초기화?").child(
+                left.child(if poe1 {
+                    "진행·젬·트리·이름 초기화?"
+                } else {
+                    "진행·이름 초기화?"
+                })
+                .child(
                     row(theme, scale)
                         .child(
                             Self::action(
-                                theme::settings_button("초기화", ButtonKind::Primary, theme, scale),
+                                theme::settings_button("초기화", ButtonKind::Normal, theme, scale),
                                 CharacterEvent::ResetProgress,
                                 generation,
                                 writable,
@@ -435,53 +427,54 @@ impl Render for CharacterSettings {
                     .flex_shrink_0()
                     .debug_selector(|| "character-controls-rule".into()),
             )
-            .child("조건")
-            .child(
-                row(theme, scale).child("도적:").children(
-                    [
-                        (Bandit::None, "모두 처치"),
-                        (Bandit::Alira, "알리라"),
-                        (Bandit::Kraityn, "크레이틴"),
-                        (Bandit::Oak, "오크"),
-                    ]
-                    .into_iter()
-                    .map(|(bandit, label)| {
-                        let selected = bandit == draft.bandit;
-                        stage(
-                            label,
-                            theme::selectable(selected, theme, scale).child(label),
-                            selected,
-                            Conditions { bandit, ..draft },
-                        )
-                    }),
-                ),
-            )
+            .child(theme::settings_heading("조건", theme, scale))
+            .when(poe1, |left| {
+                left.child(
+                    row(theme, scale).child("도적:").children(
+                        [
+                            (Bandit::None, "모두 처치"),
+                            (Bandit::Alira, "알리라"),
+                            (Bandit::Kraityn, "크레이틴"),
+                            (Bandit::Oak, "오크"),
+                        ]
+                        .into_iter()
+                        .map(|(bandit, label)| {
+                            let selected = bandit == draft.bandit;
+                            stage(
+                                label,
+                                theme::settings_choice(selected, theme, scale).child(label),
+                                Conditions { bandit, ..draft },
+                            )
+                        }),
+                    ),
+                )
+            })
             .child(
                 row(theme, scale)
                     .child(stage(
                         "league-start",
                         checkbox("리그 시작", draft.league_start, theme, scale),
-                        false,
                         Conditions {
                             league_start: !draft.league_start,
                             ..draft
                         },
                     ))
-                    .child(stage(
-                        "library",
-                        checkbox("도서관", draft.library, theme, scale),
-                        false,
-                        Conditions {
-                            library: !draft.library,
-                            ..draft
-                        },
-                    )),
+                    .when(poe1, |row| {
+                        row.child(stage(
+                            "library",
+                            checkbox("도서관", draft.library, theme, scale),
+                            Conditions {
+                                library: !draft.library,
+                                ..draft
+                            },
+                        ))
+                    }),
             );
         if self.draft.is_some() && draft != state.conditions {
             left = left.child("진행 초기화됨").child(
                 row(theme, scale)
                     .child(Self::action(
-                        theme::settings_button("적용", ButtonKind::Primary, theme, scale),
+                        theme::settings_button("적용", ButtonKind::Normal, theme, scale),
                         CharacterEvent::ConfirmConditions(draft),
                         generation,
                         writable,
@@ -500,10 +493,10 @@ impl Render for CharacterSettings {
         if let Some(pob) = session.active_pob() {
             let selection_header = |title, group, enabled, event: fn(bool) -> CharacterEvent| {
                 row(theme, scale)
-                    .child(title)
+                    .child(theme::settings_heading(title, theme, scale).pt_0())
                     .children([("모두", true), ("해제", false)].map(|(label, selected)| {
                         Self::action(
-                            small_button(label, button_kind(enabled), theme, scale),
+                            theme::settings_button(label, button_kind(enabled), theme, scale),
                             event(selected),
                             generation,
                             enabled,
@@ -513,7 +506,6 @@ impl Render for CharacterSettings {
                     }))
             };
             let sets_enabled = writable && state.skill_set_selection.len() == pob.skill_sets.len();
-            let trees_enabled = writable && state.tree_selection.len() == pob.specs.len();
             let sets = column()
                 .child(selection_header(
                     "스킬 세트",
@@ -529,7 +521,7 @@ impl Render for CharacterSettings {
                         theme,
                         scale,
                     )
-                    .when(sets_enabled, |item| theme::settings_hover(item, false));
+                    .when(sets_enabled, theme::settings_hover);
                     Self::action(
                         item,
                         CharacterEvent::SkillSet(i, !checked),
@@ -539,98 +531,41 @@ impl Render for CharacterSettings {
                     )
                     .debug_selector(move || format!("character-set-{i}"))
                 }));
-            let trees = column()
-                .child(selection_header(
-                    "트리",
-                    "trees",
-                    trees_enabled,
-                    CharacterEvent::TreesAll,
-                ))
-                .children(pob.specs.iter().enumerate().map(|(i, tree)| {
-                    let checked = state.tree_selection.get(i).copied().unwrap_or(false);
-                    let item = checkbox(
-                        div().flex_1().min_w_0().child(tree.title.clone()),
-                        checked,
-                        theme,
-                        scale,
-                    )
-                    .when(trees_enabled, |item| theme::settings_hover(item, false));
-                    Self::action(
-                        item,
-                        CharacterEvent::Tree(i, !checked),
-                        generation,
-                        trees_enabled,
-                        cx,
-                    )
-                    .debug_selector(move || format!("character-tree-{i}"))
-                }));
-            left = left.child(
-                div()
-                    .flex()
-                    .gap(theme.px(8., scale))
-                    .child(sets)
-                    .child(trees),
-            );
+            left = left.child(div().flex().gap(theme.px(8., scale)).child(sets).when(
+                poe1,
+                |row| {
+                    let selected = &state.tree_selection;
+                    let trees_enabled = writable && selected.len() == pob.specs.len();
+                    let trees = column()
+                        .child(selection_header(
+                            "트리",
+                            "trees",
+                            trees_enabled,
+                            CharacterEvent::TreesAll,
+                        ))
+                        .children(pob.specs.iter().enumerate().map(|(i, tree)| {
+                            let checked = selected.get(i).copied().unwrap_or(false);
+                            let item = checkbox(
+                                div().flex_1().min_w_0().child(tree.title.clone()),
+                                checked,
+                                theme,
+                                scale,
+                            )
+                            .when(trees_enabled, theme::settings_hover);
+                            Self::action(
+                                item,
+                                CharacterEvent::Tree(i, !checked),
+                                generation,
+                                trees_enabled,
+                                cx,
+                            )
+                            .debug_selector(move || format!("character-tree-{i}"))
+                        }));
+                    row.child(trees)
+                },
+            ));
         }
         let rule_color = gpui::rgb(0x3A3A3A);
-        let plan = session.active_plan();
-        let mut visible_gems = plan
-            .into_iter()
-            .flat_map(|plan| plan.gems.values())
-            .filter(|gem| !self.unacquired_only || !gem.acquired)
-            .peekable();
-        let no_unacquired = self.unacquired_only
-            && plan.is_some_and(|plan| !plan.gems.is_empty())
-            && visible_gems.peek().is_none();
-        let right = column()
-            .min_h_0()
-            .id("character-gems")
-            .debug_selector(|| "character-gems".into())
-            .child(row(theme, scale).flex_shrink_0().child("젬").children(
-                [("전체", false), ("미획득", true)].map(|(label, unacquired_only)| {
-                    let kind = if self.unacquired_only == unacquired_only {
-                        ButtonKind::Primary
-                    } else {
-                        ButtonKind::Normal
-                    };
-                    small_button(label, kind, theme, scale)
-                        .id(("gem-filter", unacquired_only as usize))
-                        .debug_selector(move || format!("character-gem-filter-{unacquired_only}"))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if this.unacquired_only != unacquired_only {
-                                this.unacquired_only = unacquired_only;
-                                cx.notify();
-                            }
-                        }))
-                }),
-            ))
-            .child(
-                column()
-                    .min_h_0()
-                    .id("character-gems-list")
-                    .overflow_y_scroll()
-                    .gap(theme.px(4., scale))
-                    .when(no_unacquired, |list| {
-                        list.child(
-                            div()
-                                .flex_shrink_0()
-                                .text_color(theme::MUTED_TEXT)
-                                .debug_selector(|| "character-gems-unacquired-empty".into())
-                                .child("없음"),
-                        )
-                    })
-                    .children(std::iter::from_fn(|| {
-                        let gem = visible_gems.next()?;
-                        Some(gem_row(session, gem, writable, generation, scale, cx).when(
-                            visible_gems.peek().is_some(),
-                            |row| {
-                                row.pb(theme.px(4., scale))
-                                    .border_b(theme::px(1., scale))
-                                    .border_color(rule_color)
-                            },
-                        ))
-                    })),
-            );
         // Win32 captures the mouse on button down. Listen in the capture phase,
         // including moves outside our element/window, rather than using hover.
         let view = cx.weak_entity();
@@ -661,15 +596,25 @@ impl Render for CharacterSettings {
                     .overflow_y_scroll()
                     .child(left),
             )
-            .child(
-                div()
-                    .w(theme::px(1., scale))
-                    .h_full()
-                    .flex_shrink_0()
-                    .bg(rule_color)
-                    .debug_selector(|| "character-column-rule".into()),
-            )
-            .child(right)
+            .when(poe1, |root| {
+                root.child(
+                    div()
+                        .w(theme::px(1., scale))
+                        .h_full()
+                        .flex_shrink_0()
+                        .bg(rule_color)
+                        .debug_selector(|| "character-column-rule".into()),
+                )
+                // Match the controls column's height, not the natural height of the gem list.
+                .child(
+                    div()
+                        .relative()
+                        .w(theme.px(270., scale))
+                        .max_w(gpui::relative(0.5))
+                        .flex_shrink_0()
+                        .child(self.gem_column(session, writable, generation, scale, cx)),
+                )
+            })
             .child(
                 canvas(
                     |_, _, _| (),
@@ -698,6 +643,89 @@ impl Render for CharacterSettings {
                 )
                 .absolute()
                 .size_0(),
+            )
+    }
+}
+
+impl CharacterSettings {
+    fn gem_column(
+        &self,
+        session: &Session,
+        writable: bool,
+        generation: u64,
+        scale: f32,
+        cx: &Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        let theme = cx.global::<Theme>();
+        let rule_color = gpui::rgb(0x3A3A3A);
+        let plan = session.active_plan();
+        let mut visible_gems = plan
+            .into_iter()
+            .flat_map(|plan| plan.gems.values())
+            .filter(|gem| !self.unacquired_only || !gem.acquired)
+            .peekable();
+        let no_unacquired = self.unacquired_only
+            && plan.is_some_and(|plan| !plan.gems.is_empty())
+            && visible_gems.peek().is_none();
+        column()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .min_h_0()
+            .id("character-gems")
+            .debug_selector(|| "character-gems".into())
+            .child(
+                row(theme, scale)
+                    .flex_shrink_0()
+                    .child(theme::settings_heading("젬", theme, scale))
+                    .children([("전체", false), ("미획득", true)].map(
+                        |(label, unacquired_only)| {
+                            let kind = if self.unacquired_only == unacquired_only {
+                                ButtonKind::Primary
+                            } else {
+                                ButtonKind::Normal
+                            };
+                            theme::settings_button(label, kind, theme, scale)
+                                .id(("gem-filter", unacquired_only as usize))
+                                .debug_selector(move || {
+                                    format!("character-gem-filter-{unacquired_only}")
+                                })
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if this.unacquired_only != unacquired_only {
+                                        this.unacquired_only = unacquired_only;
+                                        cx.notify();
+                                    }
+                                }))
+                        },
+                    )),
+            )
+            .child(
+                column()
+                    .min_h_0()
+                    .id("character-gems-list")
+                    .overflow_y_scroll()
+                    .gap(theme.px(4., scale))
+                    .when(no_unacquired, |list| {
+                        list.child(
+                            div()
+                                .flex_shrink_0()
+                                .text_color(theme::MUTED_TEXT)
+                                .debug_selector(|| "character-gems-unacquired-empty".into())
+                                .child("없음"),
+                        )
+                    })
+                    .children(std::iter::from_fn(|| {
+                        let gem = visible_gems.next()?;
+                        Some(gem_row(session, gem, writable, generation, scale, cx).when(
+                            visible_gems.peek().is_some(),
+                            |row| {
+                                row.pb(theme.px(4., scale))
+                                    .border_b(theme::px(1., scale))
+                                    .border_color(rule_color)
+                            },
+                        ))
+                    })),
             )
     }
 }
@@ -763,9 +791,9 @@ fn gem_row(
         .children(source.map(|s| div().text_color(theme::MUTED_TEXT).child(s)));
     let choose = |label: String, value| {
         let selected = session.active_state().gem_choices.get(&gem.gem).copied() == value;
-        let item = theme::selectable(selected, theme, scale)
+        let item = theme::settings_choice(selected, theme, scale)
             .child(label)
-            .when(writable, |item| theme::settings_hover(item, selected));
+            .when(writable, theme::settings_hover);
         CharacterSettings::action(
             item,
             CharacterEvent::Choice(gem.gem.clone(), value),
@@ -774,25 +802,15 @@ fn gem_row(
             cx,
         )
     };
-    let mut acts = [false; 11];
-    for c in &gem.candidates {
-        if let Some(act) = acts.get_mut(usize::from(c.act)) {
-            *act = true;
-        }
-    }
+    let candidate_acts = session
+        .guide_acts()
+        .filter(|&act| gem.candidates.iter().any(|candidate| candidate.act == act));
     let choices = row(theme, scale)
         .child(choose("자동".into(), None))
-        .children(
-            acts.into_iter()
-                .enumerate()
-                .skip(1)
-                .filter(|(_, yes)| *yes)
-                .map(|(i, _)| choose(format!("{i}막"), Some(GemChoice::Act(i as u8)))),
-        )
+        .children(candidate_acts.map(|act| choose(format!("{act}막"), Some(GemChoice::Act(act)))))
         .child(choose("제외".into(), Some(GemChoice::Skip)))
         .child(CharacterSettings::action(
-            checkbox("획득", gem.acquired, theme, scale)
-                .when(writable, |item| theme::settings_hover(item, false)),
+            checkbox("획득", gem.acquired, theme, scale).when(writable, theme::settings_hover),
             CharacterEvent::Acquired(gem.gem.clone(), !gem.acquired),
             generation,
             writable,

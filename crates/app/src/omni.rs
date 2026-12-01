@@ -6,14 +6,15 @@ use crate::{
     session::{NoticeLevel, Session, UiNotice},
 };
 use exile_core::{
-    datapack::{DataPack, Names, is_hideout},
+    datapack::{DataPack, GemKind, Names, is_hideout},
     detect::{CalibrationEntry, CaptureContext, Image},
+    game::Game,
     gem_links::{LinkGroup, LinksError, links_for},
     geometry::{PhysicalPoint, PhysicalRect},
     ids::{AreaId, GemId},
     input::{Action, ActionKey, ActionPhase, OmniProfile, elapsed_ticks},
     item_menu::{self, ItemMenu},
-    item_text::{GEM_CLASSES, ItemText, NotParsed},
+    item_text::{GemItem, ItemText, NotParsed},
     pob::Pob,
     regex::vendor_regex,
     search_strings::{
@@ -31,12 +32,14 @@ use std::{
 };
 
 /// 표시 중인 가이드 단계가 아니라 마지막 지역 진입 로그의 ID를 사용한다.
-pub fn omni_profile(area: Option<&AreaId>, names: &Names) -> OmniProfile {
-    if area.is_some_and(|area| {
-        area.as_str() == "1_3_17_1"
-            || is_hideout(area)
-            || names.areas.get(area).is_some_and(|entry| entry.is_town)
-    }) {
+pub fn omni_profile(game: Game, area: Option<&AreaId>, names: &Names) -> OmniProfile {
+    if game == Game::Poe1
+        && area.is_some_and(|area| {
+            area.as_str() == "1_3_17_1"
+                || is_hideout(area)
+                || names.areas.get(area).is_some_and(|entry| entry.is_town)
+        })
+    {
         OmniProfile::ShortLong
     } else {
         OmniProfile::Immediate
@@ -69,7 +72,8 @@ struct OmniJoin {
 enum Decision<C> {
     Wait,
     WaitForGemHold,
-    Gem(GemId),
+    Gem(Option<GemId>),
+    GemCut(GemKind),
     ItemMenu(ItemMenu),
     None,
     Tree,
@@ -79,6 +83,7 @@ enum Decision<C> {
 }
 
 fn decide_by<'p, C>(
+    game: Game,
     join: &OmniJoin,
     parse: impl FnOnce(&str) -> Result<(ItemText, &'p DataPack), NotParsed>,
     fallback: Fallback,
@@ -90,13 +95,24 @@ fn decide_by<'p, C>(
     if let Some(clip) = copy.as_deref() {
         match parse(clip) {
             Ok((item, pack)) => {
-                if GEM_CLASSES.contains(&item.class.as_str()) {
+                if let Some(gem) = item.gem.as_ref() {
                     match join.hold {
                         Hold::Down => return Decision::WaitForGemHold,
-                        // 젬 ID가 없으면 젬 링크를 만들 수 없다. 메뉴나 화면 분기로 가지 않는다.
-                        Hold::Long => return item.gem.map_or(Decision::None, Decision::Gem),
+                        Hold::Long => {
+                            return match gem {
+                                GemItem::Cut(Some(gem)) => Decision::Gem(Some(gem.clone())),
+                                GemItem::Cut(None) => Decision::None,
+                                GemItem::Uncut(_) => Decision::Gem(None),
+                            };
+                        }
+                        Hold::Short if let GemItem::Uncut(kind) = gem => {
+                            return Decision::GemCut(*kind);
+                        }
                         Hold::Short => {}
                     }
+                }
+                if game == Game::Poe2 {
+                    return Decision::None;
                 }
                 let menu = item_menu::build(&item, clip, pack);
                 return if menu.entries.is_empty() {
@@ -110,10 +126,11 @@ fn decide_by<'p, C>(
             Err(NotParsed::NotItem) => {}
         }
     }
-    decide_screen(join, fallback, search_result)
+    decide_screen(game, join, fallback, search_result)
 }
 
 fn decide_screen<C>(
+    game: Game,
     join: &OmniJoin,
     fallback: Fallback,
     search_result: impl FnOnce(&CaptureResult) -> C,
@@ -122,9 +139,13 @@ fn decide_screen<C>(
         return Decision::Wait;
     };
     if matches!(capture, CaptureResult::Detected { list_id } if list_id == PASSIVE_TREE_ID) {
-        return Decision::Tree;
+        return if game == Game::Poe1 {
+            Decision::Tree
+        } else {
+            Decision::None
+        };
     }
-    if join.profile == OmniProfile::ShortLong {
+    if game == Game::Poe1 && join.profile == OmniProfile::ShortLong {
         match join.hold {
             Hold::Down => return Decision::Wait,
             Hold::Long => return Decision::Purchase,
@@ -151,17 +172,21 @@ fn hold_after(pressed_at: u32, now: u32, released: bool, long_ms: u32) -> Hold {
 pub(crate) fn gem_link_groups(
     pob: Option<&Pob>,
     selection: &[bool],
-    gem: &GemId,
+    gem: Option<&GemId>,
     name: &str,
 ) -> Result<Vec<LinkGroup>, UiNotice> {
     let notice = |text: &str| UiNotice::new("gem-links", text, NoticeLevel::Info);
     let pob = pob.ok_or_else(|| notice("PoB가 없습니다"))?;
     match links_for(pob, selection, gem) {
-        Ok(groups) if groups.is_empty() => Err(UiNotice::new(
-            "gem-links",
-            format!("PoB 링크에 없는 젬입니다: {name}"),
-            NoticeLevel::Info,
-        )),
+        Ok(groups) if groups.is_empty() => Err(if gem.is_some() {
+            UiNotice::new(
+                "gem-links",
+                format!("PoB 링크에 없는 젬입니다: {name}"),
+                NoticeLevel::Info,
+            )
+        } else {
+            notice("선택한 스킬 세트에 젬 링크가 없습니다")
+        }),
         Ok(groups) => Ok(groups),
         Err(LinksError::SelectionMismatch { .. }) => {
             Err(notice("스킬 세트 선택이 PoB와 맞지 않습니다"))
@@ -193,7 +218,7 @@ pub enum MenuRequest {
     All,
     Detected(String),
     /// 전체 목록의 `화면 보정`을 누른 뒤 같은 자리에 보이는 보정 대상 목록.
-    CalibrationTargets,
+    CalibrationTargets(Game),
 }
 
 /// 마지막 감지의 결과. 디버그 패널이 읽는다. 오류 문구는 경로 등을 담을 수 있어 담지 않는다.
@@ -216,6 +241,7 @@ pub struct LastDetect {
 
 #[derive(Default)]
 pub struct MenuState {
+    game: Game,
     pub open: Option<MenuRequest>,
     pub capture: CaptureState,
     pub exit: CursorExit,
@@ -257,7 +283,11 @@ pub enum MenuEffect {
     Purchase,
     Tree,
     GemLinks {
-        gem: GemId,
+        gem: Option<GemId>,
+        cursor: Option<PhysicalPoint>,
+    },
+    GemCut {
+        kind: GemKind,
         cursor: Option<PhysicalPoint>,
     },
     ItemMenu(ItemMenu),
@@ -297,15 +327,15 @@ pub struct CalibrationTarget {
     pub name: String,
 }
 
-/// 검색 문자열 파일의 감지 목록에 Phase 5 트리 도식용 `패시브 트리`를 더한 보정 대상 목록.
-pub fn calibration_targets(search: &SearchStrings) -> Vec<CalibrationTarget> {
+/// 검색 문자열 파일의 감지 목록과 PoE1의 패시브 트리 보정 대상.
+pub fn calibration_targets(search: &SearchStrings, game: Game) -> Vec<CalibrationTarget> {
     search
         .detect_lists()
         .map(|list| CalibrationTarget {
             id: list.id.clone(),
             name: list.name.clone(),
         })
-        .chain(std::iter::once(CalibrationTarget {
+        .chain((game == Game::Poe1).then(|| CalibrationTarget {
             id: PASSIVE_TREE_ID.into(),
             name: "패시브 트리".into(),
         }))
@@ -448,6 +478,13 @@ impl TemplateRevision {
 }
 
 impl MenuState {
+    pub fn new(game: Game) -> Self {
+        Self {
+            game,
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn close_menu_for_omni(&mut self) -> bool {
         self.clear_omni();
         self.open.take().is_some()
@@ -498,7 +535,7 @@ impl MenuState {
         };
         self.last_context = Some(current.clone());
         let mut targets = Vec::new();
-        for (id, name) in detection_lists(search) {
+        for (id, name) in detection_lists(self.game, search) {
             if let Some(template) = templates.get_for(id, &current) {
                 targets.push(DetectTarget {
                     list_id: id.to_owned(),
@@ -615,7 +652,7 @@ impl MenuState {
         else {
             return MenuEffect::None;
         };
-        let decision = decide_by(&press.join, parse, press.fallback, |_| ());
+        let decision = decide_by(self.game, &press.join, parse, press.fallback, |_| ());
         if matches!(decision, Decision::Wait | Decision::WaitForGemHold) {
             press.timer_armed = press.join.profile == OmniProfile::Immediate
                 && matches!(decision, Decision::WaitForGemHold);
@@ -632,7 +669,7 @@ impl MenuState {
             let valid = live.as_ref().is_ok_and(|current| current == request);
             if let Ok(current) = live {
                 if !valid {
-                    let invalid: Vec<_> = detection_lists(search)
+                    let invalid: Vec<_> = detection_lists(self.game, search)
                         .filter(|(id, _)| {
                             templates.get_for(id, request).is_some()
                                 && templates.get_for(id, &current).is_none()
@@ -657,6 +694,10 @@ impl MenuState {
         match decision {
             Decision::Gem(gem) => MenuEffect::GemLinks {
                 gem,
+                cursor: press.cursor,
+            },
+            Decision::GemCut(kind) => MenuEffect::GemCut {
+                kind,
                 cursor: press.cursor,
             },
             Decision::ItemMenu(menu) => MenuEffect::ItemMenu(menu),
@@ -810,13 +851,16 @@ impl ForegroundEpoch {
     }
 }
 
-fn detection_lists(search: &SearchStrings) -> impl Iterator<Item = (&str, &str)> {
-    std::iter::once((PASSIVE_TREE_ID, "패시브 트리")).chain(
-        search
-            .detect_lists()
-            .filter(|list| list.id != PASSIVE_TREE_ID)
-            .map(|list| (list.id.as_str(), list.name.as_str())),
-    )
+fn detection_lists(game: Game, search: &SearchStrings) -> impl Iterator<Item = (&str, &str)> {
+    (game == Game::Poe1)
+        .then_some((PASSIVE_TREE_ID, "패시브 트리"))
+        .into_iter()
+        .chain(
+            search
+                .detect_lists()
+                .filter(|list| list.id != PASSIVE_TREE_ID)
+                .map(|list| (list.id.as_str(), list.name.as_str())),
+        )
 }
 
 pub fn on_action(state: &mut MenuState, action: Action, search: &SearchStrings) -> MenuEffect {
@@ -900,7 +944,8 @@ fn open(state: &mut MenuState, request: MenuRequest) -> MenuEffect {
 pub fn open_calibration_targets(state: &mut MenuState) -> MenuEffect {
     state.clear_omni();
     state.capture.clear();
-    open(state, MenuRequest::CalibrationTargets)
+    let request = MenuRequest::CalibrationTargets(state.game);
+    open(state, request)
 }
 
 fn hdr_unknown(state: &mut MenuState) -> MenuEffect {
@@ -1319,14 +1364,13 @@ impl PasteState {
         // The hook publishes this generation alongside the row count in one 64-bit word.
         self.next_id = (self.next_id + 1) & (u64::MAX >> 4);
         let id = self.next_id;
-        let label = snapshot.selection.label.clone();
         self.pending = Some(Pending {
             id,
             view_generation: self.view_generation,
             snapshot,
             purchase: None,
         });
-        PasteRequest { id, text, label }
+        PasteRequest { id, text }
     }
 
     pub(crate) fn step_for_epoch(
@@ -1523,7 +1567,7 @@ mod join_tests {
         parse: impl FnOnce(&str) -> Result<(ItemText, &'p DataPack), NotParsed>,
         fallback: Fallback,
     ) -> Decision<CaptureResult> {
-        decide_by(join, parse, fallback, |capture| match capture {
+        decide_by(Game::Poe1, join, parse, fallback, |capture| match capture {
             CaptureResult::Detected { list_id } => CaptureResult::Detected {
                 list_id: list_id.clone(),
             },
@@ -1536,7 +1580,7 @@ mod join_tests {
     static PACK: LazyLock<DataPack> = LazyLock::new(|| {
         let root =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/datapack-mini");
-        DataPack::load(&root).unwrap()
+        DataPack::load(&root, Game::Poe1).unwrap()
     });
     const GEM: &str = include_str!("../../core/tests/fixtures/item_text/gem_active.txt");
     const CURRENCY: &str = include_str!("../../core/tests/fixtures/item_text/currency.txt");
@@ -1576,6 +1620,92 @@ mod join_tests {
         }
     }
 
+    #[test]
+    fn poe2_item_never_opens_link_menu_but_gem_hold_still_links() {
+        let request = join(OmniProfile::ShortLong, Some(RING), stash(), Hold::Short);
+        assert!(matches!(
+            decide_by(Game::Poe2, &request, item, Fallback::Search, |_| ()),
+            Decision::None
+        ));
+
+        let request = join(OmniProfile::ShortLong, Some(GEM), tree(), Hold::Long);
+        assert!(matches!(
+            decide_by(Game::Poe2, &request, item, Fallback::Search, |_| ()),
+            Decision::Gem(Some(gem)) if gem.as_str() == FIREBALL
+        ));
+    }
+
+    #[test]
+    fn gem_cut_is_selected_on_release_but_not_long_hold() {
+        let mut pack = PACK.clone();
+        pack.meta.game = Game::Poe2;
+        pack.names.item_classes.insert(
+            "UncutReservationGemStackable".into(),
+            exile_core::datapack::NameEntry {
+                en: "Sample Spirit".into(),
+                ko: "견본 정신력".into(),
+            },
+        );
+        let clip = CURRENCY.replacen("화폐", "견본 정신력", 1);
+        let parse = |clip: &str| item_text::parse(clip, &pack).map(|item| (item, &pack));
+        let mut request = join(OmniProfile::Immediate, Some(&clip), tree(), Hold::Down);
+        assert!(matches!(
+            decide_by(Game::Poe2, &request, parse, Fallback::Search, |_| ()),
+            Decision::WaitForGemHold
+        ));
+        request.hold = hold_after(100, 299, true, 200);
+        assert!(matches!(
+            decide_by(Game::Poe2, &request, parse, Fallback::Search, |_| ()),
+            Decision::GemCut(GemKind::Spirit)
+        ));
+        request.hold = hold_after(100, 300, true, 200);
+        assert!(matches!(
+            decide_by(Game::Poe2, &request, parse, Fallback::Search, |_| ()),
+            Decision::Gem(None)
+        ));
+    }
+
+    #[test]
+    fn poe2_passive_tree_detection_does_not_open_diagram() {
+        let request = join(OmniProfile::Immediate, None, tree(), Hold::Short);
+        assert!(matches!(
+            decide_by(Game::Poe2, &request, item, Fallback::Search, |_| ()),
+            Decision::None
+        ));
+    }
+
+    #[test]
+    fn poe2_long_hold_never_buys() {
+        let request = join(OmniProfile::ShortLong, None, stash(), Hold::Long);
+        assert!(matches!(
+            decide_by(Game::Poe2, &request, item, Fallback::Search, |_| ()),
+            Decision::Search(())
+        ));
+    }
+
+    #[test]
+    fn omni_profile_special_cases_are_poe1_only() {
+        let names = &PACK.names;
+        let town = AreaId("1_1_town".into());
+        let library = AreaId("1_3_17_1".into());
+        assert_eq!(
+            omni_profile(Game::Poe1, Some(&town), names),
+            OmniProfile::ShortLong
+        );
+        assert_eq!(
+            omni_profile(Game::Poe1, Some(&library), names),
+            OmniProfile::ShortLong
+        );
+        assert_eq!(
+            omni_profile(Game::Poe2, Some(&town), names),
+            OmniProfile::Immediate
+        );
+        assert_eq!(
+            omni_profile(Game::Poe2, Some(&library), names),
+            OmniProfile::Immediate
+        );
+    }
+
     fn pending_capture(menu: &mut MenuState, id: u64) {
         let ctx = CaptureContext {
             hdr: false,
@@ -1611,7 +1741,7 @@ mod join_tests {
     fn gem_long_press_still_gem_links() {
         let mut request = join(OmniProfile::ShortLong, Some(GEM), tree(), Hold::Long);
         assert!(
-            matches!(decide_for_test(&request, item, Fallback::Search), Decision::Gem(gem) if gem.as_str() == FIREBALL)
+            matches!(decide_for_test(&request, item, Fallback::Search), Decision::Gem(Some(gem)) if gem.as_str() == FIREBALL)
         );
         request.capture = None;
         assert!(matches!(
@@ -1638,10 +1768,11 @@ mod join_tests {
     #[test]
     fn gem_not_in_pob_is_notice_not_fallthrough() {
         let request = join(OmniProfile::ShortLong, Some(GEM), tree(), Hold::Long);
-        let Decision::Gem(gem) = decide_for_test(&request, item, Fallback::Search) else {
+        let Decision::Gem(Some(gem)) = decide_for_test(&request, item, Fallback::Search) else {
             panic!("길게 누른 젬이 다른 동작으로 넘어감");
         };
         let pob = Pob {
+            game: Game::Poe1,
             class: "Witch".into(),
             ascendancy: None,
             bandit: Bandit::None,
@@ -1656,7 +1787,7 @@ mod join_tests {
             warnings: Vec::new(),
         };
         assert_eq!(
-            gem_link_groups(Some(&pob), &[true], &gem, "화염구")
+            gem_link_groups(Some(&pob), &[true], Some(&gem), "화염구")
                 .unwrap_err()
                 .text,
             "PoB 링크에 없는 젬입니다: 화염구"

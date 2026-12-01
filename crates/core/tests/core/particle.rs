@@ -85,9 +85,11 @@ fn typed_names_keep_color_and_particle_is_plain() {
         ids::GemId,
     };
 
-    let mut pack =
-        DataPack::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/datapack-mini"))
-            .unwrap();
+    let mut pack = DataPack::load(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/datapack-mini"),
+        exile_core::game::Game::Poe1,
+    )
+    .unwrap();
     let fireball = GemId::from("Metadata/Items/Gems/SkillGemFireball");
     pack.gems.get_mut(&fireball).unwrap().color = GemColor::Int;
     pack.names.gems.insert(

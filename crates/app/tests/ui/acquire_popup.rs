@@ -21,7 +21,8 @@ use std::{path::PathBuf, sync::Arc};
 // English tokens span multiple search strings, independent of live vendor data.
 fn fixture(act: u8) -> Session {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
-    let mut pack = DataPack::load(&root.join("datapack-mini")).unwrap();
+    let mut pack =
+        DataPack::load(&root.join("datapack-mini"), exile_core::game::Game::Poe1).unwrap();
     pack.quest_rewards.offers.clear();
     let vendor = pack.vendor.as_mut().unwrap();
     let mut offer = vendor.rewards[0].clone();

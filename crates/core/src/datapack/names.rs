@@ -6,7 +6,7 @@ use crate::ids::{
     AreaId, AscendancyId, ClassId, GemId, ItemClassId, MonsterId, NpcId, QuestId, TypedRef,
 };
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Names {
     #[serde(rename = "WorldAreas")]

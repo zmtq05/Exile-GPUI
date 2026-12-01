@@ -13,7 +13,9 @@ pub(super) struct Controls {
     // Separate publications: moving the mouse hit box never races a digit.
     pub(super) digits: AtomicU64,
     pub(super) popup: RwLock<Option<(PhysicalRect, bool)>>,
-    pub(super) item_menu: ItemMenuWatch,
+    pub(super) item_menu: MenuWatch,
+    pub(super) escape_menu: MenuWatch,
+    pub(super) gem_cut: AtomicU64,
 }
 
 impl Controls {
@@ -36,7 +38,7 @@ impl Controls {
 
 /// 앱이 준비 요청과 관찰을 쓰고, 훅 스레드가 그 요청 ID의 설치 결과를 게시한다.
 #[derive(Default)]
-pub(super) struct ItemMenuWatch {
+pub(super) struct MenuWatch {
     pub(super) requested: AtomicU64,
     pub(super) ready: AtomicU64,
     pub(super) failed: AtomicU64,
@@ -45,7 +47,7 @@ pub(super) struct ItemMenuWatch {
     size: AtomicU64,
 }
 
-impl ItemMenuWatch {
+impl MenuWatch {
     pub(super) fn id(&self) -> u64 {
         self.id.load(Ordering::SeqCst)
     }

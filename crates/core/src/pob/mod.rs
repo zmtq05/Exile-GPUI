@@ -11,11 +11,13 @@ pub mod xml;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::datapack::DataPack;
+use crate::game::Game;
 use crate::guide::Bandit;
 use crate::ids::{AscendancyId, ClassId, GemId};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pob {
+    pub game: Game,
     pub class: ClassId,
     pub ascendancy: Option<AscendancyId>,
     pub bandit: Bandit,
@@ -92,6 +94,8 @@ pub enum PobError {
     Base64 { offset: usize },
     #[error("PoB zlib 코드를 풀지 못했습니다")]
     Zlib,
+    #[error("{}용 PoB입니다. 현재 설정된 게임은 {}입니다", .found.label(), .expected.label())]
+    GameMismatch { expected: Game, found: Game },
     // Parser messages may contain private XML, so display only the location.
     #[error("PoB XML을 해석하지 못했습니다 (줄 {line}, 열 {column})")]
     Xml {

@@ -12,9 +12,9 @@ pub enum LogEvent {
     WebRoot { patch: String },
 }
 
-static AREA: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"^Generating level (\d+) area "([^"]+)" with seed \d+$"#).unwrap()
-});
+// 씨드는 사용하지 않는다. 지역 식별자 뒤의 형식은 게임 버전에 따라 달라질 수 있다.
+static AREA: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"^Generating level (\d+) area "([^"]+)""#).unwrap());
 static LEVEL_UP: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^: ([^()]+)\([^()]*\) 님이 (\d+)레벨이 되었습니다\.$").unwrap());
 static WEB_ROOT: LazyLock<Regex> =

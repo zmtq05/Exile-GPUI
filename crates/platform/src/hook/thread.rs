@@ -30,7 +30,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WINEVENT_OUTOFCONTEXT, WM_APP, WM_QUIT, WM_TIMER,
 };
 
-use super::controls::{Controls, ItemMenuWatch};
+use super::controls::{Controls, MenuWatch};
 use super::dispatch::{Dispatcher, ForegroundRetry, HookEvent, HookStats};
 use super::foreground::{foreground_proc, refresh_foreground, watchdog};
 use super::keyboard::{emit_deadlines, keyboard_proc, physical_modifier_sides, rearm_deadline};
@@ -43,7 +43,8 @@ use crate::{Hwnd, PhysicalRect};
 const WM_SET_DEBUG: u32 = WM_APP + 1;
 const WM_SIMULATE_LOSS: u32 = WM_APP + 2;
 const WM_SET_MODE: u32 = WM_APP + 3;
-const WM_SYNC_ITEM_MENU: u32 = WM_APP + 5;
+const WM_SYNC_MENUS: u32 = WM_APP + 5;
+pub(super) const WM_REPLAY_ESCAPE: u32 = WM_APP + 6;
 
 const WATCHDOG_PERIOD_MS: u32 = 1000;
 pub(super) const SILENCE_LIMIT_MS: u32 = 10_000;
@@ -135,7 +136,9 @@ impl HookThread {
             omni_profile: AtomicU8::new(OmniProfile::Immediate as u8),
             digits: AtomicU64::default(),
             popup: RwLock::default(),
-            item_menu: ItemMenuWatch::default(),
+            item_menu: MenuWatch::default(),
+            escape_menu: MenuWatch::default(),
+            gem_cut: AtomicU64::default(),
         });
         let thread_controls = Arc::clone(&controls);
         let wheel_throttle_ms = timing.wheel_throttle_ms;
@@ -199,7 +202,7 @@ impl HookHandle {
     /// 숨겨진 메뉴의 ID로 마우스 훅 설치를 요청한다. 아직 입력을 관찰하지 않는다.
     pub fn prepare_item_menu(&self, id: u64) {
         self.controls.item_menu.prepare(id);
-        self.post(WM_SYNC_ITEM_MENU, WPARAM(0));
+        self.post(WM_SYNC_MENUS, WPARAM(0));
     }
 
     /// `None`은 대기, `Some(false)`는 해당 창의 설치 실패다.
@@ -215,8 +218,34 @@ impl HookHandle {
     /// 숨겨진 창의 준비 취소와 보였던 창의 관찰 종료에 모두 쓴다.
     pub fn clear_item_menu(&self) {
         if self.controls.item_menu.clear() {
-            self.post(WM_SYNC_ITEM_MENU, WPARAM(0));
+            self.post(WM_SYNC_MENUS, WPARAM(0));
         }
+    }
+
+    pub fn prepare_escape_menu(&self, id: u64) {
+        self.controls.escape_menu.prepare(id);
+        self.post(WM_SYNC_MENUS, WPARAM(0));
+    }
+
+    pub fn escape_menu_mouse_prepared(&self, id: u64) -> Option<bool> {
+        self.controls.escape_menu.prepared(id)
+    }
+
+    pub fn activate_escape_menu(&self, id: u64, rect: PhysicalRect) {
+        self.controls.escape_menu.activate(id, rect);
+    }
+
+    pub fn clear_escape_menu(&self) {
+        if self.controls.escape_menu.clear() {
+            self.post(WM_SYNC_MENUS, WPARAM(0));
+        }
+    }
+
+    /// 젬 세공 패널이 열려 있는 동안 키보드 훅에 패널 ID를 알린다.
+    pub fn watch_gem_cut(&self, id: Option<u64>) {
+        self.controls
+            .gem_cut
+            .store(id.unwrap_or(0), Ordering::Release);
     }
 
     /// 요청을 게시하고 이 전환에서 기록한 모드 토큰을 반환한다.
@@ -348,6 +377,7 @@ fn initialize(
         win_event: HWINEVENTHOOK::default(),
         watchdog_timer: 0,
         deadline_timer: 0,
+        pending_escape_taps: 0,
         controls,
         seen_wheel_epoch: 0,
         mouse_hook: None,
@@ -401,8 +431,15 @@ fn run(stop: &StopSignal) {
             log::error!("훅 메시지 대기 실패: {}", std::io::Error::last_os_error());
             break;
         }
-        // SAFETY: `msg`는 쓸 수 있는 자리다. 훅과 이벤트 콜백이 이 호출 안에서 불린다.
-        while unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE) }.as_bool() {
+        loop {
+            // SAFETY: `msg`는 쓸 수 있는 자리다. 훅 콜백은 대기/이 호출 안에서 실행된다.
+            let have_message = unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE) }.as_bool();
+            if !stop.stopping.load(Ordering::Acquire) {
+                replay_escape_taps();
+            }
+            if !have_message {
+                break;
+            }
             if stop.stopping.load(Ordering::Acquire) {
                 break 'pump;
             }
@@ -414,8 +451,9 @@ fn run(stop: &StopSignal) {
                         sync_mode(s);
                     }
                 }),
-                WM_SYNC_ITEM_MENU => with_state(sync_mode),
+                WM_SYNC_MENUS => with_state(sync_mode),
                 WM_SIMULATE_LOSS => with_state(|s| {
+                    s.cancel_escape();
                     if let Some(hook) = s.hook.take() {
                         // SAFETY: 우리가 건 훅이다.
                         let _ = unsafe { UnhookWindowsHookEx(hook) };
@@ -450,6 +488,32 @@ fn run(stop: &StopSignal) {
                 let _ = KillTimer(None, s.deadline_timer);
             }
         }
+    }
+}
+
+fn replay_escape_taps() {
+    let mut pending = 0;
+    with_state(|s| {
+        let taps = std::mem::take(&mut s.pending_escape_taps);
+        if taps == 0 || !s.game_foreground || (s.foreground_pid)() != Some(s.target_pid) {
+            return;
+        }
+        if s.dispatcher.modifier_bits() != 0 {
+            log::debug!("ESC 재생 직전에 수정키가 눌려 재생하지 않습니다");
+        } else {
+            pending = taps;
+        }
+    });
+    // PeekMessageW가 반환해 콜백이 끝났으며, SendInput 전에 훅 상태 대여도 풀었다.
+    for _ in 0..pending {
+        if physical_modifier_sides()
+            .into_iter()
+            .any(|sides| sides != 0)
+        {
+            log::debug!("ESC 재생 직전에 수정키가 눌려 재생하지 않습니다");
+            break;
+        }
+        crate::send::replay_escape();
     }
 }
 

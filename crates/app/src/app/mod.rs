@@ -2,6 +2,7 @@
 
 mod coordinator;
 mod item_menu;
+mod menu_widget;
 mod pumps;
 mod settings_door;
 mod slots;
@@ -25,8 +26,9 @@ use std::{
 use anyhow::{Context as _, Result};
 use exile_core::{
     Diagnostic,
-    datapack::DataPack,
+    datapack::{DataPack, LoadError},
     detect::CaptureContext,
+    game::Game,
     geometry::{PhysicalPoint, PhysicalRect},
     guide::{
         Guide,
@@ -38,11 +40,12 @@ use exile_core::{
     log::LogEvent,
     paths,
     search_strings::SearchStrings,
-    settings::{DEFAULT_SETTINGS_TOML, Settings},
+    settings::{DEFAULT_SETTINGS_TOML, Paths, Settings},
     state::store::utc_civil,
     state::{AppState, Loaded, SlotState, load_or_default, slot_path, to_json_bytes},
 };
 use exile_platform::{
+    game::find_game,
     hook::HookEvent,
     instance::{message_box, single_instance},
     mouse_pos::cursor_physical,
@@ -52,7 +55,7 @@ use gpui::WindowId;
 
 use crate::{
     capture_worker::{CaptureResult, DetectTarget},
-    dirs::AppDirs,
+    dirs::{AppDirs, migrate_legacy_poe1},
     logging,
     omni::{self, MenuState, TemplateCache, TemplateUpdate},
     paste::PasteOutcome,
@@ -66,6 +69,7 @@ use crate::{
         calibrate::CalibrateEvent,
         fonts,
         icon_set::IconSet,
+        menu_widget::WidgetCommand,
         search_menu::SearchMenuEvent,
         settings_window::SettingsSection,
         toast::{ChoiceClick, PublishedNotice},
@@ -111,6 +115,7 @@ fn restore_startup_session(
     app_state.value.active_slot = session.active_slot();
     Ok((
         RuntimeAppState {
+            game: session.game(),
             saved: app_state,
             guide_open: true,
             guide_fade: GuideFadeWatch::default(),
@@ -167,24 +172,60 @@ fn load_settings(path: &Path, notices: &mut Vec<UiNotice>) -> Settings {
     }
 }
 
-pub(crate) fn startup_settings(dirs: &AppDirs, notices: &mut Vec<UiNotice>) -> Result<Settings> {
-    if !dirs.settings_file.exists() {
-        std::fs::write(&dirs.settings_file, DEFAULT_SETTINGS_TOML)?;
+pub(crate) fn startup_settings(home: &Path, notices: &mut Vec<UiNotice>) -> Result<Settings> {
+    migrate_legacy_poe1(home).context("PoE1 사용자 파일을 이전하지 못했습니다")?;
+    let file = AppDirs::settings_path(home);
+    if !file.exists() {
+        std::fs::create_dir_all(home)?;
+        std::fs::write(&file, DEFAULT_SETTINGS_TOML)?;
     }
-    Ok(load_settings(&dirs.settings_file, notices))
+    Ok(load_settings(&file, notices))
 }
 
-pub(crate) fn pack_directory(dirs: &AppDirs, settings: &Settings) -> Result<PathBuf> {
+pub(crate) fn startup_game(home: &Path, paths: &Paths) -> (Game, &'static str) {
+    if let Some(game) = find_game(&paths.game_exe_names).and_then(|game| game.install_game_guess())
+    {
+        return (game, "실행 중인 게임 프로세스");
+    }
+    if let Some(game) = paths::install_game(Path::new(&paths.game_dir)) {
+        return (game, "설정 [paths] game_dir");
+    }
+    if let Ok(token) = std::fs::read_to_string(AppDirs::last_game_path(home))
+        && let Some(game) = Game::from_token(token.trim())
+    {
+        return (game, "지난 감지");
+    }
+    (Game::Poe1, "기본값")
+}
+
+pub(crate) fn default_pack_directory(dirs: &AppDirs, game: Game) -> Result<PathBuf> {
     let exe = std::env::current_exe()?;
     Ok(paths::datapack_dir(
-        &settings.paths.datapack_dir,
         exe.parent().context("실행 파일 폴더가 없습니다")?,
         &dirs.home,
+        game,
     ))
+}
+
+pub(crate) fn load_startup_pack<'a>(
+    default_dir: &'a Path,
+    override_dir: Option<&'a Path>,
+    game: Game,
+) -> (&'a Path, Result<DataPack, LoadError>) {
+    if let Some(dir) = override_dir.filter(|dir| *dir != default_dir) {
+        match DataPack::load(dir, game) {
+            Err(error @ LoadError::GameMismatch { .. }) => {
+                log::warn!("[paths] datapack_dir를 무시합니다: {error}");
+            }
+            result => return (dir, result),
+        }
+    }
+    (default_dir, DataPack::load(default_dir, game))
 }
 
 /// Only `saved` is restored and written to app.json. Visibility starts afresh.
 struct RuntimeAppState {
+    game: Game,
     saved: Loaded<AppState>,
     guide_open: bool,
     guide_fade: GuideFadeWatch,
@@ -524,6 +565,14 @@ enum MenuInput {
         index: usize,
         generation: u64,
     },
+    MenuWidgetPicked {
+        window: WindowId,
+        command: Option<WidgetCommand>,
+    },
+    GemCutSearch {
+        window: WindowId,
+        pattern: String,
+    },
     Acquire {
         id: u64,
         event: AcquireInput,
@@ -578,24 +627,30 @@ pub fn run() -> Result<()> {
         return Ok(());
     };
     let dpi_error = exile_platform::dpi::enable_per_monitor_v2().err();
-    let dirs = AppDirs::resolve()?;
+    let home = AppDirs::resolve_home()?;
+    let mut settings_notices = Vec::new();
+    let mut settings = startup_settings(&home, &mut settings_notices)?;
+    let (game, game_source) = startup_game(&home, &settings.paths);
+    settings.game = game;
+    let dirs = AppDirs::new(home, game);
     dirs.ensure()?;
     logging::init(&dirs)?;
+    log::info!("게임 감지: {} ({game_source})", game.label());
     if let Some(error) = dpi_error {
         log::warn!("DPI 설정 실패: {error}");
     }
-    let mut settings_notices = Vec::new();
-    let settings = startup_settings(&dirs, &mut settings_notices)?;
     let mut startup_notices: Vec<_> = settings_notices
         .into_iter()
         .map(PublishedNotice::capture)
         .collect();
     let (search, search_notice) = omni::load_search_strings(&dirs.search_strings_file);
     startup_notices.extend(search_notice.map(PublishedNotice::capture));
-    let pack_dir = pack_directory(&dirs, &settings)?;
-    let pack = Arc::new(
-        DataPack::load(&pack_dir).with_context(|| format!("데이터 팩: {}", pack_dir.display()))?,
-    );
+    let default_dir = default_pack_directory(&dirs, game)?;
+    let override_dir =
+        (!settings.paths.datapack_dir.is_empty()).then(|| Path::new(&settings.paths.datapack_dir));
+    let (_, pack) = load_startup_pack(&default_dir, override_dir, game);
+    let pack = Arc::new(pack?);
+    let pack_dir = pack.dir.clone();
     let guide_dir =
         (!settings.paths.guide_dir.is_empty()).then(|| Path::new(&settings.paths.guide_dir));
     let source_dirs = SourceDirs {
@@ -614,7 +669,7 @@ pub fn run() -> Result<()> {
         copies_file: dirs.guide_copies_file.clone(),
     });
     let (app_state, mut session) = restore_startup_session(
-        &dirs.home,
+        &dirs.game_home,
         &dirs.state.join("app.json"),
         pack,
         guide,
@@ -637,7 +692,7 @@ pub fn run() -> Result<()> {
         guide_dir: guide_dir.map(Path::to_path_buf),
         user_guide: dirs.user_guide.clone(),
         pack_dir: pack_dir.clone(),
-        home: dirs.home.clone(),
+        home: dirs.game_home.clone(),
         search_strings_file: dirs.search_strings_file.clone(),
         pack: Arc::clone(session.pack()),
     }) {
@@ -657,7 +712,7 @@ pub fn run() -> Result<()> {
         watch,
         copy_files,
         notices: startup_notices,
-        restart_section: restart_request.map(|request| request.section),
+        restart_section: restart_request.and_then(|request| request.section),
     };
     let user_agent = http_identity::user_agent(env!("CARGO_PKG_VERSION"))?;
     let http_client = Arc::new(

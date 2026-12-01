@@ -1,21 +1,29 @@
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
-use anyhow::Result;
-use exile_core::input::{Action, ActionKey, ActionPhase};
-use exile_platform::{Hwnd, game, hook::HookEvent, window};
-use gpui::{App, AsyncApp, Entity, Subscription};
+use anyhow::{Context as _, Result};
+use exile_core::{
+    geometry::PhysicalRect,
+    input::{Action, ActionKey, ActionPhase},
+};
+use exile_platform::{Hwnd, hook::HookEvent, window};
+use gpui::{App, AsyncApp, Entity, Subscription, Task, WindowHandle};
 
 use super::{
     MenuInput,
     slots::{ImportOrigin, SlotOverlay, apply_slot_event},
 };
 use crate::{
-    overlay::{OverlayWindow, open_settings_window, request_place, settings_rect},
+    overlay::{OverlayWindow, open_settings_window, place_overlay_and_measure, settings_rect},
     session::{NoticeLevel, UiNotice},
     ui::{
         SessionModel,
         character_settings::{CharacterEvent, CharacterSettings},
-        settings_window::{SettingsEvent, SettingsSection, SettingsWindow, UiSettings},
+        settings_window::{
+            SettingsEvent, SettingsFit, SettingsSection, SettingsWindow, UiSettings,
+        },
     },
 };
 
@@ -24,19 +32,22 @@ pub(super) trait SettingsHost {
     type Window;
     /// 창을 숨긴 채 만들고 배치한다. `id`는 그 창의 닫기 입력에 붙는다.
     fn open(&mut self, id: u64, section: SettingsSection) -> Result<Self::Window>;
+    fn section_handle(&self, window: &Self::Window) -> Rc<Cell<SettingsSection>>;
     fn alive(&mut self, window: &Self::Window) -> bool;
     /// The window vanished without a close input. Its imports end with it.
     fn gone(&mut self, id: u64);
-    /// 보이고 활성화한다. 앱이 창을 활성화하는 곳은 이것 하나다.
+    /// 보이고 활성화한다.
     fn show(&mut self, window: &Self::Window) -> Result<()>;
     /// 창만 없앤다. 게임이나 다른 창의 활성화를 요청하지 않는다.
     fn close(&mut self, window: Self::Window);
+    fn activate_game(&mut self) -> Result<()>;
 }
 
 /// 설정 창 하나의 수명. 트레이, `toggle_settings`, 재시작 모두 [`SettingsDoor::open`]으로 연다.
 pub(super) struct SettingsDoor<W> {
     pub(super) open: Option<(u64, W)>,
     pub(super) last_id: u64,
+    last_section: Option<Rc<Cell<SettingsSection>>>,
 }
 
 impl<W> Default for SettingsDoor<W> {
@@ -44,11 +55,18 @@ impl<W> Default for SettingsDoor<W> {
         Self {
             open: None,
             last_id: 0,
+            last_section: None,
         }
     }
 }
 
 impl<W> SettingsDoor<W> {
+    pub(super) fn last_section(&self) -> SettingsSection {
+        self.last_section
+            .as_deref()
+            .map_or(SettingsSection::General, Cell::get)
+    }
+
     pub(super) fn is_open(&mut self, host: &mut impl SettingsHost<Window = W>) -> bool {
         if self
             .open
@@ -70,6 +88,7 @@ impl<W> SettingsDoor<W> {
         if !self.is_open(host) {
             self.last_id += 1;
             let window = host.open(self.last_id, section)?;
+            self.last_section = Some(host.section_handle(&window));
             self.open = Some((self.last_id, window));
         }
         let (_, window) = self.open.as_ref().expect("방금 연 설정 창");
@@ -79,14 +98,28 @@ impl<W> SettingsDoor<W> {
         Ok(())
     }
 
-    /// `id`가 있으면 그 창일 때만 닫는다. 이미 닫고 다시 연 창을 옛 닫기 입력이 닫지 않게 한다.
+    /// 재시작·종료 때문에 창을 닫을 때는 전경을 바꾸지 않는다.
     pub(super) fn close(&mut self, host: &mut impl SettingsHost<Window = W>, id: Option<u64>) {
+        self.finish_close(host, id, false);
+    }
+
+    /// 이미 닫고 다시 연 창을 옛 닫기 입력이 닫거나 게임을 활성화하지 않게 한다.
+    fn finish_close(
+        &mut self,
+        host: &mut impl SettingsHost<Window = W>,
+        id: Option<u64>,
+        user: bool,
+    ) {
         if self
             .open
             .as_ref()
             .is_some_and(|(open, _)| id.is_none_or(|id| id == *open))
         {
             let (_, window) = self.open.take().expect("열린 설정 창");
+            // Windows is more likely to honor the handoff while the settings window still owns focus.
+            if user && let Err(error) = host.activate_game() {
+                log::warn!("설정을 닫으면서 게임을 활성화하지 못했습니다: {error:#}");
+            }
             host.close(window);
         }
     }
@@ -113,14 +146,14 @@ pub(super) fn settings_input<H: SettingsHost>(
             ..
         } => Some(match phase {
             ActionPhase::Press if door.is_open(host) => {
-                door.close(host, None);
+                door.finish_close(host, None, true);
                 Ok(())
             }
-            ActionPhase::Press => door.open(host, SettingsSection::Character),
+            ActionPhase::Press => door.open(host, door.last_section()),
             _ => Ok(()),
         }),
         MenuInput::SettingsClose(id) => {
-            door.close(host, Some(*id));
+            door.finish_close(host, Some(*id), true);
             Some(Ok(()))
         }
         _ => None,
@@ -157,6 +190,8 @@ pub(super) struct OpenSettings {
     pub(super) id: u64,
     pub(super) character: Entity<CharacterSettings>,
     pub(super) _events: [Subscription; 2],
+    section: Rc<Cell<SettingsSection>>,
+    resize: Task<()>,
 }
 
 /// 설정 창을 열 때 쓰는 앱 쪽 값. 실행 중 설정과 창의 입력을 받을 곳.
@@ -179,10 +214,16 @@ impl SettingsHost for NativeSettings<'_> {
 
     fn open(&mut self, id: u64, section: SettingsSection) -> Result<OpenSettings> {
         let (work, scale) = window::settings_work_area(self.game)?;
-        let client = self.game.and_then(|hwnd| game::client_rect(hwnd).ok());
-        let rect = settings_rect(client, work);
+        // The first hidden draw measures the real content, independently of these seed bounds.
+        let rect = settings_rect(work, (420, 320), None);
+        let (updates, changed) = async_channel::bounded(1);
+        let fit = Rc::new(SettingsFit {
+            limits: Cell::new((work.width, work.height)),
+            measured: Cell::default(),
+            updates,
+        });
         let wiring = self.wiring;
-        let (open, character, events) = self.cx.update(|cx| -> Result<_> {
+        let (open, character, events, section) = self.cx.update(|cx| -> Result<_> {
             let fonts = cx.text_system().all_font_names();
             let open = open_settings_window(cx, rect, scale, |window, cx| {
                 SettingsWindow::new(
@@ -193,6 +234,7 @@ impl SettingsHost for NativeSettings<'_> {
                     window,
                     cx,
                 )
+                .fit_to_work_area(fit.clone())
             })?;
             let view = open.handle().update(cx, |_, _, cx| cx.entity())?;
             let events = cx.subscribe(
@@ -200,6 +242,7 @@ impl SettingsHost for NativeSettings<'_> {
                 settings_events(wiring.settings.clone(), wiring.tx.clone(), id),
             );
             let character = view.read(cx).character.clone();
+            let section = view.read(cx).section_handle();
             let model = wiring.model.clone();
             let slots = wiring.slots.clone();
             let tx = wiring.tx.clone();
@@ -218,21 +261,40 @@ impl SettingsHost for NativeSettings<'_> {
                     view.set_error(result.err().map(|n| n.text), cx)
                 });
             });
-            Ok((open, character, [events, edits]))
+            Ok((open, character, [events, edits], section))
         })?;
-        // 보이기 전에 물리 사각형을 맞춘다. 다른 DPI 모니터로 옮기면 GPUI가 `WM_DPICHANGED`의 제안
-        // 사각형으로 크기를 바꾸므로(고정 `gpui_windows/src/events.rs` `handle_dpi_changed_msg`)
-        // 옮긴 모니터에서 한 번 더 맞춘다.
-        for _ in 0..2 {
-            self.cx.update(|cx| request_place(cx, open.hwnd(), rect));
-            window::flush_deferred();
+        let hwnd = open.hwnd();
+        let handle = open.handle();
+        if let Err(error) = place_initial_settings(hwnd, work, &fit) {
+            open.close(self.cx);
+            return Err(error);
         }
+        // Skip the first notification: the hidden window has already used that sample.
+        let _ = changed.try_recv();
+        let resize = self.cx.update(|cx| {
+            cx.spawn(async move |cx| {
+                while changed.recv().await.is_ok() {
+                    if handle.update(cx, |_, _, _| ()).is_err() {
+                        break;
+                    }
+                    if let Err(error) = resize_settings(cx, handle, hwnd, &fit) {
+                        log::warn!("설정 창의 크기를 조정하지 못했습니다: {error:#}");
+                    }
+                }
+            })
+        });
         Ok(OpenSettings {
             id,
             character,
             window: open,
             _events: events,
+            section,
+            resize,
         })
+    }
+
+    fn section_handle(&self, open: &OpenSettings) -> Rc<Cell<SettingsSection>> {
+        open.section.clone()
     }
 
     fn alive(&mut self, open: &OpenSettings) -> bool {
@@ -254,7 +316,74 @@ impl SettingsHost for NativeSettings<'_> {
     }
 
     fn close(&mut self, open: OpenSettings) {
+        drop(open.resize);
         self.gone(open.id);
         open.window.close(self.cx);
     }
+
+    fn activate_game(&mut self) -> Result<()> {
+        if let Some(game) = self.game {
+            window::activate_game_after_settings(game)?;
+        } else {
+            log::debug!("설정을 닫았지만 연결된 게임이 없어 전경을 전환하지 않습니다");
+        }
+        Ok(())
+    }
+}
+
+fn with_frame((width, height): (u32, u32), (frame_w, frame_h): (u32, u32)) -> (u32, u32) {
+    (
+        width.saturating_add(frame_w),
+        height.saturating_add(frame_h),
+    )
+}
+
+fn content_limits(work: PhysicalRect, (frame_w, frame_h): (u32, u32)) -> (u32, u32) {
+    (
+        work.width.saturating_sub(frame_w),
+        work.height.saturating_sub(frame_h),
+    )
+}
+
+fn place_initial_settings(hwnd: Hwnd, work: PhysicalRect, fit: &SettingsFit) -> Result<()> {
+    let (_, size) = fit
+        .measured
+        .get()
+        .context("설정 창의 첫 크기를 재지 못했습니다")?;
+    let native_rect = window::outer_rect(hwnd).context("설정 창 위치를 읽지 못했습니다")?;
+    let frame = window::settings_frame(hwnd, native_rect)?;
+    let first = settings_rect(work, with_frame(size, frame), None);
+    let actual = place_overlay_and_measure(hwnd, first).context("설정 창을 배치하지 못했습니다")?;
+    // Moving the hidden window can change its native frame at the destination DPI.
+    let frame = window::settings_frame(hwnd, actual)?;
+    fit.limits.set(content_limits(work, frame));
+    let rect = settings_rect(work, with_frame(size, frame), None);
+    if rect != actual {
+        place_overlay_and_measure(hwnd, rect).context("설정 창을 배치하지 못했습니다")?;
+    }
+    Ok(())
+}
+
+fn resize_settings(
+    cx: &mut AsyncApp,
+    handle: WindowHandle<SettingsWindow>,
+    hwnd: Hwnd,
+    fit: &SettingsFit,
+) -> Result<()> {
+    let (_, size) = fit
+        .measured
+        .get()
+        .context("설정 창 크기를 재지 못했습니다")?;
+    let current = window::outer_rect(hwnd).context("설정 창 위치를 읽지 못했습니다")?;
+    let (work, _) = window::settings_work_area(Some(hwnd))?;
+    let frame = window::settings_frame(hwnd, current)?;
+    let limits = content_limits(work, frame);
+    if fit.limits.replace(limits) != limits {
+        handle.update(cx, |view, window, _| view.remeasure(window))?;
+    }
+    let rect = settings_rect(work, with_frame(size, frame), Some(current));
+    if rect != current {
+        place_overlay_and_measure(hwnd, rect).context("설정 창을 배치하지 못했습니다")?;
+    }
+    Ok(())
 }

@@ -1,0 +1,470 @@
+[meta]
+format_version = 2
+act = 3
+datapack_min = "0.5"
+
+[[section]]
+id = "a3"
+
+  [[section.step]]
+  id = "a3.G3_1.rewards"
+  target_area = "G3_1" # 모래에 휩쓸린 습지 / Sandswept Marsh
+  text = "선택: {@kill}뿌리준설자: 미가공 스킬 젬 · 나무 체크포인트: 반지"
+
+  [[section.step]]
+  id = "a3.G3_1.camp"
+  target_area = "G3_1" # 모래에 휩쓸린 습지 / Sandswept Marsh
+  text = "선택: 출구 근처 아자크 야영지 체크포인트에서 하위 쥬얼러 오브"
+
+  [[section.step]]
+  id = "a3.G3_1.encampment"
+  target_area = "G3_1" # 모래에 휩쓸린 습지 / Sandswept Marsh
+  text = "{@area_move}➞ {area}"
+  refs = { area = "area:G3_town" }
+
+  [[section.step]]
+  id = "a3.G3_town.oswald"
+  target_area = "G3_town" # 지구라트 야영지 / Ziggurat Encampment
+  when = { league_start = true }
+  text = "{@quest}오즈월드와 대화"
+
+  [[section.step]]
+  id = "a3.G3_town.vendors"
+  target_area = "G3_town" # 지구라트 야영지 / Ziggurat Encampment
+  when = { league_start = true }
+  text = "선택: {@buy}상인 물품 확인"
+
+  [[section.step]]
+  id = "a3.G3_town.ruins"
+  target_area = "G3_town" # 지구라트 야영지 / Ziggurat Encampment
+  text = "{@area_move}➞ {area}"
+  refs = { area = "area:G3_3" }
+
+  [[section.step]]
+  id = "a3.G3_3.rewards"
+  target_area = "G3_3" # 밀림 유적 / Jungle Ruins
+  text = "선택: 미가공 보조 젬(리그) · 곤경에 처한 야영지 체크포인트: 장갑"
+
+  [[section.step]]
+  id = "a3.G3_3.waypoint"
+  target_area = "G3_3" # 밀림 유적 / Jungle Ruins
+  text = "물길 가장자리 따라 {@waypoint}활성화"
+
+  [[section.step]]
+  id = "a3.G3_3.silverfist"
+  target_area = "G3_3" # 밀림 유적 / Jungle Ruins
+  text = "지역 중앙 체크포인트에서 {@kill}강력한 은빛주먹, {@quest_item:특화의 서}"
+
+  [[section.step]]
+  id = "a3.G3_3.crypts"
+  target_area = "G3_3" # 밀림 유적 / Jungle Ruins
+  text = "독사 따라 체크포인트, {@area_move}➞ {area}"
+  refs = { area = "area:G3_4" }
+
+  [[section.step]]
+  id = "a3.G3_4.rewards"
+  target_area = "G3_4" # 독액 지하실 / The Venom Crypts
+  text = "선택: 미가공 스킬 젬(리그) · 지하실 체크포인트: 미가공 보조 젬 · 심연: 갉힌 빗장뼈"
+
+  [[section.step]]
+  id = "a3.G3_4.venom"
+  target_area = "G3_4" # 독액 지하실 / The Venom Crypts
+  text = "인간형 적을 따라 체크포인트 찾기 · 시신에서 {@quest_item:시체뱀 독액}"
+
+  [[section.step]]
+  id = "a3.G3_4.ruins"
+  target_area = "G3_4" # 독액 지하실 / The Venom Crypts
+  text = "전투 구역 출구로 {@area_move}➞ {area}"
+  refs = { area = "area:G3_3" }
+
+  [[section.step]]
+  id = "a3.G3_3.barrens"
+  target_area = "G3_3" # 밀림 유적 / Jungle Ruins
+  text = "근처 {@area_move}➞ {area}"
+  refs = { area = "area:G3_2_1" }
+  sub = ["야영지 장갑과 리그 젬을 못 챙겼다면 지금 확인"]
+
+  [[section.step]]
+  id = "a3.G3_2_1.rewards"
+  target_area = "G3_2_1" # 들끓는 불모지 / Infested Barrens
+  text = "선택: 곤경에 처한 야영지 체크포인트에서 장화"
+
+  [[section.step]]
+  id = "a3.G3_2_1.wetlands"
+  target_area = "G3_2_1" # 들끓는 불모지 / Infested Barrens
+  text = "{@area_move}➞ {area}"
+  refs = { area = "area:G3_5" }
+  sub = ["야영지 NPC에게 길을 물어볼 수 있음"]
+
+  [[section.step]]
+  id = "a3.G3_5.waypoint"
+  target_area = "G3_5" # 키메랄 습지대 / Chimeral Wetlands
+  text = "{@waypoint}활성화"
+
+  [[section.step]]
+  id = "a3.G3_5.return"
+  target_area = "G3_5" # 키메랄 습지대 / Chimeral Wetlands
+  text = "{@portal}➞ {area}"
+  refs = { area = "area:G3_town" }
+  sub = ["포탈을 쓰면 마을에서 덜 걸음"]
+
+  [[section.step]]
+  id = "a3.G3_town.servi"
+  target_area = "G3_town" # 지구라트 야영지 / Ziggurat Encampment
+  text = "{@quest}세르비: 기어가는 망자 보상 · 독액 영약과 숙련공의 오브"
+  sub = ["영약 효과는 영구 적용 · 변경 불가"]
+
+  [[section.step]]
+  id = "a3.G3_town.vendors.2"
+  target_area = "G3_town" # 지구라트 야영지 / Ziggurat Encampment
+  when = { league_start = true }
+  text = "선택: {@buy}상인 물품 확인"
+
+  [[section.step]]
+  id = "a3.G3_town.wetlands"
+  target_area = "G3_town" # 지구라트 야영지 / Ziggurat Encampment
+  text = "{@portal}➞ {area}"
+  refs = { area = "area:G3_5" }
+
+  [[section.step]]
+  id = "a3.G3_5.log"
+  target_area = "G3_5" # 키메랄 습지대 / Chimeral Wetlands
+  text = "선택: 황폐한 야영지 체크포인트에서 투구와 {@quest}사라진 사원 일지"
+  refs = { area = "area:G3_10_Airlock" }
+  sub = ["일지를 읽으면 {area} 위치 표시"]
+
+  [[section.step]]
+  id = "a3.G3_5.chaos"
+  target_area = "G3_5" # 키메랄 습지대 / Chimeral Wetlands
+  text = "가장자리에서 {@area_move}➞ {area}"
+  refs = { area = "area:G3_10_Airlock" }
+
+  [[section.step]]
+  id = "a3.G3_10_Airlock.waypoint"
+  target_area = "G3_10_Airlock" # 혼돈의 사원 / The Temple of Chaos
+  text = "{@waypoint}활성화, {@area_move}➞ {area}"
+  refs = { area = "area:G3_5" }
+
+  [[section.step]]
+  id = "a3.G3_5.chimera"
+  target_area = "G3_5" # 키메랄 습지대 / Chimeral Wetlands
+  text = "가장자리 체크포인트에서 {@kill}키메라 자이클루시언 · {@quest_item:키메랄 새겨진 결전}"
+
+  [[section.step]]
+  id = "a3.G3_5.machinarium"
+  target_area = "G3_5" # 키메랄 습지대 / Chimeral Wetlands
+  text = "{@area_move}➞ {area}"
+  refs = { area = "area:G3_6_1" }
+
+  [[section.step]]
+  id = "a3.G3_6_1.rewards"
+  target_area = "G3_6_1" # 지콰니의 기계실 / Jiquani's Machinarium
+  text = "선택: 숙련공의 오브(리그)"
+
+  [[section.step]]
+  id = "a3.G3_6_1.cores"
+  target_area = "G3_6_1" # 지콰니의 기계실 / Jiquani's Machinarium
+  text = "{@quest_item:작은 영혼 핵} 1개로 입구 제단 작동 · 2개 더 찾기"
+
+  [[section.step]]
+  id = "a3.G3_6_1.blackjaw"
+  target_area = "G3_6_1" # 지콰니의 기계실 / Jiquani's Machinarium
+  text = "측면 방의 유물의 방 체크포인트에서 {@kill}잔류하는 검은턱"
+
+  [[section.step]]
+  id = "a3.G3_6_1.sanctum"
+  target_area = "G3_6_1" # 지콰니의 기계실 / Jiquani's Machinarium
+  text = "붉은 선 따라 잠긴 출구 체크포인트, {@area_move}➞ {area}"
+  refs = { area = "area:G3_6_2" }
+
+  [[section.step]]
+  id = "a3.G3_6_2.cores"
+  target_area = "G3_6_2" # 지콰니의 지성소 / Jiquani's Sanctum
+  text = "V자 길에 있는 발전기 2개에 {@quest_item:중간 영혼 핵} 넣기"
+
+  [[section.step]]
+  id = "a3.G3_6_2.start"
+  target_area = "G3_6_2" # 지콰니의 지성소 / Jiquani's Sanctum
+  text = "체크포인트 이동으로 입구 복귀 · 영혼 핵 활성화"
+
+  [[section.step]]
+  id = "a3.G3_6_2.zicoatl"
+  target_area = "G3_6_2" # 지콰니의 지성소 / Jiquani's Sanctum
+  text = "{@kill}핵의 간수 지코아틀, {@quest_item:큰 영혼 핵}"
+
+  [[section.step]]
+  id = "a3.G3_6_2.ruins"
+  target_area = "G3_6_2" # 지콰니의 지성소 / Jiquani's Sanctum
+  text = "{@waypoint}➞ {area}"
+  refs = { area = "area:G3_3" }
+
+  [[section.step]]
+  id = "a3.G3_3.altar"
+  target_area = "G3_3" # 밀림 유적 / Jungle Ruins
+  text = "{@quest}돌 제단 작동"
+
+  [[section.step]]
+  id = "a3.G3_3.waterways"
+  target_area = "G3_3" # 밀림 유적 / Jungle Ruins
+  text = "{@area_move}➞ {area}"
+  refs = { area = "area:G3_2_2" }
+
+  [[section.step]]
+  id = "a3.G3_2_2.rewards"
+  target_area = "G3_2_2" # 마틀란 수로 / The Matlan Waterways
+  text = "선택: 미가공 정신력 젬(리그)"
+
+  [[section.step]]
+  id = "a3.G3_2_2.gear"
+  target_area = "G3_2_2" # 마틀란 수로 / The Matlan Waterways
+  text = "선택: 나라그의 오두막 체크포인트에서 주문 무기 · 무덤 체크포인트에서 허리띠"
+
+  [[section.step]]
+  id = "a3.G3_2_2.mechanism"
+  target_area = "G3_2_2" # 마틀란 수로 / The Matlan Waterways
+  text = "{@waypoint}활성화 · 지역 끝의 저수지 기계 장치 작동"
+
+  [[section.step]]
+  id = "a3.G3_2_2.bog"
+  target_area = "G3_2_2" # 마틀란 수로 / The Matlan Waterways
+  text = "체크포인트 이동으로 {@waypoint} 복귀, {@area_move}➞ {area}"
+  refs = { area = "area:G3_7" }
+
+  [[section.step]]
+  id = "a3.G3_7.ritual"
+  target_area = "G3_7" # 아자크 습지대 / The Azak Bog
+  text = "선택: {@quest}화염피부 의식 · 이 지역에서 화염 저항 +25%"
+
+  [[section.step]]
+  id = "a3.G3_7.ignagduk"
+  target_area = "G3_7" # 아자크 습지대 / The Azak Bog
+  text = "{@kill}습지대 마녀 이그나그두크 · {@quest_item:젬껍질 해골}"
+  sub = ["화염피부 의식이 보스 쪽을 가리킴"]
+
+  [[section.step]]
+  id = "a3.G3_7.return"
+  target_area = "G3_7" # 아자크 습지대 / The Azak Bog
+  text = "{@portal}➞ {area}"
+  refs = { area = "area:G3_town" }
+
+  [[section.step]]
+  id = "a3.G3_town.servi.2"
+  target_area = "G3_town" # 지구라트 야영지 / Ziggurat Encampment
+  text = "{@quest}세르비: 상태 이상 대비 호신부"
+
+  [[section.step]]
+  id = "a3.G3_town.vendors.3"
+  target_area = "G3_town" # 지구라트 야영지 / Ziggurat Encampment
+  when = { league_start = true }
+  text = "선택: {@buy}상인 물품 확인"
+
+  [[section.step]]
+  id = "a3.G3_town.chaos"
+  target_area = "G3_town" # 지구라트 야영지 / Ziggurat Encampment
+  text = "선택: 전직 포인트가 필요하면 {@waypoint}➞ {area}"
+  refs = { area = "area:G3_10_Airlock" }
+  sub = ["빌드에 따라 나중에 도전 가능"]
+
+  [[section.step]]
+  id = "a3.G3_town.drowned"
+  target_area = "G3_town" # 지구라트 야영지 / Ziggurat Encampment
+  text = "↘ {@quest}알바와 대화, {@area_move}➞ {area}"
+  refs = { area = "area:G3_8" }
+
+  [[section.step]]
+  id = "a3.G3_10_Airlock.trial"
+  target_area = "G3_10_Airlock" # 혼돈의 사원 / The Temple of Chaos
+  text = "{@trial}사원 공물에 키메랄 새겨진 결전 놓기 · {area} 완료"
+  refs = { area = "area:G3_10" }
+
+  [[section.step]]
+  id = "a3.G3_10.return"
+  target_area = "G3_10" # 혼돈의 시련 / The Trial of Chaos
+  text = "{@portal}➞ {area}, {@quest}알바와 대화 후 {@area_move}➞ {area_2}"
+  refs = { area = "area:G3_town", area_2 = "area:G3_8" }
+
+  [[section.step]]
+  id = "a3.G3_8.rewards"
+  target_area = "G3_8" # 물에 잠긴 도시 / The Drowned City
+  text = "선택: 메드베드의 원 문양(리그)"
+
+  [[section.step]]
+  id = "a3.G3_8.vault-waypoint"
+  target_area = "G3_8" # 물에 잠긴 도시 / The Drowned City
+  when = { league_start = true }
+  text = "선택: {@area_move}➞ {area}"
+  refs = { area = "area:G3_9", area_2 = "area:G3_11" }
+  sub = ["입구 근처 거점만 찍고 돌아오기", "금고를 건너뛰면 체크포인트 따라 {@area_move}➞ {area_2}"]
+
+  [[section.step]]
+  id = "a3.G3_9.waypoint"
+  target_area = "G3_9" # 녹아내린 금고 / The Molten Vault
+  when = { league_start = true }
+  text = "{@waypoint}활성화, {@area_move}➞ {area}"
+  refs = { area = "area:G3_8" }
+
+  [[section.step]]
+  id = "a3.G3_8.apex"
+  target_area = "G3_8" # 물에 잠긴 도시 / The Drowned City
+  text = "체크포인트 따라 {@area_move}➞ {area}"
+  refs = { area = "area:G3_11" }
+
+  [[section.step]]
+  id = "a3.G3_11.flasks"
+  target_area = "G3_11" # 오물의 정점 / Apex of Filth
+  text = "선택: 붉은색·초록색·파란색 버섯을 가마솥 체크포인트에 전달"
+  sub = ["거점과 입구 반대편 · 품질이 붙은 플라스크"]
+
+  [[section.step]]
+  id = "a3.G3_11.queen"
+  target_area = "G3_11" # 오물의 정점 / Apex of Filth
+  text = "{@kill}오물의 여왕 · {@quest_item:사원 문 우상}"
+
+  [[section.step]]
+  id = "a3.G3_11.return"
+  target_area = "G3_11" # 오물의 정점 / Apex of Filth
+  text = "{@portal}➞ {area}"
+  refs = { area = "area:G3_town" }
+
+  [[section.step]]
+  id = "a3.G3_town.vendors.4"
+  target_area = "G3_town" # 지구라트 야영지 / Ziggurat Encampment
+  when = { league_start = true }
+  text = "선택: {@buy}상인 물품 확인"
+
+  [[section.step]]
+  id = "a3.G3_town.vault"
+  target_area = "G3_town" # 지구라트 야영지 / Ziggurat Encampment
+  when = { league_start = true }
+  text = "선택: {@waypoint}➞ {area} · 재련 작업대 해금"
+  refs = { area = "area:G3_9" }
+  sub = ["나중에 해도 됨"]
+
+  [[section.step]]
+  id = "a3.G3_town.kopec"
+  target_area = "G3_town" # 지구라트 야영지 / Ziggurat Encampment
+  text = "↘ 문으로 {@area_move}➞ {area}"
+  refs = { area = "area:G3_12" }
+
+  [[section.step]]
+  id = "a3.G3_9.mektul"
+  target_area = "G3_9" # 녹아내린 금고 / The Molten Vault
+  when = { league_start = true }
+  text = "{@kill}제련 장인 메크툴, {@quest_item:카마사의 망치}"
+
+  [[section.step]]
+  id = "a3.G3_9.return"
+  target_area = "G3_9" # 녹아내린 금고 / The Molten Vault
+  when = { league_start = true }
+  text = "{@portal}➞ {area}"
+  refs = { area = "area:G3_town" }
+
+  [[section.step]]
+  id = "a3.G3_town.oswald.2"
+  target_area = "G3_town" # 지구라트 야영지 / Ziggurat Encampment
+  when = { league_start = true }
+  text = "{@quest}오즈월드에게 카마사의 망치 전달"
+  sub = ["미가공 스킬 젬, 숙련공의 오브, {@crafting}재련 작업대"]
+
+  [[section.step]]
+  id = "a3.G3_town.kopec.2"
+  target_area = "G3_town" # 지구라트 야영지 / Ziggurat Encampment
+  when = { league_start = true }
+  text = "↘ 문으로 {@area_move}➞ {area}"
+  refs = { area = "area:G3_12" }
+
+  [[section.step]]
+  id = "a3.G3_12.rewards"
+  target_area = "G3_12" # 코펙의 사원 / Temple of Kopec
+  text = "선택: 미가공 정신력 젬(리그)"
+
+  [[section.step]]
+  id = "a3.G3_12.ketzuli"
+  target_area = "G3_12" # 코펙의 사원 / Temple of Kopec
+  text = "모서리의 전투 구역 출구를 찾아 {@kill}태양의 고위 사제 케출리"
+
+  [[section.step]]
+  id = "a3.G3_12.return"
+  target_area = "G3_12" # 코펙의 사원 / Temple of Kopec
+  text = "{@quest}알바와 대화, {@area_move}➞ {area}"
+  refs = { area = "area:G3_town" }
+  sub = ["선택: 알바가 ‘기다려’라고 하면 포탈로 복귀"]
+
+  [[section.step]]
+  id = "a3.G3_town.gateway"
+  target_area = "G3_town" # 지구라트 야영지 / Ziggurat Encampment
+  text = "시간 포탈 입장"
+
+  [[section.step]]
+  id = "a3.G3_town.utzaal"
+  target_area = "G3_town" # 지구라트 야영지 / Ziggurat Encampment
+  text = "계단 따라 {@area_move}➞ {area}"
+  refs = { area = "area:G3_14" }
+
+  [[section.step]]
+  id = "a3.G3_14.heart"
+  target_area = "G3_14" # 웃자알 / Utzaal
+  text = "{@kill}골리앗 초월자, {@quest_item:희생의 심장}"
+  sub = ["못 얻었으면 다음 지역 후반에서 찾기"]
+
+  [[section.step]]
+  id = "a3.G3_14.napuatzi"
+  target_area = "G3_14" # 웃자알 / Utzaal
+  text = "전투 함성 소리 따라 체크포인트에서 {@kill}바이퍼 나푸앗지"
+
+  [[section.step]]
+  id = "a3.G3_14.aggorat"
+  target_area = "G3_14" # 웃자알 / Utzaal
+  text = "체크포인트를 지나 {@area_move}➞ {area}"
+  refs = { area = "area:G3_16" }
+
+  [[section.step]]
+  id = "a3.G3_16.rewards"
+  target_area = "G3_16" # 아고라트 / Aggorat
+  text = "선택: 미가공 스킬 젬(리그)"
+
+  [[section.step]]
+  id = "a3.G3_16.heart"
+  target_area = "G3_16" # 아고라트 / Aggorat
+  text = "광장 체크포인트 찾기 · 심장이 없으면 이 지역 후반에서 획득"
+
+  [[section.step]]
+  id = "a3.G3_16.sacrifice"
+  target_area = "G3_16" # 아고라트 / Aggorat
+  text = "외곽 희생의 연단 체크포인트에서 {@quest_item:희생의 단검}으로 희생의 심장 바치기"
+
+  [[section.step]]
+  id = "a3.G3_16.chambers"
+  target_area = "G3_16" # 아고라트 / Aggorat
+  text = "외곽을 따라 {@area_move}➞ {area}"
+  refs = { area = "area:G3_17" }
+
+  [[section.step]]
+  id = "a3.G3_17.doryani"
+  target_area = "G3_17" # 검은 내실 / The Black Chambers
+  text = "시험 구덩이 체크포인트에서 {@kill}왕실 마석학자 도리아니"
+  sub = ["다리로 이어진 미로"]
+
+  [[section.step]]
+  id = "a3.G3_17.return"
+  target_area = "G3_17" # 검은 내실 / The Black Chambers
+  text = "{@portal}➞ {area}"
+  refs = { area = "area:G3_town" }
+
+  [[section.step]]
+  id = "a3.G3_town.doryani"
+  target_area = "G3_town" # 지구라트 야영지 / Ziggurat Encampment
+  text = "{@quest}도리아니와 대화 · 연출 보기"
+
+  [[section.step]]
+  id = "a3.G3_town.matiki"
+  target_area = "G3_town" # 지구라트 야영지 / Ziggurat Encampment
+  when = { league_start = true }
+  text = "4막: 보스 처치 후 마티키가 갇혀 있는지 확인"
+  sub = ["진행 순서에 따라 구출 장소가 달라짐"]
+
+  [[section.step]]
+  id = "a3.G3_town.kingsmarch"
+  target_area = "G3_town" # 지구라트 야영지 / Ziggurat Encampment
+  text = "{@quest}알바와 대화, {@area_move}➞ {area}"
+  refs = { area = "area:G4_town" }

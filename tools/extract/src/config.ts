@@ -3,5 +3,19 @@
 export const TABLES = ["BaseItemTypes", "ArmourTypes", "Words", "SkillGems", "WorldAreas", "Quest", "QuestRewards", "QuestRewardOffers", "NPCs", "NPCTalk", "Characters", "Ascendancy", "ItemClasses", "ClientStrings", "MonsterVarieties"] as const;
 
 export const LANGUAGES = ["English", "Korean"] as const;
+export type Game = "poe1" | "poe2";
 
-export const KOREAN_CHECKS = ["화염구", "아이템 종류", "라이온아이 초소"] as const;
+export const POE2_COLUMNS: Record<string, readonly string[]> = {
+  WorldAreas: ["Id", "Name", "Act", "IsTown"],
+  ClientStrings: ["Id", "Text"],
+  BaseItemTypes: ["Id", "Name", "ItemClass"],
+  SkillGems: ["BaseItemType", "IsVaalVariant", "GemType", "GemColour", "MinLevelReq", "IsSpiritGem"],
+  ItemClasses: ["Id", "Name"],
+  Characters: ["Id", "Name"],
+  Ascendancy: ["Id", "Name", "Character"],
+};
+
+export const KOREAN_CHECKS = {
+  poe1: ["화염구", "아이템 종류", "라이온아이 초소"],
+  poe2: ["화염구", "아이템 종류", "클리어펠 야영지"],
+} as const;

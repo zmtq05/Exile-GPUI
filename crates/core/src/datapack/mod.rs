@@ -10,7 +10,7 @@ pub mod rewards;
 pub mod tree_index;
 pub mod vendor;
 
-pub use gems::{GemColor, GemEntry, Gems};
+pub use gems::{GemColor, GemEntry, GemKind, Gems};
 pub use items::{BaseEntry, Items};
 pub use load::{DataPack, LoadError};
 pub use meta::{DATAPACK_FORMAT, GuideSource, Meta};

@@ -9,9 +9,10 @@ use std::path::Path;
 
 use anyhow::{Context, bail};
 use exile_core::datapack::{
-    AreaEntry, AscendancyEntry, BaseEntry, Choice, GemEntry, Gems, Items, NameEntry, Names, Offer,
-    QuestEntry, QuestRewards,
+    AreaEntry, AscendancyEntry, BaseEntry, Choice, GemEntry, GemKind, Gems, Items, NameEntry,
+    Names, Offer, QuestEntry, QuestRewards,
 };
+use exile_core::game::Game;
 use exile_core::ids::{
     AreaId, AscendancyId, ClassId, GemId, ItemClassId, MonsterId, NpcId, OfferId, QuestId,
 };
@@ -24,9 +25,15 @@ use crate::exceptions::Exceptions;
 const CONFIRM_GEM_KO: &str = "화염구";
 const CONFIRM_CLIENT_STRING_KO: &str = "아이템 종류";
 const CONFIRM_AREA_KO: &str = "라이온아이 초소";
+const CONFIRM_POE2_AREA_KO: &str = "클리어펠 야영지";
 
 /// 한국어 이름이 유일해야 하는 아이템 종류(클립보드 "아이템 종류" 줄에서 젬을 가려내는 데 쓴다).
 const GEM_ITEM_CLASSES: [&str; 2] = ["Active Skill Gem", "Support Skill Gem"];
+const POE2_UNCUT_CLASSES: [&str; 3] = [
+    "UncutSkillGemStackable",
+    "UncutSupportGemStackable",
+    "UncutReservationGemStackable",
+];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TablesReport {
@@ -120,6 +127,7 @@ mod raw {
         Ascendancy { Id: String, Name: String, Character: usize } id = yes;
         ArmourTypes { BaseItemTypesKey: usize, ArmourMin: i32, EvasionMin: i32, EnergyShieldMin: i32 } id = no;
         BaseItemTypes { Id: String, Name: String, DropLevel: u32, ItemClassesKey: usize } id = yes;
+        Poe2BaseItemTypes { Id: String, Name: String, ItemClass: usize } id = yes;
         Characters { Id: String, Name: String } id = yes;
         ClientStrings { Id: String, Text: String } id = yes;
         ItemClasses { Id: String, Name: String } id = yes;
@@ -135,6 +143,15 @@ mod raw {
             IsVaalVariant: bool,
             GemColour: GemColorCode,
         } id = no;
+        Poe2SkillGems {
+            BaseItemType: usize,
+            IsVaalVariant: bool,
+            GemType: u32,
+            GemColour: GemColorCode,
+            MinLevelReq: u32,
+            IsSpiritGem: Option<bool>,
+        } id = no;
+        Poe2WorldAreas { Id: String, Name: String, Act: i32, IsTown: bool } id = yes;
         WorldAreas {
             Id: String,
             Name: String,
@@ -478,6 +495,132 @@ struct Pending {
     choices: BTreeMap<GemId, Classes>,
 }
 
+pub fn run_poe2(raw_dir: &Path, cfg: &BuildConfig, out_dir: &Path) -> anyhow::Result<TablesReport> {
+    check_extract_meta(raw_dir, cfg)?;
+    let areas = Pair::<raw::Poe2WorldAreas>::load(raw_dir, "WorldAreas")?;
+    let bases = Pair::<raw::Poe2BaseItemTypes>::load(raw_dir, "BaseItemTypes")?;
+    let classes = Pair::<raw::ItemClasses>::load(raw_dir, "ItemClasses")?;
+    let characters = Pair::<raw::Characters>::load(raw_dir, "Characters")?;
+    let ascendancy = Pair::<raw::Ascendancy>::load(raw_dir, "Ascendancy")?;
+    let skills = load_rows::<raw::Poe2SkillGems>(raw_dir, "English", "SkillGems")?;
+    let strings = Pair::<raw::ClientStrings>::load(raw_dir, "ClientStrings")?;
+    let mut names = Names::default();
+    let mut ctx = Ctx::default();
+    for (e, k) in areas.rows() {
+        let entry = AreaEntry {
+            en: e.Name.clone(),
+            ko: ctx.ko("WorldAreas", &e.Id, &k.Name, &e.Name),
+            act: act("WorldAreas", &e.Id, e.Act, &mut ctx),
+            is_town: e.IsTown,
+        };
+        ctx.insert(
+            "WorldAreas",
+            &mut names.areas,
+            AreaId::from(e.Id.as_str()),
+            entry,
+        );
+    }
+    for (e, k) in classes.rows().filter(|(_, k)| !k.Name.trim().is_empty()) {
+        ctx.insert(
+            "ItemClasses",
+            &mut names.item_classes,
+            ItemClassId::from(e.Id.as_str()),
+            NameEntry {
+                en: e.Name.clone(),
+                ko: k.Name.clone(),
+            },
+        );
+    }
+    let mut gems = Gems::new();
+    for g in skills {
+        let base = bases.en.get(g.BaseItemType).with_context(|| {
+            format!(
+                "SkillGems 행 {}: 없는 BaseItemTypes 행 {}",
+                g.index, g.BaseItemType
+            )
+        })?;
+        let id = GemId::from(base.Id.as_str());
+        let entry = NameEntry {
+            en: base.Name.clone(),
+            ko: ctx.ko(
+                "BaseItemTypes",
+                &base.Id,
+                &bases.ko[base.index].Name,
+                &base.Name,
+            ),
+        };
+        ctx.insert("BaseItemTypes", &mut names.gems, id.clone(), entry);
+        let support = g.GemType == 1;
+        let kind = if support {
+            Some(GemKind::Support)
+        } else {
+            g.IsSpiritGem.map(|spirit| {
+                if spirit {
+                    GemKind::Spirit
+                } else {
+                    GemKind::Skill
+                }
+            })
+        };
+        gems.insert(
+            id,
+            GemEntry {
+                support,
+                vaal: g.IsVaalVariant,
+                required_level: g.MinLevelReq,
+                color: g.GemColour.0,
+                kind,
+            },
+        );
+    }
+    let mut items = Items::default();
+    for (e, k) in bases.rows() {
+        let class = classes.en.get(e.ItemClass).with_context(|| {
+            format!(
+                "BaseItemTypes {}: 없는 ItemClasses 행 {}",
+                e.Id, e.ItemClass
+            )
+        })?;
+        if POE2_UNCUT_CLASSES.contains(&class.Id.as_str()) {
+            let ko = ctx.ko("BaseItemTypes", &e.Id, &k.Name, &e.Name);
+            ctx.insert(
+                "BaseItemTypes",
+                &mut items.bases,
+                e.Id.clone(),
+                BaseEntry {
+                    en: e.Name.clone(),
+                    ko,
+                    class: ItemClassId::from(class.Id.as_str()),
+                    armour: false,
+                    evasion: false,
+                    energy_shield: false,
+                },
+            );
+        }
+    }
+    add_class_names(&characters, &ascendancy, &mut names, &mut ctx);
+    add_client_strings(&strings, cfg, &mut names, &mut ctx);
+    check_korean(&names, CONFIRM_POE2_AREA_KO, &mut ctx)?;
+    let rows = BTreeMap::from([
+        ("WorldAreas".into(), names.areas.len()),
+        ("BaseItemTypes".into(), names.gems.len()),
+        ("ItemClasses".into(), names.item_classes.len()),
+        ("Characters".into(), names.characters.len()),
+        ("Ascendancy".into(), names.ascendancies.len()),
+        ("ClientStrings".into(), names.client_strings.len()),
+        ("items.bases".into(), items.bases.len()),
+    ]);
+    write_json(&out_dir.join("game/names.json"), &names)?;
+    write_json(&out_dir.join("game/gems.json"), &gems)?;
+    write_json(&out_dir.join("game/items.json"), &items)?;
+    Ok(TablesReport {
+        rows,
+        duplicate_gem_names: duplicate_gem_names(&names),
+        english_fallback: ctx.english_fallback,
+        item_name_warnings: Vec::new(),
+    })
+}
+
 pub fn run(
     raw_dir: &Path,
     cfg: &BuildConfig,
@@ -623,6 +766,7 @@ pub fn run(
             vaal: g.IsVaalVariant,
             required_level: base.DropLevel,
             color: g.GemColour.0,
+            kind: None,
         };
         gems.insert(id.clone(), gem);
         gem_by_base.insert(base.index, id);
@@ -646,61 +790,10 @@ pub fn run(
         );
     }
 
-    // Characters, Ascendancy: 전체.
-    for (e, k) in t.characters.rows() {
-        let ko = ctx.ko("Characters", &e.Id, &k.Name, &e.Name);
-        let entry = NameEntry {
-            en: e.Name.clone(),
-            ko,
-        };
-        ctx.insert(
-            "Characters",
-            &mut names.characters,
-            ClassId::from(e.Id.as_str()),
-            entry,
-        );
-    }
-    for (e, k) in t.ascendancy.rows() {
-        let ko = ctx.ko("Ascendancy", &e.Id, &k.Name, &e.Name);
-        let Some(character) = t.characters.en.get(e.Character) else {
-            ctx.err(format!(
-                "Ascendancy {}: 없는 Characters 행 {}",
-                e.Id, e.Character
-            ));
-            continue;
-        };
-        let entry = AscendancyEntry {
-            en: e.Name.clone(),
-            ko,
-            character: ClassId::from(character.Id.as_str()),
-        };
-        ctx.insert(
-            "Ascendancy",
-            &mut names.ascendancies,
-            AscendancyId::from(e.Id.as_str()),
-            entry,
-        );
-    }
+    add_class_names(&t.characters, &t.ascendancy, &mut names, &mut ctx);
 
     // ClientStrings: 설정에 적은 것만.
-    for wanted in &cfg.client_strings {
-        match t.client_strings.rows().find(|(e, _)| &e.Id == wanted) {
-            Some((e, k)) => {
-                let ko = ctx.ko("ClientStrings", &e.Id, &k.Text, &e.Text);
-                let entry = NameEntry {
-                    en: e.Text.clone(),
-                    ko,
-                };
-                ctx.insert(
-                    "ClientStrings",
-                    &mut names.client_strings,
-                    e.Id.clone(),
-                    entry,
-                );
-            }
-            None => ctx.err(format!("ClientStrings {wanted}: 원본 표에 없습니다")),
-        }
-    }
+    add_client_strings(&t.client_strings, cfg, &mut names, &mut ctx);
 
     // 보상 묶음: QuestRewards -> QuestRewardOffers -> Quest, Characters, BaseItemTypes(젬만).
     let mut offer_meta: Vec<(OfferId, QuestId)> = Vec::new();
@@ -923,44 +1016,8 @@ pub fn run(
             }
         }
     }
-    if !names.gems.values().any(|e| e.ko == CONFIRM_GEM_KO) {
-        ctx.err(format!(
-            "확인용 값 {CONFIRM_GEM_KO:?}이 한국어 젬 이름에 없습니다"
-        ));
-    }
-    if !names
-        .client_strings
-        .values()
-        .any(|e| e.ko == CONFIRM_CLIENT_STRING_KO)
-    {
-        ctx.err(format!(
-            "확인용 값 {CONFIRM_CLIENT_STRING_KO:?}이 한국어 ClientStrings에 없습니다"
-        ));
-    }
-    if !names.areas.values().any(|e| e.ko == CONFIRM_AREA_KO) {
-        ctx.err(format!(
-            "확인용 값 {CONFIRM_AREA_KO:?}이 한국어 지역 이름에 없습니다"
-        ));
-    }
-
-    if !ctx.errs.is_empty() {
-        let mut msg = format!("tables 실패({}건):", ctx.errs.len());
-        for e in &ctx.errs {
-            msg.push_str("\n  - ");
-            msg.push_str(e);
-        }
-        bail!(msg);
-    }
-
-    let mut by_ko: BTreeMap<&str, Vec<GemId>> = BTreeMap::new();
-    for (id, e) in &names.gems {
-        by_ko.entry(&e.ko).or_default().push(id.clone());
-    }
-    let duplicate_gem_names = by_ko
-        .into_iter()
-        .filter(|(_, ids)| ids.len() > 1)
-        .map(|(name, ids)| (name.to_owned(), ids))
-        .collect();
+    check_korean(&names, CONFIRM_AREA_KO, &mut ctx)?;
+    let duplicate_gem_names = duplicate_gem_names(&names);
 
     let rows = BTreeMap::from([
         ("WorldAreas".to_owned(), names.areas.len()),
@@ -997,6 +1054,123 @@ pub fn run(
     })
 }
 
+fn add_class_names(
+    characters: &Pair<raw::Characters>,
+    ascendancy: &Pair<raw::Ascendancy>,
+    names: &mut Names,
+    ctx: &mut Ctx,
+) {
+    for (e, k) in characters.rows() {
+        let ko = ctx.ko("Characters", &e.Id, &k.Name, &e.Name);
+        let entry = NameEntry {
+            en: e.Name.clone(),
+            ko,
+        };
+        ctx.insert(
+            "Characters",
+            &mut names.characters,
+            ClassId::from(e.Id.as_str()),
+            entry,
+        );
+    }
+    for (e, k) in ascendancy.rows() {
+        let ko = ctx.ko("Ascendancy", &e.Id, &k.Name, &e.Name);
+        let Some(character) = characters.en.get(e.Character) else {
+            ctx.err(format!(
+                "Ascendancy {}: 없는 Characters 행 {}",
+                e.Id, e.Character
+            ));
+            continue;
+        };
+        let entry = AscendancyEntry {
+            en: e.Name.clone(),
+            ko,
+            character: ClassId::from(character.Id.as_str()),
+        };
+        ctx.insert(
+            "Ascendancy",
+            &mut names.ascendancies,
+            AscendancyId::from(e.Id.as_str()),
+            entry,
+        );
+    }
+}
+
+fn add_client_strings(
+    strings: &Pair<raw::ClientStrings>,
+    cfg: &BuildConfig,
+    names: &mut Names,
+    ctx: &mut Ctx,
+) {
+    for wanted in &cfg.client_strings {
+        match strings.rows().find(|(e, _)| &e.Id == wanted) {
+            Some((e, k)) => {
+                let ko = ctx.ko("ClientStrings", &e.Id, &k.Text, &e.Text);
+                let entry = NameEntry {
+                    en: e.Text.clone(),
+                    ko,
+                };
+                ctx.insert(
+                    "ClientStrings",
+                    &mut names.client_strings,
+                    e.Id.clone(),
+                    entry,
+                );
+            }
+            None => ctx.err(format!("ClientStrings {wanted}: 원본 표에 없습니다")),
+        }
+    }
+}
+
+fn check_korean(names: &Names, area_ko: &str, ctx: &mut Ctx) -> anyhow::Result<()> {
+    for (table, expected, found) in [
+        (
+            "젬 이름",
+            CONFIRM_GEM_KO,
+            names.gems.values().any(|e| e.ko == CONFIRM_GEM_KO),
+        ),
+        (
+            "ClientStrings",
+            CONFIRM_CLIENT_STRING_KO,
+            names
+                .client_strings
+                .values()
+                .any(|e| e.ko == CONFIRM_CLIENT_STRING_KO),
+        ),
+        (
+            "지역 이름",
+            area_ko,
+            names.areas.values().any(|e| e.ko == area_ko),
+        ),
+    ] {
+        if !found {
+            ctx.err(format!(
+                "확인용 값 {expected:?}이 한국어 {table}에 없습니다"
+            ));
+        }
+    }
+    if !ctx.errs.is_empty() {
+        bail!(
+            "tables 실패({}건):\n  - {}",
+            ctx.errs.len(),
+            ctx.errs.join("\n  - ")
+        );
+    }
+    Ok(())
+}
+
+fn duplicate_gem_names(names: &Names) -> Vec<(String, Vec<GemId>)> {
+    let mut by_ko: BTreeMap<&str, Vec<GemId>> = BTreeMap::new();
+    for (id, e) in &names.gems {
+        by_ko.entry(&e.ko).or_default().push(id.clone());
+    }
+    by_ko
+        .into_iter()
+        .filter(|(_, ids)| ids.len() > 1)
+        .map(|(name, ids)| (name.to_owned(), ids))
+        .collect()
+}
+
 fn unique_en<'a>(table: &str, rows: impl Iterator<Item = (&'a str, &'a str)>, ctx: &mut Ctx) {
     let mut seen: HashMap<&str, &str> = HashMap::new();
     for (id, en) in rows {
@@ -1008,13 +1182,26 @@ fn unique_en<'a>(table: &str, rows: impl Iterator<Item = (&'a str, &'a str)>, ct
     }
 }
 
-/// 존재와 `patch` 일치만 검사한다.
+/// 이전 PoE1 추출 메타에는 `game`이 없다.
 fn check_extract_meta(raw_dir: &Path, cfg: &BuildConfig) -> anyhow::Result<()> {
     let path = raw_dir.join("extract-meta.json");
     let text = std::fs::read_to_string(&path)
         .with_context(|| format!("{}을 읽을 수 없습니다", path.display()))?;
     let meta: serde_json::Value = serde_json::from_str(&text)
         .with_context(|| format!("{}을 해석할 수 없습니다", path.display()))?;
+    let game: Game = meta
+        .get("game")
+        .cloned()
+        .map(serde_json::from_value)
+        .transpose()?
+        .unwrap_or_default();
+    anyhow::ensure!(
+        game == cfg.game,
+        "{}: 게임 {} != {}",
+        path.display(),
+        game.token(),
+        cfg.game.token()
+    );
     match meta.get("patch").and_then(|p| p.as_str()) {
         Some(p) if p == cfg.patch => Ok(()),
         other => bail!(

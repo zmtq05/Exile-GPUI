@@ -7,6 +7,8 @@ use std::ffi::OsString;
 use std::os::windows::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 
+use exile_core::game::Game as GameKind;
+use exile_core::paths::install_game;
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::System::Diagnostics::ToolHelp::{
@@ -30,6 +32,13 @@ pub struct Game {
     pub pid: u32,
     pub hwnd: Hwnd,
     pub exe_path: PathBuf,
+}
+
+impl Game {
+    /// 실행 파일의 부모 폴더 이름으로 판정한다. 실행 파일 이름은 두 게임이 같다.
+    pub fn install_game_guess(&self) -> Option<GameKind> {
+        self.exe_path.parent().and_then(install_game)
+    }
 }
 
 /// `path`의 파일 이름이 `names` 중 하나와 ASCII 대소문자 무시로 같은지. 폴더 이름은 보지 않는다.

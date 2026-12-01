@@ -653,7 +653,7 @@ fn panel_height_fits_the_content_and_stops_growing_at_twenty_inputs() {
     use exile_core::{datapack::DataPack, settings::Settings};
     use gpui::{AppContext, TestAppContext, px, size};
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/datapack-mini");
-    let pack = Arc::new(DataPack::load(&dir).unwrap());
+    let pack = Arc::new(DataPack::load(&dir, exile_core::game::Game::Poe1).unwrap());
     let guide = guide("짧은 문장");
     let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
     let session = Session::new(pack, guide, bank, &Settings::default()).unwrap();

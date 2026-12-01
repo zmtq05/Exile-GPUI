@@ -1273,6 +1273,7 @@ mod tests {
             std::fs::write(vendor.join("vendor_rewards.ko.json"), "previous rewards").unwrap();
             std::fs::write(vendor.join("LICENSE-vendor-data"), "previous license").unwrap();
             let cfg = crate::config::BuildConfig {
+                game: exile_core::game::Game::Poe1,
                 patch: "fixture".into(),
                 tree_leagues: 0,
                 tree_legacy_leagues: 0,
@@ -1438,6 +1439,7 @@ mod tests {
                 .open(&vendor)
                 .unwrap();
             let cfg = crate::config::BuildConfig {
+                game: exile_core::game::Game::Poe1,
                 patch: "fixture".into(),
                 tree_leagues: 0,
                 tree_legacy_leagues: 0,
@@ -1532,6 +1534,7 @@ mod tests {
             std::fs::write(vendor.join("LICENSE-vendor-data"), "previous license").unwrap();
             std::fs::write(&report_path, "previous report").unwrap();
             let cfg = crate::config::BuildConfig {
+                game: exile_core::game::Game::Poe1,
                 patch: "fixture".into(),
                 tree_leagues: 0,
                 tree_legacy_leagues: 0,

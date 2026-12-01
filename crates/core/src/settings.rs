@@ -10,6 +10,7 @@ use serde::Deserialize;
 use serde::de::{self, Deserializer};
 use toml_edit::{Array, Document, Item, RawString, Table, Value};
 
+use crate::game::Game;
 use crate::input::bindings::{BindingError, ResolvedKey, build_tables};
 use crate::state::store::{StoreError, save_atomic_bytes};
 use crate::{Diagnostic, DiagnosticKind, line_col};
@@ -406,6 +407,9 @@ impl Default for Ui {
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
+    /// 시작 때 감지한 게임. 설정 파일에는 저장하지 않는다.
+    #[serde(skip)]
+    pub game: Game,
     pub paths: Paths,
     pub hotkeys: Hotkeys,
     pub timing: Timing,
@@ -418,7 +422,7 @@ pub struct Settings {
 pub const DEFAULT_SETTINGS_TOML: &str = r#"[paths]
 game_dir = ""        # 비우면 실행 중인 게임 프로세스 경로
 log_file = ""        # 비우면 <game_dir>\logs\KakaoClient.txt
-datapack_dir = ""    # 비우면 실행 파일 옆 datapack\, 그다음 %APPDATA%\Exile-GPUI\datapack\
+datapack_dir = ""    # 비우면 실행 파일 옆, 그다음 사용자 폴더의 datapack(PoE1) 또는 datapack-poe2(PoE2)
 guide_dir = ""       # 유지관리자용
 game_exe_names = ["PathOfExile_KG.exe", "PathOfExile_x64_KG.exe"]
 
@@ -1080,7 +1084,8 @@ pub fn save_settings(
     pending: &Settings,
     resolve: impl Fn(&Hotkey) -> Result<ResolvedKey, String>,
 ) -> Result<Settings, SettingsSaveError> {
-    let (text, parsed) = prepare_save(path, &changed_edits(base, pending))?;
+    let (text, mut parsed) = prepare_save(path, &changed_edits(base, pending))?;
+    parsed.game = base.game;
     if changed_values(base, pending).any(|(key, value)| key.value(&parsed) != value) {
         return Err(SettingsSaveError::Mismatch);
     }
@@ -1090,7 +1095,7 @@ pub fn save_settings(
     Ok(parsed)
 }
 
-/// 주석이나 다른 설정을 보존하며 화면 설정 네 값만 원자적으로 저장한다.
+/// 주석이나 다른 설정을 보존하며 즉시 적용하는 UI 설정 네 값만 원자적으로 저장한다.
 pub fn save_ui(path: &Path, ui: &Ui) -> Result<(), SettingsSaveError> {
     if !FONT_SIZE_RANGE.contains(&ui.font_size) {
         return Err(SettingsSaveError::InvalidFontSize(ui.font_size));

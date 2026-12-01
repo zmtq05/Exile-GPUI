@@ -10,13 +10,13 @@ use exile_app::{
     omni::reload_search_strings,
     watch::{self, Debounce, Target, WatchConfig, WatchResult},
 };
-use exile_core::datapack::DataPack;
+use exile_core::{datapack::DataPack, game::Game};
 
 #[test]
 fn classify_accepts_only_act_files_in_watched_dirs() {
     let home = Path::new("home");
     let dirs = vec![home.join("guide"), PathBuf::from("pack/guide")];
-    for name in ["act-1.toml", "act-3.toml", "act-10.toml"] {
+    for name in ["act-1.toml", "act-3.toml", "act-10.toml", "act-11.toml"] {
         assert_eq!(
             watch::classify(&dirs[0].join(name), &dirs, home),
             Some(Target::Guide)
@@ -24,7 +24,7 @@ fn classify_accepts_only_act_files_in_watched_dirs() {
     }
     for name in [
         "act-0.toml",
-        "act-11.toml",
+        "act-256.toml",
         "act-03.toml",
         "act-3.toml.tmp",
         "backup/act-3.toml.20261117",
@@ -55,9 +55,23 @@ fn classify_ignores_ascii_case_for_each_watched_path_component() {
         ("ROOT/hOME/gUiDe/aCt-1.ToMl", Some(Target::Guide)),
         ("root/pACK/GUIDE/ACT-10.TOML", Some(Target::Guide)),
         ("root/hoME/Search_Strings.TOML", Some(Target::SearchStrings)),
-        ("ROOT/HOME/GUIDE/ACT-11.TOML", None),
+        ("ROOT/HOME/GUIDE/ACT-11.TOML", Some(Target::Guide)),
         ("ROOT/HOME/GUIDE/ACT-03.TOML", None),
         ("ROOT/HOME/GUIDE/SUB/ACT-1.TOML", None),
+    ] {
+        assert_eq!(watch::classify(Path::new(path), &dirs, home), target);
+    }
+}
+
+#[test]
+fn poe2_watcher_ignores_poe1_paths() {
+    let home = Path::new("home/poe2");
+    let dirs = [home.join("guide")];
+    for (path, target) in [
+        ("home/search_strings.toml", None),
+        ("home/poe2/search_strings.toml", Some(Target::SearchStrings)),
+        ("home/guide/act-1.toml", None),
+        ("home/poe2/guide/act-1.toml", Some(Target::Guide)),
     ] {
         assert_eq!(watch::classify(Path::new(path), &dirs, home), target);
     }
@@ -98,7 +112,7 @@ impl Fixture {
         let home = tempfile::tempdir().unwrap();
         fs::create_dir_all(home.path().join("guide")).unwrap();
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
-        let pack = Arc::new(DataPack::load(&root.join("datapack-mini")).unwrap());
+        let pack = Arc::new(DataPack::load(&root.join("datapack-mini"), Game::Poe1).unwrap());
         Self { home, pack }
     }
     fn spawn(&self) -> (watch::Watcher, async_channel::Receiver<WatchResult>) {

@@ -7,8 +7,9 @@
 //!
 //! # Re-entrancy
 //!
-//! `adopt`, `set_mode`, `show`/`try_show`, `hide`, `place_now`, `flush_deferred`, `show_settings_window`는
-//! 메시지를 창 프로시저로 동기로 보낸다. GPUI가 `App` 대여를 쥐고 있는 동안(GPUI 콜백, `update`,
+//! `adopt`, `set_mode`, `show`/`try_show`, `hide`, `place_now`, `flush_deferred`, `show_settings_window`,
+//! `activate_game_after_settings`는 메시지를 창 프로시저로 동기로 보낸다. GPUI가 `App` 대여를
+//! 쥐고 있는 동안(GPUI 콜백, `update`,
 //! `defer` 안)에는 부르지 않는다. 그러면 GPUI의 `on_resize`/`on_moved`가 `RefCell already borrowed`로
 //! 버려진다. `cx.spawn`한 전경 실행기 작업에서 부른다. `place`, `forget`, `has_deferred`, `outer_rect`,
 //! `settings_work_area`는 어디서든 안전하다. `flush_deferred` 뒤에도 새 항목이 대기열에 남아 있을 수
@@ -25,14 +26,14 @@ use windows::Win32::Graphics::Dwm::{
     DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DwmSetWindowAttribute,
 };
 use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY, MONITORINFO,
+    GetMonitorInfoW, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY, MONITORINFO,
     MonitorFromPoint, MonitorFromWindow,
 };
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GWL_EXSTYLE, GWL_STYLE, GetWindowLongPtrW, GetWindowRect, HWND_TOPMOST, IsIconic,
-    MA_NOACTIVATE, SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWNOACTIVATE, SWP_FRAMECHANGED,
+    GWL_EXSTYLE, GWL_STYLE, GetClientRect, GetWindowLongPtrW, GetWindowRect, HWND_TOPMOST,
+    IsIconic, MA_NOACTIVATE, SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWNOACTIVATE, SWP_FRAMECHANGED,
     SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow,
     SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowPos, ShowWindow, WDA_EXCLUDEFROMCAPTURE,
     WDA_NONE, WM_MOUSEACTIVATE, WM_NCDESTROY, WS_CAPTION, WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME,
@@ -305,30 +306,55 @@ pub fn settings_work_area(near: Option<Hwnd>) -> windows::core::Result<(Physical
             None => MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY),
         }
     };
-    let mut info = MONITORINFO {
-        cbSize: size_of::<MONITORINFO>() as u32,
-        ..Default::default()
-    };
-    // SAFETY: `info`는 `cbSize`를 채운 쓸 수 있는 자리다.
-    if !unsafe { GetMonitorInfoW(monitor, &mut info) }.as_bool() {
-        return Err(windows::core::Error::from_thread());
-    }
+    let info = monitor_info(monitor)?;
     let (mut dpi_x, mut dpi_y) = (0u32, 0u32);
     // SAFETY: 두 출력 자리는 쓸 수 있다.
     unsafe { GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y)? };
-    let work = info.rcWork;
     Ok((
-        PhysicalRect {
-            x: work.left,
-            y: work.top,
-            width: (work.right - work.left).max(0) as u32,
-            height: (work.bottom - work.top).max(0) as u32,
-        },
+        from_rect(info.rcWork),
         if dpi_x == 0 { 1.0 } else { dpi_x as f32 / 96.0 },
     ))
 }
 
-/// 설정 창을 보이고 전경으로 올린다. 앱이 창을 활성화하는 곳은 여기 하나다(설계 §5.7 정책 예외).
+/// 게임 창이 있는 모니터의 전체 물리 사각형(작업 표시줄 영역 포함).
+pub fn monitor_rect(near: Hwnd) -> windows::core::Result<PhysicalRect> {
+    let monitor = unsafe { MonitorFromWindow(to_hwnd(near), MONITOR_DEFAULTTONEAREST) };
+    Ok(from_rect(monitor_info(monitor)?.rcMonitor))
+}
+
+fn monitor_info(monitor: HMONITOR) -> windows::core::Result<MONITORINFO> {
+    let mut info = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    if unsafe { GetMonitorInfoW(monitor, &mut info) }.as_bool() {
+        Ok(info)
+    } else {
+        Err(windows::core::Error::from_thread())
+    }
+}
+
+fn from_rect(rect: RECT) -> PhysicalRect {
+    PhysicalRect {
+        x: rect.left,
+        y: rect.top,
+        width: (rect.right - rect.left).max(0) as u32,
+        height: (rect.bottom - rect.top).max(0) as u32,
+    }
+}
+
+/// 차지하는 물리 크기에서 GPUI가 그릴 수 있는 영역을 뺀 네이티브 테두리 크기.
+pub fn settings_frame(hwnd: Hwnd, outer: PhysicalRect) -> windows::core::Result<(u32, u32)> {
+    let mut client = RECT::default();
+    unsafe { GetClientRect(to_hwnd(hwnd), &mut client)? };
+    let client = from_rect(client);
+    Ok((
+        outer.width.saturating_sub(client.width),
+        outer.height.saturating_sub(client.height),
+    ))
+}
+
+/// 설정 창을 보이고 전경으로 올린다(§5.7의 활성 설정 창 정책).
 ///
 /// 설정 창은 작업 표시줄 단추가 없는 맨 위 고정 툴 창(`WS_EX_TOOLWINDOW | WS_EX_TOPMOST`)이지만 비활성 스타일
 /// 없이 만들어 [`adopt`]하지 않는다. DWM 테두리·둥근 모서리만 끄고, 최소화되어 있으면 되돌려 보인다.
@@ -356,6 +382,19 @@ pub fn show_settings_window(hwnd: Hwnd) -> windows::core::Result<()> {
         Err(windows::core::Error::new(
             E_ACCESSDENIED,
             "Windows가 설정 창의 전경 전환을 거부했습니다",
+        ))
+    }
+}
+
+/// 사용자가 설정 창을 닫을 때만 연결된 게임으로 전경을 돌려준다.
+/// 앱 대여 밖에서 호출한다. 전경 잠금을 우회하거나 다른 창을 대신 활성화하지 않는다.
+pub fn activate_game_after_settings(hwnd: Hwnd) -> windows::core::Result<()> {
+    if unsafe { SetForegroundWindow(to_hwnd(hwnd)) }.as_bool() {
+        Ok(())
+    } else {
+        Err(windows::core::Error::new(
+            E_ACCESSDENIED,
+            "Windows가 게임 창의 전경 전환을 거부했습니다",
         ))
     }
 }

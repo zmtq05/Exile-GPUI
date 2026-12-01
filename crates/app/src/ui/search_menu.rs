@@ -92,8 +92,8 @@ pub fn rows_for(
     search: &SearchStrings,
     needs_calibration: &dyn Fn(&str) -> bool,
 ) -> Vec<MenuRow> {
-    if *request == MenuRequest::CalibrationTargets {
-        return calibration_targets(search)
+    if let MenuRequest::CalibrationTargets(game) = *request {
+        return calibration_targets(search, game)
             .into_iter()
             .map(|target| MenuRow::Target {
                 needed: needs_calibration(&target.id),
@@ -107,7 +107,7 @@ pub fn rows_for(
         if match request {
             MenuRequest::Universal => list.id != exile_core::search_strings::UNIVERSAL_ID,
             MenuRequest::Detected(id) => list.id != *id,
-            MenuRequest::All | MenuRequest::CalibrationTargets => false,
+            MenuRequest::All | MenuRequest::CalibrationTargets(_) => false,
         } {
             continue;
         }

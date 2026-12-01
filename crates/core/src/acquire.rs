@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{
     datapack::{Classes, DataPack},
+    game::Game,
     ids::{GemId, NpcId, OfferId, QuestId},
     pob::Pob,
     state::{GemChoice, SlotState, validate_skill_selection},
@@ -175,7 +176,9 @@ struct GemSources {
 /// Corresponding unresolved rows make availability Unknown, not unrelated rows.
 pub fn plan(slot: &SlotState, pob: &Pob, pack: &DataPack) -> BuildPlan {
     let mut build = BuildPlan::default();
-    if validate_skill_selection(&slot.skill_set_selection, pob).is_err() {
+    if pack.meta.game != Game::Poe1
+        || validate_skill_selection(&slot.skill_set_selection, pob).is_err()
+    {
         return build;
     }
 

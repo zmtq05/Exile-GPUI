@@ -24,7 +24,7 @@ use exile_core::{
 use exile_platform::hook::tick_ms;
 use exile_platform::log_reader::LogMessage;
 use gpui::{AppContext as _, BackgroundExecutor};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::pin::pin;
 use std::rc::Rc;
 
@@ -39,7 +39,7 @@ impl OmniProfileSink for RecordingHook {
 
 fn app_fixtures() -> (Arc<DataPack>, Guide) {
     let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
-    let pack = Arc::new(DataPack::load(&fixtures.join("datapack-mini")).unwrap());
+    let pack = Arc::new(DataPack::load(&fixtures.join("datapack-mini"), Game::Poe1).unwrap());
     let guide = read_guide_files(&guide_files_in(&fixtures.join("guide/valid"))).unwrap();
     (pack, guide)
 }
@@ -203,7 +203,7 @@ fn coast_log_opens_once_per_entry_and_departing_keeps_the_selector_open() {
 fn empty_session() -> Session {
     use exile_core::guide::{guide_files_in, read_guide_files};
     let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
-    let pack = Arc::new(DataPack::load(&fixtures.join("datapack-mini")).unwrap());
+    let pack = Arc::new(DataPack::load(&fixtures.join("datapack-mini"), Game::Poe1).unwrap());
     let guide = read_guide_files(&guide_files_in(&fixtures.join("guide/valid"))).unwrap();
     let bank = SlotBank::new(BTreeMap::new(), 1, &pack, &guide).unwrap();
     Session::new(pack, guide, bank, &Settings::default()).unwrap()
@@ -346,6 +346,10 @@ impl SettingsHost for VanishedSettings {
         Ok(id)
     }
 
+    fn section_handle(&self, _: &Self::Window) -> Rc<Cell<SettingsSection>> {
+        unreachable!("the vanished window was not opened by the test")
+    }
+
     fn alive(&mut self, _: &u64) -> bool {
         false
     }
@@ -360,6 +364,10 @@ impl SettingsHost for VanishedSettings {
 
     fn close(&mut self, _: u64) {
         panic!("a vanished window is not closed again");
+    }
+
+    fn activate_game(&mut self) -> Result<()> {
+        panic!("a vanished window does not request game activation")
     }
 }
 
@@ -388,6 +396,7 @@ fn tray_calibration_outlives_foreground_loss_in_either_order() {
         let (tx, rx) = async_channel::unbounded();
         let epoch = omni::ForegroundEpoch::default();
         let mut state = RuntimeAppState {
+            game: Game::Poe1,
             saved: Loaded {
                 value: AppState::default(),
                 writable: false,
@@ -448,6 +457,7 @@ fn toggle_debug_shares_tray_state() {
     let (menus, menu_rx) = async_channel::unbounded();
     let epoch = omni::ForegroundEpoch::default();
     let mut state = RuntimeAppState {
+        game: Game::Poe1,
         saved: Loaded {
             value: AppState::default(),
             writable: false,
@@ -673,14 +683,18 @@ fn hidden_guide_keeps_log_progress() {
 struct RecordingSettings(Vec<String>);
 
 impl SettingsHost for RecordingSettings {
-    type Window = u64;
+    type Window = (u64, Rc<Cell<SettingsSection>>);
 
-    fn open(&mut self, id: u64, section: SettingsSection) -> Result<u64> {
+    fn open(&mut self, id: u64, section: SettingsSection) -> Result<Self::Window> {
         self.0.push(format!("open {id} {}", section.token()));
-        Ok(id)
+        Ok((id, Rc::new(Cell::new(section))))
     }
 
-    fn alive(&mut self, _: &u64) -> bool {
+    fn section_handle(&self, window: &Self::Window) -> Rc<Cell<SettingsSection>> {
+        window.1.clone()
+    }
+
+    fn alive(&mut self, _: &Self::Window) -> bool {
         true
     }
 
@@ -688,22 +702,32 @@ impl SettingsHost for RecordingSettings {
         self.0.push(format!("gone {id}"));
     }
 
-    fn show(&mut self, window: &u64) -> Result<()> {
-        self.0.push(format!("show {window}"));
+    fn show(&mut self, (id, _): &Self::Window) -> Result<()> {
+        self.0.push(format!("show {id}"));
         Ok(())
     }
 
-    fn close(&mut self, window: u64) {
-        self.0.push(format!("close {window}"));
+    fn close(&mut self, (id, _): Self::Window) {
+        self.0.push(format!("close {id}"));
+    }
+
+    fn activate_game(&mut self) -> Result<()> {
+        self.0.push("activate game".into());
+        Ok(())
     }
 }
 
 #[test]
-fn settings_door_passes_section_to_the_new_window() {
+fn settings_door_reopens_the_last_section_and_shutdown_does_not_activate() {
     let mut door = SettingsDoor::default();
     let mut host = RecordingSettings::default();
-    door.open(&mut host, SettingsSection::Advanced).unwrap();
-    assert_eq!(host.0, ["open 1 advanced", "show 1"]);
+    door.open(&mut host, SettingsSection::Client).unwrap();
+    assert_eq!(host.0, ["open 1 client", "show 1"]);
+    let (_, window) = door.open.as_ref().unwrap();
+    host.section_handle(window).set(SettingsSection::Guide);
+    door.close(&mut host, None);
+    door.open(&mut host, door.last_section()).unwrap();
+    assert_eq!(host.0[2..], ["close 1", "open 2 guide", "show 2"]);
 }
 
 #[test]
@@ -747,6 +771,7 @@ fn active_settings_closes_on_its_own_hotkey() {
         )
     });
     let mut state = RuntimeAppState {
+        game: Game::Poe1,
         saved: Loaded {
             value: AppState::default(),
             writable: false,
@@ -789,7 +814,7 @@ fn active_settings_closes_on_its_own_hotkey() {
             model_for_window,
             session_for_window,
             vec!["Gulim".into()],
-            SettingsSection::Character,
+            SettingsSection::General,
             window,
             cx,
         )
@@ -812,30 +837,28 @@ fn active_settings_closes_on_its_own_hotkey() {
     hooks.try_send(HookEvent::Foreground(true)).unwrap();
     assert!(drain(&app, &mut host).is_empty());
     hooks.try_send(toggle(ActionPhase::Press)).unwrap();
-    assert_eq!(drain(&app, &mut host), ["open 1 character", "show 1"]);
+    assert_eq!(drain(&app, &mut host), ["open 1 general", "show 1"]);
     hooks.try_send(toggle(ActionPhase::Release)).unwrap();
     assert!(drain(&app, &mut host).is_empty());
 
-    // The settings window took the foreground: hook presses no longer count. The
-    // window closes itself (its hotkey and ✕ share one close event) and requests
-    // no activation of the game or any other window.
+    // The window took the foreground, so hook presses no longer count. Closing it
+    // locally hands the foreground back to the game.
     hooks.try_send(HookEvent::Foreground(false)).unwrap();
     hooks.try_send(toggle(ActionPhase::Press)).unwrap();
     assert!(drain(&app, &mut host).is_empty());
-    click("settings-section-화면");
     click("settings-size-plus");
     assert_eq!(app.read(|cx| cx.global::<Theme>().font_size), 15);
     click("settings-close");
-    assert_eq!(drain(&app, &mut host), ["close 1"]);
+    assert_eq!(drain(&app, &mut host), ["activate game", "close 1"]);
 
     // Reopened, then closed again by the hook after the user returns to the game.
     hooks.try_send(HookEvent::Foreground(true)).unwrap();
     hooks.try_send(toggle(ActionPhase::Press)).unwrap();
-    assert_eq!(drain(&app, &mut host), ["open 2 character", "show 2"]);
+    assert_eq!(drain(&app, &mut host), ["open 2 general", "show 2"]);
     hooks.try_send(HookEvent::Foreground(false)).unwrap();
     hooks.try_send(HookEvent::Foreground(true)).unwrap();
     hooks.try_send(toggle(ActionPhase::Press)).unwrap();
-    assert_eq!(drain(&app, &mut host), ["close 2"]);
+    assert_eq!(drain(&app, &mut host), ["activate game", "close 2"]);
 
     // A stale press and a late close from an earlier window leave the new window open.
     menus
@@ -846,11 +869,11 @@ fn active_settings_closes_on_its_own_hotkey() {
         .unwrap();
     assert!(drain(&app, &mut host).is_empty());
     hooks.try_send(toggle(ActionPhase::Press)).unwrap();
-    assert_eq!(drain(&app, &mut host), ["open 3 character", "show 3"]);
+    assert_eq!(drain(&app, &mut host), ["open 3 general", "show 3"]);
     click("settings-close");
     assert!(drain(&app, &mut host).is_empty());
     // The tray entry uses the same open path and only raises the open window.
-    door.open(&mut host, SettingsSection::Character).unwrap();
+    door.open(&mut host, door.last_section()).unwrap();
     assert_eq!(std::mem::take(&mut host.0), ["show 3"]);
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -892,7 +915,11 @@ fn last_logged_area_not_displayed_act_controls_profile() {
     assert_eq!(shown.step_id, "a2-001");
     assert!(shown.target_area.is_some());
     assert_eq!(
-        omni::omni_profile(Some(&AreaId("1_2_town".into())), &session.pack().names),
+        omni::omni_profile(
+            Game::Poe1,
+            Some(&AreaId("1_2_town".into())),
+            &session.pack().names,
+        ),
         OmniProfile::ShortLong,
     );
 
@@ -1129,7 +1156,7 @@ fn confirmed_slot_edit_cancels_only_its_stale_import() {
     use gpui::{AppContext as _, TestAppContext, TestDispatcher};
 
     let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
-    let pack = Arc::new(DataPack::load(&fixtures.join("datapack-mini")).unwrap());
+    let pack = Arc::new(DataPack::load(&fixtures.join("datapack-mini"), Game::Poe1).unwrap());
     let guide = read_guide_files(&guide_files_in(&fixtures.join("guide/valid"))).unwrap();
     let bank = SlotBank::new(BTreeMap::new(), 1, &pack, &guide).unwrap();
     let session = Session::new(pack.clone(), guide, bank, &Settings::default()).unwrap();
@@ -1205,18 +1232,7 @@ fn confirmed_slot_edit_cancels_only_its_stale_import() {
 
 fn stale_fixture(name: &str) -> (PathBuf, AppDirs, PathBuf) {
     let root = std::env::temp_dir().join(format!("exile-stale-{name}-{}", std::process::id()));
-    let dirs = AppDirs {
-        state: root.join("state"),
-        slots: root.join("state/slots"),
-        calibration_file: root.join("state/calibration.json"),
-        calibration_dir: root.join("state/calibration"),
-        logs: root.join("logs"),
-        settings_file: root.join("settings.toml"),
-        search_strings_file: root.join("search_strings.toml"),
-        user_guide: root.join("guide"),
-        guide_copies_file: root.join("state/guide_copies.json"),
-        home: root.clone(),
-    };
+    let dirs = AppDirs::new(root.clone(), Game::Poe1);
     dirs.ensure().unwrap();
     let pack = root.join("pack");
     std::fs::create_dir_all(pack.join("guide")).unwrap();

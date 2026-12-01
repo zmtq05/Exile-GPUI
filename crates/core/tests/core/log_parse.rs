@@ -31,6 +31,36 @@ fn three_events() {
 }
 
 #[test]
+fn area_generation_does_not_require_a_numeric_seed() {
+    for suffix in [
+        "",
+        " with seed 42",
+        " with seed unavailable",
+        " (instance ready)",
+    ] {
+        let line = format!("[DEBUG Client 1] Generating level 6 area \"TrialArea\"{suffix}");
+        assert_eq!(
+            parse_line(&line),
+            Some(LogEvent::AreaGenerated {
+                level: 6,
+                area: AreaId("TrialArea".to_owned()),
+            }),
+        );
+    }
+}
+
+#[test]
+fn web_root_preserves_poe2_patch_version() {
+    let line = "[INFO Client 1] Web root: https://example.invalid/live/patch/4.5.5.4/";
+    assert_eq!(
+        parse_line(line),
+        Some(LogEvent::WebRoot {
+            patch: "4.5.5.4".to_owned(),
+        }),
+    );
+}
+
+#[test]
 fn ignores_others() {
     assert_eq!(parse_line(BACKUP), None);
     assert_eq!(

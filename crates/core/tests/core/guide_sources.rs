@@ -1,4 +1,5 @@
 use exile_core::datapack::DataPack;
+use exile_core::game::Game;
 use exile_core::guide::sources::{
     CopyOutcome, Origin, SourceDirs, copy_act, keep_copy, load_guide, reset_act, resolve_all,
     resolve_file, stale_copies, watch_dirs,
@@ -100,17 +101,44 @@ fn user_copy_before_pack() {
 #[test]
 fn pack_when_unset() {
     let temp = Temp::new("pack");
-    for n in [10, 2, 1, 11] {
+    for n in (1..=10).rev() {
         temp.put(&format!("pack/guide/act-{n}.toml"), "");
     }
-    std::fs::create_dir(temp.0.path().join("pack/guide/act-3.toml")).unwrap();
+    std::fs::create_dir(temp.0.path().join("pack/guide/act-12.toml")).unwrap();
     let files = resolve_all(&temp.dirs(false));
     assert_eq!(
-        files.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(),
-        ["act-1.toml", "act-2.toml", "act-10.toml"]
+        files.iter().map(|f| f.name.clone()).collect::<Vec<_>>(),
+        (1..=10)
+            .map(|n| format!("act-{n}.toml"))
+            .collect::<Vec<_>>()
     );
     assert!(files.iter().all(|f| f.origin == Origin::Pack));
     assert_eq!(files[0].path, temp.0.path().join("pack/guide/act-1.toml"));
+}
+
+#[test]
+fn extra_acts_use_numeric_order_and_user_overrides() {
+    let temp = Temp::new("extra-acts");
+    for n in [2, 10, 11, 100] {
+        temp.put(&format!("pack/guide/act-{n}.toml"), "");
+    }
+    temp.put("user/act-11.toml", "");
+    temp.put("user/act-15.toml", "");
+    temp.put("user/act-015.toml", "");
+    let files = resolve_all(&temp.dirs(false));
+    assert_eq!(
+        files
+            .iter()
+            .map(|f| (f.name.as_str(), f.origin))
+            .collect::<Vec<_>>(),
+        [
+            ("act-2.toml", Origin::Pack),
+            ("act-10.toml", Origin::Pack),
+            ("act-11.toml", Origin::UserCopy),
+            ("act-15.toml", Origin::UserCopy),
+            ("act-100.toml", Origin::Pack),
+        ]
+    );
 }
 
 #[test]
@@ -285,14 +313,17 @@ fn reset_preserves_other_entries() {
 #[test]
 fn stale_when_pack_changed() {
     let temp = Temp::new("stale-changed");
-    for act in [10, 2, 3] {
+    for act in [11, 10, 2, 3] {
         temp.put(&format!("pack/guide/act-{act}.toml"), "이전 팩");
         temp.copy(act).unwrap();
         temp.put(&format!("pack/guide/act-{act}.toml"), "abc");
     }
     let dirs = temp.dirs(false);
     let stale = stale_copies(&temp.copies(), dirs.user_dir, dirs.pack_dir);
-    assert_eq!(stale.iter().map(|s| s.act).collect::<Vec<_>>(), [2, 3, 10]);
+    assert_eq!(
+        stale.iter().map(|s| s.act).collect::<Vec<_>>(),
+        [2, 3, 10, 11]
+    );
     assert!(stale.iter().all(|s| s.pack_hash == ABC_HASH));
 }
 
@@ -442,7 +473,7 @@ fn keep_copy_preserves_newer_metadata() {
 #[test]
 fn load_guide_rejects_errors() {
     let temp = Temp::new("load");
-    let pack = DataPack::load(&fixture("datapack-mini")).unwrap();
+    let pack = DataPack::load(&fixture("datapack-mini"), Game::Poe1).unwrap();
     let path = temp.0.path().join("custom/act-1.toml");
     std::fs::copy(fixture("guide/unknown_id.toml"), &path).unwrap();
     assert!(
@@ -467,7 +498,7 @@ fn load_guide_rejects_errors() {
 #[test]
 fn user_guide_with_nine_lines_still_loads() {
     let temp = Temp::new("long-page");
-    let pack = DataPack::load(&fixture("datapack-mini")).unwrap();
+    let pack = DataPack::load(&fixture("datapack-mini"), Game::Poe1).unwrap();
     let text = r#"
 [meta]
 format_version = 2
@@ -507,7 +538,7 @@ fn load_guide_collects_parse_and_check_diagnostics() {
         temp.0.path().join("custom/act-2.toml"),
     )
     .unwrap();
-    let pack = DataPack::load(&fixture("datapack-mini")).unwrap();
+    let pack = DataPack::load(&fixture("datapack-mini"), Game::Poe1).unwrap();
     let diagnostics = load_guide(&temp.dirs(true), &pack).unwrap_err();
     assert!(diagnostics.iter().any(|d| d.kind == DiagnosticKind::Parse));
     assert!(
@@ -520,7 +551,7 @@ fn load_guide_collects_parse_and_check_diagnostics() {
 #[test]
 fn empty_resolution_is_an_error() {
     let temp = Temp::new("empty");
-    let pack = DataPack::load(&fixture("datapack-mini")).unwrap();
+    let pack = DataPack::load(&fixture("datapack-mini"), Game::Poe1).unwrap();
     let dir = temp.0.path().join("custom");
     let diagnostics = load_guide(&temp.dirs(true), &pack).unwrap_err();
     assert_eq!(diagnostics.len(), 1);
@@ -531,4 +562,15 @@ fn empty_resolution_is_an_error() {
         diagnostics[0].message,
         format!("가이드 파일이 없습니다: {}", dir.display())
     );
+}
+
+#[test]
+fn poe2_without_guide_files_is_not_an_error() {
+    let temp = Temp::new("poe2-empty");
+    let mut pack = DataPack::load(&fixture("datapack-mini"), Game::Poe1).unwrap();
+    pack.meta.game = Game::Poe2;
+    std::fs::remove_dir(temp.3.join("guide")).unwrap();
+    let (guide, diagnostics) = load_guide(&temp.dirs(false), &pack).unwrap();
+    assert!(guide.files.is_empty());
+    assert!(diagnostics.is_empty());
 }

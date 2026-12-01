@@ -12,6 +12,7 @@ use super::names::Names;
 use super::rewards::QuestRewards;
 use super::tree_index::{Orbits, TreeChanges, TreeIndex};
 use super::vendor::VendorRewards;
+use crate::game::Game;
 use crate::ids::{GemId, ItemClassId};
 use crate::patch::{PatchError, PatchVersion};
 
@@ -30,6 +31,12 @@ pub enum LoadError {
     },
     #[error("데이터 팩 형식 {found}은 이 프로그램이 읽을 수 있는 {supported}보다 새롭습니다")]
     NewerFormat { found: u32, supported: u32 },
+    #[error("데이터 팩의 게임이 설정과 다릅니다: {} (기대: {}, 팩: {})", file.display(), expected.label(), found.label())]
+    GameMismatch {
+        file: PathBuf,
+        expected: Game,
+        found: Game,
+    },
     #[error("데이터 팩 내용이 올바르지 않습니다: {} ({message})", file.display())]
     Invalid { file: PathBuf, message: String },
 }
@@ -92,7 +99,7 @@ fn read_optional<T: DeserializeOwned>(file: &Path) -> Result<Option<T>, LoadErro
 }
 
 impl DataPack {
-    pub fn load(dir: &Path) -> Result<DataPack, LoadError> {
+    pub fn load(dir: &Path, expected_game: Game) -> Result<Self, LoadError> {
         let meta_file = dir.join("meta.json");
         let meta_text = read_text(&meta_file)?;
         // 새 형식은 필드가 달라 읽기 오류가 날 수 있으므로 번호부터 본다.
@@ -112,10 +119,20 @@ impl DataPack {
                 message: "데이터 팩 형식 0은 지원하지 않습니다".into(),
             });
         }
+        if meta.game != expected_game {
+            return Err(LoadError::GameMismatch {
+                file: meta_file,
+                expected: expected_game,
+                found: meta.game,
+            });
+        }
 
         let game = dir.join("game");
         let names = read_json(&game.join("names.json"))?;
-        let quest_rewards = read_json(&game.join("quest_rewards.json"))?;
+        let quest_rewards = match meta.game {
+            Game::Poe1 => read_json(&game.join("quest_rewards.json"))?,
+            Game::Poe2 => QuestRewards::default(),
+        };
         let gems = read_json(&game.join("gems.json"))?;
         let items: Items = if meta.format_version >= 3 {
             read_json(&game.join("items.json"))?
@@ -138,12 +155,12 @@ impl DataPack {
         let regex_ko = read_optional(&game.join("regex_ko.json"))?.unwrap_or_default();
 
         let guide = dir.join("guide");
-        if !guide.is_dir() {
+        if meta.game == Game::Poe1 && !guide.is_dir() {
             return Err(LoadError::Missing { file: guide });
         }
 
         let vendor_dir = dir.join("vendor");
-        let vendor = if vendor_dir.is_dir() {
+        let vendor = if meta.game == Game::Poe1 && vendor_dir.is_dir() {
             Some(read_json(&vendor_dir.join("vendor_rewards.ko.json"))?)
         } else {
             None

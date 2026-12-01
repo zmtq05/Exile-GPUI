@@ -7,7 +7,7 @@
 //! 게시 번호를 확인하지 못하면 키를 보내지 않고 대기한 뒤 복원을 건너뛴다.
 //! 텍스트 게시 전 실패는 platform이 같은 열기 구간에서 저장 내용을 되돌린 뒤 실패로 알린다.
 //! 복사는 읽기 구간에서 확인한 번호가 그대로일 때만 저장 내용을 복원한다.
-//! 개인정보 판정과 원문 일치 비교는 platform에 맡기며 로그에는 label과 결과 종류만 남긴다.
+//! 개인정보 판정과 원문 일치 비교는 platform에 맡기며 로그에는 고정 작업 이름과 결과만 남긴다.
 
 use std::sync::{
     Arc, Mutex,
@@ -26,7 +26,6 @@ use exile_platform::{
 pub struct PasteRequest {
     pub id: u64,
     pub text: String,
-    pub label: String,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -261,12 +260,13 @@ impl PasteWorker {
                     }
                     state.active = Some(Arc::clone(&cancel));
                 }
-                let (mut outcome, label) = match &queued.request {
+                let (operation, mut outcome) = match &queued.request {
                     Request::Paste(request) => (
+                        "붙여넣기",
                         perform(&mut backend, request, queued.target, &paste_steps, &cancel),
-                        Some(&request.label),
                     ),
                     Request::Copy { id, wait_ms } => (
+                        "복사",
                         PasteOutcome::Copied {
                             id: *id,
                             text: perform_copy(
@@ -277,7 +277,6 @@ impl PasteWorker {
                                 &cancel,
                             ),
                         },
-                        None,
                     ),
                     Request::Write { .. } => unreachable!(),
                 };
@@ -301,11 +300,7 @@ impl PasteWorker {
                     PasteOutcome::Copied { .. } => "Copied",
                     PasteOutcome::WriteFailed { .. } => "WriteFailed",
                 };
-                if let Some(label) = label {
-                    log::info!("붙여넣기 label={label} outcome={kind}");
-                } else {
-                    log::info!("복사 outcome={kind}");
-                }
+                log::info!("{operation} outcome={kind}");
                 // 수신자가 닫혀도 대기 중인 요청의 처리와 복원은 계속한다.
                 let _ = done.send_blocking(outcome);
             }

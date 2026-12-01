@@ -2,6 +2,8 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::game::Game;
+
 /// 새로 쓰는 `meta.json`의 형식 번호이자, 읽을 수 있는 가장 최신 형식 번호.
 pub const DATAPACK_FORMAT: u32 = 3;
 
@@ -9,6 +11,8 @@ pub const DATAPACK_FORMAT: u32 = 3;
 #[serde(deny_unknown_fields)]
 pub struct Meta {
     pub format_version: u32,
+    #[serde(default)]
+    pub game: Game,
     pub patch: String,
     pub tool_version: String,
     pub extractor: String,
@@ -23,6 +27,7 @@ pub struct Meta {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GuideSource {
-    pub exile_leveling: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exile_leveling: Option<String>,
     pub repo: String,
 }

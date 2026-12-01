@@ -1,12 +1,14 @@
-//! Offline vendor search patterns. The caller's matcher must be case-insensitive.
-//! Korean overrides come only from the loaded pack, never repository tools files.
+//! 게임 검색창에서 쓸 젬 이름 정규식. 한국어 상인 예외는 불러온 팩에서만 읽는다.
 
 use std::collections::BTreeSet;
 
-use crate::{datapack::DataPack, ids::GemId};
+use crate::search_strings::MAX_STRING_CHARS;
+use crate::{datapack::DataPack, game::Game, ids::GemId};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum RegexError {
+    #[error("PoE2에서는 상인 젬 정규식을 지원하지 않습니다")]
+    UnsupportedGame,
     #[error("정규식 대상 젬이 데이터 팩에 없습니다: {0}")]
     MissingGem(GemId),
     #[error("정규식 대상 젬 이름이 246자를 넘습니다: {0}")]
@@ -18,6 +20,9 @@ pub enum RegexError {
 /// pattern is at most 250 Unicode characters (246 in the body, including `|`).
 /// No pattern is produced for empty input; names are never truncated.
 pub fn vendor_regex(gems: &[GemId], pack: &DataPack) -> Result<Vec<String>, RegexError> {
+    if pack.meta.game != Game::Poe1 {
+        return Err(RegexError::UnsupportedGame);
+    }
     let mut ids: Vec<_> = gems.iter().collect();
     ids.sort_unstable();
     ids.dedup();
@@ -46,12 +51,9 @@ pub fn vendor_regex(gems: &[GemId], pack: &DataPack) -> Result<Vec<String>, Rege
     });
 
     let mut names = BTreeSet::new();
-    let mut patterns = Vec::new();
-    let mut body = String::new();
-    let mut body_chars = 0;
-    for (id, name, _) in entries {
+    anchored_patterns(entries.into_iter().filter_map(|(id, name, _)| {
         if !names.insert(name.en.as_str()) {
-            continue;
+            return None;
         }
         let korean = pack.regex_ko.contains(id);
         let mut token = ::regex::escape(if korean { &name.ko } else { &name.en });
@@ -63,21 +65,50 @@ pub fn vendor_regex(gems: &[GemId], pack: &DataPack) -> Result<Vec<String>, Rege
             if support {
                 token.truncate(suffix_start);
             }
-            // Space and dot have the same byte width: preserve escapes in place.
-            for i in 0..token.len() {
-                if token.as_bytes()[i] == b' ' {
-                    token.replace_range(i..i + 1, ".");
-                }
-            }
+            replace_spaces(&mut token);
             if support {
                 token.push_str(".*t");
             }
         }
+        Some((id, token))
+    }))
+}
+
+pub(crate) fn korean_gem_regex<'a>(
+    names: impl IntoIterator<Item = (&'a GemId, &'a str)>,
+) -> Result<Vec<String>, RegexError> {
+    let mut seen = BTreeSet::new();
+    anchored_patterns(names.into_iter().filter_map(|(id, name)| {
+        if !seen.insert(name) {
+            return None;
+        }
+        let mut token = ::regex::escape(name);
+        replace_spaces(&mut token);
+        Some((id, token))
+    }))
+}
+
+fn replace_spaces(token: &mut String) {
+    for i in 0..token.len() {
+        if token.as_bytes()[i] == b' ' {
+            token.replace_range(i..i + 1, ".");
+        }
+    }
+}
+
+fn anchored_patterns<'a>(
+    tokens: impl IntoIterator<Item = (&'a GemId, String)>,
+) -> Result<Vec<String>, RegexError> {
+    const BODY_LIMIT: usize = MAX_STRING_CHARS - "^()$".len();
+    let mut patterns = Vec::new();
+    let mut body = String::new();
+    let mut body_chars = 0;
+    for (id, token) in tokens {
         let token_chars = token.chars().count();
-        if token_chars > 246 {
+        if token_chars > BODY_LIMIT {
             return Err(RegexError::NameTooLong(id.clone()));
         }
-        if body_chars + usize::from(!body.is_empty()) + token_chars > 246 {
+        if body_chars + usize::from(!body.is_empty()) + token_chars > BODY_LIMIT {
             patterns.push(format!("^({body})$"));
             body.clear();
             body_chars = 0;

@@ -2,6 +2,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::Ordering;
 
 use exile_core::input::{ActionKey, ActionPhase, Mode};
+use exile_core::settings::Modifiers;
 use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, MAPVK_VSC_TO_VK_EX, MapVirtualKeyW, VK_DECIMAL, VK_NUMPAD0, VK_PACKET,
@@ -9,15 +10,16 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, HC_ACTION, KBDLLHOOKSTRUCT, KillTimer, LLKHF_EXTENDED, LLKHF_INJECTED,
-    SetTimer, WM_KEYDOWN, WM_SYSKEYDOWN,
+    PostThreadMessageW, SetTimer, WM_KEYDOWN, WM_SYSKEYDOWN,
 };
 
-use super::dispatch::{HookEvent, KeyEvent};
+use super::dispatch::{ESC_SCAN, EscapeEffect, HookEvent, KeyEvent};
 use super::foreground::refresh_foreground;
 use super::mode::{end_mode, mode_from_token, next_token};
 use super::state::{STATE, State};
-use super::thread::tick_ms;
+use super::thread::{WM_REPLAY_ESCAPE, tick_ms};
 use crate::INPUT_MARK;
+use windows::Win32::System::Threading::GetCurrentThreadId;
 
 pub(super) fn physical_modifier_sides() -> [u8; 4] {
     use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -107,6 +109,9 @@ pub(super) fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut
         injected: kb.flags.0 & LLKHF_INJECTED.0 != 0,
         ours: kb.dwExtraInfo == INPUT_MARK,
     };
+    if event.ours {
+        return false;
+    }
     STATE.with(|s| {
         let Ok(mut guard) = s.try_borrow_mut() else {
             return false;
@@ -114,8 +119,11 @@ pub(super) fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut
         let Some(state) = guard.as_mut() else {
             return false;
         };
-        // Never block a down with an unknown PID. Let the dispatcher clear owned releases.
-        if !refresh_foreground(state) && event.pressed {
+        // 전경을 모르면 새 누름은 막지 않는다. 이미 막은 ESC의 반복과 뗌은 짝을 맞춘다.
+        if !refresh_foreground(state)
+            && event.pressed
+            && !(event.index == ESC_SCAN && state.dispatcher.owns_escape())
+        {
             return false;
         }
         state
@@ -134,12 +142,61 @@ pub(super) fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut
                 .set_acquire_digits((digits & 15) as u8, digits >> 4);
         }
         // Esc의 첫 누름은 다른 모드의 키 대응표보다 보이는 메뉴가 우선한다.
-        let menu_id = if state.game_foreground && event.pressed && event.index == 0x01 {
-            state.controls.item_menu.id()
+        let (menu_id, escape_menu_id) = if event.index == ESC_SCAN {
+            (
+                state.controls.item_menu.id(),
+                state.controls.escape_menu.id(),
+            )
+        } else {
+            (0, 0)
+        };
+        let alt = matches!(event.index, 0x38 | 0x138);
+        let gem_cut_id = if event.index == ESC_SCAN || alt {
+            state.controls.gem_cut.load(Ordering::Acquire)
         } else {
             0
         };
-        let verdict = if menu_id != 0
+        let was_alt_held =
+            alt && gem_cut_id != 0 && state.dispatcher.modifier_bits() & Modifiers::ALT != 0;
+        let mut escape_started = false;
+        let verdict = if event.index == ESC_SCAN
+            && let Some((verdict, effect)) = state.dispatcher.widget_escape(
+                event,
+                state.game_foreground,
+                mode == Mode::Default && menu_id == 0,
+                escape_menu_id != 0 || gem_cut_id != 0,
+            ) {
+            match effect {
+                EscapeEffect::None => {}
+                EscapeEffect::Started => escape_started = true,
+                EscapeEffect::SkipModifiedReplay => {
+                    log::debug!("ESC를 누르는 동안 수정키가 눌려 재생하지 않습니다");
+                }
+                EscapeEffect::Replay => {
+                    state.pending_escape_taps += 1;
+                    // 콜백이 끝난 뒤 메시지 루프가 깨어나 ESC를 재생한다.
+                    // SAFETY: 현재 스레드로 보내는 인자 없는 스레드 메시지다.
+                    let _ = unsafe {
+                        PostThreadMessageW(
+                            GetCurrentThreadId(),
+                            WM_REPLAY_ESCAPE,
+                            WPARAM(0),
+                            LPARAM(0),
+                        )
+                    };
+                }
+                EscapeEffect::Open => state.emit(HookEvent::EscapeLongPress),
+                EscapeEffect::Dismiss if gem_cut_id != 0 => {
+                    state.emit(HookEvent::GemCutEscape { id: gem_cut_id });
+                }
+                EscapeEffect::Dismiss => {
+                    state.emit(HookEvent::DismissEscapeMenu { id: escape_menu_id });
+                }
+            }
+            Some(verdict)
+        } else if menu_id != 0
+            && state.game_foreground
+            && event.pressed
             && let Some(verdict) = state.dispatcher.pass_menu_escape(event)
         {
             state.emit(HookEvent::DismissItemMenu { id: menu_id });
@@ -149,16 +206,25 @@ pub(super) fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut
                 .dispatcher
                 .on_key(event, state.game_foreground, mode, profile)
         };
+        if alt && gem_cut_id != 0 && state.game_foreground {
+            let held = state.dispatcher.modifier_bits() & Modifiers::ALT != 0;
+            if held != was_alt_held {
+                state.emit(HookEvent::GemCutAlt {
+                    id: gem_cut_id,
+                    held,
+                });
+            }
+        }
         let Some(verdict) = verdict else {
             return false;
         };
         if mode == Mode::Default
             && state.game_foreground
             && event.pressed
-            && !verdict.consume
-            && state.dispatcher.tree_close_key(event.index)
+            && (escape_started
+                || (!verdict.consume && state.dispatcher.tree_close_key(event.index)))
         {
-            // 게임으로 통과하는 종료 키도 아직 표시되지 않은 트리의 진입 표를 만료시킨다.
+            // 기본 ESC와 통과하는 트리 종료 키는 아직 보이지 않는 트리의 진입 표를 만료시킨다.
             if let Err(newer) = state.controls.mode.compare_exchange(
                 token,
                 next_token(token, Mode::Default),
@@ -203,7 +269,17 @@ pub(super) fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut
 }
 
 pub(super) fn emit_deadlines(state: &mut State, now: u32) {
-    state.observe_mode();
+    let token = state.observe_mode();
+    if !state.game_foreground
+        || mode_from_token(token) != Mode::Default
+        || state.controls.item_menu.id() != 0
+        || state.controls.escape_menu.id() != 0
+        || state.controls.gem_cut.load(Ordering::Acquire) != 0
+    {
+        state.dispatcher.cancel_escape();
+    } else if state.dispatcher.expire_escape(now) {
+        state.emit(HookEvent::EscapeLongPress);
+    }
     let State {
         dispatcher,
         foreground_retry,

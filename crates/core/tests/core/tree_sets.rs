@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use exile_core::datapack::DataPack;
+use exile_core::game::Game;
 use exile_core::pob::{self, Pob, TreeSpec};
 use exile_core::tree::data::TreeData;
 use exile_core::tree::sets::{TreeDiff, ascendancy_views, diff, lab};
@@ -41,7 +42,7 @@ fn expected() -> ExpectedSets {
 
 fn fixed_pob() -> Pob {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
-    let pack = DataPack::load(&root.join("datapack-mini")).unwrap();
+    let pack = DataPack::load(&root.join("datapack-mini"), Game::Poe1).unwrap();
     pob::parse(include_str!("../fixtures/pob/fixed_build.xml"), &pack).unwrap()
 }
 

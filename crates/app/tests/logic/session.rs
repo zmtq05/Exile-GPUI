@@ -21,7 +21,8 @@ fn text(spans: &[Span]) -> String {
 
 fn fixtures() -> (Arc<DataPack>, Guide) {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
-    let mut pack = DataPack::load(&root.join("datapack-mini")).unwrap();
+    let mut pack =
+        DataPack::load(&root.join("datapack-mini"), exile_core::game::Game::Poe1).unwrap();
     pack.meta.patch = "3.29.3.4".into();
     let guide = read_guide_files(&guide_files_in(&root.join("guide/valid"))).unwrap();
     (Arc::new(pack), guide)
@@ -1281,4 +1282,63 @@ fn reset_progress_rejects_read_only_slot() {
     assert_eq!(state.acquired, vec![FIREBALL.into()]);
     assert_eq!(state.tree_stage, 2);
     assert_eq!(s.view_generation(), generation);
+}
+
+fn poe2_session() -> Session {
+    let (pack, _) = fixtures();
+    let mut pack = Arc::unwrap_or_clone(pack);
+    pack.meta.game = exile_core::game::Game::Poe2;
+    new_session(
+        Arc::new(pack),
+        Guide::new(Vec::new()),
+        SlotState::default(),
+        true,
+        &Settings::default(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn poe2_without_guide_runs_with_an_empty_page_and_no_saved_progress() {
+    let mut s = poe2_session();
+    assert_eq!(s.game(), exile_core::game::Game::Poe2);
+    assert!(s.displayed().lines.is_empty());
+    assert!(s.build_plan().is_none());
+
+    action(&mut s, ActionKey::GuideNext, ActionPhase::Short);
+    s.apply_log(
+        &LogEvent::AreaGenerated {
+            level: 1,
+            area: AreaId("G1_1".into()),
+        },
+        200,
+    );
+    assert!(s.displayed().lines.is_empty());
+    assert!(
+        s.set_gem_choice(&"Gem".into(), Some(exile_core::state::GemChoice::Act(1)))
+            .is_err()
+    );
+    assert!(s.set_skill_sets_all(true).is_err());
+    assert!(s.slot_state(1).unwrap().progress.is_none());
+    let saves = s.final_slot_saves();
+    assert_eq!(saves.len(), 1);
+    assert!(s.slot_state(1).unwrap().progress.is_none());
+    assert_eq!(
+        saves[0].bytes,
+        exile_core::state::to_json_bytes(s.slot_state(1).unwrap())
+    );
+}
+
+#[test]
+fn gem_choice_acts_come_from_the_loaded_guide() {
+    let mut s = session(true);
+    let gem = exile_core::ids::GemId::from("Gem");
+    assert!(
+        s.set_gem_choice(&gem, Some(exile_core::state::GemChoice::Act(2)))
+            .is_ok()
+    );
+    assert!(
+        s.set_gem_choice(&gem, Some(exile_core::state::GemChoice::Act(3)))
+            .is_err()
+    );
 }

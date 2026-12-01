@@ -1,6 +1,7 @@
 use std::{fs, io::Write};
 
 use exile_app::{dirs::AppDirs, logging::RotatingWriter};
+use exile_core::game::Game;
 
 #[test]
 fn rotates_after_limit() {
@@ -49,18 +50,7 @@ fn appends_existing_file_and_rotates_only_above_limit() {
 fn ensure_creates_user_folders_without_overwriting_settings() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("home");
-    let dirs = AppDirs {
-        state: home.join("state"),
-        slots: home.join("state/slots"),
-        calibration_file: home.join("state/calibration.json"),
-        calibration_dir: home.join("state/calibration"),
-        logs: home.join("logs"),
-        settings_file: home.join("settings.toml"),
-        search_strings_file: home.join("search_strings.toml"),
-        user_guide: home.join("guide"),
-        guide_copies_file: home.join("state/guide_copies.json"),
-        home,
-    };
+    let dirs = AppDirs::new(home, Game::Poe1);
     dirs.ensure().unwrap();
     fs::write(&dirs.settings_file, "user settings").unwrap();
     dirs.ensure().unwrap();
@@ -71,6 +61,41 @@ fn ensure_creates_user_folders_without_overwriting_settings() {
         fs::read_to_string(&dirs.settings_file).unwrap(),
         "user settings"
     );
+}
+
+#[test]
+fn poe2_storage_keeps_all_game_state_under_a_separate_home() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let poe1 = AppDirs::new(home.to_path_buf(), Game::Poe1);
+    let poe2 = AppDirs::new(home.to_path_buf(), Game::Poe2);
+    assert_eq!(poe1.settings_file, poe2.settings_file);
+    assert_eq!(poe1.logs, poe2.logs);
+    assert_eq!(poe1.state, home.join("poe1/state"));
+    assert_eq!(
+        poe1.search_strings_file,
+        home.join("poe1/search_strings.toml")
+    );
+    assert_eq!(poe2.state, home.join("poe2/state"));
+    assert_eq!(poe2.slots, home.join("poe2/state/slots"));
+    assert_eq!(
+        poe2.calibration_file,
+        home.join("poe2/state/calibration.json")
+    );
+    assert_eq!(poe2.calibration_dir, home.join("poe2/state/calibration"));
+    assert_eq!(
+        poe2.search_strings_file,
+        home.join("poe2/search_strings.toml")
+    );
+    assert_eq!(poe2.user_guide, home.join("poe2/guide"));
+    assert_eq!(
+        poe2.guide_copies_file,
+        home.join("poe2/state/guide_copies.json")
+    );
+
+    poe2.ensure().unwrap();
+    assert!(poe2.slots.is_dir() && poe2.calibration_dir.is_dir() && poe2.user_guide.is_dir());
+    assert!(!poe1.state.exists() && !poe1.user_guide.exists());
 }
 
 #[cfg(windows)]

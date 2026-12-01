@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use exile_core::datapack::{AreaEntry, DataPack};
+use exile_core::game::Game;
 use exile_core::guide::{Conditions, Guide, read_guide_files, visible_steps};
 use exile_core::ids::AreaId;
 use exile_core::progress::{Progress, ProgressChange, ProgressNotice, StepPos};
@@ -9,7 +10,7 @@ use exile_core::progress::{Progress, ProgressChange, ProgressNotice, StepPos};
 fn fixture() -> (Guide, BTreeMap<AreaId, AreaEntry>) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
     let guide = read_guide_files(&[root.join("guide/progress/act-1.toml")]).unwrap();
-    let pack = DataPack::load(&root.join("datapack-mini")).unwrap();
+    let pack = DataPack::load(&root.join("datapack-mini"), Game::Poe1).unwrap();
     (guide, pack.names.areas)
 }
 

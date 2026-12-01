@@ -4,8 +4,11 @@ use std::io::{self, Read, Write};
 use std::path::Path;
 
 use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD;
-use exile_core::datapack::{Choice, DataPack, GemColor, GemEntry, NameEntry, Offer};
+use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+use exile_core::datapack::{
+    AscendancyEntry, Choice, DataPack, GemColor, GemEntry, NameEntry, Offer,
+};
+use exile_core::game::Game;
 use exile_core::guide::Bandit;
 use exile_core::ids::{AscendancyId, ClassId, GemId};
 use exile_core::pob::{self, NetworkFailure, Pob, PobError, PobbinRef, decode, gems, link, xml};
@@ -348,7 +351,61 @@ fn errors_do_not_display_input_or_xml_fragments() {
 
 fn pack() -> DataPack {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/datapack-mini");
-    DataPack::load(&path).unwrap()
+    DataPack::load(&path, Game::Poe1).unwrap()
+}
+
+pub(super) const POE2_XML: &str = include_str!("../fixtures/pob/poe2.xml");
+
+pub(super) fn poe2_pack() -> DataPack {
+    let mut pack = pack();
+    pack.meta.game = Game::Poe2;
+    pack.names.ascendancies.insert(
+        "Infernalist".into(),
+        AscendancyEntry {
+            en: "Infernalist".into(),
+            ko: "합성 전직".into(),
+            character: "Metadata/Characters/Int/Int".into(),
+        },
+    );
+    pack
+}
+
+#[test]
+fn poe2_export_keeps_skill_sets_and_ignores_passive_tree() {
+    let pack = poe2_pack();
+    let code = URL_SAFE_NO_PAD.encode(STANDARD.decode(encoded(POE2_XML.as_bytes())).unwrap());
+    let build = pob::parse(&code, &pack).unwrap();
+    assert_eq!(pob::parse(POE2_XML, &pack).unwrap(), build);
+    assert_eq!(build.game, Game::Poe2);
+    assert_eq!(build.class, ClassId::from("Metadata/Characters/Int/Int"));
+    assert_eq!(build.ascendancy, Some(AscendancyId::from("Infernalist")));
+    assert_eq!(build.bandit, Bandit::None);
+    assert_eq!(build.active_skill_set, Some(3));
+    assert_eq!(
+        build
+            .skill_sets
+            .iter()
+            .map(|set| set.id)
+            .collect::<Vec<_>>(),
+        [8, 3]
+    );
+    assert_eq!(build.active_spec, None);
+    assert!(build.specs.is_empty());
+}
+
+#[test]
+fn rejects_pob_for_other_game_before_pack_name_resolution() {
+    let poe1_xml = document("<Skills><SkillSet id='1'/></Skills>");
+    for (input, pack, found) in [
+        (POE2_XML, pack(), Game::Poe2),
+        (poe1_xml.as_str(), poe2_pack(), Game::Poe1),
+    ] {
+        let expected = pack.meta.game;
+        let error = pob::parse(input, &pack).unwrap_err();
+        assert_eq!(error, PobError::GameMismatch { expected, found });
+        assert!(error.to_string().contains(found.label()));
+        assert!(error.to_string().contains(expected.label()));
+    }
 }
 
 fn document(body: &str) -> String {
@@ -653,6 +710,7 @@ fn add_gem(pack: &mut DataPack, id: &str, name: &str, level: u32) {
             vaal: false,
             required_level: level,
             color: GemColor::White,
+            kind: None,
         },
     );
 }

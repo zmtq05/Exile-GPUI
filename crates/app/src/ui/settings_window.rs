@@ -3,19 +3,24 @@
 //! 적용 띠에 보인다(게임이 전경이 아니라 짧은 알림이 보이지 않기 때문).
 //!
 //! `[ui]`는 [`SettingsEvent::Changed`]로 즉시 적용하고 앱의 [`UiSettings`]에서 저장한다.
-//! `입력`·`고급`은 창에만 대기시키고 파일 저장에 성공해야 다시 시작을 요청한다.
+//! 다시 시작이 필요한 변경은 항목을 넘나들어도 창의 적용 띠 하나에 모인다.
 
 use futures::lock::Mutex;
-use std::{cell::Cell, io, path::PathBuf, sync::Arc};
+use std::{cell::Cell, io, path::PathBuf, rc::Rc, sync::Arc};
 
-use exile_core::settings::{
-    GUIDE_FADE_SECONDS_RANGE, Hotkey, KeyName, Modifiers as HotkeyModifiers, Settings, Ui,
-    save_settings, save_ui,
+use exile_core::{
+    geometry::physical_height_ceil,
+    settings::{
+        GUIDE_FADE_SECONDS_RANGE, Hotkey, KeyName, Modifiers as HotkeyModifiers, Settings, Ui,
+        save_settings, save_ui,
+    },
 };
 use gpui::{
-    AsyncApp, Context, Entity, EventEmitter, FocusHandle, Focusable as _, Keystroke, Modifiers,
-    ModifiersChangedEvent, ScrollStrategy, SharedString, Subscription, Task,
-    UniformListScrollHandle, WeakEntity, Window, WindowControlArea, div, prelude::*, uniform_list,
+    AnyElement, App, AsyncApp, AvailableSpace, Bounds, Context, Div, Element, ElementId, Entity,
+    EventEmitter, FocusHandle, Focusable as _, GlobalElementId, InspectorElementId, Keystroke,
+    LayoutId, Modifiers, ModifiersChangedEvent, Pixels, ScrollStrategy, SharedString, Style,
+    Subscription, Task, UniformListScrollHandle, WeakEntity, Window, WindowControlArea, div,
+    prelude::*, px, relative, size, uniform_list,
 };
 
 use super::{
@@ -67,21 +72,29 @@ impl ApplyResult {
 /// 설정 창 왼쪽 항목 목록.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SettingsSection {
-    Character,
-    Display,
-    Input,
-    Advanced,
+    General,
+    Client,
+    Hotkeys,
+    ScreenChecks,
+    Guide,
 }
 
 impl SettingsSection {
-    const ALL: [Self; 4] = [Self::Character, Self::Display, Self::Input, Self::Advanced];
+    const ALL: [Self; 5] = [
+        Self::General,
+        Self::Client,
+        Self::Hotkeys,
+        Self::ScreenChecks,
+        Self::Guide,
+    ];
 
     pub fn token(self) -> &'static str {
         match self {
-            Self::Character => "character",
-            Self::Display => "display",
-            Self::Input => "input",
-            Self::Advanced => "advanced",
+            Self::General => "general",
+            Self::Client => "client",
+            Self::Hotkeys => "hotkeys",
+            Self::ScreenChecks => "screen-checks",
+            Self::Guide => "guide",
         }
     }
 
@@ -93,10 +106,11 @@ impl SettingsSection {
 
     fn label(self) -> &'static str {
         match self {
-            Self::Character => "캐릭터",
-            Self::Display => "화면",
-            Self::Input => "입력",
-            Self::Advanced => "고급",
+            Self::General => "일반",
+            Self::Client => "클라이언트",
+            Self::Hotkeys => "단축키",
+            Self::ScreenChecks => "화면 감지",
+            Self::Guide => "가이드",
         }
     }
 }
@@ -390,7 +404,10 @@ pub struct SettingsWindow {
     hotkey: Option<Hotkey>,
     capslock: bool,
     consume_recorded_repeats: bool,
-    section: SettingsSection,
+    section: Rc<Cell<SettingsSection>>,
+    label_width: Pixels,
+    fit: Option<Rc<SettingsFit>>,
+    remeasure: bool,
     font_list: UniformListScrollHandle,
     edits: SettingsEdits,
     _subscriptions: [Subscription; 6],
@@ -480,18 +497,35 @@ impl SettingsWindow {
             hotkey,
             capslock: window.capslock().on,
             consume_recorded_repeats: false,
-            section,
+            section: Rc::new(Cell::new(section)),
+            label_width: px(0.),
+            fit: None,
+            remeasure: true,
             font_list: UniformListScrollHandle::new(),
             edits,
             _subscriptions: subscriptions,
         };
-        if section == SettingsSection::Display {
+        if section == SettingsSection::General {
             this.scroll_to_current_font();
             window.focus(&this.input.read(cx).focus_handle(cx), cx);
         } else {
             window.focus(&this.focus_handle, cx);
         }
         this
+    }
+
+    pub(crate) fn fit_to_work_area(mut self, fit: Rc<SettingsFit>) -> Self {
+        self.fit = Some(fit);
+        self
+    }
+
+    pub(crate) fn section_handle(&self) -> Rc<Cell<SettingsSection>> {
+        self.section.clone()
+    }
+
+    pub(crate) fn remeasure(&mut self, window: &mut Window) {
+        self.remeasure = true;
+        window.refresh();
     }
 
     pub fn input(&self) -> &Entity<TextInput> {
@@ -542,6 +576,8 @@ impl SettingsWindow {
         if ui == self.ui {
             return;
         }
+        self.remeasure |=
+            ui.font_family != self.ui.font_family || ui.font_size != self.ui.font_size;
         self.ui = ui.clone();
         cx.emit(SettingsEvent::Changed(ui));
         cx.notify();
@@ -686,16 +722,32 @@ impl SettingsWindow {
         }
     }
 
-    fn display_section(&mut self, scale: f32, cx: &mut Context<Self>) -> gpui::Div {
+    fn step_button(
+        delta: i8,
+        enabled: bool,
+        selector: &'static str,
+        step: fn(&mut Self, i8, &mut Context<Self>),
+        scale: f32,
+        cx: &Context<Self>,
+    ) -> gpui::Stateful<Div> {
         let theme = cx.global::<Theme>();
-        let gap = theme.px(6., scale);
-        let row_height = theme.px(theme::FONT_SIZE * 1.35 + 8., scale);
-        let label = |text: &'static str| {
-            div()
-                .flex_shrink_0()
-                .text_color(theme::MUTED_TEXT)
-                .child(text)
+        let kind = if enabled {
+            ButtonKind::Normal
+        } else {
+            ButtonKind::Disabled
         };
+        theme::settings_button(if delta < 0 { "−" } else { "+" }, kind, theme, scale)
+            .debug_selector(move || selector.into())
+            .id(selector)
+            .when(enabled, |button| {
+                button.on_click(cx.listener(move |this, _, _, cx| step(this, delta, cx)))
+            })
+    }
+
+    fn general_section(&self, scale: f32, cx: &Context<Self>) -> Div {
+        let theme = cx.global::<Theme>();
+        let gap = theme.px(3., scale);
+        let row_height = theme.px(theme::FONT_SIZE * 1.35 + 4., scale);
         let error_line = |text: SharedString, selector: &'static str| {
             div()
                 .flex_shrink_0()
@@ -703,24 +755,13 @@ impl SettingsWindow {
                 .debug_selector(move || selector.into())
                 .child(text)
         };
-        let step_button = |delta,
-                           enabled,
-                           selector: &'static str,
-                           step: fn(&mut Self, i8, &mut Context<Self>)| {
-            let kind = if enabled {
-                ButtonKind::Normal
-            } else {
-                ButtonKind::Disabled
-            };
-            theme::settings_button(if delta < 0 { "−" } else { "+" }, kind, theme, scale)
-                .debug_selector(move || selector.into())
-                .id(selector)
-                .when(enabled, |button| {
-                    button.on_click(cx.listener(move |this, _, _, cx| step(this, delta, cx)))
-                })
+        let step_button = |delta, enabled, selector, step| {
+            Self::step_button(delta, enabled, selector, step, scale, cx)
         };
         let fonts = if self.filtered_fonts.is_empty() {
-            label("일치 없음")
+            div()
+                .text_color(theme::MUTED_TEXT)
+                .child("일치 없음")
                 .debug_selector(|| "settings-font-empty".into())
                 .into_any_element()
         } else {
@@ -737,8 +778,8 @@ impl SettingsWindow {
                             let selected = name.eq_ignore_ascii_case(&this.ui.font_family);
                             let picked = name.clone();
                             let selector = format!("settings-font-row:{name}");
-                            let row = theme::selectable(selected, theme, scale);
-                            theme::settings_hover(row, selected)
+                            let row = theme::settings_choice(selected, theme, scale);
+                            theme::settings_hover(row)
                                 .h(row_height)
                                 .flex()
                                 .items_center()
@@ -772,28 +813,24 @@ impl SettingsWindow {
             .min_h_0()
             .into_any_element()
         };
-        let save_error = self.settings.read(cx).save_error().map(SharedString::from);
-        let theme = cx.global::<Theme>();
-        let fade_enabled = self.ui.guide_fade;
+        let list_height = row_height * self.fonts.len().clamp(1, 6) as f32;
         let composing = self.input.read(cx).is_composing();
         div()
-            .flex_1()
-            .min_w_0()
-            .min_h_0()
             .flex()
             .flex_col()
             .gap(gap)
-            .child(label("글꼴"))
+            .child(theme::settings_heading("글꼴과 크기", theme, scale))
             .child(
                 div()
                     .flex()
                     .flex_shrink_0()
                     .items_center()
                     .gap(gap)
+                    .child(self.setting_label("글꼴", None, scale, theme))
                     .child(
                         div()
                             .flex()
-                            .flex_1()
+                            .w(theme.px(210., scale))
                             .min_w_0()
                             .debug_selector(|| "settings-font-input".into())
                             .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
@@ -810,7 +847,7 @@ impl SettingsWindow {
                             if composing {
                                 ButtonKind::Disabled
                             } else {
-                                ButtonKind::Primary
+                                ButtonKind::Normal
                             },
                             theme,
                             scale,
@@ -834,21 +871,10 @@ impl SettingsWindow {
             .child(
                 div()
                     .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h_0()
-                    .p(theme.px(4., scale))
-                    .border(theme::px(theme::BORDER_WIDTH, scale))
-                    .border_color(theme::BUTTON_BORDER)
-                    .child(fonts),
-            )
-            .child(label("크기"))
-            .child(
-                div()
-                    .flex()
                     .flex_shrink_0()
                     .items_center()
                     .gap(gap)
+                    .child(self.setting_label("글자 크기", None, scale, theme))
                     .child(step_button(
                         -1,
                         self.ui.font_size > FONT_SIZE_MIN,
@@ -869,13 +895,45 @@ impl SettingsWindow {
                         Self::step_size,
                     )),
             )
-            .child(label("자동 숨김"))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_shrink_0()
+                    .h(list_height)
+                    .pl(self.label_width)
+                    .child(fonts),
+            )
+            .child(theme::settings_heading("디버그", theme, scale))
+            .children(self.debug_flags(scale, cx))
+    }
+
+    fn guide_section(&self, scale: f32, cx: &Context<Self>) -> Div {
+        let theme = cx.global::<Theme>();
+        let fade_enabled = self.ui.guide_fade;
+        let gap = theme.px(3., scale);
+        let step_button = |delta, enabled, selector| {
+            Self::step_button(
+                delta,
+                enabled,
+                selector,
+                Self::step_guide_fade_seconds,
+                scale,
+                cx,
+            )
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap(gap)
+            .child(theme::settings_heading("가이드 표시와 진행", theme, scale))
             .child(
                 div()
                     .flex()
                     .flex_shrink_0()
                     .items_center()
                     .gap(gap)
+                    .child(self.setting_label("자동 숨김", None, scale, theme))
                     .child(
                         if fade_enabled {
                             theme::settings_button("켬", ButtonKind::Primary, theme, scale)
@@ -891,7 +949,6 @@ impl SettingsWindow {
                         fade_enabled
                             && self.ui.guide_fade_seconds > *GUIDE_FADE_SECONDS_RANGE.start(),
                         "settings-guide-fade-minus",
-                        Self::step_guide_fade_seconds,
                     ))
                     .child(
                         div()
@@ -906,12 +963,18 @@ impl SettingsWindow {
                         fade_enabled
                             && self.ui.guide_fade_seconds < *GUIDE_FADE_SECONDS_RANGE.end(),
                         "settings-guide-fade-plus",
-                        Self::step_guide_fade_seconds,
                     )),
             )
-            .when_some(save_error, |section, error| {
-                section.child(error_line(error, "settings-save-error"))
-            })
+            .children(self.guide_fields(scale, cx))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_auto()
+                    .min_h(theme.px(120., scale))
+                    .min_w(theme.px(510., scale))
+                    .child(self.character.clone()),
+            )
     }
 }
 
@@ -919,62 +982,59 @@ impl Render for SettingsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.update_rendered_input_focus(window, cx);
         let scale = window.scale_factor();
-        let content = match self.section {
-            SettingsSection::Character => div()
-                .flex_1()
-                .min_w_0()
-                .min_h_0()
-                .child(self.character.clone()),
-            SettingsSection::Display => self.display_section(scale, cx),
-            SettingsSection::Input => self.input_section(scale, cx),
-            SettingsSection::Advanced => self.advanced_section(scale, cx),
-        };
+        let selected_section = self.section.get();
         let theme = cx.global::<Theme>();
-        let mut nav = theme::padded(div(), theme, scale)
+        self.label_width = editing::measure_labels(selected_section, theme, scale, window);
+        let content = match selected_section {
+            SettingsSection::General => self.general_section(scale, cx),
+            SettingsSection::Client => self.client_section(scale, cx),
+            SettingsSection::Hotkeys => self.hotkey_section(scale, cx),
+            SettingsSection::ScreenChecks => self.screen_section(scale, cx),
+            SettingsSection::Guide => self.guide_section(scale, cx),
+        };
+        let mut nav = div()
+            .id("settings-nav")
+            .px(theme.px(5., scale))
+            .py(theme.px(4., scale))
             .flex()
             .flex_col()
             .flex_shrink_0()
-            .w(theme.px(110., scale))
-            .gap(theme.px(2., scale))
-            .border_r(theme::px(theme::BORDER_WIDTH, scale))
-            .border_color(theme::BUTTON_BORDER);
+            .min_h_0()
+            .overflow_y_scroll()
+            .gap(theme.px(2., scale));
         for section in SettingsSection::ALL {
-            let selected = section == self.section;
-            let row = theme::selectable(selected, theme, scale);
+            let row = theme::settings_choice(section == selected_section, theme, scale);
             nav = nav.child(
-                theme::settings_hover(row, selected)
+                theme::settings_hover(row)
                     .debug_selector(move || format!("settings-section-{}", section.label()))
                     .id(section.label())
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        if this.section != section {
-                            this.character.update(cx, |view, _| view.reset());
-                            this.edits.cancel_recording();
-                            match section {
-                                SettingsSection::Display => {
-                                    this.scroll_to_current_font();
-                                    let target = this.input.read(cx).focus_handle(cx);
-                                    if !this.defer_input_focus(&target, window, cx) {
-                                        window.focus(&target, cx);
-                                    }
-                                }
-                                SettingsSection::Character
-                                | SettingsSection::Input
-                                | SettingsSection::Advanced => {
-                                    this.pending_input_focus = None;
-                                    window.focus(&this.focus_handle, cx);
-                                }
-                            }
+                        if this.section.get() == section {
+                            return;
                         }
-                        this.section = section;
+                        this.character.update(cx, |view, _| view.reset());
+                        this.edits.cancel_recording();
+                        this.section.set(section);
+                        this.remeasure = true;
+                        if section == SettingsSection::General {
+                            this.scroll_to_current_font();
+                            let target = this.input.read(cx).focus_handle(cx);
+                            if !this.defer_input_focus(&target, window, cx) {
+                                window.focus(&target, cx);
+                            }
+                        } else {
+                            this.pending_input_focus = None;
+                            window.focus(&this.focus_handle, cx);
+                        }
                         cx.notify();
                     }))
                     .child(section.label()),
             );
         }
-        theme::panel_frame(theme, scale)
-            .size_full()
-            .flex_col()
+        let save_error = self.settings.read(cx).save_error().map(SharedString::from);
+        let frame = theme::panel_frame(theme, scale)
             .gap_0()
+            .text_color(gpui::white())
             .track_focus(&self.focus_handle)
             .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 this.handle_key(
@@ -996,36 +1056,151 @@ impl Render for SettingsWindow {
                 div()
                     .flex()
                     .flex_shrink_0()
-                    // Reserve the right end for the absolute close button.
-                    .pr(theme.px(18., scale))
-                    .border_b(theme::px(theme::BORDER_WIDTH, scale))
-                    .border_color(theme::BUTTON_BORDER)
+                    .items_center()
+                    .pr(theme.px(3., scale))
+                    .min_h(theme.px(22., scale))
                     .child(
                         theme::title_row()
-                            .flex_1()
+                            .flex_auto()
+                            .text_color(gpui::white())
                             .px(theme.px(10., scale))
                             .py(theme.px(4., scale))
                             .window_control_area(WindowControlArea::Drag),
+                    )
+                    .child(
+                        theme::settings_button("✕", ButtonKind::Normal, theme, scale)
+                            .debug_selector(|| "settings-close".into())
+                            .id("settings-close")
+                            .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::Close))),
                     ),
             )
             .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .min_h_0()
-                    .child(nav)
-                    .child(theme::padded(content, theme, scale)),
+                div().flex().flex_auto().min_h_0().child(nav).child(
+                    theme::padded(div(), theme, scale)
+                        .id(selected_section.token())
+                        .flex()
+                        .flex_col()
+                        .flex_auto()
+                        .min_w_0()
+                        .min_h_0()
+                        .overflow_scroll()
+                        .child(content)
+                        .when_some(save_error, |content, error| {
+                            content.child(
+                                div()
+                                    .text_color(gpui::rgb(ERROR_TEXT))
+                                    .debug_selector(|| "settings-save-error".into())
+                                    .child(error),
+                            )
+                        }),
+                ),
             )
             .when(self.edits.show_band(), |frame| {
                 frame.child(self.apply_band(scale, cx))
-            })
-            .child(
-                theme::close_button(theme, scale)
-                    .cursor_pointer()
-                    .debug_selector(|| "settings-close".into())
-                    .id("settings-close")
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::Close))),
-            )
+            });
+        let remeasure = std::mem::take(&mut self.remeasure);
+        let Some(fit) = &self.fit else {
+            return frame.size_full().into_any_element();
+        };
+        let (max_w, max_h) = fit.limits.get();
+        let frame = frame
+            .max_w(theme::px(max_w as f32, scale))
+            .max_h(theme::px(max_h as f32, scale));
+        let frozen = !remeasure && self.input_focused();
+        let frame = if let Some((_, (w, h))) = fit.measured.get().filter(|_| frozen) {
+            frame
+                .w(theme::px(w as f32, scale))
+                .h(theme::px(h as f32, scale))
+        } else {
+            frame
+        };
+        FittedSettings {
+            frame: frame.into_any_element(),
+            update: (!frozen).then(|| (fit.clone(), selected_section)),
+        }
+        .into_any_element()
+    }
+}
+
+pub(crate) struct SettingsFit {
+    pub(crate) limits: Cell<(u32, u32)>,
+    pub(crate) measured: Cell<Option<(SettingsSection, (u32, u32))>>,
+    pub(crate) updates: async_channel::Sender<()>,
+}
+
+/// Measure the real frame at its content size, independently of the old HWND viewport.
+/// A maximum size on the frame limits its scrolling body; the subtree is laid out only once.
+struct FittedSettings {
+    frame: AnyElement,
+    update: Option<(Rc<SettingsFit>, SettingsSection)>,
+}
+
+impl Element for FittedSettings {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        let mut style = Style::default();
+        style.size.width = relative(1.).into();
+        style.size.height = relative(1.).into();
+        (window.request_layout(style, [], cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let measured = self.frame.layout_as_root(
+            size(AvailableSpace::MaxContent, AvailableSpace::MaxContent),
+            window,
+            cx,
+        );
+        if let Some((fit, section)) = &self.update {
+            let scale = window.scale_factor();
+            let sample = Some((
+                *section,
+                (
+                    physical_height_ceil(measured.width.into(), scale),
+                    physical_height_ceil(measured.height.into(), scale),
+                ),
+            ));
+            if fit.measured.replace(sample) != sample {
+                let _ = fit.updates.try_send(());
+            }
+        }
+        self.frame.prepaint_at(bounds.origin, window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.frame.paint(window, cx);
     }
 }
 
@@ -1059,8 +1234,13 @@ mod apply_lifetime_tests {
         });
         let settings = app.new(|_| UiSettings::new(Settings::default(), path.clone(), restart));
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
-        let pack =
-            Arc::new(exile_core::datapack::DataPack::load(&root.join("datapack-mini")).unwrap());
+        let pack = Arc::new(
+            exile_core::datapack::DataPack::load(
+                &root.join("datapack-mini"),
+                exile_core::game::Game::Poe1,
+            )
+            .unwrap(),
+        );
         let guide = exile_core::guide::read_guide_files(&exile_core::guide::guide_files_in(
             &root.join("guide/valid"),
         ))
@@ -1084,11 +1264,56 @@ mod apply_lifetime_tests {
                 settings.clone(),
                 session.clone(),
                 Vec::new(),
-                SettingsSection::Input,
+                SettingsSection::Hotkeys,
                 window,
                 cx,
             )
         })
+    }
+
+    #[test]
+    fn measured_settings_resize_for_sections_but_not_for_text_edits() {
+        let mut app = TestAppContext::single();
+        let (path, settings, session) = setup(&mut app, "fit", |_| Ok(()));
+        let (updates, _changed) = async_channel::bounded(1);
+        let fit = Rc::new(SettingsFit {
+            limits: Cell::new((420, 250)),
+            measured: Cell::default(),
+            updates,
+        });
+        let handle = app.add_window(|window, cx| {
+            SettingsWindow::new(
+                settings,
+                session,
+                Vec::new(),
+                SettingsSection::Client,
+                window,
+                cx,
+            )
+            .fit_to_work_area(fit.clone())
+        });
+        let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+        cx.run_until_parked();
+        let start = fit.measured.get().unwrap();
+        assert!(
+            start.1.1 < 250,
+            "a short section should not fill the work area: {start:?}"
+        );
+        let field = cx.debug_bounds("settings-log_file").unwrap().center();
+        cx.simulate_click(field, Modifiers::default());
+        cx.simulate_input("log.txt");
+        cx.run_until_parked();
+        assert_eq!(fit.measured.get(), Some(start));
+        assert!(cx.debug_bounds("settings-apply-band").unwrap().bottom() <= px(start.1.1 as f32));
+
+        let hotkeys = cx.debug_bounds("settings-section-단축키").unwrap().center();
+        cx.simulate_click(hotkeys, Modifiers::default());
+        cx.run_until_parked();
+        let (section, (width, height)) = fit.measured.get().unwrap();
+        assert_eq!(section, SettingsSection::Hotkeys);
+        assert!(width <= 420);
+        assert_eq!(height, 250);
+        std::fs::remove_file(path).unwrap();
     }
 
     fn submit_and_close(handle: WindowHandle<SettingsWindow>, app: &TestAppContext) {
@@ -1178,7 +1403,7 @@ mod apply_lifetime_tests {
         settings.update(&mut app, |settings, cx| {
             let mut pending = settings.base.clone();
             pending.timing.copy_wait_ms = 110;
-            settings.submit_apply(&pending, SettingsSection::Input, cx);
+            settings.submit_apply(&pending, SettingsSection::Hotkeys, cx);
         });
 
         // Finish the write while the foreground continuation is still queued.

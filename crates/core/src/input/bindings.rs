@@ -1,4 +1,5 @@
 use super::machine::ActionKey;
+use crate::game::Game;
 use crate::settings::{Hotkey, KeyName, Modifiers, Settings};
 
 pub const KEYS: usize = 512;
@@ -222,6 +223,9 @@ pub fn build_tables(
     )?;
 
     let mut tree = default.clone();
+    if settings.game == Game::Poe2 {
+        return Ok([default, tree, wheel]);
+    }
     for (setting, vk, scan, action) in TREE_KEYS {
         insert(
             &mut tree,

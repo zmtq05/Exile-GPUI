@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use exile_core::datapack::DataPack;
+use exile_core::game::Game;
 use exile_core::guide::check::check;
 use exile_core::guide::view::{Guide, guide_files_in, read_guide_files};
 use exile_core::{Diagnostic, DiagnosticKind};
@@ -10,7 +11,7 @@ fn manifest() -> PathBuf {
 }
 
 fn pack() -> DataPack {
-    DataPack::load(&manifest().join("tests/fixtures/datapack-mini")).unwrap()
+    DataPack::load(&manifest().join("tests/fixtures/datapack-mini"), Game::Poe1).unwrap()
 }
 
 fn guide_of(paths: &[PathBuf]) -> Guide {
@@ -146,6 +147,46 @@ fn check_inline(text: &str) -> Vec<Diagnostic> {
 }
 
 const OK_BODY: &str = "target_area = \"1_1_1\"\ntext = \"t\"";
+
+#[test]
+fn poe2_checks_only_league_start_conditions() {
+    let mut pack = pack();
+    pack.meta.game = Game::Poe2;
+    let text = doc(
+        "3.29",
+        &format!("{OK_BODY}\nwhen = {{ league_start = true }}"),
+    );
+    let diagnostics = check(&inline(&text), &pack);
+    assert_eq!(diagnostics.len(), 2, "{diagnostics:?}");
+    for diagnostic in diagnostics {
+        assert_eq!(diagnostic.kind, DiagnosticKind::EmptySection);
+        assert!(diagnostic.message.ends_with(": league_start=false"));
+    }
+
+    let text = format!(
+        "{text}\n[[section.step]]\nid = \"later\"\n{OK_BODY}\nwhen = {{ league_start = false }}"
+    );
+    assert_eq!(check(&inline(&text), &pack), Vec::new());
+}
+
+#[test]
+fn poe2_rejects_bandit_and_library_predicates() {
+    let mut pack = pack();
+    pack.meta.game = Game::Poe2;
+    let text = doc(
+        "3.29",
+        &format!("{OK_BODY}\nwhen = {{ bandit = [\"none\"], library = false }}"),
+    );
+    let diagnostics = check(&inline(&text), &pack);
+    assert_eq!(diagnostics.len(), 2, "{diagnostics:?}");
+    for condition in ["bandit", "library"] {
+        assert!(
+            diagnostics
+                .iter()
+                .any(|d| d.kind == DiagnosticKind::Parse && d.message.contains(condition))
+        );
+    }
+}
 
 #[test]
 fn inline_baseline_is_clean() {

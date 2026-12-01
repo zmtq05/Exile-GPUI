@@ -1,5 +1,3 @@
-import { KOREAN_CHECKS } from "./config.ts";
-
 /** 고정 스키마의 열 하나. 이름과 형식 이름은 `schema.min.json` 그대로다. */
 export interface ColumnSpec {
   name: string;
@@ -34,8 +32,8 @@ function containsString(value: unknown, wanted: ReadonlySet<string>, found: Set<
 }
 
 /** 한국어 표 어디에도 값이 없는 확인용 문자열 목록. */
-export function missingKoreanChecks(korean: Record<string, Record<string, unknown>[]>): string[] {
-  const wanted: ReadonlySet<string> = new Set(KOREAN_CHECKS);
+export function missingKoreanChecks(korean: Record<string, Record<string, unknown>[]>, checks: readonly string[]): string[] {
+  const wanted: ReadonlySet<string> = new Set(checks);
   const found = new Set<string>();
   for (const rows of Object.values(korean)) {
     for (const row of rows) {
@@ -43,5 +41,5 @@ export function missingKoreanChecks(korean: Record<string, Record<string, unknow
       if (found.size === wanted.size) return [];
     }
   }
-  return KOREAN_CHECKS.filter((check) => !found.has(check));
+  return checks.filter((check) => !found.has(check));
 }

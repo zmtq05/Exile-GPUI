@@ -8,6 +8,7 @@ use super::schema::{GuideFile, Step};
 use super::suggest::suggest;
 use super::view::{Guide, page, visible_steps};
 use crate::datapack::{DataPack, Names};
+use crate::game::Game;
 use crate::ids::{OfferId, TypedRef};
 use crate::patch::PatchVersion;
 use crate::{Diagnostic, DiagnosticKind};
@@ -45,7 +46,10 @@ impl Sink<'_> {
     }
 }
 
-fn describe(c: &Conditions) -> String {
+fn describe(c: &Conditions, game: Game) -> String {
+    if game == Game::Poe2 {
+        return format!("league_start={}", c.league_start);
+    }
     format!(
         "bandit={:?}, league_start={}, library={}",
         c.bandit, c.league_start, c.library
@@ -92,6 +96,22 @@ fn candidates<'a>(names: &'a Names, r: &TypedRef) -> Vec<(&'a str, &'a str, &'a 
 
 fn check_step(sink: &mut Sink<'_>, base: &str, step: &Step, pack: &DataPack) {
     let names = &pack.names;
+
+    if pack.meta.game == Game::Poe2 {
+        for (field, present) in [
+            ("bandit", step.when.bandit.is_some()),
+            ("library", step.when.library.is_some()),
+        ] {
+            if present {
+                sink.push(
+                    &format!("{base}.when.{field}"),
+                    DiagnosticKind::Parse,
+                    format!("PoE2 가이드에서는 '{field}' 조건을 쓸 수 없습니다"),
+                    Vec::new(),
+                );
+            }
+        }
+    }
 
     if let Some(area) = &step.target_area
         && !names.areas.contains_key(area)
@@ -207,7 +227,7 @@ fn check_step(sink: &mut Sink<'_>, base: &str, step: &Step, pack: &DataPack) {
     }
 }
 
-fn check_page_lengths(guide: &Guide, combos: &[Conditions], out: &mut Vec<Diagnostic>) {
+fn check_page_lengths(guide: &Guide, combos: &[Conditions], game: Game, out: &mut Vec<Diagnostic>) {
     for c in combos {
         let view = visible_steps(guide, c, None);
         let mut next = 0;
@@ -251,7 +271,7 @@ fn check_page_lengths(guide: &Guide, combos: &[Conditions], out: &mut Vec<Diagno
                 DiagnosticKind::PageTooLong,
                 format!(
                     "{act}막 지역 {area}, 시작 단계 {id}: 가이드 {lines}줄 (최대 {MAX_PAGE_GUIDE_LINES}줄); {}",
-                    describe(c)
+                    describe(c, game)
                 ),
                 Vec::new(),
             );
@@ -281,7 +301,22 @@ pub fn check(guide: &Guide, pack: &DataPack) -> Vec<Diagnostic> {
             None
         }
     };
-    let combos = all_combinations();
+    let game = pack.meta.game;
+    let poe1;
+    let poe2;
+    let combos: &[Conditions] = match game {
+        Game::Poe1 => {
+            poe1 = all_combinations();
+            &poe1
+        }
+        Game::Poe2 => {
+            poe2 = [true, false].map(|league_start| Conditions {
+                league_start,
+                ..Conditions::default()
+            });
+            &poe2
+        }
+    };
     let mut acts: HashSet<u8> = HashSet::new();
     // 단계 Id -> (파일 이름, 줄)
     let mut step_ids: HashMap<&str, (String, u32)> = HashMap::new();
@@ -346,7 +381,7 @@ pub fn check(guide: &Guide, pack: &DataPack) -> Vec<Diagnostic> {
             let sbase = format!("section[{s}]");
             let mut empty_in: Vec<&Conditions> = Vec::new();
             let mut seen = vec![false; section.steps.len()];
-            for c in &combos {
+            for c in combos {
                 let mut any = false;
                 for (t, step) in section.steps.iter().enumerate() {
                     if step.when.matches(c) {
@@ -365,7 +400,7 @@ pub fn check(guide: &Guide, pack: &DataPack) -> Vec<Diagnostic> {
                         section.id
                     )
                 } else {
-                    let list: Vec<String> = empty_in.iter().map(|c| describe(c)).collect();
+                    let list: Vec<String> = empty_in.iter().map(|c| describe(c, game)).collect();
                     format!(
                         "구간 '{}'에는 보이는 단계가 없는 조건이 있습니다: {}",
                         section.id,
@@ -429,7 +464,7 @@ pub fn check(guide: &Guide, pack: &DataPack) -> Vec<Diagnostic> {
                     .flat_map(|s| &s.steps)
                     .any(|step| step.when.matches(c))
             })
-            .map(describe)
+            .map(|c| describe(c, game))
             .collect();
         if !empty_in.is_empty() {
             Sink {
@@ -448,7 +483,7 @@ pub fn check(guide: &Guide, pack: &DataPack) -> Vec<Diagnostic> {
         }
     }
 
-    check_page_lengths(guide, &combos, &mut out);
+    check_page_lengths(guide, combos, game, &mut out);
 
     out.sort_by(|a, b| {
         (&a.file, a.line, a.column, a.kind as u8, &a.message).cmp(&(

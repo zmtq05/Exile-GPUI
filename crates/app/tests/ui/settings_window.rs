@@ -14,6 +14,7 @@ use exile_app::{
     },
 };
 use exile_core::{
+    game::Game,
     geometry::PhysicalRect,
     settings::{DEFAULT_SETTINGS_TOML, Hotkey, SettingKey, Settings, Ui},
 };
@@ -45,12 +46,12 @@ struct Opened {
 }
 
 fn open_with(ui: Ui, path: PathBuf, hotkey: Option<Hotkey>) -> Opened {
-    let mut opened = open_on_character(ui, path, hotkey);
-    opened.click("settings-section-화면");
+    let mut opened = open_on_guide(ui, path, hotkey);
+    opened.click("settings-section-일반");
     opened
 }
 
-fn open_on_character(ui: Ui, path: PathBuf, hotkey: Option<Hotkey>) -> Opened {
+fn open_on_guide(ui: Ui, path: PathBuf, hotkey: Option<Hotkey>) -> Opened {
     open_configured(
         UiSettings::new(
             Settings {
@@ -64,7 +65,7 @@ fn open_on_character(ui: Ui, path: PathBuf, hotkey: Option<Hotkey>) -> Opened {
             path,
             |_| Ok(()),
         ),
-        SettingsSection::Character,
+        SettingsSection::Guide,
     )
 }
 
@@ -89,7 +90,7 @@ fn open_configured_with_fonts(
     let model = settings.clone();
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
     let pack = std::sync::Arc::new(
-        exile_core::datapack::DataPack::load(&root.join("datapack-mini")).unwrap(),
+        exile_core::datapack::DataPack::load(&root.join("datapack-mini"), Game::Poe1).unwrap(),
     );
     let guide = exile_core::guide::read_guide_files(&exile_core::guide::guide_files_in(
         &root.join("guide/valid"),
@@ -198,11 +199,11 @@ fn size_change_keeps_resolved_font_and_saves_configured_name() {
 }
 
 #[test]
-fn choosing_display_focuses_font_without_clicking_input() {
+fn choosing_general_focuses_font_without_clicking_input() {
     let dir = tempfile::tempdir().unwrap();
-    let mut opened = open_on_character(ui("Gulim", 14), dir.path().join("settings.toml"), None);
+    let mut opened = open_on_guide(ui("Gulim", 14), dir.path().join("settings.toml"), None);
     assert!(!opened.shows("settings-font-apply"));
-    opened.click("settings-section-화면");
+    opened.click("settings-section-일반");
     opened.cx.simulate_keystrokes("ctrl-a");
     opened.cx.simulate_input("Batang");
     assert_eq!(opened.input_text(), "Batang");
@@ -365,7 +366,7 @@ fn font_filter_matches_a_substring_ignoring_case_and_recovers_from_no_matches() 
 }
 
 #[test]
-fn entering_display_scrolls_the_current_font_into_view() {
+fn entering_general_scrolls_the_current_font_into_view() {
     let dir = tempfile::tempdir().unwrap();
     // The endpoints must be farther apart than one viewport: Nearest can leave the
     // first row partly visible when scrolling to the last row of a short list.
@@ -378,12 +379,12 @@ fn entering_display_scrolls_the_current_font_into_view() {
         dir.path().join("settings.toml"),
         |_| Ok(()),
     );
-    let mut opened = open_configured_with_fonts(settings, SettingsSection::Character, fonts);
+    let mut opened = open_configured_with_fonts(settings, SettingsSection::Guide, fonts);
     opened
         .cx
         .simulate_resize(gpui::size(gpui::px(600.), gpui::px(240.)));
     opened.cx.run_until_parked();
-    opened.click("settings-section-화면");
+    opened.click("settings-section-일반");
     let list = opened.cx.debug_bounds("settings-font-list").unwrap();
     let first = opened.cx.debug_bounds("settings-font-row:Fixture Font 00");
     let last = opened
@@ -398,8 +399,8 @@ fn entering_display_scrolls_the_current_font_into_view() {
     opened.type_name("");
     assert!(opened.shows("settings-font-row:Fixture Font 00"));
     assert!(!opened.shows("settings-font-row:Fixture Font 63"));
-    opened.click("settings-section-캐릭터");
-    opened.click("settings-section-화면");
+    opened.click("settings-section-가이드");
+    opened.click("settings-section-일반");
     assert!(opened.shows("settings-font-row:Fixture Font 63"));
 }
 
@@ -425,6 +426,7 @@ fn guide_fade_seconds_can_only_change_when_auto_hide_is_enabled() {
         ..ui("Gulim", 14)
     };
     let (mut opened, _dir) = open(initial.clone());
+    opened.click("settings-section-가이드");
     opened.click("settings-guide-fade");
     opened.click("settings-guide-fade-minus");
     opened.click("settings-guide-fade-plus");
@@ -597,32 +599,33 @@ fn inactive_window_ignores_the_hotkey_and_the_close_box_closes() {
 }
 
 #[test]
-fn settings_window_is_centered_and_limited_to_the_available_area() {
+fn settings_window_preserves_its_anchor_unless_it_would_cross_the_work_area() {
     let rect = |x, y, width, height| PhysicalRect {
         x,
         y,
         width,
         height,
     };
-    let work = rect(0, 0, 3840, 2112);
-    // On the game client's center.
+    let work = rect(-1600, 24, 1600, 960);
     assert_eq!(
-        settings_rect(Some(rect(0, 0, 3840, 2160)), work),
-        rect(1320, 650, 1200, 860)
+        settings_rect(work, (500, 300), None),
+        rect(-1050, 144, 500, 300)
     );
-    // A small windowed client shrinks the draft size.
+    assert_eq!(settings_rect(work, (1700, 1000), None), work);
+
+    let moved = rect(-700, 500, 380, 250);
     assert_eq!(
-        settings_rect(Some(rect(100, 50, 1024, 768)), work),
-        rect(100, 50, 1024, 768)
-    );
-    // No game: the primary monitor's work area.
-    assert_eq!(
-        settings_rect(None, rect(0, 0, 1920, 1040)),
-        rect(360, 90, 1200, 860)
+        settings_rect(work, (600, 400), Some(moved)),
+        rect(-700, 500, 600, 400)
     );
     assert_eq!(
-        settings_rect(None, rect(0, 0, 1280, 680)),
-        rect(40, 0, 1200, 680)
+        settings_rect(work, (800, 600), Some(moved)),
+        rect(-800, 384, 800, 600)
+    );
+    let offscreen = rect(-1650, 0, 380, 250);
+    assert_eq!(
+        settings_rect(work, (500, 300), Some(offscreen)),
+        rect(-1600, 24, 500, 300)
     );
 }
 
@@ -692,7 +695,7 @@ fn a_family_the_system_knows_under_another_language_name_is_installed() {
 }
 
 fn open_pending(source: &str) -> (Opened, TempDir, PathBuf) {
-    open_pending_on(source, SettingsSection::Character)
+    open_pending_on(source, SettingsSection::General)
 }
 
 fn open_pending_on(source: &str, section: SettingsSection) -> (Opened, TempDir, PathBuf) {
@@ -734,21 +737,23 @@ fn assert_recording_consumes(opened: &mut Opened, stroke: &'static str, is_held:
 }
 
 #[test]
-fn sections_are_character_display_input_advanced() {
+fn settings_sections_have_ordered_labels_and_round_trip_tokens() {
     let (opened, _dir, _) = open_pending(DEFAULT_SETTINGS_TOML);
     let positions = [
-        "settings-section-캐릭터",
-        "settings-section-화면",
-        "settings-section-입력",
-        "settings-section-고급",
+        "settings-section-일반",
+        "settings-section-클라이언트",
+        "settings-section-단축키",
+        "settings-section-화면 감지",
+        "settings-section-가이드",
     ]
     .map(|section| opened.cx.debug_bounds(section).unwrap().top());
     assert!(positions.windows(2).all(|pair| pair[0] < pair[1]));
     for (section, token) in [
-        (SettingsSection::Character, "character"),
-        (SettingsSection::Display, "display"),
-        (SettingsSection::Input, "input"),
-        (SettingsSection::Advanced, "advanced"),
+        (SettingsSection::General, "general"),
+        (SettingsSection::Client, "client"),
+        (SettingsSection::Hotkeys, "hotkeys"),
+        (SettingsSection::ScreenChecks, "screen-checks"),
+        (SettingsSection::Guide, "guide"),
     ] {
         assert_eq!(section.token(), token);
         assert_eq!(SettingsSection::from_token(token), Some(section));
@@ -759,20 +764,20 @@ fn sections_are_character_display_input_advanced() {
 #[test]
 fn clicking_a_key_field_records_next_key_and_shows_apply_band() {
     let (mut opened, _dir, _) = open_pending(DEFAULT_SETTINGS_TOML);
-    opened.click("settings-section-입력");
+    opened.click("settings-section-단축키");
     record(&mut opened, "settings-guide_next", "f6");
     assert!(opened.shows("settings-guide_next-value:F6"));
     assert!(opened.shows("settings-change-count:변경 1개"));
-    opened.click("settings-section-고급");
+    opened.click("settings-section-클라이언트");
     assert!(opened.shows("settings-change-count:변경 1개"));
-    opened.click("settings-section-입력");
+    opened.click("settings-section-단축키");
     assert!(opened.shows("settings-guide_next-value:F6"));
 }
 
 #[test]
 fn escape_cancels_recording_keeps_value() {
     let (mut opened, _dir, _) = open_pending(DEFAULT_SETTINGS_TOML);
-    opened.click("settings-section-입력");
+    opened.click("settings-section-단축키");
     opened.click("settings-guide_next");
     assert!(opened.shows("settings-recording"));
     assert_recording_consumes(&mut opened, "escape", false);
@@ -784,7 +789,7 @@ fn escape_cancels_recording_keeps_value() {
 #[test]
 fn game_passive_tree_records_escape() {
     let (mut opened, _dir, _) = open_pending(DEFAULT_SETTINGS_TOML);
-    opened.click("settings-section-입력");
+    opened.click("settings-section-단축키");
     record(&mut opened, "settings-game_passive_tree", "escape");
     assert!(!opened.shows("settings-recording"));
     assert!(opened.shows("settings-game_passive_tree-value:Esc"));
@@ -793,10 +798,10 @@ fn game_passive_tree_records_escape() {
 #[test]
 fn clicking_outside_cancels_recording() {
     let (mut opened, _dir, _) = open_pending(DEFAULT_SETTINGS_TOML);
-    opened.click("settings-section-입력");
+    opened.click("settings-section-단축키");
     opened.click("settings-guide_next");
     assert!(opened.shows("settings-recording"));
-    opened.click("settings-section-입력");
+    opened.click("settings-section-단축키");
     assert!(!opened.shows("settings-recording"));
     opened.cx.simulate_keystrokes("f6");
     assert!(opened.shows("settings-guide_next-value:F4"));
@@ -806,7 +811,7 @@ fn clicking_outside_cancels_recording() {
 #[test]
 fn recording_suppresses_settings_close_hotkey() {
     let (mut opened, _dir, _) = open_pending("[hotkeys]\ntoggle_settings = \"F10\"\n");
-    opened.click("settings-section-입력");
+    opened.click("settings-section-단축키");
     opened.click("settings-guide_next");
     assert!(opened.shows("settings-recording"));
     assert_recording_consumes(&mut opened, "f10", true);
@@ -823,7 +828,7 @@ fn recording_suppresses_settings_close_hotkey() {
 #[test]
 fn conflict_disables_apply() {
     let (mut opened, _dir, path) = open_pending(DEFAULT_SETTINGS_TOML);
-    opened.click("settings-section-입력");
+    opened.click("settings-section-단축키");
     record(&mut opened, "settings-omni", "q");
     assert!(opened.shows("settings-omni-error:트리 도식의 Q과(와) 같은 키입니다"));
     assert!(opened.shows("settings-apply-disabled"));
@@ -838,7 +843,7 @@ fn conflict_disables_apply() {
 #[test]
 fn clear_sets_optional_hotkey_to_none() {
     let (mut opened, _dir, _) = open_pending("[hotkeys]\nuniversal = \"F8\"\n");
-    opened.click("settings-section-입력");
+    opened.click("settings-section-단축키");
     assert!(opened.shows("settings-universal-value:F8"));
     opened.click("settings-universal-clear");
     assert!(opened.shows("settings-universal-value:(없음)"));
@@ -849,7 +854,7 @@ fn clear_sets_optional_hotkey_to_none() {
 #[test]
 fn timing_steps_by_ten_and_stops_at_range_end() {
     let (mut opened, _dir, _) = open_pending("[timing]\ncopy_wait_ms = 0\n");
-    opened.click("settings-section-입력");
+    opened.click("settings-section-단축키");
     opened.click("settings-omni_long_press_ms-plus");
     assert!(opened.shows("settings-omni_long_press_ms-value:210"));
     assert!(opened.shows("settings-copy_wait_ms-minus-disabled"));
@@ -861,7 +866,7 @@ fn timing_steps_by_ten_and_stops_at_range_end() {
 #[test]
 fn revert_restores_base() {
     let (mut opened, _dir, _) = open_pending(DEFAULT_SETTINGS_TOML);
-    opened.click("settings-section-입력");
+    opened.click("settings-section-단축키");
     record(&mut opened, "settings-omni", "q");
     opened.click("settings-revert");
     assert!(opened.shows("settings-omni-value:CapsLock"));
@@ -873,7 +878,7 @@ fn revert_restores_base() {
 fn apply_writes_only_changed_keys_and_emits_restart() {
     let source = "# 설정 보존\n[timing]\ncopy_wait_ms = 100 # 대기\npaste_delay_ms = 100\n";
     let (mut opened, _dir, path) = open_pending(source);
-    opened.click("settings-section-입력");
+    opened.click("settings-section-단축키");
     opened.click("settings-copy_wait_ms-plus");
     assert!(opened.events.borrow().is_empty());
     assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
@@ -885,14 +890,14 @@ fn apply_writes_only_changed_keys_and_emits_restart() {
     );
     assert_eq!(
         opened.outcomes.borrow().as_slice(),
-        [ApplyResult::RestartStarted(SettingsSection::Input)]
+        [ApplyResult::RestartStarted(SettingsSection::Hotkeys)]
     );
 }
 
 #[test]
 fn apply_failure_shows_error_in_band_and_no_event() {
     let (mut opened, _dir, path) = open_pending(DEFAULT_SETTINGS_TOML);
-    opened.click("settings-section-입력");
+    opened.click("settings-section-단축키");
     opened.click("settings-copy_wait_ms-plus");
     std::fs::write(&path, "[broken").unwrap();
     opened.click("settings-apply");
@@ -927,7 +932,7 @@ fn spawn_failure_rebases_editor_before_correction_and_retry() {
                 Ok(())
             }
         }),
-        SettingsSection::Input,
+        SettingsSection::Hotkeys,
     );
     opened.click("settings-copy_wait_ms-plus");
     opened.click("settings-apply");
@@ -955,7 +960,7 @@ fn spawn_failure_rebases_editor_before_correction_and_retry() {
         opened.outcomes.borrow().as_slice(),
         [
             ApplyResult::RestartFailed,
-            ApplyResult::RestartStarted(SettingsSection::Input)
+            ApplyResult::RestartStarted(SettingsSection::Hotkeys)
         ]
     );
 }
@@ -963,13 +968,12 @@ fn spawn_failure_rebases_editor_before_correction_and_retry() {
 #[test]
 fn closing_discards_pending() {
     let (mut opened, _dir, path) = open_pending(DEFAULT_SETTINGS_TOML);
-    opened.click("settings-section-입력");
+    opened.click("settings-section-단축키");
     record(&mut opened, "settings-guide_next", "f6");
     opened.click("settings-close");
     assert_eq!(opened.events.borrow().as_slice(), [SettingsEvent::Close]);
     opened.cx.update(|window, _| window.remove_window());
-    let mut reopened = reopen_pending(&path, SettingsSection::Character);
-    reopened.click("settings-section-입력");
+    let mut reopened = reopen_pending(&path, SettingsSection::Hotkeys);
     assert!(reopened.shows("settings-guide_next-value:F4"));
     assert!(!reopened.shows("settings-apply-band"));
 }
@@ -978,7 +982,7 @@ fn closing_discards_pending() {
 fn restart_apply_ignores_a_press_before_composition_redraw() {
     use exile_core::settings::SettingKey;
 
-    let (mut opened, _dir, path) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Input);
+    let (mut opened, _dir, path) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Hotkeys);
     opened.click("settings-copy_wait_ms-plus");
     opened.click("settings-copy_wait_ms");
     let input = opened.view.read_with(opened.cx, |view, _| {
@@ -1014,10 +1018,10 @@ fn restart_apply_ignores_a_press_before_composition_redraw() {
 }
 
 #[test]
-fn advanced_path_input_accepts_composition() {
-    let (mut opened, _dir, path) =
-        open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Advanced);
+fn client_path_input_accepts_composition() {
+    let (mut opened, _dir, path) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
     opened.click("settings-lookahead_steps-plus");
+    opened.click("settings-section-클라이언트");
     assert!(!opened.shows("settings-apply-disabled"));
     opened.click("settings-log_file");
     let input = opened.view.read_with(opened.cx, |view, _| {
@@ -1054,9 +1058,9 @@ fn advanced_path_input_accepts_composition() {
     input.update_in(opened.cx, |input, window, cx| {
         input.replace_and_mark_text_in_range(None, "끝", None, window, cx);
     });
-    opened.click("settings-section-입력");
+    opened.click("settings-section-단축키");
     assert!(!opened.shows("settings-apply-disabled"));
-    opened.click("settings-section-고급");
+    opened.click("settings-section-클라이언트");
     input.read_with(opened.cx, |input, _| {
         assert!(!input.is_composing());
         assert_eq!(input.text(), "게임.log끝");
@@ -1065,7 +1069,7 @@ fn advanced_path_input_accepts_composition() {
 
 #[test]
 fn external_empty_executables_prevent_write_and_restart() {
-    let (mut opened, _dir, path) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Input);
+    let (mut opened, _dir, path) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Hotkeys);
     opened.click("settings-copy_wait_ms-plus");
     let external = "[paths]\ngame_exe_names = []\n";
     std::fs::write(&path, external).unwrap();
@@ -1081,7 +1085,7 @@ fn external_empty_executables_prevent_write_and_restart() {
 
 #[test]
 fn recorded_alt_f4_consumes_repeats_until_fresh_press() {
-    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Input);
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Hotkeys);
     opened.click("settings-guide_next");
     assert_recording_consumes(&mut opened, "alt-f4", false);
     assert!(opened.shows("settings-guide_next-value:Alt+F4"));
@@ -1106,7 +1110,7 @@ fn recorded_alt_f4_consumes_repeats_until_fresh_press() {
 fn initial_missing_path_warns_without_an_edit() {
     let (mut opened, _dir, _) = open_pending_on(
         "[paths]\nlog_file = '?:/missing.log'\n",
-        SettingsSection::Advanced,
+        SettingsSection::Client,
     );
     assert!(opened.shows("settings-log_file-warning"));
     assert!(!opened.shows("settings-apply-band"));
@@ -1130,7 +1134,7 @@ fn advance(opened: &mut Opened, ms: u64) {
 
 #[test]
 fn path_probe_waits_for_the_latest_edit_in_each_field() {
-    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Advanced);
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Client);
     edit_path(&mut opened, SettingKey::LogFile, "?:/first.log");
     advance(&mut opened, 100);
     edit_path(&mut opened, SettingKey::GameDir, "?:/game");
@@ -1153,7 +1157,7 @@ fn path_probe_waits_for_the_latest_edit_in_each_field() {
 
 #[test]
 fn clearing_and_reverting_paths_cancel_waiting_probes() {
-    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Advanced);
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Client);
     edit_path(&mut opened, SettingKey::LogFile, "?:/cleared.log");
     edit_path(&mut opened, SettingKey::GameDir, "?:/reverted");
     advance(&mut opened, 299);
@@ -1177,7 +1181,7 @@ fn inactive_window_draw_outside_a_platform_frame_does_not_transfer_focus() {
 
 fn assert_inactive_window_keeps_root_focus(draw_before_platform_frame: bool) {
     use exile_core::settings::SettingKey;
-    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Input);
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Hotkeys);
     let root_focus = opened.cx.update(|window, cx| {
         assert!(!window.is_window_active());
         window.focused(cx).unwrap()
@@ -1247,7 +1251,7 @@ fn assert_inactive_window_keeps_root_focus(draw_before_platform_frame: bool) {
 #[test]
 fn recording_focus_commits_the_departing_input() {
     use exile_core::settings::SettingKey;
-    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Input);
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Hotkeys);
     opened.click("settings-paste_delay_ms");
     let input = opened.view.read_with(opened.cx, |view, _| {
         view.edit_input(SettingKey::PasteDelayMs).unwrap().clone()

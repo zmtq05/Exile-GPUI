@@ -49,7 +49,9 @@ impl Coordinator {
                     || slots_open
                     || popup_open
                     || gem_links_open
+                    || self.overlays.gem_cut.is_some()
                     || self.overlays.item_menu.is_some()
+                    || self.overlays.menu_widget.is_some()
                     // 게임이 배경에서 연결되어 첫 배치도 못 한 가이드를 미리 숨기지 않는다.
                     || (placement.is_none() && !foreground);
                 let (visible, next) = self.app_state.guide_fade.update(
@@ -220,6 +222,19 @@ impl Coordinator {
                     .close(cx);
             }
         }
+        let mut gem_cut_shown = false;
+        if let Some(popup) = &mut self.overlays.gem_cut {
+            let current = self.attached.as_ref().filter(|current| {
+                foreground
+                    && self.foreground_epoch.accepts(popup.generation)
+                    && current.in_foreground()
+            });
+            if let Some(current) = current {
+                gem_cut_shown = popup.place(current.rect, || current.in_foreground());
+            } else if let Some(popup) = self.overlays.gem_cut.take() {
+                popup.close(cx, self.attached.as_ref().and_then(|a| a.hook.as_deref()));
+            }
+        }
         let mut item_menu_shown = false;
         let mut item_menu_waiting = false;
         if let Some(popup) = &mut self.overlays.item_menu {
@@ -242,6 +257,28 @@ impl Coordinator {
                     .take()
                     .expect("열린 아이템 메뉴")
                     .close(cx, self.attached.as_ref().and_then(|a| a.hook.as_deref())),
+            }
+        }
+        let mut menu_widget_shown = false;
+        if let Some(popup) = &mut self.overlays.menu_widget {
+            let placement = self
+                .attached
+                .as_ref()
+                .filter(|current| {
+                    foreground
+                        && self.foreground_epoch.accepts(popup.generation)
+                        && current.in_foreground()
+                })
+                .map_or(ItemMenuPlacement::Close, |current| popup.place(cx, current));
+            match placement {
+                ItemMenuPlacement::Shown => menu_widget_shown = true,
+                ItemMenuPlacement::Close => self
+                    .overlays
+                    .menu_widget
+                    .take()
+                    .expect("열린 ESC 메뉴")
+                    .close(cx, self.attached.as_ref().and_then(|a| a.hook.as_deref())),
+                ItemMenuPlacement::Waiting | ItemMenuPlacement::Unchanged => {}
             }
         }
         let mut tree_shown = false;
@@ -288,7 +325,12 @@ impl Coordinator {
         self.windows.notices.sync(
             cx,
             notice_target,
-            raise_notices || gem_links_shown || item_menu_shown || tree_shown,
+            raise_notices
+                || gem_links_shown
+                || gem_cut_shown
+                || item_menu_shown
+                || menu_widget_shown
+                || tree_shown,
             &self.on_choice,
         );
         (next_fade_check, item_menu_waiting)
@@ -321,6 +363,7 @@ impl Coordinator {
         let mut delay =
             Duration::from_millis(100).min(deadline.saturating_duration_since(Instant::now()));
         if item_menu_waiting
+            || self.overlays.menu_widget.is_some()
             || self
                 .overlays
                 .acquire

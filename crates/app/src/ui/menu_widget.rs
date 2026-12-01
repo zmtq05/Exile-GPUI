@@ -1,0 +1,188 @@
+use std::time::Duration;
+
+use gpui::{Context, EventEmitter, MouseButton, Task, Window, div, prelude::*};
+
+use super::theme::{self, ButtonKind, Theme};
+
+const HOLD_TIME: Duration = Duration::from_millis(250);
+const CELL_WIDTH: u32 = 88;
+const CELL_HEIGHT: u32 = 52;
+
+#[derive(Clone, Copy)]
+pub(crate) enum WidgetCommand {
+    Settings,
+    Guide,
+    Calibrate,
+    Restart,
+    Quit,
+    GuideSelect,
+}
+
+#[derive(Clone, Copy)]
+enum Submenu {
+    Settings,
+    Guide,
+}
+
+pub(crate) struct WidgetEvent(pub(crate) Option<WidgetCommand>);
+
+#[derive(Default)]
+pub(crate) struct MenuWidget {
+    hold: Option<Task<()>>,
+    submenu: Option<Submenu>,
+    finished: bool,
+}
+
+impl MenuWidget {
+    pub(crate) fn physical_size(font_size: u8) -> (u32, u32) {
+        let size = |cell: u32| {
+            ((3 * cell + 4 * theme::GAP as u32) * u32::from(font_size))
+                .div_ceil(theme::FONT_SIZE as u32)
+        };
+        (size(CELL_WIDTH), size(CELL_HEIGHT))
+    }
+
+    pub(crate) fn selecting_submenu(&self) -> bool {
+        self.submenu.is_some()
+    }
+
+    fn begin_hold(&mut self, submenu: Submenu, cx: &mut Context<Self>) {
+        if self.finished || self.hold.is_some() {
+            return;
+        }
+        let timer = cx.background_executor().timer(HOLD_TIME);
+        self.hold = Some(cx.spawn(async move |this, cx| {
+            timer.await;
+            let _ = this.update(cx, |view, cx| {
+                view.submenu = Some(submenu);
+                cx.notify();
+            });
+        }));
+    }
+
+    fn finish(&mut self, command: Option<WidgetCommand>, cx: &mut Context<Self>) {
+        if !self.finished {
+            self.finished = true;
+            self.hold = None;
+            cx.emit(WidgetEvent(command));
+        }
+    }
+
+    fn release(&mut self, cx: &mut Context<Self>) {
+        self.hold = None;
+        if self.selecting_submenu() {
+            self.finish(None, cx);
+        }
+    }
+}
+
+impl EventEmitter<WidgetEvent> for MenuWidget {}
+
+impl Render for MenuWidget {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        use WidgetCommand as Command;
+        let theme = cx.global::<Theme>();
+        let scale = window.scale_factor();
+        let gap = theme.px(theme::GAP, scale);
+        // 원본의 4·5·6번 칸과, 누른 칸 위·아래에서 뗄 때 고르는 보조 칸.
+        let cells: [Option<(&str, Option<Command>)>; 9] = match self.submenu {
+            None => [
+                None,
+                None,
+                None,
+                Some(("가이드", Some(Command::Guide))),
+                Some(("설정", Some(Command::Settings))),
+                Some(("화면 보정", Some(Command::Calibrate))),
+                None,
+                None,
+                None,
+            ],
+            Some(Submenu::Settings) => [
+                None,
+                Some(("재시작", Some(Command::Restart))),
+                None,
+                None,
+                Some(("설정", None)),
+                None,
+                None,
+                Some(("종료", Some(Command::Quit))),
+                None,
+            ],
+            Some(Submenu::Guide) => [
+                Some(("가이드 선택", Some(Command::GuideSelect))),
+                None,
+                None,
+                Some(("가이드", None)),
+                None,
+                None,
+                None,
+                None,
+                None,
+            ],
+        };
+        let rows = cells.as_chunks::<3>().0.iter().map(|row| {
+            div()
+                .flex()
+                .flex_1()
+                .min_h_0()
+                .gap(gap)
+                .children(row.iter().map(|cell| {
+                    let slot = div().flex_1().min_w_0();
+                    let Some((label, command)) = *cell else {
+                        return slot;
+                    };
+                    let button = theme::button(label, ButtonKind::Normal, theme, scale)
+                        .size_full()
+                        .px(theme.px(4., scale))
+                        .bg(theme::BACKGROUND)
+                        .id(label);
+                    slot.child(match command {
+                        Some(command) if self.selecting_submenu() => button.on_mouse_up(
+                            MouseButton::Left,
+                            cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.finish(Some(command), cx);
+                            }),
+                        ),
+                        Some(command) => {
+                            let submenu = match command {
+                                Command::Settings => Some(Submenu::Settings),
+                                Command::Guide => Some(Submenu::Guide),
+                                _ => None,
+                            };
+                            button
+                                .when_some(submenu, |button, submenu| {
+                                    button.on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(move |this, _, _, cx| {
+                                            this.begin_hold(submenu, cx);
+                                        }),
+                                    )
+                                })
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if !this.selecting_submenu() {
+                                        this.finish(Some(command), cx);
+                                    }
+                                }))
+                        }
+                        None => button,
+                    })
+                }))
+        });
+        theme::panel_frame(theme, scale)
+            .size_full()
+            .gap(gap)
+            .p(gap)
+            .border_0()
+            .bg(gpui::transparent_black())
+            .children(rows)
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.release(cx)),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.release(cx)),
+            )
+    }
+}

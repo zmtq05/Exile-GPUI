@@ -34,7 +34,9 @@ const XML: &str = r#"<PathOfBuilding>
 
 fn fixture(loaded: BTreeMap<u8, Loaded<SlotState>>) -> (Session, Arc<DataPack>) {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
-    let pack = Arc::new(DataPack::load(&root.join("datapack-mini")).unwrap());
+    let pack = Arc::new(
+        DataPack::load(&root.join("datapack-mini"), exile_core::game::Game::Poe1).unwrap(),
+    );
     let guide = read_guide_files(&guide_files_in(&root.join("guide/valid"))).unwrap();
     let bank = SlotBank::new(loaded, 1, &pack, &guide).unwrap();
     (

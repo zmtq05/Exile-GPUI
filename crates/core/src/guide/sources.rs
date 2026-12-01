@@ -1,6 +1,7 @@
 //! 설정 폴더가 없으면 막마다 사용자 사본을 먼저 찾고 데이터 팩으로 대체한다.
 
 use std::{
+    collections::BTreeMap,
     fmt::Write as _,
     fs,
     io::{self, Read, Write},
@@ -9,8 +10,10 @@ use std::{
 
 use sha2::{Digest, Sha256};
 
+use super::view::{act_files_in, act_number};
 use super::{Guide, check, read_guide_files};
 use crate::datapack::DataPack;
+use crate::game::Game;
 use crate::state::{
     guide_copies::{GuideCopies, GuideCopy},
     store::update_atomic,
@@ -56,11 +59,27 @@ pub fn resolve_file(name: &str, dirs: &SourceDirs<'_>) -> Option<ResolvedFile> {
     })
 }
 
-/// 1막부터 10막까지 있는 파일만 막 순서로 찾는다. 결과를 캐시하지 않는다.
+/// 설정 폴더 또는 팩과 사용자 사본의 막 파일을 번호 순으로 찾는다.
 pub fn resolve_all(dirs: &SourceDirs<'_>) -> Vec<ResolvedFile> {
-    (1..=10)
-        .filter_map(|act| resolve_file(&format!("act-{act}.toml"), dirs))
+    let files = |dir: &Path, origin| {
+        act_files_in(dir).into_iter().map(move |(act, path)| {
+            let name = format!("act-{act}.toml");
+            (act, ResolvedFile { name, path, origin })
+        })
+    };
+    if let Some(dir) = dirs.guide_dir {
+        return files(dir, Origin::GuideDir).map(|(_, file)| file).collect();
+    }
+    files(&dirs.pack_dir.join("guide"), Origin::Pack)
+        .chain(files(dirs.user_dir, Origin::UserCopy))
+        .collect::<BTreeMap<_, _>>()
+        .into_values()
         .collect()
+}
+
+/// 파일이 있는 막의 번호를 오름차순으로 찾는다.
+pub fn guide_acts_in(dir: &Path) -> impl Iterator<Item = u8> {
+    act_files_in(dir).into_iter().map(|(act, _)| act)
 }
 
 /// 아직 없는 폴더도 감시 대상에 포함한다.
@@ -77,7 +96,7 @@ pub fn load_guide(
     pack: &DataPack,
 ) -> Result<(Guide, Vec<Diagnostic>), Vec<Diagnostic>> {
     let files = resolve_all(dirs);
-    if files.is_empty() {
+    if files.is_empty() && pack.meta.game == Game::Poe1 {
         let source_dir = dirs
             .guide_dir
             .map(Path::to_path_buf)
@@ -220,17 +239,20 @@ pub struct StaleCopy {
 
 /// 사용자 수정 내용이 아니라 팩 원본의 변경만 막 번호 순서로 찾는다.
 pub fn stale_copies(copies: &GuideCopies, user_dir: &Path, pack_dir: &Path) -> Vec<StaleCopy> {
-    (1..=10)
-        .filter_map(|act| {
-            let name = format!("act-{act}.toml");
-            let copy = copies.files.get(&name)?;
-            if !user_dir.join(&name).is_file() {
+    let mut stale: Vec<_> = copies
+        .files
+        .iter()
+        .filter_map(|(name, copy)| {
+            let act = act_number(name)?;
+            if !user_dir.join(name).is_file() {
                 return None;
             }
             let pack_hash = file_hash(&pack_dir.join("guide").join(name)).ok()?;
             (pack_hash != copy.base_hash).then_some(StaleCopy { act, pack_hash })
         })
-        .collect()
+        .collect();
+    stale.sort_unstable_by_key(|copy| copy.act);
+    stale
 }
 
 /// 사용자 사본과 패치 기록을 유지하고 원본 해시만 지금 팩에 맞춘다.

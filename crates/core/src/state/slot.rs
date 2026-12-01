@@ -156,9 +156,11 @@ impl Serialize for GemChoice {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut choice = serializer.serialize_struct("GemChoice", 1)?;
         match self {
-            Self::Act(act) if (1..=10).contains(act) => choice.serialize_field("act", act)?,
+            Self::Act(act) if *act > 0 => choice.serialize_field("act", act)?,
             Self::Act(_) => {
-                return Err(serde::ser::Error::custom("젬 선택 막은 1~10이어야 합니다"));
+                return Err(serde::ser::Error::custom(
+                    "젬 선택 막은 1 이상이어야 합니다",
+                ));
             }
             Self::Skip => choice.serialize_field("skip", &true)?,
         }
@@ -181,7 +183,7 @@ impl<'de> Deserialize<'de> for GemChoice {
             type Value = GemChoice;
 
             fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-                formatter.write_str("exactly one of {\"act\":1..10} or {\"skip\":true}")
+                formatter.write_str("exactly one of {\"act\":1..=255} or {\"skip\":true}")
             }
 
             fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
@@ -195,8 +197,8 @@ impl<'de> Deserialize<'de> for GemChoice {
                     choice = Some(match field {
                         Field::Act => {
                             let act = map.next_value::<u8>()?;
-                            if !(1..=10).contains(&act) {
-                                return Err(de::Error::custom("젬 선택 막은 1~10이어야 합니다"));
+                            if act == 0 {
+                                return Err(de::Error::custom("젬 선택 막은 1 이상이어야 합니다"));
                             }
                             GemChoice::Act(act)
                         }

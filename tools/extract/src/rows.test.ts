@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { toRowObjects, missingKoreanChecks } from "./rows.ts";
+import { KOREAN_CHECKS } from "./config.ts";
 
 test("rows carry _index, refs, nulls, bigints", () => {
   // 형식 이름은 고정 스키마의 것이다(`foreignrow`, `u32` 등). 배열은 `array` 플래그로 나타난다.
@@ -17,5 +18,5 @@ test("rows carry _index, refs, nulls, bigints", () => {
 
 test("missing Korean check values are reported", () => {
   const ko = { BaseItemTypes: [{ Name: "화염구" }], ClientStrings: [{ Text: "아이템 종류" }], WorldAreas: [{ Name: "Lioneye's Watch" }] };
-  assert.deepEqual(missingKoreanChecks(ko), ["라이온아이 초소"]);
+  assert.deepEqual(missingKoreanChecks(ko, KOREAN_CHECKS.poe1), ["라이온아이 초소"]);
 });

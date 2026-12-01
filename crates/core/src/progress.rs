@@ -1,8 +1,8 @@
 //! 가이드 진행 위치와 지역 이벤트 처리.
 //!
 //! 진행 단위는 페이지(`guide::page`)다. 저장 위치는 페이지 첫 단계 Id이며, 페이지 중간 Id가
-//! 들어와도 그 페이지로 본다. 모든 함수는 비어 있지 않은 `view`를 전제로 한다. 빈 목록은
-//! 가이드 검사에서 거부하고 호출자가 막아야 한다. 조건이나 가이드가 바뀌면 이동 전에
+//! 들어와도 그 페이지로 본다. 가이드 없이 시작할 수 있지만, 이동·재배치는 비어 있지 않은
+//! `view`가 필요하므로 호출자가 빈 목록을 막아야 한다. 조건이나 가이드가 바뀌면 이동 전에
 //! `relocate`를 호출해 저장된 단계 Id를 현재 목록에 맞춘다.
 
 use std::collections::BTreeMap;
@@ -81,25 +81,38 @@ impl StepPos {
 }
 
 impl Progress {
-    /// 첫 보이는 단계에서 시작한다. `view`는 비어 있지 않아야 한다.
+    /// 첫 보이는 단계에서 시작한다. 가이드가 없으면 위치가 없다.
     pub fn start(view: &[VisibleStep<'_>]) -> Progress {
+        let first = view.first().map_or_else(
+            || StepPos {
+                step: StepId(String::new()),
+                act: 0,
+            },
+            StepPos::from_visible,
+        );
         Self {
-            max: StepPos::from_visible(&view[0]),
-            display: StepPos::from_visible(&view[0]),
+            max: first.clone(),
+            display: first,
             last_area: None,
             last_manual_at: None,
         }
     }
 
-    /// 없어진 Id를 해당 막의 첫 단계로 옮긴다. `view`는 비어 있지 않아야 한다.
+    /// 아직 없는 위치나 없어진 Id를 해당 막의 첫 단계로 옮긴다.
     pub fn relocate(&mut self, view: &[VisibleStep<'_>]) -> ProgressChange {
+        let had_position = self.has_position();
         let max_changed = self.max.relocate(view);
         let display_changed = self.display.relocate(view);
         ProgressChange {
             max_changed,
             display_changed,
-            notice: (max_changed || display_changed).then_some(ProgressNotice::Relocated),
+            notice: (had_position && (max_changed || display_changed))
+                .then_some(ProgressNotice::Relocated),
         }
+    }
+
+    pub fn has_position(&self) -> bool {
+        !self.display.step.0.is_empty()
     }
 
     /// 지역 진입을 처리한다. `view`는 비어 있지 않아야 한다.

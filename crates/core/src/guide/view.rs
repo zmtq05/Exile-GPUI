@@ -26,10 +26,10 @@ impl Guide {
     }
 }
 
-/// `act-N.toml`의 `N`. 숫자만 있어야 한다.
-fn act_number(name: &str) -> Option<u32> {
+/// 가이드 사본과 팩 원본이 공유하는 `act-N.toml` 파일명의 양수 막 번호.
+pub fn act_number(name: &str) -> Option<u8> {
     let n = name.strip_prefix("act-")?.strip_suffix(".toml")?;
-    if n.is_empty() || !n.bytes().all(|b| b.is_ascii_digit()) {
+    if n.starts_with('0') || !n.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
     n.parse().ok()
@@ -37,19 +37,26 @@ fn act_number(name: &str) -> Option<u32> {
 
 /// 폴더 안의 `act-N.toml` 파일을 `N` 오름차순으로 돌려준다. 폴더가 없으면 빈 목록.
 pub fn guide_files_in(dir: &Path) -> Vec<PathBuf> {
+    act_files_in(dir)
+        .into_iter()
+        .map(|(_, path)| path)
+        .collect()
+}
+
+pub(crate) fn act_files_in(dir: &Path) -> Vec<(u8, PathBuf)> {
     let Ok(entries) = fs::read_dir(dir) else {
         return Vec::new();
     };
-    let mut found: Vec<(u32, PathBuf)> = entries
+    let mut found: Vec<_> = entries
         .filter_map(Result::ok)
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
-        .filter_map(|e| {
-            let n = act_number(e.file_name().to_str()?)?;
-            Some((n, e.path()))
+        .filter_map(|entry| {
+            let act = act_number(entry.file_name().to_str()?)?;
+            let path = entry.path();
+            path.is_file().then_some((act, path))
         })
         .collect();
-    found.sort();
-    found.into_iter().map(|(_, p)| p).collect()
+    found.sort_unstable_by_key(|(act, _)| *act);
+    found
 }
 
 /// 파일마다 읽고, 진단은 모두 모은다. 읽기 실패는 그 파일의 `Parse` 진단(줄 1)이다.
@@ -118,7 +125,7 @@ impl<'a> VisibleStep<'a> {
     }
 }
 
-/// 파일·구간·단계 순서. PoB가 없으면 `when`의 기존 16조건만 적용한다.
+/// 파일·구간·단계 순서. 획득 계획이 없으면 `when` 조건만 적용한다.
 pub fn visible_steps<'a>(
     guide: &'a Guide,
     c: &Conditions,

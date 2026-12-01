@@ -1,6 +1,8 @@
 pub mod acquire;
 pub mod datapack;
 pub mod detect;
+pub mod game;
+pub mod gem_cut;
 pub mod gem_links;
 pub mod geometry;
 pub mod guide;

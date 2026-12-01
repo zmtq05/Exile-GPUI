@@ -309,6 +309,27 @@ fn horizontal_scroll_keeps_ime_bounds_and_mouse_indices_aligned() {
 }
 
 #[test]
+fn losing_focus_shows_the_start_of_a_long_value() {
+    let (input, cx) = open(&"w".repeat(64));
+    let viewport = narrow_viewport(cx);
+    let first_glyph = |cx: &mut VisualTestContext| {
+        input.update_in(cx, |input, window, cx| {
+            input.bounds_for_range(0..1, viewport, window, cx).unwrap()
+        })
+    };
+    assert_eq!(first_glyph(cx).size.width, px(0.));
+
+    cx.update(|window, cx| window.blur(cx));
+    cx.run_until_parked();
+    let first = first_glyph(cx);
+    assert_eq!(first.left(), viewport.left());
+    assert!(first.size.width > px(0.));
+    let click = point(first.left() + first.size.width / 4., first.center().y);
+    cx.simulate_click(click, Default::default());
+    assert_eq!(input.read_with(cx, |input, _| input.selection()), 0..0);
+}
+
+#[test]
 fn drag_selects_outside_the_input_and_stops_when_the_button_is_up() {
     let (input, cx) = open("abcdef");
     let viewport = narrow_viewport(cx);

@@ -24,10 +24,11 @@ pub enum LinksError {
 }
 
 /// 선택한 스킬 세트에서 대상 젬이 든 활성 묶음을 문서 순서대로 돌려준다.
+/// 미가공 젬(`None`)은 강조 없이 비어 있지 않은 모든 활성 묶음을 보여 준다.
 pub fn links_for(
     pob: &Pob,
     skill_set_selection: &[bool],
-    gem: &GemId,
+    gem: Option<&GemId>,
 ) -> Result<Vec<LinkGroup>, LinksError> {
     let expected = pob.skill_sets.len();
     let actual = skill_set_selection.len();
@@ -46,7 +47,10 @@ pub fn links_for(
         }
         for group in set.groups.iter().filter(|group| group.enabled) {
             let enabled = group.gems.iter().filter(|entry| entry.enabled);
-            if !enabled.clone().any(|entry| entry.gem.as_ref() == Some(gem)) {
+            if !enabled
+                .clone()
+                .any(|entry| gem.is_none_or(|gem| entry.gem.as_ref() == Some(gem)))
+            {
                 continue;
             }
             let ids = enabled
@@ -61,7 +65,7 @@ pub fn links_for(
                         .map(|entry| LinkGem {
                             gem: entry.gem.clone(),
                             name_spec: entry.name_spec.clone(),
-                            target: entry.gem.as_ref() == Some(gem),
+                            target: gem.is_some() && entry.gem.as_ref() == gem,
                         })
                         .collect(),
                 });

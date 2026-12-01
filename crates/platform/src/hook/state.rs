@@ -28,6 +28,7 @@ pub(super) struct State {
     pub(super) win_event: HWINEVENTHOOK,
     pub(super) watchdog_timer: usize,
     pub(super) deadline_timer: usize,
+    pub(super) pending_escape_taps: u32,
     pub(super) controls: Arc<Controls>,
     pub(super) seen_wheel_epoch: u32,
     pub(super) mouse_hook: Option<HHOOK>,
@@ -45,6 +46,11 @@ impl State {
     pub(super) fn emit(&mut self, event: HookEvent) {
         self.foreground_retry
             .emit(&self.tx, event, &self.stats, self.game_foreground);
+    }
+
+    pub(super) fn cancel_escape(&mut self) {
+        self.dispatcher.cancel_escape();
+        self.pending_escape_taps = 0;
     }
 
     /// 키와 타이머는 현재 모드만 아니라 마지막으로 관측한 뒤의 휠 진입도 반영한다.

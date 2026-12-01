@@ -10,6 +10,18 @@ use exile_core::settings::Modifiers;
 
 use super::wheel::MouseEvent;
 
+pub(super) const ESC_SCAN: u16 = 0x01;
+const ESC_HOLD_MS: u32 = 250;
+
+pub(super) enum EscapeEffect {
+    None,
+    Started,
+    Replay,
+    SkipModifiedReplay,
+    Open,
+    Dismiss,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HookEvent {
     /// 키의 Win32 타임스탬프, 또는 훅이 길게 누름을 판정한 시각.
@@ -24,6 +36,17 @@ pub enum HookEvent {
     /// 관찰한 입력은 게임으로 통과시키며, ID는 입력 당시 보이던 메뉴의 것이다.
     DismissItemMenu {
         id: u64,
+    },
+    EscapeLongPress,
+    DismissEscapeMenu {
+        id: u64,
+    },
+    GemCutEscape {
+        id: u64,
+    },
+    GemCutAlt {
+        id: u64,
+        held: bool,
     },
     Foreground(bool),
     Record(InputRecord),
@@ -191,9 +214,15 @@ fn bit_slot(bit: u8) -> usize {
     bit.trailing_zeros() as usize
 }
 
+struct EscapeHold {
+    deadline: u32,
+    modified: bool,
+}
+
 pub struct Dispatcher {
     tables: [Bindings; 3],
     acquire_digits: (u8, u64),
+    escape_hold: Option<EscapeHold>,
     /// omni는 표의 종류와 무관하게 하나를 미리 만든다.
     omni_machine: KeyMachine,
     /// 그 외 짧게/길게 바인딩된 `ActionKey`마다 하나. 만든 뒤에는 늘리지 않는다.
@@ -229,6 +258,7 @@ impl Dispatcher {
         Dispatcher {
             tables,
             acquire_digits: (0, 0),
+            escape_hold: None,
             omni_machine: KeyMachine::new(ActionKey::Omni, omni_long_press_ms),
             machines,
             sides: [0; 4],
@@ -313,6 +343,75 @@ impl Dispatcher {
         })
     }
 
+    pub(super) fn owns_escape(&self) -> bool {
+        self.blocked[usize::from(ESC_SCAN)]
+    }
+
+    pub(super) fn widget_escape(
+        &mut self,
+        ev: KeyEvent,
+        game: bool,
+        default_without_item_menu: bool,
+        widget_open: bool,
+    ) -> Option<(Verdict, EscapeEffect)> {
+        let slot = usize::from(ESC_SCAN);
+        let can_open = game && default_without_item_menu && !widget_open;
+        let effect = if !ev.pressed {
+            let hold = self.escape_hold.take()?;
+            self.blocked[slot] = false;
+            if !can_open {
+                EscapeEffect::None
+            } else if (ev.time.wrapping_sub(hold.deadline) as i32) < 0 {
+                if hold.modified {
+                    EscapeEffect::SkipModifiedReplay
+                } else {
+                    EscapeEffect::Replay
+                }
+            } else {
+                // Windows 타이머보다 뗌이 먼저 배달되어도 입력 시각을 기준으로 판정한다.
+                EscapeEffect::Open
+            }
+        } else {
+            if !game
+                || (!widget_open && !can_open)
+                || self.modifier_bits() != 0
+                || self.passed[slot]
+                || self.blocked[slot]
+                || self.latched[slot].is_some()
+            {
+                return None;
+            }
+            self.blocked[slot] = true;
+            if widget_open {
+                EscapeEffect::Dismiss
+            } else {
+                self.escape_hold = Some(EscapeHold {
+                    deadline: ev.time.wrapping_add(ESC_HOLD_MS),
+                    modified: false,
+                });
+                EscapeEffect::Started
+            }
+        };
+        Self::verdict(ev, true, None).map(|verdict| (verdict, effect))
+    }
+
+    pub(super) fn cancel_escape(&mut self) {
+        self.escape_hold = None;
+    }
+
+    pub(super) fn expire_escape(&mut self, now: u32) -> bool {
+        if self
+            .escape_hold
+            .as_ref()
+            .is_some_and(|hold| now.wrapping_sub(hold.deadline) as i32 >= 0)
+        {
+            self.cancel_escape();
+            true
+        } else {
+            false
+        }
+    }
+
     /// 이미 판정한 반복과 뗌은 첫 누름과 같은 경로를 따른다.
     pub(super) fn pass_menu_escape(&mut self, ev: KeyEvent) -> Option<Verdict> {
         let slot = ev.index as usize;
@@ -352,6 +451,9 @@ impl Dispatcher {
             let sides = &mut self.sides[bit_slot(m.bit)];
             if ev.pressed {
                 *sides |= m.side;
+                if let Some(hold) = &mut self.escape_hold {
+                    hold.modified = true;
+                }
             } else {
                 *sides &= !m.side;
             }
@@ -469,6 +571,7 @@ impl Dispatcher {
             .iter()
             .filter_map(|(_, m)| m.deadline())
             .chain(self.omni_machine.deadline())
+            .chain(self.escape_hold.as_ref().map(|hold| hold.deadline))
             .min_by_key(|d| d.wrapping_sub(now) as i32)
     }
 
@@ -495,6 +598,7 @@ impl Dispatcher {
     /// even outside the game and remain held across foreground transitions.
     pub fn reset(&mut self) {
         self.cancel_omni();
+        self.cancel_escape();
         for (_, m) in &mut self.machines {
             m.reset();
         }

@@ -16,6 +16,14 @@ pub enum GemColor {
     White,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GemKind {
+    Skill,
+    Support,
+    Spirit,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GemEntry {
@@ -24,4 +32,6 @@ pub struct GemEntry {
     pub required_level: u32,
     #[serde(default)]
     pub color: GemColor,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<GemKind>,
 }

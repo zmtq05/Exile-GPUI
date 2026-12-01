@@ -14,7 +14,7 @@ use std::{
 use anyhow::Result;
 use exile_core::{
     geometry::PhysicalRect, input::build_tables, paths, search_strings::SearchStrings,
-    settings::Settings,
+    settings::Settings, state::store::save_atomic_bytes,
 };
 use exile_platform::{
     Hwnd, elevation,
@@ -113,6 +113,7 @@ struct Coordinator {
     shown: [bool; 6],
     settings_door: SettingsDoor<OpenSettings>,
     paused: bool,
+    game_restart_failed: bool,
     next_search: Instant,
     next_check: Instant,
     next_stats: Instant,
@@ -229,7 +230,7 @@ pub(super) fn start(
     let observer_queue = queue.clone();
     let tracker = Rc::new(RefCell::new(SaveTracker::default()));
     let observer_tracker = tracker.clone();
-    let observer_home = dirs.home.clone();
+    let observer_home = dirs.game_home.clone();
     let observer_worker = Rc::downgrade(&worker);
     let observer_epoch = foreground_epoch.clone();
     let mut observed_view = model.read(cx).session.view_generation();
@@ -361,6 +362,7 @@ pub(super) fn start(
     });
     let now = Instant::now();
     let app_file = dirs.state.join("app.json");
+    let game = app_state.game;
     let build_coordinator = move |hwnds: [Hwnd; 5]| Coordinator {
         _subscriptions: subscriptions,
         dirs,
@@ -411,13 +413,15 @@ pub(super) fn start(
         overlays: TransientOverlays {
             acquire: None,
             gem_links: None,
+            gem_cut: None,
             item_menu: None,
+            menu_widget: None,
             tree,
         },
         detection_ticket: None,
         ready_menu: None,
         placement_save: None,
-        menu_state: MenuState::default(),
+        menu_state: MenuState::new(game),
         paste_state: PasteState::default(),
         attached: None,
         capture_rx: None,
@@ -426,6 +430,7 @@ pub(super) fn start(
         shown: [false; 6],
         settings_door: SettingsDoor::default(),
         paused: false,
+        game_restart_failed: false,
         next_search: now,
         next_check: now,
         next_stats: now,
@@ -473,7 +478,8 @@ impl Coordinator {
         }
         log::info!("startup ready; waiting for game");
         if let Some(section) = restart_section {
-            self.open_settings(cx, section, None);
+            let game = game::find_game(&self.settings.paths.game_exe_names).map(|game| game.hwnd);
+            self.open_settings(cx, section, game);
         }
         self.tray.sync(self.app_state.debug_open, self.paused);
         loop {
@@ -576,57 +582,64 @@ impl Coordinator {
             return false;
         }
         for command in commands {
-            match command {
-                TrayCommand::OpenSettings => {
-                    let game = self.attached.as_ref().map(|current| current.game.hwnd);
-                    self.open_settings(cx, SettingsSection::Character, game);
-                }
-                TrayCommand::OpenSettingsFolder => {
-                    if let Err(error) = open_folder(&self.dirs.home) {
-                        self.windows.notices.push(UiNotice::new(
-                            "open-folder",
-                            error,
-                            NoticeLevel::Error,
-                        ));
-                    }
-                }
-                TrayCommand::Calibrate => {
-                    if self.attached.is_none() {
-                        self.windows.notices.push(calibration_notice(
-                            "게임에 연결된 뒤 보정할 수 있습니다",
-                            NoticeLevel::Error,
-                        ));
-                    } else if !self.slots.borrow().is_open() {
-                        self.app_state.tray_calibration = true;
-                    }
-                }
-                TrayCommand::ToggleDebug => {
-                    let hook = self
-                        .attached
-                        .as_ref()
-                        .and_then(|current| current.hook.as_deref());
-                    let on = self
-                        .app_state
-                        .toggle_debug(hook.map(|hook| hook as &dyn DebugRecording));
-                    log::info!("debug visible={on}");
-                }
-                TrayCommand::ToggleLogPause => {
-                    self.paused = !self.paused;
-                    if let Some(current) = &self.attached
-                        && let Some(log) = &current.log
-                    {
-                        log.set_paused(self.paused);
-                    }
-                    self.model.update(cx, |model, cx| {
-                        model.debug.log_paused = self.paused;
-                        cx.notify();
-                    });
-                    log::info!("log paused={}", self.paused);
-                }
-                TrayCommand::Quit => return true,
+            if self.handle_tray_command(cx, command) {
+                return true;
             }
         }
         self.tray.sync(self.app_state.debug_open, self.paused);
+        false
+    }
+
+    fn handle_tray_command(&mut self, cx: &mut AsyncApp, command: TrayCommand) -> bool {
+        match command {
+            TrayCommand::OpenSettings => {
+                let game = self.attached.as_ref().map(|current| current.game.hwnd);
+                self.open_settings(cx, self.settings_door.last_section(), game);
+            }
+            TrayCommand::OpenSettingsFolder => {
+                if let Err(error) = open_folder(&self.dirs.home) {
+                    self.windows.notices.push(UiNotice::new(
+                        "open-folder",
+                        error,
+                        NoticeLevel::Error,
+                    ));
+                }
+            }
+            TrayCommand::Calibrate => {
+                if self.attached.is_none() {
+                    self.windows.notices.push(calibration_notice(
+                        "게임에 연결된 뒤 보정할 수 있습니다",
+                        NoticeLevel::Error,
+                    ));
+                } else if !self.slots.borrow().is_open() {
+                    self.app_state.tray_calibration = true;
+                }
+            }
+            TrayCommand::ToggleDebug => {
+                let hook = self
+                    .attached
+                    .as_ref()
+                    .and_then(|current| current.hook.as_deref());
+                let on = self
+                    .app_state
+                    .toggle_debug(hook.map(|hook| hook as &dyn DebugRecording));
+                log::info!("debug visible={on}");
+            }
+            TrayCommand::ToggleLogPause => {
+                self.paused = !self.paused;
+                if let Some(current) = &self.attached
+                    && let Some(log) = &current.log
+                {
+                    log.set_paused(self.paused);
+                }
+                self.model.update(cx, |model, cx| {
+                    model.debug.log_paused = self.paused;
+                    cx.notify();
+                });
+                log::info!("log paused={}", self.paused);
+            }
+            TrayCommand::Quit => return true,
+        }
         false
     }
 
@@ -772,6 +785,36 @@ impl Coordinator {
         game: Game,
         rect: PhysicalRect,
     ) {
+        if let Some(detected) = game.install_game_guess() {
+            let switching = detected != self.app_state.game;
+            if switching && self.game_restart_failed {
+                return;
+            }
+            let path = AppDirs::last_game_path(&self.dirs.home);
+            if let Err(error) = save_atomic_bytes(&path, detected.token().as_bytes()) {
+                log::warn!("마지막으로 감지한 게임을 저장하지 못했습니다: {error}");
+            }
+            if switching {
+                log::info!(
+                    "연결한 게임이 {}에서 {}로 바뀌어 다시 시작합니다",
+                    self.app_state.game.label(),
+                    detected.label()
+                );
+                match restart::spawn_without_settings() {
+                    Ok(()) => self.ready_menu = Some(MenuInput::RestartStarted),
+                    Err(error) => {
+                        self.game_restart_failed = true;
+                        log::error!("게임 전환을 위해 다시 시작하지 못했습니다: {error}");
+                        self.windows.notices.push(UiNotice::new(
+                            "restart",
+                            format!("다시 시작하지 못했습니다: {error}"),
+                            NoticeLevel::Error,
+                        ));
+                    }
+                }
+                return;
+            }
+        }
         let scale = game::dpi_scale(game.hwnd);
         if !elevation::self_elevated() {
             match elevation::is_elevated(game.pid) {
@@ -839,7 +882,20 @@ impl Coordinator {
                 NoticeLevel::Error,
             )),
         }
-        let log_path = paths::log_file(&self.settings.paths, &current.game.exe_path);
+        let active_game = self.app_state.game;
+        let log_path = paths::log_file(
+            &self.settings.paths,
+            &current.game.exe_path,
+            active_game,
+            |key, path, found| {
+                log::warn!(
+                    "[paths] {key}를 무시합니다: {} (현재: {}, 경로: {})",
+                    path.display(),
+                    active_game.label(),
+                    found.label(),
+                );
+            },
+        );
         let (tx, rx) = async_channel::bounded(1024);
         match LogReader::spawn(log_path.clone(), tx) {
             Ok(reader) => {
@@ -905,7 +961,9 @@ impl Coordinator {
                 TransientOverlays {
                     acquire,
                     gem_links,
+                    gem_cut,
                     item_menu,
+                    menu_widget,
                     mut tree,
                 },
             mut settings_door,
@@ -936,8 +994,11 @@ impl Coordinator {
         let _keep = (_subscriptions, tray);
         let model = &settings_wiring.model;
         let slots = &settings_wiring.slots;
-        let home = &dirs.home;
+        let home = &dirs.game_home;
         if let Some(popup) = item_menu {
+            popup.close(cx, attached.as_ref().and_then(|a| a.hook.as_deref()));
+        }
+        if let Some(popup) = menu_widget {
             popup.close(cx, attached.as_ref().and_then(|a| a.hook.as_deref()));
         }
         // 저장이 지연돼도 첫 await 전에 창과 입력·대기 요청부터 정리한다.
@@ -947,6 +1008,9 @@ impl Coordinator {
         }
         if let Some(popup) = gem_links {
             popup.close(cx);
+        }
+        if let Some(popup) = gem_cut {
+            popup.close(cx, attached.as_ref().and_then(|a| a.hook.as_deref()));
         }
         tree.close(cx, attached.as_ref().and_then(|a| a.hook.as_deref()));
         windows.notices.close(cx);

@@ -1,4 +1,5 @@
 use exile_core::{
+    game::Game,
     guide::Bandit,
     ids::{ClassId, GemId},
     pob::{Pob, SkillSet},
@@ -7,6 +8,7 @@ use exile_core::{
 
 fn pob_with_ids(ids: &[u32], active: Option<u32>) -> Pob {
     Pob {
+        game: Game::Poe1,
         class: ClassId::from("Witch"),
         ascendancy: None,
         bandit: Bandit::None,
@@ -49,8 +51,6 @@ fn act_and_skip_together_are_rejected() {
 fn invalid_act_is_not_a_skip_sentinel() {
     for json in [
         r#"{"act":0}"#,
-        r#"{"act":11}"#,
-        r#"{"act":255}"#,
         r#"{"act":-1}"#,
         r#"{"act":256}"#,
         r#"{"act":2.5}"#,
@@ -68,14 +68,12 @@ fn invalid_act_is_not_a_skip_sentinel() {
     ] {
         assert!(serde_json::from_str::<GemChoice>(json).is_err(), "{json}");
     }
-    for act in [0, 11, 255] {
-        assert!(serde_json::to_value(GemChoice::Act(act)).is_err());
-    }
+    assert!(serde_json::to_value(GemChoice::Act(0)).is_err());
 }
 
 #[test]
 fn valid_acts_roundtrip_and_absent_choice_is_automatic() {
-    for act in 1..=10 {
+    for act in [1, 2, 10, 11, 255] {
         let json = serde_json::json!({"act":act});
         assert_eq!(serde_json::to_value(GemChoice::Act(act)).unwrap(), json);
         assert_eq!(

@@ -164,7 +164,11 @@ impl Render for DebugPanel {
             game_foreground: model.debug.game_foreground,
             log_paused: model.debug.log_paused,
             force_redraw: model.force_redraw,
-            omni_profile: omni::omni_profile(session.last_area_for_omni(), &session.pack().names),
+            omni_profile: omni::omni_profile(
+                session.game(),
+                session.last_area_for_omni(),
+                &session.pack().names,
+            ),
             screen: model.debug.capture_context.as_ref(),
             last_detect: model.debug.last_detect.as_ref(),
             area: session.last_area().map(|area| area.0.as_str()),

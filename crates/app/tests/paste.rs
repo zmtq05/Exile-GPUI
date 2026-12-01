@@ -272,7 +272,6 @@ fn request(id: u64, text: &str) -> PasteRequest {
     PasteRequest {
         id,
         text: text.into(),
-        label: format!("vendor/{id}"),
     }
 }
 /// 게임에 연결된 작업자. 대상이 없으면 요청을 실행하지 않는다.
@@ -1155,7 +1154,6 @@ fn regex_wheel_owns_generated_entry() {
         .unwrap()
         .unwrap();
     assert_eq!(request.text, "^(first)$");
-    assert_eq!(request.label, "상인 정규식");
     assert!(paste.wheel.is_none(), "wheel must wait for Done");
     let done = |id| PasteOutcome::Done { id, restored: true };
     assert_eq!(paste.outcome(done(request.id)).unwrap().key, "wheel");

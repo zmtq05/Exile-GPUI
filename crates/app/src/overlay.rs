@@ -83,6 +83,27 @@ pub fn gem_links_rect(
     }
 }
 
+/// 젬 세공 창의 오른쪽을 게임 세공 창의 왼쪽에 붙인다.
+pub(crate) fn gem_cut_rect(client: PhysicalRect, font_size: u8) -> PhysicalRect {
+    let height = u64::from(client.height);
+    let edge = i64::from(client.width / 2) - (height * 535).div_ceil(1000) as i64;
+    let available_width = if edge > 0 { edge as u32 } else { client.width };
+    let width = (360 * u32::from(font_size))
+        .div_ceil(14)
+        .min(available_width);
+    let top = (height * 9 / 80) as u32;
+    PhysicalRect {
+        x: client
+            .x
+            .saturating_add_unsigned((edge - i64::from(width)).max(0) as u32),
+        y: client.y.saturating_add_unsigned(top),
+        width,
+        height: (440 * u32::from(font_size))
+            .div_ceil(14)
+            .min(client.height - top),
+    }
+}
+
 pub(crate) fn tree_drag_rect(
     rect: PhysicalRect,
     start: PhysicalPoint,
@@ -233,25 +254,32 @@ pub(crate) fn tree_rect_for_anchor(
     }
 }
 
-/// 설정 창의 초안 크기(물리 px, 설계 §5.11).
-const SETTINGS_SIZE: (u32, u32) = (1200, 860);
-
-/// 설정 창의 기본 자리. 게임 클라이언트(`client`)가 비어 있지 않으면 그 가운데에 두고 크기를 맞춘다.
-/// 클라이언트가 없거나 비어 있으면 작업 영역(`work`)의 가운데다. 어느 쪽이든 작업 영역 안에 둔다.
-pub fn settings_rect(client: Option<PhysicalRect>, work: PhysicalRect) -> PhysicalRect {
-    let anchor = client
-        .filter(|rect| rect.width != 0 && rect.height != 0)
-        .unwrap_or(work);
-    let width = SETTINGS_SIZE.0.min(anchor.width);
-    let height = SETTINGS_SIZE.1.min(anchor.height);
-    let center = anchor.center();
-    let rect = PhysicalRect {
-        x: center.x.saturating_sub((width / 2) as i32),
-        y: center.y.saturating_sub((height / 2) as i32),
-        width,
-        height,
-    };
-    clamp_into(clamp_into(rect, anchor), work)
+/// 설정 창의 첫 자리는 작업 영역 가로 중앙·세로 1/8이다. 이후에는 현재 왼쪽 위를 유지한다.
+pub fn settings_rect(
+    work: PhysicalRect,
+    (width, height): (u32, u32),
+    current: Option<PhysicalRect>,
+) -> PhysicalRect {
+    let width = width.min(work.width);
+    let height = height.min(work.height);
+    let (x, y) = current.map_or_else(
+        || {
+            (
+                work.x.saturating_add(((work.width - width) / 2) as i32),
+                work.y.saturating_add((work.height / 8) as i32),
+            )
+        },
+        |rect| (rect.x, rect.y),
+    );
+    clamp_into(
+        PhysicalRect {
+            x,
+            y,
+            width,
+            height,
+        },
+        work,
+    )
 }
 
 /// 창의 Win32 `HWND`.
@@ -471,6 +499,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn gem_cut_aligns_with_the_game_gemcutting_edge() {
+        let client = PhysicalRect {
+            x: -1920,
+            y: 20,
+            width: 1920,
+            height: 1080,
+        };
+        let rect = gem_cut_rect(client, 14);
+        assert_eq!(rect.x + rect.width as i32, client.x + 960 - 578);
+        assert_eq!(rect.y, client.y + 121);
+    }
+
+    #[test]
     fn placement_retries_once_and_returns_the_last_measurement() {
         let rect = PhysicalRect {
             x: -200,
@@ -503,31 +544,6 @@ mod tests {
                 expected
             );
             assert_eq!(measurements.len(), 2 - count);
-        }
-    }
-
-    #[test]
-    fn settings_rect_uses_work_area_for_empty_clients() {
-        let work = PhysicalRect {
-            x: -1700,
-            y: 100,
-            width: 1600,
-            height: 1000,
-        };
-        let expected = PhysicalRect {
-            x: -1500,
-            y: 170,
-            width: 1200,
-            height: 860,
-        };
-        for (width, height) in [(0, 0), (0, 600), (800, 0)] {
-            let client = PhysicalRect {
-                x: 20,
-                y: 40,
-                width,
-                height,
-            };
-            assert_eq!(settings_rect(Some(client), work), expected);
         }
     }
 

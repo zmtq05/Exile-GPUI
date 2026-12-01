@@ -6,7 +6,8 @@ use datapack_build::config::{self, BuildConfig};
 use datapack_build::exceptions::{self, Exceptions, QuestRule};
 use datapack_build::tables;
 use exile_core::datapack::{Gems, Names, QuestRewards};
-use exile_core::ids::{AreaId, ClassId, GemId, MonsterId, OfferId, QuestId};
+use exile_core::game::Game;
+use exile_core::ids::{AreaId, AscendancyId, ClassId, GemId, MonsterId, OfferId, QuestId};
 use serde_json::{Value, json};
 
 const WITCH: &str = "Metadata/Characters/Int/Int";
@@ -18,6 +19,7 @@ fn fixture() -> PathBuf {
 
 fn cfg() -> BuildConfig {
     BuildConfig {
+        game: exile_core::game::Game::Poe1,
         patch: "3.29.3.4".into(),
         tree_leagues: 0,
         tree_legacy_leagues: 0,
@@ -87,6 +89,118 @@ fn extra_area_includes_raw_area_and_checks_exceptions() {
     let err =
         tables::run(&fixture(), &cfg(), &invalid, &scratch("extra_area_missing")).unwrap_err();
     assert!(format!("{err:#}").contains("missing"));
+}
+
+#[test]
+fn poe2_tables_keep_localized_classes_and_ascendancy_owners() {
+    let raw = scratch("poe2_class_names");
+    let cfg = BuildConfig {
+        game: Game::Poe2,
+        patch: "0.5.5.10".into(),
+        client_strings: vec!["ItemDisplayStringClass".into()],
+        ..cfg()
+    };
+    fs::write(
+        raw.join("extract-meta.json"),
+        json!({"game":"poe2", "patch":cfg.patch}).to_string(),
+    )
+    .unwrap();
+
+    let witch = "Metadata/Characters/Int/IntFour";
+    let ranger = "Metadata/Characters/Dex/DexFour";
+    for (
+        lang,
+        [
+            town,
+            gem,
+            item_class,
+            label,
+            ranger_name,
+            witch_name,
+            infernalist,
+        ],
+    ) in [
+        (
+            "English",
+            [
+                "Clearfell Encampment",
+                "Fireball",
+                "Skill Gem",
+                "Item Class",
+                "Ranger",
+                "Witch",
+                "Infernalist",
+            ],
+        ),
+        (
+            "Korean",
+            [
+                "클리어펠 야영지",
+                "화염구",
+                "스킬 젬",
+                "아이템 종류",
+                "레인저",
+                "위치",
+                "인퍼널리스트",
+            ],
+        ),
+    ] {
+        let dir = raw.join("tables").join(lang);
+        fs::create_dir_all(&dir).unwrap();
+        for (table, rows) in [
+            (
+                "WorldAreas",
+                json!([{"_index":0, "Id":"G1_town", "Name":town, "Act":1, "IsTown":true}]),
+            ),
+            (
+                "BaseItemTypes",
+                json!([{"_index":0, "Id":format!("{GEMS}SkillGemFireball"), "Name":gem, "ItemClass":0}]),
+            ),
+            (
+                "ItemClasses",
+                json!([{"_index":0, "Id":"Skill Gem", "Name":item_class}]),
+            ),
+            (
+                "SkillGems",
+                json!([{
+                    "_index":0, "BaseItemType":0, "IsVaalVariant":false, "GemType":0,
+                    "GemColour":3, "MinLevelReq":1, "IsSpiritGem":false,
+                }]),
+            ),
+            (
+                "ClientStrings",
+                json!([{"_index":0, "Id":"ItemDisplayStringClass", "Text":label}]),
+            ),
+            (
+                "Characters",
+                json!([
+                    {"_index":0, "Id":ranger, "Name":ranger_name},
+                    {"_index":1, "Id":witch, "Name":witch_name},
+                ]),
+            ),
+            (
+                "Ascendancy",
+                json!([{"_index":0, "Id":"Witch1", "Name":infernalist, "Character":1}]),
+            ),
+        ] {
+            fs::write(dir.join(format!("{table}.json")), rows.to_string()).unwrap();
+        }
+    }
+
+    let out = raw.join("output");
+    tables::run_poe2(&raw, &cfg, &out).unwrap();
+    let names: Names = read(out.join("game/names.json"));
+    let class = &names.characters[&ClassId::from(witch)];
+    assert_eq!((class.en.as_str(), class.ko.as_str()), ("Witch", "위치"));
+    let ascendancy = &names.ascendancies[&AscendancyId::from("Witch1")];
+    assert_eq!(
+        (
+            ascendancy.en.as_str(),
+            ascendancy.ko.as_str(),
+            &ascendancy.character,
+        ),
+        ("Infernalist", "인퍼널리스트", &ClassId::from(witch)),
+    );
 }
 
 #[test]
@@ -690,7 +804,9 @@ fn patch_mismatch_fails() {
 #[test]
 fn repo_config_files_load() {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    config::load(&repo).unwrap();
+    config::load(&repo, exile_core::game::Game::Poe1).unwrap();
+    let poe2 = config::load(&repo, exile_core::game::Game::Poe2).unwrap();
+    assert_eq!(poe2.game, exile_core::game::Game::Poe2);
     exceptions::load(&repo).unwrap();
 }
 
@@ -733,7 +849,9 @@ checked_on = "2026-11-18"
         serde_json::to_string_pretty(&expected).unwrap() + "\n"
     );
     assert_eq!(
-        exile_core::datapack::DataPack::load(&out).unwrap().regex_ko,
+        exile_core::datapack::DataPack::load(&out, exile_core::game::Game::Poe1)
+            .unwrap()
+            .regex_ko,
         expected
     );
 }

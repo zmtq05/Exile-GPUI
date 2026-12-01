@@ -7,10 +7,11 @@ use std::path::Path;
 
 use anyhow::bail;
 use exile_core::datapack::DataPack;
+use exile_core::game::Game;
 use exile_core::replay::replay_all;
 
-pub fn run(pack_dir: &Path, lookahead: usize) -> anyhow::Result<()> {
-    let pack = DataPack::load(pack_dir)?;
+pub fn run(pack_dir: &Path, game: Game, lookahead: usize) -> anyhow::Result<()> {
+    let pack = DataPack::load(pack_dir, game)?;
     let guide = crate::check::read_checked(pack_dir, &pack)?;
     let failures = replay_all(&guide, &pack, lookahead);
     for (conditions, failure) in &failures {

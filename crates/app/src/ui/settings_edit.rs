@@ -12,7 +12,7 @@ use gpui::{
     Subscription, Task, Window, div, prelude::*,
 };
 
-use super::{ApplyResult, ERROR_TEXT, SettingsWindow, TextInput, UiSettings};
+use super::{ApplyResult, ERROR_TEXT, SettingsSection, SettingsWindow, TextInput, UiSettings};
 use crate::ui::{
     pending_settings::{PendingSettings, PendingValue},
     theme::{self, ButtonKind, Theme},
@@ -20,12 +20,14 @@ use crate::ui::{
 
 use SettingKey::*;
 
-const PATHS: [(SettingKey, &str, Option<&str>); 5] = [
+type PathField = (SettingKey, &'static str, Option<&'static str>);
+const GUIDE_PATH: PathField = (GuideDir, "가이드 폴더", Some("자동"));
+const PATHS: [PathField; 5] = [
     (LogFile, "로그 파일", Some("자동")),
     (GameDir, "게임 폴더", Some("자동")),
-    (DatapackDir, "데이터 팩", Some("자동")),
-    (GuideDir, "가이드 폴더", Some("자동")),
     (GameExeNames, "실행 파일", None),
+    (DatapackDir, "데이터 팩", Some("자동")),
+    GUIDE_PATH,
 ];
 
 struct NumberField {
@@ -39,14 +41,14 @@ struct NumberField {
 const TIMINGS: [NumberField; 5] = [
     NumberField {
         key: OmniLongPressMs,
-        label: "omni 길게",
+        label: "omni 키 길게",
         range: LONG_PRESS_MS_RANGE,
         step: 10,
         value: |s| s.timing.omni_long_press_ms,
     },
     NumberField {
         key: LongPressMs,
-        label: "F3/F4 길게",
+        label: "단계 키 길게",
         range: LONG_PRESS_MS_RANGE,
         step: 10,
         value: |s| s.timing.long_press_ms,
@@ -74,22 +76,111 @@ const TIMINGS: [NumberField; 5] = [
     },
 ];
 
-const DETECTION: [NumberField; 2] = [
-    NumberField {
-        key: LookaheadSteps,
-        label: "앞보기",
-        range: LOOKAHEAD_STEPS_RANGE,
-        step: 1,
-        value: |s| s.progress.lookahead_steps,
-    },
-    NumberField {
-        key: Tolerance,
-        label: "감지 오차",
-        range: TOLERANCE_RANGE,
-        step: 1,
-        value: |s| s.capture.tolerance,
-    },
+const LOOKAHEAD: NumberField = NumberField {
+    key: LookaheadSteps,
+    label: "앞보기",
+    range: LOOKAHEAD_STEPS_RANGE,
+    step: 1,
+    value: |s| s.progress.lookahead_steps,
+};
+const CAPTURE_TOLERANCE: NumberField = NumberField {
+    key: Tolerance,
+    label: "감지 오차",
+    range: TOLERANCE_RANGE,
+    step: 1,
+    value: |s| s.capture.tolerance,
+};
+const OTHER_NUMBERS: [NumberField; 2] = [LOOKAHEAD, CAPTURE_TOLERANCE];
+
+const HOTKEYS: [SettingKey; 8] = [
+    GuidePrev,
+    GuideNext,
+    Omni,
+    Universal,
+    ToggleGuide,
+    ToggleGuideSelect,
+    ToggleSettings,
+    ToggleDebug,
 ];
+const DEBUG_FLAGS: [(SettingKey, &str); 2] =
+    [(Panel, "디버그 패널"), (ForceRedraw, "강제 다시 그리기")];
+const SAVE_FAILED_CAPTURE_LABEL: &str = "실패 캡처 저장";
+
+pub(super) fn measure_labels(
+    section: SettingsSection,
+    theme: &Theme,
+    scale: f32,
+    window: &Window,
+) -> gpui::Pixels {
+    let font = gpui::font(theme.font_family.clone());
+    let font_size = theme.px(theme::FONT_SIZE, scale);
+    let width = |label: &'static str| {
+        let run = gpui::TextRun {
+            len: label.len(),
+            font: font.clone(),
+            color: gpui::white(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        window
+            .text_system()
+            .layout_line(label, font_size, &[run], None)
+            .width
+    };
+    let widest = match section {
+        SettingsSection::General => ["글꼴", "글자 크기"]
+            .into_iter()
+            .chain(DEBUG_FLAGS.map(|(_, label)| label))
+            .map(width)
+            .fold(gpui::px(0.), gpui::Pixels::max),
+        SettingsSection::Client => PATHS[..4]
+            .iter()
+            .map(|&(_, label, _)| label)
+            .map(width)
+            .fold(gpui::px(0.), gpui::Pixels::max),
+        SettingsSection::Hotkeys => HOTKEYS
+            .into_iter()
+            .chain([GamePassiveTree])
+            .map(|key| width(binding_label(key.name())))
+            .chain(TIMINGS.iter().map(|field| width(field.label)))
+            .fold(gpui::px(0.), gpui::Pixels::max),
+        SettingsSection::ScreenChecks => {
+            width(CAPTURE_TOLERANCE.label).max(width(SAVE_FAILED_CAPTURE_LABEL))
+        }
+        SettingsSection::Guide => width("자동 숨김")
+            .max(width(LOOKAHEAD.label))
+            .max(width(GUIDE_PATH.1)),
+    };
+    gpui::px(f32::from(widest).ceil()) + theme.px(9., scale)
+}
+
+fn value_help(key: SettingKey) -> Option<&'static str> {
+    Some(match key {
+        LookaheadSteps => "현재 가이드 단계부터 완료 조건을 확인할 다음 단계 수입니다.",
+        Tolerance => "보정 이미지와 비교할 때 허용할 화면 오차입니다.",
+        CopyWaitMs => "아이템 정보를 복사한 뒤 클립보드를 읽기까지 기다리는 시간입니다.",
+        PasteDelayMs => "검색 문자열을 붙여넣을 때 다음 입력 전까지 기다리는 시간입니다.",
+        WheelThrottleMs => "연달아 돌린 휠을 새 붙여넣기로 처리하는 최소 간격입니다.",
+        OmniLongPressMs => "omni 키를 길게 눌렀다고 판단하는 시간입니다.",
+        LongPressMs => "이전·다음 단계 단축키를 길게 눌렀다고 판단하는 시간입니다.",
+        _ => return None,
+    })
+}
+
+struct SettingHint(&'static str);
+
+impl gpui::Render for SettingHint {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let scale = window.scale_factor();
+        let theme = cx.global::<Theme>();
+        theme::panel(theme, scale)
+            .bg(gpui::rgb(0x202020))
+            .max_w(theme.px(280., scale))
+            .text_color(gpui::white())
+            .child(self.0)
+    }
+}
 
 fn path_text(settings: &Settings, key: SettingKey) -> String {
     let paths = &settings.paths;
@@ -177,7 +268,7 @@ pub(super) struct SettingsEdits {
     pending: PendingSettings,
     paths: [EditInput; PATHS.len()],
     timings: [EditInput; TIMINGS.len()],
-    detection: [EditInput; DETECTION.len()],
+    other_numbers: [EditInput; OTHER_NUMBERS.len()],
     changed: usize,
     recording: Option<Recording>,
     saving: bool,
@@ -196,12 +287,12 @@ impl SettingsEdits {
             EditInput::new(field.key, (field.value)(&base).to_string(), true, cx)
         };
         let timings = TIMINGS.map(&mut numbers);
-        let detection = DETECTION.map(numbers);
+        let other_numbers = OTHER_NUMBERS.map(numbers);
         let mut edits = Self {
             pending: PendingSettings::new(base),
             paths,
             timings,
-            detection,
+            other_numbers,
             changed: 0,
             recording: None,
             saving,
@@ -272,14 +363,14 @@ impl SettingsEdits {
         self.paths
             .iter()
             .chain(&self.timings)
-            .chain(&self.detection)
+            .chain(&self.other_numbers)
     }
 
     fn field_mut(&mut self, key: SettingKey) -> &mut EditInput {
         self.paths
             .iter_mut()
             .chain(&mut self.timings)
-            .chain(&mut self.detection)
+            .chain(&mut self.other_numbers)
             .find(|field| field.key == key)
             .expect("설정 입력 칸이 없습니다")
     }
@@ -314,7 +405,7 @@ impl SettingsEdits {
             .timings
             .iter_mut()
             .zip(TIMINGS)
-            .chain(self.detection.iter_mut().zip(DETECTION))
+            .chain(self.other_numbers.iter_mut().zip(OTHER_NUMBERS))
         {
             input.reset((field.value)(base).to_string(), cx);
         }
@@ -481,6 +572,10 @@ impl SettingsWindow {
         });
     }
 
+    pub(super) fn input_focused(&self) -> bool {
+        self.rendered_text_input.is_some()
+    }
+
     /// 경로·실행 파일 이름·숫자 칸의 한 줄 편집기. 키 기록 칸은 글자 입력을 받지 않는다.
     pub fn edit_input(&self, key: SettingKey) -> Option<&Entity<TextInput>> {
         self.edits
@@ -519,98 +614,128 @@ impl SettingsWindow {
         self.edits.cancel_recording();
         window.focus(&self.focus_handle, cx);
         self.settings.update(cx, |settings, cx| {
-            settings.submit_apply(self.edits.pending.pending(), self.section, cx)
+            settings.submit_apply(self.edits.pending.pending(), self.section.get(), cx)
         });
         cx.notify();
     }
 
-    pub(super) fn input_section(&self, scale: f32, cx: &Context<Self>) -> Div {
+    pub(super) fn hotkey_section(&self, scale: f32, cx: &Context<Self>) -> Div {
         let keys = &self.edits.pending.pending().hotkeys;
         let theme = cx.global::<Theme>();
-        section("settings-input-scroll", theme, scale, |content| {
-            content
-                .child(heading("단축키", theme, scale))
-                .children(
-                    [
-                        (GuidePrev, Some(keys.guide_prev)),
-                        (GuideNext, Some(keys.guide_next)),
-                        (Omni, Some(keys.omni)),
-                        (Universal, keys.universal),
-                        (ToggleGuide, keys.toggle_guide),
-                        (ToggleGuideSelect, keys.toggle_guide_select),
-                        (ToggleSettings, keys.toggle_settings),
-                        (ToggleDebug, keys.toggle_debug),
-                    ]
+        div()
+            .flex()
+            .flex_col()
+            .gap(theme.px(2., scale))
+            .child(theme::settings_heading("프로그램 단축키", theme, scale))
+            .children(
+                HOTKEYS
                     .into_iter()
+                    .zip([
+                        Some(keys.guide_prev),
+                        Some(keys.guide_next),
+                        Some(keys.omni),
+                        keys.universal,
+                        keys.toggle_guide,
+                        keys.toggle_guide_select,
+                        keys.toggle_settings,
+                        keys.toggle_debug,
+                    ])
                     .map(|(key, value)| self.key_row(key, value, scale, cx)),
-                )
-                .child(heading("게임 키", theme, scale))
-                .child(self.key_row(GamePassiveTree, Some(keys.game_passive_tree), scale, cx))
-                .child(heading("타이밍 (ms)", theme, scale))
-                .children(
-                    TIMINGS
-                        .iter()
-                        .map(|field| self.number_row(field, scale, cx)),
-                )
-        })
+            )
+            .child(theme::settings_heading("게임 키", theme, scale))
+            .child(self.key_row(GamePassiveTree, Some(keys.game_passive_tree), scale, cx))
+            .child(theme::settings_heading("키 타이밍 (ms)", theme, scale))
+            .children(
+                TIMINGS
+                    .iter()
+                    .map(|field| self.number_row(field, scale, cx)),
+            )
     }
 
-    pub(super) fn advanced_section(&self, scale: f32, cx: &Context<Self>) -> Div {
-        let theme = cx.global::<Theme>();
+    pub(super) fn debug_flags(&self, scale: f32, cx: &Context<Self>) -> impl Iterator<Item = Div> {
         let debug = &self.edits.pending.pending().debug;
-        section("settings-advanced-scroll", theme, scale, |content| {
-            content
-                .child(heading("경로", theme, scale))
-                .children(PATHS.into_iter().map(|(key, label, placeholder)| {
-                    self.field_row(
-                        key,
-                        label,
-                        self.text_field(key, placeholder, scale, cx),
-                        scale,
-                        cx,
-                    )
+        DEBUG_FLAGS
+            .into_iter()
+            .zip([debug.panel, debug.force_redraw])
+            .map(move |((key, label), checked)| self.toggle_row(key, label, checked, scale, cx))
+    }
+
+    pub(super) fn client_section(&self, scale: f32, cx: &Context<Self>) -> Div {
+        let theme = cx.global::<Theme>();
+        div()
+            .flex()
+            .flex_col()
+            .gap(theme.px(2., scale))
+            .child(theme::settings_heading("경로", theme, scale))
+            .children(PATHS[..4].iter().map(|&(key, label, placeholder)| {
+                self.path_row(key, label, placeholder, scale, cx)
+            }))
+    }
+
+    pub(super) fn screen_section(&self, scale: f32, cx: &Context<Self>) -> Div {
+        let theme = cx.global::<Theme>();
+        div()
+            .flex()
+            .flex_col()
+            .gap(theme.px(2., scale))
+            .child(theme::settings_heading("감지와 캡처", theme, scale))
+            .child(self.number_row(&CAPTURE_TOLERANCE, scale, cx))
+            .child(self.toggle_row(
+                SaveFailedCaptures,
+                SAVE_FAILED_CAPTURE_LABEL,
+                self.edits.pending.pending().debug.save_failed_captures,
+                scale,
+                cx,
+            ))
+    }
+
+    pub(super) fn guide_fields(&self, scale: f32, cx: &Context<Self>) -> [Div; 2] {
+        let (key, label, placeholder) = GUIDE_PATH;
+        [
+            self.number_row(&LOOKAHEAD, scale, cx),
+            self.path_row(key, label, placeholder, scale, cx),
+        ]
+    }
+
+    fn path_row(
+        &self,
+        key: SettingKey,
+        label: &'static str,
+        placeholder: Option<&'static str>,
+        scale: f32,
+        cx: &Context<Self>,
+    ) -> Div {
+        let theme = cx.global::<Theme>();
+        let control = self
+            .text_field(key, placeholder, scale, cx)
+            .flex_initial()
+            .w(theme.px(250., scale));
+        self.field_row(key, label, control, scale, cx)
+    }
+
+    fn toggle_row(
+        &self,
+        key: SettingKey,
+        label: &'static str,
+        checked: bool,
+        scale: f32,
+        cx: &Context<Self>,
+    ) -> Div {
+        let theme = cx.global::<Theme>();
+        let ready = !self.edits.is_saving();
+        let toggle = div()
+            .p(theme.px(3., scale))
+            .when(ready, theme::settings_hover)
+            .id(key.name())
+            .debug_selector(move || format!("settings-{}", key.name()))
+            .child(theme::checkbox(checked, theme, scale))
+            .when(ready, |control| {
+                control.on_click(cx.listener(move |this, _, _, cx| {
+                    this.edits.set(key, PendingValue::Bool(!checked));
+                    cx.notify();
                 }))
-                .child(heading("감지", theme, scale))
-                .children(
-                    DETECTION
-                        .iter()
-                        .map(|field| self.number_row(field, scale, cx)),
-                )
-                .child(heading("디버그", theme, scale))
-                .children(
-                    [
-                        (Panel, "디버그 패널", debug.panel),
-                        (ForceRedraw, "강제 재그리기", debug.force_redraw),
-                        (
-                            SaveFailedCaptures,
-                            "실패 캡처 저장",
-                            debug.save_failed_captures,
-                        ),
-                    ]
-                    .into_iter()
-                    .map(|(key, label, checked)| {
-                        let ready = !self.edits.is_saving();
-                        let control = div()
-                            .flex()
-                            .items_center()
-                            .self_stretch()
-                            .px(theme.px(6., scale))
-                            .border(theme::px(theme::BORDER_WIDTH, scale))
-                            .border_color(gpui::transparent_black())
-                            .when(ready, |control| theme::settings_hover(control, false))
-                            .id(key.name())
-                            .debug_selector(move || format!("settings-{}", key.name()))
-                            .child(theme::checkbox(checked, theme, scale))
-                            .when(ready, |control| {
-                                control.on_click(cx.listener(move |this, _, _, cx| {
-                                    this.edits.set(key, PendingValue::Bool(!checked));
-                                    cx.notify();
-                                }))
-                            });
-                        self.field_row(key, label, div().flex().child(control), scale, cx)
-                    }),
-                )
-        })
+            });
+        self.field_row(key, label, div().flex().child(toggle), scale, cx)
     }
 
     fn key_row(
@@ -630,7 +755,7 @@ impl SettingsWindow {
         let debug_label = label.clone();
         let ready = !self.edits.is_saving();
         let control = theme::settings_button(label, button_kind(ready, editing), theme, scale)
-            .min_w(theme.px(119., scale))
+            .min_w(theme.px(84., scale))
             .id(key.name())
             .debug_selector(move || format!("settings-{}-value:{debug_label}", key.name()))
             .when(ready, |control| {
@@ -803,7 +928,7 @@ impl SettingsWindow {
         cx: &Context<Self>,
     ) -> Div {
         let theme = cx.global::<Theme>();
-        let label_width = theme.px(130., scale);
+        let label_width = self.label_width;
         let issues = self
             .edits
             .pending
@@ -826,15 +951,9 @@ impl SettingsWindow {
                 div()
                     .flex()
                     .items_center()
-                    .min_h(theme.px(25., scale))
-                    .child(
-                        div()
-                            .w(label_width)
-                            .pr(theme.px(9., scale))
-                            .flex_shrink_0()
-                            .child(label),
-                    )
-                    .child(control.flex_1().min_w_0()),
+                    .min_h(theme.px(20., scale))
+                    .child(self.setting_label(label, value_help(key), scale, theme))
+                    .child(control.min_w_0()),
             )
             .children(issues.map(|error| field_issue(error).pl(label_width)))
             .when(unsupported, |row| {
@@ -846,6 +965,29 @@ impl SettingsWindow {
             })
     }
 
+    pub(super) fn setting_label(
+        &self,
+        label: &'static str,
+        help: Option<&'static str>,
+        scale: f32,
+        theme: &Theme,
+    ) -> Div {
+        let row = div()
+            .w(self.label_width)
+            .flex_shrink_0()
+            .pr(theme.px(9., scale));
+        if let Some(help) = help {
+            row.child(
+                div()
+                    .id(label)
+                    .child(label)
+                    .tooltip(move |_, cx| cx.new(|_| SettingHint(help)).into()),
+            )
+        } else {
+            row.child(label)
+        }
+    }
+
     pub(super) fn apply_band(&self, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
         let enabled = self.can_apply(cx);
@@ -853,9 +995,9 @@ impl SettingsWindow {
         let count: SharedString = format!("변경 {}개", self.edits.changed).into();
         let control = theme::settings_button(
             if saving {
-                "재시작 중…"
+                "다시 시작하는 중…"
             } else {
-                "재시작 적용"
+                "다시 시작해서 적용"
             },
             button_kind(enabled, true),
             theme,
@@ -906,6 +1048,7 @@ impl SettingsWindow {
                 div()
                     .flex()
                     .items_center()
+                    .flex_wrap()
                     .justify_end()
                     .gap(theme.px(7., scale))
                     .child(
@@ -932,37 +1075,6 @@ impl SettingsWindow {
                     .child(control),
             )
     }
-}
-
-fn section(
-    id: &'static str,
-    theme: &Theme,
-    scale: f32,
-    content: impl FnOnce(gpui::Stateful<Div>) -> gpui::Stateful<Div>,
-) -> Div {
-    let viewport = div()
-        .id(id)
-        .flex()
-        .flex_1()
-        .min_h_0()
-        .flex_col()
-        .gap(theme.px(3., scale))
-        .overflow_y_scroll();
-    div()
-        .flex_1()
-        .min_w_0()
-        .min_h_0()
-        .flex()
-        .flex_col()
-        .child(content(viewport))
-}
-
-fn heading(label: &'static str, theme: &Theme, scale: f32) -> Div {
-    div()
-        .flex_shrink_0()
-        .pt(theme.px(8., scale))
-        .font_weight(gpui::FontWeight::BOLD)
-        .child(label)
 }
 
 fn button_kind(enabled: bool, primary: bool) -> ButtonKind {

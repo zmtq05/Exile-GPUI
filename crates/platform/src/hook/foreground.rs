@@ -9,7 +9,7 @@ use windows::Win32::UI::WindowsAndMessaging::{GetWindowThreadProcessId, UnhookWi
 use super::dispatch::{ForegroundRetry, HookEvent};
 use super::keyboard::{async_key_down, physical_modifier_sides, rearm_deadline};
 use super::mode::{end_mode, mode_from_token, sync_mode};
-use super::mouse::{item_menu_needs_mouse, remove_mouse_hook};
+use super::mouse::{menu_needs_mouse, remove_mouse_hook};
 use super::state::{State, with_state};
 use super::thread::{SILENCE_LIMIT_MS, install_hook, record_key_install, tick_ms};
 
@@ -33,6 +33,7 @@ pub(super) fn watchdog(s: &mut State) {
 /// `WH_KEYBOARD_LL`·`WH_MOUSE_LL`이 차단한 누름은 `GetAsyncKeyState`에 기록되지 않는다.
 /// 차단된 키·트리 버튼은 소유권을 유지하며, 뗌을 놓쳤으면 다음 누름의 뗌에서 해제한다.
 pub(super) fn reinstall(s: &mut State, modifier_sides: impl FnOnce() -> [u8; 4]) {
+    s.cancel_escape();
     if let Some(hook) = s.hook.take() {
         // SAFETY: 우리가 건 훅이다.
         let _ = unsafe { UnhookWindowsHookEx(hook) };
@@ -109,10 +110,11 @@ pub(super) fn set_foreground_with(
         let token = s.controls.mode.load(Ordering::Acquire);
         if mode_from_token(token) != Mode::Default {
             end_mode(s, token);
-        } else if !item_menu_needs_mouse(s) {
+        } else if !menu_needs_mouse(s) {
             remove_mouse_hook(s);
         }
     }
+    s.pending_escape_taps = 0;
     s.dispatcher.reset();
     rearm_deadline(s);
     // 모드 종료를 알리는 동안 이미 전경 상태를 복구했을 수 있다.

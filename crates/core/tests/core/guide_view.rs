@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use exile_core::datapack::DataPack;
+use exile_core::game::Game;
 use exile_core::guide::conditions::Conditions;
 use exile_core::guide::parse_file;
 use exile_core::guide::placeholder::{
@@ -58,7 +59,8 @@ fn order_across_acts() {
 
 #[test]
 fn render_applies_particle() {
-    let pack = DataPack::load(&manifest().join("tests/fixtures/datapack-mini")).unwrap();
+    let pack =
+        DataPack::load(&manifest().join("tests/fixtures/datapack-mini"), Game::Poe1).unwrap();
     let refs = BTreeMap::from([(
         "boss".to_owned(),
         "monster:Metadata/Monsters/ZombieBoss/ZombieBossHillockNormal".to_owned(),
@@ -82,7 +84,8 @@ fn render_applies_particle() {
 fn render_keeps_inline_icon_between_text_spans() {
     use exile_core::guide::Icon;
 
-    let pack = DataPack::load(&manifest().join("tests/fixtures/datapack-mini")).unwrap();
+    let pack =
+        DataPack::load(&manifest().join("tests/fixtures/datapack-mini"), Game::Poe1).unwrap();
     let pieces = parse_template("우박 갈퀴를 찾아 처치, {@quest_item}약품 상자 획득").unwrap();
     let spans = render_spans(&pieces, &BTreeMap::new(), &pack);
     assert_eq!(
@@ -102,7 +105,8 @@ fn render_keeps_inline_icon_between_text_spans() {
 fn quest_item_label_renders_icon_then_colored_name() {
     use exile_core::guide::Icon;
 
-    let pack = DataPack::load(&manifest().join("tests/fixtures/datapack-mini")).unwrap();
+    let pack =
+        DataPack::load(&manifest().join("tests/fixtures/datapack-mini"), Game::Poe1).unwrap();
     let pieces = parse_template("{@quest_item:상형 문자} 3").unwrap();
     assert_eq!(
         pieces,
@@ -133,7 +137,8 @@ fn quest_item_label_renders_icon_then_colored_name() {
 fn render_splits_each_direction_from_surrounding_plain_text() {
     use SpanKind::{Direction, Plain};
 
-    let pack = DataPack::load(&manifest().join("tests/fixtures/datapack-mini")).unwrap();
+    let pack =
+        DataPack::load(&manifest().join("tests/fixtures/datapack-mini"), Game::Poe1).unwrap();
     let refs = BTreeMap::new();
     for (text, expected) in [
         (
@@ -169,7 +174,8 @@ fn render_splits_each_direction_from_surrounding_plain_text() {
 
 #[test]
 fn render_splits_direction_after_area_but_not_travel_prefix() {
-    let mut pack = DataPack::load(&manifest().join("tests/fixtures/datapack-mini")).unwrap();
+    let mut pack =
+        DataPack::load(&manifest().join("tests/fixtures/datapack-mini"), Game::Poe1).unwrap();
     pack.names.areas.get_mut(&AreaId::from("1_1_1")).unwrap().ko = "황혼의 해안 ↙".to_owned();
     let refs = BTreeMap::from([("area".to_owned(), "area:1_1_1".to_owned())]);
 
@@ -201,7 +207,8 @@ fn render_splits_direction_after_area_but_not_travel_prefix() {
 
 #[test]
 fn missing_name_keeps_slot_without_particle() {
-    let pack = DataPack::load(&manifest().join("tests/fixtures/datapack-mini")).unwrap();
+    let pack =
+        DataPack::load(&manifest().join("tests/fixtures/datapack-mini"), Game::Poe1).unwrap();
     let pieces = parse_template("{boss:을} 처치").unwrap();
     for refs in [
         BTreeMap::new(),
@@ -444,7 +451,8 @@ fn purchase_marker_uses_first_anchor_or_town_fallback() {
         state::SlotState,
     };
 
-    let mut pack = DataPack::load(&manifest().join("tests/fixtures/datapack-mini")).unwrap();
+    let mut pack =
+        DataPack::load(&manifest().join("tests/fixtures/datapack-mini"), Game::Poe1).unwrap();
     let pob = pob::parse(
         r#"<PathOfBuilding><Build className="Shadow"/><Skills><SkillSet id="1"><Skill><Gem nameSpec="Fireball"/></Skill></SkillSet></Skills></PathOfBuilding>"#,
         &pack,

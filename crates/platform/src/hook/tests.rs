@@ -16,7 +16,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_RBUTTONDOWN, WM_RBUTTONUP, WM_XBUTTONDOWN,
 };
 
-use super::dispatch::{Dispatcher, EndedMode, ForegroundRetry, HookEvent, HookStats, KeyEvent};
+use super::dispatch::{
+    Dispatcher, ESC_SCAN, EndedMode, ForegroundRetry, HookEvent, HookStats, KeyEvent,
+};
 use super::wheel::{MouseButton, TreeMouse, WheelGate};
 use super::{controls::*, foreground::*, keyboard::*, mode::*, mouse::*, state::*, thread::*};
 use crate::hook::MouseEvent;
@@ -49,12 +51,15 @@ fn wheel_state() -> (State, async_channel::Receiver<HookEvent>) {
             win_event: HWINEVENTHOOK(std::ptr::dangling_mut()),
             watchdog_timer: 1,
             deadline_timer: 0,
+            pending_escape_taps: 0,
             controls: Arc::new(Controls {
                 mode: AtomicU64::new(Mode::Wheel as u64),
                 omni_profile: AtomicU8::new(OmniProfile::Immediate as u8),
                 digits: AtomicU64::default(),
                 popup: RwLock::default(),
-                item_menu: ItemMenuWatch::default(),
+                item_menu: MenuWatch::default(),
+                escape_menu: MenuWatch::default(),
+                gem_cut: AtomicU64::default(),
             }),
             seen_wheel_epoch: 0,
             wheel_token: Mode::Wheel as u64,
@@ -111,9 +116,14 @@ fn stale_tree_mouse_install_failure_does_not_end_new_entry() {
 }
 
 fn key_input(index: u16, pressed: bool, time: u32) -> bool {
+    marked_key_input(index, pressed, time, 0)
+}
+
+fn marked_key_input(index: u16, pressed: bool, time: u32, marker: usize) -> bool {
     let kb = KBDLLHOOKSTRUCT {
         scanCode: u32::from(index),
         time,
+        dwExtraInfo: marker,
         ..Default::default()
     };
     let message = if pressed { WM_KEYDOWN } else { WM_KEYUP };
@@ -152,8 +162,8 @@ fn item_menu_preparation_waits_for_install_and_leaves_input_unchanged_until_arme
     menu.prepare(41);
     assert_eq!(menu.prepared(41), None);
     assert!(!mouse_input(WM_LBUTTONDOWN, 0, 0));
-    assert!(!key_input(0x01, true, 100));
-    assert!(!key_input(0x01, false, 101));
+    assert!(key_input(0x01, true, 100));
+    assert!(key_input(0x01, false, 101));
     assert!(rx.try_recv().is_err());
 
     with_state(|state| {
@@ -264,8 +274,8 @@ fn no_events_when_menu_closed() {
     let (controls, rx) = short_long_keyboard();
     for time in [100, 110] {
         assert!(!mouse_input(WM_LBUTTONDOWN, 0, 0));
-        assert!(!key_input(0x01, true, time));
-        assert!(!key_input(0x01, false, time + 1));
+        assert!(key_input(0x01, true, time));
+        assert!(key_input(0x01, false, time + 1));
         assert!(rx.try_recv().is_err());
         if time == 100 {
             controls.item_menu.activate(41, ITEM_RECT);
@@ -274,6 +284,187 @@ fn no_events_when_menu_closed() {
             controls.item_menu.clear();
         }
     }
+}
+
+#[test]
+fn short_escape_queues_one_replay_and_marked_inputs_do_not_reenter() {
+    let (_, rx) = short_long_keyboard();
+    let down = u32::MAX - 120;
+    assert!(key_input(ESC_SCAN, true, down));
+    let before = down.wrapping_add(249);
+    with_state(|s| emit_deadlines(s, before));
+    assert!(key_input(ESC_SCAN, false, before));
+    with_state(|s| assert_eq!(s.pending_escape_taps, 1));
+    assert!(!marked_key_input(ESC_SCAN, true, before, INPUT_MARK));
+    assert!(!marked_key_input(ESC_SCAN, false, before + 1, INPUT_MARK));
+    with_state(|s| {
+        emit_deadlines(s, before + 300);
+        assert_eq!(s.pending_escape_taps, 1);
+    });
+    assert!(rx.try_recv().is_err());
+}
+
+#[test]
+fn escape_tap_is_not_replayed_after_a_modifier_was_pressed() {
+    let (_, rx) = short_long_keyboard();
+    for modifier in [0x1d, 0x2a, 0x38, 0x15b] {
+        for released_before_escape in [false, true] {
+            assert!(key_input(ESC_SCAN, true, 100));
+            assert!(!key_input(modifier, true, 110));
+            if released_before_escape {
+                assert!(!key_input(modifier, false, 120));
+            }
+            assert!(key_input(ESC_SCAN, false, 130));
+            if !released_before_escape {
+                assert!(!key_input(modifier, false, 140));
+            }
+            with_state(|s| assert_eq!(s.pending_escape_taps, 0));
+            assert!(rx.try_recv().is_err());
+        }
+    }
+    assert!(key_input(ESC_SCAN, true, 200));
+    assert!(key_input(ESC_SCAN, false, 230));
+    with_state(|s| assert_eq!(s.pending_escape_taps, 1));
+}
+
+#[test]
+fn hold_opens_once_and_swallows_repeats_and_release() {
+    let (controls, rx) = short_long_keyboard();
+    assert!(key_input(ESC_SCAN, true, 100));
+    assert!(key_input(ESC_SCAN, true, 300));
+    with_state(|s| emit_deadlines(s, 349));
+    assert!(rx.try_recv().is_err());
+    with_state(|s| emit_deadlines(s, 350));
+    assert_eq!(rx.try_recv(), Ok(HookEvent::EscapeLongPress));
+    controls.escape_menu.activate(72, ITEM_RECT);
+    assert!(key_input(ESC_SCAN, true, 351));
+    assert!(key_input(ESC_SCAN, false, 370));
+    with_state(|s| {
+        emit_deadlines(s, 700);
+        assert_eq!(s.pending_escape_taps, 0);
+    });
+    assert!(rx.try_recv().is_err());
+}
+
+#[test]
+fn release_at_the_deadline_opens_even_if_the_timer_has_not_run() {
+    let (_, rx) = short_long_keyboard();
+    for (down, elapsed) in [(100, 250), (500, 260)] {
+        assert!(key_input(ESC_SCAN, true, down));
+        assert!(key_input(ESC_SCAN, false, down + elapsed));
+        assert_eq!(rx.try_recv(), Ok(HookEvent::EscapeLongPress));
+    }
+    with_state(|s| assert_eq!(s.pending_escape_taps, 0));
+    assert!(rx.try_recv().is_err());
+}
+
+#[test]
+fn visible_escape_menu_only_dismisses_and_keeps_the_escape_pair() {
+    let (controls, rx) = short_long_keyboard();
+    controls.escape_menu.activate(72, ITEM_RECT);
+    assert!(!mouse_input(WM_RBUTTONDOWN, ITEM_RECT.x, ITEM_RECT.y));
+    assert!(rx.try_recv().is_err());
+    assert!(!mouse_input(WM_LBUTTONDOWN, 0, 0));
+    assert_eq!(rx.try_recv(), Ok(HookEvent::DismissEscapeMenu { id: 72 }));
+    assert!(key_input(ESC_SCAN, true, 100));
+    assert_eq!(rx.try_recv(), Ok(HookEvent::DismissEscapeMenu { id: 72 }));
+    controls.escape_menu.clear();
+    assert!(key_input(ESC_SCAN, true, 120));
+    assert!(key_input(ESC_SCAN, false, 130));
+    with_state(|s| {
+        emit_deadlines(s, 400);
+        assert_eq!(s.pending_escape_taps, 0);
+    });
+    assert!(rx.try_recv().is_err());
+}
+
+#[test]
+fn gem_cut_alt_passes_to_game_and_escape_closes_only_the_panel() {
+    let (controls, rx) = short_long_keyboard();
+    controls.gem_cut.store(72, Ordering::Release);
+    assert!(!key_input(0x38, true, 90));
+    assert_eq!(
+        rx.try_recv(),
+        Ok(HookEvent::GemCutAlt { id: 72, held: true })
+    );
+    assert!(!key_input(0x138, true, 91));
+    assert!(!key_input(0x38, false, 92));
+    assert!(rx.try_recv().is_err());
+    assert!(!key_input(0x138, false, 93));
+    assert_eq!(
+        rx.try_recv(),
+        Ok(HookEvent::GemCutAlt {
+            id: 72,
+            held: false
+        })
+    );
+    assert!(key_input(ESC_SCAN, true, 100));
+    assert_eq!(rx.try_recv(), Ok(HookEvent::GemCutEscape { id: 72 }));
+    controls.gem_cut.store(0, Ordering::Release);
+    assert!(key_input(ESC_SCAN, true, 120));
+    assert!(key_input(ESC_SCAN, false, 130));
+    with_state(|s| {
+        emit_deadlines(s, 400);
+        assert_eq!(s.pending_escape_taps, 0);
+    });
+    assert!(rx.try_recv().is_err());
+}
+
+#[test]
+fn losing_foreground_cancels_escape_even_when_the_pid_is_unknown() {
+    let (_, rx) = short_long_keyboard();
+    let down = tick_ms();
+    assert!(key_input(ESC_SCAN, true, down));
+    with_state(|s| s.win_event = HWINEVENTHOOK::default());
+    assert!(key_input(ESC_SCAN, true, down.wrapping_add(10)));
+    assert_eq!(rx.try_recv(), Ok(HookEvent::Foreground(false)));
+    with_state(|s| emit_deadlines(s, down.wrapping_add(300)));
+    assert!(key_input(ESC_SCAN, false, down.wrapping_add(310)));
+    assert!(!key_input(ESC_SCAN, true, down.wrapping_add(320)));
+    with_state(|s| assert_eq!(s.pending_escape_taps, 0));
+    assert!(rx.try_recv().is_err());
+}
+
+#[test]
+fn modified_escape_does_not_start_a_hold_or_dismiss_the_widget() {
+    let (controls, rx) = short_long_keyboard();
+    for id in [None, Some(72)] {
+        if let Some(id) = id {
+            controls.escape_menu.activate(id, ITEM_RECT);
+        }
+        for modifier in [0x1d, 0x2a, 0x38, 0x15b] {
+            let _ = key_input(modifier, true, 100);
+            assert!(!key_input(ESC_SCAN, true, 101));
+            with_state(|s| emit_deadlines(s, 351));
+            assert!(!key_input(ESC_SCAN, false, 352));
+            let _ = key_input(modifier, false, 353);
+            assert!(rx.try_recv().is_err());
+        }
+    }
+    with_state(|s| assert_eq!(s.pending_escape_taps, 0));
+}
+
+#[test]
+fn escape_as_the_game_tree_key_is_only_observed_in_tree_mode() {
+    let (controls, rx) = short_long_keyboard();
+    let mut settings = Settings::default();
+    settings.hotkeys.game_passive_tree = exile_core::settings::Hotkey::parse("Esc").unwrap();
+    with_state(|s| {
+        s.dispatcher = Dispatcher::new(
+            build_tables(&settings, crate::keys::resolve).unwrap(),
+            1000,
+            200,
+        );
+    });
+    store_mode(&controls.mode, Mode::Tree);
+    assert!(!key_input(ESC_SCAN, true, 100));
+    assert_eq!(rx.try_recv(), Ok(HookEvent::ModeEnded(EndedMode::Tree)));
+    expect_action(&rx, ActionKey::TreeClose, ActionPhase::Press);
+    assert!(!key_input(ESC_SCAN, false, 101));
+    expect_action(&rx, ActionKey::TreeClose, ActionPhase::Release);
+    assert!(key_input(ESC_SCAN, true, 102));
+    with_state(|s| emit_deadlines(s, 352));
+    assert_eq!(rx.try_recv(), Ok(HookEvent::EscapeLongPress));
 }
 
 #[track_caller]
@@ -474,10 +665,10 @@ fn default_tree_close_gestures_expire_the_pending_open_ticket() {
     for key in [0x01, 0x19] {
         let (controls, _) = short_long_keyboard();
         let ticket = controls.mode.load(Ordering::Acquire);
-        assert!(!key_input(key, true, 100));
+        assert_eq!(key_input(key, true, 100), key == ESC_SCAN);
         assert_ne!(controls.mode.load(Ordering::Acquire), ticket);
         assert_eq!(load_mode(&controls.mode), Mode::Default);
-        assert!(!key_input(key, false, 101));
+        assert_eq!(key_input(key, false, 101), key == ESC_SCAN);
     }
 }
 

@@ -1,4 +1,4 @@
-//! 설정 적용 뒤 같은 실행 파일로 다시 시작할 때 넘기는 정보.
+//! 같은 실행 파일로 다시 시작할 때 넘기는 이전 프로세스와 선택 설정 항목.
 
 use std::{env, io, process::Command};
 
@@ -8,14 +8,18 @@ pub const RESTART_ENV: &str = "EXILE_GPUI_RESTART";
 
 pub struct RestartRequest {
     pub pid: u32,
-    pub section: SettingsSection,
+    pub section: Option<SettingsSection>,
 }
 
 pub fn parse(value: &str) -> Option<RestartRequest> {
     let (pid, token) = value.split_once(':')?;
     Some(RestartRequest {
         pid: pid.parse().ok()?,
-        section: SettingsSection::from_token(token)?,
+        section: if token.is_empty() {
+            None
+        } else {
+            Some(SettingsSection::from_token(token)?)
+        },
     })
 }
 
@@ -32,12 +36,17 @@ pub fn may_check_single_instance<E>(wait: Option<&Result<bool, E>>) -> bool {
 }
 
 pub fn spawn(section: SettingsSection) -> io::Result<()> {
+    spawn_with_token(section.token())
+}
+
+pub fn spawn_without_settings() -> io::Result<()> {
+    spawn_with_token("")
+}
+
+fn spawn_with_token(token: &str) -> io::Result<()> {
     // main은 인자가 있으면 CLI로 간다. 환경의 나머지 값은 그대로 물려준다.
     Command::new(env::current_exe()?)
-        .env(
-            RESTART_ENV,
-            format!("{}:{}", std::process::id(), section.token()),
-        )
+        .env(RESTART_ENV, format!("{}:{token}", std::process::id()))
         .spawn()?;
     Ok(())
 }
@@ -49,20 +58,27 @@ mod tests {
     #[test]
     fn parse_accepts_pid_and_token() {
         for (encoded, section) in [
-            ("12:character", SettingsSection::Character),
-            ("12:display", SettingsSection::Display),
-            ("12:input", SettingsSection::Input),
-            ("12:advanced", SettingsSection::Advanced),
+            ("12:general", SettingsSection::General),
+            ("12:client", SettingsSection::Client),
+            ("12:hotkeys", SettingsSection::Hotkeys),
+            ("12:screen-checks", SettingsSection::ScreenChecks),
+            ("12:guide", SettingsSection::Guide),
         ] {
             let request = parse(encoded).unwrap();
             assert_eq!(request.pid, 12);
-            assert_eq!(request.section, section);
+            assert_eq!(request.section, Some(section));
         }
     }
 
     #[test]
+    fn widget_restart_waits_for_the_same_pid_without_reopening_settings() {
+        let request = parse("12:").unwrap();
+        assert_eq!((request.pid, request.section), (12, None));
+    }
+
+    #[test]
     fn parse_rejects_bad_values() {
-        for value in ["", "12", "x:input", "12:unknown", "12:input:advanced"] {
+        for value in ["", "12", "x:general", "12:unknown", "12:general:guide"] {
             assert!(parse(value).is_none(), "{value:?}");
         }
     }
@@ -70,7 +86,8 @@ mod tests {
     #[test]
     fn take_from_env_removes_variable() {
         for (value, expected) in [
-            ("12:input", Some((12, SettingsSection::Input))),
+            ("12:hotkeys", Some((12, Some(SettingsSection::Hotkeys)))),
+            ("12:", Some((12, None))),
             ("invalid", None),
         ] {
             // SAFETY: Windows에서는 환경 변수 변경이 다른 스레드와 경쟁해도 안전하다.

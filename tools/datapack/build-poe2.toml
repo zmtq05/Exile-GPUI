@@ -1,0 +1,15 @@
+client_strings = [
+    "ItemDisplayStringClass",
+    "ItemDisplayStringRarity",
+    "ItemDisplayStringNormal",
+    "ItemDisplayStringMagic",
+    "ItemDisplayStringRare",
+    "ItemDisplayStringUnique",
+    "ItemDisplayStringCurrency",
+    "ItemDisplayStringGem",
+    "ItemDisplayStringItemLevel",
+    "ItemPopupUnidentified",
+    "QualityItem",
+    "SynthesisedItem",
+    "ModDescriptionLineUnique",
+]

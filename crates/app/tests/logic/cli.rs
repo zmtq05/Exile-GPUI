@@ -1,6 +1,7 @@
 use std::{ffi::OsString, fs, path::Path};
 
 use exile_app::cli::{CliEnv, run};
+use exile_core::game::Game;
 use exile_core::state::{GuideCopies, load_or_default};
 
 struct Fixture {
@@ -33,9 +34,11 @@ impl Fixture {
             .unwrap();
         }
         let env = CliEnv {
+            game: Game::Poe1,
             user_guide: root.join("guide"),
             guide_copies_file: root.join("state/guide_copies.json"),
             pack_dir,
+            override_pack_dir: None,
             guide_dir_set: false,
         };
         Self { _temp: temp, env }
@@ -84,6 +87,29 @@ fn copy_one_act_then_reset() {
 }
 
 #[test]
+fn guide_copy_uses_the_default_pack_when_the_override_is_for_another_game() {
+    let mut f = Fixture::new();
+    let override_dir = f._temp.path().join("override");
+    fs::create_dir(&override_dir).unwrap();
+    let meta = fs::read_to_string(f.env.pack_dir.join("meta.json")).unwrap();
+    fs::write(
+        override_dir.join("meta.json"),
+        format!("{{\"game\":\"poe2\",{}", meta.strip_prefix('{').unwrap()),
+    )
+    .unwrap();
+    f.env.override_pack_dir = Some(override_dir);
+
+    assert_eq!(
+        f.run(&["guide", "copy", "1"]),
+        (0, "복사: act-1.toml\n".into())
+    );
+    assert_eq!(
+        fs::read_to_string(f.env.user_guide.join("act-1.toml")).unwrap(),
+        "act = 1\n"
+    );
+}
+
+#[test]
 fn copy_all_reports_each_act() {
     let f = Fixture::new();
     let (code, out) = f.run(&["guide", "copy", "all"]);
@@ -96,6 +122,19 @@ fn copy_all_reports_each_act() {
     for act in 1..=10 {
         assert!(f.env.user_guide.join(format!("act-{act}.toml")).is_file());
     }
+}
+
+#[test]
+fn copy_all_and_reset_discover_additional_acts() {
+    let f = Fixture::new();
+    fs::write(f.env.pack_dir.join("guide/act-12.toml"), "act = 12\n").unwrap();
+    let (code, out) = f.run(&["guide", "copy", "all"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.ends_with("복사: act-10.toml\n복사: act-12.toml\n"));
+    fs::remove_file(f.env.pack_dir.join("guide/act-12.toml")).unwrap();
+    let (code, out) = f.run(&["guide", "reset", "12"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(out, "백업으로 옮김: act-12.toml\n");
 }
 
 #[test]

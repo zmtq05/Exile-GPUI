@@ -8,6 +8,7 @@ use quick_xml::events::{BytesStart, Event};
 use quick_xml::{Reader, XmlVersion};
 
 use crate::datapack::DataPack;
+use crate::game::Game;
 use crate::guide::Bandit;
 use crate::ids::{AscendancyId, ClassId, GemId};
 
@@ -58,7 +59,7 @@ pub fn parse_xml(xml: &[u8], pack: &DataPack) -> Result<Pob, PobError> {
     let mut document = Document::default();
     let mut stack = Vec::new();
     let mut element_count = 0;
-    let mut root_seen = false;
+    let mut game = None;
     let mut declaration_seen = false;
     loop {
         let offset = reader.buffer_position() as usize;
@@ -78,11 +79,22 @@ pub fn parse_xml(xml: &[u8], pack: &DataPack) -> Result<Pob, PobError> {
                 // Empty elements do not enter the scope stack.
                 let scope = if let Some(&parent) = stack.last() {
                     document.element(&element, parent, pack, offset)
-                } else if !root_seen && element.name().as_ref() == "PathOfBuilding" {
-                    root_seen = true;
+                } else if game.is_none() {
+                    let root_game = match element.name().as_ref() {
+                        "PathOfBuilding" => Game::Poe1,
+                        "PathOfBuilding2" => Game::Poe2,
+                        _ => return Err(xml_error(xml, offset, "expected a PoB root")),
+                    };
+                    if root_game != pack.meta.game {
+                        return Err(PobError::GameMismatch {
+                            expected: pack.meta.game,
+                            found: root_game,
+                        });
+                    }
+                    game = Some(root_game);
                     attributes(&element, |_, _| Ok(())).map(|()| Scope::Root)
                 } else {
-                    Err("expected a single PathOfBuilding root")
+                    Err("expected a single PoB root")
                 }
                 .map_err(|reason| xml_error(xml, offset, reason))?;
                 if !empty {
@@ -125,7 +137,7 @@ pub fn parse_xml(xml: &[u8], pack: &DataPack) -> Result<Pob, PobError> {
             }
             Event::Decl(_) => {
                 // The reader consumes an optional BOM with the first event.
-                if offset != 0 || root_seen || declaration_seen {
+                if offset != 0 || game.is_some() || declaration_seen {
                     return Err(xml_error(xml, offset, "misplaced XML declaration"));
                 }
                 declaration_seen = true;
@@ -134,9 +146,9 @@ pub fn parse_xml(xml: &[u8], pack: &DataPack) -> Result<Pob, PobError> {
             _ => {}
         }
     }
-    if !root_seen || !stack.is_empty() {
-        return Err(xml_error(xml, xml.len(), "incomplete document"));
-    }
+    let game = game
+        .filter(|_| stack.is_empty())
+        .ok_or_else(|| xml_error(xml, xml.len(), "incomplete document"))?;
     let (class, ascendancy, bandit) = document
         .build
         .ok_or_else(|| xml_error(xml, xml.len(), "missing Build"))?;
@@ -155,6 +167,7 @@ pub fn parse_xml(xml: &[u8], pack: &DataPack) -> Result<Pob, PobError> {
         return Err(PobError::NoSkillSet);
     }
     Ok(Pob {
+        game,
         class,
         ascendancy,
         bandit,
@@ -220,20 +233,28 @@ impl Document {
             }
             (Scope::Set(set), "Skill") => {
                 let mut group = SkillGroup {
-                    enabled: true,
+                    enabled: pack.meta.game == Game::Poe1,
                     label: String::new(),
                     slot: None,
                     gems: Vec::new(),
                 };
+                let mut active = false;
+                let mut removed = false;
                 attributes(element, |key, value| {
                     match key {
                         "enabled" => group.enabled = boolean(&value)?,
+                        "active" if pack.meta.game == Game::Poe2 => active = boolean(&value)?,
+                        "removed" if pack.meta.game == Game::Poe2 => removed = boolean(&value)?,
                         "label" => group.label = value.into_owned(),
                         "slot" => group.slot = Some(value.into_owned()),
                         _ => {}
                     }
                     Ok(())
                 })?;
+                if removed {
+                    return Ok(Scope::Ignored);
+                }
+                group.enabled |= active;
                 let groups = &mut self.skill_sets[set].groups;
                 let index = groups.len();
                 groups.push(group);
@@ -255,16 +276,28 @@ impl Document {
                     }
                     Ok(())
                 })?;
-                let name_spec = name_spec
-                    .filter(|name| !name.is_empty())
-                    .ok_or("missing nameSpec")?;
-                let gem = if let Some(cached) = self.resolved_gems.get(&name_spec) {
-                    cached.clone()
+                let name_spec = match name_spec.filter(|name| !name.is_empty()) {
+                    Some(name) => name,
+                    // PoB2 saves unnamed slots when only their level or quality was edited.
+                    None if pack.meta.game == Game::Poe2 => return Ok(Scope::Ignored),
+                    None => return Err("missing nameSpec"),
+                };
+                let gem = if pack.meta.game == Game::Poe2 {
+                    xml_gem_id
+                        .as_deref()
+                        .map(GemId::from)
+                        .filter(|id| pack.gems.contains_key(id))
                 } else {
+                    None
+                }
+                .or_else(|| {
+                    if let Some(cached) = self.resolved_gems.get(&name_spec) {
+                        return cached.clone();
+                    }
                     let gem = gems::resolve(&name_spec, pack);
                     self.resolved_gems.insert(name_spec.clone(), gem.clone());
                     gem
-                };
+                });
                 if gem.is_none() {
                     self.warnings.push(PobWarning {
                         name_spec: name_spec.clone(),
@@ -279,7 +312,7 @@ impl Document {
                 self.gem_count += 1;
                 Ok(Scope::Ignored)
             }
-            (Scope::Root, "Tree") => {
+            (Scope::Root, "Tree") if pack.meta.game == Game::Poe1 => {
                 if self.tree_seen {
                     return Err("duplicate Tree");
                 }
@@ -318,7 +351,7 @@ fn build(
         match key {
             "className" => class_name = Some(value),
             "ascendClassName" => ascendancy_name = Some(value),
-            "bandit" => {
+            "bandit" if pack.meta.game == Game::Poe1 => {
                 bandit = match value.as_ref() {
                     "None" => Bandit::None,
                     "Alira" => Bandit::Alira,

@@ -5,7 +5,7 @@ use windows::Win32::UI::WindowsAndMessaging::HHOOK;
 
 use super::dispatch::{EndedMode, HookEvent};
 use super::mouse::{
-    finish_mouse_install, install_mouse_hook, item_menu_needs_mouse, publish_mouse_state,
+    finish_mouse_install, install_mouse_hook, menu_needs_mouse, publish_mouse_state,
     remove_mouse_hook,
 };
 use super::state::State;
@@ -63,13 +63,14 @@ pub(super) fn sync_mode_at(
 ) {
     let token = s.observe_mode();
     let mode = mode_from_token(token);
-    let menu_id = s.controls.item_menu.requested.load(Ordering::Acquire);
-    let prepared = if menu_id != 0 {
-        s.controls.item_menu.prepared(menu_id)
-    } else {
-        None
-    };
-    let menu_needs_mouse = menu_id != 0 && prepared != Some(false);
+    let menu_requests = [&s.controls.item_menu, &s.controls.escape_menu].map(|menu| {
+        let id = menu.requested.load(Ordering::Acquire);
+        let prepared = if id == 0 { None } else { menu.prepared(id) };
+        (id, prepared)
+    });
+    let menu_needs_mouse = menu_requests
+        .iter()
+        .any(|&(id, prepared)| id != 0 && prepared != Some(false));
     if mode == Mode::Wheel {
         if s.wheel_token != token && !menu_needs_mouse {
             remove_mouse_hook(s);
@@ -85,15 +86,19 @@ pub(super) fn sync_mode_at(
     } else {
         publish_mouse_state(s);
     }
-    if menu_needs_mouse && prepared.is_none() {
-        // 설치 중 다른 요청이 올라와도 시작할 때 관측한 ID에만 응답한다.
-        let menu = &s.controls.item_menu;
-        let result = if s.mouse_hook.is_some() {
-            &menu.ready
-        } else {
-            &menu.failed
-        };
-        result.store(menu_id, Ordering::Release);
+    for (menu, (id, prepared)) in [&s.controls.item_menu, &s.controls.escape_menu]
+        .into_iter()
+        .zip(menu_requests)
+    {
+        if id != 0 && prepared.is_none() {
+            // 설치 중 다른 요청이 올라와도 시작할 때 관측한 ID에만 응답한다.
+            let result = if s.mouse_hook.is_some() {
+                &menu.ready
+            } else {
+                &menu.failed
+            };
+            result.store(id, Ordering::Release);
+        }
     }
 }
 
@@ -118,7 +123,7 @@ pub(super) fn end_mode(s: &mut State, token: u64) {
         return;
     }
     s.wheel = None;
-    if item_menu_needs_mouse(s) {
+    if menu_needs_mouse(s) {
         publish_mouse_state(s);
     } else {
         remove_mouse_hook(s);

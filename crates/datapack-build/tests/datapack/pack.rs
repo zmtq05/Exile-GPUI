@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use datapack_build::{check, config::BuildConfig, pack};
 use exile_core::datapack::DataPack;
+use exile_core::game::Game;
 use exile_core::tree::{data::TreeData, version::resolve};
 use sha2::{Digest, Sha256};
 
@@ -140,6 +141,7 @@ impl Repo {
     }
     fn cfg(&self) -> BuildConfig {
         BuildConfig {
+            game: exile_core::game::Game::Poe1,
             patch: "3.29.3.4".into(),
             tree_leagues: 2,
             tree_legacy_leagues: 0,
@@ -199,7 +201,7 @@ fn pack_is_loadable_hashed_and_reproducible() {
     let id = name.strip_prefix("exile-gpui-data-3.29-").unwrap();
     assert_eq!(id.len(), 8);
     assert!(id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
-    let data = DataPack::load(&folder).unwrap();
+    let data = DataPack::load(&folder, exile_core::game::Game::Poe1).unwrap();
     assert_eq!(data.meta.format_version, 3);
     assert_eq!(data.meta.schema_hash, "sha256:abc");
     assert_eq!(data.meta.index_hash, "sha256:def");
@@ -207,7 +209,7 @@ fn pack_is_loadable_hashed_and_reproducible() {
     assert!(data.meta.wiki_fetched_at.is_none());
     assert_eq!(
         data.meta.guide_source.exile_leveling,
-        repo.cfg().exile_leveling_commit
+        Some(repo.cfg().exile_leveling_commit)
     );
     assert_eq!(data.meta.guide_source.repo, "unknown");
     assert!(data.meta.tool_version.ends_with(" (unknown)"));
@@ -263,7 +265,7 @@ fn pack_copies_tree_and_writes_tags_to_meta_and_notice() {
 
     let repo = Repo::new();
     let folder = repo.run().unwrap();
-    let data = DataPack::load(&folder).unwrap();
+    let data = DataPack::load(&folder, exile_core::game::Game::Poe1).unwrap();
     assert_eq!(data.meta.tree_tags, ["3.29.1b", "3.28.0g"]);
     let mut archive =
         zip::ZipArchive::new(fs::File::open(folder.with_added_extension("zip")).unwrap()).unwrap();
@@ -304,7 +306,7 @@ fn pack_includes_legacy_comparison_and_resolves_missing_league() {
     fs::write(repo.staging().join(path), TREE_CHANGES).unwrap();
 
     let folder = pack::run(&repo.0.join("build"), &repo.0, &cfg).unwrap();
-    let data = DataPack::load(&folder).unwrap();
+    let data = DataPack::load(&folder, exile_core::game::Game::Poe1).unwrap();
     let tree = resolve("3_27", &data).unwrap();
     assert_eq!(tree.legacy.as_deref(), Some("3_27"));
     assert_eq!(tree.path, folder.join(TREE_FILES[0]));
@@ -407,7 +409,10 @@ fn check_rejects_broken_tree_file() {
     for &relative in &TREE_FILES[..2] {
         let path = folder.join(relative);
         fs::write(&path, "{}").unwrap();
-        let error = format!("{:#}", check::run(&folder).unwrap_err());
+        let error = format!(
+            "{:#}",
+            check::run(&folder, exile_core::game::Game::Poe1).unwrap_err()
+        );
         assert!(error.replace('\\', "/").contains(relative), "{error}");
         assert!(error.contains("트리 JSON이 올바르지 않습니다"), "{error}");
         fs::write(path, TREE_DATA).unwrap();
@@ -430,7 +435,10 @@ fn check_requires_declared_index_entries_and_orbits() {
         } else {
             fs::remove_file(&path).unwrap();
         }
-        assert!(check::run(&folder).is_err(), "{file} {replacement:?}");
+        assert!(
+            check::run(&folder, exile_core::game::Game::Poe1).is_err(),
+            "{file} {replacement:?}"
+        );
         fs::write(path, original).unwrap();
     }
 }
@@ -443,7 +451,7 @@ fn all_staged_assets_reach_pack_zip_and_meta() {
     let staging = repo.staging();
     fs::write(staging.join("icons/source.dds"), b"not an output").unwrap();
     let folder = repo.run().unwrap();
-    let data = DataPack::load(&folder).unwrap();
+    let data = DataPack::load(&folder, exile_core::game::Game::Poe1).unwrap();
     let mut archive =
         zip::ZipArchive::new(fs::File::open(folder.with_added_extension("zip")).unwrap()).unwrap();
     for path in ICON_NAMES
@@ -586,7 +594,7 @@ fn nonregular_vendor_files_cannot_publish_pack() {
 fn vendor_timestamp_reaches_meta() {
     let repo = Repo::new();
     repo.stage_vendor();
-    let data = DataPack::load(&repo.run().unwrap()).unwrap();
+    let data = DataPack::load(&repo.run().unwrap(), exile_core::game::Game::Poe1).unwrap();
     assert_eq!(
         data.meta.wiki_fetched_at.as_deref(),
         Some("2026-11-18T09:08:07Z")
@@ -599,7 +607,7 @@ fn vendor_and_regex_override_hashes_are_in_meta() {
     repo.stage_vendor();
     let regex = r#"["Metadata/Items/Gems/SkillGemBlight"]"#;
     fs::write(repo.staging().join("game/regex_ko.json"), regex).unwrap();
-    let data = DataPack::load(&repo.run().unwrap()).unwrap();
+    let data = DataPack::load(&repo.run().unwrap(), exile_core::game::Game::Poe1).unwrap();
     for (path, bytes) in [
         (VENDOR_JSON_PATH, VENDOR_JSON.as_bytes()),
         (VENDOR_LICENSE_PATH, VENDOR_LICENSE.as_bytes()),
@@ -620,7 +628,7 @@ fn pack_without_vendor_still_works() {
     fs::create_dir(repo.staging().join("vendor")).unwrap();
     fs::remove_file(repo.staging().join("game/regex_ko.json")).unwrap();
     let folder = repo.run().unwrap();
-    let data = DataPack::load(&folder).unwrap();
+    let data = DataPack::load(&folder, exile_core::game::Game::Poe1).unwrap();
     assert!(data.vendor.is_none());
     assert!(data.meta.wiki_fetched_at.is_none());
     assert!(!data.meta.files.contains_key(VENDOR_JSON_PATH));
@@ -720,7 +728,7 @@ fn invalid_guide_cannot_replace_a_completed_pack() {
     fs::write(repo.0.join("guide/act-1.toml"), "broken = [").unwrap();
     assert!(repo.run().is_err());
     repo.assert_only_pack(&published);
-    DataPack::load(&published).unwrap();
+    DataPack::load(&published, exile_core::game::Game::Poe1).unwrap();
     assert_eq!(
         fs::read(published.with_added_extension("zip")).unwrap(),
         zip
@@ -1015,10 +1023,13 @@ fn cli_pack_uses_build_config_and_cli_patch() {
         .strip_prefix("출력: ")
         .unwrap();
     let folder = Path::new(path);
-    let pack = DataPack::load(folder).unwrap();
+    let pack = DataPack::load(folder, exile_core::game::Game::Poe1).unwrap();
     assert!(pack.meta.tree_tags.is_empty());
     assert!(!folder.join("tree").exists());
-    assert_eq!(pack.meta.guide_source.exile_leveling, "test-commit");
+    assert_eq!(
+        pack.meta.guide_source.exile_leveling.as_deref(),
+        Some("test-commit")
+    );
     let notice = fs::read_to_string(folder.join("NOTICE-GGG.txt")).unwrap();
     assert!(notice.contains("Path of Exile의 이름, 문구, 패시브 트리 데이터는 Grinding Gear Games의 권리다. 이 파일들은 게임 데이터에서 추출했다."));
     assert!(notice.contains("pathofexile-dat@16.0.1"));
@@ -1026,6 +1037,60 @@ fn cli_pack_uses_build_config_and_cli_patch() {
     assert!(notice.contains("트리 태그: 없음"));
     let metadata = fs::read_to_string(folder.join("meta.json")).unwrap();
     assert!(metadata.ends_with("}\n"));
+}
+
+#[test]
+fn poe2_pack_omits_staged_trees_and_checks_its_own_optional_guide() {
+    let repo = Repo::new();
+    let build = repo.0.join("build");
+    fs::write(
+        build.join("raw/3.29.3.4/extract-meta.json"),
+        r#"{"game":"poe2","tool":"fixture","schema_sha256":"abc","index_sha256":"def"}"#,
+    )
+    .unwrap();
+    let cfg = BuildConfig {
+        game: Game::Poe2,
+        tree_leagues: 0,
+        ..repo.cfg()
+    };
+    let folder = pack::run(&build, &repo.0, &cfg).unwrap();
+    assert!(!folder.join("tree").exists());
+    assert!(!folder.join("guide").exists());
+    check::run(&folder, Game::Poe2).unwrap();
+
+    let guide = repo.0.join("guide-poe2");
+    fs::create_dir(&guide).unwrap();
+    let act = r#"
+[meta]
+format_version = 2
+act = 1
+datapack_min = "3.29"
+
+[[section]]
+id = "beach"
+
+[[section.step]]
+id = "a1-001"
+target_area = "1_1_1"
+text = "길을 따라 진행하세요."
+"#;
+    fs::write(guide.join("act-1.toml"), act).unwrap();
+    let notice = "NOTICE-Exile-UI.txt";
+    fs::write(guide.join(notice), "fixture MIT notice").unwrap();
+    let folder = pack::run(&build, &repo.0, &cfg).unwrap();
+    assert_eq!(
+        fs::read_to_string(folder.join("guide/act-1.toml")).unwrap(),
+        act
+    );
+    assert_eq!(
+        fs::read_to_string(folder.join(notice)).unwrap(),
+        "fixture MIT notice"
+    );
+    assert!(!folder.join("guide/act-2.toml").exists());
+    check::run(&folder, Game::Poe2).unwrap();
+
+    fs::write(folder.join("guide/act-1.toml"), "broken = [").unwrap();
+    assert!(check::run(&folder, Game::Poe2).is_err());
 }
 
 #[test]
@@ -1039,7 +1104,7 @@ fn pack_includes_full_exile_leveling_notice_and_hash() {
     let license =
         fs::read_to_string(repo.0.join("tools/extract/vendor/exile-leveling/LICENSE")).unwrap();
     assert!(notice.ends_with(&license));
-    let data = DataPack::load(&folder).unwrap();
+    let data = DataPack::load(&folder, exile_core::game::Game::Poe1).unwrap();
     assert!(data.meta.files.contains_key("NOTICE-exile-leveling.txt"));
 }
 

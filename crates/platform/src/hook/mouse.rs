@@ -29,8 +29,10 @@ pub(super) fn unhook_mouse(hook: HHOOK) {
     let _ = unsafe { UnhookWindowsHookEx(hook) };
 }
 
-pub(super) fn item_menu_needs_mouse(s: &State) -> bool {
-    s.controls.item_menu.requested.load(Ordering::Acquire) != 0
+pub(super) fn menu_needs_mouse(s: &State) -> bool {
+    [&s.controls.item_menu, &s.controls.escape_menu]
+        .into_iter()
+        .any(|menu| menu.requested.load(Ordering::Acquire) != 0)
 }
 
 pub(super) fn remove_mouse_hook(s: &mut State) {
@@ -38,6 +40,7 @@ pub(super) fn remove_mouse_hook(s: &mut State) {
         && let Some(hook) = s.mouse_hook.take()
     {
         s.controls.item_menu.ready.store(0, Ordering::Release);
+        s.controls.escape_menu.ready.store(0, Ordering::Release);
         (s.unhook_mouse)(hook);
     }
     publish_mouse_state(s);
@@ -99,6 +102,17 @@ pub(super) fn handle_mouse(wparam: WPARAM, lparam: LPARAM) -> bool {
         {
             s.emit(HookEvent::DismissItemMenu { id });
         }
+        if matches!(
+            message,
+            WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN
+        ) && s.game_foreground
+            && let Some(id) = s.controls.escape_menu.outside(PhysicalPoint {
+                x: mouse.pt.x,
+                y: mouse.pt.y,
+            })
+        {
+            s.emit(HookEvent::DismissEscapeMenu { id });
+        }
         let token = s.observe_mode();
         let mode = mode_from_token(token);
         if let Some((button, down)) = match message {
@@ -125,7 +139,7 @@ pub(super) fn handle_mouse(wparam: WPARAM, lparam: LPARAM) -> bool {
                 }
                 if !down
                     && !s.tree_mouse.needs_hook(load_mode(&s.controls.mode))
-                    && !item_menu_needs_mouse(s)
+                    && !menu_needs_mouse(s)
                 {
                     remove_mouse_hook(s);
                 }

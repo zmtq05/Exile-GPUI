@@ -763,6 +763,28 @@ fn validate_conflict_marks_last_edited_only() {
 }
 
 #[test]
+fn poe2_can_save_a_shortcut_using_a_poe1_tree_key() {
+    let dir = TestDir::new();
+    let file = dir.file();
+    let game = exile_core::game::Game::Poe2;
+    let base = Settings {
+        game,
+        ..Settings::default()
+    };
+    let mut pending = base.clone();
+    pending.hotkeys.omni = Hotkey::parse("Q").unwrap();
+
+    assert!(validate(&pending, Some(SettingKey::Omni), resolve).is_empty());
+    let saved = save_settings(&file, &base, &pending, resolve).unwrap();
+    assert_eq!(saved.game, game);
+    let text = fs::read_to_string(&file).unwrap();
+    assert_eq!(
+        Settings::parse(&file, &text).unwrap().hotkeys.omni,
+        pending.hotkeys.omni
+    );
+}
+
+#[test]
 fn validate_optional_hotkeys_conflict_both_fields() {
     let mut pending = Settings::default();
     pending.hotkeys.universal = Some(Hotkey::parse("F6").unwrap());

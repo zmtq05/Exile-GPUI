@@ -6,6 +6,7 @@ use std::{collections::BTreeMap, ops::Range, sync::Arc};
 use exile_core::{
     acquire::{BuildPlan, Source},
     datapack::{DataPack, GemColor},
+    game::Game,
     guide::{
         Conditions, Guide, Icon, Span, SpanKind, VisibleStep, page, parse_template,
         purchase_marker, render_spans, visible_steps,
@@ -146,8 +147,11 @@ impl Session {
         mut bank: SlotBank,
         settings: &Settings,
     ) -> Result<Session, UiNotice> {
+        let game = pack.meta.game;
         for runtime in bank.entries.values() {
-            if visible_steps(&guide, &runtime.state.conditions, runtime.build.as_ref()).is_empty()
+            if !(game == Game::Poe2 && guide.files.is_empty())
+                && visible_steps(&guide, &runtime.state.conditions, runtime.build.as_ref())
+                    .is_empty()
                 && !RuntimeSlot::has_acquired_guide_offer(
                     &runtime.state,
                     &guide,
@@ -176,6 +180,18 @@ impl Session {
             off_route: None,
             last_observed_area: None,
         })
+    }
+
+    pub fn game(&self) -> Game {
+        self.pack.meta.game
+    }
+
+    pub(crate) fn guide_missing(&self) -> bool {
+        self.guide.files.is_empty()
+    }
+
+    pub(crate) fn guide_acts(&self) -> impl Iterator<Item = u8> + '_ {
+        self.guide.files.iter().map(|file| file.meta.act)
     }
 
     pub fn active_slot(&self) -> u8 {
@@ -217,11 +233,12 @@ impl Session {
                                     })
                             });
                             if guide {
-                                format!(
-                                    "{} · {}막",
-                                    profession.unwrap_or("—"),
-                                    entry.progress.display.act
-                                )
+                                let profession = profession.unwrap_or("—");
+                                if self.guide_missing() {
+                                    profession.to_owned()
+                                } else {
+                                    format!("{profession} · {}막", entry.progress.display.act)
+                                }
                             } else {
                                 let name = if entry.state.character_name.is_empty() {
                                     "새 슬롯"
@@ -306,6 +323,11 @@ impl Session {
 
     /// Validate every slot before committing a guide replacement.
     pub fn reload_guide(&mut self, guide: Guide) -> Result<(), UiNotice> {
+        if self.game() == Game::Poe2 && guide.files.is_empty() {
+            self.guide = guide;
+            self.advance_view();
+            return Ok(());
+        }
         let mut notices = Vec::new();
         let mut plans = BTreeMap::new();
         for (&slot, runtime) in &self.bank.entries {
@@ -357,7 +379,7 @@ impl Session {
             &mut notices,
         );
         let view = visible_steps(&self.guide, &conditions, build.as_ref());
-        if view.is_empty() {
+        if view.is_empty() && !self.guide.files.is_empty() {
             runtime.state.conditions = old;
             return Err(UiNotice::new(
                 "conditions",
@@ -391,7 +413,7 @@ impl Session {
             &mut notices,
         );
         let view = visible_steps(&self.guide, &runtime.state.conditions, build.as_ref());
-        if view.is_empty() {
+        if view.is_empty() && !self.guide.files.is_empty() {
             runtime.state.acquired = old_acquired;
             return Err(UiNotice::new(
                 "reset-progress",
@@ -435,19 +457,21 @@ impl Session {
             &mut notices,
         );
         let view = visible_steps(&self.guide, &runtime.state.conditions, build.as_ref());
-        if view.is_empty() {
+        if view.is_empty() && !self.guide.files.is_empty() {
             runtime.state.skill_set_selection = old_selection;
             runtime.state.gem_choices = old_choices;
             runtime.state.acquired = old_acquired;
             return Err(UiNotice::empty_acquisition_view());
         }
-        let change = runtime.progress.relocate(&view);
+        let change = (!view.is_empty()).then(|| runtime.progress.relocate(&view));
         runtime.dirty |= runtime.state.skill_set_selection != old_selection
             || runtime.state.gem_choices != old_choices
             || runtime.state.acquired != old_acquired;
         runtime.build = build;
         self.notices.extend(notices);
-        self.apply_change(change);
+        if let Some(change) = change {
+            self.apply_change(change);
+        }
         self.confirm_edit();
         Ok(())
     }
@@ -555,10 +579,10 @@ impl Session {
         gem: &GemId,
         choice: Option<GemChoice>,
     ) -> Result<(), UiNotice> {
-        if matches!(choice, Some(GemChoice::Act(act)) if !(1..=10).contains(&act)) {
+        if matches!(choice, Some(GemChoice::Act(act)) if !self.guide_acts().any(|n| n == act)) {
             return Err(UiNotice::new(
                 "gem-choice",
-                "젬 선택 막은 1~10이어야 합니다",
+                "가이드에 없는 막입니다",
                 NoticeLevel::Error,
             ));
         }
@@ -627,7 +651,7 @@ impl Session {
             &mut notices,
         );
         let view = visible_steps(&self.guide, &runtime.state.conditions, build.as_ref());
-        if view.is_empty() && !allow_empty {
+        if view.is_empty() && !allow_empty && !self.guide.files.is_empty() {
             undo.restore(&mut runtime.state);
             return Err(UiNotice::empty_acquisition_view());
         }
@@ -637,7 +661,7 @@ impl Session {
         self.notices.extend(notices);
         if let Some(change) = change {
             self.apply_change(change);
-        } else {
+        } else if !self.guide.files.is_empty() {
             self.notices.push(UiNotice::empty_acquisition_view());
         }
         self.bank.invalidate_import(self.bank.active);
@@ -706,7 +730,9 @@ impl Session {
             state.conditions = previous.conditions;
             state.tree_stage = previous.tree_stage;
         }
-        state.conditions.bandit = imported.pob.bandit;
+        if self.game() == Game::Poe1 {
+            state.conditions.bandit = imported.pob.bandit;
+        }
         state.skill_set_selection = initial_skill_selection(&imported.pob);
         state.tree_selection = initial_tree_selection(&imported.pob);
         state.pob = Some(PobRaw {
@@ -759,9 +785,11 @@ impl Session {
     }
 
     pub(crate) fn on_coast(&self) -> bool {
-        self.last_observed_area
-            .as_ref()
-            .is_some_and(|area| area.as_str() == "1_1_1")
+        self.game() == Game::Poe1
+            && self
+                .last_observed_area
+                .as_ref()
+                .is_some_and(|area| area.as_str() == "1_1_1")
     }
 
     pub fn apply_log(&mut self, e: &LogEvent, now: u32) {
@@ -888,7 +916,7 @@ impl Session {
             self.patch = PatchState::Unknown;
             return;
         };
-        self.patch = match compare(&pack_version, &log_version) {
+        self.patch = match compare(self.game(), &pack_version, &log_version) {
             PatchMatch::Same | PatchMatch::HotfixOnly => PatchState::Same,
             PatchMatch::DifferentMinor => PatchState::DifferentMinor {
                 pack: self.pack.meta.patch.clone(),
@@ -1174,7 +1202,7 @@ mod tests {
     #[test]
     fn set_tree_stage_saves_and_rejects_read_only() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
-        let pack = Arc::new(DataPack::load(&root.join("datapack-mini")).unwrap());
+        let pack = Arc::new(DataPack::load(&root.join("datapack-mini"), Game::Poe1).unwrap());
         let guide = read_guide_files(&guide_files_in(&root.join("guide/valid"))).unwrap();
         let make_session = |writable| {
             let slots = BTreeMap::from([(

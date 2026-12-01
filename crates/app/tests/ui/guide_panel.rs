@@ -73,7 +73,7 @@ fn guide(text: &str) -> Guide {
 #[test]
 fn wrapping_and_font_changes_remeasure_unclipped_content_at_150_percent() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/datapack-mini");
-    let pack = Arc::new(DataPack::load(&dir).unwrap());
+    let pack = Arc::new(DataPack::load(&dir, exile_core::game::Game::Poe1).unwrap());
     let short = guide("짧은 문장");
     let bank = SlotBank::new(Default::default(), 1, &pack, &short).unwrap();
     let session = Session::new(pack, short, bank, &Settings::default()).unwrap();
@@ -152,7 +152,7 @@ fn wrapping_and_font_changes_remeasure_unclipped_content_at_150_percent() {
 fn guide_selection_rows_inherit_the_configured_panel_font_size() {
     use exile_app::ui::guide_select::GuideSelect;
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/datapack-mini");
-    let pack = Arc::new(DataPack::load(&dir).unwrap());
+    let pack = Arc::new(DataPack::load(&dir, exile_core::game::Game::Poe1).unwrap());
     let guide = guide("짧은 문장");
     let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
     let session = Session::new(pack, guide, bank, &Settings::default()).unwrap();

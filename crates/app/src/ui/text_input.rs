@@ -439,8 +439,9 @@ impl Render for TextInput {
             .flex_1()
             .min_w_0()
             .overflow_hidden()
-            .px(theme.px(6., scale))
-            .border(theme::px(theme::BORDER_WIDTH, scale))
+            .px(theme.px(6., scale) + theme::px(theme::BORDER_WIDTH, scale))
+            .pt(theme::px(theme::BORDER_WIDTH, scale))
+            .border_b(theme::px(theme::BORDER_WIDTH, scale))
             .border_color(if focused {
                 theme::BORDER
             } else {
@@ -498,7 +499,6 @@ impl Element for TextElement {
         let input = self.input.read(cx);
         let content = SharedString::from(input.content.clone());
         let selected_range = input.selected_range.clone();
-        let cursor = input.cursor_offset();
         let style = window.text_style();
         let run = TextRun {
             len: content.len(),
@@ -537,9 +537,14 @@ impl Element for TextElement {
         let line = window
             .text_system()
             .shape_line(content, font_size, &runs, None);
-        let cursor_x = line.x_for_index(cursor);
+        let focused = input.focus_handle.is_focused(window);
+        let cursor_x = if focused {
+            line.x_for_index(input.cursor_offset())
+        } else {
+            Pixels::ZERO
+        };
         let line_width = line.width();
-        let scroll_x = if line_width <= bounds.size.width {
+        let scroll_x = if !focused || line_width <= bounds.size.width {
             Pixels::ZERO
         } else {
             let visible_width = (bounds.size.width - px(1.)).max(Pixels::ZERO);
@@ -551,7 +556,9 @@ impl Element for TextElement {
                 .max(Pixels::ZERO)
         };
         let left = bounds.left() - scroll_x;
-        let (selection, cursor) = if selected_range.is_empty() {
+        let (selection, cursor) = if !focused {
+            (None, None)
+        } else if selected_range.is_empty() {
             let x = left + cursor_x;
             (
                 None,

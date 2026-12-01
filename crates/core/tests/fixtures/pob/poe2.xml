@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build className="Witch" ascendClassName="Infernalist" level="30"/>
+  <Skills activeSkillSet="3">
+    <SkillSet id="8" title="Campaign">
+      <Skill label="Fire damage" enabled="true">
+        <Gem nameSpec="Former Fireball Name" gemId="Metadata/Items/Gems/SkillGemFireball" skillId="fireball_player" level="8" enabled="true"/>
+        <Gem nameSpec="Arcane Surge" skillId="support_arcane_surge" level="1" enabled="true"/>
+        <Gem nameSpec="Flame Wall" skillId="flame_wall_player" level="8" enabled="false"/>
+        <Gem nameSpec="" level="8" enabled="true"/>
+      </Skill>
+      <Skill label="Empty" enabled="true"/>
+      <Skill label="Disabled group" enabled="false">
+        <Gem nameSpec="Fireball" level="8" enabled="true"/>
+      </Skill>
+      <Skill label="Removed group" enabled="true" removed="true">
+        <Gem nameSpec="Fireball" level="8" enabled="true"/>
+      </Skill>
+    </SkillSet>
+    <SkillSet id="3" title="Endgame">
+      <Skill label="Burning area" enabled="true">
+        <Gem nameSpec="Flame Wall" skillId="flame_wall_player" level="18" enabled="true"/>
+        <Gem nameSpec="Fixture unknown support" level="1" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Tree>
+    <Spec treeVersion="future-version" nodes="opaque"/>
+  </Tree>
+</PathOfBuilding2>

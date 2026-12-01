@@ -1,5 +1,7 @@
 use std::fmt;
 
+use crate::game::Game;
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PatchVersion(pub Vec<u32>);
 
@@ -57,10 +59,17 @@ impl fmt::Display for PatchVersion {
     }
 }
 
-pub fn compare(pack: &PatchVersion, log: &PatchVersion) -> PatchMatch {
+pub fn compare(game: Game, pack: &PatchVersion, log: &PatchVersion) -> PatchMatch {
     if pack == log {
-        PatchMatch::Same
-    } else if pack.league() == log.league() {
+        return PatchMatch::Same;
+    }
+    let same_league = match game {
+        Game::Poe1 => pack.league() == log.league(),
+        // PoE2 국제 CDN(0.5.5.10)과 카카오 로그(4.5.5.4)는 첫 번째 숫자가 다르다.
+        // 첫 숫자를 무시하고 (둘째, 셋째)로 비교한다.
+        Game::Poe2 => pack.0.get(1..3) == log.0.get(1..3),
+    };
+    if same_league {
         PatchMatch::HotfixOnly
     } else {
         PatchMatch::DifferentMinor

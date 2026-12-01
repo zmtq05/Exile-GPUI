@@ -3,6 +3,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use exile_core::datapack::{DataPack, LoadError};
+use exile_core::game::Game;
 use exile_core::tree::version::{TreeVersionError, changed_nodes, resolve};
 use serde_json::json;
 
@@ -59,7 +60,7 @@ impl Temp {
 #[test]
 fn resolves_league_version() {
     let t = Temp::with_changes();
-    let pack = DataPack::load(t.0.path()).unwrap();
+    let pack = DataPack::load(t.0.path(), Game::Poe1).unwrap();
     let tree = resolve("3_29", &pack).unwrap();
     assert_eq!(tree.version, "3_29");
     assert_eq!(tree.tag, "3.29.1");
@@ -71,7 +72,7 @@ fn resolves_league_version() {
 #[test]
 fn resolves_legacy_version_to_target_with_changed_nodes() {
     let t = Temp::with_changes();
-    let pack = DataPack::load(t.0.path()).unwrap();
+    let pack = DataPack::load(t.0.path(), Game::Poe1).unwrap();
     let tree = resolve("3_28", &pack).unwrap();
     assert_eq!(tree.version, "3_30");
     assert_eq!(tree.tag, "3.30.0");
@@ -86,7 +87,7 @@ fn resolves_legacy_version_to_target_with_changed_nodes() {
 #[test]
 fn rejects_variants() {
     let t = Temp::with_changes();
-    let pack = DataPack::load(t.0.path()).unwrap();
+    let pack = DataPack::load(t.0.path(), Game::Poe1).unwrap();
     for v in [
         "3_29_ruthless",
         "3_28_ruthless",
@@ -103,7 +104,7 @@ fn rejects_variants() {
 #[test]
 fn missing_version_lists_available_newest_first() {
     let t = Temp::with_changes();
-    let pack = DataPack::load(t.0.path()).unwrap();
+    let pack = DataPack::load(t.0.path(), Game::Poe1).unwrap();
     let e = resolve("3_27", &pack).unwrap_err();
     assert!(matches!(
         &e,
@@ -121,7 +122,7 @@ fn missing_version_lists_available_newest_first() {
             "10_1": {"tag":"10.1.0", "file":"10.1.0/data.json"}
         }"#,
     );
-    let pack = DataPack::load(t.0.path()).unwrap();
+    let pack = DataPack::load(t.0.path(), Game::Poe1).unwrap();
     assert_eq!(
         resolve("3_27", &pack).unwrap_err().to_string(),
         "트리 버전 3.27이 데이터 팩에 없음(있는 버전: 10.1, 3.10, 3.9)"
@@ -130,7 +131,7 @@ fn missing_version_lists_available_newest_first() {
 
 #[test]
 fn missing_index_has_no_available_versions() {
-    let pack = DataPack::load(&fixture()).unwrap();
+    let pack = DataPack::load(&fixture(), Game::Poe1).unwrap();
     assert!(matches!(
         resolve("3_29", &pack),
         Err(TreeVersionError::Missing { available, .. }) if available.is_empty()
@@ -140,7 +141,7 @@ fn missing_index_has_no_available_versions() {
 #[test]
 fn malformed_and_escaping_paths_are_errors() {
     let t = Temp::new(INDEX);
-    let mut pack = DataPack::load(t.0.path()).unwrap();
+    let mut pack = DataPack::load(t.0.path(), Game::Poe1).unwrap();
     for version in ["abc", "3_29_", "3_29_alternate_ruthless", "3.29", "3_29\n"] {
         assert!(matches!(
             resolve(version, &pack),
@@ -157,7 +158,7 @@ fn malformed_and_escaping_paths_are_errors() {
     ] {
         t.write_index(&json!({ "3_29": { "tag": "3.29.1", "file": file } }).to_string());
         assert!(matches!(
-            DataPack::load(t.0.path()),
+            DataPack::load(t.0.path(), Game::Poe1),
             Err(LoadError::Invalid { file, .. }) if file == t.0.path().join("tree").join("index.json")
         ));
         pack.tree_index

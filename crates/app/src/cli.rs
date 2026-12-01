@@ -1,18 +1,19 @@
 //! GUI와 단일 실행 잠금을 공유하지 않는 콘솔 명령.
 
 use std::{
+    collections::BTreeSet,
     ffi::OsString,
     io::{self, Write},
-    ops::RangeInclusive,
     path::PathBuf,
     time::SystemTime,
 };
 
 use clap::{Parser, Subcommand};
 use exile_core::{
-    datapack::{DataPack, Names},
+    datapack::Names,
+    game::Game,
     guide::{
-        sources::{CopyOutcome, copy_act, reset_act},
+        sources::{CopyOutcome, copy_act, guide_acts_in, reset_act},
         suggest::suggest,
     },
     state::store::utc_civil,
@@ -21,9 +22,11 @@ use exile_core::{
 use crate::{app, dirs::AppDirs};
 
 pub struct CliEnv {
+    pub game: Game,
     pub user_guide: PathBuf,
     pub guide_copies_file: PathBuf,
     pub pack_dir: PathBuf,
+    pub override_pack_dir: Option<PathBuf>,
     pub guide_dir_set: bool,
 }
 
@@ -54,18 +57,21 @@ enum GuideCommand {
 }
 
 #[derive(Clone)]
-struct Acts(RangeInclusive<u8>);
+enum Acts {
+    All,
+    One(u8),
+}
 
 impl std::str::FromStr for Acts {
     type Err = &'static str;
 
     fn from_str(value: &str) -> Result<Self, Self::Err> {
         if value == "all" {
-            return Ok(Self(1..=10));
+            return Ok(Self::All);
         }
         match value.parse::<u8>() {
-            Ok(act @ 1..=10) => Ok(Self(act..=act)),
-            _ => Err("막은 1~10 또는 all이어야 합니다"),
+            Ok(act @ 1..) => Ok(Self::One(act)),
+            _ => Err("막은 1 이상 또는 all이어야 합니다"),
         }
     }
 }
@@ -73,18 +79,27 @@ impl std::str::FromStr for Acts {
 pub fn main() -> i32 {
     let mut out = io::stdout().lock();
     let prepared = (|| -> anyhow::Result<CliEnv> {
-        let dirs = AppDirs::resolve()?;
-        dirs.ensure()?;
+        let home = AppDirs::resolve_home()?;
         let mut notices = Vec::new();
-        let settings = app::startup_settings(&dirs, &mut notices)?;
+        let settings = app::startup_settings(&home, &mut notices)?;
+        let (game, game_source) = app::startup_game(&home, &settings.paths);
+        let dirs = AppDirs::new(home, game);
+        dirs.ensure()?;
+        env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"))
+            .try_init()?;
+        log::info!("게임 감지: {} ({game_source})", game.label());
         for notice in notices {
             writeln!(out, "{}", notice.text)?;
         }
-        let pack_dir = app::pack_directory(&dirs, &settings)?;
+        let pack_dir = app::default_pack_directory(&dirs, game)?;
+        let override_pack_dir = (!settings.paths.datapack_dir.is_empty())
+            .then(|| PathBuf::from(&settings.paths.datapack_dir));
         Ok(CliEnv {
+            game,
             user_guide: dirs.user_guide,
             guide_copies_file: dirs.guide_copies_file,
             pack_dir,
+            override_pack_dir,
             guide_dir_set: !settings.paths.guide_dir.is_empty(),
         })
     })();
@@ -119,7 +134,29 @@ fn run_inner(
             return Ok(if error.use_stderr() { 2 } else { 0 });
         }
     };
-    let pack = match DataPack::load(&env.pack_dir) {
+    let (pack_dir, pack) =
+        app::load_startup_pack(&env.pack_dir, env.override_pack_dir.as_deref(), env.game);
+    let acts = if let Command::Guide { command } = &cli.command {
+        let mut available: BTreeSet<_> = guide_acts_in(&pack_dir.join("guide")).collect();
+        let act = match command {
+            GuideCommand::Copy { act } => act,
+            GuideCommand::Reset { act } => {
+                available.extend(guide_acts_in(&env.user_guide));
+                act
+            }
+        };
+        if let Acts::One(act) = act {
+            if !available.contains(act) {
+                writeln!(out, "error: 가이드에 없는 막입니다: {act}")?;
+                return Ok(2);
+            }
+            available.retain(|&n| n == *act);
+        }
+        available
+    } else {
+        BTreeSet::new()
+    };
+    let pack = match pack {
         Ok(pack) => pack,
         Err(error) => {
             writeln!(out, "{error}")?;
@@ -129,14 +166,16 @@ fn run_inner(
     match cli.command {
         Command::Id { name } => find_id(&name, &pack.names, out),
         Command::Guide { command } => {
-            let (GuideCommand::Copy { act } | GuideCommand::Reset { act }) = &command;
+            if acts.is_empty() {
+                writeln!(out, "가이드 파일이 없습니다")?;
+            }
             let mut code = 0;
-            for act in act.0.clone() {
+            for act in acts {
                 let result = match command {
                     GuideCommand::Copy { .. } => copy_act(
                         act,
                         &env.user_guide,
-                        &env.pack_dir,
+                        &pack.dir,
                         &env.guide_copies_file,
                         &pack.meta.patch,
                     )

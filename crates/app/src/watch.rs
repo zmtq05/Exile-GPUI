@@ -12,6 +12,7 @@ use exile_core::{
     guide::{
         Guide,
         sources::{SourceDirs, load_guide, watch_dirs},
+        view::act_number,
     },
     search_strings::SearchStrings,
 };
@@ -34,14 +35,8 @@ pub fn classify(path: &Path, guide_dirs: &[PathBuf], home: &Path) -> Option<Targ
     if same_path(parent, home) && name == "search_strings.toml" {
         return Some(Target::SearchStrings);
     }
-    if guide_dirs.iter().any(|dir| same_path(parent, dir)) {
-        let act = name.strip_prefix("act-")?.strip_suffix(".toml")?;
-        if matches!(
-            act,
-            "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "10"
-        ) {
-            return Some(Target::Guide);
-        }
+    if guide_dirs.iter().any(|dir| same_path(parent, dir)) && act_number(&name).is_some() {
+        return Some(Target::Guide);
     }
     None
 }
@@ -264,11 +259,11 @@ pub(crate) fn apply_guide_reload(
 mod tests {
     use super::*;
     use crate::{session::Session, slots::SlotBank};
-    use exile_core::{guide::parse_file, settings::Settings};
+    use exile_core::{game::Game, guide::parse_file, settings::Settings};
 
     fn session() -> Session {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
-        let pack = Arc::new(DataPack::load(&root.join("datapack-mini")).unwrap());
+        let pack = Arc::new(DataPack::load(&root.join("datapack-mini"), Game::Poe1).unwrap());
         let guide = Guide::new(vec![
             parse_file(
                 Path::new("act-1.toml"),
@@ -335,7 +330,7 @@ mod tests {
             pack_dir: root.clone(),
             home: root.join("missing-watch-home"),
             search_strings_file: root.join("missing-watch-home/search_strings.toml"),
-            pack: Arc::new(DataPack::load(&root.join("datapack-mini")).unwrap()),
+            pack: Arc::new(DataPack::load(&root.join("datapack-mini"), Game::Poe1).unwrap()),
         })
         .unwrap();
         assert!(!watcher._worker.is_finished());

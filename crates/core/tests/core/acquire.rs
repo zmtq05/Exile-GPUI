@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use exile_core::{
     acquire::{self, Availability, Source},
     datapack::{Choice, Classes, DataPack, NameEntry, Offer, QuestEntry, Unresolved, VendorReward},
+    game::Game,
     guide::Bandit,
     ids::{ClassId, GemId, NpcId, OfferId, QuestId},
     pob::{self, Pob, PobGem, SkillGroup, SkillSet},
@@ -11,8 +12,11 @@ use exile_core::{
 use serde::Deserialize;
 
 fn pack() -> DataPack {
-    DataPack::load(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/datapack-mini"))
-        .unwrap()
+    DataPack::load(
+        &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/datapack-mini"),
+        Game::Poe1,
+    )
+    .unwrap()
 }
 
 fn setup(gems: &[&str]) -> (SlotState, Pob, DataPack) {
@@ -31,6 +35,7 @@ fn setup(gems: &[&str]) -> (SlotState, Pob, DataPack) {
         );
     }
     let pob = Pob {
+        game: Game::Poe1,
         class: ClassId::from("Witch"),
         ascendancy: None,
         bandit: Bandit::None,
@@ -97,6 +102,23 @@ fn vendor(pack: &mut DataPack, gem: &str, quest: &str, act: u8) {
         act,
         classes: Classes::All,
     });
+}
+
+#[test]
+fn poe2_does_not_plan_gem_acquisition_even_with_usable_rows() {
+    let (slot, mut pob, mut pack) = setup(&["TestGem"]);
+    quest(&mut pack, "offer", "quest", 1, &["TestGem"]);
+    assert_eq!(
+        acquire::plan(&slot, &pob, &pack).gems[&GemId::from("TestGem")].availability,
+        Availability::Yes
+    );
+
+    pack.meta.game = Game::Poe2;
+    pob.game = Game::Poe2;
+    assert_eq!(
+        acquire::plan(&slot, &pob, &pack),
+        acquire::BuildPlan::default()
+    );
 }
 
 #[derive(Debug, Deserialize)]
@@ -936,6 +958,7 @@ mod quest_anchor {
 
     fn pob_for(class: &str, gems: &[GemId]) -> (SlotState, Pob) {
         let pob = Pob {
+            game: Game::Poe1,
             class: ClassId::from(class),
             ascendancy: None,
             bandit: Bandit::None,
@@ -1145,7 +1168,7 @@ mod quest_anchor {
     #[ignore = "approved local dist pack needed"]
     fn approved_pack_a6q4_vendor_gems_land_on_the_act_6_quest_step() {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let pack = DataPack::load(&root.join("dist/exile-gpui-data-3.29.3.4")).unwrap();
+        let pack = DataPack::load(&root.join("dist/exile-gpui-data-3.29.3.4"), Game::Poe1).unwrap();
         let a6q4 = QuestId::from("a6q4");
         assert!(
             pack.quest_rewards

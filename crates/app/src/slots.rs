@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use exile_core::{
     acquire::{self, BuildPlan},
     datapack::DataPack,
+    game::Game,
     guide::{Guide, VisibleStep, validate_acquire_anchors, visible_steps},
     pob::{self, Pob},
     progress::{Progress, ProgressNotice},
@@ -285,7 +286,7 @@ impl SlotBank {
         let mut saves = Vec::new();
         for (&slot, runtime) in &mut self.entries {
             if runtime.writable && (final_save || runtime.dirty) {
-                runtime.state.progress = Some(SlotProgress {
+                runtime.state.progress = runtime.progress.has_position().then(|| SlotProgress {
                     max: runtime.progress.max.clone(),
                     display: runtime.progress.display.clone(),
                     last_area: runtime.progress.last_area.clone(),
@@ -324,7 +325,9 @@ impl RuntimeSlot {
         }
         let build = build_plan(&state, pob.as_ref(), pack, guide, notices);
         let view = visible_steps(guide, &state.conditions, build.as_ref());
-        if view.is_empty()
+        let no_guide = pack.meta.game == Game::Poe2 && guide.files.is_empty();
+        if !no_guide
+            && view.is_empty()
             && (state.progress.is_none()
                 || !Self::has_acquired_guide_offer(&state, guide, build.as_ref()))
         {
@@ -339,7 +342,7 @@ impl RuntimeSlot {
             },
             None => Progress::start(&view),
         };
-        let dirty = Self::relocate_progress(&mut progress, &view, notices);
+        let dirty = !no_guide && Self::relocate_progress(&mut progress, &view, notices);
         Ok(Self {
             state,
             writable,
@@ -441,6 +444,9 @@ pub(crate) fn build_plan(
     let pob = pob?;
     if let Err(error) = validate_skill_selection(&slot.skill_set_selection, pob) {
         notices.push(UiNotice::new("pob-selection", error, NoticeLevel::Error));
+        return None;
+    }
+    if pack.meta.game != Game::Poe1 {
         return None;
     }
     let build = acquire::plan(slot, pob, pack);

@@ -134,7 +134,7 @@ fn fixture(version: u8) -> DataPack {
         ]});
         fs::write(dir.join("game/items.json"), items.to_string()).unwrap();
     }
-    let mut pack = DataPack::load(dir).unwrap();
+    let mut pack = DataPack::load(dir, exile_core::game::Game::Poe1).unwrap();
     for (id, en, ko) in [
         ("Gloves", "Gloves", "장갑"),
         ("Boots", "Boots", "장화"),

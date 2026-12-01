@@ -154,6 +154,7 @@ pub(super) fn copy_notice_pump(
 /// Restore the input profile from the live area, or saved progress before the first log.
 pub(super) fn restore_omni_profile(session: &Session, set_profile: impl FnOnce(OmniProfile)) {
     set_profile(omni::omni_profile(
+        session.game(),
         session.last_area_for_omni(),
         &session.pack().names,
     ));
@@ -265,6 +266,10 @@ pub(super) fn hook_pump(
                         }
                         HookEvent::Action { .. }
                         | HookEvent::DismissItemMenu { .. }
+                        | HookEvent::EscapeLongPress
+                        | HookEvent::DismissEscapeMenu { .. }
+                        | HookEvent::GemCutEscape { .. }
+                        | HookEvent::GemCutAlt { .. }
                         | HookEvent::Mouse(_)
                         | HookEvent::ModeEnded(_) => {
                             let _ = menu_tx.try_send(MenuInput::Hook {
@@ -283,6 +288,10 @@ pub(super) fn hook_pump(
                         HookEvent::Action { .. }
                         | HookEvent::AcquireDigit { .. }
                         | HookEvent::DismissItemMenu { .. }
+                        | HookEvent::EscapeLongPress
+                        | HookEvent::DismissEscapeMenu { .. }
+                        | HookEvent::GemCutEscape { .. }
+                        | HookEvent::GemCutAlt { .. }
                         | HookEvent::Mouse(_)
                         | HookEvent::ModeEnded(_) => {}
                     }

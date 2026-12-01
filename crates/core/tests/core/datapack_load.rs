@@ -2,6 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use exile_core::datapack::{Classes, DataPack, GemColor, LoadError, VendorReward, is_hideout};
+use exile_core::game::Game;
 use exile_core::ids::{AreaId, GemId};
 use serde_json::{Value, json};
 
@@ -30,7 +31,7 @@ fn copy_fixture() -> tempfile::TempDir {
 
 #[test]
 fn loads_mini_pack() {
-    let pack = DataPack::load(&fixture()).unwrap();
+    let pack = DataPack::load(&fixture(), Game::Poe1).unwrap();
     let town = &pack.names.areas[&AreaId("1_1_town".into())];
     assert_eq!(town.en, "Lioneye's Watch");
     assert_eq!(town.ko, "라이온아이 초소");
@@ -53,7 +54,12 @@ fn loads_mini_pack() {
 fn missing_vendor_remains_optional() {
     let t = copy_fixture();
     fs::remove_dir_all(t.path().join("vendor")).unwrap();
-    assert!(DataPack::load(t.path()).unwrap().vendor.is_none());
+    assert!(
+        DataPack::load(t.path(), Game::Poe1)
+            .unwrap()
+            .vendor
+            .is_none()
+    );
 }
 
 #[test]
@@ -66,7 +72,12 @@ fn missing_tree_changes_remains_optional() {
         r#"{"3_30":{"tag":"3.30.0","file":"3.30.0/data.json"}}"#,
     )
     .unwrap();
-    assert!(DataPack::load(t.path()).unwrap().tree_changes.is_none());
+    assert!(
+        DataPack::load(t.path(), Game::Poe1)
+            .unwrap()
+            .tree_changes
+            .is_none()
+    );
 }
 
 #[test]
@@ -94,7 +105,7 @@ fn tree_changes_rejects_missing_target_or_indexed_legacy_version() {
         )
         .unwrap();
         assert!(
-            matches!(DataPack::load(t.path()), Err(LoadError::Invalid { file, .. }) if file == changes),
+            matches!(DataPack::load(t.path(), Game::Poe1), Err(LoadError::Invalid { file, .. }) if file == changes),
             "target={target}, legacy={legacy}"
         );
     }
@@ -117,7 +128,7 @@ fn v1_gems_default_to_white() {
     )
     .unwrap();
 
-    let pack = DataPack::load(t.path()).unwrap();
+    let pack = DataPack::load(t.path(), Game::Poe1).unwrap();
     let gem = &pack.gems[&GemId::from("legacy_gem")];
     assert_eq!(gem.color, GemColor::White);
     assert_eq!(
@@ -138,7 +149,7 @@ fn v2_gems_keep_color() {
     });
     fs::write(t.path().join("game/gems.json"), gems.to_string()).unwrap();
 
-    let pack = DataPack::load(t.path()).unwrap();
+    let pack = DataPack::load(t.path(), Game::Poe1).unwrap();
     for (id, expected) in [
         ("red_gem", GemColor::Str),
         ("green_gem", GemColor::Dex),
@@ -156,7 +167,7 @@ fn load_rejects_format4() {
     set_pack_format(&t, 4);
     fs::write(t.path().join("game/gems.json"), "{").unwrap();
     assert_eq!(
-        DataPack::load(t.path()).unwrap_err(),
+        DataPack::load(t.path(), Game::Poe1).unwrap_err(),
         LoadError::NewerFormat {
             found: 4,
             supported: 3,
@@ -169,7 +180,7 @@ fn load_format3_missing_items_is_error() {
     let t = copy_fixture();
     set_pack_format(&t, 3);
     assert_eq!(
-        DataPack::load(t.path()).unwrap_err(),
+        DataPack::load(t.path(), Game::Poe1).unwrap_err(),
         LoadError::Missing {
             file: t.path().join("game/items.json")
         }
@@ -183,7 +194,7 @@ fn load_format3_rejects_unknown_item_fields() {
     let file = t.path().join("game/items.json");
     fs::write(&file, r#"{"bases":{},"uniques":[],"extra":0}"#).unwrap();
     assert!(
-        matches!(DataPack::load(t.path()), Err(LoadError::Parse { file: path, .. }) if path == file)
+        matches!(DataPack::load(t.path(), Game::Poe1), Err(LoadError::Parse { file: path, .. }) if path == file)
     );
 }
 
@@ -217,7 +228,7 @@ fn format3_with_items() -> tempfile::TempDir {
 #[test]
 fn load_format3_reads_items() {
     let t = format3_with_items();
-    let pack = DataPack::load(t.path()).unwrap();
+    let pack = DataPack::load(t.path(), Game::Poe1).unwrap();
     let base = &pack.items.bases["leather_ring"];
     assert_eq!(base.en, "Leather Ring");
     assert_eq!(base.class.as_str(), "Ring");
@@ -232,14 +243,14 @@ fn load_format3_reads_items() {
 fn load_format2_without_items_is_empty() {
     let t = copy_fixture();
     set_pack_format(&t, 2);
-    let pack = DataPack::load(t.path()).unwrap();
+    let pack = DataPack::load(t.path(), Game::Poe1).unwrap();
     assert_eq!(pack.items, exile_core::datapack::items::Items::default());
 }
 
 #[test]
 fn longest_base_in_prefers_longer() {
     let t = format3_with_items();
-    let pack = DataPack::load(t.path()).unwrap();
+    let pack = DataPack::load(t.path(), Game::Poe1).unwrap();
     let ring = "Ring".into();
     assert_eq!(
         pack.longest_base_in("강인한 가죽 링", &ring),
@@ -259,7 +270,7 @@ fn format_zero_is_rejected() {
     let t = copy_fixture();
     set_pack_format(&t, 0);
     assert!(matches!(
-        DataPack::load(t.path()),
+        DataPack::load(t.path(), Game::Poe1),
         Err(LoadError::Invalid { file, .. }) if file.ends_with("meta.json")
     ));
 }
@@ -274,7 +285,7 @@ fn unknown_gem_fields_are_rejected() {
     )
     .unwrap();
     assert!(matches!(
-        DataPack::load(t.path()),
+        DataPack::load(t.path(), Game::Poe1),
         Err(LoadError::Parse { file, .. }) if file.ends_with("game/gems.json")
     ));
 }
@@ -290,7 +301,7 @@ fn broken_json_reports_position() {
         .map(|(i, l)| if i == 2 { "  !!!" } else { l })
         .collect();
     fs::write(&f, broken.join("\n")).unwrap();
-    match DataPack::load(t.path()).unwrap_err() {
+    match DataPack::load(t.path(), Game::Poe1).unwrap_err() {
         LoadError::Parse { file, line, .. } => {
             assert_eq!(line, 3);
             assert!(file.ends_with("game/names.json"), "{file:?}");
@@ -328,7 +339,7 @@ fn orbits_length_checked() {
     )
     .unwrap();
     assert!(matches!(
-        DataPack::load(t.path()).unwrap_err(),
+        DataPack::load(t.path(), Game::Poe1).unwrap_err(),
         LoadError::Invalid { .. }
     ));
     let o16 = vec!["0"; 16].join(",");
@@ -337,7 +348,7 @@ fn orbits_length_checked() {
         format!("{{\"16\":[{o16}],\"40\":[{o40}]}}"),
     )
     .unwrap();
-    let pack = DataPack::load(t.path()).unwrap();
+    let pack = DataPack::load(t.path(), Game::Poe1).unwrap();
     assert_eq!(pack.orbits.unwrap().o40.len(), 40);
 }
 
@@ -345,6 +356,82 @@ fn orbits_length_checked() {
 fn hideout_rule() {
     assert!(is_hideout(&AreaId("HideoutVilla".into())));
     assert!(!is_hideout(&AreaId("1_1_town".into())));
+    // PoE2 지역 Id: 은신처는 접두사나 접미사 어디에 있어도 맞고, 캠페인 마을은 아니다.
+    assert!(is_hideout(&AreaId("PersonalHideout".into())));
+    assert!(is_hideout(&AreaId("MapHideoutFelled_Claimable".into())));
+    assert!(!is_hideout(&AreaId("G1_town".into())));
+}
+
+fn poe2_pack() -> tempfile::TempDir {
+    let t = copy_fixture();
+    let file = t.path().join("meta.json");
+    let mut meta: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    meta["game"] = json!("poe2");
+    fs::write(file, meta.to_string()).unwrap();
+    fs::remove_file(t.path().join("game/quest_rewards.json")).unwrap();
+    fs::remove_dir_all(t.path().join("guide")).unwrap();
+    t
+}
+
+#[test]
+fn meta_without_game_is_poe1() {
+    let pack = DataPack::load(&fixture(), Game::Poe1).unwrap();
+    assert_eq!(pack.meta.game, Game::Poe1);
+    let meta: Value =
+        serde_json::from_slice(&fs::read(fixture().join("meta.json")).unwrap()).unwrap();
+    assert!(meta.get("game").is_none());
+}
+
+#[test]
+fn game_mismatch_is_rejected_both_ways() {
+    let poe2 = poe2_pack();
+    assert_eq!(
+        DataPack::load(poe2.path(), Game::Poe1).unwrap_err(),
+        LoadError::GameMismatch {
+            file: poe2.path().join("meta.json"),
+            expected: Game::Poe1,
+            found: Game::Poe2,
+        }
+    );
+    assert_eq!(
+        DataPack::load(&fixture(), Game::Poe2).unwrap_err(),
+        LoadError::GameMismatch {
+            file: fixture().join("meta.json"),
+            expected: Game::Poe2,
+            found: Game::Poe1,
+        }
+    );
+}
+
+#[test]
+fn poe2_pack_needs_no_rewards_guide_or_vendor() {
+    let t = poe2_pack();
+    let pack = DataPack::load(t.path(), Game::Poe2).unwrap();
+    assert_eq!(pack.meta.game, Game::Poe2);
+    assert!(pack.quest_rewards.offers.is_empty());
+    // 상인 폴더가 남아 있어도 PoE2에서는 읽지 않는다.
+    assert!(t.path().join("vendor").is_dir());
+    assert!(pack.vendor.is_none());
+}
+
+#[test]
+fn poe1_pack_still_requires_rewards_and_guide() {
+    let t = copy_fixture();
+    fs::remove_file(t.path().join("game/quest_rewards.json")).unwrap();
+    assert_eq!(
+        DataPack::load(t.path(), Game::Poe1).unwrap_err(),
+        LoadError::Missing {
+            file: t.path().join("game/quest_rewards.json")
+        }
+    );
+    let t = copy_fixture();
+    fs::remove_dir_all(t.path().join("guide")).unwrap();
+    assert_eq!(
+        DataPack::load(t.path(), Game::Poe1).unwrap_err(),
+        LoadError::Missing {
+            file: t.path().join("guide")
+        }
+    );
 }
 
 #[test]
@@ -355,7 +442,7 @@ fn regex_ko_loads_gem_ids_as_a_set() {
         r#"["Metadata/Items/Gems/SkillGemFireball","Metadata/Items/Gems/SkillGemFireball"]"#,
     )
     .unwrap();
-    let pack = DataPack::load(t.path()).unwrap();
+    let pack = DataPack::load(t.path(), Game::Poe1).unwrap();
     assert_eq!(
         pack.regex_ko,
         std::collections::BTreeSet::from([exile_core::ids::GemId::from(
@@ -371,7 +458,12 @@ fn absent_regex_ko_keeps_old_pack_loadable() {
     if file.exists() {
         fs::remove_file(file).unwrap();
     }
-    assert!(DataPack::load(t.path()).unwrap().regex_ko.is_empty());
+    assert!(
+        DataPack::load(t.path(), Game::Poe1)
+            .unwrap()
+            .regex_ko
+            .is_empty()
+    );
 }
 
 #[test]
@@ -379,7 +471,7 @@ fn malformed_regex_ko_is_not_silently_ignored() {
     let t = copy_fixture();
     fs::write(t.path().join("game/regex_ko.json"), "{}").unwrap();
     assert!(
-        matches!(DataPack::load(t.path()), Err(LoadError::Parse { file, .. })
+        matches!(DataPack::load(t.path(), Game::Poe1), Err(LoadError::Parse { file, .. })
         if file.ends_with("game/regex_ko.json"))
     );
 }
@@ -401,7 +493,7 @@ fn empty_korean_item_names_do_not_match() {
         }"#,
     )
     .unwrap();
-    let pack = DataPack::load(t.path()).unwrap();
+    let pack = DataPack::load(t.path(), Game::Poe1).unwrap();
     let ring = "Ring".into();
     assert_eq!(pack.longest_base_in("견본", &ring), None);
     assert_eq!(pack.base_by_ko(""), None);

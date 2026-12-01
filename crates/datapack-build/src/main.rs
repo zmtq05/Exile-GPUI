@@ -8,11 +8,15 @@ use datapack_build::{
     anonymize, assets, check, config, content, convert_route, exceptions, pack, replay, tables,
     tree, wiki,
 };
+use exile_core::game::Game;
 
 #[derive(Debug, Parser)]
 #[command(name = "datapack-build", about = "Exile-GPUI 데이터 팩 빌드 도구")]
 struct Cli {
-    /// 패치 번호 또는 `latest`. 없으면 PoE1 최신 패치.
+    /// 사용할 게임 (poe1 또는 poe2).
+    #[arg(long, default_value = "poe1", value_parser = parse_game)]
+    game: Game,
+    /// CDN 패치 번호 또는 `latest`.
     #[arg(long)]
     patch: Option<String>,
     /// 추출 결과와 가공 산출물 폴더.
@@ -68,6 +72,10 @@ enum Command {
     Pack,
 }
 
+fn parse_game(token: &str) -> Result<Game, String> {
+    Game::from_token(token).ok_or_else(|| format!("지원하지 않는 게임: {token} (poe1 또는 poe2)"))
+}
+
 fn main() -> ExitCode {
     env_logger::init();
     match run(Cli::parse()) {
@@ -82,9 +90,9 @@ fn main() -> ExitCode {
 fn run(cli: Cli) -> anyhow::Result<()> {
     // 읽기 전용 명령과 로그 익명화는 빌드 설정이 없어도 실행할 수 있다.
     match cli.command {
-        Command::Check { pack } => check::run(&pack),
+        Command::Check { pack } => check::run(&pack, cli.game),
         Command::Diff { old, new } => content::diff(&old, &new),
-        Command::Replay { pack, lookahead } => replay::run(&pack, lookahead),
+        Command::Replay { pack, lookahead } => replay::run(&pack, cli.game, lookahead),
         Command::AnonymizeLog {
             input,
             output,
@@ -97,11 +105,23 @@ fn run(cli: Cli) -> anyhow::Result<()> {
             Ok(())
         }
         command => {
-            let mut cfg = config::load(&cli.repo)?;
+            if cli.game == Game::Poe2 && matches!(command, Command::Wiki | Command::ConvertRoute) {
+                anyhow::bail!("PoE2에서는 상인 자료와 exile-leveling 가이드를 만들지 않습니다");
+            }
+            if cli.game == Game::Poe2 && matches!(command, Command::Tree) {
+                anyhow::bail!(
+                    "PoE2는 패시브 트리 자료를 만들지 않습니다. 게임 안 빌드 플래너를 사용하세요"
+                );
+            }
+            let mut cfg = config::load(&cli.repo, cli.game)?;
+            let build_dir = match cli.game {
+                Game::Poe1 => cli.build_dir.clone(),
+                Game::Poe2 => cli.build_dir.join(cli.game.token()),
+            };
             cfg.patch = match cli.patch {
                 Some(patch) if patch != "latest" => patch,
                 _ => {
-                    let latest = config::latest_patch()?;
+                    let latest = config::latest_patch(cli.game)?;
                     println!("최신 패치: {latest}");
                     latest
                 }
@@ -110,10 +130,15 @@ fn run(cli: Cli) -> anyhow::Result<()> {
                 .map_err(|e| anyhow::anyhow!("잘못된 패치 번호 {:?}: {e}", cfg.patch))?;
             match command {
                 Command::Tables => {
-                    let ex = exceptions::load(&cli.repo)?;
-                    let raw_dir = cli.build_dir.join("raw").join(&cfg.patch);
-                    let out_dir = cli.build_dir.join("pack-staging").join(&cfg.patch);
-                    let report = tables::run(&raw_dir, &cfg, &ex, &out_dir)?;
+                    let raw_dir = build_dir.join("raw").join(&cfg.patch);
+                    let out_dir = build_dir.join("pack-staging").join(&cfg.patch);
+                    let report = match cfg.game {
+                        Game::Poe1 => {
+                            let ex = exceptions::load(&cli.repo)?;
+                            tables::run(&raw_dir, &cfg, &ex, &out_dir)?
+                        }
+                        Game::Poe2 => tables::run_poe2(&raw_dir, &cfg, &out_dir)?,
+                    };
                     println!("{report}");
                     println!("출력: {}", out_dir.display());
                 }
@@ -123,10 +148,10 @@ fn run(cli: Cli) -> anyhow::Result<()> {
                             anyhow::anyhow!("잘못된 에셋 원본 패치 번호 {source:?}: {e}")
                         })?;
                     }
-                    assets::run(&cli.build_dir, &cfg, from.as_deref().unwrap_or(&cfg.patch))?;
+                    assets::run(&build_dir, &cfg, from.as_deref().unwrap_or(&cfg.patch))?;
                 }
                 Command::Wiki => {
-                    let report = wiki::run(&cli.build_dir, &cli.repo, &cfg)?;
+                    let report = wiki::run(&build_dir, &cli.repo, &cfg)?;
                     println!(
                         "server_count={:?} rows={} duplicate_rows={} requests={} wiki_gems={} matched_gems={} P0-5={}",
                         report.server_count,
@@ -143,17 +168,17 @@ fn run(cli: Cli) -> anyhow::Result<()> {
                     );
                 }
                 Command::Tree => {
-                    let report = tree::run(&cli.build_dir, &cfg)?;
+                    let report = tree::run(&build_dir, &cfg)?;
                     for (tag, bytes) in report.tags.iter().zip(&report.bytes) {
                         println!("트리 태그: {tag} ({bytes} 바이트)");
                     }
                 }
                 Command::ConvertRoute => {
                     let ex = exceptions::load(&cli.repo)?;
-                    convert_route::run(&cli.build_dir, &cli.repo, &cfg, &ex)?;
+                    convert_route::run(&build_dir, &cli.repo, &cfg, &ex)?;
                 }
                 Command::Pack => {
-                    let output = pack::run(&cli.build_dir, &cli.repo, &cfg)?;
+                    let output = pack::run(&build_dir, &cli.repo, &cfg)?;
                     println!("출력: {}", output.display());
                 }
                 _ => unreachable!("설정이 필요 없는 명령은 위에서 처리한다"),

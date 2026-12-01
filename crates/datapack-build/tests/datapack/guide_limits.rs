@@ -19,6 +19,7 @@ fn pack_check_rejects_nine_guide_lines() {
     let temp = TempPack(root);
     let pack = DataPack::load(
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/datapack-mini"),
+        exile_core::game::Game::Poe1,
     )
     .unwrap();
     fs::write(

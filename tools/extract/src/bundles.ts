@@ -1,13 +1,23 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { decompressSliceInBundle, decompressedBundleSize, getFileInfo, readIndexBundle, toCdnUrl } from "pathofexile-dat/bundles.js";
+import { decompressSliceInBundle, decompressedBundleSize, getFileInfo, readIndexBundle } from "pathofexile-dat/bundles.js";
+import type { Game } from "./config.ts";
 
 export const EXTRACT_DIR = path.resolve(import.meta.dirname, "..");
 export const REPO_ROOT = path.resolve(EXTRACT_DIR, "..", "..");
 const CACHE_ROOT = path.join(EXTRACT_DIR, ".cache");
 // poe-tool-dev가 관리하는 PoE1 최신 패치 번호. GGG 공식 자료는 아니다.
 const LATEST_PATCH_URL = "https://raw.githubusercontent.com/poe-tool-dev/latest-patch-version/main/latest.txt";
+const CDN_HOST: Record<Game, string> = {
+  poe1: "https://patch.poecdn.com",
+  poe2: "https://patch-poe2.poecdn.com",
+};
+
+export function rawPatchDir(game: Game, patch: string): string {
+  const build = path.join(REPO_ROOT, "build");
+  return path.join(game === "poe1" ? build : path.join(build, game), "raw", patch);
+}
 
 export type ReadGameFile = (fullPath: string) => Promise<Uint8Array | null>;
 
@@ -17,22 +27,29 @@ export class MissingGamePath extends Error {
   }
 }
 
-export async function parsePatch(command: "tables" | "assets"): Promise<string> {
-  let patch: string;
+export async function parsePatch(command: "tables" | "assets"): Promise<{ game: Game; patch: string }> {
+  const usage = `사용법: npm run ${command} [-- --game <poe1|poe2> --patch <패치|latest>]`;
+  let values;
   try {
-    patch = parseArgs({ options: { patch: { type: "string" } }, strict: true }).values.patch ?? "latest";
+    ({ values } = parseArgs({ options: { game: { type: "string" }, patch: { type: "string" } }, strict: true }));
   } catch (error) {
-    throw new Error(`${(error as Error).message}\n사용법: npm run ${command} [-- --patch <패치|latest>]`);
+    throw new Error(`${(error as Error).message}\n${usage}`);
   }
+  const game = values.game ?? "poe1";
+  if (game !== "poe1" && game !== "poe2") throw new Error(`지원하지 않는 게임: ${game}\n${usage}`);
+  let patch = values.patch ?? "latest";
   if (patch === "latest") {
+    if (game === "poe2") throw new Error("PoE2 CDN 패치 번호를 --patch로 지정하세요.");
     const response = await fetch(LATEST_PATCH_URL);
     if (!response.ok) throw new Error(`${LATEST_PATCH_URL} 응답이 ${response.status}이다.`);
     patch = (await response.text()).trim();
     console.log(`최신 패치: ${patch}`);
   }
-  // 경로와 URL에 그대로 쓰므로 3.x 패치 번호 모양만 받는다.
-  if (!/^3(\.\d+)+$/.test(patch)) throw new Error(`패치 번호 모양이 맞지 않는다: ${patch} (예: 3.29.3.4)`);
-  return patch;
+  // 패치 번호를 경로와 URL에 그대로 쓴다.
+  if (!(game === "poe1" ? /^3(\.\d+)+$/ : /^(?:0|[1-9]\d*)(\.\d+)+$/).test(patch)) {
+    throw new Error(`패치 번호 모양이 맞지 않는다: ${game} ${patch}`);
+  }
+  return { game, patch };
 }
 
 export function reportExtractionError(error: unknown): void {
@@ -41,14 +58,15 @@ export function reportExtractionError(error: unknown): void {
 }
 
 /** 같은 패치의 번들만 .cache 에 보관하고 읽는다. */
-async function fetchBundle(patch: string, name: string): Promise<Uint8Array> {
-  const cached = path.join(CACHE_ROOT, patch, name.replaceAll("/", "@"));
+async function fetchBundle(game: Game, patch: string, name: string): Promise<Uint8Array> {
+  const cache = game === "poe1" ? CACHE_ROOT : path.join(CACHE_ROOT, game);
+  const cached = path.join(cache, patch, name.replaceAll("/", "@"));
   try {
     return await readFile(cached);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
-  const url = toCdnUrl(patch, name);
+  const url = `${CDN_HOST[game]}/${patch}/Bundles2/${name}`;
   console.log(`받는 중: ${url}`);
   const response = await fetch(url);
   if (!response.ok) throw new Error(`${url} 응답이 ${response.status}이다.`);
@@ -58,8 +76,8 @@ async function fetchBundle(patch: string, name: string): Promise<Uint8Array> {
   return bytes;
 }
 
-export async function openPatch(patch: string): Promise<{ indexBin: Uint8Array; readGameFile: ReadGameFile }> {
-  const indexBin = await fetchBundle(patch, "_.index.bin");
+export async function openPatch(game: Game, patch: string): Promise<{ indexBin: Uint8Array; readGameFile: ReadGameFile }> {
+  const indexBin = await fetchBundle(game, patch, "_.index.bin");
   const indexBundle = new Uint8Array(decompressedBundleSize(indexBin));
   decompressSliceInBundle(indexBin, 0, indexBundle);
   const { bundlesInfo, filesInfo } = readIndexBundle(indexBundle);
@@ -70,7 +88,7 @@ export async function openPatch(patch: string): Promise<{ indexBin: Uint8Array; 
       const info = getFileInfo(fullPath, bundlesInfo, filesInfo);
       if (!info) return null;
       try {
-        const bundle = await fetchBundle(patch, info.bundle);
+        const bundle = await fetchBundle(game, patch, info.bundle);
         const contents = new Uint8Array(info.size);
         decompressSliceInBundle(bundle, info.offset, contents);
         return contents;

@@ -1,6 +1,7 @@
 use std::path::Path;
 
 use exile_core::datapack::DataPack;
+use exile_core::game::Game;
 use exile_core::guide::{
     Conditions, Guide, all_combinations, guide_files_in, read_guide_files, visible_steps,
 };
@@ -13,7 +14,7 @@ const VARIANTS: [Variant; 3] = [Variant::Plain, Variant::TownRoundTrip, Variant:
 fn fixture(directory: &str) -> (Guide, DataPack) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
     let guide = read_guide_files(&guide_files_in(&root.join("guide").join(directory))).unwrap();
-    let pack = DataPack::load(&root.join("datapack-mini")).unwrap();
+    let pack = DataPack::load(&root.join("datapack-mini"), Game::Poe1).unwrap();
     (guide, pack)
 }
 

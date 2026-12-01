@@ -1,19 +1,25 @@
 //! 게임에서 복사와 검색창 붙여넣기에 쓸 키 순서와 주입 입력 실행.
-//! 실기 관문에서 Enter 없이 검색·강조가 적용되고 Enter는 채팅으로 전송함을 확인하여 보내지 않는다.
+//! Enter는 게임 채팅으로 전송될 수 있어 검색에서 보내지 않는다.
 //! 키 누름 직전마다 호출자의 대상 확인을 거친다.
 //! 취소, 대상 확인 실패, 송신 실패 시 이 실행이 누른 키를 누른 반대 순서로 뗀다.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
-
-use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT,
-    KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, MAPVK_VK_TO_VSC, MapVirtualKeyW, SendInput,
-    VIRTUAL_KEY, VK_C, VK_CONTROL, VK_DELETE, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN,
-    VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_RWIN,
+use windows::Win32::{
+    Foundation::POINT,
+    UI::{
+        Input::KeyboardAndMouse::{
+            GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBD_EVENT_FLAGS,
+            KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, MAPVK_VK_TO_VSC, MOUSE_EVENT_FLAGS,
+            MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEINPUT, MapVirtualKeyW, SendInput,
+            VIRTUAL_KEY, VK_C, VK_CONTROL, VK_DELETE, VK_ESCAPE, VK_LCONTROL, VK_LMENU, VK_LSHIFT,
+            VK_LWIN, VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_RWIN,
+        },
+        WindowsAndMessaging::{GetWindowThreadProcessId, WindowFromPoint},
+    },
 };
 
-use crate::INPUT_MARK;
+use crate::{INPUT_MARK, PhysicalPoint, game, mouse_pos::cursor_physical};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
@@ -40,6 +46,51 @@ pub fn paste_steps(paste_delay_ms: u32) -> Vec<Step> {
         Wait(10),
         Up(VK_CONTROL.0),
     ]
+}
+
+/// 복사한 아이템 아래에 커서가 그대로 있고 게임이 전경일 때만 우클릭한다.
+pub fn right_click_at(pid: u32, point: PhysicalPoint) -> bool {
+    if cursor_physical() != Some(point) {
+        return false;
+    }
+    let mut hit_pid = 0;
+    // SAFETY: 포인터는 쓰기 가능한 지역 변수이며, 사라진 창은 PID를 남기지 않는다.
+    unsafe {
+        let hit = WindowFromPoint(POINT {
+            x: point.x,
+            y: point.y,
+        });
+        GetWindowThreadProcessId(hit, Some(&mut hit_pid));
+    }
+    if hit_pid != pid || game::foreground_pid() != Some(pid) {
+        return false;
+    }
+    let click = |flags: MOUSE_EVENT_FLAGS| INPUT {
+        r#type: INPUT_MOUSE,
+        Anonymous: INPUT_0 {
+            mi: MOUSEINPUT {
+                dwFlags: flags,
+                dwExtraInfo: INPUT_MARK,
+                ..MOUSEINPUT::default()
+            },
+        },
+    };
+    let inputs = [click(MOUSEEVENTF_RIGHTDOWN), click(MOUSEEVENTF_RIGHTUP)];
+    match send_inputs(&inputs) {
+        2 => true,
+        1 => {
+            let _ = send_inputs(&inputs[1..]);
+            false
+        }
+        _ => false,
+    }
+}
+
+pub fn alt_held() -> bool {
+    // SAFETY: 물리 키의 현재 상태만 읽는다.
+    unsafe {
+        GetAsyncKeyState(i32::from(VK_LMENU.0)) < 0 || GetAsyncKeyState(i32::from(VK_RMENU.0)) < 0
+    }
 }
 
 /// Ctrl+C만 보낸다. C를 떼고 Ctrl을 떼기 전 10ms 기다린다.
@@ -106,6 +157,17 @@ fn key_input(vk: u16, up: bool) -> INPUT {
                 dwExtraInfo: INPUT_MARK,
             },
         },
+    }
+}
+
+pub(crate) fn replay_escape() {
+    let inputs = [key_input(VK_ESCAPE.0, false), key_input(VK_ESCAPE.0, true)];
+    let sent = send_inputs(&inputs);
+    if sent != 2 {
+        if sent == 1 {
+            let _ = send_inputs(&inputs[1..]);
+        }
+        log::warn!("ESC 재생 입력 {sent}/2개 전송");
     }
 }
 

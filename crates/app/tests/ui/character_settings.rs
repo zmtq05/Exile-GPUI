@@ -24,6 +24,65 @@ fn delete_release_distinguishes_short_presses_from_cancellations() {
 }
 
 #[test]
+fn poe2_hides_bandit_library_and_gem_plan_controls() {
+    use exile_app::{
+        session::Session,
+        slots::SlotBank,
+        ui::{
+            SessionModel, character_settings::CharacterSettings, icon_set::IconSet, theme::Theme,
+        },
+    };
+    use exile_core::{
+        datapack::DataPack,
+        game::Game,
+        guide::{guide_files_in, read_guide_files},
+        settings::Settings,
+    };
+    use gpui::{AppContext as _, TestAppContext};
+    use std::{path::Path, sync::Arc};
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
+    let guide = read_guide_files(&guide_files_in(&root.join("guide/valid"))).unwrap();
+    let mut app = TestAppContext::single();
+    let mut shown = Vec::new();
+    for game in [Game::Poe1, Game::Poe2] {
+        let mut pack = DataPack::load(&root.join("datapack-mini"), Game::Poe1).unwrap();
+        pack.meta.game = game;
+        let pack = Arc::new(pack);
+        let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
+        let session = Session::new(pack, guide.clone(), bank, &Settings::default()).unwrap();
+        app.update(|cx| {
+            cx.set_global(Theme {
+                font_family: "Malgun Gothic".into(),
+                font_size: 14,
+            });
+            cx.set_global(IconSet::load(&root.join("datapack-mini")));
+        });
+        let model = app.new(|_| SessionModel {
+            session,
+            debug: Default::default(),
+            force_redraw: false,
+        });
+        let (_view, cx) = app.add_window_view(|w, cx| CharacterSettings::new(model.clone(), w, cx));
+        cx.simulate_resize(size(px(1060.), px(820.)));
+        cx.run_until_parked();
+        shown.push(
+            [
+                "character-gems",
+                "character-condition-library",
+                "character-condition-모두 처치",
+                "character-condition-league-start",
+            ]
+            .map(|selector| cx.debug_bounds(selector).is_some()),
+        );
+    }
+    assert_eq!(
+        shown,
+        [[true, true, true, true], [false, false, false, true]]
+    );
+}
+
+#[test]
 fn skill_and_tree_lists_are_independent_columns_beside_gems() {
     use exile_app::{
         session::Session,
@@ -44,7 +103,9 @@ fn skill_and_tree_lists_are_independent_columns_beside_gems() {
     use gpui::{AppContext as _, Modifiers, TestAppContext};
     use std::{cell::RefCell, path::Path, rc::Rc, sync::Arc};
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
-    let pack = Arc::new(DataPack::load(&root.join("datapack-mini")).unwrap());
+    let pack = Arc::new(
+        DataPack::load(&root.join("datapack-mini"), exile_core::game::Game::Poe1).unwrap(),
+    );
     let guide = read_guide_files(&guide_files_in(&root.join("guide/valid"))).unwrap();
     let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
     let raw = include_str!("../../../core/tests/fixtures/pob/fixed_build.xml");

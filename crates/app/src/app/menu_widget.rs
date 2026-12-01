@@ -1,0 +1,136 @@
+use anyhow::{Context as _, Result};
+use exile_core::{
+    geometry::{PhysicalRect, clamp_into},
+    input::Mode,
+};
+use exile_platform::{
+    hook::HookHandle,
+    mouse_pos::{cursor_physical, primary_button_down},
+    window::{self, WindowMode},
+};
+use gpui::{AsyncApp, Subscription, WindowId};
+
+use super::{
+    MenuInput,
+    item_menu::{ItemMenuPlacement, sync_item_menu_placement},
+    windows::Attached,
+};
+use crate::{
+    overlay::{OverlayWindow, adopt_overlay, open_hidden_overlay, place_overlay_and_measure},
+    ui::{
+        menu_widget::{MenuWidget, WidgetEvent},
+        theme::Theme,
+    },
+};
+
+pub(super) struct OpenMenuWidget {
+    window: OverlayWindow<MenuWidget>,
+    _subscription: Subscription,
+    rect: PhysicalRect,
+    placed: Option<PhysicalRect>,
+    pub(super) generation: u64,
+}
+
+impl OpenMenuWidget {
+    pub(super) fn open(
+        cx: &mut AsyncApp,
+        current: &Attached,
+        generation: u64,
+        tx: async_channel::Sender<MenuInput>,
+    ) -> Result<Self> {
+        let hook = current
+            .hook
+            .as_deref()
+            .context("ESC 메뉴용 훅이 없습니다")?;
+        let monitor = window::monitor_rect(current.game.hwnd)?;
+        let cursor = cursor_physical().unwrap_or_else(|| current.rect.center());
+        let mut subscription = None;
+        let (window, rect) = cx.update(|cx| {
+            let (width, height) = MenuWidget::physical_size(cx.global::<Theme>().font_size);
+            let rect = clamp_into(
+                PhysicalRect {
+                    x: cursor.x.saturating_sub((width / 2) as i32),
+                    y: cursor.y.saturating_sub((height / 2) as i32),
+                    width,
+                    height,
+                },
+                monitor,
+            );
+            let window = open_hidden_overlay(cx, rect, current.scale, |window, cx| {
+                let window = window.window_handle().window_id();
+                subscription = Some(cx.subscribe(
+                    &cx.entity(),
+                    move |_, _, &WidgetEvent(command), _| {
+                        let _ = tx.try_send(MenuInput::MenuWidgetPicked { window, command });
+                    },
+                ));
+                MenuWidget::default()
+            })?;
+            Ok::<_, anyhow::Error>((window, rect))
+        })?;
+        if let Err(error) = adopt_overlay(window.hwnd(), WindowMode::Interactive) {
+            window.close(cx);
+            return Err(error);
+        }
+        hook.prepare_escape_menu(window.handle().window_id().as_u64());
+        Ok(Self {
+            window,
+            _subscription: subscription.expect("ESC 메뉴 구독"),
+            rect,
+            placed: None,
+            generation,
+        })
+    }
+
+    pub(super) fn place(&mut self, cx: &mut AsyncApp, current: &Attached) -> ItemMenuPlacement {
+        let Some(hook) = current
+            .hook
+            .as_deref()
+            .filter(|h| h.mode() == Mode::Default)
+        else {
+            return ItemMenuPlacement::Close;
+        };
+        let hwnd = self.window.hwnd();
+        let rect = self.rect;
+        if self.placed.is_some() {
+            // 원본 보조 목록은 누르고 있는 동안 커서가 바깥을 지나도 유지한다.
+            let left = cursor_physical().is_some_and(|cursor| !rect.contains(cursor));
+            let keep_submenu = left
+                && primary_button_down()
+                && self
+                    .window
+                    .handle()
+                    .read_with(cx, |view, _| view.selecting_submenu())
+                    .unwrap_or(false);
+            if window::outer_rect(hwnd) != Some(rect) || (left && !keep_submenu) {
+                return ItemMenuPlacement::Close;
+            }
+        }
+        let id = self.window.handle().window_id().as_u64();
+        sync_item_menu_placement(
+            &mut self.placed,
+            rect,
+            || hook.escape_menu_mouse_prepared(id),
+            || {
+                (place_overlay_and_measure(hwnd, rect) == Some(rect) && current.in_foreground())
+                    .then_some(rect)
+            },
+            || hook.activate_escape_menu(id, rect),
+            || window::show(hwnd),
+        )
+    }
+
+    pub(super) fn visible_window(&self) -> Option<WindowId> {
+        self.placed.map(|_| self.window.handle().window_id())
+    }
+
+    pub(super) fn close(self, cx: &mut AsyncApp, hook: Option<&HookHandle>) {
+        if self.placed.is_some() {
+            window::hide(self.window.hwnd());
+        }
+        if let Some(hook) = hook {
+            hook.clear_escape_menu();
+        }
+        self.window.close(cx);
+    }
+}

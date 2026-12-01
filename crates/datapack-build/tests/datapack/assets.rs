@@ -89,6 +89,7 @@ impl Build {
         datapack_build::tables::run(
             &builder.join("tests/fixtures/raw-mini"),
             &datapack_build::config::BuildConfig {
+                game: exile_core::game::Game::Poe1,
                 patch: PATCH.into(),
                 tree_leagues: 0,
                 tree_legacy_leagues: 0,
@@ -118,7 +119,7 @@ impl Build {
 
     fn stage_and_pack(&self) -> PathBuf {
         self.stage();
-        let mut cfg = datapack_build::config::load(&self.0).unwrap();
+        let mut cfg = datapack_build::config::load(&self.0, exile_core::game::Game::Poe1).unwrap();
         cfg.patch = PATCH.into();
         datapack_build::pack::run(&self.0.join("build"), &self.0, &cfg).unwrap()
     }

@@ -5,8 +5,9 @@ use std::{
 
 use exile_core::{
     detect::CaptureMethod,
+    game::Game,
     geometry::PhysicalRect,
-    input::{ActionPhase, Mode},
+    input::{Action, ActionKey, ActionPhase, Mode},
     item_text,
 };
 use exile_platform::{
@@ -14,7 +15,7 @@ use exile_platform::{
     hook::{EndedMode, HookEvent, HookHandle, MouseEvent, TreeWheel, tick_ms, wheel_epoch},
     instance::open_url,
     mouse_pos::cursor_physical,
-    window,
+    send, window,
 };
 use gpui::AsyncApp;
 
@@ -23,6 +24,7 @@ use crate::{
     app::{
         MenuInput, OmniBarriers, OmniCommand, OmniInput, hook_inbox_drained,
         item_menu::{OpenItemMenu, take_dismissed_item_menu},
+        menu_widget::OpenMenuWidget,
         omni_fallback,
         pumps::{
             CopyNoticeInput, DebugRecording, OmniProfileSink, apply_log_event, apply_search_reload,
@@ -44,12 +46,16 @@ use crate::{
     omni::{self, MenuEffect},
     overlay::request_place,
     paste::PasteOutcome,
+    restart,
     session::{NoticeLevel, UiNotice},
     slots::{ImportToken, ImportedPob},
+    tray::TrayCommand,
     ui::{
         acquire_popup::{AcquireWindow, Input as AcquireInput},
         calibrate::{CalibrateEvent, validate_context},
+        gem_cut::{GemCutView, GemCutWindow},
         gem_links::{GemLinksView, GemLinksWindow},
+        menu_widget::WidgetCommand,
         search_menu::{SearchMenuEvent, menu_width, rows_for, window_height},
         theme,
         toast::PublishedNotice,
@@ -301,13 +307,105 @@ impl Coordinator {
                     continue;
                 }
                 MenuInput::Hook {
+                    event: HookEvent::EscapeLongPress,
+                    generation,
+                } => {
+                    if self.overlays.menu_widget.is_none()
+                        && self.overlays.item_menu.is_none()
+                        && self.overlays.gem_cut.is_none()
+                        && self.foreground_epoch.accepts(generation)
+                        && let Some(current) = self.attached.as_ref().filter(|current| {
+                            current.in_foreground()
+                                && current
+                                    .hook
+                                    .as_ref()
+                                    .is_some_and(|hook| hook.mode() == Mode::Default)
+                        })
+                    {
+                        match OpenMenuWidget::open(cx, current, generation, self.menu_tx.clone()) {
+                            Ok(popup) => self.overlays.menu_widget = Some(popup),
+                            Err(error) => self.windows.notices.push(UiNotice::new(
+                                "escape-menu",
+                                format!("ESC 메뉴를 열지 못했습니다: {error}"),
+                                NoticeLevel::Error,
+                            )),
+                        }
+                    }
+                    continue;
+                }
+                MenuInput::Hook {
+                    event: HookEvent::DismissEscapeMenu { id },
+                    ..
+                } => {
+                    if self
+                        .overlays
+                        .menu_widget
+                        .as_ref()
+                        .and_then(OpenMenuWidget::visible_window)
+                        .is_some_and(|window| window.as_u64() == id)
+                        && let Some(popup) = self.overlays.menu_widget.take()
+                    {
+                        popup.close(cx, self.attached.as_ref().and_then(|a| a.hook.as_deref()));
+                    }
+                    continue;
+                }
+                MenuInput::Hook {
+                    event: HookEvent::GemCutEscape { id },
+                    generation,
+                } => {
+                    if let Some(popup) = self.overlays.gem_cut.take_if(|popup| {
+                        popup.generation == generation && popup.id().as_u64() == id
+                    }) {
+                        popup.close(cx, self.attached.as_ref().and_then(|a| a.hook.as_deref()));
+                    }
+                    continue;
+                }
+                MenuInput::Hook {
+                    event: HookEvent::GemCutAlt { id, held },
+                    generation,
+                } => {
+                    if let Some(popup) =
+                        self.overlays.gem_cut.as_mut().filter(|popup| {
+                            popup.generation == generation && popup.id().as_u64() == id
+                        })
+                    {
+                        popup.alt_held = held;
+                    }
+                    continue;
+                }
+                MenuInput::MenuWidgetPicked { window, command } => {
+                    let Some(popup) = self
+                        .overlays
+                        .menu_widget
+                        .take_if(|popup| popup.visible_window() == Some(window))
+                    else {
+                        continue;
+                    };
+                    let generation = popup.generation;
+                    popup.close(cx, self.attached.as_ref().and_then(|a| a.hook.as_deref()));
+                    if self.foreground_epoch.accepts(generation)
+                        && self.attached.as_ref().is_some_and(Attached::in_foreground)
+                        && let Some(command) = command
+                        && self.handle_widget_command(cx, command, generation)
+                    {
+                        return true;
+                    }
+                    continue;
+                }
+                MenuInput::Hook {
                     event: HookEvent::Foreground(false),
                     ..
                 } => {
                     let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());
+                    if let Some(popup) = self.overlays.menu_widget.take() {
+                        popup.close(cx, hook);
+                    }
                     self.overlays.tree.close(cx, hook);
                     if let Some(popup) = self.overlays.gem_links.take() {
                         popup.close(cx);
+                    }
+                    if let Some(popup) = self.overlays.gem_cut.take() {
+                        popup.close(cx, hook);
                     }
                     omni::on_hook_event(
                         &mut self.menu_state,
@@ -591,6 +689,22 @@ impl Coordinator {
                     self.handle_item_picked(cx, index);
                     continue;
                 }
+                MenuInput::GemCutSearch { window, pattern }
+                    if self.overlays.gem_cut.as_ref().is_some_and(|popup| {
+                        popup.id() == window
+                            && popup.visible()
+                            && self.foreground_epoch.accepts(popup.generation)
+                    }) && self.attached.as_ref().is_some_and(Attached::in_foreground)
+                        && self.model.read_with(cx, |m, _| m.debug.game_foreground) =>
+                {
+                    submit_search(
+                        self.paste_state
+                            .pick_generated("젬 세공 검색".into(), vec![pattern]),
+                        &self.worker,
+                        &mut self.windows.notices,
+                    );
+                    continue;
+                }
                 MenuInput::Ui {
                     event:
                         SearchMenuEvent::Pick {
@@ -676,12 +790,15 @@ impl Coordinator {
                     generation,
                 } if self.foreground_epoch.accepts(generation)
                     && !self.slots.borrow().is_open()
-                    && self.menu_state.open == Some(omni::MenuRequest::CalibrationTargets)
+                    && matches!(
+                        self.menu_state.open,
+                        Some(omni::MenuRequest::CalibrationTargets(_))
+                    )
                     && self.model.read_with(cx, |m, _| m.debug.game_foreground) =>
                 {
                     self.menu_state.invalidate(&mut self.paste_state);
                     reset_wheel(self.attached.as_ref().and_then(|a| a.hook.as_deref()));
-                    let target = omni::calibration_targets(&self.search)
+                    let target = omni::calibration_targets(&self.search, self.app_state.game)
                         .into_iter()
                         .find(|target| target.id == id);
                     if let Some(target) = target
@@ -759,6 +876,46 @@ impl Coordinator {
         false
     }
 
+    fn handle_widget_command(
+        &mut self,
+        cx: &mut AsyncApp,
+        command: WidgetCommand,
+        generation: u64,
+    ) -> bool {
+        let key = match command {
+            WidgetCommand::Settings => ActionKey::ToggleSettings,
+            WidgetCommand::Guide => ActionKey::ToggleGuide,
+            WidgetCommand::GuideSelect => ActionKey::ToggleGuideSelect,
+            WidgetCommand::Calibrate => {
+                return self.handle_tray_command(cx, TrayCommand::Calibrate);
+            }
+            WidgetCommand::Quit => return self.handle_tray_command(cx, TrayCommand::Quit),
+            WidgetCommand::Restart => {
+                match restart::spawn_without_settings() {
+                    Ok(()) => self.ready_menu = Some(MenuInput::RestartStarted),
+                    Err(error) => self.windows.notices.push(UiNotice::new(
+                        "restart",
+                        format!("다시 시작하지 못했습니다: {error}"),
+                        NoticeLevel::Error,
+                    )),
+                }
+                return false;
+            }
+        };
+        // 단축키와 같은 검증 및 명령 경로로 보낸다.
+        self.ready_menu = Some(MenuInput::Hook {
+            event: HookEvent::Action {
+                action: Action {
+                    key,
+                    phase: ActionPhase::Press,
+                },
+                at: tick_ms(),
+            },
+            generation,
+        });
+        false
+    }
+
     fn handle_slot_import(
         &mut self,
         cx: &mut AsyncApp,
@@ -808,7 +965,8 @@ impl Coordinator {
                 OmniBarriers {
                     calibrating,
                     selector_open,
-                    links_open: self.overlays.gem_links.is_some(),
+                    links_open: self.overlays.gem_links.is_some()
+                        || self.overlays.gem_cut.is_some(),
                     fallback,
                 },
                 (&self.search, &self.templates),
@@ -817,6 +975,9 @@ impl Coordinator {
                     OmniCommand::CloseLinks => {
                         if let Some(popup) = self.overlays.gem_links.take() {
                             popup.close(cx);
+                        }
+                        if let Some(popup) = self.overlays.gem_cut.take() {
+                            popup.close(cx, hook);
                         }
                     }
                     OmniCommand::CloseSelector => self.model.update(cx, |model, _| {
@@ -1132,7 +1293,8 @@ impl Coordinator {
     ) {
         let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());
         if matches!(effect, MenuEffect::Tree)
-            && self.detection_ticket != hook.map(HookHandle::mode_ticket)
+            && (self.model.read_with(cx, |model, _| model.session.game()) == Game::Poe2
+                || self.detection_ticket != hook.map(HookHandle::mode_ticket))
         {
             return;
         }
@@ -1141,10 +1303,18 @@ impl Coordinator {
         }
         if matches!(
             effect,
+            MenuEffect::Open(_) | MenuEffect::GuideSelect | MenuEffect::PasteNow { .. }
+        ) && let Some(popup) = self.overlays.gem_cut.take()
+        {
+            popup.close(cx, hook);
+        }
+        if matches!(
+            effect,
             MenuEffect::Open(_)
                 | MenuEffect::Tree
                 | MenuEffect::GuideSelect
                 | MenuEffect::ItemMenu(_)
+                | MenuEffect::GemCut { .. }
                 | MenuEffect::Purchase
                 | MenuEffect::PasteNow { .. }
         ) && let Some(popup) = self.overlays.item_menu.take()
@@ -1154,7 +1324,7 @@ impl Coordinator {
         match effect {
             MenuEffect::Open(request) => {
                 let current = self.attached.as_ref().expect("연결");
-                let context = if request == omni::MenuRequest::CalibrationTargets {
+                let context = if matches!(request, omni::MenuRequest::CalibrationTargets(_)) {
                     *refresh_targets = false;
                     attached_context(current).ok()
                 } else {
@@ -1195,13 +1365,16 @@ impl Coordinator {
                 let view = self.model.read_with(cx, |model, _| {
                     let session = &model.session;
                     let pack = session.pack();
+                    let gem_name = gem
+                        .as_ref()
+                        .map_or("미가공 젬", |gem| pack.names.gems[gem].ko.as_str());
                     let groups = omni::gem_link_groups(
                         session.active_pob(),
                         &session.active_state().skill_set_selection,
-                        &gem,
-                        &pack.names.gems[&gem].ko,
+                        gem.as_ref(),
+                        gem_name,
                     )?;
-                    Ok::<_, UiNotice>(GemLinksView::new(pack, &gem, groups))
+                    Ok::<_, UiNotice>(GemLinksView::new(pack, gem.as_ref(), groups))
                 });
                 match view {
                     Ok(view) => {
@@ -1211,6 +1384,52 @@ impl Coordinator {
                             Err(error) => log::warn!("젬 링크 창 열기 실패: {error}"),
                         }
                     }
+                    Err(notice) => self.windows.notices.push(notice),
+                }
+            }
+            MenuEffect::GemCut { kind, cursor } => {
+                let Some(current) = self.attached.as_ref().filter(|a| a.in_foreground()) else {
+                    return;
+                };
+                let Some(hook) = hook else { return };
+                let notice = |text| UiNotice::new("gem-cut", text, NoticeLevel::Info);
+                if !cursor.is_some_and(|point| send::right_click_at(current.game.pid, point)) {
+                    self.windows
+                        .notices
+                        .push(notice("미가공 젬에 커서를 두고 다시 눌러 주세요"));
+                    return;
+                }
+                let tx = self.menu_tx.clone();
+                let view = self.model.read_with(cx, |model, _| {
+                    let session = &model.session;
+                    let pob = session
+                        .active_pob()
+                        .ok_or_else(|| notice("PoB가 없습니다"))?;
+                    GemCutView::new(
+                        pob,
+                        &session.active_state().skill_set_selection,
+                        kind,
+                        session.pack(),
+                        move |window, pattern| {
+                            let _ = tx.try_send(MenuInput::GemCutSearch { window, pattern });
+                        },
+                    )
+                    .map_err(|error| {
+                        UiNotice::new("gem-cut-regex", error.to_string(), NoticeLevel::Error)
+                    })
+                });
+                match view {
+                    Ok(view) => match GemCutWindow::open(
+                        cx,
+                        view,
+                        current.rect,
+                        current.scale,
+                        hook,
+                        self.foreground_epoch.current(),
+                    ) {
+                        Ok(popup) => self.overlays.gem_cut = Some(popup),
+                        Err(error) => log::warn!("젬 세공 패널 열기 실패: {error}"),
+                    },
                     Err(notice) => self.windows.notices.push(notice),
                 }
             }
@@ -1286,8 +1505,10 @@ impl Coordinator {
     }
 
     pub(super) fn refresh_calibration_targets(&mut self, cx: &mut AsyncApp) {
-        if self.menu_state.open == Some(omni::MenuRequest::CalibrationTargets)
-            && let Some(current) = &self.attached
+        if matches!(
+            self.menu_state.open,
+            Some(omni::MenuRequest::CalibrationTargets(_))
+        ) && let Some(current) = &self.attached
         {
             let context = attached_context(current).ok();
             self.menu.update(cx, |view, cx| {
