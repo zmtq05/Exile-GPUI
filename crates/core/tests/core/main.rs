@@ -15,6 +15,7 @@ mod input_bindings;
 mod input_machine;
 mod item_menu;
 mod item_text;
+mod lab;
 mod layouts;
 mod log_parse;
 mod log_replay;

@@ -9,6 +9,7 @@ use futures::lock::Mutex;
 use std::{cell::Cell, io, path::PathBuf, rc::Rc, sync::Arc};
 
 use exile_core::{
+    game::Game,
     geometry::physical_height_ceil,
     settings::{
         GUIDE_FADE_SECONDS_RANGE, Hotkey, KeyName, Modifiers as HotkeyModifiers, Settings, Ui,
@@ -394,6 +395,7 @@ pub struct SettingsWindow {
     pub(crate) character: Entity<CharacterSettings>,
     /// 이 창에서 마지막으로 보낸 값(열 때는 실행 중 값).
     ui: Ui,
+    poe1: bool,
     fonts: Vec<SharedString>,
     font_search_keys: Vec<String>,
     filtered_fonts: Vec<usize>,
@@ -427,6 +429,7 @@ impl SettingsWindow {
         cx: &mut Context<Self>,
     ) -> Self {
         let ui = settings.read(cx).ui().clone();
+        let poe1 = model.read(cx).session.game() == Game::Poe1;
         let character = cx.new(|cx| CharacterSettings::new(model, window, cx));
         let input = cx.new(|cx| TextInput::new(ui.font_family.clone(), cx));
         let model = settings.read(cx);
@@ -487,6 +490,7 @@ impl SettingsWindow {
             character,
             settings,
             ui,
+            poe1,
             fonts,
             font_search_keys,
             filtered_fonts,
@@ -665,6 +669,16 @@ impl SettingsWindow {
         self.change(
             Ui {
                 zone_layouts: !self.ui.zone_layouts,
+                ..self.ui.clone()
+            },
+            cx,
+        );
+    }
+
+    fn toggle_lab_layout(&mut self, cx: &mut Context<Self>) {
+        self.change(
+            Ui {
+                lab_layout: !self.ui.lab_layout,
                 ..self.ui.clone()
             },
             cx,
@@ -1019,6 +1033,25 @@ impl SettingsWindow {
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_zone_layouts(cx))),
                 ),
             )
+            .when(self.poe1, |section| {
+                section.child(
+                    div().flex().child(
+                        theme::settings_hover(
+                            div()
+                                .flex()
+                                .flex_shrink_0()
+                                .items_center()
+                                .gap(gap)
+                                .p(gap)
+                                .child(theme::checkbox(self.ui.lab_layout, theme, scale))
+                                .child("미궁 배치 오버레이"),
+                        )
+                        .id("settings-lab-layout")
+                        .debug_selector(|| "settings-lab-layout".into())
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_lab_layout(cx))),
+                    ),
+                )
+            })
             .children(self.guide_fields(scale, cx))
             .child(
                 div()

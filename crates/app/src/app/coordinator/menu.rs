@@ -25,6 +25,7 @@ use crate::{
     app::{
         MenuInput, OmniBarriers, OmniCommand, OmniInput, hook_inbox_drained,
         item_menu::{ItemMenuChoice, OpenItemMenu, take_dismissed_item_menu},
+        lab_import::POELAB,
         menu_widget::OpenMenuWidget,
         omni_fallback,
         pumps::{
@@ -205,6 +206,7 @@ impl Coordinator {
             let mut menu_anchor: Option<PhysicalRect> = None;
             let effect = match event {
                 MenuInput::Log(event) => {
+                    self.lab.on_log(&event);
                     let hook = self
                         .attached
                         .as_ref()
@@ -258,6 +260,18 @@ impl Coordinator {
                 }
                 MenuInput::GuideHintLoaded { request, result } => {
                     self.overlays.guide_hint.loaded(request, result);
+                    continue;
+                }
+                MenuInput::LabLoaded { token, assets } => {
+                    self.lab_loaded(token, assets);
+                    continue;
+                }
+                MenuInput::LabImport { token, update } => {
+                    self.lab_import_update(token, update);
+                    continue;
+                }
+                MenuInput::LabAction { window, action } => {
+                    self.handle_lab_action(cx, window, action);
                     continue;
                 }
                 MenuInput::DebugHeight(height) => {
@@ -1212,6 +1226,7 @@ impl Coordinator {
         let mut popup = self.overlays.item_menu.take().expect("열린 아이템 메뉴");
         let choice = popup.choices.swap_remove(index);
         popup.close(cx, hook);
+        let poelab = matches!(&choice, ItemMenuChoice::Link(link) if link.urls.iter().any(|url| url == POELAB));
         let link = match choice {
             ItemMenuChoice::Link(link) => link,
             ItemMenuChoice::Chat(command) => {
@@ -1220,8 +1235,14 @@ impl Coordinator {
             }
         };
         match link.open(open_url) {
-            Ok(Some(level)) => self.worker.write(level),
-            Ok(None) => {}
+            Ok(level) => {
+                if let Some(level) = level {
+                    self.worker.write(level);
+                }
+                if poelab {
+                    self.start_lab_import(cx);
+                }
+            }
             Err(error) => {
                 log::warn!("아이템 링크 열기 실패: {error}");
                 self.windows.notices.push(UiNotice::new(

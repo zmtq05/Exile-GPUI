@@ -22,6 +22,7 @@ fn event(area: &str) -> LogEvent {
     LogEvent::AreaGenerated {
         level: 1,
         area: area.into(),
+        seed: None,
     }
 }
 
@@ -124,6 +125,9 @@ fn replay_ignores_non_area_events_and_reports_display_step() {
             patch: "3.29.3.4".into(),
         },
         event("1_1_2"),
+        LogEvent::AreaEntered {
+            name: "가상의 회랑".into(),
+        },
         LogEvent::LevelUp {
             character: "Anonymous".into(),
             level: 2,

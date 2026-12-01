@@ -16,6 +16,7 @@ pub mod guide_panel;
 pub mod guide_select;
 pub mod hotkey_record;
 pub mod item_menu;
+pub(crate) mod lab;
 pub(crate) mod menu_widget;
 pub mod pending_settings;
 pub mod search_menu;

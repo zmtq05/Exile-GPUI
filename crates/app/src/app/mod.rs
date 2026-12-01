@@ -2,6 +2,7 @@
 
 mod coordinator;
 mod item_menu;
+mod lab_import;
 mod menu_widget;
 mod pumps;
 mod settings_door;
@@ -551,6 +552,18 @@ enum MenuInput {
     GuideHintLoaded {
         request: u64,
         result: Option<crate::ui::guide_hint::LoadedHints>,
+    },
+    LabLoaded {
+        token: u64,
+        assets: lab_import::LabAssets,
+    },
+    LabImport {
+        token: u64,
+        update: lab_import::ImportUpdate,
+    },
+    LabAction {
+        window: WindowId,
+        action: crate::ui::lab::Action,
     },
     DebugHeight(u32),
     Capture {

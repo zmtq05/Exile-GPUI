@@ -1,4 +1,5 @@
 mod calibration;
+mod lab;
 mod menu;
 mod overlays;
 mod panels;
@@ -26,7 +27,7 @@ use exile_platform::{
 };
 use gpui::{App, AppContext as _, AsyncApp, Entity, Subscription, Task};
 
-use self::{calibration::Calibration, overlays::TransientOverlays};
+use self::{calibration::Calibration, lab::LabState, overlays::TransientOverlays};
 use super::{
     MenuInput, RuntimeAppState, Startup, enqueue_slots,
     pumps::{
@@ -102,6 +103,7 @@ struct Coordinator {
     copy_tx: Option<async_channel::Sender<CopyNoticeInput>>,
     copy_task: Option<Task<()>>,
     overlays: TransientOverlays,
+    lab: LabState,
     detection_ticket: Option<u64>,
     ready_menu: Option<MenuInput>,
     placement_save: Option<u64>,
@@ -387,6 +389,7 @@ pub(super) fn start(
     let now = Instant::now();
     let app_file = dirs.state.join("app.json");
     let game = app_state.game;
+    let lab = LabState::new(&dirs.game_home);
     let build_coordinator = move |hwnds: [Hwnd; 5]| Coordinator {
         _subscriptions: subscriptions,
         dirs,
@@ -444,6 +447,7 @@ pub(super) fn start(
             guide_hint: Default::default(),
             tree,
         },
+        lab,
         detection_ticket: None,
         ready_menu: None,
         placement_save: None,
@@ -550,6 +554,7 @@ impl Coordinator {
             if refresh_targets {
                 self.refresh_calibration_targets(cx);
             }
+            self.sync_lab(cx);
             let (next_fade_check, item_menu_waiting) = self.sync_panels(
                 cx,
                 prev_select_size,
@@ -811,6 +816,7 @@ impl Coordinator {
             popup.close(cx);
         }
         self.overlays.close_transient(cx, current.hook.as_deref());
+        self.lab.disconnect();
         self.model.update(cx, |model, cx| {
             sample_campaign_timer(model, false);
             self.slots.borrow_mut().close(&mut model.session);

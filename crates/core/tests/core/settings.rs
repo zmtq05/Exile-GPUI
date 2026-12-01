@@ -258,12 +258,14 @@ fn missing_ui_fields_use_physical_font_defaults() {
             guide_fade_seconds: 5,
             campaign_timer: false,
             zone_layouts: true,
+            lab_layout: false,
         }
     );
     let settings = Settings::parse(path, "[ui]\nfont_family = 'Malgun Gothic'\n").unwrap();
     assert_eq!(settings.ui.font_family, "Malgun Gothic");
     assert_eq!(settings.ui.font_size, 14);
     assert!(settings.ui.zone_layouts);
+    assert!(!settings.ui.lab_layout);
     assert!(!settings.ui.guide_fade);
     assert_eq!(settings.ui.guide_fade_seconds, 5);
     assert!(!settings.ui.campaign_timer);
@@ -319,6 +321,7 @@ fn custom_ui() -> Ui {
         guide_fade_seconds: 12,
         campaign_timer: true,
         zone_layouts: false,
+        lab_layout: true,
     }
 }
 
@@ -338,6 +341,7 @@ guide_fade = false # 자동 숨김
 guide_fade_seconds = 5 # 표시 시간
 campaign_timer = false # 캠페인 타이머
 zone_layouts = true
+lab_layout = false # 미궁 배치 오버레이
 
 [hotkeys]
 omni = "`" # 변경하지 않음
@@ -356,6 +360,7 @@ omni = "`" # 변경하지 않음
             .replace("guide_fade_seconds = 5", "guide_fade_seconds = 12")
             .replace("campaign_timer = false", "campaign_timer = true")
             .replace("zone_layouts = true", "zone_layouts = false")
+            .replace("lab_layout = false", "lab_layout = true")
     );
     let parsed = Settings::parse(&file, &saved).unwrap();
     assert_eq!(parsed.ui, ui);
@@ -396,6 +401,7 @@ fn save_ui_creates_full_default_file_with_selected_font() {
             .replace("guide_fade_seconds = 5", "guide_fade_seconds = 12")
             .replace("campaign_timer = false", "campaign_timer = true")
             .replace("zone_layouts = true", "zone_layouts = false")
+            .replace("lab_layout = false", "lab_layout = true")
     );
     assert_eq!(
         Settings::parse(&file, &saved).unwrap(),
@@ -435,6 +441,7 @@ fn save_ui_preserves_crlf_and_every_byte_outside_the_ui_values() {
         "guide_fade_seconds = 5 # 표시 시간\r\n",
         "campaign_timer = false # 캠페인 타이머\r\n",
         "zone_layouts = true\r\n",
+        "lab_layout = false\r\n",
         "\r\n",
         "[debug]\r\n",
         "panel = true # 표시\r\n",
@@ -448,7 +455,8 @@ fn save_ui_preserves_crlf_and_every_byte_outside_the_ui_values() {
             .replace("guide_fade = false", "guide_fade = true")
             .replace("guide_fade_seconds = 5", "guide_fade_seconds = 12")
             .replace("campaign_timer = false", "campaign_timer = true")
-            .replace("zone_layouts = true", "zone_layouts = false");
+            .replace("zone_layouts = true", "zone_layouts = false")
+            .replace("lab_layout = false", "lab_layout = true");
         assert_eq!(fs::read(&file).unwrap(), expected.as_bytes());
     }
 }
@@ -466,6 +474,7 @@ fn save_ui_replaces_only_the_ui_values_with_mixed_line_endings() {
         "guide_fade_seconds = 5\r\n",
         "campaign_timer = false\r\n",
         "zone_layouts = true\r\n",
+        "lab_layout = false\r\n",
         "\r\n",
         "[debug] # 진단\n",
         "panel = true # 표시\n",
@@ -479,7 +488,8 @@ fn save_ui_replaces_only_the_ui_values_with_mixed_line_endings() {
         .replace("guide_fade = false", "guide_fade = true")
         .replace("guide_fade_seconds = 5", "guide_fade_seconds = 12")
         .replace("campaign_timer = false", "campaign_timer = true")
-        .replace("zone_layouts = true", "zone_layouts = false");
+        .replace("zone_layouts = true", "zone_layouts = false")
+        .replace("lab_layout = false", "lab_layout = true");
     assert_eq!(fs::read(&file).unwrap(), expected.as_bytes());
 }
 
@@ -494,6 +504,7 @@ fn save_ui_inserts_only_missing_entries_and_uses_the_adjacent_line_ending() {
             concat!(
                 "[ui] # 화면\r\nfont_family = \"Malgun Gothic\"\r\nfont_size = 21\r\n",
                 "guide_fade = true\r\nguide_fade_seconds = 12\r\ncampaign_timer = true\r\nzone_layouts = false\r\n",
+                "lab_layout = true\r\n",
                 "[debug]\npanel = true\n",
             ),
         ),
@@ -502,6 +513,7 @@ fn save_ui_inserts_only_missing_entries_and_uses_the_adjacent_line_ending() {
             concat!(
                 "[ui]\nfont_family = \"Malgun Gothic\" # 글꼴\r\nfont_size = 21\r\n",
                 "guide_fade = true\r\nguide_fade_seconds = 12\r\ncampaign_timer = true\r\nzone_layouts = false\r\n",
+                "lab_layout = true\r\n",
                 "[debug]\npanel = true\n",
             ),
         ),
@@ -510,6 +522,7 @@ fn save_ui_inserts_only_missing_entries_and_uses_the_adjacent_line_ending() {
             concat!(
                 "[debug]\npanel = true\r\n[ui]\r\nfont_family = \"Malgun Gothic\"\r\nfont_size = 21\r\n",
                 "guide_fade = true\r\nguide_fade_seconds = 12\r\ncampaign_timer = true\r\nzone_layouts = false\r\n",
+                "lab_layout = true\r\n",
             ),
         ),
         (
@@ -517,6 +530,7 @@ fn save_ui_inserts_only_missing_entries_and_uses_the_adjacent_line_ending() {
             concat!(
                 "ui.font_size = 21 # 크기\r\nui.font_family = \"Malgun Gothic\"\r\n",
                 "ui.guide_fade = true\r\nui.guide_fade_seconds = 12\r\nui.campaign_timer = true\r\nui.zone_layouts = false\r\n",
+                "ui.lab_layout = true\r\n",
                 "[debug]\npanel = true\n",
             ),
         ),
@@ -524,7 +538,7 @@ fn save_ui_inserts_only_missing_entries_and_uses_the_adjacent_line_ending() {
             "ui = { font_size = 17 } # 화면\r\n[debug]\npanel = true\n",
             concat!(
                 "ui = { font_size = 21, font_family = \"Malgun Gothic\", ",
-                "guide_fade = true, guide_fade_seconds = 12, campaign_timer = true, zone_layouts = false } # 화면\r\n",
+                "guide_fade = true, guide_fade_seconds = 12, campaign_timer = true, zone_layouts = false, lab_layout = true } # 화면\r\n",
                 "[debug]\npanel = true\n",
             ),
         ),
@@ -532,7 +546,7 @@ fn save_ui_inserts_only_missing_entries_and_uses_the_adjacent_line_ending() {
             "ui = {} # 화면\r\n[debug]\npanel = true\n",
             concat!(
                 "ui = {font_family = \"Malgun Gothic\", font_size = 21, ",
-                "guide_fade = true, guide_fade_seconds = 12, campaign_timer = true, zone_layouts = false} # 화면\r\n",
+                "guide_fade = true, guide_fade_seconds = 12, campaign_timer = true, zone_layouts = false, lab_layout = true} # 화면\r\n",
                 "[debug]\npanel = true\n",
             ),
         ),

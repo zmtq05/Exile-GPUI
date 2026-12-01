@@ -125,6 +125,7 @@ pub fn anonymize_range(
                 ));
             }
             LogEvent::AreaGenerated { .. } => output.push_str(line),
+            LogEvent::AreaEntered { .. } => continue,
         }
         output.push('\n');
     }
@@ -136,4 +137,19 @@ pub fn anonymize_range(
         return Err(AnonymizeError::NameLeft(count));
     }
     Ok(output)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn anonymization_keeps_area_generation_but_not_display_names() {
+        let generated = "2026/01/01 00:00:00 1 a [DEBUG Client 1] Generating level 5 area \"MockArea\" with seed 1\n";
+        let entered = "2026/01/01 00:00:01 2 a [INFO Client 1] : 가상의 회랑에 진입했습니다.\n";
+        assert_eq!(
+            anonymize(&format!("{generated}{entered}")).unwrap(),
+            generated
+        );
+    }
 }

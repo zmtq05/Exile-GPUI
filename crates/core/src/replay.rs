@@ -35,6 +35,7 @@ pub fn guide_walk(
         events.push(LogEvent::AreaGenerated {
             level: 1,
             area: area.clone(),
+            seed: None,
         });
         match variant {
             Variant::Plain => {}
@@ -47,16 +48,19 @@ pub fn guide_walk(
                     events.push(LogEvent::AreaGenerated {
                         level: 1,
                         area: town.clone(),
+                        seed: None,
                     });
                     events.push(LogEvent::AreaGenerated {
                         level: 1,
                         area: area.clone(),
+                        seed: None,
                     });
                 }
             }
             Variant::Reentry => events.push(LogEvent::AreaGenerated {
                 level: 1,
                 area: area.clone(),
+                seed: None,
             }),
         }
         last_area = Some(area);

@@ -404,6 +404,7 @@ pub struct Ui {
     pub guide_fade_seconds: u8,
     pub campaign_timer: bool,
     pub zone_layouts: bool,
+    pub lab_layout: bool,
 }
 
 impl Default for Ui {
@@ -415,6 +416,7 @@ impl Default for Ui {
             guide_fade_seconds: 5,
             campaign_timer: false,
             zone_layouts: true,
+            lab_layout: false,
         }
     }
 }
@@ -485,6 +487,7 @@ guide_fade = false       # 가이드 자동 숨김
 guide_fade_seconds = 5   # 자동 숨김까지의 시간(초), 1~60
 campaign_timer = false  # 캠페인 타이머
 zone_layouts = true     # 지역 배치 그림
+lab_layout = false      # 미궁 배치 오버레이(PoE1)
 "#;
 
 impl Settings {
@@ -1215,6 +1218,7 @@ pub fn save_ui(path: &Path, ui: &Ui) -> Result<(), SettingsSaveError> {
             ),
             edit_for("campaign_timer", Value::from(ui.campaign_timer)),
             edit_for("zone_layouts", Value::from(ui.zone_layouts)),
+            edit_for("lab_layout", Value::from(ui.lab_layout)),
         ],
     )?;
     Ok(())

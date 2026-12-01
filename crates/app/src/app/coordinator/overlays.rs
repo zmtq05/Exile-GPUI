@@ -1,6 +1,6 @@
 use exile_core::input::ActionPhase;
 use exile_platform::{hook::HookHandle, window};
-use gpui::{AsyncApp, Task};
+use gpui::{AsyncApp, Task, WindowId};
 
 use super::{
     super::{
@@ -10,12 +10,14 @@ use super::{
         windows::{PANEL_GUIDE, reset_wheel},
     },
     Coordinator,
+    lab::in_lab,
 };
 use crate::ui::{
     acquire_popup::AcquireWindow,
     gem_cut::GemCutWindow,
     gem_links::GemLinksWindow,
     guide_hint::{GuideHintWindow, HintTarget, LoadedHints},
+    lab::LabWindow,
     tree_view::TreeOverlay,
 };
 
@@ -74,17 +76,25 @@ struct HintHold {
 
 enum HintStage {
     Requested,
-    Loading { _task: Task<()> },
+    Loading {
+        _task: Task<()>,
+    },
     Ready(LoadedHints),
     Shown(Vec<GuideHintWindow>),
+    /// 미궁 배치 오버레이. 지역이 바뀌어도 미궁 안이면 키를 뗄 때까지 유지한다.
+    Lab(LabWindow),
 }
 
 impl HintHold {
     fn close(self, cx: &mut AsyncApp) {
-        if let HintStage::Shown(windows) = self.stage {
-            for window in windows {
-                window.close(cx);
+        match self.stage {
+            HintStage::Shown(windows) => {
+                for window in windows {
+                    window.close(cx);
+                }
             }
+            HintStage::Lab(window) => window.close(cx),
+            HintStage::Requested | HintStage::Loading { .. } | HintStage::Ready(_) => {}
         }
     }
 }
@@ -124,6 +134,13 @@ impl GuideHint {
             hold.close(cx);
         }
     }
+
+    pub(super) fn lab_window(&self) -> Option<WindowId> {
+        match &self.hold.as_ref()?.stage {
+            HintStage::Lab(window) => Some(window.id()),
+            _ => None,
+        }
+    }
 }
 
 impl Coordinator {
@@ -144,6 +161,10 @@ impl Coordinator {
             hold.close(cx);
             return false;
         };
+        let lab_area = self.lab.enabled
+            && self.model.read_with(cx, |model, _| {
+                in_lab(model.session.last_area_for_omni().map(|area| area.as_str()))
+            });
         let session = self.model.read_with(cx, |model, _| {
             (
                 model.session.guide_page_generation(),
@@ -171,6 +192,40 @@ impl Coordinator {
         };
         let mut raised = false;
         hold.stage = match hold.stage {
+            HintStage::Requested if lab_area => {
+                let tx = self.menu_tx.clone();
+                match LabWindow::open(
+                    cx,
+                    current.rect,
+                    current.scale,
+                    self.lab.stamp(),
+                    self.lab.snapshot(),
+                    || current.in_foreground(),
+                    move |window, action| {
+                        let _ = tx.try_send(MenuInput::LabAction { window, action });
+                    },
+                ) {
+                    Ok(Some(window)) => {
+                        raised = true;
+                        HintStage::Lab(window)
+                    }
+                    Ok(None) => return false,
+                    Err(error) => {
+                        log::warn!("미궁 배치 오버레이를 열지 못했습니다: {error:#}");
+                        return false;
+                    }
+                }
+            }
+            HintStage::Lab(mut window) => {
+                if lab_area
+                    && window.sync(cx, current.rect, self.lab.stamp(), || self.lab.snapshot())
+                {
+                    HintStage::Lab(window)
+                } else {
+                    window.close(cx);
+                    return false;
+                }
+            }
             HintStage::Requested => {
                 let layouts_on = self
                     .settings_wiring

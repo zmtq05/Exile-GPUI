@@ -97,6 +97,7 @@ fn area_event_moves() {
         &LogEvent::AreaGenerated {
             level: 1,
             area: AreaId("1_1_town".into()),
+            seed: None,
         },
         3000,
     );
@@ -105,6 +106,7 @@ fn area_event_moves() {
         &LogEvent::AreaGenerated {
             level: 3,
             area: AreaId("1_1_2".into()),
+            seed: None,
         },
         3001,
     );
@@ -239,6 +241,7 @@ fn detour_area_keeps_the_page_and_last_area_is_saved() {
         &LogEvent::AreaGenerated {
             level: 1,
             area: area.clone(),
+            seed: None,
         },
         3000,
     );
@@ -251,6 +254,7 @@ fn detour_area_keeps_the_page_and_last_area_is_saved() {
         &LogEvent::AreaGenerated {
             level: 3,
             area: AreaId("1_1_2".into()),
+            seed: None,
         },
         3001,
     );
@@ -543,6 +547,7 @@ fn purchase_line_does_not_change_page_or_lookahead_count() {
         &LogEvent::AreaGenerated {
             level: 3,
             area: "1_1_2".into(),
+            seed: None,
         },
         3000,
     );
@@ -611,6 +616,7 @@ fn reward_navigation_rejects_only_the_superseded_import() {
                 &LogEvent::AreaGenerated {
                     level: 4,
                     area: "1_1_2".into(),
+                    seed: None,
                 },
                 3000,
             );
@@ -765,6 +771,7 @@ fn forward_move_marks_only_departed_rewards() {
                 &LogEvent::AreaGenerated {
                     level: 4,
                     area: "1_1_3".into(),
+                    seed: None,
                 },
                 3000,
             );
@@ -856,6 +863,7 @@ fn passed_reward_survives_an_empty_view_and_reopening() {
         &LogEvent::AreaGenerated {
             level: 1,
             area: "1_1_town".into(),
+            seed: None,
         },
         3000,
     );
@@ -885,6 +893,7 @@ fn backward_and_unmatched_navigation_do_not_collect_rewards() {
     let area = |area: &str| LogEvent::AreaGenerated {
         level: 3,
         area: area.into(),
+        seed: None,
     };
     let mut s = reward_route("reward", None);
     action(&mut s, ActionKey::GuideNext, ActionPhase::Long);
@@ -1236,6 +1245,7 @@ fn reset_progress_clears_slot_progress_and_keeps_build_settings() {
         &LogEvent::AreaGenerated {
             level: 2,
             area: AreaId("1_1_town".into()),
+            seed: None,
         },
         3000,
     );
@@ -1328,6 +1338,7 @@ fn poe2_without_guide_runs_with_an_empty_page_and_no_saved_progress() {
         &LogEvent::AreaGenerated {
             level: 1,
             area: AreaId("G1_1".into()),
+            seed: None,
         },
         200,
     );

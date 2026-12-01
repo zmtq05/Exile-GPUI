@@ -141,6 +141,7 @@ fn toggle_guide_select_uses_the_same_window_as_existing_entries() {
         &LogEvent::AreaGenerated {
             area: "1_1_9a".into(),
             level: 3,
+            seed: None,
         },
         1,
     );
@@ -180,6 +181,7 @@ fn coast_log_opens_once_per_entry_and_departing_keeps_the_selector_open() {
                 &LogEvent::AreaGenerated {
                     area: area.into(),
                     level: 1,
+                    seed: None,
                 },
                 0,
                 None,
@@ -630,6 +632,7 @@ fn hidden_guide_keeps_log_progress() {
     logs.try_send(LogMessage::Event(LogEvent::AreaGenerated {
         area: "1_1_town".into(),
         level: 1,
+        seed: None,
     }))
     .unwrap();
     assert_eq!(observe(&mut state), None);
@@ -932,6 +935,7 @@ fn last_logged_area_not_displayed_act_controls_profile() {
             &LogEvent::AreaGenerated {
                 level: 1,
                 area: area.clone(),
+                seed: None,
             },
             time,
         );
@@ -956,6 +960,7 @@ fn check_reconnect_after_slot_edit(edit: impl FnOnce(&mut Session)) {
     let area_event = |area: &str| LogEvent::AreaGenerated {
         area: AreaId(area.into()),
         level: 12,
+        seed: None,
     };
     let first = RecordingHook::default();
     model.update(&mut cx, |m, _| {

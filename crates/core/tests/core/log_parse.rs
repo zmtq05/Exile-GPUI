@@ -12,7 +12,8 @@ fn three_events() {
         parse_line(AREA),
         Some(LogEvent::AreaGenerated {
             level: 45,
-            area: AreaId("2_6_2".into())
+            area: AreaId("2_6_2".into()),
+            seed: Some(1839173563),
         })
     );
     assert_eq!(
@@ -32,11 +33,14 @@ fn three_events() {
 
 #[test]
 fn area_generation_does_not_require_a_numeric_seed() {
-    for suffix in [
-        "",
-        " with seed 42",
-        " with seed unavailable",
-        " (instance ready)",
+    for (suffix, seed) in [
+        ("", None),
+        (" with seed 42", Some(42)),
+        (" with seed 18446744073709551615 ready", Some(u64::MAX)),
+        (" with seed 18446744073709551616", None),
+        (" with seed 42x", None),
+        (" with seed unavailable", None),
+        (" (instance ready)", None),
     ] {
         let line = format!("[DEBUG Client 1] Generating level 6 area \"TrialArea\"{suffix}");
         assert_eq!(
@@ -44,6 +48,7 @@ fn area_generation_does_not_require_a_numeric_seed() {
             Some(LogEvent::AreaGenerated {
                 level: 6,
                 area: AreaId("TrialArea".to_owned()),
+                seed,
             }),
         );
     }
@@ -77,6 +82,22 @@ fn ignores_others() {
         parse_line("2026/10/30 05:03:00 1 a [INFO Client 1] @From 가짜: 안녕"),
         None
     );
+}
+
+#[test]
+fn entered_area_requires_the_local_system_message() {
+    assert_eq!(
+        parse_line("[INFO Client 1] : 가상의 회랑에 진입했습니다.\r\n"),
+        Some(LogEvent::AreaEntered {
+            name: "가상의 회랑".to_owned(),
+        })
+    );
+    for message in [
+        "* (안내) : 가짜이름 님이 첫 번째로 가상의 회랑에 진입했습니다!",
+        ": 가상의 회랑에 진입했습니다. (안내)",
+    ] {
+        assert_eq!(parse_line(&format!("[INFO Client 1] {message}")), None);
+    }
 }
 
 #[test]

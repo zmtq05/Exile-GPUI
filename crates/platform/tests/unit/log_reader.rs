@@ -85,6 +85,7 @@ fn event(area: &str) -> LogMessage {
     LogMessage::Event(LogEvent::AreaGenerated {
         level: 2,
         area: AreaId(area.into()),
+        seed: Some(1),
     })
 }
 

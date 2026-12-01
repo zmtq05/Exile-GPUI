@@ -149,6 +149,7 @@ fn nine_slots_roundtrip_raw_conditions_progress_and_acquired() {
             &LogEvent::AreaGenerated {
                 level: 1,
                 area: "synthetic-off-route".into(),
+                seed: None,
             },
             101,
         );
@@ -371,6 +372,7 @@ fn optionals_keep_the_current_page_or_advance_past_a_hidden_detour() {
         &LogEvent::AreaGenerated {
             level: 1,
             area: "1_1_town".into(),
+            seed: None,
         },
         101,
     );

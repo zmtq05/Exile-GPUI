@@ -197,6 +197,7 @@ fn stale_completion_does_not_mark_acquired() {
                 &LogEvent::AreaGenerated {
                     area: AreaId::from("1_2_town"),
                     level: 1,
+                    seed: None,
                 },
                 10,
             ),
@@ -350,6 +351,7 @@ fn foreground_loss_hides_without_losing_the_list_and_region_entry_closes_it() {
         &LogEvent::AreaGenerated {
             area: AreaId::from("1_1_2"),
             level: 1,
+            seed: None,
         },
         40,
     );

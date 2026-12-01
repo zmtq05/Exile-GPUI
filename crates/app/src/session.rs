@@ -984,6 +984,7 @@ impl Session {
                 }
                 runtime.dirty = true;
             }
+            LogEvent::AreaEntered { .. } => {}
             LogEvent::LevelUp { character, .. } => {
                 let runtime = self.bank.current_mut();
                 if runtime.state.character_name.is_empty() {
@@ -1424,6 +1425,7 @@ mod tests {
             &LogEvent::AreaGenerated {
                 level: 2,
                 area: town.clone(),
+                seed: None,
             },
             0,
         );

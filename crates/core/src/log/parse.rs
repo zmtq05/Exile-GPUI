@@ -7,14 +7,29 @@ use crate::ids::AreaId;
 /// 주의: `Debug`에 캐릭터명이 나오므로 로그 기록에 쓰지 않는다.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LogEvent {
-    AreaGenerated { level: u32, area: AreaId },
-    LevelUp { character: String, level: u32 },
-    WebRoot { patch: String },
+    AreaGenerated {
+        level: u32,
+        area: AreaId,
+        seed: Option<u64>,
+    },
+    AreaEntered {
+        name: String,
+    },
+    LevelUp {
+        character: String,
+        level: u32,
+    },
+    WebRoot {
+        patch: String,
+    },
 }
 
-// 씨드는 사용하지 않는다. 지역 식별자 뒤의 형식은 게임 버전에 따라 달라질 수 있다.
-static AREA: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"^Generating level (\d+) area "([^"]+)""#).unwrap());
+// 씨드는 뒤 형식이 맞을 때만 읽는다. 지역 이벤트 자체에는 씨드가 필요하지 않다.
+static AREA: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"^Generating level (\d+) area "([^"]+)"(?: with seed ([0-9]+)(?:\s|$))?"#).unwrap()
+});
+static AREA_ENTERED: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^: (.+)에 진입했습니다\.$").unwrap());
 static LEVEL_UP: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^: ([^()]+)\([^()]*\) 님이 (\d+)레벨이 되었습니다\.$").unwrap());
 static WEB_ROOT: LazyLock<Regex> =
@@ -28,6 +43,12 @@ pub fn parse_line(line: &str) -> Option<LogEvent> {
         return Some(LogEvent::AreaGenerated {
             level: c[1].parse().ok()?,
             area: AreaId(c[2].to_owned()),
+            seed: c.get(3).and_then(|seed| seed.as_str().parse().ok()),
+        });
+    }
+    if let Some(c) = AREA_ENTERED.captures(msg) {
+        return Some(LogEvent::AreaEntered {
+            name: c[1].to_owned(),
         });
     }
     if let Some(c) = LEVEL_UP.captures(msg) {

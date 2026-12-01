@@ -419,6 +419,24 @@ fn zone_layouts_checkbox_starts_on_and_toggles_only_itself() {
 }
 
 #[test]
+fn lab_layout_checkbox_starts_off_and_toggles_only_itself() {
+    let (mut opened, _dir) = open(ui("Gulim", 14));
+    opened.click("settings-section-가이드");
+    opened.click("settings-lab-layout");
+    opened.click("settings-lab-layout");
+    assert_eq!(
+        opened.changes(),
+        [
+            Ui {
+                lab_layout: true,
+                ..ui("Gulim", 14)
+            },
+            ui("Gulim", 14),
+        ]
+    );
+}
+
+#[test]
 fn font_size_steps_by_one_and_stops_at_8_and_48() {
     let (mut opened, _dir) = open(ui("Gulim", 47));
     opened.click("settings-size-plus");
