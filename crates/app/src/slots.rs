@@ -1,5 +1,3 @@
-//! Slot state owns runtime derivations and per-number lifetimes, including vacancies.
-
 use std::collections::BTreeMap;
 
 use exile_core::{
@@ -242,7 +240,6 @@ impl SlotBank {
         if !runtime.writable {
             return Err(read_only());
         }
-        // Validate the replacement before the destructive in-memory transition.
         let replacement = if self.entries.len() == 1 {
             Some(
                 RuntimeSlot::restore(
@@ -353,7 +350,6 @@ impl RuntimeSlot {
         })
     }
 
-    /// Preserve progress for a validated empty view. Return whether progress needs saving.
     pub(crate) fn relocate_progress(
         progress: &mut Progress,
         view: &[VisibleStep<'_>],
@@ -377,7 +373,6 @@ impl RuntimeSlot {
         change.max_changed || change.display_changed
     }
 
-    /// Acquired rewards and purchases can exhaust the last optional offer in a route.
     pub(crate) fn has_acquired_guide_offer(
         state: &SlotState,
         guide: &Guide,

@@ -1,4 +1,3 @@
-//! Non-activating, content-sized checklist for one successful purchase request.
 use super::{
     SessionModel,
     theme::{self, Theme},
@@ -304,8 +303,6 @@ impl Render for AcquireView {
     }
 }
 
-/// Position and durable drop belong to the same layout operation. In-flight
-/// motion must never be serialized as the restored position.
 pub(crate) struct PopupPosition<'a> {
     pub saved: &'a mut Loaded<AppState>,
     pub queue: &'a RefCell<Option<SaveQueue>>,
@@ -478,7 +475,6 @@ impl AcquireWindow {
         self.hide();
         self.window.close(cx);
     }
-    /// Return a hit box only after native presentation. Foreground can change while flushing layout.
     pub fn place(
         &mut self,
         cx: &mut AsyncApp,

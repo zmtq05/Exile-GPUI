@@ -152,7 +152,6 @@ impl Completion {
 #[derive(Default)]
 pub(super) struct EventRetry {
     foreground: ForegroundRetry,
-    // 종류별 마지막 종료만 남긴다. 새 드래그를 받기 전에 이전 뗌을 먼저 보낸다.
     completions: [Option<HookEvent>; 3],
 }
 
@@ -161,7 +160,6 @@ impl EventRetry {
         self.foreground != ForegroundRetry::None
     }
 
-    /// 대기 중인 전경·종료 알림을 먼저 보내고 새로 막을 입력의 자리를 확인한다.
     pub(super) fn accepts_input(
         &mut self,
         tx: &async_channel::Sender<HookEvent>,
@@ -194,7 +192,6 @@ impl EventRetry {
             if tx.try_send(HookEvent::Foreground(false)).is_err() {
                 return false;
             }
-            // 빈 자리가 하나씩 생겨도 다음에는 복귀 알림을 보낼 수 있다.
             self.foreground = ForegroundRetry::Restore;
         }
         if self.foreground == ForegroundRetry::Restore {
@@ -260,7 +257,6 @@ struct ModifierKey {
     side: u8,
 }
 
-// 수정키 비트: Ctrl=1, Shift=2, Alt=4, Win=8. side는 좌(1)·우(2).
 const MODIFIER_KEYS: [ModifierKey; 8] = [
     ModifierKey {
         index: 0x1D,
@@ -327,16 +323,11 @@ pub struct Dispatcher {
     tables: [Bindings; 3],
     acquire_digits: (u8, u64),
     escape_hold: Option<EscapeHold>,
-    /// omni는 표의 종류와 무관하게 하나를 미리 만든다.
     omni_machine: KeyMachine,
-    /// 그 외 짧게/길게 바인딩된 `ActionKey`마다 하나. 만든 뒤에는 늘리지 않는다.
     machines: Vec<(ActionKey, KeyMachine)>,
-    /// 수정키 종류(Ctrl, Shift, Alt, Win)별 좌우 눌림 비트(좌=1, 우=2).
     sides: [u8; 4],
-    /// 누름 때 고정한 바인딩과 수정키 조합. 뗌까지 유지한다.
     latched: Box<[Option<(Binding, u8)>; KEYS]>,
     blocked: Box<[bool; KEYS]>,
-    /// 전달하기로 한 채 눌려 있는 키. 뗌까지 계속 전달한다.
     passed: Box<[bool; KEYS]>,
 }
 
@@ -481,7 +472,6 @@ impl Dispatcher {
                     EscapeEffect::None
                 }
             } else {
-                // Windows 타이머보다 뗌이 먼저 배달되어도 입력 시각을 기준으로 판정한다.
                 EscapeEffect::Open
             }
         } else {
@@ -541,7 +531,6 @@ impl Dispatcher {
         }
     }
 
-    /// 이미 판정한 반복과 뗌은 첫 누름과 같은 경로를 따른다.
     pub(super) fn pass_menu_escape(&mut self, ev: KeyEvent) -> Option<Verdict> {
         let slot = ev.index as usize;
         if ev.ours
@@ -564,18 +553,15 @@ impl Dispatcher {
         profile: OmniProfile,
         accepts_input: impl FnOnce() -> bool,
     ) -> Option<Verdict> {
-        // 1. 우리가 보낸 입력은 판정하지 않는다.
         if ev.ours {
             return None;
         }
-        // 휠 전환 메시지보다 키가 먼저 와도 이전 omni 판정은 끝낸다.
         if mode == Mode::Wheel {
             self.cancel_omni();
         }
         let slot = ev.index as usize;
         let in_range = slot < KEYS;
 
-        // 관찰 바인딩으로 뗌을 처리하기 전에도 좌우 수정키 상태부터 갱신한다.
         let modifier = MODIFIER_KEYS.iter().find(|m| m.index == ev.index);
         if let Some(m) = modifier {
             let sides = &mut self.sides[bit_slot(m.bit)];
@@ -592,7 +578,6 @@ impl Dispatcher {
             }
         }
 
-        // 2. 고정된 바인딩이 있는 키의 뗌은 전경·모드와 상관없이 마무리한다.
         if !ev.pressed && in_range {
             if let Some((binding, modifiers)) = self.latched[slot].take() {
                 let consume = std::mem::take(&mut self.blocked[slot]);
@@ -610,7 +595,6 @@ impl Dispatcher {
                 let mut verdict = Self::verdict(ev, consume, action)?;
                 match action.map(|action| action.phase) {
                     Some(ActionPhase::Short) => {
-                        // 타이머가 먼저 열린 경우에도 실제로는 짧은 탭이다.
                         verdict.action = was_open.then_some(release);
                         verdict.record.action = verdict.action;
                         verdict.replay_tap = game_foreground.then_some(ReplayTap {
@@ -631,7 +615,6 @@ impl Dispatcher {
             }
         }
 
-        // 자동 반복: 처음 내린 판정(고정 바인딩 또는 전달)을 그대로 따르고 다시 판정하지 않는다.
         if ev.pressed && in_range {
             if self.blocked[slot] && self.latched[slot].is_none() {
                 return Self::verdict(ev, true, None);
@@ -644,7 +627,6 @@ impl Dispatcher {
             }
         }
 
-        // 3. 게임이 전경이 아니면 전달한다. 누른 채 전경이 바뀌어도 계속 전달하도록 표시한다.
         if !game_foreground || !in_range {
             if ev.pressed && in_range {
                 self.passed[slot] = true;
@@ -652,18 +634,15 @@ impl Dispatcher {
             return Self::verdict(ev, false, None);
         }
 
-        // 4. 누름: 바인딩을 찾아 뗌까지 고정한다.
         if !ev.pressed {
             return Self::verdict(ev, false, None);
         }
-        // Alt 자체는 다른 수정키와 무관하게 관찰하고, Q/W/E·숫자 등은 정확히 일치시킨다.
         let modifiers = if modifier.is_some() {
             0
         } else {
             self.modifier_bits()
         };
         let binding = self.tables[mode as usize].get(ev.index, modifiers);
-        // 트리 전직과 그림 힌트 단축키는 획득함보다 우선한다.
         if modifiers == 0
             && (2..2 + u16::from(self.acquire_digits.0)).contains(&ev.index)
             && !matches!(
@@ -704,10 +683,8 @@ impl Dispatcher {
             binding.kind = BindingKind::ShortLong;
         }
         self.latched[slot] = Some((binding, modifiers));
-        // 5. 판정.
         let action = self.feed(binding, true, ev.time);
 
-        // 6. 막을 키는 뗌에서도 막도록 표시한다.
         if binding.consume {
             self.blocked[slot] = true;
         }
@@ -716,12 +693,10 @@ impl Dispatcher {
         Some(verdict)
     }
 
-    /// 모드를 끝내기만 하는 막힌 키는 뗌까지 막되 동작을 더 보내지 않는다.
     pub(super) fn cancel_key(&mut self, index: u16) {
         self.latched[index as usize] = None;
     }
 
-    /// 휠과 함께 남아 있던 omni 판정만 끝낸다. 눌린 키의 뗌 차단은 유지한다.
     pub(super) fn cancel_omni(&mut self) {
         self.omni_machine.reset();
     }
@@ -748,14 +723,12 @@ impl Dispatcher {
             .min_by_key(|d| d.wrapping_sub(now) as i32)
     }
 
-    /// 훅이 없을 때 이미 게임으로 전달된 누름은 첫 뗌까지 통과한다.
     pub(super) fn seed_held_keys(&mut self, mut is_down: impl FnMut(u16) -> bool) {
         for (slot, passed) in self.passed.iter_mut().enumerate() {
             *passed = is_down(slot as u16);
         }
     }
 
-    /// 통과한 키의 뗌이 확인되면 동작을 보내지 않고 소유권과 판정을 정리한다.
     pub(super) fn reconcile_released_keys(&mut self, mut is_released: impl FnMut(u16) -> bool) {
         for slot in 0..KEYS {
             if self.blocked[slot]
@@ -777,6 +750,5 @@ impl Dispatcher {
         for (_, m) in &mut self.machines {
             m.reset();
         }
-        // Keep modifier sides and the first-down ownership until their matching up.
     }
 }

@@ -57,7 +57,6 @@ fn to_hwnd(hwnd: Hwnd) -> HWND {
 }
 
 thread_local! {
-    /// 미룬 배치. 창마다 가장 최근 요청 하나만 남는다.
     static DEFERRED: RefCell<Vec<(Hwnd, PhysicalRect)>> = const { RefCell::new(Vec::new()) };
 }
 
@@ -80,8 +79,6 @@ fn set_long(
 /// 같은 프로시저와 식별자로 다시 설치하면 기존 서브클래스가 갱신된다.
 const OVERLAY_SUBCLASS_ID: usize = 1;
 
-/// `WM_MOUSEACTIVATE`에 `MA_NOACTIVATE`로 답하고, 나머지는 다음 프로시저로 넘긴다.
-/// 패닉할 코드가 없어 `catch_unwind`를 두지 않는다.
 unsafe extern "system" fn overlay_subclass_proc(
     hwnd: HWND,
     message: u32,
@@ -94,14 +91,12 @@ unsafe extern "system" fn overlay_subclass_proc(
         return LRESULT(MA_NOACTIVATE as isize);
     }
     if message == WM_NCDESTROY {
-        // 파괴 전에 서브클래스를 떼고 다음 프로시저로 넘긴다.
         let _ =
             unsafe { RemoveWindowSubclass(hwnd, Some(overlay_subclass_proc), OVERLAY_SUBCLASS_ID) };
     }
     unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
 }
 
-/// 창 프로시저를 한 번만 감싼다.
 fn wrap(hwnd: HWND) -> windows::core::Result<()> {
     // SAFETY: 이 스레드가 만든 창이다(`adopt`는 창을 만든 스레드에서만 부른다).
     if unsafe { SetWindowSubclass(hwnd, Some(overlay_subclass_proc), OVERLAY_SUBCLASS_ID, 0) }
@@ -147,7 +142,6 @@ pub fn adopt(hwnd: Hwnd, mode: WindowMode) -> windows::core::Result<()> {
     Ok(())
 }
 
-/// DWM이 그리는 테두리와 둥근 모서리를 끈다. 창 테두리·모서리는 앱이 그린다(§5.1).
 fn square_frame(h: HWND) {
     unsafe {
         let border = DWMWA_COLOR_NONE;
@@ -200,7 +194,6 @@ pub fn has_deferred() -> bool {
 
 /// 미룬 배치를 적용한다. GPUI 콜백 밖에서 부른다.
 pub fn flush_deferred() {
-    // 적용 중 `place`가 다시 불려도 대기열이 빌려진 채가 아니도록 먼저 꺼낸다.
     let queue = DEFERRED.with_borrow_mut(std::mem::take);
     for (hwnd, rect) in queue {
         if let Err(error) = place_now(hwnd, rect) {
@@ -233,7 +226,6 @@ pub fn forget(hwnd: Hwnd) {
 /// `flush_deferred`는 배치 실패를 로그에만 남기므로, 배치가 맞았는지는 이것으로 확인한다.
 pub fn outer_rect(hwnd: Hwnd) -> Option<PhysicalRect> {
     let mut rect = RECT::default();
-    // 메시지를 보내지 않는다.
     unsafe { GetWindowRect(to_hwnd(hwnd), &mut rect) }.ok()?;
     Some(PhysicalRect {
         x: rect.left,
@@ -364,6 +356,10 @@ pub fn settings_frame(hwnd: Hwnd, outer: PhysicalRect) -> windows::core::Result<
 /// 활성화되지 않고 `E_ACCESSDENIED`를 돌려준다. 맨 위 고정이라 맨 위 고정이 아닌 게임 창보다는 위에 놓인다.
 /// 합성 입력(`Alt`)이나 다른 스레드에 입력을 붙이는 방법(`AttachThreadInput`)으로 잠금을 우회하지 않는다.
 /// 게임 키 입력과 섞이거나 게임 스레드와 입력 상태를 나누게 되기 때문이다.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "유일한 설정 창 전경 전환 예외(docs/gpui-guide.md §4.2)"
+)]
 pub fn show_settings_window(hwnd: Hwnd) -> windows::core::Result<()> {
     let h = to_hwnd(hwnd);
     square_frame(h);
@@ -388,6 +384,10 @@ pub fn show_settings_window(hwnd: Hwnd) -> windows::core::Result<()> {
 
 /// 사용자가 설정 창을 닫을 때만 연결된 게임으로 전경을 돌려준다.
 /// 앱 대여 밖에서 호출한다. 전경 잠금을 우회하거나 다른 창을 대신 활성화하지 않는다.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "유일한 설정 창 닫힘 후 게임 복귀 예외(docs/gpui-guide.md §4.2)"
+)]
 pub fn activate_game_after_settings(hwnd: Hwnd) -> windows::core::Result<()> {
     if unsafe { SetForegroundWindow(to_hwnd(hwnd)) }.as_bool() {
         Ok(())
@@ -410,7 +410,6 @@ mod tests {
 
     #[test]
     fn hide_discards_deferred_placement() {
-        // A fresh thread has a separate placement queue. Null cannot name a real window.
         std::thread::spawn(|| {
             let hwnd = Hwnd(0);
             place(

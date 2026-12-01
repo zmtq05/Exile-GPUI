@@ -1,8 +1,7 @@
 use std::{cell::RefCell, path::Path, rc::Rc, sync::Arc};
 
-use std::collections::VecDeque;
-
 use exile_app::omni::{DetectOutcome, LastDetect};
+use exile_app::ui::InputRecordRing;
 use exile_app::ui::debug_sections::{
     DebugClock, DebugInputs, DebugRow, DebugTone, debug_sections, recent_inputs, time_of_day_label,
 };
@@ -47,7 +46,7 @@ struct Fixture {
     hook: Option<StatsSnapshot>,
     screen: Option<CaptureContext>,
     last_detect: Option<LastDetect>,
-    records: VecDeque<InputRecord>,
+    records: InputRecordRing,
     area: Option<String>,
 }
 
@@ -57,7 +56,7 @@ impl Fixture {
             hook: None,
             screen: None,
             last_detect: None,
-            records: VecDeque::new(),
+            records: InputRecordRing::default(),
             area: None,
         }
     }
@@ -112,7 +111,6 @@ fn key_watch_status_is_green_when_connected_and_red_when_install_failed() {
         (watch.value.as_str(), watch.tone),
         ("● 연결됨", DebugTone::Good)
     );
-    // 재연결 횟수와 마지막 키 시각은 어느 줄에도 없다.
     assert!(
         sections
             .iter()
@@ -131,7 +129,6 @@ fn key_watch_status_is_green_when_connected_and_red_when_install_failed() {
         ("● 연결 실패 (오류 1428)", DebugTone::Error)
     );
 
-    // 재설치가 성공하면 통계의 오류가 지워지고 첫 줄은 다시 `연결됨`(정상)이다.
     fixture.hook = Some(StatsSnapshot {
         last_install_error: None,
         ..fixture.hook.unwrap()
@@ -297,9 +294,9 @@ fn progress_rows_show_values_or_a_dash_and_the_game_log_time() {
 fn recent_inputs_list_the_newest_twenty_with_readable_cells() {
     let mut fixture = Fixture::empty();
     for time in 0..25 {
-        fixture.records.push_back(record(time));
+        fixture.records.push(record(time));
     }
-    fixture.records.push_back(InputRecord {
+    fixture.records.push(InputRecord {
         time: 100,
         index: 0x3A,
         pressed: false,
@@ -310,7 +307,7 @@ fn recent_inputs_list_the_newest_twenty_with_readable_cells() {
             phase: ActionPhase::Release,
         }),
     });
-    fixture.records.push_back(InputRecord {
+    fixture.records.push(InputRecord {
         time: 101,
         index: 0x3E,
         pressed: true,
@@ -337,7 +334,6 @@ fn recent_inputs_list_the_newest_twenty_with_readable_cells() {
         ["09:59:59.999", "CapsLock", "뗌", "예", "GuidePrev"]
     );
     assert_eq!(table.rows[2][3..], ["아니요", "—"]);
-    // 20번째 줄은 시각 7(총 27개 중 최신 20개)이다.
     assert_eq!(table.rows[19][0], time_of_day_label(inputs.clock, 7));
     assert_eq!(fixture.records.len(), 27);
 }
@@ -350,7 +346,6 @@ fn input_time_is_the_clock_minus_the_age_in_ticks() {
     };
     assert_eq!(time_of_day_label(clock, 5_000), "10:00:00.500");
     assert_eq!(time_of_day_label(clock, 4_000), "09:59:59.500");
-    // 32비트 tick이 한 바퀴 돈 뒤: 기록은 u32 끝 근처, 지금은 5 ms.
     let wrapped = DebugClock {
         ms_of_day: 36_000_500,
         tick: 5,
@@ -360,13 +355,11 @@ fn input_time_is_the_clock_minus_the_age_in_ticks() {
         "09:59:59.500",
         "1000 ms 전"
     );
-    // 자정 직후에 본 직전 입력은 전날 밤 시각이다.
     let after_midnight = DebugClock {
         ms_of_day: 200,
         tick: 10_000,
     };
     assert_eq!(time_of_day_label(after_midnight, 9_000), "23:59:59.200");
-    // 25시간 전 기록은 1시간 전과 같은 24시간 시계 시각이다.
     let long_ago = DebugClock {
         ms_of_day: 1_000,
         tick: 90_000_000,
@@ -452,9 +445,8 @@ fn omni_press_without_calibration_records_failure_and_the_screen_context() {
     assert_eq!(menu.take_detect_outcome(), Some(DetectOutcome::NotFound));
     assert_eq!(menu.take_detect_outcome(), None, "한 번만 가져간다");
 
-    // 보정은 있으나 지금 맥락에서 쓸 수 없으면 그 목록 이름을 남긴다.
     let stale = template_for("vendor", context(true));
-    menu.open = None; // 두 번째 누름이 목록을 닫는 대신 감지하도록 닫아 둔다.
+    menu.open = None;
     omni_press(&mut menu, &search, Ok(context(false)), &stale);
     assert_eq!(
         menu.take_detect_outcome(),
@@ -520,7 +512,6 @@ fn completed_detection_records_the_list_name_or_the_capture_error() {
         complete(CaptureResult::NoMatch),
         Some(DetectOutcome::NotFound)
     );
-    // 오류 문구(경로 등)는 남기지 않는다.
     assert_eq!(
         complete(CaptureResult::Error("C:\\Users\\누군가\\x".into())),
         Some(DetectOutcome::CaptureError)
@@ -534,7 +525,6 @@ fn result_for_a_changed_screen_is_not_recorded_as_a_detection() {
         omni::{Fallback, MenuState, TemplateCache},
     };
     let search = search(&[("vendor", "상인")]);
-    // 요청 때(SDR)의 보정만 있고 지금(HDR)은 없다.
     let templates = template_for("vendor", context(false));
     let mut menu = MenuState::default();
     let id = menu.begin_omni(0, OmniProfile::Immediate, 0, Fallback::Search, None);
@@ -563,7 +553,6 @@ fn result_for_a_changed_screen_is_not_recorded_as_a_detection() {
         Some(DetectOutcome::NeedsCalibration(vec!["상인".into()])),
         "옛 맥락의 `감지됨`이 최신 결과로 남지 않는다"
     );
-    // 쓸 수 없게 된 목록이 없으면 아무 결과도 남기지 않는다.
     let mut menu = MenuState::default();
     let id = menu.begin_omni(0, OmniProfile::Immediate, 0, Fallback::Search, None);
     assert!(

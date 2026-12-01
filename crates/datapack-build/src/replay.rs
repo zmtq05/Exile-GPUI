@@ -1,8 +1,3 @@
-//! 조건 조합과 경로 변형별 재생 실패를 출력한다.
-//!
-//! `datapack-build replay --pack <폴더> [--lookahead 3]`.
-//! 실패마다 조건 조합, 변형, 단계 Id, 지역 Id를 쓰고 마지막에 실패 수를 쓴다.
-
 use std::path::Path;
 
 use anyhow::bail;

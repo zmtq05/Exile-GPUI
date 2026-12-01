@@ -61,7 +61,6 @@ impl StepPos {
         true
     }
 
-    /// 저장된 단계가 든 페이지의 첫 위치.
     fn index(&self, view: &[VisibleStep<'_>]) -> usize {
         let i = view
             .iter()
@@ -90,7 +89,6 @@ impl StepPos {
                     if step.id == self.step {
                         let next = following.peek().copied();
                         let same_page = |v: &&VisibleStep<'_>| std::ptr::eq(v.page, page);
-                        // 같은 페이지의 보이는 단계를 우선한다. 페이지가 숨으면 뒤이어 가는 위치를 쓴다.
                         let anchor = next
                             .filter(same_page)
                             .or(preceding.filter(same_page))
@@ -191,7 +189,6 @@ impl Progress {
         if &next.page.area == area {
             return self.move_to(next);
         }
-        // 현재 지역이 이어지는 페이지(막 경계의 같은 지역 페이지 등)는 건너뛰고 센다.
         let current_area = &view[current.start].page.area;
         let mut start = current.end;
         while view
@@ -202,7 +199,6 @@ impl Progress {
         }
         let is_town = areas.get(area).is_some_and(|entry| entry.is_town);
         if is_town {
-            // 마을은 건너뛴 바로 다음 페이지만 본다.
             return view
                 .get(start)
                 .filter(|v| &v.page.area == area)

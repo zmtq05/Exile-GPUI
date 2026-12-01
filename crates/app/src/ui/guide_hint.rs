@@ -1,6 +1,3 @@
-//! 단축키를 누르는 동안 뜨는 클릭 통과 그림 창. 가이드 페이지의 그림 힌트(가이드 옆 한 장)와
-//! 현재 지역의 배치 그림(게임 창 왼쪽 가장자리에 세로로 쌓은 여러 장)은 각각 따로 연다.
-
 use std::{path::Path, sync::Arc};
 
 use anyhow::Context as _;
@@ -15,33 +12,25 @@ use crate::overlay::{
     open_hidden_overlay, place_overlay_and_measure,
 };
 
-/// 원본은 `x` 그림을 다른 그림의 2/3 크기로 그린다.
 const EXTRA_WEIGHT: f32 = 0.66;
 
 struct Item {
     image: Arc<RenderImage>,
-    /// 원본 그림의 픽셀 크기에 가중치를 곱한 크기.
     size: (f32, f32),
 }
 
-/// 한 창에 보이는 그림들. 창의 루트 뷰이기도 하다.
 pub(crate) struct GuideHintPictures {
     items: Vec<Item>,
-    /// 그림 한 장짜리(가이드 힌트)인지, 지역 배치 그림 줄인지.
     layouts: bool,
-    /// 원본 그림 한 픽셀이 화면에서 차지하는 물리 픽셀 수.
     factor: f32,
-    /// 그림 사이의 물리 픽셀 간격.
     gap: f32,
 }
 
 impl GuideHintPictures {
-    /// 그림 파일을 읽는다. 각 항목은 `(경로, x 그림 여부)`다.
     pub(crate) fn load(files: &[(&Path, bool)], layouts: bool) -> anyhow::Result<Self> {
         let items = files
             .iter()
             .map(|&(path, extra)| {
-                // image 크레이트의 `jpeg` 기능(앱 Cargo.toml에 명시)으로 JPEG를 디코딩한다.
                 let mut pixels = image::open(path)
                     .with_context(|| format!("그림을 읽지 못했습니다: {}", path.display()))?
                     .into_rgba8();
@@ -89,14 +78,12 @@ impl Render for GuideHintPictures {
     }
 }
 
-/// 단축키 한 번에 읽은 그림들. 한쪽을 읽지 못해도 다른 쪽은 보여 준다.
 pub(crate) struct LoadedHints {
     pub(crate) layouts: Option<GuideHintPictures>,
     pub(crate) hint: Option<GuideHintPictures>,
 }
 
 impl LoadedHints {
-    /// 읽은 그림이 하나도 없으면 `None`.
     pub(crate) fn load(layouts: &[LayoutPicture], hint: Option<&Path>) -> Option<Self> {
         let ok_or_warn = |result: anyhow::Result<GuideHintPictures>| {
             result.map_err(|error| log::warn!("{error:#}")).ok()
@@ -116,7 +103,6 @@ impl LoadedHints {
     }
 }
 
-/// 그림 창을 놓을 때 쓰는 화면 사각형들. 가이드 창이 보이지 않으면 `monitor`와 `guide`가 없다.
 #[derive(Clone, Copy)]
 pub(crate) struct HintTarget {
     pub(crate) client: PhysicalRect,
@@ -132,7 +118,6 @@ pub(crate) struct GuideHintWindow {
 }
 
 impl GuideHintWindow {
-    /// 가이드 힌트는 가이드 창이 있어야 놓을 수 있다. 놓을 수 없으면 `None`.
     fn plan(sizes: &[(f32, f32)], layouts: bool, target: HintTarget) -> Option<LayoutPlan> {
         if layouts {
             return layout_column_rect(target.client, sizes);
@@ -184,7 +169,6 @@ impl GuideHintWindow {
         Ok(Some(hint))
     }
 
-    /// 가이드나 게임 창이 움직였으면 다시 놓는다. 놓을 수 없으면 `false`.
     pub(crate) fn place(&mut self, cx: &mut AsyncApp, target: HintTarget) -> bool {
         let Some(plan) = Self::plan(&self.sizes, self.layouts, target) else {
             return false;

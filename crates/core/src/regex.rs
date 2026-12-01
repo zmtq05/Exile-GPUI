@@ -1,5 +1,3 @@
-//! 게임 검색창에서 쓸 젬 이름 정규식. 한국어 상인 예외는 불러온 팩에서만 읽는다.
-
 use std::collections::BTreeSet;
 
 use crate::search_strings::MAX_STRING_CHARS;

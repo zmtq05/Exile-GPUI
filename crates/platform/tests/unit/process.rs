@@ -14,7 +14,6 @@ fn missing_pid_counts_as_exited() {
 
 #[test]
 fn running_child_times_out_then_exits() {
-    // sort는 표준 입력이 닫혀야 종료하므로 첫 대기와 자연 종료가 경쟁하지 않는다.
     let mut child = Command::new("sort.exe")
         .stdin(Stdio::piped())
         .stdout(Stdio::null())

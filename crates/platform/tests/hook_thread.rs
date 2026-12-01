@@ -30,7 +30,6 @@ fn dropping_handle_stops_hook_thread() {
 fn start_hook() -> (HookHandle, HookInbox) {
     let settings = Settings::default();
     HookThread::start(
-        // 실제 전경 이벤트와 시험 메시지가 간섭하지 않는 대상이다.
         GameTarget {
             pid: u32::MAX,
             hwnd: Hwnd(0),
@@ -85,7 +84,6 @@ fn ui_set_mode_default_sends_no_mode_ended() {
         !stats.mouse_hook_installed && !stats.wheel_active
     });
     assert_eq!(h.mode(), Mode::Default);
-    // 스레드를 끝내 송신자까지 닫은 뒤 종료 이벤트가 없음을 검사한다.
     h.stop().unwrap();
     assert!(
         !std::iter::from_fn(|| inbox.events.try_recv().ok())

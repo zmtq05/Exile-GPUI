@@ -330,7 +330,6 @@ fn condition_mapping() {
 fn converted_toml_parses() {
     let r = serde_json::from_str(include_str!("../fixtures/routes_act1.json")).unwrap();
     let g = parsed(&r);
-    // 같은 지역이 이어지는 단계는 한 페이지로 묶인다. 지역이 바뀔 때마다 새 페이지다.
     let pages: Vec<(&str, usize)> = g.sections[0]
         .pages
         .iter()

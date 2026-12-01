@@ -1,5 +1,3 @@
-//! 원본 패치의 DDS 시트와 TTF를 팩 staging용 에셋으로 가공한다.
-
 use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io::{BufReader, ErrorKind};
@@ -63,13 +61,11 @@ fn direction_path(step: i32) -> String {
     format!("icons/dir_{step}.png")
 }
 
-/// `raw/<원본 패치>`의 manifest, DDS, TTF로 `pack-staging/<팩 패치>`의 에셋을 만든다.
 pub fn run(build_dir: &Path, cfg: &BuildConfig, source_patch: &str) -> anyhow::Result<()> {
     let staging = build_dir.join("pack-staging").join(&cfg.patch);
     let staged_font = staging.join(FONT_PATH);
     let _lock = crate::staging::Lock::acquire(&staging)?;
     let incomplete = staging.join(INCOMPLETE_FILE);
-    // Reuse a marker left by a failed run, without touching any staged assets.
     match File::create_new(&incomplete) {
         Ok(_) => {}
         Err(error)
@@ -101,7 +97,6 @@ pub fn run(build_dir: &Path, cfg: &BuildConfig, source_patch: &str) -> anyhow::R
 
     fs::create_dir_all(staging.join("icons"))?;
     fs::create_dir_all(staging.join("fonts"))?;
-    // Group by sheet so only one decoded atlas is live at a time.
     manifest
         .icons
         .sort_unstable_by(|a, b| a.sheet.cmp(&b.sheet));
@@ -197,7 +192,6 @@ fn decode_sheet(path: &Path) -> anyhow::Result<RgbaImage> {
         "지원하지 않는 DDS 형식: {:?}",
         decoder.format()
     );
-    // BC7 uses a 148-byte DX10 header. Check the first mip before allocating RGBA.
     const DX10_HEADER_LEN: u64 = 148;
     let first_mip = decoder.surface_info().context("DDS 첫 밉이 없습니다")?;
     ensure!(
@@ -274,7 +268,6 @@ fn save_direction(source: &RgbaImage, clockwise: i32, path: &Path) -> anyhow::Re
 fn rotate(source: &RgbaImage, clockwise: i32) -> RgbaImage {
     let (sin, cos) = f64::from(clockwise).to_radians().sin_cos();
     let (w, h) = (f64::from(source.width()), f64::from(source.height()));
-    // Include one extra pixel across each source axis for bilinear edge coverage.
     let width = ((w + 1.0) * cos.abs() + (h + 1.0) * sin.abs()).ceil() as u32;
     let height = ((w + 1.0) * sin.abs() + (h + 1.0) * cos.abs()).ceil() as u32;
     let out_x = f64::from(width - 1) * 0.5;
@@ -302,7 +295,6 @@ fn sample(source: &RgbaImage, x: f64, y: f64) -> Rgba<u8> {
             if let (Ok(x), Ok(y)) = (u32::try_from(x0 + dx), u32::try_from(y0 + dy))
                 && let Some(pixel) = source.get_pixel_checked(x, y)
             {
-                // Interpolate premultiplied colors so hidden RGB cannot tint the fringe.
                 let weight = wx * wy * f64::from(pixel[3]);
                 alpha += weight;
                 for (sum, component) in rgb.iter_mut().zip(pixel.0) {

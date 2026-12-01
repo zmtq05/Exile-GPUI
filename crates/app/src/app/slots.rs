@@ -34,8 +34,6 @@ pub enum SlotImportError {
     Pob(PobError),
 }
 
-/// The platform read checks privacy markers before reading external text and
-/// returns no raw data for inaccessible, privacy-marked, or empty clipboard input.
 pub async fn read_slot_clipboard(
     executor: &BackgroundExecutor,
     read: impl FnOnce() -> Option<String> + Send + 'static,
@@ -51,7 +49,6 @@ pub async fn read_slot_clipboard(
 #[derive(Default)]
 pub struct SlotOverlay {
     open: bool,
-    // Slot numbers are dense and bounded, so the job map needs no heap nodes.
     jobs: [Option<ImportJob>; 9],
 }
 
@@ -149,10 +146,6 @@ impl SlotOverlay {
     }
 }
 
-/// Whether the coordinator may offer this input to the guide selector. Hook actions already
-/// passed the attachment, foreground and epoch gate in `next_menu_input`; UI requests from the
-/// search menu are checked here against the epoch they were raised in and the live foreground.
-/// Calibration owns the screen, so it blocks the selector (builder decision).
 pub(super) fn guide_select_allowed(
     event: &MenuInput,
     attached: bool,
@@ -168,8 +161,6 @@ pub(super) fn guide_select_allowed(
         }
 }
 
-/// Hook actions here already passed the foreground and epoch gate (see
-/// [`guide_select_allowed`] for UI requests). Returns whether the input was the selector's.
 pub(super) fn guide_select_input(
     event: &MenuInput,
     slots: &mut SlotOverlay,
@@ -205,8 +196,6 @@ pub(super) fn guide_select_input(
     true
 }
 
-/// Where a failed import is shown. A settings window shows it in its own error line; a
-/// result for a settings window that has since been closed or replaced is dropped.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum ImportErrorRoute {
     Notice,
@@ -248,7 +237,6 @@ pub(super) fn apply_slot_event(
         CharacterEvent::Choice(gem, choice) => session.set_gem_choice(gem, *choice)?,
         CharacterEvent::Acquired(gem, acquired) => session.set_acquired(gem, *acquired)?,
         CharacterEvent::Import(target) => {
-            // This runs in the click subscription, before any clipboard or HTTP work.
             let pack = Arc::clone(session.pack());
             slots.start_import(session, origin, *target, |token| {
                 let tx = tx.clone();

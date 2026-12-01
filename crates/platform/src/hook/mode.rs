@@ -29,7 +29,6 @@ pub fn wheel_epoch(token: u64) -> u32 {
 }
 
 pub(super) fn next_token(token: u64, mode: Mode) -> u64 {
-    // 하위 32비트는 모드(8비트)와 갱신 번호, 상위 32비트는 휠 진입 세대다.
     let mode_token = ((token as u32).wrapping_add(0x100) & !0xFF) | mode as u32;
     let epoch = wheel_epoch(token).wrapping_add(u32::from(mode == Mode::Wheel));
     (u64::from(epoch) << 32) | u64::from(mode_token)
@@ -91,7 +90,6 @@ pub(super) fn sync_mode_at(
         .zip(menu_requests)
     {
         if id != 0 && prepared.is_none() {
-            // 설치 중 다른 요청이 올라와도 시작할 때 관측한 ID에만 응답한다.
             let result = if s.mouse_hook.is_some() {
                 &menu.ready
             } else {

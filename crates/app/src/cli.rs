@@ -1,5 +1,3 @@
-//! GUI와 단일 실행 잠금을 공유하지 않는 콘솔 명령.
-
 use std::{
     collections::BTreeSet,
     ffi::OsString,

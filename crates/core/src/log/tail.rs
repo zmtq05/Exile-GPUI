@@ -102,7 +102,6 @@ pub fn find_last_web_root(
     mut read_at: impl FnMut(u64, &mut [u8]) -> io::Result<usize>,
 ) -> io::Result<Option<String>> {
     let mut buffer = vec![0; MAX_PARTIAL];
-    // 뒤에서 모아 줄이 완성될 때만 뒤집어 블록 경계마다 전체 줄을 복사하지 않는다.
     let mut reversed = Vec::new();
     let mut discarding = false;
     let mut end = len;

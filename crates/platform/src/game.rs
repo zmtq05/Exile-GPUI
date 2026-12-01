@@ -76,7 +76,6 @@ pub fn find_game(exe_names: &[String]) -> Option<Game> {
     })
 }
 
-/// ToolHelp로 훑어서 이름이 맞고 경로를 읽은 프로세스의 `(pid, 경로)`.
 fn matching_processes(exe_names: &[String]) -> Vec<(u32, PathBuf)> {
     // SAFETY: 일반 인자. 성공한 스냅샷 핸들은 `Owned`가 닫는다.
     let Ok(snapshot) = (unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }) else {
@@ -98,7 +97,6 @@ fn matching_processes(exe_names: &[String]) -> Vec<(u32, PathBuf)> {
             .position(|&c| c == 0)
             .unwrap_or(entry.szExeFile.len());
         let file = PathBuf::from(OsString::from_wide(&entry.szExeFile[..len]));
-        // 스냅샷의 이름으로 먼저 거른다. 경로는 맞는 프로세스만 읽는다.
         if exe_name_matches(&file, exe_names)
             && let Some(path) = image_path(entry.th32ProcessID)
             && exe_name_matches(&path, exe_names)
@@ -111,7 +109,6 @@ fn matching_processes(exe_names: &[String]) -> Vec<(u32, PathBuf)> {
     found
 }
 
-/// 프로세스 `pid`의 실행 파일 전체 경로.
 fn image_path(pid: u32) -> Option<PathBuf> {
     // SAFETY: 일반 인자.
     let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
@@ -134,7 +131,6 @@ fn image_path(pid: u32) -> Option<PathBuf> {
 
 struct WindowSearch<'a> {
     candidates: &'a [(u32, PathBuf)],
-    /// `(클라이언트 넓이, 창, candidates 색인)` 중 가장 큰 것.
     best: Option<(u64, HWND, usize)>,
 }
 
@@ -146,7 +142,6 @@ unsafe extern "system" fn collect_window(hwnd: HWND, lparam: LPARAM) -> BOOL {
         if !IsWindowVisible(hwnd).as_bool() {
             return true.into();
         }
-        // 소유된 창(대화 상자, 팝업)과 도구 창은 주 창이 아니다.
         if GetWindow(hwnd, GW_OWNER).is_ok_and(|owner| !owner.is_invalid()) {
             return true.into();
         }

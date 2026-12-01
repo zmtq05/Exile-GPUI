@@ -1,8 +1,3 @@
-//! 검사한 게임 데이터, 가이드와 선택적 상인 자료를 재현 가능한 zip으로 포장한다.
-//!
-//! `datapack-build [--patch <패치>] [--build-dir build] [--repo .] pack`.
-//! `dist/exile-gpui-data-<리그>-<내용ID>/`와 같은 이름의 zip을 만든다.
-
 use std::borrow::Cow;
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
@@ -41,7 +36,6 @@ struct ExtractMeta {
     index_sha256: String,
 }
 
-// DataPack::load validates the full rewards schema in the existing pack check.
 #[derive(Deserialize)]
 struct VendorProvenance<'a> {
     #[serde(borrow)]
@@ -153,7 +147,6 @@ fn copy_tree(
     Ok((tags, legacy_tags))
 }
 
-/// A v1 table without `color` is readable by the app but cannot be published as v2.
 fn require_gem_colors(path: &Path) -> anyhow::Result<()> {
     #[derive(Deserialize)]
     struct Gem {
@@ -235,7 +228,6 @@ fn copy_hints(repo: &Path, output: &Path, game: Game) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// 받아 둔 지역 배치 그림을 `layouts/`로 복사하고 고지를 팩 루트에 둔다. 받은 적이 없으면 넣지 않는다.
 fn copy_layouts(repo: &Path, build_dir: &Path, output: &Path, game: Game) -> anyhow::Result<()> {
     let Some((names, zones)) = crate::layouts::read_cache(&crate::layouts::cache_dir(build_dir))?
     else {
@@ -273,7 +265,6 @@ fn vendor_file_present(path: &Path) -> anyhow::Result<bool> {
     }
 }
 
-// wiki writes RFC 3339 in UTC, at whole-second precision.
 fn valid_wiki_timestamp(timestamp: &str) -> bool {
     const FORMAT: &str = "%Y-%m-%dT%H:%M:%SZ";
     jiff::civil::DateTime::strptime(FORMAT, timestamp)
@@ -363,8 +354,6 @@ fn git_revision(repo: &Path) -> String {
         .unwrap_or_else(|| "unknown".to_owned())
 }
 
-/// 모든 검사와 zip 생성이 끝난 뒤 배포한다. 실패하면 기존 배포물을 유지한다.
-/// PoE1은 `dist/`에 버전별로, PoE2는 게임별 빌드 폴더의 `datapack-poe2`에 배포한다.
 pub fn run(build_dir: &Path, repo: &Path, cfg: &BuildConfig) -> anyhow::Result<PathBuf> {
     let patch_league = PatchVersion::parse(&cfg.patch)
         .with_context(|| format!("잘못된 패치 번호: {}", cfg.patch))?
@@ -399,7 +388,6 @@ pub fn run(build_dir: &Path, repo: &Path, cfg: &BuildConfig) -> anyhow::Result<P
             Game::Poe2 => dist.join(root_name),
         };
         let zip = output.with_added_extension("zip");
-        // 다른 핫픽스라도 내용이 같으면 같은 배포 경로에 설치한다.
         let _dist_lock = staging::Lock::acquire(&dist)?;
         let previous = output.exists().then_some(backup.as_path());
         staging::replace_dir(&folder, &output, previous, || {

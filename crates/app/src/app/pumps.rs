@@ -117,7 +117,6 @@ pub(super) fn copy_notice_pump(
 ) -> Task<()> {
     let files = Arc::new(files);
     cx.spawn(async move |cx| {
-        // 재판정과 파일 수정을 직렬화하여 늦은 결과가 해결한 알림을 되살리지 않는다.
         while let Ok(input) = rx.recv().await {
             let files = Arc::clone(&files);
             let result = cx
@@ -152,7 +151,6 @@ pub(super) fn copy_notice_pump(
     })
 }
 
-/// Restore the input profile from the live area, or saved progress before the first log.
 pub(super) fn restore_omni_profile(session: &Session, set_profile: impl FnOnce(OmniProfile)) {
     set_profile(omni::omni_profile(
         session.game(),
@@ -171,7 +169,6 @@ impl OmniProfileSink for HookHandle {
     }
 }
 
-/// The hook's switch for recording recent inputs; the debug panel shows them.
 pub(super) trait DebugRecording {
     fn set_debug(&self, on: bool);
 }
@@ -186,8 +183,6 @@ pub(super) fn restore_hook_profile(session: &Session, hook: &dyn OmniProfileSink
     restore_omni_profile(session, |profile| hook.set_omni_profile(profile));
 }
 
-/// 로그 사건 하나를 세션에 적용한다. 지역 생성이면 훅의 입력 방식을 다시 맞춘다.
-/// 이 사건으로 `on_coast()`가 거짓에서 참이 되었으면 `true`를 돌려준다.
 pub(super) fn apply_log_event(
     session: &mut Session,
     event: &LogEvent,
@@ -208,7 +203,6 @@ pub(super) fn apply_log_event(
     area_logged && !was_coast && session.on_coast()
 }
 
-/// 정지한 타이머는 Windows 입력 시간을 조회하지 않는다.
 pub(super) fn sample_campaign_timer(model: &mut SessionModel, foreground: bool) -> bool {
     if !model.session.campaign_timer_running() {
         return false;
@@ -347,8 +341,6 @@ pub(super) fn hook_pump(
                 model.force_redraw
             });
             feedback.check_overflow();
-            // 한 update 안의 notify는 합쳐진다. 강제 모드는 이벤트마다 update를 끝내고
-            // 전경 실행기를 양보해 그 사이 렌더링이 실행될 기회를 준다.
             if force_redraw {
                 cx.background_executor()
                     .timer(Duration::from_millis(16))
@@ -380,7 +372,6 @@ pub(super) fn hook_record_pump(
                 }
                 cx.notify();
             });
-            // 기록이 밀려도 동작 펌프가 먼저 실행될 기회를 준다.
             cx.background_executor()
                 .timer(Duration::from_millis(16))
                 .await;
@@ -447,8 +438,6 @@ pub(super) async fn publish_search_reload(
     search: SearchStrings,
     load_templates: impl Future<Output = TemplateUpdate>,
 ) -> bool {
-    // The coordinator drains this queue before Done. Do not wait for disk I/O
-    // to invalidate the old menu and paste selection.
     if menu_tx
         .try_send(MenuInput::SearchReloaded(Ok(search)))
         .is_err()

@@ -93,7 +93,6 @@ fn long_actions() {
 #[test]
 fn area_event_moves() {
     let mut s = session(true);
-    // The town page directly follows the max page, so both positions advance.
     s.apply_log(
         &LogEvent::AreaGenerated {
             level: 1,
@@ -191,7 +190,6 @@ fn level_up_sets_character_once() {
         0,
     );
     let bytes = s.take_slot_saves().remove(0).bytes;
-    // Deserialize through the existing state store, without adding a JSON dependency.
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("slot.json");
     std::fs::write(&path, bytes).unwrap();
@@ -288,7 +286,6 @@ fn detour_area_keeps_the_page_and_last_area_is_saved() {
     assert_eq!(s.last_area(), Some(&area));
     assert!(s.take_notices().is_empty());
     assert!(!s.take_slot_saves().is_empty());
-    // 우회 뒤 앞쪽 지역에 들어가면 그 페이지로 따라잡는다.
     s.apply_log(
         &LogEvent::AreaGenerated {
             level: 3,
@@ -446,7 +443,6 @@ fn acquisition_fixture() -> (Arc<DataPack>, Guide, SlotState) {
     guide.files.truncate(1);
     guide.files[0].sections.truncate(1);
     let template = guide.files[0].sections[0].pages[0].steps[0].clone();
-    // 단계마다 지역이 달라 한 페이지에 단계 하나씩이다.
     guide.files[0].sections[0].pages = ["start", "reward", "after"]
         .into_iter()
         .zip(["1_1_1", "1_1_town", "1_1_2"])
@@ -478,7 +474,6 @@ fn acquisition_fixture() -> (Arc<DataPack>, Guide, SlotState) {
     (Arc::new(pack), guide, slot)
 }
 
-/// `reward` 페이지만 남긴다. 픽스처 페이지는 단계 하나씩이다.
 fn keep_only_reward(guide: &mut Guide) {
     guide.files[0].sections[0]
         .pages
@@ -538,7 +533,6 @@ fn inline_rewards_and_single_purchase_marker_follow_the_anchor() {
     extra.id = "after-anchor".into();
     extra.reward_offers.clear();
     extra.text = "이동".into();
-    // 같은 지역 페이지의 두 번째 줄이다.
     page.steps.push(extra);
     let mut settings = Settings::default();
     settings.hotkeys.omni = Hotkey::parse("`").unwrap();
@@ -943,7 +937,6 @@ fn backward_and_unmatched_navigation_do_not_collect_rewards() {
     assert!(s.active_state().acquired.is_empty());
 
     let mut s = reward_route("last", None);
-    // 이전 지역에 다시 들어가도 표시는 뒤로 가지 않는다.
     s.apply_log(&area("1_1_2"), 3000);
     assert_eq!(s.max_and_display(), ("last".into(), "last".into()));
     action(&mut s, ActionKey::GuidePrev, ActionPhase::Short);
@@ -1126,7 +1119,6 @@ fn missing_and_invalid_tree_selections_do_not_replace_saved_gem_choices() {
         };
         let mut text = String::from_utf8(exile_core::state::to_json_bytes(&state)).unwrap();
         if trees.is_none() {
-            // A file written before the field existed.
             text = text.replace("  \"tree_selection\": [],\n", "");
             assert!(!text.contains("tree_selection"));
         }

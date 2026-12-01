@@ -1014,7 +1014,6 @@ fn xml_declaration_after_whitespace_comment_or_pi_is_rejected() {
         "\u{feff}<?synthetic private?>",
     ] {
         let input = format!("{prefix}<?xml version=\"1.0\"?>{body}");
-        // Direct XML parsing must enforce placement before decode's outer trim.
         let error = assert_xml_error(input.as_bytes());
         assert!(!format!("{error:?}").contains("synthetic-private"));
     }

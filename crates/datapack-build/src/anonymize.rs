@@ -1,8 +1,3 @@
-//! 허용한 이벤트만 남기는 로그 익명화. 실로그 내용과 이름은 진단에 쓰지 않는다.
-//!
-//! `datapack-build anonymize-log <입력> <출력> [--from-line N --to-line M]`.
-//! 선택 범위의 허용된 줄만 남기고, 입력 전체에서 모은 이름이 남으면 실패한다.
-
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 
@@ -54,9 +49,6 @@ fn split_standard_header(line: &str) -> Option<(&str, &str)> {
     .then_some((header, message))
 }
 
-/// 전체 입력의 시스템 메시지에서 이름을 모아 검사한다.
-/// `/whois` 응답은 허용 목록에 없으므로 출력에서 제거한다.
-/// 응답 문장 형식은 확인하지 않았으며 이름 수집 패턴으로 추측하지 않는다.
 pub fn anonymize(input: &str) -> Result<String, AnonymizeError> {
     anonymize_range(input, None, None)
 }
@@ -105,8 +97,10 @@ pub fn anonymize_range(
         };
         match event {
             LogEvent::LevelUp { character, .. } => {
-                // parse_line의 레벨업 문법에서 이름은 첫 "] : " 다음에 있다.
-                let name_end = 2 + character.len();
+                let rest = message
+                    .strip_prefix(": ")
+                    .and_then(|s| s.strip_prefix(character.as_str()))
+                    .expect("LevelUp message starts with ': <character>'");
                 let next = replacements.len() + 1;
                 let replacement = replacements
                     .entry(character)
@@ -114,7 +108,7 @@ pub fn anonymize_range(
                 output.push_str(header);
                 output.push_str("] : ");
                 output.push_str(replacement);
-                output.push_str(&message[name_end..]);
+                output.push_str(rest);
             }
             LogEvent::WebRoot { patch } => {
                 let Ok(patch) = PatchVersion::parse(&patch) else {

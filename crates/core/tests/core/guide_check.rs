@@ -126,8 +126,6 @@ fn datapack_too_old() {
     assert!(d[0].message.contains("3.30") && d[0].message.contains("3.29"));
 }
 
-// ---- 인라인 가이드 ----
-
 fn doc(min: &str, step_body: &str) -> String {
     format!(
         "[meta]\nformat_version = 3\nact = 1\ndatapack_min = \"{min}\"\n\n[[section]]\nid = \"s\"\n\n[[section.page]]\narea = \"1_1_1\"\n\n[[section.page.step]]\nid = \"x\"\n{step_body}\n"

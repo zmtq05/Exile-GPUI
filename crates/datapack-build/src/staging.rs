@@ -5,7 +5,6 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-/// Commands acquire ownership before touching staged assets or published output.
 pub(crate) struct Lock(#[expect(dead_code, reason = "the open handle holds the lock")] fs::File);
 
 impl Lock {
@@ -42,7 +41,6 @@ pub(crate) fn generation_paths(
     )
 }
 
-/// Keep the previous directory until the accompanying publication also succeeds.
 pub(crate) fn replace_dir(
     temporary: &Path,
     destination: &Path,

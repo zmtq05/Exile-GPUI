@@ -1,5 +1,3 @@
-//! 클라이언트 로그 해석.
-
 use std::time::{Duration, SystemTime};
 
 pub mod parse;

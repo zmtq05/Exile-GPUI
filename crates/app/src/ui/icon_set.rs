@@ -1,4 +1,3 @@
-//! Probe the pack once. A missing asset produces no image element.
 use std::{collections::HashMap, path::Path};
 
 use exile_core::guide::Icon;
@@ -27,7 +26,6 @@ impl IconSet {
         )
     }
 
-    /// A square cell; without an explicit ratio GPUI sizes `img` by the picture's ratio.
     pub fn image(&self, icon: Icon, size: Pixels) -> Option<Img> {
         self.0.get(icon.pack_path()).map(|source| {
             img(source.clone())
@@ -37,7 +35,6 @@ impl IconSet {
         })
     }
 
-    /// The picture keeps its intrinsic aspect ratio at the given line height.
     pub fn inline(&self, icon: Icon, height: Pixels) -> Option<Img> {
         self.0
             .get(icon.pack_path())

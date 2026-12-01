@@ -23,7 +23,6 @@ use crate::{
     },
 };
 
-/// 메뉴를 닫는 입력을 소비하지 않는다. 특히 같은 omni 누름이 복사와 감지를 새로 시작해야 한다.
 pub(super) fn take_dismissed_item_menu<W>(
     open: &mut Option<W>,
     event: &MenuInput,
@@ -57,7 +56,6 @@ impl ItemLinks {
         self,
         mut open_url: impl FnMut(&str) -> Result<(), String>,
     ) -> Result<Option<String>, String> {
-        // 하나가 실패해도 나머지 주소는 순서대로 시도하되 레벨은 남기지 않는다.
         let mut result = Ok(self.clipboard_after);
         for url in self.urls {
             if let Err(error) = open_url(&url) {
@@ -76,8 +74,6 @@ pub(super) enum ItemMenuPlacement {
     Close,
 }
 
-/// `place_hidden`은 숨긴 채 배치한 뒤 창의 실제 물리 사각형을 준다. 게임이 전경이 아니거나 읽지 못하면 `None`.
-/// 실제 사각형이 요청과 같을 때만 훅에 게시하고 표시한다.
 pub(super) fn sync_item_menu_placement(
     placed: &mut Option<PhysicalRect>,
     rect: PhysicalRect,

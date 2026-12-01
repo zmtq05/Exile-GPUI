@@ -1,7 +1,3 @@
-//! 기준 PNG를 먼저 완성하고 JSON을 바꾼 뒤 이전 PNG를 지운다.
-//! 같은 `state_dir`의 저장은 호출자가 직렬화해야 한다.
-//! 파일 이름은 캡처 맥락과 UTC 초를 담으며 충돌하면 다음 빈 초를 쓴다.
-
 use std::{
     collections::BTreeMap,
     fs::{self, File},
@@ -62,7 +58,6 @@ pub fn load_templates(state_dir: &Path) -> (LoadedTemplates, Vec<UiNotice>) {
 }
 
 fn retain_latest_per_context(entries: &mut Vec<StoredCalibration>) {
-    // 모든 참조는 저장에 필요하다. 읽어서 쓸 때만 중복을 접고 PNG를 해석한다.
     let mut current = 0;
     while current < entries.len() {
         let mut next = current + 1;
@@ -72,7 +67,6 @@ fn retain_latest_per_context(entries: &mut Vec<StoredCalibration>) {
                 .is_valid(&entries[next].entry.context)
             {
                 let duplicate = entries.remove(next);
-                // 저장 시각은 초 단위 UTC ISO 형식이므로 문자열 순서가 곧 시간 순서다.
                 if duplicate.entry.saved_at > entries[current].entry.saved_at {
                     entries[current] = duplicate;
                 }
@@ -85,7 +79,6 @@ fn retain_latest_per_context(entries: &mut Vec<StoredCalibration>) {
 }
 
 fn png_path(state_dir: &Path, name: &str) -> Result<PathBuf, String> {
-    // JSON을 직접 고쳐도 보정 폴더 밖의 파일을 읽거나 지우지 않는다.
     if name.is_empty() || name.contains(['/', '\\', ':']) || name == "." || name == ".." {
         return Err("보정 PNG 파일 이름이 올바르지 않습니다".into());
     }
@@ -206,7 +199,6 @@ fn prepare_template_at(
         CaptureMethod::DxgiDuplication => "dxgi_duplication",
         CaptureMethod::GraphicsCapture => "graphics_capture",
     };
-    // 반올림한 백분율이 같아도 실제 배율이 다른 PNG는 이름으로 구분한다.
     let prefix = format!(
         "{}-{width}x{height}-{percent}-{range}-{method}-{:08x}",
         entry.id,
@@ -235,7 +227,6 @@ fn prepare_template_at(
                 Err(error) => return Err(format!("PNG 교체 실패: {}", error.error)),
             }
         }
-        // 같은 초의 현재 PNG를 덮어쓰지 않고 다음 빈 초의 이름을 쓴다.
         if civil == (9999, 12, 31, 23, 59, 59) {
             return Err("PNG 파일 시각 범위를 넘었습니다".into());
         }
@@ -298,8 +289,6 @@ fn remove_unreferenced_png(state_dir: &Path, state: &Calibration, name: &str) {
             return;
         }
     };
-    // Windows에서 다른 표기의 파일명도 같은 파일로 해석될 수 있다.
-    // 남은 참조를 확실하게 확인하지 못하면 원본을 보존한다.
     for reference in state.entries.values().flatten() {
         let Ok(reference_path) = png_path(state_dir, &reference.png) else {
             continue;

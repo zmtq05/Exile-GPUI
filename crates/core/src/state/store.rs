@@ -64,7 +64,6 @@ pub fn load_or_default<T: Versioned + Default + DeserializeOwned>(path: &Path) -
         }
     };
     if let Ok(json) = serde_json::from_slice::<serde_json::Value>(&bytes) {
-        // 타입 변환 전에 확인해야 새 형식의 다른 필드를 손상으로 오인하지 않는다.
         if json
             .get("format_version")
             .and_then(serde_json::Value::as_u64)
@@ -90,7 +89,6 @@ pub fn load_or_default<T: Versioned + Default + DeserializeOwned>(path: &Path) -
         }
     }
     let broken = suffixed_path(path, &format!(".broken-{}", utc_stamp(SystemTime::now())));
-    // 초 단위 이름이 겹쳐도 이전에 보관한 손상 파일을 덮어쓰지 않는다.
     if broken.exists() || fs::rename(path, &broken).is_err() {
         return default_with_notice(
             path,

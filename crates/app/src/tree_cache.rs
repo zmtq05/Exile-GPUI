@@ -1,4 +1,3 @@
-//! 팩의 트리 자료를 백그라운드에서 읽고 성공한 자료를 재사용한다.
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 
 use exile_core::tree::{

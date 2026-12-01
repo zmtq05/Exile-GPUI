@@ -367,7 +367,6 @@ fn semantic_errors_point_to_the_relevant_value() {
     assert_eq!((error.line, error.column), (7, 5));
 }
 
-// CF_UNICODETEXT는 첫 NUL에서 끝나므로 NUL이 든 문자열은 잘려 붙고 복원 비교가 어긋난다.
 #[test]
 fn nul_in_strings_rejected_at_its_line() {
     let error = entry("strings = [\"a\\u0000b\"]").unwrap_err();

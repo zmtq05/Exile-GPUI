@@ -35,7 +35,6 @@ fn poe2_patch_compares_league_across_regional_version_numbers() {
         compare(Poe2, &pack, &p("4.6.0.1")),
         PatchMatch::DifferentMinor
     );
-    // 셋째 숫자가 다르면 다른 업데이트다.
     assert_eq!(
         compare(Poe2, &pack, &p("4.5.6.1")),
         PatchMatch::DifferentMinor

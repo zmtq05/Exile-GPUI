@@ -22,15 +22,12 @@ use windows::core::w;
 
 static VISIBLE_WINDOW: Mutex<()> = Mutex::new(());
 
-/// 64x64 클라이언트를 (32, 32)에서 나눈 왼쪽 위, 오른쪽 위, 왼쪽 아래, 오른쪽 아래의 RGB.
-/// 둘째 무늬는 네 칸을 모두 바꿔 갱신되지 않은 프레임을 구별한다.
 const QUADRANTS: [[(u8, u8, u8); 4]; 2] = [
     [(10, 200, 30), (200, 30, 10), (30, 10, 200), (240, 220, 20)],
     [(240, 220, 20), (30, 10, 200), (200, 30, 10), (10, 200, 30)],
 ];
 const SPLIT: i32 = 32;
 
-/// 새 프레임이 없는 대기와 프레임 사이 쉬는 구간을 흉내 낸다. 캡처의 새 프레임 대기 100ms보다 길다.
 const IDLE: Duration = Duration::from_millis(500);
 
 unsafe fn paint(hwnd: HWND, dc: HDC) {
@@ -128,7 +125,6 @@ impl TestWindow {
         Hwnd(self.0.0 as isize)
     }
 
-    /// 창 내용을 다른 무늬로 바꾸고 화면 합성까지 기다린다.
     fn show_variant(&self, variant: usize) {
         unsafe {
             SetWindowLongPtrW(self.0, GWLP_USERDATA, variant as isize);
@@ -147,7 +143,6 @@ impl Drop for TestWindow {
     }
 }
 
-/// 영역 (25, 27)에서 경계 32까지는 왼쪽 7열, 위쪽 5줄이다. 위치나 줄 순서가 틀리면 색이 어긋난다.
 fn assert_quadrants(image: &Image, variant: usize) {
     assert_eq!((image.width, image.height), (17, 13));
     assert_eq!(image.bgra.len(), 17 * 13 * 4);
@@ -202,7 +197,6 @@ fn wgc_second_capture_without_change_succeeds() {
     assert_quadrants(&capturer.capture(window.hwnd(), REGION).unwrap(), 0);
 }
 
-// 쉬는 동안 쌓인 옛 프레임이 아니라 바뀐 내용을 돌려줘야 한다.
 #[test]
 #[ignore = "화면에 시험 창을 띄운다"]
 fn wgc_capture_after_idle_sees_changed_content() {
@@ -219,7 +213,6 @@ fn wgc_capture_after_idle_sees_changed_content() {
     }
 }
 
-// 계속 그리는 창은 캡처 사이에 풀이 옛 무늬로 가득 차도 다음 호출에서 현재 무늬를 읽어야 한다.
 #[test]
 #[ignore = "화면에 계속 그리는 시험 창을 띄운다"]
 fn wgc_continuously_repainting_window_uses_current_pattern() {
@@ -253,7 +246,6 @@ fn wgc_continuously_repainting_window_uses_current_pattern() {
         let mut capturer = Capturer::new().unwrap();
         assert_quadrants(&capturer.capture(hwnd, REGION).unwrap(), 0);
         for variant in [1, 0, 1, 0, 1, 0] {
-            // 현재 무늬로 버퍼가 먼저 차도록 기다린 뒤 바꾼다. 창 스레드는 계속 메시지를 처리한다.
             std::thread::sleep(Duration::from_millis(300));
             variant_tx.send(variant).unwrap();
             std::thread::sleep(Duration::from_millis(300));
@@ -262,14 +254,12 @@ fn wgc_continuously_repainting_window_uses_current_pattern() {
     });
 }
 
-// 캡처한 스레드가 먼저 끝나도 WinRT 런타임이 내려가 캡처 DLL의 남은 작업이 프로세스를 죽이면 안 된다.
 #[test]
 #[ignore = "화면에 시험 창을 띄운다"]
 fn wgc_capture_thread_may_exit_before_process() {
     let _guard = VISIBLE_WINDOW
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    // 창 소유 스레드가 join으로 막힌 채 다른 스레드의 캡처를 기다리지 않도록 같은 스레드에서 만든다.
     let capture = std::thread::spawn(|| {
         let window = TestWindow::new(true);
         let mut capturer = Capturer::new().unwrap();

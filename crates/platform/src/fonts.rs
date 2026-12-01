@@ -41,7 +41,6 @@ pub fn family_installed(name: &str) -> bool {
 mod tests {
     use super::family_installed;
 
-    /// 이 시험은 실제 시스템 글꼴에 의존한다(Windows 기본 `Malgun Gothic`/`맑은 고딕`, `Arial`).
     #[test]
     fn localized_and_english_names_of_one_family_are_both_installed() {
         for name in ["Malgun Gothic", "맑은 고딕", "malgun gothic", "Arial"] {

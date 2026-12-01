@@ -39,7 +39,6 @@ pub(super) fn physical_modifier_sides() -> [u8; 4] {
 
 pub(super) fn scan_virtual_key(index: u16) -> u32 {
     let scan = u32::from(index & 0xff);
-    // LLKHF_EXTENDED는 E0 접두사를 슬롯의 비트 8에 저장한다.
     let scan = if index & 0x100 != 0 {
         0xe000 | scan
     } else {
@@ -93,7 +92,6 @@ pub(super) unsafe extern "system" fn keyboard_proc(
     unsafe { CallNextHookEx(None, code, wparam, lparam) }
 }
 
-/// 키 하나를 판정한다. 막아야 하면 `true`.
 pub(super) fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut State)) -> bool {
     // SAFETY: `WH_KEYBOARD_LL`의 `HC_ACTION`에서 `lparam`은 유효한 `KBDLLHOOKSTRUCT`를 가리킨다.
     let kb = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
@@ -128,14 +126,11 @@ pub(super) fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut
         let mode = mode_from_token(token);
         let profile = state.controls.omni_profile();
         if (2..=10).contains(&event.index) && event.pressed {
-            // A new down observes the current complete (count, generation)
-            // pair, not a queued UI message. Releases keep their original latch.
             let digits = state.controls.digits.load(Ordering::Acquire);
             state
                 .dispatcher
                 .set_acquire_digits((digits & 15) as u8, digits >> 4);
         }
-        // Esc의 첫 누름은 다른 모드의 키 대응표보다 보이는 메뉴가 우선한다.
         let (menu_id, escape_menu_id) = if event.index == ESC_SCAN {
             (
                 state.controls.item_menu.id(),
@@ -231,17 +226,16 @@ pub(super) fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut
                 }
             }
         }
-        if invalidate_tree || (tree_close_pressed && !verdict.consume && !queue_rejected) {
-            // 기본 ESC와 통과하는 트리 종료 키는 아직 보이지 않는 트리의 진입 표를 만료시킨다.
-            if let Err(newer) = state.controls.mode.compare_exchange(
+        if (invalidate_tree || (tree_close_pressed && !verdict.consume && !queue_rejected))
+            && let Err(newer) = state.controls.mode.compare_exchange(
                 token,
                 next_token(token, Mode::Default),
                 Ordering::AcqRel,
                 Ordering::Acquire,
-            ) && mode_from_token(newer) == Mode::Tree
-            {
-                end_mode(state, newer);
-            }
+            )
+            && mode_from_token(newer) == Mode::Tree
+        {
+            end_mode(state, newer);
         }
         if let Some((row, generation)) = verdict.acquire_digit {
             state.emit(HookEvent::AcquireDigit { row, generation });
@@ -306,7 +300,6 @@ pub(super) fn emit_deadlines(state: &mut State, now: u32) {
     }
 }
 
-/// 가장 이른 기한에 맞춰 스레드 타이머를 다시 건다. 이미 지났으면 바로 `on_deadline`을 부른다.
 pub(super) fn rearm_deadline(state: &mut State) {
     let mut now = tick_ms();
     if let Some(deadline) = state.dispatcher.next_deadline(now)

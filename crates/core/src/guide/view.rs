@@ -1,5 +1,3 @@
-//! 가이드 전체(`Guide`), 파일 읽기, 조건에 맞는 단계 목록.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::ops::Range;
@@ -100,8 +98,6 @@ pub fn read_guide_files(paths: &[PathBuf]) -> Result<Guide, Vec<Diagnostic>> {
 pub struct VisibleStep<'a> {
     pub act: u8,
     pub page: &'a Page,
-    /// 보이는 페이지의 묶음 번호. 사이에 조건으로 숨은 페이지가 있던 같은 지역의 인접 페이지는
-    /// 한 묶음(한 페이지)으로 합쳐진다.
     block: usize,
     pub step: &'a Step,
     /// 획득 대상이 없는 필수 보상 단계는 남겨 두되 건너뜀으로 표시한다.
@@ -112,7 +108,6 @@ pub struct VisibleStep<'a> {
 }
 
 impl<'a> VisibleStep<'a> {
-    /// 가이드의 offer 순서와 각 계획 줄 순서를 유지하는 대여 순회.
     fn offer_lines(&self) -> impl Iterator<Item = &'a AcquireLine> {
         let build = self.build;
         self.step.reward_offers.iter().flat_map(move |offer| {
@@ -144,13 +139,10 @@ pub fn visible_steps<'a>(
     build: Option<&'a BuildPlan>,
 ) -> Vec<VisibleStep<'a>> {
     let mut out = Vec::new();
-    // 같은 quest를 가진 단계가 여러 개면 판매 줄은 가이드 순서상 첫 "보이는" 단계 하나만 받는다
-    // (`when`으로 걸러지거나 숨겨진 단계는 제외). 단계 수·페이지·건너뜀 판정은 바뀌지 않는다.
     let mut anchored = BTreeSet::new();
     let mut block = 0;
     for file in &guide.files {
         for section in &file.sections {
-            // 구간 안에서 마지막으로 보인 페이지와, 그 뒤 숨은 페이지가 있었는지.
             let mut last_visible: Option<&Page> = None;
             let mut hidden_since = false;
             for page in &section.pages {

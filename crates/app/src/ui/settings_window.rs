@@ -1,10 +1,3 @@
-//! 일반 설정 창(설계 §5.7). 게임 중 오버레이가 아니라 활성화되어 키보드 포커스를 받는 일반 창이다.
-//! 왼쪽은 항목 목록, 오른쪽은 고른 항목의 내용이다. 오류는 짧은 알림이 아니라 설정 칸이나
-//! 적용 띠에 보인다(게임이 전경이 아니라 짧은 알림이 보이지 않기 때문).
-//!
-//! `[ui]`는 [`SettingsEvent::Changed`]로 즉시 적용하고 앱의 [`UiSettings`]에서 저장한다.
-//! 다시 시작이 필요한 변경은 항목을 넘나들어도 창의 적용 띠 하나에 모인다.
-
 use futures::lock::Mutex;
 use std::{cell::Cell, io, path::PathBuf, rc::Rc, sync::Arc};
 
@@ -37,22 +30,17 @@ mod editing;
 
 use editing::{PendingInputFocus, SettingsEdits};
 
-/// 설계 §5.13의 오류 글자색. 설정 창 오류 줄도 같은 색을 쓴다.
 const ERROR_TEXT: u32 = 0xF2C2B8;
-/// 글꼴 견본 문구.
 const SAMPLE: &str = "가나다 Abc";
 const FONT_SIZE_MIN: u8 = 8;
 const FONT_SIZE_MAX: u8 = 48;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SettingsEvent {
-    /// 화면에 바로 적용하고 저장할 새 값.
     Changed(Ui),
-    /// `✕`, 창의 자체 단축키, 창 닫기(Alt+F4)가 모두 이 하나로 온다.
     Close,
 }
 
-/// 앱 소유 저장 작업의 결과. 창을 닫아도 성공한 재시작은 조정 작업에 전달한다.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ApplyResult {
     RestartStarted(SettingsSection),
@@ -70,7 +58,6 @@ impl ApplyResult {
     }
 }
 
-/// 설정 창 왼쪽 항목 목록.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SettingsSection {
     General,
@@ -116,14 +103,10 @@ impl SettingsSection {
     }
 }
 
-/// 시스템 글꼴 모음이 그 이름을 어떤 지역화 이름으로든 family로 찾는지(`platform`의 DirectWrite 조회).
 fn font_family_installed(name: &str) -> bool {
     exile_platform::fonts::family_installed(name)
 }
 
-/// 실행 중 `[ui]` 값과 그 저장. 글꼴이 바뀌면 `Theme` 전역을 바꾸고 모든 창을 다시 그린다.
-/// 저장은 백그라운드에서 하나씩 하며, 저장하는 동안 들어온 값은 마지막 것만 남는다.
-/// 저장이 실패해도 적용한 값은 실행 중 그대로 둔다.
 pub struct UiSettings {
     ui: Ui,
     base: Settings,
@@ -134,14 +117,11 @@ pub struct UiSettings {
     apply_task: Option<Task<()>>,
     quitting: Cell<bool>,
     path: PathBuf,
-    // `[ui]`와 다시 시작용 저장은 같은 파일의 읽기-변경-교체를 겹치지 않는다.
     file_write: Arc<Mutex<()>>,
     queue: SaveState,
     saving: Option<Task<()>>,
 }
 
-/// `[ui]` 저장 요청의 상태. 저장은 하나씩만 돌고, 도는 동안 들어온 값은 마지막 것만 남는다.
-/// 결과는 더 새 값이 기다리지 않을 때만 화면의 오류 줄에 반영한다(낡은 결과가 최신 상태를 덮지 않게).
 #[derive(Default)]
 pub struct SaveState {
     pending: Option<Ui>,
@@ -150,20 +130,17 @@ pub struct SaveState {
 }
 
 impl SaveState {
-    /// 저장할 값을 올린다. 저장 작업을 새로 시작해야 하면 `true`.
     pub fn request(&mut self, ui: Ui) -> bool {
         self.pending = Some(ui);
         !std::mem::replace(&mut self.running, true)
     }
 
-    /// 저장 작업이 다음에 쓸 값. 없으면 작업이 끝났음을 기록한다.
     pub fn take_next(&mut self) -> Option<Ui> {
         let next = self.pending.take();
         self.running = next.is_some();
         next
     }
 
-    /// 방금 쓴 값의 결과.
     pub fn finished(&mut self, result: Result<(), String>) {
         if self.pending.is_none() {
             self.error = result.err().map(|error| format!("저장 실패: {error}"));
@@ -199,12 +176,10 @@ impl UiSettings {
         }
     }
 
-    /// 실행 중 적용된 값. 시작 때는 `settings.toml`의 값이다.
     pub fn ui(&self) -> &Ui {
         &self.ui
     }
 
-    /// 가장 최근 저장의 실패 문구. 그 뒤 저장이 성공하면 없어진다.
     pub fn save_error(&self) -> Option<&str> {
         self.queue.error()
     }
@@ -217,7 +192,6 @@ impl UiSettings {
                 theme.font_family = ui.font_family.clone().into();
             }
             theme.font_size = ui.font_size;
-            // 테마를 직접 관찰하지 않는 창도 새 글자로 다시 그린다. 가이드는 다시 높이를 잰다.
             cx.refresh_windows();
         }
         self.ui = ui.clone();
@@ -231,7 +205,6 @@ impl UiSettings {
         self.quitting.set(true);
     }
 
-    /// 창을 닫은 뒤 두 저장 경로의 마지막 결과까지 처리해야 종료할 수 있다.
     pub(crate) async fn drain_saves(model: &Entity<Self>, cx: &mut AsyncApp) {
         let saves = model.update(cx, |model, _| {
             [model.saving.take(), model.apply_task.take()]
@@ -264,7 +237,6 @@ impl UiSettings {
                 let outcome = match result {
                     Ok(saved) => {
                         model.base = saved;
-                        // Keep the quit check and process launch together on the main executor.
                         if model.quitting.get() {
                             None
                         } else {
@@ -330,23 +302,18 @@ impl UiSettings {
 pub enum LocalKey<'a> {
     Down {
         keystroke: &'a Keystroke,
-        /// 자동 반복(누른 채 있음). 창을 연 키를 누르고 있는 동안의 반복은 새 누름이 아니다.
         is_held: bool,
     },
     Capslock {
-        /// 이 변화 전의 잠금 상태.
         was_on: bool,
         event: &'a ModifiersChangedEvent,
     },
 }
 
-/// 활성 설정 창이 `[hotkeys].toggle_settings`로 스스로 닫는지(설계 §5.15 설정 창 예외).
-///
-/// 단축키가 비어 있거나 창이 활성이 아니면 닫지 않는다. 고정 GPUI는 창이 활성화될 때 현재 CapsLock
-/// 상태를 합성 `ModifiersChanged`로 먼저 보내고 활성 상태는 그 뒤에 바꾸므로(`events.rs`의
-/// `handle_activate_msg`), 그 합성 변화는 비활성 창의 입력으로 걸러진다. 수정키 집합은 정확히 같아야 한다.
-/// `shifted`는 Shift+숫자·`` ` ``를 GPUI가 보내는 모양(Shift를 뺀 바뀐 글자)으로 바꾼다. 앱에서는 플랫폼
-/// 자판 대응(`PlatformKeyboardMapper::map_key_equivalent`)이다.
+/// 고정 GPUI는 창이 활성화될 때 현재 CapsLock 상태를 합성 `ModifiersChanged`로 먼저 보내고
+/// 활성 상태는 그 뒤에 바꾸므로(`events.rs`의 `handle_activate_msg`), 그 합성 변화는 비활성 창의
+/// 입력으로 걸러진다. `shifted`는 Shift+숫자·`` ` ``를 GPUI가 보내는 모양(Shift를 뺀 바뀐 글자)으로
+/// 바꾼다. 앱에서는 플랫폼 자판 대응(`PlatformKeyboardMapper::map_key_equivalent`)이다.
 pub fn closes_settings(
     hotkey: Option<&Hotkey>,
     window_active: bool,
@@ -393,7 +360,6 @@ pub struct SettingsWindow {
     pending_input_focus: Option<PendingInputFocus>,
     settings: Entity<UiSettings>,
     pub(crate) character: Entity<CharacterSettings>,
-    /// 이 창에서 마지막으로 보낸 값(열 때는 실행 중 값).
     ui: Ui,
     poe1: bool,
     fonts: Vec<SharedString>,
@@ -418,8 +384,6 @@ pub struct SettingsWindow {
 impl EventEmitter<SettingsEvent> for SettingsWindow {}
 
 impl SettingsWindow {
-    /// `fonts`는 설치(및 앱이 등록한) 글꼴 이름이다(`TextSystem::all_font_names`). 이름순으로 정렬하고
-    /// 같은 이름은 하나만 남긴다.
     pub fn new(
         settings: Entity<UiSettings>,
         model: Entity<SessionModel>,
@@ -474,15 +438,12 @@ impl SettingsWindow {
         fonts.dedup();
         let font_search_keys = fonts.iter().map(|font| font.to_lowercase()).collect();
         let filtered_fonts = (0..fonts.len()).collect();
-        // 처음에는 전체 목록에서 적용된 글꼴을 보여 주고, 입력을 편집하면 검색한다.
         let font_query = input.read(cx).text().to_owned();
-        // 창 닫기(Alt+F4 등)도 `✕`와 같은 닫기 경로로 보낸다. 창은 앱이 없앤다.
         let view = cx.weak_entity();
         window.on_window_should_close(cx, move |_, cx| {
             let _ = view.update(cx, |_, cx| cx.emit(SettingsEvent::Close));
             false
         });
-        // 설정 창 안의 포커스만 정한다. 창의 활성화는 platform이 한다.
         let this = Self {
             focus_handle,
             rendered_text_input: None,
@@ -540,7 +501,6 @@ impl SettingsWindow {
         &self.ui
     }
 
-    /// 목록에 보이는 글꼴 이름(정렬·중복 제거).
     pub fn font_names(&self) -> &[SharedString] {
         &self.fonts
     }
@@ -575,7 +535,6 @@ impl SettingsWindow {
         }
     }
 
-    /// 이미 적용된 값과 같으면 아무것도 보내지 않는다(테마 재설정·다시 그리기·재저장 방지).
     fn change(&mut self, ui: Ui, cx: &mut Context<Self>) {
         if ui == self.ui {
             return;
@@ -587,7 +546,6 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    /// `Enter`와 `적용`. IME 조합 중에는 조합 중인 글자가 섞인 이름을 적용하지 않는다.
     fn apply_typed(&mut self, cx: &mut Context<Self>) {
         let input = self.input.read(cx);
         if input.is_composing() {
@@ -597,8 +555,6 @@ impl SettingsWindow {
         self.apply_font(&name, cx);
     }
 
-    /// 설치된 글꼴이면 적용한다. 목록(현재 로캘 이름)에 있으면 그 철자로, 없어도 시스템이 어떤 지역화
-    /// 이름으로든 그 family를 찾으면(`Malgun Gothic` 대 `맑은 고딕`) 적은 그대로 적용한다.
     fn apply_font(&mut self, name: &str, cx: &mut Context<Self>) {
         let family = match self
             .fonts
@@ -623,7 +579,6 @@ impl SettingsWindow {
     }
 
     fn pick_font(&mut self, name: SharedString, cx: &mut Context<Self>) {
-        // Keep the current results when the click fills the input.
         str::clone_into(&name, &mut self.font_query);
         self.input
             .update(cx, |input, cx| input.set_text(name.to_string(), cx));
@@ -723,7 +678,6 @@ impl SettingsWindow {
         if let Some(field) = self.edits.recording_key() {
             // KeyDown 전파를 멈춰야 WM_SYSKEYDOWN이 시스템 메뉴나 창 닫기로 가지 않는다.
             cx.stop_propagation();
-            // 재활성화 전에 들어오는 합성 CapsLock 변화는 기록하지 않는다.
             if matches!(key, LocalKey::Capslock { .. }) && !window.is_window_active() {
                 return;
             }
@@ -1215,8 +1169,6 @@ pub(crate) struct SettingsFit {
     pub(crate) updates: async_channel::Sender<()>,
 }
 
-/// Measure the real frame at its content size, independently of the old HWND viewport.
-/// A maximum size on the frame limits its scrolling body; the subtree is laid out only once.
 struct FittedSettings {
     frame: AnyElement,
     update: Option<(Rc<SettingsFit>, SettingsSection)>,
@@ -1493,7 +1445,6 @@ mod apply_lifetime_tests {
             settings.submit_apply(&pending, SettingsSection::Hotkeys, cx);
         });
 
-        // Finish the write while the foreground continuation is still queued.
         while dispatcher.tick(true) {}
         let saved = std::fs::read_to_string(&path).unwrap();
         settings.read_with(&app, |settings, _| settings.begin_quit());

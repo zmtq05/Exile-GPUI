@@ -1,5 +1,3 @@
-//! 환경 변수와 설정에 따른 앱·데이터 팩·게임 로그 경로. 환경 변수 읽기는 호출자 몫이다.
-
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
@@ -13,12 +11,10 @@ pub fn app_home(env_home: Option<&OsStr>, appdata: Option<&OsStr>) -> Option<Pat
         .or_else(|| appdata.map(|dir| Path::new(dir).join("Exile-GPUI")))
 }
 
-/// 게임별 사용자 파일을 공유 앱 홈과 분리한다.
 pub fn game_home(home: &Path, game: Game) -> PathBuf {
     home.join(game.token())
 }
 
-/// 게임별 데이터 팩 폴더 이름.
 pub fn datapack_dir_name(game: Game) -> &'static str {
     match game {
         Game::Poe1 => "datapack",

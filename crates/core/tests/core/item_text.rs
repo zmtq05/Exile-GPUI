@@ -95,7 +95,6 @@ fn active_and_support_gems_resolve_to_id() {
 #[test]
 fn non_gem_item_has_no_gem() {
     let pack = pack();
-    // 이름이 젬과 같아도 종류가 화폐면 젬으로 해석하지 않는다.
     let clip = fx("currency.txt").replace("합성 교환권", "화염구");
     let item = parse(&clip, &pack).unwrap();
     assert_eq!(item.class.as_str(), "Currency");
@@ -132,7 +131,6 @@ fn duplicate_korean_name_prefers_obtainable_then_level_then_id() {
         ("Synthetic/BVendor", 30),
         ("Synthetic/ZQuest", 20),
     ] {
-        // 한국어 이름으로만 후보를 골라야 한다.
         pack.names.gems.insert(
             id.into(),
             NameEntry {
@@ -207,7 +205,6 @@ fn incomplete_first_block_is_not_item() {
 
 #[test]
 fn item_header_with_unknown_class_or_no_name_is_unresolved() {
-    // 아이템 머리줄이 있으면 아이템이다. 종류를 모르거나 이름이 없어도 아이템 글이 아니라고 보지 않는다.
     let pack = pack();
     for clip in [
         "아이템 종류: 합성 분류\n아이템 희귀도: 젬\n화염구\n--------",
@@ -332,7 +329,6 @@ fn unidentified_flag() {
             assert_eq!(item.unidentified, Some(expected))
         });
     }
-    // 라벨이 없으면 확인됐는지 알 수 없다.
     pack.names.client_strings.remove("ItemPopupUnidentified");
     for line in ["미확인", ""] {
         let clip = format!("아이템 종류: 반지\n아이템 희귀도: 고유\n견본\n--------\n{line}");
@@ -409,7 +405,6 @@ fn rarity_unknown_without_every_value_label() {
         let clip = format!("아이템 종류: 반지\n아이템 희귀도: {display}\n견본\n--------");
         parse(&clip, &pack).unwrap().rarity
     };
-    // 남은 라벨과 맞으면 그 희귀도, 아니면 고유인지 알 수 없다.
     assert_eq!(rarity("희귀"), Some(Rarity::Rare));
     assert_eq!(rarity("고유"), None);
 }
@@ -441,7 +436,6 @@ fn poe2_pack() -> DataPack {
     pack
 }
 
-/// Synthetic header from pack labels; the real PoE2 Korean clipboard shape is unconfirmed.
 fn poe2_clip(pack: &DataPack, class_line: Option<&str>, rarity_id: &str, name: &str) -> String {
     let strings = &pack.names.client_strings;
     let class = class_line.map_or(String::new(), |class| {

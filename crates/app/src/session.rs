@@ -1,6 +1,3 @@
-//! GPUI-free session: ordered inputs, Korean name rendering and slot snapshots.
-//! Character names stay in slot state and never enter notices or logs.
-
 use std::{
     borrow::Cow,
     collections::BTreeMap,
@@ -314,7 +311,6 @@ impl Session {
         self.area_generation
     }
 
-    /// 표시가 바뀔 수 있는 변경의 세대. 단순 진행도·디버그 갱신과는 구분한다.
     pub(crate) fn guide_page_generation(&self) -> u64 {
         self.guide_page_generation
     }
@@ -480,7 +476,6 @@ impl Session {
                 &guide,
                 &mut notices,
             );
-            // Every runtime slot already has a position to preserve in an exhausted view.
             if visible_steps(&guide, &runtime.state.conditions, build.as_ref()).is_empty()
                 && !RuntimeSlot::has_acquired_guide_offer(&runtime.state, &guide, build.as_ref())
             {
@@ -725,7 +720,6 @@ impl Session {
             return Err(read_only());
         }
         if runtime.state.tree_stage != stage {
-            // 표시 단계만 바뀐다. 슬롯·PoB 세대를 올리거나 가져오기를 취소하지 않는다.
             runtime.state.tree_stage = stage;
             runtime.dirty = true;
         }
@@ -760,8 +754,6 @@ impl Session {
         self.edit_acquisition(|runtime| Ok(set_gem_acquired(runtime, gem, acquired)))
     }
 
-    /// A purchase edits the current slot, not the identity of the request that
-    /// owns it. Rebuild/validate/save once, without invalidating its wheel.
     pub(crate) fn acquire_purchases<'a>(
         &mut self,
         gems: impl Iterator<Item = &'a GemId>,
@@ -824,7 +816,6 @@ impl Session {
         }
         self.bank.invalidate_import(self.bank.active);
         if allow_empty {
-            // 획득함은 현재 구매를 무효화하지 않으면서 가이드 내용은 갱신한다.
             self.guide_page_generation += 1;
         }
         Ok(())
@@ -966,7 +957,6 @@ impl Session {
             LogEvent::AreaGenerated { area, .. } => {
                 self.campaign_enter_area(area);
                 self.area_generation += 1;
-                // An area already saved in this slot is still a live observation.
                 match &mut self.last_observed_area {
                     Some(observed) if observed == area => {}
                     Some(observed) => observed.0.clone_from(&area.0),
@@ -980,7 +970,6 @@ impl Session {
                     progress.on_area(area, now, view, &pack.names.areas, lookahead)
                 });
                 let runtime = self.bank.current_mut();
-                // An empty guide cannot advance, but the observed area still follows the log.
                 match &mut runtime.progress.last_area {
                     Some(last) if last == area => {}
                     Some(last) => last.0.clone_from(&area.0),
@@ -1300,8 +1289,6 @@ impl Session {
     }
 
     pub(crate) fn last_area_for_omni(&self) -> Option<&AreaId> {
-        // The live game area outlives slot replacements and progress resets.
-        // Use saved slot progress only until this app session observes a log area.
         self.last_observed_area
             .as_ref()
             .or_else(|| self.last_area())

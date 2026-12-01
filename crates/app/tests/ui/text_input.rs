@@ -1,5 +1,3 @@
-//! 한 줄 입력 칸: IME 조합·확정·취소, UTF-16 위치, 편집 키·클립보드, 가로 스크롤.
-
 use std::{cell::RefCell, rc::Rc};
 
 use exile_app::ui::{
@@ -49,7 +47,6 @@ fn narrow_viewport(cx: &mut VisualTestContext) -> Bounds<gpui::Pixels> {
 fn utf16_composition_roundtrips_with_korean_and_surrogates() {
     let (input, cx) = open("가😀");
     input.update_in(cx, |input, window, cx| {
-        // 가(1) + 😀(서로게이트 쌍 2) = UTF-16 3단위.
         assert_eq!(input.text_length_utf16(window, cx), Some(3));
         let selection = input.selected_text_range(false, window, cx).unwrap();
         assert_eq!(selection.range, 3..3);
@@ -63,7 +60,6 @@ fn utf16_composition_roundtrips_with_korean_and_surrogates() {
         );
         assert_eq!(actual, Some(1..3));
 
-        // 조합 시작과 갱신: 표시 글자만 바뀌고 확정되지 않는다.
         input.replace_and_mark_text_in_range(None, "ㅎ", Some(1..1), window, cx);
         assert_eq!(input.text(), "가😀ㅎ");
         assert_eq!(input.marked_text_range(window, cx), Some(3..4));
@@ -76,7 +72,6 @@ fn utf16_composition_roundtrips_with_korean_and_surrogates() {
         );
         assert!(input.is_composing());
 
-        // 확정.
         input.replace_text_in_range(None, "한", window, cx);
         assert_eq!(input.text(), "가😀한");
         assert_eq!(input.marked_text_range(window, cx), None);
@@ -85,14 +80,12 @@ fn utf16_composition_roundtrips_with_korean_and_surrogates() {
             4..4
         );
 
-        // 조합 취소(빈 조합 문자열)는 조합 중인 글자만 지운다.
         input.replace_and_mark_text_in_range(None, "ㄱ", None, window, cx);
         assert_eq!(input.text(), "가😀한ㄱ");
         input.replace_and_mark_text_in_range(None, "", None, window, cx);
         assert_eq!(input.text(), "가😀한");
         assert!(!input.is_composing());
 
-        // 서로게이트 쌍 범위를 UTF-16으로 바꾼다.
         input.replace_text_in_range(Some(1..3), "a", window, cx);
         assert_eq!(input.text(), "가a한");
         assert_eq!(
@@ -147,8 +140,6 @@ fn typed_text_arrives_through_the_input_handler_not_key_presses() {
         input.read_with(cx, |input, _| input.text().to_owned()),
         "Gulim"
     );
-    // The platform key-down alone is not text: on Windows the character arrives
-    // separately (WM_CHAR or the IME), so a key press must not append its key name.
     cx.simulate_event(KeyDownEvent {
         keystroke: Keystroke {
             modifiers: Default::default(),
@@ -158,7 +149,6 @@ fn typed_text_arrives_through_the_input_handler_not_key_presses() {
         is_held: false,
         prefer_character_input: false,
     });
-    // Control characters (Enter/Tab text from a simulated IME, pasted newlines) stay out.
     cx.simulate_keystrokes("tab");
     input.update_in(cx, |input, window, cx| {
         input.replace_text_in_range(None, "\r\n", window, cx)

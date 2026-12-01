@@ -89,7 +89,6 @@ pub(super) fn handle_mouse(wparam: WPARAM, lparam: LPARAM) -> bool {
     let mut consumed = false;
     with_state(|s| {
         let message = wparam.0 as u32;
-        // An unknown PID clears foreground, but owned button releases still need pairing.
         if !refresh_foreground(s) && !matches!(message, WM_RBUTTONUP | WM_MBUTTONUP) {
             return;
         }

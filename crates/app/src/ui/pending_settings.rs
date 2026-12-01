@@ -14,7 +14,6 @@ pub enum PendingValue {
 
 type Validate = dyn Fn(&Settings, Option<SettingKey>) -> Vec<FieldError>;
 
-/// 설정 창을 열었을 때의 값과, 다시 시작할 때 적용할 편집 값을 따로 둔다.
 pub struct PendingSettings {
     base: Settings,
     pending: Settings,
@@ -52,7 +51,6 @@ impl PendingSettings {
         &self.pending
     }
 
-    /// 칸의 자료형에 맞는 값을 설정한다. 필수 단축키는 비울 수 없다.
     pub fn set(&mut self, key: SettingKey, value: PendingValue) {
         use PendingValue::*;
         use SettingKey::*;
@@ -169,7 +167,6 @@ impl PendingSettings {
         let mut errors = (self.validate)(&self.pending, last_edited);
         errors.extend(self.errors.drain(..).filter(|error| error.warning));
         self.errors = errors;
-        // 해석할 수 없는 글자가 남은 칸에는 이전 값의 오류 대신 해석 오류를 보인다.
         for (key, message) in &self.invalid_text {
             self.errors.retain(|error| error.key != Some(*key));
             self.errors.push(FieldError {

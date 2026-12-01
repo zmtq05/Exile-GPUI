@@ -10,7 +10,6 @@ use exile_core::settings::{Hotkey, Settings};
 use exile_platform::hook::{Dispatcher, HookEvent, HookStats, KeyEvent, ReplayTap, emit};
 use exile_platform::keys;
 
-// F4(0x3E) -> GuideNext, Ctrl+F5(0x3F, CTRL) -> GuidePrev.
 fn dispatcher() -> Dispatcher {
     let mut s = Settings::default();
     s.hotkeys.guide_prev = Hotkey::parse("Ctrl+F5").unwrap();
@@ -388,7 +387,6 @@ fn modes_use_their_own_table_and_modifier_state_survives_focus_loss() {
             .consume
     );
     d.on_key(ev(0x3E, false, 10), true, Mode::Tree, Immediate, || true);
-    // Alt를 게임 밖에서 뗐어도 상태가 남지 않는다.
     d.on_key(ev(0x38, true, 20), true, Mode::Tree, Immediate, || true);
     d.on_key(ev(0x38, false, 30), false, Mode::Tree, Immediate, || true);
     assert!(
@@ -481,7 +479,6 @@ fn key_pressed_outside_game_keeps_passing_after_focus_returns() {
         .unwrap();
     assert!(!up.consume);
     assert_eq!(up.action, None);
-    // 뗀 뒤의 새 누름은 다시 판정한다.
     assert!(
         d.on_key(ev(0x3E, true, 30), true, Mode::Default, Immediate, || true)
             .unwrap()
@@ -707,7 +704,6 @@ fn omni_machine_is_preallocated_without_shortlong_binding() {
             BindingKind::PressRelease,
         );
     }
-    // The first event after construction can already arm the configured omni timer.
     let mut d = Dispatcher::new(tables, 1000, 350);
     assert_eq!(
         omni_press(
@@ -857,7 +853,6 @@ toggle_debug = "F11"
 
 #[test]
 fn wheel_omni_is_an_immediate_exit_trigger_under_short_long() {
-    // Exercise the keyboard callback's dispatcher input without installing hooks.
     let settings = Settings::default();
     let mut dispatcher = Dispatcher::new(
         build_tables(&settings, keys::resolve).unwrap(),

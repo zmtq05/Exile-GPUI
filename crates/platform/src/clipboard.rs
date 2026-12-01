@@ -97,7 +97,6 @@ static FORMATS: LazyLock<[u32; 4]> = LazyLock::new(|| {
     }
 });
 
-// 원문이 아닌 프로세스별 난수 쿠키와 쓰기 번호만 식별 표시에 담는다.
 static PROCESS_COOKIE: LazyLock<u64> =
     LazyLock::new(|| RandomState::new().hash_one(std::process::id()));
 static NEXT_WRITE: AtomicU64 = AtomicU64::new(1);
@@ -129,7 +128,6 @@ fn matches_write_sequence(current: u32, ours: u32) -> bool {
 }
 
 fn is_our_current_write() -> Result<bool, ClipboardError> {
-    // 식별 표시는 재게시될 수 있으므로 번호가 달라지면 원문이나 식별 표시를 읽지 않는다.
     let current = sequence();
     if !matches_write_sequence(current, OUR_SEQUENCE.load(Ordering::Acquire)) {
         return Ok(false);
@@ -224,7 +222,6 @@ impl Saved {
     }
 
     fn capture_open(_open: &Clipboard) -> Result<Self, ClipboardError> {
-        // 같은 열기 구간 안에서 표시를 먼저 확인한다. 판정과 읽기 사이에 다른 쓰기가 없다.
         if holds_private_content()? {
             return Ok(Self::private());
         }
@@ -337,7 +334,6 @@ fn set_private_text_inner(
     open.finish_write(expected).map(Some)
 }
 
-/// 열린 클립보드 한 구간에서 하는 쓰기. 실패를 넣는 시험은 가짜를 쓴다.
 trait Board {
     type Memory;
     fn empty(&mut self) -> bool;
@@ -345,8 +341,6 @@ trait Board {
     fn republish(&mut self, saved: &SavedFormat) -> bool;
 }
 
-/// 비운 뒤 우리 형식을 차례로 게시한다. 비우기 전 실패는 그대로 둔 것이다.
-/// 비운 뒤 실패하면 닫기 전에 같은 구간에서 `saved`를 되돌린다.
 fn replace<B: Board>(
     board: &mut B,
     saved: &Saved,
@@ -367,9 +361,6 @@ fn replace<B: Board>(
     Ok(true)
 }
 
-/// 다시 비우고 저장한 형식을 게시한다. 개인정보 Saved는 원문이 없으므로 조건부 복원처럼 비우기만 한다.
-/// 다시 비우지 못하면 남은 우리 표시와 섞지 않도록 게시하지 않는다. 한 형식이 실패해도 다른 형식은 게시한다.
-/// 되돌릴 메모리는 이 드문 경로에서만 준비하며 그 실패도 되돌리기 실패다.
 fn roll_back(board: &mut impl Board, saved: &Saved) -> ClipboardError {
     if !board.empty() {
         return ClipboardError::MutatedNotRestored;
@@ -385,8 +376,6 @@ fn roll_back(board: &mut impl Board, saved: &Saved) -> ClipboardError {
     }
 }
 
-/// CF_UNICODETEXT는 첫 NUL에서 끝난다. NUL이 든 텍스트는 잘린 채 붙고 복원 비교도 어긋나므로
-/// 클립보드를 열기 전에 거부한다.
 fn unicode_text(text: &str) -> Result<Vec<u16>, ClipboardError> {
     if text.contains('\0') {
         return Err(ClipboardError::Write);
@@ -678,7 +667,6 @@ fn restore_when_current(
 }
 
 fn restore_saved(_open: &Clipboard, saved: &Saved) -> Result<Restore, ClipboardError> {
-    // 비우기 전에 메모리를 준비하여 할당 실패로 현재 내용이 사라지지 않게 한다.
     let mut formats = Vec::new();
     formats
         .try_reserve_exact(saved.formats.len())
@@ -760,7 +748,6 @@ impl Clipboard {
         // SAFETY: 이 스레드가 연 클립보드다. 닫을 때 합성 형식의 번호 변경이 완료된다.
         unsafe { CloseClipboard() }.map_err(|_| ClipboardError::PublishedWrite)?;
         self.opened = false;
-        // 닫기와 번호 조회 사이에 외부 쓰기가 끼어들었는지도 원문 없이 확인한다.
         Self::lock(self.hwnd).map_err(|_| ClipboardError::PublishedWrite)?;
         self.opened = true;
         // SAFETY: 다시 열린 구간에서 창 소유자와 메모리 핸들만 비교한다.
@@ -874,7 +861,6 @@ fn check_read_size(size: usize, remaining: usize) -> Result<(), ClipboardError> 
     }
 }
 
-/// 열린 클립보드에서 잠근 전역 메모리를 수명이 끝나면 해제한다.
 struct Block {
     handle: HGLOBAL,
     pointer: *const u8,
@@ -1225,7 +1211,6 @@ mod tests {
         }
     }
 
-    // 게시 마무리 실패로 번호가 0이면 같은 텍스트라도 복원 권한이 없다.
     #[test]
     fn unknown_or_changed_write_sequence_never_authorizes_restore() {
         assert!(!matches_write_sequence(43, 0));
@@ -1276,7 +1261,6 @@ mod tests {
         }
     }
 
-    // 실제 클립보드를 열지 않고 쓰기 전 검사만 확인한다. NUL에서 끝나는 텍스트는 잘린 채 붙는다.
     #[test]
     fn text_with_nul_is_rejected_before_writing() {
         for text in ["a\0b", "\0", "끝\0"] {
@@ -1292,7 +1276,6 @@ mod tests {
         Republish(u32, Vec<u8>),
     }
 
-    /// 지정한 순번의 연산을 실패시키며 연산을 기록하는 열린 클립보드.
     struct FakeBoard {
         ops: Vec<Op>,
         fail: Vec<usize>,
@@ -1337,7 +1320,6 @@ mod tests {
         }
     }
 
-    // 기록, 클라우드, 식별 표시 형식 번호는 실행마다 등록되므로 시험용 번호를 쓴다.
     const OURS: [(u32, ()); 4] = [(101, ()), (102, ()), (103, ()), (13, ())];
 
     fn public() -> Saved {
@@ -1382,7 +1364,6 @@ mod tests {
         assert_eq!(board.ops, [Op::Empty]);
     }
 
-    // 비운 뒤 어느 게시가 실패해도 같은 열기 구간에서 다시 비우고 저장 내용을 게시한다.
     #[test]
     fn failure_after_empty_republishes_saved_formats() {
         for (fail, attempted) in [
@@ -1412,7 +1393,6 @@ mod tests {
 
     #[test]
     fn failed_rollback_reports_mutated_clipboard() {
-        // 다시 비우지 못하면 우리 표시 위에 저장 내용을 섞어 게시하지 않는다.
         let mut board = FakeBoard::failing(&[2, 3]);
         assert!(matches!(
             replace(&mut board, &public(), OURS, true),
@@ -1422,7 +1402,6 @@ mod tests {
             board.ops,
             [Op::Empty, Op::Publish(101), Op::Publish(102), Op::Empty]
         );
-        // 첫 형식을 되돌리지 못해도 다음 형식은 되돌린다.
         let mut board = FakeBoard::failing(&[1, 3]);
         assert!(matches!(
             replace(&mut board, &public(), OURS, true),
@@ -1436,7 +1415,6 @@ mod tests {
         assert_eq!(board.ops, expected);
     }
 
-    // 개인정보 원문은 저장하지 않았으므로 조건부 복원처럼 비우기만 한다.
     #[test]
     fn private_rollback_only_empties() {
         let mut board = FakeBoard::failing(&[4]);

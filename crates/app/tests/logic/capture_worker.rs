@@ -65,7 +65,6 @@ fn detect(targets: Vec<DetectTarget>, save_failed: Option<PathBuf>) -> CaptureJo
         save_failed,
     }
 }
-// async 수신을 시간 제한 있는 표준 채널로 옮겨 sleep 없이 스레드 결과를 기다린다.
 fn receive_channel(
     rx: async_channel::Receiver<(u64, CaptureResult)>,
 ) -> mpsc::Receiver<(u64, CaptureResult)> {
@@ -393,7 +392,6 @@ fn blocked_capture_does_not_block_submission_and_remains_serial() {
     worker.submit(1, detect(vec![target("first", 7)], None));
     assert_eq!(calls.recv_timeout(Duration::from_secs(10)).unwrap(), 1);
     worker.submit(2, detect(vec![target("second", 7)], None));
-    // 첫 캡처를 막은 채 두 번째 submit이 반환했다. 둘째 캡처는 첫 해제 뒤에만 시작한다.
     assert!(matches!(calls.try_recv(), Err(mpsc::TryRecvError::Empty)));
     release.send(()).unwrap();
     assert!(matches!(receive(&rx), (1, CaptureResult::Detected { .. })));
@@ -440,7 +438,6 @@ fn empty_search_region_with_failed_saving_keeps_worker_alive() {
     worker.submit(1, detect(vec![outside], Some(dir.clone())));
     let first = rx.recv_timeout(Duration::from_secs(10));
     if first.is_err() {
-        // 작업자 패닉 뒤 Drop의 join 패닉이 시험 unwind와 겹치지 않게 회수한다.
         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| worker.stop()));
         panic!("빈 탐색 영역도 NoMatch 결과를 반환해야 합니다: {first:?}");
     }

@@ -623,7 +623,6 @@ mod tests {
         });
     }
 
-    // 키 누름 직전마다 대상 전경을 확인한다. 실패하면 남은 누름 없이 누른 반대 순서로 떼고 취소로 기록한다.
     #[test]
     fn lost_target_before_key_down_stops_and_releases_in_reverse() {
         use Step::{Down, Up};
@@ -668,7 +667,6 @@ mod tests {
         });
     }
 
-    // 실제 붙여넣기 순서에서 Delete나 Ctrl+V 직전에 전경을 잃으면 그 키부터 보내지 않는다.
     #[test]
     fn lost_target_in_paste_sequence_sends_no_later_key() {
         let before_delete = vec![
@@ -726,7 +724,6 @@ mod tests {
         );
     }
 
-    // 첫 Enter 뒤 마지막 Enter 누름 전에 멈추면 채팅 입력란에 명령이 남는다.
     #[test]
     fn chat_run_reports_how_far_it_got() {
         let steps = chat_steps(0);

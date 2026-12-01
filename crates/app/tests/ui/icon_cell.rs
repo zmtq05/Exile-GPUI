@@ -41,14 +41,12 @@ fn measure_tall_icon(
         image,
         bounds: bounds.clone(),
     });
-    // The file decodes on the background executor, then the view lays out again.
     cx.run_until_parked();
     cx.update(|window, _| window.refresh());
     cx.run_until_parked();
     bounds.borrow()[0].size
 }
 
-/// A character-settings gem icon stays square even if the source art is tall.
 #[gpui::test]
 fn tall_icon_keeps_square_cell(cx: &mut TestAppContext) {
     let bounds = measure_tall_icon(cx, Icon::Buy, |set| set.image(Icon::Buy, px(36.)));

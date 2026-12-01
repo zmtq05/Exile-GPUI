@@ -1,6 +1,3 @@
-//! One worker serializes atomic writes and removals. Pending operations coalesce
-//! per path; an in-flight operation finishes before its latest successor.
-
 use std::{
     collections::HashMap,
     fs,
@@ -77,7 +74,6 @@ impl SaveQueue {
         })
     }
 
-    // Keep the real queue/worker ordering while unit tests gate the disk commit.
     fn start_with_writer(
         done: async_channel::Sender<SaveDone>,
         mut write: impl FnMut(&Path, &[u8]) -> Result<(), String> + Send + 'static,
@@ -109,7 +105,6 @@ impl SaveQueue {
                         Err(error) => Err(error.to_string()),
                     },
                 };
-                // A closed receiver must not discard pending disk writes.
                 let _ = done.send_blocking(SaveDone {
                     path,
                     generation,
@@ -146,7 +141,6 @@ impl SaveQueue {
         if let Operation::AppendCsv(csv) = &mut operation
             && let Some((_, Operation::AppendCsv(previous))) = pending.operations.remove(&path)
         {
-            // 나중 구간을 앞선 구간 뒤에 붙인다. 완료 기록은 최신 한 개로 덮지 않는다.
             let mut rows = previous.row;
             rows.push_str(&csv.row);
             csv.row = rows;
@@ -157,10 +151,7 @@ impl SaveQueue {
     }
 
     /// Flushes every remaining path's latest operation and joins the worker.
-    pub fn shutdown(self) {
-        // Drop owns the same flush path so accidental early drops cannot detach
-        // the worker or lose the final snapshot.
-    }
+    pub fn shutdown(self) {}
 }
 
 impl Drop for SaveQueue {
@@ -222,8 +213,6 @@ mod tests {
                 if first {
                     first = false;
                     entered_tx.send(()).unwrap();
-                    // Hold the dequeued write before its real atomic disk commit.
-                    // Closing the sender also releases this wait during unwinding.
                     let _ = release_rx.recv();
                 }
                 save_atomic_bytes(path, bytes).map_err(|error| error.to_string())
@@ -244,7 +233,6 @@ mod tests {
 
     impl Drop for PausedQueue {
         fn drop(&mut self) {
-            // Release before SaveQueue's automatic field drop joins its worker.
             self.release.take();
         }
     }
@@ -322,7 +310,6 @@ mod tests {
         assert!(rx.try_recv().is_err(), "the old write is not complete");
         drop(paused);
         let completions: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
-        // The in-flight write cannot coalesce away; the pending remove can.
         assert_eq!(
             completions,
             [

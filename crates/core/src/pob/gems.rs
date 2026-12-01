@@ -15,7 +15,6 @@ pub fn resolve(name_spec: &str, pack: &DataPack) -> Option<GemId> {
         .cloned()
 }
 
-/// 언어에 관계없이 같은 순서로 이름 일치 후보를 고른다.
 pub(crate) fn candidate(pack: &DataPack, matches: impl Fn(&NameEntry) -> bool) -> Option<&GemId> {
     pack.names
         .gems

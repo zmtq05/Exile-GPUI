@@ -90,7 +90,6 @@ fn atomic_saves_do_not_reuse_another_writers_temporary() {
             .unwrap();
         other.write_all(long).unwrap();
         save_atomic_bytes(&path, bytes).unwrap();
-        // 다른 쓰기 핸들이 살아 있어도 저장한 파일의 바이트가 바뀌면 안 된다.
         other.seek(SeekFrom::Start(0)).unwrap();
         other.write_all(long).unwrap();
         drop(other);
@@ -481,7 +480,6 @@ fn v1_slot_migrates_without_losing_raw_progress_choices() {
 fn newer_slot_is_untouched() {
     let dir = TestDir::new();
     for version in [3_u64, u64::MAX] {
-        // Deliberately incompatible typed fields: the version gate must run first.
         let bytes = format!("{{\"format_version\":{version},\"gem_choices\":false}}\r\n");
         save_atomic_bytes(&dir.file(), bytes.as_bytes()).unwrap();
         let loaded = load_or_default::<SlotState>(&dir.file());
@@ -504,7 +502,6 @@ fn newer_slot_is_untouched() {
 fn assert_duplicate_slot_choice_is_broken(choice: &str) {
     for version in [1, 2] {
         let dir = TestDir::new();
-        // Build complete raw JSON: parsing into Value here would hide the duplicate.
         let bytes = format!(
             r#"{{
                 "format_version": {version},

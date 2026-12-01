@@ -17,8 +17,6 @@ use exile_core::{
 };
 use std::{path::PathBuf, sync::Arc};
 
-// Twelve selected purchases; the first is available one act earlier. Their distinct
-// English tokens span multiple search strings, independent of live vendor data.
 fn fixture(act: u8) -> Session {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
     let mut pack =
@@ -107,7 +105,6 @@ fn hidden_preparation_does_not_save_until_first_show() {
     let mut visible = false;
     let not_shown = ShownPurchase::present(id, || false, |value| visible = value);
     assert!(!visible && not_shown.is_none());
-    // Losing focus inside native show must roll back visibility without confirming.
     let foreground = std::cell::Cell::new(true);
     let interrupted = ShownPurchase::present(
         id,
@@ -335,17 +332,14 @@ fn foreground_loss_hides_without_losing_the_list_and_region_entry_closes_it() {
             &search,
             false,
         );
-        let shown = exile_app::app::panel_visibility(
-            true,
+        let shown = exile_app::app::panel_visibility(exile_app::app::PanelVisibilityInput {
+            attached: true,
             foreground,
-            true,
-            false,
-            false,
-            false,
-            false,
-            paste.popup.is_some(),
-        );
-        assert_eq!(shown[5], foreground);
+            guide_open: true,
+            acquire_open: paste.popup.is_some(),
+            ..Default::default()
+        });
+        assert_eq!(shown.acquire, foreground);
     }
     session.apply_log(
         &LogEvent::AreaGenerated {

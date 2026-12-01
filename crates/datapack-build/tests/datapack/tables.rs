@@ -31,7 +31,6 @@ fn cfg() -> BuildConfig {
     }
 }
 
-/// 시험마다 따로 쓰는 빈 폴더.
 fn scratch(name: &str) -> PathBuf {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
         .join("datapack-build-tables")
@@ -215,7 +214,6 @@ fn builds_mini_tables() {
         names.client_strings["ItemDisplayStringClass"].ko,
         "아이템 종류"
     );
-    // 캠페인 지역만, 1~10막 퀘스트만, 왕도 젬은 뺀다.
     assert!(
         names
             .areas
@@ -232,7 +230,6 @@ fn builds_mini_tables() {
         names.gems[&GemId::from("Metadata/Items/Gems/SkillGemFireball")].ko,
         "화염구"
     );
-    // 한국어 이름이 비어 있는 아이템 종류는 뺀다.
     assert!(names.item_classes.contains_key(&"Active Skill Gem".into()));
     assert!(names.item_classes.values().all(|c| !c.ko.is_empty()));
     assert_eq!(names.characters.len(), 7);
@@ -248,11 +245,8 @@ fn builds_mini_tables() {
             .iter()
             .any(|c| c.classes.contains(&ClassId::from(WITCH)))
     );
-    // 젬이 아닌 보상 행은 선택지가 아니다.
     assert!(a1q1.choices.iter().all(|c| names.gems.contains_key(&c.gem)));
-    // 같은 묶음을 가리키는 NPCTalk 행이 둘이어도 NPC는 한 번만 나온다.
     assert_eq!(rewards.offers[&OfferId::from("a1q2b")].npcs.len(), 1);
-    // 보상이 없는 묶음은 넣지 않는다.
     assert!(!rewards.offers.contains_key(&OfferId::from("a1q5")));
 
     let gems: Gems = read(out.join("game/gems.json"));
@@ -296,7 +290,6 @@ fn build_item_fixture(
         let mut rows: Vec<Value> = read(base_path.clone());
         let first = rows.len();
         for (offset, (id, en, ko)) in bases.iter().enumerate() {
-            // Korean row positions can differ; the base and its armour must still join.
             let index = if korean {
                 bases.len() - 1 - offset
             } else {

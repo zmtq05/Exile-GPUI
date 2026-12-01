@@ -1,5 +1,3 @@
-//! 가이드 자동 숨김의 표시 여부와 다음 만료 시각.
-
 use std::time::{Duration, Instant};
 
 #[derive(Default)]

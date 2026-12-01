@@ -1,5 +1,3 @@
-//! 가이드 검사. 데이터 팩 `check`/`pack` 명령과 앱의 가이드 읽기가 함께 쓴다.
-
 use std::collections::{HashMap, HashSet};
 
 use super::conditions::{Bandit, Conditions, all_combinations};
@@ -70,7 +68,6 @@ fn file_name(file: &GuideFile) -> String {
     )
 }
 
-/// 같은 종류 표의 `(Id, en, ko)` 후보(철자 제안용).
 fn candidates<'a>(names: &'a Names, r: &TypedRef) -> Vec<(&'a str, &'a str, &'a str)> {
     match r {
         TypedRef::Area(_) => names
@@ -318,8 +315,6 @@ fn check_page_lengths<'a>(
     }
 }
 
-/// 규칙 3(`EmptySection`)은 조건 조합마다가 아니라 구간마다 진단 하나를 내고,
-/// 보이는 단계가 없는 조합을 메시지에 모두 적는다(컨트롤러 승인).
 pub fn check(guide: &Guide, pack: &DataPack) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     let pack_patch = match pack.patch() {
@@ -350,7 +345,6 @@ pub fn check(guide: &Guide, pack: &DataPack) -> Vec<Diagnostic> {
     });
     let combo_count = combos.clone().count();
     let mut acts: HashSet<u8> = HashSet::new();
-    // 단계 Id -> (파일 이름, 줄)
     let mut step_ids: HashMap<&str, (String, u32)> = HashMap::new();
 
     for file in &guide.files {
@@ -359,7 +353,6 @@ pub fn check(guide: &Guide, pack: &DataPack) -> Vec<Diagnostic> {
             out: &mut out,
         };
 
-        // 1. 요구 데이터 팩 버전
         if let Some(pack_patch) = &pack_patch {
             match PatchVersion::parse(&file.meta.datapack_min) {
                 Ok(min) if min.league() > pack_patch.league() => {
@@ -390,7 +383,6 @@ pub fn check(guide: &Guide, pack: &DataPack) -> Vec<Diagnostic> {
             }
         }
 
-        // 2. 막 번호 중복
         if !acts.insert(file.meta.act) {
             sink.push(
                 "meta.act",
@@ -400,7 +392,6 @@ pub fn check(guide: &Guide, pack: &DataPack) -> Vec<Diagnostic> {
             );
         }
 
-        // 3, 4. 조건 조합별 보이는 단계
         if file.sections.is_empty() {
             sink.push(
                 "meta.act",
@@ -444,7 +435,6 @@ pub fn check(guide: &Guide, pack: &DataPack) -> Vec<Diagnostic> {
                     Vec::new(),
                 );
             }
-            // 5, 6, 7, 8. 페이지와 단계별 검사
             for (p, page) in section.pages.iter().enumerate() {
                 let pbase = format!("{sbase}.page[{p}]");
                 check_page(&mut sink, &pbase, page, &pack.names);

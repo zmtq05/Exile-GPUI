@@ -1,6 +1,3 @@
-//! 데이터 팩(`datapack/` 폴더) 타입과 읽기. `datapack-build`가 같은 타입으로 파일을 쓴다.
-//! 선택적 `game/regex_ko.json`의 GemId 집합은 `DataPack::regex_ko`로 제공한다.
-
 pub mod gems;
 pub mod items;
 pub mod load;

@@ -40,8 +40,8 @@ use super::{
     },
     slots::{ImportOrigin, SlotOverlay},
     windows::{
-        Attached, PANEL_CALIBRATE, PANEL_DEBUG, PANEL_GUIDE_SELECT, PANEL_SEARCH, Windows,
-        calibration_notice, reset_wheel,
+        Attached, PANEL_DEBUG, PANEL_GUIDE_SELECT, PanelVisibility, Windows, calibration_notice,
+        reset_wheel,
     },
 };
 use crate::{
@@ -114,7 +114,7 @@ struct Coordinator {
     capture_rx: Option<async_channel::Receiver<(u64, CaptureResult)>>,
     templates: TemplateCache,
     template_revision: TemplateRevision,
-    shown: [bool; 6],
+    shown: PanelVisibility,
     settings_door: SettingsDoor<OpenSettings>,
     paused: bool,
     game_restart_failed: bool,
@@ -336,7 +336,6 @@ pub(super) fn start(
     let copy_task = copy_files.map(|files| copy_notice_pump(cx, files, copy_rx, menu_tx.clone()));
     let copy_tx = copy_task.as_ref().map(|_| copy_tx);
     if let Some(tx) = &copy_tx {
-        // The first result populates the choices and remembers plain file diagnostics.
         let _ = tx.try_send(CopyNoticeInput::Recheck);
     }
     let choice_tx = menu_tx.clone();
@@ -360,7 +359,6 @@ pub(super) fn start(
         ),
         None => (None, None),
     };
-    // 실행 중 `[ui]` 값과 그 저장은 설정 창이 닫혀도 이어지도록 앱 조정 작업이 소유한다.
     let settings_wiring = SettingsWiring {
         model: model.clone(),
         slots: slots.clone(),
@@ -473,7 +471,7 @@ pub(super) fn start(
         capture_rx: None,
         templates: TemplateCache::default(),
         template_revision: TemplateRevision::default(),
-        shown: [false; 6],
+        shown: PanelVisibility::default(),
         settings_door: SettingsDoor::default(),
         paused: false,
         game_restart_failed: false,
@@ -485,7 +483,6 @@ pub(super) fn start(
         next_campaign_tick: now,
     };
     cx.spawn(async move |cx| {
-        // `adopt` can send Win32 messages synchronously. The App borrow has ended here.
         for &(hwnd, mode, name) in &fixed_panels {
             if let Err(error) = adopt_overlay(hwnd, mode) {
                 startup_error.set(Some(
@@ -559,8 +556,7 @@ impl Coordinator {
                 break;
             }
             self.poll_campaign_timer(cx);
-            // 커서 이탈은 보이는 목록 창의 물리 사각형으로 판정한다(요소 on_hover에 의존하지 않는다).
-            if self.shown[PANEL_SEARCH]
+            if self.shown.search
                 && self.menu_state.open.is_some()
                 && self.menu_state.exit.left(
                     exile_platform::mouse_pos::cursor_physical(),
@@ -753,7 +749,6 @@ impl Coordinator {
     async fn poll_attachment(&mut self, cx: &mut AsyncApp, now: Instant) -> (bool, bool) {
         let refresh_targets = now >= self.next_check;
         let mut guide_client_changed = false;
-        // 연결마다 별도 셀을 두어 이전 펌프의 종료가 새 연결에 영향을 주지 않는다.
         if let Some(at) = self
             .attached
             .as_ref()
@@ -785,7 +780,6 @@ impl Coordinator {
                 .as_ref()
                 .and_then(|a| a.hook_feedback.as_ref())
             {
-                // 배치를 비운 직후 늘어난 통과 횟수도 다음 동작을 기다리지 않는다.
                 feedback.check_overflow();
             }
             if !alive {
@@ -808,14 +802,17 @@ impl Coordinator {
                                     "클라이언트 크기가 바뀌어 보정을 취소했습니다",
                                     NoticeLevel::Error,
                                 ));
-                            } else if self.shown[PANEL_CALIBRATE] {
+                            } else if self.shown.calibrate {
                                 cx.update(|cx| request_place(cx, self.calibration.hwnd, rect));
                             }
                         }
                         cx.update(|cx| {
-                            for index in [PANEL_DEBUG, PANEL_GUIDE_SELECT]
-                                .into_iter()
-                                .filter(|&index| self.shown[index])
+                            for (index, _) in [
+                                (PANEL_DEBUG, self.shown.debug),
+                                (PANEL_GUIDE_SELECT, self.shown.guide_select),
+                            ]
+                            .into_iter()
+                            .filter(|&(_, shown)| shown)
                             {
                                 self.windows
                                     .place(cx, &self.app_state.saved.value, rect, &[index]);
@@ -849,7 +846,7 @@ impl Coordinator {
         self.windows.hide();
         self.app_state.tray_calibration = false;
         self.windows.notices.hide();
-        self.shown = [false; 6];
+        self.shown = PanelVisibility::default();
         self.windows.guide_placement = None;
         self.app_state.guide_fade = Default::default();
         self.worker.set_foreground(false);
@@ -875,7 +872,6 @@ impl Coordinator {
             cx.notify();
         });
         current.stop(cx).await;
-        // 종료 중 펌프가 비운 옛 연결의 입력도 모두 무효화한다.
         self.foreground_epoch.foreground(false);
         self.worker.set_foreground(false);
         self.model.update(cx, |model, cx| {
@@ -1138,7 +1134,6 @@ impl Coordinator {
             popup.close(cx, attached.as_ref().and_then(|a| a.hook.as_deref()));
         }
         guide_hint.close(cx);
-        // 저장이 지연돼도 첫 await 전에 창과 입력·대기 요청부터 정리한다.
         windows.hide();
         if let Some(popup) = acquire {
             popup.close(cx);
@@ -1188,7 +1183,6 @@ impl Coordinator {
         UiSettings::drain_saves(&settings_wiring.settings, cx).await;
         let queue = queue.borrow_mut().take();
         let app_generation = model.update(cx, |model, _| {
-            // 펌프가 넘긴 마지막 로그까지 반영한 뒤 저장한다.
             let pending = ready_menu
                 .into_iter()
                 .chain(std::iter::from_fn(|| menu_rx.try_recv().ok()));

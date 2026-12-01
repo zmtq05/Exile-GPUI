@@ -24,7 +24,6 @@ pub enum LogEvent {
     },
 }
 
-// 씨드는 뒤 형식이 맞을 때만 읽는다. 지역 이벤트 자체에는 씨드가 필요하지 않다.
 static AREA: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"^Generating level (\d+) area "([^"]+)"(?: with seed ([0-9]+)(?:\s|$))?"#).unwrap()
 });

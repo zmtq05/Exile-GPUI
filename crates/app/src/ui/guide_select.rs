@@ -1,4 +1,3 @@
-//! In-game selection only. The normal settings window owns editing.
 use gpui::{Context, Entity, EventEmitter, Subscription, Window, div, prelude::*};
 
 use super::{
@@ -6,8 +5,6 @@ use super::{
     theme::{self, ButtonKind, Theme},
 };
 
-/// Physical window size (builder decision): 250 px wide at font 14, growing with the
-/// font size, and exactly as tall as the occupied rows, panel padding, gap and button.
 pub fn physical_size(font_size: u8, rows: usize) -> (u32, u32) {
     let ratio = f32::from(font_size) / theme::FONT_SIZE;
     let row = (4. + theme::FONT_SIZE * 1.35) * ratio + 2. * theme::BORDER_WIDTH;

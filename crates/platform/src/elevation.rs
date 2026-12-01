@@ -14,7 +14,6 @@ use windows::Win32::System::Threading::{
 };
 use windows::core::Owned;
 
-/// 이 프로세스가 관리자 권한인지. 실행 중에 바뀔 수 없으므로 한 번만 묻는다.
 static SELF_ELEVATED: LazyLock<bool> = LazyLock::new(|| {
     // SAFETY: 현재 프로세스의 의사 핸들이다. 닫지 않는다.
     token_elevated(unsafe { GetCurrentProcess() }).unwrap_or(false)

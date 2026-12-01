@@ -229,7 +229,6 @@ fn shared_handle_allows_writer_and_replacement_identity() {
     log.append("growth");
     assert_eq!(identity(&old).unwrap(), old_id);
     fs::remove_file(&log.path).unwrap();
-    // 새 파일을 만들기 전에 지워진 파일의 마지막 핸들을 닫는다.
     drop(old);
     fs::write(&log.path, "replacement").unwrap();
     let replacement = open_shared(&log.path).unwrap();
@@ -248,7 +247,6 @@ fn stop_unblocks_full_channel_without_draining() {
         assert!(Instant::now() < deadline, "reader did not fill channel");
         thread::sleep(Duration::from_millis(5));
     }
-    // 첫 이벤트는 큐에 남겨 두고 다음 전송이 막힌 상태에서 종료한다.
     thread::sleep(Duration::from_millis(50));
     stop(handle);
     assert_eq!(receive(&rx), event("first"));
@@ -314,7 +312,6 @@ fn last_line_time_is_sent_once_per_read_even_for_non_events() {
     let log = TempLog::new(Some(""));
     let (handle, rx) = log.start();
     assert_eq!(receive(&rx), LogMessage::StartPatch(None));
-    // 이벤트가 아닌 합성 줄 둘: 원문은 보내지 않고 마지막 줄의 시각만 보낸다.
     log.append(
         "2026/10/03 19:11:46 1 a [INFO Client 1] 합성 하나\n\
          2026/10/03 19:11:47 2 b [INFO Client 1] 합성 둘\n",

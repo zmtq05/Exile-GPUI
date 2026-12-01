@@ -224,8 +224,6 @@ fn empty_session() -> Session {
     Session::new(pack, guide, bank, &Settings::default()).unwrap()
 }
 
-/// Starts a parked import per origin; dropping a job's task drops its receiver, which
-/// shows up as `is_canceled` on the returned senders.
 fn start_origin_jobs(
     slots: &mut SlotOverlay,
     session: &mut Session,
@@ -278,7 +276,6 @@ fn closing_the_selector_cancels_only_guide_imports_and_closing_settings_only_its
     assert!(!settings.is_canceled(), "a settings import survives");
     assert!(!session.import_is_current(guide_token));
     assert!(session.import_is_current(settings_token));
-    // Game detach only closes the selector; the settings import keeps running.
     slots.close(&mut session);
     dispatcher.run_until_parked();
     assert!(!settings.is_canceled());
@@ -350,7 +347,6 @@ fn guide_select_inputs_need_attachment_current_epoch_foreground_and_no_calibrati
     }
 }
 
-/// A settings window that vanished without a close input.
 #[derive(Default)]
 struct VanishedSettings(Vec<u64>);
 
@@ -489,7 +485,6 @@ fn toggle_debug_shares_tray_state() {
     };
     let hook = RecordingDebug::default();
     let hook_log = || hook.0.borrow().clone();
-    // 훅이 전달한 단축키 입력. 연결·전경·세대 확인은 `next_menu_input`이 한다.
     let press = |state: &mut RuntimeAppState, phase, generation, foreground| {
         menus
             .try_send(MenuInput::Hook {
@@ -514,7 +509,6 @@ fn toggle_debug_shares_tray_state() {
     };
     let now = epoch.current();
 
-    // 트레이로 켜면 단축키 누름이 끈다.
     assert!(state.toggle_debug(Some(&hook)));
     assert!(state.debug_open);
     assert_eq!(hook_log(), [true]);
@@ -525,20 +519,17 @@ fn toggle_debug_shares_tray_state() {
     assert!(!state.debug_open);
     assert_eq!(hook_log(), [true, false]);
 
-    // 단축키로 켜면 트레이가 끈다.
     press(&mut state, ActionPhase::Press, now, true);
     assert!(state.debug_open);
     assert!(!state.toggle_debug(Some(&hook)));
     assert!(!state.debug_open);
     assert_eq!(hook_log(), [true, false, true, false]);
 
-    // 전경이 아니거나 지난 세대의 누름은 아무것도 바꾸지 않는다.
     press(&mut state, ActionPhase::Press, now, false);
     press(&mut state, ActionPhase::Press, now.wrapping_sub(1), true);
     assert!(!state.debug_open);
     assert_eq!(hook_log(), [true, false, true, false]);
 
-    // 훅이 아직 없어도 패널 상태는 바뀐다(연결할 때 이 값을 훅에 준다).
     assert!(state.toggle_debug(None));
     assert!(state.debug_open);
     assert_eq!(hook_log(), [true, false, true, false]);
@@ -618,17 +609,15 @@ fn hidden_guide_keeps_log_progress() {
                 _ => {}
             }
         }
-        let visible = panel_visibility(
-            true,
+        let visible = panel_visibility(PanelVisibilityInput {
+            attached: true,
             foreground,
-            state.guide_open,
-            false,
-            false,
-            false,
-            false,
-            false,
-        );
-        visible[0].then(|| model.read_with(&cx, |m, _| m.session.displayed().step_id))
+            guide_open: state.guide_open,
+            ..Default::default()
+        });
+        visible
+            .guide
+            .then(|| model.read_with(&cx, |m, _| m.session.displayed().step_id))
     };
     hooks.try_send(HookEvent::Foreground(true)).unwrap();
     assert_eq!(observe(&mut state).as_deref(), Some("a1-001"));
@@ -684,22 +673,18 @@ fn hidden_guide_keeps_log_progress() {
     );
     let (fresh, resumed) = restore();
     assert!(
-        panel_visibility(
-            true,
-            true,
-            fresh.guide_open,
-            false,
-            false,
-            false,
-            false,
-            false
-        )[0]
+        panel_visibility(PanelVisibilityInput {
+            attached: true,
+            foreground: true,
+            guide_open: fresh.guide_open,
+            ..Default::default()
+        })
+        .guide
     );
     assert_eq!(resumed.displayed().step_id, "a1-003");
     std::fs::remove_dir_all(home).unwrap();
 }
 
-/// Stands in for the GPUI window and `platform::window::show_settings_window`.
 #[derive(Default)]
 struct RecordingSettings(Vec<String>);
 
@@ -823,7 +808,6 @@ fn active_settings_closes_on_its_own_hotkey() {
         std::mem::take(&mut host.0)
     };
 
-    // The window the door opens first (id 1); its close box and changes use the app's wiring.
     let dir = std::env::temp_dir().join(format!("settings-toggle-{}", std::process::id()));
     let settings_file = dir.join("settings.toml");
     let mut base = Settings::default();
@@ -855,7 +839,6 @@ fn active_settings_closes_on_its_own_hotkey() {
         window.simulate_click(bounds.center(), Modifiers::default());
     };
 
-    // Opened by the hook while the game is in the foreground; the release does nothing.
     hooks.try_send(HookEvent::Foreground(true)).unwrap();
     assert!(drain(&app, &mut host).is_empty());
     hooks.try_send(toggle(ActionPhase::Press)).unwrap();
@@ -863,8 +846,6 @@ fn active_settings_closes_on_its_own_hotkey() {
     hooks.try_send(toggle(ActionPhase::Release)).unwrap();
     assert!(drain(&app, &mut host).is_empty());
 
-    // The window took the foreground, so hook presses no longer count. Closing it
-    // locally hands the foreground back to the game.
     hooks.try_send(HookEvent::Foreground(false)).unwrap();
     hooks.try_send(toggle(ActionPhase::Press)).unwrap();
     assert!(drain(&app, &mut host).is_empty());
@@ -873,7 +854,6 @@ fn active_settings_closes_on_its_own_hotkey() {
     click("settings-close");
     assert_eq!(drain(&app, &mut host), ["activate game", "close 1"]);
 
-    // Reopened, then closed again by the hook after the user returns to the game.
     hooks.try_send(HookEvent::Foreground(true)).unwrap();
     hooks.try_send(toggle(ActionPhase::Press)).unwrap();
     assert_eq!(drain(&app, &mut host), ["open 2 general", "show 2"]);
@@ -882,7 +862,6 @@ fn active_settings_closes_on_its_own_hotkey() {
     hooks.try_send(toggle(ActionPhase::Press)).unwrap();
     assert_eq!(drain(&app, &mut host), ["activate game", "close 2"]);
 
-    // A stale press and a late close from an earlier window leave the new window open.
     menus
         .try_send(MenuInput::Hook {
             event: toggle(ActionPhase::Press),
@@ -894,7 +873,6 @@ fn active_settings_closes_on_its_own_hotkey() {
     assert_eq!(drain(&app, &mut host), ["open 3 general", "show 3"]);
     click("settings-close");
     assert!(drain(&app, &mut host).is_empty());
-    // The tray entry uses the same open path and only raises the open window.
     door.open(&mut host, door.last_section()).unwrap();
     assert_eq!(std::mem::take(&mut host.0), ["show 3"]);
     let _ = std::fs::remove_dir_all(dir);
@@ -1399,18 +1377,48 @@ fn reload_diagnostics_use_file_names_lines_and_overflow_count() {
 #[test]
 fn calibrate_requires_attachment_and_foreground() {
     assert_eq!(
-        panel_visibility(false, true, true, false, false, true, false, false),
-        [false; 6]
+        panel_visibility(PanelVisibilityInput {
+            attached: false,
+            foreground: true,
+            guide_open: true,
+            calibrating: true,
+            ..Default::default()
+        }),
+        PanelVisibility::default()
     );
     assert_eq!(
-        panel_visibility(true, false, true, false, false, true, false, false),
-        [false; 6]
+        panel_visibility(PanelVisibilityInput {
+            attached: true,
+            foreground: false,
+            guide_open: true,
+            calibrating: true,
+            ..Default::default()
+        }),
+        PanelVisibility::default()
     );
     assert_eq!(
-        panel_visibility(true, true, true, false, false, true, false, false),
-        [true, false, false, true, false, false]
+        panel_visibility(PanelVisibilityInput {
+            attached: true,
+            foreground: true,
+            guide_open: true,
+            calibrating: true,
+            ..Default::default()
+        }),
+        PanelVisibility {
+            guide: true,
+            calibrate: true,
+            ..Default::default()
+        }
     );
-    assert!(!panel_visibility(true, true, true, false, false, false, false, false)[3]);
+    assert!(
+        !panel_visibility(PanelVisibilityInput {
+            attached: true,
+            foreground: true,
+            guide_open: true,
+            ..Default::default()
+        })
+        .calibrate
+    );
 }
 
 #[test]
@@ -1560,7 +1568,6 @@ fn item_menu_not_armed_or_shown_unless_placed_at_requested_rect() {
         width: 30,
         height: 20,
     };
-    // 배치 실패(실제 사각형을 못 읽음·게임이 전경이 아님)나 다른 자리에 놓인 창.
     for actual in [None, Some(PhysicalRect { x: 0, ..rect })] {
         let mut placed = None;
         assert_eq!(
@@ -1945,7 +1952,6 @@ fn late_capture_for_a_replaced_target_does_not_open_the_screen() {
     let first = menu.capture.begin(CaptureKind::FullClient, 0);
     let mut pending = Some(capture_request(first, "vendor"));
     assert_eq!(pending.as_ref().unwrap().target.id, "vendor");
-    // 사용자가 다시 대상을 골라 새 요청이 먼저 대기 자리를 차지한다.
     let second = menu.capture.begin(CaptureKind::FullClient, 0);
     pending = Some(capture_request(second, "stash"));
     assert!(finish_calibration_capture(&mut menu, &mut pending, first, 0).is_none());
@@ -2047,11 +2053,9 @@ fn list_window_changes_height_in_place_and_stays_inside_the_client() {
     };
     let anchor = menu_rect_at(client, 100, 150, 360, 100);
     assert_eq!((anchor.x, anchor.y), (100, 150));
-    // 높이가 480으로 자라면 왼쪽 위 x는 그대로이고 아래가 클라이언트를 넘지 않게 위로 민다.
     let taller = menu_rect(client, Some(anchor), 720, 480);
     assert_eq!((taller.x, taller.y, taller.width), (100, 120, 720));
     assert_eq!(taller.y + taller.height as i32, 600);
-    // 짧아지면 위 y는 앵커 그대로.
     let shorter = menu_rect(client, Some(anchor), 360, 60);
     assert_eq!((shorter.x, shorter.y, shorter.height), (100, 150, 60));
 }
@@ -2068,20 +2072,52 @@ fn calibration_timestamp_is_utc_rfc3339() {
 #[test]
 fn menu_requires_attachment_and_foreground() {
     assert_eq!(
-        panel_visibility(false, true, true, true, true, false, false, false),
-        [false; 6]
+        panel_visibility(PanelVisibilityInput {
+            attached: false,
+            foreground: true,
+            guide_open: true,
+            debug: true,
+            menu_open: true,
+            ..Default::default()
+        }),
+        PanelVisibility::default()
     );
     assert_eq!(
-        panel_visibility(true, false, true, true, true, false, false, false),
-        [false; 6]
+        panel_visibility(PanelVisibilityInput {
+            attached: true,
+            foreground: false,
+            guide_open: true,
+            debug: true,
+            menu_open: true,
+            ..Default::default()
+        }),
+        PanelVisibility::default()
     );
     assert_eq!(
-        panel_visibility(true, true, true, false, true, false, false, false),
-        [true, false, true, false, false, false]
+        panel_visibility(PanelVisibilityInput {
+            attached: true,
+            foreground: true,
+            guide_open: true,
+            menu_open: true,
+            ..Default::default()
+        }),
+        PanelVisibility {
+            guide: true,
+            search: true,
+            ..Default::default()
+        }
     );
     assert_eq!(
-        panel_visibility(true, true, true, false, false, false, false, false),
-        [true, false, false, false, false, false]
+        panel_visibility(PanelVisibilityInput {
+            attached: true,
+            foreground: true,
+            guide_open: true,
+            ..Default::default()
+        }),
+        PanelVisibility {
+            guide: true,
+            ..Default::default()
+        }
     );
 }
 
@@ -2181,16 +2217,37 @@ fn format_two_pack_warns_about_missing_item_links() {
 #[test]
 fn panel_visibility_requires_attachment_and_game_foreground() {
     for (attached, foreground, debug, expected) in [
-        (false, false, true, [false; 6]),
-        (false, true, true, [false; 6]),
-        (true, false, true, [false; 6]),
-        (true, true, false, [true, false, false, false, false, false]),
-        (true, true, true, [true, true, false, false, false, false]),
+        (false, false, true, PanelVisibility::default()),
+        (false, true, true, PanelVisibility::default()),
+        (true, false, true, PanelVisibility::default()),
+        (
+            true,
+            true,
+            false,
+            PanelVisibility {
+                guide: true,
+                ..Default::default()
+            },
+        ),
+        (
+            true,
+            true,
+            true,
+            PanelVisibility {
+                guide: true,
+                debug: true,
+                ..Default::default()
+            },
+        ),
     ] {
         assert_eq!(
-            panel_visibility(
-                attached, foreground, true, debug, false, false, false, false
-            ),
+            panel_visibility(PanelVisibilityInput {
+                attached,
+                foreground,
+                guide_open: true,
+                debug,
+                ..Default::default()
+            }),
             expected,
             "attached={attached} foreground={foreground} debug={debug}"
         );
@@ -2311,7 +2368,6 @@ fn debug_panel_height_follows_its_content_even_with_a_saved_rectangle() {
             height: 520
         }
     );
-    // 내용이 클라이언트보다 길면 클라이언트 안으로 줄이고 위로 민다.
     let tall = panel_rect(&state, client, 1, 240, 2000);
     assert_eq!((tall.y, tall.height), (0, 800));
 }

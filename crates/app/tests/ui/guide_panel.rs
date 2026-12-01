@@ -104,8 +104,6 @@ fn wrapping_and_font_changes_remeasure_unclipped_content_at_150_percent() {
     cx.simulate_resize(size(px(320.), px(20.)));
     cx.run_until_parked();
     let short = *heights.borrow().last().unwrap();
-    // One text row (18.9 physical px), 8 px padding and a 1 px rule on each edge.
-    // Allow the layout engine's logical/device edge snapping, but not a second DPI scaling.
     assert!(
         (35..=39).contains(&short),
         "single-row physical height: {short}"

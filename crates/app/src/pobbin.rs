@@ -1,5 +1,3 @@
-//! Bounded pobb.in acquisition and background import parsing; `fetch_raw_url` is also shared by the poelab compass import.
-
 use std::{pin::pin, sync::Arc, time::Duration};
 
 use exile_core::{
@@ -26,7 +24,6 @@ pub async fn fetch_raw(
     reference: &PobbinRef,
     executor: &BackgroundExecutor,
 ) -> Result<String, PobError> {
-    // Redirects must not turn an accepted link into another host.
     fetch_raw_url(client, &link::raw_url(reference), executor).await
 }
 
@@ -84,8 +81,6 @@ pub async fn import_text(
     } else {
         text
     };
-    // Keep and await the background Task: dropping an import must not detach a
-    // pending parse, and synchronous XML/decompression work never runs in UI.
     executor
         .spawn(async move {
             let pob = pob::parse(&raw, &pack)?;

@@ -16,7 +16,6 @@ use crate::{
     state::{GemChoice, SlotState, validate_skill_selection},
 };
 
-// D21의 소유자 승인 예외: Exile-UI `leveling tracker.ahk`의 시작 젬·제외 젬 목록.
 const STARTER_GEMS: [(&str, [&str; 2]); 7] = [
     (
         "Metadata/Characters/Int/Int",
@@ -81,7 +80,6 @@ pub enum Availability {
     Unknown,
 }
 
-// Declaration order is the same-act source preference.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Source {
     Quest,
@@ -109,7 +107,6 @@ pub struct GemPlan {
 }
 
 impl GemPlan {
-    /// The selected purchase in its act, or the vendors that can sell a carried gem now.
     pub(crate) fn purchase_candidates(&self, act: u8) -> impl Iterator<Item = &Candidate> {
         let selected = self.selected.as_ref().filter(|candidate| {
             !self.skipped && !self.acquired && candidate.source == Source::Vendor
@@ -209,7 +206,6 @@ pub fn plan(slot: &SlotState, pob: &Pob, pack: &DataPack) -> BuildPlan {
     let mut anchors = BTreeMap::new();
     let mut offer_capacity = BTreeMap::new();
     for (id, offer) in &pack.quest_rewards.offers {
-        // offers is a BTreeMap: the first ID for this quest is lexical first.
         anchors.entry(&offer.quest).or_insert(id);
         let act = pack.names.quests.get(&offer.quest).map(|quest| quest.act);
         offer_capacity.insert(id, true);
@@ -267,8 +263,6 @@ pub fn plan(slot: &SlotState, pob: &Pob, pack: &DataPack) -> BuildPlan {
         }
         for row in &vendor.unresolved {
             unresolved_pages.insert(row.wiki_page.as_str());
-            // Reasons can retain an exact unmatched metadata ID. Tokenize once
-            // rather than substring-matching ArcaneLink against ArcaneLink2.
             unresolved_ids.extend(
                 row.reason
                     .split(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '/' | '_' | '-'))

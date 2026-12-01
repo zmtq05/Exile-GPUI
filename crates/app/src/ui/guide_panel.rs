@@ -1,4 +1,3 @@
-//! A passive, intrinsically sized guide. Measure the body, not the clipped window.
 use std::borrow::Cow;
 
 use exile_core::timer::{TimerStatus, format_time};
@@ -117,11 +116,9 @@ impl Render for GuidePanel {
             .child(body)
             .on_children_prepainted(move |bounds, window, cx| {
                 let scale = window.scale_factor();
-                // hide() shrinks the native window to 1×1. That is not the guide's wrap width.
                 if f32::from(window.viewport_size().width) * scale <= 1. {
                     return;
                 }
-                // The measured child includes padding, but not the fixed frame's two borders.
                 let height = (f32::from(bounds[0].size.height) * scale + 2. * theme::BORDER_WIDTH)
                     .ceil() as u32;
                 let _ = view.update(cx, |panel, cx| {

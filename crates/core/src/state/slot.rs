@@ -77,8 +77,6 @@ impl Default for SlotState {
     }
 }
 
-// The optional wire field preserves absence even if an unreadable legacy PoB
-// is saved again before it can be migrated. Never treat an explicit [] as absent.
 #[derive(Deserialize)]
 struct StoredSlot {
     #[serde(deserialize_with = "deserialize_slot_format")]
@@ -225,7 +223,6 @@ impl<'de> Deserialize<'de> for GemChoice {
     }
 }
 
-/// V1 changes only the in-memory version; reading never writes the source file.
 fn deserialize_slot_format<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u32, D::Error> {
     match u32::deserialize(deserializer)? {
         1 | SLOT_FORMAT => Ok(SLOT_FORMAT),

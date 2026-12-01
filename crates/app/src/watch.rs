@@ -1,4 +1,3 @@
-//! 폴더 이벤트를 모아 작업 스레드에서 읽기·검사하고 완성한 결과만 전경으로 보낸다.
 use std::{
     path::{Path, PathBuf},
     sync::{Arc, mpsc},
@@ -123,7 +122,6 @@ impl Drop for Watcher {
 pub fn spawn(
     mut cfg: WatchConfig,
 ) -> Result<(Watcher, async_channel::Receiver<WatchResult>), String> {
-    // notify가 주는 절대 경로와 상대 경로 설정도 같은 기준에서 비교한다.
     let absolute = |path: &Path| std::path::absolute(path).map_err(|error| error.to_string());
     cfg.guide_dir = cfg.guide_dir.as_deref().map(absolute).transpose()?;
     cfg.user_guide = absolute(&cfg.user_guide)?;
@@ -156,7 +154,6 @@ pub fn spawn(
         .spawn(move || {
             let _watcher = watcher;
             let mut debounce = Debounce::default();
-            // 전경 수신자가 사라진 경우에도 파일 이벤트 없이 스레드를 끝낸다.
             let check_closed = Duration::from_millis(100);
             while !done.is_closed() {
                 let wait = debounce.next_deadline().map_or(check_closed, |deadline| {
@@ -220,7 +217,6 @@ pub(crate) fn diagnostics_text(diagnostics: &[Diagnostic]) -> String {
     text
 }
 
-/// 전경에서는 검사된 가이드만 적용한다. 실패한 결과는 세션을 바꾸지 않는다.
 pub(crate) fn apply_guide_reload(
     session: &mut Session,
     result: Result<(Guide, Vec<Diagnostic>), Vec<Diagnostic>>,

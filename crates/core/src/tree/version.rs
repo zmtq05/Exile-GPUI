@@ -68,7 +68,6 @@ fn write_league(f: &mut fmt::Formatter<'_>, version: &str) -> fmt::Result {
 type OrderedDigits<'a> = (usize, &'a str);
 
 fn version_order(version: &str) -> Option<(OrderedDigits<'_>, OrderedDigits<'_>)> {
-    // 자릿수와 문자열로 비교해 정수 범위를 넘는 버전에도 순서를 매긴다.
     fn digits(value: &str) -> OrderedDigits<'_> {
         let value = value.trim_start_matches('0');
         (value.len(), value)

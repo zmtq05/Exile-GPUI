@@ -1,5 +1,3 @@
-//! `tools/datapack/exceptions.toml`: 사람이 확인해 둔 예외. 모든 항목에 이유와 확인한 날짜가 있다.
-
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -82,7 +80,6 @@ pub struct KoreanSearchGem {
     pub checked_on: String,
 }
 
-/// `repo` 아래 `tools/datapack/exceptions.toml`을 읽는다. 알 수 없는 키는 오류다.
 pub fn load(repo: &Path) -> anyhow::Result<Exceptions> {
     let path = repo.join(EXCEPTIONS_PATH);
     let text = std::fs::read_to_string(&path)
@@ -91,7 +88,6 @@ pub fn load(repo: &Path) -> anyhow::Result<Exceptions> {
 }
 
 impl Exceptions {
-    /// 없는 `Id`, 같은 조건 중복, 잘못된 `checked_on`, 빈 `reason`을 모두 모아 돌려준다.
     pub fn validate(&self, names: &Names) -> Vec<String> {
         let mut errs = Vec::new();
 
@@ -117,7 +113,6 @@ impl Exceptions {
                 _ => {}
             }
         }
-        // 같은 퀘스트의 규칙은 서로 다른 젬만 다룰 수 있다. 빈 젬 목록(퀘스트 전체)은 다른 규칙과 겹친다.
         for (i, a) in self.quest_rule.iter().enumerate() {
             for (j, b) in self.quest_rule.iter().enumerate().skip(i + 1) {
                 if a.quest != b.quest {

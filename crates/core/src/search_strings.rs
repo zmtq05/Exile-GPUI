@@ -117,7 +117,6 @@ fn usable_file_name(id: &str) -> bool {
     {
         return false;
     }
-    // 확장자가 있어도 첫 점 앞의 이름이 장치명이면 Windows에서 쓸 수 없다.
     let stem = id.split('.').next().unwrap_or(id).trim_end_matches(' ');
     if ["CON", "PRN", "AUX", "NUL"]
         .iter()

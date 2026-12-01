@@ -4,8 +4,8 @@ use exile_core::*;
 fn line_col_counts_chars_not_bytes() {
     let t = "a = 1\n한글 = \"x\"\n";
     assert_eq!(line_col(t, 0), (1, 1));
-    let off = t.find('=').unwrap(); // 첫 줄
+    let off = t.find('=').unwrap();
     assert_eq!(line_col(t, off), (1, 3));
-    let off2 = t.rfind('=').unwrap(); // 둘째 줄, "한글 " 뒤
+    let off2 = t.rfind('=').unwrap();
     assert_eq!(line_col(t, off2), (2, 4));
 }

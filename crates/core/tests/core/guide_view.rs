@@ -427,7 +427,6 @@ fn empty_name_wins_over_particle() {
     );
 }
 
-/// 구간의 보이는 순서와 무관한 파일 순서로 `n`번째 단계.
 fn nth_step(section: &mut exile_core::guide::Section, n: usize) -> &mut exile_core::guide::Step {
     section
         .pages
@@ -592,7 +591,6 @@ fn purchase_marker_uses_first_anchor_or_town_fallback() {
         nth_step(&mut file.sections[0], 4)
             .reward_offers
             .push("shop-offer".into());
-        // These non-optional offer steps stay visible even with no currently selected line.
         nth_step(&mut file.sections[0], 5)
             .reward_offers
             .push("shop-offer".into());
@@ -641,7 +639,6 @@ fn purchase_marker_uses_first_anchor_or_town_fallback() {
     }
 }
 
-/// 구간마다 `(단계 Id, 지역, 리그 시작 때만 보임)` 페이지(단계 하나)를 가진 가이드.
 fn pages_guide(sections: &[&[(&str, &str, bool)]]) -> Guide {
     let mut file = act(1);
     let prototype = file.sections[0].pages[0].steps[0].clone();
@@ -699,7 +696,6 @@ fn same_area_pages_split_by_a_hidden_page_are_one_page() {
         ("d", "1_1_3", false),
     ]]);
     assert_eq!(page_ids(&guide, false), [vec!["a", "c"], vec!["d"]]);
-    // 숨은 페이지가 보이면 원래대로 따로다.
     assert_eq!(
         page_ids(&guide, true),
         [vec!["a"], vec!["hidden"], vec!["c"], vec!["d"]]
@@ -724,7 +720,6 @@ fn hidden_pages_only_merge_within_a_section() {
         &[("c", "1_1_2", false)],
     ]);
     assert_eq!(page_ids(&guide, false), [vec!["a"], vec!["c"]]);
-    // 구간 첫 페이지가 숨어 있어도 다른 구간의 같은 지역 페이지와 합치지 않는다.
     let guide = pages_guide(&[
         &[("hidden", "1_1_town", true), ("a", "1_1_2", false)],
         &[("c", "1_1_2", false)],

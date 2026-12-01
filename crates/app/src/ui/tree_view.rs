@@ -1,4 +1,3 @@
-//! 클릭 통과 트리 도식. 자료·입력·배치는 앱의 전경 조정 작업이 소유한다.
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt,
@@ -211,7 +210,6 @@ impl Diagram {
         let to_canvas = |(x, y): (f32, f32)| {
             area.origin + point(px(x * scale + offset_x), px(y * scale + offset_y))
         };
-        // 색마다 경로 하나를 만들고, 선을 먼저 그려 노드 원이 선 끝을 덮게 한다.
         let mut lines: [_; 3] = std::array::from_fn(|_| None);
         for (edge, color) in &self.edges {
             let (start, end) = (to_canvas(edge.start), to_canvas(edge.end));
@@ -221,8 +219,6 @@ impl Diagram {
                 path.move_to(start);
                 if let Some(arc) = edge.arc {
                     let radius = px(arc.radius * scale);
-                    // 끝점에 적용한 변환이 arc_to가 복원하는 중심에도 적용된다.
-                    // 화면의 y축은 아래로 증가하므로 Lyon의 양의 sweep은 시계 방향이다.
                     path.arc_to(point(radius, radius), px(0.), false, arc.clockwise, end);
                 } else {
                     path.line_to(end);
@@ -281,7 +277,6 @@ impl Diagram {
                 continue;
             };
             let digit_height = text_system.cap_height(glyph_run.font_id, font_size);
-            // 행 상자가 아닌 숫자 높이가 노드 가운데에 오도록 기준선을 맞춘다.
             let origin =
                 to_canvas(center) + point(line.width() * -0.5, digit_height * 0.5 - line.ascent);
             if let Err(error) = line.paint(
@@ -566,7 +561,6 @@ impl TreeHeaderView {
             }
             if !text.is_empty() {
                 run.len = text.len();
-                // GPUI의 텍스트 요소와 같이 각 줄의 논리 너비를 올림한다.
                 width += window
                     .text_system()
                     .layout_line(text, font_size, std::slice::from_ref(&run), None)
@@ -699,7 +693,6 @@ struct TreeWindow {
 }
 
 impl TreeWindow {
-    // 모든 native 호출은 창 조정 작업의 App 대여 밖에서 실행한다.
     fn open(
         cx: &mut AsyncApp,
         view: TreeView,
@@ -860,7 +853,6 @@ impl TreeWindow {
         rect: PhysicalRect,
         scale: u8,
     ) -> Option<PhysicalRect> {
-        // 숨김 중에는 1×1 HWND를 건드리지 않고, 재표시할 사각형을 기록한다.
         let place = self.visible && self.hide_keys == 0;
         let actual = if place {
             place_overlay_and_measure(self.window.hwnd(), rect)?
@@ -868,7 +860,6 @@ impl TreeWindow {
             rect
         };
         if let Some(drag) = &mut self.drag {
-            // 끄는 중 단계가 바뀌었다면 다음 드래그 샘플이 변경된 크기와 위치를 유지한다.
             drag.rect = tree_drag_rect(
                 PhysicalRect {
                     width: actual.width,
@@ -907,7 +898,6 @@ impl TreeWindow {
                 let phys_scale = tree_physical_scale(target.client.height, target.tree_scale);
                 tree_window_size(self.bounds, phys_scale)
             } else {
-                // 최종 배치에서 실측한 크기를 주기적인 sync가 덮어쓰지 않는다.
                 (self.rect.width, self.rect.height)
             };
             tree_rect_for_size(target.client, target.saved, size)
@@ -951,7 +941,6 @@ struct PendingTree {
     ticket: u64,
 }
 
-/// 도식·헤더 창 한 쌍과 요청 하나를 전경 작업과 함께 소유한다.
 pub(crate) struct TreeOverlay {
     cache: TreeCache,
     pending: Option<PendingTree>,
@@ -1158,7 +1147,7 @@ impl TreeOverlay {
                 }
                 return Ok(None);
             }
-            // Esc·게임 트리 키는 훅이 ModeEnded를 먼저 보낸다.
+            ActionKey::TreeClose => return Ok(None),
             _ => return Ok(None),
         };
         let changed = window

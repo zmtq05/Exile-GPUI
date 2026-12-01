@@ -670,7 +670,6 @@ fn window_toggle_keys_are_optional_independently() {
     );
 }
 
-// The fixed tree bindings in build_tables use scan codes, not virtual keys.
 fn resolve(hotkey: &Hotkey) -> Result<ResolvedKey, String> {
     let scan = match hotkey.key {
         KeyName::Letter(b'Q') => 0x10,
@@ -823,7 +822,6 @@ fn save_settings_rejects_changed_key_that_does_not_round_trip() {
     fs::write(&file, before).unwrap();
     let base = Settings::default();
     let mut pending = base.clone();
-    // A manually constructed lowercase letter parses back as uppercase.
     pending.hotkeys.omni.key = KeyName::Letter(b'q');
     assert!(matches!(
         save_settings(&file, &base, &pending, resolve),

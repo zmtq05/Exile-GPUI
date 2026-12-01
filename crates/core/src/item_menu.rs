@@ -85,8 +85,6 @@ impl ItemMenu {
     }
 }
 
-// AHK InStr (by default), =, LLK_HasVal and StrReplace ignore case. In contrast,
-// LLK_PatternMatch defaults to case-sensitive substring matching. The needles are ASCII.
 fn find_ci(text: &str, needle: &str) -> Option<usize> {
     text.as_bytes()
         .windows(needle.len())
@@ -167,7 +165,6 @@ pub fn poedb_url(class_en: &str, base: Option<&BaseEntry>, page: PoedbPage) -> S
         }
         url.push_str("Cluster_Jewel");
     } else if name.contains("Runic ") {
-        // InStr(item.itembase, "Runic ", 1)
         url.push_str(if class_en.eq_ignore_ascii_case("boots") {
             "Runic_Sabatons"
         } else if class_en.eq_ignore_ascii_case("helmets") {
@@ -216,8 +213,6 @@ fn requires_base_page(class: &str) -> bool {
     contains_ci(class, "jewels") || contains_ci(class, "heist")
 }
 
-// The game's item class is sometimes broader than the original base DB's class.
-// Do not infer a subtype from Korean text (or a missing format-2 base).
 fn menu_class<'a>(class: &'a str, base: Option<&str>) -> &'a str {
     match base {
         Some(b) if class.eq_ignore_ascii_case("Jewels") && contains_ci(b, "Cluster Jewel") => {
@@ -248,7 +243,6 @@ fn map_like(base: &str) -> bool {
 }
 
 fn special_class(name: &str) -> Option<&'static str> {
-    // LLK_PatternMatch returns the first word of the first matching pattern.
     [
         ("Essence of", "Essence"),
         ("Scarab", "Scarab"),
@@ -261,7 +255,6 @@ fn special_class(name: &str) -> Option<&'static str> {
 }
 
 fn liquid_emotion(name: &str) -> bool {
-    // ^(Potent\s){0,1}(Diluted|Liquid|Concentrated)\s
     let space = |c: char| c.is_ascii_whitespace() || c == '\x0b';
     let name = name
         .strip_prefix("Potent")
@@ -286,7 +279,6 @@ pub fn build(item: &ItemText, clip: &str, pack: &DataPack) -> ItemMenu {
     if base_en.is_some_and(map_like)
         && let Some(reward) = &item.map_reward
     {
-        // 보상은 베이스 표, 없으면 고유 표에서 찾는다. 충돌 이름은 빌드에서 이미 빠졌다.
         if let Some(reward) = pack
             .base_by_ko(reward)
             .map(|b| b.en.as_str())
@@ -296,12 +288,9 @@ pub fn build(item: &ItemText, clip: &str, pack: &DataPack) -> ItemMenu {
         }
         return menu;
     }
-    // No Sacrificed Currency label in PoE1 ClientStrings: Ultimatums use these ordinary rules.
-    // 희귀도·확인 여부를 알 수 없으면(라벨 없는 팩) 그 조건에 걸린 항목을 숨긴다.
     let unique = item.rarity.as_ref().map(|rarity| *rarity == Rarity::Unique);
     let identified = item.unidentified == Some(false);
     let name = if unique == Some(true) {
-        // 삿된(Foulborn) 고유는 원래 고유의 Wiki로 간다. `Words`에는 접두어 없는 이름만 있다.
         let mutated = pack
             .names
             .client_strings
@@ -448,7 +437,6 @@ pub struct Legion {
     pub seed: u32,
 }
 
-// 16503 data/{ko-KR,english}/client.txt seed_* groups, in Vilsol jewel-number order.
 const LEADERS: [(&str, &str, u8); 15] = [
     ("아후아나", "Ahuana", 1),
     ("도리아니", "Doryani", 1),

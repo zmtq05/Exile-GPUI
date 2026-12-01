@@ -112,7 +112,6 @@ impl Names {
     }
 }
 
-/// `Id`에 `Hideout`이 들어 있으면 은신처다.
 pub fn is_hideout(area: &AreaId) -> bool {
     area.as_str().contains("Hideout")
 }

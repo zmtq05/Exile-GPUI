@@ -1,4 +1,3 @@
-//! 아이템·화면 감지와 최신 캡처/붙여넣기 세션을 GPUI 없이 판정한다.
 use crate::{
     calibration_store::{LoadedTemplates, load_templates, save_template},
     capture_worker::{CaptureResult, DetectTarget},
@@ -63,7 +62,6 @@ struct OmniJoin {
     id: u64,
     generation: u64,
     profile: OmniProfile,
-    /// 바깥 `None`은 대기 중, `Some(None)`은 복사할 아이템 글이 없다는 결과다.
     copy: Option<Option<String>>,
     capture: Option<CaptureResult>,
     hold: Hold,
@@ -123,7 +121,6 @@ fn decide_by<'p, C>(
                     Decision::ItemMenu(menu)
                 };
             }
-            // 아이템 글이지만 종류를 모르면 메뉴 항목이 없다. 화면 분기로 넘기지 않는다.
             Err(NotParsed::Unresolved) => return Decision::None,
             Err(NotParsed::NotItem) => {}
         }
@@ -218,11 +215,9 @@ pub enum MenuRequest {
     Universal,
     All,
     Detected(String),
-    /// 전체 목록의 `화면 보정`을 누른 뒤 같은 자리에 보이는 보정 대상 목록.
     CalibrationTargets(Game),
 }
 
-/// 마지막 감지의 결과. 디버그 패널이 읽는다. 오류 문구는 경로 등을 담을 수 있어 담지 않는다.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DetectOutcome {
     /// 감지된 목록의 이름.
@@ -247,14 +242,11 @@ pub struct MenuState {
     pub capture: CaptureState,
     pub exit: CursorExit,
     omni: Option<OmniPress>,
-    /// 감지 때 마지막으로 구한 캡처 맥락.
     pub last_context: Option<CaptureContext>,
     outcome: Option<DetectOutcome>,
     notices: Vec<UiNotice>,
 }
 
-/// 창 전체 물리 사각형으로 커서 이탈을 판정한다. 목록은 커서 옆에 열리므로 한 번 들어온 뒤에야 나감이 의미가 있다.
-/// 요소 `on_hover(false)`는 창 밖으로 나가도 오지 않을 수 있어 쓰지 않는다(gpui-guide §4.5).
 #[derive(Default)]
 pub struct CursorExit {
     entered: bool,
@@ -310,15 +302,11 @@ impl MenuEffect {
     }
 }
 
-/// 한 보정 대상이 현재 맥락에서 쓸 수 있는지와, 쓸 수 없다면 그 이유.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CalibrationNeed {
     Ready,
-    /// 저장된 보정이 하나도 없다.
     NotCalibrated,
-    /// 보정은 있으나 해상도·HDR·배율·캡처 방식이 현재와 다르거나 영역이 맞지 않는다.
     ContextMismatch,
-    /// 보정은 기록돼 있으나 PNG를 읽을 수 없다.
     FileMissing,
 }
 
@@ -328,7 +316,6 @@ pub struct CalibrationTarget {
     pub name: String,
 }
 
-/// 검색 문자열 파일의 감지 목록과 PoE1의 패시브 트리 보정 대상.
 pub fn calibration_targets(search: &SearchStrings, game: Game) -> Vec<CalibrationTarget> {
     search
         .detect_lists()
@@ -352,7 +339,6 @@ pub struct CachedTemplate {
 pub struct TemplateCache(BTreeMap<String, Vec<Result<CachedTemplate, String>>>);
 
 impl TemplateCache {
-    /// 현재 맥락의 PNG를 읽을 수 있고 영역이 유효할 때만 반환한다.
     pub fn get_for(&self, id: &str, context: &CaptureContext) -> Option<&CachedTemplate> {
         self.0
             .get(id)?
@@ -375,7 +361,6 @@ impl TemplateCache {
         }
     }
 
-    /// 보정 대상 목록의 `필요` 표시를 위한 판정. 표시는 하나지만 원인은 따로 구분한다.
     pub fn calibration_need(&self, id: &str, context: &CaptureContext) -> CalibrationNeed {
         let entries = match self.0.get(id) {
             Some(entries) if !entries.is_empty() => entries,
@@ -417,7 +402,6 @@ pub(crate) struct TemplateUpdate {
     notices: Vec<UiNotice>,
 }
 
-/// JSON과 PNG의 읽기·교체·삭제를 한 잠금 안에서 끝낸다.
 pub(crate) struct TemplateStore {
     state_dir: PathBuf,
     revision: Mutex<u64>,
@@ -431,13 +415,11 @@ impl TemplateStore {
         }
     }
 
-    /// 호출자는 백그라운드 작업에서 실행한다.
     pub(crate) fn reload_templates(&self) -> TemplateUpdate {
         let mut revision = self.revision.lock().expect("보정 저장소 잠금");
         self.read_locked(&mut revision)
     }
 
-    /// 저장과 그 직후 재읽기는 다른 읽기 요청이 끼어들 수 없는 한 작업이다.
     pub(crate) fn save(
         &self,
         entry: CalibrationEntry,
@@ -459,7 +441,6 @@ impl TemplateStore {
     }
 }
 
-/// 직렬 I/O 완료 결과도 서로 다른 전경 큐를 거치면 순서가 바뀔 수 있다.
 #[derive(Default)]
 pub(crate) struct TemplateRevision(u64);
 
@@ -521,7 +502,6 @@ impl MenuState {
         id
     }
 
-    /// 유효한 대상이 없으면 작업자에 보내지 않고 화면 결과만 채운다.
     pub fn prepare_detection(
         &mut self,
         current: Result<CaptureContext, String>,
@@ -571,7 +551,6 @@ impl MenuState {
         true
     }
 
-    /// 현재 세대의 감지 결과만 합류한다. 보정 화면의 전체 이미지는 별도 경로로 처리한다.
     pub fn complete_capture(&mut self, id: u64, generation: u64, result: CaptureResult) -> bool {
         let Some(press) = self
             .omni
@@ -660,7 +639,6 @@ impl MenuState {
             return MenuEffect::None;
         }
 
-        // 감지가 먼저 와도 복사·뗌을 기다리는 동안 바뀐 화면으로 붙여넣지 않는다.
         if matches!(
             decision,
             Decision::Tree | Decision::Purchase | Decision::Search(()) | Decision::GuideSelect
@@ -749,7 +727,6 @@ impl MenuState {
         std::mem::take(&mut self.notices)
     }
 
-    /// 아직 시각을 붙이지 않은 최신 감지 결과. 반영하는 쪽이 시각을 붙여 한 번만 가져간다.
     pub fn take_detect_outcome(&mut self) -> Option<DetectOutcome> {
         self.outcome.take()
     }
@@ -832,7 +809,6 @@ impl CaptureState {
     }
 }
 
-/// 전경 상실 전의 입력이 복귀 뒤 새 붙여넣기로 되살아나지 않게 구별한다.
 #[derive(Default)]
 pub struct ForegroundEpoch(Cell<u64>);
 
@@ -941,7 +917,6 @@ fn open(state: &mut MenuState, request: MenuRequest) -> MenuEffect {
     MenuEffect::Open(request)
 }
 
-/// 전체 목록의 `화면 보정` 줄(또는 트레이 보정)이 같은 선택 경로로 대상 목록을 연다.
 pub fn open_calibration_targets(state: &mut MenuState) -> MenuEffect {
     state.clear_omni();
     state.capture.clear();
@@ -1025,7 +1000,6 @@ pub fn load_search_strings(path: &Path) -> (SearchStrings, Option<UiNotice>) {
     match parsed {
         Ok(search) => (search, None),
         Err(error) => {
-            // 진단에는 사용자 원문을 싣지 않는다.
             log::warn!("search_strings: 읽기 또는 검사 실패, 원본 보존, 기본값과 알림 사용");
             (
                 SearchStrings::parse(path, DEFAULT_SEARCH_STRINGS_TOML).expect("내장 검색 목록"),
@@ -1268,7 +1242,6 @@ impl PasteState {
     }
 
     fn end_wheel(&mut self, epoch: u32) {
-        // 훅은 대기 중인 종료를 마지막 세대로 합친다. 그보다 새 세대는 건드리지 않는다.
         let ended = |active| epoch.wrapping_sub(active) < (1 << 31);
         if self
             .wheel
@@ -1368,7 +1341,6 @@ impl PasteState {
 
     fn request(&mut self, snapshot: WheelSession, text: String) -> PasteRequest {
         self.popup = None;
-        // The hook publishes this generation alongside the row count in one 64-bit word.
         self.next_id = (self.next_id + 1) & (u64::MAX >> 4);
         let id = self.next_id;
         self.pending = Some(Pending {
@@ -1852,12 +1824,10 @@ mod join_tests {
                 decision(Hold::Short),
                 Decision::ItemMenu(ItemMenu { entries }) if entries[0].label == "wiki: skill gems"
             ));
-            // 젬 ID가 없으면 젬 링크를 만들 수 없다. 메뉴나 화면 분기로 가지 않는다.
             assert!(matches!(decision(Hold::Long), Decision::None));
         }
     }
 
-    /// 아이템 머리줄은 있지만 팩에 없는 종류(새 패치의 종류 등).
     const UNKNOWN_CLASS: &str =
         "아이템 종류: 견본 새 종류\n아이템 희귀도: 일반\n견본 아이템\n--------\n";
 

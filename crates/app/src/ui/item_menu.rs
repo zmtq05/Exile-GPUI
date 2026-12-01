@@ -1,4 +1,3 @@
-//! 링크 메뉴는 순서대로 표시하고, 클릭한 행의 번호만 전경 조정 작업에 전달한다.
 use gpui::{Context, EventEmitter, SharedString, Window, div, prelude::*};
 
 use super::theme::{self, Theme};

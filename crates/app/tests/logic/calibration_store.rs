@@ -96,7 +96,6 @@ fn round_trip_context_reuses_its_own_png() {
             ..context.clone()
         },
         CaptureContext {
-            // 같은 150% 표시를 갖지만 정확한 배율은 다르다.
             scale: 1.500_1,
             ..context.clone()
         },
@@ -488,7 +487,6 @@ fn json_failure_keeps_old_png_referenced() {
         .join("calibration")
         .join(&dir.state().entries["vendor"][0].png);
     let old_bytes = fs::read(&old).unwrap();
-    // 읽기는 허용하되 삭제 공유를 막아 임시 이름과 무관하게 JSON 교체를 실패시킨다.
     let locked = fs::OpenOptions::new()
         .read(true)
         .share_mode(1)

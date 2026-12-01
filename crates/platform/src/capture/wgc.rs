@@ -41,7 +41,6 @@ fn select_capture_frame<T>(
     frames: impl IntoIterator<Item = Result<T, CaptureError>>,
     after_drain: impl FnOnce() -> Result<Option<T>, CaptureError>,
 ) -> Result<Option<T>, CaptureError> {
-    // 마지막 프레임 하나만 보관해 두 버퍼 중 나머지를 새 프레임에 돌려준다.
     let mut fallback = None;
     for frame in frames {
         fallback = Some(frame?);
@@ -66,8 +65,6 @@ fn initialize() -> Result<(), CaptureError> {
     static MTA: LazyLock<Result<(), windows::core::Error>> =
         LazyLock::new(|| unsafe { CoIncrementMTAUsage() }.map(|_| ()));
     MTA.as_ref().map_err(|error| api_error(error.clone()))?;
-    // 성공한 초기화만 같은 스레드의 종료 시점에 해제한다.
-    // 초기화 실패도 이 스레드에 캐시되므로 Capturer를 다시 만들어도 복구되지 않는다.
     thread_local! {
         static APARTMENT: Result<Apartment, windows::core::Error> =
             match unsafe { RoInitialize(RO_INIT_MULTITHREADED) } {
@@ -90,7 +87,6 @@ enum CacheUpdate<T> {
     Recreate,
 }
 
-// 풀 소유 프레임 대신 소유한 텍스처를 캐시하며 크기 변경 때 폐기한다.
 fn update_cached_frame<T>(
     cached: &mut Option<T>,
     update: CacheUpdate<T>,

@@ -1,4 +1,3 @@
-//! 사용자 파일의 위치. 환경 변수 변경은 시작할 때 한 번만 읽는다.
 use std::{
     env, fs, io,
     path::{Path, PathBuf},
@@ -9,7 +8,6 @@ use exile_core::{game::Game, paths};
 
 pub struct AppDirs {
     pub home: PathBuf,
-    /// 슬롯·가이드·검색 목록·보정의 게임별 루트.
     pub game_home: PathBuf,
     pub state: PathBuf,
     pub slots: PathBuf,
@@ -82,7 +80,6 @@ fn entry_exists(path: &Path) -> io::Result<bool> {
 
 pub(crate) fn migrate_legacy_poe1(home: &Path) -> anyhow::Result<()> {
     let destination = paths::game_home(home, Game::Poe1);
-    // 중단된 이전은 다음 시작에서 루트에 남은 항목부터 이어 간다.
     for name in ["state", "guide", "search_strings.toml"] {
         let source = home.join(name);
         if !entry_exists(&source)? {

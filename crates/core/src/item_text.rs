@@ -47,7 +47,6 @@ pub enum NotParsed {
     Unresolved,
 }
 
-/// 한국어 아이템 글의 첫 덩어리와 링크 메뉴에 필요한 속성을 해석한다.
 pub fn parse(clip: &str, pack: &DataPack) -> Result<ItemText, NotParsed> {
     let strings = &pack.names.client_strings;
     let client_string = |id: &str| strings.get(id).map(|entry| entry.ko.as_str());
@@ -62,7 +61,6 @@ pub fn parse(clip: &str, pack: &DataPack) -> Result<ItemText, NotParsed> {
         label_value(line, class_label)
             .or_else(|| (line.strip_prefix(class_label)? == ":").then_some(""))
     });
-    // PoE2 meta gems have an empty ItemClasses label in the pack, so only PoE1 requires a class line.
     if class_name.is_none() && pack.meta.game == Game::Poe1 {
         return Err(NotParsed::NotItem);
     }
@@ -126,7 +124,6 @@ pub fn parse(clip: &str, pack: &DataPack) -> Result<ItemText, NotParsed> {
         if map_reward.is_none() {
             map_reward = reward_label.and_then(|label| label_value(line, label));
         }
-        // 소켓 라벨 대신 값 전체의 색상 코드와 구분자로 판정한다.
         if has_sockets
             && let Some((_, value)) = line.split_once(": ")
             && value

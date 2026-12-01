@@ -1,4 +1,3 @@
-//! 클릭을 통과시키는 젬 링크 표시. 창의 배치와 수명은 전경 조정 작업이 맡는다.
 use std::{cell::Cell, rc::Rc};
 
 use exile_core::{
@@ -232,7 +231,6 @@ impl GemLinksWindow {
             self.placed = Some(rect);
             return false;
         }
-        // This passive window can show after the DPI retry even if the bounds differ.
         let _ = place_overlay_and_measure(self.window.hwnd(), rect);
         if !foreground() {
             return false;

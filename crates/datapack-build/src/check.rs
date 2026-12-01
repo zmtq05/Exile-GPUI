@@ -1,7 +1,3 @@
-//! 팩과 가이드를 읽고 공통 검사기의 진단을 출력한다.
-//!
-//! `datapack-build check --pack <폴더>`: 오류가 있으면 종료 코드 1.
-
 use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
@@ -33,7 +29,6 @@ pub fn print_diagnostics(diagnostics: &[Diagnostic]) {
     }
 }
 
-/// 반드시 있어야 하는 가이드를 읽고 검사한다.
 pub fn read_checked(pack_dir: &Path, pack: &DataPack) -> anyhow::Result<Guide> {
     let dir = pack_dir.join("guide");
     read_checked_files(&dir, &guide_files_in(&dir), pack)
@@ -61,7 +56,6 @@ pub(crate) fn check_pack_guide(pack_dir: &Path, pack: &DataPack) -> anyhow::Resu
     check_layouts(pack_dir, pack)
 }
 
-/// 팩의 `layouts/` 그림의 이름 형식과 JPEG 디코딩을 확인한다. 팩 이름표에 없는 지역은 경고만 한다.
 fn check_layouts(pack_dir: &Path, pack: &DataPack) -> anyhow::Result<()> {
     let dir = pack_dir.join(exile_core::layouts::DIR);
     let entries = match std::fs::read_dir(&dir) {

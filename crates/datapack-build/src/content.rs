@@ -65,7 +65,6 @@ impl<'a> ContentHashes<'a> {
     fn iter(&self) -> impl Iterator<Item = (&str, &str)> {
         self.files.iter().filter_map(|(path, hash)| {
             let path = path.as_str();
-            // 배포 자료가 그대로라면 패치 번호·도구 판·받은 시각은 내용 비교에서 뺀다.
             let hash = match path {
                 "meta.json" | "NOTICE-GGG.txt" | "NOTICE-exile-leveling.txt" | VENDOR_NOTICE => {
                     return None;

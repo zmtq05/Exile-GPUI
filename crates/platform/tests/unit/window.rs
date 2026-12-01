@@ -19,7 +19,6 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
     unsafe { DefWindowProcW(h, m, w, l) }
 }
 
-/// 숨은 최상위 시험 창 하나를 만든다.
 fn test_window() -> Hwnd {
     static REGISTER: Once = Once::new();
     let instance = unsafe { GetModuleHandleW(None) }.unwrap();
@@ -70,7 +69,6 @@ fn adopt_twice_is_safe() {
     let h = test_window();
     adopt(h, WindowMode::Passive).unwrap();
     adopt(h, WindowMode::Interactive).unwrap();
-    // 자기 자신에게 이어 붙었다면 메시지 하나로 스택이 넘친다.
     place(
         h,
         PhysicalRect {

@@ -1,5 +1,3 @@
-//! Offline contract tests: only in-memory HTTP and the pinned GPUI manual clock.
-
 use std::{
     collections::{BTreeMap, VecDeque},
     future::Future,
@@ -491,8 +489,6 @@ fn direct_code_import_needs_no_contact() {
             fake.clone(),
             clock.executor.clone(),
         ));
-        // A synchronous parse in the caller would return Ready here. Parsing
-        // must instead be scheduled on the background executor and awaited.
         assert!((&mut future).now_or_never().is_none());
         clock.drain();
         let imported = completed(future).unwrap();
@@ -549,7 +545,6 @@ fn fetch_raw_does_not_parse_or_replace_received_body() {
     let fake = FakeClient::new(vec![immediate(200, " \r\nnot a PoB export\t ")]);
     let reference = link::parse_pobbin("https://pobb.in/synthetic").unwrap();
     let mut future = Box::pin(fetch_raw(fake.clone(), &reference, &clock.executor));
-    // No timer needs advancing for an immediately available response.
     let result = match (&mut future).now_or_never() {
         Some(result) => result,
         None => {

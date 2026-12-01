@@ -1,5 +1,3 @@
-//! `tools/datapack/build.toml`: 데이터 팩을 만들 때 고정하는 값.
-
 use std::path::Path;
 use std::time::Duration;
 
@@ -10,14 +8,12 @@ use serde::Deserialize;
 
 pub const BUILD_CONFIG_PATH: &str = "tools/datapack/build.toml";
 const POE2_BUILD_CONFIG_PATH: &str = "tools/datapack/build-poe2.toml";
-/// poe-tool-dev가 관리하는 PoE1 최신 패치 번호. GGG 공식 자료는 아니다.
 const LATEST_PATCH_URL: &str =
     "https://raw.githubusercontent.com/poe-tool-dev/latest-patch-version/main/latest.txt";
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BuildConfig {
-    /// 명령줄이 정한다.
     #[serde(skip)]
     pub game: Game,
     #[serde(skip)]
@@ -36,7 +32,6 @@ struct Poe2BuildConfig {
     client_strings: Vec<String>,
 }
 
-/// 저장소의 게임별 빌드 설정을 읽는다.
 pub fn load(repo: &Path, game: Game) -> anyhow::Result<BuildConfig> {
     let path = repo.join(match game {
         Game::Poe1 => BUILD_CONFIG_PATH,
@@ -61,7 +56,6 @@ pub fn load(repo: &Path, game: Game) -> anyhow::Result<BuildConfig> {
     }
 }
 
-/// 게임별 최신 CDN 패치 번호를 받는다.
 pub fn latest_patch(game: Game) -> anyhow::Result<String> {
     if game == Game::Poe2 {
         anyhow::bail!("PoE2 CDN 패치 번호를 --patch로 지정하세요");

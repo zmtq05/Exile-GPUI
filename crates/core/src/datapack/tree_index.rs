@@ -20,7 +20,6 @@ pub struct TreeIndexEntry {
 impl TreeIndexEntry {
     pub(crate) fn has_relative_file(&self) -> bool {
         let file = &self.file;
-        // 드라이브 접두사와 두 종류의 경로 구분자를 운영체제에 관계없이 검사한다.
         !file.is_empty()
             && !file.starts_with(['/', '\\'])
             && !file.contains([':', '\0'])

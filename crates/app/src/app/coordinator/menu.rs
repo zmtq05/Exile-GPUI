@@ -40,9 +40,8 @@ use crate::{
         },
         take_menu_input,
         windows::{
-            Attached, PANEL_CALIBRATE, PANEL_DEBUG, PANEL_GUIDE_SELECT, PANEL_SEARCH,
-            attached_context, calibration_notice, finish_calibration_capture, menu_rect,
-            reset_wheel, start_calibration, submit_search,
+            Attached, PANEL_DEBUG, PANEL_GUIDE_SELECT, attached_context, calibration_notice,
+            finish_calibration_capture, menu_rect, reset_wheel, start_calibration, submit_search,
         },
     },
     capture_worker::{CaptureJob, CaptureResult, current_context},
@@ -68,7 +67,6 @@ use crate::{
 };
 
 impl Coordinator {
-    /// 디버그 강제 다시 그리기: 세션을 바꾼 입력마다 전경 실행기를 양보해 그 사이 렌더링이 돌게 한다.
     async fn yield_for_forced_redraw(&self, cx: &mut AsyncApp) {
         if self.model.read_with(cx, |model, _| model.force_redraw) {
             cx.background_executor()
@@ -85,8 +83,6 @@ impl Coordinator {
     ) -> bool {
         let omni_long_ms = self.settings.timing.omni_long_press_ms;
         loop {
-            // A slot import can change the session while this queue is drained.
-            // Observe the generation before each event and before reading Done.
             let generation = self.model.read_with(cx, |model, _| {
                 self.paste_state.sync_popup(&model.session);
                 model.session.view_generation()
@@ -221,7 +217,6 @@ impl Coordinator {
                         entered
                     });
                     if entered_coast {
-                        // 방금 꺼낸 입력이 대기 칸을 비웠다. 다음 입력으로 선택 창 열기를 처리한다.
                         debug_assert!(self.ready_menu.is_none());
                         self.ready_menu = Some(MenuInput::CoastEntered);
                     }
@@ -841,7 +836,6 @@ impl Coordinator {
                 } if self.foreground_epoch.accepts(generation)
                     && !self.slots.borrow().is_open() =>
                 {
-                    // 전체 목록의 `화면 보정`과 트레이가 같은 경로다. 화면은 대상을 고른 뒤에만 잡는다.
                     if self.attached.is_none() {
                         self.menu_state.invalidate(&mut self.paste_state);
                         self.windows.notices.push(calibration_notice(
@@ -853,7 +847,6 @@ impl Coordinator {
                     if self.calibration.context.is_some() {
                         continue;
                     }
-                    // 메뉴에서 눌렀다면 같은 자리에, 트레이라면 기본 자리에 연다.
                     menu_anchor = (self.menu_state.open == Some(omni::MenuRequest::All))
                         .then_some(self.windows.menu_rect);
                     self.menu_state.invalidate(&mut self.paste_state);
@@ -1000,7 +993,6 @@ impl Coordinator {
                 return false;
             }
         };
-        // 단축키와 같은 검증 및 명령 경로로 보낸다.
         self.ready_menu = Some(MenuInput::Hook {
             event: HookEvent::Action {
                 action: Action {
@@ -1382,7 +1374,6 @@ impl Coordinator {
         let Some(current) = self.attached.as_mut() else {
             return;
         };
-        // 연결·전경·대상 세대를 모두 확인한 결과만 고정 화면을 연다.
         let foreground = game::foreground_pid() == Some(current.game.pid);
         match result {
             CaptureResult::FullClient(image) if foreground && game::is_alive(&current.game) => {
@@ -1404,9 +1395,12 @@ impl Coordinator {
                         current.scale = captured.as_ref().expect("검사한 캡처 맥락").scale;
                         *guide_client_changed = true;
                         cx.update(|cx| {
-                            for index in [PANEL_DEBUG, PANEL_GUIDE_SELECT]
-                                .into_iter()
-                                .filter(|&index| self.shown[index])
+                            for (index, _) in [
+                                (PANEL_DEBUG, self.shown.debug),
+                                (PANEL_GUIDE_SELECT, self.shown.guide_select),
+                            ]
+                            .into_iter()
+                            .filter(|&(_, shown)| shown)
                             {
                                 self.windows.place(
                                     cx,
@@ -1426,7 +1420,7 @@ impl Coordinator {
                         });
                         self.calibration.context = Some(captured);
                         self.calibration.id = id;
-                        if self.shown[PANEL_CALIBRATE] {
+                        if self.shown.calibrate {
                             cx.update(|cx| request_place(cx, self.calibration.hwnd, current.rect));
                         }
                     }
@@ -1500,7 +1494,7 @@ impl Coordinator {
                 let width = menu_width(font_size, current.rect.width);
                 let height = window_height(&rows, font_size);
                 self.windows.menu_rect = menu_rect(current.rect, menu_anchor.take(), width, height);
-                if self.shown[PANEL_SEARCH] {
+                if self.shown.search {
                     cx.update(|cx| request_place(cx, self.menu_hwnd, self.windows.menu_rect));
                 }
                 self.menu.update(cx, |view, cx| view.set_rows(rows, cx));
@@ -1612,7 +1606,7 @@ impl Coordinator {
                 self.paste_state.clear();
                 self.paste_state.popup = None;
                 reset_wheel(hook);
-                if std::mem::replace(&mut self.shown[PANEL_SEARCH], false) {
+                if std::mem::replace(&mut self.shown.search, false) {
                     window::hide(self.menu_hwnd);
                 }
                 if let Some(popup) = self.overlays.gem_links.take() {
@@ -1646,7 +1640,6 @@ impl Coordinator {
         for notice in self.menu_state.take_notices() {
             self.windows.notices.push(notice);
         }
-        // 감지 결과가 반영된 이 순간의 시각을 붙여 디버그 패널의 값으로 옮긴다.
         let outcome = self.menu_state.take_detect_outcome();
         let context = self.menu_state.last_context.take();
         if context.is_some() || outcome.is_some() {

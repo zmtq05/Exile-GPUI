@@ -71,7 +71,6 @@ pub fn clamp_into(rect: PhysicalRect, client: PhysicalRect) -> PhysicalRect {
     }
 }
 
-/// 측정한 내용이 잘리지 않도록 물리 높이의 소수 부분을 올린다.
 pub fn physical_height_ceil(logical: f32, scale: f32) -> u32 {
     (logical * scale).ceil() as u32
 }

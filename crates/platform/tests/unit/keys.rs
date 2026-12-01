@@ -28,7 +28,6 @@ fn backtick_resolves_to_oem_3_with_modifiers() {
 fn key_name_param_packs_scan_code_and_extended_bit() {
     assert_eq!(key_name_param(0x3E), 0x003E_0000);
     assert_eq!(key_name_param(0x3A), 0x003A_0000);
-    // 오른쪽 Ctrl: 스캔 코드 0x1D에 확장 비트(24).
     assert_eq!(key_name_param(0x11D), 0x011D_0000);
 }
 

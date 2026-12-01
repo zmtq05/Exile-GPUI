@@ -1,4 +1,3 @@
-//! 멈춘 클라이언트 화면에서 물리 픽셀 영역을 고른다. 대상은 검색 목록에서 먼저 정하며 키 입력은 받지 않는다.
 use std::sync::Arc;
 
 use exile_core::{
@@ -14,11 +13,9 @@ use super::theme::{self, ButtonKind, Theme};
 use crate::omni::CalibrationTarget;
 use exile_core::guide::SpanKind;
 
-/// 영역 바깥에 덮는 검정 막의 불투명도(설계 §5.10).
 const MASK_ALPHA: f32 = 0.55;
 const MIN_SELECTION_PX: u32 = 8;
 
-/// 영역 밖에 덮는 막의 색: 검정 55%.
 pub fn mask_color() -> Rgba {
     Rgba {
         r: 0.,
@@ -50,7 +47,6 @@ impl CalibrateState {
     }
     fn drag_rect(&self) -> Option<PhysicalRect> {
         let (start, end) = self.drag?;
-        // clamp_into는 영역을 옮기므로 먼저 두 끝점을 잘라 교집합을 만든다.
         let width = self.image.width.min(i32::MAX as u32) as i32;
         let height = self.image.height.min(i32::MAX as u32) as i32;
         let left = start.x.min(end.x).clamp(0, width);
@@ -79,7 +75,6 @@ impl CalibrateState {
         }
         self.rect
     }
-    /// 확정된 영역 또는 드래그 중인 영역의 캡처 원본 좌표.
     pub fn selection(&self) -> Option<PhysicalRect> {
         self.drag_rect().or(self.rect)
     }
@@ -88,14 +83,11 @@ impl CalibrateState {
             && self.target.is_some()
             && self.rect.is_some_and(selection_large_enough)
     }
-    /// 저장 픽셀은 멈춘 원본에서만 자른다. 어두운 막은 표시 전용이라 여기에 들어오지 않는다.
     pub fn template(&self) -> Option<Image> {
         self.image.crop(self.rect?).ok()
     }
 }
 
-/// 영역 바깥에 막을 덮을 사각형. 선택이 없거나 비어 있으면 화면 전체, 있으면 선택 밖의
-/// 위·아래·왼쪽·오른쪽 최대 네 칸이며 서로 겹치지 않고 선택 영역을 가리지 않는다.
 pub fn outside_mask(bounds: PhysicalRect, selected: Option<PhysicalRect>) -> Vec<PhysicalRect> {
     let edge = |rect: &PhysicalRect| {
         (
@@ -133,8 +125,6 @@ pub fn outside_mask(bounds: PhysicalRect, selected: Option<PhysicalRect>) -> Vec
     .collect()
 }
 
-/// 캡처 당시 맥락을 확인하지 못했거나 멈춘 화면과 현재 게임이 다르면 저장하지 않는다.
-/// 결과 수신 때도 같은 판정을 사용해 바뀐 크기의 화면을 표시하지 않는다.
 pub fn validate_context(
     captured: &Result<CaptureContext, String>,
     current: &Result<CaptureContext, String>,
@@ -162,10 +152,8 @@ pub struct CalibrateView {
 }
 impl EventEmitter<CalibrateEvent> for CalibrateView {}
 impl CalibrateView {
-    /// 대상은 검색 목록에서 이미 골랐으므로 화면을 열 때 함께 받는다.
     pub fn set_image(&mut self, image: Image, target: &CalibrationTarget, cx: &mut Context<Self>) {
         // RenderImage도 BGRA다. Frame의 RgbaImage라는 타입 이름과 달리 채널 교환을 하지 않는다.
-        // 순수 상태와 GPUI Frame이 각각 버퍼를 소유하므로 여기서 한 번만 복사한다.
         let buffer = image::RgbaImage::from_raw(image.width, image.height, image.bgra.clone())
             .expect("캡처 이미지의 유효한 BGRA 크기");
         self.replace_render_image(
@@ -190,8 +178,6 @@ impl CalibrateView {
     pub fn target_name(&self) -> &str {
         &self.target_name
     }
-    // 이 뷰의 갱신은 모두 조정 작업(Entity::update)에서 오고 창 갱신 안에서는 호출되지 않으므로
-    // 창을 넘기지 않는다. 창 갱신 안에서 비운다면 `Some(window)`를 넘겨야 한다(gpui-guide §4.10).
     fn replace_render_image(&mut self, image: Option<Arc<RenderImage>>, cx: &mut Context<Self>) {
         if let Some(previous) = self.render_image.take() {
             cx.drop_image(previous, None);
@@ -292,7 +278,6 @@ impl Render for CalibrateView {
             .absolute()
             .size_0(),
         );
-        // 명시 크기(물리/DPI)와 Fill로 원본 픽셀을 정확히 클라이언트 물리 픽셀에 대응시킨다.
         root = root.child(
             img(ImageSource::Render(image.clone()))
                 .absolute()
@@ -345,7 +330,6 @@ impl Render for CalibrateView {
                 cx.emit(CalibrateEvent::Save);
             }
         });
-        // 조작 창은 전체 화면의 십자 커서 대신 일반 화살표를 쓴다.
         root.child(
             theme::panel(theme, scale)
                 .id("calibrate-controls")
@@ -355,7 +339,6 @@ impl Render for CalibrateView {
                 .top(inset)
                 .w(width)
                 .cursor_default()
-                // 버튼이나 빈 패널 여백 위에서 시작한 누름은 영역 선택으로 전파하지 않는다.
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(
                     div()

@@ -72,7 +72,6 @@ pub fn edge_geometry(start: &NodePosition, end: &NodePosition) -> EdgeGeometry {
     let arc = match (start.orbit, end.orbit) {
         (Some(a), Some(b)) if a.group == b.group && a.orbit == b.orbit => {
             let delta = b.angle - a.angle;
-            // 정확히 반원이면 원본처럼 0°를 지나는 쪽으로 고정한다.
             let clockwise = if delta.abs() < 180.0 {
                 delta >= 0.0
             } else {
@@ -109,7 +108,6 @@ impl EdgeGeometry {
         } else {
             (self.end, self.start)
         };
-        // 짧은 시계 방향 호가 각 축의 극점을 지나면 그 극점까지 넓힌다.
         let left = if ay >= cy && by <= cy {
             cx - radius
         } else {

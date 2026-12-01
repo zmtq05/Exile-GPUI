@@ -140,7 +140,6 @@ fn other_datapack_gem_names_never_match() {
     let target_names: BTreeSet<_> = targets.iter().map(|id| &pack.names.gems[id].en).collect();
     let patterns = matchers(&vendor_regex(&targets, &pack).unwrap());
     let mut checked = 0;
-    // Compare every other English name, not an allowlist of convenient negatives.
     for name in pack.names.gems.values().map(|entry| &entry.en) {
         if !target_names.contains(name) {
             assert!(!matches(&patterns, name), "false positive {name}");

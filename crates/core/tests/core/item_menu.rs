@@ -55,7 +55,6 @@ fn legion_skips_invalid_lines_and_uses_the_first_ascii_number() {
     }
 }
 
-// Only hand-made item texts and bilingual data; exercise the loader's real name indexes.
 static PACK: LazyLock<DataPack> = LazyLock::new(|| fixture(3));
 static OLD: LazyLock<DataPack> = LazyLock::new(|| fixture(2));
 
@@ -73,7 +72,6 @@ fn fixture(version: u8) -> DataPack {
         fs::copy(mini.join(file), dir.join(file)).unwrap();
     }
     if version == 2 {
-        // 형식 2 배포 팩의 `ClientStrings`에는 종류·희귀도 머리줄 라벨 두 개만 있다.
         let file = dir.join("game/names.json");
         let mut names: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
         names["ClientStrings"]
@@ -239,7 +237,6 @@ fn unidentified_unique_no_name_wiki() {
 }
 #[test]
 fn foulborn_unique_uses_original_unique_name() {
-    // 게임 `Words`에는 삿된 접두어 없는 고유 이름만 있다.
     let m = menu("장갑", "고유", "삿된 저주 장갑\n잠금 장갑", "");
     assert_eq!(labels(&m), ["wiki: grasp", VAAL]);
     link(
@@ -591,7 +588,6 @@ fn currency_gets_no_poedb() {
 }
 #[test]
 fn name_inference_ignores_other_class_base() {
-    // 충돌로 버린 `곰 부적` 안에 점술 카드 베이스 `부적`이 들어 있다.
     let m = menu("목걸이", "마법", "강인한 곰 부적", "");
     assert_eq!(labels(&m), ["wiki: amulets", MODS, CRAFT]);
     let urls: Vec<_> = m.entries.iter().flat_map(|e| &e.urls).collect();
@@ -606,7 +602,6 @@ fn name_inference_ignores_other_class_base() {
 }
 #[test]
 fn format2_old_labels_hide_rarity_and_identified_entries() {
-    // 희귀도 값·미확인 라벨이 없으면 고유인지, 확인됐는지 알 수 없다.
     for (class, rarity, header) in [
         ("장갑", "희귀", "손\n잠금 장갑"),
         ("장갑", "고유", "저주 장갑\n잠금 장갑"),
@@ -628,7 +623,6 @@ fn unknown_rarity_hides_rarity_entries() {
         "아이템 레벨: 70",
     );
     assert!(m.entries.is_empty(), "{:?}", labels(&m));
-    // 남은 라벨과 맞는 희귀도는 그대로 읽는다.
     assert_eq!(
         labels(&menu_in(&pack, "장갑", "희귀", "손\n잠금 장갑", "")),
         ["wiki: clasped mitts", "wiki: gloves", MODS, CRAFT]

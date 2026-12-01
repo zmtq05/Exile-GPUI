@@ -1,5 +1,3 @@
-//! 문장 자리표시, 글 속 아이콘과 그림 힌트 강조(`{@hint:글}`) 읽기.
-
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, de::value::StrDeserializer};
@@ -191,7 +189,6 @@ pub fn parse_template(s: &str) -> Result<Vec<Piece>, TemplateError> {
     Ok(pieces)
 }
 
-/// 해석한 이름, 평문 속 방향 화살표, 글 속 아이콘을 종류별로 표시한다.
 pub fn render_spans(
     pieces: &[Piece],
     refs: &BTreeMap<String, String>,

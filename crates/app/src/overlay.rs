@@ -1,6 +1,3 @@
-//! 오버레이 창 열기와 미룬 배치. 창 활성화·포커스 API는 부르지 않는다(v1 전경 규칙).
-//! 일반 설정 창은 오버레이가 아니므로 [`open_settings_window`]로 따로 연다.
-
 use std::cell::Cell;
 
 use anyhow::{Result, bail};
@@ -18,7 +15,6 @@ use gpui::{
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 thread_local! {
-    /// 미룬 배치를 적용하는 전경 실행기 작업이 이미 예약되어 있는지. UI 스레드에서만 쓴다.
     static FLUSH_SCHEDULED: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -53,7 +49,6 @@ pub fn guide_rect(
     }
 }
 
-/// 가이드의 왼쪽에 맞추고, 화면 안에서 가이드와 겹치지 않는 크기로 줄인다.
 pub(crate) fn guide_hint_rect(
     screen: PhysicalRect,
     guide: PhysicalRect,
@@ -90,8 +85,6 @@ pub(crate) fn guide_hint_rect(
     ))
 }
 
-/// 지역 배치 그림 한 줄의 배치. `factor`는 원본 그림 한 픽셀이 차지하는 물리 픽셀 수, `gap`은 그림 사이의
-/// 물리 픽셀 간격이다.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct LayoutPlan {
     pub(crate) rect: PhysicalRect,
@@ -99,9 +92,6 @@ pub(crate) struct LayoutPlan {
     pub(crate) gap: f32,
 }
 
-/// 원본 기본 배열(`vertical`)처럼 게임 창 왼쪽 가장자리에 세로 한 줄로 쌓고 세로 가운데에 둔다.
-/// 바깥 여백과 그림 사이 간격은 원본의 `Floor(monitor.h / 200)`을 게임 창 높이에 적용한 값이다.
-/// 크기는 게임 창 높이 ÷ 1080을 기준으로 하고, 넘치면 줄 전체를 비율대로 줄인다.
 pub(crate) fn layout_column_rect(client: PhysicalRect, sizes: &[(f32, f32)]) -> Option<LayoutPlan> {
     let margin = (client.height / 200) as f32;
     let gap = margin;
@@ -169,7 +159,6 @@ pub fn gem_links_rect(
     }
 }
 
-/// 젬 세공 창의 오른쪽을 게임 세공 창의 왼쪽에 붙인다.
 pub(crate) fn gem_cut_rect(client: PhysicalRect, font_size: u8) -> PhysicalRect {
     let height = u64::from(client.height);
     let edge = i64::from(client.width / 2) - (height * 535).div_ceil(1000) as i64;
@@ -209,7 +198,6 @@ pub(crate) fn tree_drag_rect(
 const TREE_HEADER_HEIGHT: f32 = 26.0;
 pub(crate) const TREE_CANVAS_MARGIN: f32 = 2.0;
 
-/// 내용 너비를 게임 클라이언트 너비로 제한하고 윗변 가운데에 둔다.
 pub(crate) fn tree_header_rect(
     client: PhysicalRect,
     content_width: u32,
@@ -225,12 +213,10 @@ pub(crate) fn tree_header_rect(
     }
 }
 
-/// 인게임 패시브 트리 기본 배율(`client.height / 10000`)에 사용자 배율(%)을 곱한 물리 스케일.
 pub(crate) fn tree_physical_scale(client_height: u32, tree_scale: u8) -> f32 {
     (client_height as f32 / 10_000.0) * (f32::from(tree_scale) / 100.0)
 }
 
-/// 캔버스 영역(`width × height`) 안에 도식을 그릴 때의 실제 배율과 오프셋.
 pub(crate) fn tree_canvas_transform(
     bounds: TreeBounds,
     width: f32,
@@ -250,7 +236,6 @@ pub(crate) fn tree_canvas_transform(
     (scale, offset_x, offset_y)
 }
 
-/// 도식 경계와 물리 배율로 트리 창의 물리 크기를 정한다.
 pub(crate) fn tree_window_size(bounds: Option<TreeBounds>, phys_scale: f32) -> (u32, u32) {
     let Some(bounds) = bounds.filter(|_| phys_scale > 0.0) else {
         return (1024, 768);
@@ -265,7 +250,6 @@ pub(crate) fn tree_window_size(bounds: Option<TreeBounds>, phys_scale: f32) -> (
     (width.min(max), height.min(max))
 }
 
-/// 저장 위치가 있으면 그 왼쪽 위를 유지하고, 없으면 클라이언트 가운데에 `(width, height)`로 둔다.
 pub(crate) fn tree_rect_for_size(
     client: PhysicalRect,
     saved: Option<PhysicalRect>,
@@ -291,7 +275,6 @@ pub(crate) fn tree_rect_for_size(
     }
 }
 
-/// 트리 좌표 `(ax, ay)`가 현재 창 사각형에서 그려지는 물리 화면 좌표.
 pub(crate) fn tree_anchor_screen(
     rect: PhysicalRect,
     bounds: TreeBounds,
@@ -311,7 +294,6 @@ pub(crate) fn tree_anchor_screen(
     )
 }
 
-/// 트리 좌표 `(ax, ay)`가 물리 화면 좌표 `(sx, sy)`에 머물도록 새 창 사각형을 계산한다.
 pub(crate) fn tree_rect_for_anchor(
     bounds: TreeBounds,
     phys_scale: f32,
@@ -368,9 +350,7 @@ pub fn settings_rect(
     )
 }
 
-/// 창의 Win32 `HWND`.
 fn hwnd_of(window: &Window) -> Result<Hwnd> {
-    // `Window::window_handle`(GPUI 핸들)이 가려서 트레이트 메서드를 명시해서 부른다.
     match HasWindowHandle::window_handle(window)?.as_raw() {
         RawWindowHandle::Win32(handle) => Ok(Hwnd(handle.hwnd.get())),
         other => bail!("not a Win32 window handle: {other:?}"),
@@ -414,7 +394,6 @@ pub fn open_overlay<V: 'static + Render>(
     let opened = open_hidden_overlay(cx, rect, scale, build)?;
     let hwnd = opened.hwnd();
     let handle = opened.handle();
-    // 진단 예제는 창을 앱 수명 동안 쓰지만, 예약된 adopt가 실패하면 여기서 닫는다.
     cx.spawn(async move |cx| {
         if let Err(error) = adopt_overlay(hwnd, mode) {
             log::error!("adopt({hwnd:?}) failed: {error}");
@@ -446,10 +425,6 @@ pub(crate) fn open_hidden_overlay<V: 'static + Render>(
     open_hidden(cx, options, build)
 }
 
-/// 설정 창을 숨긴 채 연다. `WindowKind::PopUp`(`WS_EX_TOOLWINDOW | WS_EX_TOPMOST`)이라 작업 표시줄 단추가 없고
-/// 맨 위에 고정된다(Exile-UI의 `+ToolWindow +AlwaysOnTop`과 같은 조합). 오버레이와 달리 `adopt`하지 않으므로
-/// 활성화를 막는 스타일이 없다. 호출자가 App 대여 밖에서 `rect`로 배치한 뒤 `window::show_settings_window`로
-/// 보이고 활성화한다. 제목 표시줄은 앱이 그린다(`설정` 제목 줄).
 pub(crate) fn open_settings_window<V: 'static + Render>(
     cx: &mut App,
     rect: PhysicalRect,
@@ -457,6 +432,7 @@ pub(crate) fn open_settings_window<V: 'static + Render>(
     build: impl FnOnce(&mut Window, &mut Context<V>) -> V,
 ) -> Result<OverlayWindow<V>> {
     let options = WindowOptions {
+        // WindowKind::Normal exposes the Windows taskbar over borderless fullscreen PoE (owner report 2026-11-26).
         kind: WindowKind::PopUp,
         is_movable: true,
         titlebar: Some(TitlebarOptions {
@@ -509,7 +485,6 @@ fn open_hidden<V: 'static + Render>(
     Ok(OverlayWindow { handle, hwnd })
 }
 
-/// Apply native overlay styles on the main thread, outside the App borrow.
 pub(crate) fn adopt_overlay(hwnd: Hwnd, mode: WindowMode) -> Result<()> {
     window::adopt(hwnd, mode)?;
     if capture::SCREEN_LEVEL {
@@ -542,7 +517,6 @@ fn measure_placement_with_retry(
     }
 }
 
-/// 창을 닫고 그 HWND의 미처리 배치 요청을 지운다.
 fn close_window<C: gpui::AppContext, V: 'static + Render>(
     cx: &mut C,
     handle: &WindowHandle<V>,
@@ -592,7 +566,6 @@ mod tests {
             width: 1920,
             height: 1080,
         };
-        // 여백과 간격은 높이/200 = 5px이다.
         let plan = layout_column_rect(client, &[(256., 256.), (256., 256.), (169., 169.)]).unwrap();
         assert_eq!((plan.factor, plan.gap), (1., 5.));
         assert_eq!(
@@ -604,13 +577,11 @@ mod tests {
                 height: 691,
             }
         );
-        // 한 장짜리 3·4장이 넘치면 줄 전체의 비율이 같이 줄어든다.
         let tall = layout_column_rect(client, &[(660., 660.); 3]).unwrap();
         assert!(tall.factor < 1.);
         assert_eq!(tall.rect.y, 50 + (1080 - tall.rect.height as i32) / 2);
         assert!(tall.rect.height <= 1080 - 10);
         assert_eq!(tall.rect.width, (660. * tall.factor).round() as u32);
-        // 4K 게임 창은 두 배로 그린다.
         let big = PhysicalRect {
             height: 2160,
             width: 3840,
@@ -846,7 +817,6 @@ mod tests {
         let rect1 = tree_rect_for_size(client, None, size1);
         let screen1 = tree_anchor_screen(rect1, stage1, scale100, anchor);
 
-        // 단계가 커져도 시작 노드(anchor)의 화면 좌표가 그대로 유지된다.
         let stage2 = TreeBounds {
             min_x: -2400.0,
             min_y: -6000.0,
@@ -858,7 +828,6 @@ mod tests {
         assert!((screen2.0 - screen1.0).abs() <= 1.0);
         assert!((screen2.1 - screen1.1).abs() <= 1.0);
 
-        // 배율을 바꿔도 시작 노드(anchor)의 화면 좌표가 그대로 유지된다.
         let scale200 = tree_physical_scale(client.height, 200);
         let rect_zoomed = tree_rect_for_anchor(stage1, scale200, anchor, screen1);
         let screen_zoomed = tree_anchor_screen(rect_zoomed, stage1, scale200, anchor);

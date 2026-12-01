@@ -94,7 +94,6 @@ impl OpenMenuWidget {
         let hwnd = self.window.hwnd();
         let rect = self.rect;
         if self.placed.is_some() {
-            // 원본 보조 목록은 누르고 있는 동안 커서가 바깥을 지나도 유지한다.
             let left = cursor_physical().is_some_and(|cursor| !rect.contains(cursor));
             let keep_submenu = left
                 && primary_button_down()

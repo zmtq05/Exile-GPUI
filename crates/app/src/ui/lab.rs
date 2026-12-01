@@ -1,6 +1,3 @@
-//! 미궁 배치 오버레이. 배치 그림 위에 방 마커와 이웃 방 약어, 상태 아이콘을 얹는다.
-//! 마우스를 받지만 활성화되지 않는 창이라 게임이 전경을 유지한다.
-
 use std::{rc::Rc, sync::Arc, time::Instant};
 
 use exile_core::{
@@ -19,7 +16,6 @@ use crate::overlay::{
     OverlayWindow, adopt_overlay, open_hidden_overlay, place_overlay_and_measure,
 };
 
-/// 좌상단 상태 아이콘의 한 변(물리 픽셀).
 const ICON_SIZE: u32 = 32;
 const PLACE_HOLD_MS: u128 = 250;
 const CURRENT: u32 = 0x8F45EEB8;
@@ -40,7 +36,6 @@ struct Marker {
     fill: u32,
 }
 
-/// 창을 그릴 때 필요한 값. 추적 상태가 바뀔 때마다 새로 만든다.
 pub(crate) struct Snapshot {
     image: Option<Arc<RenderImage>>,
     availability: Availability,
@@ -49,7 +44,6 @@ pub(crate) struct Snapshot {
 }
 
 impl Snapshot {
-    /// `epoch_day`는 UTC 기준 Unix epoch부터의 날 수다. 날짜가 지난 자료는 마커를 그리지 않는다.
     pub(crate) fn new(
         image: Option<Arc<RenderImage>>,
         compass: Option<&Compass>,
@@ -111,7 +105,6 @@ impl Render for LabView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.global::<Theme>();
         let dpi = window.scale_factor();
-        // 배치 그림 한 칸의 논리 픽셀.
         let scale = self.physical_width as f32 / lab::LAYOUT_WIDTH / dpi;
         let icon_color = match self.snapshot.availability {
             Availability::Missing => 0xB73737,
@@ -296,7 +289,6 @@ impl LabWindow {
         self.window.handle().window_id()
     }
 
-    /// 게임 창이나 내용이 바뀌었으면 다시 놓고 그린다. 놓을 수 없으면 `false`.
     pub(crate) fn sync(
         &mut self,
         cx: &mut AsyncApp,
@@ -350,7 +342,6 @@ impl LabWindow {
     }
 }
 
-/// 게임 클라이언트 하단 중앙. 그림이 없으면 아이콘만 둔다.
 fn lab_rect(client: PhysicalRect, has_image: bool) -> PhysicalRect {
     let (width, height) = if has_image {
         lab::layout_size(client.width)

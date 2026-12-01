@@ -5,7 +5,6 @@ use gpui::{AsyncApp, Entity, Task};
 use super::super::windows::CalibrationCapture;
 use crate::ui::calibrate::CalibrateView;
 
-/// 멈춘 화면 보정의 상태. 진행 중이면 가이드 선택 입력을 막는다.
 pub(super) struct Calibration {
     pub(super) view: Entity<CalibrateView>,
     pub(super) hwnd: Hwnd,
@@ -20,7 +19,6 @@ impl Calibration {
         self.pending.is_some() || self.context.is_some()
     }
 
-    /// 진행 중인 보정을 버리고 보기의 캡처 이미지를 비운다.
     pub(super) fn cancel(&mut self, cx: &mut AsyncApp) {
         self.pending = None;
         self.context = None;

@@ -1,4 +1,3 @@
-//! Character editing lives in the active settings window, not in an overlay.
 use super::{
     SessionModel,
     icon_set::IconSet,
@@ -155,7 +154,6 @@ impl CharacterSettings {
         enabled: bool,
         cx: &Context<Self>,
     ) -> gpui::Stateful<Div> {
-        // Gem controls are scoped by the gem row; document indices identify sets and trees.
         let id: gpui::ElementId = match &event {
             CharacterEvent::Select(n) => ("slot", usize::from(*n)).into(),
             CharacterEvent::Delete(_) => unreachable!("삭제 버튼은 길게 누르기로 별도 구성"),
@@ -596,8 +594,6 @@ impl Render for CharacterSettings {
             .flex()
             .gap(theme.px(8., scale))
             .when(self.delete_hint, |root| {
-                // Dismiss on release, so the hint cannot shift the next click's target
-                // between mouse down and mouse up.
                 root.capture_any_mouse_up(cx.listener(|this, _, _, cx| {
                     this.dismiss_delete_hint(cx);
                 }))
@@ -619,7 +615,6 @@ impl Render for CharacterSettings {
                         .bg(rule_color)
                         .debug_selector(|| "character-column-rule".into()),
                 )
-                // Match the controls column's height, not the natural height of the gem list.
                 .child(
                     div()
                         .relative()

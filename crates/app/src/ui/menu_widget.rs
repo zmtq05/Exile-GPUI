@@ -95,7 +95,6 @@ impl Render for MenuWidget {
         let theme = cx.global::<Theme>();
         let scale = window.scale_factor();
         let gap = theme.px(theme::GAP, scale);
-        // 원본 배치의 4·5·6번과 다음 빈 칸인 2번. 보조 칸 위에서 뗄 때 선택한다.
         let cells: [Option<(&str, Option<Command>)>; 9] = match self.submenu {
             None => [
                 None,

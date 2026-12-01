@@ -1,10 +1,10 @@
-//! Guide selection and clipboard request lifetimes.
-
 use std::{cell::RefCell, collections::BTreeMap, future, path::PathBuf, rc::Rc, sync::Arc};
 
 use exile_app::app::ImportOrigin;
 use exile_app::{
-    app::{SlotOverlay, panel_visibility, read_slot_clipboard},
+    app::{
+        PanelVisibility, PanelVisibilityInput, SlotOverlay, panel_visibility, read_slot_clipboard,
+    },
     omni::{CaptureKind, MenuRequest, MenuState, PasteState},
     session::Session,
     slots::{ImportTarget, ImportedPob, SlotBank},
@@ -149,16 +149,44 @@ fn guide_select_lists_occupied_slots_and_targets_the_first_vacancy() {
 #[test]
 fn slot_visibility_requires_attachment_and_foreground() {
     for (attached, foreground, slots_open, expected) in [
-        (false, false, true, [false; 6]),
-        (false, true, true, [false; 6]),
-        (true, false, true, [false; 6]),
-        (true, true, false, [true, true, true, true, false, false]),
-        (true, true, true, [true, true, false, false, true, false]),
+        (false, false, true, PanelVisibility::default()),
+        (false, true, true, PanelVisibility::default()),
+        (true, false, true, PanelVisibility::default()),
+        (
+            true,
+            true,
+            false,
+            PanelVisibility {
+                guide: true,
+                debug: true,
+                search: true,
+                calibrate: true,
+                ..Default::default()
+            },
+        ),
+        (
+            true,
+            true,
+            true,
+            PanelVisibility {
+                guide: true,
+                debug: true,
+                guide_select: true,
+                ..Default::default()
+            },
+        ),
     ] {
         assert_eq!(
-            panel_visibility(
-                attached, foreground, true, true, true, true, slots_open, false
-            ),
+            panel_visibility(PanelVisibilityInput {
+                attached,
+                foreground,
+                guide_open: true,
+                debug: true,
+                menu_open: true,
+                calibrating: true,
+                slots_open,
+                ..Default::default()
+            }),
             expected
         );
     }
@@ -213,18 +241,15 @@ fn closing_slots_cancels_job_and_reservation() {
         .unwrap();
     dispatcher.run_until_parked();
     assert_eq!(did_start.now_or_never(), Some(Ok(())));
-    // Alt+Tab changes visibility, not ownership of the pending import.
     assert!(
-        !panel_visibility(
-            true,
-            false,
-            true,
-            false,
-            false,
-            false,
-            slots.is_open(),
-            false
-        )[4]
+        !panel_visibility(PanelVisibilityInput {
+            attached: true,
+            foreground: false,
+            guide_open: true,
+            slots_open: slots.is_open(),
+            ..Default::default()
+        })
+        .guide_select
     );
     assert!(!resume.is_canceled());
     slots.close(&mut session);
@@ -245,7 +270,6 @@ fn private_or_empty_clipboard_releases_reservation() {
     let mut slots = SlotOverlay::default();
     open_slots(&mut slots);
 
-    // read_text returns None for privacy-marked or otherwise unreadable content.
     for text in [None, Some(String::new()), Some(" \r\n\t".into())] {
         let (send_result, result) = oneshot::channel();
         let background = executor.clone();
@@ -301,7 +325,6 @@ fn selection_does_not_retarget_pending_clipboard_import() {
             },
         )
         .unwrap();
-    // No task has been polled yet, so the selection changes before clipboard I/O.
     session.select_slot(2).unwrap();
     dispatcher.run_until_parked();
     let output = result.now_or_never().unwrap().unwrap();
@@ -388,7 +411,6 @@ fn selector_size_fits_its_rows_at_each_font_size() {
         cx.run_until_parked();
         let first = cx.debug_bounds("guide-slot-1").unwrap();
         let import = cx.debug_bounds("guide-import").unwrap();
-        // Bottom edge is padding (8 at font 14) plus the border.
         let ratio = f32::from(font_size) / 14.;
         let slack = f32::from(gpui::px(height as f32) - import.bottom());
         assert!((slack - (8. * ratio + 1.)).abs() <= 2., "slack {slack}");

@@ -1,15 +1,3 @@
-//! 상주 작업자 하나가 요청을 제출 순서대로 끝까지 처리한다.
-//!
-//! 게임 복사·붙여넣기는 전경 상실 시 세대와 진행 중인 요청의 취소 플래그를 함께 바꾼다.
-//! UI의 전경 알림은 늦거나 버려질 수 있으므로 게임 붙여넣기의 게시 직전과 키 누름 직전마다
-//! 대상 게임 프로세스가 실제 전경인지 확인하고, 아니면 남은 키를 보내지 않고 취소한다.
-//! 게임 붙여넣기로 이미 게시한 텍스트는 취소되어도 마지막 송신 뒤 120ms를 기다려 조건부 복원한다.
-//! 채팅 명령은 게임이 지연되면 복원한 내용을 읽을 수 있어 키를 보낸 뒤에는 복원하지 않는다.
-//! 게시 번호를 확인하지 못하면 키를 보내지 않고 대기한 뒤 복원을 건너뛴다.
-//! 텍스트 게시 전 실패는 platform이 같은 열기 구간에서 저장 내용을 되돌린 뒤 실패로 알린다.
-//! 복사는 읽기 구간에서 확인한 번호가 그대로일 때만 저장 내용을 복원한다.
-//! 개인정보 판정과 원문 일치 비교는 platform에 맡기며 로그에는 고정 작업 이름과 결과만 남긴다.
-
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},
@@ -98,7 +86,6 @@ impl PasteOutcome {
     }
 }
 
-/// 클립보드 게시 후 실패에도 대기할 수 있도록 게시 여부를 보존한다.
 #[derive(Debug, PartialEq, Eq)]
 pub struct SetTextError {
     pub error: String,
@@ -278,10 +265,7 @@ enum PasteFailure {
     ModifiersHeld,
     Cancelled,
     Failed(String),
-    /// 첫 Enter 뒤에 멈춰 채팅 입력란에 명령이 남았을 수 있다. 취소와 무관하게 알린다.
-    Stranded {
-        blocked: bool,
-    },
+    Stranded { blocked: bool },
     InputBlocked,
 }
 
@@ -332,7 +316,6 @@ impl PasteWorker {
                     }
                     continue;
                 }
-                // 등록과 전경 상실을 같은 잠금으로 직렬화하여 취소 신호 유실을 막는다.
                 let cancel = Arc::new(AtomicBool::new(false));
                 {
                     let mut state = worker_shared.lock().expect("paste state poisoned");
@@ -345,7 +328,6 @@ impl PasteWorker {
                     }
                     state.active = Some(Arc::clone(&cancel));
                 }
-                // 완료와 전경 상실의 경계도 등록과 같은 잠금에서 결정한다.
                 let finish = || {
                     let mut state = worker_shared.lock().expect("paste state poisoned");
                     state.active = None;
@@ -460,7 +442,6 @@ impl PasteWorker {
                     PasteOutcome::InputBlocked { .. } => "InputBlocked",
                 };
                 log::info!("{operation} outcome={kind}");
-                // 수신자가 닫혀도 대기 중인 요청의 처리와 복원은 계속한다.
                 let _ = done.send_blocking(outcome);
             }
         });
@@ -537,9 +518,7 @@ impl PasteWorker {
     }
 
     /// 게임 복사·붙여넣기를 취소하고, 조건부 복원과 대기 중인 문자열 쓰기가 끝날 때까지 기다린다.
-    pub fn stop(self) {
-        // Drop과 같은 종료 경로를 쓴다.
-    }
+    pub fn stop(self) {}
 }
 
 impl Drop for PasteWorker {
@@ -554,7 +533,6 @@ impl Drop for PasteWorker {
     }
 }
 
-/// 취소 확인, 수정키 대기, 클립보드 저장, 전경 확인, 게시까지 하고 저장본·게시 번호·대상을 돌려준다.
 fn publish<B: PasteBackend>(
     backend: &mut B,
     text: &str,
@@ -575,7 +553,6 @@ fn publish<B: PasteBackend>(
     let (saved, saved_seq) = backend
         .save_with_sequence()
         .map_err(|error| PasteFailure::Failed(error.to_string()))?;
-    // UI의 전경 알림은 늦거나 버려질 수 있으므로 클립보드를 바꾸기 직전에 실제 전경을 확인한다.
     let Some(pid) = target.filter(|&pid| !cancelled() && backend.game_foreground(pid)) else {
         return Err(PasteFailure::Cancelled);
     };
@@ -621,8 +598,6 @@ fn perform(
     }
 }
 
-/// 채팅 명령은 키를 하나라도 보냈으면 복원하지 않는다. 게임이 지연되면 Ctrl+V가 복원된 내용을 읽어
-/// 공개 채팅으로 보낼 수 있다. 첫 Enter 뒤에 멈추면 입력란에 명령이 남으므로 `Stranded`로 알린다.
 fn perform_chat(
     backend: &mut impl PasteBackend,
     text: &str,
@@ -642,7 +617,6 @@ fn perform_chat(
             blocked: sent == SendRun::Blocked,
         }),
         ChatRun::Untouched => {
-            // 키를 보내지 않았으므로 붙여넣기가 클립보드를 읽을 일이 없어 바로 복원한다.
             let restored = backend.restore_if_unchanged(&saved, text, seq);
             if sent == SendRun::Blocked {
                 return Err(PasteFailure::InputBlocked);
@@ -680,9 +654,7 @@ fn perform_copy(
         return Ok(None);
     }
 
-    // C가 송신되었으면 취소되어도 게임이 남긴 클립보드는 조건부로 복원한다.
     let mut deadline = backend.now() + Duration::from_millis(u64::from(wait_ms));
-    // 송신 당시 이미 완료된 복사는 대기 설정이 0이어도 즉시 관측할 수 있다.
     let mut seq = backend.sequence();
     while seq == 0 || seq == seq0 {
         let now = backend.now();
@@ -695,7 +667,6 @@ fn perform_copy(
         }
         backend.sleep_ms(remaining.as_millis().clamp(1, 5) as u32);
         seq = backend.sequence();
-        // 수면 중 기한을 넘긴 경우, 새 번호가 보여도 게임 응답으로 취급하지 않는다.
         if backend.now() >= deadline {
             return Ok(None);
         }

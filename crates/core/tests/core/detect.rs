@@ -35,7 +35,6 @@ fn exact_match_found_at_offset() {
     );
 }
 
-// 앞선 후보가 첫 픽셀은 같고 뒤 픽셀이나 뒤 줄만 다르면 건너뛰고 진짜 위치를 찾는다.
 #[test]
 fn near_miss_before_genuine_match_is_skipped() {
     let template = pattern();

@@ -1,10 +1,5 @@
 // 원본: zed-industries/zed b54cc1d crates/gpui/examples/input.rs, Apache-2.0,
 // Copyright 2022 - 2025 Zed Industries, Inc. 이 저장소에서 고쳐 썼다(THIRD_PARTY_NOTICES.md).
-//! 한 줄 글자 입력 칸. 고정 GPUI의 `EntityInputHandler`(`src/input.rs`)와 `examples/input.rs`를 따른다.
-//!
-//! 글자 키는 `WM_CHAR`·IME 입력 처리기에 맡기고, 키 누름을 글자로 이어 붙이지 않는다.
-//! 키 누름은 편집 키(지우기·이동·선택·클립보드·`Enter`)만 다루며, IME 조합 중에는 그 키도 IME에 맡긴다.
-//! 내용과 선택은 UTF-8 바이트 위치로 두고, 입력 처리기 경계에서만 UTF-16 위치로 바꾼다.
 
 use std::{borrow::Cow, ops::Range};
 
@@ -21,7 +16,6 @@ use super::theme;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TextInputEvent {
-    /// 조합 중이 아닐 때 `Enter`를 눌렀다.
     Submit,
 }
 
@@ -67,12 +61,10 @@ impl TextInput {
         &self.content
     }
 
-    /// IME가 아직 확정하지 않은 글자가 있는지.
     pub fn is_composing(&self) -> bool {
         self.marked_range.is_some()
     }
 
-    /// 내용을 바꾸고 커서를 끝에 둔다. 조합 중인 글자는 버린다.
     pub fn set_text(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
         self.content = text.into();
         self.content.retain(|ch| !ch.is_control());
@@ -84,7 +76,6 @@ impl TextInput {
         cx.notify();
     }
 
-    /// 선택 범위(UTF-8 바이트 위치).
     pub fn selection(&self) -> Range<usize> {
         self.selected_range.clone()
     }
@@ -118,7 +109,6 @@ impl TextInput {
         cx.notify();
     }
 
-    /// 글자(char) 경계. 한글 음절은 한 글자다. 결합 문자열(grapheme)은 나누지 않고 그대로 둔다.
     fn previous_boundary(&self, offset: usize) -> usize {
         self.content[..offset]
             .char_indices()
@@ -140,7 +130,6 @@ impl TextInput {
         self.replace_text_in_range(None, "", window, cx);
     }
 
-    /// 편집 키만 처리한다. 글자 키는 그대로 흘려보내 `WM_CHAR`·IME가 입력 처리기로 넣게 한다.
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let keystroke = &event.keystroke;
         let modifiers = keystroke.modifiers;
@@ -262,8 +251,6 @@ impl TextInput {
     }
 }
 
-/// `text` 안의 UTF-16 위치를 UTF-8 바이트 위치로. 글자 중간(서로게이트 쌍 사이)은 그 글자 끝으로,
-/// 끝을 넘으면 끝으로 맞춘다.
 fn utf8_offset(text: &str, utf16: usize) -> usize {
     let mut units = 0;
     for (index, ch) in text.char_indices() {
@@ -275,7 +262,6 @@ fn utf8_offset(text: &str, utf16: usize) -> usize {
     text.len()
 }
 
-/// 한 줄 칸이므로 줄바꿈·탭 같은 제어 문자는 넣지 않는다.
 fn single_line(text: &str) -> Cow<'_, str> {
     if text.chars().any(char::is_control) {
         Cow::Owned(text.chars().filter(|ch| !ch.is_control()).collect())
@@ -321,7 +307,6 @@ impl EntityInputHandler for TextInput {
         }
     }
 
-    /// 확정. 범위가 없으면 조합 중인 글자, 그것도 없으면 선택을 바꾼다. 빈 문자열이면 조합 취소다.
     fn replace_text_in_range(
         &mut self,
         range_utf16: Option<Range<usize>>,
@@ -350,7 +335,6 @@ impl EntityInputHandler for TextInput {
         cx.notify();
     }
 
-    /// 조합. 새 선택 범위는 `new_text` 안의 UTF-16 위치다.
     fn replace_and_mark_text_in_range(
         &mut self,
         range_utf16: Option<Range<usize>>,
@@ -396,7 +380,6 @@ impl EntityInputHandler for TextInput {
         let layout = self.last_layout.as_ref()?;
         let range = self.range_from_utf16(&range_utf16);
         let (left, right) = (bounds.left(), bounds.right());
-        // 조합 범위가 스크롤 영역 밖에 있어도 후보창 기준점은 입력 칸 안에 둔다.
         let x = |index| (left + layout.x_for_index(index) - self.scroll_x).clamp(left, right);
         Some(Bounds::from_corners(
             point(x(range.start), bounds.top()),
@@ -626,7 +609,6 @@ impl Element for TextElement {
         let Some(line) = prepaint.line.take() else {
             return;
         };
-        // 스크롤된 글자와 선택 영역이 입력 칸 안쪽 여백을 덮지 않게 한다.
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
             if let Some(selection) = prepaint.selection.take() {
                 window.paint_quad(selection);

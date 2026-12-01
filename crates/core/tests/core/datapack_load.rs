@@ -257,7 +257,6 @@ fn longest_base_in_prefers_longer() {
         Some(&pack.items.bases["leather_ring"])
     );
     assert_eq!(pack.longest_base_in("견본", &ring), None);
-    // 다른 종류의 베이스는 후보가 아니다.
     assert_eq!(pack.longest_base_in("강인한 가죽", &ring), None);
     assert_eq!(
         pack.longest_base_in("강인한 가죽", &"Gloves".into()),
@@ -356,7 +355,6 @@ fn orbits_length_checked() {
 fn hideout_rule() {
     assert!(is_hideout(&AreaId("HideoutVilla".into())));
     assert!(!is_hideout(&AreaId("1_1_town".into())));
-    // PoE2 지역 Id: 은신처는 접두사나 접미사 어디에 있어도 맞고, 캠페인 마을은 아니다.
     assert!(is_hideout(&AreaId("PersonalHideout".into())));
     assert!(is_hideout(&AreaId("MapHideoutFelled_Claimable".into())));
     assert!(!is_hideout(&AreaId("G1_town".into())));
@@ -409,7 +407,6 @@ fn poe2_pack_needs_no_rewards_guide_or_vendor() {
     let pack = DataPack::load(t.path(), Game::Poe2).unwrap();
     assert_eq!(pack.meta.game, Game::Poe2);
     assert!(pack.quest_rewards.offers.is_empty());
-    // 상인 폴더가 남아 있어도 PoE2에서는 읽지 않는다.
     assert!(t.path().join("vendor").is_dir());
     assert!(pack.vendor.is_none());
 }

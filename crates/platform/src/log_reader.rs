@@ -244,7 +244,6 @@ fn run(
             observed_since = Instant::now();
             activity_seen = false;
         }
-        // 같은 파일의 이전 관찰은 복구 때 버리되, 이번 읽기와 교체는 활동으로 본다.
         let previous = observed.replace((id, len));
         activity_seen |= read_bytes
             || previous.is_none_or(|(previous_id, previous_len)| {

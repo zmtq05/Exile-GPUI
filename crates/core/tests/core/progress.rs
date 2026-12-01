@@ -14,7 +14,6 @@ fn fixture() -> (Guide, BTreeMap<AreaId, AreaEntry>) {
     (guide, pack.names.areas)
 }
 
-/// `(지역, 단계 Id들)` 페이지 목록으로 가이드를 만든다. 같은 지역이 이어져도 페이지는 나뉜다.
 fn route_fixture(pages: &[(&str, &[&str])]) -> (Guide, BTreeMap<AreaId, AreaEntry>) {
     let (mut guide, areas) = fixture();
     let prototype = guide.files[0].sections[0].pages[0].steps[0].clone();
@@ -176,7 +175,6 @@ fn area_beyond_lookahead_changes_nothing() {
 fn lookahead_boundary_and_zero() {
     let (guide, areas) = fixture();
     let view = visible_steps(&guide, &Conditions::default(), None);
-    // 1_1_3은 s1 뒤 세 번째 페이지다.
     let mut p = at("s1");
     assert_eq!(p.on_area(&"1_1_3".into(), 0, &view, &areas, 3), moved());
     assert_eq!(p.max, pos("s8"));
@@ -390,7 +388,6 @@ fn route_next_page_is_searched_from_display_ahead_of_max() {
         ("1_1_3", &["Z"]),
     ]);
     let view = visible_steps(&guide, &Conditions::default(), None);
-    // Positions saved independently (e.g. relocated per act) can leave display ahead of max.
     let mut p = at("R1");
     p.display = pos("T6");
     assert_eq!(p.on_area(&"1_2_town".into(), 0, &view, &areas, 3), moved());
@@ -443,7 +440,6 @@ fn route_backward_town_visit_does_not_jump_to_later_revisit() {
 
 #[test]
 fn detour_area_inside_a_page_does_not_change_the_page() {
-    // 페이지 안의 우회 지역(참조로 가리킨 지역)은 앞쪽 페이지 지역과 같아도 건너뛰지 않는다.
     let (mut guide, areas) = route_fixture(&[
         ("1_1_1", &["A", "A-detour"]),
         ("1_1_2", &["B"]),
@@ -468,7 +464,6 @@ fn detour_area_inside_a_page_does_not_change_the_page() {
     );
     assert_eq!((p.max, p.display), (pos("B"), pos("B")));
 
-    // 참조가 없으면 같은 진입은 앞보기로 C까지 따라잡는다.
     let (guide, areas) = route_fixture(&[
         ("1_1_1", &["A", "A-detour"]),
         ("1_1_2", &["B"]),
@@ -482,7 +477,6 @@ fn detour_area_inside_a_page_does_not_change_the_page() {
 
 #[test]
 fn page_area_next_page_wins_over_a_detour_reference() {
-    // 바로 다음 페이지의 지역이면 현재 페이지가 참조해도 넘어간다.
     let (mut guide, areas) = route_fixture(&[("1_1_1", &["A"]), ("1_1_2", &["B"])]);
     refs_area(&mut guide, "A", "1_1_2");
     let view = visible_steps(&guide, &Conditions::default(), None);
@@ -523,7 +517,6 @@ fn pages_hidden_by_conditions_are_skipped() {
         let view = visible_steps(&guide, &conditions, None);
         let mut p = Progress::start(&view);
         let change = p.on_area(&"1_1_town".into(), 0, &view, &areas, 3);
-        // 숨은 페이지가 사라지면 마을이 바로 다음 페이지가 된다.
         assert_eq!(change.max_changed, moves);
         assert_eq!(p.max, if moves { pos("T") } else { pos("A") });
     }
@@ -531,7 +524,6 @@ fn pages_hidden_by_conditions_are_skipped() {
 
 #[test]
 fn town_after_same_area_continuation_pages_is_still_the_next_page() {
-    // 막 경계처럼 같은 지역 페이지가 이어진 뒤의 마을은 바로 다음 페이지로 본다.
     let (guide, areas) = route_fixture(&[
         ("1_1_2", &["A"]),
         ("1_1_2", &["A-next-act"]),
@@ -542,7 +534,6 @@ fn town_after_same_area_continuation_pages_is_still_the_next_page() {
     assert_eq!(p.on_area(&"1_1_town".into(), 0, &view, &areas, 3), moved());
     assert_eq!((p.max, p.display), (pos("T"), pos("T")));
 
-    // 사이에 다른 지역 페이지가 끼면 마을은 넘어가지 않는다.
     let (guide, areas) =
         route_fixture(&[("1_1_2", &["A"]), ("1_1_3", &["B"]), ("1_1_town", &["T"])]);
     let view = visible_steps(&guide, &Conditions::default(), None);
@@ -556,7 +547,6 @@ fn town_after_same_area_continuation_pages_is_still_the_next_page() {
 
 #[test]
 fn lookahead_does_not_count_pages_continuing_the_current_area() {
-    // 막 경계처럼 같은 지역 페이지가 이어져도 앞보기 1로 다음 지역에 도달한다.
     let (guide, areas) = route_fixture(&[
         ("1_1_1", &["A"]),
         ("1_1_1", &["A-next-act"]),

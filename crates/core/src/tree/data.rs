@@ -196,7 +196,6 @@ fn present<'de, D: Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
     IgnoredAny::deserialize(d).map(|_| true)
 }
 
-// 원본의 노드 키와 연결 번호는 문자열이다. 이스케이프가 없으면 입력을 빌린다.
 #[derive(Deserialize)]
 #[serde(transparent)]
 struct JsonText<'a>(#[serde(borrow)] Cow<'a, str>);

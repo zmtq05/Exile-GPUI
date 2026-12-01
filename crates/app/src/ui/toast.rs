@@ -1,4 +1,3 @@
-//! Two notice stacks. Only the foreground coordinator owns native windows and their visibility.
 use std::{
     cell::Cell,
     rc::Rc,
@@ -35,7 +34,6 @@ struct Entry {
     open_failures: u8,
 }
 
-/// Capture on publication, not when the game regains focus or the queue is drained.
 pub struct PublishedNotice {
     notice: UiNotice,
     anchor: Option<PhysicalPoint>,
@@ -106,13 +104,11 @@ impl NoticeQueue {
             .iter()
             .position(|item| item.id == id && item.notice.actions.contains(&action))?;
         self.items.remove(index);
-        // Until the file operation reports back, a recheck must not bring the choice back.
         self.awaiting_copy_result.push(action.act());
         Some(action)
     }
 
     pub fn publish(&mut self, pending: PublishedNotice) -> NoticeId {
-        // Only the key and level: notice text may contain user file diagnostics.
         log::warn!(
             "알림 key={} level={:?}",
             pending.notice.key,
@@ -121,9 +117,6 @@ impl NoticeQueue {
         self.push(pending.notice, pending.anchor)
     }
 
-    /// Apply the guide-copy files' current notices. Choices follow the current stale
-    /// set; a plain file diagnostic is shown once per appearance, not on every recheck.
-    /// `completed` is the action whose file operation just finished.
     pub fn reconcile_copies(
         &mut self,
         current: Vec<PublishedNotice>,
@@ -173,7 +166,6 @@ impl NoticeQueue {
             .map(|entry| entry.id)
     }
 
-    /// Input sizes are the measured panel bounds, including border and padding.
     pub fn layout(
         &self,
         client: PhysicalRect,
@@ -213,7 +205,6 @@ impl NoticeQueue {
             previous_top = Some(rect.y);
             placed.push((entry.id, rect));
         }
-        // If the stack crosses the top edge, make room downwards, newest first.
         let bottom = client.y + client.height as i32;
         let mut next_top = client.y;
         for (_, rect) in placed.iter_mut().rev() {
@@ -255,7 +246,6 @@ impl NoticeQueue {
     }
 }
 
-/// Identifies the exact choice box and action the user clicked.
 #[derive(Clone, Copy)]
 pub struct ChoiceClick {
     id: NoticeId,
@@ -284,7 +274,6 @@ impl NoticeWindows {
         self.publish(PublishedNotice::capture(notice));
     }
 
-    /// Only a choice that is actually on screen can be answered.
     pub(crate) fn choose(&mut self, click: ChoiceClick) -> Option<NoticeAction> {
         if !self
             .windows
@@ -358,7 +347,6 @@ impl NoticeWindows {
             match NoticeWindow::open(cx, entry, client, width, scale, on_choice) {
                 Ok(overlay) => self.windows.push(overlay),
                 Err(error) => {
-                    // Keep the notice for the next sync; choices have no other way back.
                     entry.open_failures = entry.open_failures.saturating_add(1);
                     if entry.open_failures == 1 {
                         log::error!("알림 창을 열지 못했습니다: {error}");
@@ -417,13 +405,10 @@ impl NoticeWindows {
                 window::flush_deferred();
             }
         }
-        // Native setup may take several frames' worth of time: recheck before
-        // showing and starting the clocks, not just when entering the batch.
         if game::foreground_pid() != Some(pid) {
             self.hide();
             return;
         }
-        // Layout order brings the latest cursor notice, then the choices, to the top.
         for &(id, _) in &self.placements {
             if let Some(overlay) = self.windows.iter_mut().find(|overlay| overlay.id == id)
                 && overlay.placed.is_some()
@@ -525,7 +510,6 @@ pub struct NoticeView {
 }
 
 impl NoticeView {
-    /// Cursor notices are single paragraphs: line breaks become spaces.
     pub fn new(
         id: NoticeId,
         notice: &UiNotice,
@@ -593,7 +577,6 @@ impl Render for NoticeView {
             panel = panel.child(self.text.clone());
         }
         let measured = Rc::clone(&self.measured);
-        // Measure the intrinsic child, not the temporary native viewport (initially hidden or 1×1).
         div()
             .w(width)
             .flex()

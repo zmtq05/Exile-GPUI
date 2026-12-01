@@ -1,9 +1,3 @@
-//! 지역 배치 그림(원본 Act-Decoder)을 Exile-UI의 `layouts` 브랜치에서 받아 `<build>/layouts/`에 캐시한다.
-//!
-//! 브랜치에는 `version.json`, `file-list.json`, `zones/<그림>.jpg`가 있다(PoE2는 `layouts_2` 브랜치와
-//! `version 2.json`, `file-list 2.json`, `zones 2/`). 캐시에는 이름을 정규화해
-//! `version.json`, `file-list.json`, `zones/`로 둔다. 버전이 같으면 이미 받은 그림은 다시 받지 않는다.
-
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -51,7 +45,6 @@ fn source(game: Game) -> Source {
     }
 }
 
-/// 게임별 빌드 폴더 안의 캐시 위치.
 pub fn cache_dir(build_dir: &Path) -> PathBuf {
     build_dir.join(exile_core::layouts::DIR)
 }
@@ -116,7 +109,6 @@ fn parse_version(bytes: &[u8]) -> anyhow::Result<u64> {
         .version)
 }
 
-/// 원본 `file-list`의 파일 이름. 앱이 읽는 이름 규칙이나 설명 그림이 아니면 거부한다.
 pub(crate) fn read_list(bytes: &[u8]) -> anyhow::Result<Vec<String>> {
     let list: std::collections::BTreeMap<String, serde_json::Value> =
         serde_json::from_slice(bytes).context("file-list를 읽을 수 없습니다")?;
@@ -130,13 +122,10 @@ pub(crate) fn read_list(bytes: &[u8]) -> anyhow::Result<Vec<String>> {
     Ok(list.into_keys().collect())
 }
 
-/// 실제로 JPEG로 디코딩되는지 확인한다. 잘린 본문이나 HTML 오류 응답을 걸러낸다.
 fn decodes_as_jpeg(bytes: &[u8]) -> bool {
     image::load_from_memory_with_format(bytes, image::ImageFormat::Jpeg).is_ok()
 }
 
-/// 목록의 모든 그림이 디코딩되는 상태가 되게 한다. 이미 받은 파일도 디코딩해 확인하고, 없거나 깨졌으면
-/// 다시 받는다. 새로 받은 장수를 돌려준다.
 fn sync_pictures(
     agent: &ureq::Agent,
     base: &str,
@@ -205,7 +194,6 @@ fn run_with(base: &str, source: &Source, cache: &Path) -> anyhow::Result<Report>
         .ok()
         .and_then(|bytes| parse_version(&bytes).ok());
     if cached != Some(version) {
-        // 이전 버전의 그림이나 목록이 남지 않게 먼저 비운다. 목록은 내려받기가 끝나야 다시 쓴다.
         match fs::remove_dir_all(&zones) {
             Ok(()) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -242,8 +230,6 @@ fn run_with(base: &str, source: &Source, cache: &Path) -> anyhow::Result<Report>
     })
 }
 
-/// 받아 둔 캐시의 파일 목록과 그림이 모두 있는지 확인하고, 있으면 `(목록, 그림 폴더)`를 돌려준다.
-/// 목록 파일이 없으면 받지 않은 것이므로 `None`이다.
 pub(crate) fn read_cache(cache: &Path) -> anyhow::Result<Option<(Vec<String>, PathBuf)>> {
     let list = match fs::read(cache.join(LIST_FILE)) {
         Ok(bytes) => bytes,
@@ -280,7 +266,6 @@ mod tests {
         bytes
     }
 
-    /// 경로(`%20` 그대로)에서 본문으로 응답하는 로컬 서버. 요청 경로를 모은다.
     fn serve(files: BTreeMap<String, Vec<u8>>) -> (String, Arc<Mutex<Vec<String>>>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
@@ -364,7 +349,6 @@ mod tests {
         let requests = seen.lock().unwrap().len();
         let second = run_with(&base, &source, cache.path()).unwrap();
         assert_eq!(second.downloaded, 0);
-        // 버전과 목록만 다시 확인한다.
         assert_eq!(seen.lock().unwrap().len(), requests + 2);
     }
 
@@ -403,7 +387,6 @@ mod tests {
         let source = source(Game::Poe1);
         run_with(&base, &source, cache.path()).unwrap();
         let zones = cache.path().join("zones");
-        // 시작 3바이트는 JPEG지만 본문이 잘린 파일.
         fs::write(zones.join("1_1_2 x.jpg"), &jpeg()[..20]).unwrap();
         let before = seen.lock().unwrap().len();
 

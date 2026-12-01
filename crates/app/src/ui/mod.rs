@@ -1,4 +1,3 @@
-//! 공유 세션과 비활성 오버레이 뷰, 일반 설정 창. 창 수명과 표시 여부는 호출자가 관리한다.
 pub mod fonts;
 pub mod icon_set;
 pub mod icons;
@@ -44,26 +43,56 @@ pub struct SessionModel {
 }
 
 #[derive(Default)]
+pub struct InputRecordRing {
+    records: VecDeque<InputRecord>,
+}
+
+impl InputRecordRing {
+    pub const CAPACITY: usize = 500;
+
+    pub fn push(&mut self, record: InputRecord) {
+        while self.records.len() >= Self::CAPACITY {
+            self.records.pop_front();
+        }
+        self.records.push_back(record);
+    }
+
+    pub fn len(&self) -> usize {
+        self.records.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.records.is_empty()
+    }
+
+    pub fn oldest(&self) -> Option<&InputRecord> {
+        self.records.front()
+    }
+
+    pub fn newest(&self) -> Option<&InputRecord> {
+        self.records.back()
+    }
+
+    pub fn newest_first(&self) -> impl Iterator<Item = &InputRecord> {
+        self.records.iter().rev()
+    }
+}
+
+#[derive(Default)]
 pub struct DebugState {
     pub stats: Option<StatsSnapshot>,
     pub key_start_error: Option<String>,
     pub game_foreground: bool,
-    /// 오래된 것이 앞이다. 통합 계층은 `push_record`로 최대 500개를 유지한다.
-    pub records: VecDeque<InputRecord>,
+    pub records: InputRecordRing,
     pub log_paused: bool,
-    /// 감지·보정 때 마지막으로 확인한 캡처 맥락.
     pub capture_context: Option<CaptureContext>,
     pub last_detect: Option<LastDetect>,
-    /// 로그에서 마지막으로 읽은 줄의 게임 로그 시각.
     pub last_log_line: Option<LogTime>,
 }
 
 impl DebugState {
     pub fn push_record(&mut self, record: InputRecord) {
-        while self.records.len() >= 500 {
-            self.records.pop_front();
-        }
-        self.records.push_back(record);
+        self.records.push(record);
     }
 
     pub(crate) fn record_context(&mut self, context: Option<CaptureContext>) -> bool {
@@ -75,8 +104,6 @@ impl DebugState {
         }
     }
 
-    /// 감지 쪽에서 받은 맥락과 결과를 옮긴다. 결과가 있으면 `at_ms_of_day`(로컬 자정부터의
-    /// 밀리초)를 시각으로 붙인다. 바뀐 것이 있으면 참이다.
     pub fn record_detect(
         &mut self,
         context: Option<CaptureContext>,
@@ -117,7 +144,7 @@ mod tests {
             debug.push_record(record(time));
         }
         assert_eq!(debug.records.len(), 500);
-        assert_eq!(debug.records.front().unwrap().time, 3);
-        assert_eq!(debug.records.back().unwrap().time, 502);
+        assert_eq!(debug.records.oldest().unwrap().time, 3);
+        assert_eq!(debug.records.newest().unwrap().time, 502);
     }
 }

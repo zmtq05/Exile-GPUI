@@ -1,5 +1,3 @@
-//! 게임이 전경인 채 세트 선택과 젬 세공 검색을 받는 패널.
-
 use exile_core::{
     datapack::{DataPack, GemKind},
     gem_cut,

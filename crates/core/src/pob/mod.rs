@@ -66,7 +66,6 @@ pub struct PobWarning {
     pub name_spec: String,
 }
 
-/// Decode a raw export or XML, then interpret only the supported PoB fields.
 pub fn parse(raw: &str, pack: &DataPack) -> Result<Pob, PobError> {
     xml::parse_xml(&decode::decode(raw)?, pack)
 }
@@ -96,7 +95,6 @@ pub enum PobError {
     Zlib,
     #[error("{}용 PoB입니다. 현재 설정된 게임은 {}입니다", .found.label(), .expected.label())]
     GameMismatch { expected: Game, found: Game },
-    // Parser messages may contain private XML, so display only the location.
     #[error("PoB XML을 해석하지 못했습니다 (줄 {line}, 열 {column})")]
     Xml {
         line: u32,

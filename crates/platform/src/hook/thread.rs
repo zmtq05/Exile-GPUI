@@ -1,13 +1,3 @@
-//! 키보드와 마우스 훅 스레드. 키 판정은 `Dispatcher`가 맡는다.
-//!
-//! 콜백 상태는 훅 스레드의 `thread_local!`에만 있다. 콜백은 할당하거나 기다리지 않는다.
-//! `set_mode`는 다음 키부터 원자적으로 표를 바꾼다. 마우스 훅은 이 스레드에서 관리한다.
-//! 트리·휠 모드의 종료는 UI를 기다리지 않으며 막은 입력의 뗌도 막는다.
-//! 휠은 설정 간격으로만 보내고, 막힌 휠까지 포함한 마지막 휠 또는 진입 뒤 10초면 종료한다.
-//! 모드와 세대 번호를 하나의 원자 값에 저장해 빠른 재진입과 이전 세션의 종료를 구별한다.
-//! 휠 진입 세대도 같은 값에 남겨 중간 모드를 관측하지 못해도 이전 omni 판정을 취소한다.
-//! 게임이 이미 배경일 때의 마우스 입력과 다른 창 사이의 전경 알림은 전달하며, 실제 게임 전경 손실만 종료한다.
-
 use std::collections::VecDeque;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
@@ -75,7 +65,6 @@ pub struct StatsSnapshot {
     pub wheel_active: bool,
 }
 
-/// 설치 결과를 통계에 남긴다. 실패는 오류 코드, 성공은 0(오류 없음)으로 현재 상태를 나타낸다.
 pub(super) fn record_key_install(stats: &HookStats, error: Option<u32>) {
     stats
         .last_install_error
@@ -504,7 +493,6 @@ struct HookCleanup;
 
 impl Drop for HookCleanup {
     fn drop(&mut self) {
-        // 재설치로 바뀐 핸들까지 회수한다. 정리 뒤 송신자도 닫힌다.
         if let Some(mut s) = STATE.with(|s| s.borrow_mut().take()) {
             // SAFETY: 모두 우리가 만든 핸들이고 한 번만 해제한다.
             unsafe {
@@ -550,7 +538,6 @@ fn replay_key_taps() {
             }
         });
         let Some(index) = index else { break };
-        // PeekMessageW가 반환해 콜백이 끝났으며, SendInput 전에 훅 상태 대여도 풀었다.
         crate::send::replay_key_tap(index);
     }
 }

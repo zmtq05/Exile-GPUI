@@ -1,6 +1,3 @@
-//! exile-leveling 경로를 유지관리자가 diff로 검토하는 TOML로 변환한다.
-//! `guide/`는 읽지도 쓰지도 않는다. 필드 순서와 이스케이프는 여기서 고정한다.
-
 use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::path::Path;
@@ -59,8 +56,6 @@ fn normalized(s: &str) -> String {
     s.nfc().collect()
 }
 
-// Struct field declaration order is canonical even when another workspace crate
-// enables serde_json/preserve_order. Never construct this payload through Value.
 #[derive(Serialize)]
 struct CanonicalStep {
     refs: BTreeMap<String, String>,
@@ -86,12 +81,12 @@ pub fn step_id_hash(
     step_id_hash_from_lines(text, sub.iter().map(String::as_str), refs, when)
 }
 
-fn step_id_hash_from_lines<'a>(
+fn canonical_step<'a>(
     text: &str,
     sub: impl Iterator<Item = &'a str>,
     refs: &BTreeMap<String, String>,
     when: &When,
-) -> String {
+) -> CanonicalStep {
     let refs: BTreeMap<_, _> = refs
         .iter()
         .map(|(k, v)| (normalized(k), normalized(v)))
@@ -102,7 +97,7 @@ fn step_id_hash_from_lines<'a>(
             .filter(|b| set.contains(b))
             .collect::<Vec<_>>()
     });
-    let canonical = CanonicalStep {
+    CanonicalStep {
         refs,
         sub: sub.map(|s| normalized(s.trim())).collect(),
         text: normalized(text.trim()),
@@ -111,7 +106,16 @@ fn step_id_hash_from_lines<'a>(
             league_start: when.league_start,
             library: when.library,
         },
-    };
+    }
+}
+
+fn step_id_hash_from_lines<'a>(
+    text: &str,
+    sub: impl Iterator<Item = &'a str>,
+    refs: &BTreeMap<String, String>,
+    when: &When,
+) -> String {
+    let canonical = canonical_step(text, sub, refs, when);
     let digest = Sha256::digest(serde_json::to_vec(&canonical).expect("JSON values serialize"));
     format!("{:02x}{:02x}{:02x}", digest[0], digest[1], digest[2])
 }
@@ -198,7 +202,6 @@ impl RenderedLine {
         }
     }
 
-    // Generated tokens affect display only; escaped literals stay in the ID.
     fn push_icon(&mut self, token: &str) {
         self.decorated
             .get_or_insert_with(|| self.plain.clone())
@@ -360,8 +363,6 @@ fn render_line(
                 format!("Crafting: {}", literal(&recipes.join(", ")))
             }
             "dir" => {
-                // 방향은 원문 문장 안의 그 자리에 둔다("Try go ←, if it's blocked go ↗").
-                // 단계 아이콘으로 옮기면 어느 말에 붙은 방향인지 잃는다.
                 const ARROWS: [&str; 8] = ["↑", "↗", "→", "↘", "↓", "↙", "←", "↖"];
                 let index = part
                     .get("dirIndex")
@@ -588,7 +589,6 @@ fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> anyhow::Result<T> {
         .with_context(|| format!("{}을 해석할 수 없습니다", path.display()))
 }
 
-/// 1~10막을 변환한 뒤 converted/에 덮어쓴다. 입력 오류 때 일부만 갱신하지 않는다.
 pub fn run(
     build_dir: &Path,
     repo: &Path,
@@ -634,4 +634,34 @@ pub fn run(
     }
     println!("경고: {warning_count}개\n출력: {}", out_dir.display());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn canonical_step_serializes_fields_in_hash_order() {
+        let refs = BTreeMap::from([("area".into(), "area:1_1_town".into())]);
+        let when = When {
+            bandit: Some(vec![Bandit::Alira, Bandit::None]),
+            league_start: Some(true),
+            ..When::default()
+        };
+        let sub = ["Talk to {npc}".to_owned()];
+        let canonical = canonical_step(
+            "{area} ➞ Waypoint",
+            sub.iter().map(String::as_str),
+            &refs,
+            &when,
+        );
+        assert_eq!(
+            serde_json::to_string(&canonical).unwrap(),
+            r#"{"refs":{"area":"area:1_1_town"},"sub":["Talk to {npc}"],"text":"{area} ➞ Waypoint","when":{"bandit":["none","alira"],"league_start":true,"library":null}}"#
+        );
+        assert_eq!(
+            step_id_hash("{area} ➞ Waypoint", &sub, &refs, &when),
+            "487bbd"
+        );
+    }
 }

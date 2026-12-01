@@ -6,11 +6,9 @@ use exile_core::input::OmniProfile;
 
 use crate::PhysicalRect;
 
-/// UI와 훅 스레드 사이에서 독립적으로 바꿀 수 있는 입력 설정.
 pub(super) struct Controls {
     pub(super) mode: AtomicU64,
     pub(super) omni_profile: AtomicU8,
-    // Separate publications: moving the mouse hit box never races a digit.
     pub(super) digits: AtomicU64,
     pub(super) popup: RwLock<Option<(PhysicalRect, bool)>>,
     pub(super) item_menu: MenuWatch,
@@ -36,7 +34,6 @@ impl Controls {
     }
 }
 
-/// 앱이 준비 요청과 관찰을 쓰고, 훅 스레드가 그 요청 ID의 설치 결과를 게시한다.
 #[derive(Default)]
 pub(super) struct MenuWatch {
     pub(super) requested: AtomicU64,
@@ -87,7 +84,6 @@ impl MenuWatch {
     }
 
     pub(super) fn outside(&self, point: PhysicalPoint) -> Option<u64> {
-        // 사각형은 ID가 꺼져 있을 때만 쓴다. 서로 다른 창의 값을 섞지 않는다.
         let id = self.id();
         if id == 0 {
             return None;

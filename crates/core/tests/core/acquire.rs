@@ -132,7 +132,6 @@ struct Expected {
     availability: String,
 }
 
-// Catches incorrect class/source selection without deriving an oracle from plan().
 #[test]
 fn fixed_first_set_matches_human_expected() {
     let pack = pack();
@@ -848,9 +847,6 @@ fn present_guide_anchor_and_excluded_gems_need_no_diagnostics() {
     );
 }
 
-// An offerless quest's purchase lines are shown on the guide step whose `quest`
-// equals it. These tests use only existing public APIs, so they fail on
-// behaviour (no line on the step, anchor diagnostic) rather than on a missing field.
 mod quest_anchor {
     use std::path::Path;
 
@@ -876,7 +872,6 @@ mod quest_anchor {
         load_guide(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../guide"))
     }
 
-    /// Two fixture acts with every quest anchor removed, so each test sets its own.
     fn fixture_guide() -> Guide {
         let mut guide = load_guide(
             &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/guide/valid"),
@@ -934,7 +929,6 @@ mod quest_anchor {
             .collect()
     }
 
-    /// Steps that show at least one acquisition line, in guide order, with their gem ids.
     fn attached(view: &[VisibleStep<'_>]) -> Vec<(String, Vec<String>)> {
         view.iter()
             .filter_map(|visible| {
@@ -1024,7 +1018,6 @@ mod quest_anchor {
         vendor(&mut pack, "B", "q-none", 2);
         let mut guide = fixture_guide();
         set_quest(&mut guide, "a1-003", "q-none");
-        // Optional, no reward offers, same quest: a purchase line must not touch it.
         set_quest(&mut guide, "a1-004", "q-none");
         let build = acquire::plan(&slot, &pob, &pack);
         let empty = BuildPlan::default();
@@ -1072,7 +1065,6 @@ mod quest_anchor {
         quest(&mut pack, "offer-id", "q-offer", 1, &["A"]);
         vendor(&mut pack, "B", "q-none", 2);
         let mut guide = fixture_guide();
-        // Some other quest step exists; it must not absorb q-none's line.
         set_quest(&mut guide, "a1-002", "unrelated-quest");
         let build = acquire::plan(&slot, &pob, &pack);
         assert_eq!(
@@ -1133,7 +1125,6 @@ mod quest_anchor {
         let (slot, pob, mut pack) = setup(&["A"]);
         vendor(&mut pack, "A", "q-none", 2);
         let mut guide = fixture_guide();
-        // a1-005 only shows when league_start is false; a1-006 always shows.
         set_quest(&mut guide, "a1-005", "q-none");
         set_quest(&mut guide, "a1-006", "q-none");
         let build = acquire::plan(&slot, &pob, &pack);

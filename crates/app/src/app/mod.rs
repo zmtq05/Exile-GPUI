@@ -1,5 +1,3 @@
-//! 실제 앱의 시작, 게임 연결과 종료를 조정한다.
-
 mod coordinator;
 mod item_menu;
 mod lab_import;
@@ -13,7 +11,7 @@ mod windows;
 mod tests;
 
 pub use slots::{ImportOrigin, SlotImportError, SlotOverlay, read_slot_clipboard};
-pub use windows::panel_visibility;
+pub use windows::{PanelVisibility, PanelVisibilityInput, panel_visibility};
 
 use std::{
     cell::Cell,
@@ -92,8 +90,6 @@ fn load_slots(home: &Path) -> Result<BTreeMap<u8, Loaded<SlotState>>> {
     Ok(loaded)
 }
 
-/// Startup restoration of the stored slot files. Each saved raw export is parsed
-/// locally into its plan; restoration has no HTTP client and never fetches.
 fn restore_slot_bank(
     home: &Path,
     active_slot: u8,
@@ -135,8 +131,6 @@ fn enqueue_slots(
     tracker: &mut SaveTracker,
     final_save: bool,
 ) {
-    // Remove first: an old in-flight write can finish, but never after deletion
-    // or the latest recreated slot's snapshot.
     for removal in session.take_slot_removals() {
         let path = slot_path(home, removal.slot).expect("valid slot");
         let generation = queue.remove(path.clone());
@@ -291,7 +285,6 @@ fn old_pack_format_notice(pack: &DataPack) -> Option<UiNotice> {
     })
 }
 
-/// Only `saved` is restored and written to app.json. Visibility starts afresh.
 struct RuntimeAppState {
     game: Game,
     saved: Loaded<AppState>,
@@ -335,7 +328,6 @@ impl GuideFadeWatch {
             }
         };
 
-        // 숨겨진 가이드도 그리기와 별개로 실제 페이지가 바뀌었는지 판정한다.
         let previous = self.page.as_ref();
         let generation = session.guide_page_generation();
         let page_changed = if previous.is_some_and(|(old, _, _)| *old == generation) {
@@ -359,7 +351,6 @@ impl GuideFadeWatch {
 }
 
 impl RuntimeAppState {
-    /// Consume guide and debug toggles here; only current action events may reach other commands.
     fn next_menu_input(
         &mut self,
         mut next: impl FnMut() -> Option<MenuInput>,
@@ -408,8 +399,6 @@ impl RuntimeAppState {
         None
     }
 
-    /// Tray menu and the `toggle_debug` hotkey both land here: the panel and the hook's
-    /// recording switch change together. Returns whether the panel is now open.
     fn toggle_debug(&mut self, hook: Option<&dyn DebugRecording>) -> bool {
         self.debug_open = !self.debug_open;
         if let Some(hook) = hook {
@@ -521,7 +510,6 @@ enum OmniCommand {
     },
 }
 
-/// 누름을 처리할 때만 참. 실제 복사·캡처 제출은 이 경로가 낸 명령으로만 한다.
 fn route_omni_press(
     menu: &mut MenuState,
     input: OmniInput,
@@ -583,10 +571,10 @@ fn take_menu_input(
     hooks: Option<&async_channel::Receiver<HookEvent>>,
     due: impl FnOnce() -> bool,
 ) -> Option<MenuInput> {
-    ready.take().or_else(|| menu.try_recv().ok()).or_else(|| {
-        // 메뉴까지 릴레이되지 않은 물리 뗌도 타이머보다 먼저 처리한다.
-        (hook_inbox_drained(hooks) && due()).then_some(MenuInput::OmniDeadline)
-    })
+    ready
+        .take()
+        .or_else(|| menu.try_recv().ok())
+        .or_else(|| (hook_inbox_drained(hooks) && due()).then_some(MenuInput::OmniDeadline))
 }
 
 fn saved_at(time: SystemTime) -> String {
@@ -604,11 +592,8 @@ struct Startup {
 
 enum MenuInput {
     CoastEntered,
-    /// 로그에서 읽은 사건. 조정자가 받은 순서대로 `Session`에 적용한다.
     Log(LogEvent),
-    /// 로그 시작부에서 읽은 패치 버전.
     StartPatch(Option<String>),
-    /// 가이드 파일을 다시 읽은 결과. 조정자가 `watch::apply_guide_reload`로 적용한다.
     GuideReload(Result<(Guide, Vec<Diagnostic>), Vec<Diagnostic>>),
     GuideHeight(u32),
     GuideHintLoaded {
@@ -688,19 +673,16 @@ enum MenuInput {
         notices: Vec<PublishedNotice>,
         completed: Option<NoticeAction>,
     },
-    /// 그 번호로 연 설정 창의 닫기(`✕`, 창의 자체 단축키, 창 닫기).
     SettingsClose(u64),
     RestartStarted,
 }
 
-/// 시작 오류는 진입점에서 메시지 상자로 표시한다.
 pub fn run() -> Result<()> {
     let restart_request = restart::take_from_env();
     let wait = restart_request
         .as_ref()
         .map(|request| wait_process_exit(request.pid, Duration::from_secs(15)));
     if let Some(Err(error)) = &wait {
-        // 기존 프로세스가 사용하는 로그 파일은 열지 않는다.
         eprintln!("재시작 전 프로세스 대기 실패: {error}");
     }
     let Some(_instance) = restart::may_check_single_instance(wait.as_ref())

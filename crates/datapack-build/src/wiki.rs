@@ -1,4 +1,3 @@
-// Wiki Cargo collection and pure mapping. HTTP/clock injection stays module-private.
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
@@ -609,7 +608,6 @@ fn run_with(
         if let Err(error) = staging::replace_dir(&temporary, &vendor, previous_vendor, || {
             fs::rename(&temporary_report, &report_path).context("Installing Wiki report failed")
         }) {
-            // Try restoring the report even if restoring the vendor directory failed.
             if report_backed_up {
                 fs::rename(&backup_report, &report_path).with_context(|| {
                     format!("Restoring previous Wiki report failed after {error:#}")
@@ -617,7 +615,6 @@ fn run_with(
             }
             return Err(error);
         }
-        // Both new outputs are installed. Only now discard the previous generation.
         if let Some(previous) = previous_vendor {
             fs::remove_dir_all(previous)?;
         }
@@ -748,8 +745,6 @@ mod tests {
                             drop(stream);
                             self.stage(sequence, "close");
                             sequence += 1;
-                            // Keep listening even after a failed exchange. Closing this stream
-                            // lets the client finish while the listener awaits its done signal.
                             continue;
                         }
                         Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
@@ -762,7 +757,6 @@ mod tests {
                         }
                     };
                     if client_done {
-                        // Accept once more after the signal so pending requests still count.
                         break;
                     }
                     let remaining = deadline.saturating_duration_since(Instant::now());
@@ -844,8 +838,6 @@ mod tests {
                 }
 
                 self.stage(sequence, "drain peer EOF");
-                // The response has been sent. Record what teardown did without
-                // treating a missing FIN or a late socket error as the client failure.
                 match drain_peer_eof(stream) {
                     Ok(true) => self.stage(sequence, "peer EOF confirmed"),
                     Ok(false) => {
@@ -926,7 +918,6 @@ mod tests {
                 let trace = &mut server;
                 let worker = scope.spawn(move || trace.serve(listener, responses, events, done));
                 let result = panic::catch_unwind(AssertUnwindSafe(|| client(&endpoint)));
-                // The safety deadline may have elapsed before the client returned.
                 let _ = finish.send(());
                 (result, worker.join())
             });
@@ -1024,8 +1015,6 @@ mod tests {
                         incomplete.shutdown(Shutdown::Write)?;
                         assert_eq!(incomplete.read(&mut [0])?, 0, "failed stream stayed open");
 
-                        // The failed stream is closed, but the listener must still be usable
-                        // while the client is inside this closure and has not signaled done.
                         let mut next = connect_fixture(url)?;
                         next.write_all(b"GET /api.php HTTP/1.1\r\n\r\n")?;
                         next.shutdown(Shutdown::Write)?;
@@ -1325,7 +1314,6 @@ mod tests {
                 "{diagnostics}"
             );
 
-            // A later complete fetch replaces both vendor files together and emits provenance.
             let (result, requests, extra, diagnostics) = with_server(
                 vec![
                     (200, r#"{"cargoquery":[{"title":{"n":"1"}}]}"#.into()),
@@ -1683,7 +1671,6 @@ mod tests {
 
     #[test]
     fn observed_paired_null_classes_mean_all() {
-        // One game-data row from the owner-approved 2026-11-17 Cargo page capture.
         let rows = parse_page(include_str!("../tests/fixtures/cargo_null_classes.json")).unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].wiki_page, "Clarity");

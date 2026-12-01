@@ -27,23 +27,17 @@ use crate::{
     },
 };
 
-/// 설정 창을 실제로 열고 보이고 닫는 쪽. 앱에서는 GPUI 창과 `platform`의 설정 창 전용 함수다.
 pub(super) trait SettingsHost {
     type Window;
-    /// 창을 숨긴 채 만들고 배치한다. `id`는 그 창의 닫기 입력에 붙는다.
     fn open(&mut self, id: u64, section: SettingsSection) -> Result<Self::Window>;
     fn section_handle(&self, window: &Self::Window) -> Rc<Cell<SettingsSection>>;
     fn alive(&mut self, window: &Self::Window) -> bool;
-    /// The window vanished without a close input. Its imports end with it.
     fn gone(&mut self, id: u64);
-    /// 보이고 활성화한다.
     fn show(&mut self, window: &Self::Window) -> Result<()>;
-    /// 창만 없앤다. 게임이나 다른 창의 활성화를 요청하지 않는다.
     fn close(&mut self, window: Self::Window);
     fn activate_game(&mut self) -> Result<()>;
 }
 
-/// 설정 창 하나의 수명. 트레이, `toggle_settings`, 재시작 모두 [`SettingsDoor::open`]으로 연다.
 pub(super) struct SettingsDoor<W> {
     pub(super) open: Option<(u64, W)>,
     pub(super) last_id: u64,
@@ -79,7 +73,6 @@ impl<W> SettingsDoor<W> {
         self.open.is_some()
     }
 
-    /// 없으면 지정 항목으로 열고, 있으면 그 창을 다시 앞으로 올린다. 활성화 실패는 기록만 한다.
     pub(super) fn open(
         &mut self,
         host: &mut impl SettingsHost<Window = W>,
@@ -98,12 +91,10 @@ impl<W> SettingsDoor<W> {
         Ok(())
     }
 
-    /// 재시작·종료 때문에 창을 닫을 때는 전경을 바꾸지 않는다.
     pub(super) fn close(&mut self, host: &mut impl SettingsHost<Window = W>, id: Option<u64>) {
         self.finish_close(host, id, false);
     }
 
-    /// 이미 닫고 다시 연 창을 옛 닫기 입력이 닫거나 게임을 활성화하지 않게 한다.
     fn finish_close(
         &mut self,
         host: &mut impl SettingsHost<Window = W>,
@@ -125,8 +116,6 @@ impl<W> SettingsDoor<W> {
     }
 }
 
-/// 설정 창 여닫기 입력이면 처리하고 `Some`(여는 데 실패하면 그 오류)을 돌려준다. 훅 입력은
-/// [`super::RuntimeAppState::next_menu_input`]이 게임 연결·전경·세대를 확인한 것만 온다.
 pub(super) fn settings_input<H: SettingsHost>(
     door: &mut SettingsDoor<H::Window>,
     host: &mut H,
@@ -160,7 +149,6 @@ pub(super) fn settings_input<H: SettingsHost>(
     }
 }
 
-/// 창의 값 변경은 실행 중 값과 저장으로, 닫기와 재시작은 조정 작업으로 보낸다.
 pub(super) fn settings_events(
     settings: Entity<UiSettings>,
     tx: async_channel::Sender<MenuInput>,
@@ -194,7 +182,6 @@ pub(super) struct OpenSettings {
     resize: Task<()>,
 }
 
-/// 설정 창을 열 때 쓰는 앱 쪽 값. 실행 중 설정과 창의 입력을 받을 곳.
 pub(super) struct SettingsWiring {
     pub(super) model: Entity<SessionModel>,
     pub(super) slots: Rc<RefCell<SlotOverlay>>,
@@ -202,7 +189,6 @@ pub(super) struct SettingsWiring {
     pub(super) tx: async_channel::Sender<MenuInput>,
 }
 
-/// 조정 작업(App 대여 밖 메인 스레드)에서만 만든다.
 pub(super) struct NativeSettings<'a> {
     pub(super) cx: &'a mut AsyncApp,
     pub(super) wiring: &'a SettingsWiring,
@@ -214,7 +200,6 @@ impl SettingsHost for NativeSettings<'_> {
 
     fn open(&mut self, id: u64, section: SettingsSection) -> Result<OpenSettings> {
         let (work, scale) = window::settings_work_area(self.game)?;
-        // The first hidden draw measures the real content, independently of these seed bounds.
         let rect = settings_rect(work, (420, 320), None);
         let (updates, changed) = async_channel::bounded(1);
         let fit = Rc::new(SettingsFit {
@@ -269,7 +254,6 @@ impl SettingsHost for NativeSettings<'_> {
             open.close(self.cx);
             return Err(error);
         }
-        // Skip the first notification: the hidden window has already used that sample.
         let _ = changed.try_recv();
         let resize = self.cx.update(|cx| {
             cx.spawn(async move |cx| {

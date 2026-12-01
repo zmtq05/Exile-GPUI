@@ -1,4 +1,3 @@
-//! 연결 동안 같은 스레드에 WGC 세션을 유지하며 캡처와 비교를 직렬 처리한다.
 use exile_core::{
     detect::{CaptureContext, CaptureMethod, Image, find, search_region},
     geometry::PhysicalRect,
@@ -119,7 +118,6 @@ impl CaptureWorker {
                     if !thread::panicking() {
                         return;
                     }
-                    // 드레인 도중 새 요청이 수락되지 않도록 먼저 닫는다.
                     self.rx.close();
                     let fail = |id| {
                         let _ = self
@@ -151,7 +149,6 @@ impl CaptureWorker {
                     break;
                 }
             }
-            // source도 이 스레드에서 해제되므로 WinRT 스레드 수명을 벗어나지 않는다.
         });
         (
             Self {
@@ -215,7 +212,6 @@ fn perform(source: &mut impl CaptureSource, job: CaptureJob) -> CaptureResult {
             let mut failed = Vec::new();
             for target in targets {
                 let region = search_region(target.rect, client_size);
-                // 파일 검증과 별개로 클라이언트 밖의 빈 영역은 캡처·PNG 저장하지 않는다.
                 if region.width == 0 || region.height == 0 {
                     continue;
                 }

@@ -1,4 +1,3 @@
-//! Select the game default independently of the user's family, without registering a duplicate.
 use std::path::Path;
 
 use exile_core::settings::Ui;

@@ -1,5 +1,3 @@
-//! 미궁 배치 그림과 추적 자료의 저장·읽기, 클립보드 감시.
-
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -32,7 +30,6 @@ pub(super) struct LabAssets {
     pub(super) compass: Option<Compass>,
 }
 
-/// 저장 파일. 쓰기와 읽기를 한 잠금으로 직렬화해 읽는 쪽이 반쯤 바뀐 쌍을 보지 않게 한다.
 pub(super) struct LabFiles {
     image: PathBuf,
     compass: PathBuf,
@@ -49,7 +46,6 @@ impl LabFiles {
         }
     }
 
-    /// 그림이 없으면 추적 자료도 쓰지 않는다.
     pub(super) fn load(&self) -> LabAssets {
         let _disk = self.disk.lock().unwrap();
         let image = match image::open(&self.image) {
@@ -77,7 +73,6 @@ impl LabFiles {
         LabAssets { image, compass }
     }
 
-    /// 새 그림은 이전 추적 자료와 짝이 아니므로 먼저 지운다.
     fn save_image(&self, png: &[u8]) -> anyhow::Result<()> {
         match fs::remove_file(&self.compass) {
             Ok(()) => {}
@@ -98,8 +93,6 @@ pub(super) enum ImportUpdate {
     Finished,
 }
 
-/// 게임이 전경을 잃은 동안 클립보드를 보고 가져온다. 결과는 쓰기를 마친 잠금 안에서 보내므로
-/// 파일에 쓴 순서대로 조정자에 도착한다.
 pub(super) struct ImportJob {
     pub(super) token: u64,
     pub(super) pid: u32,
@@ -137,7 +130,6 @@ impl ImportJob {
             }
             let current = clipboard::sequence();
             if !std::mem::replace(&mut away, true) {
-                // 게임이 전경을 잃은 때의 클립보드가 기준이다.
                 sequence = current;
                 continue;
             }
@@ -210,7 +202,6 @@ impl ImportJob {
     }
 }
 
-/// 원본 크롭 영역이 들어가면 잘라서, 아니면 전체를 PNG로 인코딩한다.
 fn prepare_image(
     picture: clipboard::ClipboardImage,
 ) -> anyhow::Result<(Arc<RenderImage>, Vec<u8>)> {

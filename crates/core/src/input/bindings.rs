@@ -171,7 +171,6 @@ pub fn build_tables(
             BindingKind::ShortLong,
         ),
     ];
-    // 휠 종료, 트리 종료 둘, 좌우 Alt를 더한 정적 항목 수.
     let mut placed = [None; COMMON_BINDINGS + TREE_KEYS.len() + 5];
     let mut placed_len = 0;
     let resolve_setting = |setting, hotkey: &Hotkey| {
@@ -275,7 +274,6 @@ pub fn build_tables(
         BindingKind::Observe,
     )?;
     let passive_tree = resolve_setting("game_passive_tree", &settings.hotkeys.game_passive_tree)?;
-    // 게임 트리 키도 Esc면 같은 조합 하나만 등록한다.
     if (passive_tree.index(), passive_tree.modifiers) != (escape.index(), escape.modifiers) {
         insert(
             &mut tree,
@@ -287,7 +285,6 @@ pub fn build_tables(
         )?;
     }
     for (setting, vk, extended) in [("tree_lalt", 0xA4, false), ("tree_ralt", 0xA5, true)] {
-        // VK_LMENU / VK_RMENU는 단독 Hotkey로 파싱할 수 없다.
         insert(
             &mut tree,
             Mode::Tree,

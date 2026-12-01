@@ -76,7 +76,6 @@ pub fn parse_xml(xml: &[u8], pack: &DataPack) -> Result<Pob, PobError> {
                     return Err(xml_error(xml, offset, "XML element limit exceeded"));
                 }
                 element_count += 1;
-                // Empty elements do not enter the scope stack.
                 let scope = if let Some(&parent) = stack.last() {
                     document.element(&element, parent, pack, offset)
                 } else if game.is_none() {
@@ -136,7 +135,6 @@ pub fn parse_xml(xml: &[u8], pack: &DataPack) -> Result<Pob, PobError> {
                 return Err(xml_error(xml, offset, "CDATA outside root"));
             }
             Event::Decl(_) => {
-                // The reader consumes an optional BOM with the first event.
                 if offset != 0 || game.is_some() || declaration_seen {
                     return Err(xml_error(xml, offset, "misplaced XML declaration"));
                 }
@@ -331,8 +329,6 @@ impl Document {
                 Ok(Scope::Ignored)
             }
             _ => {
-                // Includes entire Import, Items and Notes subtrees, and unknown fields.
-                // Do not use read_to_end: custom entities must also be rejected here.
                 attributes(element, |_, _| Ok(()))?;
                 Ok(Scope::Ignored)
             }
@@ -497,7 +493,6 @@ fn xml_error(xml: &[u8], offset: usize, message: &'static str) -> PobError {
             start = index + 1;
         }
     }
-    // Count UTF-8 leading bytes without allocating even for invalid UTF-8 errors.
     let column = before[start..]
         .iter()
         .filter(|&&byte| byte & 0xc0 != 0x80)

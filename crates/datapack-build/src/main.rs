@@ -1,5 +1,3 @@
-//! `datapack-build` 명령줄. 각 명령의 일은 라이브러리에 있다.
-
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -90,7 +88,6 @@ fn main() -> ExitCode {
 }
 
 fn run(cli: Cli) -> anyhow::Result<()> {
-    // 읽기 전용 명령과 로그 익명화는 빌드 설정이 없어도 실행할 수 있다.
     match cli.command {
         Command::Layouts => {
             let build_dir = match cli.game {

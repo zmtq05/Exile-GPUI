@@ -1,5 +1,3 @@
-//! 다시 시작해서 적용하는 설정(Phase 6 설계 §7.1–7.4).
-
 use std::{cell::Cell, ops::RangeInclusive, path::Path, rc::Rc, time::Duration};
 
 use exile_core::settings::{
@@ -209,7 +207,6 @@ fn path_text(settings: &Settings, key: SettingKey) -> String {
 struct EditInput {
     key: SettingKey,
     entity: Entity<TextInput>,
-    // 커서만 옮긴 통지도 오므로 확정된 내용이 달라질 때만 다시 검사한다.
     committed: String,
     composing: bool,
     path_probe: PathProbe,
@@ -220,7 +217,6 @@ struct EditInput {
 struct PathProbe {
     timer: Option<Task<()>>,
     running: Option<Task<()>>,
-    // 타이머가 끝났을 때 기존 탐침이 돌고 있으면 현재 설정값 하나만 대기시킨다.
     ready: bool,
 }
 
@@ -561,7 +557,9 @@ impl SettingsWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // The root's on_focus runs after GPUI draws the active window without a text handler.
+        // The root's on_focus runs after GPUI draws the active window without a text handler:
+        // Windows `update_ime_enabled` commits and clears the previous input's IME composition here
+        // before focusing the target input on the next frame (inactive test windows do not fire root on_focus).
         if let Some(pending) = &mut self.pending_input_focus
             && !pending.root_drawn
         {
@@ -600,7 +598,6 @@ impl SettingsWindow {
         self.rendered_text_input.is_some()
     }
 
-    /// 경로·문자열 목록·숫자 칸의 한 줄 편집기. 키 기록 칸은 글자 입력을 받지 않는다.
     pub fn edit_input(&self, key: SettingKey) -> Option<&Entity<TextInput>> {
         self.edits
             .fields()
@@ -608,7 +605,6 @@ impl SettingsWindow {
             .map(|field| &field.entity)
     }
 
-    /// 다시 시작 적용 띠에 표시할 오류.
     pub fn apply_save_error(&self) -> Option<&str> {
         self.edits.save_error.as_deref()
     }

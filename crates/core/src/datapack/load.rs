@@ -86,7 +86,6 @@ fn read_json<T: DeserializeOwned>(file: &Path) -> Result<T, LoadError> {
     parse(file, &read_text(file)?)
 }
 
-/// 파일이 없으면 `None`, 있으면 읽는다(깨졌으면 오류).
 fn read_optional<T: DeserializeOwned>(file: &Path) -> Result<Option<T>, LoadError> {
     match fs::metadata(file) {
         Ok(_) => read_json(file).map(Some),
@@ -102,7 +101,6 @@ impl DataPack {
     pub fn load(dir: &Path, expected_game: Game) -> Result<Self, LoadError> {
         let meta_file = dir.join("meta.json");
         let meta_text = read_text(&meta_file)?;
-        // 새 형식은 필드가 달라 읽기 오류가 날 수 있으므로 번호부터 본다.
         if let Ok(v) = serde_json::from_str::<serde_json::Value>(&meta_text)
             && let Some(found) = v.get("format_version").and_then(|n| n.as_u64())
             && found > u64::from(DATAPACK_FORMAT)

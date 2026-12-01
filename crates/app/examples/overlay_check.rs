@@ -1,10 +1,3 @@
-//! 설계 §10.4 점검 3·4·6·7을 대상 창 위에서 자동으로 확인한다. 점검 8(한국어 글자 깨짐)은 눈으로 본다.
-//!
-//! `cargo run -p exile-app --example overlay_check -- [--exe <이름>] [--duration-secs <n>]`
-//!
-//! 상호작용 창 가운데에 합성 클릭을 보내므로 대상 창 위에 우리 창이 있어야 한다. 대상 창이 전경이어야
-//! 점검 4가 뜻이 있다.
-
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -118,7 +111,6 @@ fn rect_text(rect: PhysicalRect) -> String {
     format!("{},{} {}x{}", rect.x, rect.y, rect.width, rect.height)
 }
 
-/// 점검 3: 클릭 통과 창의 확장 스타일과 가운데 아래 창.
 fn check_passive(passive: Hwnd, target: Hwnd) -> Result<(), String> {
     let wanted = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE;
     let style = ex_style(passive);
@@ -138,7 +130,6 @@ fn check_passive(passive: Hwnd, target: Hwnd) -> Result<(), String> {
     }
 }
 
-/// 점검 4: 상호작용 창 가운데를 눌러도 전경이 대상 창이다.
 async fn check_clicks(cx: &mut AsyncApp, interactive: Hwnd, target: Hwnd) -> Result<(), String> {
     if foreground_window() != Some(target) {
         return Err(format!(
@@ -170,7 +161,6 @@ async fn check_clicks(cx: &mut AsyncApp, interactive: Hwnd, target: Hwnd) -> Res
     }
 }
 
-/// 점검 7: `request_place`로 놓은 물리 사각형과 `GetWindowRect`가 같다.
 async fn check_place(cx: &mut AsyncApp, hwnd: Hwnd, wanted: PhysicalRect) -> Result<(), String> {
     cx.update(|cx| request_place(cx, hwnd, wanted));
     cx.background_executor()
@@ -188,7 +178,6 @@ async fn check_place(cx: &mut AsyncApp, hwnd: Hwnd, wanted: PhysicalRect) -> Res
     }
 }
 
-/// 점검 6: 1초마다 숨김과 표시를 번갈아 한다. 패닉하면 프로세스가 끝나서 PASS가 찍히지 않는다.
 async fn check_hide_show(cx: &mut AsyncApp, windows: &[(Hwnd, PhysicalRect)], duration: Duration) {
     let started = Instant::now();
     let mut hidden = false;
@@ -209,7 +198,6 @@ async fn check_hide_show(cx: &mut AsyncApp, windows: &[(Hwnd, PhysicalRect)], du
     report(6, Ok(()));
 }
 
-/// `hide`는 1×1로 줄이므로 표시 전에 원래 사각형으로 복원한 뒤 보인다.
 fn show_all(windows: &[(Hwnd, PhysicalRect)]) {
     for &(hwnd, rect) in windows {
         window::place(hwnd, rect);

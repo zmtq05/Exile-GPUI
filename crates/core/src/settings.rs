@@ -565,7 +565,6 @@ impl SettingValue<'_> {
     }
 }
 
-// 절·키 이름과 값을 같은 목록에서 가져와 저장할 필드의 순서를 고정한다.
 macro_rules! setting_keys {
     ($($section:ident { $($key:ident => $field:ident: $value:ident),+ $(,)? }),+ $(,)?) => {
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -907,7 +906,6 @@ struct TextEdit {
     replacement: Range<usize>,
 }
 
-// 줄의 내용을 다 지난 뒤 기존 줄 끝을 건드리지 않고 새 줄을 끼워 넣는다.
 fn adjacent_line_end(text: &str, after: usize) -> (usize, &'static str) {
     let newline_at = |lf: usize| {
         if text[..lf].ends_with('\r') {
@@ -932,7 +930,6 @@ fn insert_into_section(
     edits: &[&SettingEdit],
     patch: &mut String,
 ) -> Result<usize, SettingsSaveError> {
-    // 빠진 키만 바꾸더라도 기존 키의 마지막 값 뒤에 삽입한다.
     let last_value_end = item
         .as_table_like()
         .ok_or(SettingsSaveError::NotATable)?
@@ -1005,7 +1002,6 @@ fn edit_names_array(text: &str, old: &Array, new: &Array, out: &mut String) {
         let prefix = last
             .and_then(|v| v.decor().prefix())
             .map_or("", |p| raw(p, text));
-        // 마지막 이름 뒤의 같은 줄 주석은 새 이름 앞으로, 닫는 줄은 계속 맨 뒤로 둔다.
         if !old.trailing_comma()
             && !last_suffix.is_empty()
             && let Some(last) = slots.len().checked_sub(1)
@@ -1130,11 +1126,9 @@ fn edit_settings_text(text: &mut String, edits: &[SettingEdit]) -> Result<(), Se
     }
     drop(document);
 
-    // 뒤에서부터 고쳐 앞쪽 값의 원문 바이트 위치를 그대로 쓴다.
     patches.sort_unstable_by_key(|patch| {
         (Reverse(patch.span.start), Reverse(patch.replacement.start))
     });
-    // 같은 값을 여러 번 지정한 편집은 마지막 치환만 적용한다.
     patches.dedup_by(|later, earlier| later.span == earlier.span && !later.span.is_empty());
     let was_empty = text.is_empty();
     for patch in patches {

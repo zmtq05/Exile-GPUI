@@ -370,7 +370,6 @@ fn press_before_foreground_loss_and_return_never_submits_or_opens_menu() {
             let data = search(values);
             let epoch = ForegroundEpoch::default();
             let mut queued = Vec::new();
-            // 훅 펌프가 한 배치를 전달한 뒤 조정 작업이 시작하는 순서를 재현한다.
             for event in [
                 HookEvent::Action {
                     action: Action {
@@ -393,7 +392,7 @@ fn press_before_foreground_loss_and_return_never_submits_or_opens_menu() {
             for (generation, action) in queued {
                 let effect = if epoch.accepts(generation) {
                     if action.key == ActionKey::Omni {
-                        submits += 1; // Ctrl+C를 보낼 누름
+                        submits += 1;
                         omni_without_capture(&mut menu, &data, Ok(context()), &Default::default())
                     } else {
                         omni::on_action(&mut menu, action, &data)
@@ -635,8 +634,6 @@ fn stale_capture_result_ignored() {
 #[test]
 fn omni_in_wheel_mode_does_not_detect() {
     use exile_platform::hook::{EndedMode, HookEvent};
-    // 훅의 wheel_exit_keys_block_repeat_and_release_without_actions가 실제 handle_key에서
-    // omni 누름·반복·뗌을 이 이벤트 하나로 바꾸는 절반을 검사한다.
     let mut data = search(&["a"]);
     data.lists[0].entries[0].body = EntryBody::Strings(vec!["a".into(), "b".into()]);
     let mut paste = PasteState::default();
@@ -656,7 +653,6 @@ fn omni_in_wheel_mode_does_not_detect() {
         &data,
         false,
     );
-    // 휠 종료는 omni 합류를 시작하지 않는다.
     assert!(matches!(effect, MenuEffect::None));
     assert!(paste.wheel.is_none());
     assert!(menu.open.is_none());
@@ -1244,7 +1240,6 @@ fn window_height_follows_rows_and_scales_its_cap() {
         entry_index: i,
         name: "항목".into(),
     };
-    // 글자 14: 행 26 + 위아래 여백 16 + 테두리 2.
     assert_eq!(window_height(&[item(0), item(1)], 14), 26 * 2 + 16 + 2);
     assert_eq!(
         window_height(
@@ -1259,7 +1254,6 @@ fn window_height_follows_rows_and_scales_its_cap() {
         ),
         20 + 26 + 9 + 26 * 2 + 16 + 2
     );
-    // 글자가 커지면 행과 여백이 비례하고 테두리는 그대로다.
     assert_eq!(
         window_height(&[item(0), item(1)], 28),
         (26 * 2 + 16) * 2 + 2
@@ -1365,7 +1359,6 @@ fn opening_targets_cancels_a_waiting_capture_and_resets_the_cursor_exit() {
     ));
     assert_eq!(menu.open, Some(MenuRequest::CalibrationTargets(Game::Poe1)));
     assert!(menu.capture.pending_id().is_none());
-    // 새 목록은 다시 들어온 뒤에야 나감으로 닫힌다.
     assert!(!menu.exit.left(Some(PhysicalPoint { x: 0, y: 0 }), window));
 }
 
@@ -1380,16 +1373,12 @@ fn cursor_exit_needs_an_entry_and_uses_the_whole_window_rectangle() {
     };
     let at = |x, y| Some(PhysicalPoint { x, y });
     let mut exit = omni::CursorExit::default();
-    // 목록은 커서 옆에 열리므로 들어오기 전에는 밖에 있어도 닫지 않는다.
     assert!(!exit.left(at(0, 0), window));
     assert!(!exit.left(at(100, 50), window));
-    // 좌표를 얻지 못하면 상태를 바꾸지 않는다.
     assert!(!exit.left(None, window));
-    // 오른쪽·아래 경계는 창 밖이다.
     assert!(exit.left(at(460, 100), window));
     assert!(!exit.left(at(459, 249), window));
     assert!(exit.left(at(459, 250), window));
-    // 나간 뒤에는 다시 들어와야 한다.
     assert!(!exit.left(at(0, 0), window));
     assert!(!exit.left(at(100, 50), window));
     exit.reset();
@@ -1533,12 +1522,10 @@ mod view {
             },
         );
         let rows = rows_for(&MenuRequest::All, &data, &|_| false);
-        // 머리글, 항목, 머리글, 항목 둘, 구분선, 두 앱 줄.
         assert_eq!(rows.len(), 8);
         let mut app = TestAppContext::single();
         let (cx, events, _subscription) = open(&mut app, rows);
         let list = cx.debug_bounds("search-menu-rows").unwrap();
-        // 첫 줄은 머리글이라 선택 대상(debug selector)이 없고 눌러도 아무 일도 없다.
         assert!(cx.debug_bounds("search-row-0").is_none());
         cx.simulate_click(list.origin + point(px(20.), px(8.)), Modifiers::default());
         assert!(events.borrow().is_empty());
@@ -1546,7 +1533,6 @@ mod view {
             let center = cx.debug_bounds(row(index)).unwrap().center();
             cx.simulate_click(center, Modifiers::default());
         }
-        // 구분선(5)과 머리글(0·2)은 누를 수 없다.
         for index in [0, 2, 5] {
             assert!(cx.debug_bounds(row(index)).is_none());
         }
@@ -1570,7 +1556,6 @@ mod view {
         });
         let mut app = TestAppContext::single();
         let (cx, events, _subscription) = open(&mut app, rows);
-        // `필요`는 현재 맥락에서 쓸 수 없는 행에만 있고 그 행 오른쪽 안에 놓인다.
         assert!(cx.debug_bounds(needed(0)).is_none());
         let marker = cx.debug_bounds(needed(1)).unwrap();
         let target_row = cx.debug_bounds(row(1)).unwrap();
@@ -1621,7 +1606,6 @@ mod view {
         let height = window_height(&rows, 14);
         let mut app = TestAppContext::single();
         let (cx, _events, _subscription) = open(&mut app, rows.clone());
-        // 시험 창은 배율이 있으므로 물리 크기를 논리 크기로 바꿔 맞춘다.
         let scale = cx.update(|window, _| window.scale_factor());
         cx.simulate_resize(size(px(360. / scale), px(height as f32 / scale)));
         cx.run_until_parked();
@@ -1633,7 +1617,6 @@ mod view {
             (list_height - needed).abs() < 1. / scale,
             "list={list:?} needed={needed} height={height}"
         );
-        // 스크롤 없이 마지막 줄이 보이는 영역 맨 아래에 놓인다.
         let bottom = f32::from(list.origin.y + list.size.height);
         assert!((f32::from(last.origin.y + last.size.height) - bottom).abs() < 1. / scale);
     }

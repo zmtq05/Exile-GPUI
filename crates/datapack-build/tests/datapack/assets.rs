@@ -197,7 +197,7 @@ fn dds(dxgi: u32) -> Vec<u8> {
     for y in 0..7 {
         for x in 0..10 {
             let color = match (x, y) {
-                (0, 1) => TIP, // Neighbor must not bleed into the icon crop.
+                (0, 1) => TIP,
                 (2, 1) => TOP,
                 (2, 2) => BOTTOM,
                 (5..=7, 3) => TAIL,
@@ -209,7 +209,7 @@ fn dds(dxgi: u32) -> Vec<u8> {
         }
     }
     for _ in 0..5 * 4 {
-        bytes.extend_from_slice(&solid_bc7(TIP)); // A different 20×14 mip.
+        bytes.extend_from_slice(&solid_bc7(TIP));
     }
     bytes
 }
@@ -226,7 +226,6 @@ fn solid_bc7(rgba: [u8; 4]) -> [u8; 16] {
 }
 
 fn ttf(family: &str) -> Vec<u8> {
-    // A minimal synthetic SFNT with the required face headers and one Unicode family name.
     let mut head = [0_u8; 54];
     head[18..20].copy_from_slice(&1000_u16.to_be_bytes());
     let hhea = [0_u8; 36];
@@ -247,7 +246,7 @@ fn ttf(family: &str) -> Vec<u8> {
     let mut offset = 12 + 16 * tables.len() as u32;
     for (tag, data) in tables {
         bytes.extend_from_slice(tag);
-        bytes.extend_from_slice(&[0; 4]); // Checksum is unused by the name reader.
+        bytes.extend_from_slice(&[0; 4]);
         bytes.extend_from_slice(&offset.to_be_bytes());
         bytes.extend_from_slice(&(data.len() as u32).to_be_bytes());
         offset += data.len().next_multiple_of(4) as u32;
@@ -529,7 +528,6 @@ fn a_failed_asset_rebuild_cannot_publish_stale_or_partial_assets() {
     fs::write(build.raw().join(FONT), ttf(FAMILY)).unwrap();
     assert_eq!(build.stage_and_pack(), published);
 
-    // This second sheet is processed after the nine icons on test.dds.
     fs::write(build.raw().join("icons/sheets/z-invalid.dds"), dds(98)).unwrap();
     let mut bad_crop = manifest();
     let direction = bad_crop["icons"]

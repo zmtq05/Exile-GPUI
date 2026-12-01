@@ -33,7 +33,6 @@ pub enum MouseEvent {
     },
 }
 
-/// 트리 버튼은 큐가 밀려 통과시킨 첫 누름과 이미 막은 첫 누름을 뗌까지 기억한다.
 #[derive(Default)]
 pub(super) struct TreeMouse {
     blocked: u8,

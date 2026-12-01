@@ -53,7 +53,6 @@ fn close(actual: (f32, f32), expected: (f32, f32)) {
 fn orbit16_uses_table() {
     let (d, o) = (data(), orbits());
     close(position(&node(2, 4), &d, &o).unwrap().point, (262.0, -50.0));
-    // 4번 90°는 등분으로도 같은 값이 나오므로 1번(30°)도 확인한다.
     close(
         position(&node(3, 1), &d, &o).unwrap().point,
         (267.5, -340.1185),
@@ -140,8 +139,8 @@ fn disparate_groups_or_orbits_and_orbit_zero_use_straight_edges() {
 #[test]
 fn arc_takes_short_side_across_zero_in_both_directions() {
     let (d, o) = (data(), orbits());
-    let a = position(&node(3, 15), &d, &o).unwrap(); // 330°
-    let b = position(&node(3, 1), &d, &o).unwrap(); // 30°
+    let a = position(&node(3, 15), &d, &o).unwrap();
+    let b = position(&node(3, 1), &d, &o).unwrap();
     let clockwise = edge_geometry(&a, &b);
     let counterclockwise = edge_geometry(&b, &a);
     assert!(clockwise.arc.unwrap().clockwise);

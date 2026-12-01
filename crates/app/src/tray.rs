@@ -1,9 +1,3 @@
-//! 알림 영역 메뉴. 명령의 실행은 호출자가 맡는다.
-//!
-//! `OpenSettings`는 일반 설정 창을 연다. `OpenSettingsFolder`는 `AppDirs::home`을
-//! `exile_platform::instance::open_folder`로 여는 명령이다. 나머지 명령도 앱의 상태 변경이나
-//! 종료 요청으로 처리한다.
-
 use anyhow::Context;
 use tray_icon::{
     Icon, TrayIconBuilder, TrayIconEvent,
@@ -51,7 +45,6 @@ impl MenuIds {
     }
 }
 
-/// 아이콘과 메뉴를 소유한다. 이 값이 해제되면 알림 영역 아이콘도 제거된다.
 pub struct Tray {
     icon: tray_icon::TrayIcon,
     ids: MenuIds,
@@ -60,7 +53,6 @@ pub struct Tray {
 }
 
 impl Tray {
-    /// Windows 메시지 루프를 실행하는 앱 메인 스레드에서 만들고 유지한다.
     pub fn create() -> anyhow::Result<Tray> {
         let (rgba, _, _) = tray_rgba();
         let icon = Icon::from_rgba(rgba, 32, 32).context("알림 영역 아이콘 변환 실패")?;
@@ -103,7 +95,6 @@ impl Tray {
         })
     }
 
-    /// 메뉴 클릭이 체크를 먼저 뒤집으므로 이전 앱 상태가 아닌 현재 체크와 비교한다.
     pub fn sync(&self, debug_open: bool, paused: bool) {
         for (item, actual) in [
             (&self.toggle_debug, debug_open),
@@ -130,10 +121,6 @@ impl Tray {
         }
     }
 
-    /// 대기 없이 쌓인 메뉴 명령을 받은 순서대로 반환한다.
-    ///
-    /// 앱에서 전역 `MenuEvent` 수신기를 소비하는 곳은 여기 하나로 둔다.
-    /// `MenuEvent::set_event_handler`를 설정하면 이 수신기로 이벤트가 오지 않는다.
     pub fn poll(&self) -> Vec<TrayCommand> {
         // tray-icon 0.25.1 lib.rs:711,732-755: handler가 없으면 unbounded 채널에 쌓인다.
         while TrayIconEvent::receiver().try_recv().is_ok() {}
@@ -159,9 +146,7 @@ mod tests {
     fn check_sync_updates_only_mismatches_including_auto_toggled_clicks() {
         assert_eq!(changed_check(false, false), None);
         assert_eq!(changed_check(true, true), None);
-        // A hotkey can change app state without touching the menu.
         assert_eq!(changed_check(false, true), Some(true));
-        // An ignored click can change the menu without touching app state.
         assert_eq!(changed_check(true, false), Some(false));
     }
 

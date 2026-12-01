@@ -44,7 +44,6 @@ struct Fake {
     restored: Result<bool, String>,
     blocked: Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>,
     cancel_seen: Arc<AtomicBool>,
-    /// 게임 프로세스가 실제 전경인지. UI 전경 알림과 따로 바꾼다.
     game_foreground: Arc<AtomicBool>,
     sequence: u32,
     clipboard: Arc<Mutex<Option<&'static str>>>,
@@ -163,7 +162,6 @@ impl PasteBackend for Fake {
             entered.send(()).unwrap();
             release.recv_timeout(Duration::from_secs(10)).unwrap();
         }
-        // platform::send::run처럼 키 누름 직전 대상 확인이 실패하면 취소로 기록한다.
         if !self.game_foreground.load(Ordering::SeqCst) || self.sequence != seq {
             cancel.store(true, Ordering::SeqCst);
         }
@@ -192,7 +190,6 @@ impl PasteBackend for Fake {
         self.record(Call::Sleep(ms));
         self.now += Duration::from_millis(u64::from(ms));
         if std::mem::take(&mut self.replace_after_sleep) {
-            // 작업자가 재개되기 전에 대기 기한이 만료되고 사용자가 새로 복사한다.
             self.now += Duration::from_millis(150);
             *self.clipboard.lock().unwrap() = Some("new user copy");
             self.sequence = 7;
@@ -266,7 +263,6 @@ impl PasteBackend for Fake {
             clipboard.map(str::to_owned)
         };
         if self.replace_after_read {
-            // 읽기 잠금이 끝난 뒤 복원 잠금을 잡기 전에 사용자가 다시 복사한다.
             *clipboard = Some("new user copy");
             self.sequence = 7;
         }
@@ -292,7 +288,6 @@ fn request(id: u64, text: &str) -> PasteRequest {
         text: text.into(),
     }
 }
-/// 게임에 연결된 작업자. 대상이 없으면 요청을 실행하지 않는다.
 fn start(fake: Fake) -> (PasteWorker, async_channel::Receiver<PasteOutcome>) {
     let (worker, rx) = PasteWorker::start(fake, 100);
     worker.set_target(Some(GAME));
@@ -361,7 +356,6 @@ fn write_failure_reports_write_failed() {
     assert_eq!(rx.try_recv(), Err(async_channel::TryRecvError::Closed));
 }
 
-// 대기값, 단계 순서, 복원 누락을 검출한다.
 #[test]
 fn request_runs_in_design_order() {
     let fake = Fake::new();
@@ -379,14 +373,12 @@ fn request_runs_in_design_order() {
     assert_eq!(*calls.lock().unwrap(), expected("x"));
 }
 
-// 채팅 명령은 키를 보낸 뒤 복원하지 않는다. 복원하면 지연된 Ctrl+V가 이전 클립보드를 공개 채팅에 보낼 수 있다.
 #[test]
 fn chat_command_waits_after_opening_and_is_not_restored() {
     let fake = Fake::new();
     let calls = fake.calls.clone();
     let (worker, rx) = start(fake);
     worker.submit_chat("/exit".into());
-    // 성공한 채팅 명령은 결과를 알리지 않으므로 마지막 호출이 기록될 때까지 기다린다.
     let start = std::time::Instant::now();
     while calls.lock().unwrap().len() < 5 {
         assert!(start.elapsed() < Duration::from_secs(10), "chat timed out");
@@ -406,7 +398,6 @@ fn chat_command_waits_after_opening_and_is_not_restored() {
     assert!(rx.try_recv().is_err());
 }
 
-// 첫 Enter 뒤에 멈추면 입력란에 명령이 남으므로 알리고, 클립보드는 건드리지 않는다.
 #[test]
 fn chat_stopped_after_opening_notifies_without_restoring() {
     let mut fake = Fake::new();
@@ -429,7 +420,6 @@ fn chat_stopped_after_opening_notifies_without_restoring() {
     );
 }
 
-// 키를 하나도 보내지 않았으면 기존처럼 바로 복원한다.
 #[test]
 fn chat_without_any_key_restores_clipboard() {
     let mut fake = Fake::new();
@@ -476,7 +466,6 @@ fn blocked_chat_notices_and_restoration_follow_progress() {
                 }
             ),
             ChatRun::Sent => {
-                // 같은 대기열의 검색 결과가 먼저 오면 완료된 채팅은 알리지 않은 것이다.
                 worker.submit(request(1, "search"));
                 assert_eq!(
                     receive(&rx),
@@ -940,8 +929,6 @@ fn foreground_return_does_not_revive_cancelled_request() {
     foreground_loss(true);
 }
 
-// 진행 중에 stop을 부르면 대기 요청은 백엔드를 부르지 않고 취소된다.
-// stop은 진행 중 요청이 송신을 멈추고 대기와 조건부 복원을 마친 뒤에 돌아온다.
 #[test]
 fn stop_during_active_request_cancels_queue_and_waits_for_restore() {
     let mut fake = Fake::new();
@@ -989,7 +976,6 @@ fn background_submission_is_not_revived() {
     assert!(calls.lock().unwrap().is_empty());
 }
 
-// 게임에 연결되지 않은 작업자는 요청을 받아도 백엔드를 부르지 않는다.
 #[test]
 fn requests_without_target_run_nothing() {
     let fake = Fake::new();
@@ -1008,7 +994,6 @@ fn requests_without_target_run_nothing() {
     assert_eq!(*calls.lock().unwrap(), expected("y"));
 }
 
-// UI의 전경 알림이 늦거나 사라져도 클립보드를 바꾸기 직전에 실제 전경을 확인한다.
 #[test]
 fn game_not_foreground_before_write_cancels_without_touching_clipboard() {
     let fake = Fake::new();
@@ -1024,7 +1009,6 @@ fn game_not_foreground_before_write_cancels_without_touching_clipboard() {
     );
 }
 
-// 송신 중 게임이 전경을 잃으면 UI 알림 없이도 남은 키를 멈추고 복원하며, 대기 요청은 클립보드를 건드리지 않는다.
 #[test]
 fn game_foreground_lost_at_key_down_cancels_and_restores_without_ui_event() {
     let mut fake = Fake::new();

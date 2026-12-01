@@ -21,7 +21,6 @@ use crate::ui::{
     tree_view::TreeOverlay,
 };
 
-/// 게임 위에 잠깐 뜨는 창들.
 pub(super) struct TransientOverlays {
     pub(super) acquire: Option<AcquireWindow>,
     pub(super) gem_links: Option<GemLinksWindow>,
@@ -33,7 +32,6 @@ pub(super) struct TransientOverlays {
 }
 
 impl TransientOverlays {
-    /// 트리(휠 모드 포함)와 임시 패널을 닫는다. 획득함은 남긴다.
     pub(super) fn close_transient(&mut self, cx: &mut AsyncApp, hook: Option<&HookHandle>) {
         let Self {
             tree,
@@ -69,19 +67,15 @@ pub(super) struct GuideHint {
 
 struct HintHold {
     generation: u64,
-    /// 읽기를 시작한 때의 (가이드 페이지, 지역) 세대. 바뀌면 닫는다.
     session: Option<(u64, u64)>,
     stage: HintStage,
 }
 
 enum HintStage {
     Requested,
-    Loading {
-        _task: Task<()>,
-    },
+    Loading { _task: Task<()> },
     Ready(LoadedHints),
     Shown(Vec<GuideHintWindow>),
-    /// 미궁 배치 오버레이. 지역이 바뀌어도 미궁 안이면 키를 뗄 때까지 유지한다.
     Lab(LabWindow),
 }
 
@@ -116,7 +110,6 @@ impl GuideHint {
         }
     }
 
-    /// 보여 줄 그림이 없으면(`None`) 조용히 끝낸다.
     pub(super) fn loaded(&mut self, request: u64, result: Option<LoadedHints>) {
         if request == self.request
             && let Some(hold) = self.hold.as_mut()
@@ -144,8 +137,6 @@ impl GuideHint {
 }
 
 impl Coordinator {
-    /// 단축키를 누르는 동안 현재 지역의 배치 그림(게임 창 왼쪽)과 가이드 페이지의 그림 힌트(가이드 옆)를
-    /// 있는 대로 함께 보인다. 가이드 창이 보이지 않으면 그림 힌트는 읽지 않는다.
     pub(super) fn sync_guide_hint(&mut self, cx: &mut AsyncApp, guide_was_shown: bool) -> bool {
         let Some(mut hold) = self.overlays.guide_hint.hold.take() else {
             return false;
@@ -170,7 +161,7 @@ impl Coordinator {
             hold.close(cx);
             return false;
         }
-        let guide_visible = guide_was_shown && self.shown[PANEL_GUIDE];
+        let guide_visible = guide_was_shown && self.shown.guide;
         let target = || {
             let hwnd = self.windows.hwnds[PANEL_GUIDE];
             let (monitor, guide) = if guide_visible {
@@ -274,7 +265,6 @@ impl Coordinator {
                 HintStage::Shown(windows)
             }
             HintStage::Shown(windows) => {
-                // 그림 힌트는 가이드 창을 따라간다. 가이드가 사라지면 그 창만 닫는다.
                 let target = target();
                 let mut kept = Vec::new();
                 for mut window in windows {

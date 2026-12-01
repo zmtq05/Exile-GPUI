@@ -112,7 +112,6 @@ fn identical_groups_across_sets_are_listed_once() {
         [("Level 1-12", 1), ("Before Swap Level 55 (second lab)", 2)],
     );
 
-    // 링크 순서가 같아도 라벨이 다르면 별도 묶음이다.
     pob.skill_sets[1].groups[3].label = "합성 라벨".into();
     let links = links_for(&pob, &[true; 9], &cut(FLAME_WALL), &PACK).unwrap();
     assert_eq!(links.len(), 3);

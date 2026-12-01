@@ -1,5 +1,3 @@
-//! Poelab 방 데이터와 미궁 진행 상태.
-
 use std::collections::{BTreeMap, HashMap};
 
 use serde::{Deserialize, Deserializer};
@@ -65,7 +63,6 @@ struct RawRoom {
     x: f32,
     #[serde(deserialize_with = "deserialize_coordinate")]
     y: f32,
-    // 원본과 같이 방향 키 순서대로 같은 이름의 출구를 확인한다.
     #[serde(default)]
     exits: BTreeMap<String, StringOrNumber>,
 }
@@ -300,7 +297,6 @@ impl Tracker {
         if !std::mem::take(&mut self.awaiting_name) {
             return;
         }
-        // Plaza의 첫 방 표시는 임시 배치다. 첫 실제 진입에서 씨드를 연결한다.
         let current = self.current.filter(|_| self.last_entered_name.is_some());
         name.clone_into(self.last_entered_name.get_or_insert_with(String::new));
         let same_name = |idx: usize| compass.rooms[idx].name.eq_ignore_ascii_case(name);
@@ -382,7 +378,6 @@ impl Tracker {
         self.current = Some(idx);
         self.visits[idx] = Visit::Live(self.seed);
         if is_trial(&compass.rooms[idx].name) {
-            // 이전 구간은 방문 표시만 유지한다. 거기서 기록한 씨드로는 더는 역추적하지 않는다.
             let (before, at_and_after) = self.visits.split_at_mut(idx);
             for visit in before {
                 if *visit != Visit::Unvisited {

@@ -25,8 +25,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{Owned, PCWSTR, w};
 
-// 원문이나 Win32 API 없이 작업자가 복원 경로를 선택할 오류 정보를 검사한다.
-// 되돌리기 오류는 텍스트를 게시하지 않았으므로 대기와 조건부 복원 대상이 아니다.
 #[test]
 fn write_error_preserves_publication_state() {
     assert!(ClipboardError::PublishedWrite.text_was_published());
@@ -137,8 +135,6 @@ fn ensure_restorable_start() -> Result<(), String> {
                 Err("시험 시작 클립보드 형식을 조회할 수 없습니다".into())
             };
         }
-        // 이 범위의 표준 형식은 직접 복원되거나 Windows가 다시 합성한다.
-        // 명시적으로 게시한 팔레트는 합성본과 구별할 수 없으므로 모두 거부한다.
         let can_restore = match next {
             n if n == u32::from(CF_PALETTE.0) || ole.contains(&n) => false,
             n if n == u32::from(CF_LOCALE.0) => unsafe {
@@ -156,10 +152,8 @@ fn ensure_restorable_start() -> Result<(), String> {
 }
 
 fn with_original_clipboard(test: impl FnOnce()) {
-    // 같은 시험 바이너리의 실제 클립보드 시험을 직렬화한다.
     static SERIAL: Mutex<()> = Mutex::new(());
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
-    // 소유자가 명시적으로 허락한 실행에서만 시작 내용을 읽지 않고 한 번 비운다.
     if std::env::var_os("EXILE_CLIPBOARD_TEST_CLEAR").is_some_and(|value| value == "1") {
         let _open = Clipboard::open();
         unsafe {
@@ -168,7 +162,6 @@ fn with_original_clipboard(test: impl FnOnce()) {
     }
     ensure_restorable_start().expect("시험 시작 내용 보존 검사");
     let original = Saved::capture().expect("시험 시작 내용 저장");
-    // 개인정보는 시험을 위해서도 읽거나 덮어쓰지 않는다.
     assert!(
         !original.is_private(),
         "개인정보 클립보드를 비운 뒤 시험을 실행해야 합니다"
@@ -215,7 +208,6 @@ fn clipboard_restores_html_and_text() {
 #[ignore = "실제 클립보드를 덮어쓴다"]
 fn clipboard_restores_hdrop_only() {
     with_original_clipboard(|| {
-        // DROPFILES 헤더 뒤에 UTF-16 파일 목록을 두고 NUL 두 개로 끝낸다.
         let mut files = [20u32, 0, 0, 0, 1].map(u32::to_le_bytes).concat();
         files.extend(text_bytes("C:\\clipboard-test.txt"));
         files.extend([0, 0]);
@@ -227,7 +219,6 @@ fn clipboard_restores_hdrop_only() {
 #[ignore = "실제 클립보드를 덮어쓴다"]
 fn clipboard_restores_dib_only() {
     with_original_clipboard(|| {
-        // BITMAPINFOHEADER와 1x1 BGR 픽셀, 줄 패딩 한 바이트다.
         let mut dib = [0; 44];
         dib[0..4].copy_from_slice(&40u32.to_le_bytes());
         dib[4..8].copy_from_slice(&1i32.to_le_bytes());
@@ -347,7 +338,6 @@ fn copy_restore_empties_instead_of_republishing_private_content() {
         let _open = Clipboard::open();
         put(format("ExcludeClipboardContentFromMonitorProcessing"), &[1]);
     }
-    // write_public이 소유 창을 파괴했으므로 비공개 내용에는 복원 번호도 주지 않는다.
     let mut ownerless = false;
     assert_eq!(
         read_text_with_sequence(|owner| {
@@ -396,7 +386,6 @@ fn external_private_text_is_not_read() {
         write_public("이전 내용");
         let saved = Saved::capture().unwrap();
         let seq = set_private_text(&saved, "우리 내용").unwrap();
-        // 동일한 원문이어도 외부의 새 개인정보 내용이면 읽거나 복원하지 않는다.
         write_public("우리 내용");
         {
             let _open = Clipboard::open();
@@ -409,7 +398,6 @@ fn external_private_text_is_not_read() {
             Restore::Skipped
         );
         assert_eq!(sequence(), before, "외부 개인정보를 변경하면 안 됩니다");
-        // 같은 형식 이름만 붙인 외부 내용도 우리 쓰기로 오인하지 않는다.
         {
             let _open = Clipboard::open();
             put(format("ExileGpuiClipboardWriteIdentity"), &[0u8; 16]);
@@ -429,7 +417,6 @@ fn preserved_private_identity_does_not_authorize_read() {
         let saved = Saved::capture().unwrap();
         let seq = set_private_text(&saved, "우리 내용").unwrap();
         let ours = sequence();
-        // 유효한 식별 표시와 두 제외 표시를 그대로 둔 채 외부 작성자가 텍스트만 바꾼다.
         {
             let _open = Clipboard::open();
             put(CF_UNICODETEXT.0.into(), &text_bytes(external));
@@ -507,7 +494,6 @@ fn set_private_text_marks_history_exclusion() {
     }
 }
 fn dibv5_round_trip() {
-    // BITMAPV5HEADER와 1x1 BGRA 픽셀의 최소 DIBV5 픽스처다.
     let mut dib = vec![0u8; 128];
     dib[0..4].copy_from_slice(&124u32.to_ne_bytes());
     dib[4..8].copy_from_slice(&1i32.to_ne_bytes());
@@ -515,8 +501,8 @@ fn dibv5_round_trip() {
     dib[12..14].copy_from_slice(&1u16.to_ne_bytes());
     dib[14..16].copy_from_slice(&32u16.to_ne_bytes());
     dib[20..24].copy_from_slice(&4u32.to_ne_bytes());
-    dib[56..60].copy_from_slice(&0x7352_4742u32.to_ne_bytes()); // LCS_sRGB
-    dib[108..112].copy_from_slice(&4u32.to_ne_bytes()); // LCS_GM_IMAGES
+    dib[56..60].copy_from_slice(&0x7352_4742u32.to_ne_bytes());
+    dib[108..112].copy_from_slice(&4u32.to_ne_bytes());
     dib[124..128].copy_from_slice(&[11, 22, 33, 255]);
     write_public("이미지와 글자");
     {

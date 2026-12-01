@@ -1,5 +1,3 @@
-//! 보정 메타데이터와 `state/calibration` 안 PNG 파일 이름.
-
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Deserializer, Serialize, de};

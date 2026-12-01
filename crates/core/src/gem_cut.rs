@@ -1,5 +1,3 @@
-//! PoB 소켓 그룹에서 미가공 젬 종류에 맞는 게임 검색 목록을 만든다.
-
 use crate::{
     datapack::{DataPack, GemColor, GemKind},
     ids::GemId,
@@ -25,7 +23,6 @@ pub struct CutSet<'a> {
 
 pub(crate) fn matches_kind(id: &GemId, kind: GemKind, pack: &DataPack) -> bool {
     pack.gems.get(id).is_some_and(|gem| {
-        // 종류가 없는 기존 팩에서는 스킬과 정신력을 함께 찾는다.
         gem.kind
             .map_or(gem.support == (kind == GemKind::Support), |stored| {
                 stored == kind

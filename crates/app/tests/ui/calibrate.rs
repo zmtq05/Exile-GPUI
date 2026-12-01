@@ -143,7 +143,6 @@ fn bounds() -> PhysicalRect {
         height: 24,
     }
 }
-/// 모든 화면 픽셀이 선택 안이면 막이 없고, 선택 밖이면 막이 정확히 한 번 덮이는지 센다.
 fn assert_mask_is_exact(selected: Option<PhysicalRect>, expected_len: usize) {
     let mask = outside_mask(bounds(), selected);
     assert_eq!(mask.len(), expected_len, "{selected:?} -> {mask:?}");
@@ -166,7 +165,6 @@ fn assert_mask_is_exact(selected: Option<PhysicalRect>, expected_len: usize) {
 #[test]
 fn mask_covers_the_whole_screen_before_a_region_exists() {
     assert_mask_is_exact(None, 1);
-    // 끌기를 막 시작해 크기가 없는 영역도 아직 고른 것이 아니다.
     assert_mask_is_exact(
         Some(PhysicalRect {
             x: 5,
@@ -182,12 +180,10 @@ fn mask_covers_the_whole_screen_before_a_region_exists() {
 fn mask_leaves_the_selection_bright_and_covers_every_other_pixel_once() {
     for (rect, parts) in [
         ((3, 2, 17, 16), 4),
-        // 가장자리에 닿으면 그쪽 칸이 없다.
         ((0, 2, 17, 16), 3),
         ((3, 0, 17, 24), 2),
         ((0, 0, 32, 10), 1),
         ((0, 0, 32, 24), 0),
-        // 화면 밖으로 나간 영역은 화면과의 교집합만 밝다.
         ((-4, 5, 44, 30), 1),
         ((40, 30, 5, 5), 1),
     ] {
@@ -220,7 +216,6 @@ fn saved_pixels_come_from_the_original_not_the_mask() {
     select(&mut state, (3, 2), (11, 10));
     let selected = state.rect.unwrap();
     let before = state.image.crop(selected).unwrap();
-    // 막은 표시에서 영역 바깥에만 덮이고, 저장 픽셀은 언제나 원본의 그 영역이다.
     let _ = outside_mask(bounds(), state.rect);
     assert_eq!(state.template().unwrap(), before);
     assert!(
@@ -281,14 +276,12 @@ mod view {
             view.read_with(cx, |view, _| view.target_name().to_owned()),
             "상인"
         );
-        // 대상이 정해져 있어 목록은 없고 `✕`와 `저장`을 이 패널에서 누른다.
         for selector in ["calibrate-save", "calibrate-close"] {
             assert!(cx.debug_bounds(selector).is_some(), "{selector}");
         }
         let save = cx.debug_bounds("calibrate-save").unwrap().center();
         cx.simulate_click(save, Modifiers::default());
         assert!(events.borrow().is_empty(), "영역이 없으면 저장은 꺼져 있다");
-        // 물리 (8,8)–(48,48) 영역을 끈다.
         let scale = cx.update(|window, _| window.scale_factor());
         let at = |x: f32, y: f32| point(px(x / scale), px(y / scale));
         cx.simulate_mouse_down(at(8., 8.), MouseButton::Left, Modifiers::default());
@@ -308,7 +301,6 @@ mod view {
                 height: 40
             })
         );
-        // 그린 뒤에도 저장 픽셀은 원본 그대로다.
         let original = Image::new(64, 48, source)
             .unwrap()
             .crop(rect.unwrap())
@@ -399,7 +391,6 @@ mod view {
         let at = |x: f32, y: f32| point(px(x / scale), px(y / scale));
         cx.simulate_mouse_down(at(8., 8.), MouseButton::Left, Modifiers::default());
         cx.simulate_mouse_move(at(30., 30.), MouseButton::Left, Modifiers::default());
-        // 마지막 이동 좌표와 다른 창 밖 좌표에서 버튼을 뗀다.
         cx.simulate_mouse_up(
             point(px(300.), px(200.)),
             MouseButton::Left,
@@ -472,7 +463,6 @@ mod view {
             width: 64,
             height: 48,
         };
-        // 영역을 고르기 전: 화면 전체를 덮는 막 하나, 영역 테두리는 없다.
         assert!(close(
             measured(cx.debug_bounds(mask(0)).unwrap()),
             logical(image)
@@ -492,7 +482,6 @@ mod view {
             for (index, rect) in expected.iter().enumerate() {
                 let bounds = measured(cx.debug_bounds(mask(index)).unwrap());
                 assert!(close(bounds, logical(*rect)), "mask {index}: {bounds:?}");
-                // 막은 선택 영역과 겹치지 않는다.
                 let overlap_w =
                     (bounds[0] + bounds[2]).min(frame[0] + frame[2]) - bounds[0].max(frame[0]);
                 let overlap_h =
@@ -504,7 +493,6 @@ mod view {
             }
             assert!(cx.debug_bounds(mask(expected.len())).is_none());
         };
-        // 끄는 중에도 영역은 밝다.
         let dragging = PhysicalRect {
             x: 8,
             y: 8,
@@ -515,7 +503,6 @@ mod view {
         cx.simulate_mouse_move(at(50., 44.), MouseButton::Left, Modifiers::default());
         cx.simulate_mouse_up(at(50., 44.), MouseButton::Left, Modifiers::default());
         cx.run_until_parked();
-        // 놓은 뒤(고른 영역)에도 같다.
         check(
             cx,
             PhysicalRect {

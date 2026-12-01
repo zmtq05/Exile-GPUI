@@ -56,8 +56,6 @@ pub fn decode(input: &str) -> Result<Vec<u8>, PobError> {
         .read_to_end(&mut xml)
         .map_err(|_| PobError::Zlib)?;
 
-    // Probe one byte separately: never inflate more than limit + 1, and avoid
-    // growing the XML allocation beyond the limit just to detect an overflow.
     let mut overflow = [0; 1];
     if xml.len() == XML_LIMIT && decoder.read(&mut overflow).map_err(|_| PobError::Zlib)? != 0 {
         return Err(PobError::TooLarge { limit: XML_LIMIT });

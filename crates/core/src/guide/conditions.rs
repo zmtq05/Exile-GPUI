@@ -9,7 +9,6 @@ pub enum Bandit {
     Oak,
 }
 
-/// 가이드 단계가 보이는지 정하는 플레이어 쪽 조건.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Conditions {
     pub bandit: Bandit,

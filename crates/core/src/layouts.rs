@@ -1,14 +1,6 @@
-//! 지역 배치 그림(원본 Act-Decoder)의 파일 이름 규칙과 지역별 목록.
-//!
-//! 파일은 `<지역 ID> <변형>.jpg`이다. 변형은 `1`, `2`처럼 한 장씩 보이는 그림, `x`처럼 덧붙는 작은 그림,
-//! `1_1`처럼 원본이 고른 그림 아래에서만 보이는 하위 그림이다. 우리는 하위 그림을 고르지 않으므로
-//! 최상위 변형(숫자 한 자리와 `x`)만 보여 준다.
-
 use std::path::{Path, PathBuf};
 
-/// 팩 안의 폴더.
 pub const DIR: &str = "layouts";
-/// 팩 루트의 Exile-UI MIT 고지.
 pub const NOTICE: &str = "NOTICE-Exile-UI-layouts.txt";
 const EXTENSION: &str = ".jpg";
 

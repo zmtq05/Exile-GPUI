@@ -48,8 +48,6 @@ fn diagnostic(
     }
 }
 
-/// 가이드 TOML을 읽는다. 표를 한 번만 파싱하고, 같은 표로 `SourceMap`을 만든 뒤
-/// 그대로 역직렬화한다(설계 16번).
 pub fn parse_file(path: &Path, text: &str) -> Result<GuideFile, Vec<Diagnostic>> {
     let root = DeTable::parse(text).map_err(|e| {
         vec![diagnostic(

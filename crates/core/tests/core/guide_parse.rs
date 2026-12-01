@@ -19,8 +19,6 @@ fn parse(rel: &str) -> (GuideFile, String) {
     (parse_file(&path, &text).unwrap(), text)
 }
 
-/// 1부터 세는 줄 번호. `[[section]]`/`[[section.page]]`/`[[section.page.step]]` 개수로
-/// S번째 구간 P번째 페이지의 T번째 단계를 찾고 그 안에서 `key`로 시작하는 첫 줄을 돌려준다.
 fn line_of_step_key(text: &str, section: usize, page: usize, step: usize, key: &str) -> u32 {
     let (mut s, mut p, mut t) = (-1i64, -1i64, -1i64);
     for (i, line) in text.lines().enumerate() {
@@ -72,7 +70,6 @@ fn valid_file_parses() {
     let line = text.lines().nth(loc.line as usize - 1).unwrap();
     assert_eq!(&line[loc.column as usize - 1..][..7], "\"1_1_1\"");
 
-    // 표 자체와 다른 경로
     assert_eq!(
         g.locations.get("meta.format_version").unwrap().line,
         line_containing(&text, "format_version")
@@ -130,7 +127,6 @@ fn valid_file_parses() {
     );
     assert!(g.locations.get("section[9]").is_none());
 
-    // 값
     let first = &g.sections[0];
     assert_eq!(first.pages[0].area.as_str(), "1_1_1");
     assert_eq!(first.pages[1].area.as_str(), "1_1_town");
@@ -279,7 +275,6 @@ fn parse_err(text: &str) -> Vec<exile_core::Diagnostic> {
     parse_file(Path::new("inline.toml"), text).unwrap_err()
 }
 
-/// 진단이 하나이고 `Parse`이며, `needle`이 든 줄에 있는지 확인한다.
 fn assert_single_parse_on(text: &str, needle: &str) -> exile_core::Diagnostic {
     let diags = parse_err(text);
     assert_eq!(diags.len(), 1, "{diags:?}");

@@ -56,7 +56,6 @@ fn zone_pictures_are_top_level_files_of_that_zone_in_number_order_with_x_last() 
             )
         })
         .collect();
-    // 변형이 한 자리 숫자나 x가 아닌 그림("10")은 원본도 최상위로 보지 않는다.
     assert_eq!(
         found,
         [
@@ -66,7 +65,6 @@ fn zone_pictures_are_top_level_files_of_that_zone_in_number_order_with_x_last() 
         ]
     );
     assert!(zone_pictures(dir.path(), "g9_9").is_empty());
-    // PoE2 로그의 지역 ID는 대문자가 섞여 있다.
     std::fs::write(dir.path().join("g1_2 1.jpg"), b"").unwrap();
     assert_eq!(zone_pictures(dir.path(), "G1_2").len(), 1);
     assert!(zone_pictures(&dir.path().join("none"), "1_1_2").is_empty());

@@ -1,6 +1,3 @@
-//! 키 훅 진단(P0-2). 게임(또는 `--exe <이름>`)을 찾아 훅을 걸고 판정 기록을 한 줄씩 찍는다.
-//!
-//! 표준 입력 명령: `loss`(훅 강제 해제), `stats`, `q`(합계를 찍고 종료).
 #![cfg(windows)]
 
 use std::io::BufRead;
@@ -18,7 +15,6 @@ use windows::core::HRESULT;
 struct Totals {
     actions: u32,
     foreground_changes: u32,
-    /// `HookEvent::Action`만 센 (동작, 단계)별 합계.
     per_action: std::collections::BTreeMap<String, u32>,
 }
 

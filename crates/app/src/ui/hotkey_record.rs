@@ -19,7 +19,6 @@ const NAMED_KEYS: [(KeyName, &str); 5] = [
     (KeyName::Enter, "enter"),
 ];
 
-/// 설정 창에서 기록할 때와 닫기 키를 판정할 때 같은 GPUI 키 이름을 사용한다.
 pub(super) fn gpui_key_name(key: KeyName) -> Option<String> {
     match key {
         KeyName::F(n) => Some(format!("f{n}")),

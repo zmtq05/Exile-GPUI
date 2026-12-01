@@ -230,7 +230,6 @@ fn rendered_notice_reports_its_wrapped_physical_size() {
 #[test]
 fn rendered_labels_trigger_their_own_actions() {
     let (_, clicks) = render_notice(&choice(3), 300);
-    // The rendered "사본 유지" button was clicked first, then "기본으로 되돌리기".
     assert_eq!(
         *clicks.borrow(),
         [
@@ -262,7 +261,6 @@ fn recheck_before_the_file_operation_finishes_does_not_restore_the_choice() {
     queue.reconcile_copies(current(vec![choice(3)]), None);
     assert!(queue.keys().is_empty());
 
-    // The operation failed: the copy is still stale, so the choice comes back.
     queue.reconcile_copies(current(vec![choice(3)]), Some(keep));
     assert_eq!(queue.keys(), ["stale-copy-3"]);
 }

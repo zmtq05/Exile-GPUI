@@ -9,7 +9,9 @@ use crate::{
     app::{
         MenuInput, hook_inbox_drained,
         item_menu::ItemMenuPlacement,
-        windows::{PANEL_ACQUIRE, PANEL_DEBUG, PANEL_GUIDE, PANEL_GUIDE_SELECT, panel_visibility},
+        windows::{
+            PANEL_DEBUG, PANEL_GUIDE, PANEL_GUIDE_SELECT, PanelVisibilityInput, panel_visibility,
+        },
     },
     capture_worker::CaptureResult,
     paste::PasteOutcome,
@@ -18,8 +20,6 @@ use crate::{
 };
 
 impl Coordinator {
-    // 표시/숨김은 이 전경 작업 하나에서만, await 없이 순서대로 적용한다.
-    // 이벤트별 작업을 만들지 않아 오래된 표시 요청이 최신 전경 상태를 덮지 않는다.
     pub(super) fn sync_panels(
         &mut self,
         cx: &mut AsyncApp,
@@ -52,7 +52,6 @@ impl Coordinator {
                     || self.overlays.gem_cut.is_some()
                     || self.overlays.item_menu.is_some()
                     || self.overlays.menu_widget.is_some()
-                    // 게임이 배경에서 연결되어 첫 배치도 못 한 가이드를 미리 숨기지 않는다.
                     || (placement.is_none() && !foreground);
                 let (visible, next) = self.app_state.guide_fade.update(
                     Instant::now(),
@@ -63,22 +62,22 @@ impl Coordinator {
                 );
                 (foreground, model.session.active_slot(), visible, next)
             });
-        let desired = panel_visibility(
-            self.attached.is_some(),
+        let desired = panel_visibility(PanelVisibilityInput {
+            attached: self.attached.is_some(),
             foreground,
-            self.app_state.guide_open && fade_visible,
-            self.app_state.debug_open,
+            guide_open: self.app_state.guide_open && fade_visible,
+            debug: self.app_state.debug_open,
             menu_open,
-            self.calibration.context.is_some(),
+            calibrating: self.calibration.context.is_some(),
             slots_open,
-            self.paste_state.popup.is_some()
+            acquire_open: self.paste_state.popup.is_some()
                 && self
                     .attached
                     .as_ref()
                     .is_some_and(|a| game::foreground_pid() == Some(a.game.pid)),
-        );
+        });
         let popup_input = if let Some(popup) = &mut self.overlays.acquire {
-            if desired[PANEL_ACQUIRE] {
+            if desired.acquire {
                 let current = self.attached.as_ref().expect("visible purchase");
                 let placement = popup
                     .place(
@@ -133,8 +132,8 @@ impl Coordinator {
         if let Some(hook) = self.attached.as_ref().and_then(|a| a.hook.as_ref()) {
             hook.set_acquire_rect(popup_input);
         }
-        if desired[PANEL_GUIDE_SELECT]
-            && self.shown[PANEL_GUIDE_SELECT]
+        if desired.guide_select
+            && self.shown.guide_select
             && prev_select_size != self.windows.select_size
             && let Some(current) = &self.attached
         {
@@ -147,8 +146,8 @@ impl Coordinator {
                 )
             });
         }
-        if desired[PANEL_GUIDE]
-            && self.shown[PANEL_GUIDE]
+        if desired.guide
+            && self.shown.guide
             && (guide_client_changed || prev_guide_height != self.windows.guide_height)
             && let Some(current) = &self.attached
         {
@@ -161,8 +160,8 @@ impl Coordinator {
                 )
             });
         }
-        if desired[PANEL_DEBUG]
-            && self.shown[PANEL_DEBUG]
+        if desired.debug
+            && self.shown.debug
             && prev_debug_height != self.windows.debug_height
             && let Some(current) = &self.attached
         {
@@ -175,19 +174,15 @@ impl Coordinator {
                 )
             });
         }
-        // Raise notices last, so new panels do not cover the choices.
-        let raise_notices = desired
-            .iter()
-            .zip(self.shown)
-            .any(|(&visible, was)| visible && !was);
-        self.shown[PANEL_ACQUIRE] = desired[PANEL_ACQUIRE];
-        let guide_was_shown = self.shown[PANEL_GUIDE];
-        for (index, visible) in desired
+        let raise_notices = desired.any_newly_shown(self.shown);
+        let guide_was_shown = self.shown.guide;
+        for (index, (visible, was)) in desired
+            .window_flags()
             .into_iter()
-            .take(self.windows.hwnds.len())
+            .zip(self.shown.window_flags())
             .enumerate()
         {
-            if visible == self.shown[index] {
+            if visible == was {
                 continue;
             }
             if visible {
@@ -200,8 +195,8 @@ impl Coordinator {
             } else {
                 window::hide(self.windows.hwnds[index]);
             }
-            self.shown[index] = visible;
         }
+        self.shown = desired;
         let mut gem_links_shown = false;
         if let Some(popup) = &mut self.overlays.gem_links {
             if let Some(current) = self
@@ -402,7 +397,6 @@ impl Coordinator {
     }
 
     pub(super) async fn wait_next(&mut self, cx: &mut AsyncApp, delay: Duration) {
-        // 입력·작업자 결과·타이머를 함께 기다리되, 표시 구간은 await 없이 끝낸다.
         enum Wake {
             Menu(Option<MenuInput>),
             Capture(Option<(u64, CaptureResult)>),

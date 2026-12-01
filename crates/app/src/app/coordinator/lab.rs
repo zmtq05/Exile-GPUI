@@ -1,5 +1,3 @@
-//! 미궁 배치 오버레이의 상태: 저장 자료, 추적, 가져오기 감시.
-
 use std::{
     path::Path,
     sync::Arc,
@@ -25,7 +23,6 @@ use crate::{
 };
 
 pub(super) struct LabState {
-    /// 설정이 켜져 있고 PoE1이다.
     pub(super) enabled: bool,
     files: Arc<LabFiles>,
     assets: LabAssets,
@@ -35,7 +32,6 @@ pub(super) struct LabState {
     token: u64,
     revision: u64,
     tracker: Option<Tracker>,
-    /// 마지막 지역 진입 줄의 이름. 지역이 생성되면 비운다.
     area_name: Option<String>,
 }
 
@@ -68,7 +64,6 @@ impl LabState {
         self.token
     }
 
-    /// 로그는 꺼져 있어도 이름만 따라가 두어 켤 때 바로 위치를 지정할 수 있게 한다.
     pub(super) fn on_log(&mut self, event: &LogEvent) {
         match event {
             LogEvent::AreaGenerated { area, seed, .. } => {
@@ -94,7 +89,6 @@ impl LabState {
         self.revision += 1;
     }
 
-    /// 켜짐 상태가 바뀌면 자료와 진행을 비운다.
     fn set_enabled(&mut self, enabled: bool) {
         if self.enabled == enabled {
             return;
@@ -137,7 +131,6 @@ impl LabState {
 }
 
 impl Coordinator {
-    /// 설정을 반영하고, 필요하면 저장 자료를 읽거나 추적을 시작한다.
     pub(super) fn sync_lab(&mut self, cx: &mut AsyncApp) {
         let enabled = self.app_state.game == Game::Poe1
             && self
@@ -191,7 +184,6 @@ impl Coordinator {
         }
     }
 
-    /// 아이템 링크 메뉴의 poelab.com 선택과 오버레이 아이콘이 쓰는 감시 시작. 이전 감시는 취소한다.
     pub(super) fn start_lab_import(&mut self, cx: &mut AsyncApp) {
         let Some(pid) = self
             .attached
@@ -213,7 +205,6 @@ impl Coordinator {
         self.lab.import = Some((token, executor.spawn(job.run(executor.clone()))));
     }
 
-    /// 파일에 쓴 결과는 감시가 바뀌었어도 반영한다. 화면 밖 동작은 현재 감시의 것만 따른다.
     pub(super) fn lab_import_update(&mut self, token: u64, update: ImportUpdate) {
         let current = self
             .lab
@@ -291,7 +282,6 @@ impl Coordinator {
         self.windows.notices.push(UiNotice::new(key, text, level));
     }
 
-    /// 열려 있는 오버레이 창의 클릭만 받는다.
     pub(super) fn handle_lab_action(
         &mut self,
         cx: &mut AsyncApp,
@@ -334,7 +324,6 @@ impl Coordinator {
     }
 }
 
-/// 현재 지역이 미궁(시험 제외)인지.
 pub(super) fn in_lab(area: Option<&str>) -> bool {
     area.is_some_and(lab::is_lab_area)
 }

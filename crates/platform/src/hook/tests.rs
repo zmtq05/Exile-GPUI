@@ -50,7 +50,6 @@ fn wheel_state() -> (State, async_channel::Receiver<HookEvent>) {
             hook: None,
             retry_install: false,
             last_reinstall_ms: now,
-            // 모의 전경 상태를 쓰는 시험에서는 등록된 WinEvent 훅으로 취급한다.
             win_event: HWINEVENTHOOK(std::ptr::dangling_mut()),
             watchdog_timer: 1,
             deadline_timer: 0,
@@ -134,7 +133,7 @@ fn marked_key_input(index: u16, pressed: bool, time: u32, marker: usize) -> bool
     handle_key(
         WPARAM(message as usize),
         LPARAM(&kb as *const _ as isize),
-        |_| {}, // 시험 시각은 입력과 emit_deadlines에 직접 전달한다.
+        |_| {},
     )
 }
 
@@ -234,7 +233,6 @@ fn click_inside_menu_does_not_close() {
 #[test]
 fn escape_closes_menu_and_passes_to_game() {
     let (controls, rx) = short_long_keyboard();
-    // Wheel mode normally consumes Esc; the visible menu must win.
     let token = store_mode(&controls.mode, Mode::Wheel);
     controls.item_menu.activate(41, ITEM_RECT);
     assert!(!key_input(0x01, true, 100));
@@ -518,7 +516,6 @@ fn full_action_queue_passes_new_key_presses_until_release() {
         assert!(!key_input(scan, true, 100), "scan={scan:x}");
         assert_eq!(rx.try_recv(), Ok(filler));
         if scan == ESC_SCAN {
-            // 큐가 비고 메뉴가 열려도 첫 누름을 통과시킨 ESC는 메뉴를 닫지 않는다.
             controls.escape_menu.activate(42, ITEM_RECT);
         }
         assert!(!key_input(scan, true, 101));
@@ -588,7 +585,6 @@ fn hint_release_retries_if_the_event_queue_fills_after_opening() {
         })
     );
 
-    // 이미 뗀 길게 누름의 열기 알림이 유실됐으면 닫기를 따로 보내지 않는다.
     assert!(key_input(0x0f, true, 400));
     with_state(|s| s.emit(HookEvent::EscapeLongPress));
     assert!(key_input(0x0f, false, 600));
@@ -807,7 +803,7 @@ fn unicode_packet_passes_without_touching_a_colliding_key_slot() {
     let (_, rx) = short_long_keyboard();
     let packet = KBDLLHOOKSTRUCT {
         vkCode: u32::from(VK_PACKET.0),
-        scanCode: u32::from('='), // U+003D collides with F3.
+        scanCode: u32::from('='),
         flags: LLKHF_INJECTED,
         time: 100,
         ..Default::default()
@@ -1076,7 +1072,6 @@ fn ctrl_and_shift_wheel_adjust_tree_while_plain_wheel_passes() {
     assert!(!wheel(-120));
     assert!(rx.try_recv().is_err());
 
-    // Ctrl+휠: 크기 조절
     assert!(!key_input(0x1D, true, 100));
     assert!(wheel(120));
     assert_eq!(
@@ -1095,12 +1090,10 @@ fn ctrl_and_shift_wheel_adjust_tree_while_plain_wheel_passes() {
         }))
     );
 
-    // Ctrl+Shift 동시 입력은 통과
     assert!(!key_input(0x2A, true, 101));
     assert!(!wheel(120));
     assert!(rx.try_recv().is_err());
 
-    // Shift+휠: 투명도 조절
     assert!(!key_input(0x1D, false, 102));
     assert!(wheel(120));
     assert_eq!(
@@ -1119,7 +1112,6 @@ fn ctrl_and_shift_wheel_adjust_tree_while_plain_wheel_passes() {
         }))
     );
 
-    // 전경 상실 뒤에는 통과
     with_state(|s| set_foreground(s, false));
     assert_eq!(load_mode(&controls.mode), Mode::Default);
     assert_eq!(rx.try_recv(), Ok(HookEvent::ModeEnded(EndedMode::Tree)));
@@ -1359,7 +1351,6 @@ fn unobserved_wheel_round_trip_cancels_omni_before_keyup() {
 
     assert!(key_input(index, true, 100));
     expect_action(&rx, ActionKey::Omni, ActionPhase::Pending);
-    // 두 UI 원자 갱신 사이에는 훅 콜백이나 메시지 처리가 없다.
     store_mode(&controls.mode, Mode::Wheel);
     store_mode(&controls.mode, Mode::Default);
     assert!(key_input(index, false, 299));
@@ -1483,7 +1474,6 @@ fn held_ctrl_survives_focus_loss_and_return_before_popup_digit() {
     with_state(|s| {
         set_foreground(s, false);
         set_foreground_with(s, true, || [1, 0, 0, 0]);
-        // The real foreground path reinstalls the hook. Do not leave it installed.
         if let Some(hook) = s.hook.take() {
             unsafe { UnhookWindowsHookEx(hook) }.unwrap();
         }
@@ -1507,7 +1497,7 @@ fn held_ctrl_survives_focus_loss_and_return_before_popup_digit() {
 #[test]
 fn keyboard_observes_popup_open_and_close_without_a_message_pump_turn() {
     let (controls, rx) = short_long_keyboard();
-    assert!(!key_input(3, true, 1)); // This down already belongs to the game.
+    assert!(!key_input(3, true, 1));
     controls.publish_digits(2, 73);
     assert!(!key_input(3, false, 2));
     assert!(key_input(2, true, 10));

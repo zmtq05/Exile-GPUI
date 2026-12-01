@@ -1,4 +1,3 @@
-//! 공통 표현. 글꼴·여백·행은 글자 크기에 비례하고 테두리와 모서리는 물리 크기가 고정된다.
 use exile_core::{
     datapack::GemColor,
     guide::{Span, SpanKind},
@@ -78,16 +77,18 @@ pub fn span_color(kind: SpanKind) -> Rgba {
     }
 }
 
-/// No fixed height: callers choose an intrinsic body or a full-window panel.
 pub fn panel(theme: &Theme, scale: f32) -> Div {
     padded(panel_frame(theme, scale), theme, scale)
 }
 
+pub(super) const PANEL_PADDING_Y: f32 = 8.;
+
 pub(super) fn padded(content: Div, theme: &Theme, scale: f32) -> Div {
-    content.px(theme.px(10., scale)).py(theme.px(8., scale))
+    content
+        .px(theme.px(10., scale))
+        .py(theme.px(PANEL_PADDING_Y, scale))
 }
 
-/// Keep chrome outside the guide's clipping viewport.
 pub(super) fn panel_frame(theme: &Theme, scale: f32) -> Div {
     div()
         .relative()
@@ -138,7 +139,6 @@ pub fn button(label: impl Into<SharedString>, kind: ButtonKind, theme: &Theme, s
         .child(label.into())
 }
 
-/// Compact text controls, used only in the active settings window.
 pub fn settings_button(
     label: impl Into<SharedString>,
     kind: ButtonKind,
@@ -287,7 +287,6 @@ fn direction_glyph(thin: &str) -> &'static str {
     }
 }
 
-/// Byte end of the adjacent word, or of its first scalar if the word exceeds eight.
 fn icon_word_end(text: &str) -> Option<usize> {
     let mut chars = text.char_indices();
     let (_, first) = chars.next()?;
@@ -305,8 +304,6 @@ fn icon_word_end(text: &str) -> Option<usize> {
     Some(text.len())
 }
 
-/// Adjacent colored names and particles share one wrapping text layout.
-/// Keycaps, direction glyphs and icons interrupt that layout as separate elements.
 pub(super) fn rich_line(
     spans: Vec<Span>,
     muted: bool,
@@ -336,7 +333,6 @@ pub(super) fn rich_line(
     let keep_text_spacing = spans[first_inline..]
         .iter()
         .any(|span| matches!(span.kind, SpanKind::Direction | SpanKind::Icon(_)));
-    // Direction glyphs and icons keep the spacing already present in the text.
     let gap = if keep_text_spacing {
         Pixels::ZERO
     } else {

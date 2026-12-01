@@ -1,5 +1,3 @@
-//! 이름 끝소리에 맞는 한국어 조사 선택.
-
 use super::placeholder::Particle;
 
 pub fn choose(word: &str, p: Particle) -> &'static str {
@@ -7,7 +5,6 @@ pub fn choose(word: &str, p: Particle) -> &'static str {
         .chars()
         .rev()
         .find(|c| !matches!(c, ')' | ']' | '}' | '\'' | '"' | '’' | '”' | '.'));
-    // 한글 종성 번호: 0은 받침 없음, 8은 ㄹ, 나머지는 다른 받침이다.
     let jong = match last {
         Some(c @ '\u{AC00}'..='\u{D7A3}') => Some((u32::from(c) - 0xAC00) % 28),
         Some('0' | '3' | '6') => Some(1),

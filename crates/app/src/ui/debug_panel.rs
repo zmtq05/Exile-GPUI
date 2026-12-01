@@ -1,6 +1,3 @@
-//! 개인정보 없이 입력 감시·화면 감지·진행 위치·최근 입력을 보여 주는 클릭 통과 패널.
-//! 내용은 [`super::debug_sections`]가 만들고 여기서는 그리기만 한다. 제목·`✕`·스크롤은 없고
-//! 높이는 내용에 맞춘다(가이드와 같이 본문을 재서 알린다).
 use exile_platform::hook::tick_ms;
 use exile_platform::keys::{input_key_name, local_ms_of_day};
 use gpui::{
@@ -15,14 +12,12 @@ use super::debug_sections::{
 use super::theme::{self, Theme};
 use crate::omni;
 
-/// 정상 값의 초록. 가이드의 민첩 젬 초록과 같은 값이다(시안 `debug-4`).
 const GOOD_TEXT: Rgba = Rgba {
     r: 0x4F as f32 / 255.,
     g: 0xD0 as f32 / 255.,
     b: 0x4F as f32 / 255.,
     a: 1.,
 };
-/// 오류 글자색. 알림·설정 창의 오류와 같다.
 const ERROR_TEXT: Rgba = Rgba {
     r: 0xF2 as f32 / 255.,
     g: 0xC2 as f32 / 255.,
@@ -204,11 +199,9 @@ impl Render for DebugPanel {
             .child(body)
             .on_children_prepainted(move |bounds, window, cx| {
                 let scale = window.scale_factor();
-                // hide()는 창을 1×1로 줄인다. 그 크기는 내용 폭이 아니다.
                 if f32::from(window.viewport_size().width) * scale <= 1. {
                     return;
                 }
-                // 잰 자식은 안쪽 여백을 포함하고 고정 틀의 테두리 둘은 포함하지 않는다.
                 let height = (f32::from(bounds[0].size.height) * scale + 2. * theme::BORDER_WIDTH)
                     .ceil() as u32;
                 let _ = view.update(cx, |panel, cx| {

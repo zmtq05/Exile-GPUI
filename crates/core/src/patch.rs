@@ -33,7 +33,6 @@ impl PatchVersion {
                 }
             })
             .collect::<Result<Vec<_>, _>>();
-        // 숫자가 아닌 조각은 자리 수 부족보다 먼저 알린다.
         let parts = parts?;
         if parts.len() < 2 {
             return Err(PatchError::TooFewParts);
@@ -41,7 +40,6 @@ impl PatchVersion {
         Ok(PatchVersion(parts))
     }
 
-    /// (메이저, 마이너). 리그 구분에 쓴다.
     pub fn league(&self) -> (u32, u32) {
         (self.0[0], self.0[1])
     }

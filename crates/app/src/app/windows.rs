@@ -27,13 +27,10 @@ use crate::{
 
 pub(super) const PANEL_GUIDE: usize = 0;
 pub(super) const PANEL_DEBUG: usize = 1;
-pub(super) const PANEL_SEARCH: usize = 2;
-pub(super) const PANEL_CALIBRATE: usize = 3;
+const PANEL_SEARCH: usize = 2;
+const PANEL_CALIBRATE: usize = 3;
 pub(super) const PANEL_GUIDE_SELECT: usize = 4;
-pub(super) const PANEL_ACQUIRE: usize = 5;
 
-/// Centered in the client area (builder decision): the top-right and top-center
-/// default positions already belong to choice notices and the acquisition popup.
 pub(super) fn guide_select_rect(client: PhysicalRect, (width, height): (u32, u32)) -> PhysicalRect {
     let center = client.center();
     clamp_into(
@@ -68,31 +65,61 @@ pub(super) fn panel_rect(
         width,
         height,
     });
-    // 디버그 패널의 높이는 저장된 값이 아니라 내용이 정한다.
     clamp_into(PhysicalRect { height, ..rect }, client)
 }
 
-/// Visibility order: guide, debug, search, calibration, slots, acquisition.
-#[allow(clippy::too_many_arguments)] // The inputs are the attachment and each panel's flags.
-pub fn panel_visibility(
-    attached: bool,
-    foreground: bool,
-    guide_open: bool,
-    debug: bool,
-    menu_open: bool,
-    calibrating: bool,
-    slots_open: bool,
-    acquire_open: bool,
-) -> [bool; 6] {
-    let visible = attached && foreground;
-    [
-        visible && guide_open,
-        visible && debug,
-        visible && menu_open && !slots_open,
-        visible && calibrating && !slots_open,
-        visible && slots_open,
-        visible && acquire_open,
-    ]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PanelVisibilityInput {
+    pub attached: bool,
+    pub foreground: bool,
+    pub guide_open: bool,
+    pub debug: bool,
+    pub menu_open: bool,
+    pub calibrating: bool,
+    pub slots_open: bool,
+    pub acquire_open: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PanelVisibility {
+    pub guide: bool,
+    pub debug: bool,
+    pub search: bool,
+    pub calibrate: bool,
+    pub guide_select: bool,
+    pub acquire: bool,
+}
+
+impl PanelVisibility {
+    pub(super) fn window_flags(self) -> [bool; 5] {
+        [
+            self.guide,
+            self.debug,
+            self.search,
+            self.calibrate,
+            self.guide_select,
+        ]
+    }
+
+    pub(super) fn any_newly_shown(self, previous: Self) -> bool {
+        self.window_flags()
+            .into_iter()
+            .zip(previous.window_flags())
+            .any(|(visible, was)| visible && !was)
+            || (self.acquire && !previous.acquire)
+    }
+}
+
+pub fn panel_visibility(input: PanelVisibilityInput) -> PanelVisibility {
+    let visible = input.attached && input.foreground;
+    PanelVisibility {
+        guide: visible && input.guide_open,
+        debug: visible && input.debug,
+        search: visible && input.menu_open && !input.slots_open,
+        calibrate: visible && input.calibrating && !input.slots_open,
+        guide_select: visible && input.slots_open,
+        acquire: visible && input.acquire_open,
+    }
 }
 
 pub(super) struct Windows {
@@ -101,7 +128,6 @@ pub(super) struct Windows {
     pub(super) guide_height: u32,
     pub(super) guide_placement: Option<PhysicalRect>,
     pub(super) debug_height: u32,
-    /// Physical size of the guide selector for its current rows and font size.
     pub(super) select_size: (u32, u32),
     pub(super) menu_rect: PhysicalRect,
 }
@@ -135,8 +161,6 @@ impl Windows {
         }
     }
 
-    // cx.spawn 전경 작업에서만 호출한다. hide가 줄인 크기를 표시 전에 복원한다.
-    // 배치는 물리 픽셀이므로 DPI 배율을 다시 곱하지 않는다.
     pub(super) fn show_panel(&mut self, index: usize, state: &AppState, client: PhysicalRect) {
         let rect = match index {
             PANEL_SEARCH => self.menu_rect,
@@ -151,7 +175,6 @@ impl Windows {
         }
     }
 
-    // 호출자는 반드시 cx.spawn 전경 작업이며 App 대여 밖이어야 한다.
     pub(super) fn hide(&self) {
         for hwnd in self.hwnds {
             window::hide(hwnd);
@@ -207,7 +230,6 @@ impl Attached {
 
     pub(super) async fn stop(self, cx: &mut AsyncApp) {
         self.request_stop();
-        // The log pump only holds a Weak and uses it synchronously in the foreground.
         let hook = self
             .hook
             .map(|hook| std::rc::Rc::into_inner(hook).expect("게임 훅 단독 소유"));
@@ -228,7 +250,6 @@ impl Attached {
                 }
             })
             .await;
-        // 닫힌 채널의 마지막 backlog까지 적용한 뒤에만 다시 연결/저장한다.
         for pump in self.pumps {
             pump.await;
         }
@@ -256,7 +277,6 @@ pub(super) fn submit_search(
 pub(super) struct CalibrationCapture {
     pub(super) id: u64,
     pub(super) context: Result<CaptureContext, String>,
-    /// 캡처 전에 고른 대상. 이 요청의 늦은 결과가 새 대상의 화면을 열지 못하게 요청과 함께 묶는다.
     pub(super) target: omni::CalibrationTarget,
 }
 
@@ -274,7 +294,6 @@ pub(super) fn attached_context(current: &Attached) -> Result<CaptureContext, Str
     )
 }
 
-/// 대상을 고른 뒤에만 호출한다. 대상 없이 화면을 먼저 잡는 경로는 없다.
 pub(super) fn start_calibration(
     attached: Option<&Attached>,
     menu: &mut MenuState,
@@ -300,7 +319,6 @@ pub(super) fn start_calibration(
     })
 }
 
-/// 다른 요청(다른 대상 포함)이 대기 자리를 차지했거나 전경 세대가 바뀌었으면 멈춘 화면을 열지 않는다.
 pub(super) fn finish_calibration_capture(
     menu: &mut MenuState,
     pending: &mut Option<CalibrationCapture>,
@@ -315,7 +333,6 @@ pub(super) fn finish_calibration_capture(
     (request == Some(CaptureKind::FullClient)).then_some((pending.context, pending.target))
 }
 
-/// 목록 창 위치. 높이는 내용에 맞추고 클라이언트 안으로 민다.
 pub(super) fn menu_rect_at(
     client: PhysicalRect,
     x: i32,
@@ -334,7 +351,6 @@ pub(super) fn menu_rect_at(
     )
 }
 
-/// 처음 열 때는 커서 옆(오른쪽 아래 12px), 같은 목록 창 안에서 바뀔 때는 `anchor` 자리 그대로.
 pub(super) fn menu_rect(
     client: PhysicalRect,
     anchor: Option<PhysicalRect>,

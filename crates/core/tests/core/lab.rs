@@ -225,7 +225,6 @@ fn manual_placement_replaces_the_old_visit_only_when_names_match() {
 fn trial_keeps_earlier_visit_marks_but_resets_later_rooms_and_seed_matching() {
     let compass = compass();
     let mut tracker = Tracker::start(&compass, ROOM, Some(PASSAGE));
-    // Visit a later room first, as if the tracker were started in the next section.
     assert!(tracker.visited(4));
     enter(&mut tracker, &compass, ROOM, 15, HALL);
     assert_eq!(tracker.current(), Some(5));

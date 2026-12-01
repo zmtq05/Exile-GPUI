@@ -81,7 +81,6 @@ impl Repo {
             &fixtures.join("datapack-mini/game"),
             &root.join("build/pack-staging/3.29.3.4/game"),
         );
-        // These packaging/provenance fixtures use the large guide's game IDs.
         let gems = root.join("build/pack-staging/3.29.3.4/game/gems.json");
         let table: exile_core::datapack::Gems =
             serde_json::from_slice(&fs::read(&gems).unwrap()).unwrap();
@@ -580,7 +579,6 @@ fn nonregular_vendor_files_cannot_publish_pack() {
         let published = repo.run().unwrap();
         let path = repo.staging().join(relative);
         fs::remove_file(&path).unwrap();
-        // A directory exercises nonregular rejection without symlink privileges.
         fs::create_dir(&path).unwrap();
 
         let error = repo.run().unwrap_err().to_string();

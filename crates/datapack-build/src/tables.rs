@@ -1,7 +1,3 @@
-//! `tables` 명령: 추출한 게임 표(영어·한국어)를 조인해 `game/*.json`과 `build-cache/area_bosses.json`을 만든다.
-//!
-//! 행 번호(`_index`)는 이 추출 안의 조인에만 쓰고, 저장은 모두 `Id`로 한다(설계 §2.2).
-
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
@@ -21,13 +17,11 @@ use serde::Serialize;
 use crate::config::BuildConfig;
 use crate::exceptions::Exceptions;
 
-/// 확인용 값: 한국어 추출이 영어로 바뀌었거나 열이 어긋나면 이 값이 사라진다.
 const CONFIRM_GEM_KO: &str = "화염구";
 const CONFIRM_CLIENT_STRING_KO: &str = "아이템 종류";
 const CONFIRM_AREA_KO: &str = "라이온아이 초소";
 const CONFIRM_POE2_AREA_KO: &str = "클리어펠 야영지";
 
-/// 한국어 이름이 유일해야 하는 아이템 종류(클립보드 "아이템 종류" 줄에서 젬을 가려내는 데 쓴다).
 const GEM_ITEM_CLASSES: [&str; 2] = ["Active Skill Gem", "Support Skill Gem"];
 const POE2_UNCUT_CLASSES: [&str; 3] = [
     "UncutSkillGemStackable",
@@ -74,7 +68,6 @@ impl fmt::Display for TablesReport {
     }
 }
 
-/// 원본 표 행. 열 이름은 추출 파일 그대로다.
 #[allow(non_snake_case)]
 mod raw {
     use exile_core::datapack::GemColor;
@@ -111,12 +104,11 @@ mod raw {
         type Error = String;
 
         fn try_from(value: u32) -> Result<Self, Self::Error> {
-            // 3.29.3.4/5의 SkillGems → BaseItemTypes 조인으로 확인한 값.
             let color = match value {
-                1 => GemColor::Str,   // 방패 돌진
-                2 => GemColor::Dex,   // 서리 칼날
-                3 => GemColor::Int,   // 화염구
-                4 => GemColor::White, // 포탈
+                1 => GemColor::Str,
+                2 => GemColor::Dex,
+                3 => GemColor::Int,
+                4 => GemColor::White,
                 _ => return Err(format!("SkillGems.GemColour 값 {value}를 알 수 없습니다")),
             };
             Ok(Self(color))
@@ -165,7 +157,6 @@ mod raw {
 
 use raw::Row;
 
-/// 한 표의 영어·한국어 행. 같은 `_index`가 같은 행이다.
 struct Pair<T> {
     en: Vec<T>,
     ko: Vec<T>,
@@ -221,7 +212,6 @@ fn load_rows<T: Row>(raw_dir: &Path, lang: &str, table: &str) -> anyhow::Result<
     Ok(rows)
 }
 
-/// 한국어 이름을 Id로 조인한 뒤 영어 `_index` 순으로 보관한다.
 struct BaseRows {
     en: Vec<raw::BaseItemTypes>,
     ko: Vec<String>,
@@ -300,7 +290,6 @@ impl Tables {
     }
 }
 
-/// 실패를 모아 두었다가 한 번에 보고한다.
 #[derive(Default)]
 struct Ctx {
     errs: Vec<String>,
@@ -312,7 +301,6 @@ impl Ctx {
         self.errs.push(msg);
     }
 
-    /// 넣은 행의 한국어 이름. 비어 있으면 원본(영어) 이름을 쓰고 보고서에 남긴다.
     fn ko(&mut self, table: &str, id: &str, ko: &str, en: &str) -> String {
         if !ko.trim().is_empty() {
             return ko.to_owned();
@@ -449,7 +437,6 @@ fn build_items(t: &Tables, ctx: &mut Ctx, warnings: &mut Vec<String>) -> Items {
     Items { bases, uniques }
 }
 
-/// `^[12]_\d+_`
 fn is_campaign_area(id: &str) -> bool {
     let b = id.as_bytes();
     if !matches!(b.first(), Some(b'1' | b'2')) || b.get(1) != Some(&b'_') {
@@ -467,7 +454,6 @@ fn act(table: &str, id: &str, value: i32, ctx: &mut Ctx) -> u8 {
     })
 }
 
-/// 같은 직업을 가리키는 보상 행이 여럿일 수 있다. 직업이 비어 있는 행은 모든 직업이다.
 #[derive(Default)]
 struct Classes {
     all: bool,
@@ -645,7 +631,6 @@ pub fn run(
     let mut gems = Gems::new();
     let mut area_bosses: BTreeMap<AreaId, Vec<MonsterId>> = BTreeMap::new();
 
-    // WorldAreas: 캠페인 + 명시한 추가 지역. 같은 한국어 검사와 보스 수집을 적용한다.
     let mut boss_indexes: BTreeSet<usize> = BTreeSet::new();
     for (e, k) in t.world_areas.rows().filter(|(e, _)| {
         is_campaign_area(&e.Id) || ex.extra_area.iter().any(|r| r.area.as_str() == e.Id)
@@ -677,7 +662,6 @@ pub fn run(
         area_bosses.insert(AreaId::from(e.Id.as_str()), bosses);
     }
 
-    // MonsterVarieties: 캠페인 보스 + 예외 파일의 추가 몬스터.
     for extra in &ex.extra_monster {
         match t
             .monster_varieties
@@ -709,7 +693,6 @@ pub fn run(
         );
     }
 
-    // Quest: 1~10막.
     for (e, k) in t.quest.rows().filter(|(e, _)| (1..=10).contains(&e.Act)) {
         let ko = ctx.ko("Quest", &e.Id, &k.Name, &e.Name);
         let act = act("Quest", &e.Id, e.Act, &mut ctx);
@@ -726,7 +709,6 @@ pub fn run(
         );
     }
 
-    // NPCs: 전체.
     for (e, k) in t.npcs.rows() {
         let ko = ctx.ko("NPCs", &e.Id, &k.Name, &e.Name);
         let entry = NameEntry {
@@ -736,7 +718,6 @@ pub fn run(
         ctx.insert("NPCs", &mut names.npcs, NpcId::from(e.Id.as_str()), entry);
     }
 
-    // BaseItemTypes와 gems.json: SkillGems가 가리키고 Id에 Royale이 없는 것.
     let mut gem_by_base: HashMap<usize, GemId> = HashMap::new();
     for g in &t.skill_gems.en {
         let Some(base) = t.base_item_types.en.get(g.BaseItemTypesKey) else {
@@ -772,7 +753,6 @@ pub fn run(
         gem_by_base.insert(base.index, id);
     }
 
-    // ItemClasses: 한국어 이름이 있는 것.
     for (e, k) in t
         .item_classes
         .rows()
@@ -792,10 +772,8 @@ pub fn run(
 
     add_class_names(&t.characters, &t.ascendancy, &mut names, &mut ctx);
 
-    // ClientStrings: 설정에 적은 것만.
     add_client_strings(&t.client_strings, cfg, &mut names, &mut ctx);
 
-    // 보상 묶음: QuestRewards -> QuestRewardOffers -> Quest, Characters, BaseItemTypes(젬만).
     let mut offer_meta: Vec<(OfferId, QuestId)> = Vec::new();
     for o in &t.quest_reward_offers.en {
         match t.quest.en.get(o.QuestKey) {
@@ -876,7 +854,6 @@ pub fn run(
             .merge(classes);
     }
 
-    // quest_rule은 조인 뒤에 적용한다.
     for rule in &ex.quest_rule {
         if rule.skip == Some(true) {
             pending.retain(|_, p| {
@@ -974,7 +951,6 @@ pub fn run(
     let mut item_name_warnings = Vec::new();
     let items = build_items(&t, &mut ctx, &mut item_name_warnings);
 
-    // 검사.
     for err in ex.validate(&names) {
         ctx.err(format!("exceptions.toml: {err}"));
     }
@@ -1182,7 +1158,6 @@ fn unique_en<'a>(table: &str, rows: impl Iterator<Item = (&'a str, &'a str)>, ct
     }
 }
 
-/// 이전 PoE1 추출 메타에는 `game`이 없다.
 fn check_extract_meta(raw_dir: &Path, cfg: &BuildConfig) -> anyhow::Result<()> {
     let path = raw_dir.join("extract-meta.json");
     let text = std::fs::read_to_string(&path)
@@ -1212,7 +1187,6 @@ fn check_extract_meta(raw_dir: &Path, cfg: &BuildConfig) -> anyhow::Result<()> {
     }
 }
 
-/// 키 순서가 정해진 맵을 `to_string_pretty`로 쓰고 줄바꿈 하나로 끝낸다.
 fn write_json<T: Serialize>(path: &Path, value: &T) -> anyhow::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)

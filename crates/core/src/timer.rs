@@ -1,5 +1,3 @@
-//! 캠페인 막 순서, 구간 시간과 입력 유휴 시간 판정.
-
 use std::{
     fmt::{self, Write as _},
     time::{Duration, Instant},
@@ -30,7 +28,6 @@ const POE1: Campaign = Campaign {
     finish: 11,
 };
 
-// PoE2 0.5 팩의 막 값이다. 1.0에서 캠페인 순서가 바뀌면 여기서 갱신한다.
 const POE2: Campaign = Campaign {
     acts: &[
         (1, "1막"),
@@ -152,7 +149,6 @@ impl CampaignTimer {
         }
     }
 
-    /// 완료된 실행은 한 줄로 내보낸다.
     pub fn csv(&self, game: Game) -> Option<CampaignCsv> {
         let name = self.started_at.as_deref().filter(|_| self.completed)?;
         let mut header = String::from("시작 시각(UTC)");
@@ -172,7 +168,6 @@ impl CampaignTimer {
 #[derive(Default)]
 pub struct CampaignClock {
     running: bool,
-    // 직전 전경 표본 시각과 그때 알던 유휴 기한.
     sample: Option<(Instant, Option<Instant>)>,
 }
 
@@ -209,7 +204,6 @@ impl CampaignClock {
         };
         let old_end = last_deadline.map_or(since, |end| end.min(now).max(since));
         let old = old_end.saturating_duration_since(since);
-        // 새 입력이 유휴 상태를 끝냈으면 유휴 구간을 건너뛴다. 겹치는 시간은 한 번만 센다.
         let new = last_input
             .zip(deadline)
             .map_or(Duration::ZERO, |(input, end)| {

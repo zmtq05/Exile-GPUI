@@ -79,7 +79,6 @@ fn executable_icon() -> Vec<u8> {
     let dib_size = 40 + rgba.len() + mask_row_bytes * height as usize;
     let mut ico = Vec::with_capacity(22 + dib_size);
 
-    // ICO 헤더와 디렉터리 항목 하나: 1 plane, 32bpp, DIB 오프셋 22.
     ico.extend([
         0,
         0,

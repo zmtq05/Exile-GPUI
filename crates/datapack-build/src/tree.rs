@@ -80,7 +80,6 @@ fn tag_parts(tag: &str) -> Option<((u32, u32), &str, &str)> {
     Some(((major.parse().ok()?, minor.parse().ok()?), revision, suffix))
 }
 
-// 앞의 0을 뺀 자릿수와 숫자 문자열을 차례로 비교하면 정수 범위에 제한받지 않는다.
 fn decimal_order(part: &str) -> (usize, &str) {
     let digits = part.trim_start_matches('0');
     (digits.len(), digits)
