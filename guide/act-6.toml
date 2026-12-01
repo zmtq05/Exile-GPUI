@@ -26,6 +26,11 @@ id = "a6"
   area = "2_6_1" # 황혼의 해안 / The Twilight Strand
 
     [[section.page.step]]
+    id = "a6.2_6_1.38a5f4"
+    when = { league_start = true, optionals = true }
+    text = "리그 콘텐츠에서 5연결 갑옷 확인(?)"
+
+    [[section.page.step]]
     id = "a6.2_6_1.1fc107"
     text = "{@kill}전멸"
 
@@ -52,6 +57,16 @@ id = "a6"
   area = "2_6_2" # 해안 지대 / The Coast
 
     [[section.page.step]]
+    id = "a6.2_6_2.74e0d3"
+    when = { league_start = true, optionals = true }
+    text = "{@waypoint}활성화 (허리띠/목걸이 퀘스트용)"
+
+    [[section.page.step]]
+    id = "a6.2_6_2.3e661e"
+    text = "{@quest}{npc} 대화"
+    refs = { npc = "npc:Metadata/NPC/League/Chayula/ChayulaFarmerWildFirstEncounter" }
+
+    [[section.page.step]]
     id = "a6.2_6_2.9def5d"
     text = "{@area_move}➞ {area}"
     refs = { area = "area:2_6_4" }
@@ -74,15 +89,15 @@ id = "a6"
   area = "2_6_5" # 카루이 요새 / The Karui Fortress
 
     [[section.page.step]]
+    id = "a6.2_6_5.569d33"
+    when = { optionals = true }
+    text = "↖ 물 따라 · 문신"
+
+    [[section.page.step]]
     id = "a6.2_6_5.29d94a"
     text = "➞ 투코하마의 성채, {@kill}{monster}"
     refs = { monster = "monster:Metadata/Monsters/Tukohama/Tukohama" }
     sub = ["↗"]
-
-    [[section.page.step]]
-    id = "a6.2_6_5.569d33"
-    when = { league_start = true }
-    text = "↙ 섬 {@kill}무리 · 문신"
 
     [[section.page.step]]
     id = "a6.2_6_5.a2df99"
@@ -96,6 +111,13 @@ id = "a6"
 
   [[section.page]]
   area = "2_6_6" # 산등성이 / The Ridge
+
+    [[section.page.step]]
+    id = "a6.2_6_6.c52d68"
+    when = { league_start = true, optionals = true }
+    text = "{@waypoint}활성화 후 ➞ {area} (허리띠/목걸이 퀘스트)"
+    refs = { area = "area:2_6_2", island = "area:2_6_3", town = "area:2_6_town", ridge = "area:2_6_6" }
+    sub = ["{island}의 투기장에서 {@quest_item:베스텔의 원고}", "{@portal}➞ {town}, {@waypoint}➞ {ridge}"]
 
     [[section.page.step]]
     id = "a6.2_6_6.c39b6c"
@@ -162,6 +184,13 @@ id = "a6"
     text = "{@quest}{quest}"
     refs = { quest = "quest:a6q7" }
     quest = "a6q7"
+
+    [[section.page.step]]
+    id = "a6.2_6_town.235e42"
+    when = { league_start = true, optionals = true }
+    text = "원고가 있으면 {@quest}{npc}: 허리띠/목걸이 보상"
+    refs = { npc = "npc:Metadata/NPC/Act6/Bestel", quest = "quest:a6q5" }
+    quest = "a6q5"
 
     [[section.page.step]]
     id = "a6.2_6_town.78e837"

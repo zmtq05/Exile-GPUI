@@ -18,6 +18,12 @@ id = "a8"
   area = "2_8_1" # 사안 성벽 / The Sarn Ramparts
 
     [[section.page.step]]
+    id = "a8.2_8_1.95cab1"
+    when = { optionals = true }
+    text = "밀수범의 은닉함 (강탈)"
+    sub = ["↑ 벽의 스위치 찾기"]
+
+    [[section.page.step]]
     id = "a8.2_8_1.844799"
     text = "{@area_move}➞ {area}"
     refs = { area = "area:2_8_town" }
@@ -293,6 +299,11 @@ id = "a8"
 
   [[section.page]]
   area = "2_8_5" # 목욕탕 / The Bath House
+
+    [[section.page.step]]
+    id = "a8.2_8_5.27e231"
+    when = { league_start = true, optionals = true }
+    text = "투기장 방에서 정제의 오브 2~3개"
 
     [[section.page.step]]
     id = "a8.2_8_5.1391c5"

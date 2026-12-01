@@ -27,9 +27,9 @@ id = "a7"
 
     [[section.page.step]]
     id = "a7.2_7_1.1c529d"
-    when = { league_start = true }
-    text = "{@quest_item:은갑 목걸이}"
-    sub = ["길 따라 {@waypoint}{@hint:부서진 거점}까지 · 근처 폐허에 목걸이"]
+    when = { league_start = true, optionals = true }
+    text = "{@quest_item:은갑 목걸이} · 보상: 특수 플라스크"
+    sub = ["길 따라 {@waypoint}{@hint:부서진 거점}까지", "근처 폐허에서 목걸이 찾기"]
     hint = "up_to_broken"
 
     [[section.page.step]]
@@ -90,6 +90,13 @@ id = "a7"
   area = "2_7_town" # 다리 야영지 / The Bridge Encampment
 
     [[section.page.step]]
+    id = "a7.2_7_town.a2ac3f"
+    when = { league_start = true, optionals = true }
+    text = "목걸이가 있으면 {@quest}{npc}: 특수 플라스크 보상"
+    refs = { npc = "npc:Metadata/NPC/Act7/Weylam", quest = "quest:a7q5" }
+    quest = "a7q5"
+
+    [[section.page.step]]
     id = "a7.2_7_town.81a582"
     text = "{@waypoint}➞ {area}"
     refs = { area = "area:2_7_2" }
@@ -127,6 +134,11 @@ id = "a7"
   area = "2_7_5_map" # 말리가로의 지성소 / Maligaro's Sanctum
 
     [[section.page.step]]
+    id = "a7.2_7_5_map.a8e358"
+    when = { league_start = true, optionals = true }
+    text = "첫 번째 다리 너머 요람에서 반지"
+
+    [[section.page.step]]
     id = "a7.2_7_5_map.e541ac"
     text = "➞ 말리가로의 작업장, {@kill}{monster}, {@quest_item:검은 독액}"
     refs = { monster = "monster:Metadata/Monsters/Maligaro/Maligaro2" }
@@ -145,13 +157,6 @@ id = "a7"
     text = "{@quest}{quest}"
     refs = { quest = "quest:a7q2" }
     quest = "a7q2"
-
-    [[section.page.step]]
-    id = "a7.2_7_town.a2ac3f"
-    when = { league_start = true }
-    text = "{@quest}{quest}"
-    refs = { quest = "quest:a7q5" }
-    quest = "a7q5"
 
     [[section.page.step]]
     id = "a7.2_7_town.6f4282"
@@ -348,6 +353,12 @@ id = "a7"
 
   [[section.page]]
   area = "2_7_12_1" # 부패의 사원 1층 / The Temple of Decay Level 1
+
+    [[section.page.step]]
+    id = "a7.2_7_12_1.58acb9"
+    when = { optionals = true }
+    text = "타락한 고유 무기 · 타락한 희귀 무기/갑옷"
+    sub = ["큰 단상 근처 붉은 방"]
 
     [[section.page.step]]
     id = "a7.2_7_12_1.fbcf5b"

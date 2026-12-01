@@ -7,14 +7,6 @@ datapack_min = "3.29"
 id = "a2"
 
   [[section.page]]
-  area = "1_1_11_2" # 분노의 암굴 / The Cavern of Anger
-
-    [[section.page.step]]
-    id = "a2.1_1_11_2.08496f"
-    text = "{@area_move}➞ {area}"
-    refs = { area = "area:1_2_1" }
-
-  [[section.page]]
   area = "1_2_1" # 남쪽 숲 / The Southern Forest
 
     [[section.page.step]]
@@ -39,6 +31,13 @@ id = "a2"
     when = { league_start = true }
     text = "{area} {@portal}"
     refs = { area = "area:1_2_2a" }
+
+    [[section.page.step]]
+    id = "a2.1_2_2.57ce91"
+    when = { league_start = true, optionals = true }
+    text = "{area} 보상: 플라스크 또는 허리띠"
+    refs = { area = "area:1_2_2a" }
+    sub = ["입구는 보통 길 근처"]
 
     [[section.page.step]]
     id = "a2.1_2_2.f3508b"
@@ -306,6 +305,12 @@ id = "a2"
     sub = ["길 따라"]
 
     [[section.page.step]]
+    id = "a2.1_2_4.490d3b"
+    when = { bandit = ["none"], league_start = true, optionals = true }
+    text = "탈주 유배자 3명 처치 · 장신구"
+    sub = ["{@waypoint} 근처의 폐허"]
+
+    [[section.page.step]]
     id = "a2.1_2_4.f5fd2e"
     when = { bandit = ["none"] }
     text = "{@logout}➞ {area}"
@@ -445,6 +450,12 @@ id = "a2"
     text = "{@kill}{monster}, {@quest_item:크레이틴의 목걸이}"
     refs = { monster = "monster:Metadata/Monsters/BanditLeaderDexInt/BanditLeaderKraityn" }
     sub = ["길 따라"]
+
+    [[section.page.step]]
+    id = "a2.1_2_4.2e76af"
+    when = { bandit = ["alira"], league_start = true, optionals = true }
+    text = "탈주 유배자 3명 처치 · 장신구"
+    sub = ["{@waypoint} 근처의 폐허"]
 
     [[section.page.step]]
     id = "a2.1_2_4.bd761c"
@@ -662,6 +673,12 @@ id = "a2"
     sub = ["길 따라"]
 
     [[section.page.step]]
+    id = "a2.1_2_4.a16e67"
+    when = { bandit = ["kraityn"], league_start = true, optionals = true }
+    text = "탈주 유배자 3명 처치 · 장신구"
+    sub = ["{@waypoint} 근처의 폐허"]
+
+    [[section.page.step]]
     id = "a2.1_2_4.462bd4"
     when = { bandit = ["kraityn"] }
     text = "{@logout}➞ {area}"
@@ -713,6 +730,12 @@ id = "a2"
     text = "{@kill}{monster}, {@quest_item:크레이틴의 목걸이}"
     refs = { monster = "monster:Metadata/Monsters/BanditLeaderDexInt/BanditLeaderKraityn" }
     sub = ["길 따라"]
+
+    [[section.page.step]]
+    id = "a2.1_2_4.e29d60"
+    when = { bandit = ["oak"], league_start = true, optionals = true }
+    text = "탈주 유배자 3명 처치 · 장신구"
+    sub = ["{@waypoint} 근처의 폐허"]
 
     [[section.page.step]]
     id = "a2.1_2_4.6ba8ce"

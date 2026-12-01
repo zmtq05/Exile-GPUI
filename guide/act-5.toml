@@ -18,6 +18,11 @@ id = "a5"
   area = "1_5_1" # 노예 감호소 / The Slave Pens
 
     [[section.page.step]]
+    id = "a5.1_5_1.d27fe4"
+    when = { league_start = true, optionals = true }
+    text = "리그 콘텐츠에서 5연결 갑옷이 나오는지 확인"
+
+    [[section.page.step]]
     id = "a5.1_5_1.bc287e"
     text = "{@kill}{monster}"
     refs = { monster = "monster:Metadata/Monsters/TemplarSlaveDriver/TemplarSlaveDriverBoss" }

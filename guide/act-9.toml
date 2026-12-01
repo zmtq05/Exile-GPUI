@@ -34,6 +34,11 @@ id = "a9"
   area = "2_9_3" # 바스티리 사막 / The Vastiri Desert
 
     [[section.page.step]]
+    id = "a9.2_9_3.837175"
+    when = { optionals = true }
+    text = "↗ 조각상 하나 선택 · 주얼"
+
+    [[section.page.step]]
     id = "a9.2_9_3.249160"
     text = "{@waypoint}활성화"
     sub = ["→"]
@@ -67,6 +72,11 @@ id = "a9"
 
   [[section.page]]
   area = "2_9_6" # 끓어오르는 호수 / The Boiling Lake
+
+    [[section.page.step]]
+    id = "a9.2_9_6.abf233"
+    when = { optionals = true }
+    text = "↖ 화석 2개"
 
     [[section.page.step]]
     id = "a9.2_9_6.e80146"
@@ -146,6 +156,12 @@ id = "a9"
   area = "2_9_5" # 구릉 / The Foothills
 
     [[section.page.step]]
+    id = "a9.2_9_5.d7d523"
+    when = { optionals = true }
+    text = "{@kill}{monster}, {@quest_item:행운의 달력} (재설계 포인트 퀘스트)"
+    refs = { monster = "monster:Metadata/Monsters/Bull/BullBossFoothills" }
+
+    [[section.page.step]]
     id = "a9.2_9_5.ce6913"
     text = "{@area_move}➞ {area}"
     refs = { area = "area:2_9_7" }
@@ -155,10 +171,15 @@ id = "a9"
   area = "2_9_7" # 터널 / The Tunnel
 
     [[section.page.step]]
+    id = "a9.2_9_7.1846a9"
+    when = { league_start = true, optionals = true }
+    text = "숨겨진 젬: 무작위 변성 젬"
+    sub = ["전직 시험 ↑ 쪽 벽의 스위치"]
+
+    [[section.page.step]]
     id = "a9.2_9_7.0cbf72"
     when = { league_start = true }
     text = "{@waypoint}전 {@trial}전직 시험"
-    sub = ["끝 모서리 스위치 · 변성 젬"]
 
     [[section.page.step]]
     id = "a9.2_9_7.90c647"
@@ -238,6 +259,13 @@ id = "a9"
 
   [[section.page]]
   area = "2_9_town" # 하이게이트 / Highgate
+
+    [[section.page.step]]
+    id = "a9.2_9_town.d534bc"
+    when = { optionals = true }
+    text = "달력이 있으면 {@quest}{npc}: 재설계 포인트 보상"
+    refs = { npc = "npc:Metadata/NPC/Act9/PetarusVanja", quest = "quest:a9q4" }
+    quest = "a9q4"
 
     [[section.page.step]]
     id = "a9.2_9_town.19c544.2"

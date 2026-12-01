@@ -94,10 +94,15 @@ id = "a10"
     text = "{@crafting}카오스 피해 2"
 
     [[section.page.step]]
+    id = "a10.2_10_9.1c2088"
+    when = { league_start = true, optionals = true }
+    text = "숨겨진 젬: 무아지경의 렌즈 (젬 경험치 1,000만)"
+    sub = ["전직 시험 시작 지점의 모서리 스위치"]
+
+    [[section.page.step]]
     id = "a10.2_10_9.aab95c"
     when = { league_start = true }
     text = "{@trial}전직 시험"
-    sub = ["지그재그 앞 스위치 · 렌즈 젬"]
 
     [[section.page.step]]
     id = "a10.2_10_9.38b6c7"
