@@ -1158,7 +1158,7 @@ Search-Strings와 상인 정규식은 Ctrl+F → Delete → Ctrl+V 순서로 보
 
 #### 10.2 창 처리 규칙
 
-1.  시작하자마자, GPUI가 창을 만들기 전에 `SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)`를 부른다. poe2-oracle도 매니페스트가 아니라 시작 코드에서 이렇게 한다([`research/oracle_research.md:110-117`](../../research/oracle_research.md)).
+1.  GPUI가 창을 만들기 전에 프로세스가 Per-Monitor V2 DPI 인식이어야 한다. 고정 GPUI의 기본 기능 `windows-manifest`가 실행 파일에 이 선언이 든 매니페스트를 넣으므로(`zed:crates/gpui/resources/windows/gpui.manifest.xml`) 보통은 이미 설정되어 있다. 시작 코드(`platform::dpi::enable_per_monitor_v2`)는 실제 상태가 Per-Monitor V2가 아닐 때만 `SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)`를 부르고, 그래도 실패하면 경고를 남긴다. 이미 설정된 프로세스에서 이 호출은 `E_ACCESSDENIED`로 실패하므로 설정 여부를 먼저 본다. poe2-oracle은 시작 코드에서 설정한다([`research/oracle_research.md:110-117`](../../research/oracle_research.md)).
 2.  `PopUp` 창에는 작업 표시줄 단추가 없다. 그래서 알림 영역 아이콘(`tray-icon` 0.25)을 두어 종료와 설정 창 열기 등을 제공한다. 이것이 없으면 프로그램을 작업 관리자로만 끌 수 있다. poe2-oracle도 같은 이유로 둔다(`oracle:crates/poe2-oracle/Cargo.toml`, `tray-icon` 항목 주석).
 3.  오버레이 창은 투명하고 제목 표시줄이 없으며, 처음에는 숨긴 채 만들고 전경을 가져가지 않는다. GPUI 옵션은 51번에 둔다. 일반 설정 창은 예외다(9).
 4.  `app`은 HWND를 `platform`에 넘긴다. 처음 보이기 전에 `platform`이 테두리·모드·비활성 스타일을 적용한다. 호출 순서는 35번과 51번에 둔다.
