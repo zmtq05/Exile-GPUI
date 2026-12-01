@@ -1737,6 +1737,7 @@ dependencies = [
  "anyhow",
  "async-channel",
  "clap",
+ "embed-resource",
  "env_logger",
  "exile-core",
  "exile-platform",

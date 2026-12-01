@@ -340,6 +340,8 @@ cargo run -p datapack-build -- replay --pack dist/exile-gpui-data-<리그>-<내�
 
 ### 유지관리자의 앱 릴리스
 
+릴리스마다 `crates/app/Cargo.toml`의 `version`을 올리고(기능 추가는 minor, 수정만 있으면 patch) 그 버전과 같은 태그를 붙이며, 실행 파일 속성의 제품 버전에서 빌드 커밋을 확인할 수 있다.
+
 `crates/app/Cargo.toml`의 버전과 같은 태그(예: `v0.1.0`)를 푸시하면 `.github/workflows/release.yml`이 시험과 릴리스 빌드를 거쳐 GitHub Release에 실행 파일 zip, 심볼(PDB) zip, `SHA256SUMS.txt`를 올린다. 태그와 앱 버전이 다르면 실패한다. 묶는 단계는 `tools/release/package.ps1`이다. 이 스크립트는 빌드하지 않고 `target\release`에 있는 실행 파일과 PDB를 그대로 묶으므로, 로컬에서 쓸 때는 릴리스할 커밋을 체크아웃하고 `EXILE_BUILD_COMMIT=<커밋>`을 준 `cargo build -p exile-app --release`를 먼저 한 뒤 `pwsh -File tools/release/package.ps1 -Version <버전> -Commit <커밋>`으로 `release\`에 산출물을 만든다. 코드 서명은 하지 않는다. 심볼 zip은 크래시 백트레이스를 해석할 때 쓴다.
 
 데이터 팩은 게임 자료를 받아야 해서 CI에서 만들지 않는다. 위 리그 갱신 절차로 만든 `dist\exile-gpui-data-<리그>-<내용ID>.zip`을 `gh release upload <태그> <zip>`으로 같은 릴리스에 올린다. 원격 저장소가 아직 없어 이 워크플로의 실제 실행은 [미검증]이다.
