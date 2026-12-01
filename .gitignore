@@ -6,5 +6,6 @@ Exile-UI/
 KakaoClient*.txt
 *.log
 dist/
+/release/
 .superpowers/
 .omp/

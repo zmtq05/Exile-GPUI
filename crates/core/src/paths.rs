@@ -18,12 +18,17 @@ pub fn game_home(home: &Path, game: Game) -> PathBuf {
     home.join(game.token())
 }
 
-/// 실행 파일 옆의 데이터 팩 폴더, 사용자 폴더 순서다.
-pub fn datapack_dir(exe_dir: &Path, home: &Path, game: Game) -> PathBuf {
-    let name = match game {
+/// 게임별 데이터 팩 폴더 이름.
+pub fn datapack_dir_name(game: Game) -> &'static str {
+    match game {
         Game::Poe1 => "datapack",
         Game::Poe2 => "datapack-poe2",
-    };
+    }
+}
+
+/// 실행 파일 옆의 데이터 팩 폴더, 사용자 폴더 순서다.
+pub fn datapack_dir(exe_dir: &Path, home: &Path, game: Game) -> PathBuf {
+    let name = datapack_dir_name(game);
     let bundled = exe_dir.join(name);
     if bundled.is_dir() {
         bundled

@@ -18,6 +18,7 @@ pub use windows::panel_visibility;
 use std::{
     cell::Cell,
     collections::BTreeMap,
+    fmt::Write as _,
     path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
@@ -27,7 +28,7 @@ use std::{
 use anyhow::{Context as _, Result};
 use exile_core::{
     Diagnostic,
-    datapack::{DataPack, LoadError},
+    datapack::{DATAPACK_FORMAT, DataPack, LoadError},
     detect::CaptureContext,
     game::Game,
     geometry::{PhysicalPoint, PhysicalRect},
@@ -204,10 +205,15 @@ pub(crate) fn startup_game(home: &Path, paths: &Paths) -> (Game, &'static str) {
     (Game::Poe1, "기본값")
 }
 
+fn executable_directory() -> Result<PathBuf> {
+    let mut exe = std::env::current_exe()?;
+    anyhow::ensure!(exe.pop(), "실행 파일 폴더가 없습니다");
+    Ok(exe)
+}
+
 pub(crate) fn default_pack_directory(dirs: &AppDirs, game: Game) -> Result<PathBuf> {
-    let exe = std::env::current_exe()?;
     Ok(paths::datapack_dir(
-        exe.parent().context("실행 파일 폴더가 없습니다")?,
+        &executable_directory()?,
         &dirs.home,
         game,
     ))
@@ -227,6 +233,62 @@ pub(crate) fn load_startup_pack<'a>(
         }
     }
     (default_dir, DataPack::load(default_dir, game))
+}
+
+fn startup_pack_error(
+    error: LoadError,
+    pack_dir: &Path,
+    exe_dir: &Path,
+    home: &Path,
+    game: Game,
+    override_dir: Option<&Path>,
+) -> anyhow::Error {
+    match error {
+        LoadError::Missing { .. } => {
+            let folder = paths::datapack_dir_name(game);
+            let bundled = exe_dir.join(folder);
+            if pack_dir == bundled {
+                let mut advice = format!(
+                    "실행 파일 옆 {} 폴더가 우선 사용됩니다. 이 폴더를 새 데이터 팩으로 통째로 바꾸거나 지우세요",
+                    bundled.display(),
+                );
+                if override_dir == Some(bundled.as_path()) {
+                    advice.push_str(". 이 폴더를 지울 때는 [paths] datapack_dir 설정도 비우세요");
+                }
+                return anyhow::Error::new(error).context(advice);
+            }
+            let mut advice = format!(
+                "데이터 팩을 다음 위치 중 한 곳에 풀어 넣으세요: {} 또는 {}",
+                bundled.display(),
+                home.join(folder).display(),
+            );
+            if let Some(dir) = override_dir {
+                let _ = write!(
+                    advice,
+                    ". [paths] datapack_dir가 지정되어 있으므로 {}에 풀어 넣거나 설정을 비우고 위 위치를 사용하세요",
+                    dir.display(),
+                );
+            }
+            anyhow::Error::new(error).context(advice)
+        }
+        LoadError::NewerFormat { .. } => anyhow::Error::new(error).context(
+            "이 데이터 팩은 더 새 프로그램용입니다. 프로그램을 최신 버전으로 업데이트하세요",
+        ),
+        _ => error.into(),
+    }
+}
+
+fn old_pack_format_notice(pack: &DataPack) -> Option<UiNotice> {
+    let found = pack.meta.format_version;
+    (found < DATAPACK_FORMAT).then(|| {
+        UiNotice::new(
+            "datapack-format",
+            format!(
+                "데이터 팩 형식 {found}은 이 프로그램의 형식 {DATAPACK_FORMAT}보다 오래되었습니다. 아이템 링크 메뉴가 비어 있을 수 있으니 새 데이터 팩으로 교체하세요"
+            ),
+            NoticeLevel::Info,
+        )
+    })
 }
 
 /// Only `saved` is restored and written to app.json. Visibility starts afresh.
@@ -672,11 +734,25 @@ pub fn run() -> Result<()> {
         .collect();
     let (search, search_notice) = omni::load_search_strings(&dirs.search_strings_file);
     startup_notices.extend(search_notice.map(PublishedNotice::capture));
-    let default_dir = default_pack_directory(&dirs, game)?;
+    let exe_dir = executable_directory()?;
+    let default_dir = paths::datapack_dir(&exe_dir, &dirs.home, game);
     let override_dir =
         (!settings.paths.datapack_dir.is_empty()).then(|| Path::new(&settings.paths.datapack_dir));
-    let (_, pack) = load_startup_pack(&default_dir, override_dir, game);
-    let pack = Arc::new(pack?);
+    let (pack_dir, pack) = load_startup_pack(&default_dir, override_dir, game);
+    let pack = Arc::new(pack.map_err(|error| {
+        startup_pack_error(
+            error,
+            pack_dir,
+            &exe_dir,
+            &dirs.home,
+            game,
+            override_dir.filter(|dir| *dir == pack_dir),
+        )
+    })?);
+    if let Some(notice) = old_pack_format_notice(&pack) {
+        log::warn!("{}", notice.text);
+        startup_notices.push(PublishedNotice::capture(notice));
+    }
     let meta_hash = file_hash(&pack.dir.join("meta.json"));
     log::info!(
         "데이터 팩: {} (패치 {}, 형식 {}, meta {})",

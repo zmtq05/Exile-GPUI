@@ -2075,6 +2075,82 @@ fn unreadable_settings_use_defaults_without_overwriting() {
 }
 
 #[test]
+fn missing_startup_pack_error_shows_both_install_locations() {
+    let temp = tempfile::tempdir().unwrap();
+    let exe_dir = temp.path().join("exe");
+    let home = temp.path().join("home");
+    for (game, folder) in [(Game::Poe1, "datapack"), (Game::Poe2, "datapack-poe2")] {
+        let default_dir = paths::datapack_dir(&exe_dir, &home, game);
+        let (pack_dir, pack) = load_startup_pack(&default_dir, None, game);
+        let error = startup_pack_error(pack.unwrap_err(), pack_dir, &exe_dir, &home, game, None);
+        assert!(format!("{error:#}").starts_with(&format!(
+            "데이터 팩을 다음 위치 중 한 곳에 풀어 넣으세요: {} 또는 {}: ",
+            exe_dir.join(folder).display(),
+            home.join(folder).display(),
+        )));
+    }
+}
+
+#[test]
+fn incomplete_bundled_pack_error_recommends_replacing_or_removing_it() {
+    let temp = tempfile::tempdir().unwrap();
+    let exe_dir = temp.path().join("exe");
+    let home = temp.path().join("home");
+    let game = Game::Poe1;
+    let bundled = exe_dir.join("datapack");
+    std::fs::create_dir_all(&bundled).unwrap();
+    let default_dir = paths::datapack_dir(&exe_dir, &home, game);
+    let (pack_dir, pack) = load_startup_pack(&default_dir, None, game);
+    let error = startup_pack_error(pack.unwrap_err(), pack_dir, &exe_dir, &home, game, None);
+    assert!(format!("{error:#}").starts_with(&format!(
+        "실행 파일 옆 {} 폴더가 우선 사용됩니다. 이 폴더를 새 데이터 팩으로 통째로 바꾸거나 지우세요: ",
+        bundled.display(),
+    )));
+}
+
+#[test]
+fn newer_startup_pack_error_recommends_updating_the_program() {
+    let temp = tempfile::tempdir().unwrap();
+    let game = Game::Poe1;
+    let newer = DATAPACK_FORMAT + 1;
+    std::fs::write(
+        temp.path().join("meta.json"),
+        format!(r#"{{"format_version":{newer}}}"#),
+    )
+    .unwrap();
+    let (pack_dir, pack) = load_startup_pack(temp.path(), None, game);
+    let error = startup_pack_error(
+        pack.unwrap_err(),
+        pack_dir,
+        temp.path(),
+        temp.path(),
+        game,
+        None,
+    );
+    assert!(format!("{error:#}").starts_with(
+        "이 데이터 팩은 더 새 프로그램용입니다. 프로그램을 최신 버전으로 업데이트하세요: "
+    ));
+}
+
+#[test]
+fn format_two_pack_warns_about_missing_item_links() {
+    let (mut pack, _) = app_fixtures();
+    Arc::get_mut(&mut pack).unwrap().meta.format_version = 2;
+    let notice = old_pack_format_notice(&pack).unwrap();
+    assert_eq!(notice.key, "datapack-format");
+    assert_eq!(notice.level, NoticeLevel::Info);
+    assert_eq!(
+        notice.text,
+        format!(
+            "데이터 팩 형식 2은 이 프로그램의 형식 {DATAPACK_FORMAT}보다 오래되었습니다. 아이템 링크 메뉴가 비어 있을 수 있으니 새 데이터 팩으로 교체하세요"
+        )
+    );
+
+    Arc::get_mut(&mut pack).unwrap().meta.format_version = DATAPACK_FORMAT;
+    assert!(old_pack_format_notice(&pack).is_none());
+}
+
+#[test]
 fn panel_visibility_requires_attachment_and_game_foreground() {
     for (attached, foreground, debug, expected) in [
         (false, false, true, [false; 6]),

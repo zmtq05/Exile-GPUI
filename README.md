@@ -4,7 +4,7 @@ Path of Exile 1 한국(카카오) 클라이언트용 Windows 오버레이다. Pa
 
 ## 실행 파일과 데이터 팩
 
-배포본을 받을 때는 실행 파일과 사용할 게임 리그에 맞는 데이터 팩 zip을 **따로** 받는다. 실행 파일은 `exile-gpui.exe`다. 공개 다운로드 주소와 배포 자산 제공 여부는 [미검증]이며, 이 문서는 아직 확인되지 않은 다운로드 링크를 제공하지 않는다.
+배포본을 받을 때는 실행 파일과 사용할 게임 리그에 맞는 데이터 팩 zip을 **따로** 받는다. 실행 파일은 `exile-gpui.exe`다. 릴리스에는 실행 파일 zip(`exile-gpui-<버전>-windows-x64.zip`), 데이터 팩 zip, `SHA256SUMS.txt`가 함께 올라간다. 실행 파일은 서명되지 않아 SmartScreen 경고가 뜰 수 있으니 받은 실행 파일 zip의 SHA-256을 `SHA256SUMS.txt`와 대조한다. 공개 다운로드 주소는 [미검증]이며, 이 문서는 아직 확인되지 않은 다운로드 링크를 제공하지 않는다.
 
 1. 실행 파일을 원하는 폴더에 둔다.
 2. 데이터 팩 zip을 풀어 PoE1은 `datapack\`, PoE2는 `datapack-poe2\` 폴더로 둔다. 기본 위치는 실행 파일 옆이나 앱 홈(`%APPDATA%\Exile-GPUI\`) 아래다.
@@ -14,6 +14,8 @@ Path of Exile 1 한국(카카오) 클라이언트용 Windows 오버레이다. Pa
 새 데이터 팩으로 바꿀 때는 알림 영역의 **종료**로 프로그램을 끈다. 기존 팩을 따로 보관하고 새 zip을 풀어 해당 게임의 팩 폴더를 **통째로 바꾼 뒤** 다시 켠다. 파일 일부만 덮어써서 서로 다른 패치 파일을 섞지 않는다. 설정과 게임별 사용자 파일은 데이터 팩 교체 대상이 아니다.
 
 게임과 데이터 팩의 리그가 다르면 가이드에 `다른 리그의 데이터 팩입니다. 이름과 가이드가 틀릴 수 있습니다.` 경고 띠가 뜬다. 같은 리그에서 핫픽스만 다르면 경고나 알림이 없다.
+
+데이터 팩이 없으면 시작할 때 팩을 풀어 넣을 위치를 알려 주는 오류가 뜬다. 프로그램보다 새 형식의 팩이면 프로그램을 업데이트하라는 오류가, 오래된 형식(1·2)의 팩이면 새 팩으로 교체하라는 알림이 뜬다. 오래된 팩도 열리지만 아이템 링크 메뉴가 거의 비고, 팩의 가이드가 현재 가이드 형식(3)이 아니면 시작하지 못한다.
 
 데이터 팩 안의 가이드를 직접 고치면 다음 팩 교체 때 변경이 사라진다. 아래 **가이드 사본과 CLI**의 `guide copy`로 사용자 사본을 만든 뒤 외부 편집기로 고친다.
 
@@ -332,6 +334,12 @@ cargo run -p datapack-build -- replay --pack dist/exile-gpui-data-<리그>-<내�
 `assets`는 `tools/datapack/icons.toml`이 가리키는 그림과 한국어 기본 글꼴을 게임 번들에서 꺼낸 것으로 `icons/`의 PNG 18개(종류 10개와 방향 8개)와 `fonts/`를 만든다. 그림 번들을 CDN에서 받을 수 없을 때(3.29.3.5에서 404를 확인했다)는 이전에 추출해 보관한 `build/raw/<이전패치>/icons/`와 `build/raw/<이전패치>/fonts/`를 `cargo run -p datapack-build -- --patch <새패치> assets --from <이전패치>`로 재사용할 수 있다. `NOTICE-GGG.txt`에는 아이콘·글꼴 추출 패치가 따로 적힌다. 원본 패치에 그림·시트·글꼴이 없으면 패치와 누락 경로를 보이고 실패한다. 아이콘 시트는 3.30.0.4에서 관측한 DX10 `BC7_UNORM`만 해제하며 다른 코덱이 나오면 실패한다(다른 패치의 코덱은 [미확인]). `assets`가 실패하면 `pack`이 배포물을 만들지 않는다. 에셋 원본 패치 기록이 없는 구형 staging이라면 `assets`를 다시 실행한다. 처치 아이콘(`InGame/MonsterDanger`)은 임시 그림이며 실제 오버레이에서 소유자가 다시 정한다.
 
 한국어 이름이 빈 행은 원본(영어) 이름을 쓰고 `tables` 출력의 "한국어 이름이 없어 원본 이름을 쓴 행" 목록에 남는다(예: 3.30.0.4의 `NPCs Metadata/Monsters/Mercenaries/AbyssalTemplar`). 소유자 게임과 같은 패치로 `tables`, `assets`, `pack`, `check`를 돌려 `icons/` PNG 18개, `gems.json`의 젬 색, `fonts/`, 두 출처 고지를 확인하는 단계는 [게임 안 점검표의 UI 개편 절](docs/ingame-checklist.md#ui-개편-소유자-점검)에 있다.
+
+### 유지관리자의 앱 릴리스
+
+`crates/app/Cargo.toml`의 버전과 같은 태그(예: `v0.1.0`)를 푸시하면 `.github/workflows/release.yml`이 시험과 릴리스 빌드를 거쳐 GitHub Release에 실행 파일 zip, 심볼(PDB) zip, `SHA256SUMS.txt`를 올린다. 태그와 앱 버전이 다르면 실패한다. 묶는 단계는 `tools/release/package.ps1`이다. 이 스크립트는 빌드하지 않고 `target\release`에 있는 실행 파일과 PDB를 그대로 묶으므로, 로컬에서 쓸 때는 릴리스할 커밋을 체크아웃하고 `EXILE_BUILD_COMMIT=<커밋>`을 준 `cargo build -p exile-app --release`를 먼저 한 뒤 `pwsh -File tools/release/package.ps1 -Version <버전> -Commit <커밋>`으로 `release\`에 산출물을 만든다. 코드 서명은 하지 않는다. 심볼 zip은 크래시 백트레이스를 해석할 때 쓴다.
+
+데이터 팩은 게임 자료를 받아야 해서 CI에서 만들지 않는다. 위 리그 갱신 절차로 만든 `dist\exile-gpui-data-<리그>-<내용ID>.zip`을 `gh release upload <태그> <zip>`으로 같은 릴리스에 올린다. 원격 저장소가 아직 없어 이 워크플로의 실제 실행은 [미검증]이다.
 
 ### PoE2 데이터 팩
 
