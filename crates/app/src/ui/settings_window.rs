@@ -661,6 +661,16 @@ impl SettingsWindow {
         );
     }
 
+    fn toggle_zone_layouts(&mut self, cx: &mut Context<Self>) {
+        self.change(
+            Ui {
+                zone_layouts: !self.ui.zone_layouts,
+                ..self.ui.clone()
+            },
+            cx,
+        );
+    }
+
     fn step_guide_fade_seconds(&mut self, delta: i8, cx: &mut Context<Self>) {
         if !self.ui.guide_fade {
             return;
@@ -990,6 +1000,23 @@ impl SettingsWindow {
                     .id("settings-campaign-timer")
                     .debug_selector(|| "settings-campaign-timer".into())
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_campaign_timer(cx))),
+                ),
+            )
+            .child(
+                div().flex().child(
+                    theme::settings_hover(
+                        div()
+                            .flex()
+                            .flex_shrink_0()
+                            .items_center()
+                            .gap(gap)
+                            .p(gap)
+                            .child(theme::checkbox(self.ui.zone_layouts, theme, scale))
+                            .child("지역 배치 그림"),
+                    )
+                    .id("settings-zone-layouts")
+                    .debug_selector(|| "settings-zone-layouts".into())
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_zone_layouts(cx))),
                 ),
             )
             .children(self.guide_fields(scale, cx))

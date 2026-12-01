@@ -5,8 +5,8 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 use datapack_build::{
-    anonymize, assets, check, config, content, convert_route, exceptions, pack, replay, tables,
-    tree, wiki,
+    anonymize, assets, check, config, content, convert_route, exceptions, layouts, pack, replay,
+    tables, tree, wiki,
 };
 use exile_core::game::Game;
 
@@ -70,6 +70,8 @@ enum Command {
     },
     /// 검사한 배포 폴더와 재현 가능한 zip을 만든다.
     Pack,
+    /// Exile-UI `layouts` 브랜치에서 지역 배치 그림을 받아 `<build-dir>/layouts/`에 둔다.
+    Layouts,
 }
 
 fn parse_game(token: &str) -> Result<Game, String> {
@@ -90,6 +92,19 @@ fn main() -> ExitCode {
 fn run(cli: Cli) -> anyhow::Result<()> {
     // 읽기 전용 명령과 로그 익명화는 빌드 설정이 없어도 실행할 수 있다.
     match cli.command {
+        Command::Layouts => {
+            let build_dir = match cli.game {
+                Game::Poe1 => cli.build_dir.clone(),
+                Game::Poe2 => cli.build_dir.join(cli.game.token()),
+            };
+            let report = layouts::run(&build_dir, cli.game)?;
+            println!(
+                "지역 배치 그림 버전 {}: {}장 중 {}장을 새로 받았습니다",
+                report.version, report.total, report.downloaded
+            );
+            println!("출력: {}", layouts::cache_dir(&build_dir).display());
+            Ok(())
+        }
         Command::Check { pack } => check::run(&pack, cli.game),
         Command::Diff { old, new } => content::diff(&old, &new),
         Command::Replay { pack, lookahead } => replay::run(&pack, cli.game, lookahead),

@@ -550,7 +550,7 @@ enum MenuInput {
     GuideHeight(u32),
     GuideHintLoaded {
         request: u64,
-        result: anyhow::Result<crate::ui::guide_hint::GuideHintPicture>,
+        result: Option<crate::ui::guide_hint::LoadedHints>,
     },
     DebugHeight(u32),
     Capture {

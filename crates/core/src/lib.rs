@@ -12,6 +12,7 @@ pub mod ids;
 pub mod input;
 pub mod item_menu;
 pub mod item_text;
+pub mod layouts;
 pub mod log;
 pub mod patch;
 pub mod paths;

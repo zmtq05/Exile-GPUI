@@ -58,6 +58,52 @@ pub(crate) fn check_pack_guide(pack_dir: &Path, pack: &DataPack) -> anyhow::Resu
                 .with_context(|| format!("그림 힌트 JPEG 검사 실패: {}", path.display()))?;
         }
     }
+    check_layouts(pack_dir, pack)
+}
+
+/// 팩의 `layouts/` 그림의 이름 형식과 JPEG 디코딩을 확인한다. 팩 이름표에 없는 지역은 경고만 한다.
+fn check_layouts(pack_dir: &Path, pack: &DataPack) -> anyhow::Result<()> {
+    let dir = pack_dir.join(exile_core::layouts::DIR);
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error).with_context(|| format!("{} 읽기 실패", dir.display())),
+    };
+    anyhow::ensure!(
+        pack_dir.join(exile_core::layouts::NOTICE).is_file(),
+        "지역 배치 그림 고지 파일이 없습니다: {}",
+        exile_core::layouts::NOTICE
+    );
+    // PoE2의 지역 ID는 대소문자가 섞여 있고 그림 파일은 소문자다. 원본처럼 대소문자를 가리지 않는다.
+    let known: BTreeSet<String> = pack
+        .names
+        .areas
+        .keys()
+        .map(|area| area.as_str().to_ascii_lowercase())
+        .collect();
+    let mut unknown = BTreeSet::new();
+    for entry in entries {
+        let entry = entry?;
+        let name = entry.file_name();
+        let name = name
+            .to_str()
+            .context("지역 배치 그림 이름이 UTF-8이 아닙니다")?;
+        let file = exile_core::layouts::parse_file_name(name)
+            .with_context(|| format!("지역 배치 그림 이름이 올바르지 않습니다: {name}"))?;
+        image::open(entry.path()).with_context(|| {
+            format!("지역 배치 그림 JPEG 검사 실패: {}", entry.path().display())
+        })?;
+        if !known.contains(&file.zone.to_ascii_lowercase()) {
+            unknown.insert(file.zone.to_owned());
+        }
+    }
+    if !unknown.is_empty() {
+        println!(
+            "경고: 팩 이름표에 없는 지역의 배치 그림 {}곳: {}",
+            unknown.len(),
+            unknown.into_iter().collect::<Vec<_>>().join(", ")
+        );
+    }
     Ok(())
 }
 

@@ -7,6 +7,7 @@ pub mod config;
 pub mod content;
 pub mod convert_route;
 pub mod exceptions;
+pub mod layouts;
 pub mod pack;
 pub mod replay;
 mod staging;

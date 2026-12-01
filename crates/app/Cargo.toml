@@ -18,7 +18,7 @@ env_logger.workspace = true
 async-channel.workspace = true
 notify.workspace = true
 tray-icon.workspace = true
-image.workspace = true
+image = { workspace = true, features = ["jpeg"] }
 clap = { workspace = true, features = ["derive"] }
 same-file.workspace = true
 tempfile.workspace = true

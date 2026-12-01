@@ -15,7 +15,7 @@ use crate::ui::{
     acquire_popup::AcquireWindow,
     gem_cut::GemCutWindow,
     gem_links::GemLinksWindow,
-    guide_hint::{GuideHintPicture, GuideHintWindow},
+    guide_hint::{GuideHintWindow, HintTarget, LoadedHints},
     tree_view::TreeOverlay,
 };
 
@@ -67,21 +67,24 @@ pub(super) struct GuideHint {
 
 struct HintHold {
     generation: u64,
-    page: Option<u64>,
+    /// 읽기를 시작한 때의 (가이드 페이지, 지역) 세대. 바뀌면 닫는다.
+    session: Option<(u64, u64)>,
     stage: HintStage,
 }
 
 enum HintStage {
     Requested,
     Loading { _task: Task<()> },
-    Ready(GuideHintPicture),
-    Shown(GuideHintWindow),
+    Ready(LoadedHints),
+    Shown(Vec<GuideHintWindow>),
 }
 
 impl HintHold {
     fn close(self, cx: &mut AsyncApp) {
-        if let HintStage::Shown(window) = self.stage {
-            window.close(cx);
+        if let HintStage::Shown(windows) = self.stage {
+            for window in windows {
+                window.close(cx);
+            }
         }
     }
 }
@@ -94,7 +97,7 @@ impl GuideHint {
                 self.request = self.request.wrapping_add(1);
                 self.hold = Some(HintHold {
                     generation,
-                    page: None,
+                    session: None,
                     stage: HintStage::Requested,
                 });
             }
@@ -103,17 +106,15 @@ impl GuideHint {
         }
     }
 
-    pub(super) fn loaded(&mut self, request: u64, result: anyhow::Result<GuideHintPicture>) {
+    /// 보여 줄 그림이 없으면(`None`) 조용히 끝낸다.
+    pub(super) fn loaded(&mut self, request: u64, result: Option<LoadedHints>) {
         if request == self.request
             && let Some(hold) = self.hold.as_mut()
             && matches!(hold.stage, HintStage::Loading { .. })
         {
             match result {
-                Ok(picture) => hold.stage = HintStage::Ready(picture),
-                Err(error) => {
-                    self.hold = None;
-                    log::warn!("{error:#}");
-                }
+                Some(loaded) => hold.stage = HintStage::Ready(loaded),
+                None => self.hold = None,
             }
         }
     }
@@ -126,14 +127,14 @@ impl GuideHint {
 }
 
 impl Coordinator {
+    /// 단축키를 누르는 동안 현재 지역의 배치 그림(게임 창 왼쪽)과 가이드 페이지의 그림 힌트(가이드 옆)를
+    /// 있는 대로 함께 보인다. 가이드 창이 보이지 않으면 그림 힌트는 읽지 않는다.
     pub(super) fn sync_guide_hint(&mut self, cx: &mut AsyncApp, guide_was_shown: bool) -> bool {
         let Some(mut hold) = self.overlays.guide_hint.hold.take() else {
             return false;
         };
         let Some(current) = self.attached.as_ref().filter(|current| {
-            guide_was_shown
-                && self.shown[PANEL_GUIDE]
-                && self.foreground_epoch.accepts(hold.generation)
+            self.foreground_epoch.accepts(hold.generation)
                 && current.in_foreground()
                 // 기존 패널 조정 주기로 훅이 놓친 뗌도 정리한다.
                 && self.settings.hotkeys.guide_hint.is_some_and(|hotkey| {
@@ -143,64 +144,100 @@ impl Coordinator {
             hold.close(cx);
             return false;
         };
-        let page = self
-            .model
-            .read_with(cx, |model, _| model.session.guide_page_generation());
-        if hold.page.is_some_and(|previous| previous != page) {
+        let session = self.model.read_with(cx, |model, _| {
+            (
+                model.session.guide_page_generation(),
+                model.session.area_generation(),
+            )
+        });
+        if hold.session.is_some_and(|previous| previous != session) {
             hold.close(cx);
             return false;
         }
+        let guide_visible = guide_was_shown && self.shown[PANEL_GUIDE];
         let target = || {
             let hwnd = self.windows.hwnds[PANEL_GUIDE];
-            window::flush_deferred();
-            window::monitor_rect(hwnd)
-                .ok()
-                .zip(window::outer_rect(hwnd))
+            let (monitor, guide) = if guide_visible {
+                window::flush_deferred();
+                (window::monitor_rect(hwnd).ok(), window::outer_rect(hwnd))
+            } else {
+                (None, None)
+            };
+            HintTarget {
+                client: current.rect,
+                monitor,
+                guide,
+            }
         };
         let mut raised = false;
         hold.stage = match hold.stage {
             HintStage::Requested => {
-                let Some(path) = self
-                    .model
-                    .read_with(cx, |model, _| model.session.displayed_hint())
-                else {
+                let layouts_on = self
+                    .settings_wiring
+                    .settings
+                    .read_with(cx, |settings, _| settings.ui().zone_layouts);
+                let (zone, layouts_dir, hint) = self.model.read_with(cx, |model, _| {
+                    let session = &model.session;
+                    let zone = (layouts_on && !session.in_town())
+                        .then(|| session.last_area_for_omni())
+                        .flatten()
+                        .map(|area| area.as_str().to_owned());
+                    (
+                        zone,
+                        session.pack().dir.join(exile_core::layouts::DIR),
+                        guide_visible.then(|| session.displayed_hint()).flatten(),
+                    )
+                });
+                if zone.is_none() && hint.is_none() {
                     return false;
-                };
-                hold.page = Some(page);
+                }
+                hold.session = Some(session);
                 let request = self.overlays.guide_hint.request;
                 let tx = self.menu_tx.clone();
                 HintStage::Loading {
                     _task: cx.background_executor().spawn(async move {
-                        let result = GuideHintPicture::load(&path);
+                        let pictures = zone
+                            .map(|zone| exile_core::layouts::zone_pictures(&layouts_dir, &zone))
+                            .unwrap_or_default();
+                        let result = LoadedHints::load(&pictures, hint.as_deref());
                         let _ = tx.try_send(MenuInput::GuideHintLoaded { request, result });
                     }),
                 }
             }
             stage @ HintStage::Loading { .. } => stage,
-            HintStage::Ready(picture) => {
-                let Some((screen, guide)) = target() else {
-                    return false;
-                };
-                match GuideHintWindow::open(cx, picture, screen, guide, current.scale, || {
-                    current.in_foreground()
-                }) {
-                    Ok(Some(window)) => {
-                        raised = true;
-                        HintStage::Shown(window)
-                    }
-                    Ok(None) => return false,
-                    Err(error) => {
-                        log::warn!("그림 힌트 창을 열지 못했습니다: {error:#}");
-                        return false;
+            HintStage::Ready(loaded) => {
+                let target = target();
+                let mut windows = Vec::new();
+                for pictures in [loaded.layouts, loaded.hint].into_iter().flatten() {
+                    match GuideHintWindow::open(cx, pictures, target, current.scale, || {
+                        current.in_foreground()
+                    }) {
+                        Ok(Some(window)) => windows.push(window),
+                        Ok(None) => {}
+                        Err(error) => log::warn!("그림 창을 열지 못했습니다: {error:#}"),
                     }
                 }
+                if windows.is_empty() {
+                    return false;
+                }
+                raised = true;
+                HintStage::Shown(windows)
             }
-            HintStage::Shown(mut window) => {
-                if !target().is_some_and(|(screen, guide)| window.place(screen, guide)) {
-                    window.close(cx);
+            HintStage::Shown(windows) => {
+                // 그림 힌트는 가이드 창을 따라간다. 가이드가 사라지면 그 창만 닫는다.
+                let target = target();
+                let mut kept = Vec::new();
+                for mut window in windows {
+                    if window.place(cx, target) {
+                        kept.push(window);
+                    } else {
+                        window.close(cx);
+                    }
+                }
+                if kept.is_empty() {
                     return false;
                 }
-                HintStage::Shown(window)
+                HintStage::Shown(kept)
             }
         };
         self.overlays.guide_hint.hold = Some(hold);

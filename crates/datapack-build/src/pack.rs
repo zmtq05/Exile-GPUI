@@ -235,6 +235,35 @@ fn copy_hints(repo: &Path, output: &Path, game: Game) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// 받아 둔 지역 배치 그림을 `layouts/`로 복사하고 고지를 팩 루트에 둔다. 받은 적이 없으면 넣지 않는다.
+fn copy_layouts(repo: &Path, build_dir: &Path, output: &Path, game: Game) -> anyhow::Result<()> {
+    let Some((names, zones)) = crate::layouts::read_cache(&crate::layouts::cache_dir(build_dir))?
+    else {
+        println!(
+            "지역 배치 그림을 받지 않아 팩에 넣지 않습니다. `datapack-build layouts`로 받으세요"
+        );
+        return Ok(());
+    };
+    let dest = output.join(exile_core::layouts::DIR);
+    fs::create_dir(&dest)?;
+    for name in names
+        .iter()
+        .filter(|name| name.as_str() != crate::layouts::EXPLANATION)
+    {
+        fs::copy(zones.join(name), dest.join(name))
+            .with_context(|| format!("지역 배치 그림 복사 실패: {name}"))?;
+    }
+    let notice = exile_core::layouts::NOTICE;
+    fs::copy(
+        repo.join("tools/datapack/layouts")
+            .join(game.token())
+            .join(notice),
+        output.join(notice),
+    )
+    .context("지역 배치 그림 고지 파일을 복사하지 못했습니다")?;
+    Ok(())
+}
+
 fn vendor_file_present(path: &Path) -> anyhow::Result<bool> {
     match fs::symlink_metadata(path) {
         Ok(meta) if meta.is_file() => Ok(true),
@@ -426,6 +455,7 @@ fn build(
     require_gem_colors(&output.join("game/gems.json"))?;
     let assets_patch = copy_assets(&staging, output)?;
     copy_hints(repo, output, cfg.game)?;
+    copy_layouts(repo, build_dir, output, cfg.game)?;
     let (tree_tags, legacy_tags) = if cfg.game == Game::Poe1 {
         copy_tree(&staging, output, cfg, patch_league)?
     } else {

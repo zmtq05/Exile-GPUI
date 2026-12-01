@@ -69,6 +69,7 @@ pub(crate) fn guide_hint_rect(
     let width = u64::from(guide.width.min(screen.width))
         .min(room * u64::from(image_width) / u64::from(image_height)) as u32;
     if width == 0 {
+        log::debug!("그림 힌트를 둘 자리가 없습니다: 가이드 위·아래 여유 {room}px");
         return None;
     }
     let height =
@@ -87,6 +88,55 @@ pub(crate) fn guide_hint_rect(
         },
         screen,
     ))
+}
+
+/// 지역 배치 그림 한 줄의 배치. `factor`는 원본 그림 한 픽셀이 차지하는 물리 픽셀 수, `gap`은 그림 사이의
+/// 물리 픽셀 간격이다.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct LayoutPlan {
+    pub(crate) rect: PhysicalRect,
+    pub(crate) factor: f32,
+    pub(crate) gap: f32,
+}
+
+/// 원본 기본 배열(`vertical`)처럼 게임 창 왼쪽 가장자리에 세로 한 줄로 쌓고 세로 가운데에 둔다.
+/// 바깥 여백과 그림 사이 간격은 원본의 `Floor(monitor.h / 200)`을 게임 창 높이에 적용한 값이다.
+/// 크기는 게임 창 높이 ÷ 1080을 기준으로 하고, 넘치면 줄 전체를 비율대로 줄인다.
+pub(crate) fn layout_column_rect(client: PhysicalRect, sizes: &[(f32, f32)]) -> Option<LayoutPlan> {
+    let margin = (client.height / 200) as f32;
+    let gap = margin;
+    let gaps = gap * sizes.len().saturating_sub(1) as f32;
+    let total_height = sizes.iter().map(|size| size.1).sum::<f32>();
+    let widest = sizes.iter().map(|size| size.0).fold(0., f32::max);
+    if total_height <= 0. || widest <= 0. {
+        return None;
+    }
+    let factor = (client.height as f32 / 1080.)
+        .min((client.height as f32 - 2. * margin - gaps) / total_height)
+        .min((client.width as f32 - 2. * margin) / widest);
+    let width = (widest * factor).round();
+    let height = (total_height * factor + gaps).round();
+    if factor <= 0. || width < 1. || height < 1. {
+        log::debug!(
+            "지역 배치 그림을 둘 자리가 없습니다: 게임 창 {}×{}, 그림 {}장",
+            client.width,
+            client.height,
+            sizes.len()
+        );
+        return None;
+    }
+    Some(LayoutPlan {
+        rect: PhysicalRect {
+            x: client.x.saturating_add(margin as i32),
+            y: client
+                .y
+                .saturating_add(((client.height as f32 - height) / 2.) as i32),
+            width: width as u32,
+            height: height as u32,
+        },
+        factor,
+        gap,
+    })
 }
 
 /// 젬 링크 창은 커서 오른쪽 아래에 두고, 커서를 얻지 못하면 가운데에 둔다.
@@ -533,6 +583,48 @@ fn schedule_flush(cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn layout_column_hugs_the_left_edge_centered_and_shrinks_the_whole_stack_to_fit() {
+        let client = PhysicalRect {
+            x: 100,
+            y: 50,
+            width: 1920,
+            height: 1080,
+        };
+        // 여백과 간격은 높이/200 = 5px이다.
+        let plan = layout_column_rect(client, &[(256., 256.), (256., 256.), (169., 169.)]).unwrap();
+        assert_eq!((plan.factor, plan.gap), (1., 5.));
+        assert_eq!(
+            plan.rect,
+            PhysicalRect {
+                x: 105,
+                y: 50 + (1080 - 691) / 2,
+                width: 256,
+                height: 691,
+            }
+        );
+        // 한 장짜리 3·4장이 넘치면 줄 전체의 비율이 같이 줄어든다.
+        let tall = layout_column_rect(client, &[(660., 660.); 3]).unwrap();
+        assert!(tall.factor < 1.);
+        assert_eq!(tall.rect.y, 50 + (1080 - tall.rect.height as i32) / 2);
+        assert!(tall.rect.height <= 1080 - 10);
+        assert_eq!(tall.rect.width, (660. * tall.factor).round() as u32);
+        // 4K 게임 창은 두 배로 그린다.
+        let big = PhysicalRect {
+            height: 2160,
+            width: 3840,
+            ..client
+        };
+        assert_eq!(layout_column_rect(big, &[(256., 256.)]).unwrap().factor, 2.);
+        assert!(layout_column_rect(client, &[]).is_none());
+        let tiny = PhysicalRect {
+            height: 1,
+            width: 1,
+            ..client
+        };
+        assert!(layout_column_rect(tiny, &[(256., 256.)]).is_none());
+    }
 
     #[test]
     fn picture_hint_fits_next_to_the_guide_on_either_half_of_the_monitor() {

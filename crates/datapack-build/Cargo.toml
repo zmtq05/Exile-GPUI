@@ -20,3 +20,6 @@ ttf-parser = "0.25"
 unicode-normalization.workspace = true
 ureq.workspace = true
 zip.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

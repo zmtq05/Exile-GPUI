@@ -123,6 +123,9 @@ try {
         }
         Invoke-Step "팩 자료 준비: $step" $builder $stepArgs
     }
+    # 지역 배치 그림은 패치와 무관하게 Exile-UI `layouts` 브랜치에서 받아 build\layouts에 둡니다.
+    # 이미 받은 그림은 버전이 같으면 다시 받지 않습니다. pack이 이 캐시를 팩에 넣습니다.
+    Invoke-Step '팩 자료 준비: layouts' $builder @('layouts')
     $packPath = Invoke-Step '팩 생성: pack' $builder @('--patch', $Patch, 'pack') | ForEach-Object {
         Write-Host $_
         if ($_ -cmatch '^출력: (.+)$') {

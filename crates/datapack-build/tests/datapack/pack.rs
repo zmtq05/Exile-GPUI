@@ -1187,3 +1187,66 @@ fn invalid_patch_is_rejected_before_touching_paths() {
         );
     }
 }
+
+fn tiny_jpeg() -> Vec<u8> {
+    let mut bytes = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new(&mut bytes)
+        .encode(&[90; 12], 2, 2, image::ExtendedColorType::Rgb8)
+        .unwrap();
+    bytes
+}
+
+#[test]
+fn pack_copies_cached_layouts_and_check_rejects_unreadable_ones() {
+    let repo = Repo::new();
+    let folder = repo.run().unwrap();
+    assert!(
+        !folder.join("layouts").exists(),
+        "받지 않았으면 넣지 않는다"
+    );
+
+    let cache = repo.0.join("build/layouts");
+    let zones = cache.join("zones");
+    fs::create_dir_all(&zones).unwrap();
+    let names = ["1_1_2 1.jpg", "1_1_2 x.jpg", "explanation.jpg"];
+    let jpeg = tiny_jpeg();
+    for name in names {
+        fs::write(zones.join(name), &jpeg).unwrap();
+    }
+    let list: std::collections::BTreeMap<_, _> = names.iter().map(|name| (*name, 1)).collect();
+    fs::write(
+        cache.join("file-list.json"),
+        serde_json::to_vec(&list).unwrap(),
+    )
+    .unwrap();
+    let notice = "NOTICE-Exile-UI-layouts.txt";
+    let notices = repo.0.join("tools/datapack/layouts/poe1");
+    fs::create_dir_all(&notices).unwrap();
+    fs::write(notices.join(notice), "레이아웃 고지").unwrap();
+
+    let folder = repo.run().unwrap();
+    assert_eq!(fs::read(folder.join("layouts/1_1_2 1.jpg")).unwrap(), jpeg);
+    assert!(folder.join("layouts/1_1_2 x.jpg").is_file());
+    assert!(!folder.join("layouts/explanation.jpg").exists());
+    assert_eq!(
+        fs::read_to_string(folder.join(notice)).unwrap(),
+        "레이아웃 고지"
+    );
+    let data = DataPack::load(&folder, Game::Poe1).unwrap();
+    assert!(data.meta.files.contains_key("layouts/1_1_2 1.jpg"));
+    assert!(data.meta.files.contains_key(notice));
+    check::run(&folder, Game::Poe1).unwrap();
+
+    let picture = folder.join("layouts/1_1_2 1.jpg");
+    fs::write(&picture, b"not a jpeg").unwrap();
+    let error = check::run(&folder, Game::Poe1).unwrap_err();
+    assert!(error.to_string().contains("지역 배치 그림 JPEG 검사 실패"));
+    fs::write(&picture, &jpeg).unwrap();
+    fs::write(folder.join("layouts/1_1_2 q.jpg"), &jpeg).unwrap();
+    let error = check::run(&folder, Game::Poe1).unwrap_err();
+    assert!(error.to_string().contains("이름이 올바르지 않습니다"));
+
+    fs::remove_file(zones.join("1_1_2 x.jpg")).unwrap();
+    let error = repo.run().unwrap_err();
+    assert!(format!("{error:#}").contains("불완전"), "{error:#}");
+}
