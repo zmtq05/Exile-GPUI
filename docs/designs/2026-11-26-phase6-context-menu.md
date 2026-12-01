@@ -4,7 +4,7 @@
 *   **Status:** 구현 반영, 소유자 점검 [미검증]
 *   **Date:** 2026-11-26
 *   **기준 문서:** [Exile-GPUI 설계](exile-gpui.md)(문제 정의 3, §7.1 Phase별 분기 표, §7.4 한국어 아이템 글 해석, §13 Phase 6, 위험 R10). GPUI 작업은 [GPUI 실전 가이드](../gpui-guide.md) §1과 §2의 "창 생성·표시·숨김·재배치", "게임 전경의 키·검색·붙여넣기" 행을 따른다.
-*   **원본 기준:** Exile-UI 16503판(`Z:/projects/Exile-UI-Korean/Exile-UI`, 한국어 데이터 `data/ko-KR` 포함). 이 저장소의 `Exile-UI/`(16501판)보다 새 판이며 읽기 전용 참조로만 쓴다. 아래 `omni-key.ahk:줄`은 16503판의 줄이다.
+*   **원본 기준:** Exile-UI 16503판(`Z:/projects/Exile-UI-Korean/Exile-UI`, 한국어 데이터 `data/ko-KR` 포함). 읽기 전용 참조로만 쓰는 커뮤니티판이며, 이 저장소의 `Exile-UI/`(영어 데이터만 있는 원본 16603판)와 구별한다. 아래 `omni-key.ahk:줄`은 16503판의 줄이다.
 
 ## 1. 의도
 
