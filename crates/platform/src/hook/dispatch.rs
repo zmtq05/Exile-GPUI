@@ -8,7 +8,7 @@ use exile_core::input::{
 };
 use exile_core::settings::Modifiers;
 
-use super::wheel::MouseEvent;
+use super::wheel::{MouseButton, MouseEvent};
 
 pub(super) const ESC_SCAN: u16 = 0x01;
 const ESC_HOLD_MS: u32 = 250;
@@ -16,7 +16,7 @@ const GUIDE_HINT_HOLD_MS: u32 = 200;
 
 pub(super) enum EscapeEffect {
     None,
-    Started,
+    InvalidateTree,
     SkipModifiedReplay,
     Open,
     Dismiss,
@@ -49,7 +49,6 @@ pub enum HookEvent {
         held: bool,
     },
     Foreground(bool),
-    Record(InputRecord),
     Mouse(MouseEvent),
     ModeEnded(EndedMode),
 }
@@ -57,7 +56,10 @@ pub enum HookEvent {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EndedMode {
     Tree,
-    Wheel { epoch: u32 },
+    /// 이 세대까지 종료됐다. 큐 포화 중에는 가장 최근 종료로 합쳐질 수 있다.
+    Wheel {
+        epoch: u32,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,6 +90,7 @@ pub struct ReplayTap {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Verdict {
     pub consume: bool,
+    pub(super) ends_mode: bool,
     pub action: Option<Action>,
     /// 기한 알림보다 긴 뗌이 먼저 도착하면 열고 바로 닫는다.
     pub trailing_action: Option<Action>,
@@ -100,6 +103,7 @@ pub struct Verdict {
 pub struct HookStats {
     pub last_event_ms: AtomicU32,
     pub overflow: AtomicU32,
+    pub passthrough: AtomicU32,
     pub reinstalls: AtomicU32,
     pub last_install_error: AtomicU32,
     /// 비트 0은 마우스 훅 설치, 비트 1은 휠 게이트 활성 상태다.
@@ -116,27 +120,88 @@ pub fn emit(tx: &async_channel::Sender<HookEvent>, ev: HookEvent, stats: &HookSt
 }
 
 #[derive(Default, PartialEq, Eq)]
-pub(super) enum ForegroundRetry {
+enum ForegroundRetry {
     #[default]
     None,
     Lost,
     Restore,
 }
 
-impl ForegroundRetry {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Completion {
+    Tree,
+    Wheel,
+    Drag,
+}
+
+impl Completion {
+    fn of(event: HookEvent) -> Option<Self> {
+        match event {
+            HookEvent::ModeEnded(EndedMode::Tree) => Some(Self::Tree),
+            HookEvent::ModeEnded(EndedMode::Wheel { .. }) => Some(Self::Wheel),
+            HookEvent::Mouse(MouseEvent::Button {
+                button: MouseButton::Right,
+                down: false,
+                ..
+            }) => Some(Self::Drag),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct EventRetry {
+    foreground: ForegroundRetry,
+    // 종류별 마지막 종료만 남긴다. 새 드래그를 받기 전에 이전 뗌을 먼저 보낸다.
+    completions: [Option<HookEvent>; 3],
+}
+
+impl EventRetry {
+    pub(super) fn foreground_pending(&self) -> bool {
+        self.foreground != ForegroundRetry::None
+    }
+
+    /// 대기 중인 전경·종료 알림을 먼저 보내고 새로 막을 입력의 자리를 확인한다.
+    pub(super) fn accepts_input(
+        &mut self,
+        tx: &async_channel::Sender<HookEvent>,
+        stats: &HookStats,
+        game: bool,
+    ) -> bool {
+        let ready = self.flush(tx, game) && !tx.is_full();
+        if !ready {
+            stats.passthrough.fetch_add(1, Ordering::Relaxed);
+        }
+        ready
+    }
+
     pub(super) fn flush(&mut self, tx: &async_channel::Sender<HookEvent>, game: bool) -> bool {
-        if *self == Self::Lost {
+        if !self.flush_foreground(tx, game) {
+            return false;
+        }
+        while let Some(event) = self.completions[0] {
+            if tx.try_send(event).is_err() {
+                return false;
+            }
+            self.completions.rotate_left(1);
+            self.completions[2] = None;
+        }
+        true
+    }
+
+    fn flush_foreground(&mut self, tx: &async_channel::Sender<HookEvent>, game: bool) -> bool {
+        if self.foreground == ForegroundRetry::Lost {
             if tx.try_send(HookEvent::Foreground(false)).is_err() {
                 return false;
             }
             // 빈 자리가 하나씩 생겨도 다음에는 복귀 알림을 보낼 수 있다.
-            *self = Self::Restore;
+            self.foreground = ForegroundRetry::Restore;
         }
-        if *self == Self::Restore {
+        if self.foreground == ForegroundRetry::Restore {
             if game && tx.try_send(HookEvent::Foreground(true)).is_err() {
                 return false;
             }
-            *self = Self::None;
+            self.foreground = ForegroundRetry::None;
         }
         true
     }
@@ -148,23 +213,41 @@ impl ForegroundRetry {
         stats: &HookStats,
         game: bool,
     ) -> bool {
-        if *self != Self::None {
-            let flushed = self.flush(tx, game);
-            if matches!(event, HookEvent::Foreground(_)) {
-                return flushed;
+        if let HookEvent::Foreground(on) = event {
+            if self.foreground_pending() {
+                return self.flush_foreground(tx, game);
             }
-            if !flushed {
-                stats.overflow.fetch_add(1, Ordering::Relaxed);
-                return false;
+            let sent = emit(tx, event, stats);
+            if !sent {
+                self.foreground = if on {
+                    ForegroundRetry::Restore
+                } else {
+                    ForegroundRetry::Lost
+                };
             }
+            return sent;
         }
-        let sent = emit(tx, event, stats);
-        if !sent {
-            *self = match event {
-                HookEvent::Foreground(false) => Self::Lost,
-                HookEvent::Foreground(true) => Self::Restore,
-                _ => Self::None,
-            };
+
+        let sent = if self.flush(tx, game) {
+            emit(tx, event, stats)
+        } else {
+            stats.overflow.fetch_add(1, Ordering::Relaxed);
+            false
+        };
+        if !sent && let Some(kind) = Completion::of(event) {
+            if let Some(index) = self
+                .completions
+                .iter()
+                .position(|old| old.and_then(Completion::of) == Some(kind))
+            {
+                self.completions[index..].rotate_left(1);
+                self.completions[2] = None;
+            }
+            *self
+                .completions
+                .iter_mut()
+                .find(|slot| slot.is_none())
+                .expect("종류별 종료 한 건") = Some(event);
         }
         sent
     }
@@ -306,10 +389,15 @@ impl Dispatcher {
         modifier_bits_from_sides(self.sides)
     }
 
-    pub(super) fn tree_close_key(&self, index: u16) -> bool {
-        self.tables[Mode::Tree as usize]
-            .get(index, self.modifier_bits())
-            .is_some_and(|b| b.action == ActionKey::TreeClose)
+    pub(super) fn new_tree_close_key(&self, index: u16) -> bool {
+        let slot = usize::from(index);
+        slot < KEYS
+            && !self.passed[slot]
+            && !self.blocked[slot]
+            && self.latched[slot].is_none()
+            && self.tables[Mode::Tree as usize]
+                .get(index, self.modifier_bits())
+                .is_some_and(|b| b.action == ActionKey::TreeClose)
     }
 
     fn machine(&mut self, key: ActionKey) -> Option<&mut KeyMachine> {
@@ -350,6 +438,7 @@ impl Dispatcher {
     fn verdict(ev: KeyEvent, consume: bool, action: Option<Action>) -> Option<Verdict> {
         Some(Verdict {
             consume,
+            ends_mode: false,
             action,
             trailing_action: None,
             replay_tap: None,
@@ -365,20 +454,13 @@ impl Dispatcher {
         })
     }
 
-    pub(super) fn owns_tap_key(&self, index: u16) -> bool {
-        let slot = usize::from(index);
-        self.blocked.get(slot) == Some(&true)
-            && (index == ESC_SCAN
-                || self.latched[slot]
-                    .is_some_and(|(binding, _)| binding.kind == BindingKind::HoldTap))
-    }
-
     pub(super) fn widget_escape(
         &mut self,
         ev: KeyEvent,
         game: bool,
         default_without_item_menu: bool,
         widget_open: bool,
+        accepts_input: impl FnOnce() -> bool,
     ) -> Option<(Verdict, EscapeEffect)> {
         let slot = usize::from(ESC_SCAN);
         let can_open = game && default_without_item_menu && !widget_open;
@@ -412,6 +494,15 @@ impl Dispatcher {
             {
                 return None;
             }
+            if !accepts_input() {
+                self.passed[slot] = true;
+                let effect = if can_open {
+                    EscapeEffect::InvalidateTree
+                } else {
+                    EscapeEffect::None
+                };
+                return Self::verdict(ev, false, None).map(|verdict| (verdict, effect));
+            }
             self.blocked[slot] = true;
             if widget_open {
                 EscapeEffect::Dismiss
@@ -420,7 +511,7 @@ impl Dispatcher {
                     deadline: ev.time.wrapping_add(ESC_HOLD_MS),
                     modified: false,
                 });
-                EscapeEffect::Started
+                EscapeEffect::InvalidateTree
             }
         };
         Self::verdict(ev, true, None).map(|mut verdict| {
@@ -471,6 +562,7 @@ impl Dispatcher {
         game_foreground: bool,
         mode: Mode,
         profile: OmniProfile,
+        accepts_input: impl FnOnce() -> bool,
     ) -> Option<Verdict> {
         // 1. 우리가 보낸 입력은 판정하지 않는다.
         if ev.ours {
@@ -579,6 +671,10 @@ impl Dispatcher {
                 Some(ActionKey::TreeAscendancy(_) | ActionKey::GuideHint)
             )
         {
+            if !accepts_input() {
+                self.passed[slot] = true;
+                return Self::verdict(ev, false, None);
+            }
             self.blocked[slot] = true;
             let mut verdict = Self::verdict(ev, true, None)?;
             verdict.acquire_digit = Some((ev.index as u8 - 1, self.acquire_digits.1));
@@ -588,6 +684,19 @@ impl Dispatcher {
             self.passed[slot] = true;
             return Self::verdict(ev, false, None);
         };
+        let ends_mode = matches!(
+            (mode, binding.action),
+            (
+                Mode::Wheel,
+                ActionKey::WheelExit | ActionKey::Omni | ActionKey::Universal
+            ) | (Mode::Tree, ActionKey::Omni | ActionKey::TreeClose)
+        );
+        if binding.consume && !accepts_input() {
+            self.passed[slot] = true;
+            let mut verdict = Self::verdict(ev, false, None)?;
+            verdict.ends_mode = ends_mode;
+            return Some(verdict);
+        }
         if binding.action == ActionKey::Omni
             && mode == Mode::Default
             && profile == OmniProfile::ShortLong
@@ -602,7 +711,9 @@ impl Dispatcher {
         if binding.consume {
             self.blocked[slot] = true;
         }
-        Self::verdict(ev, binding.consume, action)
+        let mut verdict = Self::verdict(ev, binding.consume, action)?;
+        verdict.ends_mode = ends_mode;
+        Some(verdict)
     }
 
     /// 모드를 끝내기만 하는 막힌 키는 뗌까지 막되 동작을 더 보내지 않는다.
@@ -635,6 +746,13 @@ impl Dispatcher {
             .chain(self.omni_machine.deadline())
             .chain(self.escape_hold.as_ref().map(|hold| hold.deadline))
             .min_by_key(|d| d.wrapping_sub(now) as i32)
+    }
+
+    /// 훅이 없을 때 이미 게임으로 전달된 누름은 첫 뗌까지 통과한다.
+    pub(super) fn seed_held_keys(&mut self, mut is_down: impl FnMut(u16) -> bool) {
+        for (slot, passed) in self.passed.iter_mut().enumerate() {
+            *passed = is_down(slot as u16);
+        }
     }
 
     /// 통과한 키의 뗌이 확인되면 동작을 보내지 않고 소유권과 판정을 정리한다.

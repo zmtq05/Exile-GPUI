@@ -16,11 +16,8 @@ use windows::core::HRESULT;
 
 #[derive(Default)]
 struct Totals {
-    records: u32,
     actions: u32,
     foreground_changes: u32,
-    /// 우리 표시가 없는 주입 Alt(`0x38`/`0x138`).
-    foreign_injected_alt: u32,
     /// `HookEvent::Action`만 센 (동작, 단계)별 합계.
     per_action: std::collections::BTreeMap<String, u32>,
 }
@@ -69,7 +66,7 @@ fn main() {
     );
 
     let tables = build_tables(&settings, resolve).expect("기본 설정의 대응표");
-    let (handle, rx) = HookThread::start(
+    let (handle, inbox) = HookThread::start(
         GameTarget {
             pid: game.pid,
             hwnd: game.hwnd,
@@ -80,36 +77,38 @@ fn main() {
     .expect("훅 시작");
     handle.set_debug(true);
 
+    let record_printer = std::thread::spawn(move || {
+        let mut records = 0;
+        let mut foreign_injected_alt = 0;
+        while let Ok(record) = inbox.records.recv_blocking() {
+            records += 1;
+            if record.injected && matches!(record.index, 0x38 | 0x138) {
+                foreign_injected_alt += 1;
+            }
+            let edge = if record.pressed { "누름" } else { "뗌" };
+            match record.action {
+                Some(action) => println!(
+                    "rec  {} {:03X} {edge} injected={} consumed={} {:?} {:?}",
+                    record.time,
+                    record.index,
+                    record.injected,
+                    record.consumed,
+                    action.key,
+                    action.phase
+                ),
+                None => println!(
+                    "rec  {} {:03X} {edge} injected={} consumed={} -",
+                    record.time, record.index, record.injected, record.consumed
+                ),
+            }
+        }
+        (records, foreign_injected_alt)
+    });
+
     let printer = std::thread::spawn(move || {
         let mut totals = Totals::default();
-        while let Ok(event) = rx.recv_blocking() {
+        while let Ok(event) = inbox.events.recv_blocking() {
             match event {
-                HookEvent::Record(r) => {
-                    totals.records += 1;
-                    if r.injected && (r.index == 0x38 || r.index == 0x138) {
-                        totals.foreign_injected_alt += 1;
-                    }
-                    match r.action {
-                        Some(a) => println!(
-                            "rec  {} {:03X} {} injected={} consumed={} {:?} {:?}",
-                            r.time,
-                            r.index,
-                            if r.pressed { "누름" } else { "뗌" },
-                            r.injected,
-                            r.consumed,
-                            a.key,
-                            a.phase
-                        ),
-                        None => println!(
-                            "rec  {} {:03X} {} injected={} consumed={} -",
-                            r.time,
-                            r.index,
-                            if r.pressed { "누름" } else { "뗌" },
-                            r.injected,
-                            r.consumed
-                        ),
-                    }
-                }
                 HookEvent::Action { action: a, at } => {
                     totals.actions += 1;
                     *totals
@@ -155,13 +154,13 @@ fn main() {
         eprintln!("훅 스레드가 패닉했다");
     }
     let totals = printer.join().expect("출력 스레드");
+    let (records, foreign_injected_alt) = record_printer.join().expect("입력 기록 출력 스레드");
     println!(
-        "totals: records={} actions={} foreground_changes={} foreign_injected_alt={} overflow={} reinstalls={}",
-        totals.records,
+        "totals: records={records} actions={} foreground_changes={} foreign_injected_alt={foreign_injected_alt} overflow={} passthrough={} reinstalls={}",
         totals.actions,
         totals.foreground_changes,
-        totals.foreign_injected_alt,
         stats.overflow,
+        stats.passthrough,
         stats.reinstalls
     );
     for (name, count) in &totals.per_action {

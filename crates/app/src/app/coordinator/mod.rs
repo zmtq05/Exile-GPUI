@@ -32,8 +32,8 @@ use self::{calibration::Calibration, lab::LabState, overlays::TransientOverlays}
 use super::{
     MenuInput, RuntimeAppState, Startup, enqueue_slots,
     pumps::{
-        CopyNoticeInput, DebugRecording, apply_log_event, connect_hook, copy_notice_pump,
-        hook_pump, log_pump, sample_campaign_timer, watch_pump,
+        CopyNoticeInput, DebugRecording, HookFeedback, apply_log_event, connect_hook,
+        copy_notice_pump, hook_pump, hook_record_pump, log_pump, sample_campaign_timer, watch_pump,
     },
     settings_door::{
         NativeSettings, OpenSettings, SettingsDoor, SettingsWiring, settings_open_failed,
@@ -118,10 +118,25 @@ struct Coordinator {
     settings_door: SettingsDoor<OpenSettings>,
     paused: bool,
     game_restart_failed: bool,
+    hook_restarts: Vec<Instant>,
+    hook_reconnect_blocked: bool,
     next_search: Instant,
     next_check: Instant,
     next_stats: Instant,
     next_campaign_tick: Instant,
+}
+
+const HOOK_RESTART_LIMIT: usize = 3;
+const HOOK_RESTART_WINDOW: Duration = Duration::from_secs(5 * 60);
+const HOOK_DEAD: &str = "단축키 입력이 멈췄습니다. 앱을 다시 시작하세요";
+
+fn hook_restart_allowed(restarts: &[Instant], now: Instant) -> bool {
+    restarts
+        .iter()
+        .filter(|&&at| now.duration_since(at) < HOOK_RESTART_WINDOW)
+        .take(HOOK_RESTART_LIMIT)
+        .count()
+        < HOOK_RESTART_LIMIT
 }
 
 fn enqueue_campaign_runs(session: &mut Session, path: &Path, queue: &SaveQueue) {
@@ -462,6 +477,8 @@ pub(super) fn start(
         settings_door: SettingsDoor::default(),
         paused: false,
         game_restart_failed: false,
+        hook_restarts: Vec::new(),
+        hook_reconnect_blocked: false,
         next_search: now,
         next_check: now,
         next_stats: now,
@@ -736,9 +753,41 @@ impl Coordinator {
     async fn poll_attachment(&mut self, cx: &mut AsyncApp, now: Instant) -> (bool, bool) {
         let refresh_targets = now >= self.next_check;
         let mut guide_client_changed = false;
+        // 연결마다 별도 셀을 두어 이전 펌프의 종료가 새 연결에 영향을 주지 않는다.
+        if let Some(at) = self
+            .attached
+            .as_ref()
+            .and_then(|a| a.hook_feedback.as_ref()?.exited_at.take())
+        {
+            log::error!("훅 스레드가 종료 요청 없이 끝났습니다");
+            self.hook_reconnect_blocked = !hook_restart_allowed(&self.hook_restarts, at);
+            if !self.hook_reconnect_blocked {
+                if self.hook_restarts.len() == HOOK_RESTART_LIMIT {
+                    self.hook_restarts.remove(0);
+                }
+                self.hook_restarts.push(at);
+            }
+            self.detach_game(cx).await;
+            if self.hook_reconnect_blocked {
+                self.windows.notices.push(UiNotice::new(
+                    "hook-dead",
+                    HOOK_DEAD,
+                    NoticeLevel::Error,
+                ));
+                self.tray.set_tooltip(&format!("Exile-GPUI — {HOOK_DEAD}"));
+            }
+        }
         if self.attached.is_some() && now >= self.next_check {
             self.next_check = now + Duration::from_millis(250);
             let alive = game::is_alive(&self.attached.as_ref().expect("attached").game);
+            if let Some(feedback) = self
+                .attached
+                .as_ref()
+                .and_then(|a| a.hook_feedback.as_ref())
+            {
+                // 배치를 비운 직후 늘어난 통과 횟수도 다음 동작을 기다리지 않는다.
+                feedback.check_overflow();
+            }
             if !alive {
                 self.detach_game(cx).await;
             } else {
@@ -781,6 +830,7 @@ impl Coordinator {
             }
         }
         if self.attached.is_none()
+            && !self.hook_reconnect_blocked
             && now >= self.next_search
             && let Some(game) = {
                 self.next_search = now + Duration::from_secs(3);
@@ -899,6 +949,7 @@ impl Coordinator {
             scale,
             hook: None,
             hook_rx: None,
+            hook_feedback: None,
             log: None,
             pumps: Vec::new(),
             capture: None,
@@ -917,20 +968,30 @@ impl Coordinator {
                     connect_hook(created, &model.session, &mut model.debug)
                 });
                 match connected {
-                    Ok((hook, rx)) => {
+                    Ok((hook, inbox)) => {
                         hook.set_debug(self.app_state.debug_open);
-                        current.hook = Some(Rc::new(hook));
-                        current.hook_rx = Some(rx.clone());
+                        let hook = Rc::new(hook);
+                        let feedback = Rc::new(HookFeedback::new(
+                            Rc::downgrade(&hook),
+                            self.notice_tx.clone(),
+                        ));
+                        current.hook = Some(hook);
+                        current.hook_rx = Some(inbox.events.clone());
+                        current.hook_feedback = Some(Rc::clone(&feedback));
                         current.pumps.push(cx.update(|cx| {
                             hook_pump(
                                 cx,
                                 self.model.clone(),
-                                rx,
+                                inbox.events,
                                 self.menu_tx.clone(),
                                 self.worker.clone(),
                                 self.foreground_epoch.clone(),
+                                feedback,
                             )
                         }));
+                        current.pumps.push(
+                            cx.update(|cx| hook_record_pump(cx, self.model.clone(), inbox.records)),
+                        );
                     }
                     Err(error) => self.windows.notices.push(UiNotice::new(
                         "hook",
@@ -1182,5 +1243,29 @@ impl Coordinator {
         }
         log::info!("graceful quit complete");
         cx.update(|cx| cx.quit());
+    }
+}
+
+#[cfg(test)]
+mod hook_restart_tests {
+    use super::*;
+
+    #[test]
+    fn hook_allows_three_restarts_in_a_rolling_five_minute_window() {
+        let first = Instant::now();
+        let recent = [
+            first,
+            first + Duration::from_secs(10),
+            first + Duration::from_secs(20),
+        ];
+        let within = first + Duration::from_secs(299);
+        for n in 0..3 {
+            assert!(hook_restart_allowed(&recent[..n], within));
+        }
+        assert!(!hook_restart_allowed(&recent, within));
+        assert!(hook_restart_allowed(
+            &recent,
+            first + Duration::from_secs(300)
+        ));
     }
 }

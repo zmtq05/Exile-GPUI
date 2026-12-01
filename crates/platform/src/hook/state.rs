@@ -8,7 +8,7 @@ use windows::Win32::UI::Accessibility::HWINEVENTHOOK;
 use windows::Win32::UI::WindowsAndMessaging::HHOOK;
 
 use super::controls::Controls;
-use super::dispatch::{Dispatcher, ForegroundRetry, HookEvent, HookStats, ReplayTap};
+use super::dispatch::{Dispatcher, EventRetry, HookEvent, HookStats, InputRecord, ReplayTap};
 use super::mode::wheel_epoch;
 use super::wheel::{TreeMouse, WheelGate};
 use crate::PhysicalRect;
@@ -19,11 +19,12 @@ pub(super) const KEY_TAP_CAPACITY: usize = 16;
 pub(super) struct State {
     pub(super) dispatcher: Dispatcher,
     pub(super) tx: async_channel::Sender<HookEvent>,
+    pub(super) records: async_channel::Sender<InputRecord>,
     pub(super) stats: Arc<HookStats>,
     pub(super) target_pid: u32,
     pub(super) foreground_pid: fn() -> Option<u32>,
     pub(super) game_foreground: bool,
-    pub(super) foreground_retry: ForegroundRetry,
+    pub(super) event_retry: EventRetry,
     pub(super) debug: bool,
     pub(super) hook: Option<HHOOK>,
     /// 설치 실패 뒤 다음 감시 주기에 다시 시도해야 하는지.
@@ -50,7 +51,7 @@ pub(super) struct State {
 
 impl State {
     pub(super) fn emit(&mut self, event: HookEvent) {
-        self.foreground_retry
+        self.event_retry
             .emit(&self.tx, event, &self.stats, self.game_foreground);
     }
 
@@ -60,7 +61,7 @@ impl State {
             self.stats.overflow.fetch_add(1, Ordering::Relaxed);
             return false;
         }
-        let sent = self.foreground_retry.emit(
+        let sent = self.event_retry.emit(
             &self.tx,
             HookEvent::Action { action, at },
             &self.stats,
@@ -81,7 +82,7 @@ impl State {
         let Some(at) = self.pending_hint_release else {
             return true;
         };
-        if !self.foreground_retry.flush(&self.tx, self.game_foreground)
+        if !self.event_retry.flush(&self.tx, self.game_foreground)
             || self
                 .tx
                 .try_send(HookEvent::Action {

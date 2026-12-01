@@ -3,32 +3,31 @@
 use exile_core::input::build_tables;
 use exile_core::settings::Settings;
 use exile_platform::Hwnd;
-use exile_platform::hook::{GameTarget, HookThread};
+use exile_platform::hook::{GameTarget, HookHandle, HookInbox, HookThread};
 use exile_platform::keys::resolve;
 
 #[test]
 #[ignore = "대화형 데스크톱 필요: 로컬에서 cargo test -p exile-platform --test hook_thread -- --ignored"]
 fn starts_and_stops_cleanly() {
-    let (h, rx) = start_hook();
+    let (h, inbox) = start_hook();
     assert!(!h.initial_foreground());
     h.request_stop();
-    wait_until(2_000, || rx.is_closed());
+    wait_until(2_000, || {
+        inbox.events.is_closed() && inbox.records.is_closed()
+    });
     h.join().unwrap();
 }
 
 #[test]
 #[ignore = "대화형 데스크톱 필요"]
 fn dropping_handle_stops_hook_thread() {
-    let (h, rx) = start_hook();
+    let (h, inbox) = start_hook();
     enter_wheel(&h);
     drop(h);
-    assert!(rx.is_closed());
+    assert!(inbox.events.is_closed() && inbox.records.is_closed());
 }
 
-fn start_hook() -> (
-    exile_platform::hook::HookHandle,
-    async_channel::Receiver<exile_platform::hook::HookEvent>,
-) {
+fn start_hook() -> (HookHandle, HookInbox) {
     let settings = Settings::default();
     HookThread::start(
         // 실제 전경 이벤트와 시험 메시지가 간섭하지 않는 대상이다.
@@ -78,7 +77,7 @@ fn wait_for_end(rx: &async_channel::Receiver<exile_platform::hook::HookEvent>, e
 fn ui_set_mode_default_sends_no_mode_ended() {
     use exile_core::input::Mode;
     use exile_platform::hook::HookEvent;
-    let (h, rx) = start_hook();
+    let (h, inbox) = start_hook();
     enter_wheel(&h);
     h.set_mode(Mode::Default);
     wait_until(2_000, || {
@@ -89,7 +88,8 @@ fn ui_set_mode_default_sends_no_mode_ended() {
     // 스레드를 끝내 송신자까지 닫은 뒤 종료 이벤트가 없음을 검사한다.
     h.stop().unwrap();
     assert!(
-        !std::iter::from_fn(|| rx.try_recv().ok()).any(|e| matches!(e, HookEvent::ModeEnded(_)))
+        !std::iter::from_fn(|| inbox.events.try_recv().ok())
+            .any(|e| matches!(e, HookEvent::ModeEnded(_)))
     );
 }
 
@@ -97,12 +97,12 @@ fn ui_set_mode_default_sends_no_mode_ended() {
 #[ignore = "대화형 데스크톱 필요"]
 fn idle_timer_ends_installed_wheel_session() {
     use exile_core::input::Mode;
-    let (h, rx) = start_hook();
+    let (h, inbox) = start_hook();
     let entry_requested = std::time::Instant::now();
     let epoch = enter_wheel(&h);
     wait_until(12_000, || h.mode() == Mode::Default);
     assert!(entry_requested.elapsed() >= std::time::Duration::from_millis(9_900));
-    wait_for_end(&rx, epoch);
+    wait_for_end(&inbox.events, epoch);
     assert!(!h.stats().mouse_hook_installed);
     assert!(!h.stats().wheel_active);
     h.stop().unwrap();

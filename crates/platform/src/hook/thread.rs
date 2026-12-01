@@ -33,10 +33,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use super::controls::{Controls, MenuWatch};
 use super::dispatch::{
-    Dispatcher, ForegroundRetry, HookEvent, HookStats, modifier_bits_from_sides,
+    Dispatcher, EventRetry, HookEvent, HookStats, InputRecord, modifier_bits_from_sides,
 };
 use super::foreground::{foreground_proc, refresh_foreground, watchdog};
-use super::keyboard::{emit_deadlines, keyboard_proc, physical_modifier_sides, rearm_deadline};
+use super::keyboard::{
+    async_key_down, emit_deadlines, keyboard_proc, physical_modifier_sides, rearm_deadline,
+};
 use super::mode::{end_mode, load_mode, mode_from_token, next_token, store_mode, sync_mode};
 use super::mouse::{remove_mouse_hook, unhook_mouse};
 use super::state::{KEY_TAP_CAPACITY, STATE, State, with_state};
@@ -52,6 +54,7 @@ pub(super) const WM_REPLAY_KEY_TAPS: u32 = WM_APP + 6;
 const WATCHDOG_PERIOD_MS: u32 = 1000;
 pub(super) const SILENCE_LIMIT_MS: u32 = 10_000;
 const CHANNEL_CAPACITY: usize = 1024;
+const RECORD_CAPACITY: usize = 256;
 
 /// 훅이 지켜볼 게임 프로세스.
 #[derive(Clone, Copy, Debug)]
@@ -64,6 +67,7 @@ pub struct GameTarget {
 pub struct StatsSnapshot {
     pub last_event_ms: u32,
     pub overflow: u32,
+    pub passthrough: u32,
     pub reinstalls: u32,
     /// 마지막 설치 실패의 `GetLastError`. 실패한 적이 없으면 `None`.
     pub last_install_error: Option<u32>,
@@ -84,6 +88,7 @@ pub(super) fn snapshot(stats: &HookStats) -> StatsSnapshot {
     StatsSnapshot {
         last_event_ms: stats.last_event_ms.load(Ordering::Relaxed),
         overflow: stats.overflow.load(Ordering::Relaxed),
+        passthrough: stats.passthrough.load(Ordering::Relaxed),
         reinstalls: stats.reinstalls.load(Ordering::Relaxed),
         last_install_error: (error != 0).then_some(error),
         mouse_hook_installed: mouse_state & 1 != 0,
@@ -98,6 +103,11 @@ pub fn tick_ms() -> u32 {
 }
 
 pub struct HookThread;
+
+pub struct HookInbox {
+    pub events: async_channel::Receiver<HookEvent>,
+    pub records: async_channel::Receiver<InputRecord>,
+}
 
 pub struct HookHandle {
     thread_id: u32,
@@ -119,8 +129,9 @@ impl HookThread {
         target: GameTarget,
         tables: [Bindings; 3],
         timing: &Timing,
-    ) -> std::io::Result<(HookHandle, async_channel::Receiver<HookEvent>)> {
-        let (tx, rx) = async_channel::bounded(CHANNEL_CAPACITY);
+    ) -> std::io::Result<(HookHandle, HookInbox)> {
+        let (tx, events) = async_channel::bounded(CHANNEL_CAPACITY);
+        let (record_tx, records) = async_channel::bounded(RECORD_CAPACITY);
         let stats = Arc::new(HookStats::default());
         let dispatcher = Dispatcher::new(tables, timing.long_press_ms, timing.omni_long_press_ms);
         let (ready_tx, ready_rx) = std::sync::mpsc::channel();
@@ -148,10 +159,12 @@ impl HookThread {
         let thread = std::thread::Builder::new()
             .name("exile-key-hook".into())
             .spawn(move || {
+                let _cleanup = HookCleanup;
                 let ready = initialize(
                     target,
                     dispatcher,
                     tx,
+                    record_tx,
                     thread_stats,
                     thread_controls,
                     wheel_throttle_ms,
@@ -172,7 +185,7 @@ impl HookThread {
                     stop,
                     controls,
                 },
-                rx,
+                HookInbox { events, records },
             )),
             Ok(Err(e)) => {
                 let _ = thread.join();
@@ -302,6 +315,10 @@ impl HookHandle {
         self.post(WM_SIMULATE_LOSS, WPARAM(0));
     }
 
+    pub fn stop_requested(&self) -> bool {
+        self.stop.stopping.load(Ordering::Acquire)
+    }
+
     /// 새 입력을 멈추도록 요청한다. 반복 요청도 안전하다.
     pub fn request_stop(&self) {
         self.stop.stopping.store(true, Ordering::Release);
@@ -352,6 +369,7 @@ fn initialize(
     target: GameTarget,
     dispatcher: Dispatcher,
     tx: async_channel::Sender<HookEvent>,
+    records: async_channel::Sender<InputRecord>,
     stats: Arc<HookStats>,
     controls: Arc<Controls>,
     wheel_throttle_ms: u32,
@@ -365,14 +383,15 @@ fn initialize(
     let _ = unsafe { PeekMessageW(&mut MSG::default(), None, 0, 0, PM_NOREMOVE) };
 
     stats.last_event_ms.store(tick_ms(), Ordering::Relaxed);
-    let mut state = State {
+    let state = State {
         dispatcher,
         tx,
+        records,
         stats,
         target_pid: target.pid,
         foreground_pid: crate::game::foreground_pid,
         game_foreground: false,
-        foreground_retry: ForegroundRetry::default(),
+        event_retry: EventRetry::default(),
         debug: false,
         hook: None,
         retry_install: false,
@@ -392,32 +411,38 @@ fn initialize(
         wheel_throttle_ms,
         popup: None,
     };
-    let hook =
-        install_hook().map_err(|e| std::io::Error::from_raw_os_error(e.code().0 & 0xffff))?;
-    state.hook = Some(hook);
-    state.dispatcher.sync_modifiers(physical_modifier_sides());
-    // SAFETY: 콜백은 이 스레드의 메시지 루프에서만 불리고, 스레드 지역 상태만 만진다.
-    state.win_event = unsafe {
-        SetWinEventHook(
-            EVENT_SYSTEM_FOREGROUND,
-            EVENT_SYSTEM_FOREGROUND,
-            None,
-            Some(foreground_proc),
-            0,
-            0,
-            WINEVENT_OUTOFCONTEXT,
-        )
-    };
-    if state.win_event.is_invalid() {
-        log::warn!("전경 창 이벤트 훅을 걸지 못했다");
-    }
-    let game_foreground = crate::game::foreground_pid() == Some(target.pid);
-    state.game_foreground = game_foreground;
-    // SAFETY: 창 없는 스레드 타이머. 만료는 `WM_TIMER` 메시지로 온다.
-    state.watchdog_timer = unsafe { SetTimer(None, 0, WATCHDOG_PERIOD_MS, None) };
-    STATE.with(|s| *s.borrow_mut() = Some(state));
-    // SAFETY: 인자가 없다.
-    Ok((unsafe { GetCurrentThreadId() }, game_foreground))
+    STATE.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        let state = slot.insert(state);
+        let hook =
+            install_hook().map_err(|e| std::io::Error::from_raw_os_error(e.code().0 & 0xffff))?;
+        state.hook = Some(hook);
+        state.dispatcher.sync_modifiers(physical_modifier_sides());
+        state
+            .dispatcher
+            .seed_held_keys(|index| async_key_down(index) == Some(true));
+        // SAFETY: 콜백은 이 스레드의 메시지 루프에서만 불리고, 스레드 지역 상태만 만진다.
+        state.win_event = unsafe {
+            SetWinEventHook(
+                EVENT_SYSTEM_FOREGROUND,
+                EVENT_SYSTEM_FOREGROUND,
+                None,
+                Some(foreground_proc),
+                0,
+                0,
+                WINEVENT_OUTOFCONTEXT,
+            )
+        };
+        if state.win_event.is_invalid() {
+            log::warn!("전경 창 이벤트 훅을 걸지 못했다");
+        }
+        let game_foreground = crate::game::foreground_pid() == Some(target.pid);
+        state.game_foreground = game_foreground;
+        // SAFETY: 창 없는 스레드 타이머. 만료는 `WM_TIMER` 메시지로 온다.
+        state.watchdog_timer = unsafe { SetTimer(None, 0, WATCHDOG_PERIOD_MS, None) };
+        // SAFETY: 인자가 없다.
+        Ok((unsafe { GetCurrentThreadId() }, game_foreground))
+    })
 }
 
 fn run(stop: &StopSignal) {
@@ -473,23 +498,31 @@ fn run(stop: &StopSignal) {
             }
         }
     }
+}
 
-    // 상태를 걷어 정리한다. 송신자도 여기서 닫혀 수신 쪽이 끝을 안다.
-    if let Some(mut s) = STATE.with(|s| s.borrow_mut().take()) {
-        // SAFETY: 모두 우리가 만든 핸들이고 한 번만 해제한다.
-        unsafe {
-            if let Some(hook) = s.hook.take() {
-                let _ = UnhookWindowsHookEx(hook);
-            }
-            if let Some(hook) = s.mouse_hook.take() {
-                (s.unhook_mouse)(hook);
-            }
-            if !s.win_event.is_invalid() {
-                let _ = UnhookWinEvent(s.win_event);
-            }
-            let _ = KillTimer(None, s.watchdog_timer);
-            if s.deadline_timer != 0 {
-                let _ = KillTimer(None, s.deadline_timer);
+struct HookCleanup;
+
+impl Drop for HookCleanup {
+    fn drop(&mut self) {
+        // 재설치로 바뀐 핸들까지 회수한다. 정리 뒤 송신자도 닫힌다.
+        if let Some(mut s) = STATE.with(|s| s.borrow_mut().take()) {
+            // SAFETY: 모두 우리가 만든 핸들이고 한 번만 해제한다.
+            unsafe {
+                if let Some(hook) = s.hook.take() {
+                    let _ = UnhookWindowsHookEx(hook);
+                }
+                if let Some(hook) = s.mouse_hook.take() {
+                    (s.unhook_mouse)(hook);
+                }
+                if !s.win_event.is_invalid() {
+                    let _ = UnhookWinEvent(s.win_event);
+                }
+                if s.watchdog_timer != 0 {
+                    let _ = KillTimer(None, s.watchdog_timer);
+                }
+                if s.deadline_timer != 0 {
+                    let _ = KillTimer(None, s.deadline_timer);
+                }
             }
         }
     }

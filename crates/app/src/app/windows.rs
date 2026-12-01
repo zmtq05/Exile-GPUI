@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use anyhow::Result;
 use exile_core::{
     detect::{CaptureContext, CaptureMethod},
@@ -13,6 +15,7 @@ use exile_platform::{
 };
 use gpui::{App, AsyncApp, Task};
 
+use super::pumps::HookFeedback;
 use crate::{
     capture_worker::{CaptureJob, CaptureWorker, current_context},
     omni::{self, CaptureKind, MenuState},
@@ -160,8 +163,9 @@ pub(super) struct Attached {
     pub(super) game: Game,
     pub(super) rect: PhysicalRect,
     pub(super) scale: f32,
-    pub(super) hook: Option<std::rc::Rc<HookHandle>>,
+    pub(super) hook: Option<Rc<HookHandle>>,
     pub(super) hook_rx: Option<async_channel::Receiver<HookEvent>>,
+    pub(super) hook_feedback: Option<Rc<HookFeedback>>,
     pub(super) log: Option<LogReaderHandle>,
     pub(super) pumps: Vec<Task<()>>,
     pub(super) capture: Option<CaptureWorker>,

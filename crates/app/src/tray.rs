@@ -121,6 +121,10 @@ impl Tray {
         } else {
             "Exile-GPUI (대기)"
         };
+        self.set_tooltip(tooltip);
+    }
+
+    pub fn set_tooltip(&self, tooltip: &str) {
         if let Err(error) = self.icon.set_tooltip(Some(tooltip)) {
             log::warn!("알림 영역 툴팁 갱신 실패: {error}");
         }

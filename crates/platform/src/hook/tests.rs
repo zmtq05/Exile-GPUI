@@ -18,7 +18,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::dispatch::{
-    Dispatcher, ESC_SCAN, EndedMode, ForegroundRetry, HookEvent, HookStats, KeyEvent, ReplayTap,
+    Dispatcher, ESC_SCAN, EndedMode, EventRetry, HookEvent, HookStats, InputRecord, KeyEvent,
+    ReplayTap,
 };
 use super::wheel::{MouseButton, TreeMouse, WheelGate};
 use super::{controls::*, foreground::*, keyboard::*, mode::*, mouse::*, state::*, thread::*};
@@ -39,11 +40,12 @@ fn wheel_state() -> (State, async_channel::Receiver<HookEvent>) {
                 200,
             ),
             tx,
+            records: async_channel::bounded(1).0,
             stats,
             target_pid: 0,
             foreground_pid: || None,
             game_foreground: false,
-            foreground_retry: ForegroundRetry::default(),
+            event_retry: EventRetry::default(),
             debug: false,
             hook: None,
             retry_install: false,
@@ -253,6 +255,32 @@ fn escape_closes_menu_and_passes_to_game() {
             epoch: wheel_epoch(token)
         }))
     );
+}
+
+#[test]
+fn full_action_queue_still_ends_wheel_and_retries_the_latest_epoch() {
+    let (controls, _) = short_long_keyboard();
+    let (tx, rx) = async_channel::bounded(1);
+    let filler = HookEvent::DismissItemMenu { id: 1 };
+    tx.try_send(filler).unwrap();
+    with_state(|s| s.tx = tx);
+
+    let mut epoch = 0;
+    for at in [100, 200] {
+        epoch = wheel_epoch(store_mode(&controls.mode, Mode::Wheel));
+        assert!(!key_input(ESC_SCAN, true, at));
+        assert_eq!(load_mode(&controls.mode), Mode::Default);
+        assert!(!key_input(ESC_SCAN, true, at + 1));
+        assert!(!key_input(ESC_SCAN, false, at + 2));
+    }
+    assert_eq!(rx.try_recv(), Ok(filler));
+    with_state(watchdog);
+    assert_eq!(
+        rx.try_recv(),
+        Ok(HookEvent::ModeEnded(EndedMode::Wheel { epoch }))
+    );
+    with_state(watchdog);
+    assert!(rx.is_empty());
 }
 
 #[test]
@@ -478,6 +506,67 @@ fn losing_hook_releases_an_open_hint_without_replaying_the_abandoned_press() {
 }
 
 #[test]
+fn full_action_queue_passes_new_key_presses_until_release() {
+    for scan in [0x3d, 0x3a, 0x0f, ESC_SCAN, 2] {
+        let (controls, _) = short_long_keyboard();
+        controls.digits.store((73 << 4) | 1, Ordering::Relaxed);
+        let (tx, rx) = async_channel::bounded(1);
+        let filler = HookEvent::DismissItemMenu { id: 1 };
+        tx.try_send(filler).unwrap();
+        with_state(|s| s.tx = tx);
+
+        assert!(!key_input(scan, true, 100), "scan={scan:x}");
+        assert_eq!(rx.try_recv(), Ok(filler));
+        if scan == ESC_SCAN {
+            // 큐가 비고 메뉴가 열려도 첫 누름을 통과시킨 ESC는 메뉴를 닫지 않는다.
+            controls.escape_menu.activate(42, ITEM_RECT);
+        }
+        assert!(!key_input(scan, true, 101));
+        with_state(|s| emit_deadlines(s, 1200));
+        assert!(!key_input(scan, false, 1201));
+        assert!(rx.is_empty());
+        with_state(|s| {
+            assert!(s.pending_key_taps.is_empty());
+            assert_eq!(snapshot(&s.stats).passthrough, 1);
+            assert_eq!(snapshot(&s.stats).overflow, 0);
+        });
+    }
+}
+
+#[test]
+fn key_already_held_at_hook_start_passes_until_its_first_release() {
+    let (_, rx) = short_long_keyboard();
+    let omni = 0x3a;
+    with_state(|s| s.dispatcher.seed_held_keys(|index| index == omni));
+    assert!(!key_input(omni, true, 100));
+    with_state(|s| emit_deadlines(s, 300));
+    assert!(!key_input(omni, false, 301));
+    assert!(rx.is_empty());
+    assert!(key_input(omni, true, 302));
+    expect_action(&rx, ActionKey::Omni, ActionPhase::Pending);
+}
+
+#[test]
+fn a_consumed_press_keeps_ownership_even_if_the_release_cannot_be_sent() {
+    let (controls, _) = short_long_keyboard();
+    controls
+        .omni_profile
+        .store(OmniProfile::Immediate as u8, Ordering::Relaxed);
+    let (tx, rx) = async_channel::bounded(1);
+    with_state(|s| s.tx = tx);
+
+    assert!(key_input(0x3a, true, 100));
+    assert!(key_input(0x3a, true, 101));
+    assert!(key_input(0x3a, false, 102));
+    expect_action(&rx, ActionKey::Omni, ActionPhase::Press);
+    assert!(rx.is_empty());
+    with_state(|s| {
+        assert_eq!(snapshot(&s.stats).overflow, 1);
+        assert_eq!(snapshot(&s.stats).passthrough, 0);
+    });
+}
+
+#[test]
 fn hint_release_retries_if_the_event_queue_fills_after_opening() {
     let _ = short_long_keyboard();
     let (tx, rx) = async_channel::bounded(1);
@@ -500,8 +589,8 @@ fn hint_release_retries_if_the_event_queue_fills_after_opening() {
     );
 
     // 이미 뗀 길게 누름의 열기 알림이 유실됐으면 닫기를 따로 보내지 않는다.
-    with_state(|s| s.emit(HookEvent::EscapeLongPress));
     assert!(key_input(0x0f, true, 400));
+    with_state(|s| s.emit(HookEvent::EscapeLongPress));
     assert!(key_input(0x0f, false, 600));
     assert_eq!(rx.try_recv(), Ok(HookEvent::EscapeLongPress));
     with_state(watchdog);
@@ -649,12 +738,12 @@ fn deadline_checks_foreground_when_win_event_hook_is_unavailable() {
 }
 
 #[test]
-fn unknown_foreground_passes_key_down_and_releases_owned_key() {
+fn unknown_foreground_preserves_a_blocked_key_pair() {
     let (_, rx) = short_long_keyboard();
     assert!(key_input(0x3a, true, 100));
     expect_action(&rx, ActionKey::Omni, ActionPhase::Pending);
     with_state(|s| s.win_event = HWINEVENTHOOK::default());
-    assert!(!key_input(0x3a, true, 101));
+    assert!(key_input(0x3a, true, 101));
     assert_eq!(rx.try_recv(), Ok(HookEvent::Foreground(false)));
     assert!(key_input(0x3a, false, 102));
     assert!(!key_input(0x3a, false, 103));
@@ -756,6 +845,31 @@ fn default_tree_close_gestures_expire_the_pending_open_ticket() {
 }
 
 #[test]
+fn full_action_queue_escape_still_invalidates_pending_tree_open() {
+    let (controls, _) = short_long_keyboard();
+    let ticket = controls.mode.load(Ordering::Acquire);
+    let (tx, rx) = async_channel::bounded(1);
+    let filler = HookEvent::DismissItemMenu { id: 1 };
+    tx.try_send(filler).unwrap();
+    with_state(|s| s.tx = tx);
+
+    assert!(!key_input(ESC_SCAN, true, 100));
+    assert_eq!(
+        controls.mode.compare_exchange(
+            ticket,
+            next_token(ticket, Mode::Tree),
+            Ordering::AcqRel,
+            Ordering::Acquire
+        ),
+        Err(next_token(ticket, Mode::Default))
+    );
+    assert_eq!(rx.try_recv(), Ok(filler));
+    with_state(|s| emit_deadlines(s, 350));
+    assert!(!key_input(ESC_SCAN, false, 351));
+    assert!(rx.is_empty());
+}
+
+#[test]
 fn tree_mode_ends_on_esc_passed_to_game() {
     for index in [0x01, 0x19] {
         let (controls, rx) = tree_keyboard();
@@ -830,6 +944,48 @@ fn mouse_input(message: u32, x: i32, y: i32) -> bool {
         WPARAM(message as usize),
         LPARAM(&mouse as *const _ as isize),
     )
+}
+
+#[test]
+fn full_action_queue_passes_tree_button_until_release() {
+    let (_, _) = tree_keyboard();
+    let (tx, rx) = async_channel::bounded(1);
+    let filler = HookEvent::DismissItemMenu { id: 1 };
+    tx.try_send(filler).unwrap();
+    with_state(|s| s.tx = tx);
+
+    assert!(!mouse_input(WM_RBUTTONDOWN, 0, 0));
+    assert_eq!(rx.try_recv(), Ok(filler));
+    assert!(!mouse_input(WM_RBUTTONDOWN, 0, 0));
+    assert!(!mouse_input(WM_RBUTTONUP, 0, 0));
+    assert!(rx.is_empty());
+    assert!(mouse_input(WM_RBUTTONDOWN, 0, 0));
+    assert_eq!(rx.try_recv(), Ok(button_event(MouseButton::Right, true)));
+}
+
+#[test]
+fn full_action_queue_retries_a_drag_release_at_its_original_point() {
+    let (_, _) = tree_keyboard();
+    let (tx, rx) = async_channel::bounded(1);
+    with_state(|s| s.tx = tx);
+    assert!(mouse_input(WM_RBUTTONDOWN, 0, 0));
+    assert_eq!(rx.try_recv(), Ok(button_event(MouseButton::Right, true)));
+
+    let filler = HookEvent::DismissItemMenu { id: 1 };
+    with_state(|s| s.emit(filler));
+    assert!(mouse_input(WM_RBUTTONUP, 20, 30));
+    assert_eq!(rx.try_recv(), Ok(filler));
+    with_state(watchdog);
+    assert_eq!(
+        rx.try_recv(),
+        Ok(HookEvent::Mouse(MouseEvent::Button {
+            button: MouseButton::Right,
+            down: false,
+            point: PhysicalPoint { x: 20, y: 30 },
+        }))
+    );
+    assert!(!mouse_input(WM_RBUTTONUP, 20, 30));
+    assert!(rx.is_empty());
 }
 
 #[test]
@@ -1008,21 +1164,30 @@ fn tree_mouse_keeps_hook_until_both_blocked_buttons_are_up() {
         )
     };
     assert!(mouse.needs_hook(Mode::Tree));
-    assert_eq!(mouse.on_button(right, true, true, point), edge(right, true));
     assert_eq!(
-        mouse.on_button(middle, true, true, point),
+        mouse.on_button(right, true, true, point, || true),
+        edge(right, true)
+    );
+    assert_eq!(
+        mouse.on_button(middle, true, true, point, || true),
         edge(middle, true)
     );
     assert!(mouse.needs_hook(Mode::Default));
-    assert_eq!(mouse.on_button(right, true, false, point), (true, None));
     assert_eq!(
-        mouse.on_button(right, false, false, point),
+        mouse.on_button(right, true, false, point, || true),
+        (true, None)
+    );
+    assert_eq!(
+        mouse.on_button(right, false, false, point, || true),
         edge(right, false)
     );
     assert!(mouse.needs_hook(Mode::Default));
-    assert_eq!(mouse.on_button(right, true, false, point), (false, None));
     assert_eq!(
-        mouse.on_button(middle, false, false, point),
+        mouse.on_button(right, true, false, point, || true),
+        (false, None)
+    );
+    assert_eq!(
+        mouse.on_button(middle, false, false, point, || true),
         edge(middle, false)
     );
     assert!(!mouse.needs_hook(Mode::Default));
@@ -1044,6 +1209,7 @@ fn reconcile_clears_confirmed_passed_releases_and_keeps_blocked_keys() {
             true,
             Mode::Default,
             OmniProfile::Immediate,
+            || true,
         )
         .unwrap()
     };
@@ -1139,21 +1305,49 @@ fn missed_control_release_during_hook_gap_does_not_modify_digits() {
 
 #[test]
 fn debug_records_exclude_other_apps_between_game_keys() {
-    let (_, rx) = short_long_keyboard();
-    with_state(|s| s.debug = true);
+    let (_, _events) = short_long_keyboard();
+    let rx = debug_records(8);
     assert!(!key_input(0x1e, true, 10));
     with_state(|s| set_foreground(s, false));
     assert!(!key_input(0x30, true, 20));
     assert!(!key_input(0x30, false, 30));
     with_state(|s| s.game_foreground = true);
     assert!(!key_input(0x20, true, 40));
-    let mut records = Vec::new();
-    while let Ok(event) = rx.try_recv() {
-        if let HookEvent::Record(record) = event {
-            records.push(record.index);
-        }
-    }
+    let records: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok().map(|r| r.index)).collect();
     assert_eq!(records, [0x1e, 0x20]);
+}
+
+fn debug_records(capacity: usize) -> async_channel::Receiver<InputRecord> {
+    let (tx, rx) = async_channel::bounded(capacity);
+    with_state(|s| {
+        s.debug = true;
+        s.records = tx;
+    });
+    rx
+}
+
+#[test]
+fn overflowing_debug_records_does_not_fill_the_action_queue() {
+    let (controls, _) = short_long_keyboard();
+    controls
+        .omni_profile
+        .store(OmniProfile::Immediate as u8, Ordering::Relaxed);
+    let (tx, rx) = async_channel::bounded(1);
+    with_state(|s| s.tx = tx);
+    let records = debug_records(1);
+    for time in 0..64 {
+        assert!(!key_input(0x1e, time % 2 == 0, time));
+    }
+
+    assert!(key_input(0x3a, true, 100));
+    expect_action(&rx, ActionKey::Omni, ActionPhase::Press);
+    assert!(key_input(0x3a, false, 101));
+    expect_action(&rx, ActionKey::Omni, ActionPhase::Release);
+    assert_eq!(records.try_recv().unwrap().index, 0x1e);
+    with_state(|s| {
+        assert_eq!(snapshot(&s.stats).overflow, 0);
+        assert_eq!(snapshot(&s.stats).passthrough, 0);
+    });
 }
 
 #[test]

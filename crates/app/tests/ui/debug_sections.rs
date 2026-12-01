@@ -24,6 +24,7 @@ fn stats() -> StatsSnapshot {
     StatsSnapshot {
         last_event_ms: 7,
         overflow: 0,
+        passthrough: 0,
         reinstalls: 9,
         last_install_error: None,
         mouse_hook_installed: false,
@@ -154,7 +155,8 @@ fn missed_inputs_turn_red_only_when_nonzero() {
         ("0개", DebugTone::Normal)
     );
     fixture.hook = Some(StatsSnapshot {
-        overflow: 3,
+        overflow: 2,
+        passthrough: 1,
         ..stats()
     });
     let sections = debug_sections(&fixture.inputs());

@@ -359,12 +359,14 @@ impl Coordinator {
         item_menu_waiting: bool,
     ) -> Duration {
         let deadline = if self.attached.is_some() {
-            self.next_check
+            Some(self.next_check)
         } else {
-            self.next_search
+            (!self.hook_reconnect_blocked).then_some(self.next_search)
         };
-        let mut delay =
-            Duration::from_millis(100).min(deadline.saturating_duration_since(Instant::now()));
+        let mut delay = Duration::from_millis(100);
+        if let Some(deadline) = deadline {
+            delay = delay.min(deadline.saturating_duration_since(Instant::now()));
+        }
         if item_menu_waiting
             || self.overlays.menu_widget.is_some()
             || self

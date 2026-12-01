@@ -1264,17 +1264,19 @@ impl PasteState {
     }
 
     fn end_wheel(&mut self, epoch: u32) {
+        // 훅은 대기 중인 종료를 마지막 세대로 합친다. 그보다 새 세대는 건드리지 않는다.
+        let ended = |active| epoch.wrapping_sub(active) < (1 << 31);
         if self
             .wheel
             .as_ref()
-            .is_some_and(|wheel| wheel.epoch == Some(epoch))
+            .is_some_and(|wheel| wheel.epoch.is_some_and(ended))
         {
             self.wheel = None;
         }
         if self
             .pending
             .as_ref()
-            .is_some_and(|pending| pending.snapshot.epoch == Some(epoch))
+            .is_some_and(|pending| pending.snapshot.epoch.is_some_and(ended))
         {
             self.pending = None;
         }
@@ -1462,7 +1464,7 @@ mod tests {
     }
 
     #[test]
-    fn stale_wheel_end_preserves_new_wheel_and_its_paste() {
+    fn coalesced_wheel_end_clears_older_but_preserves_newer_wheel_and_paste() {
         let mut menu = MenuState::default();
         let mut paste = PasteState::default();
         let search = SearchStrings { lists: Vec::new() };
@@ -1477,7 +1479,7 @@ mod tests {
         paste.wheel.as_mut().unwrap().epoch = Some(2);
         let step = paste.step(false).unwrap().unwrap();
 
-        for epoch in [1, 2] {
+        for epoch in [1, 3] {
             assert!(matches!(
                 on_hook_event(
                     &mut menu,

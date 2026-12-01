@@ -128,15 +128,18 @@ fn status_rows(inputs: &DebugInputs) -> Vec<DebugRow> {
     };
     let missed = match hook {
         None => plain("놓친 입력", NONE),
-        Some(stats) => row(
-            "놓친 입력",
-            format!("{}개", stats.overflow),
-            if stats.overflow == 0 {
-                DebugTone::Normal
-            } else {
-                DebugTone::Error
-            },
-        ),
+        Some(stats) => {
+            let missed = u64::from(stats.overflow) + u64::from(stats.passthrough);
+            row(
+                "놓친 입력",
+                format!("{missed}개"),
+                if missed == 0 {
+                    DebugTone::Normal
+                } else {
+                    DebugTone::Error
+                },
+            )
+        }
     };
     let mode = match hook {
         None => plain("입력 모드", NONE),

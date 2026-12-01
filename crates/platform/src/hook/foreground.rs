@@ -6,7 +6,7 @@ use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Accessibility::HWINEVENTHOOK;
 use windows::Win32::UI::WindowsAndMessaging::{GetWindowThreadProcessId, UnhookWindowsHookEx};
 
-use super::dispatch::{ForegroundRetry, HookEvent};
+use super::dispatch::HookEvent;
 use super::keyboard::{async_key_down, physical_modifier_sides, rearm_deadline};
 use super::mode::{end_mode, mode_from_token, sync_mode};
 use super::mouse::{menu_needs_mouse, remove_mouse_hook};
@@ -15,7 +15,7 @@ use super::thread::{SILENCE_LIMIT_MS, install_hook, record_key_install, tick_ms}
 
 /// 마지막 입력 후 10초라는 원래 규칙만 쓰면 재설치 직후에도 곧바로 또 걸리므로, 마지막 재설치 시각도 함께 봐서 둘 중 더 최근 것으로부터 10초가 지났을 때만 다시 건다.
 pub(super) fn watchdog(s: &mut State) {
-    s.foreground_retry.flush(&s.tx, s.game_foreground);
+    s.event_retry.flush(&s.tx, s.game_foreground);
     if !s.game_foreground {
         return;
     }
@@ -105,7 +105,7 @@ pub(super) fn set_foreground_with(
     if game == s.game_foreground {
         return;
     }
-    let recovering = s.foreground_retry != ForegroundRetry::None;
+    let recovering = s.event_retry.foreground_pending();
     s.game_foreground = game;
     if !game {
         let token = s.controls.mode.load(Ordering::Acquire);
@@ -120,7 +120,7 @@ pub(super) fn set_foreground_with(
     s.dispatcher.reset();
     rearm_deadline(s);
     // 모드 종료를 알리는 동안 이미 전경 상태를 복구했을 수 있다.
-    if !recovering || s.foreground_retry != ForegroundRetry::None {
+    if !recovering || s.event_retry.foreground_pending() {
         s.emit(HookEvent::Foreground(game));
     }
     if game {

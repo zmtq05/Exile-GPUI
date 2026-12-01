@@ -130,6 +130,10 @@ pub(super) fn handle_mouse(wparam: WPARAM, lparam: LPARAM) -> bool {
                     x: mouse.pt.x,
                     y: mouse.pt.y,
                 },
+                || {
+                    s.event_retry
+                        .accepts_input(&s.tx, &s.stats, s.game_foreground)
+                },
             );
             if blocked {
                 consumed = true;
@@ -137,12 +141,14 @@ pub(super) fn handle_mouse(wparam: WPARAM, lparam: LPARAM) -> bool {
                 if let Some(event) = event {
                     s.emit(HookEvent::Mouse(event));
                 }
-                if !down
-                    && !s.tree_mouse.needs_hook(load_mode(&s.controls.mode))
-                    && !menu_needs_mouse(s)
-                {
-                    remove_mouse_hook(s);
-                }
+            }
+            if !down
+                && !s.tree_mouse.needs_hook(load_mode(&s.controls.mode))
+                && !menu_needs_mouse(s)
+            {
+                remove_mouse_hook(s);
+            }
+            if blocked {
                 return;
             }
         }
@@ -152,9 +158,11 @@ pub(super) fn handle_mouse(wparam: WPARAM, lparam: LPARAM) -> bool {
                 let (blocked, event) =
                     TreeMouse::on_wheel(s.game_foreground, s.dispatcher.modifier_bits(), delta > 0);
                 if blocked {
-                    consumed = true;
                     s.stats.last_event_ms.store(tick_ms(), Ordering::Relaxed);
-                    if let Some(event) = event {
+                    consumed = s
+                        .event_retry
+                        .accepts_input(&s.tx, &s.stats, s.game_foreground);
+                    if consumed && let Some(event) = event {
                         s.emit(HookEvent::Mouse(event));
                     }
                     return;
@@ -184,13 +192,15 @@ pub(super) fn handle_mouse(wparam: WPARAM, lparam: LPARAM) -> bool {
         }
         match message {
             WM_MOUSEWHEEL => {
-                consumed = true;
                 let up = (mouse.mouseData >> 16) as u16 as i16 > 0;
-                if let Some(event) = s
+                let event = s
                     .wheel
                     .as_mut()
-                    .and_then(|gate| gate.on_wheel(up, tick_ms(), wheel_epoch(token)))
-                {
+                    .and_then(|gate| gate.on_wheel(up, tick_ms(), wheel_epoch(token)));
+                consumed = s
+                    .event_retry
+                    .accepts_input(&s.tx, &s.stats, s.game_foreground);
+                if consumed && let Some(event) = event {
                     s.emit(HookEvent::Mouse(event));
                 }
             }

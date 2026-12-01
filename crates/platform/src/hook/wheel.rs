@@ -33,15 +33,16 @@ pub enum MouseEvent {
     },
 }
 
-/// 막은 버튼의 뗌은 모드와 게임 전경이 바뀌어도 이 훅에서 처리한다.
+/// 트리 버튼은 큐가 밀려 통과시킨 첫 누름과 이미 막은 첫 누름을 뗌까지 기억한다.
 #[derive(Default)]
 pub(super) struct TreeMouse {
     blocked: u8,
+    passed: u8,
 }
 
 impl TreeMouse {
     pub fn needs_hook(&self, mode: Mode) -> bool {
-        mode != Mode::Default || self.blocked != 0
+        mode != Mode::Default || self.blocked != 0 || self.passed != 0
     }
 
     pub fn on_button(
@@ -50,6 +51,7 @@ impl TreeMouse {
         down: bool,
         tree_foreground: bool,
         point: PhysicalPoint,
+        accepts_input: impl FnOnce() -> bool,
     ) -> (bool, Option<MouseEvent>) {
         let bit = match button {
             MouseButton::Right => 1,
@@ -57,11 +59,16 @@ impl TreeMouse {
         };
         let blocked = self.blocked & bit != 0;
         if down {
-            if blocked || !tree_foreground {
+            if blocked || self.passed & bit != 0 || !tree_foreground {
                 return (blocked, None);
+            }
+            if !accepts_input() {
+                self.passed |= bit;
+                return (false, None);
             }
             self.blocked |= bit;
         } else {
+            self.passed &= !bit;
             if !blocked {
                 return (false, None);
             }

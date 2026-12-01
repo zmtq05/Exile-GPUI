@@ -1,7 +1,8 @@
 use std::{
+    cell::Cell,
     future::Future,
     path::PathBuf,
-    rc::Rc,
+    rc::{Rc, Weak},
     sync::Arc,
     time::{Duration, Instant, SystemTime},
 };
@@ -14,7 +15,7 @@ use exile_core::{
     state::{GuideCopies, load_or_default, store::utc_civil},
 };
 use exile_platform::{
-    hook::{HookEvent, HookHandle},
+    hook::{HookEvent, HookHandle, HookInbox, InputRecord},
     log_reader::LogMessage,
 };
 use gpui::{App, AppContext as _, Entity, Task};
@@ -219,14 +220,58 @@ pub(super) fn sample_campaign_timer(model: &mut SessionModel, foreground: bool) 
 }
 
 pub(super) fn connect_hook<H: OmniProfileSink>(
-    created: std::io::Result<(H, async_channel::Receiver<HookEvent>)>,
+    created: std::io::Result<(H, HookInbox)>,
     session: &Session,
     debug: &mut DebugState,
-) -> std::io::Result<(H, async_channel::Receiver<HookEvent>)> {
+) -> std::io::Result<(H, HookInbox)> {
     debug.key_start_error = created.as_ref().err().map(ToString::to_string);
-    let (hook, rx) = created?;
+    let (hook, inbox) = created?;
     restore_hook_profile(session, &hook);
-    Ok((hook, rx))
+    Ok((hook, inbox))
+}
+
+pub(super) struct HookFeedback {
+    hook: Weak<HookHandle>,
+    pub(super) exited_at: Cell<Option<Instant>>,
+    last_overflow: Cell<(u32, u32)>,
+    notices: async_channel::Sender<PublishedNotice>,
+}
+
+impl HookFeedback {
+    pub(super) fn new(
+        hook: Weak<HookHandle>,
+        notices: async_channel::Sender<PublishedNotice>,
+    ) -> Self {
+        Self {
+            hook,
+            exited_at: Cell::new(None),
+            last_overflow: Cell::default(),
+            notices,
+        }
+    }
+
+    pub(super) fn check_overflow(&self) {
+        if let Some(hook) = self.hook.upgrade() {
+            let stats = hook.stats();
+            self.report_overflow((stats.overflow, stats.passthrough));
+        }
+    }
+
+    fn report_overflow(&self, counts: (u32, u32)) {
+        let (last_overflow, last_passed) = self.last_overflow.replace(counts);
+        let dropped = counts.0.wrapping_sub(last_overflow);
+        let passed = counts.1.wrapping_sub(last_passed);
+        if dropped != 0 || passed != 0 {
+            log::warn!("훅 동작 큐 넘침: 버림 {dropped}, 통과 {passed}");
+            let _ = self
+                .notices
+                .try_send(PublishedNotice::capture(UiNotice::new(
+                    "hook-overflow",
+                    "입력 처리가 밀려 단축키 입력을 놓쳤습니다",
+                    NoticeLevel::Error,
+                )));
+        }
+    }
 }
 
 pub(super) fn hook_pump(
@@ -236,6 +281,7 @@ pub(super) fn hook_pump(
     menu_tx: async_channel::Sender<MenuInput>,
     paste_worker: Rc<PasteWorker>,
     foreground_epoch: Rc<omni::ForegroundEpoch>,
+    feedback: Rc<HookFeedback>,
 ) -> Task<()> {
     cx.spawn(async move |cx| {
         while let Ok(first) = rx.recv().await {
@@ -250,6 +296,9 @@ pub(super) fn hook_pump(
                                 event: next,
                                 generation: foreground_epoch.current(),
                             });
+                            sample_campaign_timer(model, on);
+                            model.debug.game_foreground = on;
+                            log::info!("game foreground={on}");
                         }
                         HookEvent::AcquireDigit {
                             row,
@@ -288,24 +337,6 @@ pub(super) fn hook_pump(
                                 generation: foreground_epoch.current(),
                             });
                         }
-                        HookEvent::Record(_) => {}
-                    }
-                    match next {
-                        HookEvent::Foreground(on) => {
-                            sample_campaign_timer(model, on);
-                            model.debug.game_foreground = on;
-                            log::info!("game foreground={on}");
-                        }
-                        HookEvent::Record(record) => model.debug.push_record(record),
-                        HookEvent::Action { .. }
-                        | HookEvent::AcquireDigit { .. }
-                        | HookEvent::DismissItemMenu { .. }
-                        | HookEvent::EscapeLongPress
-                        | HookEvent::DismissEscapeMenu { .. }
-                        | HookEvent::GemCutEscape { .. }
-                        | HookEvent::GemCutAlt { .. }
-                        | HookEvent::Mouse(_)
-                        | HookEvent::ModeEnded(_) => {}
                     }
                     if model.force_redraw {
                         break;
@@ -315,6 +346,7 @@ pub(super) fn hook_pump(
                 cx.notify();
                 model.force_redraw
             });
+            feedback.check_overflow();
             // 한 update 안의 notify는 합쳐진다. 강제 모드는 이벤트마다 update를 끝내고
             // 전경 실행기를 양보해 그 사이 렌더링이 실행될 기회를 준다.
             if force_redraw {
@@ -322,6 +354,36 @@ pub(super) fn hook_pump(
                     .timer(Duration::from_millis(16))
                     .await;
             }
+        }
+        feedback.check_overflow();
+        if feedback
+            .hook
+            .upgrade()
+            .is_some_and(|hook| !hook.stop_requested())
+        {
+            feedback.exited_at.set(Some(Instant::now()));
+        }
+    })
+}
+
+pub(super) fn hook_record_pump(
+    cx: &mut App,
+    model: Entity<SessionModel>,
+    records: async_channel::Receiver<InputRecord>,
+) -> Task<()> {
+    cx.spawn(async move |cx| {
+        while let Ok(first) = records.recv().await {
+            model.update(cx, |model, cx| {
+                model.debug.push_record(first);
+                for record in std::iter::from_fn(|| records.try_recv().ok()).take(records.len()) {
+                    model.debug.push_record(record);
+                }
+                cx.notify();
+            });
+            // 기록이 밀려도 동작 펌프가 먼저 실행될 기회를 준다.
+            cx.background_executor()
+                .timer(Duration::from_millis(16))
+                .await;
         }
     })
 }
@@ -457,4 +519,24 @@ pub(super) fn watch_pump(
             }
         }
     })
+}
+
+#[cfg(test)]
+mod hook_tests {
+    use super::*;
+
+    #[test]
+    fn hook_pass_count_reports_without_an_action_and_dedupes_next_sample() {
+        let (tx, rx) = async_channel::bounded(1);
+        let feedback = HookFeedback::new(Weak::new(), tx);
+        feedback.report_overflow((0, 1));
+        assert!(rx.try_recv().is_ok());
+        feedback.report_overflow((0, 1));
+        assert!(matches!(
+            rx.try_recv(),
+            Err(async_channel::TryRecvError::Empty)
+        ));
+        feedback.report_overflow((0, 2));
+        assert!(rx.try_recv().is_ok());
+    }
 }

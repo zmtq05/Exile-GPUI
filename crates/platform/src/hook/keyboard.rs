@@ -1,7 +1,7 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::Ordering;
 
-use exile_core::input::{ActionKey, ActionPhase, Mode};
+use exile_core::input::{ActionKey, Mode};
 use exile_core::settings::Modifiers;
 use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -119,13 +119,7 @@ pub(super) fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut
         let Some(state) = guard.as_mut() else {
             return false;
         };
-        // 전경을 모르면 새 누름은 막지 않되 이미 막은 탭 판정 키의 반복은 계속 막는다.
-        if !refresh_foreground(state)
-            && event.pressed
-            && !state.dispatcher.owns_tap_key(event.index)
-        {
-            return false;
-        }
+        refresh_foreground(state);
         state
             .stats
             .last_event_ms
@@ -158,17 +152,30 @@ pub(super) fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut
         };
         let was_alt_held =
             alt && gem_cut_id != 0 && state.dispatcher.modifier_bits() & Modifiers::ALT != 0;
-        let mut escape_started = false;
+        let tree_close_pressed = mode == Mode::Default
+            && state.game_foreground
+            && event.pressed
+            && state.dispatcher.new_tree_close_key(event.index);
+        let mut queue_rejected = false;
+        let mut accepts_input = || {
+            queue_rejected =
+                !state
+                    .event_retry
+                    .accepts_input(&state.tx, &state.stats, state.game_foreground);
+            !queue_rejected
+        };
+        let mut invalidate_tree = false;
         let verdict = if event.index == ESC_SCAN
             && let Some((verdict, effect)) = state.dispatcher.widget_escape(
                 event,
                 state.game_foreground,
                 mode == Mode::Default && menu_id == 0,
                 escape_menu_id != 0 || gem_cut_id != 0,
+                &mut accepts_input,
             ) {
             match effect {
                 EscapeEffect::None => {}
-                EscapeEffect::Started => escape_started = true,
+                EscapeEffect::InvalidateTree => invalidate_tree = true,
                 EscapeEffect::SkipModifiedReplay => {
                     log::debug!("ESC를 누르는 동안 수정키가 눌려 재생하지 않습니다");
                 }
@@ -191,7 +198,7 @@ pub(super) fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut
         } else {
             state
                 .dispatcher
-                .on_key(event, state.game_foreground, mode, profile)
+                .on_key(event, state.game_foreground, mode, profile, accepts_input)
         };
         if alt && gem_cut_id != 0 && state.game_foreground {
             let held = state.dispatcher.modifier_bits() & Modifiers::ALT != 0;
@@ -224,12 +231,7 @@ pub(super) fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut
                 }
             }
         }
-        if mode == Mode::Default
-            && state.game_foreground
-            && event.pressed
-            && (escape_started
-                || (!verdict.consume && state.dispatcher.tree_close_key(event.index)))
-        {
+        if invalidate_tree || (tree_close_pressed && !verdict.consume && !queue_rejected) {
             // 기본 ESC와 통과하는 트리 종료 키는 아직 보이지 않는 트리의 진입 표를 만료시킨다.
             if let Err(newer) = state.controls.mode.compare_exchange(
                 token,
@@ -244,31 +246,22 @@ pub(super) fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut
         if let Some((row, generation)) = verdict.acquire_digit {
             state.emit(HookEvent::AcquireDigit { row, generation });
         }
-        if let Some(action) = verdict.action {
-            let ends_only = match (mode, action.key) {
-                (Mode::Wheel, ActionKey::WheelExit | ActionKey::Omni | ActionKey::Universal)
-                | (Mode::Tree, ActionKey::Omni) => action.phase == ActionPhase::Press,
-                _ => false,
-            };
-            if ends_only {
+        if verdict.ends_mode {
+            if verdict.consume {
                 state.dispatcher.cancel_key(event.index);
-                end_mode(state, token);
-            } else {
-                if mode == Mode::Tree
-                    && action.key == ActionKey::TreeClose
-                    && action.phase == ActionPhase::Press
-                {
-                    end_mode(state, token);
-                }
-                if state.emit_action(action, event.time)
-                    && let Some(action) = verdict.trailing_action
-                {
-                    state.emit_action(action, event.time);
-                }
             }
+            end_mode(state, token);
+        }
+        if let Some(action) = verdict
+            .action
+            .filter(|action| !verdict.ends_mode || action.key == ActionKey::TreeClose)
+            && state.emit_action(action, event.time)
+            && let Some(action) = verdict.trailing_action
+        {
+            state.emit_action(action, event.time);
         }
         if state.debug && state.game_foreground {
-            state.emit(HookEvent::Record(verdict.record));
+            let _ = state.records.try_send(verdict.record);
         }
         rearm(state);
         verdict.consume
@@ -289,7 +282,7 @@ pub(super) fn emit_deadlines(state: &mut State, now: u32) {
     }
     let State {
         dispatcher,
-        foreground_retry,
+        event_retry,
         game_foreground,
         tx,
         stats,
@@ -300,7 +293,7 @@ pub(super) fn emit_deadlines(state: &mut State, now: u32) {
         if action.key == ActionKey::GuideHint {
             hint = Some(action);
         } else {
-            foreground_retry.emit(
+            event_retry.emit(
                 tx,
                 HookEvent::Action { action, at: now },
                 stats,

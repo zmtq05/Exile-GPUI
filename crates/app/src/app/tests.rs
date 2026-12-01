@@ -21,7 +21,7 @@ use exile_core::{
     progress::StepPos,
     state::{AppState, GuideCopies, RectJson, SlotProgress},
 };
-use exile_platform::hook::tick_ms;
+use exile_platform::hook::{HookInbox, tick_ms};
 use exile_platform::log_reader::LogMessage;
 use gpui::{AppContext as _, BackgroundExecutor};
 use std::cell::{Cell, RefCell};
@@ -77,10 +77,23 @@ fn reconnect_session(first_slot: SlotState) -> Session {
     Session::new(pack, guide, bank, &Settings::default()).unwrap()
 }
 
+fn empty_hook_inbox() -> HookInbox {
+    HookInbox {
+        events: async_channel::bounded(1).1,
+        records: async_channel::bounded(1).1,
+    }
+}
+
+fn unused_hook_feedback() -> Rc<HookFeedback> {
+    Rc::new(HookFeedback::new(
+        std::rc::Weak::new(),
+        async_channel::bounded(1).0,
+    ))
+}
+
 fn connect_recording_hook(session: &Session) -> RecordingHook {
-    let (_tx, rx) = async_channel::unbounded();
     let (hook, _) = connect_hook(
-        Ok((RecordingHook::default(), rx)),
+        Ok((RecordingHook::default(), empty_hook_inbox())),
         session,
         &mut DebugState::default(),
     )
@@ -449,8 +462,12 @@ fn first_keyboard_install_failure_reaches_debug_state_without_a_handle() {
     let failure = std::io::Error::from_raw_os_error(1428);
     assert!(connect_hook::<RecordingHook>(Err(failure), &session, &mut debug).is_err());
     assert!(debug.key_start_error.as_deref().unwrap().contains("1428"));
-    let (_, rx) = async_channel::unbounded();
-    connect_hook(Ok((RecordingHook::default(), rx)), &session, &mut debug).unwrap();
+    connect_hook(
+        Ok((RecordingHook::default(), empty_hook_inbox())),
+        &session,
+        &mut debug,
+    )
+    .unwrap();
     assert!(debug.key_start_error.is_none());
 }
 
@@ -572,6 +589,7 @@ fn hidden_guide_keeps_log_progress() {
             menus.clone(),
             Rc::new(worker),
             epoch.clone(),
+            unused_hook_feedback(),
         )
     });
     let _log_task = cx.update(|cx| log_pump(cx, model.clone(), log_rx, notices, menus.clone()));
@@ -771,6 +789,7 @@ fn active_settings_closes_on_its_own_hotkey() {
             menus.clone(),
             Rc::new(worker),
             epoch.clone(),
+            unused_hook_feedback(),
         )
     });
     let mut state = RuntimeAppState {
@@ -1785,8 +1804,17 @@ fn omni_hook_times_survive_batch_and_queued_release_precedes_deadline() {
     let (menus, menu_rx) = async_channel::unbounded();
     let (worker, _) = PasteWorker::start(Win32Backend, 0);
     let epoch = Rc::new(omni::ForegroundEpoch::default());
-    let _pump =
-        cx.update(|cx| hook_pump(cx, model, hook_rx.clone(), menus, Rc::new(worker), epoch));
+    let _pump = cx.update(|cx| {
+        hook_pump(
+            cx,
+            model,
+            hook_rx.clone(),
+            menus,
+            Rc::new(worker),
+            epoch,
+            unused_hook_feedback(),
+        )
+    });
     let input = |phase, at| HookEvent::Action {
         action: Action {
             key: ActionKey::Omni,

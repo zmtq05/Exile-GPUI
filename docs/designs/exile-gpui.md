@@ -277,7 +277,8 @@ flowchart LR
   UI["UI 스레드(GPUI)<br/>진행 갱신, 다시 그리기,<br/>창 토글·획득함 처리"]
   LOG["로그 스레드<br/>250ms마다 읽기"]
   CAP["캡처 작업자"]
-  HOOK -->|"훅 이벤트(용량 1024 채널): 동작(짧게, 길게, 누름, 뗌), 획득함 숫자, 전경 바뀜, 마우스, 입력 기록"| UI
+  HOOK -->|"동작 채널(1024): 동작(짧게, 길게, 누름, 뗌), 획득함 숫자, 전경 바뀜, 마우스"| UI
+  HOOK -->|"디버그 입력 기록 채널(256)"| UI
   LOG -->|"지역 생성, 레벨업, 패치 번호"| UI
   UI -->|"입력 모드(원자 변수), 마우스 훅 걸기/떼기(스레드 메시지)"| HOOK
   UI -->|"캡처 요청"| CAP
@@ -976,10 +977,13 @@ name = "상인"
 #### 6.1 훅 스레드
 
 *   전용 스레드에 메시지 루프를 두고 `WH_KEYBOARD_LL`과 전경 감시(`SetWinEventHook(EVENT_SYSTEM_FOREGROUND, WINEVENT_OUTOFCONTEXT)`)를 건다. `WH_MOUSE_LL`은 UI 스레드의 요청(스레드 메시지)에 따라 걸고 뗀다. 키별 판정 상태 기계(§6.2)도 이 스레드가 가진다. 따로 판정 스레드를 두지 않는다.
-*   **키보드 콜백**은 할당하거나 기다리지 않는다. 우리 입력만 거르고, 게임 전경과 입력 모드에 따라 키를 판정하고 막는다. 막은 누름의 뗌은 전경과 모드가 바뀌어도 막고 상태 기계에 전달한다. 판정과 마감 처리는 같은 훅 스레드에서 한다. 패닉 때는 키를 게임에 전달하고, 채널이 가득 차면 넘침을 센다. API와 상수는 38번 `hook/`에 둔다.
+*   **키보드 콜백**은 할당하거나 기다리지 않는다. 우리 입력만 거르고, 게임 전경과 입력 모드에 따라 키를 판정하고 막는다. 판정과 마감 처리는 같은 훅 스레드에서 한다. 콜백에서 패닉이 나면 입력을 통과시킨다. API와 상수는 38번 `hook/`에 둔다.
 *   훅은 좌우 수정키를 따로 기록해 합친 비트로 조회한다. 주 키 누름의 바인딩과 막음 여부는 자동 반복과 뗌까지 유지한다. 훅 설치·복구 때 물리 수정키 상태를 다시 읽는다(§6.2).
+*   동작 대기열(1024)이 가득 차면 새로 막을 키(ESC 메뉴·omni 포함)와 트리 버튼의 첫 누름을 게임에 넘기고, 반복과 뗌도 통과시킨다. 이미 막은 누름의 반복·뗌은 계속 막고, 보낼 수 없었던 동작은 넘침으로 센다. 막을 휠도 큐가 가득 차면 통과시킨다. 디버그 입력 기록은 별도 대기열(256)에 보내며, 가득 차면 기록만 조용히 버린다. 동작의 유실이나 넘침으로 통과한 입력이 늘면 `입력 처리가 밀려 단축키 입력을 놓쳤습니다` 오류 알림을 게시한다.
+*   포화는 입력 소비와 이벤트 전송만 바꾸며 모드 종료·트리 열기 취소는 그대로 처리한다. 모드 종료와 시작된 드래그의 뗌은 전경·그림 힌트 알림처럼 다시 보내고, 앱은 동작이 더 들어오지 않아도 주기적으로 넘침을 확인한다. 새 훅 설치 때 이미 눌린 키는 첫 뗌까지 통과시킨다.
 *   **전경 콜백**: 같은 스레드에서 불린다. 게임 전경 원자 변수를 바꾸고, 모든 상태 기계를 `Idle`로 되돌리고, UI에 "전경 바뀜"을 보낸다. "누름을 막은 키 집합"은 비우지 않는다(나중에 오는 뗌을 막아야 하므로). 게임이 다시 전경이 되면 키보드 훅을 떼었다가 다시 건다. Windows가 시간 초과로 훅을 조용히 지웠을 수 있기 때문이다(R2). 다시 걸 때도 모든 상태 기계를 `Idle`로 되돌린다. 훅이 없던 동안 뗌을 놓쳤을 수 있기 때문이다.
 *   훅 스레드는 한 단계 높은 우선순위를 요청한다. 키 훅의 최초 설치가 실패하면 감시 타이머를 만들지 않고 스레드가 종료되며, 앱은 오류를 알리고 훅 없이 게임 연결을 유지한다. 설치 후에는 게임이 전경이고 마지막 훅 입력과 마지막 재설치가 모두 10초 이상 지났으면 예방적으로 다시 건다. 재설치가 실패한 경우에만 다음 감시 주기에 재시도한다. 디버그는 키 훅 오류를 표시하고, 마우스 훅 설치 실패는 그 오류를 덮지 않는다. 키 훅을 다시 거는 데 성공하면 오류가 사라진다.
+*   훅 스레드가 끝날 때는 정상 종료와 패닉 모두 현재의 훅과 타이머를 해제한다. 종료 요청 없이 동작 채널이 닫히면 현재 게임을 분리하고 다음 게임 탐색에서 다시 연결한다. 5분 동안 재연결을 세 번 허용한 뒤 다시 끝나면 그 실행 동안 자동 연결을 중단하고 `단축키 입력이 멈췄습니다. 앱을 다시 시작하세요` 오류 알림을 게시한다. 게임 연결이 없으면 알림 창은 숨겨지므로 같은 문구를 알림 영역 아이콘 툴팁에도 표시한다.
 
 #### 6.2 판정 상태 기계
 
@@ -1772,16 +1776,16 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
 ##### 38. `crates/platform/src/hook/{mod,thread,dispatch,wheel}.rs` (Create)
 
 *   **구현**:
-    *   `thread.rs`의 `HookThread::start(target, tables, timing)`은 훅 핸들과 용량 1024의 수신 채널을 돌려준다. `dispatch.rs`의 `HookEvent`에는 동작·전경·마우스·모드 종료·획득함 숫자·입력 기록이 있다.
+    *   `thread.rs`의 `HookThread::start(target, tables, timing)`은 훅 핸들과 `HookInbox`를 돌려준다. `HookInbox::events`는 동작·전경·마우스·모드 종료·획득함 숫자를, `HookInbox::records`는 디버그 `InputRecord`를 받는다.
     *   `HookHandle`: `set_mode(Mode)`(원자 값 갱신과 스레드 메시지로 휠 훅 설치·해제), `set_debug(bool)`(스레드 메시지), `stats()`(마지막 이벤트 시각, 넘침·재설치 횟수 등), `request_stop()`·`join()`·`stop()`(종료 요청과 대기). `set_omni_profile(Immediate | ShortLong)`은 원자 값으로 판정 방식을 바꾼다. UI는 마지막 지역이 바뀔 때 마을·은신처·`1_3_17_1`이면 `ShortLong`, 나머지는 `Immediate`로 정한다(Phase 4부터). 누르는 중에는 누를 때의 프로필을 유지한다. Phase 2~3은 항상 `Immediate`다. Phase 5는 omni-key 누름을 즉시 UI에 보내 복사와 캡처를 시작하고, 특별 지역의 짧게/길게 결과는 같은 누름의 후속 결과로 보낸다.
-    *   **구현(Phase 4)**: `core::input::OmniProfile`, `Dispatcher::on_key(ev, game_foreground, mode, profile) -> Option<Verdict>`, `HookHandle::set_omni_profile`(원자 값). 새 누름 때만 `BindingKind`을 고정하고(`ShortLong`은 휠 모드가 아닐 때만) 누르는 동안의 프로필·모드 변경은 그 누름에 영향이 없다. omni `KeyMachine`은 처음에 하나 미리 만들고 콜백에서 할당하지 않는다. 휠 모드 진입 이력을 보존해 마감 타이머와 뗌 모두 대기 중인 길게를 취소한다. `omni_long_press_ms`(기본 200ms): 199ms 뗌은 짧게, 200ms 도달은 길게 한 번이다. 지역 판정은 `platform`이 아니라 `app/src/omni.rs`가 한다.
+    *   **구현(Phase 4)**: `core::input::OmniProfile`, `Dispatcher::on_key`, `HookHandle::set_omni_profile`(원자 값). 새 누름 때만 `BindingKind`을 고정하고(`ShortLong`은 휠 모드가 아닐 때만) 누르는 동안의 프로필·모드 변경은 그 누름에 영향이 없다. omni `KeyMachine`은 처음에 하나 미리 만들고 콜백에서 할당하지 않는다. 휠 모드 진입 이력을 보존해 마감 타이머와 뗌 모두 대기 중인 길게를 취소한다. `omni_long_press_ms`(기본 200ms): 199ms 뗌은 짧게, 200ms 도달은 길게 한 번이다. 지역 판정은 `platform`이 아니라 `app/src/omni.rs`가 한다.
 *   **구현(UI 개편)**: `ActionKey` `ToggleGuide`·`ToggleGuideSelect`·`ToggleSettings`·`ToggleDebug`는 기본 대응표의 `PressRelease`·막기 항목이다(27번). 게임이 전경일 때 누르면 그 키를 게임에 넘기지 않고 누름 동작을 UI로 보낸다. 획득함 팝업을 위해 `HookHandle::set_acquire_digits(count, generation)`가 팝업의 줄 수와 세대를 알리면, 게임이 전경이고 수정키 없이 윗줄 숫자 `1`~`count`(스캔 코드 `0x02`부터)가 눌렸을 때 `HookEvent::AcquireDigit { row, generation }`을 보내고 그 키를 게임에 넘기지 않는다. 팝업이 없거나 줄이 없는 번호는 가로채지 않으며, 같은 숫자에 창 토글 키가 있으면 숫자가 먼저다. `HookHandle::set_acquire_rect(Some((rect, scrolls)))`로 팝업 사각형과 목록 스크롤 여부를 알리면, 팝업 목록이 스크롤될 때만 커서가 팝업 위에 있는 휠을 훅이 통과시키고 나머지 휠은 휠 넘기기가 가져간다. `platform/src/keys.rs`는 최근 입력의 키 이름을 `GetKeyNameTextW`(스캔 코드·확장 비트)로 만들고 이름이 없으면 `0x3A` 같은 16진 색인으로 보인다. `local_ms_of_day`와 `tick_ms()`의 차이로 입력 시각을 로컬 `HH:MM:SS.mmm`으로 환산한다(§6.3).
     *   `thread.rs`는 키보드·마우스·전경 콜백과 메시지 루프, 우선순위 요청, 훅 재설치, 마감·무입력 타이머와 입력 모드 종료를 맡는다(§6.1, §6.4). 콜백을 `catch_unwind`로 감싸고 패닉이면 입력을 전달한다. 재설치 때 물리 수정키 상태를 채우며 이미 막은 키의 뗌은 계속 처리한다.
     *   `dispatch.rs`의 `Dispatcher`는 Win32 호출 없이 판정한다. 자기 주입(`LLKHF_INJECTED`와 `dwExtraInfo = 0x45475549`)은 건너뛴다. 이미 고정한 바인딩의 뗌을 전경·모드보다 먼저 처리해, 누름을 막은 키는 뗌도 막고 상태 기계에도 넣는다. 수정키 좌우 상태를 기록하고 자동 반복은 첫 판정을 유지한다. 새 누름은 게임 전경일 때 현재 모드·스캔 코드·수정키 조합의 대응표(27번)로 판정하고 뗌까지 고정한다. 콜백은 결과를 할당·대기 없이 `try_send`로 보내고 채널이 가득 차면 넘침을 센다.
     *   `wheel.rs`의 `WheelGate`는 휠 전송 간격과 10초 무입력을 판정한다. 팝업 위 휠과 클릭의 예외는 §6.4를 따른다.
     *   마감 타이머: `Dispatcher::next_deadline`의 가장 이른 기한에 스레드 타이머(`SetTimer`, 창 없음)를 건다. 지난 기한은 즉시 처리하고 `WM_TIMER`에서도 `on_deadline(GetTickCount())`를 부른다. 마감 처리의 현재 시각인 `GetTickCount`는 `KBDLLHOOKSTRUCT.time`과 같은 시계다.
     *   `tick_ms() -> u32`(`GetTickCount`): 훅과 UI의 진행 함수가 같은 시계를 쓴다.
-*   **구현(Phase 5)**: `HookEvent::Action { action: Action, at: u32 }`, `HookEvent::ModeEnded(EndedMode)`, `HookHandle::set_mode(&self, mode: Mode) -> u64`(이 전환의 모드 토큰). `Dispatcher::on_key(&mut self, ev: KeyEvent, game_foreground: bool, mode: Mode, profile: OmniProfile) -> Option<Verdict>`는 기본 모드의 `ShortLong` omni 누름에 `ActionPhase::Pending`을 내고, Tree 모드의 전직 숫자를 획득함 숫자보다 먼저 처리한다(§6.4, §7.1).
+*   **구현(Phase 5)**: `HookEvent::Action { action: Action, at: u32 }`, `HookEvent::ModeEnded(EndedMode)`, `HookHandle::set_mode(&self, mode: Mode) -> u64`(이 전환의 모드 토큰). `Dispatcher::on_key`는 기본 모드의 `ShortLong` omni 누름에 `ActionPhase::Pending`을 내고, Tree 모드의 전직 숫자를 획득함 숫자보다 먼저 처리한다(§6.4, §7.1).
 *   **왜**: R2 설계 규칙과 성공 기준 2. 판정과 막기를 한 스레드에 두어, 막은 키의 뗌이 판정에서 빠지지 않는다(§6.1, §6.2).
 
 ##### 39. `crates/platform/src/file_id.rs`, `log_reader.rs` (Create)
