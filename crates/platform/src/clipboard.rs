@@ -18,30 +18,37 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-//! 텍스트와 DIBV5만 저장하고, 확인한 쓰기가 여전히 남아 있을 때만 복원한다.
+//! 공개 클립보드의 복사 가능한 형식을 저장하고, 확인한 쓰기가 여전히 남아 있을 때만 복원한다.
 //!
 //! 저장 전 개인정보 표시를 먼저 확인하며 표시가 있으면 원문을 읽지 않는다.
-//! 개인정보 Saved의 조건부 복원은 비우기만 한다. 파일 목록과 HTML 등은 보존하지 않는다.
+//! 개인정보 Saved의 조건부 복원은 비우기만 한다.
 //! 외부 개인정보는 읽기와 복원 비교에서도 읽지 않는다. 닫기 후 번호와 쓰기 표시가 모두 같아야 예외다.
 //! 우리 텍스트를 쓰다가 비운 뒤 실패하면 같은 열기 구간에서 저장 내용을 다시 게시한 뒤 닫는다.
 
 use std::collections::hash_map::RandomState;
 use std::hash::BuildHasher;
+use std::mem::MaybeUninit;
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::time::Duration;
 
-use windows::Win32::Foundation::{HANDLE, HGLOBAL, HWND};
+use windows::Win32::Foundation::{
+    ERROR_SUCCESS, GetLastError, HANDLE, HGLOBAL, HWND, SetLastError,
+};
+use windows::Win32::Graphics::Gdi::{GetEnhMetaFileBits, HENHMETAFILE, SetEnhMetaFileBits};
 use windows::Win32::Media::{timeBeginPeriod, timeEndPeriod};
 use windows::Win32::System::DataExchange::{
-    CloseClipboard, EmptyClipboard, GetClipboardData, GetClipboardOwner,
-    GetClipboardSequenceNumber, IsClipboardFormatAvailable, OpenClipboard,
-    RegisterClipboardFormatW, SetClipboardData,
+    CloseClipboard, EmptyClipboard, EnumClipboardFormats, GetClipboardData,
+    GetClipboardFormatNameW, GetClipboardOwner, GetClipboardSequenceNumber,
+    IsClipboardFormatAvailable, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
 };
 use windows::Win32::System::Memory::{
     GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock,
 };
-use windows::Win32::System::Ole::{CF_DIB, CF_DIBV5, CF_UNICODETEXT};
+use windows::Win32::System::Ole::{
+    CF_DIB, CF_DIBV5, CF_DIF, CF_ENHMETAFILE, CF_HDROP, CF_PENDATA, CF_RIFF, CF_SYLK, CF_TIFF,
+    CF_UNICODETEXT, CF_WAVE, CLIPBOARD_FORMAT,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DestroyWindow, GetWindowThreadProcessId, HWND_MESSAGE, WINDOW_EX_STYLE,
     WINDOW_STYLE,
@@ -50,7 +57,7 @@ use windows::core::{Owned, w};
 
 const MAX_PUBLIC_BYTES: usize = 64 * 1024 * 1024;
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Clone, Copy, Debug, thiserror::Error)]
 pub enum ClipboardError {
     #[error("클립보드를 열 수 없습니다")]
     Open,
@@ -67,6 +74,8 @@ pub enum ClipboardError {
     PublishedWrite,
     #[error("클립보드를 읽을 수 없습니다")]
     Read,
+    #[error("클립보드 내용이 너무 커서 보존할 수 없어 작업하지 않았습니다")]
+    TooLarge,
 }
 
 impl ClipboardError {
@@ -140,18 +149,60 @@ fn is_our_current_write() -> Result<bool, ClipboardError> {
     Ok(identity == [*PROCESS_COOKIE, ours])
 }
 
-/// 저장 가능한 두 형식만 보관한다. 개인정보의 원문은 보관하지 않는다.
+#[derive(Debug, PartialEq, Eq)]
+enum CopyMethod {
+    Global,
+    Emf,
+    Skip,
+}
+
+fn copy_method(format: u32, registered_name: &[u16]) -> CopyMethod {
+    let Ok(format) = u16::try_from(format) else {
+        return CopyMethod::Skip;
+    };
+    match CLIPBOARD_FORMAT(format) {
+        CF_UNICODETEXT | CF_DIB | CF_DIBV5 | CF_HDROP | CF_RIFF | CF_WAVE | CF_SYLK | CF_DIF
+        | CF_TIFF | CF_PENDATA => CopyMethod::Global,
+        CLIPBOARD_FORMAT(0xc000..=0xffff) => {
+            if ["DataObject", "Ole Private Data"].iter().any(|name| {
+                name.len() == registered_name.len()
+                    && registered_name
+                        .iter()
+                        .zip(name.bytes())
+                        .all(|(&wide, ascii)| {
+                            u8::try_from(wide).is_ok_and(|byte| byte.eq_ignore_ascii_case(&ascii))
+                        })
+            }) {
+                CopyMethod::Skip
+            } else {
+                CopyMethod::Global
+            }
+        }
+        CF_ENHMETAFILE => CopyMethod::Emf,
+        // 텍스트·비트맵·메타파일의 변환 형식은 Windows가 열거에 포함한다.
+        // 표시 전용·private·GDI 범위 등 복사 계약이 없는 형식도 건너뛴다.
+        _ => CopyMethod::Skip,
+    }
+}
+
+enum SavedFormat {
+    Global {
+        format: u32,
+        bytes: Vec<MaybeUninit<u8>>,
+    },
+    Emf(Vec<u8>),
+}
+
+/// 공개 형식을 열거 순서대로 보관한다. 개인정보의 원문은 보관하지 않는다.
 pub struct Saved {
-    text: Option<Vec<u16>>,
-    dib: Option<Vec<u8>>,
+    formats: Vec<SavedFormat>,
     private: bool,
 }
 
 impl Saved {
     pub fn private() -> Self {
         Self {
-            text: None,
-            dib: None,
+            formats: Vec::new(),
             private: true,
         }
     }
@@ -177,30 +228,53 @@ impl Saved {
         if holds_private_content()? {
             return Ok(Self::private());
         }
-        Self::capture_public(MAX_PUBLIC_BYTES, Block::read_present)
+        Self::capture_public(MAX_PUBLIC_BYTES, next_format, Block::capture)
     }
 
     fn capture_public(
-        limit: usize,
+        mut remaining: usize,
+        mut next: impl FnMut(u32) -> Result<u32, ClipboardError>,
         mut read: impl FnMut(u32, usize) -> Result<Option<Block>, ClipboardError>,
     ) -> Result<Self, ClipboardError> {
-        let (text, remaining) = match read(CF_UNICODETEXT.0.into(), limit)? {
-            Some(block) => {
-                // Count the entire global block, including NUL and any padding.
-                let remaining = limit - block.size;
-                let text = read_utf16(block)?;
-                (Some(copy_block(text.units())?), remaining)
+        let mut formats = Vec::new();
+        let mut format = 0;
+        loop {
+            format = next(format)?;
+            if format == 0 {
+                return Ok(Self {
+                    formats,
+                    private: false,
+                });
             }
-            None => (None, limit),
-        };
-        let dib = read(CF_DIBV5.0.into(), remaining)?
-            .map(read_block)
-            .transpose()?;
-        Ok(Self {
-            text,
-            dib,
-            private: false,
-        })
+            let mut name = [0u16; 256];
+            let name = if (0xc000..=0xffff).contains(&format) {
+                // SAFETY: Windows에 쓰기 가능한 UTF-16 버퍼를 넘기고 반환된 글자 수만 읽는다.
+                let length = unsafe { GetClipboardFormatNameW(format, &mut name) };
+                &name[..length as usize]
+            } else {
+                &[]
+            };
+            let (saved, size) = match copy_method(format, name) {
+                CopyMethod::Global => {
+                    let Some(block) = read(format, remaining)? else {
+                        continue;
+                    };
+                    let bytes = block.copy_opaque()?;
+                    (SavedFormat::Global { format, bytes }, block.size)
+                }
+                CopyMethod::Emf => {
+                    let Some(bytes) = read_emf(remaining)? else {
+                        continue;
+                    };
+                    let size = bytes.len();
+                    (SavedFormat::Emf(bytes), size)
+                }
+                CopyMethod::Skip => continue,
+            };
+            remaining -= size;
+            formats.try_reserve(1).map_err(|_| ClipboardError::Read)?;
+            formats.push(saved);
+        }
     }
 }
 
@@ -268,9 +342,7 @@ trait Board {
     type Memory;
     fn empty(&mut self) -> bool;
     fn publish(&mut self, format: u32, memory: Self::Memory) -> bool;
-    /// 저장한 원문을 새 메모리에 복사해 게시한다.
-    fn republish_text(&mut self, text: &[u16]) -> bool;
-    fn republish_dib(&mut self, dib: &[u8]) -> bool;
+    fn republish(&mut self, saved: &SavedFormat) -> bool;
 }
 
 /// 비운 뒤 우리 형식을 차례로 게시한다. 비우기 전 실패는 그대로 둔 것이다.
@@ -302,15 +374,11 @@ fn roll_back(board: &mut impl Board, saved: &Saved) -> ClipboardError {
     if !board.empty() {
         return ClipboardError::MutatedNotRestored;
     }
-    let text = saved
-        .text
-        .as_deref()
-        .is_none_or(|text| board.republish_text(text));
-    let dib = saved
-        .dib
-        .as_deref()
-        .is_none_or(|dib| board.republish_dib(dib));
-    if text && dib {
+    let mut restored = true;
+    for format in &saved.formats {
+        restored &= board.republish(format);
+    }
+    if restored {
         ClipboardError::RolledBack
     } else {
         ClipboardError::MutatedNotRestored
@@ -611,15 +679,17 @@ fn restore_when_current(
 
 fn restore_saved(_open: &Clipboard, saved: &Saved) -> Result<Restore, ClipboardError> {
     // 비우기 전에 메모리를 준비하여 할당 실패로 현재 내용이 사라지지 않게 한다.
-    let text = saved.text.as_deref().map(allocate).transpose()?;
-    let dib = saved.dib.as_deref().map(allocate).transpose()?;
+    let mut formats = Vec::new();
+    formats
+        .try_reserve_exact(saved.formats.len())
+        .map_err(|_| ClipboardError::Write)?;
+    for format in &saved.formats {
+        formats.push(format.prepare()?);
+    }
     // SAFETY: 비교부터 복원까지 클립보드를 계속 열어 다른 프로세스의 쓰기를 막는다.
     unsafe { EmptyClipboard() }.map_err(|_| ClipboardError::Write)?;
-    if let Some(text) = text {
-        publish(CF_UNICODETEXT.0.into(), text)?;
-    }
-    if let Some(dib) = dib {
-        publish(CF_DIBV5.0.into(), dib)?;
+    for (format, memory) in formats {
+        memory.publish(format)?;
     }
     Ok(Restore::Restored)
 }
@@ -729,18 +799,13 @@ impl Board for Clipboard {
     }
 
     fn publish(&mut self, format: u32, memory: Owned<HGLOBAL>) -> bool {
-        publish(format, memory).is_ok()
+        ClipboardMemory::Global(memory).publish(format).is_ok()
     }
 
-    fn republish_text(&mut self, text: &[u16]) -> bool {
-        allocate(text)
-            .and_then(|memory| publish(CF_UNICODETEXT.0.into(), memory))
-            .is_ok()
-    }
-
-    fn republish_dib(&mut self, dib: &[u8]) -> bool {
-        allocate(dib)
-            .and_then(|memory| publish(CF_DIBV5.0.into(), memory))
+    fn republish(&mut self, saved: &SavedFormat) -> bool {
+        saved
+            .prepare()
+            .and_then(|(format, memory)| memory.publish(format))
             .is_ok()
     }
 }
@@ -748,6 +813,65 @@ impl Board for Clipboard {
 fn present(format: u32) -> bool {
     // SAFETY: 등록된 형식이나 표준 형식의 존재 여부만 조회한다.
     unsafe { IsClipboardFormatAvailable(format) }.is_ok()
+}
+
+fn next_format(previous: u32) -> Result<u32, ClipboardError> {
+    // SAFETY: 열린 클립보드에서 직전 형식 다음을 조회한다. 0은 열거 완료 또는 오류다.
+    unsafe {
+        SetLastError(ERROR_SUCCESS);
+        let format = EnumClipboardFormats(previous);
+        if format == 0 && GetLastError() != ERROR_SUCCESS {
+            return Err(ClipboardError::Read);
+        }
+        Ok(format)
+    }
+}
+
+fn capture_handle(format: u32) -> Option<HANDLE> {
+    // SAFETY: 호출자는 클립보드를 열고 있으며 핸들은 Windows 소유다.
+    match unsafe { GetClipboardData(format) } {
+        Ok(handle) => Some(handle),
+        Err(error) => {
+            log::debug!("클립보드 형식 {format}을 렌더링하지 못해 건너뜁니다: {error}");
+            None
+        }
+    }
+}
+
+fn read_emf(remaining: usize) -> Result<Option<Vec<u8>>, ClipboardError> {
+    let format = CF_ENHMETAFILE.0.into();
+    let Some(handle) = capture_handle(format) else {
+        return Ok(None);
+    };
+    let handle = HENHMETAFILE(handle.0);
+    // SAFETY: 클립보드를 열어 둔 동안 핸들이 유효하다. 먼저 필요한 크기를 얻는다.
+    let size = unsafe { GetEnhMetaFileBits(handle, None) };
+    if size == 0 {
+        log::debug!("클립보드 EMF 크기를 읽지 못해 건너뜁니다");
+        return Ok(None);
+    }
+    check_read_size(size as usize, remaining)?;
+    let mut bytes = Vec::new();
+    bytes
+        .try_reserve_exact(size as usize)
+        .map_err(|_| ClipboardError::Read)?;
+    bytes.resize(size as usize, 0);
+    // SAFETY: 조회한 크기만큼 쓰기 가능한 버퍼를 전달한다.
+    if unsafe { GetEnhMetaFileBits(handle, Some(&mut bytes)) } != size {
+        log::debug!("클립보드 EMF 바이트를 읽지 못해 건너뜁니다");
+        return Ok(None);
+    }
+    Ok(Some(bytes))
+}
+
+fn check_read_size(size: usize, remaining: usize) -> Result<(), ClipboardError> {
+    if size == 0 {
+        Err(ClipboardError::Read)
+    } else if size > remaining.min(isize::MAX as usize) {
+        Err(ClipboardError::TooLarge)
+    } else {
+        Ok(())
+    }
 }
 
 /// 열린 클립보드에서 잠근 전역 메모리를 수명이 끝나면 해제한다.
@@ -777,14 +901,20 @@ impl Block {
         unsafe { Self::lock(handle, remaining) }
     }
 
-    /// The caller must keep the global memory alive until the returned block is dropped.
+    fn capture(format: u32, remaining: usize) -> Result<Option<Self>, ClipboardError> {
+        let Some(handle) = capture_handle(format) else {
+            return Ok(None);
+        };
+        // SAFETY: 캡처가 끝날 때까지 열린 클립보드가 메모리의 수명을 보장한다.
+        unsafe { Self::lock(HGLOBAL(handle.0), remaining) }.map(Some)
+    }
+
+    /// 호출자는 반환된 Block이 해제될 때까지 전역 메모리를 유지해야 한다.
     unsafe fn lock(handle: HGLOBAL, remaining: usize) -> Result<Self, ClipboardError> {
         // SAFETY: 호출자가 수명을 보장하는 전역 메모리를 잠그고 Drop에서 잠금을 해제한다.
         unsafe {
             let size = GlobalSize(handle);
-            if size == 0 || size > remaining.min(isize::MAX as usize) {
-                return Err(ClipboardError::Read);
-            }
+            check_read_size(size, remaining)?;
             let pointer = GlobalLock(handle).cast::<u8>();
             if pointer.is_null() {
                 return Err(ClipboardError::Read);
@@ -800,6 +930,19 @@ impl Block {
     fn bytes(&self) -> &[u8] {
         // SAFETY: 자기 수명 동안 잠근 전역 메모리의 크기 내에서만 읽는다.
         unsafe { std::slice::from_raw_parts(self.pointer, self.size) }
+    }
+
+    fn copy_opaque(&self) -> Result<Vec<MaybeUninit<u8>>, ClipboardError> {
+        let mut bytes = Vec::new();
+        bytes
+            .try_reserve_exact(self.size)
+            .map_err(|_| ClipboardError::Read)?;
+        // SAFETY: 잠근 GlobalSize 범위를 복사하되, 원본 블록의 초기화 여부를 알 수 없는 끝부분도 MaybeUninit으로 그대로 보존한다.
+        unsafe {
+            std::ptr::copy_nonoverlapping(self.pointer.cast(), bytes.as_mut_ptr(), self.size);
+            bytes.set_len(self.size);
+        }
+        Ok(bytes)
     }
 }
 impl Drop for Block {
@@ -843,16 +986,6 @@ fn read_utf16(block: Block) -> Result<Text, ClipboardError> {
         .ok_or(ClipboardError::Read)?;
     Ok(Text { block, end })
 }
-fn read_block(block: Block) -> Result<Vec<u8>, ClipboardError> {
-    copy_block(block.bytes())
-}
-fn copy_block<T: Copy>(data: &[T]) -> Result<Vec<T>, ClipboardError> {
-    let mut copy = Vec::new();
-    copy.try_reserve_exact(data.len())
-        .map_err(|_| ClipboardError::Read)?;
-    copy.extend_from_slice(data);
-    Ok(copy)
-}
 fn allocate<T: Copy>(data: &[T]) -> Result<Owned<HGLOBAL>, ClipboardError> {
     // SAFETY: 정확한 크기를 할당하고 잠근 구간 안에서만 복사한다. 실패 시 Owned가 해제한다.
     unsafe {
@@ -868,12 +1001,42 @@ fn allocate<T: Copy>(data: &[T]) -> Result<Owned<HGLOBAL>, ClipboardError> {
         Ok(memory)
     }
 }
-fn publish(format: u32, memory: Owned<HGLOBAL>) -> Result<(), ClipboardError> {
-    // SAFETY: 성공 시 소유권은 Windows로 넘어가고 실패 시 Owned가 메모리를 해제한다.
-    unsafe { SetClipboardData(format, Some(HANDLE(memory.0))) }
-        .map_err(|_| ClipboardError::Write)?;
-    std::mem::forget(memory);
-    Ok(())
+enum ClipboardMemory {
+    Global(Owned<HGLOBAL>),
+    Emf(Owned<HENHMETAFILE>),
+}
+
+impl SavedFormat {
+    fn prepare(&self) -> Result<(u32, ClipboardMemory), ClipboardError> {
+        match self {
+            Self::Global { format, bytes } => {
+                Ok((*format, ClipboardMemory::Global(allocate(bytes)?)))
+            }
+            Self::Emf(bytes) => {
+                // SAFETY: 캡처할 때 GetEnhMetaFileBits가 반환한 전체 바이트를 전달한다.
+                let handle = unsafe { SetEnhMetaFileBits(bytes) };
+                if handle.is_invalid() {
+                    return Err(ClipboardError::Write);
+                }
+                // SAFETY: SetEnhMetaFileBits가 새로 만든 핸들은 게시 전까지 호출자가 소유한다.
+                let memory = ClipboardMemory::Emf(unsafe { Owned::new(handle) });
+                Ok((CF_ENHMETAFILE.0.into(), memory))
+            }
+        }
+    }
+}
+
+impl ClipboardMemory {
+    fn publish(self, format: u32) -> Result<(), ClipboardError> {
+        let handle = match &self {
+            Self::Global(memory) => HANDLE(memory.0),
+            Self::Emf(memory) => HANDLE(memory.0),
+        };
+        // SAFETY: 성공 시 소유권은 Windows로 넘어가고 실패 시 Owned가 핸들을 해제한다.
+        unsafe { SetClipboardData(format, Some(handle)) }.map_err(|_| ClipboardError::Write)?;
+        std::mem::forget(self);
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -943,44 +1106,122 @@ mod tests {
     }
 
     #[test]
-    fn public_capture_limits_full_text_and_dib_blocks_in_bytes() {
-        let text_units = [0x41u16, 0xAC00, 0, 0, 0, 0, 0, 0];
-        let dib_bytes = [0x5au8; 16];
-        let text = allocate(&text_units).unwrap();
-        let dib = allocate(&dib_bytes).unwrap();
-        let text_size = size_of_val(&text_units);
-        let dib_size = size_of_val(&dib_bytes);
-        // SAFETY: both allocations remain owned by this test.
-        assert_eq!(unsafe { GlobalSize(*text) }, text_size);
-        assert_eq!(unsafe { GlobalSize(*dib) }, dib_size);
+    fn classifies_clipboard_formats_by_copy_method() {
+        use windows::Win32::System::Ole::{
+            CF_BITMAP, CF_DSPBITMAP, CF_DSPENHMETAFILE, CF_DSPMETAFILEPICT, CF_DSPTEXT,
+            CF_GDIOBJFIRST, CF_GDIOBJLAST, CF_LOCALE, CF_METAFILEPICT, CF_OEMTEXT, CF_OWNERDISPLAY,
+            CF_PALETTE, CF_PRIVATEFIRST, CF_PRIVATELAST, CF_TEXT,
+        };
 
-        for (has_text, has_dib, bytes) in [
-            (true, false, text_size),
-            (false, true, dib_size),
-            (true, true, text_size + dib_size),
+        for format in [
+            CF_UNICODETEXT,
+            CF_DIB,
+            CF_DIBV5,
+            CF_HDROP,
+            CF_RIFF,
+            CF_WAVE,
+            CF_SYLK,
+            CF_DIF,
+            CF_TIFF,
+            CF_PENDATA,
         ] {
-            let capture = |limit| {
-                Saved::capture_public(limit, |format, remaining| {
-                    let handle = if format == u32::from(CF_UNICODETEXT.0) {
-                        has_text.then_some(*text)
-                    } else {
-                        assert_eq!(format, u32::from(CF_DIBV5.0));
-                        has_dib.then_some(*dib)
-                    };
-                    // SAFETY: each test allocation outlives the block that capture reads.
-                    handle
-                        .map(|handle| unsafe { Block::lock(handle, remaining) })
-                        .transpose()
-                })
-            };
-            let saved = capture(bytes).unwrap();
-            assert!(!saved.is_private());
-            assert_eq!(saved.text.as_deref(), has_text.then_some(&text_units[..3]));
             assert_eq!(
-                saved.dib.as_deref(),
-                has_dib.then_some(dib_bytes.as_slice())
+                copy_method(format.0.into(), &[]),
+                CopyMethod::Global,
+                "{format:?}"
             );
-            assert!(matches!(capture(bytes - 1), Err(ClipboardError::Read)));
+        }
+        for format in [
+            CF_TEXT,
+            CF_OEMTEXT,
+            CF_LOCALE,
+            CF_BITMAP,
+            CF_METAFILEPICT,
+            CF_PALETTE,
+            CF_OWNERDISPLAY,
+            CF_DSPTEXT,
+            CF_DSPBITMAP,
+            CF_DSPMETAFILEPICT,
+            CF_DSPENHMETAFILE,
+            CF_GDIOBJFIRST,
+            CF_GDIOBJLAST,
+            CF_PRIVATEFIRST,
+            CF_PRIVATELAST,
+        ] {
+            assert_eq!(
+                copy_method(format.0.into(), &[]),
+                CopyMethod::Skip,
+                "{format:?}"
+            );
+        }
+        for format in [0xc000, 0xc001, 0xffff] {
+            assert_eq!(copy_method(format, &[]), CopyMethod::Global);
+        }
+        for format in [0, 0xbfff, 0x1_0000, 0x1_c000] {
+            assert_eq!(copy_method(format, &[]), CopyMethod::Skip);
+        }
+        assert_eq!(copy_method(CF_ENHMETAFILE.0.into(), &[]), CopyMethod::Emf);
+        for name in ["DataObject", "Ole Private Data", "ole private data"] {
+            assert_eq!(
+                copy_method(0xc001, &name.encode_utf16().collect::<Vec<_>>()),
+                CopyMethod::Skip
+            );
+        }
+        for name in ["HTML Format", "Ole Private Data Copy"] {
+            assert_eq!(
+                copy_method(0xc001, &name.encode_utf16().collect::<Vec<_>>()),
+                CopyMethod::Global
+            );
+        }
+    }
+
+    #[test]
+    fn public_capture_skips_missing_data_and_counts_full_blocks_in_order() {
+        const TEXT: u32 = CF_UNICODETEXT.0 as u32;
+        const FILES: u32 = CF_HDROP.0 as u32;
+        const MISSING: u32 = CF_TIFF.0 as u32;
+        let text_bytes = [0x41, 0, 0, 0x7f, 0, 0, 0x5a, 0];
+        let file_bytes = *b"test file block\0";
+        let text = allocate(&text_bytes).unwrap();
+        let files = allocate(&file_bytes).unwrap();
+        // SAFETY: 시험이 두 전역 메모리 핸들을 소유한다.
+        let (file_size, text_size) = unsafe { (GlobalSize(*files), GlobalSize(*text)) };
+
+        let capture = |limit| {
+            let mut formats = [FILES, MISSING, TEXT].into_iter();
+            Saved::capture_public(
+                limit,
+                |_| Ok(formats.next().unwrap_or_default()),
+                |format, remaining| {
+                    let handle = match format {
+                        FILES => *files,
+                        TEXT => *text,
+                        MISSING => return Ok(None),
+                        _ => unreachable!("시험 형식"),
+                    };
+                    // SAFETY: 시험이 캡처가 끝날 때까지 두 할당을 소유한다.
+                    unsafe { Block::lock(handle, remaining) }.map(Some)
+                },
+            )
+        };
+        let saved = capture(file_size + text_size).unwrap();
+        assert_eq!(saved.formats.len(), 2);
+        for (saved, (id, size, expected)) in saved.formats.iter().zip([
+            (FILES, file_size, file_bytes.as_slice()),
+            (TEXT, text_size, text_bytes.as_slice()),
+        ]) {
+            let SavedFormat::Global { format, bytes } = saved else {
+                panic!("전역 메모리 형식");
+            };
+            assert_eq!(*format, id);
+            assert_eq!(bytes.len(), size);
+            for (&byte, &expected) in bytes.iter().zip(expected) {
+                // SAFETY: 픽스처에서 초기화한 앞부분만 비교한다.
+                assert_eq!(unsafe { byte.assume_init() }, expected);
+            }
+        }
+        for limit in [file_size - 1, file_size + text_size - 1] {
+            assert!(matches!(capture(limit), Err(ClipboardError::TooLarge)));
         }
     }
 
@@ -1048,8 +1289,7 @@ mod tests {
     enum Op {
         Empty,
         Publish(u32),
-        Text(Vec<u16>),
-        Dib(Vec<u8>),
+        Republish(u32, Vec<u8>),
     }
 
     /// 지정한 순번의 연산을 실패시키며 연산을 기록하는 열린 클립보드.
@@ -1084,12 +1324,16 @@ mod tests {
             self.step(Op::Publish(format))
         }
 
-        fn republish_text(&mut self, text: &[u16]) -> bool {
-            self.step(Op::Text(text.to_vec()))
-        }
-
-        fn republish_dib(&mut self, dib: &[u8]) -> bool {
-            self.step(Op::Dib(dib.to_vec()))
+        fn republish(&mut self, saved: &SavedFormat) -> bool {
+            let SavedFormat::Global { format, bytes } = saved else {
+                panic!("전역 메모리 시험 형식");
+            };
+            // SAFETY: 이 보드에 넘기는 시험 픽스처는 모든 바이트를 초기화한다.
+            let bytes = bytes
+                .iter()
+                .map(|byte| unsafe { byte.assume_init() })
+                .collect();
+            self.step(Op::Republish(*format, bytes))
         }
     }
 
@@ -1098,8 +1342,16 @@ mod tests {
 
     fn public() -> Saved {
         Saved {
-            text: Some(vec![0x41, 0xAC00, 0]),
-            dib: Some(vec![124, 0, 0, 0, 7]),
+            formats: vec![
+                SavedFormat::Global {
+                    format: 0xc000,
+                    bytes: b"test HTML\0".map(MaybeUninit::new).to_vec(),
+                },
+                SavedFormat::Global {
+                    format: CF_UNICODETEXT.0.into(),
+                    bytes: [0x41, 0, 0, 0].map(MaybeUninit::new).to_vec(),
+                },
+            ],
             private: false,
         }
     }
@@ -1149,10 +1401,10 @@ mod tests {
             );
             let mut expected = vec![Op::Empty];
             expected.extend(attempted.iter().map(|&format| Op::Publish(format)));
+            expected.push(Op::Empty);
             expected.extend([
-                Op::Empty,
-                Op::Text(vec![0x41, 0xAC00, 0]),
-                Op::Dib(vec![124, 0, 0, 0, 7]),
+                Op::Republish(0xc000, b"test HTML\0".to_vec()),
+                Op::Republish(13, vec![0x41, 0, 0, 0]),
             ]);
             assert_eq!(board.ops, expected, "{fail}");
         }
@@ -1170,22 +1422,18 @@ mod tests {
             board.ops,
             [Op::Empty, Op::Publish(101), Op::Publish(102), Op::Empty]
         );
-        // 텍스트를 되돌리지 못해도 이미지는 되돌린다.
+        // 첫 형식을 되돌리지 못해도 다음 형식은 되돌린다.
         let mut board = FakeBoard::failing(&[1, 3]);
         assert!(matches!(
             replace(&mut board, &public(), OURS, true),
             Err(ClipboardError::MutatedNotRestored)
         ));
-        assert_eq!(
-            board.ops,
-            [
-                Op::Empty,
-                Op::Publish(101),
-                Op::Empty,
-                Op::Text(vec![0x41, 0xAC00, 0]),
-                Op::Dib(vec![124, 0, 0, 0, 7])
-            ]
-        );
+        let mut expected = vec![Op::Empty, Op::Publish(101), Op::Empty];
+        expected.extend([
+            Op::Republish(0xc000, b"test HTML\0".to_vec()),
+            Op::Republish(13, vec![0x41, 0, 0, 0]),
+        ]);
+        assert_eq!(board.ops, expected);
     }
 
     // 개인정보 원문은 저장하지 않았으므로 조건부 복원처럼 비우기만 한다.

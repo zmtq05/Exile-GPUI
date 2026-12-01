@@ -1181,7 +1181,11 @@ impl PasteState {
         foreground: bool,
     ) -> Option<UiNotice> {
         let id = outcome.id()?;
-        if matches!(outcome, PasteOutcome::Copied { .. }) || self.pending_id() != Some(id) {
+        if matches!(
+            outcome,
+            PasteOutcome::Copied { .. } | PasteOutcome::CopyFailed { .. }
+        ) || self.pending_id() != Some(id)
+        {
             return None;
         }
         if !foreground
@@ -1397,7 +1401,10 @@ impl PasteState {
         Some(Ok(self.request(snapshot, text)))
     }
     pub fn outcome(&mut self, outcome: PasteOutcome) -> Option<UiNotice> {
-        if matches!(outcome, PasteOutcome::Copied { .. }) {
+        if matches!(
+            outcome,
+            PasteOutcome::Copied { .. } | PasteOutcome::CopyFailed { .. }
+        ) {
             return None;
         }
         let id = outcome.id()?;
@@ -1431,6 +1438,7 @@ impl PasteState {
             )),
             PasteOutcome::Cancelled { .. }
             | PasteOutcome::Copied { .. }
+            | PasteOutcome::CopyFailed { .. }
             | PasteOutcome::ChatFailed { .. }
             | PasteOutcome::WriteFailed { .. }
             | PasteOutcome::InputBlocked { .. } => None,

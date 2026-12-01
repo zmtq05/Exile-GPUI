@@ -51,6 +51,10 @@ pub enum PasteOutcome {
         id: u64,
         text: Option<String>,
     },
+    CopyFailed {
+        id: u64,
+        error: String,
+    },
     WriteFailed {
         error: String,
     },
@@ -86,7 +90,8 @@ impl PasteOutcome {
             | Self::ModifiersHeld { id }
             | Self::Cancelled { id }
             | Self::Failed { id, .. }
-            | Self::Copied { id, .. } => Some(*id),
+            | Self::Copied { id, .. }
+            | Self::CopyFailed { id, .. } => Some(*id),
             Self::InputBlocked { id, .. } => *id,
             Self::WriteFailed { .. } | Self::ChatFailed { .. } => None,
         }
@@ -104,7 +109,7 @@ pub trait PasteBackend: Send + 'static {
     type Saved: Send;
     fn wait_modifiers_released(&mut self, timeout_ms: u32) -> bool;
     /// 저장 내용과 같은 클립보드 열기 구간에서 확보한 번호를 반환한다.
-    fn save_with_sequence(&mut self) -> Result<(Self::Saved, u32), String>;
+    fn save_with_sequence(&mut self) -> Result<(Self::Saved, u32), clipboard::ClipboardError>;
     /// `pid` 게임 프로세스가 지금 전경 창을 가졌는지 확인한다.
     fn game_foreground(&mut self, pid: u32) -> bool;
     /// 저장 번호가 바뀌면 쓰지 않고 `Ok(None)`을 반환한다.
@@ -162,8 +167,8 @@ impl PasteBackend for Win32Backend {
         send::wait_modifiers_released(timeout_ms)
     }
 
-    fn save_with_sequence(&mut self) -> Result<(Self::Saved, u32), String> {
-        clipboard::Saved::capture_with_sequence().map_err(|error| error.to_string())
+    fn save_with_sequence(&mut self) -> Result<(Self::Saved, u32), clipboard::ClipboardError> {
+        clipboard::Saved::capture_with_sequence()
     }
 
     fn game_foreground(&mut self, pid: u32) -> bool {
@@ -421,15 +426,25 @@ impl PasteWorker {
                         (operation, outcome)
                     }
                     Request::Copy { id, wait_ms } => {
-                        let text = perform_copy(
+                        let result = perform_copy(
                             &mut backend,
                             queued.target,
                             &copy_steps,
                             *wait_ms,
                             &cancel,
                         );
-                        let text = if finish() { None } else { text };
-                        ("복사", PasteOutcome::Copied { id: *id, text })
+                        let outcome = match (finish(), result) {
+                            (true, _) => PasteOutcome::Copied {
+                                id: *id,
+                                text: None,
+                            },
+                            (false, Ok(text)) => PasteOutcome::Copied { id: *id, text },
+                            (false, Err(error)) => PasteOutcome::CopyFailed {
+                                id: *id,
+                                error: error.to_string(),
+                            },
+                        };
+                        ("복사", outcome)
                     }
                     Request::Write { .. } => unreachable!(),
                 };
@@ -439,6 +454,7 @@ impl PasteWorker {
                     PasteOutcome::Cancelled { .. } => "Cancelled",
                     PasteOutcome::Failed { .. } => "Failed",
                     PasteOutcome::Copied { .. } => "Copied",
+                    PasteOutcome::CopyFailed { .. } => "CopyFailed",
                     PasteOutcome::WriteFailed { .. } => "WriteFailed",
                     PasteOutcome::ChatFailed { .. } => "ChatFailed",
                     PasteOutcome::InputBlocked { .. } => "InputBlocked",
@@ -556,7 +572,9 @@ fn publish<B: PasteBackend>(
     if !released {
         return Err(PasteFailure::ModifiersHeld);
     }
-    let (saved, saved_seq) = backend.save_with_sequence().map_err(PasteFailure::Failed)?;
+    let (saved, saved_seq) = backend
+        .save_with_sequence()
+        .map_err(|error| PasteFailure::Failed(error.to_string()))?;
     // UI의 전경 알림은 늦거나 버려질 수 있으므로 클립보드를 바꾸기 직전에 실제 전경을 확인한다.
     let Some(pid) = target.filter(|&pid| !cancelled() && backend.game_foreground(pid)) else {
         return Err(PasteFailure::Cancelled);
@@ -645,15 +663,21 @@ fn perform_copy(
     steps: &[Step],
     wait_ms: u32,
     cancel: &AtomicBool,
-) -> Option<String> {
+) -> Result<Option<String>, clipboard::ClipboardError> {
     let cancelled = || cancel.load(Ordering::SeqCst);
     if cancelled() || !backend.wait_modifiers_released(500) || cancelled() {
-        return None;
+        return Ok(None);
     }
-    let (saved, seq0) = backend.save_with_sequence().ok()?;
-    let pid = target.filter(|&pid| !cancelled() && backend.game_foreground(pid))?;
+    let (saved, seq0) = match backend.save_with_sequence() {
+        Ok(saved) => saved,
+        Err(error @ clipboard::ClipboardError::TooLarge) => return Err(error),
+        Err(_) => return Ok(None),
+    };
+    let Some(pid) = target.filter(|&pid| !cancelled() && backend.game_foreground(pid)) else {
+        return Ok(None);
+    };
     if seq0 == 0 || backend.sequence() != seq0 || !backend.send_copy(steps, cancel, pid, seq0) {
-        return None;
+        return Ok(None);
     }
 
     // C가 송신되었으면 취소되어도 게임이 남긴 클립보드는 조건부로 복원한다.
@@ -667,28 +691,33 @@ fn perform_copy(
         }
         let remaining = deadline.saturating_duration_since(now);
         if remaining.is_zero() {
-            return None;
+            return Ok(None);
         }
         backend.sleep_ms(remaining.as_millis().clamp(1, 5) as u32);
         seq = backend.sequence();
         // 수면 중 기한을 넘긴 경우, 새 번호가 보여도 게임 응답으로 취급하지 않는다.
         if backend.now() >= deadline {
-            return None;
+            return Ok(None);
         }
     }
-    let (seq, text) =
-        backend.read_text_if_public(|owner| owner.is_none_or(|owner| owner == pid))?;
+    let Some((seq, text)) =
+        backend.read_text_if_public(|owner| owner.is_none_or(|owner| owner == pid))
+    else {
+        return Ok(None);
+    };
     if seq == 0 || seq == seq0 {
-        return None;
+        return Ok(None);
     }
     if backend.restore_if_sequence(&saved, seq).is_err() {
         log::warn!("복사 클립보드를 복원하지 못했습니다");
     }
-    text
+    Ok(text)
 }
 
 fn perform_write(backend: &mut impl PasteBackend, text: &str) -> Result<(), String> {
-    let (saved, saved_seq) = backend.save_with_sequence()?;
+    let (saved, saved_seq) = backend
+        .save_with_sequence()
+        .map_err(|error| error.to_string())?;
     backend
         .set_text(&saved, text, saved_seq)
         .map(|_| ())

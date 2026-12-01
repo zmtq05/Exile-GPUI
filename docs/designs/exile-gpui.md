@@ -1063,11 +1063,11 @@ stateDiagram-v2
 
 `platform::clipboard`는 poe2-oracle의 대기·복원 순서와 개인정보 보호 규칙을 따른다. 원본의 내용 읽기·쓰기는 GPUI를 쓰지만, 이 프로그램은 `platform`의 Win32 API로 구현한다([`research/oracle_research.md:128–130`](../../research/oracle_research.md)).
 
-붙여넣기 전에는 수정키가 모두 떼어지기를 기다린다. 클립보드는 지원하는 텍스트·이미지 형식만 보존한다. 우리가 넣은 내용이 그대로 있을 때만 복원한다. 폴링 간격·제한 시간·복원 지연과 Win32 호출은 42번에 둔다.
+붙여넣기 전에는 수정키가 모두 떼어지기를 기다린다. 공개 클립보드는 텍스트, 이미지, 파일 목록, HTML·RTF 등 복사할 수 있는 형식을 원래 순서대로 보존한다. 원래 소유자에게 종속된 OLE 등록 형식 `DataObject`와 `Ole Private Data`, 지연 렌더링에 실패해 데이터를 받지 못한 형식은 건너뛴다. 보존할 형식의 합계가 64 MiB를 넘거나 전역 메모리를 잠그지 못하면 클립보드를 덮어쓰지 않는다. 한도를 넘으면 붙여넣기와 게임 아이템 복사 모두 알린다. 우리가 넣은 내용이 그대로 있을 때만 복원한다. 폴링 간격·제한 시간·복원 지연과 Win32 호출은 42번에 둔다.
 
 **Ctrl+C 복사(Phase 5).** 저장물과 기준 변경 번호를 같은 `OpenClipboard` 세션에서 얻는다. 송신 직전 번호가 다르면 보내지 않는다. 송신 뒤에는 `copy_wait_ms`까지 변경을 기다리되 취소를 확인하면 복원 대기를 최대 120ms로 줄인다. 읽기 세션 안에서 `GetClipboardOwner`를 확인한다. 소유 창이 게임 PID의 창이 아니면 읽거나 복원하지 않고 `Copied { text: None }`을 돌려준다. 게임 창이거나 소유 창이 NULL이면 개인정보 표시를 먼저 확인하고 읽는다. 지연 렌더링까지 끝난 그 세션의 번호를 복원 토큰으로 쓰며 복원 세션에서도 번호가 같아야 복원한다. **게임과 다른 앱이 모두 NULL 소유자로 쓰면 출처를 구분할 수 없다.**
 
-개인정보로 표시된 클립보드 내용은 일반 텍스트로 저장하거나 복원하지 않는다. 원본처럼 `ExcludeClipboardContentFromMonitorProcessing`, `CanIncludeInClipboardHistory`, `CanUploadToCloudClipboard` 표시를 확인한다. 붙여넣기용 텍스트에도 클립보드 기록·클라우드 업로드를 제외하는 개인정보 보호 표시를 붙인다([`research/oracle_research.md:130`](../../research/oracle_research.md)).
+개인정보로 표시된 클립보드 원문은 읽거나 저장·복원하지 않으며, 조건부 복원 때는 클립보드를 비우기만 한다. 원본처럼 `ExcludeClipboardContentFromMonitorProcessing`, `CanIncludeInClipboardHistory`, `CanUploadToCloudClipboard` 표시를 먼저 확인한다. 붙여넣기용 텍스트에도 클립보드 기록·클라우드 업로드를 제외하는 개인정보 보호 표시를 붙인다([`research/oracle_research.md:130`](../../research/oracle_research.md)).
 
 #### 7.3 `SendInput` 순서
 
@@ -1805,9 +1805,9 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
 
 ##### 42. `crates/platform/src/clipboard.rs` (Create, Phase 2, poe2-oracle `platform/clipboard_poll.rs`에서)
 
-*   **구현**: `Saved::capture() -> Result<Saved, ClipboardError>`(`CF_UNICODETEXT`, `CF_DIBV5`), `set_private_text(saved: &Saved, text: &str) -> Result<(), ClipboardError>`, `restore_if_unchanged(saved: &Saved, ours: &str) -> Result<Restore, ClipboardError>`. 파일 목록·HTML 등 다른 형식은 복원하지 않는다. 개인정보 표시 확인과 기록·클라우드 업로드 제외 표시는 §7.2를 따른다. `PasteWorker`는 Shift·Ctrl·Alt·Win이 모두 떼어질 때까지 5ms 간격으로 최대 500ms 기다리고 클립보드를 저장한다. 게임 전경을 확인하고 텍스트를 게시한 뒤 43번의 키를 보낸다. 마지막 키 송신 뒤 120ms 대기와 1ms 타이머 해상도 요청(`FineTimer::begin`)은 호출부가 맡는다. 복원은 쓰기 번호·식별 표시·원문을 확인해 아직 우리 쓰기일 때만 한다.
+*   **구현**: `Saved::capture() -> Result<Saved, ClipboardError>`는 공개 형식을 `EnumClipboardFormats` 순서대로 저장한다. `CF_UNICODETEXT`, `CF_DIB`, `CF_DIBV5`, `CF_HDROP` 등 표준 메모리 형식과 HTML·RTF·엑셀 등 등록 형식은 `HGLOBAL` 바이트로, `CF_ENHMETAFILE`은 EMF 바이트로 보존한다. Windows가 합성하는 `CF_TEXT`, `CF_OEMTEXT`, `CF_LOCALE`, `CF_BITMAP`, `CF_METAFILEPICT`, `CF_PALETTE`와 표시 전용·private·GDI 범위처럼 보존할 수 없는 형식은 건너뛴다. 저장한 형식은 복원과 쓰기 실패 시 되돌리기에서 같은 순서로 다시 게시한다. 개인정보 표시는 §7.2를 따른다. `PasteWorker`는 Shift·Ctrl·Alt·Win이 모두 떼어질 때까지 5ms 간격으로 최대 500ms 기다리고 클립보드를 저장한다. 게임 전경을 확인하고 `set_private_text(saved: &Saved, text: &str) -> Result<u32, ClipboardError>`로 텍스트를 게시한 뒤 43번의 키를 보낸다. 마지막 키 송신 뒤 120ms 대기와 1ms 타이머 해상도 요청(`FineTimer::begin`)은 호출부가 맡는다. `restore_if_unchanged(saved: &Saved, ours: &str, seq: u32) -> Result<Restore, ClipboardError>`는 쓰기 번호·식별 표시·원문을 확인해 아직 우리 쓰기일 때만 복원한다.
 *   **Ctrl+C 복사(Phase 5)**: 붙여넣기와 같은 상주 작업자가 수정키 해제를 최대 500ms 기다리고 저장물·번호를 얻은 뒤 전경·취소·번호를 확인해 Ctrl+C를 최대 한 번 보낸다. 송신 직후와 이후 최대 5ms 간격으로 변경을 확인한다. 읽기 세션의 소유 창 검사, 취소 뒤 남은 대기와 조건부 복원은 §7.2를 따른다.
-*   **구현(Phase 5)**: `Saved::capture_with_sequence() -> Result<(Self, u32), ClipboardError>`, `sequence() -> u32`, `read_text_with_sequence(accept: impl FnOnce(Option<u32>) -> bool) -> Option<(u32, Option<String>)>`, `restore_if_sequence(saved: &Saved, seq: u32) -> Result<Restore, ClipboardError>`. `accept`에는 소유 창 PID(`None`은 소유 창 없음)를 넘긴다. 앱의 작업자 API는 `PasteWorker::copy(&self, id: u64, copy_wait_ms: u32)`와 `PasteOutcome::Copied { id: u64, text: Option<String> }`이다.
+*   **구현(Phase 5)**: `Saved::capture_with_sequence() -> Result<(Self, u32), ClipboardError>`, `sequence() -> u32`, `read_text_with_sequence(accept: impl FnOnce(Option<u32>) -> bool) -> Option<(u32, Option<String>)>`, `restore_if_sequence(saved: &Saved, seq: u32) -> Result<Restore, ClipboardError>`. `accept`에는 소유 창 PID(`None`은 소유 창 없음)를 넘긴다. 앱 작업자의 `PasteWorker::copy(&self, id: u64, copy_wait_ms: u32)`는 `PasteOutcome::Copied`로 결과를, `PasteOutcome::CopyFailed`로 보존 한도 초과를 알린다.
 *   **왜**: 성공 기준 4의 클립보드 복원과 R9.
 
 ##### 43. `crates/platform/src/send.rs` (Create, poe2-oracle `platform/synth_input.rs`에서)

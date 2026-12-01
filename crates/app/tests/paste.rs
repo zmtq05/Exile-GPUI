@@ -36,7 +36,7 @@ const GAME: u32 = 4242;
 struct Fake {
     calls: Arc<Mutex<Vec<Call>>>,
     modifiers: bool,
-    save_error: bool,
+    save_error: Option<ClipboardError>,
     set_error: Option<&'static str>,
     post_publish_error: bool,
     set_blocked: Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>,
@@ -69,7 +69,7 @@ impl Fake {
         Self {
             calls: Arc::default(),
             modifiers: true,
-            save_error: false,
+            save_error: None,
             set_error: None,
             send_run: SendRun::Done,
             restored: Ok(true),
@@ -107,10 +107,10 @@ impl PasteBackend for Fake {
         self.record(Call::Wait(ms));
         self.modifiers
     }
-    fn save_with_sequence(&mut self) -> Result<(Self::Saved, u32), String> {
+    fn save_with_sequence(&mut self) -> Result<(Self::Saved, u32), ClipboardError> {
         self.record(Call::Save);
-        if self.save_error {
-            Err(ClipboardError::Read.to_string())
+        if let Some(error) = self.save_error {
+            Err(error)
         } else {
             let saved = *self.clipboard.lock().unwrap();
             let seq = self.sequence;
@@ -1182,7 +1182,7 @@ fn cancellation_after_publication_skips_send_but_waits_and_restores() {
 #[test]
 fn capture_read_failure_skips_clipboard_writes_and_key_sends() {
     let mut fake = Fake::new();
-    fake.save_error = true;
+    fake.save_error = Some(ClipboardError::Read);
     let calls = fake.calls.clone();
     let (worker, rx) = start(fake);
     worker.submit(request(1, "x"));
@@ -1197,6 +1197,25 @@ fn capture_read_failure_skips_clipboard_writes_and_key_sends() {
         [Call::Wait(500), Call::Save, Call::Wait(500), Call::Save]
     );
 }
+
+#[test]
+fn oversized_capture_reports_copy_failure_without_sending_keys() {
+    let mut fake = Fake::new();
+    fake.save_error = Some(ClipboardError::TooLarge);
+    let calls = fake.calls.clone();
+    let (worker, rx) = start(fake);
+    worker.copy(1, 100);
+    assert_eq!(
+        receive(&rx),
+        PasteOutcome::CopyFailed {
+            id: 1,
+            error: "클립보드 내용이 너무 커서 보존할 수 없어 작업하지 않았습니다".into(),
+        }
+    );
+    worker.stop();
+    assert_eq!(*calls.lock().unwrap(), [Call::Wait(500), Call::Save]);
+}
+
 #[test]
 fn send_failure_still_waits_and_restores() {
     let mut fake = Fake::new();

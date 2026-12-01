@@ -1,5 +1,7 @@
 #![cfg(windows)]
 
+use std::sync::Mutex;
+
 use exile_platform::clipboard::{
     ClipboardError, FineTimer, Restore, Saved, read_text, read_text_with_sequence,
     restore_if_sequence, restore_if_unchanged, sequence, set_private_text,
@@ -15,7 +17,9 @@ use windows::Win32::System::DataExchange::{
 use windows::Win32::System::Memory::{
     GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock,
 };
-use windows::Win32::System::Ole::{CF_DIBV5, CF_UNICODETEXT};
+use windows::Win32::System::Ole::{
+    CF_DIB, CF_DIBV5, CF_DSPTEXT, CF_HDROP, CF_LOCALE, CF_MAX, CF_PALETTE, CF_TEXT, CF_UNICODETEXT,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DestroyWindow, HWND_MESSAGE, WINDOW_EX_STYLE, WINDOW_STYLE,
 };
@@ -32,6 +36,7 @@ fn write_error_preserves_publication_state() {
         ClipboardError::RolledBack,
         ClipboardError::MutatedNotRestored,
         ClipboardError::Read,
+        ClipboardError::TooLarge,
     ] {
         assert!(!error.text_was_published());
     }
@@ -117,6 +122,8 @@ impl Drop for Original {
 
 fn ensure_restorable_start() -> Result<(), String> {
     let _open = Clipboard::open();
+    let standard = u32::from(CF_TEXT.0)..u32::from(CF_MAX.0);
+    let ole = [format("DataObject"), format("Ole Private Data")];
     let mut previous = 0;
     loop {
         unsafe {
@@ -130,7 +137,16 @@ fn ensure_restorable_start() -> Result<(), String> {
                 Err("시험 시작 클립보드 형식을 조회할 수 없습니다".into())
             };
         }
-        if next != u32::from(CF_UNICODETEXT.0) && next != u32::from(CF_DIBV5.0) {
+        // 이 범위의 표준 형식은 직접 복원되거나 Windows가 다시 합성한다.
+        // 명시적으로 게시한 팔레트는 합성본과 구별할 수 없으므로 모두 거부한다.
+        let can_restore = match next {
+            n if n == u32::from(CF_PALETTE.0) || ole.contains(&n) => false,
+            n if n == u32::from(CF_LOCALE.0) => unsafe {
+                IsClipboardFormatAvailable(CF_UNICODETEXT.0.into()).is_ok()
+            },
+            _ => standard.contains(&next) || (0xc000..=0xffff).contains(&next),
+        };
+        if !can_restore {
             return Err(format!(
                 "복원할 수 없는 클립보드 형식 번호 {next}가 있습니다. 클립보드를 비운 뒤 시험을 실행해야 합니다"
             ));
@@ -139,10 +155,10 @@ fn ensure_restorable_start() -> Result<(), String> {
     }
 }
 
-// 한 시험 안에서 순서대로 실행하여 실제 클립보드 접근을 직렬화한다.
-#[test]
-#[ignore = "실제 클립보드를 덮어쓴다"]
-fn clipboard_contract() {
+fn with_original_clipboard(test: impl FnOnce()) {
+    // 같은 시험 바이너리의 실제 클립보드 시험을 직렬화한다.
+    static SERIAL: Mutex<()> = Mutex::new(());
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     // 소유자가 명시적으로 허락한 실행에서만 시작 내용을 읽지 않고 한 번 비운다.
     if std::env::var_os("EXILE_CLIPBOARD_TEST_CLEAR").is_some_and(|value| value == "1") {
         let _open = Clipboard::open();
@@ -159,20 +175,102 @@ fn clipboard_contract() {
     );
     let _original = Original(original);
     let _timer = FineTimer::begin();
-    round_trip_restores_text();
-    restore_skipped_when_clipboard_changed();
-    paste_skips_new_content_between_capture_and_publish();
-    paste_does_not_restore_over_a_later_private_write();
-    same_public_text_does_not_authorize_restore();
-    external_private_text_is_not_read();
-    preserved_private_identity_does_not_authorize_read();
-    private_clipboard_not_saved();
-    set_private_text_marks_history_exclusion();
-    dibv5_round_trip();
-    copy_restore_skips_new_user_content();
-    copy_restore_empties_instead_of_republishing_private_content();
-    unsupported_start_is_rejected_without_changes();
+    test();
 }
+
+#[test]
+#[ignore = "실제 클립보드를 덮어쓴다"]
+fn clipboard_contract() {
+    with_original_clipboard(|| {
+        round_trip_restores_text();
+        restore_skipped_when_clipboard_changed();
+        paste_skips_new_content_between_capture_and_publish();
+        paste_does_not_restore_over_a_later_private_write();
+        same_public_text_does_not_authorize_restore();
+        external_private_text_is_not_read();
+        preserved_private_identity_does_not_authorize_read();
+        private_clipboard_not_saved();
+        set_private_text_marks_history_exclusion();
+        dibv5_round_trip();
+        copy_restore_skips_new_user_content();
+        copy_restore_empties_instead_of_republishing_private_content();
+        unsupported_start_is_rejected_without_changes();
+    });
+}
+
+#[test]
+#[ignore = "실제 클립보드를 덮어쓴다"]
+fn clipboard_restores_html_and_text() {
+    with_original_clipboard(|| {
+        let html = b"Version:0.9\r\nStartHTML:-1\r\nEndHTML:-1\r\nStartFragment:0000000089\r\nEndFragment:0000000100\r\n<p>test</p>\0";
+        let text = text_bytes("test");
+        round_trip_formats(&[
+            (format("HTML Format"), html),
+            (CF_UNICODETEXT.0.into(), &text),
+        ]);
+    });
+}
+
+#[test]
+#[ignore = "실제 클립보드를 덮어쓴다"]
+fn clipboard_restores_hdrop_only() {
+    with_original_clipboard(|| {
+        // DROPFILES 헤더 뒤에 UTF-16 파일 목록을 두고 NUL 두 개로 끝낸다.
+        let mut files = [20u32, 0, 0, 0, 1].map(u32::to_le_bytes).concat();
+        files.extend(text_bytes("C:\\clipboard-test.txt"));
+        files.extend([0, 0]);
+        round_trip_formats(&[(CF_HDROP.0.into(), &files)]);
+    });
+}
+
+#[test]
+#[ignore = "실제 클립보드를 덮어쓴다"]
+fn clipboard_restores_dib_only() {
+    with_original_clipboard(|| {
+        // BITMAPINFOHEADER와 1x1 BGR 픽셀, 줄 패딩 한 바이트다.
+        let mut dib = [0; 44];
+        dib[0..4].copy_from_slice(&40u32.to_le_bytes());
+        dib[4..8].copy_from_slice(&1i32.to_le_bytes());
+        dib[8..12].copy_from_slice(&1i32.to_le_bytes());
+        dib[12..14].copy_from_slice(&1u16.to_le_bytes());
+        dib[14..16].copy_from_slice(&24u16.to_le_bytes());
+        dib[20..24].copy_from_slice(&4u32.to_le_bytes());
+        dib[40..44].copy_from_slice(&[11, 22, 33, 0]);
+        round_trip_formats(&[(CF_DIB.0.into(), &dib)]);
+    });
+}
+
+fn round_trip_formats(formats: &[(u32, &[u8])]) {
+    {
+        let _open = Clipboard::open();
+        unsafe { EmptyClipboard() }.unwrap();
+        for &(format, bytes) in formats {
+            put(format, bytes);
+        }
+    }
+    let saved = Saved::capture().unwrap();
+    let seq = set_private_text(&saved, "시험용 덮어쓰기").unwrap();
+    assert_eq!(
+        restore_if_unchanged(&saved, "시험용 덮어쓰기", seq).unwrap(),
+        Restore::Restored
+    );
+    let _open = Clipboard::open();
+    let mut previous = 0;
+    for &(format, expected) in formats {
+        unsafe {
+            assert_eq!(EnumClipboardFormats(previous), format);
+            let handle = HGLOBAL(GetClipboardData(format).unwrap().0);
+            assert!(GlobalSize(handle) >= expected.len());
+            let ptr = GlobalLock(handle);
+            assert!(!ptr.is_null());
+            let matches = std::slice::from_raw_parts(ptr.cast::<u8>(), expected.len()) == expected;
+            let _ = GlobalUnlock(handle);
+            assert!(matches, "형식 번호 {format}");
+        }
+        previous = format;
+    }
+}
+
 fn round_trip_restores_text() {
     write_public("원래 내용 🦀\r\n두 번째 줄");
     let saved = Saved::capture().unwrap();
@@ -249,14 +347,23 @@ fn copy_restore_empties_instead_of_republishing_private_content() {
         let _open = Clipboard::open();
         put(format("ExcludeClipboardContentFromMonitorProcessing"), &[1]);
     }
-    let (private_seq, text) = read_text_with_sequence(|_| true).unwrap();
-    assert!(text.is_none());
-    assert_eq!(private_seq, sequence());
+    // write_public이 소유 창을 파괴했으므로 비공개 내용에는 복원 번호도 주지 않는다.
+    let mut ownerless = false;
+    assert_eq!(
+        read_text_with_sequence(|owner| {
+            ownerless = owner.is_none();
+            true
+        }),
+        None
+    );
+    assert!(ownerless);
     let saved = Saved::capture().unwrap();
     assert!(saved.is_private());
     write_public("게임 복사 내용");
+    let (copied_seq, text) = read_text_with_sequence(|_| true).unwrap();
+    assert_eq!(text.as_deref(), Some("게임 복사 내용"));
     assert_eq!(
-        restore_if_sequence(&saved, sequence()).unwrap(),
+        restore_if_sequence(&saved, copied_seq).unwrap(),
         Restore::Restored
     );
     let _open = Clipboard::open();
@@ -344,15 +451,13 @@ fn unsupported_start_is_rejected_without_changes() {
     write_public("보존할 시험 내용");
     {
         let _open = Clipboard::open();
-        put(format("ExileGpuiClipboardTestUnsupported"), &[1, 2, 3, 4]);
+        put(CF_DSPTEXT.0.into(), b"display only\0");
     }
     let before = sequence();
     assert!(ensure_restorable_start().is_err());
     assert_eq!(sequence(), before);
     let _open = Clipboard::open();
-    assert!(
-        unsafe { IsClipboardFormatAvailable(format("ExileGpuiClipboardTestUnsupported")) }.is_ok()
-    );
+    assert!(unsafe { IsClipboardFormatAvailable(CF_DSPTEXT.0.into()) }.is_ok());
 }
 fn private_clipboard_not_saved() {
     for (name, mark) in [
@@ -410,6 +515,8 @@ fn dibv5_round_trip() {
     dib[12..14].copy_from_slice(&1u16.to_ne_bytes());
     dib[14..16].copy_from_slice(&32u16.to_ne_bytes());
     dib[20..24].copy_from_slice(&4u32.to_ne_bytes());
+    dib[56..60].copy_from_slice(&0x7352_4742u32.to_ne_bytes()); // LCS_sRGB
+    dib[108..112].copy_from_slice(&4u32.to_ne_bytes()); // LCS_GM_IMAGES
     dib[124..128].copy_from_slice(&[11, 22, 33, 255]);
     write_public("이미지와 글자");
     {

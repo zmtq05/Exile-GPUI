@@ -698,14 +698,31 @@ impl Coordinator {
                     self.windows.notices.push(notice);
                     continue;
                 }
-                MenuInput::Paste(PasteOutcome::Copied { id, text }) => {
+                MenuInput::Paste(
+                    outcome @ (PasteOutcome::Copied { id, .. }
+                    | PasteOutcome::CopyFailed { id, .. }),
+                ) => {
                     let epoch = self.foreground_epoch.current();
                     if !self.attached.as_ref().is_some_and(Attached::in_foreground) {
                         continue;
                     }
+                    let (text, error) = match outcome {
+                        PasteOutcome::Copied { text, .. } => (text, None),
+                        PasteOutcome::CopyFailed { error, .. } => (None, Some(error)),
+                        _ => unreachable!("복사 결과"),
+                    };
                     if !self.model.read_with(cx, |m, _| m.debug.game_foreground)
                         || !self.menu_state.omni_copy(id, epoch, text)
                     {
+                        continue;
+                    }
+                    if let Some(error) = error {
+                        self.menu_state.clear_omni();
+                        self.windows.notices.push(UiNotice::new(
+                            "paste",
+                            error,
+                            NoticeLevel::Error,
+                        ));
                         continue;
                     }
                     self.resolve_omni(cx, epoch)
