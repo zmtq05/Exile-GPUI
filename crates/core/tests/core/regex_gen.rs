@@ -369,6 +369,13 @@ fn gem_cut_filters_groups_and_only_searches_matching_korean_gems() {
     let mut pack = pack();
     pack.meta.game = Game::Poe2;
     let skill = add(&mut pack, "skill", "Sample Skill", "기술 (견본)", false);
+    let second_skill = add(
+        &mut pack,
+        "second-skill",
+        "Second Skill",
+        "추가 기술",
+        false,
+    );
     let spirit = add(&mut pack, "spirit", "Sample Spirit", "정신력 젬", false);
     let support = add(&mut pack, "support", "Sample Support", "강화 보조", true);
     let disabled = add(
@@ -379,6 +386,7 @@ fn gem_cut_filters_groups_and_only_searches_matching_korean_gems() {
         true,
     );
     pack.gems.get_mut(&skill).unwrap().kind = Some(GemKind::Skill);
+    pack.gems.get_mut(&second_skill).unwrap().kind = Some(GemKind::Skill);
     pack.gems.get_mut(&spirit).unwrap().kind = Some(GemKind::Spirit);
     pack.gems.get_mut(&support).unwrap().color = GemColor::Dex;
     let mut set = SkillSet {
@@ -389,7 +397,8 @@ fn gem_cut_filters_groups_and_only_searches_matching_korean_gems() {
             cut_group("정신력", &[&spirit, &support, &skill]),
             cut_group("단일 보조", &[&support]),
             cut_group("비활성", &[&skill]),
-            cut_group("역순", &[&spirit, &skill]),
+            cut_group("역순", &[&skill, &spirit]),
+            cut_group("보조가 먼저", &[&support, &second_skill]),
         ],
     };
     set.groups[0].gems[2].enabled = false;
@@ -397,9 +406,13 @@ fn gem_cut_filters_groups_and_only_searches_matching_korean_gems() {
     let skill_set = gem_cut::for_set(&set, GemKind::Skill, &pack).unwrap();
     assert_eq!(
         skill_set.groups.iter().map(|g| g.label).collect::<Vec<_>>(),
-        ["스킬"]
+        ["스킬", "정신력", "역순", "보조가 먼저"]
     );
-    assert_eq!(skill_set.groups[0].patterns, [r"^(기술.\(견본\))$"]);
+    assert_eq!(skill_set.all_patterns, [r"^(기술.\(견본\)|추가.기술)$"]);
+    for group in &skill_set.groups[..3] {
+        assert_eq!(group.patterns, [r"^(기술.\(견본\))$"]);
+    }
+    assert_eq!(skill_set.groups[3].patterns, ["^(추가.기술)$"]);
     assert_eq!(skill_set.groups[0].gems[1].name, "강화 보조");
     assert_eq!(skill_set.groups[0].gems[1].color, GemColor::Dex);
 
@@ -422,12 +435,28 @@ fn gem_cut_filters_groups_and_only_searches_matching_korean_gems() {
             .iter()
             .map(|g| g.label)
             .collect::<Vec<_>>(),
-        ["스킬", "정신력", "단일 보조"]
+        ["스킬", "정신력", "단일 보조", "보조가 먼저"]
     );
     assert_eq!(support_set.all_patterns, ["^(강화.보조)$"]);
     for group in support_set.groups {
         assert_eq!(group.patterns, support_set.all_patterns);
     }
+}
+
+#[test]
+fn gem_cut_keeps_matching_groups_without_a_korean_search_name() {
+    let mut pack = pack();
+    let gem = add(&mut pack, "sample-gem", "Sample Gem", "", false);
+    pack.gems.get_mut(&gem).unwrap().kind = Some(GemKind::Skill);
+    let set = SkillSet {
+        id: 1,
+        title: "견본".into(),
+        groups: vec![cut_group("번역 없음", &[&gem])],
+    };
+    let cut = gem_cut::for_set(&set, GemKind::Skill, &pack).unwrap();
+    assert_eq!(cut.groups[0].gems[0].name, "sample-gem");
+    assert!(cut.groups[0].patterns.is_empty());
+    assert!(cut.all_patterns.is_empty());
 }
 
 #[test]

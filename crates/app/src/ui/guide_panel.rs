@@ -1,4 +1,5 @@
 //! A passive, intrinsically sized guide. Measure the body, not the clipped window.
+use exile_core::timer::{TimerStatus, format_time};
 use gpui::{Context, Entity, EventEmitter, Subscription, Window, div, prelude::*};
 
 use super::{
@@ -57,11 +58,33 @@ impl Render for GuidePanel {
                     .child("PoE2 가이드는 아직 없습니다"),
             );
         }
+        let bullets = step.lines.len() > 1;
+        let indent = theme.px(14., scale);
         for line in step.lines {
-            let rich_line = |spans| theme::rich_line(spans, line.skipped, icons, theme, scale);
-            body = body
-                .child(rich_line(line.text))
-                .children(line.sub.into_iter().map(rich_line));
+            let rich_line =
+                |spans, sub| theme::rich_line(spans, line.skipped, sub, icons, theme, scale);
+            let text = rich_line(line.text, false);
+            let text = if bullets {
+                div()
+                    .flex()
+                    .items_start()
+                    .child(
+                        div()
+                            .w(indent)
+                            .flex_shrink_0()
+                            .font_family("Segoe UI Symbol")
+                            .when(line.skipped, |bullet| bullet.opacity(0.55))
+                            .child(if line.optional { "+" } else { "◆" }),
+                    )
+                    .child(text.flex_1())
+            } else {
+                text
+            };
+            body = body.child(text).children(
+                line.sub
+                    .into_iter()
+                    .map(|spans| rich_line(spans, true).ml(indent)),
+            );
         }
         if let Some(level) = step.recommended_level {
             body = body.child(
@@ -69,6 +92,19 @@ impl Render for GuidePanel {
                     .text_color(theme::MUTED_TEXT)
                     .child(format!("Lv.{level}")),
             );
+        }
+        if let Some(timer) = model.session.campaign_timer_display() {
+            let color = match timer.status {
+                TimerStatus::Running => gpui::rgb(0xFFFFFF),
+                TimerStatus::Stopped => theme::MUTED_TEXT,
+                TimerStatus::Completed => gpui::rgb(0x00FF00),
+            };
+            body = body.child(div().whitespace_nowrap().text_color(color).child(format!(
+                "{} | {} | {}",
+                format_time(timer.total),
+                timer.act,
+                format_time(timer.current),
+            )));
         }
         let view = cx.weak_entity();
         let viewport = div()

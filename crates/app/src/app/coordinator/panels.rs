@@ -181,6 +181,7 @@ impl Coordinator {
             .zip(self.shown)
             .any(|(&visible, was)| visible && !was);
         self.shown[PANEL_ACQUIRE] = desired[PANEL_ACQUIRE];
+        let guide_was_shown = self.shown[PANEL_GUIDE];
         for (index, visible) in desired
             .into_iter()
             .take(self.windows.hwnds.len())
@@ -317,6 +318,7 @@ impl Coordinator {
                     .close(cx, self.attached.as_ref().and_then(|a| a.hook.as_deref()));
             }
         }
+        let guide_hint_shown = self.sync_guide_hint(cx, guide_was_shown);
         let notice_target = self
             .attached
             .as_ref()
@@ -328,6 +330,7 @@ impl Coordinator {
             raise_notices
                 || gem_links_shown
                 || gem_cut_shown
+                || guide_hint_shown
                 || item_menu_shown
                 || menu_widget_shown
                 || tree_shown,

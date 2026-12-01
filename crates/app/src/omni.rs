@@ -9,7 +9,7 @@ use exile_core::{
     datapack::{DataPack, GemKind, Names, is_hideout},
     detect::{CalibrationEntry, CaptureContext, Image},
     game::Game,
-    gem_links::{LinkGroup, LinksError, links_for},
+    gem_links::{LinkGroup, LinkTarget, LinksError, links_for},
     geometry::{PhysicalPoint, PhysicalRect},
     ids::{AreaId, GemId},
     input::{Action, ActionKey, ActionPhase, OmniProfile, elapsed_ticks},
@@ -72,7 +72,7 @@ struct OmniJoin {
 enum Decision<C> {
     Wait,
     WaitForGemHold,
-    Gem(Option<GemId>),
+    Gem(LinkTarget),
     GemCut(GemKind),
     ItemMenu(ItemMenu),
     None,
@@ -100,9 +100,11 @@ fn decide_by<'p, C>(
                         Hold::Down => return Decision::WaitForGemHold,
                         Hold::Long => {
                             return match gem {
-                                GemItem::Cut(Some(gem)) => Decision::Gem(Some(gem.clone())),
+                                GemItem::Cut(Some(gem)) => {
+                                    Decision::Gem(LinkTarget::Cut(gem.clone()))
+                                }
                                 GemItem::Cut(None) => Decision::None,
-                                GemItem::Uncut(_) => Decision::Gem(None),
+                                GemItem::Uncut(kind) => Decision::Gem(LinkTarget::Uncut(*kind)),
                             };
                         }
                         Hold::Short if let GemItem::Uncut(kind) = gem => {
@@ -172,20 +174,19 @@ fn hold_after(pressed_at: u32, now: u32, released: bool, long_ms: u32) -> Hold {
 pub(crate) fn gem_link_groups(
     pob: Option<&Pob>,
     selection: &[bool],
-    gem: Option<&GemId>,
-    name: &str,
+    target: &LinkTarget,
+    pack: &DataPack,
 ) -> Result<Vec<LinkGroup>, UiNotice> {
     let notice = |text: &str| UiNotice::new("gem-links", text, NoticeLevel::Info);
     let pob = pob.ok_or_else(|| notice("PoB가 없습니다"))?;
-    match links_for(pob, selection, gem) {
-        Ok(groups) if groups.is_empty() => Err(if gem.is_some() {
-            UiNotice::new(
+    match links_for(pob, selection, target, pack) {
+        Ok(groups) if groups.is_empty() => Err(match target {
+            LinkTarget::Cut(gem) => UiNotice::new(
                 "gem-links",
-                format!("PoB 링크에 없는 젬입니다: {name}"),
+                format!("PoB 링크에 없는 젬입니다: {}", pack.names.gems[gem].ko),
                 NoticeLevel::Info,
-            )
-        } else {
-            notice("선택한 스킬 세트에 젬 링크가 없습니다")
+            ),
+            LinkTarget::Uncut(_) => notice("선택한 스킬 세트에 이 종류의 젬 링크가 없습니다"),
         }),
         Ok(groups) => Ok(groups),
         Err(LinksError::SelectionMismatch { .. }) => {
@@ -283,7 +284,7 @@ pub enum MenuEffect {
     Purchase,
     Tree,
     GemLinks {
-        gem: Option<GemId>,
+        target: LinkTarget,
         cursor: Option<PhysicalPoint>,
     },
     GemCut {
@@ -692,8 +693,8 @@ impl MenuState {
         let mut press = self.omni.take().expect("판정한 omni 요청");
         self.capture.clear();
         match decision {
-            Decision::Gem(gem) => MenuEffect::GemLinks {
-                gem,
+            Decision::Gem(target) => MenuEffect::GemLinks {
+                target,
                 cursor: press.cursor,
             },
             Decision::GemCut(kind) => MenuEffect::GemCut {
@@ -1631,7 +1632,7 @@ mod join_tests {
         let request = join(OmniProfile::ShortLong, Some(GEM), tree(), Hold::Long);
         assert!(matches!(
             decide_by(Game::Poe2, &request, item, Fallback::Search, |_| ()),
-            Decision::Gem(Some(gem)) if gem.as_str() == FIREBALL
+            Decision::Gem(LinkTarget::Cut(gem)) if gem.as_str() == FIREBALL
         ));
     }
 
@@ -1661,7 +1662,7 @@ mod join_tests {
         request.hold = hold_after(100, 300, true, 200);
         assert!(matches!(
             decide_by(Game::Poe2, &request, parse, Fallback::Search, |_| ()),
-            Decision::Gem(None)
+            Decision::Gem(LinkTarget::Uncut(GemKind::Spirit))
         ));
     }
 
@@ -1740,9 +1741,10 @@ mod join_tests {
     #[test]
     fn gem_long_press_still_gem_links() {
         let mut request = join(OmniProfile::ShortLong, Some(GEM), tree(), Hold::Long);
-        assert!(
-            matches!(decide_for_test(&request, item, Fallback::Search), Decision::Gem(Some(gem)) if gem.as_str() == FIREBALL)
-        );
+        assert!(matches!(
+            decide_for_test(&request, item, Fallback::Search),
+            Decision::Gem(LinkTarget::Cut(gem)) if gem.as_str() == FIREBALL
+        ));
         request.capture = None;
         assert!(matches!(
             decide_for_test(&request, item, Fallback::Search),
@@ -1768,7 +1770,7 @@ mod join_tests {
     #[test]
     fn gem_not_in_pob_is_notice_not_fallthrough() {
         let request = join(OmniProfile::ShortLong, Some(GEM), tree(), Hold::Long);
-        let Decision::Gem(Some(gem)) = decide_for_test(&request, item, Fallback::Search) else {
+        let Decision::Gem(target) = decide_for_test(&request, item, Fallback::Search) else {
             panic!("길게 누른 젬이 다른 동작으로 넘어감");
         };
         let pob = Pob {
@@ -1787,7 +1789,7 @@ mod join_tests {
             warnings: Vec::new(),
         };
         assert_eq!(
-            gem_link_groups(Some(&pob), &[true], Some(&gem), "화염구")
+            gem_link_groups(Some(&pob), &[true], &target, &PACK)
                 .unwrap_err()
                 .text,
             "PoB 링크에 없는 젬입니다: 화염구"

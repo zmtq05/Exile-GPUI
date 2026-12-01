@@ -1,340 +1,363 @@
 [meta]
-format_version = 2
+format_version = 3
 act = 7
 datapack_min = "3.29"
 
 [[section]]
 id = "a7"
 
-  [[section.step]]
-  id = "a7.2_6_town.97d5dd"
-  target_area = "2_6_town" # 라이온아이 초소 / Lioneye's Watch
-  text = "{@waypoint}Waypoint ➞ {area}"
-  refs = { area = "area:2_7_town" }
+  [[section.page]]
+  area = "2_6_town" # 라이온아이 초소 / Lioneye's Watch
 
-  [[section.step]]
-  id = "a7.2_7_town.6d9c9d"
-  target_area = "2_7_town" # 다리 야영지 / The Bridge Encampment
-  text = "{@area_move}➞ {area}"
-  refs = { area = "area:2_7_1" }
+    [[section.page.step]]
+    id = "a7.2_6_town.97d5dd"
+    text = "{@waypoint}Waypoint ➞ {area}"
+    refs = { area = "area:2_7_town" }
 
-  [[section.step]]
-  id = "a7.2_7_1.1c529d"
-  target_area = "2_7_1" # 부서진 다리 / The Broken Bridge
-  when = { league_start = true }
-  text = "Find and take {@quest_item}Silver Locket"
-  sub = ["Follow the road, look for the broken {@waypoint}Waypoint"]
+  [[section.page]]
+  area = "2_7_town" # 다리 야영지 / The Bridge Encampment
 
-  [[section.step]]
-  id = "a7.2_7_1.4ac34d"
-  target_area = "2_7_1" # 부서진 다리 / The Broken Bridge
-  text = "{@area_move}➞ {area}"
-  refs = { area = "area:2_7_2" }
-  sub = ["Follow the road"]
+    [[section.page.step]]
+    id = "a7.2_7_town.6d9c9d"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:2_7_1" }
 
-  [[section.step]]
-  id = "a7.2_7_2.b3ea2a"
-  target_area = "2_7_2" # 갈림길 / The Crossroads
-  text = "Get {@waypoint}Waypoint"
+  [[section.page]]
+  area = "2_7_1" # 부서진 다리 / The Broken Bridge
 
-  [[section.step]]
-  id = "a7.2_7_2.28b9cb"
-  target_area = "2_7_2" # 갈림길 / The Crossroads
-  text = "{@area_move}➞ {area}"
-  refs = { area = "area:2_7_3" }
-  sub = ["Go ↘"]
+    [[section.page.step]]
+    id = "a7.2_7_1.1c529d"
+    when = { league_start = true }
+    text = "Find and take {@quest_item}Silver Locket"
+    sub = ["Follow the road, look for the broken {@waypoint}Waypoint"]
 
-  [[section.step]]
-  id = "a7.2_7_3.6ebbc1"
-  target_area = "2_7_3" # 몰락한 성소 유적 / The Fellshrine Ruins
-  text = "{@area_move}➞ {area}"
-  refs = { area = "area:2_7_4" }
-  sub = ["Follow the road"]
+    [[section.page.step]]
+    id = "a7.2_7_1.4ac34d"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:2_7_2" }
+    sub = ["Follow the road"]
 
-  [[section.step]]
-  id = "a7.2_7_4.38426f"
-  target_area = "2_7_4" # 지하실 / The Crypt
-  when = { league_start = true }
-  text = "Complete {@trial}Trial of Ascendancy"
+  [[section.page]]
+  area = "2_7_2" # 갈림길 / The Crossroads
 
-  [[section.step]]
-  id = "a7.2_7_4.33225c"
-  target_area = "2_7_4" # 지하실 / The Crypt
-  when = { league_start = true }
-  text = "Get {@crafting}Crafting: Damage over Time - Rank 1"
+    [[section.page.step]]
+    id = "a7.2_7_2.b3ea2a"
+    text = "Get {@waypoint}Waypoint"
 
-  [[section.step]]
-  id = "a7.2_7_4.ae7ec9"
-  target_area = "2_7_4" # 지하실 / The Crypt
-  text = "Find Sarcophagus to next floor"
+    [[section.page.step]]
+    id = "a7.2_7_2.28b9cb"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:2_7_3" }
+    sub = ["Go ↘"]
 
-  [[section.step]]
-  id = "a7.2_7_4.e5da8d"
-  target_area = "2_7_4" # 지하실 / The Crypt
-  text = "Find and take {@quest_item}Maligaro's Map"
+  [[section.page]]
+  area = "2_7_3" # 몰락한 성소 유적 / The Fellshrine Ruins
 
-  [[section.step]]
-  id = "a7.2_7_4.eff5dc"
-  target_area = "2_7_4" # 지하실 / The Crypt
-  text = "{@logout}Logout ➞ {area}"
-  refs = { area = "area:2_7_town" }
+    [[section.page.step]]
+    id = "a7.2_7_3.6ebbc1"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:2_7_4" }
+    sub = ["Follow the road"]
 
-  [[section.step]]
-  id = "a7.2_7_town.81a582"
-  target_area = "2_7_town" # 다리 야영지 / The Bridge Encampment
-  text = "{@waypoint}Waypoint ➞ {area}"
-  refs = { area = "area:2_7_2" }
+  [[section.page]]
+  area = "2_7_4" # 지하실 / The Crypt
 
-  [[section.step]]
-  id = "a7.2_7_2.7a58d2"
-  target_area = "2_7_2" # 갈림길 / The Crossroads
-  text = "{@area_move}➞ {area}"
-  refs = { area = "area:2_7_5_1" }
-  sub = ["Go ↖"]
+    [[section.page.step]]
+    id = "a7.2_7_4.38426f"
+    when = { league_start = true }
+    text = "Complete {@trial}Trial of Ascendancy"
 
-  [[section.step]]
-  id = "a7.2_7_5_1.84b5c6"
-  target_area = "2_7_5_1" # 죄악의 방 1층 / The Chamber of Sins Level 1
-  text = "Get {@crafting}Crafting: Lightning Damage - Rank 2"
+    [[section.page.step]]
+    id = "a7.2_7_4.33225c"
+    when = { league_start = true }
+    text = "Get {@crafting}Crafting: Damage over Time - Rank 1"
 
-  [[section.step]]
-  id = "a7.2_7_5_1.b3ea2a"
-  target_area = "2_7_5_1" # 죄악의 방 1층 / The Chamber of Sins Level 1
-  text = "Get {@waypoint}Waypoint"
+    [[section.page.step]]
+    id = "a7.2_7_4.ae7ec9"
+    text = "Find Sarcophagus to next floor"
 
-  [[section.step]]
-  id = "a7.2_7_5_1.4bd5fb"
-  target_area = "2_7_5_1" # 죄악의 방 1층 / The Chamber of Sins Level 1
-  text = "Activate {@quest_item}Map Device with {@quest_item}Maligaro's Map"
+    [[section.page.step]]
+    id = "a7.2_7_4.e5da8d"
+    text = "Find and take {@quest_item}Maligaro's Map"
 
-  [[section.step]]
-  id = "a7.2_7_5_1.b56eb5"
-  target_area = "2_7_5_1" # 죄악의 방 1층 / The Chamber of Sins Level 1
-  text = "{@area_move}➞ {area}"
-  refs = { area = "area:2_7_5_map" }
+    [[section.page.step]]
+    id = "a7.2_7_4.eff5dc"
+    text = "{@logout}Logout ➞ {area}"
+    refs = { area = "area:2_7_town" }
 
-  [[section.step]]
-  id = "a7.2_7_5_map.e541ac"
-  target_area = "2_7_5_map" # 말리가로의 지성소 / Maligaro's Sanctum
-  text = "➞ Maligaro's Workshop, kill {@kill}{monster}, take {@quest_item}Black Venom"
-  refs = { monster = "monster:Metadata/Monsters/Maligaro/Maligaro2" }
-  sub = ["Follow edges of the zone and cross bridges in the corners", "Typically bridges spawn in the opposite diagonal corners"]
+  [[section.page]]
+  area = "2_7_town" # 다리 야영지 / The Bridge Encampment
 
-  [[section.step]]
-  id = "a7.2_7_5_map.eff5dc"
-  target_area = "2_7_5_map" # 말리가로의 지성소 / Maligaro's Sanctum
-  text = "{@logout}Logout ➞ {area}"
-  refs = { area = "area:2_7_town" }
+    [[section.page.step]]
+    id = "a7.2_7_town.81a582"
+    text = "{@waypoint}Waypoint ➞ {area}"
+    refs = { area = "area:2_7_2" }
 
-  [[section.step]]
-  id = "a7.2_7_town.0a6f0d"
-  target_area = "2_7_town" # 다리 야영지 / The Bridge Encampment
-  text = "Hand in {@quest}{quest}"
-  refs = { quest = "quest:a7q2" }
-  quest = "a7q2"
+  [[section.page]]
+  area = "2_7_2" # 갈림길 / The Crossroads
 
-  [[section.step]]
-  id = "a7.2_7_town.a2ac3f"
-  target_area = "2_7_town" # 다리 야영지 / The Bridge Encampment
-  when = { league_start = true }
-  text = "Hand in {@quest}{quest}"
-  refs = { quest = "quest:a7q5" }
-  quest = "a7q5"
+    [[section.page.step]]
+    id = "a7.2_7_2.7a58d2"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:2_7_5_1" }
+    sub = ["Go ↖"]
 
-  [[section.step]]
-  id = "a7.2_7_town.6f4282"
-  target_area = "2_7_town" # 다리 야영지 / The Bridge Encampment
-  text = "{@waypoint}Waypoint ➞ {area}"
-  refs = { area = "area:2_7_5_1" }
+  [[section.page]]
+  area = "2_7_5_1" # 죄악의 방 1층 / The Chamber of Sins Level 1
 
-  [[section.step]]
-  id = "a7.2_7_5_1.d0996d"
-  target_area = "2_7_5_1" # 죄악의 방 1층 / The Chamber of Sins Level 1
-  text = "Hand in {@quest}{quest}, take {@quest_item}Obsidian Key"
-  refs = { quest = "quest:a7q3" }
-  quest = "a7q3"
+    [[section.page.step]]
+    id = "a7.2_7_5_1.84b5c6"
+    text = "Get {@crafting}Crafting: Lightning Damage - Rank 2"
 
-  [[section.step]]
-  id = "a7.2_7_5_1.3d5426"
-  target_area = "2_7_5_1" # 죄악의 방 1층 / The Chamber of Sins Level 1
-  text = "{@area_move}➞ {area}"
-  refs = { area = "area:2_7_5_2" }
-  sub = ["Go in same direction as {@waypoint}Waypoint"]
+    [[section.page.step]]
+    id = "a7.2_7_5_1.b3ea2a"
+    text = "Get {@waypoint}Waypoint"
 
-  [[section.step]]
-  id = "a7.2_7_5_2.5200d6"
-  target_area = "2_7_5_2" # 죄악의 방 2층 / The Chamber of Sins Level 2
-  when = { league_start = true }
-  text = "Complete {@trial}Trial of Ascendancy"
-  sub = ["Find the switch hidden behind Trial of Ascendancy Plaque to access Hidden Gem: Quality"]
+    [[section.page.step]]
+    id = "a7.2_7_5_1.4bd5fb"
+    text = "Activate {@quest_item}Map Device with {@quest_item}Maligaro's Map"
 
-  [[section.step]]
-  id = "a7.2_7_5_2.78c75a"
-  target_area = "2_7_5_2" # 죄악의 방 2층 / The Chamber of Sins Level 2
-  when = { league_start = true }
-  text = "Get {@crafting}Crafting: Mana Regen - Rank 1"
+    [[section.page.step]]
+    id = "a7.2_7_5_1.b56eb5"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:2_7_5_map" }
 
-  [[section.step]]
-  id = "a7.2_7_5_2.dae897"
-  target_area = "2_7_5_2" # 죄악의 방 2층 / The Chamber of Sins Level 2
-  text = "Open Secret Passage ➞ {area}"
-  refs = { area = "area:2_7_6" }
+  [[section.page]]
+  area = "2_7_5_map" # 말리가로의 지성소 / Maligaro's Sanctum
 
-  [[section.step]]
-  id = "a7.2_7_6.f10fa2"
-  target_area = "2_7_6" # 굴 / The Den
-  text = "{@area_move}➞ {area}"
-  refs = { area = "area:2_7_7" }
+    [[section.page.step]]
+    id = "a7.2_7_5_map.e541ac"
+    text = "➞ Maligaro's Workshop, kill {@kill}{monster}, take {@quest_item}Black Venom"
+    refs = { monster = "monster:Metadata/Monsters/Maligaro/Maligaro2" }
+    sub = ["Follow edges of the zone and cross bridges in the corners", "Typically bridges spawn in the opposite diagonal corners"]
 
-  [[section.step]]
-  id = "a7.2_7_7.6e47e9"
-  target_area = "2_7_7" # 잿빛 들판 / The Ashen Fields
-  text = "➞ The Forest Encampment, kill {@kill}{monster}"
-  refs = { monster = "monster:Metadata/Monsters/Ralakesh/Greust/Greust" }
-  sub = ["Go ↙"]
+    [[section.page.step]]
+    id = "a7.2_7_5_map.eff5dc"
+    text = "{@logout}Logout ➞ {area}"
+    refs = { area = "area:2_7_town" }
 
-  [[section.step]]
-  id = "a7.2_7_7.19c70d"
-  target_area = "2_7_7" # 잿빛 들판 / The Ashen Fields
-  text = "{@area_move}➞ {area}"
-  refs = { area = "area:2_7_8" }
+  [[section.page]]
+  area = "2_7_town" # 다리 야영지 / The Bridge Encampment
 
-  [[section.step]]
-  id = "a7.2_7_8.b3ea2a"
-  target_area = "2_7_8" # 북쪽 숲 / The Northern Forest
-  text = "Get {@waypoint}Waypoint"
+    [[section.page.step]]
+    id = "a7.2_7_town.0a6f0d"
+    text = "Hand in {@quest}{quest}"
+    refs = { quest = "quest:a7q2" }
+    quest = "a7q2"
 
-  [[section.step]]
-  id = "a7.2_7_8.54f7da"
-  target_area = "2_7_8" # 북쪽 숲 / The Northern Forest
-  text = "{@area_move}➞ {area}"
-  refs = { area = "area:2_7_10" }
+    [[section.page.step]]
+    id = "a7.2_7_town.a2ac3f"
+    when = { league_start = true }
+    text = "Hand in {@quest}{quest}"
+    refs = { quest = "quest:a7q5" }
+    quest = "a7q5"
 
-  [[section.step]]
-  id = "a7.2_7_10.6d5567"
-  target_area = "2_7_10" # 둑길 / The Causeway
-  text = "Get {@crafting}Crafting: Cold Damage - Rank 2"
+    [[section.page.step]]
+    id = "a7.2_7_town.6f4282"
+    text = "{@waypoint}Waypoint ➞ {area}"
+    refs = { area = "area:2_7_5_1" }
 
-  [[section.step]]
-  id = "a7.2_7_10.bd614d"
-  target_area = "2_7_10" # 둑길 / The Causeway
-  text = "Find and take {@quest_item}Kishara's Star"
+  [[section.page]]
+  area = "2_7_5_1" # 죄악의 방 1층 / The Chamber of Sins Level 1
 
-  [[section.step]]
-  id = "a7.2_7_10.a69e84"
-  target_area = "2_7_10" # 둑길 / The Causeway
-  text = "{@area_move}➞ {area}"
-  refs = { area = "area:2_7_11" }
+    [[section.page.step]]
+    id = "a7.2_7_5_1.d0996d"
+    text = "Hand in {@quest}{quest}, take {@quest_item}Obsidian Key"
+    refs = { quest = "quest:a7q3" }
+    quest = "a7q3"
 
-  [[section.step]]
-  id = "a7.2_7_11.1230ca"
-  target_area = "2_7_11" # 바알 도시 / The Vaal City
-  text = "Find {@waypoint}Waypoint"
+    [[section.page.step]]
+    id = "a7.2_7_5_1.3d5426"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:2_7_5_2" }
+    sub = ["Go in same direction as {@waypoint}Waypoint"]
 
-  [[section.step]]
-  id = "a7.2_7_11.0b16c9"
-  target_area = "2_7_11" # 바알 도시 / The Vaal City
-  text = "{@waypoint}Waypoint ➞ {area}"
-  refs = { area = "area:2_7_8" }
+  [[section.page]]
+  area = "2_7_5_2" # 죄악의 방 2층 / The Chamber of Sins Level 2
 
-  [[section.step]]
-  id = "a7.2_7_8.56e448"
-  target_area = "2_7_8" # 북쪽 숲 / The Northern Forest
-  text = "{@area_move}➞ {area}"
-  refs = { area = "area:2_7_9" }
+    [[section.page.step]]
+    id = "a7.2_7_5_2.5200d6"
+    when = { league_start = true }
+    text = "Complete {@trial}Trial of Ascendancy"
+    sub = ["Find the switch hidden behind Trial of Ascendancy Plaque to access Hidden Gem: Quality"]
 
-  [[section.step]]
-  id = "a7.2_7_9.2076fc"
-  target_area = "2_7_9" # 공포의 잡목림 / The Dread Thicket
-  text = "Find and take 7x{@quest_item}Firefly"
+    [[section.page.step]]
+    id = "a7.2_7_5_2.78c75a"
+    when = { league_start = true }
+    text = "Get {@crafting}Crafting: Mana Regen - Rank 1"
 
-  [[section.step]]
-  id = "a7.2_7_9.59fda4"
-  target_area = "2_7_9" # 공포의 잡목림 / The Dread Thicket
-  text = "Get {@crafting}Crafting: Fire Damage - Rank 2"
+    [[section.page.step]]
+    id = "a7.2_7_5_2.dae897"
+    text = "Open Secret Passage ➞ {area}"
+    refs = { area = "area:2_7_6" }
 
-  [[section.step]]
-  id = "a7.2_7_9.a123fb"
-  target_area = "2_7_9" # 공포의 잡목림 / The Dread Thicket
-  text = "➞ Den of Despair, kill {@kill}{monster}"
-  refs = { monster = "monster:Metadata/Monsters/DespairBear/DespairBear" }
+  [[section.page]]
+  area = "2_7_6" # 굴 / The Den
 
-  [[section.step]]
-  id = "a7.2_7_9.712642"
-  target_area = "2_7_9" # 공포의 잡목림 / The Dread Thicket
-  text = "{@portal}Portal ➞ {area}"
-  refs = { area = "area:2_7_town" }
+    [[section.page.step]]
+    id = "a7.2_7_6.f10fa2"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:2_7_7" }
 
-  [[section.step]]
-  id = "a7.2_7_town.1d33f8"
-  target_area = "2_7_town" # 다리 야영지 / The Bridge Encampment
-  text = "Hand in {@quest}{quest}"
-  refs = { quest = "quest:a7q1" }
-  quest = "a7q1"
+  [[section.page]]
+  area = "2_7_7" # 잿빛 들판 / The Ashen Fields
 
-  [[section.step]]
-  id = "a7.2_7_town.95e2cd"
-  target_area = "2_7_town" # 다리 야영지 / The Bridge Encampment
-  text = "Hand in {@quest}{quest}"
-  refs = { quest = "quest:a7q9" }
-  quest = "a7q9"
+    [[section.page.step]]
+    id = "a7.2_7_7.6e47e9"
+    text = "➞ The Forest Encampment, kill {@kill}{monster}"
+    refs = { monster = "monster:Metadata/Monsters/Ralakesh/Greust/Greust" }
+    sub = ["Go ↙"]
 
-  [[section.step]]
-  id = "a7.2_7_town.1afaf1"
-  target_area = "2_7_town" # 다리 야영지 / The Bridge Encampment
-  text = "Hand in {@quest}{quest}"
-  refs = { quest = "quest:a7q6" }
-  quest = "a7q6"
+    [[section.page.step]]
+    id = "a7.2_7_7.19c70d"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:2_7_8" }
 
-  [[section.step]]
-  id = "a7.2_7_town.f792c9"
-  target_area = "2_7_town" # 다리 야영지 / The Bridge Encampment
-  text = "{@waypoint}Waypoint ➞ {area}"
-  refs = { area = "area:Labyrinth_Airlock" }
+  [[section.page]]
+  area = "2_7_8" # 북쪽 숲 / The Northern Forest
 
-  [[section.step]]
-  id = "a7.Labyrinth_Airlock.d75e22"
-  target_area = "Labyrinth_Airlock" # 지망자의 광장 / Aspirants' Plaza
-  text = "{@trial}Ascend (cruel)"
+    [[section.page.step]]
+    id = "a7.2_7_8.b3ea2a"
+    text = "Get {@waypoint}Waypoint"
 
-  [[section.step]]
-  id = "a7.2_7_town.be5fa9"
-  target_area = "2_7_town" # 다리 야영지 / The Bridge Encampment
-  text = "Get {@crafting}Crafting: Double Resistances - Rank 2"
+    [[section.page.step]]
+    id = "a7.2_7_8.54f7da"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:2_7_10" }
 
-  [[section.step]]
-  id = "a7.2_7_town.42a109"
-  target_area = "2_7_town" # 다리 야영지 / The Bridge Encampment
-  text = "{@waypoint}Waypoint ➞ {area}"
-  refs = { area = "area:2_7_11" }
+  [[section.page]]
+  area = "2_7_10" # 둑길 / The Causeway
 
-  [[section.step]]
-  id = "a7.2_7_11.f102bd"
-  target_area = "2_7_11" # 바알 도시 / The Vaal City
-  text = "Hand in {@quest}{quest}"
-  refs = { quest = "quest:a7q7" }
-  quest = "a7q7"
+    [[section.page.step]]
+    id = "a7.2_7_10.6d5567"
+    text = "Get {@crafting}Crafting: Cold Damage - Rank 2"
 
-  [[section.step]]
-  id = "a7.2_7_11.fb96ac"
-  target_area = "2_7_11" # 바알 도시 / The Vaal City
-  text = "{@area_move}➞ {area}"
-  refs = { area = "area:2_7_12_1" }
-  sub = ["In the room with a central pit, look ↙ or ↗ for a side area containing a Corrupted Unique"]
+    [[section.page.step]]
+    id = "a7.2_7_10.bd614d"
+    text = "Find and take {@quest_item}Kishara's Star"
 
-  [[section.step]]
-  id = "a7.2_7_12_1.fbcf5b"
-  target_area = "2_7_12_1" # 부패의 사원 1층 / The Temple of Decay Level 1
-  text = "{@area_move}➞ {area}"
-  refs = { area = "area:2_7_12_2" }
+    [[section.page.step]]
+    id = "a7.2_7_10.a69e84"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:2_7_11" }
 
-  [[section.step]]
-  id = "a7.2_7_12_2.b595f9"
-  target_area = "2_7_12_2" # 부패의 사원 2층 / The Temple of Decay Level 2
-  text = "Get {@crafting}Crafting: Chaos Damage - Rank 1"
+  [[section.page]]
+  area = "2_7_11" # 바알 도시 / The Vaal City
 
-  [[section.step]]
-  id = "a7.2_7_12_2.7fa44e"
-  target_area = "2_7_12_2" # 부패의 사원 2층 / The Temple of Decay Level 2
-  text = "➞ Arakaali's Web, kill {@kill}{monster}"
-  refs = { monster = "monster:Metadata/Monsters/VaalSpiderGod/Arakaali" }
+    [[section.page.step]]
+    id = "a7.2_7_11.1230ca"
+    text = "Find {@waypoint}Waypoint"
+
+    [[section.page.step]]
+    id = "a7.2_7_11.0b16c9"
+    text = "{@waypoint}Waypoint ➞ {area}"
+    refs = { area = "area:2_7_8" }
+
+  [[section.page]]
+  area = "2_7_8" # 북쪽 숲 / The Northern Forest
+
+    [[section.page.step]]
+    id = "a7.2_7_8.56e448"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:2_7_9" }
+
+  [[section.page]]
+  area = "2_7_9" # 공포의 잡목림 / The Dread Thicket
+
+    [[section.page.step]]
+    id = "a7.2_7_9.2076fc"
+    text = "Find and take 7x{@quest_item}Firefly"
+
+    [[section.page.step]]
+    id = "a7.2_7_9.59fda4"
+    text = "Get {@crafting}Crafting: Fire Damage - Rank 2"
+
+    [[section.page.step]]
+    id = "a7.2_7_9.a123fb"
+    text = "➞ Den of Despair, kill {@kill}{monster}"
+    refs = { monster = "monster:Metadata/Monsters/DespairBear/DespairBear" }
+
+    [[section.page.step]]
+    id = "a7.2_7_9.712642"
+    text = "{@portal}Portal ➞ {area}"
+    refs = { area = "area:2_7_town" }
+
+  [[section.page]]
+  area = "2_7_town" # 다리 야영지 / The Bridge Encampment
+
+    [[section.page.step]]
+    id = "a7.2_7_town.1d33f8"
+    text = "Hand in {@quest}{quest}"
+    refs = { quest = "quest:a7q1" }
+    quest = "a7q1"
+
+    [[section.page.step]]
+    id = "a7.2_7_town.95e2cd"
+    text = "Hand in {@quest}{quest}"
+    refs = { quest = "quest:a7q9" }
+    quest = "a7q9"
+
+    [[section.page.step]]
+    id = "a7.2_7_town.1afaf1"
+    text = "Hand in {@quest}{quest}"
+    refs = { quest = "quest:a7q6" }
+    quest = "a7q6"
+
+    [[section.page.step]]
+    id = "a7.2_7_town.f792c9"
+    text = "{@waypoint}Waypoint ➞ {area}"
+    refs = { area = "area:Labyrinth_Airlock" }
+
+  [[section.page]]
+  area = "Labyrinth_Airlock" # 지망자의 광장 / Aspirants' Plaza
+
+    [[section.page.step]]
+    id = "a7.Labyrinth_Airlock.d75e22"
+    text = "{@trial}Ascend (cruel)"
+
+  [[section.page]]
+  area = "2_7_town" # 다리 야영지 / The Bridge Encampment
+
+    [[section.page.step]]
+    id = "a7.2_7_town.be5fa9"
+    text = "Get {@crafting}Crafting: Double Resistances - Rank 2"
+
+    [[section.page.step]]
+    id = "a7.2_7_town.42a109"
+    text = "{@waypoint}Waypoint ➞ {area}"
+    refs = { area = "area:2_7_11" }
+
+  [[section.page]]
+  area = "2_7_11" # 바알 도시 / The Vaal City
+
+    [[section.page.step]]
+    id = "a7.2_7_11.f102bd"
+    text = "Hand in {@quest}{quest}"
+    refs = { quest = "quest:a7q7" }
+    quest = "a7q7"
+
+    [[section.page.step]]
+    id = "a7.2_7_11.fb96ac"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:2_7_12_1" }
+    sub = ["In the room with a central pit, look ↙ or ↗ for a side area containing a Corrupted Unique"]
+
+  [[section.page]]
+  area = "2_7_12_1" # 부패의 사원 1층 / The Temple of Decay Level 1
+
+    [[section.page.step]]
+    id = "a7.2_7_12_1.fbcf5b"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:2_7_12_2" }
+
+  [[section.page]]
+  area = "2_7_12_2" # 부패의 사원 2층 / The Temple of Decay Level 2
+
+    [[section.page.step]]
+    id = "a7.2_7_12_2.b595f9"
+    text = "Get {@crafting}Crafting: Chaos Damage - Rank 1"
+
+    [[section.page.step]]
+    id = "a7.2_7_12_2.7fa44e"
+    text = "➞ Arakaali's Web, kill {@kill}{monster}"
+    refs = { monster = "monster:Metadata/Monsters/VaalSpiderGod/Arakaali" }

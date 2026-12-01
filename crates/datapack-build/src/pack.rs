@@ -205,6 +205,36 @@ fn copy_assets(staging: &Path, output: &Path) -> anyhow::Result<String> {
     Ok(source_patch)
 }
 
+fn copy_hints(repo: &Path, output: &Path, game: Game) -> anyhow::Result<()> {
+    let source = repo.join("tools/datapack/hints").join(game.token());
+    let images = match fs::read_dir(&source) {
+        Ok(images) => images,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(error) => {
+            return Err(error).with_context(|| format!("{} 읽기 실패", source.display()));
+        }
+    };
+    let dest = output.join("hints");
+    fs::create_dir(&dest)?;
+    for entry in images {
+        let entry = entry?;
+        let path = entry.path();
+        if path.extension().is_some_and(|ext| ext == "jpg") {
+            ensure!(
+                entry.file_type()?.is_file(),
+                "일반 파일이 아닌 항목: {}",
+                path.display()
+            );
+            fs::copy(&path, dest.join(entry.file_name()))
+                .with_context(|| format!("그림 힌트 복사 실패: {}", path.display()))?;
+        }
+    }
+    let notice = "NOTICE-Exile-UI-hints.txt";
+    fs::copy(source.join(notice), output.join(notice))
+        .context("그림 힌트 고지 파일을 복사하지 못했습니다")?;
+    Ok(())
+}
+
 fn vendor_file_present(path: &Path) -> anyhow::Result<bool> {
     match fs::symlink_metadata(path) {
         Ok(meta) if meta.is_file() => Ok(true),
@@ -395,6 +425,7 @@ fn build(
     }
     require_gem_colors(&output.join("game/gems.json"))?;
     let assets_patch = copy_assets(&staging, output)?;
+    copy_hints(repo, output, cfg.game)?;
     let (tree_tags, legacy_tags) = if cfg.game == Game::Poe1 {
         copy_tree(&staging, output, cfg, patch_league)?
     } else {

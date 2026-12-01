@@ -28,6 +28,7 @@ use crate::{
         omni_fallback,
         pumps::{
             CopyNoticeInput, DebugRecording, OmniProfileSink, apply_log_event, apply_search_reload,
+            sample_campaign_timer,
         },
         route_omni_press, saved_at,
         settings_door::{NativeSettings, settings_input, settings_open_failed},
@@ -128,9 +129,13 @@ impl Coordinator {
             };
             if let MenuInput::Hook {
                 event: HookEvent::Action { action, .. },
-                ..
+                generation,
             } = &event
             {
+                if action.key == ActionKey::GuideHint {
+                    self.overlays.guide_hint.key(cx, action.phase, *generation);
+                    continue;
+                }
                 let action = *action;
                 let changed = self.model.update(cx, |model, cx| {
                     let before = model.force_redraw.then(|| model.session.max_and_display());
@@ -201,6 +206,9 @@ impl Coordinator {
                         .and_then(|a| a.hook.as_deref())
                         .map(|hook| hook as &dyn OmniProfileSink);
                     let entered_coast = self.model.update(cx, |model, cx| {
+                        if matches!(event, exile_core::log::LogEvent::AreaGenerated { .. }) {
+                            sample_campaign_timer(model, model.debug.game_foreground);
+                        }
                         let entered = apply_log_event(&mut model.session, &event, tick_ms(), hook);
                         cx.notify();
                         entered
@@ -241,6 +249,10 @@ impl Coordinator {
                 }
                 MenuInput::GuideHeight(height) => {
                     self.windows.guide_height = height;
+                    continue;
+                }
+                MenuInput::GuideHintLoaded { request, result } => {
+                    self.overlays.guide_hint.loaded(request, result);
                     continue;
                 }
                 MenuInput::DebugHeight(height) => {
@@ -322,7 +334,16 @@ impl Coordinator {
                                     .is_some_and(|hook| hook.mode() == Mode::Default)
                         })
                     {
-                        match OpenMenuWidget::open(cx, current, generation, self.menu_tx.clone()) {
+                        let campaign_timer = self
+                            .model
+                            .read_with(cx, |m, _| m.session.campaign_timer_enabled());
+                        match OpenMenuWidget::open(
+                            cx,
+                            current,
+                            generation,
+                            campaign_timer,
+                            self.menu_tx.clone(),
+                        ) {
                             Ok(popup) => self.overlays.menu_widget = Some(popup),
                             Err(error) => self.windows.notices.push(UiNotice::new(
                                 "escape-menu",
@@ -396,6 +417,7 @@ impl Coordinator {
                     event: HookEvent::Foreground(false),
                     ..
                 } => {
+                    self.overlays.guide_hint.close(cx);
                     let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());
                     if let Some(popup) = self.overlays.menu_widget.take() {
                         popup.close(cx, hook);
@@ -890,6 +912,28 @@ impl Coordinator {
                 return self.handle_tray_command(cx, TrayCommand::Calibrate);
             }
             WidgetCommand::Quit => return self.handle_tray_command(cx, TrayCommand::Quit),
+            WidgetCommand::ToggleTimer | WidgetCommand::ResetTimer => {
+                let result = self.model.update(cx, |model, cx| {
+                    let result = if matches!(command, WidgetCommand::ToggleTimer) {
+                        sample_campaign_timer(model, model.debug.game_foreground);
+                        let result = model
+                            .session
+                            .toggle_campaign_timer(|| saved_at(SystemTime::now()));
+                        sample_campaign_timer(model, model.debug.game_foreground);
+                        result
+                    } else {
+                        model.session.reset_campaign_timer()
+                    };
+                    if matches!(result, Ok(true)) {
+                        cx.notify();
+                    }
+                    result
+                });
+                if let Err(notice) = result {
+                    self.windows.notices.push(notice);
+                }
+                return false;
+            }
             WidgetCommand::Restart => {
                 match restart::spawn_without_settings() {
                     Ok(()) => self.ready_menu = Some(MenuInput::RestartStarted),
@@ -1361,20 +1405,17 @@ impl Coordinator {
                     &mut self.windows.notices,
                 );
             }
-            MenuEffect::GemLinks { gem, cursor } => {
+            MenuEffect::GemLinks { target, cursor } => {
                 let view = self.model.read_with(cx, |model, _| {
                     let session = &model.session;
                     let pack = session.pack();
-                    let gem_name = gem
-                        .as_ref()
-                        .map_or("미가공 젬", |gem| pack.names.gems[gem].ko.as_str());
                     let groups = omni::gem_link_groups(
                         session.active_pob(),
                         &session.active_state().skill_set_selection,
-                        gem.as_ref(),
-                        gem_name,
+                        &target,
+                        pack,
                     )?;
-                    Ok::<_, UiNotice>(GemLinksView::new(pack, gem.as_ref(), groups))
+                    Ok::<_, UiNotice>(GemLinksView::new(pack, &target, groups))
                 });
                 match view {
                     Ok(view) => {

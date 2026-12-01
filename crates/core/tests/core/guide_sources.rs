@@ -501,16 +501,18 @@ fn user_guide_with_nine_lines_still_loads() {
     let pack = DataPack::load(&fixture("datapack-mini"), Game::Poe1).unwrap();
     let text = r#"
 [meta]
-format_version = 2
+format_version = 3
 act = 1
 datapack_min = "3.29"
 
 [[section]]
 id = "start"
 
-[[section.step]]
+[[section.page]]
+area = "1_1_1"
+
+[[section.page.step]]
 id = "long-page"
-target_area = "1_1_1"
 text = "첫 단계"
 sub = ["a", "b", "c", "d", "e", "f", "g", "h"]
 "#;
@@ -519,7 +521,7 @@ sub = ["a", "b", "c", "d", "e", "f", "g", "h"]
 
     for custom in [false, true] {
         let (guide, diagnostics) = load_guide(&temp.dirs(custom), &pack).unwrap();
-        assert_eq!(guide.files[0].sections[0].steps[0].sub.len(), 8);
+        assert_eq!(guide.files[0].sections[0].pages[0].steps[0].sub.len(), 8);
         assert!(
             diagnostics
                 .iter()

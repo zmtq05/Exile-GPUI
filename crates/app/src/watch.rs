@@ -280,7 +280,7 @@ mod tests {
         let mut session = session();
         for text in ["첫 변경", "마지막 변경"] {
             let guide = Guide::new(vec![parse_file(Path::new("act-1.toml"), &format!(
-                "[meta]\nformat_version=2\nact=1\ndatapack_min=\"3.29\"\n[[section]]\nid=\"test\"\n[[section.step]]\nid=\"a1-001\"\ntext=\"{text}\"\n"
+                "[meta]\nformat_version=3\nact=1\ndatapack_min=\"3.29\"\n[[section]]\nid=\"test\"\n[[section.page]]\narea=\"1_1_1\"\n[[section.page.step]]\nid=\"a1-001\"\ntext=\"{text}\"\n"
             )).unwrap()]);
             let notice = apply_guide_reload(&mut session, Ok((guide, Vec::new())));
             assert_eq!(notice.key, "guide-reload");

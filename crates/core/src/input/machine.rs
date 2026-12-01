@@ -2,6 +2,7 @@
 pub enum ActionKey {
     GuidePrev,
     GuideNext,
+    GuideHint,
     Omni,
     Universal,
     ToggleGuide,
@@ -95,6 +96,22 @@ impl KeyMachine {
                 None
             }
             _ => None,
+        }
+    }
+
+    /// 누르고 있는 동안에만 유효한 동작은 기한으로 열고 뗄 때 닫는다.
+    pub fn on_hold_event(&mut self, ev: RawKey, now: u32) -> Option<Action> {
+        match ev {
+            RawKey::Down => self.on_event(ev, now),
+            RawKey::Up => {
+                let opened = matches!(self.state, State::LongFired);
+                self.reset();
+                if opened {
+                    self.action(ActionPhase::Release)
+                } else {
+                    None
+                }
+            }
         }
     }
 

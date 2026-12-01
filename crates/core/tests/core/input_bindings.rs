@@ -9,6 +9,7 @@ fn fake(h: &Hotkey) -> Result<ResolvedKey, String> {
         KeyName::F(4) => 0x3E,
         KeyName::CapsLock => 0x3A,
         KeyName::Esc => 0x01,
+        KeyName::Tab => 0x0F,
         KeyName::Letter(b'Q') => 0x10,
         KeyName::Letter(b'P') => 0x19,
         _ => return Err("no".into()),
@@ -39,6 +40,62 @@ fn default_table_has_f3_f4() {
 fn modifiers_must_match_exactly() {
     let t = build_tables(&Settings::default(), fake).unwrap();
     assert_eq!(t[0].get(0x3E, Modifiers::CTRL), None);
+}
+
+#[test]
+fn guide_hint_observes_tab_and_conflicts_with_other_shortcuts() {
+    let mut settings = Settings::default();
+    let tables = build_tables(&settings, fake).unwrap();
+    assert_eq!(
+        tables[0].get(0x0F, 0),
+        Some(Binding {
+            action: ActionKey::GuideHint,
+            consume: false,
+            kind: BindingKind::ObserveHold,
+        })
+    );
+    settings.hotkeys.toggle_guide = settings.hotkeys.guide_hint;
+    assert!(matches!(
+        build_tables(&settings, fake),
+        Err(BindingError::Conflict {
+            first: "guide_hint",
+            second: "toggle_guide",
+        })
+    ));
+}
+
+#[test]
+fn omitted_hint_shortcut_preserves_the_existing_tab_binding() {
+    let path = Path::new("settings.toml");
+    let old = "[hotkeys]\ntoggle_guide = 'tab'\n";
+    let (settings, warning) = Settings::parse_with_warning(path, old).unwrap();
+    assert!(warning.is_some());
+    assert_eq!(settings.hotkeys.guide_hint, None);
+    let tables = build_tables(&settings, fake).unwrap();
+    assert_eq!(
+        tables[0].get(0x0F, 0).unwrap().action,
+        ActionKey::ToggleGuide
+    );
+
+    let explicit = format!("{old}guide_hint = 'Tab'\n");
+    let (settings, warning) = Settings::parse_with_warning(path, &explicit).unwrap();
+    assert!(warning.is_none());
+    assert!(matches!(
+        build_tables(&settings, fake),
+        Err(BindingError::Conflict {
+            first: "guide_hint",
+            second: "toggle_guide",
+        })
+    ));
+
+    let disabled = "[hotkeys]\nguide_hint = ''\n";
+    let (settings, warning) = Settings::parse_with_warning(path, disabled).unwrap();
+    assert!(warning.is_none());
+    assert!(
+        build_tables(&settings, fake).unwrap()[0]
+            .get(0x0F, 0)
+            .is_none()
+    );
 }
 
 #[test]

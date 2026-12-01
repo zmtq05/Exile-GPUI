@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use super::conditions::Conditions;
 use super::parse_file;
-use super::schema::{GuideFile, Step};
+use super::schema::{GuideFile, Page, Step};
 use crate::acquire::{AcquireLine, BuildPlan, Source};
 use crate::datapack::AreaEntry;
 use crate::ids::AreaId;
@@ -23,6 +23,15 @@ impl Guide {
     pub fn new(mut files: Vec<GuideFile>) -> Guide {
         files.sort_by_key(|f| f.meta.act);
         Guide { files }
+    }
+
+    pub fn uses_optionals(&self) -> bool {
+        self.files
+            .iter()
+            .flat_map(|file| &file.sections)
+            .flat_map(|section| &section.pages)
+            .flat_map(|page| &page.steps)
+            .any(|step| step.when.optionals.is_some())
     }
 }
 
@@ -90,7 +99,10 @@ pub fn read_guide_files(paths: &[PathBuf]) -> Result<Guide, Vec<Diagnostic>> {
 #[derive(Debug, Clone, Copy)]
 pub struct VisibleStep<'a> {
     pub act: u8,
-    pub section_id: &'a str,
+    pub page: &'a Page,
+    /// 보이는 페이지의 묶음 번호. 사이에 조건으로 숨은 페이지가 있던 같은 지역의 인접 페이지는
+    /// 한 묶음(한 페이지)으로 합쳐진다.
+    block: usize,
     pub step: &'a Step,
     /// 획득 대상이 없는 필수 보상 단계는 남겨 두되 건너뜀으로 표시한다.
     pub skipped: bool,
@@ -125,7 +137,7 @@ impl<'a> VisibleStep<'a> {
     }
 }
 
-/// 파일·구간·단계 순서. 획득 계획이 없으면 `when` 조건만 적용한다.
+/// 파일·구간·페이지·단계 순서. 획득 계획이 없으면 `when` 조건만 적용한다.
 pub fn visible_steps<'a>(
     guide: &'a Guide,
     c: &Conditions,
@@ -135,27 +147,48 @@ pub fn visible_steps<'a>(
     // 같은 quest를 가진 단계가 여러 개면 판매 줄은 가이드 순서상 첫 "보이는" 단계 하나만 받는다
     // (`when`으로 걸러지거나 숨겨진 단계는 제외). 단계 수·페이지·건너뜀 판정은 바뀌지 않는다.
     let mut anchored = BTreeSet::new();
+    let mut block = 0;
     for file in &guide.files {
         for section in &file.sections {
-            for step in section.steps.iter().filter(|s| s.when.matches(c)) {
-                let mut visible = VisibleStep {
-                    act: file.meta.act,
-                    section_id: &section.id,
-                    step,
-                    skipped: false,
-                    quest_anchor: false,
-                    build,
-                };
-                visible.skipped = build.is_some()
-                    && !step.reward_offers.is_empty()
-                    && visible.offer_lines().next().is_none();
-                if !visible.skipped || !step.optional {
-                    visible.quest_anchor = step
-                        .quest
-                        .as_ref()
-                        .is_some_and(|quest| anchored.insert(quest));
-                    out.push(visible);
+            // 구간 안에서 마지막으로 보인 페이지와, 그 뒤 숨은 페이지가 있었는지.
+            let mut last_visible: Option<&Page> = None;
+            let mut hidden_since = false;
+            for page in &section.pages {
+                let start = out.len();
+                for step in page.steps.iter().filter(|s| s.when.matches(c)) {
+                    let mut visible = VisibleStep {
+                        act: file.meta.act,
+                        page,
+                        block,
+                        step,
+                        skipped: false,
+                        quest_anchor: false,
+                        build,
+                    };
+                    visible.skipped = build.is_some()
+                        && !step.reward_offers.is_empty()
+                        && visible.offer_lines().next().is_none();
+                    if !visible.skipped || !step.optional {
+                        visible.quest_anchor = step
+                            .quest
+                            .as_ref()
+                            .is_some_and(|quest| anchored.insert(quest));
+                        out.push(visible);
+                    }
                 }
+                if out.len() == start {
+                    hidden_since = last_visible.is_some();
+                    continue;
+                }
+                if hidden_since && last_visible.is_some_and(|last| last.area == page.area) {
+                    for visible in &mut out[start..] {
+                        visible.block = block - 1;
+                    }
+                } else {
+                    block += 1;
+                }
+                last_visible = Some(page);
+                hidden_since = false;
             }
         }
     }
@@ -169,7 +202,8 @@ pub fn validate_acquire_anchors(guide: &Guide, build: &BuildPlan) -> Vec<String>
             .files
             .iter()
             .flat_map(|file| &file.sections)
-            .flat_map(|section| &section.steps)
+            .flat_map(|section| &section.pages)
+            .flat_map(|page| &page.steps)
     };
     let mut diagnostics = Vec::new();
     for (offer, lines) in &build.lines_by_offer {
@@ -250,11 +284,8 @@ pub fn purchase_marker(
         start
             + anchor.unwrap_or_else(|| {
                 let first_town = act_view.iter().position(|visible| {
-                    visible
-                        .step
-                        .target_area
-                        .as_ref()
-                        .and_then(|area| areas.get(area))
+                    areas
+                        .get(&visible.page.area)
                         .is_some_and(|area| area.is_town)
                 });
                 page(act_view, first_town.unwrap_or(0)).end - 1
@@ -262,18 +293,16 @@ pub fn purchase_marker(
     )
 }
 
-/// `i`가 든 페이지의 범위. 페이지는 `target_area`가 같은 보이는 단계가 이어진 묶음이고,
-/// 화면에 한 번에 보이며 진행과 수동 이동의 단위다. 변환기는 지역을 떠나는 줄(`➞ 다음 지역`)을
-/// 떠나는 지역에 두므로, 한 페이지는 "그 지역에서 할 일 + 다음 지역으로 가기"가 된다.
+/// `i`가 속한 페이지의 보이는 단계 범위. 페이지는 작성된 `[[section.page]]`이고, 사이에 조건으로 숨은
+/// 페이지가 있던 같은 지역의 인접 페이지는 하나로 합쳐 본다. 빈 페이지는 목록에 나타나지 않는다.
 pub fn page(view: &[VisibleStep<'_>], i: usize) -> Range<usize> {
-    let area = &view[i].step.target_area;
-    let start = view[..i]
-        .iter()
-        .rposition(|v| &v.step.target_area != area)
-        .map_or(0, |p| p + 1);
-    let end = view[i..]
-        .iter()
-        .position(|v| &v.step.target_area != area)
-        .map_or(view.len(), |p| i + p);
+    let same = |v: &&VisibleStep<'_>| v.block == view[i].block;
+    let start = i - view[..i].iter().rev().take_while(same).count();
+    let end = i + view[i..].iter().take_while(same).count();
     start..end
+}
+
+/// 현재 페이지에 렌더링되는 단계 순서대로 첫 그림을 찾는다.
+pub fn first_picture_hint<'a>(page: &[VisibleStep<'a>]) -> Option<&'a str> {
+    page.iter().find_map(|visible| visible.step.hint.as_deref())
 }

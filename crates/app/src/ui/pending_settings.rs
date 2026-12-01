@@ -77,6 +77,7 @@ impl PendingSettings {
             }
             (GuidePrev, Hotkey(Some(key))) => pending.hotkeys.guide_prev = key,
             (GuideNext, Hotkey(Some(key))) => pending.hotkeys.guide_next = key,
+            (GuideHint, Hotkey(key)) => pending.hotkeys.guide_hint = key,
             (Omni, Hotkey(Some(key))) => pending.hotkeys.omni = key,
             (GamePassiveTree, Hotkey(Some(key))) => pending.hotkeys.game_passive_tree = key,
             (Universal, Hotkey(key)) => pending.hotkeys.universal = key,

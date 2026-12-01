@@ -6,7 +6,7 @@ use exile_app::{
 };
 use exile_core::{
     datapack::DataPack,
-    guide::{Guide, Icon, Span, SpanKind, guide_files_in, read_guide_files},
+    guide::{Guide, Icon, Page, Span, SpanKind, guide_files_in, read_guide_files},
     ids::{AreaId, StepId},
     input::{Action, ActionKey, ActionPhase},
     log::LogEvent,
@@ -201,7 +201,7 @@ fn displayed_page_groups_area_steps_with_korean_names() {
         ]
     );
     assert_eq!(page.lines[1].sub.len(), 2);
-    assert_eq!(page.target_area.as_deref(), Some("황혼의 해안"));
+    assert_eq!(page.area.as_deref(), Some("황혼의 해안"));
     action(&mut s, ActionKey::GuideNext, ActionPhase::Short);
     assert_eq!(s.displayed().step_id, "a1-003");
     assert_eq!(s.displayed().lines.len(), 3);
@@ -232,7 +232,7 @@ fn relocates_saved_positions_before_use() {
 }
 
 #[test]
-fn off_route_is_debug_only_and_last_area_is_saved() {
+fn detour_area_keeps_the_page_and_last_area_is_saved() {
     let mut s = session(true);
     let area = AreaId("unrelated".into());
     s.apply_log(
@@ -242,9 +242,11 @@ fn off_route_is_debug_only_and_last_area_is_saved() {
         },
         3000,
     );
-    assert_eq!(s.off_route(), Some(&area));
+    assert_eq!(s.max_and_display(), ("a1-001".into(), "a1-001".into()));
+    assert_eq!(s.last_area(), Some(&area));
     assert!(s.take_notices().is_empty());
     assert!(!s.take_slot_saves().is_empty());
+    // 우회 뒤 앞쪽 지역에 들어가면 그 페이지로 따라잡는다.
     s.apply_log(
         &LogEvent::AreaGenerated {
             level: 3,
@@ -252,7 +254,7 @@ fn off_route_is_debug_only_and_last_area_is_saved() {
         },
         3001,
     );
-    assert!(s.off_route().is_none());
+    assert_eq!(s.max_and_display(), ("a1-007".into(), "a1-007".into()));
 }
 
 #[test]
@@ -290,7 +292,7 @@ fn unrelated_actions_are_ignored_and_boundaries_notify() {
 fn reload_replaces_text() {
     let mut s = session(true);
     let (_, mut guide) = fixtures();
-    guide.files[0].sections[0].steps[0].text = "다시 읽은 단계".into();
+    guide.files[0].sections[0].pages[0].steps[0].text = "다시 읽은 단계".into();
     s.reload_guide(guide).unwrap();
     assert_eq!(text(&s.displayed().lines[0].text), "다시 읽은 단계");
     assert!(s.take_slot_saves().is_empty());
@@ -300,7 +302,7 @@ fn reload_replaces_text() {
 fn reload_with_removed_current_step_relocates() {
     let mut s = session(true);
     let (_, mut guide) = fixtures();
-    guide.files[0].sections[0].steps.remove(0);
+    guide.files[0].sections[0].pages[0].steps.remove(0);
     s.reload_guide(guide).unwrap();
     assert_eq!(s.displayed().step_id, "a1-002");
     assert_eq!(s.max_and_display(), ("a1-002".into(), "a1-002".into()));
@@ -314,7 +316,7 @@ fn reload_with_no_visible_steps_keeps_old() {
     let (_, mut guide) = fixtures();
     for file in &mut guide.files {
         for section in &mut file.sections {
-            for step in &mut section.steps {
+            for step in section.pages.iter_mut().flat_map(|page| &mut page.steps) {
                 step.when.league_start = Some(!SlotState::default().conditions.league_start);
             }
         }
@@ -400,14 +402,15 @@ fn acquisition_fixture() -> (Arc<DataPack>, Guide, SlotState) {
     vendor.unresolved.clear();
     guide.files.truncate(1);
     guide.files[0].sections.truncate(1);
-    let template = guide.files[0].sections[0].steps[0].clone();
-    guide.files[0].sections[0].steps = ["start", "reward", "after"]
+    let template = guide.files[0].sections[0].pages[0].steps[0].clone();
+    // 단계마다 지역이 달라 한 페이지에 단계 하나씩이다.
+    guide.files[0].sections[0].pages = ["start", "reward", "after"]
         .into_iter()
+        .zip(["1_1_1", "1_1_town", "1_1_2"])
         .enumerate()
-        .map(|(i, id)| {
+        .map(|(i, (id, area))| {
             let mut step = template.clone();
             step.id = id.into();
-            step.target_area = Some(["1_1_1", "1_1_town", "1_1_2"][i].into());
             step.reward_offers = if i == 1 {
                 vec!["a1q1".into()]
             } else {
@@ -415,7 +418,10 @@ fn acquisition_fixture() -> (Arc<DataPack>, Guide, SlotState) {
             };
             step.optional = i == 1;
             step.sub = vec!["기존 도움말".into()];
-            step
+            Page {
+                area: area.into(),
+                steps: vec![step],
+            }
         })
         .collect();
     let slot = SlotState {
@@ -427,6 +433,13 @@ fn acquisition_fixture() -> (Arc<DataPack>, Guide, SlotState) {
         ..SlotState::default()
     };
     (Arc::new(pack), guide, slot)
+}
+
+/// `reward` 페이지만 남긴다. 픽스처 페이지는 단계 하나씩이다.
+fn keep_only_reward(guide: &mut Guide) {
+    guide.files[0].sections[0]
+        .pages
+        .retain(|page| page.steps[0].id.as_str() == "reward");
 }
 
 fn acquisition_session() -> Session {
@@ -450,9 +463,7 @@ fn reload_accepts_an_exhausted_acquisition_view() {
     let mut s = new_session(pack, guide.clone(), slot, true, &Settings::default()).unwrap();
     assert!(!s.displayed().lines.is_empty());
     s.take_notices();
-    guide.files[0].sections[0]
-        .steps
-        .retain(|step| step.id.as_str() == "reward");
+    keep_only_reward(&mut guide);
 
     s.reload_guide(guide).unwrap();
 
@@ -477,14 +488,15 @@ fn inline_rewards_and_single_purchase_marker_follow_the_anchor() {
     offers.insert("second".into(), second);
     pack_mut.gems.get_mut(&FIREBALL.into()).unwrap().color = GemColor::Int;
     pack_mut.gems.get_mut(&FREEZING.into()).unwrap().color = GemColor::Dex;
-    let steps = &mut guide.files[0].sections[0].steps;
-    steps[1].reward_offers.push("second".into());
-    steps[1].sub = vec!["참고: {boss}".into()];
-    let mut extra = steps[1].clone();
+    let page = &mut guide.files[0].sections[0].pages[1];
+    page.steps[0].reward_offers.push("second".into());
+    page.steps[0].sub = vec!["참고: {boss}".into()];
+    let mut extra = page.steps[0].clone();
     extra.id = "after-anchor".into();
     extra.reward_offers.clear();
     extra.text = "이동".into();
-    steps.insert(2, extra);
+    // 같은 지역 페이지의 두 번째 줄이다.
+    page.steps.push(extra);
     let mut settings = Settings::default();
     settings.hotkeys.omni = Hotkey::parse("`").unwrap();
     let mut s = new_session(pack, guide, slot, true, &settings).unwrap();
@@ -495,7 +507,7 @@ fn inline_rewards_and_single_purchase_marker_follow_the_anchor() {
     let line = &page.lines[0];
     assert!(!line.skipped);
     assert_eq!(line.sub.len(), 1);
-    assert_eq!(line.sub[0][0].kind, SpanKind::Muted);
+    assert_eq!(line.sub[0][0].kind, SpanKind::Plain);
     assert_eq!(line.sub[0][1].kind, SpanKind::Monster);
     assert!(text(&line.text).ends_with(" → 화염구, 동결 파동"));
     assert_eq!(
@@ -557,14 +569,16 @@ fn reward_route(from: &str, last_area: Option<&str>) -> Session {
         offer.choices[0].gem = gem.into();
         offers.insert(offer_id.into(), offer);
     }
-    let steps = &mut guide.files[0].sections[0].steps;
-    steps[2].optional = true;
-    steps[2].reward_offers.push("middle-offer".into());
-    let mut last = steps[2].clone();
+    let pages = &mut guide.files[0].sections[0].pages;
+    pages[2].steps[0].optional = true;
+    pages[2].steps[0].reward_offers.push("middle-offer".into());
+    let mut last = pages[2].steps[0].clone();
     last.id = "last".into();
-    last.target_area = Some("1_1_3".into());
     last.reward_offers = vec!["last-offer".into()];
-    steps.push(last);
+    pages.push(Page {
+        area: "1_1_3".into(),
+        steps: vec![last],
+    });
     let pos = StepPos {
         step: from.into(),
         act: 1,
@@ -684,7 +698,7 @@ fn final_purchase_persists_even_when_it_hides_the_whole_guide() {
         }
         let file = &mut guide.files[0];
         file.meta.act = act;
-        file.sections[0].steps.retain(|s| s.optional);
+        file.sections[0].pages.retain(|page| page.steps[0].optional);
         let mut session = new_session(
             pack.clone(),
             guide.clone(),
@@ -795,10 +809,10 @@ fn last_reward_fixture() -> (Arc<DataPack>, Guide, SlotState) {
         .unwrap()
         .rewards
         .clear();
-    let steps = &mut guide.files[0].sections[0].steps;
-    steps[2].optional = true;
-    steps[2].reward_offers.push("a1q1".into());
-    steps.remove(0);
+    let pages = &mut guide.files[0].sections[0].pages;
+    pages[2].steps[0].optional = true;
+    pages[2].steps[0].reward_offers.push("a1q1".into());
+    pages.remove(0);
     (pack, guide, slot)
 }
 
@@ -881,8 +895,11 @@ fn backward_and_unmatched_navigation_do_not_collect_rewards() {
     assert!(s.active_state().acquired.is_empty());
 
     let mut s = reward_route("last", None);
+    // 이전 지역에 다시 들어가도 표시는 뒤로 가지 않는다.
     s.apply_log(&area("1_1_2"), 3000);
-    assert_eq!(s.max_and_display(), ("last".into(), "after".into()));
+    assert_eq!(s.max_and_display(), ("last".into(), "last".into()));
+    action(&mut s, ActionKey::GuidePrev, ActionPhase::Short);
+    assert_eq!(s.displayed().step_id, "after");
     action(&mut s, ActionKey::GuidePrev, ActionPhase::Short);
     assert_eq!(s.displayed().step_id, "reward");
     action(&mut s, ActionKey::GuidePrev, ActionPhase::Long);
@@ -915,7 +932,7 @@ fn acquired_change_relocates_hidden_current_step() {
 fn choice_change_skips_nonoptional_reward_and_retains_unknown_plan() {
     use exile_core::state::GemChoice;
     let (pack, mut guide, slot) = acquisition_fixture();
-    guide.files[0].sections[0].steps[1].optional = false;
+    guide.files[0].sections[0].pages[1].steps[0].optional = false;
     let mut s = new_session(pack, guide, slot, true, &Settings::default()).unwrap();
     let choices = [FIREBALL, FREEZING, SURGE]
         .into_iter()
@@ -945,15 +962,16 @@ fn reload_recomputes_plan_and_rejects_empty_visible_guide() {
     )
     .unwrap();
     let (_, mut guide, _) = acquisition_fixture();
-    let steps = &mut guide.files[0].sections[0].steps;
-    steps.retain(|step| step.id.as_str() == "reward");
-    steps[0].when.league_start = Some(!s.active_state().conditions.league_start);
+    keep_only_reward(&mut guide);
+    guide.files[0].sections[0].pages[0].steps[0]
+        .when
+        .league_start = Some(!s.active_state().conditions.league_start);
     let before = s.displayed();
     assert!(s.reload_guide(guide).is_err());
     assert_eq!(s.displayed(), before);
     assert!(s.build_plan().unwrap().lines_by_offer.is_empty());
     let (_, mut guide, _) = acquisition_fixture();
-    guide.files[0].sections[0].steps[0].text = "새 본문".into();
+    guide.files[0].sections[0].pages[0].steps[0].text = "새 본문".into();
     s.reload_guide(guide).unwrap();
     assert_eq!(text(&s.displayed().lines[0].text), "새 본문");
     assert!(s.build_plan().unwrap().lines_by_offer.is_empty());
@@ -962,9 +980,7 @@ fn reload_recomputes_plan_and_rejects_empty_visible_guide() {
 #[test]
 fn empty_acquisition_update_keeps_previous_state_and_plan() {
     let (pack, mut guide, slot) = acquisition_fixture();
-    guide.files[0].sections[0]
-        .steps
-        .retain(|step| step.id.as_str() == "reward");
+    keep_only_reward(&mut guide);
     let mut s = new_session(pack, guide, slot, true, &Settings::default()).unwrap();
     let before = s.displayed();
     assert!(
@@ -1096,7 +1112,9 @@ fn missing_and_invalid_tree_selections_do_not_replace_saved_gem_choices() {
 #[test]
 fn session_reports_missing_anchor_using_game_ids_only() {
     let (pack, mut guide, slot) = acquisition_fixture();
-    guide.files[0].sections[0].steps[1].reward_offers.clear();
+    guide.files[0].sections[0].pages[1].steps[0]
+        .reward_offers
+        .clear();
     let mut s = new_session(pack, guide, slot, true, &Settings::default()).unwrap();
     let notices = s.take_notices();
     let notice = notices.iter().find(|n| n.key == "acquire-anchor").unwrap();
@@ -1161,9 +1179,7 @@ fn rejected_individual_acquisition_edits_keep_state_plan_and_import() {
     for edit in 0..3 {
         let (pack, mut guide, mut slot) = acquisition_fixture();
         slot.acquired = vec![FREEZING.into(), SURGE.into()];
-        guide.files[0].sections[0]
-            .steps
-            .retain(|step| step.id.as_str() == "reward");
+        keep_only_reward(&mut guide);
         let mut s = new_session(pack, guide, slot.clone(), true, &Settings::default()).unwrap();
         s.take_notices();
         let before = s.displayed();
@@ -1208,6 +1224,7 @@ fn reset_progress_clears_slot_progress_and_keeps_build_settings() {
         bandit: Bandit::Alira,
         league_start: false,
         library: true,
+        optionals: true,
     };
     slot.tree_selection = vec![true, false];
     slot.tree_stage = 3;
@@ -1241,6 +1258,7 @@ fn reset_progress_clears_slot_progress_and_keeps_build_settings() {
             bandit: Bandit::Alira,
             league_start: false,
             library: true,
+            optionals: true,
         }
     );
     assert_eq!(state.skill_set_selection, vec![true]);

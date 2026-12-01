@@ -1,102 +1,114 @@
 [meta]
-format_version = 2
+format_version = 3
 act = 1
 datapack_min = "3.30"
 
 [[section]]
 id = "twilight-strand-and-town"
 
-[[section.step]]
+[[section.page]]
+area = "1_1_1"
+
+[[section.page.step]]
 id = "a1-001"
-target_area = "1_1_1"
 text = "Kill {@kill}{boss} and head for the exit."
 refs = { boss = "monster:Metadata/Monsters/ZombieBoss/ZombieBossHillockNormal" }
 recommended_level = 1
 
-[[section.step]]
+[[section.page.step]]
 id = "a1-002"
-target_area = "1_1_1"
 text = "Follow the beach to {area}."
 refs = { area = "area:1_1_town" }
 sub = ["Take the broken bridge if it is open.", "Skip the side cave."]
 
-[[section.step]]
+[[section.page]]
+area = "1_1_town"
+
+[[section.page.step]]
 id = "a1-003"
-target_area = "1_1_town"
 text = "Hand in {@quest}{quest} to {@town}{npc}."
 refs = { quest = "quest:a1q1", npc = "npc:Metadata/NPC/Act1/Tarkleigh" }
 quest = "a1q1"
 reward_offers = ["a1q1"]
 
-[[section.step]]
+[[section.page.step]]
 id = "a1-004"
-target_area = "1_1_town"
 text = "Buy a weapon upgrade from the vendor."
 optional = true
 
-[[section.step]]
+[[section.page.step]]
 id = "a1-005"
-target_area = "1_1_town"
 when = { league_start = false }
 text = "Take your starting gear out of the stash."
 
-[[section.step]]
+[[section.page.step]]
 id = "a1-006"
-target_area = "1_1_town"
 text = "Take the {@waypoint}waypoint to {area}."
 refs = { area = "area:1_1_2" }
 
 [[section]]
 id = "coast-to-prison"
 
-[[section.step]]
+[[section.page]]
+area = "1_1_2"
+
+[[section.page.step]]
 id = "a1-007"
-target_area = "1_1_2"
 text = "{@dir_2}Run along the coast to {area}."
 refs = { area = "area:1_1_3" }
 recommended_level = 3
 
-[[section.step]]
+[[section.page]]
+area = "1_1_3"
+
+[[section.page.step]]
 id = "a1-008"
-target_area = "1_1_3"
-passing = true
 text = "{@dir_0}{@dir_7}Pass through the mud flats without stopping."
 
-[[section.step]]
+[[section.page]]
+area = "1_1_4_1"
+
+[[section.page.step]]
 id = "a1-009"
-target_area = "1_1_4_1"
 text = "{@dir_1}Find the way up to the ledge."
 
-[[section.step]]
+[[section.page]]
+area = "1_1_5"
+
+[[section.page.step]]
 id = "a1-010"
-target_area = "1_1_5"
 text = "Use the {@waypoint}waypoint here."
 
-[[section.step]]
+[[section.page]]
+area = "1_1_6"
+
+[[section.page.step]]
 id = "a1-011"
-target_area = "1_1_6"
 text = "Climb up to the prison gate."
 
-[[section.step]]
+[[section.page]]
+area = "1_1_7_1"
+
+[[section.page.step]]
 id = "a1-012"
-target_area = "1_1_7_1"
 text = "Kill {@kill}{boss} and take the {@trial}{@portal}passage up."
 refs = { boss = "monster:Metadata/Monsters/Brute/BossBrute" }
 
-[[section.step]]
+[[section.page.step]]
 id = "a1-013"
-target_area = "1_1_7_1"
 when = { bandit = ["oak"] }
 text = "Skip the optional side room."
 optional = true
 
-[[section.step]]
+[[section.page]]
+area = "1_1_7_2"
+
+[[section.page.step]]
 id = "a1-014"
-target_area = "1_1_7_2"
 text = "Reach the upper prison and {@logout}log out when done."
 recommended_level = 6
 
-[section.step.source]
+[section.page.step.source]
 repo = "https://github.com/HeartofPhos/exile-leveling"
 commit = "b7b2dd0ed62ae25cf55c74085fa64a1f4d7cf4ba"
 file = "common/data/routes/act-1.txt"

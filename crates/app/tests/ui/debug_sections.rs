@@ -74,8 +74,7 @@ impl Fixture {
             area: self.area.as_deref(),
             step: "a1-001",
             max_step: "a1-003",
-            target_area: None,
-            off_route: None,
+            page_area: None,
             last_log_line: None,
             records: &self.records,
             clock: DebugClock {
@@ -261,7 +260,7 @@ fn progress_rows_show_values_or_a_dash_and_the_game_log_time() {
     let mut fixture = Fixture::empty();
     fixture.area = Some("1_2_town".into());
     let mut inputs = fixture.inputs();
-    inputs.target_area = Some("1_2_4");
+    inputs.page_area = Some("1_2_4");
     inputs.last_log_line = Some(LogTime {
         year: 2026,
         month: 10,
@@ -274,8 +273,7 @@ fn progress_rows_show_values_or_a_dash_and_the_game_log_time() {
     let progress = &sections[2].rows;
     assert_eq!(row(progress, "지역").value, "1_2_town");
     assert_eq!(row(progress, "단계").value, "a1-001 / 최대 a1-003");
-    assert_eq!(row(progress, "목표 지역").value, "1_2_4");
-    assert_eq!(row(progress, "경로 밖").value, "—");
+    assert_eq!(row(progress, "페이지 지역").value, "1_2_4");
     assert_eq!(row(progress, "마지막 로그 줄").value, "21:13:40");
 
     let fixture = Fixture::empty();
@@ -614,8 +612,7 @@ fn debug_state_stamps_the_detection_when_it_is_applied() {
         area: None,
         step: "a",
         max_step: "a",
-        target_area: None,
-        off_route: None,
+        page_area: None,
         last_log_line: debug.last_log_line,
         records: &debug.records,
         clock: DebugClock {
@@ -638,7 +635,7 @@ fn debug_state_stamps_the_detection_when_it_is_applied() {
 fn guide(text: &str) -> exile_core::guide::Guide {
     use exile_core::guide::{Guide, parse_file};
     let source = format!(
-        "[meta]\nformat_version=2\nact=1\ndatapack_min=\"3.29\"\n[[section]]\nid=\"test\"\n[[section.step]]\nid=\"s1\"\ntext=\"{text}\"\n"
+        "[meta]\nformat_version=3\nact=1\ndatapack_min=\"3.29\"\n[[section]]\nid=\"test\"\n[[section.page]]\narea=\"1_1_1\"\n[[section.page.step]]\nid=\"s1\"\ntext=\"{text}\"\n"
     );
     Guide::new(vec![parse_file(Path::new("act-1.toml"), &source).unwrap()])
 }

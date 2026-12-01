@@ -1,4 +1,4 @@
-//! 문장 자리표시(`{name}`, `{name:조사}`)와 글 속 아이콘(`{@icon}`, `{@quest_item:이름}`) 읽기.
+//! 문장 자리표시, 글 속 아이콘과 그림 힌트 강조(`{@hint:글}`) 읽기.
 
 use std::collections::BTreeMap;
 
@@ -49,6 +49,7 @@ pub enum Piece {
     },
     /// `{@quest_item:이름}`: 퀘스트 물품 아이콘과 이름.
     QuestItem(String),
+    Hint(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,6 +65,7 @@ pub enum SpanKind {
     Area,
     Quest,
     QuestItem,
+    Hint,
     Npc,
     Monster,
     Buy,
@@ -88,6 +90,8 @@ pub enum TemplateError {
     StrayClose { at: usize },
     #[error("퀘스트 물품 이름이 비었습니다 (위치 {at})")]
     EmptyQuestItem { at: usize },
+    #[error("그림 힌트 강조가 비었습니다 (위치 {at})")]
+    EmptyHint { at: usize },
 }
 
 fn flush(text: &mut String, pieces: &mut Vec<Piece>) {
@@ -129,6 +133,14 @@ pub fn parse_template(s: &str) -> Result<Vec<Piece>, TemplateError> {
                         }
                         flush(&mut text, &mut pieces);
                         pieces.push(Piece::QuestItem(label.to_owned()));
+                        continue;
+                    }
+                    if let Some(label) = name.strip_prefix("hint:") {
+                        if label.trim().is_empty() {
+                            return Err(TemplateError::EmptyHint { at });
+                        }
+                        flush(&mut text, &mut pieces);
+                        pieces.push(Piece::Hint(label.to_owned()));
                         continue;
                     }
                     let icon =
@@ -203,6 +215,10 @@ pub fn render_spans(
                     kind: SpanKind::QuestItem,
                 });
             }
+            Piece::Hint(label) => out.push(Span {
+                text: label.clone(),
+                kind: SpanKind::Hint,
+            }),
             Piece::Slot { name, particle } => {
                 if let Some(reference) = refs.get(name).and_then(|r| TypedRef::parse(r).ok())
                     && let Some(ko) = pack.names.ko(&reference)

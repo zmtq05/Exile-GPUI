@@ -53,6 +53,42 @@ pub fn guide_rect(
     }
 }
 
+/// 가이드의 왼쪽에 맞추고, 화면 안에서 가이드와 겹치지 않는 크기로 줄인다.
+pub(crate) fn guide_hint_rect(
+    screen: PhysicalRect,
+    guide: PhysicalRect,
+    (image_width, image_height): (u32, u32),
+) -> Option<PhysicalRect> {
+    let top = i64::from(screen.y);
+    let bottom = top + i64::from(screen.height);
+    let guide_top = i64::from(guide.y);
+    let guide_bottom = guide_top + i64::from(guide.height);
+    let above = i64::from(guide.center().y) >= top + i64::from(screen.height / 2);
+    let anchor = (if above { guide_top } else { guide_bottom }).clamp(top, bottom);
+    let room = (if above { anchor - top } else { bottom - anchor }) as u64;
+    let width = u64::from(guide.width.min(screen.width))
+        .min(room * u64::from(image_width) / u64::from(image_height)) as u32;
+    if width == 0 {
+        return None;
+    }
+    let height =
+        (u64::from(width) * u64::from(image_height) / u64::from(image_width)).max(1) as u32;
+    let y = if above {
+        anchor - i64::from(height)
+    } else {
+        anchor
+    };
+    Some(clamp_into(
+        PhysicalRect {
+            x: guide.x,
+            y: y as i32,
+            width,
+            height,
+        },
+        screen,
+    ))
+}
+
 /// 젬 링크 창은 커서 오른쪽 아래에 두고, 커서를 얻지 못하면 가운데에 둔다.
 pub fn gem_links_rect(
     client: PhysicalRect,
@@ -497,6 +533,40 @@ fn schedule_flush(cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn picture_hint_fits_next_to_the_guide_on_either_half_of_the_monitor() {
+        let screen = PhysicalRect {
+            x: -800,
+            y: -120,
+            width: 800,
+            height: 600,
+        };
+        let upper = PhysicalRect {
+            x: -700,
+            y: -30,
+            width: 400,
+            height: 80,
+        };
+        assert_eq!(
+            guide_hint_rect(screen, upper, (600, 300)),
+            Some(PhysicalRect {
+                y: 50,
+                height: 200,
+                ..upper
+            })
+        );
+        let lower = PhysicalRect { y: 380, ..upper };
+        assert_eq!(
+            guide_hint_rect(screen, lower, (300, 600)),
+            Some(PhysicalRect {
+                x: lower.x,
+                y: -120,
+                width: 250,
+                height: 500,
+            })
+        );
+    }
 
     #[test]
     fn gem_cut_aligns_with_the_game_gemcutting_edge() {

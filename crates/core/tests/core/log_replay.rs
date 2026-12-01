@@ -6,7 +6,7 @@ use exile_core::guide::{
     Conditions, Guide, all_combinations, guide_files_in, read_guide_files, visible_steps,
 };
 use exile_core::log::LogEvent;
-use exile_core::progress::{Progress, ProgressNotice};
+use exile_core::progress::{Progress, ProgressChange};
 use exile_core::replay::{ReplayFailure, Variant, guide_walk, replay, replay_all};
 
 const VARIANTS: [Variant; 3] = [Variant::Plain, Variant::TownRoundTrip, Variant::Reentry];
@@ -44,7 +44,7 @@ fn progress_fixture_replays_clean() {
 }
 
 #[test]
-fn far_jump_is_off_route_and_max_stays() {
+fn far_jump_changes_nothing_and_max_stays() {
     let (guide, pack) = fixture("progress");
     let view = visible_steps(&guide, &Conditions::default(), None);
     let events = [event("1_1_1"), event("1_1_4_1")];
@@ -60,10 +60,7 @@ fn far_jump_is_off_route_and_max_stays() {
     progress.on_area(&"1_1_1".into(), 10_000, &view, &pack.names.areas, 3);
     let change = progress.on_area(&"1_1_4_1".into(), 20_000, &view, &pack.names.areas, 3);
     assert_eq!(progress.max.step.as_str(), "s1");
-    assert_eq!(
-        change.notice,
-        Some(ProgressNotice::OffRoute("1_1_4_1".into()))
-    );
+    assert_eq!(change, ProgressChange::default());
 }
 
 #[test]
@@ -93,11 +90,11 @@ fn walk_shapes() {
 }
 
 #[test]
-fn walk_town_steps_never_insert_a_trip_to_another_town() {
+fn walk_town_pages_never_insert_a_trip_to_another_town() {
     let (mut guide, pack) = fixture("progress");
-    guide.files[0].sections[0].steps.truncate(1);
+    guide.files[0].sections[0].pages.truncate(1);
     for area in ["1_1_town", "1_2_town"] {
-        guide.files[0].sections[0].steps[0].target_area = Some(area.into());
+        guide.files[0].sections[0].pages[0].area = area.into();
         let view = visible_steps(&guide, &Conditions::default(), None);
         assert_eq!(
             guide_walk(&view, &pack.names.areas, Variant::TownRoundTrip),
@@ -107,10 +104,8 @@ fn walk_town_steps_never_insert_a_trip_to_another_town() {
 }
 
 #[test]
-fn walk_ignores_no_target_and_missing_same_act_town() {
-    let (mut guide, mut pack) = fixture("progress");
-    guide.files[0].sections[0].steps[1].target_area = None;
-    guide.files[0].sections[0].steps[2].target_area = Some("1_1_1".into());
+fn walk_skips_trip_without_same_act_town() {
+    let (guide, mut pack) = fixture("progress");
     pack.names.areas.get_mut(&"1_1_town".into()).unwrap().act = 2;
     let view = visible_steps(&guide, &Conditions::default(), None);
     assert_eq!(
@@ -129,7 +124,6 @@ fn replay_ignores_non_area_events_and_reports_display_step() {
             patch: "3.29.3.4".into(),
         },
         event("1_1_2"),
-        event("1_1_1"),
         LogEvent::LevelUp {
             character: "Anonymous".into(),
             level: 2,
@@ -140,7 +134,7 @@ fn replay_ignores_non_area_events_and_reports_display_step() {
         replay(&events, &view, &pack.names.areas, 3, Variant::Reentry),
         [ReplayFailure {
             variant: Variant::Reentry,
-            step: "s1".into(),
+            step: "s6".into(),
             area: "unknown".into()
         }]
     );
@@ -148,30 +142,45 @@ fn replay_ignores_non_area_events_and_reports_display_step() {
 
 #[test]
 fn replay_all_preserves_conditions_variants_and_failures() {
-    let (guide, pack) = fixture("progress");
-    let failures = replay_all(&guide, &pack, 0);
-    for conditions in all_combinations() {
-        for variant in VARIANTS {
-            assert!(
-                failures.iter().any(|(c, failure)| {
-                    *c == conditions
-                        && failure.variant == variant
-                        && failure.step.as_str() == "s1"
-                        && failure.area.as_str() == "1_1_2"
-                }),
-                "누락: {conditions:?}, {variant:?}"
-            );
+    let (mut guide, pack) = fixture("progress");
+    for uses_optionals in [false, true] {
+        guide.files[0].sections[0].pages[1].steps[1].when.optionals =
+            uses_optionals.then_some(true);
+        let failures = replay_all(&guide, &pack, 0);
+        for conditions in all_combinations() {
+            for variant in VARIANTS {
+                assert_eq!(
+                    failures.iter().any(|(c, failure)| {
+                        *c == conditions
+                            && failure.variant == variant
+                            && failure.step.as_str() == "s1"
+                            && failure.area.as_str() == "1_1_2"
+                    }),
+                    uses_optionals || !conditions.optionals,
+                    "{conditions:?}, {variant:?}"
+                );
+            }
         }
     }
 }
 
 #[test]
-fn town_round_trip_preserves_unfinished_steps_for_all_variants() {
-    let (mut guide, pack) = fixture("progress");
-    guide.files[0].sections[0].steps[8].target_area = Some("1_1_2".into());
+fn town_round_trip_is_a_detour_when_the_town_page_is_not_next() {
+    let (guide, pack) = fixture("progress");
     let view = visible_steps(&guide, &Conditions::default(), None);
     let events = [event("1_1_2"), event("1_1_town"), event("1_1_2")];
-    for variant in VARIANTS {
-        assert!(replay(&events, &view, &pack.names.areas, 3, variant).is_empty());
+    assert!(replay(&events, &view, &pack.names.areas, 3, Variant::TownRoundTrip).is_empty());
+
+    let mut progress = Progress::start(&view);
+    for (i, event) in ["1_1_2", "1_1_town", "1_1_2"].into_iter().enumerate() {
+        progress.on_area(
+            &event.into(),
+            (i as u32 + 1) * 10_000,
+            &view,
+            &pack.names.areas,
+            3,
+        );
     }
+    assert_eq!(progress.max.step.as_str(), "s6");
+    assert_eq!(progress.display.step.as_str(), "s6");
 }

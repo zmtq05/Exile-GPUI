@@ -22,6 +22,7 @@ pub mod replay;
 pub mod search_strings;
 pub mod settings;
 pub mod state;
+pub mod timer;
 pub mod tree;
 mod url_encoding;
 

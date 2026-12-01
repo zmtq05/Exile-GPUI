@@ -10,6 +10,7 @@ pub enum BindingKind {
     ShortLong,
     PressRelease,
     Observe,
+    ObserveHold,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -93,7 +94,7 @@ pub fn build_tables(
     settings: &Settings,
     resolve: impl Fn(&Hotkey) -> Result<ResolvedKey, String>,
 ) -> Result<[Bindings; 3], BindingError> {
-    const COMMON_BINDINGS: usize = 8;
+    const COMMON_BINDINGS: usize = 9;
     const TREE_KEYS: [(&str, u8, u16, ActionKey); 6] = [
         ("tree_q", b'Q', 0x10, ActionKey::TreePrev),
         ("tree_e", b'E', 0x12, ActionKey::TreeNext),
@@ -114,6 +115,12 @@ pub fn build_tables(
             Some(&settings.hotkeys.guide_next),
             ActionKey::GuideNext,
             BindingKind::ShortLong,
+        ),
+        (
+            "guide_hint",
+            settings.hotkeys.guide_hint.as_ref(),
+            ActionKey::GuideHint,
+            BindingKind::ObserveHold,
         ),
         (
             "omni",
@@ -186,7 +193,7 @@ pub fn build_tables(
         }
         *slot = Some(Binding {
             action,
-            consume: kind != BindingKind::Observe,
+            consume: !matches!(kind, BindingKind::Observe | BindingKind::ObserveHold),
             kind,
         });
         placed[placed_len] = Some((index, key.modifiers, setting, mode));

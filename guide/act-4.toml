@@ -1,306 +1,338 @@
 [meta]
-format_version = 2
+format_version = 3
 act = 4
 datapack_min = "3.29"
 
 [[section]]
 id = "a4"
 
-  [[section.step]]
-  id = "a4.1_3_18_2.11d3f4"
-  target_area = "1_3_18_2" # 신의 셉터 상층 / The Upper Sceptre of God
-  text = "{@area_move}➞ {area}"
-  refs = { area = "area:1_4_1" }
+  [[section.page]]
+  area = "1_3_18_2" # 신의 셉터 상층 / The Upper Sceptre of God
 
-  [[section.step]]
-  id = "a4.1_4_1.1f8c82"
-  target_area = "1_4_1" # 수로 / The Aqueduct
-  text = "{@area_move}➞ {area}"
-  refs = { area = "area:1_4_town" }
+    [[section.page.step]]
+    id = "a4.1_3_18_2.11d3f4"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:1_4_1" }
 
-  [[section.step]]
-  id = "a4.1_4_town.758224"
-  target_area = "1_4_town" # 하이게이트 / Highgate
-  text = "{@area_move}➞ {area}"
-  refs = { area = "area:1_4_2" }
+  [[section.page]]
+  area = "1_4_1" # 수로 / The Aqueduct
 
-  [[section.step]]
-  id = "a4.1_4_2.1e8df7"
-  target_area = "1_4_2" # 말라붙은 호수 / The Dried Lake
-  text = "{@kill}{monster}, {@quest_item:데쉬렛의 깃발}"
-  refs = { monster = "monster:Metadata/Monsters/Voll/VollBoss" }
+    [[section.page.step]]
+    id = "a4.1_4_1.1f8c82"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:1_4_town" }
 
-  [[section.step]]
-  id = "a4.1_4_2.3afd33"
-  target_area = "1_4_2" # 말라붙은 호수 / The Dried Lake
-  text = "{@crafting}공속·시전·함성 1"
+  [[section.page]]
+  area = "1_4_town" # 하이게이트 / Highgate
 
-  [[section.step]]
-  id = "a4.1_4_2.96b4c9"
-  target_area = "1_4_2" # 말라붙은 호수 / The Dried Lake
-  text = "{@logout}➞ {area}"
-  refs = { area = "area:1_4_town" }
+    [[section.page.step]]
+    id = "a4.1_4_town.758224"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:1_4_2" }
 
-  [[section.step]]
-  id = "a4.1_4_town.e37adf"
-  target_area = "1_4_town" # 하이게이트 / Highgate
-  text = "{@quest_item:데쉬렛 봉인}"
+  [[section.page]]
+  area = "1_4_2" # 말라붙은 호수 / The Dried Lake
 
-  [[section.step]]
-  id = "a4.1_4_town.9baae3"
-  target_area = "1_4_town" # 하이게이트 / Highgate
-  text = "{@quest}{quest}"
-  refs = { quest = "quest:a4q2" }
-  quest = "a4q2"
-  reward_offers = ["a4q2"]
+    [[section.page.step]]
+    id = "a4.1_4_2.1e8df7"
+    text = "{@kill}{monster}, {@quest_item:데쉬렛의 깃발}"
+    refs = { monster = "monster:Metadata/Monsters/Voll/VollBoss" }
 
-  [[section.step]]
-  id = "a4.1_4_town.aad8f3"
-  target_area = "1_4_town" # 하이게이트 / Highgate
-  text = "{@area_move}➞ {area}"
-  refs = { area = "area:1_4_3_1" }
+    [[section.page.step]]
+    id = "a4.1_4_2.3afd33"
+    text = "{@crafting}공속·시전·함성 1"
 
-  [[section.step]]
-  id = "a4.1_4_3_1.3a5962"
-  target_area = "1_4_3_1" # 광산 1층 / The Mines Level 1
-  text = "{@crafting}홈 색상"
+    [[section.page.step]]
+    id = "a4.1_4_2.96b4c9"
+    text = "{@logout}➞ {area}"
+    refs = { area = "area:1_4_town" }
 
-  [[section.step]]
-  id = "a4.1_4_3_1.196439"
-  target_area = "1_4_3_1" # 광산 1층 / The Mines Level 1
-  text = "{@area_move}➞ {area}"
-  refs = { area = "area:1_4_3_2" }
+  [[section.page]]
+  area = "1_4_town" # 하이게이트 / Highgate
 
-  [[section.step]]
-  id = "a4.1_4_3_2.d6626d"
-  target_area = "1_4_3_2" # 광산 2층 / The Mines Level 2
-  text = "{@quest_item:데쉬렛} 해방"
+    [[section.page.step]]
+    id = "a4.1_4_town.e37adf"
+    text = "{@quest_item:데쉬렛 봉인}"
 
-  [[section.step]]
-  id = "a4.1_4_3_2.f68b03"
-  target_area = "1_4_3_2" # 광산 2층 / The Mines Level 2
-  text = "{@area_move}➞ {area}"
-  refs = { area = "area:1_4_3_3" }
+    [[section.page.step]]
+    id = "a4.1_4_town.9baae3"
+    text = "{@quest}{quest}"
+    refs = { quest = "quest:a4q2" }
+    quest = "a4q2"
+    reward_offers = ["a4q2"]
 
-  [[section.step]]
-  id = "a4.1_4_3_3.4b51cd"
-  target_area = "1_4_3_3" # 수정 광맥 / The Crystal Veins
-  text = "{@crafting}냉기 피해 1"
+    [[section.page.step]]
+    id = "a4.1_4_town.aad8f3"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:1_4_3_1" }
 
-  [[section.step]]
-  id = "a4.1_4_3_3.dd962c"
-  target_area = "1_4_3_3" # 수정 광맥 / The Crystal Veins
-  text = "{@waypoint}➞ {area}"
-  refs = { area = "area:1_4_town" }
+  [[section.page]]
+  area = "1_4_3_1" # 광산 1층 / The Mines Level 1
 
-  [[section.step]]
-  id = "a4.1_4_town.69a324"
-  target_area = "1_4_town" # 하이게이트 / Highgate
-  text = "{@quest}{quest}"
-  refs = { quest = "quest:a4q6" }
-  quest = "a4q6"
+    [[section.page.step]]
+    id = "a4.1_4_3_1.3a5962"
+    text = "{@crafting}홈 색상"
 
-  [[section.step]]
-  id = "a4.1_4_town.2c1fc6"
-  target_area = "1_4_town" # 하이게이트 / Highgate
-  text = "{@waypoint}➞ {area}"
-  refs = { area = "area:1_3_town" }
+    [[section.page.step]]
+    id = "a4.1_4_3_1.196439"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:1_4_3_2" }
 
-  [[section.step]]
-  id = "a4.1_3_town.d673d1"
-  target_area = "1_3_town" # 사안 야영지 / The Sarn Encampment
-  text = "{@area_move}➞ {area}, {@waypoint}활성화"
-  refs = { area = "area:Labyrinth_Airlock" }
+  [[section.page]]
+  area = "1_4_3_2" # 광산 2층 / The Mines Level 2
 
-  [[section.step]]
-  id = "a4.Labyrinth_Airlock.bd80ad"
-  target_area = "Labyrinth_Airlock" # 지망자의 광장 / Aspirants' Plaza
-  text = "{@trial}1차 전직"
+    [[section.page.step]]
+    id = "a4.1_4_3_2.d6626d"
+    text = "{@quest_item:데쉬렛} 해방"
 
-  [[section.step]]
-  id = "a4.1_3_town.e1aae9"
-  target_area = "1_3_town" # 사안 야영지 / The Sarn Encampment
-  text = "{@crafting}모든 저항 1"
+    [[section.page.step]]
+    id = "a4.1_4_3_2.f68b03"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:1_4_3_3" }
 
-  [[section.step]]
-  id = "a4.1_3_town.e5c6da"
-  target_area = "1_3_town" # 사안 야영지 / The Sarn Encampment
-  text = "{@waypoint}➞ {area}"
-  refs = { area = "area:1_4_3_3" }
+  [[section.page]]
+  area = "1_4_3_3" # 수정 광맥 / The Crystal Veins
 
-  [[section.step]]
-  id = "a4.1_4_3_3.dc1556"
-  target_area = "1_4_3_3" # 수정 광맥 / The Crystal Veins
-  text = "{@area_move}➞ {area}"
-  refs = { area = "area:1_4_5_1" }
+    [[section.page.step]]
+    id = "a4.1_4_3_3.4b51cd"
+    text = "{@crafting}냉기 피해 1"
 
-  [[section.step]]
-  id = "a4.1_4_5_1.80f747"
-  target_area = "1_4_5_1" # 다레소의 꿈 / Daresso's Dream
-  text = "{@area_move}➞ {area}"
-  refs = { area = "area:1_4_5_2" }
+    [[section.page.step]]
+    id = "a4.1_4_3_3.dd962c"
+    text = "{@waypoint}➞ {area}"
+    refs = { area = "area:1_4_town" }
 
-  [[section.step]]
-  id = "a4.1_4_5_2.d84df1"
-  target_area = "1_4_5_2" # 대 투기장 / The Grand Arena
-  text = "{@crafting}홈 2~4"
+  [[section.page]]
+  area = "1_4_town" # 하이게이트 / Highgate
 
-  [[section.step]]
-  id = "a4.1_4_5_2.e5c6da"
-  target_area = "1_4_5_2" # 대 투기장 / The Grand Arena
-  text = "{@waypoint}➞ {area}"
-  refs = { area = "area:1_4_3_3" }
+    [[section.page.step]]
+    id = "a4.1_4_town.69a324"
+    text = "{@quest}{quest}"
+    refs = { quest = "quest:a4q6" }
+    quest = "a4q6"
 
-  [[section.step]]
-  id = "a4.1_4_3_3.af40ca"
-  target_area = "1_4_3_3" # 수정 광맥 / The Crystal Veins
-  text = "{@area_move}➞ {area}"
-  refs = { area = "area:1_4_4_1" }
+    [[section.page.step]]
+    id = "a4.1_4_town.2c1fc6"
+    text = "{@waypoint}➞ {area}"
+    refs = { area = "area:1_3_town" }
 
-  [[section.step]]
-  id = "a4.1_4_4_1.a060f2"
-  target_area = "1_4_4_1" # 카옴의 꿈 / Kaom's Dream
-  text = "{@area_move}➞ {area}"
-  refs = { area = "area:1_4_4_3" }
-  sub = ["↗ · 다리 따라"]
+  [[section.page]]
+  area = "1_3_town" # 사안 야영지 / The Sarn Encampment
 
-  [[section.step]]
-  id = "a4.1_4_4_3.2640bd"
-  target_area = "1_4_4_3" # 카옴의 요새 / Kaom's Stronghold
-  text = "{@crafting}연결 2~4"
+    [[section.page.step]]
+    id = "a4.1_3_town.d673d1"
+    text = "{@area_move}➞ {area}, {@waypoint}활성화"
+    refs = { area = "area:Labyrinth_Airlock" }
 
-  [[section.step]]
-  id = "a4.1_4_4_3.6a25c0"
-  target_area = "1_4_4_3" # 카옴의 요새 / Kaom's Stronghold
-  text = "➞ 왕의 칼데라, {@kill}{monster}, {@quest_item:광분의 눈}"
-  refs = { monster = "monster:Metadata/Monsters/Kaom/KaomBoss" }
+  [[section.page]]
+  area = "Labyrinth_Airlock" # 지망자의 광장 / Aspirants' Plaza
 
-  [[section.step]]
-  id = "a4.1_4_4_3.de7323"
-  target_area = "1_4_4_3" # 카옴의 요새 / Kaom's Stronghold
-  text = "{@portal}➞ {area}"
-  refs = { area = "area:1_4_town" }
+    [[section.page.step]]
+    id = "a4.Labyrinth_Airlock.bd80ad"
+    text = "{@trial}1차 전직"
 
-  [[section.step]]
-  id = "a4.1_4_town.3dfa29"
-  target_area = "1_4_town" # 하이게이트 / Highgate
-  text = "{@waypoint}➞ {area}"
-  refs = { area = "area:1_4_5_2" }
+  [[section.page]]
+  area = "1_3_town" # 사안 야영지 / The Sarn Encampment
 
-  [[section.step]]
-  id = "a4.1_4_5_2.aedf1e"
-  target_area = "1_4_5_2" # 대 투기장 / The Grand Arena
-  text = "➞ 칼날의 경기장, {@kill}{monster}, {@quest_item:갈망의 눈}"
-  refs = { monster = "monster:Metadata/Monsters/Daresso/DaressoBoss" }
-  sub = ["↙ 후 ← 유지"]
+    [[section.page.step]]
+    id = "a4.1_3_town.e1aae9"
+    text = "{@crafting}모든 저항 1"
 
-  [[section.step]]
-  id = "a4.1_4_5_2.96b4c9"
-  target_area = "1_4_5_2" # 대 투기장 / The Grand Arena
-  text = "{@logout}➞ {area}"
-  refs = { area = "area:1_4_town" }
+    [[section.page.step]]
+    id = "a4.1_3_town.e5c6da"
+    text = "{@waypoint}➞ {area}"
+    refs = { area = "area:1_4_3_3" }
 
-  [[section.step]]
-  id = "a4.1_4_town.e5c6da"
-  target_area = "1_4_town" # 하이게이트 / Highgate
-  text = "{@waypoint}➞ {area}"
-  refs = { area = "area:1_4_3_3" }
+  [[section.page]]
+  area = "1_4_3_3" # 수정 광맥 / The Crystal Veins
 
-  [[section.step]]
-  id = "a4.1_4_3_3.6ab6d0"
-  target_area = "1_4_3_3" # 수정 광맥 / The Crystal Veins
-  text = "디알라 대화"
+    [[section.page.step]]
+    id = "a4.1_4_3_3.dc1556"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:1_4_5_1" }
 
-  [[section.step]]
-  id = "a4.1_4_3_3.6d035e"
-  target_area = "1_4_3_3" # 수정 광맥 / The Crystal Veins
-  text = "{@area_move}➞ {area}"
-  refs = { area = "area:1_4_6_1" }
+  [[section.page]]
+  area = "1_4_5_1" # 다레소의 꿈 / Daresso's Dream
 
-  [[section.step]]
-  id = "a4.1_4_6_1.177e1d"
-  target_area = "1_4_6_1" # 짐승의 소굴 1층 / The Belly of the Beast Level 1
-  text = "{@area_move}➞ {area}"
-  refs = { area = "area:1_4_6_2" }
+    [[section.page.step]]
+    id = "a4.1_4_5_1.80f747"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:1_4_5_2" }
 
-  [[section.step]]
-  id = "a4.1_4_6_2.d968e7"
-  target_area = "1_4_6_2" # 짐승의 소굴 2층 / The Belly of the Beast Level 2
-  text = "➞ 짐승의 내장, {@kill}{monster}"
-  refs = { monster = "monster:Metadata/Monsters/Axis/PietyBeastBoss" }
+  [[section.page]]
+  area = "1_4_5_2" # 대 투기장 / The Grand Arena
 
-  [[section.step]]
-  id = "a4.1_4_6_2.f65cde"
-  target_area = "1_4_6_2" # 짐승의 소굴 2층 / The Belly of the Beast Level 2
-  text = "파이어티 대화"
+    [[section.page.step]]
+    id = "a4.1_4_5_2.d84df1"
+    text = "{@crafting}홈 2~4"
 
-  [[section.step]]
-  id = "a4.1_4_6_2.174f21"
-  target_area = "1_4_6_2" # 짐승의 소굴 2층 / The Belly of the Beast Level 2
-  text = "{@crafting}원소 저항 2"
+    [[section.page.step]]
+    id = "a4.1_4_5_2.e5c6da"
+    text = "{@waypoint}➞ {area}"
+    refs = { area = "area:1_4_3_3" }
 
-  [[section.step]]
-  id = "a4.1_4_6_2.51fd48"
-  target_area = "1_4_6_2" # 짐승의 소굴 2층 / The Belly of the Beast Level 2
-  text = "{@area_move}➞ {area}"
-  refs = { area = "area:1_4_6_3" }
+  [[section.page]]
+  area = "1_4_3_3" # 수정 광맥 / The Crystal Veins
 
-  [[section.step]]
-  id = "a4.1_4_6_3.f63aec"
-  target_area = "1_4_6_3" # 수확소 / The Harvest
-  text = "{@kill}{monster}, {@quest_item:허파}"
-  refs = { monster = "monster:Metadata/Monsters/Doedre/Doedre" }
+    [[section.page.step]]
+    id = "a4.1_4_3_3.af40ca"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:1_4_4_1" }
 
-  [[section.step]]
-  id = "a4.1_4_6_3.95ba05"
-  target_area = "1_4_6_3" # 수확소 / The Harvest
-  text = "{@kill}{monster}, {@quest_item:심장}"
-  refs = { monster = "monster:Metadata/Monsters/Maligaro/Maligaro" }
+  [[section.page]]
+  area = "1_4_4_1" # 카옴의 꿈 / Kaom's Dream
 
-  [[section.step]]
-  id = "a4.1_4_6_3.5d5505"
-  target_area = "1_4_6_3" # 수확소 / The Harvest
-  text = "{@kill}{monster}, {@quest_item:창자}"
-  refs = { monster = "monster:Metadata/Monsters/Shavronne/Shavronne" }
+    [[section.page.step]]
+    id = "a4.1_4_4_1.a060f2"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:1_4_4_3" }
+    sub = ["↗ · 다리 따라"]
 
-  [[section.step]]
-  id = "a4.1_4_6_3.d8787d"
-  target_area = "1_4_6_3" # 수확소 / The Harvest
-  text = "{@quest}{quest}"
-  refs = { quest = "quest:a4q5" }
-  quest = "a4q5"
+  [[section.page]]
+  area = "1_4_4_3" # 카옴의 요새 / Kaom's Stronghold
 
-  [[section.step]]
-  id = "a4.1_4_6_3.0f17f1"
-  target_area = "1_4_6_3" # 수확소 / The Harvest
-  text = "➞ 어둠의 중심부, {@kill}말라카이"
+    [[section.page.step]]
+    id = "a4.1_4_4_3.2640bd"
+    text = "{@crafting}연결 2~4"
 
-  [[section.step]]
-  id = "a4.1_4_6_3.96b4c9"
-  target_area = "1_4_6_3" # 수확소 / The Harvest
-  text = "{@logout}➞ {area}"
-  refs = { area = "area:1_4_town" }
+    [[section.page.step]]
+    id = "a4.1_4_4_3.6a25c0"
+    text = "➞ 왕의 칼데라, {@kill}{monster}, {@quest_item:광분의 눈}"
+    refs = { monster = "monster:Metadata/Monsters/Kaom/KaomBoss" }
+    sub = ["지도가 {@hint:오른쪽으로 튀어나오면} ↖, 아니면 ↗"]
+    hint = "right_bulge"
 
-  [[section.step]]
-  id = "a4.1_4_town.9f2b74"
-  target_area = "1_4_town" # 하이게이트 / Highgate
-  text = "{@quest}{quest}"
-  refs = { quest = "quest:a4q1" }
-  quest = "a4q1"
-  reward_offers = ["a4q1"]
+    [[section.page.step]]
+    id = "a4.1_4_4_3.de7323"
+    text = "{@portal}➞ {area}"
+    refs = { area = "area:1_4_town" }
 
-  [[section.step]]
-  id = "a4.1_4_town.274993"
-  target_area = "1_4_town" # 하이게이트 / Highgate
-  text = "{@area_move}➞ {area}"
-  refs = { area = "area:1_4_7" }
+  [[section.page]]
+  area = "1_4_town" # 하이게이트 / Highgate
 
-  [[section.step]]
-  id = "a4.1_4_7.2c2861"
-  target_area = "1_4_7" # 오르막길 / The Ascent
-  text = "{@crafting}상태이상·기절·저주 완화 1"
+    [[section.page.step]]
+    id = "a4.1_4_town.3dfa29"
+    text = "{@waypoint}➞ {area}"
+    refs = { area = "area:1_4_5_2" }
 
-  [[section.step]]
-  id = "a4.1_4_7.6dea78"
-  target_area = "1_4_7" # 오르막길 / The Ascent
-  text = "{@quest_item:공명기 · 오리아스 포탈}"
+  [[section.page]]
+  area = "1_4_5_2" # 대 투기장 / The Grand Arena
+
+    [[section.page.step]]
+    id = "a4.1_4_5_2.aedf1e"
+    text = "➞ 칼날의 경기장, {@kill}{monster}, {@quest_item:갈망의 눈}"
+    refs = { monster = "monster:Metadata/Monsters/Daresso/DaressoBoss" }
+    sub = ["↙ 후 ← 유지"]
+
+    [[section.page.step]]
+    id = "a4.1_4_5_2.96b4c9"
+    text = "{@logout}➞ {area}"
+    refs = { area = "area:1_4_town" }
+
+  [[section.page]]
+  area = "1_4_town" # 하이게이트 / Highgate
+
+    [[section.page.step]]
+    id = "a4.1_4_town.e5c6da"
+    text = "{@waypoint}➞ {area}"
+    refs = { area = "area:1_4_3_3" }
+
+  [[section.page]]
+  area = "1_4_3_3" # 수정 광맥 / The Crystal Veins
+
+    [[section.page.step]]
+    id = "a4.1_4_3_3.6ab6d0"
+    text = "디알라 대화"
+
+    [[section.page.step]]
+    id = "a4.1_4_3_3.6d035e"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:1_4_6_1" }
+
+  [[section.page]]
+  area = "1_4_6_1" # 짐승의 소굴 1층 / The Belly of the Beast Level 1
+
+    [[section.page.step]]
+    id = "a4.1_4_6_1.177e1d"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:1_4_6_2" }
+
+  [[section.page]]
+  area = "1_4_6_2" # 짐승의 소굴 2층 / The Belly of the Beast Level 2
+
+    [[section.page.step]]
+    id = "a4.1_4_6_2.d968e7"
+    text = "➞ 짐승의 내장, {@kill}{monster}"
+    refs = { monster = "monster:Metadata/Monsters/Axis/PietyBeastBoss" }
+
+    [[section.page.step]]
+    id = "a4.1_4_6_2.f65cde"
+    text = "파이어티 대화"
+
+    [[section.page.step]]
+    id = "a4.1_4_6_2.174f21"
+    text = "{@crafting}원소 저항 2"
+
+    [[section.page.step]]
+    id = "a4.1_4_6_2.51fd48"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:1_4_6_3" }
+
+  [[section.page]]
+  area = "1_4_6_3" # 수확소 / The Harvest
+
+    [[section.page.step]]
+    id = "a4.1_4_6_3.f63aec"
+    text = "{@kill}{monster}, {@quest_item:허파}"
+    refs = { monster = "monster:Metadata/Monsters/Doedre/Doedre" }
+
+    [[section.page.step]]
+    id = "a4.1_4_6_3.95ba05"
+    text = "{@kill}{monster}, {@quest_item:심장}"
+    refs = { monster = "monster:Metadata/Monsters/Maligaro/Maligaro" }
+
+    [[section.page.step]]
+    id = "a4.1_4_6_3.5d5505"
+    text = "{@kill}{monster}, {@quest_item:창자}"
+    refs = { monster = "monster:Metadata/Monsters/Shavronne/Shavronne" }
+
+    [[section.page.step]]
+    id = "a4.1_4_6_3.d8787d"
+    text = "{@quest}{quest}"
+    refs = { quest = "quest:a4q5" }
+    quest = "a4q5"
+
+    [[section.page.step]]
+    id = "a4.1_4_6_3.0f17f1"
+    text = "➞ 어둠의 중심부, {@kill}말라카이"
+
+    [[section.page.step]]
+    id = "a4.1_4_6_3.96b4c9"
+    text = "{@logout}➞ {area}"
+    refs = { area = "area:1_4_town" }
+
+  [[section.page]]
+  area = "1_4_town" # 하이게이트 / Highgate
+
+    [[section.page.step]]
+    id = "a4.1_4_town.9f2b74"
+    text = "{@quest}{quest}"
+    refs = { quest = "quest:a4q1" }
+    quest = "a4q1"
+    reward_offers = ["a4q1"]
+
+    [[section.page.step]]
+    id = "a4.1_4_town.274993"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:1_4_7" }
+
+  [[section.page]]
+  area = "1_4_7" # 오르막길 / The Ascent
+
+    [[section.page.step]]
+    id = "a4.1_4_7.2c2861"
+    text = "{@crafting}상태이상·기절·저주 완화 1"
+
+    [[section.page.step]]
+    id = "a4.1_4_7.6dea78"
+    text = "{@quest_item:공명기 · 오리아스 포탈}"

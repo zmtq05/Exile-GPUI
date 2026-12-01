@@ -1,521 +1,530 @@
 [meta]
-format_version = 2
+format_version = 3
 act = 1
 datapack_min = "0.5"
 
 [[section]]
 id = "a1"
 
-  [[section.step]]
-  id = "a1.G1_1.miller"
-  target_area = "G1_1" # 강둑 / The Riverbank
-  text = "{@kill}불어 터진 방아꾼"
-
-  [[section.step]]
-  id = "a1.G1_1.encampment"
-  target_area = "G1_1" # 강둑 / The Riverbank
-  text = "{@area_move}➞ {area}"
-  refs = { area = "area:G1_town" }
-
-  [[section.step]]
-  id = "a1.G1_town.renly"
-  target_area = "G1_town" # 클리어펠 야영지 / Clearfell Encampment
-  text = "{@quest}렌리: 미가공 스킬 젬"
-
-  [[section.step]]
-  id = "a1.G1_town.clearfell"
-  target_area = "G1_town" # 클리어펠 야영지 / Clearfell Encampment
-  text = "{@area_move}➞ {area}"
-  refs = { area = "area:G1_2" }
-
-  [[section.step]]
-  id = "a1.G1_2.camp"
-  target_area = "G1_2" # 클리어펠 / Clearfell
-  text = "선택: Mysterious Camp 체크포인트에서 미가공 스킬 젬"
-
-  [[section.step]]
-  id = "a1.G1_2.burrow"
-  target_area = "G1_2" # 클리어펠 / Clearfell
-  text = "선택: {@area_move}➞ {area}"
-  refs = { area = "area:G1_3", area_2 = "area:G1_4" }
-  sub = ["토굴을 건너뛰면 {@kill}썩은 무리의 베이라 처치 후 {@area_move}➞ {area_2}"]
-
-  [[section.step]]
-  id = "a1.G1_3.devourer"
-  target_area = "G1_3" # 진흙 토굴 / Mud Burrow
-  text = "{@kill}포식자 · 미가공 스킬 젬"
-  sub = ["마을의 {@quest}렌리에게 미가공 보조 젬 보상"]
-
-  [[section.step]]
-  id = "a1.G1_3.clearfell"
-  target_area = "G1_3" # 진흙 토굴 / Mud Burrow
-  text = "{@area_move}➞ {area}"
-  refs = { area = "area:G1_2" }
-
-  [[section.step]]
-  id = "a1.G1_2.beira"
-  target_area = "G1_2" # 클리어펠 / Clearfell
-  text = "{@kill}썩은 무리의 베이라, {@quest_item:겨울 늑대의 머리}"
-  sub = ["우클릭: 냉기 저항 +10%"]
-
-  [[section.step]]
-  id = "a1.G1_2.grelwood"
-  target_area = "G1_2" # 클리어펠 / Clearfell
-  text = "{@area_move}➞ {area}"
-  refs = { area = "area:G1_4" }
-
-  [[section.step]]
-  id = "a1.G1_4.rewards"
-  target_area = "G1_4" # 그렐우드 / The Grelwood
-  text = "선택: 수호 룬(리그) · {@kill}가시나무망령: 미가공 스킬 젬"
-
-  [[section.step]]
-  id = "a1.G1_4.witch"
-  target_area = "G1_4" # 그렐우드 / The Grelwood
-  text = "선택: 아리아그네의 오두막 체크포인트 · {@kill}잊혀진 마녀 아리아그네"
-  sub = ["플라스크, 미가공 보조 젬"]
-
-  [[section.step]]
-  id = "a1.G1_4.tangle-waypoint"
-  target_area = "G1_4" # 그렐우드 / The Grelwood
-  text = "빛나는 뿌리 따라 {@waypoint}활성화"
-
-  [[section.step]]
-  id = "a1.G1_4.tangle-detour"
-  target_area = "G1_4" # 그렐우드 / The Grelwood
-  text = "버섯 따라 {@area_move}➞ {area}"
-  refs = { area = "area:G1_6" }
-  sub = ["입구 근처 거점만 찍고 돌아오기"]
-
-  [[section.step]]
-  id = "a1.G1_6.waypoint"
-  target_area = "G1_6" # 으스스한 덩굴 / The Grim Tangle
-  text = "{@waypoint}활성화, {@area_move}➞ {area}"
-  refs = { area = "area:G1_4" }
-
-  [[section.step]]
-  id = "a1.G1_4.vale"
-  target_area = "G1_4" # 그렐우드 / The Grelwood
-  text = "{@area_move}➞ {area}"
-  refs = { area = "area:G1_5" }
-  sub = ["강을 거슬러 올라가기"]
-
-  [[section.step]]
-  id = "a1.G1_5.arms"
-  target_area = "G1_5" # 붉은 계곡 / The Red Vale
-  text = "선택: Refined Arms에서 공격 무기"
-
-  [[section.step]]
-  id = "a1.G1_5.obelisks"
-  target_area = "G1_5" # 붉은 계곡 / The Red Vale
-  text = "녹의 오벨리스크 3개 활성화"
-  sub = ["힘의 룬 3개 획득"]
-
-  [[section.step]]
-  id = "a1.G1_5.return"
-  target_area = "G1_5" # 붉은 계곡 / The Red Vale
-  text = "{@portal}➞ {area}"
-  refs = { area = "area:G1_town" }
-
-  [[section.step]]
-  id = "a1.G1_town.vendors"
-  target_area = "G1_town" # 클리어펠 야영지 / Clearfell Encampment
-  when = { league_start = true }
-  text = "선택: {@buy}상인 물품 확인"
-
-  [[section.step]]
-  id = "a1.G1_town.spikes"
-  target_area = "G1_town" # 클리어펠 야영지 / Clearfell Encampment
-  text = "{@quest}렌리: {@quest_item:룬 각인 가시} 확보"
-
-  [[section.step]]
-  id = "a1.G1_town.return"
-  target_area = "G1_town" # 클리어펠 야영지 / Clearfell Encampment
-  text = "{@waypoint}➞ {area}"
-  refs = { area = "area:G1_4" }
-
-  [[section.step]]
-  id = "a1.G1_4.seals"
-  target_area = "G1_4" # 그렐우드 / The Grelwood
-  text = "영혼의 나무 · 룬의 인장 3개 파괴"
-
-  [[section.step]]
-  id = "a1.G1_4.return"
-  target_area = "G1_4" # 그렐우드 / The Grelwood
-  text = "{@portal}➞ {area}"
-  refs = { area = "area:G1_town" }
-
-  [[section.step]]
-  id = "a1.G1_town.una"
-  target_area = "G1_town" # 클리어펠 야영지 / Clearfell Encampment
-  text = "{@quest}우나와 대화"
-
-  [[section.step]]
-  id = "a1.G1_town.tangle"
-  target_area = "G1_town" # 클리어펠 야영지 / Clearfell Encampment
-  text = "{@waypoint}➞ {area}"
-  refs = { area = "area:G1_6" }
-
-  [[section.step]]
-  id = "a1.G1_6.rewards"
-  target_area = "G1_6" # 으스스한 덩굴 / The Grim Tangle
-  text = "선택: 미가공 스킬 젬(리그) · {@kill}썩은 드루이드: 미가공 보조 젬"
-
-  [[section.step]]
-  id = "a1.G1_6.cemetery"
-  target_area = "G1_6" # 으스스한 덩굴 / The Grim Tangle
-  text = "{@area_move}➞ {area}"
-  refs = { area = "area:G1_7" }
-
-  [[section.step]]
-  id = "a1.G1_7.waypoint"
-  target_area = "G1_7" # 영원한 자의 공동묘지 / Cemetery of the Eternals
-  text = "{@waypoint}와 체크포인트 활성화"
-
-  [[section.step]]
-  id = "a1.G1_7.ring"
-  target_area = "G1_7" # 영원한 자의 공동묘지 / Cemetery of the Eternals
-  text = "선택: 외곽 Ancient Ruin 체크포인트에서 반지"
-
-  [[section.step]]
-  id = "a1.G1_7.tomb"
-  target_area = "G1_7" # 영원한 자의 공동묘지 / Cemetery of the Eternals
-  text = "{@area_move}➞ {area}"
-  refs = { area = "area:G1_9" }
-
-  [[section.step]]
-  id = "a1.G1_9.rewards"
-  target_area = "G1_9" # 배우자의 무덤 / Tomb of the Consort
-  text = "선택: 숙련공의 오브(리그) · 보물 체크포인트의 기사: 미가공 보조 젬"
-
-  [[section.step]]
-  id = "a1.G1_9.asinia"
-  target_area = "G1_9" # 배우자의 무덤 / Tomb of the Consort
-  text = "{@kill}집정관의 배우자 아시니아, {@quest_item:아시니아의 추모 열쇠 조각}"
-
-  [[section.step]]
-  id = "a1.G1_9.cemetery"
-  target_area = "G1_9" # 배우자의 무덤 / Tomb of the Consort
-  text = "{@area_move}➞ {area}"
-  refs = { area = "area:G1_7" }
-
-  [[section.step]]
-  id = "a1.G1_7.mausoleum"
-  target_area = "G1_7" # 영원한 자의 공동묘지 / Cemetery of the Eternals
-  text = "{@area_move}➞ {area}"
-  refs = { area = "area:G1_8" }
-  sub = ["아직 안 열었다면 외곽 Ancient Ruin 체크포인트에서 반지"]
-
-  [[section.step]]
-  id = "a1.G1_8.rewards"
-  target_area = "G1_8" # 집정관의 능묘 / Mausoleum of the Praetor
-  text = "선택: 제왕의 오브(리그) · Forgotten Riches에서 미가공 보조 젬"
-
-  [[section.step]]
-  id = "a1.G1_8.draven"
-  target_area = "G1_8" # 집정관의 능묘 / Mausoleum of the Praetor
-  text = "{@kill}영원의 집정관 드레이븐, {@quest_item:드레이븐의 추모 열쇠 조각}"
-
-  [[section.step]]
-  id = "a1.G1_8.cemetery"
-  target_area = "G1_8" # 집정관의 능묘 / Mausoleum of the Praetor
-  text = "{@area_move}➞ {area}"
-  refs = { area = "area:G1_7" }
-
-  [[section.step]]
-  id = "a1.G1_7.gate"
-  target_area = "G1_7" # 영원한 자의 공동묘지 / Cemetery of the Eternals
-  text = "체크포인트 이동으로 거점 복귀 · 추모의 문 열기"
-  sub = ["선택: 문이 열리면 Esc → 체크포인트에서 재소환"]
-
-  [[section.step]]
-  id = "a1.G1_7.lachlann"
-  target_area = "G1_7" # 영원한 자의 공동묘지 / Cemetery of the Eternals
-  when = { league_start = true }
-  text = "{@kill}끝없는 한탄의 라클란, {@quest_item:라클란 백작의 반지}"
-
-  [[section.step]]
-  id = "a1.G1_7.return"
-  target_area = "G1_7" # 영원한 자의 공동묘지 / Cemetery of the Eternals
-  when = { league_start = true }
-  text = "{@portal}➞ {area}"
-  refs = { area = "area:G1_town" }
-
-  [[section.step]]
-  id = "a1.G1_7.lachlann-skip"
-  target_area = "G1_7" # 영원한 자의 공동묘지 / Cemetery of the Eternals
-  when = { league_start = false }
-  text = "{@kill}끝없는 한탄의 라클란 · 반지는 생략"
-
-  [[section.step]]
-  id = "a1.G1_7.grounds"
-  target_area = "G1_7" # 영원한 자의 공동묘지 / Cemetery of the Eternals
-  when = { league_start = false }
-  text = "{@area_move}➞ {area}"
-  refs = { area = "area:G1_11" }
-
-  [[section.step]]
-  id = "a1.G1_town.hooded"
-  target_area = "G1_town" # 클리어펠 야영지 / Clearfell Encampment
-  when = { league_start = true }
-  text = "{@quest}우나: 수수께끼의 그늘 완료, 두건 쓴 자 부활"
-
-  [[section.step]]
-  id = "a1.G1_town.vendors.2"
-  target_area = "G1_town" # 클리어펠 야영지 / Clearfell Encampment
-  when = { league_start = true }
-  text = "선택: {@buy}상인 물품 확인"
-
-  [[section.step]]
-  id = "a1.G1_town.grounds"
-  target_area = "G1_town" # 클리어펠 야영지 / Clearfell Encampment
-  when = { league_start = true }
-  text = "{@waypoint}➞ {area}"
-  refs = { area = "area:G1_11" }
-
-  [[section.step]]
-  id = "a1.G1_11.rewards"
-  target_area = "G1_11" # 사냥터 / Hunting Grounds
-  text = "선택: 엑잘티드 오브(리그) · Dryad: 미가공 보조 젬 · 의식: 미가공 스킬 젬"
-
-  [[section.step]]
-  id = "a1.G1_11.crowbell"
-  target_area = "G1_11" # 사냥터 / Hunting Grounds
-  text = "{@kill}까마귀종, {@quest_item:특화의 서}"
-  sub = ["지역 가장자리 따라 찾기"]
-
-  [[section.step]]
-  id = "a1.G1_11.farmlands-waypoint"
-  target_area = "G1_11" # 사냥터 / Hunting Grounds
-  text = "{@area_move}➞ {area}"
-  refs = { area = "area:G1_13_1" }
-  sub = ["지역 가장자리에서 입구 찾기"]
-
-  [[section.step]]
-  id = "a1.G1_13_1.waypoint"
-  target_area = "G1_13_1" # 오검 농지 / Ogham Farmlands
-  text = "{@waypoint}활성화 · {@area_move}➞ {area}"
-  refs = { area = "area:G1_11" }
-
-  [[section.step]]
-  id = "a1.G1_11.freythorn"
-  target_area = "G1_11" # 사냥터 / Hunting Grounds
-  text = "{@area_move}➞ {area}"
-  refs = { area = "area:G1_12" }
-  sub = ["지역 가장자리 따라"]
-
-  [[section.step]]
-  id = "a1.G1_12.waypoint"
-  target_area = "G1_12" # 프레이쏜 / Freythorn
-  text = "{@waypoint}활성화, {@waypoint}➞ {area}"
-  refs = { area = "area:G1_13_1" }
-
-  [[section.step]]
-  id = "a1.G1_13_1.lute"
-  target_area = "G1_13_1" # 오검 농지 / Ogham Farmlands
-  text = "길 따라 우나의 집 체크포인트 · {@quest_item:우나의 류트}"
-
-  [[section.step]]
-  id = "a1.G1_13_1.crops"
-  target_area = "G1_13_1" # 오검 농지 / Ogham Farmlands
-  text = "선택: Crop Circle 체크포인트에서 미가공 스킬 젬"
-
-  [[section.step]]
-  id = "a1.G1_13_1.village"
-  target_area = "G1_13_1" # 오검 농지 / Ogham Farmlands
-  text = "길 따라 {@area_move}➞ {area}, {@waypoint}활성화"
-  refs = { area = "area:G1_13_2" }
-
-  [[section.step]]
-  id = "a1.G1_13_2.return"
-  target_area = "G1_13_2" # 오검 마을 / Ogham Village
-  text = "{@waypoint}➞ {area}"
-  refs = { area = "area:G1_town" }
-
-  [[section.step]]
-  id = "a1.G1_town.una.2"
-  target_area = "G1_town" # 클리어펠 야영지 / Clearfell Encampment
-  text = "{@quest}우나: 잃어버린 류트 완료 · {@quest_item:특화의 서}"
-
-  [[section.step]]
-  id = "a1.G1_town.vendors.3"
-  target_area = "G1_town" # 클리어펠 야영지 / Clearfell Encampment
-  when = { league_start = true }
-  text = "선택: {@buy}상인 물품 확인"
-
-  [[section.step]]
-  id = "a1.G1_town.freythorn"
-  target_area = "G1_town" # 클리어펠 야영지 / Clearfell Encampment
-  text = "{@waypoint}➞ {area}"
-  refs = { area = "area:G1_12" }
-
-  [[section.step]]
-  id = "a1.G1_12.rewards"
-  target_area = "G1_12" # 프레이쏜 / Freythorn
-  text = "선택: 미가공 보조 젬(리그)"
-
-  [[section.step]]
-  id = "a1.G1_12.altars"
-  target_area = "G1_12" # 프레이쏜 / Freythorn
-  text = "의식 제단 3개 정화"
-  sub = ["끝낸 제단이 다음 제단 방향을 가리킴"]
-
-  [[section.step]]
-  id = "a1.G1_12.king"
-  target_area = "G1_12" # 프레이쏜 / Freythorn
-  text = "마지막 의식 제단에서 {@kill}연무 속의 왕, {@quest_item:젬꽃 해골}"
-
-  [[section.step]]
-  id = "a1.G1_12.return"
-  target_area = "G1_12" # 프레이쏜 / Freythorn
-  when = { league_start = true }
-  text = "{@portal}➞ {area}"
-  refs = { area = "area:G1_town" }
-
-  [[section.step]]
-  id = "a1.G1_12.village"
-  target_area = "G1_12" # 프레이쏜 / Freythorn
-  when = { league_start = false }
-  text = "{@waypoint}➞ {area}"
-  refs = { area = "area:G1_13_2" }
-
-  [[section.step]]
-  id = "a1.G1_town.finn"
-  target_area = "G1_town" # 클리어펠 야영지 / Clearfell Encampment
-  when = { league_start = true }
-  text = "{@quest}핀: 불길한 제단 보상 · 원소 저항 호신부"
-
-  [[section.step]]
-  id = "a1.G1_town.vendors.4"
-  target_area = "G1_town" # 클리어펠 야영지 / Clearfell Encampment
-  when = { league_start = true }
-  text = "선택: {@buy}상인 물품 확인"
-
-  [[section.step]]
-  id = "a1.G1_town.village"
-  target_area = "G1_town" # 클리어펠 야영지 / Clearfell Encampment
-  when = { league_start = true }
-  text = "{@waypoint}➞ {area}"
-  refs = { area = "area:G1_13_2" }
-
-  [[section.step]]
-  id = "a1.G1_13_2.tools"
-  target_area = "G1_13_2" # 오검 마을 / Ogham Village
-  when = { league_start = true }
-  text = "길 따라 렌리의 작업장 체크포인트 · {@quest_item:대장장이 도구}"
-  sub = ["상자: 숙련공의 오브, 빈 룬"]
-
-  [[section.step]]
-  id = "a1.G1_13_2.workshop"
-  target_area = "G1_13_2" # 오검 마을 / Ogham Village
-  when = { league_start = false }
-  text = "선택: 길 따라 렌리의 작업장 체크포인트"
-  sub = ["상자: 숙련공의 오브, 빈 룬"]
-
-  [[section.step]]
-  id = "a1.G1_13_2.executioner"
-  target_area = "G1_13_2" # 오검 마을 / Ogham Village
-  text = "죽음의 안뜰에서 {@kill}사형 집행자, {@quest}레이티스 구출"
-
-  [[section.step]]
-  id = "a1.G1_13_2.ramparts"
-  target_area = "G1_13_2" # 오검 마을 / Ogham Village
-  text = "{@area_move}➞ {area}"
-  refs = { area = "area:G1_14" }
-
-  [[section.step]]
-  id = "a1.G1_14.return"
-  target_area = "G1_14" # 저택 성벽 / The Manor Ramparts
-  when = { league_start = true }
-  text = "{@waypoint}활성화, {@waypoint}➞ {area}"
-  refs = { area = "area:G1_town" }
-
-  [[section.step]]
-  id = "a1.G1_town.leitis"
-  target_area = "G1_town" # 클리어펠 야영지 / Clearfell Encampment
-  when = { league_start = true }
-  text = "{@quest}레이티스: 미가공 스킬 젬"
-
-  [[section.step]]
-  id = "a1.G1_town.renly.2"
-  target_area = "G1_town" # 클리어펠 야영지 / Clearfell Encampment
-  when = { league_start = true }
-  text = "{@quest}렌리: 룬 · {@crafting}분해 작업대 해금"
-
-  [[section.step]]
-  id = "a1.G1_town.vendors.5"
-  target_area = "G1_town" # 클리어펠 야영지 / Clearfell Encampment
-  when = { league_start = true }
-  text = "선택: {@buy}상인 물품 확인"
-
-  [[section.step]]
-  id = "a1.G1_town.ramparts"
-  target_area = "G1_town" # 클리어펠 야영지 / Clearfell Encampment
-  when = { league_start = true }
-  text = "{@waypoint}➞ {area}"
-  refs = { area = "area:G1_14" }
-
-  [[section.step]]
-  id = "a1.G1_14.rewards"
-  target_area = "G1_14" # 저택 성벽 / The Manor Ramparts
-  text = "선택: 미가공 스킬 젬(리그) · 외곽 교수대 체크포인트: 미가공 보조 젬"
-
-  [[section.step]]
-  id = "a1.G1_14.manor"
-  target_area = "G1_14" # 저택 성벽 / The Manor Ramparts
-  text = "안쪽 가장자리 따라 {@area_move}➞ {area}"
-  refs = { area = "area:G1_15" }
-
-  [[section.step]]
-  id = "a1.G1_15.rewards"
-  target_area = "G1_15" # 오검 저택 / Ogham Manor
-  text = "선택: 연금술의 오브(리그)"
-
-  [[section.step]]
-  id = "a1.G1_15.candlemass"
-  target_area = "G1_15" # 오검 저택 / Ogham Manor
-  text = "1층 몰락자의 예배당에서 {@kill}살아있는 의례 양초덩어리"
-  sub = ["{@quest_item:양초덩어리의 정수} 사용"]
-
-  [[section.step]]
-  id = "a1.G1_15.geonor"
-  target_area = "G1_15" # 오검 저택 / Ogham Manor
-  text = "3층 체크포인트에서 {@kill}지오너 백작"
-
-  [[section.step]]
-  id = "a1.G1_15.return"
-  target_area = "G1_15" # 오검 저택 / Ogham Manor
-  when = { league_start = true }
-  text = "{@area_move}➞ {area}"
-  refs = { area = "area:G1_town" }
-
-  [[section.step]]
-  id = "a1.G1_15.portal"
-  target_area = "G1_15" # 오검 저택 / Ogham Manor
-  when = { league_start = false }
-  text = "{@portal}➞ {area}"
-  refs = { area = "area:G1_town" }
-
-  [[section.step]]
-  id = "a1.G1_town.vendors.6"
-  target_area = "G1_town" # 클리어펠 야영지 / Clearfell Encampment
-  when = { league_start = true }
-  text = "선택: {@buy}상인 물품 확인"
-
-  [[section.step]]
-  id = "a1.G1_town.leitis.2"
-  target_area = "G1_town" # 클리어펠 야영지 / Clearfell Encampment
-  when = { league_start = false }
-  text = "{@quest}레이티스: 미가공 스킬 젬"
-
-  [[section.step]]
-  id = "a1.G1_town.rune"
-  target_area = "G1_town" # 클리어펠 야영지 / Clearfell Encampment
-  when = { league_start = false }
-  text = "선택: {@quest}렌리에게 빈 룬을 가져가 원하는 룬으로 교환"
-
-  [[section.step]]
-  id = "a1.G1_town.vastiri"
-  target_area = "G1_town" # 클리어펠 야영지 / Clearfell Encampment
-  text = "{@quest}두건 쓴 자와 대화, {@area_move}➞ {area}"
-  refs = { area = "area:G2_1" }
+  [[section.page]]
+  area = "G1_1" # 강둑 / The Riverbank
+
+    [[section.page.step]]
+    id = "a1.G1_1.miller"
+    text = "{@kill}불어 터진 방아꾼"
+
+    [[section.page.step]]
+    id = "a1.G1_1.encampment"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:G1_town" }
+
+  [[section.page]]
+  area = "G1_town" # 클리어펠 야영지 / Clearfell Encampment
+
+    [[section.page.step]]
+    id = "a1.G1_town.guide-info"
+    text = "가이드 설정: ‘리그 시작’은 새 리그의 첫 캐릭터 경로로 바꿉니다."
+    sub = ["‘선택 항목’은 선택 퀘스트·보스와 추가 보상(젬, 룬, 화폐 등) 안내를 켜거나 끕니다.", "어디로 갈지 모르겠다면 {@hint:세계지도를 열어 경로를 확인}하세요."]
+    hint = "use_world-map_for_guidance"
+
+    [[section.page.step]]
+    id = "a1.G1_town.renly"
+    text = "{@quest}렌리: 미가공 스킬 젬"
+
+    [[section.page.step]]
+    id = "a1.G1_town.clearfell"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:G1_2" }
+
+  [[section.page]]
+  area = "G1_2" # 클리어펠 / Clearfell
+
+    [[section.page.step]]
+    id = "a1.G1_2.camp"
+    when = { optionals = true }
+    text = "Mysterious Camp 체크포인트에서 미가공 스킬 젬"
+
+    [[section.page.step]]
+    id = "a1.G1_3.devourer"
+    when = { optionals = true }
+    text = "{area}에서 {@kill}포식자 · 미가공 스킬 젬"
+    refs = { area = "area:G1_3" }
+    sub = ["마을의 {@quest}렌리에게 미가공 보조 젬 보상"]
+
+    [[section.page.step]]
+    id = "a1.G1_2.beira"
+    text = "{@kill}썩은 무리의 베이라, {@quest_item:겨울 늑대의 머리}"
+    sub = ["우클릭: 냉기 저항 +10%"]
+
+    [[section.page.step]]
+    id = "a1.G1_2.grelwood"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:G1_4" }
+
+  [[section.page]]
+  area = "G1_4" # 그렐우드 / The Grelwood
+
+    [[section.page.step]]
+    id = "a1.G1_4.rewards"
+    when = { optionals = true }
+    text = "수호 룬(리그) · {@kill}가시나무망령: 미가공 스킬 젬"
+
+    [[section.page.step]]
+    id = "a1.G1_4.witch"
+    when = { optionals = true }
+    text = "아리아그네의 오두막 체크포인트 · {@kill}잊혀진 마녀 아리아그네"
+    sub = ["플라스크, 미가공 보조 젬"]
+
+    [[section.page.step]]
+    id = "a1.G1_4.tangle-waypoint"
+    text = "{@hint:빛나는 뿌리} 따라 {@waypoint}활성화"
+    hint = "glow-roots"
+    refs = { area = "area:G1_6" }
+    sub = ["{@hint:버섯}을 따라 {area}에 들어가 입구의 거점만 활성화하고 돌아오기"]
+
+    [[section.page.step]]
+    id = "a1.G1_4.vale"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:G1_5" }
+    sub = ["강을 거슬러 올라가기"]
+
+  [[section.page]]
+  area = "G1_5" # 붉은 계곡 / The Red Vale
+
+    [[section.page.step]]
+    id = "a1.G1_5.arms"
+    when = { optionals = true }
+    text = "Refined Arms에서 공격 무기"
+
+    [[section.page.step]]
+    id = "a1.G1_5.obelisks"
+    text = "녹의 오벨리스크 3개 활성화"
+    sub = ["힘의 룬 3개 획득"]
+
+    [[section.page.step]]
+    id = "a1.G1_5.return"
+    text = "{@portal}➞ {area}"
+    refs = { area = "area:G1_town" }
+
+  [[section.page]]
+  area = "G1_town" # 클리어펠 야영지 / Clearfell Encampment
+
+    [[section.page.step]]
+    id = "a1.G1_town.vendors"
+    when = { league_start = true, optionals = true }
+    text = "{@buy}상인 물품 확인"
+
+    [[section.page.step]]
+    id = "a1.G1_town.spikes"
+    text = "{@quest}렌리: {@quest_item:룬 각인 가시} 확보"
+
+    [[section.page.step]]
+    id = "a1.G1_town.return"
+    text = "{@waypoint}➞ {area}"
+    refs = { area = "area:G1_4" }
+
+  [[section.page]]
+  area = "G1_4" # 그렐우드 / The Grelwood
+
+    [[section.page.step]]
+    id = "a1.G1_4.seals"
+    text = "영혼의 나무 · 룬의 인장 3개 파괴"
+
+    [[section.page.step]]
+    id = "a1.G1_4.return"
+    text = "{@portal}➞ {area}"
+    refs = { area = "area:G1_town" }
+
+  [[section.page]]
+  area = "G1_town" # 클리어펠 야영지 / Clearfell Encampment
+
+    [[section.page.step]]
+    id = "a1.G1_town.una"
+    text = "{@quest}우나와 대화"
+
+    [[section.page.step]]
+    id = "a1.G1_town.tangle"
+    text = "{@waypoint}➞ {area}"
+    refs = { area = "area:G1_6" }
+
+  [[section.page]]
+  area = "G1_6" # 으스스한 덩굴 / The Grim Tangle
+
+    [[section.page.step]]
+    id = "a1.G1_6.rewards"
+    when = { optionals = true }
+    text = "미가공 스킬 젬(리그) · {@kill}썩은 드루이드: 미가공 보조 젬"
+
+    [[section.page.step]]
+    id = "a1.G1_6.cemetery"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:G1_7" }
+
+  [[section.page]]
+  area = "G1_7" # 영원한 자의 공동묘지 / Cemetery of the Eternals
+
+    [[section.page.step]]
+    id = "a1.G1_7.waypoint"
+    text = "{@waypoint}와 체크포인트 활성화"
+
+    [[section.page.step]]
+    id = "a1.G1_7.ring"
+    when = { optionals = true }
+    text = "외곽 Ancient Ruin 체크포인트에서 반지"
+
+    [[section.page.step]]
+    id = "a1.G1_7.tomb"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:G1_9" }
+
+  [[section.page]]
+  area = "G1_9" # 배우자의 무덤 / Tomb of the Consort
+
+    [[section.page.step]]
+    id = "a1.G1_9.rewards"
+    when = { optionals = true }
+    text = "숙련공의 오브(리그)"
+
+    [[section.page.step]]
+    id = "a1.G1_9.knight"
+    when = { optionals = true }
+    text = "보물 체크포인트의 기사에게 미가공 보조 젬 획득"
+
+    [[section.page.step]]
+    id = "a1.G1_9.asinia"
+    text = "{@kill}집정관의 배우자 아시니아, {@quest_item:아시니아의 추모 열쇠 조각}"
+
+    [[section.page.step]]
+    id = "a1.G1_9.cemetery"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:G1_7" }
+
+  [[section.page]]
+  area = "G1_7" # 영원한 자의 공동묘지 / Cemetery of the Eternals
+
+    [[section.page.step]]
+    id = "a1.G1_7.ring.2"
+    when = { optionals = true }
+    text = "아직 못 챙겼다면 외곽 Ancient Ruin 체크포인트에서 반지"
+
+    [[section.page.step]]
+    id = "a1.G1_7.mausoleum"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:G1_8" }
+
+  [[section.page]]
+  area = "G1_8" # 집정관의 능묘 / Mausoleum of the Praetor
+
+    [[section.page.step]]
+    id = "a1.G1_8.rewards"
+    when = { optionals = true }
+    text = "제왕의 오브(리그) · Forgotten Riches에서 미가공 보조 젬"
+
+    [[section.page.step]]
+    id = "a1.G1_8.draven"
+    text = "{@kill}영원의 집정관 드레이븐, {@quest_item:드레이븐의 추모 열쇠 조각}"
+
+    [[section.page.step]]
+    id = "a1.G1_8.cemetery"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:G1_7" }
+
+  [[section.page]]
+  area = "G1_7" # 영원한 자의 공동묘지 / Cemetery of the Eternals
+
+    [[section.page.step]]
+    id = "a1.G1_7.gate"
+    text = "체크포인트 이동으로 거점 복귀 · 추모의 문 열기"
+    sub = ["문이 열리면 Esc → 체크포인트에서 재소환"]
+
+    [[section.page.step]]
+    id = "a1.G1_7.lachlann"
+    when = { league_start = true }
+    text = "{@kill}끝없는 한탄의 라클란, {@quest_item:라클란 백작의 반지}"
+
+    [[section.page.step]]
+    id = "a1.G1_7.return"
+    when = { league_start = true }
+    text = "{@portal}➞ {area}"
+    refs = { area = "area:G1_town" }
+
+    [[section.page.step]]
+    id = "a1.G1_7.lachlann-skip"
+    when = { league_start = false }
+    text = "{@kill}끝없는 한탄의 라클란 · 반지는 생략"
+
+    [[section.page.step]]
+    id = "a1.G1_7.grounds"
+    when = { league_start = false }
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:G1_11" }
+
+  [[section.page]]
+  area = "G1_town" # 클리어펠 야영지 / Clearfell Encampment
+
+    [[section.page.step]]
+    id = "a1.G1_town.hooded"
+    when = { league_start = true }
+    text = "{@quest}우나: 수수께끼의 그늘 완료, 두건 쓴 자 부활"
+
+    [[section.page.step]]
+    id = "a1.G1_town.vendors.2"
+    when = { league_start = true, optionals = true }
+    text = "{@buy}상인 물품 확인"
+
+    [[section.page.step]]
+    id = "a1.G1_town.grounds"
+    when = { league_start = true }
+    text = "{@waypoint}➞ {area}"
+    refs = { area = "area:G1_11" }
+
+  [[section.page]]
+  area = "G1_11" # 사냥터 / Hunting Grounds
+
+    [[section.page.step]]
+    id = "a1.G1_11.rewards"
+    when = { optionals = true }
+    text = "엑잘티드 오브(리그) · Dryad: 미가공 보조 젬 · 의식: 미가공 스킬 젬"
+
+    [[section.page.step]]
+    id = "a1.G1_11.crowbell"
+    text = "작업 2개(순서 무관):"
+    refs = { area = "area:G1_13_1" }
+    sub = ["가장자리에서 {area}에 들러 {@waypoint}활성화 후 돌아오기", "가장자리 체크포인트에서 {@kill}까마귀종, {@quest_item:특화의 서}"]
+
+    [[section.page.step]]
+    id = "a1.G1_13_1.waypoint"
+    text = "입구 근처 {@waypoint}활성화 후 {@area_move}➞ {area}"
+    refs = { area = "area:G1_11" }
+
+    [[section.page.step]]
+    id = "a1.G1_11.freythorn"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:G1_12" }
+    sub = ["지역 가장자리 따라"]
+
+  [[section.page]]
+  area = "G1_12" # 프레이쏜 / Freythorn
+
+    [[section.page.step]]
+    id = "a1.G1_12.waypoint"
+    text = "{@waypoint}활성화, {@waypoint}➞ {area}"
+    refs = { area = "area:G1_13_1" }
+
+  [[section.page]]
+  area = "G1_13_1" # 오검 농지 / Ogham Farmlands
+
+    [[section.page.step]]
+    id = "a1.G1_13_1.lute"
+    text = "{@hint:길이 가리키는 쪽}의 우나의 집 체크포인트 · {@quest_item:우나의 류트}"
+    hint = "road_points_to"
+    sub = ["집을 찾은 뒤 뻗어 나가는 길 중 하나를 따라가기"]
+
+    [[section.page.step]]
+    id = "a1.G1_13_1.crops"
+    when = { optionals = true }
+    text = "Crop Circle 체크포인트에서 미가공 스킬 젬"
+
+    [[section.page.step]]
+    id = "a1.G1_13_1.village"
+    text = "길 따라 {@area_move}➞ {area}, {@waypoint}활성화"
+    refs = { area = "area:G1_13_2" }
+
+  [[section.page]]
+  area = "G1_13_2" # 오검 마을 / Ogham Village
+
+    [[section.page.step]]
+    id = "a1.G1_13_2.return"
+    text = "{@waypoint}➞ {area}"
+    refs = { area = "area:G1_town" }
+
+  [[section.page]]
+  area = "G1_town" # 클리어펠 야영지 / Clearfell Encampment
+
+    [[section.page.step]]
+    id = "a1.G1_town.una.2"
+    text = "{@quest}우나: 잃어버린 류트 완료 · {@quest_item:특화의 서}"
+
+    [[section.page.step]]
+    id = "a1.G1_town.vendors.3"
+    when = { league_start = true, optionals = true }
+    text = "{@buy}상인 물품 확인"
+
+    [[section.page.step]]
+    id = "a1.G1_town.freythorn"
+    text = "{@waypoint}➞ {area}"
+    refs = { area = "area:G1_12" }
+
+  [[section.page]]
+  area = "G1_12" # 프레이쏜 / Freythorn
+
+    [[section.page.step]]
+    id = "a1.G1_12.rewards"
+    when = { optionals = true }
+    text = "미가공 보조 젬(리그)"
+
+    [[section.page.step]]
+    id = "a1.G1_12.altars"
+    text = "의식 제단 3개 정화"
+    sub = ["{@hint:끝낸 제단}이 다음 제단 방향을 가리킴"]
+    hint = "cleared_ritual"
+
+    [[section.page.step]]
+    id = "a1.G1_12.king"
+    text = "마지막 의식 제단에서 {@kill}연무 속의 왕, {@quest_item:젬꽃 해골}"
+
+    [[section.page.step]]
+    id = "a1.G1_12.return"
+    when = { league_start = true }
+    text = "{@portal}➞ {area}"
+    refs = { area = "area:G1_town" }
+
+    [[section.page.step]]
+    id = "a1.G1_12.village"
+    when = { league_start = false }
+    text = "{@waypoint}➞ {area}"
+    refs = { area = "area:G1_13_2" }
+
+  [[section.page]]
+  area = "G1_town" # 클리어펠 야영지 / Clearfell Encampment
+
+    [[section.page.step]]
+    id = "a1.G1_town.finn"
+    when = { league_start = true }
+    text = "{@quest}핀: 불길한 제단 보상 · 원소 저항 호신부"
+
+    [[section.page.step]]
+    id = "a1.G1_town.vendors.4"
+    when = { league_start = true, optionals = true }
+    text = "{@buy}상인 물품 확인"
+
+    [[section.page.step]]
+    id = "a1.G1_town.village"
+    when = { league_start = true }
+    text = "{@waypoint}➞ {area}"
+    refs = { area = "area:G1_13_2" }
+
+  [[section.page]]
+  area = "G1_13_2" # 오검 마을 / Ogham Village
+
+    [[section.page.step]]
+    id = "a1.G1_13_2.tools"
+    when = { league_start = true }
+    text = "길 따라 렌리의 작업장 체크포인트 · {@quest_item:대장장이 도구}"
+    sub = ["상자: 숙련공의 오브, 빈 룬"]
+
+    [[section.page.step]]
+    id = "a1.G1_13_2.workshop"
+    when = { league_start = false, optionals = true }
+    text = "길 따라 렌리의 작업장 체크포인트"
+    sub = ["상자: 숙련공의 오브, 빈 룬"]
+
+    [[section.page.step]]
+    id = "a1.G1_13_2.executioner"
+    text = "죽음의 안뜰에서 {@kill}사형 집행자, {@quest}레이티스 구출"
+
+    [[section.page.step]]
+    id = "a1.G1_13_2.return.2"
+    when = { league_start = true }
+    text = "{@portal}➞ {area}"
+    refs = { area = "area:G1_town" }
+
+    [[section.page.step]]
+    id = "a1.G1_13_2.ramparts"
+    when = { league_start = false }
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:G1_14" }
+
+  [[section.page]]
+  area = "G1_town" # 클리어펠 야영지 / Clearfell Encampment
+
+    [[section.page.step]]
+    id = "a1.G1_town.leitis"
+    when = { league_start = true }
+    text = "{@quest}레이티스: 미가공 스킬 젬"
+
+    [[section.page.step]]
+    id = "a1.G1_town.renly.2"
+    when = { league_start = true }
+    text = "{@quest}렌리: 룬 · {@crafting}분해 작업대 해금"
+
+    [[section.page.step]]
+    id = "a1.G1_town.vendors.5"
+    when = { league_start = true, optionals = true }
+    text = "{@buy}상인 물품 확인"
+
+    [[section.page.step]]
+    id = "a1.G1_town.ramparts"
+    when = { league_start = true }
+    text = "{@waypoint}➞ {area}"
+    refs = { area = "area:G1_14" }
+
+  [[section.page]]
+  area = "G1_14" # 저택 성벽 / The Manor Ramparts
+
+    [[section.page.step]]
+    id = "a1.G1_14.rewards"
+    when = { optionals = true }
+    text = "미가공 스킬 젬(리그)"
+
+    [[section.page.step]]
+    id = "a1.G1_14.gallows"
+    when = { optionals = true }
+    text = "외곽 교수대 체크포인트에서 미가공 보조 젬"
+
+    [[section.page.step]]
+    id = "a1.G1_14.manor"
+    text = "안쪽 가장자리 따라 {@area_move}➞ {area}"
+    refs = { area = "area:G1_15" }
+
+  [[section.page]]
+  area = "G1_15" # 오검 저택 / Ogham Manor
+
+    [[section.page.step]]
+    id = "a1.G1_15.rewards"
+    when = { optionals = true }
+    text = "연금술의 오브(리그)"
+
+    [[section.page.step]]
+    id = "a1.G1_15.candlemass"
+    text = "1층 몰락자의 예배당에서 {@kill}살아있는 의례 양초덩어리"
+    sub = ["{@quest_item:양초덩어리의 정수} 사용"]
+
+    [[section.page.step]]
+    id = "a1.G1_15.geonor"
+    text = "3층 체크포인트에서 {@kill}지오너 백작"
+
+    [[section.page.step]]
+    id = "a1.G1_15.return"
+    when = { league_start = true }
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:G1_town" }
+
+    [[section.page.step]]
+    id = "a1.G1_15.portal"
+    when = { league_start = false }
+    text = "{@portal}➞ {area}"
+    refs = { area = "area:G1_town" }
+
+  [[section.page]]
+  area = "G1_town" # 클리어펠 야영지 / Clearfell Encampment
+
+    [[section.page.step]]
+    id = "a1.G1_town.vendors.6"
+    when = { league_start = true, optionals = true }
+    text = "{@buy}상인 물품 확인"
+
+    [[section.page.step]]
+    id = "a1.G1_town.leitis.2"
+    when = { league_start = false }
+    text = "{@quest}레이티스: 미가공 스킬 젬"
+
+    [[section.page.step]]
+    id = "a1.G1_town.rune"
+    when = { league_start = false, optionals = true }
+    text = "{@quest}렌리에게 빈 룬을 가져가 원하는 룬으로 교환"
+
+    [[section.page.step]]
+    id = "a1.G1_town.vastiri"
+    text = "{@quest}두건 쓴 자와 대화, {@area_move}➞ {area}"
+    refs = { area = "area:G2_1" }

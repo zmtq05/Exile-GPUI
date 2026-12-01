@@ -16,6 +16,7 @@ use crate::{
     ids::{AreaId, GemId, StepId},
     pob::Pob,
     progress::StepPos,
+    timer::CampaignTimer,
 };
 
 pub const SLOT_FORMAT: u32 = 2;
@@ -54,6 +55,7 @@ pub struct SlotState {
     pub acquired: Vec<GemId>,
     pub progress: Option<SlotProgress>,
     pub tree_stage: u32,
+    pub campaign_timer: CampaignTimer,
 }
 
 impl Default for SlotState {
@@ -70,6 +72,7 @@ impl Default for SlotState {
             acquired: Vec::new(),
             progress: None,
             tree_stage: 0,
+            campaign_timer: CampaignTimer::default(),
         }
     }
 }
@@ -90,6 +93,8 @@ struct StoredSlot {
     acquired: Vec<GemId>,
     progress: Option<SlotProgress>,
     tree_stage: u32,
+    #[serde(default)]
+    campaign_timer: CampaignTimer,
 }
 
 fn read_tree_selection<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Vec<bool>>, D::Error> {
@@ -111,6 +116,7 @@ impl<'de> Deserialize<'de> for SlotState {
             acquired: s.acquired,
             progress: s.progress,
             tree_stage: s.tree_stage,
+            campaign_timer: s.campaign_timer,
         })
     }
 }
@@ -118,7 +124,7 @@ impl<'de> Deserialize<'de> for SlotState {
 impl Serialize for SlotState {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut slot = serializer
-            .serialize_struct("SlotState", 9 + usize::from(!self.tree_selection_origin.0))?;
+            .serialize_struct("SlotState", 10 + usize::from(!self.tree_selection_origin.0))?;
         slot.serialize_field("format_version", &self.format_version)?;
         slot.serialize_field("character_name", &self.character_name)?;
         slot.serialize_field("conditions", &self.conditions)?;
@@ -131,6 +137,7 @@ impl Serialize for SlotState {
         slot.serialize_field("acquired", &self.acquired)?;
         slot.serialize_field("progress", &self.progress)?;
         slot.serialize_field("tree_stage", &self.tree_stage)?;
+        slot.serialize_field("campaign_timer", &self.campaign_timer)?;
         slot.end()
     }
 }

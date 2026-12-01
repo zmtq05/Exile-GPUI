@@ -9,7 +9,7 @@ clap = { workspace = true, features = ["derive"] }
 dds = { version = "0.2", default-features = false }
 env_logger.workspace = true
 exile-core = { path = "../core" }
-image.workspace = true
+image = { workspace = true, features = ["jpeg"] }
 jiff.workspace = true
 log.workspace = true
 serde.workspace = true

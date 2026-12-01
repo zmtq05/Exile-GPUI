@@ -459,6 +459,16 @@ impl Render for CharacterSettings {
                             ..draft
                         },
                     ))
+                    .when(session.guide_uses_optionals(), |row| {
+                        row.child(stage(
+                            "optionals",
+                            checkbox("선택 항목", draft.optionals, theme, scale),
+                            Conditions {
+                                optionals: !draft.optionals,
+                                ..draft
+                            },
+                        ))
+                    })
                     .when(poe1, |row| {
                         row.child(stage(
                             "library",
@@ -471,24 +481,28 @@ impl Render for CharacterSettings {
                     }),
             );
         if self.draft.is_some() && draft != state.conditions {
-            left = left.child("진행 초기화됨").child(
-                row(theme, scale)
-                    .child(Self::action(
-                        theme::settings_button("적용", ButtonKind::Normal, theme, scale),
-                        CharacterEvent::ConfirmConditions(draft),
-                        generation,
-                        writable,
-                        cx,
-                    ))
-                    .child(
-                        theme::settings_button("취소", ButtonKind::Normal, theme, scale)
-                            .id("cancel-conditions")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.draft = None;
-                                cx.notify();
-                            })),
-                    ),
-            );
+            left = left
+                .when(draft.requires_progress_reset(state.conditions), |left| {
+                    left.child("진행 초기화됨")
+                })
+                .child(
+                    row(theme, scale)
+                        .child(Self::action(
+                            theme::settings_button("적용", ButtonKind::Normal, theme, scale),
+                            CharacterEvent::ConfirmConditions(draft),
+                            generation,
+                            writable,
+                            cx,
+                        ))
+                        .child(
+                            theme::settings_button("취소", ButtonKind::Normal, theme, scale)
+                                .id("cancel-conditions")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.draft = None;
+                                    cx.notify();
+                                })),
+                        ),
+                );
         }
         if let Some(pob) = session.active_pob() {
             let selection_header = |title, group, enabled, event: fn(bool) -> CharacterEvent| {

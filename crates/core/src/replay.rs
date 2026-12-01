@@ -18,7 +18,7 @@ pub enum Variant {
     Reentry,
 }
 
-/// 보이는 단계의 지역을 순서대로 내고, 연속된 같은 지역은 한 번만 낸다.
+/// 보이는 페이지의 `area`를 순서대로 내고, 연속된 같은 지역은 한 번만 낸다.
 /// 마을 왕복은 현재 지역이 마을이 아니고 해당 막의 첫 `is_town` 지역이 있을 때만 끼운다.
 pub fn guide_walk(
     view: &[VisibleStep<'_>],
@@ -28,9 +28,7 @@ pub fn guide_walk(
     let mut events = Vec::new();
     let mut last_area = None;
     for visible in view {
-        let Some(area) = visible.step.target_area.as_ref() else {
-            continue;
-        };
+        let area = &visible.page.area;
         if last_area == Some(area) {
             continue;
         }
@@ -73,7 +71,8 @@ pub struct ReplayFailure {
     pub area: AreaId,
 }
 
-/// 지역 이벤트 처리 뒤 표시 단계가 그 지역을 가리키지 않는 경우를 모은다.
+/// 지역 이벤트 처리 뒤 표시 페이지가 그 지역이 아닌 경우를 모은다.
+/// 마을 왕복 변형에서 마을 이벤트와 이미 지난 지역으로의 복귀는 우회라서 표시가 그대로여도 된다.
 /// `view`는 `Progress::start`와 같이 비어 있지 않아야 한다. 다른 로그는 무시한다.
 pub fn replay(
     events: &[LogEvent],
@@ -91,11 +90,15 @@ pub fn replay(
         };
         now = now.wrapping_add(10_000);
         progress.on_area(area, now, view, areas, lookahead_steps);
-        let display = view
+        let index = view
             .iter()
-            .find(|visible| visible.step.id == progress.display.step)
+            .position(|visible| visible.step.id == progress.display.step)
             .expect("진행 모델의 표시 단계는 현재 목록에 있어야 합니다");
-        if display.step.target_area.as_ref() != Some(area) {
+        let on_area = &view[index].page.area == area;
+        let detour = variant == Variant::TownRoundTrip
+            && (areas.get(area).is_some_and(|entry| entry.is_town)
+                || view[..=index].iter().any(|v| &v.page.area == area));
+        if !on_area && !detour {
             failures.push(ReplayFailure {
                 variant,
                 step: progress.display.step.clone(),
@@ -106,7 +109,7 @@ pub fn replay(
     failures
 }
 
-/// 조건 16가지마다 기본 경로, 마을 왕복, 재진입을 검사한다.
+/// 가이드 조건 조합마다 기본 경로, 마을 왕복, 재진입을 검사한다.
 /// 각 조건의 보이는 목록은 비어 있지 않아야 한다.
 pub fn replay_all(
     guide: &Guide,
@@ -114,7 +117,11 @@ pub fn replay_all(
     lookahead_steps: usize,
 ) -> Vec<(Conditions, ReplayFailure)> {
     let mut failures = Vec::new();
-    for conditions in all_combinations() {
+    let uses_optionals = guide.uses_optionals();
+    for conditions in all_combinations()
+        .into_iter()
+        .filter(|c| uses_optionals || !c.optionals)
+    {
         let view = visible_steps(guide, &conditions, None);
         for variant in [Variant::Plain, Variant::TownRoundTrip, Variant::Reentry] {
             let events = guide_walk(&view, &pack.names.areas, variant);

@@ -1,8 +1,11 @@
+use std::time::Duration;
+
 use exile_core::input::ResolvedKey;
 use exile_core::settings::{Hotkey, KeyName};
-use windows::Win32::System::SystemInformation::GetLocalTime;
+use windows::Win32::System::SystemInformation::{GetLocalTime, GetTickCount};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyNameTextW, MAPVK_VK_TO_VSC_EX, MapVirtualKeyW, VK_OEM_3,
+    GetAsyncKeyState, GetKeyNameTextW, GetLastInputInfo, LASTINPUTINFO, MAPVK_VK_TO_VSC_EX,
+    MapVirtualKeyW, VK_OEM_3,
 };
 
 fn virtual_key(key: KeyName) -> Result<u16, String> {
@@ -40,6 +43,12 @@ pub fn resolve(hotkey: &Hotkey) -> Result<ResolvedKey, String> {
     })
 }
 
+/// 첫 누름에서 고정된 단축키의 본체 키가 아직 눌려 있는지 확인한다.
+pub fn key_is_down(key: KeyName) -> bool {
+    // SAFETY: 가상 키만 넘겨 현재 상태를 상위 비트로 읽는다.
+    virtual_key(key).is_ok_and(|vk| unsafe { GetAsyncKeyState(i32::from(vk)) < 0 })
+}
+
 /// `GetKeyNameTextW`의 `lParam`. 스캔 코드는 비트 16–23, 확장 비트는 비트 24다.
 /// `index`는 훅 대응표 색인(`scan | extended << 8`)이다.
 pub fn key_name_param(index: u16) -> i32 {
@@ -72,4 +81,20 @@ pub fn local_ms_of_day() -> u32 {
     let now = unsafe { GetLocalTime() };
     ((u32::from(now.wHour) * 60 + u32::from(now.wMinute)) * 60 + u32::from(now.wSecond)) * 1000
         + u32::from(now.wMilliseconds)
+}
+
+/// 현재 Windows 세션에서 키보드·마우스의 마지막 입력 이후 지난 시간.
+pub fn last_input_age() -> Option<Duration> {
+    let mut info = LASTINPUTINFO {
+        cbSize: size_of::<LASTINPUTINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: 쓰기 가능한 구조체가 호출 동안 유효하고 cbSize가 초기화되어 있다.
+    unsafe { GetLastInputInfo(&mut info).as_bool() }
+        // SAFETY: GetTickCount에는 인자가 없고 값만 돌려준다.
+        .then(|| {
+            Duration::from_millis(u64::from(
+                unsafe { GetTickCount() }.wrapping_sub(info.dwTime),
+            ))
+        })
 }

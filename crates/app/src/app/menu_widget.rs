@@ -36,6 +36,7 @@ impl OpenMenuWidget {
         cx: &mut AsyncApp,
         current: &Attached,
         generation: u64,
+        campaign_timer: bool,
         tx: async_channel::Sender<MenuInput>,
     ) -> Result<Self> {
         let hook = current
@@ -64,7 +65,7 @@ impl OpenMenuWidget {
                         let _ = tx.try_send(MenuInput::MenuWidgetPicked { window, command });
                     },
                 ));
-                MenuWidget::default()
+                MenuWidget::new(campaign_timer)
             })?;
             Ok::<_, anyhow::Error>((window, rect))
         })?;

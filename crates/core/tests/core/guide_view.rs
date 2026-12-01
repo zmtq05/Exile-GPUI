@@ -4,12 +4,12 @@ use std::path::{Path, PathBuf};
 use exile_core::datapack::DataPack;
 use exile_core::game::Game;
 use exile_core::guide::conditions::Conditions;
-use exile_core::guide::parse_file;
 use exile_core::guide::placeholder::{
     Piece, SpanKind, TemplateError, parse_template, render_spans,
 };
 use exile_core::guide::suggest::suggest;
 use exile_core::guide::view::{Guide, guide_files_in, read_guide_files, visible_steps};
+use exile_core::guide::{Page, Section, parse_file};
 use exile_core::ids::AreaId;
 
 fn manifest() -> PathBuf {
@@ -48,12 +48,69 @@ fn hidden_steps_not_listed() {
 }
 
 #[test]
+fn optionals_filter_visible_steps_and_combine_with_league_start() {
+    let mut file = act(1);
+    let steps = &mut file.sections[0].pages[1].steps;
+    steps[1].when.optionals = Some(true);
+    steps[2].when.optionals = Some(true);
+    steps[3].when.optionals = Some(false);
+    let guide = Guide::new(vec![file]);
+
+    for (optionals, league_start, expected) in [
+        (false, true, &["a1-003", "a1-006"][..]),
+        (false, false, &["a1-003", "a1-006"]),
+        (true, true, &["a1-003", "a1-004"]),
+        (true, false, &["a1-003", "a1-004", "a1-005"]),
+    ] {
+        let conditions = Conditions {
+            optionals,
+            league_start,
+            ..Conditions::default()
+        };
+        let steps = visible_steps(&guide, &conditions, None);
+        assert_eq!(
+            steps
+                .iter()
+                .filter(|v| v.page.area.as_str() == "1_1_town")
+                .map(|v| v.step.id.as_str())
+                .collect::<Vec<_>>(),
+            expected
+        );
+    }
+}
+
+#[test]
+fn picture_hint_is_first_visible_one_on_the_whole_current_page() {
+    use exile_core::guide::view::{first_picture_hint, page};
+
+    let mut file = act(1);
+    file.sections[0].pages[0].steps[1].hint = Some("previous-page".into());
+    let steps = &mut file.sections[0].pages[1].steps;
+    steps[1].hint = Some("optional".into());
+    steps[1].when.optionals = Some(true);
+    steps[3].hint = Some("last-in-town".into());
+    let guide = Guide::new(vec![file]);
+    for (optionals, expected) in [(false, "last-in-town"), (true, "optional")] {
+        let c = Conditions {
+            optionals,
+            ..Conditions::default()
+        };
+        let view = visible_steps(&guide, &c, None);
+        let town = view
+            .iter()
+            .position(|v| v.step.id.as_str() == "a1-006")
+            .unwrap();
+        assert_eq!(first_picture_hint(&view[page(&view, town)]), Some(expected));
+        assert_eq!(first_picture_hint(&view[page(&view, town + 1)]), None);
+    }
+}
+
+#[test]
 fn order_across_acts() {
     let guide = Guide::new(vec![act(2), act(1)]);
     let steps = visible_steps(&guide, &Conditions::default(), None);
     assert_eq!(steps[0].act, 1);
     assert_eq!(steps[0].step.id.as_str(), "a1-001");
-    assert_eq!(steps[0].section_id, "twilight-strand-and-town");
     assert_eq!(steps.last().unwrap().act, 2);
 }
 
@@ -130,6 +187,29 @@ fn quest_item_label_renders_icon_then_colored_name() {
     assert_eq!(
         parse_template("앞{@quest_item:}"),
         Err(TemplateError::EmptyQuestItem { at: "앞".len() })
+    );
+}
+
+#[test]
+fn hint_emphasis_colors_only_its_label() {
+    let pack =
+        DataPack::load(&manifest().join("tests/fixtures/datapack-mini"), Game::Poe1).unwrap();
+    let pieces = parse_template("앞 {@hint:갈림길}에서").unwrap();
+    let spans = render_spans(&pieces, &BTreeMap::new(), &pack);
+    assert_eq!(
+        spans
+            .iter()
+            .map(|s| (s.kind, s.text.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            (SpanKind::Plain, "앞 "),
+            (SpanKind::Hint, "갈림길"),
+            (SpanKind::Plain, "에서")
+        ]
+    );
+    assert_eq!(
+        parse_template("{@hint: }"),
+        Err(TemplateError::EmptyHint { at: 0 })
     );
 }
 
@@ -347,11 +427,22 @@ fn empty_name_wins_over_particle() {
     );
 }
 
+/// 구간의 보이는 순서와 무관한 파일 순서로 `n`번째 단계.
+fn nth_step(section: &mut exile_core::guide::Section, n: usize) -> &mut exile_core::guide::Step {
+    section
+        .pages
+        .iter_mut()
+        .flat_map(|page| page.steps.iter_mut())
+        .nth(n)
+        .unwrap()
+}
+
 fn reward_guide(optional: bool) -> Guide {
     let mut file = act(1);
     file.sections.truncate(1);
-    file.sections[0].steps.truncate(1);
-    let step = &mut file.sections[0].steps[0];
+    file.sections[0].pages.truncate(1);
+    file.sections[0].pages[0].steps.truncate(1);
+    let step = &mut file.sections[0].pages[0].steps[0];
     step.optional = optional;
     step.reward_offers = vec!["second".into(), "first".into()];
     Guide::new(vec![file])
@@ -378,7 +469,7 @@ fn acquisition_lines_do_not_create_steps() {
     let copy = view[0];
     assert!(std::ptr::eq(
         copy.step,
-        &guide.files[0].sections[0].steps[0]
+        &guide.files[0].sections[0].pages[0].steps[0]
     ));
     assert_eq!(copy.step.id.as_str(), "a1-001");
     assert_eq!(
@@ -409,7 +500,9 @@ fn nonoptional_reward_without_targets_is_skipped() {
 #[test]
 fn non_reward_optional_step_is_not_hidden() {
     let mut guide = reward_guide(true);
-    guide.files[0].sections[0].steps[0].reward_offers.clear();
+    guide.files[0].sections[0].pages[0].steps[0]
+        .reward_offers
+        .clear();
     let build = exile_core::acquire::BuildPlan::default();
     let view = visible_steps(&guide, &Conditions::default(), Some(&build));
     assert_eq!(view.len(), 1);
@@ -424,7 +517,8 @@ fn no_pob_preserves_old_view() {
             .files
             .iter()
             .flat_map(|f| &f.sections)
-            .flat_map(|s| &s.steps)
+            .flat_map(|s| &s.pages)
+            .flat_map(|p| &p.steps)
             .filter(|s| s.when.matches(&conditions))
             .map(|s| &s.id)
             .collect();
@@ -483,16 +577,25 @@ fn purchase_marker_uses_first_anchor_or_town_fallback() {
     let conditions = Conditions::default();
     for carry in [false, true] {
         let mut file = act(2);
-        let steps = &mut file.sections[0].steps;
-        let mut first = steps[3].clone();
+        let mut first = file.sections[0].pages[2].steps[0].clone();
         first.id = "field-start".into();
-        steps.insert(0, first);
-        let mut second = steps[0].clone();
+        let mut second = first.clone();
         second.id = "field-end".into();
-        steps.insert(1, second);
-        steps[4].reward_offers.push("shop-offer".into());
+        let area = file.sections[0].pages[2].area.clone();
+        file.sections[0].pages.insert(
+            0,
+            Page {
+                area,
+                steps: vec![first, second],
+            },
+        );
+        nth_step(&mut file.sections[0], 4)
+            .reward_offers
+            .push("shop-offer".into());
         // These non-optional offer steps stay visible even with no currently selected line.
-        steps[5].reward_offers.push("shop-offer".into());
+        nth_step(&mut file.sections[0], 5)
+            .reward_offers
+            .push("shop-offer".into());
         let mut guide = Guide::new(vec![act(1), file]);
 
         let rewards = &mut pack.vendor.as_mut().unwrap().rewards;
@@ -508,22 +611,23 @@ fn purchase_marker_uses_first_anchor_or_town_fallback() {
         };
         assert_eq!(marker(&guide, &pack, &build).as_deref(), Some("a2-003"));
 
-        let steps = &mut guide.files[1].sections[0].steps;
-        steps[4].when = When {
+        nth_step(&mut guide.files[1].sections[0], 4).when = When {
             league_start: Some(!conditions.league_start),
             ..When::default()
         };
         assert_eq!(marker(&guide, &pack, &build).as_deref(), Some("a2-004"));
 
-        let steps = &mut guide.files[1].sections[0].steps;
-        steps[4].reward_offers.clear();
-        steps[5].reward_offers.clear();
-        steps[5].quest = Some("offerless-shop".into());
+        nth_step(&mut guide.files[1].sections[0], 4)
+            .reward_offers
+            .clear();
+        let offerless = nth_step(&mut guide.files[1].sections[0], 5);
+        offerless.reward_offers.clear();
+        offerless.quest = Some("offerless-shop".into());
         pack.vendor.as_mut().unwrap().rewards[0].quest = "offerless-shop".into();
         let build = acquire::plan(&slot, &pob, &pack);
         assert_eq!(marker(&guide, &pack, &build).as_deref(), Some("a2-004"));
 
-        guide.files[1].sections[0].steps[5].quest = None;
+        nth_step(&mut guide.files[1].sections[0], 5).quest = None;
         assert_eq!(marker(&guide, &pack, &build).as_deref(), Some("a2-002"));
         let town = "1_2_town".into();
         pack.names.areas.get_mut(&town).unwrap().is_town = false;
@@ -534,5 +638,125 @@ fn purchase_marker_uses_first_anchor_or_town_fallback() {
         acquired.acquired.push(gem.clone());
         let build = acquire::plan(&acquired, &pob, &pack);
         assert_eq!(marker(&guide, &pack, &build), None);
+    }
+}
+
+/// 구간마다 `(단계 Id, 지역, 리그 시작 때만 보임)` 페이지(단계 하나)를 가진 가이드.
+fn pages_guide(sections: &[&[(&str, &str, bool)]]) -> Guide {
+    let mut file = act(1);
+    let prototype = file.sections[0].pages[0].steps[0].clone();
+    file.sections = sections
+        .iter()
+        .enumerate()
+        .map(|(n, pages)| Section {
+            id: format!("s{n}"),
+            pages: pages
+                .iter()
+                .map(|(id, area, league_start_only)| {
+                    let mut step = prototype.clone();
+                    step.id = (*id).into();
+                    step.when.league_start = league_start_only.then_some(true);
+                    Page {
+                        area: (*area).into(),
+                        steps: vec![step],
+                    }
+                })
+                .collect(),
+        })
+        .collect();
+    Guide::new(vec![file])
+}
+
+fn page_ids(guide: &Guide, league_start: bool) -> Vec<Vec<String>> {
+    use exile_core::guide::view::page;
+
+    let conditions = Conditions {
+        league_start,
+        ..Conditions::default()
+    };
+    let view = visible_steps(guide, &conditions, None);
+    let mut pages = Vec::new();
+    let mut next = 0;
+    while next < view.len() {
+        let range = page(&view, next);
+        next = range.end;
+        pages.push(
+            view[range]
+                .iter()
+                .map(|v| v.step.id.as_str().to_owned())
+                .collect(),
+        );
+    }
+    pages
+}
+
+#[test]
+fn same_area_pages_split_by_a_hidden_page_are_one_page() {
+    let guide = pages_guide(&[&[
+        ("a", "1_1_2", false),
+        ("hidden", "1_1_town", true),
+        ("c", "1_1_2", false),
+        ("d", "1_1_3", false),
+    ]]);
+    assert_eq!(page_ids(&guide, false), [vec!["a", "c"], vec!["d"]]);
+    // 숨은 페이지가 보이면 원래대로 따로다.
+    assert_eq!(
+        page_ids(&guide, true),
+        [vec!["a"], vec!["hidden"], vec!["c"], vec!["d"]]
+    );
+}
+
+#[test]
+fn adjacent_same_area_pages_without_a_hidden_page_stay_separate() {
+    let guide = pages_guide(&[&[
+        ("a", "1_1_2", false),
+        ("b", "1_1_2", false),
+        ("c", "1_1_3", false),
+    ]]);
+    assert_eq!(page_ids(&guide, false), [vec!["a"], vec!["b"], vec!["c"]]);
+}
+
+#[test]
+fn hidden_pages_only_merge_within_a_section() {
+    let guide = pages_guide(&[
+        &[("a", "1_1_2", false)],
+        &[("hidden", "1_1_town", true)],
+        &[("c", "1_1_2", false)],
+    ]);
+    assert_eq!(page_ids(&guide, false), [vec!["a"], vec!["c"]]);
+    // 구간 첫 페이지가 숨어 있어도 다른 구간의 같은 지역 페이지와 합치지 않는다.
+    let guide = pages_guide(&[
+        &[("hidden", "1_1_town", true), ("a", "1_1_2", false)],
+        &[("c", "1_1_2", false)],
+    ]);
+    assert_eq!(page_ids(&guide, false), [vec!["a"], vec!["c"]]);
+}
+
+#[test]
+fn merged_pages_run_together_with_two_hidden_pages_between() {
+    let guide = pages_guide(&[&[
+        ("a", "1_1_2", false),
+        ("h1", "1_1_town", true),
+        ("h2", "1_1_3", true),
+        ("c", "1_1_2", false),
+    ]]);
+    assert_eq!(page_ids(&guide, false), [vec!["a", "c"]]);
+}
+
+#[test]
+fn act_three_library_page_pair_merges_only_without_league_start() {
+    use exile_core::guide::view::page;
+
+    let root = manifest().join("../../guide");
+    let guide = read_guide_files(&guide_files_in(&root)).unwrap();
+    let ids = ["a3.1_3_15.d89dd0", "a3.1_3_15.3c7b71"];
+    for (league_start, merged) in [(true, false), (false, true)] {
+        let conditions = Conditions {
+            league_start,
+            ..Conditions::default()
+        };
+        let view = visible_steps(&guide, &conditions, None);
+        let at = |id: &str| view.iter().position(|v| v.step.id.as_str() == id).unwrap();
+        assert_eq!(page(&view, at(ids[0])) == page(&view, at(ids[1])), merged);
     }
 }

@@ -16,12 +16,15 @@ pub(crate) enum WidgetCommand {
     Restart,
     Quit,
     GuideSelect,
+    ToggleTimer,
+    ResetTimer,
 }
 
 #[derive(Clone, Copy)]
 enum Submenu {
     Settings,
     Guide,
+    Timer,
 }
 
 pub(crate) struct WidgetEvent(pub(crate) Option<WidgetCommand>);
@@ -31,9 +34,17 @@ pub(crate) struct MenuWidget {
     hold: Option<Task<()>>,
     submenu: Option<Submenu>,
     finished: bool,
+    campaign_timer: bool,
 }
 
 impl MenuWidget {
+    pub(crate) fn new(campaign_timer: bool) -> Self {
+        Self {
+            campaign_timer,
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn physical_size(font_size: u8) -> (u32, u32) {
         let size = |cell: u32| {
             ((3 * cell + 4 * theme::GAP as u32) * u32::from(font_size))
@@ -84,11 +95,12 @@ impl Render for MenuWidget {
         let theme = cx.global::<Theme>();
         let scale = window.scale_factor();
         let gap = theme.px(theme::GAP, scale);
-        // 원본의 4·5·6번 칸과, 누른 칸 위·아래에서 뗄 때 고르는 보조 칸.
+        // 원본 배치의 4·5·6번과 다음 빈 칸인 2번. 보조 칸 위에서 뗄 때 선택한다.
         let cells: [Option<(&str, Option<Command>)>; 9] = match self.submenu {
             None => [
                 None,
-                None,
+                self.campaign_timer
+                    .then_some(("타이머", Some(Command::ToggleTimer))),
                 None,
                 Some(("가이드", Some(Command::Guide))),
                 Some(("설정", Some(Command::Settings))),
@@ -114,6 +126,17 @@ impl Render for MenuWidget {
                 None,
                 Some(("가이드", None)),
                 None,
+                None,
+                None,
+                None,
+                None,
+            ],
+            Some(Submenu::Timer) => [
+                None,
+                Some(("타이머", None)),
+                None,
+                None,
+                Some(("초기화", Some(Command::ResetTimer))),
                 None,
                 None,
                 None,
@@ -148,6 +171,7 @@ impl Render for MenuWidget {
                             let submenu = match command {
                                 Command::Settings => Some(Submenu::Settings),
                                 Command::Guide => Some(Submenu::Guide),
+                                Command::ToggleTimer => Some(Submenu::Timer),
                                 _ => None,
                             };
                             button

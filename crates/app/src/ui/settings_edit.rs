@@ -92,9 +92,10 @@ const CAPTURE_TOLERANCE: NumberField = NumberField {
 };
 const OTHER_NUMBERS: [NumberField; 2] = [LOOKAHEAD, CAPTURE_TOLERANCE];
 
-const HOTKEYS: [SettingKey; 8] = [
+const HOTKEYS: [SettingKey; 9] = [
     GuidePrev,
     GuideNext,
+    GuideHint,
     Omni,
     Universal,
     ToggleGuide,
@@ -633,6 +634,7 @@ impl SettingsWindow {
                     .zip([
                         Some(keys.guide_prev),
                         Some(keys.guide_next),
+                        keys.guide_hint,
                         Some(keys.omni),
                         keys.universal,
                         keys.toggle_guide,
@@ -792,7 +794,12 @@ impl SettingsWindow {
             .when(
                 matches!(
                     key,
-                    Universal | ToggleGuide | ToggleGuideSelect | ToggleSettings | ToggleDebug
+                    GuideHint
+                        | Universal
+                        | ToggleGuide
+                        | ToggleGuideSelect
+                        | ToggleSettings
+                        | ToggleDebug
                 ),
                 |row| {
                     row.child(

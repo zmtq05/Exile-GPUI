@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use super::conditions::When;
 use crate::ids::{AreaId, OfferId, QuestId, StepId};
 
-pub const GUIDE_FORMAT: u32 = 2;
+pub const GUIDE_FORMAT: u32 = 3;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -32,6 +32,14 @@ pub struct GuideMeta {
 #[serde(deny_unknown_fields)]
 pub struct Section {
     pub id: String,
+    #[serde(rename = "page", default)]
+    pub pages: Vec<Page>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Page {
+    pub area: AreaId,
     #[serde(rename = "step", default)]
     pub steps: Vec<Step>,
 }
@@ -40,10 +48,6 @@ pub struct Section {
 #[serde(deny_unknown_fields)]
 pub struct Step {
     pub id: StepId,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub target_area: Option<AreaId>,
-    #[serde(default)]
-    pub passing: bool,
     #[serde(default)]
     pub when: When,
     pub text: String,
@@ -51,6 +55,8 @@ pub struct Step {
     pub refs: BTreeMap<String, String>,
     #[serde(default)]
     pub sub: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hint: Option<String>,
     #[serde(default)]
     pub optional: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -61,6 +67,19 @@ pub struct Step {
     pub reward_offers: Vec<OfferId>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source: Option<StepSource>,
+}
+
+/// 파일 이름만 받아 팩 안의 그림 경로로 바꾼다.
+pub fn hint_pack_path(name: &str) -> Option<PathBuf> {
+    if name.trim().is_empty()
+        || matches!(name, "." | "..")
+        || name
+            .chars()
+            .any(|c| c.is_control() || "<>:\"/\\|?*".contains(c))
+    {
+        return None;
+    }
+    Some(PathBuf::from(format!("hints/{name}.jpg")))
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -136,7 +155,7 @@ pub struct SourceLocation {
     pub column: u32,
 }
 
-/// 경로 문자열(`section[0].step[1].target_area` 등)에서 값 시작 위치로 가는 표.
+/// 경로 문자열(`section[0].page[1].area` 등)에서 값 시작 위치로 가는 표.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SourceMap(BTreeMap<String, SourceLocation>);
 

@@ -2,8 +2,8 @@
 use std::{cell::Cell, rc::Rc};
 
 use exile_core::{
-    datapack::DataPack,
-    gem_links::LinkGroup,
+    datapack::{DataPack, GemKind},
+    gem_links::{LinkGroup, LinkTarget},
     geometry::{PhysicalPoint, PhysicalRect, physical_height_ceil},
     guide::SpanKind,
     ids::GemId,
@@ -72,16 +72,22 @@ pub struct GemLinksView {
 }
 
 impl GemLinksView {
-    pub(crate) fn new(pack: &DataPack, gem: Option<&GemId>, groups: Vec<LinkGroup>) -> Self {
+    pub(crate) fn new(pack: &DataPack, target: &LinkTarget, groups: Vec<LinkGroup>) -> Self {
         const LIMIT: usize = 6;
         let extra = groups.len().saturating_sub(LIMIT);
+        let title = match target {
+            LinkTarget::Cut(gem) => GemLabel::new(pack, Some(gem), gem.as_str(), true),
+            LinkTarget::Uncut(kind) => {
+                let name = match kind {
+                    GemKind::Skill => "미가공 스킬 젬",
+                    GemKind::Support => "미가공 보조 젬",
+                    GemKind::Spirit => "미가공 정신력 젬",
+                };
+                GemLabel::new(pack, None, name, false)
+            }
+        };
         Self {
-            title: GemLabel::new(
-                pack,
-                gem,
-                gem.map_or("PoB 젬 링크", GemId::as_str),
-                gem.is_some(),
-            ),
+            title,
             groups: groups
                 .into_iter()
                 .take(LIMIT)

@@ -968,7 +968,7 @@ fn semantic_guide_error_removes_pack() {
     let path = repo.0.join("guide/act-1.toml");
     let text = fs::read_to_string(&path)
         .unwrap()
-        .replace("target_area = \"1_1_1\"", "target_area = \"not-an-area\"");
+        .replace("area = \"1_1_1\"", "area = \"not-an-area\"");
     fs::write(path, text).unwrap();
     assert!(repo.run().is_err());
     repo.assert_unpublished();
@@ -1062,21 +1062,35 @@ fn poe2_pack_omits_staged_trees_and_checks_its_own_optional_guide() {
     fs::create_dir(&guide).unwrap();
     let act = r#"
 [meta]
-format_version = 2
+format_version = 3
 act = 1
 datapack_min = "3.29"
 
 [[section]]
 id = "beach"
 
-[[section.step]]
+[[section.page]]
+area = "1_1_1"
+
+[[section.page.step]]
 id = "a1-001"
-target_area = "1_1_1"
-text = "길을 따라 진행하세요."
+text = "{@hint:길}을 따라 진행하세요."
+hint = "road+sign"
 "#;
     fs::write(guide.join("act-1.toml"), act).unwrap();
     let notice = "NOTICE-Exile-UI.txt";
     fs::write(guide.join(notice), "fixture MIT notice").unwrap();
+    let hints = repo.0.join("tools/datapack/hints");
+    fs::create_dir_all(hints.join("poe1")).unwrap();
+    fs::create_dir_all(hints.join("poe2")).unwrap();
+    fs::write(hints.join("poe1/other-game.jpg"), b"PoE1").unwrap();
+    let hints_notice = "NOTICE-Exile-UI-hints.txt";
+    fs::write(hints.join("poe2").join(hints_notice), "그림 힌트 고지").unwrap();
+    assert!(pack::run(&build, &repo.0, &cfg).is_err());
+    let jpg_source = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tools/datapack/hints/poe2/road_points_to.jpg");
+    let jpg = fs::read(&jpg_source).unwrap();
+    fs::copy(jpg_source, hints.join("poe2/road+sign.jpg")).unwrap();
     let folder = pack::run(&build, &repo.0, &cfg).unwrap();
     assert_eq!(
         fs::read_to_string(folder.join("guide/act-1.toml")).unwrap(),
@@ -1087,7 +1101,24 @@ text = "길을 따라 진행하세요."
         "fixture MIT notice"
     );
     assert!(!folder.join("guide/act-2.toml").exists());
+    assert_eq!(fs::read(folder.join("hints/road+sign.jpg")).unwrap(), jpg);
+    assert!(!folder.join("hints/other-game.jpg").exists());
+    assert_eq!(
+        fs::read_to_string(folder.join(hints_notice)).unwrap(),
+        "그림 힌트 고지"
+    );
+    let pack = DataPack::load(&folder, Game::Poe2).unwrap();
+    assert!(pack.meta.files.contains_key("hints/road+sign.jpg"));
+    assert!(pack.meta.files.contains_key(hints_notice));
     check::run(&folder, Game::Poe2).unwrap();
+
+    fs::write(folder.join("hints/road+sign.jpg"), b"invalid JPEG").unwrap();
+    let error = check::run(&folder, Game::Poe2).unwrap_err();
+    assert!(error.to_string().contains("그림 힌트 JPEG 검사 실패"));
+    assert!(error.to_string().contains("road+sign.jpg"));
+
+    fs::remove_file(folder.join("hints/road+sign.jpg")).unwrap();
+    assert!(check::run(&folder, Game::Poe2).is_err());
 
     fs::write(folder.join("guide/act-1.toml"), "broken = [").unwrap();
     assert!(check::run(&folder, Game::Poe2).is_err());

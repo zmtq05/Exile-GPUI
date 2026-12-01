@@ -837,7 +837,7 @@ fn present_guide_anchor_and_excluded_gems_need_no_diagnostics() {
     vendor(&mut pack, "B", "quest-id", 1);
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/guide/valid");
     let mut guide = read_guide_files(&guide_files_in(&root)).unwrap();
-    guide.files[0].sections[0].steps[0]
+    guide.files[0].sections[0].pages[0].steps[0]
         .reward_offers
         .push("offer-id".into());
     assert!(validate_acquire_anchors(&guide, &acquire::plan(&slot, &pob, &pack)).is_empty());
@@ -893,7 +893,8 @@ mod quest_anchor {
             .files
             .iter_mut()
             .flat_map(|file| file.sections.iter_mut())
-            .flat_map(|section| section.steps.iter_mut())
+            .flat_map(|section| section.pages.iter_mut())
+            .flat_map(|page| page.steps.iter_mut())
     }
 
     fn step_mut<'a>(guide: &'a mut Guide, id: &str) -> &'a mut Step {
@@ -911,7 +912,8 @@ mod quest_anchor {
             .files
             .last()
             .and_then(|file| file.sections.last())
-            .and_then(|section| section.steps.last())
+            .and_then(|section| section.pages.last())
+            .and_then(|page| page.steps.last())
             .unwrap()
             .id
             .as_str()

@@ -62,8 +62,7 @@ pub struct DebugInputs<'a> {
     pub area: Option<&'a str>,
     pub step: &'a str,
     pub max_step: &'a str,
-    pub target_area: Option<&'a str>,
-    pub off_route: Option<&'a str>,
+    pub page_area: Option<&'a str>,
     pub last_log_line: Option<LogTime>,
     /// 오래된 것이 앞이다.
     pub records: &'a VecDeque<InputRecord>,
@@ -231,8 +230,7 @@ fn progress_rows(inputs: &DebugInputs) -> Vec<DebugRow> {
             "단계",
             format!("{} / 최대 {}", inputs.step, inputs.max_step),
         ),
-        plain("목표 지역", text_or_none(inputs.target_area)),
-        plain("경로 밖", text_or_none(inputs.off_route)),
+        plain("페이지 지역", text_or_none(inputs.page_area)),
         plain(
             "마지막 로그 줄",
             inputs.last_log_line.map_or(NONE.to_owned(), log_time_label),

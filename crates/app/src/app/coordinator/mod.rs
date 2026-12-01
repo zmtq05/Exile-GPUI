@@ -5,7 +5,7 @@ mod panels;
 
 use std::{
     cell::{Cell, RefCell},
-    path::PathBuf,
+    path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
     time::{Duration, Instant},
@@ -31,7 +31,7 @@ use super::{
     MenuInput, RuntimeAppState, Startup, enqueue_slots,
     pumps::{
         CopyNoticeInput, DebugRecording, apply_log_event, connect_hook, copy_notice_pump,
-        hook_pump, log_pump, watch_pump,
+        hook_pump, log_pump, sample_campaign_timer, watch_pump,
     },
     settings_door::{
         NativeSettings, OpenSettings, SettingsDoor, SettingsWiring, settings_open_failed,
@@ -72,6 +72,7 @@ struct Coordinator {
     _subscriptions: Vec<Subscription>,
     dirs: AppDirs,
     app_file: PathBuf,
+    campaign_runs_file: PathBuf,
     settings: Settings,
     tray: Tray,
     model: Entity<SessionModel>,
@@ -117,6 +118,13 @@ struct Coordinator {
     next_search: Instant,
     next_check: Instant,
     next_stats: Instant,
+    next_campaign_tick: Instant,
+}
+
+fn enqueue_campaign_runs(session: &mut Session, path: &Path, queue: &SaveQueue) {
+    for csv in session.take_campaign_runs() {
+        queue.append_csv(path.to_owned(), csv);
+    }
 }
 
 pub(super) fn start(
@@ -231,6 +239,8 @@ pub(super) fn start(
     let tracker = Rc::new(RefCell::new(SaveTracker::default()));
     let observer_tracker = tracker.clone();
     let observer_home = dirs.game_home.clone();
+    let campaign_runs_file = dirs.game_home.join("campaign-runs.csv");
+    let observer_campaign_file = campaign_runs_file.clone();
     let observer_worker = Rc::downgrade(&worker);
     let observer_epoch = foreground_epoch.clone();
     let mut observed_view = model.read(cx).session.view_generation();
@@ -253,6 +263,7 @@ pub(super) fn start(
                     &mut observer_tracker.borrow_mut(),
                     false,
                 );
+                enqueue_campaign_runs(&mut model.session, &observer_campaign_file, queue);
             }
             for notice in model.session.take_notices() {
                 let _ = session_notices.try_send(PublishedNotice::capture(notice));
@@ -283,6 +294,7 @@ pub(super) fn start(
                 ),
                 GuideSelectEvent::Select(_) | GuideSelectEvent::Close => {
                     if let GuideSelectEvent::Select(number) = event {
+                        sample_campaign_timer(model, true);
                         model.session.select_slot(*number)?;
                     }
                     slots.close(&mut model.session);
@@ -338,6 +350,17 @@ pub(super) fn start(
             .new(|_| UiSettings::new(settings.clone(), dirs.settings_file.clone(), restart::spawn)),
         tx: menu_tx.clone(),
     };
+    let campaign_model = model.clone();
+    let campaign_settings = cx.observe(&settings_wiring.settings, move |settings, cx| {
+        let enabled = settings.read(cx).ui().campaign_timer;
+        campaign_model.update(cx, |model, cx| {
+            if model.session.campaign_timer_enabled() != enabled {
+                sample_campaign_timer(model, model.debug.game_foreground);
+                model.session.set_campaign_timer_enabled(enabled);
+                cx.notify();
+            }
+        });
+    });
     let restart_tx = menu_tx.clone();
     let restart_subscription = cx.subscribe(
         &settings_wiring.settings,
@@ -349,6 +372,7 @@ pub(super) fn start(
     );
     let subscriptions = vec![
         observer,
+        campaign_settings,
         restart_subscription,
         guide_subscription.expect("가이드 높이 구독"),
         debug_subscription.expect("디버그 높이 구독"),
@@ -367,6 +391,7 @@ pub(super) fn start(
         _subscriptions: subscriptions,
         dirs,
         app_file,
+        campaign_runs_file,
         settings,
         tray,
         model,
@@ -416,6 +441,7 @@ pub(super) fn start(
             gem_cut: None,
             item_menu: None,
             menu_widget: None,
+            guide_hint: Default::default(),
             tree,
         },
         detection_ticket: None,
@@ -434,6 +460,7 @@ pub(super) fn start(
         next_search: now,
         next_check: now,
         next_stats: now,
+        next_campaign_tick: now,
     };
     cx.spawn(async move |cx| {
         // `adopt` can send Win32 messages synchronously. The App borrow has ended here.
@@ -509,6 +536,7 @@ impl Coordinator {
             if restarting {
                 break;
             }
+            self.poll_campaign_timer(cx);
             // 커서 이탈은 보이는 목록 창의 물리 사각형으로 판정한다(요소 on_hover에 의존하지 않는다).
             if self.shown[PANEL_SEARCH]
                 && self.menu_state.open.is_some()
@@ -547,6 +575,19 @@ impl Coordinator {
         }
     }
 
+    fn poll_campaign_timer(&mut self, cx: &mut AsyncApp) {
+        let now = Instant::now();
+        if now < self.next_campaign_tick {
+            return;
+        }
+        self.next_campaign_tick = now + Duration::from_secs(1);
+        self.model.update(cx, |model, cx| {
+            if model.debug.game_foreground && sample_campaign_timer(model, true) {
+                cx.notify();
+            }
+        });
+    }
+
     fn close_transient_overlays(&mut self, cx: &mut AsyncApp) {
         let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());
         self.overlays.close_transient(cx, hook);
@@ -562,6 +603,7 @@ impl Coordinator {
             if model.debug.game_foreground == foreground {
                 return false;
             }
+            sample_campaign_timer(model, foreground);
             model.debug.game_foreground = foreground;
             cx.notify();
             true
@@ -645,6 +687,16 @@ impl Coordinator {
 
     fn drain_save_and_notices(&mut self, cx: &mut AsyncApp) {
         while let Ok(done) = self.done_rx.try_recv() {
+            if done.path == self.campaign_runs_file {
+                if let Err(error) = done.result {
+                    self.windows.notices.push(UiNotice::new(
+                        "campaign-save",
+                        format!("캠페인 기록을 저장하지 못했습니다: {error}"),
+                        NoticeLevel::Error,
+                    ));
+                }
+                continue;
+            }
             let current = if done.path == self.app_file {
                 self.placement_save == Some(done.generation)
             } else {
@@ -760,6 +812,7 @@ impl Coordinator {
         }
         self.overlays.close_transient(cx, current.hook.as_deref());
         self.model.update(cx, |model, cx| {
+            sample_campaign_timer(model, false);
             self.slots.borrow_mut().close(&mut model.session);
             model.debug.game_foreground = false;
             cx.notify();
@@ -769,6 +822,7 @@ impl Coordinator {
         self.foreground_epoch.foreground(false);
         self.worker.set_foreground(false);
         self.model.update(cx, |model, cx| {
+            sample_campaign_timer(model, false);
             model.debug.game_foreground = false;
             model.debug.stats = None;
             model.debug.key_start_error = None;
@@ -922,6 +976,7 @@ impl Coordinator {
             HookHandle::initial_foreground,
         );
         self.model.update(cx, |model, cx| {
+            sample_campaign_timer(model, game_foreground);
             model.debug.game_foreground = game_foreground;
             cx.notify();
         });
@@ -964,6 +1019,7 @@ impl Coordinator {
                     gem_cut,
                     item_menu,
                     menu_widget,
+                    mut guide_hint,
                     mut tree,
                 },
             mut settings_door,
@@ -983,6 +1039,7 @@ impl Coordinator {
             mut app_state,
             dirs,
             app_file,
+            campaign_runs_file,
             done_rx,
             ready_menu,
             menu_rx,
@@ -995,12 +1052,16 @@ impl Coordinator {
         let model = &settings_wiring.model;
         let slots = &settings_wiring.slots;
         let home = &dirs.game_home;
+        model.update(cx, |model, _| {
+            sample_campaign_timer(model, false);
+        });
         if let Some(popup) = item_menu {
             popup.close(cx, attached.as_ref().and_then(|a| a.hook.as_deref()));
         }
         if let Some(popup) = menu_widget {
             popup.close(cx, attached.as_ref().and_then(|a| a.hook.as_deref()));
         }
+        guide_hint.close(cx);
         // 저장이 지연돼도 첫 await 전에 창과 입력·대기 요청부터 정리한다.
         windows.hide();
         if let Some(popup) = acquire {
@@ -1067,13 +1128,15 @@ impl Coordinator {
                 }
             }
             queue.as_ref().and_then(|queue| {
-                app_state.enqueue_shutdown(
+                let generation = app_state.enqueue_shutdown(
                     &mut model.session,
                     home,
                     &app_file,
                     queue,
                     &mut tracker.borrow_mut(),
-                )
+                );
+                enqueue_campaign_runs(&mut model.session, &campaign_runs_file, queue);
+                generation
             })
         });
         cx.background_executor()
@@ -1086,6 +1149,8 @@ impl Coordinator {
         while let Ok(done) = done_rx.try_recv() {
             let current = if done.path == app_file {
                 app_generation == Some(done.generation)
+            } else if done.path == campaign_runs_file {
+                true
             } else {
                 model.read_with(cx, |model, _| {
                     tracker

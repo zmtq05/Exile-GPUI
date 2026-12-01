@@ -651,6 +651,16 @@ impl SettingsWindow {
         );
     }
 
+    fn toggle_campaign_timer(&mut self, cx: &mut Context<Self>) {
+        self.change(
+            Ui {
+                campaign_timer: !self.ui.campaign_timer,
+                ..self.ui.clone()
+            },
+            cx,
+        );
+    }
+
     fn step_guide_fade_seconds(&mut self, delta: i8, cx: &mut Context<Self>) {
         if !self.ui.guide_fade {
             return;
@@ -964,6 +974,23 @@ impl SettingsWindow {
                             && self.ui.guide_fade_seconds < *GUIDE_FADE_SECONDS_RANGE.end(),
                         "settings-guide-fade-plus",
                     )),
+            )
+            .child(
+                div().flex().child(
+                    theme::settings_hover(
+                        div()
+                            .flex()
+                            .flex_shrink_0()
+                            .items_center()
+                            .gap(gap)
+                            .p(gap)
+                            .child(theme::checkbox(self.ui.campaign_timer, theme, scale))
+                            .child("캠페인 타이머"),
+                    )
+                    .id("settings-campaign-timer")
+                    .debug_selector(|| "settings-campaign-timer".into())
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_campaign_timer(cx))),
+                ),
             )
             .children(self.guide_fields(scale, cx))
             .child(

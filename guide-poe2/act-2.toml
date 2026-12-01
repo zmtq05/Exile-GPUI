@@ -1,476 +1,464 @@
 [meta]
-format_version = 2
+format_version = 3
 act = 2
 datapack_min = "0.5"
 
 [[section]]
 id = "a2"
 
-  [[section.step]]
-  id = "a2.G2_1.rewards"
-  target_area = "G2_1" # 바스티리 외곽 / Vastiri Outskirts
-  text = "선택: 미가공 정신력 젬(리그) · 초토화된 야영지 체크포인트: 미가공 보조 젬"
-
-  [[section.step]]
-  id = "a2.G2_1.rathbreaker"
-  target_area = "G2_1" # 바스티리 외곽 / Vastiri Outskirts
-  text = "습격자의 절벽에서 {@kill}토성파괴자"
-  sub = ["창이 꽂힌 줄을 따라 뼈로 된 통로 찾기"]
-
-  [[section.step]]
-  id = "a2.G2_1.exit"
-  target_area = "G2_1" # 바스티리 외곽 / Vastiri Outskirts
-  text = "{@portal}로 입구에 돌아가기"
-
-  [[section.step]]
-  id = "a2.G2_1.zarka"
-  target_area = "G2_1" # 바스티리 외곽 / Vastiri Outskirts
-  text = "{@quest}자르카: 미가공 스킬 젬, {@area_move}➞ {area}"
-  refs = { area = "area:G2_town" }
-
-  [[section.step]]
-  id = "a2.G2_town.hooded"
-  target_area = "G2_town" # 아르듀라 카라반 / The Ardura Caravan
-  text = "{@quest}두건 쓴 자와 대화"
-
-  [[section.step]]
-  id = "a2.G2_town.vendors"
-  target_area = "G2_town" # 아르듀라 카라반 / The Ardura Caravan
-  when = { league_start = true }
-  text = "선택: {@buy}상인 물품 확인"
-
-  [[section.step]]
-  id = "a2.G2_town.asala"
-  target_area = "G2_town" # 아르듀라 카라반 / The Ardura Caravan
-  text = "{@quest}세케마 아살라와 대화"
-
-  [[section.step]]
-  id = "a2.G2_town.quarry"
-  target_area = "G2_town" # 아르듀라 카라반 / The Ardura Caravan
-  text = "사막 지도 ➞ {area}"
-  refs = { area = "area:G2_10_1" }
-
-  [[section.step]]
-  id = "a2.G2_10_1.cache"
-  target_area = "G2_10_1" # 모둔 채석장 / Mawdun Quarry
-  text = "선택: 외곽 War Cache 체크포인트에서 숙련공의 오브"
-
-  [[section.step]]
-  id = "a2.G2_10_1.mine"
-  target_area = "G2_10_1" # 모둔 채석장 / Mawdun Quarry
-  text = "{@area_move}➞ {area}"
-  refs = { area = "area:G2_10_2" }
-
-  [[section.step]]
-  id = "a2.G2_10_2.rewards"
-  target_area = "G2_10_2" # 모둔 광산 / Mawdun Mine
-  text = "선택: 엑잘티드 오브(리그)"
-
-  [[section.step]]
-  id = "a2.G2_10_2.rudja"
-  target_area = "G2_10_2" # 모둔 광산 / Mawdun Mine
-  text = "↑ 또는 ↗ · 탄약 벙커에서 {@kill}공포의 기술자 룻자"
-
-  [[section.step]]
-  id = "a2.G2_10_2.risu"
-  target_area = "G2_10_2" # 모둔 광산 / Mawdun Mine
-  text = "{@quest}파리둔 탈주자 리수와 대화, {@portal}➞ {area}"
-  refs = { area = "area:G2_town" }
-
-  [[section.step]]
-  id = "a2.G2_town.vendors.2"
-  target_area = "G2_town" # 아르듀라 카라반 / The Ardura Caravan
-  when = { league_start = true }
-  text = "선택: {@buy}상인 물품 확인"
-
-  [[section.step]]
-  id = "a2.G2_town.risu"
-  target_area = "G2_town" # 아르듀라 카라반 / The Ardura Caravan
-  text = "{@quest}리수, {@quest}세케마 아살라와 대화"
-
-  [[section.step]]
-  id = "a2.G2_town.passage"
-  target_area = "G2_town" # 아르듀라 카라반 / The Ardura Caravan
-  text = "사막 지도 ➞ {area}"
-  refs = { area = "area:G2_2" }
-
-  [[section.step]]
-  id = "a2.G2_2.rewards"
-  target_area = "G2_2" # 배반자의 통로 / Traitor's Passage
-  text = "선택: Bell Chest 체크포인트에서 미가공 스킬 젬"
-
-  [[section.step]]
-  id = "a2.G2_2.intersection"
-  target_area = "G2_2" # 배반자의 통로 / Traitor's Passage
-  text = "갈림길 체크포인트 찾기"
-
-  [[section.step]]
-  id = "a2.G2_2.balbala"
-  target_area = "G2_2" # 배반자의 통로 / Traitor's Passage
-  text = "선택: 일찍 전직하려면 양피지를 따라 배반자의 잊힌 감옥으로"
-  sub = ["{@kill}배반자 발바라, {@quest_item:발바라의 바리야}"]
-
-  [[section.step]]
-  id = "a2.G2_2.gates"
-  target_area = "G2_2" # 배반자의 통로 / Traitor's Passage
-  text = "장식 없는 벽 따라 {@area_move}➞ {area}"
-  refs = { area = "area:G2_3" }
-
-  [[section.step]]
-  id = "a2.G2_3.rewards"
-  target_area = "G2_3" # 할라니 관문 / The Halani Gates
-  text = "선택: 세공사의 프리즘(리그) · 전방 지휘 막사 체크포인트: 공격 무기"
-
-  [[section.step]]
-  id = "a2.G2_3.jamanra"
-  target_area = "G2_3" # 할라니 관문 / The Halani Gates
-  text = "{@kill}일어난 왕 자만라 · 전투 구역 계단 이용"
-
-  [[section.step]]
-  id = "a2.G2_3.return"
-  target_area = "G2_3" # 할라니 관문 / The Halani Gates
-  text = "체크포인트 활성화, {@portal}➞ {area}"
-  refs = { area = "area:G2_town" }
-
-  [[section.step]]
-  id = "a2.G2_town.vendors.3"
-  target_area = "G2_town" # 아르듀라 카라반 / The Ardura Caravan
-  when = { league_start = true }
-  text = "선택: {@buy}상인 물품 확인"
-
-  [[section.step]]
-  id = "a2.G2_town.zarka"
-  target_area = "G2_town" # 아르듀라 카라반 / The Ardura Caravan
-  text = "{@quest}자르카: 미가공 스킬 젬 · {@quest}세케마 아살라와 대화"
-
-  [[section.step]]
-  id = "a2.G2_town.trial"
-  target_area = "G2_town" # 아르듀라 카라반 / The Ardura Caravan
-  text = "선택: 일찍 전직하려면 사막 지도 ➞ {area}"
-  refs = { area = "area:G2_13" }
-
-  [[section.step]]
-  id = "a2.G2_town.badlands"
-  target_area = "G2_town" # 아르듀라 카라반 / The Ardura Caravan
-  text = "사막 지도 ➞ {area}"
-  refs = { area = "area:G2_5_1" }
-
-  [[section.step]]
-  id = "a2.G2_13.trial"
-  target_area = "G2_13" # 세케마의 시련 / Trial of the Sekhemas
-  text = "{@trial}유물 제단에 발바라의 바리야 넣기 · 시련 완료 후 전직 제단"
-
-  [[section.step]]
-  id = "a2.G2_13.return"
-  target_area = "G2_13" # 세케마의 시련 / Trial of the Sekhemas
-  text = "{@waypoint}➞ {area}, 사막 지도 ➞ {area_2}"
-  refs = { area = "area:G2_town", area_2 = "area:G2_5_1" }
-
-  [[section.step]]
-  id = "a2.G2_5_1.rewards"
-  target_area = "G2_5_1" # 마스토돈 불모지 / Mastodon Badlands
-  text = "선택: 하위 쥬얼러 오브(리그) · 화석 체크포인트: 미가공 보조 젬"
-
-  [[section.step]]
-  id = "a2.G2_5_1.abyss"
-  target_area = "G2_5_1" # 마스토돈 불모지 / Mastodon Badlands
-  text = "선택: 심연에서 갉힌 턱뼈 · 바닥 균열 따라 {area}에 들러 거점 활성화"
-  refs = { area = "area:Abyss_Intro" }
-
-  [[section.step]]
-  id = "a2.G2_5_1.bone-pits"
-  target_area = "G2_5_1" # 마스토돈 불모지 / Mastodon Badlands
-  text = "{@area_move}➞ {area}"
-  refs = { area = "area:G2_5_2" }
-
-  [[section.step]]
-  id = "a2.G2_5_2.relic"
-  target_area = "G2_5_2" # 뼈 구덩이 / The Bone Pits
-  text = "{@kill}하이에나 · {@quest_item:태양 혈족 유물}"
-
-  [[section.step]]
-  id = "a2.G2_5_2.tusks"
-  target_area = "G2_5_2" # 뼈 구덩이 / The Bone Pits
-  text = "{@kill}고대의 군상 에크밥과 죽음군주 이크탑 · {@quest_item:마스토돈 엄니}"
-
-  [[section.step]]
-  id = "a2.G2_5_2.return"
-  target_area = "G2_5_2" # 뼈 구덩이 / The Bone Pits
-  text = "{@portal}➞ {area}"
-  refs = { area = "area:G2_town" }
-
-  [[section.step]]
-  id = "a2.G2_town.zarka.2"
-  target_area = "G2_town" # 아르듀라 카라반 / The Ardura Caravan
-  text = "{@quest}자르카에게 마스토돈 엄니 전달: 미가공 보조 젬"
-
-  [[section.step]]
-  id = "a2.G2_town.vendors.4"
-  target_area = "G2_town" # 아르듀라 카라반 / The Ardura Caravan
-  when = { league_start = true }
-  text = "선택: {@buy}상인 물품 확인"
-
-  [[section.step]]
-  id = "a2.G2_town.keth"
-  target_area = "G2_town" # 아르듀라 카라반 / The Ardura Caravan
-  text = "사막 지도 ➞ {area}"
-  refs = { area = "area:G2_4_1" }
-
-  [[section.step]]
-  id = "a2.G2_4_1.rewards"
-  target_area = "G2_4_1" # 케스 / Keth
-  text = "선택: 계단이 있는 곳 2개 확인 · 목걸이"
-
-  [[section.step]]
-  id = "a2.G2_4_1.relic"
-  target_area = "G2_4_1" # 케스 / Keth
-  text = "독사를 따라가며 {@kill}처치, {@quest_item:카발라 혈족 유물}"
-
-  [[section.step]]
-  id = "a2.G2_4_1.kabala"
-  target_area = "G2_4_1" # 케스 / Keth
-  text = "끝에서 {@kill}위압자 여왕 카발라, {@quest_item:특화의 서}"
-
-  [[section.step]]
-  id = "a2.G2_4_1.lost-city"
-  target_area = "G2_4_1" # 케스 / Keth
-  text = "{@area_move}➞ {area}"
-  refs = { area = "area:G2_4_2" }
-  sub = ["지역 반대편"]
-
-  [[section.step]]
-  id = "a2.G2_4_2.rewards"
-  target_area = "G2_4_2" # 잃어버린 도시 / The Lost City
-  text = "선택: 아켈리의 무덤 체크포인트에서 미가공 정신력 젬 · 치장된 갑충석: 주얼"
-
-  [[section.step]]
-  id = "a2.G2_4_2.shrines"
-  target_area = "G2_4_2" # 잃어버린 도시 / The Lost City
-  text = "{@area_move}➞ {area}"
-  refs = { area = "area:G2_4_3" }
-  sub = ["첫 복도가 가리키는 쪽 · 외곽 V자 다리 체크포인트"]
-
-  [[section.step]]
-  id = "a2.G2_4_3.rewards"
-  target_area = "G2_4_3" # 묻힌 성소 / Buried Shrines
-  text = "선택: Elemental Offering 체크포인트에서 저항 반지와 룬"
-
-  [[section.step]]
-  id = "a2.G2_4_3.azarian"
-  target_area = "G2_4_3" # 묻힌 성소 / Buried Shrines
-  text = "케스의 심장부에서 {@kill}버림받은 아들 아자리안"
-
-  [[section.step]]
-  id = "a2.G2_4_3.halani"
-  target_area = "G2_4_3" # 묻힌 성소 / Buried Shrines
-  text = "{@quest}물의 여신 할라니: 영원히 타는 잉걸불 → {@quest_item:물의 정수}"
-
-  [[section.step]]
-  id = "a2.G2_4_3.return"
-  target_area = "G2_4_3" # 묻힌 성소 / Buried Shrines
-  text = "{@portal}➞ {area}"
-  refs = { area = "area:G2_town" }
-
-  [[section.step]]
-  id = "a2.G2_town.zarka.3"
-  target_area = "G2_town" # 아르듀라 카라반 / The Ardura Caravan
-  text = "{@quest}자르카에게 물의 정수 전달: 미가공 보조 젬"
-
-  [[section.step]]
-  id = "a2.G2_town.vendors.5"
-  target_area = "G2_town" # 아르듀라 카라반 / The Ardura Caravan
-  when = { league_start = true }
-  text = "선택: {@buy}상인 물품 확인"
-
-  [[section.step]]
-  id = "a2.G2_town.valley"
-  target_area = "G2_town" # 아르듀라 카라반 / The Ardura Caravan
-  text = "사막 지도 ➞ {area}"
-  refs = { area = "area:G2_6" }
-
-  [[section.step]]
-  id = "a2.G2_6.abyss"
-  target_area = "G2_6" # 거신의 계곡 / Valley of the Titans
-  text = "선택: 심연에서 갉힌 갈비뼈"
-
-  [[section.step]]
-  id = "a2.G2_6.seals"
-  target_area = "G2_6" # 거신의 계곡 / Valley of the Titans
-  text = "협곡 3곳 끝에서 고대의 봉인 3개 작동"
-
-  [[section.step]]
-  id = "a2.G2_6.vows"
-  target_area = "G2_6" # 거신의 계곡 / Valley of the Titans
-  text = "한 협곡에서 {@waypoint}와 암리트에게 바치는 공물 찾기"
-  sub = ["태양 혈족 유물 + 카발라 혈족 유물 · 고대의 맹세 보상 선택"]
-
-  [[section.step]]
-  id = "a2.G2_6.grotto"
-  target_area = "G2_6" # 거신의 계곡 / Valley of the Titans
-  text = "{@area_move}➞ {area}"
-  refs = { area = "area:G2_7" }
-
-  [[section.step]]
-  id = "a2.G2_7.rewards"
-  target_area = "G2_7" # 거신 석굴 / The Titan Grotto
-  text = "선택: 미가공 보조 젬(리그) · 검이 있는 체크포인트: 룬"
-
-  [[section.step]]
-  id = "a2.G2_7.zalmarath"
-  target_area = "G2_7" # 거신 석굴 / The Titan Grotto
-  text = "{@kill}거상 잘마라트 · {@quest_item:화염 루비}"
-
-  [[section.step]]
-  id = "a2.G2_7.return"
-  target_area = "G2_7" # 거신 석굴 / The Titan Grotto
-  text = "{@portal}➞ {area}"
-  refs = { area = "area:G2_town" }
-
-  [[section.step]]
-  id = "a2.G2_town.vendors.6"
-  target_area = "G2_town" # 아르듀라 카라반 / The Ardura Caravan
-  when = { league_start = true }
-  text = "선택: {@buy}상인 물품 확인"
-
-  [[section.step]]
-  id = "a2.G2_town.zarka.4"
-  target_area = "G2_town" # 아르듀라 카라반 / The Ardura Caravan
-  text = "{@quest}자르카: 미가공 보조 젬과 {@quest_item:바스티리의 뿔피리} · {@quest}세케마 아살라와 대화"
-
-  [[section.step]]
-  id = "a2.G2_town.sandstorm"
-  target_area = "G2_town" # 아르듀라 카라반 / The Ardura Caravan
-  text = "사막 지도 ➞ {area} · 자만라의 모래 폭풍"
-  refs = { area = "area:G2_3s" }
-
-  [[section.step]]
-  id = "a2.G2_3s.horn"
-  target_area = "G2_3s" # 할라니 관문 / The Halani Gates
-  text = "{@quest}뿔피리 불기 · {@quest}세케마 아살라와 대화"
-
-  [[section.step]]
-  id = "a2.G2_3s.deshar"
-  target_area = "G2_3s" # 할라니 관문 / The Halani Gates
-  text = "사막 지도 ➞ {area}"
-  refs = { area = "area:G2_8" }
-
-  [[section.step]]
-  id = "a2.G2_8.rewards"
-  target_area = "G2_8" # 데샤르 / Deshar
-  text = "선택: 샛길 체크포인트에서 숙련공의 오브"
-
-  [[section.step]]
-  id = "a2.G2_8.barya"
-  target_area = "G2_8" # 데샤르 / Deshar
-  text = "선택: 아직 전직 전이면 시신이 있는 체크포인트에서 시체매 처치 · 진 바리야"
-
-  [[section.step]]
-  id = "a2.G2_8.letter"
-  target_area = "G2_8" # 데샤르 / Deshar
-  text = "Dekhara의 시신에서 {@quest_item:마지막 편지}"
-
-  [[section.step]]
-  id = "a2.G2_8.mourning"
-  target_area = "G2_8" # 데샤르 / Deshar
-  text = "{@area_move}➞ {area}"
-  refs = { area = "area:G2_9_1" }
-
-  [[section.step]]
-  id = "a2.G2_9_1.letter"
-  target_area = "G2_9_1" # 통곡의 길 / Path of Mourning
-  when = { league_start = true }
-  text = "피해가 부족하면 {@waypoint}➞ {area} · 샴브린에게 마지막 편지 전달"
-  refs = { area = "area:G2_town" }
-  sub = ["특화의 서 사용 후 복귀"]
-
-  [[section.step]]
-  id = "a2.G2_9_1.rewards"
-  target_area = "G2_9_1" # 통곡의 길 / Path of Mourning
-  text = "선택: Hushed Urn 체크포인트에서 미가공 보조 젬과 장비"
-
-  [[section.step]]
-  id = "a2.G2_9_1.spires"
-  target_area = "G2_9_1" # 통곡의 길 / Path of Mourning
-  text = "체크포인트 따라 {@area_move}➞ {area}"
-  refs = { area = "area:G2_9_2" }
-
-  [[section.step]]
-  id = "a2.G2_9_2.sisters"
-  target_area = "G2_9_2" # 데샤르의 첨탑 / The Spires of Deshar
-  text = "자매의 성소에서 석상 활성화"
-  sub = ["지도에서 G자 모양 체크포인트"]
-
-  [[section.step]]
-  id = "a2.G2_9_2.boss"
-  target_area = "G2_9_2" # 데샤르의 첨탑 / The Spires of Deshar
-  text = "지역 반대편 체크포인트에서 {@kill}모독자 토르 굴"
-
-  [[section.step]]
-  id = "a2.G2_9_2.return"
-  target_area = "G2_9_2" # 데샤르의 첨탑 / The Spires of Deshar
-  text = "{@portal}➞ {area}"
-  refs = { area = "area:G2_town" }
-
-  [[section.step]]
-  id = "a2.G2_town.letter"
-  target_area = "G2_town" # 아르듀라 카라반 / The Ardura Caravan
-  text = "아직이면 {@quest}샴브린에게 {@quest_item:마지막 편지} 전달 · 특화의 서"
-
-  [[section.step]]
-  id = "a2.G2_town.vendors.7"
-  target_area = "G2_town" # 아르듀라 카라반 / The Ardura Caravan
-  when = { league_start = true }
-  text = "선택: {@buy}상인 물품 확인"
-
-  [[section.step]]
-  id = "a2.G2_town.trial.2"
-  target_area = "G2_town" # 아르듀라 카라반 / The Ardura Caravan
-  text = "아직 전직 전이면 자르카, 세케마 아살라와 대화"
-  refs = { area = "area:G2_13" }
-  sub = ["사막 지도 ➞ {area}"]
-
-  [[section.step]]
-  id = "a2.G2_town.dreadnought"
-  target_area = "G2_town" # 아르듀라 카라반 / The Ardura Caravan
-  text = "사막 지도 ➞ {area}"
-  refs = { area = "area:G2_12" }
-
-  [[section.step]]
-  id = "a2.G2_13.late-trial"
-  target_area = "G2_13" # 세케마의 시련 / Trial of the Sekhemas
-  text = "{@trial}유물 제단에 진 바리야 넣기 · 시련 완료 후 전직 제단"
-
-  [[section.step]]
-  id = "a2.G2_13.late-return"
-  target_area = "G2_13" # 세케마의 시련 / Trial of the Sekhemas
-  text = "{@waypoint}➞ {area}, 사막 지도 ➞ {area_2}"
-  refs = { area = "area:G2_town", area_2 = "area:G2_12" }
-
-  [[section.step]]
-  id = "a2.G2_12.jamanra"
-  target_area = "G2_12" # 드레드노트 / Dreadnought
-  text = "{@kill}흉물 자만라 · {@quest}세케마 아살라와 대화"
-
-  [[section.step]]
-  id = "a2.G2_12.return"
-  target_area = "G2_12" # 드레드노트 / Dreadnought
-  text = "{@portal}➞ {area}"
-  refs = { area = "area:G2_town" }
-
-  [[section.step]]
-  id = "a2.G2_town.vendors.8"
-  target_area = "G2_town" # 아르듀라 카라반 / The Ardura Caravan
-  when = { league_start = true }
-  text = "선택: {@buy}상인 물품 확인"
-
-  [[section.step]]
-  id = "a2.G2_town.hooded.2"
-  target_area = "G2_town" # 아르듀라 카라반 / The Ardura Caravan
-  text = "↖ 성소의 {@quest}두건 쓴 자와 대화"
-  sub = ["퀘스트에 ‘아살라와 대화’가 뜰 때까지 기다리기", "선택: Esc → 캐릭터 선택 화면으로 나가면 걷는 구간 생략"]
-
-  [[section.step]]
-  id = "a2.G2_town.marsh"
-  target_area = "G2_town" # 아르듀라 카라반 / The Ardura Caravan
-  text = "{@quest}세케마 아살라와 대화, {@area_move}➞ {area}"
-  refs = { area = "area:G3_1" }
+  [[section.page]]
+  area = "G2_1" # 바스티리 외곽 / Vastiri Outskirts
+
+    [[section.page.step]]
+    id = "a2.G2_1.rewards"
+    when = { optionals = true }
+    text = "미가공 정신력 젬(리그) · 초토화된 야영지 체크포인트: 미가공 보조 젬"
+
+    [[section.page.step]]
+    id = "a2.G2_1.rathbreaker"
+    text = "습격자의 절벽에서 {@kill}토성파괴자"
+    sub = ["창이 꽂힌 줄을 따라 {@hint:뼈로 된 통로} 찾기"]
+    hint = "bone_passage"
+
+    [[section.page.step]]
+    id = "a2.G2_1.exit"
+    text = "{@portal}로 입구에 돌아가기"
+
+    [[section.page.step]]
+    id = "a2.G2_1.zarka"
+    text = "{@quest}자르카: 미가공 스킬 젬, {@area_move}➞ {area}"
+    refs = { area = "area:G2_town" }
+
+  [[section.page]]
+  area = "G2_town" # 아르듀라 카라반 / The Ardura Caravan
+
+    [[section.page.step]]
+    id = "a2.G2_town.hooded"
+    text = "{@quest}두건 쓴 자와 대화"
+
+    [[section.page.step]]
+    id = "a2.G2_town.vendors"
+    when = { league_start = true, optionals = true }
+    text = "{@buy}상인 물품 확인"
+
+    [[section.page.step]]
+    id = "a2.G2_town.asala"
+    text = "{@quest}세케마 아살라와 대화"
+
+    [[section.page.step]]
+    id = "a2.G2_town.quarry"
+    text = "사막 지도 ➞ {area}"
+    refs = { area = "area:G2_10_1" }
+
+  [[section.page]]
+  area = "G2_10_1" # 모둔 채석장 / Mawdun Quarry
+
+    [[section.page.step]]
+    id = "a2.G2_10_1.cache"
+    when = { optionals = true }
+    text = "외곽 War Cache 체크포인트에서 숙련공의 오브"
+
+    [[section.page.step]]
+    id = "a2.G2_10_1.mine"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:G2_10_2" }
+
+  [[section.page]]
+  area = "G2_10_2" # 모둔 광산 / Mawdun Mine
+
+    [[section.page.step]]
+    id = "a2.G2_10_2.rewards"
+    when = { optionals = true }
+    text = "엑잘티드 오브(리그)"
+
+    [[section.page.step]]
+    id = "a2.G2_10_2.rudja"
+    text = "↑ 또는 ↗ · 탄약 벙커에서 {@kill}공포의 기술자 룻자"
+
+    [[section.page.step]]
+    id = "a2.G2_10_2.risu"
+    text = "{@quest}파리둔 탈주자 리수와 대화, {@portal}➞ {area}"
+    refs = { area = "area:G2_town" }
+
+  [[section.page]]
+  area = "G2_town" # 아르듀라 카라반 / The Ardura Caravan
+
+    [[section.page.step]]
+    id = "a2.G2_town.vendors.2"
+    when = { league_start = true, optionals = true }
+    text = "{@buy}상인 물품 확인"
+
+    [[section.page.step]]
+    id = "a2.G2_town.risu"
+    text = "{@quest}리수, {@quest}세케마 아살라와 대화"
+
+    [[section.page.step]]
+    id = "a2.G2_town.passage"
+    text = "사막 지도 ➞ {area}"
+    refs = { area = "area:G2_2" }
+
+  [[section.page]]
+  area = "G2_2" # 배반자의 통로 / Traitor's Passage
+
+    [[section.page.step]]
+    id = "a2.G2_2.rewards"
+    when = { optionals = true }
+    text = "Bell Chest 체크포인트에서 미가공 스킬 젬"
+
+    [[section.page.step]]
+    id = "a2.G2_2.intersection"
+    text = "{@hint:갈림길} 체크포인트 찾기"
+    hint = "intersection"
+
+    [[section.page.step]]
+    id = "a2.G2_2.balbala"
+    text = "일찍 전직하려면 양피지를 따라 배반자의 잊힌 감옥으로"
+    sub = ["{@kill}배반자 발바라, {@quest_item:발바라의 바리야}"]
+
+    [[section.page.step]]
+    id = "a2.G2_2.gates"
+    text = "장식 없는 벽 따라 {@area_move}➞ {area}"
+    refs = { area = "area:G2_3" }
+
+  [[section.page]]
+  area = "G2_3" # 할라니 관문 / The Halani Gates
+
+    [[section.page.step]]
+    id = "a2.G2_3.rewards"
+    when = { optionals = true }
+    text = "세공사의 프리즘(리그) · 전방 지휘 막사 체크포인트: 공격 무기"
+
+    [[section.page.step]]
+    id = "a2.G2_3.jamanra"
+    text = "{@kill}일어난 왕 자만라 · 전투 구역 계단 이용"
+
+    [[section.page.step]]
+    id = "a2.G2_3.return"
+    text = "체크포인트 활성화, {@portal}➞ {area}"
+    refs = { area = "area:G2_town" }
+
+  [[section.page]]
+  area = "G2_town" # 아르듀라 카라반 / The Ardura Caravan
+
+    [[section.page.step]]
+    id = "a2.G2_town.vendors.3"
+    when = { league_start = true, optionals = true }
+    text = "{@buy}상인 물품 확인"
+
+    [[section.page.step]]
+    id = "a2.G2_town.zarka"
+    text = "{@quest}자르카: 미가공 스킬 젬 · {@quest}세케마 아살라와 대화"
+
+    [[section.page.step]]
+    id = "a2.G2_town.trial"
+    text = "일찍 전직하려면:"
+    refs = { area = "area:G2_13" }
+    sub = ["사막 지도 ➞ {area}"]
+
+    [[section.page.step]]
+    id = "a2.G2_town.badlands"
+    text = "사막 지도 ➞ {area}"
+    refs = { area = "area:G2_5_1" }
+
+  [[section.page]]
+  area = "G2_5_1" # 마스토돈 불모지 / Mastodon Badlands
+
+    [[section.page.step]]
+    id = "a2.G2_5_1.rewards"
+    when = { optionals = true }
+    text = "하위 쥬얼러 오브(리그) · 화석 체크포인트: 미가공 보조 젬"
+
+    [[section.page.step]]
+    id = "a2.G2_5_1.abyss"
+    when = { optionals = true }
+    text = "심연에서 갉힌 턱뼈"
+
+    [[section.page.step]]
+    id = "a2.G2_5_1.lightless"
+    text = "{area}에 들러 {@waypoint}활성화"
+    refs = { area = "area:Abyss_Intro" }
+    sub = ["{@hint:바닥에 난 균열}을 따라가기"]
+    hint = "cracks_in_ground"
+
+    [[section.page.step]]
+    id = "a2.G2_5_1.bone-pits"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:G2_5_2" }
+
+  [[section.page]]
+  area = "G2_5_2" # 뼈 구덩이 / The Bone Pits
+
+    [[section.page.step]]
+    id = "a2.G2_5_2.relic"
+    text = "{@kill}하이에나 · {@quest_item:태양 혈족 유물}"
+
+    [[section.page.step]]
+    id = "a2.G2_5_2.tusks"
+    text = "{@kill}고대의 군상 에크밥과 죽음군주 이크탑 · {@quest_item:마스토돈 엄니}"
+
+    [[section.page.step]]
+    id = "a2.G2_5_2.return"
+    text = "{@portal}➞ {area}"
+    refs = { area = "area:G2_town" }
+
+  [[section.page]]
+  area = "G2_town" # 아르듀라 카라반 / The Ardura Caravan
+
+    [[section.page.step]]
+    id = "a2.G2_town.zarka.2"
+    text = "{@quest}자르카에게 마스토돈 엄니 전달: 미가공 보조 젬"
+
+    [[section.page.step]]
+    id = "a2.G2_town.vendors.4"
+    when = { league_start = true, optionals = true }
+    text = "{@buy}상인 물품 확인"
+
+    [[section.page.step]]
+    id = "a2.G2_town.keth"
+    text = "사막 지도 ➞ {area}"
+    refs = { area = "area:G2_4_1" }
+
+  [[section.page]]
+  area = "G2_4_1" # 케스 / Keth
+
+    [[section.page.step]]
+    id = "a2.G2_4_1.rewards"
+    when = { optionals = true }
+    text = "계단이 있는 곳 2개 확인 · 목걸이"
+
+    [[section.page.step]]
+    id = "a2.G2_4_1.relic"
+    text = "독사를 따라가며 {@kill}처치, {@quest_item:카발라 혈족 유물}"
+
+    [[section.page.step]]
+    id = "a2.G2_4_1.kabala"
+    text = "끝에서 {@kill}위압자 여왕 카발라, {@quest_item:특화의 서}"
+
+    [[section.page.step]]
+    id = "a2.G2_4_1.lost-city"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:G2_4_2" }
+    sub = ["지역 반대편"]
+
+  [[section.page]]
+  area = "G2_4_2" # 잃어버린 도시 / The Lost City
+
+    [[section.page.step]]
+    id = "a2.G2_4_2.rewards"
+    when = { optionals = true }
+    text = "아켈리의 무덤 체크포인트에서 미가공 정신력 젬 · 치장된 갑충석: 주얼"
+
+    [[section.page.step]]
+    id = "a2.G2_4_2.shrines"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:G2_4_3" }
+    sub = ["{@hint:첫 복도}가 가리키는 쪽 · 외곽 V자 다리 체크포인트"]
+    hint = "1st_corridor"
+
+  [[section.page]]
+  area = "G2_4_3" # 묻힌 성소 / Buried Shrines
+
+    [[section.page.step]]
+    id = "a2.G2_4_3.rewards"
+    when = { optionals = true }
+    text = "Elemental Offering 체크포인트에서 저항 반지와 룬"
+
+    [[section.page.step]]
+    id = "a2.G2_4_3.azarian"
+    text = "케스의 심장부에서 {@kill}버림받은 아들 아자리안"
+
+    [[section.page.step]]
+    id = "a2.G2_4_3.halani"
+    text = "{@quest}물의 여신 할라니: 영원히 타는 잉걸불 → {@quest_item:물의 정수}"
+
+    [[section.page.step]]
+    id = "a2.G2_4_3.return"
+    text = "{@portal}➞ {area}"
+    refs = { area = "area:G2_town" }
+
+  [[section.page]]
+  area = "G2_town" # 아르듀라 카라반 / The Ardura Caravan
+
+    [[section.page.step]]
+    id = "a2.G2_town.zarka.3"
+    text = "{@quest}자르카에게 물의 정수 전달: 미가공 보조 젬"
+
+    [[section.page.step]]
+    id = "a2.G2_town.vendors.5"
+    when = { league_start = true, optionals = true }
+    text = "{@buy}상인 물품 확인"
+
+    [[section.page.step]]
+    id = "a2.G2_town.valley"
+    text = "사막 지도 ➞ {area}"
+    refs = { area = "area:G2_6" }
+
+  [[section.page]]
+  area = "G2_6" # 거신의 계곡 / Valley of the Titans
+
+    [[section.page.step]]
+    id = "a2.G2_6.abyss"
+    when = { optionals = true }
+    text = "심연에서 갉힌 갈비뼈"
+
+    [[section.page.step]]
+    id = "a2.G2_6.seals"
+    text = "작업 2개(순서 무관):"
+    sub = ["협곡 3곳의 끝마다 고대의 봉인 작동", "한 협곡에서 {@waypoint}와 암리트에게 바치는 공물 찾기 · 태양 혈족 유물과 카발라 혈족 유물로 고대의 맹세 보상 선택"]
+
+    [[section.page.step]]
+    id = "a2.G2_6.grotto"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:G2_7" }
+
+  [[section.page]]
+  area = "G2_7" # 거신 석굴 / The Titan Grotto
+
+    [[section.page.step]]
+    id = "a2.G2_7.rewards"
+    when = { optionals = true }
+    text = "미가공 보조 젬(리그) · 검이 있는 체크포인트: 룬"
+
+    [[section.page.step]]
+    id = "a2.G2_7.zalmarath"
+    text = "{@kill}거상 잘마라트 · {@quest_item:화염 루비}"
+
+    [[section.page.step]]
+    id = "a2.G2_7.return"
+    text = "{@portal}➞ {area}"
+    refs = { area = "area:G2_town" }
+
+  [[section.page]]
+  area = "G2_town" # 아르듀라 카라반 / The Ardura Caravan
+
+    [[section.page.step]]
+    id = "a2.G2_town.vendors.6"
+    when = { league_start = true, optionals = true }
+    text = "{@buy}상인 물품 확인"
+
+    [[section.page.step]]
+    id = "a2.G2_town.zarka.4"
+    text = "{@quest}자르카: 미가공 보조 젬과 {@quest_item:바스티리의 뿔피리} · {@quest}세케마 아살라와 대화"
+
+    [[section.page.step]]
+    id = "a2.G2_town.sandstorm"
+    text = "사막 지도 ➞ {area}"
+    refs = { area = "area:G2_2" }
+
+    [[section.page.step]]
+    id = "a2.G2_3s.horn"
+    text = "{@quest}뿔피리 불기 · {@quest}세케마 아살라와 대화"
+
+    [[section.page.step]]
+    id = "a2.G2_3s.deshar"
+    text = "사막 지도 ➞ {area}"
+    refs = { area = "area:G2_8" }
+
+  [[section.page]]
+  area = "G2_8" # 데샤르 / Deshar
+
+    [[section.page.step]]
+    id = "a2.G2_8.rewards"
+    when = { optionals = true }
+    text = "샛길 체크포인트에서 숙련공의 오브"
+
+    [[section.page.step]]
+    id = "a2.G2_8.barya"
+    text = "아직 전직 전이면 시신이 있는 체크포인트 찾기"
+    sub = ["{@kill}시체매 처치 · {@quest_item:진 바리야}"]
+
+    [[section.page.step]]
+    id = "a2.G2_8.letter"
+    text = "Dekhara의 시신에서 {@quest_item:마지막 편지}"
+
+    [[section.page.step]]
+    id = "a2.G2_8.mourning"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:G2_9_1" }
+
+  [[section.page]]
+  area = "G2_9_1" # 통곡의 길 / Path of Mourning
+
+    [[section.page.step]]
+    id = "a2.G2_9_1.letter"
+    when = { league_start = true, optionals = true }
+    text = "피해가 부족하면 {@waypoint}➞ {area}"
+    refs = { area = "area:G2_town" }
+    sub = ["샴브린에게 마지막 편지 전달 · 특화의 서 사용 후 복귀"]
+
+    [[section.page.step]]
+    id = "a2.G2_9_1.rewards"
+    when = { optionals = true }
+    text = "Hushed Urn 체크포인트에서 미가공 보조 젬과 장비"
+
+    [[section.page.step]]
+    id = "a2.G2_9_1.spires"
+    text = "체크포인트 따라 {@area_move}➞ {area}"
+    refs = { area = "area:G2_9_2" }
+
+  [[section.page]]
+  area = "G2_9_2" # 데샤르의 첨탑 / The Spires of Deshar
+
+    [[section.page.step]]
+    id = "a2.G2_9_2.sisters"
+    text = "작업 2개(순서 무관):"
+    sub = ["지도에서 {@hint:G자 모양} 체크포인트의 자매 석상 활성화", "지역 반대편 체크포인트에서 {@kill}모독자 토르 굴"]
+    hint = "g-pattern"
+
+    [[section.page.step]]
+    id = "a2.G2_9_2.return"
+    text = "{@portal}➞ {area}"
+    refs = { area = "area:G2_town" }
+
+  [[section.page]]
+  area = "G2_town" # 아르듀라 카라반 / The Ardura Caravan
+
+    [[section.page.step]]
+    id = "a2.G2_town.letter"
+    text = "아직이면 {@quest}샴브린에게 {@quest_item:마지막 편지} 전달 · 특화의 서"
+
+    [[section.page.step]]
+    id = "a2.G2_town.vendors.7"
+    when = { league_start = true, optionals = true }
+    text = "{@buy}상인 물품 확인"
+
+    [[section.page.step]]
+    id = "a2.G2_town.trial.2"
+    text = "아직 전직 전이면 자르카, 세케마 아살라와 대화"
+    refs = { area = "area:G2_13" }
+    sub = ["사막 지도 ➞ {area}"]
+
+    [[section.page.step]]
+    id = "a2.G2_town.dreadnought"
+    text = "사막 지도 ➞ {area}"
+    refs = { area = "area:G2_12" }
+
+  [[section.page]]
+  area = "G2_12" # 드레드노트 / Dreadnought
+
+    [[section.page.step]]
+    id = "a2.G2_12.jamanra"
+    text = "{@kill}흉물 자만라 · {@quest}세케마 아살라와 대화"
+
+    [[section.page.step]]
+    id = "a2.G2_12.return"
+    text = "{@portal}➞ {area}"
+    refs = { area = "area:G2_town" }
+
+  [[section.page]]
+  area = "G2_town" # 아르듀라 카라반 / The Ardura Caravan
+
+    [[section.page.step]]
+    id = "a2.G2_town.vendors.8"
+    when = { league_start = true, optionals = true }
+    text = "{@buy}상인 물품 확인"
+
+    [[section.page.step]]
+    id = "a2.G2_town.hooded.2"
+    text = "↖ 성소의 {@quest}두건 쓴 자와 대화"
+    sub = ["퀘스트에 ‘아살라와 대화’가 뜰 때까지 기다리기", "Esc → 캐릭터 선택 화면으로 나가면 걷는 구간을 생략할 수 있음"]
+
+    [[section.page.step]]
+    id = "a2.G2_town.marsh"
+    text = "{@quest}세케마 아살라와 대화, {@area_move}➞ {area}"
+    refs = { area = "area:G3_1" }

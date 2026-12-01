@@ -399,7 +399,8 @@ impl RuntimeSlot {
                     .files
                     .iter()
                     .flat_map(|file| &file.sections)
-                    .flat_map(|section| &section.steps)
+                    .flat_map(|section| &section.pages)
+                    .flat_map(|page| &page.steps)
                     .any(|step| {
                         step.reward_offers.contains(offer) && step.when.matches(&state.conditions)
                     })

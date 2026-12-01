@@ -30,6 +30,35 @@ fn ev(index: u16, pressed: bool, time: u32) -> KeyEvent {
 }
 
 #[test]
+fn guide_hint_never_consumes_and_releases_only_after_opening() {
+    let mut dispatcher = dispatcher();
+    let send = |dispatcher: &mut Dispatcher, pressed, time| {
+        let verdict = dispatcher
+            .on_key(ev(0x0F, pressed, time), true, Mode::Default, Immediate)
+            .unwrap();
+        assert!(!verdict.consume);
+        verdict.action.map(|action| (action.key, action.phase))
+    };
+    assert_eq!(send(&mut dispatcher, true, 100), None);
+    assert_eq!(send(&mut dispatcher, false, 299), None);
+    assert_eq!(send(&mut dispatcher, true, 500), None);
+    assert_eq!(send(&mut dispatcher, true, 550), None);
+    assert_eq!(dispatcher.next_deadline(550), Some(700));
+    dispatcher.on_deadline(699, |_| panic!("200 ms 전에 표시"));
+    let mut opened = Vec::new();
+    dispatcher.on_deadline(700, |action| opened.push((action.key, action.phase)));
+    assert_eq!(opened, [(ActionKey::GuideHint, ActionPhase::Long)]);
+    assert_eq!(
+        send(&mut dispatcher, false, 701),
+        Some((ActionKey::GuideHint, ActionPhase::Release))
+    );
+    dispatcher.on_deadline(800, |_| panic!("뗀 뒤 다시 표시"));
+    assert_eq!(send(&mut dispatcher, true, 900), None);
+    assert_eq!(send(&mut dispatcher, false, 1101), None);
+    dispatcher.on_deadline(1102, |_| panic!("타이머 전에 뗀 뒤 표시"));
+}
+
+#[test]
 fn popup_only_consumes_unmodified_foreground_top_row() {
     let mut d = dispatcher();
     d.set_acquire_digits(20, 42);

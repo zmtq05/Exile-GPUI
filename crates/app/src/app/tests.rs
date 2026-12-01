@@ -913,7 +913,7 @@ fn last_logged_area_not_displayed_act_controls_profile() {
     let shown = session.displayed();
     assert_eq!(shown.act, 2);
     assert_eq!(shown.step_id, "a2-001");
-    assert!(shown.target_area.is_some());
+    assert!(shown.area.is_some());
     assert_eq!(
         omni::omni_profile(
             Game::Poe1,

@@ -68,10 +68,7 @@ fn unknown_id_with_suggestion() {
     let (d, text) = check_one("unknown_id.toml");
     assert_eq!(d.len(), 1, "{d:?}");
     assert_eq!(d[0].kind, DiagnosticKind::UnknownId);
-    assert_eq!(
-        d[0].line,
-        line_containing(&text, "target_area = \"1_1_31\"")
-    );
+    assert_eq!(d[0].line, line_containing(&text, "area = \"1_1_31\""));
     assert!(d[0].suggestions.contains(&"1_1_3".to_owned()));
 }
 
@@ -133,7 +130,7 @@ fn datapack_too_old() {
 
 fn doc(min: &str, step_body: &str) -> String {
     format!(
-        "[meta]\nformat_version = 2\nact = 1\ndatapack_min = \"{min}\"\n\n[[section]]\nid = \"s\"\n\n[[section.step]]\nid = \"x\"\n{step_body}\n"
+        "[meta]\nformat_version = 3\nact = 1\ndatapack_min = \"{min}\"\n\n[[section]]\nid = \"s\"\n\n[[section.page]]\narea = \"1_1_1\"\n\n[[section.page.step]]\nid = \"x\"\n{step_body}\n"
     )
 }
 
@@ -146,10 +143,10 @@ fn check_inline(text: &str) -> Vec<Diagnostic> {
     check(&inline(text), &pack())
 }
 
-const OK_BODY: &str = "target_area = \"1_1_1\"\ntext = \"t\"";
+const OK_BODY: &str = "text = \"t\"";
 
 #[test]
-fn poe2_checks_only_league_start_conditions() {
+fn poe2_checks_league_start_and_optionals_combinations() {
     let mut pack = pack();
     pack.meta.game = Game::Poe2;
     let text = doc(
@@ -164,7 +161,30 @@ fn poe2_checks_only_league_start_conditions() {
     }
 
     let text = format!(
-        "{text}\n[[section.step]]\nid = \"later\"\n{OK_BODY}\nwhen = {{ league_start = false }}"
+        "{text}\n[[section.page.step]]\nid = \"later\"\n{OK_BODY}\nwhen = {{ league_start = false }}"
+    );
+    assert_eq!(check(&inline(&text), &pack), Vec::new());
+
+    let text = doc(
+        "3.29",
+        &format!("{OK_BODY}\nwhen = {{ league_start = true, optionals = false }}"),
+    );
+    let text = format!(
+        "{text}\n[[section.page.step]]\nid = \"later\"\n{OK_BODY}\nwhen = {{ league_start = false }}"
+    );
+    let diagnostics = check(&inline(&text), &pack);
+    assert_eq!(diagnostics.len(), 2, "{diagnostics:?}");
+    for diagnostic in diagnostics {
+        assert_eq!(diagnostic.kind, DiagnosticKind::EmptySection);
+        assert!(
+            diagnostic
+                .message
+                .ends_with(": league_start=true, optionals=true")
+        );
+    }
+
+    let text = format!(
+        "{text}\n[[section.page.step]]\nid = \"optional\"\n{OK_BODY}\nwhen = {{ optionals = true }}"
     );
     assert_eq!(check(&inline(&text), &pack), Vec::new());
 }
@@ -197,37 +217,67 @@ fn inline_baseline_is_clean() {
 fn inline_icons_do_not_need_refs() {
     let text = doc(
         "3.29",
-        "target_area = \"1_1_1\"\ntext = \"{@quest_item} 물품 획득\"\nsub = [\"{@dir_3} 이동\"]",
+        "text = \"{@quest_item} 물품 획득\"\nsub = [\"{@dir_3} 이동\"]",
     );
     assert_eq!(check_inline(&text), Vec::new());
 }
 
 #[test]
-fn hidden_boundary_combines_into_nine_lines() {
+fn picture_hint_requires_both_a_picture_and_an_emphasis() {
+    let mut pack = pack();
+    let dir = tempfile::tempdir().unwrap();
+    pack.dir = dir.path().to_path_buf();
+    std::fs::create_dir(dir.path().join("hints")).unwrap();
+    std::fs::write(dir.path().join("hints/road+sign.jpg"), []).unwrap();
+
+    for (body, expected) in [
+        ("sub = [\"{@hint:표지판}\"]\nhint = \"road+sign\"", None),
+        (
+            "hint = \"road+sign\"",
+            Some((DiagnosticKind::MissingPlaceholder, "hint =")),
+        ),
+        (
+            "sub = [\"{@hint:표지판}\"]",
+            Some((DiagnosticKind::MissingPlaceholder, "sub =")),
+        ),
+        (
+            "sub = [\"{@hint:표지판}\"]\nhint = \"missing\"",
+            Some((DiagnosticKind::UnknownId, "hint =")),
+        ),
+        (
+            "sub = [\"{@hint:표지판}\"]\nhint = \"../hidden\"",
+            Some((DiagnosticKind::Parse, "hint =")),
+        ),
+    ] {
+        let text = doc("3.29", &format!("{OK_BODY}\n{body}"));
+        let diagnostics = check(&inline(&text), &pack);
+        if let Some((kind, field)) = expected {
+            let [d] = diagnostics.as_slice() else {
+                panic!("{diagnostics:?}");
+            };
+            assert_eq!(d.kind, kind);
+            assert_eq!(d.line, line_containing(&text, field));
+        } else {
+            assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        }
+    }
+}
+
+#[test]
+fn page_length_counts_only_lines_visible_together() {
     let text = doc(
         "3.29",
         &format!(
-            r#"
-target_area = "1_1_3"
-text = "이전 지역"
-
-[[section.step]]
-id = "page-start"
-{OK_BODY}
+            r#"{OK_BODY}
 sub = ["a", "b", "c"]
 
-[[section.step]]
-id = "boundary"
-target_area = "1_1_3"
-text = "도서관을 건너뛸 때 방문"
-when = {{ library = false }}
-
-[[section.step]]
-id = "return"
-{OK_BODY}
+[[section.page.step]]
+id = "library"
+text = "도서관을 들를 때만"
 sub = ["d", "e", "f"]
+when = {{ library = true }}
 
-[[section.step]]
+[[section.page.step]]
 id = "extra"
 {OK_BODY}
 when = {{ bandit = ["oak"], league_start = false }}
@@ -239,10 +289,10 @@ when = {{ bandit = ["oak"], league_start = false }}
     assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
     let warning = &diagnostics[0];
     assert_eq!(warning.kind, DiagnosticKind::PageTooLong);
-    assert_eq!(warning.line, line_containing(&text, "id = \"page-start\""));
+    assert_eq!(warning.line, line_containing(&text, "id = \"x\""));
     for detail in [
         "1_1_1",
-        "page-start",
+        "시작 단계 x",
         "bandit=Oak",
         "league_start=false",
         "library=true",
@@ -264,16 +314,38 @@ fn eight_lines_are_allowed() {
 }
 
 #[test]
-fn missing_target_area_unless_passing() {
-    let text = doc("3.29", "text = \"t\"");
+fn page_area_must_exist_in_the_pack() {
+    let text = doc("3.29", OK_BODY).replace("area = \"1_1_1\"", "area = \"1_1_31\"");
     let d = check_inline(&text);
     assert_eq!(d.len(), 1, "{d:?}");
     assert_eq!(d[0].kind, DiagnosticKind::UnknownId);
-    assert_eq!(d[0].line, line_containing(&text, "[[section.step]]"));
-    assert!(d[0].message.contains("target_area"));
+    assert_eq!(d[0].line, line_containing(&text, "area = "));
+    assert!(d[0].suggestions.contains(&"1_1_3".to_owned()));
+}
 
-    let passing = doc("3.29", "passing = true\ntext = \"t\"");
-    assert_eq!(check_inline(&passing), Vec::new());
+#[test]
+fn page_without_steps_and_section_without_pages_are_reported() {
+    let text = doc("3.29", OK_BODY);
+    let empty_page = format!("{text}\n[[section.page]]\narea = \"1_1_town\"\n");
+    let d = check_inline(&empty_page);
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert_eq!(d[0].kind, DiagnosticKind::EmptySection);
+    assert_eq!(d[0].line, line_containing(&empty_page, "1_1_town"));
+
+    let empty_section = format!("{text}\n[[section]]\nid = \"none\"\n");
+    let d = check_inline(&empty_section);
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert_eq!(d[0].kind, DiagnosticKind::EmptySection);
+    assert_eq!(d[0].line, line_containing(&empty_section, "id = \"none\""));
+}
+
+#[test]
+fn page_hidden_by_conditions_is_ignored() {
+    let text = format!(
+        "{}\n[[section.page]]\narea = \"1_1_town\"\n\n[[section.page.step]]\nid = \"late\"\ntext = \"t\"\nwhen = {{ league_start = false }}\n",
+        doc("3.29", OK_BODY)
+    );
+    assert_eq!(check_inline(&text), Vec::new());
 }
 
 #[test]
@@ -344,10 +416,7 @@ fn unknown_reward_offer() {
 
 #[test]
 fn unknown_ref_has_suggestions() {
-    let text = doc(
-        "3.29",
-        "target_area = \"1_1_1\"\ntext = \"{a}\"\nrefs = { a = \"area:1_1_31\" }",
-    );
+    let text = doc("3.29", "text = \"{a}\"\nrefs = { a = \"area:1_1_31\" }");
     let d = check_inline(&text);
     assert_eq!(d.len(), 1, "{d:?}");
     assert_eq!(d[0].kind, DiagnosticKind::UnknownId);
@@ -357,7 +426,7 @@ fn unknown_ref_has_suggestions() {
 
 #[test]
 fn template_parse_failure_in_text() {
-    let text = doc("3.29", "target_area = \"1_1_1\"\ntext = \"{a\"");
+    let text = doc("3.29", "text = \"{a\"");
     let d = check_inline(&text);
     assert_eq!(d.len(), 1, "{d:?}");
     assert_eq!(d[0].kind, DiagnosticKind::Parse);
@@ -366,10 +435,7 @@ fn template_parse_failure_in_text() {
 
 #[test]
 fn template_parse_failure_in_sub() {
-    let text = doc(
-        "3.29",
-        "target_area = \"1_1_1\"\ntext = \"t\"\nsub = [\"fine\", \"}\"]",
-    );
+    let text = doc("3.29", "text = \"t\"\nsub = [\"fine\", \"}\"]");
     let d = check_inline(&text);
     assert_eq!(d.len(), 1, "{d:?}");
     assert_eq!(d[0].kind, DiagnosticKind::Parse);
@@ -378,10 +444,7 @@ fn template_parse_failure_in_sub() {
 
 #[test]
 fn missing_placeholder_in_sub_only() {
-    let text = doc(
-        "3.29",
-        "target_area = \"1_1_1\"\ntext = \"t\"\nsub = [\"use {b}\"]",
-    );
+    let text = doc("3.29", "text = \"t\"\nsub = [\"use {b}\"]");
     let d = check_inline(&text);
     assert_eq!(d.len(), 1, "{d:?}");
     assert_eq!(d[0].kind, DiagnosticKind::MissingPlaceholder);
@@ -391,7 +454,7 @@ fn missing_placeholder_in_sub_only() {
 
 #[test]
 fn file_without_sections_is_rejected_at_meta_act() {
-    let text = "section = []\n[meta]\nformat_version = 2\nact = 1\ndatapack_min = \"3.29\"\n";
+    let text = "section = []\n[meta]\nformat_version = 3\nact = 1\ndatapack_min = \"3.29\"\n";
     let files = guide_files_in(&manifest().join("tests/fixtures/guide/valid"));
     let mut guide = guide_of(&files);
     guide.files[0] = inline(text).files.remove(0);

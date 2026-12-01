@@ -1,64 +1,70 @@
 [meta]
-format_version = 2
+format_version = 3
 act = 1
 datapack_min = "3.29"
 
 [[section]]
 id = "progress"
 
-[[section.step]]
+[[section.page]]
+area = "1_1_1"
+
+[[section.page.step]]
 id = "s1"
-target_area = "1_1_1"
 text = "해안에서 시작한다."
 
-[[section.step]]
+[[section.page]]
+area = "1_1_town"
+
+[[section.page.step]]
 id = "s2"
-target_area = "1_1_town"
 text = "마을에 들어간다."
 
-[[section.step]]
+[[section.page.step]]
 id = "s3"
-target_area = "1_1_town"
 text = "보상을 받는다."
 
-[[section.step]]
+[[section.page.step]]
 id = "s4"
-target_area = "1_1_town"
 text = "상인을 방문한다."
 
-[[section.step]]
+[[section.page.step]]
 id = "s4b"
-target_area = "1_1_town"
 when = { league_start = false }
 text = "창고를 확인한다."
 
-[[section.step]]
+[[section.page.step]]
 id = "s5"
-target_area = "1_1_town"
 text = "마을을 떠난다."
 
-[[section.step]]
+[[section.page]]
+area = "1_1_2"
+
+[[section.page.step]]
 id = "s6"
-target_area = "1_1_2"
 text = "해안으로 간다."
 
-[[section.step]]
+[[section.page.step]]
 id = "s7"
-target_area = "1_1_2"
-passing = true
 text = "해안을 지나간다."
 
-[[section.step]]
+[[section.page]]
+area = "1_1_3"
+
+[[section.page.step]]
 id = "s8"
-target_area = "1_1_3"
 text = "갯벌로 간다."
 
-[[section.step]]
+[[section.page]]
+area = "1_1_town"
+
+[[section.page.step]]
 id = "s9"
-target_area = "1_1_town"
 text = "마을로 돌아간다."
 
-[[section.step]]
+[[section.page]]
+area = "1_1_4_1"
+
+[[section.page.step]]
 id = "s10"
-target_area = "1_1_4_1"
 text = "물에 잠긴 길로 간다."

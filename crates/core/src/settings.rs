@@ -8,6 +8,7 @@ use std::{
 
 use serde::Deserialize;
 use serde::de::{self, Deserializer};
+use toml::de::{DeTable, DeValue, Deserializer as TomlDeserializer};
 use toml_edit::{Array, Document, Item, RawString, Table, Value};
 
 use crate::game::Game;
@@ -205,6 +206,8 @@ impl Default for Paths {
 pub struct Hotkeys {
     pub guide_prev: Hotkey,
     pub guide_next: Hotkey,
+    #[serde(deserialize_with = "optional_hotkey")]
+    pub guide_hint: Option<Hotkey>,
     pub omni: Hotkey,
     pub game_passive_tree: Hotkey,
     #[serde(deserialize_with = "optional_hotkey")]
@@ -228,6 +231,7 @@ impl Default for Hotkeys {
         Hotkeys {
             guide_prev: plain(KeyName::F(3)),
             guide_next: plain(KeyName::F(4)),
+            guide_hint: Some(plain(KeyName::Tab)),
             omni: plain(KeyName::CapsLock),
             game_passive_tree: plain(KeyName::Letter(b'P')),
             universal: None,
@@ -391,6 +395,7 @@ pub struct Ui {
     pub guide_fade: bool,
     #[serde(deserialize_with = "guide_fade_seconds")]
     pub guide_fade_seconds: u8,
+    pub campaign_timer: bool,
 }
 
 impl Default for Ui {
@@ -400,6 +405,7 @@ impl Default for Ui {
             font_size: 14,
             guide_fade: false,
             guide_fade_seconds: 5,
+            campaign_timer: false,
         }
     }
 }
@@ -429,6 +435,7 @@ game_exe_names = ["PathOfExile_KG.exe", "PathOfExile_x64_KG.exe"]
 [hotkeys]
 guide_prev = "F3"
 guide_next = "F4"
+guide_hint = "Tab"
 omni = "CapsLock"
 game_passive_tree = "P"   # 게임 설정과 같게 맞춘다
 universal = ""           # 범용 목록 키. 비우면 끈다
@@ -460,11 +467,20 @@ font_family = "Spoqa Han Sans Neo"
 font_size = 14        # 물리 픽셀, 8~48
 guide_fade = false       # 가이드 자동 숨김
 guide_fade_seconds = 5   # 자동 숨김까지의 시간(초), 1~60
+campaign_timer = false  # 캠페인 타이머
 "#;
 
 impl Settings {
     pub fn parse(file: &Path, text: &str) -> Result<Settings, Diagnostic> {
-        toml::from_str(text).map_err(|e| {
+        Self::parse_with_warning(file, text).map(|(settings, _)| settings)
+    }
+
+    /// 시작할 때만 기존 단축키를 보존하며 생략된 그림 힌트의 배정 여부를 알린다.
+    pub fn parse_with_warning(
+        file: &Path,
+        text: &str,
+    ) -> Result<(Settings, Option<&'static str>), Diagnostic> {
+        let diagnostic = |e: toml::de::Error| {
             let start = e.span().map_or(0, |s| s.start);
             let (line, column) = line_col(text, start);
             Diagnostic {
@@ -476,7 +492,31 @@ impl Settings {
                 message: e.message().to_owned(),
                 suggestions: Vec::new(),
             }
-        })
+        };
+        let root = DeTable::parse(text).map_err(diagnostic)?;
+        let hint_explicit = root.get_ref().get("hotkeys").is_some_and(|item| {
+            matches!(item.get_ref(), DeValue::Table(table) if table.get("guide_hint").is_some())
+        });
+        let mut settings =
+            Settings::deserialize(TomlDeserializer::from(root)).map_err(diagnostic)?;
+        let default_hint = settings.hotkeys.guide_hint;
+        if !hint_explicit
+            && SettingKey::ALL.into_iter().any(|key| {
+                key != SettingKey::GuideHint
+                    && match key.value(&settings) {
+                        SettingValue::Hotkey(other) => Some(*other) == default_hint,
+                        SettingValue::OptionalHotkey(other) => *other == default_hint,
+                        _ => false,
+                    }
+            })
+        {
+            settings.hotkeys.guide_hint = None;
+            return Ok((
+                settings,
+                Some("기존 Tab 단축키를 유지하기 위해 그림 힌트 키를 배정하지 않았습니다"),
+            ));
+        }
+        Ok((settings, None))
     }
 }
 
@@ -514,7 +554,7 @@ macro_rules! setting_keys {
         }
 
         impl SettingKey {
-            pub const ALL: [Self; 24] = [$($( Self::$key, )+)+];
+            pub const ALL: [Self; 25] = [$($( Self::$key, )+)+];
 
             pub const fn section(self) -> &'static str {
                 match self {
@@ -548,6 +588,7 @@ setting_keys! {
     hotkeys {
         GuidePrev => guide_prev: Hotkey,
         GuideNext => guide_next: Hotkey,
+        GuideHint => guide_hint: OptionalHotkey,
         Omni => omni: Hotkey,
         GamePassiveTree => game_passive_tree: Hotkey,
         Universal => universal: OptionalHotkey,
@@ -615,6 +656,7 @@ pub fn binding_label(name: &'static str) -> &'static str {
     match name {
         "guide_prev" => "이전 단계",
         "guide_next" => "다음 단계",
+        "guide_hint" => "그림 힌트",
         "omni" => "omni 키",
         "game_passive_tree" => "패시브 트리",
         "universal" => "범용 목록",
@@ -1095,7 +1137,7 @@ pub fn save_settings(
     Ok(parsed)
 }
 
-/// 주석이나 다른 설정을 보존하며 즉시 적용하는 UI 설정 네 값만 원자적으로 저장한다.
+/// 주석이나 다른 설정을 보존하며 즉시 적용하는 UI 설정만 원자적으로 저장한다.
 pub fn save_ui(path: &Path, ui: &Ui) -> Result<(), SettingsSaveError> {
     if !FONT_SIZE_RANGE.contains(&ui.font_size) {
         return Err(SettingsSaveError::InvalidFontSize(ui.font_size));
@@ -1120,6 +1162,7 @@ pub fn save_ui(path: &Path, ui: &Ui) -> Result<(), SettingsSaveError> {
                 "guide_fade_seconds",
                 Value::from(i64::from(ui.guide_fade_seconds)),
             ),
+            edit_for("campaign_timer", Value::from(ui.campaign_timer)),
         ],
     )?;
     Ok(())

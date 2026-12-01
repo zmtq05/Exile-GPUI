@@ -2,11 +2,11 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::conditions::{Conditions, all_combinations};
+use super::conditions::{Bandit, Conditions, all_combinations};
 use super::placeholder::{Piece, parse_template};
-use super::schema::{GuideFile, Step};
+use super::schema::{GuideFile, Page, Step, hint_pack_path};
 use super::suggest::suggest;
-use super::view::{Guide, page, visible_steps};
+use super::view::Guide;
 use crate::datapack::{DataPack, Names};
 use crate::game::Game;
 use crate::ids::{OfferId, TypedRef};
@@ -46,14 +46,21 @@ impl Sink<'_> {
     }
 }
 
-fn describe(c: &Conditions, game: Game) -> String {
-    if game == Game::Poe2 {
-        return format!("league_start={}", c.league_start);
+fn describe(c: &Conditions, game: Game, uses_optionals: bool) -> String {
+    use std::fmt::Write as _;
+
+    let mut text = if game == Game::Poe2 {
+        format!("league_start={}", c.league_start)
+    } else {
+        format!(
+            "bandit={:?}, league_start={}, library={}",
+            c.bandit, c.league_start, c.library
+        )
+    };
+    if uses_optionals {
+        let _ = write!(text, ", optionals={}", c.optionals);
     }
-    format!(
-        "bandit={:?}, league_start={}, library={}",
-        c.bandit, c.league_start, c.library
-    )
+    text
 }
 
 fn file_name(file: &GuideFile) -> String {
@@ -111,24 +118,6 @@ fn check_step(sink: &mut Sink<'_>, base: &str, step: &Step, pack: &DataPack) {
                 );
             }
         }
-    }
-
-    if let Some(area) = &step.target_area
-        && !names.areas.contains_key(area)
-    {
-        let hint = suggest(
-            area.as_str(),
-            names
-                .areas
-                .iter()
-                .map(|(i, e)| (i.as_str(), &*e.en, &*e.ko)),
-        );
-        sink.push(
-            &format!("{base}.target_area"),
-            DiagnosticKind::UnknownId,
-            format!("알 수 없는 지역 Id입니다: {area}"),
-            hint,
-        );
     }
 
     if let Some(quest) = &step.quest
@@ -201,6 +190,7 @@ fn check_step(sink: &mut Sink<'_>, base: &str, step: &Step, pack: &DataPack) {
             .enumerate()
             .map(|(n, s)| (format!("{base}.sub[{n}]"), s.as_str())),
     );
+    let mut has_hint = false;
     for (path, text) in fields {
         match parse_template(text) {
             Err(e) => sink.push(
@@ -211,70 +201,119 @@ fn check_step(sink: &mut Sink<'_>, base: &str, step: &Step, pack: &DataPack) {
             ),
             Ok(pieces) => {
                 for piece in &pieces {
-                    if let Piece::Slot { name, .. } = piece
-                        && !step.refs.contains_key(name)
-                    {
-                        sink.push(
+                    match piece {
+                        Piece::Slot { name, .. } if !step.refs.contains_key(name) => sink.push(
                             &path,
                             DiagnosticKind::MissingPlaceholder,
                             format!("자리표시 {{{name}}}에 해당하는 refs가 없습니다"),
                             Vec::new(),
-                        );
+                        ),
+                        Piece::Hint(_) => {
+                            has_hint = true;
+                            if step.hint.is_none() {
+                                sink.push(
+                                    &path,
+                                    DiagnosticKind::MissingPlaceholder,
+                                    "그림 힌트 강조에는 같은 단계의 hint가 필요합니다".into(),
+                                    Vec::new(),
+                                );
+                            }
+                        }
+                        _ => {}
                     }
                 }
             }
         }
     }
-}
-
-fn check_page_lengths(guide: &Guide, combos: &[Conditions], game: Game, out: &mut Vec<Diagnostic>) {
-    for c in combos {
-        let view = visible_steps(guide, c, None);
-        let mut next = 0;
-        while next < view.len() {
-            let range = page(&view, next);
-            next = range.end;
-            let steps = &view[range];
-            let lines: usize = steps.iter().map(|v| 1 + v.step.sub.len()).sum();
-            if lines <= MAX_PAGE_GUIDE_LINES {
-                continue;
-            }
-
-            let first = &steps[0];
-            let (file, section, step) = guide
-                .files
-                .iter()
-                .filter(|file| file.meta.act == first.act)
-                .find_map(|file| {
-                    file.sections
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, section)| section.id == first.section_id)
-                        .find_map(|(s, section)| {
-                            section
-                                .steps
-                                .iter()
-                                .position(|step| std::ptr::eq(step, first.step))
-                                .map(|t| (file, s, t))
-                        })
-                })
-                .expect("보이는 단계는 같은 가이드의 파일에서 왔습니다");
-            let act = first.act;
-            let id = &first.step.id;
-            let area = first
-                .step
-                .target_area
-                .as_ref()
-                .map_or("없음", |id| id.as_str());
-            Sink { file, out }.push(
-                &format!("section[{section}].step[{step}].id"),
-                DiagnosticKind::PageTooLong,
-                format!(
-                    "{act}막 지역 {area}, 시작 단계 {id}: 가이드 {lines}줄 (최대 {MAX_PAGE_GUIDE_LINES}줄); {}",
-                    describe(c, game)
-                ),
+    if let Some(name) = &step.hint {
+        let path = format!("{base}.hint");
+        if !has_hint {
+            sink.push(
+                &path,
+                DiagnosticKind::MissingPlaceholder,
+                "hint가 있는 단계에는 {@hint:글} 강조가 필요합니다".into(),
                 Vec::new(),
             );
+        }
+        match hint_pack_path(name) {
+            None => sink.push(
+                &path,
+                DiagnosticKind::Parse,
+                format!("그림 힌트 파일 이름이 올바르지 않습니다: {name}"),
+                Vec::new(),
+            ),
+            Some(relative) if !pack.dir.join(&relative).is_file() => sink.push(
+                &path,
+                DiagnosticKind::UnknownId,
+                format!("팩에 그림 힌트 파일이 없습니다: {}", relative.display()),
+                Vec::new(),
+            ),
+            Some(_) => {}
+        }
+    }
+}
+
+fn check_page(sink: &mut Sink<'_>, base: &str, page: &Page, names: &Names) {
+    if page.steps.is_empty() {
+        sink.push(
+            &format!("{base}.area"),
+            DiagnosticKind::EmptySection,
+            "페이지에 단계가 없습니다".to_owned(),
+            Vec::new(),
+        );
+    }
+    if !names.areas.contains_key(&page.area) {
+        let hint = suggest(
+            page.area.as_str(),
+            names
+                .areas
+                .iter()
+                .map(|(i, e)| (i.as_str(), &*e.en, &*e.ko)),
+        );
+        sink.push(
+            &format!("{base}.area"),
+            DiagnosticKind::UnknownId,
+            format!("알 수 없는 지역 Id입니다: {}", page.area),
+            hint,
+        );
+    }
+}
+
+fn check_page_lengths<'a>(
+    guide: &Guide,
+    combos: impl Iterator<Item = &'a Conditions> + Clone,
+    describe: impl Fn(&Conditions) -> String,
+    out: &mut Vec<Diagnostic>,
+) {
+    for file in &guide.files {
+        let mut sink = Sink { file, out };
+        for (s, section) in file.sections.iter().enumerate() {
+            for (p, page) in section.pages.iter().enumerate() {
+                for c in combos.clone() {
+                    let mut visible = page
+                        .steps
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, step)| step.when.matches(c));
+                    let Some((t, first)) = visible.next() else {
+                        continue;
+                    };
+                    let lines = 1
+                        + first.sub.len()
+                        + visible.map(|(_, step)| 1 + step.sub.len()).sum::<usize>();
+                    if lines > MAX_PAGE_GUIDE_LINES {
+                        sink.push(
+                            &format!("section[{s}].page[{p}].step[{t}].id"),
+                            DiagnosticKind::PageTooLong,
+                            format!(
+                                "{}막 지역 {}, 시작 단계 {}: 가이드 {lines}줄 (최대 {MAX_PAGE_GUIDE_LINES}줄); {}",
+                                file.meta.act, page.area, first.id, describe(c)
+                            ),
+                            Vec::new(),
+                        );
+                    }
+                }
+            }
         }
     }
 }
@@ -302,21 +341,14 @@ pub fn check(guide: &Guide, pack: &DataPack) -> Vec<Diagnostic> {
         }
     };
     let game = pack.meta.game;
-    let poe1;
-    let poe2;
-    let combos: &[Conditions] = match game {
-        Game::Poe1 => {
-            poe1 = all_combinations();
-            &poe1
-        }
-        Game::Poe2 => {
-            poe2 = [true, false].map(|league_start| Conditions {
-                league_start,
-                ..Conditions::default()
-            });
-            &poe2
-        }
-    };
+    let uses_optionals = guide.uses_optionals();
+    let describe = |c: &Conditions| describe(c, game, uses_optionals);
+    let all = all_combinations();
+    let combos = all.iter().filter(|c| {
+        (uses_optionals || !c.optionals)
+            && (game == Game::Poe1 || (c.bandit == Bandit::None && !c.library))
+    });
+    let combo_count = combos.clone().count();
     let mut acts: HashSet<u8> = HashSet::new();
     // 단계 Id -> (파일 이름, 줄)
     let mut step_ids: HashMap<&str, (String, u32)> = HashMap::new();
@@ -379,28 +411,26 @@ pub fn check(guide: &Guide, pack: &DataPack) -> Vec<Diagnostic> {
         }
         for (s, section) in file.sections.iter().enumerate() {
             let sbase = format!("section[{s}]");
-            let mut empty_in: Vec<&Conditions> = Vec::new();
-            let mut seen = vec![false; section.steps.len()];
-            for c in combos {
-                let mut any = false;
-                for (t, step) in section.steps.iter().enumerate() {
-                    if step.when.matches(c) {
-                        any = true;
-                        seen[t] = true;
-                    }
-                }
-                if !any {
-                    empty_in.push(c);
-                }
-            }
+            let empty_in: Vec<_> = combos
+                .clone()
+                .filter(|c| {
+                    !section
+                        .pages
+                        .iter()
+                        .flat_map(|page| &page.steps)
+                        .any(|step| step.when.matches(c))
+                })
+                .collect();
             if !empty_in.is_empty() {
-                let message = if empty_in.len() == combos.len() {
+                let message = if section.pages.is_empty() {
+                    format!("구간 '{}'에 페이지가 없습니다", section.id)
+                } else if empty_in.len() == combo_count {
                     format!(
                         "구간 '{}'에는 어떤 조건에서도 보이는 단계가 없습니다",
                         section.id
                     )
                 } else {
-                    let list: Vec<String> = empty_in.iter().map(|c| describe(c, game)).collect();
+                    let list: Vec<String> = empty_in.into_iter().map(describe).collect();
                     format!(
                         "구간 '{}'에는 보이는 단계가 없는 조건이 있습니다: {}",
                         section.id,
@@ -414,57 +444,49 @@ pub fn check(guide: &Guide, pack: &DataPack) -> Vec<Diagnostic> {
                     Vec::new(),
                 );
             }
-            for (t, step) in section.steps.iter().enumerate() {
-                if seen[t] && !step.passing && step.target_area.is_none() {
-                    sink.push(
-                        &format!("{sbase}.step[{t}]"),
-                        DiagnosticKind::UnknownId,
-                        "target_area가 없습니다".to_owned(),
-                        Vec::new(),
-                    );
-                }
-            }
-        }
-
-        // 5, 6, 7, 8. 단계별 검사
-        for (s, section) in file.sections.iter().enumerate() {
-            for (t, step) in section.steps.iter().enumerate() {
-                let base = format!("section[{s}].step[{t}]");
-                let here = file
-                    .locations
-                    .get(&format!("{base}.id"))
-                    .map_or(1, |l| l.line);
-                match step_ids.get(step.id.as_str()) {
-                    Some((first_file, first_line)) => sink.push(
-                        &format!("{base}.id"),
-                        DiagnosticKind::DuplicateId,
-                        format!(
-                            "단계 Id '{}'가 겹칩니다. 처음 위치: {first_file}:{first_line}",
-                            step.id
+            // 5, 6, 7, 8. 페이지와 단계별 검사
+            for (p, page) in section.pages.iter().enumerate() {
+                let pbase = format!("{sbase}.page[{p}]");
+                check_page(&mut sink, &pbase, page, &pack.names);
+                for (t, step) in page.steps.iter().enumerate() {
+                    let base = format!("{pbase}.step[{t}]");
+                    let here = file
+                        .locations
+                        .get(&format!("{base}.id"))
+                        .map_or(1, |l| l.line);
+                    match step_ids.get(step.id.as_str()) {
+                        Some((first_file, first_line)) => sink.push(
+                            &format!("{base}.id"),
+                            DiagnosticKind::DuplicateId,
+                            format!(
+                                "단계 Id '{}'가 겹칩니다. 처음 위치: {first_file}:{first_line}",
+                                step.id
+                            ),
+                            Vec::new(),
                         ),
-                        Vec::new(),
-                    ),
-                    None => {
-                        step_ids.insert(step.id.as_str(), (file_name(file), here));
+                        None => {
+                            step_ids.insert(step.id.as_str(), (file_name(file), here));
+                        }
                     }
+                    check_step(&mut sink, &base, step, pack);
                 }
-                check_step(&mut sink, &base, step, pack);
             }
         }
     }
 
     if let Some(file) = guide.files.first() {
         let empty_in: Vec<String> = combos
-            .iter()
+            .clone()
             .filter(|c| {
                 !guide
                     .files
                     .iter()
                     .flat_map(|f| &f.sections)
-                    .flat_map(|s| &s.steps)
+                    .flat_map(|section| &section.pages)
+                    .flat_map(|page| &page.steps)
                     .any(|step| step.when.matches(c))
             })
-            .map(|c| describe(c, game))
+            .map(describe)
             .collect();
         if !empty_in.is_empty() {
             Sink {
@@ -483,7 +505,7 @@ pub fn check(guide: &Guide, pack: &DataPack) -> Vec<Diagnostic> {
         }
     }
 
-    check_page_lengths(guide, combos, game, &mut out);
+    check_page_lengths(guide, combos, describe, &mut out);
 
     out.sort_by(|a, b| {
         (&a.file, a.line, a.column, a.kind as u8, &a.message).cmp(&(

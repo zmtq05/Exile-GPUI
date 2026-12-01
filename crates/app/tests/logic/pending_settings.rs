@@ -8,6 +8,7 @@ fn resolve(hotkey: &Hotkey) -> Result<ResolvedKey, String> {
     let scan = match hotkey.key {
         KeyName::F(n) => 0x3A + u16::from(n),
         KeyName::CapsLock => 0x3A,
+        KeyName::Tab => 0x0F,
         KeyName::Letter(b'P') => 0x19,
         KeyName::Esc => 0x01,
         other => return Err(format!("해석할 수 없는 시험 키: {other:?}")),

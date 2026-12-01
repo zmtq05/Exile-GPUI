@@ -1,286 +1,303 @@
 [meta]
-format_version = 2
+format_version = 3
 act = 9
 datapack_min = "3.29"
 
 [[section]]
 id = "a9"
 
-  [[section.step]]
-  id = "a9.2_8_town.dfa11d"
-  target_area = "2_8_town" # 사안 야영지 / The Sarn Encampment
-  text = "{@waypoint}➞ {area}"
-  refs = { area = "area:2_9_town" }
+  [[section.page]]
+  area = "2_8_town" # 사안 야영지 / The Sarn Encampment
 
-  [[section.step]]
-  id = "a9.2_9_town.62ba22"
-  target_area = "2_9_town" # 하이게이트 / Highgate
-  text = "{@area_move}➞ {area}"
-  refs = { area = "area:2_9_2" }
+    [[section.page.step]]
+    id = "a9.2_8_town.dfa11d"
+    text = "{@waypoint}➞ {area}"
+    refs = { area = "area:2_9_town" }
 
-  [[section.step]]
-  id = "a9.2_9_2.0f0715"
-  target_area = "2_9_2" # 비탈 / The Descent
-  text = "{@area_move}➞ {area}"
-  refs = { area = "area:2_9_3" }
+  [[section.page]]
+  area = "2_9_town" # 하이게이트 / Highgate
 
-  [[section.step]]
-  id = "a9.2_9_3.249160"
-  target_area = "2_9_3" # 바스티리 사막 / The Vastiri Desert
-  text = "{@waypoint}활성화"
-  sub = ["→"]
+    [[section.page.step]]
+    id = "a9.2_9_town.62ba22"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:2_9_2" }
 
-  [[section.step]]
-  id = "a9.2_9_3.1f7f39"
-  target_area = "2_9_3" # 바스티리 사막 / The Vastiri Desert
-  text = "{@crafting}공속·시전 2"
+  [[section.page]]
+  area = "2_9_2" # 비탈 / The Descent
 
-  [[section.step]]
-  id = "a9.2_9_3.0c92d3"
-  target_area = "2_9_3" # 바스티리 사막 / The Vastiri Desert
-  text = "{@quest_item:태풍의 칼}"
+    [[section.page.step]]
+    id = "a9.2_9_2.0f0715"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:2_9_3" }
 
-  [[section.step]]
-  id = "a9.2_9_3.ca8f45"
-  target_area = "2_9_3" # 바스티리 사막 / The Vastiri Desert
-  text = "{@area_move}➞ {area}"
-  refs = { area = "area:2_9_5" }
-  sub = ["↖"]
+  [[section.page]]
+  area = "2_9_3" # 바스티리 사막 / The Vastiri Desert
 
-  [[section.step]]
-  id = "a9.2_9_5.cd4164"
-  target_area = "2_9_5" # 구릉 / The Foothills
-  text = "{@waypoint}활성화"
-  sub = ["↗ 절벽 · ↖"]
+    [[section.page.step]]
+    id = "a9.2_9_3.249160"
+    text = "{@waypoint}활성화"
+    sub = ["→"]
 
-  [[section.step]]
-  id = "a9.2_9_5.6a55b4"
-  target_area = "2_9_5" # 구릉 / The Foothills
-  text = "{@area_move}➞ {area}"
-  refs = { area = "area:2_9_6" }
+    [[section.page.step]]
+    id = "a9.2_9_3.1f7f39"
+    text = "{@crafting}공속·시전 2"
 
-  [[section.step]]
-  id = "a9.2_9_6.e80146"
-  target_area = "2_9_6" # 끓어오르는 호수 / The Boiling Lake
-  text = "{@kill}{monster}, {@quest_item:바실리스크의 독}"
-  refs = { monster = "monster:Metadata/Monsters/GemMonster/IguanaBossPhoenix" }
-  sub = ["↗ 석화 병사"]
+    [[section.page.step]]
+    id = "a9.2_9_3.0c92d3"
+    text = "{@quest_item:태풍의 칼}"
 
-  [[section.step]]
-  id = "a9.2_9_6.9893e8"
-  target_area = "2_9_6" # 끓어오르는 호수 / The Boiling Lake
-  text = "{@crafting}주문 피해 3"
+    [[section.page.step]]
+    id = "a9.2_9_3.ca8f45"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:2_9_5" }
+    sub = ["↖"]
 
-  [[section.step]]
-  id = "a9.2_9_6.e78eda"
-  target_area = "2_9_6" # 끓어오르는 호수 / The Boiling Lake
-  text = "{@logout}➞ {area}"
-  refs = { area = "area:2_9_town" }
+  [[section.page]]
+  area = "2_9_5" # 구릉 / The Foothills
 
-  [[section.step]]
-  id = "a9.2_9_town.266798"
-  target_area = "2_9_town" # 하이게이트 / Highgate
-  text = "씬 대화"
+    [[section.page.step]]
+    id = "a9.2_9_5.cd4164"
+    text = "{@waypoint}활성화"
+    sub = ["↗ 절벽 · ↖"]
 
-  [[section.step]]
-  id = "a9.2_9_town.35bd73"
-  target_area = "2_9_town" # 하이게이트 / Highgate
-  text = "{@quest}{quest}"
-  refs = { quest = "quest:a9q3" }
-  quest = "a9q3"
+    [[section.page.step]]
+    id = "a9.2_9_5.6a55b4"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:2_9_6" }
 
-  [[section.step]]
-  id = "a9.2_9_town.dea126"
-  target_area = "2_9_town" # 하이게이트 / Highgate
-  text = "{@quest}{quest}, {@quest_item:병에 담긴 태풍}"
-  refs = { quest = "quest:a9q5" }
-  quest = "a9q5"
+  [[section.page]]
+  area = "2_9_6" # 끓어오르는 호수 / The Boiling Lake
 
-  [[section.step]]
-  id = "a9.2_9_town.691d6f"
-  target_area = "2_9_town" # 하이게이트 / Highgate
-  text = "{@waypoint}➞ {area}"
-  refs = { area = "area:2_9_3" }
+    [[section.page.step]]
+    id = "a9.2_9_6.e80146"
+    text = "{@kill}{monster}, {@quest_item:바실리스크의 독}"
+    refs = { monster = "monster:Metadata/Monsters/GemMonster/IguanaBossPhoenix" }
+    sub = ["↗ 석화 병사"]
 
-  [[section.step]]
-  id = "a9.2_9_3.2e569d"
-  target_area = "2_9_3" # 바스티리 사막 / The Vastiri Desert
-  text = "{@area_move}➞ {area}"
-  refs = { area = "area:2_9_4" }
-  sub = ["↗"]
+    [[section.page.step]]
+    id = "a9.2_9_6.9893e8"
+    text = "{@crafting}주문 피해 3"
 
-  [[section.step]]
-  id = "a9.2_9_4.c5d8c5"
-  target_area = "2_9_4" # 오아시스 / The Oasis
-  text = "➞ 모래 구덩이, {@kill}샤카리"
+    [[section.page.step]]
+    id = "a9.2_9_6.e78eda"
+    text = "{@logout}➞ {area}"
+    refs = { area = "area:2_9_town" }
 
-  [[section.step]]
-  id = "a9.2_9_4.e78eda"
-  target_area = "2_9_4" # 오아시스 / The Oasis
-  text = "{@logout}➞ {area}"
-  refs = { area = "area:2_9_town" }
+  [[section.page]]
+  area = "2_9_town" # 하이게이트 / Highgate
 
-  [[section.step]]
-  id = "a9.2_9_town.283e04"
-  target_area = "2_9_town" # 하이게이트 / Highgate
-  text = "{@quest}{quest}"
-  refs = { quest = "quest:a9q5" }
-  quest = "a9q5"
+    [[section.page.step]]
+    id = "a9.2_9_town.266798"
+    text = "씬 대화"
 
-  [[section.step]]
-  id = "a9.2_9_town.8e34b6"
-  target_area = "2_9_town" # 하이게이트 / Highgate
-  text = "{@waypoint}➞ {area}"
-  refs = { area = "area:2_9_5" }
+    [[section.page.step]]
+    id = "a9.2_9_town.35bd73"
+    text = "{@quest}{quest}"
+    refs = { quest = "quest:a9q3" }
+    quest = "a9q3"
 
-  [[section.step]]
-  id = "a9.2_9_5.ce6913"
-  target_area = "2_9_5" # 구릉 / The Foothills
-  text = "{@area_move}➞ {area}"
-  refs = { area = "area:2_9_7" }
-  sub = ["↖"]
+    [[section.page.step]]
+    id = "a9.2_9_town.dea126"
+    text = "{@quest}{quest}, {@quest_item:병에 담긴 태풍}"
+    refs = { quest = "quest:a9q5" }
+    quest = "a9q5"
 
-  [[section.step]]
-  id = "a9.2_9_7.0cbf72"
-  target_area = "2_9_7" # 터널 / The Tunnel
-  when = { league_start = true }
-  text = "{@waypoint}전 {@trial}전직 시험"
-  sub = ["끝 모서리 스위치 · 변성 젬"]
+    [[section.page.step]]
+    id = "a9.2_9_town.691d6f"
+    text = "{@waypoint}➞ {area}"
+    refs = { area = "area:2_9_3" }
 
-  [[section.step]]
-  id = "a9.2_9_7.90c647"
-  target_area = "2_9_7" # 터널 / The Tunnel
-  when = { league_start = true }
-  text = "{@crafting}전체 능력치 2"
+  [[section.page]]
+  area = "2_9_3" # 바스티리 사막 / The Vastiri Desert
 
-  [[section.step]]
-  id = "a9.2_9_7.a5050e"
-  target_area = "2_9_7" # 터널 / The Tunnel
-  text = "{@area_move}➞ {area}"
-  refs = { area = "area:2_9_8" }
+    [[section.page.step]]
+    id = "a9.2_9_3.2e569d"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:2_9_4" }
+    sub = ["↗"]
 
-  [[section.step]]
-  id = "a9.2_9_8.e6bd93"
-  target_area = "2_9_8" # 채석장 / The Quarry
-  text = "{@waypoint}활성화"
-  sub = ["↖"]
+  [[section.page]]
+  area = "2_9_4" # 오아시스 / The Oasis
 
-  [[section.step]]
-  id = "a9.2_9_8.ca5e8a"
-  target_area = "2_9_8" # 채석장 / The Quarry
-  text = "{@crafting}물리 피해 3"
+    [[section.page.step]]
+    id = "a9.2_9_4.c5d8c5"
+    text = "➞ 모래 구덩이, {@kill}샤카리"
 
-  [[section.step]]
-  id = "a9.2_9_8.689287"
-  target_area = "2_9_8" # 채석장 / The Quarry
-  text = "➞ 바람의 성소, {@kill}{monster}, {@quest_item:세케마의 깃털}"
-  refs = { monster = "monster:Metadata/Monsters/Garukhan/Garukhan" }
-  sub = ["↗ / ↙"]
+    [[section.page.step]]
+    id = "a9.2_9_4.e78eda"
+    text = "{@logout}➞ {area}"
+    refs = { area = "area:2_9_town" }
 
-  [[section.step]]
-  id = "a9.2_9_8.e78eda"
-  target_area = "2_9_8" # 채석장 / The Quarry
-  text = "{@logout}➞ {area}"
-  refs = { area = "area:2_9_town" }
+  [[section.page]]
+  area = "2_9_town" # 하이게이트 / Highgate
 
-  [[section.step]]
-  id = "a9.2_9_town.21a507"
-  target_area = "2_9_town" # 하이게이트 / Highgate
-  text = "{@quest}{quest}"
-  refs = { quest = "quest:a9q2" }
-  quest = "a9q2"
+    [[section.page.step]]
+    id = "a9.2_9_town.283e04"
+    text = "{@quest}{quest}"
+    refs = { quest = "quest:a9q5" }
+    quest = "a9q5"
 
-  [[section.step]]
-  id = "a9.2_9_town.19c544"
-  target_area = "2_9_town" # 하이게이트 / Highgate
-  text = "{@waypoint}➞ {area}"
-  refs = { area = "area:2_9_8" }
+    [[section.page.step]]
+    id = "a9.2_9_town.8e34b6"
+    text = "{@waypoint}➞ {area}"
+    refs = { area = "area:2_9_5" }
 
-  [[section.step]]
-  id = "a9.2_9_8.fafbff"
-  target_area = "2_9_8" # 채석장 / The Quarry
-  text = "{@area_move}➞ {area}"
-  refs = { area = "area:2_9_9" }
-  sub = ["↖ / ↗"]
+  [[section.page]]
+  area = "2_9_5" # 구릉 / The Foothills
 
-  [[section.step]]
-  id = "a9.2_9_9.a0c077"
-  target_area = "2_9_9" # 제련소 / The Refinery
-  text = "{@crafting}주문 발동"
-  sub = ["선로 옆 하수구 ➞ 터널"]
+    [[section.page.step]]
+    id = "a9.2_9_5.ce6913"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:2_9_7" }
+    sub = ["↖"]
 
-  [[section.step]]
-  id = "a9.2_9_9.f0699f"
-  target_area = "2_9_9" # 제련소 / The Refinery
-  text = "{@kill}{monster}, {@quest_item:트라탄 화약}"
-  refs = { monster = "monster:Metadata/Monsters/GeneralAdus/GeneralAdus" }
-  sub = ["↗ 선로 따라"]
+  [[section.page]]
+  area = "2_9_7" # 터널 / The Tunnel
 
-  [[section.step]]
-  id = "a9.2_9_9.e78eda"
-  target_area = "2_9_9" # 제련소 / The Refinery
-  text = "{@logout}➞ {area}"
-  refs = { area = "area:2_9_town" }
+    [[section.page.step]]
+    id = "a9.2_9_7.0cbf72"
+    when = { league_start = true }
+    text = "{@waypoint}전 {@trial}전직 시험"
+    sub = ["끝 모서리 스위치 · 변성 젬"]
 
-  [[section.step]]
-  id = "a9.2_9_town.19c544.2"
-  target_area = "2_9_town" # 하이게이트 / Highgate
-  text = "{@waypoint}➞ {area}"
-  refs = { area = "area:2_9_8" }
+    [[section.page.step]]
+    id = "a9.2_9_7.90c647"
+    when = { league_start = true }
+    text = "{@crafting}전체 능력치 2"
 
-  [[section.step]]
-  id = "a9.2_9_8.266798"
-  target_area = "2_9_8" # 채석장 / The Quarry
-  text = "씬 대화"
+    [[section.page.step]]
+    id = "a9.2_9_7.a5050e"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:2_9_8" }
 
-  [[section.step]]
-  id = "a9.2_9_8.78911d"
-  target_area = "2_9_8" # 채석장 / The Quarry
-  text = "{@area_move}➞ {area}"
-  refs = { area = "area:2_9_10_1" }
+  [[section.page]]
+  area = "2_9_8" # 채석장 / The Quarry
 
-  [[section.step]]
-  id = "a9.2_9_10_1.c22f5b"
-  target_area = "2_9_10_1" # 짐승의 소굴 / The Belly of the Beast
-  text = "{@area_move}➞ {area}"
-  refs = { area = "area:2_9_10_2" }
+    [[section.page.step]]
+    id = "a9.2_9_8.e6bd93"
+    text = "{@waypoint}활성화"
+    sub = ["↖"]
 
-  [[section.step]]
-  id = "a9.2_9_10_2.015210"
-  target_area = "2_9_10_2" # 썩어가는 중심부 / The Rotting Core
-  text = "➞ 어둠의 중심부"
+    [[section.page.step]]
+    id = "a9.2_9_8.ca5e8a"
+    text = "{@crafting}물리 피해 3"
 
-  [[section.step]]
-  id = "a9.2_9_10_2.266798"
-  target_area = "2_9_10_2" # 썩어가는 중심부 / The Rotting Core
-  text = "씬 대화"
+    [[section.page.step]]
+    id = "a9.2_9_8.689287"
+    text = "➞ 바람의 성소, {@kill}{monster}, {@quest_item:세케마의 깃털}"
+    refs = { monster = "monster:Metadata/Monsters/Garukhan/Garukhan" }
+    sub = ["↗ / ↙"]
 
-  [[section.step]]
-  id = "a9.2_9_10_2.676d37"
-  target_area = "2_9_10_2" # 썩어가는 중심부 / The Rotting Core
-  text = "➞ 도이드리의 절망, {@kill}{monster}"
-  refs = { monster = "monster:Metadata/Monsters/Doedre/DoedreSoul" }
+    [[section.page.step]]
+    id = "a9.2_9_8.e78eda"
+    text = "{@logout}➞ {area}"
+    refs = { area = "area:2_9_town" }
 
-  [[section.step]]
-  id = "a9.2_9_10_2.a25e21"
-  target_area = "2_9_10_2" # 썩어가는 중심부 / The Rotting Core
-  text = "➞ 말리가로의 비참, {@kill}{monster}"
-  refs = { monster = "monster:Metadata/Monsters/Maligaro/MaligaroSoul" }
+  [[section.page]]
+  area = "2_9_town" # 하이게이트 / Highgate
 
-  [[section.step]]
-  id = "a9.2_9_10_2.846cd3"
-  target_area = "2_9_10_2" # 썩어가는 중심부 / The Rotting Core
-  text = "➞ 샤브론의 슬픔, {@kill}{monster}"
-  refs = { monster = "monster:Metadata/Monsters/Shavronne/ShavronneSoul" }
+    [[section.page.step]]
+    id = "a9.2_9_town.21a507"
+    text = "{@quest}{quest}"
+    refs = { quest = "quest:a9q2" }
+    quest = "a9q2"
 
-  [[section.step]]
-  id = "a9.2_9_10_2.c12876"
-  target_area = "2_9_10_2" # 썩어가는 중심부 / The Rotting Core
-  text = "씬 ➞ 검은 심장, {@kill}{monster}"
-  refs = { monster = "monster:Metadata/Monsters/UnholyTrio/UnholyTrio" }
+    [[section.page.step]]
+    id = "a9.2_9_town.19c544"
+    text = "{@waypoint}➞ {area}"
+    refs = { area = "area:2_9_8" }
 
-  [[section.step]]
-  id = "a9.2_9_10_2.28d4b5"
-  target_area = "2_9_10_2" # 썩어가는 중심부 / The Rotting Core
-  text = "{@portal}➞ {area}"
-  refs = { area = "area:2_9_town" }
+  [[section.page]]
+  area = "2_9_8" # 채석장 / The Quarry
+
+    [[section.page.step]]
+    id = "a9.2_9_8.fafbff"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:2_9_9" }
+    sub = ["↖ / ↗"]
+
+  [[section.page]]
+  area = "2_9_9" # 제련소 / The Refinery
+
+    [[section.page.step]]
+    id = "a9.2_9_9.a0c077"
+    text = "{@crafting}주문 발동"
+    sub = ["{@hint:선로 끝의 배수구} ➞ 터널"]
+    hint = "end_in_a_grate"
+
+    [[section.page.step]]
+    id = "a9.2_9_9.f0699f"
+    text = "{@kill}{monster}, {@quest_item:트라탄 화약}"
+    refs = { monster = "monster:Metadata/Monsters/GeneralAdus/GeneralAdus" }
+    sub = ["↗ 선로 따라"]
+
+    [[section.page.step]]
+    id = "a9.2_9_9.e78eda"
+    text = "{@logout}➞ {area}"
+    refs = { area = "area:2_9_town" }
+
+  [[section.page]]
+  area = "2_9_town" # 하이게이트 / Highgate
+
+    [[section.page.step]]
+    id = "a9.2_9_town.19c544.2"
+    text = "{@waypoint}➞ {area}"
+    refs = { area = "area:2_9_8" }
+
+  [[section.page]]
+  area = "2_9_8" # 채석장 / The Quarry
+
+    [[section.page.step]]
+    id = "a9.2_9_8.266798"
+    text = "씬 대화"
+
+    [[section.page.step]]
+    id = "a9.2_9_8.78911d"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:2_9_10_1" }
+
+  [[section.page]]
+  area = "2_9_10_1" # 짐승의 소굴 / The Belly of the Beast
+
+    [[section.page.step]]
+    id = "a9.2_9_10_1.c22f5b"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:2_9_10_2" }
+    sub = ["↓로 가서 {@hint:동쪽이 막혔는지} 확인. 막히면 ←, 이어 ↗. 아니면 가능한 곳마다 ←"]
+    hint = "east_block"
+
+  [[section.page]]
+  area = "2_9_10_2" # 썩어가는 중심부 / The Rotting Core
+
+    [[section.page.step]]
+    id = "a9.2_9_10_2.015210"
+    text = "➞ 어둠의 중심부"
+
+    [[section.page.step]]
+    id = "a9.2_9_10_2.266798"
+    text = "씬 대화"
+
+    [[section.page.step]]
+    id = "a9.2_9_10_2.676d37"
+    text = "➞ 도이드리의 절망, {@kill}{monster}"
+    refs = { monster = "monster:Metadata/Monsters/Doedre/DoedreSoul" }
+
+    [[section.page.step]]
+    id = "a9.2_9_10_2.a25e21"
+    text = "➞ 말리가로의 비참, {@kill}{monster}"
+    refs = { monster = "monster:Metadata/Monsters/Maligaro/MaligaroSoul" }
+
+    [[section.page.step]]
+    id = "a9.2_9_10_2.846cd3"
+    text = "➞ 샤브론의 슬픔, {@kill}{monster}"
+    refs = { monster = "monster:Metadata/Monsters/Shavronne/ShavronneSoul" }
+
+    [[section.page.step]]
+    id = "a9.2_9_10_2.c12876"
+    text = "씬 ➞ 검은 심장, {@kill}{monster}"
+    refs = { monster = "monster:Metadata/Monsters/UnholyTrio/UnholyTrio" }
+
+    [[section.page.step]]
+    id = "a9.2_9_10_2.28d4b5"
+    text = "{@portal}➞ {area}"
+    refs = { area = "area:2_9_town" }

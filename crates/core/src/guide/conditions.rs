@@ -15,6 +15,17 @@ pub struct Conditions {
     pub bandit: Bandit,
     pub league_start: bool,
     pub library: bool,
+    #[serde(default)]
+    pub optionals: bool,
+}
+
+impl Conditions {
+    pub fn requires_progress_reset(self, previous: Self) -> bool {
+        Self {
+            optionals: previous.optionals,
+            ..self
+        } != previous
+    }
 }
 
 impl Default for Conditions {
@@ -23,6 +34,7 @@ impl Default for Conditions {
             bandit: Bandit::None,
             league_start: true,
             library: false,
+            optionals: false,
         }
     }
 }
@@ -37,6 +49,8 @@ pub struct When {
     pub league_start: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub library: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub optionals: Option<bool>,
 }
 
 impl When {
@@ -44,16 +58,18 @@ impl When {
         self.bandit.as_ref().is_none_or(|b| b.contains(&c.bandit))
             && self.league_start.is_none_or(|v| v == c.league_start)
             && self.library.is_none_or(|v| v == c.library)
+            && self.optionals.is_none_or(|v| v == c.optionals)
     }
 }
 
-/// 조건 16가지 전부. 순서: 밴딧(`None, Alira, Kraityn, Oak`) 바깥,
-/// 그 안에 `league_start`(`true, false`), 그 안에 `library`(`false, true`).
-pub fn all_combinations() -> [Conditions; 16] {
+/// 조건 32가지 전부. `optionals`(`false, true`) 안에서 밴딧(`None, Alira, Kraityn, Oak`),
+/// `league_start`(`true, false`), `library`(`false, true`) 순서.
+pub fn all_combinations() -> [Conditions; 32] {
     const BANDITS: [Bandit; 4] = [Bandit::None, Bandit::Alira, Bandit::Kraityn, Bandit::Oak];
     std::array::from_fn(|i| Conditions {
-        bandit: BANDITS[i / 4],
+        bandit: BANDITS[(i / 4) % 4],
         league_start: (i / 2) % 2 == 0,
         library: i % 2 == 1,
+        optionals: i >= 16,
     })
 }

@@ -27,6 +27,7 @@ mod search_strings;
 mod settings;
 mod slot_choices;
 mod state_store;
+mod timer;
 mod tree_data;
 mod tree_layout;
 mod tree_sets;

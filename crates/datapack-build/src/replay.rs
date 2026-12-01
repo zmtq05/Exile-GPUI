@@ -14,9 +14,15 @@ pub fn run(pack_dir: &Path, game: Game, lookahead: usize) -> anyhow::Result<()> 
     let pack = DataPack::load(pack_dir, game)?;
     let guide = crate::check::read_checked(pack_dir, &pack)?;
     let failures = replay_all(&guide, &pack, lookahead);
+    let uses_optionals = guide.uses_optionals();
     for (conditions, failure) in &failures {
+        let optionals = match (uses_optionals, conditions.optionals) {
+            (false, _) => "",
+            (true, false) => ",optionals=false",
+            (true, true) => ",optionals=true",
+        };
         println!(
-            "bandit={:?},league_start={},library={} {:?} {} {}",
+            "bandit={:?},league_start={},library={}{optionals} {:?} {} {}",
             conditions.bandit,
             conditions.league_start,
             conditions.library,

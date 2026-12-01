@@ -12,6 +12,7 @@ use super::wheel::MouseEvent;
 
 pub(super) const ESC_SCAN: u16 = 0x01;
 const ESC_HOLD_MS: u32 = 250;
+const GUIDE_HINT_HOLD_MS: u32 = 200;
 
 pub(super) enum EscapeEffect {
     None,
@@ -245,13 +246,18 @@ impl Dispatcher {
                     let Some(b) = table.get(index, modifiers) else {
                         continue;
                     };
-                    if b.kind != BindingKind::ShortLong
+                    if !matches!(b.kind, BindingKind::ShortLong | BindingKind::ObserveHold)
                         || b.action == ActionKey::Omni
                         || machines.iter().any(|(k, _)| *k == b.action)
                     {
                         continue;
                     }
-                    machines.push((b.action, KeyMachine::new(b.action, long_press_ms)));
+                    let timeout = if b.kind == BindingKind::ObserveHold {
+                        GUIDE_HINT_HOLD_MS
+                    } else {
+                        long_press_ms
+                    };
+                    machines.push((b.action, KeyMachine::new(b.action, timeout)));
                 }
             }
         }
@@ -315,6 +321,10 @@ impl Dispatcher {
                 } else {
                     result
                 }
+            }
+            BindingKind::ObserveHold => {
+                let raw = if pressed { RawKey::Down } else { RawKey::Up };
+                self.machine(binding.action)?.on_hold_event(raw, time)
             }
             BindingKind::PressRelease | BindingKind::Observe => Some(Action {
                 key: binding.action,
@@ -509,12 +519,12 @@ impl Dispatcher {
             self.modifier_bits()
         };
         let binding = self.tables[mode as usize].get(ev.index, modifiers);
-        // 트리의 전직 숫자만 획득함 팝업보다 먼저 처리한다.
+        // 트리 전직과 게임에 넘겨야 하는 그림 힌트 키는 획득함보다 우선한다.
         if modifiers == 0
             && (2..2 + u16::from(self.acquire_digits.0)).contains(&ev.index)
             && !matches!(
                 binding.map(|b| b.action),
-                Some(ActionKey::TreeAscendancy(_))
+                Some(ActionKey::TreeAscendancy(_) | ActionKey::GuideHint)
             )
         {
             self.blocked[slot] = true;
@@ -586,7 +596,10 @@ impl Dispatcher {
             }
             self.passed[slot] = false;
             if let Some(binding) = self.latched[slot].take()
-                && binding.kind == BindingKind::ShortLong
+                && matches!(
+                    binding.kind,
+                    BindingKind::ShortLong | BindingKind::ObserveHold
+                )
                 && let Some(machine) = self.machine(binding.action)
             {
                 machine.reset();

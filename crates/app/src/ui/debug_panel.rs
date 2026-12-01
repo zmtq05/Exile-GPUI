@@ -157,7 +157,7 @@ impl Render for DebugPanel {
         let model = self.model.read(cx);
         let session = &model.session;
         let (max_step, step) = session.max_and_display();
-        let target_area = session.displayed().target_area;
+        let page_area = session.displayed().area;
         let inputs = DebugInputs {
             hook: model.debug.stats,
             key_start_error: model.debug.key_start_error.as_deref(),
@@ -174,8 +174,7 @@ impl Render for DebugPanel {
             area: session.last_area().map(|area| area.0.as_str()),
             step: &step,
             max_step: &max_step,
-            target_area: target_area.as_deref(),
-            off_route: session.off_route().map(|area| area.0.as_str()),
+            page_area: page_area.as_deref(),
             last_log_line: model.debug.last_log_line,
             records: &model.debug.records,
             clock: DebugClock {

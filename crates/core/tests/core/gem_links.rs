@@ -1,9 +1,10 @@
 use std::fs;
 use std::path::Path;
+use std::sync::LazyLock;
 
-use exile_core::datapack::DataPack;
+use exile_core::datapack::{DataPack, GemKind};
 use exile_core::game::Game;
-use exile_core::gem_links::{LinksError, links_for};
+use exile_core::gem_links::{LinkTarget, LinksError, links_for};
 use exile_core::ids::GemId;
 use exile_core::pob::{self, Pob, PobGem, xml};
 
@@ -15,13 +16,21 @@ const KINETIC_BOLT: &str = "Metadata/Items/Gems/SkillGemKineticBolt";
 const FLAME_WALL: &str = "Metadata/Items/Gems/SkillGemFlameWall";
 const PRISMATIC_BURST: &str = "Metadata/Items/Gems/SupportGemPrismaticBurst";
 
+static PACK: LazyLock<DataPack> = LazyLock::new(|| {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    DataPack::load(&fixtures.join("datapack-mini"), Game::Poe1).unwrap()
+});
+
 fn fixed_build() -> Pob {
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
-    let pack = DataPack::load(&fixtures.join("datapack-mini"), Game::Poe1).unwrap();
     let xml = fs::read_to_string(fixtures.join("pob/fixed_build.xml"))
         .unwrap()
         .replace("\r\n", "\n");
-    xml::parse_xml(xml.as_bytes(), &pack).unwrap()
+    xml::parse_xml(xml.as_bytes(), &PACK).unwrap()
+}
+
+fn cut(id: &str) -> LinkTarget {
+    LinkTarget::Cut(id.into())
 }
 
 fn selected(index: usize) -> [bool; 9] {
@@ -32,7 +41,7 @@ fn selected(index: usize) -> [bool; 9] {
 
 #[test]
 fn returns_enabled_groups_containing_gem_in_document_order() {
-    let links = links_for(&fixed_build(), &[true; 9], Some(&ADDED_LIGHTNING.into())).unwrap();
+    let links = links_for(&fixed_build(), &[true; 9], &cut(ADDED_LIGHTNING), &PACK).unwrap();
     assert_eq!(
         links
             .iter()
@@ -49,7 +58,7 @@ fn returns_enabled_groups_containing_gem_in_document_order() {
 
 #[test]
 fn only_selected_sets_are_searched() {
-    let links = links_for(&fixed_build(), &selected(3), Some(&ADDED_LIGHTNING.into())).unwrap();
+    let links = links_for(&fixed_build(), &selected(3), &cut(ADDED_LIGHTNING), &PACK).unwrap();
     assert_eq!(links.len(), 1);
     assert_eq!(links[0].set_title, "Before Swap Level 55 (second lab)");
     assert_eq!(
@@ -71,17 +80,17 @@ fn only_selected_sets_are_searched() {
 fn disabled_groups_and_disabled_gems_are_skipped() {
     let mut pob = fixed_build();
     let select = selected(0);
-    let links = links_for(&pob, &select, Some(&KINETIC_BOLT.into())).unwrap();
+    let links = links_for(&pob, &select, &cut(KINETIC_BOLT), &PACK).unwrap();
     assert_eq!(links.len(), 1);
     assert_eq!(links[0].gems.len(), 3);
     assert!(
-        links_for(&pob, &select, Some(&PRISMATIC_BURST.into()))
+        links_for(&pob, &select, &cut(PRISMATIC_BURST), &PACK)
             .unwrap()
             .is_empty()
     );
     pob.skill_sets[0].groups[0].enabled = false;
     assert!(
-        links_for(&pob, &select, Some(&KINETIC_BOLT.into()))
+        links_for(&pob, &select, &cut(KINETIC_BOLT), &PACK)
             .unwrap()
             .is_empty()
     );
@@ -91,10 +100,10 @@ fn disabled_groups_and_disabled_gems_are_skipped() {
 fn identical_groups_across_sets_are_listed_once() {
     let mut pob = fixed_build();
     assert_eq!(
-        links_for(&pob, &selected(1), Some(&FLAME_WALL.into())).unwrap()[0].set_title,
+        links_for(&pob, &selected(1), &cut(FLAME_WALL), &PACK).unwrap()[0].set_title,
         "Level 12-34 (first lab)"
     );
-    let links = links_for(&pob, &[true; 9], Some(&FLAME_WALL.into())).unwrap();
+    let links = links_for(&pob, &[true; 9], &cut(FLAME_WALL), &PACK).unwrap();
     assert_eq!(
         links
             .iter()
@@ -105,7 +114,7 @@ fn identical_groups_across_sets_are_listed_once() {
 
     // 링크 순서가 같아도 라벨이 다르면 별도 묶음이다.
     pob.skill_sets[1].groups[3].label = "합성 라벨".into();
-    let links = links_for(&pob, &[true; 9], Some(&FLAME_WALL.into())).unwrap();
+    let links = links_for(&pob, &[true; 9], &cut(FLAME_WALL), &PACK).unwrap();
     assert_eq!(links.len(), 3);
     assert_eq!(links[1].label, "합성 라벨");
 }
@@ -125,7 +134,7 @@ fn unresolved_names_distinguish_otherwise_identical_links() {
     let mut second = first.clone();
     second.gems[1].name_spec = "B".into();
     *groups = vec![first.clone(), second, first];
-    let links = links_for(&pob, &selected(0), Some(&KINETIC_BOLT.into())).unwrap();
+    let links = links_for(&pob, &selected(0), &cut(KINETIC_BOLT), &PACK).unwrap();
     assert_eq!(
         links
             .iter()
@@ -137,7 +146,7 @@ fn unresolved_names_distinguish_otherwise_identical_links() {
 
 #[test]
 fn target_flag_marks_queried_gem() {
-    let links = links_for(&fixed_build(), &selected(0), Some(&ADDED_LIGHTNING.into())).unwrap();
+    let links = links_for(&fixed_build(), &selected(0), &cut(ADDED_LIGHTNING), &PACK).unwrap();
     assert_eq!(
         links[0]
             .gems
@@ -161,16 +170,16 @@ fn target_flag_marks_queried_gem() {
 #[test]
 fn selection_errors() {
     let pob = fixed_build();
-    let gem = ADDED_LIGHTNING.into();
+    let gem = cut(ADDED_LIGHTNING);
     assert_eq!(
-        links_for(&pob, &[true; 3], Some(&gem)),
+        links_for(&pob, &[true; 3], &gem, &PACK),
         Err(LinksError::SelectionMismatch {
             expected: 9,
             actual: 3
         })
     );
     assert_eq!(
-        links_for(&pob, &[false; 9], Some(&gem)),
+        links_for(&pob, &[false; 9], &gem, &PACK),
         Err(LinksError::NoneSelected)
     );
 }
@@ -201,7 +210,7 @@ fn links_keep_unresolved_and_acquisition_excluded_gems() {
         gem: id.map(GemId::from),
         enabled: true,
     }));
-    let links = links_for(&pob, &selected(0), Some(&KINETIC_BOLT.into())).unwrap();
+    let links = links_for(&pob, &selected(0), &cut(KINETIC_BOLT), &PACK).unwrap();
     assert_eq!(
         links[0].gems[3..]
             .iter()
@@ -210,7 +219,7 @@ fn links_keep_unresolved_and_acquisition_excluded_gems() {
         extras,
     );
     for id in extras.into_iter().filter_map(|(id, _)| id) {
-        let links = links_for(&pob, &selected(0), Some(&id.into())).unwrap();
+        let links = links_for(&pob, &selected(0), &cut(id), &PACK).unwrap();
         assert_eq!(links.len(), 1, "{id}");
     }
 }
@@ -219,8 +228,9 @@ fn links_keep_unresolved_and_acquisition_excluded_gems() {
 fn poe2_cut_gem_filters_groups_and_marks_only_matching_gems() {
     const FIREBALL: &str = "Metadata/Items/Gems/SkillGemFireball";
     const ARCANE_SURGE: &str = "Metadata/Items/Gems/SupportGemArcaneSurge";
-    let build = pob::parse(POE2_XML, &poe2_pack()).unwrap();
-    let groups = links_for(&build, &[true, true], Some(&FIREBALL.into())).unwrap();
+    let pack = poe2_pack();
+    let build = pob::parse(POE2_XML, &pack).unwrap();
+    let groups = links_for(&build, &[true, true], &cut(FIREBALL), &pack).unwrap();
     assert_eq!(groups.len(), 1);
     assert_eq!(groups[0].label, "Fire damage");
     assert_eq!(
@@ -234,23 +244,65 @@ fn poe2_cut_gem_filters_groups_and_marks_only_matching_gems() {
 }
 
 #[test]
-fn poe2_uncut_gem_shows_selected_nonempty_groups_without_highlights() {
-    let build = pob::parse(POE2_XML, &poe2_pack()).unwrap();
-    let groups = links_for(&build, &[true, true], None).unwrap();
-    assert_eq!(
-        groups
-            .iter()
-            .map(|group| group.label.as_str())
-            .collect::<Vec<_>>(),
-        ["Fire damage", "Burning area"]
-    );
-    assert!(
-        groups
-            .iter()
-            .flat_map(|group| &group.gems)
-            .all(|gem| !gem.target)
-    );
-    let selected = links_for(&build, &[false, true], None).unwrap();
-    assert_eq!(selected, groups[1..]);
-    assert_eq!(selected[0].gems[1].name_spec, "Fixture unknown support");
+fn poe2_uncut_gem_filters_groups_and_highlights_every_active_gem_of_its_kind() {
+    const FIREBALL: &str = "Metadata/Items/Gems/SkillGemFireball";
+    const ARCANE_SURGE: &str = "Metadata/Items/Gems/SupportGemArcaneSurge";
+    let mut pack = poe2_pack();
+    for (id, kind) in [
+        (FIREBALL, GemKind::Skill),
+        (FLAME_WALL, GemKind::Spirit),
+        (ARCANE_SURGE, GemKind::Support),
+    ] {
+        pack.gems.get_mut(&GemId::from(id)).unwrap().kind = Some(kind);
+    }
+    let mut build = pob::parse(POE2_XML, &pack).unwrap();
+    let gems = &mut build.skill_sets[0].groups[0].gems;
+    gems.swap(0, 1);
+    gems.push(PobGem {
+        name_spec: "Added Lightning Damage".into(),
+        xml_gem_id: None,
+        gem: Some(ADDED_LIGHTNING.into()),
+        enabled: true,
+    });
+
+    let links =
+        |kind, selected| links_for(&build, selected, &LinkTarget::Uncut(kind), &pack).unwrap();
+    for (kind, label, expected) in [
+        (
+            GemKind::Skill,
+            "Fire damage",
+            &[
+                (Some(ARCANE_SURGE), false),
+                (Some(FIREBALL), true),
+                (Some(ADDED_LIGHTNING), false),
+            ][..],
+        ),
+        (
+            GemKind::Support,
+            "Fire damage",
+            &[
+                (Some(ARCANE_SURGE), true),
+                (Some(FIREBALL), false),
+                (Some(ADDED_LIGHTNING), true),
+            ][..],
+        ),
+        (
+            GemKind::Spirit,
+            "Burning area",
+            &[(Some(FLAME_WALL), true), (None, false)][..],
+        ),
+    ] {
+        let groups = links(kind, &[true, true]);
+        assert_eq!(groups.len(), 1, "{kind:?}");
+        assert_eq!(groups[0].label, label);
+        assert_eq!(
+            groups[0]
+                .gems
+                .iter()
+                .map(|gem| (gem.gem.as_ref().map(GemId::as_str), gem.target))
+                .collect::<Vec<_>>(),
+            expected,
+        );
+    }
+    assert!(links(GemKind::Support, &[false, true]).is_empty());
 }

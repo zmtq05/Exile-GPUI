@@ -2,11 +2,15 @@
 //!
 //! `datapack-build check --pack <폴더>`: 오류가 있으면 종료 코드 1.
 
-use std::path::{Path, PathBuf};
+use std::{
+    collections::BTreeSet,
+    path::{Path, PathBuf},
+};
 
 use anyhow::{Context, bail};
 use exile_core::datapack::{DataPack, TreeIndex};
 use exile_core::game::Game;
+use exile_core::guide::schema::hint_pack_path;
 use exile_core::guide::{self, Guide, guide_files_in, read_guide_files};
 use exile_core::tree::{data::TreeData, version::resolve};
 use exile_core::{Diagnostic, DiagnosticKind, Severity};
@@ -39,7 +43,20 @@ pub(crate) fn check_pack_guide(pack_dir: &Path, pack: &DataPack) -> anyhow::Resu
     let dir = pack_dir.join("guide");
     let files = guide_files_in(&dir);
     if pack.meta.game == Game::Poe1 || !files.is_empty() {
-        read_checked_files(&dir, &files, pack)?;
+        let guide = read_checked_files(&dir, &files, pack)?;
+        let hints: BTreeSet<_> = guide
+            .files
+            .iter()
+            .flat_map(|file| &file.sections)
+            .flat_map(|section| &section.pages)
+            .flat_map(|page| &page.steps)
+            .filter_map(|step| step.hint.as_deref())
+            .collect();
+        for hint in hints {
+            let path = pack_dir.join(hint_pack_path(hint).expect("검사를 통과한 그림 이름"));
+            image::open(&path)
+                .with_context(|| format!("그림 힌트 JPEG 검사 실패: {}", path.display()))?;
+        }
     }
     Ok(())
 }

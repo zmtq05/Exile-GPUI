@@ -65,7 +65,7 @@ fn guide_grows_up_to_client_top_from_fixed_bottom() {
 
 fn guide(text: &str) -> Guide {
     let source = format!(
-        "[meta]\nformat_version=2\nact=1\ndatapack_min=\"3.29\"\n[[section]]\nid=\"test\"\n[[section.step]]\nid=\"s1\"\ntext=\"{text}\"\n"
+        "[meta]\nformat_version=3\nact=1\ndatapack_min=\"3.29\"\n[[section]]\nid=\"test\"\n[[section.page]]\narea=\"1_1_1\"\n[[section.page.step]]\nid=\"s1\"\ntext=\"{text}\"\n"
     );
     Guide::new(vec![parse_file(Path::new("act-1.toml"), &source).unwrap()])
 }
@@ -109,6 +109,27 @@ fn wrapping_and_font_changes_remeasure_unclipped_content_at_150_percent() {
     assert!(
         (35..=39).contains(&short),
         "single-row physical height: {short}"
+    );
+    let mut with_sub = guide("짧은 문장");
+    with_sub.files[0].sections[0].pages[0].steps[0].sub = vec!["같은 길이".into()];
+    let mut with_body = guide("짧은 문장");
+    let mut second = with_body.files[0].sections[0].pages[0].steps[0].clone();
+    second.id.0 = "s2".into();
+    second.text = "같은 길이".into();
+    with_body.files[0].sections[0].pages[0].steps.push(second);
+    let mut measure = |guide| {
+        model.update(cx, |m, cx| {
+            m.session.reload_guide(guide).unwrap();
+            cx.notify();
+        });
+        cx.run_until_parked();
+        *heights.borrow().last().unwrap()
+    };
+    let sub_height = measure(with_sub);
+    let body_height = measure(with_body);
+    assert!(
+        (2..=4).contains(&(body_height as i32 - sub_height as i32)),
+        "본문 둘: {body_height}, 본문과 작은 힌트: {sub_height}"
     );
     model.update(cx, |m, cx| {
         m.session

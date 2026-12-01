@@ -392,8 +392,9 @@ fn render_line(
 
 /// 모든 입력을 명시적으로 받아 같은 바이트를 만든다. 보스 목록은 빌드 전용 캐시다.
 ///
-/// 단계의 `target_area`는 그 줄을 평가하기 전의 지역, 곧 그 일을 하는 지역이다. `➞ 다음 지역`
-/// 같은 이동 줄은 떠나는 지역에 붙어 앞 일과 한 페이지가 된다. `start_area`는 앞 막 마지막 줄의
+/// 단계의 지역은 그 줄을 평가하기 전의 지역, 곧 그 일을 하는 지역이다. 같은 지역이 이어지는 단계는
+/// 한 페이지(`[[section.page]]`의 `area`)가 된다. `➞ 다음 지역` 같은 이동 줄은 떠나는 지역에 붙어
+/// 앞 일과 한 페이지가 된다. `start_area`는 앞 막 마지막 줄의
 /// `area_after`이고, 없으면 첫 줄의 `area_after`를 쓴다.
 pub fn convert_act(
     route: &RouteJson,
@@ -464,12 +465,23 @@ pub fn convert_act(
         route.act, route.act
     );
     let mut ids = BTreeMap::<String, usize>::new();
-    for step in steps {
+    let mut page_area: Option<&AreaId> = None;
+    for step in &steps {
         let area = step.area.as_ref().expect("step area");
-        let name = names
-            .areas
-            .get(area)
-            .with_context(|| format!("알 수 없는 지역: {area}"))?;
+        if page_area != Some(area) {
+            let name = names
+                .areas
+                .get(area)
+                .with_context(|| format!("알 수 없는 지역: {area}"))?;
+            write!(
+                out,
+                "\n  [[section.page]]\n  area = {} # {} / {}\n",
+                quoted(area.as_str()),
+                name.ko.replace(|c: char| c.is_control() && c != '\t', " "),
+                name.en.replace(|c: char| c.is_control() && c != '\t', " ")
+            )?;
+            page_area = Some(area);
+        }
         let base = format!(
             "a{}.{}.{}",
             route.act,
@@ -490,11 +502,8 @@ pub fn convert_act(
         };
         write!(
             out,
-            "\n  [[section.step]]\n  id = {}\n  target_area = {} # {} / {}\n",
-            quoted(&id),
-            quoted(area.as_str()),
-            name.ko.replace(|c: char| c.is_control() && c != '\t', " "),
-            name.en.replace(|c: char| c.is_control() && c != '\t', " ")
+            "\n    [[section.page.step]]\n    id = {}\n",
+            quoted(&id)
         )?;
         let mut when = Vec::new();
         if let Some(bandits) = &step.when.bandit {
@@ -515,13 +524,13 @@ pub fn convert_act(
             when.push(format!("library = {v}"));
         }
         if !when.is_empty() {
-            writeln!(out, "  when = {{ {} }}", when.join(", "))?;
+            writeln!(out, "    when = {{ {} }}", when.join(", "))?;
         }
-        writeln!(out, "  text = {}", quoted(step.text.display()))?;
+        writeln!(out, "    text = {}", quoted(step.text.display()))?;
         if !step.refs.is_empty() {
             writeln!(
                 out,
-                "  refs = {{ {} }}",
+                "    refs = {{ {} }}",
                 step.refs
                     .iter()
                     .map(|(k, v)| format!("{k} = {}", quoted(v)))
@@ -532,17 +541,17 @@ pub fn convert_act(
         if !step.sub.is_empty() {
             writeln!(
                 out,
-                "  sub = {}",
+                "    sub = {}",
                 array(step.sub.iter().map(RenderedLine::display))
             )?;
         }
-        if let Some(q) = step.quest {
-            writeln!(out, "  quest = {}", quoted(q.as_str()))?;
+        if let Some(q) = &step.quest {
+            writeln!(out, "    quest = {}", quoted(q.as_str()))?;
         }
         if !step.offers.is_empty() {
             writeln!(
                 out,
-                "  reward_offers = {}",
+                "    reward_offers = {}",
                 array(step.offers.iter().map(OfferId::as_str))
             )?;
         }
@@ -612,7 +621,10 @@ pub fn run(
         for warning in warnings {
             eprintln!("경고: {act}막 {warning}");
         }
-        println!("{act}막: {} 단계", text.matches("[[section.step]]").count());
+        println!(
+            "{act}막: {} 단계",
+            text.matches("[[section.page.step]]").count()
+        );
         converted.push((act, text));
     }
     let out_dir = repo.join("tools/datapack/converted");

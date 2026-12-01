@@ -21,7 +21,8 @@ pub use placeholder::{
     Particle, Piece, Span, SpanKind, TemplateError, parse_template, render_spans,
 };
 pub use schema::{
-    GUIDE_FORMAT, GuideFile, GuideMeta, Icon, Section, SourceLocation, SourceMap, Step, StepSource,
+    GUIDE_FORMAT, GuideFile, GuideMeta, Icon, Page, Section, SourceLocation, SourceMap, Step,
+    StepSource,
 };
 pub use suggest::suggest;
 pub use view::{
@@ -145,18 +146,31 @@ fn record_root(text: &str, root: &DeTable<'_>, map: &mut SourceMap) {
             continue;
         };
         for (key, value) in section.iter() {
-            if key.get_ref() != "step" {
+            if key.get_ref() != "page" {
                 r.at(format!("{base}.{}", key.get_ref()), &value.span());
             }
         }
-        let Some(steps) = section.get("step").and_then(array_of) else {
+        let Some(pages) = section.get("page").and_then(array_of) else {
             continue;
         };
-        for (t, step) in steps.iter().enumerate() {
-            let base = format!("{base}.step[{t}]");
-            r.at(base.clone(), &step.span());
-            if let Some(step) = table_of(step) {
-                record_step(&mut r, &base, step);
+        for (p, page) in pages.iter().enumerate() {
+            let base = format!("{base}.page[{p}]");
+            r.at(base.clone(), &page.span());
+            let Some(page) = table_of(page) else {
+                continue;
+            };
+            if let Some(area) = page.get("area") {
+                r.at(format!("{base}.area"), &area.span());
+            }
+            let Some(steps) = page.get("step").and_then(array_of) else {
+                continue;
+            };
+            for (t, step) in steps.iter().enumerate() {
+                let base = format!("{base}.step[{t}]");
+                r.at(base.clone(), &step.span());
+                if let Some(step) = table_of(step) {
+                    record_step(&mut r, &base, step);
+                }
             }
         }
     }

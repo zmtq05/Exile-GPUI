@@ -138,6 +138,7 @@ fn nine_slots_roundtrip_raw_conditions_progress_and_acquired() {
             bandit: Bandit::Alira,
             league_start: number % 2 == 0,
             library: true,
+            optionals: number % 2 != 0,
         })
         .unwrap();
         s.set_acquired(&GemId::from(GEM), true).unwrap();
@@ -183,6 +184,7 @@ fn nine_slots_roundtrip_raw_conditions_progress_and_acquired() {
                 bandit: Bandit::Alira,
                 league_start: number % 2 == 0,
                 library: true,
+                optionals: number % 2 != 0,
             }
         );
         assert_eq!(state.acquired, [GemId::from(GEM)]);
@@ -350,6 +352,44 @@ fn condition_confirmation_resets_only_target_progress() {
 }
 
 #[test]
+fn optionals_keep_the_current_page_or_advance_past_a_hidden_detour() {
+    let (pack, mut guide) = fixtures();
+    guide.files[0].sections[0].pages[1].steps[0].when.optionals = Some(true);
+    guide.files[0].sections[1].pages[0].steps[0].when.optionals = Some(true);
+    let bank = SlotBank::new(BTreeMap::new(), 1, &pack, &guide).unwrap();
+    let mut s = Session::new(pack, guide, bank, &Settings::default()).unwrap();
+    let off = Conditions::default();
+    let on = Conditions {
+        optionals: true,
+        ..off
+    };
+
+    s.set_conditions(on).unwrap();
+    next(&mut s);
+    assert_eq!(s.displayed().step_id, "a1-003");
+    s.apply_log(
+        &LogEvent::AreaGenerated {
+            level: 1,
+            area: "1_1_town".into(),
+        },
+        101,
+    );
+    s.set_conditions(off).unwrap();
+    assert_eq!(s.displayed().step_id, "a1-004");
+    assert_eq!(s.last_area().map(|area| area.as_str()), Some("1_1_town"));
+
+    s.set_conditions(on).unwrap();
+    assert_eq!(s.displayed().step_id, "a1-003");
+    next(&mut s);
+    assert_eq!(s.displayed().step_id, "a1-007");
+    s.set_conditions(off).unwrap();
+    assert_eq!(s.max_and_display(), ("a1-008".into(), "a1-008".into()));
+
+    s.set_conditions(on).unwrap();
+    assert_eq!(s.displayed().step_id, "a1-008");
+}
+
+#[test]
 fn confirmed_edit_rejects_late_import() {
     for edit in 0..4 {
         let mut s = session(BTreeMap::new(), 1);
@@ -420,6 +460,7 @@ fn new_pob_preserves_user_conditions_and_resets_acquisition_and_progress() {
         bandit: Bandit::Oak,
         league_start: false,
         library: true,
+        optionals: true,
     })
     .unwrap();
     s.set_acquired(&GEM.into(), true).unwrap();
@@ -437,6 +478,7 @@ fn new_pob_preserves_user_conditions_and_resets_acquisition_and_progress() {
             bandit,
             league_start: false,
             library: true,
+            optionals: true,
         }
     );
     assert_eq!(state.skill_set_selection, [true; 9]);
@@ -515,7 +557,7 @@ fn rejected_condition_edit_keeps_progress_generation_and_import() {
     let (pack, mut guide) = fixtures();
     for file in &mut guide.files {
         for section in &mut file.sections {
-            for step in &mut section.steps {
+            for step in section.pages.iter_mut().flat_map(|page| &mut page.steps) {
                 step.when.library = Some(false);
             }
         }
@@ -543,7 +585,7 @@ fn reload_relocates_inactive_slots_and_shutdown_cancels_all_imports() {
     let mut s = session(BTreeMap::new(), 1);
     add(&mut s);
     let (_, mut guide) = fixtures();
-    guide.files[0].sections[0].steps.remove(0);
+    guide.files[0].sections[0].pages[0].steps.remove(0);
     let generation = s.view_generation();
     s.reload_guide(guide).unwrap();
     assert!(s.view_generation() > generation);

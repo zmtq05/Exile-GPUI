@@ -3,7 +3,7 @@ use std::{
     path::PathBuf,
     rc::Rc,
     sync::Arc,
-    time::{Duration, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 
 use exile_core::{
@@ -207,6 +207,17 @@ pub(super) fn apply_log_event(
     area_logged && !was_coast && session.on_coast()
 }
 
+/// 정지한 타이머는 Windows 입력 시간을 조회하지 않는다.
+pub(super) fn sample_campaign_timer(model: &mut SessionModel, foreground: bool) -> bool {
+    if !model.session.campaign_timer_running() {
+        return false;
+    }
+    let input_age = exile_platform::keys::last_input_age();
+    model
+        .session
+        .sample_campaign_timer(Instant::now(), foreground, input_age)
+}
+
 pub(super) fn connect_hook<H: OmniProfileSink>(
     created: std::io::Result<(H, async_channel::Receiver<HookEvent>)>,
     session: &Session,
@@ -281,6 +292,7 @@ pub(super) fn hook_pump(
                     }
                     match next {
                         HookEvent::Foreground(on) => {
+                            sample_campaign_timer(model, on);
                             model.debug.game_foreground = on;
                             log::info!("game foreground={on}");
                         }

@@ -156,11 +156,16 @@ fn load_settings(path: &Path, notices: &mut Vec<UiNotice>) -> Settings {
     let parsed = std::fs::read_to_string(path)
         .map_err(|error| format!("{}: {error}", path.display()))
         .and_then(|text| {
-            Settings::parse(path, &text)
+            Settings::parse_with_warning(path, &text)
                 .map_err(|d| format!("{}:{}: {}", d.file.display(), d.line, d.message))
         });
     match parsed {
-        Ok(settings) => settings,
+        Ok((settings, warning)) => {
+            if let Some(message) = warning {
+                log::warn!("{message}");
+            }
+            settings
+        }
         Err(error) => {
             notices.push(UiNotice::new(
                 "settings",
@@ -543,6 +548,10 @@ enum MenuInput {
     /// 가이드 파일을 다시 읽은 결과. 조정자가 `watch::apply_guide_reload`로 적용한다.
     GuideReload(Result<(Guide, Vec<Diagnostic>), Vec<Diagnostic>>),
     GuideHeight(u32),
+    GuideHintLoaded {
+        request: u64,
+        result: anyhow::Result<crate::ui::guide_hint::GuideHintPicture>,
+    },
     DebugHeight(u32),
     Capture {
         id: u64,

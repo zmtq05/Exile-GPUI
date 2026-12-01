@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::datapack::AreaEntry;
-use crate::guide::{VisibleStep, page};
+use crate::guide::{Guide, VisibleStep, page};
 use crate::ids::{AreaId, StepId};
 
 pub const MANUAL_HOLD_MS: u32 = 2000;
@@ -31,7 +31,6 @@ pub struct Progress {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProgressNotice {
-    OffRoute(AreaId),
     StartReached,
     EndReached,
     NoTarget,
@@ -78,6 +77,37 @@ impl StepPos {
         let first = view.iter().find(|v| v.act == self.act).unwrap_or(&view[0]);
         self.set(first)
     }
+
+    fn relocate_after_filter(&mut self, guide: &Guide, view: &[VisibleStep<'_>]) {
+        if view.iter().any(|v| v.step.id == self.step) {
+            return;
+        }
+        let mut following = view.iter().peekable();
+        let mut preceding = None;
+        for file in &guide.files {
+            for page in file.sections.iter().flat_map(|section| &section.pages) {
+                for step in &page.steps {
+                    if step.id == self.step {
+                        let next = following.peek().copied();
+                        let same_page = |v: &&VisibleStep<'_>| std::ptr::eq(v.page, page);
+                        // 같은 페이지의 보이는 단계를 우선한다. 페이지가 숨으면 뒤이어 가는 위치를 쓴다.
+                        let anchor = next
+                            .filter(same_page)
+                            .or(preceding.filter(same_page))
+                            .or(next)
+                            .or(preceding)
+                            .expect("보이는 단계가 있어야 합니다");
+                        self.set(anchor);
+                        return;
+                    }
+                    if following.peek().is_some_and(|v| std::ptr::eq(v.step, step)) {
+                        preceding = following.next();
+                    }
+                }
+            }
+        }
+        self.relocate(view);
+    }
 }
 
 impl Progress {
@@ -111,14 +141,24 @@ impl Progress {
         }
     }
 
+    /// 같은 가이드에 필터를 다시 적용한다. 숨은 단계만 재배치하며 `view`는 비어 있지 않아야 한다.
+    pub fn relocate_after_filter(&mut self, guide: &Guide, view: &[VisibleStep<'_>]) {
+        self.max.relocate_after_filter(guide, view);
+        self.display.relocate_after_filter(guide, view);
+    }
+
     pub fn has_position(&self) -> bool {
         !self.display.step.0.is_empty()
     }
 
     /// 지역 진입을 처리한다. `view`는 비어 있지 않아야 한다.
     ///
-    /// 현재 지역 재진입은 뒤로 찾고, 표시가 완료 위치보다 앞서면 표시에서 페이지를 센다.
-    /// 다음 페이지가 아닌 마을은 표시만 옮기며, 완료 위치 바로 다음 페이지일 때만 둘 다 옮긴다.
+    /// 완료·표시 위치 중 뒤쪽 페이지부터 앞보기 개수만큼의 페이지를 본다.
+    /// 1. 바로 다음 페이지의 `area`이면 그 페이지로 넘어간다(마을 포함).
+    /// 2. 마을은 1번이 아니면 현재 지역이 이어지는 페이지를 건너뛴 바로 다음 페이지만 본다. 마을이 아니어도
+    ///    현재 페이지가 아는 지역(페이지 `area`, 보이는 단계가 `refs`로 가리키는 지역)이면 우회로 보고 그대로 둔다.
+    /// 3. 그 밖에는 `area`인 첫 페이지로 따라잡는다. 현재 지역이 이어지는 페이지는 앞보기 개수에 세지 않는다.
+    ///    이전 페이지 지역에 다시 들어가도 표시는 뒤로 가지 않는다.
     pub fn on_area(
         &mut self,
         area: &AreaId,
@@ -141,47 +181,53 @@ impl Progress {
             return ProgressChange::default();
         }
 
-        let m = self.max.index(view);
-        let d = self.display.index(view);
-        if view[m].step.target_area.as_ref() != Some(area) || d > m {
-            let after_max = page(view, m).end;
-            let is_town = areas.get(area).is_some_and(|entry| entry.is_town);
-            let mut start = d.max(m);
-            for _ in 0..lookahead_steps {
-                start = page(view, start).end;
-                if start == view.len() {
-                    break;
-                }
-                let candidate = page(view, start);
-                if view[start].step.target_area.as_ref() == Some(area)
-                    && (!is_town || !view[candidate].iter().all(|v| v.step.passing))
-                {
-                    if is_town && start != after_max {
-                        return ProgressChange {
-                            display_changed: self.display.set(&view[start]),
-                            ..ProgressChange::default()
-                        };
-                    }
-                    return self.move_to(&view[start]);
-                }
-                if is_town {
-                    break;
-                }
-            }
+        if lookahead_steps == 0 {
+            return ProgressChange::default();
         }
-        if let Some(i) = view[..=m]
-            .iter()
-            .rposition(|v| v.step.target_area.as_ref() == Some(area))
+        let current = page(view, self.max.index(view).max(self.display.index(view)));
+        let Some(next) = view.get(current.end) else {
+            return ProgressChange::default();
+        };
+        if &next.page.area == area {
+            return self.move_to(next);
+        }
+        // 현재 지역이 이어지는 페이지(막 경계의 같은 지역 페이지 등)는 건너뛰고 센다.
+        let current_area = &view[current.start].page.area;
+        let mut start = current.end;
+        while view
+            .get(start)
+            .is_some_and(|v| &v.page.area == current_area)
         {
-            return ProgressChange {
-                display_changed: self.display.set(&view[page(view, i).start]),
-                ..ProgressChange::default()
+            start = page(view, start).end;
+        }
+        let is_town = areas.get(area).is_some_and(|entry| entry.is_town);
+        if is_town {
+            // 마을은 건너뛴 바로 다음 페이지만 본다.
+            return view
+                .get(start)
+                .filter(|v| &v.page.area == area)
+                .map_or_else(ProgressChange::default, |next| self.move_to(next));
+        }
+        let known = current_area == area
+            || view[current].iter().any(|v| {
+                v.step
+                    .refs
+                    .values()
+                    .any(|value| value.strip_prefix("area:") == Some(area.as_str()))
+            });
+        if known {
+            return ProgressChange::default();
+        }
+        for _ in 0..lookahead_steps {
+            let Some(candidate) = view.get(start) else {
+                break;
             };
+            if &candidate.page.area == area {
+                return self.move_to(candidate);
+            }
+            start = page(view, start).end;
         }
-        ProgressChange {
-            notice: Some(ProgressNotice::OffRoute(area.clone())),
-            ..ProgressChange::default()
-        }
+        ProgressChange::default()
     }
 
     /// 표시 위치의 다음 페이지로 수동 이동한다. `view`는 비어 있지 않아야 한다.
@@ -214,11 +260,7 @@ impl Progress {
     pub fn fast_forward(&mut self, view: &[VisibleStep<'_>]) -> ProgressChange {
         if let Some(area) = &self.last_area {
             let after = page(view, self.display.index(view)).end;
-            // 페이지 경계 뒤 첫 일치는 앞 단계와 지역이 달라 언제나 페이지 첫 단계다.
-            if let Some(step) = view[after..]
-                .iter()
-                .find(|v| v.step.target_area.as_ref() == Some(area))
-            {
+            if let Some(step) = view[after..].iter().find(|v| &v.page.area == area) {
                 self.last_manual_at = None;
                 return self.move_to(step);
             }

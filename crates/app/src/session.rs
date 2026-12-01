@@ -1,11 +1,17 @@
 //! GPUI-free session: ordered inputs, Korean name rendering and slot snapshots.
 //! Character names stay in slot state and never enter notices or logs.
 
-use std::{collections::BTreeMap, ops::Range, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    ops::Range,
+    path::PathBuf,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use exile_core::{
     acquire::{BuildPlan, Source},
-    datapack::{DataPack, GemColor},
+    datapack::{DataPack, GemColor, is_hideout},
     game::Game,
     guide::{
         Conditions, Guide, Icon, Span, SpanKind, VisibleStep, page, parse_template,
@@ -22,6 +28,7 @@ use exile_core::{
         GemChoice, PobRaw, SlotState, initial_skill_selection, initial_tree_selection,
         validate_skill_selection, validate_tree_selection,
     },
+    timer::{CampaignClock, CampaignCsv, CampaignTimer, Split, TimerDisplay},
 };
 
 use crate::slots::{
@@ -99,6 +106,7 @@ pub struct DisplayedLine {
     pub text: Vec<Span>,
     pub sub: Vec<Vec<Span>>,
     pub skipped: bool,
+    pub optional: bool,
 }
 
 /// 표시 페이지 전체. `step_id`는 페이지 첫 단계, 빈 페이지에서는 저장할 진행 위치다.
@@ -108,7 +116,7 @@ pub struct DisplayedStep {
     pub step_id: String,
     pub lines: Vec<DisplayedLine>,
     pub recommended_level: Option<u32>,
-    pub target_area: Option<String>,
+    pub area: Option<String>,
 }
 
 /// Labels are for display in the slot window only, never for notices or logs.
@@ -136,8 +144,11 @@ pub struct Session {
     omni_label: String,
     patch: PatchState,
     notices: Vec<UiNotice>,
-    off_route: Option<AreaId>,
     last_observed_area: Option<AreaId>,
+    campaign_timer_enabled: bool,
+    campaign_clock: CampaignClock,
+    campaign_since_save: Duration,
+    campaign_runs: Vec<CampaignCsv>,
 }
 
 impl Session {
@@ -177,8 +188,11 @@ impl Session {
             omni_label: settings.hotkeys.omni.label(),
             patch: PatchState::Unknown,
             notices,
-            off_route: None,
             last_observed_area: None,
+            campaign_timer_enabled: settings.ui.campaign_timer,
+            campaign_clock: CampaignClock::default(),
+            campaign_since_save: Duration::ZERO,
+            campaign_runs: Vec::new(),
         })
     }
 
@@ -188,6 +202,10 @@ impl Session {
 
     pub(crate) fn guide_missing(&self) -> bool {
         self.guide.files.is_empty()
+    }
+
+    pub(crate) fn guide_uses_optionals(&self) -> bool {
+        self.guide.uses_optionals()
     }
 
     pub(crate) fn guide_acts(&self) -> impl Iterator<Item = u8> + '_ {
@@ -303,7 +321,6 @@ impl Session {
             .checked_add(1)
             .expect("view generation overflow");
         self.guide_page_generation += 1;
-        self.off_route = None;
     }
 
     pub fn select_slot(&mut self, slot: u8) -> Result<(), UiNotice> {
@@ -315,10 +332,131 @@ impl Session {
             ));
         }
         if self.bank.active != slot {
+            self.stop_campaign_timer();
             self.bank.active = slot;
             self.advance_view();
         }
         Ok(())
+    }
+
+    pub(crate) fn campaign_timer_enabled(&self) -> bool {
+        self.campaign_timer_enabled
+    }
+
+    pub(crate) fn set_campaign_timer_enabled(&mut self, enabled: bool) {
+        if !enabled {
+            self.stop_campaign_timer();
+        }
+        self.campaign_timer_enabled = enabled;
+    }
+
+    pub(crate) fn campaign_timer_running(&self) -> bool {
+        self.campaign_clock.running()
+    }
+
+    pub(crate) fn campaign_timer_display(&self) -> Option<TimerDisplay> {
+        self.campaign_timer_enabled.then(|| {
+            self.active_state()
+                .campaign_timer
+                .display(self.game(), self.campaign_clock.running())
+        })
+    }
+
+    pub(crate) fn toggle_campaign_timer(
+        &mut self,
+        stamp: impl FnOnce() -> String,
+    ) -> Result<bool, UiNotice> {
+        if !self.campaign_timer_enabled {
+            return Ok(false);
+        }
+        if !self.bank.current().writable {
+            return Err(read_only());
+        }
+        if self.campaign_clock.running() {
+            self.stop_campaign_timer();
+            return Ok(true);
+        }
+        if !self.bank.current_mut().state.campaign_timer.start(stamp) {
+            return Ok(false);
+        }
+        self.campaign_clock.start();
+        self.mark_campaign_dirty();
+        Ok(true)
+    }
+
+    pub(crate) fn reset_campaign_timer(&mut self) -> Result<bool, UiNotice> {
+        if !self.campaign_timer_enabled {
+            return Ok(false);
+        }
+        if !self.bank.current().writable {
+            return Err(read_only());
+        }
+        self.reset_guide_position();
+        self.campaign_clock.stop();
+        self.bank.current_mut().state.campaign_timer = CampaignTimer::default();
+        self.mark_campaign_dirty();
+        Ok(true)
+    }
+
+    fn stop_campaign_timer(&mut self) {
+        if self.campaign_clock.running() {
+            self.campaign_clock.stop();
+            self.mark_campaign_dirty();
+        }
+    }
+
+    fn mark_campaign_dirty(&mut self) {
+        self.campaign_since_save = Duration::ZERO;
+        self.bank.current_mut().dirty = true;
+    }
+
+    pub(crate) fn sample_campaign_timer(
+        &mut self,
+        now: Instant,
+        foreground: bool,
+        input_age: Option<Duration>,
+    ) -> bool {
+        let elapsed = self.campaign_clock.sample(now, foreground, input_age);
+        if elapsed.is_zero() {
+            return false;
+        }
+        let game = self.game();
+        let timer = &mut self.bank.current_mut().state.campaign_timer;
+        let before = timer.display(game, true);
+        timer.elapse(elapsed);
+        let changed = before != timer.display(game, true);
+        self.campaign_since_save += elapsed;
+        if self.campaign_since_save >= Duration::from_secs(60) {
+            self.mark_campaign_dirty();
+            true
+        } else {
+            changed
+        }
+    }
+
+    fn campaign_enter_area(&mut self, area: &AreaId) {
+        if !self.campaign_clock.running() {
+            return;
+        }
+        let Some(entry) = self.pack.names.areas.get(area) else {
+            return;
+        };
+        let game = self.game();
+        let timer = &mut self.bank.current_mut().state.campaign_timer;
+        match timer.enter_area(game, entry.act, is_hideout(area)) {
+            Split::Unchanged => {}
+            Split::Advanced => self.mark_campaign_dirty(),
+            Split::Completed => {
+                if let Some(csv) = timer.csv(game) {
+                    self.campaign_runs.push(csv);
+                }
+                self.stop_campaign_timer();
+            }
+        }
+    }
+
+    pub(crate) fn take_campaign_runs(&mut self) -> Vec<CampaignCsv> {
+        std::mem::take(&mut self.campaign_runs)
     }
 
     /// Validate every slot before committing a guide replacement.
@@ -369,16 +507,26 @@ impl Session {
             return Err(read_only());
         }
         let runtime = self.bank.current_mut();
-        let old = std::mem::replace(&mut runtime.state.conditions, conditions);
+        let old = runtime.state.conditions;
+        if old == conditions {
+            return Ok(());
+        }
+        let reset_progress = conditions.requires_progress_reset(old);
+        runtime.state.conditions = conditions;
         let mut notices = Vec::new();
-        let build = build_plan(
-            &runtime.state,
-            runtime.pob.as_ref(),
-            &self.pack,
-            &self.guide,
-            &mut notices,
-        );
-        let view = visible_steps(&self.guide, &conditions, build.as_ref());
+        let build = reset_progress.then(|| {
+            build_plan(
+                &runtime.state,
+                runtime.pob.as_ref(),
+                &self.pack,
+                &self.guide,
+                &mut notices,
+            )
+        });
+        let active_build = build
+            .as_ref()
+            .map_or(runtime.build.as_ref(), Option::as_ref);
+        let view = visible_steps(&self.guide, &conditions, active_build);
         if view.is_empty() && !self.guide.files.is_empty() {
             runtime.state.conditions = old;
             return Err(UiNotice::new(
@@ -387,9 +535,15 @@ impl Session {
                 NoticeLevel::Error,
             ));
         }
-        runtime.progress = Progress::start(&view);
-        runtime.state.progress = None;
-        runtime.build = build;
+        if reset_progress {
+            runtime.progress = Progress::start(&view);
+            runtime.state.progress = None;
+        } else if !view.is_empty() {
+            runtime.progress.relocate_after_filter(&self.guide, &view);
+        }
+        if let Some(build) = build {
+            runtime.build = build;
+        }
         runtime.dirty = true;
         self.notices.extend(notices);
         self.confirm_edit();
@@ -729,6 +883,7 @@ impl Session {
             state.character_name.clone_from(&previous.character_name);
             state.conditions = previous.conditions;
             state.tree_stage = previous.tree_stage;
+            state.campaign_timer.clone_from(&previous.campaign_timer);
         }
         if self.game() == Game::Poe1 {
             state.conditions.bandit = imported.pob.bandit;
@@ -760,7 +915,12 @@ impl Session {
     }
 
     pub fn delete_slot(&mut self, slot: u8) -> Result<(), UiNotice> {
+        let deleting_active = slot == self.bank.active;
         self.bank.delete(slot, &self.pack, &self.guide)?;
+        if deleting_active {
+            self.campaign_clock.stop();
+            self.campaign_since_save = Duration::ZERO;
+        }
         self.advance_view();
         Ok(())
     }
@@ -770,18 +930,23 @@ impl Session {
     }
 
     pub fn apply_action(&mut self, a: Action, now: u32) {
-        if !matches!(a.key, ActionKey::GuideNext | ActionKey::GuidePrev)
-            || !matches!(a.phase, ActionPhase::Short | ActionPhase::Long)
-        {
-            return;
+        match (a.key, a.phase) {
+            (ActionKey::GuideNext, ActionPhase::Short) => {
+                self.navigate(|progress, view, _| progress.next(view, now));
+            }
+            (ActionKey::GuidePrev, ActionPhase::Short) => {
+                self.navigate(|progress, view, _| progress.prev(view, now));
+            }
+            (ActionKey::GuideNext, ActionPhase::Long) => {
+                self.navigate(|progress, view, _| progress.fast_forward(view));
+            }
+            (ActionKey::GuidePrev, ActionPhase::Long) => self.reset_guide_position(),
+            _ => {}
         }
-        self.navigate(|progress, view, _| match (a.key, a.phase) {
-            (ActionKey::GuideNext, ActionPhase::Short) => progress.next(view, now),
-            (ActionKey::GuidePrev, ActionPhase::Short) => progress.prev(view, now),
-            (ActionKey::GuideNext, ActionPhase::Long) => progress.fast_forward(view),
-            (ActionKey::GuidePrev, ActionPhase::Long) => progress.reset(view),
-            _ => unreachable!("guide action was checked above"),
-        });
+    }
+
+    fn reset_guide_position(&mut self) {
+        self.navigate(|progress, view, _| progress.reset(view));
     }
 
     pub(crate) fn on_coast(&self) -> bool {
@@ -795,6 +960,7 @@ impl Session {
     pub fn apply_log(&mut self, e: &LogEvent, now: u32) {
         match e {
             LogEvent::AreaGenerated { area, .. } => {
+                self.campaign_enter_area(area);
                 self.area_generation += 1;
                 // An area already saved in this slot is still a live observation.
                 match &mut self.last_observed_area {
@@ -805,7 +971,6 @@ impl Session {
                 if self.last_area() == Some(area) {
                     return;
                 }
-                self.off_route = None;
                 let lookahead = self.lookahead;
                 self.navigate(|progress, view, pack| {
                     progress.on_area(area, now, view, &pack.names.areas, lookahead)
@@ -947,6 +1112,19 @@ impl Session {
             .map_or(runtime.progress.display.act, |visible| visible.act)
     }
 
+    pub(crate) fn displayed_hint(&self) -> Option<PathBuf> {
+        let runtime = self.bank.current();
+        let view = visible_steps(
+            &self.guide,
+            &runtime.state.conditions,
+            runtime.build.as_ref(),
+        );
+        let range = Self::display_range(&view, &runtime.progress.display.step);
+        exile_core::guide::view::first_picture_hint(&view[range])
+            .and_then(exile_core::guide::schema::hint_pack_path)
+            .map(|path| self.pack.dir.join(path))
+    }
+
     pub fn displayed(&self) -> DisplayedStep {
         let runtime = self.bank.current();
         let view = visible_steps(
@@ -1000,20 +1178,13 @@ impl Session {
             let sub = step
                 .sub
                 .iter()
-                .map(|sub| {
-                    let mut spans = render_spans(&parse(sub), &step.refs, &self.pack);
-                    for span in &mut spans {
-                        if span.kind == SpanKind::Plain {
-                            span.kind = SpanKind::Muted;
-                        }
-                    }
-                    spans
-                })
+                .map(|sub| render_spans(&parse(sub), &step.refs, &self.pack))
                 .collect();
             lines.push(DisplayedLine {
                 text,
                 sub,
                 skipped: visible.skipped,
+                optional: step.when.optionals == Some(true),
             });
             if marker == Some(index) {
                 lines.push(DisplayedLine {
@@ -1037,6 +1208,7 @@ impl Session {
                     ],
                     sub: Vec::new(),
                     skipped: false,
+                    optional: false,
                 });
             }
         }
@@ -1048,9 +1220,8 @@ impl Session {
                 .clone(),
             lines,
             recommended_level: steps.iter().find_map(|v| v.step.recommended_level),
-            target_area: first
-                .and_then(|visible| visible.step.target_area.as_ref())
-                .and_then(|area| self.pack.names.areas.get(area))
+            area: first
+                .and_then(|visible| self.pack.names.areas.get(&visible.page.area))
                 .map(|entry| entry.ko.clone()),
         }
     }
@@ -1089,10 +1260,6 @@ impl Session {
             .is_some_and(|area| area.is_town)
     }
 
-    pub fn off_route(&self) -> Option<&AreaId> {
-        self.off_route.as_ref()
-    }
-
     pub fn take_slot_saves(&mut self) -> Vec<SlotSnapshot> {
         self.bank.snapshots(false)
     }
@@ -1111,10 +1278,6 @@ impl Session {
         self.bank.current_mut().dirty |= change.max_changed || change.display_changed;
         let (key, text) = match change.notice {
             None => return,
-            Some(ProgressNotice::OffRoute(area)) => {
-                self.off_route = Some(area);
-                return;
-            }
             Some(ProgressNotice::StartReached) => ("start-reached", "가이드의 처음입니다".into()),
             Some(ProgressNotice::EndReached) => ("end-reached", "가이드의 마지막입니다".into()),
             Some(ProgressNotice::NoTarget) => {
@@ -1198,6 +1361,89 @@ mod tests {
         state::Loaded,
     };
     use std::path::Path;
+
+    #[test]
+    fn campaign_timer_checkpoints_stay_with_slot_and_reset_only_guide_position() {
+        use exile_core::timer::TimerStatus;
+
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
+        let pack = Arc::new(DataPack::load(&root.join("datapack-mini"), Game::Poe1).unwrap());
+        let guide = read_guide_files(&guide_files_in(&root.join("guide/valid"))).unwrap();
+        let gem = GemId::from("Metadata/Items/Gems/SkillGemFireball");
+        let slots = (1..=2)
+            .map(|number| {
+                (
+                    number,
+                    Loaded {
+                        value: SlotState {
+                            character_name: "FixtureCharacter".into(),
+                            acquired: vec![gem.clone()],
+                            tree_stage: 3,
+                            ..SlotState::default()
+                        },
+                        writable: true,
+                        notices: Vec::new(),
+                    },
+                )
+            })
+            .collect();
+        let bank = SlotBank::new(slots, 1, &pack, &guide).unwrap();
+        let mut session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
+        session.set_campaign_timer_enabled(true);
+        let guide_start = session.displayed().step_id;
+        assert!(
+            session
+                .toggle_campaign_timer(|| "2026-01-01T00:00:00Z".into())
+                .unwrap()
+        );
+        assert_eq!(session.take_slot_saves()[0].slot, 1);
+        let now = Instant::now();
+        let sample = |session: &mut Session, seconds| {
+            session.sample_campaign_timer(
+                now + Duration::from_secs(seconds),
+                true,
+                Some(Duration::ZERO),
+            );
+        };
+        for second in 0..60 {
+            sample(&mut session, second);
+        }
+        assert!(session.take_slot_saves().is_empty());
+        sample(&mut session, 60);
+        let saves = session.take_slot_saves();
+        assert_eq!(saves[0].slot, 1);
+        sample(&mut session, 61);
+        session.select_slot(2).unwrap();
+        assert_eq!(session.take_slot_saves()[0].slot, 1);
+        assert_eq!(session.campaign_timer_display().unwrap().total, 0);
+        session.select_slot(1).unwrap();
+        let saved = session.campaign_timer_display().unwrap();
+        assert_eq!((saved.total, saved.status), (61, TimerStatus::Stopped));
+        let town = AreaId::from("1_1_town");
+        session.apply_log(
+            &LogEvent::AreaGenerated {
+                level: 2,
+                area: town.clone(),
+            },
+            0,
+        );
+        assert_ne!(session.displayed().step_id, guide_start);
+        assert!(session.reset_campaign_timer().unwrap());
+        let reset = session.campaign_timer_display().unwrap();
+        assert_eq!(
+            (reset.total, reset.act, reset.status),
+            (0, "1막", TimerStatus::Stopped)
+        );
+        assert_eq!(
+            session.max_and_display(),
+            (guide_start.clone(), guide_start)
+        );
+        assert_eq!(session.last_area(), Some(&town));
+        let state = session.active_state();
+        assert_eq!(state.character_name, "FixtureCharacter");
+        assert_eq!(state.acquired, [gem]);
+        assert_eq!(state.tree_stage, 3);
+    }
 
     #[test]
     fn set_tree_stage_saves_and_rejects_read_only() {

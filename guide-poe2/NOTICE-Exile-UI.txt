@@ -3,7 +3,8 @@
 원본 경로: data/english/[leveltracker] default guide 2.json
 원본 SHA-256: f3472c004c4a40a6b4d3a701b7534fc139aa598295682f1ab00de3c1f3fc8a84
 이 폴더의 가이드는 원본 1~4막 경로를 한국어로 번역하여 재구성했습니다.
-Exile-UI는 Act-Tracker 기본 가이드의 초기 출처로 https://github.com/HeartofPhos/exile-leveling 을 표기합니다.
+Exile-UI Act-Tracker의 PoE2 기본 가이드는 u/xebtria의 PoE2 Campaign Walkthrough Guide를 바탕으로 합니다.
+https://www.reddit.com/r/PathOfExile2/comments/1hy70wg/poe2_campaign_walkthrough_guide/
 
 MIT License
 

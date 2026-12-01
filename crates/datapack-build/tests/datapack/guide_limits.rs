@@ -26,16 +26,18 @@ fn pack_check_rejects_nine_guide_lines() {
         temp.0.join("guide/act-1.toml"),
         r#"
 [meta]
-format_version = 2
+format_version = 3
 act = 1
 datapack_min = "3.29"
 
 [[section]]
 id = "start"
 
-[[section.step]]
+[[section.page]]
+area = "1_1_1"
+
+[[section.page.step]]
 id = "long-page"
-target_area = "1_1_1"
 text = "첫 단계"
 sub = ["a", "b", "c", "d", "e", "f", "g", "h"]
 "#,

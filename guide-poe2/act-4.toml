@@ -1,465 +1,454 @@
 [meta]
-format_version = 2
+format_version = 3
 act = 4
 datapack_min = "0.5"
 
 [[section]]
 id = "a4"
 
-  [[section.step]]
-  id = "a4.G4_town.charter"
-  target_area = "G4_town" # 킹스마치 / Kingsmarch
-  text = "{@quest}도리아니, 알바와 대화 · 로그에게 {@quest_item:용선 증서} 받기"
-
-  [[section.step]]
-  id = "a4.G4_town.vendors"
-  target_area = "G4_town" # 킹스마치 / Kingsmarch
-  when = { league_start = true }
-  text = "선택: {@buy}상인 물품 확인"
-  refs = { area = "area:G4_8a", area_2 = "area:G4_11_1a" }
-  sub = ["{area}: 장신구·주문 무기", "{area_2}: 공격 무기"]
-
-  [[section.step]]
-  id = "a4.G4_town.kin"
-  target_area = "G4_town" # 킹스마치 / Kingsmarch
-  text = "{@quest}마코루에게 용선 증서 제시, 배 ➞ {area}"
-  refs = { area = "area:G4_1_1" }
-
-  [[section.step]]
-  id = "a4.G4_1_1.jeweller"
-  target_area = "G4_1_1" # 혈족의 섬 / Isle of Kin
-  when = { league_start = true }
-  text = "선택: 탐광 현장 체크포인트에서 하위 쥬얼러 오브"
-
-  [[section.step]]
-  id = "a4.G4_1_1.rewards"
-  target_area = "G4_1_1" # 혈족의 섬 / Isle of Kin
-  text = "선택: 세공사의 프리즘(리그) · 야수 우리 체크포인트: 미가공 스킬 젬과 미가공 보조 젬"
-
-  [[section.step]]
-  id = "a4.G4_1_1.beast"
-  target_area = "G4_1_1" # 혈족의 섬 / Isle of Kin
-  text = "선택: 체크포인트에서 {@kill}눈먼 짐승 · 빈 상위 룬"
-
-  [[section.step]]
-  id = "a4.G4_1_1.map"
-  target_area = "G4_1_1" # 혈족의 섬 / Isle of Kin
-  when = { league_start = true }
-  text = "배가 있는 체크포인트에서 {@quest_item:지도 조각}"
-
-  [[section.step]]
-  id = "a4.G4_1_1.map.2"
-  target_area = "G4_1_1" # 혈족의 섬 / Isle of Kin
-  when = { league_start = false }
-  text = "선택: 탐광 현장 체크포인트에서 하위 쥬얼러 오브 · 배 체크포인트에서 지도 조각"
-
-  [[section.step]]
-  id = "a4.G4_1_1.warrens"
-  target_area = "G4_1_1" # 혈족의 섬 / Isle of Kin
-  text = "{@area_move}➞ {area}"
-  refs = { area = "area:G4_1_2" }
-
-  [[section.step]]
-  id = "a4.G4_1_2.rewards"
-  target_area = "G4_1_2" # 화산 땅굴 / Volcanic Warrens
-  text = "선택: 둥지 체크포인트에서 품질이 붙은 화염·번개 반지"
-  sub = ["마지막으로 잡은 골렘의 원소가 반지에 붙음 · 여러 원소 속성 부여 가능"]
-
-  [[section.step]]
-  id = "a4.G4_1_2.krutog"
-  target_area = "G4_1_2" # 화산 땅굴 / Volcanic Warrens
-  text = "용암을 거슬러 올라가 {@kill}혈족의 군주 크루톡"
-  sub = ["마티키가 있으면 {@quest}구출"]
-
-  [[section.step]]
-  id = "a4.G4_1_2.kedge"
-  target_area = "G4_1_2" # 화산 땅굴 / Volcanic Warrens
-  text = "마코루의 배 ➞ {area}"
-  refs = { area = "area:G4_2_1" }
-
-  [[section.step]]
-  id = "a4.G4_2_1.rewards"
-  target_area = "G4_2_1" # 닻의 만 / Kedge Bay
-  text = "선택: 미가공 보조 젬(리그) · Tidal Cay 체크포인트: 연금술의 오브"
-
-  [[section.step]]
-  id = "a4.G4_2_1.map"
-  target_area = "G4_2_1" # 닻의 만 / Kedge Bay
-  when = { league_start = true }
-  text = "은닉처 체크포인트에서 {@quest_item:지도 조각}"
-
-  [[section.step]]
-  id = "a4.G4_2_1.map.2"
-  target_area = "G4_2_1" # 닻의 만 / Kedge Bay
-  when = { league_start = false }
-  text = "선택: 은닉처 체크포인트에서 지도 조각"
-
-  [[section.step]]
-  id = "a4.G4_2_1.journey"
-  target_area = "G4_2_1" # 닻의 만 / Kedge Bay
-  text = "{@area_move}➞ {area}"
-  refs = { area = "area:G4_2_2" }
-
-  [[section.step]]
-  id = "a4.G4_2_2.waypoint"
-  target_area = "G4_2_2" # 여정의 끝 / Journey's End
-  text = "{@waypoint}활성화"
-
-  [[section.step]]
-  id = "a4.G4_2_2.hartlin"
-  target_area = "G4_2_2" # 여정의 끝 / Journey's End
-  text = "{@quest}투젠과 대화, {@kill}하틀린 선장 · {@quest_item:베리시움 주괴}"
-
-  [[section.step]]
-  id = "a4.G4_2_2.return"
-  target_area = "G4_2_2" # 여정의 끝 / Journey's End
-  text = "{@portal}➞ {area}"
-  refs = { area = "area:G4_town" }
-
-  [[section.step]]
-  id = "a4.G4_town.vendors.2"
-  target_area = "G4_town" # 킹스마치 / Kingsmarch
-  when = { league_start = true }
-  text = "선택: {@buy}상인 물품 확인"
-
-  [[section.step]]
-  id = "a4.G4_town.dannig"
-  target_area = "G4_town" # 킹스마치 / Kingsmarch
-  text = "{@quest}대닉에게 베리시움 주괴 전달 · {@quest_item:베리시움 가시}"
-
-  [[section.step]]
-  id = "a4.G4_town.journey"
-  target_area = "G4_town" # 킹스마치 / Kingsmarch
-  text = "{@portal}➞ {area}"
-  refs = { area = "area:G4_2_2" }
-
-  [[section.step]]
-  id = "a4.G4_2_2.freya"
-  target_area = "G4_2_2" # 여정의 끝 / Journey's End
-  text = "{@quest}베리시움 가시로 프레야 하틀린 구출 · {@kill}두려움의 현신 옴니포비아"
-
-  [[section.step]]
-  id = "a4.G4_2_2.whakapanu"
-  target_area = "G4_2_2" # 여정의 끝 / Journey's End
-  text = "마코루의 배 ➞ {area}"
-  refs = { area = "area:G4_3_1" }
-
-  [[section.step]]
-  id = "a4.G4_3_1.return"
-  target_area = "G4_3_1" # 와카파누 섬 / Whakapanu Island
-  text = "{@portal}➞ {area}"
-  refs = { area = "area:G4_town" }
-
-  [[section.step]]
-  id = "a4.G4_town.tujen"
-  target_area = "G4_town" # 킹스마치 / Kingsmarch
-  text = "{@quest}투젠: {@quest_item:특화의 서}와 미가공 스킬 젬"
-
-  [[section.step]]
-  id = "a4.G4_town.whakapanu"
-  target_area = "G4_town" # 킹스마치 / Kingsmarch
-  text = "{@portal}➞ {area}"
-  refs = { area = "area:G4_3_1" }
-
-  [[section.step]]
-  id = "a4.G4_3_1.rewards"
-  target_area = "G4_3_1" # 와카파누 섬 / Whakapanu Island
-  text = "선택: Crabshell Cavern 체크포인트에서 미가공 보조 젬"
-
-  [[section.step]]
-  id = "a4.G4_3_1.map"
-  target_area = "G4_3_1" # 와카파누 섬 / Whakapanu Island
-  when = { league_start = true }
-  text = "석화된 해적 체크포인트에서 {@quest_item:지도 조각}"
-
-  [[section.step]]
-  id = "a4.G4_3_1.map.2"
-  target_area = "G4_3_1" # 와카파누 섬 / Whakapanu Island
-  when = { league_start = false }
-  text = "선택: 석화된 해적 체크포인트에서 지도 조각"
-
-  [[section.step]]
-  id = "a4.G4_3_1.shark"
-  target_area = "G4_3_1" # 와카파누 섬 / Whakapanu Island
-  when = { league_start = true }
-  text = "외곽 체크포인트에서 {@kill}거대한 백색 괴수, {@quest_item:상어 지느러미}"
-
-  [[section.step]]
-  id = "a4.G4_3_1.shark.2"
-  target_area = "G4_3_1" # 와카파누 섬 / Whakapanu Island
-  when = { league_start = false }
-  text = "외곽 체크포인트에서 {@kill}거대한 백색 괴수"
-
-  [[section.step]]
-  id = "a4.G4_3_1.caverns"
-  target_area = "G4_3_1" # 와카파누 섬 / Whakapanu Island
-  text = "{@area_move}➞ {area}"
-  refs = { area = "area:G4_3_2" }
-
-  [[section.step]]
-  id = "a4.G4_3_2.pearl"
-  target_area = "G4_3_2" # 노래하는 암굴 / Singing Caverns
-  text = "선택: 조개 체크포인트에서 {@quest_item:웅웅거리는 진주}"
-  refs = { area = "area:G4_town" }
-  sub = ["{area}의 로그에게 전달하면 모든 저항 목걸이"]
-
-  [[section.step]]
-  id = "a4.G4_3_2.diamora"
-  target_area = "G4_3_2" # 노래하는 암굴 / Singing Caverns
-  text = "노랫소리를 따라 {@kill}죽음의 노래 디아모라"
-  sub = ["마티키가 있으면 {@quest}구출"]
-
-  [[section.step]]
-  id = "a4.G4_3_2.ngakanu"
-  target_area = "G4_3_2" # 노래하는 암굴 / Singing Caverns
-  text = "마코루의 배 ➞ {area}"
-  refs = { area = "area:G4_11_1a" }
-
-  [[section.step]]
-  id = "a4.G4_11_1a.vendor"
-  target_area = "G4_11_1a" # 응가카누 / Ngakanu
-  when = { league_start = true }
-  text = "선택: {@buy}루하키에게 공격 무기 확인"
-
-  [[section.step]]
-  id = "a4.G4_11_1a.kaimana"
-  target_area = "G4_11_1a" # 응가카누 / Ngakanu
-  text = "{@quest}카이마나에게 상어 지느러미 전달"
-  sub = ["보상 효과는 영구 적용 · 변경 불가"]
-
-  [[section.step]]
-  id = "a4.G4_11_1a.prison"
-  target_area = "G4_11_1a" # 응가카누 / Ngakanu
-  text = "마코루의 배 ➞ {area}"
-  refs = { area = "area:G4_5_1" }
-
-  [[section.step]]
-  id = "a4.G4_5_1.chapel"
-  target_area = "G4_5_1" # 버려진 감옥 / Abandoned Prison
-  text = "{@kill}강령술사에게 {@quest_item:예배당 열쇠} 획득"
-  sub = ["예배당 체크포인트 · 정의의 여신 석상 활성화", "영구 보상: 플라스크 회복량 30% 증가"]
-
-  [[section.step]]
-  id = "a4.G4_5_1.solitary"
-  target_area = "G4_5_1" # 버려진 감옥 / Abandoned Prison
-  text = "{@area_move}➞ {area}"
-  refs = { area = "area:G4_5_2" }
-
-  [[section.step]]
-  id = "a4.G4_5_2.prisoner"
-  target_area = "G4_5_2" # 독방 감금실 / Solitary Confinement
-  text = "지역 끝 체크포인트에서 {@kill}포로"
-  sub = ["마티키가 있으면 {@quest}구출"]
-
-  [[section.step]]
-  id = "a4.G4_5_2.shrike"
-  target_area = "G4_5_2" # 독방 감금실 / Solitary Confinement
-  text = "마코루의 배 ➞ {area}"
-  refs = { area = "area:G4_7" }
-
-  [[section.step]]
-  id = "a4.G4_7.map"
-  target_area = "G4_7" # 때까치 섬 / Shrike Island
-  when = { league_start = true }
-  text = "둥지 체크포인트에서 {@quest_item:지도 조각}"
-
-  [[section.step]]
-  id = "a4.G4_7.map.2"
-  target_area = "G4_7" # 때까치 섬 / Shrike Island
-  when = { league_start = false }
-  text = "선택: 둥지 체크포인트에서 지도 조각"
-
-  [[section.step]]
-  id = "a4.G4_7.scourge"
-  target_area = "G4_7" # 때까치 섬 / Shrike Island
-  text = "지역 끝 체크포인트에서 {@kill}하늘의 재앙"
-  sub = ["마티키가 있으면 {@quest}구출"]
-
-  [[section.step]]
-  id = "a4.G4_7.return"
-  target_area = "G4_7" # 때까치 섬 / Shrike Island
-  text = "{@portal}➞ {area}"
-  refs = { area = "area:G4_town" }
-
-  [[section.step]]
-  id = "a4.G4_town.hooded"
-  target_area = "G4_town" # 킹스마치 / Kingsmarch
-  text = "{@quest}두건 쓴 자와 대화"
-
-  [[section.step]]
-  id = "a4.G4_town.vendors.3"
-  target_area = "G4_town" # 킹스마치 / Kingsmarch
-  when = { league_start = true }
-  text = "선택: {@buy}상인 물품 확인"
-
-  [[section.step]]
-  id = "a4.G4_town.plunder"
-  target_area = "G4_town" # 킹스마치 / Kingsmarch
-  when = { league_start = true }
-  text = "마코루의 배 ➞ {area}"
-  refs = { area = "area:G4_13" }
-
-  [[section.step]]
-  id = "a4.G4_town.plunder.2"
-  target_area = "G4_town" # 킹스마치 / Kingsmarch
-  when = { league_start = false }
-  text = "선택: 마코루의 배 ➞ {area} · 탐험 인카운터"
-  refs = { area = "area:G4_13" }
-
-  [[section.step]]
-  id = "a4.G4_town.hinekora"
-  target_area = "G4_town" # 킹스마치 / Kingsmarch
-  text = "마코루의 배 ➞ {area}"
-  refs = { area = "area:G4_4_1" }
-
-  [[section.step]]
-  id = "a4.G4_13.expedition"
-  target_area = "G4_13" # 약탈의 거점 / Plunder's Point
-  text = "탐험 인카운터 완료 · 버려진 초소 입장"
-
-  [[section.step]]
-  id = "a4.G4_13.hinekora"
-  target_area = "G4_13" # 약탈의 거점 / Plunder's Point
-  text = "마코루의 배 ➞ {area}"
-  refs = { area = "area:G4_4_1" }
-
-  [[section.step]]
-  id = "a4.G4_4_1.rewards"
-  target_area = "G4_4_1" # 히네코라의 눈 / Eye of Hinekora
-  text = "선택: 카오스 오브(리그)"
-
-  [[section.step]]
-  id = "a4.G4_4_1.matiki"
-  target_area = "G4_4_1" # 히네코라의 눈 / Eye of Hinekora
-  text = "{@quest}마티키와 대화 · 통과의 우물 들여다보기"
-
-  [[section.step]]
-  id = "a4.G4_4_1.tests"
-  target_area = "G4_4_1" # 히네코라의 눈 / Eye of Hinekora
-  text = "시험 3개 버티기"
-  sub = ["2번째와 3번째 사이 폭포: 미가공 정신력 젬"]
-
-  [[section.step]]
-  id = "a4.G4_4_1.respects"
-  target_area = "G4_4_1" # 히네코라의 눈 / Eye of Hinekora
-  text = "Silent Hall 체크포인트에서 {@quest}경의 표하기"
-
-  [[section.step]]
-  id = "a4.G4_4_1.halls"
-  target_area = "G4_4_1" # 히네코라의 눈 / Eye of Hinekora
-  text = "{@area_move}➞ {area}"
-  refs = { area = "area:G4_4_2" }
-
-  [[section.step]]
-  id = "a4.G4_4_2.tattoos"
-  target_area = "G4_4_2" # 죽음의 전당 / Halls of the Dead
-  text = "타호아·타살리오·나마후 시험 3개 완료 · 빈 문신 확보"
-  sub = ["{@quest}토템에 문신 제출"]
-
-  [[section.step]]
-  id = "a4.G4_4_2.yama"
-  target_area = "G4_4_2" # 죽음의 전당 / Halls of the Dead
-  text = "체크포인트에서 {@kill}하얀 야마, {@quest_item:실버 코인}"
-
-  [[section.step]]
-  id = "a4.G4_4_2.ancestors"
-  target_area = "G4_4_2" # 죽음의 전당 / Halls of the Dead
-  text = "{@area_move}➞ {area}"
-  refs = { area = "area:G4_4_3" }
-
-  [[section.step]]
-  id = "a4.G4_4_3.navali"
-  target_area = "G4_4_3" # 선조들의 심판 / Trial of the Ancestors
-  text = "{@quest}나발리: {@quest_item:히네코라의 문신} 받아 사용"
-
-  [[section.step]]
-  id = "a4.G4_4_3.arastas"
-  target_area = "G4_4_3" # 선조들의 심판 / Trial of the Ancestors
-  text = "마코루의 배 ➞ {area}"
-  refs = { area = "area:G4_8b" }
-
-  [[section.step]]
-  id = "a4.G4_8b.lorandis"
-  target_area = "G4_8b" # 아라스타스 / Arastas
-  text = "{@quest}선교사 로란디스와 대화 · 따라갔다가 나오기"
-
-  [[section.step]]
-  id = "a4.G4_8b.bells"
-  target_area = "G4_8b" # 아라스타스 / Arastas
-  text = "선택: 절벽 쪽 종 체크포인트에서 엑잘티드 오브 3개"
-  sub = ["반대쪽 종 체크포인트에서 제왕의 오브 3개"]
-
-  [[section.step]]
-  id = "a4.G4_8b.torvian"
-  target_area = "G4_8b" # 아라스타스 / Arastas
-  text = "{@kill}구원자의 손 토르비안, {@area_move}➞ {area}"
-  refs = { area = "area:G4_10" }
-
-  [[section.step]]
-  id = "a4.G4_10.benedictus"
-  target_area = "G4_10" # 발굴터 / The Excavation
-  text = "체크포인트에서 {@kill}유토피아의 첫 번째 전령, 베네딕투스"
-
-  [[section.step]]
-  id = "a4.G4_10.scene"
-  target_area = "G4_10" # 발굴터 / The Excavation
-  text = "현장에 들어가 연출 보기"
-  sub = ["‘두건 쓴 자와 대화’가 뜨면 Esc → 체크포인트에서 재소환 가능"]
-
-  [[section.step]]
-  id = "a4.G4_10.return"
-  target_area = "G4_10" # 발굴터 / The Excavation
-  text = "{@portal}➞ {area}"
-  refs = { area = "area:G4_town" }
-
-  [[section.step]]
-  id = "a4.G4_town.hooded.2"
-  target_area = "G4_town" # 킹스마치 / Kingsmarch
-  text = "{@quest}두건 쓴 자와 대화 · 무기 재련 지켜보기"
-
-  [[section.step]]
-  id = "a4.G4_town.vendors.4"
-  target_area = "G4_town" # 킹스마치 / Kingsmarch
-  when = { league_start = true }
-  text = "선택: {@buy}상인 물품 확인"
-
-  [[section.step]]
-  id = "a4.G4_town.ngakanu"
-  target_area = "G4_town" # 킹스마치 / Kingsmarch
-  text = "{@quest}로드리의 배 ➞ {area}"
-  refs = { area = "area:G4_11_1b" }
-
-  [[section.step]]
-  id = "a4.G4_11_1b.jeweller"
-  target_area = "G4_11_1b" # 응가카누 / Ngakanu
-  when = { league_start = true }
-  text = "상위 쥬얼러 오브(리그)"
-
-  [[section.step]]
-  id = "a4.G4_11_1b.jeweller.2"
-  target_area = "G4_11_1b" # 응가카누 / Ngakanu
-  when = { league_start = false }
-  text = "선택: 상위 쥬얼러 오브(리그)"
-
-  [[section.step]]
-  id = "a4.G4_11_1b.heart"
-  target_area = "G4_11_1b" # 응가카누 / Ngakanu
-  text = "{@area_move}➞ {area}"
-  refs = { area = "area:G4_11_2" }
-
-  [[section.step]]
-  id = "a4.G4_11_2.tavakai"
-  target_area = "G4_11_2" # 부족의 심장부 / Heart of the Tribe
-  text = "전투 구역에서 {@kill}부족장 타바카이"
-  sub = ["달아나는 타바카이 따라가기"]
-
-  [[section.step]]
-  id = "a4.G4_11_2.continue"
-  target_area = "G4_11_2" # 부족의 심장부 / Heart of the Tribe
-  text = "{@quest}타바카이와 대화, {@portal}➞ {area}"
-  refs = { area = "area:G4_town" }
-
-  [[section.step]]
-  id = "a4.G4_town.hooded.3"
-  target_area = "G4_town" # 킹스마치 / Kingsmarch
-  text = "{@quest}두건 쓴 자와 대화 · 타바카이와 마코루가 치료되는 연출 보기"
+  [[section.page]]
+  area = "G4_town" # 킹스마치 / Kingsmarch
+
+    [[section.page.step]]
+    id = "a4.G4_town.charter"
+    text = "{@quest}도리아니, 알바와 대화 · 로그에게 {@quest_item:용선 증서} 받기"
+
+    [[section.page.step]]
+    id = "a4.G4_town.vendors"
+    when = { league_start = true, optionals = true }
+    text = "{@buy}상인 물품 확인"
+    refs = { area = "area:G4_8a", area_2 = "area:G4_11_1a" }
+    sub = ["{area}: 장신구·주문 무기", "{area_2}: 공격 무기"]
+
+    [[section.page.step]]
+    id = "a4.G4_town.kin"
+    text = "{@quest}마코루에게 용선 증서 제시, 배 ➞ {area}"
+    refs = { area = "area:G4_1_1" }
+
+  [[section.page]]
+  area = "G4_1_1" # 혈족의 섬 / Isle of Kin
+
+    [[section.page.step]]
+    id = "a4.G4_1_1.jeweller"
+    when = { league_start = true, optionals = true }
+    text = "탐광 현장 체크포인트에서 하위 쥬얼러 오브"
+
+    [[section.page.step]]
+    id = "a4.G4_1_1.rewards"
+    when = { optionals = true }
+    text = "세공사의 프리즘(리그) · 야수 우리 체크포인트: 미가공 스킬 젬과 미가공 보조 젬"
+
+    [[section.page.step]]
+    id = "a4.G4_1_1.beast"
+    when = { optionals = true }
+    text = "체크포인트에서 {@kill}눈먼 짐승 · 빈 상위 룬"
+
+    [[section.page.step]]
+    id = "a4.G4_1_1.map"
+    when = { league_start = true }
+    text = "배가 있는 체크포인트에서 {@quest_item:지도 조각}"
+
+    [[section.page.step]]
+    id = "a4.G4_1_1.map.2"
+    when = { league_start = false, optionals = true }
+    text = "탐광 현장 체크포인트에서 하위 쥬얼러 오브 · 배 체크포인트에서 지도 조각"
+
+    [[section.page.step]]
+    id = "a4.G4_1_1.warrens"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:G4_1_2" }
+
+  [[section.page]]
+  area = "G4_1_2" # 화산 땅굴 / Volcanic Warrens
+
+    [[section.page.step]]
+    id = "a4.G4_1_2.rewards"
+    when = { optionals = true }
+    text = "둥지 체크포인트에서 품질이 붙은 화염·번개 반지"
+    sub = ["마지막으로 잡은 골렘의 원소가 반지에 붙음 · 여러 원소 속성 부여 가능"]
+
+    [[section.page.step]]
+    id = "a4.G4_1_2.krutog"
+    text = "용암을 거슬러 올라가 {@kill}혈족의 군주 크루톡"
+    sub = ["마티키가 있으면 {@quest}구출"]
+
+    [[section.page.step]]
+    id = "a4.G4_1_2.kedge"
+    text = "마코루의 배 ➞ {area}"
+    refs = { area = "area:G4_2_1" }
+
+  [[section.page]]
+  area = "G4_2_1" # 닻의 만 / Kedge Bay
+
+    [[section.page.step]]
+    id = "a4.G4_2_1.rewards"
+    when = { optionals = true }
+    text = "미가공 보조 젬(리그) · Tidal Cay 체크포인트: 연금술의 오브"
+
+    [[section.page.step]]
+    id = "a4.G4_2_1.map"
+    when = { league_start = true }
+    text = "은닉처 체크포인트에서 {@quest_item:지도 조각}"
+
+    [[section.page.step]]
+    id = "a4.G4_2_1.map.2"
+    when = { league_start = false, optionals = true }
+    text = "은닉처 체크포인트에서 지도 조각"
+
+    [[section.page.step]]
+    id = "a4.G4_2_1.journey"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:G4_2_2" }
+
+  [[section.page]]
+  area = "G4_2_2" # 여정의 끝 / Journey's End
+
+    [[section.page.step]]
+    id = "a4.G4_2_2.waypoint"
+    text = "{@waypoint}활성화"
+
+    [[section.page.step]]
+    id = "a4.G4_2_2.hartlin"
+    text = "{@quest}투젠과 대화, {@kill}하틀린 선장 · {@quest_item:베리시움 주괴}"
+
+    [[section.page.step]]
+    id = "a4.G4_2_2.return"
+    text = "{@portal}➞ {area}"
+    refs = { area = "area:G4_town" }
+
+  [[section.page]]
+  area = "G4_town" # 킹스마치 / Kingsmarch
+
+    [[section.page.step]]
+    id = "a4.G4_town.vendors.2"
+    when = { league_start = true, optionals = true }
+    text = "{@buy}상인 물품 확인"
+
+    [[section.page.step]]
+    id = "a4.G4_town.dannig"
+    text = "{@quest}대닉에게 베리시움 주괴 전달 · {@quest_item:베리시움 가시}"
+
+    [[section.page.step]]
+    id = "a4.G4_town.journey"
+    text = "{@portal}➞ {area}"
+    refs = { area = "area:G4_2_2" }
+
+  [[section.page]]
+  area = "G4_2_2" # 여정의 끝 / Journey's End
+
+    [[section.page.step]]
+    id = "a4.G4_2_2.freya"
+    text = "{@quest}베리시움 가시로 프레야 하틀린 구출 · {@kill}두려움의 현신 옴니포비아"
+
+    [[section.page.step]]
+    id = "a4.G4_2_2.whakapanu"
+    text = "마코루의 배 ➞ {area}"
+    refs = { area = "area:G4_3_1" }
+
+    [[section.page.step]]
+    id = "a4.G4_3_1.return"
+    text = "{@portal}➞ {area}"
+    refs = { area = "area:G4_town" }
+
+  [[section.page]]
+  area = "G4_town" # 킹스마치 / Kingsmarch
+
+    [[section.page.step]]
+    id = "a4.G4_town.tujen"
+    text = "{@quest}투젠: {@quest_item:특화의 서}와 미가공 스킬 젬"
+
+    [[section.page.step]]
+    id = "a4.G4_town.whakapanu"
+    text = "{@portal}➞ {area}"
+    refs = { area = "area:G4_3_1" }
+
+  [[section.page]]
+  area = "G4_3_1" # 와카파누 섬 / Whakapanu Island
+
+    [[section.page.step]]
+    id = "a4.G4_3_1.rewards"
+    when = { optionals = true }
+    text = "Crabshell Cavern 체크포인트에서 미가공 보조 젬"
+
+    [[section.page.step]]
+    id = "a4.G4_3_1.map"
+    when = { league_start = true }
+    text = "작업 2개(순서 무관):"
+    sub = ["석화된 해적 체크포인트에서 {@quest_item:지도 조각}", "외곽 체크포인트에서 {@kill}거대한 백색 괴수, {@quest_item:상어 지느러미}"]
+
+    [[section.page.step]]
+    id = "a4.G4_3_1.map.2"
+    when = { league_start = false, optionals = true }
+    text = "석화된 해적 체크포인트에서 지도 조각"
+
+    [[section.page.step]]
+    id = "a4.G4_3_1.shark.2"
+    when = { league_start = false }
+    text = "외곽 체크포인트에서 {@kill}거대한 백색 괴수"
+
+    [[section.page.step]]
+    id = "a4.G4_3_1.caverns"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:G4_3_2" }
+
+  [[section.page]]
+  area = "G4_3_2" # 노래하는 암굴 / Singing Caverns
+
+    [[section.page.step]]
+    id = "a4.G4_3_2.pearl"
+    when = { optionals = true }
+    text = "조개 체크포인트에서 {@quest_item:웅웅거리는 진주}"
+    refs = { area = "area:G4_town" }
+    sub = ["{area}의 로그에게 전달하면 모든 저항 목걸이"]
+
+    [[section.page.step]]
+    id = "a4.G4_3_2.diamora"
+    text = "노랫소리를 따라 {@kill}죽음의 노래 디아모라"
+    sub = ["마티키가 있으면 {@quest}구출"]
+
+    [[section.page.step]]
+    id = "a4.G4_3_2.ngakanu"
+    text = "마코루의 배 ➞ {area}"
+    refs = { area = "area:G4_11_1a" }
+
+  [[section.page]]
+  area = "G4_11_1a" # 응가카누 / Ngakanu
+
+    [[section.page.step]]
+    id = "a4.G4_11_1a.vendor"
+    when = { league_start = true, optionals = true }
+    text = "{@buy}루하키에게 공격 무기 확인"
+
+    [[section.page.step]]
+    id = "a4.G4_11_1a.kaimana"
+    text = "{@quest}카이마나에게 상어 지느러미 전달"
+    sub = ["보상 효과는 영구 적용 · 변경 불가"]
+
+    [[section.page.step]]
+    id = "a4.G4_11_1a.prison"
+    text = "마코루의 배 ➞ {area}"
+    refs = { area = "area:G4_5_1" }
+
+  [[section.page]]
+  area = "G4_5_1" # 버려진 감옥 / Abandoned Prison
+
+    [[section.page.step]]
+    id = "a4.G4_5_1.chapel"
+    text = "{@kill}강령술사에게 {@quest_item:예배당 열쇠} 획득"
+    sub = ["예배당 체크포인트 · 정의의 여신 석상 활성화", "영구 보상: 플라스크 회복량 30% 증가"]
+
+    [[section.page.step]]
+    id = "a4.G4_5_1.solitary"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:G4_5_2" }
+
+  [[section.page]]
+  area = "G4_5_2" # 독방 감금실 / Solitary Confinement
+
+    [[section.page.step]]
+    id = "a4.G4_5_2.prisoner"
+    text = "지역 끝 체크포인트에서 {@kill}포로"
+    sub = ["마티키가 있으면 {@quest}구출"]
+
+    [[section.page.step]]
+    id = "a4.G4_5_2.shrike"
+    text = "마코루의 배 ➞ {area}"
+    refs = { area = "area:G4_7" }
+
+  [[section.page]]
+  area = "G4_7" # 때까치 섬 / Shrike Island
+
+    [[section.page.step]]
+    id = "a4.G4_7.map"
+    when = { league_start = true }
+    text = "둥지 체크포인트에서 {@quest_item:지도 조각}"
+
+    [[section.page.step]]
+    id = "a4.G4_7.map.2"
+    when = { league_start = false, optionals = true }
+    text = "둥지 체크포인트에서 지도 조각"
+
+    [[section.page.step]]
+    id = "a4.G4_7.scourge"
+    text = "지역 끝 체크포인트에서 {@kill}하늘의 재앙"
+    sub = ["마티키가 있으면 {@quest}구출"]
+
+    [[section.page.step]]
+    id = "a4.G4_7.return"
+    text = "{@portal}➞ {area}"
+    refs = { area = "area:G4_town" }
+
+  [[section.page]]
+  area = "G4_town" # 킹스마치 / Kingsmarch
+
+    [[section.page.step]]
+    id = "a4.G4_town.hooded"
+    text = "{@quest}두건 쓴 자와 대화"
+
+    [[section.page.step]]
+    id = "a4.G4_town.vendors.3"
+    when = { league_start = true, optionals = true }
+    text = "{@buy}상인 물품 확인"
+
+    [[section.page.step]]
+    id = "a4.G4_town.plunder"
+    when = { league_start = true }
+    text = "마코루의 배 ➞ {area}"
+    refs = { area = "area:G4_13" }
+    sub = ["탐험 인카운터 완료 · 버려진 초소 입장"]
+
+    [[section.page.step]]
+    id = "a4.G4_town.plunder.2"
+    when = { league_start = false, optionals = true }
+    text = "마코루의 배 ➞ {area} · 탐험 인카운터"
+    refs = { area = "area:G4_13" }
+
+    [[section.page.step]]
+    id = "a4.G4_town.hinekora"
+    text = "마코루의 배 ➞ {area}"
+    refs = { area = "area:G4_4_1" }
+
+  [[section.page]]
+  area = "G4_4_1" # 히네코라의 눈 / Eye of Hinekora
+
+    [[section.page.step]]
+    id = "a4.G4_4_1.rewards"
+    when = { optionals = true }
+    text = "카오스 오브(리그)"
+
+    [[section.page.step]]
+    id = "a4.G4_4_1.matiki"
+    text = "{@quest}마티키와 대화 · 통과의 우물 들여다보기"
+
+    [[section.page.step]]
+    id = "a4.G4_4_1.tests"
+    text = "시험 3개 버티기"
+    sub = ["2번째와 3번째 사이 폭포: 미가공 정신력 젬"]
+
+    [[section.page.step]]
+    id = "a4.G4_4_1.respects"
+    text = "Silent Hall 체크포인트에서 {@quest}경의 표하기"
+
+    [[section.page.step]]
+    id = "a4.G4_4_1.halls"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:G4_4_2" }
+
+  [[section.page]]
+  area = "G4_4_2" # 죽음의 전당 / Halls of the Dead
+
+    [[section.page.step]]
+    id = "a4.G4_4_2.tattoos"
+    text = "타호아·타살리오·나마후 시험 3개 완료 · 빈 문신 확보"
+    sub = ["{@quest}토템에 문신 제출"]
+
+    [[section.page.step]]
+    id = "a4.G4_4_2.yama"
+    text = "체크포인트에서 {@kill}하얀 야마, {@quest_item:실버 코인}"
+
+    [[section.page.step]]
+    id = "a4.G4_4_2.ancestors"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:G4_4_3" }
+
+  [[section.page]]
+  area = "G4_4_3" # 선조들의 심판 / Trial of the Ancestors
+
+    [[section.page.step]]
+    id = "a4.G4_4_3.navali"
+    text = "{@quest}나발리: {@quest_item:히네코라의 문신} 받아 사용"
+
+    [[section.page.step]]
+    id = "a4.G4_4_3.arastas"
+    text = "마코루의 배 ➞ {area}"
+    refs = { area = "area:G4_8b" }
+
+  [[section.page]]
+  area = "G4_8b" # 아라스타스 / Arastas
+
+    [[section.page.step]]
+    id = "a4.G4_8b.lorandis"
+    text = "{@quest}선교사 로란디스와 대화 · 따라갔다가 나오기"
+
+    [[section.page.step]]
+    id = "a4.G4_8b.bells"
+    when = { optionals = true }
+    text = "절벽 쪽 종 체크포인트에서 엑잘티드 오브 3개"
+
+    [[section.page.step]]
+    id = "a4.G4_8b.bell-regal"
+    when = { optionals = true }
+    text = "반대쪽 종 체크포인트에서 제왕의 오브 3개"
+
+    [[section.page.step]]
+    id = "a4.G4_8b.torvian"
+    text = "{@kill}구원자의 손 토르비안, {@area_move}➞ {area}"
+    refs = { area = "area:G4_10" }
+
+  [[section.page]]
+  area = "G4_10" # 발굴터 / The Excavation
+
+    [[section.page.step]]
+    id = "a4.G4_10.benedictus"
+    text = "체크포인트에서 {@kill}유토피아의 첫 번째 전령, 베네딕투스"
+
+    [[section.page.step]]
+    id = "a4.G4_10.scene"
+    text = "현장에 들어가 연출 보기"
+    sub = ["‘두건 쓴 자와 대화’가 뜨면 Esc → 체크포인트에서 재소환 가능"]
+
+    [[section.page.step]]
+    id = "a4.G4_10.return"
+    text = "{@portal}➞ {area}"
+    refs = { area = "area:G4_town" }
+
+  [[section.page]]
+  area = "G4_town" # 킹스마치 / Kingsmarch
+
+    [[section.page.step]]
+    id = "a4.G4_town.vendors.4"
+    when = { league_start = true, optionals = true }
+    text = "{@buy}상인 물품 확인"
+
+    [[section.page.step]]
+    id = "a4.G4_town.ngakanu"
+    text = "{@quest}로드리의 배 ➞ {area}"
+    refs = { area = "area:G4_11_1b" }
+
+  [[section.page]]
+  area = "G4_11_1b" # 응가카누 / Ngakanu
+
+    [[section.page.step]]
+    id = "a4.G4_11_1b.jeweller"
+    when = { league_start = true }
+    text = "상위 쥬얼러 오브(리그)"
+
+    [[section.page.step]]
+    id = "a4.G4_11_1b.jeweller.2"
+    when = { league_start = false, optionals = true }
+    text = "상위 쥬얼러 오브(리그)"
+
+    [[section.page.step]]
+    id = "a4.G4_11_1b.heart"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:G4_11_2" }
+
+  [[section.page]]
+  area = "G4_11_2" # 부족의 심장부 / Heart of the Tribe
+
+    [[section.page.step]]
+    id = "a4.G4_11_2.tavakai"
+    text = "전투 구역에서 {@kill}부족장 타바카이"
+    sub = ["달아나는 타바카이 따라가기"]
+
+    [[section.page.step]]
+    id = "a4.G4_11_2.continue"
+    text = "{@quest}타바카이와 대화, {@portal}➞ {area}"
+    refs = { area = "area:G4_town" }
+
+  [[section.page]]
+  area = "G4_town" # 킹스마치 / Kingsmarch
+
+    [[section.page.step]]
+    id = "a4.G4_town.hooded.3"
+    text = "4막 완료"

@@ -11,6 +11,7 @@ pub mod debug_panel;
 pub mod debug_sections;
 pub(crate) mod gem_cut;
 pub mod gem_links;
+pub(crate) mod guide_hint;
 pub mod guide_panel;
 pub mod guide_select;
 pub mod hotkey_record;

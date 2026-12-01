@@ -45,6 +45,7 @@ fn roundtrip() {
             bandit: Bandit::Alira,
             league_start: false,
             library: true,
+            optionals: true,
         },
         pob: Some(PobRaw {
             raw: "encoded".into(),
@@ -221,11 +222,31 @@ fn slot_json_shape() {
         json,
         serde_json::json!({
             "format_version": 2, "character_name": "",
-            "conditions": { "bandit": "none", "league_start": true, "library": false },
+            "conditions": { "bandit": "none", "league_start": true, "library": false, "optionals": false },
             "pob": null, "skill_set_selection": [], "tree_selection": [], "gem_choices": {},
-            "acquired": [], "progress": null, "tree_stage": 0
+            "acquired": [], "progress": null, "tree_stage": 0,
+            "campaign_timer": {
+                "started_at": null, "splits": [], "act_index": 0,
+                "current": { "secs": 0, "nanos": 0 }, "completed": false
+            }
         })
     );
+}
+
+#[test]
+fn legacy_slot_without_campaign_timer_can_begin_at_act_one() {
+    let mut json = serde_json::to_value(SlotState::default()).unwrap();
+    json.as_object_mut().unwrap().remove("campaign_timer");
+    let mut slot: SlotState = serde_json::from_value(json).unwrap();
+    assert!(slot.campaign_timer.start(|| "2026-01-01T00:00:00Z".into()));
+    let game = exile_core::game::Game::Poe1;
+    assert_eq!(slot.campaign_timer.display(game, true).act, "1막");
+    slot.campaign_timer
+        .elapse(std::time::Duration::from_millis(1_234));
+    slot.campaign_timer.enter_area(game, 2, false);
+    let reloaded: SlotState = serde_json::from_slice(&to_json_bytes(&slot)).unwrap();
+    assert_eq!(reloaded.campaign_timer, slot.campaign_timer);
+    assert_eq!(reloaded.campaign_timer.display(game, false).act, "2막");
 }
 
 #[test]
@@ -438,6 +459,14 @@ fn v1_slot_migrates_without_losing_raw_progress_choices() {
     );
     let mut expected: serde_json::Value = serde_json::from_slice(bytes).unwrap();
     expected["format_version"] = serde_json::json!(2);
+    expected["conditions"]["optionals"] = serde_json::json!(false);
+    expected["campaign_timer"] = serde_json::json!({
+        "act_index": 0,
+        "completed": false,
+        "current": {"secs": 0, "nanos": 0},
+        "splits": [],
+        "started_at": null
+    });
     assert_eq!(serde_json::to_value(&loaded.value).unwrap(), expected);
     save_atomic(&dir.file(), &loaded.value).unwrap();
     let saved: serde_json::Value = serde_json::from_slice(&fs::read(dir.file()).unwrap()).unwrap();

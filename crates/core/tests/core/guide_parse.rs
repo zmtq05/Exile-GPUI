@@ -19,17 +19,21 @@ fn parse(rel: &str) -> (GuideFile, String) {
     (parse_file(&path, &text).unwrap(), text)
 }
 
-/// 1부터 세는 줄 번호. `[[section]]`/`[[section.step]]` 개수로 S, T번째 단계를 찾고
-/// 그 안에서 `key`로 시작하는 첫 줄을 돌려준다.
-fn line_of_step_key(text: &str, section: usize, step: usize, key: &str) -> u32 {
-    let (mut s, mut t) = (-1i64, -1i64);
+/// 1부터 세는 줄 번호. `[[section]]`/`[[section.page]]`/`[[section.page.step]]` 개수로
+/// S번째 구간 P번째 페이지의 T번째 단계를 찾고 그 안에서 `key`로 시작하는 첫 줄을 돌려준다.
+fn line_of_step_key(text: &str, section: usize, page: usize, step: usize, key: &str) -> u32 {
+    let (mut s, mut p, mut t) = (-1i64, -1i64, -1i64);
     for (i, line) in text.lines().enumerate() {
         if line.starts_with("[[section]]") {
             s += 1;
+            p = -1;
             t = -1;
-        } else if line.starts_with("[[section.step]]") {
+        } else if line.starts_with("[[section.page]]") {
+            p += 1;
+            t = -1;
+        } else if line.starts_with("[[section.page.step]]") {
             t += 1;
-        } else if s == section as i64 && t == step as i64 && line.starts_with(key) {
+        } else if (s, p, t) == (section as i64, page as i64, step as i64) && line.starts_with(key) {
             return i as u32 + 1;
         }
     }
@@ -40,6 +44,10 @@ fn line_containing(text: &str, needle: &str) -> u32 {
     text.lines().position(|l| l.contains(needle)).unwrap() as u32 + 1
 }
 
+fn step_count(section: &exile_core::guide::Section) -> usize {
+    section.pages.iter().map(|page| page.steps.len()).sum()
+}
+
 #[test]
 fn valid_file_parses() {
     let (g, text) = parse("valid/act-1.toml");
@@ -47,14 +55,20 @@ fn valid_file_parses() {
     assert_eq!(g.meta.format_version, GUIDE_FORMAT);
     assert_eq!(g.sections.len(), text.matches("[[section]]").count());
     assert_eq!(
-        g.sections.iter().map(|s| s.steps.len()).sum::<usize>(),
-        text.matches("[[section.step]]").count()
+        g.sections.iter().map(|s| s.pages.len()).sum::<usize>(),
+        text.matches("[[section.page]]").count()
+    );
+    assert_eq!(
+        g.sections.iter().map(step_count).sum::<usize>(),
+        text.matches("[[section.page.step]]").count()
     );
     assert_eq!(g.sections.len(), 2);
-    assert!(g.sections.iter().map(|s| s.steps.len()).sum::<usize>() >= 12);
+    assert_eq!(g.sections[0].pages.len(), 2);
+    assert_eq!(g.sections[1].pages.len(), 7);
+    assert!(g.sections.iter().map(step_count).sum::<usize>() >= 12);
 
-    let loc = g.locations.get("section[0].step[1].target_area").unwrap();
-    assert_eq!(loc.line, line_of_step_key(&text, 0, 1, "target_area"));
+    let loc = g.locations.get("section[0].page[0].area").unwrap();
+    assert_eq!(loc.line, line_containing(&text, "area = \"1_1_1\""));
     let line = text.lines().nth(loc.line as usize - 1).unwrap();
     assert_eq!(&line[loc.column as usize - 1..][..7], "\"1_1_1\"");
 
@@ -72,53 +86,92 @@ fn valid_file_parses() {
         line_containing(&text, "coast-to-prison")
     );
     assert_eq!(
-        g.locations.get("section[1].step[0]").unwrap().line,
+        g.locations.get("section[1].page[0]").unwrap().line,
+        line_containing(&text, "area = \"1_1_2\"") - 1
+    );
+    assert_eq!(
+        g.locations.get("section[1].page[0].step[0]").unwrap().line,
         line_containing(&text, "a1-007") - 1
     );
     assert_eq!(
         g.locations
-            .get("section[0].step[2].reward_offers")
+            .get("section[0].page[1].step[0].reward_offers")
             .unwrap()
             .line,
         line_containing(&text, "reward_offers")
     );
     assert_eq!(
-        g.locations.get("section[0].step[2].quest").unwrap().line,
+        g.locations
+            .get("section[0].page[1].step[0].quest")
+            .unwrap()
+            .line,
         line_containing(&text, "quest = \"a1q1\"")
     );
     assert_eq!(
-        g.locations.get("section[0].step[4].when").unwrap().line,
+        g.locations
+            .get("section[0].page[1].step[2].when")
+            .unwrap()
+            .line,
         line_containing(&text, "league_start = false")
     );
     assert_eq!(
-        g.locations.get("section[0].step[1].sub[1]").unwrap().line,
+        g.locations
+            .get("section[0].page[0].step[1].sub[1]")
+            .unwrap()
+            .line,
         line_containing(&text, "Skip the side cave")
+    );
+    assert_eq!(
+        g.locations
+            .get("section[0].page[0].step[1].sub")
+            .unwrap()
+            .line,
+        line_of_step_key(&text, 0, 0, 1, "sub")
     );
     assert!(g.locations.get("section[9]").is_none());
 
     // 값
-    let s = &g.sections[0].steps;
-    assert_eq!(s[0].id.as_str(), "a1-001");
-    assert!(g.sections[1].steps[1].passing);
-    assert_eq!(s[4].when.league_start, Some(false));
-    assert_eq!(g.sections[1].steps[6].when.bandit, Some(vec![Bandit::Oak]));
-    assert_eq!(s[2].text, "Hand in {@quest}{quest} to {@town}{npc}.");
-    assert_eq!(g.sections[1].steps[7].source.as_ref().unwrap().line, 12);
+    let first = &g.sections[0];
+    assert_eq!(first.pages[0].area.as_str(), "1_1_1");
+    assert_eq!(first.pages[1].area.as_str(), "1_1_town");
+    assert_eq!(first.pages[0].steps[0].id.as_str(), "a1-001");
+    assert_eq!(first.pages[1].steps[2].when.league_start, Some(false));
+    let second = &g.sections[1];
+    assert_eq!(second.pages[5].area.as_str(), "1_1_7_1");
+    assert_eq!(
+        second.pages[5].steps[1].when.bandit,
+        Some(vec![Bandit::Oak])
+    );
+    assert_eq!(
+        first.pages[1].steps[0].text,
+        "Hand in {@quest}{quest} to {@town}{npc}."
+    );
+    assert_eq!(second.pages[6].steps[0].source.as_ref().unwrap().line, 12);
 
     let (g2, _) = parse("valid/act-2.toml");
     assert_eq!(g2.meta.act, 2);
     assert_eq!(g2.sections.len(), 1);
-    assert_eq!(g2.sections[0].steps.len(), 4);
+    assert_eq!(step_count(&g2.sections[0]), 4);
 }
 
 #[test]
 fn refs_location() {
     let (g, text) = parse("valid/act-1.toml");
-    let loc = g.locations.get("section[0].step[0].refs.boss").unwrap();
-    assert_eq!(loc.line, line_of_step_key(&text, 0, 0, "refs"));
-    assert!(g.locations.get("section[0].step[2].refs.npc").is_some());
+    let loc = g
+        .locations
+        .get("section[0].page[0].step[0].refs.boss")
+        .unwrap();
+    assert_eq!(loc.line, line_of_step_key(&text, 0, 0, 0, "refs"));
+    assert!(
+        g.locations
+            .get("section[0].page[1].step[0].refs.npc")
+            .is_some()
+    );
     assert_eq!(
-        g.sections[0].steps[0].refs.get("boss").map(String::as_str),
+        g.sections[0].pages[0].steps[0]
+            .refs
+            .get("boss")
+            .map(String::as_str),
         Some("monster:Metadata/Monsters/ZombieBoss/ZombieBossHillockNormal")
     );
 }
@@ -139,12 +192,12 @@ fn newer_format_refused() {
     assert_eq!(diags.len(), 1);
     assert_eq!(diags[0].kind, DiagnosticKind::Parse);
     assert_eq!(diags[0].line, 2);
-    assert!(diags[0].message.contains("지원하지 않는 가이드 형식 3"));
+    assert!(diags[0].message.contains("지원하지 않는 가이드 형식 4"));
 }
 
 #[test]
 fn old_format_is_refused_before_the_removed_icons_field_is_read() {
-    for version in [-1, 0, 1] {
+    for version in [-1, 0, 1, 2] {
         let text = format!(
             "[meta]\nformat_version = {version}\nact = 1\ndatapack_min = \"3.29\"\n\n[[section]]\nid = \"s\"\n\n[[section.step]]\nid = \"x\"\ntext = \"Go.\"\nicons = [\"town\"]\n"
         );
@@ -156,7 +209,7 @@ fn old_format_is_refused_before_the_removed_icons_field_is_read() {
 
 #[test]
 fn toml_syntax_error_is_parse_diagnostic() {
-    let diags = parse_file(Path::new("x.toml"), "[meta\nformat_version = 2\n").unwrap_err();
+    let diags = parse_file(Path::new("x.toml"), "[meta\nformat_version = 3\n").unwrap_err();
     assert_eq!(diags.len(), 1);
     assert_eq!(diags[0].kind, DiagnosticKind::Parse);
     assert_eq!(diags[0].line, 1);
@@ -166,7 +219,7 @@ fn toml_syntax_error_is_parse_diagnostic() {
 fn conditions_matching() {
     let all = all_combinations();
     assert_eq!(all[0], Conditions::default());
-    assert_eq!(all.iter().collect::<HashSet<_>>().len(), 16);
+    assert_eq!(all.iter().collect::<HashSet<_>>().len(), 32);
     assert_eq!(
         all[..4]
             .iter()
@@ -215,12 +268,12 @@ fn conditions_matching() {
     let both = When {
         bandit: Some(vec![Bandit::Kraityn]),
         library: Some(true),
-        league_start: None,
+        ..When::default()
     };
-    assert_eq!(all.iter().filter(|c| both.matches(c)).count(), 2);
+    assert_eq!(all.iter().filter(|c| both.matches(c)).count(), 4);
 }
 
-const HEAD: &str = "[meta]\nformat_version = 2\nact = 1\ndatapack_min = \"3.29\"\n\n[[section]]\nid = \"s\"\n\n[[section.step]]\nid = \"x\"\n";
+const HEAD: &str = "[meta]\nformat_version = 3\nact = 1\ndatapack_min = \"3.29\"\n\n[[section]]\nid = \"s\"\n\n[[section.page]]\narea = \"1_1_1\"\n\n[[section.page.step]]\nid = \"x\"\n";
 
 fn parse_err(text: &str) -> Vec<exile_core::Diagnostic> {
     parse_file(Path::new("inline.toml"), text).unwrap_err()
@@ -242,6 +295,19 @@ fn unknown_when_key_rejected() {
 }
 
 #[test]
+fn removed_step_area_and_page_unknown_keys_rejected() {
+    let step_area = HEAD.to_owned() + "target_area = \"1_1_1\"\ntext = \"Go.\"\n";
+    assert_single_parse_on(&step_area, "target_area");
+
+    let page =
+        HEAD.replace("area = \"1_1_1\"\n", "area = \"1_1_1\"\ncolour = 1\n") + "text = \"Go.\"\n";
+    assert_single_parse_on(&page, "colour");
+
+    let page_without_area = HEAD.replace("area = \"1_1_1\"\n", "") + "text = \"Go.\"\n";
+    assert_eq!(parse_err(&page_without_area).len(), 1);
+}
+
+#[test]
 fn unknown_keys_in_other_tables_rejected() {
     let meta = HEAD.replace("act = 1\n", "act = 1\ncolour = 1\n") + "text = \"Go.\"\n";
     assert_single_parse_on(&meta, "colour");
@@ -250,7 +316,7 @@ fn unknown_keys_in_other_tables_rejected() {
     assert_single_parse_on(&section, "colour");
 
     let source = format!(
-        "{HEAD}text = \"Go.\"\n\n[section.step.source]\nrepo = \"r\"\ncommit = \"c\"\nfile = \"f\"\nline = 1\ncolour = 1\n"
+        "{HEAD}text = \"Go.\"\n\n[section.page.step.source]\nrepo = \"r\"\ncommit = \"c\"\nfile = \"f\"\nline = 1\ncolour = 1\n"
     );
     assert_single_parse_on(&source, "colour");
 }
@@ -263,7 +329,7 @@ fn multiline_array_error_points_at_item() {
 }
 
 #[test]
-fn version_two_rejects_step_icons_field() {
+fn current_format_rejects_step_icons_field() {
     let text = format!("{HEAD}text = \"Go.\"\nicons = [\"town\"]\n");
     assert_single_parse_on(&text, "icons");
 }

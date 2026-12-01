@@ -3,13 +3,14 @@
 
 use std::{
     collections::HashMap,
-    fs, io,
+    fs,
+    io::{self, Write},
     path::{Path, PathBuf},
     sync::{Arc, Condvar, Mutex},
     thread::{self, JoinHandle},
 };
 
-use exile_core::state::store::save_atomic_bytes;
+use exile_core::{state::store::save_atomic_bytes, timer::CampaignCsv};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SaveDone {
@@ -20,7 +21,19 @@ pub struct SaveDone {
 
 enum Operation {
     Write(Vec<u8>),
+    AppendCsv(CampaignCsv),
     Remove,
+}
+
+fn append_csv(path: &Path, csv: CampaignCsv) -> io::Result<()> {
+    let mut file = fs::OpenOptions::new()
+        .append(true)
+        .create(true)
+        .open(path)?;
+    if file.metadata()?.len() == 0 {
+        file.write_all(csv.header.as_bytes())?;
+    }
+    file.write_all(csv.row.as_bytes())
 }
 
 #[derive(Default)]
@@ -87,6 +100,9 @@ impl SaveQueue {
                 };
                 let result = match operation {
                     Operation::Write(bytes) => write(&path, &bytes),
+                    Operation::AppendCsv(csv) => {
+                        append_csv(&path, csv).map_err(|error| error.to_string())
+                    }
                     Operation::Remove => match fs::remove_file(&path) {
                         Ok(()) => Ok(()),
                         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
@@ -112,17 +128,29 @@ impl SaveQueue {
         self.enqueue(path, Operation::Write(bytes))
     }
 
+    pub(crate) fn append_csv(&self, path: PathBuf, csv: CampaignCsv) {
+        self.enqueue(path, Operation::AppendCsv(csv));
+    }
+
     /// A remove supersedes a pending write and follows any in-flight operation.
     pub fn remove(&self, path: PathBuf) -> u64 {
         self.enqueue(path, Operation::Remove)
     }
 
-    fn enqueue(&self, path: PathBuf, operation: Operation) -> u64 {
+    fn enqueue(&self, path: PathBuf, mut operation: Operation) -> u64 {
         let (lock, wake) = &*self.shared;
         let mut pending = lock.lock().expect("save queue mutex poisoned");
         let generation = pending.generations.entry(path.clone()).or_default();
         *generation = generation.checked_add(1).expect("save generation overflow");
         let generation = *generation;
+        if let Operation::AppendCsv(csv) = &mut operation
+            && let Some((_, Operation::AppendCsv(previous))) = pending.operations.remove(&path)
+        {
+            // 나중 구간을 앞선 구간 뒤에 붙인다. 완료 기록은 최신 한 개로 덮지 않는다.
+            let mut rows = previous.row;
+            rows.push_str(&csv.row);
+            csv.row = rows;
+        }
         pending.operations.insert(path, (generation, operation));
         wake.notify_one();
         generation
@@ -219,6 +247,32 @@ mod tests {
             // Release before SaveQueue's automatic field drop joins its worker.
             self.release.take();
         }
+    }
+
+    #[test]
+    fn campaign_csv_keeps_both_pending_rows_under_one_header() {
+        let dir = TempDir::new();
+        let path = dir.0.join("campaign-runs.csv");
+        let (tx, rx) = async_channel::unbounded();
+        let paused = PausedQueue::start(tx);
+        paused.queue.request(dir.0.join("slot.json"), Vec::new());
+        paused.wait_for_write();
+        let csv = |row: &str| CampaignCsv {
+            header: "date,total\n".into(),
+            row: row.into(),
+        };
+        paused
+            .queue
+            .append_csv(path.clone(), csv("2026-01-01,1:00\n"));
+        paused
+            .queue
+            .append_csv(path.clone(), csv("2026-01-02,2:00\n"));
+        drop(paused);
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            "date,total\n2026-01-01,1:00\n2026-01-02,2:00\n"
+        );
+        assert!(std::iter::from_fn(|| rx.try_recv().ok()).all(|done| done.result.is_ok()));
     }
 
     #[test]

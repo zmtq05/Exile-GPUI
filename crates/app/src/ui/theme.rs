@@ -67,6 +67,7 @@ pub fn span_color(kind: SpanKind) -> Rgba {
         SpanKind::Area => color(0xFEC076),
         SpanKind::Quest => color(0xFFDB1F),
         SpanKind::QuestItem => color(0x00FF00),
+        SpanKind::Hint => color(0x00FFFF),
         SpanKind::Npc => color(0xF2F2F2),
         SpanKind::Monster => color(0xFF8111),
         SpanKind::Buy => color(0xD24DFF),
@@ -244,7 +245,7 @@ pub fn keycap(label: impl Into<SharedString>, theme: &Theme, scale: f32) -> Div 
 }
 
 fn span_highlight(kind: SpanKind, muted: bool) -> Option<HighlightStyle> {
-    (!muted && kind != SpanKind::Plain).then(|| HighlightStyle {
+    (kind != SpanKind::Plain && (!muted || kind == SpanKind::Hint)).then(|| HighlightStyle {
         color: Some(span_color(kind).into()),
         ..Default::default()
     })
@@ -306,10 +307,22 @@ fn icon_word_end(text: &str) -> Option<usize> {
 
 /// Adjacent colored names and particles share one wrapping text layout.
 /// Keycaps, direction glyphs and icons interrupt that layout as separate elements.
-pub fn rich_line(spans: Vec<Span>, muted: bool, icons: &IconSet, theme: &Theme, scale: f32) -> Div {
+pub(super) fn rich_line(
+    spans: Vec<Span>,
+    muted: bool,
+    sub: bool,
+    icons: &IconSet,
+    theme: &Theme,
+    scale: f32,
+) -> Div {
+    let font_size = f32::from(theme.font_size) - if sub { 2. } else { 0. };
+    let line_height = px(font_size * (LINE_HEIGHT / FONT_SIZE), scale);
     let row = div()
         .min_w_0()
         .when(muted, |row| row.opacity(0.55))
+        .when(sub, |row| {
+            row.text_size(px(font_size, scale)).line_height(line_height)
+        })
         .text_color(if muted { MUTED_TEXT } else { TEXT });
     let is_inline = |span: &Span| {
         matches!(
@@ -354,7 +367,7 @@ pub fn rich_line(spans: Vec<Span>, muted: bool, icons: &IconSet, theme: &Theme, 
             }
             SpanKind::Icon(icon) => {
                 spans.next();
-                let Some(image) = icons.inline(icon, theme.px(LINE_HEIGHT, scale)) else {
+                let Some(image) = icons.inline(icon, line_height) else {
                     continue;
                 };
                 let image = image.mr(theme.px(2., scale));

@@ -1,266 +1,290 @@
 [meta]
-format_version = 2
+format_version = 3
 act = 10
 datapack_min = "3.29"
 
 [[section]]
 id = "a10"
 
-  [[section.step]]
-  id = "a10.2_9_town.d22165"
-  target_area = "2_9_town" # 하이게이트 / Highgate
-  text = "{@waypoint}Waypoint ➞ {area}"
-  refs = { area = "area:2_10_town" }
+  [[section.page]]
+  area = "2_9_town" # 하이게이트 / Highgate
 
-  [[section.step]]
-  id = "a10.2_10_town.29a703"
-  target_area = "2_10_town" # 오리아스 부두 / Oriath Docks
-  text = "{@area_move}➞ {area}"
-  refs = { area = "area:2_10_1" }
+    [[section.page.step]]
+    id = "a10.2_9_town.d22165"
+    text = "{@waypoint}Waypoint ➞ {area}"
+    refs = { area = "area:2_10_town" }
 
-  [[section.step]]
-  id = "a10.2_10_1.ea5d1e"
-  target_area = "2_10_1" # 대성당 옥상 / The Cathedral Rooftop
-  text = "➞ Cathedral Apex, kill {@kill}Plaguewing"
-  sub = ["Go ↑"]
+  [[section.page]]
+  area = "2_10_town" # 오리아스 부두 / Oriath Docks
 
-  [[section.step]]
-  id = "a10.2_10_1.8b513d"
-  target_area = "2_10_1" # 대성당 옥상 / The Cathedral Rooftop
-  text = "{@area_move}➞ {area}"
-  refs = { area = "area:2_10_2" }
+    [[section.page.step]]
+    id = "a10.2_10_town.29a703"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:2_10_1" }
 
-  [[section.step]]
-  id = "a10.2_10_2.824ec9"
-  target_area = "2_10_2" # 파괴된 광장 / The Ravaged Square
-  text = "Place {@portal}Portal in the plaza"
+  [[section.page]]
+  area = "2_10_1" # 대성당 옥상 / The Cathedral Rooftop
 
-  [[section.step]]
-  id = "a10.2_10_2.223695"
-  target_area = "2_10_2" # 파괴된 광장 / The Ravaged Square
-  text = "{@area_move}➞ {area}"
-  refs = { area = "area:2_10_7" }
-  sub = ["Go ↓"]
+    [[section.page.step]]
+    id = "a10.2_10_1.ea5d1e"
+    text = "➞ Cathedral Apex, kill {@kill}Plaguewing"
+    sub = ["Go ↑"]
 
-  [[section.step]]
-  id = "a10.2_10_7.d22165"
-  target_area = "2_10_7" # 관리 구역 / The Control Blocks
-  text = "{@waypoint}Waypoint ➞ {area}"
-  refs = { area = "area:2_10_town" }
+    [[section.page.step]]
+    id = "a10.2_10_1.8b513d"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:2_10_2" }
 
-  [[section.step]]
-  id = "a10.2_10_town.146960"
-  target_area = "2_10_town" # 오리아스 부두 / Oriath Docks
-  text = "Hand in {@quest}{quest}"
-  refs = { quest = "quest:a10q1" }
-  quest = "a10q1"
+  [[section.page]]
+  area = "2_10_2" # 파괴된 광장 / The Ravaged Square
 
-  [[section.step]]
-  id = "a10.2_10_town.de54da"
-  target_area = "2_10_town" # 오리아스 부두 / Oriath Docks
-  text = "Take {@portal}Portal ➞ {area}"
-  refs = { area = "area:2_10_2" }
+    [[section.page.step]]
+    id = "a10.2_10_2.824ec9"
+    text = "Place {@portal}Portal in the plaza"
 
-  [[section.step]]
-  id = "a10.2_10_2.3781a0"
-  target_area = "2_10_2" # 파괴된 광장 / The Ravaged Square
-  text = "Get {@waypoint}Waypoint"
-  sub = ["Go ↗"]
+    [[section.page.step]]
+    id = "a10.2_10_2.223695"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:2_10_7" }
+    sub = ["Go ↓"]
 
-  [[section.step]]
-  id = "a10.2_10_2.5e48b9"
-  target_area = "2_10_2" # 파괴된 광장 / The Ravaged Square
-  when = { league_start = true }
-  text = "{@area_move}➞ {area}"
-  refs = { area = "area:2_10_9" }
+  [[section.page]]
+  area = "2_10_7" # 관리 구역 / The Control Blocks
 
-  [[section.step]]
-  id = "a10.2_10_9.99c091"
-  target_area = "2_10_9" # 납골당 / The Ossuary
-  when = { league_start = true }
-  text = "Get {@crafting}Crafting: Chaos Damage - Rank 2"
+    [[section.page.step]]
+    id = "a10.2_10_7.d22165"
+    text = "{@waypoint}Waypoint ➞ {area}"
+    refs = { area = "area:2_10_town" }
 
-  [[section.step]]
-  id = "a10.2_10_9.aab95c"
-  target_area = "2_10_9" # 납골당 / The Ossuary
-  when = { league_start = true }
-  text = "Complete {@trial}Trial of Ascendancy"
-  sub = ["Interact with the switch just before the zig-zagging walls, go to the opposite side to access Hidden Gem: Facetor's Lens"]
+  [[section.page]]
+  area = "2_10_town" # 오리아스 부두 / Oriath Docks
 
-  [[section.step]]
-  id = "a10.2_10_9.38b6c7"
-  target_area = "2_10_9" # 납골당 / The Ossuary
-  when = { league_start = true }
-  text = "{@logout}Logout ➞ {area}"
-  refs = { area = "area:2_10_town" }
+    [[section.page.step]]
+    id = "a10.2_10_town.146960"
+    text = "Hand in {@quest}{quest}"
+    refs = { quest = "quest:a10q1" }
+    quest = "a10q1"
 
-  [[section.step]]
-  id = "a10.2_10_town.0c82ad"
-  target_area = "2_10_town" # 오리아스 부두 / Oriath Docks
-  text = "{@waypoint}Waypoint ➞ {area}"
-  refs = { area = "area:2_10_7" }
+    [[section.page.step]]
+    id = "a10.2_10_town.de54da"
+    text = "Take {@portal}Portal ➞ {area}"
+    refs = { area = "area:2_10_2" }
 
-  [[section.step]]
-  id = "a10.2_10_7.dec46c"
-  target_area = "2_10_7" # 관리 구역 / The Control Blocks
-  text = "Find and kill {@kill}{monster}"
-  refs = { monster = "monster:Metadata/Monsters/Vilenta/Vilenta" }
+  [[section.page]]
+  area = "2_10_2" # 파괴된 광장 / The Ravaged Square
 
-  [[section.step]]
-  id = "a10.2_10_7.2cc274"
-  target_area = "2_10_7" # 관리 구역 / The Control Blocks
-  text = "{@logout}Logout ➞ {area}"
-  refs = { area = "area:2_10_town" }
+    [[section.page.step]]
+    id = "a10.2_10_2.3781a0"
+    text = "Get {@waypoint}Waypoint"
+    sub = ["Go ↗"]
 
-  [[section.step]]
-  id = "a10.2_10_town.0a933f"
-  target_area = "2_10_town" # 오리아스 부두 / Oriath Docks
-  text = "Hand in {@quest}{quest}"
-  refs = { quest = "quest:a10q6" }
-  quest = "a10q6"
+    [[section.page.step]]
+    id = "a10.2_10_2.5e48b9"
+    when = { league_start = true }
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:2_10_9" }
 
-  [[section.step]]
-  id = "a10.2_10_town.f792c9"
-  target_area = "2_10_town" # 오리아스 부두 / Oriath Docks
-  text = "{@waypoint}Waypoint ➞ {area}"
-  refs = { area = "area:Labyrinth_Airlock" }
+  [[section.page]]
+  area = "2_10_9" # 납골당 / The Ossuary
 
-  [[section.step]]
-  id = "a10.Labyrinth_Airlock.89be25"
-  target_area = "Labyrinth_Airlock" # 지망자의 광장 / Aspirants' Plaza
-  text = "{@trial}Ascend (merciless)"
+    [[section.page.step]]
+    id = "a10.2_10_9.99c091"
+    when = { league_start = true }
+    text = "Get {@crafting}Crafting: Chaos Damage - Rank 2"
 
-  [[section.step]]
-  id = "a10.2_10_town.f53f8a"
-  target_area = "2_10_town" # 오리아스 부두 / Oriath Docks
-  text = "Get {@crafting}Crafting: Double Resistances - Rank 3"
+    [[section.page.step]]
+    id = "a10.2_10_9.aab95c"
+    when = { league_start = true }
+    text = "Complete {@trial}Trial of Ascendancy"
+    sub = ["Interact with the switch just before the zig-zagging walls, go to the opposite side to access Hidden Gem: Facetor's Lens"]
 
-  [[section.step]]
-  id = "a10.2_10_town.5fe478"
-  target_area = "2_10_town" # 오리아스 부두 / Oriath Docks
-  text = "{@waypoint}Waypoint ➞ {area}"
-  refs = { area = "area:2_10_2" }
+    [[section.page.step]]
+    id = "a10.2_10_9.38b6c7"
+    when = { league_start = true }
+    text = "{@logout}Logout ➞ {area}"
+    refs = { area = "area:2_10_town" }
 
-  [[section.step]]
-  id = "a10.2_10_2.010eb4"
-  target_area = "2_10_2" # 파괴된 광장 / The Ravaged Square
-  text = "{@area_move}➞ {area}"
-  refs = { area = "area:2_10_3" }
-  sub = ["Go ↘"]
+  [[section.page]]
+  area = "2_10_town" # 오리아스 부두 / Oriath Docks
 
-  [[section.step]]
-  id = "a10.2_10_3.c5c460"
-  target_area = "2_10_3" # 타오르는 법정 / The Torched Courts
-  text = "{@area_move}➞ {area}"
-  refs = { area = "area:2_10_4" }
-  sub = ["Loop around clockwise"]
+    [[section.page.step]]
+    id = "a10.2_10_town.0c82ad"
+    text = "{@waypoint}Waypoint ➞ {area}"
+    refs = { area = "area:2_10_7" }
 
-  [[section.step]]
-  id = "a10.2_10_4.6a468e"
-  target_area = "2_10_4" # 무너진 방 / The Desecrated Chambers
-  text = "Get {@crafting}Crafting: Accuracy - Rank 2"
+  [[section.page]]
+  area = "2_10_7" # 관리 구역 / The Control Blocks
 
-  [[section.step]]
-  id = "a10.2_10_4.8e0b15"
-  target_area = "2_10_4" # 무너진 방 / The Desecrated Chambers
-  text = "➞ Sanctum of Innocence, kill {@kill}{monster}, take {@quest_item}The Staff of Purity"
-  refs = { monster = "monster:Metadata/Monsters/AvariusCasticus/AvariusCasticusWickerman" }
-  sub = ["Go ↖ counter-clockwise spiral"]
+    [[section.page.step]]
+    id = "a10.2_10_7.dec46c"
+    text = "Find and kill {@kill}{monster}"
+    refs = { monster = "monster:Metadata/Monsters/Vilenta/Vilenta" }
 
-  [[section.step]]
-  id = "a10.2_10_4.2cc274"
-  target_area = "2_10_4" # 무너진 방 / The Desecrated Chambers
-  text = "{@logout}Logout ➞ {area}"
-  refs = { area = "area:2_10_town" }
+    [[section.page.step]]
+    id = "a10.2_10_7.2cc274"
+    text = "{@logout}Logout ➞ {area}"
+    refs = { area = "area:2_10_town" }
 
-  [[section.step]]
-  id = "a10.2_10_town.59c6fc"
-  target_area = "2_10_town" # 오리아스 부두 / Oriath Docks
-  text = "Talk to Bannon"
+  [[section.page]]
+  area = "2_10_town" # 오리아스 부두 / Oriath Docks
 
-  [[section.step]]
-  id = "a10.2_10_town.13c1b0"
-  target_area = "2_10_town" # 오리아스 부두 / Oriath Docks
-  text = "Hand in {@quest}{quest}"
-  refs = { quest = "quest:a10q2" }
-  quest = "a10q2"
+    [[section.page.step]]
+    id = "a10.2_10_town.0a933f"
+    text = "Hand in {@quest}{quest}"
+    refs = { quest = "quest:a10q6" }
+    quest = "a10q6"
 
-  [[section.step]]
-  id = "a10.2_10_town.5fe478.2"
-  target_area = "2_10_town" # 오리아스 부두 / Oriath Docks
-  text = "{@waypoint}Waypoint ➞ {area}"
-  refs = { area = "area:2_10_2" }
+    [[section.page.step]]
+    id = "a10.2_10_town.f792c9"
+    text = "{@waypoint}Waypoint ➞ {area}"
+    refs = { area = "area:Labyrinth_Airlock" }
 
-  [[section.step]]
-  id = "a10.2_10_2.124af9"
-  target_area = "2_10_2" # 파괴된 광장 / The Ravaged Square
-  text = "Talk to Innocence"
-  sub = ["Go ↗"]
+  [[section.page]]
+  area = "Labyrinth_Airlock" # 지망자의 광장 / Aspirants' Plaza
 
-  [[section.step]]
-  id = "a10.2_10_2.d07c76"
-  target_area = "2_10_2" # 파괴된 광장 / The Ravaged Square
-  text = "{@area_move}➞ {area}"
-  refs = { area = "area:2_10_5" }
+    [[section.page.step]]
+    id = "a10.Labyrinth_Airlock.89be25"
+    text = "{@trial}Ascend (merciless)"
 
-  [[section.step]]
-  id = "a10.2_10_5.1bc603"
-  target_area = "2_10_5" # 운하 / The Canals
-  text = "{@area_move}➞ {area}"
-  refs = { area = "area:2_10_6" }
+  [[section.page]]
+  area = "2_10_town" # 오리아스 부두 / Oriath Docks
 
-  [[section.step]]
-  id = "a10.2_10_6.038d1c"
-  target_area = "2_10_6" # 먹이통 / The Feeding Trough
-  text = "Get {@crafting}Crafting: Life and Mana - Rank 3"
+    [[section.page.step]]
+    id = "a10.2_10_town.f53f8a"
+    text = "Get {@crafting}Crafting: Double Resistances - Rank 3"
 
-  [[section.step]]
-  id = "a10.2_10_6.266798"
-  target_area = "2_10_6" # 먹이통 / The Feeding Trough
-  text = "Talk to Sin"
+    [[section.page.step]]
+    id = "a10.2_10_town.5fe478"
+    text = "{@waypoint}Waypoint ➞ {area}"
+    refs = { area = "area:2_10_2" }
 
-  [[section.step]]
-  id = "a10.2_10_6.bbdec4"
-  target_area = "2_10_6" # 먹이통 / The Feeding Trough
-  text = "➞ Altar of Hunger, kill {@kill}{monster}"
-  refs = { monster = "monster:Metadata/Monsters/KitavaBoss/KitavaFinal" }
+  [[section.page]]
+  area = "2_10_2" # 파괴된 광장 / The Ravaged Square
 
-  [[section.step]]
-  id = "a10.2_10_6.77f589"
-  target_area = "2_10_6" # 먹이통 / The Feeding Trough
-  text = "Talk to Sin ➞ {area}"
-  refs = { area = "area:2_10_town" }
+    [[section.page.step]]
+    id = "a10.2_10_2.010eb4"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:2_10_3" }
+    sub = ["Go ↘"]
 
-  [[section.step]]
-  id = "a10.2_10_town.f8caf7"
-  target_area = "2_10_town" # 오리아스 부두 / Oriath Docks
-  text = "Talk to Lilly Roth, Set Sail from Oriath"
+  [[section.page]]
+  area = "2_10_3" # 타오르는 법정 / The Torched Courts
 
-  [[section.step]]
-  id = "a10.2_10_town.9ae7ff"
-  target_area = "2_10_town" # 오리아스 부두 / Oriath Docks
-  text = "{@area_move}➞ {area}"
-  refs = { area = "area:2_11_endgame_town" }
+    [[section.page.step]]
+    id = "a10.2_10_3.c5c460"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:2_10_4" }
+    sub = ["Loop around clockwise"]
 
-  [[section.step]]
-  id = "a10.2_11_endgame_town.0603af"
-  target_area = "2_11_endgame_town" # 카루이의 바닷가 / Karui Shores
-  text = "Get {@crafting}Crafting: Movement Speed and Flask Enchantments - Rank 3"
+  [[section.page]]
+  area = "2_10_4" # 무너진 방 / The Desecrated Chambers
 
-  [[section.step]]
-  id = "a10.2_11_endgame_town.f5452c"
-  target_area = "2_11_endgame_town" # 카루이의 바닷가 / Karui Shores
-  when = { bandit = ["none"] }
-  text = "Hand in {@quest}{quest}"
-  refs = { quest = "quest:a10q3" }
-  sub = ["Type /passives in chat to confirm that you have all 24 passives from quests"]
-  quest = "a10q3"
+    [[section.page.step]]
+    id = "a10.2_10_4.6a468e"
+    text = "Get {@crafting}Crafting: Accuracy - Rank 2"
 
-  [[section.step]]
-  id = "a10.2_11_endgame_town.49ba85"
-  target_area = "2_11_endgame_town" # 카루이의 바닷가 / Karui Shores
-  when = { bandit = ["alira", "kraityn", "oak"] }
-  text = "Hand in {@quest}{quest}"
-  refs = { quest = "quest:a10q3" }
-  sub = ["Type /passives in chat to confirm that you have all 23 passives from quests"]
-  quest = "a10q3"
+    [[section.page.step]]
+    id = "a10.2_10_4.8e0b15"
+    text = "➞ Sanctum of Innocence, kill {@kill}{monster}, take {@quest_item}The Staff of Purity"
+    refs = { monster = "monster:Metadata/Monsters/AvariusCasticus/AvariusCasticusWickerman" }
+    sub = ["Go ↖ counter-clockwise spiral"]
+
+    [[section.page.step]]
+    id = "a10.2_10_4.2cc274"
+    text = "{@logout}Logout ➞ {area}"
+    refs = { area = "area:2_10_town" }
+
+  [[section.page]]
+  area = "2_10_town" # 오리아스 부두 / Oriath Docks
+
+    [[section.page.step]]
+    id = "a10.2_10_town.59c6fc"
+    text = "Talk to Bannon"
+
+    [[section.page.step]]
+    id = "a10.2_10_town.13c1b0"
+    text = "Hand in {@quest}{quest}"
+    refs = { quest = "quest:a10q2" }
+    quest = "a10q2"
+
+    [[section.page.step]]
+    id = "a10.2_10_town.5fe478.2"
+    text = "{@waypoint}Waypoint ➞ {area}"
+    refs = { area = "area:2_10_2" }
+
+  [[section.page]]
+  area = "2_10_2" # 파괴된 광장 / The Ravaged Square
+
+    [[section.page.step]]
+    id = "a10.2_10_2.124af9"
+    text = "Talk to Innocence"
+    sub = ["Go ↗"]
+
+    [[section.page.step]]
+    id = "a10.2_10_2.d07c76"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:2_10_5" }
+
+  [[section.page]]
+  area = "2_10_5" # 운하 / The Canals
+
+    [[section.page.step]]
+    id = "a10.2_10_5.1bc603"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:2_10_6" }
+
+  [[section.page]]
+  area = "2_10_6" # 먹이통 / The Feeding Trough
+
+    [[section.page.step]]
+    id = "a10.2_10_6.038d1c"
+    text = "Get {@crafting}Crafting: Life and Mana - Rank 3"
+
+    [[section.page.step]]
+    id = "a10.2_10_6.266798"
+    text = "Talk to Sin"
+
+    [[section.page.step]]
+    id = "a10.2_10_6.bbdec4"
+    text = "➞ Altar of Hunger, kill {@kill}{monster}"
+    refs = { monster = "monster:Metadata/Monsters/KitavaBoss/KitavaFinal" }
+
+    [[section.page.step]]
+    id = "a10.2_10_6.77f589"
+    text = "Talk to Sin ➞ {area}"
+    refs = { area = "area:2_10_town" }
+
+  [[section.page]]
+  area = "2_10_town" # 오리아스 부두 / Oriath Docks
+
+    [[section.page.step]]
+    id = "a10.2_10_town.f8caf7"
+    text = "Talk to Lilly Roth, Set Sail from Oriath"
+
+    [[section.page.step]]
+    id = "a10.2_10_town.9ae7ff"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:2_11_endgame_town" }
+
+  [[section.page]]
+  area = "2_11_endgame_town" # 카루이의 바닷가 / Karui Shores
+
+    [[section.page.step]]
+    id = "a10.2_11_endgame_town.0603af"
+    text = "Get {@crafting}Crafting: Movement Speed and Flask Enchantments - Rank 3"
+
+    [[section.page.step]]
+    id = "a10.2_11_endgame_town.f5452c"
+    when = { bandit = ["none"] }
+    text = "Hand in {@quest}{quest}"
+    refs = { quest = "quest:a10q3" }
+    sub = ["Type /passives in chat to confirm that you have all 24 passives from quests"]
+    quest = "a10q3"
+
+    [[section.page.step]]
+    id = "a10.2_11_endgame_town.49ba85"
+    when = { bandit = ["alira", "kraityn", "oak"] }
+    text = "Hand in {@quest}{quest}"
+    refs = { quest = "quest:a10q3" }
+    sub = ["Type /passives in chat to confirm that you have all 23 passives from quests"]
+    quest = "a10q3"
