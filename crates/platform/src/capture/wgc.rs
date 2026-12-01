@@ -344,7 +344,14 @@ impl WgcCapturer {
                         texture.GetDesc(&mut desc);
                     }
                     if desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM {
-                        return Err(CaptureError::Unsupported("hdr output format"));
+                        // BGRA8을 요청해도 HDR 출력에서는 다른 형식이 올 수 있다(Microsoft Screen capture 문서).
+                        log::warn!(
+                            "WGC 프레임 형식이 BGRA8이 아닙니다: DXGI_FORMAT {}",
+                            desc.Format.0
+                        );
+                        return Err(CaptureError::Unsupported(
+                            "HDR 출력 형식이라 화면을 읽을 수 없습니다. Windows HDR을 끄고 다시 보정하세요",
+                        ));
                     }
                     if session.previous.is_none() {
                         desc.Usage = D3D11_USAGE_DEFAULT;
