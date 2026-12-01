@@ -1,11 +1,20 @@
-//! 프로그램 로그는 1 MiB마다 `.1` 하나로 회전한다.
+//! 프로그램 로그는 1 MiB마다 `.1` 하나로 회전한다. 패닉도 같은 로그에 백트레이스와 함께 남긴다.
 //! 호출자는 캐릭터명, 게임 로그 원문, `LogEvent`의 Debug 출력을 기록하면 안 된다.
 use crate::dirs::AppDirs;
 use env_logger::{Env, Target};
 use std::{
+    backtrace::Backtrace,
     fs::{self, File, OpenOptions},
     io::{self, Write},
+    panic,
     path::PathBuf,
+    thread,
+};
+
+/// 배포 빌드는 `EXILE_BUILD_COMMIT`에 커밋을 넣어 로그로 빌드를 대조한다.
+pub const BUILD_COMMIT: &str = match option_env!("EXILE_BUILD_COMMIT") {
+    Some(commit) => commit,
+    None => "local",
 };
 
 pub struct RotatingWriter {
@@ -83,5 +92,17 @@ pub fn init(dirs: &AppDirs) -> anyhow::Result<()> {
     env_logger::Builder::from_env(Env::default().default_filter_or("info"))
         .target(Target::Pipe(Box::new(writer)))
         .try_init()?;
+    // GUI 서브시스템이라 stderr가 보이지 않고, Win32 콜백 안의 패닉은 abort로 끝날 수 있다.
+    // 로그 쓰기 경로에는 도달 가능한 패닉이 없어 훅에서 로거를 다시 잠가도 된다.
+    let default_hook = panic::take_hook();
+    panic::set_hook(Box::new(move |info| {
+        log::error!(
+            "패닉 (빌드 {} {BUILD_COMMIT}, 스레드 {}): {info}\n{}",
+            env!("CARGO_PKG_VERSION"),
+            thread::current().name().unwrap_or("<이름 없음>"),
+            Backtrace::force_capture()
+        );
+        default_hook(info);
+    }));
     Ok(())
 }

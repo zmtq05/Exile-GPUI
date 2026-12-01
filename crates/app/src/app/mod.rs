@@ -33,7 +33,7 @@ use exile_core::{
     geometry::{PhysicalPoint, PhysicalRect},
     guide::{
         Guide,
-        sources::{SourceDirs, load_guide},
+        sources::{SourceDirs, file_hash, load_guide},
     },
     guide_fade::GuideFade,
     http_identity,
@@ -657,6 +657,11 @@ pub fn run() -> Result<()> {
     let dirs = AppDirs::new(home, game);
     dirs.ensure()?;
     logging::init(&dirs)?;
+    log::info!(
+        "Exile-GPUI {} (빌드 {}) 시작",
+        env!("CARGO_PKG_VERSION"),
+        logging::BUILD_COMMIT
+    );
     log::info!("게임 감지: {} ({game_source})", game.label());
     if let Some(error) = dpi_error {
         log::warn!("DPI 설정 실패: {error}");
@@ -672,6 +677,14 @@ pub fn run() -> Result<()> {
         (!settings.paths.datapack_dir.is_empty()).then(|| Path::new(&settings.paths.datapack_dir));
     let (_, pack) = load_startup_pack(&default_dir, override_dir, game);
     let pack = Arc::new(pack?);
+    let meta_hash = file_hash(&pack.dir.join("meta.json"));
+    log::info!(
+        "데이터 팩: {} (패치 {}, 형식 {}, meta {})",
+        pack.dir.display(),
+        pack.meta.patch,
+        pack.meta.format_version,
+        meta_hash.as_deref().map_or("읽기 실패", |hash| &hash[..8])
+    );
     let pack_dir = pack.dir.clone();
     let guide_dir =
         (!settings.paths.guide_dir.is_empty()).then(|| Path::new(&settings.paths.guide_dir));

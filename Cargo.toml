@@ -44,3 +44,5 @@ url = "2.5"
 [profile.release]
 lto = "thin"
 panic = "unwind"
+# 배포 PDB에 줄 정보를 남겨 패닉 백트레이스와 크래시 분석에 쓴다. 줄 정보는 실행 파일이 아니라 PDB에 들어간다.
+debug = "line-tables-only"

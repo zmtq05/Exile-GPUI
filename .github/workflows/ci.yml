@@ -23,6 +23,21 @@ jobs:
       - run: cargo test -p exile-platform
       - run: cargo test -p exile-app
       - run: cargo build -p exile-app --release
+        env:
+          EXILE_BUILD_COMMIT: ${{ github.sha }}
+      # 크래시 기록의 백트레이스를 해석하려면 같은 빌드의 PDB가 필요하다.
+      # upload-artifact는 일부 파일만 없어도 성공하므로 두 파일을 먼저 확인한다.
+      - run: |
+          foreach ($file in 'target/release/exile-gpui.exe', 'target/release/exile_gpui.pdb') {
+            if (-not (Test-Path $file)) { throw "$file 없음" }
+          }
+        shell: pwsh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: exile-gpui-${{ github.sha }}
+          path: |
+            target/release/exile-gpui.exe
+            target/release/exile_gpui.pdb
 
   ubuntu:
     runs-on: ubuntu-latest
