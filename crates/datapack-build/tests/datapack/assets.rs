@@ -106,6 +106,7 @@ impl Build {
         let guide = self.0.join("guide");
         fs::create_dir_all(&guide).unwrap();
         fs::write(guide.join("act-1.toml"), "[meta]\nformat_version=3\nact=1\ndatapack_min='3.29'\n[[section]]\nid='test'\n[[section.page]]\narea='1_1_town'\n[[section.page.step]]\nid='a1-001'\ntext='마을'\n").unwrap();
+        fs::write(guide.join("NOTICE-Exile-UI.txt"), "fixture MIT notice").unwrap();
         let license = Path::new("tools/extract/vendor/exile-leveling/LICENSE");
         let dest = self.0.join(license);
         fs::create_dir_all(dest.parent().unwrap()).unwrap();

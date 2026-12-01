@@ -7,14 +7,6 @@ datapack_min = "3.29"
 id = "a10"
 
   [[section.page]]
-  area = "2_9_town" # 하이게이트 / Highgate
-
-    [[section.page.step]]
-    id = "a10.2_9_town.d22165"
-    text = "{@waypoint}➞ {area}"
-    refs = { area = "area:2_10_town" }
-
-  [[section.page]]
   area = "2_10_town" # 오리아스 부두 / Oriath Docks
 
     [[section.page.step]]
@@ -27,12 +19,12 @@ id = "a10"
 
     [[section.page.step]]
     id = "a10.2_10_1.ea5d1e"
-    text = "➞ 대성당 꼭대기, {@kill}역병날개"
-    sub = ["↑"]
+    text = "↑ {@kill}{monster}"
+    refs = { monster = "monster:Metadata/Monster/KitavaDemon/KitavaDemonPlaguewing" }
 
     [[section.page.step]]
     id = "a10.2_10_1.8b513d"
-    text = "{@area_move}➞ {area}"
+    text = "↘ {@area_move}➞ {area}"
     refs = { area = "area:2_10_2" }
 
   [[section.page]]
@@ -40,31 +32,56 @@ id = "a10"
 
     [[section.page.step]]
     id = "a10.2_10_2.824ec9"
-    text = "광장의 {@hint:분수}에서 {@portal}"
+    text = "↘ {@hint:분수}에서 {@portal}열기"
     hint = "fountain"
 
     [[section.page.step]]
-    id = "a10.2_10_2.223695"
-    text = "{@area_move}➞ {area}"
-    refs = { area = "area:2_10_7" }
-    sub = ["↓"]
-
-  [[section.page]]
-  area = "2_10_7" # 관리 구역 / The Control Blocks
+    id = "a10.2_10_2.3781a0"
+    text = "→, 이어 ↗ {@waypoint}활성화"
 
     [[section.page.step]]
-    id = "a10.2_10_7.d22165"
-    text = "{@waypoint}➞ {area}"
+    id = "a10.2_10_2.010eb4"
+    text = "↘ {@area_move}➞ {area}"
+    refs = { area = "area:2_10_3" }
+
+  [[section.page]]
+  area = "2_10_3" # 타오르는 법정 / The Torched Courts
+
+    [[section.page.step]]
+    id = "a10.2_10_3.c5c460"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:2_10_4" }
+    sub = ["출구는 {@hint:입구와 이웃한 모서리}"]
+    hint = "adjacent_corners2"
+
+  [[section.page]]
+  area = "2_10_4" # 무너진 방 / The Desecrated Chambers
+
+    [[section.page.step]]
+    id = "a10.2_10_4.8e0b15"
+    when = { league_start = false }
+    text = "↑ 가장자리를 따라 {@kill}{monster}"
+    refs = { monster = "monster:Metadata/Monsters/AvariusCasticus/AvariusCasticusWickerman" }
+
+    [[section.page.step]]
+    id = "a10.2_10_4.cbe1a6"
+    when = { league_start = true }
+    text = "↑ 가장자리를 따라 {@kill}{monster}"
+    refs = { monster = "monster:Metadata/Monsters/AvariusCasticus/AvariusCasticusWickerman" }
+    sub = ["{@crafting}제작대: ↓ 가장자리를 따라 이어지는 복도"]
+
+    [[section.page.step]]
+    id = "a10.2_10_4.2cc274"
+    text = "↘ {@waypoint}➞ {area} {@town}"
     refs = { area = "area:2_10_town" }
 
   [[section.page]]
   area = "2_10_town" # 오리아스 부두 / Oriath Docks
 
     [[section.page.step]]
-    id = "a10.2_10_town.146960"
-    text = "{@quest}{quest}"
-    refs = { quest = "quest:a10q1" }
-    quest = "a10q1"
+    id = "a10.2_10_town.59c6fc"
+    text = "{@quest}{npc} 대화"
+    refs = { npc = "npc:Metadata/NPC/Act10/BannonTown" }
 
     [[section.page.step]]
     id = "a10.2_10_town.de54da"
@@ -75,9 +92,57 @@ id = "a10"
   area = "2_10_2" # 파괴된 광장 / The Ravaged Square
 
     [[section.page.step]]
-    id = "a10.2_10_2.3781a0"
-    text = "{@waypoint}활성화"
-    sub = ["↗"]
+    id = "a10.2_10_2.223695"
+    text = "↙ {@area_move}➞ {area}"
+    refs = { area = "area:2_10_7" }
+
+  [[section.page]]
+  area = "2_10_7" # 관리 구역 / The Control Blocks
+
+    [[section.page.step]]
+    id = "a10.2_10_7.dec46c"
+    text = "멀리 ← {@kill}{monster}"
+    refs = { monster = "monster:Metadata/Monsters/Vilenta/Vilenta" }
+
+    [[section.page.step]]
+    id = "a10.2_10_7.2cc274"
+    text = "{@portal}➞ {area}"
+    refs = { area = "area:2_10_town" }
+
+  [[section.page]]
+  area = "2_10_town" # 오리아스 부두 / Oriath Docks
+
+    [[section.page.step]]
+    id = "a10.2_10_town.146960"
+    text = "{@quest}{npc}: {quest} · 플라스크"
+    refs = { npc = "npc:Metadata/NPC/Act10/Lani", quest = "quest:a10q1" }
+    quest = "a10q1"
+
+    [[section.page.step]]
+    id = "a10.2_10_town.13c1b0"
+    text = "{@quest}{npc}: {quest} · 방어구"
+    refs = { npc = "npc:Metadata/NPC/Act10/Lani", quest = "quest:a10q2" }
+    quest = "a10q2"
+
+    [[section.page.step]]
+    id = "a10.2_10_town.0a933f"
+    text = "{@quest}{npc}: {quest} · 기술의 서"
+    refs = { npc = "npc:Metadata/NPC/Act10/Lani", quest = "quest:a10q6" }
+    quest = "a10q6"
+
+    [[section.page.step]]
+    id = "a10.Labyrinth_Airlock.89be25"
+    when = { league_start = false }
+    text = "{area}에서 {@trial}무자비한 미궁 완료"
+    refs = { area = "area:Labyrinth_Airlock" }
+
+    [[section.page.step]]
+    id = "a10.2_10_town.5fe478"
+    text = "{@waypoint}➞ {area}"
+    refs = { area = "area:2_10_2" }
+
+  [[section.page]]
+  area = "2_10_2" # 파괴된 광장 / The Ravaged Square
 
     [[section.page.step]]
     id = "a10.2_10_2.5e48b9"
@@ -89,11 +154,6 @@ id = "a10"
   area = "2_10_9" # 납골당 / The Ossuary
 
     [[section.page.step]]
-    id = "a10.2_10_9.99c091"
-    when = { league_start = true }
-    text = "{@crafting}카오스 피해 2"
-
-    [[section.page.step]]
     id = "a10.2_10_9.1c2088"
     when = { league_start = true, optionals = true }
     text = "숨겨진 젬: 무아지경의 렌즈 (젬 경험치 1,000만)"
@@ -102,7 +162,8 @@ id = "a10"
     [[section.page.step]]
     id = "a10.2_10_9.aab95c"
     when = { league_start = true }
-    text = "{@trial}전직 시험"
+    text = "가장자리를 따라 {@trial}전직 시험 완료"
+    sub = ["{@crafting}제작대와 {@trial}시험은 {@quest_item:매혹의 영액} 근처 (패시브 반환 포인트 2개)"]
 
     [[section.page.step]]
     id = "a10.2_10_9.38b6c7"
@@ -114,108 +175,20 @@ id = "a10"
   area = "2_10_town" # 오리아스 부두 / Oriath Docks
 
     [[section.page.step]]
-    id = "a10.2_10_town.0c82ad"
-    text = "{@waypoint}➞ {area}"
-    refs = { area = "area:2_10_7" }
-
-  [[section.page]]
-  area = "2_10_7" # 관리 구역 / The Control Blocks
+    id = "a10.2_10_town.f94296"
+    when = { league_start = true }
+    text = "{@quest_item:매혹의 영액}이 있으면 {@quest}{npc}: 패시브 반환 포인트"
+    refs = { npc = "npc:Metadata/NPC/Act10/Weylam" }
 
     [[section.page.step]]
-    id = "a10.2_10_7.dec46c"
-    text = "{@kill}{monster}"
-    refs = { monster = "monster:Metadata/Monsters/Vilenta/Vilenta" }
-
-    [[section.page.step]]
-    id = "a10.2_10_7.2cc274"
-    text = "{@logout}➞ {area}"
-    refs = { area = "area:2_10_town" }
-
-  [[section.page]]
-  area = "2_10_town" # 오리아스 부두 / Oriath Docks
-
-    [[section.page.step]]
-    id = "a10.2_10_town.0a933f"
-    text = "{@quest}{quest}"
-    refs = { quest = "quest:a10q6" }
-    quest = "a10q6"
-
-    [[section.page.step]]
-    id = "a10.2_10_town.f792c9"
-    text = "{@waypoint}➞ {area}"
+    id = "a10.2_10_town.59d725"
+    when = { league_start = true }
+    text = "{area}에서 {@trial}무자비한 미궁 완료"
     refs = { area = "area:Labyrinth_Airlock" }
-
-  [[section.page]]
-  area = "Labyrinth_Airlock" # 지망자의 광장 / Aspirants' Plaza
-
-    [[section.page.step]]
-    id = "a10.Labyrinth_Airlock.89be25"
-    text = "{@trial}3차 전직"
-
-  [[section.page]]
-  area = "2_10_town" # 오리아스 부두 / Oriath Docks
-
-    [[section.page.step]]
-    id = "a10.2_10_town.f53f8a"
-    text = "{@crafting}이중 저항 3"
-
-    [[section.page.step]]
-    id = "a10.2_10_town.5fe478"
-    text = "{@waypoint}➞ {area}"
-    refs = { area = "area:2_10_2" }
-
-  [[section.page]]
-  area = "2_10_2" # 파괴된 광장 / The Ravaged Square
-
-    [[section.page.step]]
-    id = "a10.2_10_2.010eb4"
-    text = "{@area_move}➞ {area}"
-    refs = { area = "area:2_10_3" }
-    sub = ["↘"]
-
-  [[section.page]]
-  area = "2_10_3" # 타오르는 법정 / The Torched Courts
-
-    [[section.page.step]]
-    id = "a10.2_10_3.c5c460"
-    text = "{@area_move}➞ {area}"
-    refs = { area = "area:2_10_4" }
-    sub = ["시계방향 · 출구는 {@hint:입구와 이웃한 모서리}"]
-    hint = "adjacent_corners2"
-
-  [[section.page]]
-  area = "2_10_4" # 무너진 방 / The Desecrated Chambers
-
-    [[section.page.step]]
-    id = "a10.2_10_4.6a468e"
-    text = "{@crafting}정확도 2"
-
-    [[section.page.step]]
-    id = "a10.2_10_4.8e0b15"
-    text = "➞ 순결의 지성소, {@kill}{monster}, {@quest_item:정화의 지팡이}"
-    refs = { monster = "monster:Metadata/Monsters/AvariusCasticus/AvariusCasticusWickerman" }
-    sub = ["↖ 반시계 나선"]
-
-    [[section.page.step]]
-    id = "a10.2_10_4.2cc274"
-    text = "{@logout}➞ {area}"
-    refs = { area = "area:2_10_town" }
-
-  [[section.page]]
-  area = "2_10_town" # 오리아스 부두 / Oriath Docks
-
-    [[section.page.step]]
-    id = "a10.2_10_town.59c6fc"
-    text = "배넌 대화"
-
-    [[section.page.step]]
-    id = "a10.2_10_town.13c1b0"
-    text = "{@quest}{quest}"
-    refs = { quest = "quest:a10q2" }
-    quest = "a10q2"
 
     [[section.page.step]]
     id = "a10.2_10_town.5fe478.2"
+    when = { league_start = true }
     text = "{@waypoint}➞ {area}"
     refs = { area = "area:2_10_2" }
 
@@ -224,8 +197,8 @@ id = "a10"
 
     [[section.page.step]]
     id = "a10.2_10_2.124af9"
-    text = "이노센스 대화"
-    sub = ["↗"]
+    text = "{@quest}{npc} 대화"
+    refs = { npc = "npc:Metadata/NPC/Act10/InnocenceSquare" }
 
     [[section.page.step]]
     id = "a10.2_10_2.d07c76"
@@ -236,6 +209,10 @@ id = "a10"
   area = "2_10_5" # 운하 / The Canals
 
     [[section.page.step]]
+    id = "a10.2_10_5.0ad145"
+    text = "↖ 길을 따라 이동"
+
+    [[section.page.step]]
     id = "a10.2_10_5.1bc603"
     text = "{@area_move}➞ {area}"
     refs = { area = "area:2_10_6" }
@@ -244,54 +221,50 @@ id = "a10"
   area = "2_10_6" # 먹이통 / The Feeding Trough
 
     [[section.page.step]]
-    id = "a10.2_10_6.038d1c"
-    text = "{@crafting}생명·마나 3"
-
-    [[section.page.step]]
-    id = "a10.2_10_6.266798"
-    text = "씬 대화"
-
-    [[section.page.step]]
     id = "a10.2_10_6.bbdec4"
-    text = "➞ 허기의 제단, {@kill}{monster}"
-    refs = { monster = "monster:Metadata/Monsters/KitavaBoss/KitavaFinal" }
+    text = "↖ {@quest}{npc} 대화 · {@kill}{monster}"
+    refs = { npc = "npc:Metadata/NPC/Act10/SinTrough", monster = "monster:Metadata/Monsters/KitavaBoss/KitavaFinal" }
 
     [[section.page.step]]
     id = "a10.2_10_6.77f589"
-    text = "씬 ➞ {area}"
-    refs = { area = "area:2_10_town" }
+    text = "{@quest}{npc} 대화 · {@area_move}➞ {area}"
+    refs = { npc = "npc:Metadata/NPC/Act10/SinTrough", area = "area:2_10_town" }
 
   [[section.page]]
   area = "2_10_town" # 오리아스 부두 / Oriath Docks
 
     [[section.page.step]]
-    id = "a10.2_10_town.f8caf7"
-    text = "릴리 출항"
+    id = "a10.2_11_endgame_town.f5452c"
+    when = { bandit = ["none"] }
+    text = "{@quest}{npc}: {quest} · 기술의 서"
+    refs = { npc = "npc:Metadata/NPC/Act10/Lani", quest = "quest:a10q3" }
+    quest = "a10q3"
+
+    [[section.page.step]]
+    id = "a10.2_11_endgame_town.49ba85"
+    when = { bandit = ["alira", "kraityn", "oak"] }
+    text = "{@quest}{npc}: {quest} · 기술의 서"
+    refs = { npc = "npc:Metadata/NPC/Act10/Lani", quest = "quest:a10q3" }
+    quest = "a10q3"
 
     [[section.page.step]]
     id = "a10.2_10_town.9ae7ff"
-    text = "{@area_move}➞ {area}"
-    refs = { area = "area:2_11_endgame_town" }
+    text = "{@quest}{npc}: {@area_move}➞ {area}"
+    refs = { npc = "npc:Metadata/NPC/Act10/Lilly", area = "area:2_11_endgame_town" }
 
   [[section.page]]
   area = "2_11_endgame_town" # 카루이의 바닷가 / Karui Shores
 
     [[section.page.step]]
     id = "a10.2_11_endgame_town.0603af"
-    text = "{@crafting}이속·플라스크 3"
+    when = { league_start = true }
+    text = "{@crafting}제작대 획득 · {@logout}후 {@quest}{npc} 대화"
+    refs = { npc = "npc:Metadata/NPC/Epilogue/Kirac" }
 
     [[section.page.step]]
-    id = "a10.2_11_endgame_town.f5452c"
-    when = { bandit = ["none"] }
-    text = "{@quest}{quest}"
-    refs = { quest = "quest:a10q3" }
-    sub = ["/passives (24)"]
-    quest = "a10q3"
+    id = "a10.2_11_endgame_town.8174d7"
+    text = '채팅창에 "/passives" 입력'
 
     [[section.page.step]]
-    id = "a10.2_11_endgame_town.49ba85"
-    when = { bandit = ["alira", "kraityn", "oak"] }
-    text = "{@quest}{quest}"
-    refs = { quest = "quest:a10q3" }
-    sub = ["/passives (23)"]
-    quest = "a10q3"
+    id = "a10.2_11_endgame_town.58a406"
+    text = "액트 가이드 끝"

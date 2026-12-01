@@ -7,46 +7,19 @@ datapack_min = "3.29"
 id = "a6"
 
   [[section.page]]
-  area = "1_5_8" # 대성당 옥상 / The Cathedral Rooftop
-
-    [[section.page.step]]
-    id = "a6.1_5_8.3579f6"
-    text = "{@area_move}➞ {area}"
-    refs = { area = "area:2_6_town" }
-
-  [[section.page]]
   area = "2_6_town" # 라이온아이 초소 / Lioneye's Watch
 
     [[section.page.step]]
-    id = "a6.2_6_town.9f8d14"
-    text = "{@area_move}➞ {area}"
-    refs = { area = "area:2_6_1" }
-
-  [[section.page]]
-  area = "2_6_1" # 황혼의 해안 / The Twilight Strand
+    id = "a6.2_6_town.b4e465"
+    when = { league_start = true }
+    text = "{@quest}{npc}와 대화"
+    refs = { npc = "npc:Metadata/NPC/Act6/Lilly" }
 
     [[section.page.step]]
-    id = "a6.2_6_1.38a5f4"
-    when = { league_start = true, optionals = true }
-    text = "리그 콘텐츠에서 5연결 갑옷 확인(?)"
-
-    [[section.page.step]]
-    id = "a6.2_6_1.1fc107"
-    text = "{@kill}전멸"
-
-    [[section.page.step]]
-    id = "a6.2_6_1.d67e18"
-    text = "{@logout}➞ {area}"
-    refs = { area = "area:2_6_town" }
-
-  [[section.page]]
-  area = "2_6_town" # 라이온아이 초소 / Lioneye's Watch
-
-    [[section.page.step]]
-    id = "a6.2_6_town.1490ea"
-    text = "{@quest}{quest}"
-    refs = { quest = "quest:a6q4" }
-    quest = "a6q4"
+    id = "a6.2_6_town.24a0bf"
+    when = { league_start = false }
+    text = "PoB를 불러왔다면 {@town}은신처의 {npc}에게 {@buy}젬 구매"
+    refs = { npc = "npc:Metadata/NPC/Act6/Lilly" }
 
     [[section.page.step]]
     id = "a6.2_6_town.ddb8fc"
@@ -63,27 +36,23 @@ id = "a6"
 
     [[section.page.step]]
     id = "a6.2_6_2.3e661e"
-    text = "{@quest}{npc} 대화"
-    refs = { npc = "npc:Metadata/NPC/League/Chayula/ChayulaFarmerWildFirstEncounter" }
-
-    [[section.page.step]]
-    id = "a6.2_6_2.9def5d"
-    text = "{@area_move}➞ {area}"
-    refs = { area = "area:2_6_4" }
+    text = "{@quest}{npc} 대화 후 {@area_move}➞ {area}"
+    refs = { npc = "npc:Metadata/NPC/League/Chayula/ChayulaFarmerWildFirstEncounter", area = "area:2_6_4" }
 
   [[section.page]]
   area = "2_6_4" # 갯벌 / The Mud Flats
 
     [[section.page.step]]
     id = "a6.2_6_4.3d094b"
-    text = "{@kill}{monster}, {@quest_item:점령자의 눈}"
+    text = "→ {@kill}{monster}, {@quest_item:점령자의 눈} 획득"
     refs = { monster = "monster:Metadata/Monsters/KaomWarrior/KaruiElder1" }
-    sub = ["↗ 모서리 · 집 근처"]
+    sub = ["지역 가장자리에 닿으면 따라 이동"]
 
     [[section.page.step]]
     id = "a6.2_6_4.878add"
-    text = "{@area_move}➞ {area}"
+    text = "{@quest}{area} 진입"
     refs = { area = "area:2_6_5" }
+    sub = ["가장자리를 따라 ↗로 갔다면 ↙", "그 외에는 ↖"]
 
   [[section.page]]
   area = "2_6_5" # 카루이 요새 / The Karui Fortress
@@ -95,29 +64,100 @@ id = "a6"
 
     [[section.page.step]]
     id = "a6.2_6_5.29d94a"
-    text = "➞ 투코하마의 성채, {@kill}{monster}"
+    text = "↗ 투코하마의 성채, {@kill}{monster}"
     refs = { monster = "monster:Metadata/Monsters/Tukohama/Tukohama" }
-    sub = ["↗"]
-
-    [[section.page.step]]
-    id = "a6.2_6_5.a2df99"
-    text = "{@crafting}방어력 2"
 
     [[section.page.step]]
     id = "a6.2_6_5.03e486"
-    text = "{@area_move}➞ {area}"
+    text = "{@area_move}↗ {area}"
     refs = { area = "area:2_6_6" }
-    sub = ["↑"]
 
   [[section.page]]
   area = "2_6_6" # 산등성이 / The Ridge
 
     [[section.page.step]]
+    id = "a6.2_6_6.4375da"
+    when = { league_start = true }
+    text = "{@waypoint}활성화"
+
+    [[section.page.step]]
     id = "a6.2_6_6.c52d68"
     when = { league_start = true, optionals = true }
-    text = "{@waypoint}활성화 후 ➞ {area} (허리띠/목걸이 퀘스트)"
-    refs = { area = "area:2_6_2", island = "area:2_6_3", town = "area:2_6_town", ridge = "area:2_6_6" }
-    sub = ["{island}의 투기장에서 {@quest_item:베스텔의 원고}", "{@portal}➞ {town}, {@waypoint}➞ {ridge}"]
+    text = "{@waypoint}➞ {area} (허리띠/목걸이 퀘스트)"
+    refs = { area = "area:2_6_2", island = "area:2_6_3" }
+    sub = ["{island}의 {@kill}투기장에서 {@quest_item:베스텔의 원고} 찾기"]
+
+    [[section.page.step]]
+    id = "a6.2_6_6.c7d10a"
+    when = { league_start = true }
+    text = "{@portal}➞ {area}"
+    refs = { area = "area:2_6_town" }
+
+  [[section.page]]
+  area = "2_6_town" # 라이온아이 초소 / Lioneye's Watch
+
+    [[section.page.step]]
+    id = "a6.2_6_town.9f8d14"
+    when = { league_start = true }
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:2_6_1" }
+
+  [[section.page]]
+  area = "2_6_1" # 황혼의 해안 / The Twilight Strand
+
+    [[section.page.step]]
+    id = "a6.2_6_1.38a5f4"
+    when = { league_start = true, optionals = true }
+    text = "리그 콘텐츠에서 5연결 갑옷 확인(?)"
+
+    [[section.page.step]]
+    id = "a6.2_6_1.1fc107"
+    when = { league_start = true }
+    text = "{@kill}전멸"
+
+    [[section.page.step]]
+    id = "a6.2_6_1.d67e18"
+    when = { league_start = true }
+    text = "{@logout}➞ {area}"
+    refs = { area = "area:2_6_town" }
+
+  [[section.page]]
+  area = "2_6_town" # 라이온아이 초소 / Lioneye's Watch
+
+    [[section.page.step]]
+    id = "a6.2_6_town.1490ea"
+    when = { league_start = true }
+    text = "{@quest}{npc}: {quest}"
+    refs = { npc = "npc:Metadata/NPC/Act6/Lilly", quest = "quest:a6q4" }
+    quest = "a6q4"
+
+    [[section.page.step]]
+    id = "a6.2_6_town.235e42"
+    when = { league_start = true, optionals = true }
+    text = "원고가 있으면 {@quest}{npc}: 허리띠/목걸이 보상"
+    refs = { npc = "npc:Metadata/NPC/Act6/Bestel", quest = "quest:a6q5" }
+    quest = "a6q5"
+
+    [[section.page.step]]
+    id = "a6.2_6_town.847eda"
+    when = { league_start = true }
+    text = "{@quest}{npc}: {quest} 기술의 서"
+    refs = { npc = "npc:Metadata/NPC/Act6/Tarkleigh", quest = "quest:a6q3" }
+    quest = "a6q3"
+
+    [[section.page.step]]
+    id = "a6.2_6_town.c6a79b"
+    when = { league_start = true }
+    text = "{@waypoint}➞ {area}"
+    refs = { area = "area:2_6_6" }
+
+  [[section.page]]
+  area = "2_6_6" # 산등성이 / The Ridge
+
+    [[section.page.step]]
+    id = "a6.2_6_6.495ac3"
+    text = "{@kill}투기장 기준 {@waypoint}위치 확인"
+    sub = ["위쪽이면 멀리 ↗, 이후 ↖", "왼쪽이면 멀리 ↙, 이후 ↖"]
 
     [[section.page.step]]
     id = "a6.2_6_6.c39b6c"
@@ -130,11 +170,7 @@ id = "a6"
     [[section.page.step]]
     id = "a6.2_6_7_1.38426f"
     when = { league_start = true }
-    text = "{@trial}전직 시험"
-
-    [[section.page.step]]
-    id = "a6.2_6_7_1.72e66b"
-    text = "{@crafting}이중 저항 1"
+    text = "{@trial}전직 시험 완료"
 
     [[section.page.step]]
     id = "a6.2_6_7_1.92213f"
@@ -146,16 +182,8 @@ id = "a6"
 
     [[section.page.step]]
     id = "a6.2_6_7_2.55ea09"
-    text = "➞ 수용소 지붕, {@kill}{monster} · {monster2}"
+    text = "{@kill}{monster} · {monster2}"
     refs = { monster = "monster:Metadata/Monsters/Shavronne/ShavronneTower", monster2 = "monster:Metadata/Monsters/Brute/BruteTower" }
-
-    [[section.page.step]]
-    id = "a6.2_6_7_2.1afdb8"
-    text = "➞ 간수의 방"
-
-    [[section.page.step]]
-    id = "a6.2_6_7_2.513f40"
-    text = "{@crafting}주문 피해 2"
 
     [[section.page.step]]
     id = "a6.2_6_7_2.f5be94"
@@ -167,73 +195,45 @@ id = "a6"
 
     [[section.page.step]]
     id = "a6.2_6_8.0b1403"
-    text = "➞ 화염 흡수자의 계곡, {@kill}아버라스"
-    sub = ["{@hint:길 옆 절벽 아래}"]
+    text = "통로를 찾아 {@kill}{monster}"
+    refs = { monster = "monster:Metadata/Monsters/Abberath/Abberath" }
+    sub = ["{@hint:길 옆 절벽 아래}가 통로로 이어짐"]
     hint = "ledge_near_road"
 
     [[section.page.step]]
-    id = "a6.2_6_8.55271d"
-    text = "{@portal}➞ {area}"
-    refs = { area = "area:2_6_town" }
-
-  [[section.page]]
-  area = "2_6_town" # 라이온아이 초소 / Lioneye's Watch
-
-    [[section.page.step]]
-    id = "a6.2_6_town.b4b86d"
-    text = "{@quest}{quest}"
-    refs = { quest = "quest:a6q7" }
-    quest = "a6q7"
-
-    [[section.page.step]]
-    id = "a6.2_6_town.235e42"
-    when = { league_start = true, optionals = true }
-    text = "원고가 있으면 {@quest}{npc}: 허리띠/목걸이 보상"
-    refs = { npc = "npc:Metadata/NPC/Act6/Bestel", quest = "quest:a6q5" }
-    quest = "a6q5"
-
-    [[section.page.step]]
-    id = "a6.2_6_town.78e837"
-    text = "{@waypoint}➞ {area}"
-    refs = { area = "area:2_6_8" }
-
-  [[section.page]]
-  area = "2_6_8" # 죄수의 문 / Prisoner's Gate
-
-    [[section.page.step]]
     id = "a6.2_6_8.911c21"
-    text = "{@area_move}➞ {area}"
+    text = "길 따라 {@area_move}➞ {area}"
     refs = { area = "area:2_6_9" }
-    sub = ["길 따라"]
 
   [[section.page]]
   area = "2_6_9" # 서쪽 숲 / The Western Forest
 
     [[section.page.step]]
-    id = "a6.2_6_9.9bb27b"
-    text = "{@crafting}능력치 2"
-    sub = ["{@hint:길가의 횃불} 옆 샛길"]
-    hint = "torch_on_road"
+    id = "a6.2_6_9.e84b74"
+    when = { league_start = false }
+    text = "길 따라 {@area_move}➞ {area}"
+    refs = { area = "area:2_6_10" }
 
     [[section.page.step]]
-    id = "a6.2_6_9.e84b74"
-    text = "{@area_move}➞ {area}"
+    id = "a6.2_6_9.5b7b6d"
+    when = { league_start = true }
+    text = "길 따라 {@area_move}➞ {area}"
     refs = { area = "area:2_6_10" }
-    sub = ["길 따라"]
+    sub = ["{@crafting}{@hint:길가의 횃불} 옆 샛길"]
+    hint = "torch_on_road"
 
   [[section.page]]
   area = "2_6_10" # 강변길 / The Riverways
 
     [[section.page.step]]
     id = "a6.2_6_10.d89dd0"
-    text = "{@waypoint}활성화"
-    sub = ["길 따라"]
+    text = "길 따라 {@waypoint}활성화"
 
     [[section.page.step]]
     id = "a6.2_6_10.5a1d12"
     text = "{@area_move}➞ {area}"
     refs = { area = "area:2_6_11" }
-    sub = ["{@waypoint} 근처 {@hint:기둥 두 개 사이} 샛길"]
+    sub = ["{@hint:기둥 두 개 사이}의 길 따라 이동"]
     hint = "between_2_pillars"
 
   [[section.page]]
@@ -241,9 +241,9 @@ id = "a6"
 
     [[section.page.step]]
     id = "a6.2_6_11.06a9c0"
-    text = "➞ 유충 부화장, {@kill}{monster}"
+    text = "← 가장자리를 따라 {@kill}{monster}"
     refs = { monster = "monster:Metadata/Monsters/InsectSpawner/InsectSpawnerParasiteBoss" }
-    sub = ["↖"]
+    sub = ["드물게 {@kill}투기장이 ↗ 방향에 있음"]
 
     [[section.page.step]]
     id = "a6.2_6_11.d67e18"
@@ -254,20 +254,27 @@ id = "a6"
   area = "2_6_town" # 라이온아이 초소 / Lioneye's Watch
 
     [[section.page.step]]
+    id = "a6.2_6_town.b4b86d"
+    text = "{@quest}{npc}: {quest} 기술의 서"
+    refs = { npc = "npc:Metadata/NPC/Act6/Bestel", quest = "quest:a6q7" }
+    quest = "a6q7"
+
+    [[section.page.step]]
     id = "a6.2_6_town.ed54c7"
-    text = "{@quest}{quest}"
-    refs = { quest = "quest:a6q3" }
+    when = { league_start = false }
+    text = "{@quest}{npc}: {quest} 기술의 서"
+    refs = { npc = "npc:Metadata/NPC/Act6/Tarkleigh", quest = "quest:a6q3" }
     quest = "a6q3"
 
     [[section.page.step]]
     id = "a6.2_6_town.af611b"
-    text = "{@quest}{quest}"
-    refs = { quest = "quest:a6q2" }
+    text = "{@quest}{npc}: {quest} 투구"
+    refs = { npc = "npc:Metadata/NPC/Act6/Tarkleigh", quest = "quest:a6q2" }
     quest = "a6q2"
 
     [[section.page.step]]
     id = "a6.2_6_town.aa4045"
-    text = "{@quest}{quest}"
+    text = "{@quest}{quest} 기술의 서"
     refs = { quest = "quest:a6q6" }
     quest = "a6q6"
 
@@ -280,13 +287,24 @@ id = "a6"
   area = "2_6_10" # 강변길 / The Riverways
 
     [[section.page.step]]
+    id = "a6.2_6_10.844b53"
+    text = "길 끝까지 이동"
+
+    [[section.page.step]]
     id = "a6.2_6_10.2c31ce"
-    text = "{@area_move}➞ {area}"
+    text = "{@area_move}↘ {area}"
     refs = { area = "area:2_6_12" }
-    sub = ["길 끝 · ↘"]
 
   [[section.page]]
   area = "2_6_12" # 남쪽 숲 / The Southern Forest
+
+    [[section.page.step]]
+    id = "a6.2_6_12.9e8c20"
+    text = "→·↗로 이동해 다리 찾기"
+
+    [[section.page.step]]
+    id = "a6.2_6_12.e373af"
+    text = "벽을 찾아 ↘로 따라 이동"
 
     [[section.page.step]]
     id = "a6.2_6_12.66f0e9"
@@ -298,46 +316,44 @@ id = "a6"
 
     [[section.page.step]]
     id = "a6.2_6_13.a55ff8"
-    text = "{@quest_item:검은 깃발}"
-
-    [[section.page.step]]
-    id = "a6.2_6_13.c856cd"
-    text = "{@area_move}➞ {area}"
+    text = "{@quest_item:검은 깃발} 획득 후 {@area_move}➞ {area}"
     refs = { area = "area:2_6_14" }
 
   [[section.page]]
   area = "2_6_14" # 등대 / The Beacon
 
     [[section.page.step]]
-    id = "a6.2_6_14.e5c3d3"
-    text = "{@crafting}생명·마나 2"
-    sub = ["해안 따라"]
+    id = "a6.2_6_14.938712"
+    when = { league_start = false }
+    text = "↗ {@quest_item:연료 수레} 찾기"
 
     [[section.page.step]]
-    id = "a6.2_6_14.938712"
-    text = "{@quest_item:연료 카트}"
+    id = "a6.2_6_14.c5f9e6"
+    when = { league_start = true }
+    text = "↗ {@quest_item:연료 수레} 찾기"
+    sub = ["{@crafting}연료 수레로 이어지는 계단"]
 
     [[section.page.step]]
     id = "a6.2_6_14.efb9fa"
-    text = "{@quest_item:등대} 점화 · {@quest_item:깃발}"
+    text = "{@quest_item:봉화} 점화 후 {@quest_item:검은 깃발} 태우기"
 
     [[section.page.step]]
     id = "a6.2_6_14.13cb99"
-    text = "웨일럼 ➞ {area}"
-    refs = { area = "area:2_6_15" }
+    text = "{@quest}{npc}: {@area_move}➞ {area}"
+    refs = { npc = "npc:Metadata/NPC/Act6/WeylamBeacon", area = "area:2_6_15" }
 
   [[section.page]]
   area = "2_6_15" # 염수왕의 암초 / The Brine King's Reef
 
     [[section.page.step]]
-    id = "a6.2_6_15.de1601"
-    text = "➞ 염수왕의 옥좌, {@kill}{monster}"
-    refs = { monster = "monster:Metadata/Monsters/BrineKing/BrineKing" }
+    id = "a6.2_6_15.b73acc"
+    text = "{@waypoint}에서 먼저 ↙ 방향으로 이동"
+    sub = ["열린 곳이면 ↙로 이동 후 위쪽 가장자리를 따라가기", "가장자리에 닿으면 멀리 ↘, 이후 →쪽 가장자리를 따라가기"]
 
     [[section.page.step]]
-    id = "a6.2_6_15.d67e18"
-    text = "{@logout}➞ {area}"
-    refs = { area = "area:2_6_town" }
+    id = "a6.2_6_15.de1601"
+    text = "{@kill}{monster}, {@portal}➞ {area}"
+    refs = { monster = "monster:Metadata/Monsters/BrineKing/BrineKing", area = "area:2_6_town" }
 
   [[section.page]]
   area = "2_6_town" # 라이온아이 초소 / Lioneye's Watch
@@ -345,3 +361,8 @@ id = "a6"
     [[section.page.step]]
     id = "a6.2_6_town.a8fa6f"
     text = "판테온 선택"
+
+    [[section.page.step]]
+    id = "a6.2_6_town.f9c8c5"
+    text = "{@waypoint}➞ {area}{@town}"
+    refs = { area = "area:2_7_town" }

@@ -7,14 +7,6 @@ datapack_min = "3.29"
 id = "a7"
 
   [[section.page]]
-  area = "2_6_town" # 라이온아이 초소 / Lioneye's Watch
-
-    [[section.page.step]]
-    id = "a7.2_6_town.97d5dd"
-    text = "{@waypoint}➞ {area}"
-    refs = { area = "area:2_7_town" }
-
-  [[section.page]]
   area = "2_7_town" # 다리 야영지 / The Bridge Encampment
 
     [[section.page.step]]
@@ -28,37 +20,34 @@ id = "a7"
     [[section.page.step]]
     id = "a7.2_7_1.1c529d"
     when = { league_start = true, optionals = true }
-    text = "{@quest_item:은갑 목걸이} · 보상: 특수 플라스크"
-    sub = ["길 따라 {@waypoint}{@hint:부서진 거점}까지", "근처 폐허에서 목걸이 찾기"]
+    text = "{@quest}보상: 특수 플라스크"
+    sub = ["길 따라 {@waypoint}{@hint:부서진 거점}까지", "근처 폐허에서 {@quest_item:은갑 목걸이} 찾기"]
     hint = "up_to_broken"
 
     [[section.page.step]]
     id = "a7.2_7_1.4ac34d"
-    text = "{@area_move}➞ {area}"
+    text = "길 따라 {@area_move}➞ {area}"
     refs = { area = "area:2_7_2" }
-    sub = ["길 따라"]
 
   [[section.page]]
   area = "2_7_2" # 갈림길 / The Crossroads
 
     [[section.page.step]]
     id = "a7.2_7_2.b3ea2a"
-    text = "{@waypoint}활성화"
+    text = "길 따라 {@waypoint}활성화"
 
     [[section.page.step]]
     id = "a7.2_7_2.28b9cb"
-    text = "{@area_move}➞ {area}"
+    text = "↘ {@area_move}➞ {area}"
     refs = { area = "area:2_7_3" }
-    sub = ["↘"]
 
   [[section.page]]
   area = "2_7_3" # 몰락한 성소 유적 / The Fellshrine Ruins
 
     [[section.page.step]]
     id = "a7.2_7_3.6ebbc1"
-    text = "{@area_move}➞ {area}"
+    text = "길 따라 {@area_move}➞ {area}"
     refs = { area = "area:2_7_4" }
-    sub = ["길 따라"]
 
   [[section.page]]
   area = "2_7_4" # 지하실 / The Crypt
@@ -69,21 +58,12 @@ id = "a7"
     text = "{@trial}전직 시험"
 
     [[section.page.step]]
-    id = "a7.2_7_4.33225c"
-    when = { league_start = true }
-    text = "{@crafting}지속 피해 1"
-
-    [[section.page.step]]
-    id = "a7.2_7_4.ae7ec9"
-    text = "석관 ➞ 지하"
-
-    [[section.page.step]]
     id = "a7.2_7_4.e5da8d"
-    text = "{@quest_item:말리가로의 지도}"
+    text = "석관으로 들어가 {@quest_item:말리가로의 지도} 찾기"
 
     [[section.page.step]]
     id = "a7.2_7_4.eff5dc"
-    text = "{@logout}➞ {area}"
+    text = "{@portal}➞ {area}"
     refs = { area = "area:2_7_town" }
 
   [[section.page]]
@@ -106,24 +86,19 @@ id = "a7"
 
     [[section.page.step]]
     id = "a7.2_7_2.7a58d2"
-    text = "{@area_move}➞ {area}"
+    text = "↖ {@area_move}➞ {area}"
     refs = { area = "area:2_7_5_1" }
-    sub = ["↖"]
 
   [[section.page]]
   area = "2_7_5_1" # 죄악의 방 1층 / The Chamber of Sins Level 1
 
     [[section.page.step]]
-    id = "a7.2_7_5_1.84b5c6"
-    text = "{@crafting}번개 피해 2"
-
-    [[section.page.step]]
     id = "a7.2_7_5_1.b3ea2a"
-    text = "{@waypoint}활성화"
+    text = "중앙 방의 {@waypoint}활성화"
 
     [[section.page.step]]
     id = "a7.2_7_5_1.4bd5fb"
-    text = "{@quest_item:지도 장치}"
+    text = "{@quest_item:지도 장치}에 {@quest_item:말리가로의 지도} 사용"
 
     [[section.page.step]]
     id = "a7.2_7_5_1.b56eb5"
@@ -134,33 +109,22 @@ id = "a7"
   area = "2_7_5_map" # 말리가로의 지성소 / Maligaro's Sanctum
 
     [[section.page.step]]
+    id = "a7.2_7_5_map.85f5b8"
+    text = "가장자리와 다리 2개를 따라 이동"
+
+    [[section.page.step]]
     id = "a7.2_7_5_map.a8e358"
     when = { league_start = true, optionals = true }
     text = "첫 번째 다리 너머 요람에서 반지"
 
     [[section.page.step]]
     id = "a7.2_7_5_map.e541ac"
-    text = "➞ 말리가로의 작업장, {@kill}{monster}, {@quest_item:검은 독액}"
+    text = "{@kill}{monster}, {@quest_item:검은 독액}"
     refs = { monster = "monster:Metadata/Monsters/Maligaro/Maligaro2" }
-    sub = ["외곽 · 대각선 모서리 다리"]
 
     [[section.page.step]]
-    id = "a7.2_7_5_map.eff5dc"
-    text = "{@logout}➞ {area}"
-    refs = { area = "area:2_7_town" }
-
-  [[section.page]]
-  area = "2_7_town" # 다리 야영지 / The Bridge Encampment
-
-    [[section.page.step]]
-    id = "a7.2_7_town.0a6f0d"
-    text = "{@quest}{quest}"
-    refs = { quest = "quest:a7q2" }
-    quest = "a7q2"
-
-    [[section.page.step]]
-    id = "a7.2_7_town.6f4282"
-    text = "{@waypoint}➞ {area}"
+    id = "a7.2_7_5_map.0cbd8b"
+    text = "{@portal}➞ {area}"
     refs = { area = "area:2_7_5_1" }
 
   [[section.page]]
@@ -168,8 +132,8 @@ id = "a7"
 
     [[section.page.step]]
     id = "a7.2_7_5_1.d0996d"
-    text = "{@quest}{quest}, {@quest_item:흑요석 열쇠}"
-    refs = { quest = "quest:a7q3" }
+    text = "{@quest}{npc}: {@quest_item:흑요석 열쇠}"
+    refs = { npc = "npc:Metadata/NPC/Act7/SilkSins", quest = "quest:a7q3" }
     quest = "a7q3"
 
     [[section.page.step]]
@@ -186,17 +150,19 @@ id = "a7"
     id = "a7.2_7_5_2.5200d6"
     when = { league_start = true }
     text = "{@trial}전직 시험"
-    sub = ["기록 뒤 스위치 · 퀄리티 젬"]
+    sub = ["가능하면 ↘, 아니면 ←"]
 
     [[section.page.step]]
-    id = "a7.2_7_5_2.78c75a"
-    when = { league_start = true }
-    text = "{@crafting}마나 재생 1"
+    id = "a7.2_7_5_2.7870c2"
+    when = { league_start = false }
+    text = "방향을 잡으려면 {@trial}전직 시험 찾기"
+    sub = ["가능하면 ↘, 아니면 ←"]
 
     [[section.page.step]]
     id = "a7.2_7_5_2.dae897"
-    text = "비밀 통로 ➞ {area}"
+    text = "{@quest}비밀 통로 열기 {@area_move}➞ {area}"
     refs = { area = "area:2_7_6" }
+    sub = ["{@trial}시험장에서 멀리 ↙, 없으면 멀리 ↗"]
 
   [[section.page]]
   area = "2_7_6" # 굴 / The Den
@@ -210,10 +176,15 @@ id = "a7"
   area = "2_7_7" # 잿빛 들판 / The Ashen Fields
 
     [[section.page.step]]
+    id = "a7.2_7_7.0ee64e"
+    text = "일찍 전직하려면 {@trial}잔혹한 미궁"
+    refs = { lab = "area:Labyrinth_Airlock" }
+    sub = ["지역 레벨 55 · 나중에도 가능"]
+
+    [[section.page.step]]
     id = "a7.2_7_7.6e47e9"
-    text = "➞ 숲 야영지, {@kill}{monster}"
+    text = "길 따라 ↙, {@kill}{monster}"
     refs = { monster = "monster:Metadata/Monsters/Ralakesh/Greust/Greust" }
-    sub = ["↙"]
 
     [[section.page.step]]
     id = "a7.2_7_7.19c70d"
@@ -224,8 +195,10 @@ id = "a7"
   area = "2_7_8" # 북쪽 숲 / The Northern Forest
 
     [[section.page.step]]
-    id = "a7.2_7_8.b3ea2a"
-    text = "{@waypoint}활성화"
+    id = "a7.2_7_8.cccbfa"
+    text = "↙로 간 뒤 가장자리를 따라 ↖"
+    refs = { area = "area:2_7_9" }
+    sub = ["{area} 입구를 먼저 찾으면 {@portal}열기"]
 
     [[section.page.step]]
     id = "a7.2_7_8.54f7da"
@@ -236,16 +209,12 @@ id = "a7"
   area = "2_7_10" # 둑길 / The Causeway
 
     [[section.page.step]]
-    id = "a7.2_7_10.6d5567"
-    text = "{@crafting}냉기 피해 2"
+    id = "a7.2_7_10.06c5c9"
+    text = "↑ 또는 ←로 최대한 멀리"
 
     [[section.page.step]]
     id = "a7.2_7_10.bd614d"
-    text = "{@quest_item:키샤라의 별}"
-
-    [[section.page.step]]
-    id = "a7.2_7_10.a69e84"
-    text = "{@area_move}➞ {area}"
+    text = "{@quest_item:키샤라의 별} 획득, {@area_move}➞ {area}"
     refs = { area = "area:2_7_11" }
 
   [[section.page]]
@@ -253,13 +222,40 @@ id = "a7"
 
     [[section.page.step]]
     id = "a7.2_7_11.1230ca"
-    text = "{@waypoint}활성화"
-    sub = ["↖로 가다가 절벽을 만나면 벽을 따라 ↗, 아니면 {@hint:길게 뻗은 외곽 모서리}를 돌아 ↖"]
+    text = "↖로 이동 · 절벽을 만나면:"
+    sub = ["절벽을 따라가다 벽을 돌아 ↗", "아니면 {@hint:길게 뻗은 외곽 모서리}를 돌아 ↖"]
     hint = "long_corners"
 
     [[section.page.step]]
+    id = "a7.2_7_11.b2b58b"
+    text = "{@waypoint}➞ {@town}{area}"
+    refs = { area = "area:2_7_town" }
+
+  [[section.page]]
+  area = "2_7_town" # 다리 야영지 / The Bridge Encampment
+
+    [[section.page.step]]
+    id = "a7.2_7_town.1afaf1"
+    text = "{@quest}{npc}: {quest} · 기술의 서"
+    refs = { npc = "npc:Metadata/NPC/Act7/Weylam", quest = "quest:a7q6" }
+    quest = "a7q6"
+
+    [[section.page.step]]
+    id = "a7.2_7_town.1d33f8"
+    text = "{@quest}{npc}: {quest} · 기술의 서"
+    refs = { npc = "npc:Metadata/NPC/Act7/Eramir", quest = "quest:a7q1" }
+    quest = "a7q1"
+
+    [[section.page.step]]
+    id = "a7.2_7_town.0a6f0d"
+    when = { league_start = true }
+    text = "{@quest}{npc}: {quest} · 장화"
+    refs = { npc = "npc:Metadata/NPC/Act7/Helena", quest = "quest:a7q2" }
+    quest = "a7q2"
+
+    [[section.page.step]]
     id = "a7.2_7_11.0b16c9"
-    text = "{@waypoint}➞ {area}"
+    text = "{@waypoint} / {@portal}➞ {area}"
     refs = { area = "area:2_7_8" }
 
   [[section.page]]
@@ -267,24 +263,30 @@ id = "a7"
 
     [[section.page.step]]
     id = "a7.2_7_8.56e448"
-    text = "{@area_move}➞ {area}"
+    text = "찾아서 {@area_move}➞ {area}"
     refs = { area = "area:2_7_9" }
+    sub = ["{@waypoint}거점에서 ↙ 또는 ← 가장자리 따라"]
 
   [[section.page]]
   area = "2_7_9" # 공포의 잡목림 / The Dread Thicket
 
     [[section.page.step]]
-    id = "a7.2_7_9.2076fc"
-    text = "{@quest_item:반딧불이} 7"
-
-    [[section.page.step]]
-    id = "a7.2_7_9.59fda4"
-    text = "{@crafting}화염 피해 2"
+    id = "a7.2_7_9.6c3c45"
+    when = { league_start = true }
+    text = "절망의 굴을 찾아 {@kill}{monster}"
+    refs = { monster = "monster:Metadata/Monsters/DespairBear/DespairBear" }
+    sub = ["굴 입구에서 ↓ 또는 ↘", "반대 방향에 {@crafting}화염 피해 2"]
 
     [[section.page.step]]
     id = "a7.2_7_9.a123fb"
-    text = "➞ 절망의 굴, {@kill}{monster}"
+    when = { league_start = false }
+    text = "절망의 굴을 찾아 {@kill}{monster}"
     refs = { monster = "monster:Metadata/Monsters/DespairBear/DespairBear" }
+    sub = ["굴 입구에서 ↓ 또는 ↘"]
+
+    [[section.page.step]]
+    id = "a7.2_7_9.2076fc"
+    text = "{@quest_item:반딧불이} 7개 찾기"
 
     [[section.page.step]]
     id = "a7.2_7_9.712642"
@@ -295,41 +297,15 @@ id = "a7"
   area = "2_7_town" # 다리 야영지 / The Bridge Encampment
 
     [[section.page.step]]
-    id = "a7.2_7_town.1d33f8"
-    text = "{@quest}{quest}"
-    refs = { quest = "quest:a7q1" }
-    quest = "a7q1"
-
-    [[section.page.step]]
     id = "a7.2_7_town.95e2cd"
-    text = "{@quest}{quest}"
-    refs = { quest = "quest:a7q9" }
+    text = "{@quest}{npc}: {quest} · 기술의 서"
+    refs = { npc = "npc:Metadata/NPC/Act7/Eramir", quest = "quest:a7q9" }
     quest = "a7q9"
 
     [[section.page.step]]
-    id = "a7.2_7_town.1afaf1"
-    text = "{@quest}{quest}"
-    refs = { quest = "quest:a7q6" }
-    quest = "a7q6"
-
-    [[section.page.step]]
-    id = "a7.2_7_town.f792c9"
-    text = "{@waypoint}➞ {area}"
-    refs = { area = "area:Labyrinth_Airlock" }
-
-  [[section.page]]
-  area = "Labyrinth_Airlock" # 지망자의 광장 / Aspirants' Plaza
-
-    [[section.page.step]]
     id = "a7.Labyrinth_Airlock.d75e22"
-    text = "{@trial}2차 전직"
-
-  [[section.page]]
-  area = "2_7_town" # 다리 야영지 / The Bridge Encampment
-
-    [[section.page.step]]
-    id = "a7.2_7_town.be5fa9"
-    text = "{@crafting}이중 저항 2"
+    text = "아직 안 했다면 {@trial}잔혹한 미궁"
+    refs = { lab = "area:Labyrinth_Airlock" }
 
     [[section.page.step]]
     id = "a7.2_7_town.42a109"
@@ -341,15 +317,14 @@ id = "a7"
 
     [[section.page.step]]
     id = "a7.2_7_11.f102bd"
-    text = "{@quest}{quest}"
-    refs = { quest = "quest:a7q7" }
+    text = "{@quest}{npc}와 대화"
+    refs = { npc = "npc:Metadata/NPC/Act7/YeenaVaalCity", quest = "quest:a7q7" }
     quest = "a7q7"
 
     [[section.page.step]]
     id = "a7.2_7_11.fb96ac"
     text = "{@area_move}➞ {area}"
     refs = { area = "area:2_7_12_1" }
-    sub = ["구덩이 방 ↙/↗ 곁방"]
 
   [[section.page]]
   area = "2_7_12_1" # 부패의 사원 1층 / The Temple of Decay Level 1
@@ -364,19 +339,20 @@ id = "a7"
     id = "a7.2_7_12_1.fbcf5b"
     text = "{@area_move}➞ {area}"
     refs = { area = "area:2_7_12_2" }
-    sub = ["첫 층은 대각선, 다음 층은 {@hint:회전한 Z자 경로}"]
+    sub = ["첫 층은 대각선", "둘째 층은 {@hint:회전한 Z자 경로}"]
     hint = "z-pattern"
 
   [[section.page]]
   area = "2_7_12_2" # 부패의 사원 2층 / The Temple of Decay Level 2
 
     [[section.page.step]]
-    id = "a7.2_7_12_2.b595f9"
-    text = "{@crafting}카오스 피해 1"
+    id = "a7.2_7_12_2.7fa44e"
+    text = "찾아서 {@kill}{monster}"
+    refs = { monster = "monster:Metadata/Monsters/VaalSpiderGod/Arakaali" }
+    sub = ["첫 두 층은 {@hint:회전한 Z자 경로}", "셋째 층은 ↑ 가장자리 따라"]
+    hint = "z-pattern"
 
     [[section.page.step]]
-    id = "a7.2_7_12_2.7fa44e"
-    text = "➞ 아라칼리의 거미줄, {@kill}{monster}"
-    refs = { monster = "monster:Metadata/Monsters/VaalSpiderGod/Arakaali" }
-    sub = ["첫 두 층은 {@hint:회전한 Z자 경로}, 셋째 층은 ↑ 가장자리 따라"]
-    hint = "z-pattern"
+    id = "a7.2_7_12_2.b2f549"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:2_8_1" }

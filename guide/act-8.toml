@@ -7,14 +7,6 @@ datapack_min = "3.29"
 id = "a8"
 
   [[section.page]]
-  area = "2_7_12_2" # 부패의 사원 2층 / The Temple of Decay Level 2
-
-    [[section.page.step]]
-    id = "a8.2_7_12_2.200310"
-    text = "{@area_move}➞ {area}"
-    refs = { area = "area:2_8_1" }
-
-  [[section.page]]
   area = "2_8_1" # 사안 성벽 / The Sarn Ramparts
 
     [[section.page.step]]
@@ -22,6 +14,10 @@ id = "a8"
     when = { optionals = true }
     text = "밀수범의 은닉함 (강탈)"
     sub = ["↑ 벽의 스위치 찾기"]
+
+    [[section.page.step]]
+    id = "a8.2_8_1.ebf0d3"
+    text = "→로 간 뒤 벽 따라"
 
     [[section.page.step]]
     id = "a8.2_8_1.844799"
@@ -33,9 +29,8 @@ id = "a8"
 
     [[section.page.step]]
     id = "a8.2_8_town.e24756"
-    text = "{@area_move}➞ {area}"
+    text = "← {@area_move}➞ {area}"
     refs = { area = "area:2_8_2_1" }
-    sub = ["←"]
 
   [[section.page]]
   area = "2_8_2_1" # 독성 도관 / The Toxic Conduits
@@ -44,7 +39,7 @@ id = "a8"
     id = "a8.2_8_2_1.858607"
     text = "{@area_move}➞ {area}"
     refs = { area = "area:2_8_2_2" }
-    sub = ["시작 지점은 {@hint:출구 하나인 고리} · 검은 얼룩 방향으로 ↗"]
+    sub = ["시작 지점은 {@hint:출구 하나인 고리}", "이후 최대한 멀리 ↗"]
     hint = "loop_with_1_exit"
 
   [[section.page]]
@@ -52,96 +47,187 @@ id = "a8"
 
     [[section.page.step]]
     id = "a8.2_8_2_2.7a7c20"
-    text = "➞ 가마솥, {@kill}{monster}"
+    text = "찾아서 {@kill}{monster}"
     refs = { monster = "monster:Metadata/Monsters/Doedre/DoedreSewers" }
+    sub = ["멀리 ↙, ↘ 또는 ↗ 확인"]
 
     [[section.page.step]]
-    id = "a8.2_8_2_2.f3a38a"
-    text = "➞ 하수도 배출구"
-
-    [[section.page.step]]
-    id = "a8.2_8_2_2.90756e"
-    text = "{@crafting}원소 저항 3"
+    id = "a8.2_8_2_2.557f8c"
+    when = { league_start = true }
+    text = "{@waypoint}거점 지나 ↗ {@area_move}➞ {area}"
+    refs = { area = "area:2_8_8" }
+    sub = ["{@crafting}원소 저항 3 · 거점에서 ↙"]
 
     [[section.page.step]]
     id = "a8.2_8_2_2.a345e3"
-    text = "{@area_move}➞ {area}"
+    when = { league_start = false }
+    text = "{@waypoint}거점 지나 ↗ {@area_move}➞ {area}"
     refs = { area = "area:2_8_8" }
-    sub = ["↗"]
 
   [[section.page]]
   area = "2_8_8" # 부두 / The Quay
 
     [[section.page.step]]
     id = "a8.2_8_8.6180d7"
-    text = "{@quest_item:영원의 앙크}"
-    sub = ["← 벽 따라"]
+    text = "물가를 따라 {@quest_item:영원의 앙크} 획득"
 
     [[section.page.step]]
     id = "a8.2_8_8.d60b4a"
-    text = "➞ 부활 장소"
-    sub = ["↘"]
-
-    [[section.page.step]]
-    id = "a8.2_8_8.9a6a76"
-    text = "클라리사, {@kill}{monster}"
-    refs = { monster = "monster:Metadata/Monsters/Zombies/ZombieBossTolman_" }
+    text = "멀리 ↓에서 부활 장소 찾기"
+    refs = { npc = "npc:Metadata/NPC/Act8/ClarissaQuay", monster = "monster:Metadata/Monsters/Zombies/ZombieBossTolman_" }
+    sub = ["{@quest}{npc}와 대화, {@kill}{monster}"]
 
     [[section.page.step]]
     id = "a8.2_8_8.f13a98"
-    text = "{@area_move}➞ {area}"
+    text = "멀리 → {@area_move}➞ {area}"
     refs = { area = "area:2_8_9" }
 
   [[section.page]]
   area = "2_8_9" # 곡물의 문 / The Grain Gate
 
     [[section.page.step]]
-    id = "a8.2_8_9.f99a02"
-    text = "{@kill}마석 군단병"
-    sub = ["죽은 경비병 · 책 아이콘", "{@hint:숨겨진 격자}를 열어도 군단병을 처치하기 전엔 들어가지 않기"]
+    id = "a8.2_8_9.0bb21a"
+    text = "죽은 경비병을 따라 다음 구역으로"
+
+    [[section.page.step]]
+    id = "a8.2_8_9.05cbb4"
+    text = "{@hint:숨겨진 격자}를 열되 아직 들어가지 않기"
     hint = "hidden_grate"
 
     [[section.page.step]]
-    id = "a8.2_8_9.e15566"
-    text = "{@area_move}➞ {area}"
-    refs = { area = "area:2_8_10" }
-    sub = ["죽은 경비병 따라"]
-
-  [[section.page]]
-  area = "2_8_10" # 황실 정원 / The Imperial Fields
+    id = "a8.2_8_9.f99a02"
+    text = "{@kill}{monster} · 도움말 아이콘 근처"
+    refs = { monster = "monster:Metadata/Monsters/GemlingLegionnaire/GemlingLegionnaireEarthquake" }
+    sub = ["죽은 경비병이 있는 같은 구역이나 다음 구역"]
 
     [[section.page.step]]
-    id = "a8.2_8_10.80fbc3"
+    id = "a8.2_8_9.f9d5ce"
+    text = "격자로 {@area_move}➞ {area}"
+    refs = { area = "area:2_8_14" }
+
+  [[section.page]]
+  area = "2_8_14" # 숨겨진 취약 지점 / The Hidden Underbelly
+
+    [[section.page.step]]
+    id = "a8.2_8_14.68e1ff"
+    text = "← 벽 따라 세 갈래 길까지"
+
+    [[section.page.step]]
+    id = "a8.2_8_14.5c3bde"
+    text = "{@portal}열고 계속 벽 따라"
+
+    [[section.page.step]]
+    id = "a8.2_8_14.a0c476"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:2_8_11" }
+
+  [[section.page]]
+  area = "2_8_11" # 솔라리스 중앙 광장 / The Solaris Concourse
+
+    [[section.page.step]]
+    id = "a8.2_8_11.3bff4e"
     text = "{@area_move}➞ {area}"
     refs = { area = "area:2_8_12_1" }
-    sub = ["{@waypoint}까지 길 · ↖"]
+    sub = ["멀리 ↑ 가장자리를 찾거나", "{@hint:수로를 거슬러} 올라가기"]
+    hint = "channel_upstream"
 
   [[section.page]]
   area = "2_8_12_1" # 솔라리스 사원 1층 / The Solaris Temple Level 1
 
     [[section.page.step]]
-    id = "a8.2_8_12_1.b3ea2a"
-    text = "{@waypoint}활성화"
+    id = "a8.2_8_12_1.442509"
+    text = "↑ 가장자리를 따라간 뒤 ↖"
 
     [[section.page.step]]
-    id = "a8.2_8_12_1.2828b6"
-    text = "{@area_move}➞ {area}"
-    refs = { area = "area:2_8_12_2" }
+    id = "a8.2_8_12_1.77d44c"
+    text = "{@waypoint}➞ {@town}{area}"
+    refs = { area = "area:2_8_town" }
 
   [[section.page]]
-  area = "2_8_12_2" # 솔라리스 사원 2층 / The Solaris Temple Level 2
+  area = "2_8_town" # 사안 야영지 / The Sarn Encampment
 
     [[section.page.step]]
-    id = "a8.2_8_12_2.f17858"
-    text = "{@kill}{monster}, {@quest_item:태양의 보주}"
-    refs = { monster = "monster:Metadata/Monsters/GuardianOfSolaris/GuardianOfSolaris" }
+    id = "a8.2_8_town.bc55b8"
+    text = "{@portal}➞ {area}"
+    refs = { area = "area:2_8_14" }
 
     [[section.page.step]]
-    id = "a8.2_8_12_2.93f6c0"
-    text = "{@crafting}덫·지뢰 1"
+    id = "a8.2_8_town.9527f5"
+    text = "세 번째 길 따라 {@area_move}➞ {area}"
+    refs = { area = "area:2_8_5" }
+
+  [[section.page]]
+  area = "2_8_5" # 목욕탕 / The Bath House
 
     [[section.page.step]]
-    id = "a8.2_8_12_2.88a61e"
+    id = "a8.2_8_5.974a3b"
+    text = "방 앞에 {@portal}열기"
+
+    [[section.page.step]]
+    id = "a8.2_8_5.27e231"
+    when = { league_start = true, optionals = true }
+    text = "투기장 방에서 정제의 오브 2~3개"
+
+    [[section.page.step]]
+    id = "a8.2_8_5.7d489e"
+    text = "→ {@area_move}➞ {area}"
+    refs = { area = "area:2_8_6" }
+
+  [[section.page]]
+  area = "2_8_6" # 루나리스 중앙 광장 / The Lunaris Concourse
+
+    [[section.page.step]]
+    id = "a8.2_8_6.e6bd93"
+    text = "↗ {@waypoint}활성화"
+
+    [[section.page.step]]
+    id = "a8.2_8_6.9f3b4c"
+    text = "{@waypoint}➞ {@town}{area}"
+    refs = { area = "area:2_8_town" }
+
+  [[section.page]]
+  area = "2_8_town" # 사안 야영지 / The Sarn Encampment
+
+    [[section.page.step]]
+    id = "a8.2_8_town.49cbdd"
+    text = "{@portal}➞ {area}"
+    refs = { area = "area:2_8_5" }
+
+  [[section.page]]
+  area = "2_8_5" # 목욕탕 / The Bath House (리그 시작)
+
+    [[section.page.step]]
+    id = "a8.2_8_5.c49618"
+    when = { league_start = true, optionals = true }
+    text = "투기장 방에서 정제의 오브 2~3개"
+
+    [[section.page.step]]
+    id = "a8.2_8_5.1391c5"
+    when = { league_start = true }
+    text = "{@trial}전직 시험 완료 후 {@area_move}➞ {area}"
+    refs = { area = "area:2_8_4" }
+    sub = ["← / ↖ / ↑ 모서리 확인", "방금 사용한 투기장 출구는 → 모서리에 있음"]
+
+  [[section.page]]
+  area = "2_8_5" # 목욕탕 / The Bath House (비리그 시작)
+
+    [[section.page.step]]
+    id = "a8.2_8_5.63413d"
+    when = { league_start = false }
+    text = "찾아서 {@area_move}➞ {area}"
+    refs = { area = "area:2_8_4" }
+    sub = ["← / ↖ / ↑ 모서리 확인", "방금 사용한 투기장 출구는 → 모서리에 있음"]
+
+  [[section.page]]
+  area = "2_8_4" # 고층 정원 / The High Gardens
+
+    [[section.page.step]]
+    id = "a8.2_8_4.41b730"
+    text = "투기장으로 가서 {@kill}{monster}"
+    refs = { monster = "monster:Metadata/Monsters/Frog/FrogGod/SilverFrog" }
+
+    [[section.page.step]]
+    id = "a8.2_8_4.38fa72"
     text = "{@logout}➞ {area}"
     refs = { area = "area:2_8_town" }
 
@@ -149,21 +235,27 @@ id = "a8"
   area = "2_8_town" # 사안 야영지 / The Sarn Encampment
 
     [[section.page.step]]
-    id = "a8.2_8_town.9ca677"
-    text = "{@quest}{quest}"
-    refs = { quest = "quest:a8q1" }
-    quest = "a8q1"
-
-    [[section.page.step]]
     id = "a8.2_8_town.e6b467"
-    text = "{@quest}{quest}"
-    refs = { quest = "quest:a8q7" }
+    text = "{@quest}{npc}: {quest} · 기술의 서"
+    refs = { npc = "npc:Metadata/NPC/Act8/Maramoa", quest = "quest:a8q7" }
     quest = "a8q7"
 
     [[section.page.step]]
+    id = "a8.2_8_town.9ca677"
+    text = "{@quest}{npc}: {quest} · 반지"
+    refs = { npc = "npc:Metadata/NPC/Act8/Hargan", quest = "quest:a8q1" }
+    quest = "a8q1"
+
+    [[section.page.step]]
+    id = "a8.2_8_town.26e975"
+    text = "{@quest}{npc}: {quest} · 기술의 서"
+    refs = { npc = "npc:Metadata/NPC/Act8/Hargan", quest = "quest:a8q4" }
+    quest = "a8q4"
+
+    [[section.page.step]]
     id = "a8.2_8_town.3e9cf7"
-    text = "{@quest}{quest}"
-    refs = { quest = "quest:a8q6" }
+    text = "{@quest}{npc}: {quest} · 기술의 서"
+    refs = { npc = "npc:Metadata/NPC/Act8/ClarissaTown", quest = "quest:a8q6" }
     quest = "a8q6"
 
     [[section.page.step]]
@@ -175,39 +267,43 @@ id = "a8"
   area = "2_8_12_1" # 솔라리스 사원 1층 / The Solaris Temple Level 1
 
     [[section.page.step]]
-    id = "a8.2_8_12_1.8a9700"
+    id = "a8.2_8_12_1.2828b6"
     text = "{@area_move}➞ {area}"
-    refs = { area = "area:2_8_11" }
+    refs = { area = "area:2_8_12_2" }
 
   [[section.page]]
-  area = "2_8_11" # 솔라리스 중앙 광장 / The Solaris Concourse
+  area = "2_8_12_2" # 솔라리스 사원 2층 / The Solaris Temple Level 2
 
     [[section.page.step]]
-    id = "a8.2_8_11.540ef3"
-    text = "{@area_move}➞ {area}"
-    refs = { area = "area:2_8_13" }
-    sub = ["↙", "솔라리스 사원 입구는 북쪽 끝을 찾거나 {@hint:수로를 거슬러} 올라가기"]
-    hint = "channel_upstream"
+    id = "a8.2_8_12_2.a3c505"
+    when = { league_start = true }
+    text = "{@kill}{monster}, {@quest_item:태양의 보주}"
+    refs = { monster = "monster:Metadata/Monsters/GuardianOfSolaris/GuardianOfSolaris" }
+    sub = ["위쪽 가장자리를 따라 투기장까지 · {@crafting}덫·지뢰 1"]
+
+    [[section.page.step]]
+    id = "a8.2_8_12_2.f17858"
+    when = { league_start = false }
+    text = "{@kill}{monster}, {@quest_item:태양의 보주}"
+    refs = { monster = "monster:Metadata/Monsters/GuardianOfSolaris/GuardianOfSolaris" }
+    sub = ["위쪽 가장자리를 따라 투기장까지"]
+
+    [[section.page.step]]
+    id = "a8.2_8_12_2.88a61e"
+    text = "{@portal}➞ {area}"
+    refs = { area = "area:2_8_town" }
 
   [[section.page]]
-  area = "2_8_13" # 항구 다리 / The Harbour Bridge
+  area = "2_8_town" # 사안 야영지 / The Sarn Encampment
 
     [[section.page.step]]
-    id = "a8.2_8_13.44230a"
-    text = "{@area_move}➞ {area}"
+    id = "a8.2_8_town.e2204b"
+    text = "{@waypoint}➞ {area}"
     refs = { area = "area:2_8_6" }
-
-  [[section.page]]
-  area = "2_8_6" # 루나리스 중앙 광장 / The Lunaris Concourse
-
-    [[section.page.step]]
-    id = "a8.2_8_6.e6bd93"
-    text = "{@waypoint}활성화"
-    sub = ["↖"]
 
     [[section.page.step]]
     id = "a8.2_8_6.7c525d"
-    text = "{@area_move}➞ {area}"
+    text = "↖ {@area_move}➞ {area}"
     refs = { area = "area:2_8_7_1_" }
 
   [[section.page]]
@@ -217,24 +313,30 @@ id = "a8"
     id = "a8.2_8_7_1_.5733dc"
     text = "{@area_move}➞ {area}"
     refs = { area = "area:2_8_7_2" }
+    sub = ["처음 복도가 ↖ 또는 ↗ 방향을 가리킴", "카펫이 이어지는 쪽으로 이동"]
 
   [[section.page]]
   area = "2_8_7_2" # 루나리스 사원 2층 / The Lunaris Temple Level 2
 
     [[section.page.step]]
-    id = "a8.2_8_7_2.1f5512"
+    id = "a8.2_8_7_2.77bda8"
+    when = { league_start = true }
     text = "{@kill}{monster}, {@quest_item:달의 보주}"
     refs = { monster = "monster:Metadata/Monsters/GuardianOfLunaris/GuardianOfLunaris" }
-    sub = ["오르는 계단 3개 · {@hint:화분 하나} 쪽"]
+    sub = ["오르는 계단 3개 · {@hint:화분 하나} 쪽", "큰 문 2개가 투기장으로 이어짐 · {@crafting}소환수 1"]
     hint = "single_flower-pot"
 
     [[section.page.step]]
-    id = "a8.2_8_7_2.c23fc1"
-    text = "{@crafting}소환수 1"
+    id = "a8.2_8_7_2.1f5512"
+    when = { league_start = false }
+    text = "{@kill}{monster}, {@quest_item:달의 보주}"
+    refs = { monster = "monster:Metadata/Monsters/GuardianOfLunaris/GuardianOfLunaris" }
+    sub = ["오르는 계단 3개 · {@hint:화분 하나} 쪽", "큰 문 2개가 투기장으로 이어짐"]
+    hint = "single_flower-pot"
 
     [[section.page.step]]
     id = "a8.2_8_7_2.88a61e"
-    text = "{@logout}➞ {area}"
+    text = "{@portal}➞ {area}"
     refs = { area = "area:2_8_town" }
 
   [[section.page]]
@@ -245,21 +347,17 @@ id = "a8"
     text = "{@waypoint}➞ {area}"
     refs = { area = "area:2_8_6" }
 
-  [[section.page]]
-  area = "2_8_6" # 루나리스 중앙 광장 / The Lunaris Concourse
-
     [[section.page.step]]
     id = "a8.2_8_6.33732c"
-    text = "{@area_move}➞ {area}"
+    text = "↘ {@area_move}➞ {area}"
     refs = { area = "area:2_8_13" }
-    sub = ["↘"]
 
   [[section.page]]
   area = "2_8_13" # 항구 다리 / The Harbour Bridge
 
     [[section.page.step]]
     id = "a8.2_8_13.45bc34"
-    text = "➞ 하늘의 성소 · 조각상"
+    text = "↗ 하늘의 성소 진입 (Lv.54 이상)"
 
     [[section.page.step]]
     id = "a8.2_8_13.b44ffb"
@@ -270,76 +368,3 @@ id = "a8"
     id = "a8.2_8_13.a727f8"
     text = "{@area_move}➞ {area}"
     refs = { area = "area:2_9_1" }
-    sub = ["Lv.58-62"]
-
-  [[section.page]]
-  area = "2_9_1" # 피의 수로 / The Blood Aqueduct
-
-    [[section.page.step]]
-    id = "a8.2_9_1.34c637"
-    text = "{@area_move}➞ {area}"
-    refs = { area = "area:2_9_town" }
-
-  [[section.page]]
-  area = "2_9_town" # 하이게이트 / Highgate
-
-    [[section.page.step]]
-    id = "a8.2_9_town.4d8509"
-    text = "{@waypoint}➞ {area}"
-    refs = { area = "area:2_8_6" }
-
-  [[section.page]]
-  area = "2_8_6" # 루나리스 중앙 광장 / The Lunaris Concourse
-
-    [[section.page.step]]
-    id = "a8.2_8_6.f59fe1"
-    text = "{@area_move}➞ {area}"
-    refs = { area = "area:2_8_5" }
-    sub = ["↓"]
-
-  [[section.page]]
-  area = "2_8_5" # 목욕탕 / The Bath House
-
-    [[section.page.step]]
-    id = "a8.2_8_5.27e231"
-    when = { league_start = true, optionals = true }
-    text = "투기장 방에서 정제의 오브 2~3개"
-
-    [[section.page.step]]
-    id = "a8.2_8_5.1391c5"
-    when = { league_start = true }
-    text = "{@trial}전직 시험"
-    sub = ["←"]
-
-    [[section.page.step]]
-    id = "a8.2_8_5.7c9377"
-    when = { league_start = true }
-    text = "{@crafting}플라스크 지속 1"
-
-    [[section.page.step]]
-    id = "a8.2_8_5.63413d"
-    text = "{@area_move}➞ {area}"
-    refs = { area = "area:2_8_4" }
-    sub = ["←"]
-
-  [[section.page]]
-  area = "2_8_4" # 고층 정원 / The High Gardens
-
-    [[section.page.step]]
-    id = "a8.2_8_4.41b730"
-    text = "➞ 공포의 웅덩이, {@kill}{monster}"
-    refs = { monster = "monster:Metadata/Monsters/Frog/FrogGod/SilverFrog" }
-
-    [[section.page.step]]
-    id = "a8.2_8_4.38fa72"
-    text = "{@portal}➞ {area}"
-    refs = { area = "area:2_8_town" }
-
-  [[section.page]]
-  area = "2_8_town" # 사안 야영지 / The Sarn Encampment
-
-    [[section.page.step]]
-    id = "a8.2_8_town.26e975"
-    text = "{@quest}{quest}"
-    refs = { quest = "quest:a8q4" }
-    quest = "a8q4"

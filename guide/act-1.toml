@@ -24,8 +24,8 @@ id = "a1"
 
     [[section.page.step]]
     id = "a1.1_1_town.a64efd"
-    text = "{@quest}{quest}"
-    refs = { quest = "quest:a1q1" }
+    text = "{@quest}{npc}: {quest}"
+    refs = { npc = "npc:Metadata/NPC/Act1/Tarkleigh", quest = "quest:a1q1" }
     quest = "a1q1"
     reward_offers = ["a1q1"]
 
@@ -52,13 +52,12 @@ id = "a1"
 
     [[section.page.step]]
     id = "a1.1_1_3.4a5909"
-    text = "{@quest_item:상형 문자} 3"
-    sub = ["{@hint:물줄기 따라} 둥지 3"]
+    text = "{@hint:물줄기 따라} {@quest}{@quest_item:상형 문자} 3개 찾기"
     hint = "follow_streams"
 
     [[section.page.step]]
     id = "a1.1_1_3.f65b98"
-    text = "{@area_move}➞ {area}"
+    text = "{@quest}➞ {area}"
     refs = { area = "area:1_1_4_1" }
 
   [[section.page]]
@@ -70,9 +69,6 @@ id = "a1"
     text = "{@waypoint}➞ {area}"
     refs = { area = "area:1_1_2" }
 
-  [[section.page]]
-  area = "1_1_2" # 해안 지대 / The Coast
-
     [[section.page.step]]
     id = "a1.1_1_2.61824b"
     when = { league_start = true }
@@ -83,11 +79,16 @@ id = "a1"
   area = "1_1_2a" # 물결 섬 / The Tidal Island
 
     [[section.page.step]]
+    id = "a1.1_1_2a.70efe1"
+    when = { league_start = true }
+    text = "← 쪽 벽 따라 이동"
+    sub = ["절벽이 보이면 → 쪽 벽 따라 이동"]
+
+    [[section.page.step]]
     id = "a1.1_1_2a.5589a8"
     when = { league_start = true }
-    text = "{@kill}{monster}, {@quest_item:약품 상자}"
+    text = "{@kill}{monster}, {@quest_item:약품 상자} (Lv.4)"
     refs = { monster = "monster:Metadata/Monsters/Cannibal/CannibalMaleBossHailrake" }
-    sub = ["←, 절벽이면 →", "Lv.4"]
 
     [[section.page.step]]
     id = "a1.1_1_2a.41ac48"
@@ -101,35 +102,22 @@ id = "a1"
     [[section.page.step]]
     id = "a1.1_1_town.cabfa1"
     when = { league_start = true }
-    text = "{@quest}{quest}"
-    refs = { quest = "quest:a1q4" }
+    text = "{@quest}{npc}: {quest}"
+    refs = { npc = "npc:Metadata/NPC/Act1/Tarkleigh", quest = "quest:a1q4" }
     quest = "a1q4"
     reward_offers = ["a1q4", "a1q4b"]
 
     [[section.page.step]]
     id = "a1.1_1_town.81cbae"
     when = { league_start = true }
-    text = "{@quest}{quest}"
-    refs = { quest = "quest:a1q5" }
+    text = "{@quest}{npc}: {quest}"
+    refs = { npc = "npc:Metadata/NPC/Act1/Nessa", quest = "quest:a1q5" }
     quest = "a1q5"
     reward_offers = ["a1q5b"]
 
     [[section.page.step]]
-    id = "a1.1_1_town.0b280f"
-    when = { league_start = false }
-    text = "{@waypoint}➞ {area}"
-    refs = { area = "area:1_1_town" }
-
-    [[section.page.step]]
-    id = "a1.1_1_town.1131d8"
-    when = { league_start = false }
-    text = "{@quest}{quest}"
-    refs = { quest = "quest:a1q4" }
-    quest = "a1q4"
-    reward_offers = ["a1q4", "a1q4b"]
-
-    [[section.page.step]]
     id = "a1.1_1_town.5e3062"
+    when = { league_start = true }
     text = "{@waypoint}➞ {area}"
     refs = { area = "area:1_1_4_1" }
 
@@ -137,24 +125,12 @@ id = "a1"
   area = "1_1_4_1" # 물에 잠긴 길 / The Submerged Passage
 
     [[section.page.step]]
-    id = "a1.1_1_4_1.462fa3"
-    when = { league_start = true }
-    text = "안전 경로: 다리 또는 심연 입구 근처에 {@portal}설치"
-    sub = ["이후 {ledge}로 이동"]
-    refs = { ledge = "area:1_1_5" }
-
-    [[section.page.step]]
-    id = "a1.1_1_4_1.71e98b"
-    when = { league_start = true }
-    text = "빠른 경로: {@area_move}➞ {area}"
-    sub = ["{@kill}{monster} 처치 후 보트로 복귀"]
-    refs = { area = "area:1_1_4_0", monster = "monster:Metadata/Monsters/ShieldCrabs/ShieldCrabBossSlowAura" }
-
-    [[section.page.step]]
-    id = "a1.1_1_4_1.7b4fd0"
-    when = { league_start = true }
-    text = "{@area_move}➞ {area}"
-    refs = { area = "area:1_1_5" }
+    id = "a1.1_1_town.1131d8"
+    when = { league_start = false }
+    text = "PoB를 불러왔다면 은신처의 {npc}에게 {@buy}젬 구매: {mercy}, {quest}"
+    refs = { npc = "npc:Metadata/NPC/Epilogue/LillyHideout", mercy = "quest:a1q5", quest = "quest:a1q4" }
+    quest = "a1q4"
+    reward_offers = ["a1q4", "a1q4b"]
 
     [[section.page.step]]
     id = "a1.1_1_4_1.0be4ae"
@@ -169,15 +145,15 @@ id = "a1"
     [[section.page.step]]
     id = "a1.1_1_4_0.a231c8"
     when = { league_start = false }
-    text = "{@kill}{monster}"
+    text = "{@kill}{monster} 찾기 (에센스)"
     refs = { monster = "monster:Metadata/Monsters/ShieldCrabs/ShieldCrabBossSlowAura" }
-    sub = ["{@hint:입구 반대편 모서리} · 빈 방"]
+    sub = ["시작 지점과 전투장은 {@hint:반대편 모서리}"]
     hint = "opposite_corners"
 
     [[section.page.step]]
     id = "a1.1_1_4_0.e6dabd"
     when = { league_start = false }
-    text = "배 ➞ {area}"
+    text = "{@area_move}보트로 ➞ {area}"
     refs = { area = "area:1_1_4_1" }
 
   [[section.page]]
@@ -186,7 +162,30 @@ id = "a1"
     [[section.page.step]]
     id = "a1.1_1_4_1.fbfe8a"
     when = { league_start = false }
-    text = "{@area_move}➞ {area}"
+    text = "{@area_move}➞ 근처 {area}"
+    refs = { area = "area:1_1_5" }
+
+  [[section.page]]
+  area = "1_1_4_1" # 물에 잠긴 길 / The Submerged Passage
+
+    [[section.page.step]]
+    id = "a1.1_1_4_1.462fa3"
+    when = { league_start = true }
+    text = "안전 경로: 다리 또는 {depths} 입구 근처에 {@portal}설치"
+    refs = { depths = "area:1_1_4_0", ledge = "area:1_1_5" }
+    sub = ["이후 {ledge}로 이동"]
+
+    [[section.page.step]]
+    id = "a1.1_1_4_1.71e98b"
+    when = { league_start = true }
+    text = "빠른 경로: {@area_move}➞ {area}"
+    refs = { area = "area:1_1_4_0", monster = "monster:Metadata/Monsters/ShieldCrabs/ShieldCrabBossSlowAura" }
+    sub = ["{@kill}{monster} 처치 후 보트로 복귀"]
+
+    [[section.page.step]]
+    id = "a1.1_1_4_1.7b4fd0"
+    when = { league_start = true }
+    text = "{@area_move}➞ {area} 찾아 진입"
     refs = { area = "area:1_1_5" }
 
   [[section.page]]
@@ -194,24 +193,22 @@ id = "a1"
 
     [[section.page.step]]
     id = "a1.1_1_5.8389bc"
-    text = "{@area_move}➞ {area}"
+    text = "벽 따라 {@area_move}➞ {area}"
     refs = { area = "area:1_1_6" }
+    sub = ["안전 경로: 절벽 따라 이동"]
 
   [[section.page]]
   area = "1_1_6" # 고개 / The Climb
 
     [[section.page.step]]
     id = "a1.1_1_6.a639e1"
-    text = "{@area_move}➞ {area}"
+    text = "가장자리 따라 {@area_move}➞ {area}"
     refs = { area = "area:1_1_7_1" }
-
-  [[section.page]]
-  area = "1_1_7_1" # 수용소 하층 / The Lower Prison
 
     [[section.page.step]]
     id = "a1.1_1_7_1.fbd869"
     when = { league_start = true }
-    text = "{@waypoint}➞ {area}"
+    text = "{@waypoint}➞ {@town}{area}"
     refs = { area = "area:1_1_town" }
 
   [[section.page]]
@@ -221,21 +218,21 @@ id = "a1"
     id = "a1.1_1_town.50c78f"
     when = { league_start = true }
     text = "안전 경로였다면 {@portal}➞ {passage} ➞ {area}"
-    sub = ["{@kill}{monster} 처치 후 {@logout}마을 복귀"]
+    sub = ["{@kill}{monster} 처치 (에센스) 후 {@logout}마을 복귀"]
     refs = { passage = "area:1_1_4_1", area = "area:1_1_4_0", monster = "monster:Metadata/Monsters/ShieldCrabs/ShieldCrabBossSlowAura" }
 
     [[section.page.step]]
     id = "a1.1_1_town.8c52ad"
     when = { league_start = true }
-    text = "{@quest}{quest}"
-    refs = { quest = "quest:a1q7" }
+    text = "{@quest}{npc}: {quest} 기술의 서"
+    refs = { npc = "npc:Metadata/NPC/Act1/Tarkleigh", quest = "quest:a1q7" }
     quest = "a1q7"
 
     [[section.page.step]]
     id = "a1.1_1_town.b2d3db"
     when = { league_start = true }
-    text = "{@quest}{quest}"
-    refs = { quest = "quest:a1q2" }
+    text = "{@quest}{npc}: {quest}"
+    refs = { npc = "npc:Metadata/NPC/Act1/Nessa", quest = "quest:a1q2" }
     quest = "a1q2"
     reward_offers = ["a1q2b"]
 
@@ -265,15 +262,14 @@ id = "a1"
     [[section.page.step]]
     id = "a1.1_1_7_2.247783"
     when = { league_start = true, optionals = true }
-    text = "{@hint:약제사의 금고}"
+    text = "{@hint:약제사의 금고} 찾기"
     hint = "chemist's_strongbox"
-    sub = ["스위치로 개방 · 수은 플라스크가 나올 수 있음"]
+    sub = ["수은 플라스크가 나올 수 있음"]
 
     [[section.page.step]]
     id = "a1.1_1_7_2.ecd76e"
-    text = "➞ 간수의 숙소, {@kill}{monster}"
+    text = "{@kill}{monster} 찾아 처치 (Lv.8–10)"
     refs = { monster = "monster:Metadata/Monsters/Brute/BossBrute" }
-    sub = ["Lv.8"]
 
     [[section.page.step]]
     id = "a1.1_1_7_2.f20259"
@@ -286,22 +282,22 @@ id = "a1"
     [[section.page.step]]
     id = "a1.1_1_town.66e034"
     when = { league_start = false }
-    text = "{@quest}{quest}"
-    refs = { quest = "quest:a1q7" }
+    text = "{@quest}{npc}: {quest} 기술의 서"
+    refs = { npc = "npc:Metadata/NPC/Act1/Tarkleigh", quest = "quest:a1q7" }
     quest = "a1q7"
 
     [[section.page.step]]
     id = "a1.1_1_town.b2d3db.2"
-    text = "{@quest}{quest}"
-    refs = { quest = "quest:a1q2" }
+    text = "{@quest}{npc}: {quest}"
+    refs = { npc = "npc:Metadata/NPC/Act1/Tarkleigh", quest = "quest:a1q2" }
     quest = "a1q2"
     reward_offers = ["a1q2"]
 
     [[section.page.step]]
     id = "a1.1_1_town.963eb1"
     when = { league_start = false }
-    text = "{@quest}{quest}"
-    refs = { quest = "quest:a1q2" }
+    text = "{@quest}{npc}: {quest}"
+    refs = { npc = "npc:Metadata/NPC/Act1/Nessa", quest = "quest:a1q2" }
     quest = "a1q2"
     reward_offers = ["a1q2b"]
 
@@ -309,7 +305,7 @@ id = "a1"
     id = "a1.1_1_town.fbd73c"
     when = { league_start = true, optionals = true }
     text = "여분의 수은 플라스크가 있다면 상점에 판매"
-    sub = ["이동 속도 장화 + 수은 플라스크 + 확장의 오브 ➞ 이동 속도 증가"]
+    sub = ["수은 플라스크 + 확장의 오브 + 이동 속도 장화"]
 
     [[section.page.step]]
     id = "a1.1_1_town.fcee7d"
@@ -320,24 +316,27 @@ id = "a1"
   area = "1_1_8" # 죄수의 문 / Prisoner's Gate
 
     [[section.page.step]]
-    id = "a1.1_1_8.8b5625"
-    text = "{@area_move}➞ {area}"
-    refs = { area = "area:1_1_9" }
-    sub = ["{@hint:길 옆 절벽 아래}"]
+    id = "a1.1_1_8.d44da3"
+    text = "{@hint:길 옆 절벽 아래} 통로로 이동"
     hint = "ledge_near_road"
+
+    [[section.page.step]]
+    id = "a1.1_1_8.8b5625"
+    text = "벽 따라 {@area_move}➞ {area}"
+    refs = { area = "area:1_1_9" }
 
   [[section.page]]
   area = "1_1_9" # 배들의 묘지 / The Ship Graveyard
 
     [[section.page.step]]
     id = "a1.1_1_9.1dde64"
-    text = "벽 따라 출구 2개 찾기"
+    text = "벽 따라 {@area_move}출구 2개 찾기"
     refs = { cavern = "area:1_1_11_1", cave = "area:1_1_9a", town = "area:1_1_town" }
-    sub = ["{cavern} 먼저: {@waypoint}활성화 후 돌아오기", "{cave} 먼저: {@portal}설치 → {cavern}", "{@waypoint}➞ {town}, {@portal}로 복귀"]
+    sub = ["{cavern} 먼저: 들어가서 {@waypoint}활성화 후 복귀, {cave} 진입", "{cave} 먼저: {@portal}설치 후 {cavern} 진입, {@waypoint}➞ {@town}{town}"]
 
     [[section.page.step]]
     id = "a1.1_1_9.a60968"
-    text = "{@area_move}➞ {area}"
+    text = "(필요하면 {@portal}로 복귀) {@area_move}➞ {area}"
     refs = { area = "area:1_1_9a" }
 
   [[section.page]]
@@ -346,7 +345,7 @@ id = "a1"
     [[section.page.step]]
     id = "a1.1_1_9a.a2a06a"
     text = "{@quest}노예 소녀 찾기 → {@quest_item:올플레임}"
-    sub = ["{@hint:입구 반대편 모서리}"]
+    sub = ["시작 지점과 소녀는 {@hint:반대편 모서리}"]
     hint = "opposite_corners"
 
     [[section.page.step]]
@@ -372,14 +371,14 @@ id = "a1"
 
     [[section.page.step]]
     id = "a1.1_1_town.a4b6f8"
-    text = "{@quest}{quest}"
-    refs = { quest = "quest:a1q6" }
+    text = "{@quest}{npc}: {quest} 기술의 서"
+    refs = { npc = "npc:Metadata/NPC/Act1/Bestel", quest = "quest:a1q6" }
     quest = "a1q6"
 
     [[section.page.step]]
     id = "a1.1_1_town.f3972d"
-    text = "{@quest}{quest}"
-    refs = { quest = "quest:a1q3" }
+    text = "{@quest}{npc}: {quest}"
+    refs = { npc = "npc:Metadata/NPC/Act1/Nessa", quest = "quest:a1q3" }
     quest = "a1q3"
     reward_offers = ["a1q3"]
 
@@ -395,16 +394,16 @@ id = "a1"
     id = "a1.1_1_11_1.4c5d24"
     text = "{@area_move}➞ {area}"
     refs = { area = "area:1_1_11_2" }
-    sub = ["물길 따라"]
+    sub = ["물 흐르는 방향을 따라 이동"]
 
   [[section.page]]
   area = "1_1_11_2" # 분노의 암굴 / The Cavern of Anger
 
     [[section.page.step]]
     id = "a1.1_1_11_2.4e58a0"
-    text = "➞ 머베일의 소굴, {@kill}{monster}"
+    text = "{@area_move}➞ 머베일의 소굴, {@kill}{monster} (Lv.11–13)"
     refs = { monster = "monster:Metadata/Monsters/seawitchillusion/BossMerveil" }
-    sub = ["물길 따라", "Lv.11-13"]
+    sub = ["물 흐르는 방향을 따라 이동"]
 
     [[section.page.step]]
     id = "a1.1_1_11_2.08496f"

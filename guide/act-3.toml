@@ -7,27 +7,21 @@ datapack_min = "3.29"
 id = "a3"
 
   [[section.page]]
-  area = "1_2_14_3" # 고대 피라미드 / The Ancient Pyramid
-
-    [[section.page.step]]
-    id = "a3.1_2_14_3.16a25b"
-    text = "{@area_move}➞ {area}"
-    refs = { area = "area:1_3_1" }
-
-  [[section.page]]
   area = "1_3_1" # 사안 시내 / The City of Sarn
 
     [[section.page.step]]
     id = "a3.1_3_1.34b3da"
-    text = "{@crafting}이동 속도 1"
+    when = { league_start = true }
+    text = "↘ {@crafting}이동 속도 1"
 
     [[section.page.step]]
     id = "a3.1_3_1.2715a9"
-    text = "클라리사 구출·대화"
+    text = "↖ {@quest}{npc} 구출"
+    refs = { npc = "npc:Metadata/NPC/Act3/ClarissaSlums" }
 
     [[section.page.step]]
     id = "a3.1_3_1.a544f1"
-    text = "{@area_move}➞ {area}"
+    text = "↙ {@area_move}➞ {area}"
     refs = { area = "area:1_3_town" }
 
   [[section.page]]
@@ -37,16 +31,12 @@ id = "a3"
     id = "a3.1_3_town.74feec"
     text = "{@area_move}➞ {area}"
     refs = { area = "area:1_3_2" }
-    sub = ["↑"]
-
-  [[section.page]]
-  area = "1_3_2" # 빈민가 / The Slums
 
     [[section.page.step]]
     id = "a3.1_3_2.4088fe"
     text = "{@area_move}➞ {area}"
     refs = { area = "area:1_3_3_1" }
-    sub = ["계단 따라 · 출구는 {@hint:입구 반대편 모서리}"]
+    sub = ["입구와 출구는 {@hint:서로 반대편 모서리}"]
     hint = "opposite_corners"
 
   [[section.page]]
@@ -59,12 +49,8 @@ id = "a3"
 
     [[section.page.step]]
     id = "a3.1_3_3_1.8e27c5"
-    text = "{@kill}{monster}, {@quest_item:톨먼의 팔찌}"
+    text = "{@kill}{monster}, {@quest}{@quest_item:톨먼의 팔찌}"
     refs = { monster = "monster:Metadata/Monsters/Axis/PietyEscape" }
-
-    [[section.page.step]]
-    id = "a3.1_3_3_1.668e5c"
-    text = "{@crafting}방어력 1"
 
     [[section.page.step]]
     id = "a3.1_3_3_1.467f99"
@@ -75,28 +61,28 @@ id = "a3"
   area = "1_3_town" # 사안 야영지 / The Sarn Encampment
 
     [[section.page.step]]
-    id = "a3.1_3_town.31938e"
-    text = "클라리사, {@quest_item:하수도 열쇠}"
-
-    [[section.page.step]]
     id = "a3.1_3_town.05cb4a"
-    text = "{@quest}{quest}"
-    refs = { quest = "quest:a3q1" }
+    text = "{@quest}{npc}: {quest}"
+    refs = { npc = "npc:Metadata/NPC/Act3/Maramoa", quest = "quest:a3q1" }
     quest = "a3q1"
     reward_offers = ["a3q1"]
+
+    [[section.page.step]]
+    id = "a3.1_3_town.31938e"
+    text = "{@quest}{npc}: {@quest_item:하수도 열쇠}"
+    refs = { npc = "npc:Metadata/NPC/Act3/ClarissaTown" }
 
     [[section.page.step]]
     id = "a3.1_3_town.74feec.2"
     text = "{@area_move}➞ {area}"
     refs = { area = "area:1_3_2" }
-    sub = ["↑"]
 
   [[section.page]]
   area = "1_3_2" # 빈민가 / The Slums
 
     [[section.page.step]]
     id = "a3.1_3_2.eb73af"
-    text = "{@area_move}➞ {area}"
+    text = "{@quest}{@quest_item:쇠창살} 열기, {@area_move}➞ {area}"
     refs = { area = "area:1_3_10_1" }
 
   [[section.page]]
@@ -104,19 +90,16 @@ id = "a3"
 
     [[section.page.step]]
     id = "a3.1_3_10_1.274fab"
-    text = "{@quest_item:백금 흉상} 1"
-
-    [[section.page.step]]
-    id = "a3.1_3_10_1.b3ea2a"
-    text = "{@waypoint}활성화"
+    text = "↖ {@quest}{@quest_item:백금 흉상} 1, ↗ {@waypoint}활성화"
 
     [[section.page.step]]
     id = "a3.1_3_10_1.753a47"
-    text = "{@quest_item:백금 흉상} 2"
+    text = "{@quest}{@quest_item:백금 흉상} 2가 있는 방 크기 확인"
+    sub = ["작은 방이면 {@quest}{@quest_item:백금 흉상} 3은 →, 아니면 ↖"]
 
     [[section.page.step]]
     id = "a3.1_3_10_1.a20751"
-    text = "{@area_move}➞ {area}"
+    text = "↑ {@area_move}➞ {area}"
     refs = { area = "area:1_3_5" }
 
   [[section.page]]
@@ -124,14 +107,20 @@ id = "a3"
 
     [[section.page.step]]
     id = "a3.1_3_5.b3ea2a"
-    text = "{@waypoint}활성화"
+    text = "↑ 가장자리 따라 {@waypoint}활성화"
 
     [[section.page.step]]
     id = "a3.1_3_5.e2646c"
     when = { league_start = true }
-    text = "{@area_move}➞ {area}"
+    text = "↑ {@area_move}➞ {area}"
     refs = { area = "area:1_3_6" }
-    sub = ["주변"]
+
+    [[section.page.step]]
+    id = "a3.1_3_5.230a61"
+    when = { league_start = false }
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:1_3_7" }
+    sub = ["모서리 탐색"]
 
   [[section.page]]
   area = "1_3_6" # 지하 묘지 / The Catacombs
@@ -144,12 +133,8 @@ id = "a3"
     hint = "adjacent_corners1"
 
     [[section.page.step]]
-    id = "a3.1_3_6.a7e074"
-    when = { league_start = true }
-    text = "{@crafting}공격 원소 피해 1"
-
-    [[section.page.step]]
     id = "a3.1_3_6.467f99"
+    when = { league_start = true }
     text = "{@logout}➞ {area}"
     refs = { area = "area:1_3_town" }
 
@@ -158,12 +143,15 @@ id = "a3"
 
     [[section.page.step]]
     id = "a3.1_3_town.eeeea0"
-    text = "{@quest}{quest}"
-    refs = { quest = "quest:a3q11" }
+    when = { league_start = true }
+    text = "{@quest}{npc}: {@quest_item:기술의 서} ({quest})"
+    refs = { npc = "npc:Metadata/NPC/Act3/Hargan", quest = "quest:a3q11" }
+    sub = ["23레벨 이상이면 4연결 장비 확인"]
     quest = "a3q11"
 
     [[section.page.step]]
     id = "a3.1_3_town.915ad7"
+    when = { league_start = true }
     text = "{@waypoint}➞ {area}"
     refs = { area = "area:1_3_5" }
 
@@ -172,66 +160,34 @@ id = "a3"
 
     [[section.page.step]]
     id = "a3.1_3_5.160ee6"
+    when = { league_start = true }
     text = "{@area_move}➞ {area}"
     refs = { area = "area:1_3_7" }
-    sub = ["↑"]
+    sub = ["모서리 탐색"]
 
   [[section.page]]
   area = "1_3_7" # 전쟁터 / The Battlefront
 
     [[section.page.step]]
-    id = "a3.1_3_7.e6bd93"
-    text = "{@waypoint}활성화"
-    sub = ["↖"]
+    id = "a3.1_3_7.361c0e"
+    text = "23레벨 미만이면 레벨 올리기"
 
     [[section.page.step]]
     id = "a3.1_3_7.f29395"
-    text = "{@quest_item:끈 감개}"
-    sub = ["↙"]
-
-    [[section.page.step]]
-    id = "a3.1_3_7.1bfcb0"
-    text = "{@area_move}➞ {area}"
-    refs = { area = "area:1_3_8_1" }
-    sub = ["↗"]
-
-  [[section.page]]
-  area = "1_3_8_1" # 솔라리스 사원 1층 / The Solaris Temple Level 1
-
-    [[section.page.step]]
-    id = "a3.1_3_8_1.648c3d"
-    text = "{@area_move}➞ {area}"
-    refs = { area = "area:1_3_8_2" }
-    sub = ["{@hint:수로를 거슬러} 올라가기"]
-    hint = "channel_upstream"
-
-  [[section.page]]
-  area = "1_3_8_2" # 솔라리스 사원 2층 / The Solaris Temple Level 2
-
-    [[section.page.step]]
-    id = "a3.1_3_8_2.8aa522"
-    text = "➞ 영원한 실험실, {@crafting}화염 피해 1"
-
-    [[section.page.step]]
-    id = "a3.1_3_8_2.09d65c"
-    text = "{@waypoint}➞ {area}"
-    refs = { area = "area:1_3_7" }
-
-  [[section.page]]
-  area = "1_3_7" # 전쟁터 / The Battlefront
+    text = "↖ {@waypoint}활성화 후 ↙ {@quest}{@quest_item:끈 감개}"
 
     [[section.page.step]]
     id = "a3.1_3_7.5d8df9"
-    text = "{@area_move}➞ {area}"
+    text = "↖ {@area_move}➞ {area}"
     refs = { area = "area:1_3_9" }
-    sub = ["↖"]
+    recommended_level = 24
 
   [[section.page]]
   area = "1_3_9" # 항구 / The Docks
 
     [[section.page.step]]
     id = "a3.1_3_9.9829c8"
-    text = "{@quest_item:마석 아황산염}"
+    text = "가장자리 따라 {@quest}{@quest_item:마석 아황산염}"
 
     [[section.page.step]]
     id = "a3.1_3_9.467f99"
@@ -242,8 +198,30 @@ id = "a3"
   area = "1_3_town" # 사안 야영지 / The Sarn Encampment
 
     [[section.page.step]]
-    id = "a3.1_3_town.27376e"
+    id = "a3.1_3_town.529ae6"
+    when = { league_start = false }
+    text = "{@quest}{npc}: {@quest_item:기술의 서} ({quest})"
+    refs = { npc = "npc:Metadata/NPC/Act3/Hargan", quest = "quest:a3q11" }
+    quest = "a3q11"
+
+    [[section.page.step]]
+    id = "a3.1_3_town.484c98"
     text = "{@waypoint}➞ {area}"
+    refs = { area = "area:1_3_7" }
+
+  [[section.page]]
+  area = "1_3_7" # 전쟁터 / The Battlefront
+
+    [[section.page.step]]
+    id = "a3.1_3_7.1bfcb0"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:1_3_8_1" }
+    sub = ["{@hint:수로를 거슬러} 올라가기"]
+    hint = "channel_upstream"
+
+    [[section.page.step]]
+    id = "a3.1_3_8_1.648c3d"
+    text = "{@area_move}➞ {area}"
     refs = { area = "area:1_3_8_2" }
 
   [[section.page]]
@@ -251,19 +229,16 @@ id = "a3"
 
     [[section.page.step]]
     id = "a3.1_3_8_2.6ab6d0"
-    text = "디알라 대화"
+    when = { league_start = false }
+    text = "{@quest}{npc}: {@quest_item:목걸이}, {@quest_item:지옥불 활석}"
+    refs = { npc = "npc:Metadata/NPC/Act3/Dialla" }
 
     [[section.page.step]]
-    id = "a3.1_3_8_2.2d38c9"
-    text = "{@quest}{quest}"
-    refs = { quest = "quest:a3q4" }
-    quest = "a3q4"
-
-    [[section.page.step]]
-    id = "a3.1_3_8_2.c74415"
-    text = "{@quest}{quest}, {@quest_item:지옥불 활석}"
-    refs = { quest = "quest:a3q5" }
-    quest = "a3q5"
+    id = "a3.1_3_8_2.5daec1"
+    when = { league_start = true }
+    text = "{@quest}{npc}: {@quest_item:목걸이}, {@quest_item:지옥불 활석}"
+    refs = { npc = "npc:Metadata/NPC/Act3/Dialla" }
+    sub = ["옆 {@kill}방에 {@crafting}화염 피해 1"]
 
     [[section.page.step]]
     id = "a3.1_3_8_2.efb4a7"
@@ -275,11 +250,7 @@ id = "a3"
 
     [[section.page.step]]
     id = "a3.1_3_10_1.2af697"
-    text = "{@quest_item:산 송장} 제거"
-
-    [[section.page.step]]
-    id = "a3.1_3_10_1.6b0704"
-    text = "{@crafting}물리 피해 1"
+    text = "{@quest}{@quest_item:산 송장} 태우기"
 
     [[section.page.step]]
     id = "a3.1_3_10_1.c0b141"
@@ -290,18 +261,13 @@ id = "a3"
   area = "1_3_13" # 칠흑의 군단 주둔지 / The Ebony Barracks
 
     [[section.page.step]]
-    id = "a3.1_3_13.b3ea2a"
-    text = "{@waypoint}활성화"
-
-    [[section.page.step]]
     id = "a3.1_3_13.64b620"
-    text = "{@kill}{monster}"
+    text = "{@waypoint}활성화, ↖ {@kill}{monster}"
     refs = { monster = "monster:Metadata/Monsters/Axis/AxisGeneral" }
-    sub = ["↖"]
 
     [[section.page.step]]
     id = "a3.1_3_13.ed69d8"
-    text = "{@area_move}➞ {area}"
+    text = "↖ {@area_move}➞ {area}"
     refs = { area = "area:1_3_14_1" }
 
   [[section.page]]
@@ -311,20 +277,28 @@ id = "a3"
     id = "a3.1_3_14_1.cbc684"
     text = "{@area_move}➞ {area}"
     refs = { area = "area:1_3_14_2" }
+    sub = ["처음 복도는 ↖ 또는 ↗", "복도가 가리키는 방향으로 카펫 따라가기"]
 
   [[section.page]]
   area = "1_3_14_2" # 루나리스 사원 2층 / The Lunaris Temple Level 2
 
     [[section.page.step]]
     id = "a3.1_3_14_2.b53fbc"
+    when = { league_start = false }
     text = "{@kill}{monster}, {@quest_item:탑 열쇠}"
     refs = { monster = "monster:Metadata/Monsters/Axis/PietyBoss" }
-    sub = ["오르는 계단 · {@hint:수레 한 대} 쪽"]
+    sub = ["계단 세 번 오르고 {@hint:수레 한 대} 쪽", "큰 문 두 개를 지나 보스 방으로"]
     hint = "single_wagon"
+    recommended_level = 27
 
     [[section.page.step]]
-    id = "a3.1_3_14_2.fb6467"
-    text = "{@crafting}번개 피해 1"
+    id = "a3.1_3_14_2.5dd7a1"
+    when = { league_start = true }
+    text = "{@kill}{monster}, {@quest_item:탑 열쇠}"
+    refs = { monster = "monster:Metadata/Monsters/Axis/PietyBoss" }
+    sub = ["계단 세 번 오르고 {@hint:수레 한 대} 쪽", "큰 문 두 개를 지나 보스 방으로 · {@crafting}번개 피해 1"]
+    hint = "single_wagon"
+    recommended_level = 27
 
     [[section.page.step]]
     id = "a3.1_3_14_2.467f99"
@@ -335,17 +309,23 @@ id = "a3"
   area = "1_3_town" # 사안 야영지 / The Sarn Encampment
 
     [[section.page.step]]
+    id = "a3.1_3_town.d8803b"
+    text = "{@quest}{npc}: {quest}"
+    refs = { npc = "npc:Metadata/NPC/Act3/Maramoa", quest = "quest:a3q8" }
+    quest = "a3q8"
+    reward_offers = ["a3q8"]
+
+    [[section.page.step]]
     id = "a3.1_3_town.72a7fe"
-    text = "{@quest}{quest}"
-    refs = { quest = "quest:a3q9" }
+    text = "{@quest}{npc}: {@quest_item:기술의 서} ({quest})"
+    refs = { npc = "npc:Metadata/NPC/Act3/Grigor", quest = "quest:a3q9" }
     quest = "a3q9"
 
     [[section.page.step]]
-    id = "a3.1_3_town.d8803b"
-    text = "{@quest}{quest}"
-    refs = { quest = "quest:a3q8" }
-    quest = "a3q8"
-    reward_offers = ["a3q8"]
+    id = "a3.1_3_town.9a1b05"
+    when = { league_start = false }
+    text = "{@buy}PoB 불러온 뒤 은신처에서 {npc}에게 젬 구매 ({quest})"
+    refs = { npc = "npc:Metadata/NPC/Act6/Lilly", quest = "quest:a3q12" }
 
     [[section.page.step]]
     id = "a3.1_3_town.0c4502"
@@ -357,28 +337,21 @@ id = "a3"
 
     [[section.page.step]]
     id = "a3.1_3_13.9eb2b8"
-    text = "{@area_move}➞ {area}"
+    text = "↗ {@area_move}➞ {area}"
     refs = { area = "area:1_3_15" }
-    sub = ["↗"]
 
   [[section.page]]
   area = "1_3_15" # 황실 정원 / The Imperial Gardens
 
     [[section.page.step]]
     id = "a3.1_3_15.d89dd0"
-    text = "{@waypoint}활성화"
-    sub = ["길 따라"]
+    when = { league_start = true }
+    text = "길 따라 {@waypoint}활성화"
 
     [[section.page.step]]
     id = "a3.1_3_15.ad2124"
     when = { league_start = true }
-    text = "{@trial}전직 시험"
-    sub = ["↑"]
-
-    [[section.page.step]]
-    id = "a3.1_3_15.a23ad1"
-    when = { league_start = true }
-    text = "{@crafting}전체 능력치 1"
+    text = "↗, ↑ {@trial}전직 시험"
 
     [[section.page.step]]
     id = "a3.1_3_15.d501e3"
@@ -400,44 +373,37 @@ id = "a3"
 
     [[section.page.step]]
     id = "a3.1_3_15.ea2b16"
-    when = { library = true }
-    text = "{@area_move}➞ {area}"
+    when = { league_start = true, library = true }
+    text = "↖ 길 따라 {@area_move}➞ {area}"
     refs = { area = "area:1_3_17_1" }
-    sub = ["↖"]
 
   [[section.page]]
   area = "1_3_17_1" # 도서관 / The Library
 
     [[section.page.step]]
     id = "a3.1_3_17_1.93b8d3"
-    when = { library = true }
-    text = "{@waypoint}활성화"
+    when = { league_start = true, library = true }
+    text = "{@waypoint}활성화 · 헐거워진 촛대 찾기"
 
     [[section.page.step]]
     id = "a3.1_3_17_1.c2d3f8"
-    when = { library = true }
-    text = "촛대 ➞ {area}"
+    when = { league_start = true, library = true }
+    text = "{@area_move}➞ {area}"
     refs = { area = "area:1_3_17_2" }
-    sub = ["좁은 복도"]
 
   [[section.page]]
   area = "1_3_17_2" # 문서 보관소 / The Archives
 
     [[section.page.step]]
-    id = "a3.1_3_17_2.ee5785"
-    when = { library = true }
-    text = "{@crafting}생명·마나 재생 1"
-    sub = ["조합법은 {@hint:좁은 복도의 촛대} 근처"]
+    id = "a3.1_3_17_2.2d8a17"
+    when = { league_start = true, library = true }
+    text = "{@quest}{@quest_item:황금 책자} 4개 찾기"
+    sub = ["{@crafting}조합법은 {@hint:좁은 복도의 촛대} 근처"]
     hint = "candle_in_a_narrow_corridor"
 
     [[section.page.step]]
-    id = "a3.1_3_17_2.2d8a17"
-    when = { library = true }
-    text = "{@quest_item:황금 책자} 4"
-
-    [[section.page.step]]
     id = "a3.1_3_17_2.226fe0"
-    when = { library = true }
+    when = { league_start = true, library = true }
     text = "{@logout}➞ {area}"
     refs = { area = "area:1_3_town" }
 
@@ -445,26 +411,30 @@ id = "a3"
   area = "1_3_town" # 사안 야영지 / The Sarn Encampment
 
     [[section.page.step]]
+    id = "a3.1_3_town.39d229"
+    when = { league_start = true, library = true }
+    text = "젬 구매에 쓸 화폐 지참"
+
+    [[section.page.step]]
     id = "a3.1_3_town.094c13"
-    when = { library = true }
+    when = { league_start = true, library = true }
     text = "{@waypoint}➞ {area}"
     refs = { area = "area:1_3_17_1" }
-    sub = ["젬 화폐 지참"]
 
   [[section.page]]
   area = "1_3_17_1" # 도서관 / The Library
 
     [[section.page.step]]
     id = "a3.1_3_17_1.9e9ac1"
-    when = { library = true }
-    text = "{@quest}{quest}"
-    refs = { quest = "quest:a3q12" }
+    when = { league_start = true, library = true }
+    text = "{@quest}{npc}: {quest}"
+    refs = { npc = "npc:Metadata/NPC/Act3/Siosa", quest = "quest:a3q12" }
     quest = "a3q12"
     reward_offers = ["a3q12"]
 
     [[section.page.step]]
     id = "a3.1_3_17_1.3d73a6"
-    when = { library = true }
+    when = { league_start = true, library = true }
     text = "{@waypoint}➞ {area}"
     refs = { area = "area:1_3_15" }
 
@@ -472,8 +442,19 @@ id = "a3"
   area = "1_3_15" # 황실 정원 / The Imperial Gardens
 
     [[section.page.step]]
+    id = "a3.1_3_15.35ab8d"
+    when = { league_start = false }
+    text = "길 따라 {@waypoint}활성화"
+
+    [[section.page.step]]
+    id = "a3.1_3_15.774dee"
+    text = "조기 전직: {town}의 {area}에서 {@trial}일반 미궁"
+    refs = { town = "area:1_3_town", area = "area:Labyrinth_Airlock" }
+    sub = ["지역 레벨 33 · 나중에 진행해도 됨"]
+
+    [[section.page.step]]
     id = "a3.1_3_15.3c7b71"
-    text = "{@area_move}➞ {area}"
+    text = "수레 따라 {@area_move}➞ {area}"
     refs = { area = "area:1_3_18_1" }
 
   [[section.page]]
@@ -483,14 +464,20 @@ id = "a3"
     id = "a3.1_3_18_1.02b959"
     text = "{@area_move}➞ {area}"
     refs = { area = "area:1_3_18_2" }
-    sub = ["모서리 계단"]
+    sub = ["보스 방으로 가는 계단은 90° 간격으로 나올 수 있음"]
 
   [[section.page]]
   area = "1_3_18_2" # 신의 셉터 상층 / The Upper Sceptre of God
 
     [[section.page.step]]
     id = "a3.1_3_18_2.1d5c69"
-    text = "➞ 탑 지붕, {@kill}{monster}"
+    text = "탑 지붕 찾기, {@kill}{monster}"
     refs = { monster = "monster:Metadata/Monsters/Pope/Pope" }
-    sub = ["바리케이드 · {@hint:사이온의 우리}를 지나 ↗"]
+    sub = ["같은 구조 · {@hint:사이온의 우리} 지나 ↗"]
     hint = "scion_cage"
+    recommended_level = 28
+
+    [[section.page.step]]
+    id = "a3.1_3_18_2.a6f110"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:1_4_1" }

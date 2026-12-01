@@ -33,11 +33,12 @@ GGG 자료의 재배포 권한과 별개다. 코드만 사용하는 경우에도
 
 ## 데이터 출처
 
-아래 게임 자료의 이용 조건은 서로 다르며 프로젝트 코드의 라이선스와도 별개다. 가이드 경로의 출처와 라이선스는 `NOTICE-exile-leveling.txt`에 적는다.
+아래 게임 자료의 이용 조건은 서로 다르며 프로젝트 코드의 라이선스와도 별개다.
 
 - **Path of Exile Wiki의 상인 판매 자료.** `vendor/vendor_rewards.ko.json`은 [Path of Exile Wiki](https://www.poewiki.net/)의 Cargo 자료(`vendor_rewards`)에서 가져와 젬·직업·NPC를 게임 `Id`로 바꾼 것이다. [CC BY-NC-SA 3.0](https://creativecommons.org/licenses/by-nc-sa/3.0/legalcode)이므로 이 파일을 포함한 배포판은 **비상업용**이고, 재배포 시 출처·변환 고지와 동일조건변경허락 조건을 지켜야 한다. 출처 주소, 라이선스, 받은 시각, 변환 내용은 데이터 팩의 `vendor/LICENSE-vendor-data`에 있다. UI 개편에서 오버레이와 설정 창에서는 이 출처 표시를 뺐다(소유자 결정, 2026-11-20). 그래서 이 고지는 `vendor/LICENSE-vendor-data`와 이 절에만 있다. 이 위치가 CC BY-NC-SA 3.0의 출처 표시 요건을 충족하는지는 확인하지 않았다 [미검증].
 - **게임 데이터에서 추출한 이름·표·그림·글꼴.** 이름 사전, 퀘스트 보상, 가이드 아이콘 그림(`icons/`의 PNG 18개), 게임 한국어 기본 글꼴(`fonts/`의 Spoqa Han Sans Neo)은 게임 데이터(국제판 패치 CDN)에서 직접 추출한 것이다. 권리는 Grinding Gear Games(GGG)에 있고 데이터 팩의 `NOTICE-GGG.txt`에 추출 도구, 팩 패치, 아이콘·글꼴 추출 패치를 적는다. 실행 파일에는 그림과 글꼴이 들어 있지 않다. GGG 자료의 재배포 권리 확인은 공개 전 과제이며 [미검증]이다.
 - **패시브 트리 자료.** GGG의 [skilltree-export](https://github.com/grindinggear/skilltree-export) 태그 목록에서 빌드 패치 이하의 최신 리그 두 개를 골라 그 `data.json`을 데이터 팩에 넣는다. 자료와 궤도 각도 출처는 `NOTICE-GGG.txt`에 적는다. 트리 자료의 재배포 권리는 [미검증]이다(설계의 Q12).
+- **PoE1 캠페인 가이드.** 한국어 1~10막은 [Exile-UI](https://github.com/Lailloken/Exile-UI) v1.66.2의 기본 가이드(`data/english/[leveltracker] default guide.json`, MIT)를 페이지 단위로 옮겼다. `pack`은 출처와 MIT 라이선스를 담은 `NOTICE-Exile-UI.txt`를 팩 루트에 넣으며 기존 `NOTICE-exile-leveling.txt`도 유지한다.
 - **Exile-UI 그림 힌트.** `pack`은 Exile-UI 16503판에서 가져온 JPG를 `tools/datapack/hints/poe1`(26장) 또는 `tools/datapack/hints/poe2`(15장)에서 팩의 `hints/`로 복사한다. Exile-UI의 출처와 MIT 라이선스는 팩 루트의 `NOTICE-Exile-UI-hints.txt`에 있다.
 - **Exile-UI 지역 배치 그림.** `datapack-build layouts`가 Exile-UI GitHub의 `layouts`(PoE2는 `layouts_2`) 브랜치에서 받은 그림을 `pack`이 팩의 `layouts/`로 복사한다. Exile-UI의 출처와 MIT 라이선스는 팩 루트의 `NOTICE-Exile-UI-layouts.txt`에 있다.
 
@@ -90,6 +91,7 @@ omni-key의 구매 가능 지역은 **마지막 로그 지역**으로 정한다.
 
 - **패치 경고 줄:** 게임과 데이터 팩의 리그 버전이 다를 때만 보인다.
 - **본문:** 단계마다 단어 색이 든 문장이 나온다(NPC·퀘스트·지역·몬스터·구매 동작마다 색이 다르고, 젬은 힘 빨강·민첩 초록·지능 파랑·무속성 흰색). 게임 그림 아이콘은 관련 문구 바로 앞에 보인다. 예를 들어 퀘스트 물품의 초록 `!`는 물품 이름 바로 앞에 온다. 본문 줄이 둘 이상이면 일반 줄은 `◆`, 선택 항목 줄은 `+`로 시작한다. 하위 줄은 작은 글씨로 들여 쓰고, 건너뛴 단계는 흐리게 보인다. 퀘스트 보상은 단계 줄 끝에 ` → <젬 이름>`(여럿이면 `→ 젬1, 젬2`)으로 붙는다.
+- **PoE1 경로와 분기:** Exile-UI v1.66.2의 페이지와 막 경계를 따른다. 리그 시작과 후속 캐릭터의 경로가 다르며, 3막 도서관 안내는 `리그 시작`과 `도서관`을 둘 다 켰을 때만 보인다. 후속 캐릭터의 은신처 젬 구매 줄은 `PoB를 불러왔다면`이라는 안내다. 분기별 게임 동작은 [미검증]이다([게임 안 점검표 「가이드 페이지 진행」](docs/ingame-checklist.md#가이드-페이지-진행)).
 - **구매 줄:** 사야 할 젬이 있는 막에서만 `[구매 아이콘] 젬 구매 [키캡] 길게` 한 줄이 보인다. 키캡은 설정의 omni-key(`[hotkeys] omni`)를 실제 키 이름으로 보이는 작은 상자(예: `CapsLock`, `` ` ``, `Ctrl+F2`)다.
 - **줄 수:** 가이드 파일이 한 페이지에 낼 수 있는 줄(단계 줄 + 하위 줄)은 최대 8줄이다. 데이터 팩 빌드는 이를 넘으면 오류로, 앱은 경고로 다룬다.
 - **자동 진행:** 지역에 들어갈 때 바로 다음 페이지의 지역이면 그 페이지로 넘어간다. 지금 페이지가 아는 지역(페이지의 지역과, 그 단계가 가리키는 옆 지역)은 우회로 보고 그대로 둔다. 그 밖에는 `lookahead_steps` 안의 앞 페이지를 따라잡는다. 가이드는 뒤로 되돌아가지 않으므로 이미 지난 지역에 다시 들어가도 앞 페이지가 보이지 않는다. 같은 구간에서 조건으로 숨은 페이지를 사이에 둔 같은 지역의 페이지는 한 페이지로 합쳐 보인다. F3/F4와 빨리 감기도 페이지 단위다. 실제 게임 동작은 [미검증]이다([게임 안 점검표 「가이드 페이지 진행」](docs/ingame-checklist.md#가이드-페이지-진행)).
@@ -293,20 +295,13 @@ zone_layouts = true     # 지역 배치 그림, 기본 켬
 
 ### 유지관리자의 리그 갱신
 
-가이드 문장은 `guide/act-N.toml`에 한국어로 직접 쓰며 이름은 데이터 팩의 자리표시와 조사(`{area:으로}` 등)로 넣는다. 아이콘은 관련 문구 바로 앞에 `{@이름}`으로 붙인다(예: `{@kill}{monster:을}`, `{@quest_item}약품 상자`). 단계 `icons` 필드는 없다. 번역 파일·원문 해시·미번역/갱신 필요 표시·`translations status`는 없다. 처음 한 번 한국어로 쓴 뒤 리그 갱신 때 변경 부분을 고친다.
+가이드를 갱신할 때는 Exile-UI 기본 가이드의 페이지 순서·막 경계·조건 분기를 대조해 `guide/act-N.toml`을 한국어로 갱신한다([설계 §3.6](docs/designs/exile-gpui.md#36-변환과-다시-돌리기)). 이름에는 데이터 팩의 자리표시와 조사(`{area:으로}` 등)를 쓰고, 아이콘은 관련 문구 바로 앞에 `{@이름}`으로 붙인다(예: `{@kill}{monster:을}`). 같은 단계가 남으면 `Id`와 젬 보상 연결을 유지한다. 다른 막으로 옮긴 단계에는 새 `Id`를 주며, 옛 `Id`로 저장된 진행은 저장된 막의 첫 보이는 단계로 옮겨진다.
 
-가이드 파일은 `[[section]]` 아래에 지역별 `[[section.page]]`(`area` = 그 지역에 들어가면 이 페이지가 나온다)가 오고, 그 아래에 `[[section.page.step]]`가 온다. 검사는 알 수 없는 페이지 `area`, 단계 없는 페이지, 페이지 없는 구간을 오류로 낸다. `convert-route`도 같은 모양으로 내보낸다.
+가이드 파일은 `[[section]]` 아래에 지역별 `[[section.page]]`(`area` = 그 지역에 들어가면 이 페이지가 나온다)가 오고, 그 아래에 `[[section.page.step]]`가 온다. 검사는 알 수 없는 페이지 `area`, 단계 없는 페이지, 페이지 없는 구간을 오류로 낸다.
 
 그림이 있는 단계는 `hint = "<그림 이름>"`와 같은 단계의 본문 또는 하위 줄에 `{@hint:강조할 글}`을 함께 적는다. 그림 이름에는 확장자를 붙이지 않는다. `datapack-build pack`·`check`는 두 표기가 짝을 이루는지, 팩의 `hints/<그림 이름>.jpg`가 있는지 확인한다([설계 §3.9](docs/designs/exile-gpui.md#39-그림-힌트와-작은-글씨)).
 
-경로 원문 사본과 추출 자료를 갱신한 뒤 저장소 루트에서 다음 흐름을 따른다([설계 §2.1](docs/designs/exile-gpui.md#21-흐름)).
-
-```text
-cargo run -p datapack-build -- convert-route
-git diff tools/datapack/converted/
-```
-
-`tools/datapack/converted/`는 영어 경로 변경을 보는 참고 자료이며 앱과 데이터 팩은 읽지 않는다. diff를 보고 필요한 변경을 `guide/`의 한국어 문장에 손으로 반영하고, 기존 단계 `Id`는 바꾸지 않는다. Exile-UI 그림과 작은 글씨 힌트는 변환기가 아닌 사람이 옮긴다.
+`convert-route`와 `tools/datapack/converted/`는 exile-leveling 경로를 확인하는 별도 참고 도구와 출력이다. 배포 가이드의 원본이나 필수 빌드 단계가 아니다.
 
 게임 안 점검용 팩은 저장소 루트에서 PowerShell로 `.\tools\datapack\refresh-pack.ps1`을 실행하면 된다. 실행 중인 앱(`exile-gpui`)은 시작할 때와 설치 직전에 강제로 종료한다. 최신 패치 하나를 정해 팩을 만들고 검사한 뒤, 기존 팩을 백업하고 사용자 폴더의 `datapack\`을 통째로 교체한다. `-Patch <번호>`로 패치를 고정하거나 `-NoInstall`로 생성·검사만 할 수 있다. `-SkipWiki`는 Wiki 수집을 건너뛰며, 그 패치의 상인 자료가 미리 준비된 경우에만 판매 안내가 들어간다. `-AssetsFrom <이전 패치>`는 그림·글꼴 추출을 건너뛰고 보관한 `build\raw\<이전 패치>\`의 아이콘·글꼴을 재사용한다(`assets --from`). 설치 위치는 기본적으로 `EXILE_GPUI_HOME` 또는 `%APPDATA%\Exile-GPUI` 아래이며, `-Home D:\exile-test`로 바꿨다면 앱도 `EXILE_GPUI_HOME`을 같은 폴더로 지정해 켠다. 실행 파일 옆 `datapack\`이나 `[paths] datapack_dir`가 있으면 그쪽이 우선한다.
 

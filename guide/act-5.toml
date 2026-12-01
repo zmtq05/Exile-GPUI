@@ -7,26 +7,18 @@ datapack_min = "3.29"
 id = "a5"
 
   [[section.page]]
-  area = "1_4_7" # 오르막길 / The Ascent
-
-    [[section.page.step]]
-    id = "a5.1_4_7.8b0dd0"
-    text = "{@area_move}➞ {area}"
-    refs = { area = "area:1_5_1" }
-
-  [[section.page]]
   area = "1_5_1" # 노예 감호소 / The Slave Pens
 
     [[section.page.step]]
     id = "a5.1_5_1.d27fe4"
     when = { league_start = true, optionals = true }
-    text = "리그 콘텐츠에서 5연결 갑옷이 나오는지 확인"
+    text = "리그 콘텐츠에서 5연결 갑옷 확인(?)"
 
     [[section.page.step]]
     id = "a5.1_5_1.bc287e"
-    text = "{@kill}{monster}"
+    text = "↙ 가장자리를 따라 {@kill}{monster}"
     refs = { monster = "monster:Metadata/Monsters/TemplarSlaveDriver/TemplarSlaveDriverBoss" }
-    sub = ["↓ {@hint:목매달린 카루이가 있는 복도} · 시계방향 ←"]
+    sub = ["{@hint:목매달린 카루이가 있는 복도} 찾기", "시계방향으로 돌아 감독관에게 이동"]
     hint = "corridor_with_gallows"
 
     [[section.page.step]]
@@ -39,8 +31,8 @@ id = "a5"
 
     [[section.page.step]]
     id = "a5.1_5_town.90dea2"
-    text = "{@quest}{quest}"
-    refs = { quest = "quest:a5q1b" }
+    text = "{@quest}{npc}: {quest} 반지"
+    refs = { npc = "npc:Metadata/NPC/Act5/Lani", quest = "quest:a5q1b" }
     quest = "a5q1b"
 
     [[section.page.step]]
@@ -53,18 +45,16 @@ id = "a5"
 
     [[section.page.step]]
     id = "a5.1_5_2.87a681"
-    text = "{@quest_item:타락 감지기}"
-    sub = ["끝까지 ←"]
+    text = "↖ {@quest_item:타락 감지기} 획득"
 
     [[section.page.step]]
     id = "a5.1_5_2.050319"
-    text = "{@kill}{monster}, {@quest_item:열의의 눈}"
+    text = "↗ {@kill}{monster}, {@quest_item:열의의 눈} 획득"
     refs = { monster = "monster:Metadata/Monsters/BlackguardInquisitor/Bloodwing" }
-    sub = ["{@quest_item:감지기}에서 ↗"]
 
     [[section.page.step]]
     id = "a5.1_5_2.deaa90"
-    text = "{@area_move}➞ {area}"
+    text = "{@area_move}↑ {area}"
     refs = { area = "area:1_5_3" }
 
   [[section.page]]
@@ -72,71 +62,48 @@ id = "a5"
 
     [[section.page.step]]
     id = "a5.1_5_3.ff5bf3"
-    text = "{@area_move}➞ {area}"
+    text = "↗ {@quest}{area} 진입"
     refs = { area = "area:1_5_4" }
-    sub = ["↗"]
 
   [[section.page]]
   area = "1_5_4" # 템플러의 법정 / The Templar Courts
 
     [[section.page.step]]
     id = "a5.1_5_4.065d0e"
-    text = "{@area_move}➞ {area}"
+    text = "{@area_move}➞ {area} (Lv.37)"
     refs = { area = "area:1_5_5" }
-    sub = ["시계방향 · 출구는 {@hint:입구와 이웃한 모서리}", "Lv.40-42"]
+    sub = ["시작 지점과 출구는 {@hint:이웃한 모서리}"]
     hint = "adjacent_corners2"
 
   [[section.page]]
   area = "1_5_5" # 결백의 방 / The Chamber of Innocence
 
     [[section.page.step]]
-    id = "a5.1_5_5.b716c6"
-    text = "{@crafting}이속·전력 2"
-
-    [[section.page.step]]
     id = "a5.1_5_5.ffa04f"
-    text = "➞ 순결의 지성소, {@kill}{monster}"
+    when = { league_start = false }
+    text = "↑ 가장자리를 따라 {@kill}{monster}"
     refs = { monster = "monster:Metadata/Monsters/AvariusCasticus/AvariusCasticus" }
-    sub = ["↖ 반시계 나선"]
+    sub = ["경험치가 잘 오르는 지역 · Lv.40-42까지 사냥"]
 
     [[section.page.step]]
-    id = "a5.1_5_5.902c58"
-    text = "{@logout}➞ {area}"
-    refs = { area = "area:1_5_town" }
-
-  [[section.page]]
-  area = "1_5_town" # 감시탑 / Overseer's Tower
-
-    [[section.page.step]]
-    id = "a5.1_5_town.f89260"
-    text = "{@quest}{quest}"
-    refs = { quest = "quest:a5q2" }
-    quest = "a5q2"
-
-    [[section.page.step]]
-    id = "a5.1_5_town.e8ba74"
-    text = "{@quest}{quest}"
-    refs = { quest = "quest:a5q3" }
-    quest = "a5q3"
-
-    [[section.page.step]]
-    id = "a5.1_5_town.692620"
-    text = "{@quest}{quest}"
-    refs = { quest = "quest:a5q4" }
-    quest = "a5q4"
-
-    [[section.page.step]]
-    id = "a5.1_5_town.986e28"
-    text = "{@waypoint}➞ {area}"
-    refs = { area = "area:1_5_5" }
-
-  [[section.page]]
-  area = "1_5_5" # 결백의 방 / The Chamber of Innocence
+    id = "a5.1_5_5.6f2b8c"
+    when = { league_start = true }
+    text = "↑ 가장자리를 따라 {@kill}{monster}"
+    refs = { monster = "monster:Metadata/Monsters/AvariusCasticus/AvariusCasticus" }
+    sub = ["{@crafting}↓ 가장자리를 따라 이어지는 복도", "경험치가 잘 오르는 지역 · Lv.40-42까지 사냥"]
 
     [[section.page.step]]
     id = "a5.1_5_5.b4bf98"
-    text = "{@area_move}➞ {area}"
+    when = { league_start = false }
+    text = "{@area_move}↘ {area}"
     refs = { area = "area:1_5_4b" }
+
+    [[section.page.step]]
+    id = "a5.1_5_5.3c9d15"
+    when = { league_start = true }
+    text = "{@area_move}↘ {area}"
+    refs = { area = "area:1_5_4b", npc = "npc:Metadata/NPC/Act5/BannonInnocence", town = "area:1_5_town" }
+    sub = ["{@town}{town}에서 상인을 이용하려면 {@quest}{npc}와 대화"]
 
   [[section.page]]
   area = "1_5_4b" # 타오르는 법정 / The Torched Courts
@@ -145,20 +112,19 @@ id = "a5"
     id = "a5.1_5_4b.5a8d06"
     text = "{@area_move}➞ {area}"
     refs = { area = "area:1_5_3b" }
-    sub = ["반시계방향 · 출구는 {@hint:입구와 이웃한 모서리}"]
+    sub = ["시작 지점과 출구는 {@hint:이웃한 모서리}"]
     hint = "adjacent_corners2"
 
   [[section.page]]
   area = "1_5_3b" # 멸망한 광장 / The Ruined Square
 
     [[section.page.step]]
-    id = "a5.1_5_3b.e6bd93"
-    text = "{@waypoint}활성화"
-    sub = ["↖"]
+    id = "a5.1_5_3b.527f3c"
+    text = "↙ 방향으로 이동 후 시계방향으로 돌기"
 
     [[section.page.step]]
     id = "a5.1_5_3b.6746c5"
-    text = "{@area_move}➞ {area}"
+    text = "{@area_move}↖ {area}"
     refs = { area = "area:1_5_6" }
 
   [[section.page]]
@@ -166,64 +132,77 @@ id = "a5"
 
     [[section.page.step]]
     id = "a5.1_5_6.ca1f75"
-    text = "{@quest_item:정화의 징표}"
+    text = "{@quest_item:정화의 징표} 찾기"
+    sub = ["시계 또는 반시계방향 나선형"]
 
     [[section.page.step]]
-    id = "a5.1_5_6.548dd8"
-    text = "{@crafting}물리 피해 2"
-
-    [[section.page.step]]
-    id = "a5.1_5_6.902c58"
-    text = "{@logout}➞ {area}"
-    refs = { area = "area:1_5_town" }
-
-  [[section.page]]
-  area = "1_5_town" # 감시탑 / Overseer's Tower
-
-    [[section.page.step]]
-    id = "a5.1_5_town.e6dfba"
-    text = "{@waypoint}➞ {area}"
+    id = "a5.1_5_6.e37c25"
+    text = "레버를 사용해 {@area_move}{area} 진입"
     refs = { area = "area:1_5_3b" }
 
   [[section.page]]
   area = "1_5_3b" # 멸망한 광장 / The Ruined Square
 
     [[section.page.step]]
-    id = "a5.1_5_3b.c197a8"
-    text = "{@area_move}➞ {area}"
-    refs = { area = "area:1_5_7" }
-    sub = ["↙ 광장의 {@hint:분수} · ↓"]
+    id = "a5.1_5_3b.ccd276"
+    text = "↙ {@hint:분수}에서 {@portal}열기"
     hint = "fountain"
+
+    [[section.page.step]]
+    id = "a5.1_5_3b.c197a8"
+    text = "{@area_move}↓ {area}"
+    refs = { area = "area:1_5_7" }
 
   [[section.page]]
   area = "1_5_7" # 성유물 보관실 / The Reliquary
 
     [[section.page.step]]
     id = "a5.1_5_7.798147"
-    text = "{@quest_item:키타바의 고난} 3"
-    sub = ["모서리"]
+    when = { league_start = false }
+    text = "모서리에서 {@quest_item:키타바의 고난} 3개 찾기"
 
     [[section.page.step]]
-    id = "a5.1_5_7.c8a3f2"
-    text = "{@crafting}정확도 1"
+    id = "a5.1_5_7.981e47"
+    when = { league_start = true }
+    text = "모서리에서 {@quest_item:키타바의 고난} 3개 찾기"
+    sub = ["{@crafting}{@quest_item:키타바의 고난} 중 하나 근처"]
 
     [[section.page.step]]
     id = "a5.1_5_7.902c58"
-    text = "{@logout}➞ {area}"
+    text = "{@waypoint}➞ {area}{@town}"
     refs = { area = "area:1_5_town" }
+    sub = ["{@kill}투기장 입구로 돌아가기"]
 
   [[section.page]]
   area = "1_5_town" # 감시탑 / Overseer's Tower
 
     [[section.page.step]]
+    id = "a5.1_5_town.f89260"
+    text = "{@quest}{npc}: {quest} 특수 플라스크"
+    refs = { npc = "npc:Metadata/NPC/Act5/Lani", quest = "quest:a5q2" }
+    quest = "a5q2"
+
+    [[section.page.step]]
+    id = "a5.1_5_town.692620"
+    text = "{@quest}{quest} 주얼"
+    refs = { quest = "quest:a5q4" }
+    quest = "a5q4"
+
+    [[section.page.step]]
     id = "a5.1_5_town.c371a4"
-    text = "{@quest}{quest}"
+    text = "{@quest}{quest} 기술의 서"
     refs = { quest = "quest:a5q7" }
     quest = "a5q7"
 
     [[section.page.step]]
+    id = "a5.1_5_town.e8ba74"
+    text = "{@quest}{npc}: {quest} 기술의 서"
+    refs = { npc = "npc:Metadata/NPC/Act5/Vilenta", quest = "quest:a5q3" }
+    quest = "a5q3"
+
+    [[section.page.step]]
     id = "a5.1_5_town.e6dfba.2"
-    text = "{@waypoint}➞ {area}"
+    text = "{@portal}➞ {area}"
     refs = { area = "area:1_5_3b" }
 
   [[section.page]]
@@ -231,18 +210,18 @@ id = "a5"
 
     [[section.page.step]]
     id = "a5.1_5_3b.3fbd06"
-    text = "{@area_move}➞ {area}"
+    text = "{@area_move}↖ {area}"
     refs = { area = "area:1_5_8" }
-    sub = ["↙"]
 
   [[section.page]]
   area = "1_5_8" # 대성당 옥상 / The Cathedral Rooftop
 
     [[section.page.step]]
     id = "a5.1_5_8.30e481"
-    text = "➞ 대성당 꼭대기, {@kill}{monster}"
+    text = "↖ {@kill}{monster}"
     refs = { monster = "monster:Metadata/Monsters/KitavaBoss/Kitava1" }
 
     [[section.page.step]]
     id = "a5.1_5_8.4fd488"
-    text = "릴리 출항"
+    text = "{@quest}{npc}: {@area_move}➞ {area}"
+    refs = { npc = "npc:Metadata/NPC/Act5/Lilly", area = "area:2_6_town" }

@@ -7,19 +7,20 @@ datapack_min = "3.29"
 id = "a9"
 
   [[section.page]]
-  area = "2_8_town" # 사안 야영지 / The Sarn Encampment
+  area = "2_9_1" # 피의 수로 / The Blood Aqueduct
 
     [[section.page.step]]
-    id = "a9.2_8_town.dfa11d"
-    text = "{@waypoint}➞ {area}"
-    refs = { area = "area:2_9_town" }
+    id = "a9.2_9_1.c4bac7"
+    text = "Lv.58–62까지 사냥"
 
-  [[section.page]]
-  area = "2_9_town" # 하이게이트 / Highgate
+    [[section.page.step]]
+    id = "a9.2_9_1.6bfcfc"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:2_9_town" }
 
     [[section.page.step]]
     id = "a9.2_9_town.62ba22"
-    text = "{@area_move}➞ {area}"
+    text = "↗ {@area_move}➞ {area}"
     refs = { area = "area:2_9_2" }
 
   [[section.page]]
@@ -29,6 +30,7 @@ id = "a9"
     id = "a9.2_9_2.0f0715"
     text = "{@area_move}➞ {area}"
     refs = { area = "area:2_9_3" }
+    sub = ["첫 구간 ↗ · 이후 직선"]
 
   [[section.page]]
   area = "2_9_3" # 바스티리 사막 / The Vastiri Desert
@@ -40,30 +42,20 @@ id = "a9"
 
     [[section.page.step]]
     id = "a9.2_9_3.249160"
-    text = "{@waypoint}활성화"
-    sub = ["→"]
-
-    [[section.page.step]]
-    id = "a9.2_9_3.1f7f39"
-    text = "{@crafting}공속·시전 2"
-
-    [[section.page.step]]
-    id = "a9.2_9_3.0c92d3"
-    text = "{@quest_item:태풍의 칼}"
+    text = "→ {@waypoint}활성화 · {@quest}상자에서 {@quest_item:태풍의 칼}"
+    sub = ["상자는 보통 {@waypoint}주변 또는 멀리 ↙"]
 
     [[section.page.step]]
     id = "a9.2_9_3.ca8f45"
-    text = "{@area_move}➞ {area}"
+    text = "↑ {@area_move}➞ {area}"
     refs = { area = "area:2_9_5" }
-    sub = ["↖"]
 
   [[section.page]]
   area = "2_9_5" # 구릉 / The Foothills
 
     [[section.page.step]]
     id = "a9.2_9_5.cd4164"
-    text = "{@waypoint}활성화"
-    sub = ["↗ 절벽 · ↖"]
+    text = "↗ {@waypoint}활성화"
 
     [[section.page.step]]
     id = "a9.2_9_5.6a55b4"
@@ -76,17 +68,12 @@ id = "a9"
     [[section.page.step]]
     id = "a9.2_9_6.abf233"
     when = { optionals = true }
-    text = "↖ 화석 2개"
+    text = "↖ 탐광 화석 2개"
 
     [[section.page.step]]
     id = "a9.2_9_6.e80146"
-    text = "{@kill}{monster}, {@quest_item:바실리스크의 독}"
+    text = "↗ {@kill}{monster}, {@quest_item:바실리스크의 독}"
     refs = { monster = "monster:Metadata/Monsters/GemMonster/IguanaBossPhoenix" }
-    sub = ["↗ 석화 병사"]
-
-    [[section.page.step]]
-    id = "a9.2_9_6.9893e8"
-    text = "{@crafting}주문 피해 3"
 
     [[section.page.step]]
     id = "a9.2_9_6.e78eda"
@@ -97,19 +84,20 @@ id = "a9"
   area = "2_9_town" # 하이게이트 / Highgate
 
     [[section.page.step]]
-    id = "a9.2_9_town.266798"
-    text = "씬 대화"
-
-    [[section.page.step]]
     id = "a9.2_9_town.35bd73"
-    text = "{@quest}{quest}"
-    refs = { quest = "quest:a9q3" }
+    text = "{@quest}{npc}: {quest} · 무기·보조장비 보상"
+    refs = { npc = "npc:Metadata/NPC/Act9/PetarusVanja", quest = "quest:a9q3" }
     quest = "a9q3"
 
     [[section.page.step]]
+    id = "a9.2_9_town.266798"
+    text = "{@quest}{npc} 대화"
+    refs = { npc = "npc:Metadata/NPC/Act9/SinTown" }
+
+    [[section.page.step]]
     id = "a9.2_9_town.dea126"
-    text = "{@quest}{quest}, {@quest_item:병에 담긴 태풍}"
-    refs = { quest = "quest:a9q5" }
+    text = "{@quest}{npc}: {quest}, {@quest_item:병에 담긴 태풍}"
+    refs = { npc = "npc:Metadata/NPC/Act9/PetarusVanja", quest = "quest:a9q5" }
     quest = "a9q5"
 
     [[section.page.step]]
@@ -122,16 +110,17 @@ id = "a9"
 
     [[section.page.step]]
     id = "a9.2_9_3.2e569d"
-    text = "{@area_move}➞ {area}"
+    text = "↗ {@area_move}➞ {area}"
     refs = { area = "area:2_9_4" }
-    sub = ["↗"]
 
   [[section.page]]
   area = "2_9_4" # 오아시스 / The Oasis
 
     [[section.page.step]]
     id = "a9.2_9_4.c5d8c5"
-    text = "➞ 모래 구덩이, {@kill}샤카리"
+    text = "모래 구덩이에서 {@kill}{monster}"
+    refs = { monster = "monster:Metadata/Monsters/Shakari/Shakari" }
+    sub = ["→ 가장자리를 따라 탐색"]
 
     [[section.page.step]]
     id = "a9.2_9_4.e78eda"
@@ -143,8 +132,8 @@ id = "a9"
 
     [[section.page.step]]
     id = "a9.2_9_town.283e04"
-    text = "{@quest}{quest}"
-    refs = { quest = "quest:a9q5" }
+    text = "{@quest}{npc}: {quest} · 기술의 서"
+    refs = { npc = "npc:Metadata/NPC/Act9/Irasha", quest = "quest:a9q5" }
     quest = "a9q5"
 
     [[section.page.step]]
@@ -158,14 +147,14 @@ id = "a9"
     [[section.page.step]]
     id = "a9.2_9_5.d7d523"
     when = { optionals = true }
-    text = "{@kill}{monster}, {@quest_item:행운의 달력} (재설계 포인트 퀘스트)"
+    text = "{@quest}패시브 반환 포인트 퀘스트"
     refs = { monster = "monster:Metadata/Monsters/Bull/BullBossFoothills" }
+    sub = ["{@kill}{monster}, {@quest_item:행운의 달력}"]
 
     [[section.page.step]]
     id = "a9.2_9_5.ce6913"
-    text = "{@area_move}➞ {area}"
+    text = "↖ {@area_move}➞ {area}"
     refs = { area = "area:2_9_7" }
-    sub = ["↖"]
 
   [[section.page]]
   area = "2_9_7" # 터널 / The Tunnel
@@ -179,12 +168,8 @@ id = "a9"
     [[section.page.step]]
     id = "a9.2_9_7.0cbf72"
     when = { league_start = true }
-    text = "{@waypoint}전 {@trial}전직 시험"
-
-    [[section.page.step]]
-    id = "a9.2_9_7.90c647"
-    when = { league_start = true }
-    text = "{@crafting}전체 능력치 2"
+    text = "{@trial}전직 시험 완료"
+    sub = ["도움말 아이콘이 보이는 샛길"]
 
     [[section.page.step]]
     id = "a9.2_9_7.a5050e"
@@ -196,61 +181,38 @@ id = "a9"
 
     [[section.page.step]]
     id = "a9.2_9_8.e6bd93"
-    text = "{@waypoint}활성화"
-    sub = ["↖"]
-
-    [[section.page.step]]
-    id = "a9.2_9_8.ca5e8a"
-    text = "{@crafting}물리 피해 3"
+    text = "↖ {@waypoint}활성화 · ↗ 투기장 출구"
 
     [[section.page.step]]
     id = "a9.2_9_8.689287"
-    text = "➞ 바람의 성소, {@kill}{monster}, {@quest_item:세케마의 깃털}"
-    refs = { monster = "monster:Metadata/Monsters/Garukhan/Garukhan" }
-    sub = ["↗ / ↙"]
-
-    [[section.page.step]]
-    id = "a9.2_9_8.e78eda"
-    text = "{@logout}➞ {area}"
-    refs = { area = "area:2_9_town" }
-
-  [[section.page]]
-  area = "2_9_town" # 하이게이트 / Highgate
-
-    [[section.page.step]]
-    id = "a9.2_9_town.21a507"
-    text = "{@quest}{quest}"
-    refs = { quest = "quest:a9q2" }
-    quest = "a9q2"
-
-    [[section.page.step]]
-    id = "a9.2_9_town.19c544"
-    text = "{@waypoint}➞ {area}"
-    refs = { area = "area:2_9_8" }
-
-  [[section.page]]
-  area = "2_9_8" # 채석장 / The Quarry
+    text = "바람의 성소라면 {@area_move}들러 {@kill}{monster}, {@quest_item:세케마의 깃털}"
+    refs = { monster = "monster:Metadata/Monsters/Garukhan/Garukhan", area = "area:2_9_9" }
+    sub = ["이후 ← 가장자리를 따라 {area}"]
 
     [[section.page.step]]
     id = "a9.2_9_8.fafbff"
-    text = "{@area_move}➞ {area}"
+    text = "그 외에는 {@area_move}➞ {area}"
     refs = { area = "area:2_9_9" }
-    sub = ["↖ / ↗"]
 
   [[section.page]]
   area = "2_9_9" # 제련소 / The Refinery
 
     [[section.page.step]]
+    id = "a9.2_9_9.8660f9"
+    when = { league_start = false }
+    text = "↖, 이어 ↗ {@quest}아이콘까지 이동"
+
+    [[section.page.step]]
     id = "a9.2_9_9.a0c077"
-    text = "{@crafting}주문 발동"
-    sub = ["{@hint:선로 끝의 배수구} ➞ 터널"]
+    when = { league_start = true }
+    text = "↖, 이어 ↗ {@quest}아이콘까지 이동"
+    sub = ["{@crafting}제작대: {@hint:선로 끝의 배수구}"]
     hint = "end_in_a_grate"
 
     [[section.page.step]]
     id = "a9.2_9_9.f0699f"
     text = "{@kill}{monster}, {@quest_item:트라탄 화약}"
     refs = { monster = "monster:Metadata/Monsters/GeneralAdus/GeneralAdus" }
-    sub = ["↗ 선로 따라"]
 
     [[section.page.step]]
     id = "a9.2_9_9.e78eda"
@@ -261,9 +223,15 @@ id = "a9"
   area = "2_9_town" # 하이게이트 / Highgate
 
     [[section.page.step]]
+    id = "a9.2_9_town.21a507"
+    text = "{@quest_item:세케마의 깃털}이 있으면 {@quest}{npc}: {quest} · 기술의 서"
+    refs = { npc = "npc:Metadata/NPC/Act9/Irasha", quest = "quest:a9q2" }
+    quest = "a9q2"
+
+    [[section.page.step]]
     id = "a9.2_9_town.d534bc"
     when = { optionals = true }
-    text = "달력이 있으면 {@quest}{npc}: 재설계 포인트 보상"
+    text = "{@quest_item:행운의 달력}이 있으면 {@quest}{npc}: 패시브 반환 포인트"
     refs = { npc = "npc:Metadata/NPC/Act9/PetarusVanja", quest = "quest:a9q4" }
     quest = "a9q4"
 
@@ -277,7 +245,14 @@ id = "a9"
 
     [[section.page.step]]
     id = "a9.2_9_8.266798"
-    text = "씬 대화"
+    text = "{@quest}{npc} 대화"
+    refs = { npc = "npc:Metadata/NPC/Act9/SinQuarry" }
+
+    [[section.page.step]]
+    id = "a9.2_9_8.5ee703"
+    text = "아직 {@quest_item:세케마의 깃털}이 없다면:"
+    refs = { monster = "monster:Metadata/Monsters/Garukhan/Garukhan", town = "area:2_9_town", quarry = "area:2_9_8", npc = "npc:Metadata/NPC/Act9/Irasha" }
+    sub = ["← / ↙ 바람의 성소에서 {@kill}{monster}", "{@logout}➞ {town}, {@quest}{npc}에게 기술의 서 받기 · {@waypoint}➞ {quarry}"]
 
     [[section.page.step]]
     id = "a9.2_9_8.78911d"
@@ -288,44 +263,34 @@ id = "a9"
   area = "2_9_10_1" # 짐승의 소굴 / The Belly of the Beast
 
     [[section.page.step]]
+    id = "a9.2_9_10_1.7086ac"
+    text = "↓로 가서 {@hint:동쪽이 막혔는지} 확인"
+    sub = ["막혔으면 ←, 이어 ↗", "아니면 가능한 곳마다 ←"]
+    hint = "east_block"
+
+    [[section.page.step]]
     id = "a9.2_9_10_1.c22f5b"
     text = "{@area_move}➞ {area}"
     refs = { area = "area:2_9_10_2" }
-    sub = ["↓로 가서 {@hint:동쪽이 막혔는지} 확인. 막히면 ←, 이어 ↗. 아니면 가능한 곳마다 ←"]
-    hint = "east_block"
 
   [[section.page]]
   area = "2_9_10_2" # 썩어가는 중심부 / The Rotting Core
 
     [[section.page.step]]
     id = "a9.2_9_10_2.015210"
-    text = "➞ 어둠의 중심부"
+    text = "↑ 두 번째 길로 {@area_move}➞ 중심부"
 
     [[section.page.step]]
     id = "a9.2_9_10_2.266798"
-    text = "씬 대화"
-
-    [[section.page.step]]
-    id = "a9.2_9_10_2.676d37"
-    text = "➞ 도이드리의 절망, {@kill}{monster}"
-    refs = { monster = "monster:Metadata/Monsters/Doedre/DoedreSoul" }
-
-    [[section.page.step]]
-    id = "a9.2_9_10_2.a25e21"
-    text = "➞ 말리가로의 비참, {@kill}{monster}"
-    refs = { monster = "monster:Metadata/Monsters/Maligaro/MaligaroSoul" }
-
-    [[section.page.step]]
-    id = "a9.2_9_10_2.846cd3"
-    text = "➞ 샤브론의 슬픔, {@kill}{monster}"
-    refs = { monster = "monster:Metadata/Monsters/Shavronne/ShavronneSoul" }
+    text = "{@quest}{npc} 대화 · 하위 지역 3곳 정리"
+    refs = { npc = "npc:Metadata/NPC/Act9/SinCore" }
 
     [[section.page.step]]
     id = "a9.2_9_10_2.c12876"
-    text = "씬 ➞ 검은 심장, {@kill}{monster}"
-    refs = { monster = "monster:Metadata/Monsters/UnholyTrio/UnholyTrio" }
+    text = "{@quest}{npc} 대화 · {@kill}{monster}"
+    refs = { npc = "npc:Metadata/NPC/Act9/SinCore", monster = "monster:Metadata/Monsters/UnholyTrio/UnholyTrio" }
 
     [[section.page.step]]
-    id = "a9.2_9_10_2.28d4b5"
-    text = "{@portal}➞ {area}"
-    refs = { area = "area:2_9_town" }
+    id = "a9.2_9_10_2.b6764e"
+    text = "{@quest}{npc}: {@area_move}➞ {area}"
+    refs = { npc = "npc:Metadata/NPC/Act9/Lilly", area = "area:2_10_town" }

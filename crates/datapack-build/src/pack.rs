@@ -476,6 +476,9 @@ fn build(
                 guide.join(source.file_name().context("가이드 파일 이름이 없습니다")?),
             )?;
         }
+        let notice = "NOTICE-Exile-UI.txt";
+        fs::copy(guide_source.join(notice), output.join(notice))
+            .context("Exile-UI MIT 고지 파일을 복사하지 못했습니다")?;
     }
     if cfg.game == Game::Poe1 {
         let license = fs::read_to_string(repo.join("tools/extract/vendor/exile-leveling/LICENSE"))
@@ -483,14 +486,10 @@ fn build(
         fs::write(
             output.join("NOTICE-exile-leveling.txt"),
             format!(
-                "원본: https://github.com/HeartofPhos/exile-leveling\n커밋: {}\nguide/ 문구는 exile-leveling 경로 자료에서 파생했습니다.\n\n{license}",
+                "원본: https://github.com/HeartofPhos/exile-leveling\n커밋: {}\nguide/ 가이드는 Exile-UI 기본 가이드를 거쳐 exile-leveling 경로 자료에서 파생했습니다.\n\n{license}",
                 cfg.exile_leveling_commit
             ),
         )?;
-    } else if has_guide {
-        let notice = "NOTICE-Exile-UI.txt";
-        fs::copy(guide_source.join(notice), output.join(notice))
-            .context("Exile-UI MIT 고지 파일을 복사하지 못했습니다")?;
     }
     let notice = match cfg.game {
         Game::Poe1 => {

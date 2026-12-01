@@ -49,7 +49,7 @@ Exile-UI는 AHK로 만든 PoE 오버레이다. 사용자는 캠페인에서 Exil
 v1 = Phase 0~5. G1~G8은 브리프 성공 기준 1~8을 옮긴 것이고, G9~G11은 이 설계 단계에서 더한 목표다(G11은 슬롯 결정, 대안 J). 각 목표의 서술이 통과 기준이다. 본문은 G1~G8을 "성공 기준 N"으로 부른다.
 
 *   **G1. 가이드 자동 진행(성공 기준 1).**
-    *   오프라인: 가이드에서 만든 이동 경로를 재생한다. 밴딧·리그 시작·도서관(3막 선택 구간 진행 여부) 16개 조합마다, 보이는 페이지의 `area`를 순서대로 들어가고, 마을 왕복과 같은 지역 재진입을 끼운 변형도 함께 재생한다. 지역에 들어갈 때마다 표시 페이지의 지역이 그 지역이어야 하고, 어긋남이 **0회**여야 한다. 마을 왕복 변형에서 마을과 이미 지난 지역으로 돌아가는 이벤트는 우회라서 표시가 그대로여도 어긋남으로 세지 않는다.
+    *   오프라인: 밴딧·리그 시작·도서관·선택 항목의 조건 조합마다 보이는 페이지의 `area`로 이동 경로를 만들어 기본 경로, 마을 왕복, 같은 지역 재진입을 재생한다. 표시 페이지와 지역의 어긋남이 **0회**여야 한다. 마을 왕복 변형에서 마을과 이미 지난 지역으로의 복귀는 우회라서 표시가 그대로여도 어긋남으로 세지 않는다.
     *   실제 게임: 기본 조건(밴딧 없음, 리그 시작)으로 가이드를 따라 1~10막을 진행할 때, 자동 진행이 따라오지 못해 손으로 옮긴 횟수가 **막당 1회 이하**. 플레이어가 가이드와 다른 경로로 간 경우는 세지 않는다(C10).
 *   **G2. 단축키 누락 0(성공 기준 2).**
     *   (a) 단위 시험: 누름/뗌 시각 열을 입력 상태 기계에 재생하면 1초 미만 누름 N번은 페이지(§3.8) N개 이동(조건으로 숨은 단계는 세지 않음), 1초 이상 누름 1번은 길게 누르기 1번.
@@ -214,6 +214,7 @@ Q11·Q12·Q15에서 현재 계획이 허용되지 않거나 허용 여부를 확
 | 데이터 팩 형식 3 | `DATAPACK_FORMAT = 3`: `game/items.json`을 추가한다. 로더는 구형 팩의 아이템 표를 비워 읽는다(§2.3). | [아이템 링크 메뉴 설계 §7.3](2026-11-26-phase6-context-menu.md#73-데이터-팩-형식-3) |
 | 가이드 형식 2 | `GUIDE_FORMAT = 2`: 모든 가이드 아이콘은 관련 문구 바로 앞 `{@이름}`이다. 단계 `icons` 필드와 아이콘 추론을 없애고 형식 1 가이드는 거부한다(§3.1, §3.3). | 소유자 |
 | 가이드 형식 3 | `GUIDE_FORMAT = 3`: 구간 아래 `[[section.page]]`(`area`)와 그 아래 `[[section.page.step]]`를 둔다. 단계 `target_area`·`passing`은 없애고 형식 2 이하는 거부한다. 진행은 페이지 `area`로 판정하는 혼합 방식이다(§3.1, §3.8). | 소유자 결정, 2026-12-01 |
+| PoE1 기본 가이드 출처 | Exile-UI v1.66.2 기본 가이드와 페이지 1:1로 전환한다. 경로·막 경계·조건 분기는 원본을 따르고, 한국어 문구와 젬 보상 연결은 프로젝트 형식으로 유지한다(§3.6). | 소유자 결정, 2026-12-01 |
 | 지역 배치 그림(Act-Decoder) | 원본 Act-Decoder 중 지역 배치 그림 보기만 범위에 넣는다. 그림 힌트 키를 길게 누르는 동안 현재 지역의 그림을 게임 창 왼쪽에 띄우고 `[ui] zone_layouts`(기본 켬)로 끈다. 그림은 Exile-UI `layouts` 브랜치에서 받아 팩의 `layouts/`에 넣는다(§3.11). | 소유자, 2026-12-01 |
 | Wiki 판매 출처 표시 | 오버레이와 설정 창에서 빼고 데이터 팩의 `vendor/LICENSE-vendor-data`와 README `데이터 출처` 절에 둔다(§2.4). | 소유자, 2026-11-20 |
 | 구매·획득함 | 정규식 메뉴를 없애고 omni-key 길게로 구매 문자열을 바로 붙여넣은 뒤 획득함 팝업을 띄운다. 구매 대상은 고른 막이 표시 중인 막인 젬과, 표시 중인 막에 상인 후보가 있는 이월 젬이다. 1막은 빈 체크, 2막부터 모두 체크로 뜨며 체크가 곧 획득함 기록이다. 숫자 키 `1`~`9`로 바꾸고 훅이 가로챈다. 앞으로 지난 퀘스트 보상은 자동으로 획득함에 기록한다. | 소유자, 2026-11-20 |
@@ -297,7 +298,8 @@ flowchart LR
   WIKI["PoE Wiki Cargo"] --> W["datapack-build wiki"]
   GGG["GGG skilltree-export 태그"] --> TR["datapack-build tree"]
   EXR -->|"build/routes/act-N.json"| CV["datapack-build convert-route"]
-  CV -->|"tools/datapack/converted/ 새로 씀, 사람이 git diff를 보고 옮김"| REPO["저장소 guide/"]
+  CV --> REF["tools/datapack/converted/ (별도 참고 출력)"]
+  EUI["Exile-UI v1.66.2 기본 가이드"] -->|"페이지 1:1로 한국어 작성"| REPO["저장소 guide/"]
   T --> P["datapack-build pack"]
   W --> P
   TR --> P
@@ -312,7 +314,7 @@ flowchart LR
 
 `exile-leveling` 경로는 영어 문장에 `{enter|지역 Id}` 같은 조각을 끼운 텍스트다. 조각은 지역 이동이나 퀘스트 같은 뜻을 담는다. `#section`은 구간을 시작한다. `#ifdef 조건`부터 `#endif`까지는 그 조건이 참일 때만 읽고, `#ifndef`는 조건이 거짓일 때만 읽는다.
 
-2.  **`tools/extract routes`.** exile-leveling 해석기(`el:common/src/route-processing/`, TypeScript 7개 파일), 해석기가 읽는 JSON 8개(`el:common/src/data.ts:1-20`), 경로 원문 `common/data/routes/act-1.txt` … `act-10.txt`를 같은 고정 커밋에서 MIT 고지와 함께 `tools/extract/vendor/exile-leveling/`에 둔다. 체크아웃은 따로 받지 않는다. 데이터 팩에는 넣지 않는다. 리그가 바뀌면 이 사본을 새 커밋으로 바꾸고 `build.toml`의 `exile_leveling_commit`도 바꾼다.
+2.  **`tools/extract routes`(참고용, 팩 빌드에 불필요).** exile-leveling 해석기(`el:common/src/route-processing/`, TypeScript 7개 파일), 입력 JSON 8개(`el:common/src/data.ts:1-20`), 경로 원문 `common/data/routes/act-1.txt` … `act-10.txt`를 같은 고정 커밋에서 MIT 고지와 함께 `tools/extract/vendor/exile-leveling/`에 둔다. 이 사본과 변환 결과는 배포 가이드의 원본이 아니다(§3.6).
     *   해석기를 조건 조합 16개(`LEAGUE_START`, `LIBRARY` 있음/없음 × 밴딧 넷)마다 돌리고, 원문 줄 번호별로 결과를 모은다. 원본 해석기가 이 정보를 내주지 않아 사본 `index.ts`의 `push`가 단계와 하위 단계에 `sourceLine`(0부터 세는 원문 줄 번호)과 `areaAfter`(그 줄을 해석한 직후의 `state.currentAreaId`)를 기록하도록 수정했다. 변경 내역은 사본의 `NOTICE.md`에 있다.
     *   출력 `build/routes/act-N.json`은 `{ act, commit, lines: [ { line, kind: "step" | "sub", cond, parts, area_after } ] }`다. `cond`는 그 줄에 걸린 맨 위 조건 지시문 하나(`{ symbol, negate }` 또는 `null`), `parts`는 해석기가 낸 조각 목록(글자와 조각 객체) 그대로, `area_after`는 그 줄의 조각을 다 평가한 뒤의 현재 지역 `Id`다.
     *   `parts`는 원문 순서의 배열이다. 글자는 JSON 문자열이다. 조각은 `type`으로 구별한다. `kill`, `arena`, `quest_text`, `generic`은 `value: string`, `area`, `enter`, `logout`은 `areaId: string`, `waypoint_use`는 `srcAreaId`와 `dstAreaId`, `portal_use`는 `dstAreaId`, `quest`는 `questId`와 `rewardOffers: string[]`, `ascend`는 `version: string`, `crafting`은 `crafting_recipes: string[]`, `dir`은 `dirIndex: 0..7`을 가진다. `waypoint`, `waypoint_get`, `portal_set`, `trial`에는 추가 필드가 없다. 모든 지역 ID 필드는 문자열이다. 계약의 출처는 고정 커밋 `el:common/src/types.d.ts`의 `Fragments`와 `el:common/src/route-processing/fragment/index.ts`다. §3.6에서 지원하지 않는 `reward_quest`, `reward_vendor`, `copy`가 나오면 변환을 실패시킨다.
@@ -322,27 +324,20 @@ flowchart LR
     *   `wiki`: Cargo 받기와 맞추기(§2.6)
     *   `assets`(UI 개편): `build/raw/<패치>/icons/`·`fonts/`의 추출물에서 `icons/`의 PNG 18개와 글꼴을 staging에 만든다(66번).
     *   `tree`: GGG 태그 받기(§2.7)
-    *   `convert-route`: 경로 중간 JSON을 저장소 `tools/datapack/converted/act-N.toml`로 변환(§3.6). 저장소 `guide/`는 고치지 않는다.
+    *   `convert-route`: exile-leveling 중간 JSON을 참고용 `tools/datapack/converted/act-N.toml`로 변환한다. 저장소 `guide/`는 고치지 않는다(§3.6).
     *   `check`: 가이드 검사(실행 파일과 같은 `core` 검사기)
     *   `replay`: 가이드에서 만든 이동 경로를 진행 모델에 재생해 어긋남을 출력(§5, 성공 기준 1). 개발용이라 실행 파일이 아니라 여기에 둔다.
     *   `anonymize-log`: 시험 로그 익명화(§5)
     *   `pack`: 전부 검사한 뒤 데이터 팩 폴더와 zip을 만든다.
     *   `diff <OLD> <NEW>`: 설정 없이 두 팩 폴더의 내용 ID와 추가·삭제·변경 파일을 비교한다(75번).
 
-유지관리자는 다음 순서로 실행한다. Node 추출과 Rust 명령은 서로를 자동 실행하지 않는다. 아래 명령은 해당 Phase에 생긴 기능까지만 실행한다.
+유지관리자는 경로 변경이 있을 때 Exile-UI 기본 가이드와 맞춰 `guide/`를 직접 갱신한다(§3.6). 팩 빌드는 가이드 변환과 별개다. Node 추출과 Rust 명령은 서로를 자동 실행하지 않는다.
 
-1.  `npm ci --prefix tools/extract`
-2.  `npm run --prefix tools/extract tables -- --patch <패치>`
-3.  `npm run --prefix tools/extract routes`
-4.  `cargo run -p datapack-build -- --patch <패치> tables`
-5.  `cargo run -p datapack-build -- --patch <패치> convert-route`
-6.  `git diff tools/datapack/converted/`로 영어 참고 자료의 경로 변경을 확인하고, 필요한 변경만 `guide/`의 한국어 문장에 손으로 반영한다. 이미 정한 단계 `Id`는 유지한다.
-7.  Phase 4부터 `cargo run -p datapack-build -- --patch <패치> wiki`, Phase 5부터 같은 형태의 `tree`를 실행한다.
-    *   `wiki`는 `tables`가 만든 staging의 `game/{names,gems,quest_rewards}.json`과 `build/raw/<패치>/tables/English/NPCs.json`을 읽으므로 `tables` 뒤에 실행한다.
-8.  `cargo run -p datapack-build -- --patch <패치> pack`으로 검사한 뒤 포장한다.
-9.  `cargo run -p datapack-build -- check --pack dist/exile-gpui-data-<리그>-<내용ID>`와 같은 경로의 `replay`를 실행해 배포 폴더를 판정한다.
+1.  `npm ci --prefix tools/extract` 뒤 같은 패치로 `npm run --prefix tools/extract tables -- --patch <패치>`와 `npm run --prefix tools/extract assets -- --patch <패치>`를 실행한다.
+2.  `cargo run -p datapack-build -- --patch <패치> tables` 뒤 같은 패치의 `assets` → `wiki` → `tree`를 실행한다. `wiki`는 `tables`의 staging 자료와 추출한 `NPCs.json`을 읽는다. 지역 배치 그림을 넣으려면 `pack` 전에 `layouts`로 캐시를 준비한다(§3.11).
+3.  같은 패치의 `pack`으로 검사·포장한 뒤 배포 폴더를 `check`와 `replay`로 확인한다(§5).
 
-**UI 개편 이후 에셋.** 2번 뒤에 `npm run --prefix tools/extract assets -- --patch <패치>`(같은 패치의 그림·글꼴 추출, 선택은 `tools/datapack/icons.toml`)를, 4번 뒤에 `cargo run -p datapack-build -- --patch <패치> assets`를 더 실행한다. 전체 팩(형식 3) 순서는 `tables` → `assets` → `wiki` → `tree` → `pack`이다. `assets`가 실패하면 staging에 `.assets-incomplete` 표지가 남아 `pack`이 거절한다. 그림 번들을 CDN에서 받을 수 없을 때(3.29.3.5에서 404를 확인했다)는 이전에 추출해 보관한 `build/raw/<이전패치>/icons/`와 `build/raw/<이전패치>/fonts/`를 `cargo run -p datapack-build -- --patch <새패치> assets --from <이전패치>`로 재사용할 수 있다. `pack`은 `NOTICE-GGG.txt`에 아이콘·글꼴 추출 패치를 별도로 적는다.
+`assets`가 실패하면 staging의 `.assets-incomplete` 표지 때문에 `pack`이 거절한다. 그림 번들을 CDN에서 받을 수 없으면 `assets --from <이전패치>`로 보관한 `build/raw/<이전패치>/icons/`와 `fonts/`를 재사용한다. `pack`은 아이콘·글꼴 추출 패치를 `NOTICE-GGG.txt`에 별도로 적는다.
 
 #### 2.2 추출할 표
 
@@ -367,6 +362,7 @@ datapack/
   meta.json
   NOTICE-GGG.txt
   NOTICE-exile-leveling.txt
+  NOTICE-Exile-UI.txt
   NOTICE-Exile-UI-hints.txt
   NOTICE-Exile-UI-layouts.txt   지역 배치 그림이 있을 때만
   game/
@@ -498,6 +494,7 @@ datapack/
 #### 2.4 고지
 
 *   **`NOTICE-GGG.txt`**: 게임 데이터, 아이콘·글꼴의 권리·추출 출처와 추출 도구, 패치 번호를 적는다. Phase 5부터 트리 태그와 트리 자료·궤도 각도 출처도 적는다. 재배포 권리 확인(Q11, Q12)은 공개 전에 한다.
+*   **가이드 고지**: `pack`은 PoE1 기본 경로의 출처와 Lailloken의 MIT 라이선스를 담은 `guide/NOTICE-Exile-UI.txt`를 팩 루트에 복사한다(§3.6). 앞선 경로 자료의 `NOTICE-exile-leveling.txt`도 유지한다.
 *   **`NOTICE-Exile-UI-hints.txt`**: 그림 힌트의 원본 경로와 Lailloken의 MIT 라이선스를 적는다. `pack`이 게임별 그림과 함께 복사한다(§3.9).
 *   **`NOTICE-Exile-UI-layouts.txt`**: 지역 배치 그림의 원본 저장소·브랜치와 Lailloken의 MIT 라이선스를 적는다. `tools/datapack/layouts/<게임>/`의 고지를 `pack`이 `layouts/`와 함께 복사한다(§3.11). `check`는 `layouts/`가 있는데 이 고지가 없으면 실패한다.
 *   **`vendor/LICENSE-vendor-data`**: `Source`(Wiki API 주소), `Original authors`(Path of Exile Wiki contributors, <https://www.poewiki.net/>; CC BY-NC-SA 3.0 §4(d)의 원저작자 표시, 소유자 결정 2026-12-01), `License`(CC BY-NC-SA 3.0 이름), `Original license`(<https://creativecommons.org/licenses/by-nc-sa/3.0/legalcode> 링크이며 전문 복제는 요구하지 않는다), `Wiki Copyrights`(<https://www.poewiki.net/wiki/Project:Copyrights>), `Fetched at`(받은 시각), `Transformation`(젬 문서를 `BaseItemTypes Id`로, 직업 코드를 `Characters Id`로, NPC 이름을 `NPCs Id`로 바꿈, 예외 파일 적용)을 적는다. 이전 설계가 적은 Wiki 링크 `Path_of_Exile_Wiki:Copyrights`는 실제로 생성·승인한 고지의 `Project:Copyrights`로 정정했다. `pack`은 JSON의 `source`·`license`·`fetched_at`과 고지의 해당 항목이 각각 한 번씩 있고 일치하는지 검사하며 맞지 않으면 포장하지 않는다. 원천 고지와 설계 라이선스가 다르면 임의로 바꾸지 않고 소유자 판정 전 배포를 멈춘다.
@@ -534,7 +531,7 @@ datapack/
 
 *   막마다 TOML 파일 하나(`act-N.toml`)를 둔다. 파일 맨 위 `[meta]`에는 `format_version`, `act`, `datapack_min`(가이드가 요구하는 최소 데이터 팩의 리그 버전 `x.y`)을 적는다.
 *   가이드 형식은 `GUIDE_FORMAT = 3`이다. `text`와 `sub`에서만 아이콘을 지정하며 단계 `icons` 필드는 없다. 형식 2 이하는 `더 이상 지원하지 않습니다` 오류로 거부한다. 사용자 사본이라면 `guide reset <막|all>`로 백업하고 데이터 팩의 기본 가이드로 돌아간다(§3.7).
-*   구간은 `[[section]]`, 페이지는 `[[section.page]]`, 단계는 `[[section.page.step]]`이다. 구간은 exile-leveling의 `#section`에서 온다. 페이지의 `area`(`WorldAreas Id`)는 그 지역에 들어가면 이 페이지가 나온다는 뜻이며, 다음 지역으로 가는 줄(`➞ 다음 지역`)은 떠나는 지역의 페이지에 둔다. 단계의 `target_area`와 `passing`은 없다. 진행 판정과 페이지 묶음은 §3.8이다. 파일 순서가 곧 가이드 순서다.
+*   구간은 `[[section]]`, 페이지는 `[[section.page]]`, 단계는 `[[section.page.step]]`이다. 페이지의 `area`(`WorldAreas Id`)는 그 지역에 들어가면 이 페이지가 나온다는 뜻이다. 다음 지역으로 가는 줄(`➞ 다음 지역`)은 떠나는 지역의 페이지에 둔다. 단계의 `target_area`와 `passing`은 없다. 파일 순서가 곧 가이드 순서다. 제품 가이드 원본은 §3.6, 진행 판정과 페이지 묶음은 §3.8을 따른다.
 *   알 수 없는 필드는 오류다.
 *   빌드 도구와 앱은 데이터 팩의 `meta.patch`에서 `x.y`를 읽어 `datapack_min`과 비교한다. 낮으면 요구 버전과 현재 버전을 가이드 검사 오류로 알린다. 시작 때는 GUI 시작을 중단하고, 실행 중 다시 읽기에서는 이전 정상 가이드를 유지한다(§3.7).
 
@@ -550,7 +547,7 @@ datapack/
 | `recommended_level` | 정수 | 권장 레벨 |
 | `quest` | `Quest Id` | 퀘스트 단계 |
 | `reward_offers` | `QuestRewardOffers Id` 배열 | PoB 조건(§3.5)에 쓰는 보상 묶음. 한 퀘스트에 묶음이 여럿일 수 있다(예: `a1q2`와 분할된 `a1q2b`) |
-| `source` | `{ repo, commit, file, line }` | 기본 출처(exile-leveling)와 다른 단계에만 둔다. |
+| `source` | `{ repo, commit, file, line }` | 가이드 기본 출처와 다른 단계의 출처를 따로 기록할 때 쓴다(§3.6). |
 
 **예(스키마 설명용)**
 
@@ -584,9 +581,9 @@ id = "a1.strand"
 #### 3.2 조건과 조합 검사
 
 *   단계는 `when`의 모든 축이 현재 조건 값을 포함할 때 보인다. 조건은 슬롯마다 있다(§4).
-*   `library`는 3막 도서관 선택 구간을 가이드에 포함할지 정하는 조건이다. `exile-leveling` 경로의 `#ifdef LIBRARY`에 대응한다(브리프 R5).
+*   PoE1의 3막 도서관 안내는 Exile-UI 원본처럼 `league_start = true`와 `library = true`가 모두 맞아야 보인다. 후속 캐릭터에서는 `도서관`을 켜도 보이지 않는다(§3.6).
 *   `optionals`는 선택 항목을 보여 줄지 정하는 슬롯별 조건이다(기본 `false`). 선택 항목은 `when = { optionals = true }`로 표시하며 리그 조건을 함께 적으면 AND로 판정한다. 가이드가 이 조건을 쓸 때만 캐릭터 설정에 체크박스를 둔다. 별도의 단계 필드 `optional`과는 다르다.
-*   검사기는 게임에 적용되는 조건 조합별로 보이는 단계 목록을 만든다. PoE1의 기본 가이드는 16개 조합(밴딧 4 × 리그 시작 2 × 도서관 2)이다. `optionals`를 쓰는 가이드만 이 축의 두 값을 조합한다. 위반하면 파일과 줄 번호와 함께 오류를 낸다. `toml` 크레이트가 위치 정보를 준다.
+*   검사기는 게임에 적용되는 조건 조합별로 보이는 단계 목록을 만든다. 밴딧 4 × 리그 시작 2 × 도서관 2가 PoE1의 기본 조합이며, PoE1 기본 가이드처럼 `optionals`를 쓰는 가이드는 이 축의 두 값도 조합한다. 위반하면 파일과 줄 번호와 함께 오류를 낸다. `toml` 크레이트가 위치 정보를 준다.
     1.  구간마다 페이지가 하나 이상 있고 보이는 단계가 하나 이상 있다(페이지 없는 구간·빈 구간 없음).
     2.  페이지마다 단계가 하나 이상 있고, `area`가 데이터 팩에 있다.
     3.  단계 `Id`는 전체에서 유일하다.
@@ -628,12 +625,17 @@ id = "a1.strand"
 
 #### 3.6 변환과 다시 돌리기
 
-변환 결과는 영어 경로 변경을 비교하는 **참고용**이다. 앱과 데이터 팩은 `tools/datapack/converted/`를 읽지 않고 사람이 관리하는 `guide/`를 읽는다. 아래 영어 출력 대응표는 변환기 출력 규칙이지 제품 가이드의 문장 규칙이 아니다.
+**PoE1 제품 가이드.** `guide/act-1.toml`부터 `act-10.toml`까지는 Exile-UI v1.66.2의 `data/english/[leveltracker] default guide.json`(MIT)을 페이지 1:1로 옮긴다. 1~10막 페이지 수는 24·39·31·19·14·22·23·24·17·17이다. 각 막의 마지막 쪽에서 다음 막 첫 지역으로 들어가는 안내까지 원본 막 경계를 따른다. 10막 끝은 에필로그로 이어진다. 원본에 없던 exile-leveling 전용 단계는 싣지 않는다.
+
+*   원본의 `optional:`·`leaguestart:`·`twinkrun:`과 도적 분기는 `when`으로 옮긴다. 무조건 보이는 본문 아래 조건부 힌트가 붙은 경우, 같은 본문을 상보적인 조건의 두 단계로 나누어 한 번만 표시한다. 3막 도서관은 리그 시작이면서 도서관을 켰을 때만 보인다. 후속 캐릭터의 은신처 젬 구매 단계는 `when`에서 PoB 여부를 검사할 수 없어 문구에 `PoB를 불러왔다면`이라고 쓴다.
+*   젬 보상 단계는 `quest`·`reward_offers`와 기존 `Id`를 유지해 원본 페이지로 옮긴다. 다른 막으로 옮긴 단계는 새 `Id`를 준다. 없어진 옛 `Id`로 저장된 진행은 저장된 막의 첫 보이는 단계로 재배치한다(§3.8).
+*   갱신할 때는 Exile-UI의 원본 페이지·막 경계·조건과 `guide/`의 한국어 문장·보상 연결을 대조한다. 출처 고지는 §2.4, 게임 점검은 [게임 안 점검표 「가이드 페이지 진행」](../ingame-checklist.md#가이드-페이지-진행)을 따른다. 이 갱신의 빌드·게임 점검은 [미검증]이다.
+
+**exile-leveling 참고용 변환.** 아래는 별도 변환기의 출력 규칙이다. `convert-route`와 `tools/datapack/converted/`는 배포 가이드의 직접 원본이 아니며 앱과 데이터 팩은 그 출력을 읽지 않는다.
 
 *   **입력.** `build/routes/act-N.json`(§2.1의 2). 고정 커밋 기준 원문은 막마다 `#section` 하나, 단계 줄 540개, `#sub` 하위 줄 168개, 조각 749개다.
 *   **줄과 구간.** 막의 `#section`은 `[[section]]` 하나가 되고 `id`는 `a<막>`이다. 일반 줄은 단계, `#sub` 줄은 바로 앞 단계의 `sub` 항목이 된다.
 *   **페이지 `area`.** 그 단계 줄을 평가하기 **전**의 현재 지역, 곧 그 일을 하는 지역이다. 같은 지역이 이어지는 단계는 `[[section.page]]` 하나로 묶인다. 그래서 `➞ {enter|1_1_town}` 같은 이동 줄은 떠나는 지역에 붙어 그 지역의 일과 한 페이지(§3.8)가 된다. 원본 Exile-UI도 "할 일 + 다음 지역 들어가기"를 한 페이지로 묶고 그 지역에 들어가면 다음 페이지로 넘긴다(`modules/client log.ahk:450-451`). 현재 지역을 바꾸는 조각은 exile-leveling 해석기와 같이 `enter`, 목적지가 있는 `waypoint`, `logout`, `portal|use`, `ascend`뿐이며, 각 줄의 `area_after`가 다음 줄의 현재 지역이 된다. 하위 줄도 다음 줄의 현재 지역에는 영향을 주지만 자기 단계의 지역은 정하지 않는다. 막의 첫 줄은 앞 막 마지막 줄의 `area_after`를 쓰고(2~10막은 첫 줄이 이동 줄이다), 1막처럼 앞 막이 없으면 그 줄의 `area_after`를 쓴다. 페이지는 막 경계를 넘지 않는다.
-*   **제품 가이드의 페이지.** `guide/`의 PoE1 1~10막은 이 변환 결과처럼 같은 지역이 이어지는 단계를 한 페이지로 기계 변환했다(285페이지, 단계 `Id`와 순서는 그대로). `convert-route`도 같은 모양의 페이지를 내보낸다. 이전 단계 필드 `passing`은 없어졌다.
 *   **조각 대응표.** 같은 종류가 한 줄에 여러 번 나오면 자리표시 이름에 `2`, `3`을 붙인다(`{area}`, `{area2}`).
 
 | 조각 | `text` 또는 `sub`에 쓰는 것 | 다른 필드 |
@@ -658,7 +660,7 @@ id = "a1.strand"
 *   **일반 글자.** 조각 밖 글자(`➞`, `Find`, `Talk to` 등)는 그대로 `text`에 둔다. `{`, `}`는 `{{`, `}}`로 바꾼다. 줄의 `#` 뒤 주석은 버린다.
 *   **조건 대응.** `LEAGUE_START` → `league_start`, `LIBRARY` → `library`, `BANDIT_KILL/ALIRA/KRAITYN/OAK` → `bandit`의 `none/alira/kraityn/oak`. 부정 지시문(`#ifndef`)은 나머지 값으로 바꾼다. 조건 중첩이 나오면 변환 실패로 끝낸다. exile-leveling은 맨 위 조건만 보고 우리 `when`은 모든 축의 "그리고"라서 뜻이 달라지기 때문이다. 고정 커밋 원문의 중첩 깊이는 최대 1이라 지금은 해당 없다.
 *   **`Id`.** 변환 결과의 단계 `Id`는 `a<막>.<페이지 area>.<해시 6자리>`다. 해시는 `{text, sub, refs, when}`의 정규 JSON 바이트에 SHA-256을 낸 앞 6자리(소문자 16진)다. 변환기가 문장에 삽입한 글 속 아이콘 토큰은 `text`와 `sub` 모두 해시에 넣지 않는다. 문자열은 NFC로 바꾸고 `text`와 각 `sub` 문장의 앞뒤 공백만 없앤다. 내부 공백과 `sub` 배열 순서는 유지한다. 없는 `sub`와 `refs`는 각각 `[]`, `{}`로 쓴다. `when`에는 `bandit`, `league_start`, `library`를 모두 쓰고 생략한 축은 `null`로 쓴다. `bandit` 배열은 `none`, `alira`, `kraityn`, `oak` 순으로 정렬한다. 모든 객체 키는 사전순으로 쓰고, 공백과 줄바꿈 없는 UTF-8 JSON을 해시 입력으로 쓴다. 원문에 줄이 끼어도 다른 단계의 `Id`가 밀리지 않아 diff가 실제 변경만 보인다. 같은 막에서 내용이 똑같은 단계가 또 나오면 순서대로 `.2`, `.3`을 붙인다. `guide/`에 옮긴 뒤의 `Id`는 바꾸지 않는다. 손으로 쓰는 단계에는 유지관리자가 겹치지 않는 `Id`를 준다(§3.2 검사 3이 겹침을 잡는다).
-*   **다시 돌리기.** 변환기는 저장소 `guide/`를 고치지 않는다. 결과는 매번 `tools/datapack/converted/act-N.toml`에 새로 쓰고, 이 폴더도 git에 넣는다. 새 리그에 다시 돌린 뒤 `git diff tools/datapack/converted/`를 보고 필요한 경로 변경을 `guide/`에 손으로 반영한다. 가이드 문장은 처음 한 번 한국어로 쓰고 이후 리그 변경 때 고치며 기존 단계 `Id`는 유지한다. Phase 1의 최초 복사는 이미 끝난 시작 작업이다. 병합 규칙과 지문 잠금 파일은 두지 않는다.
+*   **다시 돌리기.** 변환기는 `tools/datapack/converted/act-N.toml`만 새로 쓰며 저장소 `guide/`는 고치지 않는다. 제품 가이드를 갱신할 때 이 단계를 실행할 필요는 없다.
 *   **결정적 출력.** 같은 입력이면 바이트 단위로 같은 파일이 나온다. 그래야 diff에 실제 변경만 보인다. `Id` 옆에 `# 한국어 / English` 이름 주석을 붙인다.
 *   조각을 바꾼 결과는 `parts` 순서대로 구분자 없이 이어 붙인다. 조각 사이의 공백과 기호는 원문 문자열 조각에서 온다.
 *   Exile-UI 힌트는 사람이 참고해서 옮겨 적는다. 변환기는 Exile-UI 파일을 읽지 않는다(설계 원칙 2).
@@ -682,7 +684,7 @@ id = "a1.strand"
 
 슬롯마다 `max`(최대 진행)와 `display`(표시 위치)를 `{ step: 단계 Id, act: 막 }`으로, 그리고 `last_area`를 슬롯 상태에 저장한다. `last_manual_at`(마지막 수동 이동 시각)은 실행 중에만 두고 저장하지 않는다. `V`는 1막부터 10막까지 구간·단계 순서를 이어 붙인 뒤 현재 조건과 PoB 조건으로 거른 목록이다. 보상과 구매 안내는 별도 진행 칸이 아니다(§3.5).
 
-**페이지.** 구간 안의 `[[section.page]]` 하나다. 화면에는 표시 위치가 든 페이지의 보이는 단계를 모두 보이고, 진행과 수동 이동도 페이지 단위로 한다. 저장하는 단계 `Id`는 페이지의 첫 보이는 단계이고, 페이지 중간 `Id`가 들어오면 그 페이지로 본다. 조건으로 숨은 단계는 페이지를 나누지 않고, 보이는 단계가 없는 페이지는 목록에 나타나지 않는다. 같은 구간에서 조건으로 숨은 페이지를 사이에 두고 붙은 같은 `area`의 페이지는 한 페이지로 합쳐 본다. 그래서 1막 해안 지대는 리그 시작이면 "Get Waypoint + ➞ 갯벌", 아니면 "➞ 갯벌" 한 줄짜리 페이지다. 막 경계에서는 합치지 않는다. 1막 마지막 "메르빌 처치"와 2막 첫 "➞ 남쪽 숲"은 같은 지역의 일이지만 파일이 달라 페이지가 둘이며, 아래 3번의 앞보기에서는 한 지역으로 센다. 페이지의 막 표시는 첫 단계의 막이다.
+**페이지.** 구간 안의 `[[section.page]]` 하나다. 화면에는 표시 위치가 든 페이지의 보이는 단계를 모두 보이고, 진행과 수동 이동도 페이지 단위로 한다. 저장하는 단계 `Id`는 페이지의 첫 보이는 단계이고, 페이지 중간 `Id`가 들어오면 그 페이지로 본다. 보이는 단계가 없는 페이지는 목록에 나타나지 않는다. 같은 구간에서 조건으로 숨은 페이지를 사이에 두고 붙은 같은 `area`의 페이지는 하나로 합쳐 보고 막 경계에서는 합치지 않는다. PoE1의 작성된 페이지와 막 경계는 원본을 따른다(§3.6).
 
 자동 진행 대기는 수동 이동 뒤 2초 동안 지역 생성 줄로 진행 위치를 옮기지 않는 구간이다.
 
@@ -716,7 +718,7 @@ id = "a1.strand"
 
 가이드가 보이는 동안 `그림 힌트` 키(`[hotkeys] guide_hint`, 기본 Tab)를 200ms 이상 누르면 현재 페이지에서 보이는 첫 그림을 가이드 왼쪽에 맞춰 위나 아래에 띄운다. 모니터 안에 가이드와 겹치지 않도록 그림의 비율을 유지한다. 비활성 클릭 통과 창이며 단축키도 게임에 그대로 전달한다. 키를 떼거나 페이지가 바뀌거나 가이드가 숨거나 게임이 전경을 잃으면 닫힌다(§6.2, §10.1). 같은 키로 지역 배치 그림(§3.11)도 함께 뜨며 각각 별도 창이다.
 
-`pack`은 Exile-UI 16503판의 JPG를 `tools/datapack/hints/poe1`(26장) 또는 `tools/datapack/hints/poe2`(15장)에서 팩의 `hints/`로 복사하고 Lailloken의 MIT 고지 `NOTICE-Exile-UI-hints.txt`를 팩 루트에 둔다. 기본 가이드는 PoE1에서 26장·46단계, PoE2에서 15장·15단계에 연결한다. PoE1 1막 배들의 묘지 구간은 3.30에서 원래대로 돌아온 Exile-UI v1.66.2 경로(배들의 묘지 동굴 `1_1_9a`)를 따른다. PoE2 `road+sign`은 원본 그림을 저장소에서 지웠다. 팩 검사는 §3.2를 따른다.
+`pack`은 Exile-UI 16503판의 JPG를 `tools/datapack/hints/poe1`(26장) 또는 `tools/datapack/hints/poe2`(15장)에서 팩의 `hints/`로 복사하고 Lailloken의 MIT 고지 `NOTICE-Exile-UI-hints.txt`를 팩 루트에 둔다. 기본 가이드는 PoE1에서 26장·44단계, PoE2에서 15장·15단계에 연결한다. PoE1 1막 배들의 묘지 구간은 3.30에서 원래대로 돌아온 Exile-UI v1.66.2 경로(배들의 묘지 동굴 `1_1_9a`)를 따른다. PoE2 `road+sign`은 원본 그림을 저장소에서 지웠다. 팩 검사는 §3.2를 따른다.
 
 #### 3.10 캠페인 타이머
 
@@ -1934,7 +1936,7 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
 
 ##### 75. `crates/datapack-build/src/pack.rs` (Create)
 
-*   **구현**: staging 자료와 저장소 `guide/`로 `dist/exile-gpui-data-<리그>-<내용ID>/`를 만든다. `NOTICE-GGG.txt`, `NOTICE-exile-leveling.txt`, `meta.json`을 쓰고 검사한 뒤 폴더 내용을 zip의 `datapack/` 아래에 넣는다. `converted/`는 넣지 않는다.
+*   **구현**: staging 자료와 저장소 `guide/`로 `dist/exile-gpui-data-<리그>-<내용ID>/`를 만든다. `meta.json`과 출처 고지(§2.4)를 넣고 검사한 뒤 zip의 `datapack/` 아래에 포장한다. `converted/`는 넣지 않는다.
 *   **구현(Phase 4, `pack.rs`)**: `run(build_dir, repo, cfg) -> Result<PathBuf>`는 유지한다. staging의 `game/`을 복사하고 `vendor/vendor_rewards.ko.json`과 `vendor/LICENSE-vendor-data`는 둘 다 있을 때만 검증해 복사한다. 한쪽만 있거나 일반 파일이 아니면 실패하고 둘 다 없으면 가이드 전용 팩을 만든다. 검증은 JSON `source`가 Wiki API 주소, `license`가 `CC BY-NC-SA 3.0`, `fetched_at`이 UTC RFC 3339 초 단위 시각이며 고지의 `Source`·`License`·`Original license`·`Wiki Copyrights`·`Fetched at`이 각각 한 번씩 있고 승인된 값·JSON과 일치하는 것이다. 전체 vendor 스키마는 기존 `DataPack::load` 검사가 맡는다. `meta.wiki_fetched_at`은 vendor가 있으면 그 `fetched_at`, 없으면 `null`이고 vendor 두 파일과 `game/regex_ko.json`의 해시가 `files`에 들어간다. 실패한 팩·build-cache·원본 PoB는 배포하지 않고 같은 입력이면 같은 zip이다.
 *   **구현(UI 개편)**: 형식 2 팩은 PNG 18개(종류 10개·방향 8개)와 `fonts/spoqahansansneo-regular-poe.ttf`를 포장한다. `pack`은 에셋 누락, `.assets-incomplete` 표지, 명시적 `color` 누락을 거부한다. `assets`와 `pack`은 패치별 `.assets-pack.lock`을 쓴다. 팩과 가이드의 형식은 별개다(§2.3, §3.1).
 *   **구현(Phase 5)**: 설정의 `tree_leagues`가 0보다 크면 staging의 `tree/`에 인덱스·궤도 파일과 인덱스가 가리키는 원본이 있어야 한다. `tree/`를 팩에 넣고 인덱스의 태그로 `meta.tree_tags`와 트리 출처 고지를 채운다. `tree`도 같은 패치별 `.assets-pack.lock`을 쓴다(71번).
@@ -1990,7 +1992,7 @@ Phase 0 시험은 P0-1, P0-2, P0-4, P0-6이다. 구조(UI 스택, 입력 방식,
 
 ##### 84. `guide/act-1.toml` … `guide/act-10.toml`, `tools/datapack/converted/act-1.toml` … `act-10.toml` (Create)
 
-*   **구현과 관리 흐름**: Phase 1에 `convert-route` 결과를 `guide/`에 복사해 시작했다. 2026-11-17 소유자 결정으로 가이드 문장은 `guide/act-N.toml`에 한국어로 직접 쓰며, 이름은 데이터 팩 자리표시와 조사를 쓴다. 현재 1~10막 파일에 한국어 문장이 반영되어 있고 용어는 `docs/guide-glossary.md`를 따른다. 소유자의 용어·말투 확인과 게임 판정은 이 반영과 별개이며 확인 기록이 없으므로 대기다. 리그가 바뀌면 영어 참고용 `tools/datapack/converted/`를 새로 만들고 `git diff tools/datapack/converted/`의 변경을 `guide/`에 손으로 반영한다. 이미 정한 단계 `Id`는 유지한다. Exile-UI 힌트·순서 반영은 사람이 참고해 옮기고 해당 단계에 `source`를 적는 별도 관리 작업이며, 이번 한국어화에 포함하지 않았다.
+*   **구현과 관리 흐름**: Phase 1에는 `convert-route` 결과로 시작했다. 현재 PoE1 제품 가이드는 Exile-UI v1.66.2 기본 가이드와 페이지 1:1로 맞춘 `guide/`다. 문구는 `docs/guide-glossary.md`의 용어와 데이터 팩 자리표시·조사로 한국어로 쓰고, 원본 대조와 단계 `Id` 규칙은 §3.6을 따른다. `converted/`는 별도 참고 출력이다.
 *   **왜**: D18. 유지관리자는 `guide_dir`로 이 폴더를 가리켜 작업한다.
 
 ##### 85. `guide/translations/ko/act-1.toml` … `act-10.toml` (삭제, 2026-11-17)

@@ -20,6 +20,7 @@ const TREE_FILES: [&str; 4] = [
 ];
 const TREE_DATA: &str = r#"{ "nodes": {"10": {}}, "groups": {}, "constants": {"orbitRadii":[0], "skillsPerOrbit":[1]} }"#;
 const TREE_CHANGES: &str = r#"{"target":"3_29","versions":{"3_27":{"tag":"3.27.0g","changed":[10]},"3_9":{"tag":"3.9.0","changed":[]}}}"#;
+const EXILE_UI_NOTICE: &str = "fixture MIT notice";
 const ICON_NAMES: [&str; 18] = [
     "quest",
     "quest_item",
@@ -91,6 +92,7 @@ impl Repo {
         )
         .unwrap();
         copy_dir(&fixtures.join("guide/valid"), &root.join("guide"));
+        fs::write(root.join("guide/NOTICE-Exile-UI.txt"), EXILE_UI_NOTICE).unwrap();
         let license = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../tools/extract/vendor/exile-leveling/LICENSE");
         let vendor = root.join("tools/extract/vendor/exile-leveling");
@@ -216,7 +218,7 @@ fn pack_is_loadable_hashed_and_reproducible() {
     assert!(!folder.join("build-cache").exists());
     assert_eq!(
         data.meta.files.len(),
-        9 + ICON_NAMES.len() + 1 + TREE_FILES.len()
+        10 + ICON_NAMES.len() + 1 + TREE_FILES.len()
     );
     assert!(data.meta.files.contains_key("game/regex_ko.json"));
     assert!(data.meta.files.contains_key("game/items.json"));
@@ -1125,18 +1127,25 @@ hint = "road+sign"
 }
 
 #[test]
-fn pack_includes_full_exile_leveling_notice_and_hash() {
+fn poe1_pack_includes_both_guide_notices_and_hashes() {
     let repo = Repo::new();
     let folder = repo.run().unwrap();
     let notice = fs::read_to_string(folder.join("NOTICE-exile-leveling.txt")).unwrap();
     assert!(notice.contains("https://github.com/HeartofPhos/exile-leveling"));
     assert!(notice.contains(&repo.cfg().exile_leveling_commit));
-    assert!(notice.contains("guide/"));
+    assert!(notice.contains("Exile-UI 기본 가이드를 거쳐"));
     let license =
         fs::read_to_string(repo.0.join("tools/extract/vendor/exile-leveling/LICENSE")).unwrap();
     assert!(notice.ends_with(&license));
+    let exile_ui = "NOTICE-Exile-UI.txt";
+    assert_eq!(
+        fs::read_to_string(folder.join(exile_ui)).unwrap(),
+        EXILE_UI_NOTICE
+    );
+    assert!(!folder.join("guide").join(exile_ui).exists());
     let data = DataPack::load(&folder, exile_core::game::Game::Poe1).unwrap();
     assert!(data.meta.files.contains_key("NOTICE-exile-leveling.txt"));
+    assert!(data.meta.files.contains_key(exile_ui));
 }
 
 #[test]

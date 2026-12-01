@@ -744,19 +744,24 @@ fn merged_pages_run_together_with_two_hidden_pages_between() {
 }
 
 #[test]
-fn act_three_library_page_pair_merges_only_without_league_start() {
+fn act_three_waypoint_shares_exit_page_only_without_league_start() {
     use exile_core::guide::view::page;
 
     let root = manifest().join("../../guide");
     let guide = read_guide_files(&guide_files_in(&root)).unwrap();
-    let ids = ["a3.1_3_15.d89dd0", "a3.1_3_15.3c7b71"];
-    for (league_start, merged) in [(true, false), (false, true)] {
+    for (league_start, waypoint, same_page) in [
+        (true, "a3.1_3_15.d89dd0", false),
+        (false, "a3.1_3_15.35ab8d", true),
+    ] {
         let conditions = Conditions {
             league_start,
             ..Conditions::default()
         };
         let view = visible_steps(&guide, &conditions, None);
         let at = |id: &str| view.iter().position(|v| v.step.id.as_str() == id).unwrap();
-        assert_eq!(page(&view, at(ids[0])) == page(&view, at(ids[1])), merged);
+        assert_eq!(
+            page(&view, at(waypoint)) == page(&view, at("a3.1_3_15.3c7b71")),
+            same_page
+        );
     }
 }

@@ -11,7 +11,7 @@ id = "a2"
 
     [[section.page.step]]
     id = "a2.1_2_1.0913be"
-    text = "{@area_move}➞ {area}"
+    text = "벽 따라 {@area_move}➞ {area}"
     refs = { area = "area:1_2_town" }
 
   [[section.page]]
@@ -19,89 +19,22 @@ id = "a2"
 
     [[section.page.step]]
     id = "a2.1_2_town.b00ce6"
-    text = "{@area_move}➞ {area}"
+    text = "↗ {@area_move}➞ {area}"
     refs = { area = "area:1_2_2" }
-    sub = ["↗"]
 
   [[section.page]]
   area = "1_2_2" # 버려진 경작지 / The Old Fields
 
     [[section.page.step]]
     id = "a2.1_2_2.d34d4b"
-    when = { league_start = true }
-    text = "{area} {@portal}"
-    refs = { area = "area:1_2_2a" }
-
-    [[section.page.step]]
-    id = "a2.1_2_2.57ce91"
     when = { league_start = true, optionals = true }
-    text = "{area} 보상: 플라스크 또는 허리띠"
+    text = "플라스크 또는 허리띠: {area} 입구 찾아 {@portal}설치"
     refs = { area = "area:1_2_2a" }
     sub = ["입구는 보통 길 근처"]
 
     [[section.page.step]]
     id = "a2.1_2_2.f3508b"
-    text = "{@area_move}➞ {area}"
-    refs = { area = "area:1_2_3" }
-    sub = ["길 따라"]
-
-  [[section.page]]
-  area = "1_2_3" # 갈림길 / The Crossroads
-
-    [[section.page.step]]
-    id = "a2.1_2_3.543673"
-    when = { league_start = true }
-    text = "{@waypoint}➞ {area}"
-    refs = { area = "area:1_2_town" }
-    sub = ["길 따라"]
-
-  [[section.page]]
-  area = "1_2_town" # 숲 야영지 / The Forest Encampment
-
-    [[section.page.step]]
-    id = "a2.1_2_town.b82901"
-    when = { league_start = true }
-    text = "{@portal}➞ {area}"
-    refs = { area = "area:1_2_2" }
-
-  [[section.page]]
-  area = "1_2_2" # 버려진 경작지 / The Old Fields
-
-    [[section.page.step]]
-    id = "a2.1_2_2.fde82f"
-    when = { league_start = true }
-    text = "{@area_move}➞ {area}"
-    refs = { area = "area:1_2_2a" }
-
-  [[section.page]]
-  area = "1_2_2a" # 굴 / The Den
-
-    [[section.page.step]]
-    id = "a2.1_2_2a.518c89"
-    when = { league_start = true }
-    text = "{@kill}{monster}"
-    refs = { monster = "monster:Metadata/Monsters/Beasts/BeastBossWhite" }
-
-    [[section.page.step]]
-    id = "a2.1_2_2a.7d1e17"
-    when = { league_start = true }
-    text = "{@logout}➞ {area}"
-    refs = { area = "area:1_2_town" }
-
-  [[section.page]]
-  area = "1_2_town" # 숲 야영지 / The Forest Encampment
-
-    [[section.page.step]]
-    id = "a2.1_2_town.6db622"
-    when = { league_start = true }
-    text = "{@quest}{quest}"
-    refs = { quest = "quest:a2q10" }
-    quest = "a2q10"
-
-    [[section.page.step]]
-    id = "a2.1_2_town.e973ef"
-    when = { league_start = true }
-    text = "{@waypoint}➞ {area}"
+    text = "길 따라 {@area_move}➞ {area}"
     refs = { area = "area:1_2_3" }
 
   [[section.page]]
@@ -109,14 +42,19 @@ id = "a2"
 
     [[section.page.step]]
     id = "a2.1_2_3.c7c5b0"
-    when = { league_start = false }
-    text = "{@waypoint}활성화"
+    text = "길 따라 {@waypoint}활성화"
+
+    [[section.page.step]]
+    id = "a2.1_2_town.b82901"
+    when = { league_start = true, optionals = true }
+    text = "플라스크 또는 허리띠: {@waypoint}➞ {@town}{town}, {@portal}로 {fields} 복귀"
+    refs = { town = "area:1_2_town", fields = "area:1_2_2", den = "area:1_2_2a", monster = "monster:Metadata/Monsters/Beasts/BeastBossWhite", npc = "npc:Metadata/NPC/Act2/Yeena" }
+    sub = ["{den}에서 {@kill}{monster} 처치 후 {@logout}{town} 복귀, {@quest}{npc}에게 보상 받기"]
 
     [[section.page.step]]
     id = "a2.1_2_3.4f5df7"
-    text = "{@area_move}➞ {area}"
+    text = "↖ {@area_move}➞ {area}"
     refs = { area = "area:1_2_6_1" }
-    sub = ["↖"]
 
   [[section.page]]
   area = "1_2_6_1" # 죄악의 방 1층 / The Chamber of Sins Level 1
@@ -125,7 +63,7 @@ id = "a2"
     id = "a2.1_2_6_1.cad9d6"
     text = "{@area_move}➞ {area}"
     refs = { area = "area:1_2_6_2" }
-    sub = ["중앙 방의 {@waypoint}거점이 {@hint:출구를 가리킴}"]
+    sub = ["중앙의 {@waypoint}거점이 {@hint:출구를 가리킴}"]
     hint = "points_to_the_exit"
 
   [[section.page]]
@@ -138,9 +76,9 @@ id = "a2"
 
     [[section.page.step]]
     id = "a2.1_2_6_2.0e790e"
-    text = "{@kill}{monster}, {@quest_item:사악한 젬}"
+    text = "{@kill}{monster} (Lv.14–15), {@quest}{@quest_item:사악한 젬} 획득"
     refs = { monster = "monster:Metadata/Monsters/DemonFourLegged/BossFourLeggedDemon" }
-    sub = ["긴 복도 · 보스 방은 {@hint:입구 반대편 모서리}", "Lv.14-15"]
+    sub = ["시작 지점과 전투장은 {@hint:반대편 모서리}"]
     hint = "opposite_corners"
 
     [[section.page.step]]
@@ -153,105 +91,45 @@ id = "a2"
 
     [[section.page.step]]
     id = "a2.1_2_town.fb3c56"
-    text = "{@quest}{quest}"
-    refs = { quest = "quest:a2q6" }
+    text = "{@quest}{npc}: {quest}"
+    refs = { npc = "npc:Metadata/NPC/Act2/Greust", quest = "quest:a2q6" }
     quest = "a2q6"
     reward_offers = ["a2q6"]
 
     [[section.page.step]]
-    id = "a2.1_2_town.c9b3ce"
-    text = "{@waypoint}➞ {area}"
-    refs = { area = "area:1_2_3" }
-
-  [[section.page]]
-  area = "1_2_3" # 갈림길 / The Crossroads
-
-    [[section.page.step]]
-    id = "a2.1_2_3.c14640"
-    text = "{@area_move}➞ {area}"
-    refs = { area = "area:1_2_15" }
-    sub = ["↘"]
-
-  [[section.page]]
-  area = "1_2_15" # 몰락한 성소 유적 / The Fellshrine Ruins
-
-    [[section.page.step]]
-    id = "a2.1_2_15.c41499"
-    text = "{@area_move}➞ {area}"
-    refs = { area = "area:1_2_5_1" }
-    sub = ["길 따라"]
-
-  [[section.page]]
-  area = "1_2_5_1" # 지하실 1층 / The Crypt Level 1
-
-    [[section.page.step]]
-    id = "a2.1_2_5_1.38426f"
-    when = { league_start = true }
-    text = "{@trial}전직 시험"
-
-    [[section.page.step]]
-    id = "a2.1_2_5_1.6b4ecb"
-    text = "{@area_move}➞ {area}"
-    refs = { area = "area:1_2_5_2" }
-    sub = ["출구는 {@hint:입구 반대편 모서리}"]
-    hint = "opposite_corners"
-
-  [[section.page]]
-  area = "1_2_5_2" # 지하실 2층 / The Crypt Level 2
-
-    [[section.page.step]]
-    id = "a2.1_2_5_2.ddb1b8"
-    text = "{@quest_item:제단 · 황금의 손}"
-    sub = ["제단은 {@hint:입구 반대편 모서리}"]
-    hint = "opposite_corners"
-
-    [[section.page.step]]
-    id = "a2.1_2_5_2.2ae909"
-    text = "{@logout}➞ {area}"
-    refs = { area = "area:1_2_town" }
-
-  [[section.page]]
-  area = "1_2_town" # 숲 야영지 / The Forest Encampment
-
-    [[section.page.step]]
-    id = "a2.1_2_town.35b3cf"
-    text = "{@quest}{quest}"
-    refs = { quest = "quest:a2q5" }
-    quest = "a2q5"
+    id = "a2.1_2_town.13d6ec"
+    text = "{@quest}{npc}: 은신처로 초대"
+    refs = { npc = "npc:Metadata/NPC/Act2/HelenaTown" }
 
     [[section.page.step]]
     id = "a2.1_2_town.be958e"
-    text = "{@area_move}➞ {area}"
+    text = "↙ {@area_move}➞ {area}"
     refs = { area = "area:1_2_7" }
-    sub = ["↙"]
 
   [[section.page]]
   area = "1_2_7" # 강변길 / The Riverways
 
     [[section.page.step]]
     id = "a2.1_2_7.d89dd0"
-    text = "{@waypoint}활성화"
-    sub = ["길 따라"]
+    text = "길 따라 {@waypoint}활성화"
 
     [[section.page.step]]
     id = "a2.1_2_7.f12bc1"
-    text = "{@area_move}➞ {area}"
+    text = "길 따라 {@area_move}➞ {area}"
     refs = { area = "area:1_2_9" }
-    sub = ["길 따라"]
 
   [[section.page]]
   area = "1_2_9" # 서쪽 숲 / The Western Forest
 
     [[section.page.step]]
     id = "a2.1_2_9.d89dd0"
-    text = "{@waypoint}활성화"
-    sub = ["길 따라"]
+    text = "길 따라 {@waypoint}활성화"
 
     [[section.page.step]]
     id = "a2.1_2_9.79cea9"
     text = "{@area_move}➞ {area}"
     refs = { area = "area:1_2_10" }
-    sub = ["길 건너 {@waypoint}{@hint:거점이 없는 쪽}"]
+    sub = ["{@waypoint}{@hint:거점이 없는 쪽} 탐색"]
     hint = "the_side_without"
 
   [[section.page]]
@@ -259,9 +137,9 @@ id = "a2"
 
     [[section.page.step]]
     id = "a2.1_2_10.63a82d"
-    text = "➞ 거미의 둥지, {@kill}{monster}, {@quest_item:말리가로의 가시}"
+    text = "{@kill}{monster} (Lv.16), {@quest_item:말리가로의 가시} 획득"
     refs = { monster = "monster:Metadata/Monsters/Spiders/SpiderBossWeaver" }
-    sub = ["←, 막히면 ↗", "Lv.16"]
+    sub = ["← 쪽 가장자리 따라 이동", "← 또는 ↓ 쪽으로 더 갈 수 없으면 ↗"]
 
     [[section.page.step]]
     id = "a2.1_2_10.2ae909"
@@ -273,14 +151,15 @@ id = "a2"
 
     [[section.page.step]]
     id = "a2.1_2_town.83b6b2"
-    text = "{@quest}{quest}"
-    refs = { quest = "quest:a2q4" }
+    when = { bandit = ["none", "alira", "oak"] }
+    text = "{@quest}{npc}: {quest}"
+    refs = { npc = "npc:Metadata/NPC/Act2/Silk", quest = "quest:a2q4" }
     quest = "a2q4"
     reward_offers = ["a2q4"]
 
     [[section.page.step]]
     id = "a2.1_2_town.9b046f"
-    when = { bandit = ["none"] }
+    when = { bandit = ["none", "alira", "oak"] }
     text = "{@waypoint}➞ {area}"
     refs = { area = "area:1_2_3" }
 
@@ -289,30 +168,33 @@ id = "a2"
 
     [[section.page.step]]
     id = "a2.1_2_3.08b68e"
-    when = { bandit = ["none"] }
-    text = "{@area_move}➞ {area}"
+    when = { bandit = ["none", "alira", "oak"] }
+    text = "↗ {@area_move}➞ {area}"
     refs = { area = "area:1_2_4" }
-    sub = ["↗"]
 
   [[section.page]]
   area = "1_2_4" # 부서진 다리 / The Broken Bridge
 
     [[section.page.step]]
-    id = "a2.1_2_4.891fb8"
-    when = { bandit = ["none"] }
-    text = "{@kill}{monster}, {@quest_item:크레이틴의 목걸이}"
-    refs = { monster = "monster:Metadata/Monsters/BanditLeaderDexInt/BanditLeaderKraityn" }
-    sub = ["길 따라"]
+    id = "a2.1_2_4.581f60"
+    when = { bandit = ["none", "alira", "oak"] }
+    text = "길 따라 이동"
 
     [[section.page.step]]
     id = "a2.1_2_4.490d3b"
-    when = { bandit = ["none"], league_start = true, optionals = true }
+    when = { bandit = ["none", "alira", "oak"], league_start = true, optionals = true }
     text = "탈주 유배자 3명 처치 · 장신구"
-    sub = ["{@waypoint} 근처의 폐허"]
+    sub = ["{@waypoint}거점 근처의 폐허 탐색"]
+
+    [[section.page.step]]
+    id = "a2.1_2_4.891fb8"
+    when = { bandit = ["none", "alira", "oak"] }
+    text = "{@kill}{monster}, {@quest_item:크레이틴의 목걸이} 획득"
+    refs = { monster = "monster:Metadata/Monsters/BanditLeaderDexInt/BanditLeaderKraityn" }
 
     [[section.page.step]]
     id = "a2.1_2_4.f5fd2e"
-    when = { bandit = ["none"] }
+    when = { bandit = ["none", "alira", "oak"] }
     text = "{@logout}➞ {area}"
     refs = { area = "area:1_2_town" }
 
@@ -320,250 +202,12 @@ id = "a2"
   area = "1_2_town" # 숲 야영지 / The Forest Encampment
 
     [[section.page.step]]
-    id = "a2.1_2_town.72ee10"
-    when = { bandit = ["none"] }
-    text = "{@waypoint}➞ {area}"
-    refs = { area = "area:1_2_7" }
-
-  [[section.page]]
-  area = "1_2_7" # 강변길 / The Riverways
-
-    [[section.page.step]]
-    id = "a2.1_2_7.ea841e"
-    when = { bandit = ["none"] }
-    text = "{@area_move}➞ {area}"
-    refs = { area = "area:1_2_12" }
-    sub = ["{@waypoint} 근처 {@hint:기둥 두 개 사이} 샛길"]
-    hint = "between_2_pillars"
-
-  [[section.page]]
-  area = "1_2_12" # 습지대 / The Wetlands
-
-    [[section.page.step]]
-    id = "a2.1_2_12.5e766a"
-    when = { bandit = ["none"] }
-    text = "{@kill}{monster}, {@quest_item:오크의 목걸이}"
-    refs = { monster = "monster:Metadata/Monsters/BanditLeaderStrDex/BanditLeaderOak" }
-
-    [[section.page.step]]
-    id = "a2.1_2_12.8241c2"
-    when = { bandit = ["none"] }
-    text = "{@waypoint}➞ {area}"
-    refs = { area = "area:1_2_9" }
-    sub = ["입구 반대편"]
-
-  [[section.page]]
-  area = "1_2_9" # 서쪽 숲 / The Western Forest
-
-    [[section.page.step]]
-    id = "a2.1_2_9.40f74e"
-    when = { bandit = ["none"] }
-    text = "{@kill}{monster}, {@quest_item:알리라의 목걸이}"
-    refs = { monster = "monster:Metadata/Monsters/BanditLeaderInt/BanditLeaderAlira" }
-    sub = ["{@hint:거점이 있는 쪽} · ↓ 횃불 샛길"]
-    hint = "the_side_with_the"
-
-    [[section.page.step]]
-    id = "a2.1_2_9.8f6f4f"
-    when = { bandit = ["none"] }
-    text = "{@kill}{monster}"
-    refs = { monster = "monster:Metadata/Monsters/Axis/Lieutenant/LieutenantLetter" }
-    sub = ["길 따라 ↙"]
-
-    [[section.page.step]]
-    id = "a2.1_2_9.0526db"
-    when = { bandit = ["none"] }
-    text = "{@quest_item:마석 상징 · 봉인}"
-
-    [[section.page.step]]
-    id = "a2.1_2_9.f5fd2e"
-    when = { bandit = ["none"] }
-    text = "{@logout}➞ {area}"
-    refs = { area = "area:1_2_town" }
-
-  [[section.page]]
-  area = "1_2_town" # 숲 야영지 / The Forest Encampment
-
-    [[section.page.step]]
-    id = "a2.1_2_town.192e73"
-    when = { bandit = ["none"] }
-    text = "{@quest}{quest}, {@quest_item:정점}"
-    refs = { quest = "quest:a2q7" }
-    quest = "a2q7"
-
-    [[section.page.step]]
-    id = "a2.1_2_town.956756"
-    when = { bandit = ["none"] }
-    text = "{@waypoint}➞ {area}"
-    refs = { area = "area:1_1_town" }
-
-  [[section.page]]
-  area = "1_1_town" # 라이온아이 초소 / Lioneye's Watch
-
-    [[section.page.step]]
-    id = "a2.1_1_town.8124dc"
-    when = { bandit = ["none"] }
-    text = "{@quest}{quest}"
-    refs = { quest = "quest:a1q9" }
-    quest = "a1q9"
-
-    [[section.page.step]]
-    id = "a2.1_1_town.77b149"
-    when = { bandit = ["none"] }
-    text = "{@waypoint}➞ {area}"
-    refs = { area = "area:1_2_12" }
-
-  [[section.page]]
-  area = "1_2_12" # 습지대 / The Wetlands
-
-    [[section.page.step]]
-    id = "a2.1_2_12.72db9d"
-    when = { bandit = ["none"] }
-    text = "{@quest_item:나무 뿌리} ➞ {area}"
-    refs = { area = "area:1_2_11" }
-
-  [[section.page]]
-  area = "1_2_11" # 바알 유적 / The Vaal Ruins
-
-    [[section.page.step]]
-    id = "a2.1_2_11.92878d"
-    when = { bandit = ["alira"] }
-    text = "{@waypoint}➞ {area}"
-    refs = { area = "area:1_2_3" }
-
-  [[section.page]]
-  area = "1_2_3" # 갈림길 / The Crossroads
-
-    [[section.page.step]]
-    id = "a2.1_2_3.73f3c9"
-    when = { bandit = ["alira"] }
-    text = "{@area_move}➞ {area}"
-    refs = { area = "area:1_2_4" }
-    sub = ["↗"]
-
-  [[section.page]]
-  area = "1_2_4" # 부서진 다리 / The Broken Bridge
-
-    [[section.page.step]]
-    id = "a2.1_2_4.0cddce"
-    when = { bandit = ["alira"] }
-    text = "{@kill}{monster}, {@quest_item:크레이틴의 목걸이}"
-    refs = { monster = "monster:Metadata/Monsters/BanditLeaderDexInt/BanditLeaderKraityn" }
-    sub = ["길 따라"]
-
-    [[section.page.step]]
-    id = "a2.1_2_4.2e76af"
-    when = { bandit = ["alira"], league_start = true, optionals = true }
-    text = "탈주 유배자 3명 처치 · 장신구"
-    sub = ["{@waypoint} 근처의 폐허"]
-
-    [[section.page.step]]
-    id = "a2.1_2_4.bd761c"
-    when = { bandit = ["alira"] }
-    text = "{@logout}➞ {area}"
-    refs = { area = "area:1_2_town" }
-
-  [[section.page]]
-  area = "1_2_town" # 숲 야영지 / The Forest Encampment
-
-    [[section.page.step]]
-    id = "a2.1_2_town.e113a2"
-    when = { bandit = ["alira"] }
-    text = "{@waypoint}➞ {area}"
-    refs = { area = "area:1_2_7" }
-
-  [[section.page]]
-  area = "1_2_7" # 강변길 / The Riverways
-
-    [[section.page.step]]
-    id = "a2.1_2_7.8d4a64"
-    when = { bandit = ["alira"] }
-    text = "{@area_move}➞ {area}"
-    refs = { area = "area:1_2_12" }
-    sub = ["{@waypoint} 근처 {@hint:기둥 두 개 사이} 샛길"]
-    hint = "between_2_pillars"
-
-  [[section.page]]
-  area = "1_2_12" # 습지대 / The Wetlands
-
-    [[section.page.step]]
-    id = "a2.1_2_12.3f0371"
-    when = { bandit = ["alira"] }
-    text = "{@kill}{monster}, {@quest_item:오크의 목걸이}"
-    refs = { monster = "monster:Metadata/Monsters/BanditLeaderStrDex/BanditLeaderOak" }
-
-    [[section.page.step]]
-    id = "a2.1_2_12.6ca2b5"
-    when = { bandit = ["alira"] }
-    text = "{@waypoint}➞ {area}"
-    refs = { area = "area:1_2_9" }
-    sub = ["입구 반대편"]
-
-  [[section.page]]
-  area = "1_2_9" # 서쪽 숲 / The Western Forest
-
-    [[section.page.step]]
-    id = "a2.1_2_9.46fb56"
-    when = { bandit = ["alira"] }
-    text = "{monster} 돕기, {@quest_item:정점}"
-    refs = { monster = "monster:Metadata/Monsters/BanditLeaderInt/BanditLeaderAlira" }
-    sub = ["{@hint:거점이 있는 쪽} · ↓ 횃불 샛길"]
-    hint = "the_side_with_the"
-
-    [[section.page.step]]
-    id = "a2.1_2_9.bcbbbb"
-    when = { bandit = ["alira"] }
-    text = "{@kill}{monster}"
-    refs = { monster = "monster:Metadata/Monsters/Axis/Lieutenant/LieutenantLetter" }
-    sub = ["길 따라 ↙"]
-
-    [[section.page.step]]
-    id = "a2.1_2_9.02914a"
-    when = { bandit = ["alira"] }
-    text = "{@quest_item:마석 상징 · 봉인}"
-
-    [[section.page.step]]
-    id = "a2.1_2_9.bd761c"
-    when = { bandit = ["alira"] }
-    text = "{@logout}➞ {area}"
-    refs = { area = "area:1_2_town" }
-
-  [[section.page]]
-  area = "1_2_town" # 숲 야영지 / The Forest Encampment
-
-    [[section.page.step]]
-    id = "a2.1_2_town.c9eabd"
-    when = { bandit = ["alira"] }
-    text = "{@waypoint}➞ {area}"
-    refs = { area = "area:1_1_town" }
-
-  [[section.page]]
-  area = "1_1_town" # 라이온아이 초소 / Lioneye's Watch
-
-    [[section.page.step]]
-    id = "a2.1_1_town.a4f8ee"
-    when = { bandit = ["alira"] }
-    text = "{@quest}{quest}"
-    refs = { quest = "quest:a1q9" }
-    quest = "a1q9"
-
-    [[section.page.step]]
-    id = "a2.1_1_town.fa2396"
-    when = { bandit = ["alira"] }
-    text = "{@waypoint}➞ {area}"
-    refs = { area = "area:1_2_12" }
-
-  [[section.page]]
-  area = "1_2_12" # 습지대 / The Wetlands
-
-    [[section.page.step]]
-    id = "a2.1_2_12.6bd1a2"
-    when = { bandit = ["alira"] }
-    text = "{@quest_item:나무 뿌리} ➞ {area}"
-    refs = { area = "area:1_2_11" }
-
-  [[section.page]]
-  area = "1_2_11" # 바알 유적 / The Vaal Ruins
+    id = "a2.1_2_town.79a392"
+    when = { bandit = ["kraityn"] }
+    text = "{@quest}{npc}: {quest}"
+    refs = { npc = "npc:Metadata/NPC/Act2/Silk", quest = "quest:a2q4" }
+    quest = "a2q4"
+    reward_offers = ["a2q4"]
 
     [[section.page.step]]
     id = "a2.1_2_11.4ae03d"
@@ -572,176 +216,40 @@ id = "a2"
     refs = { area = "area:1_2_7" }
 
   [[section.page]]
+  area = "1_2_town" # 숲 야영지 / The Forest Encampment
+
+    [[section.page.step]]
+    id = "a2.1_2_town.72ee10"
+    when = { bandit = ["none", "alira"] }
+    text = "{@waypoint}➞ {area}"
+    refs = { area = "area:1_2_7" }
+
+  [[section.page]]
   area = "1_2_7" # 강변길 / The Riverways
 
     [[section.page.step]]
-    id = "a2.1_2_7.8a87a4"
-    when = { bandit = ["kraityn"] }
+    id = "a2.1_2_7.ea841e"
+    when = { bandit = ["none", "alira", "kraityn"] }
     text = "{@area_move}➞ {area}"
     refs = { area = "area:1_2_12" }
-    sub = ["{@waypoint} 근처 {@hint:기둥 두 개 사이} 샛길"]
+    sub = ["{@hint:기둥 두 개 사이} 샛길 따라 이동"]
     hint = "between_2_pillars"
 
   [[section.page]]
   area = "1_2_12" # 습지대 / The Wetlands
 
     [[section.page.step]]
-    id = "a2.1_2_12.1232da"
-    when = { bandit = ["kraityn"] }
-    text = "{@kill}{monster}, {@quest_item:오크의 목걸이}"
+    id = "a2.1_2_12.5e766a"
+    when = { bandit = ["none", "alira", "kraityn"] }
+    text = "{@kill}{monster}, {@quest_item:오크의 목걸이} 획득"
     refs = { monster = "monster:Metadata/Monsters/BanditLeaderStrDex/BanditLeaderOak" }
 
     [[section.page.step]]
-    id = "a2.1_2_12.e74197"
-    when = { bandit = ["kraityn"] }
-    text = "{@waypoint}➞ {area}"
+    id = "a2.1_2_12.8241c2"
+    when = { bandit = ["none", "alira", "kraityn"] }
+    text = "{@waypoint}거점 찾아 ➞ {area}"
     refs = { area = "area:1_2_9" }
-    sub = ["입구 반대편"]
-
-  [[section.page]]
-  area = "1_2_9" # 서쪽 숲 / The Western Forest
-
-    [[section.page.step]]
-    id = "a2.1_2_9.a14a53"
-    when = { bandit = ["kraityn"] }
-    text = "{@kill}{monster}, {@quest_item:알리라의 목걸이}"
-    refs = { monster = "monster:Metadata/Monsters/BanditLeaderInt/BanditLeaderAlira" }
-    sub = ["{@hint:거점이 있는 쪽} · ↓ 횃불 샛길"]
-    hint = "the_side_with_the"
-
-    [[section.page.step]]
-    id = "a2.1_2_9.979ec0"
-    when = { bandit = ["kraityn"] }
-    text = "{@kill}{monster}"
-    refs = { monster = "monster:Metadata/Monsters/Axis/Lieutenant/LieutenantLetter" }
-    sub = ["길 따라 ↙"]
-
-    [[section.page.step]]
-    id = "a2.1_2_9.73bc29"
-    when = { bandit = ["kraityn"] }
-    text = "{@quest_item:마석 상징 · 봉인}"
-
-    [[section.page.step]]
-    id = "a2.1_2_9.abc7b6"
-    when = { bandit = ["kraityn"] }
-    text = "{@logout}➞ {area}"
-    refs = { area = "area:1_2_town" }
-
-  [[section.page]]
-  area = "1_2_town" # 숲 야영지 / The Forest Encampment
-
-    [[section.page.step]]
-    id = "a2.1_2_town.bf74d8"
-    when = { bandit = ["kraityn"] }
-    text = "{@waypoint}➞ {area}"
-    refs = { area = "area:1_1_town" }
-
-  [[section.page]]
-  area = "1_1_town" # 라이온아이 초소 / Lioneye's Watch
-
-    [[section.page.step]]
-    id = "a2.1_1_town.5c476f"
-    when = { bandit = ["kraityn"] }
-    text = "{@quest}{quest}"
-    refs = { quest = "quest:a1q9" }
-    quest = "a1q9"
-
-    [[section.page.step]]
-    id = "a2.1_1_town.c7e34b"
-    when = { bandit = ["kraityn"] }
-    text = "{@waypoint}➞ {area}"
-    refs = { area = "area:1_2_3" }
-
-  [[section.page]]
-  area = "1_2_3" # 갈림길 / The Crossroads
-
-    [[section.page.step]]
-    id = "a2.1_2_3.3d465c"
-    when = { bandit = ["kraityn"] }
-    text = "{@area_move}➞ {area}"
-    refs = { area = "area:1_2_4" }
-    sub = ["↗"]
-
-  [[section.page]]
-  area = "1_2_4" # 부서진 다리 / The Broken Bridge
-
-    [[section.page.step]]
-    id = "a2.1_2_4.269985"
-    when = { bandit = ["kraityn"] }
-    text = "{monster} 돕기, {@quest_item:정점}"
-    refs = { monster = "monster:Metadata/Monsters/BanditLeaderDexInt/BanditLeaderKraityn" }
-    sub = ["길 따라"]
-
-    [[section.page.step]]
-    id = "a2.1_2_4.a16e67"
-    when = { bandit = ["kraityn"], league_start = true, optionals = true }
-    text = "탈주 유배자 3명 처치 · 장신구"
-    sub = ["{@waypoint} 근처의 폐허"]
-
-    [[section.page.step]]
-    id = "a2.1_2_4.462bd4"
-    when = { bandit = ["kraityn"] }
-    text = "{@logout}➞ {area}"
-    refs = { area = "area:1_1_town" }
-
-  [[section.page]]
-  area = "1_1_town" # 라이온아이 초소 / Lioneye's Watch
-
-    [[section.page.step]]
-    id = "a2.1_1_town.61e147"
-    when = { bandit = ["kraityn"] }
-    text = "{@waypoint}➞ {area}"
-    refs = { area = "area:1_2_12" }
-
-  [[section.page]]
-  area = "1_2_12" # 습지대 / The Wetlands
-
-    [[section.page.step]]
-    id = "a2.1_2_12.70bd6a"
-    when = { bandit = ["kraityn"] }
-    text = "{@quest_item:나무 뿌리} ➞ {area}"
-    refs = { area = "area:1_2_11" }
-
-  [[section.page]]
-  area = "1_2_11" # 바알 유적 / The Vaal Ruins
-
-    [[section.page.step]]
-    id = "a2.1_2_11.13829f"
-    when = { bandit = ["oak"] }
-    text = "{@waypoint}➞ {area}"
-    refs = { area = "area:1_2_3" }
-
-  [[section.page]]
-  area = "1_2_3" # 갈림길 / The Crossroads
-
-    [[section.page.step]]
-    id = "a2.1_2_3.0c882b"
-    when = { bandit = ["oak"] }
-    text = "{@area_move}➞ {area}"
-    refs = { area = "area:1_2_4" }
-    sub = ["↗"]
-
-  [[section.page]]
-  area = "1_2_4" # 부서진 다리 / The Broken Bridge
-
-    [[section.page.step]]
-    id = "a2.1_2_4.156ad1"
-    when = { bandit = ["oak"] }
-    text = "{@kill}{monster}, {@quest_item:크레이틴의 목걸이}"
-    refs = { monster = "monster:Metadata/Monsters/BanditLeaderDexInt/BanditLeaderKraityn" }
-    sub = ["길 따라"]
-
-    [[section.page.step]]
-    id = "a2.1_2_4.e29d60"
-    when = { bandit = ["oak"], league_start = true, optionals = true }
-    text = "탈주 유배자 3명 처치 · 장신구"
-    sub = ["{@waypoint} 근처의 폐허"]
-
-    [[section.page.step]]
-    id = "a2.1_2_4.6ba8ce"
-    when = { bandit = ["oak"] }
-    text = "{@logout}➞ {area}"
-    refs = { area = "area:1_2_town" }
+    sub = ["보통 ↖ 또는 ↗, 드물게 ↙"]
 
   [[section.page]]
   area = "1_2_town" # 숲 야영지 / The Forest Encampment
@@ -756,28 +264,45 @@ id = "a2"
   area = "1_2_9" # 서쪽 숲 / The Western Forest
 
     [[section.page.step]]
-    id = "a2.1_2_9.67cd51"
-    when = { bandit = ["oak"] }
-    text = "{@kill}{monster}, {@quest_item:알리라의 목걸이}"
+    id = "a2.1_2_9.40f74e"
+    when = { bandit = ["none", "kraityn", "oak"] }
+    text = "{@kill}{monster} 찾아 처치, {@quest_item:알리라의 목걸이} 획득"
     refs = { monster = "monster:Metadata/Monsters/BanditLeaderInt/BanditLeaderAlira" }
-    sub = ["{@hint:거점이 있는 쪽} · ↓ 횃불 샛길"]
+    sub = ["{@waypoint}{@hint:거점이 있는 쪽} 탐색"]
     hint = "the_side_with_the"
 
     [[section.page.step]]
-    id = "a2.1_2_9.d0a5b1"
-    when = { bandit = ["oak"] }
-    text = "{@kill}{monster}"
+    id = "a2.1_2_9.8f6f4f"
+    when = { bandit = ["none", "kraityn", "oak"] }
+    text = "↙ {@kill}{monster} 처치 후 {@quest}봉인 해제"
     refs = { monster = "monster:Metadata/Monsters/Axis/Lieutenant/LieutenantLetter" }
-    sub = ["길 따라 ↙"]
 
     [[section.page.step]]
-    id = "a2.1_2_9.e0ff46"
-    when = { bandit = ["oak"] }
-    text = "{@quest_item:마석 상징 · 봉인}"
+    id = "a2.1_2_9.f5fd2e"
+    when = { bandit = ["none", "kraityn", "oak"] }
+    text = "{@logout}➞ {area}"
+    refs = { area = "area:1_2_town" }
+
+  [[section.page]]
+  area = "1_2_9" # 서쪽 숲 / The Western Forest
 
     [[section.page.step]]
-    id = "a2.1_2_9.6ba8ce"
-    when = { bandit = ["oak"] }
+    id = "a2.1_2_9.46fb56"
+    when = { bandit = ["alira"] }
+    text = "{monster} 찾아 돕고 {@quest_item:정점} 획득"
+    refs = { monster = "monster:Metadata/Monsters/BanditLeaderInt/BanditLeaderAlira" }
+    sub = ["{@waypoint}{@hint:거점이 있는 쪽} 탐색"]
+    hint = "the_side_with_the"
+
+    [[section.page.step]]
+    id = "a2.1_2_9.bcbbbb"
+    when = { bandit = ["alira"] }
+    text = "↙ {@kill}{monster} 처치 후 {@quest}봉인 해제"
+    refs = { monster = "monster:Metadata/Monsters/Axis/Lieutenant/LieutenantLetter" }
+
+    [[section.page.step]]
+    id = "a2.1_2_9.bd761c"
+    when = { bandit = ["alira"] }
     text = "{@logout}➞ {area}"
     refs = { area = "area:1_2_town" }
 
@@ -785,9 +310,76 @@ id = "a2"
   area = "1_2_town" # 숲 야영지 / The Forest Encampment
 
     [[section.page.step]]
-    id = "a2.1_2_town.b15db9"
-    when = { bandit = ["oak"] }
+    id = "a2.1_2_town.192e73"
+    when = { bandit = ["none"] }
+    text = "{@quest}{npc}: {@quest_item:정점}"
+    refs = { npc = "npc:Metadata/NPC/Act2/Eramir" }
+    quest = "a2q7"
+
+    [[section.page.step]]
+    id = "a2.1_2_town.956756"
+    when = { bandit = ["none"] }
+    text = "{@waypoint}➞ {@town}{area}"
+    refs = { area = "area:1_1_town" }
+
+  [[section.page]]
+  area = "1_2_town" # 숲 야영지 / The Forest Encampment
+
+    [[section.page.step]]
+    id = "a2.1_2_town.c9eabd"
+    when = { bandit = ["alira", "kraityn", "oak"] }
+    text = "{@waypoint}➞ {@town}{area}"
+    refs = { area = "area:1_1_town" }
+
+  [[section.page]]
+  area = "1_1_town" # 라이온아이 초소 / Lioneye's Watch
+
+    [[section.page.step]]
+    id = "a2.1_1_town.5c476f"
+    when = { bandit = ["kraityn"] }
+    text = "{@quest}{npc}: {quest} 기술의 서"
+    refs = { npc = "npc:Metadata/NPC/Act1/Bestel", quest = "quest:a1q9" }
+    quest = "a1q9"
+
+    [[section.page.step]]
+    id = "a2.1_1_town.c7e34b"
+    when = { bandit = ["kraityn"] }
     text = "{@waypoint}➞ {area}"
+    refs = { area = "area:1_2_3" }
+
+  [[section.page]]
+  area = "1_2_3" # 갈림길 / The Crossroads
+
+    [[section.page.step]]
+    id = "a2.1_2_3.3d465c"
+    when = { bandit = ["kraityn"] }
+    text = "↗ {@area_move}➞ {area}"
+    refs = { area = "area:1_2_4" }
+
+  [[section.page]]
+  area = "1_2_4" # 부서진 다리 / The Broken Bridge
+
+    [[section.page.step]]
+    id = "a2.1_2_4.cac7e1"
+    when = { bandit = ["kraityn"] }
+    text = "길 따라 이동"
+
+    [[section.page.step]]
+    id = "a2.1_2_4.a16e67"
+    when = { bandit = ["kraityn"], league_start = true, optionals = true }
+    text = "탈주 유배자 3명 처치 · 장신구"
+    sub = ["{@waypoint}거점 근처의 폐허 탐색"]
+
+    [[section.page.step]]
+    id = "a2.1_2_4.269985"
+    when = { bandit = ["kraityn"] }
+    text = "{monster} 돕고 {@quest_item:정점} 획득"
+    refs = { monster = "monster:Metadata/Monsters/BanditLeaderDexInt/BanditLeaderKraityn" }
+
+    [[section.page.step]]
+    id = "a2.1_2_4.462bd4"
+    when = { bandit = ["kraityn"] }
+    text = "{@logout}➞ {area}"
     refs = { area = "area:1_1_town" }
 
   [[section.page]]
@@ -796,8 +388,8 @@ id = "a2"
     [[section.page.step]]
     id = "a2.1_1_town.717b9f"
     when = { bandit = ["oak"] }
-    text = "{@quest}{quest}"
-    refs = { quest = "quest:a1q9" }
+    text = "{@quest}{npc}: {quest}"
+    refs = { npc = "npc:Metadata/NPC/Act1/Bestel", quest = "quest:a1q9" }
     quest = "a1q9"
 
     [[section.page.step]]
@@ -814,7 +406,7 @@ id = "a2"
     when = { bandit = ["oak"] }
     text = "{@area_move}➞ {area}"
     refs = { area = "area:1_2_12" }
-    sub = ["{@waypoint} 근처 {@hint:기둥 두 개 사이} 샛길"]
+    sub = ["{@hint:기둥 두 개 사이} 샛길 따라 이동"]
     hint = "between_2_pillars"
 
   [[section.page]]
@@ -823,54 +415,150 @@ id = "a2"
     [[section.page.step]]
     id = "a2.1_2_12.6f83d1"
     when = { bandit = ["oak"] }
-    text = "{monster} 돕기, {@quest_item:정점}"
+    text = "{monster} 찾아 돕고 {@quest_item:정점} 획득"
     refs = { monster = "monster:Metadata/Monsters/BanditLeaderStrDex/BanditLeaderOak" }
 
     [[section.page.step]]
-    id = "a2.1_2_12.8d2f3f"
+    id = "a2.1_2_12.ded410"
     when = { bandit = ["oak"] }
-    text = "{@quest_item:나무 뿌리} ➞ {area}"
+    text = "{@waypoint}거점 찾아 ➞ {area}"
+    refs = { area = "area:1_2_3" }
+    sub = ["보통 ↖ 또는 ↗, 드물게 ↙"]
+
+  [[section.page]]
+  area = "1_1_town" # 라이온아이 초소 / Lioneye's Watch
+
+    [[section.page.step]]
+    id = "a2.1_1_town.8124dc"
+    when = { bandit = ["none", "alira"] }
+    text = "{@quest}{npc}: {quest} 기술의 서"
+    refs = { npc = "npc:Metadata/NPC/Act1/Bestel", quest = "quest:a1q9" }
+    quest = "a1q9"
+
+    [[section.page.step]]
+    id = "a2.1_1_town.055e56"
+    when = { bandit = ["none", "alira"] }
+    text = "{@waypoint}➞ {area}"
+    refs = { area = "area:1_2_3" }
+
+  [[section.page]]
+  area = "1_1_town" # 라이온아이 초소 / Lioneye's Watch
+
+    [[section.page.step]]
+    id = "a2.1_1_town.8232a0"
+    when = { bandit = ["kraityn"] }
+    text = "{@waypoint}➞ {area}"
+    refs = { area = "area:1_2_3" }
+
+  [[section.page]]
+  area = "1_2_3" # 갈림길 / The Crossroads
+
+    [[section.page.step]]
+    id = "a2.1_2_3.c14640"
+    text = "↘ {@area_move}➞ {area}"
+    refs = { area = "area:1_2_15" }
+
+    [[section.page.step]]
+    id = "a2.1_2_15.c41499"
+    text = "길 따라 {@area_move}➞ {area}"
+    refs = { area = "area:1_2_5_1" }
+
+  [[section.page]]
+  area = "1_2_5_1" # 지하실 1층 / The Crypt Level 1
+
+    [[section.page.step]]
+    id = "a2.1_2_5_1.38426f"
+    when = { league_start = true }
+    text = "{@trial}전직 시험"
+
+    [[section.page.step]]
+    id = "a2.1_2_5_1.6b4ecb"
+    text = "{@area_move}➞ {area} 찾아 진입"
+    refs = { area = "area:1_2_5_2" }
+    sub = ["시작 지점과 출구는 {@hint:반대편 모서리}"]
+    hint = "opposite_corners"
+
+  [[section.page]]
+  area = "1_2_5_2" # 지하실 2층 / The Crypt Level 2
+
+    [[section.page.step]]
+    id = "a2.1_2_5_2.ddb1b8"
+    text = "{@quest}제단 찾아 {@quest_item:황금의 손} 획득"
+    sub = ["시작 지점과 제단은 {@hint:반대편 모서리}"]
+    hint = "opposite_corners"
+
+    [[section.page.step]]
+    id = "a2.1_2_5_2.2ae909"
+    text = "{@portal}➞ {area}"
+    refs = { area = "area:1_2_town" }
+
+  [[section.page]]
+  area = "1_2_town" # 숲 야영지 / The Forest Encampment
+
+    [[section.page.step]]
+    id = "a2.1_2_town.35b3cf"
+    text = "{@quest}{npc}: {quest} 기술의 서"
+    refs = { npc = "npc:Metadata/NPC/Act2/Yeena", quest = "quest:a2q5" }
+    quest = "a2q5"
+
+    [[section.page.step]]
+    id = "a2.1_2_town.48b319"
+    text = "{@waypoint}➞ {area}"
+    refs = { area = "area:1_2_12" }
+
+  [[section.page]]
+  area = "1_2_12" # 습지대 / The Wetlands
+
+    [[section.page.step]]
+    id = "a2.1_2_12.72db9d"
+    text = "{@quest}나무 뿌리 제거 후 {@area_move}➞ {area}"
     refs = { area = "area:1_2_11" }
-    sub = ["입구 반대편"]
 
   [[section.page]]
   area = "1_2_11" # 바알 유적 / The Vaal Ruins
 
     [[section.page.step]]
     id = "a2.1_2_11.f436b4"
-    text = "{@area_move}➞ {area}"
+    text = "{@area_move}➞ {area} 찾아 진입"
     refs = { area = "area:1_2_8" }
-    sub = ["S/L자 경로"]
+    sub = ["대개 S자 또는 V자 경로", "드물게 바깥쪽으로 도는 나선형 경로"]
 
   [[section.page]]
   area = "1_2_8" # 북쪽 숲 / The Northern Forest
 
     [[section.page.step]]
     id = "a2.1_2_8.32f465"
-    text = "{@area_move}➞ {area}"
+    text = "↖ 쪽 가장자리 따라 {@area_move}➞ {area}"
     refs = { area = "area:1_2_14_2" }
 
   [[section.page]]
   area = "1_2_14_2" # 암굴 / The Caverns
 
     [[section.page.step]]
-    id = "a2.1_2_14_2.f5869b"
-    text = "{@crafting}바알 스킬 피해 1"
+    id = "a2.1_2_14_2.2293fe"
+    when = { league_start = false }
+    text = "{@area_move}➞ {area} 찾아 진입"
+    refs = { area = "area:1_2_14_3" }
+    sub = ["{@waypoint}거점 지나 ↖ / ↑ / ↗ 쪽 모서리"]
 
     [[section.page.step]]
-    id = "a2.1_2_14_2.2293fe"
-    text = "{@area_move}➞ {area}"
+    id = "a2.1_2_14_2.7f3e2b"
+    when = { league_start = true }
+    text = "{@area_move}➞ {area} 찾아 진입"
     refs = { area = "area:1_2_14_3" }
+    sub = ["{@waypoint}거점 지나 ↖ / ↑ / ↗ 쪽 모서리", "{@crafting}제작법: 다른 모서리의 비밀 문"]
 
   [[section.page]]
   area = "1_2_14_3" # 고대 피라미드 / The Ancient Pyramid
 
     [[section.page.step]]
     id = "a2.1_2_14_3.59a827"
-    text = "➞ 최상층, {@kill}바알 신령"
-    sub = ["1층 모서리 · 이후 {@hint:대각선 반대편 모서리}", "Lv.20-22"]
+    text = "{@area_move}➞ 최상층, {@kill}{monster} (Lv.20–22)"
+    refs = { monster = "monster:Metadata/Monsters/IncaShadowBoss/BossIncaShadow" }
+    sub = ["첫 입구는 임의의 모서리", "이후에는 {@hint:반대편 모서리}"]
     hint = "opposite_corners"
 
     [[section.page.step]]
-    id = "a2.1_2_14_3.42eca6"
-    text = "{@crafting}주문 피해 1"
+    id = "a2.1_2_14_3.b16621"
+    text = "{@logout}캐릭터 선택 후 {@waypoint}➞ {area}"
+    refs = { area = "area:1_3_1" }
