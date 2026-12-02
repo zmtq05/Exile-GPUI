@@ -1,4 +1,7 @@
-use exile_platform::{Hwnd, instance::open_folder};
+use exile_platform::{
+    Hwnd,
+    instance::{open_folder, reveal_file_or_folder},
+};
 use gpui::AsyncApp;
 
 use super::{Coordinator, LOG_TARGET};
@@ -55,6 +58,16 @@ impl Coordinator {
                 if let Err(error) = open_folder(&self.dirs.home) {
                     self.windows.notices.push(UiNotice::new(
                         "open-folder",
+                        error,
+                        NoticeLevel::Error,
+                    ));
+                }
+            }
+            TrayCommand::OpenMapRunsFolder => {
+                if let Err(error) = reveal_file_or_folder(&self.map_runs_file, &self.dirs.game_home)
+                {
+                    self.windows.notices.push(UiNotice::new(
+                        "open-map-folder",
                         error,
                         NoticeLevel::Error,
                     ));

@@ -211,6 +211,64 @@ fn external_change_is_preserved_on_save_and_reloaded_on_request() {
 }
 
 #[test]
+fn stale_overwrite_requires_two_clicks_and_disarms_on_other_actions_and_edits() {
+    let mut editor = Editor::open(Some(SOURCE));
+    let mut expected = editor.parsed_disk();
+    assert!(!editor.shows("search-overwrite"));
+    editor.replace("search-value", "draft");
+    let external = SOURCE.replace("quality", "external");
+    fs::write(&editor.path, &external).unwrap();
+    editor.click("search-save");
+    assert!(editor.shows("search-stale"));
+    assert!(editor.shows("search-overwrite"));
+
+    editor.click("search-reload");
+    assert!(editor.shows("search-reload-warning"));
+    editor.click("search-overwrite");
+    assert!(editor.shows("search-overwrite-warning"));
+    assert!(!editor.shows("search-reload-warning"));
+    assert_eq!(fs::read_to_string(&editor.path).unwrap(), external);
+
+    editor.click("search-save");
+    assert!(!editor.shows("search-overwrite-warning"));
+    assert!(editor.shows("search-stale"));
+    assert_eq!(fs::read_to_string(&editor.path).unwrap(), external);
+
+    editor.click("search-overwrite");
+    assert!(editor.shows("search-overwrite-warning"));
+    editor.replace("search-value", "final draft");
+    assert!(!editor.shows("search-overwrite-warning"));
+
+    editor.click("search-overwrite");
+    assert!(editor.shows("search-overwrite-warning"));
+    editor.click("search-value");
+    let input = editor.input("search-value");
+    input.update_in(editor.cx, |input, window, cx| {
+        input.replace_and_mark_text_in_range(Some(0..11), "final draft", None, window, cx);
+    });
+    editor.cx.run_until_parked();
+    assert!(!editor.shows("search-overwrite-warning"));
+    editor.click("search-overwrite");
+    assert!(!editor.shows("search-overwrite-warning"));
+    assert!(input.read_with(editor.cx, |input, _| input.is_composing()));
+    input.update_in(editor.cx, |input, window, cx| input.unmark_text(window, cx));
+    editor.cx.run_until_parked();
+
+    editor.click("search-overwrite");
+    assert!(editor.shows("search-overwrite-warning"));
+    assert_eq!(fs::read_to_string(&editor.path).unwrap(), external);
+    editor.click("search-overwrite");
+
+    expected.lists[0].entries[0].body =
+        EntryBody::Strings(vec!["final draft".into(), "level".into()]);
+    assert_eq!(editor.parsed_disk(), expected);
+    assert!(editor.shows("search-saved"));
+    assert!(!editor.shows("search-overwrite-warning"));
+    assert!(!editor.shows("search-stale"));
+    assert!(!editor.shows("search-dirty"));
+}
+
+#[test]
 fn restart_apply_waits_until_search_changes_are_saved_or_reverted() {
     let mut editor = Editor::open(Some(SOURCE));
     editor.click("settings-section-클라이언트");
@@ -271,6 +329,7 @@ fn composition_blocks_structural_buttons_and_restart_apply() {
         "search-string-1",
         "search-add-list",
         "search-add-entry-template",
+        "search-duplicate-entry",
         "search-save",
         "settings-apply-disabled",
     ] {
@@ -432,6 +491,7 @@ fn raw_number_error_blocks_save_and_revert_restores_numbers() {
     editor.click("search-entry-0");
     editor.click("search-list-1");
     editor.click("search-add-entry-template");
+    editor.click("search-duplicate-entry");
     assert_eq!(editor.text("search-n-start"), "9999999999999");
     assert_eq!(editor.text("search-entry-name"), "새 이름");
     assert!(!editor.shows("search-entry-2"));
@@ -537,6 +597,46 @@ fn row_operations_preserve_selection_and_require_list_delete_confirmation() {
     assert!(editor.root_is_focused());
     editor.click("search-save");
     assert!(editor.parsed_disk().lists.is_empty());
+}
+
+#[test]
+fn duplicate_entry_inserts_after_selection_and_saves_both_entry_kinds() {
+    let mut editor = Editor::open(Some(SOURCE));
+    let mut expected = editor.parsed_disk();
+    editor.click("search-list-1");
+    editor.click("search-duplicate-entry");
+    assert!(!editor.shows("search-dirty"));
+
+    editor.click("search-list-0");
+    editor.click("search-string-1");
+    editor.click("search-delete-list");
+    assert!(editor.shows("search-confirm-list-delete"));
+    editor.click("search-duplicate-entry");
+    assert_eq!(editor.text("search-entry-name"), "품질 (복사)");
+    assert_eq!(editor.text("search-value"), "level");
+    assert!(editor.shows("search-dirty"));
+    assert!(!editor.shows("search-confirm-list-delete"));
+
+    editor.click("search-entry-2");
+    assert_eq!(editor.text("search-entry-name"), "등급");
+    editor.click("search-duplicate-entry");
+    assert_eq!(editor.text("search-entry-name"), "등급 (복사)");
+    assert_eq!(editor.text("search-value"), "tier:{n}");
+    assert_eq!(editor.text("search-n-start"), "2");
+    assert_eq!(editor.text("search-n-min"), "1");
+    assert_eq!(editor.text("search-n-max"), "10");
+    assert!(editor.shows("search-dirty"));
+    editor.click("search-save");
+
+    let entries = &mut expected.lists[0].entries;
+    let mut strings = entries[0].clone();
+    strings.name = "품질 (복사)".into();
+    let mut template = entries[1].clone();
+    template.name = "등급 (복사)".into();
+    entries.insert(1, strings);
+    entries.push(template);
+    assert_eq!(editor.parsed_disk(), expected);
+    assert!(!editor.shows("search-dirty"));
 }
 
 #[test]

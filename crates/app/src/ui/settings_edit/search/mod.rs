@@ -92,6 +92,7 @@ impl SearchInput {
                 && let LoadState::Ready(ready) = &mut view.search.state
             {
                 ready.confirm_reload = false;
+                ready.confirm_overwrite = false;
             }
             if edited || composition_changed {
                 cx.notify();
@@ -136,6 +137,7 @@ struct ReadyState {
     new_name_text: String,
     confirm_delete_list: bool,
     confirm_reload: bool,
+    confirm_overwrite: bool,
     n_text: [String; 3],
     saving: bool,
     status: Option<SearchStatus>,
@@ -165,6 +167,7 @@ impl ReadyState {
             new_name_text: String::new(),
             confirm_delete_list: false,
             confirm_reload: false,
+            confirm_overwrite: false,
             n_text: Default::default(),
             saving: false,
             status: None,
@@ -235,6 +238,7 @@ impl ReadyState {
 
     fn edit(&mut self, key: Field, text: &str) {
         self.confirm_reload = false;
+        self.confirm_overwrite = false;
         match key {
             Field::NewId => self.new_id_text = text.to_owned(),
             Field::NewName => self.new_name_text = text.to_owned(),
@@ -302,10 +306,12 @@ enum Action {
     AddList,
     ConfirmListDelete(bool),
     AddEntry(bool),
+    DuplicateEntry,
     AddString,
     Revert,
     Reload,
     Save,
+    Overwrite,
 }
 
 impl Action {
@@ -551,15 +557,20 @@ impl SettingsWindow {
         self.search_saving(cx) || self.search.composing(cx)
     }
 
-    fn save_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn save_search(&mut self, overwrite: bool, window: &mut Window, cx: &mut Context<Self>) {
         let LoadState::Ready(ready) = &mut self.search.state else {
             return;
         };
         if !ready.dirty() || ready.draft.issues().iter().any(|issue| !issue.warning) {
             return;
         }
+        let expected = if overwrite {
+            None
+        } else {
+            Some(ready.disk.clone())
+        };
         if self.settings.update(cx, |settings, cx| {
-            settings.submit_search_save(ready.draft.clone(), ready.disk.clone(), cx)
+            settings.submit_search_save(ready.draft.clone(), expected, cx)
         }) {
             self.pending_input_focus = None;
             window.focus(&self.focus_handle, cx);
@@ -570,11 +581,14 @@ impl SettingsWindow {
 
     fn search_action(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
         self.disarm_close(cx);
-        if !matches!(action, Action::Reload)
-            && let LoadState::Ready(ready) = &mut self.search.state
-            && std::mem::take(&mut ready.confirm_reload)
-        {
-            cx.notify();
+        if let LoadState::Ready(ready) = &mut self.search.state {
+            let reload_disarmed =
+                !matches!(action, Action::Reload) && std::mem::take(&mut ready.confirm_reload);
+            let overwrite_disarmed = !matches!(action, Action::Overwrite)
+                && std::mem::take(&mut ready.confirm_overwrite);
+            if reload_disarmed || overwrite_disarmed {
+                cx.notify();
+            }
         }
         if self.search_blocked(cx)
             || (action.needs_valid_number() && self.search.has_number_parse_error())
@@ -600,7 +614,23 @@ impl SettingsWindow {
                 return;
             }
             Action::Save => {
-                self.save_search(window, cx);
+                self.save_search(false, window, cx);
+                return;
+            }
+            Action::Overwrite => {
+                let LoadState::Ready(ready) = &mut self.search.state else {
+                    return;
+                };
+                if !matches!(ready.status, Some(SearchStatus::Stale)) {
+                    return;
+                }
+                if std::mem::take(&mut ready.confirm_overwrite) {
+                    self.save_search(true, window, cx);
+                } else {
+                    ready.confirm_overwrite = true;
+                    ready.confirm_delete_list = false;
+                }
+                cx.notify();
                 return;
             }
             _ => {}
@@ -698,6 +728,18 @@ impl SettingsWindow {
                 ready.selected_string = None;
                 Some(Field::EntryName)
             }
+            Action::DuplicateEntry => {
+                let (Some(index), Some(mut duplicate)) =
+                    (ready.selected_entry, ready.entry().cloned())
+                else {
+                    return;
+                };
+                let Some(list) = ready.list_mut() else { return };
+                duplicate.name.push_str(" (복사)");
+                list.entries.insert(index + 1, duplicate);
+                ready.selected_entry = Some(index + 1);
+                Some(Field::EntryName)
+            }
             Action::AddString => {
                 let Some(EntryBody::Strings(strings)) =
                     ready.entry_mut().map(|entry| &mut entry.body)
@@ -714,7 +756,7 @@ impl SettingsWindow {
                 rebind_add(inputs, ready, false, cx);
                 Some(Field::ListName)
             }
-            Action::Save | Action::Reload => unreachable!(),
+            Action::Save | Action::Reload | Action::Overwrite => unreachable!(),
         };
         ready.clear_status();
         if matches!(action, Action::AddForm(_)) || rebind.is_some() {

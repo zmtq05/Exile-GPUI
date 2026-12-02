@@ -8,7 +8,7 @@ use std::{
 use exile_core::{
     search_strings::SearchStrings,
     settings::{Settings, Ui, save_settings, save_ui},
-    state::store::{ConditionalSave, save_atomic_if_matches},
+    state::store::{ConditionalSave, save_atomic_bytes, save_atomic_if_matches},
 };
 use gpui::{AsyncApp, Context, Entity, EventEmitter, WeakEntity};
 
@@ -116,10 +116,11 @@ impl UiSettings {
         self.search_saving.is_some()
     }
 
+    /// An outer `None` overwrites the file. `Some(None)` expects the file to be absent.
     pub(super) fn submit_search_save(
         &mut self,
         draft: SearchStrings,
-        expected: Option<Vec<u8>>,
+        expected: Option<Option<Vec<u8>>>,
         cx: &mut Context<Self>,
     ) -> bool {
         if self.is_search_saving() || self.quitting.get() || self.applying {
@@ -134,7 +135,11 @@ impl UiSettings {
             }
             let bytes = toml.into_bytes();
             let _write = lock.lock().await;
-            match save_atomic_if_matches(&path, expected.as_deref(), &bytes) {
+            let result = match expected {
+                Some(baseline) => save_atomic_if_matches(&path, baseline.as_deref(), &bytes),
+                None => save_atomic_bytes(&path, &bytes).map(|()| ConditionalSave::Saved),
+            };
+            match result {
                 Ok(ConditionalSave::Saved) => SearchSaveResult::Saved(bytes),
                 Ok(ConditionalSave::Stale) => SearchSaveResult::Stale,
                 Err(error) => SearchSaveResult::Error(format!("검색 목록 저장 실패: {error}")),

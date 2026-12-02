@@ -370,6 +370,13 @@ impl SearchSection<'_, '_> {
                         ButtonKind::Normal,
                         true,
                         Action::AddEntry(true),
+                    ))
+                    .child(self.button(
+                        "search-duplicate-entry",
+                        "항목 복제",
+                        ButtonKind::Normal,
+                        ready.entry().is_some(),
+                        Action::DuplicateEntry,
                     )),
             )
             .child(
@@ -561,7 +568,7 @@ impl SearchSection<'_, '_> {
             .when_some(ready.status.as_ref(), |footer, status| {
                 footer.child(match status {
                     SearchStatus::Stale => self
-                        .error("파일이 바깥에서 바뀌었습니다 · 다시 읽기")
+                        .error("파일이 바깥에서 바뀌었습니다")
                         .debug_selector(|| "search-stale".into()),
                     SearchStatus::Error(message) => self
                         .error(message.clone())
@@ -578,6 +585,14 @@ impl SearchSection<'_, '_> {
                         .text_color(rgb(WARNING_TEXT))
                         .debug_selector(|| "search-reload-warning".into())
                         .child("다시 읽으면 변경이 사라집니다 · 다시 누르면 진행"),
+                )
+            })
+            .when(ready.confirm_overwrite, |footer| {
+                footer.child(
+                    div()
+                        .text_color(rgb(WARNING_TEXT))
+                        .debug_selector(|| "search-overwrite-warning".into())
+                        .child("외부 변경을 덮어씁니다 · 다시 누르면 저장"),
                 )
             })
             .child(
@@ -626,7 +641,16 @@ impl SearchSection<'_, '_> {
                         },
                         true,
                         Action::Reload,
-                    )),
+                    ))
+                    .when(matches!(ready.status, Some(SearchStatus::Stale)), |row| {
+                        row.child(self.button(
+                            "search-overwrite",
+                            "덮어쓰기",
+                            ButtonKind::Normal,
+                            can_save,
+                            Action::Overwrite,
+                        ))
+                    }),
             )
     }
 }

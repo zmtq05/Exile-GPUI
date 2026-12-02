@@ -60,8 +60,44 @@ pub fn message_box(text: &str) {
 pub fn open_folder(path: &Path) -> Result<(), String> {
     let path_w = folder_target(path)
         .map_err(|error| format!("폴더를 열지 못했습니다 ({}): {error}", path.display()))?;
-    shell_open(w!("explore"), &path_w)
+    shell_open(w!("explore"), &path_w, None)
         .map_err(|code| format!("폴더를 열지 못했습니다 ({}): 코드 {code}", path.display()))
+}
+
+/// 탐색기에서 파일을 선택하고, 파일이 아직 없으면 지정한 폴더를 연다.
+pub fn reveal_file_or_folder(file: &Path, fallback_dir: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(fallback_dir).map_err(|error| {
+        format!(
+            "폴더를 열지 못했습니다 ({}): {error}",
+            fallback_dir.display()
+        )
+    })?;
+    if !file.is_file() {
+        return open_folder(fallback_dir);
+    }
+
+    let parameters = std::path::absolute(file)
+        .and_then(|path| explorer_select_parameters(&path))
+        .map_err(|error| format!("파일을 표시하지 못했습니다 ({}): {error}", file.display()))?;
+    shell_open(w!("open"), &wide("explorer.exe"), Some(&parameters)).map_err(|code| {
+        format!(
+            "파일을 표시하지 못했습니다 ({}): 코드 {code}",
+            file.display()
+        )
+    })
+}
+
+fn explorer_select_parameters(path: &Path) -> std::io::Result<Vec<u16>> {
+    // 탐색기는 /select, 뒤의 경로에만 따옴표가 필요하다.
+    let mut parameters: Vec<u16> = "/select,\"".encode_utf16().collect();
+    for unit in path.as_os_str().encode_wide() {
+        if unit == 0 || unit == u16::from(b'"') {
+            return Err(std::io::ErrorKind::InvalidInput.into());
+        }
+        parameters.push(unit);
+    }
+    parameters.extend([u16::from(b'"'), 0]);
+    Ok(parameters)
 }
 
 fn folder_target(path: &Path) -> std::io::Result<Vec<u16>> {
@@ -81,7 +117,7 @@ pub fn open_url(url: &str) -> Result<(), String> {
     if !valid_https_url(url) {
         return Err("HTTPS 주소가 아닙니다".into());
     }
-    shell_open(w!("open"), &wide(url))
+    shell_open(w!("open"), &wide(url), None)
         .map_err(|code| format!("주소를 열지 못했습니다: 코드 {code}"))
 }
 
@@ -135,14 +171,15 @@ fn valid_https_url(url: &str) -> bool {
     }
 }
 
-fn shell_open(verb: PCWSTR, target: &[u16]) -> Result<(), isize> {
-    // SAFETY: 문자열은 NUL로 끝나며 호출 동안 살아 있다.
+fn shell_open(verb: PCWSTR, target: &[u16], parameters: Option<&[u16]>) -> Result<(), isize> {
+    let parameters = parameters.map_or(PCWSTR::null(), |value| PCWSTR(value.as_ptr()));
+    // SAFETY: 호출부의 문자열은 NUL로 끝나며 호출 동안 살아 있다.
     let result = unsafe {
         ShellExecuteW(
             None,
             verb,
             PCWSTR(target.as_ptr()),
-            PCWSTR::null(),
+            parameters,
             PCWSTR::null(),
             SW_SHOWNORMAL,
         )
@@ -159,6 +196,21 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use super::*;
+
+    #[test]
+    fn explorer_select_parameters_quote_only_the_file_path() {
+        let file = Path::new(r"C:\맵 기록, PoE\map-runs.csv");
+        assert_eq!(
+            explorer_select_parameters(file).unwrap(),
+            wide(r#"/select,"C:\맵 기록, PoE\map-runs.csv""#)
+        );
+        for file in [Path::new("bad\"name.csv"), Path::new("bad\0name.csv")] {
+            assert_eq!(
+                explorer_select_parameters(file).unwrap_err().kind(),
+                ErrorKind::InvalidInput
+            );
+        }
+    }
 
     #[test]
     fn https_validation_accepts_menu_links_and_optional_port() {
