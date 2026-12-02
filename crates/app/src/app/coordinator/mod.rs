@@ -10,7 +10,9 @@ mod tray;
 
 use std::{
     cell::{Cell, RefCell},
-    path::PathBuf,
+    fs::File,
+    io::{self, Read, Seek, SeekFrom},
+    path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
     time::Instant,
@@ -18,8 +20,11 @@ use std::{
 
 use anyhow::Result;
 use exile_core::{
-    cheatsheets::SheetTab, geometry::PhysicalRect, map_tracker::MapTracker,
-    search_strings::SearchStrings, settings::Settings,
+    cheatsheets::SheetTab,
+    geometry::PhysicalRect,
+    map_tracker::{MapRunRecord, MapTracker, parse_map_runs_csv},
+    search_strings::SearchStrings,
+    settings::Settings,
 };
 use exile_platform::{
     Hwnd,
@@ -72,6 +77,8 @@ struct Coordinator {
     campaign_runs_file: PathBuf,
     map_runs_file: PathBuf,
     map_tracker: MapTracker,
+    map_history_rx: Option<async_channel::Receiver<Vec<MapRunRecord>>>,
+    map_history_task: Option<Task<()>>,
     settings: Settings,
     tray: Tray,
     model: Entity<SessionModel>,
@@ -241,6 +248,16 @@ pub(super) fn start(
     let observer_home = dirs.game_home.clone();
     let campaign_runs_file = dirs.game_home.join("campaign-runs.csv");
     let map_runs_file = dirs.game_home.join("map-runs.csv");
+    let map_history_path = map_runs_file.clone();
+    let (map_history_tx, map_history_rx) = async_channel::bounded(1);
+    let map_history_task = cx.background_executor().spawn(async move {
+        match read_map_runs_tail(&map_history_path, 64 * 1024) {
+            Ok(runs) => {
+                let _ = map_history_tx.try_send(runs);
+            }
+            Err(error) => log::warn!(target: LOG_TARGET, "맵 기록을 읽지 못했습니다: {error}"),
+        }
+    });
     let observer_campaign_file = campaign_runs_file.clone();
     let observer_worker = Rc::downgrade(&worker);
     let observer_epoch = foreground_epoch.clone();
@@ -411,6 +428,8 @@ pub(super) fn start(
         campaign_runs_file,
         map_runs_file,
         map_tracker: MapTracker::new(),
+        map_history_rx: Some(map_history_rx),
+        map_history_task: Some(map_history_task),
         settings,
         tray,
         model,
@@ -519,4 +538,52 @@ pub(super) fn start(
     })
     .detach();
     Ok(())
+}
+
+fn read_map_runs_tail(path: &Path, cap: usize) -> io::Result<Vec<MapRunRecord>> {
+    let mut file = match File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error),
+    };
+    let truncated = file.metadata()?.len() > cap as u64;
+    if truncated {
+        file.seek(SeekFrom::End(-(cap as i64)))?;
+    }
+
+    let mut bytes = Vec::new();
+    file.take(cap as u64).read_to_end(&mut bytes)?;
+    let tail = if truncated {
+        let Some(first_newline) = bytes.iter().position(|&byte| byte == b'\n') else {
+            return Ok(Vec::new());
+        };
+        &bytes[first_newline + 1..]
+    } else {
+        &bytes
+    };
+    Ok(parse_map_runs_csv(&String::from_utf8_lossy(tail)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::read_map_runs_tail;
+    use std::fs;
+
+    #[test]
+    fn map_history_tail_skips_the_split_utf8_row() {
+        const CAP: usize = 64 * 1024;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("map-runs.csv");
+        assert!(read_map_runs_tail(&path, CAP).unwrap().is_empty());
+
+        let newest = "new,MapSyntheticNew,MapSyntheticNew,81,20,1,2\n";
+        let old_row_end = ",MapSyntheticOld,MapSyntheticOld,80,10,0,1\n";
+        // The tail starts inside the first field, so the partial row still has seven fields.
+        let padding = "x".repeat(CAP - 2 - old_row_end.len() - newest.len());
+        fs::write(&path, format!("가{padding}{old_row_end}{newest}")).unwrap();
+
+        let runs = read_map_runs_tail(&path, CAP).unwrap();
+        assert_eq!(runs.len(), 1);
+        assert_eq!(runs[0].area_id, "MapSyntheticNew");
+    }
 }

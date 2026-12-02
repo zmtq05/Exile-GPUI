@@ -5,7 +5,7 @@ use exile_core::{
     log::LogEvent,
     map_tracker::{
         ActiveMapSnapshot, AreaKind, MAP_RUNS_CSV_HEADER, MAX_RECENT_RUNS, MapRunRecord,
-        MapSessionStats, MapTracker, MapTrackerSnapshot, classify_area,
+        MapSessionStats, MapTracker, MapTrackerSnapshot, classify_area, parse_map_runs_csv,
     },
 };
 
@@ -447,4 +447,122 @@ fn recent_runs_are_bounded_without_truncating_stats_or_csv() {
         assert_eq!(run.area_id, format!("Map가짜{number}"));
     }
     assert_eq!(tracker.take_finished_csv().len(), 52);
+}
+
+#[test]
+fn finished_csv_round_trips_with_bom_quotes_and_formula_guards() {
+    let mut names = Names::default();
+    let mut tracker = MapTracker::new();
+    let start = Instant::now();
+    let first_id = "MapSyntheticFirst";
+    let second_id = "MapSyntheticSecond";
+    let first_name = "MapSynthetic, \"가짜\"";
+    let second_name = " \t=MapSynthetic";
+    add_area(&mut names, first_id, first_name, false);
+    add_area(&mut names, second_id, second_name, false);
+
+    assert!(log(&mut tracker, &names, start, area(first_id, None)));
+    assert!(log(&mut tracker, &names, start, LogEvent::PlayerDeath));
+    assert!(tracker.on_log(
+        &area(second_id, None),
+        &names,
+        start + Duration::from_secs(2),
+        true,
+        INPUT,
+        || "@MapSyntheticStamp".to_owned(),
+    ));
+    assert!(tracker.finish_active(start + Duration::from_secs(5), true, INPUT));
+
+    let mut csv = format!("\u{feff}{MAP_RUNS_CSV_HEADER}");
+    for finished in tracker.take_finished_csv() {
+        csv.push_str(&finished.row);
+    }
+    let runs = parse_map_runs_csv(&csv);
+    assert_eq!(runs, tracker.snapshot().recent_runs);
+    assert_eq!(runs[0].name, second_name);
+    assert_eq!(runs[1].name, first_name);
+}
+
+#[test]
+fn csv_skips_truncated_and_malformed_rows() {
+    let csv = concat!(
+        "MapSyntheticCut\",80,10,0,1\r\n",
+        "\r\n",
+        "시작 시각(UTC),MapSyntheticHeader,Name,80,10,0,1\r\n",
+        "stamp,MapSyntheticShort,Name,80,10,0\r\n",
+        "stamp,MapSyntheticExtra,Name,80,10,0,1,\r\n",
+        "stamp,MapSyntheticBadQuote,\"Name\"extra,80,10,0,1\r\n",
+        "stamp,MapSyntheticUnclosed,\"Name,80,10,0,1\r\n",
+        "stamp,MapSyntheticBadLevel,Name,bad,10,0,1\r\n",
+        "stamp,MapSyntheticBadElapsed,Name,80,bad,0,1\r\n",
+        "stamp,MapSyntheticBadDeaths,Name,80,10,bad,1\r\n",
+        "stamp,MapSyntheticBadPortals,Name,80,10,0,bad\r\n",
+        "stamp,'\t+MapSyntheticId,'MapSyntheticName,\"80\",10,0,1"
+    );
+    assert_eq!(
+        parse_map_runs_csv(csv),
+        [MapRunRecord {
+            started_at: "stamp".to_owned(),
+            area_id: "\t+MapSyntheticId".to_owned(),
+            name: "'MapSyntheticName".to_owned(),
+            level: 80,
+            elapsed_secs: 10,
+            deaths: 0,
+            portals: 1,
+        }]
+    );
+}
+
+#[test]
+fn csv_history_keeps_the_newest_fifty_valid_rows() {
+    let mut csv = String::new();
+    for number in 0..MAX_RECENT_RUNS + 2 {
+        csv.push_str(&format!("stamp,MapSynthetic{number},Name,80,10,0,1\n"));
+    }
+    csv.push_str("stamp,MapSyntheticBad,Name,80,10,0,invalid\n");
+
+    let runs = parse_map_runs_csv(&csv);
+    assert_eq!(runs.len(), MAX_RECENT_RUNS);
+    for (run, number) in runs.iter().zip((2..MAX_RECENT_RUNS + 2).rev()) {
+        assert_eq!(run.area_id, format!("MapSynthetic{number}"));
+    }
+}
+
+#[test]
+fn history_seeds_recent_runs_without_affecting_session_stats() {
+    let mut tracker = MapTracker::new();
+    let mut history = parse_map_runs_csv("stamp,MapSyntheticSaved,Name,80,10,2,3");
+    history.resize(MAX_RECENT_RUNS + 2, history[0].clone());
+
+    assert!(!tracker.seed_history(Vec::new()));
+    assert!(tracker.seed_history(history.clone()));
+    let seeded = tracker.snapshot();
+    assert_eq!(seeded.recent_runs, history[..MAX_RECENT_RUNS]);
+    assert_eq!(seeded.stats, MapSessionStats::default());
+    assert!(tracker.take_finished_csv().is_empty());
+    assert!(!tracker.seed_history(history));
+    assert_eq!(tracker.snapshot(), seeded);
+}
+
+#[test]
+fn late_history_cannot_replace_a_live_run_or_repopulate_a_reset_session() {
+    let mut tracker = MapTracker::new();
+    let history = parse_map_runs_csv("stamp,MapSyntheticSaved,Name,80,10,2,3");
+    let now = Instant::now();
+    let names = Names::default();
+    assert!(log(
+        &mut tracker,
+        &names,
+        now,
+        area("MapSyntheticLive", None)
+    ));
+    assert!(tracker.finish_active(now, true, INPUT));
+    let live = tracker.snapshot();
+    assert!(!tracker.seed_history(history.clone()));
+    assert_eq!(tracker.snapshot(), live);
+
+    let mut reset_before_load = MapTracker::new();
+    reset_before_load.reset_session(now, true, INPUT);
+    assert!(!reset_before_load.seed_history(history));
+    assert_eq!(reset_before_load.snapshot(), MapTrackerSnapshot::default());
 }

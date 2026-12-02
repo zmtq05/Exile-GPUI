@@ -98,7 +98,7 @@ fn tracker_event_allowed(
     event: MapTrackerEvent,
     foreground: impl FnOnce() -> bool,
 ) -> bool {
-    epoch_matches && window_matches && (event != MapTrackerEvent::ResetSession || foreground())
+    epoch_matches && window_matches && (event == MapTrackerEvent::Close || foreground())
 }
 
 impl Coordinator {
@@ -255,6 +255,12 @@ impl Coordinator {
         }
         match event {
             MapTrackerEvent::Close => self.close_map_tracker(cx),
+            MapTrackerEvent::FinishCurrent => {
+                self.map_tracker
+                    .finish_active(Instant::now(), true, last_input_age());
+                self.flush_map_runs();
+                self.sync_map_tracker_view(cx);
+            }
             MapTrackerEvent::ResetSession => {
                 self.map_tracker
                     .reset_session(Instant::now(), true, last_input_age());
@@ -359,12 +365,20 @@ mod tests {
     }
 
     #[test]
-    fn reset_requires_live_foreground_even_with_matching_epoch_and_window() {
-        let reset = MapTrackerEvent::ResetSession;
-        assert!(!tracker_event_allowed(true, true, reset, || false));
-        assert!(tracker_event_allowed(true, true, reset, || true));
-        assert!(!tracker_event_allowed(true, false, reset, || true));
-        assert!(!tracker_event_allowed(false, true, reset, || true));
+    fn finish_and_reset_require_live_foreground_but_close_does_not() {
+        for event in [
+            MapTrackerEvent::FinishCurrent,
+            MapTrackerEvent::ResetSession,
+        ] {
+            assert!(!tracker_event_allowed(true, true, event, || false));
+            assert!(tracker_event_allowed(true, true, event, || true));
+            assert!(!tracker_event_allowed(true, false, event, || true));
+            assert!(!tracker_event_allowed(false, true, event, || true));
+        }
+        let close = MapTrackerEvent::Close;
+        assert!(tracker_event_allowed(true, true, close, || false));
+        assert!(!tracker_event_allowed(true, false, close, || false));
+        assert!(!tracker_event_allowed(false, true, close, || false));
     }
 
     #[test]
@@ -377,6 +391,45 @@ mod tests {
         ));
         assert!(take_pending_map_tracker_open(&mut pending, false, || true));
         assert!(!take_pending_map_tracker_open(&mut pending, false, || true));
+    }
+
+    #[test]
+    fn finishing_the_current_map_flushes_csv_without_waiting_for_another_log() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("map-runs.csv");
+        let (done_tx, done_rx) = async_channel::unbounded();
+        let queue = SaveQueue::start(done_tx);
+        let mut tracker = MapTracker::new();
+        let now = Instant::now();
+        tracker.on_log(
+            &LogEvent::AreaGenerated {
+                level: 80,
+                area: "MapSyntheticFinish".into(),
+                seed: None,
+            },
+            &Names::default(),
+            now,
+            true,
+            Some(Duration::ZERO),
+            || "2026-01-01T00:00:00Z".to_owned(),
+        );
+
+        assert!(tracker.finish_active(now, true, Some(Duration::ZERO)));
+        enqueue_map_runs(&mut tracker, &path, &queue);
+        assert!(tracker.snapshot().current.is_none());
+        assert_eq!(tracker.snapshot().stats.completed_runs, 1);
+        assert!(tracker.take_finished_csv().is_empty());
+        queue.shutdown();
+
+        let done = done_rx.try_recv().unwrap();
+        assert_eq!(done.path, path);
+        assert_eq!(done.result, Ok(()));
+        assert_eq!(
+            std::fs::read_to_string(path).unwrap(),
+            format!(
+                "\u{FEFF}{MAP_RUNS_CSV_HEADER}\"2026-01-01T00:00:00Z\",\"MapSyntheticFinish\",\"MapSyntheticFinish\",80,0,0,1\n"
+            )
+        );
     }
 
     #[test]

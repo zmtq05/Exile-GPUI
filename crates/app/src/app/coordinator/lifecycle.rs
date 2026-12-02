@@ -141,6 +141,24 @@ impl Coordinator {
     }
 
     fn drain_save_and_notices(&mut self, cx: &mut AsyncApp) {
+        if let Some(rx) = &self.map_history_rx {
+            match rx.try_recv() {
+                Ok(runs) => {
+                    self.map_history_rx = None;
+                    self.map_history_task = None;
+                    if self.map_tracker.seed_history(runs)
+                        && let Some(popup) = &self.overlays.map_tracker
+                    {
+                        popup.sync_snapshot(cx, self.map_tracker.snapshot());
+                    }
+                }
+                Err(async_channel::TryRecvError::Closed) => {
+                    self.map_history_rx = None;
+                    self.map_history_task = None;
+                }
+                Err(async_channel::TryRecvError::Empty) => {}
+            }
+        }
         while let Ok(done) = self.done_rx.try_recv() {
             if done.path == self.campaign_runs_file {
                 if let Err(error) = done.result {
@@ -233,6 +251,8 @@ impl Coordinator {
             campaign_runs_file,
             map_runs_file,
             mut map_tracker,
+            map_history_rx,
+            map_history_task,
             done_rx,
             ready_menu,
             menu_rx,
@@ -284,6 +304,8 @@ impl Coordinator {
         settings_door.close(&mut host, None);
         drop(watcher);
         drop(watch_task);
+        drop(map_history_task);
+        drop(map_history_rx);
         if let Some(tx) = &copy_tx {
             tx.close();
         }

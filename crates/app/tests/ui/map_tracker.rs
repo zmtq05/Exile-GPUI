@@ -309,10 +309,13 @@ fn reset_and_close_emit_only_for_left_clicks() {
         assert!(events.borrow().is_empty(), "{selector}");
     }
 
-    for selector in ["map-tracker-reset", "map-tracker-close"] {
-        let center = cx.debug_bounds(selector).unwrap().center();
-        cx.simulate_click(center, modifiers);
-    }
+    let reset_center = cx.debug_bounds("map-tracker-reset").unwrap().center();
+    cx.simulate_click(reset_center, modifiers);
+    assert!(events.borrow().is_empty(), "first reset click only arms");
+    let reset_center = cx.debug_bounds("map-tracker-reset").unwrap().center();
+    cx.simulate_click(reset_center, modifiers);
+    let close_center = cx.debug_bounds("map-tracker-close").unwrap().center();
+    cx.simulate_click(close_center, modifiers);
     assert_eq!(
         *events.borrow(),
         [MapTrackerEvent::ResetSession, MapTrackerEvent::Close]

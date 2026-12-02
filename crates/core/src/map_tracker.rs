@@ -67,6 +67,80 @@ pub struct MapRunRecord {
     pub portals: u32,
 }
 
+pub fn parse_map_runs_csv(text: &str) -> Vec<MapRunRecord> {
+    text.strip_prefix('\u{feff}')
+        .unwrap_or(text)
+        .lines()
+        .rev()
+        .filter_map(parse_map_run_row)
+        .take(MAX_RECENT_RUNS)
+        .collect()
+}
+
+fn parse_map_run_row(line: &str) -> Option<MapRunRecord> {
+    let trimmed = line.trim();
+    if trimmed.is_empty()
+        || trimmed == MAP_RUNS_CSV_HEADER.trim()
+        || line.starts_with("시작 시각(UTC),")
+    {
+        return None;
+    }
+
+    let mut rest = Some(line);
+    let mut fields = [const { String::new() }; 7];
+    for field in &mut fields {
+        let (value, next) = parse_csv_field(rest?)?;
+        *field = value;
+        rest = next;
+    }
+    if rest.is_some() {
+        return None;
+    }
+
+    let [
+        started_at,
+        area_id,
+        name,
+        level,
+        elapsed_secs,
+        deaths,
+        portals,
+    ] = fields;
+    Some(MapRunRecord {
+        started_at: restore_csv_text(started_at),
+        area_id: restore_csv_text(area_id),
+        name: restore_csv_text(name),
+        level: level.parse().ok()?,
+        elapsed_secs: elapsed_secs.parse().ok()?,
+        deaths: deaths.parse().ok()?,
+        portals: portals.parse().ok()?,
+    })
+}
+
+fn parse_csv_field(input: &str) -> Option<(String, Option<&str>)> {
+    if let Some(mut quoted) = input.strip_prefix('"') {
+        let mut value = String::new();
+        loop {
+            let (part, after_quote) = quoted.split_once('"')?;
+            value.push_str(part);
+            if let Some(rest) = after_quote.strip_prefix('"') {
+                value.push('"');
+                quoted = rest;
+            } else if after_quote.is_empty() {
+                return Some((value, None));
+            } else {
+                return Some((value, Some(after_quote.strip_prefix(',')?)));
+            }
+        }
+    }
+
+    let (value, rest) = match input.split_once(',') {
+        Some((value, rest)) => (value, Some(rest)),
+        None => (input, None),
+    };
+    (!value.contains('"')).then(|| (value.to_owned(), rest))
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MapSessionStats {
     pub completed_runs: u32,
@@ -109,6 +183,7 @@ pub struct MapTracker {
     clock: CampaignClock,
     stats: MapSessionStats,
     recent_runs: Vec<MapRunRecord>,
+    history_seeded_or_reset: bool,
     finished_csv: Vec<CampaignCsv>,
 }
 
@@ -308,6 +383,17 @@ impl MapTracker {
         }
         self.recent_runs.clear();
         self.stats = MapSessionStats::default();
+        self.history_seeded_or_reset = true;
+    }
+
+    pub fn seed_history(&mut self, mut runs: Vec<MapRunRecord>) -> bool {
+        if self.history_seeded_or_reset || !self.recent_runs.is_empty() || runs.is_empty() {
+            return false;
+        }
+        runs.truncate(MAX_RECENT_RUNS);
+        self.recent_runs = runs;
+        self.history_seeded_or_reset = true;
+        true
     }
 
     pub fn take_finished_csv(&mut self) -> Vec<CampaignCsv> {
@@ -333,11 +419,20 @@ impl MapTracker {
 
 fn escape_csv(text: &str) -> String {
     let mut sanitized = text.replace(['\r', '\n'], " ");
-    if sanitized
-        .trim_start_matches(|c: char| c.is_whitespace() || c.is_control())
-        .starts_with(['=', '+', '-', '@'])
-    {
+    if starts_with_csv_formula(&sanitized) {
         sanitized.insert(0, '\'');
     }
     sanitized.replace('"', "\"\"")
+}
+
+fn restore_csv_text(mut text: String) -> String {
+    if text.strip_prefix('\'').is_some_and(starts_with_csv_formula) {
+        text.remove(0);
+    }
+    text
+}
+
+fn starts_with_csv_formula(text: &str) -> bool {
+    text.trim_start_matches(|c: char| c.is_whitespace() || c.is_control())
+        .starts_with(['=', '+', '-', '@'])
 }

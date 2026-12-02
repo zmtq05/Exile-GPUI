@@ -20,12 +20,15 @@ use crate::overlay::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MapTrackerEvent {
     ResetSession,
+    FinishCurrent,
     Close,
 }
 
 pub struct MapTrackerView {
     snapshot: MapTrackerSnapshot,
     scroll: ScrollHandle,
+    confirm_reset: bool,
+    deaths_only: bool,
 }
 
 impl MapTrackerView {
@@ -33,6 +36,8 @@ impl MapTrackerView {
         Self {
             snapshot,
             scroll: ScrollHandle::new(),
+            confirm_reset: false,
+            deaths_only: false,
         }
     }
 
@@ -45,11 +50,25 @@ impl MapTrackerView {
             return false;
         }
         self.snapshot = snapshot;
+        self.confirm_reset = false;
         cx.notify();
         true
     }
 
-    fn current_card(&self, theme: &Theme, scale: f32) -> Div {
+    fn disarm_reset(&mut self, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.confirm_reset) {
+            cx.notify();
+        }
+    }
+
+    fn visible_runs(&self) -> impl Iterator<Item = &MapRunRecord> + Clone {
+        self.snapshot
+            .recent_runs
+            .iter()
+            .filter(|run| !self.deaths_only || run.deaths > 0)
+    }
+
+    fn current_card(&self, theme: &Theme, scale: f32, cx: &Context<Self>) -> Div {
         let card = div()
             .flex()
             .flex_col()
@@ -91,6 +110,16 @@ impl MapTrackerView {
                         .border(theme::px(theme::BORDER_WIDTH, scale))
                         .border_color(theme::BUTTON_BORDER)
                         .text_color(color),
+                )
+                .child(
+                    theme::settings_button("현재 맵 완료", ButtonKind::Normal, theme, scale)
+                        .id("map-tracker-finish-current")
+                        .debug_selector(|| "map-tracker-finish-current".into())
+                        .on_click(cx.listener(|_, click: &ClickEvent, _, cx| {
+                            if is_left_click(click) {
+                                cx.emit(MapTrackerEvent::FinishCurrent);
+                            }
+                        })),
                 ),
         )
         .child(
@@ -108,6 +137,14 @@ impl MapTrackerView {
 }
 
 impl EventEmitter<MapTrackerEvent> for MapTrackerView {}
+
+fn maps_per_hour(completed_runs: u32, total_secs: u64) -> String {
+    if completed_runs == 0 || total_secs == 0 {
+        return "—/시간".into();
+    }
+    let mph = f64::from(completed_runs) * 3600.0 / total_secs as f64;
+    format!("{mph:.1}맵/시간")
+}
 
 fn label(text: impl Into<SharedString>) -> Div {
     let text = text.into();
@@ -164,23 +201,53 @@ impl Render for MapTrackerView {
         let scale = window.scale_factor();
         let theme = cx.global::<Theme>();
         let stats = &self.snapshot.stats;
-        let recent_runs = &self.snapshot.recent_runs;
-        let [reset, close] = [
-            ("초기화", "map-tracker-reset", MapTrackerEvent::ResetSession),
-            ("✕", "map-tracker-close", MapTrackerEvent::Close),
-        ]
-        .map(|(text, id, event)| {
-            theme::settings_button(text, ButtonKind::Normal, theme, scale)
-                .id(id)
-                .debug_selector(move || id.into())
-                .on_click(cx.listener(move |_, click: &ClickEvent, _, cx| {
-                    if is_left_click(click) {
-                        cx.emit(event);
+        let visible_runs = self.visible_runs();
+        let (reset_label, reset_kind) = if self.confirm_reset {
+            ("정말 초기화", ButtonKind::Primary)
+        } else {
+            ("초기화", ButtonKind::Normal)
+        };
+        let reset = theme::settings_button(reset_label, reset_kind, theme, scale)
+            .id("map-tracker-reset")
+            .debug_selector(|| "map-tracker-reset".into())
+            .on_click(cx.listener(|view, click: &ClickEvent, _, cx| {
+                if is_left_click(click) {
+                    // Keep this click from reaching the panel's reset dismissal handler.
+                    cx.stop_propagation();
+                    view.confirm_reset = !view.confirm_reset;
+                    if !view.confirm_reset {
+                        cx.emit(MapTrackerEvent::ResetSession);
                     }
-                }))
-        });
-
+                    cx.notify();
+                }
+            }));
+        let close = theme::settings_button("✕", ButtonKind::Normal, theme, scale)
+            .id("map-tracker-close")
+            .debug_selector(|| "map-tracker-close".into())
+            .on_click(cx.listener(|_, click: &ClickEvent, _, cx| {
+                if is_left_click(click) {
+                    cx.emit(MapTrackerEvent::Close);
+                }
+            }));
+        let deaths_kind = if self.deaths_only {
+            ButtonKind::Primary
+        } else {
+            ButtonKind::Normal
+        };
+        let deaths_only = theme::settings_button("사망만", deaths_kind, theme, scale)
+            .id("map-tracker-deaths-only")
+            .debug_selector(|| "map-tracker-deaths-only".into())
+            .on_click(cx.listener(|view, click: &ClickEvent, _, cx| {
+                if is_left_click(click) {
+                    view.deaths_only = !view.deaths_only;
+                    view.scroll.set_offset(gpui::Point::default());
+                    cx.notify();
+                }
+            }));
         theme::panel(theme, scale)
+            .id("map-tracker-panel")
+            .on_click(cx.listener(|view, _: &ClickEvent, _, cx| view.disarm_reset(cx)))
+            .on_aux_click(cx.listener(|view, _: &ClickEvent, _, cx| view.disarm_reset(cx)))
             .size_full()
             .overflow_hidden()
             .child(
@@ -207,22 +274,32 @@ impl Render for MapTrackerView {
                     ))
                     .child(close),
             )
-            .child(self.current_card(theme, scale))
+            .child(self.current_card(theme, scale, cx))
             .child(
                 metrics_row(theme, scale)
                     .debug_selector(|| "map-tracker-summary".into())
                     .flex_shrink_0()
+                    .child(label("이번 세션").font_weight(FontWeight::BOLD))
                     .child(label(format!("완료 {}", stats.completed_runs)))
                     .child(label(format!("총 {}", format_time(stats.total_secs))))
                     .child(label(format!("평균 {}", format_time(stats.avg_secs))))
                     .child(label(format!("사망 {}", stats.total_deaths)))
-                    .child(label(format!("포털 {}", stats.total_portals))),
+                    .child(label(format!("포털 {}", stats.total_portals)))
+                    .child(
+                        div()
+                            .debug_selector(|| "map-tracker-mph".into())
+                            .flex_shrink_0()
+                            .child(label(maps_per_hour(stats.completed_runs, stats.total_secs))),
+                    ),
             )
             .child(
                 div()
+                    .flex()
                     .flex_shrink_0()
-                    .font_weight(FontWeight::BOLD)
-                    .child("최근 기록"),
+                    .items_center()
+                    .gap(theme.px(6., scale))
+                    .child(label("최근 기록").font_weight(FontWeight::BOLD))
+                    .child(deaths_only),
             )
             .child(
                 div()
@@ -231,12 +308,16 @@ impl Render for MapTrackerView {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .when(recent_runs.is_empty(), |list| {
-                        list.child(label("완료된 맵 기록이 없습니다").text_color(theme::MUTED_TEXT))
+                    .when(visible_runs.clone().next().is_none(), |list| {
+                        let message = if self.snapshot.recent_runs.is_empty() {
+                            "완료된 맵 기록이 없습니다"
+                        } else {
+                            "사망 기록 없음"
+                        };
+                        list.child(label(message).text_color(theme::MUTED_TEXT))
                     })
                     .children(
-                        recent_runs
-                            .iter()
+                        visible_runs
                             .enumerate()
                             .map(|(idx, run)| run_row(idx, run, theme, scale)),
                     ),
@@ -357,5 +438,170 @@ impl MapTrackerWindow {
             window::hide(self.window.hwnd());
         }
         self.window.close(cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{cell::RefCell, rc::Rc};
+
+    use exile_core::map_tracker::ActiveMapSnapshot;
+    use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext, px, size};
+
+    use super::*;
+
+    fn open(
+        app: &mut TestAppContext,
+        snapshot: MapTrackerSnapshot,
+    ) -> (gpui::Entity<MapTrackerView>, &mut VisualTestContext) {
+        app.update(|cx| {
+            cx.set_global(Theme {
+                font_family: theme::FONT_FAMILY.into(),
+                font_size: 14,
+            });
+        });
+        let (view, cx) = app.add_window_view(|_, _| MapTrackerView::new(snapshot));
+        cx.simulate_resize(size(px(380.), px(460.)));
+        cx.run_until_parked();
+        (view, cx)
+    }
+
+    fn click(cx: &mut VisualTestContext, selector: &'static str) {
+        let center = cx.debug_bounds(selector).unwrap().center();
+        cx.simulate_click(center, Modifiers::default());
+        cx.run_until_parked();
+    }
+
+    fn right_click(cx: &mut VisualTestContext, selector: &'static str) {
+        let center = cx.debug_bounds(selector).unwrap().center();
+        cx.simulate_mouse_down(center, MouseButton::Right, Modifiers::default());
+        cx.simulate_mouse_up(center, MouseButton::Right, Modifiers::default());
+        cx.run_until_parked();
+    }
+
+    #[test]
+    fn maps_per_hour_uses_completed_runs_and_tracked_seconds() {
+        assert_eq!(maps_per_hour(2, 0), "—/시간");
+        assert_eq!(maps_per_hour(0, 1800), "—/시간");
+        assert_eq!(maps_per_hour(2, 1800), "4.0맵/시간");
+    }
+
+    #[test]
+    fn deaths_only_filters_recent_runs_and_resets_scroll() {
+        let mut app = TestAppContext::single();
+        let run = MapRunRecord {
+            started_at: "2026-01-01T00:00:00Z".into(),
+            area_id: "MapSyntheticSurvived".into(),
+            name: "MapSyntheticSurvived".into(),
+            level: 80,
+            elapsed_secs: 60,
+            deaths: 0,
+            portals: 1,
+        };
+        let mut snapshot = MapTrackerSnapshot {
+            recent_runs: vec![run.clone(); 30],
+            ..Default::default()
+        };
+        let (view, cx) = open(&mut app, snapshot.clone());
+        let normal_top = cx.debug_bounds("map-tracker-run-0").unwrap().top();
+        click(cx, "map-tracker-page-down");
+        assert!(cx.debug_bounds("map-tracker-run-0").unwrap().top() < normal_top);
+
+        right_click(cx, "map-tracker-deaths-only");
+        assert!(cx.debug_bounds("map-tracker-run-0").is_some());
+
+        click(cx, "map-tracker-deaths-only");
+        assert!(cx.debug_bounds("사망 기록 없음").is_some());
+        assert!(cx.debug_bounds("map-tracker-run-0").is_none());
+        assert_eq!(
+            cx.update(|_, cx| view.read(cx).scroll.offset()),
+            gpui::Point::default()
+        );
+
+        snapshot.recent_runs.push(MapRunRecord { deaths: 2, ..run });
+        cx.update(|_, cx| view.update(cx, |view, cx| view.set_snapshot(snapshot, cx)));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("사망 기록 없음").is_none());
+        assert!(cx.debug_bounds("사망 2").is_some());
+        assert!(cx.debug_bounds("map-tracker-run-1").is_none());
+
+        click(cx, "map-tracker-deaths-only");
+        assert_eq!(
+            cx.debug_bounds("map-tracker-run-0").unwrap().top(),
+            normal_top
+        );
+        assert!(cx.debug_bounds("map-tracker-run-30").is_some());
+    }
+
+    #[test]
+    fn reset_requires_two_clicks_and_disarms_on_other_clicks_or_snapshot_change() {
+        let mut app = TestAppContext::single();
+        let mut snapshot = MapTrackerSnapshot {
+            current: Some(ActiveMapSnapshot {
+                area_id: "MapSyntheticCurrent".into(),
+                name: "MapSyntheticCurrent".into(),
+                level: 80,
+                elapsed_secs: 20,
+                deaths: 0,
+                portals: 1,
+                active: true,
+            }),
+            ..Default::default()
+        };
+        let (view, cx) = open(&mut app, snapshot.clone());
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let received = Rc::clone(&events);
+        let _subscription = cx.update(|_, cx| {
+            cx.subscribe(&view, move |_, &event, _| received.borrow_mut().push(event))
+        });
+        let armed = |cx: &mut VisualTestContext| cx.update(|_, cx| view.read(cx).confirm_reset);
+
+        let reset = "map-tracker-reset";
+        right_click(cx, reset);
+        assert!(!armed(cx));
+        assert!(events.borrow().is_empty());
+        click(cx, reset);
+        assert!(armed(cx));
+        assert!(events.borrow().is_empty());
+        assert!(!cx.update(|_, cx| {
+            view.update(cx, |view, cx| view.set_snapshot(snapshot.clone(), cx))
+        }));
+        assert!(armed(cx));
+        click(cx, reset);
+        assert!(!armed(cx));
+        assert_eq!(*events.borrow(), [MapTrackerEvent::ResetSession]);
+
+        click(cx, reset);
+        right_click(cx, "map-tracker-finish-current");
+        assert!(!armed(cx));
+        assert_eq!(*events.borrow(), [MapTrackerEvent::ResetSession]);
+
+        for selector in [
+            "map-tracker-deaths-only",
+            "map-tracker-page-down",
+            "이번 세션",
+            "map-tracker-finish-current",
+            "map-tracker-close",
+        ] {
+            click(cx, reset);
+            assert!(armed(cx));
+            click(cx, selector);
+            assert!(!armed(cx), "{selector}");
+        }
+        assert_eq!(
+            *events.borrow(),
+            [
+                MapTrackerEvent::ResetSession,
+                MapTrackerEvent::FinishCurrent,
+                MapTrackerEvent::Close,
+            ]
+        );
+
+        click(cx, reset);
+        snapshot.current = None;
+        assert!(cx.update(|_, cx| view.update(cx, |view, cx| view.set_snapshot(snapshot, cx))));
+        cx.run_until_parked();
+        assert!(!armed(cx));
+        assert!(cx.debug_bounds("map-tracker-finish-current").is_none());
     }
 }
