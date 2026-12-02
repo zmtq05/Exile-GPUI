@@ -10,9 +10,12 @@ use exile_platform::{
     mouse_pos::cursor_physical,
     window::{self, WindowMode},
 };
-use gpui::{AsyncApp, Context, SharedString, Window, div, prelude::*};
+use gpui::{AsyncApp, Context, ScrollHandle, SharedString, Window, div, prelude::*};
 
-use super::theme::{self, ButtonKind, Theme};
+use super::{
+    map_info::{is_left_click, scroll_page_buttons},
+    theme::{self, ButtonKind, Theme},
+};
 use crate::{
     overlay::{OverlayWindow, adopt_overlay, open_hidden_overlay},
     session::{NoticeAction, NoticeLevel, UiNotice},
@@ -507,6 +510,7 @@ pub struct NoticeView {
     on_choice: Option<Rc<dyn Fn(ChoiceClick)>>,
     viewport: (u32, u32),
     measured: MeasuredSize,
+    scroll: ScrollHandle,
 }
 
 impl NoticeView {
@@ -530,6 +534,7 @@ impl NoticeView {
             on_choice,
             viewport,
             measured,
+            scroll: ScrollHandle::new(),
         }
     }
 }
@@ -555,9 +560,15 @@ impl Render for NoticeView {
                 .child(
                     div()
                         .id("notice-body")
+                        .debug_selector(|| "notice-body".into())
                         .min_h_0()
                         .overflow_y_scroll()
-                        .child(self.text.clone()),
+                        .track_scroll(&self.scroll)
+                        .child(
+                            div()
+                                .debug_selector(|| "notice-text".into())
+                                .child(self.text.clone()),
+                        ),
                 )
                 .child(
                     div()
@@ -570,8 +581,19 @@ impl Render for NoticeView {
                             theme::button(action.label(), ButtonKind::Normal, theme, scale)
                                 .id(("notice-action", index))
                                 .debug_selector(move || format!("notice-button:{}", action.label()))
-                                .on_click(move |_, _, _| on_choice(ChoiceClick { id, action }))
-                        })),
+                                .on_click(move |click, _, _| {
+                                    if is_left_click(click) {
+                                        on_choice(ChoiceClick { id, action });
+                                    }
+                                })
+                        }))
+                        .children(scroll_page_buttons(
+                            &self.scroll,
+                            "notice",
+                            theme,
+                            scale,
+                            cx,
+                        )),
                 );
         } else {
             panel = panel.child(self.text.clone());

@@ -22,7 +22,10 @@ use exile_core::{
     state::{Loaded, SlotState},
 };
 use futures::{FutureExt as _, channel::oneshot};
-use gpui::{AppContext as _, BackgroundExecutor, Modifiers, TestAppContext, TestDispatcher};
+use gpui::{
+    AppContext as _, BackgroundExecutor, Modifiers, MouseButton, TestAppContext, TestDispatcher,
+    VisualTestContext, WindowVisibility, px, size,
+};
 
 const XML: &str = r#"<PathOfBuilding>
   <Build className="Witch"/>
@@ -130,9 +133,18 @@ fn guide_select_lists_occupied_slots_and_targets_the_first_vacancy() {
         })
     });
     assert!(cx.debug_bounds("guide-slot-2").is_none());
-    for selector in ["guide-slot-8", "guide-import", "guide-close"] {
+    for (clicks_before, selector) in ["guide-slot-8", "guide-import", "guide-close"]
+        .into_iter()
+        .enumerate()
+    {
         let pos = cx.debug_bounds(selector).unwrap().center();
-        cx.simulate_click(pos, Modifiers::default());
+        let modifiers = Modifiers::default();
+        cx.simulate_mouse_down(pos, MouseButton::Left, modifiers);
+        cx.simulate_mouse_down(pos, MouseButton::Right, modifiers);
+        cx.simulate_mouse_up(pos, MouseButton::Right, modifiers);
+        cx.simulate_mouse_up(pos, MouseButton::Left, modifiers);
+        assert_eq!(events.borrow().len(), clicks_before, "{selector}");
+        cx.simulate_click(pos, modifiers);
     }
     assert_eq!(
         *events.borrow(),
@@ -146,6 +158,73 @@ fn guide_select_lists_occupied_slots_and_targets_the_first_vacancy() {
         assert_eq!(m.session.begin_import(ImportTarget::New).unwrap().slot, 2)
     });
 }
+
+#[test]
+fn page_buttons_reach_the_last_slot_and_reopening_or_replacing_slots_resets_to_top() {
+    let (session, _) = fixture((1..=8).map(|slot| (slot, named_slot("", true))).collect());
+    let mut app = TestAppContext::single();
+    app.update(|cx| {
+        cx.set_global(exile_app::ui::theme::Theme {
+            font_family: "Malgun Gothic".into(),
+            font_size: 14,
+        })
+    });
+    let model = app.new(|_| SessionModel {
+        session,
+        debug: DebugState::default(),
+        force_redraw: false,
+    });
+    let (view, cx) = app.add_window_view(|_, cx| GuideSelect::new(model.clone(), cx));
+    cx.simulate_scale_factor_change(1.);
+    cx.simulate_resize(size(px(250.), px(114.)));
+    cx.run_until_parked();
+
+    let click = |cx: &mut VisualTestContext, selector| {
+        let center = cx.debug_bounds(selector).unwrap().center();
+        cx.simulate_click(center, Modifiers::default());
+    };
+    let list = cx.debug_bounds("guide-select-rows").unwrap();
+    let top = cx.debug_bounds("guide-slot-1").unwrap().top();
+    assert!(cx.debug_bounds("guide-slot-8").unwrap().bottom() > list.bottom());
+    for _ in 0..8 {
+        click(cx, "guide-select-page-down");
+    }
+    let last = cx.debug_bounds("guide-slot-8").unwrap();
+    assert!(last.top() >= list.top() && last.bottom() <= list.bottom() + px(0.01));
+    for _ in 0..8 {
+        click(cx, "guide-select-page-up");
+    }
+    assert_eq!(cx.debug_bounds("guide-slot-1").unwrap().top(), top);
+
+    click(cx, "guide-select-page-down");
+    assert!(cx.debug_bounds("guide-slot-1").unwrap().top() < top);
+    cx.simulate_visibility_change(WindowVisibility::Hidden);
+    view.update(cx, |view, cx| {
+        view.reset_scroll();
+        cx.notify();
+    });
+    cx.simulate_visibility_change(WindowVisibility::Visible);
+    cx.run_until_parked();
+    assert_eq!(cx.debug_bounds("guide-slot-1").unwrap().top(), top);
+
+    click(cx, "guide-select-page-down");
+    assert!(cx.debug_bounds("guide-slot-1").unwrap().top() < top);
+    let (replacement, _) = fixture(
+        [1, 3, 4, 5, 6, 7, 8, 9]
+            .into_iter()
+            .map(|slot| (slot, named_slot("", true)))
+            .collect(),
+    );
+    model.update(cx, |model, cx| {
+        model.session = replacement;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("guide-slot-2").is_none());
+    assert!(cx.debug_bounds("guide-slot-9").is_some());
+    assert_eq!(cx.debug_bounds("guide-slot-1").unwrap().top(), top);
+}
+
 #[test]
 fn slot_visibility_requires_attachment_and_foreground() {
     for (attached, foreground, slots_open, expected) in [

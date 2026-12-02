@@ -7,11 +7,14 @@ use exile_core::{
 };
 use exile_platform::window::{self, WindowMode};
 use gpui::{
-    AsyncApp, Context, IntoElement, MouseButton, ObjectFit, Render, RenderImage, SharedString,
-    Window, WindowId, div, img, prelude::*, px, rgb, rgba,
+    AsyncApp, ClickEvent, Context, IntoElement, MouseButton, ObjectFit, Render, RenderImage,
+    SharedString, Window, WindowId, div, img, prelude::*, px, rgb, rgba,
 };
 
-use super::theme::{self, Theme};
+use super::{
+    map_info::is_left_click,
+    theme::{self, Theme},
+};
 use crate::overlay::{
     OverlayWindow, adopt_overlay, open_hidden_overlay, place_overlay_and_measure,
 };
@@ -223,6 +226,7 @@ impl Render for LabView {
             .child(
                 div()
                     .id("lab-poelab")
+                    .debug_selector(|| "lab-poelab".into())
                     .absolute()
                     .top_0()
                     .left_0()
@@ -231,8 +235,13 @@ impl Render for LabView {
                     .border_1()
                     .border_color(rgb(0xEFEFEF))
                     .cursor_pointer()
-                    .on_click(cx.listener(|view, _, window, _| {
-                        (view.on_action)(window.window_handle().window_id(), Action::OpenPoelab);
+                    .on_click(cx.listener(|view, click: &ClickEvent, window, _| {
+                        if is_left_click(click) {
+                            (view.on_action)(
+                                window.window_handle().window_id(),
+                                Action::OpenPoelab,
+                            );
+                        }
                     })),
             )
     }
@@ -353,5 +362,44 @@ fn lab_rect(client: PhysicalRect, has_image: bool) -> PhysicalRect {
         y: client.y + client.height as i32 - height as i32,
         width,
         height,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    use gpui::{Modifiers, TestAppContext};
+
+    use super::*;
+
+    #[test]
+    fn poelab_button_requires_a_left_button_press_and_release() {
+        let mut app = TestAppContext::single();
+        app.update(|cx| {
+            cx.set_global(Theme {
+                font_family: "Malgun Gothic".into(),
+                font_size: 14,
+            })
+        });
+        let actions = Rc::new(RefCell::new(Vec::new()));
+        let received = Rc::clone(&actions);
+        let (_, cx) = app.add_window_view(|_, _| LabView {
+            snapshot: Snapshot::new(None, None, None, None, 0),
+            physical_width: ICON_SIZE,
+            hovered: None,
+            pressed: None,
+            on_action: Rc::new(move |_, action| received.borrow_mut().push(action)),
+        });
+        let center = cx.debug_bounds("lab-poelab").unwrap().center();
+        let modifiers = Modifiers::default();
+        cx.simulate_mouse_down(center, MouseButton::Left, modifiers);
+        cx.simulate_mouse_down(center, MouseButton::Right, modifiers);
+        cx.simulate_mouse_up(center, MouseButton::Right, modifiers);
+        cx.simulate_mouse_up(center, MouseButton::Left, modifiers);
+        assert!(actions.borrow().is_empty());
+
+        cx.simulate_click(center, modifiers);
+        assert!(matches!(actions.borrow().as_slice(), [Action::OpenPoelab]));
     }
 }

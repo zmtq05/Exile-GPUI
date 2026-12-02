@@ -155,7 +155,10 @@ impl Coordinator {
                 self.menu_state.invalidate(&mut self.paste_state);
                 reset_wheel(self.attached.as_ref().and_then(|a| a.hook.as_deref()));
                 self.calibration.pending = None;
-                Some(omni::open_calibration_targets(&mut self.menu_state))
+                Some(omni::open_calibration_targets(
+                    &mut self.menu_state,
+                    &self.search,
+                ))
             }
             MenuInput::Ui {
                 event: SearchMenuEvent::CalibrateTarget { id },

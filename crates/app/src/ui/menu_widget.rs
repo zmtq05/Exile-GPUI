@@ -1,8 +1,11 @@
 use std::time::Duration;
 
-use gpui::{Context, EventEmitter, MouseButton, Task, Window, div, prelude::*};
+use gpui::{ClickEvent, Context, EventEmitter, MouseButton, Task, Window, div, prelude::*};
 
-use super::theme::{self, ButtonKind, Theme};
+use super::{
+    map_info::is_left_click,
+    theme::{self, ButtonKind, Theme},
+};
 
 const HOLD_TIME: Duration = Duration::from_millis(250);
 const CELL_WIDTH: u32 = 88;
@@ -159,7 +162,8 @@ impl Render for MenuWidget {
                         .size_full()
                         .px(theme.px(4., scale))
                         .bg(theme::BACKGROUND)
-                        .id(label);
+                        .id(label)
+                        .debug_selector(move || label.into());
                     slot.child(match command {
                         Some(command) if self.selecting_submenu() => button.on_mouse_up(
                             MouseButton::Left,
@@ -184,8 +188,8 @@ impl Render for MenuWidget {
                                         }),
                                     )
                                 })
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    if !this.selecting_submenu() {
+                                .on_click(cx.listener(move |this, click: &ClickEvent, _, cx| {
+                                    if is_left_click(click) && !this.selecting_submenu() {
                                         this.finish(Some(command), cx);
                                     }
                                 }))
@@ -209,5 +213,46 @@ impl Render for MenuWidget {
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| this.release(cx)),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{cell::RefCell, rc::Rc};
+
+    use gpui::{Modifiers, TestAppContext};
+
+    use super::*;
+
+    #[test]
+    fn settings_button_requires_a_left_button_press_and_release() {
+        let mut app = TestAppContext::single();
+        app.update(|cx| {
+            cx.set_global(Theme {
+                font_family: "Malgun Gothic".into(),
+                font_size: 14,
+            })
+        });
+        let (view, cx) = app.add_window_view(|_, _| MenuWidget::new(false));
+        let commands = Rc::new(RefCell::new(Vec::new()));
+        let received = Rc::clone(&commands);
+        let _subscription = cx.update(|_, app| {
+            app.subscribe(&view, move |_, &WidgetEvent(command), _| {
+                received.borrow_mut().push(command)
+            })
+        });
+        let center = cx.debug_bounds("설정").unwrap().center();
+        let modifiers = Modifiers::default();
+        cx.simulate_mouse_down(center, MouseButton::Left, modifiers);
+        cx.simulate_mouse_down(center, MouseButton::Right, modifiers);
+        cx.simulate_mouse_up(center, MouseButton::Right, modifiers);
+        cx.simulate_mouse_up(center, MouseButton::Left, modifiers);
+        assert!(commands.borrow().is_empty());
+
+        cx.simulate_click(center, modifiers);
+        assert!(matches!(
+            commands.borrow().as_slice(),
+            [Some(WidgetCommand::Settings)]
+        ));
     }
 }

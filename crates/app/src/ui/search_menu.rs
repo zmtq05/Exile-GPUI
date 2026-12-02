@@ -2,8 +2,8 @@ use super::theme::{self, Theme};
 use crate::omni::{MenuRequest, calibration_targets};
 use exile_core::search_strings::SearchStrings;
 use gpui::{
-    Context, EventEmitter, Pixels, ScrollHandle, SharedString, Window, div, point, prelude::*, rgb,
-    transparent_black,
+    ClickEvent, Context, EventEmitter, Pixels, ScrollHandle, SharedString, Window, div, point,
+    prelude::*, rgb, transparent_black,
 };
 
 pub fn menu_width(font_size: u8, client_width: u32) -> u32 {
@@ -55,6 +55,7 @@ pub enum SearchMenuEvent {
 pub struct SearchMenu {
     pub rows: Vec<MenuRow>,
     scroll: ScrollHandle,
+    revision: u64,
 }
 impl EventEmitter<SearchMenuEvent> for SearchMenu {}
 impl SearchMenu {
@@ -76,6 +77,7 @@ impl SearchMenu {
 
     pub fn set_rows(&mut self, rows: Vec<MenuRow>, cx: &mut Context<Self>) {
         self.rows = rows;
+        self.revision = self.revision.wrapping_add(1);
         self.scroll.set_offset(point(Pixels::ZERO, Pixels::ZERO));
         cx.notify();
     }
@@ -131,17 +133,29 @@ pub fn rows_for(
     rows
 }
 
-pub fn window_height(rows: &[MenuRow], font_size: u8) -> u32 {
+fn content_height(rows: &[MenuRow], font_size: u8) -> f32 {
     let scale = f32::from(font_size) / theme::FONT_SIZE;
     let rows: f32 = rows.iter().map(MenuRow::base_height).sum();
-    let height = (rows + 2. * theme::PANEL_PADDING_Y) * scale + 2. * theme::BORDER_WIDTH;
-    (height.ceil() as u32).min((480 * u32::from(font_size)).div_ceil(14))
+    (rows + 2. * theme::PANEL_PADDING_Y) * scale + 2. * theme::BORDER_WIDTH
+}
+
+pub fn window_height(rows: &[MenuRow], font_size: u8) -> u32 {
+    (content_height(rows, font_size).ceil() as u32).min((480 * u32::from(font_size)).div_ceil(14))
 }
 
 impl Render for SearchMenu {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let scale = window.scale_factor();
         let theme = cx.global::<Theme>();
+        let row_revision = self.revision;
+        let on_pick = |action: SearchMenuEvent| {
+            cx.listener(move |view, event: &ClickEvent, _, cx| {
+                // The previous frame's handler can still receive the release before repaint.
+                if view.revision == row_revision && super::map_info::is_left_click(event) {
+                    cx.emit(action.clone());
+                }
+            })
+        };
         let row_base = |index: usize| {
             div()
                 .id(("search-row", index))
@@ -195,55 +209,71 @@ impl Render for SearchMenu {
                 .into_any_element(),
             MenuRow::GuideSelect => row_base(index)
                 .child(label(index, "가이드 선택"))
-                .on_click(cx.listener(|_, _, _, cx| cx.emit(SearchMenuEvent::GuideSelect)))
+                .on_click(on_pick(SearchMenuEvent::GuideSelect))
                 .into_any_element(),
             MenuRow::Calibrate => row_base(index)
                 .child(label(index, "화면 보정"))
-                .on_click(cx.listener(|_, _, _, cx| cx.emit(SearchMenuEvent::Calibrate)))
+                .on_click(on_pick(SearchMenuEvent::Calibrate))
                 .into_any_element(),
             MenuRow::Item {
                 list_id,
                 entry_index,
                 name,
-            } => {
-                let event = SearchMenuEvent::Pick {
+            } => row_base(index)
+                .child(label(index, name))
+                .on_click(on_pick(SearchMenuEvent::Pick {
                     list_id: list_id.clone(),
                     entry_index: *entry_index,
-                };
-                row_base(index)
-                    .child(label(index, name))
-                    .on_click(cx.listener(move |_, _, _, cx| cx.emit(event.clone())))
-                    .into_any_element()
-            }
-            MenuRow::Target { id, name, needed } => {
-                let event = SearchMenuEvent::CalibrateTarget { id: id.clone() };
-                row_base(index)
-                    .justify_between()
-                    .child(label(index, name))
-                    .when(*needed, |row| {
-                        row.child(
-                            div()
-                                .flex_shrink_0()
-                                .text_color(rgb(ERROR_TEXT))
-                                .debug_selector(move || format!("search-row-needed-{index}"))
-                                .child("필요"),
-                        )
-                    })
-                    .on_click(cx.listener(move |_, _, _, cx| cx.emit(event.clone())))
-                    .into_any_element()
-            }
+                }))
+                .into_any_element(),
+            MenuRow::Target { id, name, needed } => row_base(index)
+                .justify_between()
+                .child(label(index, name))
+                .when(*needed, |row| {
+                    row.child(
+                        div()
+                            .flex_shrink_0()
+                            .text_color(rgb(ERROR_TEXT))
+                            .debug_selector(move || format!("search-row-needed-{index}"))
+                            .child("필요"),
+                    )
+                })
+                .on_click(on_pick(SearchMenuEvent::CalibrateTarget { id: id.clone() }))
+                .into_any_element(),
         });
-        theme::panel(theme, scale).size_full().child(
-            div()
-                .id("search-menu-rows")
-                .debug_selector(|| "search-menu-rows".into())
-                .track_scroll(&self.scroll)
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .children(rows),
-        )
+        let overflow = !self.rows.is_empty()
+            && theme::px(content_height(&self.rows, theme.font_size), scale)
+                > window.viewport_size().height;
+        theme::panel(theme, scale)
+            .size_full()
+            .child(
+                div()
+                    // Scope row IDs to discard their pending mouse-down state after repaint.
+                    .id(("search-menu-rows", row_revision))
+                    .debug_selector(|| "search-menu-rows".into())
+                    .track_scroll(&self.scroll)
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .children(rows),
+            )
+            .when(overflow, |panel| {
+                panel.child(
+                    div()
+                        .flex()
+                        .flex_shrink_0()
+                        .justify_end()
+                        .gap(theme.px(4., scale))
+                        .children(super::map_info::scroll_page_buttons(
+                            &self.scroll,
+                            "search-menu",
+                            theme,
+                            scale,
+                            cx,
+                        )),
+                )
+            })
     }
 }

@@ -200,9 +200,18 @@ pub(super) fn invalid_notice(state: &mut MenuState, names: &[String]) {
     }
 }
 
-pub fn open_calibration_targets(state: &mut MenuState) -> MenuEffect {
+pub fn open_calibration_targets(state: &mut MenuState, search: &SearchStrings) -> MenuEffect {
     state.clear_omni();
     state.capture.clear();
+    if calibration_targets(search, state.game).is_empty() {
+        state.open = None;
+        state.exit.reset();
+        return MenuEffect::Notice(UiNotice::new(
+            "calibration-empty",
+            "보정할 화면 감지 대상이 없습니다",
+            NoticeLevel::Info,
+        ));
+    }
     let request = MenuRequest::CalibrationTargets(state.game);
     open(state, request)
 }

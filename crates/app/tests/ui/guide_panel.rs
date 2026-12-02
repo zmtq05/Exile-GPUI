@@ -63,6 +63,31 @@ fn guide_grows_up_to_client_top_from_fixed_bottom() {
     );
 }
 
+#[test]
+fn saved_bottom_at_or_above_client_uses_the_default_guide_anchor() {
+    let client = PhysicalRect {
+        x: 0,
+        y: 1080,
+        width: 1920,
+        height: 1080,
+    };
+    for bottom in [900, 1080] {
+        let saved = PhysicalRect {
+            x: 200,
+            y: bottom - 100,
+            width: 700,
+            height: 100,
+        };
+        let placed = guide_rect(client, Some(saved), 200);
+        assert_eq!(placed.y, guide_rect(client, None, 200).y);
+        assert_eq!(placed.height, 200);
+        assert_eq!(placed.x, saved.x);
+        assert_eq!(placed.width, saved.width);
+        assert!(placed.y >= client.y);
+        assert!(placed.y + placed.height as i32 <= client.y + client.height as i32);
+    }
+}
+
 fn guide(text: &str) -> Guide {
     let source = format!(
         "[meta]\nformat_version=3\nact=1\ndatapack_min=\"3.29\"\n[[section]]\nid=\"test\"\n[[section.page]]\narea=\"1_1_1\"\n[[section.page.step]]\nid=\"s1\"\ntext=\"{text}\"\n"

@@ -126,6 +126,7 @@ impl Coordinator {
                 if let Ok(rect) = game::client_rect(current.game.hwnd) {
                     let scale = game::dpi_scale(current.game.hwnd);
                     if rect != current.rect || scale != current.scale {
+                        self.menu_state.open = None;
                         if self.calibration.context.is_some() {
                             let captured_size = self.calibration.view.read_with(cx, |view, _| {
                                 view.state

@@ -1,7 +1,11 @@
-use gpui::{Context, Entity, EventEmitter, Subscription, Window, div, prelude::*};
+use gpui::{
+    ClickEvent, Context, Entity, EventEmitter, ScrollHandle, Subscription, Window, div, point,
+    prelude::*, px,
+};
 
 use super::{
     SessionModel,
+    map_info::{is_left_click, scroll_page_buttons},
     theme::{self, ButtonKind, Theme},
 };
 
@@ -23,6 +27,8 @@ pub enum GuideSelectEvent {
 pub struct GuideSelect {
     model: Entity<SessionModel>,
     _model: Subscription,
+    scroll: ScrollHandle,
+    occupied_slots: Vec<u8>,
 }
 impl EventEmitter<GuideSelectEvent> for GuideSelect {}
 impl GuideSelect {
@@ -30,7 +36,13 @@ impl GuideSelect {
         Self {
             _model: cx.observe(&model, |_, _, cx| cx.notify()),
             model,
+            scroll: ScrollHandle::new(),
+            occupied_slots: Vec::new(),
         }
+    }
+
+    pub fn reset_scroll(&self) {
+        self.scroll.set_offset(point(px(0.), px(0.)));
     }
 }
 impl Render for GuideSelect {
@@ -39,27 +51,39 @@ impl Render for GuideSelect {
         let theme = cx.global::<Theme>();
         let session = &self.model.read(cx).session;
         let generation = session.view_generation();
+        let mut rows = session.guide_slot_summaries();
+        rows.retain(|row| row.occupied);
+        let occupied_slots: Vec<_> = rows.iter().map(|row| row.number).collect();
+        if self.occupied_slots != occupied_slots {
+            self.reset_scroll();
+            self.occupied_slots = occupied_slots;
+        }
         let send = |event| {
-            cx.listener(move |this, _, _, cx| {
+            cx.listener(move |this, click: &ClickEvent, _, cx| {
                 let m = this.model.read(cx);
-                if m.debug.game_foreground && m.session.view_generation() == generation {
+                if is_left_click(click)
+                    && m.debug.game_foreground
+                    && m.session.view_generation() == generation
+                {
                     cx.emit(event);
                 }
             })
         };
         let mut list = div()
             .id("guide-select-rows")
+            .debug_selector(|| "guide-select-rows".into())
+            .flex_1()
             .min_h_0()
+            .flex()
+            .flex_col()
             .overflow_y_scroll()
+            .track_scroll(&self.scroll)
             .mr(theme.px(12., scale));
-        for row in session
-            .guide_slot_summaries()
-            .into_iter()
-            .filter(|r| r.occupied)
-        {
+        for row in rows {
             let number = row.number;
             list = list.child(
                 theme::selectable(session.active_slot() == number, theme, scale)
+                    .flex_shrink_0()
                     .id(("guide-select", number as usize))
                     .debug_selector(move || format!("guide-slot-{number}"))
                     .child(format!("{number} · {}", row.label))
@@ -70,10 +94,25 @@ impl Render for GuideSelect {
             .size_full()
             .child(list)
             .child(
-                theme::button("가져오기", ButtonKind::Normal, theme, scale)
-                    .id("guide-import")
-                    .debug_selector(|| "guide-import".into())
-                    .on_click(send(GuideSelectEvent::Import)),
+                div()
+                    .flex()
+                    .flex_shrink_0()
+                    .items_center()
+                    .gap(theme.px(theme::GAP, scale))
+                    .child(
+                        theme::button("가져오기", ButtonKind::Normal, theme, scale)
+                            .flex_1()
+                            .id("guide-import")
+                            .debug_selector(|| "guide-import".into())
+                            .on_click(send(GuideSelectEvent::Import)),
+                    )
+                    .children(scroll_page_buttons(
+                        &self.scroll,
+                        "guide-select",
+                        theme,
+                        scale,
+                        cx,
+                    )),
             )
             .child(
                 theme::close_button(theme, scale)

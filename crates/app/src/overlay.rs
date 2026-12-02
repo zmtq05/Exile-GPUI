@@ -32,10 +32,10 @@ pub fn guide_rect(
         |r| i64::from(r.x),
     );
     let anchor = saved
-        .map_or(bottom - (i64::from(client.height) + 25) / 50, |r| {
-            i64::from(r.y) + i64::from(r.height)
-        })
-        .clamp((top + 1).min(bottom), bottom);
+        .map(|r| i64::from(r.y) + i64::from(r.height))
+        .filter(|&anchor| anchor > top)
+        .unwrap_or(bottom - (i64::from(client.height) + 25) / 50)
+        .min(bottom);
     let height = content_height.min((anchor - top) as u32);
     PhysicalRect {
         x: x.clamp(

@@ -18,6 +18,7 @@ use crate::{
     session::{NoticeLevel, UiNotice},
     ui::{
         acquire_popup::{AcquireWindow, PopupPosition},
+        guide_select::GuideSelect,
         map_info::MapInfoPlacement,
     },
 };
@@ -193,6 +194,20 @@ impl Coordinator {
                 continue;
             }
             if visible {
+                if index == PANEL_GUIDE_SELECT {
+                    cx.update(|cx| {
+                        if let Some(select) = cx
+                            .windows()
+                            .iter()
+                            .find_map(|w| w.downcast::<GuideSelect>())
+                        {
+                            let _ = select.update(cx, |view, _, cx| {
+                                view.reset_scroll();
+                                cx.notify();
+                            });
+                        }
+                    });
+                }
                 let current = self
                     .attached
                     .as_ref()

@@ -1354,12 +1354,37 @@ fn opening_targets_cancels_a_waiting_capture_and_resets_the_cursor_exit() {
     let inside = Some(PhysicalPoint { x: 120, y: 120 });
     assert!(!menu.exit.left(inside, window));
     assert!(matches!(
-        omni::open_calibration_targets(&mut menu),
+        omni::open_calibration_targets(&mut menu, &search(&["a"])),
         MenuEffect::Open(MenuRequest::CalibrationTargets(Game::Poe1))
     ));
     assert_eq!(menu.open, Some(MenuRequest::CalibrationTargets(Game::Poe1)));
     assert!(menu.capture.pending_id().is_none());
     assert!(!menu.exit.left(Some(PhysicalPoint { x: 0, y: 0 }), window));
+}
+
+#[test]
+fn universal_only_search_has_no_calibration_targets_in_poe2() {
+    let data = search(&["a"]);
+    let mut poe2 = MenuState::new(Game::Poe2);
+    poe2.open = Some(MenuRequest::All);
+    poe2.capture.begin(omni::CaptureKind::FullClient, 0);
+    let MenuEffect::Notice(notice) = omni::open_calibration_targets(&mut poe2, &data) else {
+        panic!("PoE2의 범용 목록은 보정 대상이 아니다");
+    };
+    assert_eq!(notice.text, "보정할 화면 감지 대상이 없습니다");
+    assert!(poe2.open.is_none());
+    assert!(poe2.capture.pending_id().is_none());
+
+    let mut poe1 = MenuState::new(Game::Poe1);
+    let MenuEffect::Open(request) = omni::open_calibration_targets(&mut poe1, &data) else {
+        panic!("PoE1에는 패시브 트리 보정 대상이 있다");
+    };
+    assert_eq!(request, MenuRequest::CalibrationTargets(Game::Poe1));
+    assert_eq!(poe1.open.as_ref(), Some(&request));
+    assert_eq!(
+        target_ids(&rows_for(&request, &data, &|_| false)),
+        [("passive_tree", false)]
+    );
 }
 
 #[test]
@@ -1392,7 +1417,7 @@ mod view {
         search_menu::{MenuRow, SearchMenu, SearchMenuEvent, rows_for},
         theme::Theme,
     };
-    use gpui::{Modifiers, ScrollDelta, ScrollEvent, TestAppContext, point, px, size};
+    use gpui::{Modifiers, MouseButton, ScrollDelta, ScrollEvent, TestAppContext, point, px, size};
 
     use super::*;
 
@@ -1569,6 +1594,67 @@ mod view {
     }
 
     #[test]
+    fn search_pick_requires_left_down_and_left_up() {
+        let mut app = TestAppContext::single();
+        let rows = rows_for(&MenuRequest::Universal, &search(&["a"]), &|_| false);
+        let (cx, events, _subscription) = open(&mut app, rows);
+        let center = cx.debug_bounds(row(0)).unwrap().center();
+        let modifiers = Modifiers::default();
+        cx.simulate_mouse_down(center, MouseButton::Left, modifiers);
+        cx.simulate_mouse_up(center, MouseButton::Right, modifiers);
+        assert!(events.borrow().is_empty());
+
+        cx.simulate_click(center, modifiers);
+        assert_eq!(*events.borrow(), ["pick universal 0"]);
+    }
+
+    #[test]
+    fn replacing_rows_cancels_a_held_click_before_and_after_repaint() {
+        let item = |list_id: &str| MenuRow::Item {
+            list_id: list_id.into(),
+            entry_index: 0,
+            name: list_id.into(),
+        };
+        for repaint in [false, true] {
+            let mut app = TestAppContext::single();
+            let (cx, events, _subscription) = open(&mut app, vec![item("A")]);
+            let view = cx.update(|window, _| window.root::<SearchMenu>().flatten().unwrap());
+            let center = cx.debug_bounds(row(0)).unwrap().center();
+            let modifiers = Modifiers::default();
+            cx.simulate_mouse_down(center, MouseButton::Left, modifiers);
+            if repaint {
+                view.update_in(cx, |view, _, cx| {
+                    view.set_rows(vec![item("B"), MenuRow::Header("교체됨".into())], cx);
+                });
+                cx.run_until_parked();
+                assert!(cx.debug_bounds("search-header-1").is_some());
+                cx.simulate_mouse_up(center, MouseButton::Left, modifiers);
+            } else {
+                cx.update(|window, cx| {
+                    view.update(cx, |view, cx| {
+                        view.set_rows(vec![item("B"), MenuRow::Header("교체됨".into())], cx);
+                    });
+                    window.dispatch_event(
+                        gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                            button: MouseButton::Left,
+                            position: center,
+                            modifiers,
+                            click_count: 1,
+                        }),
+                        cx,
+                    );
+                });
+            }
+            assert!(events.borrow().is_empty(), "repaint={repaint}");
+
+            cx.run_until_parked();
+            let center = cx.debug_bounds(row(0)).unwrap().center();
+            cx.simulate_click(center, modifiers);
+            assert_eq!(*events.borrow(), ["pick B 0"], "repaint={repaint}");
+        }
+    }
+
+    #[test]
     fn long_list_scrolls_inside_the_480_window() {
         let rows: Vec<_> = (0..40)
             .map(|i| MenuRow::Item {
@@ -1586,6 +1672,25 @@ mod view {
         assert!(list.size.height <= px(480. / scale));
         let before = cx.debug_bounds("search-row-39").unwrap();
         assert!(before.origin.y > list.origin.y + list.size.height);
+        let first = cx.debug_bounds("search-row-0").unwrap();
+        let down = cx.debug_bounds("search-menu-page-down").unwrap();
+        let up = cx.debug_bounds("search-menu-page-up").unwrap();
+        for button in [down, up] {
+            assert!(button.top() >= list.bottom());
+            assert!(button.bottom() <= px(480. / scale));
+        }
+        for _ in 0..3 {
+            cx.simulate_click(down.center(), Modifiers::default());
+        }
+        let last = cx.debug_bounds("search-row-39").unwrap();
+        assert!(last.top() >= list.top() && last.bottom() <= list.bottom() + px(1.));
+        cx.simulate_click(last.center(), Modifiers::default());
+        assert_eq!(*events.borrow(), ["pick universal 39"]);
+        for _ in 0..3 {
+            cx.simulate_click(up.center(), Modifiers::default());
+        }
+        assert_eq!(cx.debug_bounds("search-row-0").unwrap(), first);
+
         cx.simulate_event(ScrollEvent {
             position: list.center(),
             delta: ScrollDelta::Pixels(point(px(0.), px(-5000.))),
@@ -1594,8 +1699,6 @@ mod view {
         cx.run_until_parked();
         let last = cx.debug_bounds("search-row-39").unwrap();
         assert!(last.origin.y + last.size.height <= list.origin.y + list.size.height + px(1.));
-        cx.simulate_click(last.center(), Modifiers::default());
-        assert_eq!(*events.borrow(), ["pick universal 39"]);
     }
 
     #[test]
@@ -1609,6 +1712,7 @@ mod view {
         let scale = cx.update(|window, _| window.scale_factor());
         cx.simulate_resize(size(px(360. / scale), px(height as f32 / scale)));
         cx.run_until_parked();
+        assert!(cx.debug_bounds("search-menu-page-down").is_none());
         let list = cx.debug_bounds("search-menu-rows").unwrap();
         let last = cx.debug_bounds(row(rows.len() - 1)).unwrap();
         let needed = (20. + 26. * 4. + 9.) / scale;

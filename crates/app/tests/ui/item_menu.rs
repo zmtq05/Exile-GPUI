@@ -4,7 +4,7 @@ use exile_app::ui::{
     item_menu::{ItemMenuEvent, ItemMenuWindow},
     theme::Theme,
 };
-use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, px, size};
+use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, px, size};
 
 #[test]
 fn item_menu_width_scales_up_to_the_client_width() {
@@ -64,7 +64,7 @@ fn long_label_fits_its_fixed_height_row() {
 }
 
 #[test]
-fn click_emits_picked_index() {
+fn only_a_complete_left_click_emits_the_picked_index() {
     let mut app = TestAppContext::single();
     let (view, cx) = open(&mut app);
     let picks = Rc::new(RefCell::new(Vec::new()));
@@ -74,9 +74,43 @@ fn click_emits_picked_index() {
             received.borrow_mut().push(index)
         })
     });
-    for label in ["craft of exile", "wiki: 장비", "poe.db: 속성 부여"] {
+    for (clicks_before, label) in ["craft of exile", "wiki: 장비", "poe.db: 속성 부여"]
+        .into_iter()
+        .enumerate()
+    {
         let center = cx.debug_bounds(label).unwrap().center();
-        cx.simulate_click(center, Modifiers::default());
+        let modifiers = Modifiers::default();
+        cx.simulate_mouse_down(center, MouseButton::Left, modifiers);
+        cx.simulate_mouse_down(center, MouseButton::Right, modifiers);
+        cx.simulate_mouse_up(center, MouseButton::Right, modifiers);
+        cx.simulate_mouse_up(center, MouseButton::Left, modifiers);
+        assert_eq!(picks.borrow().len(), clicks_before, "{label}");
+        cx.simulate_click(center, modifiers);
     }
     assert_eq!(*picks.borrow(), [2, 0, 1]);
+}
+
+#[test]
+fn page_buttons_reach_the_last_item_and_return_to_the_top() {
+    let mut app = TestAppContext::single();
+    let (_, cx) = open(&mut app);
+    cx.simulate_scale_factor_change(1.);
+    cx.simulate_resize(size(px(240.), px(88.)));
+    cx.run_until_parked();
+
+    let list = cx.debug_bounds("item-links").unwrap();
+    let top = cx.debug_bounds("wiki: 장비").unwrap().top();
+    assert!(cx.debug_bounds("craft of exile").unwrap().bottom() > list.bottom());
+    for _ in 0..3 {
+        let down = cx.debug_bounds("item-menu-page-down").unwrap();
+        assert!(down.top() >= list.bottom() && down.bottom() <= px(88.));
+        cx.simulate_click(down.center(), Modifiers::default());
+    }
+    let last = cx.debug_bounds("craft of exile").unwrap();
+    assert!(last.top() >= list.top() && last.bottom() <= list.bottom());
+    for _ in 0..3 {
+        let up = cx.debug_bounds("item-menu-page-up").unwrap().center();
+        cx.simulate_click(up, Modifiers::default());
+    }
+    assert_eq!(cx.debug_bounds("wiki: 장비").unwrap().top(), top);
 }

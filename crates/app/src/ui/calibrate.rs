@@ -5,8 +5,9 @@ use exile_core::{
     geometry::{LogicalRect, PhysicalPoint, PhysicalRect, clamp_into, to_physical},
 };
 use gpui::{
-    Context, DispatchPhase, EventEmitter, FontWeight, ImageSource, MouseButton, MouseMoveEvent,
-    ObjectFit, RenderImage, Rgba, StyledImage, Window, canvas, div, img, prelude::*,
+    ClickEvent, Context, DispatchPhase, EventEmitter, FontWeight, ImageSource, MouseButton,
+    MouseMoveEvent, ObjectFit, RenderImage, Rgba, StyledImage, Window, canvas, div, img,
+    prelude::*,
 };
 
 use super::theme::{self, ButtonKind, Theme};
@@ -325,8 +326,10 @@ impl Render for CalibrateView {
         let width = theme
             .px(240., scale)
             .min((window.viewport_size().width - inset * 2.).max(gpui::px(0.)));
-        let save = cx.listener(|view, _, _, cx| {
-            if view.state.as_ref().is_some_and(CalibrateState::can_save) {
+        let save = cx.listener(|view, event: &ClickEvent, _, cx| {
+            if super::map_info::is_left_click(event)
+                && view.state.as_ref().is_some_and(CalibrateState::can_save)
+            {
                 cx.emit(CalibrateEvent::Save);
             }
         });
@@ -364,10 +367,15 @@ impl Render for CalibrateView {
                                 scale,
                             )
                             .id("calibrate-move")
-                            .on_click(cx.listener(|view, _, _, cx| {
-                                view.panel_left = !view.panel_left;
-                                cx.notify();
-                            })),
+                            .debug_selector(|| "calibrate-move".into())
+                            .on_click(cx.listener(
+                                |view, event: &ClickEvent, _, cx| {
+                                    if super::map_info::is_left_click(event) {
+                                        view.panel_left = !view.panel_left;
+                                        cx.notify();
+                                    }
+                                },
+                            )),
                         ),
                 )
                 .when_some(selection, |panel, rect| {
@@ -407,8 +415,76 @@ impl Render for CalibrateView {
                     theme::close_button(theme, scale)
                         .id("calibrate-close")
                         .debug_selector(|| "calibrate-close".into())
-                        .on_click(cx.listener(|_, _, _, cx| cx.emit(CalibrateEvent::Cancel))),
+                        .on_click(cx.listener(|_, event: &ClickEvent, _, cx| {
+                            if super::map_info::is_left_click(event) {
+                                cx.emit(CalibrateEvent::Cancel);
+                            }
+                        })),
                 ),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{cell::RefCell, rc::Rc};
+
+    use gpui::{Modifiers, TestAppContext};
+
+    use super::*;
+
+    #[test]
+    fn calibrate_controls_require_left_down_and_left_up() {
+        let mut app = TestAppContext::single();
+        app.update(|cx| {
+            cx.set_global(Theme {
+                font_family: theme::FONT_FAMILY.into(),
+                font_size: 14,
+            });
+        });
+        let (view, cx) = app.add_window_view(|_, _| CalibrateView::default());
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let received = Rc::clone(&events);
+        let _subscription = cx.update(|_, app| {
+            app.subscribe(&view, move |_, event: &CalibrateEvent, _| {
+                received.borrow_mut().push(match event {
+                    CalibrateEvent::Save => "save",
+                    CalibrateEvent::Cancel => "cancel",
+                });
+            })
+        });
+        view.update_in(cx, |view, _, cx| {
+            view.set_image(
+                Image::new(16, 16, vec![0; 16 * 16 * 4]).unwrap(),
+                &CalibrationTarget {
+                    id: "vendor".into(),
+                    name: "상인".into(),
+                },
+                cx,
+            );
+            view.state.as_mut().unwrap().rect = Some(PhysicalRect {
+                x: 0,
+                y: 0,
+                width: 8,
+                height: 8,
+            });
+        });
+        cx.run_until_parked();
+
+        let modifiers = Modifiers::default();
+        for selector in ["calibrate-move", "calibrate-save", "calibrate-close"] {
+            let center = cx.debug_bounds(selector).unwrap().center();
+            cx.simulate_mouse_down(center, MouseButton::Left, modifiers);
+            cx.simulate_mouse_up(center, MouseButton::Right, modifiers);
+            assert!(events.borrow().is_empty(), "{selector}");
+            assert!(!view.read_with(cx, |view, _| view.panel_left), "{selector}");
+        }
+
+        for selector in ["calibrate-move", "calibrate-save", "calibrate-close"] {
+            let center = cx.debug_bounds(selector).unwrap().center();
+            cx.simulate_click(center, modifiers);
+        }
+        assert!(view.read_with(cx, |view, _| view.panel_left));
+        assert_eq!(*events.borrow(), ["save", "cancel"]);
     }
 }
