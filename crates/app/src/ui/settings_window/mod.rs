@@ -24,7 +24,7 @@ mod frame;
 mod persistence;
 mod sections;
 
-use editing::{PendingInputFocus, SettingsEdits};
+use editing::{PendingInputFocus, SearchEdits, SettingsEdits};
 
 const ERROR_TEXT: u32 = 0xF2C2B8;
 
@@ -39,6 +39,12 @@ pub enum ApplyResult {
     RestartStarted(SettingsSection),
     RestartFailed,
     SaveFailed(String),
+}
+
+enum SearchSaveResult {
+    Saved(Vec<u8>),
+    Stale,
+    Error(String),
 }
 
 impl ApplyResult {
@@ -58,15 +64,17 @@ pub enum SettingsSection {
     Hotkeys,
     ScreenChecks,
     Guide,
+    SearchStrings,
 }
 
 impl SettingsSection {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 6] = [
         Self::General,
         Self::Client,
         Self::Hotkeys,
         Self::ScreenChecks,
         Self::Guide,
+        Self::SearchStrings,
     ];
 
     pub fn token(self) -> &'static str {
@@ -76,6 +84,7 @@ impl SettingsSection {
             Self::Hotkeys => "hotkeys",
             Self::ScreenChecks => "screen-checks",
             Self::Guide => "guide",
+            Self::SearchStrings => "search-strings",
         }
     }
 
@@ -92,6 +101,7 @@ impl SettingsSection {
             Self::Hotkeys => "단축키",
             Self::ScreenChecks => "화면 감지",
             Self::Guide => "가이드",
+            Self::SearchStrings => "검색 목록",
         }
     }
 }
@@ -104,8 +114,10 @@ pub struct UiSettings {
     applying: bool,
     apply_error: Option<String>,
     apply_task: Option<Task<()>>,
+    search_saving: Option<Task<()>>,
     quitting: Cell<bool>,
     path: PathBuf,
+    search_strings_file: PathBuf,
     file_write: Arc<Mutex<()>>,
     queue: SaveState,
     saving: Option<Task<()>>,
@@ -199,7 +211,8 @@ pub struct SettingsWindow {
     remeasure: bool,
     font_list: UniformListScrollHandle,
     edits: SettingsEdits,
-    _subscriptions: [Subscription; 6],
+    search: SearchEdits,
+    _subscriptions: [Subscription; 7],
 }
 
 impl EventEmitter<SettingsEvent> for SettingsWindow {}
@@ -225,6 +238,7 @@ impl SettingsWindow {
             model.apply_error.clone(),
             cx,
         );
+        let search = SearchEdits::new(cx);
         let focus_handle = cx.focus_handle();
         let subscriptions = [
             cx.subscribe(&input, |this, _, event: &TextInputEvent, cx| match event {
@@ -244,6 +258,9 @@ impl SettingsWindow {
             cx.subscribe(&settings, |this, model, result: &ApplyResult, cx| {
                 this.edits.apply_finished(&model, result, cx);
                 cx.notify();
+            }),
+            cx.subscribe(&settings, |this, _, result: &SearchSaveResult, cx| {
+                this.search.save_finished(result, cx);
             }),
             cx.observe_window_activation(window, |this, window, cx| {
                 if !window.is_window_active() {
@@ -265,7 +282,7 @@ impl SettingsWindow {
             let _ = view.update(cx, |_, cx| cx.emit(SettingsEvent::Close));
             false
         });
-        let this = Self {
+        let mut this = Self {
             focus_handle,
             rendered_text_input: None,
             pending_input_focus: None,
@@ -289,12 +306,16 @@ impl SettingsWindow {
             remeasure: true,
             font_list: UniformListScrollHandle::new(),
             edits,
+            search,
             _subscriptions: subscriptions,
         };
         if section == SettingsSection::General {
             this.scroll_to_current_font();
             window.focus(&this.input.read(cx).focus_handle(cx), cx);
         } else {
+            if section == SettingsSection::SearchStrings {
+                this.enter_search(cx);
+            }
             window.focus(&this.focus_handle, cx);
         }
         this
@@ -316,6 +337,15 @@ impl SettingsWindow {
 
     pub fn input(&self) -> &Entity<TextInput> {
         &self.input
+    }
+
+    fn enter_search(&mut self, cx: &mut Context<Self>) {
+        let settings = self.settings.read(cx);
+        self.search.enter(
+            settings.search_strings_file().to_path_buf(),
+            settings.is_search_saving(),
+            cx,
+        );
     }
 
     pub fn ui(&self) -> &Ui {

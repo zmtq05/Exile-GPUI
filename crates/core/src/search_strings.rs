@@ -12,10 +12,12 @@ use std::path::Path;
 
 use serde::Deserialize;
 use toml::Spanned;
+use toml_edit::{Array, Value};
 
 use crate::{Diagnostic, DiagnosticKind, line_col};
 
 pub const MAX_STRING_CHARS: usize = 250;
+pub const MAX_NEW_LIST_ID_CHARS: usize = 64;
 pub const UNIVERSAL_ID: &str = "universal";
 pub const PASSIVE_TREE_ID: &str = "passive_tree";
 
@@ -26,9 +28,24 @@ id = "vendor"
 name = "상인"
 "#;
 
+const DUPLICATE_LIST_ID: &str = "목록 id가 중복되었습니다";
+const EMPTY_STRINGS: &str = "strings는 비거나 다른 문자열과 빈 문자열을 섞을 수 없습니다";
+const NUL_IN_STRINGS: &str = "strings에 NUL 문자를 쓸 수 없습니다";
+const TEMPLATE_PLACEHOLDER: &str = "template에는 {n}이 정확히 한 번 있어야 합니다";
+const NUL_IN_TEMPLATE: &str = "template에 NUL 문자를 쓸 수 없습니다";
+const INVALID_NUMBER_RANGE: &str = "숫자 범위는 min <= start <= max여야 합니다";
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct SearchStrings {
     pub lists: Vec<List>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Issue {
+    pub list: usize,
+    pub entry: Option<usize>,
+    pub message: String,
+    pub warning: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -133,6 +150,35 @@ fn usable_file_name(id: &str) -> bool {
     })
 }
 
+fn list_id_error(id: &str) -> Option<&'static str> {
+    if id.eq_ignore_ascii_case(PASSIVE_TREE_ID) {
+        Some("passive_tree는 예약된 목록 id입니다")
+    } else if id != UNIVERSAL_ID && id.eq_ignore_ascii_case(UNIVERSAL_ID) {
+        Some("범용 목록 id는 소문자 universal로 써야 합니다")
+    } else if !usable_file_name(id) {
+        Some("목록 id를 Windows 파일 이름으로 쓸 수 없습니다")
+    } else {
+        None
+    }
+}
+
+pub fn new_list_id_error(id: &str, current: &SearchStrings) -> Option<&'static str> {
+    if id.chars().count() > MAX_NEW_LIST_ID_CHARS {
+        return Some("목록 id는 64자 이하로 써야 합니다");
+    }
+    list_id_error(id).or_else(|| {
+        current
+            .lists
+            .iter()
+            .any(|list| list.id.eq_ignore_ascii_case(id))
+            .then_some(DUPLICATE_LIST_ID)
+    })
+}
+
+fn number_chars(n: i32) -> usize {
+    n.unsigned_abs().checked_ilog10().unwrap_or(0) as usize + 1 + usize::from(n < 0)
+}
+
 impl SearchStrings {
     pub fn parse(file: &Path, text: &str) -> Result<SearchStrings, Diagnostic> {
         let raw: RawSearchStrings = toml::from_str(text).map_err(|e: toml::de::Error| {
@@ -148,23 +194,11 @@ impl SearchStrings {
         for list in &raw.list {
             let id_offset = list.id.span().start;
             let id = list.id.get_ref().as_str();
-            if id.eq_ignore_ascii_case(PASSIVE_TREE_ID) {
-                return Err(error(id_offset, "passive_tree는 예약된 목록 id입니다"));
-            }
-            if id != UNIVERSAL_ID && id.eq_ignore_ascii_case(UNIVERSAL_ID) {
-                return Err(error(
-                    id_offset,
-                    "범용 목록 id는 소문자 universal로 써야 합니다",
-                ));
-            }
-            if !usable_file_name(id) {
-                return Err(error(
-                    id_offset,
-                    "목록 id를 Windows 파일 이름으로 쓸 수 없습니다",
-                ));
+            if let Some(message) = list_id_error(id) {
+                return Err(error(id_offset, message));
             }
             if !ids.insert(id.to_ascii_lowercase()) {
-                return Err(error(id_offset, "목록 id가 중복되었습니다"));
+                return Err(error(id_offset, DUPLICATE_LIST_ID));
             }
         }
         drop(ids);
@@ -180,16 +214,10 @@ impl SearchStrings {
                         if values.is_empty()
                             || (values.len() > 1 && values.iter().any(|v| v.get_ref().is_empty()))
                         {
-                            return Err(error(
-                                strings.span().start,
-                                "strings는 비거나 다른 문자열과 빈 문자열을 섞을 수 없습니다",
-                            ));
+                            return Err(error(strings.span().start, EMPTY_STRINGS));
                         }
                         if let Some(value) = values.iter().find(|v| v.get_ref().contains('\0')) {
-                            return Err(error(
-                                value.span().start,
-                                "strings에 NUL 문자를 쓸 수 없습니다",
-                            ));
+                            return Err(error(value.span().start, NUL_IN_STRINGS));
                         }
                         if let Some(n) = entry.n {
                             return Err(error(n.span().start, "n은 template과 함께 써야 합니다"));
@@ -203,29 +231,18 @@ impl SearchStrings {
                         )
                     }
                     (None, Some(template)) => {
-                        if template.get_ref().is_empty()
-                            || template.get_ref().matches("{n}").count() != 1
-                        {
-                            return Err(error(
-                                template.span().start,
-                                "template에는 {n}이 정확히 한 번 있어야 합니다",
-                            ));
+                        if template.get_ref().matches("{n}").count() != 1 {
+                            return Err(error(template.span().start, TEMPLATE_PLACEHOLDER));
                         }
                         if template.get_ref().contains('\0') {
-                            return Err(error(
-                                template.span().start,
-                                "template에 NUL 문자를 쓸 수 없습니다",
-                            ));
+                            return Err(error(template.span().start, NUL_IN_TEMPLATE));
                         }
                         let n = entry.n.ok_or_else(|| {
                             error(template.span().start, "template에 n 범위가 필요합니다")
                         })?;
                         let range = n.get_ref();
-                        if !(range.min <= range.start && range.start <= range.max) {
-                            return Err(error(
-                                n.span().start,
-                                "숫자 범위는 min <= start <= max여야 합니다",
-                            ));
+                        if !(range.min..=range.max).contains(&range.start) {
+                            return Err(error(n.span().start, INVALID_NUMBER_RANGE));
                         }
                         EntryBody::Template {
                             template: template.into_inner(),
@@ -257,6 +274,123 @@ impl SearchStrings {
             });
         }
         Ok(SearchStrings { lists })
+    }
+
+    pub fn to_toml(&self) -> String {
+        let mut text = String::new();
+        for line in DEFAULT_SEARCH_STRINGS_TOML.lines().take(2) {
+            text.push_str(line);
+            text.push('\n');
+        }
+        for list in &self.lists {
+            writeln!(
+                text,
+                "[[list]]\nid = {}\nname = {}",
+                Value::from(list.id.as_str()),
+                Value::from(list.name.as_str())
+            )
+            .expect("String 쓰기는 실패하지 않음");
+            for entry in &list.entries {
+                writeln!(
+                    text,
+                    "[[list.entry]]\nname = {}",
+                    Value::from(entry.name.as_str())
+                )
+                .expect("String 쓰기는 실패하지 않음");
+                match &entry.body {
+                    EntryBody::Strings(strings) => {
+                        let values: Array = strings.iter().map(String::as_str).collect();
+                        writeln!(text, "strings = {}", Value::Array(values))
+                    }
+                    EntryBody::Template { template, n } => writeln!(
+                        text,
+                        "template = {}\nn = {{ start = {}, min = {}, max = {} }}",
+                        Value::from(template.as_str()),
+                        n.start,
+                        n.min,
+                        n.max
+                    ),
+                }
+                .expect("String 쓰기는 실패하지 않음");
+            }
+        }
+        text
+    }
+
+    pub fn issues(&self) -> Vec<Issue> {
+        let mut issues = Vec::new();
+        let mut ids = HashSet::with_capacity(self.lists.len());
+        for (list_idx, list) in self.lists.iter().enumerate() {
+            let duplicate = !ids.insert(list.id.to_ascii_lowercase());
+            for message in [
+                list_id_error(&list.id),
+                duplicate.then_some(DUPLICATE_LIST_ID),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                issues.push(Issue {
+                    list: list_idx,
+                    entry: None,
+                    message: message.to_owned(),
+                    warning: false,
+                });
+            }
+            for (entry_idx, entry) in list.entries.iter().enumerate() {
+                let mut error = |message: &str| {
+                    issues.push(Issue {
+                        list: list_idx,
+                        entry: Some(entry_idx),
+                        message: message.to_owned(),
+                        warning: false,
+                    });
+                };
+                let chars = match &entry.body {
+                    EntryBody::Strings(strings) => {
+                        if strings.is_empty()
+                            || (strings.len() > 1 && strings.iter().any(String::is_empty))
+                        {
+                            error(EMPTY_STRINGS);
+                        }
+                        if strings.iter().any(|value| value.contains('\0')) {
+                            error(NUL_IN_STRINGS);
+                        }
+                        strings
+                            .iter()
+                            .map(|value| value.chars().count())
+                            .max()
+                            .unwrap_or(0)
+                    }
+                    EntryBody::Template { template, n } => {
+                        let has_placeholder = template.matches("{n}").count() == 1;
+                        if !has_placeholder {
+                            error(TEMPLATE_PLACEHOLDER);
+                        }
+                        if template.contains('\0') {
+                            error(NUL_IN_TEMPLATE);
+                        }
+                        if !(n.min..=n.max).contains(&n.start) {
+                            error(INVALID_NUMBER_RANGE);
+                        }
+                        if has_placeholder {
+                            template.chars().count() - "{n}".len()
+                                + number_chars(n.min).max(number_chars(n.max))
+                        } else {
+                            0
+                        }
+                    }
+                };
+                if chars > MAX_STRING_CHARS {
+                    issues.push(Issue {
+                        list: list_idx,
+                        entry: Some(entry_idx),
+                        message: TooLong { chars }.to_string(),
+                        warning: true,
+                    });
+                }
+            }
+        }
+        issues
     }
 
     pub fn detect_lists(&self) -> impl Iterator<Item = &List> {
@@ -298,9 +432,7 @@ impl Entry {
             }
             EntryBody::Template { template, .. } => {
                 let (before, after) = template.split_once("{n}").expect("검사된 template");
-                let digits = c.n.unsigned_abs().checked_ilog10().unwrap_or(0) as usize
-                    + 1
-                    + usize::from(c.n < 0);
+                let digits = number_chars(c.n);
                 let chars = before.chars().count() + digits + after.chars().count();
                 if chars > MAX_STRING_CHARS {
                     return Err(TooLong { chars });

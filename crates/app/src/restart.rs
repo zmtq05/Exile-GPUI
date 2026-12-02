@@ -59,6 +59,7 @@ mod tests {
             ("12:hotkeys", SettingsSection::Hotkeys),
             ("12:screen-checks", SettingsSection::ScreenChecks),
             ("12:guide", SettingsSection::Guide),
+            ("12:search-strings", SettingsSection::SearchStrings),
         ] {
             let request = parse(encoded).unwrap();
             assert_eq!(request.pid, 12);

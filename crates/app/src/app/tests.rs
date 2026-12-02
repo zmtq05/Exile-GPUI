@@ -921,7 +921,14 @@ fn active_settings_closes_on_its_own_hotkey() {
     let settings_file = dir.join("settings.toml");
     let mut base = Settings::default();
     base.hotkeys.toggle_settings = Some(exile_core::settings::Hotkey::parse("F2").unwrap());
-    let ui_settings = app.new(|_| UiSettings::new(base, settings_file.clone(), restart::spawn));
+    let ui_settings = app.new(|_| {
+        UiSettings::new(
+            base,
+            settings_file.clone(),
+            dir.join("search_strings.toml"),
+            restart::spawn,
+        )
+    });
     let model_for_window = ui_settings.clone();
     let session_for_window = model.clone();
     let handle = app.add_window(move |window, cx| {

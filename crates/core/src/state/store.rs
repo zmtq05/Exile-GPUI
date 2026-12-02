@@ -6,6 +6,7 @@ use std::{
 };
 
 use serde::{Serialize, de::DeserializeOwned};
+use tempfile::{NamedTempFile, TempPath};
 
 use super::Versioned;
 
@@ -32,6 +33,12 @@ pub enum StoreError {
     NotWritable(PathBuf),
     #[error("상태 JSON 직렬화 실패: {0}")]
     Json(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConditionalSave {
+    Saved,
+    Stale,
 }
 
 fn default_with_notice<T: Default>(path: &Path, writable: bool, message: String) -> Loaded<T> {
@@ -132,17 +139,100 @@ pub fn save_atomic<T: Serialize>(path: &Path, value: &T) -> Result<(), StoreErro
 /// 저장마다 같은 폴더에 전용 임시 파일을 만들고 완성한 파일만 교체한다.
 pub fn save_atomic_bytes(path: &Path, bytes: &[u8]) -> Result<(), StoreError> {
     let save = || -> io::Result<()> {
-        let parent = path.parent().filter(|p| !p.as_os_str().is_empty());
-        if let Some(dir) = parent {
-            fs::create_dir_all(dir)?;
-        }
-        let mut temp = tempfile::NamedTempFile::new_in(parent.unwrap_or_else(|| Path::new(".")))?;
-        temp.write_all(bytes)?;
-        temp.as_file().sync_all()?;
+        let temp = prepare_save(save_dir(path), bytes)?;
         temp.persist(path).map_err(|error| error.error)?;
         Ok(())
     };
     save().map_err(|e| StoreError::Io(e.to_string()))
+}
+
+fn save_dir(path: &Path) -> &Path {
+    path.parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."))
+}
+
+fn prepare_save(dir: &Path, bytes: &[u8]) -> io::Result<NamedTempFile> {
+    fs::create_dir_all(dir)?;
+    let mut temp = NamedTempFile::new_in(dir)?;
+    temp.write_all(bytes)?;
+    temp.as_file().sync_all()?;
+    Ok(temp)
+}
+
+/// Publish only if the previous contents match, or create the file if `expected` is `None`.
+pub fn save_atomic_if_matches(
+    path: &Path,
+    expected: Option<&[u8]>,
+    bytes: &[u8],
+) -> Result<ConditionalSave, StoreError> {
+    let save = || -> io::Result<ConditionalSave> {
+        let dir = save_dir(path);
+        let temp = prepare_save(dir, bytes)?;
+        let backup = if let Some(expected) = expected {
+            match fs::read(path) {
+                Ok(current) if current == expected => {}
+                Ok(_) => return Ok(ConditionalSave::Stale),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    return Ok(ConditionalSave::Stale);
+                }
+                Err(error) => return Err(error),
+            }
+            let backup = NamedTempFile::new_in(dir)?.into_temp_path();
+            match fs::rename(path, &backup) {
+                Ok(()) => {}
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    return Ok(ConditionalSave::Stale);
+                }
+                Err(error) => return Err(error),
+            }
+            // Recheck the file we actually moved: another writer could have replaced it.
+            match fs::read(&backup) {
+                Ok(displaced) if displaced == expected => Some(backup),
+                other => {
+                    restore_displaced(backup, path)?;
+                    return other.map(|_| ConditionalSave::Stale);
+                }
+            }
+        } else {
+            None
+        };
+
+        match temp.persist_noclobber(path) {
+            Ok(_) => Ok(ConditionalSave::Saved),
+            Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => {
+                Ok(ConditionalSave::Stale)
+            }
+            Err(error) => {
+                if let Some(backup) = backup {
+                    restore_displaced(backup, path)?;
+                }
+                Err(error.error)
+            }
+        }
+    };
+    save().map_err(|error| StoreError::Io(error.to_string()))
+}
+
+fn restore_displaced(backup: TempPath, path: &Path) -> io::Result<()> {
+    match fs::hard_link(&backup, path) {
+        Ok(()) => return Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => return Ok(()),
+        Err(_) => {}
+    }
+    // An existence check followed by a regular rename could overwrite a new arrival.
+    match backup.persist_noclobber(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+        Err(mut error) => {
+            error.path.disable_cleanup(true);
+            Err(io::Error::other(format!(
+                "{} (backup: {})",
+                error.error,
+                error.path.display()
+            )))
+        }
+    }
 }
 
 pub fn update_atomic<T: Versioned + Default + Serialize + DeserializeOwned>(

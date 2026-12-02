@@ -50,6 +50,7 @@ fn open_with(ui: Ui, path: PathBuf, hotkey: Option<Hotkey>) -> Opened {
 }
 
 fn open_on_guide(ui: Ui, path: PathBuf, hotkey: Option<Hotkey>) -> Opened {
+    let search_strings_file = path.with_file_name("search_strings.toml");
     open_configured(
         UiSettings::new(
             Settings {
@@ -61,6 +62,7 @@ fn open_on_guide(ui: Ui, path: PathBuf, hotkey: Option<Hotkey>) -> Opened {
                 ..Default::default()
             },
             path,
+            search_strings_file,
             |_| Ok(()),
         ),
         SettingsSection::Guide,
@@ -376,6 +378,7 @@ fn entering_general_scrolls_the_current_font_into_view() {
             ..Default::default()
         },
         dir.path().join("settings.toml"),
+        dir.path().join("search_strings.toml"),
         |_| Ok(()),
     );
     let mut opened =
@@ -720,7 +723,15 @@ fn open_pending_on(source: &str, section: SettingsSection) -> (Opened, TempDir, 
 
 fn reopen_pending(path: &std::path::Path, section: SettingsSection) -> Opened {
     let base = Settings::parse(path, &std::fs::read_to_string(path).unwrap()).unwrap();
-    open_configured(UiSettings::new(base, path.to_owned(), |_| Ok(())), section)
+    open_configured(
+        UiSettings::new(
+            base,
+            path.to_owned(),
+            path.with_file_name("search_strings.toml"),
+            |_| Ok(()),
+        ),
+        section,
+    )
 }
 
 fn record(opened: &mut Opened, field: &'static str, stroke: &str) {
@@ -758,6 +769,7 @@ fn settings_sections_have_ordered_labels_and_round_trip_tokens() {
         "settings-section-단축키",
         "settings-section-화면 감지",
         "settings-section-가이드",
+        "settings-section-검색 목록",
     ]
     .map(|section| opened.cx.debug_bounds(section).unwrap().top());
     assert!(positions.windows(2).all(|pair| pair[0] < pair[1]));
@@ -767,6 +779,7 @@ fn settings_sections_have_ordered_labels_and_round_trip_tokens() {
         (SettingsSection::Hotkeys, "hotkeys"),
         (SettingsSection::ScreenChecks, "screen-checks"),
         (SettingsSection::Guide, "guide"),
+        (SettingsSection::SearchStrings, "search-strings"),
     ] {
         assert_eq!(section.token(), token);
         assert_eq!(SettingsSection::from_token(token), Some(section));
@@ -901,7 +914,12 @@ fn map_mod_controls_are_poe1_only_and_poe2_saves_preserve_map_info() {
     for (game, visible) in [(Game::Poe1, true), (Game::Poe2, false)] {
         let mut base = Settings::parse(&path, source).unwrap();
         base.game = game;
-        let settings = UiSettings::new(base, path.clone(), |_| Ok(()));
+        let settings = UiSettings::new(
+            base,
+            path.clone(),
+            dir.path().join("search_strings.toml"),
+            |_| Ok(()),
+        );
         let mut opened = open_configured_for_game(settings, SettingsSection::General, game);
         assert_eq!(opened.shows("settings-enabled"), visible);
         assert_eq!(opened.shows("map-mod-chip-crit-badge:치명"), visible);
@@ -1043,13 +1061,18 @@ fn spawn_failure_rebases_editor_before_correction_and_retry() {
     std::fs::write(&path, source).unwrap();
     static ATTEMPTS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let mut opened = open_configured(
-        UiSettings::new(Settings::default(), path.clone(), |_| {
-            if ATTEMPTS.fetch_add(1, Ordering::Relaxed) == 0 {
-                Err(std::io::Error::other("spawn failed"))
-            } else {
-                Ok(())
-            }
-        }),
+        UiSettings::new(
+            Settings::default(),
+            path.clone(),
+            dir.path().join("search_strings.toml"),
+            |_| {
+                if ATTEMPTS.fetch_add(1, Ordering::Relaxed) == 0 {
+                    Err(std::io::Error::other("spawn failed"))
+                } else {
+                    Ok(())
+                }
+            },
+        ),
         SettingsSection::Hotkeys,
     );
     opened.click("settings-copy_wait_ms-plus");
@@ -1176,6 +1199,11 @@ fn client_path_input_accepts_composition() {
     input.update_in(opened.cx, |input, window, cx| {
         input.replace_and_mark_text_in_range(None, "끝", None, window, cx);
     });
+    opened.click("settings-section-단축키");
+    assert!(opened.shows("settings-log_file"));
+    assert!(opened.shows("settings-apply-disabled"));
+    assert!(input.read_with(opened.cx, |input, _| input.is_composing()));
+    input.update_in(opened.cx, |input, window, cx| input.unmark_text(window, cx));
     opened.click("settings-section-단축키");
     assert!(!opened.shows("settings-apply-disabled"));
     opened.click("settings-section-클라이언트");

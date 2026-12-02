@@ -9,7 +9,7 @@ use std::{
     },
 };
 
-use exile_core::settings::Settings;
+use exile_core::{search_strings::SearchStrings, settings::Settings};
 use gpui::{
     AppContext, Entity, Modifiers, TestAppContext, TestDispatcher, VisualTestContext, WindowHandle,
     px,
@@ -36,7 +36,14 @@ fn setup(
             font_size: 14,
         })
     });
-    let settings = app.new(|_| UiSettings::new(Settings::default(), path.clone(), restart));
+    let settings = app.new(|_| {
+        UiSettings::new(
+            Settings::default(),
+            path.clone(),
+            path.with_file_name("search_strings.toml"),
+            restart,
+        )
+    });
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
     let pack = Arc::new(
         exile_core::datapack::DataPack::load(
@@ -243,4 +250,78 @@ fn reopening_during_apply_shows_the_saving_band() {
     cx.run_until_parked();
     assert!(cx.debug_bounds("settings-apply-error").is_some());
     std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn closing_during_search_save_keeps_the_writer_and_quit_drains_it() {
+    let mut app = TestAppContext::single();
+    let (settings_path, settings, session) = setup(&mut app, "search-quit", |_| Ok(()));
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("search_strings.toml");
+    let lock = settings.update(&mut app, |settings, _| {
+        settings.search_strings_file = path.clone();
+        settings.file_write.clone()
+    });
+    let gate = lock.try_lock().unwrap();
+    let open_search = |app: &mut TestAppContext| {
+        app.add_window(|window, cx| {
+            SettingsWindow::new(
+                settings.clone(),
+                session.clone(),
+                Vec::new(),
+                SettingsSection::SearchStrings,
+                window,
+                cx,
+            )
+        })
+    };
+    let handle = open_search(&mut app);
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.run_until_parked();
+    let name = cx.debug_bounds("search-list-name").unwrap().center();
+    cx.simulate_click(name, Modifiers::default());
+    cx.simulate_keystrokes("ctrl-a backspace");
+    cx.simulate_input("Saved after close");
+    let save = cx.debug_bounds("search-save").unwrap().center();
+    cx.simulate_click(save, Modifiers::default());
+    cx.update(|window, _| window.remove_window());
+    assert!(settings.read_with(&app, |settings, _| settings.is_search_saving()));
+
+    let reopened = open_search(&mut app);
+    let cx = VisualTestContext::from_window(*reopened, &app).into_mut();
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("search-saving").is_some());
+    assert!(cx.debug_bounds("search-save").is_none());
+    assert!(cx.debug_bounds("search-reload").is_none());
+
+    settings.read_with(&app, |settings, _| settings.begin_quit());
+    let drained = Rc::new(Cell::new(false));
+    let finished = drained.clone();
+    let model = settings.clone();
+    app.update(|cx| {
+        cx.spawn(async move |cx| {
+            UiSettings::drain_saves(&model, cx).await;
+            finished.set(true);
+        })
+        .detach();
+    });
+    app.run_until_parked();
+    assert!(!drained.get());
+    assert!(!path.exists());
+    drop(gate);
+    app.run_until_parked();
+
+    assert!(drained.get());
+    assert!(!settings.read_with(&app, |settings, _| settings.is_search_saving()));
+    let saved = SearchStrings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(saved.lists[0].name, "Saved after close");
+    assert!(cx.debug_bounds("search-saving").is_none());
+    assert!(cx.debug_bounds("search-reload").is_some());
+    reopened
+        .read_with(cx, |view, cx| {
+            let input = view.search_input("search-list-name").unwrap();
+            assert_eq!(input.read(cx).text(), "Saved after close");
+        })
+        .unwrap();
+    std::fs::remove_file(settings_path).unwrap();
 }

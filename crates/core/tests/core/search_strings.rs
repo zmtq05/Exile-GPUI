@@ -1,7 +1,8 @@
 use std::path::Path;
 
 use exile_core::search_strings::{
-    Cursor, DEFAULT_SEARCH_STRINGS_TOML, Entry, EntryBody, NumberRange, SearchStrings, TooLong,
+    Cursor, DEFAULT_SEARCH_STRINGS_TOML, Entry, EntryBody, Issue, List, NumberRange, SearchStrings,
+    TooLong, new_list_id_error,
 };
 use exile_core::{Diagnostic, DiagnosticKind, Severity};
 
@@ -32,6 +33,14 @@ fn template(start: i32, min: i32, max: i32) -> Entry {
     }
 }
 
+fn list(id: &str, entries: Vec<Entry>) -> List {
+    List {
+        id: id.into(),
+        name: "목록".into(),
+        entries,
+    }
+}
+
 #[test]
 fn default_file_parses_to_one_empty_vendor_list() {
     let parsed = parse(DEFAULT_SEARCH_STRINGS_TOML).unwrap();
@@ -39,6 +48,188 @@ fn default_file_parses_to_one_empty_vendor_list() {
     assert_eq!(parsed.lists[0].id, "vendor");
     assert_eq!(parsed.lists[0].name, "상인");
     assert!(parsed.lists[0].entries.is_empty());
+}
+
+#[test]
+fn default_file_roundtrips_byte_for_byte() {
+    let parsed = parse(DEFAULT_SEARCH_STRINGS_TOML).unwrap();
+    assert!(parsed.issues().is_empty());
+    assert_eq!(parsed.to_toml(), DEFAULT_SEARCH_STRINGS_TOML);
+}
+
+#[test]
+fn empty_lists_serialize_to_header_only() {
+    let draft = SearchStrings { lists: vec![] };
+    let text = draft.to_toml();
+    let (header, _) = DEFAULT_SEARCH_STRINGS_TOML.split_once("[[list]]").unwrap();
+    assert_eq!(text, header);
+    assert!(draft.issues().is_empty());
+    assert_eq!(parse(&text).unwrap(), draft);
+}
+
+#[test]
+fn toml_roundtrips_escaped_strings_and_multiple_lists() {
+    let special = "\" ' \\ ''' 한글 {n}";
+    let draft = SearchStrings {
+        lists: vec![
+            List {
+                id: "항해'".into(),
+                name: format!("{special}\r\n다음 줄"),
+                entries: vec![
+                    Entry {
+                        name: special.into(),
+                        body: EntryBody::Strings(vec![special.into(), "\n한글\t끝".into()]),
+                    },
+                    strings(&[""]),
+                ],
+            },
+            List {
+                id: "universal".into(),
+                name: String::new(),
+                entries: vec![Entry {
+                    name: String::new(),
+                    body: EntryBody::Template {
+                        template: special.into(),
+                        n: NumberRange {
+                            min: -50,
+                            start: -10,
+                            max: 5,
+                        },
+                    },
+                }],
+            },
+        ],
+    };
+    let text = draft.to_toml();
+    assert!(text.contains("한글"));
+    assert!(text.contains("strings = [\"\"]"));
+    assert!(text.contains("n = { start = -10, min = -50, max = 5 }"));
+    assert!(text.ends_with('\n'));
+    assert!(draft.issues().is_empty());
+    assert_eq!(parse(&text).unwrap(), draft);
+}
+
+#[test]
+fn list_id_issues_match_parser_errors() {
+    for id in ["PASSIVE_TREE", "UNIVERSAL", "a/b", "CON", "끝점.", "vEnDoR"] {
+        let draft = SearchStrings {
+            lists: vec![list("Vendor", vec![]), list(id, vec![])],
+        };
+        let error = parse(&draft.to_toml()).unwrap_err();
+        assert_eq!(
+            draft.issues(),
+            [Issue {
+                list: 1,
+                entry: None,
+                message: error.message,
+                warning: false,
+            }],
+            "{id}"
+        );
+    }
+}
+
+#[test]
+fn entry_issues_match_parser_errors() {
+    let invalid_templates = ["\0{n}", "", "숫자 없음", "{n}{n}"].map(|text| Entry {
+        name: "숫자".into(),
+        body: EntryBody::Template {
+            template: text.into(),
+            n: NumberRange {
+                start: 0,
+                min: 0,
+                max: 1,
+            },
+        },
+    });
+    let invalid_entries = [
+        strings(&[]),
+        strings(&["", "값"]),
+        strings(&["", ""]),
+        strings(&["앞", "뒤\0"]),
+        template(-1, 0, 2),
+        template(3, 0, 2),
+        template(1, 2, 0),
+    ];
+    for invalid in invalid_entries.into_iter().chain(invalid_templates) {
+        let draft = SearchStrings {
+            lists: vec![list("vendor", vec![strings(&["값"]), invalid])],
+        };
+        let error = parse(&draft.to_toml()).unwrap_err();
+        assert_eq!(
+            draft.issues(),
+            [Issue {
+                list: 0,
+                entry: Some(1),
+                message: error.message,
+                warning: false,
+            }],
+            "{draft:?}"
+        );
+    }
+}
+
+#[test]
+fn long_strings_and_template_bounds_only_warn() {
+    let entries = [
+        strings(&[&"한".repeat(250)]),
+        strings(&["값", &"한".repeat(251)]),
+    ];
+    let templates = [(246, -1000, 9), (247, -1, 1000)].map(|(prefix, min, max)| Entry {
+        name: "숫자".into(),
+        body: EntryBody::Template {
+            template: format!("{}{{n}}", "한".repeat(prefix)),
+            n: NumberRange { start: 0, min, max },
+        },
+    });
+    let draft = SearchStrings {
+        lists: vec![list(
+            "vendor",
+            entries.into_iter().chain(templates).collect(),
+        )],
+    };
+    assert_eq!(
+        draft.issues(),
+        [1, 2, 3].map(|index| Issue {
+            list: 0,
+            entry: Some(index),
+            message: "검색 문자열이 250자를 넘습니다: 251자".into(),
+            warning: true,
+        })
+    );
+    assert_eq!(parse(&draft.to_toml()).unwrap(), draft);
+}
+
+#[test]
+fn new_list_id_validation_matches_parser() {
+    let current = parse(DEFAULT_SEARCH_STRINGS_TOML).unwrap();
+    for id in ["항해", "universal"] {
+        assert_eq!(new_list_id_error(id, &current), None);
+    }
+    for id in ["Passive_Tree", "UNIVERSAL", "a/b", "CON", "끝점.", "VENDOR"] {
+        let mut draft = current.clone();
+        draft.lists.push(list(id, vec![]));
+        let error = parse(&draft.to_toml()).unwrap_err();
+        assert_eq!(
+            new_list_id_error(id, &current),
+            Some(error.message.as_str())
+        );
+    }
+}
+
+#[test]
+fn new_list_id_limit_preserves_legacy_ids() {
+    let current = parse(DEFAULT_SEARCH_STRINGS_TOML).unwrap();
+    let limit = exile_core::search_strings::MAX_NEW_LIST_ID_CHARS;
+    assert_eq!(new_list_id_error(&"한".repeat(limit), &current), None);
+    let long = "한".repeat(limit + 1);
+    assert_eq!(
+        new_list_id_error(&long, &current),
+        Some("목록 id는 64자 이하로 써야 합니다")
+    );
+    let mut legacy = current;
+    legacy.lists.push(list(&long, vec![]));
+    assert_eq!(parse(&legacy.to_toml()).unwrap(), legacy);
 }
 
 #[test]

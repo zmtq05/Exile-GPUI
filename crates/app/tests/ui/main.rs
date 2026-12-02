@@ -11,6 +11,7 @@ mod item_menu;
 mod map_info;
 mod map_tracker;
 mod notices;
+mod search_editor;
 mod search_menu;
 mod settings_window;
 mod text_input;

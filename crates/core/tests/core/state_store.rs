@@ -4,6 +4,7 @@ use exile_core::{
     guide::{Bandit, Conditions},
     ids::{AreaId, GemId, StepId},
     progress::StepPos,
+    state::store::{ConditionalSave, save_atomic_if_matches},
     state::{
         AppState, GemChoice, GuideCopies, GuideCopy, PobRaw, RectJson, SlotProgress, SlotState,
         StoreError, load_or_default, save_atomic, save_atomic_bytes, slot_path, to_json_bytes,
@@ -114,6 +115,67 @@ fn atomic_save_removes_temporary_after_rename_failure() {
         .map(|entry| entry.unwrap().path())
         .collect::<Vec<_>>();
     assert_eq!(entries, vec![path]);
+}
+
+#[test]
+fn conditional_save_creates_an_absent_file() {
+    let dir = TestDir::new();
+    let path = dir.file();
+    assert_eq!(
+        save_atomic_if_matches(&path, None, b"draft").unwrap(),
+        ConditionalSave::Saved
+    );
+    assert_eq!(fs::read(path).unwrap(), b"draft");
+}
+
+#[test]
+fn conditional_create_preserves_an_external_file() {
+    let dir = TestDir::new();
+    let path = dir.file();
+    save_atomic_bytes(&path, b"external").unwrap();
+    assert_eq!(
+        save_atomic_if_matches(&path, None, b"draft").unwrap(),
+        ConditionalSave::Stale
+    );
+    assert_eq!(fs::read(path).unwrap(), b"external");
+}
+
+#[test]
+fn conditional_save_replaces_matching_bytes() {
+    let dir = TestDir::new();
+    let path = dir.file();
+    save_atomic_bytes(&path, b"loaded").unwrap();
+    assert_eq!(
+        save_atomic_if_matches(&path, Some(b"loaded"), b"draft").unwrap(),
+        ConditionalSave::Saved
+    );
+    assert_eq!(fs::read(&path).unwrap(), b"draft");
+    assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
+}
+
+#[test]
+fn conditional_save_preserves_an_external_edit() {
+    let dir = TestDir::new();
+    let path = dir.file();
+    save_atomic_bytes(&path, b"external").unwrap();
+    assert_eq!(
+        save_atomic_if_matches(&path, Some(b"loaded"), b"draft").unwrap(),
+        ConditionalSave::Stale
+    );
+    assert_eq!(fs::read(path).unwrap(), b"external");
+}
+
+#[test]
+fn conditional_save_does_not_recreate_a_deleted_file() {
+    let dir = TestDir::new();
+    let path = dir.file();
+    save_atomic_bytes(&path, b"loaded").unwrap();
+    fs::remove_file(&path).unwrap();
+    assert_eq!(
+        save_atomic_if_matches(&path, Some(b"loaded"), b"draft").unwrap(),
+        ConditionalSave::Stale
+    );
+    assert!(!path.exists());
 }
 
 #[test]

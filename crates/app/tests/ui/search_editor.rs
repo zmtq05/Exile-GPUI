@@ -1,0 +1,570 @@
+use std::{fs, path::PathBuf, sync::Arc};
+
+use exile_app::ui::{
+    SessionModel,
+    settings_window::{SettingsSection, SettingsWindow, UiSettings},
+    text_input::TextInput,
+    theme::Theme,
+};
+use exile_core::{
+    datapack::DataPack,
+    game::Game,
+    guide::{guide_files_in, read_guide_files},
+    search_strings::{DEFAULT_SEARCH_STRINGS_TOML, EntryBody, SearchStrings},
+    settings::{DEFAULT_SETTINGS_TOML, Settings},
+};
+use gpui::{
+    AppContext as _, Entity, EntityInputHandler as _, FocusHandle, Focusable as _, Modifiers,
+    MouseButton, MouseDownEvent, PlatformInput, TestAppContext, VisualTestContext,
+};
+use tempfile::TempDir;
+
+const SOURCE: &str = r#"# 사용자 주석
+[[list]]
+id = "vendor"
+name = "상인"
+
+[[list.entry]]
+name = "품질"
+strings = ["quality", "level"]
+
+[[list.entry]]
+name = "등급"
+template = "tier:{n}"
+n = { start = 2, min = 1, max = 10 }
+
+[[list]]
+id = "backup"
+name = "예비"
+"#;
+
+struct Editor {
+    view: Entity<SettingsWindow>,
+    cx: &'static mut VisualTestContext,
+    root_focus: FocusHandle,
+    path: PathBuf,
+    _dir: TempDir,
+}
+
+impl Editor {
+    fn open(source: Option<&str>) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("search_strings.toml");
+        if let Some(source) = source {
+            fs::write(&path, source).unwrap();
+        }
+        let settings_path = dir.path().join("settings.toml");
+        fs::write(&settings_path, DEFAULT_SETTINGS_TOML).unwrap();
+
+        let mut app = TestAppContext::single();
+        app.update(|cx| {
+            cx.set_global(Theme {
+                font_family: "Malgun Gothic".into(),
+                font_size: 14,
+            });
+        });
+        let settings = app
+            .new(|_| UiSettings::new(Settings::default(), settings_path, path.clone(), |_| Ok(())));
+        let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
+        let pack = Arc::new(DataPack::load(&fixtures.join("datapack-mini"), Game::Poe1).unwrap());
+        let guide = read_guide_files(&guide_files_in(&fixtures.join("guide/valid"))).unwrap();
+        let bank = exile_app::slots::SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
+        let session = app.new(|_| SessionModel {
+            session: exile_app::session::Session::new(pack, guide, bank, &Settings::default())
+                .unwrap(),
+            debug: Default::default(),
+            force_redraw: false,
+        });
+        let handle = app.add_window(move |window, cx| {
+            SettingsWindow::new(
+                settings,
+                session,
+                Vec::new(),
+                SettingsSection::SearchStrings,
+                window,
+                cx,
+            )
+        });
+        let view = handle.root(&mut app).unwrap();
+        let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+        cx.run_until_parked();
+        let root_focus = cx.update(|window, cx| window.focused(cx).unwrap());
+        Self {
+            view,
+            cx,
+            root_focus,
+            path,
+            _dir: dir,
+        }
+    }
+
+    fn click(&mut self, selector: &'static str) {
+        let bounds = self
+            .cx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} is not rendered"));
+        self.cx
+            .simulate_click(bounds.center(), Modifiers::default());
+        self.cx.run_until_parked();
+    }
+
+    fn shows(&mut self, selector: &'static str) -> bool {
+        self.cx.debug_bounds(selector).is_some()
+    }
+
+    fn input(&mut self, id: &str) -> Entity<TextInput> {
+        self.view
+            .read_with(self.cx, |view, _| view.search_input(id).unwrap().clone())
+    }
+
+    fn text(&mut self, id: &str) -> String {
+        self.input(id)
+            .read_with(self.cx, |input, _| input.text().to_owned())
+    }
+
+    fn replace(&mut self, id: &'static str, value: &str) {
+        self.click(id);
+        self.cx.simulate_keystrokes("ctrl-a backspace");
+        self.cx.simulate_input(value);
+        self.cx.run_until_parked();
+    }
+
+    fn parsed_disk(&self) -> SearchStrings {
+        SearchStrings::parse(&self.path, &fs::read_to_string(&self.path).unwrap()).unwrap()
+    }
+
+    fn root_is_focused(&mut self) -> bool {
+        self.cx
+            .update(|window, _| self.root_focus.is_focused(window))
+    }
+}
+
+#[test]
+fn round_trip_clears_dirty_and_format_warning() {
+    let mut editor = Editor::open(Some(SOURCE));
+    assert!(editor.shows("search-drops-comments"));
+    assert!(!editor.shows("search-dirty"));
+    let mut expected = editor.parsed_disk();
+    let EntryBody::Strings(values) = &mut expected.lists[0].entries[0].body else {
+        panic!("문자열 항목")
+    };
+    values[0] = "새 검색".into();
+
+    editor.replace("search-value", "새 검색");
+    assert!(editor.shows("search-dirty"));
+    editor.click("search-save");
+
+    assert_eq!(editor.parsed_disk(), expected);
+    assert!(editor.shows("search-saved"));
+    assert!(!editor.shows("search-dirty"));
+    assert!(!editor.shows("search-drops-comments"));
+}
+
+#[test]
+fn broken_file_displays_diagnostic_and_can_reload() {
+    let broken = "[[list]]\nid = [";
+    let mut editor = Editor::open(Some(broken));
+    let diagnostic = SearchStrings::parse(&editor.path, broken).unwrap_err();
+    assert!(editor.shows("search-broken"));
+    editor.view.read_with(editor.cx, |view, _| {
+        assert_eq!(
+            view.search_load_error().unwrap(),
+            format!(
+                "search_strings.toml:{}:{} {}",
+                diagnostic.line, diagnostic.column, diagnostic.message,
+            )
+        );
+    });
+    assert!(!editor.shows("search-save"));
+    assert!(!editor.shows("search-add-list"));
+    assert_eq!(fs::read_to_string(&editor.path).unwrap(), broken);
+
+    fs::write(&editor.path, SOURCE).unwrap();
+    editor.click("search-reload");
+    assert!(!editor.shows("search-broken"));
+    assert!(editor.shows("search-save"));
+    assert_eq!(editor.text("search-value"), "quality");
+}
+
+#[test]
+fn external_change_is_preserved_on_save_and_reloaded_on_request() {
+    let mut editor = Editor::open(Some(SOURCE));
+    editor.replace("search-value", "edited");
+    let external = SOURCE.replace("quality", "external");
+    fs::write(&editor.path, &external).unwrap();
+    editor.click("search-save");
+    assert!(editor.shows("search-stale"));
+    assert!(editor.shows("search-dirty"));
+    assert_eq!(fs::read_to_string(&editor.path).unwrap(), external);
+
+    editor.click("search-save");
+    assert!(editor.shows("search-stale"));
+    assert_eq!(fs::read_to_string(&editor.path).unwrap(), external);
+    editor.click("search-reload");
+    assert_eq!(editor.text("search-value"), "external");
+    assert!(!editor.shows("search-stale"));
+    assert!(!editor.shows("search-dirty"));
+}
+
+#[test]
+fn restart_apply_waits_until_search_changes_are_saved_or_reverted() {
+    let mut editor = Editor::open(Some(SOURCE));
+    editor.click("settings-section-클라이언트");
+    editor.replace("settings-log_file", "test-client.log");
+    assert!(editor.shows("settings-apply"));
+    editor.click("settings-section-검색 목록");
+
+    for (value, action) in [("discard", "search-revert"), ("saved", "search-save")] {
+        editor.replace("search-value", value);
+        assert!(editor.shows("settings-apply-search-dirty"));
+        assert!(editor.shows("settings-apply-disabled"));
+        editor.click("settings-apply-disabled");
+        assert_eq!(
+            fs::read_to_string(editor.path.with_file_name("settings.toml")).unwrap(),
+            DEFAULT_SETTINGS_TOML
+        );
+        editor.click(action);
+        assert!(!editor.shows("settings-apply-search-dirty"));
+        assert!(editor.shows("settings-apply"));
+    }
+}
+
+#[test]
+fn composition_blocks_structural_buttons_and_restart_apply() {
+    let mut editor = Editor::open(Some(SOURCE));
+    editor.click("settings-section-단축키");
+    editor.click("settings-copy_wait_ms-plus");
+    assert!(editor.shows("settings-apply"));
+    editor.click("settings-section-검색 목록");
+    editor.replace("search-entry-name", "품질 변경");
+    editor.click("search-value");
+    let input = editor.input("search-value");
+    let position = editor.cx.debug_bounds("search-save").unwrap().center();
+    editor.cx.update(|window, cx| {
+        input.update(cx, |input, cx| {
+            assert!(input.focus_handle(cx).is_focused(window));
+            input.replace_and_mark_text_in_range(Some(0..7), "검", None, window, cx);
+        });
+        // The enabled button is still on screen when the composition starts.
+        let result = window.dispatch_event(
+            PlatformInput::MouseDown(MouseDownEvent {
+                position,
+                button: MouseButton::Left,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            }),
+            cx,
+        );
+        assert!(!result.propagate);
+        assert!(input.read(cx).focus_handle(cx).is_focused(window));
+    });
+    assert!(editor.shows("settings-apply-disabled"));
+    assert!(!editor.shows("settings-apply"));
+    for selector in [
+        "search-list-1",
+        "search-entry-1",
+        "search-string-1",
+        "search-add-list",
+        "search-add-entry-template",
+        "search-save",
+        "settings-apply-disabled",
+    ] {
+        editor.click(selector);
+        assert!(input.read_with(editor.cx, |input, _| input.is_composing()));
+    }
+    assert_eq!(editor.text("search-list-name"), "상인");
+    assert_eq!(editor.text("search-entry-name"), "품질 변경");
+    assert!(!editor.shows("search-new-id"));
+    assert!(!editor.shows("search-entry-2"));
+    assert_eq!(fs::read_to_string(&editor.path).unwrap(), SOURCE);
+    assert_eq!(
+        fs::read_to_string(editor.path.with_file_name("settings.toml")).unwrap(),
+        DEFAULT_SETTINGS_TOML
+    );
+
+    input.update_in(editor.cx, |input, window, cx| {
+        input.replace_and_mark_text_in_range(None, "검색", None, window, cx);
+        input.unmark_text(window, cx);
+    });
+    editor.cx.run_until_parked();
+    assert!(editor.shows("settings-apply-disabled"));
+    editor.click("search-save");
+    assert!(editor.shows("settings-apply"));
+    assert_eq!(
+        editor.parsed_disk().lists[0].entries[0].body,
+        EntryBody::Strings(vec!["검색".into(), "level".into()])
+    );
+    editor.click("search-entry-1");
+    assert!(editor.shows("search-n-start"));
+    editor.click("search-add-list");
+    assert!(editor.shows("search-new-id"));
+}
+
+#[test]
+fn search_composition_blocks_tab_navigation_and_global_revert() {
+    let mut editor = Editor::open(Some(SOURCE));
+    editor.click("settings-section-단축키");
+    editor.click("settings-copy_wait_ms-plus");
+    editor.click("settings-section-검색 목록");
+    editor.click("search-value");
+    let input = editor.input("search-value");
+    let nav = editor
+        .cx
+        .debug_bounds("settings-section-단축키")
+        .unwrap()
+        .center();
+    let revert = editor.cx.debug_bounds("settings-revert").unwrap().center();
+    editor.cx.update(|window, cx| {
+        input.update(cx, |input, cx| {
+            input.replace_and_mark_text_in_range(Some(0..7), "검", None, window, cx);
+        });
+        for position in [nav, revert] {
+            let result = window.dispatch_event(
+                PlatformInput::MouseDown(MouseDownEvent {
+                    position,
+                    button: MouseButton::Left,
+                    modifiers: Modifiers::default(),
+                    click_count: 1,
+                    first_mouse: false,
+                }),
+                cx,
+            );
+            assert!(!result.propagate);
+        }
+        assert!(input.read(cx).focus_handle(cx).is_focused(window));
+    });
+    for selector in ["settings-section-단축키", "settings-revert"] {
+        editor.click(selector);
+        assert!(input.read_with(editor.cx, |input, _| input.is_composing()));
+        assert!(editor.shows("search-editor"));
+        assert!(editor.shows("settings-apply-band"));
+    }
+    input.update_in(editor.cx, |input, window, cx| input.unmark_text(window, cx));
+    editor.click("settings-section-단축키");
+    assert!(editor.shows("settings-copy_wait_ms-value:110"));
+    editor.click("settings-revert");
+    assert!(!editor.shows("settings-apply-band"));
+}
+
+#[test]
+fn composition_defers_mouse_focus_through_root() {
+    let mut editor = Editor::open(Some(SOURCE));
+    editor.click("search-value");
+    let source = editor.input("search-value");
+    let target = editor.input("search-entry-name");
+    source.update_in(editor.cx, |input, window, cx| {
+        assert!(input.focus_handle(cx).is_focused(window));
+        input.replace_and_mark_text_in_range(Some(0..7), "검색", None, window, cx);
+    });
+    let position = editor
+        .cx
+        .debug_bounds("search-entry-name")
+        .unwrap()
+        .center();
+    editor.cx.update(|window, cx| {
+        assert!(!window.is_window_active());
+        let result = window.dispatch_event(
+            PlatformInput::MouseDown(MouseDownEvent {
+                position,
+                button: MouseButton::Left,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            }),
+            cx,
+        );
+        assert!(!result.propagate);
+        assert!(editor.root_focus.is_focused(window));
+        assert!(!target.read(cx).focus_handle(cx).is_focused(window));
+        assert!(source.read(cx).is_composing());
+    });
+    editor.cx.simulate_input("9");
+    editor.cx.update(|window, cx| {
+        window.simulate_next_frame(cx);
+        assert!(editor.root_focus.is_focused(window));
+        assert!(!target.read(cx).focus_handle(cx).is_focused(window));
+        assert!(!source.read(cx).is_composing());
+    });
+    editor
+        .cx
+        .simulate_mouse_up(position, MouseButton::Left, Modifiers::default());
+    assert_eq!(editor.text("search-entry-name"), "품질");
+    assert_eq!(editor.text("search-value"), "검색");
+    assert!(editor.shows("search-dirty"));
+}
+
+#[test]
+fn hiding_focused_number_or_add_form_moves_focus_to_root() {
+    let mut editor = Editor::open(Some(SOURCE));
+    editor.click("search-entry-1");
+    editor.click("search-n-start");
+    let start = editor.input("search-n-start");
+    editor
+        .cx
+        .update(|window, cx| assert!(start.read(cx).focus_handle(cx).is_focused(window)));
+
+    editor.click("search-entry-0");
+    assert!(!editor.shows("search-n-start"));
+    assert!(editor.root_is_focused());
+    assert!(
+        editor
+            .view
+            .read_with(editor.cx, |view, _| view.rendered_text_input().is_none())
+    );
+    editor.click("search-add-list");
+    editor.click("search-new-id");
+    editor.click("search-add-list-cancel");
+    assert!(!editor.shows("search-new-id"));
+    assert!(editor.root_is_focused());
+}
+
+#[test]
+fn raw_number_error_blocks_save_and_revert_restores_numbers() {
+    let mut editor = Editor::open(Some(SOURCE));
+    editor.click("search-entry-1");
+    editor.replace("search-n-start", "9999999999999");
+    editor.replace("search-entry-name", "새 이름");
+    editor.click("search-entry-0");
+    editor.click("search-list-1");
+    editor.click("search-add-entry-template");
+    assert_eq!(editor.text("search-n-start"), "9999999999999");
+    assert_eq!(editor.text("search-entry-name"), "새 이름");
+    assert!(!editor.shows("search-entry-2"));
+    assert!(editor.shows("search-n-start-error"));
+    editor.click("search-save");
+    assert_eq!(fs::read_to_string(&editor.path).unwrap(), SOURCE);
+
+    editor.click("search-revert");
+    assert_eq!(editor.text("search-n-start"), "2");
+    assert!(!editor.shows("search-n-start-error"));
+    assert!(!editor.shows("search-dirty"));
+
+    editor.replace("search-n-start", "3");
+    editor.replace("search-value", "tier");
+    assert!(editor.shows("search-template-error"));
+    editor.click("search-save");
+    assert_eq!(fs::read_to_string(&editor.path).unwrap(), SOURCE);
+    editor.replace("search-value", "min:{n}");
+    editor.click("search-save");
+    let EntryBody::Template { template, n } = &editor.parsed_disk().lists[0].entries[1].body else {
+        panic!("숫자 항목")
+    };
+    assert_eq!(template, "min:{n}");
+    assert_eq!(n.start, 3);
+}
+
+#[test]
+fn control_characters_render_read_only_and_survive_other_edits() {
+    let source = SOURCE
+        .replace(
+            r#"strings = ["quality", "level"]"#,
+            r#"strings = ["a\nb", "ok"]"#,
+        )
+        .replace("상인", r"상\t인")
+        .replace("품질", r"품\r질")
+        .replace("tier:{n}", r"tier:\t{n}");
+    let mut editor = Editor::open(Some(&source));
+    editor.click("search-string-0");
+    for (preview, input) in [
+        ("search-list-name-read-only", "search-list-name"),
+        ("search-entry-name-read-only", "search-entry-name"),
+        ("search-value-read-only", "search-value"),
+    ] {
+        assert!(editor.shows(preview));
+        assert!(!editor.shows(input));
+    }
+    editor.click("search-entry-1");
+    assert!(editor.shows("search-value-read-only"));
+    assert!(!editor.shows("search-value"));
+    editor.click("search-entry-0");
+    editor.click("search-string-1");
+    editor.replace("search-value", "ok2");
+    editor.click("search-string-0");
+    assert!(editor.root_is_focused());
+    assert!(!editor.shows("search-value"));
+    editor.click("search-save");
+
+    let mut expected = SearchStrings::parse(&editor.path, &source).unwrap();
+    expected.lists[0].entries[0].body = EntryBody::Strings(vec!["a\nb".into(), "ok2".into()]);
+    assert_eq!(editor.parsed_disk(), expected);
+}
+
+#[test]
+fn row_operations_preserve_selection_and_require_list_delete_confirmation() {
+    let mut editor = Editor::open(Some(SOURCE));
+    editor.click("search-list-0-down");
+    assert_eq!(editor.text("search-list-name"), "상인");
+    editor.click("search-entry-0-down");
+    assert_eq!(editor.text("search-entry-name"), "품질");
+    editor.click("search-string-0-down");
+    assert_eq!(editor.text("search-value"), "quality");
+    editor.click("search-string-0-delete");
+    assert_eq!(editor.text("search-value"), "quality");
+    editor.click("search-string-0-delete");
+    assert!(editor.shows("search-value"));
+    editor.click("search-add-string");
+    editor.replace("search-value", "new");
+    editor.click("search-save");
+
+    let parsed = editor.parsed_disk();
+    assert_eq!(parsed.lists[0].id, "backup");
+    assert_eq!(parsed.lists[1].id, "vendor");
+    assert!(matches!(
+        parsed.lists[1].entries[0].body,
+        EntryBody::Template { .. }
+    ));
+    assert_eq!(
+        parsed.lists[1].entries[1].body,
+        EntryBody::Strings(vec!["quality".into(), "new".into()])
+    );
+
+    editor.click("search-delete-list");
+    assert!(editor.shows("search-confirm-list-delete"));
+    editor.click("search-list-0");
+    assert!(!editor.shows("search-confirm-list-delete"));
+    editor.click("search-delete-list");
+    editor.click("search-confirm-list-delete");
+    assert_eq!(editor.text("search-list-name"), "상인");
+    editor.click("search-delete-list");
+    editor.click("search-list-name");
+    editor.click("search-confirm-list-delete");
+    assert!(!editor.shows("search-list-name"));
+    assert!(editor.root_is_focused());
+    editor.click("search-save");
+    assert!(editor.parsed_disk().lists.is_empty());
+}
+
+#[test]
+fn absent_file_is_clean_until_edited_and_add_list_validates_ids() {
+    let mut editor = Editor::open(None);
+    assert_eq!(editor.text("search-list-name"), "상인");
+    assert!(!editor.shows("search-dirty"));
+    assert!(!editor.shows("search-drops-comments"));
+    editor.click("search-save");
+    assert!(!editor.path.exists());
+
+    editor.click("search-add-list");
+    editor.replace("search-new-id", "Vendor");
+    assert!(editor.shows("search-new-id-error"));
+    editor.click("search-add-list-submit");
+    assert!(editor.shows("search-new-id"));
+    editor.replace("search-new-id", "custom");
+    editor.replace("search-new-name", "검색 목록");
+    editor.click("search-add-list-submit");
+    assert!(!editor.shows("search-new-id"));
+    assert_eq!(editor.text("search-list-name"), "검색 목록");
+    editor.click("search-add-entry-string");
+    assert_eq!(editor.text("search-value"), "");
+    editor.click("search-save");
+
+    let parsed = editor.parsed_disk();
+    let default = SearchStrings::parse(&editor.path, DEFAULT_SEARCH_STRINGS_TOML).unwrap();
+    assert_eq!(parsed.lists[0], default.lists[0]);
+    assert_eq!(parsed.lists[1].id, "custom");
+    assert_eq!(parsed.lists[1].name, "검색 목록");
+    assert_eq!(
+        parsed.lists[1].entries[0].body,
+        EntryBody::Strings(vec![String::new()])
+    );
+}

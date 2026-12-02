@@ -199,9 +199,9 @@ fn prepare_template_at(
         CaptureMethod::DxgiDuplication => "dxgi_duplication",
         CaptureMethod::GraphicsCapture => "graphics_capture",
     };
+    let id = calibration_png_id(&entry.id);
     let prefix = format!(
-        "{}-{width}x{height}-{percent}-{range}-{method}-{:08x}",
-        entry.id,
+        "{id}-{width}x{height}-{percent}-{range}-{method}-{:08x}",
         scale.to_bits()
     );
     let mut temp = tempfile::NamedTempFile::new_in(&directory)
@@ -279,6 +279,17 @@ fn reserves_png_name(state: &Calibration, name: &str) -> bool {
     state.entries.values().flatten().any(|stored| {
         stored.png == name || (cfg!(windows) && stored.png.eq_ignore_ascii_case(name))
     })
+}
+
+fn calibration_png_id(id: &str) -> std::borrow::Cow<'_, str> {
+    if id.len() <= 64 {
+        return id.into();
+    }
+    let hash = id.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    });
+    let prefix = &id[..id.floor_char_boundary(32)];
+    format!("{prefix}-{hash:016x}").into()
 }
 
 fn remove_unreferenced_png(state_dir: &Path, state: &Calibration, name: &str) {

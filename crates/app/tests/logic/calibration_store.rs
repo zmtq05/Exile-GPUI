@@ -81,6 +81,34 @@ fn save_then_load_round_trip() {
 }
 
 #[test]
+fn png_names_keep_short_ids_and_bound_distinct_legacy_ids() {
+    let dir = TempDir::new();
+    let prefix = "한".repeat(299);
+    let first = format!("{prefix}a");
+    let second = format!("{prefix}b");
+    for id in ["vendor", &first, &second] {
+        save_template(dir.path(), entry(id), &image()).unwrap();
+    }
+    let state = dir.state();
+    let normal = &state.entries["vendor"][0].png;
+    assert!(normal.starts_with("vendor-1920x1080-150-sdr-graphics_capture-3fc00000-"));
+    let first = &state.entries[&first][0].png;
+    let second = &state.entries[&second][0].png;
+    let prefix = "한".repeat(10);
+    let [first_hash, second_hash] = [first, second].map(|name| {
+        assert!(name.len() < 128);
+        let (found_prefix, rest) = name.split_once('-').unwrap();
+        assert_eq!(found_prefix, prefix);
+        let (hash, _) = rest.split_once('-').unwrap();
+        assert_eq!(hash.len(), 16);
+        assert!(hash.bytes().all(|byte| byte.is_ascii_hexdigit()));
+        hash
+    });
+    assert_ne!(first_hash, second_hash);
+    assert_eq!(dir.pngs().len(), 3);
+}
+
+#[test]
 fn round_trip_context_reuses_its_own_png() {
     let dir = TempDir::new();
     let base = entry("vendor");

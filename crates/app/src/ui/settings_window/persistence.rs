@@ -1,9 +1,18 @@
-use std::{cell::Cell, io, path::PathBuf, sync::Arc};
+use std::{
+    cell::Cell,
+    io,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
-use exile_core::settings::{Settings, Ui, save_settings, save_ui};
+use exile_core::{
+    search_strings::SearchStrings,
+    settings::{Settings, Ui, save_settings, save_ui},
+    state::store::{ConditionalSave, save_atomic_if_matches},
+};
 use gpui::{AsyncApp, Context, Entity, EventEmitter, WeakEntity};
 
-use super::{ApplyResult, SaveState, SettingsSection, UiSettings};
+use super::{ApplyResult, SaveState, SearchSaveResult, SettingsSection, UiSettings};
 use crate::ui::theme::Theme;
 
 impl SaveState {
@@ -30,11 +39,13 @@ impl SaveState {
 }
 
 impl EventEmitter<ApplyResult> for UiSettings {}
+impl EventEmitter<SearchSaveResult> for UiSettings {}
 
 impl UiSettings {
     pub fn new(
         base: Settings,
         path: PathBuf,
+        search_strings_file: PathBuf,
         restart: fn(SettingsSection) -> io::Result<()>,
     ) -> Self {
         Self {
@@ -45,8 +56,10 @@ impl UiSettings {
             applying: false,
             apply_error: None,
             apply_task: None,
+            search_saving: None,
             quitting: Cell::default(),
             path,
+            search_strings_file,
             file_write: Arc::default(),
             queue: SaveState::default(),
             saving: None,
@@ -55,6 +68,10 @@ impl UiSettings {
 
     pub fn ui(&self) -> &Ui {
         &self.ui
+    }
+
+    pub fn search_strings_file(&self) -> &Path {
+        &self.search_strings_file
     }
 
     pub fn save_error(&self) -> Option<&str> {
@@ -84,11 +101,55 @@ impl UiSettings {
 
     pub(crate) async fn drain_saves(model: &Entity<Self>, cx: &mut AsyncApp) {
         let saves = model.update(cx, |model, _| {
-            [model.saving.take(), model.apply_task.take()]
+            [
+                model.saving.take(),
+                model.apply_task.take(),
+                model.search_saving.take(),
+            ]
         });
         for save in saves.into_iter().flatten() {
             save.await;
         }
+    }
+
+    pub fn is_search_saving(&self) -> bool {
+        self.search_saving.is_some()
+    }
+
+    pub(super) fn submit_search_save(
+        &mut self,
+        draft: SearchStrings,
+        expected: Option<Vec<u8>>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.is_search_saving() || self.quitting.get() || self.applying {
+            return false;
+        }
+        let path = self.search_strings_file.clone();
+        let lock = self.file_write.clone();
+        let write = cx.background_executor().spawn(async move {
+            let toml = draft.to_toml();
+            if SearchStrings::parse(&path, &toml).ok().as_ref() != Some(&draft) {
+                return SearchSaveResult::Error("저장할 검색 목록을 다시 읽을 수 없습니다".into());
+            }
+            let bytes = toml.into_bytes();
+            let _write = lock.lock().await;
+            match save_atomic_if_matches(&path, expected.as_deref(), &bytes) {
+                Ok(ConditionalSave::Saved) => SearchSaveResult::Saved(bytes),
+                Ok(ConditionalSave::Stale) => SearchSaveResult::Stale,
+                Err(error) => SearchSaveResult::Error(format!("검색 목록 저장 실패: {error}")),
+            }
+        });
+        self.search_saving = Some(cx.spawn(async move |model, cx| {
+            let outcome = write.await;
+            let _ = model.update(cx, |model, cx| {
+                model.search_saving = None;
+                cx.emit(outcome);
+                cx.notify();
+            });
+        }));
+        cx.notify();
+        true
     }
 
     pub(super) fn submit_apply(

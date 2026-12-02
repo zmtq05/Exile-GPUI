@@ -12,6 +12,15 @@ pub(in crate::ui::settings_window) struct PendingInputFocus {
 }
 
 impl SettingsWindow {
+    pub(in crate::ui::settings_window) fn any_composing(&self, cx: &App) -> bool {
+        self.input.read(cx).is_composing()
+            || self
+                .edits
+                .fields()
+                .any(|field| field.entity.read(cx).is_composing())
+            || self.search.composing(cx)
+    }
+
     pub(in crate::ui::settings_window) fn defer_input_focus(
         &mut self,
         target: &FocusHandle,
@@ -56,12 +65,14 @@ impl SettingsWindow {
     fn focused_input(&self, window: &Window, cx: &App) -> Option<&Entity<TextInput>> {
         std::iter::once(&self.input)
             .chain(self.edits.fields().map(|field| &field.entity))
+            .chain(self.search.inputs())
             .find(|input| input.read(cx).focus_handle(cx).is_focused(window))
     }
 
     pub(in crate::ui::settings_window) fn cancel_text_selections(&self, cx: &mut Context<Self>) {
-        for input in
-            std::iter::once(&self.input).chain(self.edits.fields().map(|field| &field.entity))
+        for input in std::iter::once(&self.input)
+            .chain(self.edits.fields().map(|field| &field.entity))
+            .chain(self.search.inputs())
         {
             input.update(cx, |input, _| input.cancel_mouse_selection());
         }

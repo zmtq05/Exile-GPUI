@@ -17,11 +17,12 @@ impl SettingsWindow {
                 .recording
                 .as_ref()
                 .is_some_and(|recording| recording.unsupported)
-            && !self.input.read(cx).is_composing()
-            && !self
-                .edits
-                .fields()
-                .any(|field| field.entity.read(cx).is_composing())
+            && !self.any_composing(cx)
+            && !self.search_blocks_apply(cx)
+    }
+
+    fn search_blocks_apply(&self, cx: &App) -> bool {
+        self.search.has_unsaved_changes() || self.settings.read(cx).is_search_saving()
     }
 
     fn apply_edits(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -42,6 +43,7 @@ impl SettingsWindow {
         let theme = cx.global::<Theme>();
         let enabled = self.can_apply(cx);
         let saving = self.edits.is_saving();
+        let can_revert = !saving && !self.any_composing(cx);
         let count: SharedString = format!("변경 {}개", self.edits.changed).into();
         let control = theme::settings_button(
             if saving {
@@ -94,6 +96,15 @@ impl SettingsWindow {
                     issue(message.into(), false).debug_selector(|| "settings-apply-error".into()),
                 )
             })
+            .when(self.search_blocks_apply(cx), |band| {
+                band.child(
+                    issue(
+                        "검색 목록 변경 사항을 먼저 저장하거나 되돌려 주세요".into(),
+                        false,
+                    )
+                    .debug_selector(|| "settings-apply-search-dirty".into()),
+                )
+            })
             .child(
                 div()
                     .flex()
@@ -109,16 +120,24 @@ impl SettingsWindow {
                     .child(
                         theme::settings_button(
                             "되돌리기",
-                            button_kind(!saving, false),
+                            button_kind(can_revert, false),
                             theme,
                             scale,
                         )
                         .id("settings-revert")
                         .debug_selector(|| "settings-revert".into())
-                        .when(!saving, |button| {
+                        .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
+                            if this.edits.is_saving() || this.any_composing(cx) {
+                                window.prevent_default();
+                                cx.stop_propagation();
+                            }
+                        }))
+                        .when(can_revert, |button| {
                             button.on_click(cx.listener(|this, _, _, cx| {
-                                this.edits.revert(cx);
-                                cx.notify();
+                                if !this.edits.is_saving() && !this.any_composing(cx) {
+                                    this.edits.revert(cx);
+                                    cx.notify();
+                                }
                             }))
                         }),
                     )

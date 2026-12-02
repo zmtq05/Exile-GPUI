@@ -14,9 +14,10 @@ use SettingKey::*;
 mod apply;
 mod focus;
 mod rows;
+mod search;
 mod state;
 
-pub(super) use self::{focus::PendingInputFocus, state::SettingsEdits};
+pub(super) use self::{focus::PendingInputFocus, search::SearchEdits, state::SettingsEdits};
 
 type PathField = (SettingKey, &'static str, Option<&'static str>);
 const GUIDE_PATH: PathField = (GuideDir, "가이드 폴더", Some("자동"));
@@ -158,6 +159,10 @@ pub(super) fn measure_labels(
         SettingsSection::Guide => width("자동 숨김")
             .max(width(LOOKAHEAD.label))
             .max(width(GUIDE_PATH.1)),
+        SettingsSection::SearchStrings => ["목록 id", "이름", "값", "시작", "최소", "최대"]
+            .into_iter()
+            .map(width)
+            .fold(gpui::px(0.), gpui::Pixels::max),
     };
     gpui::px(f32::from(widest).ceil()) + theme.px(9., scale)
 }

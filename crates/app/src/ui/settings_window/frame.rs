@@ -78,6 +78,7 @@ impl Render for SettingsWindow {
             SettingsSection::Hotkeys => self.hotkey_section(scale, cx),
             SettingsSection::ScreenChecks => self.screen_section(scale, cx),
             SettingsSection::Guide => self.guide_section(scale, cx),
+            SettingsSection::SearchStrings => self.search_section(scale, cx),
         };
         let mut nav = div()
             .id("settings-nav")
@@ -95,14 +96,23 @@ impl Render for SettingsWindow {
                 theme::settings_hover(row)
                     .debug_selector(move || format!("settings-section-{}", section.label()))
                     .id(section.label())
+                    .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
+                        if this.any_composing(cx) {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                        }
+                    }))
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        if this.section.get() == section {
+                        if this.section.get() == section || this.any_composing(cx) {
                             return;
                         }
                         this.character.update(cx, |view, _| view.reset());
                         this.edits.cancel_recording();
                         this.section.set(section);
                         this.remeasure = true;
+                        if section == SettingsSection::SearchStrings {
+                            this.enter_search(cx);
+                        }
                         if section == SettingsSection::General {
                             this.scroll_to_current_font();
                             let target = this.input.read(cx).focus_handle(cx);

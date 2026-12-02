@@ -355,8 +355,14 @@ pub(super) fn start(
     let settings_wiring = SettingsWiring {
         model: model.clone(),
         slots: slots.clone(),
-        settings: cx
-            .new(|_| UiSettings::new(settings.clone(), dirs.settings_file.clone(), restart::spawn)),
+        settings: cx.new(|_| {
+            UiSettings::new(
+                settings.clone(),
+                dirs.settings_file.clone(),
+                dirs.search_strings_file.clone(),
+                restart::spawn,
+            )
+        }),
         tx: menu_tx.clone(),
     };
     let campaign_model = model.clone();
