@@ -373,6 +373,7 @@ impl PasteState {
             | PasteOutcome::CopyCancelled { .. }
             | PasteOutcome::ChatFailed { .. }
             | PasteOutcome::WriteFailed { .. }
+            | PasteOutcome::PostSendWarning { .. }
             | PasteOutcome::InputBlocked { .. } => None,
         }
     }

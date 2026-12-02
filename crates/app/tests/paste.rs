@@ -56,9 +56,10 @@ struct Fake {
     set_error: Option<&'static str>,
     post_publish_error: bool,
     set_blocked: Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>,
-    send_run: SendRun,
+    send_run: (bool, SendRun),
     restored: Result<bool, String>,
     blocked: Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>,
+    sleep_blocked: Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>,
     cancel_seen: Arc<AtomicBool>,
     game_foreground: Arc<AtomicBool>,
     sequence: u32,
@@ -88,9 +89,10 @@ impl Fake {
             modifiers_blocked: None,
             save_error: None,
             set_error: None,
-            send_run: SendRun::Done,
+            send_run: (true, SendRun::Done),
             restored: Ok(true),
             blocked: None,
+            sleep_blocked: None,
             cancel_seen: Arc::default(),
             post_publish_error: false,
             set_blocked: None,
@@ -179,7 +181,7 @@ impl PasteBackend for Fake {
             Ok(Some(published))
         }
     }
-    fn send(&mut self, steps: &[Step], cancel: &AtomicBool, pid: u32, seq: u32) -> SendRun {
+    fn send(&mut self, steps: &[Step], cancel: &AtomicBool, pid: u32, seq: u32) -> (bool, SendRun) {
         self.record(Call::Send(steps.to_vec(), pid));
         if let Some((entered, release)) = self.blocked.take() {
             entered.send(()).unwrap();
@@ -191,7 +193,7 @@ impl PasteBackend for Fake {
         let cancelled = cancel.load(Ordering::SeqCst);
         self.cancel_seen.store(cancelled, Ordering::SeqCst);
         if cancelled {
-            SendRun::Stopped
+            (false, SendRun::Stopped)
         } else {
             self.send_run
         }
@@ -204,6 +206,10 @@ impl PasteBackend for Fake {
         _: u32,
     ) -> (ChatRun, SendRun) {
         self.record(Call::Chat(steps.to_vec(), pid));
+        if let Some((entered, release)) = self.blocked.take() {
+            entered.send(()).unwrap();
+            release.recv_timeout(Duration::from_secs(10)).unwrap();
+        }
         self.chat_run
     }
     fn now(&self) -> std::time::Instant {
@@ -211,6 +217,10 @@ impl PasteBackend for Fake {
     }
     fn sleep_ms(&mut self, ms: u32) {
         self.record(Call::Sleep(ms));
+        if let Some((entered, release)) = self.sleep_blocked.take() {
+            entered.send(()).unwrap();
+            release.recv_timeout(Duration::from_secs(10)).unwrap();
+        }
         self.now += Duration::from_millis(u64::from(ms));
         if std::mem::take(&mut self.replace_after_sleep) {
             self.now += Duration::from_millis(150);
@@ -330,6 +340,12 @@ fn expected(text: &str) -> Vec<Call> {
         Call::Restore(text.into()),
     ]
 }
+fn post_send_warning(text: &str) -> PasteOutcome {
+    PasteOutcome::PostSendWarning {
+        notice: UiNotice::new("post-send", text, NoticeLevel::Error),
+    }
+}
+
 fn receive(rx: &async_channel::Receiver<PasteOutcome>) -> PasteOutcome {
     let start = std::time::Instant::now();
     loop {
@@ -477,7 +493,7 @@ fn blocked_chat_notices_and_restoration_follow_progress() {
             )
         };
         match run {
-            ChatRun::Untouched | ChatRun::Sent => assert_eq!(
+            ChatRun::Untouched => assert_eq!(
                 receive(&rx),
                 PasteOutcome::InputBlocked {
                     id: None,
@@ -491,6 +507,10 @@ fn blocked_chat_notices_and_restoration_follow_progress() {
                     elevation: Some(elevation()),
                 }
             ),
+            ChatRun::Sent => assert_eq!(
+                receive(&rx),
+                post_send_warning("채팅 명령 입력을 보냈습니다. 후속 키 입력이 차단됐습니다."),
+            ),
         }
         worker.stop();
         assert!(rx.try_recv().is_err(), "{run:?}");
@@ -501,6 +521,35 @@ fn blocked_chat_notices_and_restoration_follow_progress() {
                 .contains(&Call::Restore("/exit".into())),
             run == ChatRun::Untouched,
             "{run:?}"
+        );
+    }
+}
+
+#[test]
+fn late_cancellation_preserves_sent_chat_and_warns_only_if_input_stopped() {
+    for sent in [SendRun::Done, SendRun::Stopped] {
+        let mut fake = Fake::new();
+        fake.chat_run = (ChatRun::Sent, sent);
+        let calls = fake.calls.clone();
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        fake.blocked = Some((entered_tx, release_rx));
+        let (worker, rx) = start(fake);
+        worker.submit_chat("/exit".into());
+        entered_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        worker.set_foreground(false);
+        release_tx.send(()).unwrap();
+        worker.stop();
+        if sent == SendRun::Stopped {
+            assert_eq!(
+                receive(&rx),
+                post_send_warning("채팅 명령 입력을 보냈습니다. 후속 키 입력이 중단됐습니다."),
+            );
+        }
+        assert_eq!(rx.try_recv(), Err(async_channel::TryRecvError::Closed));
+        assert_eq!(
+            calls.lock().unwrap().last(),
+            Some(&Call::Chat(chat_steps(100).to_vec(), GAME))
         );
     }
 }
@@ -1333,7 +1382,7 @@ fn oversized_capture_reports_copy_failure_without_sending_keys() {
 #[test]
 fn send_failure_still_waits_and_restores() {
     let mut fake = Fake::new();
-    fake.send_run = SendRun::Stopped;
+    fake.send_run = (false, SendRun::Stopped);
     let calls = fake.calls.clone();
     let (worker, rx) = start(fake);
     worker.submit(request(1, "x"));
@@ -1341,6 +1390,80 @@ fn send_failure_still_waits_and_restores() {
     worker.stop();
     assert_eq!(*calls.lock().unwrap(), expected("x"));
 }
+
+#[test]
+fn blocked_v_down_still_reports_input_blocked_and_restores_once() {
+    let mut fake = Fake::new();
+    fake.send_run = (false, SendRun::Blocked);
+    let calls = fake.calls.clone();
+    let (worker, rx) = start(fake);
+    worker.submit(request(1, "x"));
+    assert!(matches!(
+        receive(&rx),
+        PasteOutcome::InputBlocked { id: Some(1), .. }
+    ));
+    worker.stop();
+    assert_eq!(*calls.lock().unwrap(), expected("x"));
+    assert_eq!(rx.try_recv(), Err(async_channel::TryRecvError::Closed));
+}
+
+#[test]
+fn delivered_paste_with_interrupted_release_reports_done_and_restores_once() {
+    for (sent, warning) in [
+        (
+            SendRun::Blocked,
+            "붙여넣기 입력을 보냈습니다. 후속 키 입력이 차단됐습니다.",
+        ),
+        (
+            SendRun::Stopped,
+            "붙여넣기 입력을 보냈습니다. 후속 키 입력이 중단됐습니다.",
+        ),
+    ] {
+        let mut fake = Fake::new();
+        fake.send_run = (true, sent);
+        let calls = fake.calls.clone();
+        let (worker, rx) = start(fake);
+        worker.submit(request(1, "x"));
+        assert_eq!(
+            receive(&rx),
+            PasteOutcome::Done {
+                id: 1,
+                restored: true
+            }
+        );
+        assert_eq!(receive(&rx), post_send_warning(warning));
+        worker.stop();
+        assert_eq!(*calls.lock().unwrap(), expected("x"));
+        assert_eq!(rx.try_recv(), Err(async_channel::TryRecvError::Closed));
+    }
+}
+
+#[test]
+fn late_cancellation_keeps_delivered_search_and_purchase_done() {
+    for submit in [PasteWorker::submit, PasteWorker::submit_purchase] {
+        let mut fake = Fake::new();
+        let calls = fake.calls.clone();
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        fake.sleep_blocked = Some((entered_tx, release_rx));
+        let (worker, rx) = start(fake);
+        submit(&worker, request(1, "x"));
+        entered_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        worker.set_foreground(false);
+        release_tx.send(()).unwrap();
+        assert_eq!(
+            receive(&rx),
+            PasteOutcome::Done {
+                id: 1,
+                restored: true
+            }
+        );
+        worker.stop();
+        assert_eq!(*calls.lock().unwrap(), expected("x"));
+        assert_eq!(rx.try_recv(), Err(async_channel::TryRecvError::Closed));
+    }
+}
+
 #[test]
 fn skipped_restore_is_reported_without_failure() {
     let mut fake = Fake::new();
@@ -1357,15 +1480,35 @@ fn skipped_restore_is_reported_without_failure() {
     worker.stop();
 }
 #[test]
-fn restore_error_is_reported() {
-    let mut fake = Fake::new();
-    fake.restored = Err("restore failed".into());
-    let (worker, rx) = start(fake);
-    worker.submit(request(1, "x"));
-    assert!(
-        matches!(receive(&rx), PasteOutcome::Failed { id: 1, error } if error == "restore failed")
-    );
-    worker.stop();
+fn restore_error_after_delivery_reports_done_and_preserves_all_diagnostics() {
+    for (sent, warning) in [
+        (
+            SendRun::Done,
+            "붙여넣기 입력을 보냈습니다. 클립보드 복원 실패: restore failed",
+        ),
+        (
+            SendRun::Blocked,
+            "붙여넣기 입력을 보냈습니다. 후속 키 입력이 차단됐습니다. 클립보드 복원 실패: restore failed",
+        ),
+    ] {
+        let mut fake = Fake::new();
+        fake.send_run = (true, sent);
+        fake.restored = Err("restore failed".into());
+        let calls = fake.calls.clone();
+        let (worker, rx) = start(fake);
+        worker.submit(request(1, "x"));
+        assert_eq!(
+            receive(&rx),
+            PasteOutcome::Done {
+                id: 1,
+                restored: false
+            }
+        );
+        assert_eq!(receive(&rx), post_send_warning(warning));
+        worker.stop();
+        assert_eq!(*calls.lock().unwrap(), expected("x"));
+        assert_eq!(rx.try_recv(), Err(async_channel::TryRecvError::Closed));
+    }
 }
 #[test]
 fn wheel_session_stops_at_end_and_keeps_cursor() {

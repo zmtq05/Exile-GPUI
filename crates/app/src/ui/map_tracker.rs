@@ -5,12 +5,12 @@ use exile_core::{
 };
 use exile_platform::window::{self, WindowMode};
 use gpui::{
-    AsyncApp, ClickEvent, Context, Div, EventEmitter, FontWeight, Render, SharedString,
-    Subscription, Window, WindowId, div, prelude::*,
+    AsyncApp, ClickEvent, Context, Div, EventEmitter, FontWeight, Render, ScrollHandle,
+    SharedString, Subscription, Window, WindowId, div, prelude::*,
 };
 
 use super::{
-    map_info::is_left_click,
+    map_info::{is_left_click, scroll_page_buttons},
     theme::{self, ButtonKind, Theme},
 };
 use crate::overlay::{
@@ -25,11 +25,15 @@ pub enum MapTrackerEvent {
 
 pub struct MapTrackerView {
     snapshot: MapTrackerSnapshot,
+    scroll: ScrollHandle,
 }
 
 impl MapTrackerView {
     pub fn new(snapshot: MapTrackerSnapshot) -> Self {
-        Self { snapshot }
+        Self {
+            snapshot,
+            scroll: ScrollHandle::new(),
+        }
     }
 
     pub fn snapshot(&self) -> &MapTrackerSnapshot {
@@ -161,6 +165,20 @@ impl Render for MapTrackerView {
         let theme = cx.global::<Theme>();
         let stats = &self.snapshot.stats;
         let recent_runs = &self.snapshot.recent_runs;
+        let [reset, close] = [
+            ("초기화", "map-tracker-reset", MapTrackerEvent::ResetSession),
+            ("✕", "map-tracker-close", MapTrackerEvent::Close),
+        ]
+        .map(|(text, id, event)| {
+            theme::settings_button(text, ButtonKind::Normal, theme, scale)
+                .id(id)
+                .debug_selector(move || id.into())
+                .on_click(cx.listener(move |_, click: &ClickEvent, _, cx| {
+                    if is_left_click(click) {
+                        cx.emit(event);
+                    }
+                }))
+        });
 
         theme::panel(theme, scale)
             .size_full()
@@ -179,23 +197,15 @@ impl Render for MapTrackerView {
                             .font_weight(FontWeight::BOLD)
                             .child("맵핑 트래커"),
                     )
-                    .children(
-                        [
-                            ("초기화", "map-tracker-reset", MapTrackerEvent::ResetSession),
-                            ("✕", "map-tracker-close", MapTrackerEvent::Close),
-                        ]
-                        .into_iter()
-                        .map(|(text, id, event)| {
-                            theme::settings_button(text, ButtonKind::Normal, theme, scale)
-                                .id(id)
-                                .debug_selector(move || id.into())
-                                .on_click(cx.listener(move |_, click: &ClickEvent, _, cx| {
-                                    if is_left_click(click) {
-                                        cx.emit(event);
-                                    }
-                                }))
-                        }),
-                    ),
+                    .child(reset)
+                    .children(scroll_page_buttons(
+                        &self.scroll,
+                        "map-tracker",
+                        theme,
+                        scale,
+                        cx,
+                    ))
+                    .child(close),
             )
             .child(self.current_card(theme, scale))
             .child(
@@ -217,6 +227,7 @@ impl Render for MapTrackerView {
             .child(
                 div()
                     .id("map-tracker-runs")
+                    .track_scroll(&self.scroll)
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()

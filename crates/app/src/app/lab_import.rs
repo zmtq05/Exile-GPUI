@@ -39,6 +39,40 @@ pub(super) struct LabFiles {
     disk: Mutex<()>,
 }
 
+struct LabSnapshot {
+    png: Vec<u8>,
+    compass: io::Result<Vec<u8>>,
+}
+
+impl LabSnapshot {
+    fn decode(self) -> LabAssets {
+        let image = match image::load_from_memory_with_format(&self.png, image::ImageFormat::Png) {
+            Ok(image) => render_image(image.into_rgba8()),
+            Err(error) => {
+                log::warn!("미궁 배치 그림을 읽지 못했습니다: {error}");
+                return LabAssets::default();
+            }
+        };
+        let compass = match self
+            .compass
+            .and_then(|bytes| String::from_utf8(bytes).map_err(io::Error::other))
+        {
+            Ok(raw) => Compass::parse(&raw)
+                .inspect_err(|error| log::warn!("미궁 추적 자료를 읽지 못했습니다: {error}"))
+                .ok(),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => {
+                log::warn!("미궁 추적 자료를 읽지 못했습니다: {error}");
+                None
+            }
+        };
+        LabAssets {
+            image: Some(image),
+            compass,
+        }
+    }
+}
+
 impl LabFiles {
     pub(super) fn new(home: &Path) -> Self {
         let dir = home.join("lab");
@@ -50,30 +84,21 @@ impl LabFiles {
     }
 
     pub(super) fn load(&self) -> LabAssets {
-        let _disk = self.disk.lock().unwrap();
-        let image = match image::open(&self.image) {
-            Ok(image) => Some(render_image(image.into_rgba8())),
-            Err(image::ImageError::IoError(error)) if error.kind() == io::ErrorKind::NotFound => {
-                None
-            }
+        match self.read_snapshot() {
+            Ok(snapshot) => snapshot.decode(),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => LabAssets::default(),
             Err(error) => {
                 log::warn!("미궁 배치 그림을 읽지 못했습니다: {error}");
-                None
+                LabAssets::default()
             }
-        };
-        let compass = image
-            .as_ref()
-            .and_then(|_| match fs::read_to_string(&self.compass) {
-                Ok(raw) => Compass::parse(&raw)
-                    .inspect_err(|error| log::warn!("미궁 추적 자료를 읽지 못했습니다: {error}"))
-                    .ok(),
-                Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-                Err(error) => {
-                    log::warn!("미궁 추적 자료를 읽지 못했습니다: {error}");
-                    None
-                }
-            });
-        LabAssets { image, compass }
+        }
+    }
+
+    fn read_snapshot(&self) -> io::Result<LabSnapshot> {
+        let _disk = self.disk.lock().unwrap();
+        let png = fs::read(&self.image)?;
+        let compass = fs::read(&self.compass);
+        Ok(LabSnapshot { png, compass })
     }
 
     fn save_image(&self, png: &[u8]) -> anyhow::Result<()> {
@@ -157,10 +182,14 @@ impl ImportJob {
                         continue;
                     }
                 };
-                let Some(_disk) = self.files.lock_for_import(&self.latest_token, self.token) else {
-                    return;
+                let saved = {
+                    let Some(_disk) = self.files.lock_for_import(&self.latest_token, self.token)
+                    else {
+                        return;
+                    };
+                    self.files.save_image(&png)
                 };
-                match self.files.save_image(&png) {
+                match saved {
                     Ok(()) => {
                         has_image = true;
                         self.send(ImportUpdate::Image(render));
@@ -200,10 +229,13 @@ impl ImportJob {
             } else {
                 continue;
             };
-            let Some(_disk) = self.files.lock_for_import(&self.latest_token, self.token) else {
-                return;
+            let saved = {
+                let Some(_disk) = self.files.lock_for_import(&self.latest_token, self.token) else {
+                    return;
+                };
+                save_atomic_bytes(&self.files.compass, raw.as_bytes())
             };
-            match save_atomic_bytes(&self.files.compass, raw.as_bytes()) {
+            match saved {
                 Ok(()) => self.send(ImportUpdate::Compass(compass)),
                 Err(error) => {
                     log::warn!("미궁 추적 자료를 저장하지 못했습니다: {error}");
@@ -245,6 +277,82 @@ fn render_image(mut rgba: RgbaImage) -> Arc<RenderImage> {
 mod tests {
     use super::*;
     use std::{sync::mpsc, thread};
+
+    fn png(pixel: [u8; 4]) -> Vec<u8> {
+        let mut png = Vec::new();
+        PngEncoder::new(&mut png)
+            .write_image(&pixel, 1, 1, image::ExtendedColorType::Rgba8)
+            .unwrap();
+        png
+    }
+
+    fn compass_json(difficulty: &str) -> String {
+        format!(
+            r#"{{"difficulty":"{difficulty}","rooms":[{{"id":"start","name":"Start","x":0,"y":0}}]}}"#
+        )
+    }
+
+    #[test]
+    fn load_returns_valid_image_and_compass() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = LabFiles::new(dir.path());
+        save_atomic_bytes(&files.image, &png([255, 0, 0, 255])).unwrap();
+        save_atomic_bytes(&files.compass, compass_json("Normal").as_bytes()).unwrap();
+
+        let assets = files.load();
+        let image = assets.image.unwrap();
+        assert_eq!(&image.as_bytes(0).unwrap()[..4], &[0, 0, 255, 255]);
+        assert_eq!(assets.compass.unwrap().difficulty, "Normal");
+    }
+
+    #[test]
+    fn load_discards_compass_when_image_is_missing_or_corrupt() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = LabFiles::new(dir.path());
+        save_atomic_bytes(&files.compass, compass_json("Normal").as_bytes()).unwrap();
+
+        let missing = files.load();
+        assert!(missing.image.is_none() && missing.compass.is_none());
+
+        save_atomic_bytes(&files.image, b"corrupt PNG").unwrap();
+        let corrupt = files.load();
+        assert!(corrupt.image.is_none() && corrupt.compass.is_none());
+    }
+
+    #[test]
+    fn load_keeps_image_when_compass_is_missing_or_invalid() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = LabFiles::new(dir.path());
+        save_atomic_bytes(&files.image, &png([255, 0, 0, 255])).unwrap();
+
+        let missing = files.load();
+        assert!(missing.image.is_some() && missing.compass.is_none());
+
+        save_atomic_bytes(&files.compass, b"\xff").unwrap();
+        let invalid_utf8 = files.load();
+        assert!(invalid_utf8.image.is_some() && invalid_utf8.compass.is_none());
+
+        save_atomic_bytes(&files.compass, b"{").unwrap();
+        let malformed = files.load();
+        assert!(malformed.image.is_some() && malformed.compass.is_none());
+    }
+
+    #[test]
+    fn decoding_snapshot_uses_both_files_from_before_replacement() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = LabFiles::new(dir.path());
+        save_atomic_bytes(&files.image, &png([255, 0, 0, 255])).unwrap();
+        save_atomic_bytes(&files.compass, compass_json("Normal").as_bytes()).unwrap();
+        let snapshot = files.read_snapshot().unwrap();
+
+        save_atomic_bytes(&files.image, &png([0, 0, 255, 255])).unwrap();
+        save_atomic_bytes(&files.compass, compass_json("Cruel").as_bytes()).unwrap();
+
+        let assets = snapshot.decode();
+        let image = assets.image.unwrap();
+        assert_eq!(&image.as_bytes(0).unwrap()[..4], &[0, 0, 255, 255]);
+        assert_eq!(assets.compass.unwrap().difficulty, "Normal");
+    }
 
     #[test]
     fn token_changed_while_disk_is_locked_rejects_the_old_import() {

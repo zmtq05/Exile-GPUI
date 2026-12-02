@@ -140,8 +140,6 @@ impl PendingSettings {
                 Info => unreachable!(),
             };
             list.push(rule_id.to_owned());
-            list.sort_unstable();
-            list.dedup();
         }
         self.revalidate(None);
     }
@@ -249,5 +247,37 @@ impl PendingSettings {
 
     pub fn has_errors(&self) -> bool {
         self.errors.iter().any(|error| !error.warning)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use exile_core::settings::save_settings;
+
+    #[test]
+    fn cycling_appends_a_rule_and_preserves_existing_inline_comments() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.toml");
+        let source = "[map_info]\ncritical = [\n  'max_res', # 최대 저항\n  'crit', # 치명타\n]\n";
+        std::fs::write(&path, source).unwrap();
+        let mut settings = PendingSettings::new(Settings::parse(&path, source).unwrap());
+
+        settings.cycle_map_mod_danger("less_leech_cap");
+        assert_eq!(
+            settings.pending().map_info.critical,
+            ["max_res", "crit", "less_leech_cap"]
+        );
+        save_settings(
+            &path,
+            settings.base(),
+            settings.pending(),
+            exile_platform::keys::resolve,
+        )
+        .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "[map_info]\ncritical = [\n  'max_res', # 최대 저항\n  'crit', # 치명타\n  \"less_leech_cap\",\n]\n"
+        );
     }
 }

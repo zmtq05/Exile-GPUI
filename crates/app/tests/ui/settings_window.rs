@@ -68,14 +68,19 @@ fn open_on_guide(ui: Ui, path: PathBuf, hotkey: Option<Hotkey>) -> Opened {
 }
 
 fn open_configured(settings: UiSettings, section: SettingsSection) -> Opened {
+    open_configured_for_game(settings, section, Game::Poe1)
+}
+
+fn open_configured_for_game(settings: UiSettings, section: SettingsSection, game: Game) -> Opened {
     let fonts = FONTS.iter().map(|name| (*name).to_owned()).collect();
-    open_configured_with_fonts(settings, section, fonts)
+    open_configured_with_fonts(settings, section, fonts, game)
 }
 
 fn open_configured_with_fonts(
     settings: UiSettings,
     section: SettingsSection,
     fonts: Vec<String>,
+    game: Game,
 ) -> Opened {
     let mut app = TestAppContext::single();
     app.update(|cx| {
@@ -87,9 +92,10 @@ fn open_configured_with_fonts(
     let settings = app.new(|_| settings);
     let model = settings.clone();
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
-    let pack = std::sync::Arc::new(
-        exile_core::datapack::DataPack::load(&root.join("datapack-mini"), Game::Poe1).unwrap(),
-    );
+    let mut pack =
+        exile_core::datapack::DataPack::load(&root.join("datapack-mini"), Game::Poe1).unwrap();
+    pack.meta.game = game;
+    let pack = std::sync::Arc::new(pack);
     let guide = exile_core::guide::read_guide_files(&exile_core::guide::guide_files_in(
         &root.join("guide/valid"),
     ))
@@ -372,7 +378,8 @@ fn entering_general_scrolls_the_current_font_into_view() {
         dir.path().join("settings.toml"),
         |_| Ok(()),
     );
-    let mut opened = open_configured_with_fonts(settings, SettingsSection::Guide, fonts);
+    let mut opened =
+        open_configured_with_fonts(settings, SettingsSection::Guide, fonts, Game::Poe1);
     opened
         .cx
         .simulate_resize(gpui::size(gpui::px(600.), gpui::px(240.)));
@@ -878,6 +885,42 @@ fn revert_restores_base() {
     assert!(opened.shows("settings-omni-value:CapsLock"));
     assert!(!opened.shows("settings-omni-error:트리 도식의 Q과(와) 같은 키입니다"));
     assert!(!opened.shows("settings-apply-band"));
+}
+
+#[test]
+fn map_mod_controls_are_poe1_only_and_poe2_saves_preserve_map_info() {
+    let source = concat!(
+        "[debug]\npanel = false\n\n",
+        "[map_info]\nenabled = true # 맵 설정\n",
+        "critical = ['crit'] # 치명\nwarn = ['max_res']\nignored = ['reflect_phys']\n",
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.toml");
+    std::fs::write(&path, source).unwrap();
+
+    for (game, visible) in [(Game::Poe1, true), (Game::Poe2, false)] {
+        let mut base = Settings::parse(&path, source).unwrap();
+        base.game = game;
+        let settings = UiSettings::new(base, path.clone(), |_| Ok(()));
+        let mut opened = open_configured_for_game(settings, SettingsSection::General, game);
+        assert_eq!(opened.shows("settings-enabled"), visible);
+        assert_eq!(opened.shows("map-mod-chip-crit-badge:치명"), visible);
+        assert!(!opened.shows("settings-apply-band"));
+
+        if game == Game::Poe2 {
+            opened.click("settings-panel");
+            opened.click("settings-apply");
+            opened.cx.run_until_parked();
+            assert_eq!(
+                opened.outcomes.borrow().as_slice(),
+                [ApplyResult::RestartStarted(SettingsSection::General)]
+            );
+            assert_eq!(
+                std::fs::read_to_string(&path).unwrap(),
+                source.replace("panel = false", "panel = true")
+            );
+        }
+    }
 }
 
 #[test]

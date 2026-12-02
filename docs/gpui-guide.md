@@ -68,6 +68,7 @@
 ### 4.5 클릭, 액션, 단축키 연결
 
 - 비활성 오버레이는 `on_click`/`on_mouse_*` + 세대·전경 필터를 쓰고, `theme::settings_hover`는 기존 `.hover`와 중복 적용 시 패닉한다.
+- 스크롤 가능한 `Interactive` 비활성 오버레이는 Windows 비활성 창 스크롤이 꺼져 있을 때를 위해 `track_scroll`과 왼쪽 클릭으로 동작하는 `▲/▼` 버튼을 쓴다.
 - **고정 커밋 `on_hover`·`WM_MOUSEMOVE` 함정:** [고정 `div.rs`][div]에서 클릭·드래그 요소는 누른 채 이동 시 내부에서도 `on_hover(false)`가 올 수 있고 Windows `WM_MOUSELEAVE`는 `MouseExitEvent`를 보내지 않는다([`events.rs`][windows-events]). `05c9390`은 미눌림 동일 좌표 `WM_MOUSEMOVE`를 버리므로([`events.rs:372-379`][win-same-move]) 재표시·내용 교체 뒤 강조는 뷰 상태로 정한다(실기 [미검증]).
 - 포커스 창 액션은 [입력 예제][input-example] (`actions!`, `bind_keys`, `propagate`)를 따르되, [`KeyBinding::new`][binding] (`clippy.toml` 금지)과 [`Keystroke::parse`][keystroke-parse]는 `&'static str` 전용·패닉 위험 때문에 사용자 단축키에 쓰지 않는다. 게임 전경 입력은 OS 훅 경로만 사용하며 `SendInput`은 훅 콜백 밖 메시지 루프에서만 실행한다.
 

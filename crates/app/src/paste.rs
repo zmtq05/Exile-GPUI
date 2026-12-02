@@ -57,6 +57,10 @@ pub enum PasteOutcome {
         id: Option<u64>,
         notice: UiNotice,
     },
+    /// 입력 송신 뒤 남은 키 입력이나 클립보드 복원에 문제가 생겼다.
+    PostSendWarning {
+        notice: UiNotice,
+    },
 }
 
 impl PasteOutcome {
@@ -92,9 +96,15 @@ impl PasteOutcome {
             | Self::CopyFailed { id, .. }
             | Self::CopyCancelled { id } => Some(*id),
             Self::InputBlocked { id, .. } => *id,
-            Self::WriteFailed { .. } | Self::ChatFailed { .. } => None,
+            Self::WriteFailed { .. } | Self::ChatFailed { .. } | Self::PostSendWarning { .. } => {
+                None
+            }
         }
     }
+}
+
+pub(crate) fn write_failed_notice(error: String) -> UiNotice {
+    UiNotice::new("item-level", error, NoticeLevel::Error)
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -119,7 +129,8 @@ pub trait PasteBackend: Send + 'static {
         saved_seq: u32,
     ) -> Result<Option<u32>, SetTextError>;
     /// 키 누름 직전마다 게임 전경과 게시 번호를 확인한다. 다르면 취소하고 누른 키를 뗀다.
-    fn send(&mut self, steps: &[Step], cancel: &AtomicBool, pid: u32, seq: u32) -> SendRun;
+    /// V 누름 송신 여부와 전체 송신 결과를 반환한다.
+    fn send(&mut self, steps: &[Step], cancel: &AtomicBool, pid: u32, seq: u32) -> (bool, SendRun);
     /// 채팅 명령용 `send`. Enter 누름 횟수로 판단한 송신 단계와 전체 송신 결과를 알린다.
     fn send_chat(
         &mut self,
@@ -187,9 +198,9 @@ impl PasteBackend for Win32Backend {
         })
     }
 
-    fn send(&mut self, steps: &[Step], cancel: &AtomicBool, pid: u32, seq: u32) -> SendRun {
+    fn send(&mut self, steps: &[Step], cancel: &AtomicBool, pid: u32, seq: u32) -> (bool, SendRun) {
         let _timer = clipboard::FineTimer::begin();
-        send::run(steps, cancel, || {
+        send::run_paste(steps, cancel, || {
             owns_foreground(pid) && clipboard::sequence() == seq
         })
     }
@@ -372,60 +383,71 @@ impl PasteWorker {
                                     &chat_steps,
                                     &cancel,
                                 )
-                                .map(|()| false),
+                                .map(|warning| (false, warning)),
                             ),
                         };
-                        let result = if finish()
-                            && !matches!(
-                                result,
-                                Err(PasteFailure::Stranded { .. } | PasteFailure::InputBlocked)
-                            ) {
-                            Err(PasteFailure::Cancelled)
-                        } else {
-                            result
+                        let cancelled = finish();
+                        let failure = match result {
+                            Ok((restored, warning)) => {
+                                log::info!("{operation} outcome=Done");
+                                if let PasteKind::Search(id) | PasteKind::Purchase(id) = kind {
+                                    let _ = done
+                                        .send_blocking(PasteOutcome::Done { id: *id, restored });
+                                }
+                                if let Some(notice) = warning {
+                                    log::warn!("{operation} outcome=PostSendWarning");
+                                    let _ = done
+                                        .send_blocking(PasteOutcome::PostSendWarning { notice });
+                                }
+                                continue;
+                            }
+                            Err(failure)
+                                if cancelled
+                                    && !matches!(
+                                        failure,
+                                        PasteFailure::Stranded { .. } | PasteFailure::InputBlocked
+                                    ) =>
+                            {
+                                PasteFailure::Cancelled
+                            }
+                            Err(failure) => failure,
                         };
                         let outcome = match kind {
-                            PasteKind::Search(id) | PasteKind::Purchase(id) => match result {
-                                Ok(restored) => PasteOutcome::Done { id: *id, restored },
-                                Err(PasteFailure::Cancelled) => PasteOutcome::Cancelled { id: *id },
-                                Err(PasteFailure::ModifiersHeld) => {
+                            PasteKind::Search(id) | PasteKind::Purchase(id) => match failure {
+                                PasteFailure::Cancelled => PasteOutcome::Cancelled { id: *id },
+                                PasteFailure::ModifiersHeld => {
                                     PasteOutcome::ModifiersHeld { id: *id }
                                 }
-                                Err(PasteFailure::Failed(error)) => {
+                                PasteFailure::Failed(error) => {
                                     PasteOutcome::Failed { id: *id, error }
                                 }
-                                Err(PasteFailure::InputBlocked) => {
+                                PasteFailure::InputBlocked => {
                                     PasteOutcome::input_blocked(Some(*id))
                                 }
-                                Err(PasteFailure::Stranded { .. }) => {
+                                PasteFailure::Stranded { .. } => {
                                     unreachable!("검색 붙여넣기는 채팅 입력란을 열지 않는다")
                                 }
                             },
-                            PasteKind::Chat => match result {
-                                Ok(_) => {
-                                    log::info!("{operation} outcome=Done");
-                                    continue;
-                                }
-                                Err(PasteFailure::Cancelled) => {
+                            PasteKind::Chat => match failure {
+                                PasteFailure::Cancelled => {
                                     log::info!("{operation} outcome=Cancelled");
                                     continue;
                                 }
-                                Err(PasteFailure::ModifiersHeld) => PasteOutcome::ChatFailed {
+                                PasteFailure::ModifiersHeld => PasteOutcome::ChatFailed {
                                     error: "수정키가 눌려 있어 전송하지 않았습니다".into(),
                                     elevation: None,
                                 },
-                                Err(PasteFailure::Failed(error)) => {
-                                    PasteOutcome::ChatFailed { error, elevation: None }
-                                }
-                                Err(PasteFailure::Stranded { blocked }) => PasteOutcome::ChatFailed {
+                                PasteFailure::Failed(error) => PasteOutcome::ChatFailed {
+                                    error,
+                                    elevation: None,
+                                },
+                                PasteFailure::Stranded { blocked } => PasteOutcome::ChatFailed {
                                     error:
                                         "채팅 명령 전송이 중단됐습니다. 채팅 입력란을 확인하세요"
                                             .into(),
                                     elevation: blocked.then(PasteOutcome::elevation_notice),
                                 },
-                                Err(PasteFailure::InputBlocked) => {
-                                    PasteOutcome::input_blocked(None)
-                                }
+                                PasteFailure::InputBlocked => PasteOutcome::input_blocked(None),
                             },
                         };
                         (operation, outcome)
@@ -465,6 +487,7 @@ impl PasteWorker {
                     PasteOutcome::WriteFailed { .. } => "WriteFailed",
                     PasteOutcome::ChatFailed { .. } => "ChatFailed",
                     PasteOutcome::InputBlocked { .. } => "InputBlocked",
+                    PasteOutcome::PostSendWarning { .. } => "PostSendWarning",
                 };
                 log::info!("{operation} outcome={kind}");
                 let _ = done.send_blocking(outcome);
@@ -626,15 +649,23 @@ fn perform(
     target: Option<u32>,
     steps: &[Step],
     cancel: &AtomicBool,
-) -> Result<bool, PasteFailure> {
+) -> Result<(bool, Option<UiNotice>), PasteFailure> {
     let (saved, seq, pid) = publish(backend, text, target, cancel)?;
-    let sent = if cancel.load(Ordering::SeqCst) {
-        SendRun::Stopped
+    let (delivered, sent) = if cancel.load(Ordering::SeqCst) {
+        (false, SendRun::Stopped)
     } else {
         backend.send(steps, cancel, pid, seq)
     };
     backend.sleep_ms(120);
     let restored = backend.restore_if_unchanged(&saved, text, seq);
+    if delivered {
+        let warning = post_send_warning(
+            "붙여넣기",
+            sent,
+            restored.as_ref().err().map(String::as_str),
+        );
+        return Ok((restored.unwrap_or(false), warning));
+    }
     if sent == SendRun::Blocked {
         return Err(PasteFailure::InputBlocked);
     }
@@ -643,10 +674,7 @@ fn perform(
     }
     match restored {
         Err(error) => Err(PasteFailure::Failed(error)),
-        Ok(_) if sent != SendRun::Done => {
-            Err(PasteFailure::Failed("키 송신에 실패했습니다".into()))
-        }
-        Ok(restored) => Ok(restored),
+        Ok(_) => Err(PasteFailure::Failed("키 송신에 실패했습니다".into())),
     }
 }
 
@@ -656,7 +684,7 @@ fn perform_chat(
     target: Option<u32>,
     steps: &[Step],
     cancel: &AtomicBool,
-) -> Result<(), PasteFailure> {
+) -> Result<Option<UiNotice>, PasteFailure> {
     let (saved, seq, pid) = publish(backend, text, target, cancel)?;
     let (run, sent) = if cancel.load(Ordering::SeqCst) {
         (ChatRun::Untouched, SendRun::Stopped)
@@ -664,8 +692,7 @@ fn perform_chat(
         backend.send_chat(steps, cancel, pid, seq)
     };
     match run {
-        ChatRun::Sent if sent == SendRun::Blocked => Err(PasteFailure::InputBlocked),
-        ChatRun::Sent => Ok(()),
+        ChatRun::Sent => Ok(post_send_warning("채팅 명령", sent, None)),
         ChatRun::Stranded => Err(PasteFailure::Stranded {
             blocked: sent == SendRun::Blocked,
         }),
@@ -682,6 +709,29 @@ fn perform_chat(
             }
         }
     }
+}
+
+fn post_send_warning(
+    operation: &str,
+    sent: SendRun,
+    restore_error: Option<&str>,
+) -> Option<UiNotice> {
+    let input = match sent {
+        SendRun::Done => None,
+        SendRun::Stopped => Some("후속 키 입력이 중단됐습니다."),
+        SendRun::Blocked => Some("후속 키 입력이 차단됐습니다."),
+    };
+    let details = match (input, restore_error) {
+        (None, None) => return None,
+        (Some(input), None) => input.into(),
+        (None, Some(error)) => format!("클립보드 복원 실패: {error}"),
+        (Some(input), Some(error)) => format!("{input} 클립보드 복원 실패: {error}"),
+    };
+    Some(UiNotice::new(
+        "post-send",
+        format!("{operation} 입력을 보냈습니다. {details}"),
+        NoticeLevel::Error,
+    ))
 }
 
 fn perform_copy(

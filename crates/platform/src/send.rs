@@ -67,10 +67,17 @@ pub fn chat_steps(paste_delay_ms: u32) -> [Step; 11] {
     ]
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TapOutcome {
+    NotSent { blocked: bool },
+    Complete,
+    ReleaseUnconfirmed { blocked: bool },
+}
+
 /// 복사한 아이템 아래에 커서가 그대로 있고 게임이 전경일 때만 우클릭한다.
-pub fn right_click_at(pid: u32, point: PhysicalPoint) -> bool {
+pub fn right_click_at(pid: u32, point: PhysicalPoint) -> TapOutcome {
     if cursor_physical() != Some(point) {
-        return false;
+        return TapOutcome::NotSent { blocked: false };
     }
     let mut hit_pid = 0;
     // SAFETY: 포인터는 쓰기 가능한 지역 변수이며, 사라진 창은 PID를 남기지 않는다.
@@ -82,7 +89,7 @@ pub fn right_click_at(pid: u32, point: PhysicalPoint) -> bool {
         GetWindowThreadProcessId(hit, Some(&mut hit_pid));
     }
     if hit_pid != pid || game::foreground_pid() != Some(pid) {
-        return false;
+        return TapOutcome::NotSent { blocked: false };
     }
     let click = |flags: MOUSE_EVENT_FLAGS| INPUT {
         r#type: INPUT_MOUSE,
@@ -95,13 +102,11 @@ pub fn right_click_at(pid: u32, point: PhysicalPoint) -> bool {
         },
     };
     let inputs = [click(MOUSEEVENTF_RIGHTDOWN), click(MOUSEEVENTF_RIGHTUP)];
-    match send_tap(&inputs) {
-        Ok(()) => true,
-        Err(SendFailure { blocked, .. }) => {
-            warn_if_blocked(blocked);
-            false
-        }
+    let outcome = send_tap(&inputs, send_inputs);
+    if let TapOutcome::NotSent { blocked } | TapOutcome::ReleaseUnconfirmed { blocked } = outcome {
+        warn_if_blocked(blocked);
     }
+    outcome
 }
 
 pub fn alt_held() -> bool {
@@ -183,7 +188,7 @@ fn keyboard_input(vk: u16, scan: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
     }
 }
 
-pub(crate) fn replay_key_tap(index: u16) {
+pub(crate) fn replay_key_tap(index: u16) -> TapOutcome {
     let mut flags = KEYEVENTF_SCANCODE;
     if index & 0x100 != 0 {
         flags |= KEYEVENTF_EXTENDEDKEY;
@@ -193,10 +198,7 @@ pub(crate) fn replay_key_tap(index: u16) {
         keyboard_input(0, scan, flags),
         keyboard_input(0, scan, flags | KEYEVENTF_KEYUP),
     ];
-    if let Err(SendFailure { sent, blocked }) = send_tap(&inputs) {
-        let reason = if blocked { BLOCKED_REASON } else { "" };
-        log::warn!("키 {index:#05x} 재생 입력 {sent}/2개 전송{reason}");
-    }
+    send_tap(&inputs, send_inputs)
 }
 
 /// 단계마다 취소를 확인하고, 키 누름 직전마다 `still_ok`로 대상이 아직 맞는지 확인한다.
@@ -205,6 +207,15 @@ pub(crate) fn replay_key_tap(index: u16) {
 /// Wait 단계 자체는 지정한 대기가 끝난 뒤 다음 취소 확인으로 넘어간다.
 pub fn run(steps: &[Step], cancel: &AtomicBool, still_ok: impl FnMut() -> bool) -> SendRun {
     run_with(steps, cancel, still_ok, send_inputs)
+}
+
+/// 붙여넣기 V 누름을 송신했는지와 전체 송신 결과를 알린다.
+pub fn run_paste(
+    steps: &[Step],
+    cancel: &AtomicBool,
+    still_ok: impl FnMut() -> bool,
+) -> (bool, SendRun) {
+    run_paste_with(steps, cancel, still_ok, send_inputs)
 }
 
 /// C 누름이 송신됐으면 이후 취소나 키 뗌 실패와 관계없이 클립보드를 확인해야 한다.
@@ -281,22 +292,36 @@ fn send_inputs(inputs: &[INPUT]) -> Result<(), SendFailure> {
     })
 }
 
-fn send_tap(inputs: &[INPUT; 2]) -> Result<(), SendFailure> {
-    send_inputs(inputs).map_err(|mut failure| {
-        if failure.sent == 1 {
-            failure.blocked |= matches!(
-                send_inputs(&inputs[1..]),
-                Err(SendFailure { blocked: true, .. })
-            );
-        }
-        failure
-    })
+fn send_tap(inputs: &[INPUT; 2], send: fn(&[INPUT]) -> Result<(), SendFailure>) -> TapOutcome {
+    match send(inputs) {
+        Ok(()) => TapOutcome::Complete,
+        Err(SendFailure { sent: 1, blocked }) => match send(&inputs[1..]) {
+            Ok(()) => TapOutcome::Complete,
+            Err(repair) => TapOutcome::ReleaseUnconfirmed {
+                blocked: blocked || repair.blocked,
+            },
+        },
+        Err(SendFailure { blocked, .. }) => TapOutcome::NotSent { blocked },
+    }
 }
 
 fn warn_if_blocked(blocked: bool) {
     if blocked {
         log::warn!("SendInput 입력 차단{BLOCKED_REASON}");
     }
+}
+
+fn run_paste_with(
+    steps: &[Step],
+    cancel: &AtomicBool,
+    still_ok: impl FnMut() -> bool,
+    send: fn(&[INPUT]) -> Result<(), SendFailure>,
+) -> (bool, SendRun) {
+    let mut sent_v = false;
+    let result = run_steps(steps, cancel, still_ok, send, |vk| {
+        sent_v |= vk == u16::from(b'V')
+    });
+    (sent_v, result)
 }
 
 fn run_copy_with(
@@ -438,6 +463,8 @@ mod tests {
     struct Capture {
         keys: Vec<(u16, bool, bool)>,
         scans: Vec<u16>,
+        batches: Vec<usize>,
+        partial_tap_blocked: Option<bool>,
         cancel_after: Option<usize>,
         fail_at: Option<usize>,
     }
@@ -449,6 +476,7 @@ mod tests {
 
     fn capture(inputs: &[INPUT]) -> Result<(), SendFailure> {
         CAPTURE.with_borrow_mut(|state| {
+            state.batches.push(inputs.len());
             for input in inputs {
                 assert_eq!(input.r#type, INPUT_KEYBOARD);
                 let key = unsafe { input.Anonymous.ki };
@@ -463,6 +491,11 @@ mod tests {
             }
             if state.cancel_after == Some(state.keys.len()) {
                 CANCEL.with(|cancel| cancel.store(true, Ordering::Relaxed));
+            }
+            if inputs.len() == 2
+                && let Some(blocked) = state.partial_tap_blocked.take()
+            {
+                return Err(SendFailure { sent: 1, blocked });
             }
             if state.fail_at == Some(state.keys.len()) {
                 Err(SendFailure {
@@ -484,6 +517,63 @@ mod tests {
             }
         });
         CANCEL.with(|cancel| cancel.store(false, Ordering::Relaxed));
+    }
+
+    #[test]
+    fn tap_with_no_inputs_accepted_does_not_send_release() {
+        let inputs = [key_input(0x56, false), key_input(0x56, true)];
+        for blocked in [false, true] {
+            reset(None, Some(2));
+            let send = if blocked { capture_blocked } else { capture };
+            assert_eq!(send_tap(&inputs, send), TapOutcome::NotSent { blocked });
+            CAPTURE.with_borrow(|state| assert_eq!(state.batches, [2]));
+        }
+    }
+
+    #[test]
+    fn tap_with_both_inputs_accepted_is_complete() {
+        let inputs = [key_input(0x56, false), key_input(0x56, true)];
+        reset(None, None);
+        assert_eq!(send_tap(&inputs, capture), TapOutcome::Complete);
+        CAPTURE.with_borrow(|state| assert_eq!(state.batches, [2]));
+    }
+
+    #[test]
+    fn partial_tap_is_complete_if_retrying_only_release_succeeds() {
+        let inputs = [key_input(0x56, false), key_input(0x56, true)];
+        reset(None, None);
+        CAPTURE.with_borrow_mut(|state| state.partial_tap_blocked = Some(true));
+        assert_eq!(send_tap(&inputs, capture), TapOutcome::Complete);
+        CAPTURE.with_borrow(|state| {
+            assert_eq!(state.batches, [2, 1]);
+            assert_eq!(&state.keys[2..], &[(0x56, true, false)]);
+        });
+    }
+
+    #[test]
+    fn partial_tap_with_failed_release_preserves_blocked_from_either_attempt() {
+        let inputs = [key_input(0x56, false), key_input(0x56, true)];
+        for initial_blocked in [false, true] {
+            for repair_blocked in [false, true] {
+                reset(None, Some(3));
+                CAPTURE.with_borrow_mut(|state| state.partial_tap_blocked = Some(initial_blocked));
+                let send = if repair_blocked {
+                    capture_repair_blocked
+                } else {
+                    capture
+                };
+                assert_eq!(
+                    send_tap(&inputs, send),
+                    TapOutcome::ReleaseUnconfirmed {
+                        blocked: initial_blocked || repair_blocked,
+                    }
+                );
+                CAPTURE.with_borrow(|state| {
+                    assert_eq!(state.batches, [2, 1]);
+                    assert_eq!(&state.keys[2..], &[(0x56, true, false)]);
+                });
+            }
+        }
     }
 
     #[test]
@@ -753,6 +843,73 @@ mod tests {
             blocked: true,
             ..failure
         })
+    }
+
+    fn capture_repair_blocked(inputs: &[INPUT]) -> Result<(), SendFailure> {
+        if inputs.len() == 1 {
+            capture_blocked(inputs)
+        } else {
+            capture(inputs)
+        }
+    }
+
+    #[test]
+    fn paste_delivery_depends_on_v_down_not_the_following_releases() {
+        let steps = paste_steps(0);
+        let v_down = (0x56, false, false);
+        let v_up = (0x56, true, false);
+        let ctrl_up = (0x11, true, false);
+        for (blocked, result) in [(false, SendRun::Stopped), (true, SendRun::Blocked)] {
+            let send = if blocked { capture_blocked } else { capture };
+            for (fail_at, delivered, attempts) in [
+                (8, false, &[v_down, ctrl_up][..]),
+                (9, true, &[v_down, v_up, v_up, ctrl_up][..]),
+                (10, true, &[v_down, v_up, ctrl_up, ctrl_up][..]),
+            ] {
+                reset(None, Some(fail_at));
+                assert_eq!(
+                    CANCEL.with(|cancel| run_paste_with(&steps, cancel, || true, send)),
+                    (delivered, result),
+                    "failed input {fail_at}"
+                );
+                CAPTURE.with_borrow(|state| assert_eq!(&state.keys[7..], attempts));
+            }
+        }
+    }
+
+    #[test]
+    fn cancelling_after_v_down_keeps_delivery_and_releases_in_reverse() {
+        reset(Some(8), None);
+        assert_eq!(
+            CANCEL.with(|cancel| run_paste_with(&paste_steps(0), cancel, || true, capture)),
+            (true, SendRun::Stopped)
+        );
+        CAPTURE.with_borrow(|state| {
+            assert_eq!(
+                &state.keys[7..],
+                &[
+                    (0x56, false, false),
+                    (0x56, true, false),
+                    (0x11, true, false)
+                ]
+            );
+        });
+    }
+
+    #[test]
+    fn blocked_final_enter_down_strands_chat_and_blocked_up_preserves_delivery() {
+        for (fail_at, expected) in [(9, ChatRun::Stranded), (10, ChatRun::Sent)] {
+            reset(None, Some(fail_at));
+            assert_eq!(
+                CANCEL.with(|cancel| run_chat_with(
+                    &chat_steps(0),
+                    cancel,
+                    || true,
+                    capture_blocked
+                )),
+                (expected, SendRun::Blocked)
+            );
+        }
     }
 
     #[test]

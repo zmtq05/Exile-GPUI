@@ -68,6 +68,39 @@ fn clicks_all_four_tabs_and_displays_the_selected_sheet() {
 }
 
 #[test]
+fn page_buttons_scroll_and_switching_tabs_resets_to_top() {
+    let mut app = TestAppContext::single();
+    let (_, cx) = open(&mut app, SheetTab::VendorRecipes);
+    let click = |cx: &mut VisualTestContext, selector| {
+        let center = cx.debug_bounds(selector).unwrap().center();
+        cx.simulate_click(center, Modifiers::default());
+        cx.run_until_parked();
+    };
+    let first_recipe = "cheat-sheet-row-카오스 세트";
+    let recipe_top = cx.debug_bounds(first_recipe).unwrap().origin.y;
+    click(cx, "cheat-sheet-tab-배신");
+
+    let first_member = "cheat-sheet-row-그라비시우스";
+    let member_top = cx.debug_bounds(first_member).unwrap().origin.y;
+    let down = cx.debug_bounds("cheatsheet-page-down").unwrap().center();
+    let modifiers = Modifiers::default();
+    cx.simulate_mouse_down(down, MouseButton::Right, modifiers);
+    cx.simulate_mouse_up(down, MouseButton::Right, modifiers);
+    cx.run_until_parked();
+    assert_eq!(cx.debug_bounds(first_member).unwrap().origin.y, member_top);
+
+    click(cx, "cheatsheet-page-down");
+    assert!(cx.debug_bounds(first_member).unwrap().origin.y < member_top);
+    click(cx, "cheatsheet-page-up");
+    assert_eq!(cx.debug_bounds(first_member).unwrap().origin.y, member_top);
+
+    click(cx, "cheatsheet-page-down");
+    assert!(cx.debug_bounds(first_member).unwrap().origin.y < member_top);
+    click(cx, "cheat-sheet-tab-상인 레시피");
+    assert_eq!(cx.debug_bounds(first_recipe).unwrap().origin.y, recipe_top);
+}
+
+#[test]
 fn close_button_emits_close() {
     let mut app = TestAppContext::single();
     let (view, cx) = open(&mut app, SheetTab::VendorRecipes);

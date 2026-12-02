@@ -29,7 +29,7 @@ use crate::{
         windows::{Attached, calibration_notice, reset_wheel, start_calibration, submit_search},
     },
     omni::{self, MenuEffect},
-    paste::PasteOutcome,
+    paste::{PasteOutcome, write_failed_notice},
     session::{NoticeLevel, UiNotice},
     ui::{
         cheatsheets::CheatSheetEvent,
@@ -688,11 +688,11 @@ impl Coordinator {
                     self.resolve_omni(cx, epoch)
                 }
                 MenuInput::Paste(PasteOutcome::WriteFailed { error }) => {
-                    self.windows.notices.push(UiNotice::new(
-                        "item-level",
-                        error,
-                        NoticeLevel::Error,
-                    ));
+                    self.windows.notices.push(write_failed_notice(error));
+                    continue;
+                }
+                MenuInput::Paste(PasteOutcome::PostSendWarning { notice }) => {
+                    self.windows.notices.push(notice);
                     continue;
                 }
                 MenuInput::Paste(PasteOutcome::ChatFailed { error, elevation }) => {

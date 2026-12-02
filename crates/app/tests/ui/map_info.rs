@@ -126,7 +126,7 @@ fn shows_uncertain_risk_when_a_map_is_unidentified_or_has_unknown_modifiers() {
 }
 
 #[test]
-fn keeps_the_footer_visible_with_a_long_modifier_list() {
+fn page_buttons_scroll_a_long_modifier_list_with_the_footer_visible() {
     let mut app = TestAppContext::single();
     let mut report = report();
     report.mods = vec![
@@ -139,11 +139,32 @@ fn keeps_the_footer_visible_with_a_long_modifier_list() {
         };
         30
     ];
+    report.mods[0].id = "first";
     let (_, cx) = open(&mut app, report, true);
     let list = cx.debug_bounds("map-info-mods").unwrap();
     let footer = cx.debug_bounds("map-info-item-links").unwrap();
     assert!(list.size.height > px(0.));
     assert!(list.bottom() <= footer.top() && footer.bottom() <= px(480.));
+
+    let first = "map-info-mod-Info-first";
+    let top = cx.debug_bounds(first).unwrap().origin.y;
+    let down = cx.debug_bounds("map-info-page-down").unwrap().center();
+    let up = cx.debug_bounds("map-info-page-up").unwrap().center();
+    let modifiers = Modifiers::default();
+
+    cx.simulate_mouse_down(down, MouseButton::Right, modifiers);
+    cx.simulate_mouse_up(down, MouseButton::Right, modifiers);
+    cx.run_until_parked();
+    assert_eq!(cx.debug_bounds(first).unwrap().origin.y, top);
+
+    cx.simulate_click(down, modifiers);
+    cx.run_until_parked();
+    assert!(cx.debug_bounds(first).unwrap().origin.y < top);
+    assert_eq!(cx.debug_bounds("map-info-item-links").unwrap(), footer);
+
+    cx.simulate_click(up, modifiers);
+    cx.run_until_parked();
+    assert_eq!(cx.debug_bounds(first).unwrap().origin.y, top);
 }
 
 #[test]

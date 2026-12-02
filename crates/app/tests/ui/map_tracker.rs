@@ -258,6 +258,34 @@ fn renders_current_summary_and_recent_runs_after_snapshot_update() {
 }
 
 #[test]
+fn page_buttons_scroll_a_long_run_list() {
+    let mut app = TestAppContext::single();
+    let mut snapshot = active_snapshot();
+    snapshot
+        .recent_runs
+        .resize(30, snapshot.recent_runs[0].clone());
+    let (_, cx) = open(&mut app, snapshot);
+    let first = "map-tracker-run-0";
+    let top = cx.debug_bounds(first).unwrap().origin.y;
+    let down = cx.debug_bounds("map-tracker-page-down").unwrap().center();
+    let up = cx.debug_bounds("map-tracker-page-up").unwrap().center();
+    let modifiers = Modifiers::default();
+
+    cx.simulate_mouse_down(down, MouseButton::Right, modifiers);
+    cx.simulate_mouse_up(down, MouseButton::Right, modifiers);
+    cx.run_until_parked();
+    assert_eq!(cx.debug_bounds(first).unwrap().origin.y, top);
+
+    cx.simulate_click(down, modifiers);
+    cx.run_until_parked();
+    assert!(cx.debug_bounds(first).unwrap().origin.y < top);
+
+    cx.simulate_click(up, modifiers);
+    cx.run_until_parked();
+    assert_eq!(cx.debug_bounds(first).unwrap().origin.y, top);
+}
+
+#[test]
 fn reset_and_close_emit_only_for_left_clicks() {
     let mut app = TestAppContext::single();
     let (view, cx) = open(&mut app, empty_snapshot());

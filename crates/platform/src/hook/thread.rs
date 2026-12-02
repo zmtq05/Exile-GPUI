@@ -517,6 +517,8 @@ impl Drop for HookCleanup {
 }
 
 fn replay_key_taps() {
+    use crate::send::{TapOutcome, replay_key_tap};
+
     loop {
         let mut index = None;
         with_state(|s| {
@@ -538,7 +540,17 @@ fn replay_key_taps() {
             }
         });
         let Some(index) = index else { break };
-        crate::send::replay_key_tap(index);
+        match replay_key_tap(index) {
+            TapOutcome::Complete => {}
+            TapOutcome::NotSent { blocked } => {
+                log::warn!("키 {index:#05x} 재생 입력을 보내지 못했습니다 (blocked={blocked})");
+            }
+            TapOutcome::ReleaseUnconfirmed { blocked } => {
+                log::warn!(
+                    "키 {index:#05x} 재생에서 키 뗌을 확인하지 못했습니다 (blocked={blocked})"
+                );
+            }
+        }
     }
 }
 

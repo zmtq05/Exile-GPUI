@@ -132,11 +132,22 @@ impl Coordinator {
                 };
                 let Some(hook) = hook else { return };
                 let notice = |text| UiNotice::new("gem-cut", text, NoticeLevel::Info);
-                if !cursor.is_some_and(|point| send::right_click_at(current.game.pid, point)) {
-                    self.windows
-                        .notices
-                        .push(notice("미가공 젬에 커서를 두고 다시 눌러 주세요"));
-                    return;
+                match cursor.map(|point| send::right_click_at(current.game.pid, point)) {
+                    Some(send::TapOutcome::Complete) => {}
+                    Some(send::TapOutcome::NotSent { .. }) | None => {
+                        self.windows
+                            .notices
+                            .push(notice("미가공 젬에 커서를 두고 다시 눌러 주세요"));
+                        return;
+                    }
+                    Some(send::TapOutcome::ReleaseUnconfirmed { .. }) => {
+                        self.windows.notices.push(UiNotice::new(
+                            "gem-cut",
+                            "마우스 오른쪽 버튼을 떼는 입력을 확인하지 못했습니다",
+                            NoticeLevel::Error,
+                        ));
+                        return;
+                    }
                 }
                 let tx = self.menu_tx.clone();
                 let view = self.model.read_with(cx, |model, _| {

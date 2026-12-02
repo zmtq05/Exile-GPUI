@@ -4,12 +4,12 @@ use exile_core::{
 };
 use exile_platform::window::{self, WindowMode};
 use gpui::{
-    AsyncApp, ClickEvent, Context, Div, EventEmitter, FontWeight, Render, Subscription, Window,
-    WindowId, div, prelude::*, rgb,
+    AsyncApp, ClickEvent, Context, Div, EventEmitter, FontWeight, Render, ScrollHandle,
+    Subscription, Window, WindowId, div, point, prelude::*, px, rgb,
 };
 
 use super::{
-    map_info::is_left_click,
+    map_info::{is_left_click, scroll_page_buttons},
     theme::{self, ButtonKind, Theme},
 };
 use crate::overlay::{
@@ -25,6 +25,7 @@ pub struct CheatSheetView {
     active_tab: SheetTab,
     high_only: bool,
     selected_filter: Option<&'static str>,
+    scroll: ScrollHandle,
 }
 
 impl CheatSheetView {
@@ -33,6 +34,7 @@ impl CheatSheetView {
             active_tab: initial_tab,
             high_only: false,
             selected_filter: None,
+            scroll: ScrollHandle::new(),
         }
     }
 
@@ -44,6 +46,7 @@ impl CheatSheetView {
         if self.active_tab != tab {
             self.active_tab = tab;
             self.selected_filter = None;
+            self.scroll.set_offset(point(px(0.), px(0.)));
             cx.notify();
         }
     }
@@ -145,6 +148,13 @@ impl Render for CheatSheetView {
                             .child(div().font_weight(FontWeight::BOLD).child(sheet.title))
                             .child(div().text_color(theme::MUTED_TEXT).child(sheet.summary)),
                     )
+                    .children(scroll_page_buttons(
+                        &self.scroll,
+                        "cheatsheet",
+                        theme,
+                        scale,
+                        cx,
+                    ))
                     .child(
                         theme::settings_button("✕", ButtonKind::Normal, theme, scale)
                             .id("cheat-sheet-close")
@@ -213,6 +223,7 @@ impl Render for CheatSheetView {
             .child(
                 div()
                     .id(("cheat-sheet-scroll", tab as usize))
+                    .track_scroll(&self.scroll)
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
