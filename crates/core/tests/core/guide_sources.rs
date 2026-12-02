@@ -428,20 +428,27 @@ fn copy_rolls_back_when_metadata_is_newer_or_unreadable() {
 }
 
 #[test]
-fn reset_moves_before_metadata_error() {
+fn reset_restores_active_copy_when_metadata_is_newer() {
     let temp = Temp::new("reset-newer");
-    temp.put("user/act-3.toml", "사용자 수정");
-    temp.put("guide_copies.json", r#"{"format_version":999,"files":{}}"#);
+    let custom = "# 사용자 수정\r\n";
+    let metadata = "{\r\n  \"format_version\": 999, \"files\": {}\r\n}\r\n";
+    temp.put("user/act-3.toml", custom);
+    temp.put("guide_copies.json", metadata);
     assert!(temp.reset(3).unwrap_err().contains("읽기 전용 상태 파일"));
-    assert!(!temp.0.path().join("user/act-3.toml").exists());
     assert_eq!(
-        std::fs::read_to_string(temp.0.path().join("user/backup/act-3.toml.20261117101500"))
-            .unwrap(),
-        "사용자 수정"
+        std::fs::read(temp.0.path().join("user/act-3.toml")).unwrap(),
+        custom.as_bytes()
     );
     assert_eq!(
-        std::fs::read_to_string(temp.copies_file()).unwrap(),
-        r#"{"format_version":999,"files":{}}"#
+        std::fs::read(temp.copies_file()).unwrap(),
+        metadata.as_bytes()
+    );
+    assert!(
+        !temp
+            .0
+            .path()
+            .join("user/backup/act-3.toml.20261117101500")
+            .exists()
     );
 }
 

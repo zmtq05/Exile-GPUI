@@ -259,9 +259,6 @@ impl Document {
                 Ok(Scope::Group(set, index))
             }
             (Scope::Group(set, group), "Gem") => {
-                if self.gem_count == MAX_GEMS {
-                    return Err("Gem limit exceeded");
-                }
                 let mut name_spec = None;
                 let mut xml_gem_id = None;
                 let mut enabled = true;
@@ -274,12 +271,19 @@ impl Document {
                     }
                     Ok(())
                 })?;
-                let name_spec = match name_spec.filter(|name| !name.is_empty()) {
-                    Some(name) => name,
-                    // PoB2 saves unnamed slots when only their level or quality was edited.
-                    None if pack.meta.game == Game::Poe2 => return Ok(Scope::Ignored),
-                    None => return Err("missing nameSpec"),
-                };
+                // PoB saves unnamed slots when only their level or quality was edited.
+                let unnamed = name_spec.as_deref() == Some("");
+                if (unnamed && xml_gem_id.is_none())
+                    || (pack.meta.game == Game::Poe2 && (unnamed || name_spec.is_none()))
+                {
+                    return Ok(Scope::Ignored);
+                }
+                if self.gem_count == MAX_GEMS {
+                    return Err("Gem limit exceeded");
+                }
+                let name_spec = name_spec
+                    .filter(|name| !name.is_empty())
+                    .ok_or("missing nameSpec")?;
                 let gem = if pack.meta.game == Game::Poe2 {
                     xml_gem_id
                         .as_deref()

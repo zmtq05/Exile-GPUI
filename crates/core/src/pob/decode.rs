@@ -26,7 +26,7 @@ pub fn decode(input: &str) -> Result<Vec<u8>, PobError> {
     if text.is_empty() {
         return Err(PobError::Empty);
     }
-    if text.starts_with('<') {
+    if text.starts_with('<') || text.starts_with("\u{FEFF}<") {
         return Ok(text.as_bytes().to_vec());
     }
 

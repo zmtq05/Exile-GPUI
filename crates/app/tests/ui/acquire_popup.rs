@@ -3,7 +3,11 @@ use exile_app::{
     paste::PasteOutcome,
     session::{NoticeLevel, Session},
     slots::SlotBank,
-    ui::acquire_popup::popup_rect,
+    ui::{
+        DebugState, SessionModel,
+        acquire_popup::{AcquireView, Input, popup_rect},
+        theme::Theme,
+    },
 };
 use exile_core::{
     datapack::{Classes, DataPack},
@@ -15,7 +19,16 @@ use exile_core::{
     settings::Settings,
     state::{Loaded, PobRaw, SlotProgress, SlotState},
 };
-use std::{path::PathBuf, sync::Arc};
+use gpui::{
+    AppContext, Modifiers, MouseButton, ScrollDelta, ScrollEvent, TestAppContext,
+    VisualTestContext, point, px, size,
+};
+use std::{
+    cell::{Cell, RefCell},
+    path::PathBuf,
+    rc::Rc,
+    sync::Arc,
+};
 
 fn fixture(act: u8) -> Session {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
@@ -240,25 +253,17 @@ fn popup_fits_or_scrolls_and_restores_position_not_stale_dimensions() {
     assert_eq!(popup_rect(client, 200, 600, None).0.height, 600);
 }
 
-#[test]
-fn scrolling_keeps_row_click_targets_and_fixed_top_controls() {
-    use exile_app::ui::{
-        DebugState, SessionModel,
-        acquire_popup::{AcquireView, Input},
-        theme::Theme,
-    };
-    use gpui::{AppContext, ScrollDelta, ScrollEvent, TestAppContext, point, px, size};
-    use std::{
-        cell::{Cell, RefCell},
-        rc::Rc,
-    };
+fn open_acquire_view(
+    app: &mut TestAppContext,
+    measured: Rc<Cell<(u32, u32)>>,
+    input: impl Fn(u64, Input) + 'static,
+) -> (u64, &mut VisualTestContext) {
     let mut session = fixture(2);
     let mut paste = PasteState::default();
     let id = paste.purchase(&session).unwrap().id;
     paste.complete(done(id), &session, true);
     paste.popup_shown(&mut session, shown(id)).unwrap();
     let purchase = paste.popup.clone().unwrap();
-    let mut app = TestAppContext::single();
     app.update(|cx| {
         cx.set_global(Theme {
             font_family: "Malgun Gothic".into(),
@@ -270,21 +275,23 @@ fn scrolling_keeps_row_click_targets_and_fixed_top_controls() {
         debug: DebugState::default(),
         force_redraw: false,
     });
-    let events = Rc::new(RefCell::new(Vec::new()));
-    let captured = events.clone();
-    let measured = Rc::new(Cell::new((0, 0)));
     let (_, cx) = app.add_window_view(|_, cx| {
-        AcquireView::new(
-            model.clone(),
-            purchase,
-            240,
-            measured.clone(),
-            Rc::new(move |id, input| captured.borrow_mut().push((id, input))),
-            cx,
-        )
+        AcquireView::new(model, purchase, 240, measured, Rc::new(input), cx)
     });
     cx.simulate_resize(size(px(240.), px(100.)));
     cx.run_until_parked();
+    (id, cx)
+}
+
+#[test]
+fn scrolling_keeps_row_click_targets_and_fixed_top_controls() {
+    let mut app = TestAppContext::single();
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let captured = Rc::clone(&events);
+    let measured = Rc::new(Cell::new((0, 0)));
+    let (id, cx) = open_acquire_view(&mut app, Rc::clone(&measured), move |id, input| {
+        captured.borrow_mut().push((id, input));
+    });
     assert!(measured.get().1 > 100);
     let first = cx.debug_bounds("purchase-row-0").unwrap();
     let close = cx.debug_bounds("purchase-close").unwrap();
@@ -311,6 +318,79 @@ fn scrolling_keeps_row_click_targets_and_fixed_top_controls() {
         "events={:?}",
         events.borrow()
     );
+}
+
+#[test]
+fn page_buttons_reach_the_last_purchase_without_wheel_input_or_dragging() {
+    let mut app = TestAppContext::single();
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let captured = Rc::clone(&events);
+    let measured = Rc::new(Cell::new((0, 0)));
+    let (id, cx) = open_acquire_view(&mut app, Rc::clone(&measured), move |id, input| {
+        captured.borrow_mut().push((id, input));
+    });
+    let list = cx.debug_bounds("purchase-scroll").unwrap();
+    let down = cx.debug_bounds("acquire-page-down").unwrap();
+    let last = "purchase-row-11";
+    let is_visible = |cx: &mut VisualTestContext| {
+        cx.debug_bounds(last)
+            .is_some_and(|row| list.contains(&row.center()))
+    };
+    assert!(down.bottom() <= list.top());
+    assert!(!is_visible(cx));
+
+    for _ in 0..12 {
+        cx.simulate_click(down.center(), Modifiers::default());
+        cx.run_until_parked();
+        if is_visible(cx) {
+            break;
+        }
+    }
+    assert!(is_visible(cx));
+    assert_eq!(cx.debug_bounds("acquire-page-down").unwrap(), down);
+    let target = cx.debug_bounds(last).unwrap().center();
+    cx.simulate_click(target, Modifiers::default());
+    cx.run_until_parked();
+    assert!(
+        matches!(&events.borrow()[..], [(generation, Input::Toggle(11))] if *generation == id),
+        "events={:?}",
+        events.borrow()
+    );
+
+    let (width, height) = measured.get();
+    cx.simulate_resize(size(px(width as f32), px(height as f32)));
+    cx.run_until_parked();
+    let list = cx.debug_bounds("purchase-scroll").unwrap();
+    assert_eq!(cx.debug_bounds("purchase-row-0").unwrap().top(), list.top());
+    assert!(cx.debug_bounds(last).unwrap().bottom() <= list.bottom());
+}
+
+#[test]
+fn purchase_row_and_close_require_left_down_and_left_up() {
+    let mut app = TestAppContext::single();
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let captured = Rc::clone(&events);
+    let (id, cx) = open_acquire_view(&mut app, Rc::default(), move |id, input| {
+        captured.borrow_mut().push((id, input));
+    });
+    let modifiers = Modifiers::default();
+    for selector in ["purchase-row-0", "purchase-close"] {
+        let center = cx.debug_bounds(selector).unwrap().center();
+        cx.simulate_mouse_down(center, MouseButton::Left, modifiers);
+        cx.simulate_mouse_up(center, MouseButton::Right, modifiers);
+        assert!(events.borrow().is_empty());
+        cx.simulate_click(center, modifiers);
+        let received = events.borrow_mut().pop();
+        match selector {
+            "purchase-row-0" => {
+                assert!(
+                    matches!(received, Some((generation, Input::Toggle(0))) if generation == id)
+                );
+            }
+            _ => assert!(matches!(received, Some((generation, Input::Close)) if generation == id)),
+        }
+        assert!(events.borrow().is_empty());
+    }
 }
 
 #[test]

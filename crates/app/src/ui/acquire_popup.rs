@@ -1,5 +1,6 @@
 use super::{
     SessionModel,
+    map_info::{is_left_click, scroll_page_buttons},
     theme::{self, Theme},
 };
 use crate::{
@@ -10,7 +11,7 @@ use crate::{
     save_queue::SaveQueue,
 };
 use exile_core::{
-    geometry::{PhysicalPoint, PhysicalRect, clamp_into},
+    geometry::{PhysicalPoint, PhysicalRect, clamp_into, physical_height_ceil},
     guide::SpanKind,
     state::{AppState, Loaded, to_json_bytes},
 };
@@ -19,8 +20,8 @@ use exile_platform::{
     window::{self, WindowMode},
 };
 use gpui::{
-    AsyncApp, Context, Entity, MouseButton, Render, SharedString, Subscription, Window, div,
-    prelude::*,
+    AsyncApp, Context, Entity, MouseButton, Render, ScrollHandle, SharedString, Subscription,
+    Window, div, prelude::*,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -125,6 +126,7 @@ struct Label {
 pub struct AcquireView {
     purchase: Rc<Purchase>,
     labels: Vec<Label>,
+    scroll: ScrollHandle,
     background_pressed: bool,
     client_width: u32,
     measured: Rc<Cell<(u32, u32)>>,
@@ -163,6 +165,7 @@ impl AcquireView {
         Self {
             purchase,
             labels,
+            scroll: ScrollHandle::new(),
             background_pressed: false,
             client_width,
             measured,
@@ -233,23 +236,28 @@ impl Render for AcquireView {
                     .child(theme::checkbox(label.checked, theme, scale))
                     .child(name)
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(move |_, _, _| input(id, Input::Toggle(i))),
+                    .on_click(move |event, _, _| {
+                        if is_left_click(event) {
+                            input(id, Input::Toggle(i));
+                        }
+                    }),
             );
         }
         let measured = Rc::clone(&self.measured);
-        let grip_height = theme.px(12., scale);
+        let scroll = self.scroll.clone();
         let top_padding = theme.px(3., scale);
         let bottom_padding = theme.px(8., scale);
         let gap = theme.px(6., scale);
-        let chrome = grip_height + top_padding + bottom_padding + gap + theme::px(2., scale);
+        let chrome =
+            top_padding + bottom_padding + gap + theme::px(2. * theme::BORDER_WIDTH, scale);
+        let page_buttons =
+            scroll_page_buttons(&self.scroll, "acquire", theme, scale, cx).map(|button| {
+                button.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            });
         let list = div()
-            .on_children_prepainted(move |bounds, _, _| {
-                measured.set((
-                    width,
-                    (f32::from(bounds[0].size.height + chrome) * scale).ceil() as u32,
-                ))
-            })
             .id("purchase-scroll")
+            .debug_selector(|| "purchase-scroll".into())
+            .track_scroll(&self.scroll)
             .flex()
             .flex_col()
             .min_h_0()
@@ -264,6 +272,13 @@ impl Render for AcquireView {
             .pb(bottom_padding)
             .gap(gap)
             .pr(theme.px(24., scale))
+            .on_children_prepainted(move |bounds, _, _| {
+                // Placement needs the full body height even when the viewport clips it.
+                if let Some(body) = scroll.bounds_for_item(0) {
+                    let height = bounds[0].size.height + body.size.height + chrome;
+                    measured.set((width, physical_height_ceil(height.into(), scale)));
+                }
+            })
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |view, _, _, _| {
@@ -277,20 +292,29 @@ impl Render for AcquireView {
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::released))
             .child(
                 div()
-                    .h(grip_height)
                     .flex()
                     .flex_shrink_0()
                     .items_center()
-                    .justify_center()
-                    .debug_selector(|| "purchase-grip".into())
+                    .gap(theme.px(4., scale))
                     .child(
                         div()
-                            .w(theme.px(32., scale))
-                            .max_w_full()
-                            .h(theme::px(2., scale))
-                            .rounded(theme::px(1., scale))
-                            .bg(theme::BUTTON_BORDER),
-                    ),
+                            .flex_1()
+                            .min_w_0()
+                            .h(theme.px(12., scale))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .debug_selector(|| "purchase-grip".into())
+                            .child(
+                                div()
+                                    .w(theme.px(32., scale))
+                                    .max_w_full()
+                                    .h(theme::px(2., scale))
+                                    .rounded(theme::px(1., scale))
+                                    .bg(theme::BUTTON_BORDER),
+                            ),
+                    )
+                    .children(page_buttons),
             )
             .child(list)
             .child(
@@ -298,7 +322,11 @@ impl Render for AcquireView {
                     .id("purchase-close")
                     .debug_selector(|| "purchase-close".into())
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(move |_, _, _| close(id, Input::Close)),
+                    .on_click(move |event, _, _| {
+                        if is_left_click(event) {
+                            close(id, Input::Close);
+                        }
+                    }),
             )
     }
 }

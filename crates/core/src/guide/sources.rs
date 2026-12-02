@@ -215,21 +215,47 @@ pub fn reset_act(
 ) -> Result<bool, String> {
     let name = format!("act-{act}.toml");
     let source = user_dir.join(&name);
-    let moved = source.exists();
-    if moved {
+    let backup = if source.exists() {
         let backup_dir = user_dir.join("backup");
         fs::create_dir_all(&backup_dir).map_err(|error| error.to_string())?;
         let backup = backup_dir.join(format!("{name}.{stamp}"));
         if backup.try_exists().map_err(|error| error.to_string())? {
             return Err(format!("백업 파일이 이미 있습니다: {}", backup.display()));
         }
-        fs::rename(&source, backup).map_err(|error| error.to_string())?;
-    }
-    update_atomic::<GuideCopies>(copies_file, |copies| {
+        fs::rename(&source, &backup).map_err(|error| error.to_string())?;
+        Some(backup)
+    } else {
+        None
+    };
+    if let Err(error) = update_atomic::<GuideCopies>(copies_file, |copies| {
         copies.files.remove(&name);
-    })
-    .map_err(|error| error.to_string())?;
-    Ok(moved)
+    }) {
+        if let Some(backup) = &backup {
+            let restored = (|| -> io::Result<()> {
+                let mut original = fs::File::open(backup)?;
+                let mut temp = tempfile::NamedTempFile::new_in(user_dir)?;
+                io::copy(&mut original, &mut temp)?;
+                temp.as_file().sync_all()?;
+                temp.persist_noclobber(&source)
+                    .map_err(|error| error.error)?;
+                Ok(())
+            })();
+            restored.map_err(|rollback| {
+                format!(
+                    "{error}; 가이드 복원 실패: {rollback} (백업: {})",
+                    backup.display()
+                )
+            })?;
+            fs::remove_file(backup).map_err(|cleanup| {
+                format!(
+                    "{error}; 백업 삭제 실패: {cleanup} (백업: {})",
+                    backup.display()
+                )
+            })?;
+        }
+        return Err(error.to_string());
+    }
+    Ok(backup.is_some())
 }
 
 pub struct StaleCopy {

@@ -78,6 +78,19 @@ fn raw_xml_is_accepted() {
 }
 
 #[test]
+fn raw_xml_with_utf8_bom_parses_to_the_same_pob() {
+    let pack = pack();
+    let xml = document(r#"<Skills><SkillSet id="1"/></Skills>"#);
+    let expected = pob::parse(&xml, &pack).unwrap();
+    for prefix in ["\u{FEFF}", " \t\r\n\u{FEFF}"] {
+        assert_eq!(
+            pob::parse(&format!("{prefix}{xml}"), &pack).unwrap(),
+            expected
+        );
+    }
+}
+
+#[test]
 fn empty_input_is_explicit() {
     for input in ["", " \t\r\n\x0c"] {
         assert_eq!(decode::decode(input), Err(PobError::Empty));
@@ -471,11 +484,28 @@ fn xml_gem_limit_counts_retained_gems_across_sets() {
             <SkillSet id='2'><Skill>{gems}\n{extra}</Skill></SkillSet></Skills><Import><Gem/></Import>"
         )
     };
-    let pob = parsed(&body(""));
+    let pob = parsed(&body(
+        r#"<Gem nameSpec="" level="1" quality="0" enabled="true"/>"#,
+    ));
     for set in &pob.skill_sets {
         assert_eq!(set.groups[0].gems.len(), 2_048);
     }
     assert_xml_limit_at_second_line(&document(&body("<Gem/>")), "Gem limit exceeded");
+}
+
+#[test]
+fn poe1_unnamed_gem_slot_is_ignored() {
+    let build = parsed(
+        r#"<Skills><SkillSet id="1"><Skill><Gem nameSpec="" level="1" quality="0" enabled="true"/><Gem nameSpec="Fireball"/></Skill></SkillSet></Skills>"#,
+    );
+    let gems = &build.skill_sets[0].groups[0].gems;
+    assert_eq!(gems.len(), 1);
+    assert_eq!(gems[0].name_spec, "Fireball");
+    assert_eq!(
+        gems[0].gem,
+        Some(GemId::from("Metadata/Items/Gems/SkillGemFireball"))
+    );
+    assert!(build.warnings.is_empty());
 }
 
 #[test]
@@ -940,6 +970,7 @@ fn malformed_required_values_and_xml_are_rejected_without_leaking() {
         r#"<Tree><Spec classId="3" ascendClassId="2" nodes="1,private-synthetic"/></Tree><Skills><SkillSet id="1"/></Skills>"#,
         r#"<Tree><Spec classId="3" ascendClassId="2" masteryEffects="{1,private-synthetic}"/></Tree><Skills><SkillSet id="1"/></Skills>"#,
         r#"<Skills><SkillSet id="1"><Skill><Gem/></Skill></SkillSet></Skills>"#,
+        r#"<Skills><SkillSet id="1"><Skill><Gem nameSpec="" gemId="Metadata/Items/Gems/SkillGemFireball"/></Skill></SkillSet></Skills>"#,
         r#"<Skills><SkillSet id="1" title="&private-synthetic;"/></Skills>"#,
     ] {
         let error = assert_xml_error(document(body).as_bytes());

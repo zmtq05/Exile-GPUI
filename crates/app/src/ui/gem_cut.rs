@@ -16,7 +16,10 @@ use gpui::{
     div, point, prelude::*, px,
 };
 
-use super::theme::{self, Theme};
+use super::{
+    map_info::{is_left_click, scroll_page_buttons},
+    theme::{self, Theme},
+};
 use crate::overlay::{
     OverlayWindow, adopt_overlay, gem_cut_rect, open_hidden_overlay, place_overlay_and_measure,
 };
@@ -146,7 +149,11 @@ impl GemCutView {
         } else {
             row.cursor_pointer()
                 .hover(|row| row.bg(theme::BUTTON_BORDER))
-                .on_click(cx.listener(move |view, _, window, _| view.search(window, target, 0)))
+                .on_click(cx.listener(move |view, event, window, _| {
+                    if is_left_click(event) {
+                        view.search(window, target, 0);
+                    }
+                }))
         };
         div()
             .flex_shrink_0()
@@ -161,8 +168,10 @@ impl GemCutView {
                             .child(format!("검색 {}/{}", page + 1, patterns.len()))
                             .cursor_pointer()
                             .hover(|row| row.bg(theme::BUTTON_BORDER))
-                            .on_click(cx.listener(move |view, _, window, _| {
-                                view.search(window, target, page)
+                            .on_click(cx.listener(move |view, event, window, _| {
+                                if is_left_click(event) {
+                                    view.search(window, target, page);
+                                }
                             }))
                     }),
                 ))
@@ -176,6 +185,7 @@ impl Render for GemCutView {
         let theme = cx.global::<Theme>();
         let body = div()
             .id("gem-cut-scroll")
+            .debug_selector(|| "gem-cut-scroll".into())
             .track_scroll(&self.scroll)
             .flex()
             .flex_col()
@@ -196,8 +206,8 @@ impl Render for GemCutView {
                             .child(set.title.clone())
                             .cursor_pointer()
                             .hover(|row| row.bg(theme::BUTTON_BORDER))
-                            .on_click(cx.listener(move |view, _, _, cx| {
-                                if view.selected != index {
+                            .on_click(cx.listener(move |view, event, _, cx| {
+                                if is_left_click(event) && view.selected != index {
                                     view.selected = index;
                                     view.scroll.set_offset(point(px(0.), px(0.)));
                                     cx.notify();
@@ -236,9 +246,24 @@ impl Render for GemCutView {
             .size_full()
             .child(
                 div()
+                    .flex()
                     .flex_shrink_0()
-                    .font_weight(FontWeight::BOLD)
-                    .child("젬 세공"),
+                    .items_center()
+                    .gap(theme.px(4., scale))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .font_weight(FontWeight::BOLD)
+                            .child("젬 세공"),
+                    )
+                    .children(scroll_page_buttons(
+                        &self.scroll,
+                        "gem-cut",
+                        theme,
+                        scale,
+                        cx,
+                    )),
             )
             .child(body)
     }
@@ -331,9 +356,69 @@ mod tests {
         guide::Bandit,
         pob::{PobGem, SkillGroup, SkillSet},
     };
-    use gpui::{Modifiers, TestAppContext, size};
+    use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext, size};
 
     use super::*;
+
+    fn test_app() -> TestAppContext {
+        let app = TestAppContext::single();
+        app.update(|cx| {
+            cx.set_global(Theme {
+                font_family: theme::FONT_FAMILY.into(),
+                font_size: 14,
+            })
+        });
+        app
+    }
+
+    #[test]
+    fn gem_cut_page_buttons_reach_the_last_search_group_without_wheel_input() {
+        let picked = Rc::new(RefCell::new(Vec::new()));
+        let callback = Rc::clone(&picked);
+        let mut app = test_app();
+        let (_, cx) = app.add_window_view(|_, _| GemCutView {
+            sets: vec![Set {
+                title: "세트 1".into(),
+                all_patterns: vec![".*".into()],
+                groups: (0..12)
+                    .map(|index| Group {
+                        label: format!("Group {index}").into(),
+                        patterns: vec![format!("^group {index}$")],
+                        gems: vec![],
+                    })
+                    .collect(),
+            }],
+            selected: 0,
+            all_label: "모든 스킬 젬",
+            scroll: ScrollHandle::new(),
+            on_search: Box::new(move |_, pattern| callback.borrow_mut().push(pattern)),
+        });
+        cx.simulate_resize(size(px(360.), px(120.)));
+        cx.run_until_parked();
+        let list = cx.debug_bounds("gem-cut-scroll").unwrap();
+        let down = cx.debug_bounds("gem-cut-page-down").unwrap();
+        let last = "gem-cut-search-Group 11";
+        let is_visible = |cx: &mut VisualTestContext| {
+            cx.debug_bounds(last)
+                .is_some_and(|row| list.contains(&row.center()))
+        };
+        assert!(down.bottom() <= list.top());
+        assert!(!is_visible(cx));
+
+        for _ in 0..12 {
+            cx.simulate_click(down.center(), Modifiers::default());
+            cx.run_until_parked();
+            if is_visible(cx) {
+                break;
+            }
+        }
+        assert!(is_visible(cx));
+        assert_eq!(cx.debug_bounds("gem-cut-page-down").unwrap(), down);
+        let target = cx.debug_bounds(last).unwrap().center();
+        cx.simulate_click(target, Modifiers::default());
+        cx.run_until_parked();
+        assert_eq!(*picked.borrow(), ["^group 11$"]);
+    }
 
     #[test]
     fn gem_cut_renders_and_searches_the_selected_set_repeatedly() {
@@ -371,13 +456,7 @@ mod tests {
         };
         let picked = Rc::new(RefCell::new(Vec::new()));
         let callback = Rc::clone(&picked);
-        let mut app = TestAppContext::single();
-        app.update(|cx| {
-            cx.set_global(Theme {
-                font_family: theme::FONT_FAMILY.into(),
-                font_size: 14,
-            })
-        });
+        let mut app = test_app();
         let (_, cx) = app.add_window_view(|_, _| {
             GemCutView::new(
                 &pob,
@@ -393,15 +472,29 @@ mod tests {
         cx.simulate_resize(size(px(360.), px(440.)));
         cx.run_until_parked();
         assert!(cx.debug_bounds("gem-cut-search-화염구 묶음").is_none());
-        let mut click = |selector| {
+        let modifiers = Modifiers::default();
+        let mismatched_click = |cx: &mut VisualTestContext, selector| {
             let center = cx.debug_bounds(selector).unwrap().center();
-            cx.simulate_click(center, Modifiers::default());
+            cx.simulate_mouse_down(center, MouseButton::Left, modifiers);
+            cx.simulate_mouse_up(center, MouseButton::Right, modifiers);
             cx.run_until_parked();
         };
-        click("gem-cut-search-위상 질주 묶음");
-        click("gem-cut-set-0");
-        click("gem-cut-search-화염구 묶음");
-        click("gem-cut-search-모든 스킬 젬");
+        let click = |cx: &mut VisualTestContext, selector| {
+            let center = cx.debug_bounds(selector).unwrap().center();
+            cx.simulate_click(center, modifiers);
+            cx.run_until_parked();
+        };
+        mismatched_click(cx, "gem-cut-search-위상 질주 묶음");
+        assert!(picked.borrow().is_empty());
+        click(cx, "gem-cut-search-위상 질주 묶음");
+        assert_eq!(*picked.borrow(), ["^(위상.질주)$"]);
+
+        mismatched_click(cx, "gem-cut-set-0");
+        assert!(cx.debug_bounds("gem-cut-search-화염구 묶음").is_none());
+        assert_eq!(*picked.borrow(), ["^(위상.질주)$"]);
+        click(cx, "gem-cut-set-0");
+        click(cx, "gem-cut-search-화염구 묶음");
+        click(cx, "gem-cut-search-모든 스킬 젬");
         assert_eq!(
             *picked.borrow(),
             ["^(위상.질주)$", "^(화염구)$", "^(화염구)$"]
