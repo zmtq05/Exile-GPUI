@@ -2,13 +2,14 @@ use std::time::{Duration, Instant};
 
 use exile_core::{
     datapack::is_hideout,
+    game::Game,
     ids::AreaId,
     timer::{CampaignCsv, CampaignTimer, Split, TimerDisplay},
 };
 
 use crate::slots::read_only;
 
-use super::{Session, UiNotice};
+use super::{NoticeLevel, Session, UiNotice};
 
 impl Session {
     pub(crate) fn campaign_timer_enabled(&self) -> bool {
@@ -47,6 +48,20 @@ impl Session {
         if self.campaign_clock.running() {
             self.stop_campaign_timer();
             return Ok(true);
+        }
+        if !self.active_state().campaign_timer.has_started()
+            && self.game() == Game::Poe1
+            && self
+                .last_observed_area
+                .as_ref()
+                .and_then(|area| self.pack.names.areas.get(area))
+                .is_some_and(|entry| entry.act >= 2)
+        {
+            return Err(UiNotice::new(
+                "campaign-timer-start-act",
+                "새 캠페인 타이머는 1막에서만 시작할 수 있습니다",
+                NoticeLevel::Error,
+            ));
         }
         if !self.bank.current_mut().state.campaign_timer.start(stamp) {
             return Ok(false);

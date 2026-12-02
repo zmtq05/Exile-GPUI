@@ -2,6 +2,7 @@ use std::{
     fs,
     io::{self, Write},
     path::{Path, PathBuf},
+    sync::Mutex,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -160,6 +161,18 @@ fn prepare_save(dir: &Path, bytes: &[u8]) -> io::Result<NamedTempFile> {
     Ok(temp)
 }
 
+// A save and recovery share the same backup name for a given target.
+static CONDITIONAL_SAVE_LOCK: Mutex<()> = Mutex::new(());
+const SAVING_BACKUP_SUFFIX: &str = ".saving-backup";
+
+/// Restore the previous file after an interrupted conditional save.
+pub fn recover_backup_if_missing(path: &Path) -> io::Result<bool> {
+    let _guard = CONDITIONAL_SAVE_LOCK
+        .lock()
+        .map_err(|error| io::Error::other(error.to_string()))?;
+    restore_displaced(&suffixed_path(path, SAVING_BACKUP_SUFFIX), path)
+}
+
 /// Publish only if the previous contents match, or create the file if `expected` is `None`.
 pub fn save_atomic_if_matches(
     path: &Path,
@@ -167,9 +180,13 @@ pub fn save_atomic_if_matches(
     bytes: &[u8],
 ) -> Result<ConditionalSave, StoreError> {
     let save = || -> io::Result<ConditionalSave> {
-        let dir = save_dir(path);
-        let temp = prepare_save(dir, bytes)?;
-        let backup = if let Some(expected) = expected {
+        let temp = prepare_save(save_dir(path), bytes)?;
+        let _guard = CONDITIONAL_SAVE_LOCK
+            .lock()
+            .map_err(|error| io::Error::other(error.to_string()))?;
+        let backup = suffixed_path(path, SAVING_BACKUP_SUFFIX);
+        restore_displaced(&backup, path)?;
+        if let Some(expected) = expected {
             match fs::read(path) {
                 Ok(current) if current == expected => {}
                 Ok(_) => return Ok(ConditionalSave::Stale),
@@ -178,7 +195,6 @@ pub fn save_atomic_if_matches(
                 }
                 Err(error) => return Err(error),
             }
-            let backup = NamedTempFile::new_in(dir)?.into_temp_path();
             match fs::rename(path, &backup) {
                 Ok(()) => {}
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -188,24 +204,26 @@ pub fn save_atomic_if_matches(
             }
             // Recheck the file we actually moved: another writer could have replaced it.
             match fs::read(&backup) {
-                Ok(displaced) if displaced == expected => Some(backup),
+                Ok(displaced) if displaced == expected => {}
                 other => {
-                    restore_displaced(backup, path)?;
+                    restore_displaced(&backup, path)?;
                     return other.map(|_| ConditionalSave::Stale);
                 }
             }
-        } else {
-            None
-        };
+        }
 
         match temp.persist_noclobber(path) {
-            Ok(_) => Ok(ConditionalSave::Saved),
+            Ok(_) => {
+                // The target is committed even if a stale backup cannot be removed.
+                let _ = fs::remove_file(&backup);
+                Ok(ConditionalSave::Saved)
+            }
             Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => {
                 Ok(ConditionalSave::Stale)
             }
             Err(error) => {
-                if let Some(backup) = backup {
-                    restore_displaced(backup, path)?;
+                if expected.is_some() {
+                    restore_displaced(&backup, path)?;
                 }
                 Err(error.error)
             }
@@ -214,24 +232,29 @@ pub fn save_atomic_if_matches(
     save().map_err(|error| StoreError::Io(error.to_string()))
 }
 
-fn restore_displaced(backup: TempPath, path: &Path) -> io::Result<()> {
-    match fs::hard_link(&backup, path) {
-        Ok(()) => return Ok(()),
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => return Ok(()),
+fn restore_displaced(backup: &Path, path: &Path) -> io::Result<bool> {
+    if path.try_exists()? || !backup.try_exists()? {
+        return Ok(false);
+    }
+    match fs::hard_link(backup, path) {
+        Ok(()) => {
+            let _ = fs::remove_file(backup);
+            return Ok(true);
+        }
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => return Ok(false),
         Err(_) => {}
     }
     // An existence check followed by a regular rename could overwrite a new arrival.
+    let mut backup = TempPath::try_from_path(backup)?;
+    backup.disable_cleanup(true);
     match backup.persist_noclobber(path) {
-        Ok(()) => Ok(()),
-        Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
-        Err(mut error) => {
-            error.path.disable_cleanup(true);
-            Err(io::Error::other(format!(
-                "{} (backup: {})",
-                error.error,
-                error.path.display()
-            )))
-        }
+        Ok(()) => Ok(true),
+        Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => Ok(false),
+        Err(error) => Err(io::Error::other(format!(
+            "{} (backup: {})",
+            error.error,
+            error.path.display()
+        ))),
     }
 }
 
@@ -276,4 +299,25 @@ pub fn utc_civil_secs(seconds: u64) -> (i64, i64, i64, u64, u64, u64) {
 fn utc_stamp(time: SystemTime) -> String {
     let (year, month, day, hour, minute, second) = utc_civil(time);
     format!("{year:04}{month:02}{day:02}T{hour:02}{minute:02}{second:02}Z")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn conditional_save_removes_the_backup_after_publish() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("search_strings.toml");
+        let backup = suffixed_path(&path, SAVING_BACKUP_SUFFIX);
+        fs::write(&path, b"previous").unwrap();
+        fs::write(&backup, b"stale backup").unwrap();
+
+        assert_eq!(
+            save_atomic_if_matches(&path, Some(b"previous"), b"replacement").unwrap(),
+            ConditionalSave::Saved
+        );
+        assert_eq!(fs::read(path).unwrap(), b"replacement");
+        assert!(!backup.exists());
+    }
 }

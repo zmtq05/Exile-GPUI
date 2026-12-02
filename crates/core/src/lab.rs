@@ -149,7 +149,10 @@ impl Compass {
 }
 
 pub fn looks_like_compass_json(text: &str) -> bool {
-    text.contains("\"difficulty\":")
+    text.split("\"difficulty\"").skip(1).any(|tail| {
+        tail.trim_start_matches([' ', '\t', '\r', '\n'])
+            .starts_with(':')
+    })
 }
 
 pub fn is_compass_url(text: &str) -> bool {
@@ -272,9 +275,14 @@ impl Tracker {
         }
     }
 
-    pub fn start(compass: &Compass, current_area_id: &str, current_name: Option<&str>) -> Self {
+    pub fn start(
+        compass: &Compass,
+        current_area_id: &str,
+        current_name: Option<&str>,
+        initial_seed: Option<u64>,
+    ) -> Self {
         let mut tracker = Self::new(compass.rooms.len());
-        tracker.on_area(compass, current_area_id, None);
+        tracker.on_area(compass, current_area_id, initial_seed);
         if let Some(name) = current_name {
             tracker.on_entered(compass, name);
         }

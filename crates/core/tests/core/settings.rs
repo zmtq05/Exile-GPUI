@@ -334,7 +334,8 @@ omni = "`" # 변경하지 않음
 "#;
     fs::write(&file, before).unwrap();
     let ui = custom_ui();
-    save_ui(&file, &ui).unwrap();
+    let previous = Settings::parse(&file, before).unwrap().ui;
+    save_ui(&file, &previous, &ui).unwrap();
     let saved = fs::read_to_string(&file).unwrap();
     assert_eq!(
         saved,
@@ -359,7 +360,7 @@ fn save_ui_adds_missing_section_without_replacing_legacy_settings() {
     let before = "# 사용자 설정\n[debug]\npanel = true # 표시\n";
     fs::write(&file, before).unwrap();
     let ui = custom_ui();
-    save_ui(&file, &ui).unwrap();
+    save_ui(&file, &Ui::default(), &ui).unwrap();
     let saved = fs::read_to_string(&file).unwrap();
     assert!(saved.starts_with(before));
     let parsed = Settings::parse(&file, &saved).unwrap();
@@ -372,7 +373,7 @@ fn save_ui_creates_full_default_file_with_selected_font() {
     let dir = TestDir::new();
     let file = dir.file();
     let ui = custom_ui();
-    save_ui(&file, &ui).unwrap();
+    save_ui(&file, &Ui::default(), &ui).unwrap();
     let saved = fs::read_to_string(&file).unwrap();
     assert_eq!(
         saved,
@@ -407,7 +408,7 @@ fn save_ui_leaves_unreadable_or_unparseable_file_untouched() {
         b"ui = 17\n",
     ] {
         fs::write(&file, before).unwrap();
-        assert!(save_ui(&file, &custom_ui()).is_err());
+        assert!(save_ui(&file, &Ui::default(), &custom_ui()).is_err());
         assert_eq!(fs::read(&file).unwrap(), before);
     }
 }
@@ -433,7 +434,8 @@ fn save_ui_preserves_crlf_and_every_byte_outside_the_ui_values() {
     );
     for before in [before, before.trim_end_matches("\r\n")] {
         fs::write(&file, before).unwrap();
-        save_ui(&file, &custom_ui()).unwrap();
+        let previous = Settings::parse(&file, before).unwrap().ui;
+        save_ui(&file, &previous, &custom_ui()).unwrap();
         let expected = before
             .replace("\"Original\"", "\"Malgun Gothic\"")
             .replace("= 17", "= 21")
@@ -466,7 +468,8 @@ fn save_ui_replaces_only_the_ui_values_with_mixed_line_endings() {
         "# 파일 끝",
     );
     fs::write(&file, before).unwrap();
-    save_ui(&file, &custom_ui()).unwrap();
+    let previous = Settings::parse(&file, before).unwrap().ui;
+    save_ui(&file, &previous, &custom_ui()).unwrap();
     let expected = before
         .replace("= 8", "= 21")
         .replace("'Original'", "\"Malgun Gothic\"")
@@ -476,6 +479,45 @@ fn save_ui_replaces_only_the_ui_values_with_mixed_line_endings() {
         .replace("zone_layouts = true", "zone_layouts = false")
         .replace("lab_layout = false", "lab_layout = true");
     assert_eq!(fs::read(&file).unwrap(), expected.as_bytes());
+}
+
+#[test]
+fn save_ui_preserves_external_font_edit_between_toggle_saves() {
+    let dir = TestDir::new();
+    let file = dir.file();
+    let before = concat!(
+        "[ui]\r\n",
+        "font_family = \"Original\"\r\n",
+        "campaign_timer = false\r\n",
+        "guide_fade = false\r\n",
+    );
+    fs::write(&file, before).unwrap();
+    let initial = Settings::parse(&file, before).unwrap().ui;
+    let baseline = Ui {
+        campaign_timer: true,
+        ..initial.clone()
+    };
+    save_ui(&file, &initial, &baseline).unwrap();
+    let external = fs::read_to_string(&file).unwrap().replace(
+        "font_family = \"Original\"",
+        "  font_family  =  'External Font'   # 사용자 글꼴",
+    );
+    fs::write(&file, &external).unwrap();
+    let next = Ui {
+        guide_fade: true,
+        ..baseline.clone()
+    };
+    save_ui(&file, &baseline, &next).unwrap();
+
+    let saved = fs::read_to_string(&file).unwrap();
+    assert_eq!(
+        saved,
+        external.replace("guide_fade = false", "guide_fade = true")
+    );
+    let parsed = Settings::parse(&file, &saved).unwrap();
+    assert_eq!(parsed.ui.font_family, "External Font");
+    assert!(parsed.ui.campaign_timer);
+    assert!(parsed.ui.guide_fade);
 }
 
 #[test]
@@ -537,7 +579,8 @@ fn save_ui_inserts_only_missing_entries_and_uses_the_adjacent_line_ending() {
         ),
     ] {
         fs::write(&file, before).unwrap();
-        save_ui(&file, &ui).unwrap();
+        let previous = Settings::parse(&file, before).unwrap().ui;
+        save_ui(&file, &previous, &ui).unwrap();
         let saved = fs::read_to_string(&file).unwrap();
         assert_eq!(saved, expected);
         assert_eq!(Settings::parse(&file, &saved).unwrap().ui, ui);
@@ -550,7 +593,7 @@ fn save_ui_leaves_settings_with_invalid_hotkey_untouched() {
     let file = dir.file();
     let before = b"[hotkeys]\nomni = 'F99'\n";
     fs::write(&file, before).unwrap();
-    assert!(save_ui(&file, &custom_ui()).is_err());
+    assert!(save_ui(&file, &Ui::default(), &custom_ui()).is_err());
     assert_eq!(fs::read(&file).unwrap(), before);
 }
 
@@ -566,9 +609,15 @@ fn save_ui_rejects_invalid_font_size_without_creating_or_replacing_settings() {
             font_size,
             ..custom_ui()
         };
-        assert!(save_ui(&existing, &ui).is_err(), "font size {font_size}");
+        assert!(
+            save_ui(&existing, &Ui::default(), &ui).is_err(),
+            "font size {font_size}"
+        );
         assert_eq!(fs::read(&existing).unwrap(), before);
-        assert!(save_ui(&missing, &ui).is_err(), "font size {font_size}");
+        assert!(
+            save_ui(&missing, &Ui::default(), &ui).is_err(),
+            "font size {font_size}"
+        );
         assert!(!missing.try_exists().unwrap());
     }
 }
@@ -585,7 +634,7 @@ fn save_ui_rejects_invalid_guide_fade_seconds_without_replacing_settings() {
             ..custom_ui()
         };
         assert!(matches!(
-            save_ui(&file, &ui),
+            save_ui(&file, &Ui::default(), &ui),
             Err(SettingsSaveError::InvalidGuideFadeSeconds(seconds)) if seconds == guide_fade_seconds
         ));
         assert_eq!(fs::read(&file).unwrap(), before);
@@ -985,6 +1034,27 @@ fn save_edits_inline_and_dotted_tables() {
         fs::read_to_string(&file).unwrap(),
         "hotkeys = { omni = \"F7\", universal = \"F6\" }\r\ntiming.copy_wait_ms = 70 # 보존\r\n"
     );
+}
+
+#[test]
+fn save_edits_inserts_after_trailing_comment_in_multiline_inline_table() {
+    let dir = TestDir::new();
+    let file = dir.file();
+    for newline in ["\r\n", "\n"] {
+        for comma in [",", ""] {
+            let before = format!(
+                "debug = {{{newline}    panel = true{comma} # 패널 설명{newline}}}{newline}"
+            );
+            fs::write(&file, before).unwrap();
+            let saved = save_edits(&file, &[edit("debug", "force_redraw", true)]).unwrap();
+            assert!(saved.debug.panel);
+            assert!(saved.debug.force_redraw);
+            let expected = format!(
+                "debug = {{{newline}    panel = true, # 패널 설명{newline}    force_redraw = true{newline}}}{newline}"
+            );
+            assert_eq!(fs::read(&file).unwrap(), expected.as_bytes());
+        }
+    }
 }
 
 #[test]

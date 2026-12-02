@@ -23,6 +23,7 @@ fn pack_with_bases() -> DataPack {
         "game/names.json",
         "game/gems.json",
         "game/quest_rewards.json",
+        "game/regex_ko.json",
     ] {
         fs::copy(mini.join(file), temp.path().join(file)).unwrap();
     }

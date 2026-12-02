@@ -108,6 +108,17 @@ fn clipboard_heuristics_match_compass_inputs() {
 }
 
 #[test]
+fn compass_difficulty_accepts_json_whitespace_before_colon() {
+    for whitespace in [' ', '\t', '\r', '\n'] {
+        let json = format!(
+            r#"{{"difficulty"{whitespace}: "Normal", "rooms":[{{"id":1,"name":"Hall","x":0,"y":0}}]}}"#
+        );
+        assert!(looks_like_compass_json(&json), "{json:?}");
+        assert_eq!(Compass::parse(&json).unwrap().difficulty, "Normal");
+    }
+}
+
+#[test]
 fn abbreviations_preserve_original_case_and_character_boundaries() {
     assert_eq!(abbreviation("Estate Path"), "Es Pa");
     assert_eq!(abbreviation("지망자의 시험"), "지망 시험");
@@ -148,7 +159,7 @@ fn enter(tracker: &mut Tracker, compass: &Compass, area: &str, seed: u64, name: 
 fn tracker_matches_exits_then_backtracks_by_name_and_seed() {
     let compass = compass();
     let start = &compass.rooms[0].name;
-    let mut tracker = Tracker::start(&compass, PLAZA, None);
+    let mut tracker = Tracker::start(&compass, PLAZA, None, None);
     assert_eq!(tracker.current(), Some(0));
     assert!(tracker.neighbor_labels(&compass).is_empty());
 
@@ -182,6 +193,25 @@ fn tracker_matches_exits_then_backtracks_by_name_and_seed() {
 }
 
 #[test]
+fn tracker_started_in_a_room_backtracks_to_its_initial_seed() {
+    let compass = Compass::parse(
+        r#"{"difficulty":"Normal","rooms":[
+            {"id":"A","name":"Same Room","x":0,"y":0,"exits":{"E":"B"}},
+            {"id":"B","name":"Middle Room","x":1,"y":0,"exits":{"E":"C","W":"A"}},
+            {"id":"C","name":"Same Room","x":2,"y":0}
+        ]}"#,
+    )
+    .unwrap();
+    assert_eq!(compass.rooms[1].exits, [2, 0]);
+    let mut tracker = Tracker::start(&compass, ROOM, Some("Same Room"), Some(41));
+    assert_eq!(tracker.current(), Some(0));
+    enter(&mut tracker, &compass, ROOM, 42, "Middle Room");
+    assert_eq!(tracker.current(), Some(1));
+    enter(&mut tracker, &compass, ROOM, 41, "Same Room");
+    assert_eq!(tracker.current(), Some(0));
+}
+
+#[test]
 fn restart_and_import_choose_the_earliest_match_and_consume_only_one_name() {
     let compass = compass();
     let mut tracker = Tracker::new(compass.rooms.len());
@@ -198,11 +228,11 @@ fn restart_and_import_choose_the_earliest_match_and_consume_only_one_name() {
     assert_eq!(tracker.last_entered_name(), Some(HALL));
 
     assert_eq!(
-        Tracker::start(&compass, ROOM, Some(HALL)).current(),
+        Tracker::start(&compass, ROOM, Some(HALL), None).current(),
         Some(1)
     );
     assert_eq!(
-        Tracker::start(&compass, "MockTown", Some(HALL)).current(),
+        Tracker::start(&compass, "MockTown", Some(HALL), None).current(),
         None
     );
 }
@@ -210,7 +240,7 @@ fn restart_and_import_choose_the_earliest_match_and_consume_only_one_name() {
 #[test]
 fn manual_placement_replaces_the_old_visit_only_when_names_match() {
     let compass = compass();
-    let mut tracker = Tracker::start(&compass, ROOM, Some(HALL));
+    let mut tracker = Tracker::start(&compass, ROOM, Some(HALL), None);
     assert!(!tracker.place(&compass, 0, HALL));
     assert!(!tracker.place(&compass, 99, HALL));
     assert_eq!(tracker.current(), Some(1));
@@ -224,7 +254,7 @@ fn manual_placement_replaces_the_old_visit_only_when_names_match() {
 #[test]
 fn trial_keeps_earlier_visit_marks_but_resets_later_rooms_and_seed_matching() {
     let compass = compass();
-    let mut tracker = Tracker::start(&compass, ROOM, Some(PASSAGE));
+    let mut tracker = Tracker::start(&compass, ROOM, Some(PASSAGE), None);
     assert!(tracker.visited(4));
     enter(&mut tracker, &compass, ROOM, 15, HALL);
     assert_eq!(tracker.current(), Some(5));

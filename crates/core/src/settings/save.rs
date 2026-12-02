@@ -109,38 +109,53 @@ fn insert_into_section(
     item: &Item,
     edits: &[&SettingEdit],
     patch: &mut String,
-) -> Result<usize, SettingsSaveError> {
+) -> Result<Range<usize>, SettingsSaveError> {
     let last_value_end = item
         .as_table_like()
         .ok_or(SettingsSaveError::NotATable)?
         .iter()
         .filter_map(|(_, value)| value.span().map(|span| span.end))
         .max();
-    let (at, mut separator, next_separator) = if item.is_inline_table() {
-        match last_value_end {
-            Some(end) => (end, ", ", ", "),
-            None => {
-                let start = item.span().ok_or(SettingsSaveError::MissingSpan)?.start;
-                (start + 1, "", ", ")
+    let (span, mut separator, next_separator, indent) = if item.is_inline_table() {
+        let table = item.span().ok_or(SettingsSaveError::MissingSpan)?;
+        if let Some(end) = last_value_end {
+            let (at, newline) = adjacent_line_end(text, end);
+            if at < table.end - 1
+                && let Some((before_comment, _)) = text[end..at].split_once('#')
+            {
+                if !before_comment.contains(',') {
+                    patch.push(',');
+                }
+                patch.push_str(&text[end..at]);
+                let line = text[..end].rsplit('\n').next().unwrap();
+                let indent = &line[..line.len() - line.trim_start_matches([' ', '\t']).len()];
+                let next_separator = if newline == "\r\n" { ",\r\n" } else { ",\n" };
+                (end..at, newline, next_separator, indent)
+            } else {
+                (end..end, ", ", ", ", "")
             }
+        } else {
+            let at = table.start + 1;
+            (at..at, "", ", ", "")
         }
     } else {
         let after = last_value_end
             .or_else(|| item.span().map(|span| span.end))
             .ok_or(SettingsSaveError::MissingSpan)?;
         let (at, newline) = adjacent_line_end(text, after);
-        (at, newline, newline)
+        (at..at, newline, newline, "")
     };
     let dotted = item.as_table().is_some_and(Table::is_dotted);
     for edit in edits {
         patch.push_str(separator);
+        patch.push_str(indent);
         if dotted {
             write!(patch, "{section}.").unwrap();
         }
         write!(patch, "{} = {}", edit.key, edit.value).unwrap();
         separator = next_separator;
     }
-    Ok(at)
+    Ok(span)
 }
 
 fn raw<'a>(raw: &'a RawString, text: &'a str) -> &'a str {
@@ -321,9 +336,9 @@ fn edit_settings_text(text: &mut String, edits: &[SettingEdit]) -> Result<(), Se
     for (section, section_edits) in missing {
         if let Some(item) = document.get(section) {
             let start = replacement.len();
-            let at = insert_into_section(text, section, item, &section_edits, &mut replacement)?;
+            let span = insert_into_section(text, section, item, &section_edits, &mut replacement)?;
             patches.push(TextEdit {
-                span: at..at,
+                span,
                 replacement: start..replacement.len(),
             });
         } else {
@@ -403,35 +418,63 @@ pub fn save_settings(
     Ok(parsed)
 }
 
-/// 주석이나 다른 설정을 보존하며 즉시 적용하는 UI 설정만 원자적으로 저장한다.
-pub fn save_ui(path: &Path, ui: &Ui) -> Result<(), SettingsSaveError> {
-    if !FONT_SIZE_RANGE.contains(&ui.font_size) {
-        return Err(SettingsSaveError::InvalidFontSize(ui.font_size));
+/// 이전에 저장한 UI와 비교해 바뀐 키만 최신 파일에 원자적으로 병합한다.
+pub fn save_ui(path: &Path, previous: &Ui, next: &Ui) -> Result<(), SettingsSaveError> {
+    if !FONT_SIZE_RANGE.contains(&next.font_size) {
+        return Err(SettingsSaveError::InvalidFontSize(next.font_size));
     }
-    if !GUIDE_FADE_SECONDS_RANGE.contains(&ui.guide_fade_seconds) {
+    if !GUIDE_FADE_SECONDS_RANGE.contains(&next.guide_fade_seconds) {
         return Err(SettingsSaveError::InvalidGuideFadeSeconds(
-            ui.guide_fade_seconds,
+            next.guide_fade_seconds,
         ));
     }
-    let edit_for = |key, value| SettingEdit {
+    let edits: Vec<_> = [
+        (
+            "font_family",
+            previous.font_family != next.font_family,
+            Value::from(next.font_family.as_str()),
+        ),
+        (
+            "font_size",
+            previous.font_size != next.font_size,
+            Value::from(i64::from(next.font_size)),
+        ),
+        (
+            "guide_fade",
+            previous.guide_fade != next.guide_fade,
+            Value::from(next.guide_fade),
+        ),
+        (
+            "guide_fade_seconds",
+            previous.guide_fade_seconds != next.guide_fade_seconds,
+            Value::from(i64::from(next.guide_fade_seconds)),
+        ),
+        (
+            "campaign_timer",
+            previous.campaign_timer != next.campaign_timer,
+            Value::from(next.campaign_timer),
+        ),
+        (
+            "zone_layouts",
+            previous.zone_layouts != next.zone_layouts,
+            Value::from(next.zone_layouts),
+        ),
+        (
+            "lab_layout",
+            previous.lab_layout != next.lab_layout,
+            Value::from(next.lab_layout),
+        ),
+    ]
+    .into_iter()
+    .filter(|(_, changed, _)| *changed)
+    .map(|(key, _, value)| SettingEdit {
         section: "ui",
         key,
         value,
-    };
-    save_edits(
-        path,
-        &[
-            edit_for("font_family", Value::from(ui.font_family.as_str())),
-            edit_for("font_size", Value::from(i64::from(ui.font_size))),
-            edit_for("guide_fade", Value::from(ui.guide_fade)),
-            edit_for(
-                "guide_fade_seconds",
-                Value::from(i64::from(ui.guide_fade_seconds)),
-            ),
-            edit_for("campaign_timer", Value::from(ui.campaign_timer)),
-            edit_for("zone_layouts", Value::from(ui.zone_layouts)),
-            edit_for("lab_layout", Value::from(ui.lab_layout)),
-        ],
-    )?;
+    })
+    .collect();
+    if !edits.is_empty() {
+        save_edits(path, &edits)?;
+    }
     Ok(())
 }

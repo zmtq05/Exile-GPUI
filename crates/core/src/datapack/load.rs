@@ -1,9 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use serde::de::DeserializeOwned;
+use sha2::{Digest, Sha256};
 
 use super::gems::Gems;
 use super::items::{BaseEntry, Items};
@@ -82,18 +84,33 @@ fn parse<T: DeserializeOwned>(file: &Path, text: &str) -> Result<T, LoadError> {
     })
 }
 
-fn read_json<T: DeserializeOwned>(file: &Path) -> Result<T, LoadError> {
-    parse(file, &read_text(file)?)
+fn read_json<T: DeserializeOwned>(dir: &Path, meta: &Meta, relative: &str) -> Result<T, LoadError> {
+    let file = dir.join(relative);
+    let text = read_text(&file)?;
+    if let Some(expected) = meta.files.get(relative) {
+        let mut actual = String::from("sha256:");
+        for byte in Sha256::digest(text.as_bytes()) {
+            write!(actual, "{byte:02x}").expect("문자열 쓰기는 실패하지 않습니다");
+        }
+        if actual != *expected {
+            return Err(LoadError::Invalid {
+                file,
+                message: "SHA-256 해시가 일치하지 않습니다".into(),
+            });
+        }
+    }
+    parse(&file, &text)
 }
 
-fn read_optional<T: DeserializeOwned>(file: &Path) -> Result<Option<T>, LoadError> {
-    match fs::metadata(file) {
-        Ok(_) => read_json(file).map(Some),
-        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(LoadError::Io {
-            file: file.to_owned(),
-            message: e.to_string(),
-        }),
+fn read_optional<T: DeserializeOwned>(
+    dir: &Path,
+    meta: &Meta,
+    relative: &str,
+) -> Result<Option<T>, LoadError> {
+    match read_json(dir, meta, relative) {
+        Ok(value) => Ok(Some(value)),
+        Err(LoadError::Missing { .. }) if !meta.files.contains_key(relative) => Ok(None),
+        Err(error) => Err(error),
     }
 }
 
@@ -125,15 +142,14 @@ impl DataPack {
             });
         }
 
-        let game = dir.join("game");
-        let names = read_json(&game.join("names.json"))?;
+        let names = read_json(dir, &meta, "game/names.json")?;
         let quest_rewards = match meta.game {
-            Game::Poe1 => read_json(&game.join("quest_rewards.json"))?,
+            Game::Poe1 => read_json(dir, &meta, "game/quest_rewards.json")?,
             Game::Poe2 => QuestRewards::default(),
         };
-        let gems = read_json(&game.join("gems.json"))?;
+        let gems = read_json(dir, &meta, "game/gems.json")?;
         let items: Items = if meta.format_version >= 3 {
-            read_json(&game.join("items.json"))?
+            read_json(dir, &meta, "game/items.json")?
         } else {
             Items::default()
         };
@@ -150,72 +166,71 @@ impl DataPack {
             .filter(|(_, entry)| !entry.ko.is_empty())
             .map(|(index, entry)| (entry.ko.clone(), index))
             .collect();
-        let regex_ko = read_optional(&game.join("regex_ko.json"))?.unwrap_or_default();
+        let regex_ko = read_optional(dir, &meta, "game/regex_ko.json")?.unwrap_or_default();
 
         let guide = dir.join("guide");
         if meta.game == Game::Poe1 && !guide.is_dir() {
             return Err(LoadError::Missing { file: guide });
         }
 
-        let vendor_dir = dir.join("vendor");
-        let vendor = if meta.game == Game::Poe1 && vendor_dir.is_dir() {
-            Some(read_json(&vendor_dir.join("vendor_rewards.ko.json"))?)
+        let vendor_path = "vendor/vendor_rewards.ko.json";
+        let vendor = if meta.game == Game::Poe1
+            && (dir.join("vendor").is_dir() || meta.files.contains_key(vendor_path))
+        {
+            Some(read_json(dir, &meta, vendor_path)?)
         } else {
             None
         };
 
-        let tree_dir = dir.join("tree");
-        let (mut tree_index, mut orbits, mut tree_changes) = (None, None, None);
-        if tree_dir.is_dir() {
-            let index_file = tree_dir.join("index.json");
-            tree_index = read_optional::<TreeIndex>(&index_file)?;
-            if let Some(index) = &tree_index
-                && let Some((version, entry)) = index
+        let index_path = "tree/index.json";
+        let tree_index = read_optional::<TreeIndex>(dir, &meta, index_path)?;
+        if let Some(index) = &tree_index
+            && let Some((version, entry)) = index
+                .versions
+                .iter()
+                .find(|(_, entry)| !entry.has_relative_file())
+        {
+            return Err(LoadError::Invalid {
+                file: dir.join(index_path),
+                message: format!(
+                    "트리 버전 {version}의 파일 경로가 올바르지 않습니다: {}",
+                    entry.file
+                ),
+            });
+        }
+        let orbits_path = "tree/orbits.json";
+        let orbits = read_optional::<Orbits>(dir, &meta, orbits_path)?;
+        if let Some(o) = &orbits {
+            for (key, want, got) in [("16", 16, o.o16.len()), ("40", 40, o.o40.len())] {
+                if got != want {
+                    return Err(LoadError::Invalid {
+                        file: dir.join(orbits_path),
+                        message: format!("\"{key}\" 배열 길이는 {want}이어야 하는데 {got}입니다"),
+                    });
+                }
+            }
+        }
+        let changes_path = "tree/changes.json";
+        let tree_changes = read_optional::<TreeChanges>(dir, &meta, changes_path)?;
+        if let Some(changes) = &tree_changes {
+            let versions = tree_index.as_ref().map(|index| &index.versions);
+            let message = if !versions.is_some_and(|v| v.contains_key(&changes.target)) {
+                Some(format!(
+                    "대상 트리 버전 {}이 트리 인덱스에 없습니다",
+                    changes.target
+                ))
+            } else {
+                changes
                     .versions
-                    .iter()
-                    .find(|(_, entry)| !entry.has_relative_file())
-            {
+                    .keys()
+                    .find(|version| versions.is_some_and(|v| v.contains_key(*version)))
+                    .map(|version| format!("트리 버전 {version}은 트리 인덱스에도 있습니다"))
+            };
+            if let Some(message) = message {
                 return Err(LoadError::Invalid {
-                    file: index_file,
-                    message: format!(
-                        "트리 버전 {version}의 파일 경로가 올바르지 않습니다: {}",
-                        entry.file
-                    ),
+                    file: dir.join(changes_path),
+                    message,
                 });
-            }
-            let file = tree_dir.join("orbits.json");
-            orbits = read_optional::<Orbits>(&file)?;
-            if let Some(o) = &orbits {
-                for (key, want, got) in [("16", 16, o.o16.len()), ("40", 40, o.o40.len())] {
-                    if got != want {
-                        return Err(LoadError::Invalid {
-                            file,
-                            message: format!(
-                                "\"{key}\" 배열 길이는 {want}이어야 하는데 {got}입니다"
-                            ),
-                        });
-                    }
-                }
-            }
-            let file = tree_dir.join("changes.json");
-            tree_changes = read_optional::<TreeChanges>(&file)?;
-            if let Some(changes) = &tree_changes {
-                let versions = tree_index.as_ref().map(|index| &index.versions);
-                let message = if !versions.is_some_and(|v| v.contains_key(&changes.target)) {
-                    Some(format!(
-                        "대상 트리 버전 {}이 트리 인덱스에 없습니다",
-                        changes.target
-                    ))
-                } else {
-                    changes
-                        .versions
-                        .keys()
-                        .find(|version| versions.is_some_and(|v| v.contains_key(*version)))
-                        .map(|version| format!("트리 버전 {version}은 트리 인덱스에도 있습니다"))
-                };
-                if let Some(message) = message {
-                    return Err(LoadError::Invalid { file, message });
-                }
             }
         }
 

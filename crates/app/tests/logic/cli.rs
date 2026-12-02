@@ -23,6 +23,7 @@ impl Fixture {
             "game/names.json",
             "game/gems.json",
             "game/quest_rewards.json",
+            "game/regex_ko.json",
         ] {
             fs::copy(mini.join(name), pack_dir.join(name)).unwrap();
         }

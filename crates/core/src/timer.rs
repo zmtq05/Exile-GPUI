@@ -109,6 +109,10 @@ pub struct CampaignCsv {
 }
 
 impl CampaignTimer {
+    pub fn has_started(&self) -> bool {
+        self.started_at.is_some()
+    }
+
     pub fn start(&mut self, started_at: impl FnOnce() -> String) -> bool {
         if self.completed {
             return false;
@@ -122,7 +126,7 @@ impl CampaignTimer {
     }
 
     pub fn enter_area(&mut self, game: Game, act: u8, is_hideout: bool) -> Split {
-        if is_hideout || self.completed || self.started_at.is_none() {
+        if is_hideout || self.completed || !self.has_started() {
             return Split::Unchanged;
         }
         let campaign = campaign(game);

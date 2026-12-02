@@ -8,6 +8,7 @@ use exile_core::{
     detect::{CalibrationEntry, CaptureContext, Image},
     game::Game,
     search_strings::{DEFAULT_SEARCH_STRINGS_TOML, PASSIVE_TREE_ID, SearchStrings},
+    state::store::{ConditionalSave, recover_backup_if_missing, save_atomic_if_matches},
 };
 
 use crate::{
@@ -279,9 +280,12 @@ pub fn capture_result(
 
 pub fn load_search_strings(path: &Path) -> (SearchStrings, Option<UiNotice>) {
     let parsed = (|| {
-        if !path.exists() {
-            std::fs::write(path, DEFAULT_SEARCH_STRINGS_TOML)
-                .map_err(|e| format!("{}:1: {e}", path.display()))?;
+        if !path.exists()
+            && !recover_backup_if_missing(path).map_err(|e| format!("{}:1: {e}", path.display()))?
+            && save_atomic_if_matches(path, None, DEFAULT_SEARCH_STRINGS_TOML.as_bytes())
+                .map_err(|e| format!("{}:1: {e}", path.display()))?
+                == ConditionalSave::Saved
+        {
             log::info!("search_strings: 기본 파일 생성");
         }
         let text =
@@ -324,4 +328,40 @@ pub fn reload_search_strings(path: &Path) -> Result<SearchStrings, UiNotice> {
                 NoticeLevel::Error,
             )
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn startup_restores_search_strings_after_interrupted_save() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("search_strings.toml");
+        let backup = path.with_extension("toml.saving-backup");
+        let original = format!("{DEFAULT_SEARCH_STRINGS_TOML}\n# Original user comment\n");
+        fs::write(&path, &original).unwrap();
+        fs::rename(&path, &backup).unwrap();
+
+        let (_, notice) = load_search_strings(&path);
+
+        assert!(notice.is_none());
+        assert_eq!(fs::read(&path).unwrap(), original.as_bytes());
+    }
+
+    #[test]
+    fn startup_keeps_published_search_strings_when_backup_exists() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("search_strings.toml");
+        let backup = path.with_extension("toml.saving-backup");
+        let replacement = format!("{DEFAULT_SEARCH_STRINGS_TOML}\n# Published user comment\n");
+        fs::write(&backup, DEFAULT_SEARCH_STRINGS_TOML).unwrap();
+        fs::write(&path, &replacement).unwrap();
+
+        let (_, notice) = load_search_strings(&path);
+
+        assert!(notice.is_none());
+        assert_eq!(fs::read(&path).unwrap(), replacement.as_bytes());
+    }
 }

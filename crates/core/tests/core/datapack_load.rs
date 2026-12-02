@@ -1,8 +1,11 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use exile_core::datapack::{Classes, DataPack, GemColor, LoadError, VendorReward, is_hideout};
+use exile_core::datapack::{
+    Classes, DataPack, GemColor, LoadError, Names, VendorReward, is_hideout,
+};
 use exile_core::game::Game;
+use exile_core::guide::sources::file_hash;
 use exile_core::ids::{AreaId, GemId};
 use serde_json::{Value, json};
 
@@ -29,6 +32,13 @@ fn copy_fixture() -> tempfile::TempDir {
     dir
 }
 
+fn set_manifest_files(dir: &Path, files: Value) {
+    let path = dir.join("meta.json");
+    let mut meta: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    meta["files"] = files;
+    fs::write(path, serde_json::to_vec(&meta).unwrap()).unwrap();
+}
+
 #[test]
 fn loads_mini_pack() {
     let pack = DataPack::load(&fixture(), Game::Poe1).unwrap();
@@ -48,6 +58,45 @@ fn loads_mini_pack() {
     assert!(pack.tree_index.is_none());
     assert!(pack.orbits.is_none());
     assert_eq!(pack.patch().unwrap().to_string(), "3.29.3.4");
+}
+
+#[test]
+fn registered_names_must_match_the_manifest_hash() {
+    let t = copy_fixture();
+    let dir = t.path();
+    let relative = "game/names.json";
+    let file = dir.join(relative);
+    let hash = file_hash(&file).unwrap();
+    set_manifest_files(dir, json!({(relative): format!("sha256:{hash}")}));
+    DataPack::load(dir, Game::Poe1).unwrap();
+
+    fs::write(&file, serde_json::to_vec(&Names::default()).unwrap()).unwrap();
+    assert!(matches!(
+        DataPack::load(dir, Game::Poe1),
+        Err(LoadError::Invalid { file: invalid, message })
+            if invalid == file && message.contains("SHA-256")
+    ));
+
+    set_manifest_files(dir, json!({}));
+    let pack = DataPack::load(dir, Game::Poe1).unwrap();
+    assert!(pack.meta.files.is_empty());
+    assert!(pack.names.areas.is_empty());
+}
+
+#[test]
+fn missing_manifest_listed_file_reports_its_path() {
+    let t = copy_fixture();
+    let dir = t.path();
+    let relative = "game/regex_ko.json";
+    let file = dir.join(relative);
+    let hash = file_hash(&file).unwrap();
+    set_manifest_files(dir, json!({(relative): format!("sha256:{hash}")}));
+    fs::remove_file(&file).unwrap();
+
+    assert_eq!(
+        DataPack::load(dir, Game::Poe1).unwrap_err(),
+        LoadError::Missing { file }
+    );
 }
 
 #[test]
@@ -434,6 +483,7 @@ fn poe1_pack_still_requires_rewards_and_guide() {
 #[test]
 fn regex_ko_loads_gem_ids_as_a_set() {
     let t = copy_fixture();
+    set_manifest_files(t.path(), json!({}));
     fs::write(
         t.path().join("game/regex_ko.json"),
         r#"["Metadata/Items/Gems/SkillGemFireball","Metadata/Items/Gems/SkillGemFireball"]"#,
@@ -451,6 +501,7 @@ fn regex_ko_loads_gem_ids_as_a_set() {
 #[test]
 fn absent_regex_ko_keeps_old_pack_loadable() {
     let t = copy_fixture();
+    set_manifest_files(t.path(), json!({}));
     let file = t.path().join("game/regex_ko.json");
     if file.exists() {
         fs::remove_file(file).unwrap();
@@ -466,6 +517,7 @@ fn absent_regex_ko_keeps_old_pack_loadable() {
 #[test]
 fn malformed_regex_ko_is_not_silently_ignored() {
     let t = copy_fixture();
+    set_manifest_files(t.path(), json!({}));
     fs::write(t.path().join("game/regex_ko.json"), "{}").unwrap();
     assert!(
         matches!(DataPack::load(t.path(), Game::Poe1), Err(LoadError::Parse { file, .. })

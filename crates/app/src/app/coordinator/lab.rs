@@ -6,6 +6,7 @@ use std::{
 
 use exile_core::{
     game::Game,
+    ids::AreaId,
     lab::{self, Tracker},
     log::LogEvent,
 };
@@ -32,6 +33,7 @@ pub(super) struct LabState {
     token: u64,
     revision: u64,
     tracker: Option<Tracker>,
+    generated_area: Option<(AreaId, Option<u64>)>,
     area_name: Option<String>,
 }
 
@@ -55,6 +57,7 @@ impl LabState {
             token: 0,
             revision: 0,
             tracker: None,
+            generated_area: None,
             area_name: None,
         }
     }
@@ -67,6 +70,7 @@ impl LabState {
     pub(super) fn on_log(&mut self, event: &LogEvent) {
         match event {
             LogEvent::AreaGenerated { area, seed, .. } => {
+                self.generated_area = Some((area.clone(), *seed));
                 self.area_name = None;
                 if let (Some(compass), Some(tracker)) =
                     (self.assets.compass.as_ref(), self.tracker.as_mut())
@@ -118,6 +122,7 @@ impl LabState {
     }
 
     pub(super) fn disconnect(&mut self) {
+        self.generated_area = None;
         self.area_name = None;
         if self.cancel_import() {
             self.reset_assets();
@@ -179,10 +184,17 @@ impl Coordinator {
                     .last_area_for_omni()
                     .map(|area| area.as_str().to_owned())
             });
+            let seed = self
+                .lab
+                .generated_area
+                .as_ref()
+                .filter(|(generated, _)| Some(generated.as_str()) == area.as_deref())
+                .and_then(|(_, seed)| *seed);
             self.lab.tracker = Some(Tracker::start(
                 compass,
                 area.as_deref().unwrap_or(""),
                 self.lab.area_name.as_deref(),
+                seed,
             ));
             self.lab.revision += 1;
         }

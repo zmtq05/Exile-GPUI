@@ -48,6 +48,10 @@ impl UiSettings {
         search_strings_file: PathBuf,
         restart: fn(SettingsSection) -> io::Result<()>,
     ) -> Self {
+        let queue = SaveState {
+            baseline: base.ui.clone(),
+            ..SaveState::default()
+        };
         Self {
             ui: base.ui.clone(),
             running_hotkey: base.hotkeys.toggle_settings,
@@ -61,7 +65,7 @@ impl UiSettings {
             path,
             search_strings_file,
             file_write: Arc::default(),
-            queue: SaveState::default(),
+            queue,
             saving: None,
         }
     }
@@ -211,25 +215,33 @@ impl UiSettings {
     async fn save_pending(this: WeakEntity<Self>, cx: &mut AsyncApp) {
         loop {
             let job = this.update(cx, |settings, _| {
-                settings
-                    .queue
-                    .take_next()
-                    .map(|ui| (ui, settings.path.clone(), settings.file_write.clone()))
+                settings.queue.take_next().map(|ui| {
+                    (
+                        settings.queue.baseline.clone(),
+                        ui,
+                        settings.path.clone(),
+                        settings.file_write.clone(),
+                    )
+                })
             });
-            let Ok(Some((ui, path, file_write))) = job else {
+            let Ok(Some((baseline, ui, path, file_write))) = job else {
                 return;
             };
-            let result = cx
+            let (ui, result) = cx
                 .background_executor()
                 .spawn(async move {
                     let _write = file_write.lock().await;
-                    save_ui(&path, &ui).map_err(|error| error.to_string())
+                    let result = save_ui(&path, &baseline, &ui).map_err(|error| error.to_string());
+                    (ui, result)
                 })
                 .await;
             if let Err(error) = &result {
                 log::warn!("[ui] 저장 실패: {error}");
             }
             let updated = this.update(cx, |settings, cx| {
+                if result.is_ok() {
+                    settings.queue.baseline = ui;
+                }
                 settings.queue.finished(result);
                 cx.notify();
             });

@@ -68,6 +68,7 @@ fn fixture(version: u8) -> DataPack {
         "game/names.json",
         "game/gems.json",
         "game/quest_rewards.json",
+        "game/regex_ko.json",
     ] {
         fs::copy(mini.join(file), dir.join(file)).unwrap();
     }

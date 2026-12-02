@@ -930,10 +930,18 @@ checked_on = "2026-11-18"
     ]);
     let exported: std::collections::BTreeSet<GemId> = read(out.join("game/regex_ko.json"));
     assert_eq!(exported, expected);
+    let expected_json = serde_json::to_string_pretty(&expected).unwrap() + "\n";
     assert_eq!(
         fs::read_to_string(out.join("game/regex_ko.json")).unwrap(),
-        serde_json::to_string_pretty(&expected).unwrap() + "\n"
+        expected_json
     );
+    let mut meta: serde_json::Value = read(out.join("meta.json"));
+    meta["files"] = serde_json::json!({});
+    fs::write(
+        out.join("meta.json"),
+        serde_json::to_string_pretty(&meta).unwrap(),
+    )
+    .unwrap();
     assert_eq!(
         exile_core::datapack::DataPack::load(&out, exile_core::game::Game::Poe1)
             .unwrap()

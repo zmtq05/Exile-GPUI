@@ -125,6 +125,7 @@ pub struct UiSettings {
 
 #[derive(Default)]
 pub struct SaveState {
+    baseline: Ui,
     pending: Option<Ui>,
     running: bool,
     error: Option<String>,

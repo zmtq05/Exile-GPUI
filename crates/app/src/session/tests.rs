@@ -94,6 +94,78 @@ fn campaign_timer_checkpoints_stay_with_slot_and_reset_only_guide_position() {
 }
 
 #[test]
+fn poe1_campaign_timer_starts_in_act_one_and_resumes_in_act_three() {
+    use exile_core::{datapack::AreaEntry, timer::TimerStatus};
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
+    let mut pack = DataPack::load(&root.join("datapack-mini"), Game::Poe1).unwrap();
+    pack.names.areas.insert(
+        AreaId::from("1_3_town"),
+        AreaEntry {
+            en: "The Sarn Encampment".into(),
+            ko: "사안 야영지".into(),
+            act: 3,
+            is_town: true,
+        },
+    );
+    let pack = Arc::new(pack);
+    let guide = read_guide_files(&guide_files_in(&root.join("guide/valid"))).unwrap();
+    let slots = BTreeMap::from([(
+        1,
+        Loaded {
+            value: SlotState::default(),
+            writable: true,
+            notices: Vec::new(),
+        },
+    )]);
+    let bank = SlotBank::new(slots, 1, &pack, &guide).unwrap();
+    let mut session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
+    session.set_campaign_timer_enabled(true);
+    let observe = |session: &mut Session, area: &str| {
+        session.apply_log(
+            &LogEvent::AreaGenerated {
+                level: 0,
+                area: AreaId::from(area),
+                seed: None,
+            },
+            0,
+        );
+    };
+    let stamp = || "2026-01-01T00:00:00Z".into();
+
+    observe(&mut session, "1_3_town");
+    let notice = session.toggle_campaign_timer(stamp).unwrap_err();
+    assert_eq!(
+        notice.text,
+        "새 캠페인 타이머는 1막에서만 시작할 수 있습니다"
+    );
+    assert_eq!(notice.level, NoticeLevel::Error);
+    assert!(!session.active_state().campaign_timer.has_started());
+    assert_eq!(
+        session.campaign_timer_display().unwrap().status,
+        TimerStatus::Stopped
+    );
+
+    observe(&mut session, "1_1_town");
+    assert!(session.toggle_campaign_timer(stamp).unwrap());
+    let started = session.campaign_timer_display().unwrap();
+    assert_eq!((started.act, started.status), ("1막", TimerStatus::Running));
+
+    observe(&mut session, "1_2_town");
+    observe(&mut session, "1_3_town");
+    assert!(session.toggle_campaign_timer(stamp).unwrap());
+    let stopped = session.campaign_timer_display().unwrap();
+    assert_eq!((stopped.act, stopped.status), ("3막", TimerStatus::Stopped));
+    assert!(
+        session
+            .toggle_campaign_timer(|| panic!("재개는 시작 시각을 갱신하지 않습니다"))
+            .unwrap()
+    );
+    let resumed = session.campaign_timer_display().unwrap();
+    assert_eq!((resumed.act, resumed.status), ("3막", TimerStatus::Running));
+}
+
+#[test]
 fn set_tree_stage_saves_and_rejects_read_only() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
     let pack = Arc::new(DataPack::load(&root.join("datapack-mini"), Game::Poe1).unwrap());
