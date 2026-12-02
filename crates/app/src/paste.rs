@@ -49,6 +49,7 @@ pub enum PasteOutcome {
     WriteFailed {
         error: String,
     },
+    WriteSkipped,
     ChatFailed {
         error: String,
         elevation: Option<UiNotice>,
@@ -96,9 +97,10 @@ impl PasteOutcome {
             | Self::CopyFailed { id, .. }
             | Self::CopyCancelled { id } => Some(*id),
             Self::InputBlocked { id, .. } => *id,
-            Self::WriteFailed { .. } | Self::ChatFailed { .. } | Self::PostSendWarning { .. } => {
-                None
-            }
+            Self::WriteFailed { .. }
+            | Self::WriteSkipped
+            | Self::ChatFailed { .. }
+            | Self::PostSendWarning { .. } => None,
         }
     }
 }
@@ -131,7 +133,7 @@ pub trait PasteBackend: Send + 'static {
     /// 키 누름 직전마다 게임 전경과 게시 번호를 확인한다. 다르면 취소하고 누른 키를 뗀다.
     /// V 누름 송신 여부와 전체 송신 결과를 반환한다.
     fn send(&mut self, steps: &[Step], cancel: &AtomicBool, pid: u32, seq: u32) -> (bool, SendRun);
-    /// 채팅 명령용 `send`. Enter 누름 횟수로 판단한 송신 단계와 전체 송신 결과를 알린다.
+    /// 채팅 명령용 `send`. Enter와 V 누름의 송신 단계 및 전체 송신 결과를 알린다.
     fn send_chat(
         &mut self,
         steps: &[Step],
@@ -148,7 +150,7 @@ pub trait PasteBackend: Send + 'static {
         saved: &Self::Saved,
         ours: &str,
         seq: u32,
-    ) -> Result<bool, String>;
+    ) -> Result<bool, clipboard::ClipboardError>;
     /// 키 누름 직전에도 게임 전경과 저장 당시 번호를 확인한다.
     /// C 누름을 송신했다면 이후 취소나 키 뗌 실패에도 true로 알린다.
     fn send_copy(&mut self, steps: &[Step], cancel: &AtomicBool, pid: u32, seq: u32) -> bool;
@@ -163,7 +165,7 @@ pub trait PasteBackend: Send + 'static {
         &mut self,
         saved: &Self::Saved,
         seq: u32,
-    ) -> Result<clipboard::Restore, String>;
+    ) -> Result<clipboard::Restore, clipboard::ClipboardError>;
 }
 
 pub struct Win32Backend;
@@ -201,7 +203,7 @@ impl PasteBackend for Win32Backend {
     fn send(&mut self, steps: &[Step], cancel: &AtomicBool, pid: u32, seq: u32) -> (bool, SendRun) {
         let _timer = clipboard::FineTimer::begin();
         send::run_paste(steps, cancel, || {
-            owns_foreground(pid) && clipboard::sequence() == seq
+            owns_foreground(pid) && clipboard::sequence() == seq && !cancel.load(Ordering::SeqCst)
         })
     }
 
@@ -228,10 +230,9 @@ impl PasteBackend for Win32Backend {
         saved: &Self::Saved,
         ours: &str,
         seq: u32,
-    ) -> Result<bool, String> {
+    ) -> Result<bool, clipboard::ClipboardError> {
         clipboard::restore_if_unchanged(saved, ours, seq)
             .map(|result| result == clipboard::Restore::Restored)
-            .map_err(|error| error.to_string())
     }
 
     fn send_copy(&mut self, steps: &[Step], cancel: &AtomicBool, pid: u32, seq: u32) -> bool {
@@ -256,8 +257,8 @@ impl PasteBackend for Win32Backend {
         &mut self,
         saved: &Self::Saved,
         seq: u32,
-    ) -> Result<clipboard::Restore, String> {
-        clipboard::restore_if_sequence(saved, seq).map_err(|error| error.to_string())
+    ) -> Result<clipboard::Restore, clipboard::ClipboardError> {
+        clipboard::restore_if_sequence(saved, seq)
     }
 }
 
@@ -268,9 +269,36 @@ fn owns_foreground(pid: u32) -> bool {
 struct State {
     generation: u64,
     purchase_area: u64,
+    wheel_epoch: u64,
+    wheel_mode: Option<u32>,
     foreground: bool,
     target: Option<u32>,
-    active: Option<(Option<u64>, Arc<AtomicBool>)>,
+    active: Option<Active>,
+}
+
+struct Active {
+    purchase_area: Option<u64>,
+    wheel: bool,
+    cancel: Arc<AtomicBool>,
+}
+
+impl State {
+    fn set_wheel_mode(&mut self, mode: Option<u32>) {
+        if mode != self.wheel_mode {
+            self.wheel_mode = mode;
+            // 대기 요청은 세대로 걸러내고, 이미 실행 중인 요청에는 키 송신 취소를 알린다.
+            self.wheel_epoch += 1;
+            if let Some(active) = &self.active
+                && active.wheel
+            {
+                active.cancel.store(true, Ordering::SeqCst);
+            }
+        }
+    }
+}
+
+pub(crate) fn wheel_epoch_ended(active: u32, ended: u32) -> bool {
+    ended.wrapping_sub(active) < (1 << 31)
 }
 
 enum Request {
@@ -302,6 +330,7 @@ struct Queued {
     request: Request,
     generation: u64,
     purchase_area: Option<u64>,
+    wheel_epoch: Option<u64>,
     foreground: bool,
     target: Option<u32>,
 }
@@ -325,6 +354,8 @@ impl PasteWorker {
         let shared = Arc::new(Mutex::new(State {
             generation: 0,
             purchase_area: 0,
+            wheel_epoch: 0,
+            wheel_mode: None,
             foreground: true,
             target: None,
             active: None,
@@ -339,7 +370,11 @@ impl PasteWorker {
             while let Ok(Message::Request(queued)) = requests.recv() {
                 if let Request::Write { text } = &queued.request {
                     match perform_write(&mut backend, text) {
-                        Ok(()) => log::info!("클립보드 쓰기 outcome=Written"),
+                        Ok(true) => log::info!("클립보드 쓰기 outcome=Written"),
+                        Ok(false) => {
+                            log::info!("클립보드 쓰기 outcome=WriteSkipped");
+                            let _ = done.send_blocking(PasteOutcome::WriteSkipped);
+                        }
                         Err(error) => {
                             log::info!("클립보드 쓰기 outcome=WriteFailed");
                             let _ = done.send_blocking(PasteOutcome::WriteFailed { error });
@@ -357,10 +392,17 @@ impl PasteWorker {
                         || queued
                             .purchase_area
                             .is_some_and(|area| area != state.purchase_area)
+                        || queued
+                            .wheel_epoch
+                            .is_some_and(|epoch| epoch != state.wheel_epoch)
                     {
                         cancel.store(true, Ordering::SeqCst);
                     }
-                    state.active = Some((queued.purchase_area, Arc::clone(&cancel)));
+                    state.active = Some(Active {
+                        purchase_area: queued.purchase_area,
+                        wheel: queued.wheel_epoch.is_some(),
+                        cancel: Arc::clone(&cancel),
+                    });
                 }
                 let finish = || {
                     let mut state = worker_shared.lock().expect("paste state poisoned");
@@ -485,6 +527,7 @@ impl PasteWorker {
                     PasteOutcome::CopyFailed { .. } => "CopyFailed",
                     PasteOutcome::CopyCancelled { .. } => "CopyCancelled",
                     PasteOutcome::WriteFailed { .. } => "WriteFailed",
+                    PasteOutcome::WriteSkipped => "WriteSkipped",
                     PasteOutcome::ChatFailed { .. } => "ChatFailed",
                     PasteOutcome::InputBlocked { .. } => "InputBlocked",
                     PasteOutcome::PostSendWarning { .. } => "PostSendWarning",
@@ -504,42 +547,62 @@ impl PasteWorker {
     }
 
     pub fn submit(&self, req: PasteRequest) {
-        self.enqueue(Request::Paste {
-            kind: PasteKind::Search(req.id),
-            text: req.text,
-        });
+        self.enqueue_paste(PasteKind::Search(req.id), req.text, None);
     }
 
     pub fn submit_purchase(&self, req: PasteRequest) {
-        self.enqueue(Request::Paste {
-            kind: PasteKind::Purchase(req.id),
-            text: req.text,
-        });
+        self.enqueue_paste(PasteKind::Purchase(req.id), req.text, None);
+    }
+
+    pub fn submit_wheel(&self, req: PasteRequest, mode: u32, purchase: bool) {
+        let kind = if purchase {
+            PasteKind::Purchase(req.id)
+        } else {
+            PasteKind::Search(req.id)
+        };
+        self.enqueue_paste(kind, req.text, Some(mode));
+    }
+
+    pub fn cancel_wheel(&self, mode: u32) {
+        let mut state = self.shared.lock().expect("paste state poisoned");
+        if state
+            .wheel_mode
+            .is_some_and(|active| wheel_epoch_ended(active, mode))
+        {
+            state.set_wheel_mode(None);
+        }
     }
 
     pub fn submit_chat(&self, text: String) {
-        self.enqueue(Request::Paste {
-            kind: PasteKind::Chat,
-            text,
-        });
+        self.enqueue_paste(PasteKind::Chat, text, None);
+    }
+
+    fn enqueue_paste(&self, kind: PasteKind, text: String, wheel_mode: Option<u32>) {
+        self.enqueue(Request::Paste { kind, text }, wheel_mode);
     }
 
     pub fn copy(&self, id: u64, copy_wait_ms: u32) {
-        self.enqueue(Request::Copy {
-            id,
-            wait_ms: copy_wait_ms,
-        });
+        self.enqueue(
+            Request::Copy {
+                id,
+                wait_ms: copy_wait_ms,
+            },
+            None,
+        );
     }
 
     /// 게임 키 입력 없이 클립보드에 비공개 문자열을 쓴다. 다른 요청과 같은 순서로 처리한다.
     /// 브라우저가 전경을 가져가도 써야 하므로 전경·세대·대상 검사를 하지 않는다.
-    /// 실패만 `PasteOutcome::WriteFailed`로 알린다.
+    /// 쓰기를 건너뛰거나 실패하면 결과를 알린다.
     pub fn write(&self, text: String) {
-        self.enqueue(Request::Write { text });
+        self.enqueue(Request::Write { text }, None);
     }
 
-    fn enqueue(&self, request: Request) {
-        let state = self.shared.lock().expect("paste state poisoned");
+    fn enqueue(&self, request: Request, wheel_mode: Option<u32>) {
+        let mut state = self.shared.lock().expect("paste state poisoned");
+        if wheel_mode.is_some() {
+            state.set_wheel_mode(wheel_mode);
+        }
         let purchase_area = matches!(
             request,
             Request::Paste {
@@ -552,6 +615,7 @@ impl PasteWorker {
             request,
             generation: state.generation,
             purchase_area,
+            wheel_epoch: wheel_mode.map(|_| state.wheel_epoch),
             foreground: state.foreground,
             target: state.target,
         };
@@ -568,8 +632,8 @@ impl PasteWorker {
         state.foreground = on;
         if !on {
             state.generation = state.generation.wrapping_add(1);
-            if let Some((_, cancel)) = &state.active {
-                cancel.store(true, Ordering::SeqCst);
+            if let Some(active) = &state.active {
+                active.cancel.store(true, Ordering::SeqCst);
             }
         }
     }
@@ -578,10 +642,12 @@ impl PasteWorker {
     pub fn sync_purchase_area(&self, session: &Session) {
         let mut state = self.shared.lock().expect("paste state poisoned");
         state.purchase_area = session.area_generation();
-        if let Some((Some(area), cancel)) = &state.active
-            && *area != state.purchase_area
+        if let Some(active) = &state.active
+            && active
+                .purchase_area
+                .is_some_and(|area| area != state.purchase_area)
         {
-            cancel.store(true, Ordering::SeqCst);
+            active.cancel.store(true, Ordering::SeqCst);
         }
     }
 
@@ -589,6 +655,9 @@ impl PasteWorker {
     /// 제출 때의 대상을 요청에 묶으며 대상이 없으면 실행하지 않는다.
     pub fn set_target(&self, pid: Option<u32>) {
         let mut state = self.shared.lock().expect("paste state poisoned");
+        if state.target != pid {
+            state.set_wheel_mode(None);
+        }
         state.target = pid;
     }
 
@@ -657,7 +726,10 @@ fn perform(
         backend.send(steps, cancel, pid, seq)
     };
     backend.sleep_ms(120);
-    let restored = backend.restore_if_unchanged(&saved, text, seq);
+    let restored = retry_restore(backend, |backend| {
+        backend.restore_if_unchanged(&saved, text, seq)
+    })
+    .map_err(|error| error.to_string());
     if delivered {
         let warning = post_send_warning(
             "붙여넣기",
@@ -693,15 +765,26 @@ fn perform_chat(
     };
     match run {
         ChatRun::Sent => Ok(post_send_warning("채팅 명령", sent, None)),
-        ChatRun::Stranded => Err(PasteFailure::Stranded {
-            blocked: sent == SendRun::Blocked,
-        }),
+        ChatRun::Stranded { v_down_sent } => {
+            if !v_down_sent
+                && let Err(error) = retry_restore(backend, |backend| {
+                    backend.restore_if_unchanged(&saved, text, seq)
+                })
+            {
+                log::warn!("채팅 클립보드 복원 실패: {error}");
+            }
+            Err(PasteFailure::Stranded {
+                blocked: sent == SendRun::Blocked,
+            })
+        }
         ChatRun::Untouched => {
-            let restored = backend.restore_if_unchanged(&saved, text, seq);
+            let restored = retry_restore(backend, |backend| {
+                backend.restore_if_unchanged(&saved, text, seq)
+            });
             if sent == SendRun::Blocked {
                 return Err(PasteFailure::InputBlocked);
             }
-            restored.map_err(PasteFailure::Failed)?;
+            restored.map_err(|error| PasteFailure::Failed(error.to_string()))?;
             if cancel.load(Ordering::SeqCst) {
                 Err(PasteFailure::Cancelled)
             } else {
@@ -709,6 +792,22 @@ fn perform_chat(
             }
         }
     }
+}
+
+fn retry_restore<B: PasteBackend, T>(
+    backend: &mut B,
+    mut restore: impl FnMut(&mut B) -> Result<T, clipboard::ClipboardError>,
+) -> Result<T, clipboard::ClipboardError> {
+    let mut result = restore(backend);
+    for delay in clipboard::RECOVERY_DELAYS_MS {
+        if !matches!(result, Err(clipboard::ClipboardError::Open)) {
+            break;
+        }
+        // 취소된 입력도 복원한다. 매번 잠금을 다시 얻은 뒤 게시 번호를 확인한다.
+        backend.sleep_ms(delay);
+        result = restore(backend);
+    }
+    result
 }
 
 fn post_send_warning(
@@ -772,27 +871,25 @@ fn perform_copy(
             return Ok(None);
         }
     }
-    let Some((seq, text)) =
-        backend.read_text_if_public(|owner| owner.is_none_or(|owner| owner == pid))
-    else {
+    let Some((seq, text)) = backend.read_text_if_public(|owner| owner == Some(pid)) else {
         return Ok(None);
     };
     if seq == 0 || seq == seq0 {
         return Ok(None);
     }
-    if backend.restore_if_sequence(&saved, seq).is_err() {
+    if retry_restore(backend, |backend| backend.restore_if_sequence(&saved, seq)).is_err() {
         log::warn!("복사 클립보드를 복원하지 못했습니다");
     }
     Ok(text)
 }
 
-fn perform_write(backend: &mut impl PasteBackend, text: &str) -> Result<(), String> {
+fn perform_write(backend: &mut impl PasteBackend, text: &str) -> Result<bool, String> {
     let (saved, saved_seq) = backend
         .save_with_sequence()
         .map_err(|error| error.to_string())?;
     backend
         .set_text(&saved, text, saved_seq)
-        .map(|_| ())
+        .map(|seq| seq.is_some())
         .map_err(|error| error.error)
 }
 

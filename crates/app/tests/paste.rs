@@ -57,7 +57,9 @@ struct Fake {
     post_publish_error: bool,
     set_blocked: Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>,
     send_run: (bool, SendRun),
-    restored: Result<bool, String>,
+    restored: Result<bool, ClipboardError>,
+    restore_busy: u32,
+    replace_while_restore_busy: bool,
     blocked: Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>,
     sleep_blocked: Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>,
     cancel_seen: Arc<AtomicBool>,
@@ -67,7 +69,6 @@ struct Fake {
     copied: Option<&'static str>,
     copy_sends: bool,
     private_copy: bool,
-    read_error: bool,
     replace_after_read: bool,
     sequence_at_read: Option<u32>,
     cancel_after_copy: bool,
@@ -91,6 +92,8 @@ impl Fake {
             set_error: None,
             send_run: (true, SendRun::Done),
             restored: Ok(true),
+            restore_busy: 0,
+            replace_while_restore_busy: false,
             blocked: None,
             sleep_blocked: None,
             cancel_seen: Arc::default(),
@@ -102,7 +105,6 @@ impl Fake {
             copied: Some("item"),
             copy_sends: true,
             private_copy: false,
-            read_error: false,
             replace_after_read: false,
             sequence_at_read: None,
             cancel_after_copy: false,
@@ -174,6 +176,7 @@ impl PasteBackend for Fake {
         } else {
             self.sequence += 1;
             let published = self.sequence;
+            *self.clipboard.lock().unwrap() = Some("published text");
             if self.replace_after_publish {
                 *self.clipboard.lock().unwrap() = Some("new user copy");
                 self.sequence += 1;
@@ -233,15 +236,23 @@ impl PasteBackend for Fake {
         saved: &Self::Saved,
         ours: &str,
         seq: u32,
-    ) -> Result<bool, String> {
+    ) -> Result<bool, ClipboardError> {
         self.record(Call::Restore(ours.into()));
+        if self.restore_busy > 0 {
+            self.restore_busy -= 1;
+            if std::mem::take(&mut self.replace_while_restore_busy) {
+                *self.clipboard.lock().unwrap() = Some("new user copy");
+                self.sequence += 1;
+            }
+            return Err(ClipboardError::Open);
+        }
         if self.sequence != seq {
             return Ok(false);
         }
         if matches!(self.restored, Ok(true)) {
             *self.clipboard.lock().unwrap() = *saved;
         }
-        self.restored.clone()
+        self.restored
     }
 
     fn send_copy(&mut self, steps: &[Step], cancel: &AtomicBool, pid: u32, seq: u32) -> bool {
@@ -283,17 +294,14 @@ impl PasteBackend for Fake {
                 .is_none()
                 .then_some("replacement");
         }
-        if !accept(self.owner) || (self.owner.is_none() && self.private_copy) {
+        if !accept(self.owner) {
             return None;
         }
         self.record(Call::ReadPublic);
-        if self.owner.is_none() && self.read_error {
-            return None;
-        }
         let mut clipboard = self.clipboard.lock().unwrap();
         self.sequence = self.sequence_at_read.unwrap_or(self.sequence);
         let seq = self.sequence;
-        let text = if self.private_copy || self.read_error {
+        let text = if self.private_copy {
             None
         } else {
             clipboard.map(str::to_owned)
@@ -305,7 +313,11 @@ impl PasteBackend for Fake {
         Some((seq, text))
     }
 
-    fn restore_if_sequence(&mut self, saved: &Self::Saved, seq: u32) -> Result<Restore, String> {
+    fn restore_if_sequence(
+        &mut self,
+        saved: &Self::Saved,
+        seq: u32,
+    ) -> Result<Restore, ClipboardError> {
         let result = if self.sequence == seq {
             self.image.lock().unwrap().take();
             self.privacy_mark.store(false, Ordering::SeqCst);
@@ -399,6 +411,20 @@ fn write_failure_reports_write_failed() {
 }
 
 #[test]
+fn write_skipped_reports_newer_clipboard_without_touching_it() {
+    let mut fake = Fake::new();
+    fake.replace_after_save = true;
+    let calls = fake.calls.clone();
+    let clipboard = fake.clipboard.clone();
+    let (worker, rx) = start(fake);
+    worker.write("레벨 12".into());
+    assert_eq!(receive(&rx), PasteOutcome::WriteSkipped);
+    worker.stop();
+    assert_eq!(*calls.lock().unwrap(), [Call::Save]);
+    assert_eq!(*clipboard.lock().unwrap(), Some("new user copy"));
+}
+
+#[test]
 fn request_runs_in_design_order() {
     let fake = Fake::new();
     let calls = fake.calls.clone();
@@ -441,25 +467,31 @@ fn chat_command_waits_after_opening_and_is_not_restored() {
 }
 
 #[test]
-fn chat_stopped_after_opening_notifies_without_restoring() {
+fn chat_cancelled_after_opening_restores_clipboard_and_notifies() {
     let mut fake = Fake::new();
-    fake.chat_run = (ChatRun::Stranded, SendRun::Stopped);
+    fake.chat_run = (ChatRun::Stranded { v_down_sent: false }, SendRun::Stopped);
     let calls = fake.calls.clone();
+    let clipboard = fake.clipboard.clone();
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    fake.blocked = Some((entered_tx, release_rx));
     let (worker, rx) = start(fake);
     worker.submit_chat("/exit".into());
+    entered_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert_eq!(*clipboard.lock().unwrap(), Some("published text"));
+    worker.set_foreground(false);
+    release_tx.send(()).unwrap();
     assert!(matches!(
         receive(&rx),
         PasteOutcome::ChatFailed { error, elevation: None }
             if error == "채팅 명령 전송이 중단됐습니다. 채팅 입력란을 확인하세요"
     ));
     worker.stop();
-    assert!(
-        !calls
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|call| matches!(call, Call::Restore(_) | Call::Sleep(_)))
+    assert_eq!(
+        calls.lock().unwrap().last(),
+        Some(&Call::Restore("/exit".into()))
     );
+    assert_eq!(*clipboard.lock().unwrap(), Some("previous"));
 }
 
 #[test]
@@ -479,7 +511,12 @@ fn chat_without_any_key_restores_clipboard() {
 
 #[test]
 fn blocked_chat_notices_and_restoration_follow_progress() {
-    for run in [ChatRun::Untouched, ChatRun::Stranded, ChatRun::Sent] {
+    for run in [
+        ChatRun::Untouched,
+        ChatRun::Stranded { v_down_sent: false },
+        ChatRun::Stranded { v_down_sent: true },
+        ChatRun::Sent,
+    ] {
         let mut fake = Fake::new();
         fake.chat_run = (run, SendRun::Blocked);
         let calls = fake.calls.clone();
@@ -500,7 +537,7 @@ fn blocked_chat_notices_and_restoration_follow_progress() {
                     notice: elevation()
                 }
             ),
-            ChatRun::Stranded => assert_eq!(
+            ChatRun::Stranded { .. } => assert_eq!(
                 receive(&rx),
                 PasteOutcome::ChatFailed {
                     error: "채팅 명령 전송이 중단됐습니다. 채팅 입력란을 확인하세요".into(),
@@ -519,7 +556,10 @@ fn blocked_chat_notices_and_restoration_follow_progress() {
                 .lock()
                 .unwrap()
                 .contains(&Call::Restore("/exit".into())),
-            run == ChatRun::Untouched,
+            matches!(
+                run,
+                ChatRun::Untouched | ChatRun::Stranded { v_down_sent: false }
+            ),
             "{run:?}"
         );
     }
@@ -643,46 +683,33 @@ fn foreign_owner_preserves_replacement_before_read_and_as_first_change() {
 }
 
 #[test]
-fn ownerless_game_copy_still_restores() {
-    let mut fake = Fake::new();
-    fake.owner = None;
-    let board = fake.clipboard.clone();
-    let (worker, rx) = start(fake);
-    worker.copy(1, 0);
-    assert_eq!(
-        receive(&rx),
-        PasteOutcome::Copied {
-            id: 1,
-            text: Some("item".into())
-        }
-    );
-    assert_eq!(*board.lock().unwrap(), Some("previous"));
-}
-
-#[test]
-fn ownerless_public_copy_over_budget_is_not_restored() {
-    let mut fake = Fake::new();
-    fake.owner = None;
-    fake.copied = Some("over-budget public copy");
-    fake.read_error = true;
-    let calls = fake.calls.clone();
-    let clipboard = fake.clipboard.clone();
-    let (worker, rx) = start(fake);
-    worker.copy(1, 100);
-    assert_eq!(receive(&rx), PasteOutcome::Copied { id: 1, text: None });
-    assert_eq!(*clipboard.lock().unwrap(), Some("over-budget public copy"));
-    assert_eq!(
-        *calls.lock().unwrap(),
-        [
-            Call::Wait(500),
-            Call::Save,
-            Call::Foreground(GAME),
-            Call::Sequence(5),
-            Call::Copy(copy_steps(), GAME),
-            Call::Sequence(6),
-            Call::ReadPublic,
-        ]
-    );
+fn ownerless_public_text_or_file_list_is_preserved() {
+    for file_list in [false, true] {
+        let mut fake = Fake::new();
+        fake.owner = None;
+        fake.foreign_before_read = true;
+        fake.copied = (!file_list).then_some("item");
+        let (clipboard, other_formats) = (fake.clipboard.clone(), fake.image.clone());
+        let file_bytes = file_list.then_some(vec![1, 2, 3]);
+        // The non-text clipboard slot models a file list with no CF_UNICODETEXT.
+        *other_formats.lock().unwrap() = file_bytes.clone();
+        let calls = fake.calls.clone();
+        let (worker, rx) = start(fake);
+        worker.copy(1, 100);
+        assert_eq!(receive(&rx), PasteOutcome::Copied { id: 1, text: None });
+        assert_eq!(
+            *clipboard.lock().unwrap(),
+            (!file_list).then_some("replacement")
+        );
+        assert_eq!(*other_formats.lock().unwrap(), file_bytes);
+        assert!(
+            !calls
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|call| matches!(call, Call::ReadPublic | Call::RestoreSequence(..)))
+        );
+    }
 }
 
 #[test]
@@ -1336,6 +1363,45 @@ fn cancellation_after_publication_skips_send_but_waits_and_restores() {
         ]
     );
 }
+
+#[test]
+fn ending_wheel_mode_cancels_in_flight_and_queued_pastes_and_restores_clipboard() {
+    let mut fake = Fake::new();
+    let calls = fake.calls.clone();
+    let clipboard = fake.clipboard.clone();
+    let cancel_seen = fake.cancel_seen.clone();
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    fake.blocked = Some((entered_tx, release_rx));
+    fake.restore_busy = 1;
+    let (worker, rx) = start(fake);
+    worker.submit_wheel(request(1, "first"), 10, false);
+    entered_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert_eq!(*clipboard.lock().unwrap(), Some("published text"));
+    worker.submit_wheel(request(2, "purchase"), 10, true);
+    worker.cancel_wheel(10);
+    release_tx.send(()).unwrap();
+    for id in [1, 2] {
+        assert_eq!(receive(&rx), PasteOutcome::Cancelled { id });
+    }
+    assert!(cancel_seen.load(Ordering::SeqCst));
+    assert_eq!(*clipboard.lock().unwrap(), Some("previous"));
+    let mut expected = expected("first");
+    expected.extend([Call::Sleep(50), Call::Restore("first".into())]);
+    assert_eq!(*calls.lock().unwrap(), expected);
+
+    worker.submit_wheel(request(3, "new mode"), 11, false);
+    worker.cancel_wheel(10);
+    assert_eq!(
+        receive(&rx),
+        PasteOutcome::Done {
+            id: 3,
+            restored: true
+        }
+    );
+    worker.stop();
+}
+
 #[test]
 fn capture_read_failure_skips_clipboard_writes_and_key_sends() {
     let mut fake = Fake::new();
@@ -1479,21 +1545,89 @@ fn skipped_restore_is_reported_without_failure() {
     ));
     worker.stop();
 }
+
+#[test]
+fn restore_retries_open_contention_and_preserves_a_copy_made_during_it() {
+    for replaced in [false, true] {
+        let mut fake = Fake::new();
+        fake.restore_busy = 2;
+        fake.replace_while_restore_busy = replaced;
+        let calls = fake.calls.clone();
+        let clipboard = fake.clipboard.clone();
+        let (worker, rx) = start(fake);
+        worker.submit(request(1, "x"));
+        assert_eq!(
+            receive(&rx),
+            PasteOutcome::Done {
+                id: 1,
+                restored: !replaced
+            }
+        );
+        worker.stop();
+        let mut expected = expected("x");
+        expected.extend([
+            Call::Sleep(50),
+            Call::Restore("x".into()),
+            Call::Sleep(100),
+            Call::Restore("x".into()),
+        ]);
+        assert_eq!(*calls.lock().unwrap(), expected);
+        let current = if replaced {
+            "new user copy"
+        } else {
+            "previous"
+        };
+        assert_eq!(*clipboard.lock().unwrap(), Some(current));
+    }
+}
+
+#[test]
+fn restore_stops_retrying_after_three_backoffs() {
+    let mut fake = Fake::new();
+    fake.restore_busy = 4;
+    let calls = fake.calls.clone();
+    let (worker, rx) = start(fake);
+    worker.submit(request(1, "x"));
+    assert_eq!(
+        receive(&rx),
+        PasteOutcome::Done {
+            id: 1,
+            restored: false
+        }
+    );
+    let error = ClipboardError::Open;
+    assert_eq!(
+        receive(&rx),
+        post_send_warning(&format!(
+            "붙여넣기 입력을 보냈습니다. 클립보드 복원 실패: {error}"
+        ))
+    );
+    worker.stop();
+    let mut expected = expected("x");
+    for delay in [50, 100, 150] {
+        expected.extend([Call::Sleep(delay), Call::Restore("x".into())]);
+    }
+    assert_eq!(*calls.lock().unwrap(), expected);
+}
+
 #[test]
 fn restore_error_after_delivery_reports_done_and_preserves_all_diagnostics() {
+    let error = ClipboardError::Write;
     for (sent, warning) in [
         (
             SendRun::Done,
-            "붙여넣기 입력을 보냈습니다. 클립보드 복원 실패: restore failed",
+            format!("붙여넣기 입력을 보냈습니다. 클립보드 복원 실패: {error}"),
         ),
         (
             SendRun::Blocked,
-            "붙여넣기 입력을 보냈습니다. 후속 키 입력이 차단됐습니다. 클립보드 복원 실패: restore failed",
+            format!(
+                "붙여넣기 입력을 보냈습니다. 후속 키 입력이 차단됐습니다. 클립보드 복원 실패: {error}"
+            ),
         ),
     ] {
         let mut fake = Fake::new();
         fake.send_run = (true, sent);
-        fake.restored = Err("restore failed".into());
+        fake.restored = Err(error);
         let calls = fake.calls.clone();
         let (worker, rx) = start(fake);
         worker.submit(request(1, "x"));
@@ -1504,7 +1638,7 @@ fn restore_error_after_delivery_reports_done_and_preserves_all_diagnostics() {
                 restored: false
             }
         );
-        assert_eq!(receive(&rx), post_send_warning(warning));
+        assert_eq!(receive(&rx), post_send_warning(&warning));
         worker.stop();
         assert_eq!(*calls.lock().unwrap(), expected("x"));
         assert_eq!(rx.try_recv(), Err(async_channel::TryRecvError::Closed));

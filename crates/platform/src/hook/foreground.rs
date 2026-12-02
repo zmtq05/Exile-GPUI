@@ -8,10 +8,10 @@ use windows::Win32::UI::WindowsAndMessaging::UnhookWindowsHookEx;
 
 use super::dispatch::HookEvent;
 use super::keyboard::{async_key_down, physical_modifier_sides, rearm_deadline};
-use super::mode::{end_mode, mode_from_token, sync_mode};
-use super::mouse::{menu_needs_mouse, remove_mouse_hook};
+use super::mode::{end_mode, mode_from_token, sync_mode, sync_tree_alt};
+use super::mouse::{menu_needs_mouse, mouse_button_down, remove_mouse_hook};
 use super::state::{State, with_state};
-use super::thread::{SILENCE_LIMIT_MS, install_hook, record_key_install, tick_ms};
+use super::thread::{install_hook, record_key_install, tick_ms};
 
 pub(super) fn watchdog(s: &mut State) {
     s.event_retry.flush(&s.tx, s.game_foreground);
@@ -19,14 +19,26 @@ pub(super) fn watchdog(s: &mut State) {
         return;
     }
     s.flush_hint_release();
-    let now = tick_ms();
-    let last = s.stats.last_event_ms.load(Ordering::Relaxed);
-    let quiet = now
-        .wrapping_sub(last)
-        .min(now.wrapping_sub(s.last_reinstall_ms));
-    if s.retry_install || quiet >= SILENCE_LIMIT_MS {
+    if s.keyboard_reinstall_due(tick_ms()) {
         reinstall(s, physical_modifier_sides);
     }
+}
+
+pub(super) fn reconcile_keyboard(
+    s: &mut State,
+    modifiers: [u8; 4],
+    is_down: impl FnMut(u16) -> Option<bool>,
+    now: u32,
+) {
+    s.dispatcher.sync_modifiers(modifiers);
+    s.dispatcher.reconcile_held_keys(is_down);
+    sync_tree_alt(s, now);
+}
+
+fn reconcile_input(s: &mut State, modifiers: [u8; 4]) {
+    reconcile_keyboard(s, modifiers, async_key_down, tick_ms());
+    s.tree_mouse.reconcile_held_buttons(mouse_button_down);
+    rearm_deadline(s);
 }
 
 pub(super) fn reinstall(s: &mut State, modifier_sides: impl FnOnce() -> [u8; 4]) {
@@ -40,11 +52,9 @@ pub(super) fn reinstall(s: &mut State, modifier_sides: impl FnOnce() -> [u8; 4])
         Ok(hook) => {
             s.hook = Some(hook);
             s.retry_install = false;
-            s.dispatcher.sync_modifiers(modifier_sides());
             // 비활성 데스크톱에서도 GetAsyncKeyState가 0을 반환할 수 있다.
             if (s.foreground_pid)() == Some(s.target_pid) {
-                s.dispatcher
-                    .reconcile_released_keys(|index| async_key_down(index) == Some(false));
+                reconcile_input(s, modifier_sides());
             }
             s.stats.reinstalls.fetch_add(1, Ordering::Relaxed);
             record_key_install(&s.stats, None);
@@ -69,10 +79,30 @@ pub(super) unsafe extern "system" fn foreground_proc(
 ) {
     let _ = catch_unwind(|| {
         // 지연된 WinEvent의 HWND는 이미 갱신한 전경 상태를 되돌릴 수 있다.
-        with_state(|s| {
-            refresh_foreground(s);
-        });
+        with_state(|s| watch_foreground(s, false));
     });
+}
+
+pub(super) fn watch_foreground(s: &mut State, polling: bool) {
+    let pid = (s.foreground_pid)();
+    let previous = s.watched_foreground_pid;
+    let was_game = s.game_foreground;
+    let game = pid == Some(s.target_pid);
+    if polling && previous == pid && was_game == game {
+        return;
+    }
+    s.watched_foreground_pid = pid;
+    set_foreground(s, game);
+    // 보안 데스크톱의 이탈 알림 없이 같은 게임 PID로 돌아올 수 있다.
+    // 게임으로 다시 바뀌는 경우에는 reinstall에서 물리 상태를 맞춘다.
+    if pid.is_some()
+        && (was_game || (!game && (previous.is_none() || previous == Some(s.target_pid))))
+    {
+        reconcile_input(s, physical_modifier_sides());
+        if !game && !menu_needs_mouse(s) {
+            remove_mouse_hook(s);
+        }
+    }
 }
 
 pub(super) fn set_foreground(s: &mut State, game: bool) {

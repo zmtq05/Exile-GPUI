@@ -20,7 +20,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{Owned, w};
 
-use super::{ClipboardError, FineTimer, LOG_TARGET, MAX_PUBLIC_BYTES, OUR_SEQUENCE, sequence};
+use super::{
+    ClipboardError, FineTimer, MAX_PUBLIC_BYTES, OUR_SEQUENCE, RECOVERY_DELAYS_MS, sequence,
+};
 
 impl FineTimer {
     pub fn begin() -> Self {
@@ -86,7 +88,15 @@ impl Clipboard {
         // SAFETY: 이 스레드가 연 클립보드다. 닫을 때 합성 형식의 번호 변경이 완료된다.
         unsafe { CloseClipboard() }.map_err(|_| ClipboardError::PublishedWrite)?;
         self.opened = false;
-        Self::lock(self.hwnd).map_err(|_| ClipboardError::PublishedWrite)?;
+        let mut locked = Self::lock(self.hwnd);
+        for delay in RECOVERY_DELAYS_MS {
+            if locked.is_ok() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(u64::from(delay)));
+            locked = Self::lock(self.hwnd);
+        }
+        locked.map_err(|_| ClipboardError::PublishedWrite)?;
         self.opened = true;
         // SAFETY: 다시 열린 구간에서 창 소유자와 메모리 핸들만 비교한다.
         let unchanged = unsafe {
@@ -133,29 +143,13 @@ pub(super) fn next_format(previous: u32) -> Result<u32, ClipboardError> {
     }
 }
 
-fn capture_handle(format: u32) -> Option<HANDLE> {
+pub(super) fn read_emf(remaining: usize) -> Result<Vec<u8>, ClipboardError> {
     // SAFETY: 호출자는 클립보드를 열고 있으며 핸들은 Windows 소유다.
-    match unsafe { GetClipboardData(format) } {
-        Ok(handle) => Some(handle),
-        Err(error) => {
-            log::debug!(target: LOG_TARGET, "클립보드 형식 {format}을 렌더링하지 못해 건너뜁니다: {error}");
-            None
-        }
-    }
-}
-
-pub(super) fn read_emf(remaining: usize) -> Result<Option<Vec<u8>>, ClipboardError> {
-    let format = CF_ENHMETAFILE.0.into();
-    let Some(handle) = capture_handle(format) else {
-        return Ok(None);
-    };
+    let handle =
+        unsafe { GetClipboardData(CF_ENHMETAFILE.0.into()) }.map_err(|_| ClipboardError::Read)?;
     let handle = HENHMETAFILE(handle.0);
     // SAFETY: 클립보드를 열어 둔 동안 핸들이 유효하다. 먼저 필요한 크기를 얻는다.
     let size = unsafe { GetEnhMetaFileBits(handle, None) };
-    if size == 0 {
-        log::debug!(target: LOG_TARGET, "클립보드 EMF 크기를 읽지 못해 건너뜁니다");
-        return Ok(None);
-    }
     check_read_size(size as usize, remaining)?;
     let mut bytes = Vec::new();
     bytes
@@ -164,10 +158,9 @@ pub(super) fn read_emf(remaining: usize) -> Result<Option<Vec<u8>>, ClipboardErr
     bytes.resize(size as usize, 0);
     // SAFETY: 조회한 크기만큼 쓰기 가능한 버퍼를 전달한다.
     if unsafe { GetEnhMetaFileBits(handle, Some(&mut bytes)) } != size {
-        log::debug!(target: LOG_TARGET, "클립보드 EMF 바이트를 읽지 못해 건너뜁니다");
-        return Ok(None);
+        return Err(ClipboardError::Read);
     }
-    Ok(Some(bytes))
+    Ok(bytes)
 }
 
 fn check_read_size(size: usize, remaining: usize) -> Result<(), ClipboardError> {
@@ -207,14 +200,6 @@ impl Block {
         };
         // SAFETY: 열린 클립보드가 메모리의 수명을 보장한다.
         unsafe { Self::lock(handle, remaining) }
-    }
-
-    pub(super) fn capture(format: u32, remaining: usize) -> Result<Option<Self>, ClipboardError> {
-        let Some(handle) = capture_handle(format) else {
-            return Ok(None);
-        };
-        // SAFETY: 캡처가 끝날 때까지 열린 클립보드가 메모리의 수명을 보장한다.
-        unsafe { Self::lock(HGLOBAL(handle.0), remaining) }.map(Some)
     }
 
     /// 호출자는 반환된 Block이 해제될 때까지 전역 메모리를 유지해야 한다.

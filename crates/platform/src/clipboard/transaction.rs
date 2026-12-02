@@ -15,7 +15,7 @@ use super::{
 /// 텍스트보다 개인정보 표시를 먼저 게시한다. 표시 실패는 쓰기 실패다.
 /// 비우기 전 실패는 `Write`이며 클립보드는 그대로다. 비운 뒤 게시가 실패하면 같은 열기 구간에서
 /// `saved`를 다시 게시해 `RolledBack`을, 되돌리기도 실패하면 `MutatedNotRestored`를 돌려준다.
-/// 성공하면 재잠금 안에서 확인한 요청별 게시 번호를 돌려준다.
+/// 성공하면 재잠금 안에서 확인한 요청별 게시 번호를 돌려준다. 잠금이 바쁘면 잠시 재시도한다.
 pub fn set_private_text(saved: &Saved, text: &str) -> Result<u32, ClipboardError> {
     set_private_text_inner(saved, text, None)?.ok_or(ClipboardError::Write)
 }

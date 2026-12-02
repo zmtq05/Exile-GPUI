@@ -49,9 +49,9 @@ use windows::core::w;
 use snapshot::SavedFormat;
 use win32::{Block, Clipboard, present, read_current_utf16, read_dword};
 
-const LOG_TARGET: &str = module_path!();
-
 const MAX_PUBLIC_BYTES: usize = 64 * 1024 * 1024;
+/// Extra attempts after the initial clipboard lock attempt fails.
+pub const RECOVERY_DELAYS_MS: [u32; 3] = [50, 100, 150];
 
 #[derive(Clone, Copy, Debug, thiserror::Error)]
 pub enum ClipboardError {
@@ -75,7 +75,7 @@ pub enum ClipboardError {
 }
 
 impl ClipboardError {
-    /// 텍스트가 게시되었으면 송신하지 않아도 대기한다. 번호를 확보하지 못했으므로 복원은 건너뛴다.
+    /// 게시 후 재확인에 실패했다. 게시 번호가 없으므로 송신과 복원을 건너뛴다.
     pub fn text_was_published(&self) -> bool {
         matches!(self, Self::PublishedWrite)
     }

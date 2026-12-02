@@ -83,13 +83,13 @@ impl Saved {
         if holds_private_content()? {
             return Ok(Self::private());
         }
-        Self::capture_public(MAX_PUBLIC_BYTES, next_format, Block::capture)
+        Self::capture_public(MAX_PUBLIC_BYTES, next_format, Block::read)
     }
 
     fn capture_public(
         mut remaining: usize,
         mut next: impl FnMut(u32) -> Result<u32, ClipboardError>,
-        mut read: impl FnMut(u32, usize) -> Result<Option<Block>, ClipboardError>,
+        mut read: impl FnMut(u32, usize) -> Result<Block, ClipboardError>,
     ) -> Result<Self, ClipboardError> {
         let mut formats = Vec::new();
         let mut format = 0;
@@ -111,16 +111,12 @@ impl Saved {
             };
             let (saved, size) = match copy_method(format, name) {
                 CopyMethod::Global => {
-                    let Some(block) = read(format, remaining)? else {
-                        continue;
-                    };
+                    let block = read(format, remaining)?;
                     let bytes = block.copy_opaque()?;
                     (SavedFormat::Global { format, bytes }, block.size)
                 }
                 CopyMethod::Emf => {
-                    let Some(bytes) = read_emf(remaining)? else {
-                        continue;
-                    };
+                    let bytes = read_emf(remaining)?;
                     let size = bytes.len();
                     (SavedFormat::Emf(bytes), size)
                 }
@@ -230,10 +226,10 @@ mod tests {
     }
 
     #[test]
-    fn public_capture_skips_missing_data_and_counts_full_blocks_in_order() {
+    fn public_capture_skips_ignored_formats_and_counts_full_blocks_in_order() {
         const TEXT: u32 = CF_UNICODETEXT.0 as u32;
         const FILES: u32 = CF_HDROP.0 as u32;
-        const MISSING: u32 = CF_TIFF.0 as u32;
+        const IGNORED: u32 = windows::Win32::System::Ole::CF_TEXT.0 as u32;
         let text_bytes = [0x41, 0, 0, 0x7f, 0, 0, 0x5a, 0];
         let file_bytes = *b"test file block\0";
         let text = allocate(&text_bytes).unwrap();
@@ -242,7 +238,7 @@ mod tests {
         let (file_size, text_size) = unsafe { (GlobalSize(*files), GlobalSize(*text)) };
 
         let capture = |limit| {
-            let mut formats = [FILES, MISSING, TEXT].into_iter();
+            let mut formats = [FILES, IGNORED, TEXT].into_iter();
             Saved::capture_public(
                 limit,
                 |_| Ok(formats.next().unwrap_or_default()),
@@ -250,11 +246,10 @@ mod tests {
                     let handle = match format {
                         FILES => *files,
                         TEXT => *text,
-                        MISSING => return Ok(None),
                         _ => unreachable!("시험 형식"),
                     };
                     // SAFETY: 시험이 캡처가 끝날 때까지 두 할당을 소유한다.
-                    unsafe { Block::lock(handle, remaining) }.map(Some)
+                    unsafe { Block::lock(handle, remaining) }
                 },
             )
         };
@@ -276,6 +271,31 @@ mod tests {
         }
         for limit in [file_size - 1, file_size + text_size - 1] {
             assert!(matches!(capture(limit), Err(ClipboardError::TooLarge)));
+        }
+    }
+
+    #[test]
+    fn public_capture_refuses_a_failed_format_even_after_saving_text() {
+        let text_format = u32::from(CF_UNICODETEXT.0);
+        let rich_format = u32::from(CF_TIFF.0);
+        let text = allocate(&[u16::from(b'A'), 0]).unwrap();
+        for listed in [&[rich_format][..], &[text_format, rich_format][..]] {
+            let mut formats = listed.iter().copied();
+            let mut reads = Vec::new();
+            let result = Saved::capture_public(
+                MAX_PUBLIC_BYTES,
+                |_| Ok(formats.next().unwrap_or_default()),
+                |format, remaining| {
+                    reads.push(format);
+                    if format == rich_format {
+                        return Err(ClipboardError::Read);
+                    }
+                    // SAFETY: 시험이 캡처가 끝날 때까지 할당을 소유한다.
+                    unsafe { Block::lock(*text, remaining) }
+                },
+            );
+            assert!(matches!(result, Err(ClipboardError::Read)));
+            assert_eq!(reads, listed);
         }
     }
 }

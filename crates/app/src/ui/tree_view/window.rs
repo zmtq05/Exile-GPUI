@@ -7,7 +7,7 @@ use exile_core::{
 };
 use exile_platform::{
     game,
-    hook::MouseButton,
+    hook::{MouseButton, right_button_held},
     mouse_pos::cursor_physical,
     window::{self, WindowMode},
 };
@@ -26,6 +26,7 @@ pub(super) struct Drag {
     start: PhysicalPoint,
     rect: PhysicalRect,
     pub(super) next: Instant,
+    button_was_up: bool,
 }
 
 impl Drag {
@@ -44,6 +45,7 @@ impl Drag {
                     start: point,
                     rect,
                     next: Instant::now() + Duration::from_millis(16),
+                    button_was_up: false,
                 });
                 None
             }
@@ -63,6 +65,29 @@ impl Drag {
             (MouseButton::Middle, false) => None,
         }
     }
+
+    fn poll(
+        active: &mut Option<Self>,
+        now: Instant,
+        is_held: impl FnOnce() -> Option<bool>,
+    ) -> Option<(PhysicalRect, PhysicalPoint)> {
+        let drag = active.as_mut()?;
+        if now < drag.next {
+            return None;
+        }
+        drag.next = now + Duration::from_millis(16);
+        if is_held() == Some(false) {
+            // Give a queued hook release one frame to apply its original point.
+            if drag.button_was_up {
+                *active = None;
+            } else {
+                drag.button_was_up = true;
+            }
+            return None;
+        }
+        drag.button_was_up = false;
+        Some((drag.rect, drag.start))
+    }
 }
 
 pub(super) struct TreeWindow {
@@ -77,7 +102,7 @@ pub(super) struct TreeWindow {
     client_height: u32,
     tree_scale: u8,
     visible: bool,
-    pub(super) hide_keys: u8,
+    pub(super) alt_held: bool,
     pub(super) drag: Option<Drag>,
 }
 
@@ -128,7 +153,7 @@ impl TreeWindow {
             client_height: target.client.height,
             tree_scale: target.tree_scale,
             visible: false,
-            hide_keys: 0,
+            alt_held: false,
             drag: None,
         };
         let hwnd = tree.window.hwnd();
@@ -242,7 +267,7 @@ impl TreeWindow {
         rect: PhysicalRect,
         scale: u8,
     ) -> Option<PhysicalRect> {
-        let place = self.visible && self.hide_keys == 0;
+        let place = self.visible && !self.alt_held;
         let actual = if place {
             place_overlay_and_measure(self.window.hwnd(), rect)?
         } else {
@@ -277,15 +302,12 @@ impl TreeWindow {
     ) -> anyhow::Result<bool> {
         let layout_changed = self.update_layout(cx, target, target.tree_scale);
         let now = Instant::now();
-        let rect = if let Some(drag) = &mut self.drag {
-            if now >= drag.next {
-                drag.next = now + Duration::from_millis(16);
-                cursor_physical().map_or(self.rect, |cursor| {
-                    tree_drag_rect(drag.rect, drag.start, cursor)
-                })
-            } else {
-                self.rect
-            }
+        let rect = if let Some((rect, start)) =
+            Drag::poll(&mut self.drag, now, || right_button_held(target.pid))
+        {
+            cursor_physical().map_or(self.rect, |cursor| tree_drag_rect(rect, start, cursor))
+        } else if self.drag.is_some() {
+            self.rect
         } else {
             let size = if layout_changed {
                 let phys_scale = tree_physical_scale(target.client.height, target.tree_scale);
@@ -297,7 +319,7 @@ impl TreeWindow {
         };
         let moved = self.rect != rect;
         self.rect = rect;
-        if self.hide_keys > 0 {
+        if self.alt_held {
             self.hide();
             return Ok(false);
         }
@@ -323,5 +345,37 @@ impl TreeWindow {
         self.hide();
         self.header.close(cx);
         self.window.close(cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn drag_stops_without_button_up_event() {
+        let now = Instant::now();
+        let point = PhysicalPoint { x: 0, y: 0 };
+        let rect = PhysicalRect {
+            x: 0,
+            y: 0,
+            width: 20,
+            height: 20,
+        };
+        let mut active = Some(Drag {
+            start: point,
+            rect,
+            next: now,
+            button_was_up: false,
+        });
+        assert!(Drag::poll(&mut active, now, || Some(true)).is_some());
+
+        let first_up = active.as_ref().unwrap().next;
+        assert!(Drag::poll(&mut active, first_up, || Some(false)).is_none());
+        assert!(active.is_some());
+
+        let second_up = active.as_ref().unwrap().next;
+        assert!(Drag::poll(&mut active, second_up, || Some(false)).is_none());
+        assert!(active.is_none());
     }
 }

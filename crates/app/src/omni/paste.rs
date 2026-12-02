@@ -6,7 +6,7 @@ use exile_core::{
 };
 
 use crate::{
-    paste::{PasteOutcome, PasteRequest, PasteSelection, WheelSession},
+    paste::{PasteOutcome, PasteRequest, PasteSelection, WheelSession, wheel_epoch_ended},
     session::{NoticeLevel, Session, UiNotice},
 };
 
@@ -203,7 +203,7 @@ impl PasteState {
     }
 
     pub(super) fn end_wheel(&mut self, epoch: u32) {
-        let ended = |active| epoch.wrapping_sub(active) < (1 << 31);
+        let ended = |active| wheel_epoch_ended(active, epoch);
         if self
             .wheel
             .as_ref()
@@ -373,6 +373,7 @@ impl PasteState {
             | PasteOutcome::CopyCancelled { .. }
             | PasteOutcome::ChatFailed { .. }
             | PasteOutcome::WriteFailed { .. }
+            | PasteOutcome::WriteSkipped
             | PasteOutcome::PostSendWarning { .. }
             | PasteOutcome::InputBlocked { .. } => None,
         }

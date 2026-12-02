@@ -10,6 +10,7 @@ use windows::Win32::UI::WindowsAndMessaging::HHOOK;
 use super::controls::Controls;
 use super::dispatch::{Dispatcher, EventRetry, HookEvent, HookStats, InputRecord, ReplayTap};
 use super::mode::wheel_epoch;
+use super::thread::SILENCE_LIMIT_MS;
 use super::wheel::{TreeMouse, WheelGate};
 use crate::PhysicalRect;
 
@@ -22,6 +23,7 @@ pub(super) struct State {
     pub(super) stats: Arc<HookStats>,
     pub(super) target_pid: u32,
     pub(super) foreground_pid: fn() -> Option<u32>,
+    pub(super) watched_foreground_pid: Option<u32>,
     pub(super) game_foreground: bool,
     pub(super) event_retry: EventRetry,
     pub(super) debug: bool,
@@ -36,6 +38,7 @@ pub(super) struct State {
     pub(super) controls: Arc<Controls>,
     pub(super) seen_wheel_epoch: u32,
     pub(super) mouse_hook: Option<HHOOK>,
+    pub(super) last_mouse_callback_ms: u32,
     pub(super) unhook_mouse: fn(HHOOK),
     pub(super) tree_mouse: TreeMouse,
     pub(super) wheel: Option<WheelGate>,
@@ -45,12 +48,27 @@ pub(super) struct State {
 }
 
 impl State {
+    pub(super) fn keyboard_reinstall_due(&self, now: u32) -> bool {
+        self.retry_install
+            || (now.wrapping_sub(self.last_reinstall_ms) >= SILENCE_LIMIT_MS
+                && now.wrapping_sub(self.stats.last_event_ms.load(Ordering::Relaxed))
+                    >= SILENCE_LIMIT_MS)
+    }
+
     pub(super) fn emit(&mut self, event: HookEvent) {
         self.event_retry
             .emit(&self.tx, event, &self.stats, self.game_foreground);
     }
 
     pub(super) fn emit_action(&mut self, action: Action, at: u32) -> bool {
+        if action.key == ActionKey::TreeHide {
+            return self.event_retry.emit_tree_alt(
+                &self.tx,
+                HookEvent::Action { action, at },
+                &self.stats,
+                self.game_foreground,
+            );
+        }
         let hint = action.key == ActionKey::GuideHint;
         if hint && action.phase == ActionPhase::Long && !self.flush_hint_release() {
             self.stats.overflow.fetch_add(1, Ordering::Relaxed);

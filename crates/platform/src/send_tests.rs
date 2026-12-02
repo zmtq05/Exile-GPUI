@@ -450,10 +450,10 @@ fn chat_run_reports_how_far_it_got() {
     let steps = chat_steps(0);
     for (cancel_after, fail_at, expected) in [
         (None, Some(1), ChatRun::Untouched),
-        (Some(1), None, ChatRun::Stranded),
-        (None, Some(2), ChatRun::Stranded),
-        (Some(4), None, ChatRun::Stranded),
-        (None, Some(9), ChatRun::Stranded),
+        (Some(1), None, ChatRun::Stranded { v_down_sent: false }),
+        (None, Some(2), ChatRun::Stranded { v_down_sent: false }),
+        (Some(4), None, ChatRun::Stranded { v_down_sent: false }),
+        (None, Some(9), ChatRun::Stranded { v_down_sent: true }),
         (Some(9), None, ChatRun::Sent),
         (None, Some(10), ChatRun::Sent),
         (None, None, ChatRun::Sent),
@@ -467,6 +467,18 @@ fn chat_run_reports_how_far_it_got() {
             "{cancel_after:?} {fail_at:?}"
         );
     }
+}
+
+#[test]
+fn cancelling_chat_after_opening_enter_leaves_v_unsent() {
+    reset(Some(2), None);
+    assert_eq!(
+        CANCEL.with(|cancel| run_chat_with(&chat_steps(0), cancel, || true, capture)),
+        (ChatRun::Stranded { v_down_sent: false }, SendRun::Stopped)
+    );
+    CAPTURE.with_borrow(|state| {
+        assert_eq!(state.keys, [(0x0D, false, false), (0x0D, true, false)]);
+    });
 }
 
 fn capture_blocked(inputs: &[INPUT]) -> Result<(), SendFailure> {
@@ -544,7 +556,7 @@ fn cancelling_after_v_down_keeps_delivery_and_releases_in_reverse() {
 #[test]
 fn blocked_final_enter_down_strands_chat_and_recovered_up_completes_it() {
     for (fail_at, progress, result) in [
-        (9, ChatRun::Stranded, SendRun::Blocked),
+        (9, ChatRun::Stranded { v_down_sent: true }, SendRun::Blocked),
         (10, ChatRun::Sent, SendRun::Done),
     ] {
         reset(None, Some(fail_at));
@@ -620,7 +632,10 @@ fn blocked_chat_releases_held_keys_in_reverse_and_preserves_progress() {
         Down(0x0D),
     ];
     let run = CANCEL.with(|cancel| run_chat_with(&steps, cancel, || true, capture_blocked));
-    assert_eq!(run, (ChatRun::Stranded, SendRun::Blocked));
+    assert_eq!(
+        run,
+        (ChatRun::Stranded { v_down_sent: false }, SendRun::Blocked)
+    );
     CAPTURE.with_borrow(|state| {
         assert_eq!(
             &state.keys[5..],

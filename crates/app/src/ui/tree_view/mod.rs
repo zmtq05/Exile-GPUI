@@ -311,8 +311,8 @@ impl TreeOverlay {
             ActionKey::TreeAscendancy(n) => TreeScreen::Ascendancy(n),
             ActionKey::TreeHide => {
                 match action.phase {
-                    ActionPhase::Press => window.hide_keys = window.hide_keys.saturating_add(1),
-                    ActionPhase::Release => window.hide_keys = window.hide_keys.saturating_sub(1),
+                    ActionPhase::Press => window.alt_held = true,
+                    ActionPhase::Release => window.alt_held = false,
                     _ => {}
                 }
                 return Ok(None);

@@ -47,9 +47,10 @@ impl Coordinator {
                 None
             }
             MenuInput::Hook {
-                event: event @ HookEvent::ModeEnded(EndedMode::Wheel { .. }),
+                event: event @ HookEvent::ModeEnded(EndedMode::Wheel { epoch }),
                 ..
             } => {
+                self.worker.cancel_wheel(epoch);
                 omni::on_hook_event(
                     &mut self.menu_state,
                     &mut self.paste_state,
@@ -122,10 +123,15 @@ impl Coordinator {
                 generation,
             } if self.foreground_epoch.accepts(generation) && !self.slots.borrow().is_open() => {
                 match self.paste_state.step_for_epoch(up, epoch) {
-                    Some(Ok(request)) if self.paste_state.is_purchase_sequence() => {
-                        self.worker.submit_purchase(request);
+                    Some(Ok(request)) => {
+                        self.worker.submit_wheel(
+                            request,
+                            epoch,
+                            self.paste_state.is_purchase_sequence(),
+                        );
                     }
-                    request => submit_search(request, &self.worker, &mut self.windows.notices),
+                    Some(Err(notice)) => self.windows.notices.push(notice),
+                    None => {}
                 }
                 None
             }
@@ -246,6 +252,14 @@ impl Coordinator {
         match outcome {
             PasteOutcome::WriteFailed { error } => {
                 self.windows.notices.push(write_failed_notice(error));
+                None
+            }
+            PasteOutcome::WriteSkipped => {
+                self.windows.notices.push(UiNotice::new(
+                    "item-level",
+                    "클립보드가 바뀌어 아이템 레벨을 복사하지 않았습니다",
+                    NoticeLevel::Info,
+                ));
                 None
             }
             PasteOutcome::PostSendWarning { notice } => {

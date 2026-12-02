@@ -26,12 +26,17 @@ use super::controls::{Controls, MenuWatch};
 use super::dispatch::{
     Dispatcher, EventRetry, HookEvent, HookStats, InputRecord, modifier_bits_from_sides,
 };
-use super::foreground::{foreground_proc, watchdog};
+use super::foreground::{foreground_proc, watch_foreground, watchdog};
 use super::keyboard::{
     async_key_down, emit_deadlines, keyboard_proc, physical_modifier_sides, rearm_deadline,
 };
-use super::mode::{end_mode, load_mode, mode_from_token, next_token, store_mode, sync_mode};
-use super::mouse::{remove_mouse_hook, unhook_mouse};
+use super::mode::{
+    end_mode, load_mode, mode_from_token, mouse_watchdog, next_token, store_mode, sync_mode,
+    sync_tree_alt,
+};
+use super::mouse::{
+    install_mouse_hook, mouse_button_down, publish_mouse_state, unhook_mouse, uninstall_mouse_hook,
+};
 use super::state::{KEY_TAP_CAPACITY, STATE, State, with_state};
 use super::wheel::TreeMouse;
 use crate::send::{
@@ -46,6 +51,7 @@ const WM_SYNC_MENUS: u32 = WM_APP + 5;
 pub(super) const WM_REPLAY_KEY_TAPS: u32 = WM_APP + 6;
 
 const WATCHDOG_PERIOD_MS: u32 = 1000;
+const FOREGROUND_POLL_MS: u32 = 250;
 pub(super) const SILENCE_LIMIT_MS: u32 = 10_000;
 const CHANNEL_CAPACITY: usize = 1024;
 const RECORD_CAPACITY: usize = 256;
@@ -383,6 +389,7 @@ fn initialize(
         stats,
         target_pid: target.pid,
         foreground_pid: crate::game::foreground_pid,
+        watched_foreground_pid: None,
         game_foreground: false,
         event_retry: EventRetry::default(),
         debug: false,
@@ -397,6 +404,7 @@ fn initialize(
         controls,
         seen_wheel_epoch: 0,
         mouse_hook: None,
+        last_mouse_callback_ms: 0,
         unhook_mouse,
         tree_mouse: TreeMouse::default(),
         wheel: None,
@@ -429,10 +437,11 @@ fn initialize(
         if state.win_event.is_invalid() {
             log::warn!("전경 창 이벤트 훅을 걸지 못했다");
         }
-        let game_foreground = crate::game::foreground_pid() == Some(target.pid);
+        state.watched_foreground_pid = crate::game::foreground_pid();
+        let game_foreground = state.watched_foreground_pid == Some(target.pid);
         state.game_foreground = game_foreground;
         // SAFETY: 창 없는 스레드 타이머. 만료는 `WM_TIMER` 메시지로 온다.
-        state.watchdog_timer = unsafe { SetTimer(None, 0, WATCHDOG_PERIOD_MS, None) };
+        state.watchdog_timer = unsafe { SetTimer(None, 0, watchdog_period(state.win_event), None) };
         // SAFETY: 인자가 없다.
         Ok((unsafe { GetCurrentThreadId() }, game_foreground))
     })
@@ -472,8 +481,16 @@ fn run(stop: &StopSignal) {
                 WM_TIMER => on_timer(msg.wParam.0),
                 WM_SET_DEBUG => with_state(|s| s.debug = msg.wParam.0 != 0),
                 WM_SET_MODE => with_state(|s| {
-                    if s.controls.mode.load(Ordering::Acquire) as usize == msg.wParam.0 {
+                    let token = s.controls.mode.load(Ordering::Acquire);
+                    if token as usize == msg.wParam.0 {
                         sync_mode(s);
+                        if mode_from_token(token) == Mode::Tree
+                            && s.controls.mode.load(Ordering::Acquire) == token
+                            && (s.foreground_pid)() == Some(s.target_pid)
+                        {
+                            s.dispatcher.sync_modifiers(physical_modifier_sides());
+                            sync_tree_alt(s, tick_ms());
+                        }
                     }
                 }),
                 WM_SYNC_MENUS => with_state(sync_mode),
@@ -483,7 +500,8 @@ fn run(stop: &StopSignal) {
                         // SAFETY: 우리가 건 훅이다.
                         let _ = unsafe { UnhookWindowsHookEx(hook) };
                     }
-                    remove_mouse_hook(s);
+                    uninstall_mouse_hook(s);
+                    publish_mouse_state(s);
                     s.retry_install = false;
                 }),
                 WM_QUIT => break 'pump,
@@ -647,26 +665,39 @@ pub(super) fn on_timer(id: usize) {
             emit_deadlines(s, tick_ms());
             rearm_deadline(s);
         } else if id == s.watchdog_timer {
-            let mode = load_mode(&s.controls.mode);
-            if mode == Mode::Default
-                || (mode == Mode::Wheel && s.game_foreground && s.mouse_hook.is_none())
-            {
-                sync_mode(s);
+            if s.win_event.is_invalid() {
+                watch_foreground(s, true);
             }
-            if s.wheel
-                .as_ref()
-                .is_some_and(|gate| gate.idle_expired(tick_ms()))
-            {
+            let now = tick_ms();
+            if s.wheel.as_ref().is_some_and(|gate| gate.idle_expired(now)) {
                 end_mode(s, s.wheel_token);
             }
+            mouse_watchdog(s, now, install_mouse_hook, mouse_button_down);
             watchdog(s);
         }
     });
 }
 
+fn watchdog_period(win_event: HWINEVENTHOOK) -> u32 {
+    if win_event.is_invalid() {
+        FOREGROUND_POLL_MS
+    } else {
+        WATCHDOG_PERIOD_MS
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_foreground_hook_uses_shorter_polling_period() {
+        assert_eq!(watchdog_period(HWINEVENTHOOK::default()), 250);
+        assert_eq!(
+            watchdog_period(HWINEVENTHOOK(std::ptr::dangling_mut())),
+            1000
+        );
+    }
 
     #[test]
     fn replay_release_retries_wait_for_deadlines_and_stop_after_two_attempts() {

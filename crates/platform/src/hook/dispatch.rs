@@ -101,6 +101,7 @@ pub struct Verdict {
 
 #[derive(Default)]
 pub struct HookStats {
+    /// Last keyboard callback, used by the keyboard watchdog.
     pub last_event_ms: AtomicU32,
     pub overflow: AtomicU32,
     pub passthrough: AtomicU32,
@@ -151,7 +152,7 @@ impl Completion {
                 action:
                     Action {
                         key: ActionKey::TreeHide,
-                        phase: ActionPhase::Release,
+                        ..
                     },
                 ..
             } => Some(Self::TreeHide),
@@ -179,6 +180,17 @@ pub(super) struct EventRetry {
 }
 
 impl EventRetry {
+    pub(super) fn emit_tree_alt(
+        &mut self,
+        tx: &async_channel::Sender<HookEvent>,
+        event: HookEvent,
+        stats: &HookStats,
+        game: bool,
+    ) -> bool {
+        self.discard_completion(Completion::TreeHide);
+        self.emit(tx, event, stats, game)
+    }
+
     pub(super) fn foreground_pending(&self) -> bool {
         self.foreground != ForegroundRetry::None
     }
@@ -270,7 +282,7 @@ impl EventRetry {
             false
         };
         if !sent && let Some(kind) = kind {
-            // 트리 숨김은 두 Alt 키의 뗌을 각각 세므로 합치지 않는다.
+            // Alt 상태는 큐에 넣기 전에 이전 상태를 지운다.
             if !matches!(kind, Completion::TreeHide | Completion::GemCutAlt) {
                 self.discard_completion(kind);
             }
@@ -360,6 +372,7 @@ pub struct Dispatcher {
     omni_machine: KeyMachine,
     machines: Vec<(ActionKey, KeyMachine)>,
     sides: [u8; 4],
+    tree_alt_held: bool,
     latched: Box<[Option<(Binding, u8)>; KEYS]>,
     blocked: Box<[bool; KEYS]>,
     passed: Box<[bool; KEYS]>,
@@ -396,6 +409,7 @@ impl Dispatcher {
             omni_machine: KeyMachine::new(ActionKey::Omni, omni_long_press_ms),
             machines,
             sides: [0; 4],
+            tree_alt_held: false,
             latched: Box::new([None; KEYS]),
             blocked: Box::new([false; KEYS]),
             passed: Box::new([false; KEYS]),
@@ -412,6 +426,18 @@ impl Dispatcher {
 
     pub(super) fn modifier_bits(&self) -> u8 {
         modifier_bits_from_sides(self.sides)
+    }
+
+    pub(super) fn tree_alt_state(&mut self) -> Action {
+        self.tree_alt_held = self.modifier_bits() & Modifiers::ALT != 0;
+        Action {
+            key: ActionKey::TreeHide,
+            phase: if self.tree_alt_held {
+                ActionPhase::Press
+            } else {
+                ActionPhase::Release
+            },
+        }
     }
 
     pub(super) fn new_tree_close_key(&self, index: u16) -> bool {
@@ -610,6 +636,15 @@ impl Dispatcher {
             if m.bit != Modifiers::ALT {
                 return Self::verdict(ev, false, None);
             }
+            if (game_foreground && mode == Mode::Tree || self.tree_alt_held)
+                && !self.blocked[slot]
+                && self.latched[slot].is_none()
+            {
+                self.passed[slot] = ev.pressed;
+                let held = *sides != 0;
+                let action = (self.tree_alt_held != held).then(|| self.tree_alt_state());
+                return Self::verdict(ev, false, action);
+            }
         }
 
         if !ev.pressed && in_range {
@@ -704,7 +739,7 @@ impl Dispatcher {
                 ActionKey::WheelExit | ActionKey::Omni | ActionKey::Universal
             ) | (Mode::Tree, ActionKey::Omni | ActionKey::TreeClose)
         );
-        if (binding.consume || binding.action == ActionKey::TreeHide) && !accepts_input() {
+        if binding.consume && !accepts_input() {
             self.passed[slot] = true;
             let mut verdict = Self::verdict(ev, false, None)?;
             verdict.ends_mode = ends_mode;
@@ -763,16 +798,23 @@ impl Dispatcher {
         }
     }
 
-    pub(super) fn reconcile_released_keys(&mut self, mut is_released: impl FnMut(u16) -> bool) {
+    pub(super) fn reconcile_held_keys(&mut self, mut is_down: impl FnMut(u16) -> Option<bool>) {
         for slot in 0..KEYS {
-            if self.blocked[slot]
-                || (self.latched[slot].is_none() && !self.passed[slot])
-                || !is_released(slot as u16)
-            {
-                continue;
+            match is_down(slot as u16) {
+                Some(true) if !self.blocked[slot] && self.latched[slot].is_none() => {
+                    self.passed[slot] = true;
+                }
+                Some(false) => {
+                    self.passed[slot] = false;
+                    self.blocked[slot] = false;
+                    if let Some((binding, _)) = self.latched[slot].take()
+                        && let Some(machine) = self.machine(binding.action)
+                    {
+                        machine.reset();
+                    }
+                }
+                _ => {}
             }
-            self.passed[slot] = false;
-            self.latched[slot] = None;
         }
     }
 

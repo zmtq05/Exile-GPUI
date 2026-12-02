@@ -6,11 +6,13 @@ use windows::Win32::UI::WindowsAndMessaging::HHOOK;
 use super::dispatch::{EndedMode, HookEvent};
 use super::mouse::{
     finish_mouse_install, install_mouse_hook, menu_needs_mouse, publish_mouse_state,
-    remove_mouse_hook,
+    remove_mouse_hook, uninstall_mouse_hook,
 };
 use super::state::State;
 use super::thread::tick_ms;
 use super::wheel::WheelGate;
+
+const MOUSE_SILENCE_LIMIT_MS: u32 = 5_000;
 
 pub(super) fn mode_from_token(token: u64) -> Mode {
     match token as u8 {
@@ -45,6 +47,35 @@ pub(super) fn store_mode(mode: &AtomicU64, value: Mode) -> u64 {
 
 pub(super) fn sync_mode(s: &mut State) {
     sync_mode_at(s, tick_ms(), install_mouse_hook);
+}
+
+pub(super) fn sync_tree_alt(s: &mut State, now: u32) {
+    if s.game_foreground && load_mode(&s.controls.mode) == Mode::Tree {
+        let action = s.dispatcher.tree_alt_state();
+        s.emit_action(action, now);
+    }
+}
+
+pub(super) fn mouse_watchdog(
+    s: &mut State,
+    now: u32,
+    install: impl FnOnce() -> windows::core::Result<HHOOK>,
+    is_down: impl FnMut(super::wheel::MouseButton) -> bool,
+) {
+    let mode = load_mode(&s.controls.mode);
+    let wanted =
+        s.tree_mouse.needs_hook(Mode::Default) || (s.game_foreground && mode != Mode::Default);
+    if wanted
+        && (s.mouse_hook.is_none()
+            || now.wrapping_sub(s.last_mouse_callback_ms) >= MOUSE_SILENCE_LIMIT_MS)
+        && (s.foreground_pid)().is_some()
+    {
+        s.tree_mouse.reconcile_held_buttons(is_down);
+        uninstall_mouse_hook(s);
+        sync_mode_at(s, now, install);
+    } else if mode == Mode::Default && !wanted {
+        sync_mode_at(s, now, install);
+    }
 }
 
 pub(super) fn refresh_wheel(s: &mut State, token: u64, now: u32) {
@@ -82,6 +113,7 @@ pub(super) fn sync_mode_at(
         remove_mouse_hook(s);
     } else if s.mouse_hook.is_none() {
         finish_mouse_install(s, token, install());
+        s.last_mouse_callback_ms = now;
     } else {
         publish_mouse_state(s);
     }

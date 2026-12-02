@@ -10,6 +10,15 @@ pub enum MouseButton {
     Middle,
 }
 
+impl MouseButton {
+    fn bit(self) -> u8 {
+        match self {
+            Self::Right => 1,
+            Self::Middle => 2,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TreeWheel {
     Resize,
@@ -44,6 +53,16 @@ impl TreeMouse {
         mode != Mode::Default || self.blocked != 0 || self.passed != 0
     }
 
+    pub fn reconcile_held_buttons(&mut self, mut is_down: impl FnMut(MouseButton) -> bool) {
+        for button in [MouseButton::Right, MouseButton::Middle] {
+            let bit = button.bit();
+            if (self.blocked | self.passed) & bit != 0 && !is_down(button) {
+                self.blocked &= !bit;
+                self.passed &= !bit;
+            }
+        }
+    }
+
     pub fn on_button(
         &mut self,
         button: MouseButton,
@@ -52,10 +71,7 @@ impl TreeMouse {
         point: PhysicalPoint,
         accepts_input: impl FnOnce() -> bool,
     ) -> (bool, Option<MouseEvent>) {
-        let bit = match button {
-            MouseButton::Right => 1,
-            MouseButton::Middle => 2,
-        };
+        let bit = button.bit();
         let blocked = self.blocked & bit != 0;
         if down {
             if blocked || self.passed & bit != 0 || !tree_foreground {
@@ -126,5 +142,29 @@ impl WheelGate {
 
     pub fn idle_expired(&self, now: u32) -> bool {
         now.wrapping_sub(self.last_input) >= 10_000
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn foreground_return_clears_released_right_button_and_keeps_held_middle_button() {
+        let point = PhysicalPoint { x: 0, y: 0 };
+        let mut mouse = TreeMouse::default();
+        let right = MouseButton::Right;
+        let middle = MouseButton::Middle;
+        for button in [right, middle] {
+            assert!(mouse.on_button(button, true, true, point, || true).0);
+        }
+
+        mouse.reconcile_held_buttons(|button| button == middle);
+        assert_eq!(
+            mouse.on_button(right, true, false, point, || true),
+            (false, None)
+        );
+        assert!(mouse.on_button(middle, false, false, point, || true).0);
+        assert!(!mouse.needs_hook(Mode::Default));
     }
 }

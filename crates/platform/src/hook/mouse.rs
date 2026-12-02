@@ -5,6 +5,7 @@ use exile_core::geometry::PhysicalPoint;
 use exile_core::input::Mode;
 use windows::Win32::Foundation::{HINSTANCE, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_MBUTTON, VK_RBUTTON};
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, HC_ACTION, HHOOK, MSLLHOOKSTRUCT, SetWindowsHookExW, UnhookWindowsHookEx,
     WH_MOUSE_LL, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
@@ -36,14 +37,27 @@ pub(super) fn menu_needs_mouse(s: &State) -> bool {
 }
 
 pub(super) fn remove_mouse_hook(s: &mut State) {
-    if !s.tree_mouse.needs_hook(Mode::Default)
-        && let Some(hook) = s.mouse_hook.take()
-    {
+    if !s.tree_mouse.needs_hook(Mode::Default) {
+        uninstall_mouse_hook(s);
+    }
+    publish_mouse_state(s);
+}
+
+pub(super) fn uninstall_mouse_hook(s: &mut State) {
+    if let Some(hook) = s.mouse_hook.take() {
         s.controls.item_menu.ready.store(0, Ordering::Release);
         s.controls.escape_menu.ready.store(0, Ordering::Release);
         (s.unhook_mouse)(hook);
     }
-    publish_mouse_state(s);
+}
+
+pub(super) fn mouse_button_down(button: MouseButton) -> bool {
+    let key = match button {
+        MouseButton::Right => VK_RBUTTON,
+        MouseButton::Middle => VK_MBUTTON,
+    };
+    // SAFETY: 물리 버튼의 상태를 상위 비트로 읽는다.
+    unsafe { GetAsyncKeyState(i32::from(key.0)) < 0 }
 }
 
 pub(super) fn install_mouse_hook() -> windows::core::Result<HHOOK> {
@@ -83,11 +97,13 @@ unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) 
 pub(super) fn handle_mouse(wparam: WPARAM, lparam: LPARAM) -> bool {
     // SAFETY: WH_MOUSE_LL의 HC_ACTION은 유효한 구조체를 준다.
     let mouse = unsafe { &*(lparam.0 as *const MSLLHOOKSTRUCT) };
-    if mouse.dwExtraInfo == INPUT_MARK {
-        return false;
-    }
     let mut consumed = false;
     with_state(|s| {
+        let now = tick_ms();
+        s.last_mouse_callback_ms = now;
+        if mouse.dwExtraInfo == INPUT_MARK {
+            return;
+        }
         let message = wparam.0 as u32;
         if message != WM_MOUSEMOVE
             && !refresh_foreground(s)
@@ -139,7 +155,6 @@ pub(super) fn handle_mouse(wparam: WPARAM, lparam: LPARAM) -> bool {
             );
             if blocked {
                 consumed = true;
-                s.stats.last_event_ms.store(tick_ms(), Ordering::Relaxed);
                 if let Some(event) = event {
                     s.emit(HookEvent::Mouse(event));
                 }
@@ -160,7 +175,6 @@ pub(super) fn handle_mouse(wparam: WPARAM, lparam: LPARAM) -> bool {
                 let (blocked, event) =
                     TreeMouse::on_wheel(s.game_foreground, s.dispatcher.modifier_bits(), delta > 0);
                 if blocked {
-                    s.stats.last_event_ms.store(tick_ms(), Ordering::Relaxed);
                     consumed = s
                         .event_retry
                         .accepts_input(&s.tx, &s.stats, s.game_foreground);
@@ -177,8 +191,7 @@ pub(super) fn handle_mouse(wparam: WPARAM, lparam: LPARAM) -> bool {
         if !s.game_foreground {
             return;
         }
-        s.stats.last_event_ms.store(tick_ms(), Ordering::Relaxed);
-        refresh_wheel(s, token, tick_ms());
+        refresh_wheel(s, token, now);
         if matches!(message, WM_MOUSEWHEEL | WM_LBUTTONDOWN) {
             if let Ok(popup) = s.controls.popup.try_read() {
                 s.popup = *popup;
@@ -198,7 +211,7 @@ pub(super) fn handle_mouse(wparam: WPARAM, lparam: LPARAM) -> bool {
                 let event = s
                     .wheel
                     .as_mut()
-                    .and_then(|gate| gate.on_wheel(up, tick_ms(), wheel_epoch(token)));
+                    .and_then(|gate| gate.on_wheel(up, now, wheel_epoch(token)));
                 consumed = s
                     .event_retry
                     .accepts_input(&s.tx, &s.stats, s.game_foreground);

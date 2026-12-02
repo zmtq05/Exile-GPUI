@@ -13,8 +13,8 @@ use windows::Win32::UI::Accessibility::HWINEVENTHOOK;
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_PACKET, VK_RCONTROL, VK_RMENU};
 use windows::Win32::UI::WindowsAndMessaging::{
     HHOOK, KBDLLHOOKSTRUCT, LLKHF_INJECTED, MSLLHOOKSTRUCT, SetTimer, UnhookWindowsHookEx,
-    WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEWHEEL,
-    WM_RBUTTONDOWN, WM_RBUTTONUP, WM_XBUTTONDOWN,
+    WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE,
+    WM_MOUSEWHEEL, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_XBUTTONDOWN,
 };
 
 use super::dispatch::{
@@ -44,6 +44,7 @@ fn wheel_state() -> (State, async_channel::Receiver<HookEvent>) {
             stats,
             target_pid: 1,
             foreground_pid: || None,
+            watched_foreground_pid: None,
             game_foreground: false,
             event_retry: EventRetry::default(),
             debug: false,
@@ -67,6 +68,7 @@ fn wheel_state() -> (State, async_channel::Receiver<HookEvent>) {
             seen_wheel_epoch: 0,
             wheel_token: Mode::Wheel as u64,
             mouse_hook: None,
+            last_mouse_callback_ms: now,
             unhook_mouse,
             tree_mouse: TreeMouse::default(),
             wheel: Some(WheelGate::new(300, now)),
@@ -552,6 +554,19 @@ fn key_already_held_at_hook_start_passes_until_its_first_release() {
 }
 
 #[test]
+fn key_first_pressed_during_outage_passes_repeat_and_release() {
+    let (_, rx) = short_long_keyboard();
+    let omni = 0x3a;
+    with_state(|s| reconcile_keyboard(s, [0; 4], |index| Some(index == omni), 99));
+    assert!(!key_input(omni, true, 100));
+    with_state(|s| emit_deadlines(s, 300));
+    assert!(!key_input(omni, false, 301));
+    assert!(rx.is_empty());
+    assert!(key_input(omni, true, 302));
+    expect_action(&rx, ActionKey::Omni, ActionPhase::Pending);
+}
+
+#[test]
 fn a_consumed_press_keeps_ownership_even_if_the_release_cannot_be_sent() {
     let (controls, _) = short_long_keyboard();
     controls
@@ -1013,7 +1028,7 @@ fn observed_alt_updates_modifiers_and_pairs_release_across_modes() {
 }
 
 #[test]
-fn rejected_tree_hide_press_does_not_release_the_other_alt() {
+fn second_alt_does_not_change_tree_visibility_while_first_is_held() {
     let (_, _) = tree_keyboard();
     let (tx, rx) = async_channel::bounded(1);
     with_state(|s| s.tx = tx);
@@ -1026,6 +1041,39 @@ fn rejected_tree_hide_press_does_not_release_the_other_alt() {
     assert!(!key_input(0x38, false, 103));
     expect_action(&rx, ActionKey::TreeHide, ActionPhase::Release);
     assert!(rx.is_empty());
+}
+
+#[test]
+fn recovering_with_alt_up_publishes_visible_tree_state() {
+    let (_, rx) = tree_keyboard();
+    assert!(!key_input(0x38, true, 100));
+    assert!(!key_input(0x138, true, 101));
+    expect_action(&rx, ActionKey::TreeHide, ActionPhase::Press);
+    assert!(rx.is_empty());
+
+    with_state(|s| reconcile_keyboard(s, [0; 4], |_| Some(false), 150));
+    expect_action(&rx, ActionKey::TreeHide, ActionPhase::Release);
+    assert!(rx.is_empty());
+
+    assert!(!key_input(0x38, true, 151));
+    expect_action(&rx, ActionKey::TreeHide, ActionPhase::Press);
+    assert!(!key_input(0x38, false, 152));
+    expect_action(&rx, ActionKey::TreeHide, ActionPhase::Release);
+}
+
+#[test]
+fn tree_entry_reports_alt_held_before_entry_until_both_sides_release() {
+    let (controls, rx) = short_long_keyboard();
+    assert!(!key_input(0x38, true, 100));
+    assert!(!key_input(0x138, true, 101));
+    assert!(rx.is_empty());
+    store_mode(&controls.mode, Mode::Tree);
+    with_state(|s| sync_tree_alt(s, 102));
+    expect_action(&rx, ActionKey::TreeHide, ActionPhase::Press);
+    assert!(!key_input(0x38, false, 103));
+    assert!(rx.is_empty());
+    assert!(!key_input(0x138, false, 104));
+    expect_action(&rx, ActionKey::TreeHide, ActionPhase::Release);
 }
 
 fn mouse_input(message: u32, x: i32, y: i32) -> bool {
@@ -1312,7 +1360,7 @@ fn tree_mouse_keeps_hook_until_both_blocked_buttons_are_up() {
 }
 
 #[test]
-fn reconcile_clears_confirmed_passed_releases_and_keeps_blocked_keys() {
+fn reconcile_clears_released_keys_and_keeps_held_ownership() {
     let (mut state, _) = wheel_state();
     let d = &mut state.dispatcher;
     let key = |d: &mut Dispatcher, index, pressed, time| {
@@ -1338,14 +1386,13 @@ fn reconcile_clears_confirmed_passed_releases_and_keeps_blocked_keys() {
     assert!(!key(d, 5, true, 10).consume);
     assert!(key(d, 0x3d, true, 10).consume);
 
-    let mut queried = Vec::new();
-    d.reconcile_released_keys(|index| {
-        queried.push(index);
-        matches!(index, 2 | 3 | 0x3d)
+    d.reconcile_held_keys(|index| match index {
+        2 | 4 | 0x3e => Some(true),
+        3 | 0x3d => Some(false),
+        _ => None,
     });
 
-    assert_eq!(queried, [3, 4, 5]);
-    assert_eq!(d.next_deadline(20), Some(1010));
+    assert_eq!(d.next_deadline(20), None);
     d.set_acquire_digits(4, 73);
     let repeat = key(d, 2, true, 30);
     assert!(repeat.consume && repeat.acquire_digit.is_none());
@@ -1358,10 +1405,82 @@ fn reconcile_clears_confirmed_passed_releases_and_keeps_blocked_keys() {
         assert!(key(d, index, true, 32).consume);
     }
 
-    let held = key(d, 0x3d, false, 41);
-    assert!(held.consume);
-    assert_eq!(held.action.unwrap().phase, ActionPhase::Short);
+    assert!(key(d, 0x3d, true, 40).consume);
+    assert_eq!(
+        key(d, 0x3d, false, 41).action.unwrap().phase,
+        ActionPhase::Short
+    );
+    assert!(!key(d, 0x3e, true, 42).consume);
+    assert!(!key(d, 0x3e, false, 43).consume);
     assert_eq!(d.next_deadline(41), None);
+}
+
+#[test]
+fn mouse_motion_does_not_postpone_keyboard_reinstall() {
+    let (mut state, _) = wheel_state();
+    mock_foreground(&mut state, true);
+    let now = tick_ms();
+    let past = now.wrapping_sub(SILENCE_LIMIT_MS);
+    state.last_reinstall_ms = past;
+    state.stats.last_event_ms.store(past, Ordering::Relaxed);
+    state.last_mouse_callback_ms = past;
+    STATE.with(|slot| *slot.borrow_mut() = Some(state));
+
+    assert!(!mouse_input(WM_MOUSEMOVE, 4, 8));
+    with_state(|s| {
+        assert_ne!(s.last_mouse_callback_ms, past);
+        assert!(s.keyboard_reinstall_due(tick_ms()));
+    });
+}
+
+#[test]
+fn mouse_watchdog_replaces_stalled_handle_and_releases_stale_drag_button() {
+    use std::cell::Cell;
+    thread_local! { static UNHOOKS: Cell<usize> = const { Cell::new(0) }; }
+    let (mut state, _) = wheel_state();
+    mock_foreground(&mut state, true);
+    store_mode(&state.controls.mode, Mode::Tree);
+    let old_hook = HHOOK(std::ptr::dangling_mut());
+    state.mouse_hook = Some(old_hook);
+    state.unhook_mouse = |hook| {
+        assert_eq!(hook, HHOOK(std::ptr::dangling_mut()));
+        UNHOOKS.with(|count| count.set(count.get() + 1));
+    };
+    state.last_mouse_callback_ms = 10;
+    let point = PhysicalPoint { x: 0, y: 0 };
+    assert!(
+        state
+            .tree_mouse
+            .on_button(MouseButton::Right, true, true, point, || true)
+            .0
+    );
+    mouse_watchdog(
+        &mut state,
+        11,
+        || panic!("mouse is still live"),
+        |_| panic!("not recovering"),
+    );
+    let next_hook = HHOOK(std::ptr::without_provenance_mut(2));
+    mouse_watchdog(
+        &mut state,
+        10_010,
+        || Ok(next_hook),
+        |button| {
+            assert_eq!(button, MouseButton::Right);
+            false
+        },
+    );
+
+    assert_eq!(state.mouse_hook, Some(next_hook));
+    assert_eq!(state.last_mouse_callback_ms, 10_010);
+    UNHOOKS.with(|count| assert_eq!(count.get(), 1));
+    assert!(!state.tree_mouse.needs_hook(Mode::Default));
+    let (blocked, event) =
+        state
+            .tree_mouse
+            .on_button(MouseButton::Right, true, true, point, || true);
+    assert!(blocked);
+    assert!(event.is_some(), "the next fresh right press starts a drag");
 }
 
 #[test]
@@ -1547,6 +1666,23 @@ fn watchdog_tick_preserves_no_event_reinstall_delay() {
     let attempted = state.mouse_hook.is_some() || state.retry_install;
     remove_mouse_hook(&mut state);
     assert!(!attempted);
+}
+
+#[test]
+fn watchdog_polls_foreground_only_when_event_hook_failed() {
+    let (mut state, rx) = wheel_state();
+    state.game_foreground = true;
+    state.foreground_pid = || Some(2);
+    store_mode(&state.controls.mode, Mode::Default);
+    STATE.with(|slot| *slot.borrow_mut() = Some(state));
+
+    on_timer(1);
+    assert!(rx.is_empty());
+    with_state(|s| s.win_event = HWINEVENTHOOK::default());
+    on_timer(1);
+    assert_eq!(rx.try_recv(), Ok(HookEvent::Foreground(false)));
+    on_timer(1);
+    assert!(rx.is_empty());
 }
 
 #[test]

@@ -220,7 +220,7 @@ pub(crate) fn replay_key_up_once(index: u16) -> Result<(), bool> {
 /// 단계마다 취소를 확인하고, 키 누름 직전마다 `still_ok`로 대상이 아직 맞는지 확인한다.
 /// 대상 확인이 실패하면 남은 키를 보내지 않고 `cancel`을 켜서 취소로 기록한다.
 /// 취소, 대상 확인 실패, 송신 실패이면 누른 키를 떼고 멈춘 이유를 돌려준다.
-/// Wait 단계 자체는 지정한 대기가 끝난 뒤 다음 취소 확인으로 넘어간다.
+/// Wait 중에도 취소를 확인한다.
 pub fn run(steps: &[Step], cancel: &AtomicBool, still_ok: impl FnMut() -> bool) -> SendRun {
     run_with(steps, cancel, still_ok, send_inputs)
 }
@@ -251,13 +251,13 @@ pub enum SendRun {
 pub enum ChatRun {
     /// 첫 Enter를 보내지 않았다. 채팅 입력란은 그대로다.
     Untouched,
-    /// 첫 Enter만 보냈다. 채팅 입력란에 명령이 남았을 수 있다.
-    Stranded,
+    /// 첫 Enter는 보냈지만 마지막 Enter는 보내지 못했다.
+    Stranded { v_down_sent: bool },
     /// 마지막 Enter 누름까지 보냈다.
     Sent,
 }
 
-/// Enter 누름 횟수로 판단한 채팅 송신 단계와 전체 송신 결과를 알린다.
+/// Enter와 V 누름의 송신 단계 및 전체 송신 결과를 알린다.
 pub fn run_chat(
     steps: &[Step],
     cancel: &AtomicBool,
@@ -273,12 +273,14 @@ fn run_chat_with(
     send: fn(&[INPUT]) -> Result<(), SendFailure>,
 ) -> (ChatRun, SendRun) {
     let mut enters = 0;
+    let mut v_down_sent = false;
     let result = run_steps(steps, cancel, still_ok, send, |vk| {
         enters += u32::from(vk == VK_RETURN.0);
+        v_down_sent |= vk == u16::from(b'V');
     });
     let progress = match enters {
         0 => ChatRun::Untouched,
-        1 => ChatRun::Stranded,
+        1 => ChatRun::Stranded { v_down_sent },
         _ => ChatRun::Sent,
     };
     (progress, result)
@@ -401,7 +403,7 @@ fn run_steps(
             }
             Step::Up(vk) => (vk, true),
             Step::Wait(ms) => {
-                std::thread::sleep(Duration::from_millis(u64::from(ms)));
+                wait_unless_cancelled(ms, cancel);
                 continue;
             }
         };
@@ -421,6 +423,18 @@ fn run_steps(
         return release_held(held, send, false, false);
     }
     SendRun::Done
+}
+
+fn wait_unless_cancelled(ms: u32, cancel: &AtomicBool) {
+    let started = Instant::now();
+    let duration = Duration::from_millis(u64::from(ms));
+    while !cancel.load(Ordering::Relaxed) {
+        let remaining = duration.saturating_sub(started.elapsed());
+        if remaining.is_zero() {
+            break;
+        }
+        std::thread::sleep(remaining.min(Duration::from_millis(10)));
+    }
 }
 
 fn release_held(
