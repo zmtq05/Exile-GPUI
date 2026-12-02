@@ -76,6 +76,14 @@ impl std::str::FromStr for Acts {
 
 pub fn main() -> i32 {
     let mut out = io::stdout().lock();
+    let code = match parse_command(std::env::args_os(), &mut out) {
+        Ok(command) => run_with_home(command, &mut out).unwrap_or(1),
+        Err(code) => code,
+    };
+    if out.flush().is_err() { 1 } else { code }
+}
+
+fn run_with_home(command: Command, out: &mut dyn Write) -> io::Result<i32> {
     let prepared = (|| -> anyhow::Result<CliEnv> {
         let home = AppDirs::resolve_home()?;
         let mut notices = Vec::new();
@@ -101,40 +109,43 @@ pub fn main() -> i32 {
             guide_dir_set: !settings.paths.guide_dir.is_empty(),
         })
     })();
-    let code = match prepared {
+    match prepared {
         Ok(env) => {
             let (y, m, d, h, min, s) = utc_civil(SystemTime::now());
             let stamp = format!("{y:04}{m:02}{d:02}{h:02}{min:02}{s:02}");
-            run(std::env::args_os().collect(), &env, &stamp, &mut out)
+            dispatch(command, &env, &stamp, out)
         }
         Err(error) => {
-            let _ = writeln!(out, "{error:#}");
-            1
+            writeln!(out, "{error:#}")?;
+            Ok(1)
         }
-    };
-    if out.flush().is_err() { 1 } else { code }
+    }
 }
 
 pub fn run(args: Vec<OsString>, env: &CliEnv, stamp: &str, out: &mut dyn Write) -> i32 {
-    run_inner(args, env, stamp, out).unwrap_or(1)
+    match parse_command(args, out) {
+        Ok(command) => dispatch(command, env, stamp, out).unwrap_or(1),
+        Err(code) => code,
+    }
 }
 
-fn run_inner(
-    args: Vec<OsString>,
-    env: &CliEnv,
-    stamp: &str,
+fn parse_command(
+    args: impl IntoIterator<Item = OsString>,
     out: &mut dyn Write,
-) -> io::Result<i32> {
-    let cli = match Cli::try_parse_from(args) {
-        Ok(cli) => cli,
+) -> Result<Command, i32> {
+    match Cli::try_parse_from(args) {
+        Ok(cli) => Ok(cli.command),
         Err(error) => {
-            write!(out, "{error}")?;
-            return Ok(if error.use_stderr() { 2 } else { 0 });
+            write!(out, "{error}").map_err(|_| 1)?;
+            Err(error.exit_code())
         }
-    };
+    }
+}
+
+fn dispatch(command: Command, env: &CliEnv, stamp: &str, out: &mut dyn Write) -> io::Result<i32> {
     let (pack_dir, pack) =
         app::load_startup_pack(&env.pack_dir, env.override_pack_dir.as_deref(), env.game);
-    let acts = if let Command::Guide { command } = &cli.command {
+    let acts = if let Command::Guide { command } = &command {
         let mut available: BTreeSet<_> = guide_acts_in(&pack_dir.join("guide")).collect();
         let act = match command {
             GuideCommand::Copy { act } => act,
@@ -161,7 +172,7 @@ fn run_inner(
             return Ok(1);
         }
     };
-    match cli.command {
+    match command {
         Command::Id { name } => find_id(&name, &pack.names, out),
         Command::Guide { command } => {
             if acts.is_empty() {

@@ -1,4 +1,4 @@
-use std::{ffi::OsString, fs, path::Path};
+use std::{ffi::OsString, fs, path::Path, process::Command};
 
 use exile_app::cli::{CliEnv, run};
 use exile_core::game::Game;
@@ -60,6 +60,32 @@ impl Fixture {
         assert!(loaded.writable);
         assert!(loaded.notices.is_empty());
         loaded.value
+    }
+}
+
+#[test]
+fn help_and_unknown_subcommand_leave_legacy_home_untouched() {
+    for (arg, expected_code) in [("--help", 0), ("unknown-subcommand", 2)] {
+        let home = tempfile::tempdir().unwrap();
+        let slot = home.path().join("state/slots/1.json");
+        let contents = "{\"legacy\":true}\n";
+        fs::create_dir_all(slot.parent().unwrap()).unwrap();
+        fs::write(&slot, contents).unwrap();
+
+        let output = Command::new(env!("CARGO_BIN_EXE_exile-gpui"))
+            .arg(arg)
+            .env("EXILE_GPUI_HOME", home.path())
+            .output()
+            .unwrap();
+
+        assert_eq!(
+            output.status.code(),
+            Some(expected_code),
+            "{arg}: {output:?}"
+        );
+        assert_eq!(fs::read_to_string(&slot).unwrap(), contents, "{arg}");
+        assert!(!home.path().join("settings.toml").exists(), "{arg}");
+        assert!(!home.path().join("poe1").exists(), "{arg}");
     }
 }
 

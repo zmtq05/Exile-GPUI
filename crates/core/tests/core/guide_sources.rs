@@ -7,7 +7,13 @@ use exile_core::guide::sources::{
 use exile_core::state::guide_copies::{GuideCopies, GuideCopy};
 use exile_core::state::store::load_or_default;
 use exile_core::{DiagnosticKind, Severity};
-use std::path::{Path, PathBuf};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::{Barrier, mpsc},
+    thread,
+    time::Duration,
+};
 
 const ABC_HASH: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
 
@@ -308,6 +314,63 @@ fn reset_preserves_other_entries() {
     temp.reset(3).unwrap();
     assert_eq!(temp.copies().files.len(), 1);
     assert_eq!(temp.copies().files["act-2.toml"], previous);
+}
+
+#[test]
+fn guide_copy_operations_wait_for_the_same_lock() {
+    let temp = Temp::new("guide-copies-lock");
+    temp.put("pack/guide/act-1.toml", "act 1");
+    temp.put("pack/guide/act-2.toml", "abc");
+    temp.put("pack/guide/act-3.toml", "old act 3");
+    temp.copy(1).unwrap();
+    temp.copy(3).unwrap();
+    let copies_file = temp.copies_file();
+    let initial_metadata = fs::read(&copies_file).unwrap();
+    let lock = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(temp.0.path().join("guide_copies.json.lock"))
+        .unwrap();
+    lock.lock().unwrap();
+
+    let operations: [fn(&Temp); 3] = [
+        |temp| assert_eq!(temp.copy(2).unwrap(), CopyOutcome::Copied),
+        |temp| assert!(temp.reset(1).unwrap()),
+        |temp| keep_copy(3, &temp.3, &temp.copies_file()).unwrap(),
+    ];
+    let start = Barrier::new(operations.len() + 1);
+    let (finished, completion) = mpsc::channel();
+    thread::scope(|scope| {
+        for operation in operations {
+            let (temp, start, finished) = (&temp, &start, finished.clone());
+            scope.spawn(move || {
+                start.wait();
+                operation(temp);
+                finished.send(()).unwrap();
+            });
+        }
+        drop(finished);
+        start.wait();
+        let pending = completion.recv_timeout(Duration::from_millis(200));
+        let act1_exists = temp.2.join("act-1.toml").exists();
+        let act2_exists = temp.2.join("act-2.toml").exists();
+        let metadata = fs::read(&copies_file);
+        let pack_update = fs::write(temp.3.join("guide/act-3.toml"), "abc");
+        drop(lock);
+
+        assert_eq!(pending, Err(mpsc::RecvTimeoutError::Timeout));
+        assert!(act1_exists);
+        assert!(!act2_exists);
+        assert_eq!(metadata.unwrap(), initial_metadata);
+        pack_update.unwrap();
+    });
+    assert_eq!(completion.try_iter().count(), 3);
+
+    let copies = temp.copies();
+    assert_eq!(copies.files.len(), 2);
+    assert_eq!(copies.files["act-2.toml"].base_hash, ABC_HASH);
+    assert_eq!(copies.files["act-3.toml"].base_hash, ABC_HASH);
+    assert_eq!(copies.files["act-3.toml"].pack_patch, "3.27.0");
 }
 
 #[test]

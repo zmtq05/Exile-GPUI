@@ -9,9 +9,7 @@ use crate::{
     app::{
         MenuInput, hook_inbox_drained,
         item_menu::ItemMenuPlacement,
-        windows::{
-            PANEL_DEBUG, PANEL_GUIDE, PANEL_GUIDE_SELECT, PanelVisibilityInput, panel_visibility,
-        },
+        windows::{PANEL_GUIDE_SELECT, PANEL_SEARCH, PanelVisibilityInput, panel_visibility},
     },
     capture_worker::CaptureResult,
     paste::PasteOutcome,
@@ -140,60 +138,31 @@ impl Coordinator {
         if let Some(hook) = self.attached.as_ref().and_then(|a| a.hook.as_ref()) {
             hook.set_acquire_rect(popup_input);
         }
-        if desired.guide_select
-            && self.shown.guide_select
-            && prev_select_size != self.windows.select_size
-            && let Some(current) = &self.attached
-        {
-            cx.update(|cx| {
-                self.windows.place(
-                    cx,
-                    &self.app_state.saved.value,
-                    current.rect,
-                    &[PANEL_GUIDE_SELECT],
-                )
-            });
-        }
-        if desired.guide
-            && self.shown.guide
-            && (guide_client_changed || prev_guide_height != self.windows.guide_height)
-            && let Some(current) = &self.attached
-        {
-            cx.update(|cx| {
-                self.windows.place(
-                    cx,
-                    &self.app_state.saved.value,
-                    current.rect,
-                    &[PANEL_GUIDE],
-                )
-            });
-        }
-        if desired.debug
-            && self.shown.debug
-            && prev_debug_height != self.windows.debug_height
-            && let Some(current) = &self.attached
-        {
-            cx.update(|cx| {
-                self.windows.place(
-                    cx,
-                    &self.app_state.saved.value,
-                    current.rect,
-                    &[PANEL_DEBUG],
-                )
-            });
-        }
-        let raise_notices = desired.any_newly_shown(self.shown);
-        let guide_was_shown = self.shown.guide;
-        for (index, (visible, was)) in desired
-            .window_flags()
-            .into_iter()
-            .zip(self.shown.window_flags())
-            .enumerate()
-        {
-            if visible == was {
-                continue;
-            }
-            if visible {
+        let placement_changed = [
+            guide_client_changed || prev_guide_height != self.windows.guide_height,
+            guide_client_changed || prev_debug_height != self.windows.debug_height,
+            false,
+            guide_client_changed,
+            guide_client_changed || prev_select_size != self.windows.select_size,
+        ];
+        let previous = self.shown;
+        let hwnds = self.windows.hwnds;
+        self.shown = desired.sync_fixed_windows(
+            previous,
+            |index, was_shown| {
+                let current = self
+                    .attached
+                    .as_ref()
+                    .expect("visible panels require attachment");
+                let rect = self
+                    .windows
+                    .rect(&self.app_state.saved.value, current.rect, index);
+                if was_shown {
+                    let search_moved =
+                        index == PANEL_SEARCH && window::outer_rect(hwnds[index]) != Some(rect);
+                    return !(placement_changed[index] || search_moved)
+                        || self.windows.place_panel(index, rect);
+                }
                 if index == PANEL_GUIDE_SELECT {
                     cx.update(|cx| {
                         if let Some(select) = cx
@@ -208,17 +177,11 @@ impl Coordinator {
                         }
                     });
                 }
-                let current = self
-                    .attached
-                    .as_ref()
-                    .expect("visible panels require attachment");
-                self.windows
-                    .show_panel(index, &self.app_state.saved.value, current.rect);
-            } else {
-                window::hide(self.windows.hwnds[index]);
-            }
-        }
-        self.shown = desired;
+                self.windows.show_panel(index, rect)
+            },
+            |index| window::hide(hwnds[index]),
+        );
+        let raise_notices = self.shown.any_newly_shown(previous);
         let mut map_info_shown = false;
         let mut cheatsheet_shown = false;
         let mut map_tracker_shown = false;
@@ -365,7 +328,7 @@ impl Coordinator {
                     .close(cx, self.attached.as_ref().and_then(|a| a.hook.as_deref()));
             }
         }
-        let guide_hint_shown = self.sync_guide_hint(cx, guide_was_shown);
+        let guide_hint_shown = self.sync_guide_hint(cx, previous.guide);
         let notice_target = self
             .attached
             .as_ref()

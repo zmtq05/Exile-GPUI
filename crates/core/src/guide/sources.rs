@@ -158,6 +158,22 @@ pub enum CopyOutcome {
     SkippedExists,
 }
 
+fn lock_copies(copies_file: &Path) -> io::Result<fs::File> {
+    // The metadata is replaced atomically, so lock a separate file and keep its handle open.
+    let lock_path = copies_file.with_added_extension("lock");
+    if let Some(parent) = lock_path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(lock_path)?;
+    file.lock()?;
+    Ok(file)
+}
+
 /// 사본을 만든 뒤 그 사본의 원본 정보를 다른 막의 항목을 보존하며 저장한다.
 pub fn copy_act(
     act: u8,
@@ -166,6 +182,7 @@ pub fn copy_act(
     copies_file: &Path,
     pack_patch: &str,
 ) -> Result<CopyOutcome, String> {
+    let _lock = lock_copies(copies_file).map_err(|error| error.to_string())?;
     let name = format!("act-{act}.toml");
     let source = pack_dir.join("guide").join(&name);
     if !source.is_file() {
@@ -213,6 +230,7 @@ pub fn reset_act(
     copies_file: &Path,
     stamp: &str,
 ) -> Result<bool, String> {
+    let _lock = lock_copies(copies_file).map_err(|error| error.to_string())?;
     let name = format!("act-{act}.toml");
     let source = user_dir.join(&name);
     let backup = if source.exists() {
@@ -283,6 +301,7 @@ pub fn stale_copies(copies: &GuideCopies, user_dir: &Path, pack_dir: &Path) -> V
 
 /// 사용자 사본과 패치 기록을 유지하고 원본 해시만 지금 팩에 맞춘다.
 pub fn keep_copy(act: u8, pack_dir: &Path, copies_file: &Path) -> Result<(), String> {
+    let _lock = lock_copies(copies_file).map_err(|error| error.to_string())?;
     let name = format!("act-{act}.toml");
     let base_hash =
         file_hash(&pack_dir.join("guide").join(&name)).map_err(|error| error.to_string())?;

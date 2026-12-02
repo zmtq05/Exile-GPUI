@@ -19,7 +19,7 @@ use super::pumps::HookFeedback;
 use crate::{
     capture_worker::{CaptureJob, CaptureWorker, current_context},
     omni::{self, CaptureKind, MenuState},
-    overlay::request_place,
+    overlay::{place_overlay_and_measure, request_place},
     paste::{PasteRequest, PasteWorker},
     session::{NoticeLevel, UiNotice},
     ui::{toast::NoticeWindows, tree_view::TreeTarget},
@@ -27,7 +27,7 @@ use crate::{
 
 pub(super) const PANEL_GUIDE: usize = 0;
 pub(super) const PANEL_DEBUG: usize = 1;
-const PANEL_SEARCH: usize = 2;
+pub(super) const PANEL_SEARCH: usize = 2;
 const PANEL_CALIBRATE: usize = 3;
 pub(super) const PANEL_GUIDE_SELECT: usize = 4;
 
@@ -108,6 +108,32 @@ impl PanelVisibility {
             .any(|(visible, was)| visible && !was)
             || (self.acquire && !previous.acquire)
     }
+
+    pub(super) fn sync_fixed_windows(
+        self,
+        previous: Self,
+        mut place: impl FnMut(usize, bool) -> bool,
+        mut hide: impl FnMut(usize),
+    ) -> Self {
+        let desired = self.window_flags();
+        let previous = previous.window_flags();
+        let [guide, debug, search, calibrate, guide_select] = std::array::from_fn(|index| {
+            let was_shown = previous[index];
+            let shown = desired[index] && place(index, was_shown);
+            if was_shown && !shown {
+                hide(index);
+            }
+            shown
+        });
+        Self {
+            guide,
+            debug,
+            search,
+            calibrate,
+            guide_select,
+            acquire: self.acquire,
+        }
+    }
 }
 
 pub fn panel_visibility(input: PanelVisibilityInput) -> PanelVisibility {
@@ -140,39 +166,49 @@ impl Windows {
         index: usize,
     ) -> PhysicalRect {
         match index {
+            PANEL_SEARCH => self.menu_rect,
+            PANEL_CALIBRATE => client,
             PANEL_GUIDE_SELECT => guide_select_rect(client, self.select_size),
             _ => panel_rect(state, client, index, self.guide_height, self.debug_height),
         }
     }
 
     pub(super) fn place(
-        &mut self,
+        &self,
         cx: &mut App,
         state: &AppState,
         client: PhysicalRect,
         panels: &[usize],
     ) {
         for &index in panels {
-            let rect = self.rect(state, client, index);
-            if index == PANEL_GUIDE {
-                self.guide_placement = Some(rect);
-            }
-            request_place(cx, self.hwnds[index], rect);
+            request_place(cx, self.hwnds[index], self.rect(state, client, index));
         }
     }
 
-    pub(super) fn show_panel(&mut self, index: usize, state: &AppState, client: PhysicalRect) {
-        let rect = match index {
-            PANEL_SEARCH => self.menu_rect,
-            PANEL_CALIBRATE => client,
-            _ => self.rect(state, client, index),
-        };
-        window::place(self.hwnds[index], rect);
-        window::flush_deferred();
-        window::show(self.hwnds[index]);
-        if index == PANEL_GUIDE {
-            self.guide_placement = Some(rect);
-        }
+    pub(super) fn show_panel(&mut self, index: usize, rect: PhysicalRect) -> bool {
+        self.apply_panel_placement(index, rect, true)
+    }
+
+    pub(super) fn place_panel(&mut self, index: usize, rect: PhysicalRect) -> bool {
+        self.apply_panel_placement(index, rect, false)
+    }
+
+    /// DPI 변경 메시지가 동기로 들어올 수 있으므로 App 대여 밖의 메인 스레드에서 호출한다.
+    fn apply_panel_placement(&mut self, index: usize, rect: PhysicalRect, show: bool) -> bool {
+        let hwnd = self.hwnds[index];
+        confirm_panel_placement(
+            rect,
+            place_overlay_and_measure(hwnd, rect),
+            (index == PANEL_GUIDE).then_some(&mut self.guide_placement),
+            || {
+                if show && let Err(error) = window::try_show(hwnd) {
+                    log::warn!("SetWindowPos(topmost, {hwnd:?}) failed: {error}");
+                    window::hide(hwnd);
+                    return false;
+                }
+                true
+            },
+        )
     }
 
     pub(super) fn hide(&self) {
@@ -180,6 +216,21 @@ impl Windows {
             window::hide(hwnd);
         }
     }
+}
+
+fn confirm_panel_placement(
+    rect: PhysicalRect,
+    measured: Option<PhysicalRect>,
+    guide_placement: Option<&mut Option<PhysicalRect>>,
+    reveal: impl FnOnce() -> bool,
+) -> bool {
+    if measured != Some(rect) || !reveal() {
+        return false;
+    }
+    if let Some(guide_placement) = guide_placement {
+        *guide_placement = measured;
+    }
+    true
 }
 
 pub(super) struct Attached {
@@ -382,4 +433,83 @@ pub(super) fn cursor_menu_rect(
         width,
         height,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn guide_waits_for_matching_bounds_before_showing() {
+        let desired = PanelVisibility {
+            guide: true,
+            ..Default::default()
+        };
+        let rect = PhysicalRect {
+            x: -1280,
+            y: 20,
+            width: 640,
+            height: 480,
+        };
+        let shifted = PhysicalRect { x: -1260, ..rect };
+        let mut shown = PanelVisibility::default();
+        let mut guide_placement = None;
+        for (measured, show_succeeds) in [
+            (None, false),
+            (Some(shifted), false),
+            (Some(rect), false),
+            (Some(rect), true),
+        ] {
+            let mut revealed = false;
+            let previous = shown;
+            shown = desired.sync_fixed_windows(
+                previous,
+                |index, was_shown| {
+                    assert_eq!(index, PANEL_GUIDE);
+                    assert!(!was_shown);
+                    confirm_panel_placement(rect, measured, Some(&mut guide_placement), || {
+                        revealed = true;
+                        show_succeeds
+                    })
+                },
+                |_| panic!("the guide was already hidden"),
+            );
+            let placed = measured == Some(rect) && show_succeeds;
+            assert_eq!(revealed, measured == Some(rect));
+            assert_eq!(shown.guide, placed);
+            assert_eq!(shown.any_newly_shown(previous), placed);
+            assert_eq!(guide_placement, placed.then_some(rect));
+        }
+    }
+
+    #[test]
+    fn failed_reposition_hides_the_panel_and_retries_as_hidden() {
+        let desired = PanelVisibility {
+            debug: true,
+            ..Default::default()
+        };
+        let mut hidden = None;
+        let shown = desired.sync_fixed_windows(
+            desired,
+            |index, was_shown| {
+                assert_eq!(index, PANEL_DEBUG);
+                assert!(was_shown);
+                false
+            },
+            |index| hidden = Some(index),
+        );
+        assert_eq!(hidden, Some(PANEL_DEBUG));
+        assert!(!shown.debug);
+
+        let retried = desired.sync_fixed_windows(
+            shown,
+            |index, was_shown| {
+                assert_eq!(index, PANEL_DEBUG);
+                assert!(!was_shown);
+                true
+            },
+            |_| panic!("the debug panel was already hidden"),
+        );
+        assert!(retried.debug);
+    }
 }
