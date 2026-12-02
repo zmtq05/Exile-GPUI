@@ -94,7 +94,7 @@ const CAPTURE_TOLERANCE: NumberField = NumberField {
 };
 const OTHER_NUMBERS: [NumberField; 2] = [LOOKAHEAD, CAPTURE_TOLERANCE];
 
-const HOTKEYS: [SettingKey; 11] = [
+const HOTKEYS: [SettingKey; 12] = [
     GuidePrev,
     GuideNext,
     GuideHint,
@@ -104,6 +104,7 @@ const HOTKEYS: [SettingKey; 11] = [
     ToggleGuideSelect,
     ToggleSettings,
     ToggleDebug,
+    ToggleCheatSheet,
     FastTravel,
     CustomMacros,
 ];
@@ -134,7 +135,7 @@ pub(super) fn measure_labels(
             .width
     };
     let widest = match section {
-        SettingsSection::General => ["글꼴", "글자 크기"]
+        SettingsSection::General => ["글꼴", "글자 크기", binding_label(MapInfoEnabled.name())]
             .into_iter()
             .chain(DEBUG_FLAGS.map(|(_, label)| label))
             .map(width)
@@ -660,6 +661,7 @@ impl SettingsWindow {
                         keys.toggle_guide_select,
                         keys.toggle_settings,
                         keys.toggle_debug,
+                        keys.toggle_cheatsheet,
                         keys.fast_travel,
                         keys.custom_macros,
                     ])
@@ -687,6 +689,16 @@ impl SettingsWindow {
             .into_iter()
             .zip([debug.panel, debug.force_redraw])
             .map(move |((key, label), checked)| self.toggle_row(key, label, checked, scale, cx))
+    }
+
+    pub(super) fn map_info_toggle(&self, scale: f32, cx: &Context<Self>) -> Div {
+        self.toggle_row(
+            MapInfoEnabled,
+            binding_label(MapInfoEnabled.name()),
+            self.edits.pending.pending().map_info.enabled,
+            scale,
+            cx,
+        )
     }
 
     pub(super) fn client_section(&self, scale: f32, cx: &Context<Self>) -> Div {
@@ -827,6 +839,7 @@ impl SettingsWindow {
                         | ToggleGuideSelect
                         | ToggleSettings
                         | ToggleDebug
+                        | ToggleCheatSheet
                         | FastTravel
                         | CustomMacros
                 ),

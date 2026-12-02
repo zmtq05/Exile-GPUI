@@ -94,7 +94,7 @@ pub fn build_tables(
     settings: &Settings,
     resolve: impl Fn(&Hotkey) -> Result<ResolvedKey, String>,
 ) -> Result<[Bindings; 3], BindingError> {
-    const COMMON_BINDINGS: usize = 11;
+    const COMMON_BINDINGS: usize = 12;
     const TREE_KEYS: [(&str, u8, u16, ActionKey); 6] = [
         ("tree_q", b'Q', 0x10, ActionKey::TreePrev),
         ("tree_e", b'E', 0x12, ActionKey::TreeNext),
@@ -156,6 +156,12 @@ pub fn build_tables(
             "toggle_debug",
             settings.hotkeys.toggle_debug.as_ref(),
             ActionKey::ToggleDebug,
+            BindingKind::PressRelease,
+        ),
+        (
+            "toggle_cheatsheet",
+            settings.hotkeys.toggle_cheatsheet.as_ref(),
+            ActionKey::ToggleCheatSheet,
             BindingKind::PressRelease,
         ),
         (

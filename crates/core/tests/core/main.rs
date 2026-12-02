@@ -1,5 +1,6 @@
 mod acquire;
 mod chat_macros;
+mod cheatsheets;
 mod datapack_load;
 mod detect;
 mod diagnostic;
@@ -20,6 +21,7 @@ mod layouts;
 mod log_parse;
 mod log_replay;
 mod log_tail;
+mod map_info;
 mod particle;
 mod patch;
 mod paths;

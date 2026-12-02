@@ -1,0 +1,476 @@
+use std::{borrow::Cow, collections::BTreeMap, ops::Range, path::PathBuf};
+
+use exile_core::{
+    acquire::Source,
+    datapack::{DataPack, GemColor},
+    game::Game,
+    guide::{
+        Guide, Icon, Span, SpanKind, VisibleStep, page, parse_template, purchase_marker,
+        render_spans, visible_steps,
+    },
+    ids::{AreaId, StepId},
+    input::{Action, ActionKey, ActionPhase},
+    log::LogEvent,
+    patch::{PatchMatch, PatchVersion, compare},
+    progress::{Progress, ProgressChange, ProgressNotice},
+};
+use exile_platform::log_reader::LogStatus;
+
+use crate::slots::{RuntimeSlot, build_plan};
+
+use super::{NoticeLevel, PatchState, Session, UiNotice};
+
+/// 표시 줄. 구매 안내 줄은 실제 단계나 진행 위치를 추가하지 않는다.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DisplayedLine {
+    pub text: Vec<Span>,
+    pub sub: Vec<Vec<Span>>,
+    pub skipped: bool,
+    pub optional: bool,
+}
+
+/// 표시 페이지 전체. `step_id`는 페이지 첫 단계, 빈 페이지에서는 저장할 진행 위치다.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DisplayedStep {
+    pub act: u8,
+    pub step_id: String,
+    pub lines: Vec<DisplayedLine>,
+    pub recommended_level: Option<u32>,
+    pub area: Option<String>,
+}
+
+impl Session {
+    /// Validate every slot before committing a guide replacement.
+    pub fn reload_guide(&mut self, guide: Guide) -> Result<(), UiNotice> {
+        if self.game() == Game::Poe2 && guide.files.is_empty() {
+            self.guide = guide;
+            self.advance_view();
+            return Ok(());
+        }
+        let mut notices = Vec::new();
+        let mut plans = BTreeMap::new();
+        for (&slot, runtime) in &self.bank.entries {
+            let build = build_plan(
+                &runtime.state,
+                runtime.pob.as_ref(),
+                &self.pack,
+                &guide,
+                &mut notices,
+            );
+            if visible_steps(&guide, &runtime.state.conditions, build.as_ref()).is_empty()
+                && !RuntimeSlot::has_acquired_guide_offer(&runtime.state, &guide, build.as_ref())
+            {
+                return Err(UiNotice::new(
+                    "guide-reload",
+                    "현재 조건에 보이는 가이드 단계가 없습니다",
+                    NoticeLevel::Error,
+                ));
+            }
+            plans.insert(slot, build);
+        }
+        for (slot, build) in plans {
+            let runtime = self.bank.entries.get_mut(&slot).expect("validated slot");
+            let view = visible_steps(&guide, &runtime.state.conditions, build.as_ref());
+            runtime.dirty |=
+                RuntimeSlot::relocate_progress(&mut runtime.progress, &view, &mut notices);
+            runtime.build = build;
+        }
+        self.guide = guide;
+        self.notices.extend(notices);
+        self.advance_view();
+        Ok(())
+    }
+
+    pub fn apply_action(&mut self, a: Action, now: u32) {
+        match (a.key, a.phase) {
+            (ActionKey::GuideNext, ActionPhase::Short) => {
+                self.navigate(|progress, view, _| progress.next(view, now));
+            }
+            (ActionKey::GuidePrev, ActionPhase::Short) => {
+                self.navigate(|progress, view, _| progress.prev(view, now));
+            }
+            (ActionKey::GuideNext, ActionPhase::Long) => {
+                self.navigate(|progress, view, _| progress.fast_forward(view));
+            }
+            (ActionKey::GuidePrev, ActionPhase::Long) => self.reset_guide_position(),
+            _ => {}
+        }
+    }
+
+    pub(super) fn reset_guide_position(&mut self) {
+        self.navigate(|progress, view, _| progress.reset(view));
+    }
+
+    pub(crate) fn on_coast(&self) -> bool {
+        self.game() == Game::Poe1
+            && self
+                .last_observed_area
+                .as_ref()
+                .is_some_and(|area| area.as_str() == "1_1_1")
+    }
+
+    pub fn apply_log(&mut self, e: &LogEvent, now: u32) {
+        match e {
+            LogEvent::AreaGenerated { area, .. } => {
+                self.campaign_enter_area(area);
+                self.area_generation += 1;
+                match &mut self.last_observed_area {
+                    Some(observed) if observed == area => {}
+                    Some(observed) => observed.0.clone_from(&area.0),
+                    None => self.last_observed_area = Some(area.clone()),
+                }
+                if self.last_area() == Some(area) {
+                    return;
+                }
+                let lookahead = self.lookahead;
+                self.navigate(|progress, view, pack| {
+                    progress.on_area(area, now, view, &pack.names.areas, lookahead)
+                });
+                let runtime = self.bank.current_mut();
+                match &mut runtime.progress.last_area {
+                    Some(last) if last == area => {}
+                    Some(last) => last.0.clone_from(&area.0),
+                    None => runtime.progress.last_area = Some(area.clone()),
+                }
+                runtime.dirty = true;
+            }
+            LogEvent::AreaEntered { .. } => {}
+            LogEvent::LevelUp { character, .. } => {
+                let runtime = self.bank.current_mut();
+                if runtime.state.character_name.is_empty() {
+                    runtime.state.character_name.clone_from(character);
+                    runtime.dirty = true;
+                } else if runtime.state.character_name != *character {
+                    self.notices.push(UiNotice::new(
+                        "different-character",
+                        "다른 캐릭터가 레벨업했습니다",
+                        NoticeLevel::Info,
+                    ));
+                }
+            }
+            LogEvent::WebRoot { patch } => self.apply_start_patch(Some(patch)),
+        }
+    }
+
+    fn navigate(
+        &mut self,
+        move_progress: impl FnOnce(&mut Progress, &[VisibleStep<'_>], &DataPack) -> ProgressChange,
+    ) {
+        let runtime = self.bank.current_mut();
+        let view = visible_steps(
+            &self.guide,
+            &runtime.state.conditions,
+            runtime.build.as_ref(),
+        );
+        if view.is_empty() {
+            return;
+        }
+        let start = Self::display_range(&view, &runtime.progress.display.step).start;
+        let mut change = move_progress(&mut runtime.progress, &view, &self.pack);
+        if !change.display_changed {
+            self.apply_change(change);
+            return;
+        }
+
+        let destination = Self::display_range(&view, &runtime.progress.display.step).start;
+        let old_act = view[start].act;
+        let mut act = view[destination].act;
+        let acquired = &mut runtime.state.acquired;
+        let previous_len = acquired.len();
+        if destination > start {
+            for line in view[start..destination]
+                .iter()
+                .flat_map(VisibleStep::acquisition_lines)
+                .filter(|line| line.source == Source::Quest)
+            {
+                if !acquired.contains(&line.gem) {
+                    acquired.push(line.gem.clone());
+                }
+            }
+        }
+
+        let plan_changed = acquired.len() != previous_len;
+        if plan_changed {
+            let mut notices = Vec::new();
+            let build = build_plan(
+                &runtime.state,
+                runtime.pob.as_ref(),
+                &self.pack,
+                &self.guide,
+                &mut notices,
+            );
+            let view = visible_steps(&self.guide, &runtime.state.conditions, build.as_ref());
+            if view.is_empty() {
+                notices.push(UiNotice::empty_acquisition_view());
+            } else {
+                let relocation = runtime.progress.relocate(&view);
+                change.max_changed |= relocation.max_changed;
+                change.notice = relocation.notice.or(change.notice);
+                act = view[Self::display_range(&view, &runtime.progress.display.step).start].act;
+            }
+            runtime.build = build;
+            self.notices.extend(notices);
+            self.bank.invalidate_import(self.bank.active);
+        }
+        if plan_changed || act != old_act {
+            self.advance_view();
+        } else if destination != start {
+            self.guide_page_generation += 1;
+        }
+        self.apply_change(change);
+    }
+
+    pub fn apply_start_patch(&mut self, patch: Option<&str>) {
+        let Some(log) = patch else {
+            self.patch = PatchState::Unknown;
+            return;
+        };
+        let (Ok(pack_version), Ok(log_version)) = (
+            PatchVersion::parse(&self.pack.meta.patch),
+            PatchVersion::parse(log),
+        ) else {
+            self.patch = PatchState::Unknown;
+            return;
+        };
+        self.patch = match compare(self.game(), &pack_version, &log_version) {
+            PatchMatch::Same | PatchMatch::HotfixOnly => PatchState::Same,
+            PatchMatch::DifferentMinor => PatchState::DifferentMinor {
+                pack: self.pack.meta.patch.clone(),
+                log: log.to_owned(),
+            },
+        };
+    }
+
+    fn display_range(view: &[VisibleStep<'_>], step: &StepId) -> Range<usize> {
+        if view.is_empty() {
+            return 0..0;
+        }
+        let i = view
+            .iter()
+            .position(|visible| visible.step.id == *step)
+            .expect("session positions are relocated before use");
+        page(view, i)
+    }
+
+    pub(crate) fn displayed_act(&self) -> u8 {
+        let runtime = self.bank.current();
+        let view = visible_steps(
+            &self.guide,
+            &runtime.state.conditions,
+            runtime.build.as_ref(),
+        );
+        view.get(Self::display_range(&view, &runtime.progress.display.step).start)
+            .map_or(runtime.progress.display.act, |visible| visible.act)
+    }
+
+    pub(crate) fn displayed_hint(&self) -> Option<PathBuf> {
+        let runtime = self.bank.current();
+        let view = visible_steps(
+            &self.guide,
+            &runtime.state.conditions,
+            runtime.build.as_ref(),
+        );
+        let range = Self::display_range(&view, &runtime.progress.display.step);
+        exile_core::guide::view::first_picture_hint(&view[range])
+            .and_then(exile_core::guide::schema::hint_pack_path)
+            .map(|path| self.pack.dir.join(path))
+    }
+
+    pub fn displayed(&self) -> DisplayedStep {
+        let runtime = self.bank.current();
+        let view = visible_steps(
+            &self.guide,
+            &runtime.state.conditions,
+            runtime.build.as_ref(),
+        );
+        let range = Self::display_range(&view, &runtime.progress.display.step);
+        let steps = &view[range.clone()];
+        let first = steps.first();
+        let marker = first.and_then(|first| {
+            purchase_marker(
+                &view,
+                runtime.build.as_ref()?,
+                &self.pack.names.areas,
+                first.act,
+            )
+        });
+        let mut lines = Vec::with_capacity(
+            range.len() + usize::from(marker.is_some_and(|i| range.contains(&i))),
+        );
+        for (index, visible) in range.zip(steps) {
+            let step = visible.step;
+            let parse = |text: &str| parse_template(text).expect("validated guide template");
+            let mut text = render_spans(&parse(&step.text), &step.refs, &self.pack);
+            for (n, line) in visible
+                .acquisition_lines()
+                .filter(|l| l.source == Source::Quest)
+                .enumerate()
+            {
+                let name = self
+                    .pack
+                    .names
+                    .gems
+                    .get(&line.gem)
+                    .map_or(line.gem.as_str(), |name| name.ko.as_str());
+                let color = self
+                    .pack
+                    .gems
+                    .get(&line.gem)
+                    .map_or(GemColor::White, |gem| gem.color);
+                text.push(Span {
+                    kind: SpanKind::Plain,
+                    text: if n == 0 { " → " } else { ", " }.into(),
+                });
+                text.push(Span {
+                    kind: SpanKind::Gem(color),
+                    text: name.into(),
+                });
+            }
+            let sub = step
+                .sub
+                .iter()
+                .map(|sub| render_spans(&parse(sub), &step.refs, &self.pack))
+                .collect();
+            lines.push(DisplayedLine {
+                text,
+                sub,
+                skipped: visible.skipped,
+                optional: step.when.optionals == Some(true),
+            });
+            if marker == Some(index) {
+                lines.push(DisplayedLine {
+                    text: vec![
+                        Span {
+                            kind: SpanKind::Icon(Icon::Buy),
+                            text: String::new(),
+                        },
+                        Span {
+                            kind: SpanKind::Buy,
+                            text: "젬 구매".into(),
+                        },
+                        Span {
+                            kind: SpanKind::Key,
+                            text: self.omni_label.clone(),
+                        },
+                        Span {
+                            kind: SpanKind::Muted,
+                            text: "길게".into(),
+                        },
+                    ],
+                    sub: Vec::new(),
+                    skipped: false,
+                    optional: false,
+                });
+            }
+        }
+        DisplayedStep {
+            act: first.map_or(runtime.progress.display.act, |visible| visible.act),
+            step_id: first
+                .map_or(&runtime.progress.display.step, |visible| &visible.step.id)
+                .0
+                .clone(),
+            lines,
+            recommended_level: steps.iter().find_map(|v| v.step.recommended_level),
+            area: first
+                .and_then(|visible| self.pack.names.areas.get(&visible.page.area))
+                .map(|entry| entry.ko.clone()),
+        }
+    }
+
+    pub fn max_and_display(&self) -> (String, String) {
+        (
+            self.bank.current().progress.max.step.0.clone(),
+            self.bank.current().progress.display.step.0.clone(),
+        )
+    }
+
+    pub fn patch_state(&self) -> &PatchState {
+        &self.patch
+    }
+
+    pub fn apply_log_status(&mut self, status: LogStatus) -> bool {
+        if self.log_status == status {
+            return false;
+        }
+        match &status {
+            LogStatus::Healthy => log::info!("게임 로그를 다시 읽습니다"),
+            LogStatus::Unreadable { path, reason, .. } => {
+                log::warn!("게임 로그를 읽지 못합니다: {}: {reason}", path.display());
+            }
+            LogStatus::Stale { path } => {
+                log::warn!("게임이 이 로그에 쓰지 않습니다: {}", path.display());
+            }
+        }
+        self.log_status = status;
+        true
+    }
+
+    pub(crate) fn reset_log_status(&mut self) {
+        self.log_status = LogStatus::Healthy;
+    }
+
+    pub fn log_status_label(&self) -> &'static str {
+        match self.log_status {
+            LogStatus::Healthy => "정상",
+            LogStatus::Unreadable {
+                kind: std::io::ErrorKind::NotFound,
+                ..
+            } => "파일 없음",
+            LogStatus::Unreadable { .. } => "읽기 오류",
+            LogStatus::Stale { .. } => "오래된 파일",
+        }
+    }
+
+    pub fn guide_warning(&self) -> Option<Cow<'static, str>> {
+        let (problem, path) = match &self.log_status {
+            LogStatus::Unreadable { path, .. } => ("게임 로그를 읽지 못합니다", path),
+            LogStatus::Stale { path } => ("게임이 이 로그에 쓰지 않습니다", path),
+            LogStatus::Healthy => {
+                return matches!(self.patch, PatchState::DifferentMinor { .. })
+                    .then_some(Cow::Borrowed("다른 리그 팩"));
+            }
+        };
+        Some(Cow::Owned(format!(
+            "{problem}: {}. 가이드가 자동으로 넘어가지 않습니다. [paths] log_file을 확인하세요",
+            path.display(),
+        )))
+    }
+
+    /// The active slot's last processed area, used for guide progress.
+    pub fn last_area(&self) -> Option<&AreaId> {
+        self.bank.current().progress.last_area.as_ref()
+    }
+
+    pub(crate) fn last_area_for_omni(&self) -> Option<&AreaId> {
+        self.last_observed_area
+            .as_ref()
+            .or_else(|| self.last_area())
+    }
+
+    pub(crate) fn in_town(&self) -> bool {
+        self.last_area_for_omni()
+            .and_then(|area| self.pack.names.areas.get(area))
+            .is_some_and(|area| area.is_town)
+    }
+
+    pub(super) fn apply_change(&mut self, change: ProgressChange) {
+        self.bank.current_mut().dirty |= change.max_changed || change.display_changed;
+        let (key, text) = match change.notice {
+            None => return,
+            Some(ProgressNotice::StartReached) => ("start-reached", "가이드의 처음입니다".into()),
+            Some(ProgressNotice::EndReached) => ("end-reached", "가이드의 마지막입니다".into()),
+            Some(ProgressNotice::NoTarget) => {
+                ("no-target", "현재 지역의 다음 단계가 없습니다".into())
+            }
+            Some(ProgressNotice::Relocated) => (
+                "relocated",
+                format!(
+                    "가이드가 바뀌어 {}막 처음으로 옮겼습니다",
+                    self.bank.current().progress.display.act
+                ),
+            ),
+        };
+        self.notices
+            .push(UiNotice::new(key, text, NoticeLevel::Info));
+    }
+}

@@ -1,12 +1,14 @@
 mod acquire_popup;
 mod calibrate;
 mod character_settings;
+mod cheatsheets;
 mod debug_sections;
 mod guide_panel;
 mod guide_select;
 mod icon_cell;
 mod icons;
 mod item_menu;
+mod map_info;
 mod notices;
 mod search_menu;
 mod settings_window;

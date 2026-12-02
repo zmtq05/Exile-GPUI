@@ -6,6 +6,7 @@ use crate::{
     ui::{
         DebugState, SessionModel,
         character_settings::CharacterEvent,
+        pending_settings::{PendingSettings, PendingValue},
         settings_window::{SettingsWindow, UiSettings},
     },
     watch::diagnostics_text,
@@ -19,6 +20,7 @@ use exile_core::{
     item_text,
     log::LogEvent,
     progress::StepPos,
+    settings::{Hotkey, SettingKey},
     state::{AppState, GuideCopies, RectJson, SlotProgress},
 };
 use exile_platform::hook::{HookInbox, tick_ms};
@@ -533,6 +535,83 @@ fn toggle_debug_shares_tray_state() {
     assert!(state.toggle_debug(None));
     assert!(state.debug_open);
     assert_eq!(hook_log(), [true, false, true, false]);
+}
+
+#[test]
+fn cheatsheet_hotkey_routes_only_a_current_foreground_press() {
+    let epoch = omni::ForegroundEpoch::default();
+    let current = epoch.current();
+    let mut state = RuntimeAppState {
+        game: Game::Poe1,
+        saved: Loaded {
+            value: AppState::default(),
+            writable: false,
+            notices: Vec::new(),
+        },
+        guide_open: true,
+        guide_fade: GuideFadeWatch::default(),
+        debug_open: false,
+        tray_calibration: false,
+    };
+    for (phase, generation, attached, foreground, expected) in [
+        (ActionPhase::Press, current, true, true, true),
+        (ActionPhase::Release, current, true, true, false),
+        (ActionPhase::Press, current, true, false, false),
+        (ActionPhase::Press, current, false, true, false),
+        (
+            ActionPhase::Press,
+            current.wrapping_sub(1),
+            true,
+            true,
+            false,
+        ),
+    ] {
+        let mut event = Some(MenuInput::Hook {
+            event: HookEvent::Action {
+                action: Action {
+                    key: ActionKey::ToggleCheatSheet,
+                    phase,
+                },
+                at: 0,
+            },
+            generation,
+        });
+        let routed = state.next_menu_input(|| event.take(), attached, &epoch, || foreground, None);
+        if expected {
+            assert!(matches!(routed, Some(MenuInput::ToggleCheatSheet)));
+        } else {
+            assert!(routed.is_none());
+        }
+    }
+}
+
+#[test]
+fn map_info_setting_edits_preserve_danger_rules_and_cheatsheet_binding() {
+    let base = Settings {
+        map_info: exile_core::map_info::MapInfoSettings {
+            ignored: vec!["reflect_phys".into()],
+            ..Default::default()
+        },
+        ..Settings::default()
+    };
+    let mut settings = PendingSettings::new(base);
+    let key = Hotkey::parse("Ctrl+F8").unwrap();
+    settings.set(
+        SettingKey::ToggleCheatSheet,
+        PendingValue::Hotkey(Some(key)),
+    );
+    settings.set(SettingKey::MapInfoEnabled, PendingValue::Bool(false));
+    assert_eq!(settings.changed_count(), 2);
+    assert_eq!(settings.pending().hotkeys.toggle_cheatsheet, Some(key));
+    assert!(!settings.pending().map_info.enabled);
+    assert_eq!(settings.pending().map_info.ignored, ["reflect_phys"]);
+
+    settings.set(SettingKey::ToggleCheatSheet, PendingValue::Hotkey(None));
+    assert_eq!(settings.changed_count(), 1);
+    settings.revert();
+    assert_eq!(settings.changed_count(), 0);
+    assert!(settings.pending().map_info.enabled);
+    assert_eq!(settings.pending().map_info.ignored, ["reflect_phys"]);
 }
 
 #[test]

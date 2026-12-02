@@ -1,0 +1,215 @@
+use exile_core::{
+    input::{ActionPhase, Mode},
+    item_text,
+};
+use exile_platform::{
+    game,
+    hook::{HookHandle, wheel_epoch},
+    mouse_pos::cursor_physical,
+};
+use gpui::AsyncApp;
+
+use super::Coordinator;
+use crate::{
+    app::{
+        OmniBarriers, OmniCommand, OmniInput, omni_fallback, route_omni_press,
+        windows::{attached_context, reset_wheel},
+    },
+    capture_worker::CaptureJob,
+    omni::MenuEffect,
+    paste::PasteOutcome,
+    session::{NoticeLevel, UiNotice},
+    ui::acquire_popup::{AcquireWindow, Input as AcquireInput},
+};
+
+impl Coordinator {
+    pub(super) fn handle_omni_input(
+        &mut self,
+        cx: &mut AsyncApp,
+        input: OmniInput,
+    ) -> Option<MenuEffect> {
+        let current = self.attached.as_ref().expect("연결");
+        let hook = current.hook.as_deref();
+        let calibrating = self.calibration.is_active();
+        let selector_open = self.slots.borrow().is_open();
+        if matches!(input.phase, ActionPhase::Press | ActionPhase::Pending) {
+            self.overlays.close_map_info(cx);
+            let cursor = cursor_physical();
+            self.overlays.tree.close(cx, hook);
+            let fallback = self
+                .model
+                .read_with(cx, |model, _| omni_fallback(&model.session));
+            route_omni_press(
+                &mut self.menu_state,
+                input,
+                cursor,
+                OmniBarriers {
+                    calibrating,
+                    selector_open,
+                    links_open: self.overlays.gem_links.is_some()
+                        || self.overlays.gem_cut.is_some(),
+                    fallback,
+                },
+                (&self.search, &self.templates),
+                || attached_context(current),
+                |command| match command {
+                    OmniCommand::CloseLinks => {
+                        if let Some(popup) = self.overlays.gem_links.take() {
+                            popup.close(cx);
+                        }
+                        if let Some(popup) = self.overlays.gem_cut.take() {
+                            popup.close(cx, hook);
+                        }
+                    }
+                    OmniCommand::CloseSelector => self.model.update(cx, |model, _| {
+                        self.slots.borrow_mut().close(&mut model.session)
+                    }),
+                    OmniCommand::ResetPaste => {
+                        self.paste_state.clear();
+                        reset_wheel(hook);
+                    }
+                    OmniCommand::Copy(id) => {
+                        self.worker.copy(id, self.settings.timing.copy_wait_ms)
+                    }
+                    OmniCommand::Detect {
+                        id,
+                        targets,
+                        client_size,
+                    } => {
+                        self.detection_ticket = hook.map(HookHandle::mode_ticket);
+                        current.capture.as_ref().expect("캡처 작업자").submit(
+                            id,
+                            CaptureJob::Detect {
+                                targets,
+                                client_size,
+                                tolerance: self.settings.capture.tolerance.min(255) as u8,
+                                save_failed: self
+                                    .settings
+                                    .debug
+                                    .save_failed_captures
+                                    .then(|| self.dirs.logs.join("failed-captures")),
+                            },
+                        );
+                    }
+                },
+            );
+            Some(MenuEffect::None)
+        } else if !calibrating
+            && !selector_open
+            && self.menu_state.omni_hold(
+                input.generation,
+                input.phase,
+                input.at,
+                self.settings.timing.omni_long_press_ms,
+            )
+        {
+            Some(self.resolve_omni(cx, input.generation))
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn resolve_omni(&mut self, cx: &mut AsyncApp, generation: u64) -> MenuEffect {
+        let current = self.attached.as_ref().expect("연결");
+        self.model.read_with(cx, |model, _| {
+            let pack = model.session.pack().as_ref();
+            self.menu_state.omni_effect(
+                generation,
+                |clip| item_text::parse(clip, pack).map(|item| (item, pack)),
+                &self.search,
+                || attached_context(current),
+                &self.templates,
+            )
+        })
+    }
+
+    pub(super) fn handle_paste_outcome(&mut self, cx: &mut AsyncApp, outcome: PasteOutcome) {
+        let was_wheel = self.paste_state.wheel.is_some();
+        let foreground = self
+            .attached
+            .as_ref()
+            .is_some_and(|a| game::foreground_pid() == Some(a.game.pid))
+            && self.model.read_with(cx, |m, _| m.debug.game_foreground);
+        let purchase = self.model.read_with(cx, |model, _| {
+            self.paste_state
+                .ready_purchase(&outcome, &model.session, foreground)
+                .cloned()
+        });
+        let mut can_open = true;
+        if let Some(purchase) = purchase {
+            if let Some(old) = self.overlays.acquire.take() {
+                old.close(cx);
+            }
+            let current = self.attached.as_ref().expect("foreground attachment");
+            match AcquireWindow::open(
+                cx,
+                &self.model,
+                purchase,
+                current.rect,
+                current.scale,
+                current.hook.as_ref(),
+                &self.acquire_input,
+            ) {
+                Ok(window) => self.overlays.acquire = Some(window),
+                Err(error) => {
+                    can_open = false;
+                    self.windows.notices.push(UiNotice::new(
+                        "purchase-popup",
+                        error.to_string(),
+                        NoticeLevel::Error,
+                    ));
+                }
+            }
+        }
+        let notice = if can_open {
+            self.model.read_with(cx, |model, _| {
+                self.paste_state
+                    .complete(outcome, &model.session, foreground)
+            })
+        } else {
+            self.paste_state.outcome(outcome)
+        };
+        if let Some(notice) = notice {
+            if !was_wheel && let Some(wheel) = self.paste_state.wheel.as_mut() {
+                if let Some(hook) = self.attached.as_ref().and_then(|a| a.hook.as_deref()) {
+                    self.overlays.tree.close(cx, Some(hook));
+                    wheel.epoch = Some(wheel_epoch(hook.set_mode(Mode::Wheel)));
+                } else {
+                    self.paste_state.clear();
+                    return;
+                }
+            }
+            self.windows.notices.push(notice);
+        }
+    }
+
+    pub(super) fn handle_acquire_input(&mut self, cx: &mut AsyncApp, id: u64, event: AcquireInput) {
+        let Some(window) = self
+            .overlays
+            .acquire
+            .as_mut()
+            .filter(|window| window.generation == id && window.visible())
+        else {
+            return;
+        };
+        match event {
+            AcquireInput::Close => self.paste_state.popup = None,
+            AcquireInput::Drag(point) => window.start_drag(point),
+            AcquireInput::Release(point) => window.release(point),
+            AcquireInput::Toggle(index) => {
+                let result = self.model.update(cx, |model, cx| {
+                    let result = self.paste_state.toggle(&mut model.session, id, index);
+                    if matches!(result, Ok(true)) {
+                        cx.notify();
+                    }
+                    result
+                });
+                match result {
+                    Ok(true) => window.toggle(index, cx),
+                    Err(error) => self.windows.notices.push(error),
+                    Ok(false) => {}
+                }
+            }
+        }
+    }
+}

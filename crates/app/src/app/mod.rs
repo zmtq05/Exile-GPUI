@@ -373,6 +373,12 @@ impl RuntimeAppState {
                 if !attached || !epoch.accepts(*generation) || !foreground() {
                     continue;
                 }
+                if action.key == ActionKey::ToggleCheatSheet {
+                    if action.phase == ActionPhase::Press {
+                        return Some(MenuInput::ToggleCheatSheet);
+                    }
+                    continue;
+                }
                 if action.key == ActionKey::ToggleGuide {
                     if action.phase == ActionPhase::Press {
                         self.guide_open = !self.guide_open;
@@ -621,6 +627,9 @@ enum MenuInput {
     Paste(PasteOutcome),
     Omni(OmniInput),
     OmniDeadline,
+    MapInfo(crate::ui::map_info::MapInfoEvent),
+    ToggleCheatSheet,
+    CheatSheet(crate::ui::cheatsheets::CheatSheetEvent),
     Hook {
         event: HookEvent,
         generation: u64,

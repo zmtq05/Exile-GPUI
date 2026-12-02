@@ -414,6 +414,7 @@ pub(super) fn start(
     let app_file = dirs.state.join("app.json");
     let game = app_state.game;
     let lab = LabState::new(&dirs.game_home);
+    let menu_state = MenuState::with_map_info_settings(game, settings.map_info.clone());
     let build_coordinator = move |hwnds: [Hwnd; 5]| Coordinator {
         _subscriptions: subscriptions,
         dirs,
@@ -467,6 +468,8 @@ pub(super) fn start(
             gem_links: None,
             gem_cut: None,
             item_menu: None,
+            map_info: None,
+            cheatsheet: None,
             menu_widget: None,
             guide_hint: Default::default(),
             tree,
@@ -475,7 +478,7 @@ pub(super) fn start(
         detection_ticket: None,
         ready_menu: None,
         placement_save: None,
-        menu_state: MenuState::new(game),
+        menu_state,
         paste_state: PasteState::default(),
         attached: None,
         capture_rx: None,
@@ -696,6 +699,7 @@ impl Coordinator {
                     .toggle_debug(hook.map(|hook| hook as &dyn DebugRecording));
                 log::info!("debug visible={on}");
             }
+            TrayCommand::ToggleCheatSheet => self.toggle_cheatsheet(cx),
             TrayCommand::ToggleLogPause => {
                 self.paused = !self.paused;
                 if let Some(current) = &self.attached
@@ -1100,6 +1104,8 @@ impl Coordinator {
                     gem_links,
                     gem_cut,
                     item_menu,
+                    map_info,
+                    cheatsheet,
                     menu_widget,
                     mut guide_hint,
                     mut tree,
@@ -1142,6 +1148,12 @@ impl Coordinator {
         }
         if let Some(popup) = menu_widget {
             popup.close(cx, attached.as_ref().and_then(|a| a.hook.as_deref()));
+        }
+        if let Some((popup, _)) = map_info {
+            popup.close(cx);
+        }
+        if let Some(popup) = cheatsheet {
+            popup.close(cx);
         }
         guide_hint.close(cx);
         windows.hide();

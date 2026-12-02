@@ -637,20 +637,21 @@ fn window_toggle_keys_are_optional_independently() {
             h.toggle_guide_select,
             h.toggle_settings,
             h.toggle_debug,
+            h.toggle_cheatsheet,
         ]
     };
     for text in [
         "",
         DEFAULT_SETTINGS_TOML,
-        "[hotkeys]\ntoggle_guide = ''\ntoggle_guide_select = ''\ntoggle_settings = ''\ntoggle_debug = ''\n",
+        "[hotkeys]\ntoggle_guide = ''\ntoggle_guide_select = ''\ntoggle_settings = ''\ntoggle_debug = ''\ntoggle_cheatsheet = ''\n",
     ] {
         let settings = Settings::parse(path, text).unwrap();
         assert_eq!(settings.hotkeys.omni.key, KeyName::CapsLock);
-        assert_eq!(toggles(settings.hotkeys), [None; 4]);
+        assert_eq!(toggles(settings.hotkeys), [None; 5]);
     }
     let mixed = Settings::parse(
         path,
-        "[hotkeys]\ntoggle_guide = ''\ntoggle_guide_select = 'Ctrl+F2'\ntoggle_settings = ''\ntoggle_debug = 'Shift+F8'\n",
+        "[hotkeys]\ntoggle_guide = ''\ntoggle_guide_select = 'Ctrl+F2'\ntoggle_settings = ''\ntoggle_debug = 'Shift+F8'\ntoggle_cheatsheet = 'Alt+F2'\n",
     )
     .unwrap();
     assert_eq!(
@@ -666,8 +667,73 @@ fn window_toggle_keys_are_optional_independently() {
                 modifiers: Modifiers(Modifiers::SHIFT),
                 key: KeyName::F(8),
             }),
+            Some(Hotkey {
+                modifiers: Modifiers(Modifiers::ALT),
+                key: KeyName::F(2),
+            }),
         ]
     );
+}
+
+#[test]
+fn map_info_defaults_and_rejects_unknown_fields() {
+    let path = Path::new("settings.toml");
+    for text in ["", DEFAULT_SETTINGS_TOML, "[map_info]\n"] {
+        let settings = Settings::parse(path, text).unwrap();
+        assert_eq!(
+            settings.map_info,
+            exile_core::map_info::MapInfoSettings::default()
+        );
+    }
+    for text in [
+        "[map_info]\nenabeld = false\n",
+        "[map_info]\nwarn = 'crit'\n",
+        "[hotkeys]\ntoggle_cheatsheet = 'Ctrl'\n",
+    ] {
+        assert!(Settings::parse(path, text).is_err(), "{text}");
+    }
+}
+
+#[test]
+fn saves_new_settings_without_rewriting_map_override_lists() {
+    let dir = TestDir::new();
+    let file = dir.file();
+    let before = "[hotkeys]\r\ntoggle_cheatsheet = '' # 핫키\r\n\r\n[map_info]\r\ncritical = ['crit'] # 보존\r\nwarn = ['max_res']\r\nignored = ['reflect_phys']\r\n";
+    fs::write(&file, before).unwrap();
+    let base = Settings::parse(&file, before).unwrap();
+    let mut pending = base.clone();
+    pending.hotkeys.toggle_cheatsheet = Some(Hotkey::parse("ctrl+f2").unwrap());
+    pending.map_info.enabled = false;
+
+    assert_eq!(changed_count(&base, &pending), 2);
+    assert_eq!(
+        binding_label(SettingKey::ToggleCheatSheet.name()),
+        "치트시트"
+    );
+    assert_eq!(
+        binding_label(SettingKey::MapInfoEnabled.name()),
+        "맵 모드 위험도"
+    );
+    assert_eq!(
+        (
+            SettingKey::MapInfoEnabled.section(),
+            SettingKey::MapInfoEnabled.name()
+        ),
+        ("map_info", "enabled")
+    );
+    assert_eq!(
+        save_settings(&file, &base, &pending, resolve).unwrap(),
+        pending
+    );
+    assert_eq!(pending.map_info.critical, ["crit"]);
+    assert_eq!(pending.map_info.warn, ["max_res"]);
+    assert_eq!(pending.map_info.ignored, ["reflect_phys"]);
+    let saved = fs::read_to_string(file).unwrap();
+    assert!(saved.contains("toggle_cheatsheet = \"Ctrl+F2\" # 핫키\r\n"));
+    assert!(saved.contains("enabled = false\r\n"));
+    assert!(saved.contains(
+        "critical = ['crit'] # 보존\r\nwarn = ['max_res']\r\nignored = ['reflect_phys']\r\n"
+    ));
 }
 
 fn resolve(hotkey: &Hotkey) -> Result<ResolvedKey, String> {

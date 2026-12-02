@@ -85,6 +85,7 @@ impl PendingSettings {
             (ToggleGuideSelect, Hotkey(key)) => pending.hotkeys.toggle_guide_select = key,
             (ToggleSettings, Hotkey(key)) => pending.hotkeys.toggle_settings = key,
             (ToggleDebug, Hotkey(key)) => pending.hotkeys.toggle_debug = key,
+            (ToggleCheatSheet, Hotkey(key)) => pending.hotkeys.toggle_cheatsheet = key,
             (FastTravel, Hotkey(key)) => pending.hotkeys.fast_travel = key,
             (CustomMacros, Hotkey(key)) => pending.hotkeys.custom_macros = key,
             (LongPressMs, Number(value)) => pending.timing.long_press_ms = value,
@@ -97,6 +98,7 @@ impl PendingSettings {
             (Panel, Bool(value)) => pending.debug.panel = value,
             (ForceRedraw, Bool(value)) => pending.debug.force_redraw = value,
             (SaveFailedCaptures, Bool(value)) => pending.debug.save_failed_captures = value,
+            (MapInfoEnabled, Bool(value)) => pending.map_info.enabled = value,
             _ => panic!("{}.{}에 맞지 않는 대기 값", key.section(), key.name()),
         }
         self.clear_invalid_text(key);

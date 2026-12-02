@@ -1,0 +1,175 @@
+use std::{cell::Cell, io, path::PathBuf, sync::Arc};
+
+use exile_core::settings::{Settings, Ui, save_settings, save_ui};
+use gpui::{AsyncApp, Context, Entity, EventEmitter, WeakEntity};
+
+use super::{ApplyResult, SaveState, SettingsSection, UiSettings};
+use crate::ui::theme::Theme;
+
+impl SaveState {
+    pub fn request(&mut self, ui: Ui) -> bool {
+        self.pending = Some(ui);
+        !std::mem::replace(&mut self.running, true)
+    }
+
+    pub fn take_next(&mut self) -> Option<Ui> {
+        let next = self.pending.take();
+        self.running = next.is_some();
+        next
+    }
+
+    pub fn finished(&mut self, result: Result<(), String>) {
+        if self.pending.is_none() {
+            self.error = result.err().map(|error| format!("저장 실패: {error}"));
+        }
+    }
+
+    pub fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+}
+
+impl EventEmitter<ApplyResult> for UiSettings {}
+
+impl UiSettings {
+    pub fn new(
+        base: Settings,
+        path: PathBuf,
+        restart: fn(SettingsSection) -> io::Result<()>,
+    ) -> Self {
+        Self {
+            ui: base.ui.clone(),
+            running_hotkey: base.hotkeys.toggle_settings,
+            base,
+            restart,
+            applying: false,
+            apply_error: None,
+            apply_task: None,
+            quitting: Cell::default(),
+            path,
+            file_write: Arc::default(),
+            queue: SaveState::default(),
+            saving: None,
+        }
+    }
+
+    pub fn ui(&self) -> &Ui {
+        &self.ui
+    }
+
+    pub fn save_error(&self) -> Option<&str> {
+        self.queue.error()
+    }
+
+    pub fn apply(&mut self, ui: Ui, cx: &mut Context<Self>) {
+        let font_changed = ui.font_family != self.ui.font_family;
+        if font_changed || ui.font_size != self.ui.font_size {
+            let theme = cx.global_mut::<Theme>();
+            if font_changed {
+                theme.font_family = ui.font_family.clone().into();
+            }
+            theme.font_size = ui.font_size;
+            cx.refresh_windows();
+        }
+        self.ui = ui.clone();
+        if self.queue.request(ui) {
+            self.saving = Some(cx.spawn(Self::save_pending));
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn begin_quit(&self) {
+        self.quitting.set(true);
+    }
+
+    pub(crate) async fn drain_saves(model: &Entity<Self>, cx: &mut AsyncApp) {
+        let saves = model.update(cx, |model, _| {
+            [model.saving.take(), model.apply_task.take()]
+        });
+        for save in saves.into_iter().flatten() {
+            save.await;
+        }
+    }
+
+    pub(super) fn submit_apply(
+        &mut self,
+        pending: &Settings,
+        section: SettingsSection,
+        cx: &mut Context<Self>,
+    ) {
+        if self.applying {
+            return;
+        }
+        self.applying = true;
+        self.apply_error = None;
+        let (base, pending) = (self.base.clone(), pending.clone());
+        let (path, lock) = (self.path.clone(), self.file_write.clone());
+        let write = cx.background_executor().spawn(async move {
+            let _guard = lock.lock().await;
+            save_settings(&path, &base, &pending, exile_platform::keys::resolve)
+        });
+        self.apply_task = Some(cx.spawn(async move |model, cx| {
+            let result = write.await;
+            let _ = model.update(cx, |model, cx| {
+                let outcome = match result {
+                    Ok(saved) => {
+                        model.base = saved;
+                        if model.quitting.get() {
+                            None
+                        } else {
+                            Some(match (model.restart)(section) {
+                                Ok(()) => ApplyResult::RestartStarted(section),
+                                Err(error) => {
+                                    log::warn!("저장 후 앱을 다시 시작하지 못했습니다: {error}");
+                                    ApplyResult::RestartFailed
+                                }
+                            })
+                        }
+                    }
+                    Err(error) => {
+                        log::warn!("설정을 저장하지 못했습니다: {error}");
+                        Some(ApplyResult::SaveFailed(error.to_string()))
+                    }
+                };
+                model.applying = matches!(outcome, Some(ApplyResult::RestartStarted(_)));
+                model.apply_task = None;
+                if let Some(outcome) = outcome {
+                    model.apply_error = outcome.error_message().map(str::to_owned);
+                    cx.emit(outcome);
+                }
+                cx.notify();
+            });
+        }));
+    }
+
+    async fn save_pending(this: WeakEntity<Self>, cx: &mut AsyncApp) {
+        loop {
+            let job = this.update(cx, |settings, _| {
+                settings
+                    .queue
+                    .take_next()
+                    .map(|ui| (ui, settings.path.clone(), settings.file_write.clone()))
+            });
+            let Ok(Some((ui, path, file_write))) = job else {
+                return;
+            };
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let _write = file_write.lock().await;
+                    save_ui(&path, &ui).map_err(|error| error.to_string())
+                })
+                .await;
+            if let Err(error) = &result {
+                log::warn!("[ui] 저장 실패: {error}");
+            }
+            let updated = this.update(cx, |settings, cx| {
+                settings.queue.finished(result);
+                cx.notify();
+            });
+            if updated.is_err() {
+                return;
+            }
+        }
+    }
+}

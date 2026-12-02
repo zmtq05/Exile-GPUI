@@ -1,0 +1,318 @@
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+};
+
+use exile_core::{
+    detect::{CalibrationEntry, CaptureContext, Image},
+    game::Game,
+    search_strings::{DEFAULT_SEARCH_STRINGS_TOML, PASSIVE_TREE_ID, SearchStrings},
+};
+
+use crate::{
+    calibration_store::{LoadedTemplates, load_templates, save_template},
+    capture_worker::CaptureResult,
+    session::{NoticeLevel, UiNotice},
+};
+
+use super::{DetectOutcome, MenuEffect, MenuRequest, MenuState, open};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CalibrationNeed {
+    Ready,
+    NotCalibrated,
+    ContextMismatch,
+    FileMissing,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CalibrationTarget {
+    pub id: String,
+    pub name: String,
+}
+
+pub fn calibration_targets(search: &SearchStrings, game: Game) -> Vec<CalibrationTarget> {
+    search
+        .detect_lists()
+        .map(|list| CalibrationTarget {
+            id: list.id.clone(),
+            name: list.name.clone(),
+        })
+        .chain((game == Game::Poe1).then(|| CalibrationTarget {
+            id: PASSIVE_TREE_ID.into(),
+            name: "패시브 트리".into(),
+        }))
+        .collect()
+}
+
+#[derive(Clone)]
+pub struct CachedTemplate {
+    pub entry: CalibrationEntry,
+    pub image: Arc<Image>,
+}
+#[derive(Default)]
+pub struct TemplateCache(pub(super) BTreeMap<String, Vec<Result<CachedTemplate, String>>>);
+
+impl TemplateCache {
+    pub fn get_for(&self, id: &str, context: &CaptureContext) -> Option<&CachedTemplate> {
+        self.0
+            .get(id)?
+            .iter()
+            .filter_map(|template| template.as_ref().ok())
+            .find(|template| template.entry.is_valid(context))
+    }
+
+    pub(super) fn has_entries(&self, id: &str) -> bool {
+        self.0.get(id).is_some_and(|entries| !entries.is_empty())
+    }
+
+    pub(crate) fn needs_calibration(&self, id: &str, context: Option<&CaptureContext>) -> bool {
+        match context {
+            Some(context) => self.calibration_need(id, context) != CalibrationNeed::Ready,
+            None => !self
+                .0
+                .get(id)
+                .is_some_and(|entries| entries.iter().any(Result::is_ok)),
+        }
+    }
+
+    pub fn calibration_need(&self, id: &str, context: &CaptureContext) -> CalibrationNeed {
+        let entries = match self.0.get(id) {
+            Some(entries) if !entries.is_empty() => entries,
+            _ => return CalibrationNeed::NotCalibrated,
+        };
+        if self.get_for(id, context).is_some() {
+            CalibrationNeed::Ready
+        } else if entries.iter().any(Result::is_ok) {
+            CalibrationNeed::ContextMismatch
+        } else {
+            CalibrationNeed::FileMissing
+        }
+    }
+}
+
+pub fn cache_templates(templates: LoadedTemplates) -> TemplateCache {
+    TemplateCache(
+        templates
+            .into_iter()
+            .map(|(id, templates)| {
+                let cached = templates
+                    .into_iter()
+                    .map(|template| {
+                        template.map(|template| CachedTemplate {
+                            entry: template.entry,
+                            image: Arc::new(template.image),
+                        })
+                    })
+                    .collect();
+                (id, cached)
+            })
+            .collect(),
+    )
+}
+
+pub(crate) struct TemplateUpdate {
+    pub(super) revision: u64,
+    pub(super) templates: TemplateCache,
+    pub(super) notices: Vec<UiNotice>,
+}
+
+pub(crate) struct TemplateStore {
+    state_dir: PathBuf,
+    revision: Mutex<u64>,
+}
+
+impl TemplateStore {
+    pub(crate) fn new(state_dir: PathBuf) -> Self {
+        Self {
+            state_dir,
+            revision: Mutex::new(0),
+        }
+    }
+
+    pub(crate) fn reload_templates(&self) -> TemplateUpdate {
+        let mut revision = self.revision.lock().expect("보정 저장소 잠금");
+        self.read_locked(&mut revision)
+    }
+
+    pub(crate) fn save(
+        &self,
+        entry: CalibrationEntry,
+        image: &Image,
+    ) -> Result<TemplateUpdate, String> {
+        let mut revision = self.revision.lock().expect("보정 저장소 잠금");
+        save_template(&self.state_dir, entry, image)?;
+        Ok(self.read_locked(&mut revision))
+    }
+
+    fn read_locked(&self, revision: &mut u64) -> TemplateUpdate {
+        *revision += 1;
+        let (templates, notices) = load_templates(&self.state_dir);
+        TemplateUpdate {
+            revision: *revision,
+            templates: cache_templates(templates),
+            notices,
+        }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct TemplateRevision(u64);
+
+impl TemplateRevision {
+    pub(crate) fn apply(
+        &mut self,
+        update: TemplateUpdate,
+        templates: &mut TemplateCache,
+    ) -> Vec<UiNotice> {
+        if update.revision <= self.0 {
+            return Vec::new();
+        }
+        self.0 = update.revision;
+        *templates = update.templates;
+        update.notices
+    }
+}
+
+pub(super) fn detection_lists(
+    game: Game,
+    search: &SearchStrings,
+) -> impl Iterator<Item = (&str, &str)> {
+    (game == Game::Poe1)
+        .then_some((PASSIVE_TREE_ID, "패시브 트리"))
+        .into_iter()
+        .chain(
+            search
+                .detect_lists()
+                .filter(|list| list.id != PASSIVE_TREE_ID)
+                .map(|list| (list.id.as_str(), list.name.as_str())),
+        )
+}
+
+pub(super) fn invalid_notice(state: &mut MenuState, names: &[String]) {
+    if !names.is_empty() {
+        state.notices.push(UiNotice::new(
+            "calibration-invalid",
+            format!("다시 보정 필요: {}", names.join(", ")),
+            NoticeLevel::Error,
+        ));
+    }
+}
+
+pub fn open_calibration_targets(state: &mut MenuState) -> MenuEffect {
+    state.clear_omni();
+    state.capture.clear();
+    let request = MenuRequest::CalibrationTargets(state.game);
+    open(state, request)
+}
+
+pub(super) fn hdr_unknown(state: &mut MenuState) -> MenuEffect {
+    state.notices.push(UiNotice::new(
+        "hdr",
+        "HDR 상태를 확인하지 못해 화면 감지를 건너뜁니다",
+        NoticeLevel::Error,
+    ));
+    state.outcome = Some(DetectOutcome::CaptureError);
+    open(state, MenuRequest::All)
+}
+pub fn capture_result(
+    state: &mut MenuState,
+    result: CaptureResult,
+    search: &SearchStrings,
+) -> MenuEffect {
+    match result {
+        CaptureResult::Detected { list_id } => {
+            let Some(list) = search.lists.iter().find(|list| list.id == list_id) else {
+                return MenuEffect::None;
+            };
+            state.outcome = Some(DetectOutcome::List(list.name.clone()));
+            let mut usable = list
+                .entries
+                .iter()
+                .enumerate()
+                .filter(|(_, entry)| entry.enabled());
+            let Some((entry_index, _)) = usable.next() else {
+                return MenuEffect::Notice(UiNotice::new(
+                    "search-empty",
+                    format!("{}에 항목이 없습니다", list.name),
+                    NoticeLevel::Info,
+                ));
+            };
+            if usable.next().is_none() {
+                return MenuEffect::PasteNow {
+                    list_id,
+                    entry_index,
+                };
+            }
+            open(state, MenuRequest::Detected(list_id))
+        }
+        CaptureResult::NoMatch => {
+            state.outcome = Some(DetectOutcome::NotFound);
+            state.notices.push(UiNotice::new(
+                "detect-failed",
+                "감지 실패",
+                NoticeLevel::Error,
+            ));
+            open(state, MenuRequest::All)
+        }
+        CaptureResult::Error(error) => {
+            state.outcome = Some(DetectOutcome::CaptureError);
+            MenuEffect::Notice(UiNotice::new(
+                "capture-error",
+                format!("화면 캡처 실패: {error}"),
+                NoticeLevel::Error,
+            ))
+        }
+        CaptureResult::FullClient(_) => MenuEffect::None,
+    }
+}
+
+pub fn load_search_strings(path: &Path) -> (SearchStrings, Option<UiNotice>) {
+    let parsed = (|| {
+        if !path.exists() {
+            std::fs::write(path, DEFAULT_SEARCH_STRINGS_TOML)
+                .map_err(|e| format!("{}:1: {e}", path.display()))?;
+            log::info!("search_strings: 기본 파일 생성");
+        }
+        let text =
+            std::fs::read_to_string(path).map_err(|e| format!("{}:1: {e}", path.display()))?;
+        SearchStrings::parse(path, &text)
+            .map_err(|d| format!("{}:{}: {}", d.file.display(), d.line, d.message))
+    })();
+    match parsed {
+        Ok(search) => (search, None),
+        Err(error) => {
+            log::warn!("search_strings: 읽기 또는 검사 실패, 원본 보존, 기본값과 알림 사용");
+            (
+                SearchStrings::parse(path, DEFAULT_SEARCH_STRINGS_TOML).expect("내장 검색 목록"),
+                Some(UiNotice::new(
+                    "search_strings",
+                    format!("{error}\n내장 기본값을 씁니다"),
+                    NoticeLevel::Error,
+                )),
+            )
+        }
+    }
+}
+
+/// 외부 편집 결과만 읽는다. 실패해도 파일을 만들거나 고치지 않는다.
+pub fn reload_search_strings(path: &Path) -> Result<SearchStrings, UiNotice> {
+    let name = path
+        .file_name()
+        .unwrap_or(path.as_os_str())
+        .to_string_lossy();
+    std::fs::read_to_string(path)
+        .map_err(|error| format!("{name}:1: {error}"))
+        .and_then(|text| {
+            SearchStrings::parse(path, &text)
+                .map_err(|d| format!("{name}:{}: {}", d.line, d.message))
+        })
+        .map_err(|error| {
+            UiNotice::new(
+                "search-reload",
+                format!("검색 문자열을 다시 읽지 못해 이전 내용을 유지합니다\n{error}"),
+                NoticeLevel::Error,
+            )
+        })
+}

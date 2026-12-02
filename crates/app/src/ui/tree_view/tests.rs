@@ -1,0 +1,281 @@
+use std::{collections::BTreeMap, sync::Arc};
+
+use exile_core::{
+    datapack::tree_index::Orbits,
+    game::Game,
+    geometry::{PhysicalPoint, PhysicalRect},
+    input::ActionPhase,
+    pob::TreeSpec,
+    state::{TREE_OPACITY_MAX, TREE_OPACITY_MIN, TREE_SCALE_MAX, TREE_SCALE_MIN},
+    tree::{data::TreeData, sets::TreeDiff},
+};
+use exile_platform::hook::MouseButton;
+use gpui::AppContext;
+
+use super::{
+    TreeButtonAction, TreeInput, TreeOverlay, TreeScreen, TreeTarget,
+    diagram::Diagram,
+    selected_tree, step_tree_opacity, step_tree_scale,
+    view::{TreeView, header_warnings},
+    window::Drag,
+};
+use crate::{session::Session, ui::SessionModel};
+
+fn spec(nodes: &[u32]) -> TreeSpec {
+    TreeSpec {
+        title: String::new(),
+        tree_version: "3_29".into(),
+        nodes: nodes.iter().copied().collect(),
+        mastery_effects: Default::default(),
+        class_id: 0,
+        ascendancy_id: 0,
+    }
+}
+
+fn session_for(case: &str) -> Session {
+    use exile_core::{
+        datapack::{DataPack, TreeIndex, TreeIndexEntry},
+        guide::{guide_files_in, read_guide_files},
+        pob::xml,
+    };
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
+    let mut pack = DataPack::load(&fixtures.join("datapack-mini"), Game::Poe1).unwrap();
+    pack.dir = fixtures.clone();
+    pack.tree_index = Some(TreeIndex {
+        versions: [(
+            "3_29".into(),
+            TreeIndexEntry {
+                tag: "3.29.1".into(),
+                file: if case == "load" {
+                    "absent.json"
+                } else {
+                    "data-3.29.1.json"
+                }
+                .into(),
+            },
+        )]
+        .into(),
+    });
+    pack.orbits = (case != "orbits").then(|| Orbits {
+        o16: vec![0.; 16],
+        o40: vec![0.; 40],
+    });
+    let guide = read_guide_files(&guide_files_in(&fixtures.join("guide/valid"))).unwrap();
+    let mut bank = crate::slots::SlotBank::new(BTreeMap::new(), 1, &pack, &guide).unwrap();
+    if case != "pob" {
+        let mut pob = xml::parse_xml(
+            include_bytes!("../../../../core/tests/fixtures/pob/fixed_build.xml"),
+            &pack,
+        )
+        .unwrap();
+        let mut foreign = spec(&[1, 2]);
+        foreign.tree_version = "3_29_ruthless".into();
+        pob.specs = vec![foreign, spec(&[])];
+        if case == "version" {
+            pob.specs[1].tree_version = "3_28".into();
+        }
+        let slot = bank.entries.get_mut(&1).unwrap();
+        slot.pob = Some(pob);
+        slot.state.tree_stage = 1;
+        slot.state.tree_selection = match case {
+            "selection" => vec![true],
+            "empty" => vec![false, false],
+            "mixed" => vec![true, true],
+            _ => vec![false, true],
+        };
+    }
+    Session::new(Arc::new(pack), guide, bank, &Default::default()).unwrap()
+}
+
+#[test]
+fn foreign_ascendancy_candidate_does_not_activate_hold() {
+    let session = session_for("asc");
+    let (pair, tref) = selected_tree(&session, None).unwrap();
+    let data = TreeData::from_json(br#"{"nodes":{"1":{"group":1,"ascendancyName":"A"},"2":{"group":1,"ascendancyName":"A"}},"groups":{"1":{"x":0,"y":0}},"constants":{"orbitRadii":[],"skillsPerOrbit":[]}}"#).unwrap();
+    let mut view = TreeView::new(&session, pair, &tref, Arc::new(data), 100, 100, 2160);
+    assert!(!view.hold(TreeScreen::Ascendancy(1), ActionPhase::Press));
+    assert!(view.held.is_empty());
+}
+
+#[test]
+fn rejected_open_and_stale_completion_never_publish_window_or_mode() {
+    use std::cell::Cell;
+    struct Input(Cell<u64>);
+    impl TreeInput for Input {
+        fn ticket(&self) -> u64 {
+            self.0.get()
+        }
+        fn enter(&self, _: u64) -> bool {
+            panic!("거부된 요청이 모드에 진입했습니다")
+        }
+    }
+    for (case, message) in [
+        ("pob", "PoB가 없습니다"),
+        ("selection", "트리 선택이 PoB와 맞지 않습니다"),
+        ("empty", "선택한 트리가 없습니다"),
+        ("version", "트리 버전"),
+        ("orbits", "각도 자료"),
+        ("load", "트리"),
+        ("mixed", "이전 트리 스펙의 버전이 현재와 다릅니다"),
+        ("closed", ""),
+    ] {
+        let mut app = gpui::TestAppContext::single();
+        let model = app.new(|_| SessionModel {
+            session: session_for(case),
+            debug: Default::default(),
+            force_redraw: false,
+        });
+        let input = Input(Cell::new(0));
+        let target = TreeTarget {
+            hook: &input,
+            generation: 1,
+            pid: 123,
+            saved: None,
+            opacity: 100,
+            tree_scale: 100,
+            font_size: 14,
+            scale: 1.,
+            client: PhysicalRect {
+                x: 0,
+                y: 0,
+                width: 800,
+                height: 600,
+            },
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut overlay = TreeOverlay::new(move |result| tx.send(result).unwrap());
+        let mut cx = app.to_async();
+        let mut notices: Vec<_> = overlay
+            .open(&mut cx, &model, &target, 0)
+            .err()
+            .into_iter()
+            .collect();
+        if case == "closed" {
+            assert!(overlay.active());
+            input.0.set(256);
+        }
+        app.run_until_parked();
+        for loaded in rx.try_iter() {
+            notices.extend(overlay.loaded(&mut cx, &model, loaded, &target).err());
+        }
+        assert!(!overlay.active() && app.windows().is_empty(), "{case}");
+        if case == "closed" {
+            assert!(notices.is_empty());
+        } else {
+            assert_eq!(notices.len(), 1, "{case}");
+            assert!(
+                notices[0].text.contains(message),
+                "{case}: {:?}",
+                notices[0]
+            );
+        }
+    }
+}
+
+#[test]
+fn queued_drag_uses_button_points_not_later_cursor() {
+    let client = PhysicalRect {
+        x: 0,
+        y: 0,
+        width: 800,
+        height: 600,
+    };
+    let rect = PhysicalRect {
+        x: 100,
+        y: 100,
+        width: 320,
+        height: 320,
+    };
+    let mut drag = None;
+    for (down, x, y) in [(true, 10, 50), (false, 40, 110)] {
+        let result = Drag::button(
+            &mut drag,
+            rect,
+            MouseButton::Right,
+            down,
+            PhysicalPoint { x, y },
+            client,
+            (320, 320),
+        );
+        if down {
+            assert!(result.is_none());
+        } else {
+            assert!(matches!(
+                result,
+                Some(TreeButtonAction::Moved(PhysicalRect {
+                    x: 130,
+                    y: 160,
+                    width: 320,
+                    height: 320,
+                }))
+            ));
+        }
+    }
+}
+
+#[test]
+fn only_drawable_changed_nodes_get_rings_and_count_toward_the_warning() {
+    let data = TreeData::from_json(
+        br#"{
+            "nodes":{
+                "1":{"group":1},"2":{"group":2},"3":{},
+                "4":{"group":1,"expansionJewel":{"parent":1}},"6":{"group":1}
+            },
+            "groups":{"1":{"x":0,"y":0},"2":{"x":100,"y":0}},
+            "constants":{"orbitRadii":[],"skillsPerOrbit":[]}
+        }"#,
+    )
+    .unwrap();
+    let sets = TreeDiff {
+        keep: [1, 2, 3, 4, 5].into(),
+        ..Default::default()
+    };
+    let orbits = Orbits {
+        o16: vec![],
+        o40: vec![],
+    };
+    let diagram = Diagram::new(&sets, &data, &orbits, Some(&[1, 3, 4, 5, 6].into()));
+    let marked: Vec<_> = diagram
+        .nodes
+        .iter()
+        .filter_map(|node| node.changed.then_some(node.x))
+        .collect();
+    assert_eq!(marked, [0.]);
+    assert_eq!(
+        header_warnings(sets.missing, diagram.changed_count, true),
+        [None, Some("변경 1".into()), Some("새 PoB 필요".into())]
+    );
+
+    let diagram = Diagram::new(&sets, &data, &orbits, Some(&[3, 4, 5, 6].into()));
+    assert_eq!(
+        header_warnings(sets.missing, diagram.changed_count, true),
+        [None, None, None]
+    );
+}
+
+#[test]
+fn missing_nodes_need_a_new_pob_only_when_showing_a_replacement_tree() {
+    assert_eq!(
+        header_warnings(2, 0, true),
+        [Some("누락 2".into()), None, Some("새 PoB 필요".into())]
+    );
+    assert_eq!(
+        header_warnings(2, 0, false),
+        [Some("누락 2".into()), None, None]
+    );
+}
+
+#[test]
+fn opacity_and_scale_step_and_clamp_within_bounds() {
+    assert_eq!(step_tree_opacity(100, true), 100);
+    assert_eq!(step_tree_opacity(100, false), 95);
+    assert_eq!(step_tree_opacity(95, true), 100);
+    assert_eq!(step_tree_opacity(22, false), TREE_OPACITY_MIN);
+    assert_eq!(step_tree_opacity(TREE_OPACITY_MIN, false), TREE_OPACITY_MIN);
+    assert_eq!(step_tree_opacity(98, true), TREE_OPACITY_MAX);
+
+    assert_eq!(step_tree_scale(100, true), 102);
+    assert_eq!(step_tree_scale(100, false), 98);
+    assert_eq!(step_tree_scale(TREE_SCALE_MIN, false), TREE_SCALE_MIN);
+    assert_eq!(step_tree_scale(TREE_SCALE_MAX, true), TREE_SCALE_MAX);
+}

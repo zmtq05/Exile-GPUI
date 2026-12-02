@@ -1,0 +1,268 @@
+use exile_core::{game::Game, geometry::PhysicalRect};
+use exile_platform::{hook::HookHandle, mouse_pos::cursor_physical, send, window};
+use gpui::AsyncApp;
+
+use super::Coordinator;
+use crate::{
+    app::{
+        MenuInput,
+        item_menu::OpenItemMenu,
+        windows::{attached_context, menu_rect, reset_wheel, submit_search},
+    },
+    omni::{self, MenuEffect},
+    overlay::request_place,
+    session::{NoticeLevel, UiNotice},
+    ui::{
+        gem_cut::{GemCutView, GemCutWindow},
+        gem_links::{GemLinksView, GemLinksWindow},
+        map_info::{MapInfoView, MapInfoWindow},
+        search_menu::{menu_width, rows_for, window_height},
+        theme,
+    },
+};
+
+impl Coordinator {
+    pub(super) fn apply_menu_effect(
+        &mut self,
+        cx: &mut AsyncApp,
+        effect: MenuEffect,
+        mut menu_anchor: Option<PhysicalRect>,
+        refresh_targets: &mut bool,
+    ) {
+        let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());
+        if matches!(effect, MenuEffect::Tree)
+            && (self.model.read_with(cx, |model, _| model.session.game()) == Game::Poe2
+                || self.detection_ticket != hook.map(HookHandle::mode_ticket))
+        {
+            return;
+        }
+        if effect.closes_tree() {
+            self.overlays.tree.close(cx, hook);
+        }
+        if matches!(
+            effect,
+            MenuEffect::Open(_) | MenuEffect::GuideSelect | MenuEffect::PasteNow { .. }
+        ) && let Some(popup) = self.overlays.gem_cut.take()
+        {
+            popup.close(cx, hook);
+        }
+        if matches!(
+            effect,
+            MenuEffect::Open(_)
+                | MenuEffect::Tree
+                | MenuEffect::GuideSelect
+                | MenuEffect::ItemMenu(_)
+                | MenuEffect::MapInfo { .. }
+                | MenuEffect::GemCut { .. }
+                | MenuEffect::Purchase
+                | MenuEffect::PasteNow { .. }
+        ) && let Some(popup) = self.overlays.item_menu.take()
+        {
+            popup.close(cx, hook);
+        }
+        match effect {
+            MenuEffect::Open(request) => {
+                let current = self.attached.as_ref().expect("연결");
+                let context = if matches!(request, omni::MenuRequest::CalibrationTargets(_)) {
+                    *refresh_targets = false;
+                    attached_context(current).ok()
+                } else {
+                    None
+                };
+                let rows = rows_for(&request, &self.search, &|id| {
+                    self.templates.needs_calibration(id, context.as_ref())
+                });
+                if context.is_some() {
+                    self.menu_state.last_context = context;
+                }
+                let font_size = cx.update(|cx| cx.global::<theme::Theme>().font_size);
+                let width = menu_width(font_size, current.rect.width);
+                let height = window_height(&rows, font_size);
+                self.windows.menu_rect = menu_rect(current.rect, menu_anchor.take(), width, height);
+                if self.shown.search {
+                    cx.update(|cx| request_place(cx, self.menu_hwnd, self.windows.menu_rect));
+                }
+                self.menu.update(cx, |view, cx| view.set_rows(rows, cx));
+            }
+            MenuEffect::Purchase => {
+                let request = self
+                    .model
+                    .read_with(cx, |model, _| self.paste_state.purchase(&model.session));
+                match request {
+                    Ok(request) => self.worker.submit_purchase(request),
+                    Err(notice) => self.windows.notices.push(notice),
+                }
+            }
+            MenuEffect::PasteNow {
+                list_id,
+                entry_index,
+            } => {
+                submit_search(
+                    self.paste_state.pick(&self.search, &list_id, entry_index),
+                    &self.worker,
+                    &mut self.windows.notices,
+                );
+            }
+            MenuEffect::GemLinks { target, cursor } => {
+                let view = self.model.read_with(cx, |model, _| {
+                    let session = &model.session;
+                    let pack = session.pack();
+                    let groups = omni::gem_link_groups(
+                        session.active_pob(),
+                        &session.active_state().skill_set_selection,
+                        &target,
+                        pack,
+                    )?;
+                    Ok::<_, UiNotice>(GemLinksView::new(pack, &target, groups))
+                });
+                match view {
+                    Ok(view) => {
+                        let current = self.attached.as_ref().expect("연결");
+                        match GemLinksWindow::open(cx, view, current.rect, current.scale, cursor) {
+                            Ok(popup) => self.overlays.gem_links = Some(popup),
+                            Err(error) => log::warn!("젬 링크 창 열기 실패: {error}"),
+                        }
+                    }
+                    Err(notice) => self.windows.notices.push(notice),
+                }
+            }
+            MenuEffect::GemCut { kind, cursor } => {
+                let Some(current) = self.attached.as_ref().filter(|a| a.in_foreground()) else {
+                    return;
+                };
+                let Some(hook) = hook else { return };
+                let notice = |text| UiNotice::new("gem-cut", text, NoticeLevel::Info);
+                if !cursor.is_some_and(|point| send::right_click_at(current.game.pid, point)) {
+                    self.windows
+                        .notices
+                        .push(notice("미가공 젬에 커서를 두고 다시 눌러 주세요"));
+                    return;
+                }
+                let tx = self.menu_tx.clone();
+                let view = self.model.read_with(cx, |model, _| {
+                    let session = &model.session;
+                    let pob = session
+                        .active_pob()
+                        .ok_or_else(|| notice("PoB가 없습니다"))?;
+                    GemCutView::new(
+                        pob,
+                        &session.active_state().skill_set_selection,
+                        kind,
+                        session.pack(),
+                        move |window, pattern| {
+                            let _ = tx.try_send(MenuInput::GemCutSearch { window, pattern });
+                        },
+                    )
+                    .map_err(|error| {
+                        UiNotice::new("gem-cut-regex", error.to_string(), NoticeLevel::Error)
+                    })
+                });
+                match view {
+                    Ok(view) => match GemCutWindow::open(
+                        cx,
+                        view,
+                        current.rect,
+                        current.scale,
+                        hook,
+                        self.foreground_epoch.current(),
+                    ) {
+                        Ok(popup) => self.overlays.gem_cut = Some(popup),
+                        Err(error) => log::warn!("젬 세공 패널 열기 실패: {error}"),
+                    },
+                    Err(notice) => self.windows.notices.push(notice),
+                }
+            }
+            MenuEffect::ItemMenu(menu) => {
+                let current = self.attached.as_ref().expect("연결");
+                match OpenItemMenu::open_links(
+                    cx,
+                    menu,
+                    current,
+                    self.foreground_epoch.current(),
+                    self.menu_tx.clone(),
+                ) {
+                    Ok(popup) => self.overlays.item_menu = Some(popup),
+                    Err(error) => log::warn!("아이템 링크 메뉴 열기 실패: {error}"),
+                }
+            }
+            MenuEffect::MapInfo { report, links } => {
+                self.overlays.close_map_info(cx);
+                if let Some(popup) = self.overlays.gem_links.take() {
+                    popup.close(cx);
+                }
+                let Some(current) = self.attached.as_ref().filter(|a| a.in_foreground()) else {
+                    return;
+                };
+                let tx = self.menu_tx.clone();
+                let view = MapInfoView::new(report, !links.entries.is_empty());
+                match MapInfoWindow::open(
+                    cx,
+                    view,
+                    current.rect,
+                    current.scale,
+                    cursor_physical(),
+                    move |event| {
+                        let _ = tx.try_send(MenuInput::MapInfo(event));
+                    },
+                ) {
+                    Ok(popup) => self.overlays.map_info = Some((popup, links)),
+                    Err(error) => log::warn!("맵 모드 위험도 창 열기 실패: {error}"),
+                }
+            }
+            MenuEffect::GuideSelect => self
+                .slots
+                .borrow_mut()
+                .open(&mut self.menu_state, &mut self.paste_state),
+            MenuEffect::Tree => {
+                self.menu_state.open = None;
+                self.paste_state.clear();
+                self.paste_state.popup = None;
+                reset_wheel(hook);
+                if std::mem::replace(&mut self.shown.search, false) {
+                    window::hide(self.menu_hwnd);
+                }
+                if let Some(popup) = self.overlays.gem_links.take() {
+                    popup.close(cx);
+                }
+                if let Some(hook) = hook {
+                    hook.set_acquire_rect(None);
+                }
+                if let Some(popup) = self.overlays.acquire.take() {
+                    popup.close(cx);
+                }
+                let font_size = self
+                    .settings_wiring
+                    .settings
+                    .read_with(cx, |s, _| s.ui().font_size);
+                if let Some(target) = self.attached.as_ref().and_then(|a| {
+                    a.tree_target(
+                        &self.app_state.saved.value,
+                        font_size,
+                        self.foreground_epoch.current(),
+                    )
+                }) && let Some(ticket) = self.detection_ticket.take()
+                    && let Err(notice) = self.overlays.tree.open(cx, &self.model, &target, ticket)
+                {
+                    self.windows.notices.push(notice);
+                }
+            }
+            MenuEffect::Notice(notice) => self.windows.notices.push(notice),
+            MenuEffect::Close | MenuEffect::None => {}
+        }
+        for notice in self.menu_state.take_notices() {
+            self.windows.notices.push(notice);
+        }
+        let outcome = self.menu_state.take_detect_outcome();
+        let context = self.menu_state.last_context.take();
+        if context.is_some() || outcome.is_some() {
+            let at_ms_of_day = outcome
+                .as_ref()
+                .map_or(0, |_| exile_platform::keys::local_ms_of_day());
+            self.model.update(cx, |model, cx| {
+                if model.debug.record_detect(context, outcome, at_ms_of_day) {
+                    cx.notify();
+                }
+            });
+        }
+    }
+}

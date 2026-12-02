@@ -1,0 +1,360 @@
+use std::{cell::Cell, rc::Rc};
+
+use exile_core::{
+    geometry::{PhysicalPoint, PhysicalRect, physical_height_ceil},
+    map_info::{MapReport, MatchedMod, ModDanger},
+};
+use exile_platform::window::{self, WindowMode};
+use gpui::{
+    AsyncApp, Context, Div, EventEmitter, FontWeight, Render, Rgba, SharedString, Subscription,
+    Window, div, prelude::*, rgb,
+};
+
+use super::theme::{self, ButtonKind, Theme};
+use crate::overlay::{
+    OverlayWindow, adopt_overlay, gem_links_rect, open_hidden_overlay, place_overlay_and_measure,
+};
+
+const CRITICAL: Rgba = Rgba {
+    r: 1.,
+    g: 0.44,
+    b: 0.41,
+    a: 1.,
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MapInfoEvent {
+    Close,
+    OpenItemLinks,
+}
+
+pub struct MapInfoView {
+    report: MapReport,
+    has_item_links: bool,
+    limits: Option<(u32, u32)>,
+    measured: Rc<Cell<u32>>,
+}
+
+impl MapInfoView {
+    pub fn new(report: MapReport, has_item_links: bool) -> Self {
+        Self {
+            report,
+            has_item_links,
+            limits: None,
+            measured: Rc::default(),
+        }
+    }
+}
+
+impl EventEmitter<MapInfoEvent> for MapInfoView {}
+
+fn badge(label: impl Into<SharedString>, color: Rgba, theme: &Theme, scale: f32) -> Div {
+    let label = label.into();
+    div()
+        .debug_selector({
+            let label = label.clone();
+            move || label.to_string()
+        })
+        .max_w_full()
+        .px(theme.px(5., scale))
+        .rounded(theme.px(3., scale))
+        .border(theme::px(theme::BORDER_WIDTH, scale))
+        .border_color(theme::BUTTON_BORDER)
+        .text_color(color)
+        .child(label)
+}
+
+fn mod_row(modifier: &MatchedMod, theme: &Theme, scale: f32) -> Div {
+    let danger = modifier.danger;
+    let color = match danger {
+        ModDanger::Critical => CRITICAL,
+        ModDanger::Warn => theme::WARNING,
+        ModDanger::Info => theme::ACCENT_TEXT,
+        ModDanger::Safe => theme::MUTED_TEXT,
+    };
+    let id = modifier.id;
+    div()
+        .debug_selector(move || format!("map-info-mod-{danger:?}-{id}"))
+        .flex()
+        .items_start()
+        .gap(theme.px(6., scale))
+        .border_t(theme::px(theme::BORDER_WIDTH, scale))
+        .border_color(rgb(0x3A3A3A))
+        .py(theme.px(4., scale))
+        .child(badge(modifier.category.label(), color, theme, scale).flex_shrink_0())
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(
+                    div()
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(color)
+                        .child(modifier.label),
+                )
+                .child(
+                    div()
+                        .text_color(theme::MUTED_TEXT)
+                        .child(modifier.raw_line.clone()),
+                ),
+        )
+}
+
+impl Render for MapInfoView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let scale = window.scale_factor();
+        let theme = cx.global::<Theme>();
+        let report = &self.report;
+        let critical = report.critical_count();
+        let warn = report.warn_count();
+        let properties = div()
+            .flex()
+            .flex_wrap()
+            .gap(theme.px(4., scale))
+            .when_some(report.tier, |row, tier| {
+                row.child(badge(format!("T{tier}"), theme::ACCENT_TEXT, theme, scale))
+            })
+            .children(
+                [
+                    ("수량", report.quantity),
+                    ("희귀도", report.rarity),
+                    ("무리 규모", report.pack_size),
+                ]
+                .into_iter()
+                .filter_map(|(label, value)| {
+                    value.map(|value| {
+                        badge(format!("{label} {value:+}%"), theme::TEXT, theme, scale)
+                    })
+                }),
+            )
+            .when(report.unidentified, |row| {
+                row.child(badge("미확인", theme::WARNING, theme, scale))
+            })
+            .when(report.corrupted, |row| {
+                row.child(badge("타락", CRITICAL, theme, scale))
+            });
+
+        let risk = div()
+            .debug_selector(|| "map-info-risk".into())
+            .flex()
+            .flex_shrink_0()
+            .flex_wrap()
+            .gap(theme.px(4., scale));
+        let risk = if critical == 0 && warn == 0 {
+            risk.child(badge("위험 모드 없음", theme::TEXT, theme, scale))
+        } else {
+            risk.child(badge(
+                format!("치명적 {critical}"),
+                if critical > 0 {
+                    CRITICAL
+                } else {
+                    theme::MUTED_TEXT
+                },
+                theme,
+                scale,
+            ))
+            .child(badge(
+                format!("주의 {warn}"),
+                if warn > 0 {
+                    theme::WARNING
+                } else {
+                    theme::MUTED_TEXT
+                },
+                theme,
+                scale,
+            ))
+        };
+
+        let panel = theme::panel(theme, scale)
+            .debug_selector(|| "map-info-panel".into())
+            .flex_shrink_0()
+            .w_full()
+            .max_h_full()
+            .when_some(self.limits, |panel, (width, max_height)| {
+                panel
+                    .w(theme::px(width as f32, scale))
+                    .max_h(theme::px(max_height as f32, scale))
+            })
+            .child(
+                div()
+                    .flex()
+                    .flex_shrink_0()
+                    .items_start()
+                    .gap(theme.px(6., scale))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .debug_selector(|| "map-info-title".into())
+                                    .font_weight(FontWeight::BOLD)
+                                    .child(report.title.clone()),
+                            )
+                            .child(properties),
+                    )
+                    .child(
+                        theme::settings_button("✕", ButtonKind::Normal, theme, scale)
+                            .id("map-info-close")
+                            .debug_selector(|| "map-info-close".into())
+                            .on_click(cx.listener(|_, _, _, cx| cx.emit(MapInfoEvent::Close))),
+                    ),
+            )
+            .child(risk)
+            .when(!report.mods.is_empty(), |panel| {
+                panel.child(
+                    div()
+                        .id("map-info-mods")
+                        .debug_selector(|| "map-info-mods".into())
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .children(
+                            report
+                                .mods
+                                .iter()
+                                .map(|modifier| mod_row(modifier, theme, scale)),
+                        ),
+                )
+            })
+            .when(report.unknown_mod_count > 0, |panel| {
+                panel.child(
+                    div()
+                        .debug_selector(|| "map-info-unknown".into())
+                        .flex_shrink_0()
+                        .text_color(theme::MUTED_TEXT)
+                        .child(format!("미인식 모드 {}개", report.unknown_mod_count)),
+                )
+            })
+            .when(self.has_item_links, |panel| {
+                panel.child(
+                    theme::settings_button("아이템 링크 열기", ButtonKind::Primary, theme, scale)
+                        .id("map-info-item-links")
+                        .debug_selector(|| "map-info-item-links".into())
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(MapInfoEvent::OpenItemLinks))),
+                )
+            });
+        let measured = Rc::clone(&self.measured);
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .on_children_prepainted(move |bounds, _, _| {
+                measured.set(physical_height_ceil(bounds[0].size.height.into(), scale));
+            })
+            .child(panel)
+    }
+}
+
+pub(crate) struct MapInfoWindow {
+    window: OverlayWindow<MapInfoView>,
+    _subscription: Subscription,
+    measured: Rc<Cell<u32>>,
+    font_size: u8,
+    cursor: Option<PhysicalPoint>,
+    limits: (u32, u32),
+    placed: Option<PhysicalRect>,
+}
+
+fn max_height(font_size: u8) -> u32 {
+    (480 * u32::from(font_size)).div_ceil(14)
+}
+
+impl MapInfoWindow {
+    pub fn open(
+        cx: &mut AsyncApp,
+        mut view: MapInfoView,
+        client: PhysicalRect,
+        scale: f32,
+        cursor: Option<PhysicalPoint>,
+        mut on_event: impl FnMut(MapInfoEvent) + 'static,
+    ) -> anyhow::Result<Self> {
+        let measured = Rc::clone(&view.measured);
+        let mut subscription = None;
+        let (opened, font_size, limits) = cx.update(|cx| {
+            let font_size = cx.global::<Theme>().font_size;
+            let initial = gem_links_rect(client, font_size, max_height(font_size), cursor);
+            let limits = (initial.width, initial.height);
+            view.limits = Some(limits);
+            open_hidden_overlay(cx, initial, scale, |_, cx| {
+                subscription = Some(cx.subscribe(&cx.entity(), move |_, _, &event, _| {
+                    on_event(event);
+                }));
+                view
+            })
+            .map(|opened| (opened, font_size, limits))
+        })?;
+        if let Err(error) = adopt_overlay(opened.hwnd(), WindowMode::Interactive) {
+            opened.close(cx);
+            return Err(error);
+        }
+        if measured.get() == 0 {
+            opened.close(cx);
+            anyhow::bail!("지도 정보 창의 내용 높이를 측정하지 못했습니다");
+        }
+        Ok(Self {
+            window: opened,
+            _subscription: subscription.expect("지도 정보 창 이벤트 구독"),
+            measured,
+            font_size,
+            cursor,
+            limits,
+            placed: None,
+        })
+    }
+
+    pub fn place(
+        &mut self,
+        cx: &mut AsyncApp,
+        client: PhysicalRect,
+        foreground: impl Fn() -> bool,
+    ) -> bool {
+        let rect = gem_links_rect(
+            client,
+            self.font_size,
+            max_height(self.font_size),
+            self.cursor,
+        );
+        let limits = (rect.width, rect.height);
+        if self.limits != limits {
+            self.limits = limits;
+            let _ = self.window.handle().update(cx, |view, _, cx| {
+                view.limits = Some(limits);
+                cx.notify();
+            });
+        }
+        let rect = gem_links_rect(
+            client,
+            self.font_size,
+            self.measured.get().min(limits.1),
+            self.cursor,
+        );
+        let hwnd = self.window.hwnd();
+        if rect.width == 0
+            || rect.height == 0
+            || self.placed == Some(rect)
+            || !foreground()
+            || place_overlay_and_measure(hwnd, rect) != Some(rect)
+        {
+            return false;
+        }
+        if self.placed.is_some() {
+            self.placed = Some(rect);
+            return false;
+        }
+        if !foreground() {
+            return false;
+        }
+        window::show(hwnd);
+        self.placed = Some(rect);
+        true
+    }
+
+    pub fn close(self, cx: &mut AsyncApp) {
+        if self.placed.is_some() {
+            window::hide(self.window.hwnd());
+        }
+        self.window.close(cx);
+    }
+}

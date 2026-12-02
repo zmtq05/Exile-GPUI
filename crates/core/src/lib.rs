@@ -1,5 +1,6 @@
 pub mod acquire;
 pub mod chat_macros;
+pub mod cheatsheets;
 pub mod datapack;
 pub mod detect;
 pub mod game;
@@ -16,6 +17,7 @@ pub mod item_text;
 pub mod lab;
 pub mod layouts;
 pub mod log;
+pub mod map_info;
 pub mod patch;
 pub mod paths;
 pub mod pob;

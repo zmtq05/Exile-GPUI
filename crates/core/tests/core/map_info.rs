@@ -1,0 +1,251 @@
+use std::collections::HashSet;
+
+use exile_core::item_text::{ItemText, Rarity};
+use exile_core::map_info::{MapInfoSettings, ModCategory, ModDanger, all_rules, parse_map};
+
+fn map() -> ItemText {
+    ItemText {
+        class: "Map".into(),
+        rarity: Some(Rarity::Rare),
+        name: "견본 지도".into(),
+        gem: None,
+        base: None,
+        unidentified: Some(false),
+        item_level: Some(83),
+        sockets: 0,
+        map_reward: None,
+        unique_modifier: false,
+    }
+}
+
+#[test]
+fn disabled_and_non_map_items_do_not_produce_reports() {
+    let settings = MapInfoSettings {
+        enabled: false,
+        ..MapInfoSettings::default()
+    };
+    assert!(parse_map(&map(), "지도 등급: 16", &settings).is_none());
+    let item = ItemText {
+        class: "MapFragment".into(),
+        ..map()
+    };
+    assert!(parse_map(&item, "지도 등급: 16", &MapInfoSettings::default()).is_none());
+}
+
+#[test]
+fn parses_korean_map_properties_and_ignores_header_reminders_and_usage() {
+    let clip = "아이템 종류: 지도
+아이템 희귀도: 희귀
+몬스터가 물리 피해의 18%를 반사
+견본 지도
+--------
+지도 등급: 16
+퀄리티: +20% (증가)
+아이템 수량: +72% (augmented)
+아이템 희귀도: -5%
+몬스터 무리 규모: +24%
+--------
+아이템 레벨: 83
+--------
+{ 접미어 속성 }
+플레이어의 생명력 및 에너지 보호막 회복 속도 60% 감폭
+플레이어의 재사용 대기시간 회복 속도 25% 감소
+몬스터의 주문 피해 억제 확률 +60%
+(원소 상태 이상 - 설명)
+새로운 모드: 알 수 없는 효과
+--------
+타락
+--------
+지도를 지도 장치에 넣어 지역으로 이동하십시오.
+지도를 한 번만 사용할 수 있습니다.";
+    for clip in [clip.to_owned(), clip.replace('\n', "\r\n")] {
+        let report = parse_map(&map(), &clip, &MapInfoSettings::default()).unwrap();
+        assert_eq!(report.title, "견본 지도");
+        assert_eq!(report.tier, Some(16));
+        assert_eq!(report.quantity, Some(72));
+        assert_eq!(report.rarity, Some(-5));
+        assert_eq!(report.pack_size, Some(24));
+        assert!(!report.unidentified);
+        assert!(report.corrupted);
+        assert_eq!(report.unknown_mod_count, 1);
+        assert_eq!(
+            report
+                .mods
+                .iter()
+                .map(|modifier| modifier.id)
+                .collect::<Vec<_>>(),
+            ["less_recovery", "less_cdr", "monster_suppress"]
+        );
+        assert_eq!(report.mods[0].category.label(), "플레이어");
+        assert_eq!(
+            report.mods[0].raw_line,
+            "플레이어의 생명력 및 에너지 보호막 회복 속도 60% 감폭"
+        );
+        assert_eq!(report.max_danger(), ModDanger::Critical);
+        assert_eq!(report.critical_count(), 1);
+        assert_eq!(report.warn_count(), 1);
+    }
+}
+
+#[test]
+fn applies_overrides_in_priority_order_and_deduplicates_in_rule_order() {
+    let settings = MapInfoSettings {
+        critical: vec!["crit".into(), "reflect_phys".into()],
+        warn: vec!["crit".into(), "no_regen".into(), "reflect_phys".into()],
+        ignored: vec!["reflect_phys".into()],
+        ..MapInfoSettings::default()
+    };
+    let clip = "Item Class: Maps
+Rarity: Rare
+Specimen Map
+--------
+Map Tier: 12
+Item Quantity: +31% (augmented)
+Item Rarity: +20%
+Monster Pack Size: +11%
+--------
+Item Level: 83
+--------
+MONSTERS REFLECT  +28 % OF   PHYSICAL DAMAGE
+Players cannot Regenerate Life, Mana or Energy Shield
+Monsters have +41% to Critical Strike Multiplier
+Monsters have 300% increased Critical Strike Chance
+Monsters reflect 8% of Elemental Damage
+Area contains two Unique Bosses
+--------
+Travel to this Map by using it in a personal Map Device.
+Maps can only be used once.";
+    let report = parse_map(&map(), clip, &settings).unwrap();
+    assert_eq!(
+        (
+            report.tier,
+            report.quantity,
+            report.rarity,
+            report.pack_size
+        ),
+        (Some(12), Some(31), Some(20), Some(11))
+    );
+    assert_eq!(report.unknown_mod_count, 0);
+    assert_eq!(
+        report
+            .mods
+            .iter()
+            .map(|modifier| (modifier.id, modifier.danger))
+            .collect::<Vec<_>>(),
+        [
+            ("reflect_ele", ModDanger::Critical),
+            ("crit", ModDanger::Critical),
+            ("no_regen", ModDanger::Warn),
+            ("boss_twinned", ModDanger::Info),
+            ("reflect_phys", ModDanger::Safe),
+        ]
+    );
+    assert_eq!(
+        report.mods[1].raw_line,
+        "Monsters have +41% to Critical Strike Multiplier"
+    );
+    assert_eq!(report.critical_count(), 2);
+    assert_eq!(report.warn_count(), 1);
+}
+
+#[test]
+fn matches_localized_aura_and_flat_reflection_wording() {
+    let settings = MapInfoSettings::default();
+    for clip in [
+        "플레이어가 비-저주 오라 스킬로 받는 효과 (60—80)% 감소\n희귀 몬스터가 물리 가시를 보유하고 800 의 물리 피해 반사",
+        "Players have 60% reduced Effect of Non-Curse Auras from Skills\nRare Monsters have Physical Thorns reflecting 800 Physical Damage",
+    ] {
+        let report = parse_map(&map(), clip, &settings).unwrap();
+        assert_eq!(report.unknown_mod_count, 0);
+        assert_eq!(
+            report
+                .mods
+                .iter()
+                .map(|modifier| modifier.id)
+                .collect::<Vec<_>>(),
+            ["reflect_phys", "less_aura"]
+        );
+    }
+}
+
+#[test]
+fn unidentified_maps_and_invalid_properties_are_reported_without_guessing() {
+    let settings = MapInfoSettings::default();
+    for clip in [
+        "Map Tier: -1\nItem Quantity: +\nUnidentified\nCorrupted",
+        "지도 등급: 등급 없음\n아이템 수량: 오버플로\n미확인\n타락",
+    ] {
+        let report = parse_map(&map(), clip, &settings).unwrap();
+        assert_eq!((report.tier, report.quantity), (None, None));
+        assert!(report.unidentified);
+        assert!(report.corrupted);
+        assert!(report.mods.is_empty());
+        assert_eq!(report.max_danger(), ModDanger::Safe);
+        assert_eq!(report.unknown_mod_count, 0);
+    }
+    let item = ItemText {
+        unidentified: Some(true),
+        ..map()
+    };
+    assert!(parse_map(&item, "", &settings).unwrap().unidentified);
+}
+
+#[test]
+fn unique_map_flavor_block_does_not_count_as_mods() {
+    let item = ItemText {
+        rarity: Some(Rarity::Unique),
+        ..map()
+    };
+    let clip = "Map Tier: 16
+--------
+Area has patches of Chilled Ground
+Unknown area modifier
+--------
+The danger lies deep in the ice.
+Monsters reflect 40% of Elemental Damage
+--------
+Corrupted
+--------
+Travel to a Map by using this in a personal Map Device.";
+    let report = parse_map(&item, clip, &MapInfoSettings::default()).unwrap();
+    assert_eq!(report.mods.len(), 1);
+    assert_eq!(report.mods[0].id, "ground_effects");
+    assert_eq!(report.unknown_mod_count, 1);
+    assert!(report.corrupted);
+}
+
+#[test]
+fn every_rule_is_unique_and_matches_in_both_languages() {
+    let rules = all_rules();
+    assert!(rules.len() >= 25);
+    let mut ids = HashSet::new();
+    let settings = MapInfoSettings::default();
+    for rule in rules {
+        assert!(ids.insert(rule.id), "{}", rule.id);
+        for english in [true, false] {
+            let patterns = rule
+                .patterns
+                .iter()
+                .filter(|pattern| pattern.is_ascii() == english);
+            let mut count = 0;
+            for pattern in patterns {
+                let line = pattern.replace('#', "137");
+                let report = parse_map(&map(), &line, &settings).unwrap();
+                assert!(
+                    report
+                        .mods
+                        .iter()
+                        .any(|modifier| modifier.id == rule.id
+                            && modifier.danger == rule.default_danger),
+                    "{}: {line}",
+                    rule.id
+                );
+                count += 1;
+            }
+            assert!(count > 0, "{}: english={english}", rule.id);
+        }
+    }
+    assert_eq!(ModCategory::Monsters.label(), "몬스터");
+    assert_eq!(ModCategory::Bosses.label(), "보스");
+    assert_eq!(ModCategory::Area.label(), "지역");
+}

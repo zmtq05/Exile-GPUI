@@ -14,6 +14,7 @@ use toml_edit::{Array, Document, Item, RawString, Table, Value};
 use crate::chat_macros::{ChatMacros, check_destinations, normalize_commands};
 use crate::game::Game;
 use crate::input::bindings::{BindingError, ResolvedKey, build_tables};
+use crate::map_info::MapInfoSettings;
 use crate::state::store::{StoreError, save_atomic_bytes};
 use crate::{Diagnostic, DiagnosticKind, line_col};
 
@@ -222,6 +223,8 @@ pub struct Hotkeys {
     #[serde(deserialize_with = "optional_hotkey")]
     pub toggle_debug: Option<Hotkey>,
     #[serde(deserialize_with = "optional_hotkey")]
+    pub toggle_cheatsheet: Option<Hotkey>,
+    #[serde(deserialize_with = "optional_hotkey")]
     pub fast_travel: Option<Hotkey>,
     #[serde(deserialize_with = "optional_hotkey")]
     pub custom_macros: Option<Hotkey>,
@@ -244,6 +247,7 @@ impl Default for Hotkeys {
             toggle_guide_select: None,
             toggle_settings: None,
             toggle_debug: None,
+            toggle_cheatsheet: None,
             fast_travel: None,
             custom_macros: None,
         }
@@ -430,6 +434,7 @@ pub struct Settings {
     pub paths: Paths,
     pub hotkeys: Hotkeys,
     pub chat_macros: ChatMacros,
+    pub map_info: MapInfoSettings,
     pub timing: Timing,
     pub progress: Progress,
     pub capture: Capture,
@@ -455,12 +460,19 @@ toggle_guide = ""
 toggle_guide_select = ""
 toggle_settings = ""
 toggle_debug = ""
+toggle_cheatsheet = ""
 fast_travel = ""
 custom_macros = ""
 
 [chat_macros]
 fast_travel = ["kingsmarch", "monastery", "menagerie", "heist", "sanctum", "delve", "guild"]
 custom = ["/exit", "/dnd"]
+
+[map_info]
+enabled = true
+critical = []
+warn = []
+ignored = []
 
 [timing]
 long_press_ms = 1000
@@ -573,7 +585,7 @@ macro_rules! setting_keys {
         }
 
         impl SettingKey {
-            pub const ALL: [Self; 29] = [$($( Self::$key, )+)+];
+            pub const ALL: [Self; 31] = [$($( Self::$key, )+)+];
 
             pub const fn section(self) -> &'static str {
                 match self {
@@ -615,6 +627,7 @@ setting_keys! {
         ToggleGuideSelect => toggle_guide_select: OptionalHotkey,
         ToggleSettings => toggle_settings: OptionalHotkey,
         ToggleDebug => toggle_debug: OptionalHotkey,
+        ToggleCheatSheet => toggle_cheatsheet: OptionalHotkey,
         FastTravel => fast_travel: OptionalHotkey,
         CustomMacros => custom_macros: OptionalHotkey,
     },
@@ -622,6 +635,7 @@ setting_keys! {
         FastTravelDestinations => fast_travel: Names,
         CustomMacroCommands => custom: Names,
     },
+    map_info { MapInfoEnabled => enabled: Flag },
     timing {
         LongPressMs => long_press_ms: Number,
         OmniLongPressMs => omni_long_press_ms: Number,
@@ -715,6 +729,8 @@ pub fn binding_label(name: &'static str) -> &'static str {
         "toggle_guide_select" => "가이드 선택",
         "toggle_settings" => "설정 창",
         "toggle_debug" => "디버그 패널",
+        "toggle_cheatsheet" => "치트시트",
+        "enabled" => "맵 모드 위험도",
         "fast_travel" => "빠른 이동 매크로",
         "custom_macros" => "사용자 매크로",
         "tree_q" => "트리 도식의 Q",

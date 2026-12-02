@@ -1,0 +1,488 @@
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+use exile_core::{
+    game::Game,
+    geometry::{PhysicalPoint, PhysicalRect},
+    input::{Action, ActionKey, ActionPhase, Mode},
+    state::{
+        DEFAULT_TREE_SCALE, TREE_OPACITY_MAX, TREE_OPACITY_MIN, TREE_SCALE_MAX, TREE_SCALE_MIN,
+        validate_tree_selection,
+    },
+    tree::{
+        data::TreeData,
+        stage::{StagePair, pair, step},
+        version::{TreeRef, resolve},
+    },
+};
+use exile_platform::hook::{HookHandle, MouseButton};
+use gpui::{AsyncApp, Entity};
+
+use super::SessionModel;
+use crate::{
+    overlay::{
+        tree_anchor_screen, tree_physical_scale, tree_rect_for_anchor, tree_rect_for_size,
+        tree_window_size,
+    },
+    session::{NoticeLevel, Session, UiNotice},
+    tree_cache::{TreeCache, TreeLoaded},
+};
+
+mod diagram;
+mod view;
+mod window;
+
+use view::TreeView;
+use window::{Drag, TreeWindow};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TreeScreen {
+    Main,
+    Ascendancy(u8),
+}
+
+const OPACITY_STEP: u8 = 5;
+const SCALE_STEP: u8 = 2;
+
+pub(crate) fn step_tree_opacity(current: u8, up: bool) -> u8 {
+    if up {
+        current.saturating_add(OPACITY_STEP).min(TREE_OPACITY_MAX)
+    } else {
+        current.saturating_sub(OPACITY_STEP).max(TREE_OPACITY_MIN)
+    }
+}
+
+pub(crate) fn step_tree_scale(current: u8, up: bool) -> u8 {
+    if up {
+        current.saturating_add(SCALE_STEP).min(TREE_SCALE_MAX)
+    } else {
+        current.saturating_sub(SCALE_STEP).max(TREE_SCALE_MIN)
+    }
+}
+
+fn selected_tree(session: &Session, stage: Option<u32>) -> Result<(StagePair, TreeRef), UiNotice> {
+    if session.game() == Game::Poe2 {
+        return Err(tree_notice("PoE2에서는 게임 안 빌드 플래너를 사용하세요"));
+    }
+    let pob = session
+        .active_pob()
+        .ok_or_else(|| tree_notice("PoB가 없습니다"))?;
+    let state = session.active_state();
+    validate_tree_selection(&state.tree_selection, pob)
+        .map_err(|_| tree_notice("트리 선택이 PoB와 맞지 않습니다"))?;
+    let pair = pair(stage.unwrap_or(state.tree_stage), &state.tree_selection)
+        .ok_or_else(|| tree_notice("선택한 트리가 없습니다"))?;
+    let tref = resolve(&pob.specs[pair.cur].tree_version, session.pack()).map_err(tree_notice)?;
+    if pair
+        .prev
+        .is_some_and(|prev| pob.specs[prev].tree_version != pob.specs[pair.cur].tree_version)
+    {
+        return Err(tree_notice("이전 트리 스펙의 버전이 현재와 다릅니다"));
+    }
+    if session.pack().orbits.is_none() {
+        return Err(tree_notice("데이터 팩에 트리 각도 자료가 없습니다"));
+    }
+    Ok((pair, tref))
+}
+
+fn tree_notice(text: impl ToString) -> UiNotice {
+    UiNotice::new("tree", text.to_string(), NoticeLevel::Error)
+}
+
+pub(crate) trait TreeInput {
+    fn ticket(&self) -> u64;
+    fn enter(&self, ticket: u64) -> bool;
+}
+
+impl TreeInput for HookHandle {
+    fn ticket(&self) -> u64 {
+        self.mode_ticket()
+    }
+    fn enter(&self, ticket: u64) -> bool {
+        self.enter_tree(ticket)
+    }
+}
+
+pub(crate) struct TreeTarget<'a> {
+    pub hook: &'a dyn TreeInput,
+    pub pid: u32,
+    pub client: PhysicalRect,
+    pub scale: f32,
+    pub generation: u64,
+    pub saved: Option<PhysicalRect>,
+    pub opacity: u8,
+    pub tree_scale: u8,
+    pub font_size: u8,
+}
+
+pub(crate) enum TreeButtonAction {
+    Moved(PhysicalRect),
+    Reset { rect: PhysicalRect, scale: u8 },
+}
+
+struct PendingTree {
+    stage: Option<u32>,
+    pair: StagePair,
+    tref: TreeRef,
+    generation: u64,
+    ticket: u64,
+}
+
+pub(crate) struct TreeOverlay {
+    cache: TreeCache,
+    pending: Option<PendingTree>,
+    window: Option<TreeWindow>,
+    raised: bool,
+}
+
+impl TreeOverlay {
+    pub(crate) fn new(notify: impl Fn(TreeLoaded) + Send + Sync + 'static) -> Self {
+        Self {
+            cache: TreeCache::new(notify),
+            pending: None,
+            window: None,
+            raised: false,
+        }
+    }
+
+    pub(crate) fn active(&self) -> bool {
+        self.window.is_some() || self.pending.is_some()
+    }
+
+    pub(crate) fn displayed(&self) -> bool {
+        self.window.is_some()
+    }
+
+    pub(crate) fn open(
+        &mut self,
+        cx: &mut AsyncApp,
+        model: &Entity<SessionModel>,
+        target: &TreeTarget<'_>,
+        ticket: u64,
+    ) -> Result<(), UiNotice> {
+        self.request(cx, model, None, target, ticket).map(|_| ())
+    }
+
+    fn request(
+        &mut self,
+        cx: &mut AsyncApp,
+        model: &Entity<SessionModel>,
+        stage: Option<u32>,
+        target: &TreeTarget<'_>,
+        ticket: u64,
+    ) -> Result<Option<PhysicalRect>, UiNotice> {
+        if target.hook.ticket() != ticket {
+            return Ok(None);
+        }
+        let (pair, tref) = model.read_with(cx, |m, _| selected_tree(&m.session, stage))?;
+        let request = PendingTree {
+            stage,
+            pair,
+            tref,
+            generation: target.generation,
+            ticket,
+        };
+        if let Some(data) = self.cache.get_or_load(&request.tref, cx) {
+            self.pending = None;
+            self.apply(cx, model, request, data, target)
+        } else {
+            self.pending = Some(request);
+            Ok(None)
+        }
+    }
+
+    pub(crate) fn loaded(
+        &mut self,
+        cx: &mut AsyncApp,
+        model: &Entity<SessionModel>,
+        loaded: TreeLoaded,
+        target: &TreeTarget<'_>,
+    ) -> Result<Option<PhysicalRect>, UiNotice> {
+        if !self
+            .pending
+            .as_ref()
+            .is_some_and(|p| p.generation == target.generation && p.ticket == target.hook.ticket())
+        {
+            self.cancel_load();
+            return Ok(None);
+        }
+        let Some(data) = self.cache.finish(loaded) else {
+            return Ok(None);
+        };
+        let request = self.pending.take().expect("기다리는 트리 요청");
+        self.apply(cx, model, request, data.map_err(tree_notice)?, target)
+    }
+
+    fn apply(
+        &mut self,
+        cx: &mut AsyncApp,
+        model: &Entity<SessionModel>,
+        request: PendingTree,
+        data: Arc<TreeData>,
+        target: &TreeTarget<'_>,
+    ) -> Result<Option<PhysicalRect>, UiNotice> {
+        let PendingTree {
+            stage,
+            pair,
+            tref,
+            ticket,
+            ..
+        } = request;
+        if let Some(stage) = stage {
+            let Some(window) = &mut self.window else {
+                return Ok(None);
+            };
+            let old_bounds = window.bounds;
+            let old_anchor = window.anchor;
+            let (new_bounds, new_anchor) = window
+                .window
+                .handle()
+                .update(cx, |view, _, cx| {
+                    model.update(cx, |m, cx| {
+                        m.session.set_tree_stage(stage)?;
+                        view.set_stage(&m.session, pair, &tref, data);
+                        cx.notify();
+                        Ok(())
+                    })?;
+                    cx.notify();
+                    Ok((view.stage.main.bounds, view.stage.main.anchor))
+                })
+                .map_err(tree_notice)??;
+            window.bounds = new_bounds;
+            window.anchor = new_anchor;
+            window.header_width = None;
+            let phys_scale = tree_physical_scale(target.client.height, target.tree_scale);
+            let old_rect = window.rect;
+            let next_rect = match (old_bounds, old_anchor, new_bounds, new_anchor) {
+                (Some(ob), Some(oa), Some(nb), Some(na))
+                    if (oa.0 - na.0).abs() < 1e-2 && (oa.1 - na.1).abs() < 1e-2 =>
+                {
+                    let screen = tree_anchor_screen(old_rect, ob, phys_scale, oa);
+                    tree_rect_for_anchor(nb, phys_scale, na, screen)
+                }
+                _ => {
+                    let size = tree_window_size(new_bounds, phys_scale);
+                    tree_rect_for_size(old_rect, None, size)
+                }
+            };
+            Ok(window.place_final(cx, target, next_rect, target.tree_scale))
+        } else {
+            let view = model.read_with(cx, |m, _| {
+                TreeView::new(
+                    &m.session,
+                    pair,
+                    &tref,
+                    data,
+                    target.opacity,
+                    target.tree_scale,
+                    target.client.height,
+                )
+            });
+            self.window = TreeWindow::open(cx, view, target, ticket).map_err(tree_notice)?;
+            self.raised = self.window.is_some();
+            Ok(None)
+        }
+    }
+
+    pub(crate) fn handles(key: ActionKey) -> bool {
+        matches!(
+            key,
+            ActionKey::TreePrev
+                | ActionKey::TreeNext
+                | ActionKey::TreeAscendancy(_)
+                | ActionKey::TreeHide
+                | ActionKey::TreeClose
+        )
+    }
+
+    pub(crate) fn action(
+        &mut self,
+        cx: &mut AsyncApp,
+        model: &Entity<SessionModel>,
+        action: Action,
+        target: &TreeTarget<'_>,
+    ) -> Result<Option<PhysicalRect>, UiNotice> {
+        let Some(window) = &mut self.window else {
+            return Ok(None);
+        };
+        let screen = match action.key {
+            ActionKey::TreeAscendancy(n) => TreeScreen::Ascendancy(n),
+            ActionKey::TreeHide => {
+                match action.phase {
+                    ActionPhase::Press => window.hide_keys = window.hide_keys.saturating_add(1),
+                    ActionPhase::Release => window.hide_keys = window.hide_keys.saturating_sub(1),
+                    _ => {}
+                }
+                return Ok(None);
+            }
+            ActionKey::TreePrev | ActionKey::TreeNext if action.phase == ActionPhase::Press => {
+                let stage = model.read_with(cx, |m, _| {
+                    let state = m.session.active_state();
+                    let base = self
+                        .pending
+                        .as_ref()
+                        .and_then(|p| p.stage)
+                        .unwrap_or(state.tree_stage);
+                    step(
+                        base,
+                        &state.tree_selection,
+                        action.key == ActionKey::TreeNext,
+                    )
+                });
+                if let Some(stage) = stage {
+                    return self.request(cx, model, Some(stage), target, target.hook.ticket());
+                }
+                return Ok(None);
+            }
+            ActionKey::TreeClose => return Ok(None),
+            _ => return Ok(None),
+        };
+        let changed = window
+            .window
+            .handle()
+            .update(cx, |view, _, cx| {
+                let changed = view.hold(screen, action.phase);
+                if changed {
+                    cx.notify();
+                }
+                changed
+            })
+            .map_err(tree_notice)?;
+        if changed {
+            window.header_width = None;
+        }
+        Ok(None)
+    }
+
+    pub(crate) fn button(
+        &mut self,
+        cx: &mut AsyncApp,
+        button: MouseButton,
+        down: bool,
+        point: PhysicalPoint,
+        target: &TreeTarget<'_>,
+    ) -> Option<TreeButtonAction> {
+        let window = self.window.as_mut()?;
+        let default_phys = tree_physical_scale(target.client.height, DEFAULT_TREE_SCALE);
+        let default_size = tree_window_size(window.bounds, default_phys);
+        let result = Drag::button(
+            &mut window.drag,
+            window.rect,
+            button,
+            down,
+            point,
+            target.client,
+            default_size,
+        )?;
+        match result {
+            TreeButtonAction::Moved(rect) => {
+                let phys = tree_physical_scale(target.client.height, target.tree_scale);
+                let (width, height) = tree_window_size(window.bounds, phys);
+                window
+                    .place_final(
+                        cx,
+                        target,
+                        PhysicalRect {
+                            width,
+                            height,
+                            ..rect
+                        },
+                        target.tree_scale,
+                    )
+                    .map(TreeButtonAction::Moved)
+            }
+            TreeButtonAction::Reset { rect, scale } => {
+                let rect = window.place_final(cx, target, rect, scale)?;
+                Some(TreeButtonAction::Reset { rect, scale })
+            }
+        }
+    }
+
+    pub(crate) fn zoom(
+        &mut self,
+        cx: &mut AsyncApp,
+        target: &TreeTarget<'_>,
+        up: bool,
+    ) -> Option<(u8, PhysicalRect)> {
+        let window = self.window.as_mut()?;
+        if window.drag.is_some() {
+            return None;
+        }
+        let next_scale = step_tree_scale(target.tree_scale, up);
+        if next_scale == target.tree_scale {
+            return None;
+        }
+        let old_phys = tree_physical_scale(target.client.height, target.tree_scale);
+        let new_phys = tree_physical_scale(target.client.height, next_scale);
+        let old_rect = window.rect;
+        let new_rect = if let (Some(bounds), Some(anchor)) = (window.bounds, window.anchor) {
+            let screen = tree_anchor_screen(old_rect, bounds, old_phys, anchor);
+            tree_rect_for_anchor(bounds, new_phys, anchor, screen)
+        } else {
+            let new_size = tree_window_size(window.bounds, new_phys);
+            tree_rect_for_size(target.client, target.saved, new_size)
+        };
+        let rect = window.place_final(cx, target, new_rect, next_scale)?;
+        Some((next_scale, rect))
+    }
+
+    pub(crate) fn set_opacity(&self, cx: &mut AsyncApp, current: u8, up: bool) -> Option<u8> {
+        let window = self.window.as_ref()?;
+        let next = step_tree_opacity(current, up);
+        if next == current {
+            return None;
+        }
+        if let Err(error) = window.window.handle().update(cx, |view, _, cx| {
+            view.opacity = next;
+            cx.notify();
+        }) {
+            log::warn!("트리 투명도를 갱신하지 못했습니다: {error}");
+            return None;
+        }
+        Some(next)
+    }
+
+    pub(crate) fn sync(
+        &mut self,
+        cx: &mut AsyncApp,
+        target: &TreeTarget<'_>,
+    ) -> anyhow::Result<bool> {
+        let raised = match &mut self.window {
+            Some(window) => window.sync(cx, target)?,
+            None => false,
+        };
+        Ok(std::mem::take(&mut self.raised) || raised)
+    }
+
+    pub(crate) fn drag_delay(&self) -> Option<Duration> {
+        Some(
+            self.window
+                .as_ref()?
+                .drag
+                .as_ref()?
+                .next
+                .saturating_duration_since(Instant::now()),
+        )
+    }
+
+    fn cancel_load(&mut self) {
+        self.pending = None;
+        self.cache.cancel();
+    }
+
+    pub(crate) fn close(&mut self, cx: &mut AsyncApp, hook: Option<&HookHandle>) {
+        self.cancel_load();
+        if let Some(window) = self.window.take() {
+            if let Some(hook) = hook.filter(|hook| hook.mode() == Mode::Tree) {
+                hook.set_mode(Mode::Default);
+            }
+            window.close(cx);
+        }
+        self.raised = false;
+    }
+}
+
+#[cfg(test)]
+mod tests;

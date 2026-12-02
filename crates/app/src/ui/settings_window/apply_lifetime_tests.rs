@@ -1,0 +1,246 @@
+use std::{
+    cell::Cell,
+    io,
+    path::PathBuf,
+    rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+};
+
+use exile_core::settings::Settings;
+use gpui::{
+    AppContext, Entity, Modifiers, TestAppContext, TestDispatcher, VisualTestContext, WindowHandle,
+    px,
+};
+
+use super::{SettingsFit, SettingsSection, SettingsWindow, UiSettings};
+use crate::ui::{SessionModel, theme::Theme};
+
+const SOURCE: &str = "[timing]\ncopy_wait_ms = 100\n";
+
+fn setup(
+    app: &mut TestAppContext,
+    case: &str,
+    restart: fn(SettingsSection) -> io::Result<()>,
+) -> (PathBuf, Entity<UiSettings>, Entity<SessionModel>) {
+    let path = std::env::temp_dir().join(format!(
+        "exile-apply-lifetime-{}-{case}.toml",
+        std::process::id()
+    ));
+    std::fs::write(&path, SOURCE).unwrap();
+    app.update(|cx| {
+        cx.set_global(Theme {
+            font_family: "Malgun Gothic".into(),
+            font_size: 14,
+        })
+    });
+    let settings = app.new(|_| UiSettings::new(Settings::default(), path.clone(), restart));
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
+    let pack = Arc::new(
+        exile_core::datapack::DataPack::load(
+            &root.join("datapack-mini"),
+            exile_core::game::Game::Poe1,
+        )
+        .unwrap(),
+    );
+    let guide = exile_core::guide::read_guide_files(&exile_core::guide::guide_files_in(
+        &root.join("guide/valid"),
+    ))
+    .unwrap();
+    let bank = crate::slots::SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
+    let session = app.new(|_| SessionModel {
+        session: crate::session::Session::new(pack, guide, bank, &Settings::default()).unwrap(),
+        debug: Default::default(),
+        force_redraw: false,
+    });
+    (path, settings, session)
+}
+
+fn open_window(
+    app: &mut TestAppContext,
+    settings: &Entity<UiSettings>,
+    session: &Entity<SessionModel>,
+) -> WindowHandle<SettingsWindow> {
+    app.add_window(|window, cx| {
+        SettingsWindow::new(
+            settings.clone(),
+            session.clone(),
+            Vec::new(),
+            SettingsSection::Hotkeys,
+            window,
+            cx,
+        )
+    })
+}
+
+#[test]
+fn measured_settings_resize_for_sections_but_not_for_text_edits() {
+    let mut app = TestAppContext::single();
+    let (path, settings, session) = setup(&mut app, "fit", |_| Ok(()));
+    let (updates, _changed) = async_channel::bounded(1);
+    let fit = Rc::new(SettingsFit {
+        limits: Cell::new((420, 250)),
+        measured: Cell::default(),
+        updates,
+    });
+    let handle = app.add_window(|window, cx| {
+        SettingsWindow::new(
+            settings,
+            session,
+            Vec::new(),
+            SettingsSection::Client,
+            window,
+            cx,
+        )
+        .fit_to_work_area(fit.clone())
+    });
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.run_until_parked();
+    let start = fit.measured.get().unwrap();
+    assert!(
+        start.1.1 < 250,
+        "a short section should not fill the work area: {start:?}"
+    );
+    let field = cx.debug_bounds("settings-log_file").unwrap().center();
+    cx.simulate_click(field, Modifiers::default());
+    cx.simulate_input("log.txt");
+    cx.run_until_parked();
+    assert_eq!(fit.measured.get(), Some(start));
+    assert!(cx.debug_bounds("settings-apply-band").unwrap().bottom() <= px(start.1.1 as f32));
+
+    let hotkeys = cx.debug_bounds("settings-section-단축키").unwrap().center();
+    cx.simulate_click(hotkeys, Modifiers::default());
+    cx.run_until_parked();
+    let (section, (width, height)) = fit.measured.get().unwrap();
+    assert_eq!(section, SettingsSection::Hotkeys);
+    assert!(width <= 420);
+    assert_eq!(height, 250);
+    std::fs::remove_file(path).unwrap();
+}
+
+fn submit_and_close(handle: WindowHandle<SettingsWindow>, app: &TestAppContext) {
+    let cx = VisualTestContext::from_window(*handle, app).into_mut();
+    cx.run_until_parked();
+    for id in ["settings-copy_wait_ms-plus", "settings-apply"] {
+        let center = cx.debug_bounds(id).unwrap().center();
+        cx.simulate_click(center, Modifiers::default());
+    }
+    cx.update(|window, _| window.remove_window());
+}
+
+#[test]
+fn closing_during_apply_restarts_once_and_quit_drains_the_writer() {
+    static STARTS: AtomicUsize = AtomicUsize::new(0);
+    for quit in [false, true] {
+        let before = STARTS.load(Ordering::Relaxed);
+        let mut app = TestAppContext::single();
+        let (path, settings, session) =
+            setup(&mut app, if quit { "quit" } else { "close" }, |_| {
+                STARTS.fetch_add(1, Ordering::Relaxed);
+                Err(io::Error::other("spawn failed"))
+            });
+        let lock = settings.read_with(&app, |s, _| s.file_write.clone());
+        let gate = lock.try_lock().unwrap();
+        let handle = open_window(&mut app, &settings, &session);
+        submit_and_close(handle, &app);
+        let drained = Rc::new(Cell::new(false));
+        if quit {
+            settings.read_with(&app, |s, _| s.begin_quit());
+            let model = settings.clone();
+            let drained = drained.clone();
+            app.update(|cx| {
+                cx.spawn(async move |cx| {
+                    UiSettings::drain_saves(&model, cx).await;
+                    drained.set(true);
+                })
+                .detach()
+            });
+        }
+        app.run_until_parked();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), SOURCE);
+        assert!(!drained.get());
+        assert_eq!(STARTS.load(Ordering::Relaxed), before);
+        drop(gate);
+        app.run_until_parked();
+        assert_eq!(STARTS.load(Ordering::Relaxed), before + usize::from(!quit));
+        assert_eq!(drained.get(), quit);
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "[timing]\ncopy_wait_ms = 110\n"
+        );
+        settings.read_with(&app, |settings, _| {
+            assert_eq!(settings.base.timing.copy_wait_ms, 110);
+            assert!(!settings.applying);
+        });
+        if !quit {
+            let reopened = open_window(&mut app, &settings, &session);
+            let cx = VisualTestContext::from_window(*reopened, &app).into_mut();
+            cx.run_until_parked();
+            assert!(cx.debug_bounds("settings-copy_wait_ms-value:110").is_some());
+            assert!(cx.debug_bounds("settings-apply-band").is_some());
+            assert!(cx.debug_bounds("settings-apply-error").is_some());
+            reopened
+                .read_with(cx, |view, _| {
+                    assert!(
+                        view.apply_save_error()
+                            .unwrap()
+                            .contains("직접 재시작 필요")
+                    );
+                })
+                .unwrap();
+        }
+        std::fs::remove_file(path).unwrap();
+    }
+}
+
+#[test]
+fn quit_after_background_save_prevents_restart() {
+    static STARTS: AtomicUsize = AtomicUsize::new(0);
+    let dispatcher = TestDispatcher::new(0);
+    let mut app = TestAppContext::build(dispatcher.clone(), None);
+    let (path, settings, _) = setup(&mut app, "before-restart", |_| {
+        STARTS.fetch_add(1, Ordering::Relaxed);
+        Ok(())
+    });
+    settings.update(&mut app, |settings, cx| {
+        let mut pending = settings.base.clone();
+        pending.timing.copy_wait_ms = 110;
+        settings.submit_apply(&pending, SettingsSection::Hotkeys, cx);
+    });
+
+    while dispatcher.tick(true) {}
+    let saved = std::fs::read_to_string(&path).unwrap();
+    settings.read_with(&app, |settings, _| settings.begin_quit());
+    app.run_until_parked();
+    std::fs::remove_file(path).unwrap();
+
+    assert_eq!(saved, "[timing]\ncopy_wait_ms = 110\n");
+    assert_eq!(STARTS.load(Ordering::Relaxed), 0);
+}
+
+#[test]
+fn reopening_during_apply_shows_the_saving_band() {
+    let mut app = TestAppContext::single();
+    let (path, settings, session) = setup(&mut app, "reopen", |_| {
+        Err(io::Error::other("spawn failed"))
+    });
+    let lock = settings.read_with(&app, |s, _| s.file_write.clone());
+    let gate = lock.try_lock().unwrap();
+    let handle = open_window(&mut app, &settings, &session);
+    submit_and_close(handle, &app);
+
+    let reopened = open_window(&mut app, &settings, &session);
+    let cx = VisualTestContext::from_window(*reopened, &app).into_mut();
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("settings-apply-band").is_some());
+    assert!(cx.debug_bounds("settings-apply-disabled").is_some());
+    assert!(cx.debug_bounds("settings-apply-error").is_none());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), SOURCE);
+
+    drop(gate);
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("settings-apply-error").is_some());
+    std::fs::remove_file(path).unwrap();
+}

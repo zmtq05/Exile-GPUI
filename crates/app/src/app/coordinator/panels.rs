@@ -51,6 +51,8 @@ impl Coordinator {
                     || gem_links_open
                     || self.overlays.gem_cut.is_some()
                     || self.overlays.item_menu.is_some()
+                    || self.overlays.map_info.is_some()
+                    || self.overlays.cheatsheet.is_some()
                     || self.overlays.menu_widget.is_some()
                     || self.overlays.guide_hint.holds_guide(self.shown.guide)
                     || (placement.is_none() && !foreground);
@@ -198,6 +200,23 @@ impl Coordinator {
             }
         }
         self.shown = desired;
+        let mut map_info_shown = false;
+        let mut cheatsheet_shown = false;
+        if let Some(current) = self
+            .attached
+            .as_ref()
+            .filter(|a| foreground && a.in_foreground())
+        {
+            if let Some((popup, _)) = &mut self.overlays.map_info {
+                map_info_shown = popup.place(cx, current.rect, || current.in_foreground());
+            }
+            if let Some(popup) = &mut self.overlays.cheatsheet {
+                cheatsheet_shown = popup.place(cx, current.rect, || current.in_foreground());
+            }
+        } else {
+            self.overlays.close_map_info(cx);
+            self.overlays.close_cheatsheet(cx);
+        }
         let mut gem_links_shown = false;
         if let Some(popup) = &mut self.overlays.gem_links {
             if let Some(current) = self
@@ -326,6 +345,8 @@ impl Coordinator {
             raise_notices
                 || gem_links_shown
                 || gem_cut_shown
+                || map_info_shown
+                || cheatsheet_shown
                 || guide_hint_shown
                 || item_menu_shown
                 || menu_widget_shown

@@ -1,0 +1,151 @@
+use std::{cell::RefCell, rc::Rc};
+
+use exile_app::ui::{
+    map_info::{MapInfoEvent, MapInfoView},
+    theme::{self, Theme},
+};
+use exile_core::map_info::{MapReport, MatchedMod, ModCategory, ModDanger};
+use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, px, size};
+
+fn report() -> MapReport {
+    MapReport {
+        title: "견본 지도".into(),
+        tier: Some(16),
+        quantity: Some(72),
+        rarity: Some(-5),
+        pack_size: Some(24),
+        unidentified: true,
+        corrupted: true,
+        mods: Vec::new(),
+        unknown_mod_count: 0,
+    }
+}
+
+fn open(
+    app: &mut TestAppContext,
+    report: MapReport,
+    has_item_links: bool,
+) -> (Entity<MapInfoView>, &mut VisualTestContext) {
+    app.update(|cx| {
+        cx.set_global(Theme {
+            font_family: theme::FONT_FAMILY.into(),
+            font_size: 14,
+        })
+    });
+    let (view, cx) = app.add_window_view(|_, _| MapInfoView::new(report, has_item_links));
+    cx.simulate_resize(size(px(400.), px(480.)));
+    cx.run_until_parked();
+    (view, cx)
+}
+
+#[test]
+fn renders_map_properties_and_all_danger_levels() {
+    let mut app = TestAppContext::single();
+    let mut report = report();
+    report.unknown_mod_count = 2;
+    report.mods = [
+        (
+            "reflect",
+            "피해 반사",
+            ModCategory::Monsters,
+            ModDanger::Critical,
+        ),
+        ("regen", "재생 불가", ModCategory::Player, ModDanger::Warn),
+        ("twinned", "보스 추가", ModCategory::Bosses, ModDanger::Info),
+        ("ground", "지대 생성", ModCategory::Area, ModDanger::Safe),
+    ]
+    .into_iter()
+    .map(|(id, label, category, danger)| MatchedMod {
+        id,
+        label,
+        category,
+        danger,
+        raw_line: format!("Test map modifier {id}"),
+    })
+    .collect();
+    let (_, cx) = open(&mut app, report, false);
+    for selector in [
+        "map-info-title",
+        "T16",
+        "수량 +72%",
+        "희귀도 -5%",
+        "무리 규모 +24%",
+        "미확인",
+        "타락",
+        "map-info-risk",
+        "치명적 1",
+        "주의 1",
+        "몬스터",
+        "플레이어",
+        "보스",
+        "지역",
+        "map-info-unknown",
+    ] {
+        assert!(cx.debug_bounds(selector).is_some(), "{selector}");
+    }
+    let list = cx.debug_bounds("map-info-mods").unwrap();
+    let mut bottom = list.top();
+    for selector in [
+        "map-info-mod-Critical-reflect",
+        "map-info-mod-Warn-regen",
+        "map-info-mod-Info-twinned",
+        "map-info-mod-Safe-ground",
+    ] {
+        let row = cx.debug_bounds(selector).unwrap();
+        assert!(row.top() >= bottom);
+        bottom = row.bottom();
+    }
+    assert!(bottom <= list.bottom());
+    assert!(cx.debug_bounds("map-info-panel").unwrap().size.height < px(480.));
+    assert!(cx.debug_bounds("위험 모드 없음").is_none());
+}
+
+#[test]
+fn keeps_the_footer_visible_with_a_long_modifier_list() {
+    let mut app = TestAppContext::single();
+    let mut report = report();
+    report.mods = vec![
+        MatchedMod {
+            id: "extra",
+            label: "몬스터 추가",
+            category: ModCategory::Monsters,
+            danger: ModDanger::Info,
+            raw_line: "Test map modifier".into(),
+        };
+        30
+    ];
+    let (_, cx) = open(&mut app, report, true);
+    let list = cx.debug_bounds("map-info-mods").unwrap();
+    let footer = cx.debug_bounds("map-info-item-links").unwrap();
+    assert!(list.size.height > px(0.));
+    assert!(list.bottom() <= footer.top() && footer.bottom() <= px(480.));
+}
+
+#[test]
+fn item_link_button_is_conditional_and_buttons_emit_events() {
+    for has_item_links in [false, true] {
+        let mut app = TestAppContext::single();
+        let (view, cx) = open(&mut app, report(), has_item_links);
+        assert!(cx.debug_bounds("위험 모드 없음").is_some());
+        assert!(cx.debug_bounds("map-info-unknown").is_none());
+
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let received = Rc::clone(&events);
+        let _subscription = cx.update(|_, app| {
+            app.subscribe(&view, move |_, &event, _| received.borrow_mut().push(event))
+        });
+        let item_links = cx.debug_bounds("map-info-item-links");
+        assert_eq!(item_links.is_some(), has_item_links);
+        if let Some(button) = item_links {
+            cx.simulate_click(button.center(), Modifiers::default());
+        }
+        let close = cx.debug_bounds("map-info-close").unwrap();
+        cx.simulate_click(close.center(), Modifiers::default());
+        let expected: &[_] = if has_item_links {
+            &[MapInfoEvent::OpenItemLinks, MapInfoEvent::Close]
+        } else {
+            &[MapInfoEvent::Close]
+        };
+        assert_eq!(&*events.borrow(), expected);
+    }
+}

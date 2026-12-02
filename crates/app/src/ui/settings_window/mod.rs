@@ -1,0 +1,337 @@
+use futures::lock::Mutex;
+use std::{cell::Cell, io, path::PathBuf, rc::Rc, sync::Arc};
+
+use exile_core::{
+    game::Game,
+    settings::{Hotkey, KeyName, Modifiers as HotkeyModifiers, Settings, Ui},
+};
+use gpui::{
+    AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable as _, Keystroke, Modifiers,
+    ModifiersChangedEvent, Pixels, SharedString, Subscription, Task, UniformListScrollHandle,
+    Window, px,
+};
+
+use super::{
+    SessionModel,
+    character_settings::CharacterSettings,
+    hotkey_record::gpui_key_name,
+    text_input::{TextInput, TextInputEvent},
+};
+
+#[path = "../settings_edit.rs"]
+mod editing;
+mod frame;
+mod persistence;
+mod sections;
+
+use editing::{PendingInputFocus, SettingsEdits};
+
+const ERROR_TEXT: u32 = 0xF2C2B8;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SettingsEvent {
+    Changed(Ui),
+    Close,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ApplyResult {
+    RestartStarted(SettingsSection),
+    RestartFailed,
+    SaveFailed(String),
+}
+
+impl ApplyResult {
+    fn error_message(&self) -> Option<&str> {
+        match self {
+            Self::SaveFailed(error) => Some(error),
+            Self::RestartFailed => Some("저장됨 · 직접 재시작 필요"),
+            Self::RestartStarted(_) => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SettingsSection {
+    General,
+    Client,
+    Hotkeys,
+    ScreenChecks,
+    Guide,
+}
+
+impl SettingsSection {
+    const ALL: [Self; 5] = [
+        Self::General,
+        Self::Client,
+        Self::Hotkeys,
+        Self::ScreenChecks,
+        Self::Guide,
+    ];
+
+    pub fn token(self) -> &'static str {
+        match self {
+            Self::General => "general",
+            Self::Client => "client",
+            Self::Hotkeys => "hotkeys",
+            Self::ScreenChecks => "screen-checks",
+            Self::Guide => "guide",
+        }
+    }
+
+    pub fn from_token(token: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|section| section.token() == token)
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::General => "일반",
+            Self::Client => "클라이언트",
+            Self::Hotkeys => "단축키",
+            Self::ScreenChecks => "화면 감지",
+            Self::Guide => "가이드",
+        }
+    }
+}
+
+pub struct UiSettings {
+    ui: Ui,
+    base: Settings,
+    running_hotkey: Option<Hotkey>,
+    restart: fn(SettingsSection) -> io::Result<()>,
+    applying: bool,
+    apply_error: Option<String>,
+    apply_task: Option<Task<()>>,
+    quitting: Cell<bool>,
+    path: PathBuf,
+    file_write: Arc<Mutex<()>>,
+    queue: SaveState,
+    saving: Option<Task<()>>,
+}
+
+#[derive(Default)]
+pub struct SaveState {
+    pending: Option<Ui>,
+    running: bool,
+    error: Option<String>,
+}
+
+/// 설정 창이 받은 키 입력. GPUI는 CapsLock을 키 누름이 아니라 잠금 상태 변화로만 알린다
+/// (고정 `gpui_windows/src/events.rs`의 `handle_key_event`, `VK_CAPITAL`).
+pub enum LocalKey<'a> {
+    Down {
+        keystroke: &'a Keystroke,
+        is_held: bool,
+    },
+    Capslock {
+        was_on: bool,
+        event: &'a ModifiersChangedEvent,
+    },
+}
+
+/// 고정 GPUI는 창이 활성화될 때 현재 CapsLock 상태를 합성 `ModifiersChanged`로 먼저 보내고
+/// 활성 상태는 그 뒤에 바꾸므로(`events.rs`의 `handle_activate_msg`), 그 합성 변화는 비활성 창의
+/// 입력으로 걸러진다. `shifted`는 Shift+숫자·`` ` ``를 GPUI가 보내는 모양(Shift를 뺀 바뀐 글자)으로
+/// 바꾼다. 앱에서는 플랫폼 자판 대응(`PlatformKeyboardMapper::map_key_equivalent`)이다.
+pub fn closes_settings(
+    hotkey: Option<&Hotkey>,
+    window_active: bool,
+    key: LocalKey<'_>,
+    shifted: &dyn Fn(Keystroke) -> Keystroke,
+) -> bool {
+    let Some(hotkey) = hotkey.filter(|_| window_active) else {
+        return false;
+    };
+    let has = |bit| hotkey.modifiers.0 & bit != 0;
+    let modifiers = Modifiers {
+        control: has(HotkeyModifiers::CTRL),
+        alt: has(HotkeyModifiers::ALT),
+        shift: has(HotkeyModifiers::SHIFT),
+        platform: has(HotkeyModifiers::WIN),
+        function: false,
+    };
+    match key {
+        LocalKey::Capslock { was_on, event } => {
+            hotkey.key == KeyName::CapsLock
+                && event.capslock.on != was_on
+                && event.modifiers == modifiers
+        }
+        LocalKey::Down { keystroke, is_held } => {
+            let Some(key) = gpui_key_name(hotkey.key) else {
+                return false;
+            };
+            let mut expected = Keystroke {
+                modifiers,
+                key,
+                key_char: None,
+            };
+            if modifiers.shift && matches!(hotkey.key, KeyName::Digit(_) | KeyName::Backtick) {
+                expected = shifted(expected);
+            }
+            !is_held && keystroke.key == expected.key && keystroke.modifiers == expected.modifiers
+        }
+    }
+}
+
+pub struct SettingsWindow {
+    focus_handle: FocusHandle,
+    rendered_text_input: Option<Entity<TextInput>>,
+    pending_input_focus: Option<PendingInputFocus>,
+    settings: Entity<UiSettings>,
+    pub(crate) character: Entity<CharacterSettings>,
+    ui: Ui,
+    poe1: bool,
+    fonts: Vec<SharedString>,
+    font_search_keys: Vec<String>,
+    filtered_fonts: Vec<usize>,
+    font_query: String,
+    input: Entity<TextInput>,
+    font_composing: bool,
+    font_error: bool,
+    hotkey: Option<Hotkey>,
+    capslock: bool,
+    consume_recorded_repeats: bool,
+    section: Rc<Cell<SettingsSection>>,
+    label_width: Pixels,
+    fit: Option<Rc<SettingsFit>>,
+    remeasure: bool,
+    font_list: UniformListScrollHandle,
+    edits: SettingsEdits,
+    _subscriptions: [Subscription; 6],
+}
+
+impl EventEmitter<SettingsEvent> for SettingsWindow {}
+
+impl SettingsWindow {
+    pub fn new(
+        settings: Entity<UiSettings>,
+        model: Entity<SessionModel>,
+        fonts: Vec<String>,
+        section: SettingsSection,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let ui = settings.read(cx).ui().clone();
+        let poe1 = model.read(cx).session.game() == Game::Poe1;
+        let character = cx.new(|cx| CharacterSettings::new(model, window, cx));
+        let input = cx.new(|cx| TextInput::new(ui.font_family.clone(), cx));
+        let model = settings.read(cx);
+        let hotkey = model.running_hotkey;
+        let edits = SettingsEdits::new(
+            model.base.clone(),
+            model.applying,
+            model.apply_error.clone(),
+            cx,
+        );
+        let focus_handle = cx.focus_handle();
+        let subscriptions = [
+            cx.subscribe(&input, |this, _, event: &TextInputEvent, cx| match event {
+                TextInputEvent::Submit => this.apply_typed(cx),
+            }),
+            cx.observe(&input, |this, input, cx| {
+                let input = input.read(cx);
+                let composing = input.is_composing();
+                let composition_changed =
+                    std::mem::replace(&mut this.font_composing, composing) != composing;
+                if this.update_font_filter(input) || composition_changed || this.edits.show_band() {
+                    cx.notify();
+                }
+            }),
+            cx.on_focus(&focus_handle, window, Self::focus_input_after_root_draw),
+            cx.observe(&settings, |_, _, cx| cx.notify()),
+            cx.subscribe(&settings, |this, model, result: &ApplyResult, cx| {
+                this.edits.apply_finished(&model, result, cx);
+                cx.notify();
+            }),
+            cx.observe_window_activation(window, |this, window, cx| {
+                if !window.is_window_active() {
+                    this.cancel_text_selections(cx);
+                    if this.edits.cancel_recording() {
+                        cx.notify();
+                    }
+                }
+            }),
+        ];
+        let mut fonts: Vec<SharedString> = fonts.into_iter().map(SharedString::from).collect();
+        fonts.sort_unstable();
+        fonts.dedup();
+        let font_search_keys = fonts.iter().map(|font| font.to_lowercase()).collect();
+        let filtered_fonts = (0..fonts.len()).collect();
+        let font_query = input.read(cx).text().to_owned();
+        let view = cx.weak_entity();
+        window.on_window_should_close(cx, move |_, cx| {
+            let _ = view.update(cx, |_, cx| cx.emit(SettingsEvent::Close));
+            false
+        });
+        let this = Self {
+            focus_handle,
+            rendered_text_input: None,
+            pending_input_focus: None,
+            character,
+            settings,
+            ui,
+            poe1,
+            fonts,
+            font_search_keys,
+            filtered_fonts,
+            font_query,
+            input,
+            font_composing: false,
+            font_error: false,
+            hotkey,
+            capslock: window.capslock().on,
+            consume_recorded_repeats: false,
+            section: Rc::new(Cell::new(section)),
+            label_width: px(0.),
+            fit: None,
+            remeasure: true,
+            font_list: UniformListScrollHandle::new(),
+            edits,
+            _subscriptions: subscriptions,
+        };
+        if section == SettingsSection::General {
+            this.scroll_to_current_font();
+            window.focus(&this.input.read(cx).focus_handle(cx), cx);
+        } else {
+            window.focus(&this.focus_handle, cx);
+        }
+        this
+    }
+
+    pub(crate) fn fit_to_work_area(mut self, fit: Rc<SettingsFit>) -> Self {
+        self.fit = Some(fit);
+        self
+    }
+
+    pub(crate) fn section_handle(&self) -> Rc<Cell<SettingsSection>> {
+        self.section.clone()
+    }
+
+    pub(crate) fn remeasure(&mut self, window: &mut Window) {
+        self.remeasure = true;
+        window.refresh();
+    }
+
+    pub fn input(&self) -> &Entity<TextInput> {
+        &self.input
+    }
+
+    pub fn ui(&self) -> &Ui {
+        &self.ui
+    }
+
+    pub fn font_names(&self) -> &[SharedString] {
+        &self.fonts
+    }
+}
+
+pub(crate) struct SettingsFit {
+    pub(crate) limits: Cell<(u32, u32)>,
+    pub(crate) measured: Cell<Option<(SettingsSection, (u32, u32))>>,
+    pub(crate) updates: async_channel::Sender<()>,
+}
+
+#[cfg(test)]
+mod apply_lifetime_tests;

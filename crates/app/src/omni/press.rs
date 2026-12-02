@@ -1,0 +1,523 @@
+use std::sync::Arc;
+
+use exile_core::{
+    datapack::{DataPack, GemKind, Names, is_hideout},
+    detect::CaptureContext,
+    game::Game,
+    gem_links::{LinkGroup, LinkTarget, LinksError, links_for},
+    geometry::PhysicalPoint,
+    ids::AreaId,
+    input::{ActionPhase, OmniProfile, elapsed_ticks},
+    item_menu::{self, ItemMenu},
+    item_text::{GemItem, ItemText, NotParsed},
+    map_info::{MapInfoSettings, MapReport, parse_map},
+    pob::Pob,
+    search_strings::{PASSIVE_TREE_ID, SearchStrings},
+};
+
+use crate::{
+    capture_worker::{CaptureResult, DetectTarget},
+    paste::PasteOutcome,
+    session::{NoticeLevel, UiNotice},
+};
+
+use super::{
+    CaptureKind, DetectOutcome, MenuEffect, MenuState, PasteState, TemplateCache, capture_result,
+    search::{detection_lists, hdr_unknown, invalid_notice},
+};
+
+/// 표시 중인 가이드 단계가 아니라 마지막 지역 진입 로그의 ID를 사용한다.
+pub fn omni_profile(game: Game, area: Option<&AreaId>, names: &Names) -> OmniProfile {
+    if game == Game::Poe1
+        && area.is_some_and(|area| {
+            area.as_str() == "1_3_17_1"
+                || is_hideout(area)
+                || names.areas.get(area).is_some_and(|entry| entry.is_town)
+        })
+    {
+        OmniProfile::ShortLong
+    } else {
+        OmniProfile::Immediate
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Hold {
+    Down,
+    Short,
+    Long,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fallback {
+    Search,
+    GuideSelect,
+}
+
+pub(super) struct OmniJoin {
+    pub(super) id: u64,
+    pub(super) generation: u64,
+    pub(super) profile: OmniProfile,
+    pub(super) copy: Option<Option<String>>,
+    pub(super) capture: Option<CaptureResult>,
+    pub(super) hold: Hold,
+}
+
+pub(super) enum Decision<C> {
+    Wait,
+    WaitForGemHold,
+    Gem(LinkTarget),
+    GemCut(GemKind),
+    ItemMenu(ItemMenu),
+    MapInfo { report: MapReport, links: ItemMenu },
+    None,
+    Tree,
+    Purchase,
+    Search(C),
+    GuideSelect,
+}
+
+pub(super) fn decide_by<'p, C>(
+    game: Game,
+    join: &OmniJoin,
+    parse: impl FnOnce(&str) -> Result<(ItemText, &'p DataPack), NotParsed>,
+    map_info_settings: &MapInfoSettings,
+    fallback: Fallback,
+    search_result: impl FnOnce(&CaptureResult) -> C,
+) -> Decision<C> {
+    let Some(copy) = &join.copy else {
+        return Decision::Wait;
+    };
+    if let Some(clip) = copy.as_deref() {
+        match parse(clip) {
+            Ok((item, pack)) => {
+                if let Some(gem) = item.gem.as_ref() {
+                    match join.hold {
+                        Hold::Down => return Decision::WaitForGemHold,
+                        Hold::Long => {
+                            return match gem {
+                                GemItem::Cut(Some(gem)) => {
+                                    Decision::Gem(LinkTarget::Cut(gem.clone()))
+                                }
+                                GemItem::Cut(None) => Decision::None,
+                                GemItem::Uncut(kind) => Decision::Gem(LinkTarget::Uncut(*kind)),
+                            };
+                        }
+                        Hold::Short if let GemItem::Uncut(kind) = gem => {
+                            return Decision::GemCut(*kind);
+                        }
+                        Hold::Short => {}
+                    }
+                }
+                if game == Game::Poe2 {
+                    return Decision::None;
+                }
+                if item.class.as_str() == "Map"
+                    && let Some(report) = parse_map(&item, clip, map_info_settings)
+                {
+                    return Decision::MapInfo {
+                        report,
+                        links: item_menu::build(&item, clip, pack),
+                    };
+                }
+                let menu = item_menu::build(&item, clip, pack);
+                return if menu.entries.is_empty() {
+                    Decision::None
+                } else {
+                    Decision::ItemMenu(menu)
+                };
+            }
+            Err(NotParsed::Unresolved) => return Decision::None,
+            Err(NotParsed::NotItem) => {}
+        }
+    }
+    decide_screen(game, join, fallback, search_result)
+}
+
+fn decide_screen<C>(
+    game: Game,
+    join: &OmniJoin,
+    fallback: Fallback,
+    search_result: impl FnOnce(&CaptureResult) -> C,
+) -> Decision<C> {
+    let Some(capture) = &join.capture else {
+        return Decision::Wait;
+    };
+    if matches!(capture, CaptureResult::Detected { list_id } if list_id == PASSIVE_TREE_ID) {
+        return if game == Game::Poe1 {
+            Decision::Tree
+        } else {
+            Decision::None
+        };
+    }
+    if game == Game::Poe1 && join.profile == OmniProfile::ShortLong {
+        match join.hold {
+            Hold::Down => return Decision::Wait,
+            Hold::Long => return Decision::Purchase,
+            Hold::Short => {}
+        }
+    }
+    match (fallback, capture) {
+        (_, CaptureResult::FullClient(_)) => unreachable!("omni 감지에 보정 이미지가 들어왔습니다"),
+        (Fallback::Search, _) => Decision::Search(search_result(capture)),
+        (Fallback::GuideSelect, _) => Decision::GuideSelect,
+    }
+}
+
+pub(super) fn hold_after(pressed_at: u32, now: u32, released: bool, long_ms: u32) -> Hold {
+    if elapsed_ticks(pressed_at, now) >= long_ms {
+        Hold::Long
+    } else if released {
+        Hold::Short
+    } else {
+        Hold::Down
+    }
+}
+
+pub(crate) fn gem_link_groups(
+    pob: Option<&Pob>,
+    selection: &[bool],
+    target: &LinkTarget,
+    pack: &DataPack,
+) -> Result<Vec<LinkGroup>, UiNotice> {
+    let notice = |text: &str| UiNotice::new("gem-links", text, NoticeLevel::Info);
+    let pob = pob.ok_or_else(|| notice("PoB가 없습니다"))?;
+    match links_for(pob, selection, target, pack) {
+        Ok(groups) if groups.is_empty() => Err(match target {
+            LinkTarget::Cut(gem) => UiNotice::new(
+                "gem-links",
+                format!("PoB 링크에 없는 젬입니다: {}", pack.names.gems[gem].ko),
+                NoticeLevel::Info,
+            ),
+            LinkTarget::Uncut(_) => notice("선택한 스킬 세트에 이 종류의 젬 링크가 없습니다"),
+        }),
+        Ok(groups) => Ok(groups),
+        Err(LinksError::SelectionMismatch { .. }) => {
+            Err(notice("스킬 세트 선택이 PoB와 맞지 않습니다"))
+        }
+        Err(LinksError::NoneSelected) => Err(notice("선택한 스킬 세트가 없습니다")),
+    }
+}
+
+pub(super) struct OmniPress {
+    join: OmniJoin,
+    pressed_at: u32,
+    cursor: Option<PhysicalPoint>,
+    fallback: Fallback,
+    timer_armed: bool,
+    screen: ScreenState,
+    invalid: Vec<String>,
+}
+
+enum ScreenState {
+    Normal,
+    Captured(CaptureContext),
+    NoTargets,
+    HdrUnknown,
+}
+
+impl MenuState {
+    /// 복사와 감지가 번호를 공유한다. 캡처 없이도 번호는 재사용하지 않는다.
+    pub fn begin_omni(
+        &mut self,
+        generation: u64,
+        profile: OmniProfile,
+        pressed_at: u32,
+        fallback: Fallback,
+        cursor: Option<PhysicalPoint>,
+    ) -> u64 {
+        self.capture.clear();
+        let id = self.capture.reserve_id();
+        self.omni = Some(OmniPress {
+            join: OmniJoin {
+                id,
+                generation,
+                profile,
+                copy: None,
+                capture: None,
+                hold: Hold::Down,
+            },
+            pressed_at,
+            cursor,
+            fallback,
+            timer_armed: false,
+            screen: ScreenState::Normal,
+            invalid: Vec::new(),
+        });
+        id
+    }
+
+    pub fn prepare_detection(
+        &mut self,
+        current: Result<CaptureContext, String>,
+        search: &SearchStrings,
+        templates: &TemplateCache,
+    ) -> Option<Vec<DetectTarget>> {
+        let press = self.omni.as_mut().expect("omni 누름");
+        let Ok(current) = current else {
+            press.screen = ScreenState::HdrUnknown;
+            press.join.capture = Some(CaptureResult::NoMatch);
+            return None;
+        };
+        self.last_context = Some(current.clone());
+        let mut targets = Vec::new();
+        for (id, name) in detection_lists(self.game, search) {
+            if let Some(template) = templates.get_for(id, &current) {
+                targets.push(DetectTarget {
+                    list_id: id.to_owned(),
+                    rect: template.entry.rect.clone().into(),
+                    template: Arc::clone(&template.image),
+                });
+            } else if templates.has_entries(id) {
+                press.invalid.push(name.to_owned());
+            }
+        }
+        if targets.is_empty() {
+            press.screen = ScreenState::NoTargets;
+            press.join.capture = Some(CaptureResult::NoMatch);
+            None
+        } else {
+            self.capture.pending = Some((
+                press.join.id,
+                CaptureKind::Detect(current),
+                press.join.generation,
+            ));
+            Some(targets)
+        }
+    }
+
+    pub fn omni_copy(&mut self, id: u64, generation: u64, text: Option<String>) -> bool {
+        let Some(join) = self.waiting_copy(id, generation) else {
+            return false;
+        };
+        join.copy = Some(text);
+        true
+    }
+
+    pub fn omni_copy_outcome(&mut self, outcome: PasteOutcome, generation: u64) -> bool {
+        let (id, error) = match outcome {
+            PasteOutcome::Copied { id, text } => return self.omni_copy(id, generation, text),
+            PasteOutcome::CopyFailed { id, error } => (id, Some(error)),
+            PasteOutcome::CopyCancelled { id } => (id, None),
+            _ => return false,
+        };
+        if self.waiting_copy(id, generation).is_none() {
+            return false;
+        }
+        self.clear_omni();
+        if let Some(error) = error {
+            self.notices
+                .push(UiNotice::new("paste", error, NoticeLevel::Error));
+        }
+        true
+    }
+
+    fn waiting_copy(&mut self, id: u64, generation: u64) -> Option<&mut OmniJoin> {
+        self.omni
+            .as_mut()
+            .map(|press| &mut press.join)
+            .filter(|join| join.id == id && join.generation == generation && join.copy.is_none())
+    }
+
+    pub fn complete_capture(&mut self, id: u64, generation: u64, result: CaptureResult) -> bool {
+        let Some(press) = self
+            .omni
+            .as_mut()
+            .filter(|press| press.join.id == id && press.join.generation == generation)
+        else {
+            return false;
+        };
+        let Some(CaptureKind::Detect(request)) = self.capture.finish(id, generation) else {
+            return false;
+        };
+        if !matches!(result, CaptureResult::Error(_)) {
+            press.screen = ScreenState::Captured(request);
+        }
+        press.join.capture = Some(result);
+        true
+    }
+
+    pub fn omni_hold(
+        &mut self,
+        generation: u64,
+        phase: ActionPhase,
+        now: u32,
+        long_ms: u32,
+    ) -> bool {
+        let Some(press) = self.waiting_hold(generation) else {
+            return false;
+        };
+        press.join.hold = match (press.join.profile, phase) {
+            (OmniProfile::ShortLong, ActionPhase::Short) => Hold::Short,
+            (OmniProfile::ShortLong, ActionPhase::Long) => Hold::Long,
+            (OmniProfile::Immediate, ActionPhase::Release) => {
+                hold_after(press.pressed_at, now, true, long_ms)
+            }
+            _ => return false,
+        };
+        press.timer_armed = false;
+        true
+    }
+
+    pub(crate) fn omni_timer(&mut self, generation: u64, now: u32, long_ms: u32) -> bool {
+        let Some(press) = self
+            .waiting_hold(generation)
+            .filter(|press| press.timer_armed)
+        else {
+            return false;
+        };
+        press.join.hold = hold_after(press.pressed_at, now, false, long_ms);
+        press.timer_armed = press.join.hold == Hold::Down;
+        !press.timer_armed
+    }
+
+    fn waiting_hold(&mut self, generation: u64) -> Option<&mut OmniPress> {
+        self.omni
+            .as_mut()
+            .filter(|press| press.join.generation == generation && press.join.hold == Hold::Down)
+    }
+
+    pub(crate) fn omni_delay(&self, generation: u64, now: u32, long_ms: u32) -> Option<u32> {
+        let press = self
+            .omni
+            .as_ref()
+            .filter(|press| press.timer_armed && press.join.generation == generation)?;
+        Some(long_ms.saturating_sub(elapsed_ticks(press.pressed_at, now)))
+    }
+
+    pub fn omni_effect<'p>(
+        &mut self,
+        generation: u64,
+        parse: impl FnOnce(&str) -> Result<(ItemText, &'p DataPack), NotParsed>,
+        search: &SearchStrings,
+        current: impl FnOnce() -> Result<CaptureContext, String>,
+        templates: &TemplateCache,
+    ) -> MenuEffect {
+        let Some(press) = self
+            .omni
+            .as_mut()
+            .filter(|press| press.join.generation == generation)
+        else {
+            return MenuEffect::None;
+        };
+        let decision = decide_by(
+            self.game,
+            &press.join,
+            parse,
+            &self.map_info_settings,
+            press.fallback,
+            |_| (),
+        );
+        if matches!(decision, Decision::Wait | Decision::WaitForGemHold) {
+            press.timer_armed = press.join.profile == OmniProfile::Immediate
+                && matches!(decision, Decision::WaitForGemHold);
+            return MenuEffect::None;
+        }
+
+        if matches!(
+            decision,
+            Decision::Tree | Decision::Purchase | Decision::Search(()) | Decision::GuideSelect
+        ) && let ScreenState::Captured(request) = &press.screen
+        {
+            let live = current();
+            let valid = live.as_ref().is_ok_and(|current| current == request);
+            if let Ok(current) = live {
+                if !valid {
+                    let invalid: Vec<_> = detection_lists(self.game, search)
+                        .filter(|(id, _)| {
+                            templates.get_for(id, request).is_some()
+                                && templates.get_for(id, &current).is_none()
+                        })
+                        .map(|(_, name)| name.to_owned())
+                        .collect();
+                    if !invalid.is_empty() {
+                        self.outcome = Some(DetectOutcome::NeedsCalibration(invalid));
+                    }
+                }
+                self.last_context = Some(current);
+            }
+            if !valid {
+                self.clear_omni();
+                return MenuEffect::None;
+            }
+            press.screen = ScreenState::Normal;
+        }
+
+        let mut press = self.omni.take().expect("판정한 omni 요청");
+        self.capture.clear();
+        match decision {
+            Decision::Gem(target) => MenuEffect::GemLinks {
+                target,
+                cursor: press.cursor,
+            },
+            Decision::GemCut(kind) => MenuEffect::GemCut {
+                kind,
+                cursor: press.cursor,
+            },
+            Decision::ItemMenu(menu) => MenuEffect::ItemMenu(menu),
+            Decision::MapInfo { report, links } => MenuEffect::MapInfo { report, links },
+            Decision::None => MenuEffect::None,
+            Decision::Tree => {
+                self.outcome = Some(DetectOutcome::List("패시브 트리".into()));
+                MenuEffect::Tree
+            }
+            Decision::Purchase => MenuEffect::Purchase,
+            Decision::GuideSelect => MenuEffect::GuideSelect,
+            Decision::Search(()) => {
+                let result = press.join.capture.take().expect("검색에 사용할 감지 결과");
+                self.search_effect(result, press, search)
+            }
+            Decision::Wait | Decision::WaitForGemHold => unreachable!(),
+        }
+    }
+
+    fn search_effect(
+        &mut self,
+        result: CaptureResult,
+        press: OmniPress,
+        search: &SearchStrings,
+    ) -> MenuEffect {
+        match press.screen {
+            ScreenState::HdrUnknown => hdr_unknown(self),
+            ScreenState::Normal | ScreenState::NoTargets => {
+                let needs_calibration =
+                    !press.invalid.is_empty() && matches!(press.screen, ScreenState::NoTargets);
+                invalid_notice(self, &press.invalid);
+                let effect = capture_result(self, result, search);
+                if needs_calibration {
+                    self.outcome = Some(DetectOutcome::NeedsCalibration(press.invalid));
+                }
+                effect
+            }
+            ScreenState::Captured(_) => unreachable!("검사하지 않은 검색 결과"),
+        }
+    }
+
+    pub(crate) fn clear_omni(&mut self) {
+        if self.omni.take().is_some() {
+            self.capture.clear();
+        }
+    }
+
+    pub(crate) fn disconnect(
+        &mut self,
+        paste: &mut PasteState,
+        generation: u64,
+        calibrating: bool,
+    ) -> Option<UiNotice> {
+        let live =
+            self.capture.pending.as_ref().is_some_and(|(_, kind, g)| {
+                *g == generation && matches!(kind, CaptureKind::Detect(_))
+            }) || self.omni.as_ref().is_some_and(|p| {
+                p.join.generation == generation && matches!(p.screen, ScreenState::Captured(_))
+            });
+        self.invalidate(paste);
+        (calibrating || live).then(|| {
+            UiNotice::new(
+                "capture-error",
+                "화면 캡처 실패: 게임 연결이 끊겼습니다",
+                NoticeLevel::Error,
+            )
+        })
+    }
+}

@@ -1,0 +1,710 @@
+use std::cmp::Reverse;
+use std::sync::LazyLock;
+
+use crate::item_text::{ItemText, Rarity};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ModDanger {
+    Safe,
+    Info,
+    Warn,
+    Critical,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ModCategory {
+    Player,
+    Monsters,
+    Bosses,
+    Area,
+}
+
+impl ModCategory {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Player => "플레이어",
+            Self::Monsters => "몬스터",
+            Self::Bosses => "보스",
+            Self::Area => "지역",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MapModRule {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub category: ModCategory,
+    pub default_danger: ModDanger,
+    pub patterns: &'static [&'static str],
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MatchedMod {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub category: ModCategory,
+    pub danger: ModDanger,
+    pub raw_line: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MapReport {
+    pub title: String,
+    pub tier: Option<u32>,
+    pub quantity: Option<i32>,
+    pub rarity: Option<i32>,
+    pub pack_size: Option<i32>,
+    pub unidentified: bool,
+    pub corrupted: bool,
+    pub mods: Vec<MatchedMod>,
+    pub unknown_mod_count: usize,
+}
+
+impl MapReport {
+    pub fn max_danger(&self) -> ModDanger {
+        self.mods
+            .iter()
+            .map(|modifier| modifier.danger)
+            .max()
+            .unwrap_or(ModDanger::Safe)
+    }
+
+    pub fn critical_count(&self) -> usize {
+        self.mods
+            .iter()
+            .filter(|modifier| modifier.danger == ModDanger::Critical)
+            .count()
+    }
+
+    pub fn warn_count(&self) -> usize {
+        self.mods
+            .iter()
+            .filter(|modifier| modifier.danger == ModDanger::Warn)
+            .count()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct MapInfoSettings {
+    pub enabled: bool,
+    pub critical: Vec<String>,
+    pub warn: Vec<String>,
+    pub ignored: Vec<String>,
+}
+
+impl Default for MapInfoSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            critical: Vec::new(),
+            warn: Vec::new(),
+            ignored: Vec::new(),
+        }
+    }
+}
+
+const fn rule(
+    id: &'static str,
+    label: &'static str,
+    category: ModCategory,
+    default_danger: ModDanger,
+    patterns: &'static [&'static str],
+) -> MapModRule {
+    MapModRule {
+        id,
+        label,
+        category,
+        default_danger,
+        patterns,
+    }
+}
+
+use ModCategory::{Area, Bosses, Monsters, Player};
+use ModDanger::{Critical, Info, Warn};
+
+static RULES: &[MapModRule] = &[
+    rule(
+        "reflect_phys",
+        "물리 피해 반사",
+        Monsters,
+        Critical,
+        &[
+            "몬스터가 물리 피해의 #%를 반사",
+            "몬스터가 받는 물리 피해의 #%를 반사",
+            "물리 가시를 보유하고 #의 물리 피해 반사",
+            "Physical Thorns, reflecting",
+            "Monsters reflect #% of Physical Damage",
+        ],
+    ),
+    rule(
+        "reflect_ele",
+        "원소 피해 반사",
+        Monsters,
+        Critical,
+        &[
+            "몬스터가 원소 피해의 #%를 반사",
+            "몬스터가 받는 원소 피해의 #%를 반사",
+            "원소 가시를 보유하고 #의 원소 피해 반사",
+            "Elemental Thorns, reflecting",
+            "Monsters reflect #% of Elemental Damage",
+        ],
+    ),
+    rule(
+        "no_regen",
+        "재생 불가",
+        Player,
+        Critical,
+        &[
+            "생명력, 마나 또는 에너지 보호막을 재생할 수 없",
+            "생명력, 마나 또는 에너지 보호막 재생 불가",
+            "생명력, 마나, 에너지 보호막 재생 불가",
+            "마나를 재생할 수 없",
+            "생명력 재생 불가",
+            "Cannot Regenerate Life",
+            "Cannot Regenerate Mana",
+            "Cannot Regenerate Energy Shield",
+        ],
+    ),
+    rule(
+        "no_leech",
+        "흡수 불가",
+        Player,
+        Critical,
+        &[
+            "몬스터는 흡수 대상이 되지 않음",
+            "몬스터에게서 흡수 불가",
+            "몬스터로부터 흡수 불가",
+            "몬스터로부터 흡수할 수 없",
+            "생명력 및 마나 흡수 불가",
+            "생명력, 마나 또는 에너지 보호막 흡수 불가",
+            "Monsters cannot be Leeched from",
+            "Cannot Leech Life",
+            "Cannot Leech Mana",
+        ],
+    ),
+    rule(
+        "less_recovery",
+        "회복 속도 감폭",
+        Player,
+        Critical,
+        &[
+            "에너지 보호막 회복 속도 #% 감폭",
+            "에너지 보호막 회복 속도 #% 감소",
+            "생명력 회복 속도 #% 감폭",
+            "생명력 회복 속도 #% 감소",
+            "마나 회복 속도 #% 감폭",
+            "마나 회복 속도 #% 감소",
+            "less Recovery Rate of Life",
+            "less Life Recovery Rate",
+            "less Mana Recovery Rate",
+            "less Energy Shield Recovery Rate",
+        ],
+    ),
+    rule(
+        "max_res",
+        "최대 저항 감소",
+        Player,
+        Critical,
+        &[
+            "최대 저항 -#%",
+            "모든 저항 최대치 -#%",
+            "최대 저항 #% 감소",
+            "저항 최대치 #% 감소",
+            "-#% to all maximum Resistances",
+            "reduced maximum Resistances",
+        ],
+    ),
+    rule(
+        "less_aura",
+        "오라 효과 감소",
+        Player,
+        Warn,
+        &[
+            "오라 효과 #% 감소",
+            "오라 효과 #% 감폭",
+            "오라 스킬의 효과 #% 감소",
+            "오라 스킬의 효과 #% 감폭",
+            "비-저주 오라 스킬로 받는 효과 #% 감소",
+            "reduced effect of Non-Curse Auras",
+            "less effect of Non-Curse Auras",
+            "reduced effect of Auras",
+        ],
+    ),
+    rule(
+        "less_block",
+        "막기·억제 약화",
+        Player,
+        Warn,
+        &[
+            "막기 확률 #% 감폭",
+            "막기 확률 #% 감소",
+            "주문 피해 억제 확률 #% 감폭",
+            "주문 피해 억제 확률 #% 감소",
+            "플레이어가 방지하는 억제된 주문 피해 -#%",
+            "플레이어가 주문 피해 억제 불가",
+            "reduced Chance to Block",
+            "less Chance to Block",
+            "less chance to Suppress Spell Damage",
+            "reduced chance to Suppress Spell Damage",
+            "Players cannot Suppress Spell Damage",
+            "Players prevent -#% of Suppressed Spell Damage",
+        ],
+    ),
+    rule(
+        "less_armour",
+        "방어도 감폭",
+        Player,
+        Warn,
+        &[
+            "플레이어의 방어도 #% 감폭",
+            "플레이어의 방어력 #% 감폭",
+            "Players have #% less Armour",
+            "Players have #% less Defences",
+        ],
+    ),
+    rule(
+        "temp_chains",
+        "시간의 사슬 저주",
+        Player,
+        Warn,
+        &[
+            "시간의 사슬 저주에 걸림",
+            "Temporal Chains curse",
+            "cursed with Temporal Chains",
+        ],
+    ),
+    rule(
+        "ele_weakness",
+        "원소 약화 저주",
+        Player,
+        Warn,
+        &[
+            "원소 약화 저주에 걸림",
+            "Elemental Weakness curse",
+            "cursed with Elemental Weakness",
+        ],
+    ),
+    rule(
+        "vulnerability",
+        "취약성 저주",
+        Player,
+        Warn,
+        &[
+            "취약성 저주에 걸림",
+            "Vulnerability curse",
+            "cursed with Vulnerability",
+        ],
+    ),
+    rule(
+        "enfeeble",
+        "쇠약화 저주",
+        Player,
+        Warn,
+        &[
+            "쇠약화 저주에 걸림",
+            "Enfeeble curse",
+            "cursed with Enfeeble",
+        ],
+    ),
+    rule(
+        "crit",
+        "몬스터 치명타 강화",
+        Monsters,
+        Warn,
+        &[
+            "몬스터의 치명타 확률",
+            "몬스터의 치명타 피해 배율",
+            "increased Monster Critical Strike Chance",
+            "to Monster Critical Strike Multiplier",
+            "Monsters have #% increased Critical Strike Chance",
+            "Monsters have +#% to Critical Strike Multiplier",
+        ],
+    ),
+    rule(
+        "extra_dmg",
+        "몬스터 추가 속성 피해",
+        Monsters,
+        Warn,
+        &[
+            "추가 물리 피해를 화염 속성",
+            "추가 물리 피해를 냉기 속성",
+            "추가 물리 피해를 번개 속성",
+            "추가 물리 피해를 카오스 속성",
+            "추가 카오스 피해로 획득",
+            "추가 화염 피해로 획득",
+            "추가 냉기 피해로 획득",
+            "추가 번개 피해로 획득",
+            "extra Physical Damage as Fire",
+            "extra Physical Damage as Cold",
+            "extra Physical Damage as Lightning",
+            "extra Physical Damage as Chaos",
+            "Damage as Extra Chaos Damage",
+            "Damage as Extra Fire Damage",
+            "Damage as Extra Cold Damage",
+            "Damage as Extra Lightning Damage",
+        ],
+    ),
+    rule(
+        "less_cdr",
+        "재사용 대기시간 회복 감폭",
+        Player,
+        Warn,
+        &[
+            "재사용 대기시간 회복 속도 #% 감폭",
+            "재사용 대기시간 회복 속도 #% 감소",
+            "less Cooldown Recovery Rate",
+            "reduced Cooldown Recovery Rate",
+        ],
+    ),
+    rule(
+        "hexproof",
+        "사술 면역",
+        Monsters,
+        Warn,
+        &[
+            "몬스터가 사술 방지",
+            "몬스터가 사술에 면역",
+            "몬스터가 사술 면역",
+            "Monsters are Hexproof",
+        ],
+    ),
+    rule(
+        "ailment_avoid",
+        "원소 상태 이상 회피",
+        Monsters,
+        Warn,
+        &[
+            "원소 상태 이상 긴급회피",
+            "원소 상태 이상 회피",
+            "chance to Avoid Elemental Ailments",
+        ],
+    ),
+    rule(
+        "extra_proj",
+        "추가 투사체",
+        Monsters,
+        Warn,
+        &[
+            "몬스터가 투사체 #개 추가 발사",
+            "몬스터가 투사체 #개를 추가 발사",
+            "몬스터가 추가 투사체 #개 발사",
+            "Monsters fire # additional Projectiles",
+        ],
+    ),
+    rule(
+        "poison_bleed",
+        "명중 시 중독·출혈",
+        Monsters,
+        Info,
+        &[
+            "확률로 적 중독 유발",
+            "확률로 적 출혈 유발",
+            "확률로 중독 유발",
+            "확률로 출혈 유발",
+            "명중 시 중독 유발",
+            "명중 시 출혈 유발",
+            "Poison on Hit",
+            "Bleed on Hit",
+            "cause Bleeding on Hit",
+        ],
+    ),
+    rule(
+        "monster_damage",
+        "몬스터 피해 증가",
+        Monsters,
+        Info,
+        &[
+            "몬스터 피해 #% 증가",
+            "몬스터가 주는 피해 #% 증가",
+            "몬스터의 피해 #% 증가",
+            "increased Monster Damage",
+            "Monsters deal #% increased Damage",
+        ],
+    ),
+    rule(
+        "monster_speed",
+        "몬스터 속도 증가",
+        Monsters,
+        Info,
+        &[
+            "몬스터의 이동 속도 #% 증가",
+            "몬스터의 공격 속도 #% 증가",
+            "몬스터의 시전 속도 #% 증가",
+            "몬스터의 이동, 공격 및 시전 속도 #% 증가",
+            "increased Monster Movement Speed",
+            "increased Monster Attack Speed",
+            "increased Monster Cast Speed",
+            "Monsters have #% increased Movement Speed",
+            "Monsters have #% increased Attack Speed",
+            "Monsters have #% increased Cast Speed",
+            "Monsters have #% increased Attack, Cast and Movement Speed",
+        ],
+    ),
+    rule(
+        "boss_possessed",
+        "고유 보스 빙의",
+        Bosses,
+        Info,
+        &[
+            "고유 보스가 사로잡힘",
+            "고유 보스가 고통받는 혼백에 사로잡힘",
+            "고유 보스가 빙의",
+            "Unique Boss is Possessed",
+            "Unique Bosses are Possessed",
+        ],
+    ),
+    rule(
+        "boss_twinned",
+        "고유 보스 2마리",
+        Bosses,
+        Info,
+        &[
+            "지역에 고유 보스 #마리",
+            "지역에 고유 보스 #명",
+            "고유 보스가 #마리",
+            "고유 보스 두 마리",
+            "Area contains two Unique Bosses",
+            "Area contains # Unique Bosses",
+        ],
+    ),
+    rule(
+        "ground_effects",
+        "지대 효과",
+        Area,
+        Info,
+        &[
+            "용암 지대 존재",
+            "화염 지대 존재",
+            "얼음 지대 존재",
+            "냉각 지대 존재",
+            "감전 지대 존재",
+            "신성화 지대 존재",
+            "훼손된 지대 존재",
+            "patches of Burning Ground",
+            "patches of Chilled Ground",
+            "patches of Shocked Ground",
+            "patches of Consecrated Ground",
+            "patches of Desecrated Ground",
+        ],
+    ),
+    rule(
+        "monster_suppress",
+        "몬스터 주문 피해 억제",
+        Monsters,
+        Info,
+        &[
+            "몬스터의 주문 피해 억제 확률",
+            "몬스터가 억제된 주문 피해의",
+            "Monsters have +#% chance to Suppress Spell Damage",
+            "Monsters prevent +#% of Suppressed Spell Damage",
+        ],
+    ),
+    rule(
+        "monster_life",
+        "몬스터 생명력 증폭",
+        Monsters,
+        Info,
+        &[
+            "몬스터의 생명력 #% 증폭",
+            "몬스터의 생명력 #% 증가",
+            "more Monster Life",
+            "increased Monster Life",
+            "Monsters have #% more Life",
+        ],
+    ),
+];
+
+pub fn all_rules() -> &'static [MapModRule] {
+    RULES
+}
+
+fn normalize(text: &str) -> String {
+    text.chars()
+        .filter(|ch| {
+            !ch.is_whitespace()
+                && !ch.is_ascii_digit()
+                && !matches!(
+                    ch,
+                    '#' | '+' | '-' | '−' | '–' | '—' | '%' | ',' | '.' | '\'' | '’' | '(' | ')'
+                )
+        })
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+static PATTERNS: LazyLock<Vec<Vec<String>>> = LazyLock::new(|| {
+    RULES
+        .iter()
+        .map(|rule| {
+            rule.patterns
+                .iter()
+                .map(|pattern| normalize(pattern))
+                .collect()
+        })
+        .collect()
+});
+
+fn danger(rule: &MapModRule, settings: &MapInfoSettings) -> ModDanger {
+    let contains = |ids: &[String]| ids.iter().any(|id| id == rule.id);
+    if contains(&settings.ignored) {
+        ModDanger::Safe
+    } else if contains(&settings.critical) {
+        Critical
+    } else if contains(&settings.warn) {
+        Warn
+    } else {
+        rule.default_danger
+    }
+}
+
+fn leading_integer<T: std::str::FromStr>(value: &str) -> Option<T> {
+    let value = value.trim_start();
+    let digits = value.strip_prefix(['+', '-']).unwrap_or(value);
+    let end = value.len() - digits.len() + digits.bytes().take_while(u8::is_ascii_digit).count();
+    value[..end].parse().ok()
+}
+
+fn is_usage(line: &str) -> bool {
+    [
+        "travel to this map",
+        "travel to a map",
+        "maps can only be used once",
+        "while viewing your atlas",
+        "right-click this item to pinpoint",
+        "지도를 지도 장치에",
+        "개인 지도 장치",
+        "지도는 한 번만",
+        "지도는 1회만",
+        "지도를 한 번만",
+        "아틀라스를 보는 동안",
+    ]
+    .iter()
+    .any(|prefix| line.starts_with(prefix))
+}
+
+fn is_status(line: &str) -> bool {
+    let line = line.trim();
+    matches!(line, "미확인" | "타락")
+        || line.eq_ignore_ascii_case("unidentified")
+        || line.eq_ignore_ascii_case("corrupted")
+}
+
+pub fn parse_map(item: &ItemText, clip: &str, settings: &MapInfoSettings) -> Option<MapReport> {
+    if !settings.enabled || item.class.as_str() != "Map" {
+        return None;
+    }
+
+    let mut report = MapReport {
+        title: item.name.clone(),
+        tier: None,
+        quantity: None,
+        rarity: None,
+        pack_size: None,
+        unidentified: item.unidentified.unwrap_or(false),
+        corrupted: false,
+        mods: Vec::new(),
+        unknown_mod_count: 0,
+    };
+
+    let lines: Vec<_> = clip
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .collect();
+    let mut blocks = lines.split(|line| line.trim() == "--------").peekable();
+    if lines.iter().any(|line| line.trim() == "--------")
+        && blocks.peek().is_some_and(|block| {
+            block.first().is_some_and(|line| {
+                let line = line.trim().to_ascii_lowercase();
+                line.starts_with("item class:")
+                    || line.starts_with("아이템 종류:")
+                    || line.starts_with("rarity:")
+                    || line.starts_with("아이템 희귀도:")
+            })
+        })
+    {
+        blocks.next();
+    }
+
+    let mut matched = vec![None; RULES.len()];
+    let mut seen_explicit = false;
+    while let Some(block) = blocks.next() {
+        // 고유 지도는 모드와 사용 안내 사이에 별도의 플레이버 블록을 둔다.
+        let flavor = item.rarity == Some(Rarity::Unique)
+            && seen_explicit
+            && !block.iter().any(|line| is_status(line))
+            && blocks
+                .clone()
+                .find(|next| next.iter().any(|line| !is_status(line)))
+                .is_some_and(|next| {
+                    next.first()
+                        .is_some_and(|line| is_usage(&line.trim().to_ascii_lowercase()))
+                });
+        if flavor {
+            continue;
+        }
+        for &raw_line in block {
+            let line = raw_line.trim().to_ascii_lowercase();
+            match line.as_str() {
+                "unidentified" | "미확인" => {
+                    report.unidentified = true;
+                    continue;
+                }
+                "corrupted" | "타락" => {
+                    report.corrupted = true;
+                    continue;
+                }
+                _ => {}
+            }
+            if is_usage(&line) {
+                break;
+            }
+            let (label, value) = line.split_once(':').unwrap_or_default();
+            match label.trim_end() {
+                "map tier" | "지도 등급" => report.tier = leading_integer(value),
+                "item quantity" | "아이템 수량" | "atlas drops" | "아틀라스 획득물" => {
+                    report.quantity = leading_integer(value);
+                }
+                "item rarity" | "아이템 희귀도" => report.rarity = leading_integer(value),
+                "monster pack size" | "몬스터 무리 규모" | "무리 규모" => {
+                    report.pack_size = leading_integer(value);
+                }
+                "item class" | "아이템 종류" | "rarity" | "item level" | "아이템 레벨"
+                | "monster level" | "몬스터 레벨" | "지역 레벨" | "area level" | "quality"
+                | "퀄리티" | "품질" | "guild character" | "길드 문자" | "completion reward"
+                | "완료 보상" | "requirements" | "요구 사항" => {}
+                _ => {
+                    if line.starts_with(['(', '{', '"', '“'])
+                        || item.name == raw_line.trim()
+                        || item.base.as_deref() == Some(raw_line.trim())
+                    {
+                        continue;
+                    }
+                    seen_explicit |= !line.ends_with("(implicit)") && !line.ends_with("(고정)");
+                    let normalized = normalize(&line);
+                    let mut found = false;
+                    for ((entry, rule), patterns) in
+                        matched.iter_mut().zip(RULES).zip(PATTERNS.iter())
+                    {
+                        if patterns.iter().any(|pattern| normalized.contains(pattern)) {
+                            found = true;
+                            entry.get_or_insert_with(|| MatchedMod {
+                                id: rule.id,
+                                label: rule.label,
+                                category: rule.category,
+                                danger: danger(rule, settings),
+                                raw_line: raw_line.to_owned(),
+                            });
+                        }
+                    }
+                    report.unknown_mod_count += usize::from(!found);
+                }
+            }
+        }
+    }
+    // Stable sort preserves rule order for mods with the same danger.
+    report.mods = matched.into_iter().flatten().collect();
+    report.mods.sort_by_key(|modifier| Reverse(modifier.danger));
+    Some(report)
+}

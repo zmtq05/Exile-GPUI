@@ -1,0 +1,305 @@
+use std::{collections::BTreeSet, fmt, rc::Rc, sync::Arc};
+
+use exile_core::{
+    input::ActionPhase,
+    state::{TREE_OPACITY_MAX, TREE_OPACITY_MIN, TREE_SCALE_MAX, TREE_SCALE_MIN},
+    tree::{
+        data::TreeData,
+        sets::{ascendancy_views, diff},
+        stage::StagePair,
+        version::{TreeRef, changed_nodes},
+    },
+};
+use gpui::{
+    App, Context, Entity, Render, Rgba, SharedString, TextRun, Window, canvas, div, font,
+    prelude::*,
+};
+
+use super::{TreeScreen, diagram::Diagram};
+use crate::{overlay::tree_physical_scale, session::Session, ui::theme};
+
+const STRIP_BACKGROUND: Rgba = Rgba {
+    a: 0.72,
+    ..theme::BACKGROUND
+};
+const HEADER_PADDING: f32 = 8.;
+
+impl TreeScreen {
+    fn ascendancy_index(n: u8) -> Option<usize> {
+        (1..=4).contains(&n).then(|| usize::from(n - 1))
+    }
+}
+
+fn league_label(version: &str) -> impl fmt::Display + '_ {
+    fmt::from_fn(move |f| match version.split_once('_') {
+        Some((major, minor)) => write!(f, "{major}.{minor}"),
+        None => f.write_str(version),
+    })
+}
+
+pub(super) fn header_warnings(
+    missing: usize,
+    changed: usize,
+    legacy: bool,
+) -> [Option<SharedString>; 3] {
+    [
+        (missing > 0).then(|| format!("누락 {missing}").into()),
+        (changed > 0).then(|| format!("변경 {changed}").into()),
+        (legacy && (changed > 0 || missing > 0)).then(|| "새 PoB 필요".into()),
+    ]
+}
+
+pub(super) struct StageDiagram {
+    pub(super) main: Rc<Diagram>,
+    title: SharedString,
+    counter: SharedString,
+    replacement: Option<SharedString>,
+    warnings: [Option<SharedString>; 3],
+}
+
+pub(super) struct TreeView {
+    data: Arc<TreeData>,
+    cur: usize,
+    pub(super) stage: StageDiagram,
+    ascendancy: [Option<Rc<Diagram>>; 4],
+    pub(super) held: Vec<TreeScreen>,
+    pub(super) opacity: u8,
+    pub(super) tree_scale: u8,
+    pub(super) client_height: u32,
+}
+
+impl TreeView {
+    pub(super) fn new(
+        session: &Session,
+        pair: StagePair,
+        tref: &TreeRef,
+        data: Arc<TreeData>,
+        opacity: u8,
+        tree_scale: u8,
+        client_height: u32,
+    ) -> Self {
+        let changed = changed_nodes(tref, session.pack());
+        Self {
+            stage: Self::stage(session, pair, tref, &data, changed),
+            cur: pair.cur,
+            ascendancy: Self::ascendancy(session, pair.cur, &data, changed),
+            data,
+            held: Vec::new(),
+            opacity: opacity.clamp(TREE_OPACITY_MIN, TREE_OPACITY_MAX),
+            tree_scale: tree_scale.clamp(TREE_SCALE_MIN, TREE_SCALE_MAX),
+            client_height,
+        }
+    }
+
+    pub(super) fn set_stage(
+        &mut self,
+        session: &Session,
+        pair: StagePair,
+        tref: &TreeRef,
+        data: Arc<TreeData>,
+    ) {
+        let changed = changed_nodes(tref, session.pack());
+        self.stage = Self::stage(session, pair, tref, &data, changed);
+        let specs = &session.active_pob().expect("검사한 PoB").specs;
+        let old = std::mem::replace(&mut self.cur, pair.cur);
+        if !Arc::ptr_eq(&self.data, &data)
+            || specs[old].tree_version != specs[pair.cur].tree_version
+        {
+            self.ascendancy = Self::ascendancy(session, pair.cur, &data, changed);
+            self.held.retain(|screen| match *screen {
+                TreeScreen::Ascendancy(n) => self.ascendancy[usize::from(n - 1)].is_some(),
+                _ => true,
+            });
+            self.data = data;
+        }
+    }
+
+    fn stage(
+        session: &Session,
+        pair: StagePair,
+        tref: &TreeRef,
+        data: &TreeData,
+        changed: Option<&BTreeSet<u32>>,
+    ) -> StageDiagram {
+        let specs = &session.active_pob().expect("검사한 PoB").specs;
+        let orbits = session.pack().orbits.as_ref().expect("검사한 각도 자료");
+        let prev = pair.prev.map(|index| &specs[index]);
+        let cur = &specs[pair.cur];
+        let sets = diff(prev, cur, data);
+        let main = Diagram::new(&sets, data, orbits, changed);
+        let warnings = header_warnings(sets.missing, main.changed_count, tref.legacy.is_some());
+        StageDiagram {
+            main: Rc::new(main),
+            title: if cur.title.contains(['\r', '\n']) {
+                cur.title.replace(['\r', '\n'], " ").into()
+            } else {
+                cur.title.as_str().into()
+            },
+            counter: format!("{}/{}", pair.position + 1, pair.count).into(),
+            replacement: tref.legacy.as_deref().map(|legacy| {
+                format!("{} → {}", league_label(legacy), league_label(&tref.version)).into()
+            }),
+            warnings,
+        }
+    }
+
+    fn ascendancy(
+        session: &Session,
+        cur: usize,
+        data: &TreeData,
+        changed: Option<&BTreeSet<u32>>,
+    ) -> [Option<Rc<Diagram>>; 4] {
+        let specs = &session.active_pob().expect("검사한 PoB").specs;
+        let version = &specs[cur].tree_version;
+        let orbits = session.pack().orbits.as_ref().expect("검사한 각도 자료");
+        ascendancy_views(specs.iter().filter(|s| &s.tree_version == version), data)
+            .map(|view| view.map(|sets| Rc::new(Diagram::new(&sets, data, orbits, changed))))
+    }
+
+    pub(super) fn hold(&mut self, screen: TreeScreen, phase: ActionPhase) -> bool {
+        match phase {
+            ActionPhase::Press => {
+                if let TreeScreen::Ascendancy(n) = screen
+                    && TreeScreen::ascendancy_index(n).is_none_or(|i| self.ascendancy[i].is_none())
+                {
+                    return false;
+                }
+                self.held.retain(|&held| held != screen);
+                self.held.push(screen);
+                true
+            }
+            ActionPhase::Release => {
+                let was_visible = self.held.last() == Some(&screen);
+                self.held.retain(|&held| held != screen);
+                was_visible
+            }
+            _ => false,
+        }
+    }
+
+    fn screen(&self) -> TreeScreen {
+        self.held.last().copied().unwrap_or(TreeScreen::Main)
+    }
+}
+
+impl Render for TreeView {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let diagram = Rc::clone(match self.screen() {
+            TreeScreen::Main => &self.stage.main,
+            TreeScreen::Ascendancy(n) => self.ascendancy[usize::from(n - 1)]
+                .as_ref()
+                .expect("선택한 전직 화면"),
+        });
+        let phys_scale = Some(tree_physical_scale(self.client_height, self.tree_scale));
+        div()
+            .size_full()
+            .overflow_hidden()
+            .opacity(f32::from(self.opacity) / 100.)
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |area, (), window, cx| diagram.paint(area, window, cx, phys_scale),
+                )
+                .size_full(),
+            )
+    }
+}
+
+pub(super) struct TreeHeaderView {
+    pub(super) tree: Entity<TreeView>,
+}
+
+impl TreeHeaderView {
+    fn gap(tree: &TreeView) -> f32 {
+        if tree.stage.replacement.is_some() {
+            4.
+        } else {
+            theme::GAP
+        }
+    }
+
+    fn labels(tree: &TreeView) -> impl Iterator<Item = (SharedString, Option<Rgba>)> + '_ {
+        let mode = match tree.screen() {
+            TreeScreen::Main => None,
+            TreeScreen::Ascendancy(n) => {
+                Some(["전직 1", "전직 2", "전직 3", "전직 4"][usize::from(n - 1)])
+            }
+        };
+        mode.into_iter()
+            .map(|text| (text.into(), Some(theme::MUTED_TEXT)))
+            .chain([(tree.stage.title.clone(), None)])
+            .chain(
+                tree.stage
+                    .replacement
+                    .iter()
+                    .chain([&tree.stage.counter])
+                    .map(|text| (text.clone(), Some(theme::MUTED_TEXT))),
+            )
+            .chain(
+                tree.stage
+                    .warnings
+                    .iter()
+                    .flatten()
+                    .map(|text| (text.clone(), Some(theme::WARNING))),
+            )
+    }
+
+    pub(super) fn content_width(tree: &TreeView, window: &Window, cx: &App, scale: f32) -> u32 {
+        let theme = cx.global::<theme::Theme>();
+        let font_size = theme.px(theme::FONT_SIZE, scale);
+        let gap = theme.px(Self::gap(tree), scale);
+        let mut width = theme.px(2. * HEADER_PADDING, scale);
+        let mut run = TextRun {
+            len: 0,
+            font: font(theme.font_family.clone()),
+            color: theme::TEXT.into(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        for (index, (text, _)) in Self::labels(tree).enumerate() {
+            if index != 0 {
+                width += gap;
+            }
+            if !text.is_empty() {
+                run.len = text.len();
+                width += window
+                    .text_system()
+                    .layout_line(text, font_size, std::slice::from_ref(&run), None)
+                    .width
+                    .ceil();
+            }
+        }
+        (f32::from(width) * scale).ceil() as u32
+    }
+}
+
+impl Render for TreeHeaderView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let tree = self.tree.read(cx);
+        let theme = cx.global::<theme::Theme>();
+        let scale = window.scale_factor();
+        div()
+            .size_full()
+            .overflow_hidden()
+            .flex()
+            .items_center()
+            .gap(theme.px(Self::gap(tree), scale))
+            .px(theme.px(HEADER_PADDING, scale))
+            .bg(STRIP_BACKGROUND)
+            .rounded(theme::px(3., scale))
+            .opacity(f32::from(tree.opacity) / 100.)
+            .font_family(theme.font_family.clone())
+            .text_size(theme.px(theme::FONT_SIZE, scale))
+            .line_height(theme.px(theme::FONT_SIZE * 1.35, scale))
+            .text_color(theme::TEXT)
+            .whitespace_nowrap()
+            .children(Self::labels(tree).map(|(text, color)| {
+                let label = div().child(text);
+                match color {
+                    Some(color) => label.flex_shrink_0().text_color(color),
+                    None => label.flex_1().min_w_0().truncate(),
+                }
+            }))
+    }
+}

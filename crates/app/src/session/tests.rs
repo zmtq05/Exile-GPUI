@@ -1,0 +1,132 @@
+use std::{collections::BTreeMap, path::Path, time::Instant};
+
+use exile_core::{
+    guide::{guide_files_in, read_guide_files},
+    ids::GemId,
+    log::LogEvent,
+    state::Loaded,
+};
+
+use super::*;
+
+#[test]
+fn campaign_timer_checkpoints_stay_with_slot_and_reset_only_guide_position() {
+    use exile_core::timer::TimerStatus;
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
+    let pack = Arc::new(DataPack::load(&root.join("datapack-mini"), Game::Poe1).unwrap());
+    let guide = read_guide_files(&guide_files_in(&root.join("guide/valid"))).unwrap();
+    let gem = GemId::from("Metadata/Items/Gems/SkillGemFireball");
+    let slots = (1..=2)
+        .map(|number| {
+            (
+                number,
+                Loaded {
+                    value: SlotState {
+                        character_name: "FixtureCharacter".into(),
+                        acquired: vec![gem.clone()],
+                        tree_stage: 3,
+                        ..SlotState::default()
+                    },
+                    writable: true,
+                    notices: Vec::new(),
+                },
+            )
+        })
+        .collect();
+    let bank = SlotBank::new(slots, 1, &pack, &guide).unwrap();
+    let mut session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
+    session.set_campaign_timer_enabled(true);
+    let guide_start = session.displayed().step_id;
+    assert!(
+        session
+            .toggle_campaign_timer(|| "2026-01-01T00:00:00Z".into())
+            .unwrap()
+    );
+    assert_eq!(session.take_slot_saves()[0].slot, 1);
+    let now = Instant::now();
+    let sample = |session: &mut Session, seconds| {
+        session.sample_campaign_timer(
+            now + Duration::from_secs(seconds),
+            true,
+            Some(Duration::ZERO),
+        );
+    };
+    for second in 0..60 {
+        sample(&mut session, second);
+    }
+    assert!(session.take_slot_saves().is_empty());
+    sample(&mut session, 60);
+    let saves = session.take_slot_saves();
+    assert_eq!(saves[0].slot, 1);
+    sample(&mut session, 61);
+    session.select_slot(2).unwrap();
+    assert_eq!(session.take_slot_saves()[0].slot, 1);
+    assert_eq!(session.campaign_timer_display().unwrap().total, 0);
+    session.select_slot(1).unwrap();
+    let saved = session.campaign_timer_display().unwrap();
+    assert_eq!((saved.total, saved.status), (61, TimerStatus::Stopped));
+    let town = AreaId::from("1_1_town");
+    session.apply_log(
+        &LogEvent::AreaGenerated {
+            level: 2,
+            area: town.clone(),
+            seed: None,
+        },
+        0,
+    );
+    assert_ne!(session.displayed().step_id, guide_start);
+    assert!(session.reset_campaign_timer().unwrap());
+    let reset = session.campaign_timer_display().unwrap();
+    assert_eq!(
+        (reset.total, reset.act, reset.status),
+        (0, "1막", TimerStatus::Stopped)
+    );
+    assert_eq!(
+        session.max_and_display(),
+        (guide_start.clone(), guide_start)
+    );
+    assert_eq!(session.last_area(), Some(&town));
+    let state = session.active_state();
+    assert_eq!(state.character_name, "FixtureCharacter");
+    assert_eq!(state.acquired, [gem]);
+    assert_eq!(state.tree_stage, 3);
+}
+
+#[test]
+fn set_tree_stage_saves_and_rejects_read_only() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
+    let pack = Arc::new(DataPack::load(&root.join("datapack-mini"), Game::Poe1).unwrap());
+    let guide = read_guide_files(&guide_files_in(&root.join("guide/valid"))).unwrap();
+    let make_session = |writable| {
+        let slots = BTreeMap::from([(
+            1,
+            Loaded {
+                value: SlotState::default(),
+                writable,
+                notices: Vec::new(),
+            },
+        )]);
+        let bank = SlotBank::new(slots, 1, &pack, &guide).unwrap();
+        Session::new(pack.clone(), guide.clone(), bank, &Settings::default()).unwrap()
+    };
+
+    let mut writable = make_session(true);
+    writable.take_slot_saves();
+    writable.set_tree_stage(3).unwrap();
+    let saves = writable.take_slot_saves();
+    assert_eq!(saves.len(), 1);
+    assert_eq!(saves[0].slot, 1);
+    let expected = SlotState {
+        tree_stage: 3,
+        ..writable.active_state().clone()
+    };
+    assert_eq!(saves[0].bytes, exile_core::state::to_json_bytes(&expected));
+    writable.set_tree_stage(3).unwrap();
+    assert!(writable.take_slot_saves().is_empty());
+
+    let mut read_only = make_session(false);
+    assert!(read_only.set_tree_stage(3).is_err());
+    assert_eq!(read_only.active_state().tree_stage, 0);
+    assert!(read_only.take_slot_saves().is_empty());
+}

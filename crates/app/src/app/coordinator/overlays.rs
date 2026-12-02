@@ -1,4 +1,4 @@
-use exile_core::input::ActionPhase;
+use exile_core::{input::ActionPhase, item_menu::ItemMenu};
 use exile_platform::{hook::HookHandle, window};
 use gpui::{AsyncApp, Task, WindowId};
 
@@ -14,10 +14,12 @@ use super::{
 };
 use crate::ui::{
     acquire_popup::AcquireWindow,
+    cheatsheets::CheatSheetWindow,
     gem_cut::GemCutWindow,
     gem_links::GemLinksWindow,
     guide_hint::{GuideHintWindow, HintTarget, LoadedHints},
     lab::LabWindow,
+    map_info::MapInfoWindow,
     tree_view::TreeOverlay,
 };
 
@@ -26,13 +28,29 @@ pub(super) struct TransientOverlays {
     pub(super) gem_links: Option<GemLinksWindow>,
     pub(super) gem_cut: Option<GemCutWindow>,
     pub(super) item_menu: Option<OpenItemMenu>,
+    pub(super) map_info: Option<(MapInfoWindow, ItemMenu)>,
+    pub(super) cheatsheet: Option<CheatSheetWindow>,
     pub(super) menu_widget: Option<OpenMenuWidget>,
     pub(super) guide_hint: GuideHint,
     pub(super) tree: TreeOverlay,
 }
 
 impl TransientOverlays {
+    pub(super) fn close_map_info(&mut self, cx: &mut AsyncApp) -> Option<ItemMenu> {
+        let (popup, links) = self.map_info.take()?;
+        popup.close(cx);
+        Some(links)
+    }
+
+    pub(super) fn close_cheatsheet(&mut self, cx: &mut AsyncApp) {
+        if let Some(popup) = self.cheatsheet.take() {
+            popup.close(cx);
+        }
+    }
+
     pub(super) fn close_transient(&mut self, cx: &mut AsyncApp, hook: Option<&HookHandle>) {
+        self.close_map_info(cx);
+        self.close_cheatsheet(cx);
         let Self {
             tree,
             gem_cut,
