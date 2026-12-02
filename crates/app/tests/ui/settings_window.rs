@@ -623,6 +623,14 @@ fn inactive_window_ignores_the_hotkey_and_the_close_box_closes() {
 }
 
 #[test]
+fn clean_platform_close_emits_close_and_leaves_removal_to_the_coordinator() {
+    let (mut opened, _dir) = open(ui("Gulim", 14));
+    assert!(!opened.cx.simulate_close());
+    assert_eq!(opened.events.borrow().as_slice(), [SettingsEvent::Close]);
+    assert!(!opened.shows("settings-close-warning"));
+}
+
+#[test]
 fn settings_window_preserves_its_anchor_unless_it_would_cross_the_work_area() {
     let rect = |x, y, width, height| PhysicalRect {
         x,
@@ -908,7 +916,10 @@ fn revert_restores_base() {
     let (mut opened, _dir, _) = open_pending(DEFAULT_SETTINGS_TOML);
     opened.click("settings-section-단축키");
     record(&mut opened, "settings-omni", "q");
+    opened.click("settings-close");
+    assert!(opened.shows("settings-close-warning"));
     opened.click("settings-revert");
+    assert!(!opened.shows("settings-close-warning"));
     assert!(opened.shows("settings-omni-value:CapsLock"));
     assert!(!opened.shows("settings-omni-error:트리 도식의 Q과(와) 같은 키입니다"));
     assert!(!opened.shows("settings-apply-band"));
@@ -1086,10 +1097,13 @@ fn apply_failure_shows_error_in_band_and_no_event() {
     opened.click("settings-section-단축키");
     opened.click("settings-copy_wait_ms-plus");
     std::fs::write(&path, "[broken").unwrap();
+    opened.click("settings-close");
+    assert!(opened.shows("settings-close-warning"));
     opened.click("settings-apply");
     opened.cx.run_until_parked();
     assert!(opened.shows("settings-apply-band"));
     assert!(opened.shows("settings-apply-error"));
+    assert!(!opened.shows("settings-close-warning"));
     assert!(opened.view.read_with(opened.cx, |view, _| {
         view.apply_save_error()
             .unwrap()
@@ -1101,6 +1115,9 @@ fn apply_failure_shows_error_in_band_and_no_event() {
         [ApplyResult::SaveFailed(_)]
     ));
     assert_eq!(std::fs::read_to_string(path).unwrap(), "[broken");
+    opened.click("settings-close");
+    assert!(opened.shows("settings-close-warning"));
+    assert!(opened.events.borrow().is_empty());
 }
 
 #[test]
@@ -1138,6 +1155,9 @@ fn spawn_failure_rebases_editor_before_correction_and_retry() {
     opened.view.read_with(opened.cx, |view, _| {
         assert_eq!(view.apply_save_error(), Some("저장됨 · 직접 재시작 필요"));
     });
+    opened.click("settings-close");
+    assert_eq!(opened.events.borrow().as_slice(), [SettingsEvent::Close]);
+    assert!(!opened.shows("settings-close-warning"));
     opened.click("settings-copy_wait_ms-minus");
     opened.click("settings-paste_delay_ms-plus");
     assert!(opened.shows("settings-change-count:변경 2개"));
@@ -1161,12 +1181,134 @@ fn closing_discards_pending() {
     let (mut opened, _dir, path) = open_pending(DEFAULT_SETTINGS_TOML);
     opened.click("settings-section-단축키");
     record(&mut opened, "settings-guide_next", "f6");
+    assert!(!opened.cx.simulate_close());
+    opened.cx.run_until_parked();
+    assert!(opened.shows("settings-close-warning"));
+    assert!(opened.events.borrow().is_empty());
+
+    edit_path(&mut opened, SettingKey::LogFile, "new-client.txt");
+    assert!(!opened.shows("settings-close-warning"));
     opened.click("settings-close");
+    assert!(opened.shows("settings-close-warning"));
+    assert!(opened.events.borrow().is_empty());
+    assert!(!opened.cx.simulate_close());
     assert_eq!(opened.events.borrow().as_slice(), [SettingsEvent::Close]);
     opened.cx.update(|window, _| window.remove_window());
     let mut reopened = reopen_pending(&path, SettingsSection::Hotkeys);
     assert!(reopened.shows("settings-guide_next-value:F4"));
     assert!(!reopened.shows("settings-apply-band"));
+}
+
+fn open_search() -> (Opened, TempDir, PathBuf) {
+    let (mut opened, dir, settings_path) =
+        open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Hotkeys);
+    let path = settings_path.with_file_name("search_strings.toml");
+    std::fs::write(
+        &path,
+        r#"
+[[list]]
+id = "vendor"
+name = "Original"
+
+[[list.entry]]
+name = "Tier"
+template = "tier:{n}"
+n = { start = 2, min = 1, max = 10 }
+"#,
+    )
+    .unwrap();
+    opened.click("settings-section-검색 목록");
+    opened.cx.run_until_parked();
+    (opened, dir, path)
+}
+
+fn search_input(opened: &mut Opened, id: &str) -> Entity<TextInput> {
+    opened
+        .view
+        .read_with(opened.cx, |view, _| view.search_input(id).unwrap().clone())
+}
+
+fn edit_search(opened: &mut Opened, id: &str, value: &str) {
+    let input = search_input(opened, id);
+    input.update(opened.cx, |input, cx| input.set_text(value, cx));
+    opened.cx.run_until_parked();
+}
+
+#[test]
+fn clean_search_reload_reads_external_changes_on_the_first_click() {
+    let (mut opened, _dir, path) = open_search();
+    let name = search_input(&mut opened, "search-list-name");
+    let source = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&path, source.replace("Original", "External")).unwrap();
+    opened.click("search-reload");
+    opened.cx.run_until_parked();
+    assert!(!opened.shows("search-reload-warning"));
+    name.read_with(opened.cx, |input, _| assert_eq!(input.text(), "External"));
+}
+
+#[test]
+fn dirty_search_reload_keeps_edits_until_confirmed_and_other_actions_disarm_it() {
+    let (mut opened, _dir, _path) = open_search();
+    let name = search_input(&mut opened, "search-list-name");
+    edit_search(&mut opened, "search-list-name", "Draft");
+    opened.click("search-reload");
+    assert!(opened.shows("search-reload-warning"));
+    name.read_with(opened.cx, |input, _| assert_eq!(input.text(), "Draft"));
+
+    opened.click("search-delete-list");
+    assert!(!opened.shows("search-reload-warning"));
+    assert!(opened.shows("search-confirm-list-delete"));
+    opened.click("search-reload");
+    assert!(opened.shows("search-reload-warning"));
+    assert!(!opened.shows("search-confirm-list-delete"));
+
+    edit_search(&mut opened, "search-list-name", "New draft");
+    assert!(!opened.shows("search-reload-warning"));
+    opened.click("search-reload");
+    assert!(opened.shows("search-reload-warning"));
+    name.read_with(opened.cx, |input, _| assert_eq!(input.text(), "New draft"));
+    opened.click("search-reload");
+    opened.cx.run_until_parked();
+    assert!(!opened.shows("search-reload-warning"));
+    name.read_with(opened.cx, |input, _| assert_eq!(input.text(), "Original"));
+}
+
+#[test]
+fn invalid_search_number_requires_reload_confirmation_even_with_a_clean_draft() {
+    let (mut opened, _dir, _path) = open_search();
+    let start = search_input(&mut opened, "search-n-start");
+    edit_search(&mut opened, "search-n-start", "-");
+    assert!(!opened.shows("search-dirty"));
+    opened.click("search-reload");
+    assert!(opened.shows("search-reload-warning"));
+    start.read_with(opened.cx, |input, _| assert_eq!(input.text(), "-"));
+    opened.click("search-reload");
+    opened.cx.run_until_parked();
+    assert!(!opened.shows("search-reload-warning"));
+    start.read_with(opened.cx, |input, _| assert_eq!(input.text(), "2"));
+}
+
+#[test]
+fn closing_with_search_edits_warns_on_each_tab_and_search_actions_disarm_close() {
+    let (mut opened, _dir, _path) = open_search();
+    edit_search(&mut opened, "search-list-name", "Draft");
+    opened.click("settings-close");
+    assert!(opened.shows("settings-close-warning"));
+    assert!(opened.events.borrow().is_empty());
+
+    opened.click("search-delete-list");
+    assert!(!opened.shows("settings-close-warning"));
+    opened.click("settings-close");
+    assert!(opened.shows("settings-close-warning"));
+    assert!(opened.events.borrow().is_empty());
+
+    opened.click("settings-section-일반");
+    assert!(!opened.shows("settings-close-warning"));
+    opened.click("settings-close");
+    assert!(opened.shows("settings-close-warning"));
+    assert!(opened.events.borrow().is_empty());
+    opened.click("settings-close");
+    assert_eq!(opened.events.borrow().as_slice(), [SettingsEvent::Close]);
 }
 
 #[test]

@@ -146,7 +146,9 @@ impl Coordinator {
                 if let Err(error) = done.result {
                     self.windows.notices.push(UiNotice::new(
                         "campaign-save",
-                        format!("캠페인 기록을 저장하지 못했습니다: {error}"),
+                        format!(
+                            "캠페인 기록을 저장하지 못했습니다(다음 기록 때 다시 시도): {error}"
+                        ),
                         NoticeLevel::Error,
                     ));
                 }
@@ -156,7 +158,7 @@ impl Coordinator {
                 if let Err(error) = done.result {
                     self.windows.notices.push(UiNotice::new(
                         "map-tracker-save",
-                        format!("맵 기록을 저장하지 못했습니다: {error}"),
+                        format!("맵 기록을 저장하지 못했습니다(다음 기록 때 다시 시도): {error}"),
                         NoticeLevel::Error,
                     ));
                 }

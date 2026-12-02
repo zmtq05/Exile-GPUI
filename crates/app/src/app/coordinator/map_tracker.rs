@@ -418,7 +418,7 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(path).unwrap(),
             format!(
-                "{MAP_RUNS_CSV_HEADER}\"2026-01-01T00:00:00Z\",\"MapSyntheticFirst\",\"MapSyntheticFirst\",80,0,0,1\n\"2026-01-01T00:00:00Z\",\"MapSyntheticSecond\",\"MapSyntheticSecond\",80,0,0,1\n"
+                "\u{FEFF}{MAP_RUNS_CSV_HEADER}\"2026-01-01T00:00:00Z\",\"MapSyntheticFirst\",\"MapSyntheticFirst\",80,0,0,1\n\"2026-01-01T00:00:00Z\",\"MapSyntheticSecond\",\"MapSyntheticSecond\",80,0,0,1\n"
             )
         );
     }

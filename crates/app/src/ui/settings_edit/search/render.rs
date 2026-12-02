@@ -572,6 +572,14 @@ impl SearchSection<'_, '_> {
                         .child("저장됨"),
                 })
             })
+            .when(ready.confirm_reload, |footer| {
+                footer.child(
+                    div()
+                        .text_color(rgb(WARNING_TEXT))
+                        .debug_selector(|| "search-reload-warning".into())
+                        .child("다시 읽으면 변경이 사라집니다 · 다시 누르면 진행"),
+                )
+            })
             .child(
                 self.row()
                     .flex_wrap()

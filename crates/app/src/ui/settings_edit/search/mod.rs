@@ -70,6 +70,7 @@ impl SearchInput {
     fn new(key: Field, cx: &mut Context<SettingsWindow>) -> Self {
         let entity = cx.new(|cx| TextInput::new("", cx));
         let observer = cx.observe(&entity, move |view, entity, cx| {
+            view.disarm_close(cx);
             let input = entity.read(cx);
             let composing = input.is_composing();
             let saving = view.search_saving(cx);
@@ -85,6 +86,12 @@ impl SearchInput {
                 if let LoadState::Ready(ready) = &mut view.search.state {
                     ready.edit(key, input.text());
                 }
+            }
+            if composition_changed
+                && composing
+                && let LoadState::Ready(ready) = &mut view.search.state
+            {
+                ready.confirm_reload = false;
             }
             if edited || composition_changed {
                 cx.notify();
@@ -128,6 +135,7 @@ struct ReadyState {
     new_id_text: String,
     new_name_text: String,
     confirm_delete_list: bool,
+    confirm_reload: bool,
     n_text: [String; 3],
     saving: bool,
     status: Option<SearchStatus>,
@@ -156,6 +164,7 @@ impl ReadyState {
             new_id_text: String::new(),
             new_name_text: String::new(),
             confirm_delete_list: false,
+            confirm_reload: false,
             n_text: Default::default(),
             saving: false,
             status: None,
@@ -225,6 +234,7 @@ impl ReadyState {
     }
 
     fn edit(&mut self, key: Field, text: &str) {
+        self.confirm_reload = false;
         match key {
             Field::NewId => self.new_id_text = text.to_owned(),
             Field::NewName => self.new_name_text = text.to_owned(),
@@ -559,6 +569,13 @@ impl SettingsWindow {
     }
 
     fn search_action(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
+        self.disarm_close(cx);
+        if !matches!(action, Action::Reload)
+            && let LoadState::Ready(ready) = &mut self.search.state
+            && std::mem::take(&mut ready.confirm_reload)
+        {
+            cx.notify();
+        }
         if self.search_blocked(cx)
             || (action.needs_valid_number() && self.search.has_number_parse_error())
         {
@@ -566,6 +583,15 @@ impl SettingsWindow {
         }
         match action {
             Action::Reload => {
+                if let LoadState::Ready(ready) = &mut self.search.state
+                    && !std::mem::take(&mut ready.confirm_reload)
+                    && (ready.dirty() || ready.has_invalid_numbers())
+                {
+                    ready.confirm_reload = true;
+                    ready.confirm_delete_list = false;
+                    cx.notify();
+                    return;
+                }
                 if let Some(path) = self.search.path.clone() {
                     self.pending_input_focus = None;
                     window.focus(&self.focus_handle, cx);

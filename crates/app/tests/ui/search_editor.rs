@@ -201,7 +201,11 @@ fn external_change_is_preserved_on_save_and_reloaded_on_request() {
     assert!(editor.shows("search-stale"));
     assert_eq!(fs::read_to_string(&editor.path).unwrap(), external);
     editor.click("search-reload");
+    assert!(editor.shows("search-reload-warning"));
+    assert_eq!(editor.text("search-value"), "edited");
+    editor.click("search-reload");
     assert_eq!(editor.text("search-value"), "external");
+    assert!(!editor.shows("search-reload-warning"));
     assert!(!editor.shows("search-stale"));
     assert!(!editor.shows("search-dirty"));
 }

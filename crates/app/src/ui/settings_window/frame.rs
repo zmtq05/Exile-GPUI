@@ -8,8 +8,7 @@ use gpui::{
 };
 
 use super::{
-    ERROR_TEXT, LocalKey, SettingsEvent, SettingsFit, SettingsSection, SettingsWindow,
-    closes_settings, editing,
+    ERROR_TEXT, LocalKey, SettingsFit, SettingsSection, SettingsWindow, closes_settings, editing,
 };
 use crate::ui::{
     hotkey_record::{RecordOutcome, record_key},
@@ -30,6 +29,7 @@ impl SettingsWindow {
         let mapper = cx.keyboard_mapper().clone();
         let shifted = move |keystroke| mapper.map_key_equivalent(keystroke, false).inner().clone();
         if let Some(field) = self.edits.recording_key() {
+            self.disarm_close(cx);
             // KeyDown 전파를 멈춰야 WM_SYSKEYDOWN이 시스템 메뉴나 창 닫기로 가지 않는다.
             cx.stop_propagation();
             if matches!(key, LocalKey::Capslock { .. }) && !window.is_window_active() {
@@ -53,6 +53,7 @@ impl SettingsWindow {
             cx.notify();
             return;
         }
+        let is_tab = matches!(key, LocalKey::Down { keystroke, .. } if keystroke.key == "tab");
         if closes_settings(
             self.hotkey.as_ref(),
             window.is_window_active(),
@@ -60,7 +61,9 @@ impl SettingsWindow {
             &shifted,
         ) {
             cx.stop_propagation();
-            cx.emit(SettingsEvent::Close);
+            self.request_close(cx);
+        } else if is_tab {
+            self.disarm_close(cx);
         }
     }
 }
@@ -168,33 +171,52 @@ impl Render for SettingsWindow {
                         theme::settings_button("✕", ButtonKind::Normal, theme, scale)
                             .debug_selector(|| "settings-close".into())
                             .id("settings-close")
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::Close))),
+                            .on_click(cx.listener(|this, _, _, cx| this.request_close(cx))),
                     ),
             )
-            .child(
-                div().flex().flex_auto().min_h_0().child(nav).child(
+            .when(self.close_armed, |frame| {
+                frame.child(
                     theme::padded(div(), theme, scale)
-                        .id(selected_section.token())
-                        .flex()
-                        .flex_col()
-                        .flex_auto()
-                        .min_w_0()
-                        .min_h_0()
-                        .overflow_scroll()
-                        .child(content)
-                        .when_some(save_error, |content, error| {
-                            content.child(
-                                div()
-                                    .text_color(gpui::rgb(ERROR_TEXT))
-                                    .debug_selector(|| "settings-save-error".into())
-                                    .child(error),
-                            )
-                        }),
-                ),
-            )
-            .when(self.edits.show_band(), |frame| {
-                frame.child(self.apply_band(scale, cx))
-            });
+                        .flex_shrink_0()
+                        .text_color(gpui::rgb(ERROR_TEXT))
+                        .debug_selector(|| "settings-close-warning".into())
+                        .child("저장하지 않은 변경이 있습니다. 다시 닫으면 버립니다"),
+                )
+            })
+            .child(
+                div()
+                    .flex()
+                    .flex_auto()
+                    .min_h_0()
+                    // Let the click finish before removing the warning and shifting the form.
+                    .capture_any_mouse_up(cx.listener(|this, _, _, cx| this.disarm_close(cx)))
+                    .child(nav)
+                    .child(
+                        theme::padded(div(), theme, scale)
+                            .id(selected_section.token())
+                            .flex()
+                            .flex_col()
+                            .flex_auto()
+                            .min_w_0()
+                            .min_h_0()
+                            .overflow_scroll()
+                            .child(content)
+                            .when_some(save_error, |content, error| {
+                                content.child(
+                                    div()
+                                        .text_color(gpui::rgb(ERROR_TEXT))
+                                        .debug_selector(|| "settings-save-error".into())
+                                        .child(error),
+                                )
+                            }),
+                    ),
+            );
+        let frame = frame.when(self.edits.show_band(), |frame| {
+            let band = self.apply_band(scale, cx);
+            frame.child(band.capture_any_mouse_up(cx.listener(|this, _, _, cx| {
+                this.disarm_close(cx);
+            })))
+        });
         let remeasure = std::mem::take(&mut self.remeasure);
         let Some(fit) = &self.fit else {
             return frame.size_full().into_any_element();

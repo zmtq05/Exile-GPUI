@@ -3,7 +3,7 @@ use std::{cell::Cell, io, path::PathBuf, rc::Rc, sync::Arc};
 
 use exile_core::{
     game::Game,
-    settings::{Hotkey, KeyName, Modifiers as HotkeyModifiers, Settings, Ui},
+    settings::{Hotkey, KeyName, Modifiers as HotkeyModifiers, SettingKey, Settings, Ui},
 };
 use gpui::{
     AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable as _, Keystroke, Modifiers,
@@ -212,7 +212,8 @@ pub struct SettingsWindow {
     font_list: UniformListScrollHandle,
     edits: SettingsEdits,
     search: SearchEdits,
-    _subscriptions: [Subscription; 7],
+    close_armed: bool,
+    _subscriptions: Vec<Subscription>,
 }
 
 impl EventEmitter<SettingsEvent> for SettingsWindow {}
@@ -242,11 +243,12 @@ impl SettingsWindow {
         );
         let search = SearchEdits::new(cx);
         let focus_handle = cx.focus_handle();
-        let subscriptions = [
+        let subscriptions = vec![
             cx.subscribe(&input, |this, _, event: &TextInputEvent, cx| match event {
                 TextInputEvent::Submit => this.apply_typed(cx),
             }),
             cx.observe(&input, |this, input, cx| {
+                this.disarm_close(cx);
                 let input = input.read(cx);
                 let composing = input.is_composing();
                 let composition_changed =
@@ -258,10 +260,12 @@ impl SettingsWindow {
             cx.on_focus(&focus_handle, window, Self::focus_input_after_root_draw),
             cx.observe(&settings, |_, _, cx| cx.notify()),
             cx.subscribe(&settings, |this, model, result: &ApplyResult, cx| {
+                this.disarm_close(cx);
                 this.edits.apply_finished(&model, result, cx);
                 cx.notify();
             }),
             cx.subscribe(&settings, |this, _, result: &SearchSaveResult, cx| {
+                this.disarm_close(cx);
                 this.search.save_finished(result, cx);
             }),
             cx.observe_window_activation(window, |this, window, cx| {
@@ -281,7 +285,7 @@ impl SettingsWindow {
         let font_query = input.read(cx).text().to_owned();
         let view = cx.weak_entity();
         window.on_window_should_close(cx, move |_, cx| {
-            let _ = view.update(cx, |_, cx| cx.emit(SettingsEvent::Close));
+            let _ = view.update(cx, Self::request_close);
             false
         });
         let mut this = Self {
@@ -309,8 +313,15 @@ impl SettingsWindow {
             font_list: UniformListScrollHandle::new(),
             edits,
             search,
+            close_armed: false,
             _subscriptions: subscriptions,
         };
+        for key in SettingKey::ALL {
+            if let Some(input) = this.edit_input(key) {
+                let subscription = cx.observe(input, |this, _, cx| this.disarm_close(cx));
+                this._subscriptions.push(subscription);
+            }
+        }
         if section == SettingsSection::General {
             this.scroll_to_current_font();
             window.focus(&this.input.read(cx).focus_handle(cx), cx);
@@ -321,6 +332,25 @@ impl SettingsWindow {
             window.focus(&this.focus_handle, cx);
         }
         this
+    }
+
+    pub(crate) fn request_close(&mut self, cx: &mut Context<Self>) {
+        // RestartFailed leaves a notice in the apply band after saving and rebasing the draft.
+        let unsaved_settings = self.edits.show_band()
+            && self.apply_save_error() != ApplyResult::RestartFailed.error_message();
+        if !self.close_armed && (unsaved_settings || self.search.has_unsaved_changes()) {
+            self.close_armed = true;
+            cx.notify();
+            return;
+        }
+        self.disarm_close(cx);
+        cx.emit(SettingsEvent::Close);
+    }
+
+    fn disarm_close(&mut self, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.close_armed) {
+            cx.notify();
+        }
     }
 
     pub(crate) fn fit_to_work_area(mut self, fit: Rc<SettingsFit>) -> Self {
