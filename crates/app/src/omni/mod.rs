@@ -1,4 +1,4 @@
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, collections::VecDeque, rc::Rc};
 
 use exile_core::{
     datapack::GemKind,
@@ -10,7 +10,7 @@ use exile_core::{
     input::{Action, ActionKey, ActionPhase},
     item_menu::ItemMenu,
     map_info::{MapInfoSettings, MapReport},
-    search_strings::{SearchStrings, UNIVERSAL_ID},
+    search_strings::{Cursor, SearchStrings, UNIVERSAL_ID},
 };
 use exile_platform::hook::{EndedMode, HookEvent};
 
@@ -326,9 +326,10 @@ struct Pending {
 pub struct PasteState {
     next_id: u64,
     view_generation: u64,
-    pending: Option<Pending>,
+    pending: VecDeque<Pending>,
     purchase_area: Option<u64>,
     pub wheel: Option<WheelSession>,
+    unrenderable_cursor: Option<Cursor>,
     pub popup: Option<Rc<Purchase>>,
     shown_purchase: Option<u64>,
 }
@@ -343,6 +344,101 @@ mod tests {
         search_strings::{Entry, EntryBody},
     };
     use std::{collections::BTreeMap, path::Path, sync::Arc};
+
+    fn start_wheel(paste: &mut PasteState, strings: &[&str]) {
+        let first = paste
+            .pick_generated(
+                "검색".into(),
+                strings.iter().map(|&text| text.to_owned()).collect(),
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(first.text, "a");
+        paste.outcome(PasteOutcome::Done {
+            id: first.id,
+            restored: true,
+        });
+        paste.wheel.as_mut().unwrap().epoch = Some(1);
+    }
+
+    #[test]
+    fn rejected_wheel_step_retries_before_advancing_to_third_entry() {
+        let mut paste = PasteState::default();
+        start_wheel(&mut paste, &["a", "b", "c"]);
+        let step = paste.step_for_epoch(false, 1).unwrap().unwrap();
+        assert_eq!(step.text, "b");
+
+        paste.outcome(PasteOutcome::ModifiersHeld { id: step.id });
+
+        assert_eq!(paste.wheel.as_ref().unwrap().cursor.index, 0);
+        assert_eq!(paste.step_for_epoch(false, 1).unwrap().unwrap().text, "b");
+    }
+
+    #[test]
+    fn rejected_wheel_step_can_retry_last_entry() {
+        let mut paste = PasteState::default();
+        start_wheel(&mut paste, &["a", "b"]);
+        let step = paste.step_for_epoch(false, 1).unwrap().unwrap();
+        assert_eq!(step.text, "b");
+
+        paste.outcome(PasteOutcome::ModifiersHeld { id: step.id });
+
+        assert_eq!(paste.step_for_epoch(false, 1).unwrap().unwrap().text, "b");
+    }
+
+    #[test]
+    fn rapid_wheel_steps_commit_in_delivery_order() {
+        let session = paste_session();
+        let mut paste = PasteState {
+            view_generation: session.view_generation(),
+            ..PasteState::default()
+        };
+        start_wheel(&mut paste, &["a", "b", "c"]);
+        let second = paste.step_for_epoch(false, 1).unwrap().unwrap();
+        let third = paste.step_for_epoch(false, 1).unwrap().unwrap();
+
+        assert_eq!(second.text, "b");
+        assert_eq!(third.text, "c");
+        assert_eq!(paste.wheel.as_ref().unwrap().cursor.index, 0);
+
+        for (id, index, restored) in [(second.id, 1, true), (third.id, 2, false)] {
+            let outcome = PasteOutcome::Done { id, restored };
+            assert!(paste.complete(outcome, &session, true).is_some());
+            assert_eq!(paste.wheel.as_ref().unwrap().cursor.index, index);
+        }
+        assert_eq!(paste.pending_id(), None);
+        assert!(paste.step_for_epoch(false, 1).is_none());
+    }
+
+    #[test]
+    fn rejected_wheel_step_preserves_later_queued_step() {
+        let mut paste = PasteState::default();
+        start_wheel(&mut paste, &["a", "b", "c"]);
+        let second = paste.step_for_epoch(false, 1).unwrap().unwrap();
+        let third = paste.step_for_epoch(false, 1).unwrap().unwrap();
+
+        paste.outcome(PasteOutcome::ModifiersHeld { id: second.id });
+        assert_eq!(paste.wheel.as_ref().unwrap().cursor.index, 0);
+        assert_eq!(paste.pending_id(), Some(third.id));
+
+        paste.outcome(PasteOutcome::Done {
+            id: third.id,
+            restored: true,
+        });
+        assert_eq!(paste.wheel.as_ref().unwrap().cursor.index, 2);
+        assert_eq!(paste.pending_id(), None);
+    }
+
+    #[test]
+    fn wheel_can_scroll_past_oversized_text_without_advancing_delivered_cursor() {
+        let mut paste = PasteState::default();
+        let oversized = "a".repeat(251);
+        start_wheel(&mut paste, &["a", &oversized, "c"]);
+
+        assert!(paste.step_for_epoch(false, 1).unwrap().is_err());
+        assert_eq!(paste.wheel.as_ref().unwrap().cursor.index, 0);
+        assert_eq!(paste.step_for_epoch(false, 1).unwrap().unwrap().text, "c");
+    }
 
     #[test]
     fn stale_wheel_scroll_preserves_new_wheel_position() {
@@ -430,7 +526,7 @@ mod tests {
             .pick_generated("상인".into(), vec!["b".into()])
             .unwrap()
             .unwrap();
-        paste.pending.as_mut().unwrap().purchase = Some(Rc::new(Purchase {
+        paste.pending.back_mut().unwrap().purchase = Some(Rc::new(Purchase {
             generation: purchase.id,
             slot_generation: 0,
             area_generation: 0,
@@ -438,17 +534,15 @@ mod tests {
             rows: Vec::new(),
         }));
         paste.end_wheel(1);
-        let pending = paste.pending.as_ref().unwrap();
+        let pending = paste.pending.back().unwrap();
         assert_eq!(pending.id, purchase.id);
         assert_eq!(pending.purchase.as_ref().unwrap().generation, purchase.id);
     }
 
-    #[test]
-    fn area_change_discards_the_purchase_wheel_and_its_pending_chunk() {
+    fn paste_session() -> Session {
         use crate::slots::SlotBank;
         use exile_core::{
             guide::{guide_files_in, read_guide_files},
-            log::LogEvent,
             settings::Settings,
         };
 
@@ -456,7 +550,14 @@ mod tests {
         let pack = Arc::new(DataPack::load(&fixtures.join("datapack-mini"), Game::Poe1).unwrap());
         let guide = read_guide_files(&guide_files_in(&fixtures.join("guide/valid"))).unwrap();
         let bank = SlotBank::new(BTreeMap::new(), 1, &pack, &guide).unwrap();
-        let mut session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
+        Session::new(pack, guide, bank, &Settings::default()).unwrap()
+    }
+
+    #[test]
+    fn area_change_discards_the_purchase_wheel_and_its_pending_chunk() {
+        use exile_core::log::LogEvent;
+
+        let mut session = paste_session();
         let mut paste = PasteState {
             view_generation: session.view_generation(),
             ..PasteState::default()

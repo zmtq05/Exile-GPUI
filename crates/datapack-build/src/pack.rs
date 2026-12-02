@@ -288,7 +288,13 @@ fn copy_hints(repo: &Path, output: &Path, game: Game) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn copy_layouts(repo: &Path, build_dir: &Path, output: &Path, game: Game) -> anyhow::Result<()> {
+pub(super) fn copy_layouts(
+    repo: &Path,
+    build_dir: &Path,
+    output: &Path,
+    game: Game,
+) -> anyhow::Result<()> {
+    let _lock = crate::layouts::lock_cache(build_dir)?;
     let cache = crate::layouts::cache_dir(build_dir);
     let list = cache.join(crate::layouts::LIST_FILE);
     metadata_if_present(&list)?;

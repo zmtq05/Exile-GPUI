@@ -1,5 +1,5 @@
-use std::collections::BTreeSet;
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -9,6 +9,8 @@ use anyhow::{Context, bail, ensure};
 use exile_core::game::Game;
 use exile_core::http_identity::user_agent;
 use exile_core::layouts::parse_file_name;
+
+use crate::staging;
 
 const RAW_BASE: &str = "https://raw.githubusercontent.com/Lailloken/Exile-UI/refs/heads";
 const WORKERS: usize = 4;
@@ -49,6 +51,12 @@ pub fn cache_dir(build_dir: &Path) -> PathBuf {
     build_dir.join(exile_core::layouts::DIR)
 }
 
+pub(crate) fn lock_cache(build_dir: &Path) -> anyhow::Result<staging::Lock> {
+    // The lock must stay in place while the cache directory is replaced.
+    staging::Lock::acquire(&build_dir.join(".layouts-lock"))
+        .context("지역 배치 그림 캐시 잠금을 얻지 못했습니다")
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub struct Report {
     pub version: u64,
@@ -57,7 +65,7 @@ pub struct Report {
 }
 
 pub fn run(build_dir: &Path, game: Game) -> anyhow::Result<Report> {
-    run_with(RAW_BASE, &source(game), &cache_dir(build_dir))
+    run_with(RAW_BASE, &source(game), build_dir)
 }
 
 fn agent() -> anyhow::Result<ureq::Agent> {
@@ -131,6 +139,7 @@ fn sync_pictures(
     base: &str,
     source: &Source,
     zones: &Path,
+    cached_zones: Option<&Path>,
     names: &[String],
 ) -> anyhow::Result<usize> {
     let next = AtomicUsize::new(0);
@@ -148,20 +157,29 @@ fn sync_pictures(
                         break;
                     };
                     let result = (|| {
+                        let cached = cached_zones
+                            .and_then(|dir| fs::read(dir.join(name)).ok())
+                            .filter(|bytes| decodes_as_jpeg(bytes));
+                        let bytes = match cached {
+                            Some(bytes) => bytes,
+                            None => {
+                                let address =
+                                    url(base, source, &format!("{}/{name}", source.folder));
+                                let bytes = fetch_retrying(agent, &address, MAX_IMAGE_BYTES)?;
+                                ensure!(
+                                    decodes_as_jpeg(&bytes),
+                                    "JPEG로 읽을 수 없는 응답: {address}"
+                                );
+                                downloaded.fetch_add(1, Ordering::Relaxed);
+                                bytes
+                            }
+                        };
                         let target = zones.join(name);
-                        if fs::read(&target).is_ok_and(|bytes| decodes_as_jpeg(&bytes)) {
-                            return Ok(());
-                        }
-                        let address = url(base, source, &format!("{}/{name}", source.folder));
-                        let bytes = fetch_retrying(agent, &address, MAX_IMAGE_BYTES)?;
-                        ensure!(
-                            decodes_as_jpeg(&bytes),
-                            "JPEG로 읽을 수 없는 응답: {address}"
-                        );
-                        let part = zones.join(format!(".{name}.part"));
-                        fs::write(&part, &bytes)?;
-                        fs::rename(&part, &target)?;
-                        downloaded.fetch_add(1, Ordering::Relaxed);
+                        fs::File::create_new(&target)
+                            .and_then(|mut file| file.write_all(&bytes))
+                            .with_context(|| {
+                                format!("지역 배치 그림 쓰기 실패: {}", target.display())
+                            })?;
                         Ok(())
                     })();
                     if let Err(error) = result {
@@ -181,59 +199,73 @@ fn sync_pictures(
     }
 }
 
-fn run_with(base: &str, source: &Source, cache: &Path) -> anyhow::Result<Report> {
+fn run_with(base: &str, source: &Source, build_dir: &Path) -> anyhow::Result<Report> {
     let agent = agent()?;
-    let _lock = crate::staging::Lock::acquire(cache)?;
+    let _lock = lock_cache(build_dir)?;
+    let cache = cache_dir(build_dir);
     let version_bytes = fetch_retrying(&agent, &url(base, source, source.version), MAX_JSON_BYTES)?;
     let version = parse_version(&version_bytes)?;
     let list_bytes = fetch_retrying(&agent, &url(base, source, source.list), MAX_JSON_BYTES)?;
     let names = read_list(&list_bytes)?;
 
-    let zones = cache.join(ZONES);
     let cached = fs::read(cache.join(VERSION_FILE))
         .ok()
         .and_then(|bytes| parse_version(&bytes).ok());
-    if cached != Some(version) {
-        match fs::remove_dir_all(&zones) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error).context("이전 그림 폴더를 지우지 못했습니다"),
-        }
-        match fs::remove_file(cache.join(LIST_FILE)) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error).context("이전 목록을 지우지 못했습니다"),
-        }
-        fs::write(cache.join(VERSION_FILE), &version_bytes)?;
-    }
-    fs::create_dir_all(&zones)?;
+    let cached_zones = cache.join(ZONES);
+    let (temporary, backup) =
+        staging::generation_paths(build_dir, "layouts", "", &staging::generation_id()?);
+    fs::create_dir(&temporary)?;
+    let result = (|| {
+        let zones = temporary.join(ZONES);
+        fs::create_dir(&zones)?;
+        let downloaded = sync_pictures(
+            &agent,
+            base,
+            source,
+            &zones,
+            (cached == Some(version)).then_some(cached_zones.as_path()),
+            &names,
+        )?;
+        fs::write(temporary.join(VERSION_FILE), &version_bytes)?;
+        fs::write(temporary.join(LIST_FILE), &list_bytes)?;
 
-    let downloaded = sync_pictures(&agent, base, source, &zones, &names)?;
-
-    let wanted: BTreeSet<&str> = names.iter().map(String::as_str).collect();
-    for entry in fs::read_dir(&zones)? {
-        let entry = entry?;
-        if !entry
-            .file_name()
-            .to_str()
-            .is_some_and(|n| wanted.contains(n))
-        {
-            fs::remove_file(entry.path())
-                .with_context(|| format!("남은 파일 삭제 실패: {}", entry.path().display()))?;
+        let previous = cache.is_dir().then_some(backup.as_path());
+        staging::replace_dir(&temporary, &cache, previous, || Ok(()))?;
+        if let Some(previous) = previous {
+            remove_temporary(previous);
         }
+        Ok(Report {
+            version,
+            total: names.len(),
+            downloaded,
+        })
+    })();
+    if result.is_err() {
+        remove_temporary(&temporary);
     }
-    fs::write(cache.join(LIST_FILE), &list_bytes)?;
-    Ok(Report {
-        version,
-        total: names.len(),
-        downloaded,
-    })
+    result
+}
+
+fn remove_temporary(path: &Path) {
+    if let Err(error) = fs::remove_dir_all(path) {
+        eprintln!(
+            "임시 지역 배치 그림 폴더 제거 실패: {}: {error}",
+            path.display()
+        );
+    }
 }
 
 pub(crate) fn read_cache(cache: &Path) -> anyhow::Result<Option<(Vec<String>, PathBuf)>> {
     let list = match fs::read(cache.join(LIST_FILE)) {
         Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            if !cache.try_exists()? {
+                return Ok(None);
+            }
+            return Err(error).context(
+                "지역 배치 그림 캐시가 불완전합니다. `datapack-build layouts`를 다시 실행하세요",
+            );
+        }
         Err(error) => return Err(error).context("지역 배치 그림 목록을 읽지 못했습니다"),
     };
     let names = read_list(&list)?;
@@ -323,10 +355,11 @@ mod tests {
     #[test]
     fn downloads_once_per_version_and_mirrors_the_list() {
         let (base, seen) = serve(branch(3, &NAMES, &jpeg()));
-        let cache = tempfile::tempdir().unwrap();
+        let build = tempfile::tempdir().unwrap();
+        let cache = cache_dir(build.path());
         let source = source(Game::Poe1);
 
-        let first = run_with(&base, &source, cache.path()).unwrap();
+        let first = run_with(&base, &source, build.path()).unwrap();
         assert_eq!(
             first,
             Report {
@@ -336,18 +369,18 @@ mod tests {
             }
         );
         for name in NAMES {
-            assert!(cache.path().join("zones").join(name).is_file(), "{name}");
+            assert!(cache.join("zones").join(name).is_file(), "{name}");
         }
         assert!(
             seen.lock()
                 .unwrap()
                 .contains(&"/layouts/zones/1_1_2%201.jpg".to_owned())
         );
-        let (names, _) = read_cache(cache.path()).unwrap().unwrap();
+        let (names, _) = read_cache(&cache).unwrap().unwrap();
         assert_eq!(names, NAMES);
 
         let requests = seen.lock().unwrap().len();
-        let second = run_with(&base, &source, cache.path()).unwrap();
+        let second = run_with(&base, &source, build.path()).unwrap();
         assert_eq!(second.downloaded, 0);
         assert_eq!(seen.lock().unwrap().len(), requests + 2);
     }
@@ -355,14 +388,15 @@ mod tests {
     #[test]
     fn a_new_version_replaces_cached_pictures_and_drops_stale_ones() {
         let (base, _) = serve(branch(4, &NAMES, &jpeg()));
-        let cache = tempfile::tempdir().unwrap();
-        let zones = cache.path().join("zones");
-        fs::create_dir(&zones).unwrap();
-        fs::write(cache.path().join(VERSION_FILE), r#"{"version": 3}"#).unwrap();
+        let build = tempfile::tempdir().unwrap();
+        let cache = cache_dir(build.path());
+        let zones = cache.join("zones");
+        fs::create_dir_all(&zones).unwrap();
+        fs::write(cache.join(VERSION_FILE), r#"{"version": 3}"#).unwrap();
         fs::write(zones.join("1_1_2 1.jpg"), b"old").unwrap();
         fs::write(zones.join("9_9_9 1.jpg"), b"old").unwrap();
 
-        let report = run_with(&base, &source(Game::Poe1), cache.path()).unwrap();
+        let report = run_with(&base, &source(Game::Poe1), build.path()).unwrap();
         assert_eq!(report.downloaded, 3);
         assert!(decodes_as_jpeg(
             &fs::read(zones.join("1_1_2 1.jpg")).unwrap()
@@ -373,24 +407,104 @@ mod tests {
     #[test]
     fn a_non_jpeg_body_fails_without_leaving_a_picture_or_a_list() {
         let (base, _) = serve(branch(1, &["1_1_2 1.jpg"], b"<html>nope</html>"));
-        let cache = tempfile::tempdir().unwrap();
-        let error = run_with(&base, &source(Game::Poe1), cache.path()).unwrap_err();
+        let build = tempfile::tempdir().unwrap();
+        let error = run_with(&base, &source(Game::Poe1), build.path()).unwrap_err();
         assert!(format!("{error:#}").contains("JPEG"), "{error:#}");
-        assert!(!cache.path().join("zones/1_1_2 1.jpg").exists());
-        assert!(read_cache(cache.path()).unwrap().is_none());
+        assert!(!cache_dir(build.path()).exists());
+        assert!(read_cache(&cache_dir(build.path())).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_rejected_new_generation_keeps_the_previous_generation_packable() {
+        let root = tempfile::tempdir().unwrap();
+        let build = root.path().join("build");
+        let cache = cache_dir(&build);
+        let source = source(Game::Poe1);
+        let image = jpeg();
+        let v1 = branch(1, &NAMES, &image);
+        let (base, _) = serve(v1.clone());
+        run_with(&base, &source, &build).unwrap();
+
+        let mut updated = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new(&mut updated)
+            .encode(&[90; 12], 2, 2, image::ExtendedColorType::Rgb8)
+            .unwrap();
+        let mut v2 = branch(2, &["1_1_2 1.jpg", "1_1_2 2.jpg"], &updated);
+        v2.insert(
+            "/layouts/zones/1_1_2%202.jpg".into(),
+            b"not a JPEG".to_vec(),
+        );
+        let (base, _) = serve(v2);
+        let error = run_with(&base, &source, &build).unwrap_err();
+        assert!(format!("{error:#}").contains("JPEG"), "{error:#}");
+        for file in [VERSION_FILE, LIST_FILE] {
+            assert_eq!(
+                &fs::read(cache.join(file)).unwrap(),
+                &v1[&format!("/layouts/{file}")]
+            );
+        }
+        for name in NAMES {
+            assert_eq!(fs::read(cache.join(ZONES).join(name)).unwrap(), image);
+        }
+        assert!(!cache.join(ZONES).join("1_1_2 2.jpg").exists());
+
+        let notice = exile_core::layouts::NOTICE;
+        let notices = root.path().join("tools/datapack/layouts/poe1");
+        fs::create_dir_all(&notices).unwrap();
+        fs::write(notices.join(notice), "Synthetic notice").unwrap();
+        let output = root.path().join("pack");
+        fs::create_dir(&output).unwrap();
+        crate::pack::copy_layouts(root.path(), &build, &output, Game::Poe1).unwrap();
+        for name in &NAMES[..2] {
+            assert_eq!(fs::read(output.join("layouts").join(name)).unwrap(), image);
+        }
+        assert!(output.join(notice).is_file());
+    }
+
+    #[test]
+    fn packing_fails_while_the_layout_publisher_holds_the_lock() {
+        let root = tempfile::tempdir().unwrap();
+        let build = root.path().join("build");
+        let output = root.path().join("pack");
+        fs::create_dir(&output).unwrap();
+        let publisher = lock_cache(&build).unwrap();
+        let error =
+            crate::pack::copy_layouts(root.path(), &build, &output, Game::Poe1).unwrap_err();
+        assert!(
+            format!("{error:#}").contains("배치 그림 캐시 잠금"),
+            "{error:#}"
+        );
+        drop(publisher);
+
+        crate::pack::copy_layouts(root.path(), &build, &output, Game::Poe1).unwrap();
+        assert!(!output.join("layouts").exists());
+    }
+
+    #[test]
+    fn packing_rejects_an_existing_cache_without_a_list() {
+        let root = tempfile::tempdir().unwrap();
+        let build = root.path().join("build");
+        let cache = cache_dir(&build);
+        fs::create_dir_all(&cache).unwrap();
+        fs::write(cache.join(VERSION_FILE), br#"{"version":1}"#).unwrap();
+        let output = root.path().join("pack");
+        fs::create_dir(&output).unwrap();
+        let error =
+            crate::pack::copy_layouts(root.path(), &build, &output, Game::Poe1).unwrap_err();
+        assert!(format!("{error:#}").contains("불완전"), "{error:#}");
     }
 
     #[test]
     fn a_broken_cached_picture_is_downloaded_again_but_good_ones_are_not() {
         let (base, seen) = serve(branch(5, &NAMES, &jpeg()));
-        let cache = tempfile::tempdir().unwrap();
+        let build = tempfile::tempdir().unwrap();
         let source = source(Game::Poe1);
-        run_with(&base, &source, cache.path()).unwrap();
-        let zones = cache.path().join("zones");
+        run_with(&base, &source, build.path()).unwrap();
+        let zones = cache_dir(build.path()).join("zones");
         fs::write(zones.join("1_1_2 x.jpg"), &jpeg()[..20]).unwrap();
         let before = seen.lock().unwrap().len();
 
-        let report = run_with(&base, &source, cache.path()).unwrap();
+        let report = run_with(&base, &source, build.path()).unwrap();
         assert_eq!(report.downloaded, 1);
         assert!(decodes_as_jpeg(
             &fs::read(zones.join("1_1_2 x.jpg")).unwrap()
@@ -403,10 +517,10 @@ mod tests {
         let truncated = jpeg()[..20].to_vec();
         assert!(truncated.starts_with(&[0xFF, 0xD8, 0xFF]));
         let (base, _) = serve(branch(1, &["1_1_2 1.jpg"], &truncated));
-        let cache = tempfile::tempdir().unwrap();
-        let error = run_with(&base, &source(Game::Poe1), cache.path()).unwrap_err();
+        let build = tempfile::tempdir().unwrap();
+        let error = run_with(&base, &source(Game::Poe1), build.path()).unwrap_err();
         assert!(format!("{error:#}").contains("JPEG"), "{error:#}");
-        assert!(!cache.path().join("zones/1_1_2 1.jpg").exists());
+        assert!(!cache_dir(build.path()).exists());
     }
 
     #[test]

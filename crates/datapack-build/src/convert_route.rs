@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::fmt::Write;
+use std::fs;
 use std::path::Path;
 
 use anyhow::{Context, bail};
@@ -14,7 +15,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use unicode_normalization::UnicodeNormalization;
 
-use crate::{config::BuildConfig, exceptions::Exceptions};
+use crate::{config::BuildConfig, exceptions::Exceptions, staging};
 
 pub type ConvertError = anyhow::Error;
 
@@ -583,8 +584,7 @@ fn array<'a>(items: impl Iterator<Item = &'a str>) -> String {
 }
 
 fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> anyhow::Result<T> {
-    let bytes =
-        std::fs::read(path).with_context(|| format!("{}을 읽을 수 없습니다", path.display()))?;
+    let bytes = fs::read(path).with_context(|| format!("{}을 읽을 수 없습니다", path.display()))?;
     serde_json::from_slice(&bytes)
         .with_context(|| format!("{}을 해석할 수 없습니다", path.display()))
 }
@@ -627,18 +627,82 @@ pub fn run(
         );
         converted.push((act, text));
     }
-    let out_dir = repo.join("tools/datapack/converted");
-    std::fs::create_dir_all(&out_dir)?;
-    for (act, text) in converted {
-        std::fs::write(out_dir.join(format!("act-{act}.toml")), text)?;
+    let parent = repo.join("tools/datapack");
+    let out_dir = parent.join("converted");
+    let _lock = staging::Lock::acquire(&parent).context("가이드 변환 게시 잠금 실패")?;
+    let (temporary, backup) =
+        staging::generation_paths(&parent, "converted", "", &staging::generation_id()?);
+    fs::create_dir(&temporary)?;
+    let result = publish_acts(&temporary, &out_dir, &backup, converted);
+    if result.is_err() {
+        remove_temporary(&temporary);
     }
+    result?;
     println!("경고: {warning_count}개\n출력: {}", out_dir.display());
     Ok(())
+}
+
+fn publish_acts(
+    temporary: &Path,
+    out_dir: &Path,
+    backup: &Path,
+    converted: Vec<(u8, String)>,
+) -> anyhow::Result<()> {
+    for (act, text) in converted {
+        let path = temporary.join(format!("act-{act}.toml"));
+        fs::write(&path, text)
+            .with_context(|| format!("변환 가이드 쓰기 실패: {}", path.display()))?;
+    }
+    let previous = out_dir.is_dir().then_some(backup);
+    staging::replace_dir(temporary, out_dir, previous, || Ok(()))?;
+    if let Some(previous) = previous {
+        remove_temporary(previous);
+    }
+    Ok(())
+}
+
+fn remove_temporary(path: &Path) {
+    if let Err(error) = fs::remove_dir_all(path) {
+        eprintln!(
+            "임시 변환 가이드 폴더 제거 실패: {}: {error}",
+            path.display()
+        );
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_staged_write_failure_preserves_all_published_acts() {
+        let parent = tempfile::tempdir().unwrap();
+        let out_dir = parent.path().join("converted");
+        let temporary = parent.path().join(".converted-temporary");
+        let backup = parent.path().join(".converted-previous");
+        fs::create_dir(&out_dir).unwrap();
+        fs::create_dir_all(temporary.join("act-6.toml")).unwrap();
+        let previous: Vec<_> = (1..=10)
+            .map(|act| {
+                let path = out_dir.join(format!("act-{act}.toml"));
+                let bytes = format!("previous = {act}\n").into_bytes();
+                fs::write(&path, &bytes).unwrap();
+                (path, bytes)
+            })
+            .collect();
+        let converted = (1..=10)
+            .map(|act| (act, format!("new = {act}\n")))
+            .collect();
+
+        let error = publish_acts(&temporary, &out_dir, &backup, converted).unwrap_err();
+        assert!(format!("{error:#}").contains("act-6.toml"), "{error:#}");
+        assert!(temporary.join("act-5.toml").is_file());
+        assert!(!temporary.join("act-7.toml").exists());
+        assert!(!backup.exists());
+        for (path, bytes) in previous {
+            assert_eq!(fs::read(path).unwrap(), bytes);
+        }
+    }
 
     #[test]
     fn canonical_step_serializes_fields_in_hash_order() {

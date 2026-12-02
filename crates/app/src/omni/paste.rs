@@ -75,7 +75,7 @@ impl PasteState {
         rows.sort_unstable_by(|a, b| {
             (a.original_act != act, &a.gem).cmp(&(b.original_act != act, &b.gem))
         });
-        self.pending.as_mut().expect("generated request").purchase = Some(Rc::new(Purchase {
+        self.pending.back_mut().expect("generated request").purchase = Some(Rc::new(Purchase {
             generation: request.id,
             slot_generation: session.view_generation(),
             area_generation: session.area_generation(),
@@ -91,7 +91,7 @@ impl PasteState {
         session: &Session,
         foreground: bool,
     ) -> Option<&Rc<Purchase>> {
-        let pending = self.pending.as_ref()?;
+        let pending = self.pending.back()?;
         let purchase = pending.purchase.as_ref()?;
         (foreground
             && matches!(outcome, PasteOutcome::Done{id,..} if *id == pending.id)
@@ -105,15 +105,14 @@ impl PasteState {
         session: &Session,
         foreground: bool,
     ) -> Option<UiNotice> {
-        let id = outcome.id()?;
-        if outcome.is_copy() || self.pending_id() != Some(id) {
+        if outcome.is_copy() {
             return None;
         }
+        let id = outcome.id()?;
+        let pending = self.pending.iter().find(|pending| pending.id == id)?;
         if !foreground
             || self.view_generation != session.view_generation()
-            || self
-                .pending
-                .as_ref()?
+            || pending
                 .purchase
                 .as_ref()
                 .is_some_and(|p| !p.current(session))
@@ -194,11 +193,12 @@ impl PasteState {
     }
 
     pub fn pending_id(&self) -> Option<u64> {
-        self.pending.as_ref().map(|p| p.id)
+        self.pending.back().map(|p| p.id)
     }
     pub fn clear(&mut self) {
-        self.pending = None;
+        self.pending.clear();
         self.wheel = None;
+        self.unrenderable_cursor = None;
         self.purchase_area = None;
     }
 
@@ -210,14 +210,10 @@ impl PasteState {
             .is_some_and(|wheel| wheel.epoch.is_some_and(ended))
         {
             self.wheel = None;
+            self.unrenderable_cursor = None;
         }
-        if self
-            .pending
-            .as_ref()
-            .is_some_and(|pending| pending.snapshot.epoch.is_some_and(ended))
-        {
-            self.pending = None;
-        }
+        self.pending
+            .retain(|pending| !pending.snapshot.epoch.is_some_and(ended));
     }
 
     pub fn pick(
@@ -289,8 +285,7 @@ impl PasteState {
         cursor: Cursor,
         text: String,
     ) -> PasteRequest {
-        self.wheel = None;
-        self.purchase_area = None;
+        self.clear();
         self.request(
             WheelSession {
                 selection: Arc::new(selection),
@@ -305,7 +300,7 @@ impl PasteState {
         self.popup = None;
         self.next_id = (self.next_id + 1) & (u64::MAX >> 4);
         let id = self.next_id;
-        self.pending = Some(Pending {
+        self.pending.push_back(Pending {
             id,
             view_generation: self.view_generation,
             snapshot,
@@ -326,12 +321,25 @@ impl PasteState {
     }
 
     pub fn step(&mut self, up: bool) -> Option<Result<PasteRequest, UiNotice>> {
-        let wheel = self.wheel.as_mut()?;
-        let text = match Self::validate_text(wheel.step(up)?, &wheel.selection.label) {
+        let wheel = self.wheel.as_ref()?;
+        let mut snapshot = self
+            .pending
+            .back()
+            .filter(|pending| pending.snapshot.epoch == wheel.epoch)
+            .map_or(wheel, |pending| &pending.snapshot)
+            .clone();
+        if let Some(cursor) = self.unrenderable_cursor {
+            snapshot.cursor = cursor;
+        }
+        let text = match Self::validate_text(snapshot.step(up)?, &snapshot.selection.label) {
             Ok(text) => text,
-            Err(notice) => return Some(Err(notice)),
+            Err(notice) => {
+                // 길이 제한에 걸린 항목도 다음 스크롤로 지나갈 수 있다.
+                self.unrenderable_cursor = Some(snapshot.cursor);
+                return Some(Err(notice));
+            }
         };
-        let snapshot = wheel.clone();
+        self.unrenderable_cursor = None;
         Some(Ok(self.request(snapshot, text)))
     }
     pub fn outcome(&mut self, outcome: PasteOutcome) -> Option<UiNotice> {
@@ -339,22 +347,25 @@ impl PasteState {
             return None;
         }
         let id = outcome.id()?;
-        let pending = self.pending.as_ref()?;
-        if pending.id != id || pending.view_generation != self.view_generation {
-            return None;
+        let index = self.pending.iter().position(|pending| {
+            pending.id == id && pending.view_generation == self.view_generation
+        })?;
+        let pending = self.pending.remove(index)?;
+        if index == self.pending.len() && !matches!(outcome, PasteOutcome::Done { .. }) {
+            self.unrenderable_cursor = None;
         }
-        let pending = self.pending.take().expect("최신 요청");
         match outcome {
             PasteOutcome::Done { .. } => {
                 let snapshot = pending.snapshot;
                 let entry = &snapshot.selection.entry;
-                if !entry.scrollable() {
+                if snapshot.epoch != self.wheel.as_ref().and_then(|wheel| wheel.epoch)
+                    || !entry.scrollable()
+                {
                     return None;
                 }
                 let text = format!("{} {}", entry.name, entry.position_label(snapshot.cursor));
-                if self.wheel.is_none() {
-                    self.wheel = Some(snapshot);
-                }
+                drop(self.pending.drain(..index));
+                self.wheel = Some(snapshot);
                 Some(UiNotice::new("wheel", text, NoticeLevel::Info))
             }
             PasteOutcome::ModifiersHeld { .. } => Some(UiNotice::new(

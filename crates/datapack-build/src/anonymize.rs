@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet};
-use std::fmt;
+use std::fmt::{self, Write};
 
 use exile_core::log::{LogEvent, parse_line};
 use exile_core::patch::PatchVersion;
@@ -118,7 +118,16 @@ pub fn anonymize_range(
                     "{header}] Web root: https://patch.example/patch/{patch}/"
                 ));
             }
-            LogEvent::AreaGenerated { .. } => output.push_str(line),
+            LogEvent::AreaGenerated { level, area, seed } => {
+                write!(
+                    output,
+                    r#"{header}] Generating level {level} area "{area}""#
+                )
+                .expect("writing to String");
+                if let Some(seed) = seed {
+                    write!(output, " with seed {seed}").expect("writing to String");
+                }
+            }
             LogEvent::AreaEntered { .. } => continue,
             LogEvent::PlayerDeath => continue,
         }

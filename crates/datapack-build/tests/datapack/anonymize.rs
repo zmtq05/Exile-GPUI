@@ -1,5 +1,5 @@
 use datapack_build::anonymize::{AnonymizeError, anonymize, anonymize_range};
-use exile_core::log::parse_line;
+use exile_core::log::{LogEvent, parse_line};
 
 const SAMPLE: &str = include_str!("../fixtures/log_sample.txt");
 const HEADER: &str = "2026/11/09 12:34:56 100 a1b2 [INFO Client 1]";
@@ -89,6 +89,19 @@ fn rebuilds_web_root_with_only_the_validated_patch() {
         format!("{HEADER} Web root: https://patch.example/patch/3.29.3.4/\n")
     );
     assert!(parse_line(output.trim_end()).is_some());
+}
+
+#[test]
+fn rebuilds_area_generation_without_trailing_private_text() {
+    for seed in [" with seed 123", ""] {
+        let expected = format!("{HEADER} Generating level 5 area \"MockArea\"{seed}");
+        let input = format!("{expected} SyntheticPrivateMarker\n");
+        let event = parse_line(&input).unwrap();
+        assert!(matches!(event, LogEvent::AreaGenerated { .. }));
+        let output = anonymize_range(&input, Some(1), Some(1)).unwrap();
+        assert_eq!(output, format!("{expected}\n"));
+        assert_eq!(parse_line(&output), Some(event));
+    }
 }
 
 #[test]
