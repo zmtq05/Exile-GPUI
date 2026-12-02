@@ -9,7 +9,7 @@ use exile_core::{
     lab::{self, Tracker},
     log::LogEvent,
 };
-use exile_platform::instance::open_url;
+use exile_platform::{clipboard, instance::open_url};
 use gpui::{AsyncApp, Task, WindowId};
 
 use super::Coordinator;
@@ -203,7 +203,7 @@ impl Coordinator {
         }
     }
 
-    pub(super) fn start_lab_import(&mut self, cx: &mut AsyncApp) {
+    pub(super) fn start_lab_import(&mut self, cx: &mut AsyncApp, launch_sequence: u32) {
         let Some(pid) = self
             .attached
             .as_ref()
@@ -221,6 +221,7 @@ impl Coordinator {
         let job = ImportJob {
             token,
             pid,
+            launch_sequence,
             files: Arc::clone(&self.lab.files),
             client: cx.update(|cx| cx.http_client()),
             tx: self.menu_tx.clone(),
@@ -251,17 +252,20 @@ impl Coordinator {
             return;
         }
         match action {
-            Action::OpenPoelab => match open_url(POELAB) {
-                Ok(()) => self.start_lab_import(cx),
-                Err(error) => {
-                    log::warn!("Poelab 열기 실패: {error}");
-                    self.windows.notices.push(UiNotice::new(
-                        "lab-import",
-                        "주소를 열지 못했습니다",
-                        NoticeLevel::Error,
-                    ));
+            Action::OpenPoelab => {
+                let launch_sequence = clipboard::sequence();
+                match open_url(POELAB) {
+                    Ok(()) => self.start_lab_import(cx, launch_sequence),
+                    Err(error) => {
+                        log::warn!("Poelab 열기 실패: {error}");
+                        self.windows.notices.push(UiNotice::new(
+                            "lab-import",
+                            "주소를 열지 못했습니다",
+                            NoticeLevel::Error,
+                        ));
+                    }
                 }
-            },
+            }
             Action::Place(index) => {
                 let lab = &mut self.lab;
                 if let (Some(compass), Some(tracker), Some(name)) = (

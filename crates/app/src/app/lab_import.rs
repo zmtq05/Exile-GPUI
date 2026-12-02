@@ -103,13 +103,28 @@ impl LabFiles {
     }
 
     fn publish_image(&self, staged: NamedTempFile) -> anyhow::Result<()> {
-        // 그림 교체에 실패해도 배치 그림만 읽을 수 있다.
-        match fs::remove_file(&self.compass) {
-            Ok(()) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error).context("이전 추적 자료를 지우지 못했습니다"),
+        let backup = self.compass.with_extension("json.bak");
+        let backed_up = match fs::symlink_metadata(&self.compass) {
+            Ok(metadata) => {
+                anyhow::ensure!(!metadata.is_dir(), "이전 추적 자료 경로가 폴더입니다");
+                fs::rename(&self.compass, &backup)
+                    .context("이전 추적 자료를 백업하지 못했습니다")?;
+                true
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+            Err(error) => return Err(error).context("이전 추적 자료를 확인하지 못했습니다"),
+        };
+        let published = persist(staged, &self.image);
+        if backed_up {
+            if published.is_ok() {
+                if let Err(error) = fs::remove_file(&backup) {
+                    log::warn!("이전 추적 자료 백업을 지우지 못했습니다: {error}");
+                }
+            } else if let Err(error) = fs::rename(&backup, &self.compass) {
+                log::warn!("이전 추적 자료를 복원하지 못했습니다: {error}");
+            }
         }
-        persist(staged, &self.image)?;
+        published?;
         Ok(())
     }
 
@@ -149,6 +164,7 @@ pub(super) enum ImportUpdate {
 pub(super) struct ImportJob {
     pub(super) token: u64,
     pub(super) pid: u32,
+    pub(super) launch_sequence: u32,
     pub(super) files: Arc<LabFiles>,
     pub(super) client: Arc<dyn HttpClient>,
     pub(super) tx: async_channel::Sender<MenuInput>,
@@ -163,32 +179,44 @@ impl ImportJob {
     }
 
     pub(super) async fn run(self, executor: BackgroundExecutor) {
-        let watch = pin!(self.watch(&executor));
+        let pid = self.pid;
+        let watch = pin!(self.watch(
+            &executor,
+            Some(WATCH_INTERVAL),
+            move || (game::foreground_pid() != Some(pid)).then(clipboard::sequence),
+            clipboard::try_read_image,
+        ));
         let limit = pin!(executor.timer(WATCH_LIMIT));
         select(watch, limit).await;
         self.send(ImportUpdate::Finished);
     }
 
-    async fn watch(&self, executor: &BackgroundExecutor) {
+    async fn watch(
+        &self,
+        executor: &BackgroundExecutor,
+        wait_interval: Option<Duration>,
+        mut next_outside_sequence: impl FnMut() -> Option<u32>,
+        mut read_image: impl FnMut() -> Result<
+            (u32, Option<clipboard::ClipboardImage>),
+            clipboard::ClipboardError,
+        >,
+    ) {
         let mut away = false;
-        let mut last_sequence = 0;
+        let mut last_sequence = self.launch_sequence;
         let mut has_image = false;
         loop {
-            executor.timer(WATCH_INTERVAL).await;
-            if game::foreground_pid() == Some(self.pid) {
+            if let Some(interval) = wait_interval {
+                executor.timer(interval).await;
+            }
+            let Some(current) = next_outside_sequence() else {
                 if away {
                     return;
                 }
                 continue;
-            }
-            let current = clipboard::sequence();
-            if !std::mem::replace(&mut away, true) {
-                last_sequence = current;
-                continue;
-            }
+            };
+            away = true;
             if !has_image {
-                let Some(picture) =
-                    inspect_clipboard(&mut last_sequence, current, clipboard::try_read_image)
+                let Some(picture) = inspect_clipboard(&mut last_sequence, current, &mut read_image)
                 else {
                     continue;
                 };
@@ -373,6 +401,65 @@ mod tests {
         assert_eq!(last_sequence, 2);
     }
 
+    fn watch_first_outside_observation(
+        sequence: u32,
+        read_image: impl FnMut() -> Result<
+            (u32, Option<clipboard::ClipboardImage>),
+            clipboard::ClipboardError,
+        >,
+    ) -> Vec<MenuInput> {
+        let dir = tempfile::tempdir().unwrap();
+        let executor = BackgroundExecutor::new(Arc::new(gpui::TestDispatcher::new(21)));
+        let (tx, rx) = async_channel::unbounded();
+        let files = Arc::new(LabFiles::new(dir.path()));
+        files.set_import_token(1);
+        let job = ImportJob {
+            token: 1,
+            pid: 1,
+            launch_sequence: 10,
+            files,
+            client: http_client::FakeHttpClient::with_404_response(),
+            tx,
+        };
+        let mut observations = [Some(sequence), None].into_iter();
+        futures::executor::block_on(job.watch(
+            &executor,
+            None,
+            || observations.next().unwrap(),
+            read_image,
+        ));
+        std::iter::from_fn(|| rx.try_recv().ok()).collect()
+    }
+
+    #[test]
+    fn first_outside_observation_imports_image_copied_after_launch() {
+        let updates = watch_first_outside_observation(11, || {
+            Ok((
+                11,
+                Some(clipboard::ClipboardImage {
+                    width: 1,
+                    height: 1,
+                    rgba: vec![255, 0, 0, 255],
+                }),
+            ))
+        });
+        assert!(matches!(
+            updates.as_slice(),
+            [MenuInput::LabImport {
+                token: 1,
+                update: ImportUpdate::Image(_),
+            }]
+        ));
+    }
+
+    #[test]
+    fn first_outside_observation_ignores_unchanged_launch_sequence() {
+        let updates = watch_first_outside_observation(10, || {
+            panic!("unchanged clipboard should not be read")
+        });
+        assert!(updates.is_empty());
+    }
+
     #[test]
     fn load_returns_valid_image_and_compass() {
         let dir = tempfile::tempdir().unwrap();
@@ -475,6 +562,7 @@ mod tests {
             });
             let invalidated_before_publish = done.recv_timeout(Duration::from_secs(10));
             files.publish_image(staged).unwrap();
+            assert!(!files.compass.with_extension("json.bak").exists());
             drop(disk);
             invalidated_before_publish.unwrap();
             reload.join().unwrap()
@@ -488,7 +576,7 @@ mod tests {
     }
 
     #[test]
-    fn failed_compass_removal_keeps_existing_image() {
+    fn failed_compass_backup_keeps_existing_image() {
         let dir = tempfile::tempdir().unwrap();
         let files = LabFiles::new(dir.path());
         let original = png([255, 0, 0, 255]);
@@ -496,6 +584,7 @@ mod tests {
         fs::create_dir(&files.compass).unwrap();
         let staged = stage(&files.image, &png([0, 0, 255, 255])).unwrap();
 
+        let _disk = files.lock_for_import(0).unwrap();
         assert!(files.publish_image(staged).is_err());
         assert_eq!(fs::read(&files.image).unwrap(), original);
         assert!(files.compass.is_dir());
@@ -503,22 +592,29 @@ mod tests {
 
     #[test]
     #[cfg(windows)]
-    fn failed_png_replacement_keeps_existing_image_without_compass() {
+    fn failed_png_replacement_keeps_existing_image_and_compass() {
         use std::os::windows::fs::OpenOptionsExt;
 
         let dir = tempfile::tempdir().unwrap();
         let files = LabFiles::new(dir.path());
-        save_atomic_bytes(&files.image, b"existing image").unwrap();
-        save_atomic_bytes(&files.compass, b"existing compass").unwrap();
+        let original_png = png([255, 0, 0, 255]);
+        let original_compass = compass_json("Normal");
+        save_atomic_bytes(&files.image, &original_png).unwrap();
+        save_atomic_bytes(&files.compass, original_compass.as_bytes()).unwrap();
         let locked = fs::OpenOptions::new()
             .read(true)
             .share_mode(0)
             .open(&files.image)
             .unwrap();
-        let staged = stage(&files.image, b"replacement").unwrap();
+        let staged = stage(&files.image, &png([0, 0, 255, 255])).unwrap();
+        let _disk = files.lock_for_import(0).unwrap();
         assert!(files.publish_image(staged).is_err());
         drop(locked);
-        assert_eq!(fs::read(&files.image).unwrap(), b"existing image");
-        assert!(!files.compass.exists());
+        assert_eq!(fs::read(&files.image).unwrap(), original_png);
+        assert_eq!(
+            fs::read(&files.compass).unwrap(),
+            original_compass.as_bytes()
+        );
+        assert!(!files.compass.with_extension("json.bak").exists());
     }
 }

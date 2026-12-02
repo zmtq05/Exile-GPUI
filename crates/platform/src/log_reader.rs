@@ -1,4 +1,4 @@
-//! 250 ms마다 로그를 다시 연다. 주기 사이에는 파일 핸들을 보관하지 않는다.
+//! 250 ms마다 로그 경로를 확인하고, 파일이 교체되면 기존 핸들의 남은 줄부터 읽는다.
 //!
 //! 일시 정지는 읽는 위치를 계속 옮기되 완성된 줄과 긴 줄 알림을 버린다.
 //! 채널은 호출자가 `async_channel::bounded(1024)`로 만든다.
@@ -17,13 +17,15 @@ use std::time::{Duration, Instant, SystemTime};
 
 use async_channel::Sender;
 use exile_core::log::tail::{
-    FileIdentity, MAX_READ, TailState, WEB_ROOT_SEARCH_LIMIT, find_last_web_root,
+    FileIdentity, MAX_READ, TailChunk, TailState, WEB_ROOT_SEARCH_LIMIT, find_last_web_root,
 };
 use exile_core::log::{LogEvent, LogTime, is_stale_log, parse_line, parse_log_time};
+use windows::Win32::Foundation::{ERROR_LOCK_VIOLATION, ERROR_SHARING_VIOLATION};
 
 use crate::file_id::{identity, open_shared};
 
 const POLL_INTERVAL: Duration = Duration::from_millis(250);
+const CHECKPOINT_LEN: usize = 64;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LogStatus {
@@ -114,6 +116,41 @@ fn open_log(path: &Path) -> io::Result<(File, FileIdentity, Metadata)> {
     Ok((file, id, metadata))
 }
 
+fn read_checkpoint(file: &mut File, offset: u64, bytes: &mut [u8]) -> io::Result<()> {
+    // 체크포인트는 항상 현재 커서 직전 바이트이므로 시작 위치를 따로 저장하지 않는다.
+    file.seek(SeekFrom::Start(offset - bytes.len() as u64))?;
+    file.read_exact(bytes)
+}
+
+fn seek_tail(
+    file: &mut File,
+    id: FileIdentity,
+    len: u64,
+    tail: &mut TailState,
+    checkpoint: &mut Vec<u8>,
+) -> io::Result<()> {
+    let mut offset = tail.next_offset(id, len);
+    if offset == 0 {
+        checkpoint.clear();
+    } else if !checkpoint.is_empty() {
+        let mut bytes = [0; CHECKPOINT_LEN];
+        let bytes = &mut bytes[..checkpoint.len()];
+        let matches = match read_checkpoint(file, offset, bytes) {
+            Ok(()) => &*bytes == checkpoint.as_slice(),
+            Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => false,
+            Err(error) => return Err(error),
+        };
+        if matches {
+            return Ok(());
+        }
+        *tail = TailState::at_end(id, 0);
+        checkpoint.clear();
+        offset = 0;
+    }
+    file.seek(SeekFrom::Start(offset))?;
+    Ok(())
+}
+
 fn report_status(tx: &Sender<LogMessage>, status: &mut LogStatus, next: LogStatus) -> bool {
     if *status == next {
         return true;
@@ -151,6 +188,39 @@ fn report_error(
     )
 }
 
+fn dispatch_chunk(
+    chunk: TailChunk,
+    tx: &Sender<LogMessage>,
+    stop: &AtomicBool,
+    paused: &AtomicBool,
+) -> bool {
+    if !paused.load(Ordering::Relaxed) {
+        let mut last_time = None;
+        for line in chunk.lines {
+            if stop.load(Ordering::Relaxed) {
+                return false;
+            }
+            last_time = parse_log_time(&line).or(last_time);
+            if let Some(event) = parse_line(&line)
+                && tx.send_blocking(LogMessage::Event(event)).is_err()
+            {
+                return false;
+            }
+        }
+        if let Some(time) = last_time
+            && tx.send_blocking(LogMessage::LastLine(time)).is_err()
+        {
+            return false;
+        }
+    }
+    paused.load(Ordering::Relaxed)
+        || stop.load(Ordering::Relaxed)
+        || chunk.oversized == 0
+        || tx
+            .send_blocking(LogMessage::Oversized(chunk.oversized))
+            .is_ok()
+}
+
 fn run(
     path: &Path,
     attached: Instant,
@@ -162,7 +232,7 @@ fn run(
     let stopped = || stop.load(Ordering::Relaxed) || tx.is_closed();
     let mut status = LogStatus::Healthy;
     let mut observed_since = attached;
-    let mut observed = loop {
+    let (mut active, mut observed, mut checkpoint) = loop {
         if stopped() {
             return;
         }
@@ -172,11 +242,13 @@ fn run(
                 file.seek(SeekFrom::Start(offset))?;
                 file.read(buffer)
             })?;
-            Ok((id, len, patch))
+            let mut checkpoint = vec![0; len.min(CHECKPOINT_LEN as u64) as usize];
+            read_checkpoint(&mut file, len, &mut checkpoint)?;
+            Ok((file, id, len, patch, checkpoint))
         });
         match startup {
             _ if stopped() => return,
-            Ok((id, len, patch)) => {
+            Ok((file, id, len, patch, checkpoint)) => {
                 if len > WEB_ROOT_SEARCH_LIMIT && patch.is_none() {
                     log::info!(
                         "로그 끝 16 MiB에서 패치 번호를 찾지 못했습니다: {}",
@@ -191,7 +263,7 @@ fn run(
                 {
                     return;
                 }
-                break Some((id, len));
+                break (Some(file), Some((id, len)), checkpoint);
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 if tx.send_blocking(LogMessage::StartPatch(None)).is_err()
@@ -199,7 +271,7 @@ fn run(
                 {
                     return;
                 }
-                break None;
+                break (None, None, Vec::new());
             }
             Err(error) => {
                 if !report_error(&tx, &mut status, path, error) {
@@ -217,42 +289,87 @@ fn run(
         if stopped() {
             return;
         }
-        let read = (|| -> io::Result<_> {
-            let (mut file, id, metadata) = open_log(path)?;
-            let len = metadata.len();
-            let tail = tail.get_or_insert_with(|| TailState::at_end(id, 0));
-            file.seek(SeekFrom::Start(tail.next_offset(id, len)))?;
-            let count = file.read(&mut buffer)?;
-            Ok((
-                tail.on_bytes(&buffer[..count]),
-                (id, len),
-                metadata.modified().ok(),
-                count > 0,
-            ))
-        })();
-        let (chunk, (id, len), modified, read_bytes) = match read {
-            Ok(result) => result,
+        let (file, id, metadata) = match open_log(path) {
+            Ok(opened) => opened,
             Err(error) => {
+                let locked = error.raw_os_error().is_some_and(|code| {
+                    code as u32 == ERROR_SHARING_VIOLATION.0
+                        || code as u32 == ERROR_LOCK_VIOLATION.0
+                });
+                if !locked {
+                    active = None;
+                }
                 if !report_error(&tx, &mut status, path, error) {
                     return;
                 }
                 continue;
             }
         };
+        if let Some((old_id, _)) = observed
+            && old_id != id
+            && let Some(mut outgoing) = active.take()
+            && let Some(tail) = tail.as_mut()
+        {
+            let drained = (|| -> io::Result<bool> {
+                let old_len = outgoing.metadata()?.len();
+                seek_tail(&mut outgoing, old_id, old_len, tail, &mut checkpoint)?;
+                while !stopped() {
+                    let count = outgoing.read(&mut buffer)?;
+                    if count == 0 {
+                        return Ok(true);
+                    }
+                    if !dispatch_chunk(tail.on_bytes(&buffer[..count]), &tx, stop, paused) {
+                        return Ok(false);
+                    }
+                }
+                Ok(false)
+            })();
+            match drained {
+                Ok(true) => {}
+                Ok(false) => return,
+                Err(error) => {
+                    if !report_error(&tx, &mut status, path, error) {
+                        return;
+                    }
+                }
+            }
+        }
+        let len = metadata.len();
+        let tail = tail.get_or_insert_with(|| TailState::at_end(id, 0));
+        let file = active.get_or_insert(file);
+        let read =
+            seek_tail(file, id, len, tail, &mut checkpoint).and_then(|()| file.read(&mut buffer));
+        let count = match read {
+            Ok(count) => count,
+            Err(error) => {
+                active = None;
+                if !report_error(&tx, &mut status, path, error) {
+                    return;
+                }
+                continue;
+            }
+        };
+        if count > 0 {
+            let suffix = &buffer[count.saturating_sub(CHECKPOINT_LEN)..count];
+            let discard = (checkpoint.len() + suffix.len()).saturating_sub(CHECKPOINT_LEN);
+            checkpoint.drain(..discard);
+            checkpoint.extend_from_slice(suffix);
+        }
+        let chunk = tail.on_bytes(&buffer[..count]);
         let recovered = matches!(status, LogStatus::Unreadable { .. });
         if recovered {
             observed_since = Instant::now();
             activity_seen = false;
         }
         let previous = observed.replace((id, len));
-        activity_seen |= read_bytes
+        activity_seen |= count > 0
             || previous.is_none_or(|(previous_id, previous_len)| {
                 id != previous_id || (!recovered && len > previous_len)
             });
         if is_stale_log(
             observed_since.elapsed(),
             activity_seen,
-            modified,
+            metadata.modified().ok(),
             game_started,
         ) {
             if !matches!(status, LogStatus::Stale { .. })
@@ -269,32 +386,7 @@ fn run(
         } else if !report_status(&tx, &mut status, LogStatus::Healthy) {
             return;
         }
-        if !paused.load(Ordering::Relaxed) {
-            let mut last_time = None;
-            for line in chunk.lines {
-                if stop.load(Ordering::Relaxed) {
-                    return;
-                }
-                last_time = parse_log_time(&line).or(last_time);
-                if let Some(event) = parse_line(&line)
-                    && tx.send_blocking(LogMessage::Event(event)).is_err()
-                {
-                    return;
-                }
-            }
-            if let Some(time) = last_time
-                && tx.send_blocking(LogMessage::LastLine(time)).is_err()
-            {
-                return;
-            }
-        }
-        if !paused.load(Ordering::Relaxed)
-            && !stop.load(Ordering::Relaxed)
-            && chunk.oversized > 0
-            && tx
-                .send_blocking(LogMessage::Oversized(chunk.oversized))
-                .is_err()
-        {
+        if !dispatch_chunk(chunk, &tx, stop, paused) {
             return;
         }
     }

@@ -131,14 +131,50 @@ fn new_lines_arrive() {
 }
 
 #[test]
-fn rotated_file_read_from_start() {
+fn rotation_drains_outgoing_tail_before_reading_replacement() {
     let log = TempLog::new(Some(&area_line("old")));
-    let (handle, rx) = log.start();
-    assert_eq!(receive(&rx), LogMessage::StartPatch(None));
     let replacement = log.path.with_file_name("replacement.log");
     fs::write(&replacement, area_line("replacement")).unwrap();
+
+    let (tx, rx) = async_channel::bounded(1);
+    let handle = LogReader::spawn(log.path.clone(), None, tx).unwrap();
+    assert_eq!(receive(&rx), LogMessage::StartPatch(None));
+    log.append(
+        "2026/10/03 19:11:46 1 a [DEBUG Client 1] Generating level 2 area \"gate\" with seed 1\n",
+    );
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while rx.is_empty() {
+        assert!(Instant::now() < deadline, "reader did not fill channel");
+        thread::sleep(Duration::from_millis(5));
+    }
+
+    // LastLine from the same read blocks the next poll until the gate event is received.
+    log.append(&area_line("outgoing"));
+    fs::rename(&log.path, log.path.with_file_name("outgoing.log")).unwrap();
     fs::rename(replacement, &log.path).unwrap();
+    assert_eq!(receive(&rx), event("gate"));
+    assert_eq!(receive(&rx), LogMessage::LastLine(at(46)));
+    assert_eq!(receive(&rx), event("outgoing"));
     assert_eq!(receive(&rx), event("replacement"));
+    assert_quiet(&rx);
+    stop(handle);
+}
+
+#[test]
+fn in_place_rewrites_read_from_start_after_equal_or_longer_refill() {
+    let initial = area_line("old");
+    let equal = area_line("new");
+    let longer = area_line("longer-replacement");
+    assert_eq!(initial.len(), equal.len());
+    assert!(longer.len() > equal.len());
+
+    let log = TempLog::new(Some(&initial));
+    let (handle, rx) = log.start();
+    assert_eq!(receive(&rx), LogMessage::StartPatch(None));
+    fs::write(&log.path, equal).unwrap();
+    assert_eq!(receive(&rx), event("new"));
+    fs::write(&log.path, longer).unwrap();
+    assert_eq!(receive(&rx), event("longer-replacement"));
     assert_quiet(&rx);
     stop(handle);
 }

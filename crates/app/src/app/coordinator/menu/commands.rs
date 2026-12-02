@@ -5,6 +5,7 @@ use exile_core::{
     input::{Action, ActionKey, ActionPhase},
 };
 use exile_platform::{
+    clipboard,
     hook::{HookEvent, tick_ms},
     instance::open_url,
 };
@@ -224,13 +225,14 @@ impl Coordinator {
                 return;
             }
         };
+        let launch_sequence = poelab.then(clipboard::sequence);
         match link.open(open_url) {
             Ok(level) => {
                 if let Some(level) = level {
                     self.worker.write(level);
                 }
-                if poelab {
-                    self.start_lab_import(cx);
+                if let Some(launch_sequence) = launch_sequence {
+                    self.start_lab_import(cx, launch_sequence);
                 }
             }
             Err(error) => {
