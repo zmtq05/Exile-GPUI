@@ -63,8 +63,11 @@ pub(super) fn mouse_watchdog(
     is_down: impl FnMut(super::wheel::MouseButton) -> bool,
 ) {
     let mode = load_mode(&s.controls.mode);
-    let wanted =
-        s.tree_mouse.needs_hook(Mode::Default) || (s.game_foreground && mode != Mode::Default);
+    let menu_active = [&s.controls.item_menu, &s.controls.escape_menu]
+        .iter()
+        .any(|menu| menu.id() != 0);
+    let held_buttons = s.tree_mouse.needs_hook(Mode::Default);
+    let wanted = held_buttons || (s.game_foreground && (mode != Mode::Default || menu_active));
     if wanted
         && (s.mouse_hook.is_none()
             || now.wrapping_sub(s.last_mouse_callback_ms) >= MOUSE_SILENCE_LIMIT_MS)
@@ -73,7 +76,7 @@ pub(super) fn mouse_watchdog(
         s.tree_mouse.reconcile_held_buttons(is_down);
         uninstall_mouse_hook(s);
         sync_mode_at(s, now, install);
-    } else if mode == Mode::Default && !wanted {
+    } else if mode == Mode::Default && !held_buttons {
         sync_mode_at(s, now, install);
     }
 }
@@ -96,11 +99,12 @@ pub(super) fn sync_mode_at(
     let menu_requests = [&s.controls.item_menu, &s.controls.escape_menu].map(|menu| {
         let id = menu.requested.load(Ordering::Acquire);
         let prepared = if id == 0 { None } else { menu.prepared(id) };
-        (id, prepared)
+        (id, prepared, id != 0 && menu.id() == id)
     });
+    // An already-visible menu still needs callbacks after a failed watchdog reinstall.
     let menu_needs_mouse = menu_requests
         .iter()
-        .any(|&(id, prepared)| id != 0 && prepared != Some(false));
+        .any(|&(id, prepared, active)| id != 0 && (active || prepared != Some(false)));
     if mode == Mode::Wheel {
         if s.wheel_token != token && !menu_needs_mouse {
             remove_mouse_hook(s);
@@ -117,16 +121,13 @@ pub(super) fn sync_mode_at(
     } else {
         publish_mouse_state(s);
     }
-    for (menu, (id, prepared)) in [&s.controls.item_menu, &s.controls.escape_menu]
+    let installed = s.mouse_hook.is_some();
+    for (menu, (id, prepared, active)) in [&s.controls.item_menu, &s.controls.escape_menu]
         .into_iter()
         .zip(menu_requests)
     {
-        if id != 0 && prepared.is_none() {
-            let result = if s.mouse_hook.is_some() {
-                &menu.ready
-            } else {
-                &menu.failed
-            };
+        if id != 0 && (prepared.is_none() || (active && prepared != Some(installed))) {
+            let result = if installed { &menu.ready } else { &menu.failed };
             result.store(id, Ordering::Release);
         }
     }
@@ -159,4 +160,122 @@ pub(super) fn end_mode(s: &mut State, token: u64) {
         remove_mouse_hook(s);
     }
     s.emit(HookEvent::ModeEnded(mode));
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use exile_core::input::build_tables;
+    use exile_core::settings::Settings;
+    use windows::Win32::Foundation::{LPARAM, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{MSLLHOOKSTRUCT, WM_LBUTTONDOWN};
+
+    use super::*;
+    use crate::PhysicalRect;
+    use crate::hook::controls::Controls;
+    use crate::hook::dispatch::Dispatcher;
+    use crate::hook::mouse::handle_mouse;
+    use crate::hook::state::STATE;
+
+    #[test]
+    fn mouse_watchdog_restores_active_menu_dismissal_in_default_mode() {
+        let id = 42;
+        for (item, dismissal) in [
+            (true, HookEvent::DismissItemMenu { id }),
+            (false, HookEvent::DismissEscapeMenu { id }),
+        ] {
+            let controls = Arc::new(Controls {
+                mode: AtomicU64::new(Mode::Default as u64),
+                omni_profile: Default::default(),
+                digits: Default::default(),
+                popup: Default::default(),
+                item_menu: Default::default(),
+                escape_menu: Default::default(),
+                gem_cut: Default::default(),
+            });
+            let menu = if item {
+                &controls.item_menu
+            } else {
+                &controls.escape_menu
+            };
+            menu.prepare(id);
+            menu.ready.store(id, Ordering::Release);
+            menu.activate(
+                id,
+                PhysicalRect {
+                    x: 10,
+                    y: 10,
+                    width: 10,
+                    height: 10,
+                },
+            );
+            let (tx, rx) = async_channel::bounded(1);
+            let mut state = State {
+                dispatcher: Dispatcher::new(
+                    build_tables(&Settings::default(), crate::keys::resolve).unwrap(),
+                    1_000,
+                    200,
+                ),
+                tx,
+                records: async_channel::bounded(1).0,
+                stats: Default::default(),
+                target_pid: 1,
+                foreground_pid: || Some(1),
+                watched_foreground_pid: Some(1),
+                game_foreground: true,
+                event_retry: Default::default(),
+                debug: false,
+                hook: None,
+                retry_install: false,
+                last_reinstall_ms: 0,
+                win_event: Default::default(),
+                watchdog_timer: 0,
+                deadline_timer: 0,
+                pending_key_taps: Default::default(),
+                pending_hint_release: None,
+                controls: controls.clone(),
+                seen_wheel_epoch: 0,
+                mouse_hook: Some(HHOOK(std::ptr::dangling_mut())),
+                last_mouse_callback_ms: 0,
+                unhook_mouse: |hook| assert_eq!(hook, HHOOK(std::ptr::dangling_mut())),
+                tree_mouse: Default::default(),
+                wheel: None,
+                wheel_token: 0,
+                wheel_throttle_ms: 300,
+                popup: None,
+            };
+
+            mouse_watchdog(
+                &mut state,
+                MOUSE_SILENCE_LIMIT_MS,
+                || {
+                    Err(windows::core::Error::from_hresult(windows::core::HRESULT(
+                        0x80070005u32 as i32,
+                    )))
+                },
+                |_| panic!("menu-only mode has no held buttons"),
+            );
+            assert!(state.mouse_hook.is_none());
+            assert_eq!(menu.prepared(id), Some(false));
+
+            let replacement = HHOOK(std::ptr::without_provenance_mut(2));
+            let now = MOUSE_SILENCE_LIMIT_MS + 1;
+            mouse_watchdog(&mut state, now, || Ok(replacement), |_| false);
+            assert_eq!(state.mouse_hook, Some(replacement));
+            assert_eq!(state.last_mouse_callback_ms, now);
+            assert_eq!(state.stats.mouse_state.load(Ordering::Acquire), 1);
+            assert_eq!(menu.prepared(id), Some(true));
+            assert_eq!(load_mode(&controls.mode), Mode::Default);
+
+            STATE.with(|slot| *slot.borrow_mut() = Some(state));
+            let mouse = MSLLHOOKSTRUCT::default();
+            assert!(!handle_mouse(
+                WPARAM(WM_LBUTTONDOWN as usize),
+                LPARAM(&mouse as *const _ as isize),
+            ));
+            assert_eq!(rx.try_recv(), Ok(dismissal));
+            STATE.with(|slot| *slot.borrow_mut() = None);
+        }
+    }
 }

@@ -19,6 +19,26 @@ fn wheel_throttled_events_blocked_not_sent() {
 }
 
 #[test]
+fn rejected_notch_does_not_throttle_the_next_admitted_notch() {
+    let mut gate = WheelGate::new(300, 0);
+    let epoch = 1;
+    let (tx, rx) = async_channel::bounded(1);
+    let queued = MouseEvent::Wheel {
+        up: false,
+        epoch: 0,
+    };
+    tx.try_send(queued).unwrap();
+    let admit = |event| tx.try_send(event).is_ok();
+
+    assert_eq!(gate.try_wheel(true, 0, epoch, admit), Some(false));
+    assert_eq!(rx.try_recv(), Ok(queued));
+    assert_eq!(gate.try_wheel(false, 1, epoch, admit), Some(true));
+    assert_eq!(rx.try_recv(), Ok(MouseEvent::Wheel { up: false, epoch }));
+    assert_eq!(gate.try_wheel(true, 300, epoch, admit), None);
+    assert!(rx.is_empty());
+}
+
+#[test]
 fn idle_expires_after_10s_from_entry() {
     let gate = WheelGate::new(300, 500);
     assert!(!gate.idle_expired(10_499));

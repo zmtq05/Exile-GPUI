@@ -750,36 +750,95 @@ fn invalid_guide_cannot_replace_a_completed_pack() {
 
 #[test]
 fn pack_restores_an_interrupted_release_before_a_failed_build() {
-    let repo = Repo::new();
-    let output = repo.run().unwrap();
-    let pack = DataPack::load(&output, Game::Poe1).unwrap();
-    let original: Vec<_> = pack
-        .meta
-        .files
-        .keys()
-        .map(String::as_str)
-        .chain(["meta.json"])
-        .map(|relative| {
-            let path = output.join(relative);
-            let bytes = fs::read(&path).unwrap();
-            (path, bytes)
-        })
-        .chain({
-            let zip = output.with_added_extension("zip");
-            let bytes = fs::read(&zip).unwrap();
-            [(zip, bytes)]
-        })
-        .collect();
-    let backup = output.with_added_extension("prev");
-    fs::rename(&output, &backup).unwrap();
-    fs::write(repo.0.join("build/raw/3.29.3.4/extract-meta.json"), "{").unwrap();
+    for game in Game::ALL {
+        let repo = Repo::new();
+        let build = repo.0.join("build");
+        let cfg = BuildConfig { game, ..repo.cfg() };
+        fs::write(
+            build.join("raw/3.29.3.4/extract-meta.json"),
+            serde_json::to_vec(&serde_json::json!({
+                "game": game, "tool": "fixture", "schema_sha256": "abc", "index_sha256": "def"
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let run = || pack::run(&build, &repo.0, &cfg);
+        let output = run().unwrap();
+        let pack = DataPack::load(&output, game).unwrap();
+        let zip = output.with_added_extension("zip");
+        let backup = output.with_added_extension("prev");
+        let zip_backup = zip.with_added_extension("prev");
+        let original: Vec<_> = pack
+            .meta
+            .files
+            .keys()
+            .map(String::as_str)
+            .chain(["meta.json"])
+            .map(|relative| output.join(relative))
+            .chain([zip.clone()])
+            .map(|path| {
+                let bytes = fs::read(&path).unwrap();
+                (path, bytes)
+            })
+            .collect();
+        fs::write(repo.staging().join(".tables-incomplete"), "").unwrap();
+        let recover = || {
+            let error = run().unwrap_err();
+            assert!(
+                error.to_string().contains(".tables-incomplete"),
+                "{error:#}"
+            );
+            assert!(!backup.exists());
+            assert!(!zip_backup.exists());
+        };
+        let assert_original = || {
+            assert!(!output.join("release-b").exists());
+            for (path, bytes) in &original {
+                assert_eq!(fs::read(path).unwrap(), *bytes, "{}", path.display());
+            }
+        };
 
-    assert!(repo.run().is_err());
+        // Interrupt before directory install, after it, after backing up the ZIP,
+        // and after ZIP install but before retiring the directory backup.
+        for step in 0..4 {
+            fs::rename(&output, &backup).unwrap();
+            if step >= 1 {
+                fs::create_dir(&output).unwrap();
+                fs::write(output.join("release-b"), "new directory").unwrap();
+            }
+            if step >= 2 {
+                fs::rename(&zip, &zip_backup).unwrap();
+            }
+            if step >= 3 {
+                fs::write(&zip, "new ZIP").unwrap();
+            }
+            recover();
+            assert_original();
+        }
 
-    assert!(!backup.exists());
-    repo.assert_only_pack(&output);
-    for (path, bytes) in original {
-        assert_eq!(fs::read(&path).unwrap(), bytes, "{}", path.display());
+        // After commit, a remaining ZIP backup is only awaiting cleanup.
+        fs::write(&zip_backup, "retired ZIP").unwrap();
+        recover();
+        assert_original();
+
+        // A first publication rolls back to an empty output at each install step.
+        fs::remove_dir_all(&output).unwrap();
+        fs::remove_file(&zip).unwrap();
+        for step in 0..4 {
+            fs::File::create_new(&backup).unwrap();
+            if step >= 1 {
+                fs::create_dir(&output).unwrap();
+            }
+            if step >= 2 {
+                fs::create_dir(&zip_backup).unwrap();
+            }
+            if step >= 3 {
+                fs::write(&zip, "first ZIP").unwrap();
+            }
+            recover();
+            assert!(!output.exists());
+            assert!(!zip.exists());
+        }
     }
 }
 

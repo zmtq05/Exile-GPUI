@@ -220,9 +220,11 @@ pub(super) fn connect_hook<H: OmniProfileSink>(
     session: &Session,
     debug: &mut DebugState,
 ) -> std::io::Result<(H, HookInbox)> {
+    debug.clear_hook();
     debug.key_start_error = created.as_ref().err().map(ToString::to_string);
     let (hook, inbox) = created?;
     restore_hook_profile(session, &hook);
+    debug.hook_ready = true;
     Ok((hook, inbox))
 }
 

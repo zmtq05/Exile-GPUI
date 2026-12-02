@@ -208,15 +208,21 @@ pub(super) fn handle_mouse(wparam: WPARAM, lparam: LPARAM) -> bool {
         match message {
             WM_MOUSEWHEEL => {
                 let up = (mouse.mouseData >> 16) as u16 as i16 > 0;
-                let event = s
-                    .wheel
-                    .as_mut()
-                    .and_then(|gate| gate.on_wheel(up, now, wheel_epoch(token)));
-                consumed = s
+                let ready = s
                     .event_retry
                     .accepts_input(&s.tx, &s.stats, s.game_foreground);
-                if consumed && let Some(event) = event {
-                    s.emit(HookEvent::Mouse(event));
+                if let Some(gate) = &mut s.wheel {
+                    consumed = gate
+                        .try_wheel(up, now, wheel_epoch(token), |event| {
+                            ready
+                                && s.event_retry.emit(
+                                    &s.tx,
+                                    HookEvent::Mouse(event),
+                                    &s.stats,
+                                    s.game_foreground,
+                                )
+                        })
+                        .unwrap_or(ready);
                 }
             }
             WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN => end_mode(s, token),

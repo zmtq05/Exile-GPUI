@@ -134,13 +134,30 @@ fn diagnostic_copy_reads_live_state_with_debug_panel_off() {
     );
 
     session.update(cx, |model, _| {
+        assert!(model.debug.stats.is_none());
+        model.debug.key_start_error = None;
+        model.debug.hook_ready = true;
+    });
+    cx.simulate_click(copy, Modifiers::default());
+    assert_eq!(
+        cx.read_from_clipboard()
+            .and_then(|item| item.text())
+            .as_deref(),
+        Some(concat!(
+            "version=",
+            env!("CARGO_PKG_VERSION"),
+            "\ngame=poe1\nlog_reader=error\nlog_paused=false\ninput_hook=ready\nscreen_detection=matched",
+        )),
+    );
+
+    session.update(cx, |model, _| {
         model.session.apply_log_status(LogStatus::Unreadable {
             path: PathBuf::from("synthetic-missing-log-path"),
             kind: io::ErrorKind::NotFound,
             reason: "synthetic raw missing-file error".into(),
         });
         model.debug.log_paused = true;
-        model.debug.key_start_error = None;
+        model.debug.clear_hook();
         model
             .debug
             .record_detect(None, Some(DetectOutcome::NotFound), 20);

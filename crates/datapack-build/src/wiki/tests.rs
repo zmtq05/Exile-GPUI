@@ -1,9 +1,73 @@
-use exile_core::datapack::{Classes, Gems, Names, QuestRewards};
+use std::fs;
+use std::sync::Mutex;
 
+use exile_core::datapack::{Classes, Gems, Names, QuestRewards};
+use exile_core::game::Game;
+
+use crate::config::BuildConfig;
 use crate::exceptions::Exceptions;
 
-use super::test_fixtures::shops;
-use super::{CargoRow, WikiReport, map_rows, parse_page};
+use super::test_fixtures::{Temp, shops, with_server, write_shop_table};
+use super::{CargoRow, WikiReport, map_rows, parse_page, run_with};
+
+#[test]
+fn incomplete_tables_block_wiki_fetch_and_preserve_publication() {
+    let temp = Temp::new();
+    let build = temp.0.join("build");
+    let staging = build.join("pack-staging/fixture");
+    let game = staging.join("game");
+    fs::create_dir_all(&game).unwrap();
+    let (names, gems, rewards) = data();
+    for (file, value) in [
+        ("names.json", serde_json::to_vec(&names).unwrap()),
+        ("gems.json", serde_json::to_vec(&gems).unwrap()),
+        ("quest_rewards.json", serde_json::to_vec(&rewards).unwrap()),
+    ] {
+        fs::write(game.join(file), value).unwrap();
+    }
+    write_shop_table(&build);
+    fs::create_dir_all(temp.0.join("tools/datapack")).unwrap();
+    fs::write(temp.0.join("tools/datapack/exceptions.toml"), "").unwrap();
+    fs::write(staging.join(".tables-incomplete"), "").unwrap();
+    let published = [
+        (
+            staging.join(crate::content::VENDOR_JSON),
+            "previous rewards",
+        ),
+        (
+            staging.join(crate::content::VENDOR_NOTICE),
+            "previous license",
+        ),
+        (build.join("wiki/fixture/report.json"), "previous report"),
+    ];
+    for (path, contents) in &published {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, contents).unwrap();
+    }
+    let cfg = BuildConfig {
+        game: Game::Poe1,
+        patch: "fixture".into(),
+        tree_leagues: 0,
+        tree_legacy_leagues: 0,
+        exile_leveling_commit: "fixture".into(),
+        client_strings: vec![],
+    };
+    let (result, requests, extra, diagnostics) = with_server(
+        vec![(500, "unexpected fetch".into())],
+        &Mutex::new(Vec::new()),
+        |url| run_with(&build, &temp.0, &cfg, url, "fixture-time", &mut |_| {}),
+    );
+    let error = result.unwrap_err();
+    assert!(
+        error.to_string().contains(".tables-incomplete"),
+        "{diagnostics}"
+    );
+    assert!(requests.is_empty(), "{diagnostics}");
+    assert_eq!(extra, 0, "{diagnostics}");
+    for (path, contents) in published {
+        assert_eq!(fs::read_to_string(path).unwrap(), contents);
+    }
+}
 
 pub(super) fn data() -> (Names, Gems, QuestRewards) {
     let mut names: Names = serde_json::from_value(serde_json::json!({

@@ -1,6 +1,7 @@
 use super::{
     SessionModel,
     icon_set::IconSet,
+    map_info::is_left_click,
     theme::{self, ButtonKind, Theme},
 };
 use crate::{
@@ -17,8 +18,8 @@ use exile_core::{
 };
 use exile_platform::hook::tick_ms;
 use gpui::{
-    Bounds, Context, Div, Entity, EventEmitter, MouseButton, MouseMoveEvent, Pixels, Point,
-    Subscription, Window, canvas, div, prelude::*,
+    Bounds, ClickEvent, Context, Div, Entity, EventEmitter, MouseButton, MouseMoveEvent, Pixels,
+    Point, Subscription, Window, canvas, div, prelude::*,
 };
 use std::{cell::Cell, rc::Rc};
 
@@ -174,8 +175,7 @@ impl CharacterSettings {
         };
         item.id(id).when(enabled, |item| {
             item.on_click(cx.listener(move |view, click, _, cx| {
-                if (!matches!(&event, CharacterEvent::Select(_))
-                    || super::map_info::is_left_click(click))
+                if is_action_click(click)
                     && view.model.read(cx).session.view_generation() == generation
                 {
                     cx.emit(event.clone());
@@ -342,6 +342,9 @@ impl CharacterSettings {
         )
     }
 }
+fn is_action_click(click: &ClickEvent) -> bool {
+    matches!(click, ClickEvent::Keyboard(_)) || is_left_click(click)
+}
 fn checkbox(label: impl gpui::IntoElement, checked: bool, theme: &Theme, scale: f32) -> Div {
     div()
         .flex()
@@ -380,8 +383,10 @@ impl Render for CharacterSettings {
                 .debug_selector(move || format!("character-condition-{id}"))
                 .id(id)
                 .when(writable, |item| {
-                    item.on_click(cx.listener(move |view, _, _, cx| {
-                        if view.model.read(cx).session.view_generation() == generation {
+                    item.on_click(cx.listener(move |view, click, _, cx| {
+                        if is_action_click(click)
+                            && view.model.read(cx).session.view_generation() == generation
+                        {
                             view.confirm_reset = false;
                             view.draft = Some(conditions);
                             cx.notify();
@@ -421,8 +426,11 @@ impl Render for CharacterSettings {
                             .id("reset-progress")
                             .debug_selector(|| "character-reset-progress".into())
                             .when(writable, |item| {
-                                item.on_click(cx.listener(move |view, _, _, cx| {
-                                    if view.model.read(cx).session.view_generation() == generation {
+                                item.on_click(cx.listener(move |view, click, _, cx| {
+                                    if is_action_click(click)
+                                        && view.model.read(cx).session.view_generation()
+                                            == generation
+                                    {
                                         view.draft = None;
                                         view.confirm_reset = !view.confirm_reset;
                                         cx.notify();
@@ -453,9 +461,11 @@ impl Render for CharacterSettings {
                             theme::settings_button("취소", ButtonKind::Normal, theme, scale)
                                 .id("cancel-reset-progress")
                                 .debug_selector(|| "character-reset-cancel".into())
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.confirm_reset = false;
-                                    cx.notify();
+                                .on_click(cx.listener(|this, click, _, cx| {
+                                    if is_action_click(click) {
+                                        this.confirm_reset = false;
+                                        cx.notify();
+                                    }
                                 })),
                         ),
                 )
@@ -554,9 +564,11 @@ impl Render for CharacterSettings {
                         .child(
                             theme::settings_button("취소", ButtonKind::Normal, theme, scale)
                                 .id("cancel-conditions")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.draft = None;
-                                    cx.notify();
+                                .on_click(cx.listener(|this, click, _, cx| {
+                                    if is_action_click(click) {
+                                        this.draft = None;
+                                        cx.notify();
+                                    }
                                 })),
                         ),
                 );
@@ -759,8 +771,10 @@ impl CharacterSettings {
                                 .debug_selector(move || {
                                     format!("character-gem-filter-{unacquired_only}")
                                 })
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    if this.unacquired_only != unacquired_only {
+                                .on_click(cx.listener(move |this, click, _, cx| {
+                                    if is_action_click(click)
+                                        && this.unacquired_only != unacquired_only
+                                    {
                                         this.unacquired_only = unacquired_only;
                                         cx.notify();
                                     }

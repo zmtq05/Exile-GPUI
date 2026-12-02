@@ -61,11 +61,10 @@ impl SettingsWindow {
     }
 
     pub(super) fn apply_typed(&mut self, cx: &mut Context<Self>) {
-        let input = self.input.read(cx);
-        if input.is_composing() {
+        if self.any_composing(cx) {
             return;
         }
-        let name = input.text().trim().to_owned();
+        let name = self.input.read(cx).text().trim().to_owned();
         self.apply_font(&name, cx);
     }
 
@@ -194,8 +193,18 @@ impl SettingsWindow {
         theme::settings_button(if delta < 0 { "−" } else { "+" }, kind, theme, scale)
             .debug_selector(move || selector.into())
             .id(selector)
+            .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
+                if this.any_composing(cx) {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }
+            }))
             .when(enabled, |button| {
-                button.on_click(cx.listener(move |this, _, _, cx| step(this, delta, cx)))
+                button.on_click(cx.listener(move |this, click, _, cx| {
+                    if is_left_click(click) && !this.any_composing(cx) {
+                        step(this, delta, cx);
+                    }
+                }))
             })
     }
 
@@ -255,8 +264,16 @@ impl SettingsWindow {
                                         .child(SAMPLE),
                                 )
                                 .id(name.clone())
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.pick_font(picked.clone(), cx)
+                                .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
+                                    if this.any_composing(cx) {
+                                        window.prevent_default();
+                                        cx.stop_propagation();
+                                    }
+                                }))
+                                .on_click(cx.listener(move |this, click, _, cx| {
+                                    if is_left_click(click) && !this.any_composing(cx) {
+                                        this.pick_font(picked.clone(), cx);
+                                    }
                                 }))
                         })
                         .collect()
@@ -269,7 +286,7 @@ impl SettingsWindow {
             .into_any_element()
         };
         let list_height = row_height * self.fonts.len().clamp(1, 6) as f32;
-        let composing = self.input.read(cx).is_composing();
+        let composing = self.any_composing(cx);
         div()
             .flex()
             .flex_col()
@@ -309,14 +326,19 @@ impl SettingsWindow {
                         )
                         .debug_selector(|| "settings-font-apply".into())
                         .id("settings-font-apply")
-                        .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
+                        .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
                             // The rendered click listener can predate the IME composition.
-                            if this.input.read(cx).is_composing() {
+                            if this.any_composing(cx) {
+                                window.prevent_default();
                                 cx.stop_propagation();
                             }
                         }))
                         .when(!composing, |button| {
-                            button.on_click(cx.listener(|this, _, _, cx| this.apply_typed(cx)))
+                            button.on_click(cx.listener(|this, click, _, cx| {
+                                if is_left_click(click) {
+                                    this.apply_typed(cx);
+                                }
+                            }))
                         }),
                     ),
             )

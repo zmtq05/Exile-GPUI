@@ -144,6 +144,7 @@ fn run_with(
     let ua = user_agent(env!("CARGO_PKG_VERSION"))?;
     let staging = build_dir.join("pack-staging").join(&cfg.patch);
     let _lock = staging::Lock::acquire(&staging)?;
+    staging::require_complete_tables(&staging)?;
     let read = |file: &str| -> anyhow::Result<String> {
         let path = staging.join("game").join(file);
         fs::read_to_string(&path).with_context(|| format!("Reading {}", path.display()))

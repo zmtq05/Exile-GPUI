@@ -498,18 +498,49 @@ fn tray_calibration_outlives_foreground_loss_in_either_order() {
 }
 
 #[test]
-fn first_keyboard_install_failure_reaches_debug_state_without_a_handle() {
+fn keyboard_install_status_tracks_startup_reinstall_and_detach_without_debug_stats() {
     let session = reconnect_session(slot_with_saved_area("1_1_1"));
     let mut debug = DebugState::default();
     let failure = std::io::Error::from_raw_os_error(1428);
     assert!(connect_hook::<RecordingHook>(Err(failure), &session, &mut debug).is_err());
     assert!(debug.key_start_error.as_deref().unwrap().contains("1428"));
+    assert!(!debug.hook_ready);
     connect_hook(
         Ok((RecordingHook::default(), empty_hook_inbox())),
         &session,
         &mut debug,
     )
     .unwrap();
+    assert!(debug.key_start_error.is_none());
+    assert!(debug.hook_ready);
+    assert!(debug.stats.is_none());
+
+    let stats = exile_platform::hook::StatsSnapshot {
+        last_event_ms: 0,
+        overflow: 0,
+        passthrough: 0,
+        reinstalls: 0,
+        last_install_error: Some(1428),
+        mouse_hook_installed: false,
+        wheel_active: false,
+    };
+    assert!(debug.refresh_hook_install(stats));
+    assert!(!debug.hook_ready);
+    assert!(debug.key_start_error.is_some());
+    assert!(debug.stats.is_none());
+    assert!(
+        debug.refresh_hook_install(exile_platform::hook::StatsSnapshot {
+            last_install_error: None,
+            ..stats
+        })
+    );
+    assert!(debug.hook_ready);
+    assert!(debug.key_start_error.is_none());
+    assert!(debug.stats.is_none());
+
+    debug.clear_hook();
+    assert!(!debug.hook_ready);
+    assert!(debug.stats.is_none());
     assert!(debug.key_start_error.is_none());
 }
 

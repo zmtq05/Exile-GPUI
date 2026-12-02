@@ -1254,6 +1254,100 @@ fn filter_map_mods(opened: &mut Opened, query: &str) {
 }
 
 #[test]
+fn font_row_preserves_map_mod_search_composition_and_requires_a_left_click() {
+    let (mut opened, _dir, _) = open_pending(MAP_MOD_OVERRIDES);
+    let font_row = "settings-font-row:굴림";
+    let position = opened.cx.debug_bounds(font_row).unwrap().center();
+    let modifiers = Modifiers::default();
+    for (down, up) in [
+        (MouseButton::Left, MouseButton::Right),
+        (MouseButton::Right, MouseButton::Left),
+        (MouseButton::Right, MouseButton::Right),
+    ] {
+        opened.cx.simulate_mouse_down(position, down, modifiers);
+        opened.cx.simulate_mouse_up(position, up, modifiers);
+        assert!(opened.changes().is_empty());
+    }
+
+    opened.click(MAP_MOD_SEARCH);
+    let search = opened.view.read_with(opened.cx, |view, _| {
+        view.rendered_text_input().unwrap().clone()
+    });
+    let down = MouseDownEvent {
+        position,
+        button: MouseButton::Left,
+        modifiers,
+        click_count: 1,
+        first_mouse: false,
+    };
+    let mark = "없는 규칙";
+    let start_composition = |window: &mut gpui::Window, cx: &mut gpui::App| {
+        search.update(cx, |input, cx| {
+            input.replace_and_mark_text_in_range(None, mark, None, window, cx);
+        });
+    };
+    let check_mark = |opened: &mut Opened| {
+        search.update_in(opened.cx, |input, window, cx| {
+            assert_eq!(
+                input.marked_text_range(window, cx),
+                Some(0..mark.encode_utf16().count())
+            );
+            assert!(input.focus_handle(cx).is_focused(window));
+        });
+        assert!(opened.changes().is_empty());
+    };
+    for redraw in [false, true] {
+        if redraw {
+            opened.cx.update(start_composition);
+            opened.cx.run_until_parked();
+        }
+        opened.cx.update(|window, cx| {
+            if !redraw {
+                start_composition(window, cx);
+            }
+            let result = window.dispatch_event(PlatformInput::MouseDown(down.clone()), cx);
+            assert!(result.default_prevented);
+            assert!(!result.propagate);
+        });
+        opened
+            .cx
+            .simulate_mouse_up(position, MouseButton::Left, modifiers);
+        check_mark(&mut opened);
+        if redraw {
+            opened
+                .cx
+                .simulate_mouse_down(position, MouseButton::Right, modifiers);
+            opened
+                .cx
+                .simulate_mouse_up(position, MouseButton::Right, modifiers);
+            check_mark(&mut opened);
+        }
+        search.update_in(opened.cx, |input, window, cx| {
+            input.replace_text_in_range(None, "", window, cx);
+        });
+    }
+
+    opened.cx.update(|window, cx| {
+        let _ = window.dispatch_event(PlatformInput::MouseDown(down), cx);
+        window.focus(&search.read(cx).focus_handle(cx), cx);
+        start_composition(window, cx);
+        let _ = window.dispatch_event(
+            PlatformInput::MouseUp(MouseUpEvent {
+                position,
+                button: MouseButton::Left,
+                modifiers,
+                click_count: 1,
+            }),
+            cx,
+        );
+    });
+    check_mark(&mut opened);
+    search.update_in(opened.cx, |input, window, cx| input.unmark_text(window, cx));
+    opened.click(font_row);
+    assert!(matches!(opened.changes().as_slice(), [ui] if ui.font_family == "굴림"));
+}
+
+#[test]
 fn map_mod_search_filters_committed_labels_ids_and_patterns_without_editing() {
     let (mut opened, _dir, path) = open_pending(MAP_MOD_OVERRIDES);
     for query in [

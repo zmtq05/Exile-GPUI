@@ -1781,7 +1781,7 @@ fn keyboard_observes_popup_open_and_close_without_a_message_pump_turn() {
 
 #[test]
 fn wheel_passes_only_over_overflowing_popup() {
-    let (mut state, _) = wheel_state();
+    let (mut state, _rx) = wheel_state();
     mock_foreground(&mut state, true);
     STATE.with(|slot| *slot.borrow_mut() = Some(state));
     let rect = crate::PhysicalRect {

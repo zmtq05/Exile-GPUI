@@ -123,6 +123,15 @@ impl Coordinator {
                 self.detach_game(cx).await;
             } else {
                 let current = self.attached.as_mut().expect("attached");
+                // The watchdog can fail to reinstall while the debug panel is closed.
+                if let Some(hook) = &current.hook {
+                    let stats = hook.stats();
+                    self.model.update(cx, |model, cx| {
+                        if model.debug.refresh_hook_install(stats) {
+                            cx.notify();
+                        }
+                    });
+                }
                 if let Ok(rect) = game::client_rect(current.game.hwnd) {
                     let scale = game::dpi_scale(current.game.hwnd);
                     if rect != current.rect || scale != current.scale {
@@ -234,8 +243,7 @@ impl Coordinator {
             sample_campaign_timer(model, false);
             self.slots.borrow_mut().close(&mut model.session);
             model.debug.game_foreground = false;
-            model.debug.stats = None;
-            model.debug.key_start_error = None;
+            model.debug.clear_hook();
             model.session.reset_log_status();
             model.debug.last_log_line = None;
             cx.notify();

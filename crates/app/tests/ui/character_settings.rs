@@ -171,6 +171,122 @@ fn slot_rows_show_status_and_only_select_on_left_click() {
 }
 
 #[test]
+fn reset_controls_require_a_matched_left_click() {
+    use exile_app::{
+        session::Session,
+        slots::SlotBank,
+        ui::{
+            SessionModel,
+            character_settings::{CharacterEvent, CharacterSettings},
+            icon_set::IconSet,
+            theme::Theme,
+        },
+    };
+    use exile_core::{
+        datapack::DataPack,
+        game::Game,
+        guide::{guide_files_in, read_guide_files},
+        progress::StepPos,
+        settings::Settings,
+        state::{Loaded, SlotProgress, SlotState},
+    };
+    use gpui::{AppContext as _, Modifiers, MouseButton};
+    use std::{cell::RefCell, path::Path, rc::Rc, sync::Arc};
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
+    let pack = Arc::new(DataPack::load(&root.join("datapack-mini"), Game::Poe1).unwrap());
+    let guide = read_guide_files(&guide_files_in(&root.join("guide/valid"))).unwrap();
+    let progress = SlotProgress {
+        max: StepPos {
+            act: 2,
+            step: "a2-001".into(),
+        },
+        display: StepPos {
+            act: 1,
+            step: "a1-001".into(),
+        },
+        last_area: None,
+    };
+    let loaded = Loaded {
+        value: SlotState {
+            progress: Some(progress.clone()),
+            ..SlotState::default()
+        },
+        writable: true,
+        notices: Vec::new(),
+    };
+    let bank = SlotBank::new([(1, loaded)].into(), 1, &pack, &guide).unwrap();
+    let mut app = gpui::TestAppContext::single();
+    app.update(|cx| {
+        cx.set_global(Theme {
+            font_family: "Malgun Gothic".into(),
+            font_size: 14,
+        });
+        cx.set_global(IconSet::load(&root.join("datapack-mini")));
+    });
+    let model = app.new(|_| SessionModel {
+        session: Session::new(pack, guide, bank, &Settings::default()).unwrap(),
+        debug: Default::default(),
+        force_redraw: false,
+    });
+    let (view, cx) =
+        app.add_window_view(|window, cx| CharacterSettings::new(model.clone(), window, cx));
+    cx.simulate_resize(size(px(1060.), px(820.)));
+    let resets = Rc::new(RefCell::new(Vec::new()));
+    let sink = resets.clone();
+    let session = model.clone();
+    let _subscription = cx.update(|_, cx| {
+        cx.subscribe(&view, move |_, event: &CharacterEvent, cx| {
+            if matches!(event, CharacterEvent::ResetProgress) {
+                sink.borrow_mut().push(event.clone());
+                session.update(cx, |model, cx| {
+                    model.session.reset_progress().unwrap();
+                    cx.notify();
+                });
+            }
+        })
+    });
+    cx.run_until_parked();
+
+    let opener = "character-reset-progress";
+    let confirm = "character-reset-confirm";
+    let cancel = "character-reset-cancel";
+    let modifiers = Modifiers::default();
+    for selector in [opener, cancel, confirm] {
+        let position = cx.debug_bounds(selector).unwrap().center();
+        for (down, up) in [
+            (MouseButton::Left, MouseButton::Right),
+            (MouseButton::Right, MouseButton::Left),
+            (MouseButton::Right, MouseButton::Right),
+        ] {
+            cx.simulate_mouse_down(position, down, modifiers);
+            cx.simulate_mouse_up(position, up, modifiers);
+            assert_eq!(cx.debug_bounds(confirm).is_some(), selector != opener);
+            assert!(resets.borrow().is_empty());
+            model.read_with(cx, |model, _| {
+                assert_eq!(
+                    model.session.active_state().progress.as_ref(),
+                    Some(&progress)
+                );
+            });
+        }
+        if selector == opener {
+            cx.simulate_click(position, modifiers);
+            assert!(cx.debug_bounds(confirm).is_some());
+        }
+    }
+    let position = cx.debug_bounds(confirm).unwrap().center();
+    cx.simulate_click(position, modifiers);
+    assert!(matches!(
+        resets.borrow().as_slice(),
+        [CharacterEvent::ResetProgress]
+    ));
+    model.read_with(cx, |model, _| {
+        assert!(model.session.active_state().progress.is_none());
+    });
+}
+
+#[test]
 fn poe2_hides_bandit_library_and_gem_plan_controls() {
     use exile_app::{
         session::Session,

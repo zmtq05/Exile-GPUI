@@ -362,11 +362,16 @@ impl SettingsWindow {
             "정상" if debug.last_log_line.is_some() => "reading",
             _ => "waiting",
         };
-        let input_hook = match debug.stats {
-            Some(stats) if stats.last_install_error.is_some() => "error",
-            Some(_) => "ready",
-            None if debug.key_start_error.is_some() => "error",
-            None => "waiting",
+        let input_hook = if debug
+            .stats
+            .is_some_and(|stats| stats.last_install_error.is_some())
+            || debug.key_start_error.is_some()
+        {
+            "error"
+        } else if debug.stats.is_some() || debug.hook_ready {
+            "ready"
+        } else {
+            "waiting"
         };
         let screen_detection = match debug.last_detect.as_ref().map(|last| &last.outcome) {
             None => "not_run",

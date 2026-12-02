@@ -85,6 +85,7 @@ impl InputRecordRing {
 pub struct DebugState {
     pub stats: Option<StatsSnapshot>,
     pub key_start_error: Option<String>,
+    pub hook_ready: bool,
     pub game_foreground: bool,
     pub records: InputRecordRing,
     pub log_paused: bool,
@@ -94,6 +95,27 @@ pub struct DebugState {
 }
 
 impl DebugState {
+    pub(crate) fn clear_hook(&mut self) {
+        self.stats = None;
+        self.key_start_error = None;
+        self.hook_ready = false;
+    }
+
+    pub(crate) fn refresh_hook_install(&mut self, stats: StatsSnapshot) -> bool {
+        let ready = stats.last_install_error.is_none();
+        if self.hook_ready == ready
+            && self
+                .stats
+                .is_none_or(|previous| previous.last_install_error == stats.last_install_error)
+        {
+            return false;
+        }
+        self.hook_ready = ready;
+        self.key_start_error = stats.last_install_error.map(|code| format!("오류 {code}"));
+        self.stats = self.stats.map(|_| stats);
+        true
+    }
+
     pub fn push_record(&mut self, record: InputRecord) {
         self.records.push(record);
     }
