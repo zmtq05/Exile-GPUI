@@ -126,13 +126,15 @@ impl GemCutView {
             }
             None => (self.all_label.into(), set.all_patterns.as_slice(), &[][..]),
         };
-        let selector = label.clone();
-        let row = div()
+        let batch_count = patterns.len();
+        let preview = div()
             .id("search")
-            .debug_selector(move || format!("gem-cut-search-{selector}"))
+            .debug_selector(|| format!("gem-cut-search-{label}"))
+            .w_full()
+            .flex_shrink_0()
             .px(theme.px(5., scale))
             .py(theme.px(2., scale))
-            .child(div().font_weight(FontWeight::BOLD).child(label))
+            .child(div().font_weight(FontWeight::BOLD).child(label.clone()))
             .when(!gems.is_empty(), |row| {
                 row.child(
                     div()
@@ -144,10 +146,11 @@ impl GemCutView {
                         })),
                 )
             });
-        let row = if patterns.is_empty() {
-            row.text_color(theme::MUTED_TEXT)
+        let preview = if batch_count == 0 {
+            preview.text_color(theme::MUTED_TEXT)
         } else {
-            row.cursor_pointer()
+            preview
+                .cursor_pointer()
                 .hover(|row| row.bg(theme::BUTTON_BORDER))
                 .on_click(cx.listener(move |view, event, window, _| {
                     if is_left_click(event) {
@@ -156,26 +159,32 @@ impl GemCutView {
                 }))
         };
         div()
+            .flex()
+            .flex_wrap()
             .flex_shrink_0()
+            .gap(theme.px(4., scale))
             .border_t(theme::px(theme::BORDER_WIDTH, scale))
             .border_color(theme::BUTTON_BORDER)
-            .child(row)
-            .when(patterns.len() > 1, |row| {
-                row.child(div().flex().flex_wrap().gap(theme.px(4., scale)).children(
-                    (1..patterns.len()).map(|page| {
-                        theme::selectable(false, theme, scale)
-                            .id(("search-page", page))
-                            .child(format!("검색 {}/{}", page + 1, patterns.len()))
-                            .cursor_pointer()
-                            .hover(|row| row.bg(theme::BUTTON_BORDER))
-                            .on_click(cx.listener(move |view, event, window, _| {
-                                if is_left_click(event) {
-                                    view.search(window, target, page);
-                                }
-                            }))
-                    }),
-                ))
-            })
+            .child(preview)
+            .children((0..batch_count).map(|page| {
+                let button_label = if batch_count == 1 {
+                    "검색".into()
+                } else {
+                    format!("검색 {}/{batch_count}", page + 1)
+                };
+                theme::selectable(false, theme, scale)
+                    .id(("search-page", page))
+                    .debug_selector(|| format!("gem-cut-button-{label}:{button_label}"))
+                    .whitespace_nowrap()
+                    .child(button_label)
+                    .cursor_pointer()
+                    .hover(|row| row.bg(theme::BUTTON_BORDER))
+                    .on_click(cx.listener(move |view, event, window, _| {
+                        if is_left_click(event) {
+                            view.search(window, target, page);
+                        }
+                    }))
+            }))
     }
 }
 
@@ -372,40 +381,131 @@ mod tests {
     }
 
     #[test]
-    fn gem_cut_page_buttons_reach_the_last_search_group_without_wheel_input() {
+    fn gem_cut_previews_and_explicit_buttons_search_their_exact_batches() {
+        let all_buttons = [
+            ("gem-cut-button-모든 스킬 젬:검색", "^all single$"),
+            ("gem-cut-button-모든 스킬 젬:검색 1/2", "^all first$"),
+            ("gem-cut-button-모든 스킬 젬:검색 2/2", "^all second$"),
+        ];
+        let group_buttons = [
+            ("gem-cut-button-Group:검색", "^group single$"),
+            ("gem-cut-button-Group:검색 1/2", "^group first$"),
+            ("gem-cut-button-Group:검색 2/2", "^group second$"),
+        ];
+        for batches in [0..0, 0..1, 1..3] {
+            let picked = Rc::new(RefCell::new(Vec::new()));
+            let callback = Rc::clone(&picked);
+            let mut app = test_app();
+            let (_, cx) = app.add_window_view(|_, _| GemCutView {
+                sets: vec![Set {
+                    title: "세트 1".into(),
+                    all_patterns: all_buttons[batches.clone()]
+                        .iter()
+                        .map(|&(_, pattern)| pattern.into())
+                        .collect(),
+                    groups: vec![Group {
+                        label: "Group".into(),
+                        patterns: group_buttons[batches.clone()]
+                            .iter()
+                            .map(|&(_, pattern)| pattern.into())
+                            .collect(),
+                        gems: vec![],
+                    }],
+                }],
+                selected: 0,
+                all_label: "모든 스킬 젬",
+                scroll: ScrollHandle::new(),
+                on_search: Box::new(move |_, pattern| callback.borrow_mut().push(pattern)),
+            });
+            cx.simulate_resize(size(px(360.), px(360.)));
+            cx.run_until_parked();
+
+            let mut check_click = |selector, expected: Option<&str>| {
+                let center = cx.debug_bounds(selector).unwrap().center();
+                let modifiers = Modifiers::default();
+                for (down, up) in [
+                    (MouseButton::Right, MouseButton::Right),
+                    (MouseButton::Left, MouseButton::Right),
+                    (MouseButton::Right, MouseButton::Left),
+                ] {
+                    cx.simulate_mouse_down(center, down, modifiers);
+                    cx.simulate_mouse_up(center, up, modifiers);
+                    cx.run_until_parked();
+                    assert!(picked.borrow().is_empty(), "{selector}");
+                }
+                cx.simulate_click(center, modifiers);
+                cx.run_until_parked();
+                let patterns = std::mem::take(&mut *picked.borrow_mut());
+                assert!(
+                    patterns.iter().map(String::as_str).eq(expected),
+                    "{selector}: {patterns:?}"
+                );
+            };
+
+            for (preview, buttons) in [
+                ("gem-cut-search-모든 스킬 젬", all_buttons),
+                ("gem-cut-search-Group", group_buttons),
+            ] {
+                check_click(
+                    preview,
+                    buttons[batches.clone()]
+                        .first()
+                        .map(|&(_, pattern)| pattern),
+                );
+                for &(selector, pattern) in &buttons[batches.clone()] {
+                    check_click(selector, Some(pattern));
+                }
+            }
+            for buttons in [all_buttons, group_buttons] {
+                for (index, (selector, _)) in buttons.into_iter().enumerate() {
+                    assert_eq!(
+                        cx.debug_bounds(selector).is_some(),
+                        batches.contains(&index),
+                        "{selector}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn narrow_gem_cut_page_buttons_reach_the_last_wrapped_search_batch() {
         let picked = Rc::new(RefCell::new(Vec::new()));
         let callback = Rc::clone(&picked);
         let mut app = test_app();
         let (_, cx) = app.add_window_view(|_, _| GemCutView {
             sets: vec![Set {
                 title: "세트 1".into(),
-                all_patterns: vec![".*".into()],
-                groups: (0..12)
-                    .map(|index| Group {
-                        label: format!("Group {index}").into(),
-                        patterns: vec![format!("^group {index}$")],
-                        gems: vec![],
-                    })
-                    .collect(),
+                all_patterns: vec![],
+                groups: vec![Group {
+                    label: "Group".into(),
+                    patterns: (1..=24).map(|batch| format!("^batch {batch}$")).collect(),
+                    gems: vec![],
+                }],
             }],
             selected: 0,
             all_label: "모든 스킬 젬",
             scroll: ScrollHandle::new(),
             on_search: Box::new(move |_, pattern| callback.borrow_mut().push(pattern)),
         });
-        cx.simulate_resize(size(px(360.), px(120.)));
+        cx.simulate_resize(size(px(130.), px(120.)));
         cx.run_until_parked();
         let list = cx.debug_bounds("gem-cut-scroll").unwrap();
+        let up = cx.debug_bounds("gem-cut-page-up").unwrap();
         let down = cx.debug_bounds("gem-cut-page-down").unwrap();
-        let last = "gem-cut-search-Group 11";
+        let first = cx.debug_bounds("gem-cut-button-Group:검색 1/24").unwrap();
+        let last = "gem-cut-button-Group:검색 24/24";
         let is_visible = |cx: &mut VisualTestContext| {
             cx.debug_bounds(last)
                 .is_some_and(|row| list.contains(&row.center()))
         };
-        assert!(down.bottom() <= list.top());
+        assert!(up.left() >= px(0.) && down.right() <= px(130.));
+        assert!(up.right() <= down.left());
+        assert!(up.bottom() <= list.top() && down.bottom() <= list.top());
+        assert!(cx.debug_bounds(last).unwrap().top() > first.top());
         assert!(!is_visible(cx));
 
-        for _ in 0..12 {
+        for _ in 0..24 {
             cx.simulate_click(down.center(), Modifiers::default());
             cx.run_until_parked();
             if is_visible(cx) {
@@ -417,7 +517,12 @@ mod tests {
         let target = cx.debug_bounds(last).unwrap().center();
         cx.simulate_click(target, Modifiers::default());
         cx.run_until_parked();
-        assert_eq!(*picked.borrow(), ["^group 11$"]);
+        assert_eq!(*picked.borrow(), ["^batch 24$"]);
+
+        let last_at_bottom = cx.debug_bounds(last).unwrap();
+        cx.simulate_click(up.center(), Modifiers::default());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds(last).unwrap().top() > last_at_bottom.top());
     }
 
     #[test]

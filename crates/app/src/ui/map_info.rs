@@ -9,8 +9,8 @@ use exile_platform::{
     window::{self, WindowMode},
 };
 use gpui::{
-    AsyncApp, ClickEvent, Context, Div, EventEmitter, FontWeight, MouseButton, Pixels, Render,
-    Rgba, ScrollHandle, SharedString, Stateful, Subscription, Window, WindowId, div, point,
+    AsyncApp, ClickEvent, Context, Div, EventEmitter, FontWeight, MouseButton, Pixels, Point,
+    Render, Rgba, ScrollHandle, SharedString, Stateful, Subscription, Window, WindowId, div, point,
     prelude::*, px, rgb,
 };
 
@@ -35,6 +35,7 @@ pub enum MapInfoEvent {
 pub struct MapInfoView {
     report: MapReport,
     has_item_links: bool,
+    show_all_mods: bool,
     scroll: ScrollHandle,
     limits: Option<(u32, u32)>,
     measured: Rc<Cell<u32>>,
@@ -45,6 +46,7 @@ impl MapInfoView {
         Self {
             report,
             has_item_links,
+            show_all_mods: false,
             scroll: ScrollHandle::new(),
             limits: None,
             measured: Rc::default(),
@@ -142,6 +144,8 @@ impl Render for MapInfoView {
             });
 
         let has_danger = critical > 0 || warn > 0;
+        let can_filter_mods = has_danger && critical + warn < report.mods.len();
+        let compact = can_filter_mods && !self.show_all_mods;
         let uncertain = report.is_uncertain();
         let risk = div()
             .debug_selector(|| "map-info-risk".into())
@@ -176,6 +180,25 @@ impl Render for MapInfoView {
             })
             .when(!has_danger && !uncertain, |risk| {
                 risk.child(badge("위험 모드 없음", theme::TEXT, theme, scale))
+            })
+            .when(can_filter_mods, |risk| {
+                let label: SharedString = if compact {
+                    format!("모든 모드 ({})", report.mods.len()).into()
+                } else {
+                    "위험 모드만".into()
+                };
+                risk.child(
+                    theme::settings_button(label.clone(), ButtonKind::Normal, theme, scale)
+                        .id("map-info-toggle-mods")
+                        .debug_selector(move || format!("map-info-toggle-mods:{label}"))
+                        .on_click(cx.listener(|view, event: &ClickEvent, _, cx| {
+                            if is_left_click(event) {
+                                view.show_all_mods = !view.show_all_mods;
+                                view.scroll.set_offset(Point::default());
+                                cx.notify();
+                            }
+                        })),
+                )
             });
 
         let panel = theme::panel(theme, scale)
@@ -184,6 +207,7 @@ impl Render for MapInfoView {
             .w_full()
             .max_h_full()
             .when_some(self.limits, |panel, (width, max_height)| {
+                // Measure against the placement limit so expansion can outgrow the current window.
                 panel
                     .w(theme::px(width as f32, scale))
                     .max_h(theme::px(max_height as f32, scale))
@@ -238,6 +262,13 @@ impl Render for MapInfoView {
                             report
                                 .mods
                                 .iter()
+                                .filter(|modifier| {
+                                    !compact
+                                        || matches!(
+                                            modifier.danger,
+                                            ModDanger::Critical | ModDanger::Warn
+                                        )
+                                })
                                 .map(|modifier| mod_row(modifier, theme, scale)),
                         ),
                 )

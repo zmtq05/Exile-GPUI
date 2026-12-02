@@ -10,13 +10,15 @@ use exile_core::search_strings::{
     new_list_id_error,
 };
 use gpui::{
-    App, ClipboardItem, Context, Entity, Focusable as _, Subscription, Task, Window, prelude::*,
+    App, ClipboardItem, Context, Entity, Focusable as _, Point, ScrollHandle, Subscription, Task,
+    Window, prelude::*,
 };
 
 use super::super::{SearchSaveResult, SettingsWindow, TextInput};
 
 pub(in crate::ui::settings_window) struct SearchEdits {
     inputs: [SearchInput; 8],
+    entries_scroll: ScrollHandle,
     path: Option<PathBuf>,
     state: LoadState,
     load_task: Option<Task<()>>,
@@ -387,6 +389,7 @@ impl SearchEdits {
     pub(in crate::ui::settings_window) fn new(cx: &mut Context<SettingsWindow>) -> Self {
         Self {
             inputs: FIELDS.map(|key| SearchInput::new(key, cx)),
+            entries_scroll: ScrollHandle::new(),
             path: None,
             state: LoadState::Idle,
             load_task: None,
@@ -397,10 +400,6 @@ impl SearchEdits {
         &self,
     ) -> impl Iterator<Item = &Entity<TextInput>> {
         self.inputs.iter().map(|field| &field.entity)
-    }
-
-    pub(in crate::ui::settings_window) fn composing(&self, cx: &App) -> bool {
-        self.inputs().any(|entity| entity.read(cx).is_composing())
     }
 
     fn saving(&self) -> bool {
@@ -433,6 +432,7 @@ impl SearchEdits {
     }
 
     fn load(&mut self, path: PathBuf, cx: &mut Context<SettingsWindow>) {
+        reset_entries_scroll(&self.entries_scroll);
         self.path = Some(path.clone());
         self.state = LoadState::Loading;
         let load = cx
@@ -486,6 +486,12 @@ impl SearchEdits {
             _ => {}
         }
     }
+}
+
+fn reset_entries_scroll(scroll: &ScrollHandle) {
+    scroll.set_offset(Point::default());
+    // A reveal requested before this frame must not carry over to the next list.
+    scroll.scroll_to_top_of_item(0);
 }
 
 fn read_disk(path: &Path) -> io::Result<Option<Vec<u8>>> {
@@ -584,7 +590,7 @@ impl SettingsWindow {
     }
 
     fn search_blocked(&self, cx: &App) -> bool {
-        self.search_saving(cx) || self.search.composing(cx)
+        self.search_saving(cx) || self.any_composing(cx)
     }
 
     fn save_search(&mut self, overwrite: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -610,6 +616,11 @@ impl SettingsWindow {
     }
 
     fn search_action(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
+        if self.search_blocked(cx)
+            || (action.needs_valid_number() && self.search.has_number_parse_error())
+        {
+            return;
+        }
         self.disarm_close(cx);
         if let LoadState::Ready(ready) = &mut self.search.state {
             let reload_disarmed =
@@ -619,11 +630,6 @@ impl SettingsWindow {
             if reload_disarmed || overwrite_disarmed {
                 cx.notify();
             }
-        }
-        if self.search_blocked(cx)
-            || (action.needs_valid_number() && self.search.has_number_parse_error())
-        {
-            return;
         }
         match action {
             Action::CopyExpression => {
@@ -677,6 +683,7 @@ impl SettingsWindow {
             return;
         };
         let inputs = &mut self.search.inputs;
+        let entries_scroll = &self.search.entries_scroll;
         let rebind = match action {
             Action::List(action) => {
                 if let RowAction::Delete(index) = action
@@ -685,6 +692,7 @@ impl SettingsWindow {
                     return;
                 }
                 if change_rows(&mut ready.draft.lists, &mut ready.selected_list, action) {
+                    reset_entries_scroll(entries_scroll);
                     ready.selected_entry = None;
                     ready.selected_string = None;
                     Some(Field::ListName)
@@ -695,7 +703,16 @@ impl SettingsWindow {
             Action::Entry(action) => {
                 let mut selected = ready.selected_entry;
                 let Some(list) = ready.list_mut() else { return };
+                let len = list.entries.len();
+                let destination = match action {
+                    RowAction::Move(from, to) if from != to && from < len && to < len => Some(to),
+                    RowAction::Move(..) => return,
+                    _ => None,
+                };
                 let changed = change_rows(&mut list.entries, &mut selected, action);
+                if let Some(index) = destination {
+                    entries_scroll.scroll_to_item(index);
+                }
                 ready.selected_entry = selected;
                 if changed {
                     ready.selected_string = None;
@@ -734,6 +751,7 @@ impl SettingsWindow {
                 });
                 ready.selected_entry = None;
                 ready.selected_string = None;
+                reset_entries_scroll(entries_scroll);
                 rebind_add(inputs, ready, false, cx);
                 Some(Field::ListName)
             }
@@ -764,6 +782,7 @@ impl SettingsWindow {
                 });
                 ready.selected_entry = Some(index);
                 ready.selected_string = None;
+                entries_scroll.scroll_to_item(index);
                 Some(Field::EntryName)
             }
             Action::DuplicateEntry => {
@@ -776,6 +795,7 @@ impl SettingsWindow {
                 duplicate.name.push_str(" (복사)");
                 list.entries.insert(index + 1, duplicate);
                 ready.selected_entry = Some(index + 1);
+                entries_scroll.scroll_to_item(index + 1);
                 Some(Field::EntryName)
             }
             Action::AddString => {
@@ -790,6 +810,11 @@ impl SettingsWindow {
                 Some(Field::Value)
             }
             Action::Revert => {
+                let restored_list = clamp_index(ready.selected_list, ready.loaded.lists.len())
+                    .map(|index| ready.loaded.lists[index].id.as_str());
+                if ready.list().map(|list| list.id.as_str()) != restored_list {
+                    reset_entries_scroll(entries_scroll);
+                }
                 ready.draft = ready.loaded.clone();
                 rebind_add(inputs, ready, false, cx);
                 Some(Field::ListName)

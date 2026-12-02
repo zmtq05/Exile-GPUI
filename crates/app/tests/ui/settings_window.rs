@@ -18,8 +18,8 @@ use exile_core::{
 };
 use gpui::{
     AppContext as _, Capslock, Entity, EntityInputHandler as _, Focusable as _, Keystroke,
-    Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent, PlatformInput, TestAppContext,
-    VisualTestContext,
+    Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput,
+    TestAppContext, VisualTestContext,
 };
 
 use tempfile::TempDir;
@@ -1104,6 +1104,7 @@ fn map_mod_controls_are_poe1_only_and_poe2_saves_preserve_map_info() {
         );
         let mut opened = open_configured_for_game(settings, SettingsSection::General, game);
         assert_eq!(opened.shows("settings-enabled"), visible);
+        assert_eq!(opened.shows(MAP_MOD_SEARCH), visible);
         assert_eq!(opened.shows("map-mod-chip-crit-badge:치명"), visible);
         assert!(!opened.shows("settings-apply-band"));
 
@@ -1194,6 +1195,7 @@ fn map_mod_chips_cycle_and_save_overrides() {
     opened.click(REFLECT);
     opened.click("settings-enabled");
     assert!(!opened.shows(REFLECT));
+    assert!(!opened.shows(MAP_MOD_SEARCH));
     opened.click("settings-revert");
     assert!(opened.shows(REFLECT_CRITICAL));
     assert!(!opened.shows("settings-apply-band"));
@@ -1201,6 +1203,8 @@ fn map_mod_chips_cycle_and_save_overrides() {
     opened.click(REFLECT);
     opened.click(REFLECT);
     opened.click("map-mod-chip-reflect_ele");
+    filter_map_mods(&mut opened, "less_leech_cap");
+    assert!(!opened.shows(REFLECT));
     opened.click("map-mod-chip-less_leech_cap");
     assert!(opened.shows("map-mod-chip-less_leech_cap-badge:치명"));
     assert!(opened.shows("settings-change-count:변경 3개"));
@@ -1236,6 +1240,129 @@ const MAP_MOD_OVERRIDES: &str = concat!(
 const MAP_MOD_RESET: &str = "settings-map_info-reset";
 const MAP_MOD_COUNT_3: &str = "settings-map_info-override-count:변경한 위험도 3개";
 const MAP_MOD_COUNT_0: &str = "settings-map_info-override-count:변경한 위험도 0개";
+const MAP_MOD_SEARCH: &str = "settings-map_info-search";
+const MAP_MOD_SEARCH_EMPTY: &str = "settings-map_info-search-empty";
+const MAP_MOD_PHYS: &str = "map-mod-chip-reflect_phys";
+const MAP_MOD_ELE: &str = "map-mod-chip-reflect_ele";
+
+fn filter_map_mods(opened: &mut Opened, query: &str) {
+    opened.click(MAP_MOD_SEARCH);
+    opened.cx.simulate_keystrokes("ctrl-a backspace");
+    if !query.is_empty() {
+        opened.cx.simulate_input(query);
+    }
+}
+
+#[test]
+fn map_mod_search_filters_committed_labels_ids_and_patterns_without_editing() {
+    let (mut opened, _dir, path) = open_pending(MAP_MOD_OVERRIDES);
+    for query in [
+        "  물리 피해 반사  ",
+        "  ReFlEcT_PhYs  ",
+        "  pHySiCaL tHoRnS  ",
+        "몬스터가 받는 물리 피해의",
+    ] {
+        filter_map_mods(&mut opened, query);
+        assert!(opened.shows(MAP_MOD_PHYS), "{query}");
+        assert!(!opened.shows(MAP_MOD_ELE), "{query}");
+        assert!(!opened.shows(MAP_MOD_SEARCH_EMPTY));
+        assert!(opened.shows(MAP_MOD_COUNT_3));
+        assert!(opened.shows(MAP_MOD_RESET));
+        assert!(!opened.shows("settings-apply-band"));
+    }
+
+    filter_map_mods(&mut opened, "없는 규칙");
+    opened.cx.simulate_keystrokes("enter");
+    assert!(opened.shows(MAP_MOD_SEARCH_EMPTY));
+    assert!(!opened.shows(MAP_MOD_PHYS));
+    assert!(opened.shows(MAP_MOD_COUNT_3));
+    assert!(opened.shows(MAP_MOD_RESET));
+    assert!(!opened.shows("settings-apply-band"));
+    assert!(opened.outcomes.borrow().is_empty());
+    assert!(opened.changes().is_empty());
+    assert_eq!(std::fs::read_to_string(path).unwrap(), MAP_MOD_OVERRIDES);
+
+    filter_map_mods(&mut opened, "");
+    assert!(opened.shows(MAP_MOD_PHYS));
+    assert!(opened.shows(MAP_MOD_ELE));
+    assert!(!opened.shows(MAP_MOD_SEARCH_EMPTY));
+    assert!(!opened.shows("settings-apply-band"));
+}
+
+#[test]
+fn map_mod_search_composition_keeps_committed_matches_and_blocks_mutations() {
+    let (mut opened, _dir, _) = open_pending(MAP_MOD_OVERRIDES);
+    filter_map_mods(&mut opened, "reflect_");
+    let search = opened.view.read_with(opened.cx, |view, _| {
+        view.rendered_text_input().unwrap().clone()
+    });
+    assert_eq!(
+        search.read_with(opened.cx, |input, _| input.text().to_owned()),
+        "reflect_"
+    );
+    let modifiers = Modifiers::default();
+    for selector in [MAP_MOD_PHYS, MAP_MOD_RESET, "settings-enabled"] {
+        let position = opened.cx.debug_bounds(selector).unwrap().center();
+        let down = MouseDownEvent {
+            position,
+            button: MouseButton::Left,
+            modifiers,
+            click_count: 1,
+            first_mouse: false,
+        };
+
+        search.update_in(opened.cx, |input, window, cx| {
+            input.replace_and_mark_text_in_range(Some(0..8), "없는 규칙", None, window, cx);
+        });
+        opened.cx.run_until_parked();
+        assert!(opened.shows(MAP_MOD_PHYS));
+        assert!(opened.shows(MAP_MOD_ELE));
+        assert!(!opened.shows(MAP_MOD_SEARCH_EMPTY));
+        opened.cx.update(|window, cx| {
+            let result = window.dispatch_event(PlatformInput::MouseDown(down.clone()), cx);
+            assert!(result.default_prevented);
+            assert!(!result.propagate);
+            assert!(search.read(cx).focus_handle(cx).is_focused(window));
+        });
+        search.update_in(opened.cx, |input, window, cx| {
+            input.replace_text_in_range(None, "reflect_", window, cx);
+        });
+        opened
+            .cx
+            .simulate_mouse_up(position, MouseButton::Left, modifiers);
+        assert!(opened.shows(MAP_MOD_COUNT_3));
+        assert!(!opened.shows("settings-apply-band"));
+
+        opened.cx.update(|window, cx| {
+            let _ = window.dispatch_event(PlatformInput::MouseDown(down), cx);
+            window.focus(&search.read(cx).focus_handle(cx), cx);
+            search.update(cx, |input, cx| {
+                input.replace_and_mark_text_in_range(Some(0..8), "없는 규칙", None, window, cx);
+            });
+            let _ = window.dispatch_event(
+                PlatformInput::MouseUp(MouseUpEvent {
+                    position,
+                    button: MouseButton::Left,
+                    modifiers,
+                    click_count: 1,
+                }),
+                cx,
+            );
+        });
+        opened.cx.run_until_parked();
+        assert!(opened.shows(MAP_MOD_PHYS));
+        assert!(opened.shows(MAP_MOD_COUNT_3));
+        assert!(!opened.shows("settings-apply-band"));
+        search.update_in(opened.cx, |input, window, cx| {
+            input.unmark_text(window, cx);
+        });
+        opened.cx.run_until_parked();
+        assert!(opened.shows(MAP_MOD_SEARCH_EMPTY));
+        assert!(opened.shows(MAP_MOD_COUNT_3));
+        assert!(!opened.shows("settings-apply-band"));
+        filter_map_mods(&mut opened, "reflect_");
+    }
+}
 
 #[test]
 fn map_mod_reset_changes_draft_and_persists_only_after_apply() {

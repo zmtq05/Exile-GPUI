@@ -39,13 +39,8 @@ fn open(
     (view, cx)
 }
 
-#[test]
-fn renders_map_properties_and_all_danger_levels() {
-    let mut app = TestAppContext::single();
-    let mut report = report();
-    report.unidentified = true;
-    report.unknown_mod_count = 2;
-    report.mods = [
+fn modifiers() -> [MatchedMod; 4] {
+    [
         (
             "reflect",
             "피해 반사",
@@ -56,7 +51,6 @@ fn renders_map_properties_and_all_danger_levels() {
         ("twinned", "보스 추가", ModCategory::Bosses, ModDanger::Info),
         ("ground", "지대 생성", ModCategory::Area, ModDanger::Safe),
     ]
-    .into_iter()
     .map(|(id, label, category, danger)| MatchedMod {
         id,
         label,
@@ -64,8 +58,18 @@ fn renders_map_properties_and_all_danger_levels() {
         danger,
         raw_line: format!("Test map modifier {id}"),
     })
-    .collect();
-    let (_, cx) = open(&mut app, report, false);
+}
+
+#[test]
+fn mixed_report_keeps_properties_and_risk_visible_when_compact() {
+    let mut app = TestAppContext::single();
+    let report = MapReport {
+        unidentified: true,
+        unknown_mod_count: 2,
+        mods: modifiers().to_vec(),
+        ..report()
+    };
+    let (_, cx) = open(&mut app, report, true);
     for selector in [
         "map-info-title",
         "T16",
@@ -81,12 +85,50 @@ fn renders_map_properties_and_all_danger_levels() {
         "위험도 미확인",
         "몬스터",
         "플레이어",
-        "보스",
-        "지역",
         "map-info-unknown",
+        "map-info-item-links",
     ] {
         assert!(cx.debug_bounds(selector).is_some(), "{selector}");
     }
+    assert!(cx.debug_bounds("map-info-mod-Critical-reflect").is_some());
+    assert!(cx.debug_bounds("map-info-mod-Warn-regen").is_some());
+    assert!(cx.debug_bounds("map-info-mod-Info-twinned").is_none());
+    assert!(cx.debug_bounds("map-info-mod-Safe-ground").is_none());
+    let toggle = cx
+        .debug_bounds("map-info-toggle-mods:모든 모드 (4)")
+        .unwrap();
+    let risk = cx.debug_bounds("map-info-risk").unwrap();
+    assert!(risk.contains(&toggle.center()));
+    let compact_panel = cx.debug_bounds("map-info-panel").unwrap();
+
+    let buttons = [
+        (MouseButton::Right, MouseButton::Right),
+        (MouseButton::Left, MouseButton::Right),
+        (MouseButton::Right, MouseButton::Left),
+    ];
+    for (down, up) in buttons {
+        cx.simulate_mouse_down(toggle.center(), down, Modifiers::default());
+        cx.simulate_mouse_up(toggle.center(), up, Modifiers::default());
+        cx.run_until_parked();
+        assert!(
+            cx.debug_bounds("map-info-toggle-mods:모든 모드 (4)")
+                .is_some()
+        );
+        assert!(cx.debug_bounds("map-info-mod-Info-twinned").is_none());
+    }
+
+    cx.simulate_click(toggle.center(), Modifiers::default());
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("map-info-toggle-mods:위험 모드만")
+            .is_some()
+    );
+    assert!(
+        cx.debug_bounds("map-info-toggle-mods:모든 모드 (4)")
+            .is_none()
+    );
+    assert!(cx.debug_bounds("보스").is_some());
+    assert!(cx.debug_bounds("지역").is_some());
     let list = cx.debug_bounds("map-info-mods").unwrap();
     let mut bottom = list.top();
     for selector in [
@@ -100,8 +142,76 @@ fn renders_map_properties_and_all_danger_levels() {
         bottom = row.bottom();
     }
     assert!(bottom <= list.bottom());
-    assert!(cx.debug_bounds("map-info-panel").unwrap().size.height < px(480.));
+    let expanded_panel = cx.debug_bounds("map-info-panel").unwrap();
+    assert!(expanded_panel.size.height > compact_panel.size.height);
+    assert!(expanded_panel.size.height < px(480.));
     assert!(cx.debug_bounds("위험 모드 없음").is_none());
+}
+
+#[test]
+fn collapsing_a_scrolled_mixed_report_returns_to_the_top() {
+    let mut app = TestAppContext::single();
+    let [first, risky, info, safe] = modifiers();
+    let mut mods = vec![first];
+    mods.extend(vec![risky; 30]);
+    mods.extend([info, safe]);
+    let (_, cx) = open(&mut app, MapReport { mods, ..report() }, false);
+    let first = "map-info-mod-Critical-reflect";
+    let compact_toggle = cx
+        .debug_bounds("map-info-toggle-mods:모든 모드 (33)")
+        .unwrap();
+    cx.simulate_click(compact_toggle.center(), Modifiers::default());
+    cx.run_until_parked();
+    let top = cx.debug_bounds(first).unwrap().top();
+    let down = cx.debug_bounds("map-info-page-down").unwrap().center();
+    cx.simulate_click(down, Modifiers::default());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds(first).unwrap().top() < top);
+
+    let expanded_toggle = cx.debug_bounds("map-info-toggle-mods:위험 모드만").unwrap();
+    cx.simulate_click(expanded_toggle.center(), Modifiers::default());
+    cx.run_until_parked();
+    let list = cx.debug_bounds("map-info-mods").unwrap();
+    assert_eq!(cx.debug_bounds(first).unwrap().top(), list.top());
+    assert!(cx.debug_bounds("map-info-mod-Info-twinned").is_none());
+    assert!(cx.debug_bounds("map-info-mod-Safe-ground").is_none());
+    assert!(
+        cx.debug_bounds("map-info-toggle-mods:모든 모드 (33)")
+            .is_some()
+    );
+}
+
+#[test]
+fn single_danger_group_shows_every_row_without_a_toggle() {
+    let mods = modifiers();
+    for (rows, selectors) in [
+        (
+            &mods[..2],
+            ["map-info-mod-Critical-reflect", "map-info-mod-Warn-regen"],
+        ),
+        (
+            &mods[2..],
+            ["map-info-mod-Info-twinned", "map-info-mod-Safe-ground"],
+        ),
+    ] {
+        let mut app = TestAppContext::single();
+        let report = MapReport {
+            mods: rows.to_vec(),
+            ..report()
+        };
+        let (_, cx) = open(&mut app, report, false);
+        for selector in selectors {
+            assert!(cx.debug_bounds(selector).is_some(), "{selector}");
+        }
+        assert!(
+            cx.debug_bounds("map-info-toggle-mods:모든 모드 (2)")
+                .is_none()
+        );
+        assert!(
+            cx.debug_bounds("map-info-toggle-mods:위험 모드만")
+                .is_none()
+        );
+    }
 }
 
 #[test]
@@ -122,34 +232,52 @@ fn shows_uncertain_risk_when_a_map_is_unidentified_or_has_unknown_modifiers() {
         assert!(cx.debug_bounds("위험 모드 없음").is_none());
         assert!(cx.debug_bounds("아틀라스 획득물 +15%").is_none());
         assert!(cx.debug_bounds("수량 +72%").is_some());
+        assert!(cx.debug_bounds("map-info-mods").is_none());
+        assert!(
+            cx.debug_bounds("map-info-toggle-mods:모든 모드 (0)")
+                .is_none()
+        );
+        assert!(
+            cx.debug_bounds("map-info-toggle-mods:위험 모드만")
+                .is_none()
+        );
+        assert_eq!(
+            cx.debug_bounds("map-info-unknown").is_some(),
+            unknown_mod_count > 0
+        );
     }
 }
 
 #[test]
-fn page_buttons_scroll_a_long_modifier_list_with_the_footer_visible() {
+fn narrow_panel_keeps_close_and_page_buttons_reachable_and_the_footer_visible() {
     let mut app = TestAppContext::single();
-    let mut report = report();
-    report.mods = vec![
-        MatchedMod {
-            id: "extra",
-            label: "몬스터 추가",
-            category: ModCategory::Monsters,
-            danger: ModDanger::Info,
-            raw_line: "Test map modifier".into(),
-        };
-        30
-    ];
-    report.mods[0].id = "first";
-    let (_, cx) = open(&mut app, report, true);
+    let [first, risky, info, _] = modifiers();
+    let mut mods = vec![first];
+    mods.extend(vec![risky; 30]);
+    mods.push(info);
+    let report = MapReport { mods, ..report() };
+    let (view, cx) = open(&mut app, report, true);
+    cx.simulate_resize(size(px(150.), px(400.)));
+    cx.run_until_parked();
     let list = cx.debug_bounds("map-info-mods").unwrap();
     let footer = cx.debug_bounds("map-info-item-links").unwrap();
     assert!(list.size.height > px(0.));
-    assert!(list.bottom() <= footer.top() && footer.bottom() <= px(480.));
+    assert!(list.bottom() <= footer.top() && footer.bottom() <= px(400.));
 
-    let first = "map-info-mod-Info-first";
+    let [up, down, close] = ["map-info-page-up", "map-info-page-down", "map-info-close"]
+        .map(|selector| cx.debug_bounds(selector).unwrap());
+    assert!(up.left() >= px(0.) && close.right() <= px(150.));
+    assert!(up.right() <= down.left() && down.right() <= close.left());
+    assert!(
+        [up, down, close]
+            .iter()
+            .all(|button| button.bottom() <= list.top())
+    );
+
+    let first = "map-info-mod-Critical-reflect";
     let top = cx.debug_bounds(first).unwrap().origin.y;
-    let down = cx.debug_bounds("map-info-page-down").unwrap().center();
-    let up = cx.debug_bounds("map-info-page-up").unwrap().center();
+    let down = down.center();
+    let up = up.center();
     let modifiers = Modifiers::default();
 
     cx.simulate_mouse_down(down, MouseButton::Right, modifiers);
@@ -165,6 +293,14 @@ fn page_buttons_scroll_a_long_modifier_list_with_the_footer_visible() {
     cx.simulate_click(up, modifiers);
     cx.run_until_parked();
     assert_eq!(cx.debug_bounds(first).unwrap().origin.y, top);
+
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let received = Rc::clone(&events);
+    let _subscription = cx.update(|_, app| {
+        app.subscribe(&view, move |_, &event, _| received.borrow_mut().push(event))
+    });
+    cx.simulate_click(close.center(), modifiers);
+    assert_eq!(&*events.borrow(), &[MapInfoEvent::Close]);
 }
 
 #[test]

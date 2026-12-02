@@ -206,6 +206,8 @@ pub struct SettingsWindow {
     input: Entity<TextInput>,
     font_composing: bool,
     font_error: bool,
+    map_mod_search: Entity<TextInput>,
+    map_mod_query: String,
     hotkey: Option<Hotkey>,
     capslock: bool,
     consume_recorded_repeats: bool,
@@ -236,6 +238,7 @@ impl SettingsWindow {
         let poe1 = game == Game::Poe1;
         let character = cx.new(|cx| CharacterSettings::new(session.clone(), window, cx));
         let input = cx.new(|cx| TextInput::new(ui.font_family.clone(), cx));
+        let map_mod_search = cx.new(|cx| TextInput::new("", cx));
         let model = settings.read(cx);
         let hotkey = model.running_hotkey;
         let edits = SettingsEdits::new(
@@ -260,6 +263,14 @@ impl SettingsWindow {
                 if this.update_font_filter(input) || composition_changed || this.edits.show_band() {
                     cx.notify();
                 }
+            }),
+            cx.observe(&map_mod_search, |this, input, cx| {
+                let input = input.read(cx);
+                // Keep the previous filter while the input displays marked text.
+                if !input.is_composing() {
+                    this.map_mod_query = input.text().trim().to_lowercase();
+                }
+                cx.notify();
             }),
             cx.on_focus(&focus_handle, window, Self::focus_input_after_root_draw),
             cx.observe(&settings, |_, _, cx| cx.notify()),
@@ -308,6 +319,8 @@ impl SettingsWindow {
             input,
             font_composing: false,
             font_error: false,
+            map_mod_search,
+            map_mod_query: String::new(),
             hotkey,
             capslock: window.capslock().on,
             consume_recorded_repeats: false,

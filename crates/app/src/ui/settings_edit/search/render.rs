@@ -1,6 +1,7 @@
 use exile_core::search_strings::{EntryBody, MAX_STRING_CHARS, NumberRange, new_list_id_error};
 use gpui::{
-    ClickEvent, Context, Div, Focusable as _, SharedString, Stateful, div, prelude::*, rgb,
+    ClickEvent, Context, Div, Focusable as _, ScrollHandle, SharedString, Stateful, div,
+    prelude::*, rgb,
 };
 
 use super::{Action, Field, LoadState, ReadyState, RowAction, SearchStatus, SettingsWindow};
@@ -22,6 +23,7 @@ impl SettingsWindow {
             theme: cx.global::<Theme>(),
             scale,
             cx,
+            entries_scroll: &self.search.entries_scroll,
             saving: self.search_saving(cx),
             blocked: self.search_blocked(cx),
             invalid_number: self.search.has_number_parse_error(),
@@ -86,6 +88,7 @@ struct SearchSection<'a, 'a_app> {
     theme: &'a Theme,
     scale: f32,
     cx: &'a Context<'a_app, SettingsWindow>,
+    entries_scroll: &'a ScrollHandle,
     saving: bool,
     blocked: bool,
     invalid_number: bool,
@@ -131,6 +134,13 @@ impl SearchSection<'_, '_> {
     ) -> Stateful<Div> {
         let id = id.into();
         let copy_expression = matches!(action, Action::CopyExpression);
+        let keep_focus = matches!(
+            action,
+            Action::CopyExpression
+                | Action::AddEntry(_)
+                | Action::DuplicateEntry
+                | Action::Entry(RowAction::Move(..))
+        );
         let enabled =
             valid && !self.blocked && !(self.invalid_number && action.needs_valid_number());
         theme::settings_button(
@@ -152,7 +162,7 @@ impl SearchSection<'_, '_> {
             let blocked = this.search_blocked(cx)
                 || (action.needs_valid_number() && this.search.has_number_parse_error());
             // The settings root would otherwise take focus on mouse down.
-            if blocked || copy_expression {
+            if blocked || keep_focus {
                 window.prevent_default();
             }
             if blocked {
@@ -410,6 +420,7 @@ impl SearchSection<'_, '_> {
             )
             .child(
                 self.scroll("search-entries", 110.)
+                    .track_scroll(self.entries_scroll)
                     .children(entries.iter().enumerate().map(|(index, entry)| {
                         let preview = match &entry.body {
                             EntryBody::Strings(strings) => {

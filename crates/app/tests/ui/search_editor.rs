@@ -1,4 +1,4 @@
-use std::{cell::RefCell, fs, path::PathBuf, rc::Rc, sync::Arc};
+use std::{cell::RefCell, fmt::Write as _, fs, path::PathBuf, rc::Rc, sync::Arc};
 
 use exile_app::ui::{
     SessionModel,
@@ -14,8 +14,9 @@ use exile_core::{
     settings::{DEFAULT_SETTINGS_TOML, Settings},
 };
 use gpui::{
-    AppContext as _, ClipboardItem, Entity, EntityInputHandler as _, FocusHandle, Focusable as _,
-    Modifiers, MouseButton, MouseDownEvent, PlatformInput, TestAppContext, VisualTestContext,
+    AppContext as _, Bounds, ClipboardItem, Entity, EntityInputHandler as _, FocusHandle,
+    Focusable as _, Modifiers, MouseButton, MouseDownEvent, Pixels, PlatformInput, ScrollDelta,
+    ScrollEvent, TestAppContext, VisualTestContext, point, px,
 };
 use tempfile::TempDir;
 
@@ -37,6 +38,21 @@ n = { start = 2, min = 1, max = 10 }
 id = "backup"
 name = "예비"
 "#;
+
+fn long_lists() -> String {
+    let mut source = String::new();
+    for list in ["first", "second"] {
+        writeln!(source, "[[list]]\nid = \"{list}\"\nname = \"{list}\"").unwrap();
+        for index in 0..16 {
+            writeln!(
+                source,
+                "\n[[list.entry]]\nname = \"Row {index}\"\nstrings = [\"value\"]"
+            )
+            .unwrap();
+        }
+    }
+    source
+}
 
 struct Editor {
     view: Entity<SettingsWindow>,
@@ -99,13 +115,30 @@ impl Editor {
     }
 
     fn click(&mut self, selector: &'static str) {
-        let bounds = self
-            .cx
-            .debug_bounds(selector)
-            .unwrap_or_else(|| panic!("{selector} is not rendered"));
+        let bounds = self.bounds(selector);
         self.cx
             .simulate_click(bounds.center(), Modifiers::default());
         self.cx.run_until_parked();
+    }
+
+    fn bounds(&mut self, selector: &'static str) -> Bounds<Pixels> {
+        self.cx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} is not rendered"))
+    }
+
+    fn scroll_entries(&mut self, delta: Pixels) {
+        let position = self.bounds("search-entries").center();
+        self.cx.simulate_event(ScrollEvent {
+            position,
+            delta: ScrollDelta::Pixels(point(px(0.), delta)),
+            ..Default::default()
+        });
+        self.cx.run_until_parked();
+    }
+
+    fn entries_offset(&mut self) -> Pixels {
+        self.bounds("search-entry-0").top() - self.bounds("search-entries").top()
     }
 
     fn shows(&mut self, selector: &'static str) -> bool {
@@ -842,6 +875,154 @@ fn duplicate_entry_inserts_after_selection_and_saves_both_entry_kinds() {
     entries.push(template);
     assert_eq!(editor.parsed_disk(), expected);
     assert!(!editor.shows("search-dirty"));
+}
+
+#[test]
+fn adding_and_duplicating_an_entry_reveal_it_in_the_entries_viewport() {
+    let mut editor = Editor::open(Some(&long_lists()));
+    let viewport = editor.bounds("search-entries");
+    assert!(!viewport.intersects(&editor.bounds("search-entry-15")));
+    editor.click("search-entry-name");
+    let input = editor.input("search-entry-name");
+
+    editor.click("search-add-entry-template");
+    assert!(viewport.intersects(&editor.bounds("search-entry-16")));
+    assert_eq!(editor.text("search-entry-name"), "숫자 항목");
+    assert!(editor.entries_offset() < px(0.));
+    assert_eq!(editor.bounds("search-entries"), viewport);
+
+    editor.click("search-duplicate-entry");
+    assert!(viewport.intersects(&editor.bounds("search-entry-17")));
+    assert_eq!(editor.text("search-entry-name"), "숫자 항목 (복사)");
+    assert_eq!(editor.bounds("search-entries"), viewport);
+    editor.cx.update(|window, cx| {
+        assert!(input.read(cx).focus_handle(cx).is_focused(window));
+    });
+}
+
+#[test]
+fn moving_selected_and_unselected_entries_reveals_the_moved_row_at_either_edge() {
+    for (from, to, source, destination, movement, selected) in [
+        (
+            6,
+            5,
+            "search-entry-6",
+            "search-entry-5",
+            "search-entry-6-up",
+            true,
+        ),
+        (
+            7,
+            8,
+            "search-entry-7",
+            "search-entry-8",
+            "search-entry-7-down",
+            false,
+        ),
+    ] {
+        let mut editor = Editor::open(Some(&long_lists()));
+        let viewport = editor.bounds("search-entries");
+        let row = editor.bounds(source);
+        let delta = if to < from {
+            viewport.top() - row.top() - px(1.)
+        } else {
+            viewport.bottom() - row.bottom() + px(1.)
+        };
+        editor.scroll_entries(delta);
+        let viewport = editor.bounds("search-entries");
+        assert!(viewport.contains(&editor.bounds(movement).center()));
+        assert!(!viewport.intersects(&editor.bounds(destination)));
+
+        if selected {
+            editor.click(source);
+        }
+        let selection = editor.text("search-entry-name");
+        assert_eq!(
+            selection,
+            format!("Row {}", if selected { from } else { 0 })
+        );
+        editor.click(movement);
+        assert_eq!(editor.text("search-entry-name"), selection);
+        assert!(viewport.intersects(&editor.bounds(destination)));
+        assert_eq!(editor.bounds("search-entries"), viewport);
+        editor.click("search-save");
+        assert_eq!(
+            editor.parsed_disk().lists[0].entries[to].name,
+            format!("Row {from}")
+        );
+    }
+}
+
+#[test]
+fn blocked_entry_actions_leave_the_entries_offset_and_draft_untouched() {
+    let source = long_lists();
+    let mut editor = Editor::open(Some(&source));
+    editor.scroll_entries(px(-1000.));
+    let offset = editor.entries_offset();
+    assert!(offset < px(0.));
+    editor.click("search-entry-15-down");
+    assert_eq!(editor.entries_offset(), offset);
+    assert!(!editor.shows("search-dirty"));
+
+    let position = editor.bounds("search-add-entry-string").center();
+    let modifiers = Modifiers::default();
+    for button in [MouseButton::Right, MouseButton::Left] {
+        editor.cx.simulate_mouse_down(position, button, modifiers);
+        editor
+            .cx
+            .simulate_mouse_up(position, MouseButton::Right, modifiers);
+        assert_eq!(editor.entries_offset(), offset);
+        assert!(!editor.shows("search-entry-16"));
+        assert!(!editor.shows("search-dirty"));
+    }
+
+    editor.click("search-entry-name");
+    let input = editor.input("search-entry-name");
+    editor.cx.update(|window, cx| {
+        input.update(cx, |input, cx| {
+            input.replace_and_mark_text_in_range(Some(0..5), "조합", None, window, cx);
+        });
+        let result = window.dispatch_event(
+            PlatformInput::MouseDown(MouseDownEvent {
+                position,
+                button: MouseButton::Left,
+                modifiers,
+                click_count: 1,
+                first_mouse: false,
+            }),
+            cx,
+        );
+        assert!(result.default_prevented);
+        assert!(!result.propagate);
+    });
+    input.update_in(editor.cx, |input, window, cx| {
+        input.replace_text_in_range(None, "Row 0", window, cx);
+    });
+    editor
+        .cx
+        .simulate_mouse_up(position, MouseButton::Left, modifiers);
+    assert_eq!(editor.entries_offset(), offset);
+    assert_eq!(editor.text("search-entry-name"), "Row 0");
+    assert!(!editor.shows("search-entry-16"));
+    assert!(!editor.shows("search-dirty"));
+    assert_eq!(fs::read_to_string(&editor.path).unwrap(), source);
+}
+
+#[test]
+fn switching_lists_and_reloading_reset_the_entries_offset() {
+    let mut editor = Editor::open(Some(&long_lists()));
+    let top = editor.entries_offset();
+    editor.scroll_entries(px(-125.));
+    assert!(editor.entries_offset() < top);
+    editor.click("search-list-1");
+    assert_eq!(editor.text("search-list-name"), "second");
+    assert_eq!(editor.entries_offset(), top);
+    editor.scroll_entries(px(-125.));
+    assert!(editor.entries_offset() < top);
+
+    editor.click("search-reload");
+    assert_eq!(editor.text("search-list-name"), "first");
+    assert_eq!(editor.entries_offset(), top);
 }
 
 #[test]

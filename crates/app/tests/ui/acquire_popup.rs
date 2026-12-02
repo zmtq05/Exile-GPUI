@@ -20,7 +20,7 @@ use exile_core::{
     state::{Loaded, PobRaw, SlotProgress, SlotState},
 };
 use gpui::{
-    AppContext, Modifiers, MouseButton, ScrollDelta, ScrollEvent, TestAppContext,
+    AppContext, Entity, Modifiers, MouseButton, ScrollDelta, ScrollEvent, TestAppContext,
     VisualTestContext, point, px, size,
 };
 use std::{
@@ -258,7 +258,23 @@ fn open_acquire_view(
     measured: Rc<Cell<(u32, u32)>>,
     input: impl Fn(u64, Input) + 'static,
 ) -> (u64, &mut VisualTestContext) {
-    let mut session = fixture(2);
+    let (paste, _, _, cx) = open_purchase(app, 2, 240, measured, input);
+    (paste.popup.unwrap().generation, cx)
+}
+
+fn open_purchase(
+    app: &mut TestAppContext,
+    act: u8,
+    width: u32,
+    measured: Rc<Cell<(u32, u32)>>,
+    input: impl Fn(u64, Input) + 'static,
+) -> (
+    PasteState,
+    Entity<SessionModel>,
+    Entity<AcquireView>,
+    &mut VisualTestContext,
+) {
+    let mut session = fixture(act);
     let mut paste = PasteState::default();
     let id = paste.purchase(&session).unwrap().id;
     paste.complete(done(id), &session, true);
@@ -275,12 +291,29 @@ fn open_acquire_view(
         debug: DebugState::default(),
         force_redraw: false,
     });
-    let (_, cx) = app.add_window_view(|_, cx| {
-        AcquireView::new(model, purchase, 240, measured, Rc::new(input), cx)
+    let (view, cx) = app.add_window_view(|_, cx| {
+        AcquireView::new(model.clone(), purchase, width, measured, Rc::new(input), cx)
     });
-    cx.simulate_resize(size(px(240.), px(100.)));
+    cx.simulate_resize(size(px(width as f32), px(100.)));
     cx.run_until_parked();
-    (id, cx)
+    (paste, model, view, cx)
+}
+
+#[test]
+fn first_act_acquire_header_starts_at_zero_and_reflects_a_checked_row() {
+    let mut app = TestAppContext::single();
+    let (paste, model, view, cx) = open_purchase(&mut app, 1, 240, Rc::default(), |_, _| {});
+    let id = paste.popup.as_ref().unwrap().generation;
+    assert!(cx.debug_bounds("acquire-header-count:0/1").is_some());
+    cx.update(|_, cx| {
+        assert!(model.update(cx, |model, _| {
+            paste.toggle(&mut model.session, id, 0).unwrap()
+        }));
+        view.update(cx, |view, cx| view.toggle_row(0, cx));
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("acquire-header-count:0/1").is_none());
+    assert!(cx.debug_bounds("acquire-header-count:1/1").is_some());
 }
 
 #[test]
@@ -321,22 +354,40 @@ fn scrolling_keeps_row_click_targets_and_fixed_top_controls() {
 }
 
 #[test]
-fn page_buttons_reach_the_last_purchase_without_wheel_input_or_dragging() {
+fn narrow_acquire_header_shows_the_full_count_while_paging_and_toggling() {
     let mut app = TestAppContext::single();
     let events = Rc::new(RefCell::new(Vec::new()));
     let captured = Rc::clone(&events);
     let measured = Rc::new(Cell::new((0, 0)));
-    let (id, cx) = open_acquire_view(&mut app, Rc::clone(&measured), move |id, input| {
-        captured.borrow_mut().push((id, input));
-    });
+    let width = 184;
+    let (paste, model, view, cx) = open_purchase(
+        &mut app,
+        2,
+        width,
+        Rc::clone(&measured),
+        move |id, input| captured.borrow_mut().push((id, input)),
+    );
+    let purchase = paste.popup.as_ref().unwrap();
+    let id = purchase.generation;
+    assert_eq!(purchase.rows[11].original_act, 1);
     let list = cx.debug_bounds("purchase-scroll").unwrap();
+    let count = cx.debug_bounds("acquire-header-count:12/12").unwrap();
+    let up = cx.debug_bounds("acquire-page-up").unwrap();
     let down = cx.debug_bounds("acquire-page-down").unwrap();
+    let close = cx.debug_bounds("purchase-close").unwrap();
     let last = "purchase-row-11";
     let is_visible = |cx: &mut VisualTestContext| {
         cx.debug_bounds(last)
             .is_some_and(|row| list.contains(&row.center()))
     };
-    assert!(down.bottom() <= list.top());
+    assert!(count.left() >= px(0.) && count.right() <= up.left());
+    assert!(up.right() <= down.left() && down.right() <= close.left());
+    assert!(close.right() <= px(width as f32));
+    assert!(
+        [count, up, down]
+            .iter()
+            .all(|item| item.bottom() <= list.top())
+    );
     assert!(!is_visible(cx));
 
     for _ in 0..12 {
@@ -347,14 +398,68 @@ fn page_buttons_reach_the_last_purchase_without_wheel_input_or_dragging() {
         }
     }
     assert!(is_visible(cx));
+    assert_eq!(
+        cx.debug_bounds("acquire-header-count:12/12").unwrap(),
+        count
+    );
     assert_eq!(cx.debug_bounds("acquire-page-down").unwrap(), down);
-    let target = cx.debug_bounds(last).unwrap().center();
-    cx.simulate_click(target, Modifiers::default());
+    let at_bottom = cx.debug_bounds(last).unwrap();
+    let target = at_bottom.center();
+    let modifiers = Modifiers::default();
+    for (down_button, up_button) in [
+        (MouseButton::Right, MouseButton::Right),
+        (MouseButton::Left, MouseButton::Right),
+        (MouseButton::Right, MouseButton::Left),
+    ] {
+        cx.simulate_mouse_down(target, down_button, modifiers);
+        cx.simulate_mouse_up(target, up_button, modifiers);
+        cx.run_until_parked();
+        assert!(events.borrow().is_empty());
+        assert_eq!(
+            cx.debug_bounds("acquire-header-count:12/12").unwrap(),
+            count
+        );
+    }
+    cx.simulate_click(target, modifiers);
     cx.run_until_parked();
-    assert!(
-        matches!(&events.borrow()[..], [(generation, Input::Toggle(11))] if *generation == id),
-        "events={:?}",
-        events.borrow()
+    let events = events.borrow();
+    let &[(generation, Input::Toggle(row))] = events.as_slice() else {
+        panic!("expected one row toggle");
+    };
+    assert_eq!((generation, row), (id, 11));
+
+    // Mouse and digit inputs use the same coordinator path after purchase validation.
+    let toggle = |cx: &mut VisualTestContext, generation, row| {
+        cx.update(|_, cx| {
+            let accepted = model.update(cx, |model, _| {
+                paste.toggle(&mut model.session, generation, row).unwrap()
+            });
+            if accepted {
+                view.update(cx, |view, cx| view.toggle_row(row, cx));
+            }
+            accepted
+        })
+    };
+    assert!(toggle(cx, generation, row));
+    assert!(!toggle(cx, id + 1, 0));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("acquire-header-count:11/12").is_some());
+    assert!(cx.debug_bounds("acquire-header-count:12/12").is_none());
+    assert_eq!(cx.debug_bounds(last).unwrap(), at_bottom);
+
+    let first = cx.debug_bounds("purchase-row-0").unwrap();
+    assert!(!list.contains(&first.center()));
+    assert!(toggle(cx, id, 0));
+    cx.run_until_parked();
+    let count = cx.debug_bounds("acquire-header-count:10/12").unwrap();
+    assert_eq!(cx.debug_bounds(last).unwrap(), at_bottom);
+    let up = cx.debug_bounds("acquire-page-up").unwrap().center();
+    cx.simulate_click(up, modifiers);
+    cx.run_until_parked();
+    assert!(cx.debug_bounds(last).unwrap().top() > at_bottom.top());
+    assert_eq!(
+        cx.debug_bounds("acquire-header-count:10/12").unwrap(),
+        count
     );
 
     let (width, height) = measured.get();

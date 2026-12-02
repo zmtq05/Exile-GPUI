@@ -364,24 +364,45 @@ impl SettingsWindow {
                         }
                     }))
                 });
-                let controls = controls.child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap(theme.px(4., scale))
-                        .debug_selector(move || {
-                            format!("settings-map_info-override-count:{count_label}")
-                        })
-                        .child(
-                            div()
-                                .debug_selector(|| "settings-map_info-override-count".into())
-                                .child(count),
-                        )
-                        .child(reset),
-                );
+                let controls = controls
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(theme.px(4., scale))
+                            .debug_selector(move || {
+                                format!("settings-map_info-override-count:{count_label}")
+                            })
+                            .child(
+                                div()
+                                    .debug_selector(|| "settings-map_info-override-count".into())
+                                    .child(count),
+                            )
+                            .child(reset),
+                    )
+                    .child(self.map_mod_search_field(scale, cx));
+                let query = self.map_mod_query.as_str();
+                let mut rules = all_rules()
+                    .iter()
+                    .filter(|rule| {
+                        query.is_empty()
+                            || [rule.label, rule.id]
+                                .into_iter()
+                                .chain(rule.patterns.iter().copied())
+                                .any(|text| text.to_lowercase().contains(query))
+                    })
+                    .peekable();
+                if rules.peek().is_none() {
+                    return controls.child(
+                        div()
+                            .text_color(theme::MUTED_TEXT)
+                            .debug_selector(|| "settings-map_info-search-empty".into())
+                            .child("검색 결과 없음"),
+                    );
+                }
                 controls.child(div().flex().flex_wrap().gap(theme.px(4., scale)).children(
-                    all_rules().iter().map(|rule| {
+                    rules.map(|rule| {
                         let id = rule.id;
                         let danger = effective_danger(rule, settings);
                         let (badge, color) = match danger {
@@ -448,6 +469,41 @@ impl SettingsWindow {
                     })
                     .map(field_issue),
             )
+    }
+
+    fn map_mod_search_field(&self, scale: f32, cx: &Context<Self>) -> Div {
+        let theme = cx.global::<Theme>();
+        div()
+            .relative()
+            .flex()
+            .items_center()
+            .min_w_0()
+            .debug_selector(|| "settings-map_info-search".into())
+            .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
+                let target = this.map_mod_search.read(cx).focus_handle(cx);
+                if this.defer_input_focus(&target, window, cx) {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }
+            }))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .child(self.map_mod_search.clone()),
+            )
+            .when(self.map_mod_search.read(cx).text().is_empty(), |field| {
+                field.child(
+                    div()
+                        .absolute()
+                        .left(theme.px(7., scale))
+                        .right(theme.px(7., scale))
+                        .truncate()
+                        .text_color(theme::MUTED_TEXT)
+                        .child("모드 검색"),
+                )
+            })
     }
 
     pub(in crate::ui::settings_window) fn client_section(
@@ -531,10 +587,18 @@ impl SettingsWindow {
             .id(key.name())
             .debug_selector(move || format!("settings-{}", key.name()))
             .child(theme::checkbox(checked, theme, scale))
+            .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
+                if this.any_composing(cx) {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }
+            }))
             .when(ready, |control| {
-                control.on_click(cx.listener(move |this, _, _, cx| {
-                    this.edits.set(key, PendingValue::Bool(!checked));
-                    cx.notify();
+                control.on_click(cx.listener(move |this, click, _, cx| {
+                    if is_left_click(click) && !this.any_composing(cx) {
+                        this.edits.set(key, PendingValue::Bool(!checked));
+                        cx.notify();
+                    }
                 }))
             });
         self.field_row(key, label, div().flex().child(toggle), scale, cx)

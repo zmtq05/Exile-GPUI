@@ -173,6 +173,12 @@ impl AcquireView {
             _theme: cx.observe_global::<Theme>(|_, cx| cx.notify()),
         }
     }
+
+    pub fn toggle_row(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.labels[index].checked = !self.labels[index].checked;
+        cx.notify();
+    }
+
     fn released(&mut self, _: &gpui::MouseUpEvent, _: &mut Window, _: &mut Context<Self>) {
         if std::mem::take(&mut self.background_pressed)
             && let Some(p) = cursor_physical()
@@ -189,6 +195,8 @@ impl Render for AcquireView {
             .div_ceil(14)
             .min(self.client_width);
         let id = self.purchase.generation;
+        let checked = self.labels.iter().filter(|row| row.checked).count();
+        let total = self.labels.len();
         let mut body = div().flex().flex_col().w_full().flex_shrink_0();
         for (i, label) in self.labels.iter().enumerate() {
             if label.carry_start.is_some() && (i == 0 || self.labels[i - 1].carry_start.is_none()) {
@@ -313,6 +321,16 @@ impl Render for AcquireView {
                                     .rounded(theme::px(1., scale))
                                     .bg(theme::BUTTON_BORDER),
                             ),
+                    )
+                    .child(
+                        div()
+                            .debug_selector(move || {
+                                format!("acquire-header-count:{checked}/{total}")
+                            })
+                            .flex_shrink_0()
+                            .whitespace_nowrap()
+                            .text_color(theme::MUTED_TEXT)
+                            .child(format!("획득 표시 {checked}/{total}")),
                     )
                     .children(page_buttons),
             )
@@ -453,8 +471,7 @@ impl AcquireWindow {
     }
     pub fn toggle(&self, index: usize, cx: &mut AsyncApp) {
         let _ = self.window.handle().update(cx, |view, _, cx| {
-            view.labels[index].checked = !view.labels[index].checked;
-            cx.notify();
+            view.toggle_row(index, cx);
         });
     }
     pub fn start_drag(&mut self, start: PhysicalPoint) {

@@ -13,12 +13,8 @@ pub(in crate::ui::settings_window) struct PendingInputFocus {
 
 impl SettingsWindow {
     pub(in crate::ui::settings_window) fn any_composing(&self, cx: &App) -> bool {
-        self.input.read(cx).is_composing()
-            || self
-                .edits
-                .fields()
-                .any(|field| field.entity.read(cx).is_composing())
-            || self.search.composing(cx)
+        self.text_inputs()
+            .any(|input| input.read(cx).is_composing())
     }
 
     pub(in crate::ui::settings_window) fn defer_input_focus(
@@ -62,18 +58,20 @@ impl SettingsWindow {
         true
     }
 
-    fn focused_input(&self, window: &Window, cx: &App) -> Option<&Entity<TextInput>> {
-        std::iter::once(&self.input)
+    fn text_inputs(&self) -> impl Iterator<Item = &Entity<TextInput>> {
+        [&self.input, &self.map_mod_search]
+            .into_iter()
             .chain(self.edits.fields().map(|field| &field.entity))
             .chain(self.search.inputs())
+    }
+
+    fn focused_input(&self, window: &Window, cx: &App) -> Option<&Entity<TextInput>> {
+        self.text_inputs()
             .find(|input| input.read(cx).focus_handle(cx).is_focused(window))
     }
 
     pub(in crate::ui::settings_window) fn cancel_text_selections(&self, cx: &mut Context<Self>) {
-        for input in std::iter::once(&self.input)
-            .chain(self.edits.fields().map(|field| &field.entity))
-            .chain(self.search.inputs())
-        {
+        for input in self.text_inputs() {
             input.update(cx, |input, _| input.cancel_mouse_selection());
         }
     }
