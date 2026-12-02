@@ -18,6 +18,7 @@ pub mod lab;
 pub mod layouts;
 pub mod log;
 pub mod map_info;
+pub mod map_tracker;
 pub mod patch;
 pub mod paths;
 pub mod pob;

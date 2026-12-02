@@ -22,6 +22,7 @@ mod log_parse;
 mod log_replay;
 mod log_tail;
 mod map_info;
+mod map_tracker;
 mod particle;
 mod patch;
 mod paths;

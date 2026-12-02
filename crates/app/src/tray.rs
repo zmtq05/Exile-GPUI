@@ -12,6 +12,7 @@ pub enum TrayCommand {
     OpenSettingsFolder,
     Calibrate,
     ToggleCheatSheet,
+    ToggleMapTracker,
     ToggleDebug,
     ToggleLogPause,
     Quit,
@@ -23,6 +24,7 @@ struct MenuIds {
     toggle_debug: MenuId,
     calibrate: MenuId,
     toggle_cheatsheet: MenuId,
+    toggle_map_tracker: MenuId,
     toggle_log_pause: MenuId,
     quit: MenuId,
 }
@@ -37,6 +39,8 @@ impl MenuIds {
             Some(TrayCommand::Calibrate)
         } else if id == &self.toggle_cheatsheet {
             Some(TrayCommand::ToggleCheatSheet)
+        } else if id == &self.toggle_map_tracker {
+            Some(TrayCommand::ToggleMapTracker)
         } else if id == &self.toggle_debug {
             Some(TrayCommand::ToggleDebug)
         } else if id == &self.toggle_log_pause {
@@ -64,6 +68,7 @@ impl Tray {
         let open_settings = MenuItem::new("설정 폴더", true, None);
         let calibrate = MenuItem::new("화면 보정", true, None);
         let toggle_cheatsheet = MenuItem::new("치트시트", true, None);
+        let toggle_map_tracker = MenuItem::new("맵핑 트래커", true, None);
         let toggle_debug = CheckMenuItem::new("디버그", true, false, None);
         let toggle_log_pause = CheckMenuItem::new("로그 멈춤", true, false, None);
         let separator = PredefinedMenuItem::separator();
@@ -73,6 +78,7 @@ impl Tray {
             open_settings: open_settings.id().clone(),
             calibrate: calibrate.id().clone(),
             toggle_cheatsheet: toggle_cheatsheet.id().clone(),
+            toggle_map_tracker: toggle_map_tracker.id().clone(),
             toggle_debug: toggle_debug.id().clone(),
             toggle_log_pause: toggle_log_pause.id().clone(),
             quit: quit.id().clone(),
@@ -82,6 +88,7 @@ impl Tray {
             &open_settings,
             &calibrate,
             &toggle_cheatsheet,
+            &toggle_map_tracker,
             &toggle_debug,
             &toggle_log_pause,
             &separator,
@@ -164,6 +171,7 @@ mod tests {
             open_settings: MenuId::new("settings"),
             calibrate: MenuId::new("calibrate"),
             toggle_cheatsheet: MenuId::new("cheatsheet"),
+            toggle_map_tracker: MenuId::new("map-tracker"),
             toggle_debug: MenuId::new("debug"),
             toggle_log_pause: MenuId::new("log-pause"),
             quit: MenuId::new("quit"),
@@ -174,6 +182,7 @@ mod tests {
             ("slots", None),
             ("calibrate", Some(TrayCommand::Calibrate)),
             ("cheatsheet", Some(TrayCommand::ToggleCheatSheet)),
+            ("map-tracker", Some(TrayCommand::ToggleMapTracker)),
             ("debug", Some(TrayCommand::ToggleDebug)),
             ("log-pause", Some(TrayCommand::ToggleLogPause)),
             ("quit", Some(TrayCommand::Quit)),

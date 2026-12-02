@@ -135,6 +135,7 @@ impl Session {
                 runtime.dirty = true;
             }
             LogEvent::AreaEntered { .. } => {}
+            LogEvent::PlayerDeath => {}
             LogEvent::LevelUp { character, .. } => {
                 let runtime = self.bank.current_mut();
                 if runtime.state.character_name.is_empty() {

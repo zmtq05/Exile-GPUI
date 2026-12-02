@@ -17,6 +17,7 @@ pub(crate) enum WidgetCommand {
     Quit,
     GuideSelect,
     CheatSheet,
+    MapTracker,
     ToggleTimer,
     ResetTimer,
 }
@@ -107,7 +108,7 @@ impl Render for MenuWidget {
                 Some(("화면 보정", Some(Command::Calibrate))),
                 None,
                 Some(("치트시트", Some(Command::CheatSheet))),
-                None,
+                Some(("맵 기록", Some(Command::MapTracker))),
             ],
             Some(Submenu::Settings) => [
                 None,

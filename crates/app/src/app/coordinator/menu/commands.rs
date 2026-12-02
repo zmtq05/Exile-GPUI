@@ -74,6 +74,12 @@ impl Coordinator {
             WidgetCommand::Guide => ActionKey::ToggleGuide,
             WidgetCommand::GuideSelect => ActionKey::ToggleGuideSelect,
             WidgetCommand::CheatSheet => ActionKey::ToggleCheatSheet,
+            WidgetCommand::MapTracker => {
+                if self.foreground_epoch.accepts(generation) {
+                    self.toggle_map_tracker(cx);
+                }
+                return false;
+            }
             WidgetCommand::Calibrate => {
                 return self.handle_tray_command(cx, TrayCommand::Calibrate);
             }

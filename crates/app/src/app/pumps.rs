@@ -15,7 +15,9 @@ use exile_core::{
     state::{GuideCopies, load_or_default, store::utc_civil},
 };
 use exile_platform::{
+    game,
     hook::{HookEvent, HookHandle, HookInbox, InputRecord},
+    keys::last_input_age,
     log_reader::LogMessage,
 };
 use gpui::{App, AppContext as _, Entity, Task};
@@ -207,7 +209,7 @@ pub(super) fn sample_campaign_timer(model: &mut SessionModel, foreground: bool) 
     if !model.session.campaign_timer_running() {
         return false;
     }
-    let input_age = exile_platform::keys::last_input_age();
+    let input_age = last_input_age();
     model
         .session
         .sample_campaign_timer(Instant::now(), foreground, input_age)
@@ -226,6 +228,7 @@ pub(super) fn connect_hook<H: OmniProfileSink>(
 
 pub(super) struct HookFeedback {
     hook: Weak<HookHandle>,
+    attachment_id: u64,
     pub(super) exited_at: Cell<Option<Instant>>,
     last_overflow: Cell<(u32, u32)>,
     notices: async_channel::Sender<PublishedNotice>,
@@ -234,10 +237,12 @@ pub(super) struct HookFeedback {
 impl HookFeedback {
     pub(super) fn new(
         hook: Weak<HookHandle>,
+        attachment_id: u64,
         notices: async_channel::Sender<PublishedNotice>,
     ) -> Self {
         Self {
             hook,
+            attachment_id,
             exited_at: Cell::new(None),
             last_overflow: Cell::default(),
             notices,
@@ -284,6 +289,12 @@ pub(super) fn hook_pump(
                 while let Some(next) = event {
                     match next {
                         HookEvent::Foreground(on) => {
+                            let _ = menu_tx.try_send(MenuInput::TrackerForeground {
+                                attachment_id: feedback.attachment_id,
+                                on,
+                                observed_at: Instant::now(),
+                                input_age: last_input_age(),
+                            });
                             foreground_epoch.foreground(on);
                             paste_worker.set_foreground(on);
                             let _ = menu_tx.try_send(MenuInput::Hook {
@@ -382,6 +393,8 @@ pub(super) fn hook_record_pump(
 pub(super) fn log_pump(
     cx: &mut App,
     model: Entity<SessionModel>,
+    attachment_id: u64,
+    game_pid: u32,
     rx: async_channel::Receiver<LogMessage>,
     notice_tx: async_channel::Sender<PublishedNotice>,
     menu_tx: async_channel::Sender<MenuInput>,
@@ -394,7 +407,13 @@ pub(super) fn log_pump(
                 while let Some(next) = event {
                     match next {
                         LogMessage::Event(event) => {
-                            let _ = menu_tx.try_send(MenuInput::Log(event));
+                            let _ = menu_tx.try_send(MenuInput::Log {
+                                event,
+                                attachment_id,
+                                observed_at: Instant::now(),
+                                foreground: game::foreground_pid() == Some(game_pid),
+                                input_age: last_input_age(),
+                            });
                         }
                         LogMessage::LastLine(time) => {
                             changed |= model.debug.last_log_line != Some(time);
@@ -517,7 +536,7 @@ mod hook_tests {
     #[test]
     fn hook_pass_count_reports_without_an_action_and_dedupes_next_sample() {
         let (tx, rx) = async_channel::bounded(1);
-        let feedback = HookFeedback::new(Weak::new(), tx);
+        let feedback = HookFeedback::new(Weak::new(), 1, tx);
         feedback.report_overflow((0, 1));
         assert!(rx.try_recv().is_ok());
         feedback.report_overflow((0, 1));

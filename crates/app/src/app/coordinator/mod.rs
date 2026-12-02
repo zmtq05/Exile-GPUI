@@ -2,6 +2,7 @@ mod attachment;
 mod calibration;
 mod lab;
 mod lifecycle;
+mod map_tracker;
 mod menu;
 mod overlays;
 mod panels;
@@ -17,8 +18,8 @@ use std::{
 
 use anyhow::Result;
 use exile_core::{
-    cheatsheets::SheetTab, geometry::PhysicalRect, search_strings::SearchStrings,
-    settings::Settings,
+    cheatsheets::SheetTab, geometry::PhysicalRect, map_tracker::MapTracker,
+    search_strings::SearchStrings, settings::Settings,
 };
 use exile_platform::{
     Hwnd,
@@ -69,6 +70,8 @@ struct Coordinator {
     dirs: AppDirs,
     app_file: PathBuf,
     campaign_runs_file: PathBuf,
+    map_runs_file: PathBuf,
+    map_tracker: MapTracker,
     settings: Settings,
     tray: Tray,
     model: Entity<SessionModel>,
@@ -100,6 +103,7 @@ struct Coordinator {
     overlays: TransientOverlays,
     last_cheatsheet_tab: SheetTab,
     pending_cheatsheet_open: bool,
+    pending_map_tracker_open: bool,
     lab: LabState,
     detection_ticket: Option<u64>,
     ready_menu: Option<MenuInput>,
@@ -107,6 +111,7 @@ struct Coordinator {
     menu_state: MenuState,
     paste_state: PasteState,
     attached: Option<Attached>,
+    next_attachment_id: u64,
     capture_rx: Option<async_channel::Receiver<(u64, CaptureResult)>>,
     templates: TemplateCache,
     template_revision: TemplateRevision,
@@ -235,6 +240,7 @@ pub(super) fn start(
     let observer_tracker = tracker.clone();
     let observer_home = dirs.game_home.clone();
     let campaign_runs_file = dirs.game_home.join("campaign-runs.csv");
+    let map_runs_file = dirs.game_home.join("map-runs.csv");
     let observer_campaign_file = campaign_runs_file.clone();
     let observer_worker = Rc::downgrade(&worker);
     let observer_epoch = foreground_epoch.clone();
@@ -397,6 +403,8 @@ pub(super) fn start(
         dirs,
         app_file,
         campaign_runs_file,
+        map_runs_file,
+        map_tracker: MapTracker::new(),
         settings,
         tray,
         model,
@@ -447,12 +455,14 @@ pub(super) fn start(
             item_menu: None,
             map_info: None,
             cheatsheet: None,
+            map_tracker: None,
             menu_widget: None,
             guide_hint: Default::default(),
             tree,
         },
         last_cheatsheet_tab: SheetTab::Betrayal,
         pending_cheatsheet_open: false,
+        pending_map_tracker_open: false,
         lab,
         detection_ticket: None,
         ready_menu: None,
@@ -460,6 +470,7 @@ pub(super) fn start(
         menu_state,
         paste_state: PasteState::default(),
         attached: None,
+        next_attachment_id: 0,
         capture_rx: None,
         templates: TemplateCache::default(),
         template_revision: TemplateRevision::default(),

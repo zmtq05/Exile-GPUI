@@ -1,0 +1,425 @@
+use std::{
+    path::Path,
+    sync::Arc,
+    time::{Duration, Instant, SystemTime},
+};
+
+use exile_core::{datapack::Names, log::LogEvent, map_tracker::MapTracker};
+use exile_platform::keys::last_input_age;
+use gpui::{AsyncApp, WindowId};
+
+use super::Coordinator;
+use crate::{
+    app::{MenuInput, saved_at, take_pending_cheatsheet_open, windows::Attached},
+    save_queue::SaveQueue,
+    ui::map_tracker::{MapTrackerEvent, MapTrackerWindow},
+};
+
+pub(super) fn enqueue_map_runs(tracker: &mut MapTracker, path: &Path, queue: &SaveQueue) {
+    for csv in tracker.take_finished_csv() {
+        queue.append_csv(path.to_owned(), csv);
+    }
+}
+
+fn accepts_tracker_input(current_id: Option<u64>, paused: bool, attachment_id: u64) -> bool {
+    !paused && current_id == Some(attachment_id)
+}
+
+fn apply_tracker_log(
+    tracker: &mut MapTracker,
+    names: &Names,
+    event: &LogEvent,
+    observed_at: Instant,
+    foreground: bool,
+    input_age: Option<Duration>,
+) -> bool {
+    tracker.on_log(event, names, observed_at, foreground, input_age, || {
+        saved_at(SystemTime::now())
+    })
+}
+
+pub(super) fn apply_queued_tracker_input(
+    tracker: &mut MapTracker,
+    names: &Names,
+    current_id: Option<u64>,
+    paused: bool,
+    input: &MenuInput,
+) {
+    match *input {
+        MenuInput::Log {
+            ref event,
+            attachment_id,
+            observed_at,
+            foreground,
+            input_age,
+        } if accepts_tracker_input(current_id, paused, attachment_id) => {
+            apply_tracker_log(tracker, names, event, observed_at, foreground, input_age);
+        }
+        MenuInput::TrackerForeground {
+            attachment_id,
+            on,
+            observed_at,
+            input_age,
+        } if accepts_tracker_input(current_id, paused, attachment_id) => {
+            tracker.sample(observed_at, on, input_age);
+        }
+        _ => {}
+    }
+}
+
+pub(super) fn drain_detached_tracker_inputs(
+    tracker: &mut MapTracker,
+    names: &Names,
+    detached_id: u64,
+    paused: bool,
+    pending: impl IntoIterator<Item = MenuInput>,
+) -> Vec<MenuInput> {
+    pending
+        .into_iter()
+        .filter(|input| {
+            apply_queued_tracker_input(tracker, names, Some(detached_id), paused, input);
+            // The session still needs the logs. The attachment check prevents a second replay.
+            !matches!(input, MenuInput::TrackerForeground { attachment_id, .. } if *attachment_id == detached_id)
+        })
+        .collect()
+}
+
+fn take_pending_map_tracker_open(
+    pending: &mut bool,
+    open: bool,
+    foreground: impl FnOnce() -> bool,
+) -> bool {
+    *pending && !open && take_pending_cheatsheet_open(pending, foreground())
+}
+
+fn tracker_event_allowed(
+    epoch_matches: bool,
+    window_matches: bool,
+    event: MapTrackerEvent,
+    foreground: impl FnOnce() -> bool,
+) -> bool {
+    epoch_matches && window_matches && (event != MapTrackerEvent::ResetSession || foreground())
+}
+
+impl Coordinator {
+    pub(super) fn toggle_map_tracker(&mut self, cx: &mut AsyncApp) {
+        if self.overlays.map_tracker.is_some() {
+            self.pending_map_tracker_open = false;
+            self.close_map_tracker(cx);
+        } else {
+            self.open_map_tracker(cx);
+        }
+    }
+
+    pub(super) fn open_map_tracker(&mut self, cx: &mut AsyncApp) {
+        let Some(current) = self.attached.as_ref().filter(|game| game.in_foreground()) else {
+            return;
+        };
+        self.pending_map_tracker_open = false;
+        let tx = self.menu_tx.clone();
+        let generation = self.foreground_epoch.current();
+        match MapTrackerWindow::open(
+            cx,
+            self.map_tracker.snapshot(),
+            current.rect,
+            current.scale,
+            generation,
+            move |window_id, event| {
+                let _ = tx.try_send(MenuInput::MapTracker {
+                    window_id,
+                    generation,
+                    event,
+                });
+            },
+        ) {
+            Ok(popup) => self.overlays.map_tracker = Some(popup),
+            Err(error) => log::warn!("맵핑 트래커 창 열기 실패: {error}"),
+        }
+    }
+
+    pub(super) fn close_map_tracker(&mut self, cx: &mut AsyncApp) {
+        if let Some(popup) = self.overlays.map_tracker.take() {
+            popup.close(cx);
+        }
+    }
+
+    pub(super) fn sync_pending_map_tracker_open(&mut self, cx: &mut AsyncApp) {
+        if take_pending_map_tracker_open(
+            &mut self.pending_map_tracker_open,
+            self.overlays.map_tracker.is_some(),
+            || self.attached.as_ref().is_some_and(Attached::in_foreground),
+        ) {
+            self.open_map_tracker(cx);
+        }
+    }
+
+    pub(super) fn map_tracker_foreground_lost(&mut self, cx: &mut AsyncApp) {
+        if self.overlays.map_tracker.as_ref().is_some_and(|popup| {
+            !self.foreground_epoch.accepts(popup.generation())
+                || !self.attached.as_ref().is_some_and(Attached::in_foreground)
+        }) {
+            self.close_map_tracker(cx);
+        }
+    }
+
+    fn sync_map_tracker_view(&self, cx: &mut AsyncApp) {
+        if let Some(popup) = &self.overlays.map_tracker {
+            popup.sync_snapshot(cx, self.map_tracker.snapshot());
+        }
+    }
+
+    pub(super) fn flush_map_runs(&mut self) {
+        if let Some(queue) = self.queue.borrow().as_ref() {
+            enqueue_map_runs(&mut self.map_tracker, &self.map_runs_file, queue);
+        }
+    }
+
+    pub(super) fn handle_map_tracker_log(
+        &mut self,
+        cx: &mut AsyncApp,
+        event: &LogEvent,
+        attachment_id: u64,
+        observed_at: Instant,
+        foreground: bool,
+        input_age: Option<Duration>,
+    ) {
+        if !accepts_tracker_input(
+            self.attached.as_ref().map(|a| a.attachment_id),
+            self.paused,
+            attachment_id,
+        ) {
+            return;
+        }
+        let pack = self
+            .model
+            .read_with(cx, |model, _| Arc::clone(model.session.pack()));
+        let changed = apply_tracker_log(
+            &mut self.map_tracker,
+            &pack.names,
+            event,
+            observed_at,
+            foreground,
+            input_age,
+        );
+        self.flush_map_runs();
+        if changed {
+            self.sync_map_tracker_view(cx);
+        }
+    }
+
+    pub(super) fn sample_map_tracker_at(
+        &mut self,
+        cx: &mut AsyncApp,
+        attachment_id: u64,
+        observed_at: Instant,
+        foreground: bool,
+        input_age: Option<Duration>,
+    ) {
+        if accepts_tracker_input(
+            self.attached.as_ref().map(|a| a.attachment_id),
+            self.paused,
+            attachment_id,
+        ) && self.map_tracker.sample(observed_at, foreground, input_age)
+        {
+            self.sync_map_tracker_view(cx);
+        }
+    }
+
+    pub(super) fn pause_map_tracker(&mut self, cx: &mut AsyncApp) {
+        let foreground = self.attached.as_ref().is_some_and(Attached::in_foreground);
+        if self
+            .map_tracker
+            .on_log_paused(Instant::now(), foreground, last_input_age())
+        {
+            self.sync_map_tracker_view(cx);
+        }
+    }
+
+    pub(super) fn handle_map_tracker_event(
+        &mut self,
+        cx: &mut AsyncApp,
+        window_id: WindowId,
+        generation: u64,
+        event: MapTrackerEvent,
+    ) {
+        if !tracker_event_allowed(
+            self.foreground_epoch.accepts(generation),
+            self.overlays
+                .map_tracker
+                .as_ref()
+                .is_some_and(|popup| popup.id() == window_id),
+            event,
+            || self.attached.as_ref().is_some_and(Attached::in_foreground),
+        ) {
+            return;
+        }
+        match event {
+            MapTrackerEvent::Close => self.close_map_tracker(cx),
+            MapTrackerEvent::ResetSession => {
+                self.map_tracker
+                    .reset_session(Instant::now(), true, last_input_age());
+                self.flush_map_runs();
+                self.sync_map_tracker_view(cx);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use exile_core::map_tracker::MAP_RUNS_CSV_HEADER;
+
+    use super::*;
+
+    #[test]
+    fn detached_tracker_replays_final_death_and_leaves_logs_for_session_in_order() {
+        let names = Names::default();
+        let mut tracker = MapTracker::new();
+        let now = Instant::now();
+        let at = |secs| now + Duration::from_secs(secs);
+        let area = |attachment_id, observed_at, id: &str| MenuInput::Log {
+            event: LogEvent::AreaGenerated {
+                level: 80,
+                area: id.into(),
+                seed: None,
+            },
+            attachment_id,
+            observed_at,
+            foreground: true,
+            input_age: Some(Duration::ZERO),
+        };
+        let pending = [
+            MenuInput::StartPatch(None),
+            area(1, now, "MapSyntheticDetached"),
+            MenuInput::TrackerForeground {
+                attachment_id: 1,
+                on: false,
+                observed_at: at(2),
+                input_age: None,
+            },
+            MenuInput::Log {
+                event: LogEvent::PlayerDeath,
+                attachment_id: 1,
+                observed_at: at(3),
+                foreground: false,
+                input_age: None,
+            },
+            MenuInput::TrackerForeground {
+                attachment_id: 2,
+                on: true,
+                observed_at: at(4),
+                input_age: None,
+            },
+        ];
+        let remaining = drain_detached_tracker_inputs(&mut tracker, &names, 1, false, pending);
+        assert!(matches!(
+            remaining.as_slice(),
+            [
+                MenuInput::StartPatch(None),
+                MenuInput::Log {
+                    event: LogEvent::AreaGenerated { .. },
+                    attachment_id: 1,
+                    ..
+                },
+                MenuInput::Log {
+                    event: LogEvent::PlayerDeath,
+                    attachment_id: 1,
+                    ..
+                },
+                MenuInput::TrackerForeground {
+                    attachment_id: 2,
+                    ..
+                },
+            ]
+        ));
+        assert!(tracker.finish_active(at(4), false, None));
+        let csv = tracker.take_finished_csv();
+        assert_eq!(csv.len(), 1);
+        assert!(csv[0].row.ends_with("\"MapSyntheticDetached\",80,2,1,1\n"));
+
+        for input in &remaining {
+            apply_queued_tracker_input(&mut tracker, &names, None, false, input);
+        }
+        assert!(!tracker.finish_active(at(5), false, None));
+        assert!(tracker.take_finished_csv().is_empty());
+
+        apply_queued_tracker_input(
+            &mut tracker,
+            &names,
+            Some(2),
+            false,
+            &area(2, at(6), "MapSyntheticNew"),
+        );
+        let current = tracker.snapshot();
+        for input in &remaining[..3] {
+            apply_queued_tracker_input(&mut tracker, &names, Some(2), false, input);
+        }
+        assert_eq!(tracker.snapshot(), current);
+        assert!(tracker.take_finished_csv().is_empty());
+    }
+
+    #[test]
+    fn reset_requires_live_foreground_even_with_matching_epoch_and_window() {
+        let reset = MapTrackerEvent::ResetSession;
+        assert!(!tracker_event_allowed(true, true, reset, || false));
+        assert!(tracker_event_allowed(true, true, reset, || true));
+        assert!(!tracker_event_allowed(true, false, reset, || true));
+        assert!(!tracker_event_allowed(false, true, reset, || true));
+    }
+
+    #[test]
+    fn pending_tray_open_reconciles_with_live_foreground_without_an_edge() {
+        let mut pending = false;
+        assert!(!crate::app::request_cheatsheet_open(
+            &mut pending,
+            false,
+            Some(false)
+        ));
+        assert!(take_pending_map_tracker_open(&mut pending, false, || true));
+        assert!(!take_pending_map_tracker_open(&mut pending, false, || true));
+    }
+
+    #[test]
+    fn map_runs_flush_in_order_and_only_once_on_shutdown() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("map-runs.csv");
+        let (done_tx, done_rx) = async_channel::unbounded();
+        let queue = SaveQueue::start(done_tx);
+        let mut tracker = MapTracker::new();
+        let now = Instant::now();
+        let names = Names::default();
+
+        for area in ["MapSyntheticFirst", "MapSyntheticSecond"] {
+            tracker.on_log(
+                &LogEvent::AreaGenerated {
+                    level: 80,
+                    area: area.into(),
+                    seed: None,
+                },
+                &names,
+                now,
+                false,
+                None,
+                || "2026-01-01T00:00:00Z".to_owned(),
+            );
+        }
+        tracker.finish_active(now, false, None);
+        enqueue_map_runs(&mut tracker, &path, &queue);
+        enqueue_map_runs(&mut tracker, &path, &queue);
+        queue.shutdown();
+
+        let done = done_rx.try_recv().unwrap();
+        assert_eq!(done.path, path);
+        assert_eq!(done.result, Ok(()));
+        while let Ok(done) = done_rx.try_recv() {
+            assert_eq!(done.path, path);
+            assert_eq!(done.result, Ok(()));
+        }
+        assert_eq!(
+            std::fs::read_to_string(path).unwrap(),
+            format!(
+                "{MAP_RUNS_CSV_HEADER}\"2026-01-01T00:00:00Z\",\"MapSyntheticFirst\",\"MapSyntheticFirst\",80,0,0,1\n\"2026-01-01T00:00:00Z\",\"MapSyntheticSecond\",\"MapSyntheticSecond\",80,0,0,1\n"
+            )
+        );
+    }
+}

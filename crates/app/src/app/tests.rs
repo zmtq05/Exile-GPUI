@@ -89,6 +89,7 @@ fn empty_hook_inbox() -> HookInbox {
 fn unused_hook_feedback() -> Rc<HookFeedback> {
     Rc::new(HookFeedback::new(
         std::rc::Weak::new(),
+        1,
         async_channel::bounded(1).0,
     ))
 }
@@ -690,7 +691,8 @@ fn hidden_guide_keeps_log_progress() {
             unused_hook_feedback(),
         )
     });
-    let _log_task = cx.update(|cx| log_pump(cx, model.clone(), log_rx, notices, menus.clone()));
+    let _log_task =
+        cx.update(|cx| log_pump(cx, model.clone(), 1, 0, log_rx, notices, menus.clone()));
     let mut observe = |state: &mut RuntimeAppState| {
         cx.run_until_parked();
         let foreground = model.read_with(&cx, |m, _| m.debug.game_foreground);
@@ -702,7 +704,7 @@ fn hidden_guide_keeps_log_progress() {
             None,
         ) {
             match event {
-                MenuInput::Log(event) => {
+                MenuInput::Log { event, .. } => {
                     model.update(&mut cx, |m, _| {
                         apply_log_event(&mut m.session, &event, tick_ms(), None);
                     });

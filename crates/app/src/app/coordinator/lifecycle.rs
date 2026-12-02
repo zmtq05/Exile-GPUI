@@ -4,10 +4,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-use exile_platform::{game, hook::tick_ms, window};
+use exile_platform::{game, hook::tick_ms, keys::last_input_age, window};
 use gpui::AsyncApp;
 
-use super::{Coordinator, LOG_TARGET, overlays::TransientOverlays};
+use super::{
+    Coordinator, LOG_TARGET,
+    map_tracker::{apply_queued_tracker_input, enqueue_map_runs},
+    overlays::TransientOverlays,
+};
 use crate::{
     app::{
         MenuInput,
@@ -74,6 +78,7 @@ impl Coordinator {
             if restarting {
                 break;
             }
+            self.sync_pending_map_tracker_open(cx);
             self.poll_campaign_timer(cx);
             if self.shown.search
                 && self.menu_state.open.is_some()
@@ -113,6 +118,20 @@ impl Coordinator {
                 cx.notify();
             }
         });
+        if !self.paused
+            && let Some(current) = &self.attached
+        {
+            let foreground = self
+                .model
+                .read_with(cx, |model, _| model.debug.game_foreground);
+            self.sample_map_tracker_at(
+                cx,
+                current.attachment_id,
+                now,
+                foreground,
+                last_input_age(),
+            );
+        }
     }
 
     pub(super) fn close_transient_overlays(&mut self, cx: &mut AsyncApp) {
@@ -128,6 +147,16 @@ impl Coordinator {
                     self.windows.notices.push(UiNotice::new(
                         "campaign-save",
                         format!("캠페인 기록을 저장하지 못했습니다: {error}"),
+                        NoticeLevel::Error,
+                    ));
+                }
+                continue;
+            }
+            if done.path == self.map_runs_file {
+                if let Err(error) = done.result {
+                    self.windows.notices.push(UiNotice::new(
+                        "map-tracker-save",
+                        format!("맵 기록을 저장하지 못했습니다: {error}"),
                         NoticeLevel::Error,
                     ));
                 }
@@ -176,6 +205,7 @@ impl Coordinator {
                     item_menu,
                     map_info,
                     cheatsheet,
+                    map_tracker: map_tracker_window,
                     menu_widget,
                     mut guide_hint,
                     mut tree,
@@ -191,6 +221,7 @@ impl Coordinator {
             mut calibration,
             capture_rx,
             attached,
+            paused,
             copy_task,
             queue,
             tracker,
@@ -198,6 +229,8 @@ impl Coordinator {
             dirs,
             app_file,
             campaign_runs_file,
+            map_runs_file,
+            mut map_tracker,
             done_rx,
             ready_menu,
             menu_rx,
@@ -223,6 +256,9 @@ impl Coordinator {
             popup.close(cx);
         }
         if let Some(popup) = cheatsheet {
+            popup.close(cx);
+        }
+        if let Some(popup) = map_tracker_window {
             popup.close(cx);
         }
         guide_hint.close(cx);
@@ -255,6 +291,7 @@ impl Coordinator {
         reset_wheel(attached.as_ref().and_then(|a| a.hook.as_deref()));
         calibration.cancel(cx);
         drop(capture_rx);
+        let quit_attachment_id = attached.as_ref().map(|a| a.attachment_id);
         if let Some(current) = attached {
             current.stop(cx).await;
         }
@@ -279,8 +316,15 @@ impl Coordinator {
                 .into_iter()
                 .chain(std::iter::from_fn(|| menu_rx.try_recv().ok()));
             for input in pending {
+                apply_queued_tracker_input(
+                    &mut map_tracker,
+                    &model.session.pack().names,
+                    quit_attachment_id,
+                    paused,
+                    &input,
+                );
                 match input {
-                    MenuInput::Log(event) => {
+                    MenuInput::Log { event, .. } => {
                         apply_log_event(&mut model.session, &event, tick_ms(), None);
                     }
                     MenuInput::StartPatch(patch) => {
@@ -301,6 +345,10 @@ impl Coordinator {
                 generation
             })
         });
+        map_tracker.finish_active(Instant::now(), false, None);
+        if let Some(queue) = &queue {
+            enqueue_map_runs(&mut map_tracker, &map_runs_file, queue);
+        }
         cx.background_executor()
             .spawn(async move {
                 if let Some(queue) = queue {
@@ -311,7 +359,7 @@ impl Coordinator {
         while let Ok(done) = done_rx.try_recv() {
             let current = if done.path == app_file {
                 app_generation == Some(done.generation)
-            } else if done.path == campaign_runs_file {
+            } else if done.path == campaign_runs_file || done.path == map_runs_file {
                 true
             } else {
                 model.read_with(cx, |model, _| {

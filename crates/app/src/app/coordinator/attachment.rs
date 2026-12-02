@@ -11,12 +11,13 @@ use exile_platform::{
     elevation,
     game::{self, Game},
     hook::{GameTarget, HookEvent, HookHandle, HookThread},
+    keys::last_input_age,
     log_reader::{LogReader, LogStatus},
     process,
 };
 use gpui::AsyncApp;
 
-use super::{Coordinator, LOG_TARGET};
+use super::{Coordinator, LOG_TARGET, map_tracker::drain_detached_tracker_inputs};
 use crate::{
     app::{
         MenuInput,
@@ -51,6 +52,7 @@ impl Coordinator {
         let Some(current) = self.attached.as_ref().filter(|c| c.hook.is_none()) else {
             return;
         };
+        let observed_at = Instant::now();
         let foreground = game::foreground_pid() == Some(current.game.pid);
         let changed = self.model.update(cx, |model, cx| {
             if model.debug.game_foreground == foreground {
@@ -62,6 +64,12 @@ impl Coordinator {
             true
         });
         if changed {
+            let _ = self.menu_tx.try_send(MenuInput::TrackerForeground {
+                attachment_id: current.attachment_id,
+                on: foreground,
+                observed_at,
+                input_age: last_input_age(),
+            });
             self.foreground_epoch.foreground(foreground);
             self.worker.set_foreground(foreground);
             let _ = self.menu_tx.try_send(MenuInput::Hook {
@@ -171,6 +179,30 @@ impl Coordinator {
 
     async fn detach_game(&mut self, cx: &mut AsyncApp) {
         let current = self.attached.take().expect("attached");
+        let detached_id = current.attachment_id;
+        current.stop(cx).await;
+        let pack = self
+            .model
+            .read_with(cx, |model, _| Arc::clone(model.session.pack()));
+        let pending = self
+            .ready_menu
+            .take()
+            .into_iter()
+            .chain(std::iter::from_fn(|| self.menu_rx.try_recv().ok()));
+        let remaining = drain_detached_tracker_inputs(
+            &mut self.map_tracker,
+            &pack.names,
+            detached_id,
+            self.paused,
+            pending,
+        );
+        for input in remaining {
+            let _ = self.menu_tx.try_send(input);
+        }
+        self.map_tracker.finish_active(Instant::now(), false, None);
+        self.flush_map_runs();
+        self.close_map_tracker(cx);
+        self.pending_map_tracker_open = false;
         self.pending_cheatsheet_open = false;
         self.tray.set_connected(false);
         self.windows.hide();
@@ -194,19 +226,12 @@ impl Coordinator {
             popup.close(cx);
         }
         self.close_cheatsheet(cx);
-        self.overlays.close_transient(cx, current.hook.as_deref());
+        self.overlays.close_transient(cx, None);
         self.lab.disconnect();
+        self.foreground_epoch.foreground(false);
         self.model.update(cx, |model, cx| {
             sample_campaign_timer(model, false);
             self.slots.borrow_mut().close(&mut model.session);
-            model.debug.game_foreground = false;
-            cx.notify();
-        });
-        current.stop(cx).await;
-        self.foreground_epoch.foreground(false);
-        self.worker.set_foreground(false);
-        self.model.update(cx, |model, cx| {
-            sample_campaign_timer(model, false);
             model.debug.game_foreground = false;
             model.debug.stats = None;
             model.debug.key_start_error = None;
@@ -271,7 +296,10 @@ impl Coordinator {
                 Ok(false) => {}
             }
         }
+        self.next_attachment_id += 1;
+        let attachment_id = self.next_attachment_id;
         let mut current = Attached {
+            attachment_id,
             game,
             rect,
             scale,
@@ -301,6 +329,7 @@ impl Coordinator {
                         let hook = Rc::new(hook);
                         let feedback = Rc::new(HookFeedback::new(
                             Rc::downgrade(&hook),
+                            attachment_id,
                             self.notice_tx.clone(),
                         ));
                         current.hook = Some(hook);
@@ -370,6 +399,8 @@ impl Coordinator {
                     log_pump(
                         cx,
                         self.model.clone(),
+                        attachment_id,
+                        current.game.pid,
                         rx,
                         self.notice_tx.clone(),
                         self.menu_tx.clone(),

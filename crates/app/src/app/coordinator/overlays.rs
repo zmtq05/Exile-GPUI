@@ -20,6 +20,7 @@ use crate::ui::{
     guide_hint::{GuideHintWindow, HintTarget, LoadedHints},
     lab::LabWindow,
     map_info::MapInfoWindow,
+    map_tracker::MapTrackerWindow,
     tree_view::TreeOverlay,
 };
 
@@ -30,6 +31,7 @@ pub(super) struct TransientOverlays {
     pub(super) item_menu: Option<OpenItemMenu>,
     pub(super) map_info: Option<(MapInfoWindow, ItemMenu)>,
     pub(super) cheatsheet: Option<CheatSheetWindow>,
+    pub(super) map_tracker: Option<MapTrackerWindow>,
     pub(super) menu_widget: Option<OpenMenuWidget>,
     pub(super) guide_hint: GuideHint,
     pub(super) tree: TreeOverlay,
@@ -52,6 +54,9 @@ impl TransientOverlays {
     pub(super) fn close_transient(&mut self, cx: &mut AsyncApp, hook: Option<&HookHandle>) {
         self.close_map_info(cx);
         self.close_cheatsheet(cx);
+        if let Some(popup) = self.map_tracker.take() {
+            popup.close(cx);
+        }
         let Self {
             tree,
             gem_cut,

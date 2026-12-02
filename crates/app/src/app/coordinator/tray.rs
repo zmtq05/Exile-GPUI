@@ -96,8 +96,27 @@ impl Coordinator {
                     self.open_cheatsheet(cx);
                 }
             }
+            TrayCommand::ToggleMapTracker => {
+                let open = self.overlays.map_tracker.is_some();
+                let foreground = self.attached.as_ref().map(|current| {
+                    current.in_foreground()
+                        && self
+                            .model
+                            .read_with(cx, |model, _| model.debug.game_foreground)
+                });
+                let open_now =
+                    request_cheatsheet_open(&mut self.pending_map_tracker_open, open, foreground);
+                if open {
+                    self.close_map_tracker(cx);
+                } else if open_now {
+                    self.open_map_tracker(cx);
+                }
+            }
             TrayCommand::ToggleLogPause => {
                 self.paused = !self.paused;
+                if self.paused {
+                    self.pause_map_tracker(cx);
+                }
                 if let Some(current) = &self.attached
                     && let Some(log) = &current.log
                 {

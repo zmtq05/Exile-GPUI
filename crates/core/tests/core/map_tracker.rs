@@ -1,0 +1,450 @@
+use std::time::{Duration, Instant};
+
+use exile_core::{
+    datapack::{AreaEntry, Names},
+    log::LogEvent,
+    map_tracker::{
+        ActiveMapSnapshot, AreaKind, MAP_RUNS_CSV_HEADER, MAX_RECENT_RUNS, MapRunRecord,
+        MapSessionStats, MapTracker, MapTrackerSnapshot, classify_area,
+    },
+};
+
+const MAP: &str = "Map가짜회랑";
+const HIDEOUT: &str = "MapHideout가짜_Claimable";
+const TOWN: &str = "Map가짜마을";
+const SIDE: &str = "MapSideArea가짜";
+const STAMP: &str = "2026-01-01T00:00:00Z";
+const INPUT: Option<Duration> = Some(Duration::ZERO);
+
+fn area(id: &str, seed: Option<u64>) -> LogEvent {
+    LogEvent::AreaGenerated {
+        level: 80,
+        area: id.into(),
+        seed,
+    }
+}
+
+fn entered(name: &str) -> LogEvent {
+    LogEvent::AreaEntered {
+        name: name.to_owned(),
+    }
+}
+
+fn log(tracker: &mut MapTracker, names: &Names, now: Instant, event: LogEvent) -> bool {
+    tracker.on_log(&event, names, now, true, INPUT, || STAMP.to_owned())
+}
+
+fn add_area(names: &mut Names, id: &str, ko: &str, is_town: bool) {
+    names.areas.insert(
+        id.into(),
+        AreaEntry {
+            en: "Mock area".to_owned(),
+            ko: ko.to_owned(),
+            act: 0,
+            is_town,
+        },
+    );
+}
+
+#[test]
+fn classification_respects_precedence_and_run_location() {
+    let mut names = Names::default();
+    for id in [
+        HIDEOUT,
+        TOWN,
+        "2_11_endgame_town_가짜",
+        "G_Endgame_Town_가짜",
+    ] {
+        add_area(&mut names, id, "가짜마을", true);
+    }
+
+    for (id, outside, inside) in [
+        (HIDEOUT, AreaKind::Hideout, AreaKind::Hideout),
+        (TOWN, AreaKind::Town, AreaKind::Town),
+        ("2_11_endgame_town_가짜", AreaKind::Town, AreaKind::Town),
+        ("G_Endgame_Town_가짜", AreaKind::Town, AreaKind::Town),
+        (SIDE, AreaKind::Other, AreaKind::Side),
+        ("MapLeaguePortal", AreaKind::Other, AreaKind::Side),
+        (MAP, AreaKind::Map, AreaKind::Map),
+        ("가짜보조지역", AreaKind::Other, AreaKind::Side),
+    ] {
+        assert_eq!(classify_area(&id.into(), &names, false), outside, "{id}");
+        assert_eq!(classify_area(&id.into(), &names, true), inside, "{id}");
+    }
+}
+
+#[test]
+fn side_areas_and_portal_reentry_keep_the_same_run() {
+    let mut names = Names::default();
+    add_area(&mut names, MAP, "가짜데이터팩맵", false);
+    add_area(&mut names, TOWN, "가짜마을", true);
+    let start = Instant::now();
+    let at = |millis| start + Duration::from_millis(millis);
+    let mut tracker = MapTracker::new();
+
+    assert!(log(&mut tracker, &names, start, area(MAP, Some(42))));
+    assert!(tracker.has_active());
+    assert!(tracker.is_ticking());
+    assert_eq!(tracker.snapshot().current.unwrap().name, "가짜데이터팩맵");
+    assert!(log(&mut tracker, &names, start, entered(" 가짜로그맵 \t")));
+    assert!(
+        !tracker.on_log(&area(MAP, Some(42)), &names, start, true, INPUT, || {
+            panic!("duplicate generation must not stamp a new run")
+        })
+    );
+    assert!(log(&mut tracker, &names, start, LogEvent::PlayerDeath));
+
+    assert!(log(&mut tracker, &names, at(2_250), area(SIDE, Some(7))));
+    assert!(tracker.is_ticking());
+    assert_eq!(tracker.snapshot().current.unwrap().elapsed_secs, 2);
+    assert!(!log(
+        &mut tracker,
+        &names,
+        at(2_250),
+        entered("가짜자식지역")
+    ));
+    assert!(log(&mut tracker, &names, at(3_000), LogEvent::PlayerDeath));
+    assert!(log(&mut tracker, &names, at(4_000), area(MAP, Some(42))));
+    assert_eq!(tracker.snapshot().current.unwrap().portals, 1);
+    assert!(!log(
+        &mut tracker,
+        &names,
+        at(4_000),
+        entered("가짜다른이름")
+    ));
+
+    assert!(log(&mut tracker, &names, at(5_500), area(TOWN, None)));
+    assert!(tracker.has_active());
+    assert!(!tracker.is_ticking());
+    let outside = tracker.snapshot().current.unwrap();
+    assert!(!outside.active);
+    assert_eq!(outside.elapsed_secs, 5);
+    assert!(!log(&mut tracker, &names, at(6_000), entered("가짜마을")));
+    assert!(!log(&mut tracker, &names, at(6_000), LogEvent::PlayerDeath));
+    assert!(!log(&mut tracker, &names, at(20_000), area(SIDE, Some(7))));
+    assert!(!tracker.sample(at(99_000), true, INPUT));
+
+    assert!(tracker.on_log(
+        &area(MAP, Some(42)),
+        &names,
+        at(100_000),
+        true,
+        INPUT,
+        || { panic!("portal re-entry must keep the original stamp") }
+    ));
+    assert!(tracker.sample(at(100_500), true, INPUT));
+    let snapshot = tracker.snapshot();
+    assert_eq!(snapshot.stats, MapSessionStats::default());
+    assert!(snapshot.recent_runs.is_empty());
+    assert_eq!(
+        snapshot.current,
+        Some(ActiveMapSnapshot {
+            area_id: MAP.to_owned(),
+            name: "가짜로그맵".to_owned(),
+            level: 80,
+            elapsed_secs: 6,
+            deaths: 2,
+            portals: 2,
+            active: true,
+        })
+    );
+    assert!(log(&mut tracker, &names, at(101_500), area(HIDEOUT, None)));
+    assert!(tracker.finish_active(at(200_000), true, INPUT));
+    assert_eq!(
+        tracker.snapshot().recent_runs,
+        [MapRunRecord {
+            started_at: STAMP.to_owned(),
+            area_id: MAP.to_owned(),
+            name: "가짜로그맵".to_owned(),
+            level: 80,
+            elapsed_secs: 7,
+            deaths: 2,
+            portals: 2,
+        }]
+    );
+}
+
+#[test]
+fn entering_a_side_area_before_localization_preserves_the_fallback() {
+    let names = Names::default();
+    let mut tracker = MapTracker::default();
+    let now = Instant::now();
+    for event in [
+        LogEvent::PlayerDeath,
+        entered("가짜미추적지역"),
+        area(SIDE, None),
+        area(HIDEOUT, None),
+        LogEvent::LevelUp {
+            character: "가짜인물".to_owned(),
+            level: 2,
+        },
+        LogEvent::WebRoot {
+            patch: "0.0.0".to_owned(),
+        },
+    ] {
+        assert!(!log(&mut tracker, &names, now, event));
+    }
+    assert!(!tracker.finish_active(now, true, INPUT));
+    assert_eq!(tracker.snapshot(), MapTrackerSnapshot::default());
+
+    assert!(log(&mut tracker, &names, now, area(MAP, None)));
+    assert!(!log(&mut tracker, &names, now, area("가짜보조지역", None)));
+    assert!(!log(&mut tracker, &names, now, entered("가짜자식지역")));
+    assert_eq!(tracker.snapshot().current.unwrap().name, MAP);
+
+    assert!(!log(&mut tracker, &names, now, area(MAP, None)));
+    assert!(!log(&mut tracker, &names, now, entered("가짜지역이름")));
+    assert_eq!(tracker.snapshot().current.unwrap().name, MAP);
+}
+
+#[test]
+fn reentry_after_a_missing_first_name_preserves_the_fallback() {
+    let mut names = Names::default();
+    add_area(&mut names, MAP, "가짜데이터팩맵", false);
+    let mut tracker = MapTracker::new();
+    let now = Instant::now();
+    assert!(log(&mut tracker, &names, now, area(MAP, Some(42))));
+    assert!(log(&mut tracker, &names, now, area(HIDEOUT, None)));
+    assert!(log(&mut tracker, &names, now, area(MAP, Some(42))));
+    assert!(!log(&mut tracker, &names, now, entered("가짜덮어쓰기")));
+    assert_eq!(tracker.snapshot().current.unwrap().name, "가짜데이터팩맵");
+}
+
+#[test]
+fn changing_the_seed_or_area_finalizes_the_previous_run() {
+    let names = Names::default();
+    let mut tracker = MapTracker::new();
+    let start = Instant::now();
+    let at = |secs| start + Duration::from_secs(secs);
+    let other_map = "Map가짜두번째";
+
+    assert!(log(&mut tracker, &names, start, area(MAP, None)));
+    assert!(log(&mut tracker, &names, at(1), LogEvent::PlayerDeath));
+    assert!(log(&mut tracker, &names, at(3), area(MAP, Some(42))));
+    let second = tracker.snapshot().current.unwrap();
+    assert_eq!(
+        (second.elapsed_secs, second.deaths, second.portals),
+        (0, 0, 1)
+    );
+    assert!(log(&mut tracker, &names, at(7), area(other_map, Some(42))));
+    assert!(tracker.finish_active(at(11), true, INPUT));
+    assert!(!tracker.finish_active(at(12), true, INPUT));
+    assert!(!tracker.has_active());
+    assert!(!tracker.is_ticking());
+    assert!(!tracker.sample(at(13), true, INPUT));
+
+    let snapshot = tracker.snapshot();
+    assert_eq!(
+        snapshot.stats,
+        MapSessionStats {
+            completed_runs: 3,
+            total_secs: 11,
+            avg_secs: 3,
+            total_deaths: 1,
+            total_portals: 3,
+        }
+    );
+    let recent: Vec<_> = snapshot
+        .recent_runs
+        .iter()
+        .map(|run| (run.area_id.as_str(), run.elapsed_secs, run.deaths))
+        .collect();
+    assert_eq!(recent, [(other_map, 4, 0), (MAP, 4, 0), (MAP, 3, 1)]);
+}
+
+#[test]
+fn timing_stops_at_the_idle_limit_and_resumes_in_foreground() {
+    let names = Names::default();
+    let mut tracker = MapTracker::new();
+    let start = Instant::now();
+    let at = |secs| start + Duration::from_secs(secs);
+
+    assert!(log(&mut tracker, &names, start, area(MAP, None)));
+    assert!(!tracker.sample(start + Duration::from_millis(750), true, None));
+    assert!(tracker.sample(at(4), true, Some(Duration::from_secs(4))));
+    assert!(tracker.sample(at(15), true, Some(Duration::from_secs(15))));
+    assert_eq!(tracker.snapshot().current.unwrap().elapsed_secs, 10);
+    assert!(!tracker.sample(at(17), false, None));
+    assert!(!tracker.sample(at(25), false, INPUT));
+    assert!(!tracker.sample(at(30), true, INPUT));
+    assert!(tracker.on_log(
+        &area(HIDEOUT, None),
+        &names,
+        at(32),
+        false,
+        Some(Duration::from_secs(2)),
+        || unreachable!(),
+    ));
+    assert_eq!(tracker.snapshot().current.unwrap().elapsed_secs, 12);
+}
+
+#[test]
+fn reset_in_hideout_finalizes_the_paused_run_and_preserves_pending_escaped_csv() {
+    let names = Names::default();
+    let mut tracker = MapTracker::new();
+    let start = Instant::now();
+    let at = |secs| start + Duration::from_secs(secs);
+
+    assert!(log(&mut tracker, &names, start, area(MAP, None)));
+    assert!(tracker.on_log(
+        &area("Map가짜,\"ID\r\n끝", None),
+        &names,
+        at(1),
+        true,
+        INPUT,
+        || "가짜,\"시각\r\n끝".to_owned(),
+    ));
+    assert!(log(
+        &mut tracker,
+        &names,
+        at(1),
+        entered("가짜,\"이름\r\n끝")
+    ));
+    assert!(log(&mut tracker, &names, at(2), LogEvent::PlayerDeath));
+    assert!(log(&mut tracker, &names, at(3), area(HIDEOUT, None)));
+
+    tracker.reset_session(at(4), true, INPUT);
+    assert_eq!(tracker.snapshot(), MapTrackerSnapshot::default());
+    assert!(!tracker.has_active());
+    assert!(!tracker.is_ticking());
+    let csv = tracker.take_finished_csv();
+    assert_eq!(csv.len(), 2);
+    assert_eq!(
+        MAP_RUNS_CSV_HEADER,
+        "시작 시각(UTC),지역 ID,지역 이름,지역 레벨,소요 시간(초),사망,포털\n"
+    );
+    assert_eq!(csv[0].header, MAP_RUNS_CSV_HEADER);
+    assert_eq!(
+        csv[0].row,
+        format!("\"{STAMP}\",\"{MAP}\",\"{MAP}\",80,1,0,1\n")
+    );
+    assert_eq!(csv[1].header, MAP_RUNS_CSV_HEADER);
+    assert_eq!(
+        csv[1].row,
+        "\"가짜,\"\"시각  끝\",\"Map가짜,\"\"ID  끝\",\"가짜,\"\"이름  끝\",80,2,1,1\n"
+    );
+    assert!(tracker.take_finished_csv().is_empty());
+}
+
+#[test]
+fn reset_inside_a_map_keeps_the_run_through_death_and_side_area() {
+    let names = Names::default();
+    let mut tracker = MapTracker::new();
+    let start = Instant::now();
+    let at = |secs| start + Duration::from_secs(secs);
+
+    log(&mut tracker, &names, at(0), area(MAP, Some(1)));
+    log(&mut tracker, &names, at(1), area(MAP, Some(2)));
+    assert_eq!(tracker.take_finished_csv().len(), 1);
+    assert_eq!(tracker.snapshot().stats.completed_runs, 1);
+    assert_eq!(tracker.snapshot().recent_runs.len(), 1);
+    assert!(tracker.sample(at(2), true, INPUT));
+
+    let current = tracker.snapshot().current;
+    tracker.reset_session(at(3), true, INPUT);
+    assert_eq!(
+        tracker.snapshot(),
+        MapTrackerSnapshot {
+            current,
+            ..Default::default()
+        }
+    );
+    assert!(tracker.is_ticking());
+    assert!(tracker.take_finished_csv().is_empty());
+    assert!(log(&mut tracker, &names, at(4), LogEvent::PlayerDeath));
+    assert!(log(&mut tracker, &names, at(5), area(SIDE, None)));
+    assert!(log(&mut tracker, &names, at(6), area(MAP, Some(2))));
+    assert!(log(&mut tracker, &names, at(7), area(MAP, Some(3))));
+
+    let csv = tracker.take_finished_csv();
+    assert_eq!(csv.len(), 1);
+    assert_eq!(
+        csv[0].row,
+        format!("\"{STAMP}\",\"{MAP}\",\"{MAP}\",80,6,1,1\n")
+    );
+    assert_eq!(tracker.snapshot().stats.completed_runs, 1);
+}
+
+#[test]
+fn log_pause_stops_clock_deaths_and_naming_until_a_fresh_area() {
+    let names = Names::default();
+    let mut tracker = MapTracker::new();
+    let start = Instant::now();
+    let at = |secs| start + Duration::from_secs(secs);
+
+    assert!(log(&mut tracker, &names, start, area(MAP, Some(42))));
+    assert!(tracker.on_log_paused(at(2), true, INPUT));
+    assert!(!tracker.is_ticking());
+    assert!(!tracker.on_log_paused(at(3), true, INPUT));
+    assert!(!tracker.sample(at(4), true, INPUT));
+    assert!(!log(&mut tracker, &names, at(5), LogEvent::PlayerDeath));
+    assert!(!log(&mut tracker, &names, at(5), entered("가짜뒤늦은이름")));
+    let paused = tracker.snapshot().current.unwrap();
+    assert_eq!(
+        (paused.name.as_str(), paused.elapsed_secs, paused.deaths),
+        (MAP, 2, 0)
+    );
+
+    assert!(log(&mut tracker, &names, at(6), area(MAP, Some(42))));
+    assert!(log(&mut tracker, &names, at(7), LogEvent::PlayerDeath));
+    assert!(tracker.sample(at(9), true, INPUT));
+    let resumed = tracker.snapshot().current.unwrap();
+    assert_eq!((resumed.elapsed_secs, resumed.deaths), (5, 1));
+}
+
+#[test]
+fn csv_protects_formula_prefixes_and_keeps_snapshot_names_literal() {
+    for name in ["=cmd|test", "+SUM(1,2)", "-1+1", "@SUM", " \t=1+1"] {
+        let mut names = Names::default();
+        add_area(&mut names, MAP, name, false);
+        let mut tracker = MapTracker::new();
+        let now = Instant::now();
+        log(&mut tracker, &names, now, area(MAP, None));
+        assert_eq!(tracker.snapshot().current.unwrap().name, name);
+        assert!(tracker.finish_active(now, true, INPUT));
+        assert_eq!(tracker.snapshot().recent_runs[0].name, name);
+        let csv = tracker.take_finished_csv();
+        assert_eq!(
+            csv[0].row,
+            format!("\"{STAMP}\",\"{MAP}\",\"'{name}\",80,0,0,1\n")
+        );
+    }
+}
+
+#[test]
+fn observation_times_bound_foreground_intervals_across_an_area_change() {
+    let names = Names::default();
+    let mut tracker = MapTracker::new();
+    let start = Instant::now();
+    let at = |secs| start + Duration::from_secs(secs);
+
+    log(&mut tracker, &names, at(0), area(MAP, Some(1)));
+    assert!(tracker.sample(at(2), false, INPUT));
+    assert!(!tracker.sample(at(8), true, INPUT));
+    log(&mut tracker, &names, at(11), area(MAP, Some(2)));
+    assert_eq!(tracker.snapshot().recent_runs[0].elapsed_secs, 5);
+    assert!(tracker.sample(at(15), false, INPUT));
+    assert_eq!(tracker.snapshot().current.unwrap().elapsed_secs, 4);
+}
+
+#[test]
+fn recent_runs_are_bounded_without_truncating_stats_or_csv() {
+    let names = Names::default();
+    let mut tracker = MapTracker::new();
+    let now = Instant::now();
+    assert_eq!(MAX_RECENT_RUNS, 50);
+    for number in 0..52 {
+        let id = format!("Map가짜{number}");
+        assert!(log(&mut tracker, &names, now, area(&id, None)));
+    }
+    assert!(tracker.finish_active(now, true, INPUT));
+
+    let snapshot = tracker.snapshot();
+    assert_eq!(snapshot.stats.completed_runs, 52);
+    assert_eq!(snapshot.stats.total_portals, 52);
+    assert_eq!(snapshot.recent_runs.len(), MAX_RECENT_RUNS);
+    for (run, number) in snapshot.recent_runs.iter().zip((2..52).rev()) {
+        assert_eq!(run.area_id, format!("Map가짜{number}"));
+    }
+    assert_eq!(tracker.take_finished_csv().len(), 52);
+}

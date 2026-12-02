@@ -607,7 +607,19 @@ struct Startup {
 
 enum MenuInput {
     CoastEntered,
-    Log(LogEvent),
+    Log {
+        event: LogEvent,
+        attachment_id: u64,
+        observed_at: Instant,
+        foreground: bool,
+        input_age: Option<Duration>,
+    },
+    TrackerForeground {
+        attachment_id: u64,
+        on: bool,
+        observed_at: Instant,
+        input_age: Option<Duration>,
+    },
     StartPatch(Option<String>),
     GuideReload(Result<(Guide, Vec<Diagnostic>), Vec<Diagnostic>>),
     GuideHeight(u32),
@@ -646,6 +658,11 @@ enum MenuInput {
         window_id: WindowId,
         generation: u64,
         event: crate::ui::cheatsheets::CheatSheetEvent,
+    },
+    MapTracker {
+        window_id: WindowId,
+        generation: u64,
+        event: crate::ui::map_tracker::MapTrackerEvent,
     },
     Hook {
         event: HookEvent,

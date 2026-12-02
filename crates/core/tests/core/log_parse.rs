@@ -101,6 +101,37 @@ fn entered_area_requires_the_local_system_message() {
 }
 
 #[test]
+fn player_death_is_a_unit_event() {
+    for ending in ["", "\n", "\r\n"] {
+        assert_eq!(
+            parse_line(&format!(
+                "[INFO Client 1] : 가짜인물 님이 사망했습니다.{ending}"
+            )),
+            Some(LogEvent::PlayerDeath)
+        );
+    }
+}
+
+#[test]
+fn player_death_requires_the_entire_local_system_message() {
+    for message in [
+        "가짜접두사 : 가짜인물 님이 사망했습니다.",
+        ": 가짜인물 님이 사망했습니다. 가짜접미사",
+        ":  님이 사망했습니다.",
+        ": 가짜인물 님이 사망했습니다",
+    ] {
+        assert_eq!(parse_line(&format!("[INFO Client 1] {message}")), None);
+    }
+    assert!(matches!(parse_line(LEVEL), Some(LogEvent::LevelUp { .. })));
+    assert_eq!(
+        parse_line("[INFO Client 1] : 가짜맵에 진입했습니다."),
+        Some(LogEvent::AreaEntered {
+            name: "가짜맵".to_owned(),
+        })
+    );
+}
+
+#[test]
 fn hex_id_and_date_do_not_matter() {
     let swapped = AREA.replace(
         "2026/10/03 19:11:46 14544687 1186a8a3",

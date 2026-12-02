@@ -18,6 +18,7 @@ pub mod hotkey_record;
 pub mod item_menu;
 pub(crate) mod lab;
 pub mod map_info;
+pub mod map_tracker;
 pub(crate) mod menu_widget;
 pub mod pending_settings;
 pub mod search_menu;

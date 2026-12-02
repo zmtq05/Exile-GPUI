@@ -1,6 +1,7 @@
 mod calibration;
 mod commands;
 mod effects;
+mod logs;
 mod omni_input;
 
 use std::time::Duration;
@@ -21,10 +22,7 @@ use crate::{
         MenuInput, hook_inbox_drained,
         item_menu::{OpenItemMenu, take_dismissed_item_menu},
         menu_widget::OpenMenuWidget,
-        pumps::{
-            CopyNoticeInput, DebugRecording, OmniProfileSink, apply_log_event, apply_search_reload,
-            sample_campaign_timer,
-        },
+        pumps::{CopyNoticeInput, DebugRecording, apply_search_reload},
         settings_door::{NativeSettings, settings_input, settings_open_failed},
         slots::{guide_select_allowed, guide_select_input},
         take_menu_input, take_pending_cheatsheet_open,
@@ -185,34 +183,35 @@ impl Coordinator {
             }
             let mut menu_anchor: Option<PhysicalRect> = None;
             let effect = match event {
-                MenuInput::Log(event) => {
-                    self.lab.on_log(&event);
-                    let hook = self
-                        .attached
-                        .as_ref()
-                        .and_then(|a| a.hook.as_deref())
-                        .map(|hook| hook as &dyn OmniProfileSink);
-                    let entered_coast = self.model.update(cx, |model, cx| {
-                        if matches!(event, exile_core::log::LogEvent::AreaGenerated { .. }) {
-                            sample_campaign_timer(model, model.debug.game_foreground);
-                        }
-                        let entered = apply_log_event(&mut model.session, &event, tick_ms(), hook);
-                        cx.notify();
-                        entered
-                    });
-                    if entered_coast {
-                        debug_assert!(self.ready_menu.is_none());
-                        self.ready_menu = Some(MenuInput::CoastEntered);
-                    }
-                    self.yield_for_forced_redraw(cx).await;
+                MenuInput::Log {
+                    event,
+                    attachment_id,
+                    observed_at,
+                    foreground,
+                    input_age,
+                } => {
+                    self.handle_map_tracker_log(
+                        cx,
+                        &event,
+                        attachment_id,
+                        observed_at,
+                        foreground,
+                        input_age,
+                    );
+                    self.handle_session_log(cx, &event).await;
+                    continue;
+                }
+                MenuInput::TrackerForeground {
+                    attachment_id,
+                    on,
+                    observed_at,
+                    input_age,
+                } => {
+                    self.sample_map_tracker_at(cx, attachment_id, observed_at, on, input_age);
                     continue;
                 }
                 MenuInput::StartPatch(patch) => {
-                    self.model.update(cx, |model, cx| {
-                        model.session.apply_start_patch(patch.as_deref());
-                        cx.notify();
-                    });
-                    log::info!("start patch={}", patch.as_deref().unwrap_or("unknown"));
+                    self.handle_start_patch(cx, patch.as_deref());
                     continue;
                 }
                 MenuInput::GuideReload(result) => {
@@ -420,12 +419,16 @@ impl Coordinator {
                     if take_pending_cheatsheet_open(&mut self.pending_cheatsheet_open, foreground) {
                         self.open_cheatsheet(cx);
                     }
+                    if foreground {
+                        self.sync_pending_map_tracker_open(cx);
+                    }
                     continue;
                 }
                 MenuInput::Hook {
                     event: HookEvent::Foreground(false),
                     ..
                 } => {
+                    self.map_tracker_foreground_lost(cx);
                     self.overlays.guide_hint.close(cx);
                     self.overlays.close_map_info(cx);
                     if self.overlays.cheatsheet.as_ref().is_some_and(|popup| {
@@ -740,6 +743,14 @@ impl Coordinator {
                         .is_some_and(|popup| popup.id() == window_id) =>
                 {
                     self.close_cheatsheet(cx);
+                    continue;
+                }
+                MenuInput::MapTracker {
+                    window_id,
+                    generation,
+                    event,
+                } => {
+                    self.handle_map_tracker_event(cx, window_id, generation, event);
                     continue;
                 }
                 MenuInput::MapInfo {

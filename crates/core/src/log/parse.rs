@@ -19,6 +19,7 @@ pub enum LogEvent {
         character: String,
         level: u32,
     },
+    PlayerDeath,
     WebRoot {
         patch: String,
     },
@@ -55,6 +56,13 @@ pub fn parse_line(line: &str) -> Option<LogEvent> {
             character: c[1].to_owned(),
             level: c[2].parse().ok()?,
         });
+    }
+    if msg
+        .strip_prefix(": ")
+        .and_then(|rest| rest.strip_suffix(" 님이 사망했습니다."))
+        .is_some_and(|name| !name.is_empty())
+    {
+        return Some(LogEvent::PlayerDeath);
     }
     if let Some(c) = WEB_ROOT.captures(msg) {
         return Some(LogEvent::WebRoot {

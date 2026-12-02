@@ -183,6 +183,7 @@ impl Windows {
 }
 
 pub(super) struct Attached {
+    pub(super) attachment_id: u64,
     pub(super) game: Game,
     pub(super) rect: PhysicalRect,
     pub(super) scale: f32,

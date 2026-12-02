@@ -1,0 +1,292 @@
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
+
+use exile_app::ui::{
+    map_tracker::{MapTrackerEvent, MapTrackerView, panel_rect},
+    theme::{self, Theme},
+};
+use exile_core::{
+    geometry::PhysicalRect,
+    map_tracker::{ActiveMapSnapshot, MapRunRecord, MapSessionStats, MapTrackerSnapshot},
+};
+use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, px, size};
+
+fn empty_snapshot() -> MapTrackerSnapshot {
+    MapTrackerSnapshot {
+        current: None,
+        stats: MapSessionStats {
+            completed_runs: 0,
+            total_secs: 0,
+            avg_secs: 0,
+            total_deaths: 0,
+            total_portals: 0,
+        },
+        recent_runs: Vec::new(),
+    }
+}
+
+fn active_snapshot() -> MapTrackerSnapshot {
+    MapTrackerSnapshot {
+        current: Some(ActiveMapSnapshot {
+            area_id: "test-current".into(),
+            name: "현재 견본\r\n지도".into(),
+            level: 83,
+            elapsed_secs: 73,
+            deaths: 4,
+            portals: 5,
+            active: true,
+        }),
+        stats: MapSessionStats {
+            completed_runs: 2,
+            total_secs: 130,
+            avg_secs: 65,
+            total_deaths: 3,
+            total_portals: 4,
+        },
+        recent_runs: vec![
+            MapRunRecord {
+                started_at: "2000-01-01T00:02:00Z".into(),
+                area_id: "test-recent".into(),
+                name: "최근 견본\n지도".into(),
+                level: 82,
+                elapsed_secs: 94,
+                deaths: 2,
+                portals: 3,
+            },
+            MapRunRecord {
+                started_at: "2000-01-01T00:00:00Z".into(),
+                area_id: "test-earlier".into(),
+                name: "이전 견본 지도".into(),
+                level: 81,
+                elapsed_secs: 36,
+                deaths: 1,
+                portals: 1,
+            },
+        ],
+    }
+}
+
+fn open(
+    app: &mut TestAppContext,
+    snapshot: MapTrackerSnapshot,
+) -> (Entity<MapTrackerView>, &mut VisualTestContext) {
+    app.update(|cx| {
+        cx.set_global(Theme {
+            font_family: theme::FONT_FAMILY.into(),
+            font_size: 14,
+        })
+    });
+    let (view, cx) = app.add_window_view(|_, _| MapTrackerView::new(snapshot));
+    cx.simulate_resize(size(px(380.), px(460.)));
+    cx.run_until_parked();
+    (view, cx)
+}
+
+#[test]
+fn panel_uses_a_scaled_left_margin_and_stays_vertically_centered() {
+    let client = PhysicalRect {
+        x: -1200,
+        y: 100,
+        width: 1200,
+        height: 900,
+    };
+    assert_eq!(
+        panel_rect(client, 1.),
+        PhysicalRect {
+            x: -1188,
+            y: 320,
+            width: 380,
+            height: 460,
+        }
+    );
+    assert_eq!(
+        panel_rect(client, 1.5),
+        PhysicalRect {
+            x: -1182,
+            y: 205,
+            width: 570,
+            height: 690,
+        }
+    );
+}
+
+#[test]
+fn panel_clamps_both_dimensions_inside_a_small_client() {
+    let client = PhysicalRect {
+        x: 100,
+        y: 50,
+        width: 320,
+        height: 240,
+    };
+    assert_eq!(
+        panel_rect(client, 1.5),
+        PhysicalRect {
+            x: 118,
+            y: 68,
+            width: 284,
+            height: 204,
+        }
+    );
+    assert_eq!(
+        panel_rect(
+            PhysicalRect {
+                width: 8,
+                height: 10,
+                ..client
+            },
+            1.,
+        ),
+        PhysicalRect {
+            x: 104,
+            y: 55,
+            width: 0,
+            height: 0,
+        }
+    );
+}
+
+#[test]
+fn panel_geometry_uses_live_dpi_after_shrinking_to_an_empty_rect() {
+    let client = PhysicalRect {
+        x: 100,
+        y: 50,
+        width: 1000,
+        height: 800,
+    };
+    let original = panel_rect(client, 1.);
+    let scaled = panel_rect(client, 2.);
+    assert_eq!((original.width, original.height), (380, 460));
+    assert_eq!(
+        (scaled.x, scaled.y, scaled.width, scaled.height),
+        (124, 74, 760, 752)
+    );
+
+    let narrow = panel_rect(
+        PhysicalRect {
+            width: 48,
+            ..client
+        },
+        2.,
+    );
+    assert_eq!((narrow.width, narrow.height), (0, scaled.height));
+    let short = panel_rect(
+        PhysicalRect {
+            height: 48,
+            ..client
+        },
+        2.,
+    );
+    assert_eq!((short.width, short.height), (scaled.width, 0));
+    assert_eq!(panel_rect(client, 2.), scaled);
+}
+
+#[test]
+fn renders_both_empty_states() {
+    let mut app = TestAppContext::single();
+    let (_, cx) = open(&mut app, empty_snapshot());
+    for selector in [
+        "map-tracker-empty-current",
+        "진행 중인 맵 없음",
+        "완료된 맵 기록이 없습니다",
+    ] {
+        assert!(cx.debug_bounds(selector).is_some(), "{selector}");
+    }
+    assert!(cx.debug_bounds("map-tracker-run-0").is_none());
+}
+
+#[test]
+fn renders_current_summary_and_recent_runs_after_snapshot_update() {
+    let mut app = TestAppContext::single();
+    let (view, cx) = open(&mut app, empty_snapshot());
+    let notifications = Rc::new(Cell::new(0));
+    let observed = Rc::clone(&notifications);
+    let _observation =
+        cx.update(|_, app| app.observe(&view, move |_, _| observed.set(observed.get() + 1)));
+    assert!(
+        cx.update(|_, cx| view.update(cx, |view, cx| view.set_snapshot(active_snapshot(), cx)))
+    );
+    cx.run_until_parked();
+    assert_eq!(notifications.get(), 1);
+    assert!(cx.read(|cx| view.read(cx).snapshot() == &active_snapshot()));
+
+    for selector in [
+        "map-tracker-current-name",
+        "Lv. 83",
+        "진행 중",
+        "map-tracker-current-time",
+        "1:13",
+        "사망 4",
+        "포털 5",
+        "map-tracker-summary",
+        "완료 2",
+        "총 2:10",
+        "평균 1:05",
+        "사망 3",
+        "포털 4",
+        "Lv. 82",
+        "1:34",
+        "사망 2",
+        "포털 3",
+        "Lv. 81",
+        "0:36",
+        "사망 1",
+        "포털 1",
+    ] {
+        assert!(cx.debug_bounds(selector).is_some(), "{selector}");
+    }
+    assert!(cx.debug_bounds("map-tracker-empty-current").is_none());
+    assert!(cx.debug_bounds("완료된 맵 기록이 없습니다").is_none());
+    let first = cx.debug_bounds("map-tracker-run-0").unwrap();
+    let second = cx.debug_bounds("map-tracker-run-1").unwrap();
+    assert!(first.bottom() <= second.top());
+
+    assert!(
+        !cx.update(|_, cx| view.update(cx, |view, cx| view.set_snapshot(active_snapshot(), cx)))
+    );
+    cx.run_until_parked();
+    assert_eq!(notifications.get(), 1);
+
+    let mut waiting = active_snapshot();
+    waiting.current.as_mut().unwrap().active = false;
+    assert!(cx.update(|_, cx| view.update(cx, |view, cx| view.set_snapshot(waiting, cx))));
+    cx.run_until_parked();
+    assert_eq!(notifications.get(), 2);
+    assert!(cx.debug_bounds("대기").is_some());
+    assert!(cx.debug_bounds("진행 중").is_none());
+}
+
+#[test]
+fn reset_and_close_emit_only_for_left_clicks() {
+    let mut app = TestAppContext::single();
+    let (view, cx) = open(&mut app, empty_snapshot());
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let received = Rc::clone(&events);
+    let _subscription = cx.update(|_, app| {
+        app.subscribe(&view, move |_, &event, _| received.borrow_mut().push(event))
+    });
+
+    let modifiers = Modifiers::default();
+    for selector in ["map-tracker-reset", "map-tracker-close"] {
+        let center = cx.debug_bounds(selector).unwrap().center();
+        for (down, up) in [
+            (MouseButton::Right, MouseButton::Right),
+            (MouseButton::Middle, MouseButton::Middle),
+            (MouseButton::Left, MouseButton::Right),
+        ] {
+            cx.simulate_mouse_down(center, down, modifiers);
+            cx.simulate_mouse_up(center, up, modifiers);
+        }
+        assert!(events.borrow().is_empty(), "{selector}");
+    }
+
+    for selector in ["map-tracker-reset", "map-tracker-close"] {
+        let center = cx.debug_bounds(selector).unwrap().center();
+        cx.simulate_click(center, modifiers);
+    }
+    assert_eq!(
+        *events.borrow(),
+        [MapTrackerEvent::ResetSession, MapTrackerEvent::Close]
+    );
+}

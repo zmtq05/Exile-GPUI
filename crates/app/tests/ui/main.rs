@@ -9,6 +9,7 @@ mod icon_cell;
 mod icons;
 mod item_menu;
 mod map_info;
+mod map_tracker;
 mod notices;
 mod search_menu;
 mod settings_window;

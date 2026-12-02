@@ -120,6 +120,7 @@ pub fn anonymize_range(
             }
             LogEvent::AreaGenerated { .. } => output.push_str(line),
             LogEvent::AreaEntered { .. } => continue,
+            LogEvent::PlayerDeath => continue,
         }
         output.push('\n');
     }
