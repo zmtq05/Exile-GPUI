@@ -1,17 +1,32 @@
-use std::sync::{
-    Arc, Mutex,
-    atomic::{AtomicBool, Ordering},
-    mpsc,
+use std::{
+    collections::BTreeMap,
+    path::Path,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
+    time::Duration,
 };
-use std::time::Duration;
 
-use exile_app::omni::PasteState;
+use exile_app::omni::{Fallback, MenuEffect, MenuState, PasteState, TemplateCache};
 use exile_app::paste::{
     PasteBackend, PasteOutcome, PasteRequest, PasteSelection, PasteWorker, SetTextError,
     WheelSession,
 };
-use exile_app::session::{NoticeLevel, UiNotice};
-use exile_core::search_strings::{Entry, EntryBody, NumberRange};
+use exile_app::{
+    session::{NoticeLevel, Session, UiNotice},
+    slots::SlotBank,
+};
+use exile_core::{
+    datapack::DataPack,
+    game::Game,
+    guide::{guide_files_in, read_guide_files},
+    input::{ActionPhase, OmniProfile},
+    log::LogEvent,
+    search_strings::{Entry, EntryBody, NumberRange, SearchStrings},
+    settings::Settings,
+};
 use exile_platform::clipboard::{ClipboardError, Restore};
 use exile_platform::send::{ChatRun, SendRun, Step, chat_steps, copy_steps, paste_steps};
 
@@ -36,6 +51,7 @@ const GAME: u32 = 4242;
 struct Fake {
     calls: Arc<Mutex<Vec<Call>>>,
     modifiers: bool,
+    modifiers_blocked: Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>,
     save_error: Option<ClipboardError>,
     set_error: Option<&'static str>,
     post_publish_error: bool,
@@ -48,6 +64,7 @@ struct Fake {
     sequence: u32,
     clipboard: Arc<Mutex<Option<&'static str>>>,
     copied: Option<&'static str>,
+    copy_sends: bool,
     private_copy: bool,
     read_error: bool,
     replace_after_read: bool,
@@ -68,6 +85,7 @@ impl Fake {
         Self {
             calls: Arc::default(),
             modifiers: true,
+            modifiers_blocked: None,
             save_error: None,
             set_error: None,
             send_run: SendRun::Done,
@@ -80,6 +98,7 @@ impl Fake {
             sequence: 5,
             clipboard: Arc::new(Mutex::new(Some("previous"))),
             copied: Some("item"),
+            copy_sends: true,
             private_copy: false,
             read_error: false,
             replace_after_read: false,
@@ -104,6 +123,10 @@ impl PasteBackend for Fake {
     type Saved = Option<&'static str>;
     fn wait_modifiers_released(&mut self, ms: u32) -> bool {
         self.record(Call::Wait(ms));
+        if let Some((entered, release)) = self.modifiers_blocked.take() {
+            entered.send(()).unwrap();
+            release.recv_timeout(Duration::from_secs(10)).unwrap();
+        }
         self.modifiers
     }
     fn save_with_sequence(&mut self) -> Result<(Self::Saved, u32), ClipboardError> {
@@ -212,7 +235,10 @@ impl PasteBackend for Fake {
     }
 
     fn send_copy(&mut self, steps: &[Step], cancel: &AtomicBool, pid: u32, seq: u32) -> bool {
-        if self.sequence != seq {
+        if !self.copy_sends || self.sequence != seq {
+            return false;
+        }
+        if cancel.load(Ordering::SeqCst) {
             return false;
         }
         self.record(Call::Copy(steps.to_vec(), pid));
@@ -451,7 +477,7 @@ fn blocked_chat_notices_and_restoration_follow_progress() {
             )
         };
         match run {
-            ChatRun::Untouched => assert_eq!(
+            ChatRun::Untouched | ChatRun::Sent => assert_eq!(
                 receive(&rx),
                 PasteOutcome::InputBlocked {
                     id: None,
@@ -465,16 +491,6 @@ fn blocked_chat_notices_and_restoration_follow_progress() {
                     elevation: Some(elevation()),
                 }
             ),
-            ChatRun::Sent => {
-                worker.submit(request(1, "search"));
-                assert_eq!(
-                    receive(&rx),
-                    PasteOutcome::Done {
-                        id: 1,
-                        restored: true
-                    }
-                );
-            }
         }
         worker.stop();
         assert!(rx.try_recv().is_err(), "{run:?}");
@@ -650,7 +666,7 @@ fn cancelled_copy_releases_worker_within_cleanup_budget() {
     worker.copy(1, 3_600_000);
     assert_eq!(
         rx.recv_blocking().unwrap(),
-        PasteOutcome::Copied { id: 1, text: None }
+        PasteOutcome::CopyCancelled { id: 1 }
     );
     let waited: u32 = calls
         .lock()
@@ -671,7 +687,7 @@ fn cancelled_copy_restores_if_the_copy_key_was_sent() {
     let clipboard = fake.clipboard.clone();
     let (worker, rx) = start(fake);
     worker.copy(1, 100);
-    assert_eq!(receive(&rx), PasteOutcome::Copied { id: 1, text: None });
+    assert_eq!(receive(&rx), PasteOutcome::CopyCancelled { id: 1 });
     assert_eq!(*clipboard.lock().unwrap(), Some("previous"));
 }
 
@@ -723,12 +739,69 @@ fn copy_does_not_send_when_saved_clipboard_was_replaced() {
     let clipboard = fake.clipboard.clone();
     let (worker, rx) = start(fake);
     worker.copy(1, 100);
-    assert_eq!(receive(&rx), PasteOutcome::Copied { id: 1, text: None });
+    assert_eq!(receive(&rx), PasteOutcome::CopyCancelled { id: 1 });
     assert_eq!(*clipboard.lock().unwrap(), Some("new user copy"));
     assert!(!calls.lock().unwrap().iter().any(|call| matches!(
         call,
         Call::Copy(..) | Call::ReadPublic | Call::RestoreSequence(..)
     )));
+}
+
+#[test]
+fn unsuccessful_copy_never_becomes_a_long_omni_purchase() {
+    for (save_error, replace_after_save, copy_sends) in [
+        (Some(ClipboardError::Open), false, true),
+        (None, true, true),
+        (None, false, false),
+        (None, false, true),
+    ] {
+        let mut fake = Fake::new();
+        fake.save_error = save_error;
+        fake.replace_after_save = replace_after_save;
+        fake.copy_sends = copy_sends;
+        fake.copied = None;
+        let calls = fake.calls.clone();
+        let (worker, rx) = start(fake);
+        let mut menu = MenuState::new(Game::Poe1);
+        let search = SearchStrings { lists: Vec::new() };
+        let templates = TemplateCache::default();
+        let id = menu.begin_omni(1, OmniProfile::ShortLong, 100, Fallback::Search, None);
+        menu.prepare_detection(Err("no capture".into()), &search, &templates);
+        assert!(menu.omni_hold(1, ActionPhase::Long, 400, 200));
+        worker.copy(id, 100);
+        let outcome = receive(&rx);
+        let expected = match save_error {
+            Some(error) => PasteOutcome::CopyFailed {
+                id,
+                error: error.to_string(),
+            },
+            None if replace_after_save || !copy_sends => PasteOutcome::CopyCancelled { id },
+            None => PasteOutcome::Copied { id, text: None },
+        };
+        assert_eq!(outcome, expected);
+        assert!(menu.omni_copy_outcome(outcome, 1));
+        let effect = menu.omni_effect(
+            1,
+            |_| unreachable!(),
+            &search,
+            || unreachable!(),
+            &templates,
+        );
+        let sent = save_error.is_none() && !replace_after_save && copy_sends;
+        assert_eq!(matches!(effect, MenuEffect::Purchase), sent);
+        if !sent {
+            assert!(matches!(effect, MenuEffect::None));
+        }
+        assert_eq!(
+            calls
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|call| matches!(call, Call::Copy(..))),
+            sent
+        );
+        assert!(!menu.omni_copy(id, 1, None));
+    }
 }
 
 #[test]
@@ -777,7 +850,7 @@ fn game_not_foreground_sends_nothing() {
     let calls = fake.calls.clone();
     let (worker, rx) = start(fake);
     worker.copy(1, 100);
-    assert_eq!(receive(&rx), PasteOutcome::Copied { id: 1, text: None });
+    assert_eq!(receive(&rx), PasteOutcome::CopyCancelled { id: 1 });
     assert_eq!(
         *calls.lock().unwrap(),
         [Call::Wait(500), Call::Save, Call::Foreground(GAME)]
@@ -923,6 +996,57 @@ fn foreground_loss(return_foreground: bool) {
 #[test]
 fn foreground_loss_drops_queued_requests() {
     foreground_loss(false);
+}
+
+#[test]
+fn same_act_area_change_cancels_queued_purchase_and_purchase_waiting_for_modifiers() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
+    let pack = Arc::new(DataPack::load(&root.join("datapack-mini"), Game::Poe1).unwrap());
+    let guide = read_guide_files(&guide_files_in(&root.join("guide/valid"))).unwrap();
+    let bank = SlotBank::new(BTreeMap::new(), 1, &pack, &guide).unwrap();
+    let mut session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
+    let area_event = |id: &str| LogEvent::AreaGenerated {
+        area: id.into(),
+        level: 2,
+        seed: None,
+    };
+    session.apply_log(&area_event("1_1_2"), 0);
+    let view = session.view_generation();
+    let act = session.displayed().act;
+
+    let mut fake = Fake::new();
+    let calls = fake.calls.clone();
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    fake.modifiers_blocked = Some((entered_tx, release_rx));
+    let (worker, rx) = start(fake);
+    worker.sync_purchase_area(&session);
+    worker.submit_purchase(request(1, "old purchase"));
+    entered_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    worker.submit_purchase(request(2, "old queued purchase"));
+    worker.submit(request(3, "search"));
+
+    session.apply_log(&area_event("1_1_3"), 1);
+    assert_eq!(session.view_generation(), view);
+    assert_eq!(session.displayed().act, act);
+    worker.sync_purchase_area(&session);
+    release_tx.send(()).unwrap();
+
+    assert_eq!(receive(&rx), PasteOutcome::Cancelled { id: 1 });
+    assert_eq!(receive(&rx), PasteOutcome::Cancelled { id: 2 });
+    assert_eq!(
+        receive(&rx),
+        PasteOutcome::Done {
+            id: 3,
+            restored: true
+        }
+    );
+    assert_eq!(
+        *calls.lock().unwrap(),
+        std::iter::once(Call::Wait(500))
+            .chain(expected("search"))
+            .collect::<Vec<_>>()
+    );
 }
 #[test]
 fn foreground_return_does_not_revive_cancelled_request() {
@@ -1174,7 +1298,13 @@ fn capture_read_failure_skips_clipboard_writes_and_key_sends() {
         matches!(receive(&rx), PasteOutcome::Failed { id: 1, error } if error == ClipboardError::Read.to_string())
     );
     worker.copy(2, 100);
-    assert_eq!(receive(&rx), PasteOutcome::Copied { id: 2, text: None });
+    assert_eq!(
+        receive(&rx),
+        PasteOutcome::CopyFailed {
+            id: 2,
+            error: ClipboardError::Read.to_string()
+        }
+    );
     worker.stop();
     assert_eq!(
         *calls.lock().unwrap(),

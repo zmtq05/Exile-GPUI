@@ -871,3 +871,111 @@ fn approved_regex_ko_fixture_matches_actual_exceptions() {
     );
     assert_eq!(exported, approved);
 }
+
+#[test]
+fn quest_join_rejects_out_of_range_source_rows_and_duplicate_offers() {
+    for (step, (table, field, target, expected)) in [
+        (
+            "QuestRewards",
+            "Reward",
+            Some(("BaseItemTypes", false)),
+            "Reward에 없는 BaseItemTypes",
+        ),
+        (
+            "QuestRewards",
+            "Reward",
+            Some(("BaseItemTypes", true)),
+            "Reward에 없는 BaseItemTypes",
+        ),
+        (
+            "QuestRewards",
+            "RewardOffer",
+            Some(("QuestRewardOffers", false)),
+            "없는 QuestRewardOffers",
+        ),
+        (
+            "QuestRewards",
+            "RewardOffer",
+            Some(("QuestRewardOffers", true)),
+            "없는 QuestRewardOffers",
+        ),
+        (
+            "NPCTalk",
+            "QuestRewardOffersKey",
+            Some(("QuestRewardOffers", false)),
+            "없는 QuestRewardOffers",
+        ),
+        (
+            "NPCTalk",
+            "QuestRewardOffersKey",
+            Some(("QuestRewardOffers", true)),
+            "없는 QuestRewardOffers",
+        ),
+        ("QuestRewardOffers", "Id", None, "중복 Id"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let raw = scratch(&format!("quest-source-row-{step}"));
+        copy_dir(&fixture(), &raw);
+        let en = raw.join("tables/English");
+        let out = raw.join("output");
+        let value = match target {
+            Some((target, largest)) => {
+                let rows: Vec<Value> = read(en.join(format!("{target}.json")));
+                json!(if largest { usize::MAX } else { rows.len() })
+            }
+            None => {
+                let rows: Vec<Value> = read(en.join(format!("{table}.json")));
+                rows[1][field].clone()
+            }
+        };
+        let locales: &[&str] = match target {
+            Some((_, false)) => &["English"],
+            Some((_, true)) => &["Korean"],
+            None => &["English", "Korean"],
+        };
+        for locale in locales {
+            let file = raw.join(format!("tables/{locale}/{table}.json"));
+            let mut rows: Vec<Value> = read(file.clone());
+            rows[0][field] = value.clone();
+            fs::write(file, serde_json::to_vec(&rows).unwrap()).unwrap();
+        }
+        let error = tables::run(&raw, &cfg(), &Exceptions::default(), &out)
+            .expect_err(&format!("step={step}: corrupt input must fail"));
+        let message = format!("{error:#}");
+        assert!(
+            message.contains(table) && message.contains(expected),
+            "step={step}: {message}"
+        );
+        assert!(!out.join("game/quest_rewards.json").exists(), "step={step}");
+    }
+}
+
+#[test]
+fn valid_non_gem_reward_remains_filtered() {
+    let raw = scratch("valid-non-gem-reward");
+    copy_dir(&fixture(), &raw);
+    let en = raw.join("tables/English");
+    let gems: Vec<Value> = read(en.join("SkillGems.json"));
+    let bases: Vec<Value> = read(en.join("BaseItemTypes.json"));
+    let non_gem = (0..bases.len())
+        .find(|&row| gems.iter().all(|gem| gem["BaseItemTypesKey"] != json!(row)))
+        .unwrap();
+    let baseline = raw.join("baseline");
+    tables::run(&raw, &cfg(), &Exceptions::default(), &baseline).unwrap();
+    for locale in ["English", "Korean"] {
+        let file = raw.join(format!("tables/{locale}/QuestRewards.json"));
+        let mut rows: Vec<Value> = read(file.clone());
+        rows.push(
+            json!({"_index": rows.len(), "Reward": non_gem, "RewardOffer": 0, "Characters": []}),
+        );
+        fs::write(file, serde_json::to_vec(&rows).unwrap()).unwrap();
+    }
+    let changed = raw.join("changed");
+    tables::run(&raw, &cfg(), &Exceptions::default(), &changed).unwrap();
+    assert_eq!(
+        fs::read(baseline.join("game/quest_rewards.json")).unwrap(),
+        fs::read(changed.join("game/quest_rewards.json")).unwrap()
+    );
+}

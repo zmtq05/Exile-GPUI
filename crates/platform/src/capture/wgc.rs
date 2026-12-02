@@ -100,6 +100,16 @@ fn update_cached_frame<T>(
     Ok(cached.as_ref())
 }
 
+fn validate_cached_client_size(
+    initial: (u32, u32),
+    current: (u32, u32),
+) -> Result<(), CaptureError> {
+    if initial != current {
+        return Err(CaptureError::OutOfClient);
+    }
+    Ok(())
+}
+
 struct Frame(Direct3D11CaptureFrame);
 impl Drop for Frame {
     fn drop(&mut self) {
@@ -293,7 +303,7 @@ impl WgcCapturer {
 
     fn capture_region(&mut self, hwnd: Hwnd, region: PhysicalRect) -> Result<Image, CaptureError> {
         initialize()?;
-        client_size(hwnd, region)?;
+        let initial_client_size = client_size(hwnd, region)?;
         if let Some(image) = empty_image(region) {
             return Ok(image);
         }
@@ -306,7 +316,7 @@ impl WgcCapturer {
         }
         let session = self.session.as_mut().unwrap();
         let deadline = Instant::now() + Duration::from_millis(100);
-        loop {
+        let reused_cache = loop {
             let frames = std::iter::from_fn(|| session.try_next_frame().transpose());
             let frame = select_capture_frame(frames, || {
                 loop {
@@ -369,14 +379,17 @@ impl WgcCapturer {
                         self.context
                             .CopyResource(session.previous.as_ref().unwrap(), &texture);
                     }
-                    break;
+                    break false;
                 }
             }
             if Instant::now() >= deadline {
                 update_cached_frame(&mut session.previous, CacheUpdate::Timeout)?;
-                break;
+                break true;
             }
             std::thread::sleep(Duration::from_millis(1));
+        };
+        if reused_cache {
+            validate_cached_client_size(initial_client_size, client_size(hwnd, region)?)?;
         }
         self.read_region(hwnd, region)
     }
@@ -483,7 +496,7 @@ impl WgcCapturer {
 mod tests {
     use super::{
         CacheUpdate, CaptureError, D3D11_MAPPED_SUBRESOURCE, Image, mapped_row_bytes,
-        select_capture_frame, update_cached_frame,
+        select_capture_frame, update_cached_frame, validate_cached_client_size,
     };
     use std::cell::RefCell;
 
@@ -611,6 +624,18 @@ mod tests {
             update_cached_frame(&mut cached, CacheUpdate::Timeout),
             Err(CaptureError::Timeout)
         ));
+    }
+
+    #[test]
+    fn timeout_reuses_cache_only_at_the_original_client_size() {
+        let initial = (64, 64);
+        assert!(validate_cached_client_size(initial, initial).is_ok());
+        for current in [(63, 64), (64, 63), (65, 64)] {
+            assert!(matches!(
+                validate_cached_client_size(initial, current),
+                Err(CaptureError::OutOfClient)
+            ));
+        }
     }
 
     #[test]

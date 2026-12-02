@@ -380,6 +380,7 @@ fn same_public_text_does_not_authorize_restore() {
 fn external_private_text_is_not_read() {
     for name in [
         "ExcludeClipboardContentFromMonitorProcessing",
+        "Clipboard Viewer Ignore",
         "CanIncludeInClipboardHistory",
         "CanUploadToCloudClipboard",
     ] {
@@ -389,9 +390,11 @@ fn external_private_text_is_not_read() {
         write_public("우리 내용");
         {
             let _open = Clipboard::open();
-            put(format(name), &0u32.to_ne_bytes());
+            let mark = u32::from(name == "Clipboard Viewer Ignore");
+            put(format(name), &mark.to_ne_bytes());
         }
         let before = sequence();
+        assert!(Saved::capture().unwrap().is_private());
         assert!(read_text().is_none(), "외부 개인정보를 읽으면 안 됩니다");
         assert_eq!(
             restore_if_unchanged(&saved, "우리 내용", seq).unwrap(),
@@ -449,6 +452,7 @@ fn unsupported_start_is_rejected_without_changes() {
 fn private_clipboard_not_saved() {
     for (name, mark) in [
         ("ExcludeClipboardContentFromMonitorProcessing", vec![1]),
+        ("Clipboard Viewer Ignore", vec![1]),
         ("CanIncludeInClipboardHistory", vec![0, 0, 0, 0]),
         ("CanUploadToCloudClipboard", vec![0, 0, 0, 0]),
         ("CanIncludeInClipboardHistory", vec![1]),

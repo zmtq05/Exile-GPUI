@@ -52,6 +52,7 @@ impl Coordinator {
                     || self.overlays.gem_cut.is_some()
                     || self.overlays.item_menu.is_some()
                     || self.overlays.menu_widget.is_some()
+                    || self.overlays.guide_hint.holds_guide(self.shown.guide)
                     || (placement.is_none() && !foreground);
                 let (visible, next) = self.app_state.guide_fade.update(
                     Instant::now(),

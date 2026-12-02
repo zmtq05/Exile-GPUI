@@ -45,7 +45,7 @@ fn returns_enabled_groups_containing_gem_in_document_order() {
     assert_eq!(
         links
             .iter()
-            .map(|group| (group.set_title.as_str(), group.label.as_str()))
+            .map(|group| (group.set_title.as_ref(), group.label.as_str()))
             .collect::<Vec<_>>(),
         [
             ("Level 1-12", "Get added damage when avaible"),
@@ -60,7 +60,10 @@ fn returns_enabled_groups_containing_gem_in_document_order() {
 fn only_selected_sets_are_searched() {
     let links = links_for(&fixed_build(), &selected(3), &cut(ADDED_LIGHTNING), &PACK).unwrap();
     assert_eq!(links.len(), 1);
-    assert_eq!(links[0].set_title, "Before Swap Level 55 (second lab)");
+    assert_eq!(
+        links[0].set_title.as_ref(),
+        "Before Swap Level 55 (second lab)"
+    );
     assert_eq!(
         links[0]
             .gems
@@ -100,14 +103,16 @@ fn disabled_groups_and_disabled_gems_are_skipped() {
 fn identical_groups_across_sets_are_listed_once() {
     let mut pob = fixed_build();
     assert_eq!(
-        links_for(&pob, &selected(1), &cut(FLAME_WALL), &PACK).unwrap()[0].set_title,
+        links_for(&pob, &selected(1), &cut(FLAME_WALL), &PACK).unwrap()[0]
+            .set_title
+            .as_ref(),
         "Level 12-34 (first lab)"
     );
     let links = links_for(&pob, &[true; 9], &cut(FLAME_WALL), &PACK).unwrap();
     assert_eq!(
         links
             .iter()
-            .map(|group| (group.set_title.as_str(), group.gems.len()))
+            .map(|group| (group.set_title.as_ref(), group.gems.len()))
             .collect::<Vec<_>>(),
         [("Level 1-12", 1), ("Before Swap Level 55 (second lab)", 2)],
     );
@@ -304,4 +309,67 @@ fn poe2_uncut_gem_filters_groups_and_highlights_every_active_gem_of_its_kind() {
         );
     }
     assert!(links(GemKind::Support, &[false, true]).is_empty());
+}
+
+#[test]
+fn seeded_groups_keep_first_occurrence_enabled_gems_and_shared_titles() {
+    let mut pob = fixed_build();
+    pob.skill_sets.truncate(2);
+    let template = pob.skill_sets[0].groups[0].clone();
+    let gem = |id: &str, enabled| PobGem {
+        name_spec: id.into(),
+        enabled,
+        gem: Some(id.into()),
+        xml_gem_id: None,
+    };
+    for seed in [0x5EED_2026, 0xC0DE_0001] {
+        let mut rng = seed;
+        let mut expected = Vec::new();
+        let mut seen = [false; 9];
+        for (set_index, set) in pob.skill_sets.iter_mut().enumerate() {
+            set.title = format!("세트 {set_index} {}", "제목".repeat(256));
+            set.groups.clear();
+            for step in 0..64 {
+                let random = super::xorshift64(&mut rng);
+                let key = (random % 6) as usize + set_index * 3;
+                let enabled = step < 3 || random & 0x100 != 0;
+                let target_enabled = step < 3 || random & 0x200 != 0;
+                let key = if step < 3 { set_index * 6 + step } else { key };
+                let mut group = template.clone();
+                group.label = format!("group-{key}");
+                group.enabled = enabled;
+                group.gems = vec![
+                    gem(KINETIC_BOLT, true),
+                    gem(ADDED_COLD, false),
+                    gem(ADDED_LIGHTNING, target_enabled),
+                ];
+                if enabled && target_enabled && !std::mem::replace(&mut seen[key], true) {
+                    expected.push((set_index, group.label.clone()));
+                }
+                set.groups.push(group);
+            }
+        }
+        let links = links_for(&pob, &[true, true], &cut(ADDED_LIGHTNING), &PACK)
+            .unwrap_or_else(|error| panic!("seed={seed:#x} step=64: {error:?}"));
+        assert_eq!(links.len(), expected.len(), "seed={seed:#x} step=64");
+        let mut titles = [None, None];
+        for (step, (link, (set_index, label))) in links.iter().zip(expected).enumerate() {
+            let context = format!("seed={seed:#x} step={step}");
+            assert_eq!(link.label, label, "{context}");
+            assert_eq!(
+                &*link.set_title, pob.skill_sets[set_index].title,
+                "{context}"
+            );
+            assert_eq!(
+                link.gems
+                    .iter()
+                    .map(|gem| (gem.name_spec.as_str(), gem.target))
+                    .collect::<Vec<_>>(),
+                [(KINETIC_BOLT, false), (ADDED_LIGHTNING, true)],
+                "{context}"
+            );
+            let first = titles[set_index].get_or_insert(&link.set_title);
+            assert!(std::sync::Arc::ptr_eq(first, &link.set_title), "{context}");
+        }
+    }
 }

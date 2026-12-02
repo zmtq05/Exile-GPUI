@@ -36,3 +36,10 @@ mod tree_layout;
 mod tree_sets;
 mod tree_stage;
 mod tree_version;
+
+fn xorshift64(state: &mut u64) -> u64 {
+    *state ^= *state << 13;
+    *state ^= *state >> 7;
+    *state ^= *state << 17;
+    *state
+}

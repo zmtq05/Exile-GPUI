@@ -393,3 +393,30 @@ fn window_toggle_conflicts_report_both_settings() {
         );
     }
 }
+
+#[test]
+fn exact_modifier_masks_preserve_guide_machine_kinds() {
+    for mask in 0..16 {
+        let mut settings = Settings::default();
+        settings.hotkeys.guide_next.modifiers.0 = mask;
+        settings.hotkeys.guide_hint.as_mut().unwrap().modifiers.0 = mask ^ 15;
+        let tables = build_tables(&settings, fake).unwrap();
+        let table = &tables[Mode::Default as usize];
+        for (scan, expected, action, kind) in [
+            (0x3e, mask, ActionKey::GuideNext, BindingKind::ShortLong),
+            (0x0f, mask ^ 15, ActionKey::GuideHint, BindingKind::HoldTap),
+        ] {
+            for observed in 0..16 {
+                assert_eq!(
+                    table.get(scan, observed),
+                    (observed == expected).then_some(Binding {
+                        action,
+                        kind,
+                        consume: true
+                    }),
+                    "step={mask} scan={scan:#x} modifiers={observed:#x}"
+                );
+            }
+        }
+    }
+}

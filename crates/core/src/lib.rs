@@ -74,13 +74,28 @@ pub struct Diagnostic {
 /// 1부터 세는 (줄, 열). 열은 그 줄 시작부터의 `char` 수 + 1.
 /// 문자 경계가 아니거나 길이를 넘는 `byte_offset`은 가장 가까운 앞 경계로 내린다.
 pub fn line_col(text: &str, byte_offset: usize) -> (u32, u32) {
-    let mut end = byte_offset.min(text.len());
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    let before = &text[..end];
+    let before = &text[..text.floor_char_boundary(byte_offset)];
     let line = before.bytes().filter(|&b| b == b'\n').count() as u32 + 1;
     let line_start = before.rfind('\n').map_or(0, |i| i + 1);
     let column = before[line_start..].chars().count() as u32 + 1;
     (line, column)
+}
+
+pub(crate) struct LineStarts(Vec<usize>);
+
+impl LineStarts {
+    pub(crate) fn new(text: &str) -> Self {
+        Self(
+            std::iter::once(0)
+                .chain(text.match_indices('\n').map(|(offset, _)| offset + 1))
+                .collect(),
+        )
+    }
+
+    pub(crate) fn line_col(&self, text: &str, byte_offset: usize) -> (u32, u32) {
+        let end = text.floor_char_boundary(byte_offset);
+        let line = self.0.partition_point(|&start| start <= end);
+        let column = text[self.0[line - 1]..end].chars().count();
+        (line as u32, column as u32 + 1)
+    }
 }

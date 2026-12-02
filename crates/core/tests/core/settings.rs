@@ -1113,3 +1113,91 @@ fn appending_without_trailing_comma_preserves_closing_line_and_inline_comment() 
         "[paths]\ngame_exe_names = [\n\t'first.exe', # first\n\t\"second.exe\"\n]\n"
     );
 }
+
+#[test]
+fn editing_array_round_trips_across_table_forms_and_line_endings() {
+    for seed in [0x5EED_2026, 0xC0DE_0001] {
+        let mut rng = seed;
+        for (form, (prefix, suffix)) in [
+            ("[chat_macros]\ncustom = ", "\nfast_travel = ['guild']"),
+            ("chat_macros = { fast_travel = ['guild'], custom = ", " }"),
+            (
+                "chat_macros.custom = ",
+                "\nchat_macros.fast_travel = ['guild']",
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            for line_endings in 0..3 {
+                for commented in [false, true] {
+                    let case = (form * 3 + line_endings) * 2 + usize::from(commented);
+                    let dir = TestDir::new();
+                    let file = dir.file();
+                    let comments = if commented {
+                        " # 합성 주석 😀"
+                    } else {
+                        ""
+                    };
+                    let source = format!(
+                        "debug.panel = true{comments}\n{prefix}['/dnd']{suffix}{comments}\n"
+                    );
+                    let mut before = String::new();
+                    for (line, text) in source.lines().enumerate() {
+                        before.push_str(text);
+                        before.push_str(
+                            if line_endings == 1 || line_endings == 2 && line % 2 == 0 {
+                                "\r\n"
+                            } else {
+                                "\n"
+                            },
+                        );
+                    }
+                    fs::write(&file, &before).unwrap();
+                    let original = Settings::parse(&file, &before).unwrap();
+                    let mut next = original.clone();
+                    let count = 1 + super::xorshift64(&mut rng) % 5;
+                    next.chat_macros
+                        .custom
+                        .extend((0..count).map(|index| format!("/afk 합성{index}")));
+                    let mut current = original.clone();
+                    for (step, (pending, len)) in
+                        [(&next, count + 1), (&original, 1)].into_iter().enumerate()
+                    {
+                        let context = format!("seed={seed:#x} case={case} step={step}");
+                        assert_eq!(
+                            save_settings(&file, &current, pending, resolve).expect(&context),
+                            *pending,
+                            "{context}"
+                        );
+                        let saved = fs::read_to_string(&file).unwrap();
+                        assert_eq!(
+                            Settings::parse(&file, &saved).expect(&context),
+                            *pending,
+                            "{context}"
+                        );
+                        let start = before.find("['/dnd']").unwrap();
+                        let end = saved[start..].find(']').unwrap() + start + 1;
+                        assert_eq!(&saved[..start], &before[..start], "{context}");
+                        assert_eq!(
+                            &saved[end..],
+                            &before[start + "['/dnd']".len()..],
+                            "{context}"
+                        );
+                        assert_eq!(pending.chat_macros.custom.len() as u64, len, "{context}");
+                        save_settings(&file, pending, pending, resolve).expect(&context);
+                        assert_eq!(fs::read(&file).unwrap(), saved.as_bytes(), "{context}");
+                        let mut invalid = pending.clone();
+                        invalid.chat_macros.custom.push("/dnd\0합성".into());
+                        assert!(
+                            save_settings(&file, pending, &invalid, resolve).is_err(),
+                            "{context}"
+                        );
+                        assert_eq!(fs::read(&file).unwrap(), saved.as_bytes(), "{context}");
+                        current = pending.clone();
+                    }
+                }
+            }
+        }
+    }
+}

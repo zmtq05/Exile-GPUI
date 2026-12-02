@@ -760,3 +760,85 @@ fn act_three_waypoint_shares_exit_page_only_without_league_start() {
         );
     }
 }
+
+#[test]
+fn display_ranges_partition_visible_steps_for_each_condition_combination() {
+    use exile_core::guide::{When, all_combinations, page};
+
+    let mut file = act(1);
+    let template = file.sections[0].pages[0].steps[0].clone();
+    let step = |id: String, when| {
+        let mut step = template.clone();
+        step.id = exile_core::ids::StepId(id);
+        step.when = when;
+        step
+    };
+    let combinations = all_combinations();
+    let gated = combinations
+        .iter()
+        .enumerate()
+        .map(|(index, c)| {
+            step(
+                format!("match-{index}"),
+                When {
+                    bandit: Some(vec![c.bandit]),
+                    league_start: Some(c.league_start),
+                    library: Some(c.library),
+                    optionals: Some(c.optionals),
+                },
+            )
+        })
+        .collect();
+    file.sections.truncate(1);
+    file.sections[0].pages = vec![
+        Page {
+            area: "synthetic-a".into(),
+            steps: vec![step("first".into(), When::default())],
+        },
+        Page {
+            area: "synthetic-b".into(),
+            steps: vec![step(
+                "optional".into(),
+                When {
+                    optionals: Some(true),
+                    ..When::default()
+                },
+            )],
+        },
+        Page {
+            area: "synthetic-a".into(),
+            steps: gated,
+        },
+        Page {
+            area: "synthetic-c".into(),
+            steps: vec![step("last".into(), When::default())],
+        },
+    ];
+    let guide = Guide::new(vec![file]);
+    for (step, c) in combinations.iter().enumerate() {
+        let view = visible_steps(&guide, c, None);
+        let matched = format!("match-{step}");
+        let (expected_ids, ranges) = if c.optionals {
+            (
+                vec!["first", "optional", matched.as_str(), "last"],
+                vec![0..1, 1..2, 2..3, 3..4],
+            )
+        } else {
+            (vec!["first", matched.as_str(), "last"], vec![0..2, 2..3])
+        };
+        assert_eq!(
+            view.iter().map(|v| v.step.id.as_str()).collect::<Vec<_>>(),
+            expected_ids,
+            "step={step} {c:?}"
+        );
+        let mut cursor = 0;
+        for range in ranges {
+            assert_eq!(range.start, cursor, "step={step}");
+            for index in range.clone() {
+                assert_eq!(page(&view, index), range, "step={step} index={index}");
+            }
+            cursor = range.end;
+        }
+        assert_eq!(cursor, view.len(), "step={step}");
+    }
+}

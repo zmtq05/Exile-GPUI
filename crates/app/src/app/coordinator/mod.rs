@@ -261,9 +261,19 @@ pub(super) fn start(
     let observer_campaign_file = campaign_runs_file.clone();
     let observer_worker = Rc::downgrade(&worker);
     let observer_epoch = foreground_epoch.clone();
-    let mut observed_view = model.read(cx).session.view_generation();
+    let session = &model.read(cx).session;
+    let mut observed_view = session.view_generation();
+    let mut observed_area = session.area_generation();
+    worker.sync_purchase_area(session);
     let observer = cx.observe(&model, move |model, cx| {
         model.update(cx, |model, _| {
+            let area = model.session.area_generation();
+            if observed_area != area {
+                observed_area = area;
+                if let Some(worker) = observer_worker.upgrade() {
+                    worker.sync_purchase_area(&model.session);
+                }
+            }
             let generation = model.session.view_generation();
             if observed_view != generation {
                 observed_view = generation;

@@ -195,15 +195,6 @@ pub(super) fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut
                 .dispatcher
                 .on_key(event, state.game_foreground, mode, profile, accepts_input)
         };
-        if alt && gem_cut_id != 0 && state.game_foreground {
-            let held = state.dispatcher.modifier_bits() & Modifiers::ALT != 0;
-            if held != was_alt_held {
-                state.emit(HookEvent::GemCutAlt {
-                    id: gem_cut_id,
-                    held,
-                });
-            }
-        }
         let Some(verdict) = verdict else {
             return false;
         };
@@ -254,6 +245,15 @@ pub(super) fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut
         {
             state.emit_action(action, event.time);
         }
+        if alt && gem_cut_id != 0 && state.game_foreground {
+            let held = state.dispatcher.modifier_bits() & Modifiers::ALT != 0;
+            if held != was_alt_held {
+                state.emit(HookEvent::GemCutAlt {
+                    id: gem_cut_id,
+                    held,
+                });
+            }
+        }
         if state.debug && state.game_foreground {
             let _ = state.records.try_send(verdict.record);
         }
@@ -263,9 +263,11 @@ pub(super) fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut
 }
 
 pub(super) fn emit_deadlines(state: &mut State, now: u32) {
+    if !refresh_foreground(state) || !state.game_foreground {
+        return;
+    }
     let token = state.observe_mode();
-    if !state.game_foreground
-        || mode_from_token(token) != Mode::Default
+    if mode_from_token(token) != Mode::Default
         || state.controls.item_menu.id() != 0
         || state.controls.escape_menu.id() != 0
         || state.controls.gem_cut.load(Ordering::Acquire) != 0

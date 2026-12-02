@@ -1,6 +1,9 @@
 use std::{
     path::Path,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -29,6 +32,7 @@ pub(super) struct LabState {
     loaded: bool,
     loading: Option<(u64, Task<()>)>,
     import: Option<(u64, Task<()>)>,
+    latest_import_token: Arc<AtomicU64>,
     token: u64,
     revision: u64,
     tracker: Option<Tracker>,
@@ -52,6 +56,7 @@ impl LabState {
             loaded: false,
             loading: None,
             import: None,
+            latest_import_token: Arc::default(),
             token: 0,
             revision: 0,
             tracker: None,
@@ -95,9 +100,14 @@ impl LabState {
         }
         self.enabled = enabled;
         if !enabled {
-            self.import = None;
+            self.cancel_import();
             self.reset_assets();
         }
+    }
+
+    fn cancel_import(&mut self) {
+        self.latest_import_token.store(0, Ordering::Release);
+        self.import = None;
     }
 
     fn reset_assets(&mut self) {
@@ -109,7 +119,7 @@ impl LabState {
     }
 
     pub(super) fn disconnect(&mut self) {
-        self.import = None;
+        self.cancel_import();
         self.area_name = None;
         self.tracker = None;
         self.revision += 1;
@@ -127,6 +137,12 @@ impl LabState {
             self.area_name.as_deref(),
             utc_day(),
         )
+    }
+}
+
+impl Drop for LabState {
+    fn drop(&mut self) {
+        self.cancel_import();
     }
 }
 
@@ -194,8 +210,10 @@ impl Coordinator {
             return;
         };
         let token = self.lab.next_token();
+        self.lab.latest_import_token.store(token, Ordering::Release);
         let job = ImportJob {
             token,
+            latest_token: Arc::clone(&self.lab.latest_import_token),
             pid,
             files: Arc::clone(&self.lab.files),
             client: cx.update(|cx| cx.http_client()),
@@ -206,80 +224,9 @@ impl Coordinator {
     }
 
     pub(super) fn lab_import_update(&mut self, token: u64, update: ImportUpdate) {
-        let current = self
-            .lab
-            .import
-            .as_ref()
-            .is_some_and(|(active, _)| *active == token);
-        let (key, text, level) = match update {
-            ImportUpdate::Finished => {
-                if current {
-                    self.lab.import = None;
-                }
-                return;
-            }
-            ImportUpdate::Image(image) => {
-                self.lab.loading = None;
-                self.lab.loaded = true;
-                self.lab.assets = LabAssets {
-                    image: Some(image),
-                    compass: None,
-                };
-                self.lab.tracker = None;
-                self.lab.revision += 1;
-                (
-                    "lab-image",
-                    "미궁 배치 그림을 가져왔습니다",
-                    NoticeLevel::Info,
-                )
-            }
-            ImportUpdate::Compass(compass) => {
-                if self.lab.assets.image.is_none() {
-                    return;
-                }
-                self.lab.assets.compass = Some(compass);
-                self.lab.tracker = None;
-                self.lab.revision += 1;
-                (
-                    "lab-compass",
-                    "미궁 추적 자료를 가져왔습니다",
-                    NoticeLevel::Info,
-                )
-            }
-            ImportUpdate::OpenBrowser(url) if current => {
-                if open_url(&url).is_err() {
-                    (
-                        "lab-import",
-                        "추적 자료 주소를 열지 못했습니다",
-                        NoticeLevel::Error,
-                    )
-                } else {
-                    (
-                        "lab-import",
-                        "추적 자료를 받지 못했습니다. 열린 탭에서 Ctrl+A, Ctrl+C로 복사하세요",
-                        NoticeLevel::Error,
-                    )
-                }
-            }
-            ImportUpdate::InvalidCompass if current => (
-                "lab-import",
-                "올바른 미궁 추적 자료가 아닙니다. 열린 탭에서 Ctrl+A, Ctrl+C로 복사하세요",
-                NoticeLevel::Error,
-            ),
-            ImportUpdate::SaveFailed => {
-                if current {
-                    self.lab.import = None;
-                }
-                self.lab.reset_assets();
-                (
-                    "lab-import",
-                    "미궁 자료를 저장하지 못했습니다",
-                    NoticeLevel::Error,
-                )
-            }
-            ImportUpdate::OpenBrowser(_) | ImportUpdate::InvalidCompass => return,
-        };
-        self.windows.notices.push(UiNotice::new(key, text, level));
+        if let Some(notice) = self.lab.import_update(token, update) {
+            self.windows.notices.push(notice);
+        }
     }
 
     pub(super) fn handle_lab_action(
@@ -324,6 +271,134 @@ impl Coordinator {
     }
 }
 
+impl LabState {
+    fn import_update(&mut self, token: u64, update: ImportUpdate) -> Option<UiNotice> {
+        let current = self
+            .import
+            .as_ref()
+            .is_some_and(|(active, _)| *active == token);
+        if !current {
+            return None;
+        }
+        let (key, text, level) = match update {
+            ImportUpdate::Finished => {
+                self.cancel_import();
+                return None;
+            }
+            ImportUpdate::Image(image) => {
+                self.loading = None;
+                self.loaded = true;
+                self.assets = LabAssets {
+                    image: Some(image),
+                    compass: None,
+                };
+                self.tracker = None;
+                self.revision += 1;
+                (
+                    "lab-image",
+                    "미궁 배치 그림을 가져왔습니다",
+                    NoticeLevel::Info,
+                )
+            }
+            ImportUpdate::Compass(compass) => {
+                self.assets.image.as_ref()?;
+                self.assets.compass = Some(compass);
+                self.tracker = None;
+                self.revision += 1;
+                (
+                    "lab-compass",
+                    "미궁 추적 자료를 가져왔습니다",
+                    NoticeLevel::Info,
+                )
+            }
+            ImportUpdate::OpenBrowser(url) => {
+                if open_url(&url).is_err() {
+                    (
+                        "lab-import",
+                        "추적 자료 주소를 열지 못했습니다",
+                        NoticeLevel::Error,
+                    )
+                } else {
+                    (
+                        "lab-import",
+                        "추적 자료를 받지 못했습니다. 열린 탭에서 Ctrl+A, Ctrl+C로 복사하세요",
+                        NoticeLevel::Error,
+                    )
+                }
+            }
+            ImportUpdate::InvalidCompass => (
+                "lab-import",
+                "올바른 미궁 추적 자료가 아닙니다. 열린 탭에서 Ctrl+A, Ctrl+C로 복사하세요",
+                NoticeLevel::Error,
+            ),
+            ImportUpdate::SaveFailed => {
+                self.cancel_import();
+                self.reset_assets();
+                (
+                    "lab-import",
+                    "미궁 자료를 저장하지 못했습니다",
+                    NoticeLevel::Error,
+                )
+            }
+        };
+        Some(UiNotice::new(key, text, level))
+    }
+}
+
 pub(super) fn in_lab(area: Option<&str>) -> bool {
     area.is_some_and(lab::is_lab_area)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use exile_core::lab::Compass;
+    use gpui::RenderImage;
+    use image::{Frame, RgbaImage};
+
+    #[test]
+    fn stale_import_updates_leave_assets_and_the_current_job_untouched() {
+        let mut lab = LabState::new(Path::new("."));
+        lab.set_enabled(true);
+        let stale = lab.next_token();
+        let current = lab.next_token();
+        lab.latest_import_token.store(current, Ordering::Release);
+        lab.import = Some((current, Task::ready(())));
+        let image = Arc::new(RenderImage::new([Frame::new(RgbaImage::new(1, 1))]));
+        let compass = Compass {
+            date: None,
+            difficulty: "existing".into(),
+            rooms: Vec::new(),
+        };
+        let stale_image = Arc::new(RenderImage::new([Frame::new(RgbaImage::new(2, 2))]));
+        let stale_compass = Compass {
+            difficulty: "stale".into(),
+            ..compass.clone()
+        };
+
+        for active in [Some(current), None] {
+            if active.is_none() {
+                lab.set_enabled(false);
+                assert_eq!(lab.latest_import_token.load(Ordering::Acquire), 0);
+            }
+            lab.loaded = true;
+            lab.assets = LabAssets {
+                image: Some(Arc::clone(&image)),
+                compass: Some(compass.clone()),
+            };
+            let revision = lab.revision;
+            for update in [
+                ImportUpdate::Image(Arc::clone(&stale_image)),
+                ImportUpdate::Compass(stale_compass.clone()),
+                ImportUpdate::SaveFailed,
+            ] {
+                assert!(lab.import_update(stale, update).is_none());
+                assert!(lab.loaded);
+                assert!(Arc::ptr_eq(lab.assets.image.as_ref().unwrap(), &image));
+                assert_eq!(lab.assets.compass.as_ref(), Some(&compass));
+                assert_eq!(lab.revision, revision);
+                assert_eq!(lab.import.as_ref().map(|(token, _)| *token), active);
+            }
+        }
+    }
 }

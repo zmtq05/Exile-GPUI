@@ -14,7 +14,7 @@ use serde::Deserialize;
 use toml::Spanned;
 use toml::de::{DeArray, DeTable, DeValue, Deserializer};
 
-use crate::{Diagnostic, DiagnosticKind, Severity, line_col};
+use crate::{Diagnostic, DiagnosticKind, LineStarts, Severity, line_col};
 pub use check::{MAX_PAGE_GUIDE_LINES, check};
 pub use conditions::{Bandit, Conditions, When, all_combinations};
 pub use placeholder::{
@@ -117,18 +117,23 @@ fn array_of<'a, 'i>(value: &'a Spanned<DeValue<'i>>) -> Option<&'a DeArray<'i>> 
 
 struct Recorder<'a> {
     text: &'a str,
+    line_starts: LineStarts,
     map: &'a mut SourceMap,
 }
 
 impl Recorder<'_> {
     fn at(&mut self, path: String, span: &Range<usize>) {
-        let (line, column) = line_col(self.text, span.start);
+        let (line, column) = self.line_starts.line_col(self.text, span.start);
         self.map.insert(path, SourceLocation { line, column });
     }
 }
 
 fn record_root(text: &str, root: &DeTable<'_>, map: &mut SourceMap) {
-    let mut r = Recorder { text, map };
+    let mut r = Recorder {
+        text,
+        line_starts: LineStarts::new(text),
+        map,
+    };
     if let Some(meta) = root.get("meta").and_then(table_of) {
         for (key, value) in meta.iter() {
             r.at(format!("meta.{}", key.get_ref()), &value.span());

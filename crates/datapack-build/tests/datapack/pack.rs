@@ -254,6 +254,17 @@ fn pack_is_loadable_hashed_and_reproducible() {
     let mut sorted = names.clone();
     sorted.sort();
     assert_eq!(names, sorted);
+    sorted.dedup();
+    assert_eq!(names, sorted, "normalized ZIP member names must be unique");
+    let mut expected = data
+        .meta
+        .files
+        .keys()
+        .map(|path| format!("datapack/{path}"))
+        .collect::<Vec<_>>();
+    expected.push("datapack/meta.json".into());
+    expected.sort();
+    assert_eq!(names, expected);
     fs::write(folder.join("obsolete.txt"), "stale").unwrap();
     assert_eq!(repo.run().unwrap(), folder);
     assert!(!folder.join("obsolete.txt").exists());
@@ -1256,4 +1267,80 @@ fn pack_copies_cached_layouts_and_check_rejects_unreadable_ones() {
     fs::remove_file(zones.join("1_1_2 x.jpg")).unwrap();
     let error = repo.run().unwrap_err();
     assert!(format!("{error:#}").contains("불완전"), "{error:#}");
+}
+
+#[cfg(any(unix, windows))]
+fn link_directory(target: &Path, link: &Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, link).unwrap();
+
+    #[cfg(windows)]
+    {
+        if std::os::windows::fs::symlink_dir(target, link).is_ok() {
+            return;
+        }
+        let output = Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-Command",
+                "New-Item -ItemType Junction -Path $env:EXILE_TEST_LINK -Target $env:EXILE_TEST_LINK_TARGET -ErrorAction Stop | Out-Null"])
+            .env("EXILE_TEST_LINK", link)
+            .env("EXILE_TEST_LINK_TARGET", target)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+#[cfg(any(unix, windows))]
+#[test]
+fn pack_rejects_linked_walk_roots_and_intermediate_source_dirs() {
+    for (step, relative) in ["game", "game/linked", "icons", "game"]
+        .into_iter()
+        .enumerate()
+    {
+        let repo = Repo::new();
+        let staging = repo.0.join("build/pack-staging/3.29.3.4");
+        let link = staging.join(relative);
+        let target = repo.0.join("linked-source");
+        if link.exists() {
+            fs::rename(&link, &target).unwrap();
+        } else {
+            fs::create_dir(&target).unwrap();
+            fs::write(target.join("sample"), "synthetic").unwrap();
+        }
+        link_directory(&target, &link);
+        let mut cfg = repo.cfg();
+        if step == 3 {
+            cfg.game = Game::Poe2;
+            let extract = repo.0.join("build/raw/3.29.3.4/extract-meta.json");
+            let mut meta: serde_json::Value =
+                serde_json::from_slice(&fs::read(&extract).unwrap()).unwrap();
+            meta["game"] = serde_json::json!("poe2");
+            fs::write(extract, serde_json::to_vec(&meta).unwrap()).unwrap();
+        }
+        let error =
+            pack::run(&repo.0.join("build"), &repo.0, &cfg).expect_err("linked source must fail");
+        assert!(
+            format!("{error:#}").contains("심볼릭 링크 또는 재분석 지점"),
+            "step={step}: {error:#}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn pack_rejects_two_paths_that_normalize_to_one_zip_member() {
+    let repo = Repo::new();
+    let game = repo.0.join("build/pack-staging/3.29.3.4/game");
+    fs::create_dir(game.join("nested")).unwrap();
+    fs::write(game.join("nested/file.txt"), "first").unwrap();
+    fs::write(game.join(r"nested\file.txt"), "second").unwrap();
+    let error = repo.run().expect_err("duplicate ZIP member must fail");
+    assert!(
+        format!("{error:#}").contains("중복된 ZIP 멤버 경로: game/nested/file.txt"),
+        "{error:#}"
+    );
 }

@@ -43,7 +43,7 @@ use windows::Win32::System::DataExchange::{
     IsClipboardFormatAvailable, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
 };
 use windows::Win32::System::Memory::{
-    GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock,
+    GMEM_MOVEABLE, GMEM_ZEROINIT, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock,
 };
 use windows::Win32::System::Ole::{
     CF_DIB, CF_DIBV5, CF_DIF, CF_ENHMETAFILE, CF_HDROP, CF_PENDATA, CF_RIFF, CF_SYLK, CF_TIFF,
@@ -85,7 +85,7 @@ impl ClipboardError {
     }
 }
 
-static FORMATS: LazyLock<[u32; 4]> = LazyLock::new(|| {
+static FORMATS: LazyLock<[u32; 5]> = LazyLock::new(|| {
     // SAFETY: 이름은 수명이 정적인 NUL 종료 문자열이다.
     unsafe {
         [
@@ -93,6 +93,7 @@ static FORMATS: LazyLock<[u32; 4]> = LazyLock::new(|| {
             RegisterClipboardFormatW(w!("CanIncludeInClipboardHistory")),
             RegisterClipboardFormatW(w!("CanUploadToCloudClipboard")),
             RegisterClipboardFormatW(w!("ExileGpuiClipboardWriteIdentity")),
+            RegisterClipboardFormatW(w!("Clipboard Viewer Ignore")),
         ]
     }
 });
@@ -103,24 +104,44 @@ static NEXT_WRITE: AtomicU64 = AtomicU64::new(1);
 static OUR_WRITE: AtomicU64 = AtomicU64::new(0);
 static OUR_SEQUENCE: AtomicU32 = AtomicU32::new(0);
 
-fn holds_private_content() -> Result<bool, ClipboardError> {
-    if FORMATS.contains(&0) {
+#[derive(PartialEq, Eq)]
+enum Privacy {
+    Public,
+    OwnWriteOnly,
+    Excluded,
+}
+
+fn privacy(
+    formats: &[u32; 5],
+    present: impl Fn(u32) -> bool,
+    read_dword: impl Fn(u32) -> Option<u32>,
+) -> Result<Privacy, ClipboardError> {
+    if formats.contains(&0) {
         return Err(ClipboardError::Read);
     }
-    Ok(present(FORMATS[0])
-        || FORMATS[1..3]
-            .iter()
-            .any(|&format| present(format) && read_dword(format).is_none_or(|value| value == 0)))
+    let [exclude, history, cloud, _, viewer_ignore] = *formats;
+    if present(exclude) || present(viewer_ignore) {
+        return Ok(Privacy::Excluded);
+    }
+    if [history, cloud]
+        .into_iter()
+        .any(|format| present(format) && read_dword(format).is_none_or(|value| value == 0))
+    {
+        return Ok(Privacy::OwnWriteOnly);
+    }
+    Ok(Privacy::Public)
+}
+
+fn holds_private_content() -> Result<bool, ClipboardError> {
+    Ok(privacy(&FORMATS, present, read_dword)? != Privacy::Public)
 }
 
 fn may_read_current() -> Result<bool, ClipboardError> {
-    if !holds_private_content()? {
-        return Ok(true);
+    match privacy(&FORMATS, present, read_dword)? {
+        Privacy::Public => Ok(true),
+        Privacy::OwnWriteOnly => is_our_current_write(),
+        Privacy::Excluded => Ok(false),
     }
-    if present(FORMATS[0]) {
-        return Ok(false);
-    }
-    is_our_current_write()
 }
 
 fn matches_write_sequence(current: u32, ours: u32) -> bool {
@@ -413,31 +434,36 @@ pub fn read_image() -> Option<ClipboardImage> {
     let v5 = u32::from(CF_DIBV5.0);
     let format = if present(v5) { v5 } else { u32::from(CF_DIB.0) };
     let block = Block::read_present(format, MAX_PUBLIC_BYTES).ok()??;
-    decode_dib(block.bytes())
+    // SAFETY: 잠금이 유지되며 DIB 게시자는 사용되는 헤더 필드와 픽셀을 초기화해야 한다.
+    unsafe { decode_dib(block.pointer, block.size) }
 }
 
-fn decode_dib(bytes: &[u8]) -> Option<ClipboardImage> {
+/// 포인터는 size 바이트를 읽을 수 있는 할당을 가리킨다. DIB의 필드와 픽셀은 초기화되어 있어야 한다.
+unsafe fn decode_dib(pointer: *const u8, size: usize) -> Option<ClipboardImage> {
     const INFO_HEADER: usize = 40;
     const RGB: u32 = 0;
     const BITFIELDS: u32 = 3;
 
     let u16_at = |offset| {
-        Some(u16::from_le_bytes(
-            bytes.get(offset..offset + 2)?.try_into().ok()?,
-        ))
+        // SAFETY: 초기화된 DIB 헤더 필드 하나만 할당 범위 내에서 읽는다.
+        (offset + size_of::<u16>() <= size)
+            .then(|| u16::from_le(unsafe { pointer.add(offset).cast::<u16>().read_unaligned() }))
     };
     let u32_at = |offset| {
-        Some(u32::from_le_bytes(
-            bytes.get(offset..offset + 4)?.try_into().ok()?,
-        ))
+        // SAFETY: 초기화된 DIB 헤더 필드 하나만 할당 범위 내에서 읽는다.
+        (offset + size_of::<u32>() <= size)
+            .then(|| u32::from_le(unsafe { pointer.add(offset).cast::<u32>().read_unaligned() }))
     };
     let header = u32_at(0)? as usize;
+    if !(INFO_HEADER..=size).contains(&header) {
+        return None;
+    }
     let width = u32::try_from(u32_at(4)? as i32)
         .ok()
         .filter(|&width| width > 0)?;
     let height_signed = u32_at(8)? as i32;
     let height = height_signed.unsigned_abs();
-    if header < INFO_HEADER || height == 0 || u16_at(12)? != 1 {
+    if height == 0 || u16_at(12)? != 1 {
         return None;
     }
     let bits = u16_at(14)?;
@@ -483,7 +509,9 @@ fn decode_dib(bytes: &[u8]) -> Option<ClipboardImage> {
     let row_bytes = (width as usize).checked_mul(bytes_per_pixel)?;
     let stride = row_bytes.checked_add(3)? & !3;
     let data_bytes = stride.checked_mul(height as usize)?;
-    let pixels = bytes.get(offset..offset.checked_add(data_bytes)?)?;
+    if offset.checked_add(data_bytes)? > size {
+        return None;
+    }
     let rgba_bytes = (width as usize)
         .checked_mul(height as usize)?
         .checked_mul(4)?;
@@ -500,8 +528,10 @@ fn decode_dib(bytes: &[u8]) -> Option<ClipboardImage> {
         } else {
             height as usize - 1 - y
         };
-        let start = row_index * stride;
-        for pixel in pixels[start..start + row_bytes].chunks_exact(bytes_per_pixel) {
+        let start = offset + row_index * stride;
+        // SAFETY: 전체 픽셀 범위를 확인했다. 행 패딩과 할당의 남은 바이트는 읽지 않는다.
+        let row = unsafe { std::slice::from_raw_parts(pointer.add(start), row_bytes) };
+        for pixel in row.chunks_exact(bytes_per_pixel) {
             let color = if let Some(([r, g, b], a)) = channels {
                 let value = u32::from_le_bytes([pixel[0], pixel[1], pixel[2], pixel[3]]);
                 [
@@ -913,11 +943,6 @@ impl Block {
         }
     }
 
-    fn bytes(&self) -> &[u8] {
-        // SAFETY: 자기 수명 동안 잠근 전역 메모리의 크기 내에서만 읽는다.
-        unsafe { std::slice::from_raw_parts(self.pointer, self.size) }
-    }
-
     fn copy_opaque(&self) -> Result<Vec<MaybeUninit<u8>>, ClipboardError> {
         let mut bytes = Vec::new();
         bytes
@@ -962,13 +987,11 @@ fn read_current_utf16() -> Result<Option<Text>, ClipboardError> {
 }
 
 fn read_utf16(block: Block) -> Result<Text, ClipboardError> {
-    // SAFETY: GlobalLock은 정렬된 메모리를 제공한다. 전체 UTF-16 단위까지만 읽는다.
-    let units = unsafe {
-        std::slice::from_raw_parts(block.pointer.cast::<u16>(), block.size / size_of::<u16>())
-    };
-    let end = units
-        .iter()
-        .position(|&unit| unit == 0)
+    let pointer = block.pointer.cast::<u16>();
+    let end = (0..block.size / size_of::<u16>())
+        // SAFETY: CF_UNICODETEXT는 NUL까지 초기화된 UTF-16을 제공한다. 잠근 범위 안에서
+        // 한 단위씩 읽고 NUL 뒤의 할당 패딩에는 접근하지 않는다.
+        .find(|&index| unsafe { pointer.add(index).read() == 0 })
         .ok_or(ClipboardError::Read)?;
     Ok(Text { block, end })
 }
@@ -976,7 +999,8 @@ fn allocate<T: Copy>(data: &[T]) -> Result<Owned<HGLOBAL>, ClipboardError> {
     // SAFETY: 정확한 크기를 할당하고 잠근 구간 안에서만 복사한다. 실패 시 Owned가 해제한다.
     unsafe {
         let memory = Owned::new(
-            GlobalAlloc(GMEM_MOVEABLE, size_of_val(data)).map_err(|_| ClipboardError::Write)?,
+            GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, size_of_val(data))
+                .map_err(|_| ClipboardError::Write)?,
         );
         let target = GlobalLock(*memory);
         if target.is_null() {
@@ -1029,6 +1053,62 @@ impl ClipboardMemory {
 mod tests {
     use super::*;
 
+    #[test]
+    fn exclusion_markers_override_our_write_exception() {
+        let formats = [100, 101, 102, 103, 104];
+        let [exclude, history, cloud, identity, viewer_ignore] = formats;
+        for marker in [exclude, viewer_ignore] {
+            assert!(matches!(
+                privacy(
+                    &formats,
+                    |format| [marker, history, cloud, identity].contains(&format),
+                    |_| panic!("제외 표시가 있으면 DWORD를 읽지 않는다"),
+                ),
+                Ok(Privacy::Excluded)
+            ));
+        }
+        assert!(matches!(
+            privacy(&formats, |format| format == history, |_| Some(0)),
+            Ok(Privacy::OwnWriteOnly)
+        ));
+        assert!(matches!(
+            privacy(&formats, |format| format == cloud, |_| Some(1)),
+            Ok(Privacy::Public)
+        ));
+    }
+
+    #[test]
+    fn utf16_exposes_only_the_units_through_the_first_nul() {
+        let data = [
+            MaybeUninit::new(u16::from(b'A')),
+            MaybeUninit::new(0),
+            MaybeUninit::uninit(),
+        ];
+        let memory = allocate(&data).unwrap();
+        // SAFETY: 시험이 전역 메모리를 소유한다. 앞 두 단위만 초기화했다.
+        let block = unsafe { Block::lock(*memory, MAX_PUBLIC_BYTES) }.unwrap();
+        assert!(block.size >= size_of_val(&data));
+        assert_eq!(read_utf16(block).unwrap().units(), [u16::from(b'A'), 0]);
+    }
+
+    #[test]
+    fn utf16_rejects_missing_nul_and_an_incomplete_final_unit() {
+        let data = [u16::from(b'A'), u16::from(b'B'), 0];
+        let memory = allocate(&data).unwrap();
+        for size in [1, 4, 5] {
+            // SAFETY: 시험이 전역 메모리를 소유한다.
+            let mut block = unsafe { Block::lock(*memory, MAX_PUBLIC_BYTES) }.unwrap();
+            assert!(size <= block.size);
+            block.size = size;
+            assert!(matches!(read_utf16(block), Err(ClipboardError::Read)));
+        }
+    }
+
+    fn decode_dib_bytes(bytes: &[u8]) -> Option<ClipboardImage> {
+        // SAFETY: 슬라이스의 전체 범위가 초기화되어 있다.
+        unsafe { decode_dib(bytes.as_ptr(), bytes.len()) }
+    }
+
     fn dib(header: u32, width: i32, height: i32, bits_per_pixel: u16, compression: u32) -> Vec<u8> {
         let mut bytes = vec![0; header as usize];
         bytes[..4].copy_from_slice(&header.to_le_bytes());
@@ -1045,7 +1125,7 @@ mod tests {
         let mut bytes = dib(40, 1, 2, 24, 0);
         bytes.extend([20, 10, 0, 99, 30, 40, 50, 88]);
         assert_eq!(
-            decode_dib(&bytes),
+            decode_dib_bytes(&bytes),
             Some(ClipboardImage {
                 width: 1,
                 height: 2,
@@ -1055,16 +1135,34 @@ mod tests {
     }
 
     #[test]
+    fn dib_reads_pixels_without_exposing_padding_and_rejects_a_truncated_row() {
+        let mut bytes = [MaybeUninit::<u8>::uninit(); 48];
+        let initialized = dib(40, 1, 1, 24, 0).into_iter().chain([20, 10, 0]);
+        for (slot, byte) in bytes.iter_mut().zip(initialized) {
+            slot.write(byte);
+        }
+        let pointer = bytes.as_ptr().cast();
+        // SAFETY: 헤더와 픽셀 3바이트는 초기화했다. 패딩과 끝부분은 초기화하지 않았다.
+        unsafe {
+            assert_eq!(
+                decode_dib(pointer, bytes.len()).unwrap().rgba,
+                [0, 10, 20, 255]
+            );
+            assert_eq!(decode_dib(pointer, 42), None);
+        }
+    }
+
+    #[test]
     fn decodes_top_down_bgra32_and_only_repairs_wholly_absent_alpha() {
         let mut bytes = dib(40, 1, -2, 32, 0);
         bytes.extend([10, 20, 30, 0, 40, 50, 60, 100]);
         assert_eq!(
-            decode_dib(&bytes).unwrap().rgba,
+            decode_dib_bytes(&bytes).unwrap().rgba,
             [30, 20, 10, 0, 60, 50, 40, 100]
         );
         *bytes.last_mut().unwrap() = 0;
         assert_eq!(
-            decode_dib(&bytes).unwrap().rgba,
+            decode_dib_bytes(&bytes).unwrap().rgba,
             [30, 20, 10, 255, 60, 50, 40, 255]
         );
     }
@@ -1077,7 +1175,7 @@ mod tests {
             *dest = mask.to_le_bytes();
         }
         bytes.extend((1023u32 | (512 << 10) | (1 << 30)).to_le_bytes());
-        assert_eq!(decode_dib(&bytes).unwrap().rgba, [255, 128, 0, 85]);
+        assert_eq!(decode_dib_bytes(&bytes).unwrap().rgba, [255, 128, 0, 85]);
     }
 
     #[test]
@@ -1086,9 +1184,9 @@ mod tests {
         for mask in [0xffu32, 0xff00, 0xff_0000] {
             bytes.extend(mask.to_le_bytes());
         }
-        assert_eq!(decode_dib(&bytes), None);
+        assert_eq!(decode_dib_bytes(&bytes), None);
         bytes.extend([42, 123, 234, 0]);
-        assert_eq!(decode_dib(&bytes).unwrap().rgba, [42, 123, 234, 255]);
+        assert_eq!(decode_dib_bytes(&bytes).unwrap().rgba, [42, 123, 234, 255]);
     }
 
     #[test]

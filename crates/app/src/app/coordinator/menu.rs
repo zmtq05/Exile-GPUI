@@ -83,10 +83,15 @@ impl Coordinator {
     ) -> bool {
         let omni_long_ms = self.settings.timing.omni_long_press_ms;
         loop {
-            let generation = self.model.read_with(cx, |model, _| {
-                self.paste_state.sync_popup(&model.session);
-                model.session.view_generation()
+            let (generation, reset_purchase_wheel) = self.model.read_with(cx, |model, _| {
+                (
+                    model.session.view_generation(),
+                    self.paste_state.sync_popup(&model.session),
+                )
             });
+            if reset_purchase_wheel {
+                reset_wheel(self.attached.as_ref().and_then(|a| a.hook.as_deref()));
+            }
             if self
                 .menu_state
                 .sync_view_generation(&mut self.paste_state, generation)
@@ -693,31 +698,12 @@ impl Coordinator {
                     self.windows.notices.push(notice);
                     continue;
                 }
-                MenuInput::Paste(
-                    outcome @ (PasteOutcome::Copied { id, .. }
-                    | PasteOutcome::CopyFailed { id, .. }),
-                ) => {
+                MenuInput::Paste(outcome) if outcome.is_copy() => {
                     let epoch = self.foreground_epoch.current();
-                    if !self.attached.as_ref().is_some_and(Attached::in_foreground) {
-                        continue;
-                    }
-                    let (text, error) = match outcome {
-                        PasteOutcome::Copied { text, .. } => (text, None),
-                        PasteOutcome::CopyFailed { error, .. } => (None, Some(error)),
-                        _ => unreachable!("복사 결과"),
-                    };
-                    if !self.model.read_with(cx, |m, _| m.debug.game_foreground)
-                        || !self.menu_state.omni_copy(id, epoch, text)
+                    if !self.attached.as_ref().is_some_and(Attached::in_foreground)
+                        || !self.model.read_with(cx, |m, _| m.debug.game_foreground)
+                        || !self.menu_state.omni_copy_outcome(outcome, epoch)
                     {
-                        continue;
-                    }
-                    if let Some(error) = error {
-                        self.menu_state.clear_omni();
-                        self.windows.notices.push(UiNotice::new(
-                            "paste",
-                            error,
-                            NoticeLevel::Error,
-                        ));
                         continue;
                     }
                     self.resolve_omni(cx, epoch)
@@ -823,11 +809,12 @@ impl Coordinator {
                 } if self.foreground_epoch.accepts(generation)
                     && !self.slots.borrow().is_open() =>
                 {
-                    submit_search(
-                        self.paste_state.step_for_epoch(up, epoch),
-                        &self.worker,
-                        &mut self.windows.notices,
-                    );
+                    match self.paste_state.step_for_epoch(up, epoch) {
+                        Some(Ok(request)) if self.paste_state.is_purchase_sequence() => {
+                            self.worker.submit_purchase(request);
+                        }
+                        request => submit_search(request, &self.worker, &mut self.windows.notices),
+                    }
                     continue;
                 }
                 MenuInput::Ui {
@@ -1503,7 +1490,10 @@ impl Coordinator {
                 let request = self
                     .model
                     .read_with(cx, |model, _| self.paste_state.purchase(&model.session));
-                submit_search(Some(request), &self.worker, &mut self.windows.notices);
+                match request {
+                    Ok(request) => self.worker.submit_purchase(request),
+                    Err(notice) => self.windows.notices.push(notice),
+                }
             }
             MenuEffect::PasteNow {
                 list_id,

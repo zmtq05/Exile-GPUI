@@ -542,13 +542,36 @@ impl MenuState {
     }
 
     pub fn omni_copy(&mut self, id: u64, generation: u64, text: Option<String>) -> bool {
-        let Some(press) = self.omni.as_mut().filter(|press| {
-            press.join.id == id && press.join.generation == generation && press.join.copy.is_none()
-        }) else {
+        let Some(join) = self.waiting_copy(id, generation) else {
             return false;
         };
-        press.join.copy = Some(text);
+        join.copy = Some(text);
         true
+    }
+
+    pub fn omni_copy_outcome(&mut self, outcome: PasteOutcome, generation: u64) -> bool {
+        let (id, error) = match outcome {
+            PasteOutcome::Copied { id, text } => return self.omni_copy(id, generation, text),
+            PasteOutcome::CopyFailed { id, error } => (id, Some(error)),
+            PasteOutcome::CopyCancelled { id } => (id, None),
+            _ => return false,
+        };
+        if self.waiting_copy(id, generation).is_none() {
+            return false;
+        }
+        self.clear_omni();
+        if let Some(error) = error {
+            self.notices
+                .push(UiNotice::new("paste", error, NoticeLevel::Error));
+        }
+        true
+    }
+
+    fn waiting_copy(&mut self, id: u64, generation: u64) -> Option<&mut OmniJoin> {
+        self.omni
+            .as_mut()
+            .map(|press| &mut press.join)
+            .filter(|join| join.id == id && join.generation == generation && join.copy.is_none())
     }
 
     pub fn complete_capture(&mut self, id: u64, generation: u64, result: CaptureResult) -> bool {
@@ -1087,6 +1110,7 @@ pub struct PasteState {
     next_id: u64,
     view_generation: u64,
     pending: Option<Pending>,
+    purchase_area: Option<u64>,
     pub wheel: Option<WheelSession>,
     pub popup: Option<Rc<Purchase>>,
     shown_purchase: Option<u64>,
@@ -1110,6 +1134,7 @@ impl PasteState {
         let request = self
             .pick_generated(format!("{act}막 상인 정규식"), patterns)
             .ok_or_else(empty)??;
+        self.purchase_area = Some(session.area_generation());
         let mut rows: Vec<_> = targets
             .into_iter()
             .map(|gem| PurchaseRow {
@@ -1155,11 +1180,7 @@ impl PasteState {
         foreground: bool,
     ) -> Option<UiNotice> {
         let id = outcome.id()?;
-        if matches!(
-            outcome,
-            PasteOutcome::Copied { .. } | PasteOutcome::CopyFailed { .. }
-        ) || self.pending_id() != Some(id)
-        {
+        if outcome.is_copy() || self.pending_id() != Some(id) {
             return None;
         }
         if !foreground
@@ -1227,10 +1248,23 @@ impl PasteState {
         Ok(true)
     }
 
-    pub fn sync_popup(&mut self, session: &Session) {
+    pub fn sync_popup(&mut self, session: &Session) -> bool {
         if self.popup.as_ref().is_some_and(|p| !p.current(session)) {
             self.popup = None;
         }
+        if self
+            .purchase_area
+            .is_some_and(|area| area != session.area_generation())
+        {
+            let had_wheel = self.wheel.is_some();
+            self.clear();
+            return had_wheel;
+        }
+        false
+    }
+
+    pub(crate) fn is_purchase_sequence(&self) -> bool {
+        self.purchase_area.is_some()
     }
 
     pub fn pending_id(&self) -> Option<u64> {
@@ -1239,6 +1273,7 @@ impl PasteState {
     pub fn clear(&mut self) {
         self.pending = None;
         self.wheel = None;
+        self.purchase_area = None;
     }
 
     fn end_wheel(&mut self, epoch: u32) {
@@ -1329,6 +1364,7 @@ impl PasteState {
         text: String,
     ) -> PasteRequest {
         self.wheel = None;
+        self.purchase_area = None;
         self.request(
             WheelSession {
                 selection: Arc::new(selection),
@@ -1373,10 +1409,7 @@ impl PasteState {
         Some(Ok(self.request(snapshot, text)))
     }
     pub fn outcome(&mut self, outcome: PasteOutcome) -> Option<UiNotice> {
-        if matches!(
-            outcome,
-            PasteOutcome::Copied { .. } | PasteOutcome::CopyFailed { .. }
-        ) {
+        if outcome.is_copy() {
             return None;
         }
         let id = outcome.id()?;
@@ -1411,6 +1444,7 @@ impl PasteState {
             PasteOutcome::Cancelled { .. }
             | PasteOutcome::Copied { .. }
             | PasteOutcome::CopyFailed { .. }
+            | PasteOutcome::CopyCancelled { .. }
             | PasteOutcome::ChatFailed { .. }
             | PasteOutcome::WriteFailed { .. }
             | PasteOutcome::InputBlocked { .. } => None,
@@ -1519,6 +1553,54 @@ mod tests {
         let pending = paste.pending.as_ref().unwrap();
         assert_eq!(pending.id, purchase.id);
         assert_eq!(pending.purchase.as_ref().unwrap().generation, purchase.id);
+    }
+
+    #[test]
+    fn area_change_discards_the_purchase_wheel_and_its_pending_chunk() {
+        use crate::slots::SlotBank;
+        use exile_core::{
+            guide::{guide_files_in, read_guide_files},
+            log::LogEvent,
+            settings::Settings,
+        };
+
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
+        let pack = Arc::new(DataPack::load(&fixtures.join("datapack-mini"), Game::Poe1).unwrap());
+        let guide = read_guide_files(&guide_files_in(&fixtures.join("guide/valid"))).unwrap();
+        let bank = SlotBank::new(BTreeMap::new(), 1, &pack, &guide).unwrap();
+        let mut session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
+        let mut paste = PasteState {
+            view_generation: session.view_generation(),
+            ..PasteState::default()
+        };
+        let first = paste
+            .pick_generated("상인".into(), vec!["a".into(), "b".into()])
+            .unwrap()
+            .unwrap();
+        paste.purchase_area = Some(session.area_generation());
+        paste.complete(
+            PasteOutcome::Done {
+                id: first.id,
+                restored: true,
+            },
+            &session,
+            true,
+        );
+        paste.wheel.as_mut().unwrap().epoch = Some(1);
+        assert!(paste.step_for_epoch(false, 1).is_some());
+        assert!(paste.is_purchase_sequence());
+
+        session.apply_log(
+            &LogEvent::AreaGenerated {
+                area: "1_1_2".into(),
+                level: 2,
+                seed: None,
+            },
+            1,
+        );
+        assert!(paste.sync_popup(&session));
+        assert!(paste.pending_id().is_none());
+        assert!(paste.step_for_epoch(false, 1).is_none());
     }
 
     #[test]
@@ -2087,6 +2169,15 @@ mod join_tests {
         let latest = state.begin_omni(2, OmniProfile::ShortLong, 200, Fallback::Search, None);
         assert!(!state.omni_copy(first, 2, Some(GEM.into())));
         assert!(!state.omni_copy(latest, 1, Some(GEM.into())));
+        assert!(!state.omni_copy_outcome(PasteOutcome::CopyCancelled { id: first }, 2));
+        assert!(!state.omni_copy_outcome(
+            PasteOutcome::CopyFailed {
+                id: latest,
+                error: "clipboard unavailable".into(),
+            },
+            1
+        ));
+        assert!(state.take_notices().is_empty());
         assert!(!state.omni_hold(1, ActionPhase::Long, 400, 200));
         assert!(state.omni_copy(latest, 2, Some(GEM.into())));
         assert!(state.omni_hold(2, ActionPhase::Long, 400, 200));

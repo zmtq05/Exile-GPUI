@@ -83,3 +83,59 @@ fn node_kind_priority_and_ascendancy_flags() {
     assert_eq!(node.group, None);
     assert!(node.out.is_empty());
 }
+
+#[test]
+fn node_ids_reject_literal_and_normalized_duplicates() {
+    for (step, key) in ["1", "01", "+1"].into_iter().enumerate() {
+        let json = format!(
+            r#"{{"nodes":{{"1":{{}},"{key}":{{}}}},"groups":{{}},
+            "constants":{{"orbitRadii":[0],"skillsPerOrbit":[1]}}}}"#
+        );
+        let error = TreeData::from_json(json.as_bytes()).unwrap_err();
+        assert!(
+            error.to_string().contains("트리 노드 ID 중복: 1"),
+            "step={step}: {error}"
+        );
+    }
+}
+
+#[test]
+fn shuffling_nodes_and_normalizing_edge_ids_preserves_id_pairs() {
+    use std::collections::BTreeSet;
+
+    let expected = BTreeSet::from([(1, 2), (1, 3), (2, 3), (3, 1), (4, 2)]);
+    let nodes = [
+        r#""01":{"out":["2","3"]}"#,
+        r#""2":{"out":["03"]}"#,
+        r#""3":{"out":["1"]}"#,
+        r#""4":{"out":["02"]}"#,
+    ];
+    for seed in [0x5EED_2026, 0xC0DE_0001] {
+        let mut rng = seed;
+        let mut order = nodes;
+        for step in 0..48 {
+            for index in (1..order.len()).rev() {
+                order.swap(
+                    index,
+                    (super::xorshift64(&mut rng) % (index + 1) as u64) as usize,
+                );
+            }
+            let json = format!(
+                r#"{{"nodes":{{{}}},"groups":{{}},"constants":{{"orbitRadii":[0],"skillsPerOrbit":[1]}}}}"#,
+                order.join(",")
+            );
+            let tree = TreeData::from_json(json.as_bytes())
+                .unwrap_or_else(|error| panic!("seed={seed:#x} step={step}: {error}"));
+            let pairs = tree
+                .nodes
+                .iter()
+                .flat_map(|(&from, node)| node.out.iter().map(move |&to| (from, to)))
+                .collect::<BTreeSet<_>>();
+            assert_eq!(pairs, expected, "seed={seed:#x} step={step}");
+            assert!(
+                pairs.iter().all(|(_, to)| tree.nodes.contains_key(to)),
+                "seed={seed:#x} step={step}"
+            );
+        }
+    }
+}

@@ -7,8 +7,8 @@ use windows::Win32::Foundation::{HINSTANCE, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, HC_ACTION, HHOOK, MSLLHOOKSTRUCT, SetWindowsHookExW, UnhookWindowsHookEx,
-    WH_MOUSE_LL, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEWHEEL, WM_RBUTTONDOWN,
-    WM_RBUTTONUP, WM_XBUTTONDOWN,
+    WH_MOUSE_LL, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_RBUTTONDOWN, WM_RBUTTONUP, WM_XBUTTONDOWN,
 };
 
 use super::dispatch::HookEvent;
@@ -89,7 +89,10 @@ pub(super) fn handle_mouse(wparam: WPARAM, lparam: LPARAM) -> bool {
     let mut consumed = false;
     with_state(|s| {
         let message = wparam.0 as u32;
-        if !refresh_foreground(s) && !matches!(message, WM_RBUTTONUP | WM_MBUTTONUP) {
+        if message != WM_MOUSEMOVE
+            && !refresh_foreground(s)
+            && !matches!(message, WM_RBUTTONUP | WM_MBUTTONUP)
+        {
             return;
         }
         if message == WM_LBUTTONDOWN

@@ -12,7 +12,7 @@ use exile_platform::{
     send::{self, ChatRun, SendRun, Step},
 };
 
-use crate::session::{NoticeLevel, UiNotice};
+use crate::session::{NoticeLevel, Session, UiNotice};
 
 pub struct PasteRequest {
     pub id: u64,
@@ -43,6 +43,9 @@ pub enum PasteOutcome {
         id: u64,
         error: String,
     },
+    CopyCancelled {
+        id: u64,
+    },
     WriteFailed {
         error: String,
     },
@@ -57,6 +60,13 @@ pub enum PasteOutcome {
 }
 
 impl PasteOutcome {
+    pub(crate) fn is_copy(&self) -> bool {
+        matches!(
+            self,
+            Self::Copied { .. } | Self::CopyFailed { .. } | Self::CopyCancelled { .. }
+        )
+    }
+
     fn elevation_notice() -> UiNotice {
         UiNotice::new(
             "elevation",
@@ -79,7 +89,8 @@ impl PasteOutcome {
             | Self::Cancelled { id }
             | Self::Failed { id, .. }
             | Self::Copied { id, .. }
-            | Self::CopyFailed { id, .. } => Some(*id),
+            | Self::CopyFailed { id, .. }
+            | Self::CopyCancelled { id } => Some(*id),
             Self::InputBlocked { id, .. } => *id,
             Self::WriteFailed { .. } | Self::ChatFailed { .. } => None,
         }
@@ -245,9 +256,10 @@ fn owns_foreground(pid: u32) -> bool {
 
 struct State {
     generation: u64,
+    purchase_area: u64,
     foreground: bool,
     target: Option<u32>,
-    active: Option<Arc<AtomicBool>>,
+    active: Option<(Option<u64>, Arc<AtomicBool>)>,
 }
 
 enum Request {
@@ -258,6 +270,7 @@ enum Request {
 
 enum PasteKind {
     Search(u64),
+    Purchase(u64),
     Chat,
 }
 
@@ -269,9 +282,15 @@ enum PasteFailure {
     InputBlocked,
 }
 
+enum CopyFailure {
+    Cancelled,
+    Clipboard(clipboard::ClipboardError),
+}
+
 struct Queued {
     request: Request,
     generation: u64,
+    purchase_area: Option<u64>,
     foreground: bool,
     target: Option<u32>,
 }
@@ -294,6 +313,7 @@ impl PasteWorker {
     ) -> (PasteWorker, async_channel::Receiver<PasteOutcome>) {
         let shared = Arc::new(Mutex::new(State {
             generation: 0,
+            purchase_area: 0,
             foreground: true,
             target: None,
             active: None,
@@ -323,10 +343,13 @@ impl PasteWorker {
                         || !state.foreground
                         || queued.target.is_none()
                         || queued.generation != state.generation
+                        || queued
+                            .purchase_area
+                            .is_some_and(|area| area != state.purchase_area)
                     {
                         cancel.store(true, Ordering::SeqCst);
                     }
-                    state.active = Some(Arc::clone(&cancel));
+                    state.active = Some((queued.purchase_area, Arc::clone(&cancel)));
                 }
                 let finish = || {
                     let mut state = worker_shared.lock().expect("paste state poisoned");
@@ -336,7 +359,7 @@ impl PasteWorker {
                 let (operation, outcome) = match &queued.request {
                     Request::Paste { kind, text } => {
                         let (operation, result) = match kind {
-                            PasteKind::Search(_) => (
+                            PasteKind::Search(_) | PasteKind::Purchase(_) => (
                                 "붙여넣기",
                                 perform(&mut backend, text, queued.target, &paste_steps, &cancel),
                             ),
@@ -362,7 +385,7 @@ impl PasteWorker {
                             result
                         };
                         let outcome = match kind {
-                            PasteKind::Search(id) => match result {
+                            PasteKind::Search(id) | PasteKind::Purchase(id) => match result {
                                 Ok(restored) => PasteOutcome::Done { id: *id, restored },
                                 Err(PasteFailure::Cancelled) => PasteOutcome::Cancelled { id: *id },
                                 Err(PasteFailure::ModifiersHeld) => {
@@ -416,15 +439,16 @@ impl PasteWorker {
                             &cancel,
                         );
                         let outcome = match (finish(), result) {
-                            (true, _) => PasteOutcome::Copied {
-                                id: *id,
-                                text: None,
-                            },
+                            (true, _) | (_, Err(CopyFailure::Cancelled)) => {
+                                PasteOutcome::CopyCancelled { id: *id }
+                            }
                             (false, Ok(text)) => PasteOutcome::Copied { id: *id, text },
-                            (false, Err(error)) => PasteOutcome::CopyFailed {
-                                id: *id,
-                                error: error.to_string(),
-                            },
+                            (false, Err(CopyFailure::Clipboard(error))) => {
+                                PasteOutcome::CopyFailed {
+                                    id: *id,
+                                    error: error.to_string(),
+                                }
+                            }
                         };
                         ("복사", outcome)
                     }
@@ -437,6 +461,7 @@ impl PasteWorker {
                     PasteOutcome::Failed { .. } => "Failed",
                     PasteOutcome::Copied { .. } => "Copied",
                     PasteOutcome::CopyFailed { .. } => "CopyFailed",
+                    PasteOutcome::CopyCancelled { .. } => "CopyCancelled",
                     PasteOutcome::WriteFailed { .. } => "WriteFailed",
                     PasteOutcome::ChatFailed { .. } => "ChatFailed",
                     PasteOutcome::InputBlocked { .. } => "InputBlocked",
@@ -458,6 +483,13 @@ impl PasteWorker {
     pub fn submit(&self, req: PasteRequest) {
         self.enqueue(Request::Paste {
             kind: PasteKind::Search(req.id),
+            text: req.text,
+        });
+    }
+
+    pub fn submit_purchase(&self, req: PasteRequest) {
+        self.enqueue(Request::Paste {
+            kind: PasteKind::Purchase(req.id),
             text: req.text,
         });
     }
@@ -485,9 +517,18 @@ impl PasteWorker {
 
     fn enqueue(&self, request: Request) {
         let state = self.shared.lock().expect("paste state poisoned");
+        let purchase_area = matches!(
+            request,
+            Request::Paste {
+                kind: PasteKind::Purchase(_),
+                ..
+            }
+        )
+        .then_some(state.purchase_area);
         let queued = Queued {
             request,
             generation: state.generation,
+            purchase_area,
             foreground: state.foreground,
             target: state.target,
         };
@@ -504,9 +545,20 @@ impl PasteWorker {
         state.foreground = on;
         if !on {
             state.generation = state.generation.wrapping_add(1);
-            if let Some(cancel) = &state.active {
+            if let Some((_, cancel)) = &state.active {
                 cancel.store(true, Ordering::SeqCst);
             }
+        }
+    }
+
+    /// 지역이 바뀌면 이전 지역의 구매 요청을 취소한다.
+    pub fn sync_purchase_area(&self, session: &Session) {
+        let mut state = self.shared.lock().expect("paste state poisoned");
+        state.purchase_area = session.area_generation();
+        if let Some((Some(area), cancel)) = &state.active
+            && *area != state.purchase_area
+        {
+            cancel.store(true, Ordering::SeqCst);
         }
     }
 
@@ -612,6 +664,7 @@ fn perform_chat(
         backend.send_chat(steps, cancel, pid, seq)
     };
     match run {
+        ChatRun::Sent if sent == SendRun::Blocked => Err(PasteFailure::InputBlocked),
         ChatRun::Sent => Ok(()),
         ChatRun::Stranded => Err(PasteFailure::Stranded {
             blocked: sent == SendRun::Blocked,
@@ -637,21 +690,19 @@ fn perform_copy(
     steps: &[Step],
     wait_ms: u32,
     cancel: &AtomicBool,
-) -> Result<Option<String>, clipboard::ClipboardError> {
+) -> Result<Option<String>, CopyFailure> {
     let cancelled = || cancel.load(Ordering::SeqCst);
     if cancelled() || !backend.wait_modifiers_released(500) || cancelled() {
-        return Ok(None);
+        return Err(CopyFailure::Cancelled);
     }
-    let (saved, seq0) = match backend.save_with_sequence() {
-        Ok(saved) => saved,
-        Err(error @ clipboard::ClipboardError::TooLarge) => return Err(error),
-        Err(_) => return Ok(None),
-    };
+    let (saved, seq0) = backend
+        .save_with_sequence()
+        .map_err(CopyFailure::Clipboard)?;
     let Some(pid) = target.filter(|&pid| !cancelled() && backend.game_foreground(pid)) else {
-        return Ok(None);
+        return Err(CopyFailure::Cancelled);
     };
     if seq0 == 0 || backend.sequence() != seq0 || !backend.send_copy(steps, cancel, pid, seq0) {
-        return Ok(None);
+        return Err(CopyFailure::Cancelled);
     }
 
     let mut deadline = backend.now() + Duration::from_millis(u64::from(wait_ms));

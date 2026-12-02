@@ -69,3 +69,142 @@ fn campaign_poe1_requires_epilogue_after_act_ten() {
     assert_eq!(display.act, "10막");
     assert_eq!(format_time(display.total).to_string(), "1:00:01");
 }
+
+#[test]
+fn timer_runtime_saturates_current_and_completed_csv() {
+    let game = Game::Poe2;
+    let mut timer = CampaignTimer::default();
+    timer.start(|| "synthetic".into());
+    for (step, act) in [2, 3, 4, 6, 10].into_iter().enumerate() {
+        timer.elapse(Duration::MAX);
+        timer.elapse(Duration::from_nanos(1));
+        assert_eq!(timer.display(game, true).current, u64::MAX, "step={step}");
+        timer.enter_area(game, act, false);
+        assert_eq!(timer.display(game, true).total, u64::MAX, "step={step}");
+    }
+    let csv = timer.csv(game).unwrap();
+    assert_eq!(
+        csv.row.trim_end().rsplit(',').next().unwrap(),
+        format_time(u64::MAX).to_string()
+    );
+}
+
+#[test]
+fn seeded_campaigns_match_integer_clock_and_act_model() {
+    let start = Instant::now();
+    for seed in [0x5EED_2026, 0xC0DE_0001] {
+        for (game, acts, labels) in [
+            (
+                Game::Poe1,
+                &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11][..],
+                &[
+                    "1막", "2막", "3막", "4막", "5막", "6막", "7막", "8막", "9막", "10막",
+                ][..],
+            ),
+            (
+                Game::Poe2,
+                &[1, 2, 3, 4, 6, 10],
+                &["1막", "2막", "3막", "4막", "인터루드"],
+            ),
+        ] {
+            let mut rng = seed;
+            let mut clock = CampaignClock::default();
+            let mut timer = CampaignTimer::default();
+            let mut elapsed_by_act = vec![0; labels.len()];
+            let (mut now, mut index) = (0, 0);
+            let (mut started, mut running, mut completed) = (false, false, false);
+            for step in 0..acts.len() * 32 {
+                let context = format!("seed={seed:#x} step={step} game={game:?}");
+                let random = super::xorshift64(&mut rng);
+                let op = match step % 32 {
+                    0 => 2,
+                    1 | 3 => 0,
+                    2 => 1,
+                    31 => 3,
+                    _ => (random % 4) as usize,
+                };
+                match op {
+                    0 => {
+                        assert_eq!(timer.start(|| "synthetic".into()), !completed, "{context}");
+                        if !completed && !running {
+                            started = true;
+                            running = true;
+                            clock.start();
+                            assert_eq!(
+                                clock.sample(
+                                    start + Duration::from_secs(now),
+                                    true,
+                                    Some(Duration::ZERO)
+                                ),
+                                Duration::ZERO,
+                                "{context}"
+                            );
+                        }
+                    }
+                    1 => {
+                        clock.stop();
+                        running = false;
+                    }
+                    2 => {
+                        let interval = 1 + (random % 7);
+                        now += interval;
+                        let expected = if running { interval } else { 0 };
+                        let elapsed = clock.sample(
+                            start + Duration::from_secs(now),
+                            true,
+                            Some(Duration::ZERO),
+                        );
+                        assert_eq!(elapsed, Duration::from_secs(expected), "{context}");
+                        timer.elapse(elapsed);
+                        elapsed_by_act[index] += expected;
+                    }
+                    _ => {
+                        let (act, hideout) = if step % 32 == 31 {
+                            (acts[(index + 1).min(acts.len() - 1)], false)
+                        } else {
+                            (1 + (random % 11) as u8, random & 16 != 0)
+                        };
+                        let expected =
+                            if started && !completed && !hideout && act == acts[index + 1] {
+                                if index + 1 == labels.len() {
+                                    completed = true;
+                                    clock.stop();
+                                    running = false;
+                                    Split::Completed
+                                } else {
+                                    index += 1;
+                                    Split::Advanced
+                                }
+                            } else {
+                                Split::Unchanged
+                            };
+                        assert_eq!(timer.enter_area(game, act, hideout), expected, "{context}");
+                    }
+                }
+                let display = timer.display(game, clock.running());
+                let status = if completed {
+                    TimerStatus::Completed
+                } else if running {
+                    TimerStatus::Running
+                } else {
+                    TimerStatus::Stopped
+                };
+                assert_eq!(
+                    (display.act, display.current, display.total, display.status),
+                    (
+                        labels[index],
+                        elapsed_by_act[index],
+                        elapsed_by_act.iter().sum(),
+                        status
+                    ),
+                    "{context}"
+                );
+            }
+            assert!(
+                completed,
+                "seed={seed:#x} step={} game={game:?}",
+                acts.len() * 32
+            );
+        }
+    }
+}

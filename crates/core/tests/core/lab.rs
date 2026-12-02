@@ -243,3 +243,112 @@ fn trial_keeps_earlier_visit_marks_but_resets_later_rooms_and_seed_matching() {
     enter(&mut tracker, &compass, ROOM, 15, HALL);
     assert_eq!(tracker.current(), Some(5));
 }
+
+#[test]
+fn compass_rejects_duplicate_numeric_and_string_room_ids() {
+    let json = r#"{"difficulty":"Normal","rooms":[
+        {"id":1,"name":"첫 방","x":0,"y":0},{"id":"1","name":"둘째 방","x":1,"y":2}
+    ]}"#;
+    assert!(
+        matches!(Compass::parse(json), Err(exile_core::lab::LabError::DuplicateRoom(id)) if id == "1")
+    );
+}
+
+#[test]
+fn shuffled_compass_edges_and_tracker_follow_the_id_graph() {
+    use std::collections::BTreeSet;
+
+    let ids = [11, 22, 33, 44, 55, 66];
+    let names = [
+        "가상 정원",
+        "가상 뜰",
+        "가상 복도",
+        "가상 신전",
+        "가상 회랑",
+        "가상 관문",
+    ];
+    let neighbors = |index: usize| [(index + 1) % ids.len(), (index + ids.len() - 1) % ids.len()];
+    let expected_edges: BTreeSet<_> = (0..ids.len())
+        .flat_map(|from| neighbors(from).map(|to| (ids[from], ids[to])))
+        .collect();
+    for seed in [0x5EED_2026, 0xC0DE_0001] {
+        let mut rng = seed;
+        for case in 0..20 {
+            let mut order = [0, 1, 2, 3, 4, 5];
+            for index in (1..order.len()).rev() {
+                order.swap(
+                    index,
+                    (super::xorshift64(&mut rng) % (index + 1) as u64) as usize,
+                );
+            }
+            let rooms = order.map(|index| {
+                let [next, prev] = neighbors(index);
+                let room_id = if index % 2 == 0 {
+                    serde_json::json!(ids[index])
+                } else {
+                    serde_json::json!(ids[index].to_string())
+                };
+                serde_json::json!({"id":room_id, "name":names[index], "x":0, "y":0,
+                    "exits":{"a":ids[next].to_string(), "b":ids[prev], "missing":999}})
+            });
+            let parsed = Compass::parse(
+                &serde_json::json!({"difficulty":"Normal","rooms":rooms}).to_string(),
+            )
+            .unwrap_or_else(|error| panic!("seed={seed:#x} case={case} step=0: {error}"));
+            let mut edges = BTreeSet::new();
+            for (step, room) in parsed.rooms.iter().enumerate() {
+                assert_eq!(
+                    room.id,
+                    ids[order[step]].to_string(),
+                    "seed={seed:#x} case={case} step={step}"
+                );
+                for &exit in &room.exits {
+                    assert!(exit < ids.len(), "seed={seed:#x} case={case} step={step}");
+                    edges.insert((ids[order[step]], ids[order[exit]]));
+                }
+            }
+            assert_eq!(edges, expected_edges, "seed={seed:#x} case={case} step=0");
+
+            let mut tracker = Tracker::new(ids.len());
+            let mut current = None;
+            let mut visited = BTreeSet::new();
+            let mut known_seeds = BTreeSet::new();
+            for step in 0..128 {
+                let context = format!("seed={seed:#x} case={case} step={step}");
+                let random = super::xorshift64(&mut rng);
+                let target = (random % ids.len() as u64) as usize;
+                if step % 23 == 0 {
+                    tracker.on_area(&parsed, PLAZA, None);
+                    current = None;
+                    visited.clear();
+                    visited.insert(order[0]);
+                    known_seeds.clear();
+                } else {
+                    tracker.on_area(&parsed, ROOM, Some(ids[target]));
+                    tracker.on_entered(&parsed, names[target]);
+                    if known_seeds.contains(&target)
+                        || current.is_none_or(|from| neighbors(from).contains(&target))
+                    {
+                        current = Some(target);
+                        visited.insert(target);
+                        known_seeds.insert(target);
+                    }
+                    tracker.on_entered(&parsed, "가상 중복 이름 이벤트");
+                }
+                let observed = tracker.current().map(|idx| order[idx]);
+                assert_eq!(
+                    observed,
+                    current.or_else(|| (!visited.is_empty()).then_some(order[0])),
+                    "{context}"
+                );
+                for (index, id) in order.into_iter().enumerate() {
+                    assert_eq!(
+                        tracker.visited(index),
+                        visited.contains(&id),
+                        "{context} index={index}"
+                    );
+                }
+            }
+        }
+    }
+}

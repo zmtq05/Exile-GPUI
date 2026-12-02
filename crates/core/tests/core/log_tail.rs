@@ -257,3 +257,134 @@ fn stale_log_requires_grace_no_activity_and_an_older_modification_time() {
         assert!(!is_stale_log(elapsed, activity, modified, game_started));
     }
 }
+
+#[test]
+fn seeded_tail_chunkings_match_complete_lines_and_synthetic_event_order() {
+    use exile_core::log::parse_line;
+
+    for seed in [0x5EED_2026, 0xC0DE_0001] {
+        let mut rng = seed;
+        for poe2 in [false, true] {
+            let mut bytes = Vec::new();
+            let mut mandatory_cuts = Vec::new();
+            let mut expected_events = Vec::new();
+            for (index, (line, expected)) in super::log_parse::synthetic_events(poe2)
+                .into_iter()
+                .enumerate()
+            {
+                let start = bytes.len();
+                bytes.extend_from_slice(line.as_bytes());
+                mandatory_cuts.extend(
+                    line.char_indices()
+                        .filter(|&(_, c)| c.len_utf8() > 1)
+                        .map(|(offset, _)| start + offset + 1),
+                );
+                mandatory_cuts.push(bytes.len() + 1);
+                bytes.extend_from_slice(b"\r\n");
+                expected_events.push(expected);
+                if index < 3 {
+                    let length = MAX_PARTIAL + index - 1;
+                    bytes.resize(bytes.len() + length - 1, b'x');
+                    bytes.extend_from_slice(b"\r\n");
+                    mandatory_cuts.extend([bytes.len() - 2, bytes.len() - 1, bytes.len()]);
+                }
+            }
+            bytes.extend_from_slice(b"\n\r\nunfinished");
+            let mut reference_lines = Vec::new();
+            let mut reference_oversized = 0;
+            for line in bytes.split_inclusive(|&byte| byte == b'\n') {
+                let Some(line) = line.strip_suffix(b"\n") else {
+                    break;
+                };
+                if line.len() > MAX_PARTIAL {
+                    reference_oversized += 1;
+                } else {
+                    let line = line.strip_suffix(b"\r").unwrap_or(line);
+                    if !line.is_empty() {
+                        reference_lines.push(String::from_utf8(line.to_vec()).unwrap());
+                    }
+                }
+            }
+            for step in 0..24 {
+                let context = format!("seed={seed:#x} step={step} poe2={poe2}");
+                let mut cuts = mandatory_cuts.clone();
+                let mut offset = 0;
+                while offset < bytes.len() {
+                    offset += 1 + (super::xorshift64(&mut rng) % 8192) as usize;
+                    cuts.push(offset.min(bytes.len()));
+                }
+                cuts.sort_unstable();
+                cuts.dedup();
+                let mut tail = TailState::at_end(ID, 0);
+                let mut lines = Vec::new();
+                let mut oversized = 0;
+                let mut start = 0;
+                for end in cuts {
+                    let chunk = tail.on_bytes(&bytes[start..end]);
+                    lines.extend(chunk.lines);
+                    oversized += chunk.oversized;
+                    start = end;
+                    assert_eq!(
+                        tail.next_offset(ID, bytes.len() as u64),
+                        end as u64,
+                        "{context} offset={end}"
+                    );
+                }
+                assert_eq!(lines, reference_lines, "{context}");
+                assert_eq!(oversized, reference_oversized, "{context}");
+                assert_eq!(
+                    lines
+                        .iter()
+                        .filter_map(|line| parse_line(line))
+                        .collect::<Vec<_>>(),
+                    expected_events,
+                    "{context}"
+                );
+                assert_eq!(
+                    tail.next_offset(ID, bytes.len() as u64),
+                    bytes.len() as u64,
+                    "{context}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn rotation_and_truncation_clear_both_partial_and_discarding_states() {
+    let partial = &"한글".as_bytes()[..2];
+    let oversized = vec![b'x'; MAX_PARTIAL + 1];
+    for (case, rotate) in [false, true].into_iter().enumerate() {
+        for (step, prefix) in [partial, oversized.as_slice()].into_iter().enumerate() {
+            let identity = if rotate {
+                FileIdentity {
+                    index: ID.index + 1,
+                    ..ID
+                }
+            } else {
+                ID
+            };
+            let mut state = TailState::at_end(ID, 128);
+            state.on_bytes(prefix);
+            let fresh = "새 줄\r\n".as_bytes();
+            let len = if rotate {
+                256 + prefix.len() as u64
+            } else {
+                fresh.len() as u64
+            };
+            assert_eq!(
+                state.next_offset(identity, len),
+                0,
+                "case={case} step={step}"
+            );
+            let chunk = state.on_bytes(fresh);
+            assert_eq!(chunk.lines, ["새 줄"], "case={case} step={step}");
+            assert_eq!(chunk.oversized, 0, "case={case} step={step}");
+            assert_eq!(
+                state.next_offset(identity, len),
+                fresh.len() as u64,
+                "case={case} step={step}"
+            );
+        }
+    }
+}

@@ -1080,3 +1080,35 @@ fn fixture_has_no_import_element_or_import_link() {
         }
     }
 }
+
+#[test]
+fn seeded_export_encodings_agree_and_errors_hide_input() {
+    let pack = pack();
+    let expected = xml::parse_xml(&fixture("fixed_build.xml"), &pack).unwrap();
+    let encodings = [
+        "urlsafe_padded.txt",
+        "urlsafe_unpadded.txt",
+        "standard_padded.txt",
+        "standard_unpadded.txt",
+        "with_whitespace.txt",
+    ]
+    .map(|name| String::from_utf8(fixture(name)).unwrap());
+    for seed in [0x5EED_2026, 0xC0DE_0001] {
+        let mut rng = seed;
+        for step in 0..40 {
+            let encoding = &encodings[(step + (seed % 5) as usize) % encodings.len()];
+            let spaces = " \t\r\n".repeat((super::xorshift64(&mut rng) % 7) as usize);
+            let input = format!("{spaces}{encoding}{spaces}");
+            let context = format!("seed={seed:#x} step={step}");
+            assert_eq!(
+                pob::parse(&input, &pack).unwrap_or_else(|error| panic!("{context}: {error}")),
+                expected,
+                "{context}"
+            );
+            let marker = format!("SYNTHETIC_EXPORT_{seed:x}_{step}");
+            let invalid = format!("{marker}!{input}");
+            let error = pob::parse(&invalid, &pack).expect_err(&context);
+            assert!(!format!("{error:?} {error}").contains(&marker), "{context}");
+        }
+    }
+}

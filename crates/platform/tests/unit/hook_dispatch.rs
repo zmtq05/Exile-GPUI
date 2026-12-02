@@ -10,6 +10,99 @@ use exile_core::settings::{Hotkey, Settings};
 use exile_platform::hook::{Dispatcher, HookEvent, HookStats, KeyEvent, ReplayTap, emit};
 use exile_platform::keys;
 
+// Retry는 훅 스레드 내부 구현이므로 제품의 공개 API를 늘리지 않고 시험한다.
+#[allow(dead_code)]
+#[path = "../../src/hook/dispatch.rs"]
+mod dispatch;
+#[allow(dead_code)]
+#[path = "../../src/hook/wheel.rs"]
+mod wheel;
+
+#[test]
+fn full_queue_preserves_both_tree_hide_releases_and_each_tree_hold_release() {
+    use dispatch::{EventRetry, HookEvent, HookStats};
+
+    let (tx, rx) = async_channel::bounded(1);
+    let mut retry = EventRetry::default();
+    let stats = HookStats::default();
+    let filler = HookEvent::DismissItemMenu { id: 1 };
+    tx.try_send(filler).unwrap();
+
+    let releases = [
+        ActionKey::TreeHide,
+        ActionKey::TreeAscendancy(1),
+        ActionKey::TreeHide,
+        ActionKey::TreeAscendancy(4),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(at, key)| HookEvent::Action {
+        action: Action {
+            key,
+            phase: ActionPhase::Release,
+        },
+        at: at as u32,
+    })
+    .collect::<Vec<_>>();
+    for &release in &releases {
+        assert!(!retry.emit(&tx, release, &stats, true));
+    }
+
+    assert_eq!(rx.try_recv(), Ok(filler));
+    for release in releases {
+        assert!(!retry.accepts_input(&tx, &stats, true));
+        assert_eq!(rx.try_recv(), Ok(release));
+    }
+    assert!(retry.accepts_input(&tx, &stats, true));
+}
+
+#[test]
+fn full_queue_delivers_latest_gem_cut_alt_release_before_new_input() {
+    use dispatch::{EventRetry, HookEvent, HookStats};
+
+    let (tx, rx) = async_channel::bounded(1);
+    let mut retry = EventRetry::default();
+    let stats = HookStats::default();
+    let filler = HookEvent::DismissItemMenu { id: 1 };
+    let release = HookEvent::GemCutAlt { id: 2, held: false };
+    tx.try_send(filler).unwrap();
+    assert!(!retry.emit(
+        &tx,
+        HookEvent::GemCutAlt { id: 2, held: true },
+        &stats,
+        true
+    ));
+    assert!(!retry.emit(&tx, release, &stats, true));
+
+    assert_eq!(rx.try_recv(), Ok(filler));
+    assert!(!retry.accepts_input(&tx, &stats, true));
+    assert_eq!(rx.try_recv(), Ok(release));
+    assert!(retry.accepts_input(&tx, &stats, true));
+}
+
+#[test]
+fn gem_cut_alt_release_replaces_pending_press_when_a_slot_opens() {
+    use dispatch::{EventRetry, HookEvent, HookStats};
+
+    let (tx, rx) = async_channel::bounded(1);
+    let mut retry = EventRetry::default();
+    let stats = HookStats::default();
+    let filler = HookEvent::DismissItemMenu { id: 1 };
+    let release = HookEvent::GemCutAlt { id: 2, held: false };
+    tx.try_send(filler).unwrap();
+    assert!(!retry.emit(
+        &tx,
+        HookEvent::GemCutAlt { id: 2, held: true },
+        &stats,
+        true
+    ));
+    assert_eq!(rx.try_recv(), Ok(filler));
+
+    assert!(retry.emit(&tx, release, &stats, true));
+    assert_eq!(rx.try_recv(), Ok(release));
+    assert!(retry.accepts_input(&tx, &stats, true));
+}
+
 fn dispatcher() -> Dispatcher {
     let mut s = Settings::default();
     s.hotkeys.guide_prev = Hotkey::parse("Ctrl+F5").unwrap();

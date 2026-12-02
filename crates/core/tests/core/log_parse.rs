@@ -171,3 +171,55 @@ fn game_time_rejects_lines_without_a_valid_prefix() {
         assert_eq!(parse_log_time(line), None, "{line:?}");
     }
 }
+
+pub(super) fn synthetic_events(poe2: bool) -> [(String, LogEvent); 4] {
+    let (patch, area) = if poe2 {
+        ("4.5.5.4", "G1_1")
+    } else {
+        ("3.29.3.4", "1_1_1")
+    };
+    [
+        (
+            format!("[INFO Client 1] Web root: https://example.invalid/live/patch/{patch}/"),
+            LogEvent::WebRoot {
+                patch: patch.into(),
+            },
+        ),
+        (
+            format!("[DEBUG Client 1] Generating level 6 area \"{area}\" with seed 42"),
+            LogEvent::AreaGenerated {
+                level: 6,
+                area: area.into(),
+                seed: Some(42),
+            },
+        ),
+        (
+            "[INFO Client 1] : 한글😀 회랑에 진입했습니다.".into(),
+            LogEvent::AreaEntered {
+                name: "한글😀 회랑".into(),
+            },
+        ),
+        (
+            "[INFO Client 1] : 합성인물(레인저) 님이 7레벨이 되었습니다.".into(),
+            LogEvent::LevelUp {
+                character: "합성인물".into(),
+                level: 7,
+            },
+        ),
+    ]
+}
+
+#[test]
+fn synthetic_event_payloads_survive_mixed_endings() {
+    for (case, poe2) in [false, true].into_iter().enumerate() {
+        for (step, (line, expected)) in synthetic_events(poe2).into_iter().enumerate() {
+            for end in ["", "\n", "\r\n"] {
+                assert_eq!(
+                    parse_line(&format!("{line}{end}")),
+                    Some(expected.clone()),
+                    "case={case} step={step}"
+                );
+            }
+        }
+    }
+}

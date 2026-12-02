@@ -222,7 +222,9 @@ fn read_nodes<'de, D: Deserializer<'de>>(d: D) -> Result<BTreeMap<u32, Node>, D:
                 } else {
                     let id = parse_id(&key)?;
                     let node: NodeJson = map.next_value()?;
-                    nodes.insert(id, node.into_node(id));
+                    if nodes.insert(id, node.into_node(id)).is_some() {
+                        return Err(de::Error::custom(format_args!("트리 노드 ID 중복: {id}")));
+                    }
                 }
             }
             Ok(nodes)

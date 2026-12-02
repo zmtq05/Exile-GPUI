@@ -2,7 +2,10 @@ use std::{
     fs, io,
     path::{Path, PathBuf},
     pin::pin,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex, MutexGuard,
+        atomic::{AtomicU64, Ordering},
+    },
     time::Duration,
 };
 
@@ -74,13 +77,18 @@ impl LabFiles {
     }
 
     fn save_image(&self, png: &[u8]) -> anyhow::Result<()> {
+        save_atomic_bytes(&self.image, png)?;
         match fs::remove_file(&self.compass) {
             Ok(()) => {}
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => return Err(error).context("이전 추적 자료를 지우지 못했습니다"),
         }
-        save_atomic_bytes(&self.image, png)?;
         Ok(())
+    }
+
+    fn lock_for_import(&self, latest_token: &AtomicU64, token: u64) -> Option<MutexGuard<'_, ()>> {
+        let disk = self.disk.lock().unwrap();
+        (latest_token.load(Ordering::Acquire) == token).then_some(disk)
     }
 }
 
@@ -95,6 +103,7 @@ pub(super) enum ImportUpdate {
 
 pub(super) struct ImportJob {
     pub(super) token: u64,
+    pub(super) latest_token: Arc<AtomicU64>,
     pub(super) pid: u32,
     pub(super) files: Arc<LabFiles>,
     pub(super) client: Arc<dyn HttpClient>,
@@ -148,7 +157,9 @@ impl ImportJob {
                         continue;
                     }
                 };
-                let _disk = self.files.disk.lock().unwrap();
+                let Some(_disk) = self.files.lock_for_import(&self.latest_token, self.token) else {
+                    return;
+                };
                 match self.files.save_image(&png) {
                     Ok(()) => {
                         has_image = true;
@@ -189,7 +200,9 @@ impl ImportJob {
             } else {
                 continue;
             };
-            let _disk = self.files.disk.lock().unwrap();
+            let Some(_disk) = self.files.lock_for_import(&self.latest_token, self.token) else {
+                return;
+            };
             match save_atomic_bytes(&self.files.compass, raw.as_bytes()) {
                 Ok(()) => self.send(ImportUpdate::Compass(compass)),
                 Err(error) => {
@@ -226,4 +239,57 @@ fn render_image(mut rgba: RgbaImage) -> Arc<RenderImage> {
         pixel.0.swap(0, 2);
     }
     Arc::new(RenderImage::new([image::Frame::new(rgba)]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{sync::mpsc, thread};
+
+    #[test]
+    fn token_changed_while_disk_is_locked_rejects_the_old_import() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = LabFiles::new(dir.path());
+        let latest_token = AtomicU64::new(1);
+        let guard = files.disk.lock().unwrap();
+        save_atomic_bytes(&files.compass, b"existing").unwrap();
+
+        thread::scope(|scope| {
+            let (enter, entered) = mpsc::channel();
+            let files = &files;
+            let token = &latest_token;
+            let save = scope.spawn(move || {
+                enter.send(()).unwrap();
+                if let Some(_disk) = files.lock_for_import(token, 1) {
+                    save_atomic_bytes(&files.compass, b"stale").unwrap();
+                }
+            });
+            entered.recv_timeout(Duration::from_secs(10)).unwrap();
+            token.store(2, Ordering::Release);
+            drop(guard);
+            save.join().unwrap();
+        });
+        assert_eq!(fs::read(&files.compass).unwrap(), b"existing");
+        assert!(files.lock_for_import(&latest_token, 2).is_some());
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn failed_png_replacement_keeps_existing_image_and_compass() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let files = LabFiles::new(dir.path());
+        save_atomic_bytes(&files.image, b"existing image").unwrap();
+        save_atomic_bytes(&files.compass, b"existing compass").unwrap();
+        let locked = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&files.image)
+            .unwrap();
+        assert!(files.save_image(b"replacement").is_err());
+        drop(locked);
+        assert_eq!(fs::read(&files.image).unwrap(), b"existing image");
+        assert_eq!(fs::read(&files.compass).unwrap(), b"existing compass");
+    }
 }

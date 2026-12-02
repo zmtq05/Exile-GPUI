@@ -607,3 +607,67 @@ fn filter_relocation_falls_back_to_the_previous_page_at_the_end() {
     let p = relocated(&guide, "Z1");
     assert_eq!((p.max, p.display), (pos("Q"), pos("Q")));
 }
+
+#[test]
+fn automatic_progress_is_monotonic_from_valid_positions_after_filter_changes() {
+    use exile_core::guide::{all_combinations, page};
+
+    let (mut guide, areas) = route_fixture(&[
+        ("1_1_1", &["first", "optional"]),
+        ("1_1_2", &["second"]),
+        ("1_1_3", &["third"]),
+        ("1_1_town", &["town"]),
+        ("1_1_4_1", &["last"]),
+    ]);
+    guide.files[0].sections[0].pages[0].steps[1].when.optionals = Some(true);
+    let area_ids: [AreaId; 6] =
+        ["1_1_1", "1_1_2", "1_1_3", "1_1_town", "1_1_4_1", "unknown"].map(Into::into);
+    for seed in [0x5EED_2026, 0xC0DE_0001] {
+        let mut rng = seed;
+        for (case, conditions) in all_combinations().iter().enumerate() {
+            let view = visible_steps(&guide, conditions, None);
+            let mut progress = at("optional");
+            progress.relocate_after_filter(&guide, &view);
+            let rank = |pos: &StepPos| {
+                view.iter()
+                    .position(|v| v.step.id == pos.step && v.act == pos.act)
+            };
+            assert_eq!(
+                progress.max.step.as_str(),
+                if conditions.optionals {
+                    "optional"
+                } else {
+                    "first"
+                },
+                "seed={seed:#x} case={case} step=0"
+            );
+            for step in 0..128 {
+                let context = format!("seed={seed:#x} case={case} step={step}");
+                let before = [
+                    rank(&progress.max).expect(&context),
+                    rank(&progress.display).expect(&context),
+                ];
+                let area = if step == 0 {
+                    &area_ids[1]
+                } else {
+                    &area_ids[(super::xorshift64(&mut rng) % 6) as usize]
+                };
+                let change = progress.on_area(area, step * 2100, &view, &areas, 3);
+                let after = [
+                    rank(&progress.max).expect(&context),
+                    rank(&progress.display).expect(&context),
+                ];
+                for (old, new) in before.into_iter().zip(after) {
+                    assert!(new >= old, "{context}");
+                }
+                if change.max_changed {
+                    assert_eq!(page(&view, after[0]).start, after[0], "{context}");
+                    assert_eq!(&view[after[0]].page.area, area, "{context}");
+                }
+                if step == 0 {
+                    assert!(change.max_changed && change.display_changed, "{context}");
+                }
+            }
+        }
+    }
+}

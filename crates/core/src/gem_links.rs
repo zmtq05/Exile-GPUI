@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::{collections::HashSet, sync::Arc};
 
 use crate::{
     datapack::{DataPack, GemKind},
@@ -15,7 +15,7 @@ pub enum LinkTarget {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LinkGroup {
-    pub set_title: String,
+    pub set_title: Arc<str>,
     pub label: String,
     pub gems: Vec<LinkGem>,
 }
@@ -60,6 +60,7 @@ pub fn links_for(
         if !selected {
             continue;
         }
+        let mut title = None;
         for group in set.groups.iter().filter(|group| group.enabled) {
             let enabled = group.gems.iter().filter(|entry| entry.enabled);
             if !enabled
@@ -74,7 +75,9 @@ pub fn links_for(
                 .collect::<Vec<_>>();
             if seen.insert((group.label.as_str(), ids)) {
                 links.push(LinkGroup {
-                    set_title: set.title.clone(),
+                    set_title: Arc::clone(
+                        title.get_or_insert_with(|| Arc::from(set.title.as_str())),
+                    ),
                     label: group.label.clone(),
                     gems: enabled
                         .map(|entry| LinkGem {

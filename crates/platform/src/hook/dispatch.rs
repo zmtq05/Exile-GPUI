@@ -132,6 +132,9 @@ enum Completion {
     Tree,
     Wheel,
     Drag,
+    TreeHide,
+    TreeHold(u8),
+    GemCutAlt,
 }
 
 impl Completion {
@@ -144,15 +147,35 @@ impl Completion {
                 down: false,
                 ..
             }) => Some(Self::Drag),
+            HookEvent::Action {
+                action:
+                    Action {
+                        key: ActionKey::TreeHide,
+                        phase: ActionPhase::Release,
+                    },
+                ..
+            } => Some(Self::TreeHide),
+            HookEvent::Action {
+                action:
+                    Action {
+                        key: ActionKey::TreeAscendancy(row @ 1..=4),
+                        phase: ActionPhase::Release,
+                    },
+                ..
+            } => Some(Self::TreeHold(row)),
+            HookEvent::GemCutAlt { .. } => Some(Self::GemCutAlt),
             _ => None,
         }
     }
 }
 
+// 모드/드래그 종료 3건, 좌우 Alt 뗌 2건, 전직 키 뗌 4건, 젬 세공 Alt 상태 1건.
+const RETRY_SLOTS: usize = 3 + 2 + 4 + 1;
+
 #[derive(Default)]
 pub(super) struct EventRetry {
     foreground: ForegroundRetry,
-    completions: [Option<HookEvent>; 3],
+    completions: [Option<HookEvent>; RETRY_SLOTS],
 }
 
 impl EventRetry {
@@ -182,7 +205,7 @@ impl EventRetry {
                 return false;
             }
             self.completions.rotate_left(1);
-            self.completions[2] = None;
+            self.completions[RETRY_SLOTS - 1] = None;
         }
         true
     }
@@ -201,6 +224,17 @@ impl EventRetry {
             self.foreground = ForegroundRetry::None;
         }
         true
+    }
+
+    fn discard_completion(&mut self, kind: Completion) {
+        if let Some(index) = self
+            .completions
+            .iter()
+            .position(|old| old.and_then(Completion::of) == Some(kind))
+        {
+            self.completions[index..].rotate_left(1);
+            self.completions[RETRY_SLOTS - 1] = None;
+        }
     }
 
     pub(super) fn emit(
@@ -225,26 +259,26 @@ impl EventRetry {
             return sent;
         }
 
+        let kind = Completion::of(event);
+        if kind == Some(Completion::GemCutAlt) {
+            self.discard_completion(Completion::GemCutAlt);
+        }
         let sent = if self.flush(tx, game) {
             emit(tx, event, stats)
         } else {
             stats.overflow.fetch_add(1, Ordering::Relaxed);
             false
         };
-        if !sent && let Some(kind) = Completion::of(event) {
-            if let Some(index) = self
-                .completions
-                .iter()
-                .position(|old| old.and_then(Completion::of) == Some(kind))
-            {
-                self.completions[index..].rotate_left(1);
-                self.completions[2] = None;
+        if !sent && let Some(kind) = kind {
+            // 트리 숨김은 두 Alt 키의 뗌을 각각 세므로 합치지 않는다.
+            if !matches!(kind, Completion::TreeHide | Completion::GemCutAlt) {
+                self.discard_completion(kind);
             }
             *self
                 .completions
                 .iter_mut()
                 .find(|slot| slot.is_none())
-                .expect("종류별 종료 한 건") = Some(event);
+                .expect("대기 중인 유형별 최대 이벤트 수 이내") = Some(event);
         }
         sent
     }
@@ -670,7 +704,7 @@ impl Dispatcher {
                 ActionKey::WheelExit | ActionKey::Omni | ActionKey::Universal
             ) | (Mode::Tree, ActionKey::Omni | ActionKey::TreeClose)
         );
-        if binding.consume && !accepts_input() {
+        if (binding.consume || binding.action == ActionKey::TreeHide) && !accepts_input() {
             self.passed[slot] = true;
             let mut verdict = Self::verdict(ev, false, None)?;
             verdict.ends_mode = ends_mode;

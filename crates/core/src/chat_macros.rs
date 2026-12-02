@@ -59,6 +59,9 @@ pub(crate) fn normalize_commands(commands: &mut [String]) -> Result<(), &'static
         return Err("사용자 명령은 최대 9개입니다");
     }
     for command in commands {
+        if command.contains('\0') {
+            return Err("사용자 명령에는 NUL 문자를 사용할 수 없습니다");
+        }
         if command.contains(['\r', '\n', '\u{0085}', '\u{2028}', '\u{2029}'])
             || command.trim().is_empty()
         {

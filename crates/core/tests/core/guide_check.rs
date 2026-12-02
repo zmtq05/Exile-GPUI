@@ -476,3 +476,66 @@ fn globally_empty_combinations_are_reported_once_at_first_meta_act() {
     assert!(!global[0].message.contains("league_start=true"));
     assert_eq!(diagnostics.len(), 2, "{diagnostics:?}");
 }
+
+#[test]
+fn recorded_toml_spans_match_a_linear_unicode_reference() {
+    use exile_core::guide::{SourceLocation, parse_file};
+
+    fn linear(text: &str, offset: usize) -> SourceLocation {
+        let mut location = SourceLocation { line: 1, column: 1 };
+        for (byte, ch) in text.char_indices() {
+            if byte + ch.len_utf8() > offset {
+                break;
+            }
+            if ch == '\n' {
+                location = SourceLocation {
+                    line: location.line + 1,
+                    column: 1,
+                };
+            } else {
+                location.column += 1;
+            }
+        }
+        location
+    }
+
+    for seed in [0x5EED_2026, 0xC0DE_0001] {
+        let mut rng = seed;
+        let mut text = String::from(
+            "[meta]\r\nformat_version = 3\nact = 1\r\ndatapack_min = '3.29'\n[[section]]\r\nid = '합성'\n[[section.page]]\r\narea = '1_1_1'\n",
+        );
+        let mut offsets = Vec::new();
+        for step in 0..160 {
+            let newline = if super::xorshift64(&mut rng) & 1 == 0 {
+                "\r\n"
+            } else {
+                "\n"
+            };
+            text.push_str(&format!("[[section.page.step]]{newline}id = 'synthetic-{step}'{newline}text = '한글😀'{newline}sub = ['가😀', "));
+            let base = format!("section[0].page[0].step[{step}]");
+            offsets.push((format!("{base}.sub[1]"), text.len()));
+            text.push_str(&format!("'둘째']{newline}refs = {{ '한글😀' = "));
+            offsets.push((format!("{base}.refs.한글😀"), text.len()));
+            text.push_str(&format!("'area:1_1_1' }} # 합성 🧪{newline}"));
+        }
+        let file = parse_file(Path::new("act-1.toml"), &text)
+            .unwrap_or_else(|error| panic!("seed={seed:#x} step=160: {error:?}"));
+        for (index, (path, offset)) in offsets.into_iter().enumerate() {
+            assert_eq!(
+                file.locations.get(&path),
+                Some(linear(&text, offset)),
+                "seed={seed:#x} step={} path={path}",
+                index / 2
+            );
+        }
+        let short = "한글😀\r\n행\r\n\n끝";
+        for step in 0..=short.len() + 1 {
+            let loc = linear(short, step);
+            assert_eq!(
+                exile_core::line_col(short, step),
+                (loc.line, loc.column),
+                "seed={seed:#x} step={step}"
+            );
+        }
+    }
+}

@@ -82,9 +82,7 @@ pub(super) fn set_foreground(s: &mut State, game: bool) {
 }
 
 pub(super) fn refresh_foreground(s: &mut State) -> bool {
-    if !s.win_event.is_invalid() {
-        return true;
-    }
+    // 비동기 WinEvent가 도착하기 전에도 입력은 현재 전경을 따라야 한다.
     let pid = (s.foreground_pid)();
     set_foreground(s, pid == Some(s.target_pid));
     pid.is_some()

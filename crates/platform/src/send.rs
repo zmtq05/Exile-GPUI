@@ -375,7 +375,7 @@ fn release_held(
         );
     }
     warn_if_blocked(blocked);
-    if send_blocked {
+    if blocked {
         SendRun::Blocked
     } else {
         SendRun::Stopped
@@ -762,7 +762,7 @@ mod tests {
         let steps = [Down(0x11), Down(0x41), Down(0x56)];
         assert_eq!(
             CANCEL.with(|cancel| run_with(&steps, cancel, || true, capture_blocked)),
-            SendRun::Stopped
+            SendRun::Blocked
         );
         CAPTURE.with_borrow(|state| {
             assert_eq!(

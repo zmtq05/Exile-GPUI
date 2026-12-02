@@ -42,7 +42,7 @@ fn wheel_state() -> (State, async_channel::Receiver<HookEvent>) {
             tx,
             records: async_channel::bounded(1).0,
             stats,
-            target_pid: 0,
+            target_pid: 1,
             foreground_pid: || None,
             game_foreground: false,
             event_retry: EventRetry::default(),
@@ -122,6 +122,11 @@ fn key_input(index: u16, pressed: bool, time: u32) -> bool {
     marked_key_input(index, pressed, time, 0)
 }
 
+fn mock_foreground(state: &mut State, game: bool) {
+    state.game_foreground = game;
+    state.foreground_pid = if game { || Some(1) } else { || Some(2) };
+}
+
 fn marked_key_input(index: u16, pressed: bool, time: u32, marker: usize) -> bool {
     let kb = KBDLLHOOKSTRUCT {
         scanCode: u32::from(index),
@@ -139,7 +144,7 @@ fn marked_key_input(index: u16, pressed: bool, time: u32, marker: usize) -> bool
 
 fn short_long_keyboard() -> (Arc<Controls>, async_channel::Receiver<HookEvent>) {
     let (mut state, rx) = wheel_state();
-    state.game_foreground = true;
+    mock_foreground(&mut state, true);
     state.wheel = None;
     store_mode(&state.controls.mode, Mode::Default);
     state
@@ -291,7 +296,7 @@ fn modified_escape_and_background_input_do_not_dismiss() {
         assert!(!key_input(0x01, false, 102));
         let _ = key_input(modifier, false, 103);
     }
-    with_state(|s| s.game_foreground = false);
+    with_state(|s| mock_foreground(s, false));
     assert!(!key_input(0x01, true, 104));
     assert!(!mouse_input(WM_LBUTTONDOWN, 0, 0));
     assert!(rx.try_recv().is_err());
@@ -466,7 +471,10 @@ fn losing_foreground_cancels_tap_holds_even_when_the_pid_is_unknown() {
         let (_, rx) = short_long_keyboard();
         let down = tick_ms();
         assert!(key_input(scan, true, down));
-        with_state(|s| s.win_event = HWINEVENTHOOK::default());
+        with_state(|s| {
+            s.win_event = HWINEVENTHOOK::default();
+            s.foreground_pid = || None;
+        });
         assert!(key_input(scan, true, down.wrapping_add(10)));
         assert_eq!(rx.try_recv(), Ok(HookEvent::Foreground(false)));
         with_state(|s| emit_deadlines(s, down.wrapping_add(300)));
@@ -734,11 +742,50 @@ fn deadline_checks_foreground_when_win_event_hook_is_unavailable() {
 }
 
 #[test]
+fn stale_win_event_foreground_passes_new_key_and_pairs_held_release() {
+    let (_, rx) = short_long_keyboard();
+    assert!(key_input(0x3a, true, 100));
+    expect_action(&rx, ActionKey::Omni, ActionPhase::Pending);
+    with_state(|s| {
+        assert!(!s.win_event.is_invalid());
+        assert!(s.game_foreground);
+        s.foreground_pid = || Some(2);
+    });
+
+    assert!(!key_input(ESC_SCAN, true, 101));
+    assert!(!key_input(ESC_SCAN, false, 102));
+    assert!(key_input(0x3a, false, 103));
+    assert_eq!(rx.try_recv(), Ok(HookEvent::Foreground(false)));
+    assert!(rx.is_empty());
+}
+
+#[test]
+fn stale_win_event_foreground_cancels_overdue_hold_during_rearm() {
+    let (_, rx) = short_long_keyboard();
+    assert!(key_input(0x3a, true, tick_ms().wrapping_sub(200)));
+    expect_action(&rx, ActionKey::Omni, ActionPhase::Pending);
+    with_state(|s| {
+        assert!(!s.win_event.is_invalid());
+        assert!(s.game_foreground);
+        s.foreground_pid = || Some(2);
+        rearm_deadline(s);
+        assert_eq!(s.deadline_timer, 0);
+    });
+    assert_eq!(rx.try_recv(), Ok(HookEvent::Foreground(false)));
+    assert!(rx.is_empty());
+    assert!(key_input(0x3a, false, tick_ms()));
+    assert!(rx.is_empty());
+}
+
+#[test]
 fn unknown_foreground_preserves_a_blocked_key_pair() {
     let (_, rx) = short_long_keyboard();
     assert!(key_input(0x3a, true, 100));
     expect_action(&rx, ActionKey::Omni, ActionPhase::Pending);
-    with_state(|s| s.win_event = HWINEVENTHOOK::default());
+    with_state(|s| {
+        s.win_event = HWINEVENTHOOK::default();
+        s.foreground_pid = || None;
+    });
     assert!(key_input(0x3a, true, 101));
     assert_eq!(rx.try_recv(), Ok(HookEvent::Foreground(false)));
     assert!(key_input(0x3a, false, 102));
@@ -931,6 +978,22 @@ fn observed_alt_updates_modifiers_and_pairs_release_across_modes() {
     expect_action(&rx, ActionKey::TreePrev, ActionPhase::Press);
 }
 
+#[test]
+fn rejected_tree_hide_press_does_not_release_the_other_alt() {
+    let (_, _) = tree_keyboard();
+    let (tx, rx) = async_channel::bounded(1);
+    with_state(|s| s.tx = tx);
+    assert!(!key_input(0x38, true, 100));
+    assert!(!key_input(0x138, true, 101));
+    expect_action(&rx, ActionKey::TreeHide, ActionPhase::Press);
+    assert!(!key_input(0x138, false, 102));
+    assert!(rx.is_empty());
+
+    assert!(!key_input(0x38, false, 103));
+    expect_action(&rx, ActionKey::TreeHide, ActionPhase::Release);
+    assert!(rx.is_empty());
+}
+
 fn mouse_input(message: u32, x: i32, y: i32) -> bool {
     let mouse = MSLLHOOKSTRUCT {
         pt: windows::Win32::Foundation::POINT { x, y },
@@ -940,6 +1003,26 @@ fn mouse_input(message: u32, x: i32, y: i32) -> bool {
         WPARAM(message as usize),
         LPARAM(&mouse as *const _ as isize),
     )
+}
+
+#[test]
+fn stale_win_event_foreground_passes_new_button_and_pairs_held_release() {
+    let (_, rx) = tree_keyboard();
+    assert!(mouse_input(WM_RBUTTONDOWN, 0, 0));
+    assert_eq!(rx.try_recv(), Ok(button_event(MouseButton::Right, true)));
+    with_state(|s| {
+        assert!(!s.win_event.is_invalid());
+        assert!(s.game_foreground);
+        s.foreground_pid = || Some(2);
+    });
+
+    assert!(!mouse_input(WM_MBUTTONDOWN, 0, 0));
+    assert!(!mouse_input(WM_MBUTTONUP, 0, 0));
+    assert!(mouse_input(WM_RBUTTONUP, 0, 0));
+    assert_eq!(rx.try_recv(), Ok(HookEvent::ModeEnded(EndedMode::Tree)));
+    assert_eq!(rx.try_recv(), Ok(HookEvent::Foreground(false)));
+    assert_eq!(rx.try_recv(), Ok(button_event(MouseButton::Right, false)));
+    assert!(rx.is_empty());
 }
 
 #[test]
@@ -993,7 +1076,10 @@ fn unknown_foreground_passes_button_down_and_releases_owned_tree_button() {
     });
     assert!(mouse_input(WM_RBUTTONDOWN, 0, 0));
     assert_eq!(rx.try_recv(), Ok(button_event(MouseButton::Right, true)));
-    with_state(|s| s.win_event = HWINEVENTHOOK::default());
+    with_state(|s| {
+        s.win_event = HWINEVENTHOOK::default();
+        s.foreground_pid = || None;
+    });
     assert!(!mouse_input(WM_RBUTTONDOWN, 0, 0));
     assert_eq!(load_mode(&controls.mode), Mode::Default);
     assert_eq!(rx.try_recv(), Ok(HookEvent::ModeEnded(EndedMode::Tree)));
@@ -1025,7 +1111,10 @@ fn right_button_blocked_regardless_of_cursor_and_paired() {
     );
     assert!(mouse_input(WM_MBUTTONDOWN, 0, 0));
     assert_eq!(rx.try_recv(), Ok(button_event(MouseButton::Middle, true)));
-    with_state(|s| set_foreground(s, false));
+    with_state(|s| {
+        s.foreground_pid = || Some(2);
+        set_foreground(s, false);
+    });
     assert_eq!(load_mode(&controls.mode), Mode::Default);
     assert_eq!(rx.try_recv(), Ok(HookEvent::ModeEnded(EndedMode::Tree)));
     assert_eq!(rx.try_recv(), Ok(HookEvent::Foreground(false)));
@@ -1112,7 +1201,10 @@ fn ctrl_and_shift_wheel_adjust_tree_while_plain_wheel_passes() {
         }))
     );
 
-    with_state(|s| set_foreground(s, false));
+    with_state(|s| {
+        s.foreground_pid = || Some(2);
+        set_foreground(s, false);
+    });
     assert_eq!(load_mode(&controls.mode), Mode::Default);
     assert_eq!(rx.try_recv(), Ok(HookEvent::ModeEnded(EndedMode::Tree)));
     assert_eq!(rx.try_recv(), Ok(HookEvent::Foreground(false)));
@@ -1300,10 +1392,13 @@ fn debug_records_exclude_other_apps_between_game_keys() {
     let (_, _events) = short_long_keyboard();
     let rx = debug_records(8);
     assert!(!key_input(0x1e, true, 10));
-    with_state(|s| set_foreground(s, false));
+    with_state(|s| {
+        s.foreground_pid = || Some(2);
+        set_foreground(s, false);
+    });
     assert!(!key_input(0x30, true, 20));
     assert!(!key_input(0x30, false, 30));
-    with_state(|s| s.game_foreground = true);
+    with_state(|s| mock_foreground(s, true));
     assert!(!key_input(0x20, true, 40));
     let records: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok().map(|r| r.index)).collect();
     assert_eq!(records, [0x1e, 0x20]);
@@ -1517,7 +1612,7 @@ fn keyboard_observes_popup_open_and_close_without_a_message_pump_turn() {
 #[test]
 fn wheel_passes_only_over_overflowing_popup() {
     let (mut state, _) = wheel_state();
-    state.game_foreground = true;
+    mock_foreground(&mut state, true);
     STATE.with(|slot| *slot.borrow_mut() = Some(state));
     let rect = crate::PhysicalRect {
         x: -200,
@@ -1552,7 +1647,7 @@ fn wheel_passes_only_over_overflowing_popup() {
 #[test]
 fn mouse_wheel_blocks_and_throttles_but_marked_input_passes() {
     let (mut state, rx) = wheel_state();
-    state.game_foreground = true;
+    mock_foreground(&mut state, true);
     let epoch = wheel_epoch(store_mode(&state.controls.mode, Mode::Wheel));
     STATE.with(|slot| *slot.borrow_mut() = Some(state));
     let mut mouse = MSLLHOOKSTRUCT {
@@ -1583,7 +1678,7 @@ fn mouse_buttons_pass_and_end_wheel_once() {
         WM_XBUTTONDOWN,
     ] {
         let (mut state, rx) = wheel_state();
-        state.game_foreground = true;
+        mock_foreground(&mut state, true);
         STATE.with(|slot| *slot.borrow_mut() = Some(state));
         let mouse = MSLLHOOKSTRUCT::default();
         assert!(!handle_mouse(
@@ -1617,7 +1712,7 @@ fn wheel_exit_keys_block_repeat_and_release_without_actions() {
             1000,
             200,
         );
-        state.game_foreground = true;
+        mock_foreground(&mut state, true);
         state
             .controls
             .omni_profile

@@ -58,3 +58,15 @@ fn empty_long_press_lists_and_missing_short_command() {
     assert_eq!(custom_short(&settings.chat_macros), Some("/dnd"));
     assert!(custom_menu(&settings.chat_macros).is_empty());
 }
+
+#[test]
+fn nul_is_rejected_in_any_part_of_a_command() {
+    for (step, command) in [r"\u0000/dnd", r"/dnd\u0000상태", r"/dnd\u0000 "]
+        .into_iter()
+        .enumerate()
+    {
+        let text = format!("[chat_macros]\ncustom = [\"{command}\"]");
+        let error = Settings::parse(Path::new("settings.toml"), &text).expect_err("NUL is invalid");
+        assert!(error.message.contains("NUL"), "step={step}");
+    }
+}

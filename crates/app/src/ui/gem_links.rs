@@ -62,6 +62,18 @@ struct Group {
     gems: Vec<GemLabel>,
 }
 
+fn group_heading(set_title: &str, label: &str) -> SharedString {
+    fn truncate(text: &str) -> &str {
+        const LIMIT: usize = 80;
+        let end = text
+            .char_indices()
+            .nth(LIMIT)
+            .map_or(text.len(), |(byte, _)| byte);
+        &text[..end]
+    }
+    format!("{} · {}", truncate(set_title), truncate(label)).into()
+}
+
 pub struct GemLinksView {
     title: GemLabel,
     groups: Vec<Group>,
@@ -91,7 +103,7 @@ impl GemLinksView {
                 .into_iter()
                 .take(LIMIT)
                 .map(|group| Group {
-                    heading: format!("{} · {}", group.set_title, group.label).into(),
+                    heading: group_heading(&group.set_title, &group.label),
                     gems: group
                         .gems
                         .into_iter()
@@ -245,5 +257,19 @@ impl GemLinksWindow {
             window::hide(self.window.hwnd());
         }
         self.window.close(cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::group_heading;
+
+    #[test]
+    fn group_heading_limits_both_fields_at_utf8_boundaries() {
+        let title = "제".repeat(4_096);
+        let label = "💎".repeat(4_096);
+        let expected = format!("{} · {}", "제".repeat(80), "💎".repeat(80));
+        assert_eq!(&*group_heading(&title, &label), expected);
+        assert_eq!(&*group_heading("세트", "보조"), "세트 · 보조");
     }
 }

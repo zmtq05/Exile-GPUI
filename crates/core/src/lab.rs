@@ -43,6 +43,8 @@ pub enum LabError {
     NoRooms,
     #[error("미궁 방 데이터에 난이도가 없습니다")]
     NoDifficulty,
+    #[error("미궁 방 ID가 중복되었습니다: {0}")]
+    DuplicateRoom(String),
 }
 
 #[derive(Deserialize)]
@@ -100,12 +102,12 @@ impl Compass {
         if raw.difficulty.trim().is_empty() {
             return Err(LabError::NoDifficulty);
         }
-        let ids: HashMap<_, _> = raw
-            .rooms
-            .iter()
-            .enumerate()
-            .map(|(idx, room)| (room.id.as_str(), idx))
-            .collect();
+        let mut ids = HashMap::with_capacity(raw.rooms.len());
+        for (index, room) in raw.rooms.iter().enumerate() {
+            if ids.insert(room.id.as_str(), index).is_some() {
+                return Err(LabError::DuplicateRoom(room.id.clone()));
+            }
+        }
         let links: Vec<Vec<usize>> = raw
             .rooms
             .iter()

@@ -49,13 +49,36 @@ fn campaign(game: Game) -> &'static Campaign {
 }
 
 /// 슬롯에 저장하는 값. 수동 실행 여부와 단조 시각은 저장하지 않는다.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct CampaignTimer {
     started_at: Option<String>,
     splits: Vec<Duration>,
     act_index: usize,
     current: Duration,
     completed: bool,
+}
+
+impl<'de> Deserialize<'de> for CampaignTimer {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(remote = "CampaignTimer")]
+        struct StoredTimer {
+            started_at: Option<String>,
+            splits: Vec<Duration>,
+            act_index: usize,
+            current: Duration,
+            completed: bool,
+        }
+
+        let timer = StoredTimer::deserialize(d)?;
+        timer
+            .splits
+            .iter()
+            .copied()
+            .try_fold(timer.current, Duration::checked_add)
+            .ok_or_else(|| serde::de::Error::custom("캠페인 타이머의 총 시간이 범위를 넘습니다"))?;
+        Ok(timer)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,7 +118,7 @@ impl CampaignTimer {
     }
 
     pub fn elapse(&mut self, duration: Duration) {
-        self.current += duration;
+        self.current = self.current.saturating_add(duration);
     }
 
     pub fn enter_area(&mut self, game: Game, act: u8, is_hideout: bool) -> Split {
@@ -122,7 +145,10 @@ impl CampaignTimer {
     }
 
     fn total(&self) -> Duration {
-        self.current + self.splits.iter().sum::<Duration>()
+        self.splits
+            .iter()
+            .copied()
+            .fold(self.current, Duration::saturating_add)
     }
 
     pub fn display(&self, game: Game, running: bool) -> TimerDisplay {

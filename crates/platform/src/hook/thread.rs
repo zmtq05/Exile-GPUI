@@ -25,7 +25,7 @@ use super::controls::{Controls, MenuWatch};
 use super::dispatch::{
     Dispatcher, EventRetry, HookEvent, HookStats, InputRecord, modifier_bits_from_sides,
 };
-use super::foreground::{foreground_proc, refresh_foreground, watchdog};
+use super::foreground::{foreground_proc, watchdog};
 use super::keyboard::{
     async_key_down, emit_deadlines, keyboard_proc, physical_modifier_sides, rearm_deadline,
 };
@@ -559,9 +559,7 @@ pub(super) fn install_hook() -> windows::core::Result<HHOOK> {
 pub(super) fn on_timer(id: usize) {
     with_state(|s| {
         if id == s.deadline_timer {
-            if refresh_foreground(s) && s.game_foreground {
-                emit_deadlines(s, tick_ms());
-            }
+            emit_deadlines(s, tick_ms());
             rearm_deadline(s);
         } else if id == s.watchdog_timer {
             let mode = load_mode(&s.controls.mode);

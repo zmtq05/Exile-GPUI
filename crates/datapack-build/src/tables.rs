@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::path::Path;
 
-use anyhow::{Context, bail};
+use anyhow::{Context, bail, ensure};
 use exile_core::datapack::{
     AreaEntry, AscendancyEntry, BaseEntry, Choice, GemEntry, GemKind, Gems, Items, NameEntry,
     Names, Offer, QuestEntry, QuestRewards,
@@ -615,6 +615,7 @@ pub fn run(
 ) -> anyhow::Result<TablesReport> {
     check_extract_meta(raw_dir, cfg)?;
     let t = Tables::load(raw_dir)?;
+    validate_quest_rows(&t)?;
     let mut ctx = Ctx::default();
 
     let mut names = Names {
@@ -819,13 +820,7 @@ pub fn run(
         let Some(gem) = gem_by_base.get(&r.Reward) else {
             continue;
         };
-        let Some((offer_id, quest)) = offer_meta.get(r.RewardOffer) else {
-            ctx.err(format!(
-                "QuestRewards 행 {}: 없는 QuestRewardOffers 행 {}",
-                r.index, r.RewardOffer
-            ));
-            continue;
-        };
+        let (offer_id, quest) = &offer_meta[r.RewardOffer];
         let mut classes = Classes {
             all: r.Characters.is_empty(),
             set: BTreeSet::new(),
@@ -1028,6 +1023,48 @@ pub fn run(
         english_fallback: ctx.english_fallback,
         item_name_warnings,
     })
+}
+
+fn validate_quest_rows(t: &Tables) -> anyhow::Result<()> {
+    let mut offer_ids = BTreeSet::new();
+    for offer in &t.quest_reward_offers.en {
+        ensure!(
+            offer_ids.insert(offer.Id.as_str()),
+            "QuestRewardOffers: 중복 Id {}",
+            offer.Id
+        );
+    }
+    let offers = t.quest_reward_offers.en.len();
+    let bases = t.base_item_types.en.len();
+    for (language, rewards, talks) in [
+        ("English", &t.quest_rewards.en, &t.npc_talk.en),
+        ("Korean", &t.quest_rewards.ko, &t.npc_talk.ko),
+    ] {
+        for reward in rewards {
+            ensure!(
+                reward.Reward < bases,
+                "QuestRewards {language} 행 {}: Reward에 없는 BaseItemTypes 행 {}",
+                reward.index,
+                reward.Reward
+            );
+            ensure!(
+                reward.RewardOffer < offers,
+                "QuestRewards {language} 행 {}: 없는 QuestRewardOffers 행 {}",
+                reward.index,
+                reward.RewardOffer
+            );
+        }
+        for talk in talks {
+            if let Some(offer) = talk.QuestRewardOffersKey {
+                ensure!(
+                    offer < offers,
+                    "NPCTalk {language} 행 {}: 없는 QuestRewardOffers 행 {offer}",
+                    talk.index
+                );
+            }
+        }
+    }
+    Ok(())
 }
 
 fn add_class_names(

@@ -46,23 +46,93 @@ struct VendorProvenance<'a> {
     fetched_at: Cow<'a, str>,
 }
 
+fn reject_link(path: &Path, metadata: &fs::Metadata) -> std::io::Result<()> {
+    #[cfg(windows)]
+    let reparse_point = {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    };
+    #[cfg(not(windows))]
+    let reparse_point = false;
+    if metadata.file_type().is_symlink() || reparse_point {
+        return Err(std::io::Error::new(
+            ErrorKind::InvalidData,
+            format!("심볼릭 링크 또는 재분석 지점: {}", path.display()),
+        ));
+    }
+    Ok(())
+}
+
+fn checked_metadata(path: &Path) -> std::io::Result<fs::Metadata> {
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        checked_metadata(parent)?;
+    }
+    let metadata = fs::symlink_metadata(path)?;
+    reject_link(path, &metadata)?;
+    Ok(metadata)
+}
+
+fn metadata_if_present(path: &Path) -> anyhow::Result<Option<fs::Metadata>> {
+    match checked_metadata(path) {
+        Ok(metadata) => Ok(Some(metadata)),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error).with_context(|| format!("{} 확인 실패", path.display())),
+    }
+}
+
+fn check_file(path: &Path) -> anyhow::Result<()> {
+    let metadata =
+        checked_metadata(path).with_context(|| format!("{} 확인 실패", path.display()))?;
+    ensure!(
+        metadata.is_file(),
+        "일반 파일이 아닌 항목: {}",
+        path.display()
+    );
+    Ok(())
+}
+
+fn copy_file(source: &Path, destination: &Path) -> anyhow::Result<()> {
+    check_file(source)?;
+    fs::copy(source, destination)
+        .with_context(|| format!("파일 복사 실패: {}", source.display()))?;
+    Ok(())
+}
+
+fn add_member(
+    files: &mut BTreeMap<String, PathBuf>,
+    relative: &Path,
+    source: PathBuf,
+) -> anyhow::Result<()> {
+    let name = relative
+        .to_str()
+        .context("파일 경로가 UTF-8이 아닙니다")?
+        .replace('\\', "/");
+    ensure!(
+        name.split('/').all(|part| !matches!(part, "" | "." | "..")),
+        "잘못된 팩 경로: {name}"
+    );
+    ensure!(!files.contains_key(&name), "중복된 ZIP 멤버 경로: {name}");
+    files.insert(name, source);
+    Ok(())
+}
+
 fn files_in(
     root: &Path,
     relative: &Path,
     files: &mut BTreeMap<String, PathBuf>,
 ) -> anyhow::Result<()> {
-    for entry in fs::read_dir(root.join(relative))? {
+    let dir = root.join(relative);
+    checked_metadata(&dir).with_context(|| format!("{} 확인 실패", dir.display()))?;
+    for entry in fs::read_dir(dir)? {
         let entry = entry?;
         let path = relative.join(entry.file_name());
-        let kind = entry.file_type()?;
-        if kind.is_dir() {
+        let metadata = entry.metadata()?;
+        reject_link(&entry.path(), &metadata)?;
+        if metadata.is_dir() {
             files_in(root, &path, files)?;
-        } else if kind.is_file() {
-            let name = path
-                .to_str()
-                .context("파일 경로가 UTF-8이 아닙니다")?
-                .replace('\\', "/");
-            files.insert(name, root.join(path));
+        } else if metadata.is_file() {
+            add_member(files, &path, entry.path())?;
         } else {
             bail!("일반 파일이 아닌 항목: {}", entry.path().display());
         }
@@ -76,7 +146,7 @@ fn copy_staged_dir(staging: &Path, output: &Path, dir: &str) -> anyhow::Result<(
     for (relative, source) in files {
         let dest = output.join(relative);
         fs::create_dir_all(dest.parent().context("출력 상위 폴더가 없습니다")?)?;
-        fs::copy(source, dest)?;
+        copy_file(&source, &dest)?;
     }
     Ok(())
 }
@@ -99,7 +169,9 @@ fn copy_tree(
         );
         return Ok((Vec::new(), "없음".into()));
     }
-    let bytes = fs::read(tree.join("index.json")).context(STALE_TREE)?;
+    let index_path = tree.join("index.json");
+    check_file(&index_path).context(STALE_TREE)?;
+    let bytes = fs::read(index_path).context(STALE_TREE)?;
     let index: TreeIndex = serde_json::from_slice(&bytes).context(STALE_TREE)?;
     ensure!(
         index.versions.len() == cfg.tree_leagues as usize && tree.join("orbits.json").is_file(),
@@ -122,6 +194,7 @@ fn copy_tree(
         );
     }
     let legacy_tags = if cfg.tree_legacy_leagues > 0 {
+        check_file(&changes_path).context(STALE_CHANGES)?;
         let bytes = fs::read(&changes_path).context(STALE_CHANGES)?;
         let changes: TreeChanges = serde_json::from_slice(&bytes).context(STALE_CHANGES)?;
         ensure!(
@@ -169,12 +242,14 @@ fn copy_assets(staging: &Path, output: &Path) -> anyhow::Result<String> {
         }
     }
     let source_patch_file = staging.join(assets::SOURCE_PATCH_FILE);
-    let source_patch = fs::read_to_string(&source_patch_file).with_context(|| {
+    let read_error = || {
         format!(
-            "staging 에셋 원본 패치를 읽을 수 없습니다: {}. `datapack-build assets`를 다시 실행하세요",
+            "{}: staging 에셋 원본 패치를 읽을 수 없습니다. `datapack-build assets`를 다시 실행하세요",
             source_patch_file.display()
         )
-    })?;
+    };
+    check_file(&source_patch_file).with_context(read_error)?;
+    let source_patch = fs::read_to_string(&source_patch_file).with_context(read_error)?;
     PatchVersion::parse(&source_patch).with_context(|| {
         format!(
             "{}: 잘못된 패치 번호 {source_patch:?}",
@@ -185,14 +260,7 @@ fn copy_assets(staging: &Path, output: &Path) -> anyhow::Result<String> {
     fs::create_dir(output.join("fonts"))?;
     for relative in assets::staged_files() {
         let source = staging.join(&relative);
-        let metadata = fs::symlink_metadata(&source)
-            .with_context(|| format!("staging 에셋 확인 실패: {}", source.display()))?;
-        ensure!(
-            metadata.is_file(),
-            "일반 파일이 아닌 항목: {}",
-            source.display()
-        );
-        fs::copy(&source, output.join(relative))
+        copy_file(&source, &output.join(relative))
             .with_context(|| format!("staging 에셋 복사 실패: {}", source.display()))?;
     }
     Ok(source_patch)
@@ -200,37 +268,31 @@ fn copy_assets(staging: &Path, output: &Path) -> anyhow::Result<String> {
 
 fn copy_hints(repo: &Path, output: &Path, game: Game) -> anyhow::Result<()> {
     let source = repo.join("tools/datapack/hints").join(game.token());
-    let images = match fs::read_dir(&source) {
-        Ok(images) => images,
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
-        Err(error) => {
-            return Err(error).with_context(|| format!("{} 읽기 실패", source.display()));
-        }
-    };
+    if metadata_if_present(&source)?.is_none() {
+        return Ok(());
+    }
+    let images = fs::read_dir(&source)?;
     let dest = output.join("hints");
     fs::create_dir(&dest)?;
     for entry in images {
         let entry = entry?;
         let path = entry.path();
         if path.extension().is_some_and(|ext| ext == "jpg") {
-            ensure!(
-                entry.file_type()?.is_file(),
-                "일반 파일이 아닌 항목: {}",
-                path.display()
-            );
-            fs::copy(&path, dest.join(entry.file_name()))
+            copy_file(&path, &dest.join(entry.file_name()))
                 .with_context(|| format!("그림 힌트 복사 실패: {}", path.display()))?;
         }
     }
     let notice = "NOTICE-Exile-UI-hints.txt";
-    fs::copy(source.join(notice), output.join(notice))
+    copy_file(&source.join(notice), &output.join(notice))
         .context("그림 힌트 고지 파일을 복사하지 못했습니다")?;
     Ok(())
 }
 
 fn copy_layouts(repo: &Path, build_dir: &Path, output: &Path, game: Game) -> anyhow::Result<()> {
-    let Some((names, zones)) = crate::layouts::read_cache(&crate::layouts::cache_dir(build_dir))?
-    else {
+    let cache = crate::layouts::cache_dir(build_dir);
+    let list = cache.join(crate::layouts::LIST_FILE);
+    metadata_if_present(&list)?;
+    let Some((names, zones)) = crate::layouts::read_cache(&cache)? else {
         println!(
             "지역 배치 그림을 받지 않아 팩에 넣지 않습니다. `datapack-build layouts`로 받으세요"
         );
@@ -242,26 +304,26 @@ fn copy_layouts(repo: &Path, build_dir: &Path, output: &Path, game: Game) -> any
         .iter()
         .filter(|name| name.as_str() != crate::layouts::EXPLANATION)
     {
-        fs::copy(zones.join(name), dest.join(name))
+        copy_file(&zones.join(name), &dest.join(name))
             .with_context(|| format!("지역 배치 그림 복사 실패: {name}"))?;
     }
     let notice = exile_core::layouts::NOTICE;
-    fs::copy(
-        repo.join("tools/datapack/layouts")
+    copy_file(
+        &repo
+            .join("tools/datapack/layouts")
             .join(game.token())
             .join(notice),
-        output.join(notice),
+        &output.join(notice),
     )
     .context("지역 배치 그림 고지 파일을 복사하지 못했습니다")?;
     Ok(())
 }
 
 fn vendor_file_present(path: &Path) -> anyhow::Result<bool> {
-    match fs::symlink_metadata(path) {
-        Ok(meta) if meta.is_file() => Ok(true),
-        Ok(_) => bail!("일반 파일이 아닌 항목: {}", path.display()),
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(error).with_context(|| format!("{} 확인 실패", path.display())),
+    match metadata_if_present(path)? {
+        Some(meta) if meta.is_file() => Ok(true),
+        Some(_) => bail!("일반 파일이 아닌 항목: {}", path.display()),
+        None => Ok(false),
     }
 }
 
@@ -362,7 +424,10 @@ pub fn run(build_dir: &Path, repo: &Path, cfg: &BuildConfig) -> anyhow::Result<P
         Game::Poe1 => (repo.join("dist"), "datapack"),
         Game::Poe2 => (build_dir.to_owned(), "datapack-poe2"),
     };
-    let _lock = staging::Lock::acquire(&build_dir.join("pack-staging").join(&cfg.patch))?;
+    let staging = build_dir.join("pack-staging").join(&cfg.patch);
+    metadata_if_present(&staging)?;
+    metadata_if_present(&dist)?;
+    let _lock = staging::Lock::acquire(&staging)?;
     fs::create_dir_all(&dist)?;
     let (temporary, backup) =
         staging::generation_paths(&dist, "pack", "", &staging::generation_id()?);
@@ -435,7 +500,7 @@ fn build(
         Game::Poe2 => {
             fs::create_dir(output.join("game"))?;
             for file in ["game/names.json", "game/gems.json", "game/items.json"] {
-                fs::copy(staging.join(file), output.join(file))
+                copy_file(&staging.join(file), &output.join(file))
                     .with_context(|| format!("staging 게임 자료 복사 실패: {file}"))?;
             }
         }
@@ -453,23 +518,26 @@ fn build(
         Game::Poe1 => (copy_vendor(&staging, output)?, repo.join("guide")),
         Game::Poe2 => (None, repo.join("guide-poe2")),
     };
+    metadata_if_present(&guide_source)?;
     let files = guide_files_in(&guide_source);
     let has_guide = !files.is_empty();
     if cfg.game == Game::Poe1 || has_guide {
         let guide = output.join("guide");
         fs::create_dir_all(&guide)?;
         for source in files {
-            fs::copy(
+            copy_file(
                 &source,
-                guide.join(source.file_name().context("가이드 파일 이름이 없습니다")?),
+                &guide.join(source.file_name().context("가이드 파일 이름이 없습니다")?),
             )?;
         }
         let notice = "NOTICE-Exile-UI.txt";
-        fs::copy(guide_source.join(notice), output.join(notice))
+        copy_file(&guide_source.join(notice), &output.join(notice))
             .context("Exile-UI MIT 고지 파일을 복사하지 못했습니다")?;
     }
     if cfg.game == Game::Poe1 {
-        let license = fs::read_to_string(repo.join("tools/extract/vendor/exile-leveling/LICENSE"))
+        let license_path = repo.join("tools/extract/vendor/exile-leveling/LICENSE");
+        check_file(&license_path)?;
+        let license = fs::read_to_string(license_path)
             .context("exile-leveling MIT 라이선스를 읽지 못했습니다")?;
         fs::write(
             output.join("NOTICE-exile-leveling.txt"),
@@ -503,6 +571,8 @@ fn build(
         .iter()
         .map(|(name, path)| Ok((name.clone(), hash_file(path)?)))
         .collect::<anyhow::Result<BTreeMap<_, _>>>()?;
+    let meta_path = output.join("meta.json");
+    add_member(&mut files, Path::new("meta.json"), meta_path.clone())?;
     let revision = git_revision(repo);
     let meta = Meta {
         format_version: DATAPACK_FORMAT,
@@ -521,14 +591,13 @@ fn build(
         files: hashes,
     };
     let json = serde_json::to_string_pretty(&meta)? + "\n";
-    fs::write(output.join("meta.json"), json)?;
+    fs::write(meta_path, json)?;
     let pack = DataPack::load(output, cfg.game)?;
     if cfg.game == Game::Poe1 {
         crate::check::read_trees(&pack, None)?;
     }
     crate::check::check_pack_guide(output, &pack)?;
     let id = ContentHashes::read(output, &meta.files)?.id();
-    files.insert("meta.json".into(), output.join("meta.json"));
     let mut zip = zip::ZipWriter::new(fs::File::create(zip_path)?);
     let options = SimpleFileOptions::default()
         .compression_method(zip::CompressionMethod::Stored)
@@ -539,4 +608,24 @@ fn build(
     }
     zip.finish()?.flush()?;
     Ok(id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalized_member_collision_preserves_the_first_path() {
+        let mut files = BTreeMap::new();
+        let name = "game/nested/file.txt";
+        add_member(&mut files, Path::new(name), "first".into()).unwrap();
+        let error = add_member(
+            &mut files,
+            Path::new(r"game\nested\file.txt"),
+            "second".into(),
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains(name));
+        assert_eq!(files, BTreeMap::from([(name.into(), "first".into())]));
+    }
 }

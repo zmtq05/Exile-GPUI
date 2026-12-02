@@ -612,3 +612,76 @@ fn format_zero_and_out_of_range_active_slot_are_treated_as_broken() {
             .starts_with("test.json.broken-")
     );
 }
+
+#[test]
+fn campaign_timer_sum_boundary_uses_broken_slot_path() {
+    use exile_core::timer::CampaignTimer;
+    use std::time::Duration;
+
+    let split = Duration::MAX - Duration::from_nanos(2);
+    for (step, (splits, current, valid)) in [
+        (
+            vec![split, Duration::from_nanos(1)],
+            Duration::from_nanos(1),
+            true,
+        ),
+        (
+            vec![split, Duration::from_nanos(1)],
+            Duration::from_nanos(2),
+            false,
+        ),
+        (
+            vec![Duration::MAX, Duration::from_nanos(1)],
+            Duration::ZERO,
+            false,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let dir = TestDir::new();
+        let mut slot = serde_json::to_value(SlotState::default()).unwrap();
+        slot["campaign_timer"]["splits"] = serde_json::json!(splits);
+        slot["campaign_timer"]["current"] = serde_json::json!(current);
+        assert_eq!(
+            serde_json::from_value::<CampaignTimer>(slot["campaign_timer"].clone()).is_ok(),
+            valid,
+            "step={step}"
+        );
+        let bytes = serde_json::to_vec(&slot).unwrap();
+        let path = dir.file();
+        save_atomic_bytes(&path, &bytes).unwrap();
+        let loaded = load_or_default::<SlotState>(&path);
+        assert!(loaded.writable, "step={step}");
+        if valid {
+            assert!(loaded.notices.is_empty(), "step={step}");
+            assert_eq!(
+                loaded
+                    .value
+                    .campaign_timer
+                    .display(exile_core::game::Game::Poe1, false)
+                    .total,
+                u64::MAX,
+                "step={step}"
+            );
+            assert_eq!(fs::read(&path).unwrap(), bytes, "step={step}");
+        } else {
+            assert_eq!(loaded.value, SlotState::default(), "step={step}");
+            assert_eq!(loaded.notices.len(), 1, "step={step}");
+            assert!(!path.exists(), "step={step}");
+            let backup = fs::read_dir(path.parent().unwrap())
+                .unwrap()
+                .next()
+                .unwrap()
+                .unwrap();
+            assert!(
+                backup
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("test.json.broken-"),
+                "step={step}"
+            );
+            assert_eq!(fs::read(backup.path()).unwrap(), bytes, "step={step}");
+        }
+    }
+}

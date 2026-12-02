@@ -94,6 +94,10 @@ impl HintHold {
 }
 
 impl GuideHint {
+    pub(super) fn holds_guide(&self, guide_shown: bool) -> bool {
+        guide_shown && self.hold.is_some()
+    }
+
     pub(super) fn key(&mut self, cx: &mut AsyncApp, phase: ActionPhase, generation: u64) {
         match phase {
             ActionPhase::Long => {
@@ -282,5 +286,49 @@ impl Coordinator {
         };
         self.overlays.guide_hint.hold = Some(hold);
         raised
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use exile_core::guide_fade::GuideFade;
+
+    use super::*;
+
+    #[test]
+    fn held_hint_keeps_the_visible_guide_until_a_full_idle_period_after_release() {
+        let app = gpui::TestAppContext::single();
+        let mut cx = app.to_async();
+        let mut hint = GuideHint::default();
+        let mut fade = GuideFade::default();
+        let start = Instant::now();
+        let timeout = Duration::from_secs(5);
+        let expired = start + timeout;
+        assert!(fade.update(start, Some(timeout), false, false).0);
+
+        hint.key(&mut cx, ActionPhase::Long, 0);
+        assert!(!hint.holds_guide(false));
+        assert_eq!(
+            fade.update(expired, Some(timeout), hint.holds_guide(true), false),
+            (true, None)
+        );
+
+        hint.key(&mut cx, ActionPhase::Release, 0);
+        assert_eq!(
+            fade.update(expired, Some(timeout), hint.holds_guide(true), false),
+            (true, Some(expired + timeout))
+        );
+        assert!(
+            !fade
+                .update(
+                    expired + timeout,
+                    Some(timeout),
+                    hint.holds_guide(true),
+                    false
+                )
+                .0
+        );
     }
 }
