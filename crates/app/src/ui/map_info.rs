@@ -4,10 +4,13 @@ use exile_core::{
     geometry::{PhysicalPoint, PhysicalRect, physical_height_ceil},
     map_info::{MapReport, MatchedMod, ModDanger},
 };
-use exile_platform::window::{self, WindowMode};
+use exile_platform::{
+    hook::HookHandle,
+    window::{self, WindowMode},
+};
 use gpui::{
-    AsyncApp, Context, Div, EventEmitter, FontWeight, Render, Rgba, SharedString, Subscription,
-    Window, div, prelude::*, rgb,
+    AsyncApp, ClickEvent, Context, Div, EventEmitter, FontWeight, MouseButton, Render, Rgba,
+    SharedString, Subscription, Window, WindowId, div, prelude::*, rgb,
 };
 
 use super::theme::{self, ButtonKind, Theme};
@@ -119,6 +122,7 @@ impl Render for MapInfoView {
                     ("수량", report.quantity),
                     ("희귀도", report.rarity),
                     ("무리 규모", report.pack_size),
+                    ("아틀라스 획득물", report.atlas_loot),
                 ]
                 .into_iter()
                 .filter_map(|(label, value)| {
@@ -141,7 +145,12 @@ impl Render for MapInfoView {
             .flex_wrap()
             .gap(theme.px(4., scale));
         let risk = if critical == 0 && warn == 0 {
-            risk.child(badge("위험 모드 없음", theme::TEXT, theme, scale))
+            let (label, color) = if report.is_uncertain() {
+                ("위험도 미확인", theme::WARNING)
+            } else {
+                ("위험 모드 없음", theme::TEXT)
+            };
+            risk.child(badge(label, color, theme, scale))
         } else {
             risk.child(badge(
                 format!("치명적 {critical}"),
@@ -197,7 +206,11 @@ impl Render for MapInfoView {
                         theme::settings_button("✕", ButtonKind::Normal, theme, scale)
                             .id("map-info-close")
                             .debug_selector(|| "map-info-close".into())
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(MapInfoEvent::Close))),
+                            .on_click(cx.listener(|_, event: &ClickEvent, _, cx| {
+                                if is_left_click(event) {
+                                    cx.emit(MapInfoEvent::Close);
+                                }
+                            })),
                     ),
             )
             .child(risk)
@@ -231,7 +244,11 @@ impl Render for MapInfoView {
                     theme::settings_button("아이템 링크 열기", ButtonKind::Primary, theme, scale)
                         .id("map-info-item-links")
                         .debug_selector(|| "map-info-item-links".into())
-                        .on_click(cx.listener(|_, _, _, cx| cx.emit(MapInfoEvent::OpenItemLinks))),
+                        .on_click(cx.listener(|_, event: &ClickEvent, _, cx| {
+                            if is_left_click(event) {
+                                cx.emit(MapInfoEvent::OpenItemLinks);
+                            }
+                        })),
                 )
             });
         let measured = Rc::clone(&self.measured);
@@ -247,9 +264,23 @@ impl Render for MapInfoView {
     }
 }
 
+pub(super) fn is_left_click(event: &ClickEvent) -> bool {
+    matches!(event, ClickEvent::Mouse(event)
+        if event.down.button == MouseButton::Left && event.up.button == MouseButton::Left)
+}
+
+pub(crate) enum MapInfoPlacement {
+    Waiting,
+    Shown,
+    Unchanged,
+}
+
 pub(crate) struct MapInfoWindow {
     window: OverlayWindow<MapInfoView>,
     _subscription: Subscription,
+    hook: Option<Rc<HookHandle>>,
+    dismiss_id: u64,
+    watch_armed: bool,
     measured: Rc<Cell<u32>>,
     font_size: u8,
     cursor: Option<PhysicalPoint>,
@@ -268,7 +299,8 @@ impl MapInfoWindow {
         client: PhysicalRect,
         scale: f32,
         cursor: Option<PhysicalPoint>,
-        mut on_event: impl FnMut(MapInfoEvent) + 'static,
+        hook: Option<Rc<HookHandle>>,
+        mut on_event: impl FnMut(WindowId, MapInfoEvent) + 'static,
     ) -> anyhow::Result<Self> {
         let measured = Rc::clone(&view.measured);
         let mut subscription = None;
@@ -277,9 +309,10 @@ impl MapInfoWindow {
             let initial = gem_links_rect(client, font_size, max_height(font_size), cursor);
             let limits = (initial.width, initial.height);
             view.limits = Some(limits);
-            open_hidden_overlay(cx, initial, scale, |_, cx| {
+            open_hidden_overlay(cx, initial, scale, |window, cx| {
+                let id = window.window_handle().window_id();
                 subscription = Some(cx.subscribe(&cx.entity(), move |_, _, &event, _| {
-                    on_event(event);
+                    on_event(id, event);
                 }));
                 view
             })
@@ -293,9 +326,16 @@ impl MapInfoWindow {
             opened.close(cx);
             anyhow::bail!("지도 정보 창의 내용 높이를 측정하지 못했습니다");
         }
+        let dismiss_id = opened.handle().window_id().as_u64();
+        if let Some(hook) = &hook {
+            hook.prepare_item_menu(dismiss_id);
+        }
         Ok(Self {
             window: opened,
             _subscription: subscription.expect("지도 정보 창 이벤트 구독"),
+            hook,
+            dismiss_id,
+            watch_armed: false,
             measured,
             font_size,
             cursor,
@@ -304,12 +344,20 @@ impl MapInfoWindow {
         })
     }
 
+    pub fn id(&self) -> WindowId {
+        self.window.handle().window_id()
+    }
+
+    pub fn dismiss_id(&self) -> u64 {
+        self.dismiss_id
+    }
+
     pub fn place(
         &mut self,
         cx: &mut AsyncApp,
         client: PhysicalRect,
         foreground: impl Fn() -> bool,
-    ) -> bool {
+    ) -> MapInfoPlacement {
         let rect = gem_links_rect(
             client,
             self.font_size,
@@ -331,29 +379,52 @@ impl MapInfoWindow {
             self.cursor,
         );
         let hwnd = self.window.hwnd();
+        let moved = self.placed != Some(rect);
         if rect.width == 0
             || rect.height == 0
-            || self.placed == Some(rect)
+            || (!moved && (self.watch_armed || self.hook.is_none()))
             || !foreground()
-            || place_overlay_and_measure(hwnd, rect) != Some(rect)
         {
-            return false;
+            return MapInfoPlacement::Unchanged;
         }
-        if self.placed.is_some() {
-            self.placed = Some(rect);
-            return false;
+        if let Some(hook) = &self.hook {
+            if moved && self.watch_armed {
+                // The hook has a single rectangle. Disarm it before moving the window.
+                self.watch_armed = false;
+                hook.clear_item_menu();
+                hook.prepare_item_menu(self.dismiss_id);
+            }
+            match hook.item_menu_mouse_prepared(self.dismiss_id) {
+                None => return MapInfoPlacement::Waiting,
+                Some(false) => {
+                    log::warn!("지도 정보 창 바깥 클릭 감시를 시작하지 못했습니다");
+                    hook.clear_item_menu();
+                    self.hook = None;
+                }
+                Some(true) => {}
+            }
         }
-        if !foreground() {
-            return false;
+        if place_overlay_and_measure(hwnd, rect) != Some(rect) || !foreground() {
+            return MapInfoPlacement::Unchanged;
         }
-        window::show(hwnd);
-        self.placed = Some(rect);
-        true
+        if let Some(hook) = &self.hook {
+            hook.activate_item_menu(self.dismiss_id, rect);
+            self.watch_armed = true;
+        }
+        if self.placed.replace(rect).is_none() {
+            window::show(hwnd);
+            MapInfoPlacement::Shown
+        } else {
+            MapInfoPlacement::Unchanged
+        }
     }
 
     pub fn close(self, cx: &mut AsyncApp) {
         if self.placed.is_some() {
             window::hide(self.window.hwnd());
+        }
+        if let Some(hook) = &self.hook {
+            hook.clear_item_menu();
         }
         self.window.close(cx);
     }

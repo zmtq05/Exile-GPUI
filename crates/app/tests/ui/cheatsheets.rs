@@ -5,7 +5,7 @@ use exile_app::ui::{
     theme::{self, Theme},
 };
 use exile_core::cheatsheets::SheetTab;
-use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, px, size};
+use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, px, size};
 
 fn open(
     app: &mut TestAppContext,
@@ -77,6 +77,44 @@ fn close_button_emits_close() {
         app.subscribe(&view, move |_, &event, _| received.borrow_mut().push(event))
     });
     let center = cx.debug_bounds("cheat-sheet-close").unwrap().center();
-    cx.simulate_click(center, Modifiers::default());
+    let modifiers = Modifiers::default();
+    cx.simulate_mouse_down(center, MouseButton::Left, modifiers);
+    cx.simulate_mouse_up(center, MouseButton::Right, modifiers);
+    assert!(events.borrow().is_empty());
+    cx.simulate_click(center, modifiers);
     assert_eq!(*events.borrow(), [CheatSheetEvent::Close]);
+}
+
+#[test]
+fn recommendation_and_quick_filter_chips_filter_rows() {
+    let mut app = TestAppContext::single();
+    let (_, cx) = open(&mut app, SheetTab::HeistExpedition);
+    let click = |cx: &mut VisualTestContext, selector| {
+        let center = cx.debug_bounds(selector).unwrap().center();
+        cx.simulate_click(center, Modifiers::default());
+        cx.run_until_parked();
+    };
+    let recommended_expedition = "cheat-sheet-row-투젠";
+    let regular_expedition = "cheat-sheet-row-그위넨";
+    let recommended_heist = "cheat-sheet-row-카르스트";
+    assert!(cx.debug_bounds(regular_expedition).is_some());
+
+    click(cx, "cheatsheet-filter-high");
+    assert!(cx.debug_bounds(regular_expedition).is_none());
+    assert!(cx.debug_bounds(recommended_expedition).is_some());
+    assert!(cx.debug_bounds(recommended_heist).is_some());
+
+    click(cx, "cheatsheet-filter-1");
+    assert!(cx.debug_bounds(recommended_expedition).is_none());
+    assert!(cx.debug_bounds(recommended_heist).is_some());
+
+    click(cx, "cheatsheet-filter-all");
+    assert!(cx.debug_bounds(recommended_expedition).is_some());
+    assert!(cx.debug_bounds(regular_expedition).is_none());
+
+    click(cx, "cheatsheet-filter-high");
+    assert!(cx.debug_bounds(regular_expedition).is_some());
+    click(cx, "cheatsheet-filter-1");
+    click(cx, "cheat-sheet-tab-배신");
+    assert!(cx.debug_bounds("cheat-sheet-row-그라비시우스").is_some());
 }

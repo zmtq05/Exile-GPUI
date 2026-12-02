@@ -4,7 +4,7 @@ use std::sync::atomic::Ordering;
 use exile_core::input::Mode;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Accessibility::HWINEVENTHOOK;
-use windows::Win32::UI::WindowsAndMessaging::{GetWindowThreadProcessId, UnhookWindowsHookEx};
+use windows::Win32::UI::WindowsAndMessaging::UnhookWindowsHookEx;
 
 use super::dispatch::HookEvent;
 use super::keyboard::{async_key_down, physical_modifier_sides, rearm_deadline};
@@ -61,19 +61,17 @@ pub(super) fn reinstall(s: &mut State, modifier_sides: impl FnOnce() -> [u8; 4])
 pub(super) unsafe extern "system" fn foreground_proc(
     _hook: HWINEVENTHOOK,
     _event: u32,
-    hwnd: HWND,
+    _hwnd: HWND,
     _id_object: i32,
     _id_child: i32,
     _thread: u32,
     _time: u32,
 ) {
     let _ = catch_unwind(|| {
-        let mut pid = 0u32;
-        if !hwnd.is_invalid() {
-            // SAFETY: 잘못된 창이어도 안전하다. `pid`는 쓸 수 있는 자리다.
-            unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
-        }
-        with_state(|s| set_foreground(s, pid != 0 && pid == s.target_pid));
+        // 지연된 WinEvent의 HWND는 이미 갱신한 전경 상태를 되돌릴 수 있다.
+        with_state(|s| {
+            refresh_foreground(s);
+        });
     });
 }
 

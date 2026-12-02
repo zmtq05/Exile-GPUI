@@ -1,0 +1,161 @@
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use anyhow::Context;
+use exile_core::datapack::{
+    AreaEntry, BaseEntry, GemEntry, GemKind, Gems, Items, NameEntry, Names,
+};
+use exile_core::ids::{AreaId, GemId, ItemClassId};
+
+use crate::config::BuildConfig;
+
+use super::raw::{self, Pair, load_rows};
+use super::{
+    Ctx, TablesReport, act, add_class_names, add_client_strings, areas_by_act, check_extract_meta,
+    check_korean, duplicate_gem_names, write_json,
+};
+
+const CONFIRM_POE2_AREA_KO: &str = "클리어펠 야영지";
+
+const POE2_UNCUT_CLASSES: [&str; 3] = [
+    "UncutSkillGemStackable",
+    "UncutSupportGemStackable",
+    "UncutReservationGemStackable",
+];
+
+pub fn run_poe2(raw_dir: &Path, cfg: &BuildConfig, out_dir: &Path) -> anyhow::Result<TablesReport> {
+    check_extract_meta(raw_dir, cfg)?;
+    let areas = Pair::<raw::Poe2WorldAreas>::load(raw_dir, "WorldAreas")?;
+    let bases = Pair::<raw::Poe2BaseItemTypes>::load(raw_dir, "BaseItemTypes")?;
+    let classes = Pair::<raw::ItemClasses>::load(raw_dir, "ItemClasses")?;
+    let characters = Pair::<raw::Characters>::load(raw_dir, "Characters")?;
+    let ascendancy = Pair::<raw::Ascendancy>::load(raw_dir, "Ascendancy")?;
+    let skills = load_rows::<raw::Poe2SkillGems>(raw_dir, "English", "SkillGems")?;
+    let strings = Pair::<raw::ClientStrings>::load(raw_dir, "ClientStrings")?;
+    let mut names = Names::default();
+    let mut ctx = Ctx::default();
+    for (e, k) in areas.rows() {
+        let entry = AreaEntry {
+            en: e.Name.clone(),
+            ko: ctx.ko("WorldAreas", &e.Id, &k.Name, &e.Name),
+            act: act("WorldAreas", &e.Id, e.Act, &mut ctx),
+            is_town: e.IsTown,
+        };
+        ctx.insert(
+            "WorldAreas",
+            &mut names.areas,
+            AreaId::from(e.Id.as_str()),
+            entry,
+        );
+    }
+    for (e, k) in classes.rows().filter(|(_, k)| !k.Name.trim().is_empty()) {
+        ctx.insert(
+            "ItemClasses",
+            &mut names.item_classes,
+            ItemClassId::from(e.Id.as_str()),
+            NameEntry {
+                en: e.Name.clone(),
+                ko: k.Name.clone(),
+            },
+        );
+    }
+    let mut gem_types = BTreeMap::new();
+    let mut gems = Gems::new();
+    for g in skills {
+        *gem_types.entry(g.GemType).or_default() += 1;
+        let base = bases.en.get(g.BaseItemType).with_context(|| {
+            format!(
+                "SkillGems 행 {}: 없는 BaseItemTypes 행 {}",
+                g.index, g.BaseItemType
+            )
+        })?;
+        let id = GemId::from(base.Id.as_str());
+        let entry = NameEntry {
+            en: base.Name.clone(),
+            ko: ctx.ko(
+                "BaseItemTypes",
+                &base.Id,
+                &bases.ko[base.index].Name,
+                &base.Name,
+            ),
+        };
+        ctx.insert("BaseItemTypes", &mut names.gems, id.clone(), entry);
+        let support = g.GemType == 1;
+        let kind = if support {
+            Some(GemKind::Support)
+        } else {
+            g.IsSpiritGem.map(|spirit| {
+                if spirit {
+                    GemKind::Spirit
+                } else {
+                    GemKind::Skill
+                }
+            })
+        };
+        gems.insert(
+            id,
+            GemEntry {
+                support,
+                vaal: g.IsVaalVariant,
+                required_level: g.MinLevelReq,
+                color: g.GemColour.0,
+                kind,
+            },
+        );
+    }
+    let mut items = Items::default();
+    for (e, k) in bases.rows() {
+        let class = classes.en.get(e.ItemClass).with_context(|| {
+            format!(
+                "BaseItemTypes {}: 없는 ItemClasses 행 {}",
+                e.Id, e.ItemClass
+            )
+        })?;
+        if POE2_UNCUT_CLASSES.contains(&class.Id.as_str()) {
+            let ko = ctx.ko("BaseItemTypes", &e.Id, &k.Name, &e.Name);
+            ctx.insert(
+                "BaseItemTypes",
+                &mut items.bases,
+                e.Id.clone(),
+                BaseEntry {
+                    en: e.Name.clone(),
+                    ko,
+                    class: ItemClassId::from(class.Id.as_str()),
+                    armour: false,
+                    evasion: false,
+                    energy_shield: false,
+                },
+            );
+        }
+    }
+    for id in POE2_UNCUT_CLASSES {
+        if !items.bases.values().any(|base| base.class.as_str() == id) {
+            ctx.err(format!(
+                "ItemClasses {id}: 미가공 젬 베이스가 없습니다(젬 세공·링크 판정에 필요)"
+            ));
+        }
+    }
+    add_class_names(&characters, &ascendancy, &mut names, &mut ctx);
+    add_client_strings(&strings, cfg, &mut names, &mut ctx);
+    check_korean(&names, CONFIRM_POE2_AREA_KO, &mut ctx)?;
+    let rows = BTreeMap::from([
+        ("WorldAreas".into(), names.areas.len()),
+        ("BaseItemTypes".into(), names.gems.len()),
+        ("ItemClasses".into(), names.item_classes.len()),
+        ("Characters".into(), names.characters.len()),
+        ("Ascendancy".into(), names.ascendancies.len()),
+        ("ClientStrings".into(), names.client_strings.len()),
+        ("items.bases".into(), items.bases.len()),
+    ]);
+    write_json(&out_dir.join("game/names.json"), &names)?;
+    write_json(&out_dir.join("game/gems.json"), &gems)?;
+    write_json(&out_dir.join("game/items.json"), &items)?;
+    Ok(TablesReport {
+        rows,
+        areas_by_act: areas_by_act(&names),
+        gem_types,
+        duplicate_gem_names: duplicate_gem_names(&names),
+        english_fallback: ctx.english_fallback,
+        item_name_warnings: Vec::new(),
+    })
+}

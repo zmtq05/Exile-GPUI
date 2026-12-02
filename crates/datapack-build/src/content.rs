@@ -194,9 +194,15 @@ pub(crate) fn id_changes(
     Ok(differences)
 }
 
-fn read_id_json(path: &Path) -> anyhow::Result<Value> {
-    let read = || -> anyhow::Result<Value> { Ok(serde_json::from_slice(&fs::read(path)?)?) };
-    read().with_context(|| format!("팩 JSON 읽기 실패: {}", path.display()))
+fn read_id_json(path: &Path, expected: &str) -> anyhow::Result<Value> {
+    let read_error = || format!("팩 JSON 읽기 실패: {}", path.display());
+    let bytes = fs::read(path).with_context(read_error)?;
+    ensure!(
+        hash_bytes(&bytes) == expected,
+        "팩 파일 해시 불일치: {}",
+        path.display()
+    );
+    serde_json::from_slice(&bytes).with_context(read_error)
 }
 
 fn print_id_changes(group: &str, changes: &IdChanges) {
@@ -241,15 +247,20 @@ pub fn diff(old: &Path, new: &Path) -> anyhow::Result<()> {
             println!("추가: {new_path}");
             changed += 1;
         }
-        let change = match new_files.next_if(|(new_path, _)| *new_path == path) {
+        let new_hash = new_files
+            .next_if(|(new_path, _)| *new_path == path)
+            .map(|(_, hash)| hash);
+        let change = match new_hash {
             None => "삭제",
-            Some((_, hash)) if hash != old_hash => "변경",
+            Some(hash) if hash != old_hash => "변경",
             Some(_) => continue,
         };
         println!("{change}: {path}");
-        if change == "변경" && ID_DIFF_FILES.contains(&path) {
-            let old_json = read_id_json(&old.join(path))?;
-            let new_json = read_id_json(&new.join(path))?;
+        if let Some(new_hash) = new_hash
+            && ID_DIFF_FILES.contains(&path)
+        {
+            let old_json = read_id_json(&old.join(path), old_hash)?;
+            let new_json = read_id_json(&new.join(path), new_hash)?;
             for (group, changes) in id_changes(path, &old_json, &new_json)? {
                 print_id_changes(&group, &changes);
             }
@@ -268,4 +279,32 @@ pub fn diff(old: &Path, new: &Path) -> anyhow::Result<()> {
         println!("바뀐 파일 {changed}개 ({old_id} → {})", new_hashes.id());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn id_json_rejects_file_changed_after_manifest_verification() {
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir(root.path().join("game")).unwrap();
+        for relative in ID_DIFF_FILES {
+            let path = root.path().join(relative);
+            let original = b"{}";
+            fs::write(&path, original).unwrap();
+            let files = BTreeMap::from([(relative.to_owned(), hash_bytes(original))]);
+            let hashes = ContentHashes::read_verified(root.path(), &files).unwrap();
+            let expected = &hashes.files[relative];
+            assert_eq!(
+                read_id_json(&path, expected).unwrap(),
+                serde_json::json!({})
+            );
+
+            fs::write(&path, br#"{"changed":{}}"#).unwrap();
+            let error = read_id_json(&path, expected).unwrap_err().to_string();
+            assert!(error.contains("팩 파일 해시 불일치"), "{error}");
+            assert!(error.contains(&path.display().to_string()), "{error}");
+        }
+    }
 }

@@ -1,10 +1,10 @@
 // 사용: npm run tables [-- --game <poe1|poe2> --patch <패치|latest>]
 import { createHash } from "node:crypto";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rename, rm, rmdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { getHeaderLength, readColumn, readDatFile, type DatFile, type Header } from "pathofexile-dat/dat.js";
-import { EXTRACT_DIR, openPatch, parsePatch, rawPatchDir, reportExtractionError } from "./bundles.ts";
-import { KOREAN_CHECKS, LANGUAGES, POE2_COLUMNS, TABLES } from "./config.ts";
+import { EXTRACT_DIR, openPatch, parsePatch, rawPatchDir, reportExtractionError, type ReadGameFile } from "./bundles.ts";
+import { KOREAN_CHECKS, LANGUAGES, POE2_COLUMNS, TABLES, type Game } from "./config.ts";
 import { missingColumns, missingKoreanChecks, rowWidthError, toRowObjects, type ColumnSpec } from "./rows.ts";
 
 const TOOL = "pathofexile-dat@16.0.1";
@@ -70,27 +70,14 @@ function buildColumns(table: SchemaTable, datFile: DatFile): { columns: { spec: 
   return { columns, width: offset };
 }
 
-async function main(): Promise<void> {
-  const { game, patch } = await parsePatch("tables");
+async function extractTables(game: Game, staging: string, schema: SchemaFile, readGameFile: ReadGameFile): Promise<void> {
   const validFor = game === "poe1" ? 0x01 : 0x02;
   const englishDir = game === "poe1" ? "Data" : "Data/Balance";
   const tables = game === "poe1" ? TABLES : Object.keys(POE2_COLUMNS);
-
-  const schemaBytes = new Uint8Array(await readFile(SCHEMA_PATH));
-  const schema = JSON.parse(Buffer.from(schemaBytes).toString("utf8")) as SchemaFile;
-  if (schema.version !== SCHEMA_VERSION) throw new Error(`스키마 형식 ${schema.version}은 ${TOOL}이 읽는 ${SCHEMA_VERSION}과 다르다.`);
-  const schemaSha = sha256(schemaBytes);
-
-  const { indexBin, readGameFile } = await openPatch(game, patch);
-  const indexSha = sha256(indexBin);
-
-  const outRoot = rawPatchDir(game, patch);
-  await rm(path.join(outRoot, "tables"), { recursive: true, force: true });
-
   const korean: Record<string, Record<string, unknown>[]> = {};
   for (const language of LANGUAGES) {
     const languageDir = language === "English" ? englishDir : `${englishDir}/${language}`;
-    const outDir = path.join(outRoot, "tables", language);
+    const outDir = path.join(staging, "tables", language);
     await mkdir(outDir, { recursive: true });
     for (const name of tables) {
       const table = schema.tables.find((t) => t.name === name && (t.validFor & validFor));
@@ -138,11 +125,70 @@ async function main(): Promise<void> {
   const missing = missingKoreanChecks(korean, checks);
   if (missing.length > 0) throw new Error(`한국어 표에서 확인용 값을 찾지 못했다: ${missing.join(", ")} (확인 대상: ${checks.join(", ")})`);
   console.log("한국어 확인용 값을 모두 찾았다.");
+}
 
-  await writeFile(
-    path.join(outRoot, "extract-meta.json"),
-    JSON.stringify({ ...(game === "poe2" ? { game } : {}), patch, tool: TOOL, schema_sha256: schemaSha, index_sha256: indexSha, fetched_at: new Date().toISOString() }, null, 2),
-  );
+function warnCleanup(error: unknown): void {
+  console.warn(`표 추출 임시 경로 정리 실패: ${String(error)}`);
+}
+
+async function publishTables(outRoot: string, staging: string): Promise<void> {
+  const tables = path.join(outRoot, "tables");
+  const stagedTables = path.join(staging, "tables");
+  const previous = `${staging}-previous`;
+  const lock = path.join(outRoot, ".tables-publish");
+  await mkdir(lock);
+  try {
+    // Windows에서는 비어 있지 않은 기존 디렉터리 위로 rename할 수 없다.
+    let hadPrevious = false;
+    try {
+      await rename(tables, previous);
+      hadPrevious = true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+
+    let installed = false;
+    try {
+      await rename(stagedTables, tables);
+      installed = true;
+      await rename(path.join(staging, "extract-meta.json"), path.join(outRoot, "extract-meta.json"));
+    } catch (error) {
+      try {
+        if (installed) await rename(tables, stagedTables);
+        if (hadPrevious) await rename(previous, tables);
+      } catch (restoreError) {
+        throw new Error(`표 게시 실패(${String(error)}) 후 복원 실패: ${previous}: ${String(restoreError)}`, { cause: restoreError });
+      }
+      throw error;
+    }
+    if (hadPrevious) await rm(previous, { recursive: true, force: true }).catch(warnCleanup);
+  } finally {
+    await rmdir(lock).catch(warnCleanup);
+  }
+}
+
+async function main(): Promise<void> {
+  const { game, patch } = await parsePatch("tables");
+  const schemaBytes = await readFile(SCHEMA_PATH);
+  const schema = JSON.parse(schemaBytes.toString("utf8")) as SchemaFile;
+  if (schema.version !== SCHEMA_VERSION) throw new Error(`스키마 형식 ${schema.version}은 ${TOOL}이 읽는 ${SCHEMA_VERSION}과 다르다.`);
+  const schemaSha = sha256(schemaBytes);
+
+  const { indexBin, readGameFile } = await openPatch(game, patch);
+  const indexSha = sha256(indexBin);
+  const outRoot = rawPatchDir(game, patch);
+  await mkdir(outRoot, { recursive: true });
+  const staging = await mkdtemp(path.join(outRoot, ".tables-"));
+  try {
+    await extractTables(game, staging, schema, readGameFile);
+    await writeFile(
+      path.join(staging, "extract-meta.json"),
+      JSON.stringify({ ...(game === "poe2" ? { game } : {}), patch, tool: TOOL, schema_sha256: schemaSha, index_sha256: indexSha, fetched_at: new Date().toISOString() }, null, 2),
+    );
+    await publishTables(outRoot, staging);
+  } finally {
+    await rm(staging, { recursive: true, force: true }).catch(warnCleanup);
+  }
 }
 
 await main().catch(reportExtractionError);

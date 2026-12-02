@@ -1,7 +1,9 @@
 use std::collections::HashSet;
 
 use exile_core::item_text::{ItemText, Rarity};
-use exile_core::map_info::{MapInfoSettings, ModCategory, ModDanger, all_rules, parse_map};
+use exile_core::map_info::{
+    MapInfoSettings, ModCategory, ModDanger, all_rules, effective_danger, parse_map,
+};
 
 fn map() -> ItemText {
     ItemText {
@@ -68,6 +70,7 @@ fn parses_korean_map_properties_and_ignores_header_reminders_and_usage() {
         assert!(!report.unidentified);
         assert!(report.corrupted);
         assert_eq!(report.unknown_mod_count, 1);
+        assert!(report.is_uncertain());
         assert_eq!(
             report
                 .mods
@@ -126,6 +129,7 @@ Maps can only be used once.";
         (Some(12), Some(31), Some(20), Some(11))
     );
     assert_eq!(report.unknown_mod_count, 0);
+    assert!(!report.is_uncertain());
     assert_eq!(
         report
             .mods
@@ -146,6 +150,58 @@ Maps can only be used once.";
     );
     assert_eq!(report.critical_count(), 2);
     assert_eq!(report.warn_count(), 1);
+}
+
+#[test]
+fn effective_danger_resolves_default_warn_critical_and_ignored() {
+    let rule = all_rules()
+        .iter()
+        .find(|rule| rule.id == "ground_effects")
+        .unwrap();
+    let mut settings = MapInfoSettings::default();
+    assert_eq!(effective_danger(rule, &settings), ModDanger::Info);
+    settings.warn.push(rule.id.into());
+    assert_eq!(effective_danger(rule, &settings), ModDanger::Warn);
+    settings.critical.push(rule.id.into());
+    assert_eq!(effective_danger(rule, &settings), ModDanger::Critical);
+    settings.ignored.push(rule.id.into());
+    assert_eq!(effective_danger(rule, &settings), ModDanger::Safe);
+}
+
+#[test]
+fn recognizes_reduced_leech_cap_as_a_player_warning() {
+    for clip in [
+        "흡수로 인한 플레이어의 초당 총 생명력, 마나, 에너지 보호막 회복량 최대치 (50—60)% 감소",
+        "플레이어의 흡수당 총 회복량 최대치 50% 감소",
+        "Players have 50% reduced Maximum total Life, Mana and Energy Shield Recovery per second from Leech",
+        "Players have 50% reduced Maximum total Life Recovery per second from Leech",
+    ] {
+        let report = parse_map(&map(), clip, &MapInfoSettings::default()).unwrap();
+        assert!(!report.is_uncertain(), "{clip}");
+        assert_eq!(report.mods.len(), 1, "{clip}");
+        assert_eq!(report.mods[0].id, "less_leech_cap");
+        assert_eq!(report.mods[0].category, ModCategory::Player);
+        assert_eq!(report.mods[0].danger, ModDanger::Warn);
+    }
+}
+
+#[test]
+fn korean_330_usage_is_ignored_and_atlas_drops_are_distinct() {
+    let settings = MapInfoSettings::default();
+    let clip = "지도 등급: 16
+아틀라스 획득물: +45%
+아이템 수량: +72%
+--------
+전용 지도 장치에서 이 아이템을 사용해 이 등급 이하의 지도 안으로 이동할 수 있습니다. 한 번만 사용할 수 있습니다.";
+    let report = parse_map(&map(), clip, &settings).unwrap();
+    assert_eq!(report.unknown_mod_count, 0);
+    assert!(report.mods.is_empty());
+    assert_eq!(report.atlas_loot, Some(45));
+    assert_eq!(report.quantity, Some(72));
+
+    let report = parse_map(&map(), "Atlas Drops: +30%", &settings).unwrap();
+    assert_eq!(report.atlas_loot, Some(30));
+    assert_eq!(report.quantity, None);
 }
 
 #[test]
@@ -178,6 +234,7 @@ fn unidentified_maps_and_invalid_properties_are_reported_without_guessing() {
         let report = parse_map(&map(), clip, &settings).unwrap();
         assert_eq!((report.tier, report.quantity), (None, None));
         assert!(report.unidentified);
+        assert!(report.is_uncertain());
         assert!(report.corrupted);
         assert!(report.mods.is_empty());
         assert_eq!(report.max_danger(), ModDanger::Safe);
@@ -187,7 +244,7 @@ fn unidentified_maps_and_invalid_properties_are_reported_without_guessing() {
         unidentified: Some(true),
         ..map()
     };
-    assert!(parse_map(&item, "", &settings).unwrap().unidentified);
+    assert!(parse_map(&item, "", &settings).unwrap().is_uncertain());
 }
 
 #[test]

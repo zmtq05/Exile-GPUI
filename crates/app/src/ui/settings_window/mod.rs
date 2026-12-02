@@ -18,7 +18,7 @@ use super::{
     text_input::{TextInput, TextInputEvent},
 };
 
-#[path = "../settings_edit.rs"]
+#[path = "../settings_edit/mod.rs"]
 mod editing;
 mod frame;
 mod persistence;

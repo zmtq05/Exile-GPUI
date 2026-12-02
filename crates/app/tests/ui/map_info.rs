@@ -5,7 +5,7 @@ use exile_app::ui::{
     theme::{self, Theme},
 };
 use exile_core::map_info::{MapReport, MatchedMod, ModCategory, ModDanger};
-use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, px, size};
+use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, px, size};
 
 fn report() -> MapReport {
     MapReport {
@@ -14,7 +14,8 @@ fn report() -> MapReport {
         quantity: Some(72),
         rarity: Some(-5),
         pack_size: Some(24),
-        unidentified: true,
+        atlas_loot: Some(15),
+        unidentified: false,
         corrupted: true,
         mods: Vec::new(),
         unknown_mod_count: 0,
@@ -42,6 +43,7 @@ fn open(
 fn renders_map_properties_and_all_danger_levels() {
     let mut app = TestAppContext::single();
     let mut report = report();
+    report.unidentified = true;
     report.unknown_mod_count = 2;
     report.mods = [
         (
@@ -70,6 +72,7 @@ fn renders_map_properties_and_all_danger_levels() {
         "수량 +72%",
         "희귀도 -5%",
         "무리 규모 +24%",
+        "아틀라스 획득물 +15%",
         "미확인",
         "타락",
         "map-info-risk",
@@ -98,6 +101,28 @@ fn renders_map_properties_and_all_danger_levels() {
     assert!(bottom <= list.bottom());
     assert!(cx.debug_bounds("map-info-panel").unwrap().size.height < px(480.));
     assert!(cx.debug_bounds("위험 모드 없음").is_none());
+    assert!(cx.debug_bounds("위험도 미확인").is_none());
+}
+
+#[test]
+fn shows_uncertain_risk_when_a_map_is_unidentified_or_has_unknown_modifiers() {
+    for (unidentified, unknown_mod_count) in [(true, 0), (false, 1)] {
+        let mut app = TestAppContext::single();
+        let (_, cx) = open(
+            &mut app,
+            MapReport {
+                unidentified,
+                unknown_mod_count,
+                atlas_loot: None,
+                ..report()
+            },
+            false,
+        );
+        assert!(cx.debug_bounds("위험도 미확인").is_some());
+        assert!(cx.debug_bounds("위험 모드 없음").is_none());
+        assert!(cx.debug_bounds("아틀라스 획득물 +15%").is_none());
+        assert!(cx.debug_bounds("수량 +72%").is_some());
+    }
 }
 
 #[test]
@@ -137,7 +162,12 @@ fn item_link_button_is_conditional_and_buttons_emit_events() {
         let item_links = cx.debug_bounds("map-info-item-links");
         assert_eq!(item_links.is_some(), has_item_links);
         if let Some(button) = item_links {
-            cx.simulate_click(button.center(), Modifiers::default());
+            let center = button.center();
+            let modifiers = Modifiers::default();
+            cx.simulate_mouse_down(center, MouseButton::Left, modifiers);
+            cx.simulate_mouse_up(center, MouseButton::Right, modifiers);
+            assert!(events.borrow().is_empty());
+            cx.simulate_click(center, modifiers);
         }
         let close = cx.debug_bounds("map-info-close").unwrap();
         cx.simulate_click(close.center(), Modifiers::default());

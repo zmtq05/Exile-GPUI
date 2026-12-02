@@ -1,6 +1,8 @@
 use std::collections::HashSet;
 
-use exile_core::cheatsheets::{Highlight, SheetTab, filter_rows, sheet};
+use exile_core::cheatsheets::{
+    Highlight, SheetTab, filter_rows, filter_tab_rows, quick_filters, sheet,
+};
 
 #[test]
 fn all_tabs_expose_complete_tables_in_tab_order() {
@@ -71,4 +73,64 @@ fn filter_matches_names_subtitles_headers_and_cell_text_ignoring_case_and_space(
     );
     assert!(filter_rows(tab, "unexpected entry").is_empty());
     assert!(filter_rows(SheetTab::VendorRecipes, "Gravicius").is_empty());
+}
+
+#[test]
+fn quick_filters_match_rows_in_each_tab() {
+    for (tab, expected) in [
+        (SheetTab::Betrayal, &["수송", "방어", "연구", "개입"][..]),
+        (SheetTab::Incursion, &["타락", "화폐", "지도", "제작"]),
+        (SheetTab::VendorRecipes, &["화폐", "장비", "젬", "지도"]),
+        (SheetTab::HeistExpedition, &["탐험", "강탈"]),
+    ] {
+        assert_eq!(quick_filters(tab), expected);
+        for category in expected {
+            assert!(
+                !filter_tab_rows(tab, false, Some(category)).is_empty(),
+                "{tab:?} {category}"
+            );
+        }
+    }
+}
+
+#[test]
+fn recommended_filter_uses_the_selected_betrayal_division() {
+    let tab = SheetTab::Betrayal;
+    let research = filter_tab_rows(tab, true, Some(" 연 구 "));
+    assert!(!research.is_empty());
+    assert!(research.len() < sheet(tab).rows.len());
+    assert_eq!(
+        research.len(),
+        sheet(tab)
+            .rows
+            .iter()
+            .filter(|row| row.cells[2].highlight == Highlight::High)
+            .count()
+    );
+    assert!(
+        research
+            .iter()
+            .all(|row| row.cells[2].highlight == Highlight::High)
+    );
+}
+
+#[test]
+fn recommended_filter_combines_with_non_division_queries() {
+    let tab = SheetTab::HeistExpedition;
+    let high_rows = filter_tab_rows(tab, true, None);
+    assert!(high_rows.len() < sheet(tab).rows.len());
+    assert!(high_rows.iter().all(|row| {
+        row.cells
+            .iter()
+            .any(|cell| cell.highlight == Highlight::High)
+    }));
+    let exploration = filter_tab_rows(tab, true, Some("탐험"));
+    assert!(!exploration.is_empty());
+    assert!(
+        exploration
+            .iter()
+            .all(|row| high_rows.contains(row) && row.subtitle.contains("탐험"))
+    );
+    assert_eq!(filter_tab_rows(tab, true, Some("검은 낫"))[0].name, "투젠");
+    assert!(filter_tab_rows(tab, true, Some("Gwennen")).is_empty());
 }

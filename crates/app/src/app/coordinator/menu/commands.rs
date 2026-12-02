@@ -2,7 +2,6 @@ use std::time::SystemTime;
 
 use exile_core::{
     chat_macros,
-    cheatsheets::SheetTab,
     input::{Action, ActionKey, ActionPhase},
 };
 use exile_platform::{
@@ -29,22 +28,34 @@ use crate::{
 };
 
 impl Coordinator {
-    pub(in super::super) fn toggle_cheatsheet(&mut self, cx: &mut AsyncApp) {
+    pub(super) fn toggle_cheatsheet(&mut self, cx: &mut AsyncApp) {
+        if self.overlays.cheatsheet.is_some() {
+            self.pending_cheatsheet_open = false;
+            self.close_cheatsheet(cx);
+        } else {
+            self.open_cheatsheet(cx);
+        }
+    }
+
+    pub(in super::super) fn open_cheatsheet(&mut self, cx: &mut AsyncApp) {
         let Some(current) = self.attached.as_ref().filter(|game| game.in_foreground()) else {
             return;
         };
-        if self.overlays.cheatsheet.is_some() {
-            self.overlays.close_cheatsheet(cx);
-            return;
-        }
+        self.pending_cheatsheet_open = false;
         let tx = self.menu_tx.clone();
+        let generation = self.foreground_epoch.current();
         match CheatSheetWindow::open(
             cx,
-            SheetTab::Betrayal,
+            self.last_cheatsheet_tab,
             current.rect,
             current.scale,
-            move |event| {
-                let _ = tx.try_send(MenuInput::CheatSheet(event));
+            generation,
+            move |window_id, event| {
+                let _ = tx.try_send(MenuInput::CheatSheet {
+                    window_id,
+                    generation,
+                    event,
+                });
             },
         ) {
             Ok(popup) => self.overlays.cheatsheet = Some(popup),
@@ -177,6 +188,7 @@ impl Coordinator {
         if commands.is_empty() {
             return;
         }
+        self.overlays.close_map_info(cx);
         if let Some(popup) = self.overlays.item_menu.take() {
             popup.close(cx, hook);
         }

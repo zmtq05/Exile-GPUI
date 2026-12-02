@@ -361,7 +361,7 @@ impl SettingsWindow {
             .child(theme::settings_heading("디버그", theme, scale))
             .children(self.debug_flags(scale, cx))
             .child(theme::settings_heading("편의", theme, scale))
-            .child(self.map_info_toggle(scale, cx))
+            .child(self.map_info_controls(scale, cx))
     }
 
     pub(super) fn guide_section(&self, scale: f32, cx: &Context<Self>) -> Div {

@@ -736,6 +736,81 @@ fn saves_new_settings_without_rewriting_map_override_lists() {
     ));
 }
 
+#[test]
+fn map_override_edits_round_trip_with_comments_and_line_endings() {
+    let dir = TestDir::new();
+    let file = dir.file();
+    let before = "# 설정\r\n[map_info]\r\ncritical  = [\r\n  'crit', # 첫 규칙\r\n] # 치명적\r\nwarn = ['max_res'] # 경고\r\n";
+    fs::write(&file, before).unwrap();
+    let base = Settings::parse(&file, before).unwrap();
+    let mut pending = base.clone();
+    pending.map_info.critical.push("no_regen".into());
+    pending.map_info.warn = vec!["less_leech_cap".into()];
+    pending.map_info.ignored = vec!["reflect_phys".into()];
+
+    assert_eq!(changed_count(&base, &pending), 3);
+    let edits = changed_edits(&base, &pending);
+    assert_eq!(
+        edits
+            .iter()
+            .map(|edit| (edit.section, edit.key))
+            .collect::<Vec<_>>(),
+        [
+            ("map_info", "critical"),
+            ("map_info", "warn"),
+            ("map_info", "ignored")
+        ]
+    );
+    assert_eq!(save_edits(&file, &edits).unwrap(), pending);
+    let saved = fs::read_to_string(&file).unwrap();
+    assert_eq!(
+        saved,
+        "# 설정\r\n[map_info]\r\ncritical  = [\r\n  'crit', # 첫 규칙\r\n  \"no_regen\",\r\n] # 치명적\r\nwarn = [\"less_leech_cap\"] # 경고\r\nignored = [\"reflect_phys\"]\r\n"
+    );
+    assert_eq!(Settings::parse(&file, &saved).unwrap(), pending);
+    assert!(validate(&pending, None, resolve).is_empty());
+
+    let mut next = pending.clone();
+    next.map_info.ignored.append(&mut next.map_info.warn);
+    assert_eq!(
+        save_settings(&file, &pending, &next, resolve).unwrap(),
+        next
+    );
+    assert_eq!(
+        Settings::parse(&file, &fs::read_to_string(&file).unwrap()).unwrap(),
+        next
+    );
+}
+
+#[test]
+fn map_override_validation_identifies_unknown_ids_and_cross_list_duplicates() {
+    let dir = TestDir::new();
+    let file = dir.file();
+    let before = "[map_info]\ncritical = ['crit']\n";
+    fs::write(&file, before).unwrap();
+    let base = Settings::parse(&file, before).unwrap();
+    let mut pending = base.clone();
+    pending.map_info.warn.push("crit".into());
+    pending.map_info.ignored.push("unknown_rule".into());
+
+    let errors = validate(&pending, None, resolve);
+    assert_eq!(errors.len(), 3);
+    for (key, id) in [
+        (SettingKey::MapInfoCritical, "crit"),
+        (SettingKey::MapInfoWarn, "crit"),
+        (SettingKey::MapInfoIgnored, "unknown_rule"),
+    ] {
+        assert!(errors.iter().any(|error| {
+            error.key == Some(key) && error.message.contains(id) && !error.warning
+        }));
+    }
+    assert!(matches!(
+        save_edits(&file, &changed_edits(&base, &pending)),
+        Err(SettingsSaveError::InvalidMapInfoOverride(_))
+    ));
+    assert_eq!(fs::read_to_string(&file).unwrap(), before);
+}
+
 fn resolve(hotkey: &Hotkey) -> Result<ResolvedKey, String> {
     let scan = match hotkey.key {
         KeyName::Letter(b'Q') => 0x10,

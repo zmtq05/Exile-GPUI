@@ -12,11 +12,12 @@ pub fn read_image() -> Option<ClipboardImage> {
     let v5 = u32::from(CF_DIBV5.0);
     let format = if present(v5) { v5 } else { u32::from(CF_DIB.0) };
     let block = Block::read_present(format, MAX_PUBLIC_BYTES).ok()??;
-    // SAFETY: 잠금이 유지되며 DIB 게시자는 사용되는 헤더 필드와 픽셀을 초기화해야 한다.
+    // SAFETY: 잠금이 유지되며 DIB 게시자는 읽는 헤더 필드와 픽셀 바이트를 초기화해야 한다.
     unsafe { decode_dib(block.pointer, block.size) }
 }
 
-/// 포인터는 size 바이트를 읽을 수 있는 할당을 가리킨다. DIB의 필드와 픽셀은 초기화되어 있어야 한다.
+/// 포인터는 size 바이트 할당을 가리킨다. 읽는 헤더 필드와 픽셀 바이트는 초기화되어 있어야 한다.
+/// 행 패딩과 BI_RGB의 미사용 상위 바이트는 초기화되어 있지 않아도 된다.
 unsafe fn decode_dib(pointer: *const u8, size: usize) -> Option<ClipboardImage> {
     const INFO_HEADER: usize = 40;
     const RGB: u32 = 0;
@@ -99,7 +100,6 @@ unsafe fn decode_dib(pointer: *const u8, size: usize) -> Option<ClipboardImage> 
 
     let mut rgba = Vec::new();
     rgba.try_reserve_exact(rgba_bytes).ok()?;
-    let mut has_alpha = false;
     for y in 0..height as usize {
         let row_index = if height_signed < 0 {
             y
@@ -107,11 +107,12 @@ unsafe fn decode_dib(pointer: *const u8, size: usize) -> Option<ClipboardImage> 
             height as usize - 1 - y
         };
         let start = offset + row_index * stride;
-        // SAFETY: 전체 픽셀 범위를 확인했다. 행 패딩과 할당의 남은 바이트는 읽지 않는다.
-        let row = unsafe { std::slice::from_raw_parts(pointer.add(start), row_bytes) };
-        for pixel in row.chunks_exact(bytes_per_pixel) {
+        for x in 0..width as usize {
+            // SAFETY: 행과 픽셀의 범위를 위에서 확인했다.
+            let pixel = unsafe { pointer.add(start + x * bytes_per_pixel) };
             let color = if let Some(([r, g, b], a)) = channels {
-                let value = u32::from_le_bytes([pixel[0], pixel[1], pixel[2], pixel[3]]);
+                // SAFETY: BI_BITFIELDS 픽셀은 초기화된 32비트 값이다.
+                let value = u32::from_le(unsafe { pixel.cast::<u32>().read_unaligned() });
                 [
                     r.read(value),
                     g.read(value),
@@ -119,21 +120,11 @@ unsafe fn decode_dib(pointer: *const u8, size: usize) -> Option<ClipboardImage> 
                     a.map_or(255, |a| a.read(value)),
                 ]
             } else {
-                [
-                    pixel[2],
-                    pixel[1],
-                    pixel[0],
-                    pixel.get(3).copied().unwrap_or(255),
-                ]
+                // SAFETY: BI_RGB는 BGR 3바이트만 초기화되어 있어도 된다.
+                let [b, g, r] = unsafe { pixel.cast::<[u8; 3]>().read() };
+                [r, g, b, 255]
             };
-            has_alpha |= color[3] != 0;
             rgba.extend_from_slice(&color);
-        }
-    }
-    // BI_RGB 32비트처럼 알파 바이트를 채우지 않는 이미지도 있다.
-    if !has_alpha {
-        for alpha in rgba.iter_mut().skip(3).step_by(4) {
-            *alpha = 255;
         }
     }
     Some(ClipboardImage {
@@ -222,18 +213,18 @@ mod tests {
     }
 
     #[test]
-    fn decodes_top_down_bgra32_and_only_repairs_wholly_absent_alpha() {
-        let mut bytes = dib(40, 1, -2, 32, 0);
-        bytes.extend([10, 20, 30, 0, 40, 50, 60, 100]);
-        assert_eq!(
-            decode_dib_bytes(&bytes).unwrap().rgba,
-            [30, 20, 10, 0, 60, 50, 40, 100]
-        );
-        *bytes.last_mut().unwrap() = 0;
-        assert_eq!(
-            decode_dib_bytes(&bytes).unwrap().rgba,
-            [30, 20, 10, 255, 60, 50, 40, 255]
-        );
+    fn decodes_top_down_bgr32_with_uninitialized_and_arbitrary_high_bytes() {
+        let mut bytes = [MaybeUninit::<u8>::uninit(); 48];
+        let first = dib(40, 1, -2, 32, 0).into_iter().chain([10, 20, 30]);
+        for (slot, byte) in bytes.iter_mut().zip(first) {
+            slot.write(byte);
+        }
+        for (slot, byte) in bytes[44..].iter_mut().zip([40, 50, 60, 100]) {
+            slot.write(byte);
+        }
+        // SAFETY: 헤더와 각 픽셀의 BGR을 초기화했다. 첫 픽셀의 상위 바이트는 비워 둔다.
+        let image = unsafe { decode_dib(bytes.as_ptr().cast(), bytes.len()) }.unwrap();
+        assert_eq!(image.rgba, [30, 20, 10, 255, 60, 50, 40, 255]);
     }
 
     #[test]
@@ -245,6 +236,8 @@ mod tests {
         }
         bytes.extend((1023u32 | (512 << 10) | (1 << 30)).to_le_bytes());
         assert_eq!(decode_dib_bytes(&bytes).unwrap().rgba, [255, 128, 0, 85]);
+        *bytes.last_mut().unwrap() = 0;
+        assert_eq!(decode_dib_bytes(&bytes).unwrap().rgba, [255, 128, 0, 0]);
     }
 
     #[test]

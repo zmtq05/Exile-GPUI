@@ -1,0 +1,439 @@
+use std::{
+    rc::Rc,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+use exile_core::{
+    geometry::PhysicalRect, input::build_tables, paths, state::store::save_atomic_bytes,
+};
+use exile_platform::{
+    elevation,
+    game::{self, Game},
+    hook::{GameTarget, HookEvent, HookHandle, HookThread},
+    log_reader::{LogReader, LogStatus},
+    process,
+};
+use gpui::AsyncApp;
+
+use super::{Coordinator, LOG_TARGET};
+use crate::{
+    app::{
+        MenuInput,
+        pumps::{
+            HookFeedback, connect_hook, hook_pump, hook_record_pump, log_pump,
+            sample_campaign_timer,
+        },
+        windows::{Attached, PANEL_DEBUG, PANEL_GUIDE_SELECT, PanelVisibility, calibration_notice},
+    },
+    capture_worker::{CaptureWorker, WgcSource},
+    dirs::AppDirs,
+    overlay::request_place,
+    restart,
+    session::{NoticeLevel, UiNotice},
+};
+
+const HOOK_RESTART_LIMIT: usize = 3;
+const HOOK_RESTART_WINDOW: Duration = Duration::from_secs(5 * 60);
+const HOOK_DEAD: &str = "단축키 입력이 멈췄습니다. 앱을 다시 시작하세요";
+
+fn hook_restart_allowed(restarts: &[Instant], now: Instant) -> bool {
+    restarts
+        .iter()
+        .filter(|&&at| now.duration_since(at) < HOOK_RESTART_WINDOW)
+        .take(HOOK_RESTART_LIMIT)
+        .count()
+        < HOOK_RESTART_LIMIT
+}
+
+impl Coordinator {
+    pub(super) fn poll_fallback_foreground(&mut self, cx: &mut AsyncApp) {
+        let Some(current) = self.attached.as_ref().filter(|c| c.hook.is_none()) else {
+            return;
+        };
+        let foreground = game::foreground_pid() == Some(current.game.pid);
+        let changed = self.model.update(cx, |model, cx| {
+            if model.debug.game_foreground == foreground {
+                return false;
+            }
+            sample_campaign_timer(model, foreground);
+            model.debug.game_foreground = foreground;
+            cx.notify();
+            true
+        });
+        if changed {
+            self.foreground_epoch.foreground(foreground);
+            self.worker.set_foreground(foreground);
+            let _ = self.menu_tx.try_send(MenuInput::Hook {
+                event: HookEvent::Foreground(foreground),
+                generation: self.foreground_epoch.current(),
+            });
+        }
+    }
+
+    pub(super) async fn poll_attachment(
+        &mut self,
+        cx: &mut AsyncApp,
+        now: Instant,
+    ) -> (bool, bool) {
+        let refresh_targets = now >= self.next_check;
+        let mut guide_client_changed = false;
+        if let Some(at) = self
+            .attached
+            .as_ref()
+            .and_then(|a| a.hook_feedback.as_ref()?.exited_at.take())
+        {
+            log::error!(target: LOG_TARGET, "훅 스레드가 종료 요청 없이 끝났습니다");
+            self.hook_reconnect_blocked = !hook_restart_allowed(&self.hook_restarts, at);
+            if !self.hook_reconnect_blocked {
+                if self.hook_restarts.len() == HOOK_RESTART_LIMIT {
+                    self.hook_restarts.remove(0);
+                }
+                self.hook_restarts.push(at);
+            }
+            self.detach_game(cx).await;
+            if self.hook_reconnect_blocked {
+                self.windows.notices.push(UiNotice::new(
+                    "hook-dead",
+                    HOOK_DEAD,
+                    NoticeLevel::Error,
+                ));
+                self.tray.set_tooltip(&format!("Exile-GPUI — {HOOK_DEAD}"));
+            }
+        }
+        if self.attached.is_some() && now >= self.next_check {
+            self.next_check = now + Duration::from_millis(250);
+            let alive = game::is_alive(&self.attached.as_ref().expect("attached").game);
+            if let Some(feedback) = self
+                .attached
+                .as_ref()
+                .and_then(|a| a.hook_feedback.as_ref())
+            {
+                feedback.check_overflow();
+            }
+            if !alive {
+                self.detach_game(cx).await;
+            } else {
+                let current = self.attached.as_mut().expect("attached");
+                if let Ok(rect) = game::client_rect(current.game.hwnd) {
+                    let scale = game::dpi_scale(current.game.hwnd);
+                    if rect != current.rect || scale != current.scale {
+                        if self.calibration.context.is_some() {
+                            let captured_size = self.calibration.view.read_with(cx, |view, _| {
+                                view.state
+                                    .as_ref()
+                                    .map(|state| (state.image.width, state.image.height))
+                            });
+                            if captured_size != Some((rect.width, rect.height)) {
+                                self.calibration.context = None;
+                                self.calibration.view.update(cx, |view, cx| view.clear(cx));
+                                self.windows.notices.push(calibration_notice(
+                                    "클라이언트 크기가 바뀌어 보정을 취소했습니다",
+                                    NoticeLevel::Error,
+                                ));
+                            } else if self.shown.calibrate {
+                                cx.update(|cx| request_place(cx, self.calibration.hwnd, rect));
+                            }
+                        }
+                        cx.update(|cx| {
+                            for (index, _) in [
+                                (PANEL_DEBUG, self.shown.debug),
+                                (PANEL_GUIDE_SELECT, self.shown.guide_select),
+                            ]
+                            .into_iter()
+                            .filter(|&(_, shown)| shown)
+                            {
+                                self.windows
+                                    .place(cx, &self.app_state.saved.value, rect, &[index]);
+                            }
+                        });
+                        guide_client_changed = true;
+                        current.rect = rect;
+                        current.scale = scale;
+                        log::info!(target: LOG_TARGET, "game placement rect={rect:?} scale={scale}");
+                    }
+                }
+            }
+        }
+        if self.attached.is_none()
+            && !self.hook_reconnect_blocked
+            && now >= self.next_search
+            && let Some(game) = {
+                self.next_search = now + Duration::from_secs(3);
+                game::find_game(&self.settings.paths.game_exe_names)
+            }
+            && let Ok(rect) = game::client_rect(game.hwnd)
+        {
+            self.attach_game(cx, now, game, rect).await;
+        }
+        (refresh_targets, guide_client_changed)
+    }
+
+    async fn detach_game(&mut self, cx: &mut AsyncApp) {
+        let current = self.attached.take().expect("attached");
+        self.pending_cheatsheet_open = false;
+        self.tray.set_connected(false);
+        self.windows.hide();
+        self.app_state.tray_calibration = false;
+        self.windows.notices.hide();
+        self.shown = PanelVisibility::default();
+        self.windows.guide_placement = None;
+        self.app_state.guide_fade = Default::default();
+        self.worker.set_foreground(false);
+        self.worker.set_target(None);
+        if let Some(notice) = self.menu_state.disconnect(
+            &mut self.paste_state,
+            self.foreground_epoch.current(),
+            self.calibration.pending.is_some(),
+        ) {
+            self.windows.notices.push(notice);
+        }
+        self.capture_rx = None;
+        self.calibration.cancel(cx);
+        if let Some(popup) = self.overlays.acquire.take() {
+            popup.close(cx);
+        }
+        self.close_cheatsheet(cx);
+        self.overlays.close_transient(cx, current.hook.as_deref());
+        self.lab.disconnect();
+        self.model.update(cx, |model, cx| {
+            sample_campaign_timer(model, false);
+            self.slots.borrow_mut().close(&mut model.session);
+            model.debug.game_foreground = false;
+            cx.notify();
+        });
+        current.stop(cx).await;
+        self.foreground_epoch.foreground(false);
+        self.worker.set_foreground(false);
+        self.model.update(cx, |model, cx| {
+            sample_campaign_timer(model, false);
+            model.debug.game_foreground = false;
+            model.debug.stats = None;
+            model.debug.key_start_error = None;
+            model.session.reset_log_status();
+            model.debug.last_log_line = None;
+            cx.notify();
+        });
+        log::info!(target: LOG_TARGET, "game detached; waiting");
+        self.next_search = Instant::now();
+    }
+
+    async fn attach_game(
+        &mut self,
+        cx: &mut AsyncApp,
+        now: Instant,
+        game: Game,
+        rect: PhysicalRect,
+    ) {
+        if let Some(detected) = game.install_game_guess() {
+            let switching = detected != self.app_state.game;
+            if switching && self.game_restart_failed {
+                return;
+            }
+            let path = AppDirs::last_game_path(&self.dirs.home);
+            if let Err(error) = save_atomic_bytes(&path, detected.token().as_bytes()) {
+                log::warn!(target: LOG_TARGET, "마지막으로 감지한 게임을 저장하지 못했습니다: {error}");
+            }
+            if switching {
+                log::info!(
+                    target: LOG_TARGET,
+                    "연결한 게임이 {}에서 {}로 바뀌어 다시 시작합니다",
+                    self.app_state.game.label(),
+                    detected.label()
+                );
+                match restart::spawn_without_settings() {
+                    Ok(()) => self.ready_menu = Some(MenuInput::RestartStarted),
+                    Err(error) => {
+                        self.game_restart_failed = true;
+                        log::error!(target: LOG_TARGET, "게임 전환을 위해 다시 시작하지 못했습니다: {error}");
+                        self.windows.notices.push(UiNotice::new(
+                            "restart",
+                            format!("다시 시작하지 못했습니다: {error}"),
+                            NoticeLevel::Error,
+                        ));
+                    }
+                }
+                return;
+            }
+        }
+        let scale = game::dpi_scale(game.hwnd);
+        if !elevation::self_elevated() {
+            match elevation::is_elevated(game.pid) {
+                Ok(true) => self.windows.notices.push(UiNotice::new(
+                    "elevation",
+                    "훅과 키 보내기가 막힙니다",
+                    NoticeLevel::Error,
+                )),
+                Err(error) if error.code().0 as u32 == 0x80070005 => self.windows.notices.push(
+                    UiNotice::new("elevation", "훅과 키 보내기가 막힙니다", NoticeLevel::Error),
+                ),
+                Err(error) => log::warn!(target: LOG_TARGET, "게임 권한 확인 실패: {error}"),
+                Ok(false) => {}
+            }
+        }
+        let mut current = Attached {
+            game,
+            rect,
+            scale,
+            hook: None,
+            hook_rx: None,
+            hook_feedback: None,
+            log: None,
+            pumps: Vec::new(),
+            capture: None,
+        };
+        match build_tables(&self.settings, exile_platform::keys::resolve) {
+            Ok(tables) => {
+                let created = HookThread::start(
+                    GameTarget {
+                        pid: current.game.pid,
+                        hwnd: current.game.hwnd,
+                    },
+                    tables,
+                    &self.settings.timing,
+                );
+                let connected = self.model.update(cx, |model, _| {
+                    connect_hook(created, &model.session, &mut model.debug)
+                });
+                match connected {
+                    Ok((hook, inbox)) => {
+                        hook.set_debug(self.app_state.debug_open);
+                        let hook = Rc::new(hook);
+                        let feedback = Rc::new(HookFeedback::new(
+                            Rc::downgrade(&hook),
+                            self.notice_tx.clone(),
+                        ));
+                        current.hook = Some(hook);
+                        current.hook_rx = Some(inbox.events.clone());
+                        current.hook_feedback = Some(Rc::clone(&feedback));
+                        current.pumps.push(cx.update(|cx| {
+                            hook_pump(
+                                cx,
+                                self.model.clone(),
+                                inbox.events,
+                                self.menu_tx.clone(),
+                                self.worker.clone(),
+                                self.foreground_epoch.clone(),
+                                feedback,
+                            )
+                        }));
+                        current.pumps.push(
+                            cx.update(|cx| hook_record_pump(cx, self.model.clone(), inbox.records)),
+                        );
+                    }
+                    Err(error) => self.windows.notices.push(UiNotice::new(
+                        "hook",
+                        format!("훅 시작 실패: {error}"),
+                        NoticeLevel::Error,
+                    )),
+                }
+            }
+            Err(error) => self.windows.notices.push(UiNotice::new(
+                "bindings",
+                format!("단축키 설정 오류: {error:?}"),
+                NoticeLevel::Error,
+            )),
+        }
+        let active_game = self.app_state.game;
+        let log_path = paths::log_file(
+            &self.settings.paths,
+            &current.game.exe_path,
+            active_game,
+            |key, path, found| {
+                log::warn!(
+                    target: LOG_TARGET,
+                    "[paths] {key}를 무시합니다: {} (현재: {}, 경로: {})",
+                    path.display(),
+                    active_game.label(),
+                    found.label(),
+                );
+            },
+        );
+        let game_foreground = current.hook.as_deref().map_or_else(
+            || game::foreground_pid() == Some(current.game.pid),
+            HookHandle::initial_foreground,
+        );
+        self.model.update(cx, |model, cx| {
+            sample_campaign_timer(model, game_foreground);
+            model.debug.game_foreground = game_foreground;
+            model.session.reset_log_status();
+            model.debug.last_log_line = None;
+            cx.notify();
+        });
+        let game_started = process::start_time(current.game.pid);
+        let (tx, rx) = async_channel::bounded(1024);
+        match LogReader::spawn(log_path.clone(), game_started, tx) {
+            Ok(reader) => {
+                reader.set_paused(self.paused);
+                current.log = Some(reader);
+                current.pumps.push(cx.update(|cx| {
+                    log_pump(
+                        cx,
+                        self.model.clone(),
+                        rx,
+                        self.notice_tx.clone(),
+                        self.menu_tx.clone(),
+                    )
+                }));
+            }
+            Err(error) => self.model.update(cx, |model, cx| {
+                model.session.apply_log_status(LogStatus::Unreadable {
+                    path: log_path.clone(),
+                    kind: error.kind(),
+                    reason: format!("로그 스레드 시작 실패: {error}"),
+                });
+                cx.notify();
+            }),
+        }
+        let hwnd = current.game.hwnd;
+        let (capture, results) = CaptureWorker::start_with(move || WgcSource::new(hwnd));
+        current.capture = Some(capture);
+        self.capture_rx = Some(results);
+        let store = Arc::clone(&self.template_store);
+        let update = cx
+            .background_executor()
+            .spawn(async move { store.reload_templates() })
+            .await;
+        for notice in self.template_revision.apply(update, &mut self.templates) {
+            self.windows.notices.push(notice);
+        }
+        self.worker.set_target(Some(current.game.pid));
+        self.worker.set_foreground(
+            self.model
+                .read_with(cx, |model, _| model.debug.game_foreground),
+        );
+        log::info!(
+            target: LOG_TARGET,
+            "game attached pid={} rect={rect:?} scale={scale} log={}",
+            current.game.pid,
+            log_path.display()
+        );
+        self.attached = Some(current);
+        self.tray.set_connected(true);
+        self.next_check = now + Duration::from_millis(250);
+    }
+}
+
+#[cfg(test)]
+mod hook_restart_tests {
+    use super::*;
+
+    #[test]
+    fn hook_allows_three_restarts_in_a_rolling_five_minute_window() {
+        let first = Instant::now();
+        let recent = [
+            first,
+            first + Duration::from_secs(10),
+            first + Duration::from_secs(20),
+        ];
+        let within = first + Duration::from_secs(299);
+        for n in 0..3 {
+            assert!(hook_restart_allowed(&recent[..n], within));
+        }
+        assert!(!hook_restart_allowed(&recent, within));
+        assert!(hook_restart_allowed(
+            &recent,
+            first + Duration::from_secs(300)
+        ));
+    }
+}

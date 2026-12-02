@@ -1,4 +1,4 @@
-use exile_core::{input::ActionPhase, item_menu::ItemMenu};
+use exile_core::{cheatsheets::SheetTab, input::ActionPhase, item_menu::ItemMenu};
 use exile_platform::{hook::HookHandle, window};
 use gpui::{AsyncApp, Task, WindowId};
 
@@ -42,10 +42,11 @@ impl TransientOverlays {
         Some(links)
     }
 
-    pub(super) fn close_cheatsheet(&mut self, cx: &mut AsyncApp) {
-        if let Some(popup) = self.cheatsheet.take() {
-            popup.close(cx);
-        }
+    fn close_cheatsheet(&mut self, cx: &mut AsyncApp) -> Option<SheetTab> {
+        let popup = self.cheatsheet.take()?;
+        let tab = popup.active_tab(cx);
+        popup.close(cx);
+        tab
     }
 
     pub(super) fn close_transient(&mut self, cx: &mut AsyncApp, hook: Option<&HookHandle>) {
@@ -159,6 +160,12 @@ impl GuideHint {
 }
 
 impl Coordinator {
+    pub(super) fn close_cheatsheet(&mut self, cx: &mut AsyncApp) {
+        if let Some(tab) = self.overlays.close_cheatsheet(cx) {
+            self.last_cheatsheet_tab = tab;
+        }
+    }
+
     pub(super) fn sync_guide_hint(&mut self, cx: &mut AsyncApp, guide_was_shown: bool) -> bool {
         let Some(mut hold) = self.overlays.guide_hint.hold.take() else {
             return false;

@@ -1,5 +1,6 @@
 use exile_core::{
     input::ResolvedKey,
+    map_info::{ModDanger, all_rules, effective_danger},
     settings::{
         FieldError, Hotkey, SettingKey, Settings, changed_count, parse_chat_macro_list, validate,
     },
@@ -103,6 +104,46 @@ impl PendingSettings {
         }
         self.clear_invalid_text(key);
         self.revalidate(Some(key));
+    }
+
+    pub fn cycle_map_mod_danger(&mut self, rule_id: &str) {
+        use ModDanger::{Critical, Info, Safe, Warn};
+
+        let Some(rule) = all_rules().iter().find(|rule| rule.id == rule_id) else {
+            return;
+        };
+        let settings = &mut self.pending.map_info;
+        let default = rule.default_danger;
+        let current = effective_danger(rule, settings);
+        let next = std::iter::once(default)
+            .chain(
+                [Critical, Warn, Safe]
+                    .into_iter()
+                    .filter(|&danger| danger != default),
+            )
+            .skip_while(|&danger| danger != current)
+            .nth(1)
+            .unwrap_or(default);
+
+        for list in [
+            &mut settings.critical,
+            &mut settings.warn,
+            &mut settings.ignored,
+        ] {
+            list.retain(|id| id != rule_id);
+        }
+        if next != default {
+            let list = match next {
+                Critical => &mut settings.critical,
+                Warn => &mut settings.warn,
+                Safe => &mut settings.ignored,
+                Info => unreachable!(),
+            };
+            list.push(rule_id.to_owned());
+            list.sort_unstable();
+            list.dedup();
+        }
+        self.revalidate(None);
     }
 
     pub fn set_number_text(&mut self, key: SettingKey, text: &str) {

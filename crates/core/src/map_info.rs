@@ -53,6 +53,7 @@ pub struct MapReport {
     pub title: String,
     pub tier: Option<u32>,
     pub quantity: Option<i32>,
+    pub atlas_loot: Option<i32>,
     pub rarity: Option<i32>,
     pub pack_size: Option<i32>,
     pub unidentified: bool,
@@ -62,6 +63,10 @@ pub struct MapReport {
 }
 
 impl MapReport {
+    pub fn is_uncertain(&self) -> bool {
+        self.unidentified || self.unknown_mod_count > 0
+    }
+
     pub fn max_danger(&self) -> ModDanger {
         self.mods
             .iter()
@@ -182,6 +187,20 @@ static RULES: &[MapModRule] = &[
             "Monsters cannot be Leeched from",
             "Cannot Leech Life",
             "Cannot Leech Mana",
+        ],
+    ),
+    rule(
+        "less_leech_cap",
+        "흡수 회복량 상한 감소",
+        Player,
+        Warn,
+        &[
+            "흡수로 인한 플레이어의 초당 총 생명력, 마나, 에너지 보호막 회복량 최대치 #% 감소",
+            "흡수당 총 회복량 최대치 #% 감소",
+            "흡수당 총 회복량 최대치 #% 감폭",
+            "reduced Maximum total Life, Mana and Energy Shield Recovery per second from Leech",
+            "reduced Maximum total Life Recovery per second from Leech",
+            "less Maximum total Life Recovery per second from Leech",
         ],
     ),
     rule(
@@ -546,7 +565,7 @@ static PATTERNS: LazyLock<Vec<Vec<String>>> = LazyLock::new(|| {
         .collect()
 });
 
-fn danger(rule: &MapModRule, settings: &MapInfoSettings) -> ModDanger {
+pub fn effective_danger(rule: &MapModRule, settings: &MapInfoSettings) -> ModDanger {
     let contains = |ids: &[String]| ids.iter().any(|id| id == rule.id);
     if contains(&settings.ignored) {
         ModDanger::Safe
@@ -575,6 +594,7 @@ fn is_usage(line: &str) -> bool {
         "right-click this item to pinpoint",
         "지도를 지도 장치에",
         "개인 지도 장치",
+        "전용 지도 장치에서",
         "지도는 한 번만",
         "지도는 1회만",
         "지도를 한 번만",
@@ -600,6 +620,7 @@ pub fn parse_map(item: &ItemText, clip: &str, settings: &MapInfoSettings) -> Opt
         title: item.name.clone(),
         tier: None,
         quantity: None,
+        atlas_loot: None,
         rarity: None,
         pack_size: None,
         unidentified: item.unidentified.unwrap_or(false),
@@ -663,8 +684,9 @@ pub fn parse_map(item: &ItemText, clip: &str, settings: &MapInfoSettings) -> Opt
             let (label, value) = line.split_once(':').unwrap_or_default();
             match label.trim_end() {
                 "map tier" | "지도 등급" => report.tier = leading_integer(value),
-                "item quantity" | "아이템 수량" | "atlas drops" | "아틀라스 획득물" => {
-                    report.quantity = leading_integer(value);
+                "item quantity" | "아이템 수량" => report.quantity = leading_integer(value),
+                "atlas drops" | "아틀라스 획득물" => {
+                    report.atlas_loot = leading_integer(value)
                 }
                 "item rarity" | "아이템 희귀도" => report.rarity = leading_integer(value),
                 "monster pack size" | "몬스터 무리 규모" | "무리 규모" => {
@@ -693,7 +715,7 @@ pub fn parse_map(item: &ItemText, clip: &str, settings: &MapInfoSettings) -> Opt
                                 id: rule.id,
                                 label: rule.label,
                                 category: rule.category,
-                                danger: danger(rule, settings),
+                                danger: effective_danger(rule, settings),
                                 raw_line: raw_line.to_owned(),
                             });
                         }

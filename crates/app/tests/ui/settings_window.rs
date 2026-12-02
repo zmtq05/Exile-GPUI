@@ -881,6 +881,75 @@ fn revert_restores_base() {
 }
 
 #[test]
+fn map_mod_chips_cycle_and_save_overrides() {
+    const REFLECT: &str = "map-mod-chip-reflect_phys";
+    const REFLECT_CRITICAL: &str = "map-mod-chip-reflect_phys-badge:치명";
+    const REFLECT_WARN: &str = "map-mod-chip-reflect_phys-badge:주의";
+    const REFLECT_IGNORED: &str = "map-mod-chip-reflect_phys-badge:무시";
+    let source = "# 설정 보존\n[map_info]\ncritical = [\n  'crit', # 기존 규칙\n] # 치명\nwarn = [] # 주의\nignored = [] # 무시\n";
+    let (mut opened, _dir, path) = open_pending(source);
+    assert!(opened.shows(REFLECT_CRITICAL));
+    assert!(!opened.shows("settings-apply-band"));
+
+    opened.click(REFLECT);
+    assert!(opened.shows(REFLECT_WARN));
+    assert!(opened.shows("settings-apply"));
+    opened.click(REFLECT);
+    assert!(opened.shows(REFLECT_IGNORED));
+    opened.click(REFLECT);
+    assert!(opened.shows(REFLECT_CRITICAL));
+    assert!(!opened.shows("settings-apply-band"));
+
+    assert!(opened.shows("map-mod-chip-poison_bleed-badge:참고"));
+    for badge in [
+        "map-mod-chip-poison_bleed-badge:치명",
+        "map-mod-chip-poison_bleed-badge:주의",
+        "map-mod-chip-poison_bleed-badge:무시",
+        "map-mod-chip-poison_bleed-badge:참고",
+    ] {
+        opened.click("map-mod-chip-poison_bleed");
+        assert!(opened.shows(badge));
+    }
+    assert!(!opened.shows("settings-apply-band"));
+
+    opened.click(REFLECT);
+    opened.click("settings-enabled");
+    assert!(!opened.shows(REFLECT));
+    opened.click("settings-revert");
+    assert!(opened.shows(REFLECT_CRITICAL));
+    assert!(!opened.shows("settings-apply-band"));
+
+    opened.click(REFLECT);
+    opened.click(REFLECT);
+    opened.click("map-mod-chip-reflect_ele");
+    opened.click("map-mod-chip-less_leech_cap");
+    assert!(opened.shows("map-mod-chip-less_leech_cap-badge:치명"));
+    assert!(opened.shows("settings-change-count:변경 3개"));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
+    opened.click("settings-apply");
+    opened.cx.run_until_parked();
+
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        concat!(
+            "# 설정 보존\n[map_info]\n",
+            "critical = [\n  'crit', # 기존 규칙\n  \"less_leech_cap\",\n] # 치명\n",
+            "warn = [\"reflect_ele\"] # 주의\n",
+            "ignored = [\"reflect_phys\"] # 무시\n",
+        ),
+    );
+    assert_eq!(
+        opened.outcomes.borrow().as_slice(),
+        [ApplyResult::RestartStarted(SettingsSection::General)]
+    );
+    let mut reopened = reopen_pending(&path, SettingsSection::General);
+    assert!(reopened.shows(REFLECT_IGNORED));
+    assert!(reopened.shows("map-mod-chip-reflect_ele-badge:주의"));
+    assert!(reopened.shows("map-mod-chip-less_leech_cap-badge:치명"));
+    assert!(!reopened.shows("settings-apply-band"));
+}
+
+#[test]
 fn apply_writes_only_changed_keys_and_emits_restart() {
     let source = "# 설정 보존\n[timing]\ncopy_wait_ms = 100 # 대기\npaste_delay_ms = 100\n";
     let (mut opened, _dir, path) = open_pending(source);

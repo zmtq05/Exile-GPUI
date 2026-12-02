@@ -1,0 +1,333 @@
+use std::{
+    path::Path,
+    rc::Rc,
+    time::{Duration, Instant},
+};
+
+use exile_platform::{game, hook::tick_ms, window};
+use gpui::AsyncApp;
+
+use super::{Coordinator, LOG_TARGET, overlays::TransientOverlays};
+use crate::{
+    app::{
+        MenuInput,
+        pumps::{apply_log_event, sample_campaign_timer},
+        settings_door::NativeSettings,
+        windows::reset_wheel,
+    },
+    save_queue::SaveQueue,
+    session::{NoticeLevel, Session, UiNotice},
+    ui::{
+        guide_select,
+        settings_window::{SettingsSection, UiSettings},
+        theme,
+        toast::PublishedNotice,
+    },
+};
+
+pub(super) fn enqueue_campaign_runs(session: &mut Session, path: &Path, queue: &SaveQueue) {
+    for csv in session.take_campaign_runs() {
+        queue.append_csv(path.to_owned(), csv);
+    }
+}
+
+impl Coordinator {
+    pub(super) async fn run(
+        mut self,
+        cx: &mut AsyncApp,
+        startup_notices: Vec<PublishedNotice>,
+        restart_section: Option<SettingsSection>,
+    ) {
+        for notice in startup_notices {
+            self.windows.notices.publish(notice);
+        }
+        log::info!(target: LOG_TARGET, "startup ready; waiting for game");
+        if let Some(section) = restart_section {
+            let game = game::find_game(&self.settings.paths.game_exe_names).map(|game| game.hwnd);
+            self.open_settings(cx, section, game);
+        }
+        self.tray.sync(self.app_state.debug_open, self.paused);
+        loop {
+            let prev_select_size = self.windows.select_size;
+            self.windows.select_size = {
+                let font_size = cx.update(|cx| cx.global::<theme::Theme>().font_size);
+                let rows = self.model.read_with(cx, |m, _| m.session.occupied_slots());
+                guide_select::physical_size(font_size, rows)
+            };
+            let prev_guide_height = self.windows.guide_height;
+            let prev_debug_height = self.windows.debug_height;
+            self.poll_fallback_foreground(cx);
+            if self.poll_tray(cx) {
+                break;
+            }
+            self.drain_save_and_notices(cx);
+            let now = Instant::now();
+            let (mut refresh_targets, mut guide_client_changed) =
+                self.poll_attachment(cx, now).await;
+            let debug_open = self.app_state.debug_open;
+            let restarting = self
+                .drain_menu_inputs(cx, &mut refresh_targets, &mut guide_client_changed)
+                .await;
+            if debug_open != self.app_state.debug_open {
+                self.tray.sync(self.app_state.debug_open, self.paused);
+            }
+            if restarting {
+                break;
+            }
+            self.poll_campaign_timer(cx);
+            if self.shown.search
+                && self.menu_state.open.is_some()
+                && self.menu_state.exit.left(
+                    exile_platform::mouse_pos::cursor_physical(),
+                    self.windows.menu_rect,
+                )
+            {
+                self.menu_state.open = None;
+            }
+            if refresh_targets {
+                self.refresh_calibration_targets(cx);
+            }
+            self.sync_lab(cx);
+            let (next_fade_check, item_menu_waiting) = self.sync_panels(
+                cx,
+                prev_select_size,
+                prev_guide_height,
+                prev_debug_height,
+                guide_client_changed,
+            );
+            self.poll_debug_stats(cx, now);
+            let delay = self.next_wait_delay(next_fade_check, item_menu_waiting);
+            self.wait_next(cx, delay).await;
+        }
+        self.graceful_quit(cx).await;
+    }
+
+    fn poll_campaign_timer(&mut self, cx: &mut AsyncApp) {
+        let now = Instant::now();
+        if now < self.next_campaign_tick {
+            return;
+        }
+        self.next_campaign_tick = now + Duration::from_secs(1);
+        self.model.update(cx, |model, cx| {
+            if model.debug.game_foreground && sample_campaign_timer(model, true) {
+                cx.notify();
+            }
+        });
+    }
+
+    pub(super) fn close_transient_overlays(&mut self, cx: &mut AsyncApp) {
+        let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());
+        self.overlays.close_transient(cx, hook);
+        self.calibration.cancel(cx);
+    }
+
+    fn drain_save_and_notices(&mut self, cx: &mut AsyncApp) {
+        while let Ok(done) = self.done_rx.try_recv() {
+            if done.path == self.campaign_runs_file {
+                if let Err(error) = done.result {
+                    self.windows.notices.push(UiNotice::new(
+                        "campaign-save",
+                        format!("캠페인 기록을 저장하지 못했습니다: {error}"),
+                        NoticeLevel::Error,
+                    ));
+                }
+                continue;
+            }
+            let current = if done.path == self.app_file {
+                self.placement_save == Some(done.generation)
+            } else {
+                self.model.read_with(cx, |model, _| {
+                    self.tracker
+                        .borrow()
+                        .accepts(&done, |slot| model.session.slot_epoch(slot))
+                })
+            };
+            if current && let Err(error) = done.result {
+                if done.path != self.app_file
+                    && let Some((_, window)) = &self.settings_door.open
+                {
+                    window.character.update(cx, |v, cx| {
+                        v.set_error(Some(format!("저장 실패: {error}")), cx)
+                    });
+                    continue;
+                }
+                self.windows.notices.push(UiNotice::new(
+                    "save-error",
+                    format!("저장 실패: {error}"),
+                    NoticeLevel::Error,
+                ));
+            }
+        }
+        while let Ok(notice) = self.notice_rx.try_recv() {
+            self.windows.notices.publish(notice);
+        }
+    }
+
+    async fn graceful_quit(self, cx: &mut AsyncApp) {
+        let Self {
+            _subscriptions,
+            tray,
+            mut windows,
+            overlays:
+                TransientOverlays {
+                    acquire,
+                    gem_links,
+                    gem_cut,
+                    item_menu,
+                    map_info,
+                    cheatsheet,
+                    menu_widget,
+                    mut guide_hint,
+                    mut tree,
+                },
+            mut settings_door,
+            settings_wiring,
+            watcher,
+            watch_task,
+            copy_tx,
+            worker,
+            mut menu_state,
+            mut paste_state,
+            mut calibration,
+            capture_rx,
+            attached,
+            copy_task,
+            queue,
+            tracker,
+            mut app_state,
+            dirs,
+            app_file,
+            campaign_runs_file,
+            done_rx,
+            ready_menu,
+            menu_rx,
+            ..
+        } = self;
+        settings_wiring
+            .settings
+            .read_with(cx, |s, _| s.begin_quit());
+        let _keep = (_subscriptions, tray);
+        let model = &settings_wiring.model;
+        let slots = &settings_wiring.slots;
+        let home = &dirs.game_home;
+        model.update(cx, |model, _| {
+            sample_campaign_timer(model, false);
+        });
+        if let Some(popup) = item_menu {
+            popup.close(cx, attached.as_ref().and_then(|a| a.hook.as_deref()));
+        }
+        if let Some(popup) = menu_widget {
+            popup.close(cx, attached.as_ref().and_then(|a| a.hook.as_deref()));
+        }
+        if let Some((popup, _)) = map_info {
+            popup.close(cx);
+        }
+        if let Some(popup) = cheatsheet {
+            popup.close(cx);
+        }
+        guide_hint.close(cx);
+        windows.hide();
+        if let Some(popup) = acquire {
+            popup.close(cx);
+        }
+        if let Some(popup) = gem_links {
+            popup.close(cx);
+        }
+        if let Some(popup) = gem_cut {
+            popup.close(cx, attached.as_ref().and_then(|a| a.hook.as_deref()));
+        }
+        tree.close(cx, attached.as_ref().and_then(|a| a.hook.as_deref()));
+        windows.notices.close(cx);
+        let mut host = NativeSettings {
+            cx,
+            wiring: &settings_wiring,
+            game: None,
+        };
+        settings_door.close(&mut host, None);
+        drop(watcher);
+        drop(watch_task);
+        if let Some(tx) = &copy_tx {
+            tx.close();
+        }
+        model.update(cx, |model, _| slots.borrow_mut().close(&mut model.session));
+        worker.set_foreground(false);
+        menu_state.invalidate(&mut paste_state);
+        reset_wheel(attached.as_ref().and_then(|a| a.hook.as_deref()));
+        calibration.cancel(cx);
+        drop(capture_rx);
+        if let Some(current) = attached {
+            current.stop(cx).await;
+        }
+        let worker = Rc::try_unwrap(worker)
+            .ok()
+            .expect("훅 펌프 종료 후 붙여넣기 작업자");
+        cx.background_executor()
+            .spawn(async move {
+                worker.stop();
+            })
+            .await;
+        if let Some(save) = calibration.save {
+            save.await;
+        }
+        if let Some(task) = copy_task {
+            task.await;
+        }
+        UiSettings::drain_saves(&settings_wiring.settings, cx).await;
+        let queue = queue.borrow_mut().take();
+        let app_generation = model.update(cx, |model, _| {
+            let pending = ready_menu
+                .into_iter()
+                .chain(std::iter::from_fn(|| menu_rx.try_recv().ok()));
+            for input in pending {
+                match input {
+                    MenuInput::Log(event) => {
+                        apply_log_event(&mut model.session, &event, tick_ms(), None);
+                    }
+                    MenuInput::StartPatch(patch) => {
+                        model.session.apply_start_patch(patch.as_deref());
+                    }
+                    _ => {}
+                }
+            }
+            queue.as_ref().and_then(|queue| {
+                let generation = app_state.enqueue_shutdown(
+                    &mut model.session,
+                    home,
+                    &app_file,
+                    queue,
+                    &mut tracker.borrow_mut(),
+                );
+                enqueue_campaign_runs(&mut model.session, &campaign_runs_file, queue);
+                generation
+            })
+        });
+        cx.background_executor()
+            .spawn(async move {
+                if let Some(queue) = queue {
+                    queue.shutdown();
+                }
+            })
+            .await;
+        while let Ok(done) = done_rx.try_recv() {
+            let current = if done.path == app_file {
+                app_generation == Some(done.generation)
+            } else if done.path == campaign_runs_file {
+                true
+            } else {
+                model.read_with(cx, |model, _| {
+                    tracker
+                        .borrow()
+                        .accepts(&done, |slot| model.session.slot_epoch(slot))
+                })
+            };
+            if current && let Err(error) = done.result {
+                log::error!(target: LOG_TARGET, "최종 저장 실패: {error}");
+            }
+        }
+        for hwnd in windows.hwnds {
+            window::forget(hwnd);
+        }
+        log::info!(target: LOG_TARGET, "graceful quit complete");
+        cx.update(|cx| cx.quit());
+    }
+}

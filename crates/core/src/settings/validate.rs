@@ -1,0 +1,281 @@
+use std::{fmt, ops::RangeInclusive};
+
+use serde::Deserialize;
+use serde::de::{self, Deserializer};
+
+use crate::input::bindings::{BindingError, ResolvedKey, build_tables};
+use crate::map_info::{MapInfoSettings, all_rules};
+
+use super::{
+    BindingSaveMessage, COPY_WAIT_MS_RANGE, FONT_SIZE_RANGE, FieldError, GUIDE_FADE_SECONDS_RANGE,
+    Hotkey, LONG_PRESS_MS_RANGE, LOOKAHEAD_STEPS_RANGE, PASTE_DELAY_MS_RANGE, SettingKey, Settings,
+    SettingsSaveError, TOLERANCE_RANGE, WHEEL_THROTTLE_MS_RANGE,
+};
+
+pub(super) fn long_press_ms<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    let ms = u32::deserialize(d)?;
+    if LONG_PRESS_MS_RANGE.contains(&ms) {
+        Ok(ms)
+    } else {
+        Err(de::Error::custom(format!(
+            "{ms}은(는) 허용 범위 {}..={}(ms) 밖입니다",
+            LONG_PRESS_MS_RANGE.start(),
+            LONG_PRESS_MS_RANGE.end()
+        )))
+    }
+}
+
+fn range_message(range: &RangeInclusive<u32>) -> String {
+    format!("{}~{} 사이여야 합니다", range.start(), range.end())
+}
+
+fn in_range<'de, D: Deserializer<'de>>(d: D, range: RangeInclusive<u32>) -> Result<u32, D::Error> {
+    let value = u32::deserialize(d)?;
+    if range.contains(&value) {
+        Ok(value)
+    } else {
+        Err(de::Error::custom(range_message(&range)))
+    }
+}
+
+pub(super) fn copy_wait_ms<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    in_range(d, COPY_WAIT_MS_RANGE)
+}
+
+pub(super) fn paste_delay_ms<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    in_range(d, PASTE_DELAY_MS_RANGE)
+}
+
+pub(super) fn wheel_throttle_ms<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    in_range(d, WHEEL_THROTTLE_MS_RANGE)
+}
+
+pub(super) fn lookahead_steps<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    in_range(d, LOOKAHEAD_STEPS_RANGE)
+}
+
+pub(super) fn tolerance<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    in_range(d, TOLERANCE_RANGE)
+}
+
+pub(super) fn font_size<'de, D: Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
+    let size = u8::deserialize(d)?;
+    if FONT_SIZE_RANGE.contains(&size) {
+        Ok(size)
+    } else {
+        Err(de::Error::custom(format!(
+            "{size}은(는) 허용 범위 {}..={}px 밖입니다",
+            FONT_SIZE_RANGE.start(),
+            FONT_SIZE_RANGE.end()
+        )))
+    }
+}
+
+pub(super) fn guide_fade_seconds<'de, D: Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
+    let seconds = u8::deserialize(d)?;
+    if GUIDE_FADE_SECONDS_RANGE.contains(&seconds) {
+        Ok(seconds)
+    } else {
+        Err(de::Error::custom(
+            SettingsSaveError::InvalidGuideFadeSeconds(seconds),
+        ))
+    }
+}
+
+pub fn binding_label(name: &'static str) -> &'static str {
+    match name {
+        "guide_prev" => "이전 단계",
+        "guide_next" => "다음 단계",
+        "guide_hint" => "그림 힌트",
+        "omni" => "omni 키",
+        "game_passive_tree" => "패시브 트리",
+        "universal" => "범용 목록",
+        "toggle_guide" => "가이드 표시",
+        "toggle_guide_select" => "가이드 선택",
+        "toggle_settings" => "설정 창",
+        "toggle_debug" => "디버그 패널",
+        "toggle_cheatsheet" => "치트시트",
+        "enabled" => "맵 모드 위험도",
+        "fast_travel" => "빠른 이동 매크로",
+        "custom_macros" => "사용자 매크로",
+        "tree_q" => "트리 도식의 Q",
+        "tree_e" => "트리 도식의 E",
+        "tree_1" => "트리 도식의 1",
+        "tree_2" => "트리 도식의 2",
+        "tree_3" => "트리 도식의 3",
+        "tree_4" => "트리 도식의 4",
+        "tree_esc" => "트리 도식의 Esc",
+        "tree_lalt" => "트리 도식의 왼쪽 Alt",
+        "tree_ralt" => "트리 도식의 오른쪽 Alt",
+        "wheel_exit" => "휠 넘기기의 Esc",
+        _ => name,
+    }
+}
+
+fn binding_key(name: &str) -> Option<SettingKey> {
+    SettingKey::ALL
+        .into_iter()
+        .find(|key| key.section() == "hotkeys" && key.name() == name)
+}
+
+const UNRESOLVED_KEY_MESSAGE: &str = "이 키를 이 키보드에서 찾을 수 없습니다";
+
+pub(super) fn check_game_executables(settings: &Settings) -> Result<(), SettingsSaveError> {
+    if settings
+        .paths
+        .game_exe_names
+        .iter()
+        .any(|name| !name.trim().is_empty())
+    {
+        Ok(())
+    } else {
+        Err(SettingsSaveError::NoGameExecutable)
+    }
+}
+
+pub(super) fn map_info_errors(settings: &MapInfoSettings) -> Vec<FieldError> {
+    use SettingKey::*;
+
+    let lists = [
+        (MapInfoCritical, &settings.critical),
+        (MapInfoWarn, &settings.warn),
+        (MapInfoIgnored, &settings.ignored),
+    ];
+    let mut errors = Vec::new();
+    for (key, ids) in lists {
+        for id in ids {
+            let message = if !all_rules().iter().any(|rule| rule.id == id) {
+                format!("알 수 없는 맵 모드 규칙 ID: {id}")
+            } else if let Some((other, _)) = lists
+                .iter()
+                .find(|(other, other_ids)| *other != key && other_ids.contains(id))
+            {
+                format!(
+                    "맵 모드 규칙 ID {id}이(가) {} 목록에도 있습니다",
+                    other.name()
+                )
+            } else {
+                continue;
+            };
+            errors.push(FieldError {
+                key: Some(key),
+                message,
+                warning: false,
+            });
+        }
+    }
+    errors
+}
+
+pub fn validate(
+    pending: &Settings,
+    last_edited: Option<SettingKey>,
+    resolve: impl Fn(&Hotkey) -> Result<ResolvedKey, String>,
+) -> Vec<FieldError> {
+    use SettingKey::*;
+
+    let mut errors = map_info_errors(&pending.map_info);
+    for (key, value, range) in [
+        (
+            LongPressMs,
+            pending.timing.long_press_ms,
+            LONG_PRESS_MS_RANGE,
+        ),
+        (
+            OmniLongPressMs,
+            pending.timing.omni_long_press_ms,
+            LONG_PRESS_MS_RANGE,
+        ),
+        (CopyWaitMs, pending.timing.copy_wait_ms, COPY_WAIT_MS_RANGE),
+        (
+            PasteDelayMs,
+            pending.timing.paste_delay_ms,
+            PASTE_DELAY_MS_RANGE,
+        ),
+        (
+            WheelThrottleMs,
+            pending.timing.wheel_throttle_ms,
+            WHEEL_THROTTLE_MS_RANGE,
+        ),
+        (
+            LookaheadSteps,
+            pending.progress.lookahead_steps,
+            LOOKAHEAD_STEPS_RANGE,
+        ),
+        (Tolerance, pending.capture.tolerance, TOLERANCE_RANGE),
+    ] {
+        if !range.contains(&value) {
+            errors.push(FieldError {
+                key: Some(key),
+                message: range_message(&range),
+                warning: false,
+            });
+        }
+    }
+    if let Err(error) = check_game_executables(pending) {
+        errors.push(FieldError {
+            key: Some(GameExeNames),
+            message: error.to_string(),
+            warning: false,
+        });
+    }
+    match build_tables(pending, resolve) {
+        Err(error @ BindingError::Resolve { setting, .. }) => {
+            let key = binding_key(setting);
+            errors.push(FieldError {
+                key,
+                message: if key.is_some() {
+                    UNRESOLVED_KEY_MESSAGE.into()
+                } else {
+                    BindingSaveMessage(&error).to_string()
+                },
+                warning: false,
+            });
+        }
+        Err(error @ BindingError::Conflict { first, second }) => {
+            let first_key = binding_key(first);
+            let second_key = binding_key(second);
+            if first_key.is_none() && second_key.is_none() {
+                errors.push(FieldError {
+                    key: None,
+                    message: BindingSaveMessage(&error).to_string(),
+                    warning: false,
+                });
+            } else {
+                let edited_key = last_edited
+                    .filter(|edited| first_key == Some(*edited) || second_key == Some(*edited));
+                for (key, other) in [(first_key, second), (second_key, first)] {
+                    if let Some(key) =
+                        key.filter(|key| edited_key.is_none_or(|edited| edited == *key))
+                    {
+                        errors.push(FieldError {
+                            key: Some(key),
+                            message: format!("{}과(와) 같은 키입니다", binding_label(other)),
+                            warning: false,
+                        });
+                    }
+                }
+            }
+        }
+        Ok(_) => {}
+    }
+    errors
+}
+
+impl fmt::Display for BindingSaveMessage<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            BindingError::Resolve { setting, .. } => {
+                write!(f, "{}: {UNRESOLVED_KEY_MESSAGE}", binding_label(setting))
+            }
+            BindingError::Conflict { first, second } => {
+                write!(
+                    f,
+                    "{}과(와) {}에 같은 키가 지정되어 있습니다",
+                    binding_label(first),
+                    binding_label(second)
+                )
+            }
+        }
+    }
+}

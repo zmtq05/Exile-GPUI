@@ -81,30 +81,17 @@ fn initialize() -> Result<(), CaptureError> {
     })
 }
 
-enum CacheUpdate<T> {
-    Frame(T),
-    Timeout,
-    Recreate,
-}
-
-fn update_cached_frame<T>(
-    cached: &mut Option<T>,
-    update: CacheUpdate<T>,
-) -> Result<Option<&T>, CaptureError> {
-    match update {
-        CacheUpdate::Frame(frame) => *cached = Some(frame),
-        CacheUpdate::Timeout if cached.is_none() => return Err(CaptureError::Timeout),
-        CacheUpdate::Timeout => {}
-        CacheUpdate::Recreate => *cached = None,
-    }
-    Ok(cached.as_ref())
+struct CachedFrame {
+    texture: ID3D11Texture2D,
+    client_size: (u32, u32),
 }
 
 fn validate_cached_client_size(
-    initial: (u32, u32),
-    current: (u32, u32),
+    cached: Option<(u32, u32)>,
+    current: impl FnOnce() -> Result<(u32, u32), CaptureError>,
 ) -> Result<(), CaptureError> {
-    if initial != current {
+    let cached = cached.ok_or(CaptureError::Timeout)?;
+    if cached != current()? {
         return Err(CaptureError::OutOfClient);
     }
     Ok(())
@@ -161,7 +148,7 @@ struct Session {
     pool: Direct3D11CaptureFramePool,
     session: GraphicsCaptureSession,
     size: SizeInt32,
-    previous: Option<ID3D11Texture2D>,
+    previous: Option<CachedFrame>,
     staging: Option<(ID3D11Texture2D, u32, u32)>,
 }
 
@@ -195,7 +182,7 @@ impl Drop for Session {
 /// BGRA8을 요청하며 변환되지 않은 HDR 텍스처는 거부한다.
 /// 풀을 비워 버퍼를 돌려준 뒤 도착하는 새 프레임을 최대 100ms 동안 1ms 간격으로 기다린다.
 /// 새 프레임이 없으면 비울 때 보관한 마지막 프레임을 쓰고, 그것도 없으면 직전 캐시를 쓴다.
-/// 첫 대기 만료는 `CaptureError::Timeout`이며 창 크기가 바뀌면 캐시를 버린다.
+/// 첫 대기 만료는 `CaptureError::Timeout`이며 클라이언트 크기가 다르면 캐시를 재사용하지 않는다.
 pub struct WgcCapturer {
     device: ID3D11Device,
     context: ID3D11DeviceContext,
@@ -316,7 +303,7 @@ impl WgcCapturer {
         }
         let session = self.session.as_mut().unwrap();
         let deadline = Instant::now() + Duration::from_millis(100);
-        let reused_cache = loop {
+        loop {
             let frames = std::iter::from_fn(|| session.try_next_frame().transpose());
             let frame = select_capture_frame(frames, || {
                 loop {
@@ -334,13 +321,17 @@ impl WgcCapturer {
                 let size = frame.0.ContentSize().map_err(api_error)?;
                 if size != session.size {
                     drop(frame);
-                    update_cached_frame(&mut session.previous, CacheUpdate::Recreate)?;
+                    session.previous = None;
                     session
                         .pool
                         .Recreate(&self.winrt_device, FORMAT, 2, size)
                         .map_err(api_error)?;
                     session.size = size;
                 } else {
+                    let captured_client_size = client_size(hwnd, region)?;
+                    if captured_client_size != initial_client_size {
+                        return Err(CaptureError::OutOfClient);
+                    }
                     let surface = frame.0.Surface().map_err(api_error)?;
                     let access: IDirect3DDxgiInterfaceAccess = surface.cast().map_err(api_error)?;
                     let texture: ID3D11Texture2D =
@@ -370,26 +361,27 @@ impl WgcCapturer {
                                 .CreateTexture2D(&desc, None, Some(&mut previous))
                         }
                         .map_err(api_error)?;
-                        update_cached_frame(
-                            &mut session.previous,
-                            CacheUpdate::Frame(previous.unwrap()),
-                        )?;
+                        session.previous = Some(CachedFrame {
+                            texture: previous.unwrap(),
+                            client_size: captured_client_size,
+                        });
                     }
+                    let previous = session.previous.as_mut().unwrap();
                     unsafe {
-                        self.context
-                            .CopyResource(session.previous.as_ref().unwrap(), &texture);
+                        self.context.CopyResource(&previous.texture, &texture);
                     }
-                    break false;
+                    previous.client_size = captured_client_size;
+                    break;
                 }
             }
             if Instant::now() >= deadline {
-                update_cached_frame(&mut session.previous, CacheUpdate::Timeout)?;
-                break true;
+                validate_cached_client_size(
+                    session.previous.as_ref().map(|frame| frame.client_size),
+                    || client_size(hwnd, region),
+                )?;
+                break;
             }
             std::thread::sleep(Duration::from_millis(1));
-        };
-        if reused_cache {
-            validate_cached_client_size(initial_client_size, client_size(hwnd, region)?)?;
         }
         self.read_region(hwnd, region)
     }
@@ -415,7 +407,7 @@ impl WgcCapturer {
             .map_err(api_error)?;
         let x = origin.x as i64 - bounds.left as i64;
         let y = origin.y as i64 - bounds.top as i64;
-        let source = session.previous.as_ref().unwrap();
+        let source = &session.previous.as_ref().unwrap().texture;
         let mut desc = D3D11_TEXTURE2D_DESC::default();
         unsafe {
             source.GetDesc(&mut desc);
@@ -495,8 +487,8 @@ impl WgcCapturer {
 #[cfg(test)]
 mod tests {
     use super::{
-        CacheUpdate, CaptureError, D3D11_MAPPED_SUBRESOURCE, Image, mapped_row_bytes,
-        select_capture_frame, update_cached_frame, validate_cached_client_size,
+        CaptureError, D3D11_MAPPED_SUBRESOURCE, mapped_row_bytes, select_capture_frame,
+        validate_cached_client_size,
     };
     use std::cell::RefCell;
 
@@ -589,14 +581,9 @@ mod tests {
     }
 
     #[test]
-    fn empty_pool_uses_cache_timeout_path() {
+    fn empty_pool_without_new_frame_returns_none() {
         let frame = select_capture_frame::<u8>(std::iter::empty(), || Ok(None)).unwrap();
-        let update = frame.map_or(CacheUpdate::Timeout, CacheUpdate::Frame);
-        let mut cached = None;
-        assert!(matches!(
-            update_cached_frame(&mut cached, update),
-            Err(CaptureError::Timeout)
-        ));
+        assert!(frame.is_none());
     }
 
     #[test]
@@ -619,81 +606,27 @@ mod tests {
 
     #[test]
     fn first_timeout_has_no_frame() {
-        let mut cached: Option<Image> = None;
         assert!(matches!(
-            update_cached_frame(&mut cached, CacheUpdate::Timeout),
+            validate_cached_client_size(None, || panic!("캐시가 없으면 창 크기가 필요 없다")),
             Err(CaptureError::Timeout)
         ));
     }
 
     #[test]
     fn timeout_reuses_cache_only_at_the_original_client_size() {
-        let initial = (64, 64);
-        assert!(validate_cached_client_size(initial, initial).is_ok());
-        for current in [(63, 64), (64, 63), (65, 64)] {
+        let cached_size = Some((64, 64));
+        assert!(validate_cached_client_size(cached_size, || Ok((64, 64))).is_ok());
+        // 두 번째 캡처 요청 전에 리사이즈가 끝나도 이전 프레임은 재사용할 수 없다.
+        for current in [(63, 64), (64, 63), (65, 64), (64, 65)] {
             assert!(matches!(
-                validate_cached_client_size(initial, current),
+                validate_cached_client_size(cached_size, || Ok(current)),
                 Err(CaptureError::OutOfClient)
             ));
         }
-    }
-
-    #[test]
-    fn no_new_frame_returns_previous_pixels() {
-        let mut cached = None;
-        update_cached_frame(
-            &mut cached,
-            CacheUpdate::Frame(Image {
-                width: 2,
-                height: 1,
-                bgra: vec![30, 200, 10, 255, 4, 5, 6, 255],
-            }),
-        )
-        .unwrap();
-        let image = update_cached_frame(&mut cached, CacheUpdate::Timeout)
-            .unwrap()
-            .unwrap();
-        assert_eq!((image.width, image.height), (2, 1));
-        assert_eq!(image.bgra, [30, 200, 10, 255, 4, 5, 6, 255]);
-    }
-
-    #[test]
-    fn pool_recreate_clears_previous_frame() {
-        let mut cached = None;
-        update_cached_frame(
-            &mut cached,
-            CacheUpdate::Frame(Image {
-                width: 1,
-                height: 1,
-                bgra: vec![30, 200, 10, 255],
-            }),
-        )
-        .unwrap();
-        assert!(
-            update_cached_frame(&mut cached, CacheUpdate::Recreate)
-                .unwrap()
-                .is_none()
-        );
         assert!(matches!(
-            update_cached_frame(&mut cached, CacheUpdate::Timeout),
-            Err(CaptureError::Timeout)
+            validate_cached_client_size(cached_size, || Err(CaptureError::OutOfClient)),
+            Err(CaptureError::OutOfClient)
         ));
-        update_cached_frame(
-            &mut cached,
-            CacheUpdate::Frame(Image {
-                width: 1,
-                height: 1,
-                bgra: vec![1, 2, 3, 255],
-            }),
-        )
-        .unwrap();
-        assert_eq!(
-            update_cached_frame(&mut cached, CacheUpdate::Timeout)
-                .unwrap()
-                .unwrap()
-                .bgra,
-            [1, 2, 3, 255]
-        );
     }
 }
 

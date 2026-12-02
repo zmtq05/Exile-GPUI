@@ -27,7 +27,7 @@ use crate::{
         },
         settings_door::{NativeSettings, settings_input, settings_open_failed},
         slots::{guide_select_allowed, guide_select_input},
-        take_menu_input,
+        take_menu_input, take_pending_cheatsheet_open,
         windows::{Attached, calibration_notice, reset_wheel, start_calibration, submit_search},
     },
     omni::{self, MenuEffect},
@@ -73,6 +73,7 @@ impl Coordinator {
                 .menu_state
                 .sync_view_generation(&mut self.paste_state, generation)
             {
+                self.close_cheatsheet(cx);
                 self.close_transient_overlays(cx);
             }
             let Some(event) = self.app_state.next_menu_input(
@@ -178,6 +179,7 @@ impl Coordinator {
                 self.worker.set_foreground(false);
                 self.worker
                     .set_foreground(self.model.read_with(cx, |m, _| m.debug.game_foreground));
+                self.close_cheatsheet(cx);
                 self.close_transient_overlays(cx);
                 continue;
             }
@@ -410,12 +412,28 @@ impl Coordinator {
                     continue;
                 }
                 MenuInput::Hook {
+                    event: HookEvent::Foreground(true),
+                    generation,
+                } => {
+                    let foreground = self.foreground_epoch.accepts(generation)
+                        && self.attached.as_ref().is_some_and(Attached::in_foreground);
+                    if take_pending_cheatsheet_open(&mut self.pending_cheatsheet_open, foreground) {
+                        self.open_cheatsheet(cx);
+                    }
+                    continue;
+                }
+                MenuInput::Hook {
                     event: HookEvent::Foreground(false),
                     ..
                 } => {
                     self.overlays.guide_hint.close(cx);
                     self.overlays.close_map_info(cx);
-                    self.overlays.close_cheatsheet(cx);
+                    if self.overlays.cheatsheet.as_ref().is_some_and(|popup| {
+                        popup.generation != self.foreground_epoch.current()
+                            || !self.attached.as_ref().is_some_and(Attached::in_foreground)
+                    }) {
+                        self.close_cheatsheet(cx);
+                    }
                     let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());
                     if let Some(popup) = self.overlays.menu_widget.take() {
                         popup.close(cx, hook);
@@ -445,6 +463,21 @@ impl Coordinator {
                         popup.hide();
                     }
                     reset_wheel(hook);
+                    continue;
+                }
+                MenuInput::Hook {
+                    event: HookEvent::DismissItemMenu { id },
+                    generation,
+                } => {
+                    if self.foreground_epoch.accepts(generation)
+                        && self
+                            .overlays
+                            .map_info
+                            .as_ref()
+                            .is_some_and(|(popup, _)| popup.dismiss_id() == id)
+                    {
+                        self.overlays.close_map_info(cx);
+                    }
                     continue;
                 }
                 MenuInput::Hook {
@@ -695,11 +728,31 @@ impl Coordinator {
                     self.toggle_cheatsheet(cx);
                     continue;
                 }
-                MenuInput::CheatSheet(CheatSheetEvent::Close) => {
-                    self.overlays.close_cheatsheet(cx);
+                MenuInput::CheatSheet {
+                    window_id,
+                    generation,
+                    event: CheatSheetEvent::Close,
+                } if self.foreground_epoch.accepts(generation)
+                    && self
+                        .overlays
+                        .cheatsheet
+                        .as_ref()
+                        .is_some_and(|popup| popup.id() == window_id) =>
+                {
+                    self.close_cheatsheet(cx);
                     continue;
                 }
-                MenuInput::MapInfo(event) => {
+                MenuInput::MapInfo {
+                    window_id,
+                    generation,
+                    event,
+                } if self.foreground_epoch.accepts(generation)
+                    && self
+                        .overlays
+                        .map_info
+                        .as_ref()
+                        .is_some_and(|(popup, _)| popup.id() == window_id) =>
+                {
                     let links = self.overlays.close_map_info(cx);
                     if matches!(event, MapInfoEvent::OpenItemLinks)
                         && self.attached.as_ref().is_some_and(Attached::in_foreground)

@@ -2,6 +2,8 @@
 
 Path of Exile 1 한국(카카오) 클라이언트용 Windows 오버레이이며, Path of Exile 2(얼리 액세스 0.5.x 기준 1단계)를 함께 지원합니다. Rust와 GPUI로 작성되었으며 캠페인 가이드(한국어 1~10막, [용어집](docs/guide-glossary.md))·검색 문자열 붙여넣기·PoB 가져오기·젬 획득 안내/구매 정규식·패시브 트리 도식(PoE1)·젬 링크·젬 세공(PoE2)을 제공합니다.
 
+PoE1에서는 맵 모드 위험도를 확인하고 배신·침공·상인 레시피·강탈 및 탐험 치트시트를 열 수 있습니다.
+
 > 구현 세부·설정 스키마·내부 동작의 기준은 `crates/` 코드입니다. 이 문서는 설치·조작·빌드·라이선스 안내만 다루며, 실제 게임 안 검증 통과 선언이 아닙니다. 남은 필수 게임 점검은 [남은 소유자 게임 점검](docs/owner-checks-todo.md)에 있습니다([미검증] 항목 포함).
 
 ## 설치 및 실행
@@ -20,7 +22,8 @@ Path of Exile 1 한국(카카오) 클라이언트용 Windows 오버레이이며,
 | `F3` / `F4` (짧게) | 이전 / 다음 가이드 단계 |
 | `F3` / `F4` (길게 1s) | 가이드 처음 / 현재 지역 첫 단계로 이동 |
 | `Tab` (길게 200ms) | 가이드 그림 힌트 및 지역 배치 그림 표시(게임에도 키 전달) |
-| `CapsLock` (omni-key) | PoE1: 아이템 링크 메뉴 / 젬 길게(젬 링크) / 빈 곳(트리 도식 → 젬 구매 → Search-Strings) · PoE2: 미가공 젬 짧게(젬 세공) / 길게(젬 링크) |
+| `CapsLock` (omni-key) | PoE1: 지도 위에서 맵 모드 위험도 체크 / 아이템 링크 메뉴 / 젬 길게(젬 링크) / 빈 곳(트리 도식 → 젬 구매 → Search-Strings) · PoE2: 미가공 젬 짧게(젬 세공) / 길게(젬 링크) |
+| 알림 영역 **치트시트** / `[hotkeys] toggle_cheatsheet` | PoE1 치트시트 오버레이 열기·닫기. 단축키는 기본 미지정 |
 | `ESC` (전경·수정키 없음) | 짧게: 게임 전달(뗄 때) · 길게 250ms: ESC 메뉴(설정·가이드·화면 보정·타이머·재시작·종료) |
 | `Q`/`E`, `1`~`4`, 우클릭/휠 | PoE1 트리 도식 열림 시 트리 전환·전직 보기·이동/배율/투명도 조절(`Alt`로 일시 숨김) |
 | 윗줄 `1`~`9` | 획득함 팝업이 보일 때 해당 줄 체크 토글(게임 차단) |
@@ -59,6 +62,8 @@ cargo run -p datapack-build -- pack
 cargo run -p datapack-build -- check --pack dist/exile-gpui-data-<리그>-<내용ID>
 cargo run -p datapack-build -- replay --pack dist/exile-gpui-data-<리그>-<내용ID>
 ```
+
+`cargo run -p datapack-build -- diff <이전 팩 폴더> <새 팩 폴더>`는 파일 차이와 이름·젬 데이터의 추가·삭제·변경 ID 개수 및 예시를 출력합니다.
 
 ### PoE2 데이터 팩
 

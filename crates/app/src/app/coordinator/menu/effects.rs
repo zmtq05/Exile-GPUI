@@ -173,6 +173,7 @@ impl Coordinator {
                 }
             }
             MenuEffect::ItemMenu(menu) => {
+                self.overlays.close_map_info(cx);
                 let current = self.attached.as_ref().expect("연결");
                 match OpenItemMenu::open_links(
                     cx,
@@ -194,6 +195,7 @@ impl Coordinator {
                     return;
                 };
                 let tx = self.menu_tx.clone();
+                let generation = self.foreground_epoch.current();
                 let view = MapInfoView::new(report, !links.entries.is_empty());
                 match MapInfoWindow::open(
                     cx,
@@ -201,8 +203,13 @@ impl Coordinator {
                     current.rect,
                     current.scale,
                     cursor_physical(),
-                    move |event| {
-                        let _ = tx.try_send(MenuInput::MapInfo(event));
+                    current.hook.clone(),
+                    move |window_id, event| {
+                        let _ = tx.try_send(MenuInput::MapInfo {
+                            window_id,
+                            generation,
+                            event,
+                        });
                     },
                 ) {
                     Ok(popup) => self.overlays.map_info = Some((popup, links)),

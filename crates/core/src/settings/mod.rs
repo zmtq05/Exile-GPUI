@@ -1,0 +1,424 @@
+use std::{io, ops::RangeInclusive, path::Path};
+
+use serde::Deserialize;
+use toml::de::{DeTable, DeValue, Deserializer as TomlDeserializer};
+use toml_edit::Value;
+
+use crate::chat_macros::ChatMacros;
+use crate::game::Game;
+use crate::input::bindings::BindingError;
+use crate::map_info::MapInfoSettings;
+use crate::state::store::StoreError;
+use crate::{Diagnostic, DiagnosticKind, line_col};
+
+mod fields;
+mod hotkey;
+mod save;
+mod validate;
+
+use fields::SettingValue;
+use hotkey::optional_hotkey;
+use validate::{
+    copy_wait_ms, font_size, guide_fade_seconds, long_press_ms, lookahead_steps, paste_delay_ms,
+    tolerance, wheel_throttle_ms,
+};
+
+pub use fields::{changed_count, changed_edits, chat_macro_list_text, parse_chat_macro_list};
+pub use save::{DEFAULT_SETTINGS_TOML, save_edits, save_settings, save_ui};
+pub use validate::{binding_label, validate};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Modifiers(pub u8);
+
+impl Modifiers {
+    pub const CTRL: u8 = 1;
+    pub const SHIFT: u8 = 2;
+    pub const ALT: u8 = 4;
+    pub const WIN: u8 = 8;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyName {
+    /// `F1`~`F24`
+    F(u8),
+    /// `b'A'..=b'Z'`
+    Letter(u8),
+    /// `0..=9`
+    Digit(u8),
+    CapsLock,
+    Tab,
+    Space,
+    Esc,
+    Enter,
+    Backtick,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Hotkey {
+    pub modifiers: Modifiers,
+    pub key: KeyName,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum HotkeyError {
+    #[error("단축키가 비어 있습니다")]
+    Empty,
+    #[error("알 수 없는 키 이름: {0}")]
+    UnknownName(String),
+    #[error("수정키가 중복되었습니다: {0}")]
+    DuplicateModifier(String),
+    #[error("수정키만 있고 주 키가 없습니다")]
+    ModifierOnly,
+    #[error("주 키가 둘 이상입니다")]
+    MultipleKeys,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Paths {
+    pub game_dir: String,
+    pub log_file: String,
+    pub datapack_dir: String,
+    pub guide_dir: String,
+    pub game_exe_names: Vec<String>,
+}
+
+impl Default for Paths {
+    fn default() -> Self {
+        Paths {
+            game_dir: String::new(),
+            log_file: String::new(),
+            datapack_dir: String::new(),
+            guide_dir: String::new(),
+            game_exe_names: vec!["PathOfExile_KG.exe".into(), "PathOfExile_x64_KG.exe".into()],
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Hotkeys {
+    pub guide_prev: Hotkey,
+    pub guide_next: Hotkey,
+    #[serde(deserialize_with = "optional_hotkey")]
+    pub guide_hint: Option<Hotkey>,
+    pub omni: Hotkey,
+    pub game_passive_tree: Hotkey,
+    #[serde(deserialize_with = "optional_hotkey")]
+    pub universal: Option<Hotkey>,
+    #[serde(deserialize_with = "optional_hotkey")]
+    pub toggle_guide: Option<Hotkey>,
+    #[serde(deserialize_with = "optional_hotkey")]
+    pub toggle_guide_select: Option<Hotkey>,
+    #[serde(deserialize_with = "optional_hotkey")]
+    pub toggle_settings: Option<Hotkey>,
+    #[serde(deserialize_with = "optional_hotkey")]
+    pub toggle_debug: Option<Hotkey>,
+    #[serde(deserialize_with = "optional_hotkey")]
+    pub toggle_cheatsheet: Option<Hotkey>,
+    #[serde(deserialize_with = "optional_hotkey")]
+    pub fast_travel: Option<Hotkey>,
+    #[serde(deserialize_with = "optional_hotkey")]
+    pub custom_macros: Option<Hotkey>,
+}
+
+/// 길게 누르기 시간(ms)의 허용 범위. 판정이 부호 있는 32비트 거리로 시각을 비교하므로 2^31 미만이어야 한다.
+pub const LONG_PRESS_MS_RANGE: RangeInclusive<u32> = 1..=60_000;
+pub const COPY_WAIT_MS_RANGE: RangeInclusive<u32> = 0..=2000;
+pub const PASTE_DELAY_MS_RANGE: RangeInclusive<u32> = 0..=2000;
+pub const WHEEL_THROTTLE_MS_RANGE: RangeInclusive<u32> = 0..=5000;
+pub const LOOKAHEAD_STEPS_RANGE: RangeInclusive<u32> = 0..=20;
+pub const TOLERANCE_RANGE: RangeInclusive<u32> = 0..=255;
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Timing {
+    #[serde(deserialize_with = "long_press_ms")]
+    pub long_press_ms: u32,
+    #[serde(deserialize_with = "long_press_ms")]
+    pub omni_long_press_ms: u32,
+    #[serde(deserialize_with = "copy_wait_ms")]
+    pub copy_wait_ms: u32,
+    #[serde(deserialize_with = "paste_delay_ms")]
+    pub paste_delay_ms: u32,
+    #[serde(deserialize_with = "wheel_throttle_ms")]
+    pub wheel_throttle_ms: u32,
+}
+
+impl Default for Timing {
+    fn default() -> Self {
+        Timing {
+            long_press_ms: 1000,
+            omni_long_press_ms: 200,
+            copy_wait_ms: 100,
+            paste_delay_ms: 100,
+            wheel_throttle_ms: 300,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Progress {
+    #[serde(deserialize_with = "lookahead_steps")]
+    pub lookahead_steps: u32,
+}
+
+impl Default for Progress {
+    fn default() -> Self {
+        Progress { lookahead_steps: 3 }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Capture {
+    #[serde(deserialize_with = "tolerance")]
+    pub tolerance: u32,
+}
+
+impl Default for Capture {
+    fn default() -> Self {
+        Capture { tolerance: 15 }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Debug {
+    pub panel: bool,
+    pub force_redraw: bool,
+    pub save_failed_captures: bool,
+}
+
+const FONT_SIZE_RANGE: std::ops::RangeInclusive<u8> = 8..=48;
+
+pub const GUIDE_FADE_SECONDS_RANGE: RangeInclusive<u8> = 1..=60;
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Ui {
+    pub font_family: String,
+    #[serde(deserialize_with = "font_size")]
+    pub font_size: u8,
+    pub guide_fade: bool,
+    #[serde(deserialize_with = "guide_fade_seconds")]
+    pub guide_fade_seconds: u8,
+    pub campaign_timer: bool,
+    pub zone_layouts: bool,
+    pub lab_layout: bool,
+}
+
+impl Default for Ui {
+    fn default() -> Self {
+        Self {
+            font_family: "Spoqa Han Sans Neo".into(),
+            font_size: 14,
+            guide_fade: false,
+            guide_fade_seconds: 5,
+            campaign_timer: false,
+            zone_layouts: true,
+            lab_layout: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Settings {
+    /// 시작 때 감지한 게임. 설정 파일에는 저장하지 않는다.
+    #[serde(skip)]
+    pub game: Game,
+    pub paths: Paths,
+    pub hotkeys: Hotkeys,
+    pub chat_macros: ChatMacros,
+    pub map_info: MapInfoSettings,
+    pub timing: Timing,
+    pub progress: Progress,
+    pub capture: Capture,
+    pub debug: Debug,
+    pub ui: Ui,
+}
+
+impl Settings {
+    pub fn parse(file: &Path, text: &str) -> Result<Settings, Diagnostic> {
+        Self::parse_with_warning(file, text).map(|(settings, _)| settings)
+    }
+
+    /// 시작할 때만 기존 단축키를 보존하며 생략된 그림 힌트의 배정 여부를 알린다.
+    pub fn parse_with_warning(
+        file: &Path,
+        text: &str,
+    ) -> Result<(Settings, Option<&'static str>), Diagnostic> {
+        let diagnostic = |e: toml::de::Error| {
+            let start = e.span().map_or(0, |s| s.start);
+            let (line, column) = line_col(text, start);
+            Diagnostic {
+                file: file.to_path_buf(),
+                line,
+                column,
+                severity: DiagnosticKind::Parse.severity(),
+                kind: DiagnosticKind::Parse,
+                message: e.message().to_owned(),
+                suggestions: Vec::new(),
+            }
+        };
+        let root = DeTable::parse(text).map_err(diagnostic)?;
+        let hint_explicit = root.get_ref().get("hotkeys").is_some_and(|item| {
+            matches!(item.get_ref(), DeValue::Table(table) if table.get("guide_hint").is_some())
+        });
+        let mut settings =
+            Settings::deserialize(TomlDeserializer::from(root)).map_err(diagnostic)?;
+        let default_hint = settings.hotkeys.guide_hint;
+        if !hint_explicit
+            && SettingKey::ALL.into_iter().any(|key| {
+                key != SettingKey::GuideHint
+                    && match key.value(&settings) {
+                        SettingValue::Hotkey(other) => Some(*other) == default_hint,
+                        SettingValue::OptionalHotkey(other) => *other == default_hint,
+                        _ => false,
+                    }
+            })
+        {
+            settings.hotkeys.guide_hint = None;
+            return Ok((
+                settings,
+                Some("기존 Tab 단축키를 유지하기 위해 그림 힌트 키를 배정하지 않았습니다"),
+            ));
+        }
+        Ok((settings, None))
+    }
+}
+
+macro_rules! setting_keys {
+    ($($section:ident { $($key:ident => $field:ident: $value:ident),+ $(,)? }),+ $(,)?) => {
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+        pub enum SettingKey {
+            $($( $key, )+)+
+        }
+
+        impl SettingKey {
+            pub const ALL: [Self; 34] = [$($( Self::$key, )+)+];
+
+            pub const fn section(self) -> &'static str {
+                match self {
+                    $($( Self::$key )|+ => stringify!($section),)+
+                }
+            }
+
+            pub const fn name(self) -> &'static str {
+                match self {
+                    $($( Self::$key => stringify!($field), )+)+
+                }
+            }
+
+            fn value(self, settings: &Settings) -> SettingValue<'_> {
+                match self {
+                    $($( Self::$key => SettingValue::$value(&settings.$section.$field), )+)+
+                }
+            }
+        }
+    };
+}
+
+setting_keys! {
+    paths {
+        GameDir => game_dir: Text,
+        LogFile => log_file: Text,
+        DatapackDir => datapack_dir: Text,
+        GuideDir => guide_dir: Text,
+        GameExeNames => game_exe_names: Strings,
+    },
+    hotkeys {
+        GuidePrev => guide_prev: Hotkey,
+        GuideNext => guide_next: Hotkey,
+        GuideHint => guide_hint: OptionalHotkey,
+        Omni => omni: Hotkey,
+        GamePassiveTree => game_passive_tree: Hotkey,
+        Universal => universal: OptionalHotkey,
+        ToggleGuide => toggle_guide: OptionalHotkey,
+        ToggleGuideSelect => toggle_guide_select: OptionalHotkey,
+        ToggleSettings => toggle_settings: OptionalHotkey,
+        ToggleDebug => toggle_debug: OptionalHotkey,
+        ToggleCheatSheet => toggle_cheatsheet: OptionalHotkey,
+        FastTravel => fast_travel: OptionalHotkey,
+        CustomMacros => custom_macros: OptionalHotkey,
+    },
+    chat_macros {
+        FastTravelDestinations => fast_travel: Strings,
+        CustomMacroCommands => custom: Strings,
+    },
+    map_info {
+        MapInfoEnabled => enabled: Flag,
+        MapInfoCritical => critical: Strings,
+        MapInfoWarn => warn: Strings,
+        MapInfoIgnored => ignored: Strings,
+    },
+    timing {
+        LongPressMs => long_press_ms: Number,
+        OmniLongPressMs => omni_long_press_ms: Number,
+        CopyWaitMs => copy_wait_ms: Number,
+        PasteDelayMs => paste_delay_ms: Number,
+        WheelThrottleMs => wheel_throttle_ms: Number,
+    },
+    progress { LookaheadSteps => lookahead_steps: Number },
+    capture { Tolerance => tolerance: Number },
+    debug {
+        Panel => panel: Flag,
+        ForceRedraw => force_redraw: Flag,
+        SaveFailedCaptures => save_failed_captures: Flag,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub struct SettingEdit {
+    pub section: &'static str,
+    pub key: &'static str,
+    pub value: Value,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FieldError {
+    /// 편집할 칸이 없는 오류는 `None`이다.
+    pub key: Option<SettingKey>,
+    pub message: String,
+    pub warning: bool,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum SettingsSaveError {
+    #[error("설정 파일을 읽지 못했습니다: {0}")]
+    Read(#[source] io::Error),
+    #[error("설정 파일을 해석하지 못했습니다 ({}행 {}열): {}", .0.line, .0.column, .0.message)]
+    InvalidSettings(Diagnostic),
+    #[error("설정 파일을 해석하지 못했습니다: {0}")]
+    Parse(#[from] toml_edit::TomlError),
+    #[error("설정 파일의 편집할 절이 표가 아닙니다")]
+    NotATable,
+    #[error("설정 파일의 편집 위치를 찾을 수 없습니다")]
+    MissingSpan,
+    #[error(
+        "{0}은(는) 허용 범위 {min}..={max}px 밖입니다",
+        min = FONT_SIZE_RANGE.start(),
+        max = FONT_SIZE_RANGE.end()
+    )]
+    InvalidFontSize(u8),
+    #[error(
+        "{0}초는 허용 범위 {min}..={max}초 밖입니다",
+        min = GUIDE_FADE_SECONDS_RANGE.start(),
+        max = GUIDE_FADE_SECONDS_RANGE.end()
+    )]
+    InvalidGuideFadeSeconds(u8),
+    #[error("편집한 설정이 입력한 값과 일치하지 않습니다")]
+    Mismatch,
+    #[error("실행 파일 이름이 하나 이상 있어야 합니다")]
+    NoGameExecutable,
+    #[error("맵 모드 위험도 설정 오류: {0}")]
+    InvalidMapInfoOverride(String),
+    #[error("{}", BindingSaveMessage(.0))]
+    Binding(BindingError),
+    #[error("설정을 저장하지 못했습니다: {0}")]
+    Save(#[from] StoreError),
+}
+
+struct BindingSaveMessage<'a>(&'a BindingError);

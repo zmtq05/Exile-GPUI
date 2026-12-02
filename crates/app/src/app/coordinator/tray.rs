@@ -1,0 +1,116 @@
+use exile_platform::{Hwnd, instance::open_folder};
+use gpui::AsyncApp;
+
+use super::{Coordinator, LOG_TARGET};
+use crate::{
+    app::{
+        pumps::DebugRecording,
+        request_cheatsheet_open,
+        settings_door::{NativeSettings, settings_open_failed},
+        windows::calibration_notice,
+    },
+    session::{NoticeLevel, UiNotice},
+    tray::TrayCommand,
+    ui::settings_window::SettingsSection,
+};
+
+impl Coordinator {
+    pub(super) fn open_settings(
+        &mut self,
+        cx: &mut AsyncApp,
+        section: SettingsSection,
+        game: Option<Hwnd>,
+    ) {
+        let mut host = NativeSettings {
+            cx,
+            wiring: &self.settings_wiring,
+            game,
+        };
+        if let Err(error) = self.settings_door.open(&mut host, section) {
+            self.windows.notices.push(settings_open_failed(error));
+        }
+    }
+
+    pub(super) fn poll_tray(&mut self, cx: &mut AsyncApp) -> bool {
+        let commands = self.tray.poll();
+        if commands.is_empty() {
+            return false;
+        }
+        for command in commands {
+            if self.handle_tray_command(cx, command) {
+                return true;
+            }
+        }
+        self.tray.sync(self.app_state.debug_open, self.paused);
+        false
+    }
+
+    pub(super) fn handle_tray_command(&mut self, cx: &mut AsyncApp, command: TrayCommand) -> bool {
+        match command {
+            TrayCommand::OpenSettings => {
+                let game = self.attached.as_ref().map(|current| current.game.hwnd);
+                self.open_settings(cx, self.settings_door.last_section(), game);
+            }
+            TrayCommand::OpenSettingsFolder => {
+                if let Err(error) = open_folder(&self.dirs.home) {
+                    self.windows.notices.push(UiNotice::new(
+                        "open-folder",
+                        error,
+                        NoticeLevel::Error,
+                    ));
+                }
+            }
+            TrayCommand::Calibrate => {
+                if self.attached.is_none() {
+                    self.windows.notices.push(calibration_notice(
+                        "게임에 연결된 뒤 보정할 수 있습니다",
+                        NoticeLevel::Error,
+                    ));
+                } else if !self.slots.borrow().is_open() {
+                    self.app_state.tray_calibration = true;
+                }
+            }
+            TrayCommand::ToggleDebug => {
+                let hook = self
+                    .attached
+                    .as_ref()
+                    .and_then(|current| current.hook.as_deref());
+                let on = self
+                    .app_state
+                    .toggle_debug(hook.map(|hook| hook as &dyn DebugRecording));
+                log::info!(target: LOG_TARGET, "debug visible={on}");
+            }
+            TrayCommand::ToggleCheatSheet => {
+                let open = self.overlays.cheatsheet.is_some();
+                let foreground = self.attached.as_ref().map(|current| {
+                    current.in_foreground()
+                        && self
+                            .model
+                            .read_with(cx, |model, _| model.debug.game_foreground)
+                });
+                let open_now =
+                    request_cheatsheet_open(&mut self.pending_cheatsheet_open, open, foreground);
+                if open {
+                    self.close_cheatsheet(cx);
+                } else if open_now {
+                    self.open_cheatsheet(cx);
+                }
+            }
+            TrayCommand::ToggleLogPause => {
+                self.paused = !self.paused;
+                if let Some(current) = &self.attached
+                    && let Some(log) = &current.log
+                {
+                    log.set_paused(self.paused);
+                }
+                self.model.update(cx, |model, cx| {
+                    model.debug.log_paused = self.paused;
+                    cx.notify();
+                });
+                log::info!(target: LOG_TARGET, "log paused={}", self.paused);
+            }
+            TrayCommand::Quit => return true,
+        }
+        false
+    }
+}

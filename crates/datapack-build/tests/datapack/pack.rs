@@ -1006,26 +1006,26 @@ fn diff_rejects_modified_or_missing_manifest_files() {
     let repo = Repo::new();
     let old = repo.0.join("old");
     let new = repo.0.join("new");
-    let relative = "game/gems.json";
-    for folder in [&old, &new] {
-        write_diff_pack(folder, "3.29.3.4", &[(relative, "{}")]);
-    }
-    let path = new.join(relative);
-    for (contents, expected) in [
-        (Some("changed"), "팩 파일 해시 불일치"),
-        (None, "팩 파일 읽기 실패"),
-    ] {
-        if let Some(contents) = contents {
-            fs::write(&path, contents).unwrap();
-        } else {
-            fs::remove_file(&path).unwrap();
+    for relative in ["game/gems.json", "game/names.json"] {
+        write_diff_pack(&old, "3.29.3.4", &[(relative, "{}")]);
+        write_diff_pack(&new, "3.29.3.5", &[(relative, r#"{"added":{}}"#)]);
+        let path = new.join(relative);
+        for (contents, expected) in [
+            (Some(r#"{"changed":{}}"#), "팩 파일 해시 불일치"),
+            (None, "팩 파일 읽기 실패"),
+        ] {
+            if let Some(contents) = contents {
+                fs::write(&path, contents).unwrap();
+            } else {
+                fs::remove_file(&path).unwrap();
+            }
+            let output = run_diff(&repo, &old, &new);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(output.status.code(), Some(1), "{stderr}");
+            assert!(output.stdout.is_empty());
+            assert!(stderr.contains(expected), "{stderr}");
+            assert!(stderr.contains(path.to_str().unwrap()), "{stderr}");
         }
-        let output = run_diff(&repo, &old, &new);
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert_eq!(output.status.code(), Some(1), "{stderr}");
-        assert!(output.stdout.is_empty());
-        assert!(stderr.contains(expected), "{stderr}");
-        assert!(stderr.contains(path.to_str().unwrap()), "{stderr}");
     }
 }
 

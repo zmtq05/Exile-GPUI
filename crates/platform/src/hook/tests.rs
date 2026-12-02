@@ -760,6 +760,40 @@ fn stale_win_event_foreground_passes_new_key_and_pairs_held_release() {
 }
 
 #[test]
+fn delayed_foreground_event_preserves_game_return_detected_by_refresh() {
+    use windows::Win32::UI::WindowsAndMessaging::{EVENT_SYSTEM_FOREGROUND, GetDesktopWindow};
+
+    let (_, rx) = short_long_keyboard();
+    with_state(|s| {
+        mock_foreground(s, false);
+        s.foreground_pid = || Some(1);
+        assert!(refresh_foreground(s));
+        assert!(s.game_foreground);
+        if let Some(hook) = s.hook.take() {
+            // SAFETY: refresh_foreground가 이 스레드에 설치한 훅이다.
+            unsafe { UnhookWindowsHookEx(hook) }.unwrap();
+        }
+    });
+    assert_eq!(rx.try_recv(), Ok(HookEvent::Foreground(true)));
+
+    // SAFETY: 이전 비게임 창의 WinEvent를 같은 훅 스레드에서 전달한다.
+    unsafe {
+        foreground_proc(
+            HWINEVENTHOOK::default(),
+            EVENT_SYSTEM_FOREGROUND,
+            GetDesktopWindow(),
+            0,
+            0,
+            0,
+            0,
+        );
+    }
+
+    with_state(|s| assert!(s.game_foreground));
+    assert!(rx.is_empty());
+}
+
+#[test]
 fn stale_win_event_foreground_cancels_overdue_hold_during_rearm() {
     let (_, rx) = short_long_keyboard();
     assert!(key_input(0x3a, true, tick_ms().wrapping_sub(200)));

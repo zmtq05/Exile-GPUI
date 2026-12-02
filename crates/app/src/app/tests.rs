@@ -586,6 +586,34 @@ fn cheatsheet_hotkey_routes_only_a_current_foreground_press() {
 }
 
 #[test]
+fn tray_cheatsheet_defers_until_foreground_returns_and_consumes_the_request_once() {
+    let mut pending = false;
+    assert!(!request_cheatsheet_open(&mut pending, false, Some(false)));
+    assert!(pending);
+    assert!(!take_pending_cheatsheet_open(&mut pending, false));
+    assert!(pending);
+    assert!(take_pending_cheatsheet_open(&mut pending, true));
+    assert!(!take_pending_cheatsheet_open(&mut pending, true));
+}
+
+#[test]
+fn tray_cheatsheet_clears_pending_when_open_detached_or_opening_immediately() {
+    for (open, foreground, open_now) in [
+        (true, Some(false), false),
+        (true, Some(true), false),
+        (false, None, false),
+        (false, Some(true), true),
+    ] {
+        let mut pending = true;
+        assert_eq!(
+            request_cheatsheet_open(&mut pending, open, foreground),
+            open_now
+        );
+        assert!(!pending);
+    }
+}
+
+#[test]
 fn map_info_setting_edits_preserve_danger_rules_and_cheatsheet_binding() {
     let base = Settings {
         map_info: exile_core::map_info::MapInfoSettings {

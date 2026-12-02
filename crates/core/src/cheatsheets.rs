@@ -63,6 +63,14 @@ pub fn sheet(tab: SheetTab) -> &'static CheatSheet {
 }
 
 pub fn filter_rows(tab: SheetTab, query: &str) -> Vec<&'static SheetRow> {
+    filter_tab_rows(tab, false, Some(query))
+}
+
+pub fn filter_tab_rows(
+    tab: SheetTab,
+    high_only: bool,
+    category_query: Option<&str>,
+) -> Vec<&'static SheetRow> {
     fn normalize(text: &str) -> String {
         text.chars()
             .filter(|ch| !ch.is_whitespace())
@@ -70,12 +78,28 @@ pub fn filter_rows(tab: SheetTab, query: &str) -> Vec<&'static SheetRow> {
             .collect()
     }
 
-    let query = normalize(query);
+    let query = normalize(category_query.unwrap_or_default());
     let matches = |text| normalize(text).contains(&query);
+    let recommended_division =
+        high_only && tab == SheetTab::Betrayal && quick_filters(tab).contains(&query.as_str());
     sheet(tab)
         .rows
         .iter()
         .filter(|row| {
+            if recommended_division {
+                return row
+                    .cells
+                    .iter()
+                    .any(|cell| cell.header == query && cell.highlight == Highlight::High);
+            }
+            if high_only
+                && !row
+                    .cells
+                    .iter()
+                    .any(|cell| cell.highlight == Highlight::High)
+            {
+                return false;
+            }
             query.is_empty()
                 || matches(row.name)
                 || matches(row.subtitle)
@@ -85,6 +109,15 @@ pub fn filter_rows(tab: SheetTab, query: &str) -> Vec<&'static SheetRow> {
                     .any(|cell| matches(cell.header) || matches(cell.text))
         })
         .collect()
+}
+
+pub fn quick_filters(tab: SheetTab) -> &'static [&'static str] {
+    match tab {
+        SheetTab::Betrayal => &["수송", "방어", "연구", "개입"],
+        SheetTab::Incursion => &["타락", "화폐", "지도", "제작"],
+        SheetTab::VendorRecipes => &["화폐", "장비", "젬", "지도"],
+        SheetTab::HeistExpedition => &["탐험", "강탈"],
+    }
 }
 
 use Highlight::{High, Muted, Normal};
@@ -172,7 +205,7 @@ static BETRAYAL: CheatSheet = CheatSheet {
             "Vorici",
             "화폐 묶음",
             "홈·연결·색상 작업대",
-            "기회의 오브 작업대",
+            "영혼 핵이 적용된 퀄리티 스킬 젬이 든 함정 보관함",
             "고유 단검·클로",
             Normal,
             High,
@@ -371,7 +404,7 @@ static INCURSION: CheatSheet = CheatSheet {
             "Doryani’s Institute · 젬 이중 타락",
             "세공사의 작업장",
             "마법부",
-            "젬 전용 타락 장치에서 레벨·퀄리티·바알 변형 중 두 가지 변화가 일어날 수 있습니다.",
+            "이미 타락한 젬을 한 번 더 타락시킵니다. 젬이 파괴될 수 있습니다.",
             High
         ),
         room!(
@@ -461,14 +494,14 @@ static VENDOR_RECIPES: CheatSheet = CheatSheet {
     rows: &[
         recipe!(
             "카오스 세트",
-            "Chaos Orb · 세트 최저 아이템 레벨 60~74",
+            "Chaos Orb · 화폐 · 세트 최저 아이템 레벨 60~74",
             "희귀 투구·갑옷·장갑·장화·허리띠·목걸이·반지 2개와 양손 무기 또는 양손을 채우는 한손 장비",
             "카오스 오브 1개. 전부 미확인이면 2개.",
             High
         ),
         recipe!(
             "리갈 세트",
-            "Regal Orb · 세트 최저 아이템 레벨 75 이상",
+            "Regal Orb · 화폐 · 세트 최저 아이템 레벨 75 이상",
             "카오스 세트와 같은 부위의 희귀 장비 전체",
             "제왕의 오브 1개. 전부 미확인이면 2개.",
             Normal
@@ -579,10 +612,10 @@ static HEIST_EXPEDITION: CheatSheet = CheatSheet {
             High
         ),
         heist_entry!(
-            "그웬",
-            "Gwennen · 그위넨 · 탐험",
-            "부서진 원의 드루이드",
-            "기본 유형이 보이는 미확인 물품으로 도박합니다. 매물은 복사뼈로 갱신합니다.",
+            "그위넨",
+            "Gwennen · 그웬 · 탐험",
+            "끊어진 원의 드루이드",
+            "복사뼈 1개로 보유한 희귀 장비의 제작 후보 세 쌍을 봅니다. 끊어진 원 유물로 한 쌍을 고르면 둘 중 하나가 무작위로 적용됩니다.",
             Normal
         ),
         heist_entry!(

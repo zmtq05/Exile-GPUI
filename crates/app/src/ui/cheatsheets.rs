@@ -1,14 +1,17 @@
 use exile_core::{
-    cheatsheets::{Highlight, SheetRow, SheetTab, sheet},
+    cheatsheets::{Highlight, SheetRow, SheetTab, filter_tab_rows, quick_filters, sheet},
     geometry::PhysicalRect,
 };
 use exile_platform::window::{self, WindowMode};
 use gpui::{
-    AsyncApp, Context, Div, EventEmitter, FontWeight, Render, Subscription, Window, div,
-    prelude::*, rgb,
+    AsyncApp, ClickEvent, Context, Div, EventEmitter, FontWeight, Render, Subscription, Window,
+    WindowId, div, prelude::*, rgb,
 };
 
-use super::theme::{self, ButtonKind, Theme};
+use super::{
+    map_info::is_left_click,
+    theme::{self, ButtonKind, Theme},
+};
 use crate::overlay::{
     OverlayWindow, adopt_overlay, open_hidden_overlay, place_overlay_and_measure,
 };
@@ -20,12 +23,16 @@ pub enum CheatSheetEvent {
 
 pub struct CheatSheetView {
     active_tab: SheetTab,
+    high_only: bool,
+    selected_filter: Option<&'static str>,
 }
 
 impl CheatSheetView {
     pub fn new(initial_tab: SheetTab) -> Self {
         Self {
             active_tab: initial_tab,
+            high_only: false,
+            selected_filter: None,
         }
     }
 
@@ -36,12 +43,21 @@ impl CheatSheetView {
     pub fn select_tab(&mut self, tab: SheetTab, cx: &mut Context<Self>) {
         if self.active_tab != tab {
             self.active_tab = tab;
+            self.selected_filter = None;
             cx.notify();
         }
     }
 }
 
 impl EventEmitter<CheatSheetEvent> for CheatSheetView {}
+
+fn chip_kind(selected: bool) -> ButtonKind {
+    if selected {
+        ButtonKind::Primary
+    } else {
+        ButtonKind::Normal
+    }
+}
 
 fn sheet_row(row: &SheetRow, theme: &Theme, scale: f32) -> Div {
     let name = row.name;
@@ -107,6 +123,12 @@ impl Render for CheatSheetView {
         let theme = cx.global::<Theme>();
         let tab = self.active_tab();
         let sheet = sheet(tab);
+        let filters = std::iter::once((None, "전체", "cheatsheet-filter-all".to_owned())).chain(
+            quick_filters(tab)
+                .iter()
+                .enumerate()
+                .map(|(idx, &label)| (Some(label), label, format!("cheatsheet-filter-{idx}"))),
+        );
         theme::panel(theme, scale)
             .size_full()
             .overflow_hidden()
@@ -127,7 +149,11 @@ impl Render for CheatSheetView {
                         theme::settings_button("✕", ButtonKind::Normal, theme, scale)
                             .id("cheat-sheet-close")
                             .debug_selector(|| "cheat-sheet-close".into())
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(CheatSheetEvent::Close))),
+                            .on_click(cx.listener(|_, event: &ClickEvent, _, cx| {
+                                if is_left_click(event) {
+                                    cx.emit(CheatSheetEvent::Close);
+                                }
+                            })),
                     ),
             )
             .child(
@@ -138,17 +164,50 @@ impl Render for CheatSheetView {
                     .gap(theme.px(4., scale))
                     .children(SheetTab::ALL.into_iter().map(|choice| {
                         let label = choice.label();
-                        let kind = if choice == tab {
-                            ButtonKind::Primary
-                        } else {
-                            ButtonKind::Normal
-                        };
-                        theme::settings_button(label, kind, theme, scale)
+                        theme::settings_button(label, chip_kind(choice == tab), theme, scale)
                             .id(label)
                             .debug_selector(move || format!("cheat-sheet-tab-{label}"))
-                            .on_click(
-                                cx.listener(move |view, _, _, cx| view.select_tab(choice, cx)),
-                            )
+                            .on_click(cx.listener(move |view, event: &ClickEvent, _, cx| {
+                                if is_left_click(event) {
+                                    view.select_tab(choice, cx);
+                                }
+                            }))
+                    })),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_shrink_0()
+                    .flex_wrap()
+                    .gap(theme.px(4., scale))
+                    .child(
+                        theme::settings_button("추천만", chip_kind(self.high_only), theme, scale)
+                            .id("cheatsheet-filter-high")
+                            .debug_selector(|| "cheatsheet-filter-high".into())
+                            .on_click(cx.listener(|view, event: &ClickEvent, _, cx| {
+                                if is_left_click(event) {
+                                    view.high_only = !view.high_only;
+                                    cx.notify();
+                                }
+                            })),
+                    )
+                    .children(filters.map(|(filter, label, selector)| {
+                        theme::settings_button(
+                            label,
+                            chip_kind(self.selected_filter == filter),
+                            theme,
+                            scale,
+                        )
+                        .id(selector.clone())
+                        .debug_selector(move || selector)
+                        .on_click(cx.listener(
+                            move |view, event: &ClickEvent, _, cx| {
+                                if is_left_click(event) && view.selected_filter != filter {
+                                    view.selected_filter = filter;
+                                    cx.notify();
+                                }
+                            },
+                        ))
                     })),
             )
             .child(
@@ -157,7 +216,11 @@ impl Render for CheatSheetView {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .children(sheet.rows.iter().map(|row| sheet_row(row, theme, scale))),
+                    .children(
+                        filter_tab_rows(tab, self.high_only, self.selected_filter)
+                            .into_iter()
+                            .map(|row| sheet_row(row, theme, scale)),
+                    ),
             )
     }
 }
@@ -165,6 +228,7 @@ impl Render for CheatSheetView {
 pub(crate) struct CheatSheetWindow {
     window: OverlayWindow<CheatSheetView>,
     _subscription: Subscription,
+    pub(crate) generation: u64,
     scale: f32,
     placed: Option<PhysicalRect>,
 }
@@ -188,14 +252,16 @@ impl CheatSheetWindow {
         initial_tab: SheetTab,
         client: PhysicalRect,
         scale: f32,
-        mut on_event: impl FnMut(CheatSheetEvent) + 'static,
+        generation: u64,
+        mut on_event: impl FnMut(WindowId, CheatSheetEvent) + 'static,
     ) -> anyhow::Result<Self> {
         let rect = cheat_sheet_rect(client, scale);
         let mut subscription = None;
         let opened = cx.update(|cx| {
-            open_hidden_overlay(cx, rect, scale, |_, cx| {
+            open_hidden_overlay(cx, rect, scale, |window, cx| {
+                let id = window.window_handle().window_id();
                 subscription = Some(cx.subscribe(&cx.entity(), move |_, _, &event, _| {
-                    on_event(event);
+                    on_event(id, event);
                 }));
                 CheatSheetView::new(initial_tab)
             })
@@ -207,9 +273,21 @@ impl CheatSheetWindow {
         Ok(Self {
             window: opened,
             _subscription: subscription.expect("치트시트 창 이벤트 구독"),
+            generation,
             scale,
             placed: None,
         })
+    }
+
+    pub fn id(&self) -> WindowId {
+        self.window.handle().window_id()
+    }
+
+    pub fn active_tab(&self, cx: &mut AsyncApp) -> Option<SheetTab> {
+        self.window
+            .handle()
+            .update(cx, |view, _, _| view.active_tab())
+            .ok()
     }
 
     pub fn place(

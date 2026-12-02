@@ -16,7 +16,10 @@ use crate::{
     capture_worker::CaptureResult,
     paste::PasteOutcome,
     session::{NoticeLevel, UiNotice},
-    ui::acquire_popup::{AcquireWindow, PopupPosition},
+    ui::{
+        acquire_popup::{AcquireWindow, PopupPosition},
+        map_info::MapInfoPlacement,
+    },
 };
 
 impl Coordinator {
@@ -202,20 +205,25 @@ impl Coordinator {
         self.shown = desired;
         let mut map_info_shown = false;
         let mut cheatsheet_shown = false;
+        let mut item_menu_waiting = false;
         if let Some(current) = self
             .attached
             .as_ref()
             .filter(|a| foreground && a.in_foreground())
         {
             if let Some((popup, _)) = &mut self.overlays.map_info {
-                map_info_shown = popup.place(cx, current.rect, || current.in_foreground());
+                match popup.place(cx, current.rect, || current.in_foreground()) {
+                    MapInfoPlacement::Waiting => item_menu_waiting = true,
+                    MapInfoPlacement::Shown => map_info_shown = true,
+                    MapInfoPlacement::Unchanged => {}
+                }
             }
             if let Some(popup) = &mut self.overlays.cheatsheet {
                 cheatsheet_shown = popup.place(cx, current.rect, || current.in_foreground());
             }
         } else {
             self.overlays.close_map_info(cx);
-            self.overlays.close_cheatsheet(cx);
+            self.close_cheatsheet(cx);
         }
         let mut gem_links_shown = false;
         if let Some(popup) = &mut self.overlays.gem_links {
@@ -252,7 +260,6 @@ impl Coordinator {
             }
         }
         let mut item_menu_shown = false;
-        let mut item_menu_waiting = false;
         if let Some(popup) = &mut self.overlays.item_menu {
             let placement = self
                 .attached
