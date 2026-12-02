@@ -18,7 +18,7 @@ id = "a5"
     id = "a5.1_5_1.bc287e"
     text = "↙ 가장자리를 따라 {@kill}{monster}"
     refs = { monster = "monster:Metadata/Monsters/TemplarSlaveDriver/TemplarSlaveDriverBoss" }
-    sub = ["{@hint:목매달린 카루이가 있는 복도} 찾기", "시계방향으로 돌아 감독관에게 이동"]
+    sub = ["{@hint:목이 매달린 카루이가 있는 복도} 찾기", "시계방향으로 돌아 감독관에게 이동"]
     hint = "corridor_with_gallows"
 
     [[section.page.step]]
@@ -103,7 +103,7 @@ id = "a5"
     when = { league_start = true }
     text = "{@area_move}↘ {area}"
     refs = { area = "area:1_5_4b", npc = "npc:Metadata/NPC/Act5/BannonInnocence", town = "area:1_5_town" }
-    sub = ["{@town}{town}에서 상인을 이용하려면 {@quest}{npc}와 대화"]
+    sub = ["{@town}{town}에서 상인을 이용하려면 {@quest}{npc:와} 대화"]
 
   [[section.page]]
   area = "1_5_4b" # 타오르는 법정 / The Torched Courts

@@ -29,9 +29,18 @@ const POE2_UNCUT_CLASSES: [&str; 3] = [
     "UncutReservationGemStackable",
 ];
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ActAreas {
+    pub areas: usize,
+    /// Id 오름차순.
+    pub towns: Vec<AreaId>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TablesReport {
     pub rows: BTreeMap<String, usize>,
+    pub areas_by_act: BTreeMap<u8, ActAreas>,
+    pub gem_types: BTreeMap<u32, usize>,
     pub duplicate_gem_names: Vec<(String, Vec<GemId>)>,
     /// 한국어 이름이 비어 원본 이름을 쓴 행(`표 Id: 원본 이름`).
     pub english_fallback: Vec<String>,
@@ -43,6 +52,22 @@ impl fmt::Display for TablesReport {
         writeln!(f, "표별 행 수:")?;
         for (table, n) in &self.rows {
             writeln!(f, "  {table}: {n}")?;
+        }
+        writeln!(f, "막별 지역 수:")?;
+        for (act, summary) in &self.areas_by_act {
+            let towns = if summary.towns.is_empty() {
+                "마을 없음".to_owned()
+            } else {
+                let ids: Vec<&str> = summary.towns.iter().map(AreaId::as_str).collect();
+                format!("마을: {}", ids.join(", "))
+            };
+            writeln!(f, "  {act}막: {}곳 ({towns})", summary.areas)?;
+        }
+        if !self.gem_types.is_empty() {
+            writeln!(f, "SkillGems GemType별 행 수:")?;
+            for (gem_type, count) in &self.gem_types {
+                writeln!(f, "  {gem_type}: {count}")?;
+            }
         }
         writeln!(
             f,
@@ -454,6 +479,18 @@ fn act(table: &str, id: &str, value: i32, ctx: &mut Ctx) -> u8 {
     })
 }
 
+fn areas_by_act(names: &Names) -> BTreeMap<u8, ActAreas> {
+    let mut by_act = BTreeMap::<u8, ActAreas>::new();
+    for (id, area) in &names.areas {
+        let summary = by_act.entry(area.act).or_default();
+        summary.areas += 1;
+        if area.is_town {
+            summary.towns.push(id.clone());
+        }
+    }
+    by_act
+}
+
 #[derive(Default)]
 struct Classes {
     all: bool,
@@ -517,8 +554,10 @@ pub fn run_poe2(raw_dir: &Path, cfg: &BuildConfig, out_dir: &Path) -> anyhow::Re
             },
         );
     }
+    let mut gem_types = BTreeMap::new();
     let mut gems = Gems::new();
     for g in skills {
+        *gem_types.entry(g.GemType).or_default() += 1;
         let base = bases.en.get(g.BaseItemType).with_context(|| {
             format!(
                 "SkillGems 행 {}: 없는 BaseItemTypes 행 {}",
@@ -584,6 +623,13 @@ pub fn run_poe2(raw_dir: &Path, cfg: &BuildConfig, out_dir: &Path) -> anyhow::Re
             );
         }
     }
+    for id in POE2_UNCUT_CLASSES {
+        if !items.bases.values().any(|base| base.class.as_str() == id) {
+            ctx.err(format!(
+                "ItemClasses {id}: 미가공 젬 베이스가 없습니다(젬 세공·링크 판정에 필요)"
+            ));
+        }
+    }
     add_class_names(&characters, &ascendancy, &mut names, &mut ctx);
     add_client_strings(&strings, cfg, &mut names, &mut ctx);
     check_korean(&names, CONFIRM_POE2_AREA_KO, &mut ctx)?;
@@ -601,6 +647,8 @@ pub fn run_poe2(raw_dir: &Path, cfg: &BuildConfig, out_dir: &Path) -> anyhow::Re
     write_json(&out_dir.join("game/items.json"), &items)?;
     Ok(TablesReport {
         rows,
+        areas_by_act: areas_by_act(&names),
+        gem_types,
         duplicate_gem_names: duplicate_gem_names(&names),
         english_fallback: ctx.english_fallback,
         item_name_warnings: Vec::new(),
@@ -1019,6 +1067,8 @@ pub fn run(
 
     Ok(TablesReport {
         rows,
+        areas_by_act: areas_by_act(&names),
+        gem_types: BTreeMap::new(),
         duplicate_gem_names,
         english_fallback: ctx.english_fallback,
         item_name_warnings,

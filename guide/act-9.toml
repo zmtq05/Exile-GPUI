@@ -163,7 +163,7 @@ id = "a9"
     id = "a9.2_9_7.1846a9"
     when = { league_start = true, optionals = true }
     text = "숨겨진 젬: 무작위 변성 젬"
-    sub = ["전직 시험 ↑ 쪽 벽의 스위치"]
+    sub = ["전직 시련 기록에 도달하기 전, 시험 구역 끝부분 모서리 벽의 스위치"]
 
     [[section.page.step]]
     id = "a9.2_9_7.0cbf72"
@@ -206,7 +206,7 @@ id = "a9"
     id = "a9.2_9_9.a0c077"
     when = { league_start = true }
     text = "↖, 이어 ↗ {@quest}아이콘까지 이동"
-    sub = ["{@crafting}제작대: {@hint:선로 끝의 배수구}"]
+    sub = ["{@crafting}조합법: {@hint:선로 끝의 배수구}"]
     hint = "end_in_a_grate"
 
     [[section.page.step]]
@@ -232,7 +232,7 @@ id = "a9"
     id = "a9.2_9_town.d534bc"
     when = { optionals = true }
     text = "{@quest_item:행운의 달력}이 있으면 {@quest}{npc}: 패시브 반환 포인트"
-    refs = { npc = "npc:Metadata/NPC/Act9/PetarusVanja", quest = "quest:a9q4" }
+    refs = { npc = "npc:Metadata/NPC/Act9/PetarusVanja" }
     quest = "a9q4"
 
     [[section.page.step]]

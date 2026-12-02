@@ -6,10 +6,13 @@ use std::path::{Component, Path};
 use anyhow::{Context, ensure};
 use exile_core::guide::sources::file_hash;
 use serde::Deserialize;
+use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
 pub(crate) const VENDOR_JSON: &str = "vendor/vendor_rewards.ko.json";
 pub(crate) const VENDOR_NOTICE: &str = "vendor/LICENSE-vendor-data";
+const ID_DIFF_FILES: [&str; 2] = ["game/names.json", "game/gems.json"];
+const ID_DIFF_SAMPLES: usize = 10;
 
 pub(crate) struct ContentHashes<'a> {
     files: &'a BTreeMap<String, String>,
@@ -124,6 +127,106 @@ fn read_meta(root: &Path) -> anyhow::Result<DiffMeta> {
     read().with_context(|| format!("팩 메타데이터 읽기 실패: {}", path.display()))
 }
 
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct IdChanges {
+    pub added: Vec<String>,
+    pub removed: Vec<String>,
+    pub changed: Vec<String>,
+}
+
+fn id_groups<'a>(
+    file: &str,
+    value: &'a Value,
+) -> anyhow::Result<BTreeMap<&'a str, &'a Map<String, Value>>> {
+    let object = value
+        .as_object()
+        .context("최상위 값이 JSON 객체가 아닙니다")?;
+    if file == "game/gems.json" {
+        return Ok(BTreeMap::from([("gems", object)]));
+    }
+    object
+        .iter()
+        .map(|(group, value)| {
+            let entries = value
+                .as_object()
+                .with_context(|| format!("{group} 묶음이 JSON 객체가 아닙니다"))?;
+            Ok((group.as_str(), entries))
+        })
+        .collect()
+}
+
+/// names.json은 최상위 키(WorldAreas 등)별로, gems.json은 "gems" 한 묶음으로 Id를 비교한다.
+/// 형식 구조체(`Names`, deny_unknown_fields) 대신 JSON 값으로 읽어 팩 형식이 달라도 비교한다.
+pub(crate) fn id_changes(
+    file: &str,
+    old: &Value,
+    new: &Value,
+) -> anyhow::Result<BTreeMap<String, IdChanges>> {
+    let old = id_groups(file, old).with_context(|| format!("이전 팩 파일 구조 오류: {file}"))?;
+    let new = id_groups(file, new).with_context(|| format!("새 팩 파일 구조 오류: {file}"))?;
+    let empty = Map::new();
+    let mut differences = BTreeMap::new();
+
+    for group in old
+        .keys()
+        .chain(new.keys().filter(|key| !old.contains_key(*key)))
+    {
+        let before = old.get(group).copied().unwrap_or(&empty);
+        let after = new.get(group).copied().unwrap_or(&empty);
+        let mut changes = IdChanges::default();
+        for (id, value) in before {
+            match after.get(id) {
+                None => changes.removed.push(id.clone()),
+                Some(new_value) if value != new_value => changes.changed.push(id.clone()),
+                Some(_) => {}
+            }
+        }
+        changes
+            .added
+            .extend(after.keys().filter(|id| !before.contains_key(*id)).cloned());
+        if changes != IdChanges::default() {
+            changes.added.sort_unstable();
+            changes.removed.sort_unstable();
+            changes.changed.sort_unstable();
+            differences.insert((*group).to_owned(), changes);
+        }
+    }
+    Ok(differences)
+}
+
+fn read_id_json(path: &Path) -> anyhow::Result<Value> {
+    let read = || -> anyhow::Result<Value> { Ok(serde_json::from_slice(&fs::read(path)?)?) };
+    read().with_context(|| format!("팩 JSON 읽기 실패: {}", path.display()))
+}
+
+fn print_id_changes(group: &str, changes: &IdChanges) {
+    println!(
+        "  {group}: 추가 {}, 삭제 {}, 변경 {}",
+        changes.added.len(),
+        changes.removed.len(),
+        changes.changed.len(),
+    );
+    for (label, ids) in [
+        ("추가", &changes.added),
+        ("삭제", &changes.removed),
+        ("변경", &changes.changed),
+    ] {
+        if ids.is_empty() {
+            continue;
+        }
+        let sample_count = ids.len().min(ID_DIFF_SAMPLES);
+        let samples = ids[..sample_count].join(", ");
+        if ids.len() > sample_count {
+            println!(
+                "    {label}: {samples}, … 외 {}개",
+                ids.len() - sample_count
+            );
+        } else {
+            println!("    {label}: {samples}");
+        }
+    }
+}
+
 pub fn diff(old: &Path, new: &Path) -> anyhow::Result<()> {
     let old_meta = read_meta(old)?;
     let new_meta = read_meta(new)?;
@@ -144,6 +247,13 @@ pub fn diff(old: &Path, new: &Path) -> anyhow::Result<()> {
             Some(_) => continue,
         };
         println!("{change}: {path}");
+        if change == "변경" && ID_DIFF_FILES.contains(&path) {
+            let old_json = read_id_json(&old.join(path))?;
+            let new_json = read_id_json(&new.join(path))?;
+            for (group, changes) in id_changes(path, &old_json, &new_json)? {
+                print_id_changes(&group, &changes);
+            }
+        }
         changed += 1;
     }
     for (path, _) in new_files {

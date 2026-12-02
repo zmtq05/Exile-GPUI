@@ -875,6 +875,86 @@ fn diff_ignores_provenance_and_normalizes_vendor_json() {
 }
 
 #[test]
+fn diff_reports_id_changes_and_limits_samples() {
+    let repo = Repo::new();
+    let old = repo.0.join("old");
+    let new = repo.0.join("new");
+    let mut new_names = serde_json::json!({
+        "WorldAreas": {"area_existing": {"en": "Existing", "act": 2}},
+        "FutureTable": {"same": {"en": "Same"}},
+    });
+    for i in (1..=12).rev() {
+        new_names["WorldAreas"][format!("area_{i:02}")] = serde_json::json!({"act": 1});
+    }
+    write_diff_pack(
+        &old,
+        "3.29.3.4",
+        &[
+            (
+                "game/names.json",
+                r#"{"WorldAreas":{"area_existing":{"en":"Existing","act":1}},"BaseItemTypes":{"gem_removed":{"en":"Removed"}},"FutureTable":{"same":{"en":"Same"}}}"#,
+            ),
+            ("game/gems.json", r#"{"gem_existing":{"required_level":1}}"#),
+        ],
+    );
+    write_diff_pack(
+        &new,
+        "3.29.3.5",
+        &[
+            ("game/names.json", &new_names.to_string()),
+            ("game/gems.json", r#"{"gem_existing":{"required_level":4}}"#),
+        ],
+    );
+
+    let output = diff(&repo, &old, &new);
+    assert!(
+        output.starts_with(concat!(
+            "자료 패치: 3.29.3.4 → 3.29.3.5\n",
+            "변경: game/gems.json\n",
+            "  gems: 추가 0, 삭제 0, 변경 1\n",
+            "    변경: gem_existing\n",
+            "변경: game/names.json\n",
+            "  BaseItemTypes: 추가 0, 삭제 1, 변경 0\n",
+            "    삭제: gem_removed\n",
+            "  WorldAreas: 추가 12, 삭제 0, 변경 1\n",
+            "    추가: area_01, area_02, area_03, area_04, area_05, ",
+            "area_06, area_07, area_08, area_09, area_10, … 외 2개\n",
+            "    변경: area_existing\n",
+            "바뀐 파일 2개 (",
+        )),
+        "{output}"
+    );
+}
+
+#[test]
+fn diff_reports_path_for_invalid_id_json() {
+    let repo = Repo::new();
+    let old = repo.0.join("old");
+    let new = repo.0.join("new");
+    for (path, contents, expected) in [
+        ("game/gems.json", "invalid", "팩 JSON 읽기 실패"),
+        ("game/gems.json", "[]", "최상위 값이 JSON 객체가 아닙니다"),
+        (
+            "game/names.json",
+            r#"{"WorldAreas":[]}"#,
+            "WorldAreas 묶음이 JSON 객체가 아닙니다",
+        ),
+    ] {
+        write_diff_pack(&old, "3.29.3.4", &[(path, "{}")]);
+        write_diff_pack(&new, "3.29.3.5", &[(path, contents)]);
+        let output = run_diff(&repo, &old, &new);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{stderr}");
+        assert!(stderr.contains(expected), "{stderr}");
+        let native_path = path.replace('/', std::path::MAIN_SEPARATOR_STR);
+        assert!(
+            stderr.contains(path) || stderr.contains(&native_path),
+            "{stderr}"
+        );
+    }
+}
+
+#[test]
 fn changed_game_file_changes_pack_name_and_diff() {
     let repo = Repo::new();
     let old = repo.run().unwrap();

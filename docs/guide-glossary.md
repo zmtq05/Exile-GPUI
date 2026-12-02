@@ -147,7 +147,7 @@
 | The Black Core | 어둠의 중심부 | poedb 없음 | 클라이언트 확인 · `3.29.3.5 ClientStrings[1723] MalachaiArenaName1.Text` = 어둠의 중심부 | 등장: 4,9막. 기존 조사 번역 검은 핵 → 어둠의 중심부. |
 | The Black Heart | 검은 심장 | poedb 없음 | 클라이언트 확인 · `3.29.3.5 ClientStrings[1724] MalachaiArenaName2.Text` = 검은 심장 | 등장: 9막. |
 | The Bowels of the Beast | 짐승의 내장 | poedb 없음 | 클라이언트 확인 · `3.29.3.5 ClientStrings[1722] PietyBellyArenaName.Text` = 짐승의 내장 | 등장: 4막. |
-| The Bring King's Throne | 염수왕의 옥좌 | poedb 없음 | 클라이언트 확인 · `3.29.3.5 ClientStrings[2836] ArenaNameBrineKing.Text` = 염수왕의 옥좌 | 등장: 6막. 영어 원문의 Bring은 Brine 오기; 클라이언트 The Brine King's Throne=염수왕의 옥좌. 기존 조사 번역 염수왕의 왕좌 → 염수왕의 옥좌. |
+| The Brine King's Throne | 염수왕의 옥좌 | poedb 없음 | 클라이언트 확인 · `3.29.3.5 ClientStrings[2836] ArenaNameBrineKing.Text` = 염수왕의 옥좌 | 등장: 6막. 영어 원문의 Bring은 Brine 오기; 클라이언트 The Brine King's Throne=염수왕의 옥좌. 기존 조사 번역 염수왕의 왕좌 → 염수왕의 옥좌. |
 | The Cauldron | 가마솥 | poedb 없음 | 클라이언트 확인 · `3.29.3.5 ClientStrings[2841] ArenaNameDoedre.Text` = 가마솥 | 등장: 8막. |
 | The Forest Encampment | 숲 야영지 | https://poedb.tw/kr/The_Forest_Encampment | 클라이언트 확인 · `3.29.3.5 WorldAreas[21] 1_2_town.Name` = 숲 야영지 | 등장: 7막. 1_2_town; 7막 리터럴도 같은 지역명 표기. |
 | The Pools of Terror | 공포의 웅덩이 | poedb 없음 | 클라이언트 확인 · `3.29.3.5 ClientStrings[2840] ArenaNameYugul.Text` = 공포의 웅덩이 | 등장: 8막. |
@@ -171,7 +171,7 @@
 | Ascend (cruel) | 전직(잔혹한 미궁) | https://poedb.tw/kr/The_Lords_Labyrinth | 클라이언트 확인 · `3.30.0.2 Labyrinths[1] Tier=2.Name` = 잔혹한 미궁 | 등장: 7막. 난이도 명칭은 해당 Tier의 Name; 전직은 가이드 행동 설명(ClientStrings AscendancyClassSelectorWindowDescription). |
 | Ascend (merciless) | 전직(무자비한 미궁) | https://poedb.tw/kr/The_Lords_Labyrinth | 클라이언트 확인 · `3.30.0.2 Labyrinths[2] Tier=3.Name` = 무자비한 미궁 | 등장: 10막. 난이도 명칭은 해당 Tier의 Name; 전직은 가이드 행동 설명(ClientStrings AscendancyClassSelectorWindowDescription). |
 | Ascend (normal) | 전직(미궁) | https://poedb.tw/kr/The_Lords_Labyrinth | 클라이언트 확인 · `3.30.0.2 Labyrinths[0] Tier=1.Name` = 미궁 | 등장: 4막. 난이도 명칭은 해당 Tier의 Name; 전직은 가이드 행동 설명(ClientStrings AscendancyClassSelectorWindowDescription). 1차의 공식 미궁 표제에는 일반이 붙지 않는다. 기존 조사 번역 전직(일반 미궁) → 전직(미궁). |
-| Crafting | 조합법 | https://poedb.tw/kr/Legion_challenges | 클라이언트 확인 · `3.29.3.5 ClientStrings[4320] IncursionRecipeUnlockTitle.Text` = 조합법 | 등장: 2,3,4,5,6,7,8,9,10막. Crafting Recipe=조합법. 가이드의 Crafting은 획득하는 조합법을 뜻하므로 창 제목 Crafting=제작이 아닌 이 문맥을 사용. 기존 조사 번역 제작법 → 조합법. |
+| Crafting | 조합법 | https://poedb.tw/kr/Legion_challenges | 클라이언트 확인 · `3.29.3.5 ClientStrings[4320] IncursionRecipeUnlockTitle.Text` = 조합법 | 등장: 2,3,4,5,6,7,8,9,10막. 가이드의 Crafting은 해금하는 조합법을 뜻한다. Crafting Bench는 작업대, Crafting Bench Recipe는 작업대 조합법으로 구분한다. 기존 조사 번역 제작법 → 조합법. |
 | Hidden Gem: Facetor's Lens | 숨겨진 젬: 무아지경의 렌즈 | poedb 없음 | 클라이언트 확인 · `3.30.0.2 Chests[2215] Metadata/Chests/Trial/TrialHiddenChest03.Name` = 숨겨진 젬 | 등장: 10막. 클릭 표제는 세 행 모두 숨겨진 젬이며 콜론 뒤는 가이드의 보상 설명(BaseItemTypes[329] CurrencyAddGemExperience.Name=무아지경의 렌즈, 3.29.3.5). 보상·위치는 https://www.poewiki.net/wiki/Guide:Campaign_landmarks 참조. Chests의 Id·Name 앞부분만 사용. 보상별 ChestId 대응은 검증하지 않았으며 콜론 전체를 공식 클릭 표제라고 주장하지 않는다. |
 | Hidden Gem: Quality | 숨겨진 젬: 퀄리티 | poedb 없음 | 클라이언트 확인 · `3.30.0.2 Chests[2213] Metadata/Chests/Trial/TrialHiddenChest01.Name` = 숨겨진 젬 | 등장: 7막. 클릭 표제는 세 행 모두 숨겨진 젬이며 콜론 뒤는 가이드의 보상 설명(ClientStrings[185] Quality=퀄리티, 3.29.3.5). 보상·위치는 https://www.poewiki.net/wiki/Guide:Campaign_landmarks 참조. Chests의 Id·Name 앞부분만 사용. 보상별 ChestId 대응은 검증하지 않았으며 콜론 전체를 공식 클릭 표제라고 주장하지 않는다. |
 | Hidden Gem: Transfigured | 숨겨진 젬: 변성 | poedb 없음 | 클라이언트 확인 · `3.30.0.2 Chests[2214] Metadata/Chests/Trial/TrialHiddenChest02.Name` = 숨겨진 젬 | 등장: 9막. 클릭 표제는 세 행 모두 숨겨진 젬이며 콜론 뒤는 가이드의 보상 설명(ClientStrings[7258] ItemPopupAlternateGemItem=변성, 3.29.3.5). 보상·위치는 https://www.poewiki.net/wiki/Guide:Campaign_landmarks 참조. Chests의 Id·Name 앞부분만 사용. 보상별 ChestId 대응은 검증하지 않았으며 콜론 전체를 공식 클릭 표제라고 주장하지 않는다. |
@@ -185,7 +185,7 @@
 | Trial of Ascendancy Plaque | 전직 시련 기록 | https://poedb.tw/kr/The_Lords_Labyrinth | 클라이언트 확인 · `3.29.3.5 ClientStrings[995] ObjectDisplayTextTrialOfAscendancyPlaque.Text` = 전직 시련 기록 | 등장: 7,9막. 기존 조사 번역 시련의 기록 → 전직 시련 기록. 시험 자체(전직 시험)와 완료 기록판(전직 시련 기록)을 구분해 7·9막에 같은 표제를 적용한다. |
 | Waypoint | 거점 | https://poedb.tw/kr/Navigation | 클라이언트 확인 · `3.29.3.5 ClientStrings[962] ObjectDisplayTextWaypoint.Text` = 거점 | 등장: 1,2,3,4,5,6,7,8,9,10막. |
 
-## 7. 작업대 제작법
+## 7. 작업대 조합법
 
 | 영어 | 한국어(클라이언트) | poedb 비교 URL | 확인 근거(버전·표·행·한국어 또는 웹) | 비고 |
 | --- | --- | --- | --- | --- |

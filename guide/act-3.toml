@@ -12,7 +12,7 @@ id = "a3"
     [[section.page.step]]
     id = "a3.1_3_1.34b3da"
     when = { league_start = true }
-    text = "↘ {@crafting}이동 속도 1"
+    text = "↘ {@crafting}이동 속도 - 1단계"
 
     [[section.page.step]]
     id = "a3.1_3_1.2715a9"
@@ -82,7 +82,7 @@ id = "a3"
 
     [[section.page.step]]
     id = "a3.1_3_2.eb73af"
-    text = "{@quest}{@quest_item:쇠창살} 열기, {@area_move}➞ {area}"
+    text = "{@quest}하수도 쇠창살 열기, {@area_move}➞ {area}"
     refs = { area = "area:1_3_10_1" }
 
   [[section.page]]
@@ -238,7 +238,7 @@ id = "a3"
     when = { league_start = true }
     text = "{@quest}{npc}: {@quest_item:목걸이}, {@quest_item:지옥불 활석}"
     refs = { npc = "npc:Metadata/NPC/Act3/Dialla" }
-    sub = ["옆 {@kill}방에 {@crafting}화염 피해 1"]
+    sub = ["옆 {@kill}방에 {@crafting}화염 피해 - 1단계"]
 
     [[section.page.step]]
     id = "a3.1_3_8_2.efb4a7"
@@ -250,7 +250,7 @@ id = "a3"
 
     [[section.page.step]]
     id = "a3.1_3_10_1.2af697"
-    text = "{@quest}{@quest_item:산 송장} 태우기"
+    text = "{@quest}산 송장 장애물 태우기"
 
     [[section.page.step]]
     id = "a3.1_3_10_1.c0b141"
@@ -296,7 +296,7 @@ id = "a3"
     when = { league_start = true }
     text = "{@kill}{monster}, {@quest_item:탑 열쇠}"
     refs = { monster = "monster:Metadata/Monsters/Axis/PietyBoss" }
-    sub = ["계단 세 번 오르고 {@hint:수레 한 대} 쪽", "큰 문 두 개를 지나 보스 방으로 · {@crafting}번개 피해 1"]
+    sub = ["계단 세 번 오르고 {@hint:수레 한 대} 쪽", "큰 문 두 개를 지나 보스 방으로 · {@crafting}번개 피해 - 1단계"]
     hint = "single_wagon"
     recommended_level = 27
 
@@ -448,7 +448,7 @@ id = "a3"
 
     [[section.page.step]]
     id = "a3.1_3_15.774dee"
-    text = "조기 전직: {town}의 {area}에서 {@trial}일반 미궁"
+    text = "조기 전직: {town}의 {area}에서 {@trial}미궁"
     refs = { town = "area:1_3_town", area = "area:Labyrinth_Airlock" }
     sub = ["지역 레벨 33 · 나중에 진행해도 됨"]
 

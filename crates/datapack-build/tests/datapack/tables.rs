@@ -11,6 +11,7 @@ use exile_core::ids::{AreaId, AscendancyId, ClassId, GemId, MonsterId, OfferId, 
 use serde_json::{Value, json};
 
 const WITCH: &str = "Metadata/Characters/Int/Int";
+const POE2_WITCH: &str = "Metadata/Characters/Int/IntFour";
 const GEMS: &str = "Metadata/Items/Gems/";
 
 fn fixture() -> PathBuf {
@@ -90,9 +91,8 @@ fn extra_area_includes_raw_area_and_checks_exceptions() {
     assert!(format!("{err:#}").contains("missing"));
 }
 
-#[test]
-fn poe2_tables_keep_localized_classes_and_ascendancy_owners() {
-    let raw = scratch("poe2_class_names");
+fn poe2_fixture(test: &str) -> (PathBuf, BuildConfig) {
+    let raw = scratch(test);
     let cfg = BuildConfig {
         game: Game::Poe2,
         patch: "0.5.5.10".into(),
@@ -105,18 +105,21 @@ fn poe2_tables_keep_localized_classes_and_ascendancy_owners() {
     )
     .unwrap();
 
-    let witch = "Metadata/Characters/Int/IntFour";
     let ranger = "Metadata/Characters/Dex/DexFour";
     for (
         lang,
         [
             town,
             gem,
+            support_gem,
             item_class,
             label,
             ranger_name,
             witch_name,
             infernalist,
+            uncut_skill,
+            uncut_support,
+            uncut_spirit,
         ],
     ) in [
         (
@@ -124,11 +127,15 @@ fn poe2_tables_keep_localized_classes_and_ascendancy_owners() {
             [
                 "Clearfell Encampment",
                 "Fireball",
+                "Arcane Tempo",
                 "Skill Gem",
                 "Item Class",
                 "Ranger",
                 "Witch",
                 "Infernalist",
+                "Uncut Skill Gem",
+                "Uncut Support Gem",
+                "Uncut Spirit Gem",
             ],
         ),
         (
@@ -136,11 +143,15 @@ fn poe2_tables_keep_localized_classes_and_ascendancy_owners() {
             [
                 "클리어펠 야영지",
                 "화염구",
+                "비전의 속도",
                 "스킬 젬",
                 "아이템 종류",
                 "레인저",
                 "위치",
                 "인퍼널리스트",
+                "미가공 스킬 젬",
+                "미가공 보조 젬",
+                "미가공 정신력 젬",
             ],
         ),
     ] {
@@ -149,20 +160,38 @@ fn poe2_tables_keep_localized_classes_and_ascendancy_owners() {
         for (table, rows) in [
             (
                 "WorldAreas",
-                json!([{"_index":0, "Id":"G1_town", "Name":town, "Act":1, "IsTown":true}]),
+                json!([
+                    {"_index":0, "Id":"G1_town", "Name":town, "Act":1, "IsTown":true},
+                    {"_index":1, "Id":"G1_other_town", "Name":"Other Town", "Act":1, "IsTown":true},
+                    {"_index":2, "Id":"G2_field", "Name":"Field", "Act":2, "IsTown":false},
+                ]),
             ),
             (
                 "BaseItemTypes",
-                json!([{"_index":0, "Id":format!("{GEMS}SkillGemFireball"), "Name":gem, "ItemClass":0}]),
+                json!([
+                    {"_index":0, "Id":format!("{GEMS}SkillGemFireball"), "Name":gem, "ItemClass":0},
+                    {"_index":1, "Id":format!("{GEMS}SupportGemArcaneTempo"), "Name":support_gem, "ItemClass":0},
+                    {"_index":2, "Id":format!("{GEMS}UncutSkillGem"), "Name":uncut_skill, "ItemClass":1},
+                    {"_index":3, "Id":format!("{GEMS}UncutSupportGem"), "Name":uncut_support, "ItemClass":2},
+                    {"_index":4, "Id":format!("{GEMS}UncutSpiritGem"), "Name":uncut_spirit, "ItemClass":3},
+                ]),
             ),
             (
                 "ItemClasses",
-                json!([{"_index":0, "Id":"Skill Gem", "Name":item_class}]),
+                json!([
+                    {"_index":0, "Id":"Skill Gem", "Name":item_class},
+                    {"_index":1, "Id":"UncutSkillGemStackable", "Name":uncut_skill},
+                    {"_index":2, "Id":"UncutSupportGemStackable", "Name":uncut_support},
+                    {"_index":3, "Id":"UncutReservationGemStackable", "Name":uncut_spirit},
+                ]),
             ),
             (
                 "SkillGems",
                 json!([{
                     "_index":0, "BaseItemType":0, "IsVaalVariant":false, "GemType":0,
+                    "GemColour":3, "MinLevelReq":1, "IsSpiritGem":false,
+                }, {
+                    "_index":1, "BaseItemType":1, "IsVaalVariant":false, "GemType":1,
                     "GemColour":3, "MinLevelReq":1, "IsSpiritGem":false,
                 }]),
             ),
@@ -174,7 +203,7 @@ fn poe2_tables_keep_localized_classes_and_ascendancy_owners() {
                 "Characters",
                 json!([
                     {"_index":0, "Id":ranger, "Name":ranger_name},
-                    {"_index":1, "Id":witch, "Name":witch_name},
+                    {"_index":1, "Id":POE2_WITCH, "Name":witch_name},
                 ]),
             ),
             (
@@ -185,11 +214,17 @@ fn poe2_tables_keep_localized_classes_and_ascendancy_owners() {
             fs::write(dir.join(format!("{table}.json")), rows.to_string()).unwrap();
         }
     }
+    (raw, cfg)
+}
 
+#[test]
+fn poe2_tables_keep_localized_classes_and_ascendancy_owners() {
+    let (raw, cfg) = poe2_fixture("poe2_class_names");
+    let witch = ClassId::from(POE2_WITCH);
     let out = raw.join("output");
-    tables::run_poe2(&raw, &cfg, &out).unwrap();
+    let report = tables::run_poe2(&raw, &cfg, &out).unwrap();
     let names: Names = read(out.join("game/names.json"));
-    let class = &names.characters[&ClassId::from(witch)];
+    let class = &names.characters[&witch];
     assert_eq!((class.en.as_str(), class.ko.as_str()), ("Witch", "위치"));
     let ascendancy = &names.ascendancies[&AscendancyId::from("Witch1")];
     assert_eq!(
@@ -198,8 +233,56 @@ fn poe2_tables_keep_localized_classes_and_ascendancy_owners() {
             ascendancy.ko.as_str(),
             &ascendancy.character,
         ),
-        ("Infernalist", "인퍼널리스트", &ClassId::from(witch)),
+        ("Infernalist", "인퍼널리스트", &witch),
     );
+    assert_eq!(
+        report.areas_by_act,
+        BTreeMap::from([
+            (
+                1,
+                tables::ActAreas {
+                    areas: 2,
+                    towns: vec![AreaId::from("G1_other_town"), AreaId::from("G1_town")],
+                },
+            ),
+            (
+                2,
+                tables::ActAreas {
+                    areas: 1,
+                    towns: Vec::new(),
+                },
+            ),
+        ])
+    );
+    assert_eq!(report.gem_types, BTreeMap::from([(0, 1), (1, 1)]));
+    let display = report.to_string();
+    assert!(display.contains(
+        "막별 지역 수:\n  1막: 2곳 (마을: G1_other_town, G1_town)\n  2막: 1곳 (마을 없음)\n"
+    ));
+    assert!(display.contains("SkillGems GemType별 행 수:\n  0: 1\n  1: 1\n"));
+}
+
+#[test]
+fn poe2_tables_reject_missing_uncut_gem_base() {
+    let (raw, cfg) = poe2_fixture("poe2_missing_uncut_base");
+    let out = raw.join("output");
+    let missing_class = "UncutReservationGemStackable";
+    let expected = format!("ItemClasses {missing_class}: 미가공 젬 베이스가 없습니다");
+    for (table, id) in [
+        ("BaseItemTypes", format!("{GEMS}UncutSpiritGem")),
+        ("ItemClasses", missing_class.to_owned()),
+    ] {
+        for lang in ["English", "Korean"] {
+            let path = raw.join(format!("tables/{lang}/{table}.json"));
+            let mut rows: Vec<Value> = read(path.clone());
+            assert_eq!(rows.pop().unwrap()["Id"], id);
+            fs::write(path, serde_json::to_vec(&rows).unwrap()).unwrap();
+        }
+        let err = tables::run_poe2(&raw, &cfg, &out).unwrap_err();
+        let message = format!("{err:#}");
+        assert!(message.contains(&expected), "{message}");
+        assert!(!out.join("game/names.json").exists());
+    }
 }
 
 #[test]
@@ -268,6 +351,16 @@ fn builds_mini_tables() {
     assert!(bosses.values().any(|b| !b.is_empty()));
 
     assert_eq!(report.rows["WorldAreas"], names.areas.len());
+    assert_eq!(
+        report
+            .areas_by_act
+            .values()
+            .map(|summary| summary.areas)
+            .sum::<usize>(),
+        names.areas.len()
+    );
+    assert!(report.gem_types.is_empty());
+    assert!(!report.to_string().contains("SkillGems GemType별 행 수:"));
     assert_eq!(report.rows["BaseItemTypes"], names.gems.len());
     assert_eq!(report.rows["QuestRewards"], rewards.offers.len());
     assert_eq!(report.rows["items.bases"], 18);

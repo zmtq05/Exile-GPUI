@@ -12,12 +12,12 @@ id = "a3"
     [[section.page.step]]
     id = "a3.G3_1.rewards"
     when = { optionals = true }
-    text = "{@kill}뿌리준설자: 미가공 스킬 젬 · 나무 체크포인트: 반지"
+    text = "{@kill}뿌리준설자: 미가공 스킬 젬 · 매달린 나무: 반지"
 
     [[section.page.step]]
     id = "a3.G3_1.camp"
     when = { optionals = true }
-    text = "출구 근처 아자크 야영지 체크포인트에서 하위 쥬얼러 오브"
+    text = "출구 근처 오로크 모닥불에서 하위 쥬얼러 오브"
 
     [[section.page.step]]
     id = "a3.G3_1.encampment"

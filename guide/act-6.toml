@@ -135,7 +135,7 @@ id = "a6"
     id = "a6.2_6_town.235e42"
     when = { league_start = true, optionals = true }
     text = "원고가 있으면 {@quest}{npc}: 허리띠/목걸이 보상"
-    refs = { npc = "npc:Metadata/NPC/Act6/Bestel", quest = "quest:a6q5" }
+    refs = { npc = "npc:Metadata/NPC/Act6/Bestel" }
     quest = "a6q5"
 
     [[section.page.step]]
@@ -325,17 +325,17 @@ id = "a6"
     [[section.page.step]]
     id = "a6.2_6_14.938712"
     when = { league_start = false }
-    text = "↗ {@quest_item:연료 수레} 찾기"
+    text = "↗ {@quest}연료 수레 2대를 밀어 등대에 연료 주입"
 
     [[section.page.step]]
     id = "a6.2_6_14.c5f9e6"
     when = { league_start = true }
-    text = "↗ {@quest_item:연료 수레} 찾기"
+    text = "↗ {@quest}연료 수레 2대를 밀어 등대에 연료 주입"
     sub = ["{@crafting}연료 수레로 이어지는 계단"]
 
     [[section.page.step]]
     id = "a6.2_6_14.efb9fa"
-    text = "{@quest_item:봉화} 점화 후 {@quest_item:검은 깃발} 태우기"
+    text = "{@quest}등대 점화 후 {@quest_item:검은 깃발} 태우기"
 
     [[section.page.step]]
     id = "a6.2_6_14.13cb99"
@@ -348,7 +348,7 @@ id = "a6"
     [[section.page.step]]
     id = "a6.2_6_15.b73acc"
     text = "{@waypoint}에서 먼저 ↙ 방향으로 이동"
-    sub = ["열린 곳이면 ↙로 이동 후 위쪽 가장자리를 따라가기", "가장자리에 닿으면 멀리 ↘, 이후 →쪽 가장자리를 따라가기"]
+    sub = ["열린 곳이면 ↙로 이동 후 위쪽 가장자리를 따라가기", "가장자리에 닿으면 멀리 ↘, 이후 → 쪽 가장자리를 따라가기"]
 
     [[section.page.step]]
     id = "a6.2_6_15.de1601"

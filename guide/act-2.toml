@@ -49,7 +49,7 @@ id = "a2"
     when = { league_start = true, optionals = true }
     text = "플라스크 또는 허리띠: {@waypoint}➞ {@town}{town}, {@portal}로 {fields} 복귀"
     refs = { town = "area:1_2_town", fields = "area:1_2_2", den = "area:1_2_2a", monster = "monster:Metadata/Monsters/Beasts/BeastBossWhite", npc = "npc:Metadata/NPC/Act2/Yeena" }
-    sub = ["{den}에서 {@kill}{monster} 처치 후 {@logout}{town} 복귀, {@quest}{npc}에게 보상 받기"]
+    sub = ["{den}에서 {@kill}{monster} 처치 후 {@logout}{town} 복귀, {@quest}{npc}에게 보상 받기", "{@waypoint}거점으로 갈림길 복귀"]
 
     [[section.page.step]]
     id = "a2.1_2_3.4f5df7"
@@ -274,7 +274,7 @@ id = "a2"
     [[section.page.step]]
     id = "a2.1_2_9.8f6f4f"
     when = { bandit = ["none", "kraityn", "oak"] }
-    text = "↙ {@kill}{monster} 처치 후 {@quest}봉인 해제"
+    text = "↙ {@kill}{monster} 처치 후 {@quest_item:마석의 상징}으로 {@quest}마석의 봉인 해제"
     refs = { monster = "monster:Metadata/Monsters/Axis/Lieutenant/LieutenantLetter" }
 
     [[section.page.step]]
@@ -297,7 +297,7 @@ id = "a2"
     [[section.page.step]]
     id = "a2.1_2_9.bcbbbb"
     when = { bandit = ["alira"] }
-    text = "↙ {@kill}{monster} 처치 후 {@quest}봉인 해제"
+    text = "↙ {@kill}{monster} 처치 후 {@quest_item:마석의 상징}으로 {@quest}마석의 봉인 해제"
     refs = { monster = "monster:Metadata/Monsters/Axis/Lieutenant/LieutenantLetter" }
 
     [[section.page.step]]
@@ -546,14 +546,14 @@ id = "a2"
     when = { league_start = true }
     text = "{@area_move}➞ {area} 찾아 진입"
     refs = { area = "area:1_2_14_3" }
-    sub = ["{@waypoint}거점 지나 ↖ / ↑ / ↗ 쪽 모서리", "{@crafting}제작법: 다른 모서리의 비밀 문"]
+    sub = ["{@waypoint}거점 지나 ↖ / ↑ / ↗ 쪽 모서리", "{@crafting}조합법: 다른 모서리의 비밀 문"]
 
   [[section.page]]
   area = "1_2_14_3" # 고대 피라미드 / The Ancient Pyramid
 
     [[section.page.step]]
     id = "a2.1_2_14_3.59a827"
-    text = "{@area_move}➞ 최상층, {@kill}{monster} (Lv.20–22)"
+    text = "{@area_move}➞ 피라미드 최상층, {@kill}{monster} (Lv.20–22)"
     refs = { monster = "monster:Metadata/Monsters/IncaShadowBoss/BossIncaShadow" }
     sub = ["첫 입구는 임의의 모서리", "이후에는 {@hint:반대편 모서리}"]
     hint = "opposite_corners"

@@ -130,7 +130,6 @@ id = "a1"
     text = "PoB를 불러왔다면 은신처의 {npc}에게 {@buy}젬 구매: {mercy}, {quest}"
     refs = { npc = "npc:Metadata/NPC/Epilogue/LillyHideout", mercy = "quest:a1q5", quest = "quest:a1q4" }
     quest = "a1q4"
-    reward_offers = ["a1q4", "a1q4b"]
 
     [[section.page.step]]
     id = "a1.1_1_4_1.0be4ae"
@@ -145,7 +144,7 @@ id = "a1"
     [[section.page.step]]
     id = "a1.1_1_4_0.a231c8"
     when = { league_start = false }
-    text = "{@kill}{monster} 찾기 (에센스)"
+    text = "{@kill}{monster} 찾아 처치 (에센스)"
     refs = { monster = "monster:Metadata/Monsters/ShieldCrabs/ShieldCrabBossSlowAura" }
     sub = ["시작 지점과 전투장은 {@hint:반대편 모서리}"]
     hint = "opposite_corners"
@@ -173,7 +172,7 @@ id = "a1"
     when = { league_start = true }
     text = "안전 경로: 다리 또는 {depths} 입구 근처에 {@portal}설치"
     refs = { depths = "area:1_1_4_0", ledge = "area:1_1_5" }
-    sub = ["이후 {ledge}로 이동"]
+    sub = ["이후 {ledge:로} 이동"]
 
     [[section.page.step]]
     id = "a1.1_1_4_1.71e98b"
@@ -304,8 +303,8 @@ id = "a1"
     [[section.page.step]]
     id = "a1.1_1_town.fbd73c"
     when = { league_start = true, optionals = true }
-    text = "여분의 수은 플라스크가 있다면 상점에 판매"
-    sub = ["수은 플라스크 + 확장의 오브 + 이동 속도 장화"]
+    text = "여분의 수은 플라스크가 있다면 상점 장화 조합법 활용"
+    sub = ["수은 플라스크 + 확장의 오브 + 일반 장화 → 이동 속도 장화", "수은 플라스크 + 확장의 오브 + 이동 속도 장화 → 이동 속도가 더 높은 장화"]
 
     [[section.page.step]]
     id = "a1.1_1_town.fcee7d"

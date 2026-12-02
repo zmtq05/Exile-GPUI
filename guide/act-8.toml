@@ -56,7 +56,7 @@ id = "a8"
     when = { league_start = true }
     text = "{@waypoint}거점 지나 ↗ {@area_move}➞ {area}"
     refs = { area = "area:2_8_8" }
-    sub = ["{@crafting}원소 저항 3 · 거점에서 ↙"]
+    sub = ["{@crafting}원소 저항 - 3단계 · 거점에서 ↙"]
 
     [[section.page.step]]
     id = "a8.2_8_2_2.a345e3"
@@ -279,7 +279,7 @@ id = "a8"
     when = { league_start = true }
     text = "{@kill}{monster}, {@quest_item:태양의 보주}"
     refs = { monster = "monster:Metadata/Monsters/GuardianOfSolaris/GuardianOfSolaris" }
-    sub = ["위쪽 가장자리를 따라 투기장까지 · {@crafting}덫·지뢰 1"]
+    sub = ["위쪽 가장자리를 따라 투기장까지 · {@crafting}덫 및 지뢰 - 1단계"]
 
     [[section.page.step]]
     id = "a8.2_8_12_2.f17858"
@@ -323,7 +323,7 @@ id = "a8"
     when = { league_start = true }
     text = "{@kill}{monster}, {@quest_item:달의 보주}"
     refs = { monster = "monster:Metadata/Monsters/GuardianOfLunaris/GuardianOfLunaris" }
-    sub = ["오르는 계단 3개 · {@hint:화분 하나} 쪽", "큰 문 2개가 투기장으로 이어짐 · {@crafting}소환수 1"]
+    sub = ["오르는 계단 3개 · {@hint:화분 하나} 쪽", "큰 문 2개가 투기장으로 이어짐 · {@crafting}소환수 - 1단계"]
     hint = "single_flower-pot"
 
     [[section.page.step]]

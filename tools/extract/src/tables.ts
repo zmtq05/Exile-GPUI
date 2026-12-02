@@ -5,7 +5,7 @@ import path from "node:path";
 import { getHeaderLength, readColumn, readDatFile, type DatFile, type Header } from "pathofexile-dat/dat.js";
 import { EXTRACT_DIR, openPatch, parsePatch, rawPatchDir, reportExtractionError } from "./bundles.ts";
 import { KOREAN_CHECKS, LANGUAGES, POE2_COLUMNS, TABLES } from "./config.ts";
-import { missingKoreanChecks, toRowObjects, type ColumnSpec } from "./rows.ts";
+import { missingColumns, missingKoreanChecks, rowWidthError, toRowObjects, type ColumnSpec } from "./rows.ts";
 
 const TOOL = "pathofexile-dat@16.0.1";
 const SCHEMA_VERSION = 7; // pathofexile-dat@16.0.1이 읽는 스키마 형식 번호
@@ -32,9 +32,9 @@ function sha256(data: Uint8Array): string {
   return createHash("sha256").update(data).digest("hex");
 }
 
-/** 스키마 열로 헤더를 만들고 읽을 수 있는 열만 `{spec, header}`로 돌려준다. */
-function buildColumns(table: SchemaTable, datFile: DatFile): { spec: ColumnSpec; header: Header }[] {
-  const out: { spec: ColumnSpec; header: Header }[] = [];
+/** 읽을 수 있는 열의 헤더와 전체 스키마 행 너비를 계산한다. */
+function buildColumns(table: SchemaTable, datFile: DatFile): { columns: { spec: ColumnSpec; header: Header }[]; width: number } {
+  const columns: { spec: ColumnSpec; header: Header }[] = [];
   let offset = 0;
   for (const [index, column] of table.columns.entries()) {
     const header: Header = {
@@ -63,11 +63,11 @@ function buildColumns(table: SchemaTable, datFile: DatFile): { spec: ColumnSpec;
     const name = spiritFlag ? "IsSpiritGem" : column.name;
     // 원소 형식을 모르는 `array` 열과 이름 없는 열은 자리만 건너뛴다.
     if (name && column.type !== "array") {
-      out.push({ spec: { name, type: column.type, array: column.array }, header });
+      columns.push({ spec: { name, type: column.type, array: column.array }, header });
     }
     offset += getHeaderLength(header, datFile);
   }
-  return out;
+  return { columns, width: offset };
 }
 
 async function main(): Promise<void> {
@@ -106,11 +106,22 @@ async function main(): Promise<void> {
         if (!file) throw new Error(`${languageDir}/${name}.datc64 파일이 색인에 없다.`);
       }
       const datFile = readDatFile(".datc64", file);
-      let columns = buildColumns(table, datFile);
+      const { columns: schemaColumns, width } = buildColumns(table, datFile);
+      const err = rowWidthError(`${language}/${name}`, width, datFile.rowLength, datFile.rowCount);
+      if (err) throw new Error(err);
+      let columns = schemaColumns;
       if (game === "poe2") {
         const wanted = POE2_COLUMNS[name]!;
         columns = columns.filter(({ spec }) => wanted.includes(spec.name));
-        if (columns.length !== wanted.length) throw new Error(`${name}: 필요한 PoE2 스키마 열이 없다.`);
+        const missing = missingColumns(wanted, columns.map(({ spec }) => spec.name));
+        if (missing.length > 0) {
+          let message = `${name}: 필요한 PoE2 스키마 열이 없다: ${missing.join(", ")}`;
+          if (missing.includes("IsSpiritGem")) {
+            const column = table.columns[33];
+            message += `\n정신력 플래그는 34번째 열(0-based index 33)이 이름 없는 단일 bool일 때만 추정한다. 현재 열 33: name=${JSON.stringify(column?.name)}, type=${JSON.stringify(column?.type)}, array=${column?.array}`;
+          }
+          throw new Error(message);
+        }
       }
       const values: unknown[][] = Array.from({ length: datFile.rowCount }, () => []);
       for (const { header } of columns) {

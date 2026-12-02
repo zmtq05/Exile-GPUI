@@ -73,7 +73,7 @@ id = "a7"
     id = "a7.2_7_town.a2ac3f"
     when = { league_start = true, optionals = true }
     text = "목걸이가 있으면 {@quest}{npc}: 특수 플라스크 보상"
-    refs = { npc = "npc:Metadata/NPC/Act7/Weylam", quest = "quest:a7q5" }
+    refs = { npc = "npc:Metadata/NPC/Act7/Weylam" }
     quest = "a7q5"
 
     [[section.page.step]]
@@ -98,7 +98,7 @@ id = "a7"
 
     [[section.page.step]]
     id = "a7.2_7_5_1.4bd5fb"
-    text = "{@quest_item:지도 장치}에 {@quest_item:말리가로의 지도} 사용"
+    text = "지도 장치에 {@quest_item:말리가로의 지도} 사용"
 
     [[section.page.step]]
     id = "a7.2_7_5_1.b56eb5"
@@ -133,7 +133,7 @@ id = "a7"
     [[section.page.step]]
     id = "a7.2_7_5_1.d0996d"
     text = "{@quest}{npc}: {@quest_item:흑요석 열쇠}"
-    refs = { npc = "npc:Metadata/NPC/Act7/SilkSins", quest = "quest:a7q3" }
+    refs = { npc = "npc:Metadata/NPC/Act7/SilkSins" }
     quest = "a7q3"
 
     [[section.page.step]]
@@ -178,7 +178,6 @@ id = "a7"
     [[section.page.step]]
     id = "a7.2_7_7.0ee64e"
     text = "일찍 전직하려면 {@trial}잔혹한 미궁"
-    refs = { lab = "area:Labyrinth_Airlock" }
     sub = ["지역 레벨 55 · 나중에도 가능"]
 
     [[section.page.step]]
@@ -275,7 +274,7 @@ id = "a7"
     when = { league_start = true }
     text = "절망의 굴을 찾아 {@kill}{monster}"
     refs = { monster = "monster:Metadata/Monsters/DespairBear/DespairBear" }
-    sub = ["굴 입구에서 ↓ 또는 ↘", "반대 방향에 {@crafting}화염 피해 2"]
+    sub = ["굴 입구에서 ↓ 또는 ↘", "반대 방향에 {@crafting}화염 피해 - 2단계"]
 
     [[section.page.step]]
     id = "a7.2_7_9.a123fb"
@@ -305,7 +304,6 @@ id = "a7"
     [[section.page.step]]
     id = "a7.Labyrinth_Airlock.d75e22"
     text = "아직 안 했다면 {@trial}잔혹한 미궁"
-    refs = { lab = "area:Labyrinth_Airlock" }
 
     [[section.page.step]]
     id = "a7.2_7_town.42a109"
@@ -318,7 +316,7 @@ id = "a7"
     [[section.page.step]]
     id = "a7.2_7_11.f102bd"
     text = "{@quest}{npc}와 대화"
-    refs = { npc = "npc:Metadata/NPC/Act7/YeenaVaalCity", quest = "quest:a7q7" }
+    refs = { npc = "npc:Metadata/NPC/Act7/YeenaVaalCity" }
     quest = "a7q7"
 
     [[section.page.step]]

@@ -46,12 +46,12 @@ id = "a4"
     [[section.page.step]]
     id = "a4.G4_1_1.map"
     when = { league_start = true }
-    text = "배가 있는 체크포인트에서 {@quest_item:지도 조각}"
+    text = "배가 있는 체크포인트에서 {@quest_item:찢어진 지도 조각}"
 
     [[section.page.step]]
     id = "a4.G4_1_1.map.2"
     when = { league_start = false, optionals = true }
-    text = "탐광 현장 체크포인트에서 하위 쥬얼러 오브 · 배 체크포인트에서 지도 조각"
+    text = "탐광 현장 체크포인트에서 하위 쥬얼러 오브 · 배 체크포인트에서 찢어진 지도 조각"
 
     [[section.page.step]]
     id = "a4.G4_1_1.warrens"
@@ -88,12 +88,12 @@ id = "a4"
     [[section.page.step]]
     id = "a4.G4_2_1.map"
     when = { league_start = true }
-    text = "은닉처 체크포인트에서 {@quest_item:지도 조각}"
+    text = "은닉처 체크포인트에서 {@quest_item:뜯긴 지도 조각}"
 
     [[section.page.step]]
     id = "a4.G4_2_1.map.2"
     when = { league_start = false, optionals = true }
-    text = "은닉처 체크포인트에서 지도 조각"
+    text = "은닉처 체크포인트에서 뜯긴 지도 조각"
 
     [[section.page.step]]
     id = "a4.G4_2_1.journey"
@@ -174,12 +174,12 @@ id = "a4"
     id = "a4.G4_3_1.map"
     when = { league_start = true }
     text = "작업 2개(순서 무관):"
-    sub = ["석화된 해적 체크포인트에서 {@quest_item:지도 조각}", "외곽 체크포인트에서 {@kill}거대한 백색 괴수, {@quest_item:상어 지느러미}"]
+    sub = ["석화된 해적 체크포인트에서 {@quest_item:너덜너덜한 지도 조각}", "외곽 체크포인트에서 {@kill}거대한 백색 괴수, {@quest_item:상어 지느러미}"]
 
     [[section.page.step]]
     id = "a4.G4_3_1.map.2"
     when = { league_start = false, optionals = true }
-    text = "석화된 해적 체크포인트에서 지도 조각"
+    text = "석화된 해적 체크포인트에서 너덜너덜한 지도 조각"
 
     [[section.page.step]]
     id = "a4.G4_3_1.shark.2"
@@ -261,12 +261,12 @@ id = "a4"
     [[section.page.step]]
     id = "a4.G4_7.map"
     when = { league_start = true }
-    text = "둥지 체크포인트에서 {@quest_item:지도 조각}"
+    text = "둥지 체크포인트에서 {@quest_item:해진 지도 조각}"
 
     [[section.page.step]]
     id = "a4.G4_7.map.2"
     when = { league_start = false, optionals = true }
-    text = "둥지 체크포인트에서 지도 조각"
+    text = "둥지 체크포인트에서 해진 지도 조각"
 
     [[section.page.step]]
     id = "a4.G4_7.scourge"
@@ -293,14 +293,14 @@ id = "a4"
     [[section.page.step]]
     id = "a4.G4_town.plunder"
     when = { league_start = true }
-    text = "마코루의 배 ➞ {area}"
+    text = "{@quest}킹스마치의 대닉에게 지도 조각 4개 제출 후 마코루의 배로 {area:로} 출항"
     refs = { area = "area:G4_13" }
-    sub = ["탐험 인카운터 완료 · 버려진 초소 입장"]
+    sub = ["탐험 인카운터 완료 · 외딴 초소 입장"]
 
     [[section.page.step]]
     id = "a4.G4_town.plunder.2"
     when = { league_start = false, optionals = true }
-    text = "마코루의 배 ➞ {area} · 탐험 인카운터"
+    text = "{@quest}킹스마치의 대닉에게 지도 조각 4개 제출 후 마코루의 배로 {area:로} 출항 · 탐험 인카운터"
     refs = { area = "area:G4_13" }
 
     [[section.page.step]]
@@ -327,7 +327,7 @@ id = "a4"
 
     [[section.page.step]]
     id = "a4.G4_4_1.respects"
-    text = "Silent Hall 체크포인트에서 {@quest}경의 표하기"
+    text = "나발리의 휴식처에서 {@quest}경의를 표하고 나발리와 대화"
 
     [[section.page.step]]
     id = "a4.G4_4_1.halls"
@@ -368,7 +368,7 @@ id = "a4"
 
     [[section.page.step]]
     id = "a4.G4_8b.lorandis"
-    text = "{@quest}선교사 로란디스와 대화 · 따라갔다가 나오기"
+    text = "{@quest}전도사 로란디스와 대화 · 뒤를 따라가 역장을 파괴하고 매복 통과"
 
     [[section.page.step]]
     id = "a4.G4_8b.bells"
@@ -394,7 +394,7 @@ id = "a4"
 
     [[section.page.step]]
     id = "a4.G4_10.scene"
-    text = "현장에 들어가 연출 보기"
+    text = "발굴 현장에서 두건 쓴 자의 재련을 지켜보고 {@quest}대화"
     sub = ["‘두건 쓴 자와 대화’가 뜨면 Esc → 체크포인트에서 재소환 가능"]
 
     [[section.page.step]]
@@ -451,4 +451,4 @@ id = "a4"
 
     [[section.page.step]]
     id = "a4.G4_town.hooded.3"
-    text = "4막 완료"
+    text = "킹스마치에서 {@quest}두건 쓴 자와 대화해 탐색 완료"

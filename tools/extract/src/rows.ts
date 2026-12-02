@@ -5,6 +5,17 @@ export interface ColumnSpec {
   array?: boolean;
 }
 
+export function rowWidthError(file: string, schemaWidth: number, rowLength: number, rowCount: number): string | null {
+  if (rowCount > 0 && schemaWidth !== rowLength) {
+    return `${file}: 스키마 행 너비 ${schemaWidth}바이트와 파일 행 너비 ${rowLength}바이트가 다르다. SOURCE.md 절차에 따라 schema.min.json을 새 패치용으로 갱신하라.`;
+  }
+  return null;
+}
+
+export function missingColumns(wanted: readonly string[], found: readonly string[]): string[] {
+  return wanted.filter((name) => !found.includes(name));
+}
+
 function normalize(value: unknown): unknown {
   if (value === undefined || value === null) return null;
   if (typeof value === "bigint") return value.toString(10);

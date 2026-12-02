@@ -24,7 +24,7 @@ id = "a1"
     [[section.page.step]]
     id = "a1.G1_town.guide-info"
     text = "가이드 설정: ‘리그 시작’은 새 리그의 첫 캐릭터 경로로 바꿉니다."
-    sub = ["‘선택 항목’은 선택 퀘스트·보스와 추가 보상(젬, 룬, 화폐 등) 안내를 켜거나 끕니다.", "어디로 갈지 모르겠다면 {@hint:세계지도를 열어 경로를 확인}하세요."]
+    sub = ["‘선택 항목’은 선택 퀘스트·보스와 추가 보상(젬, 룬, 화폐 등) 안내를 켜거나 끕니다.", "어디로 갈지 모르겠다면 {@hint:세계 지도를 열어 경로를 확인}하세요."]
     hint = "use_world-map_for_guidance"
 
     [[section.page.step]]
@@ -42,7 +42,7 @@ id = "a1"
     [[section.page.step]]
     id = "a1.G1_2.camp"
     when = { optionals = true }
-    text = "Mysterious Camp 체크포인트에서 미가공 스킬 젬"
+    text = "수수께끼의 야영지 체크포인트에서 미가공 스킬 젬"
 
     [[section.page.step]]
     id = "a1.G1_3.devourer"
@@ -98,8 +98,8 @@ id = "a1"
 
     [[section.page.step]]
     id = "a1.G1_5.obelisks"
-    text = "녹의 오벨리스크 3개 활성화"
-    sub = ["힘의 룬 3개 획득"]
+    text = "녹의 오벨리스크 3개 조사"
+    sub = ["{@kill}녹왕을 처치해 마지막 힘의 룬 획득"]
 
     [[section.page.step]]
     id = "a1.G1_5.return"
@@ -128,7 +128,7 @@ id = "a1"
 
     [[section.page.step]]
     id = "a1.G1_4.seals"
-    text = "영혼의 나무 · 룬의 인장 3개 파괴"
+    text = "영혼의 나무에 {@quest_item:룬 각인 가시} 3개 사용"
 
     [[section.page.step]]
     id = "a1.G1_4.return"
@@ -170,7 +170,7 @@ id = "a1"
     [[section.page.step]]
     id = "a1.G1_7.ring"
     when = { optionals = true }
-    text = "외곽 Ancient Ruin 체크포인트에서 반지"
+    text = "외곽 고대 유적 체크포인트에서 반지"
 
     [[section.page.step]]
     id = "a1.G1_7.tomb"
@@ -205,7 +205,7 @@ id = "a1"
     [[section.page.step]]
     id = "a1.G1_7.ring.2"
     when = { optionals = true }
-    text = "아직 못 챙겼다면 외곽 Ancient Ruin 체크포인트에서 반지"
+    text = "아직 못 챙겼다면 외곽 고대 유적 체크포인트에서 반지"
 
     [[section.page.step]]
     id = "a1.G1_7.mausoleum"
@@ -218,7 +218,7 @@ id = "a1"
     [[section.page.step]]
     id = "a1.G1_8.rewards"
     when = { optionals = true }
-    text = "제왕의 오브(리그) · Forgotten Riches에서 미가공 보조 젬"
+    text = "제왕의 오브(리그) · 잊혀진 재물에서 미가공 보조 젬"
 
     [[section.page.step]]
     id = "a1.G1_8.draven"
@@ -284,18 +284,13 @@ id = "a1"
     [[section.page.step]]
     id = "a1.G1_11.rewards"
     when = { optionals = true }
-    text = "엑잘티드 오브(리그) · Dryad: 미가공 보조 젬 · 의식: 미가공 스킬 젬"
+    text = "엑잘티드 오브(리그) · 드라이어드의 의식: 미가공 보조 젬 · 의식: 미가공 스킬 젬"
 
     [[section.page.step]]
     id = "a1.G1_11.crowbell"
     text = "작업 2개(순서 무관):"
     refs = { area = "area:G1_13_1" }
-    sub = ["가장자리에서 {area}에 들러 {@waypoint}활성화 후 돌아오기", "가장자리 체크포인트에서 {@kill}까마귀종, {@quest_item:특화의 서}"]
-
-    [[section.page.step]]
-    id = "a1.G1_13_1.waypoint"
-    text = "입구 근처 {@waypoint}활성화 후 {@area_move}➞ {area}"
-    refs = { area = "area:G1_11" }
+    sub = ["가장자리에서 {area}에 들러 입구 근처 {@waypoint}거점 활성화 후 돌아오기", "가장자리 체크포인트에서 {@kill}까마귀종, {@quest_item:특화의 서}"]
 
     [[section.page.step]]
     id = "a1.G1_11.freythorn"
@@ -316,14 +311,14 @@ id = "a1"
 
     [[section.page.step]]
     id = "a1.G1_13_1.lute"
-    text = "{@hint:길이 가리키는 쪽}의 우나의 집 체크포인트 · {@quest_item:우나의 류트}"
+    text = "{@hint:길이 가리키는 쪽}의 우나의 오두막 체크포인트 · {@quest_item:우나의 류트}"
     hint = "road_points_to"
     sub = ["집을 찾은 뒤 뻗어 나가는 길 중 하나를 따라가기"]
 
     [[section.page.step]]
     id = "a1.G1_13_1.crops"
     when = { optionals = true }
-    text = "Crop Circle 체크포인트에서 미가공 스킬 젬"
+    text = "수수께끼의 원무늬 체크포인트에서 미가공 스킬 젬"
 
     [[section.page.step]]
     id = "a1.G1_13_1.village"

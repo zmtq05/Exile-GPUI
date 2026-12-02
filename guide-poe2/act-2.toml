@@ -56,7 +56,7 @@ id = "a2"
     [[section.page.step]]
     id = "a2.G2_10_1.cache"
     when = { optionals = true }
-    text = "외곽 War Cache 체크포인트에서 숙련공의 오브"
+    text = "외곽 파리둔 전쟁 은닉함 체크포인트에서 숙련공의 오브"
 
     [[section.page.step]]
     id = "a2.G2_10_1.mine"
@@ -103,7 +103,7 @@ id = "a2"
     [[section.page.step]]
     id = "a2.G2_2.rewards"
     when = { optionals = true }
-    text = "Bell Chest 체크포인트에서 미가공 스킬 젬"
+    text = "종 상자 체크포인트에서 미가공 스킬 젬"
 
     [[section.page.step]]
     id = "a2.G2_2.intersection"
@@ -261,7 +261,7 @@ id = "a2"
     [[section.page.step]]
     id = "a2.G2_4_3.rewards"
     when = { optionals = true }
-    text = "Elemental Offering 체크포인트에서 저항 반지와 룬"
+    text = "원소 공물 체크포인트에서 저항 반지와 룬"
 
     [[section.page.step]]
     id = "a2.G2_4_3.azarian"
@@ -342,12 +342,11 @@ id = "a2"
 
     [[section.page.step]]
     id = "a2.G2_town.sandstorm"
-    text = "사막 지도 ➞ {area}"
-    refs = { area = "area:G2_2" }
+    text = "사막 지도에서 모래폭풍으로 돌아가기"
 
     [[section.page.step]]
     id = "a2.G2_3s.horn"
-    text = "{@quest}뿔피리 불기 · {@quest}세케마 아살라와 대화"
+    text = "카라반 앞쪽에서 {@quest_item:바스티리의 뿔피리} 사용 · {@quest}세케마 아살라와 대화"
 
     [[section.page.step]]
     id = "a2.G2_3s.deshar"
@@ -369,7 +368,7 @@ id = "a2"
 
     [[section.page.step]]
     id = "a2.G2_8.letter"
-    text = "Dekhara의 시신에서 {@quest_item:마지막 편지}"
+    text = "데카라의 시신에서 {@quest_item:마지막 편지}"
 
     [[section.page.step]]
     id = "a2.G2_8.mourning"
@@ -402,7 +401,7 @@ id = "a2"
     [[section.page.step]]
     id = "a2.G2_9_2.sisters"
     text = "작업 2개(순서 무관):"
-    sub = ["지도에서 {@hint:G자 모양} 체크포인트의 자매 석상 활성화", "지역 반대편 체크포인트에서 {@kill}모독자 토르 굴"]
+    sub = ["지도에서 {@hint:G자 모양} 체크포인트의 가루칸의 자매들 석상 활성화", "지역 반대편 체크포인트에서 {@kill}모독자 토르 굴"]
     hint = "g-pattern"
 
     [[section.page.step]]

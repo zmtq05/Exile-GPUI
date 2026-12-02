@@ -68,7 +68,7 @@ id = "a10"
     when = { league_start = true }
     text = "↑ 가장자리를 따라 {@kill}{monster}"
     refs = { monster = "monster:Metadata/Monsters/AvariusCasticus/AvariusCasticusWickerman" }
-    sub = ["{@crafting}제작대: ↓ 가장자리를 따라 이어지는 복도"]
+    sub = ["{@crafting}조합법: ↓ 가장자리를 따라 이어지는 복도"]
 
     [[section.page.step]]
     id = "a10.2_10_4.2cc274"
@@ -163,7 +163,7 @@ id = "a10"
     id = "a10.2_10_9.aab95c"
     when = { league_start = true }
     text = "가장자리를 따라 {@trial}전직 시험 완료"
-    sub = ["{@crafting}제작대와 {@trial}시험은 {@quest_item:매혹의 영액} 근처 (패시브 반환 포인트 2개)"]
+    sub = ["{@crafting}조합법과 {@trial}시험은 {@quest_item:매혹의 영액} 근처 (패시브 반환 포인트 2개)"]
 
     [[section.page.step]]
     id = "a10.2_10_9.38b6c7"
@@ -258,7 +258,7 @@ id = "a10"
     [[section.page.step]]
     id = "a10.2_11_endgame_town.0603af"
     when = { league_start = true }
-    text = "{@crafting}제작대 획득 · {@logout}후 {@quest}{npc} 대화"
+    text = "{@crafting}조합법 해금 · {@logout}로그아웃 후 {@quest}{npc:와} 대화"
     refs = { npc = "npc:Metadata/NPC/Epilogue/Kirac" }
 
     [[section.page.step]]

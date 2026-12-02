@@ -60,7 +60,7 @@ id = "a4"
 
     [[section.page.step]]
     id = "a4.1_4_3_2.d6626d"
-    text = "{@quest}{@quest_item:데쉬렛} 찾아 해방"
+    text = "{@quest}데쉬렛 찾아 해방"
     sub = ["주 경로에 있거나", "옆방이나 샛길에 있음"]
 
     [[section.page.step]]
@@ -94,7 +94,7 @@ id = "a4"
 
     [[section.page.step]]
     id = "a4.Labyrinth_Airlock.bd80ad"
-    text = "일반 전직: {town}의 {area}에서 {@trial}일반 미궁"
+    text = "일반 전직: {town}의 {area}에서 {@trial}미궁"
     refs = { town = "area:1_3_town", area = "area:Labyrinth_Airlock" }
 
     [[section.page.step]]
@@ -248,5 +248,5 @@ id = "a4"
 
     [[section.page.step]]
     id = "a4.1_4_7.6dea78"
-    text = "{@quest}{@quest_item:레버} 찾기, {@area_move}➞ {area}"
+    text = "{@quest}레버 찾기, {@area_move}➞ {area}"
     refs = { area = "area:1_5_1" }
