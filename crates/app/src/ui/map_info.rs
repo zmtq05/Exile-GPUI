@@ -141,41 +141,42 @@ impl Render for MapInfoView {
                 row.child(badge("타락", CRITICAL, theme, scale))
             });
 
+        let has_danger = critical > 0 || warn > 0;
+        let uncertain = report.is_uncertain();
         let risk = div()
             .debug_selector(|| "map-info-risk".into())
             .flex()
             .flex_shrink_0()
             .flex_wrap()
-            .gap(theme.px(4., scale));
-        let risk = if critical == 0 && warn == 0 {
-            let (label, color) = if report.is_uncertain() {
-                ("위험도 미확인", theme::WARNING)
-            } else {
-                ("위험 모드 없음", theme::TEXT)
-            };
-            risk.child(badge(label, color, theme, scale))
-        } else {
-            risk.child(badge(
-                format!("치명적 {critical}"),
-                if critical > 0 {
-                    CRITICAL
-                } else {
-                    theme::MUTED_TEXT
-                },
-                theme,
-                scale,
-            ))
-            .child(badge(
-                format!("주의 {warn}"),
-                if warn > 0 {
-                    theme::WARNING
-                } else {
-                    theme::MUTED_TEXT
-                },
-                theme,
-                scale,
-            ))
-        };
+            .gap(theme.px(4., scale))
+            .when(has_danger, |risk| {
+                risk.child(badge(
+                    format!("치명적 {critical}"),
+                    if critical > 0 {
+                        CRITICAL
+                    } else {
+                        theme::MUTED_TEXT
+                    },
+                    theme,
+                    scale,
+                ))
+                .child(badge(
+                    format!("주의 {warn}"),
+                    if warn > 0 {
+                        theme::WARNING
+                    } else {
+                        theme::MUTED_TEXT
+                    },
+                    theme,
+                    scale,
+                ))
+            })
+            .when(uncertain, |risk| {
+                risk.child(badge("위험도 미확인", theme::WARNING, theme, scale))
+            })
+            .when(!has_danger && !uncertain, |risk| {
+                risk.child(badge("위험 모드 없음", theme::TEXT, theme, scale))
+            });
 
         let panel = theme::panel(theme, scale)
             .debug_selector(|| "map-info-panel".into())

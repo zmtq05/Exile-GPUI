@@ -78,6 +78,7 @@ fn renders_map_properties_and_all_danger_levels() {
         "map-info-risk",
         "치명적 1",
         "주의 1",
+        "위험도 미확인",
         "몬스터",
         "플레이어",
         "보스",
@@ -101,7 +102,6 @@ fn renders_map_properties_and_all_danger_levels() {
     assert!(bottom <= list.bottom());
     assert!(cx.debug_bounds("map-info-panel").unwrap().size.height < px(480.));
     assert!(cx.debug_bounds("위험 모드 없음").is_none());
-    assert!(cx.debug_bounds("위험도 미확인").is_none());
 }
 
 #[test]
@@ -173,6 +173,7 @@ fn item_link_button_is_conditional_and_buttons_emit_events() {
         let mut app = TestAppContext::single();
         let (view, cx) = open(&mut app, report(), has_item_links);
         assert!(cx.debug_bounds("위험 모드 없음").is_some());
+        assert!(cx.debug_bounds("위험도 미확인").is_none());
         assert!(cx.debug_bounds("map-info-unknown").is_none());
 
         let events = Rc::new(RefCell::new(Vec::new()));

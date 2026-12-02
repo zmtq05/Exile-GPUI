@@ -227,16 +227,22 @@ fn reader(length: usize, stall: bool, fail: bool) -> BodyReader {
 fn normal_and_user_raw_url_use_registered_client() {
     let clock = Clock::new();
     let cx = TestAppContext::build((*clock.dispatcher).clone(), None);
-    let fake = FakeClient::new(vec![immediate(200, CODE), immediate(200, CODE)]);
-    cx.update(|cx| cx.set_http_client(fake.clone()));
-    let (pack, _) = fixtures();
-    for (input, expected_url) in [
-        ("https://pobb.in/Ab_12-", "https://pobb.in/Ab_12-/raw"),
+    let canonical = "https://pobb.in/Ab_12-/raw";
+    let cases = [
+        ("https://pobb.in/Ab_12-", canonical),
         (
             "http://pobb.in/u/synthetic/Ab_12-/",
             "https://pobb.in/u/synthetic/Ab_12-/raw",
         ),
-    ] {
+        ("pobb.in/Ab_12-", canonical),
+        ("\u{2003}PoBB.In/Ab_12-#build\u{00a0}", canonical),
+        ("https://pobb.in/Ab_12-#build", canonical),
+        ("\u{00a0}https://pobb.in/Ab_12-#build\u{2003}", canonical),
+    ];
+    let fake = FakeClient::new(cases.iter().map(|_| immediate(200, CODE)).collect());
+    cx.update(|cx| cx.set_http_client(fake.clone()));
+    let (pack, _) = fixtures();
+    for (input, expected_url) in cases {
         let client = cx.read(|cx| cx.http_client());
         let task = clock.import(input, pack.clone(), client);
         clock.drain();
@@ -245,14 +251,14 @@ fn normal_and_user_raw_url_use_registered_client() {
         assert_eq!(imported.pob, pob::parse(XML, &pack).unwrap());
         let requests = fake.requests.lock().unwrap();
         let request = requests.last().unwrap();
-        assert_eq!(request.uri().to_string(), expected_url);
+        assert_eq!(request.uri().to_string(), expected_url, "{input:?}");
         assert_eq!(request.method(), Method::GET);
         assert_eq!(
             request.extensions().get::<RedirectPolicy>(),
             Some(&RedirectPolicy::NoFollow)
         );
     }
-    assert_eq!(fake.count(), 2);
+    assert_eq!(fake.count(), cases.len());
     cx.quit();
 }
 
@@ -482,7 +488,12 @@ fn direct_code_import_needs_no_contact() {
     let clock = Clock::new();
     let (pack, _) = fixtures();
     let fake = FakeClient::new(Vec::new());
-    for input in [CODE, XML] {
+    for input in [
+        CODE,
+        XML,
+        &format!("\t {CODE}\r\n"),
+        &format!("\t {XML}\r\n"),
+    ] {
         let mut future = Box::pin(import_text(
             input.into(),
             pack.clone(),
@@ -507,21 +518,34 @@ fn invalid_link_never_requests_another_host() {
         "https://example.invalid/id",
         "https://pobb.in.evil.invalid/id",
         "https://pobb.in@evil.invalid/id",
+        "https://user@pobb.in/id#build",
         "https://pobb.in:443/id",
         "https://POBB.IN/id",
         "HTTPS://pobb.in/id",
         "ftp://pobb.in/id",
-        "https://pobb.in/id?query=1",
-        "https://pobb.in/id#fragment",
+        "https://pobb.in/id?query=1#build",
+        "https://pobb.in/u/synthetic?query=1/id",
+        "pobb.in/id?query=1#build",
+        "pobb.in/u/synthetic?query=1/id#build",
+        "https://pobb.in/id#build note",
+        "pobb.in/id#build\u{2003}note",
         "https://pobb.in/id/raw",
+        "pobb.in/bad.id#build",
+        "PoBB.In/한글#build",
         "https://pobb.in/",
+        "pobb.in:8443/id",
     ] {
         let task = clock.import(input, pack.clone(), fake.clone());
         clock.drain();
         assert!(
             matches!(completed(task), Err(PobError::InvalidLink)),
-            "invalid synthetic URL accepted"
+            "expected an invalid-link error for {input:?}"
         );
+    }
+    for input in ["evilpobb.in/id", "pobb.in.evil.com/id", "user@pobb.in/id"] {
+        let task = clock.import(input, pack.clone(), fake.clone());
+        clock.drain();
+        assert!(completed(task).is_err(), "invalid URL accepted: {input:?}");
     }
     assert_eq!(fake.count(), 0);
 }

@@ -10,12 +10,12 @@ use exile_core::{
     datapack::DataPack,
     game::Game,
     guide::{guide_files_in, read_guide_files},
-    search_strings::{DEFAULT_SEARCH_STRINGS_TOML, EntryBody, SearchStrings},
+    search_strings::{DEFAULT_SEARCH_STRINGS_TOML, EntryBody, MAX_STRING_CHARS, SearchStrings},
     settings::{DEFAULT_SETTINGS_TOML, Settings},
 };
 use gpui::{
-    AppContext as _, Entity, EntityInputHandler as _, FocusHandle, Focusable as _, Modifiers,
-    MouseButton, MouseDownEvent, PlatformInput, TestAppContext, VisualTestContext,
+    AppContext as _, ClipboardItem, Entity, EntityInputHandler as _, FocusHandle, Focusable as _,
+    Modifiers, MouseButton, MouseDownEvent, PlatformInput, TestAppContext, VisualTestContext,
 };
 use tempfile::TempDir;
 
@@ -133,6 +133,10 @@ impl Editor {
         SearchStrings::parse(&self.path, &fs::read_to_string(&self.path).unwrap()).unwrap()
     }
 
+    fn clipboard_text(&self) -> Option<String> {
+        self.cx.read_from_clipboard().and_then(|item| item.text())
+    }
+
     fn root_is_focused(&mut self) -> bool {
         self.cx
             .update(|window, _| self.root_focus.is_focused(window))
@@ -193,6 +197,12 @@ fn external_change_is_preserved_on_save_and_reloaded_on_request() {
     let external = SOURCE.replace("quality", "external");
     fs::write(&editor.path, &external).unwrap();
     editor.click("search-save");
+    assert!(editor.shows("search-stale"));
+    assert!(editor.shows("search-dirty"));
+    assert_eq!(fs::read_to_string(&editor.path).unwrap(), external);
+
+    editor.click("search-copy-expression");
+    assert_eq!(editor.clipboard_text().as_deref(), Some("edited"));
     assert!(editor.shows("search-stale"));
     assert!(editor.shows("search-dirty"));
     assert_eq!(fs::read_to_string(&editor.path).unwrap(), external);
@@ -516,6 +526,119 @@ fn raw_number_error_blocks_save_and_revert_restores_numbers() {
     };
     assert_eq!(template, "min:{n}");
     assert_eq!(n.start, 3);
+}
+
+#[test]
+fn copy_expression_uses_the_selected_string_without_saving() {
+    let mut editor = Editor::open(Some(SOURCE));
+    editor.click("search-string-1");
+    assert!(!editor.shows("search-dirty"));
+    editor.click("search-copy-expression");
+
+    assert_eq!(editor.clipboard_text().as_deref(), Some("level"));
+    assert!(!editor.shows("search-dirty"));
+    assert_eq!(fs::read_to_string(&editor.path).unwrap(), SOURCE);
+}
+
+#[test]
+fn copy_expression_expands_the_draft_template_and_keeps_focus() {
+    let mut editor = Editor::open(Some(SOURCE));
+    editor.click("search-entry-1");
+    editor.replace("search-value", "등급:{n} 이상");
+    editor.replace("search-n-start", "7");
+    assert!(editor.shows("search-dirty"));
+    let start = editor.input("search-n-start");
+    editor.click("search-copy-expression");
+
+    assert_eq!(editor.clipboard_text().as_deref(), Some("등급:7 이상"));
+    editor
+        .cx
+        .update(|window, cx| assert!(start.read(cx).focus_handle(cx).is_focused(window)));
+    assert!(editor.shows("search-dirty"));
+    assert_eq!(fs::read_to_string(&editor.path).unwrap(), SOURCE);
+}
+
+#[test]
+fn copy_expression_is_disabled_without_a_renderable_value() {
+    let mut editor = Editor::open(Some(SOURCE));
+    editor
+        .cx
+        .write_to_clipboard(ClipboardItem::new_string("기존".into()));
+    let disabled = "search-copy-expression-disabled";
+
+    editor.click("search-entry-1");
+    for start in ["0", "9999999999999"] {
+        editor.replace("search-n-start", start);
+        editor.click(disabled);
+        assert_eq!(editor.clipboard_text().as_deref(), Some("기존"));
+    }
+    editor.replace("search-n-start", "2");
+    for template in ["tier", "{n}:{n}"] {
+        editor.replace("search-value", template);
+        editor.click(disabled);
+        assert_eq!(editor.clipboard_text().as_deref(), Some("기존"));
+    }
+
+    editor.click("search-entry-0");
+    editor.click("search-add-string");
+    editor.click(disabled);
+    assert_eq!(editor.clipboard_text().as_deref(), Some("기존"));
+    editor.replace("search-value", &"가".repeat(MAX_STRING_CHARS + 1));
+    editor.click(disabled);
+    assert_eq!(editor.clipboard_text().as_deref(), Some("기존"));
+
+    editor.click("search-list-1");
+    editor.click(disabled);
+    assert_eq!(editor.clipboard_text().as_deref(), Some("기존"));
+}
+
+#[test]
+fn copy_expression_ignores_non_left_clicks_and_ime_composition() {
+    let mut editor = Editor::open(Some(SOURCE));
+    editor
+        .cx
+        .write_to_clipboard(ClipboardItem::new_string("기존".into()));
+    editor.click("search-value");
+    let input = editor.input("search-value");
+    let position = editor
+        .cx
+        .debug_bounds("search-copy-expression")
+        .unwrap()
+        .center();
+    let modifiers = Modifiers::default();
+    for button in [MouseButton::Right, MouseButton::Left] {
+        editor.cx.simulate_mouse_down(position, button, modifiers);
+        editor
+            .cx
+            .simulate_mouse_up(position, MouseButton::Right, modifiers);
+        assert_eq!(editor.clipboard_text().as_deref(), Some("기존"));
+    }
+
+    editor.cx.update(|window, cx| {
+        input.update(cx, |input, cx| {
+            assert!(input.focus_handle(cx).is_focused(window));
+            input.replace_and_mark_text_in_range(Some(0..7), "검", None, window, cx);
+        });
+        // The enabled copy button is still on screen when composition starts.
+        let result = window.dispatch_event(
+            PlatformInput::MouseDown(MouseDownEvent {
+                position,
+                button: MouseButton::Left,
+                modifiers,
+                click_count: 1,
+                first_mouse: false,
+            }),
+            cx,
+        );
+        assert!(!result.propagate);
+    });
+    editor
+        .cx
+        .simulate_mouse_up(position, MouseButton::Left, modifiers);
+    editor.cx.run_until_parked();
+    editor.click("search-copy-expression-disabled");
+    assert!(input.read_with(editor.cx, |input, _| input.is_composing()));
+    assert_eq!(editor.clipboard_text().as_deref(), Some("기존"));
 }
 
 #[test]

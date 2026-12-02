@@ -73,8 +73,8 @@ pub async fn import_text(
     client: Arc<dyn HttpClient>,
     executor: BackgroundExecutor,
 ) -> Result<ImportedPob, PobError> {
-    let input = text.trim_ascii();
-    let raw = if let Some(reference) = link::parse_pobbin(input) {
+    let input = text.trim();
+    let raw = if let Some(reference) = parse_pasted_link(input) {
         fetch_raw(client, &reference, &executor).await?
     } else if looks_like_url(input) {
         return Err(PobError::InvalidLink);
@@ -89,10 +89,35 @@ pub async fn import_text(
         .await
 }
 
+fn parse_pasted_link(input: &str) -> Option<PobbinRef> {
+    let without_fragment = input.split_once('#').map_or(input, |(path, _)| path);
+    link::parse_pobbin(input)
+        .or_else(|| {
+            if input.contains(char::is_whitespace) {
+                return None;
+            }
+            if let Some(path) = bare_pobbin_path(without_fragment) {
+                return link::parse_pobbin(&format!("https://pobb.in/{path}"));
+            }
+            if without_fragment != input {
+                return link::parse_pobbin(without_fragment);
+            }
+            None
+        })
+        // The core parser also accepts usernames containing URL delimiters.
+        .filter(|_| !without_fragment.contains('?'))
+}
+
+fn bare_pobbin_path(input: &str) -> Option<&str> {
+    const PREFIX: &str = "pobb.in/";
+    let (prefix, path) = input.split_at_checked(PREFIX.len())?;
+    prefix.eq_ignore_ascii_case(PREFIX).then_some(path)
+}
+
 fn looks_like_url(input: &str) -> bool {
     input.starts_with("//")
         || input.starts_with("www.")
-        || input.starts_with("pobb.in/")
+        || bare_pobbin_path(input).is_some()
         || input.split_once(':').is_some_and(|(scheme, _)| {
             scheme
                 .as_bytes()

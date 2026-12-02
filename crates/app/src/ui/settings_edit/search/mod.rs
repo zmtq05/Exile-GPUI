@@ -9,7 +9,9 @@ use exile_core::search_strings::{
     DEFAULT_SEARCH_STRINGS_TOML, Entry, EntryBody, List, NumberRange, SearchStrings,
     new_list_id_error,
 };
-use gpui::{App, Context, Entity, Focusable as _, Subscription, Task, Window, prelude::*};
+use gpui::{
+    App, ClipboardItem, Context, Entity, Focusable as _, Subscription, Task, Window, prelude::*,
+};
 
 use super::super::{SearchSaveResult, SettingsWindow, TextInput};
 
@@ -200,6 +202,26 @@ impl ReadyState {
         self.list()?.entries.get(self.selected_entry?)
     }
 
+    fn copy_expression(&self) -> Option<String> {
+        let entry = self.entry()?;
+        let mut cursor = entry.first();
+        match &entry.body {
+            EntryBody::Strings(strings) => {
+                cursor.index = self.selected_string?;
+                strings.get(cursor.index)?;
+            }
+            EntryBody::Template { template, n } => {
+                if template.matches("{n}").count() != 1 || !(n.min..=n.max).contains(&n.start) {
+                    return None;
+                }
+            }
+        }
+        entry
+            .render(cursor)
+            .ok()
+            .filter(|text| !text.is_empty() && !text.contains('\0'))
+    }
+
     fn list_mut(&mut self) -> Option<&mut List> {
         self.draft.lists.get_mut(self.selected_list?)
     }
@@ -308,6 +330,7 @@ enum Action {
     AddEntry(bool),
     DuplicateEntry,
     AddString,
+    CopyExpression,
     Revert,
     Reload,
     Save,
@@ -596,6 +619,14 @@ impl SettingsWindow {
             return;
         }
         match action {
+            Action::CopyExpression => {
+                if let LoadState::Ready(ready) = &self.search.state
+                    && let Some(text) = ready.copy_expression()
+                {
+                    cx.write_to_clipboard(ClipboardItem::new_string(text));
+                }
+                return;
+            }
             Action::Reload => {
                 if let LoadState::Ready(ready) = &mut self.search.state
                     && !std::mem::take(&mut ready.confirm_reload)
@@ -756,7 +787,9 @@ impl SettingsWindow {
                 rebind_add(inputs, ready, false, cx);
                 Some(Field::ListName)
             }
-            Action::Save | Action::Reload | Action::Overwrite => unreachable!(),
+            Action::CopyExpression | Action::Save | Action::Reload | Action::Overwrite => {
+                unreachable!()
+            }
         };
         ready.clear_status();
         if matches!(action, Action::AddForm(_)) || rebind.is_some() {

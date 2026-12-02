@@ -3,6 +3,7 @@ use gpui::{Context, Div, Focusable as _, SharedString, Stateful, div, prelude::*
 
 use super::{Action, Field, LoadState, ReadyState, RowAction, SearchStatus, SettingsWindow};
 use crate::ui::{
+    map_info::is_left_click,
     settings_window::ERROR_TEXT,
     theme::{self, ButtonKind, Theme},
 };
@@ -53,17 +54,26 @@ impl SettingsWindow {
                 .when(ready.list().is_some(), |content| {
                     content.child(ui.entries(ready))
                 })
+                .child(
+                    ui.row()
+                        .when(ready.entry().is_some(), |row| {
+                            row.child(ui.field(self, Field::EntryName, Some("이름")))
+                        })
+                        .child(ui.button(
+                            "search-copy-expression",
+                            "검색 문자열 복사",
+                            ButtonKind::Normal,
+                            ready.copy_expression().is_some(),
+                            Action::CopyExpression,
+                        )),
+                )
                 .when_some(ready.entry(), |content, entry| {
-                    content.child(
-                        ui.column()
-                            .child(ui.field(self, Field::EntryName, Some("이름")))
-                            .child(match &entry.body {
-                                EntryBody::Strings(strings) => ui.strings(self, ready, strings),
-                                EntryBody::Template { template, n } => {
-                                    ui.template(self, ready, template, n)
-                                }
-                            }),
-                    )
+                    content.child(match &entry.body {
+                        EntryBody::Strings(strings) => ui.strings(self, ready, strings),
+                        EntryBody::Template { template, n } => {
+                            ui.template(self, ready, template, n)
+                        }
+                    })
                 })
                 .child(ui.footer(ready, self.edits.is_saving())),
         }
@@ -118,6 +128,7 @@ impl SearchSection<'_, '_> {
         action: Action,
     ) -> Stateful<Div> {
         let id = id.into();
+        let copy_expression = matches!(action, Action::CopyExpression);
         let enabled =
             valid && !self.blocked && !(self.invalid_number && action.needs_valid_number());
         theme::settings_button(
@@ -127,19 +138,30 @@ impl SearchSection<'_, '_> {
             self.scale,
         )
         .id(id.clone())
-        .debug_selector(move || id.to_string())
+        .debug_selector(move || {
+            if copy_expression && !enabled {
+                "search-copy-expression-disabled".into()
+            } else {
+                id.to_string()
+            }
+        })
         .capture_any_mouse_down(self.cx.listener(move |this, _, window, cx| {
             // The native composition can start before GPUI redraws this button.
-            if this.search_blocked(cx)
-                || (action.needs_valid_number() && this.search.has_number_parse_error())
-            {
+            let blocked = this.search_blocked(cx)
+                || (action.needs_valid_number() && this.search.has_number_parse_error());
+            // The settings root would otherwise take focus on mouse down.
+            if blocked || copy_expression {
                 window.prevent_default();
+            }
+            if blocked {
                 cx.stop_propagation();
             }
         }))
         .when(enabled, |button| {
-            button.on_click(self.cx.listener(move |this, _, window, cx| {
-                this.search_action(action, window, cx);
+            button.on_click(self.cx.listener(move |this, event, window, cx| {
+                if !copy_expression || is_left_click(event) {
+                    this.search_action(action, window, cx);
+                }
             }))
         })
     }
