@@ -139,9 +139,13 @@ pub fn spawn(
     if !dirs.contains(&cfg.home) {
         dirs.push(cfg.home.clone());
     }
+    let mut missing_guide_dirs = Vec::new();
     for dir in dirs {
         if !dir.is_dir() {
-            log::warn!("감시 폴더가 없어 건너뜁니다: {}", dir.display());
+            log::warn!("감시 폴더가 아직 없습니다: {}", dir.display());
+            if guide_dirs.contains(&dir) {
+                missing_guide_dirs.push(dir);
+            }
             continue;
         }
         watcher
@@ -152,9 +156,10 @@ pub fn spawn(
     let worker = thread::Builder::new()
         .name("guide-watch".into())
         .spawn(move || {
-            let _watcher = watcher;
             let mut debounce = Debounce::default();
             let check_closed = Duration::from_millis(100);
+            let retry_interval = Duration::from_millis(300);
+            let mut retry_at = Instant::now() + retry_interval;
             while !done.is_closed() {
                 let wait = debounce.next_deadline().map_or(check_closed, |deadline| {
                     deadline
@@ -173,6 +178,21 @@ pub fn spawn(
                     }
                     Ok(Input::Event(Err(error))) => log::warn!("파일 변경 감시 오류: {error}"),
                     Err(mpsc::RecvTimeoutError::Timeout) => {}
+                }
+                if !missing_guide_dirs.is_empty() && Instant::now() >= retry_at {
+                    missing_guide_dirs.retain(|dir| {
+                        if !dir.is_dir() {
+                            return true;
+                        }
+                        if let Err(error) = watcher.watch(dir, RecursiveMode::NonRecursive) {
+                            log::debug!("감시 폴더 등록 재시도 실패: {}: {error}", dir.display());
+                            return true;
+                        }
+                        // Pick up files created before the directory could be watched.
+                        debounce.touch(Target::Guide, Instant::now());
+                        false
+                    });
+                    retry_at = Instant::now() + retry_interval;
                 }
                 for target in debounce.due(Instant::now()) {
                     let result = match target {

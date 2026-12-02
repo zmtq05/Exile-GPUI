@@ -32,13 +32,14 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GWL_EXSTYLE, GWL_STYLE, GetClientRect, GetWindowLongPtrW, GetWindowRect, HWND_TOPMOST,
-    IsIconic, MA_NOACTIVATE, SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWNOACTIVATE, SWP_FRAMECHANGED,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow,
-    SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowPos, ShowWindow, WDA_EXCLUDEFROMCAPTURE,
-    WDA_NONE, WM_MOUSEACTIVATE, WM_NCDESTROY, WS_CAPTION, WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME,
-    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_STATICEDGE, WS_EX_TRANSPARENT, WS_EX_WINDOWEDGE,
-    WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
+    GWL_EXSTYLE, GWL_STYLE, GetClientRect, GetWindowLongPtrW, GetWindowRect,
+    GetWindowThreadProcessId, HWND_TOPMOST, IsIconic, IsWindow, MA_NOACTIVATE, SW_HIDE, SW_RESTORE,
+    SW_SHOW, SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SWP_NOZORDER, SetForegroundWindow, SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowPos,
+    ShowWindow, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WM_MOUSEACTIVATE, WM_NCDESTROY, WS_CAPTION,
+    WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_STATICEDGE,
+    WS_EX_TRANSPARENT, WS_EX_WINDOWEDGE, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU,
+    WS_THICKFRAME,
 };
 
 use crate::{Hwnd, PhysicalRect};
@@ -388,15 +389,24 @@ pub fn show_settings_window(hwnd: Hwnd) -> windows::core::Result<()> {
     clippy::disallowed_methods,
     reason = "유일한 설정 창 닫힘 후 게임 복귀 예외(docs/gpui-guide.md §4.2)"
 )]
-pub fn activate_game_after_settings(hwnd: Hwnd) -> windows::core::Result<()> {
-    if unsafe { SetForegroundWindow(to_hwnd(hwnd)) }.as_bool() {
-        Ok(())
-    } else {
-        Err(windows::core::Error::new(
-            E_ACCESSDENIED,
-            "Windows가 게임 창의 전경 전환을 거부했습니다",
-        ))
+pub fn activate_game_after_settings(hwnd: Hwnd, expected_pid: u32) -> bool {
+    let h = to_hwnd(hwnd);
+    let mut owner_pid = 0;
+    if !unsafe { IsWindow(Some(h)) }.as_bool()
+        || unsafe { GetWindowThreadProcessId(h, Some(&mut owner_pid)) } == 0
+        || owner_pid == 0
+        || owner_pid != expected_pid
+    {
+        log::warn!(
+            "게임 창의 소유 PID를 확인하지 못해 전경 전환을 건너뜁니다 (기대 PID {expected_pid}, 확인 PID {owner_pid})"
+        );
+        return false;
     }
+    let activated = unsafe { SetForegroundWindow(h) }.as_bool();
+    if !activated {
+        log::warn!("Windows가 게임 창의 전경 전환을 거부했습니다");
+    }
+    activated
 }
 
 #[cfg(test)]
@@ -407,6 +417,35 @@ mod tests {
     use windows::core::w;
 
     use super::*;
+
+    fn hidden_test_window() -> HWND {
+        unsafe {
+            CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                w!("STATIC"),
+                w!(""),
+                WS_POPUP,
+                0,
+                0,
+                10,
+                10,
+                None,
+                None,
+                None,
+                None,
+            )
+        }
+        .expect("숨은 테스트 창을 만들 수 있어야 한다")
+    }
+
+    #[test]
+    fn settings_close_refuses_to_activate_window_owned_by_another_pid() {
+        let h = hidden_test_window();
+        let activated =
+            activate_game_after_settings(Hwnd(h.0 as isize), std::process::id().wrapping_add(1));
+        unsafe { DestroyWindow(h) }.unwrap();
+        assert!(!activated);
+    }
 
     #[test]
     fn hide_discards_deferred_placement() {
@@ -433,23 +472,7 @@ mod tests {
     fn subclass_blocks_activation_and_reinstalls_cleanly() {
         std::thread::spawn(|| {
             for _ in 0..2 {
-                let h = unsafe {
-                    CreateWindowExW(
-                        WINDOW_EX_STYLE(0),
-                        w!("STATIC"),
-                        w!(""),
-                        WS_POPUP,
-                        0,
-                        0,
-                        10,
-                        10,
-                        None,
-                        None,
-                        None,
-                        None,
-                    )
-                }
-                .expect("숨은 테스트 창을 만들 수 있어야 한다");
+                let h = hidden_test_window();
                 let hwnd = Hwnd(h.0 as isize);
                 adopt(hwnd, WindowMode::Interactive).unwrap();
                 adopt(hwnd, WindowMode::Interactive).unwrap();

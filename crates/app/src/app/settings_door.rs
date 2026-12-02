@@ -189,17 +189,33 @@ pub(super) struct SettingsWiring {
     pub(super) tx: async_channel::Sender<MenuInput>,
 }
 
-pub(super) struct NativeSettings<'a> {
-    pub(super) cx: &'a mut AsyncApp,
-    pub(super) wiring: &'a SettingsWiring,
-    pub(super) game: Option<Hwnd>,
+#[derive(Clone, Copy)]
+pub(super) enum SettingsGame {
+    Placement(Option<Hwnd>),
+    Attached(Option<(Hwnd, u32)>),
 }
 
-impl SettingsHost for NativeSettings<'_> {
+impl From<Option<Hwnd>> for SettingsGame {
+    fn from(hwnd: Option<Hwnd>) -> Self {
+        Self::Placement(hwnd)
+    }
+}
+
+pub(super) struct NativeSettings<'a, G = Option<Hwnd>> {
+    pub(super) cx: &'a mut AsyncApp,
+    pub(super) wiring: &'a SettingsWiring,
+    pub(super) game: G,
+}
+
+impl<G: Copy + Into<SettingsGame>> SettingsHost for NativeSettings<'_, G> {
     type Window = OpenSettings;
 
     fn open(&mut self, id: u64, section: SettingsSection) -> Result<OpenSettings> {
-        let (work, scale) = window::settings_work_area(self.game)?;
+        let hwnd = match self.game.into() {
+            SettingsGame::Placement(hwnd) => hwnd,
+            SettingsGame::Attached(game) => game.map(|(hwnd, _)| hwnd),
+        };
+        let (work, scale) = window::settings_work_area(hwnd)?;
         let rect = settings_rect(work, (420, 320), None);
         let (updates, changed) = async_channel::bounded(1);
         let fit = Rc::new(SettingsFit {
@@ -306,8 +322,8 @@ impl SettingsHost for NativeSettings<'_> {
     }
 
     fn activate_game(&mut self) -> Result<()> {
-        if let Some(game) = self.game {
-            window::activate_game_after_settings(game)?;
+        if let SettingsGame::Attached(Some((hwnd, pid))) = self.game.into() {
+            window::activate_game_after_settings(hwnd, pid);
         } else {
             log::debug!("설정을 닫았지만 연결된 게임이 없어 전경을 전환하지 않습니다");
         }

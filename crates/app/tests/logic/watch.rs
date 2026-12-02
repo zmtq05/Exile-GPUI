@@ -170,6 +170,37 @@ fn rename_into_place_triggers_reload() {
 }
 
 #[test]
+fn guide_directory_created_after_spawn_reloads_and_stays_watched() {
+    let f = Fixture::new();
+    let guide_dir = f.home.path().join("guide");
+    let staging = f.home.path().join("staging");
+    let original = include_str!("../../../core/tests/fixtures/guide/valid/act-1.toml");
+    fs::rename(&guide_dir, &staging).unwrap();
+    fs::write(staging.join("act-1.toml"), original).unwrap();
+
+    let (_watcher, rx) = f.spawn();
+    fs::rename(&staging, &guide_dir).unwrap();
+    let WatchResult::Guide(Ok((guide, _))) = receive(&rx) else {
+        panic!("가이드 폴더 등록 뒤 첫 갱신이 필요합니다");
+    };
+    assert_eq!(guide.files[0].meta.act, 1);
+
+    fs::write(
+        guide_dir.join("act-1.toml"),
+        original.replace("head for the exit", "find the exit"),
+    )
+    .unwrap();
+    let WatchResult::Guide(Ok((guide, _))) = receive(&rx) else {
+        panic!("막 파일 수정 뒤 두 번째 갱신이 필요합니다");
+    };
+    assert!(
+        guide.files[0].sections[0].pages[0].steps[0]
+            .text
+            .contains("find the exit")
+    );
+}
+
+#[test]
 fn burst_of_writes_coalesces() {
     let f = Fixture::new();
     let (watcher, rx) = f.spawn();

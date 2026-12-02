@@ -408,6 +408,7 @@ impl Session {
 
     pub(crate) fn reset_log_status(&mut self) {
         self.log_status = LogStatus::Healthy;
+        self.last_observed_area = None;
     }
 
     pub fn log_status_label(&self) -> &'static str {

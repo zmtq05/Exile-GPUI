@@ -22,7 +22,7 @@ use crate::{
         MenuInput,
         item_menu::{OpenItemMenu, take_dismissed_item_menu},
         pumps::{CopyNoticeInput, DebugRecording},
-        settings_door::{NativeSettings, settings_input, settings_open_failed},
+        settings_door::{NativeSettings, SettingsGame, settings_input, settings_open_failed},
         slots::{guide_select_allowed, guide_select_input},
         take_menu_input,
         windows::reset_wheel,
@@ -141,7 +141,11 @@ impl Coordinator {
             let mut host = NativeSettings {
                 cx,
                 wiring: &self.settings_wiring,
-                game: self.attached.as_ref().map(|current| current.game.hwnd),
+                game: SettingsGame::Attached(
+                    self.attached
+                        .as_ref()
+                        .map(|current| (current.game.hwnd, current.game.pid)),
+                ),
             };
             if let Some(result) = settings_input(&mut self.settings_door, &mut host, &event) {
                 if let Err(error) = result {

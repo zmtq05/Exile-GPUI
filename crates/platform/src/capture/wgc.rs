@@ -48,6 +48,27 @@ fn select_capture_frame<T>(
     Ok(after_drain()?.or(fallback))
 }
 
+fn discard_resized_frame<F, C>(
+    frame: &mut Option<F>,
+    cached: &mut Option<C>,
+    pool_size: SizeInt32,
+    live_size: SizeInt32,
+    content_size: impl FnOnce(&F) -> Result<SizeInt32, CaptureError>,
+) -> Result<bool, CaptureError> {
+    if pool_size == live_size
+        && frame
+            .as_ref()
+            .map(content_size)
+            .transpose()?
+            .is_none_or(|size| size == live_size)
+    {
+        return Ok(false);
+    }
+    *frame = None;
+    *cached = None;
+    Ok(true)
+}
+
 struct Apartment(bool);
 impl Drop for Apartment {
     fn drop(&mut self) {
@@ -182,6 +203,7 @@ impl Drop for Session {
 /// BGRA8을 요청하며 변환되지 않은 HDR 텍스처는 거부한다.
 /// 풀을 비워 버퍼를 돌려준 뒤 도착하는 새 프레임을 최대 100ms 동안 1ms 간격으로 기다린다.
 /// 새 프레임이 없으면 비울 때 보관한 마지막 프레임을 쓰고, 그것도 없으면 직전 캐시를 쓴다.
+/// 캡처 항목의 현재 크기와 풀 또는 프레임의 크기가 다르면 캐시를 비우고 풀을 다시 만든다.
 /// 첫 대기 만료는 `CaptureError::Timeout`이며 클라이언트 크기가 다르면 캐시를 재사용하지 않는다.
 pub struct WgcCapturer {
     device: ID3D11Device,
@@ -305,74 +327,79 @@ impl WgcCapturer {
         let deadline = Instant::now() + Duration::from_millis(100);
         loop {
             let frames = std::iter::from_fn(|| session.try_next_frame().transpose());
-            let frame = select_capture_frame(frames, || {
-                loop {
+            let mut frame = select_capture_frame(frames, || {
+                // 풀이 이미 예전 크기라면 대기 시간을 풀 재생성 뒤의 프레임에 쓴다.
+                if session.item.Size().map_err(api_error)? != session.size {
+                    return Ok(None);
+                }
+                while Instant::now() < deadline {
                     if let Some(frame) = session.try_next_frame()? {
                         return Ok(Some(frame));
                     }
-                    if Instant::now() >= deadline {
-                        return Ok(None);
-                    }
                     std::thread::sleep(Duration::from_millis(1));
                 }
+                Ok(None)
             })?;
             session.check_open()?;
+            let live_size = session.item.Size().map_err(api_error)?;
+            if discard_resized_frame(
+                &mut frame,
+                &mut session.previous,
+                session.size,
+                live_size,
+                |frame| frame.0.ContentSize().map_err(api_error),
+            )? {
+                session
+                    .pool
+                    .Recreate(&self.winrt_device, FORMAT, 2, live_size)
+                    .map_err(api_error)?;
+                session.size = live_size;
+            }
             if let Some(frame) = frame {
-                let size = frame.0.ContentSize().map_err(api_error)?;
-                if size != session.size {
-                    drop(frame);
-                    session.previous = None;
-                    session
-                        .pool
-                        .Recreate(&self.winrt_device, FORMAT, 2, size)
-                        .map_err(api_error)?;
-                    session.size = size;
-                } else {
-                    let captured_client_size = client_size(hwnd, region)?;
-                    if captured_client_size != initial_client_size {
-                        return Err(CaptureError::OutOfClient);
-                    }
-                    let surface = frame.0.Surface().map_err(api_error)?;
-                    let access: IDirect3DDxgiInterfaceAccess = surface.cast().map_err(api_error)?;
-                    let texture: ID3D11Texture2D =
-                        unsafe { access.GetInterface() }.map_err(api_error)?;
-                    let mut desc = D3D11_TEXTURE2D_DESC::default();
-                    unsafe {
-                        texture.GetDesc(&mut desc);
-                    }
-                    if desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM {
-                        // BGRA8을 요청해도 HDR 출력에서는 다른 형식이 올 수 있다(Microsoft Screen capture 문서).
-                        log::warn!(
-                            "WGC 프레임 형식이 BGRA8이 아닙니다: DXGI_FORMAT {}",
-                            desc.Format.0
-                        );
-                        return Err(CaptureError::Unsupported(
-                            "HDR 출력 형식이라 화면을 읽을 수 없습니다. Windows HDR을 끄고 다시 보정하세요",
-                        ));
-                    }
-                    if session.previous.is_none() {
-                        desc.Usage = D3D11_USAGE_DEFAULT;
-                        desc.BindFlags = 0;
-                        desc.CPUAccessFlags = 0;
-                        desc.MiscFlags = 0;
-                        let mut previous = None;
-                        unsafe {
-                            self.device
-                                .CreateTexture2D(&desc, None, Some(&mut previous))
-                        }
-                        .map_err(api_error)?;
-                        session.previous = Some(CachedFrame {
-                            texture: previous.unwrap(),
-                            client_size: captured_client_size,
-                        });
-                    }
-                    let previous = session.previous.as_mut().unwrap();
-                    unsafe {
-                        self.context.CopyResource(&previous.texture, &texture);
-                    }
-                    previous.client_size = captured_client_size;
-                    break;
+                let captured_client_size = client_size(hwnd, region)?;
+                if captured_client_size != initial_client_size {
+                    return Err(CaptureError::OutOfClient);
                 }
+                let surface = frame.0.Surface().map_err(api_error)?;
+                let access: IDirect3DDxgiInterfaceAccess = surface.cast().map_err(api_error)?;
+                let texture: ID3D11Texture2D =
+                    unsafe { access.GetInterface() }.map_err(api_error)?;
+                let mut desc = D3D11_TEXTURE2D_DESC::default();
+                unsafe {
+                    texture.GetDesc(&mut desc);
+                }
+                if desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM {
+                    // BGRA8을 요청해도 HDR 출력에서는 다른 형식이 올 수 있다(Microsoft Screen capture 문서).
+                    log::warn!(
+                        "WGC 프레임 형식이 BGRA8이 아닙니다: DXGI_FORMAT {}",
+                        desc.Format.0
+                    );
+                    return Err(CaptureError::Unsupported(
+                        "HDR 출력 형식이라 화면을 읽을 수 없습니다. Windows HDR을 끄고 다시 보정하세요",
+                    ));
+                }
+                if session.previous.is_none() {
+                    desc.Usage = D3D11_USAGE_DEFAULT;
+                    desc.BindFlags = 0;
+                    desc.CPUAccessFlags = 0;
+                    desc.MiscFlags = 0;
+                    let mut previous = None;
+                    unsafe {
+                        self.device
+                            .CreateTexture2D(&desc, None, Some(&mut previous))
+                    }
+                    .map_err(api_error)?;
+                    session.previous = Some(CachedFrame {
+                        texture: previous.unwrap(),
+                        client_size: captured_client_size,
+                    });
+                }
+                let previous = session.previous.as_mut().unwrap();
+                unsafe {
+                    self.context.CopyResource(&previous.texture, &texture);
+                }
+                previous.client_size = captured_client_size;
+                break;
             }
             if Instant::now() >= deadline {
                 validate_cached_client_size(
@@ -381,7 +408,6 @@ impl WgcCapturer {
                 )?;
                 break;
             }
-            std::thread::sleep(Duration::from_millis(1));
         }
         self.read_region(hwnd, region)
     }
@@ -487,8 +513,8 @@ impl WgcCapturer {
 #[cfg(test)]
 mod tests {
     use super::{
-        CaptureError, D3D11_MAPPED_SUBRESOURCE, mapped_row_bytes, select_capture_frame,
-        validate_cached_client_size,
+        CaptureError, D3D11_MAPPED_SUBRESOURCE, SizeInt32, discard_resized_frame, mapped_row_bytes,
+        select_capture_frame, validate_cached_client_size,
     };
     use std::cell::RefCell;
 
@@ -570,6 +596,48 @@ mod tests {
             select_capture_frame([Ok(1), Ok(2)], || Ok(None)).unwrap(),
             Some(2)
         );
+    }
+
+    #[test]
+    fn resize_with_only_a_buffered_old_frame_times_out_without_caching_it() {
+        let old = SizeInt32 {
+            Width: 1920,
+            Height: 1080,
+        };
+        let live = SizeInt32 {
+            Width: 1280,
+            Height: 720,
+        };
+        for pool_size in [old, live] {
+            let mut frame =
+                select_capture_frame([Ok((old, [1_u8, 2, 3, 255]))], || Ok(None)).unwrap();
+            let mut cached = Some(((1920, 1080), [4_u8, 5, 6, 255]));
+
+            assert!(
+                discard_resized_frame(&mut frame, &mut cached, pool_size, live, |frame| {
+                    Ok(frame.0)
+                })
+                .unwrap()
+            );
+            assert!(frame.is_none());
+            assert!(cached.is_none());
+
+            // 풀을 1280×720으로 재생성한 뒤에도 새 프레임이 오지 않는다.
+            let mut fresh =
+                select_capture_frame::<(SizeInt32, [u8; 4])>(std::iter::empty(), || Ok(None))
+                    .unwrap();
+            assert!(
+                !discard_resized_frame(&mut fresh, &mut cached, live, live, |frame: &(_, _)| {
+                    Ok(frame.0)
+                })
+                .unwrap()
+            );
+            assert!(fresh.is_none());
+            assert!(matches!(
+                validate_cached_client_size(cached.map(|(size, _)| size), || Ok((1280, 720))),
+                Err(CaptureError::Timeout)
+            ));
+        }
     }
 
     #[test]

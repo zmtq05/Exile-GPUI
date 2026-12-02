@@ -171,7 +171,7 @@ fn saved_coast_routes_omni_before_the_first_log() {
 }
 
 #[test]
-fn coast_log_opens_once_per_entry_and_departing_keeps_the_selector_open() {
+fn coast_log_opens_once_per_entry_across_attachments_and_stays_open_on_departure() {
     let mut app = gpui::TestAppContext::single();
     let model = app.new(|_| SessionModel {
         session: reconnect_session(slot_with_saved_area("1_1_1")),
@@ -181,17 +181,27 @@ fn coast_log_opens_once_per_entry_and_departing_keeps_the_selector_open() {
     let mut slots = SlotOverlay::default();
     let mut menu = MenuState::default();
     let mut paste = PasteState::default();
-    for (area, close_first, expected) in [
-        ("1_1_1", false, true),
-        ("1_1_1", true, false),
-        ("1_1_town", false, false),
-        ("1_1_1", false, true),
-        ("1_1_town", false, true),
+    for (area, close_first, reset_attachment, expected) in [
+        ("1_1_1", false, false, true),
+        ("1_1_1", true, false, false),
+        ("1_1_1", false, true, true),
+        ("1_1_1", true, false, false),
+        ("1_1_town", false, false, false),
+        ("1_1_1", false, false, true),
+        ("1_1_town", false, false, true),
     ] {
         if close_first {
             model.update(&mut app, |m, _| slots.close(&mut m.session));
         }
         let entered = model.update(&mut app, |m, _| {
+            if reset_attachment {
+                let progress = m.session.max_and_display();
+                let saved_area = m.session.last_area().cloned();
+                assert_eq!(saved_area.as_ref().map(AreaId::as_str), Some("1_1_1"));
+                m.session.reset_log_status();
+                assert_eq!(m.session.max_and_display(), progress);
+                assert_eq!(m.session.last_area(), saved_area.as_ref());
+            }
             apply_log_event(
                 &mut m.session,
                 &LogEvent::AreaGenerated {
@@ -216,6 +226,39 @@ fn coast_log_opens_once_per_entry_and_departing_keeps_the_selector_open() {
         }
         assert_eq!(slots.is_open(), expected);
     }
+}
+
+#[test]
+fn initial_search_file_creation_is_queued_for_reload() {
+    let (pack, _) = app_fixtures();
+    let home = tempfile::tempdir().unwrap();
+    let dirs = AppDirs::new(home.path().to_path_buf(), Game::Poe1);
+    dirs.ensure().unwrap();
+    std::fs::write(
+        dirs.user_guide.join("act-1.toml"),
+        include_str!("../../../core/tests/fixtures/guide/valid/act-1.toml"),
+    )
+    .unwrap();
+    assert!(!dirs.search_strings_file.exists());
+
+    let (startup, _) =
+        load_startup_files(&dirs, &pack, Some(&dirs.user_guide), Vec::new(), None).unwrap();
+    let (_watcher, results) = startup.watch.expect("시작 시 파일 감시가 필요합니다");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    // The only search file write happened inside the initial load.
+    let result = loop {
+        match results.try_recv() {
+            Ok(result) => break result,
+            Err(async_channel::TryRecvError::Empty) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(error) => panic!("초기 검색 목록 갱신 대기 실패: {error}"),
+        }
+    };
+    let WatchResult::SearchStrings(Ok(search)) = result else {
+        panic!("초기 검색 목록 쓰기를 감지해야 합니다");
+    };
+    assert_eq!(search, startup.search);
 }
 
 fn empty_session() -> Session {

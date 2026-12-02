@@ -25,6 +25,7 @@ use std::{
 use anyhow::{Context as _, Result};
 use exile_core::{
     Diagnostic,
+    datapack::DataPack,
     detect::CaptureContext,
     game::Game,
     geometry::{PhysicalPoint, PhysicalRect},
@@ -82,7 +83,7 @@ use startup::{enqueue_slots, load_launch_pack, old_pack_format_notice, restore_s
 use {
     crate::slots::SlotBank,
     exile_core::{
-        datapack::{DATAPACK_FORMAT, DataPack},
+        datapack::DATAPACK_FORMAT,
         paths,
         settings::Settings,
         state::{SlotState, load_or_default, slot_path},
@@ -570,8 +571,6 @@ pub fn run() -> Result<()> {
         .into_iter()
         .map(PublishedNotice::capture)
         .collect();
-    let (search, search_notice) = omni::load_search_strings(&dirs.search_strings_file);
-    startup_notices.extend(search_notice.map(PublishedNotice::capture));
     let override_dir =
         (!settings.paths.datapack_dir.is_empty()).then(|| Path::new(&settings.paths.datapack_dir));
     let pack = Arc::new(load_launch_pack(&dirs.home, game, override_dir)?);
@@ -590,21 +589,13 @@ pub fn run() -> Result<()> {
     let pack_dir = pack.dir.clone();
     let guide_dir =
         (!settings.paths.guide_dir.is_empty()).then(|| Path::new(&settings.paths.guide_dir));
-    let source_dirs = SourceDirs {
+    let (mut startup, guide) = load_startup_files(
+        &dirs,
+        &pack,
         guide_dir,
-        user_dir: &dirs.user_guide,
-        pack_dir: &pack_dir,
-    };
-    let (guide, warnings) = load_guide(&source_dirs, &pack)
-        .map_err(|diagnostics| anyhow::anyhow!(diagnostics_text(&diagnostics)))?;
-    for warning in warnings {
-        log::warn!("{}", diagnostics_text(&[warning]));
-    }
-    let copy_files = guide_dir.is_none().then(|| CopyNoticeFiles {
-        user_dir: dirs.user_guide.clone(),
-        pack_dir: pack_dir.clone(),
-        copies_file: dirs.guide_copies_file.clone(),
-    });
+        startup_notices,
+        restart_request.and_then(|request| request.section),
+    )?;
     let (app_state, mut session) = restore_startup_session(
         &dirs.game_home,
         &dirs.state.join("app.json"),
@@ -612,45 +603,19 @@ pub fn run() -> Result<()> {
         guide,
         &settings,
     )?;
-    startup_notices.extend(
+    startup.notices.extend(
         session
             .take_notices()
             .into_iter()
             .map(PublishedNotice::capture),
     );
     for notice in &app_state.saved.notices {
-        startup_notices.push(PublishedNotice::capture(UiNotice::new(
+        startup.notices.push(PublishedNotice::capture(UiNotice::new(
             notice.file.to_string_lossy(),
             notice.message.clone(),
             NoticeLevel::Error,
         )));
     }
-    let watch = match watch::spawn(WatchConfig {
-        guide_dir: guide_dir.map(Path::to_path_buf),
-        user_guide: dirs.user_guide.clone(),
-        pack_dir: pack_dir.clone(),
-        home: dirs.game_home.clone(),
-        search_strings_file: dirs.search_strings_file.clone(),
-        pack: Arc::clone(session.pack()),
-    }) {
-        Ok(watch) => Some(watch),
-        Err(error) => {
-            log::error!("파일 변경 감시 시작 실패: {error}");
-            startup_notices.push(PublishedNotice::capture(UiNotice::new(
-                "watch-start",
-                "파일 변경 감시를 시작하지 못했습니다. 고친 뒤에는 다시 켜야 합니다",
-                NoticeLevel::Error,
-            )));
-            None
-        }
-    };
-    let startup = Startup {
-        search,
-        watch,
-        copy_files,
-        notices: startup_notices,
-        restart_section: restart_request.and_then(|request| request.section),
-    };
     let user_agent = http_identity::user_agent(env!("CARGO_PKG_VERSION"))?;
     let http_client = Arc::new(
         reqwest_client::ReqwestClient::proxy_and_user_agent(None, &user_agent)
@@ -676,4 +641,60 @@ pub fn run() -> Result<()> {
         }
     });
     startup_error.take().map_or(Ok(()), Err)
+}
+
+fn load_startup_files(
+    dirs: &AppDirs,
+    pack: &Arc<DataPack>,
+    guide_dir: Option<&Path>,
+    mut notices: Vec<PublishedNotice>,
+    restart_section: Option<SettingsSection>,
+) -> Result<(Startup, Guide)> {
+    let source_dirs = SourceDirs {
+        guide_dir,
+        user_dir: &dirs.user_guide,
+        pack_dir: &pack.dir,
+    };
+    // Queue edits that land while startup reads its initial snapshots.
+    let watch = match watch::spawn(WatchConfig {
+        guide_dir: guide_dir.map(Path::to_path_buf),
+        user_guide: dirs.user_guide.clone(),
+        pack_dir: pack.dir.clone(),
+        home: dirs.game_home.clone(),
+        search_strings_file: dirs.search_strings_file.clone(),
+        pack: Arc::clone(pack),
+    }) {
+        Ok(watch) => Some(watch),
+        Err(error) => {
+            log::error!("파일 변경 감시 시작 실패: {error}");
+            notices.push(PublishedNotice::capture(UiNotice::new(
+                "watch-start",
+                "파일 변경 감시를 시작하지 못했습니다. 고친 뒤에는 다시 켜야 합니다",
+                NoticeLevel::Error,
+            )));
+            None
+        }
+    };
+    let (search, search_notice) = omni::load_search_strings(&dirs.search_strings_file);
+    notices.extend(search_notice.map(PublishedNotice::capture));
+    let (guide, warnings) = load_guide(&source_dirs, pack)
+        .map_err(|diagnostics| anyhow::anyhow!(diagnostics_text(&diagnostics)))?;
+    for warning in warnings {
+        log::warn!("{}", diagnostics_text(&[warning]));
+    }
+    let copy_files = guide_dir.is_none().then(|| CopyNoticeFiles {
+        user_dir: dirs.user_guide.clone(),
+        pack_dir: pack.dir.clone(),
+        copies_file: dirs.guide_copies_file.clone(),
+    });
+    Ok((
+        Startup {
+            search,
+            watch,
+            copy_files,
+            notices,
+            restart_section,
+        },
+        guide,
+    ))
 }
