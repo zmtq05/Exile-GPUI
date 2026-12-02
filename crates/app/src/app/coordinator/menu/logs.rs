@@ -1,3 +1,5 @@
+use std::time::{Duration, Instant};
+
 use exile_core::log::LogEvent;
 use exile_platform::hook::tick_ms;
 use gpui::AsyncApp;
@@ -5,11 +7,16 @@ use gpui::AsyncApp;
 use super::Coordinator;
 use crate::app::{
     MenuInput,
-    pumps::{OmniProfileSink, apply_log_event, sample_campaign_timer},
+    pumps::{OmniProfileSink, apply_sampled_log_event},
 };
 
 impl Coordinator {
-    pub(super) async fn handle_session_log(&mut self, cx: &mut AsyncApp, event: &LogEvent) {
+    pub(super) async fn handle_session_log(
+        &mut self,
+        cx: &mut AsyncApp,
+        event: &LogEvent,
+        sample: Option<(Instant, bool, Option<Duration>)>,
+    ) {
         self.lab.on_log(event);
         let hook = self
             .attached
@@ -17,10 +24,8 @@ impl Coordinator {
             .and_then(|a| a.hook.as_deref())
             .map(|hook| hook as &dyn OmniProfileSink);
         let entered_coast = self.model.update(cx, |model, cx| {
-            if matches!(event, LogEvent::AreaGenerated { .. }) {
-                sample_campaign_timer(model, model.debug.game_foreground);
-            }
-            let entered = apply_log_event(&mut model.session, event, tick_ms(), hook);
+            let entered =
+                apply_sampled_log_event(&mut model.session, event, tick_ms(), hook, sample);
             cx.notify();
             entered
         });

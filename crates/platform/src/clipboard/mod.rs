@@ -207,12 +207,16 @@ pub fn try_read_text() -> Result<(u32, Option<String>), ClipboardError> {
     Ok((sequence(), text))
 }
 
-/// 읽기와 같은 열기 구간에서 읽은 (또는 개인정보로 건너뛴) 내용의 번호를 기록한다.
+/// 열기 직후 관측한 번호를 확인하고, 읽은 (또는 개인정보로 건너뛴) 내용의 번호를 기록한다.
 /// 소유 창이 없고 내용이 비공개이거나 읽기에 실패하면 복원에 쓸 번호를 반환하지 않는다.
 pub fn read_text_with_sequence(
+    expected_sequence: u32,
     accept: impl FnOnce(Option<u32>) -> bool,
 ) -> Option<(u32, Option<String>)> {
     let _open = Clipboard::open().ok()?;
+    if !matches_write_sequence(sequence(), expected_sequence) {
+        return None;
+    }
     // SAFETY: 클립보드를 연 동안 소유 창을 조회한다. 창은 있지만 PID 조회 실패면
     // 0을 넘겨 소유 창 자체가 없는 경우와 구분한다.
     let owner = unsafe { GetClipboardOwner() }.ok().map(|hwnd| {

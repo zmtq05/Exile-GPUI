@@ -10,13 +10,13 @@ use exile_core::{
     tree::{data::TreeData, sets::TreeDiff},
 };
 use exile_platform::hook::MouseButton;
-use gpui::AppContext;
+use gpui::{AppContext, TestAppContext, VisualTestContext, px, size};
 
 use super::{
     TreeButtonAction, TreeInput, TreeOverlay, TreeScreen, TreeTarget,
     diagram::Diagram,
     selected_tree, step_tree_opacity, step_tree_scale,
-    view::{TreeView, header_warnings},
+    view::{TreeHeaderView, TreeView, header_warnings},
     window::Drag,
 };
 use crate::{session::Session, ui::SessionModel};
@@ -34,7 +34,7 @@ fn spec(nodes: &[u32]) -> TreeSpec {
 
 fn session_for(case: &str) -> Session {
     use exile_core::{
-        datapack::{DataPack, TreeIndex, TreeIndexEntry},
+        datapack::{DataPack, TreeChangeEntry, TreeChanges, TreeIndex, TreeIndexEntry},
         guide::{guide_files_in, read_guide_files},
         pob::xml,
     };
@@ -60,6 +60,19 @@ fn session_for(case: &str) -> Session {
         o16: vec![0.; 16],
         o40: vec![0.; 40],
     });
+    if case == "header-warnings" {
+        pack.tree_changes = Some(TreeChanges {
+            target: "3_29".into(),
+            versions: [(
+                "3_28".into(),
+                TreeChangeEntry {
+                    tag: "3.28.0".into(),
+                    changed: [1].into(),
+                },
+            )]
+            .into(),
+        });
+    }
     let guide = read_guide_files(&guide_files_in(&fixtures.join("guide/valid"))).unwrap();
     let mut bank = crate::slots::SlotBank::new(BTreeMap::new(), 1, &pack, &guide).unwrap();
     if case != "pob" {
@@ -75,16 +88,113 @@ fn session_for(case: &str) -> Session {
             pob.specs[1].tree_version = "3_28".into();
         }
         let slot = bank.entries.get_mut(&1).unwrap();
-        slot.pob = Some(pob);
         slot.state.tree_stage = 1;
         slot.state.tree_selection = match case {
             "selection" => vec![true],
             "empty" => vec![false, false],
             "mixed" => vec![true, true],
+            "header" | "header-warnings" => {
+                let mut stage = spec(&[1]);
+                stage.title = "Stage".into();
+                if case == "header-warnings" {
+                    stage.title = "아주 긴 합성 트리 단계 이름 ".repeat(8);
+                    stage.tree_version = "3_28".into();
+                    stage.nodes.insert(99);
+                }
+                pob.specs.extend([stage.clone(), stage.clone(), stage]);
+                vec![false, false, true, true, true]
+            }
             _ => vec![false, true],
         };
+        slot.pob = Some(pob);
     }
     Session::new(Arc::new(pack), guide, bank, &Default::default()).unwrap()
+}
+
+fn open_header<'a>(
+    app: &'a mut TestAppContext,
+    session: &Session,
+    stage: Option<u32>,
+) -> &'a mut VisualTestContext {
+    let (pair, tref) = selected_tree(session, stage).unwrap();
+    let data = TreeData::from_json(
+        br#"{"nodes":{"1":{"group":1}},"groups":{"1":{"x":0,"y":0}},"constants":{"orbitRadii":[],"skillsPerOrbit":[]}}"#,
+    )
+    .unwrap();
+    app.update(|cx| {
+        cx.set_global(crate::ui::theme::Theme {
+            font_family: crate::ui::theme::FONT_FAMILY.into(),
+            font_size: 14,
+        });
+    });
+    let tree = app.new(|_| TreeView::new(session, pair, &tref, Arc::new(data), 100, 100, 2160));
+    app.add_window_view(|_, _| TreeHeaderView { tree }).1
+}
+
+#[test]
+fn tree_header_shows_only_available_stage_keys() {
+    let single = session_for("asc");
+    let multiple = session_for("header");
+    for (session, stage, previous, next) in [
+        (&single, None, false, false),
+        (&multiple, Some(2), false, true),
+        (&multiple, Some(3), true, true),
+        (&multiple, Some(4), true, false),
+    ] {
+        let mut app = TestAppContext::single();
+        let cx = open_header(&mut app, session, stage);
+        let counter = cx.debug_bounds("tree-header-counter").unwrap();
+        let q = cx.debug_bounds("tree-header-prev");
+        let e = cx.debug_bounds("tree-header-next");
+        assert_eq!(q.is_some(), previous, "{stage:?}");
+        assert_eq!(e.is_some(), next, "{stage:?}");
+        if let Some(q) = q {
+            assert!(q.right() <= counter.left());
+        }
+        if let Some(e) = e {
+            assert!(e.left() >= counter.right());
+        }
+    }
+}
+
+#[test]
+fn narrow_tree_header_keeps_the_counter_and_warning_counts() {
+    let session = session_for("header-warnings");
+    let mut app = TestAppContext::single();
+    let cx = open_header(&mut app, &session, Some(3));
+    let scale = cx.update(|window, _| window.scale_factor());
+    cx.simulate_resize(size(px(2400. / scale), px(32. / scale)));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("tree-header-prev").is_some());
+    assert!(cx.debug_bounds("tree-header-next").is_some());
+
+    let required = [
+        "tree-header-counter",
+        "tree-header-missing",
+        "tree-header-changed",
+    ];
+    let full_sizes = required.map(|id| cx.debug_bounds(id).unwrap().size);
+    let full_title = cx.debug_bounds("tree-header-title").unwrap().size.width;
+    for (width, show_title) in [(340., true), (120., false)] {
+        let viewport = size(px(width / scale), px(32. / scale));
+        cx.simulate_resize(viewport);
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("tree-header-prev").is_none());
+        assert!(cx.debug_bounds("tree-header-next").is_none());
+        let title = cx.debug_bounds("tree-header-title");
+        assert_eq!(title.is_some(), show_title);
+        if let Some(title) = title {
+            assert!(title.size.width > px(0.) && title.size.width < full_title);
+        }
+        let mut right = px(0.);
+        for (selector, full_size) in required.into_iter().zip(full_sizes) {
+            let bounds = cx.debug_bounds(selector).unwrap();
+            assert_eq!(bounds.size, full_size, "{selector}");
+            assert!(bounds.left() >= right && bounds.right() <= viewport.width);
+            assert!(bounds.top() >= px(0.) && bounds.bottom() <= viewport.height);
+            right = bounds.right();
+        }
+    }
 }
 
 #[test]

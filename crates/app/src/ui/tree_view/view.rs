@@ -11,7 +11,7 @@ use exile_core::{
     },
 };
 use gpui::{
-    App, Context, Entity, Render, Rgba, SharedString, TextRun, Window, canvas, div, font,
+    App, Context, Entity, Pixels, Render, Rgba, SharedString, TextRun, Window, canvas, div, font,
     prelude::*,
 };
 
@@ -53,6 +53,7 @@ pub(super) struct StageDiagram {
     pub(super) main: Rc<Diagram>,
     title: SharedString,
     counter: SharedString,
+    navigation: [Option<&'static str>; 2],
     replacement: Option<SharedString>,
     warnings: [Option<SharedString>; 3],
 }
@@ -136,6 +137,10 @@ impl TreeView {
                 cur.title.as_str().into()
             },
             counter: format!("{}/{}", pair.position + 1, pair.count).into(),
+            navigation: [
+                (pair.position > 0).then_some("Q ‹"),
+                (pair.position + 1 < pair.count).then_some("› E"),
+            ],
             replacement: tref.legacy.as_deref().map(|legacy| {
                 format!("{} → {}", league_label(legacy), league_label(&tref.version)).into()
             }),
@@ -209,6 +214,15 @@ pub(super) struct TreeHeaderView {
     pub(super) tree: Entity<TreeView>,
 }
 
+type HeaderLabel = (&'static str, SharedString, Option<Rgba>);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HeaderLayout {
+    Full,
+    WithoutCues,
+    Compact,
+}
+
 impl TreeHeaderView {
     fn gap(tree: &TreeView) -> f32 {
         if tree.stage.replacement.is_some() {
@@ -218,34 +232,61 @@ impl TreeHeaderView {
         }
     }
 
-    fn labels(tree: &TreeView) -> impl Iterator<Item = (SharedString, Option<Rgba>)> + '_ {
+    fn labels(tree: &TreeView, layout: HeaderLayout) -> impl Iterator<Item = HeaderLabel> {
         let mode = match tree.screen() {
             TreeScreen::Main => None,
             TreeScreen::Ascendancy(n) => {
                 Some(["전직 1", "전직 2", "전직 3", "전직 4"][usize::from(n - 1)])
             }
         };
-        mode.into_iter()
-            .map(|text| (text.into(), Some(theme::MUTED_TEXT)))
-            .chain([(tree.stage.title.clone(), None)])
-            .chain(
-                tree.stage
-                    .replacement
-                    .iter()
-                    .chain([&tree.stage.counter])
-                    .map(|text| (text.clone(), Some(theme::MUTED_TEXT))),
-            )
-            .chain(
-                tree.stage
-                    .warnings
-                    .iter()
-                    .flatten()
-                    .map(|text| (text.clone(), Some(theme::WARNING))),
-            )
+        let context = layout != HeaderLayout::Compact;
+        let cues = layout == HeaderLayout::Full;
+        let [prev, next] = tree.stage.navigation;
+        let [missing, changed, legacy] = &tree.stage.warnings;
+        let muted = |id, text| (id, text, Some(theme::MUTED_TEXT));
+        let warning = |id, text: &SharedString| (id, text.clone(), Some(theme::WARNING));
+        [
+            mode.filter(|_| context)
+                .map(|text| muted("tree-header-mode", text.into())),
+            context.then(|| ("tree-header-title", tree.stage.title.clone(), None)),
+            tree.stage
+                .replacement
+                .as_ref()
+                .filter(|_| context)
+                .map(|text| muted("tree-header-replacement", text.clone())),
+            prev.filter(|_| cues)
+                .map(|text| muted("tree-header-prev", text.into())),
+            Some(muted("tree-header-counter", tree.stage.counter.clone())),
+            next.filter(|_| cues)
+                .map(|text| muted("tree-header-next", text.into())),
+            missing
+                .as_ref()
+                .map(|text| warning("tree-header-missing", text)),
+            changed
+                .as_ref()
+                .map(|text| warning("tree-header-changed", text)),
+            legacy
+                .as_ref()
+                .filter(|_| context)
+                .map(|text| warning("tree-header-legacy", text)),
+        ]
+        .into_iter()
+        .flatten()
     }
 
     pub(super) fn content_width(tree: &TreeView, window: &Window, cx: &App, scale: f32) -> u32 {
         let theme = cx.global::<theme::Theme>();
+        let width = Self::measure_width(tree, window, theme, scale, HeaderLayout::Full);
+        (f32::from(width) * scale).ceil() as u32
+    }
+
+    fn measure_width(
+        tree: &TreeView,
+        window: &Window,
+        theme: &theme::Theme,
+        scale: f32,
+        layout: HeaderLayout,
+    ) -> Pixels {
         let font_size = theme.px(theme::FONT_SIZE, scale);
         let gap = theme.px(Self::gap(tree), scale);
         let mut width = theme.px(2. * HEADER_PADDING, scale);
@@ -257,11 +298,12 @@ impl TreeHeaderView {
             underline: None,
             strikethrough: None,
         };
-        for (index, (text, _)) in Self::labels(tree).enumerate() {
+        for (index, (_, text, color)) in Self::labels(tree, layout).enumerate() {
             if index != 0 {
                 width += gap;
             }
-            if !text.is_empty() {
+            // Without cues the title can use whatever width the other labels leave.
+            if !text.is_empty() && (color.is_some() || layout == HeaderLayout::Full) {
                 run.len = text.len();
                 width += window
                     .text_system()
@@ -270,7 +312,7 @@ impl TreeHeaderView {
                     .ceil();
             }
         }
-        (f32::from(width) * scale).ceil() as u32
+        width
     }
 }
 
@@ -279,13 +321,30 @@ impl Render for TreeHeaderView {
         let tree = self.tree.read(cx);
         let theme = cx.global::<theme::Theme>();
         let scale = window.scale_factor();
+        let width = window.viewport_size().width;
+        let layout = if tree.stage.navigation.iter().any(Option::is_some)
+            && Self::measure_width(tree, window, theme, scale, HeaderLayout::Full) <= width
+        {
+            HeaderLayout::Full
+        } else if Self::measure_width(tree, window, theme, scale, HeaderLayout::WithoutCues)
+            <= width
+        {
+            HeaderLayout::WithoutCues
+        } else {
+            HeaderLayout::Compact
+        };
+        let (gap, padding) = if layout == HeaderLayout::Compact {
+            (2., 4.)
+        } else {
+            (Self::gap(tree), HEADER_PADDING)
+        };
         div()
             .size_full()
             .overflow_hidden()
             .flex()
             .items_center()
-            .gap(theme.px(Self::gap(tree), scale))
-            .px(theme.px(HEADER_PADDING, scale))
+            .gap(theme.px(gap, scale))
+            .px(theme.px(padding, scale))
             .bg(STRIP_BACKGROUND)
             .rounded(theme::px(3., scale))
             .opacity(f32::from(tree.opacity) / 100.)
@@ -294,8 +353,8 @@ impl Render for TreeHeaderView {
             .line_height(theme.px(theme::FONT_SIZE * 1.35, scale))
             .text_color(theme::TEXT)
             .whitespace_nowrap()
-            .children(Self::labels(tree).map(|(text, color)| {
-                let label = div().child(text);
+            .children(Self::labels(tree, layout).map(|(id, text, color)| {
+                let label = div().debug_selector(move || id.into()).child(text);
                 match color {
                     Some(color) => label.flex_shrink_0().text_color(color),
                     None => label.flex_1().min_w_0().truncate(),

@@ -192,7 +192,16 @@ impl Coordinator {
                         foreground,
                         input_age,
                     );
-                    self.handle_session_log(cx, &event).await;
+                    let current = self
+                        .attached
+                        .as_ref()
+                        .is_some_and(|a| a.attachment_id == attachment_id);
+                    self.handle_session_log(
+                        cx,
+                        &event,
+                        current.then_some((observed_at, foreground, input_age)),
+                    )
+                    .await;
                     continue;
                 }
                 MenuInput::TrackerForeground {
@@ -201,6 +210,20 @@ impl Coordinator {
                     observed_at,
                     input_age,
                 } => {
+                    if self
+                        .attached
+                        .as_ref()
+                        .is_some_and(|a| a.attachment_id == attachment_id)
+                    {
+                        self.model.update(cx, |model, cx| {
+                            if model
+                                .session
+                                .sample_campaign_timer(observed_at, on, input_age)
+                            {
+                                cx.notify();
+                            }
+                        });
+                    }
                     self.sample_map_tracker_at(cx, attachment_id, observed_at, on, input_age);
                     continue;
                 }

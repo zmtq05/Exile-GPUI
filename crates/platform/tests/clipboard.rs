@@ -8,7 +8,7 @@ use exile_platform::clipboard::{
     set_private_text_if_sequence,
 };
 use windows::Win32::Foundation::{
-    ERROR_SUCCESS, GetLastError, HANDLE, HGLOBAL, HWND, SetLastError,
+    ERROR_SUCCESS, GetLastError, HANDLE, HGLOBAL, HWND, LPARAM, LRESULT, SetLastError, WPARAM,
 };
 use windows::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, EnumClipboardFormats, GetClipboardData,
@@ -20,8 +20,9 @@ use windows::Win32::System::Memory::{
 use windows::Win32::System::Ole::{
     CF_DIB, CF_DIBV5, CF_DSPTEXT, CF_HDROP, CF_LOCALE, CF_MAX, CF_PALETTE, CF_TEXT, CF_UNICODETEXT,
 };
+use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DestroyWindow, HWND_MESSAGE, WINDOW_EX_STYLE, WINDOW_STYLE,
+    CreateWindowExW, DestroyWindow, HWND_MESSAGE, WINDOW_EX_STYLE, WINDOW_STYLE, WM_RENDERFORMAT,
 };
 use windows::core::{Owned, PCWSTR, w};
 
@@ -186,6 +187,7 @@ fn clipboard_contract() {
         set_private_text_marks_history_exclusion();
         dibv5_round_trip();
         copy_restore_skips_new_user_content();
+        copy_read_checks_sequence_before_and_after_delayed_render();
         copy_restore_empties_instead_of_republishing_private_content();
         unsupported_start_is_rejected_without_changes();
     });
@@ -322,7 +324,7 @@ fn copy_restore_skips_new_user_content() {
     let (saved, saved_seq) = Saved::capture_with_sequence().unwrap();
     assert_eq!(saved_seq, sequence());
     write_public("게임 복사 내용");
-    let (copied, text) = read_text_with_sequence(|_| true).unwrap();
+    let (copied, text) = read_text_with_sequence(sequence(), |_| true).unwrap();
     assert_eq!(text.as_deref(), Some("게임 복사 내용"));
     write_public("새 사용자 내용");
     assert_eq!(
@@ -330,6 +332,60 @@ fn copy_restore_skips_new_user_content() {
         Restore::Skipped
     );
     assert_eq!(read_text().as_deref(), Some("새 사용자 내용"));
+}
+
+fn copy_read_checks_sequence_before_and_after_delayed_render() {
+    write_public("original");
+    let saved = Saved::capture().unwrap();
+    let owner = Clipboard::open();
+    unsafe { EmptyClipboard().unwrap() };
+    put(CF_UNICODETEXT.0.into(), &text_bytes("observed copy"));
+    unsafe { CloseClipboard().unwrap() };
+    let observed = sequence();
+    assert_eq!(
+        read_text_with_sequence(observed, |pid| pid == Some(std::process::id())),
+        Some((observed, Some("observed copy".into())))
+    );
+
+    unsafe {
+        assert!(SetWindowSubclass(owner.0, Some(render_copy_text), 1, 0).as_bool());
+        OpenClipboard(Some(owner.0)).unwrap();
+        EmptyClipboard().unwrap();
+        // A null handle advertises the format and asks the owner to render it on demand.
+        let _ = SetClipboardData(CF_UNICODETEXT.0.into(), None);
+        CloseClipboard().unwrap();
+    }
+    let replacement = sequence();
+    assert_ne!(replacement, observed);
+    let stale = read_text_with_sequence(observed, |_| panic!("stale owner check"));
+    assert_eq!(stale, None);
+    let (rendered, text) =
+        read_text_with_sequence(replacement, |pid| pid == Some(std::process::id())).unwrap();
+    assert_eq!(text.as_deref(), Some("delayed replacement"));
+    assert_ne!(rendered, replacement);
+    assert_eq!(
+        restore_if_sequence(&saved, replacement).unwrap(),
+        Restore::Skipped
+    );
+    assert_eq!(
+        restore_if_sequence(&saved, rendered).unwrap(),
+        Restore::Restored
+    );
+}
+
+unsafe extern "system" fn render_copy_text(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    _id: usize,
+    _data: usize,
+) -> LRESULT {
+    if message == WM_RENDERFORMAT && wparam.0 == usize::from(CF_UNICODETEXT.0) {
+        put(CF_UNICODETEXT.0.into(), &text_bytes("delayed replacement"));
+        return LRESULT(0);
+    }
+    unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
 }
 
 fn copy_restore_empties_instead_of_republishing_private_content() {
@@ -340,7 +396,7 @@ fn copy_restore_empties_instead_of_republishing_private_content() {
     }
     let mut ownerless = false;
     assert_eq!(
-        read_text_with_sequence(|owner| {
+        read_text_with_sequence(sequence(), |owner| {
             ownerless = owner.is_none();
             true
         }),
@@ -350,7 +406,7 @@ fn copy_restore_empties_instead_of_republishing_private_content() {
     let saved = Saved::capture().unwrap();
     assert!(saved.is_private());
     write_public("게임 복사 내용");
-    let (copied_seq, text) = read_text_with_sequence(|_| true).unwrap();
+    let (copied_seq, text) = read_text_with_sequence(sequence(), |_| true).unwrap();
     assert_eq!(text.as_deref(), Some("게임 복사 내용"));
     assert_eq!(
         restore_if_sequence(&saved, copied_seq).unwrap(),

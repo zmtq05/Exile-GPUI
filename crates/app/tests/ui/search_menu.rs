@@ -1702,7 +1702,172 @@ mod view {
     }
 
     #[test]
-    fn window_height_is_exactly_what_the_rows_need() {
+    fn all_menu_footer_stays_visible_and_clickable_while_paging_at_narrow_width() {
+        let rows = rows_for(&MenuRequest::All, &search(&["a"; 40]), &|_| false);
+        let height = window_height(&rows, 14) as f32;
+        let mut app = TestAppContext::single();
+        let (cx, events, _subscription) = open(&mut app, rows);
+        let scale = cx.update(|window, _| window.scale_factor());
+        let viewport = size(px(120. / scale), px(height / scale));
+        cx.simulate_resize(viewport);
+        cx.run_until_parked();
+
+        let list = cx.debug_bounds("search-menu-rows").unwrap();
+        let footer = cx.debug_bounds("search-menu-footer").unwrap();
+        let guide = cx.debug_bounds("search-row-42").unwrap();
+        let calibrate = cx.debug_bounds("search-row-43").unwrap();
+        let up = cx.debug_bounds("search-menu-page-up").unwrap();
+        let down = cx.debug_bounds("search-menu-page-down").unwrap();
+        let first = cx.debug_bounds("search-row-1").unwrap();
+        assert!(list.bottom() <= up.top() && up.bottom() <= footer.top());
+        assert!(list.bottom() <= down.top() && down.bottom() <= footer.top());
+        assert!(footer.left() >= px(0.) && footer.right() <= viewport.width);
+        assert!(footer.bottom() <= viewport.height);
+        assert!(guide.bottom() <= calibrate.top());
+        assert!(cx.debug_bounds("search-row-40").unwrap().top() > list.bottom());
+        for (button, label) in [
+            (guide, "search-row-label-42"),
+            (calibrate, "search-row-label-43"),
+        ] {
+            let label = cx.debug_bounds(label).unwrap();
+            assert!(button.left() >= footer.left() && button.right() <= footer.right());
+            assert!(button.top() >= footer.top() && button.bottom() <= footer.bottom());
+            assert!(label.size.width >= px(75. / scale));
+            assert!(label.left() >= button.left() && label.right() <= button.right());
+            cx.simulate_click(button.center(), Modifiers::default());
+        }
+        assert_eq!(*events.borrow(), ["guide", "calibrate"]);
+
+        for _ in 0..4 {
+            cx.simulate_click(down.center(), Modifiers::default());
+        }
+        let last = cx.debug_bounds("search-row-40").unwrap();
+        assert!(last.top() >= list.top() && last.bottom() <= list.bottom() + px(1.));
+        assert_eq!(cx.debug_bounds("search-menu-footer"), Some(footer));
+        assert_eq!(cx.debug_bounds("search-row-42"), Some(guide));
+        assert_eq!(cx.debug_bounds("search-row-43"), Some(calibrate));
+        for bounds in [last, guide, calibrate] {
+            cx.simulate_click(bounds.center(), Modifiers::default());
+        }
+        assert_eq!(
+            *events.borrow(),
+            [
+                "guide",
+                "calibrate",
+                "pick universal 39",
+                "guide",
+                "calibrate"
+            ]
+        );
+
+        for _ in 0..4 {
+            cx.simulate_click(up.center(), Modifiers::default());
+        }
+        assert_eq!(cx.debug_bounds("search-row-1"), Some(first));
+        assert_eq!(cx.debug_bounds("search-menu-footer"), Some(footer));
+    }
+
+    #[test]
+    fn all_menu_footer_requires_left_down_and_left_up() {
+        let rows = rows_for(&MenuRequest::All, &search(&[]), &|_| false);
+        let mut app = TestAppContext::single();
+        let (cx, events, _subscription) = open(&mut app, rows);
+        let modifiers = Modifiers::default();
+        for (index, expected) in [(0, "guide"), (1, "calibrate")] {
+            let center = cx.debug_bounds(row(index)).unwrap().center();
+            for (down, up) in [
+                (MouseButton::Right, MouseButton::Right),
+                (MouseButton::Right, MouseButton::Left),
+                (MouseButton::Left, MouseButton::Right),
+            ] {
+                cx.simulate_mouse_down(center, down, modifiers);
+                cx.simulate_mouse_up(center, up, modifiers);
+                assert!(events.borrow().is_empty(), "{expected}: {down:?}/{up:?}");
+            }
+            cx.simulate_click(center, modifiers);
+            assert_eq!(*events.borrow(), [expected]);
+            events.borrow_mut().clear();
+        }
+    }
+
+    #[test]
+    fn replacing_all_menu_cancels_held_footer_clicks_before_and_after_repaint() {
+        let rows = |title: &str| {
+            let mut data = search(&["a"]);
+            data.lists[0].name = title.into();
+            rows_for(&MenuRequest::All, &data, &|_| false)
+        };
+        for (index, expected) in [(3, "guide"), (4, "calibrate")] {
+            for repaint in [false, true] {
+                let mut app = TestAppContext::single();
+                let (cx, events, _subscription) = open(&mut app, rows("첫 목록"));
+                let view = cx.update(|window, _| window.root::<SearchMenu>().flatten().unwrap());
+                let center = cx.debug_bounds(row(index)).unwrap().center();
+                let modifiers = Modifiers::default();
+                cx.simulate_mouse_down(center, MouseButton::Left, modifiers);
+                if repaint {
+                    view.update_in(cx, |view, _, cx| view.set_rows(rows("새 목록"), cx));
+                    cx.run_until_parked();
+                    assert_eq!(cx.debug_bounds(row(index)).unwrap().center(), center);
+                    cx.simulate_mouse_up(center, MouseButton::Left, modifiers);
+                } else {
+                    cx.update(|window, cx| {
+                        view.update(cx, |view, cx| view.set_rows(rows("새 목록"), cx));
+                        window.dispatch_event(
+                            gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                                button: MouseButton::Left,
+                                position: center,
+                                modifiers,
+                                click_count: 1,
+                            }),
+                            cx,
+                        );
+                    });
+                }
+                assert!(events.borrow().is_empty(), "{expected}: repaint={repaint}");
+                cx.run_until_parked();
+                cx.simulate_click(center, modifiers);
+                assert_eq!(*events.borrow(), [expected]);
+            }
+        }
+    }
+
+    #[test]
+    fn detected_and_universal_views_keep_item_only_layout() {
+        let (mut data, _) = calibrated();
+        data.lists.extend(search(&["c", "d"]).lists);
+        for (request, expected) in [
+            (MenuRequest::Detected("vendor".into()), "pick vendor 1"),
+            (MenuRequest::Universal, "pick universal 1"),
+        ] {
+            let rows = rows_for(&request, &data, &|_| false);
+            let height = window_height(&rows, 14);
+            assert_eq!(height, 70);
+            let mut app = TestAppContext::single();
+            let (cx, events, _subscription) = open(&mut app, rows);
+            let scale = cx.update(|window, _| window.scale_factor());
+            cx.simulate_resize(size(px(120. / scale), px(height as f32 / scale)));
+            cx.run_until_parked();
+            for absent in [
+                "search-menu-footer",
+                "search-header-0",
+                "search-row-2",
+                "search-menu-page-down",
+            ] {
+                assert!(cx.debug_bounds(absent).is_none());
+            }
+            let list = cx.debug_bounds("search-menu-rows").unwrap();
+            let first = cx.debug_bounds("search-row-0").unwrap();
+            let last = cx.debug_bounds("search-row-1").unwrap();
+            assert!((f32::from(first.top() - list.top())).abs() < 1. / scale);
+            assert!((f32::from(last.bottom() - list.bottom())).abs() < 1. / scale);
+            cx.simulate_click(last.center(), Modifiers::default());
+            assert_eq!(*events.borrow(), [expected]);
+        }
+    }
+
+    #[test]
+    fn window_height_includes_the_fixed_footer() {
         let mut data = search(&["a", "b"]);
         data.lists[0].name = "범용".into();
         let rows = rows_for(&MenuRequest::All, &data, &|_| false);
@@ -1714,8 +1879,9 @@ mod view {
         cx.run_until_parked();
         assert!(cx.debug_bounds("search-menu-page-down").is_none());
         let list = cx.debug_bounds("search-menu-rows").unwrap();
-        let last = cx.debug_bounds(row(rows.len() - 1)).unwrap();
-        let needed = (20. + 26. * 4. + 9.) / scale;
+        let footer = cx.debug_bounds("search-menu-footer").unwrap();
+        let last = cx.debug_bounds(row(2)).unwrap();
+        let needed = (20. + 26. * 2.) / scale;
         let list_height = f32::from(list.size.height);
         assert!(
             (list_height - needed).abs() < 1. / scale,
@@ -1723,5 +1889,8 @@ mod view {
         );
         let bottom = f32::from(list.origin.y + list.size.height);
         assert!((f32::from(last.origin.y + last.size.height) - bottom).abs() < 1. / scale);
+        assert!((f32::from(footer.top() - list.bottom())).abs() < 1. / scale);
+        assert!((f32::from(footer.size.height) - (9. + 26. * 2.) / scale).abs() < 1. / scale);
+        assert!(footer.bottom() <= px(height as f32 / scale));
     }
 }

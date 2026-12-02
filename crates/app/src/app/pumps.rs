@@ -191,8 +191,21 @@ pub(super) fn apply_log_event(
     now: u32,
     hook: Option<&dyn OmniProfileSink>,
 ) -> bool {
+    apply_sampled_log_event(session, event, now, hook, None)
+}
+
+pub(super) fn apply_sampled_log_event(
+    session: &mut Session,
+    event: &LogEvent,
+    now: u32,
+    hook: Option<&dyn OmniProfileSink>,
+    sample: Option<(Instant, bool, Option<Duration>)>,
+) -> bool {
     let area_logged = matches!(event, LogEvent::AreaGenerated { .. });
     let was_coast = session.on_coast();
+    if area_logged && let Some((at, foreground, input_age)) = sample {
+        session.sample_campaign_timer(at, foreground, input_age);
+    }
     session.apply_log(event, now);
     if area_logged && let Some(hook) = hook {
         restore_hook_profile(session, hook);
@@ -291,6 +304,7 @@ pub(super) fn hook_pump(
                 while let Some(next) = event {
                     match next {
                         HookEvent::Foreground(on) => {
+                            // Keep timer samples in the same queue as area changes.
                             let _ = menu_tx.try_send(MenuInput::TrackerForeground {
                                 attachment_id: feedback.attachment_id,
                                 on,
@@ -303,7 +317,6 @@ pub(super) fn hook_pump(
                                 event: next,
                                 generation: foreground_epoch.current(),
                             });
-                            sample_campaign_timer(model, on);
                             model.debug.game_foreground = on;
                             log::info!("game foreground={on}");
                         }

@@ -161,6 +161,15 @@ pub trait PasteBackend: Send + 'static {
         &mut self,
         accept: impl FnOnce(Option<u32>) -> bool,
     ) -> Option<(u32, Option<String>)>;
+    /// 공유 클립보드 백엔드는 열기 구간 안에서 읽기 전에 관측한 번호를 확인한다.
+    /// 기본 구현은 외부 쓰기가 없는 백엔드에 사용한다.
+    fn read_text_if_public_at(
+        &mut self,
+        _expected_sequence: u32,
+        accept: impl FnOnce(Option<u32>) -> bool,
+    ) -> Option<(u32, Option<String>)> {
+        self.read_text_if_public(accept)
+    }
     fn restore_if_sequence(
         &mut self,
         saved: &Self::Saved,
@@ -250,7 +259,15 @@ impl PasteBackend for Win32Backend {
         &mut self,
         accept: impl FnOnce(Option<u32>) -> bool,
     ) -> Option<(u32, Option<String>)> {
-        clipboard::read_text_with_sequence(accept)
+        self.read_text_if_public_at(clipboard::sequence(), accept)
+    }
+
+    fn read_text_if_public_at(
+        &mut self,
+        expected_sequence: u32,
+        accept: impl FnOnce(Option<u32>) -> bool,
+    ) -> Option<(u32, Option<String>)> {
+        clipboard::read_text_with_sequence(expected_sequence, accept)
     }
 
     fn restore_if_sequence(
@@ -855,8 +872,8 @@ fn perform_copy(
     }
 
     let mut deadline = backend.now() + Duration::from_millis(u64::from(wait_ms));
-    let mut seq = backend.sequence();
-    while seq == 0 || seq == seq0 {
+    let mut observed_seq = backend.sequence();
+    while observed_seq == 0 || observed_seq == seq0 {
         let now = backend.now();
         if cancelled() {
             deadline = deadline.min(now + Duration::from_millis(120));
@@ -866,12 +883,14 @@ fn perform_copy(
             return Ok(None);
         }
         backend.sleep_ms(remaining.as_millis().clamp(1, 5) as u32);
-        seq = backend.sequence();
+        observed_seq = backend.sequence();
         if backend.now() >= deadline {
             return Ok(None);
         }
     }
-    let Some((seq, text)) = backend.read_text_if_public(|owner| owner == Some(pid)) else {
+    let Some((seq, text)) =
+        backend.read_text_if_public_at(observed_seq, |owner| owner == Some(pid))
+    else {
         return Ok(None);
     };
     if seq == 0 || seq == seq0 {

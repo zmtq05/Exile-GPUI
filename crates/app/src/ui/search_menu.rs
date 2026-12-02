@@ -135,6 +135,7 @@ pub fn rows_for(
 
 fn content_height(rows: &[MenuRow], font_size: u8) -> f32 {
     let scale = f32::from(font_size) / theme::FONT_SIZE;
+    // The stacked footer uses the same row heights at every popup width.
     let rows: f32 = rows.iter().map(MenuRow::base_height).sum();
     (rows + 2. * theme::PANEL_PADDING_Y) * scale + 2. * theme::BORDER_WIDTH
 }
@@ -182,7 +183,7 @@ impl Render for SearchMenu {
                 .debug_selector(move || format!("search-row-label-{index}"))
                 .child(SharedString::from(text.replace(['\r', '\n'], " ")))
         };
-        let rows = self.rows.iter().enumerate().map(|(index, row)| match row {
+        let render_row = |(index, row): (usize, &MenuRow)| match row {
             MenuRow::Header(name) => div()
                 .flex()
                 .items_end()
@@ -240,12 +241,24 @@ impl Render for SearchMenu {
                 })
                 .on_click(on_pick(SearchMenuEvent::CalibrateTarget { id: id.clone() }))
                 .into_any_element(),
-        });
+        };
+        let footer_start = match self.rows.as_slice() {
+            [
+                rows @ ..,
+                MenuRow::Separator,
+                MenuRow::GuideSelect,
+                MenuRow::Calibrate,
+            ]
+            | [rows @ .., MenuRow::GuideSelect, MenuRow::Calibrate] => rows.len(),
+            _ => self.rows.len(),
+        };
+        let rows = self.rows.iter().enumerate();
         let overflow = !self.rows.is_empty()
             && theme::px(content_height(&self.rows, theme.font_size), scale)
                 > window.viewport_size().height;
         theme::panel(theme, scale)
             .size_full()
+            .gap_0()
             .child(
                 div()
                     // Scope row IDs to discard their pending mouse-down state after repaint.
@@ -257,7 +270,7 @@ impl Render for SearchMenu {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .children(rows),
+                    .children(rows.clone().take(footer_start).map(&render_row)),
             )
             .when(overflow, |panel| {
                 panel.child(
@@ -265,6 +278,7 @@ impl Render for SearchMenu {
                         .flex()
                         .flex_shrink_0()
                         .justify_end()
+                        .mt(theme.px(6., scale))
                         .gap(theme.px(4., scale))
                         .children(super::map_info::scroll_page_buttons(
                             &self.scroll,
@@ -273,6 +287,17 @@ impl Render for SearchMenu {
                             scale,
                             cx,
                         )),
+                )
+            })
+            .when(footer_start < self.rows.len(), |panel| {
+                panel.child(
+                    div()
+                        .id(("search-menu-footer", row_revision))
+                        .debug_selector(|| "search-menu-footer".into())
+                        .flex()
+                        .flex_col()
+                        .flex_shrink_0()
+                        .children(rows.skip(footer_start).map(render_row)),
                 )
             })
     }

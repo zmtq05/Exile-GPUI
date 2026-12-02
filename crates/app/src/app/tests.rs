@@ -22,6 +22,7 @@ use exile_core::{
     progress::StepPos,
     settings::{Hotkey, SettingKey},
     state::{AppState, GuideCopies, RectJson, SlotProgress},
+    timer::{CampaignTimer, Split},
 };
 use exile_platform::hook::{HookInbox, tick_ms};
 use exile_platform::log_reader::LogMessage;
@@ -785,6 +786,76 @@ fn map_info_setting_edits_preserve_danger_rules_and_cheatsheet_binding() {
     assert_eq!(settings.changed_count(), 0);
     assert!(settings.pending().map_info.enabled);
     assert_eq!(settings.pending().map_info.ignored, ["reflect_phys"]);
+}
+
+#[test]
+fn queued_area_splits_campaign_before_later_foreground_loss() {
+    let mut session = reconnect_session(slot_with_saved_area("1_1_town"));
+    session.set_campaign_timer_enabled(true);
+    let stamp = || "test start".into();
+    assert!(session.toggle_campaign_timer(stamp).unwrap());
+    let second = Duration::from_secs(1);
+    let drained_at = Instant::now();
+    let started_at = drained_at - second * 3;
+    session.sample_campaign_timer(started_at, true, Some(Duration::ZERO));
+
+    let (tx, rx) = async_channel::unbounded();
+    tx.try_send(MenuInput::Log {
+        event: LogEvent::AreaGenerated {
+            area: "1_2_town".into(),
+            level: 1,
+            seed: None,
+        },
+        attachment_id: 1,
+        observed_at: started_at + second,
+        foreground: true,
+        input_age: Some(second),
+    })
+    .unwrap();
+    tx.try_send(MenuInput::TrackerForeground {
+        attachment_id: 1,
+        on: false,
+        observed_at: started_at + second * 2,
+        input_age: Some(second * 2),
+    })
+    .unwrap();
+
+    let mut ready = None;
+    while let Some(input) = take_menu_input(&mut ready, &rx, None, || false) {
+        match input {
+            MenuInput::Log {
+                event,
+                observed_at,
+                foreground,
+                input_age,
+                ..
+            } => {
+                apply_sampled_log_event(
+                    &mut session,
+                    &event,
+                    0,
+                    None,
+                    Some((observed_at, foreground, input_age)),
+                );
+            }
+            MenuInput::TrackerForeground {
+                on,
+                observed_at,
+                input_age,
+                ..
+            } => {
+                session.sample_campaign_timer(observed_at, on, input_age);
+            }
+            _ => unreachable!(),
+        }
+    }
+    assert!(!session.sample_campaign_timer(drained_at, false, Some(second * 3)));
+    let mut expected = CampaignTimer::default();
+    assert!(expected.start(stamp));
+    expected.elapse(second);
+    assert_eq!(expected.enter_area(Game::Poe1, 2, false), Split::Advanced);
+    expected.elapse(second);
+    assert_eq!(session.active_state().campaign_timer, expected);
 }
 
 #[test]
