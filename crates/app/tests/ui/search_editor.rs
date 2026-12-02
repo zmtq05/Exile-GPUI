@@ -1,8 +1,8 @@
-use std::{fs, path::PathBuf, sync::Arc};
+use std::{cell::RefCell, fs, path::PathBuf, rc::Rc, sync::Arc};
 
 use exile_app::ui::{
     SessionModel,
-    settings_window::{SettingsSection, SettingsWindow, UiSettings},
+    settings_window::{SettingsEvent, SettingsSection, SettingsWindow, UiSettings},
     text_input::TextInput,
     theme::Theme,
 };
@@ -276,6 +276,88 @@ fn stale_overwrite_requires_two_clicks_and_disarms_on_other_actions_and_edits() 
     assert!(!editor.shows("search-overwrite-warning"));
     assert!(!editor.shows("search-stale"));
     assert!(!editor.shows("search-dirty"));
+}
+
+#[test]
+fn mixed_mouse_buttons_do_not_confirm_stale_overwrite() {
+    let mut editor = Editor::open(Some(SOURCE));
+    editor.replace("search-value", "local draft");
+    let external = SOURCE.replace("quality", "external");
+    fs::write(&editor.path, &external).unwrap();
+    editor.click("search-save");
+    assert!(editor.shows("search-stale"));
+    editor.click("search-overwrite");
+    assert!(editor.shows("search-overwrite-warning"));
+
+    let position = editor.cx.debug_bounds("search-overwrite").unwrap().center();
+    let modifiers = Modifiers::default();
+    editor
+        .cx
+        .simulate_mouse_down(position, MouseButton::Left, modifiers);
+    editor
+        .cx
+        .simulate_mouse_up(position, MouseButton::Right, modifiers);
+    editor.cx.run_until_parked();
+    assert_eq!(fs::read(&editor.path).unwrap(), external.as_bytes());
+    assert!(editor.shows("search-overwrite-warning"));
+
+    editor.click("search-overwrite");
+    assert!(editor.shows("search-saved"));
+    assert_eq!(
+        editor.parsed_disk().lists[0].entries[0].body,
+        EntryBody::Strings(vec!["local draft".into(), "level".into()]),
+    );
+}
+
+#[test]
+fn closing_requires_confirmation_when_only_the_add_list_form_has_text() {
+    let mut editor = Editor::open(Some(SOURCE));
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let sink = Rc::clone(&events);
+    editor.cx.update(|_, cx| {
+        cx.subscribe(&editor.view, move |_, event: &SettingsEvent, _| {
+            sink.borrow_mut().push(event.clone());
+        })
+        .detach();
+    });
+    editor.click("search-add-list");
+    editor.replace("search-new-id", "custom");
+    editor.replace("search-new-name", "New list");
+    assert!(!editor.shows("search-dirty"));
+
+    editor.click("settings-close");
+    assert!(editor.shows("settings-close-warning"));
+    assert!(events.borrow().is_empty());
+    assert_eq!(editor.text("search-new-id"), "custom");
+    assert_eq!(editor.text("search-new-name"), "New list");
+
+    editor.click("settings-close");
+    assert_eq!(events.borrow().as_slice(), [SettingsEvent::Close]);
+    assert_eq!(fs::read(&editor.path).unwrap(), SOURCE.as_bytes());
+}
+
+#[test]
+fn reloading_requires_confirmation_when_only_the_add_list_form_has_text() {
+    let mut editor = Editor::open(Some(SOURCE));
+    editor.click("search-add-list");
+    editor.replace("search-new-id", "custom");
+    editor.replace("search-new-name", "New list");
+    assert!(!editor.shows("search-dirty"));
+    editor.click("search-save");
+    assert!(!editor.shows("search-saved"));
+    assert_eq!(fs::read(&editor.path).unwrap(), SOURCE.as_bytes());
+
+    editor.click("search-reload");
+    assert!(editor.shows("search-reload-warning"));
+    assert_eq!(editor.text("search-new-id"), "custom");
+    assert_eq!(editor.text("search-new-name"), "New list");
+
+    editor.click("search-reload");
+    assert!(!editor.shows("search-reload-warning"));
+    assert!(!editor.shows("search-new-id"));
+    assert!(!editor.shows("search-new-name"));
+    assert_eq!(editor.text("search-new-id"), "");
+    assert_eq!(editor.text("search-new-name"), "");
 }
 
 #[test]

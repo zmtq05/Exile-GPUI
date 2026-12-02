@@ -296,6 +296,7 @@ pub(super) fn copy_layouts(
 ) -> anyhow::Result<()> {
     let _lock = crate::layouts::lock_cache(build_dir)?;
     let cache = crate::layouts::cache_dir(build_dir);
+    crate::layouts::recover_cache(&cache)?;
     let list = cache.join(crate::layouts::LIST_FILE);
     metadata_if_present(&list)?;
     let Some((names, zones)) = crate::layouts::read_cache(&cache)? else {

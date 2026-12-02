@@ -20,7 +20,7 @@ use crate::overlay::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MapTrackerEvent {
     ResetSession,
-    FinishCurrent,
+    FinishCurrent(u64),
     Close,
 }
 
@@ -83,6 +83,7 @@ impl MapTrackerView {
                 .debug_selector(|| "map-tracker-empty-current".into())
                 .child(label("진행 중인 맵 없음").text_color(theme::MUTED_TEXT));
         };
+        let generation = current.generation;
         let (status, color) = if current.active {
             ("진행 중", theme::ACCENT_TEXT)
         } else {
@@ -115,9 +116,9 @@ impl MapTrackerView {
                     theme::settings_button("현재 맵 완료", ButtonKind::Normal, theme, scale)
                         .id("map-tracker-finish-current")
                         .debug_selector(|| "map-tracker-finish-current".into())
-                        .on_click(cx.listener(|_, click: &ClickEvent, _, cx| {
+                        .on_click(cx.listener(move |_, click: &ClickEvent, _, cx| {
                             if is_left_click(click) {
-                                cx.emit(MapTrackerEvent::FinishCurrent);
+                                cx.emit(MapTrackerEvent::FinishCurrent(generation));
                             }
                         })),
                 ),
@@ -538,6 +539,7 @@ mod tests {
         let mut app = TestAppContext::single();
         let mut snapshot = MapTrackerSnapshot {
             current: Some(ActiveMapSnapshot {
+                generation: 42,
                 area_id: "MapSyntheticCurrent".into(),
                 name: "MapSyntheticCurrent".into(),
                 level: 80,
@@ -592,7 +594,7 @@ mod tests {
             *events.borrow(),
             [
                 MapTrackerEvent::ResetSession,
-                MapTrackerEvent::FinishCurrent,
+                MapTrackerEvent::FinishCurrent(42),
                 MapTrackerEvent::Close,
             ]
         );

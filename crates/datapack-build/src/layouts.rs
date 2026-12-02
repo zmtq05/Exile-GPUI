@@ -51,6 +51,20 @@ pub fn cache_dir(build_dir: &Path) -> PathBuf {
     build_dir.join(exile_core::layouts::DIR)
 }
 
+fn previous_cache_dir(cache: &Path) -> PathBuf {
+    cache.with_extension("prev")
+}
+
+/// Call with the cache lock held so a publisher cannot race the restore.
+pub(crate) fn recover_cache(cache: &Path) -> anyhow::Result<()> {
+    let backup = previous_cache_dir(cache);
+    if !cache.try_exists()? && backup.try_exists()? {
+        fs::rename(&backup, cache)
+            .with_context(|| format!("지역 배치 그림 캐시 복구 실패: {}", backup.display()))?;
+    }
+    Ok(())
+}
+
 pub(crate) fn lock_cache(build_dir: &Path) -> anyhow::Result<staging::Lock> {
     // The lock must stay in place while the cache directory is replaced.
     staging::Lock::acquire(&build_dir.join(".layouts-lock"))
@@ -203,6 +217,7 @@ fn run_with(base: &str, source: &Source, build_dir: &Path) -> anyhow::Result<Rep
     let agent = agent()?;
     let _lock = lock_cache(build_dir)?;
     let cache = cache_dir(build_dir);
+    recover_cache(&cache)?;
     let version_bytes = fetch_retrying(&agent, &url(base, source, source.version), MAX_JSON_BYTES)?;
     let version = parse_version(&version_bytes)?;
     let list_bytes = fetch_retrying(&agent, &url(base, source, source.list), MAX_JSON_BYTES)?;
@@ -212,8 +227,9 @@ fn run_with(base: &str, source: &Source, build_dir: &Path) -> anyhow::Result<Rep
         .ok()
         .and_then(|bytes| parse_version(&bytes).ok());
     let cached_zones = cache.join(ZONES);
-    let (temporary, backup) =
+    let (temporary, _) =
         staging::generation_paths(build_dir, "layouts", "", &staging::generation_id()?);
+    let backup = previous_cache_dir(&cache);
     fs::create_dir(&temporary)?;
     let result = (|| {
         let zones = temporary.join(ZONES);
@@ -229,6 +245,12 @@ fn run_with(base: &str, source: &Source, build_dir: &Path) -> anyhow::Result<Rep
         fs::write(temporary.join(VERSION_FILE), &version_bytes)?;
         fs::write(temporary.join(LIST_FILE), &list_bytes)?;
 
+        // An interrupted cleanup can leave both generations in place.
+        if backup.try_exists()? {
+            fs::remove_dir_all(&backup).with_context(|| {
+                format!("이전 지역 배치 그림 캐시 제거 실패: {}", backup.display())
+            })?;
+        }
         let previous = cache.is_dir().then_some(backup.as_path());
         staging::replace_dir(&temporary, &cache, previous, || Ok(()))?;
         if let Some(previous) = previous {
@@ -459,6 +481,40 @@ mod tests {
             assert_eq!(fs::read(output.join("layouts").join(name)).unwrap(), image);
         }
         assert!(output.join(notice).is_file());
+    }
+
+    #[test]
+    fn packing_restores_the_previous_generation_after_interrupted_publication() {
+        let root = tempfile::tempdir().unwrap();
+        let build = root.path().join("build");
+        let cache = cache_dir(&build);
+        let backup = previous_cache_dir(&cache);
+        let zones = backup.join(ZONES);
+        let name = NAMES[0];
+        let v1_image = jpeg();
+        fs::create_dir_all(&zones).unwrap();
+        fs::write(backup.join(VERSION_FILE), br#"{"version":1}"#).unwrap();
+        fs::write(backup.join(LIST_FILE), format!(r#"{{"{name}":1}}"#)).unwrap();
+        fs::write(zones.join(name), &v1_image).unwrap();
+        assert!(!cache.exists());
+
+        let notices = root.path().join("tools/datapack/layouts/poe1");
+        fs::create_dir_all(&notices).unwrap();
+        fs::write(
+            notices.join(exile_core::layouts::NOTICE),
+            "Synthetic notice",
+        )
+        .unwrap();
+        let output = root.path().join("pack");
+        fs::create_dir(&output).unwrap();
+        crate::pack::copy_layouts(root.path(), &build, &output, Game::Poe1).unwrap();
+
+        assert_eq!(
+            fs::read(output.join("layouts").join(name)).unwrap(),
+            v1_image
+        );
+        assert_eq!(fs::read(cache.join(ZONES).join(name)).unwrap(), v1_image);
+        assert!(!backup.exists());
     }
 
     #[test]

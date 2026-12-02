@@ -139,6 +139,7 @@ fn side_areas_and_portal_reentry_keep_the_same_run() {
     assert_eq!(
         snapshot.current,
         Some(ActiveMapSnapshot {
+            generation: 1,
             area_id: MAP.to_owned(),
             name: "가짜로그맵".to_owned(),
             level: 80,

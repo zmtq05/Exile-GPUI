@@ -296,7 +296,8 @@ fn run(
                     code as u32 == ERROR_SHARING_VIOLATION.0
                         || code as u32 == ERROR_LOCK_VIOLATION.0
                 });
-                if !locked {
+                // 교체 파일이 나타날 때 이전 로그의 마지막 줄을 읽을 수 있게 한다.
+                if !locked && error.kind() != io::ErrorKind::NotFound {
                     active = None;
                 }
                 if !report_error(&tx, &mut status, path, error) {

@@ -648,12 +648,33 @@ fn publish_acts(
     backup: &Path,
     converted: Vec<(u8, String)>,
 ) -> anyhow::Result<()> {
+    let previous = match fs::read_dir(out_dir) {
+        Ok(entries) => {
+            for entry in entries {
+                let entry = entry?;
+                let name = entry.file_name();
+                if !entry.file_type()?.is_file()
+                    || !(1..=10).any(|act| name == format!("act-{act}.toml").as_str())
+                {
+                    bail!(
+                        "기존 변환 폴더에 예상하지 않은 항목: {}",
+                        entry.path().display()
+                    );
+                }
+            }
+            Some(backup)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => {
+            return Err(error)
+                .with_context(|| format!("기존 변환 폴더 확인 실패: {}", out_dir.display()));
+        }
+    };
     for (act, text) in converted {
         let path = temporary.join(format!("act-{act}.toml"));
         fs::write(&path, text)
             .with_context(|| format!("변환 가이드 쓰기 실패: {}", path.display()))?;
     }
-    let previous = out_dir.is_dir().then_some(backup);
     staging::replace_dir(temporary, out_dir, previous, || Ok(()))?;
     if let Some(previous) = previous {
         remove_temporary(previous);
@@ -673,6 +694,38 @@ fn remove_temporary(path: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_unexpected_file_preserves_all_published_acts_and_notes() {
+        let parent = tempfile::tempdir().unwrap();
+        let out_dir = parent.path().join("converted");
+        let temporary = parent.path().join(".converted-temporary");
+        let backup = parent.path().join(".converted-previous");
+        fs::create_dir(&out_dir).unwrap();
+        fs::create_dir(&temporary).unwrap();
+        let previous: Vec<_> = (1..=10)
+            .map(|act| {
+                (
+                    out_dir.join(format!("act-{act}.toml")),
+                    format!("previous = {act}\n").into_bytes(),
+                )
+            })
+            .chain([(out_dir.join("notes.txt"), b"keep these notes\r\n".to_vec())])
+            .collect();
+        for (path, bytes) in &previous {
+            fs::write(path, bytes).unwrap();
+        }
+        let converted = (1..=10)
+            .map(|act| (act, format!("new = {act}\n")))
+            .collect();
+
+        let error = publish_acts(&temporary, &out_dir, &backup, converted).unwrap_err();
+        assert!(format!("{error:#}").contains("notes.txt"), "{error:#}");
+        assert!(!backup.exists());
+        for (path, bytes) in previous {
+            assert_eq!(fs::read(path).unwrap(), bytes);
+        }
+    }
 
     #[test]
     fn a_staged_write_failure_preserves_all_published_acts() {

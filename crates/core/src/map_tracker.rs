@@ -47,6 +47,7 @@ pub fn classify_area(area: &AreaId, names: &Names, inside_run: bool) -> AreaKind
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ActiveMapSnapshot {
+    pub generation: u64,
     pub area_id: String,
     pub name: String,
     pub level: u32,
@@ -165,6 +166,7 @@ enum Location {
 }
 
 struct ActiveMap {
+    run_generation: u64,
     started_at: String,
     area_id: String,
     seed: Option<u64>,
@@ -180,6 +182,7 @@ struct ActiveMap {
 #[derive(Default)]
 pub struct MapTracker {
     active: Option<ActiveMap>,
+    run_generation: u64,
     clock: CampaignClock,
     stats: MapSessionStats,
     recent_runs: Vec<MapRunRecord>,
@@ -228,7 +231,9 @@ impl MapTracker {
                             active.awaiting_name = false;
                         } else {
                             self.finalize_active();
+                            self.run_generation += 1;
                             self.active = Some(ActiveMap {
+                                run_generation: self.run_generation,
                                 started_at: stamp(),
                                 area_id: area.as_str().to_owned(),
                                 seed: *seed,
@@ -339,6 +344,19 @@ impl MapTracker {
         self.finalize_active()
     }
 
+    pub fn finish_active_generation(
+        &mut self,
+        generation: u64,
+        now: Instant,
+        foreground: bool,
+        input_age: Option<Duration>,
+    ) -> bool {
+        self.active
+            .as_ref()
+            .is_some_and(|active| active.run_generation == generation)
+            && self.finish_active(now, foreground, input_age)
+    }
+
     fn finalize_active(&mut self) -> bool {
         let Some(active) = self.active.take() else {
             return false;
@@ -403,6 +421,7 @@ impl MapTracker {
     pub fn snapshot(&self) -> MapTrackerSnapshot {
         MapTrackerSnapshot {
             current: self.active.as_ref().map(|active| ActiveMapSnapshot {
+                generation: active.run_generation,
                 area_id: active.area_id.clone(),
                 name: active.name.clone(),
                 level: active.level,

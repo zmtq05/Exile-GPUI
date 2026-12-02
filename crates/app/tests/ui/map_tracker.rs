@@ -30,6 +30,7 @@ fn empty_snapshot() -> MapTrackerSnapshot {
 fn active_snapshot() -> MapTrackerSnapshot {
     MapTrackerSnapshot {
         current: Some(ActiveMapSnapshot {
+            generation: 1,
             area_id: "test-current".into(),
             name: "현재 견본\r\n지도".into(),
             level: 83,

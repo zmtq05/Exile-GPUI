@@ -193,6 +193,13 @@ impl ReadyState {
         (0..self.n_text.len()).any(|index| self.invalid_number(index))
     }
 
+    fn has_pending_discard(&self) -> bool {
+        self.dirty()
+            || self.has_invalid_numbers()
+            || (self.adding_list
+                && (!self.new_id_text.is_empty() || !self.new_name_text.is_empty()))
+    }
+
     fn list(&self) -> Option<&List> {
         self.selected_list
             .and_then(|index| self.draft.lists.get(index))
@@ -402,7 +409,7 @@ impl SearchEdits {
 
     pub(in crate::ui::settings_window) fn has_unsaved_changes(&self) -> bool {
         matches!(&self.state, LoadState::Ready(ready)
-            if ready.dirty() || ready.has_invalid_numbers() || ready.saving)
+            if ready.has_pending_discard() || ready.saving)
     }
 
     fn has_number_parse_error(&self) -> bool {
@@ -630,7 +637,7 @@ impl SettingsWindow {
             Action::Reload => {
                 if let LoadState::Ready(ready) = &mut self.search.state
                     && !std::mem::take(&mut ready.confirm_reload)
-                    && (ready.dirty() || ready.has_invalid_numbers())
+                    && ready.has_pending_discard()
                 {
                     ready.confirm_reload = true;
                     ready.confirm_delete_list = false;

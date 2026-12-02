@@ -101,6 +101,24 @@ fn tracker_event_allowed(
     epoch_matches && window_matches && (event == MapTrackerEvent::Close || foreground())
 }
 
+fn apply_tracker_action(
+    tracker: &mut MapTracker,
+    event: MapTrackerEvent,
+    now: Instant,
+    input_age: Option<Duration>,
+) -> bool {
+    match event {
+        MapTrackerEvent::FinishCurrent(run_generation) => {
+            tracker.finish_active_generation(run_generation, now, true, input_age)
+        }
+        MapTrackerEvent::ResetSession => {
+            tracker.reset_session(now, true, input_age);
+            true
+        }
+        MapTrackerEvent::Close => false,
+    }
+}
+
 impl Coordinator {
     pub(super) fn toggle_map_tracker(&mut self, cx: &mut AsyncApp) {
         if self.overlays.map_tracker.is_some() {
@@ -253,20 +271,16 @@ impl Coordinator {
         ) {
             return;
         }
-        match event {
-            MapTrackerEvent::Close => self.close_map_tracker(cx),
-            MapTrackerEvent::FinishCurrent => {
-                self.map_tracker
-                    .finish_active(Instant::now(), true, last_input_age());
-                self.flush_map_runs();
-                self.sync_map_tracker_view(cx);
-            }
-            MapTrackerEvent::ResetSession => {
-                self.map_tracker
-                    .reset_session(Instant::now(), true, last_input_age());
-                self.flush_map_runs();
-                self.sync_map_tracker_view(cx);
-            }
+        if event == MapTrackerEvent::Close {
+            self.close_map_tracker(cx);
+        } else if apply_tracker_action(
+            &mut self.map_tracker,
+            event,
+            Instant::now(),
+            last_input_age(),
+        ) {
+            self.flush_map_runs();
+            self.sync_map_tracker_view(cx);
         }
     }
 }
@@ -367,7 +381,7 @@ mod tests {
     #[test]
     fn finish_and_reset_require_live_foreground_but_close_does_not() {
         for event in [
-            MapTrackerEvent::FinishCurrent,
+            MapTrackerEvent::FinishCurrent(1),
             MapTrackerEvent::ResetSession,
         ] {
             assert!(!tracker_event_allowed(true, true, event, || false));
@@ -414,7 +428,13 @@ mod tests {
             || "2026-01-01T00:00:00Z".to_owned(),
         );
 
-        assert!(tracker.finish_active(now, true, Some(Duration::ZERO)));
+        let generation = tracker.snapshot().current.unwrap().generation;
+        assert!(apply_tracker_action(
+            &mut tracker,
+            MapTrackerEvent::FinishCurrent(generation),
+            now,
+            Some(Duration::ZERO),
+        ));
         enqueue_map_runs(&mut tracker, &path, &queue);
         assert!(tracker.snapshot().current.is_none());
         assert_eq!(tracker.snapshot().stats.completed_runs, 1);
@@ -429,6 +449,54 @@ mod tests {
             format!(
                 "\u{FEFF}{MAP_RUNS_CSV_HEADER}\"2026-01-01T00:00:00Z\",\"MapSyntheticFinish\",\"MapSyntheticFinish\",80,0,0,1\n"
             )
+        );
+    }
+
+    #[test]
+    fn queued_finish_for_previous_map_does_not_finish_the_next_map() {
+        let mut tracker = MapTracker::new();
+        let names = Names::default();
+        let now = Instant::now();
+        let start_map = |tracker: &mut MapTracker, area: &str| {
+            apply_tracker_log(
+                tracker,
+                &names,
+                &LogEvent::AreaGenerated {
+                    level: 80,
+                    area: area.into(),
+                    seed: None,
+                },
+                now,
+                true,
+                Some(Duration::ZERO),
+            )
+        };
+        assert!(start_map(&mut tracker, "MapSyntheticFirst"));
+        let generation = tracker.snapshot().current.unwrap().generation;
+        assert_eq!(generation, 1);
+        let queued = MapTrackerEvent::FinishCurrent(generation);
+
+        assert!(start_map(&mut tracker, "MapSyntheticSecond"));
+        let current = tracker.snapshot().current.unwrap();
+        assert_eq!(current.area_id, "MapSyntheticSecond");
+        assert_eq!(current.generation, 2);
+        assert!(current.active);
+
+        assert!(!apply_tracker_action(
+            &mut tracker,
+            queued,
+            now + Duration::from_secs(1),
+            Some(Duration::ZERO),
+        ));
+        let snapshot = tracker.snapshot();
+        assert_eq!(snapshot.current, Some(current));
+        assert_eq!(snapshot.stats.completed_runs, 1);
+        let csv = tracker.take_finished_csv();
+        assert_eq!(csv.len(), 1);
+        assert!(
+            csv[0]
+                .row
+                .ends_with("\"MapSyntheticFirst\",\"MapSyntheticFirst\",80,0,0,1\n")
         );
     }
 

@@ -1,5 +1,7 @@
 use exile_core::search_strings::{EntryBody, MAX_STRING_CHARS, NumberRange, new_list_id_error};
-use gpui::{Context, Div, Focusable as _, SharedString, Stateful, div, prelude::*, rgb};
+use gpui::{
+    ClickEvent, Context, Div, Focusable as _, SharedString, Stateful, div, prelude::*, rgb,
+};
 
 use super::{Action, Field, LoadState, ReadyState, RowAction, SearchStatus, SettingsWindow};
 use crate::ui::{
@@ -159,7 +161,12 @@ impl SearchSection<'_, '_> {
         }))
         .when(enabled, |button| {
             button.on_click(self.cx.listener(move |this, event, window, cx| {
-                if !copy_expression || is_left_click(event) {
+                let activate = match event {
+                    ClickEvent::Mouse(_) => is_left_click(event),
+                    ClickEvent::Keyboard(_) => true,
+                    ClickEvent::Touch(_) => !copy_expression,
+                };
+                if activate {
                     this.search_action(action, window, cx);
                 }
             }))
