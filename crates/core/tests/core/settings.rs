@@ -104,22 +104,6 @@ fn chat_macros_reject_invalid_destinations_and_commands() {
 }
 
 #[test]
-fn chat_macro_list_editor_preserves_literal_commas_and_quotes() {
-    let key = SettingKey::CustomMacroCommands;
-    let mut settings = Settings::default();
-    let commands = ["/dnd 자리 비움, 잠시", "/afk \"돌아옴\""];
-    settings.chat_macros.custom = commands.map(str::to_owned).into();
-    assert_eq!(
-        parse_chat_macro_list(key, &chat_macro_list_text(&settings, key)).unwrap(),
-        commands
-    );
-    assert!(parse_chat_macro_list(key, "[42]").is_err());
-    assert!(
-        parse_chat_macro_list(SettingKey::FastTravelDestinations, "['guild', 'guild']").is_err()
-    );
-}
-
-#[test]
 fn bad_hotkey_reports_line() {
     let text = "[hotkeys]\nguide_prev = \"F3\"\nguide_next = \"F99\"\n";
     let d = Settings::parse(Path::new("settings.toml"), text).unwrap_err();

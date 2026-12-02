@@ -2,13 +2,13 @@ use std::{path::Path, time::Duration};
 
 use exile_core::{
     game::Game,
-    settings::{Hotkey, SettingKey, SettingKey::*, Settings, chat_macro_list_text},
+    settings::{Hotkey, SettingKey, SettingKey::*, Settings},
 };
 use gpui::{Context, Entity, Subscription, Task, prelude::*};
 
 use super::{
     super::{ApplyResult, SettingsWindow, TextInput, UiSettings},
-    CHAT_LISTS, NumberField, OTHER_NUMBERS, PATHS, TIMINGS,
+    NumberField, OTHER_NUMBERS, PATHS, TIMINGS,
 };
 use crate::ui::pending_settings::{PendingSettings, PendingValue};
 
@@ -58,10 +58,7 @@ impl EditInput {
                 if numeric {
                     view.edits.pending.set_number_text(key, text);
                     view.edits.after_edit();
-                } else if matches!(key, FastTravelDestinations | CustomMacroCommands) {
-                    view.edits.pending.set_chat_macro_text(key, text);
-                    view.edits.after_edit();
-                } else {
+                } else if key != CustomMacroCommands {
                     view.edits.set(key, PendingValue::Text(text.to_owned()));
                     view.edits.probe_path(key, true, cx);
                 }
@@ -98,7 +95,7 @@ pub(super) struct Recording {
 pub(in crate::ui::settings_window) struct SettingsEdits {
     pub(super) pending: PendingSettings,
     paths: [EditInput; PATHS.len()],
-    chat_lists: [EditInput; CHAT_LISTS.len()],
+    macro_draft: EditInput,
     timings: [EditInput; TIMINGS.len()],
     other_numbers: [EditInput; OTHER_NUMBERS.len()],
     pub(super) changed: usize,
@@ -116,8 +113,7 @@ impl SettingsEdits {
         cx: &mut Context<SettingsWindow>,
     ) -> Self {
         let paths = PATHS.map(|(key, _, _)| EditInput::new(key, path_text(&base, key), false, cx));
-        let chat_lists = CHAT_LISTS
-            .map(|(key, _)| EditInput::new(key, chat_macro_list_text(&base, key), false, cx));
+        let macro_draft = EditInput::new(CustomMacroCommands, String::new(), false, cx);
         let mut numbers = |field: NumberField| {
             EditInput::new(field.key, (field.value)(&base).to_string(), true, cx)
         };
@@ -126,7 +122,7 @@ impl SettingsEdits {
         let mut edits = Self {
             pending: PendingSettings::new_for_game(base, game),
             paths,
-            chat_lists,
+            macro_draft,
             timings,
             other_numbers,
             changed: 0,
@@ -198,7 +194,7 @@ impl SettingsEdits {
     pub(super) fn fields(&self) -> impl Iterator<Item = &EditInput> {
         self.paths
             .iter()
-            .chain(&self.chat_lists)
+            .chain(std::iter::once(&self.macro_draft))
             .chain(&self.timings)
             .chain(&self.other_numbers)
     }
@@ -206,7 +202,7 @@ impl SettingsEdits {
     pub(super) fn field_mut(&mut self, key: SettingKey) -> &mut EditInput {
         self.paths
             .iter_mut()
-            .chain(&mut self.chat_lists)
+            .chain(std::iter::once(&mut self.macro_draft))
             .chain(&mut self.timings)
             .chain(&mut self.other_numbers)
             .find(|field| field.key == key)
@@ -230,6 +226,14 @@ impl SettingsEdits {
         }
     }
 
+    pub(super) fn edit_chat_list(&mut self, key: SettingKey, edit: impl FnOnce(&mut Vec<String>)) {
+        if self.is_saving() {
+            return;
+        }
+        self.pending.edit_chat_list(key, edit);
+        self.after_edit();
+    }
+
     pub(super) fn revert(&mut self, cx: &mut Context<SettingsWindow>) {
         self.pending.revert();
         self.after_edit();
@@ -246,9 +250,6 @@ impl SettingsEdits {
             }
         }
         let base = self.pending.base();
-        for input in &mut self.chat_lists {
-            input.reset(chat_macro_list_text(base, input.key), cx);
-        }
         for (input, field) in self
             .timings
             .iter_mut()

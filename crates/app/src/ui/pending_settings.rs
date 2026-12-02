@@ -2,7 +2,7 @@ use exile_core::{
     game::Game,
     input::ResolvedKey,
     map_info::{ModDanger, all_rules, effective_danger},
-    settings::{FieldError, Hotkey, SettingKey, Settings, changed_count, parse_chat_macro_list},
+    settings::{FieldError, Hotkey, SettingKey, Settings, changed_count},
 };
 
 pub enum PendingValue {
@@ -165,21 +165,14 @@ impl PendingSettings {
         }
     }
 
-    pub fn set_chat_macro_text(&mut self, key: SettingKey, text: &str) {
-        match parse_chat_macro_list(key, text) {
-            Ok(list) => {
-                match key {
-                    SettingKey::FastTravelDestinations => {
-                        self.pending.chat_macros.fast_travel = list
-                    }
-                    SettingKey::CustomMacroCommands => self.pending.chat_macros.custom = list,
-                    _ => unreachable!("채팅 매크로 목록이 아닙니다"),
-                }
-                self.clear_invalid_text(key);
-                self.revalidate(Some(key));
-            }
-            Err(error) => self.set_invalid_text(key, error),
-        }
+    pub fn edit_chat_list(&mut self, key: SettingKey, edit: impl FnOnce(&mut Vec<String>)) {
+        let macros = &mut self.pending.chat_macros;
+        edit(match key {
+            SettingKey::FastTravelDestinations => &mut macros.fast_travel,
+            SettingKey::CustomMacroCommands => &mut macros.custom,
+            _ => unreachable!("채팅 매크로 목록이 아닙니다"),
+        });
+        self.revalidate(Some(key));
     }
 
     fn clear_invalid_text(&mut self, key: SettingKey) {
@@ -269,6 +262,44 @@ impl PendingSettings {
 mod tests {
     use super::*;
     use exile_core::settings::save_settings;
+
+    #[test]
+    fn chat_list_edits_count_changed_fields_and_round_trip() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.toml");
+        let source = "[chat_macros]\nfast_travel = ['guild', 'heist', 'delve']\n";
+        std::fs::write(&path, source).unwrap();
+        let mut settings = PendingSettings::new(Settings::parse(&path, source).unwrap());
+        assert_eq!(settings.changed_count(), 0);
+
+        settings.edit_chat_list(SettingKey::FastTravelDestinations, |list| list.swap(0, 1));
+        assert_eq!(settings.changed_count(), 1);
+        settings.edit_chat_list(SettingKey::FastTravelDestinations, |list| {
+            assert_eq!(list.remove(1), "guild");
+            list.push("guild".into());
+        });
+        assert_eq!(settings.changed_count(), 1);
+        settings.edit_chat_list(SettingKey::CustomMacroCommands, |list| {
+            list.push("/afk 잠시, 곧 돌아옴".into());
+        });
+        assert_eq!(settings.changed_count(), 2);
+        assert!(!settings.has_errors());
+
+        save_settings(
+            &path,
+            settings.base(),
+            settings.pending(),
+            exile_platform::keys::resolve,
+        )
+        .unwrap();
+        let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(saved, *settings.pending());
+        assert_eq!(saved.chat_macros.fast_travel, ["heist", "delve", "guild"]);
+        assert_eq!(
+            saved.chat_macros.custom,
+            ["/exit", "/dnd", "/afk 잠시, 곧 돌아옴"]
+        );
+    }
 
     #[test]
     fn cycling_appends_a_rule_and_preserves_existing_inline_comments() {

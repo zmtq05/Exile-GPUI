@@ -101,6 +101,39 @@ fn page_buttons_scroll_and_switching_tabs_resets_to_top() {
 }
 
 #[test]
+fn toggling_filters_resets_scroll_to_top() {
+    let mut app = TestAppContext::single();
+    let (_, cx) = open(&mut app, SheetTab::Betrayal);
+    let click = |cx: &mut VisualTestContext, selector| {
+        let center = cx.debug_bounds(selector).unwrap().center();
+        cx.simulate_click(center, Modifiers::default());
+        cx.run_until_parked();
+    };
+    let first_member = "cheat-sheet-row-그라비시우스";
+    let top = cx.debug_bounds(first_member).unwrap().origin.y;
+
+    // 추천만 and 수송 both keep the Betrayal list scrollable on their own.
+    for filter in [
+        "cheatsheet-filter-high",
+        "cheatsheet-filter-high",
+        "cheatsheet-filter-0",
+        "cheatsheet-filter-all",
+    ] {
+        click(cx, "cheatsheet-page-down");
+        assert!(
+            cx.debug_bounds(first_member).unwrap().origin.y < top,
+            "{filter}"
+        );
+        click(cx, filter);
+        assert_eq!(
+            cx.debug_bounds(first_member).unwrap().origin.y,
+            top,
+            "{filter}"
+        );
+    }
+}
+
+#[test]
 fn close_button_emits_close() {
     let mut app = TestAppContext::single();
     let (view, cx) = open(&mut app, SheetTab::VendorRecipes);

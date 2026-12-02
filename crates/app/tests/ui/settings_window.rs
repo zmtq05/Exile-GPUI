@@ -925,6 +925,163 @@ fn revert_restores_base() {
     assert!(!opened.shows("settings-apply-band"));
 }
 
+const CHAT_MACRO_SETTINGS: &str = "[chat_macros]\nfast_travel = ['guild', 'heist']\n";
+
+#[test]
+fn moving_a_fast_travel_destination_updates_the_pending_order_and_reverts() {
+    let (mut opened, _dir, _) = open_pending_on(CHAT_MACRO_SETTINGS, SettingsSection::Hotkeys);
+    assert!(opened.shows("settings-fast_travel-0:guild"));
+    assert!(opened.shows("settings-fast_travel-1:heist"));
+    opened.click("settings-fast_travel-0-down");
+    assert!(opened.shows("settings-fast_travel-0:heist"));
+    assert!(opened.shows("settings-fast_travel-1:guild"));
+    assert!(opened.shows("settings-apply"));
+
+    opened.click("settings-revert");
+    assert!(opened.shows("settings-fast_travel-0:guild"));
+    assert!(opened.shows("settings-fast_travel-1:heist"));
+    assert!(!opened.shows("settings-apply-band"));
+}
+
+#[test]
+fn removing_a_fast_travel_destination_exposes_a_chip_that_appends_it() {
+    let (mut opened, _dir, _) = open_pending_on(CHAT_MACRO_SETTINGS, SettingsSection::Hotkeys);
+    assert!(!opened.shows("settings-fast_travel-add-guild"));
+    opened.click("settings-fast_travel-0-remove");
+    assert!(!opened.shows("settings-fast_travel-0:guild"));
+    assert!(opened.shows("settings-fast_travel-0:heist"));
+
+    opened.click("settings-fast_travel-add-guild");
+    assert!(opened.shows("settings-fast_travel-0:heist"));
+    assert!(opened.shows("settings-fast_travel-1:guild"));
+    assert!(!opened.shows("settings-fast_travel-add-guild"));
+}
+
+#[test]
+fn adding_a_custom_macro_trims_the_draft_clears_it_and_persists_after_apply() {
+    let (mut opened, _dir, path) = open_pending_on(CHAT_MACRO_SETTINGS, SettingsSection::Hotkeys);
+    opened.click("settings-custom");
+    opened.cx.simulate_input("  /oos  ");
+    assert!(!opened.shows("settings-apply-band"));
+    opened.click("settings-custom-add");
+    assert!(opened.shows("settings-custom-2:/oos"));
+    assert!(opened.shows("settings-custom-value:"));
+
+    opened.click("settings-apply");
+    opened.cx.run_until_parked();
+    assert_eq!(
+        opened.outcomes.borrow().as_slice(),
+        [ApplyResult::RestartStarted(SettingsSection::Hotkeys)]
+    );
+    opened.cx.update(|window, _| window.remove_window());
+    let mut reopened = reopen_pending(&path, SettingsSection::Hotkeys);
+    assert!(reopened.shows("settings-custom-2:/oos"));
+    assert!(!reopened.shows("settings-apply-band"));
+}
+
+#[test]
+fn custom_macro_add_is_disabled_for_blank_drafts_and_at_nine_commands() {
+    let source = concat!(
+        "[chat_macros]\nfast_travel = []\n",
+        "custom = ['/one', '/two', '/three', '/four', '/five', '/six', '/seven', '/eight']\n",
+    );
+    let (mut opened, _dir, _) = open_pending_on(source, SettingsSection::Hotkeys);
+    assert!(opened.shows("settings-custom-add-disabled"));
+    assert!(!opened.shows("settings-custom-add-error"));
+    opened.click("settings-custom");
+    opened.cx.simulate_input("   ");
+    assert!(opened.shows("settings-custom-add-disabled"));
+    assert!(!opened.shows("settings-custom-add-error"));
+
+    opened.cx.simulate_input("/nine");
+    opened.click("settings-custom-add");
+    assert!(opened.shows("settings-custom-8:/nine"));
+    opened.click("settings-custom");
+    opened.cx.simulate_input("/ten");
+    assert!(opened.shows("settings-custom-add-disabled"));
+    assert!(opened.shows("settings-custom-add-error"));
+    opened.click("settings-custom-add-disabled");
+    assert!(!opened.shows("settings-custom-9:/ten"));
+    assert!(opened.shows("settings-custom-value:/ten"));
+}
+
+#[test]
+fn custom_macro_add_ignores_mouse_down_during_composition() {
+    assert_composing_macro_click_is_ignored(false);
+}
+
+#[test]
+fn custom_macro_add_ignores_mouse_down_before_composition_redraw() {
+    assert_composing_macro_click_is_ignored(true);
+}
+
+fn assert_composing_macro_click_is_ignored(before_redraw: bool) {
+    let (mut opened, _dir, _) = open_pending_on(CHAT_MACRO_SETTINGS, SettingsSection::Hotkeys);
+    opened.click("settings-custom");
+    opened.cx.simulate_input("/oos");
+    let position = opened
+        .cx
+        .debug_bounds("settings-custom-add")
+        .unwrap()
+        .center();
+    let down = MouseDownEvent {
+        position,
+        button: MouseButton::Left,
+        modifiers: Modifiers::default(),
+        click_count: 1,
+        first_mouse: false,
+    };
+    let draft = opened.view.read_with(opened.cx, |view, _| {
+        view.edit_input(SettingKey::CustomMacroCommands)
+            .unwrap()
+            .clone()
+    });
+    opened.cx.update(|window, cx| {
+        draft.update(cx, |input, cx| {
+            input.replace_and_mark_text_in_range(None, "명", None, window, cx);
+        });
+        if before_redraw {
+            let result = window.dispatch_event(PlatformInput::MouseDown(down.clone()), cx);
+            assert!(!result.propagate);
+        }
+    });
+    if !before_redraw {
+        opened.cx.run_until_parked();
+        assert!(opened.shows("settings-custom-add-disabled"));
+        opened.cx.update(|window, cx| {
+            let result = window.dispatch_event(PlatformInput::MouseDown(down), cx);
+            assert!(!result.propagate);
+        });
+    }
+
+    draft.update_in(opened.cx, |input, window, cx| input.unmark_text(window, cx));
+    opened.cx.run_until_parked();
+    assert!(opened.shows("settings-custom-add"));
+    opened
+        .cx
+        .simulate_mouse_up(position, MouseButton::Left, Modifiers::default());
+    assert!(opened.shows("settings-custom-0:/exit"));
+    assert!(opened.shows("settings-custom-1:/dnd"));
+    assert!(!opened.shows("settings-custom-2:/oos명"));
+    assert!(!opened.shows("settings-apply-band"));
+}
+
+#[test]
+fn poe2_fast_travel_explains_that_only_guild_appears_in_the_menu() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut opened = open_configured_for_game(
+        UiSettings::new(
+            Settings::default(),
+            dir.path().join("settings.toml"),
+            dir.path().join("search_strings.toml"),
+            |_| Ok(()),
+        ),
+        SettingsSection::Hotkeys,
+        Game::Poe2,
+    );
+    assert!(opened.shows("settings-fast_travel-poe2-note"));
+}
+
 #[test]
 fn map_mod_controls_are_poe1_only_and_poe2_saves_preserve_map_info() {
     let source = concat!(

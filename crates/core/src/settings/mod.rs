@@ -23,7 +23,7 @@ use validate::{
     tolerance, wheel_throttle_ms,
 };
 
-pub use fields::{changed_count, changed_edits, chat_macro_list_text, parse_chat_macro_list};
+pub use fields::{changed_count, changed_edits};
 pub use save::{DEFAULT_SETTINGS_TOML, save_edits, save_settings, save_ui};
 pub use validate::{binding_label, validate};
 

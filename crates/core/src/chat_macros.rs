@@ -11,6 +11,7 @@ pub const FAST_TRAVEL_DESTINATIONS: [&str; 7] = [
     "delve",
     "guild",
 ];
+pub const MAX_CUSTOM_COMMANDS: usize = 9;
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -55,7 +56,7 @@ fn custom_commands<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Er
 }
 
 pub(crate) fn normalize_commands(commands: &mut [String]) -> Result<(), &'static str> {
-    if commands.len() > 9 {
+    if commands.len() > MAX_CUSTOM_COMMANDS {
         return Err("사용자 명령은 최대 9개입니다");
     }
     for command in commands {
@@ -67,7 +68,7 @@ pub(crate) fn normalize_commands(commands: &mut [String]) -> Result<(), &'static
     Ok(())
 }
 
-pub(crate) fn normalize_command(command: &str) -> Result<&str, &'static str> {
+pub fn normalize_command(command: &str) -> Result<&str, &'static str> {
     if command.contains('\0') {
         return Err("사용자 명령에는 NUL 문자를 사용할 수 없습니다");
     }

@@ -1,13 +1,14 @@
 use exile_core::{
+    chat_macros::{FAST_TRAVEL_DESTINATIONS, MAX_CUSTOM_COMMANDS, normalize_command},
     map_info::{ModDanger, all_rules, effective_danger},
     settings::{FieldError, Hotkey, SettingKey, SettingKey::*, binding_label},
 };
 use gpui::{Context, Div, Focusable as _, SharedString, div, prelude::*};
 
 use super::{
-    super::SettingsWindow, CAPTURE_TOLERANCE, CHAT_LISTS, DEBUG_FLAGS, GUIDE_PATH, HOTKEYS,
-    LOOKAHEAD, NumberField, PATHS, SAVE_FAILED_CAPTURE_LABEL, TIMINGS, button_kind, issue,
-    state::Recording,
+    super::SettingsWindow, CAPTURE_TOLERANCE, CUSTOM_MACRO_LABEL, DEBUG_FLAGS, FAST_TRAVEL_LABEL,
+    GUIDE_PATH, HOTKEYS, LOOKAHEAD, NumberField, PATHS, SAVE_FAILED_CAPTURE_LABEL, TIMINGS,
+    button_kind, issue, state::Recording,
 };
 use crate::ui::{
     pending_settings::PendingValue,
@@ -55,12 +56,239 @@ impl SettingsWindow {
                     .iter()
                     .map(|field| self.number_row(field, scale, cx)),
             )
-            .child(theme::settings_heading(
-                "채팅 매크로 목록 (TOML 배열)",
+            .child(theme::settings_heading("채팅 매크로", theme, scale))
+            .child(self.fast_travel_row(scale, cx))
+            .child(self.custom_macro_row(scale, cx))
+    }
+
+    fn fast_travel_row(&self, scale: f32, cx: &Context<Self>) -> Div {
+        let theme = cx.global::<Theme>();
+        let list = &self.edits.pending.pending().chat_macros.fast_travel;
+        let ready = !self.edits.is_saving();
+        let column = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .gap(theme.px(2., scale))
+            .child(
+                div()
+                    .text_color(theme::MUTED_TEXT)
+                    .child("짧게 누름: /hideout (고정)"),
+            )
+            .children(list.iter().enumerate().map(|(i, dest)| {
+                let prefix = format!("settings-fast_travel-{i}");
+                let selector = format!("{prefix}:{dest}");
+                div()
+                    .flex()
+                    .items_center()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .when(!self.poe1 && dest != "guild", |label| {
+                                label.text_color(theme::MUTED_TEXT)
+                            })
+                            .debug_selector(move || selector)
+                            .child(format!("/{dest}")),
+                    )
+                    .children(self.chat_list_buttons(
+                        FastTravelDestinations,
+                        &prefix,
+                        i,
+                        list.len(),
+                        scale,
+                        cx,
+                    ))
+            }))
+            .child(
+                div().flex().flex_wrap().gap(theme.px(4., scale)).children(
+                    FAST_TRAVEL_DESTINATIONS
+                        .into_iter()
+                        .filter(|dest| !list.iter().any(|item| item == dest))
+                        .map(|dest| {
+                            chat_list_button(
+                                format!("/{dest}"),
+                                format!("settings-fast_travel-add-{dest}"),
+                                ready,
+                                theme,
+                                scale,
+                                cx,
+                                move |this, cx| {
+                                    this.edits.edit_chat_list(FastTravelDestinations, |list| {
+                                        if !list.iter().any(|item| item == dest) {
+                                            list.push(dest.into());
+                                        }
+                                    });
+                                    this.remeasure = true;
+                                    cx.notify();
+                                },
+                            )
+                            .border(theme::px(theme::BORDER_WIDTH, scale))
+                            .border_color(theme::BUTTON_BORDER)
+                            .rounded(theme.px(4., scale))
+                        }),
+                ),
+            )
+            .when(!self.poe1, |column| {
+                column.child(
+                    div()
+                        .text_color(theme::MUTED_TEXT)
+                        .debug_selector(|| "settings-fast_travel-poe2-note".into())
+                        .child("PoE2에서는 /guild만 메뉴에 나옵니다"),
+                )
+            });
+        self.field_row(FastTravelDestinations, FAST_TRAVEL_LABEL, column, scale, cx)
+    }
+
+    fn custom_macro_row(&self, scale: f32, cx: &Context<Self>) -> Div {
+        let theme = cx.global::<Theme>();
+        let list = &self.edits.pending.pending().chat_macros.custom;
+        let ready = !self.edits.is_saving();
+        let draft = self
+            .edit_input(CustomMacroCommands)
+            .expect("사용자 명령 입력 칸");
+        let draft = draft.read(cx);
+        let text = if draft.is_composing() {
+            ""
+        } else {
+            draft.text()
+        };
+        let command = normalize_command(text);
+        let at_limit = list.len() >= MAX_CUSTOM_COMMANDS;
+        let enabled = ready && command.is_ok() && !at_limit;
+        let error = if at_limit {
+            Some("사용자 명령은 최대 9개입니다")
+        } else if !text.trim().is_empty() {
+            command.err()
+        } else {
+            None
+        };
+        let column = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .gap(theme.px(2., scale))
+            .children(list.iter().enumerate().map(|(i, cmd)| {
+                let prefix = format!("settings-custom-{i}");
+                let selector = format!("{prefix}:{cmd}");
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(theme.px(4., scale))
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .text_color(theme::MUTED_TEXT)
+                            .child(if i == 0 { "짧게 누름" } else { "메뉴" }),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .debug_selector(move || selector)
+                            .child(cmd.clone()),
+                    )
+                    .children(self.chat_list_buttons(
+                        CustomMacroCommands,
+                        &prefix,
+                        i,
+                        list.len(),
+                        scale,
+                        cx,
+                    ))
+            }))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(theme.px(4., scale))
+                    .child(self.text_field(CustomMacroCommands, Some("/명령"), scale, cx))
+                    .child(chat_list_button(
+                        "추가",
+                        if enabled {
+                            "settings-custom-add"
+                        } else {
+                            "settings-custom-add-disabled"
+                        }
+                        .into(),
+                        enabled,
+                        theme,
+                        scale,
+                        cx,
+                        Self::add_custom_macro,
+                    )),
+            )
+            .when_some(error, |column, message| {
+                column.child(
+                    issue(message.into(), false)
+                        .debug_selector(|| "settings-custom-add-error".into()),
+                )
+            });
+        self.field_row(CustomMacroCommands, CUSTOM_MACRO_LABEL, column, scale, cx)
+    }
+
+    fn chat_list_buttons(
+        &self,
+        key: SettingKey,
+        prefix: &str,
+        i: usize,
+        len: usize,
+        scale: f32,
+        cx: &Context<Self>,
+    ) -> [gpui::Stateful<Div>; 3] {
+        let theme = cx.global::<Theme>();
+        let ready = !self.edits.is_saving();
+        [
+            ("▲", "up", i > 0, Some(i.saturating_sub(1))),
+            ("▼", "down", i + 1 < len, Some(i + 1)),
+            ("삭제", "remove", true, None),
+        ]
+        .map(|(label, suffix, available, target)| {
+            chat_list_button(
+                label,
+                format!("{prefix}-{suffix}"),
+                ready && available,
                 theme,
                 scale,
-            ))
-            .children(CHAT_LISTS.map(|(key, label)| self.path_row(key, label, None, scale, cx)))
+                cx,
+                move |this, cx| {
+                    if let Some(target) = target {
+                        this.edits.edit_chat_list(key, |list| list.swap(i, target));
+                    } else {
+                        this.edits.edit_chat_list(key, |list| {
+                            list.remove(i);
+                        });
+                        this.remeasure = true;
+                    }
+                    cx.notify();
+                },
+            )
+        })
+    }
+
+    fn add_custom_macro(&mut self, cx: &mut Context<Self>) {
+        let input = self
+            .edit_input(CustomMacroCommands)
+            .expect("사용자 명령 입력 칸");
+        let input = input.read(cx);
+        if self.edits.is_saving()
+            || input.is_composing()
+            || self.edits.pending.pending().chat_macros.custom.len() >= MAX_CUSTOM_COMMANDS
+        {
+            return;
+        }
+        let Ok(command) = normalize_command(input.text()) else {
+            return;
+        };
+        let command = command.to_owned();
+        self.edits
+            .edit_chat_list(CustomMacroCommands, |list| list.push(command));
+        self.edits
+            .field_mut(CustomMacroCommands)
+            .reset(String::new(), cx);
+        self.remeasure = true;
+        cx.notify();
     }
 
     pub(in crate::ui::settings_window) fn debug_flags(
@@ -391,12 +619,11 @@ impl SettingsWindow {
         cx: &Context<Self>,
     ) -> Div {
         let input = self.edit_input(key).expect("편집 입력 칸");
-        let text = input.read(cx).text();
+        let input_state = input.read(cx);
+        let text =
+            (key != CustomMacroCommands || !input_state.is_composing()).then(|| input_state.text());
         let theme = cx.global::<Theme>();
-        let selector = match key {
-            FastTravelDestinations => "fast_travel_destinations",
-            _ => key.name(),
-        };
+        let selector = key.name();
         let field = div()
             .relative()
             .flex()
@@ -407,7 +634,7 @@ impl SettingsWindow {
         if self.edits.is_saving() {
             return field
                 .text_color(theme::MUTED_TEXT)
-                .child(SharedString::from(text));
+                .child(SharedString::from(text.unwrap_or_default()));
         }
         field
             .capture_any_mouse_down(cx.listener(move |this, _, window, cx| {
@@ -422,11 +649,13 @@ impl SettingsWindow {
                     .flex()
                     .flex_1()
                     .min_w_0()
-                    .debug_selector(|| format!("settings-{selector}-value:{text}"))
+                    .debug_selector(|| {
+                        format!("settings-{selector}-value:{}", text.unwrap_or_default())
+                    })
                     .child(input.clone()),
             )
             .when_some(
-                placeholder.filter(|_| text.is_empty()),
+                placeholder.filter(|_| text == Some("")),
                 |field, placeholder| {
                     field.child(
                         div()
@@ -489,6 +718,33 @@ impl SettingsWindow {
     }
 }
 
+fn chat_list_button(
+    label: impl Into<SharedString>,
+    id: String,
+    enabled: bool,
+    theme: &Theme,
+    scale: f32,
+    cx: &Context<SettingsWindow>,
+    click: impl Fn(&mut SettingsWindow, &mut Context<SettingsWindow>) + 'static,
+) -> gpui::Stateful<Div> {
+    theme::settings_button(label, button_kind(enabled, false), theme, scale)
+        .id(SharedString::from(id.clone()))
+        .debug_selector(move || id)
+        .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
+            if this.any_composing(cx) {
+                window.prevent_default();
+                cx.stop_propagation();
+            }
+        }))
+        .when(enabled, |button| {
+            button.on_click(cx.listener(move |this, _, _, cx| {
+                if !this.any_composing(cx) {
+                    click(this, cx);
+                }
+            }))
+        })
+}
+
 fn value_help(key: SettingKey) -> Option<&'static str> {
     Some(match key {
         LookaheadSteps => "현재 가이드 단계부터 완료 조건을 확인할 다음 단계 수입니다.",
@@ -497,10 +753,10 @@ fn value_help(key: SettingKey) -> Option<&'static str> {
         PasteDelayMs => "검색 문자열을 붙여넣을 때 다음 입력 전까지 기다리는 시간입니다.",
         WheelThrottleMs => "연달아 돌린 휠을 새 붙여넣기로 처리하는 최소 간격입니다.",
         OmniLongPressMs => "omni 키나 채팅 매크로 키를 길게 눌렀다고 판단하는 시간입니다.",
-        FastTravelDestinations => "허용할 이동 목적지를 메뉴 순서대로 입력합니다. 예: [\"guild\"]",
-        CustomMacroCommands => {
-            "첫 명령은 짧게 눌렀을 때, 이후 명령은 길게 눌렀을 때의 메뉴에 씁니다. 예: [\"/exit\", \"/dnd\"]"
+        FastTravelDestinations => {
+            "짧게 누르면 /hideout, 길게 누르면 이 순서의 메뉴. PoE2는 guild만 사용"
         }
+        CustomMacroCommands => "첫 명령은 짧게 누름, 나머지는 길게 누름 메뉴. 최대 9개",
         LongPressMs => "이전·다음 단계 단축키를 길게 눌렀다고 판단하는 시간입니다.",
         _ => return None,
     })

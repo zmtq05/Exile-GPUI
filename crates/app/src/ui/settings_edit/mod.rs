@@ -28,10 +28,8 @@ const PATHS: [PathField; 5] = [
     (DatapackDir, "데이터 팩", Some("자동")),
     GUIDE_PATH,
 ];
-const CHAT_LISTS: [(SettingKey, &str); 2] = [
-    (FastTravelDestinations, "이동 목적지"),
-    (CustomMacroCommands, "사용자 명령"),
-];
+const FAST_TRAVEL_LABEL: &str = "이동 목적지";
+const CUSTOM_MACRO_LABEL: &str = "사용자 명령";
 
 struct NumberField {
     key: SettingKey,
@@ -152,7 +150,7 @@ pub(super) fn measure_labels(
             .chain([GamePassiveTree])
             .map(|key| width(binding_label(key.name())))
             .chain(TIMINGS.iter().map(|field| width(field.label)))
-            .chain(CHAT_LISTS.map(|(_, label)| width(label)))
+            .chain([width(FAST_TRAVEL_LABEL), width(CUSTOM_MACRO_LABEL)])
             .fold(gpui::px(0.), gpui::Pixels::max),
         SettingsSection::ScreenChecks => {
             width(CAPTURE_TOLERANCE.label).max(width(SAVE_FAILED_CAPTURE_LABEL))

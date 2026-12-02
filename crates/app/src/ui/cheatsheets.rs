@@ -46,9 +46,13 @@ impl CheatSheetView {
         if self.active_tab != tab {
             self.active_tab = tab;
             self.selected_filter = None;
-            self.scroll.set_offset(point(px(0.), px(0.)));
+            self.reset_scroll();
             cx.notify();
         }
+    }
+
+    fn reset_scroll(&mut self) {
+        self.scroll.set_offset(point(px(0.), px(0.)));
     }
 }
 
@@ -197,6 +201,7 @@ impl Render for CheatSheetView {
                             .on_click(cx.listener(|view, event: &ClickEvent, _, cx| {
                                 if is_left_click(event) {
                                     view.high_only = !view.high_only;
+                                    view.reset_scroll();
                                     cx.notify();
                                 }
                             })),
@@ -214,6 +219,7 @@ impl Render for CheatSheetView {
                             move |view, event: &ClickEvent, _, cx| {
                                 if is_left_click(event) && view.selected_filter != filter {
                                     view.selected_filter = filter;
+                                    view.reset_scroll();
                                     cx.notify();
                                 }
                             },
