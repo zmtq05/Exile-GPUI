@@ -485,11 +485,10 @@ fn unlocked_staging_lock_file_allows_assets_and_pack() {
     let build = Build::new();
     build.prepare_pack();
     let lock = build.staging().join(".assets-pack.lock");
-    fs::File::create_new(&lock).unwrap();
+    assert!(lock.is_file());
 
     let published = build.stage_and_pack();
 
-    assert!(lock.is_file());
     let zip = published.with_added_extension("zip");
     let archive = zip::ZipArchive::new(fs::File::open(zip).unwrap()).unwrap();
     assert!(
@@ -497,6 +496,29 @@ fn unlocked_staging_lock_file_allows_assets_and_pack() {
             .file_names()
             .any(|name| name.unwrap().ends_with(".assets-pack.lock"))
     );
+}
+
+#[cfg(windows)]
+#[test]
+fn assets_rejects_an_icons_junction_without_overwriting_its_target() {
+    let build = Build::new();
+    let sibling = build.0.join("outside-icons");
+    fs::create_dir(&sibling).unwrap();
+    let quest = sibling.join("quest.png");
+    let original = b"existing sibling icon";
+    fs::write(&quest, original).unwrap();
+    let staging = build.staging();
+    fs::create_dir_all(&staging).unwrap();
+    let link = staging.join("icons");
+    super::pack::junction(&sibling, &link);
+
+    let output = build.run(&["assets"]);
+    fs::remove_dir(&link).unwrap();
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("심볼릭 링크 또는 재분석 지점"), "{stderr}");
+    assert_eq!(fs::read(quest).unwrap(), original);
 }
 
 #[test]

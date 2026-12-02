@@ -545,6 +545,41 @@ fn uniques_same_rules() {
 }
 
 #[test]
+fn unique_words_reject_swapped_korean_rows_and_mismatched_wordlists() {
+    let dir = tempfile::tempdir().unwrap();
+    let raw = dir.path().join("raw");
+    let out = dir.path().join("out");
+    copy_dir(&fixture(), &raw);
+    let english = raw.join("tables/English/Words.json");
+    let korean = raw.join("tables/Korean/Words.json");
+    let rows = json!([
+        {"_index": 0, "Wordlist": 6, "Text": "First Unique", "Text2": ""},
+        {"_index": 1, "Wordlist": 6, "Text": "Second Unique", "Text2": ""},
+    ]);
+    fs::write(english, rows.to_string()).unwrap();
+    let mut localized = rows.as_array().unwrap().clone();
+    localized[0]["Text2"] = json!("첫째 고유");
+    localized[1]["Text2"] = json!("둘째 고유");
+    let mut swapped = localized.clone();
+    swapped.swap(0, 1);
+    for (position, row) in swapped.iter_mut().enumerate() {
+        row["_index"] = json!(position);
+    }
+    localized[1]["Wordlist"] = json!(5);
+
+    for (korean_rows, expected) in [(swapped, "Text"), (localized, "Wordlist")] {
+        fs::write(&korean, serde_json::to_vec(&korean_rows).unwrap()).unwrap();
+        let error = tables::run(&raw, &cfg(), &Exceptions::default(), &out).unwrap_err();
+        let message = format!("{error:#}");
+        assert!(
+            message.contains("Words") && message.contains(expected),
+            "{message}"
+        );
+        assert!(!out.exists());
+    }
+}
+
+#[test]
 fn gem_color_maps_known_gems() {
     let raw = scratch("gem_color_raw");
     copy_dir(&fixture(), &raw);

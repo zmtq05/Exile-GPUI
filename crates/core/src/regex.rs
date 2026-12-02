@@ -57,14 +57,16 @@ pub fn vendor_regex(gems: &[GemId], pack: &DataPack) -> Result<Vec<String>, Rege
         let mut token = ::regex::escape(if korean { &name.ko } else { &name.en });
         if !korean {
             let suffix_start = token.len().saturating_sub(" support".len());
-            let support = token
-                .get(suffix_start..)
-                .is_some_and(|suffix| suffix.eq_ignore_ascii_case(" support"));
-            if support {
+            // Trap.*t also matches Trap and Mine Damage Support.
+            let shorten_support = !token.eq_ignore_ascii_case("Trap Support")
+                && token
+                    .get(suffix_start..)
+                    .is_some_and(|suffix| suffix.eq_ignore_ascii_case(" support"));
+            if shorten_support {
                 token.truncate(suffix_start);
             }
             replace_spaces(&mut token);
-            if support {
+            if shorten_support {
                 token.push_str(".*t");
             }
         }

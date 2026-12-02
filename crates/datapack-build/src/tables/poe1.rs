@@ -8,6 +8,7 @@ use exile_core::ids::{AreaId, ClassId, GemId, ItemClassId, MonsterId, NpcId, Off
 
 use crate::config::BuildConfig;
 use crate::exceptions::Exceptions;
+use crate::staging;
 
 use super::items::build_items;
 use super::raw::{Tables, validate_quest_rows};
@@ -454,17 +455,19 @@ pub fn run(
         ("items.uniques".to_owned(), items.uniques.len()),
     ]);
 
-    write_json(&out_dir.join("game/names.json"), &names)?;
-    write_json(&out_dir.join("game/quest_rewards.json"), &rewards)?;
-    write_json(&out_dir.join("game/gems.json"), &gems)?;
-    write_json(&out_dir.join("game/items.json"), &items)?;
     let regex_ko: BTreeSet<&GemId> = ex
         .korean_search_gem
         .iter()
         .map(|entry| &entry.gem)
         .collect();
-    write_json(&out_dir.join("game/regex_ko.json"), &regex_ko)?;
-    write_json(&out_dir.join("build-cache/area_bosses.json"), &area_bosses)?;
+    staging::publish_tables(out_dir, || {
+        write_json(&out_dir.join("game/names.json"), &names)?;
+        write_json(&out_dir.join("game/quest_rewards.json"), &rewards)?;
+        write_json(&out_dir.join("game/gems.json"), &gems)?;
+        write_json(&out_dir.join("game/items.json"), &items)?;
+        write_json(&out_dir.join("game/regex_ko.json"), &regex_ko)?;
+        write_json(&out_dir.join("build-cache/area_bosses.json"), &area_bosses)
+    })?;
 
     Ok(TablesReport {
         rows,

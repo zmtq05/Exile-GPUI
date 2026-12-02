@@ -611,6 +611,12 @@ fn is_status(line: &str) -> bool {
         || line.eq_ignore_ascii_case("corrupted")
 }
 
+fn is_stash_note(line: &str) -> bool {
+    line.trim_start()
+        .split_once(':')
+        .is_some_and(|(label, _)| label == "메모" || label.eq_ignore_ascii_case("note"))
+}
+
 pub fn parse_map(item: &ItemText, clip: &str, settings: &MapInfoSettings) -> Option<MapReport> {
     if !settings.enabled || item.class.as_str() != "Map" {
         return None;
@@ -633,7 +639,10 @@ pub fn parse_map(item: &ItemText, clip: &str, settings: &MapInfoSettings) -> Opt
         .lines()
         .filter(|line| !line.trim().is_empty())
         .collect();
-    let mut blocks = lines.split(|line| line.trim() == "--------").peekable();
+    let mut blocks = lines
+        .split(|line| line.trim() == "--------")
+        .filter(|block| !block.first().is_some_and(|line| is_stash_note(line)))
+        .peekable();
     if lines.iter().any(|line| line.trim() == "--------")
         && blocks.peek().is_some_and(|block| {
             block.first().is_some_and(|line| {
@@ -666,6 +675,9 @@ pub fn parse_map(item: &ItemText, clip: &str, settings: &MapInfoSettings) -> Opt
             continue;
         }
         for &raw_line in block {
+            if is_stash_note(raw_line) {
+                continue;
+            }
             let line = raw_line.trim().to_ascii_lowercase();
             match line.as_str() {
                 "unidentified" | "미확인" => {

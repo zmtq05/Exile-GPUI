@@ -8,6 +8,7 @@ use exile_core::datapack::{
 use exile_core::ids::{AreaId, GemId, ItemClassId};
 
 use crate::config::BuildConfig;
+use crate::staging;
 
 use super::raw::{self, Pair, load_rows};
 use super::{
@@ -147,9 +148,11 @@ pub fn run_poe2(raw_dir: &Path, cfg: &BuildConfig, out_dir: &Path) -> anyhow::Re
         ("ClientStrings".into(), names.client_strings.len()),
         ("items.bases".into(), items.bases.len()),
     ]);
-    write_json(&out_dir.join("game/names.json"), &names)?;
-    write_json(&out_dir.join("game/gems.json"), &gems)?;
-    write_json(&out_dir.join("game/items.json"), &items)?;
+    staging::publish_tables(out_dir, || {
+        write_json(&out_dir.join("game/names.json"), &names)?;
+        write_json(&out_dir.join("game/gems.json"), &gems)?;
+        write_json(&out_dir.join("game/items.json"), &items)
+    })?;
     Ok(TablesReport {
         rows,
         areas_by_act: areas_by_act(&names),

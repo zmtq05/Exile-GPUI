@@ -3,7 +3,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use datapack_build::{check, config::BuildConfig, pack};
+use datapack_build::{
+    check, config::BuildConfig, convert_route, exceptions::Exceptions, pack, tables,
+};
 use exile_core::datapack::DataPack;
 use exile_core::game::Game;
 use exile_core::tree::{data::TreeData, version::resolve};
@@ -747,6 +749,142 @@ fn invalid_guide_cannot_replace_a_completed_pack() {
 }
 
 #[test]
+fn pack_restores_an_interrupted_release_before_a_failed_build() {
+    let repo = Repo::new();
+    let output = repo.run().unwrap();
+    let pack = DataPack::load(&output, Game::Poe1).unwrap();
+    let original: Vec<_> = pack
+        .meta
+        .files
+        .keys()
+        .map(String::as_str)
+        .chain(["meta.json"])
+        .map(|relative| {
+            let path = output.join(relative);
+            let bytes = fs::read(&path).unwrap();
+            (path, bytes)
+        })
+        .chain({
+            let zip = output.with_added_extension("zip");
+            let bytes = fs::read(&zip).unwrap();
+            [(zip, bytes)]
+        })
+        .collect();
+    let backup = output.with_added_extension("prev");
+    fs::rename(&output, &backup).unwrap();
+    fs::write(repo.0.join("build/raw/3.29.3.4/extract-meta.json"), "{").unwrap();
+
+    assert!(repo.run().is_err());
+
+    assert!(!backup.exists());
+    repo.assert_only_pack(&output);
+    for (path, bytes) in original {
+        assert_eq!(fs::read(&path).unwrap(), bytes, "{}", path.display());
+    }
+}
+
+#[test]
+fn interrupted_tables_block_pack_and_route_conversion_until_rerun() {
+    let repo = Repo::new();
+    let cfg = BuildConfig {
+        client_strings: vec!["ItemDisplayStringClass".into()],
+        ..repo.cfg()
+    };
+    let ex = Exceptions::default();
+    let build = repo.0.join("build");
+    let staging = repo.staging();
+    let raw = build.join("raw").join(&cfg.patch);
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/raw-mini");
+    copy_dir(&fixture.join("tables"), &raw.join("tables"));
+    fs::write(
+        raw.join("extract-meta.json"),
+        r#"{"patch":"3.29.3.4","tool":"fixture","schema_sha256":"abc","index_sha256":"def"}"#,
+    )
+    .unwrap();
+    // Use a guide that only references an area present in the raw table fixture.
+    fs::remove_file(repo.0.join("guide/act-2.toml")).unwrap();
+    fs::write(
+        repo.0.join("guide/act-1.toml"),
+        "[meta]\nformat_version=3\nact=1\ndatapack_min='3.29'\n[[section]]\nid='test'\n[[section.page]]\narea='1_1_town'\n[[section.page.step]]\nid='a1-001'\ntext='Town'\n",
+    )
+    .unwrap();
+    let routes = build.join("routes");
+    fs::create_dir(&routes).unwrap();
+    for act in 1..=10 {
+        let route = serde_json::json!({
+            "act": act,
+            "commit": cfg.exile_leveling_commit,
+            "lines": [{
+                "line": 1, "kind": "step", "cond": null, "area_after": "1_1_town",
+                "parts": [{"type": "generic", "value": "Town"}]
+            }]
+        });
+        fs::write(routes.join(format!("act-{act}.json")), route.to_string()).unwrap();
+    }
+    let tables = || tables::run(&raw, &cfg, &ex, &staging);
+    let convert = || convert_route::run(&build, &repo.0, &cfg, &ex);
+    tables().unwrap();
+    let published = repo.run().unwrap();
+    convert().unwrap();
+
+    let names = staging.join("game/names.json");
+    let previous_names = fs::read(&names).unwrap();
+    let areas = raw.join("tables/English/WorldAreas.json");
+    let mut rows: Vec<serde_json::Value> =
+        serde_json::from_slice(&fs::read(&areas).unwrap()).unwrap();
+    let town = rows.iter_mut().find(|row| row["Id"] == "1_1_town").unwrap();
+    town["Name"] = serde_json::json!("New town name");
+    fs::write(areas, serde_json::to_vec(&rows).unwrap()).unwrap();
+    let marker = staging.join(".tables-incomplete");
+    let owner = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(staging.join(".assets-pack.lock"))
+        .unwrap();
+    owner.try_lock().unwrap();
+    for error in [tables().unwrap_err(), convert().unwrap_err()] {
+        assert!(
+            format!("{error:#}").contains(".assets-pack.lock"),
+            "{error:#}"
+        );
+    }
+    drop(owner);
+    assert!(!marker.exists());
+    assert_eq!(fs::read(&names).unwrap(), previous_names);
+
+    let rewards = staging.join("game/quest_rewards.json");
+    let previous_rewards = fs::read(&rewards).unwrap();
+    fs::remove_file(&rewards).unwrap();
+    fs::create_dir(&rewards).unwrap();
+    let error = tables().unwrap_err();
+    assert!(
+        format!("{error:#}").contains("quest_rewards.json"),
+        "{error:#}"
+    );
+    assert_ne!(fs::read(&names).unwrap(), previous_names);
+    assert!(marker.is_file());
+    fs::remove_dir(&rewards).unwrap();
+    fs::write(&rewards, previous_rewards).unwrap();
+
+    for error in [repo.run().unwrap_err(), convert().unwrap_err()] {
+        assert!(
+            format!("{error:#}").contains(".tables-incomplete"),
+            "{error:#}"
+        );
+    }
+    repo.assert_only_pack(&published);
+    tables().unwrap();
+    assert!(!marker.exists());
+    assert_ne!(repo.run().unwrap(), published);
+    convert().unwrap();
+    assert!(
+        fs::read_to_string(repo.0.join("tools/datapack/converted/act-1.toml"))
+            .unwrap()
+            .contains("New town name")
+    );
+}
+
+#[test]
 fn pack_cannot_install_while_dist_is_locked() {
     let repo = Repo::new();
     let published = repo.run().unwrap();
@@ -1355,23 +1493,47 @@ fn link_directory(target: &Path, link: &Path) {
     std::os::unix::fs::symlink(target, link).unwrap();
 
     #[cfg(windows)]
-    {
-        if std::os::windows::fs::symlink_dir(target, link).is_ok() {
-            return;
-        }
-        let output = Command::new("powershell.exe")
-            .args(["-NoProfile", "-NonInteractive", "-Command",
-                "New-Item -ItemType Junction -Path $env:EXILE_TEST_LINK -Target $env:EXILE_TEST_LINK_TARGET -ErrorAction Stop | Out-Null"])
-            .env("EXILE_TEST_LINK", link)
-            .env("EXILE_TEST_LINK_TARGET", target)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+    if std::os::windows::fs::symlink_dir(target, link).is_err() {
+        junction(target, link);
     }
+}
+
+#[cfg(windows)]
+pub(super) fn junction(target: &Path, link: &Path) {
+    let output = Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command",
+            "New-Item -ItemType Junction -Path $env:EXILE_TEST_LINK -Target $env:EXILE_TEST_LINK_TARGET -ErrorAction Stop | Out-Null"])
+        .env("EXILE_TEST_LINK", link)
+        .env("EXILE_TEST_LINK_TARGET", target)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn diff_rejects_a_game_junction_with_matching_manifest_hashes() {
+    let repo = Repo::new();
+    let old = repo.0.join("old");
+    let new = repo.0.join("new");
+    let relative = "game/names.json";
+    write_diff_pack(&old, "3.29.3.4", &[(relative, "{}")]);
+    write_diff_pack(&new, "3.29.3.5", &[(relative, r#"{"added":{}}"#)]);
+    let link = new.join("game");
+    let sibling = repo.0.join("outside-game");
+    fs::rename(&link, &sibling).unwrap();
+    junction(&sibling, &link);
+
+    let output = run_diff(&repo, &old, &new);
+    fs::remove_dir(&link).unwrap();
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("심볼릭 링크 또는 재분석 지점"), "{stderr}");
 }
 
 #[cfg(any(unix, windows))]
@@ -1401,8 +1563,12 @@ fn pack_rejects_linked_walk_roots_and_intermediate_source_dirs() {
             meta["game"] = serde_json::json!("poe2");
             fs::write(extract, serde_json::to_vec(&meta).unwrap()).unwrap();
         }
-        let error =
-            pack::run(&repo.0.join("build"), &repo.0, &cfg).expect_err("linked source must fail");
+        let result = pack::run(&repo.0.join("build"), &repo.0, &cfg);
+        #[cfg(unix)]
+        fs::remove_file(&link).unwrap();
+        #[cfg(windows)]
+        fs::remove_dir(&link).unwrap();
+        let error = result.expect_err("linked source must fail");
         assert!(
             format!("{error:#}").contains("심볼릭 링크 또는 재분석 지점"),
             "step={step}: {error:#}"

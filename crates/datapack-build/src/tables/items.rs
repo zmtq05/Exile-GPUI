@@ -106,7 +106,7 @@ pub(super) fn build_items(t: &Tables, ctx: &mut Ctx, warnings: &mut Vec<String>)
     let unique_rows = t
         .words
         .rows()
-        .filter(|(e, k)| e.Wordlist == 6 && k.Wordlist == 6)
+        .filter(|(e, _)| e.Wordlist == 6)
         .map(|(e, k)| (k.Text2.as_str(), e.Text.as_str(), ()));
     let uniques = unambiguous_names("Words", unique_rows, warnings)
         .map(|(ko, en, ())| NameEntry {

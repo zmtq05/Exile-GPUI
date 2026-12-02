@@ -19,6 +19,65 @@ pub enum TrayCommand {
     Quit,
 }
 
+const CHEATSHEET_LABELS: [&str; 3] = ["치트시트", "치트시트 (열기 취소)", "치트시트 (닫기)"];
+const MAP_TRACKER_LABELS: [&str; 3] = [
+    "맵핑 트래커",
+    "맵핑 트래커 (열기 취소)",
+    "맵핑 트래커 (닫기)",
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OverlayMenuState {
+    Idle,
+    Queued,
+    Open,
+}
+
+impl OverlayMenuState {
+    pub(crate) fn from_overlay(open: bool, pending: bool, attached: bool) -> Self {
+        if open {
+            Self::Open
+        } else if pending && attached {
+            Self::Queued
+        } else {
+            Self::Idle
+        }
+    }
+
+    fn label(self, [idle, queued, open]: [&'static str; 3]) -> &'static str {
+        match self {
+            Self::Idle => idle,
+            Self::Queued => queued,
+            Self::Open => open,
+        }
+    }
+}
+
+struct OverlayMenuItem {
+    item: MenuItem,
+    labels: [&'static str; 3],
+    last_label: &'static str,
+}
+
+impl OverlayMenuItem {
+    fn new(labels: [&'static str; 3]) -> Self {
+        let last_label = OverlayMenuState::Idle.label(labels);
+        Self {
+            item: MenuItem::new(last_label, true, None),
+            labels,
+            last_label,
+        }
+    }
+
+    fn sync(&mut self, state: OverlayMenuState) {
+        let label = state.label(self.labels);
+        if label != self.last_label {
+            self.item.set_text(label);
+            self.last_label = label;
+        }
+    }
+}
+
 struct MenuIds {
     settings: MenuId,
     open_settings: MenuId,
@@ -60,6 +119,8 @@ impl MenuIds {
 pub struct Tray {
     icon: tray_icon::TrayIcon,
     ids: MenuIds,
+    toggle_cheatsheet: OverlayMenuItem,
+    toggle_map_tracker: OverlayMenuItem,
     toggle_debug: CheckMenuItem,
     toggle_log_pause: CheckMenuItem,
 }
@@ -71,8 +132,8 @@ impl Tray {
         let settings = MenuItem::new("설정", true, None);
         let open_settings = MenuItem::new("설정 폴더", true, None);
         let calibrate = MenuItem::new("화면 보정", true, None);
-        let toggle_cheatsheet = MenuItem::new("치트시트", true, None);
-        let toggle_map_tracker = MenuItem::new("맵핑 트래커", true, None);
+        let toggle_cheatsheet = OverlayMenuItem::new(CHEATSHEET_LABELS);
+        let toggle_map_tracker = OverlayMenuItem::new(MAP_TRACKER_LABELS);
         let open_map_runs_folder = MenuItem::new("맵 기록 폴더 열기", true, None);
         let toggle_debug = CheckMenuItem::new("디버그", true, false, None);
         let toggle_log_pause = CheckMenuItem::new("로그 멈춤", true, false, None);
@@ -82,8 +143,8 @@ impl Tray {
             settings: settings.id().clone(),
             open_settings: open_settings.id().clone(),
             calibrate: calibrate.id().clone(),
-            toggle_cheatsheet: toggle_cheatsheet.id().clone(),
-            toggle_map_tracker: toggle_map_tracker.id().clone(),
+            toggle_cheatsheet: toggle_cheatsheet.item.id().clone(),
+            toggle_map_tracker: toggle_map_tracker.item.id().clone(),
             open_map_runs_folder: open_map_runs_folder.id().clone(),
             toggle_debug: toggle_debug.id().clone(),
             toggle_log_pause: toggle_log_pause.id().clone(),
@@ -93,8 +154,8 @@ impl Tray {
             &settings,
             &open_settings,
             &calibrate,
-            &toggle_cheatsheet,
-            &toggle_map_tracker,
+            &toggle_cheatsheet.item,
+            &toggle_map_tracker.item,
             &open_map_runs_folder,
             &toggle_debug,
             &toggle_log_pause,
@@ -111,6 +172,8 @@ impl Tray {
         Ok(Self {
             icon,
             ids,
+            toggle_cheatsheet,
+            toggle_map_tracker,
             toggle_debug,
             toggle_log_pause,
         })
@@ -125,6 +188,15 @@ impl Tray {
                 item.set_checked(checked);
             }
         }
+    }
+
+    pub(crate) fn sync_overlays(
+        &mut self,
+        cheatsheet: OverlayMenuState,
+        tracker: OverlayMenuState,
+    ) {
+        self.toggle_cheatsheet.sync(cheatsheet);
+        self.toggle_map_tracker.sync(tracker);
     }
 
     pub fn set_connected(&self, connected: bool) {
@@ -162,6 +234,26 @@ fn changed_check(shown: bool, actual: bool) -> Option<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn overlay_labels_preserve_base_names_and_show_the_next_action() {
+        for (state, cheatsheet, tracker) in [
+            (OverlayMenuState::Idle, "치트시트", "맵핑 트래커"),
+            (
+                OverlayMenuState::Queued,
+                "치트시트 (열기 취소)",
+                "맵핑 트래커 (열기 취소)",
+            ),
+            (
+                OverlayMenuState::Open,
+                "치트시트 (닫기)",
+                "맵핑 트래커 (닫기)",
+            ),
+        ] {
+            assert_eq!(state.label(CHEATSHEET_LABELS), cheatsheet);
+            assert_eq!(state.label(MAP_TRACKER_LABELS), tracker);
+        }
+    }
 
     #[test]
     fn check_sync_updates_only_mismatches_including_auto_toggled_clicks() {

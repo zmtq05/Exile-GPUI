@@ -215,7 +215,7 @@ pub fn plan(slot: &SlotState, pob: &Pob, pack: &DataPack) -> BuildPlan {
                 continue;
             };
             gem.known = true;
-            if !choice.classes.contains(&pob.class) {
+            if !choice.classes.is_empty() && !choice.classes.contains(&pob.class) {
                 continue;
             }
             if let (Some(act), Some(npc)) = (act, npc) {

@@ -91,6 +91,33 @@ fn parses_korean_map_properties_and_ignores_header_reminders_and_usage() {
 }
 
 #[test]
+fn stash_notes_do_not_change_map_reports() {
+    let item = map();
+    let settings = MapInfoSettings::default();
+    let clip = "Map Tier: 16\n--------\nItem Level: 83";
+    let baseline = parse_map(&item, clip, &settings).unwrap();
+    assert_eq!(baseline.max_danger(), ModDanger::Safe);
+    assert_eq!(baseline.unknown_mod_count, 0);
+    for note in [
+        "메모: 몬스터가 원소 피해의 18%를 반사",
+        "Note: Monsters reflect 18% of Elemental Damage",
+        "메모: ~price 10 chaos",
+    ] {
+        let inline = format!("{clip}\n{note}");
+        let block = format!(
+            "{clip}\n--------\n{note}\nMonsters reflect 18% of Elemental Damage\nextra note text"
+        );
+        for clip in [inline, block] {
+            assert_eq!(
+                parse_map(&item, &clip, &settings).unwrap(),
+                baseline,
+                "{note}"
+            );
+        }
+    }
+}
+
+#[test]
 fn applies_overrides_in_priority_order_and_deduplicates_in_rule_order() {
     let settings = MapInfoSettings {
         critical: vec!["crit".into(), "reflect_phys".into()],

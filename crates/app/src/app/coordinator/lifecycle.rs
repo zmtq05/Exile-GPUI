@@ -61,6 +61,7 @@ impl Coordinator {
             let prev_guide_height = self.windows.guide_height;
             let prev_debug_height = self.windows.debug_height;
             self.poll_fallback_foreground(cx);
+            // A tray click can cancel a queued open before foreground events consume it.
             if self.poll_tray(cx) {
                 break;
             }
@@ -102,6 +103,7 @@ impl Coordinator {
             );
             self.poll_debug_stats(cx, now);
             let delay = self.next_wait_delay(next_fade_check, item_menu_waiting);
+            self.sync_tray_overlay_labels();
             self.wait_next(cx, delay).await;
         }
         self.graceful_quit(cx).await;

@@ -9,6 +9,8 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
+use crate::staging::check_file;
+
 pub(crate) const VENDOR_JSON: &str = "vendor/vendor_rewards.ko.json";
 pub(crate) const VENDOR_NOTICE: &str = "vendor/LICENSE-vendor-data";
 const ID_DIFF_FILES: [&str; 2] = ["game/names.json", "game/gems.json"];
@@ -44,6 +46,7 @@ impl<'a> ContentHashes<'a> {
             );
             let path = root.join(relative);
             let read_error = || format!("팩 파일 읽기 실패: {}", path.display());
+            check_file(&path).with_context(read_error)?;
             let matches = if relative == VENDOR_JSON {
                 let bytes = fs::read(&path).with_context(read_error)?;
                 let matches = hash_bytes(&bytes) == *expected;
@@ -123,7 +126,10 @@ struct DiffMeta {
 
 fn read_meta(root: &Path) -> anyhow::Result<DiffMeta> {
     let path = root.join("meta.json");
-    let read = || -> anyhow::Result<DiffMeta> { Ok(serde_json::from_slice(&fs::read(&path)?)?) };
+    let read = || -> anyhow::Result<DiffMeta> {
+        check_file(&path)?;
+        Ok(serde_json::from_slice(&fs::read(&path)?)?)
+    };
     read().with_context(|| format!("팩 메타데이터 읽기 실패: {}", path.display()))
 }
 
@@ -196,6 +202,7 @@ pub(crate) fn id_changes(
 
 fn read_id_json(path: &Path, expected: &str) -> anyhow::Result<Value> {
     let read_error = || format!("팩 JSON 읽기 실패: {}", path.display());
+    check_file(path).with_context(read_error)?;
     let bytes = fs::read(path).with_context(read_error)?;
     ensure!(
         hash_bytes(&bytes) == expected,

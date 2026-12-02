@@ -596,9 +596,21 @@ pub fn run(
     ex: &Exceptions,
 ) -> anyhow::Result<()> {
     let staging = build_dir.join("pack-staging").join(&cfg.patch);
-    let names = read_json(&staging.join("game/names.json"))?;
-    let rewards = read_json(&staging.join("game/quest_rewards.json"))?;
-    let bosses = read_json(&staging.join("build-cache/area_bosses.json"))?;
+    let (names, rewards, bosses) = {
+        let _lock = staging::Lock::acquire(&staging)?;
+        staging::require_complete_tables(&staging)?;
+        let names = staging.join("game/names.json");
+        let rewards = staging.join("game/quest_rewards.json");
+        let bosses = staging.join("build-cache/area_bosses.json");
+        for path in [&names, &rewards, &bosses] {
+            staging::check_file(path)?;
+        }
+        (
+            read_json(&names)?,
+            read_json(&rewards)?,
+            read_json(&bosses)?,
+        )
+    };
     let mut converted = Vec::new();
     let mut warning_count = 0;
     let mut previous_end: Option<AreaId> = None;

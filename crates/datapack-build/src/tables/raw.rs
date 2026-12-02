@@ -120,6 +120,30 @@ impl<T: Row> Pair<T> {
     }
 }
 
+fn load_words(raw_dir: &Path) -> anyhow::Result<Pair<Words>> {
+    let words = Pair::<Words>::load(raw_dir, "Words")?;
+    for (e, k) in words
+        .rows()
+        .filter(|(e, k)| e.Wordlist == 6 || k.Wordlist == 6)
+    {
+        ensure!(
+            e.Wordlist == k.Wordlist,
+            "Words 행 {}: 영어 Wordlist {}와 한국어 Wordlist {}가 다릅니다",
+            e.index,
+            e.Wordlist,
+            k.Wordlist
+        );
+        ensure!(
+            e.Text == k.Text,
+            "Words 행 {}: 영어 Text {:?}와 한국어 원문 Text {:?}가 다릅니다",
+            e.index,
+            e.Text,
+            k.Text
+        );
+    }
+    Ok(words)
+}
+
 pub(super) fn load_rows<T: Row>(raw_dir: &Path, lang: &str, table: &str) -> anyhow::Result<Vec<T>> {
     let path = raw_dir
         .join("tables")
@@ -214,7 +238,7 @@ impl Tables {
             quest_rewards: Pair::load(raw_dir, "QuestRewards")?,
             skill_gems: Pair::load(raw_dir, "SkillGems")?,
             world_areas: Pair::load(raw_dir, "WorldAreas")?,
-            words: Pair::load(raw_dir, "Words")?,
+            words: load_words(raw_dir)?,
         })
     }
 }

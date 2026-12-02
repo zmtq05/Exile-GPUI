@@ -10,6 +10,7 @@ use exile_core::ids::{AreaId, AscendancyId, ClassId, GemId};
 use serde::Serialize;
 
 use crate::config::BuildConfig;
+use crate::staging;
 
 use raw::Pair;
 
@@ -292,6 +293,7 @@ fn check_extract_meta(raw_dir: &Path, cfg: &BuildConfig) -> anyhow::Result<()> {
 }
 
 fn write_json<T: Serialize>(path: &Path, value: &T) -> anyhow::Result<()> {
+    staging::metadata_if_present(path)?;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)
             .with_context(|| format!("{}을 만들 수 없습니다", dir.display()))?;

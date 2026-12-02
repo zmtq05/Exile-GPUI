@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 use std::fs::{self, File};
-use std::io::{BufReader, ErrorKind};
+use std::io::BufReader;
 use std::path::{Component, Path};
 
 use anyhow::{Context, ensure};
@@ -9,6 +9,7 @@ use image::{GenericImageView, Rgba, RgbaImage, imageops};
 use serde::Deserialize;
 
 use crate::config::BuildConfig;
+use crate::staging;
 
 const ICON_KINDS: [&str; 10] = [
     "quest",
@@ -64,16 +65,16 @@ fn direction_path(step: i32) -> String {
 pub fn run(build_dir: &Path, cfg: &BuildConfig, source_patch: &str) -> anyhow::Result<()> {
     let staging = build_dir.join("pack-staging").join(&cfg.patch);
     let staged_font = staging.join(FONT_PATH);
-    let _lock = crate::staging::Lock::acquire(&staging)?;
+    let _lock = staging::Lock::acquire(&staging)?;
     let incomplete = staging.join(INCOMPLETE_FILE);
-    match File::create_new(&incomplete) {
-        Ok(_) => {}
-        Err(error)
-            if error.kind() == ErrorKind::AlreadyExists
-                && fs::symlink_metadata(&incomplete).is_ok_and(|meta| meta.is_file()) => {}
-        Err(error) => {
-            return Err(error).with_context(|| format!("{} 생성 실패", incomplete.display()));
-        }
+    staging::mark_incomplete(&incomplete)?;
+    let pending_font = staged_font.with_extension("ttf.tmp");
+    let source_patch_file = staging.join(SOURCE_PATCH_FILE);
+    for relative in staged_files() {
+        staging::metadata_if_present(&staging.join(relative))?;
+    }
+    for path in [&pending_font, &source_patch_file] {
+        staging::metadata_if_present(path)?;
     }
 
     let raw = build_dir.join("raw").join(source_patch);
@@ -120,14 +121,12 @@ pub fn run(build_dir: &Path, cfg: &BuildConfig, source_patch: &str) -> anyhow::R
             }
         }
     }
-    let pending_font = staged_font.with_extension("ttf.tmp");
     let result =
         fs::write(&pending_font, font).and_then(|()| fs::rename(&pending_font, &staged_font));
     if result.is_err() {
         let _ = fs::remove_file(&pending_font);
     }
     result.with_context(|| format!("{} 확정 실패", staged_font.display()))?;
-    let source_patch_file = staging.join(SOURCE_PATCH_FILE);
     fs::create_dir_all(source_patch_file.parent().unwrap())?;
     fs::write(&source_patch_file, source_patch)
         .with_context(|| format!("{} 쓰기 실패", source_patch_file.display()))?;

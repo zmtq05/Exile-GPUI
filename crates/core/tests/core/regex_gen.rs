@@ -206,6 +206,17 @@ fn support_suffix_is_case_insensitive() {
 }
 
 #[test]
+fn trap_support_does_not_match_trap_and_mine_damage_support() {
+    let mut pack = pack();
+    let trap = add(&mut pack, "trap", "Trap Support", "덫 보조", true);
+    let patterns = vendor_regex(&[trap], &pack).unwrap();
+    assert_eq!(patterns, ["^(Trap.Support)$"]);
+    let compiled = matchers(&patterns);
+    assert!(matches(&compiled, "Trap Support"));
+    assert!(!matches(&compiled, "Trap and Mine Damage Support"));
+}
+
+#[test]
 fn special_characters_are_escaped_before_replacement() {
     let mut pack = pack();
     let name = "A+B (C).[D]? {E}^$|\\ Support";

@@ -602,6 +602,27 @@ fn invalid_selection_stops_planning_without_mutation() {
 }
 
 #[test]
+fn empty_quest_reward_classes_allow_any_class_without_a_vendor() {
+    let (slot, mut pob, mut pack) = setup(&["A"]);
+    let offer = OfferId::from("all-classes");
+    quest(&mut pack, offer.as_str(), "quest", 1, &["A"]);
+    pack.quest_rewards.offers.get_mut(&offer).unwrap().choices[0]
+        .classes
+        .clear();
+    pack.vendor = None;
+
+    for class in ["Witch", "Ranger"] {
+        pob.class = ClassId::from(class);
+        let build = acquire::plan(&slot, &pob, &pack);
+        let gem = &build.gems[&GemId::from("A")];
+        assert_eq!(gem.availability, Availability::Yes, "{class}");
+        let candidate = gem.selected.as_ref().unwrap();
+        assert_eq!(candidate.source, Source::Quest, "{class}");
+        assert_eq!(candidate.offer.as_ref(), Some(&offer), "{class}");
+    }
+}
+
+#[test]
 fn no_class_candidate_differs_from_unknown() {
     let (slot, pob, mut pack) = setup(&["A", "B", "C"]);
     quest(&mut pack, "other-class", "quest", 1, &["A"]);

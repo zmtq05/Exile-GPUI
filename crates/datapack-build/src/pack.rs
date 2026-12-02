@@ -18,7 +18,7 @@ use zip::write::SimpleFileOptions;
 use crate::assets;
 use crate::config::BuildConfig;
 use crate::content::{ContentHashes, VENDOR_JSON, VENDOR_NOTICE};
-use crate::staging;
+use crate::staging::{self, check_file, checked_metadata, metadata_if_present, reject_link};
 
 const WIKI_SOURCE: &str = "https://www.poewiki.net/w/api.php";
 const WIKI_LICENSE: &str = "CC BY-NC-SA 3.0";
@@ -44,52 +44,6 @@ struct VendorProvenance<'a> {
     license: Cow<'a, str>,
     #[serde(borrow)]
     fetched_at: Cow<'a, str>,
-}
-
-fn reject_link(path: &Path, metadata: &fs::Metadata) -> std::io::Result<()> {
-    #[cfg(windows)]
-    let reparse_point = {
-        use std::os::windows::fs::MetadataExt;
-        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-        metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
-    };
-    #[cfg(not(windows))]
-    let reparse_point = false;
-    if metadata.file_type().is_symlink() || reparse_point {
-        return Err(std::io::Error::new(
-            ErrorKind::InvalidData,
-            format!("심볼릭 링크 또는 재분석 지점: {}", path.display()),
-        ));
-    }
-    Ok(())
-}
-
-fn checked_metadata(path: &Path) -> std::io::Result<fs::Metadata> {
-    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-        checked_metadata(parent)?;
-    }
-    let metadata = fs::symlink_metadata(path)?;
-    reject_link(path, &metadata)?;
-    Ok(metadata)
-}
-
-fn metadata_if_present(path: &Path) -> anyhow::Result<Option<fs::Metadata>> {
-    match checked_metadata(path) {
-        Ok(metadata) => Ok(Some(metadata)),
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error).with_context(|| format!("{} 확인 실패", path.display())),
-    }
-}
-
-fn check_file(path: &Path) -> anyhow::Result<()> {
-    let metadata =
-        checked_metadata(path).with_context(|| format!("{} 확인 실패", path.display()))?;
-    ensure!(
-        metadata.is_file(),
-        "일반 파일이 아닌 항목: {}",
-        path.display()
-    );
-    Ok(())
 }
 
 fn copy_file(source: &Path, destination: &Path) -> anyhow::Result<()> {
@@ -427,17 +381,39 @@ pub fn run(build_dir: &Path, repo: &Path, cfg: &BuildConfig) -> anyhow::Result<P
     let patch_league = PatchVersion::parse(&cfg.patch)
         .with_context(|| format!("잘못된 패치 번호: {}", cfg.patch))?
         .league();
-    let (dist, root_name) = match cfg.game {
-        Game::Poe1 => (repo.join("dist"), "datapack"),
-        Game::Poe2 => (build_dir.to_owned(), "datapack-poe2"),
+    let (dist, root_name, release_prefix) = match cfg.game {
+        Game::Poe1 => {
+            let (major, minor) = patch_league;
+            (
+                repo.join("dist"),
+                "datapack",
+                Some(format!("exile-gpui-data-{major}.{minor}-")),
+            )
+        }
+        Game::Poe2 => (build_dir.to_owned(), "datapack-poe2", None),
     };
+    let _dist_lock = staging::Lock::acquire(&dist)?;
+    if let Some(prefix) = &release_prefix {
+        // The content ID is only known after building, so recover this league's backups first.
+        for entry in fs::read_dir(&dist)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            if name
+                .to_str()
+                .and_then(|name| name.strip_prefix(prefix.as_str()))
+                .and_then(|suffix| suffix.strip_suffix(".prev"))
+                .is_some_and(|id| id.len() == 8 && id.bytes().all(|b| b.is_ascii_hexdigit()))
+            {
+                recover_pack(&entry.path())?;
+            }
+        }
+    } else {
+        recover_pack(&dist.join(root_name).with_added_extension("prev"))?;
+    }
     let staging = build_dir.join("pack-staging").join(&cfg.patch);
-    metadata_if_present(&staging)?;
-    metadata_if_present(&dist)?;
     let _lock = staging::Lock::acquire(&staging)?;
-    fs::create_dir_all(&dist)?;
-    let (temporary, backup) =
-        staging::generation_paths(&dist, "pack", "", &staging::generation_id()?);
+    staging::require_complete_tables(&staging)?;
+    let (temporary, _) = staging::generation_paths(&dist, "pack", "", &staging::generation_id()?);
     fs::create_dir(&temporary)?;
     let result = (|| {
         let folder = temporary.join(root_name);
@@ -452,16 +428,17 @@ pub fn run(build_dir: &Path, repo: &Path, cfg: &BuildConfig) -> anyhow::Result<P
             &zip_path,
             root_name,
         )?;
-        let output = match cfg.game {
-            Game::Poe1 => {
-                let (major, minor) = patch_league;
-                dist.join(format!("exile-gpui-data-{major}.{minor}-{id}"))
-            }
-            Game::Poe2 => dist.join(root_name),
+        let output = match &release_prefix {
+            Some(prefix) => dist.join(format!("{prefix}{id}")),
+            None => dist.join(root_name),
         };
         let zip = output.with_added_extension("zip");
-        let _dist_lock = staging::Lock::acquire(&dist)?;
-        let previous = output.exists().then_some(backup.as_path());
+        let backup = output.with_added_extension("prev");
+        let previous = pack_dir_exists(&output)?.then_some(backup.as_path());
+        if pack_dir_exists(&backup)? {
+            fs::remove_dir_all(&backup)
+                .with_context(|| format!("이전 팩 백업 제거 실패: {}", backup.display()))?;
+        }
         staging::replace_dir(&folder, &output, previous, || {
             fs::rename(&zip_path, &zip).with_context(|| format!("zip 설치 실패: {}", zip.display()))
         })?;
@@ -472,6 +449,23 @@ pub fn run(build_dir: &Path, repo: &Path, cfg: &BuildConfig) -> anyhow::Result<P
     })();
     remove_temporary(&temporary);
     result
+}
+
+fn pack_dir_exists(path: &Path) -> anyhow::Result<bool> {
+    let Some(metadata) = metadata_if_present(path)? else {
+        return Ok(false);
+    };
+    ensure!(metadata.is_dir(), "팩 폴더가 아닌 항목: {}", path.display());
+    Ok(true)
+}
+
+fn recover_pack(backup: &Path) -> anyhow::Result<()> {
+    let output = backup.with_extension("");
+    if !pack_dir_exists(&output)? && pack_dir_exists(backup)? {
+        fs::rename(backup, &output)
+            .with_context(|| format!("이전 팩 복구 실패: {}", backup.display()))?;
+    }
+    Ok(())
 }
 
 fn remove_temporary(path: &Path) {
