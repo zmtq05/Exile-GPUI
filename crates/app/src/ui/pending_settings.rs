@@ -157,6 +157,14 @@ impl PendingSettings {
         self.revalidate(None);
     }
 
+    pub fn reset_map_mod_overrides(&mut self) {
+        let settings = &mut self.pending.map_info;
+        settings.critical.clear();
+        settings.warn.clear();
+        settings.ignored.clear();
+        self.revalidate(None);
+    }
+
     pub fn set_number_text(&mut self, key: SettingKey, text: &str) {
         if let Ok(value) = text.trim().parse() {
             self.set(key, PendingValue::Number(value));

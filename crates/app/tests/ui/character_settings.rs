@@ -24,6 +24,153 @@ fn delete_release_distinguishes_short_presses_from_cancellations() {
 }
 
 #[test]
+fn slot_rows_show_status_and_only_select_on_left_click() {
+    use exile_app::{
+        session::Session,
+        slots::SlotBank,
+        ui::{
+            SessionModel,
+            character_settings::{CharacterEvent, CharacterSettings},
+            icon_set::IconSet,
+            theme::Theme,
+        },
+    };
+    use exile_core::{
+        datapack::DataPack,
+        game::Game,
+        guide::{Guide, guide_files_in, read_guide_files},
+        progress::StepPos,
+        settings::Settings,
+        state::{Loaded, SlotProgress, SlotState},
+    };
+    use gpui::{AppContext as _, Modifiers, MouseButton, TestAppContext};
+    use std::{cell::RefCell, path::Path, rc::Rc, sync::Arc};
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
+    let mut pack = DataPack::load(&root.join("datapack-mini"), Game::Poe1).unwrap();
+    pack.meta.game = Game::Poe2;
+    let pack = Arc::new(pack);
+    let guide = read_guide_files(&guide_files_in(&root.join("guide/valid"))).unwrap();
+    let bank = SlotBank::new(
+        [
+            (
+                1,
+                Loaded {
+                    value: SlotState {
+                        progress: Some(SlotProgress {
+                            max: StepPos {
+                                act: 2,
+                                step: "a2-001".into(),
+                            },
+                            display: StepPos {
+                                act: 1,
+                                step: "a1-001".into(),
+                            },
+                            last_area: None,
+                        }),
+                        ..Default::default()
+                    },
+                    writable: true,
+                    notices: Vec::new(),
+                },
+            ),
+            (
+                2,
+                Loaded {
+                    value: SlotState::default(),
+                    writable: false,
+                    notices: Vec::new(),
+                },
+            ),
+        ]
+        .into(),
+        1,
+        &pack,
+        &guide,
+    )
+    .unwrap();
+    let session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
+    assert_eq!(session.displayed().act, 1);
+
+    let mut app = TestAppContext::single();
+    app.update(|cx| {
+        cx.set_global(Theme {
+            font_family: "Malgun Gothic".into(),
+            font_size: 14,
+        });
+        cx.set_global(IconSet::load(&root.join("datapack-mini")));
+    });
+    let model = app.new(|_| SessionModel {
+        session,
+        debug: Default::default(),
+        force_redraw: false,
+    });
+    let (view, cx) = app.add_window_view(|w, cx| CharacterSettings::new(model.clone(), w, cx));
+    cx.simulate_resize(size(px(1060.), px(820.)));
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let sink = events.clone();
+    let selection_model = model.clone();
+    let _subscription = cx.update(|_, cx| {
+        cx.subscribe(&view, move |_, event: &CharacterEvent, cx| {
+            if let CharacterEvent::Select(slot) = *event {
+                sink.borrow_mut().push(slot);
+                selection_model.update(cx, |model, cx| {
+                    model.session.select_slot(slot).unwrap();
+                    cx.notify();
+                });
+            }
+        })
+    });
+    cx.run_until_parked();
+
+    let active = "character-slot-status-1:사용 중 · 가이드 2막";
+    let read_only = "character-slot-status-2:읽기 전용 · 가이드 1막";
+    assert!(cx.debug_bounds(active).is_some());
+    assert!(cx.debug_bounds(read_only).is_some());
+    assert!(cx.debug_bounds("character-slot-name-3:빈 슬롯").is_some());
+    assert!(cx.debug_bounds("character-slot-status-3").is_none());
+
+    let empty_row = cx.debug_bounds("character-slot-3").unwrap().center();
+    let second_row = cx.debug_bounds("character-slot-2").unwrap().center();
+    let modifiers = Modifiers::default();
+    cx.simulate_click(empty_row, modifiers);
+    assert!(events.borrow().is_empty());
+    for (down, up) in [
+        (MouseButton::Right, MouseButton::Right),
+        (MouseButton::Middle, MouseButton::Middle),
+        (MouseButton::Left, MouseButton::Right),
+    ] {
+        cx.simulate_mouse_down(second_row, down, modifiers);
+        cx.simulate_mouse_up(second_row, up, modifiers);
+        assert!(events.borrow().is_empty(), "{down:?} down, {up:?} up");
+    }
+    cx.simulate_click(second_row, modifiers);
+    assert_eq!(&*events.borrow(), &[2]);
+    cx.run_until_parked();
+    assert!(cx.debug_bounds(active).is_none());
+    assert!(cx.debug_bounds(read_only).is_none());
+    assert!(
+        cx.debug_bounds("character-slot-status-1:가이드 2막")
+            .is_some()
+    );
+    assert!(
+        cx.debug_bounds("character-slot-status-2:사용 중 · 읽기 전용 · 가이드 1막")
+            .is_some()
+    );
+
+    model.update(cx, |model, cx| {
+        model.session.reload_guide(Guide::new(Vec::new())).unwrap();
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("character-slot-status-1").is_none());
+    assert!(
+        cx.debug_bounds("character-slot-status-2:사용 중 · 읽기 전용")
+            .is_some()
+    );
+}
+
+#[test]
 fn poe2_hides_bandit_library_and_gem_plan_controls() {
     use exile_app::{
         session::Session,

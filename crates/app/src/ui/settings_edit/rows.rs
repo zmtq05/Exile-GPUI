@@ -11,6 +11,7 @@ use super::{
     button_kind, issue, state::Recording,
 };
 use crate::ui::{
+    map_info::is_left_click,
     pending_settings::PendingValue,
     theme::{self, Theme},
 };
@@ -324,6 +325,61 @@ impl SettingsWindow {
                 cx,
             ))
             .when(settings.enabled, |controls| {
+                let customized = all_rules()
+                    .iter()
+                    .filter(|rule| effective_danger(rule, settings) != rule.default_danger)
+                    .count();
+                let count: SharedString = format!("변경한 위험도 {customized}개").into();
+                let count_label = count.clone();
+                let can_reset = ready
+                    && (!settings.critical.is_empty()
+                        || !settings.warn.is_empty()
+                        || !settings.ignored.is_empty());
+                let reset = theme::settings_button(
+                    "기본값으로 복원",
+                    button_kind(can_reset, false),
+                    theme,
+                    scale,
+                )
+                .id("settings-map_info-reset")
+                .debug_selector(move || {
+                    if can_reset {
+                        "settings-map_info-reset"
+                    } else {
+                        "settings-map_info-reset-disabled"
+                    }
+                    .into()
+                })
+                .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
+                    if this.any_composing(cx) {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    }
+                }))
+                .when(can_reset, |button| {
+                    button.on_click(cx.listener(|this, click, _, cx| {
+                        if is_left_click(click) && !this.any_composing(cx) {
+                            this.edits.reset_map_mod_overrides();
+                            cx.notify();
+                        }
+                    }))
+                });
+                let controls = controls.child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(theme.px(4., scale))
+                        .debug_selector(move || {
+                            format!("settings-map_info-override-count:{count_label}")
+                        })
+                        .child(
+                            div()
+                                .debug_selector(|| "settings-map_info-override-count".into())
+                                .child(count),
+                        )
+                        .child(reset),
+                );
                 controls.child(div().flex().flex_wrap().gap(theme.px(4., scale)).children(
                     all_rules().iter().map(|rule| {
                         let id = rule.id;
@@ -362,10 +418,18 @@ impl SettingsWindow {
                                     })
                                     .child(badge),
                             )
+                            .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
+                                if this.any_composing(cx) {
+                                    window.prevent_default();
+                                    cx.stop_propagation();
+                                }
+                            }))
                             .when(ready, |chip| {
-                                chip.on_click(cx.listener(move |this, _, _, cx| {
-                                    this.edits.cycle_map_mod_danger(id);
-                                    cx.notify();
+                                chip.on_click(cx.listener(move |this, click, _, cx| {
+                                    if is_left_click(click) && !this.any_composing(cx) {
+                                        this.edits.cycle_map_mod_danger(id);
+                                        cx.notify();
+                                    }
                                 }))
                             })
                     }),

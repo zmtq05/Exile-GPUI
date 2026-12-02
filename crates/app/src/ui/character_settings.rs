@@ -173,8 +173,11 @@ impl CharacterSettings {
             },
         };
         item.id(id).when(enabled, |item| {
-            item.on_click(cx.listener(move |view, _, _, cx| {
-                if view.model.read(cx).session.view_generation() == generation {
+            item.on_click(cx.listener(move |view, click, _, cx| {
+                if (!matches!(&event, CharacterEvent::Select(_))
+                    || super::map_info::is_left_click(click))
+                    && view.model.read(cx).session.view_generation() == generation
+                {
                     cx.emit(event.clone());
                 }
             }))
@@ -192,10 +195,64 @@ impl CharacterSettings {
         let number = row.number;
         let can_delete = row.can_delete();
         let selected = number == active;
+        let mut status = Vec::new();
+        if row.occupied {
+            if selected {
+                status.push("사용 중".into());
+            }
+            if !row.writable {
+                status.push("읽기 전용".into());
+            }
+            if let Some(act) = row.guide_max_act {
+                status.push(format!("가이드 {act}막"));
+            }
+        }
+        let label = if row.occupied {
+            row.label.replace(['\r', '\n'], " ")
+        } else {
+            "빈 슬롯".into()
+        };
         let pick = theme::settings_choice(selected, theme, scale)
             .when(row.occupied, theme::settings_hover)
+            .flex()
+            .items_center()
+            .gap(theme.px(6., scale))
             .flex_1()
-            .child(format!("{number} · {}", row.label));
+            .min_w_0()
+            .debug_selector(|| format!("character-slot-{number}"))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .when(!row.occupied, |name| {
+                        name.debug_selector(|| format!("character-slot-name-{number}:{label}"))
+                    })
+                    .child(format!("{number} · {label}")),
+            )
+            .when(!status.is_empty(), |pick| {
+                let status = status.join(" · ");
+                pick.child(
+                    div()
+                        .flex_shrink_0()
+                        .whitespace_nowrap()
+                        .text_right()
+                        .text_size(theme.px(12., scale))
+                        .text_color(if selected {
+                            theme::ACCENT_TEXT
+                        } else {
+                            theme::MUTED_TEXT
+                        })
+                        .debug_selector(|| format!("character-slot-status-{number}"))
+                        .child(
+                            div()
+                                .debug_selector(|| {
+                                    format!("character-slot-status-{number}:{status}")
+                                })
+                                .child(status),
+                        ),
+                )
+            });
         let row = div().flex().items_center().child(Self::action(
             pick,
             CharacterEvent::Select(number),
@@ -219,12 +276,14 @@ impl CharacterSettings {
         let delete = theme::settings_hover(theme::settings_choice(false, theme, scale));
         row.child(
             div()
+                .flex_shrink_0()
                 .on_children_prepainted(move |children, _, _| {
                     bounds[index].set(children.first().copied())
                 })
                 .child(
                     delete
                         .relative()
+                        .whitespace_nowrap()
                         .child(
                             div()
                                 .absolute()

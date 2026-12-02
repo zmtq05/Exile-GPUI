@@ -96,6 +96,7 @@ pub struct SlotSummary {
     pub label: String,
     pub occupied: bool,
     pub writable: bool,
+    pub guide_max_act: Option<u8>,
 }
 
 impl SlotSummary {
@@ -202,6 +203,7 @@ impl Session {
     }
 
     fn summaries(&self, guide: bool) -> Vec<SlotSummary> {
+        let guide_missing = self.guide_missing();
         (1..=9)
             .map(|number| {
                 let entry = self.bank.entries.get(&number);
@@ -225,7 +227,7 @@ impl Session {
                             });
                             if guide {
                                 let profession = profession.unwrap_or("—");
-                                if self.guide_missing() {
+                                if guide_missing {
                                     profession.to_owned()
                                 } else {
                                     format!("{profession} · {}막", entry.progress.display.act)
@@ -245,6 +247,9 @@ impl Session {
                     ),
                     occupied: entry.is_some(),
                     writable: entry.is_some_and(|entry| entry.writable),
+                    guide_max_act: entry
+                        .map(|entry| entry.progress.max.act)
+                        .filter(|&act| !guide_missing && act > 0),
                 }
             })
             .collect()

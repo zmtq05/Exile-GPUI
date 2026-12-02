@@ -5,6 +5,7 @@ use gpui::{
 
 use super::{ERROR_TEXT, SettingsEvent, SettingsWindow};
 use crate::ui::{
+    map_info::is_left_click,
     text_input::TextInput,
     theme::{self, ButtonKind, Theme},
 };
@@ -360,6 +361,23 @@ impl SettingsWindow {
             )
             .child(theme::settings_heading("디버그", theme, scale))
             .children(self.debug_flags(scale, cx))
+            .child(
+                theme::settings_button("진단 정보 복사", ButtonKind::Normal, theme, scale)
+                    .self_start()
+                    .id("settings-copy-diagnostics")
+                    .debug_selector(|| "settings-copy-diagnostics".into())
+                    .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
+                        if this.any_composing(cx) {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                        }
+                    }))
+                    .on_click(cx.listener(|this, click, _, cx| {
+                        if is_left_click(click) && !this.any_composing(cx) {
+                            this.copy_diagnostics(cx);
+                        }
+                    })),
+            )
             .when(self.poe1, |section| {
                 section
                     .child(theme::settings_heading("편의", theme, scale))

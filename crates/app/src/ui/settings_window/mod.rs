@@ -6,10 +6,12 @@ use exile_core::{
     settings::{Hotkey, KeyName, Modifiers as HotkeyModifiers, SettingKey, Settings, Ui},
 };
 use gpui::{
-    AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable as _, Keystroke, Modifiers,
-    ModifiersChangedEvent, Pixels, SharedString, Subscription, Task, UniformListScrollHandle,
-    Window, px,
+    AppContext, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable as _,
+    Keystroke, Modifiers, ModifiersChangedEvent, Pixels, SharedString, Subscription, Task,
+    UniformListScrollHandle, Window, px,
 };
+
+use crate::omni::DetectOutcome;
 
 use super::{
     SessionModel,
@@ -193,6 +195,7 @@ pub struct SettingsWindow {
     rendered_text_input: Option<Entity<TextInput>>,
     pending_input_focus: Option<PendingInputFocus>,
     settings: Entity<UiSettings>,
+    session: Entity<SessionModel>,
     pub(crate) character: Entity<CharacterSettings>,
     ui: Ui,
     poe1: bool,
@@ -222,16 +225,16 @@ impl EventEmitter<SettingsEvent> for SettingsWindow {}
 impl SettingsWindow {
     pub fn new(
         settings: Entity<UiSettings>,
-        model: Entity<SessionModel>,
+        session: Entity<SessionModel>,
         fonts: Vec<String>,
         section: SettingsSection,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let ui = settings.read(cx).ui().clone();
-        let game = model.read(cx).session.game();
+        let game = session.read(cx).session.game();
         let poe1 = game == Game::Poe1;
-        let character = cx.new(|cx| CharacterSettings::new(model, window, cx));
+        let character = cx.new(|cx| CharacterSettings::new(session.clone(), window, cx));
         let input = cx.new(|cx| TextInput::new(ui.font_family.clone(), cx));
         let model = settings.read(cx);
         let hotkey = model.running_hotkey;
@@ -295,6 +298,7 @@ impl SettingsWindow {
             pending_input_focus: None,
             character,
             settings,
+            session,
             ui,
             poe1,
             fonts,
@@ -333,6 +337,37 @@ impl SettingsWindow {
             window.focus(&this.focus_handle, cx);
         }
         this
+    }
+
+    fn copy_diagnostics(&self, cx: &mut Context<Self>) {
+        let model = self.session.read(cx);
+        let debug = &model.debug;
+        let game = model.session.game().token();
+        let log_reader = match model.session.log_status_label() {
+            "파일 없음" => "missing",
+            "읽기 오류" => "error",
+            "정상" if debug.last_log_line.is_some() => "reading",
+            _ => "waiting",
+        };
+        let input_hook = match debug.stats {
+            Some(stats) if stats.last_install_error.is_some() => "error",
+            Some(_) => "ready",
+            None if debug.key_start_error.is_some() => "error",
+            None => "waiting",
+        };
+        let screen_detection = match debug.last_detect.as_ref().map(|last| &last.outcome) {
+            None => "not_run",
+            Some(DetectOutcome::List(_)) => "matched",
+            Some(DetectOutcome::NotFound) => "not_found",
+            Some(DetectOutcome::NeedsCalibration(_)) => "needs_calibration",
+            Some(DetectOutcome::CaptureError) => "capture_error",
+        };
+        let summary = format!(
+            "version={}\ngame={game}\nlog_reader={log_reader}\nlog_paused={}\ninput_hook={input_hook}\nscreen_detection={screen_detection}",
+            env!("CARGO_PKG_VERSION"),
+            debug.log_paused,
+        );
+        cx.write_to_clipboard(ClipboardItem::new_string(summary));
     }
 
     pub(crate) fn request_close(&mut self, cx: &mut Context<Self>) {

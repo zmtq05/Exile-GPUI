@@ -1228,6 +1228,129 @@ fn map_mod_chips_cycle_and_save_overrides() {
     assert!(!reopened.shows("settings-apply-band"));
 }
 
+const MAP_MOD_OVERRIDES: &str = concat!(
+    "[timing]\ncopy_wait_ms = 123 # 보존\n\n",
+    "[map_info]\nenabled = true\n",
+    "critical = [\"less_leech_cap\"]\nwarn = [\"reflect_ele\"]\nignored = [\"reflect_phys\"]\n",
+);
+const MAP_MOD_RESET: &str = "settings-map_info-reset";
+const MAP_MOD_COUNT_3: &str = "settings-map_info-override-count:변경한 위험도 3개";
+const MAP_MOD_COUNT_0: &str = "settings-map_info-override-count:변경한 위험도 0개";
+
+#[test]
+fn map_mod_reset_changes_draft_and_persists_only_after_apply() {
+    let (mut opened, _dir, path) = open_pending(MAP_MOD_OVERRIDES);
+    let overridden_badges = [
+        "map-mod-chip-less_leech_cap-badge:치명",
+        "map-mod-chip-reflect_ele-badge:주의",
+        "map-mod-chip-reflect_phys-badge:무시",
+    ];
+    assert!(opened.shows("settings-map_info-override-count"));
+    assert!(opened.shows(MAP_MOD_COUNT_3));
+    for badge in overridden_badges {
+        assert!(opened.shows(badge));
+    }
+
+    opened.click(MAP_MOD_RESET);
+    assert!(opened.shows(MAP_MOD_COUNT_0));
+    assert!(opened.shows("settings-map_info-reset-disabled"));
+    for badge in [
+        "map-mod-chip-less_leech_cap-badge:주의",
+        "map-mod-chip-reflect_ele-badge:치명",
+        "map-mod-chip-reflect_phys-badge:치명",
+    ] {
+        assert!(opened.shows(badge));
+    }
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), MAP_MOD_OVERRIDES);
+
+    opened.click("settings-revert");
+    assert!(opened.shows(MAP_MOD_COUNT_3));
+    for badge in overridden_badges {
+        assert!(opened.shows(badge));
+    }
+    assert!(!opened.shows("settings-apply-band"));
+
+    opened.click(MAP_MOD_RESET);
+    opened.click("settings-apply");
+    opened.cx.run_until_parked();
+    let saved = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(
+        saved,
+        concat!(
+            "[timing]\ncopy_wait_ms = 123 # 보존\n\n",
+            "[map_info]\nenabled = true\ncritical = []\nwarn = []\nignored = []\n",
+        ),
+    );
+    assert_eq!(
+        opened.outcomes.borrow().as_slice(),
+        [ApplyResult::RestartStarted(SettingsSection::General)]
+    );
+}
+
+#[test]
+fn map_mod_reset_can_clear_redundant_and_unknown_entries_at_zero_count() {
+    let (mut opened, _dir, _) = open_pending(
+        "[map_info]\nenabled = true\ncritical = [\"reflect_phys\"]\nwarn = [\"fixture_unknown\"]\n",
+    );
+    assert!(opened.shows(MAP_MOD_COUNT_0));
+    opened.click(MAP_MOD_RESET);
+    assert!(opened.shows(MAP_MOD_COUNT_0));
+    assert!(opened.shows("settings-map_info-reset-disabled"));
+    assert!(opened.shows("settings-apply"));
+}
+
+#[test]
+fn map_mod_reset_and_chips_ignore_non_left_clicks_and_composition() {
+    let (mut opened, _dir, _) = open_pending(MAP_MOD_OVERRIDES);
+    let modifiers = Modifiers::default();
+    for selector in [MAP_MOD_RESET, "map-mod-chip-reflect_phys"] {
+        let position = opened.cx.debug_bounds(selector).unwrap().center();
+        for button in [MouseButton::Right, MouseButton::Middle] {
+            opened.cx.simulate_mouse_down(position, button, modifiers);
+            opened.cx.simulate_mouse_up(position, button, modifiers);
+            assert!(opened.shows(MAP_MOD_COUNT_3));
+            assert!(!opened.shows("settings-apply-band"));
+        }
+
+        let down = MouseDownEvent {
+            position,
+            button: MouseButton::Left,
+            modifiers,
+            click_count: 1,
+            first_mouse: false,
+        };
+        for before_redraw in [true, false] {
+            opened.cx.update(|window, cx| {
+                opened.input.update(cx, |input, cx| {
+                    input.replace_and_mark_text_in_range(None, "명", None, window, cx);
+                });
+                if before_redraw {
+                    let result = window.dispatch_event(PlatformInput::MouseDown(down.clone()), cx);
+                    assert!(result.default_prevented);
+                    assert!(!result.propagate);
+                }
+            });
+            if !before_redraw {
+                opened.cx.run_until_parked();
+                opened.cx.update(|window, cx| {
+                    let result = window.dispatch_event(PlatformInput::MouseDown(down.clone()), cx);
+                    assert!(result.default_prevented);
+                    assert!(!result.propagate);
+                });
+            }
+            opened
+                .cx
+                .simulate_mouse_up(position, MouseButton::Left, modifiers);
+            assert!(opened.shows(MAP_MOD_COUNT_3));
+            assert!(!opened.shows("settings-apply-band"));
+            opened
+                .input
+                .update_in(opened.cx, |input, window, cx| input.unmark_text(window, cx));
+            opened.cx.run_until_parked();
+        }
+    }
+}
+
 #[test]
 fn apply_writes_only_changed_keys_and_emits_restart() {
     let source = "# 설정 보존\n[timing]\ncopy_wait_ms = 100 # 대기\npaste_delay_ms = 100\n";

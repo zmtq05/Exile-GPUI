@@ -226,6 +226,13 @@ impl SettingsEdits {
         }
     }
 
+    pub(super) fn reset_map_mod_overrides(&mut self) {
+        if !self.is_saving() {
+            self.pending.reset_map_mod_overrides();
+            self.after_edit();
+        }
+    }
+
     pub(super) fn edit_chat_list(&mut self, key: SettingKey, edit: impl FnOnce(&mut Vec<String>)) {
         if self.is_saving() {
             return;

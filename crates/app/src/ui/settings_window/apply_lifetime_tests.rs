@@ -9,14 +9,19 @@ use std::{
     },
 };
 
-use exile_core::{search_strings::SearchStrings, settings::Settings};
+use exile_core::{log::LogEvent, search_strings::SearchStrings, settings::Settings};
+use exile_platform::log_reader::LogStatus;
 use gpui::{
-    AppContext, Entity, Modifiers, TestAppContext, TestDispatcher, VisualTestContext, WindowHandle,
+    AppContext, ClipboardItem, Entity, EntityInputHandler as _, Modifiers, MouseButton,
+    MouseDownEvent, PlatformInput, TestAppContext, TestDispatcher, VisualTestContext, WindowHandle,
     px,
 };
 
 use super::{SettingsFit, SettingsSection, SettingsWindow, UiSettings};
-use crate::ui::{SessionModel, theme::Theme};
+use crate::{
+    omni::DetectOutcome,
+    ui::{SessionModel, theme::Theme},
+};
 
 const SOURCE: &str = "[timing]\ncopy_wait_ms = 100\n";
 
@@ -80,6 +85,158 @@ fn open_window(
             cx,
         )
     })
+}
+
+#[test]
+fn diagnostic_copy_reads_live_state_with_debug_panel_off() {
+    let mut app = TestAppContext::single();
+    let (path, settings, session) = setup(&mut app, "diagnostic-copy-live", |_| Ok(()));
+    session.update(&mut app, |model, _| {
+        model.session.apply_log(
+            &LogEvent::LevelUp {
+                character: "SyntheticPrivateCharacter".into(),
+                level: 2,
+            },
+            0,
+        );
+        model.session.apply_log_status(LogStatus::Unreadable {
+            path: PathBuf::from("synthetic-private-log-path"),
+            kind: io::ErrorKind::PermissionDenied,
+            reason: "synthetic raw log-reader error".into(),
+        });
+        model.debug.key_start_error = Some("synthetic raw hook error".into());
+        model.debug.record_detect(
+            None,
+            Some(DetectOutcome::List("SyntheticPrivateList".into())),
+            10,
+        );
+    });
+    assert!(!settings.read_with(&app, |settings, _| settings.base.debug.panel));
+    let handle = open_window(&mut app, &settings, &session);
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.run_until_parked();
+    let general = cx.debug_bounds("settings-section-일반").unwrap().center();
+    cx.simulate_click(general, Modifiers::default());
+    let copy = cx
+        .debug_bounds("settings-copy-diagnostics")
+        .unwrap()
+        .center();
+    cx.simulate_click(copy, Modifiers::default());
+    assert_eq!(
+        cx.read_from_clipboard()
+            .and_then(|item| item.text())
+            .as_deref(),
+        Some(concat!(
+            "version=",
+            env!("CARGO_PKG_VERSION"),
+            "\ngame=poe1\nlog_reader=error\nlog_paused=false\ninput_hook=error\nscreen_detection=matched",
+        )),
+    );
+
+    session.update(cx, |model, _| {
+        model.session.apply_log_status(LogStatus::Unreadable {
+            path: PathBuf::from("synthetic-missing-log-path"),
+            kind: io::ErrorKind::NotFound,
+            reason: "synthetic raw missing-file error".into(),
+        });
+        model.debug.log_paused = true;
+        model.debug.key_start_error = None;
+        model
+            .debug
+            .record_detect(None, Some(DetectOutcome::NotFound), 20);
+    });
+    cx.simulate_click(copy, Modifiers::default());
+    assert_eq!(
+        cx.read_from_clipboard()
+            .and_then(|item| item.text())
+            .as_deref(),
+        Some(concat!(
+            "version=",
+            env!("CARGO_PKG_VERSION"),
+            "\ngame=poe1\nlog_reader=missing\nlog_paused=true\ninput_hook=waiting\nscreen_detection=not_found",
+        )),
+    );
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn diagnostic_copy_preserves_clipboard_for_non_left_clicks_and_composition() {
+    let mut app = TestAppContext::single();
+    let (path, settings, session) = setup(&mut app, "diagnostic-copy-ime", |_| Ok(()));
+    let handle = open_window(&mut app, &settings, &session);
+    let view = handle.root(&mut app).unwrap();
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.run_until_parked();
+    let modifiers = Modifiers::default();
+    let general = cx.debug_bounds("settings-section-일반").unwrap().center();
+    cx.simulate_click(general, modifiers);
+    let position = cx
+        .debug_bounds("settings-copy-diagnostics")
+        .unwrap()
+        .center();
+    let input = view.read_with(cx, |view, _| view.input().clone());
+    let sentinel = "synthetic clipboard sentinel";
+    cx.write_to_clipboard(ClipboardItem::new_string(sentinel.into()));
+    for button in [MouseButton::Right, MouseButton::Middle] {
+        cx.simulate_mouse_down(position, button, modifiers);
+        cx.simulate_mouse_up(position, button, modifiers);
+        assert_eq!(
+            cx.read_from_clipboard()
+                .and_then(|item| item.text())
+                .as_deref(),
+            Some(sentinel)
+        );
+    }
+
+    let down = MouseDownEvent {
+        position,
+        button: MouseButton::Left,
+        modifiers,
+        click_count: 1,
+        first_mouse: false,
+    };
+    for before_redraw in [true, false] {
+        cx.update(|window, cx| {
+            input.update(cx, |input, cx| {
+                input.replace_and_mark_text_in_range(None, "명", None, window, cx);
+            });
+            if before_redraw {
+                let result = window.dispatch_event(PlatformInput::MouseDown(down.clone()), cx);
+                assert!(result.default_prevented);
+                assert!(!result.propagate);
+            }
+        });
+        if !before_redraw {
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                let result = window.dispatch_event(PlatformInput::MouseDown(down.clone()), cx);
+                assert!(result.default_prevented);
+                assert!(!result.propagate);
+            });
+        }
+        cx.simulate_mouse_up(position, MouseButton::Left, modifiers);
+        assert_eq!(
+            cx.read_from_clipboard()
+                .and_then(|item| item.text())
+                .as_deref(),
+            Some(sentinel)
+        );
+        input.update_in(cx, |input, window, cx| input.unmark_text(window, cx));
+        cx.run_until_parked();
+    }
+
+    cx.simulate_mouse_down(position, MouseButton::Left, modifiers);
+    input.update_in(cx, |input, window, cx| {
+        input.replace_and_mark_text_in_range(None, "명", None, window, cx);
+    });
+    cx.simulate_mouse_up(position, MouseButton::Left, modifiers);
+    assert_eq!(
+        cx.read_from_clipboard()
+            .and_then(|item| item.text())
+            .as_deref(),
+        Some(sentinel)
+    );
+    std::fs::remove_file(path).unwrap();
 }
 
 #[test]
