@@ -1,11 +1,21 @@
 use windows::Win32::System::Ole::{CF_DIB, CF_DIBV5};
 
 use super::win32::{Block, Clipboard, present};
-use super::{ClipboardImage, MAX_PUBLIC_BYTES, may_read_current};
+use super::{ClipboardError, ClipboardImage, MAX_PUBLIC_BYTES, may_read_current, sequence};
 
 /// 외부 개인정보는 읽지 않는다. DIBV5가 없을 때만 DIB를 읽는다.
 pub fn read_image() -> Option<ClipboardImage> {
-    let _open = Clipboard::open().ok()?;
+    try_read_image().ok()?.1
+}
+
+/// 클립보드를 열지 못하면 오류, 열었으면 검사한 번호와 읽을 수 있는 그림을 반환한다.
+pub fn try_read_image() -> Result<(u32, Option<ClipboardImage>), ClipboardError> {
+    let _open = Clipboard::open()?;
+    let image = read_open_image();
+    Ok((sequence(), image))
+}
+
+fn read_open_image() -> Option<ClipboardImage> {
     if !may_read_current().ok()? {
         return None;
     }

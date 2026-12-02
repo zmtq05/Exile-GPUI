@@ -1,9 +1,6 @@
 use std::{
     path::Path,
-    sync::{
-        Arc,
-        atomic::{AtomicU64, Ordering},
-    },
+    sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -32,7 +29,6 @@ pub(super) struct LabState {
     loaded: bool,
     loading: Option<(u64, Task<()>)>,
     import: Option<(u64, Task<()>)>,
-    latest_import_token: Arc<AtomicU64>,
     token: u64,
     revision: u64,
     tracker: Option<Tracker>,
@@ -56,7 +52,6 @@ impl LabState {
             loaded: false,
             loading: None,
             import: None,
-            latest_import_token: Arc::default(),
             token: 0,
             revision: 0,
             tracker: None,
@@ -105,9 +100,13 @@ impl LabState {
         }
     }
 
-    fn cancel_import(&mut self) {
-        self.latest_import_token.store(0, Ordering::Release);
+    fn cancel_import(&mut self) -> bool {
+        if self.import.is_none() {
+            return false;
+        }
+        self.files.set_import_token(0);
         self.import = None;
+        true
     }
 
     fn reset_assets(&mut self) {
@@ -119,10 +118,13 @@ impl LabState {
     }
 
     pub(super) fn disconnect(&mut self) {
-        self.cancel_import();
         self.area_name = None;
-        self.tracker = None;
-        self.revision += 1;
+        if self.cancel_import() {
+            self.reset_assets();
+        } else {
+            self.tracker = None;
+            self.revision += 1;
+        }
     }
 
     pub(super) fn stamp(&self) -> (u64, u64) {
@@ -162,6 +164,7 @@ impl Coordinator {
             let files = Arc::clone(&self.lab.files);
             let tx = self.menu_tx.clone();
             let task = cx.background_executor().spawn(async move {
+                // 취소한 가져오기의 저장이 디스크 잠금 아래에서 진행 중일 수 있다.
                 let assets = files.load();
                 let _ = tx.try_send(MenuInput::LabLoaded { token, assets });
             });
@@ -210,10 +213,13 @@ impl Coordinator {
             return;
         };
         let token = self.lab.next_token();
-        self.lab.latest_import_token.store(token, Ordering::Release);
+        self.lab.files.set_import_token(token);
+        if self.lab.import.is_some() {
+            // 이전 가져오기가 디스크 저장을 마친 뒤 알림만 남겼을 수 있다.
+            self.lab.reset_assets();
+        }
         let job = ImportJob {
             token,
-            latest_token: Arc::clone(&self.lab.latest_import_token),
             pid,
             files: Arc::clone(&self.lab.files),
             client: cx.update(|cx| cx.http_client()),
@@ -357,12 +363,38 @@ mod tests {
     use image::{Frame, RgbaImage};
 
     #[test]
+    fn disconnect_with_an_active_import_requires_reloading_cached_assets() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut lab = LabState::new(dir.path());
+        lab.set_enabled(true);
+        lab.loaded = true;
+        lab.assets.image = Some(Arc::new(RenderImage::new([Frame::new(RgbaImage::new(
+            1, 1,
+        ))])));
+        let token = lab.next_token();
+        lab.files.set_import_token(token);
+        lab.import = Some((token, Task::ready(())));
+
+        lab.disconnect();
+
+        assert!(lab.import.is_none());
+        assert!(!lab.loaded);
+        assert!(lab.assets.image.is_none());
+        let delayed_image = Arc::new(RenderImage::new([Frame::new(RgbaImage::new(2, 2))]));
+        assert!(
+            lab.import_update(token, ImportUpdate::Image(delayed_image))
+                .is_none()
+        );
+        assert!(lab.assets.image.is_none());
+    }
+
+    #[test]
     fn stale_import_updates_leave_assets_and_the_current_job_untouched() {
         let mut lab = LabState::new(Path::new("."));
         lab.set_enabled(true);
         let stale = lab.next_token();
         let current = lab.next_token();
-        lab.latest_import_token.store(current, Ordering::Release);
+        lab.files.set_import_token(current);
         lab.import = Some((current, Task::ready(())));
         let image = Arc::new(RenderImage::new([Frame::new(RgbaImage::new(1, 1))]));
         let compass = Compass {
@@ -379,7 +411,6 @@ mod tests {
         for active in [Some(current), None] {
             if active.is_none() {
                 lab.set_enabled(false);
-                assert_eq!(lab.latest_import_token.load(Ordering::Acquire), 0);
             }
             lab.loaded = true;
             lab.assets = LabAssets {

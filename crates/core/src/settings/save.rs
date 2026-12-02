@@ -1,7 +1,15 @@
-use std::{cmp::Reverse, fmt::Write as _, fs, io, ops::Range, path::Path};
+use std::{
+    cmp::Reverse,
+    collections::{HashMap, VecDeque},
+    fmt::Write as _,
+    fs, io,
+    ops::Range,
+    path::Path,
+};
 
 use toml_edit::{Array, Document, Item, RawString, Table, Value};
 
+use crate::chat_macros::normalize_command;
 use crate::input::bindings::{ResolvedKey, build_tables};
 use crate::state::store::save_atomic_bytes;
 
@@ -31,6 +39,7 @@ toggle_guide_select = ""
 toggle_settings = ""
 toggle_debug = ""
 toggle_cheatsheet = ""
+toggle_map_tracker = ""
 fast_travel = ""
 custom_macros = ""
 
@@ -139,103 +148,131 @@ fn raw<'a>(raw: &'a RawString, text: &'a str) -> &'a str {
         .unwrap_or_else(|| &text[raw.span().expect("원문 장식 범위")])
 }
 
-// Array의 Display는 장식에서 CR을 제거한다. 기존 슬롯은 원문 범위로 써서
+fn split_inline_comment(decor: &str) -> (&str, &str) {
+    if let Some(lf) = decor.find('\n') {
+        let line = decor[..lf].trim_end_matches('\r');
+        if line.contains('#') {
+            return (line, &decor[line.len()..]);
+        }
+    }
+    ("", decor)
+}
+
+struct ArrayEntry<'a> {
+    value: &'a Value,
+    prefix: &'a str,
+    suffix: &'a str,
+    inline_comment: &'a str,
+    first: bool,
+}
+
+// Array의 Display는 장식에서 CR을 제거한다. 남은 값은 원문 범위로 써서
 // 줄 끝과 리터럴 표기까지 보존하고, 새 값만 TOML 문자열로 인코딩한다.
-fn edit_string_array(text: &str, old: &Array, new: &Array, out: &mut String) {
-    let mut slots = old.clone();
-    while slots.len() > new.len() {
-        slots.remove(slots.len() - 1);
+fn edit_string_array<'a>(
+    text: &'a str,
+    old: &'a Array,
+    new: &Array,
+    normalize_key: fn(&str) -> &str,
+    out: &mut String,
+) {
+    let prefix = |value: &'a Value| value.decor().prefix().map_or("", |p| raw(p, text));
+    let suffix = |value: &'a Value| value.decor().suffix().map_or("", |s| raw(s, text));
+    let last = old.iter().last();
+    let trailing = if !old.trailing_comma()
+        && let Some(last) = last
+    {
+        suffix(last)
+    } else {
+        raw(old.trailing(), text)
+    };
+    let (opening_comment, first_prefix, last_comment, trailing) = if let Some(first) = old.get(0) {
+        let (opening_comment, first_prefix) = split_inline_comment(prefix(first));
+        let (last_comment, trailing) = split_inline_comment(trailing);
+        (opening_comment, first_prefix, last_comment, trailing)
+    } else {
+        let (opening_comment, trailing) = split_inline_comment(trailing);
+        (opening_comment, "", "", trailing)
+    };
+    let mut entry_prefix = first_prefix;
+    let mut multiline_prefix = None;
+    let mut entries = HashMap::<_, VecDeque<_>>::new();
+    for (index, value) in old.iter().enumerate() {
+        let next = old.get(index + 1);
+        // 쉼표 뒤 같은 줄 주석은 파서가 다음 값의 prefix에 넣는다.
+        let (inline_comment, next_prefix) = next.map_or((last_comment, ""), |value| {
+            split_inline_comment(prefix(value))
+        });
+        if let Some(lf) = entry_prefix.rfind('\n') {
+            let start = entry_prefix[..lf].trim_end_matches('\r').len();
+            multiline_prefix = Some(&entry_prefix[start..]);
+        }
+        if let Some(key) = value.as_str() {
+            entries
+                .entry(normalize_key(key))
+                .or_default()
+                .push_back(ArrayEntry {
+                    value,
+                    prefix: entry_prefix,
+                    suffix: if next.is_some() || old.trailing_comma() {
+                        suffix(value)
+                    } else {
+                        ""
+                    },
+                    inline_comment,
+                    first: index == 0,
+                });
+        }
+        entry_prefix = next_prefix;
     }
-    let mut trailing = raw(old.trailing(), text);
-    let last = old.len().checked_sub(1).and_then(|i| old.get(i));
-    let last_suffix = last
-        .and_then(|v| v.decor().suffix())
-        .map_or("", |s| raw(s, text));
-    let mut retained_comment = "";
-    let mut comment_newline = "";
-    if let Some(removed) = old.get(new.len()) {
-        // 쉼표 뒤 같은 줄 주석은 다음 값의 prefix에 저장된다. 그 값을 잘라도
-        // 남은 마지막 이름의 주석과 닫는 괄호 앞 장식은 버리지 않는다.
-        let prefix = removed.decor().prefix().map_or("", |p| raw(p, text));
-        if let Some(lf) = prefix.find('\n') {
-            let line = prefix[..lf].trim_end_matches('\r');
-            if !new.is_empty() && line.contains('#') {
-                retained_comment = line;
-                comment_newline = &prefix[line.len()..=lf];
-            }
-        }
-        if !old.trailing_comma() && !last_suffix.is_empty() {
-            trailing = last_suffix;
-        }
-    }
-    let mut new_prefix = " ";
-    if new.len() > old.len() {
-        let prefix = last
-            .and_then(|v| v.decor().prefix())
-            .map_or("", |p| raw(p, text));
-        if !old.trailing_comma()
-            && !last_suffix.is_empty()
-            && let Some(last) = slots.len().checked_sub(1)
-        {
-            trailing = last_suffix;
-            slots.get_mut(last).unwrap().decor_mut().set_suffix("");
-        }
-        if let Some(lf) = prefix.rfind('\n') {
-            new_prefix = &prefix[lf - usize::from(prefix[..lf].ends_with('\r'))..];
-        }
-    }
-    for (index, value) in new.iter().enumerate() {
-        if let Some(previous) = slots.get(index) {
-            if previous.as_str() != value.as_str() {
-                slots.replace(index, value.clone());
-            }
+    let (_, newline) = adjacent_line_end(text, old.span().expect("원문 배열 범위").start);
+    let line_prefix = multiline_prefix.unwrap_or(if newline == "\r\n" { "\r\n  " } else { "\n  " });
+    let (opening_prefix, separator) = if multiline_prefix.is_some() || trailing.contains('\n') {
+        let opening = if old.is_empty() || first_prefix.contains('\n') {
+            line_prefix
         } else {
-            let mut value = value.clone();
-            if index == old.len()
-                && let Some(lf) = trailing.find('\n')
-            {
-                let line = trailing[..lf].trim_end_matches('\r');
-                let newline = if trailing[..lf].ends_with('\r') {
-                    "\r\n"
-                } else {
-                    "\n"
-                };
-                let indent = new_prefix.rsplit('\n').next().unwrap_or("");
-                value
-                    .decor_mut()
-                    .set_prefix(format!("{line}{newline}{indent}"));
-                trailing = &trailing[lf + 1 - newline.len()..];
-            } else if index != 0 {
-                value.decor_mut().set_prefix(new_prefix);
-            }
-            slots.push_formatted(value);
-        }
-    }
+            first_prefix
+        };
+        (opening, line_prefix)
+    } else {
+        (first_prefix, old.get(1).map_or(" ", prefix))
+    };
+
     out.push('[');
-    for (i, value) in slots.iter().enumerate() {
-        if i != 0 {
-            out.push(',');
-        }
-        if let Some(prefix) = value.decor().prefix() {
-            out.push_str(raw(prefix, text));
-        }
-        if let Some(span) = value.span() {
-            out.push_str(&text[span]);
+    out.push_str(opening_comment);
+    let mut after_comment = !opening_comment.is_empty();
+    for (index, value) in new.iter().enumerate() {
+        let existing = value
+            .as_str()
+            .and_then(|key| entries.get_mut(normalize_key(key)))
+            .and_then(VecDeque::pop_front);
+        let first = index == 0;
+        let prefix = match &existing {
+            Some(entry) if entry.prefix.contains('\n') || entry.first == first => entry.prefix,
+            _ if first => opening_prefix,
+            _ => separator,
+        };
+        out.push_str(if after_comment && !prefix.contains('\n') {
+            line_prefix
+        } else {
+            prefix
+        });
+        if let Some(entry) = &existing {
+            out.push_str(&text[entry.value.span().expect("원문 값 범위")]);
+            out.push_str(entry.suffix);
         } else if let Value::String(string) = value {
             out.push_str(&string.display_repr());
         } else {
             write!(out, "{value}").unwrap();
         }
-        if let Some(suffix) = value.decor().suffix() {
-            out.push_str(raw(suffix, text));
+        if index + 1 < new.len() || old.trailing_comma() {
+            out.push(',');
         }
+        let comment = existing.map_or("", |entry| entry.inline_comment);
+        out.push_str(comment);
+        after_comment = !comment.is_empty();
     }
-    if slots.trailing_comma() && !slots.is_empty() {
-        out.push(',');
-    }
-    out.push_str(retained_comment);
-    if !retained_comment.is_empty() && !trailing.starts_with(['\r', '\n']) {
-        out.push_str(comment_newline);
+    if after_comment && !trailing.contains('\n') {
+        out.push_str(newline);
     }
     out.push_str(trailing);
     out.push(']');
@@ -256,7 +293,11 @@ fn edit_settings_text(text: &mut String, edits: &[SettingEdit]) -> Result<(), Se
             let span = value.span().ok_or(SettingsSaveError::MissingSpan)?;
             let start = replacement.len();
             if let (Some(old), Some(new)) = (value.as_array(), edit.value.as_array()) {
-                edit_string_array(text, old, new, &mut replacement);
+                let normalize_key: fn(&str) -> &str = match (edit.section, edit.key) {
+                    ("chat_macros", "custom") => |key| normalize_command(key).unwrap_or(key),
+                    _ => |key| key,
+                };
+                edit_string_array(text, old, new, normalize_key, &mut replacement);
             } else {
                 write!(replacement, "{}", edit.value).unwrap();
             }

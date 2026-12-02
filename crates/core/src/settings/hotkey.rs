@@ -140,6 +140,7 @@ impl Default for Hotkeys {
             toggle_settings: None,
             toggle_debug: None,
             toggle_cheatsheet: None,
+            toggle_map_tracker: None,
             fast_travel: None,
             custom_macros: None,
         }

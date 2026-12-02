@@ -3,6 +3,7 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 use std::thread::JoinHandle;
+use std::time::Instant;
 
 use exile_core::input::{Bindings, Mode, OmniProfile};
 use exile_core::settings::Timing;
@@ -33,6 +34,9 @@ use super::mode::{end_mode, load_mode, mode_from_token, next_token, store_mode, 
 use super::mouse::{remove_mouse_hook, unhook_mouse};
 use super::state::{KEY_TAP_CAPACITY, STATE, State, with_state};
 use super::wheel::TreeMouse;
+use crate::send::{
+    RELEASE_RETRIES, RELEASE_RETRY_DELAY, TapOutcome, replay_key_tap_once, replay_key_up_once,
+};
 use crate::{Hwnd, PhysicalRect};
 
 const WM_SET_DEBUG: u32 = WM_APP + 1;
@@ -437,10 +441,12 @@ fn initialize(
 fn run(stop: &StopSignal) {
     let handles = [HANDLE(stop.event.as_raw_handle())];
     let mut msg = MSG::default();
+    let mut releases = Vec::with_capacity(KEY_TAP_CAPACITY);
     'pump: while !stop.stopping.load(Ordering::Acquire) {
+        let timeout = key_release_timeout(&releases, Instant::now());
         // SAFETY: stop이 대기 구간 동안 이벤트 핸들을 소유한다.
         let result = unsafe {
-            MsgWaitForMultipleObjectsEx(Some(&handles), INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE)
+            MsgWaitForMultipleObjectsEx(Some(&handles), timeout, QS_ALLINPUT, MWMO_INPUTAVAILABLE)
         };
         if result == WAIT_OBJECT_0 {
             break;
@@ -453,7 +459,8 @@ fn run(stop: &StopSignal) {
             // SAFETY: `msg`는 쓸 수 있는 자리다. 훅 콜백은 대기/이 호출 안에서 실행된다.
             let have_message = unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE) }.as_bool();
             if !stop.stopping.load(Ordering::Acquire) {
-                replay_key_taps();
+                retry_key_releases(&mut releases, Instant::now(), replay_key_up_once);
+                replay_key_taps(&mut releases);
             }
             if !have_message {
                 break;
@@ -487,6 +494,13 @@ fn run(stop: &StopSignal) {
             }
         }
     }
+    // 훅을 떼기 전에 이미 보낸 누름의 키 뗌을 한 번 더 시도한다.
+    let now = Instant::now();
+    for release in &mut releases {
+        release.due = now;
+        release.attempts_left = 1;
+    }
+    retry_key_releases(&mut releases, now, replay_key_up_once);
 }
 
 struct HookCleanup;
@@ -516,10 +530,65 @@ impl Drop for HookCleanup {
     }
 }
 
-fn replay_key_taps() {
-    use crate::send::{TapOutcome, replay_key_tap};
+struct PendingKeyRelease {
+    index: u16,
+    blocked: bool,
+    due: Instant,
+    attempts_left: usize,
+}
 
-    loop {
+impl PendingKeyRelease {
+    fn new(index: u16, blocked: bool, now: Instant) -> Self {
+        Self {
+            index,
+            blocked,
+            due: now + RELEASE_RETRY_DELAY,
+            attempts_left: RELEASE_RETRIES,
+        }
+    }
+}
+
+fn key_release_timeout(releases: &[PendingKeyRelease], now: Instant) -> u32 {
+    releases
+        .iter()
+        .map(|release| release.due)
+        .min()
+        .map_or(INFINITE, |due| {
+            due.saturating_duration_since(now)
+                .as_nanos()
+                .div_ceil(1_000_000) as u32
+        })
+}
+
+fn retry_key_releases(
+    releases: &mut Vec<PendingKeyRelease>,
+    now: Instant,
+    mut send_up: impl FnMut(u16) -> Result<(), bool>,
+) {
+    releases.retain_mut(|release| {
+        if release.due > now {
+            return true;
+        }
+        let Err(blocked) = send_up(release.index) else {
+            return false;
+        };
+        release.blocked |= blocked;
+        release.attempts_left -= 1;
+        if release.attempts_left == 0 {
+            log::warn!(
+                "키 {:#05x} 재생에서 재시도 후에도 키 뗌을 확인하지 못했습니다 (blocked={})",
+                release.index,
+                release.blocked
+            );
+            return false;
+        }
+        release.due = now + RELEASE_RETRY_DELAY;
+        true
+    });
+}
+
+fn replay_key_taps(releases: &mut Vec<PendingKeyRelease>) {
+    while releases.len() < KEY_TAP_CAPACITY {
         let mut index = None;
         with_state(|s| {
             if s.pending_key_taps.is_empty() {
@@ -531,24 +600,28 @@ fn replay_key_taps() {
             }
             let tracked = s.dispatcher.modifier_bits();
             let physical = modifier_bits_from_sides(physical_modifier_sides());
-            while let Some(tap) = s.pending_key_taps.pop_front() {
+            while let Some(tap) = s.pending_key_taps.front().copied() {
                 if tracked == tap.modifiers && physical == tap.modifiers {
+                    if releases.iter().any(|release| release.index == tap.scan) {
+                        // 앞선 키 뗌이 이번 재생과 섞이지 않도록 기다린다.
+                        break;
+                    }
+                    s.pending_key_taps.pop_front();
                     index = Some(tap.scan);
                     break;
                 }
+                s.pending_key_taps.pop_front();
                 log::debug!("키 재생 직전에 수정키 조합이 바인딩과 달라 재생하지 않습니다");
             }
         });
         let Some(index) = index else { break };
-        match replay_key_tap(index) {
+        match replay_key_tap_once(index) {
             TapOutcome::Complete => {}
             TapOutcome::NotSent { blocked } => {
                 log::warn!("키 {index:#05x} 재생 입력을 보내지 못했습니다 (blocked={blocked})");
             }
             TapOutcome::ReleaseUnconfirmed { blocked } => {
-                log::warn!(
-                    "키 {index:#05x} 재생에서 키 뗌을 확인하지 못했습니다 (blocked={blocked})"
-                );
+                releases.push(PendingKeyRelease::new(index, blocked, Instant::now()));
             }
         }
     }
@@ -589,4 +662,38 @@ pub(super) fn on_timer(id: usize) {
             watchdog(s);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn replay_release_retries_wait_for_deadlines_and_stop_after_two_attempts() {
+        let now = Instant::now();
+        let delay = RELEASE_RETRY_DELAY;
+        let mut releases = vec![
+            PendingKeyRelease::new(0x11c, false, now),
+            PendingKeyRelease::new(0x01c, false, now),
+        ];
+        let mut attempts = Vec::new();
+        let mut send = |index| {
+            attempts.push(index);
+            if index == 0x11c { Err(true) } else { Ok(()) }
+        };
+
+        assert_eq!(key_release_timeout(&releases, now), 15);
+        retry_key_releases(&mut releases, now, |_| panic!("before deadline"));
+        retry_key_releases(&mut releases, now + delay, &mut send);
+        assert_eq!(releases.len(), 1);
+        assert_eq!(releases[0].attempts_left, 1);
+        assert!(releases[0].blocked);
+        assert_eq!(key_release_timeout(&releases, now + delay), 15);
+        retry_key_releases(&mut releases, now + delay, |_| {
+            panic!("before retry deadline")
+        });
+        retry_key_releases(&mut releases, now + delay * 2, send);
+        assert_eq!(attempts, [0x11c, 0x01c, 0x11c]);
+        assert_eq!(key_release_timeout(&releases, now + delay * 2), INFINITE);
+    }
 }

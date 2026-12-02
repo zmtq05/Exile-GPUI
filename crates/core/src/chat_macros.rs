@@ -59,19 +59,23 @@ pub(crate) fn normalize_commands(commands: &mut [String]) -> Result<(), &'static
         return Err("사용자 명령은 최대 9개입니다");
     }
     for command in commands {
-        if command.contains('\0') {
-            return Err("사용자 명령에는 NUL 문자를 사용할 수 없습니다");
+        let normalized = normalize_command(command)?;
+        if normalized != command {
+            *command = normalized.to_owned();
         }
-        if command.contains(['\r', '\n', '\u{0085}', '\u{2028}', '\u{2029}'])
-            || command.trim().is_empty()
-        {
-            return Err("사용자 명령은 비어 있지 않은 한 줄이어야 합니다");
-        }
-        command.truncate(command.trim_end().len());
-        let leading = command.len() - command.trim_start().len();
-        command.drain(..leading);
     }
     Ok(())
+}
+
+pub(crate) fn normalize_command(command: &str) -> Result<&str, &'static str> {
+    if command.contains('\0') {
+        return Err("사용자 명령에는 NUL 문자를 사용할 수 없습니다");
+    }
+    let trimmed = command.trim();
+    if command.contains(['\r', '\n', '\u{0085}', '\u{2028}', '\u{2029}']) || trimmed.is_empty() {
+        return Err("사용자 명령은 비어 있지 않은 한 줄이어야 합니다");
+    }
+    Ok(trimmed)
 }
 
 pub fn fast_travel_short() -> &'static str {

@@ -3,7 +3,8 @@ use std::{fmt, ops::RangeInclusive};
 use serde::Deserialize;
 use serde::de::{self, Deserializer};
 
-use crate::input::bindings::{BindingError, ResolvedKey, build_tables};
+use crate::game::Game;
+use crate::input::bindings::{BindingError, ResolvedKey, build_tables_for_game};
 use crate::map_info::{MapInfoSettings, all_rules};
 
 use super::{
@@ -95,6 +96,7 @@ pub fn binding_label(name: &'static str) -> &'static str {
         "toggle_settings" => "설정 창",
         "toggle_debug" => "디버그 패널",
         "toggle_cheatsheet" => "치트시트",
+        "toggle_map_tracker" => "맵핑 트래커",
         "enabled" => "맵 모드 위험도",
         "fast_travel" => "빠른 이동 매크로",
         "custom_macros" => "사용자 매크로",
@@ -172,9 +174,32 @@ pub fn validate(
     last_edited: Option<SettingKey>,
     resolve: impl Fn(&Hotkey) -> Result<ResolvedKey, String>,
 ) -> Vec<FieldError> {
+    pending.validate_for_game(pending.game, last_edited, resolve)
+}
+
+impl Settings {
+    pub fn validate_for_game(
+        &self,
+        game: Game,
+        last_edited: Option<SettingKey>,
+        resolve: impl Fn(&Hotkey) -> Result<ResolvedKey, String>,
+    ) -> Vec<FieldError> {
+        validate_for_game(self, game, last_edited, resolve)
+    }
+}
+
+fn validate_for_game(
+    pending: &Settings,
+    game: Game,
+    last_edited: Option<SettingKey>,
+    resolve: impl Fn(&Hotkey) -> Result<ResolvedKey, String>,
+) -> Vec<FieldError> {
     use SettingKey::*;
 
-    let mut errors = map_info_errors(&pending.map_info);
+    let mut errors = match game {
+        Game::Poe1 => map_info_errors(&pending.map_info),
+        Game::Poe2 => Vec::new(),
+    };
     for (key, value, range) in [
         (
             LongPressMs,
@@ -219,7 +244,7 @@ pub fn validate(
             warning: false,
         });
     }
-    match build_tables(pending, resolve) {
+    match build_tables_for_game(pending, game, resolve) {
         Err(error @ BindingError::Resolve { setting, .. }) => {
             let key = binding_key(setting);
             errors.push(FieldError {

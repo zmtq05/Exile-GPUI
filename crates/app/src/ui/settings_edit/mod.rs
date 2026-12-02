@@ -95,7 +95,7 @@ const CAPTURE_TOLERANCE: NumberField = NumberField {
 };
 const OTHER_NUMBERS: [NumberField; 2] = [LOOKAHEAD, CAPTURE_TOLERANCE];
 
-const HOTKEYS: [SettingKey; 12] = [
+const HOTKEYS: [SettingKey; 13] = [
     GuidePrev,
     GuideNext,
     GuideHint,
@@ -106,6 +106,7 @@ const HOTKEYS: [SettingKey; 12] = [
     ToggleSettings,
     ToggleDebug,
     ToggleCheatSheet,
+    ToggleMapTracker,
     FastTravel,
     CustomMacros,
 ];

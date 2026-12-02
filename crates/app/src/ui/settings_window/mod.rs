@@ -227,13 +227,15 @@ impl SettingsWindow {
         cx: &mut Context<Self>,
     ) -> Self {
         let ui = settings.read(cx).ui().clone();
-        let poe1 = model.read(cx).session.game() == Game::Poe1;
+        let game = model.read(cx).session.game();
+        let poe1 = game == Game::Poe1;
         let character = cx.new(|cx| CharacterSettings::new(model, window, cx));
         let input = cx.new(|cx| TextInput::new(ui.font_family.clone(), cx));
         let model = settings.read(cx);
         let hotkey = model.running_hotkey;
         let edits = SettingsEdits::new(
             model.base.clone(),
+            game,
             model.applying,
             model.apply_error.clone(),
             cx,

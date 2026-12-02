@@ -71,7 +71,7 @@ impl PasteOutcome {
         )
     }
 
-    fn elevation_notice() -> UiNotice {
+    pub(crate) fn elevation_notice() -> UiNotice {
         UiNotice::new(
             "elevation",
             "키 보내기가 막혔습니다. 게임이 관리자 권한이면 앱도 관리자 권한으로 실행하세요",

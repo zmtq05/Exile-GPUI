@@ -30,7 +30,7 @@ mod snapshot;
 mod transaction;
 mod win32;
 
-pub use image::read_image;
+pub use image::{read_image, try_read_image};
 pub use transaction::{
     restore_if_sequence, restore_if_unchanged, set_private_text, set_private_text_if_sequence,
 };
@@ -193,11 +193,18 @@ pub fn sequence() -> u32 {
 
 /// 외부 개인정보는 읽지 않는다. 이전 내용 보존에는 `Saved::capture`를 쓴다.
 pub fn read_text() -> Option<String> {
-    let _open = Clipboard::open().ok()?;
-    if !may_read_current().ok()? {
-        return None;
-    }
-    read_open_text().ok().flatten()
+    try_read_text().ok()?.1
+}
+
+/// 클립보드를 열지 못하면 오류, 열었으면 검사한 번호와 읽을 수 있는 글자를 반환한다.
+pub fn try_read_text() -> Result<(u32, Option<String>), ClipboardError> {
+    let _open = Clipboard::open()?;
+    let text = if may_read_current().unwrap_or(false) {
+        read_open_text().ok().flatten()
+    } else {
+        None
+    };
+    Ok((sequence(), text))
 }
 
 /// 읽기와 같은 열기 구간에서 읽은 (또는 개인정보로 건너뛴) 내용의 번호를 기록한다.

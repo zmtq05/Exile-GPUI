@@ -10,6 +10,7 @@ pub enum ActionKey {
     ToggleSettings,
     ToggleDebug,
     ToggleCheatSheet,
+    ToggleMapTracker,
     FastTravel,
     CustomMacros,
     TreePrev,

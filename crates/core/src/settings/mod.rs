@@ -117,6 +117,8 @@ pub struct Hotkeys {
     #[serde(deserialize_with = "optional_hotkey")]
     pub toggle_cheatsheet: Option<Hotkey>,
     #[serde(deserialize_with = "optional_hotkey")]
+    pub toggle_map_tracker: Option<Hotkey>,
+    #[serde(deserialize_with = "optional_hotkey")]
     pub fast_travel: Option<Hotkey>,
     #[serde(deserialize_with = "optional_hotkey")]
     pub custom_macros: Option<Hotkey>,
@@ -298,7 +300,7 @@ macro_rules! setting_keys {
         }
 
         impl SettingKey {
-            pub const ALL: [Self; 34] = [$($( Self::$key, )+)+];
+            pub const ALL: [Self; 35] = [$($( Self::$key, )+)+];
 
             pub const fn section(self) -> &'static str {
                 match self {
@@ -341,6 +343,7 @@ setting_keys! {
         ToggleSettings => toggle_settings: OptionalHotkey,
         ToggleDebug => toggle_debug: OptionalHotkey,
         ToggleCheatSheet => toggle_cheatsheet: OptionalHotkey,
+        ToggleMapTracker => toggle_map_tracker: OptionalHotkey,
         FastTravel => fast_travel: OptionalHotkey,
         CustomMacros => custom_macros: OptionalHotkey,
     },

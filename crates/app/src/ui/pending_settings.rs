@@ -1,9 +1,8 @@
 use exile_core::{
+    game::Game,
     input::ResolvedKey,
     map_info::{ModDanger, all_rules, effective_danger},
-    settings::{
-        FieldError, Hotkey, SettingKey, Settings, changed_count, parse_chat_macro_list, validate,
-    },
+    settings::{FieldError, Hotkey, SettingKey, Settings, changed_count, parse_chat_macro_list},
 };
 
 pub enum PendingValue {
@@ -13,14 +12,15 @@ pub enum PendingValue {
     Bool(bool),
 }
 
-type Validate = dyn Fn(&Settings, Option<SettingKey>) -> Vec<FieldError>;
+type Resolve = dyn Fn(&Hotkey) -> Result<ResolvedKey, String>;
 
 pub struct PendingSettings {
+    game: Game,
     base: Settings,
     pending: Settings,
     invalid_text: Vec<(SettingKey, String)>,
     errors: Vec<FieldError>,
-    validate: Box<Validate>,
+    resolve: Box<Resolve>,
 }
 
 impl PendingSettings {
@@ -28,19 +28,31 @@ impl PendingSettings {
         Self::new_with(base, exile_platform::keys::resolve)
     }
 
+    pub fn new_for_game(base: Settings, game: Game) -> Self {
+        Self::new_with_resolver(base, game, exile_platform::keys::resolve)
+    }
+
     pub fn new_with(
         base: Settings,
         resolve: impl Fn(&Hotkey) -> Result<ResolvedKey, String> + 'static,
     ) -> Self {
-        let errors = validate(&base, None, &resolve);
+        let game = base.game;
+        Self::new_with_resolver(base, game, resolve)
+    }
+
+    fn new_with_resolver(
+        base: Settings,
+        game: Game,
+        resolve: impl Fn(&Hotkey) -> Result<ResolvedKey, String> + 'static,
+    ) -> Self {
+        let errors = base.validate_for_game(game, None, &resolve);
         Self {
+            game,
             pending: base.clone(),
             base,
             invalid_text: Vec::new(),
             errors,
-            validate: Box::new(move |pending, last_edited| {
-                validate(pending, last_edited, &resolve)
-            }),
+            resolve: Box::new(resolve),
         }
     }
 
@@ -87,6 +99,7 @@ impl PendingSettings {
             (ToggleSettings, Hotkey(key)) => pending.hotkeys.toggle_settings = key,
             (ToggleDebug, Hotkey(key)) => pending.hotkeys.toggle_debug = key,
             (ToggleCheatSheet, Hotkey(key)) => pending.hotkeys.toggle_cheatsheet = key,
+            (ToggleMapTracker, Hotkey(key)) => pending.hotkeys.toggle_map_tracker = key,
             (FastTravel, Hotkey(key)) => pending.hotkeys.fast_travel = key,
             (CustomMacros, Hotkey(key)) => pending.hotkeys.custom_macros = key,
             (LongPressMs, Number(value)) => pending.timing.long_press_ms = value,
@@ -205,7 +218,9 @@ impl PendingSettings {
     }
 
     fn revalidate(&mut self, last_edited: Option<SettingKey>) {
-        let mut errors = (self.validate)(&self.pending, last_edited);
+        let mut errors = self
+            .pending
+            .validate_for_game(self.game, last_edited, &self.resolve);
         errors.extend(self.errors.drain(..).filter(|error| error.warning));
         self.errors = errors;
         for (key, message) in &self.invalid_text {

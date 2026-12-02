@@ -316,6 +316,7 @@ toggle_guide_select = "Shift+F3"
 toggle_settings = "Alt+F4"
 toggle_debug = "Win+CapsLock"
 toggle_cheatsheet = "Alt+F2"
+toggle_map_tracker = "Win+F2"
 "#,
     )
     .unwrap();
@@ -326,6 +327,7 @@ toggle_cheatsheet = "Alt+F2"
             (0x3E, Modifiers::ALT, ActionKey::ToggleSettings),
             (0x3A, Modifiers::WIN, ActionKey::ToggleDebug),
             (0x3C, Modifiers::ALT, ActionKey::ToggleCheatSheet),
+            (0x3C, Modifiers::WIN, ActionKey::ToggleMapTracker),
         ] {
             assert_eq!(
                 table.get(scan, modifiers),
@@ -347,7 +349,7 @@ toggle_cheatsheet = "Alt+F2"
 fn missing_and_blank_window_toggles_do_not_bind() {
     for text in [
         "",
-        "[hotkeys]\ntoggle_guide = ''\ntoggle_guide_select = ''\ntoggle_settings = ''\ntoggle_debug = ''\ntoggle_cheatsheet = ''\n",
+        "[hotkeys]\ntoggle_guide = ''\ntoggle_guide_select = ''\ntoggle_settings = ''\ntoggle_debug = ''\ntoggle_cheatsheet = ''\ntoggle_map_tracker = ''\n",
     ] {
         for table in &configured_tables(text).unwrap() {
             for scan in 0..512 {
@@ -361,6 +363,7 @@ fn missing_and_blank_window_toggles_do_not_bind() {
                                     | ActionKey::ToggleSettings
                                     | ActionKey::ToggleDebug
                                     | ActionKey::ToggleCheatSheet
+                                    | ActionKey::ToggleMapTracker
                             )
                         ),
                         "scan={scan} modifiers={modifiers}"
@@ -393,6 +396,11 @@ fn window_toggle_conflicts_report_both_settings() {
             "[hotkeys]\ntoggle_cheatsheet = 'F4'\n",
             "guide_next",
             "toggle_cheatsheet",
+        ),
+        (
+            "[hotkeys]\ntoggle_cheatsheet = 'Alt+F2'\ntoggle_map_tracker = 'alt+f2'\n",
+            "toggle_cheatsheet",
+            "toggle_map_tracker",
         ),
     ] {
         assert_eq!(

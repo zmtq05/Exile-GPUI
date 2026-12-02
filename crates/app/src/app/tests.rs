@@ -587,6 +587,76 @@ fn cheatsheet_hotkey_routes_only_a_current_foreground_press() {
 }
 
 #[test]
+fn map_tracker_hotkey_routes_current_foreground_presses_in_both_games() {
+    let epoch = omni::ForegroundEpoch::default();
+    let current = epoch.current();
+    for game in Game::ALL {
+        let mut state = RuntimeAppState {
+            game,
+            saved: Loaded {
+                value: AppState::default(),
+                writable: false,
+                notices: Vec::new(),
+            },
+            guide_open: true,
+            guide_fade: GuideFadeWatch::default(),
+            debug_open: false,
+            tray_calibration: false,
+        };
+        for (phase, generation, attached, foreground, expected) in [
+            (ActionPhase::Press, current, true, true, true),
+            (ActionPhase::Release, current, true, true, false),
+            (ActionPhase::Press, current, true, false, false),
+            (ActionPhase::Press, current, false, true, false),
+            (
+                ActionPhase::Press,
+                current.wrapping_sub(1),
+                true,
+                true,
+                false,
+            ),
+        ] {
+            let mut event = Some(MenuInput::Hook {
+                event: HookEvent::Action {
+                    action: Action {
+                        key: ActionKey::ToggleMapTracker,
+                        phase,
+                    },
+                    at: 0,
+                },
+                generation,
+            });
+            let routed =
+                state.next_menu_input(|| event.take(), attached, &epoch, || foreground, None);
+            if expected {
+                assert!(
+                    matches!(routed, Some(MenuInput::ToggleMapTracker)),
+                    "{game:?}"
+                );
+            } else {
+                assert!(routed.is_none(), "{game:?} {phase:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn pending_map_tracker_hotkey_can_be_set_and_cleared() {
+    let mut settings = PendingSettings::new(Settings::default());
+    let key = Hotkey::parse("Ctrl+F8").unwrap();
+    settings.set(
+        SettingKey::ToggleMapTracker,
+        PendingValue::Hotkey(Some(key)),
+    );
+    assert_eq!(settings.pending().hotkeys.toggle_map_tracker, Some(key));
+    assert_eq!(settings.changed_count(), 1);
+
+    settings.set(SettingKey::ToggleMapTracker, PendingValue::Hotkey(None));
+    assert_eq!(settings.pending().hotkeys.toggle_map_tracker, None);
+    assert_eq!(settings.changed_count(), 0);
+}
+
+#[test]
 fn tray_cheatsheet_defers_until_foreground_returns_and_consumes_the_request_once() {
     let mut pending = false;
     assert!(!request_cheatsheet_open(&mut pending, false, Some(false)));

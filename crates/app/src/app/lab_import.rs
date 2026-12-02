@@ -1,5 +1,6 @@
 use std::{
-    fs, io,
+    fs,
+    io::{self, Write as _},
     path::{Path, PathBuf},
     pin::pin,
     sync::{
@@ -10,15 +11,13 @@ use std::{
 };
 
 use anyhow::Context as _;
-use exile_core::{
-    lab::{Compass, is_compass_url, layout_crop, looks_like_compass_json},
-    state::store::save_atomic_bytes,
-};
+use exile_core::lab::{Compass, is_compass_url, layout_crop, looks_like_compass_json};
 use exile_platform::{clipboard, game};
 use futures::future::select;
 use gpui::{BackgroundExecutor, RenderImage};
 use http_client::HttpClient;
 use image::{ImageEncoder as _, RgbaImage, codecs::png::PngEncoder, imageops};
+use tempfile::NamedTempFile;
 
 use super::MenuInput;
 use crate::pobbin::fetch_raw_url;
@@ -37,6 +36,7 @@ pub(super) struct LabFiles {
     image: PathBuf,
     compass: PathBuf,
     disk: Mutex<()>,
+    import_token: AtomicU64,
 }
 
 struct LabSnapshot {
@@ -80,6 +80,7 @@ impl LabFiles {
             image: dir.join("layout.png"),
             compass: dir.join("compass.json"),
             disk: Mutex::new(()),
+            import_token: AtomicU64::new(0),
         }
     }
 
@@ -101,20 +102,39 @@ impl LabFiles {
         Ok(LabSnapshot { png, compass })
     }
 
-    fn save_image(&self, png: &[u8]) -> anyhow::Result<()> {
-        save_atomic_bytes(&self.image, png)?;
+    fn publish_image(&self, staged: NamedTempFile) -> anyhow::Result<()> {
+        // 그림 교체에 실패해도 배치 그림만 읽을 수 있다.
         match fs::remove_file(&self.compass) {
             Ok(()) => {}
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => return Err(error).context("이전 추적 자료를 지우지 못했습니다"),
         }
+        persist(staged, &self.image)?;
         Ok(())
     }
 
-    fn lock_for_import(&self, latest_token: &AtomicU64, token: u64) -> Option<MutexGuard<'_, ()>> {
-        let disk = self.disk.lock().unwrap();
-        (latest_token.load(Ordering::Acquire) == token).then_some(disk)
+    pub(super) fn set_import_token(&self, token: u64) {
+        self.import_token.store(token, Ordering::Release);
     }
+
+    fn lock_for_import(&self, token: u64) -> Option<MutexGuard<'_, ()>> {
+        let disk = self.disk.lock().unwrap();
+        (self.import_token.load(Ordering::Acquire) == token).then_some(disk)
+    }
+}
+
+fn stage(path: &Path, bytes: &[u8]) -> io::Result<NamedTempFile> {
+    let dir = path.parent().expect("미궁 자료 폴더");
+    fs::create_dir_all(dir)?;
+    let mut temp = NamedTempFile::new_in(dir)?;
+    temp.write_all(bytes)?;
+    temp.as_file().sync_all()?;
+    Ok(temp)
+}
+
+fn persist(staged: NamedTempFile, path: &Path) -> io::Result<()> {
+    staged.persist(path).map_err(|error| error.error)?;
+    Ok(())
 }
 
 pub(super) enum ImportUpdate {
@@ -128,7 +148,6 @@ pub(super) enum ImportUpdate {
 
 pub(super) struct ImportJob {
     pub(super) token: u64,
-    pub(super) latest_token: Arc<AtomicU64>,
     pub(super) pid: u32,
     pub(super) files: Arc<LabFiles>,
     pub(super) client: Arc<dyn HttpClient>,
@@ -152,7 +171,7 @@ impl ImportJob {
 
     async fn watch(&self, executor: &BackgroundExecutor) {
         let mut away = false;
-        let mut sequence = 0;
+        let mut last_sequence = 0;
         let mut has_image = false;
         loop {
             executor.timer(WATCH_INTERVAL).await;
@@ -164,15 +183,13 @@ impl ImportJob {
             }
             let current = clipboard::sequence();
             if !std::mem::replace(&mut away, true) {
-                sequence = current;
+                last_sequence = current;
                 continue;
             }
-            if current == sequence {
-                continue;
-            }
-            sequence = current;
             if !has_image {
-                let Some(picture) = clipboard::read_image() else {
+                let Some(picture) =
+                    inspect_clipboard(&mut last_sequence, current, clipboard::try_read_image)
+                else {
                     continue;
                 };
                 let (render, png) = match prepare_image(picture) {
@@ -182,12 +199,14 @@ impl ImportJob {
                         continue;
                     }
                 };
-                let saved = {
-                    let Some(_disk) = self.files.lock_for_import(&self.latest_token, self.token)
-                    else {
-                        return;
-                    };
-                    self.files.save_image(&png)
+                let saved = match stage(&self.files.image, &png) {
+                    Ok(staged) => {
+                        let Some(_disk) = self.files.lock_for_import(self.token) else {
+                            return;
+                        };
+                        self.files.publish_image(staged)
+                    }
+                    Err(error) => Err(error.into()),
                 };
                 match saved {
                     Ok(()) => {
@@ -202,7 +221,9 @@ impl ImportJob {
                 }
                 continue;
             }
-            let Some(text) = clipboard::read_text() else {
+            let Some(text) =
+                inspect_clipboard(&mut last_sequence, current, clipboard::try_read_text)
+            else {
                 continue;
             };
             let (raw, compass) = if is_compass_url(&text) {
@@ -229,11 +250,14 @@ impl ImportJob {
             } else {
                 continue;
             };
-            let saved = {
-                let Some(_disk) = self.files.lock_for_import(&self.latest_token, self.token) else {
-                    return;
-                };
-                save_atomic_bytes(&self.files.compass, raw.as_bytes())
+            let saved = match stage(&self.files.compass, raw.as_bytes()) {
+                Ok(staged) => {
+                    let Some(_disk) = self.files.lock_for_import(self.token) else {
+                        return;
+                    };
+                    persist(staged, &self.files.compass)
+                }
+                Err(error) => Err(error),
             };
             match saved {
                 Ok(()) => self.send(ImportUpdate::Compass(compass)),
@@ -245,6 +269,19 @@ impl ImportJob {
             return;
         }
     }
+}
+
+fn inspect_clipboard<T>(
+    last_sequence: &mut u32,
+    current: u32,
+    read: impl FnOnce() -> Result<(u32, Option<T>), clipboard::ClipboardError>,
+) -> Option<T> {
+    if current == *last_sequence {
+        return None;
+    }
+    let (sequence, content) = read().ok()?;
+    *last_sequence = sequence;
+    content
 }
 
 fn prepare_image(
@@ -276,6 +313,7 @@ fn render_image(mut rgba: RgbaImage) -> Arc<RenderImage> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use exile_core::state::store::save_atomic_bytes;
     use std::{sync::mpsc, thread};
 
     fn png(pixel: [u8; 4]) -> Vec<u8> {
@@ -290,6 +328,49 @@ mod tests {
         format!(
             r#"{{"difficulty":"{difficulty}","rooms":[{{"id":"start","name":"Start","x":0,"y":0}}]}}"#
         )
+    }
+
+    #[test]
+    fn busy_text_clipboard_retries_the_same_sequence_until_inspected() {
+        let mut last_sequence = 1;
+        let busy = inspect_clipboard::<()>(&mut last_sequence, 2, || {
+            Err(clipboard::ClipboardError::Open)
+        });
+        assert_eq!(busy, None);
+        assert_eq!(last_sequence, 1);
+
+        let ready = inspect_clipboard(&mut last_sequence, 2, || Ok((3, Some("copied"))));
+        assert_eq!(ready, Some("copied"));
+        assert_eq!(last_sequence, 3);
+        assert_eq!(
+            inspect_clipboard::<()>(&mut last_sequence, 3, || panic!()),
+            None
+        );
+
+        assert_eq!(
+            inspect_clipboard::<()>(&mut last_sequence, 4, || Ok((5, None))),
+            None
+        );
+        assert_eq!(last_sequence, 5);
+    }
+
+    #[test]
+    fn busy_image_clipboard_retries_the_same_sequence() {
+        let mut last_sequence = 1;
+        let busy = inspect_clipboard::<clipboard::ClipboardImage>(&mut last_sequence, 2, || {
+            Err(clipboard::ClipboardError::Open)
+        });
+        assert_eq!(busy, None);
+        assert_eq!(last_sequence, 1);
+
+        let picture = clipboard::ClipboardImage {
+            width: 1,
+            height: 1,
+            rgba: vec![255, 0, 0, 255],
+        };
+        let ready = inspect_clipboard(&mut last_sequence, 2, || Ok((2, Some(picture))));
+        assert_eq!(ready.unwrap().rgba, [255, 0, 0, 255]);
+        assert_eq!(last_sequence, 2);
     }
 
     #[test]
@@ -355,35 +436,74 @@ mod tests {
     }
 
     #[test]
-    fn token_changed_while_disk_is_locked_rejects_the_old_import() {
+    fn invalidation_before_publication_rejects_staged_import() {
         let dir = tempfile::tempdir().unwrap();
         let files = LabFiles::new(dir.path());
-        let latest_token = AtomicU64::new(1);
-        let guard = files.disk.lock().unwrap();
-        save_atomic_bytes(&files.compass, b"existing").unwrap();
+        files.set_import_token(1);
+        save_atomic_bytes(&files.image, &png([255, 0, 0, 255])).unwrap();
+        save_atomic_bytes(&files.compass, compass_json("Normal").as_bytes()).unwrap();
+        let staged = stage(&files.image, &png([0, 0, 255, 255])).unwrap();
+        files.set_import_token(0);
+        assert!(files.lock_for_import(1).is_none());
+        drop(staged);
 
-        thread::scope(|scope| {
-            let (enter, entered) = mpsc::channel();
+        let assets = files.load();
+        assert_eq!(
+            assets.image.unwrap().as_bytes(0).unwrap(),
+            &[0, 0, 255, 255]
+        );
+        assert_eq!(assets.compass.unwrap().difficulty, "Normal");
+    }
+
+    #[test]
+    fn invalidation_does_not_wait_for_publication_and_reload_gets_the_committed_layout() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = LabFiles::new(dir.path());
+        files.set_import_token(1);
+        save_atomic_bytes(&files.image, &png([255, 0, 0, 255])).unwrap();
+        save_atomic_bytes(&files.compass, compass_json("Normal").as_bytes()).unwrap();
+        let staged = stage(&files.image, &png([0, 0, 255, 255])).unwrap();
+        let disk = files.lock_for_import(1).unwrap();
+
+        let assets = thread::scope(|scope| {
+            let (invalidated, done) = mpsc::channel();
             let files = &files;
-            let token = &latest_token;
-            let save = scope.spawn(move || {
-                enter.send(()).unwrap();
-                if let Some(_disk) = files.lock_for_import(token, 1) {
-                    save_atomic_bytes(&files.compass, b"stale").unwrap();
-                }
+            let reload = scope.spawn(move || {
+                files.set_import_token(0);
+                invalidated.send(()).unwrap();
+                files.load()
             });
-            entered.recv_timeout(Duration::from_secs(10)).unwrap();
-            token.store(2, Ordering::Release);
-            drop(guard);
-            save.join().unwrap();
+            let invalidated_before_publish = done.recv_timeout(Duration::from_secs(10));
+            files.publish_image(staged).unwrap();
+            drop(disk);
+            invalidated_before_publish.unwrap();
+            reload.join().unwrap()
         });
-        assert_eq!(fs::read(&files.compass).unwrap(), b"existing");
-        assert!(files.lock_for_import(&latest_token, 2).is_some());
+        assert!(files.lock_for_import(1).is_none());
+        assert_eq!(
+            assets.image.unwrap().as_bytes(0).unwrap(),
+            &[255, 0, 0, 255]
+        );
+        assert!(assets.compass.is_none());
+    }
+
+    #[test]
+    fn failed_compass_removal_keeps_existing_image() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = LabFiles::new(dir.path());
+        let original = png([255, 0, 0, 255]);
+        save_atomic_bytes(&files.image, &original).unwrap();
+        fs::create_dir(&files.compass).unwrap();
+        let staged = stage(&files.image, &png([0, 0, 255, 255])).unwrap();
+
+        assert!(files.publish_image(staged).is_err());
+        assert_eq!(fs::read(&files.image).unwrap(), original);
+        assert!(files.compass.is_dir());
     }
 
     #[test]
     #[cfg(windows)]
-    fn failed_png_replacement_keeps_existing_image_and_compass() {
+    fn failed_png_replacement_keeps_existing_image_without_compass() {
         use std::os::windows::fs::OpenOptionsExt;
 
         let dir = tempfile::tempdir().unwrap();
@@ -395,9 +515,10 @@ mod tests {
             .share_mode(0)
             .open(&files.image)
             .unwrap();
-        assert!(files.save_image(b"replacement").is_err());
+        let staged = stage(&files.image, b"replacement").unwrap();
+        assert!(files.publish_image(staged).is_err());
         drop(locked);
         assert_eq!(fs::read(&files.image).unwrap(), b"existing image");
-        assert_eq!(fs::read(&files.compass).unwrap(), b"existing compass");
+        assert!(!files.compass.exists());
     }
 }

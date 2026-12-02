@@ -878,6 +878,20 @@ fn clear_sets_optional_hotkey_to_none() {
 }
 
 #[test]
+fn hotkeys_tab_records_and_clears_map_tracker() {
+    let (mut opened, _dir, _) = open_pending(DEFAULT_SETTINGS_TOML);
+    opened.click("settings-section-단축키");
+    assert!(opened.shows("settings-toggle_map_tracker-value:(없음)"));
+    record(&mut opened, "settings-toggle_map_tracker", "f8");
+    assert!(opened.shows("settings-toggle_map_tracker-value:F8"));
+    assert!(opened.shows("settings-change-count:변경 1개"));
+
+    opened.click("settings-toggle_map_tracker-clear");
+    assert!(opened.shows("settings-toggle_map_tracker-value:(없음)"));
+    assert!(!opened.shows("settings-apply-band"));
+}
+
+#[test]
 fn timing_steps_by_ten_and_stops_at_range_end() {
     let (mut opened, _dir, _) = open_pending("[timing]\ncopy_wait_ms = 0\n");
     opened.click("settings-section-단축키");
@@ -939,6 +953,42 @@ fn map_mod_controls_are_poe1_only_and_poe2_saves_preserve_map_info() {
             );
         }
     }
+}
+
+#[test]
+fn poe2_applies_unrelated_edits_with_conflicting_map_overrides() {
+    let source = concat!(
+        "[timing]\r\ncopy_wait_ms = 100 # 대기\r\n\r\n",
+        "[map_info]\r\nenabled = true # 맵 설정\r\n",
+        "critical = [\r\n  'crit', # 치명\r\n]\r\nwarn = [\"crit\"] # 주의\r\n",
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.toml");
+    std::fs::write(&path, source).unwrap();
+    let mut base = Settings::parse(&path, source).unwrap();
+    base.game = Game::Poe2;
+    let settings = UiSettings::new(
+        base,
+        path.clone(),
+        dir.path().join("search_strings.toml"),
+        |_| Ok(()),
+    );
+    let mut opened = open_configured_for_game(settings, SettingsSection::Hotkeys, Game::Poe2);
+    assert!(!opened.shows("settings-apply-band"));
+
+    opened.click("settings-copy_wait_ms-plus");
+    assert!(opened.shows("settings-apply"));
+    opened.click("settings-apply");
+    opened.cx.run_until_parked();
+
+    assert_eq!(
+        opened.outcomes.borrow().as_slice(),
+        [ApplyResult::RestartStarted(SettingsSection::Hotkeys)]
+    );
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        source.replace("copy_wait_ms = 100", "copy_wait_ms = 110")
+    );
 }
 
 #[test]

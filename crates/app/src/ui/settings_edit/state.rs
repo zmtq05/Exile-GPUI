@@ -1,6 +1,9 @@
 use std::{path::Path, time::Duration};
 
-use exile_core::settings::{Hotkey, SettingKey, SettingKey::*, Settings, chat_macro_list_text};
+use exile_core::{
+    game::Game,
+    settings::{Hotkey, SettingKey, SettingKey::*, Settings, chat_macro_list_text},
+};
 use gpui::{Context, Entity, Subscription, Task, prelude::*};
 
 use super::{
@@ -107,6 +110,7 @@ pub(in crate::ui::settings_window) struct SettingsEdits {
 impl SettingsEdits {
     pub(in crate::ui::settings_window) fn new(
         base: Settings,
+        game: Game,
         saving: bool,
         apply_error: Option<String>,
         cx: &mut Context<SettingsWindow>,
@@ -120,7 +124,7 @@ impl SettingsEdits {
         let timings = TIMINGS.map(&mut numbers);
         let other_numbers = OTHER_NUMBERS.map(numbers);
         let mut edits = Self {
-            pending: PendingSettings::new(base),
+            pending: PendingSettings::new_for_game(base, game),
             paths,
             chat_lists,
             timings,

@@ -41,6 +41,7 @@ impl SettingsWindow {
                         keys.toggle_settings,
                         keys.toggle_debug,
                         keys.toggle_cheatsheet,
+                        keys.toggle_map_tracker,
                         keys.fast_travel,
                         keys.custom_macros,
                     ])
@@ -308,6 +309,7 @@ impl SettingsWindow {
                         | ToggleSettings
                         | ToggleDebug
                         | ToggleCheatSheet
+                        | ToggleMapTracker
                         | FastTravel
                         | CustomMacros
                 ),

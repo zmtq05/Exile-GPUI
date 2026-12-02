@@ -11,6 +11,7 @@ use crate::{
     },
     omni::{self, MenuEffect},
     overlay::request_place,
+    paste::PasteOutcome,
     session::{NoticeLevel, UiNotice},
     ui::{
         gem_cut::{GemCutView, GemCutWindow},
@@ -134,7 +135,11 @@ impl Coordinator {
                 let notice = |text| UiNotice::new("gem-cut", text, NoticeLevel::Info);
                 match cursor.map(|point| send::right_click_at(current.game.pid, point)) {
                     Some(send::TapOutcome::Complete) => {}
-                    Some(send::TapOutcome::NotSent { .. }) | None => {
+                    Some(send::TapOutcome::NotSent { blocked: true }) => {
+                        self.windows.notices.push(PasteOutcome::elevation_notice());
+                        return;
+                    }
+                    Some(send::TapOutcome::NotSent { blocked: false }) | None => {
                         self.windows
                             .notices
                             .push(notice("미가공 젬에 커서를 두고 다시 눌러 주세요"));

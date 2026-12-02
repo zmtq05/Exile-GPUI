@@ -94,7 +94,15 @@ pub fn build_tables(
     settings: &Settings,
     resolve: impl Fn(&Hotkey) -> Result<ResolvedKey, String>,
 ) -> Result<[Bindings; 3], BindingError> {
-    const COMMON_BINDINGS: usize = 12;
+    build_tables_for_game(settings, settings.game, resolve)
+}
+
+pub(crate) fn build_tables_for_game(
+    settings: &Settings,
+    game: Game,
+    resolve: impl Fn(&Hotkey) -> Result<ResolvedKey, String>,
+) -> Result<[Bindings; 3], BindingError> {
+    const COMMON_BINDINGS: usize = 13;
     const TREE_KEYS: [(&str, u8, u16, ActionKey); 6] = [
         ("tree_q", b'Q', 0x10, ActionKey::TreePrev),
         ("tree_e", b'E', 0x12, ActionKey::TreeNext),
@@ -162,6 +170,12 @@ pub fn build_tables(
             "toggle_cheatsheet",
             settings.hotkeys.toggle_cheatsheet.as_ref(),
             ActionKey::ToggleCheatSheet,
+            BindingKind::PressRelease,
+        ),
+        (
+            "toggle_map_tracker",
+            settings.hotkeys.toggle_map_tracker.as_ref(),
+            ActionKey::ToggleMapTracker,
             BindingKind::PressRelease,
         ),
         (
@@ -247,7 +261,7 @@ pub fn build_tables(
     )?;
 
     let mut tree = default.clone();
-    if settings.game == Game::Poe2 {
+    if game == Game::Poe2 {
         return Ok([default, tree, wheel]);
     }
     for (setting, vk, scan, action) in TREE_KEYS {

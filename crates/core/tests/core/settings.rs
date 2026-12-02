@@ -1,3 +1,4 @@
+use exile_core::game::Game;
 use exile_core::input::bindings::{BindingError, ResolvedKey};
 use exile_core::settings::*;
 use exile_core::*;
@@ -638,20 +639,21 @@ fn window_toggle_keys_are_optional_independently() {
             h.toggle_settings,
             h.toggle_debug,
             h.toggle_cheatsheet,
+            h.toggle_map_tracker,
         ]
     };
     for text in [
         "",
         DEFAULT_SETTINGS_TOML,
-        "[hotkeys]\ntoggle_guide = ''\ntoggle_guide_select = ''\ntoggle_settings = ''\ntoggle_debug = ''\ntoggle_cheatsheet = ''\n",
+        "[hotkeys]\ntoggle_guide = ''\ntoggle_guide_select = ''\ntoggle_settings = ''\ntoggle_debug = ''\ntoggle_cheatsheet = ''\ntoggle_map_tracker = ''\n",
     ] {
         let settings = Settings::parse(path, text).unwrap();
         assert_eq!(settings.hotkeys.omni.key, KeyName::CapsLock);
-        assert_eq!(toggles(settings.hotkeys), [None; 5]);
+        assert_eq!(toggles(settings.hotkeys), [None; 6]);
     }
     let mixed = Settings::parse(
         path,
-        "[hotkeys]\ntoggle_guide = ''\ntoggle_guide_select = 'Ctrl+F2'\ntoggle_settings = ''\ntoggle_debug = 'Shift+F8'\ntoggle_cheatsheet = 'Alt+F2'\n",
+        "[hotkeys]\ntoggle_guide = ''\ntoggle_guide_select = 'Ctrl+F2'\ntoggle_settings = ''\ntoggle_debug = 'Shift+F8'\ntoggle_cheatsheet = 'Alt+F2'\ntoggle_map_tracker = 'Win+F2'\n",
     )
     .unwrap();
     assert_eq!(
@@ -671,8 +673,44 @@ fn window_toggle_keys_are_optional_independently() {
                 modifiers: Modifiers(Modifiers::ALT),
                 key: KeyName::F(2),
             }),
+            Some(Hotkey {
+                modifiers: Modifiers(Modifiers::WIN),
+                key: KeyName::F(2),
+            }),
         ]
     );
+}
+
+#[test]
+fn map_tracker_hotkey_saves_and_clears_in_existing_settings() {
+    let dir = TestDir::new();
+    let file = dir.file();
+    let before = "[hotkeys]\r\ntoggle_cheatsheet = 'Alt+F2' # 보존\r\n";
+    fs::write(&file, before).unwrap();
+    let base = Settings::parse(&file, before).unwrap();
+    assert_eq!(base.hotkeys.toggle_map_tracker, None);
+    assert!(Settings::parse(&file, "[hotkeys]\ntoggle_map_tracker = 'Ctrl'\n").is_err());
+    assert_eq!(
+        binding_label(SettingKey::ToggleMapTracker.name()),
+        "맵핑 트래커"
+    );
+
+    let mut pending = base.clone();
+    pending.hotkeys.toggle_map_tracker = Some(Hotkey::parse("ctrl+f2").unwrap());
+    assert_eq!(
+        save_settings(&file, &base, &pending, resolve).unwrap(),
+        pending
+    );
+    let saved = fs::read_to_string(&file).unwrap();
+    assert!(saved.contains("toggle_map_tracker = \"Ctrl+F2\"\r\n"));
+
+    assert_eq!(
+        save_settings(&file, &pending, &base, resolve).unwrap(),
+        base
+    );
+    let cleared = fs::read_to_string(&file).unwrap();
+    assert!(cleared.contains("toggle_map_tracker = \"\"\r\n"));
+    assert!(cleared.starts_with(before));
 }
 
 #[test]
@@ -783,6 +821,38 @@ fn map_override_edits_round_trip_with_comments_and_line_endings() {
 }
 
 #[test]
+fn map_override_array_comments_follow_surviving_rules() {
+    let dir = TestDir::new();
+    let file = dir.file();
+    let before = "[map_info]\ncritical = [\n  'reflect_ele', # elem\n  'no_regen', # regen\n]\n";
+    for (rules, expected_entries) in [
+        (&["no_regen"][..], "  'no_regen', # regen\n"),
+        (
+            &["reflect_ele", "no_regen", "crit"][..],
+            "  'reflect_ele', # elem\n  'no_regen', # regen\n  \"crit\",\n",
+        ),
+        (
+            &["no_regen", "reflect_ele"][..],
+            "  'no_regen', # regen\n  'reflect_ele', # elem\n",
+        ),
+    ] {
+        fs::write(&file, before).unwrap();
+        let base = Settings::parse(&file, before).unwrap();
+        let mut pending = base.clone();
+        pending.map_info.critical = rules.iter().map(|rule| (*rule).to_owned()).collect();
+
+        assert_eq!(
+            save_settings(&file, &base, &pending, resolve).unwrap(),
+            pending
+        );
+        assert_eq!(
+            fs::read_to_string(&file).unwrap(),
+            format!("[map_info]\ncritical = [\n{expected_entries}]\n")
+        );
+    }
+}
+
+#[test]
 fn map_override_validation_identifies_unknown_ids_and_cross_list_duplicates() {
     let dir = TestDir::new();
     let file = dir.file();
@@ -794,6 +864,12 @@ fn map_override_validation_identifies_unknown_ids_and_cross_list_duplicates() {
     pending.map_info.ignored.push("unknown_rule".into());
 
     let errors = validate(&pending, None, resolve);
+    assert_eq!(pending.validate_for_game(Game::Poe1, None, resolve), errors);
+    assert!(
+        pending
+            .validate_for_game(Game::Poe2, None, resolve)
+            .is_empty()
+    );
     assert_eq!(errors.len(), 3);
     for (key, id) in [
         (SettingKey::MapInfoCritical, "crit"),
@@ -809,6 +885,27 @@ fn map_override_validation_identifies_unknown_ids_and_cross_list_duplicates() {
         Err(SettingsSaveError::InvalidMapInfoOverride(_))
     ));
     assert_eq!(fs::read_to_string(&file).unwrap(), before);
+
+    pending.game = Game::Poe2;
+    assert!(validate(&pending, None, resolve).is_empty());
+    pending.timing.long_press_ms = 0;
+    let errors = pending.validate_for_game(Game::Poe2, None, resolve);
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0].key, Some(SettingKey::LongPressMs));
+}
+
+#[test]
+fn explicit_game_controls_tree_binding_validation() {
+    let mut pending = Settings::default();
+    pending.hotkeys.toggle_debug = Some(Hotkey::parse("Q").unwrap());
+    let errors = validate(&pending, None, resolve);
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0].key, Some(SettingKey::ToggleDebug));
+    assert!(
+        pending
+            .validate_for_game(Game::Poe2, None, resolve)
+            .is_empty()
+    );
 }
 
 fn resolve(hotkey: &Hotkey) -> Result<ResolvedKey, String> {
@@ -1033,6 +1130,32 @@ fn chat_macro_settings_round_trip_preserves_comments() {
 }
 
 #[test]
+fn appending_chat_macro_preserves_normalized_duplicates_and_their_comments() {
+    let dir = TestDir::new();
+    let file = dir.file();
+    let before = concat!(
+        "[chat_macros]\ncustom = [\n",
+        "  ' /dnd ', # raid use\n",
+        "  '/dnd', # second slot\n",
+        "]\n",
+    );
+    fs::write(&file, before).unwrap();
+    let base = Settings::parse(&file, before).unwrap();
+    assert_eq!(base.chat_macros.custom, ["/dnd", "/dnd"]);
+    let mut pending = base.clone();
+    pending.chat_macros.custom.push("/exit".into());
+
+    assert_eq!(
+        save_settings(&file, &base, &pending, resolve).unwrap(),
+        pending
+    );
+    assert_eq!(
+        fs::read_to_string(&file).unwrap(),
+        format!("{}  \"/exit\",\n]\n", before.strip_suffix("]\n").unwrap())
+    );
+}
+
+#[test]
 fn validate_conflict_marks_last_edited_only() {
     let mut pending = Settings::default();
     pending.hotkeys.omni = Hotkey::parse("Q").unwrap();
@@ -1223,7 +1346,7 @@ fn change_count_includes_array_and_optional_key_without_toml_edits() {
 }
 
 #[test]
-fn replacing_and_truncating_names_keeps_retained_comment_and_array_footer() {
+fn replacing_and_truncating_names_drops_removed_comments_and_keeps_array_footer() {
     let dir = TestDir::new();
     let file = dir.file();
     let before =
@@ -1235,7 +1358,7 @@ fn replacing_and_truncating_names_keeps_retained_comment_and_array_footer() {
     save_settings(&file, &base, &next, resolve).unwrap();
     assert_eq!(
         fs::read_to_string(file).unwrap(),
-        "[paths]\r\ngame_exe_names = [\r\n  \"renamed.exe\", # first\r\n  # footer\r\n]\r\n"
+        "[paths]\r\ngame_exe_names = [\r\n  \"renamed.exe\",\r\n  # footer\r\n]\r\n"
     );
 }
 

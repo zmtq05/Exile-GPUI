@@ -1,0 +1,289 @@
+use exile_core::input::Mode;
+use exile_platform::{game, hook::HookEvent};
+use gpui::{AsyncApp, WindowId};
+
+use super::Coordinator;
+use crate::{
+    app::{
+        menu_widget::OpenMenuWidget,
+        take_pending_cheatsheet_open,
+        windows::{Attached, reset_wheel, submit_search},
+    },
+    omni::{self, MenuEffect},
+    session::{NoticeLevel, UiNotice},
+    ui::{
+        acquire_popup::Input as AcquireInput, map_info::MapInfoEvent, menu_widget::WidgetCommand,
+    },
+};
+
+impl Coordinator {
+    pub(super) fn handle_escape_long_press(&mut self, cx: &mut AsyncApp, generation: u64) {
+        if self.overlays.menu_widget.is_none()
+            && self.overlays.item_menu.is_none()
+            && self.overlays.gem_cut.is_none()
+            && self.foreground_epoch.accepts(generation)
+            && let Some(current) = self.attached.as_ref().filter(|current| {
+                current.in_foreground()
+                    && current
+                        .hook
+                        .as_ref()
+                        .is_some_and(|hook| hook.mode() == Mode::Default)
+            })
+        {
+            let campaign_timer = self
+                .model
+                .read_with(cx, |m, _| m.session.campaign_timer_enabled());
+            match OpenMenuWidget::open(
+                cx,
+                current,
+                generation,
+                campaign_timer,
+                self.menu_tx.clone(),
+            ) {
+                Ok(popup) => self.overlays.menu_widget = Some(popup),
+                Err(error) => self.windows.notices.push(UiNotice::new(
+                    "escape-menu",
+                    format!("ESC 메뉴를 열지 못했습니다: {error}"),
+                    NoticeLevel::Error,
+                )),
+            }
+        }
+    }
+
+    pub(super) fn handle_dismiss_escape_menu(&mut self, cx: &mut AsyncApp, id: u64) {
+        if self
+            .overlays
+            .menu_widget
+            .as_ref()
+            .and_then(OpenMenuWidget::visible_window)
+            .is_some_and(|window| window.as_u64() == id)
+            && let Some(popup) = self.overlays.menu_widget.take()
+        {
+            popup.close(cx, self.attached.as_ref().and_then(|a| a.hook.as_deref()));
+        }
+    }
+
+    pub(super) fn handle_gem_cut_escape(&mut self, cx: &mut AsyncApp, id: u64, generation: u64) {
+        if let Some(popup) = self
+            .overlays
+            .gem_cut
+            .take_if(|popup| popup.generation == generation && popup.id().as_u64() == id)
+        {
+            popup.close(cx, self.attached.as_ref().and_then(|a| a.hook.as_deref()));
+        }
+    }
+
+    pub(super) fn handle_gem_cut_alt(&mut self, id: u64, held: bool, generation: u64) {
+        if let Some(popup) = self
+            .overlays
+            .gem_cut
+            .as_mut()
+            .filter(|popup| popup.generation == generation && popup.id().as_u64() == id)
+        {
+            popup.alt_held = held;
+        }
+    }
+
+    pub(super) fn handle_menu_widget_pick(
+        &mut self,
+        cx: &mut AsyncApp,
+        window: WindowId,
+        command: Option<WidgetCommand>,
+    ) -> bool {
+        let Some(popup) = self
+            .overlays
+            .menu_widget
+            .take_if(|popup| popup.visible_window() == Some(window))
+        else {
+            return false;
+        };
+        let generation = popup.generation;
+        popup.close(cx, self.attached.as_ref().and_then(|a| a.hook.as_deref()));
+        if self.foreground_epoch.accepts(generation)
+            && self.attached.as_ref().is_some_and(Attached::in_foreground)
+            && let Some(command) = command
+        {
+            return self.handle_widget_command(cx, command, generation);
+        }
+        false
+    }
+
+    pub(super) fn handle_foreground_gained(&mut self, cx: &mut AsyncApp, generation: u64) {
+        let foreground = self.foreground_epoch.accepts(generation)
+            && self.attached.as_ref().is_some_and(Attached::in_foreground);
+        if take_pending_cheatsheet_open(&mut self.pending_cheatsheet_open, foreground) {
+            self.open_cheatsheet(cx);
+        }
+        if foreground {
+            self.sync_pending_map_tracker_open(cx);
+        }
+    }
+
+    pub(super) fn handle_foreground_lost(&mut self, cx: &mut AsyncApp) {
+        self.map_tracker_foreground_lost(cx);
+        self.overlays.guide_hint.close(cx);
+        self.overlays.close_map_info(cx);
+        if self.overlays.cheatsheet.as_ref().is_some_and(|popup| {
+            popup.generation != self.foreground_epoch.current()
+                || !self.attached.as_ref().is_some_and(Attached::in_foreground)
+        }) {
+            self.close_cheatsheet(cx);
+        }
+        let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());
+        if let Some(popup) = self.overlays.menu_widget.take() {
+            popup.close(cx, hook);
+        }
+        self.overlays.tree.close(cx, hook);
+        if let Some(popup) = self.overlays.gem_links.take() {
+            popup.close(cx);
+        }
+        if let Some(popup) = self.overlays.gem_cut.take() {
+            popup.close(cx, hook);
+        }
+        omni::on_hook_event(
+            &mut self.menu_state,
+            &mut self.paste_state,
+            HookEvent::Foreground(false),
+            &self.search,
+            false,
+        );
+        self.calibration.pending = None;
+        self.calibration
+            .view
+            .update(cx, |view, cx| view.end_drag(cx));
+        if let Some(popup) = &mut self.overlays.acquire {
+            if let Some(hook) = hook {
+                hook.set_acquire_rect(None);
+            }
+            popup.hide();
+        }
+        reset_wheel(hook);
+    }
+
+    pub(super) fn handle_map_info_dismissal(
+        &mut self,
+        cx: &mut AsyncApp,
+        id: u64,
+        generation: u64,
+    ) {
+        if self.foreground_epoch.accepts(generation)
+            && self
+                .overlays
+                .map_info
+                .as_ref()
+                .is_some_and(|(popup, _)| popup.dismiss_id() == id)
+        {
+            self.overlays.close_map_info(cx);
+        }
+    }
+
+    pub(super) fn handle_cheatsheet_close(
+        &mut self,
+        cx: &mut AsyncApp,
+        window_id: WindowId,
+        generation: u64,
+    ) {
+        if self.foreground_epoch.accepts(generation)
+            && self
+                .overlays
+                .cheatsheet
+                .as_ref()
+                .is_some_and(|popup| popup.id() == window_id)
+        {
+            self.close_cheatsheet(cx);
+        }
+    }
+
+    pub(super) fn handle_map_info_input(
+        &mut self,
+        cx: &mut AsyncApp,
+        window_id: WindowId,
+        generation: u64,
+        event: MapInfoEvent,
+    ) -> Option<MenuEffect> {
+        if !(self.foreground_epoch.accepts(generation)
+            && self
+                .overlays
+                .map_info
+                .as_ref()
+                .is_some_and(|(popup, _)| popup.id() == window_id))
+        {
+            return None;
+        }
+        let links = self.overlays.close_map_info(cx);
+        if matches!(event, MapInfoEvent::OpenItemLinks)
+            && self.attached.as_ref().is_some_and(Attached::in_foreground)
+            && self.model.read_with(cx, |m, _| m.debug.game_foreground)
+            && let Some(links) = links.filter(|links| !links.entries.is_empty())
+        {
+            Some(MenuEffect::ItemMenu(links))
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn handle_item_menu_pick(
+        &mut self,
+        cx: &mut AsyncApp,
+        window: WindowId,
+        index: usize,
+        generation: u64,
+    ) {
+        if self.foreground_epoch.accepts(generation)
+            && self.overlays.item_menu.as_ref().is_some_and(|popup| {
+                popup.window.handle().window_id() == window
+                    && popup.placed.is_some()
+                    && index < popup.choices.len()
+            })
+            && self.model.read_with(cx, |m, _| m.debug.game_foreground)
+            && self.attached.as_ref().is_some_and(Attached::in_foreground)
+        {
+            self.handle_item_picked(cx, index);
+        }
+    }
+
+    pub(super) fn handle_gem_cut_search(
+        &mut self,
+        cx: &mut AsyncApp,
+        window: WindowId,
+        pattern: String,
+    ) {
+        if self.overlays.gem_cut.as_ref().is_some_and(|popup| {
+            popup.id() == window
+                && popup.visible()
+                && self.foreground_epoch.accepts(popup.generation)
+        }) && self.attached.as_ref().is_some_and(Attached::in_foreground)
+            && self.model.read_with(cx, |m, _| m.debug.game_foreground)
+        {
+            submit_search(
+                self.paste_state
+                    .pick_generated("젬 세공 검색".into(), vec![pattern]),
+                &self.worker,
+                &mut self.windows.notices,
+            );
+        }
+    }
+
+    pub(super) fn handle_acquire_event(
+        &mut self,
+        cx: &mut AsyncApp,
+        id: u64,
+        event: AcquireInput,
+        generation: u64,
+    ) {
+        if self.foreground_epoch.accepts(generation)
+            && self
+                .attached
+                .as_ref()
+                .is_some_and(|a| game::foreground_pid() == Some(a.game.pid))
+            && self
+                .paste_state
+                .popup
+                .as_ref()
+                .is_some_and(|p| p.generation == id)
+            && self.model.read_with(cx, |m, _| m.debug.game_foreground)
+        {
+            self.handle_acquire_input(cx, id, event);
+        }
+    }
+}

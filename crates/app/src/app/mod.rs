@@ -379,6 +379,12 @@ impl RuntimeAppState {
                     }
                     continue;
                 }
+                if action.key == ActionKey::ToggleMapTracker {
+                    if action.phase == ActionPhase::Press {
+                        return Some(MenuInput::ToggleMapTracker);
+                    }
+                    continue;
+                }
                 if action.key == ActionKey::ToggleGuide {
                     if action.phase == ActionPhase::Press {
                         self.guide_open = !self.guide_open;
@@ -659,6 +665,7 @@ enum MenuInput {
         generation: u64,
         event: crate::ui::cheatsheets::CheatSheetEvent,
     },
+    ToggleMapTracker,
     MapTracker {
         window_id: WindowId,
         generation: u64,
