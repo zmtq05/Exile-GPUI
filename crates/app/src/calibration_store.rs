@@ -45,37 +45,42 @@ pub fn load_templates(state_dir: &Path) -> (LoadedTemplates, Vec<UiNotice>) {
         .value
         .entries
         .into_iter()
-        .map(|(id, mut stored)| {
-            retain_latest_per_context(&mut stored);
-            let templates = stored
-                .into_iter()
-                .map(|stored| load_template(state_dir, stored))
-                .collect();
-            (id, templates)
-        })
+        .map(|(id, stored)| (id, load_latest_per_context(state_dir, stored)))
         .collect();
     (templates, notices)
 }
 
-fn retain_latest_per_context(entries: &mut Vec<StoredCalibration>) {
-    let mut current = 0;
-    while current < entries.len() {
-        let mut next = current + 1;
-        while next < entries.len() {
-            if entries[current]
-                .entry
-                .is_valid(&entries[next].entry.context)
-            {
-                let duplicate = entries.remove(next);
-                if duplicate.entry.saved_at > entries[current].entry.saved_at {
-                    entries[current] = duplicate;
-                }
-            } else {
-                next += 1;
-            }
+fn load_latest_per_context(
+    state_dir: &Path,
+    entries: Vec<StoredCalibration>,
+) -> Vec<Result<Template, String>> {
+    let mut contexts: Vec<Vec<StoredCalibration>> = Vec::new();
+    for stored in entries {
+        if let Some(group) = contexts
+            .iter_mut()
+            .find(|group| group[0].entry.is_valid(&stored.entry.context))
+        {
+            group.push(stored);
+        } else {
+            contexts.push(vec![stored]);
         }
-        current += 1;
     }
+    contexts
+        .into_iter()
+        .map(|mut group| {
+            // A stable sort keeps the first record preferred when timestamps tie.
+            group.sort_by(|a, b| b.entry.saved_at.cmp(&a.entry.saved_at));
+            let mut candidates = group.into_iter();
+            let newest = candidates
+                .next()
+                .expect("보정 컨텍스트에 항목이 있어야 합니다");
+            load_template(state_dir, newest).or_else(|error| {
+                candidates
+                    .find_map(|stored| load_template(state_dir, stored).ok())
+                    .ok_or(error)
+            })
+        })
+        .collect()
 }
 
 fn png_path(state_dir: &Path, name: &str) -> Result<PathBuf, String> {

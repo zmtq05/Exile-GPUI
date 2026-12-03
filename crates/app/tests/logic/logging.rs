@@ -100,8 +100,8 @@ fn poe2_storage_keeps_all_game_state_under_a_separate_home() {
 
 #[cfg(windows)]
 #[test]
-fn rotation_failure_preserves_backup_and_keeps_appending() {
-    use std::os::windows::fs::OpenOptionsExt;
+fn sharing_violation_keeps_appending_and_rotation_recovers() {
+    use std::{os::windows::fs::OpenOptionsExt, thread, time::Duration};
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("app.log");
     let backup = dir.path().join("app.log.1");
@@ -114,11 +114,17 @@ fn rotation_failure_preserves_backup_and_keeps_appending() {
         .share_mode(3)
         .open(&path)
         .unwrap();
-    let result = writer.write_all(b"ef");
-    assert_eq!(fs::read(&backup).unwrap(), b"old backup");
-    assert!(result.is_ok(), "{result:?}");
-    drop(held);
+    writer.write_all(b"ef").unwrap();
     writer.write_all(b"gh").unwrap();
     writer.flush().unwrap();
+    assert_eq!(fs::read(&backup).unwrap(), b"old backup");
     assert_eq!(fs::read(&path).unwrap(), b"abcdefgh");
+    drop(held);
+
+    // Allow the 250 ms retry cooldown to elapse after the handle closes.
+    thread::sleep(Duration::from_millis(300));
+    writer.write_all(b"ij").unwrap();
+    writer.flush().unwrap();
+    assert_eq!(fs::read(&backup).unwrap(), b"abcdefgh");
+    assert_eq!(fs::read(&path).unwrap(), b"ij");
 }

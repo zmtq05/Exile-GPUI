@@ -7,6 +7,7 @@ use std::{
     panic,
     path::PathBuf,
     thread,
+    time::{Duration, Instant},
 };
 
 pub const BUILD_COMMIT: &str = match option_env!("EXILE_BUILD_COMMIT") {
@@ -14,13 +15,15 @@ pub const BUILD_COMMIT: &str = match option_env!("EXILE_BUILD_COMMIT") {
     None => "local",
 };
 
+const ROTATION_RETRY_DELAY: Duration = Duration::from_millis(250);
+
 pub struct RotatingWriter {
     path: PathBuf,
     backup: PathBuf,
     file: Option<File>,
     len: u64,
     limit: u64,
-    rotation_failed: bool,
+    retry_after: Option<Instant>,
 }
 
 impl RotatingWriter {
@@ -35,7 +38,7 @@ impl RotatingWriter {
             file: Some(file),
             len,
             limit,
-            rotation_failed: false,
+            retry_after: None,
         })
     }
 
@@ -54,11 +57,13 @@ impl Write for RotatingWriter {
         if bytes.is_empty() {
             return Ok(0);
         }
-        if !self.rotation_failed
-            && self.len.saturating_add(bytes.len() as u64) > self.limit
-            && self.rotate().is_err()
+        if self.len.saturating_add(bytes.len() as u64) > self.limit
+            && self.retry_after.is_none_or(|until| Instant::now() >= until)
         {
-            self.rotation_failed = true;
+            self.retry_after = self
+                .rotate()
+                .err()
+                .map(|_| Instant::now() + ROTATION_RETRY_DELAY);
         }
         if self.file.is_none() {
             let file = OpenOptions::new()

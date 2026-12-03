@@ -97,6 +97,8 @@ pub(super) struct TreeWindow {
     pub(super) header_width: Option<u32>,
     header_font: (u8, f32),
     pub(super) rect: PhysicalRect,
+    // A DPI transition can leave the physical bounds different from the requested rect.
+    applied_rect: Option<PhysicalRect>,
     pub(super) bounds: Option<TreeBounds>,
     pub(super) anchor: Option<(f32, f32)>,
     client_height: u32,
@@ -148,6 +150,7 @@ impl TreeWindow {
             header_width: Some(header_width),
             header_font: (target.font_size, target.scale),
             rect,
+            applied_rect: None,
             bounds,
             anchor,
             client_height: target.client.height,
@@ -168,6 +171,7 @@ impl TreeWindow {
             tree.close(cx);
             anyhow::bail!("트리 도식 창을 요청한 위치에 배치하지 못했습니다");
         }
+        tree.applied_rect = Some(rect);
         if game::foreground_pid() != Some(target.pid) || target.hook.ticket() != ticket {
             tree.close(cx);
             return Ok(None);
@@ -240,6 +244,7 @@ impl TreeWindow {
     fn hide(&mut self) {
         self.hide_header();
         if std::mem::replace(&mut self.visible, false) {
+            self.applied_rect = None;
             window::hide(self.window.hwnd());
         }
     }
@@ -269,7 +274,9 @@ impl TreeWindow {
     ) -> Option<PhysicalRect> {
         let place = self.visible && !self.alt_held;
         let actual = if place {
-            place_overlay_and_measure(self.window.hwnd(), rect)?
+            let measured = place_overlay_and_measure(self.window.hwnd(), rect);
+            self.applied_rect = measured.filter(|&actual| actual == rect);
+            measured?
         } else {
             rect
         };
@@ -317,7 +324,6 @@ impl TreeWindow {
             };
             tree_rect_for_size(target.client, target.saved, size)
         };
-        let moved = self.rect != rect;
         self.rect = rect;
         if self.alt_held {
             self.hide();
@@ -329,14 +335,15 @@ impl TreeWindow {
             let Some(actual) = place_overlay_and_measure(hwnd, rect) else {
                 anyhow::bail!("트리 도식 창의 복원 위치를 확인하지 못했습니다");
             };
-            self.rect = actual;
+            self.applied_rect = (actual == rect).then_some(rect);
             if game::foreground_pid() != Some(target.pid) {
                 return Ok(false);
             }
             self.show();
-        } else if moved {
-            window::place(hwnd, rect);
-            window::flush_deferred();
+        } else {
+            sync_visible_placement(&mut self.applied_rect, rect, |rect| {
+                place_overlay_and_measure(hwnd, rect)
+            });
         }
         Ok(self.sync_header(cx, target) || raised)
     }
@@ -348,9 +355,52 @@ impl TreeWindow {
     }
 }
 
+fn sync_visible_placement(
+    applied: &mut Option<PhysicalRect>,
+    requested: PhysicalRect,
+    place: impl FnOnce(PhysicalRect) -> Option<PhysicalRect>,
+) {
+    if *applied != Some(requested) {
+        *applied = place(requested).filter(|&actual| actual == requested);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn visible_placement_retries_until_measured_bounds_match() {
+        let previous = PhysicalRect {
+            x: 0,
+            y: 0,
+            width: 300,
+            height: 200,
+        };
+        let requested = PhysicalRect {
+            x: 1920,
+            ..previous
+        };
+        let dpi_adjusted = PhysicalRect {
+            width: 450,
+            height: 300,
+            ..requested
+        };
+        let mut applied = Some(previous);
+        let mut attempts = 0;
+        let mut place = |rect| {
+            assert_eq!(rect, requested);
+            attempts += 1;
+            Some(if attempts == 1 { dpi_adjusted } else { rect })
+        };
+
+        sync_visible_placement(&mut applied, requested, &mut place);
+        assert_eq!(applied, None);
+        sync_visible_placement(&mut applied, requested, &mut place);
+        assert_eq!(applied, Some(requested));
+        sync_visible_placement(&mut applied, requested, &mut place);
+        assert_eq!(attempts, 2);
+    }
 
     #[test]
     fn drag_stops_without_button_up_event() {

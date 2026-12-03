@@ -2696,6 +2696,43 @@ fn unreadable_settings_use_defaults_without_overwriting() {
 }
 
 #[test]
+fn startup_settings_reports_legacy_conflict_and_migrates_remaining_entries() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    for dir in ["state", "poe1/state", "guide"] {
+        std::fs::create_dir_all(home.join(dir)).unwrap();
+    }
+    std::fs::write(home.join("state/marker"), b"legacy state").unwrap();
+    std::fs::write(home.join("poe1/state/marker"), b"current state").unwrap();
+    std::fs::write(home.join("guide/marker"), b"legacy guide").unwrap();
+
+    let mut notices = Vec::new();
+    startup_settings(home, &mut notices).unwrap();
+
+    assert_eq!(
+        notices,
+        [UiNotice::new(
+            "legacy-poe1-migration",
+            "state 항목이 기존 PoE1 데이터와 겹쳐 이전을 건너뛰었습니다. 두 사본을 보존하고 기존 PoE1 데이터를 사용합니다",
+            NoticeLevel::Info,
+        )]
+    );
+    assert_eq!(
+        std::fs::read(home.join("state/marker")).unwrap(),
+        b"legacy state"
+    );
+    assert_eq!(
+        std::fs::read(home.join("poe1/state/marker")).unwrap(),
+        b"current state"
+    );
+    assert!(!home.join("guide").exists());
+    assert_eq!(
+        std::fs::read(home.join("poe1/guide/marker")).unwrap(),
+        b"legacy guide"
+    );
+}
+
+#[test]
 fn missing_startup_pack_error_shows_both_install_locations() {
     let temp = tempfile::tempdir().unwrap();
     let exe_dir = temp.path().join("exe");

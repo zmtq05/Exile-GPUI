@@ -401,6 +401,59 @@ fn blocked_capture_does_not_block_submission_and_remains_serial() {
     worker.stop();
 }
 #[test]
+fn shutdown_skips_remaining_detection_targets_and_diagnostic_writes() {
+    struct BlockFirstCapture {
+        entered: mpsc::Sender<()>,
+        release_first: Option<mpsc::Receiver<()>>,
+    }
+    impl CaptureSource for BlockFirstCapture {
+        fn capture(&mut self, _: PhysicalRect) -> Result<Image, String> {
+            self.entered.send(()).unwrap();
+            if let Some(release) = self.release_first.take() {
+                release.recv_timeout(Duration::from_secs(10)).unwrap();
+            }
+            Ok(image(8, 17, 17))
+        }
+        fn client_size(&mut self) -> Result<(u32, u32), String> {
+            Ok((32, 24))
+        }
+    }
+
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().join("failed_captures");
+    let (entered, calls) = mpsc::channel();
+    let (release, release_first) = mpsc::channel();
+    let (worker, rx) = start(BlockFirstCapture {
+        entered,
+        release_first: Some(release_first),
+    });
+    worker.submit(
+        1,
+        detect(
+            vec![target("first", 7), target("second", 7)],
+            Some(dir.clone()),
+        ),
+    );
+    calls.recv_timeout(Duration::from_secs(10)).unwrap();
+    worker.request_stop();
+    release.send(()).unwrap();
+
+    let (joined, stopped) = mpsc::channel();
+    let join = std::thread::spawn(move || {
+        worker.stop();
+        joined.send(()).unwrap();
+    });
+    stopped.recv_timeout(Duration::from_secs(2)).unwrap();
+    join.join().unwrap();
+    assert_eq!(calls.try_recv(), Err(mpsc::TryRecvError::Disconnected));
+    assert!(matches!(
+        rx.try_recv(),
+        Err(async_channel::TryRecvError::Closed)
+    ));
+    assert!(!dir.exists());
+}
+
+#[test]
 fn capture_errors_keep_worker_alive_for_later_requests() {
     let (worker, rx) = start(fake(vec![
         Err("초기화 실패".into()),

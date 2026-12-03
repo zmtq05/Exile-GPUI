@@ -119,7 +119,17 @@ pub(super) fn load_settings(path: &Path, notices: &mut Vec<UiNotice>) -> Setting
 }
 
 pub(crate) fn startup_settings(home: &Path, notices: &mut Vec<UiNotice>) -> Result<Settings> {
-    migrate_legacy_poe1(home).context("PoE1 사용자 파일을 이전하지 못했습니다")?;
+    let conflicts = migrate_legacy_poe1(home).context("PoE1 사용자 파일을 이전하지 못했습니다")?;
+    if !conflicts.is_empty() {
+        notices.push(UiNotice::new(
+            "legacy-poe1-migration",
+            format!(
+                "{} 항목이 기존 PoE1 데이터와 겹쳐 이전을 건너뛰었습니다. 두 사본을 보존하고 기존 PoE1 데이터를 사용합니다",
+                conflicts.join(", ")
+            ),
+            NoticeLevel::Info,
+        ));
+    }
     let file = AppDirs::settings_path(home);
     std::fs::create_dir_all(home)?;
     Settings::ensure_file(&file)?;

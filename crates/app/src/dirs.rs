@@ -78,24 +78,24 @@ fn entry_exists(path: &Path) -> io::Result<bool> {
     }
 }
 
-pub(crate) fn migrate_legacy_poe1(home: &Path) -> anyhow::Result<()> {
+pub(crate) fn migrate_legacy_poe1(home: &Path) -> anyhow::Result<Vec<&'static str>> {
     let destination = paths::game_home(home, Game::Poe1);
+    let mut conflicts = Vec::new();
     for name in ["state", "guide", "search_strings.toml"] {
         let source = home.join(name);
         if !entry_exists(&source)? {
             continue;
         }
         let target = destination.join(name);
-        anyhow::ensure!(
-            !entry_exists(&target)?,
-            "이전 대상이 이미 있습니다: {}",
-            target.display()
-        );
+        if entry_exists(&target)? {
+            conflicts.push(name);
+            continue;
+        }
         fs::create_dir_all(&destination)?;
         fs::rename(&source, &target)
             .with_context(|| format!("{}을(를) 옮기지 못했습니다", source.display()))?;
     }
-    Ok(())
+    Ok(conflicts)
 }
 
 #[cfg(test)]
@@ -172,7 +172,7 @@ mod tests {
     }
 
     #[test]
-    fn migrate_legacy_poe1_preserves_both_copies_on_conflict_and_resumes() {
+    fn migrate_legacy_poe1_reports_conflicts_and_preserves_both_copies() {
         let temp = tempfile::tempdir().unwrap();
         let home = temp.path();
         let destination = home.join("poe1");
@@ -184,12 +184,7 @@ mod tests {
         fs::write(&target, "이전 사본").unwrap();
         fs::write(home.join("search_strings.toml"), "남은 원본").unwrap();
 
-        let error = migrate_legacy_poe1(home).unwrap_err();
-        assert!(
-            error
-                .to_string()
-                .contains(target.to_string_lossy().as_ref())
-        );
+        assert_eq!(migrate_legacy_poe1(home).unwrap(), ["search_strings.toml"]);
         assert_eq!(fs::read_to_string(&target).unwrap(), "이전 사본");
         assert_eq!(
             fs::read_to_string(home.join("search_strings.toml")).unwrap(),
@@ -197,7 +192,7 @@ mod tests {
         );
 
         fs::rename(home.join("search_strings.toml"), home.join("backup.toml")).unwrap();
-        migrate_legacy_poe1(home).unwrap();
+        assert!(migrate_legacy_poe1(home).unwrap().is_empty());
 
         assert_eq!(
             fs::read_to_string(home.join("poe1/state/app.json")).unwrap(),

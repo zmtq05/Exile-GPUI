@@ -426,19 +426,30 @@ fn write_duplicate_contexts(dir: &TempDir) {
 }
 
 #[test]
-fn duplicate_context_lookup_uses_only_latest_saved_at() {
+fn duplicate_context_lookup_uses_latest_readable_png() {
     let dir = TempDir::new();
     write_duplicate_contexts(&dir);
     let sdr = entry("vendor").context;
     let (templates, notices) = load_templates(dir.path());
     assert!(notices.is_empty());
+    assert_eq!(templates["vendor"].len(), 2);
     let cache = cache_templates(templates);
     let selected = cache.get_for("vendor", &sdr).unwrap();
     assert_eq!(*selected.image, Image::new(2, 1, vec![3; 8]).unwrap());
 
-    fs::remove_file(dir.path().join("calibration/latest.png")).unwrap();
+    let directory = dir.path().join("calibration");
+    fs::remove_file(directory.join("latest.png")).unwrap();
     let (templates, _) = load_templates(dir.path());
-    assert!(cache_templates(templates).get_for("vendor", &sdr).is_none());
+    assert_eq!(templates["vendor"].len(), 2);
+    let cache = cache_templates(templates);
+    let selected = cache.get_for("vendor", &sdr).unwrap();
+    assert_eq!(*selected.image, Image::new(2, 1, vec![2; 8]).unwrap());
+
+    fs::write(directory.join("middle.png"), b"not PNG").unwrap();
+    let (templates, _) = load_templates(dir.path());
+    let cache = cache_templates(templates);
+    let selected = cache.get_for("vendor", &sdr).unwrap();
+    assert_eq!(*selected.image, Image::new(2, 1, vec![1; 8]).unwrap());
 }
 
 #[test]

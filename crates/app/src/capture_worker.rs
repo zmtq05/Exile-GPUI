@@ -93,7 +93,7 @@ pub fn current_context(
 }
 
 pub struct CaptureWorker {
-    queue: Option<async_channel::Sender<(u64, CaptureJob)>>,
+    queue: async_channel::Sender<(u64, CaptureJob)>,
     done: async_channel::Sender<(u64, CaptureResult)>,
     stopping: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
@@ -143,8 +143,11 @@ impl CaptureWorker {
                     break;
                 }
                 pending.in_flight = Some(id);
-                let result = perform(&mut source, job);
+                let result = perform(&mut source, job, &stop);
                 pending.in_flight = None;
+                let Some(result) = result else {
+                    break;
+                };
                 if worker_done.send_blocking((id, result)).is_err() {
                     break;
                 }
@@ -152,7 +155,7 @@ impl CaptureWorker {
         });
         (
             Self {
-                queue: Some(queue),
+                queue,
                 done,
                 stopping,
                 worker: Some(worker),
@@ -161,25 +164,23 @@ impl CaptureWorker {
         )
     }
     pub fn submit(&self, id: u64, job: CaptureJob) {
-        if self
-            .queue
-            .as_ref()
-            .expect("연결된 캡처 작업자")
-            .try_send((id, job))
-            .is_err()
-        {
+        if self.queue.try_send((id, job)).is_err() {
             let _ = self
                 .done
                 .try_send((id, CaptureResult::Error(WORKER_STOPPED.into())));
         }
+    }
+    /// 종료를 요청한다. 작업자 스레드는 `stop`에서 합류한다.
+    pub fn request_stop(&self) {
+        self.stopping.store(true, Ordering::Release);
+        self.queue.close();
     }
     /// 전경 작업에서는 background_executor로 옮겨 호출한다.
     pub fn stop(self) {}
 }
 impl Drop for CaptureWorker {
     fn drop(&mut self) {
-        self.stopping.store(true, Ordering::Release);
-        self.queue.take();
+        self.request_stop();
         if let Some(worker) = self.worker.take()
             && worker.join().is_err()
         {
@@ -187,7 +188,11 @@ impl Drop for CaptureWorker {
         }
     }
 }
-fn perform(source: &mut impl CaptureSource, job: CaptureJob) -> CaptureResult {
+fn perform(
+    source: &mut impl CaptureSource,
+    job: CaptureJob,
+    stop: &AtomicBool,
+) -> Option<CaptureResult> {
     match job {
         CaptureJob::FullClient => {
             let result = source.client_size().and_then(|(width, height)| {
@@ -198,10 +203,10 @@ fn perform(source: &mut impl CaptureSource, job: CaptureJob) -> CaptureResult {
                     height,
                 })
             });
-            match result {
+            Some(match result {
                 Ok(image) => CaptureResult::FullClient(image),
                 Err(error) => CaptureResult::Error(error),
-            }
+            })
         }
         CaptureJob::Detect {
             targets,
@@ -211,18 +216,25 @@ fn perform(source: &mut impl CaptureSource, job: CaptureJob) -> CaptureResult {
         } => {
             let mut failed = Vec::new();
             for target in targets {
+                if stop.load(Ordering::Acquire) {
+                    return None;
+                }
                 let region = search_region(target.rect, client_size);
                 if region.width == 0 || region.height == 0 {
                     continue;
                 }
-                let image = match source.capture(region) {
+                let captured = source.capture(region);
+                if stop.load(Ordering::Acquire) {
+                    return None;
+                }
+                let image = match captured {
                     Ok(image) => image,
-                    Err(error) => return CaptureResult::Error(error),
+                    Err(error) => return Some(CaptureResult::Error(error)),
                 };
                 if find(&target.template, &image, tolerance).is_some() {
-                    return CaptureResult::Detected {
+                    return Some(CaptureResult::Detected {
                         list_id: target.list_id,
-                    };
+                    });
                 }
                 if save_failed.is_some() && image.width > 0 && image.height > 0 {
                     failed.push((target.list_id, image));
@@ -231,6 +243,9 @@ fn perform(source: &mut impl CaptureSource, job: CaptureJob) -> CaptureResult {
             if let Some(dir) = save_failed {
                 let (y, m, d, h, min, s) = utc_civil(SystemTime::now());
                 for (id, image) in failed {
+                    if stop.load(Ordering::Acquire) {
+                        return None;
+                    }
                     let path =
                         dir.join(format!("{y:04}{m:02}{d:02}-{h:02}{min:02}{s:02}-{id}.png"));
                     let result = std::fs::create_dir_all(&dir).and_then(|()| {
@@ -241,7 +256,7 @@ fn perform(source: &mut impl CaptureSource, job: CaptureJob) -> CaptureResult {
                     }
                 }
             }
-            CaptureResult::NoMatch
+            Some(CaptureResult::NoMatch)
         }
     }
 }
