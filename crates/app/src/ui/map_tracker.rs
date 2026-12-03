@@ -1,6 +1,6 @@
 use exile_core::{
     geometry::PhysicalRect,
-    map_tracker::{MapRunRecord, MapTrackerSnapshot},
+    map_tracker::{MapRunRecord, MapSessionStats, MapTrackerSnapshot},
     timer::format_time,
 };
 use exile_platform::window::{self, WindowMode};
@@ -21,6 +21,7 @@ use crate::overlay::{
 pub enum MapTrackerEvent {
     ResetSession,
     FinishCurrent(u64),
+    CopySession,
     Close,
 }
 
@@ -154,6 +155,16 @@ fn maps_per_hour(completed_runs: u32, total_secs: u64) -> String {
     format!("{mph:.1}맵/시간")
 }
 
+pub(crate) fn session_summary(stats: &MapSessionStats) -> String {
+    format!(
+        "완료 맵 {}\n추적 시간 {}\n속도 {}\n사망 {}",
+        stats.completed_runs,
+        format_time(stats.total_secs),
+        maps_per_hour(stats.completed_runs, stats.total_secs),
+        stats.total_deaths,
+    )
+}
+
 fn label(text: impl Into<SharedString>) -> Div {
     let text = text.into();
     div()
@@ -237,6 +248,14 @@ impl Render for MapTrackerView {
                     cx.emit(MapTrackerEvent::Close);
                 }
             }));
+        let copy = theme::settings_button("복사", ButtonKind::Normal, theme, scale)
+            .id("map-tracker-copy")
+            .debug_selector(|| "map-tracker-copy".into())
+            .on_click(cx.listener(|_, click: &ClickEvent, _, cx| {
+                if is_left_click(click) {
+                    cx.emit(MapTrackerEvent::CopySession);
+                }
+            }));
         let deaths_kind = if self.deaths_only {
             ButtonKind::Primary
         } else {
@@ -299,7 +318,8 @@ impl Render for MapTrackerView {
                             .debug_selector(|| "map-tracker-mph".into())
                             .flex_shrink_0()
                             .child(label(maps_per_hour(stats.completed_runs, stats.total_secs))),
-                    ),
+                    )
+                    .child(copy),
             )
             .child(
                 div()
@@ -517,6 +537,48 @@ mod tests {
     }
 
     #[test]
+    fn session_summary_contains_only_the_four_aggregate_metrics() {
+        let mut snapshot = MapTrackerSnapshot {
+            stats: MapSessionStats {
+                completed_runs: 2,
+                total_secs: 1800,
+                avg_secs: 900,
+                total_deaths: 3,
+                total_portals: 4,
+            },
+            recent_runs: vec![completed_run()],
+            ..Default::default()
+        };
+        assert_eq!(
+            session_summary(&snapshot.stats),
+            "완료 맵 2\n추적 시간 30:00\n속도 4.0맵/시간\n사망 3"
+        );
+        snapshot.stats.total_secs = 0;
+        assert_eq!(
+            session_summary(&snapshot.stats),
+            "완료 맵 2\n추적 시간 0:00\n속도 —/시간\n사망 3"
+        );
+    }
+
+    #[test]
+    fn copy_session_requires_a_left_click() {
+        let mut app = TestAppContext::single();
+        let (view, cx) = open(&mut app, MapTrackerSnapshot::default());
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let received = Rc::clone(&events);
+        let _subscription = cx.update(|_, cx| {
+            cx.subscribe(&view, move |_, &event, _| received.borrow_mut().push(event))
+        });
+        let copy = "map-tracker-copy";
+        right_click(cx, copy);
+        mouse_click(cx, copy, MouseButton::Left, MouseButton::Right);
+        mouse_click(cx, copy, MouseButton::Right, MouseButton::Left);
+        assert!(events.borrow().is_empty());
+        click(cx, copy);
+        assert_eq!(*events.borrow(), [MapTrackerEvent::CopySession]);
+    }
+
+    #[test]
     fn deaths_only_filters_recent_runs_and_resets_scroll() {
         let mut app = TestAppContext::single();
         let run = completed_run();
@@ -660,7 +722,7 @@ mod tests {
     }
 
     #[test]
-    fn armed_reset_paging_and_close_fit_the_240px_viewport() {
+    fn armed_reset_copy_paging_and_close_fit_the_240px_viewport() {
         let mut app = TestAppContext::single();
         let snapshot = MapTrackerSnapshot {
             recent_runs: vec![completed_run(); 30],
@@ -681,6 +743,7 @@ mod tests {
             "map-tracker-page-up",
             "map-tracker-page-down",
             "map-tracker-close",
+            "map-tracker-copy",
         ];
         click(cx, controls[0]);
         assert!(cx.update(|_, cx| view.read(cx).confirm_reset));
@@ -703,12 +766,17 @@ mod tests {
         assert!(!cx.update(|_, cx| view.read(cx).confirm_reset));
         click(cx, controls[1]);
         assert_eq!(offset(cx), px(0.));
+        click(cx, controls[4]);
         click(cx, controls[0]);
         click(cx, controls[0]);
         click(cx, controls[3]);
         assert_eq!(
             *events.borrow(),
-            [MapTrackerEvent::ResetSession, MapTrackerEvent::Close]
+            [
+                MapTrackerEvent::CopySession,
+                MapTrackerEvent::ResetSession,
+                MapTrackerEvent::Close,
+            ]
         );
     }
 }

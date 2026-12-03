@@ -219,6 +219,14 @@ impl Coordinator {
                     self.sample_map_tracker_at(cx, attachment_id, observed_at, on, input_age);
                     continue;
                 }
+                MenuInput::ToggleTrackerLogPause {
+                    observed_at,
+                    foreground,
+                    input_age,
+                } => {
+                    self.toggle_tracker_log_pause(cx, observed_at, foreground, input_age);
+                    continue;
+                }
                 MenuInput::StartPatch(patch) => {
                     self.handle_start_patch(cx, patch.as_deref());
                     continue;

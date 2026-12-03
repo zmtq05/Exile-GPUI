@@ -1,8 +1,9 @@
 use std::path::{Path, PathBuf};
 
+use exile_core::acquire::{AcquireLine, BuildPlan, Source};
 use exile_core::datapack::DataPack;
 use exile_core::game::Game;
-use exile_core::guide::check::check;
+use exile_core::guide::check::{check, check_with_build};
 use exile_core::guide::view::{Guide, guide_files_in, read_guide_files};
 use exile_core::{Diagnostic, DiagnosticKind};
 
@@ -334,6 +335,53 @@ id = "last"
     assert!(warning.message.contains("16줄"), "{warning:?}");
     assert!(warning.message.contains("library=false"), "{warning:?}");
     assert!(check_inline(&unconditional).is_empty());
+}
+
+#[test]
+fn page_length_checks_same_area_pages_merged_when_the_build_hides_an_optional_reward() {
+    let five_lines = format!("{OK_BODY}\nsub = [\"a\", \"b\", \"c\", \"d\"]");
+    let text = format!(
+        r#"{}
+[[section.page]]
+area = "1_1_town"
+
+[[section.page.step]]
+id = "reward"
+{OK_BODY}
+reward_offers = ["a1q1"]
+optional = true
+
+[[section.page]]
+area = "1_1_1"
+
+[[section.page.step]]
+id = "last"
+{five_lines}
+"#,
+        doc("3.29", &five_lines)
+    );
+    let guide = inline(&text);
+    let pack = pack();
+    assert!(check(&guide, &pack).is_empty());
+
+    let mut build = BuildPlan::default();
+    let diagnostics = check_with_build(&guide, &pack, &build);
+    let [warning] = diagnostics.as_slice() else {
+        panic!("{diagnostics:?}");
+    };
+    assert_eq!(warning.kind, DiagnosticKind::PageTooLong);
+    assert_eq!(warning.line, line_containing(&text, "id = \"x\""));
+    assert!(warning.message.contains("10줄"), "{warning:?}");
+
+    build.lines_by_offer.insert(
+        "a1q1".into(),
+        vec![AcquireLine {
+            gem: "Fireball".into(),
+            source: Source::Quest,
+            npc: "Metadata/NPC/Act1/Tarkleigh".into(),
+        }],
+    );
+    assert!(check_with_build(&guide, &pack, &build).is_empty());
 }
 
 #[test]

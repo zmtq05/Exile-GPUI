@@ -236,6 +236,42 @@ pub(super) fn apply_slot_event(
         CharacterEvent::TreesAll(selected) => session.set_trees_all(*selected)?,
         CharacterEvent::Choice(gem, choice) => session.set_gem_choice(gem, *choice)?,
         CharacterEvent::Acquired(gem, acquired) => session.set_acquired(gem, *acquired)?,
+        CharacterEvent::CopyPob { generation } => {
+            let generation = *generation;
+            if session.view_generation() != generation {
+                return Ok(());
+            }
+            let Some(raw) = session.selected_raw_pob().map(str::to_owned) else {
+                return Ok(());
+            };
+            let executor = cx.background_executor().clone();
+            cx.spawn(async move |model, cx| {
+                let copied = executor
+                    .spawn(async move {
+                        clipboard::Saved::capture_with_sequence()
+                            .and_then(|(saved, seq)| {
+                                clipboard::set_private_text_if_sequence(&saved, &raw, seq)
+                            })
+                            .is_ok_and(|sequence| sequence.is_some())
+                    })
+                    .await;
+                let (message, level) = if copied {
+                    ("PoB 코드를 복사했습니다", NoticeLevel::Info)
+                } else {
+                    ("PoB 코드를 복사하지 못했습니다", NoticeLevel::Error)
+                };
+                let _ = model.update(cx, |model, cx| {
+                    if model.session.view_generation() == generation {
+                        model
+                            .session
+                            .set_pob_copy_notice(UiNotice::new("copy-pob", message, level));
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+            return Ok(());
+        }
         CharacterEvent::Import(target) => {
             let pack = Arc::clone(session.pack());
             slots.start_import(session, origin, *target, |token| {

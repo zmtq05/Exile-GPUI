@@ -190,13 +190,9 @@ impl Coordinator {
     async fn detach_game(&mut self, cx: &mut AsyncApp) {
         let current = self.attached.take().expect("attached");
         let detached_id = current.attachment_id;
-        current.stop(cx).await;
         let closed_at = Instant::now();
         let input_age = last_input_age();
-        let pack = self
-            .model
-            .read_with(cx, |model, _| Arc::clone(model.session.pack()));
-        let pending = self.model.update(cx, |model, _| {
+        let mut pending = self.model.update(cx, |model, _| {
             drain_departing_campaign(
                 &mut model.session,
                 Some(detached_id),
@@ -206,13 +202,31 @@ impl Coordinator {
                 input_age,
             )
         });
+        current.stop(cx).await;
+        let pack = self
+            .model
+            .read_with(cx, |model, _| Arc::clone(model.session.pack()));
+        self.model.update(cx, |model, _| {
+            pending.extend(drain_departing_campaign(
+                &mut model.session,
+                None,
+                None,
+                &self.menu_rx,
+                closed_at,
+                input_age,
+            ));
+        });
+        let was_paused = self.paused;
         let remaining = drain_detached_tracker_inputs(
             &mut self.map_tracker,
             &pack.names,
             detached_id,
-            self.paused,
+            &mut self.paused,
             pending,
         );
+        if was_paused != self.paused {
+            self.sync_log_pause(cx);
+        }
         for input in remaining {
             // The campaign drain already applied these inputs to the session.
             if !matches!(input, MenuInput::Log { .. } | MenuInput::StartPatch(_)) {

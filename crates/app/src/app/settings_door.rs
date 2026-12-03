@@ -34,6 +34,7 @@ pub(super) trait SettingsHost {
     fn alive(&mut self, window: &Self::Window) -> bool;
     fn gone(&mut self, id: u64);
     fn show(&mut self, window: &Self::Window) -> Result<()>;
+    fn request_close(&mut self, window: &Self::Window) -> Result<bool>;
     fn close(&mut self, window: Self::Window);
     fn activate_game(&mut self) -> Result<()>;
 }
@@ -95,6 +96,18 @@ impl<W> SettingsDoor<W> {
         self.finish_close(host, id, false);
     }
 
+    fn request_close(&self, host: &mut impl SettingsHost<Window = W>) -> Result<()> {
+        let Some((_, window)) = self.open.as_ref() else {
+            return Ok(());
+        };
+        if host.request_close(window)?
+            && let Err(error) = host.show(window)
+        {
+            log::warn!("설정 창을 활성화하지 못했습니다: {error:#}");
+        }
+        Ok(())
+    }
+
     fn finish_close(
         &mut self,
         host: &mut impl SettingsHost<Window = W>,
@@ -134,10 +147,7 @@ pub(super) fn settings_input<H: SettingsHost>(
                 },
             ..
         } => Some(match phase {
-            ActionPhase::Press if door.is_open(host) => {
-                door.finish_close(host, None, true);
-                Ok(())
-            }
+            ActionPhase::Press if door.is_open(host) => door.request_close(host),
             ActionPhase::Press => door.open(host, door.last_section()),
             _ => Ok(()),
         }),
@@ -153,12 +163,14 @@ pub(super) fn settings_events(
     settings: Entity<UiSettings>,
     tx: async_channel::Sender<MenuInput>,
     id: u64,
+    close_requested: Rc<Cell<bool>>,
 ) -> impl FnMut(Entity<SettingsWindow>, &SettingsEvent, &mut App) + 'static {
     move |_, event, cx| match event {
         SettingsEvent::Changed(ui) => {
             settings.update(cx, |settings, cx| settings.apply(ui.clone(), cx));
         }
         SettingsEvent::Close => {
+            close_requested.set(true);
             let _ = tx.try_send(MenuInput::SettingsClose(id));
         }
     }
@@ -179,6 +191,7 @@ pub(super) struct OpenSettings {
     pub(super) character: Entity<CharacterSettings>,
     pub(super) _events: [Subscription; 2],
     section: Rc<Cell<SettingsSection>>,
+    close_requested: Rc<Cell<bool>>,
     resize: Task<()>,
 }
 
@@ -224,6 +237,7 @@ impl<G: Copy + Into<SettingsGame>> SettingsHost for NativeSettings<'_, G> {
             updates,
         });
         let wiring = self.wiring;
+        let close_requested = Rc::new(Cell::new(false));
         let (open, character, events, section) = self.cx.update(|cx| -> Result<_> {
             let fonts = cx.text_system().all_font_names();
             let open = open_settings_window(cx, rect, scale, |window, cx| {
@@ -240,7 +254,12 @@ impl<G: Copy + Into<SettingsGame>> SettingsHost for NativeSettings<'_, G> {
             let view = open.handle().update(cx, |_, _, cx| cx.entity())?;
             let events = cx.subscribe(
                 &view,
-                settings_events(wiring.settings.clone(), wiring.tx.clone(), id),
+                settings_events(
+                    wiring.settings.clone(),
+                    wiring.tx.clone(),
+                    id,
+                    close_requested.clone(),
+                ),
             );
             let character = view.read(cx).character.clone();
             let section = view.read(cx).section_handle();
@@ -289,6 +308,7 @@ impl<G: Copy + Into<SettingsGame>> SettingsHost for NativeSettings<'_, G> {
             window: open,
             _events: events,
             section,
+            close_requested,
             resize,
         })
     }
@@ -304,6 +324,16 @@ impl<G: Copy + Into<SettingsGame>> SettingsHost for NativeSettings<'_, G> {
     fn show(&mut self, open: &OpenSettings) -> Result<()> {
         window::show_settings_window(open.window.hwnd())?;
         Ok(())
+    }
+
+    fn request_close(&mut self, open: &OpenSettings) -> Result<bool> {
+        if !open.close_requested.get() {
+            open.window
+                .handle()
+                .update(self.cx, |view, _, cx| view.request_close(cx))?;
+        }
+        // A request without a close event armed the warning. Show it outside the App borrow.
+        Ok(!open.close_requested.get())
     }
 
     fn gone(&mut self, id: u64) {

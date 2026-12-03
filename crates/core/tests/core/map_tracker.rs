@@ -223,10 +223,11 @@ fn manually_completed_map_ignores_portal_reentry_until_a_different_instance() {
     assert_eq!(tracker.take_finished_csv().len(), 1);
 
     log(&mut tracker, &names, now, area(HIDEOUT, None));
+    tracker.reset_session(now, true, INPUT);
     assert!(!log(&mut tracker, &names, now, area(MAP, Some(41))));
     assert!(!tracker.has_active());
     assert!(!tracker.is_ticking());
-    assert_eq!(tracker.snapshot().stats.completed_runs, 1);
+    assert_eq!(tracker.snapshot().stats.completed_runs, 0);
     assert!(tracker.take_finished_csv().is_empty());
 
     assert!(log(&mut tracker, &names, now, area(MAP, Some(42))));
@@ -234,6 +235,24 @@ fn manually_completed_map_ignores_portal_reentry_until_a_different_instance() {
     assert_ne!(tracker.snapshot().current.unwrap().generation, generation);
     assert!(tracker.take_finished_csv().is_empty());
     assert!(log(&mut tracker, &names, now, area(MAP, Some(41))));
+    assert!(tracker.has_active());
+}
+
+#[test]
+fn reset_in_hideout_remembers_the_seed_of_the_run_it_finishes() {
+    let names = Names::default();
+    let mut tracker = MapTracker::new();
+    let now = Instant::now();
+
+    assert!(log(&mut tracker, &names, now, area(MAP, Some(41))));
+    log(&mut tracker, &names, now, area(HIDEOUT, None));
+    tracker.reset_session(now, true, INPUT);
+    assert_eq!(tracker.take_finished_csv().len(), 1);
+
+    assert!(!log(&mut tracker, &names, now, area(MAP, Some(41))));
+    assert!(!tracker.has_active());
+    assert!(tracker.take_finished_csv().is_empty());
+    assert!(log(&mut tracker, &names, now, area(MAP, None)));
     assert!(tracker.has_active());
 }
 

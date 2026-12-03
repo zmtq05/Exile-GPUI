@@ -5,6 +5,7 @@ use super::placeholder::{Piece, parse_template};
 use super::schema::{GuideFile, Page, Step, hint_pack_path};
 use super::suggest::suggest;
 use super::view::{self, Guide};
+use crate::acquire::BuildPlan;
 use crate::datapack::{DataPack, Names};
 use crate::game::Game;
 use crate::ids::{OfferId, TypedRef};
@@ -278,13 +279,14 @@ fn check_page(sink: &mut Sink<'_>, base: &str, page: &Page, names: &Names) {
 
 fn check_page_lengths<'a>(
     guide: &Guide,
+    build: Option<&BuildPlan>,
     combos: impl Iterator<Item = &'a Conditions>,
     describe: impl Fn(&Conditions) -> String,
     out: &mut Vec<Diagnostic>,
 ) {
     let mut overlong = HashMap::new();
     for c in combos {
-        let steps = view::visible_steps(guide, c, None);
+        let steps = view::visible_steps(guide, c, build);
         let mut start = 0;
         while start < steps.len() {
             let page = view::page(&steps, start);
@@ -327,6 +329,14 @@ fn check_page_lengths<'a>(
 }
 
 pub fn check(guide: &Guide, pack: &DataPack) -> Vec<Diagnostic> {
+    check_impl(guide, pack, None)
+}
+
+pub fn check_with_build(guide: &Guide, pack: &DataPack, build: &BuildPlan) -> Vec<Diagnostic> {
+    check_impl(guide, pack, Some(build))
+}
+
+fn check_impl(guide: &Guide, pack: &DataPack, build: Option<&BuildPlan>) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     let pack_patch = match pack.patch() {
         Ok(p) => Some(p),
@@ -506,7 +516,7 @@ pub fn check(guide: &Guide, pack: &DataPack) -> Vec<Diagnostic> {
         }
     }
 
-    check_page_lengths(guide, combos, describe, &mut out);
+    check_page_lengths(guide, build, combos, describe, &mut out);
 
     out.sort_by(|a, b| {
         (&a.file, a.line, a.column, a.kind as u8, &a.message).cmp(&(

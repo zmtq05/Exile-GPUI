@@ -420,6 +420,10 @@ impl SettingsHost for VanishedSettings {
         Ok(())
     }
 
+    fn request_close(&mut self, _: &u64) -> Result<bool> {
+        panic!("a vanished window cannot request close");
+    }
+
     fn close(&mut self, _: u64) {
         panic!("a vanished window is not closed again");
     }
@@ -879,6 +883,38 @@ fn quit_replays_queued_area_and_foreground_before_closing_campaign_clock() {
 }
 
 #[test]
+fn departure_replay_saves_the_same_campaign_splits_after_a_slow_join() {
+    for join_delay in [Duration::ZERO, Duration::from_secs(5)] {
+        let (mut session, act_change, closed_at) = campaign_before_queued_act_change();
+        let (tx, rx) = async_channel::unbounded();
+        tx.try_send(act_change).unwrap();
+        drain_departing_campaign(
+            &mut session,
+            Some(SPLIT_ATTACHMENT),
+            None,
+            &rx,
+            closed_at,
+            Some(Duration::from_secs(4)),
+        );
+
+        // A pump can still enqueue observations while its worker is joining.
+        tx.try_send(campaign_foreground_loss(closed_at + join_delay))
+            .unwrap();
+        drain_departing_campaign(
+            &mut session,
+            None,
+            None,
+            &rx,
+            closed_at,
+            Some(Duration::from_secs(4)),
+        );
+
+        assert!(rx.is_empty());
+        assert_campaign_split_trace(&session);
+    }
+}
+
+#[test]
 fn hookless_foreground_loss_queues_one_sample_after_the_act_change() {
     let (mut session, act_change, lost_at) = campaign_before_queued_act_change();
     let (tx, rx) = async_channel::unbounded();
@@ -1081,8 +1117,10 @@ fn hidden_guide_keeps_log_progress() {
     std::fs::remove_dir_all(home).unwrap();
 }
 
+type RequestSettingsClose = Box<dyn FnMut(u64) -> Result<bool>>;
+
 #[derive(Default)]
-struct RecordingSettings(Vec<String>);
+struct RecordingSettings(Vec<String>, Option<RequestSettingsClose>);
 
 impl SettingsHost for RecordingSettings {
     type Window = (u64, Rc<Cell<SettingsSection>>);
@@ -1109,6 +1147,11 @@ impl SettingsHost for RecordingSettings {
         Ok(())
     }
 
+    fn request_close(&mut self, (id, _): &Self::Window) -> Result<bool> {
+        self.0.push(format!("request close {id}"));
+        self.1.as_mut().map_or(Ok(false), |request| request(*id))
+    }
+
     fn close(&mut self, (id, _): Self::Window) {
         self.0.push(format!("close {id}"));
     }
@@ -1130,6 +1173,115 @@ fn settings_door_reopens_the_last_section_and_shutdown_does_not_activate() {
     door.close(&mut host, None);
     door.open(&mut host, door.last_section()).unwrap();
     assert_eq!(host.0[2..], ["close 1", "open 2 guide", "show 2"]);
+}
+
+#[test]
+fn in_game_settings_toggle_confirms_each_kind_of_draft_before_game_handoff() {
+    use gpui::{Modifiers, TestAppContext, VisualTestContext};
+
+    for (section, draft) in [
+        (SettingsSection::General, None),
+        (
+            SettingsSection::Client,
+            Some(("settings-log_file", "settings-apply-band")),
+        ),
+        (
+            SettingsSection::SearchStrings,
+            Some(("search-list-name", "search-dirty")),
+        ),
+    ] {
+        let mut app = TestAppContext::single();
+        app.update(|cx| {
+            cx.set_global(crate::ui::theme::Theme {
+                font_family: "Malgun Gothic".into(),
+                font_size: 14,
+            });
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let settings = app.new(|_| {
+            UiSettings::new(
+                Settings::default(),
+                dir.path().join("settings.toml"),
+                dir.path().join("search_strings.toml"),
+                restart::spawn,
+            )
+        });
+        let model = app.new(|_| SessionModel {
+            session: reconnect_session(slot_with_saved_area("1_1_town")),
+            debug: DebugState::default(),
+            force_redraw: false,
+        });
+        let handle = app.add_window(|window, cx| {
+            SettingsWindow::new(settings.clone(), model, Vec::new(), section, window, cx)
+        });
+        let view = handle.root(&mut app).unwrap();
+        let (tx, rx) = async_channel::unbounded();
+        let close_requested = Rc::new(Cell::new(false));
+        let _events = app.update(|cx| {
+            cx.subscribe(
+                &view,
+                settings_events(settings, tx, 1, close_requested.clone()),
+            )
+        });
+        let mut async_app = app.to_async();
+        let mut host = RecordingSettings(
+            Vec::new(),
+            Some(Box::new(move |id| {
+                assert_eq!(id, 1);
+                handle.update(&mut async_app, |view, _, cx| view.request_close(cx))?;
+                Ok(!close_requested.get())
+            })),
+        );
+        let mut door = SettingsDoor::default();
+        door.open(&mut host, section).unwrap();
+        host.0.clear();
+
+        let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+        cx.run_until_parked();
+        if let Some((field, dirty)) = draft {
+            let center = cx.debug_bounds(field).unwrap().center();
+            cx.simulate_click(center, Modifiers::default());
+            cx.simulate_keystrokes("ctrl-a backspace");
+            cx.simulate_input("Synthetic draft");
+            cx.run_until_parked();
+            assert!(cx.debug_bounds(dirty).is_some());
+        }
+
+        let toggle = MenuInput::Hook {
+            event: HookEvent::Action {
+                action: Action {
+                    key: ActionKey::ToggleSettings,
+                    phase: ActionPhase::Press,
+                },
+                at: 0,
+            },
+            generation: 0,
+        };
+        settings_input(&mut door, &mut host, &toggle)
+            .unwrap()
+            .unwrap();
+        if draft.is_some() {
+            cx.run_until_parked();
+            assert!(cx.debug_bounds("settings-close-warning").is_some());
+            assert!(door.open.is_some());
+            assert!(rx.is_empty());
+            assert_eq!(std::mem::take(&mut host.0), ["request close 1", "show 1"]);
+            settings_input(&mut door, &mut host, &toggle)
+                .unwrap()
+                .unwrap();
+        }
+
+        assert!(door.open.is_some());
+        assert_eq!(host.0, ["request close 1"]);
+        let close = rx.try_recv().unwrap();
+        assert!(matches!(close, MenuInput::SettingsClose(1)));
+        settings_input(&mut door, &mut host, &close)
+            .unwrap()
+            .unwrap();
+        assert!(door.open.is_none());
+        assert_eq!(host.0, ["request close 1", "activate game", "close 1"]);
+        assert!(rx.is_empty());
+    }
 }
 
 #[test]
@@ -1232,7 +1384,7 @@ fn active_settings_closes_on_its_own_hotkey() {
     let _events = app.update(|cx| {
         cx.subscribe(
             &view,
-            settings_events(ui_settings.clone(), menus.clone(), 1),
+            settings_events(ui_settings.clone(), menus.clone(), 1, Rc::default()),
         )
     });
     let window = VisualTestContext::from_window(*handle, &app).into_mut();
@@ -1263,6 +1415,8 @@ fn active_settings_closes_on_its_own_hotkey() {
     hooks.try_send(HookEvent::Foreground(false)).unwrap();
     hooks.try_send(HookEvent::Foreground(true)).unwrap();
     hooks.try_send(toggle(ActionPhase::Press)).unwrap();
+    assert_eq!(drain(&app, &mut host), ["request close 2"]);
+    menus.try_send(MenuInput::SettingsClose(2)).unwrap();
     assert_eq!(drain(&app, &mut host), ["activate game", "close 2"]);
 
     menus

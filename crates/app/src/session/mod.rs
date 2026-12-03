@@ -117,6 +117,7 @@ pub struct Session {
     patch: PatchState,
     log_status: LogStatus,
     notices: Vec<UiNotice>,
+    pob_copy_notice: Option<UiNotice>,
     last_observed_area: Option<AreaId>,
     campaign_timer_enabled: bool,
     campaign_clock: CampaignClock,
@@ -162,6 +163,7 @@ impl Session {
             patch: PatchState::Unknown,
             log_status: LogStatus::Healthy,
             notices,
+            pob_copy_notice: None,
             last_observed_area: None,
             campaign_timer_enabled: settings.ui.campaign_timer,
             campaign_clock: CampaignClock::default(),
@@ -263,6 +265,22 @@ impl Session {
         self.bank.current().pob.as_ref()
     }
 
+    pub fn selected_raw_pob(&self) -> Option<&str> {
+        self.active_state()
+            .pob
+            .as_ref()
+            .map(|pob| pob.raw.as_str())
+            .filter(|raw| !raw.is_empty())
+    }
+
+    pub(crate) fn pob_copy_notice(&self) -> Option<&UiNotice> {
+        self.pob_copy_notice.as_ref()
+    }
+
+    pub(crate) fn set_pob_copy_notice(&mut self, notice: UiNotice) {
+        self.pob_copy_notice = Some(notice);
+    }
+
     pub fn active_plan(&self) -> Option<&BuildPlan> {
         self.build_plan()
     }
@@ -298,6 +316,7 @@ impl Session {
             .checked_add(1)
             .expect("view generation overflow");
         self.guide_page_generation += 1;
+        self.pob_copy_notice = None;
     }
 
     pub fn select_slot(&mut self, slot: u8) -> Result<(), UiNotice> {

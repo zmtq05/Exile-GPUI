@@ -433,6 +433,11 @@ enum MenuInput {
         observed_at: Instant,
         input_age: Option<Duration>,
     },
+    ToggleTrackerLogPause {
+        observed_at: Instant,
+        foreground: bool,
+        input_age: Option<Duration>,
+    },
     StartPatch(Option<String>),
     GuideReload(Result<(Guide, Vec<Diagnostic>), Vec<Diagnostic>>),
     GuideHeight(u32),

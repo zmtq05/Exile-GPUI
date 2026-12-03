@@ -5,7 +5,7 @@ use super::{
     theme::{self, ButtonKind, Theme},
 };
 use crate::{
-    session::{Session, SlotSummary},
+    session::{NoticeLevel, Session, SlotSummary},
     slots::ImportTarget,
 };
 use exile_core::{
@@ -29,6 +29,7 @@ pub enum CharacterEvent {
     Delete(u8),
     ResetProgress,
     Import(ImportTarget),
+    CopyPob { generation: u64 },
     ConfirmConditions(Conditions),
     SkillSet(usize, bool),
     SkillSetsAll(bool),
@@ -161,6 +162,7 @@ impl CharacterSettings {
             CharacterEvent::ResetProgress => "confirm-reset-progress".into(),
             CharacterEvent::Import(ImportTarget::New) => "import-new".into(),
             CharacterEvent::Import(ImportTarget::Current) => "import-current".into(),
+            CharacterEvent::CopyPob { .. } => "copy-pob".into(),
             CharacterEvent::ConfirmConditions(_) => "confirm-conditions".into(),
             CharacterEvent::Tree(i, _) => ("tree", *i).into(),
             CharacterEvent::TreesAll(selected) => ("trees-all", *selected as usize).into(),
@@ -376,6 +378,7 @@ impl Render for CharacterSettings {
         let active = session.active_slot();
         let rows = session.slot_summaries();
         let writable = rows[usize::from(active - 1)].writable;
+        let can_copy_pob = session.selected_raw_pob().is_some();
         let state = session.active_state();
         let draft = self.draft.unwrap_or(state.conditions);
         let stage = |id: &'static str, item: Div, conditions| {
@@ -419,8 +422,24 @@ impl Render for CharacterSettings {
             .child(theme::settings_heading("캐릭터와 PoB", theme, scale))
             .child(
                 row(theme, scale)
+                    .debug_selector(|| "character-pob-actions".into())
                     .child(import_button("PoB → 새 슬롯", ImportTarget::New, true))
                     .child(import_button("PoB → 현재", ImportTarget::Current, writable))
+                    .child(
+                        Self::action(
+                            theme::settings_button(
+                                "PoB 코드 복사",
+                                button_kind(can_copy_pob),
+                                theme,
+                                scale,
+                            ),
+                            CharacterEvent::CopyPob { generation },
+                            generation,
+                            can_copy_pob,
+                            cx,
+                        )
+                        .debug_selector(|| "character-copy-pob".into()),
+                    )
                     .child(
                         theme::settings_button("초기화", button_kind(writable), theme, scale)
                             .id("reset-progress")
@@ -475,6 +494,13 @@ impl Render for CharacterSettings {
                     .as_ref()
                     .map(|e| div().text_color(gpui::rgb(0xF2C2B8)).child(e.clone())),
             )
+            .children(session.pob_copy_notice().map(|notice| {
+                div()
+                    .when(notice.level == NoticeLevel::Error, |line| {
+                        line.text_color(gpui::rgb(0xF2C2B8))
+                    })
+                    .child(notice.text.clone())
+            }))
             .children(
                 rows.into_iter()
                     .map(|r| self.slot_row(r, active, generation, scale, cx)),

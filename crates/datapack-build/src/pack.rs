@@ -2,7 +2,7 @@ use std::borrow::Cow;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io::{ErrorKind, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -21,6 +21,7 @@ use crate::content::{ContentHashes, VENDOR_JSON, VENDOR_NOTICE};
 use crate::staging::{self, check_file, checked_metadata, metadata_if_present, reject_link};
 
 const WIKI_SOURCE: &str = "https://www.poewiki.net/w/api.php";
+const PUBLISH_MARKER: &str = "publishing";
 const WIKI_LICENSE: &str = "CC BY-NC-SA 3.0";
 const WIKI_LICENSE_NOTICE: &str =
     "Creative Commons Attribution-NonCommercial-ShareAlike 3.0 Unported (CC BY-NC-SA 3.0)";
@@ -394,13 +395,14 @@ pub fn run(build_dir: &Path, repo: &Path, cfg: &BuildConfig) -> anyhow::Result<P
     };
     let _dist_lock = staging::Lock::acquire(&dist)?;
     if let Some(prefix) = &release_prefix {
-        // The content ID is only known after building, so recover this league's backups first.
+        // The content ID is only known after building, so recover this league's interrupted releases first.
         let mut releases = BTreeSet::new();
         for entry in fs::read_dir(&dist)? {
             let name = entry?.file_name();
             let Some(release) = name.to_str().and_then(|name| {
                 name.strip_suffix(".zip.prev")
                     .or_else(|| name.strip_suffix(".prev"))
+                    .or_else(|| name.strip_suffix(".publishing"))
             }) else {
                 continue;
             };
@@ -412,10 +414,10 @@ pub fn run(build_dir: &Path, repo: &Path, cfg: &BuildConfig) -> anyhow::Result<P
             }
         }
         for release in releases {
-            recover_pack(&release)?;
+            recover_pack(&release, root_name)?;
         }
     } else {
-        recover_pack(&dist.join(root_name))?;
+        recover_pack(&dist.join(root_name), root_name)?;
     }
     let staging = build_dir.join("pack-staging").join(&cfg.patch);
     let _lock = staging::Lock::acquire(&staging)?;
@@ -439,7 +441,7 @@ pub fn run(build_dir: &Path, repo: &Path, cfg: &BuildConfig) -> anyhow::Result<P
             Some(prefix) => dist.join(format!("{prefix}{id}")),
             None => dist.join(root_name),
         };
-        publish_pack(&folder, &zip_path, &output)
+        publish_pack(&folder, &zip_path, &output, root_name)
             .with_context(|| format!("팩 배포 실패: {}", output.display()))?;
         Ok(output)
     })();
@@ -467,19 +469,25 @@ fn pack_zip_exists(path: &Path) -> anyhow::Result<bool> {
     Ok(true)
 }
 
-fn publish_pack(folder: &Path, staged_zip: &Path, output: &Path) -> anyhow::Result<()> {
+fn publish_pack(
+    folder: &Path,
+    staged_zip: &Path,
+    output: &Path,
+    root_name: &str,
+) -> anyhow::Result<()> {
     let backup = output.with_added_extension("prev");
     let zip = output.with_added_extension("zip");
     let zip_backup = zip.with_added_extension("prev");
     let had_zip = pack_zip_exists(&zip)?;
-    // A file at the directory backup path, or a directory at the ZIP backup path,
-    // records that there was no previous artifact to restore.
-    if pack_dir_exists(output)? {
-        fs::rename(output, &backup)?;
-    } else {
-        fs::File::create_new(&backup)?;
-    }
+    let had_dir = pack_dir_exists(output)?;
+    fs::File::create_new(output.with_added_extension(PUBLISH_MARKER))?;
     let install = (|| -> std::io::Result<()> {
+        // A file at .prev or a directory at .zip.prev records an absent original.
+        if had_dir {
+            fs::rename(output, &backup)?;
+        } else {
+            fs::File::create_new(&backup)?;
+        }
         fs::rename(folder, output)?;
         if had_zip {
             fs::rename(&zip, &zip_backup)?;
@@ -491,20 +499,52 @@ fn publish_pack(folder: &Path, staged_zip: &Path, output: &Path) -> anyhow::Resu
         fs::rename(&backup, folder)
     })();
     if let Err(error) = install {
-        recover_pack(output).with_context(|| format!("팩 설치 실패({error}) 후 복구 실패"))?;
+        recover_pack(output, root_name)
+            .with_context(|| format!("팩 설치 실패({error}) 후 복구 실패"))?;
         return Err(error.into());
     }
-    recover_pack(output)
+    recover_pack(output, root_name)
 }
 
-fn recover_pack(output: &Path) -> anyhow::Result<()> {
+fn recover_pack(output: &Path, root_name: &str) -> anyhow::Result<()> {
     let backup = output.with_added_extension("prev");
     let zip = output.with_added_extension("zip");
     let zip_backup = zip.with_added_extension("prev");
-    let previous = metadata_if_present(&backup)?;
+    let marker = output.with_added_extension(PUBLISH_MARKER);
     let recover = || -> anyhow::Result<()> {
+        let previous = metadata_if_present(&backup)?;
+        let zip_previous = metadata_if_present(&zip_backup)?;
+        let marked = metadata_if_present(&marker)?.is_some();
+        if !marked
+            && zip_previous.is_none()
+            && previous.as_ref().is_some_and(fs::Metadata::is_dir)
+            && pack_dir_exists(output)?
+            && pack_zip_exists(&zip)?
+        {
+            let mut archive = zip::ZipArchive::new(fs::File::open(&zip)?)?;
+            let mut meta = Vec::new();
+            archive
+                .by_name(&format!("{root_name}/meta.json"))?
+                .read_to_end(&mut meta)?;
+            let matches_zip = |dir: &Path| -> anyhow::Result<bool> {
+                let path = dir.join("meta.json");
+                let Some(metadata) = metadata_if_present(&path)? else {
+                    return Ok(false);
+                };
+                Ok(metadata.is_file() && fs::read(path)? == meta)
+            };
+            // Legacy publishers replaced the ZIP without backing it up.
+            if matches_zip(output)? {
+                fs::remove_dir_all(&backup)?;
+                return Ok(());
+            }
+            ensure!(
+                matches_zip(&backup)?,
+                "설치된 ZIP과 일치하는 팩 폴더가 없습니다"
+            );
+        }
         // Restore the ZIP first. On interruption, .prev still guards directory rollback.
-        if let Some(metadata) = metadata_if_present(&zip_backup)? {
+        if let Some(metadata) = zip_previous {
             if previous.is_some() && pack_zip_exists(&zip)? {
                 fs::remove_file(&zip)?;
             }
@@ -526,6 +566,9 @@ fn recover_pack(output: &Path) -> anyhow::Result<()> {
             } else {
                 fs::remove_file(&backup)?;
             }
+        }
+        if marked {
+            fs::remove_file(marker)?;
         }
         Ok(())
     };

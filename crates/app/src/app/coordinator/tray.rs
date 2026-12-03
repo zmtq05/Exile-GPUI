@@ -1,12 +1,16 @@
+use std::time::Instant;
+
 use exile_platform::{
     Hwnd,
     instance::{open_folder, reveal_file_or_folder},
+    keys::last_input_age,
 };
 use gpui::AsyncApp;
 
 use super::{Coordinator, LOG_TARGET};
 use crate::{
     app::{
+        MenuInput,
         pumps::DebugRecording,
         request_cheatsheet_open,
         settings_door::{NativeSettings, settings_open_failed},
@@ -157,24 +161,32 @@ impl Coordinator {
                 }
             }
             TrayCommand::ToggleLogPause => {
-                self.paused = !self.paused;
-                if self.paused {
-                    self.pause_map_tracker(cx);
-                }
-                if let Some(current) = &self.attached
-                    && let Some(log) = &current.log
-                {
-                    log.set_paused(self.paused);
-                }
-                self.model.update(cx, |model, cx| {
-                    model.debug.log_paused = self.paused;
-                    cx.notify();
+                let _ = self.menu_tx.try_send(MenuInput::ToggleTrackerLogPause {
+                    observed_at: Instant::now(),
+                    foreground: self
+                        .attached
+                        .as_ref()
+                        .is_some_and(|game| game.in_foreground()),
+                    input_age: last_input_age(),
                 });
-                log::info!(target: LOG_TARGET, "log paused={}", self.paused);
             }
             TrayCommand::Quit => return true,
         }
         false
+    }
+
+    pub(super) fn sync_log_pause(&mut self, cx: &mut AsyncApp) {
+        if let Some(current) = &self.attached
+            && let Some(log) = &current.log
+        {
+            log.set_paused(self.paused);
+        }
+        self.model.update(cx, |model, cx| {
+            model.debug.log_paused = self.paused;
+            cx.notify();
+        });
+        self.tray.sync(self.app_state.debug_open, self.paused);
+        log::info!(target: LOG_TARGET, "log paused={}", self.paused);
     }
 }
 

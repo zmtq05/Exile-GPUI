@@ -171,6 +171,140 @@ fn slot_rows_show_status_and_only_select_on_left_click() {
 }
 
 #[test]
+fn copy_pob_uses_saved_raw_data_and_rejects_invalid_clicks() {
+    use exile_app::{
+        session::Session,
+        slots::SlotBank,
+        ui::{
+            SessionModel,
+            character_settings::{CharacterEvent, CharacterSettings},
+            icon_set::IconSet,
+            theme::Theme,
+        },
+    };
+    use exile_core::{
+        datapack::DataPack,
+        game::Game,
+        guide::{guide_files_in, read_guide_files},
+        settings::Settings,
+        state::{Loaded, PobRaw, SlotState},
+    };
+    use gpui::{AppContext as _, Modifiers, MouseButton, TestAppContext};
+    use std::{cell::RefCell, path::Path, rc::Rc, sync::Arc};
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
+    let pack = Arc::new(DataPack::load(&root.join("datapack-mini"), Game::Poe1).unwrap());
+    let guide = read_guide_files(&guide_files_in(&root.join("guide/valid"))).unwrap();
+    let invalid = "  synthetic invalid PoB export\n";
+    let valid = include_str!("../../../core/tests/fixtures/pob/fixed_build.xml");
+    let loaded = [
+        (1, None, true),
+        (2, Some(invalid), false),
+        (3, Some(valid), true),
+    ]
+    .into_iter()
+    .map(|(slot, raw, writable)| {
+        (
+            slot,
+            Loaded {
+                value: SlotState {
+                    pob: raw.map(|raw| PobRaw {
+                        raw: raw.into(),
+                        imported_at: "synthetic".into(),
+                    }),
+                    ..Default::default()
+                },
+                writable,
+                notices: Vec::new(),
+            },
+        )
+    })
+    .collect();
+    let bank = SlotBank::new(loaded, 1, &pack, &guide).unwrap();
+    let session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
+    assert_eq!(session.selected_raw_pob(), None);
+
+    let mut app = TestAppContext::single();
+    app.update(|cx| {
+        cx.set_global(Theme {
+            font_family: "Malgun Gothic".into(),
+            font_size: 14,
+        });
+        cx.set_global(IconSet::load(&root.join("datapack-mini")));
+    });
+    let model = app.new(|_| SessionModel {
+        session,
+        debug: Default::default(),
+        force_redraw: false,
+    });
+    let (view, cx) = app.add_window_view(|w, cx| CharacterSettings::new(model.clone(), w, cx));
+    cx.simulate_resize(size(px(280.), px(820.)));
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let sink = Rc::clone(&events);
+    let _subscription = cx.update(|_, cx| {
+        cx.subscribe(&view, move |_, event: &CharacterEvent, _| {
+            sink.borrow_mut().push(event.clone());
+        })
+    });
+    cx.run_until_parked();
+
+    let copy = "character-copy-pob";
+    let modifiers = Modifiers::default();
+    let position = cx.debug_bounds(copy).unwrap().center();
+    cx.simulate_click(position, modifiers);
+    assert!(events.borrow().is_empty());
+
+    let generation = model.update(cx, |model, cx| {
+        model.session.select_slot(2).unwrap();
+        assert!(model.session.active_pob().is_none());
+        assert_eq!(model.session.selected_raw_pob(), Some(invalid));
+        cx.notify();
+        model.session.view_generation()
+    });
+    cx.run_until_parked();
+    let button = cx.debug_bounds(copy).unwrap();
+    let row = cx.debug_bounds("character-pob-actions").unwrap();
+    assert!(button.origin.y > row.origin.y);
+    assert!(button.right() <= row.right());
+    let position = button.center();
+    for (down, up) in [
+        (MouseButton::Right, MouseButton::Right),
+        (MouseButton::Left, MouseButton::Right),
+        (MouseButton::Right, MouseButton::Left),
+    ] {
+        cx.simulate_mouse_down(position, down, modifiers);
+        cx.simulate_mouse_up(position, up, modifiers);
+        assert!(events.borrow().is_empty(), "{down:?} down, {up:?} up");
+    }
+    cx.simulate_click(position, modifiers);
+    assert!(matches!(
+        events.borrow_mut().pop(),
+        Some(CharacterEvent::CopyPob { generation: emitted }) if emitted == generation
+    ));
+    assert!(events.borrow().is_empty());
+
+    // Switch slots between press and release while the old click handler is still painted.
+    cx.simulate_mouse_down(position, MouseButton::Left, modifiers);
+    let next_generation = model.update(cx, |model, _| {
+        model.session.select_slot(3).unwrap();
+        assert!(model.session.active_pob().is_some());
+        assert_eq!(model.session.selected_raw_pob(), Some(valid));
+        model.session.view_generation()
+    });
+    cx.simulate_mouse_up(position, MouseButton::Left, modifiers);
+    assert!(events.borrow().is_empty());
+
+    model.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    let position = cx.debug_bounds(copy).unwrap().center();
+    cx.simulate_click(position, modifiers);
+    assert!(matches!(
+        events.borrow().as_slice(),
+        [CharacterEvent::CopyPob { generation }] if *generation == next_generation
+    ));
+}
+
+#[test]
 fn reset_controls_require_a_matched_left_click() {
     use exile_app::{
         session::Session,

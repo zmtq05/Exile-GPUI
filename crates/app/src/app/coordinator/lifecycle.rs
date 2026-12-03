@@ -214,6 +214,8 @@ impl Coordinator {
     }
 
     async fn graceful_quit(self, cx: &mut AsyncApp) {
+        let closed_at = Instant::now();
+        let input_age = last_input_age();
         let Self {
             _subscriptions,
             tray,
@@ -242,7 +244,7 @@ impl Coordinator {
             mut calibration,
             capture_rx,
             attached,
-            paused,
+            mut paused,
             copy_task,
             queue,
             tracker,
@@ -314,26 +316,35 @@ impl Coordinator {
         calibration.cancel(cx);
         drop(capture_rx);
         let quit_attachment_id = attached.as_ref().map(|a| a.attachment_id);
-        if let Some(current) = attached {
-            current.stop(cx).await;
-        }
-        let closed_at = Instant::now();
-        let input_age = last_input_age();
-        model.update(cx, |model, _| {
-            let pending = drain_departing_campaign(
+        let mut pending = model.update(cx, |model, _| {
+            drain_departing_campaign(
                 &mut model.session,
                 quit_attachment_id,
                 ready_menu,
                 &menu_rx,
                 closed_at,
                 input_age,
-            );
+            )
+        });
+        if let Some(current) = attached {
+            current.stop(cx).await;
+        }
+        model.update(cx, |model, _| {
+            // Late log messages may update the session, but the campaign clock is closed.
+            pending.extend(drain_departing_campaign(
+                &mut model.session,
+                None,
+                None,
+                &menu_rx,
+                closed_at,
+                input_age,
+            ));
             for input in pending {
                 apply_queued_tracker_input(
                     &mut map_tracker,
                     &model.session.pack().names,
                     quit_attachment_id,
-                    paused,
+                    &mut paused,
                     &input,
                 );
             }

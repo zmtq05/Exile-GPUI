@@ -412,10 +412,11 @@ impl MapTracker {
     }
 
     pub fn reset_session(&mut self, now: Instant, foreground: bool, input_age: Option<Duration>) {
-        if !self.is_ticking() {
-            self.finish_active(now, foreground, input_age);
+        if !self.is_ticking()
+            && let Some(active) = &self.active
+        {
+            self.finish_active_generation(active.run_generation, now, foreground, input_age);
         }
-        self.completed_instance = None;
         self.recent_runs.clear();
         self.stats = MapSessionStats::default();
         self.history_seeded_or_reset = true;

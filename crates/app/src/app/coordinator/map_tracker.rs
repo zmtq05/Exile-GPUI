@@ -12,7 +12,7 @@ use super::Coordinator;
 use crate::{
     app::{MenuInput, saved_at, take_pending_cheatsheet_open, windows::Attached},
     save_queue::SaveQueue,
-    ui::map_tracker::{MapTrackerEvent, MapTrackerWindow},
+    ui::map_tracker::{MapTrackerEvent, MapTrackerWindow, session_summary},
 };
 
 pub(super) fn enqueue_map_runs(tracker: &mut MapTracker, path: &Path, queue: &SaveQueue) {
@@ -42,7 +42,7 @@ pub(super) fn apply_queued_tracker_input(
     tracker: &mut MapTracker,
     names: &Names,
     current_id: Option<u64>,
-    paused: bool,
+    paused: &mut bool,
     input: &MenuInput,
 ) {
     match *input {
@@ -52,7 +52,7 @@ pub(super) fn apply_queued_tracker_input(
             observed_at,
             foreground,
             input_age,
-        } if accepts_tracker_input(current_id, paused, attachment_id) => {
+        } if accepts_tracker_input(current_id, *paused, attachment_id) => {
             apply_tracker_log(tracker, names, event, observed_at, foreground, input_age);
         }
         MenuInput::TrackerForeground {
@@ -60,8 +60,15 @@ pub(super) fn apply_queued_tracker_input(
             on,
             observed_at,
             input_age,
-        } if accepts_tracker_input(current_id, paused, attachment_id) => {
+        } if accepts_tracker_input(current_id, *paused, attachment_id) => {
             tracker.sample(observed_at, on, input_age);
+        }
+        MenuInput::ToggleTrackerLogPause {
+            observed_at,
+            foreground,
+            input_age,
+        } => {
+            toggle_tracker_log_pause(tracker, paused, observed_at, foreground, input_age);
         }
         _ => {}
     }
@@ -71,7 +78,7 @@ pub(super) fn drain_detached_tracker_inputs(
     tracker: &mut MapTracker,
     names: &Names,
     detached_id: u64,
-    paused: bool,
+    paused: &mut bool,
     pending: impl IntoIterator<Item = MenuInput>,
 ) -> Vec<MenuInput> {
     pending
@@ -80,8 +87,20 @@ pub(super) fn drain_detached_tracker_inputs(
             apply_queued_tracker_input(tracker, names, Some(detached_id), paused, input);
             // The session still needs the logs. The attachment check prevents a second replay.
             !matches!(input, MenuInput::TrackerForeground { attachment_id, .. } if *attachment_id == detached_id)
+                && !matches!(input, MenuInput::ToggleTrackerLogPause { .. })
         })
         .collect()
+}
+
+fn toggle_tracker_log_pause(
+    tracker: &mut MapTracker,
+    paused: &mut bool,
+    observed_at: Instant,
+    foreground: bool,
+    input_age: Option<Duration>,
+) -> bool {
+    *paused = !*paused;
+    *paused && tracker.on_log_paused(observed_at, foreground, input_age)
 }
 
 fn take_pending_map_tracker_open(
@@ -115,7 +134,7 @@ fn apply_tracker_action(
             tracker.reset_session(now, true, input_age);
             true
         }
-        MapTrackerEvent::Close => false,
+        MapTrackerEvent::Close | MapTrackerEvent::CopySession => false,
     }
 }
 
@@ -243,14 +262,23 @@ impl Coordinator {
         }
     }
 
-    pub(super) fn pause_map_tracker(&mut self, cx: &mut AsyncApp) {
-        let foreground = self.attached.as_ref().is_some_and(Attached::in_foreground);
-        if self
-            .map_tracker
-            .on_log_paused(Instant::now(), foreground, last_input_age())
-        {
+    pub(super) fn toggle_tracker_log_pause(
+        &mut self,
+        cx: &mut AsyncApp,
+        observed_at: Instant,
+        foreground: bool,
+        input_age: Option<Duration>,
+    ) {
+        if toggle_tracker_log_pause(
+            &mut self.map_tracker,
+            &mut self.paused,
+            observed_at,
+            foreground,
+            input_age,
+        ) {
             self.sync_map_tracker_view(cx);
         }
+        self.sync_log_pause(cx);
     }
 
     pub(super) fn handle_map_tracker_event(
@@ -273,6 +301,9 @@ impl Coordinator {
         }
         if event == MapTrackerEvent::Close {
             self.close_map_tracker(cx);
+        } else if event == MapTrackerEvent::CopySession {
+            self.worker
+                .write(session_summary(&self.map_tracker.snapshot().stats));
         } else if apply_tracker_action(
             &mut self.map_tracker,
             event,
@@ -331,7 +362,9 @@ mod tests {
                 input_age: None,
             },
         ];
-        let remaining = drain_detached_tracker_inputs(&mut tracker, &names, 1, false, pending);
+        let mut paused = false;
+        let remaining =
+            drain_detached_tracker_inputs(&mut tracker, &names, 1, &mut paused, pending);
         assert!(matches!(
             remaining.as_slice(),
             [
@@ -358,7 +391,7 @@ mod tests {
         assert!(csv[0].row.ends_with("\"MapSyntheticDetached\",80,2,1,1\n"));
 
         for input in &remaining {
-            apply_queued_tracker_input(&mut tracker, &names, None, false, input);
+            apply_queued_tracker_input(&mut tracker, &names, None, &mut paused, input);
         }
         assert!(!tracker.finish_active(at(5), false, None));
         assert!(tracker.take_finished_csv().is_empty());
@@ -367,22 +400,94 @@ mod tests {
             &mut tracker,
             &names,
             Some(2),
-            false,
+            &mut paused,
             &area(2, at(6), "MapSyntheticNew"),
         );
         let current = tracker.snapshot();
         for input in &remaining[..3] {
-            apply_queued_tracker_input(&mut tracker, &names, Some(2), false, input);
+            apply_queued_tracker_input(&mut tracker, &names, Some(2), &mut paused, input);
         }
         assert_eq!(tracker.snapshot(), current);
         assert!(tracker.take_finished_csv().is_empty());
     }
 
     #[test]
-    fn finish_and_reset_require_live_foreground_but_close_does_not() {
+    fn queued_pause_keeps_the_map_before_it_and_ignores_maps_until_resume() {
+        let mut tracker = MapTracker::new();
+        let names = Names::default();
+        let mut paused = false;
+        let now = Instant::now();
+        let at = |secs| now + Duration::from_secs(secs);
+        let log = |secs, area: &str| MenuInput::Log {
+            event: LogEvent::AreaGenerated {
+                area: area.into(),
+                level: 80,
+                seed: None,
+            },
+            attachment_id: 1,
+            observed_at: at(secs),
+            foreground: true,
+            input_age: Some(Duration::ZERO),
+        };
+        let toggle = |secs| MenuInput::ToggleTrackerLogPause {
+            observed_at: at(secs),
+            foreground: true,
+            input_age: Some(Duration::ZERO),
+        };
+        apply_queued_tracker_input(
+            &mut tracker,
+            &names,
+            Some(1),
+            &mut paused,
+            &log(0, "MapSyntheticA"),
+        );
+        let remaining = drain_detached_tracker_inputs(
+            &mut tracker,
+            &names,
+            1,
+            &mut paused,
+            [log(2, "MapSyntheticB"), toggle(3), log(4, "MapSyntheticC")],
+        );
+        assert!(matches!(
+            remaining.as_slice(),
+            [MenuInput::Log { .. }, MenuInput::Log { .. }]
+        ));
+        assert!(paused);
+        let snapshot = tracker.snapshot();
+        let current = snapshot.current.unwrap();
+        assert_eq!(current.area_id, "MapSyntheticB");
+        assert_eq!(current.elapsed_secs, 1);
+        assert!(!current.active);
+        assert_eq!(snapshot.stats.completed_runs, 1);
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("map-runs.csv");
+        let (done, done_rx) = async_channel::unbounded();
+        let queue = SaveQueue::start(done);
+        enqueue_map_runs(&mut tracker, &path, &queue);
+        enqueue_map_runs(&mut tracker, &path, &queue);
+        queue.shutdown();
+        assert_eq!(done_rx.try_recv().unwrap().result, Ok(()));
+        assert!(done_rx.is_empty());
+        let csv = std::fs::read_to_string(path).unwrap();
+        assert_eq!(csv.lines().count(), 2);
+        assert!(csv.ends_with("\"MapSyntheticA\",\"MapSyntheticA\",80,2,0,1\n"));
+
+        for input in [toggle(5), log(6, "MapSyntheticD")] {
+            apply_queued_tracker_input(&mut tracker, &names, Some(1), &mut paused, &input);
+        }
+        assert!(!paused);
+        let current = tracker.snapshot().current.unwrap();
+        assert_eq!(current.area_id, "MapSyntheticD");
+        assert!(current.active);
+    }
+
+    #[test]
+    fn tracker_actions_require_live_foreground_but_close_does_not() {
         for event in [
             MapTrackerEvent::FinishCurrent(1),
             MapTrackerEvent::ResetSession,
+            MapTrackerEvent::CopySession,
         ] {
             assert!(!tracker_event_allowed(true, true, event, || false));
             assert!(tracker_event_allowed(true, true, event, || true));
