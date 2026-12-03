@@ -54,7 +54,7 @@ pub fn parse_file(path: &Path, text: &str) -> Result<GuideFile, Vec<Diagnostic>>
             path,
             text,
             e.span().map(|s| s.start),
-            e.message(),
+            "가이드 TOML 문법이 올바르지 않습니다",
         )]
     })?;
 
@@ -79,7 +79,7 @@ pub fn parse_file(path: &Path, text: &str) -> Result<GuideFile, Vec<Diagnostic>>
             path,
             text,
             e.span().map(|s| s.start),
-            e.message(),
+            "가이드 TOML 항목이나 값의 형식이 올바르지 않습니다",
         )]
     })?;
     file.path = path.to_path_buf();

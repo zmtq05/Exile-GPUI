@@ -2809,7 +2809,8 @@ fn unreadable_settings_use_defaults_without_overwriting() {
     );
     assert_eq!(notices.len(), 1);
     assert_eq!(notices[0].key, "settings");
-    assert!(notices[0].text.contains(&path.display().to_string()));
+    assert!(notices[0].text.contains("settings.toml"));
+    assert!(!notices[0].text.contains(&path.display().to_string()));
     assert_eq!(std::fs::read(&path).unwrap(), [0xff, 0xfe]);
     std::fs::remove_file(path).unwrap();
 }
@@ -2860,11 +2861,12 @@ fn missing_startup_pack_error_shows_both_install_locations() {
         let default_dir = paths::datapack_dir(&exe_dir, &home, game);
         let (pack_dir, pack) = load_startup_pack(&default_dir, None, game);
         let error = startup_pack_error(pack.unwrap_err(), pack_dir, &exe_dir, &home, game, None);
-        assert!(format!("{error:#}").starts_with(&format!(
-            "데이터 팩을 다음 위치 중 한 곳에 풀어 넣으세요: {} 또는 {}: ",
-            exe_dir.join(folder).display(),
-            home.join(folder).display(),
+        let text = format!("{error:#}");
+        assert!(text.starts_with(&format!(
+            "데이터 팩을 실행 파일 옆이나 사용자 폴더의 {folder} 폴더에 풀어 넣으세요: ",
         )));
+        assert!(!text.contains(&exe_dir.display().to_string()));
+        assert!(!text.contains(&home.display().to_string()));
     }
 }
 
@@ -2879,10 +2881,11 @@ fn incomplete_bundled_pack_error_recommends_replacing_or_removing_it() {
     let default_dir = paths::datapack_dir(&exe_dir, &home, game);
     let (pack_dir, pack) = load_startup_pack(&default_dir, None, game);
     let error = startup_pack_error(pack.unwrap_err(), pack_dir, &exe_dir, &home, game, None);
-    assert!(format!("{error:#}").starts_with(&format!(
-        "실행 파일 옆 {} 폴더가 우선 사용됩니다. 이 폴더를 새 데이터 팩으로 통째로 바꾸거나 지우세요: ",
-        bundled.display(),
-    )));
+    let text = format!("{error:#}");
+    assert!(text.starts_with(
+        "실행 파일 옆 datapack 폴더가 우선 사용됩니다. 이 폴더를 새 데이터 팩으로 통째로 바꾸거나 지우세요: ",
+    ));
+    assert!(!text.contains(&bundled.display().to_string()));
 }
 
 #[test]

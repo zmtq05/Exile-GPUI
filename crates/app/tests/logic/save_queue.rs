@@ -69,7 +69,7 @@ fn failure_is_reported_and_worker_continues() {
     queue.request(bad_path.clone(), vec![1]);
     let done = rx.recv_blocking().unwrap();
     assert_eq!(done.path, bad_path);
-    assert!(done.result.is_err());
+    assert_eq!(done.result, Err("파일 저장 실패".into()));
     let path = dir.path().join("good.json");
     queue.request(path.clone(), vec![2]);
     queue.shutdown();
@@ -144,7 +144,10 @@ fn deleting_missing_path_succeeds_and_failure_does_not_stop_worker() {
     queue.remove(dir.path().join("missing.json"));
     assert_eq!(rx.recv_blocking().unwrap().result, Ok(()));
     queue.remove(dir.path().to_path_buf());
-    assert!(rx.recv_blocking().unwrap().result.is_err());
+    assert_eq!(
+        rx.recv_blocking().unwrap().result,
+        Err("파일 삭제 실패".into())
+    );
     let path = dir.path().join("good.json");
     queue.request(path.clone(), b"latest".to_vec());
     queue.shutdown();

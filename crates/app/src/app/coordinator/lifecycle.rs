@@ -34,6 +34,14 @@ pub(super) fn enqueue_campaign_runs(session: &mut Session, path: &Path, queue: &
     }
 }
 
+fn save_failure_notice(message: String) -> UiNotice {
+    UiNotice::new("save-error", message, NoticeLevel::Error)
+}
+
+fn shutdown_save_failure_message(message: &str) -> String {
+    format!("종료 중 {message}")
+}
+
 impl Coordinator {
     pub(super) async fn run(
         mut self,
@@ -196,16 +204,12 @@ impl Coordinator {
                 if done.path != self.app_file
                     && let Some((_, window)) = &self.settings_door.open
                 {
-                    window.character.update(cx, |v, cx| {
-                        v.set_error(Some(format!("저장 실패: {error}")), cx)
-                    });
+                    window
+                        .character
+                        .update(cx, |v, cx| v.set_error(Some(error), cx));
                     continue;
                 }
-                self.windows.notices.push(UiNotice::new(
-                    "save-error",
-                    format!("저장 실패: {error}"),
-                    NoticeLevel::Error,
-                ));
+                self.windows.notices.push(save_failure_notice(error));
             }
         }
         while let Ok(notice) = self.notice_rx.try_recv() {
@@ -401,7 +405,7 @@ impl Coordinator {
                 })
             };
             if current && let Err(error) = done.result {
-                log::error!(target: LOG_TARGET, "최종 저장 실패: {error}");
+                log::error!(target: LOG_TARGET, "{}", shutdown_save_failure_message(&error));
             }
         }
         for hwnd in windows.hwnds {
@@ -409,5 +413,43 @@ impl Coordinator {
         }
         log::info!(target: LOG_TARGET, "graceful quit complete");
         cx.update(|cx| cx.quit());
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+    use std::{fs, os::windows::fs::OpenOptionsExt};
+
+    #[test]
+    fn locked_save_and_delete_report_only_the_failed_operation() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("private-slot.json");
+        fs::write(&path, b"original").unwrap();
+        let _locked = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&path)
+            .unwrap();
+        let (tx, rx) = async_channel::unbounded();
+        let queue = SaveQueue::start(tx);
+
+        queue.request(path.clone(), b"updated".to_vec());
+        let save_error = rx.recv_blocking().unwrap().result.unwrap_err();
+        queue.remove(path);
+        let delete_error = rx.recv_blocking().unwrap().result.unwrap_err();
+        queue.shutdown();
+        let shutdown_error = rx.try_recv().unwrap().result.unwrap_err();
+
+        assert_eq!(
+            shutdown_save_failure_message(&save_error),
+            "종료 중 파일 저장 실패"
+        );
+        assert_eq!(save_failure_notice(save_error).text, "파일 저장 실패");
+        assert_eq!(save_failure_notice(delete_error).text, "파일 삭제 실패");
+        assert_eq!(
+            shutdown_save_failure_message(&shutdown_error),
+            "종료 중 파일 삭제 실패"
+        );
     }
 }

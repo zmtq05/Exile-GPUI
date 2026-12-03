@@ -271,7 +271,8 @@ fn invalid_search_strings_keeps_file_and_notifies() {
     let notice = notice.unwrap();
     assert_eq!(notice.key, "search_strings");
     assert!(notice.text.contains("내장 기본값을 씁니다"));
-    assert!(notice.text.contains(&path.display().to_string()));
+    assert!(notice.text.contains("search_strings.toml:1:"));
+    assert!(!notice.text.contains(&dir.path().display().to_string()));
 }
 #[test]
 fn wheel_steps_update_one_notice_and_stop_at_end() {

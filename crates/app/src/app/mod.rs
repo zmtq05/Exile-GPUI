@@ -76,7 +76,8 @@ use crate::{
 
 use pumps::{CopyNoticeFiles, DebugRecording};
 pub(crate) use startup::{
-    default_pack_directory, load_startup_pack, startup_game, startup_settings,
+    default_pack_directory, load_startup_pack, settings_save_error, startup_game, startup_settings,
+    state_recovery_notice,
 };
 use startup::{enqueue_slots, load_launch_pack, old_pack_format_notice, restore_startup_session};
 
@@ -579,19 +580,13 @@ pub fn run() -> Result<()> {
         .collect();
     let override_dir =
         (!settings.paths.datapack_dir.is_empty()).then(|| Path::new(&settings.paths.datapack_dir));
-    let pack = Arc::new(load_launch_pack(&dirs.home, game, override_dir)?);
+    let (pack, pack_source) = load_launch_pack(&dirs.home, game, override_dir)?;
+    let pack = Arc::new(pack);
     if let Some(notice) = old_pack_format_notice(&pack) {
         log::warn!("{}", notice.text);
         startup_notices.push(PublishedNotice::capture(notice));
     }
-    let meta_hash = file_hash(&pack.dir.join("meta.json"));
-    log::info!(
-        "데이터 팩: {} (패치 {}, 형식 {}, meta {})",
-        pack.dir.display(),
-        pack.meta.patch,
-        pack.meta.format_version,
-        meta_hash.as_deref().map_or("읽기 실패", |hash| &hash[..8])
-    );
+    log::info!("{}", startup_pack_summary(&pack, pack_source));
     let pack_dir = pack.dir.clone();
     let guide_dir =
         (!settings.paths.guide_dir.is_empty()).then(|| Path::new(&settings.paths.guide_dir));
@@ -616,11 +611,12 @@ pub fn run() -> Result<()> {
             .map(PublishedNotice::capture),
     );
     for notice in &app_state.saved.notices {
-        startup.notices.push(PublishedNotice::capture(UiNotice::new(
-            notice.file.to_string_lossy(),
-            notice.message.clone(),
-            NoticeLevel::Error,
-        )));
+        startup
+            .notices
+            .push(PublishedNotice::capture(state_recovery_notice(
+                "state-app",
+                notice,
+            )));
     }
     let user_agent = http_identity::user_agent(env!("CARGO_PKG_VERSION"))?;
     let http_client = Arc::new(
@@ -648,6 +644,18 @@ pub fn run() -> Result<()> {
         }
     });
     startup_error.take().map_or(Ok(()), Err)
+}
+
+fn startup_pack_summary(pack: &DataPack, source: &str) -> String {
+    let patch = pack
+        .patch()
+        .map_or_else(|_| "형식 오류".to_owned(), |patch| patch.to_string());
+    let meta_hash = file_hash(&pack.dir.join("meta.json"));
+    format!(
+        "데이터 팩: {source} (패치 {patch}, 형식 {}, meta {})",
+        pack.meta.format_version,
+        meta_hash.as_deref().map_or("읽기 실패", |hash| &hash[..8])
+    )
 }
 
 fn load_startup_files(
@@ -704,4 +712,32 @@ fn load_startup_files(
         },
         guide,
     ))
+}
+
+#[cfg(test)]
+mod startup_privacy_tests {
+    use super::*;
+
+    #[test]
+    fn pack_startup_log_omits_pack_path_and_invalid_patch_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut pack = DataPack::load(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/datapack-mini"),
+            Game::Poe1,
+        )
+        .unwrap();
+        pack.dir = dir.path().join("private-dir-xyz");
+        std::fs::create_dir(&pack.dir).unwrap();
+        std::fs::write(pack.dir.join("meta.json"), b"{}").unwrap();
+        let log_text = startup_pack_summary(&pack, "번들");
+        assert!(log_text.contains("번들"));
+        assert!(log_text.contains(&format!("패치 {}", pack.meta.patch)));
+        assert!(log_text.contains("meta 44136fa3"));
+        assert!(!log_text.contains("private-dir-xyz"));
+
+        pack.meta.patch = "secret-macro-val".into();
+        let log_text = startup_pack_summary(&pack, "[paths] datapack_dir");
+        assert!(log_text.contains("패치 형식 오류"));
+        assert!(!log_text.contains("secret-macro-val"));
+    }
 }

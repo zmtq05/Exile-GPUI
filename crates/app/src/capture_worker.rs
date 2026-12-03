@@ -251,8 +251,11 @@ fn perform(
                     let result = std::fs::create_dir_all(&dir).and_then(|()| {
                         std::fs::write(&path, crate::calibration_store::png_bytes(&image))
                     });
-                    if result.is_err() {
-                        log::warn!("실패 캡처 저장 실패 path={} id={id}", path.display());
+                    if let Err(error) = result {
+                        log::warn!(
+                            "{}",
+                            crate::calibration_store::png_io_failure("실패 캡처 PNG 저장", &error)
+                        );
                     }
                 }
             }

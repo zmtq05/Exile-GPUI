@@ -13,7 +13,7 @@ use exile_core::{
 use gpui::{AsyncApp, Context, Entity, EventEmitter, WeakEntity};
 
 use super::{ApplyResult, SaveState, SearchSaveResult, SettingsSection, UiSettings};
-use crate::ui::theme::Theme;
+use crate::{app::settings_save_error, ui::theme::Theme};
 
 impl SaveState {
     pub fn request(&mut self, ui: Ui) -> bool {
@@ -134,8 +134,19 @@ impl UiSettings {
         let lock = self.file_write.clone();
         let write = cx.background_executor().spawn(async move {
             let toml = draft.to_toml();
-            if SearchStrings::parse(&path, &toml).ok().as_ref() != Some(&draft) {
-                return SearchSaveResult::Error("저장할 검색 목록을 다시 읽을 수 없습니다".into());
+            match SearchStrings::parse(&path, &toml) {
+                Ok(parsed) if parsed == draft => {}
+                Ok(_) => {
+                    return SearchSaveResult::Error(
+                        "search_strings.toml: 저장할 검색 목록을 다시 읽을 수 없습니다".into(),
+                    );
+                }
+                Err(d) => {
+                    return SearchSaveResult::Error(format!(
+                        "search_strings.toml:{}:{}: 저장할 검색 목록을 다시 읽을 수 없습니다",
+                        d.line, d.column
+                    ));
+                }
             }
             let bytes = toml.into_bytes();
             let _write = lock.lock().await;
@@ -146,7 +157,9 @@ impl UiSettings {
             match result {
                 Ok(ConditionalSave::Saved) => SearchSaveResult::Saved(bytes),
                 Ok(ConditionalSave::Stale) => SearchSaveResult::Stale,
-                Err(error) => SearchSaveResult::Error(format!("검색 목록 저장 실패: {error}")),
+                Err(_) => {
+                    SearchSaveResult::Error("search_strings.toml: 검색 목록 저장 실패".into())
+                }
             }
         });
         self.search_saving = Some(cx.spawn(async move |model, cx| {
@@ -177,6 +190,7 @@ impl UiSettings {
         let write = cx.background_executor().spawn(async move {
             let _guard = lock.lock().await;
             save_settings(&path, &base, &pending, exile_platform::keys::resolve)
+                .map_err(settings_save_error)
         });
         self.apply_task = Some(cx.spawn(async move |model, cx| {
             let result = write.await;
@@ -190,7 +204,10 @@ impl UiSettings {
                             Some(match (model.restart)(section) {
                                 Ok(()) => ApplyResult::RestartStarted(section),
                                 Err(error) => {
-                                    log::warn!("저장 후 앱을 다시 시작하지 못했습니다: {error}");
+                                    log::warn!(
+                                        "저장 후 앱을 다시 시작하지 못했습니다 ({:?})",
+                                        error.kind()
+                                    );
                                     ApplyResult::RestartFailed
                                 }
                             })
@@ -198,7 +215,7 @@ impl UiSettings {
                     }
                     Err(error) => {
                         log::warn!("설정을 저장하지 못했습니다: {error}");
-                        Some(ApplyResult::SaveFailed(error.to_string()))
+                        Some(ApplyResult::SaveFailed(error))
                     }
                 };
                 model.applying = matches!(outcome, Some(ApplyResult::RestartStarted(_)));
@@ -231,7 +248,7 @@ impl UiSettings {
                 .background_executor()
                 .spawn(async move {
                     let _write = file_write.lock().await;
-                    let result = save_ui(&path, &baseline, &ui).map_err(|error| error.to_string());
+                    let result = save_ui(&path, &baseline, &ui).map_err(settings_save_error);
                     (ui, result)
                 })
                 .await;
@@ -248,6 +265,32 @@ impl UiSettings {
             if updated.is_err() {
                 return;
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_save_failure_omits_private_path_and_rejected_toml_value() {
+        let dir = tempfile::tempdir().unwrap();
+        let private = dir.path().join("private-dir-xyz");
+        std::fs::create_dir(&private).unwrap();
+        let path = private.join("settings.toml");
+        std::fs::write(&path, "[chat_macros]\ncustom = 'secret-macro-val'\n").unwrap();
+        let ui = Ui::default();
+        let mut next = ui.clone();
+        next.font_size += 1;
+        let error = save_ui(&path, &ui, &next).unwrap_err();
+        let detail = settings_save_error(error);
+        let log_text = format!("설정을 저장하지 못했습니다: {detail}");
+        let outcome = ApplyResult::SaveFailed(detail);
+        for text in [log_text.as_str(), outcome.error_message().unwrap()] {
+            assert!(text.contains("settings.toml:2:"), "{text}");
+            assert!(!text.contains("private-dir-xyz"));
+            assert!(!text.contains("secret-macro-val"));
         }
     }
 }

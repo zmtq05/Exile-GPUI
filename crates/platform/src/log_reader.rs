@@ -213,13 +213,14 @@ fn dispatch_chunk(
     tx: &Sender<LogMessage>,
     stop: &AtomicBool,
     pause_generation: &AtomicU64,
+    generation: u64,
     waker: &Waker,
 ) -> bool {
     let running = || !stop.load(Ordering::Relaxed) && !tx.is_closed();
-    let generation = pause_generation.load(Ordering::Relaxed);
-    let cancelled = || {
-        generation & 1 != 0 || pause_generation.load(Ordering::Relaxed) != generation || !running()
-    };
+    let cancelled = || pause_generation.load(Ordering::Relaxed) != generation || !running();
+    if generation & 1 != 0 || cancelled() {
+        return running();
+    }
     let send = |message| {
         let mut send = std::pin::pin!(tx.send(message));
         let mut cx = Context::from_waker(waker);
@@ -345,6 +346,7 @@ fn run(
                 let old_len = outgoing.metadata()?.len();
                 seek_tail(&mut outgoing, old_id, old_len, tail, &mut checkpoint)?;
                 while !stopped() {
+                    let generation = pause_generation.load(Ordering::Relaxed);
                     let count = outgoing.read(&mut buffer)?;
                     if count == 0 {
                         return Ok(true);
@@ -354,6 +356,7 @@ fn run(
                         &tx,
                         stop,
                         pause_generation,
+                        generation,
                         &waker,
                     ) {
                         return Ok(false);
@@ -374,6 +377,8 @@ fn run(
         let len = metadata.len();
         let tail = tail.get_or_insert_with(|| TailState::at_end(id, 0));
         let file = active.get_or_insert(file);
+        // Recovery status delivery can block after this read while pause changes.
+        let generation = pause_generation.load(Ordering::Relaxed);
         let read =
             seek_tail(file, id, len, tail, &mut checkpoint).and_then(|()| file.read(&mut buffer));
         let count = match read {
@@ -423,7 +428,7 @@ fn run(
         } else if !report_status(&tx, &mut status, LogStatus::Healthy) {
             return;
         }
-        if !dispatch_chunk(chunk, &tx, stop, pause_generation, &waker) {
+        if !dispatch_chunk(chunk, &tx, stop, pause_generation, generation, &waker) {
             return;
         }
     }

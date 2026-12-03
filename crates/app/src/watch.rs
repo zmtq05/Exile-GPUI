@@ -343,6 +343,22 @@ mod tests {
     }
 
     #[test]
+    fn guide_reload_notice_and_log_text_omit_rejected_toml_key() {
+        let file = Path::new("private-dir-xyz/act-1.toml");
+        let original = include_str!("../../core/tests/fixtures/guide/valid/act-1.toml");
+        let text = original.replace("[meta]\n", "[meta]\n'private-key-xyz' = 1\n");
+        let errors = parse_file(file, &text).unwrap_err();
+        let log_text = diagnostics_text(&errors);
+        let notice = apply_guide_reload(&mut session(), Err(errors));
+        for text in [&log_text, &notice.text] {
+            assert!(text.contains("act-1.toml:2:"));
+            assert!(!text.contains("private-key-xyz"));
+            assert!(!text.contains("private-dir-xyz"));
+        }
+        assert!(notice.text.contains("이전 내용을 유지합니다"));
+    }
+
+    #[test]
     fn guide_reload_notices_redact_directory_and_read_error() {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
         let pack_dir = root.join("datapack-mini");

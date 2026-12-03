@@ -1,6 +1,5 @@
 use std::{path::Path, sync::Arc};
 
-use anyhow::Context as _;
 use exile_core::{geometry::PhysicalRect, layouts::LayoutPicture};
 use exile_platform::window::{self, WindowMode};
 use gpui::{
@@ -28,11 +27,21 @@ pub(crate) struct GuideHintPictures {
 
 impl GuideHintPictures {
     pub(crate) fn load(files: &[(&Path, bool)], layouts: bool) -> anyhow::Result<Self> {
+        let kind = if layouts {
+            "배치도"
+        } else {
+            "그림 힌트"
+        };
         let items = files
             .iter()
             .map(|&(path, extra)| {
                 let mut pixels = image::open(path)
-                    .with_context(|| format!("그림을 읽지 못했습니다: {}", path.display()))?
+                    .map_err(|error| match error {
+                        image::ImageError::IoError(error) => {
+                            anyhow::anyhow!("{kind} 읽기 실패 ({:?})", error.kind())
+                        }
+                        _ => anyhow::anyhow!("{kind} 해석 실패"),
+                    })?
                     .into_rgba8();
                 // GPUI의 RenderImage는 BGRA다.
                 for pixel in pixels.pixels_mut() {
@@ -86,7 +95,7 @@ pub(crate) struct LoadedHints {
 impl LoadedHints {
     pub(crate) fn load(layouts: &[LayoutPicture], hint: Option<&Path>) -> Option<Self> {
         let ok_or_warn = |result: anyhow::Result<GuideHintPictures>| {
-            result.map_err(|error| log::warn!("{error:#}")).ok()
+            result.map_err(|error| log::warn!("{error}")).ok()
         };
         let layouts = (!layouts.is_empty())
             .then(|| {
@@ -202,6 +211,19 @@ impl GuideHintWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn picture_load_failure_omits_the_path_from_the_error_chain() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("private-dir-xyz/secret-picture.png");
+        let Err(error) = GuideHintPictures::load(&[(&path, false)], false) else {
+            panic!("그림이 없어야 합니다");
+        };
+        let text = format!("{error:#}");
+        assert_eq!(text, "그림 힌트 읽기 실패 (NotFound)");
+        assert!(!text.contains("private-dir-xyz"));
+        assert!(!text.contains("secret-picture.png"));
+    }
 
     #[test]
     fn loading_converts_to_bgra_and_shrinks_extra_pictures() {

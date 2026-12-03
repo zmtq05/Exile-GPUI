@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::{fs, io};
 
 use super::conditions::Conditions;
 use super::parse_file;
@@ -54,16 +54,27 @@ pub(crate) fn act_files_in(dir: &Path) -> Vec<(u8, PathBuf)> {
     let Ok(entries) = fs::read_dir(dir) else {
         return Vec::new();
     };
-    let mut found: Vec<_> = entries
-        .filter_map(Result::ok)
-        .filter_map(|entry| {
-            let act = act_number(entry.file_name().to_str()?)?;
-            let path = entry.path();
-            path.is_file().then_some((act, path))
-        })
-        .collect();
+    let mut found: Vec<_> = act_file_entries(entries).filter_map(Result::ok).collect();
     found.sort_unstable_by_key(|(act, _)| *act);
     found
+}
+
+pub fn try_guide_acts_in(dir: &Path) -> io::Result<Vec<u8>> {
+    act_file_entries(fs::read_dir(dir)?)
+        .map(|entry| entry.map(|(act, _)| act))
+        .collect()
+}
+
+fn act_file_entries(entries: fs::ReadDir) -> impl Iterator<Item = io::Result<(u8, PathBuf)>> {
+    entries.filter_map(|entry| {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => return Some(Err(error)),
+        };
+        let act = act_number(entry.file_name().to_str()?)?;
+        let path = entry.path();
+        path.is_file().then_some(Ok((act, path)))
+    })
 }
 
 /// 파일마다 읽고, 진단은 모두 모은다. 읽기 실패는 그 파일의 `Parse` 진단(줄 1)이다.

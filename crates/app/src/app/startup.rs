@@ -1,6 +1,5 @@
 use std::{
     collections::BTreeMap,
-    fmt::Write as _,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -11,8 +10,8 @@ use exile_core::{
     game::Game,
     guide::Guide,
     paths,
-    settings::{Paths, Settings},
-    state::{AppState, Loaded, SlotState, load_or_default, slot_path},
+    settings::{Paths, Settings, SettingsSaveError},
+    state::{AppState, Loaded, Notice, SlotState, load_or_default, slot_path},
 };
 use exile_platform::game::find_game;
 
@@ -41,7 +40,40 @@ fn restore_slot_bank(
     pack: &DataPack,
     guide: &Guide,
 ) -> Result<SlotBank> {
-    SlotBank::new(load_slots(home)?, active_slot, pack, guide).map_err(anyhow::Error::msg)
+    let mut loaded = load_slots(home)?;
+    let mut notices = Vec::new();
+    for (slot, state) in &mut loaded {
+        notices.extend(
+            state
+                .notices
+                .drain(..)
+                .map(|notice| state_recovery_notice(format!("state-slot-{slot}"), &notice)),
+        );
+    }
+    let mut bank = SlotBank::new(loaded, active_slot, pack, guide).map_err(anyhow::Error::msg)?;
+    notices.append(&mut bank.notices);
+    bank.notices = notices;
+    Ok(bank)
+}
+
+pub(crate) fn state_recovery_notice(key: impl Into<String>, notice: &Notice) -> UiNotice {
+    // The state store embeds the backup path in this recovery message.
+    let prefix = "손상된 상태 파일을 ";
+    let suffix = "에 보관하고 기본값으로 시작합니다.";
+    let text = if let Some(backup) = notice
+        .message
+        .strip_prefix(prefix)
+        .and_then(|message| message.strip_suffix(suffix))
+    {
+        let name = Path::new(backup).file_name().and_then(|name| name.to_str());
+        match name {
+            Some(name) => format!("{prefix}{name}{suffix}"),
+            None => "손상된 상태 파일을 보관하고 기본값으로 시작합니다.".to_owned(),
+        }
+    } else {
+        notice.message.clone()
+    };
+    UiNotice::new(key, text, NoticeLevel::Error)
 }
 
 pub(super) fn restore_startup_session(
@@ -95,10 +127,15 @@ pub(super) fn enqueue_slots(
 
 pub(super) fn load_settings(path: &Path, notices: &mut Vec<UiNotice>) -> Settings {
     let parsed = std::fs::read_to_string(path)
-        .map_err(|error| format!("{}: {error}", path.display()))
+        .map_err(|error| {
+            format!(
+                "settings.toml: 설정 파일을 읽지 못했습니다 ({:?})",
+                error.kind()
+            )
+        })
         .and_then(|text| {
             Settings::parse_with_warning(path, &text)
-                .map_err(|d| format!("{}:{}: {}", d.file.display(), d.line, d.message))
+                .map_err(|d| settings_parse_error(d.line, d.column))
         });
     match parsed {
         Ok((settings, warning)) => {
@@ -118,6 +155,34 @@ pub(super) fn load_settings(path: &Path, notices: &mut Vec<UiNotice>) -> Setting
     }
 }
 
+fn settings_parse_error(line: u32, column: u32) -> String {
+    format!("설정 파일을 해석하지 못했습니다 (settings.toml:{line}:{column})")
+}
+
+pub(crate) fn settings_save_error(error: SettingsSaveError) -> String {
+    use SettingsSaveError::*;
+
+    match error {
+        Read(error) => format!(
+            "settings.toml: 설정 파일을 읽지 못했습니다 ({:?})",
+            error.kind()
+        ),
+        InvalidSettings(d) => settings_parse_error(d.line, d.column),
+        Parse(_) | NotATable | MissingSpan => {
+            "settings.toml: 설정 파일을 해석하지 못했습니다".into()
+        }
+        Save(_) => "settings.toml: 설정 파일을 저장하지 못했습니다".into(),
+        InvalidMapInfoOverride(_) => {
+            "settings.toml: 맵 모드 위험도 설정이 올바르지 않습니다".into()
+        }
+        InvalidFontSize(_) => "settings.toml: 글자 크기가 허용 범위를 벗어났습니다".into(),
+        InvalidGuideFadeSeconds(_) => {
+            "settings.toml: 가이드 표시 시간이 허용 범위를 벗어났습니다".into()
+        }
+        Mismatch | ConcurrentEdit | NoGameExecutable | Binding(_) => error.to_string(),
+    }
+}
+
 pub(crate) fn startup_settings(home: &Path, notices: &mut Vec<UiNotice>) -> Result<Settings> {
     let conflicts = migrate_legacy_poe1(home).context("PoE1 사용자 파일을 이전하지 못했습니다")?;
     if !conflicts.is_empty() {
@@ -131,8 +196,10 @@ pub(crate) fn startup_settings(home: &Path, notices: &mut Vec<UiNotice>) -> Resu
         ));
     }
     let file = AppDirs::settings_path(home);
-    std::fs::create_dir_all(home)?;
-    Settings::ensure_file(&file)?;
+    std::fs::create_dir_all(home).map_err(|error| {
+        anyhow::anyhow!("settings.toml: 설정 폴더 생성 실패 ({:?})", error.kind())
+    })?;
+    Settings::ensure_file(&file).map_err(|error| anyhow::Error::msg(settings_save_error(error)))?;
     Ok(load_settings(&file, notices))
 }
 
@@ -153,7 +220,9 @@ pub(crate) fn startup_game(home: &Path, paths: &Paths) -> (Game, &'static str) {
 }
 
 fn executable_directory() -> Result<PathBuf> {
-    let mut exe = std::env::current_exe()?;
+    let mut exe = std::env::current_exe().map_err(|error| {
+        anyhow::anyhow!("실행 파일 위치를 확인하지 못했습니다 ({:?})", error.kind())
+    })?;
     anyhow::ensure!(exe.pop(), "실행 파일 폴더가 없습니다");
     Ok(exe)
 }
@@ -174,7 +243,10 @@ pub(crate) fn load_startup_pack<'a>(
     if let Some(dir) = override_dir.filter(|dir| *dir != default_dir) {
         match DataPack::load(dir, game) {
             Err(error @ LoadError::GameMismatch { .. }) => {
-                log::warn!("[paths] datapack_dir를 무시합니다: {error}");
+                log::warn!(
+                    "[paths] datapack_dir를 무시합니다: {}",
+                    pack_load_failure(&error, dir)
+                );
             }
             result => return (dir, result),
         }
@@ -186,11 +258,11 @@ pub(super) fn load_launch_pack(
     home: &Path,
     game: Game,
     override_dir: Option<&Path>,
-) -> Result<DataPack> {
+) -> Result<(DataPack, &'static str)> {
     let exe_dir = executable_directory()?;
     let default_dir = paths::datapack_dir(&exe_dir, home, game);
     let (pack_dir, pack) = load_startup_pack(&default_dir, override_dir, game);
-    pack.map_err(|error| {
+    let pack = pack.map_err(|error| {
         startup_pack_error(
             error,
             pack_dir,
@@ -199,7 +271,63 @@ pub(super) fn load_launch_pack(
             game,
             override_dir.filter(|dir| *dir == pack_dir),
         )
-    })
+    })?;
+    let source = pack_source(pack_dir, &exe_dir, home, game);
+    Ok((pack, source))
+}
+
+fn pack_source(pack_dir: &Path, exe_dir: &Path, home: &Path, game: Game) -> &'static str {
+    let folder = paths::datapack_dir_name(game);
+    if pack_dir == exe_dir.join(folder) {
+        "번들"
+    } else if pack_dir == home.join(folder) {
+        "사용자 폴더"
+    } else {
+        "[paths] datapack_dir"
+    }
+}
+
+fn pack_load_failure(error: &LoadError, pack_dir: &Path) -> String {
+    // The loader supplies fixed locations under the chosen pack directory.
+    let file_label = |file: &Path| {
+        file.strip_prefix(pack_dir)
+            .ok()
+            .filter(|relative| !relative.as_os_str().is_empty() && relative.is_relative())
+            .map_or_else(
+                || "데이터 팩".to_owned(),
+                |relative| relative.display().to_string(),
+            )
+    };
+    match error {
+        LoadError::Missing { file } => format!("데이터 팩 파일이 없습니다 ({})", file_label(file)),
+        LoadError::Io { file, .. } => {
+            format!("데이터 팩 파일을 읽을 수 없습니다 ({})", file_label(file))
+        }
+        LoadError::Parse {
+            file, line, column, ..
+        } => {
+            format!(
+                "데이터 팩 JSON이 올바르지 않습니다 ({}:{line}:{column})",
+                file_label(file)
+            )
+        }
+        LoadError::NewerFormat { found, supported } => {
+            format!("데이터 팩 형식 {found}은 지원 형식 {supported}보다 새롭습니다")
+        }
+        LoadError::GameMismatch {
+            file,
+            expected,
+            found,
+        } => format!(
+            "데이터 팩의 게임이 설정과 다릅니다 ({}, 기대 {}, 팩 {})",
+            file_label(file),
+            expected.label(),
+            found.label(),
+        ),
+        LoadError::Invalid { file, .. } => {
+            format!("데이터 팩 내용이 올바르지 않습니다 ({})", file_label(file))
+        }
+    }
 }
 
 pub(super) fn startup_pack_error(
@@ -210,38 +338,40 @@ pub(super) fn startup_pack_error(
     game: Game,
     override_dir: Option<&Path>,
 ) -> anyhow::Error {
-    match error {
+    let source = pack_source(pack_dir, exe_dir, home, game);
+    let reason = pack_load_failure(&error, pack_dir);
+    let advice = match error {
         LoadError::Missing { .. } => {
             let folder = paths::datapack_dir_name(game);
             let bundled = exe_dir.join(folder);
-            if pack_dir == bundled {
+            let advice = if pack_dir == bundled {
                 let mut advice = format!(
-                    "실행 파일 옆 {} 폴더가 우선 사용됩니다. 이 폴더를 새 데이터 팩으로 통째로 바꾸거나 지우세요",
-                    bundled.display(),
+                    "실행 파일 옆 {folder} 폴더가 우선 사용됩니다. 이 폴더를 새 데이터 팩으로 통째로 바꾸거나 지우세요",
                 );
                 if override_dir == Some(bundled.as_path()) {
                     advice.push_str(". 이 폴더를 지울 때는 [paths] datapack_dir 설정도 비우세요");
                 }
-                return anyhow::Error::new(error).context(advice);
-            }
-            let mut advice = format!(
-                "데이터 팩을 다음 위치 중 한 곳에 풀어 넣으세요: {} 또는 {}",
-                bundled.display(),
-                home.join(folder).display(),
-            );
-            if let Some(dir) = override_dir {
-                let _ = write!(
-                    advice,
-                    ". [paths] datapack_dir가 지정되어 있으므로 {}에 풀어 넣거나 설정을 비우고 위 위치를 사용하세요",
-                    dir.display(),
+                advice
+            } else {
+                let mut advice = format!(
+                    "데이터 팩을 실행 파일 옆이나 사용자 폴더의 {folder} 폴더에 풀어 넣으세요",
                 );
-            }
-            anyhow::Error::new(error).context(advice)
+                if override_dir.is_some() {
+                    advice.push_str(". [paths] datapack_dir에 지정한 폴더에 풀어 넣거나 설정을 비우고 위 위치를 사용하세요");
+                }
+                advice
+            };
+            Some(advice)
         }
-        LoadError::NewerFormat { .. } => anyhow::Error::new(error).context(
-            "이 데이터 팩은 더 새 프로그램용입니다. 프로그램을 최신 버전으로 업데이트하세요",
+        LoadError::NewerFormat { .. } => Some(
+            "이 데이터 팩은 더 새 프로그램용입니다. 프로그램을 최신 버전으로 업데이트하세요"
+                .to_owned(),
         ),
-        _ => error.into(),
+        _ => None,
+    };
+    match advice {
+        Some(advice) => anyhow::anyhow!("{advice}: {reason} ({source})"),
+        None => anyhow::anyhow!("{reason} ({source})"),
     }
 }
 
@@ -256,4 +386,138 @@ pub(super) fn old_pack_format_notice(pack: &DataPack) -> Option<UiNotice> {
             NoticeLevel::Info,
         )
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn settings_startup_notice_omits_private_path_and_rejected_value() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("private-dir-xyz");
+        fs::create_dir(&home).unwrap();
+        let path = home.join("settings.toml");
+        let mut notices = Vec::new();
+
+        load_settings(&path, &mut notices);
+        fs::write(&path, "[chat_macros]\ncustom = 'secret-macro-val'\n").unwrap();
+        load_settings(&path, &mut notices);
+
+        assert_eq!(notices.len(), 2);
+        assert!(
+            notices[0]
+                .text
+                .contains("settings.toml: 설정 파일을 읽지 못했습니다 (NotFound)")
+        );
+        assert!(notices[1].text.contains("settings.toml:2:"));
+        for notice in notices {
+            assert_eq!(notice.key, "settings");
+            assert!(notice.text.contains("기본값을 사용합니다"));
+            assert!(!notice.text.contains("private-dir-xyz"));
+            assert!(!notice.text.contains("secret-macro-val"));
+        }
+    }
+
+    #[test]
+    fn app_and_slot_state_recovery_shows_only_the_backup_basename() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("private-dir-xyz");
+        let app = home.join("state/app.json");
+        let slot = slot_path(&home, 1).unwrap();
+        fs::create_dir_all(slot.parent().unwrap()).unwrap();
+        for path in [&app, &slot] {
+            fs::write(path, b"invalid JSON").unwrap();
+        }
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
+        let pack = Arc::new(DataPack::load(&root.join("datapack-mini"), Game::Poe1).unwrap());
+        let guide = Guide::new(vec![
+            exile_core::guide::parse_file(
+                Path::new("act-1.toml"),
+                include_str!("../../../core/tests/fixtures/guide/valid/act-1.toml"),
+            )
+            .unwrap(),
+        ]);
+        let (app_state, mut session) =
+            restore_startup_session(&home, &app, pack, guide, &Settings::default()).unwrap();
+        let app_notice = state_recovery_notice("state-app", &app_state.saved.notices[0]);
+        let slot_notice = session
+            .take_notices()
+            .into_iter()
+            .find(|notice| notice.key == "state-slot-1")
+            .unwrap();
+        assert_eq!(app_notice.key, "state-app");
+
+        for (path, notice) in [(&app, app_notice), (&slot, slot_notice)] {
+            let prefix = format!("{}.broken-", path.file_name().unwrap().to_str().unwrap());
+            let backup = fs::read_dir(path.parent().unwrap())
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+                .find(|name| name.starts_with(&prefix))
+                .unwrap();
+            assert!(notice.text.contains(&backup));
+            assert!(!notice.text.contains("private-dir-xyz"));
+        }
+    }
+
+    #[test]
+    fn pack_startup_failures_omit_paths_and_raw_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe_dir = dir.path().join("private-exe-xyz");
+        let home = dir.path().join("private-home-xyz");
+        let override_dir = dir.path().join("private-override-xyz");
+        let game = Game::Poe1;
+        let folder = paths::datapack_dir_name(game);
+        let bundled_dir = exe_dir.join(folder);
+        let home_dir = home.join(folder);
+        for (pack_dir, source) in [
+            (&bundled_dir, "번들"),
+            (&home_dir, "사용자 폴더"),
+            (&override_dir, "[paths] datapack_dir"),
+        ] {
+            let error = startup_pack_error(
+                DataPack::load(pack_dir, game).unwrap_err(),
+                pack_dir,
+                &exe_dir,
+                &home,
+                game,
+                (pack_dir == &override_dir).then_some(override_dir.as_path()),
+            );
+            let text = format!("{error:#}");
+            assert!(text.contains(source));
+            assert!(text.contains("meta.json"));
+            assert!(text.contains(folder));
+            assert!(!text.contains("private-"));
+        }
+
+        let file = override_dir.join("meta.json");
+        let error = LoadError::Parse {
+            file: file.clone(),
+            line: 4,
+            column: 5,
+            message: "secret-macro-val".into(),
+        };
+        let error = startup_pack_error(
+            error,
+            &override_dir,
+            &exe_dir,
+            &home,
+            game,
+            Some(&override_dir),
+        );
+        let text = format!("{error:#}");
+        assert!(text.contains("meta.json:4:5"));
+        assert!(!text.contains("private-"));
+        assert!(!text.contains("secret-macro-val"));
+
+        let mismatch = LoadError::GameMismatch {
+            file,
+            expected: game,
+            found: Game::Poe2,
+        };
+        let warning = pack_load_failure(&mismatch, &override_dir);
+        assert!(warning.contains("meta.json"));
+        assert!(!warning.contains("private-"));
+    }
 }

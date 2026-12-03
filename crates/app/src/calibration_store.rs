@@ -18,7 +18,7 @@ use exile_core::{
 };
 use image::{ImageFormat, RgbaImage};
 
-use crate::session::{NoticeLevel, UiNotice};
+use crate::{app::state_recovery_notice, session::UiNotice};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Template {
@@ -33,13 +33,7 @@ pub fn load_templates(state_dir: &Path) -> (LoadedTemplates, Vec<UiNotice>) {
     let notices = loaded
         .notices
         .into_iter()
-        .map(|notice| {
-            UiNotice::new(
-                notice.file.to_string_lossy(),
-                notice.message,
-                NoticeLevel::Error,
-            )
-        })
+        .map(|notice| state_recovery_notice("state-calibration", &notice))
         .collect();
     let templates = loaded
         .value
@@ -90,6 +84,21 @@ fn png_path(state_dir: &Path, name: &str) -> Result<PathBuf, String> {
     Ok(state_dir.join("calibration").join(name))
 }
 
+pub(crate) fn png_io_failure(operation: &str, error: &io::Error) -> String {
+    format!("{operation} 실패 ({:?})", error.kind())
+}
+
+fn calibration_state_failure(error: StoreError) -> String {
+    match error {
+        StoreError::NotWritable(_) => "calibration.json: 읽기 전용 상태 파일",
+        StoreError::Json(_) => "calibration.json: 상태 JSON 기록 실패",
+        StoreError::Io(_) | StoreError::SlotOutOfRange(_) => {
+            "calibration.json: 상태 파일 저장 실패"
+        }
+    }
+    .into()
+}
+
 fn load_template(state_dir: &Path, stored: StoredCalibration) -> Result<Template, String> {
     let rect = &stored.entry.rect;
     let (width, height) = stored.entry.context.client_size;
@@ -104,11 +113,11 @@ fn load_template(state_dir: &Path, stored: StoredCalibration) -> Result<Template
     }
     let path = png_path(state_dir, &stored.png)?;
     let rgba = image::ImageReader::with_format(
-        io::BufReader::new(File::open(&path).map_err(|e| format!("PNG 읽기 실패: {e}"))?),
+        io::BufReader::new(File::open(&path).map_err(|e| png_io_failure("보정 PNG 읽기", &e))?),
         ImageFormat::Png,
     )
     .decode()
-    .map_err(|e| format!("PNG 해석 실패: {e}"))?
+    .map_err(|_| "보정 PNG 해석 실패")?
     .into_rgba8();
     if rgba.width() != stored.entry.rect.width || rgba.height() != stored.entry.rect.height {
         return Err("PNG 크기와 보정 영역 크기가 다릅니다".into());
@@ -186,11 +195,11 @@ fn prepare_template_at(
     }
     let rgba = rgba_image(image)?;
     let directory = state_dir.join("calibration");
-    fs::create_dir_all(&directory).map_err(|e| format!("보정 폴더 생성 실패: {e}"))?;
+    fs::create_dir_all(&directory).map_err(|e| png_io_failure("보정 폴더 생성", &e))?;
     let json = state_dir.join("calibration.json");
     let loaded = load_or_default::<Calibration>(&json);
     if !loaded.writable {
-        return Err(StoreError::NotWritable(json).to_string());
+        return Err(calibration_state_failure(StoreError::NotWritable(json)));
     }
     let state = loaded.value;
 
@@ -210,12 +219,15 @@ fn prepare_template_at(
         scale.to_bits()
     );
     let mut temp = tempfile::NamedTempFile::new_in(&directory)
-        .map_err(|e| format!("PNG 임시 파일 생성 실패: {e}"))?;
+        .map_err(|e| png_io_failure("보정 PNG 임시 파일 생성", &e))?;
     rgba.write_to(&mut temp, ImageFormat::Png)
-        .map_err(|e| format!("PNG 저장 실패: {e}"))?;
+        .map_err(|e| match e {
+            image::ImageError::IoError(error) => png_io_failure("보정 PNG 저장", &error),
+            _ => "보정 PNG 인코딩 실패".into(),
+        })?;
     temp.as_file()
         .sync_all()
-        .map_err(|e| format!("PNG 동기화 실패: {e}"))?;
+        .map_err(|e| png_io_failure("보정 PNG 동기화", &e))?;
 
     let (name, path) = loop {
         let civil = utc_civil(time);
@@ -229,7 +241,7 @@ fn prepare_template_at(
                 Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => {
                     temp = error.file;
                 }
-                Err(error) => return Err(format!("PNG 교체 실패: {}", error.error)),
+                Err(error) => return Err(png_io_failure("보정 PNG 교체", &error.error)),
             }
         }
         if civil == (9999, 12, 31, 23, 59, 59) {
@@ -274,7 +286,7 @@ fn commit_template(state_dir: &Path, prepared: PreparedTemplate) -> Result<(), S
         }
         Err(error) => {
             remove_png(&path);
-            return Err(error.to_string());
+            return Err(calibration_state_failure(error));
         }
     }
     Ok(())
@@ -323,7 +335,7 @@ fn remove_png(path: &Path) {
     if let Err(error) = fs::remove_file(path)
         && error.kind() != io::ErrorKind::NotFound
     {
-        log::warn!("보정 PNG 삭제 실패: {}: {error}", path.display());
+        log::warn!("{}", png_io_failure("보정 PNG 삭제", &error));
     }
 }
 
@@ -334,9 +346,22 @@ mod tests {
         state::{RectJson, calibration::Calibration, load_or_default},
     };
     use std::{
-        fs,
+        fs, io,
         time::{Duration, UNIX_EPOCH},
     };
+
+    #[test]
+    fn png_io_log_uses_the_operation_and_error_kind() {
+        let error = io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "private-dir-xyz/secret.png",
+        );
+        for operation in ["보정 PNG 삭제", "실패 캡처 PNG 저장"] {
+            let text = super::png_io_failure(operation, &error);
+            assert_eq!(text, format!("{operation} 실패 (PermissionDenied)"));
+            assert!(!text.contains("private-dir-xyz"));
+        }
+    }
 
     fn entry() -> CalibrationEntry {
         CalibrationEntry {

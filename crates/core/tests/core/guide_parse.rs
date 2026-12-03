@@ -212,6 +212,22 @@ fn toml_syntax_error_is_parse_diagnostic() {
 }
 
 #[test]
+fn toml_schema_diagnostic_omits_rejected_key_and_value() {
+    let path = Path::new("act-1.toml");
+    let text = "[meta]\nformat_version = 3\nact = 1\ndatapack_min = '3.29'\n\
+                'private-key-xyz' = 'private-value-xyz'\n";
+    let diagnostics = parse_file(path, text).unwrap_err();
+    let [diagnostic] = diagnostics.as_slice() else {
+        panic!("{diagnostics:?}");
+    };
+    assert_eq!(diagnostic.kind, DiagnosticKind::Parse);
+    assert_eq!(diagnostic.file, path);
+    assert_eq!(diagnostic.line, 5);
+    assert!(!diagnostic.message.contains("private-key-xyz"));
+    assert!(!diagnostic.message.contains("private-value-xyz"));
+}
+
+#[test]
 fn conditions_matching() {
     let all = all_combinations();
     assert_eq!(all[0], Conditions::default());

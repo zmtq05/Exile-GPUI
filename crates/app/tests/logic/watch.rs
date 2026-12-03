@@ -259,6 +259,25 @@ fn rejected_hint_path_is_absent_from_watcher_diagnostics() {
 }
 
 #[test]
+fn rejected_toml_key_is_absent_from_watcher_diagnostics() {
+    let f = Fixture::new();
+    let (_watcher, rx) = f.spawn();
+    let original = include_str!("../../../core/tests/fixtures/guide/valid/act-1.toml");
+    let text = original.replace("[meta]\n", "[meta]\n'private-key-xyz' = 1\n");
+    fs::write(f.home.path().join("guide/act-1.toml"), text).unwrap();
+
+    let WatchResult::Guide(Err(errors)) = receive(&rx) else {
+        panic!("가이드 오류가 필요합니다");
+    };
+    let [diagnostic] = errors.as_slice() else {
+        panic!("{errors:?}");
+    };
+    assert!(diagnostic.file.ends_with("act-1.toml"));
+    assert_eq!(diagnostic.line, 2);
+    assert!(!diagnostic.message.contains("private-key-xyz"));
+}
+
+#[test]
 fn dropping_watcher_closes_results_promptly() {
     let f = Fixture::new();
     let (watcher, rx) = f.spawn();
@@ -292,7 +311,11 @@ fn reload_search_strings_error_has_line_and_creates_no_file() {
     let f = Fixture::new();
     let path = f.home.path().join("search_strings.toml");
     let error = reload_search_strings(&path).unwrap_err();
-    assert!(error.text.contains("search_strings.toml:1:"));
+    assert!(
+        error
+            .text
+            .contains("search_strings.toml: 파일 읽기 실패 (NotFound)")
+    );
     assert_eq!(error.key, "search-reload");
     assert!(!path.exists());
     fs::write(&path, "# 시험\n[list\n").unwrap();

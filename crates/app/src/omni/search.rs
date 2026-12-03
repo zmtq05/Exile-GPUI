@@ -281,22 +281,20 @@ pub fn capture_result(
 pub fn load_search_strings(path: &Path) -> (SearchStrings, Option<UiNotice>) {
     let parsed = (|| {
         if !path.exists()
-            && !recover_backup_if_missing(path).map_err(|e| format!("{}:1: {e}", path.display()))?
+            && !recover_backup_if_missing(path)
+                .map_err(|e| format!("search_strings.toml: 백업 복원 실패 ({:?})", e.kind()))?
             && save_atomic_if_matches(path, None, DEFAULT_SEARCH_STRINGS_TOML.as_bytes())
-                .map_err(|e| format!("{}:1: {e}", path.display()))?
+                .map_err(|_| "search_strings.toml: 기본 파일 저장 실패".to_owned())?
                 == ConditionalSave::Saved
         {
             log::info!("search_strings: 기본 파일 생성");
         }
-        let text =
-            std::fs::read_to_string(path).map_err(|e| format!("{}:1: {e}", path.display()))?;
-        SearchStrings::parse(path, &text)
-            .map_err(|d| format!("{}:{}: {}", d.file.display(), d.line, d.message))
+        read_search_strings(path)
     })();
     match parsed {
         Ok(search) => (search, None),
         Err(error) => {
-            log::warn!("search_strings: 읽기 또는 검사 실패, 원본 보존, 기본값과 알림 사용");
+            log::warn!("{error}");
             (
                 SearchStrings::parse(path, DEFAULT_SEARCH_STRINGS_TOML).expect("내장 검색 목록"),
                 Some(UiNotice::new(
@@ -309,31 +307,66 @@ pub fn load_search_strings(path: &Path) -> (SearchStrings, Option<UiNotice>) {
     }
 }
 
+fn read_search_strings(path: &Path) -> Result<SearchStrings, String> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| format!("search_strings.toml: 파일 읽기 실패 ({:?})", e.kind()))?;
+    SearchStrings::parse(path, &text).map_err(|d| {
+        format!(
+            "search_strings.toml:{}:{}: 검색 문자열 TOML 형식이 올바르지 않습니다",
+            d.line, d.column
+        )
+    })
+}
+
 /// 외부 편집 결과만 읽는다. 실패해도 파일을 만들거나 고치지 않는다.
 pub fn reload_search_strings(path: &Path) -> Result<SearchStrings, UiNotice> {
-    let name = path
-        .file_name()
-        .unwrap_or(path.as_os_str())
-        .to_string_lossy();
-    std::fs::read_to_string(path)
-        .map_err(|error| format!("{name}:1: {error}"))
-        .and_then(|text| {
-            SearchStrings::parse(path, &text)
-                .map_err(|d| format!("{name}:{}: {}", d.line, d.message))
-        })
-        .map_err(|error| {
-            UiNotice::new(
-                "search-reload",
-                format!("검색 문자열을 다시 읽지 못해 이전 내용을 유지합니다\n{error}"),
-                NoticeLevel::Error,
-            )
-        })
+    read_search_strings(path).map_err(|error| {
+        UiNotice::new(
+            "search-reload",
+            format!("검색 문자열을 다시 읽지 못해 이전 내용을 유지합니다\n{error}"),
+            NoticeLevel::Error,
+        )
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn search_read_and_parse_failures_omit_path_and_rejected_value() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("private-dir-xyz/custom-name.toml");
+        for (source, location) in [
+            (None, "search_strings.toml: 파일 읽기 실패 (NotFound)"),
+            (
+                Some("# comment\nlist = 'secret-macro-val'\n"),
+                "search_strings.toml:2:8:",
+            ),
+        ] {
+            if let Some(source) = source {
+                fs::create_dir(path.parent().unwrap()).unwrap();
+                fs::write(&path, source).unwrap();
+            }
+            let detail = read_search_strings(&path).unwrap_err();
+            let reload_notice = reload_search_strings(&path).unwrap_err();
+            for text in [&detail, &reload_notice.text] {
+                assert!(text.contains(location), "{text}");
+                assert!(!text.contains("private-dir-xyz"));
+                assert!(!text.contains("custom-name.toml"));
+                assert!(!text.contains("secret-macro-val"));
+            }
+            assert!(reload_notice.text.contains("이전 내용을 유지합니다"));
+            if source.is_some() {
+                let (_, notice) = load_search_strings(&path);
+                assert_eq!(
+                    notice.unwrap().text,
+                    format!("{detail}\n내장 기본값을 씁니다")
+                );
+            }
+        }
+    }
 
     #[test]
     fn startup_restores_search_strings_after_interrupted_save() {

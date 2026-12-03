@@ -22,7 +22,7 @@ use exile_platform::{
 };
 use gpui::{App, AppContext as _, Entity, Task};
 
-use super::{MenuInput, OmniInput};
+use super::{MenuInput, OmniInput, state_recovery_notice};
 use crate::{
     omni::{self, MenuState, PasteState, TemplateStore, TemplateUpdate},
     paste::PasteWorker,
@@ -65,13 +65,7 @@ impl CopyNoticeFiles {
         let mut notices = loaded
             .notices
             .into_iter()
-            .map(|notice| {
-                UiNotice::new(
-                    notice.file.to_string_lossy(),
-                    notice.message,
-                    NoticeLevel::Error,
-                )
-            })
+            .map(|notice| state_recovery_notice("state-guide-copies", &notice))
             .collect::<Vec<_>>();
         notices.extend(stale_notices(&loaded.value, &self.user_dir, &self.pack_dir));
         notices

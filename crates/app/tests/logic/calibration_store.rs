@@ -651,6 +651,50 @@ fn newer_json_save_preserves_file_without_leaving_png() {
 }
 
 #[test]
+fn calibration_recovery_notice_and_png_errors_omit_the_private_directory() {
+    let dir = TempDir::new();
+    let state_dir = dir.path().join("private-dir-xyz");
+    fs::create_dir(&state_dir).unwrap();
+    fs::write(state_dir.join("calibration.json"), b"invalid JSON").unwrap();
+    let (_, notices) = load_templates(&state_dir);
+    let [notice] = notices.as_slice() else {
+        panic!("{notices:?}");
+    };
+    let backup = fs::read_dir(&state_dir)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .file_name();
+    let backup = backup.to_str().unwrap();
+    assert!(backup.starts_with("calibration.json.broken-"));
+    assert_eq!(notice.key, "state-calibration");
+    assert!(notice.text.contains(backup));
+    assert!(!notice.text.contains("private-dir-xyz"));
+
+    save_template(&state_dir, entry("vendor"), &image()).unwrap();
+    let state = load_or_default::<Calibration>(&state_dir.join("calibration.json")).value;
+    let png = state_dir
+        .join("calibration")
+        .join(&state.entries["vendor"][0].png);
+    fs::remove_file(png).unwrap();
+    let (templates, _) = load_templates(&state_dir);
+    let error = templates["vendor"][0].as_ref().unwrap_err();
+    assert_eq!(error, "보정 PNG 읽기 실패 (NotFound)");
+    assert!(!error.contains("private-dir-xyz"));
+
+    fs::remove_dir(state_dir.join("calibration")).unwrap();
+    fs::write(
+        state_dir.join("calibration"),
+        b"file blocks directory creation",
+    )
+    .unwrap();
+    let error = save_template(&state_dir, entry("vendor"), &image()).unwrap_err();
+    assert!(error.starts_with("보정 폴더 생성 실패"));
+    assert!(!error.contains("private-dir-xyz"));
+}
+
+#[test]
 fn unreadable_png_marks_only_its_entry_invalid() {
     let dir = TempDir::new();
     let sdr = entry("vendor");

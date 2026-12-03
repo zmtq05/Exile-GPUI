@@ -296,6 +296,43 @@ fn immediate_resume_keeps_the_blocked_chunk_cancelled() {
 }
 
 #[test]
+fn immediate_resume_drops_the_chunk_behind_a_blocked_recovery_status() {
+    let log = TempLog::new(None);
+    let (tx, rx) = async_channel::bounded(1);
+    let handle = LogReader::spawn(log.path.clone(), None, tx).unwrap();
+    assert_eq!(receive(&rx), LogMessage::StartPatch(None));
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while rx.is_empty() {
+        assert!(
+            Instant::now() < deadline,
+            "reader did not queue the missing status"
+        );
+        thread::sleep(Duration::from_millis(5));
+    }
+
+    let replacement = log.path.with_file_name("incoming.log");
+    fs::write(&replacement, area_line("before-pause")).unwrap();
+    fs::rename(replacement, &log.path).unwrap();
+    // Keep Unreadable queued across several polls so Healthy blocks after the recovery read.
+    thread::sleep(Duration::from_secs(1));
+    handle.set_paused(true);
+    handle.set_paused(false);
+
+    assert!(matches!(
+        receive(&rx),
+        LogMessage::Status(LogStatus::Unreadable {
+            kind: ErrorKind::NotFound,
+            ..
+        })
+    ));
+    assert_eq!(receive(&rx), LogMessage::Status(LogStatus::Healthy));
+    log.append(&area_line("after-resume"));
+    assert_eq!(receive(&rx), event("after-resume"));
+    assert_quiet(&rx);
+    stop(handle);
+}
+
+#[test]
 fn stop_joins() {
     let log = TempLog::new(Some(""));
     let (handle, rx) = log.start();

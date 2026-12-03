@@ -13,6 +13,7 @@ use exile_core::{
     guide::{
         sources::{CopyOutcome, copy_act, guide_acts_in, reset_act},
         suggest::suggest,
+        view::try_guide_acts_in,
     },
     state::store::utc_civil,
 };
@@ -146,7 +147,19 @@ fn dispatch(command: Command, env: &CliEnv, stamp: &str, out: &mut dyn Write) ->
     let (pack_dir, pack) =
         app::load_startup_pack(&env.pack_dir, env.override_pack_dir.as_deref(), env.game);
     let acts = if let Command::Guide { command } = &command {
-        let mut available: BTreeSet<_> = guide_acts_in(&pack_dir.join("guide")).collect();
+        let guide_dir = pack_dir.join("guide");
+        let mut available: BTreeSet<_> = if matches!(command, GuideCommand::Copy { act: Acts::All })
+        {
+            match try_guide_acts_in(&guide_dir) {
+                Ok(acts) => acts.into_iter().collect(),
+                Err(_) => {
+                    writeln!(out, "가이드 폴더를 열거하지 못했습니다")?;
+                    return Ok(1);
+                }
+            }
+        } else {
+            guide_acts_in(&guide_dir).collect()
+        };
         let act = match command {
             GuideCommand::Copy { act } => act,
             GuideCommand::Reset { act } => {

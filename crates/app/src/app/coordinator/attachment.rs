@@ -1,4 +1,5 @@
 use std::{
+    io,
     rc::Rc,
     sync::Arc,
     time::{Duration, Instant},
@@ -38,6 +39,16 @@ use crate::{
 const HOOK_RESTART_LIMIT: usize = 3;
 const HOOK_RESTART_WINDOW: Duration = Duration::from_secs(5 * 60);
 const HOOK_DEAD: &str = "단축키 입력이 멈췄습니다. 앱을 다시 시작하세요";
+
+fn game_switch_restart_notice(result: io::Result<()>) -> Result<(), UiNotice> {
+    result.map_err(|_| {
+        UiNotice::new(
+            "restart",
+            "게임 전환을 위해 다시 시작하지 못했습니다",
+            NoticeLevel::Error,
+        )
+    })
+}
 
 fn hook_restart_allowed(restarts: &[Instant], now: Instant) -> bool {
     restarts
@@ -321,16 +332,12 @@ impl Coordinator {
                     self.app_state.game.label(),
                     detected.label()
                 );
-                match restart::spawn_without_settings() {
+                match game_switch_restart_notice(restart::spawn_without_settings()) {
                     Ok(()) => self.ready_menu = Some(MenuInput::RestartStarted),
-                    Err(error) => {
+                    Err(notice) => {
                         self.game_restart_failed = true;
-                        log::error!(target: LOG_TARGET, "게임 전환을 위해 다시 시작하지 못했습니다");
-                        self.windows.notices.push(UiNotice::new(
-                            "restart",
-                            format!("다시 시작하지 못했습니다: {error}"),
-                            NoticeLevel::Error,
-                        ));
+                        log::error!(target: LOG_TARGET, "{}", notice.text);
+                        self.windows.notices.push(notice);
                     }
                 }
                 return;
@@ -497,6 +504,22 @@ impl Coordinator {
         self.tray.set_connected(true);
         self.next_check = now + Duration::from_millis(250);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn game_switch_restart_notice_omits_the_os_error() {
+    let sentinel = "private-restart-error";
+    let notice = game_switch_restart_notice(Err(io::Error::other(sentinel))).unwrap_err();
+    assert_eq!(
+        notice,
+        UiNotice::new(
+            "restart",
+            "게임 전환을 위해 다시 시작하지 못했습니다",
+            NoticeLevel::Error,
+        )
+    );
+    assert!(!notice.text.contains(sentinel));
 }
 
 #[cfg(test)]

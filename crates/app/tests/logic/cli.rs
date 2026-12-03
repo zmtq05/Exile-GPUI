@@ -152,6 +152,34 @@ fn copy_all_reports_each_act() {
 }
 
 #[test]
+fn copy_all_distinguishes_an_empty_guide_directory_from_an_enumeration_error() {
+    let mut f = Fixture::new();
+    // PoE2 pack loading does not require a guide directory.
+    let meta = f.env.pack_dir.join("meta.json");
+    let text = fs::read_to_string(&meta).unwrap();
+    fs::write(
+        meta,
+        format!("{{\"game\":\"poe2\",{}", text.strip_prefix('{').unwrap()),
+    )
+    .unwrap();
+    f.env.game = Game::Poe2;
+    let guide_dir = f.env.pack_dir.join("guide");
+    fs::remove_dir_all(&guide_dir).unwrap();
+    fs::create_dir(&guide_dir).unwrap();
+    assert_eq!(
+        f.run(&["guide", "copy", "all"]),
+        (0, "가이드 파일이 없습니다\n".into())
+    );
+
+    fs::remove_dir(&guide_dir).unwrap();
+    fs::write(&guide_dir, b"regular file").unwrap();
+    assert_eq!(
+        f.run(&["guide", "copy", "all"]),
+        (1, "가이드 폴더를 열거하지 못했습니다\n".into())
+    );
+}
+
+#[test]
 fn copy_all_and_reset_discover_additional_acts() {
     let f = Fixture::new();
     fs::write(f.env.pack_dir.join("guide/act-12.toml"), "act = 12\n").unwrap();
