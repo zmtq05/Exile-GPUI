@@ -22,7 +22,7 @@ pub struct SaveDone {
 }
 
 struct CsvPosition {
-    identity: Option<FileIdentity>,
+    identity: FileIdentity,
     len: u64,
 }
 
@@ -34,27 +34,25 @@ struct PartialCsvWrite {
 }
 
 impl PartialCsvWrite {
-    fn can_resume(&self, path: &Path, current: &CsvPosition) -> bool {
-        let Some(id) = self.start.identity else {
-            return false;
-        };
-        if current.identity != Some(id) || current.len != self.start.len + self.written as u64 {
-            return false;
+    fn can_resume(&self, path: &Path, current: &CsvPosition) -> io::Result<bool> {
+        let id = self.start.identity;
+        if current.identity != id || current.len != self.start.len + self.written as u64 {
+            return Ok(false);
         }
         // Read back the prefix separately so normal appends only need write access.
-        let Ok(mut file) = open_shared(path) else {
-            return false;
+        let mut file = match open_shared(path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(error),
         };
-        if identity(&file).ok() != Some(id) {
-            return false;
+        if identity(&file)? != id || file.metadata()?.len() != current.len {
+            return Ok(false);
         }
         let mut bytes = vec![0; self.written];
-        file.seek(SeekFrom::Start(self.start.len)).is_ok()
-            && file.read_exact(&mut bytes).is_ok()
-            && bytes.as_slice() == &self.payload[..self.written]
-            && file
-                .metadata()
-                .is_ok_and(|metadata| metadata.len() == current.len)
+        file.seek(SeekFrom::Start(self.start.len))?;
+        file.read_exact(&mut bytes)?;
+        Ok(bytes.as_slice() == &self.payload[..self.written]
+            && file.metadata()?.len() == current.len)
     }
 }
 
@@ -134,13 +132,14 @@ fn append_csv(path: &Path, batch: &mut CsvBatch) -> io::Result<()> {
         .create(true)
         .open(path)?;
     let position = CsvPosition {
-        identity: identity(&file).ok(),
+        identity: identity(&file)?,
         len: file.metadata()?.len(),
     };
-    batch.partial = batch
-        .partial
-        .take()
-        .filter(|partial| partial.can_resume(path, &position));
+    if let Some(partial) = &batch.partial
+        && !partial.can_resume(path, &position)?
+    {
+        batch.partial = None;
+    }
     write_csv_batch(&mut file, position, batch)
 }
 
@@ -499,6 +498,8 @@ mod tests {
 
     #[test]
     fn csv_partial_utf8_write_resumes_only_when_written_bytes_match() {
+        use std::os::windows::fs::OpenOptionsExt;
+
         struct ShortWriter {
             file: fs::File,
             remaining: usize,
@@ -519,18 +520,24 @@ mod tests {
 
         enum Retry {
             Unchanged,
+            ReadSharingDenied,
             Replacement,
             Rewrite,
         }
         let header = "\u{FEFF}date,total\n";
-        for retry in [Retry::Unchanged, Retry::Replacement, Retry::Rewrite] {
+        for retry in [
+            Retry::Unchanged,
+            Retry::ReadSharingDenied,
+            Retry::Replacement,
+            Retry::Rewrite,
+        ] {
             let dir = TempDir::new();
             let path = dir.0.join("runs.csv");
             fs::write(&path, header).unwrap();
             let file = fs::OpenOptions::new().append(true).open(&path).unwrap();
             let original_id = identity(&file).unwrap();
             let position = CsvPosition {
-                identity: Some(original_id),
+                identity: original_id,
                 len: header.len() as u64,
             };
             let mut writer = ShortWriter {
@@ -544,6 +551,29 @@ mod tests {
             assert!(std::str::from_utf8(&damaged).is_err());
             let existing_row = match retry {
                 Retry::Unchanged => "",
+                Retry::ReadSharingDenied => {
+                    let locked = fs::OpenOptions::new()
+                        .append(true)
+                        .share_mode(2) // FILE_SHARE_WRITE
+                        .open(&path)
+                        .unwrap();
+                    assert!(fs::OpenOptions::new().append(true).open(&path).is_ok());
+                    let verification_error = open_shared(&path).unwrap_err();
+                    let error = append_csv(&path, &mut batch).unwrap_err();
+                    assert_eq!(error.raw_os_error(), verification_error.raw_os_error());
+                    assert_eq!(
+                        batch.partial.as_ref().unwrap().written,
+                        damaged.len() - header.len()
+                    );
+                    drop(locked);
+                    assert_eq!(fs::read(&path).unwrap(), damaged);
+                    append_csv(&path, &mut batch).unwrap();
+                    assert_eq!(
+                        fs::read_to_string(path).unwrap(),
+                        format!("{header}0,첫째\n")
+                    );
+                    continue;
+                }
                 Retry::Replacement => {
                     fs::rename(&path, dir.0.join("damaged.csv")).unwrap();
                     fs::File::create(&path).unwrap();

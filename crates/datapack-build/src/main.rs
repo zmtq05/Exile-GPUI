@@ -1,6 +1,8 @@
+use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use anyhow::Context;
 use clap::{Parser, Subcommand};
 use datapack_build::{
     anonymize, assets, check, config, content, convert_route, exceptions, layouts, pack, replay,
@@ -113,7 +115,9 @@ fn run(cli: Cli) -> anyhow::Result<()> {
         } => {
             let input = std::fs::read_to_string(input)?;
             let text = anonymize::anonymize_range(&input, from_line, to_line)?;
-            std::fs::write(output, text)?;
+            let mut file = std::fs::File::create_new(&output)
+                .with_context(|| format!("익명화 출력 파일 생성 실패: {}", output.display()))?;
+            file.write_all(text.as_bytes())?;
             Ok(())
         }
         command => {

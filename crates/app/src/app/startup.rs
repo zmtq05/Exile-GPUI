@@ -1,5 +1,6 @@
 use std::{
     collections::BTreeMap,
+    fmt,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -22,6 +23,18 @@ use crate::{
     session::{NoticeLevel, Session, UiNotice},
     slots::SlotBank,
 };
+
+/// A redacted startup message suitable for the fatal dialog and log.
+#[derive(Debug)]
+pub struct PublicStartupError(pub(super) String);
+
+impl fmt::Display for PublicStartupError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for PublicStartupError {}
 
 pub(super) fn load_slots(home: &Path) -> Result<BTreeMap<u8, Loaded<SlotState>>> {
     let mut loaded = BTreeMap::new();
@@ -50,7 +63,7 @@ fn restore_slot_bank(
                 .map(|notice| state_recovery_notice(format!("state-slot-{slot}"), &notice)),
         );
     }
-    let mut bank = SlotBank::new(loaded, active_slot, pack, guide).map_err(anyhow::Error::msg)?;
+    let mut bank = SlotBank::new(loaded, active_slot, pack, guide).map_err(PublicStartupError)?;
     notices.append(&mut bank.notices);
     bank.notices = notices;
     Ok(bank)
@@ -85,8 +98,8 @@ pub(super) fn restore_startup_session(
 ) -> Result<(RuntimeAppState, Session)> {
     let mut app_state = load_or_default::<AppState>(app_state_path);
     let bank = restore_slot_bank(home, app_state.value.active_slot, &pack, &guide)?;
-    let session =
-        Session::new(pack, guide, bank, settings).map_err(|notice| anyhow::anyhow!(notice.text))?;
+    let session = Session::new(pack, guide, bank, settings)
+        .map_err(|notice| PublicStartupError(notice.text))?;
     app_state.value.active_slot = session.active_slot();
     Ok((
         RuntimeAppState {
@@ -184,7 +197,9 @@ pub(crate) fn settings_save_error(error: SettingsSaveError) -> String {
 }
 
 pub(crate) fn startup_settings(home: &Path, notices: &mut Vec<UiNotice>) -> Result<Settings> {
-    let conflicts = migrate_legacy_poe1(home).context("PoE1 사용자 파일을 이전하지 못했습니다")?;
+    let conflicts = migrate_legacy_poe1(home).context(PublicStartupError(
+        "PoE1 사용자 파일을 이전하지 못했습니다".into(),
+    ))?;
     if !conflicts.is_empty() {
         notices.push(UiNotice::new(
             "legacy-poe1-migration",
@@ -197,9 +212,12 @@ pub(crate) fn startup_settings(home: &Path, notices: &mut Vec<UiNotice>) -> Resu
     }
     let file = AppDirs::settings_path(home);
     std::fs::create_dir_all(home).map_err(|error| {
-        anyhow::anyhow!("settings.toml: 설정 폴더 생성 실패 ({:?})", error.kind())
+        PublicStartupError(format!(
+            "settings.toml: 설정 폴더 생성 실패 ({:?})",
+            error.kind()
+        ))
     })?;
-    Settings::ensure_file(&file).map_err(|error| anyhow::Error::msg(settings_save_error(error)))?;
+    Settings::ensure_file(&file).map_err(|error| PublicStartupError(settings_save_error(error)))?;
     Ok(load_settings(&file, notices))
 }
 
@@ -221,9 +239,15 @@ pub(crate) fn startup_game(home: &Path, paths: &Paths) -> (Game, &'static str) {
 
 fn executable_directory() -> Result<PathBuf> {
     let mut exe = std::env::current_exe().map_err(|error| {
-        anyhow::anyhow!("실행 파일 위치를 확인하지 못했습니다 ({:?})", error.kind())
+        PublicStartupError(format!(
+            "실행 파일 위치를 확인하지 못했습니다 ({:?})",
+            error.kind()
+        ))
     })?;
-    anyhow::ensure!(exe.pop(), "실행 파일 폴더가 없습니다");
+    anyhow::ensure!(
+        exe.pop(),
+        PublicStartupError("실행 파일 폴더가 없습니다".into())
+    );
     Ok(exe)
 }
 
@@ -254,7 +278,7 @@ pub(crate) fn load_startup_pack<'a>(
     (default_dir, DataPack::load(default_dir, game))
 }
 
-pub(super) fn load_launch_pack(
+pub fn load_launch_pack(
     home: &Path,
     game: Game,
     override_dir: Option<&Path>,
@@ -337,7 +361,7 @@ pub(super) fn startup_pack_error(
     home: &Path,
     game: Game,
     override_dir: Option<&Path>,
-) -> anyhow::Error {
+) -> PublicStartupError {
     let source = pack_source(pack_dir, exe_dir, home, game);
     let reason = pack_load_failure(&error, pack_dir);
     let advice = match error {
@@ -369,10 +393,10 @@ pub(super) fn startup_pack_error(
         ),
         _ => None,
     };
-    match advice {
-        Some(advice) => anyhow::anyhow!("{advice}: {reason} ({source})"),
-        None => anyhow::anyhow!("{reason} ({source})"),
-    }
+    PublicStartupError(match advice {
+        Some(advice) => format!("{advice}: {reason} ({source})"),
+        None => format!("{reason} ({source})"),
+    })
 }
 
 pub(super) fn old_pack_format_notice(pack: &DataPack) -> Option<UiNotice> {

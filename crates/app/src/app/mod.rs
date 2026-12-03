@@ -12,6 +12,7 @@ mod windows;
 mod tests;
 
 pub use slots::{ImportOrigin, SlotImportError, SlotOverlay, read_slot_clipboard};
+pub use startup::{PublicStartupError, load_launch_pack};
 pub use windows::{PanelVisibility, PanelVisibilityInput, panel_visibility};
 
 use std::{
@@ -79,7 +80,7 @@ pub(crate) use startup::{
     default_pack_directory, load_startup_pack, settings_save_error, startup_game, startup_settings,
     state_recovery_notice,
 };
-use startup::{enqueue_slots, load_launch_pack, old_pack_format_notice, restore_startup_session};
+use startup::{enqueue_slots, old_pack_format_notice, restore_startup_session};
 
 #[cfg(test)]
 use {
@@ -541,13 +542,15 @@ enum MenuInput {
     RestartStarted,
 }
 
+const DPI_WARNING: &str = "DPI 설정에 실패했습니다";
+
 pub fn run() -> Result<()> {
     let restart_request = restart::take_from_env();
     let wait = restart_request
         .as_ref()
         .map(|request| wait_process_exit(request.pid, Duration::from_secs(15)));
-    if let Some(Err(error)) = &wait {
-        eprintln!("재시작 전 프로세스 대기 실패: {error}");
+    if matches!(wait, Some(Err(_))) {
+        eprintln!("재시작 전 프로세스 대기 실패");
     }
     let Some(_instance) = restart::may_check_single_instance(wait.as_ref())
         .then(|| single_instance("Local\\Exile-GPUI"))
@@ -556,23 +559,26 @@ pub fn run() -> Result<()> {
         message_box("이미 실행 중입니다");
         return Ok(());
     };
-    let dpi_error = exile_platform::dpi::enable_per_monitor_v2().err();
-    let home = AppDirs::resolve_home()?;
+    let dpi_failed = exile_platform::dpi::enable_per_monitor_v2().is_err();
+    let home = AppDirs::resolve_home()
+        .map_err(|_| PublicStartupError("EXILE_GPUI_HOME 또는 APPDATA가 필요합니다".into()))?;
     let mut settings_notices = Vec::new();
     let mut settings = startup_settings(&home, &mut settings_notices)?;
     let (game, game_source) = startup_game(&home, &settings.paths);
     settings.game = game;
     let dirs = AppDirs::new(home, game);
-    dirs.ensure()?;
-    logging::init(&dirs)?;
+    dirs.ensure().context(PublicStartupError(
+        "사용자 폴더를 준비하지 못했습니다".into(),
+    ))?;
+    logging::init(&dirs).context(PublicStartupError("로그를 초기화하지 못했습니다".into()))?;
     log::info!(
         "Exile-GPUI {} (빌드 {}) 시작",
         env!("CARGO_PKG_VERSION"),
         logging::BUILD_COMMIT
     );
     log::info!("게임 감지: {} ({game_source})", game.label());
-    if let Some(error) = dpi_error {
-        log::warn!("DPI 설정 실패: {error}");
+    if dpi_failed {
+        log::warn!("{DPI_WARNING}");
     }
     let mut startup_notices: Vec<_> = settings_notices
         .into_iter()
@@ -620,8 +626,9 @@ pub fn run() -> Result<()> {
     }
     let user_agent = http_identity::user_agent(env!("CARGO_PKG_VERSION"))?;
     let http_client = Arc::new(
-        reqwest_client::ReqwestClient::proxy_and_user_agent(None, &user_agent)
-            .context("앱 HTTP 클라이언트를 초기화하지 못했습니다")?,
+        reqwest_client::ReqwestClient::proxy_and_user_agent(None, &user_agent).context(
+            PublicStartupError("앱 HTTP 클라이언트를 초기화하지 못했습니다".into()),
+        )?,
     );
     let startup_error = Rc::new(Cell::new(None));
     let callback_error = Rc::clone(&startup_error);
@@ -717,6 +724,11 @@ fn load_startup_files(
 #[cfg(test)]
 mod startup_privacy_tests {
     use super::*;
+
+    #[test]
+    fn dpi_warning_is_a_fixed_message() {
+        assert_eq!(DPI_WARNING, "DPI 설정에 실패했습니다");
+    }
 
     #[test]
     fn pack_startup_log_omits_pack_path_and_invalid_patch_text() {

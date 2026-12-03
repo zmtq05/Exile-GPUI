@@ -140,10 +140,12 @@ fn seek_tail(
     len: u64,
     tail: &mut TailState,
     checkpoint: &mut Vec<u8>,
+    partial_generation: &mut Option<u64>,
 ) -> io::Result<()> {
     let mut offset = tail.next_offset(id, len);
     if offset == 0 {
         checkpoint.clear();
+        *partial_generation = None;
     } else if !checkpoint.is_empty() {
         let mut bytes = [0; CHECKPOINT_LEN];
         let bytes = &mut bytes[..checkpoint.len()];
@@ -157,10 +159,36 @@ fn seek_tail(
         }
         *tail = TailState::at_end(id, 0);
         checkpoint.clear();
+        *partial_generation = None;
         offset = 0;
     }
     file.seek(SeekFrom::Start(offset))?;
     Ok(())
+}
+
+fn read_chunk(
+    tail: &mut TailState,
+    mut bytes: &[u8],
+    partial_generation: &mut Option<u64>,
+    generation: u64,
+) -> TailChunk {
+    if bytes.is_empty() {
+        return TailChunk::default();
+    }
+    if partial_generation.is_some_and(|previous| previous != generation) {
+        // Consume the old line through its delimiter before accepting any new lines.
+        let Some(newline) = bytes.iter().position(|&byte| byte == b'\n') else {
+            tail.on_bytes(bytes);
+            return TailChunk::default();
+        };
+        tail.on_bytes(&bytes[..=newline]);
+        bytes = &bytes[newline + 1..];
+    }
+    *partial_generation = bytes
+        .last()
+        .is_some_and(|&byte| byte != b'\n')
+        .then_some(generation);
+    tail.on_bytes(bytes)
 }
 
 fn report_status(tx: &Sender<LogMessage>, status: &mut LogStatus, next: LogStatus) -> bool {
@@ -266,10 +294,11 @@ fn run(
     let stopped = || stop.load(Ordering::Relaxed) || tx.is_closed();
     let mut status = LogStatus::Healthy;
     let mut observed_since = attached;
-    let (mut active, mut observed, mut tail, mut checkpoint) = loop {
+    let (mut active, mut observed, mut tail, mut checkpoint, mut partial_generation) = loop {
         if stopped() {
             return;
         }
+        let generation = pause_generation.load(Ordering::Relaxed);
         let startup = open_log(path).and_then(|(mut file, id, metadata)| {
             let len = metadata.len();
             let (tail, patch) = scan_startup(id, len, stopped, |offset, buffer| {
@@ -294,7 +323,17 @@ fn run(
                 {
                     return;
                 }
-                break (Some(file), Some((id, len)), Some(tail), checkpoint);
+                let partial_generation = checkpoint
+                    .last()
+                    .is_some_and(|&byte| byte != b'\n')
+                    .then_some(generation);
+                break (
+                    Some(file),
+                    Some((id, len)),
+                    Some(tail),
+                    checkpoint,
+                    partial_generation,
+                );
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 if tx.send_blocking(LogMessage::StartPatch(None)).is_err()
@@ -302,7 +341,7 @@ fn run(
                 {
                     return;
                 }
-                break (None, None, None, Vec::new());
+                break (None, None, None, Vec::new(), None);
             }
             Err(error) => {
                 if !report_error(&tx, &mut status, path, error) {
@@ -344,7 +383,14 @@ fn run(
         {
             let drained = (|| -> io::Result<bool> {
                 let old_len = outgoing.metadata()?.len();
-                seek_tail(&mut outgoing, old_id, old_len, tail, &mut checkpoint)?;
+                seek_tail(
+                    &mut outgoing,
+                    old_id,
+                    old_len,
+                    tail,
+                    &mut checkpoint,
+                    &mut partial_generation,
+                )?;
                 while !stopped() {
                     let generation = pause_generation.load(Ordering::Relaxed);
                     let count = outgoing.read(&mut buffer)?;
@@ -352,7 +398,7 @@ fn run(
                         return Ok(true);
                     }
                     if !dispatch_chunk(
-                        tail.on_bytes(&buffer[..count]),
+                        read_chunk(tail, &buffer[..count], &mut partial_generation, generation),
                         &tx,
                         stop,
                         pause_generation,
@@ -379,8 +425,15 @@ fn run(
         let file = active.get_or_insert(file);
         // Recovery status delivery can block after this read while pause changes.
         let generation = pause_generation.load(Ordering::Relaxed);
-        let read =
-            seek_tail(file, id, len, tail, &mut checkpoint).and_then(|()| file.read(&mut buffer));
+        let read = seek_tail(
+            file,
+            id,
+            len,
+            tail,
+            &mut checkpoint,
+            &mut partial_generation,
+        )
+        .and_then(|()| file.read(&mut buffer));
         let count = match read {
             Ok(count) => count,
             Err(error) => {
@@ -397,7 +450,7 @@ fn run(
             checkpoint.drain(..discard);
             checkpoint.extend_from_slice(suffix);
         }
-        let chunk = tail.on_bytes(&buffer[..count]);
+        let chunk = read_chunk(tail, &buffer[..count], &mut partial_generation, generation);
         let recovered = matches!(status, LogStatus::Unreadable { .. });
         if recovered {
             observed_since = Instant::now();

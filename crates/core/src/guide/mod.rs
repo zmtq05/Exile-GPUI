@@ -63,10 +63,10 @@ pub fn parse_file(path: &Path, text: &str) -> Result<GuideFile, Vec<Diagnostic>>
     {
         let message = if version < i128::from(GUIDE_FORMAT) {
             format!(
-                "가이드 형식 {version}은 더 이상 지원하지 않습니다. 사용자 사본이면 `guide reset`으로 되돌리세요"
+                "이전 가이드 형식은 더 이상 지원하지 않습니다. 지원 형식은 {GUIDE_FORMAT}입니다. 사용자 사본이면 `guide reset`으로 되돌리세요"
             )
         } else {
-            format!("지원하지 않는 가이드 형식 {version}, 지원 {GUIDE_FORMAT}")
+            format!("가이드 형식이 지원 형식 {GUIDE_FORMAT}보다 새롭습니다")
         };
         return Err(vec![diagnostic(path, text, Some(span.start), message)]);
     }

@@ -232,6 +232,7 @@ fn comparison_nodes(tree: &Value) -> anyhow::Result<BTreeMap<u32, ComparisonNode
         groups.insert(id, (x, y));
     }
     let mut nodes = BTreeMap::new();
+    let mut adjacency: BTreeMap<u32, BTreeSet<u32>> = BTreeMap::new();
     for (id, raw) in tree["nodes"].as_object().context("트리 노드가 없습니다")? {
         if id == "root" {
             continue;
@@ -248,13 +249,12 @@ fn comparison_nodes(tree: &Value) -> anyhow::Result<BTreeMap<u32, ComparisonNode
                     .with_context(|| format!("노드 {id}의 트리 그룹이 없습니다: {group}"))
             })
             .transpose()?;
-        let mut neighbors = BTreeSet::new();
-        for key in ["out", "in"] {
-            if let Some(ids) = raw.get(key) {
-                for neighbor in ids.as_array().context("잘못된 트리 연결 목록")? {
-                    let neighbor = neighbor.as_str().context("잘못된 트리 연결 번호")?;
-                    neighbors.insert(neighbor.parse().context("잘못된 트리 연결 번호")?);
-                }
+        if let Some(ids) = raw.get("out") {
+            for neighbor in ids.as_array().context("잘못된 트리 연결 목록")? {
+                let neighbor = neighbor.as_str().context("잘못된 트리 연결 번호")?;
+                let neighbor = neighbor.parse().context("잘못된 트리 연결 번호")?;
+                adjacency.entry(id).or_default().insert(neighbor);
+                adjacency.entry(neighbor).or_default().insert(id);
             }
         }
         nodes.insert(
@@ -262,9 +262,14 @@ fn comparison_nodes(tree: &Value) -> anyhow::Result<BTreeMap<u32, ComparisonNode
             ComparisonNode {
                 raw,
                 position,
-                neighbors,
+                neighbors: BTreeSet::new(),
             },
         );
+    }
+    for (id, neighbors) in adjacency {
+        if let Some(node) = nodes.get_mut(&id) {
+            node.neighbors = neighbors;
+        }
     }
     Ok(nodes)
 }
@@ -673,9 +678,25 @@ mod tests {
         assert_eq!(changes.versions["3_28"].tag, "3.28.0g");
         assert_eq!(
             changes.versions["3_28"].changed,
-            BTreeSet::from([10, 11, 12])
+            BTreeSet::from([10, 11, 12, 13])
         );
         assert!(!tree.join("3.28.0g").exists());
+    }
+
+    #[test]
+    fn compares_out_edges_at_both_endpoints() {
+        let past = serde_json::json!({"groups": {}, "nodes": {"12": {}, "13": {"out": ["12"]}}});
+        let reversed =
+            serde_json::json!({"groups": {}, "nodes": {"12": {"out": ["13"]}, "13": {}}});
+        let in_only = serde_json::json!({"groups": {}, "nodes": {"12": {}, "13": {"in": ["12"]}}});
+        let past = comparison_nodes(&past).unwrap();
+        let reversed = comparison_nodes(&reversed).unwrap();
+        let in_only = comparison_nodes(&in_only).unwrap();
+
+        for id in [12, 13] {
+            assert!(!past[&id].differs(&reversed[&id]), "node {id}");
+            assert!(past[&id].differs(&in_only[&id]), "node {id}");
+        }
     }
 
     #[test]

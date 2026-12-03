@@ -1,8 +1,53 @@
+use std::fs;
+use std::process::Command;
+
 use datapack_build::anonymize::{AnonymizeError, anonymize, anonymize_range};
 use exile_core::log::{LogEvent, parse_line};
 
 const SAMPLE: &str = include_str!("../fixtures/log_sample.txt");
 const HEADER: &str = "2026/11/09 12:34:56 100 a1b2 [INFO Client 1]";
+
+#[test]
+fn cli_anonymize_requires_a_fresh_output_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("input.txt");
+    fs::write(&input, SAMPLE).unwrap();
+    let existing = dir.path().join("existing.txt");
+    let existing_bytes = b"existing output";
+    fs::write(&existing, existing_bytes).unwrap();
+
+    for (path, bytes) in [
+        (&input, SAMPLE.as_bytes()),
+        (&existing, &existing_bytes[..]),
+    ] {
+        let result = Command::new(env!("CARGO_BIN_EXE_datapack-build"))
+            .arg("anonymize-log")
+            .arg(&input)
+            .arg(path)
+            .output()
+            .unwrap();
+        assert!(!result.status.success(), "{}", path.display());
+        assert_eq!(fs::read(path).unwrap(), bytes);
+    }
+
+    let fresh = dir.path().join("fresh.txt");
+    let result = Command::new(env!("CARGO_BIN_EXE_datapack-build"))
+        .arg("anonymize-log")
+        .arg(&input)
+        .arg(&fresh)
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(
+        fs::read_to_string(fresh).unwrap(),
+        anonymize(SAMPLE).unwrap()
+    );
+    assert_eq!(fs::read(input).unwrap(), SAMPLE.as_bytes());
+}
 
 #[test]
 fn keeps_only_allowlisted() {

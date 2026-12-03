@@ -73,7 +73,10 @@ fn act_file_entries(entries: fs::ReadDir) -> impl Iterator<Item = io::Result<(u8
         };
         let act = act_number(entry.file_name().to_str()?)?;
         let path = entry.path();
-        path.is_file().then_some(Ok((act, path)))
+        match fs::metadata(&path) {
+            Ok(metadata) => metadata.is_file().then_some(Ok((act, path))),
+            Err(error) => Some(Err(error)),
+        }
     })
 }
 

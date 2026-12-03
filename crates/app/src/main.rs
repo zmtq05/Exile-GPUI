@@ -2,6 +2,8 @@
 
 use std::process::ExitCode;
 
+use exile_app::app::PublicStartupError;
+
 fn main() -> ExitCode {
     if std::env::args_os().len() > 1 {
         exile_platform::console::attach_parent_console();
@@ -16,17 +18,52 @@ fn main() -> ExitCode {
 }
 
 fn gui_exit_code(result: anyhow::Result<()>, report_error: impl FnOnce(&str)) -> ExitCode {
-    if result.is_ok() {
-        ExitCode::SUCCESS
+    let Err(error) = result else {
+        return ExitCode::SUCCESS;
+    };
+    if let Some(public) = error.downcast_ref::<PublicStartupError>() {
+        report_error(&public.to_string());
     } else {
         report_error("프로그램을 시작하지 못했습니다");
-        ExitCode::FAILURE
     }
+    ExitCode::FAILURE
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use exile_core::{datapack::DATAPACK_FORMAT, game::Game};
+
+    #[test]
+    fn pack_startup_failures_report_distinct_redacted_recovery_instructions() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().join("private-home");
+        let pack = temp.path().join("private-pack");
+        let launch =
+            || exile_app::app::load_launch_pack(&home, Game::Poe1, Some(&pack)).map(|_| ());
+        let mut messages = Vec::new();
+        for (meta, advice) in [
+            (None, "폴더에 풀어 넣으세요"),
+            (
+                Some(format!(r#"{{"format_version":{}}}"#, DATAPACK_FORMAT + 1)),
+                "프로그램을 최신 버전으로 업데이트하세요",
+            ),
+        ] {
+            if let Some(meta) = meta {
+                std::fs::create_dir(&pack).unwrap();
+                std::fs::write(pack.join("meta.json"), meta).unwrap();
+            }
+            let code = gui_exit_code(launch(), |message| {
+                assert!(message.contains(advice));
+                assert!(!message.contains("private-"));
+                assert!(!message.contains(&temp.path().display().to_string()));
+                messages.push(message.to_owned());
+            });
+            assert_eq!(code, ExitCode::FAILURE);
+        }
+        assert_eq!(messages.len(), 2);
+        assert_ne!(messages[0], messages[1]);
+    }
 
     #[test]
     fn fatal_gui_startup_reports_a_fixed_message_and_returns_failure() {

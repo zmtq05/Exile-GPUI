@@ -116,16 +116,8 @@ pub fn map_rows(
     exceptions: &Exceptions,
     fetched_at: &str,
 ) -> WikiReport {
-    let wiki_gems = rows
-        .iter()
-        .map(|row| {
-            row.metadata_id
-                .as_deref()
-                .filter(|s| !s.trim().is_empty())
-                .unwrap_or(&row.wiki_page)
-        })
-        .collect::<BTreeSet<_>>()
-        .len();
+    let mut resolved_gems = BTreeSet::new();
+    let mut unidentified_gems = BTreeSet::new();
     let mut matched = BTreeSet::new();
     let mut skipped_counts = vec![0; exceptions.quest_rule.len()];
     let mut vendor = VendorRewards {
@@ -146,23 +138,31 @@ pub fn map_rows(
         npc_names.entry(&name.en).or_default().insert(id);
     }
     for row in rows {
-        let result = (|| -> Result<Option<VendorReward>, String> {
-            let gem = if let Some(id) = row.metadata_id.as_deref().filter(|s| !s.trim().is_empty())
-            {
-                let gem = GemId::from(id);
-                if !gems.contains_key(&gem) || !names.gems.contains_key(&gem) {
-                    return Err(format!("unmatched metadata_id: {id}"));
-                }
-                gem
+        let metadata_id = row.metadata_id.as_deref().filter(|s| !s.trim().is_empty());
+        let gem = if let Some(id) = metadata_id {
+            let gem = GemId::from(id);
+            if gems.contains_key(&gem) && names.gems.contains_key(&gem) {
+                Ok(gem)
             } else {
-                match gem_titles.get(row.wiki_page.as_str()).map(Vec::as_slice) {
-                    Some([gem]) => (*gem).clone(),
-                    _ => return Err("missing or ambiguous gem title".into()),
-                }
-            };
+                Err(format!("unmatched metadata_id: {id}"))
+            }
+        } else {
+            match gem_titles.get(row.wiki_page.as_str()).map(Vec::as_slice) {
+                Some([gem]) => Ok((*gem).clone()),
+                _ => Err("missing or ambiguous gem title".into()),
+            }
+        };
+        match &gem {
+            Ok(gem) => {
+                resolved_gems.insert(gem.clone());
+            }
+            Err(_) => {
+                unidentified_gems.insert(metadata_id.unwrap_or(&row.wiki_page));
+            }
+        }
+        let result = (|| -> Result<Option<VendorReward>, String> {
+            let gem = gem?;
             let quest_id = row.quest_id.as_deref().ok_or("missing required quest_id")?;
-            let npc_name = row.npc.as_deref().ok_or("missing required npc")?;
-            let act = row.act.ok_or("missing required act")?;
             let mut quest = QuestId::from(quest_id);
             let mut rules = exceptions
                 .quest_rule
@@ -188,6 +188,8 @@ pub fn map_rows(
                     .ok_or_else(|| "quest_rule target_offer does not exist".to_owned())?;
                 quest = target.quest.clone();
             }
+            let npc_name = row.npc.as_deref().ok_or("missing required npc")?;
+            let act = row.act.ok_or("missing required act")?;
             let quest_entry = names
                 .quests
                 .get(&quest)
@@ -266,7 +268,7 @@ pub fn map_rows(
         server_count: None,
         duplicate_rows: 0,
         requests: 0,
-        wiki_gems,
+        wiki_gems: resolved_gems.len() + unidentified_gems.len(),
         matched_gems: matched.len(),
         skipped,
     }

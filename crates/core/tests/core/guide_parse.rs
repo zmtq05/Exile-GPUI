@@ -188,7 +188,17 @@ fn newer_format_refused() {
     assert_eq!(diags.len(), 1);
     assert_eq!(diags[0].kind, DiagnosticKind::Parse);
     assert_eq!(diags[0].line, 2);
-    assert!(diags[0].message.contains("지원하지 않는 가이드 형식 4"));
+    assert_eq!(
+        diags[0].message,
+        format!("가이드 형식이 지원 형식 {GUIDE_FORMAT}보다 새롭습니다")
+    );
+}
+
+#[test]
+fn unsupported_format_diagnostic_omits_the_supplied_version() {
+    let diag = assert_single_parse_on("[meta]\nformat_version = 987654321\n", "format_version");
+    assert!(!diag.message.contains("987654321"));
+    assert!(diag.message.contains(&format!("지원 형식 {GUIDE_FORMAT}")));
 }
 
 #[test]
@@ -198,7 +208,12 @@ fn old_format_is_refused_before_the_removed_icons_field_is_read() {
             "[meta]\nformat_version = {version}\nact = 1\ndatapack_min = \"3.29\"\n\n[[section]]\nid = \"s\"\n\n[[section.step]]\nid = \"x\"\ntext = \"Go.\"\nicons = [\"town\"]\n"
         );
         let diag = assert_single_parse_on(&text, "format_version");
-        assert!(diag.message.contains(&format!("가이드 형식 {version}")));
+        assert!(diag.message.contains("이전 가이드 형식"));
+        assert!(
+            diag.message
+                .contains(&format!("지원 형식은 {GUIDE_FORMAT}"))
+        );
+        assert!(!diag.message.contains(&version.to_string()));
         assert!(diag.message.contains("`guide reset`"));
     }
 }

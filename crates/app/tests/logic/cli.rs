@@ -179,6 +179,44 @@ fn copy_all_distinguishes_an_empty_guide_directory_from_an_enumeration_error() {
     );
 }
 
+#[cfg(windows)]
+#[test]
+fn copy_all_reports_metadata_failure_for_a_matching_act_entry() {
+    let f = Fixture::new();
+    let guide = f.env.pack_dir.join("guide");
+    let act = guide.join("act-1.toml");
+    let target = guide.join("junction-target");
+    fs::remove_file(&act).unwrap();
+    fs::create_dir(&target).unwrap();
+    let output = Command::new("cmd.exe")
+        .args(["/D", "/C", "mklink", "/J", "act-1.toml", "junction-target"])
+        .current_dir(&guide)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "mklink failed: {:?}",
+        output.status
+    );
+    fs::remove_dir(&target).unwrap();
+    assert!(
+        fs::read_dir(&guide)
+            .unwrap()
+            .any(|entry| entry.unwrap().path() == act)
+    );
+    assert_eq!(
+        fs::metadata(&act).unwrap_err().kind(),
+        std::io::ErrorKind::NotFound
+    );
+
+    assert_eq!(
+        f.run(&["guide", "copy", "all"]),
+        (1, "가이드 폴더를 열거하지 못했습니다\n".into())
+    );
+    assert!(!f.env.user_guide.exists());
+    fs::remove_dir(&act).unwrap();
+}
+
 #[test]
 fn copy_all_and_reset_discover_additional_acts() {
     let f = Fixture::new();

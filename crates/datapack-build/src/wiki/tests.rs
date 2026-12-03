@@ -222,6 +222,45 @@ fn null_required_fields_are_unresolved_not_dropped() {
 }
 
 #[test]
+fn skip_rules_apply_to_rows_missing_npc_or_act() {
+    let skip: Exceptions = toml::from_str(
+        "[[quest_rule]]\nquest='q1'\ngems=['Metadata/Items/Gems/FixtureA']\nskip=true\nreason='fixture obsolete'\nchecked_on='2026-11-17'\n",
+    )
+    .unwrap();
+    let mut missing_npc = row();
+    missing_npc.npc = None;
+    let mut missing_act = row();
+    missing_act.row_id += 1;
+    missing_act.act = None;
+    let rows = [missing_npc, missing_act];
+
+    let mut report = map(&rows, &skip);
+    report.server_count = Some(rows.len());
+    assert!(report.vendor.rewards.is_empty());
+    assert!(report.vendor.unresolved.is_empty());
+    assert_eq!(report.skipped.len(), 1);
+    assert_eq!(report.skipped[0].rows, 2);
+    assert!(report.passes_p05());
+
+    let mut report = map(&rows, &Exceptions::default());
+    report.server_count = Some(rows.len());
+    assert!(report.vendor.rewards.is_empty());
+    assert!(report.skipped.is_empty());
+    assert_eq!(report.vendor.unresolved.len(), 2);
+    assert!(
+        report.vendor.unresolved[0]
+            .reason
+            .contains("missing required npc")
+    );
+    assert!(
+        report.vendor.unresolved[1]
+            .reason
+            .contains("missing required act")
+    );
+    assert!(!report.passes_p05());
+}
+
+#[test]
 fn null_metadata_uses_title_fallback() {
     let mut page: serde_json::Value =
         serde_json::from_str(include_str!("../../tests/fixtures/cargo_page.json")).unwrap();
@@ -441,6 +480,22 @@ fn p05_uses_server_count_and_unique_gems_not_reward_rows() {
     assert!(!report.passes_p05());
     assert!(!map(&[], &Exceptions::default()).passes_p05());
     assert!(!map(&[row()], &Exceptions::default()).passes_p05());
+}
+
+#[test]
+fn p05_counts_metadata_and_title_rows_for_the_same_gem_once() {
+    let with_metadata = row();
+    let title_only = CargoRow {
+        row_id: with_metadata.row_id + 1,
+        wiki_page: "Fixture A".into(),
+        metadata_id: None,
+        ..with_metadata.clone()
+    };
+    let mut report = map(&[with_metadata, title_only], &Exceptions::default());
+    report.server_count = Some(2);
+    assert_eq!(report.vendor.rewards.len(), 2);
+    assert_eq!((report.wiki_gems, report.matched_gems), (1, 1));
+    assert!(report.passes_p05());
 }
 
 #[test]

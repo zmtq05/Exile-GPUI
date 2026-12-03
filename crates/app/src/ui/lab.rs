@@ -44,6 +44,7 @@ pub(crate) struct Snapshot {
     availability: Availability,
     markers: Vec<Marker>,
     labels: Vec<(usize, String)>,
+    highlight_candidates: bool,
 }
 
 impl Snapshot {
@@ -59,9 +60,16 @@ impl Snapshot {
         let availability = lab::availability(image.is_some(), compass, &today);
         let mut markers = Vec::new();
         let mut labels = Vec::new();
+        let mut highlight_candidates = false;
         if availability == Availability::Tracking
             && let (Some(compass), Some(tracker)) = (compass, tracker)
         {
+            let current = tracker.current();
+            highlight_candidates = current.is_none()
+                && tracker
+                    .last_entered_name()
+                    .zip(area_name)
+                    .is_some_and(|(entered, area)| entered.eq_ignore_ascii_case(area));
             markers = compass
                 .rooms
                 .iter()
@@ -75,7 +83,7 @@ impl Snapshot {
                         name: room.name.clone().into(),
                         matches_area: area_name
                             .is_some_and(|name| room.name.eq_ignore_ascii_case(name)),
-                        fill: if tracker.current() == Some(index) {
+                        fill: if current == Some(index) {
                             CURRENT
                         } else if tracker.visited(index) {
                             VISITED
@@ -92,6 +100,7 @@ impl Snapshot {
             availability,
             markers,
             labels,
+            highlight_candidates,
         }
     }
 }
@@ -141,6 +150,14 @@ impl Render for LabView {
                             .top(px(marker.y * scale))
                             .size(px(marker.dim * scale))
                             .bg(rgba(marker.fill))
+                            .when(
+                                self.snapshot.highlight_candidates && marker.matches_area,
+                                |room| {
+                                    room.border_2().border_color(theme::WARNING).debug_selector(
+                                        move || format!("lab-candidate-room-{index}"),
+                                    )
+                                },
+                            )
                             .hover(|room| room.border_1().border_color(rgb(0xEFEFEF)))
                             .on_hover(cx.listener(move |view, hovered: &bool, _, cx| {
                                 if *hovered {
@@ -372,6 +389,89 @@ mod tests {
     use gpui::{Modifiers, TestAppContext};
 
     use super::*;
+
+    #[test]
+    fn lost_lab_position_outlines_matching_rooms_until_placement() {
+        let compass = Compass {
+            date: None,
+            difficulty: "Merciless".into(),
+            rooms: ["Candidate", "Candidate", "Other"]
+                .into_iter()
+                .enumerate()
+                .map(|(index, name)| lab::Room {
+                    id: index.to_string(),
+                    name: name.into(),
+                    x: 100. + 100. * index as f32,
+                    y: 100.,
+                    exits: Vec::new(),
+                })
+                .collect(),
+        };
+        let mut tracker = Tracker::start(&compass, "labyrinth", Some("Other"), Some(1));
+        assert_eq!(tracker.current(), Some(2));
+        tracker.on_area(&compass, "labyrinth", Some(2));
+        tracker.on_entered(&compass, "Candidate");
+        assert_eq!(tracker.current(), None);
+
+        let image = Arc::new(RenderImage::new([image::Frame::new(
+            image::RgbaImage::new(1, 1),
+        )]));
+        let snapshot = |tracker: &Tracker, area| {
+            Snapshot::new(
+                Some(Arc::clone(&image)),
+                Some(&compass),
+                Some(tracker),
+                area,
+                0,
+            )
+        };
+        assert!(!snapshot(&tracker, None).highlight_candidates);
+        assert!(!snapshot(&tracker, Some("Other")).highlight_candidates);
+        let mut app = TestAppContext::single();
+        app.update(|cx| {
+            cx.set_global(Theme {
+                font_family: theme::FONT_FAMILY.into(),
+                font_size: 14,
+            });
+        });
+        let placed = Rc::new(RefCell::new(Vec::new()));
+        let actions = Rc::clone(&placed);
+        let (view, cx) = app.add_window_view(|_, _| LabView {
+            snapshot: snapshot(&tracker, Some("Candidate")),
+            physical_width: 470,
+            hovered: None,
+            pressed: None,
+            on_action: Rc::new(move |_, action| actions.borrow_mut().push(action)),
+        });
+        cx.simulate_resize(gpui::size(px(470.), px(222.)));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("lab-candidate-room-0").is_some());
+        let second = cx.debug_bounds("lab-candidate-room-1").unwrap().center();
+        assert!(cx.debug_bounds("lab-candidate-room-2").is_none());
+        assert!(cx.update(|_, cx| view.read(cx).hovered.is_none()));
+
+        let modifiers = Modifiers::default();
+        cx.simulate_mouse_down(second, MouseButton::Left, modifiers);
+        cx.update(|_, cx| {
+            view.update(cx, |view, _| {
+                let (index, start) = view.pressed.as_mut().unwrap();
+                assert_eq!(*index, 1);
+                *start -= std::time::Duration::from_millis(250);
+            });
+        });
+        cx.simulate_mouse_up(second, MouseButton::Left, modifiers);
+        assert!(matches!(placed.borrow().as_slice(), [Action::Place(1)]));
+        assert!(tracker.place(&compass, 1, "Candidate"));
+        cx.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                view.snapshot = snapshot(&tracker, Some("Candidate"));
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("lab-candidate-room-0").is_none());
+        assert!(cx.debug_bounds("lab-candidate-room-1").is_none());
+    }
 
     #[test]
     fn poelab_button_requires_a_left_button_press_and_release() {

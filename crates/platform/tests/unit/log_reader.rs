@@ -240,6 +240,46 @@ fn paused_drops_lines() {
 }
 
 #[test]
+fn paused_partial_line_is_discarded_after_resume_even_during_rotation() {
+    for rotate in [false, true] {
+        let log = TempLog::new(Some(""));
+        let outgoing = log.path.with_file_name("outgoing.log");
+        let (handle, rx) = log.start();
+        assert_eq!(receive(&rx), LogMessage::StartPatch(None));
+        handle.set_paused(true);
+        fs::rename(&log.path, &outgoing).unwrap();
+        assert!(matches!(
+            receive(&rx),
+            LogMessage::Status(LogStatus::Unreadable { .. })
+        ));
+        let paused = area_line("paused");
+        fs::write(&outgoing, paused.strip_suffix('\n').unwrap()).unwrap();
+        fs::rename(&outgoing, &log.path).unwrap();
+        // The reader sends Healthy after it has consumed the partial line.
+        assert_eq!(receive(&rx), LogMessage::Status(LogStatus::Healthy));
+
+        if rotate {
+            fs::rename(&log.path, &outgoing).unwrap();
+            assert!(matches!(
+                receive(&rx),
+                LogMessage::Status(LogStatus::Unreadable { .. })
+            ));
+            handle.set_paused(false);
+            let mut old_file = OpenOptions::new().append(true).open(&outgoing).unwrap();
+            old_file.write_all(b"\n").unwrap();
+            fs::write(&log.path, area_line("resumed")).unwrap();
+            assert_eq!(receive(&rx), LogMessage::Status(LogStatus::Healthy));
+        } else {
+            handle.set_paused(false);
+            log.append(&("\n".to_owned() + &area_line("resumed")));
+        }
+        assert_eq!(receive(&rx), event("resumed"));
+        assert_quiet(&rx);
+        stop(handle);
+    }
+}
+
+#[test]
 fn pause_unblocks_a_full_channel_and_drops_the_rest_of_the_chunk() {
     let log = TempLog::new(Some(""));
     let (tx, rx) = async_channel::bounded(1);
