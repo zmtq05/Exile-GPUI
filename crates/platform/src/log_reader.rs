@@ -12,7 +12,7 @@ use std::future::Future;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::task::{Context, Poll, Wake, Waker};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime};
@@ -57,7 +57,8 @@ pub struct LogReader;
 
 pub struct LogReaderHandle {
     stop: Arc<AtomicBool>,
-    paused: Arc<AtomicBool>,
+    // Odd generations are paused. One atomic keeps the generation and pause state in sync.
+    pause_generation: Arc<AtomicU64>,
     tx: Sender<LogMessage>,
     join: JoinHandle<()>,
 }
@@ -70,9 +71,9 @@ impl LogReader {
     ) -> io::Result<LogReaderHandle> {
         let attached = Instant::now();
         let stop = Arc::new(AtomicBool::new(false));
-        let paused = Arc::new(AtomicBool::new(false));
+        let pause_generation = Arc::new(AtomicU64::new(0));
         let thread_stop = Arc::clone(&stop);
-        let thread_paused = Arc::clone(&paused);
+        let thread_pause_generation = Arc::clone(&pause_generation);
         let handle_tx = tx.clone();
         let join = thread::Builder::new()
             .name("exile-log-reader".into())
@@ -83,12 +84,12 @@ impl LogReader {
                     game_started,
                     tx,
                     &thread_stop,
-                    &thread_paused,
+                    &thread_pause_generation,
                 )
             })?;
         Ok(LogReaderHandle {
             stop,
-            paused,
+            pause_generation,
             tx: handle_tx,
             join,
         })
@@ -97,8 +98,14 @@ impl LogReader {
 
 impl LogReaderHandle {
     pub fn set_paused(&self, on: bool) {
-        self.paused.store(on, Ordering::Relaxed);
-        if on {
+        let changed = self
+            .pause_generation
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |generation| {
+                let paused = generation & 1 != 0;
+                (paused != on).then(|| generation.wrapping_add(1))
+            })
+            .is_ok();
+        if on && changed {
             self.join.thread().unpark();
         }
     }
@@ -205,11 +212,14 @@ fn dispatch_chunk(
     chunk: TailChunk,
     tx: &Sender<LogMessage>,
     stop: &AtomicBool,
-    paused: &AtomicBool,
+    pause_generation: &AtomicU64,
     waker: &Waker,
 ) -> bool {
     let running = || !stop.load(Ordering::Relaxed) && !tx.is_closed();
-    let cancelled = || paused.load(Ordering::Relaxed) || !running();
+    let generation = pause_generation.load(Ordering::Relaxed);
+    let cancelled = || {
+        generation & 1 != 0 || pause_generation.load(Ordering::Relaxed) != generation || !running()
+    };
     let send = |message| {
         let mut send = std::pin::pin!(tx.send(message));
         let mut cx = Context::from_waker(waker);
@@ -250,7 +260,7 @@ fn run(
     game_started: Option<SystemTime>,
     tx: Sender<LogMessage>,
     stop: &AtomicBool,
-    paused: &AtomicBool,
+    pause_generation: &AtomicU64,
 ) {
     let stopped = || stop.load(Ordering::Relaxed) || tx.is_closed();
     let mut status = LogStatus::Healthy;
@@ -273,10 +283,7 @@ fn run(
             _ if stopped() => return,
             Ok((file, id, len, tail, patch, checkpoint)) => {
                 if len > WEB_ROOT_SEARCH_LIMIT && patch.is_none() {
-                    log::info!(
-                        "로그 끝 16 MiB에서 패치 번호를 찾지 못했습니다: {}",
-                        path.display()
-                    );
+                    log::info!("게임 로그 끝 16 MiB에서 패치 번호를 찾지 못했습니다");
                 }
                 if matches!(status, LogStatus::Unreadable { .. }) {
                     observed_since = Instant::now();
@@ -342,7 +349,13 @@ fn run(
                     if count == 0 {
                         return Ok(true);
                     }
-                    if !dispatch_chunk(tail.on_bytes(&buffer[..count]), &tx, stop, paused, &waker) {
+                    if !dispatch_chunk(
+                        tail.on_bytes(&buffer[..count]),
+                        &tx,
+                        stop,
+                        pause_generation,
+                        &waker,
+                    ) {
                         return Ok(false);
                     }
                 }
@@ -410,7 +423,7 @@ fn run(
         } else if !report_status(&tx, &mut status, LogStatus::Healthy) {
             return;
         }
-        if !dispatch_chunk(chunk, &tx, stop, paused, &waker) {
+        if !dispatch_chunk(chunk, &tx, stop, pause_generation, &waker) {
             return;
         }
     }

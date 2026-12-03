@@ -146,6 +146,8 @@ struct ReadyState {
     n_text: [String; 3],
     saving: bool,
     status: Option<SearchStatus>,
+    copy_error: bool,
+    copy_task: Option<Task<()>>,
 }
 
 enum SearchStatus {
@@ -176,6 +178,8 @@ impl ReadyState {
             n_text: Default::default(),
             saving: false,
             status: None,
+            copy_error: false,
+            copy_task: None,
         };
         ready.clamp_selection();
         ready
@@ -312,9 +316,15 @@ impl ReadyState {
     }
 
     fn clear_status(&mut self) {
+        self.clear_copy_feedback();
         if !matches!(self.status, Some(SearchStatus::Stale)) {
             self.status = None;
         }
+    }
+
+    fn clear_copy_feedback(&mut self) {
+        self.copy_error = false;
+        self.copy_task = None;
     }
 }
 
@@ -422,6 +432,9 @@ impl SearchEdits {
         saving: bool,
         cx: &mut Context<SettingsWindow>,
     ) {
+        if let LoadState::Ready(ready) = &mut self.state {
+            ready.clear_copy_feedback();
+        }
         if self.path.as_ref() != Some(&path) {
             if saving {
                 self.path = Some(path);
@@ -634,10 +647,20 @@ impl SettingsWindow {
         }
         match action {
             Action::CopyExpression => {
-                if let LoadState::Ready(ready) = &self.search.state
+                if let LoadState::Ready(ready) = &mut self.search.state
                     && let Some(text) = ready.copy_expression()
                 {
-                    TextInputClipboard::copy_text(text, cx);
+                    let written = TextInputClipboard::copy_text(text, cx);
+                    ready.copy_task = Some(cx.spawn(async move |view, cx| {
+                        let failed = !written.await;
+                        let _ = view.update(cx, |view, cx| {
+                            if let LoadState::Ready(ready) = &mut view.search.state {
+                                ready.copy_task = None;
+                                ready.copy_error = failed;
+                                cx.notify();
+                            }
+                        });
+                    }));
                 }
                 return;
             }

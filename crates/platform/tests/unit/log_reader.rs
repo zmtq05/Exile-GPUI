@@ -269,6 +269,33 @@ fn pause_unblocks_a_full_channel_and_drops_the_rest_of_the_chunk() {
 }
 
 #[test]
+fn immediate_resume_keeps_the_blocked_chunk_cancelled() {
+    let log = TempLog::new(Some(""));
+    let (tx, rx) = async_channel::bounded(1);
+    let handle = LogReader::spawn(log.path.clone(), None, tx).unwrap();
+    assert_eq!(receive(&rx), LogMessage::StartPatch(None));
+    log.append(&format!(
+        "{}{}{}",
+        area_line("queued"),
+        area_line("blocked"),
+        area_line("discarded")
+    ));
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while rx.is_empty() {
+        assert!(Instant::now() < deadline, "reader did not fill channel");
+        thread::sleep(Duration::from_millis(5));
+    }
+
+    handle.set_paused(true);
+    handle.set_paused(false);
+    assert_eq!(receive(&rx), event("queued"));
+    log.append(&area_line("fresh"));
+    assert_eq!(receive(&rx), event("fresh"));
+    assert_quiet(&rx);
+    stop(handle);
+}
+
+#[test]
 fn stop_joins() {
     let log = TempLog::new(Some(""));
     let (handle, rx) = log.start();

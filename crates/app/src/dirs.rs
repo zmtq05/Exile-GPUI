@@ -3,7 +3,6 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use anyhow::Context as _;
 use exile_core::{game::Game, paths};
 
 pub struct AppDirs {
@@ -82,18 +81,18 @@ pub(crate) fn migrate_legacy_poe1(home: &Path) -> anyhow::Result<Vec<&'static st
     let destination = paths::game_home(home, Game::Poe1);
     let mut conflicts = Vec::new();
     for name in ["state", "guide", "search_strings.toml"] {
+        let migration_failed = |_| anyhow::anyhow!("{name} 이전 실패");
         let source = home.join(name);
-        if !entry_exists(&source)? {
+        if !entry_exists(&source).map_err(migration_failed)? {
             continue;
         }
         let target = destination.join(name);
-        if entry_exists(&target)? {
+        if entry_exists(&target).map_err(migration_failed)? {
             conflicts.push(name);
             continue;
         }
-        fs::create_dir_all(&destination)?;
-        fs::rename(&source, &target)
-            .with_context(|| format!("{}을(를) 옮기지 못했습니다", source.display()))?;
+        fs::create_dir_all(&destination).map_err(migration_failed)?;
+        fs::rename(&source, &target).map_err(migration_failed)?;
     }
     Ok(conflicts)
 }
@@ -101,6 +100,36 @@ pub(crate) fn migrate_legacy_poe1(home: &Path) -> anyhow::Result<Vec<&'static st
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn migrate_legacy_poe1_reports_a_locked_entry_without_private_details() {
+        use std::os::windows::fs::OpenOptionsExt as _;
+
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path();
+        let source = home.join("search_strings.toml");
+        let target = paths::game_home(home, Game::Poe1).join("search_strings.toml");
+        let original = "synthetic legacy file";
+        fs::write(&source, original).unwrap();
+        fs::create_dir_all(target.parent().unwrap()).unwrap();
+        let lock = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(3) // FILE_SHARE_READ | FILE_SHARE_WRITE
+            .open(&source)
+            .unwrap();
+        let os_error = fs::rename(&source, &target).unwrap_err();
+        assert_eq!(os_error.raw_os_error(), Some(32)); // ERROR_SHARING_VIOLATION
+
+        let error = migrate_legacy_poe1(home).unwrap_err();
+        let message = format!("{error:#}");
+        assert_eq!(message, "search_strings.toml 이전 실패");
+        assert!(!message.contains(home.to_string_lossy().as_ref()));
+        assert!(!message.contains(&os_error.to_string()));
+        drop(lock);
+        assert_eq!(fs::read_to_string(source).unwrap(), original);
+        assert!(!target.exists());
+    }
 
     #[test]
     fn migrate_legacy_poe1_moves_only_game_data() {

@@ -160,7 +160,7 @@ fn log_health_warning_takes_precedence_until_the_reader_recovers() {
         assert_eq!(
             s.guide_warning().as_deref(),
             Some(
-                "게임 로그를 읽지 못합니다: synthetic.log. 가이드가 자동으로 넘어가지 않습니다. [paths] log_file을 확인하세요"
+                "게임 로그를 읽지 못합니다. 가이드가 자동으로 넘어가지 않습니다. [paths] log_file을 확인하세요"
             ),
         );
     }
@@ -169,7 +169,7 @@ fn log_health_warning_takes_precedence_until_the_reader_recovers() {
     assert_eq!(
         s.guide_warning().as_deref(),
         Some(
-            "게임이 이 로그에 쓰지 않습니다: synthetic.log. 가이드가 자동으로 넘어가지 않습니다. [paths] log_file을 확인하세요"
+            "게임이 이 로그에 쓰지 않습니다. 가이드가 자동으로 넘어가지 않습니다. [paths] log_file을 확인하세요"
         ),
     );
     s.apply_log_status(LogStatus::Healthy);
@@ -177,6 +177,54 @@ fn log_health_warning_takes_precedence_until_the_reader_recovers() {
     assert_eq!(s.guide_warning().as_deref(), Some("다른 리그 팩"));
     s.apply_start_patch(None);
     assert!(s.guide_warning().is_none());
+}
+
+#[test]
+fn log_status_messages_omit_the_user_path_and_operating_system_error() {
+    use std::cell::RefCell;
+
+    thread_local! {
+        static RECORDS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    }
+    struct Capture;
+    impl log::Log for Capture {
+        fn enabled(&self, _: &log::Metadata<'_>) -> bool {
+            true
+        }
+        fn log(&self, record: &log::Record<'_>) {
+            RECORDS.with_borrow_mut(|records| records.push(record.args().to_string()));
+        }
+        fn flush(&self) {}
+    }
+
+    log::set_logger(&Capture).unwrap();
+    log::set_max_level(log::LevelFilter::Warn);
+    let mut s = session(true);
+    RECORDS.with_borrow_mut(Vec::clear);
+    let path = PathBuf::from("private-sentinel-dir").join("Client.txt");
+    let reason = "private-sentinel-os-reason (os error 5)";
+    for status in [
+        LogStatus::Unreadable {
+            path: path.clone(),
+            kind: std::io::ErrorKind::PermissionDenied,
+            reason: reason.into(),
+        },
+        LogStatus::Stale { path },
+    ] {
+        assert!(s.apply_log_status(status));
+        let warning = s.guide_warning().unwrap();
+        assert!(warning.contains("[paths] log_file"));
+        assert!(!warning.contains("private-sentinel-dir"));
+        assert!(!warning.contains("private-sentinel-os-reason"));
+    }
+    RECORDS.with_borrow(|records| {
+        assert_eq!(records.len(), 2);
+        for message in records {
+            assert!(message.contains("[paths] log_file"));
+            assert!(!message.contains("private-sentinel-dir"));
+            assert!(!message.contains("private-sentinel-os-reason"));
+        }
+    });
 }
 
 #[test]

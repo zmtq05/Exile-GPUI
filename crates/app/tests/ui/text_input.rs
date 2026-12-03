@@ -367,6 +367,50 @@ fn platform_clipboard_orders_writes_and_reads_across_fields() {
 }
 
 #[test]
+fn platform_clipboard_rejects_overflow_without_reordering_or_cutting() {
+    let (input, cx) = open("first");
+    let (release, gate) = async_channel::bounded::<()>(1);
+    let (started, starts) = async_channel::bounded(1);
+    let writes = Arc::new(Mutex::new(Vec::new()));
+    let completed = writes.clone();
+    cx.update(|_, cx| {
+        cx.set_global(TextInputClipboard::new(
+            || panic!("overflow paste reached the clipboard reader"),
+            move |text| {
+                let (gate, started, completed) = (gate.clone(), started.clone(), completed.clone());
+                async move {
+                    if text == "first" {
+                        started.try_send(()).unwrap();
+                        gate.recv().await.unwrap();
+                    }
+                    completed.lock().unwrap().push(text);
+                    true
+                }
+            },
+        ));
+    });
+
+    cx.simulate_keystrokes("ctrl-a ctrl-c");
+    cx.run_until_parked();
+    starts.try_recv().unwrap();
+    let waiting: Vec<_> = (1..=8).map(|index| format!("copy {index}")).collect();
+    for text in &waiting {
+        input.update(cx, |input, cx| input.set_text(text.as_str(), cx));
+        cx.simulate_keystrokes("ctrl-a ctrl-c");
+    }
+    input.update(cx, |input, cx| input.set_text("keep 😀", cx));
+    cx.simulate_keystrokes("ctrl-a ctrl-c ctrl-x ctrl-v");
+    assert_input(&input, cx, "keep 😀", 0.."keep 😀".len());
+    assert!(writes.lock().unwrap().is_empty());
+
+    release.try_send(()).unwrap();
+    cx.run_until_parked();
+    let expected: Vec<_> = std::iter::once("first".to_owned()).chain(waiting).collect();
+    assert_eq!(*writes.lock().unwrap(), expected);
+    assert_input(&input, cx, "keep 😀", 0.."keep 😀".len());
+}
+
+#[test]
 fn platform_cut_preserves_selection_when_the_clipboard_write_fails() {
     let (input, cx) = open("가😀나");
     let writes = install_clipboard_writer(cx, false);

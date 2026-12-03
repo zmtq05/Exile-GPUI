@@ -206,6 +206,8 @@ pub struct SettingsWindow {
     input: Entity<TextInput>,
     font_composing: bool,
     font_error: bool,
+    copy_diagnostics_error: bool,
+    copy_diagnostics_task: Option<Task<()>>,
     map_mod_search: Entity<TextInput>,
     map_mod_query: String,
     hotkey: Option<Hotkey>,
@@ -319,6 +321,8 @@ impl SettingsWindow {
             input,
             font_composing: false,
             font_error: false,
+            copy_diagnostics_error: false,
+            copy_diagnostics_task: None,
             map_mod_search,
             map_mod_query: String::new(),
             hotkey,
@@ -364,7 +368,7 @@ impl SettingsWindow {
         }
     }
 
-    fn copy_diagnostics(&self, cx: &mut Context<Self>) {
+    fn copy_diagnostics(&mut self, cx: &mut Context<Self>) {
         let model = self.session.read(cx);
         let debug = &model.debug;
         let game = model.session.game().token();
@@ -397,7 +401,15 @@ impl SettingsWindow {
             env!("CARGO_PKG_VERSION"),
             debug.log_paused,
         );
-        TextInputClipboard::copy_text(summary, cx);
+        let written = TextInputClipboard::copy_text(summary, cx);
+        self.copy_diagnostics_task = Some(cx.spawn(async move |view, cx| {
+            let failed = !written.await;
+            let _ = view.update(cx, |view, cx| {
+                view.copy_diagnostics_task = None;
+                view.copy_diagnostics_error = failed;
+                cx.notify();
+            });
+        }));
     }
 
     pub(crate) fn request_close(&mut self, cx: &mut Context<Self>) {

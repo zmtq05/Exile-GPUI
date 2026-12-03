@@ -1,10 +1,10 @@
 use std::collections::{HashMap, HashSet};
 
 use super::conditions::{Bandit, Conditions, all_combinations};
-use super::placeholder::{Piece, parse_template};
+use super::placeholder::{Piece, TemplateError, parse_template};
 use super::schema::{GuideFile, Page, Step, hint_pack_path};
 use super::suggest::suggest;
-use super::view::{self, Guide};
+use super::view::{self, Guide, act_number};
 use crate::acquire::BuildPlan;
 use crate::datapack::{DataPack, Names};
 use crate::game::Game;
@@ -62,11 +62,8 @@ fn describe(c: &Conditions, game: Game, uses_optionals: bool) -> String {
     text
 }
 
-fn file_name(file: &GuideFile) -> String {
-    file.path.file_name().map_or_else(
-        || file.path.display().to_string(),
-        |n| n.to_string_lossy().into_owned(),
-    )
+fn act_file_number(file: &GuideFile) -> Option<u8> {
+    file.path.file_name()?.to_str().and_then(act_number)
 }
 
 fn candidates<'a>(names: &'a Names, r: &TypedRef) -> Vec<(&'a str, &'a str, &'a str)> {
@@ -131,7 +128,7 @@ fn check_step(sink: &mut Sink<'_>, base: &str, step: &Step, pack: &DataPack) {
         sink.push(
             &format!("{base}.quest"),
             DiagnosticKind::UnknownId,
-            format!("알 수 없는 퀘스트 Id입니다: {quest}"),
+            "알 수 없는 퀘스트 Id입니다".into(),
             hint,
         );
     }
@@ -154,7 +151,7 @@ fn check_step(sink: &mut Sink<'_>, base: &str, step: &Step, pack: &DataPack) {
             sink.push(
                 &format!("{base}.reward_offers[{n}]"),
                 DiagnosticKind::UnknownId,
-                format!("알 수 없는 보상 제안 Id입니다: {offer}"),
+                "알 수 없는 보상 제안 Id입니다".into(),
                 hint,
             );
         }
@@ -163,10 +160,10 @@ fn check_step(sink: &mut Sink<'_>, base: &str, step: &Step, pack: &DataPack) {
     for (name, value) in &step.refs {
         let path = format!("{base}.refs.{name}");
         match TypedRef::parse(value) {
-            Err(e) => sink.push(
+            Err(_) => sink.push(
                 &path,
                 DiagnosticKind::KindMismatch,
-                format!("참조 '{value}'를 읽을 수 없습니다: {e}"),
+                "refs 항목의 종류 또는 Id가 올바르지 않습니다".into(),
                 Vec::new(),
             ),
             Ok(r) if !names.contains(&r) => {
@@ -174,7 +171,7 @@ fn check_step(sink: &mut Sink<'_>, base: &str, step: &Step, pack: &DataPack) {
                 sink.push(
                     &path,
                     DiagnosticKind::UnknownId,
-                    format!("알 수 없는 {} Id입니다: {}", r.kind(), r.id()),
+                    format!("알 수 없는 {} Id입니다", r.kind()),
                     hint,
                 );
             }
@@ -191,19 +188,34 @@ fn check_step(sink: &mut Sink<'_>, base: &str, step: &Step, pack: &DataPack) {
     let mut has_hint = false;
     for (path, text) in fields {
         match parse_template(text) {
-            Err(e) => sink.push(
-                &path,
-                DiagnosticKind::Parse,
-                format!("문장 자리표시가 올바르지 않습니다: {e}"),
-                Vec::new(),
-            ),
+            Err(error) => {
+                let detail = match error {
+                    TemplateError::UnknownIcon { at, .. } => {
+                        format!("알 수 없는 아이콘 이름 (위치 {at})")
+                    }
+                    TemplateError::UnknownParticle { at, .. } => {
+                        format!("알 수 없는 조사 (위치 {at})")
+                    }
+                    TemplateError::Unclosed { .. }
+                    | TemplateError::EmptyName { .. }
+                    | TemplateError::StrayClose { .. }
+                    | TemplateError::EmptyQuestItem { .. }
+                    | TemplateError::EmptyHint { .. } => error.to_string(),
+                };
+                sink.push(
+                    &path,
+                    DiagnosticKind::Parse,
+                    format!("문장 자리표시가 올바르지 않습니다: {detail}"),
+                    Vec::new(),
+                );
+            }
             Ok(pieces) => {
                 for piece in &pieces {
                     match piece {
                         Piece::Slot { name, .. } if !step.refs.contains_key(name) => sink.push(
                             &path,
                             DiagnosticKind::MissingPlaceholder,
-                            format!("자리표시 {{{name}}}에 해당하는 refs가 없습니다"),
+                            "문장 자리표시에 해당하는 refs가 없습니다".into(),
                             Vec::new(),
                         ),
                         Piece::Hint(_) => {
@@ -237,13 +249,13 @@ fn check_step(sink: &mut Sink<'_>, base: &str, step: &Step, pack: &DataPack) {
             None => sink.push(
                 &path,
                 DiagnosticKind::Parse,
-                format!("그림 힌트 파일 이름이 올바르지 않습니다: {name}"),
+                "hint에는 경로 없이 그림 힌트 파일 이름만 쓸 수 있습니다".into(),
                 Vec::new(),
             ),
             Some(relative) if !pack.dir.join(&relative).is_file() => sink.push(
                 &path,
                 DiagnosticKind::UnknownId,
-                format!("팩에 그림 힌트 파일이 없습니다: {}", relative.display()),
+                "팩에 hint의 그림 파일이 없습니다".into(),
                 Vec::new(),
             ),
             Some(_) => {}
@@ -271,7 +283,7 @@ fn check_page(sink: &mut Sink<'_>, base: &str, page: &Page, names: &Names) {
         sink.push(
             &format!("{base}.area"),
             DiagnosticKind::UnknownId,
-            format!("알 수 없는 지역 Id입니다: {}", page.area),
+            "알 수 없는 지역 Id입니다".into(),
             hint,
         );
     }
@@ -316,8 +328,8 @@ fn check_page_lengths<'a>(
                             &format!("section[{s}].page[{p}].step[{t}].id"),
                             DiagnosticKind::PageTooLong,
                             format!(
-                                "{}막 지역 {}, 시작 단계 {}: 가이드 {lines}줄 (최대 {MAX_PAGE_GUIDE_LINES}줄); {}",
-                                file.meta.act, page.area, first.id, describe(c)
+                                "{}막 가이드 페이지가 {lines}줄입니다 (최대 {MAX_PAGE_GUIDE_LINES}줄). 조건: {}",
+                                file.meta.act, describe(c)
                             ),
                             Vec::new(),
                         );
@@ -340,17 +352,14 @@ fn check_impl(guide: &Guide, pack: &DataPack, build: Option<&BuildPlan>) -> Vec<
     let mut out = Vec::new();
     let pack_patch = match pack.patch() {
         Ok(p) => Some(p),
-        Err(e) => {
+        Err(_) => {
             out.push(Diagnostic {
                 file: pack.dir.join("meta.json"),
                 line: 1,
                 column: 1,
                 severity: crate::Severity::Error,
                 kind: DiagnosticKind::Parse,
-                message: format!(
-                    "데이터 팩 patch '{}'를 읽을 수 없습니다: {e}",
-                    pack.meta.patch
-                ),
+                message: "데이터 팩 patch에 유효한 패치 번호가 필요합니다".into(),
                 suggestions: Vec::new(),
             });
             None
@@ -366,7 +375,7 @@ fn check_impl(guide: &Guide, pack: &DataPack, build: Option<&BuildPlan>) -> Vec<
     });
     let combo_count = combos.clone().count();
     let mut acts: HashSet<u8> = HashSet::new();
-    let mut step_ids: HashMap<&str, (String, u32)> = HashMap::new();
+    let mut step_ids: HashMap<&str, (Option<u8>, u32)> = HashMap::new();
 
     for file in &guide.files {
         let mut sink = Sink {
@@ -382,21 +391,18 @@ fn check_impl(guide: &Guide, pack: &DataPack, build: Option<&BuildPlan>) -> Vec<
                         DiagnosticKind::Parse,
                         format!(
                             "이 가이드는 데이터 팩 {} 이상이 필요한데 현재 팩은 {}입니다",
-                            file.meta.datapack_min, pack_patch
+                            min, pack_patch
                         ),
                         Vec::new(),
                     );
                     continue;
                 }
                 Ok(_) => {}
-                Err(e) => {
+                Err(_) => {
                     sink.push(
                         "meta.datapack_min",
                         DiagnosticKind::Parse,
-                        format!(
-                            "datapack_min '{}'을 읽을 수 없습니다: {e}",
-                            file.meta.datapack_min
-                        ),
+                        "datapack_min에 유효한 패치 번호가 필요합니다".into(),
                         Vec::new(),
                     );
                     continue;
@@ -435,17 +441,13 @@ fn check_impl(guide: &Guide, pack: &DataPack, build: Option<&BuildPlan>) -> Vec<
                 .collect();
             if !empty_in.is_empty() {
                 let message = if section.pages.is_empty() {
-                    format!("구간 '{}'에 페이지가 없습니다", section.id)
+                    "구간에 페이지가 없습니다".into()
                 } else if empty_in.len() == combo_count {
-                    format!(
-                        "구간 '{}'에는 어떤 조건에서도 보이는 단계가 없습니다",
-                        section.id
-                    )
+                    "구간에 어떤 조건에서도 보이는 단계가 없습니다".into()
                 } else {
                     let list: Vec<String> = empty_in.into_iter().map(describe).collect();
                     format!(
-                        "구간 '{}'에는 보이는 단계가 없는 조건이 있습니다: {}",
-                        section.id,
+                        "구간에 보이는 단계가 없는 조건이 있습니다: {}",
                         list.join("; ")
                     )
                 };
@@ -466,17 +468,20 @@ fn check_impl(guide: &Guide, pack: &DataPack, build: Option<&BuildPlan>) -> Vec<
                         .get(&format!("{base}.id"))
                         .map_or(1, |l| l.line);
                     match step_ids.get(step.id.as_str()) {
-                        Some((first_file, first_line)) => sink.push(
-                            &format!("{base}.id"),
-                            DiagnosticKind::DuplicateId,
-                            format!(
-                                "단계 Id '{}'가 겹칩니다. 처음 위치: {first_file}:{first_line}",
-                                step.id
-                            ),
-                            Vec::new(),
-                        ),
+                        Some((first_act, first_line)) => {
+                            let first = first_act.map_or_else(
+                                || format!("{first_line}줄"),
+                                |act| format!("act-{act}.toml:{first_line}"),
+                            );
+                            sink.push(
+                                &format!("{base}.id"),
+                                DiagnosticKind::DuplicateId,
+                                format!("단계 Id가 겹칩니다. 처음 위치: {first}"),
+                                Vec::new(),
+                            );
+                        }
                         None => {
-                            step_ids.insert(step.id.as_str(), (file_name(file), here));
+                            step_ids.insert(step.id.as_str(), (act_file_number(file), here));
                         }
                     }
                     check_step(&mut sink, &base, step, pack);

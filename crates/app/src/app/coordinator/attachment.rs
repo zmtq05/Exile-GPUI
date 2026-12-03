@@ -32,6 +32,7 @@ use crate::{
     overlay::request_place,
     restart,
     session::{NoticeLevel, UiNotice},
+    ui::map_info::MapInfoWindow,
 };
 
 const HOOK_RESTART_LIMIT: usize = 3;
@@ -45,6 +46,22 @@ fn hook_restart_allowed(restarts: &[Instant], now: Instant) -> bool {
         .take(HOOK_RESTART_LIMIT)
         .count()
         < HOOK_RESTART_LIMIT
+}
+
+impl Attached {
+    pub(in crate::app) async fn stop_after_closing_map_info(
+        current: Option<Self>,
+        map_info: Option<MapInfoWindow>,
+        cx: &mut AsyncApp,
+    ) {
+        // The map panel owns a strong hook reference while its mouse watcher is active.
+        if let Some(popup) = map_info {
+            popup.close(cx);
+        }
+        if let Some(current) = current {
+            current.stop(cx).await;
+        }
+    }
 }
 
 impl Coordinator {
@@ -202,7 +219,12 @@ impl Coordinator {
                 input_age,
             )
         });
-        current.stop(cx).await;
+        Attached::stop_after_closing_map_info(
+            Some(current),
+            self.overlays.map_info.take().map(|(popup, _)| popup),
+            cx,
+        )
+        .await;
         let pack = self
             .model
             .read_with(cx, |model, _| Arc::clone(model.session.pack()));
@@ -289,8 +311,8 @@ impl Coordinator {
                 return;
             }
             let path = AppDirs::last_game_path(&self.dirs.home);
-            if let Err(error) = save_atomic_bytes(&path, detected.token().as_bytes()) {
-                log::warn!(target: LOG_TARGET, "마지막으로 감지한 게임을 저장하지 못했습니다: {error}");
+            if save_atomic_bytes(&path, detected.token().as_bytes()).is_err() {
+                log::warn!(target: LOG_TARGET, "마지막으로 감지한 게임을 저장하지 못했습니다");
             }
             if switching {
                 log::info!(
@@ -303,7 +325,7 @@ impl Coordinator {
                     Ok(()) => self.ready_menu = Some(MenuInput::RestartStarted),
                     Err(error) => {
                         self.game_restart_failed = true;
-                        log::error!(target: LOG_TARGET, "게임 전환을 위해 다시 시작하지 못했습니다: {error}");
+                        log::error!(target: LOG_TARGET, "게임 전환을 위해 다시 시작하지 못했습니다");
                         self.windows.notices.push(UiNotice::new(
                             "restart",
                             format!("다시 시작하지 못했습니다: {error}"),
@@ -325,7 +347,7 @@ impl Coordinator {
                 Err(error) if error.code().0 as u32 == 0x80070005 => self.windows.notices.push(
                     UiNotice::new("elevation", "훅과 키 보내기가 막힙니다", NoticeLevel::Error),
                 ),
-                Err(error) => log::warn!(target: LOG_TARGET, "게임 권한 확인 실패: {error}"),
+                Err(_) => log::warn!(target: LOG_TARGET, "게임 권한 확인 실패"),
                 Ok(false) => {}
             }
         }
@@ -401,11 +423,10 @@ impl Coordinator {
             &self.settings.paths,
             &current.game.exe_path,
             active_game,
-            |key, path, found| {
+            |key, _, found| {
                 log::warn!(
                     target: LOG_TARGET,
-                    "[paths] {key}를 무시합니다: {} (현재: {}, 경로: {})",
-                    path.display(),
+                    "[paths] {key}를 무시합니다 (현재: {}, 설정: {})",
                     active_game.label(),
                     found.label(),
                 );
@@ -444,7 +465,7 @@ impl Coordinator {
                 model.session.apply_log_status(LogStatus::Unreadable {
                     path: log_path.clone(),
                     kind: error.kind(),
-                    reason: format!("로그 스레드 시작 실패: {error}"),
+                    reason: "로그 스레드 시작 실패".into(),
                 });
                 cx.notify();
             }),
@@ -468,9 +489,9 @@ impl Coordinator {
         );
         log::info!(
             target: LOG_TARGET,
-            "game attached pid={} rect={rect:?} scale={scale} log={}",
-            current.game.pid,
-            log_path.display()
+            "game attached game={} log_reader={}",
+            active_game.label(),
+            if current.log.is_some() { "started" } else { "unavailable" }
         );
         self.attached = Some(current);
         self.tray.set_connected(true);

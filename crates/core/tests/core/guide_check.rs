@@ -49,11 +49,7 @@ fn bad_inline_icon_reports_its_text_line() {
     assert_eq!(diags[0].kind, DiagnosticKind::Parse);
     assert_eq!(diags[0].line, line_containing(&text, "{@teleport}"));
     assert_eq!(diags[0].file, path);
-    assert!(
-        diags[0]
-            .message
-            .contains("알 수 없는 아이콘 이름 'teleport'")
-    );
+    assert!(diags[0].message.contains("알 수 없는 아이콘 이름"));
 }
 
 #[test]
@@ -107,7 +103,7 @@ fn missing_placeholder() {
     assert_eq!(d.len(), 1, "{d:?}");
     assert_eq!(d[0].kind, DiagnosticKind::MissingPlaceholder);
     assert_eq!(d[0].line, line_containing(&text, "{place}"));
-    assert!(d[0].message.contains("place"));
+    assert!(d[0].message.contains("refs"));
 }
 
 #[test]
@@ -263,6 +259,45 @@ fn picture_hint_requires_both_a_picture_and_an_emphasis() {
 }
 
 #[test]
+fn rejected_guide_values_keep_source_locations_without_echoing_private_paths() {
+    let private = r"C:\Users\synthetic-private-user\secret.png";
+    let hint = format!("text = '{{@hint:그림}}'\nhint = '{private}'");
+    for (body, field, kind) in [
+        (hint, "hint =", DiagnosticKind::Parse),
+        (
+            format!("{OK_BODY}\nrefs = {{ a = '{private}' }}"),
+            "refs =",
+            DiagnosticKind::KindMismatch,
+        ),
+        (
+            format!("text = '{{@{private}}}'"),
+            "text =",
+            DiagnosticKind::Parse,
+        ),
+        (
+            format!("{OK_BODY}\nreward_offers = ['{private}']"),
+            "reward_offers =",
+            DiagnosticKind::UnknownId,
+        ),
+    ] {
+        let text = doc("3.29", &body);
+        let diagnostics = check_inline(&text);
+        let [diagnostic] = diagnostics.as_slice() else {
+            panic!("{diagnostics:?}");
+        };
+        assert_eq!(diagnostic.kind, kind);
+        assert!(diagnostic.file.ends_with("act-1.toml"));
+        assert_eq!(diagnostic.line, line_containing(&text, field));
+        assert!(!diagnostic.message.contains("synthetic-private-user"));
+        assert!(!diagnostic.message.contains("secret.png"));
+        if field == "hint =" {
+            assert!(diagnostic.message.contains("hint"));
+            assert!(!diagnostic.message.contains(private));
+        }
+    }
+}
+
+#[test]
 fn page_length_counts_only_lines_visible_together() {
     let text = doc(
         "3.29",
@@ -290,8 +325,7 @@ when = {{ bandit = ["oak"], league_start = false }}
     assert_eq!(warning.kind, DiagnosticKind::PageTooLong);
     assert_eq!(warning.line, line_containing(&text, "id = \"x\""));
     for detail in [
-        "1_1_1",
-        "시작 단계 x",
+        "1막 가이드 페이지",
         "bandit=Oak",
         "league_start=false",
         "library=true",
@@ -493,7 +527,7 @@ fn unknown_reward_offer() {
     assert_eq!(d.len(), 1, "{d:?}");
     assert_eq!(d[0].kind, DiagnosticKind::UnknownId);
     assert_eq!(d[0].line, line_containing(&text, "reward_offers"));
-    assert!(d[0].message.contains("nope"));
+    assert!(d[0].message.contains("보상 제안 Id"));
 }
 
 #[test]
@@ -531,7 +565,7 @@ fn missing_placeholder_in_sub_only() {
     assert_eq!(d.len(), 1, "{d:?}");
     assert_eq!(d[0].kind, DiagnosticKind::MissingPlaceholder);
     assert_eq!(d[0].line, line_containing(&text, "sub = "));
-    assert!(d[0].message.contains('b'));
+    assert!(d[0].message.contains("refs"));
 }
 
 #[test]

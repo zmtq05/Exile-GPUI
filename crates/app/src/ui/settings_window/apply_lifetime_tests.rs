@@ -177,7 +177,7 @@ fn diagnostic_copy_reads_live_state_with_debug_panel_off() {
 }
 
 #[test]
-fn diagnostic_copy_waits_for_the_background_writer_without_exposing_failures() {
+fn diagnostic_copy_reports_background_failure_until_a_successful_retry() {
     let mut app = TestAppContext::single();
     let (path, settings, session) = setup(&mut app, "diagnostic-copy-background", |_| Ok(()));
     session.update(&mut app, |model, _| {
@@ -218,6 +218,8 @@ fn diagnostic_copy_waits_for_the_background_writer_without_exposing_failures() {
         .unwrap()
         .center();
     cx.write_to_clipboard(ClipboardItem::new_string("sentinel".into()));
+    let error = "settings-copy-diagnostics-error";
+    assert!(cx.debug_bounds(error).is_none());
 
     for succeeds in [false, true] {
         cx.simulate_click(copy, modifiers);
@@ -232,6 +234,7 @@ fn diagnostic_copy_waits_for_the_background_writer_without_exposing_failures() {
         );
         release.try_send(succeeds).unwrap();
         cx.run_until_parked();
+        assert_eq!(cx.debug_bounds(error).is_some(), !succeeds);
         assert!(cx.debug_bounds("settings-save-error").is_none());
         if !succeeds {
             assert!(writes.is_empty());

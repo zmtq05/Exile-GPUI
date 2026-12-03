@@ -9,7 +9,9 @@ use windows::Graphics::Capture::{
 };
 use windows::Graphics::DirectX::{Direct3D11::IDirect3DDevice, DirectXPixelFormat};
 use windows::Graphics::SizeInt32;
-use windows::Win32::Foundation::{HMODULE, POINT, RECT, RO_E_CLOSED, RPC_E_CHANGED_MODE};
+use windows::Win32::Foundation::{
+    ERROR_RETRY, HMODULE, POINT, RECT, RO_E_CLOSED, RPC_E_CHANGED_MODE,
+};
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
@@ -21,12 +23,32 @@ use windows::Win32::System::WinRT::{
     Graphics::Capture::IGraphicsCaptureItemInterop,
     RO_INIT_MULTITHREADED, RoInitialize, RoUninitialize,
 };
-use windows::core::{IInspectable, Interface};
+use windows::core::{HRESULT, IInspectable, Interface};
 
 use super::{CaptureError, api_error, client_size, empty_image, native};
 use crate::{Hwnd, PhysicalRect};
 
 const FORMAT: DirectXPixelFormat = DirectXPixelFormat::B8G8R8A8UIntNormalized;
+
+fn crop_origin(
+    mut frame_bounds: impl FnMut() -> Result<RECT, CaptureError>,
+    mut client_to_screen: impl FnMut() -> Result<POINT, CaptureError>,
+) -> Result<(i64, i64), CaptureError> {
+    for _ in 0..3 {
+        let before = frame_bounds()?;
+        let origin = client_to_screen()?;
+        if frame_bounds()? == before {
+            return Ok((
+                i64::from(origin.x) - i64::from(before.left),
+                i64::from(origin.y) - i64::from(before.top),
+            ));
+        }
+    }
+    Err(api_error(windows::core::Error::new(
+        HRESULT::from_win32(ERROR_RETRY.0),
+        "캡처 좌표를 읽는 동안 게임 창이 계속 이동했습니다",
+    )))
+}
 
 fn optional_frame<T>(result: windows::core::Result<T>) -> Result<Option<T>, CaptureError> {
     match result {
@@ -414,25 +436,31 @@ impl WgcCapturer {
 
     fn read_region(&mut self, hwnd: Hwnd, region: PhysicalRect) -> Result<Image, CaptureError> {
         let session = self.session.as_mut().unwrap();
-        let mut bounds = RECT::default();
-        unsafe {
-            DwmGetWindowAttribute(
-                native(hwnd),
-                DWMWA_EXTENDED_FRAME_BOUNDS,
-                (&mut bounds as *mut RECT).cast(),
-                size_of::<RECT>() as u32,
-            )
-        }
-        .map_err(api_error)?;
-        let mut origin = POINT {
-            x: region.x,
-            y: region.y,
-        };
-        unsafe { ClientToScreen(native(hwnd), &mut origin) }
-            .ok()
-            .map_err(api_error)?;
-        let x = origin.x as i64 - bounds.left as i64;
-        let y = origin.y as i64 - bounds.top as i64;
+        let (x, y) = crop_origin(
+            || {
+                let mut bounds = RECT::default();
+                unsafe {
+                    DwmGetWindowAttribute(
+                        native(hwnd),
+                        DWMWA_EXTENDED_FRAME_BOUNDS,
+                        (&mut bounds as *mut RECT).cast(),
+                        size_of::<RECT>() as u32,
+                    )
+                }
+                .map_err(api_error)?;
+                Ok(bounds)
+            },
+            || {
+                let mut origin = POINT {
+                    x: region.x,
+                    y: region.y,
+                };
+                unsafe { ClientToScreen(native(hwnd), &mut origin) }
+                    .ok()
+                    .map_err(api_error)?;
+                Ok(origin)
+            },
+        )?;
         let source = &session.previous.as_ref().unwrap().texture;
         let mut desc = D3D11_TEXTURE2D_DESC::default();
         unsafe {
@@ -513,10 +541,48 @@ impl WgcCapturer {
 #[cfg(test)]
 mod tests {
     use super::{
-        CaptureError, D3D11_MAPPED_SUBRESOURCE, SizeInt32, discard_resized_frame, mapped_row_bytes,
-        select_capture_frame, validate_cached_client_size,
+        CaptureError, D3D11_MAPPED_SUBRESOURCE, ERROR_RETRY, HRESULT, POINT, RECT, SizeInt32,
+        crop_origin, discard_resized_frame, mapped_row_bytes, select_capture_frame,
+        validate_cached_client_size,
     };
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
+
+    #[test]
+    fn crop_origin_retries_when_the_window_moves_during_coordinate_conversion() {
+        for keeps_moving in [false, true] {
+            let offset = Cell::new(0);
+            let conversions = Cell::new(0);
+            let result = crop_origin(
+                || {
+                    let offset = offset.get();
+                    Ok(RECT {
+                        left: 100 + offset,
+                        top: 200 - offset,
+                        right: 900 + offset,
+                        bottom: 800 - offset,
+                    })
+                },
+                || {
+                    if conversions.get() == 0 || keeps_moving {
+                        offset.set(offset.get() + 30);
+                    }
+                    conversions.set(conversions.get() + 1);
+                    Ok(POINT {
+                        x: 112 + offset.get(),
+                        y: 218 - offset.get(),
+                    })
+                },
+            );
+            if keeps_moving {
+                assert!(matches!(result, Err(CaptureError::Api(error))
+                    if error.code() == HRESULT::from_win32(ERROR_RETRY.0)));
+                assert_eq!(conversions.get(), 3);
+            } else {
+                assert_eq!(result.unwrap(), (12, 18));
+                assert_eq!(conversions.get(), 2);
+            }
+        }
+    }
 
     #[test]
     fn mapped_rows_require_data_and_enough_pitch() {

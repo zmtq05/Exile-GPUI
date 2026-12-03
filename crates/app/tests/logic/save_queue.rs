@@ -150,3 +150,45 @@ fn deleting_missing_path_succeeds_and_failure_does_not_stop_worker() {
     queue.shutdown();
     assert_eq!(fs::read(path).unwrap(), b"latest");
 }
+
+#[test]
+fn failed_slot_delete_is_retried_on_shutdown_unless_a_newer_write_supersedes_it() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    for recreate in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("slot-2.json");
+        fs::write(&path, b"old").unwrap();
+        let locked = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&path)
+            .unwrap();
+        let (tx, rx) = async_channel::unbounded();
+        let queue = SaveQueue::start(tx);
+        let removed = queue.remove(path.clone());
+        let failed = rx.recv_blocking().unwrap();
+        assert_eq!(failed.path, path);
+        assert_eq!(failed.generation, removed);
+        assert!(failed.result.is_err());
+        drop(locked);
+
+        let expected = if recreate {
+            queue.request(path.clone(), b"recreated".to_vec())
+        } else {
+            removed
+        };
+        queue.shutdown();
+
+        let done = rx.try_recv().unwrap();
+        assert_eq!(done.path, path);
+        assert_eq!(done.generation, expected);
+        assert_eq!(done.result, Ok(()));
+        assert_eq!(rx.try_recv(), Err(async_channel::TryRecvError::Closed));
+        if recreate {
+            assert_eq!(fs::read(path).unwrap(), b"recreated");
+        } else {
+            assert!(!path.exists());
+        }
+    }
+}

@@ -374,6 +374,30 @@ mod tests {
                 .text
                 .contains("act-1.toml:1: 가이드 파일을 읽을 수 없습니다")
         );
+
+        let private = r"C:\Users\synthetic-private-user\secret.png";
+        let original = include_str!("../../core/tests/fixtures/guide/valid/act-1.toml");
+        let text = original.replace(
+            "recommended_level = 1",
+            &format!("sub = ['{{@hint:그림}}']\nhint = '{private}'\nrecommended_level = 1"),
+        );
+        let line = text
+            .lines()
+            .position(|line| line.starts_with("hint ="))
+            .unwrap()
+            + 1;
+        std::fs::write(&file, text).unwrap();
+        let notice = apply_guide_reload(&mut session, load_guide(&dirs, &pack));
+        assert_eq!(notice.level, NoticeLevel::Error);
+        assert!(notice.text.contains(&format!("act-1.toml:{line}: hint")));
+        for private in [
+            private,
+            "synthetic-private-user",
+            "secret.png",
+            "private-user-dir-xyz",
+        ] {
+            assert!(!notice.text.contains(private));
+        }
     }
 
     #[test]

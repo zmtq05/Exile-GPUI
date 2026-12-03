@@ -234,6 +234,31 @@ fn broken_guide_reports_err_with_line() {
 }
 
 #[test]
+fn rejected_hint_path_is_absent_from_watcher_diagnostics() {
+    let f = Fixture::new();
+    let (_watcher, rx) = f.spawn();
+    let private = r"C:\Users\synthetic-private-user\secret.png";
+    let text = format!(
+        "[meta]\nformat_version = 3\nact = 1\ndatapack_min = '3.29'\n\
+         [[section]]\nid = 'test'\n[[section.page]]\narea = '1_1_1'\n\
+         [[section.page.step]]\nid = 'a1-001'\ntext = '{{@hint:그림}}'\nhint = '{private}'\n"
+    );
+    fs::write(f.home.path().join("guide/act-1.toml"), text).unwrap();
+    let WatchResult::Guide(Err(errors)) = receive(&rx) else {
+        panic!("가이드 오류가 필요합니다")
+    };
+    let [diagnostic] = errors.as_slice() else {
+        panic!("{errors:?}");
+    };
+    assert!(diagnostic.file.ends_with("act-1.toml"));
+    assert_eq!(diagnostic.line, 12);
+    assert!(diagnostic.message.contains("hint"));
+    for private in [private, "synthetic-private-user", "secret.png"] {
+        assert!(!diagnostic.message.contains(private));
+    }
+}
+
+#[test]
 fn dropping_watcher_closes_results_promptly() {
     let f = Fixture::new();
     let (watcher, rx) = f.spawn();

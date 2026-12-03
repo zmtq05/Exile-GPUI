@@ -17,6 +17,9 @@ use gpui::{
 
 use super::theme;
 
+const CLIPBOARD_QUEUE_CAPACITY: usize = 8;
+pub(super) const COPY_ERROR: &str = "클립보드에 복사하지 못했습니다";
+
 pub struct TextInputClipboard {
     jobs: Sender<ClipboardJob>,
     worker: RefCell<Option<BoxFuture<'static, ()>>>,
@@ -37,7 +40,7 @@ impl TextInputClipboard {
     where
         F: Future<Output = bool> + Send + 'static,
     {
-        let (jobs, queue) = async_channel::unbounded();
+        let (jobs, queue) = async_channel::bounded(CLIPBOARD_QUEUE_CAPACITY);
         // One worker runs both reads and writes in their submission order.
         let worker: BoxFuture<'static, ()> = Box::pin(async move {
             while let Ok(job) = queue.recv().await {
@@ -68,8 +71,16 @@ impl TextInputClipboard {
         if let Some(worker) = self.worker.borrow_mut().take() {
             cx.background_executor().spawn(worker).detach();
         }
-        // If the worker has shut down, dropping the job cancels its result.
-        let _ = self.jobs.try_send(job);
+        if let Err(error) = self.jobs.try_send(job) {
+            match error.into_inner() {
+                ClipboardJob::Read(result) => {
+                    let _ = result.send(None);
+                }
+                ClipboardJob::Write(_, result) => {
+                    let _ = result.send(false);
+                }
+            }
+        }
     }
 
     fn write(&self, text: String, cx: &App) -> oneshot::Receiver<bool> {
@@ -78,11 +89,18 @@ impl TextInputClipboard {
         written
     }
 
-    pub(super) fn copy_text(text: String, cx: &mut App) {
-        if let Some(io) = cx.try_global::<Self>() {
-            drop(io.write(text, cx));
+    pub(super) fn copy_text(text: String, cx: &mut App) -> impl Future<Output = bool> + use<> {
+        let written = if let Some(io) = cx.try_global::<Self>() {
+            Some(io.write(text, cx))
         } else {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
+            None
+        };
+        async move {
+            match written {
+                Some(result) => result.await.unwrap_or(false),
+                None => true,
+            }
         }
     }
 }

@@ -7,7 +7,8 @@ use std::{
     thread::{self, JoinHandle},
 };
 
-use exile_core::{state::store::save_atomic_bytes, timer::CampaignCsv};
+use exile_core::{log::tail::FileIdentity, state::store::save_atomic_bytes, timer::CampaignCsv};
+use exile_platform::file_id::identity;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SaveDone {
@@ -16,10 +17,22 @@ pub struct SaveDone {
     pub result: Result<(), String>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct CsvPosition {
+    identity: Option<FileIdentity>,
+    len: u64,
+}
+
+struct PartialCsvWrite {
+    position: CsvPosition,
+    unwritten: Vec<u8>,
+    // Rows added after this attempt follow the suffix if the same file is reopened.
+    rows_len: usize,
+}
+
+#[derive(Default)]
 struct CsvBatch {
-    /// Unwritten byte suffix retained after a partial disk write so retries finish
-    /// the interrupted payload without duplicating BOM, header, or already-written rows.
-    unwritten_prefix: Vec<u8>,
+    partial: Option<PartialCsvWrite>,
     header: String,
     rows: String,
 }
@@ -27,14 +40,14 @@ struct CsvBatch {
 impl CsvBatch {
     fn from_csv(csv: CampaignCsv) -> Self {
         Self {
-            unwritten_prefix: Vec::new(),
+            partial: None,
             header: csv.header,
             rows: csv.row,
         }
     }
 
     fn append_newer(&mut self, newer: CsvBatch) {
-        debug_assert!(newer.unwritten_prefix.is_empty());
+        debug_assert!(newer.partial.is_none());
         self.rows.push_str(&newer.rows);
     }
 }
@@ -47,15 +60,19 @@ enum Operation {
 
 fn write_csv_batch(
     writer: &mut impl Write,
-    initial_len: u64,
+    position: CsvPosition,
     batch: &mut CsvBatch,
 ) -> io::Result<()> {
     let mut payload = Vec::new();
-    if !batch.unwritten_prefix.is_empty() {
-        payload.extend_from_slice(&batch.unwritten_prefix);
-        payload.extend_from_slice(batch.rows.as_bytes());
+    batch.partial = batch
+        .partial
+        .take()
+        .filter(|partial| partial.position == position);
+    if let Some(partial) = &batch.partial {
+        payload.extend_from_slice(&partial.unwritten);
+        payload.extend_from_slice(&batch.rows.as_bytes()[partial.rows_len..]);
     } else {
-        if initial_len == 0 {
+        if position.len == 0 {
             payload.extend_from_slice("\u{FEFF}".as_bytes());
             payload.extend_from_slice(batch.header.as_bytes());
         }
@@ -63,30 +80,30 @@ fn write_csv_batch(
     }
 
     let mut written = 0;
-    while written < payload.len() {
+    let error = loop {
+        if written == payload.len() {
+            return Ok(());
+        }
         match writer.write(&payload[written..]) {
             Ok(0) => {
-                if written > 0 {
-                    batch.unwritten_prefix = payload[written..].to_vec();
-                    batch.rows.clear();
-                }
-                return Err(io::Error::new(
-                    io::ErrorKind::WriteZero,
-                    "failed to write whole buffer",
-                ));
+                break io::Error::new(io::ErrorKind::WriteZero, "failed to write whole buffer");
             }
             Ok(n) => written += n,
-            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-            Err(error) => {
-                if written > 0 {
-                    batch.unwritten_prefix = payload[written..].to_vec();
-                    batch.rows.clear();
-                }
-                return Err(error);
-            }
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(error) => break error,
         }
+    };
+    if written > 0 {
+        batch.partial = Some(PartialCsvWrite {
+            position: CsvPosition {
+                len: position.len + written as u64,
+                ..position
+            },
+            unwritten: payload[written..].to_vec(),
+            rows_len: batch.rows.len(),
+        });
     }
-    Ok(())
+    Err(error)
 }
 
 fn append_csv(path: &Path, batch: &mut CsvBatch) -> io::Result<()> {
@@ -94,8 +111,11 @@ fn append_csv(path: &Path, batch: &mut CsvBatch) -> io::Result<()> {
         .append(true)
         .create(true)
         .open(path)?;
-    let initial_len = file.metadata()?.len();
-    write_csv_batch(&mut file, initial_len, batch)
+    let position = CsvPosition {
+        identity: identity(&file).ok(),
+        len: file.metadata()?.len(),
+    };
+    write_csv_batch(&mut file, position, batch)
 }
 
 #[derive(Default)]
@@ -103,6 +123,7 @@ struct Pending {
     operations: HashMap<PathBuf, (u64, Operation)>,
     generations: HashMap<PathBuf, u64>,
     failed_csv: HashMap<PathBuf, CsvBatch>,
+    failed_removes: HashMap<PathBuf, u64>,
     /// Latest generation of a superseding `Write` or `Remove` per path so an
     /// in-flight `AppendCsv` failure never resurrects rows across a reset/delete.
     csv_barrier: HashMap<PathBuf, u64>,
@@ -159,7 +180,9 @@ impl SaveQueue {
                         pending = wake.wait(pending).expect("save queue mutex poisoned");
                     }
                     if pending.operations.is_empty() {
-                        if pending.failed_csv.is_empty() || pending.shutdown_retried {
+                        if pending.shutdown_retried
+                            || (pending.failed_csv.is_empty() && pending.failed_removes.is_empty())
+                        {
                             return;
                         }
                         pending.shutdown_retried = true;
@@ -167,6 +190,7 @@ impl SaveQueue {
                             operations,
                             generations,
                             failed_csv,
+                            failed_removes,
                             ..
                         } = &mut *pending;
                         for (path, csv) in failed_csv.drain() {
@@ -174,6 +198,9 @@ impl SaveQueue {
                             *generation =
                                 generation.checked_add(1).expect("save generation overflow");
                             operations.insert(path, (*generation, Operation::AppendCsv(csv)));
+                        }
+                        for (path, generation) in failed_removes.drain() {
+                            operations.insert(path, (generation, Operation::Remove));
                         }
                     }
                     let path = pending.operations.keys().next().cloned().unwrap();
@@ -193,15 +220,7 @@ impl SaveQueue {
                             if !superseded {
                                 match pending.operations.get_mut(&path) {
                                     Some((_, Operation::AppendCsv(newer))) => {
-                                        let newer_batch = std::mem::replace(
-                                            newer,
-                                            CsvBatch {
-                                                unwritten_prefix: Vec::new(),
-                                                header: String::new(),
-                                                rows: String::new(),
-                                            },
-                                        );
-                                        batch.append_newer(newer_batch);
+                                        batch.append_newer(std::mem::take(newer));
                                         *newer = batch;
                                     }
                                     Some(_) => {}
@@ -220,7 +239,15 @@ impl SaveQueue {
                     Operation::Remove => match fs::remove_file(&path) {
                         Ok(()) => Ok(()),
                         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-                        Err(error) => Err(error.to_string()),
+                        Err(error) => {
+                            let mut pending = lock.lock().expect("save queue mutex poisoned");
+                            if !pending.shutdown_retried
+                                && pending.generations.get(&path) == Some(&generation)
+                            {
+                                pending.failed_removes.insert(path.clone(), generation);
+                            }
+                            Err(error.to_string())
+                        }
                     },
                 };
                 let _ = done.send_blocking(SaveDone {
@@ -257,32 +284,17 @@ impl SaveQueue {
         *generation = generation.checked_add(1).expect("save generation overflow");
         let generation = *generation;
         let stashed = pending.failed_csv.remove(&path);
+        pending.failed_removes.remove(&path);
         match &mut operation {
             Operation::AppendCsv(batch) => {
                 if let Some((_, Operation::AppendCsv(mut previous))) =
                     pending.operations.remove(&path)
                 {
-                    let newer = std::mem::replace(
-                        batch,
-                        CsvBatch {
-                            unwritten_prefix: Vec::new(),
-                            header: String::new(),
-                            rows: String::new(),
-                        },
-                    );
-                    previous.append_newer(newer);
+                    previous.append_newer(std::mem::take(batch));
                     *batch = previous;
                 }
                 if let Some(mut stashed) = stashed {
-                    let newer = std::mem::replace(
-                        batch,
-                        CsvBatch {
-                            unwritten_prefix: Vec::new(),
-                            header: String::new(),
-                            rows: String::new(),
-                        },
-                    );
-                    stashed.append_newer(newer);
+                    stashed.append_newer(std::mem::take(batch));
                     *batch = stashed;
                 }
             }
@@ -460,47 +472,52 @@ mod tests {
     }
 
     #[test]
-    fn csv_partial_write_retains_unwritten_suffix_without_duplication() {
+    fn csv_partial_utf8_write_resumes_original_or_restarts_replacement() {
         struct ShortWriter {
-            buf: Vec<u8>,
-            fail_after: Option<usize>,
+            file: fs::File,
+            remaining: usize,
         }
         impl Write for ShortWriter {
             fn write(&mut self, data: &[u8]) -> io::Result<usize> {
-                if let Some(limit) = self.fail_after.take() {
-                    let take = limit.min(data.len());
-                    self.buf.extend_from_slice(&data[..take]);
-                    return Ok(take);
-                }
-                if self.buf.len() == 5 {
+                if self.remaining == 0 {
                     return Err(io::Error::new(io::ErrorKind::StorageFull, "disk full"));
                 }
-                self.buf.extend_from_slice(data);
-                Ok(data.len())
+                let written = self.file.write(&data[..self.remaining.min(data.len())])?;
+                self.remaining -= written;
+                Ok(written)
             }
             fn flush(&mut self) -> io::Result<()> {
-                Ok(())
+                self.file.flush()
             }
         }
 
-        let mut writer = ShortWriter {
-            buf: Vec::new(),
-            fail_after: Some(5),
-        };
-        let mut batch = CsvBatch::from_csv(campaign_csv("2026-01-01,1:00\n"));
-        assert!(write_csv_batch(&mut writer, 0, &mut batch).is_err());
-        assert_eq!(writer.buf.len(), 5);
-        assert!(!batch.unwritten_prefix.is_empty());
-
-        // Newer row arrives before retry; writer now succeeds (non-empty file).
-        batch.append_newer(CsvBatch::from_csv(campaign_csv("2026-01-02,2:00\n")));
-        let mut full_writer = writer.buf;
-        let current_len = full_writer.len() as u64;
-        write_csv_batch(&mut full_writer, current_len, &mut batch).unwrap();
-        assert_eq!(
-            String::from_utf8(full_writer).unwrap(),
-            "\u{FEFF}date,total\n2026-01-01,1:00\n2026-01-02,2:00\n"
-        );
+        for replace in [false, true] {
+            let dir = TempDir::new();
+            let path = dir.0.join("runs.csv");
+            let file = fs::File::create(&path).unwrap();
+            let position = CsvPosition {
+                identity: Some(identity(&file).unwrap()),
+                len: 0,
+            };
+            let mut writer = ShortWriter {
+                file,
+                remaining: "\u{FEFF}date,total\n".len() + 1,
+            };
+            let mut batch = CsvBatch::from_csv(campaign_csv("첫째,1:00\n"));
+            assert!(write_csv_batch(&mut writer, position, &mut batch).is_err());
+            drop(writer);
+            assert!(String::from_utf8(fs::read(&path).unwrap()).is_err());
+            if replace {
+                fs::rename(&path, dir.0.join("damaged.csv")).unwrap();
+                fs::File::create(&path).unwrap();
+            }
+            batch.append_newer(CsvBatch::from_csv(campaign_csv("둘째,2:00\n")));
+            append_csv(&path, &mut batch).unwrap();
+            assert_eq!(
+                fs::read_to_string(path).unwrap(),
+                "\u{FEFF}date,total\n첫째,1:00\n둘째,2:00\n"
+            );
+        }
     }
 
     #[test]

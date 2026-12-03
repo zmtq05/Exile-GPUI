@@ -274,9 +274,6 @@ impl Coordinator {
         if let Some(popup) = menu_widget {
             popup.close(cx, attached.as_ref().and_then(|a| a.hook.as_deref()));
         }
-        if let Some((popup, _)) = map_info {
-            popup.close(cx);
-        }
         if let Some(popup) = cheatsheet {
             popup.close(cx);
         }
@@ -326,9 +323,12 @@ impl Coordinator {
                 input_age,
             )
         });
-        if let Some(current) = attached {
-            current.stop(cx).await;
-        }
+        super::Attached::stop_after_closing_map_info(
+            attached,
+            map_info.map(|(popup, _)| popup),
+            cx,
+        )
+        .await;
         model.update(cx, |model, _| {
             // Late log messages may update the session, but the campaign clock is closed.
             pending.extend(drain_departing_campaign(

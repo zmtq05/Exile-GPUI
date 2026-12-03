@@ -430,16 +430,13 @@ impl Session {
         if self.log_status == status {
             return false;
         }
-        match &status {
+        self.log_status = status;
+        match self.log_status {
             LogStatus::Healthy => log::info!("게임 로그를 다시 읽습니다"),
-            LogStatus::Unreadable { path, reason, .. } => {
-                log::warn!("게임 로그를 읽지 못합니다: {}: {reason}", path.display());
-            }
-            LogStatus::Stale { path } => {
-                log::warn!("게임이 이 로그에 쓰지 않습니다: {}", path.display());
+            LogStatus::Unreadable { .. } | LogStatus::Stale { .. } => {
+                log::warn!("[paths] log_file 상태: {}", self.log_status_label());
             }
         }
-        self.log_status = status;
         true
     }
 
@@ -461,18 +458,19 @@ impl Session {
     }
 
     pub fn guide_warning(&self) -> Option<Cow<'static, str>> {
-        let (problem, path) = match &self.log_status {
-            LogStatus::Unreadable { path, .. } => ("게임 로그를 읽지 못합니다", path),
-            LogStatus::Stale { path } => ("게임이 이 로그에 쓰지 않습니다", path),
+        let warning = match self.log_status {
+            LogStatus::Unreadable { .. } => {
+                "게임 로그를 읽지 못합니다. 가이드가 자동으로 넘어가지 않습니다. [paths] log_file을 확인하세요"
+            }
+            LogStatus::Stale { .. } => {
+                "게임이 이 로그에 쓰지 않습니다. 가이드가 자동으로 넘어가지 않습니다. [paths] log_file을 확인하세요"
+            }
             LogStatus::Healthy => {
                 return matches!(self.patch, PatchState::DifferentMinor { .. })
                     .then_some(Cow::Borrowed("다른 리그 팩"));
             }
         };
-        Some(Cow::Owned(format!(
-            "{problem}: {}. 가이드가 자동으로 넘어가지 않습니다. [paths] log_file을 확인하세요",
-            path.display(),
-        )))
+        Some(Cow::Borrowed(warning))
     }
 
     /// The active slot's last processed area, used for guide progress.

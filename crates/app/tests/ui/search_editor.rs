@@ -656,7 +656,7 @@ fn copy_expression_uses_the_selected_string_without_saving() {
 }
 
 #[test]
-fn copy_expression_returns_while_the_background_write_is_pending() {
+fn copy_expression_reports_background_failure_until_a_successful_retry() {
     let mut editor = Editor::open(Some(SOURCE));
     editor.click("search-entry-1");
     editor.replace("search-value", "등급:{n} 이상");
@@ -684,6 +684,8 @@ fn copy_expression_returns_while_the_background_write_is_pending() {
         ));
     });
 
+    let error = "search-copy-expression-error";
+    assert!(!editor.shows(error));
     for succeeds in [false, true] {
         editor.click("search-copy-expression");
         attempts.try_recv().unwrap();
@@ -691,6 +693,7 @@ fn copy_expression_returns_while_the_background_write_is_pending() {
         assert_eq!(editor.clipboard_text().as_deref(), Some("sentinel"));
         release.try_send(succeeds).unwrap();
         editor.cx.run_until_parked();
+        assert_eq!(editor.shows(error), !succeeds);
         assert!(!editor.shows("search-save-error"));
         assert!(editor.shows("search-dirty"));
         if !succeeds {
@@ -698,6 +701,13 @@ fn copy_expression_returns_while_the_background_write_is_pending() {
         }
     }
     assert_eq!(writes.try_recv().unwrap(), "등급:7 이상");
+
+    editor.click("search-copy-expression");
+    attempts.try_recv().unwrap();
+    editor.replace("search-value", "바뀐:{n}");
+    release.try_send(false).unwrap();
+    editor.cx.run_until_parked();
+    assert!(!editor.shows(error));
     assert_eq!(fs::read_to_string(&editor.path).unwrap(), SOURCE);
 }
 

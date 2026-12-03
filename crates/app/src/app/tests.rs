@@ -840,6 +840,125 @@ fn assert_campaign_split_trace(session: &Session) {
 }
 
 #[test]
+#[ignore = "requires a native Windows desktop and low-level hooks"]
+fn attachment_stop_closes_open_map_info_before_joining_hook_and_allows_reconnect() {
+    use crate::ui::{
+        map_info::{MapInfoPlacement, MapInfoView, MapInfoWindow},
+        theme::Theme,
+    };
+    use exile_core::{input::Bindings, map_info::MapReport, settings::Timing};
+    use exile_platform::{
+        Hwnd,
+        hook::{GameTarget, HookThread},
+    };
+    use futures::FutureExt as _;
+    use std::panic::{AssertUnwindSafe, resume_unwind};
+
+    let rect = PhysicalRect {
+        x: 100,
+        y: 100,
+        width: 800,
+        height: 600,
+    };
+    let report = || MapReport {
+        title: "Synthetic map".into(),
+        tier: Some(1),
+        quantity: None,
+        atlas_loot: None,
+        rarity: None,
+        pack_size: None,
+        unidentified: false,
+        corrupted: false,
+        mods: Vec::new(),
+        unknown_mod_count: 0,
+    };
+    let result = Rc::new(RefCell::new(None));
+    let test_result = Rc::clone(&result);
+    exile_platform::dpi::enable_per_monitor_v2().unwrap();
+    gpui_platform::application().run(move |cx| {
+        cx.set_global(Theme {
+            font_family: "Malgun Gothic".into(),
+            font_size: 14,
+        });
+        // Keep a hidden window alive while the panel closes and the hook joins.
+        let host = crate::overlay::open_hidden_overlay(cx, rect, 1., |_, _| {
+            MapInfoView::new(report(), false)
+        })
+        .unwrap();
+        cx.spawn(async move |cx| {
+            let outcome = AssertUnwindSafe(async {
+                let start = || {
+                    HookThread::start(
+                        GameTarget {
+                            pid: u32::MAX,
+                            hwnd: Hwnd(0),
+                        },
+                        std::array::from_fn(|_| Bindings::empty()),
+                        &Timing::default(),
+                    )
+                    .unwrap()
+                };
+                let (hook, inbox) = start();
+                let hook = Rc::new(hook);
+                let weak = Rc::downgrade(&hook);
+                let mut popup = MapInfoWindow::open(
+                    cx,
+                    MapInfoView::new(report(), false),
+                    rect,
+                    1.,
+                    None,
+                    Some(Rc::clone(&hook)),
+                    |_, _| {},
+                )
+                .unwrap();
+                let deadline = Instant::now() + Duration::from_secs(2);
+                while !matches!(popup.place(cx, rect, || true), MapInfoPlacement::Shown) {
+                    assert!(Instant::now() < deadline, "map panel watcher did not arm");
+                    cx.background_executor()
+                        .timer(Duration::from_millis(10))
+                        .await;
+                }
+                assert_eq!(Rc::strong_count(&hook), 2);
+                let panel_id = popup.id();
+                let attached = Attached {
+                    attachment_id: 1,
+                    game: exile_platform::game::Game {
+                        pid: u32::MAX,
+                        hwnd: Hwnd(0),
+                        exe_path: PathBuf::new(),
+                    },
+                    rect,
+                    scale: 1.,
+                    hook: Some(hook),
+                    hook_rx: None,
+                    hook_feedback: None,
+                    log: None,
+                    pumps: Vec::new(),
+                    capture: None,
+                };
+                Attached::stop_after_closing_map_info(Some(attached), Some(popup), cx).await;
+                assert!(weak.upgrade().is_none());
+                assert!(inbox.events.is_closed());
+                assert!(cx.update(|cx| cx.windows().iter().all(|w| w.window_id() != panel_id)));
+                let (reconnected, _) = start();
+                cx.background_executor()
+                    .spawn(async move { reconnected.join().unwrap() })
+                    .await;
+            })
+            .catch_unwind()
+            .await;
+            *test_result.borrow_mut() = Some(outcome);
+            cx.update(|cx| cx.quit());
+            let _ = host;
+        })
+        .detach();
+    });
+    if let Err(panic) = result.borrow_mut().take().expect("teardown test completed") {
+        resume_unwind(panic);
+    }
+}
+
+#[test]
 fn detach_replays_the_ready_area_before_queued_foreground_loss() {
     let (mut session, act_change, lost_at) = campaign_before_queued_act_change();
     let before = session.area_generation();

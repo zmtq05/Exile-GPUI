@@ -6,7 +6,7 @@ use gpui::{
 use super::{ERROR_TEXT, SettingsEvent, SettingsWindow};
 use crate::ui::{
     map_info::is_left_click,
-    text_input::TextInput,
+    text_input::{COPY_ERROR, TextInput},
     theme::{self, ButtonKind, Theme},
 };
 
@@ -38,7 +38,10 @@ impl SettingsWindow {
         true
     }
 
-    pub(super) fn scroll_to_current_font(&self) {
+    pub(super) fn scroll_to_current_font(&mut self) {
+        // Reentering General starts with fresh copy feedback.
+        self.copy_diagnostics_task = None;
+        self.copy_diagnostics_error = false;
         if let Some(index) = self
             .filtered_fonts
             .iter()
@@ -400,6 +403,14 @@ impl SettingsWindow {
                         }
                     })),
             )
+            .when(self.copy_diagnostics_error, |section| {
+                section.child(
+                    div()
+                        .text_color(gpui::rgb(ERROR_TEXT))
+                        .debug_selector(|| "settings-copy-diagnostics-error".into())
+                        .child(COPY_ERROR),
+                )
+            })
             .when(self.poe1, |section| {
                 section
                     .child(theme::settings_heading("편의", theme, scale))

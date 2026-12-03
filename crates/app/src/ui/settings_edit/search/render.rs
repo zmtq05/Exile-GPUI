@@ -8,6 +8,7 @@ use super::{Action, Field, LoadState, ReadyState, RowAction, SearchStatus, Setti
 use crate::ui::{
     map_info::is_left_click,
     settings_window::ERROR_TEXT,
+    text_input::COPY_ERROR,
     theme::{self, ButtonKind, Theme},
 };
 
@@ -71,6 +72,12 @@ impl SettingsWindow {
                             Action::CopyExpression,
                         )),
                 )
+                .when(ready.copy_error, |content| {
+                    content.child(
+                        ui.error(COPY_ERROR)
+                            .debug_selector(|| "search-copy-expression-error".into()),
+                    )
+                })
                 .when_some(ready.entry(), |content, entry| {
                     content.child(match &entry.body {
                         EntryBody::Strings(strings) => ui.strings(self, ready, strings),
