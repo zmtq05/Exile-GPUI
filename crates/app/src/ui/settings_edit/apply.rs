@@ -1,7 +1,10 @@
-use gpui::{App, Context, Div, SharedString, Window, div, prelude::*};
+use gpui::{App, ClickEvent, Context, Div, SharedString, Window, div, prelude::*};
 
 use super::{super::SettingsWindow, button_kind, issue};
-use crate::ui::theme::{self, Theme};
+use crate::ui::{
+    map_info::is_left_click,
+    theme::{self, Theme},
+};
 
 impl SettingsWindow {
     pub fn apply_save_error(&self) -> Option<&str> {
@@ -71,7 +74,11 @@ impl SettingsWindow {
             }
         }))
         .when(enabled, |button| {
-            button.on_click(cx.listener(|this, _, window, cx| this.apply_edits(window, cx)))
+            button.on_click(cx.listener(|this, event, window, cx| {
+                if !matches!(event, ClickEvent::Mouse(_)) || is_left_click(event) {
+                    this.apply_edits(window, cx);
+                }
+            }))
         });
         div()
             .debug_selector(|| "settings-apply-band".into())
@@ -133,9 +140,13 @@ impl SettingsWindow {
                             }
                         }))
                         .when(can_revert, |button| {
-                            button.on_click(cx.listener(|this, _, _, cx| {
-                                if !this.edits.is_saving() && !this.any_composing(cx) {
+                            button.on_click(cx.listener(|this, event, _, cx| {
+                                if (!matches!(event, ClickEvent::Mouse(_)) || is_left_click(event))
+                                    && !this.edits.is_saving()
+                                    && !this.any_composing(cx)
+                                {
                                     this.edits.revert(cx);
+                                    this.remeasure = true;
                                     cx.notify();
                                 }
                             }))

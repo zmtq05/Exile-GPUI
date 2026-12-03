@@ -284,6 +284,16 @@ fn measured_settings_resize_for_sections_but_not_for_text_edits() {
         start.1.1 < 250,
         "a short section should not fill the work area: {start:?}"
     );
+    for selector in [
+        "settings-game_exe_names-0-up",
+        "settings-game_exe_names-0-down",
+        "settings-game_exe_names-0-remove",
+        "settings-game_exe_names-add-disabled",
+    ] {
+        let control = cx.debug_bounds(selector).unwrap();
+        assert!(control.right() <= px(start.1.0 as f32));
+        assert!(control.bottom() <= px(start.1.1 as f32));
+    }
     let field = cx.debug_bounds("settings-log_file").unwrap().center();
     cx.simulate_click(field, Modifiers::default());
     cx.simulate_input("log.txt");
@@ -298,6 +308,10 @@ fn measured_settings_resize_for_sections_but_not_for_text_edits() {
     assert_eq!(section, SettingsSection::Hotkeys);
     assert!(width <= 420);
     assert_eq!(height, 250);
+    let reset = cx.debug_bounds("settings-hotkeys-reset-disabled").unwrap();
+    let first_key = cx.debug_bounds("settings-guide_prev").unwrap();
+    assert!(reset.right() <= px(width as f32));
+    assert!(reset.bottom() <= first_key.top());
     std::fs::remove_file(path).unwrap();
 }
 

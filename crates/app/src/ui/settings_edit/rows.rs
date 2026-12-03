@@ -3,12 +3,12 @@ use exile_core::{
     map_info::{ModDanger, all_rules, effective_danger},
     settings::{FieldError, Hotkey, SettingKey, SettingKey::*, binding_label},
 };
-use gpui::{Context, Div, Focusable as _, SharedString, div, prelude::*};
+use gpui::{ClickEvent, Context, Div, Focusable as _, SharedString, div, prelude::*};
 
 use super::{
-    super::SettingsWindow, CAPTURE_TOLERANCE, CUSTOM_MACRO_LABEL, DEBUG_FLAGS, FAST_TRAVEL_LABEL,
-    GUIDE_PATH, HOTKEYS, LOOKAHEAD, NumberField, PATHS, SAVE_FAILED_CAPTURE_LABEL, TIMINGS,
-    button_kind, issue, state::Recording,
+    super::SettingsWindow, CAPTURE_TOLERANCE, CLIENT_PATHS, CUSTOM_MACRO_LABEL, DEBUG_FLAGS,
+    FAST_TRAVEL_LABEL, GAME_EXE_NAMES_LABEL, GUIDE_PATH, HOTKEYS, LOOKAHEAD, NumberField,
+    SAVE_FAILED_CAPTURE_LABEL, TIMINGS, button_kind, issue, state::Recording,
 };
 use crate::ui::{
     map_info::is_left_click,
@@ -24,11 +24,33 @@ impl SettingsWindow {
     ) -> Div {
         let keys = &self.edits.pending.pending().hotkeys;
         let theme = cx.global::<Theme>();
+        let can_reset = self.edits.can_restore_hotkey_defaults();
         div()
             .flex()
             .flex_col()
             .gap(theme.px(2., scale))
             .child(theme::settings_heading("프로그램 단축키", theme, scale))
+            .child(
+                div().flex().flex_wrap().child(edit_button(
+                    "기본 단축키로 복원",
+                    if can_reset {
+                        "settings-hotkeys-reset"
+                    } else {
+                        "settings-hotkeys-reset-disabled"
+                    }
+                    .into(),
+                    can_reset,
+                    theme,
+                    scale,
+                    cx,
+                    |this, cx| {
+                        if this.edits.restore_hotkey_defaults() {
+                            this.remeasure = true;
+                            cx.notify();
+                        }
+                    },
+                )),
+            )
             .children(
                 HOTKEYS
                     .into_iter()
@@ -92,7 +114,7 @@ impl SettingsWindow {
                             .debug_selector(move || selector)
                             .child(format!("/{dest}")),
                     )
-                    .children(self.chat_list_buttons(
+                    .children(self.list_buttons(
                         FastTravelDestinations,
                         &prefix,
                         i,
@@ -107,7 +129,7 @@ impl SettingsWindow {
                         .into_iter()
                         .filter(|dest| !list.iter().any(|item| item == dest))
                         .map(|dest| {
-                            chat_list_button(
+                            edit_button(
                                 format!("/{dest}"),
                                 format!("settings-fast_travel-add-{dest}"),
                                 ready,
@@ -115,7 +137,7 @@ impl SettingsWindow {
                                 scale,
                                 cx,
                                 move |this, cx| {
-                                    this.edits.edit_chat_list(FastTravelDestinations, |list| {
+                                    this.edits.edit_string_list(FastTravelDestinations, |list| {
                                         if !list.iter().any(|item| item == dest) {
                                             list.push(dest.into());
                                         }
@@ -190,7 +212,7 @@ impl SettingsWindow {
                             .debug_selector(move || selector)
                             .child(cmd.clone()),
                     )
-                    .children(self.chat_list_buttons(
+                    .children(self.list_buttons(
                         CustomMacroCommands,
                         &prefix,
                         i,
@@ -205,7 +227,7 @@ impl SettingsWindow {
                     .items_center()
                     .gap(theme.px(4., scale))
                     .child(self.text_field(CustomMacroCommands, Some("/명령"), scale, cx))
-                    .child(chat_list_button(
+                    .child(edit_button(
                         "추가",
                         if enabled {
                             "settings-custom-add"
@@ -229,7 +251,7 @@ impl SettingsWindow {
         self.field_row(CustomMacroCommands, CUSTOM_MACRO_LABEL, column, scale, cx)
     }
 
-    fn chat_list_buttons(
+    fn list_buttons(
         &self,
         key: SettingKey,
         prefix: &str,
@@ -246,7 +268,7 @@ impl SettingsWindow {
             ("삭제", "remove", true, None),
         ]
         .map(|(label, suffix, available, target)| {
-            chat_list_button(
+            edit_button(
                 label,
                 format!("{prefix}-{suffix}"),
                 ready && available,
@@ -255,10 +277,16 @@ impl SettingsWindow {
                 cx,
                 move |this, cx| {
                     if let Some(target) = target {
-                        this.edits.edit_chat_list(key, |list| list.swap(i, target));
+                        this.edits.edit_string_list(key, |list| {
+                            if i < list.len() && target < list.len() {
+                                list.swap(i, target);
+                            }
+                        });
                     } else {
-                        this.edits.edit_chat_list(key, |list| {
-                            list.remove(i);
+                        this.edits.edit_string_list(key, |list| {
+                            if i < list.len() {
+                                list.remove(i);
+                            }
                         });
                         this.remeasure = true;
                     }
@@ -284,7 +312,7 @@ impl SettingsWindow {
         };
         let command = command.to_owned();
         self.edits
-            .edit_chat_list(CustomMacroCommands, |list| list.push(command));
+            .edit_string_list(CustomMacroCommands, |list| list.push(command));
         self.edits
             .field_mut(CustomMacroCommands)
             .reset(String::new(), cx);
@@ -517,9 +545,84 @@ impl SettingsWindow {
             .flex_col()
             .gap(theme.px(2., scale))
             .child(theme::settings_heading("경로", theme, scale))
-            .children(PATHS[..4].iter().map(|&(key, label, placeholder)| {
+            .children(CLIENT_PATHS.iter().map(|&(key, label, placeholder)| {
                 self.path_row(key, label, placeholder, scale, cx)
             }))
+            .child(self.game_exe_names_row(scale, cx))
+    }
+
+    fn game_exe_names_row(&self, scale: f32, cx: &Context<Self>) -> Div {
+        let theme = cx.global::<Theme>();
+        let names = &self.edits.pending.pending().paths.game_exe_names;
+        let input = self
+            .edit_input(GameExeNames)
+            .expect("실행 파일 이름 입력 칸")
+            .read(cx);
+        let can_add =
+            !self.edits.is_saving() && !input.is_composing() && !input.text().trim().is_empty();
+        let column = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .gap(theme.px(2., scale))
+            .children(names.iter().enumerate().map(|(index, name)| {
+                let prefix = format!("settings-game_exe_names-{index}");
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .child(
+                        div()
+                            .flex_auto()
+                            .w(theme.px(120., scale))
+                            .max_w_full()
+                            .min_w_0()
+                            .truncate()
+                            .debug_selector(|| prefix.clone())
+                            .child(name.replace(['\r', '\n'], " ")),
+                    )
+                    .children(self.list_buttons(
+                        GameExeNames,
+                        &prefix,
+                        index,
+                        names.len(),
+                        scale,
+                        cx,
+                    ))
+            }))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(theme.px(4., scale))
+                    .child(
+                        self.text_field(GameExeNames, Some("파일 이름"), scale, cx)
+                            .flex_auto()
+                            .w(theme.px(120., scale))
+                            .max_w_full(),
+                    )
+                    .child(edit_button(
+                        "추가",
+                        if can_add {
+                            "settings-game_exe_names-add"
+                        } else {
+                            "settings-game_exe_names-add-disabled"
+                        }
+                        .into(),
+                        can_add,
+                        theme,
+                        scale,
+                        cx,
+                        |this, cx| {
+                            if this.edits.add_game_exe_name(cx) {
+                                this.remeasure = true;
+                                cx.notify();
+                            }
+                        },
+                    )),
+            );
+        self.field_row(GameExeNames, GAME_EXE_NAMES_LABEL, column, scale, cx)
     }
 
     pub(in crate::ui::settings_window) fn screen_section(
@@ -748,8 +851,9 @@ impl SettingsWindow {
     ) -> Div {
         let input = self.edit_input(key).expect("편집 입력 칸");
         let input_state = input.read(cx);
-        let text =
-            (key != CustomMacroCommands || !input_state.is_composing()).then(|| input_state.text());
+        let text = (!matches!(key, CustomMacroCommands | GameExeNames)
+            || !input_state.is_composing())
+        .then(|| input_state.text());
         let theme = cx.global::<Theme>();
         let selector = key.name();
         let field = div()
@@ -765,20 +869,27 @@ impl SettingsWindow {
                 .child(SharedString::from(text.unwrap_or_default()));
         }
         field
-            .capture_any_mouse_down(cx.listener(move |this, _, window, cx| {
-                let target = this.edit_input(key).expect("편집 입력 칸");
-                let target = target.read(cx).focus_handle(cx);
-                if this.defer_input_focus(&target, window, cx) {
-                    cx.stop_propagation();
-                }
-            }))
+            .capture_any_mouse_down(cx.listener(
+                move |this, event: &gpui::MouseDownEvent, window, cx| {
+                    if event.button != gpui::MouseButton::Left {
+                        return;
+                    }
+                    let target = this.edit_input(key).expect("편집 입력 칸");
+                    let target = target.read(cx).focus_handle(cx);
+                    if this.defer_input_focus(&target, window, cx) {
+                        cx.stop_propagation();
+                    }
+                },
+            ))
             .child(
                 div()
                     .flex()
                     .flex_1()
                     .min_w_0()
-                    .debug_selector(|| {
-                        format!("settings-{selector}-value:{}", text.unwrap_or_default())
+                    .when(key != GameExeNames, |field| {
+                        field.debug_selector(|| {
+                            format!("settings-{selector}-value:{}", text.unwrap_or_default())
+                        })
                     })
                     .child(input.clone()),
             )
@@ -846,7 +957,7 @@ impl SettingsWindow {
     }
 }
 
-fn chat_list_button(
+fn edit_button(
     label: impl Into<SharedString>,
     id: String,
     enabled: bool,
@@ -859,14 +970,15 @@ fn chat_list_button(
         .id(SharedString::from(id.clone()))
         .debug_selector(move || id)
         .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
-            if this.any_composing(cx) {
+            if this.edits.is_saving() || this.any_composing(cx) {
                 window.prevent_default();
                 cx.stop_propagation();
             }
         }))
         .when(enabled, |button| {
-            button.on_click(cx.listener(move |this, _, _, cx| {
-                if !this.any_composing(cx) {
+            button.on_click(cx.listener(move |this, event, _, cx| {
+                let activate = !matches!(event, ClickEvent::Mouse(_)) || is_left_click(event);
+                if activate && !this.edits.is_saving() && !this.any_composing(cx) {
                     click(this, cx);
                 }
             }))

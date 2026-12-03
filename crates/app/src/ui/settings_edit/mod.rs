@@ -21,13 +21,18 @@ pub(super) use self::{focus::PendingInputFocus, search::SearchEdits, state::Sett
 
 type PathField = (SettingKey, &'static str, Option<&'static str>);
 const GUIDE_PATH: PathField = (GuideDir, "가이드 폴더", Some("자동"));
-const PATHS: [PathField; 5] = [
+const CLIENT_PATHS: [PathField; 3] = [
     (LogFile, "로그 파일", Some("자동")),
     (GameDir, "게임 폴더", Some("자동")),
-    (GameExeNames, "실행 파일", None),
     (DatapackDir, "데이터 팩", Some("자동")),
+];
+const PATHS: [PathField; 4] = [
+    CLIENT_PATHS[0],
+    CLIENT_PATHS[1],
+    CLIENT_PATHS[2],
     GUIDE_PATH,
 ];
+const GAME_EXE_NAMES_LABEL: &str = "실행 파일";
 const FAST_TRAVEL_LABEL: &str = "이동 목적지";
 const CUSTOM_MACRO_LABEL: &str = "사용자 명령";
 
@@ -140,9 +145,10 @@ pub(super) fn measure_labels(
             .chain(DEBUG_FLAGS.map(|(_, label)| label))
             .map(width)
             .fold(gpui::px(0.), gpui::Pixels::max),
-        SettingsSection::Client => PATHS[..4]
+        SettingsSection::Client => CLIENT_PATHS
             .iter()
             .map(|&(_, label, _)| label)
+            .chain([GAME_EXE_NAMES_LABEL])
             .map(width)
             .fold(gpui::px(0.), gpui::Pixels::max),
         SettingsSection::Hotkeys => HOTKEYS

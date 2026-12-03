@@ -2,7 +2,7 @@ use exile_core::{
     game::Game,
     input::ResolvedKey,
     map_info::{ModDanger, all_rules, effective_danger},
-    settings::{FieldError, Hotkey, SettingKey, Settings, changed_count},
+    settings::{FieldError, Hotkey, Hotkeys, SettingKey, Settings, changed_count},
 };
 
 pub enum PendingValue {
@@ -80,14 +80,6 @@ impl PendingSettings {
             (LogFile, Text(path)) => pending.paths.log_file = path,
             (DatapackDir, Text(path)) => pending.paths.datapack_dir = path,
             (GuideDir, Text(path)) => pending.paths.guide_dir = path,
-            (GameExeNames, Text(names)) => {
-                pending.paths.game_exe_names = names
-                    .split(',')
-                    .map(str::trim)
-                    .filter(|name| !name.is_empty())
-                    .map(str::to_owned)
-                    .collect();
-            }
             (GuidePrev, Hotkey(Some(key))) => pending.hotkeys.guide_prev = key,
             (GuideNext, Hotkey(Some(key))) => pending.hotkeys.guide_next = key,
             (GuideHint, Hotkey(key)) => pending.hotkeys.guide_hint = key,
@@ -173,14 +165,28 @@ impl PendingSettings {
         }
     }
 
-    pub fn edit_chat_list(&mut self, key: SettingKey, edit: impl FnOnce(&mut Vec<String>)) {
-        let macros = &mut self.pending.chat_macros;
+    pub fn edit_string_list(&mut self, key: SettingKey, edit: impl FnOnce(&mut Vec<String>)) {
         edit(match key {
-            SettingKey::FastTravelDestinations => &mut macros.fast_travel,
-            SettingKey::CustomMacroCommands => &mut macros.custom,
-            _ => unreachable!("채팅 매크로 목록이 아닙니다"),
+            SettingKey::GameExeNames => &mut self.pending.paths.game_exe_names,
+            SettingKey::FastTravelDestinations => &mut self.pending.chat_macros.fast_travel,
+            SettingKey::CustomMacroCommands => &mut self.pending.chat_macros.custom,
+            _ => unreachable!("문자열 목록이 아닙니다"),
         });
         self.revalidate(Some(key));
+    }
+
+    pub fn add_game_exe_name(&mut self, name: &str) -> bool {
+        let name = name.trim();
+        if name.is_empty() {
+            return false;
+        }
+        self.edit_string_list(SettingKey::GameExeNames, |list| list.push(name.into()));
+        true
+    }
+
+    pub fn restore_hotkey_defaults(&mut self) {
+        self.pending.hotkeys = Hotkeys::default();
+        self.revalidate(None);
     }
 
     fn clear_invalid_text(&mut self, key: SettingKey) {
@@ -280,14 +286,14 @@ mod tests {
         let mut settings = PendingSettings::new(Settings::parse(&path, source).unwrap());
         assert_eq!(settings.changed_count(), 0);
 
-        settings.edit_chat_list(SettingKey::FastTravelDestinations, |list| list.swap(0, 1));
+        settings.edit_string_list(SettingKey::FastTravelDestinations, |list| list.swap(0, 1));
         assert_eq!(settings.changed_count(), 1);
-        settings.edit_chat_list(SettingKey::FastTravelDestinations, |list| {
+        settings.edit_string_list(SettingKey::FastTravelDestinations, |list| {
             assert_eq!(list.remove(1), "guild");
             list.push("guild".into());
         });
         assert_eq!(settings.changed_count(), 1);
-        settings.edit_chat_list(SettingKey::CustomMacroCommands, |list| {
+        settings.edit_string_list(SettingKey::CustomMacroCommands, |list| {
             list.push("/afk 잠시, 곧 돌아옴".into());
         });
         assert_eq!(settings.changed_count(), 2);

@@ -14,7 +14,7 @@ use exile_app::{
 use exile_core::{
     game::Game,
     geometry::PhysicalRect,
-    settings::{DEFAULT_SETTINGS_TOML, Hotkey, SettingKey, Settings, Ui},
+    settings::{DEFAULT_SETTINGS_TOML, Hotkey, Hotkeys, SettingKey, Settings, Ui},
 };
 use gpui::{
     AppContext as _, Capslock, Entity, EntityInputHandler as _, Focusable as _, Keystroke,
@@ -926,6 +926,227 @@ fn revert_restores_base() {
 }
 
 const CHAT_MACRO_SETTINGS: &str = "[chat_macros]\nfast_travel = ['guild', 'heist']\n";
+const HOTKEY_RESET: &str = "settings-hotkeys-reset";
+const EXE_ADD: &str = "settings-game_exe_names-add";
+const EXE_ADD_DISABLED: &str = "settings-game_exe_names-add-disabled";
+const EXE_REMOVE_FIRST: &str = "settings-game_exe_names-0-remove";
+const CUSTOM_TIMING_AND_MACROS: &str = concat!(
+    "[timing]\ncopy_wait_ms = 170 # custom timing\n",
+    "[chat_macros]\nfast_travel = ['guild', 'heist']\n",
+    "custom = ['/afk test', '/dnd test']\n",
+);
+
+#[test]
+fn restoring_hotkeys_cancels_recording_and_saves_only_on_apply() {
+    let source = format!(
+        "[hotkeys]\nguide_prev = 'F4'\nguide_hint = ''\ntoggle_settings = 'F10'\n{CUSTOM_TIMING_AND_MACROS}"
+    );
+    let (mut opened, _dir, path) = open_pending_on(&source, SettingsSection::Hotkeys);
+    assert!(opened.shows("settings-apply-disabled"));
+    assert!(opened.shows("settings-guide_prev-value:F4"));
+    assert!(opened.shows("settings-guide_hint-value:(없음)"));
+    opened.click("settings-guide_next");
+    assert!(opened.shows("settings-recording"));
+
+    opened.click(HOTKEY_RESET);
+    assert!(!opened.shows("settings-recording"));
+    assert!(opened.shows("settings-guide_prev-value:F3"));
+    assert!(opened.shows("settings-guide_hint-value:Tab"));
+    assert!(opened.shows("settings-toggle_settings-value:(없음)"));
+    assert!(opened.shows("settings-hotkeys-reset-disabled"));
+    assert!(opened.shows("settings-copy_wait_ms-value:170"));
+    assert!(opened.shows("settings-fast_travel-1:heist"));
+    assert!(opened.shows("settings-custom-0:/afk test"));
+    assert!(opened.shows("settings-apply"));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
+
+    opened.click("settings-revert");
+    assert!(opened.shows(HOTKEY_RESET));
+    assert!(opened.shows("settings-guide_prev-value:F4"));
+    assert!(opened.shows("settings-guide_hint-value:(없음)"));
+    assert!(opened.shows("settings-toggle_settings-value:F10"));
+    assert!(opened.shows("settings-apply-disabled"));
+    opened.click(HOTKEY_RESET);
+    opened.click("settings-apply");
+    opened.cx.run_until_parked();
+
+    let saved = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(
+        Settings::parse(&path, &saved).unwrap().hotkeys,
+        Hotkeys::default()
+    );
+    assert!(saved.ends_with(CUSTOM_TIMING_AND_MACROS));
+    assert_eq!(
+        opened.outcomes.borrow().as_slice(),
+        [ApplyResult::RestartStarted(SettingsSection::Hotkeys)]
+    );
+}
+
+#[test]
+fn adding_and_reordering_an_executable_keeps_its_comma_on_apply() {
+    let source = "[paths]\ngame_exe_names = ['first.exe']\n";
+    let (mut opened, _dir, path) = open_pending_on(source, SettingsSection::Client);
+    assert!(opened.shows(EXE_ADD_DISABLED));
+    opened.click("settings-game_exe_names");
+    opened.cx.simulate_input("  ");
+    assert!(opened.shows(EXE_ADD_DISABLED));
+    assert!(!opened.shows("settings-apply-band"));
+    opened.cx.simulate_input("게임,테스트.exe  ");
+    opened.click(EXE_ADD);
+    assert!(opened.shows(EXE_ADD_DISABLED));
+    assert!(opened.shows("settings-game_exe_names-1"));
+    opened.click("settings-game_exe_names-1-up");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
+    opened.click("settings-apply");
+    opened.cx.run_until_parked();
+
+    let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(saved.paths.game_exe_names, ["게임,테스트.exe", "first.exe"]);
+    assert_eq!(
+        opened.outcomes.borrow().as_slice(),
+        [ApplyResult::RestartStarted(SettingsSection::Client)]
+    );
+}
+
+#[test]
+fn deleting_the_last_executable_disables_apply_and_revert_clears_the_add_input() {
+    let source = "[paths]\ngame_exe_names = ['first.exe']\n";
+    let (mut opened, _dir, path) = open_pending_on(source, SettingsSection::Client);
+    opened.click(EXE_REMOVE_FIRST);
+    assert!(!opened.shows("settings-game_exe_names-0"));
+    assert!(opened.shows("settings-game_exe_names-error:실행 파일 이름이 하나 이상 있어야 합니다"));
+    opened.click("settings-apply-disabled");
+    assert!(opened.outcomes.borrow().is_empty());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
+
+    opened.click("settings-game_exe_names");
+    opened.cx.simulate_input("unsubmitted.exe");
+    assert!(opened.shows(EXE_ADD));
+    opened.click("settings-revert");
+    assert!(opened.shows("settings-game_exe_names-0"));
+    assert!(opened.shows(EXE_ADD_DISABLED));
+    assert!(!opened.shows("settings-apply-band"));
+    let input = settings_edit_input(&mut opened, SettingKey::GameExeNames);
+    assert!(input.read_with(opened.cx, |input, _| input.text().is_empty()));
+}
+
+#[test]
+fn executable_list_ignores_non_left_clicks_and_active_composition() {
+    let source = "[paths]\ngame_exe_names = ['first.exe', 'second.exe']\n";
+    let (mut opened, _dir, path) = open_pending_on(source, SettingsSection::Client);
+    opened.click("settings-game_exe_names");
+    opened.cx.simulate_input("draft.exe");
+    let input = settings_edit_input(&mut opened, SettingKey::GameExeNames);
+
+    for selector in [EXE_ADD, EXE_REMOVE_FIRST, "settings-game_exe_names-0-down"] {
+        assert_settings_button_guards(&mut opened, selector, &input, |opened| {
+            assert!(!opened.shows("settings-apply-band"));
+        });
+    }
+    assert_eq!(std::fs::read_to_string(path).unwrap(), source);
+}
+
+#[test]
+fn hotkey_restore_ignores_non_left_clicks_and_active_composition() {
+    let source = format!("[hotkeys]\nguide_prev = 'F4'\n{CUSTOM_TIMING_AND_MACROS}");
+    let (mut opened, _dir, path) = open_pending_on(&source, SettingsSection::Hotkeys);
+    opened.click("settings-copy_wait_ms-plus");
+    opened.click("settings-custom");
+    let input = settings_edit_input(&mut opened, SettingKey::CustomMacroCommands);
+    assert_settings_button_guards(&mut opened, HOTKEY_RESET, &input, |opened| {
+        assert!(opened.shows("settings-guide_prev-value:F4"));
+        assert!(opened.shows("settings-copy_wait_ms-value:180"));
+        assert!(opened.shows("settings-custom-0:/afk test"));
+        assert!(opened.shows("settings-change-count:변경 1개"));
+        assert!(opened.shows("settings-apply-disabled"));
+    });
+    assert_eq!(std::fs::read_to_string(path).unwrap(), source);
+}
+
+fn settings_edit_input(opened: &mut Opened, key: SettingKey) -> Entity<TextInput> {
+    opened
+        .view
+        .read_with(opened.cx, |view, _| view.edit_input(key).unwrap().clone())
+}
+
+fn assert_settings_button_guards(
+    opened: &mut Opened,
+    selector: &'static str,
+    input: &Entity<TextInput>,
+    assert_unchanged: impl Fn(&mut Opened),
+) {
+    let position = opened.cx.debug_bounds(selector).unwrap().center();
+    let modifiers = Modifiers::default();
+    for (down, up) in [
+        (MouseButton::Right, MouseButton::Right),
+        (MouseButton::Left, MouseButton::Right),
+        (MouseButton::Right, MouseButton::Left),
+    ] {
+        opened.cx.simulate_mouse_down(position, down, modifiers);
+        opened.cx.simulate_mouse_up(position, up, modifiers);
+        assert_unchanged(opened);
+    }
+
+    let down = MouseDownEvent {
+        position,
+        button: MouseButton::Left,
+        modifiers,
+        click_count: 1,
+        first_mouse: false,
+    };
+    let mark = |window: &mut gpui::Window, cx: &mut gpui::App| {
+        window.focus(&input.read(cx).focus_handle(cx), cx);
+        input.update(cx, |input, cx| {
+            input.replace_and_mark_text_in_range(None, "명", None, window, cx);
+        });
+    };
+    for redraw in [false, true] {
+        if redraw {
+            opened.cx.update(mark);
+            opened.cx.run_until_parked();
+        }
+        opened.cx.update(|window, cx| {
+            if !redraw {
+                mark(window, cx);
+            }
+            let result = window.dispatch_event(PlatformInput::MouseDown(down.clone()), cx);
+            assert!(result.default_prevented);
+            assert!(!result.propagate);
+            assert!(input.read(cx).is_composing());
+        });
+        // Committing between down and up must not turn a blocked press into a click.
+        input.update_in(opened.cx, |input, window, cx| {
+            input.replace_text_in_range(None, "", window, cx);
+        });
+        opened.cx.run_until_parked();
+        opened
+            .cx
+            .simulate_mouse_up(position, MouseButton::Left, modifiers);
+        assert_unchanged(opened);
+    }
+
+    // An IME session can also start after the mouse-down capture has completed.
+    opened.cx.update(|window, cx| {
+        let _ = window.dispatch_event(PlatformInput::MouseDown(down), cx);
+        mark(window, cx);
+        let _ = window.dispatch_event(
+            PlatformInput::MouseUp(MouseUpEvent {
+                position,
+                button: MouseButton::Left,
+                modifiers,
+                click_count: 1,
+            }),
+            cx,
+        );
+        assert!(input.read(cx).is_composing());
+    });
+    opened.cx.run_until_parked();
+    assert_unchanged(opened);
+    input.update_in(opened.cx, |input, window, cx| {
+        input.replace_text_in_range(None, "", window, cx);
+    });
+    opened.cx.run_until_parked();
+}
 
 #[test]
 fn moving_a_fast_travel_destination_updates_the_pending_order_and_reverts() {

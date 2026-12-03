@@ -1,7 +1,7 @@
 use exile_app::ui::pending_settings::{PendingSettings, PendingValue};
 use exile_core::{
     input::ResolvedKey,
-    settings::{FieldError, Hotkey, KeyName, SettingKey, Settings},
+    settings::{FieldError, Hotkey, KeyName, SettingKey, Settings, save_settings},
 };
 
 fn resolve(hotkey: &Hotkey) -> Result<ResolvedKey, String> {
@@ -90,14 +90,47 @@ fn optional_hotkey_can_be_cleared() {
 }
 
 #[test]
-fn exe_names_text_is_split_and_trimmed() {
-    let mut model = model();
-    model.set(
-        SettingKey::GameExeNames,
-        PendingValue::Text(" a.exe, ,b.exe ".into()),
+fn adding_an_executable_trims_whitespace_and_preserves_a_literal_comma_on_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.toml");
+    let source = "[paths]\ngame_exe_names = ['first.exe']\n";
+    std::fs::write(&path, source).unwrap();
+    let mut model = PendingSettings::new_with(Settings::parse(&path, source).unwrap(), resolve);
+    assert!(!model.add_game_exe_name("  \t "));
+    assert_eq!(model.changed_count(), 0);
+    assert!(model.add_game_exe_name("  게임,테스트.exe  "));
+    assert_eq!(
+        model.pending().paths.game_exe_names,
+        ["first.exe", "게임,테스트.exe"]
     );
-    assert_eq!(model.pending().paths.game_exe_names, ["a.exe", "b.exe"]);
     assert!(!model.has_errors());
+    assert_eq!(model.changed_count(), 1);
+    save_settings(&path, model.base(), model.pending(), resolve).unwrap();
+    let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(saved.paths.game_exe_names, ["first.exe", "게임,테스트.exe"]);
+}
+
+#[test]
+fn deleting_a_middle_executable_preserves_crlf_and_survivor_comments() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.toml");
+    let source = concat!(
+        "[paths]\r\ngame_exe_names = [\r\n",
+        "  'first.exe', # first\r\n",
+        "  'middle.exe', # middle\r\n",
+        "  'last.exe', # last\r\n",
+        "]\r\n",
+    );
+    std::fs::write(&path, source).unwrap();
+    let mut model = PendingSettings::new_with(Settings::parse(&path, source).unwrap(), resolve);
+    model.edit_string_list(SettingKey::GameExeNames, |names| {
+        names.remove(1);
+    });
+    save_settings(&path, model.base(), model.pending(), resolve).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(path).unwrap(),
+        "[paths]\r\ngame_exe_names = [\r\n  'first.exe', # first\r\n  'last.exe', # last\r\n]\r\n",
+    );
 }
 
 #[test]
