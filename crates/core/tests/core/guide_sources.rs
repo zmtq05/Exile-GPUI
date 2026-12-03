@@ -624,16 +624,33 @@ fn load_guide_collects_parse_and_check_diagnostics() {
 fn empty_resolution_is_an_error() {
     let temp = Temp::new("empty");
     let pack = DataPack::load(&fixture("datapack-mini"), Game::Poe1).unwrap();
-    let dir = temp.0.path().join("custom");
-    let diagnostics = load_guide(&temp.dirs(true), &pack).unwrap_err();
+    let dir = temp.0.path().join("private-user-dir-xyz");
+    fs::create_dir(&dir).unwrap();
+    let dirs = SourceDirs {
+        guide_dir: Some(&dir),
+        ..temp.dirs(true)
+    };
+    let diagnostics = load_guide(&dirs, &pack).unwrap_err();
     assert_eq!(diagnostics.len(), 1);
     assert_eq!(diagnostics[0].severity, Severity::Error);
     assert_eq!(diagnostics[0].kind, DiagnosticKind::Parse);
-    assert_eq!(diagnostics[0].file, dir);
-    assert_eq!(
-        diagnostics[0].message,
-        format!("가이드 파일이 없습니다: {}", dir.display())
-    );
+    assert!(diagnostics[0].file.as_os_str().is_empty());
+    assert_eq!(diagnostics[0].message, "가이드 파일이 없습니다");
+}
+
+#[test]
+fn unreadable_guide_error_message_uses_no_path_or_io_error() {
+    let temp = Temp::new("unreadable");
+    let dir = temp.0.path().join("private-user-dir-xyz");
+    let file = dir.join("act-1.toml");
+    fs::create_dir_all(&file).unwrap();
+    let io_error = fs::read_to_string(&file).unwrap_err().to_string();
+    let diagnostics = exile_core::guide::read_guide_files(&[file]).unwrap_err();
+    assert_eq!(diagnostics.len(), 1);
+    let message = &diagnostics[0].message;
+    assert_eq!(message, "가이드 파일을 읽을 수 없습니다");
+    assert!(!message.contains("private-user-dir-xyz"));
+    assert!(!message.contains(io_error.as_str()));
 }
 
 #[test]

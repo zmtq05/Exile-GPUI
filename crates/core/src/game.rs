@@ -37,4 +37,13 @@ impl Game {
             Self::Poe1
         }
     }
+
+    /// 명시적 로그 경로는 알려진 설치 폴더 이름으로만 게임을 판정한다.
+    pub(crate) fn from_install_dir_name(dir_name: &str) -> Option<Self> {
+        match dir_name.to_ascii_lowercase().replace(' ', "").as_str() {
+            "pathofexile" | "pathofexile1" | "poe" | "poe1" => Some(Self::Poe1),
+            "pathofexile2" | "pathofexileii" | "poe2" => Some(Self::Poe2),
+            _ => None,
+        }
+    }
 }

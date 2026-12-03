@@ -441,7 +441,12 @@ impl SettingsWindow {
                         }
                         .debug_selector(|| "settings-guide-fade".into())
                         .id("settings-guide-fade")
-                        .on_click(cx.listener(|this, _, _, cx| this.toggle_guide_fade(cx))),
+                        .capture_any_mouse_down(cx.listener(Self::block_composing_press))
+                        .on_click(cx.listener(|this, click, _, cx| {
+                            if is_left_click(click) && !this.any_composing(cx) {
+                                this.toggle_guide_fade(cx);
+                            }
+                        })),
                     )
                     .child(step_button(
                         -1,
@@ -478,7 +483,12 @@ impl SettingsWindow {
                     )
                     .id("settings-campaign-timer")
                     .debug_selector(|| "settings-campaign-timer".into())
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle_campaign_timer(cx))),
+                    .capture_any_mouse_down(cx.listener(Self::block_composing_press))
+                    .on_click(cx.listener(|this, click, _, cx| {
+                        if is_left_click(click) && !this.any_composing(cx) {
+                            this.toggle_campaign_timer(cx);
+                        }
+                    })),
                 ),
             )
             .child(
@@ -495,7 +505,12 @@ impl SettingsWindow {
                     )
                     .id("settings-zone-layouts")
                     .debug_selector(|| "settings-zone-layouts".into())
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle_zone_layouts(cx))),
+                    .capture_any_mouse_down(cx.listener(Self::block_composing_press))
+                    .on_click(cx.listener(|this, click, _, cx| {
+                        if is_left_click(click) && !this.any_composing(cx) {
+                            this.toggle_zone_layouts(cx);
+                        }
+                    })),
                 ),
             )
             .when(self.poe1, |section| {
@@ -513,7 +528,12 @@ impl SettingsWindow {
                         )
                         .id("settings-lab-layout")
                         .debug_selector(|| "settings-lab-layout".into())
-                        .on_click(cx.listener(|this, _, _, cx| this.toggle_lab_layout(cx))),
+                        .capture_any_mouse_down(cx.listener(Self::block_composing_press))
+                        .on_click(cx.listener(|this, click, _, cx| {
+                            if is_left_click(click) && !this.any_composing(cx) {
+                                this.toggle_lab_layout(cx);
+                            }
+                        })),
                     ),
                 )
             })

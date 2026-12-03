@@ -122,7 +122,9 @@ impl Drop for Watcher {
 pub fn spawn(
     mut cfg: WatchConfig,
 ) -> Result<(Watcher, async_channel::Receiver<WatchResult>), String> {
-    let absolute = |path: &Path| std::path::absolute(path).map_err(|error| error.to_string());
+    let absolute = |path: &Path| {
+        std::path::absolute(path).map_err(|_| "감시 경로를 확인할 수 없습니다".to_owned())
+    };
     cfg.guide_dir = cfg.guide_dir.as_deref().map(absolute).transpose()?;
     cfg.user_guide = absolute(&cfg.user_guide)?;
     cfg.pack_dir = absolute(&cfg.pack_dir)?;
@@ -134,7 +136,7 @@ pub fn spawn(
     let mut watcher: RecommendedWatcher = notify::recommended_watcher(move |event| {
         let _ = callback.send(Input::Event(event));
     })
-    .map_err(|error| error.to_string())?;
+    .map_err(|_| "파일 변경 감시를 시작할 수 없습니다".to_owned())?;
     let mut dirs = guide_dirs.clone();
     if !dirs.contains(&cfg.home) {
         dirs.push(cfg.home.clone());
@@ -142,7 +144,7 @@ pub fn spawn(
     let mut missing_guide_dirs = Vec::new();
     for dir in dirs {
         if !dir.is_dir() {
-            log::warn!("감시 폴더가 아직 없습니다: {}", dir.display());
+            log::warn!("감시 폴더가 아직 없습니다");
             if guide_dirs.contains(&dir) {
                 missing_guide_dirs.push(dir);
             }
@@ -150,7 +152,7 @@ pub fn spawn(
         }
         watcher
             .watch(&dir, RecursiveMode::NonRecursive)
-            .map_err(|error| format!("{}: {error}", dir.display()))?;
+            .map_err(|_| "감시 폴더를 등록할 수 없습니다".to_owned())?;
     }
     let (done, results) = async_channel::unbounded();
     let worker = thread::Builder::new()
@@ -176,7 +178,7 @@ pub fn spawn(
                             }
                         }
                     }
-                    Ok(Input::Event(Err(error))) => log::warn!("파일 변경 감시 오류: {error}"),
+                    Ok(Input::Event(Err(_))) => log::warn!("파일 변경 감시 오류"),
                     Err(mpsc::RecvTimeoutError::Timeout) => {}
                 }
                 if !missing_guide_dirs.is_empty() && Instant::now() >= retry_at {
@@ -184,8 +186,8 @@ pub fn spawn(
                         if !dir.is_dir() {
                             return true;
                         }
-                        if let Err(error) = watcher.watch(dir, RecursiveMode::NonRecursive) {
-                            log::debug!("감시 폴더 등록 재시도 실패: {}: {error}", dir.display());
+                        if watcher.watch(dir, RecursiveMode::NonRecursive).is_err() {
+                            log::debug!("감시 폴더 등록 재시도 실패");
                             return true;
                         }
                         // Pick up files created before the directory could be watched.
@@ -207,7 +209,7 @@ pub fn spawn(
                 }
             }
         })
-        .map_err(|error| error.to_string())?;
+        .map_err(|_| "파일 변경 감시 작업을 시작할 수 없습니다".to_owned())?;
     Ok((
         Watcher {
             input,
@@ -222,12 +224,15 @@ pub(crate) fn diagnostics_text(diagnostics: &[Diagnostic]) -> String {
         .iter()
         .take(5)
         .map(|d| {
-            let name = d
+            let act = d
                 .file
                 .file_name()
-                .unwrap_or(d.file.as_os_str())
-                .to_string_lossy();
-            format!("{name}:{}: {}", d.line, d.message)
+                .and_then(|name| name.to_str())
+                .and_then(act_number);
+            match act {
+                Some(act) => format!("act-{act}.toml:{}: {}", d.line, d.message),
+                None => d.message.clone(),
+            }
         })
         .collect::<Vec<_>>()
         .join("\n");
@@ -334,6 +339,40 @@ mod tests {
                 .map(|s| s.text.as_str())
                 .collect::<String>(),
             "마지막 변경"
+        );
+    }
+
+    #[test]
+    fn guide_reload_notices_redact_directory_and_read_error() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
+        let pack_dir = root.join("datapack-mini");
+        let pack = DataPack::load(&pack_dir, Game::Poe1).unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("private-user-dir-xyz");
+        std::fs::create_dir(&dir).unwrap();
+        let dirs = SourceDirs {
+            guide_dir: Some(&dir),
+            user_dir: temp.path(),
+            pack_dir: &pack_dir,
+        };
+        let mut session = session();
+
+        let notice = apply_guide_reload(&mut session, load_guide(&dirs, &pack));
+        assert_eq!(notice.level, NoticeLevel::Error);
+        assert!(!notice.text.contains("private-user-dir-xyz"));
+        assert!(notice.text.contains("가이드 파일이 없습니다"));
+
+        let file = dir.join("act-1.toml");
+        std::fs::write(&file, [0xff]).unwrap();
+        let io_error = std::fs::read_to_string(&file).unwrap_err().to_string();
+        let notice = apply_guide_reload(&mut session, load_guide(&dirs, &pack));
+        assert_eq!(notice.level, NoticeLevel::Error);
+        assert!(!notice.text.contains("private-user-dir-xyz"));
+        assert!(!notice.text.contains(io_error.as_str()));
+        assert!(
+            notice
+                .text
+                .contains("act-1.toml:1: 가이드 파일을 읽을 수 없습니다")
         );
     }
 

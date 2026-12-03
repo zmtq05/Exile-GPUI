@@ -1,7 +1,7 @@
-use exile_core::log::is_stale_log;
 use exile_core::log::tail::{
-    FileIdentity, MAX_PARTIAL, TailState, WEB_ROOT_SEARCH_LIMIT, find_last_web_root,
+    FileIdentity, MAX_PARTIAL, TailState, WEB_ROOT_SEARCH_LIMIT, scan_startup,
 };
+use exile_core::log::{LogEvent, is_stale_log, parse_line};
 use std::cell::Cell;
 use std::io;
 use std::time::{Duration, UNIX_EPOCH};
@@ -112,7 +112,16 @@ fn scan(data: &[u8], max_read: usize) -> io::Result<Option<String>> {
 }
 
 fn scan_after(data: &[u8], max_read: usize, earliest_offset: u64) -> io::Result<Option<String>> {
-    find_last_web_root(
+    scan_with_tail(data, max_read, earliest_offset).map(|(_, patch)| patch)
+}
+
+fn scan_with_tail(
+    data: &[u8],
+    max_read: usize,
+    earliest_offset: u64,
+) -> io::Result<(TailState, Option<String>)> {
+    scan_startup(
+        ID,
         data.len() as u64,
         || false,
         |offset, buffer| {
@@ -140,16 +149,34 @@ fn web_root_backwards() {
     assert_eq!(scan(&data, 97).unwrap().as_deref(), Some("3.29.3.4"));
 }
 #[test]
-fn web_root_at_file_start_and_unterminated_end() {
-    assert_eq!(
-        scan(
-            b"[synthetic] Web root: https://example.invalid/patch/3.29/",
-            usize::MAX
-        )
-        .unwrap()
-        .as_deref(),
-        Some("3.29")
-    );
+fn startup_carries_unterminated_web_root_until_completion() {
+    let partial = b"[synthetic] Web root: https://example.invalid/patch/3.3";
+    let complete = b"[synthetic] Web root: https://example.invalid/patch/3.29/\n";
+    for (prefix, expected) in [([].as_slice(), None), (complete.as_slice(), Some("3.29"))] {
+        let data = [prefix, partial].concat();
+        let (mut tail, patch) = scan_with_tail(&data, 7, 0).unwrap();
+        assert_eq!(patch.as_deref(), expected);
+        assert_eq!(tail.next_offset(ID, data.len() as u64), data.len() as u64);
+
+        let chunk = tail.on_bytes(b"0.0/\r\n");
+        assert_eq!(chunk.lines.len(), 1);
+        assert_eq!(
+            parse_line(&chunk.lines[0]),
+            Some(LogEvent::WebRoot {
+                patch: "3.30.0".into()
+            })
+        );
+        assert!(tail.on_bytes(b"\n").lines.is_empty());
+    }
+}
+
+#[test]
+fn startup_discards_oversized_trailing_record_through_its_newline() {
+    let data = vec![b'x'; MAX_PARTIAL + 1];
+    let (mut tail, patch) = scan_with_tail(&data, usize::MAX, 0).unwrap();
+    assert!(patch.is_none());
+    let chunk = tail.on_bytes(b"continuation\r\nfresh\r\n");
+    assert_eq!(chunk.lines, ["fresh"]);
 }
 #[test]
 fn no_web_root() {
@@ -176,6 +203,7 @@ fn oversized_web_root_line_is_discarded_until_previous_newline() {
     let suffix = b"] Web root: https://example.invalid/patch/3.29/";
     let mut line = vec![b'x'; MAX_PARTIAL - suffix.len()];
     line.extend_from_slice(suffix);
+    line.push(b'\n');
     assert_eq!(scan(&line, usize::MAX).unwrap().as_deref(), Some("3.29"));
 
     let mut data = b"[synthetic] Web root: https://example.invalid/patch/3.28/\n".to_vec();
@@ -190,7 +218,8 @@ fn oversized_web_root_line_is_discarded_until_previous_newline() {
 #[test]
 fn web_root_scan_stops_before_reading_next_block() {
     let reads = Cell::new(0);
-    let result = find_last_web_root(
+    let result = scan_startup(
+        ID,
         (8 * MAX_PARTIAL) as u64,
         || reads.get() == 2,
         |_, buffer| {
@@ -200,24 +229,30 @@ fn web_root_scan_stops_before_reading_next_block() {
         },
     );
 
-    assert_eq!(result.unwrap_err().kind(), io::ErrorKind::Interrupted);
+    assert_eq!(
+        result.map(drop).unwrap_err().kind(),
+        io::ErrorKind::Interrupted
+    );
     assert_eq!(reads.get(), 2);
 }
 
 #[test]
 fn web_root_read_errors_propagate() {
     assert_eq!(
-        find_last_web_root(
+        scan_startup(
+            ID,
             10,
             || false,
             |_, _| Err(io::ErrorKind::PermissionDenied.into())
         )
+        .map(drop)
         .unwrap_err()
         .kind(),
         io::ErrorKind::PermissionDenied
     );
     assert_eq!(
-        find_last_web_root(10, || false, |_, _| Ok(0))
+        scan_startup(ID, 10, || false, |_, _| Ok(0))
+            .map(drop)
             .unwrap_err()
             .kind(),
         io::ErrorKind::UnexpectedEof
@@ -260,8 +295,6 @@ fn stale_log_requires_grace_no_activity_and_an_older_modification_time() {
 
 #[test]
 fn seeded_tail_chunkings_match_complete_lines_and_synthetic_event_order() {
-    use exile_core::log::parse_line;
-
     for seed in [0x5EED_2026, 0xC0DE_0001] {
         let mut rng = seed;
         for poe2 in [false, true] {

@@ -2,9 +2,9 @@ use std::rc::Rc;
 
 use exile_core::geometry::physical_height_ceil;
 use gpui::{
-    AnyElement, App, AvailableSpace, Bounds, Context, Element, ElementId, Focusable as _,
-    GlobalElementId, InspectorElementId, LayoutId, ModifiersChangedEvent, Pixels, Render,
-    SharedString, Style, Window, WindowControlArea, div, prelude::*, relative, size,
+    AnyElement, App, AvailableSpace, Bounds, ClickEvent, Context, Element, ElementId,
+    Focusable as _, GlobalElementId, InspectorElementId, LayoutId, ModifiersChangedEvent, Pixels,
+    Render, SharedString, Style, Window, WindowControlArea, div, prelude::*, relative, size,
 };
 
 use super::{
@@ -12,6 +12,7 @@ use super::{
 };
 use crate::ui::{
     hotkey_record::{RecordOutcome, record_key},
+    map_info::is_left_click,
     theme::{self, ButtonKind, Theme},
 };
 
@@ -99,14 +100,12 @@ impl Render for SettingsWindow {
                 theme::settings_hover(row)
                     .debug_selector(move || format!("settings-section-{}", section.label()))
                     .id(section.label())
-                    .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
-                        if this.any_composing(cx) {
-                            window.prevent_default();
-                            cx.stop_propagation();
-                        }
-                    }))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        if this.section.get() == section || this.any_composing(cx) {
+                    .capture_any_mouse_down(cx.listener(Self::block_composing_press))
+                    .on_click(cx.listener(move |this, click, window, cx| {
+                        if !(matches!(click, ClickEvent::Keyboard(_)) || is_left_click(click))
+                            || this.section.get() == section
+                            || this.any_composing(cx)
+                        {
                             return;
                         }
                         this.character.update(cx, |view, _| view.reset());
@@ -171,7 +170,15 @@ impl Render for SettingsWindow {
                         theme::settings_button("✕", ButtonKind::Normal, theme, scale)
                             .debug_selector(|| "settings-close".into())
                             .id("settings-close")
-                            .on_click(cx.listener(|this, _, _, cx| this.request_close(cx))),
+                            .capture_any_mouse_down(cx.listener(Self::block_composing_press))
+                            .on_click(cx.listener(|this, click, _, cx| {
+                                if (matches!(click, ClickEvent::Keyboard(_))
+                                    || is_left_click(click))
+                                    && !this.any_composing(cx)
+                                {
+                                    this.request_close(cx);
+                                }
+                            })),
                     ),
             )
             .when(self.close_armed, |frame| {

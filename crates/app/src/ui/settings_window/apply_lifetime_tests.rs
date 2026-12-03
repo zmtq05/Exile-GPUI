@@ -177,6 +177,78 @@ fn diagnostic_copy_reads_live_state_with_debug_panel_off() {
 }
 
 #[test]
+fn diagnostic_copy_waits_for_the_background_writer_without_exposing_failures() {
+    let mut app = TestAppContext::single();
+    let (path, settings, session) = setup(&mut app, "diagnostic-copy-background", |_| Ok(()));
+    session.update(&mut app, |model, _| {
+        model.session.apply_log_status(LogStatus::Unreadable {
+            path: PathBuf::from("synthetic-private-log-path"),
+            kind: io::ErrorKind::PermissionDenied,
+            reason: "synthetic raw log-reader error".into(),
+        });
+        model.debug.key_start_error = Some("synthetic raw hook error".into());
+    });
+    let (release, gate) = async_channel::bounded(1);
+    let (started, attempts) = async_channel::unbounded();
+    let (written, writes) = async_channel::unbounded();
+    app.update(|cx| {
+        cx.set_global(super::TextInputClipboard::new(
+            || panic!("unexpected clipboard read"),
+            move |text| {
+                let (gate, started, written) = (gate.clone(), started.clone(), written.clone());
+                async move {
+                    started.try_send(()).unwrap();
+                    let succeeds = gate.recv().await.unwrap();
+                    if succeeds {
+                        written.try_send(text).unwrap();
+                    }
+                    succeeds
+                }
+            },
+        ));
+    });
+    let handle = open_window(&mut app, &settings, &session);
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.run_until_parked();
+    let modifiers = Modifiers::default();
+    let general = cx.debug_bounds("settings-section-일반").unwrap().center();
+    cx.simulate_click(general, modifiers);
+    let copy = cx
+        .debug_bounds("settings-copy-diagnostics")
+        .unwrap()
+        .center();
+    cx.write_to_clipboard(ClipboardItem::new_string("sentinel".into()));
+
+    for succeeds in [false, true] {
+        cx.simulate_click(copy, modifiers);
+        cx.run_until_parked();
+        attempts.try_recv().unwrap();
+        assert!(writes.is_empty());
+        assert_eq!(
+            cx.read_from_clipboard()
+                .and_then(|item| item.text())
+                .as_deref(),
+            Some("sentinel")
+        );
+        release.try_send(succeeds).unwrap();
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("settings-save-error").is_none());
+        if !succeeds {
+            assert!(writes.is_empty());
+        }
+    }
+    assert_eq!(
+        writes.try_recv().unwrap(),
+        concat!(
+            "version=",
+            env!("CARGO_PKG_VERSION"),
+            "\ngame=poe1\nlog_reader=error\nlog_paused=false\ninput_hook=error\nscreen_detection=not_run",
+        )
+    );
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
 fn diagnostic_copy_preserves_clipboard_for_non_left_clicks_and_composition() {
     let mut app = TestAppContext::single();
     let (path, settings, session) = setup(&mut app, "diagnostic-copy-ime", |_| Ok(()));

@@ -97,18 +97,13 @@ pub fn load_guide(
 ) -> Result<(Guide, Vec<Diagnostic>), Vec<Diagnostic>> {
     let files = resolve_all(dirs);
     if files.is_empty() && pack.meta.game == Game::Poe1 {
-        let source_dir = dirs
-            .guide_dir
-            .map(Path::to_path_buf)
-            .unwrap_or_else(|| dirs.pack_dir.join("guide"));
-        let message = format!("가이드 파일이 없습니다: {}", source_dir.display());
         return Err(vec![Diagnostic {
-            file: source_dir,
+            file: PathBuf::new(),
             line: 1,
             column: 1,
             severity: Severity::Error,
             kind: DiagnosticKind::Parse,
-            message,
+            message: "가이드 파일이 없습니다".to_owned(),
             suggestions: Vec::new(),
         }]);
     }

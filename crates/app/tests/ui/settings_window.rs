@@ -490,6 +490,34 @@ fn guide_fade_seconds_can_only_change_when_auto_hide_is_enabled() {
 }
 
 #[test]
+fn guide_toggles_require_a_matched_left_click_outside_composition() {
+    type ToggleCase = (&'static str, fn(&mut Ui));
+    let toggles: [ToggleCase; 4] = [
+        ("settings-guide-fade", |ui| ui.guide_fade = !ui.guide_fade),
+        ("settings-campaign-timer", |ui| {
+            ui.campaign_timer = !ui.campaign_timer
+        }),
+        ("settings-zone-layouts", |ui| {
+            ui.zone_layouts = !ui.zone_layouts
+        }),
+        ("settings-lab-layout", |ui| ui.lab_layout = !ui.lab_layout),
+    ];
+    for (selector, toggle) in toggles {
+        let initial = ui("Gulim", 14);
+        let (mut opened, _dir) = open(initial.clone());
+        opened.click("settings-section-가이드");
+        let input = settings_edit_input(&mut opened, SettingKey::LookaheadSteps);
+        assert_settings_button_guards(&mut opened, selector, &input, |opened| {
+            assert!(opened.changes().is_empty(), "{selector}");
+        });
+        let mut expected = initial;
+        toggle(&mut expected);
+        opened.click(selector);
+        assert_eq!(opened.changes(), [expected], "{selector}");
+    }
+}
+
+#[test]
 fn last_queued_value_is_saved_and_a_failed_save_keeps_the_applied_value() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("settings.toml");
@@ -793,6 +821,51 @@ fn settings_sections_have_ordered_labels_and_round_trip_tokens() {
         assert_eq!(SettingsSection::from_token(token), Some(section));
     }
     assert_eq!(SettingsSection::from_token("unknown"), None);
+}
+
+#[test]
+fn mixed_button_navigation_preserves_the_character_condition_draft() {
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
+    opened
+        .cx
+        .simulate_resize(gpui::size(gpui::px(1060.), gpui::px(820.)));
+    opened.cx.run_until_parked();
+    let bandit = "character-condition-알리라";
+    let nav = opened
+        .cx
+        .debug_bounds("settings-section-클라이언트")
+        .unwrap()
+        .center();
+    let modifiers = Modifiers::default();
+    let has_bandit_draft = |opened: &mut Opened| {
+        let center = opened.cx.debug_bounds(bandit).unwrap().center();
+        opened.cx.update(|window, _| {
+            let center = center.scale(window.scale_factor());
+            let selected = gpui::Background::from(gpui::rgb(0x26241A));
+            window
+                .painted_quads()
+                .iter()
+                .any(|quad| quad.background == selected && quad.bounds.contains(&center))
+        })
+    };
+    assert!(!has_bandit_draft(&mut opened));
+    opened.click(bandit);
+    opened.cx.simulate_mouse_move(nav, None, modifiers);
+    assert!(has_bandit_draft(&mut opened));
+
+    for (down, up) in [
+        (MouseButton::Left, MouseButton::Right),
+        (MouseButton::Right, MouseButton::Left),
+    ] {
+        opened.cx.simulate_mouse_down(nav, down, modifiers);
+        opened.cx.simulate_mouse_up(nav, up, modifiers);
+        assert!(has_bandit_draft(&mut opened));
+        assert!(!opened.shows("settings-game_exe_names"));
+    }
+    opened.cx.simulate_click(nav, modifiers);
+    assert!(opened.shows("settings-game_exe_names"));
+    opened.click("settings-section-가이드");
+    assert!(!has_bandit_draft(&mut opened));
 }
 
 #[test]
@@ -1921,6 +1994,52 @@ fn closing_discards_pending() {
     assert!(!reopened.shows("settings-apply-band"));
 }
 
+#[test]
+fn close_ignores_mixed_buttons_and_active_composition() {
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Hotkeys);
+    opened.click("settings-copy_wait_ms-plus");
+    let close = "settings-close";
+    opened.click(close);
+    assert!(opened.shows("settings-close-warning"));
+    let input = settings_edit_input(&mut opened, SettingKey::PasteDelayMs);
+    assert_settings_button_guards(&mut opened, close, &input, |opened| {
+        assert!(opened.events.borrow().is_empty());
+    });
+
+    // Keep the discard warning armed until mouse-up, before the IME observer disarms it.
+    opened.click(close);
+    assert!(opened.shows("settings-close-warning"));
+    let position = opened.cx.debug_bounds(close).unwrap().center();
+    let modifiers = Modifiers::default();
+    opened.cx.update(|window, cx| {
+        let _ = window.dispatch_event(
+            PlatformInput::MouseDown(MouseDownEvent {
+                position,
+                button: MouseButton::Left,
+                modifiers,
+                click_count: 1,
+                first_mouse: false,
+            }),
+            cx,
+        );
+        input.update(cx, |input, cx| {
+            input.replace_and_mark_text_in_range(None, "명", None, window, cx);
+        });
+        let _ = window.dispatch_event(
+            PlatformInput::MouseUp(MouseUpEvent {
+                position,
+                button: MouseButton::Left,
+                modifiers,
+                click_count: 1,
+            }),
+            cx,
+        );
+        assert!(input.read(cx).is_composing());
+    });
+    opened.cx.run_until_parked();
+    assert!(opened.events.borrow().is_empty());
+}
+
 fn open_search() -> (Opened, TempDir, PathBuf) {
     let (mut opened, dir, settings_path) =
         open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Hotkeys);
@@ -2306,20 +2425,31 @@ fn assert_inactive_window_keeps_root_focus(draw_before_platform_frame: bool) {
 }
 
 #[test]
-fn recording_focus_commits_the_departing_input() {
-    use exile_core::settings::SettingKey;
-    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Hotkeys);
-    opened.click("settings-paste_delay_ms");
-    let input = opened.view.read_with(opened.cx, |view, _| {
-        view.edit_input(SettingKey::PasteDelayMs).unwrap().clone()
-    });
-    input.update_in(opened.cx, |input, window, cx| {
-        input.replace_and_mark_text_in_range(Some(0..3), "120", None, window, cx);
-    });
-    opened.click("settings-guide_next");
-    input.read_with(opened.cx, |input, _| {
-        assert_eq!(input.text(), "120");
-        assert!(!input.is_composing());
-    });
-    assert!(opened.shows("settings-change-count:변경 1개"));
+fn hotkey_controls_and_numeric_steppers_require_a_left_click_outside_composition() {
+    let (mut opened, _dir, _) =
+        open_pending_on("[hotkeys]\nuniversal = 'F8'\n", SettingsSection::Hotkeys);
+    let input = settings_edit_input(&mut opened, SettingKey::PasteDelayMs);
+    for selector in [
+        "settings-paste_delay_ms-minus",
+        "settings-paste_delay_ms-plus",
+        "settings-universal-clear",
+        "settings-guide_next",
+    ] {
+        assert_settings_button_guards(&mut opened, selector, &input, |opened| {
+            opened.cx.update(|window, cx| {
+                let input = input.read(cx);
+                if input.is_composing() {
+                    assert_eq!(input.text(), "100명");
+                    assert!(input.focus_handle(cx).is_focused(window));
+                } else {
+                    assert_eq!(input.text(), "100");
+                }
+            });
+            assert!(opened.shows("settings-universal-value:F8"));
+            assert!(opened.shows("settings-guide_next-value:F4"));
+            assert!(!opened.shows("settings-recording"));
+            assert!(!opened.shows("settings-apply-band"));
+            assert!(opened.events.borrow().is_empty());
+        });
+    }
 }

@@ -519,9 +519,16 @@ fn reload_warns_once_when_the_active_build_hides_the_separator_page() {
 
     s.reload_guide(guide.clone()).unwrap();
     s.set_skill_selected(0, true).unwrap();
-    s.reload_guide(guide.clone()).unwrap();
     assert_eq!(s.displayed().lines.len(), 1);
     assert!(page_warnings(&mut s).is_empty());
+
+    s.set_skill_selected(0, false).unwrap();
+    assert_eq!(s.displayed().lines.len(), 2);
+    assert_eq!(page_warnings(&mut s).len(), 1);
+    s.set_skill_selected(0, true).unwrap();
+    assert_eq!(s.displayed().lines.len(), 1);
+    assert!(page_warnings(&mut s).is_empty());
+
     action(&mut s, ActionKey::GuideNext, ActionPhase::Short);
     assert_eq!(s.displayed().step_id, "reward");
 

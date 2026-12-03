@@ -135,6 +135,25 @@ fn start_patch_from_existing() {
 }
 
 #[test]
+fn start_patch_waits_for_an_unterminated_web_root() {
+    let log = TempLog::new(Some(
+        "[INFO Client 1] Web root: https://example.invalid/patch/3.3",
+    ));
+    let (handle, rx) = log.start();
+    assert_eq!(receive(&rx), LogMessage::StartPatch(None));
+    assert_quiet(&rx);
+    log.append("0.0/\r\n");
+    assert_eq!(
+        receive(&rx),
+        LogMessage::Event(LogEvent::WebRoot {
+            patch: "3.30.0".into()
+        })
+    );
+    assert_quiet(&rx);
+    stop(handle);
+}
+
+#[test]
 fn new_lines_arrive() {
     let log = TempLog::new(Some(""));
     let (handle, rx) = log.start();
@@ -213,6 +232,35 @@ fn paused_drops_lines() {
     handle.set_paused(true);
     log.append(&area_line("paused"));
     assert_quiet(&rx);
+    handle.set_paused(false);
+    log.append(&area_line("resumed"));
+    assert_eq!(receive(&rx), event("resumed"));
+    assert_quiet(&rx);
+    stop(handle);
+}
+
+#[test]
+fn pause_unblocks_a_full_channel_and_drops_the_rest_of_the_chunk() {
+    let log = TempLog::new(Some(""));
+    let (tx, rx) = async_channel::bounded(1);
+    let handle = LogReader::spawn(log.path.clone(), None, tx).unwrap();
+    assert_eq!(receive(&rx), LogMessage::StartPatch(None));
+    log.append(&format!(
+        "2026/10/03 19:11:46 1 a [INFO Client 1] synthetic timestamp\n{}{}{}",
+        area_line("first"),
+        area_line("second"),
+        area_line("third")
+    ));
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while rx.is_empty() {
+        assert!(Instant::now() < deadline, "reader did not fill channel");
+        thread::sleep(Duration::from_millis(5));
+    }
+    thread::sleep(Duration::from_millis(50));
+    handle.set_paused(true);
+    assert_eq!(receive(&rx), event("first"));
+    assert_quiet(&rx);
+
     handle.set_paused(false);
     log.append(&area_line("resumed"));
     assert_eq!(receive(&rx), event("resumed"));

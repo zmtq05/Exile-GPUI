@@ -76,13 +76,13 @@ pub fn read_guide_files(paths: &[PathBuf]) -> Result<Guide, Vec<Diagnostic>> {
                 Ok(file) => files.push(file),
                 Err(d) => diagnostics.extend(d),
             },
-            Err(e) => diagnostics.push(Diagnostic {
+            Err(_) => diagnostics.push(Diagnostic {
                 file: path.clone(),
                 line: 1,
                 column: 1,
                 severity: Severity::Error,
                 kind: DiagnosticKind::Parse,
-                message: format!("가이드 파일을 읽을 수 없습니다: {e}"),
+                message: "가이드 파일을 읽을 수 없습니다".to_owned(),
                 suggestions: Vec::new(),
             }),
         }

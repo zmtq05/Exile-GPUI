@@ -6,8 +6,8 @@ use exile_core::{
     settings::{Hotkey, KeyName, Modifiers as HotkeyModifiers, SettingKey, Settings, Ui},
 };
 use gpui::{
-    AppContext, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable as _,
-    Keystroke, Modifiers, ModifiersChangedEvent, Pixels, SharedString, Subscription, Task,
+    AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable as _, Keystroke, Modifiers,
+    ModifiersChangedEvent, MouseDownEvent, Pixels, SharedString, Subscription, Task,
     UniformListScrollHandle, Window, px,
 };
 
@@ -17,7 +17,7 @@ use super::{
     SessionModel,
     character_settings::CharacterSettings,
     hotkey_record::gpui_key_name,
-    text_input::{TextInput, TextInputEvent},
+    text_input::{TextInput, TextInputClipboard, TextInputEvent},
 };
 
 #[path = "../settings_edit/mod.rs"]
@@ -352,6 +352,18 @@ impl SettingsWindow {
         this
     }
 
+    fn block_composing_press(
+        &mut self,
+        _: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.any_composing(cx) {
+            window.prevent_default();
+            cx.stop_propagation();
+        }
+    }
+
     fn copy_diagnostics(&self, cx: &mut Context<Self>) {
         let model = self.session.read(cx);
         let debug = &model.debug;
@@ -385,7 +397,7 @@ impl SettingsWindow {
             env!("CARGO_PKG_VERSION"),
             debug.log_paused,
         );
-        cx.write_to_clipboard(ClipboardItem::new_string(summary));
+        TextInputClipboard::copy_text(summary, cx);
     }
 
     pub(crate) fn request_close(&mut self, cx: &mut Context<Self>) {

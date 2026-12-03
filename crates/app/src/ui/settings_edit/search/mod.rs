@@ -10,11 +10,12 @@ use exile_core::search_strings::{
     new_list_id_error,
 };
 use gpui::{
-    App, ClipboardItem, Context, Entity, Focusable as _, Point, ScrollHandle, Subscription, Task,
-    Window, prelude::*,
+    App, Context, Entity, Focusable as _, Point, ScrollHandle, Subscription, Task, Window,
+    prelude::*,
 };
 
 use super::super::{SearchSaveResult, SettingsWindow, TextInput};
+use crate::ui::text_input::TextInputClipboard;
 
 pub(in crate::ui::settings_window) struct SearchEdits {
     inputs: [SearchInput; 8],
@@ -636,7 +637,7 @@ impl SettingsWindow {
                 if let LoadState::Ready(ready) = &self.search.state
                     && let Some(text) = ready.copy_expression()
                 {
-                    cx.write_to_clipboard(ClipboardItem::new_string(text));
+                    TextInputClipboard::copy_text(text, cx);
                 }
                 return;
             }

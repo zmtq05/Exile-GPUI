@@ -727,10 +727,10 @@ impl SettingsWindow {
             .min_w(theme.px(84., scale))
             .id(key.name())
             .debug_selector(move || format!("settings-{}-value:{debug_label}", key.name()))
+            .capture_any_mouse_down(cx.listener(Self::block_composing_press))
             .when(ready, |control| {
-                control.on_mouse_down(
-                    gpui::MouseButton::Left,
-                    cx.listener(move |this, _, window, cx| {
+                control.on_click(cx.listener(move |this, click, window, cx| {
+                    if is_left_click(click) && !this.any_composing(cx) {
                         this.pending_input_focus = None;
                         this.edits.recording = Some(Recording {
                             key,
@@ -738,8 +738,8 @@ impl SettingsWindow {
                         });
                         window.focus(&this.focus_handle, cx);
                         cx.notify();
-                    }),
-                )
+                    }
+                }))
             })
             .when(editing, |control| {
                 control.on_mouse_down_out(cx.listener(move |this, _, _, cx| {
@@ -782,10 +782,13 @@ impl SettingsWindow {
                         )
                         .id((key.name(), 1_u32))
                         .debug_selector(move || format!("settings-{}-clear", key.name()))
+                        .capture_any_mouse_down(cx.listener(Self::block_composing_press))
                         .when(ready && value.is_some(), |button| {
-                            button.on_click(cx.listener(move |this, _, _, cx| {
-                                this.edits.set(key, PendingValue::Hotkey(None));
-                                cx.notify();
+                            button.on_click(cx.listener(move |this, click, _, cx| {
+                                if is_left_click(click) && !this.any_composing(cx) {
+                                    this.edits.set(key, PendingValue::Hotkey(None));
+                                    cx.notify();
+                                }
                             }))
                         }),
                     )
@@ -807,8 +810,12 @@ impl SettingsWindow {
                     let state = if enabled { "" } else { "-disabled" };
                     format!("settings-{}-{suffix}{state}", key.name())
                 })
+                .capture_any_mouse_down(cx.listener(Self::block_composing_press))
                 .when(enabled, |button| {
-                    button.on_click(cx.listener(move |this, _, _, cx| {
+                    button.on_click(cx.listener(move |this, click, _, cx| {
+                        if !is_left_click(click) || this.any_composing(cx) {
+                            return;
+                        }
                         let value = (field.value)(this.edits.pending.pending())
                             .saturating_add_signed(delta)
                             .clamp(*field.range.start(), *field.range.end());

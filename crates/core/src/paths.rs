@@ -54,7 +54,9 @@ pub fn log_file(
                     .is_some_and(|name| name.eq_ignore_ascii_case("logs"))
             })
             .and_then(Path::parent)
-            .and_then(install_game);
+            .and_then(Path::file_name)
+            .and_then(OsStr::to_str)
+            .and_then(Game::from_install_dir_name);
         match log_game {
             Some(found) if found != game => warn("log_file", log, found),
             _ => return log.to_path_buf(),

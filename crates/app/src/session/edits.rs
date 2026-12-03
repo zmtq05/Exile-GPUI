@@ -57,6 +57,9 @@ impl Session {
         }
         runtime.dirty = true;
         self.notices.extend(notices);
+        if reset_progress {
+            self.refresh_guide_page_warning();
+        }
         self.confirm_edit();
         Ok(())
     }
@@ -93,6 +96,7 @@ impl Session {
         runtime.build = build;
         runtime.dirty = true;
         self.notices.extend(notices);
+        self.refresh_guide_page_warning();
         self.confirm_edit();
         Ok(())
     }
@@ -137,6 +141,7 @@ impl Session {
         if let Some(change) = change {
             self.apply_change(change);
         }
+        self.refresh_guide_page_warning();
         self.confirm_edit();
         Ok(())
     }
@@ -326,6 +331,7 @@ impl Session {
         } else if !self.guide.files.is_empty() {
             self.notices.push(UiNotice::empty_acquisition_view());
         }
+        self.refresh_guide_page_warning();
         self.bank.invalidate_import(self.bank.active);
         if allow_empty {
             self.guide_page_generation += 1;

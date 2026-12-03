@@ -1,9 +1,11 @@
 // 원본: zed-industries/zed b54cc1d crates/gpui/examples/input.rs, Apache-2.0,
 // Copyright 2022 - 2025 Zed Industries, Inc. 이 저장소에서 고쳐 썼다(THIRD_PARTY_NOTICES.md).
 
-use std::{borrow::Cow, ops::Range, sync::Arc};
+use std::{borrow::Cow, cell::RefCell, future::Future, ops::Range};
 
+use async_channel::Sender;
 use exile_platform::clipboard;
+use futures::{channel::oneshot, future::BoxFuture};
 use gpui::{
     App, Bounds, ClipboardItem, ContentMask, Context, CursorStyle, DispatchPhase, Element,
     ElementId, ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle,
@@ -16,17 +18,71 @@ use gpui::{
 use super::theme;
 
 pub struct TextInputClipboard {
-    pub read: Arc<dyn Fn() -> Option<String> + Send + Sync>,
-    pub write: Arc<dyn Fn(String) -> bool + Send + Sync>,
+    jobs: Sender<ClipboardJob>,
+    worker: RefCell<Option<BoxFuture<'static, ()>>>,
+}
+
+enum ClipboardJob {
+    Read(oneshot::Sender<Option<String>>),
+    Write(String, oneshot::Sender<bool>),
 }
 
 impl Global for TextInputClipboard {}
 
 impl TextInputClipboard {
-    pub(crate) fn platform() -> Self {
+    pub fn new<F>(
+        read: impl Fn() -> Option<String> + Send + 'static,
+        write: impl Fn(String) -> F + Send + 'static,
+    ) -> Self
+    where
+        F: Future<Output = bool> + Send + 'static,
+    {
+        let (jobs, queue) = async_channel::unbounded();
+        // One worker runs both reads and writes in their submission order.
+        let worker: BoxFuture<'static, ()> = Box::pin(async move {
+            while let Ok(job) = queue.recv().await {
+                match job {
+                    ClipboardJob::Read(result) => {
+                        let _ = result.send(read());
+                    }
+                    ClipboardJob::Write(text, result) => {
+                        let _ = result.send(write(text).await);
+                    }
+                }
+            }
+        });
         Self {
-            read: Arc::new(|| clipboard::try_read_text().ok().and_then(|(_, text)| text)),
-            write: Arc::new(|text| clipboard::write_text(&text).is_ok()),
+            jobs,
+            worker: RefCell::new(Some(worker)),
+        }
+    }
+
+    pub(crate) fn platform() -> Self {
+        Self::new(
+            || clipboard::try_read_text().ok().and_then(|(_, text)| text),
+            |text| async move { clipboard::write_text(&text).is_ok() },
+        )
+    }
+
+    fn submit(&self, job: ClipboardJob, cx: &App) {
+        if let Some(worker) = self.worker.borrow_mut().take() {
+            cx.background_executor().spawn(worker).detach();
+        }
+        // If the worker has shut down, dropping the job cancels its result.
+        let _ = self.jobs.try_send(job);
+    }
+
+    fn write(&self, text: String, cx: &App) -> oneshot::Receiver<bool> {
+        let (result, written) = oneshot::channel();
+        self.submit(ClipboardJob::Write(text, result), cx);
+        written
+    }
+
+    pub(super) fn copy_text(text: String, cx: &mut App) {
+        if let Some(io) = cx.try_global::<Self>() {
+            drop(io.write(text, cx));
+        } else {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
         }
     }
 }
@@ -188,17 +244,15 @@ impl TextInput {
             }
             return;
         };
-        let write = Arc::clone(&io.write);
-        let task = cx.background_executor().spawn(async move { write(text) });
+        let written = io.write(text, cx);
         if !cut {
-            task.detach();
             return;
         }
 
         self.watch_clipboard_focus(window, cx);
         let revision = self.revision;
         cx.spawn_in(window, async move |input, cx| {
-            if task.await {
+            if let Ok(true) = written.await {
                 let _ = cx.update(|window, cx| {
                     let _ = input.update(cx, |input, cx| {
                         if input.clipboard_edit_is_current(revision, window) {
@@ -219,12 +273,12 @@ impl TextInput {
             }
             return;
         };
-        let read = Arc::clone(&io.read);
+        let (result, text) = oneshot::channel();
+        io.submit(ClipboardJob::Read(result), cx);
         self.watch_clipboard_focus(window, cx);
         let revision = self.revision;
-        let task = cx.background_executor().spawn(async move { read() });
         cx.spawn_in(window, async move |input, cx| {
-            if let Some(text) = task.await {
+            if let Ok(Some(text)) = text.await {
                 let _ = cx.update(|window, cx| {
                     let _ = input.update(cx, |input, cx| {
                         if input.clipboard_edit_is_current(revision, window) {

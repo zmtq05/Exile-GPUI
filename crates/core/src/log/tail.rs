@@ -92,18 +92,21 @@ fn push_line(lines: &mut Vec<String>, bytes: &[u8]) {
     }
 }
 
-/// 끝에서 최대 [`WEB_ROOT_SEARCH_LIMIT`]까지 64 KiB씩 훑는다. 블록 경계를 넘는 줄과
-/// 끝에 줄바꿈 없는 줄도 잇되, 상한에서 잘린 줄은 해석하지 않는다.
+/// 끝에서 최대 [`WEB_ROOT_SEARCH_LIMIT`]까지 64 KiB씩 훑어 완성된 줄에서 패치를 찾는다.
+/// 끝의 미완성 줄은 다음 읽기에서 완성할 수 있게 꼬리 상태에 남긴다.
 /// `MAX_PARTIAL`을 넘는 줄은 통째로 건너뛴다. 블록 사이에 취소되면 `Interrupted`,
 /// 읽는 도중 EOF에 도달하면 `UnexpectedEof`를 반환한다.
-pub fn find_last_web_root(
+pub fn scan_startup(
+    identity: FileIdentity,
     len: u64,
     mut cancelled: impl FnMut() -> bool,
     mut read_at: impl FnMut(u64, &mut [u8]) -> io::Result<usize>,
-) -> io::Result<Option<String>> {
+) -> io::Result<(TailState, Option<String>)> {
+    let mut tail = TailState::at_end(identity, len);
     let mut buffer = vec![0; MAX_PARTIAL];
     let mut reversed = Vec::new();
     let mut discarding = false;
+    let mut trailing = true;
     let mut end = len;
     let limit = len.saturating_sub(WEB_ROOT_SEARCH_LIMIT);
     while end > limit {
@@ -122,8 +125,13 @@ pub fn find_last_web_root(
         }
         for &byte in buffer[..size].iter().rev() {
             if byte == b'\n' {
-                if !discarding && let Some(patch) = web_root_reversed(&mut reversed) {
-                    return Ok(Some(patch));
+                if trailing {
+                    reversed.reverse();
+                    tail.partial = std::mem::take(&mut reversed);
+                    tail.discarding = discarding;
+                    trailing = false;
+                } else if !discarding && let Some(patch) = web_root_reversed(&mut reversed) {
+                    return Ok((tail, Some(patch)));
                 }
                 reversed.clear();
                 discarding = false;
@@ -138,11 +146,17 @@ pub fn find_last_web_root(
         }
         end = start;
     }
-    Ok(if discarding || limit > 0 {
+    let patch = if trailing {
+        reversed.reverse();
+        tail.partial = reversed;
+        tail.discarding = discarding;
+        None
+    } else if discarding || limit > 0 {
         None
     } else {
         web_root_reversed(&mut reversed)
-    })
+    };
+    Ok((tail, patch))
 }
 
 fn web_root_reversed(bytes: &mut [u8]) -> Option<String> {

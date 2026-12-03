@@ -1,6 +1,6 @@
 //! 250 ms마다 로그 경로를 확인하고, 파일이 교체되면 기존 핸들의 남은 줄부터 읽는다.
 //!
-//! 일시 정지는 읽는 위치를 계속 옮기되 완성된 줄과 긴 줄 알림을 버린다.
+//! 일시 정지는 읽는 위치를 계속 옮기되 완성된 줄과 긴 줄 알림을 버리고 막힌 전송을 깨운다.
 //! 채널은 호출자가 `async_channel::bounded(1024)`로 만든다.
 //! 멈춤 요청은 채널을 닫아 막힌 전송도 깨운다. 이미 큐에 든 메시지는 받을 수 있다.
 //! 핸들도 Sender를 소유하므로 스레드가 스스로 끝난 경우 마지막 핸들이 해제되거나
@@ -8,16 +8,18 @@
 //! 시작 파일의 열기·읽기 실패는 재시도하고, NotFound일 때만 첫 파일을 처음부터 읽는다.
 
 use std::fs::{File, Metadata};
+use std::future::Future;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::task::{Context, Poll, Wake, Waker};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime};
 
 use async_channel::Sender;
 use exile_core::log::tail::{
-    FileIdentity, MAX_READ, TailChunk, TailState, WEB_ROOT_SEARCH_LIMIT, find_last_web_root,
+    FileIdentity, MAX_READ, TailChunk, TailState, WEB_ROOT_SEARCH_LIMIT, scan_startup,
 };
 use exile_core::log::{LogEvent, LogTime, is_stale_log, parse_line, parse_log_time};
 use windows::Win32::Foundation::{ERROR_LOCK_VIOLATION, ERROR_SHARING_VIOLATION};
@@ -96,6 +98,9 @@ impl LogReader {
 impl LogReaderHandle {
     pub fn set_paused(&self, on: bool) {
         self.paused.store(on, Ordering::Relaxed);
+        if on {
+            self.join.thread().unpark();
+        }
     }
 
     pub fn request_stop(&self) {
@@ -188,37 +193,55 @@ fn report_error(
     )
 }
 
+struct ReaderWake(thread::Thread);
+
+impl Wake for ReaderWake {
+    fn wake(self: Arc<Self>) {
+        self.0.unpark();
+    }
+}
+
 fn dispatch_chunk(
     chunk: TailChunk,
     tx: &Sender<LogMessage>,
     stop: &AtomicBool,
     paused: &AtomicBool,
+    waker: &Waker,
 ) -> bool {
-    if !paused.load(Ordering::Relaxed) {
-        let mut last_time = None;
-        for line in chunk.lines {
-            if stop.load(Ordering::Relaxed) {
-                return false;
-            }
-            last_time = parse_log_time(&line).or(last_time);
-            if let Some(event) = parse_line(&line)
-                && tx.send_blocking(LogMessage::Event(event)).is_err()
-            {
-                return false;
+    let running = || !stop.load(Ordering::Relaxed) && !tx.is_closed();
+    let cancelled = || paused.load(Ordering::Relaxed) || !running();
+    let send = |message| {
+        let mut send = std::pin::pin!(tx.send(message));
+        let mut cx = Context::from_waker(waker);
+        while !cancelled() {
+            match send.as_mut().poll(&mut cx) {
+                Poll::Ready(result) => return result.is_ok(),
+                Poll::Pending => thread::park(),
             }
         }
-        if let Some(time) = last_time
-            && tx.send_blocking(LogMessage::LastLine(time)).is_err()
+        false
+    };
+    let mut last_time = None;
+    for line in chunk.lines {
+        if cancelled() {
+            return running();
+        }
+        last_time = parse_log_time(&line).or(last_time);
+        if let Some(event) = parse_line(&line)
+            && !send(LogMessage::Event(event))
         {
-            return false;
+            return running();
         }
     }
-    paused.load(Ordering::Relaxed)
-        || stop.load(Ordering::Relaxed)
-        || chunk.oversized == 0
-        || tx
-            .send_blocking(LogMessage::Oversized(chunk.oversized))
-            .is_ok()
+    if let Some(time) = last_time
+        && !send(LogMessage::LastLine(time))
+    {
+        return running();
+    }
+    if chunk.oversized > 0 {
+        send(LogMessage::Oversized(chunk.oversized));
+    }
+    running()
 }
 
 fn run(
@@ -232,23 +255,23 @@ fn run(
     let stopped = || stop.load(Ordering::Relaxed) || tx.is_closed();
     let mut status = LogStatus::Healthy;
     let mut observed_since = attached;
-    let (mut active, mut observed, mut checkpoint) = loop {
+    let (mut active, mut observed, mut tail, mut checkpoint) = loop {
         if stopped() {
             return;
         }
         let startup = open_log(path).and_then(|(mut file, id, metadata)| {
             let len = metadata.len();
-            let patch = find_last_web_root(len, stopped, |offset, buffer| {
+            let (tail, patch) = scan_startup(id, len, stopped, |offset, buffer| {
                 file.seek(SeekFrom::Start(offset))?;
                 file.read(buffer)
             })?;
             let mut checkpoint = vec![0; len.min(CHECKPOINT_LEN as u64) as usize];
             read_checkpoint(&mut file, len, &mut checkpoint)?;
-            Ok((file, id, len, patch, checkpoint))
+            Ok((file, id, len, tail, patch, checkpoint))
         });
         match startup {
             _ if stopped() => return,
-            Ok((file, id, len, patch, checkpoint)) => {
+            Ok((file, id, len, tail, patch, checkpoint)) => {
                 if len > WEB_ROOT_SEARCH_LIMIT && patch.is_none() {
                     log::info!(
                         "로그 끝 16 MiB에서 패치 번호를 찾지 못했습니다: {}",
@@ -263,7 +286,7 @@ fn run(
                 {
                     return;
                 }
-                break (Some(file), Some((id, len)), checkpoint);
+                break (Some(file), Some((id, len)), Some(tail), checkpoint);
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 if tx.send_blocking(LogMessage::StartPatch(None)).is_err()
@@ -271,7 +294,7 @@ fn run(
                 {
                     return;
                 }
-                break (None, None, Vec::new());
+                break (None, None, None, Vec::new());
             }
             Err(error) => {
                 if !report_error(&tx, &mut status, path, error) {
@@ -281,7 +304,7 @@ fn run(
             }
         }
     };
-    let mut tail = observed.map(|(id, len)| TailState::at_end(id, len));
+    let waker = Waker::from(Arc::new(ReaderWake(thread::current())));
     let mut activity_seen = false;
     let mut buffer = vec![0; MAX_READ];
     loop {
@@ -319,7 +342,7 @@ fn run(
                     if count == 0 {
                         return Ok(true);
                     }
-                    if !dispatch_chunk(tail.on_bytes(&buffer[..count]), &tx, stop, paused) {
+                    if !dispatch_chunk(tail.on_bytes(&buffer[..count]), &tx, stop, paused, &waker) {
                         return Ok(false);
                     }
                 }
@@ -387,7 +410,7 @@ fn run(
         } else if !report_status(&tx, &mut status, LogStatus::Healthy) {
             return;
         }
-        if !dispatch_chunk(chunk, &tx, stop, paused) {
+        if !dispatch_chunk(chunk, &tx, stop, paused, &waker) {
             return;
         }
     }

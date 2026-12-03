@@ -19,16 +19,27 @@ use gpui::{
 
 fn open(text: &str) -> (Entity<TextInput>, &'static mut VisualTestContext) {
     let mut app = TestAppContext::single();
+    install_theme(&mut app);
+    open_in(&mut app, text)
+}
+
+fn install_theme(app: &mut TestAppContext) {
     app.update(|cx| {
         cx.set_global(Theme {
             font_family: "Malgun Gothic".into(),
             font_size: 14,
         })
     });
+}
+
+fn open_in(
+    app: &mut TestAppContext,
+    text: &str,
+) -> (Entity<TextInput>, &'static mut VisualTestContext) {
     let text = text.to_owned();
     let handle = app.add_window(|_, cx| TextInput::new(text, cx));
-    let input = handle.root(&mut app).unwrap();
-    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    let input = handle.root(app).unwrap();
+    let cx = VisualTestContext::from_window(*handle, app).into_mut();
     cx.update(|window, cx| window.focus(&input.focus_handle(cx), cx));
     cx.run_until_parked();
     (input, cx)
@@ -265,13 +276,13 @@ fn install_clipboard_writer(cx: &mut VisualTestContext, succeeds: bool) -> Arc<M
     let writes = Arc::new(Mutex::new(Vec::new()));
     let recorded = Arc::clone(&writes);
     cx.update(|_, cx| {
-        cx.set_global(TextInputClipboard {
-            read: Arc::new(|| panic!("unexpected clipboard read")),
-            write: Arc::new(move |text| {
+        cx.set_global(TextInputClipboard::new(
+            || panic!("unexpected clipboard read"),
+            move |text| {
                 recorded.lock().unwrap().push(text);
-                succeeds
-            }),
-        });
+                std::future::ready(succeeds)
+            },
+        ));
     });
     writes
 }
@@ -283,13 +294,13 @@ fn install_clipboard_reader(
     let reads = Arc::new(AtomicUsize::new(0));
     let recorded = Arc::clone(&reads);
     cx.update(|_, cx| {
-        cx.set_global(TextInputClipboard {
-            read: Arc::new(move || {
+        cx.set_global(TextInputClipboard::new(
+            move || {
                 recorded.fetch_add(1, Ordering::Relaxed);
                 text.map(str::to_owned)
-            }),
-            write: Arc::new(|_| panic!("unexpected clipboard write")),
-        });
+            },
+            |_| async { panic!("unexpected clipboard write") },
+        ));
     });
     reads
 }
@@ -314,6 +325,45 @@ fn run_clipboard_background(cx: &mut VisualTestContext, shortcut: &'static str) 
     // Leave the foreground clipboard completion queued while the test changes the field.
     let dispatcher = executor.dispatcher().as_test().unwrap();
     while dispatcher.tick(true) {}
+}
+
+#[test]
+fn platform_clipboard_orders_writes_and_reads_across_fields() {
+    let mut app = TestAppContext::single();
+    install_theme(&mut app);
+    let (_, first) = open_in(&mut app, "A");
+    let (second_input, second) = open_in(&mut app, "B");
+
+    let clipboard = Arc::new(Mutex::new("before".to_owned()));
+    let read_clipboard = clipboard.clone();
+    let write_clipboard = clipboard.clone();
+    let (release, gate) = async_channel::bounded::<()>(1);
+    app.update(|cx| {
+        cx.set_global(TextInputClipboard::new(
+            move || Some(read_clipboard.lock().unwrap().clone()),
+            move |text| {
+                let clipboard = write_clipboard.clone();
+                let gate = gate.clone();
+                async move {
+                    if text == "A" {
+                        gate.recv().await.unwrap();
+                    }
+                    *clipboard.lock().unwrap() = text;
+                    true
+                }
+            },
+        ));
+    });
+
+    first.simulate_keystrokes("ctrl-a ctrl-c");
+    second.simulate_keystrokes("ctrl-a ctrl-c backspace ctrl-v");
+    assert_eq!(clipboard.lock().unwrap().as_str(), "before");
+    assert_input(&second_input, second, "", 0..0);
+
+    release.try_send(()).unwrap();
+    app.run_until_parked();
+    assert_eq!(clipboard.lock().unwrap().as_str(), "B");
+    assert_input(&second_input, second, "B", 1..1);
 }
 
 #[test]

@@ -104,4 +104,36 @@ fn log_path_rejects_overrides_for_a_different_game() {
         log_file(&paths, exe, Game::Poe2, |_, _, _| unreachable!()),
         PathBuf::from(&paths.log_file)
     );
+    assert_eq!(
+        log_file(&paths, exe, Game::Poe1, |key, path, game| {
+            assert_eq!(key, "log_file");
+            assert_eq!(path, Path::new(&paths.log_file));
+            assert_eq!(game, Game::Poe2);
+        }),
+        Path::new(&paths.game_dir).join("logs/KakaoClient.txt")
+    );
+}
+
+#[test]
+fn poe2_accepts_explicit_logs_in_unrecognized_directories() {
+    let exe = Path::new("Path of Exile 2/game.exe");
+    let scratch = if cfg!(windows) {
+        r"D:\Scratch\logs\Client.txt"
+    } else {
+        "D:/Scratch/logs/Client.txt"
+    };
+    for log in [scratch, "D:/Scratch2/logs/Client.txt"] {
+        let paths = Paths {
+            log_file: log.into(),
+            ..Paths::default()
+        };
+        assert_eq!(
+            log_file(&paths, exe, Game::Poe2, |_, _, _| unreachable!()),
+            Path::new(log)
+        );
+        assert_eq!(
+            log_file(&paths, exe, Game::Poe1, |_, _, _| unreachable!()),
+            Path::new(log)
+        );
+    }
 }

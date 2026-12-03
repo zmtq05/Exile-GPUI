@@ -3,7 +3,7 @@ use std::{cell::RefCell, fmt::Write as _, fs, path::PathBuf, rc::Rc, sync::Arc};
 use exile_app::ui::{
     SessionModel,
     settings_window::{SettingsEvent, SettingsSection, SettingsWindow, UiSettings},
-    text_input::TextInput,
+    text_input::{TextInput, TextInputClipboard},
     theme::Theme,
 };
 use exile_core::{
@@ -652,6 +652,52 @@ fn copy_expression_uses_the_selected_string_without_saving() {
 
     assert_eq!(editor.clipboard_text().as_deref(), Some("level"));
     assert!(!editor.shows("search-dirty"));
+    assert_eq!(fs::read_to_string(&editor.path).unwrap(), SOURCE);
+}
+
+#[test]
+fn copy_expression_returns_while_the_background_write_is_pending() {
+    let mut editor = Editor::open(Some(SOURCE));
+    editor.click("search-entry-1");
+    editor.replace("search-value", "등급:{n} 이상");
+    editor.replace("search-n-start", "7");
+    editor
+        .cx
+        .write_to_clipboard(ClipboardItem::new_string("sentinel".into()));
+    let (release, gate) = async_channel::bounded(1);
+    let (started, attempts) = async_channel::unbounded();
+    let (written, writes) = async_channel::unbounded();
+    editor.cx.update(|_, cx| {
+        cx.set_global(TextInputClipboard::new(
+            || panic!("unexpected clipboard read"),
+            move |text| {
+                let (gate, started, written) = (gate.clone(), started.clone(), written.clone());
+                async move {
+                    started.try_send(()).unwrap();
+                    let succeeds = gate.recv().await.unwrap();
+                    if succeeds {
+                        written.try_send(text).unwrap();
+                    }
+                    succeeds
+                }
+            },
+        ));
+    });
+
+    for succeeds in [false, true] {
+        editor.click("search-copy-expression");
+        attempts.try_recv().unwrap();
+        assert!(writes.is_empty());
+        assert_eq!(editor.clipboard_text().as_deref(), Some("sentinel"));
+        release.try_send(succeeds).unwrap();
+        editor.cx.run_until_parked();
+        assert!(!editor.shows("search-save-error"));
+        assert!(editor.shows("search-dirty"));
+        if !succeeds {
+            assert!(writes.is_empty());
+        }
+    }
+    assert_eq!(writes.try_recv().unwrap(), "등급:7 이상");
     assert_eq!(fs::read_to_string(&editor.path).unwrap(), SOURCE);
 }
 
