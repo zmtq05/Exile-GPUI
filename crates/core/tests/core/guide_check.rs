@@ -301,6 +301,42 @@ when = {{ bandit = ["oak"], league_start = false }}
 }
 
 #[test]
+fn page_length_checks_same_area_pages_merged_across_a_hidden_page() {
+    let eight_lines = format!("{OK_BODY}\nsub = [\"a\", \"b\", \"c\", \"d\", \"e\", \"f\", \"g\"]");
+    let unconditional = format!(
+        r#"{}
+[[section.page]]
+area = "1_1_town"
+
+[[section.page.step]]
+id = "separator"
+{OK_BODY}
+
+[[section.page]]
+area = "1_1_1"
+
+[[section.page.step]]
+id = "last"
+{eight_lines}
+"#,
+        doc("3.29", &eight_lines)
+    );
+    let conditional = unconditional.replace(
+        &format!("id = \"separator\"\n{OK_BODY}"),
+        &format!("id = \"separator\"\n{OK_BODY}\nwhen = {{ library = true }}"),
+    );
+    let diagnostics = check_inline(&conditional);
+    let [warning] = diagnostics.as_slice() else {
+        panic!("{diagnostics:?}");
+    };
+    assert_eq!(warning.kind, DiagnosticKind::PageTooLong);
+    assert_eq!(warning.line, line_containing(&conditional, "id = \"x\""));
+    assert!(warning.message.contains("16줄"), "{warning:?}");
+    assert!(warning.message.contains("library=false"), "{warning:?}");
+    assert!(check_inline(&unconditional).is_empty());
+}
+
+#[test]
 fn eight_lines_are_allowed() {
     let text = doc(
         "3.29",

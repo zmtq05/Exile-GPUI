@@ -212,6 +212,32 @@ fn reentry_after_a_missing_first_name_preserves_the_fallback() {
 }
 
 #[test]
+fn manually_completed_map_ignores_portal_reentry_until_a_different_instance() {
+    let names = Names::default();
+    let mut tracker = MapTracker::new();
+    let now = Instant::now();
+
+    assert!(log(&mut tracker, &names, now, area(MAP, Some(41))));
+    let generation = tracker.snapshot().current.unwrap().generation;
+    assert!(tracker.finish_active_generation(generation, now, true, INPUT));
+    assert_eq!(tracker.take_finished_csv().len(), 1);
+
+    log(&mut tracker, &names, now, area(HIDEOUT, None));
+    assert!(!log(&mut tracker, &names, now, area(MAP, Some(41))));
+    assert!(!tracker.has_active());
+    assert!(!tracker.is_ticking());
+    assert_eq!(tracker.snapshot().stats.completed_runs, 1);
+    assert!(tracker.take_finished_csv().is_empty());
+
+    assert!(log(&mut tracker, &names, now, area(MAP, Some(42))));
+    assert!(tracker.is_ticking());
+    assert_ne!(tracker.snapshot().current.unwrap().generation, generation);
+    assert!(tracker.take_finished_csv().is_empty());
+    assert!(log(&mut tracker, &names, now, area(MAP, Some(41))));
+    assert!(tracker.has_active());
+}
+
+#[test]
 fn changing_the_seed_or_area_finalizes_the_previous_run() {
     let names = Names::default();
     let mut tracker = MapTracker::new();

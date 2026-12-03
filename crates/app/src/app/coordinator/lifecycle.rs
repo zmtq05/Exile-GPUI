@@ -4,7 +4,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use exile_platform::{game, hook::tick_ms, keys::last_input_age, window};
+use exile_platform::{game, keys::last_input_age, window};
 use gpui::AsyncApp;
 
 use super::{
@@ -14,8 +14,7 @@ use super::{
 };
 use crate::{
     app::{
-        MenuInput,
-        pumps::{apply_log_event, sample_campaign_timer},
+        pumps::{drain_departing_campaign, sample_campaign_timer},
         settings_door::NativeSettings,
         windows::reset_wheel,
     },
@@ -267,9 +266,6 @@ impl Coordinator {
         let model = &settings_wiring.model;
         let slots = &settings_wiring.slots;
         let home = &dirs.game_home;
-        model.update(cx, |model, _| {
-            sample_campaign_timer(model, false);
-        });
         if let Some(popup) = item_menu {
             popup.close(cx, attached.as_ref().and_then(|a| a.hook.as_deref()));
         }
@@ -321,6 +317,27 @@ impl Coordinator {
         if let Some(current) = attached {
             current.stop(cx).await;
         }
+        let closed_at = Instant::now();
+        let input_age = last_input_age();
+        model.update(cx, |model, _| {
+            let pending = drain_departing_campaign(
+                &mut model.session,
+                quit_attachment_id,
+                ready_menu,
+                &menu_rx,
+                closed_at,
+                input_age,
+            );
+            for input in pending {
+                apply_queued_tracker_input(
+                    &mut map_tracker,
+                    &model.session.pack().names,
+                    quit_attachment_id,
+                    paused,
+                    &input,
+                );
+            }
+        });
         let worker = Rc::try_unwrap(worker)
             .ok()
             .expect("훅 펌프 종료 후 붙여넣기 작업자");
@@ -338,27 +355,6 @@ impl Coordinator {
         UiSettings::drain_saves(&settings_wiring.settings, cx).await;
         let queue = queue.borrow_mut().take();
         let app_generation = model.update(cx, |model, _| {
-            let pending = ready_menu
-                .into_iter()
-                .chain(std::iter::from_fn(|| menu_rx.try_recv().ok()));
-            for input in pending {
-                apply_queued_tracker_input(
-                    &mut map_tracker,
-                    &model.session.pack().names,
-                    quit_attachment_id,
-                    paused,
-                    &input,
-                );
-                match input {
-                    MenuInput::Log { event, .. } => {
-                        apply_log_event(&mut model.session, &event, tick_ms(), None);
-                    }
-                    MenuInput::StartPatch(patch) => {
-                        model.session.apply_start_patch(patch.as_deref());
-                    }
-                    _ => {}
-                }
-            }
             queue.as_ref().and_then(|queue| {
                 let generation = app_state.enqueue_shutdown(
                     &mut model.session,

@@ -11,7 +11,7 @@ use exile_core::{
     game::Game,
     guide::Guide,
     paths,
-    settings::{DEFAULT_SETTINGS_TOML, Paths, Settings},
+    settings::{Paths, Settings},
     state::{AppState, Loaded, SlotState, load_or_default, slot_path},
 };
 use exile_platform::game::find_game;
@@ -121,10 +121,8 @@ pub(super) fn load_settings(path: &Path, notices: &mut Vec<UiNotice>) -> Setting
 pub(crate) fn startup_settings(home: &Path, notices: &mut Vec<UiNotice>) -> Result<Settings> {
     migrate_legacy_poe1(home).context("PoE1 사용자 파일을 이전하지 못했습니다")?;
     let file = AppDirs::settings_path(home);
-    if !file.exists() {
-        std::fs::create_dir_all(home)?;
-        std::fs::write(&file, DEFAULT_SETTINGS_TOML)?;
-    }
+    std::fs::create_dir_all(home)?;
+    Settings::ensure_file(&file)?;
     Ok(load_settings(&file, notices))
 }
 

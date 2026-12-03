@@ -182,6 +182,7 @@ struct ActiveMap {
 #[derive(Default)]
 pub struct MapTracker {
     active: Option<ActiveMap>,
+    completed_instance: Option<(String, u64)>,
     run_generation: u64,
     clock: CampaignClock,
     stats: MapSessionStats,
@@ -220,6 +221,15 @@ impl MapTracker {
                 let mut changed = self.sample(now, foreground, input_age);
                 match classify_area(area, names, was_ticking) {
                     AreaKind::Map => {
+                        if self
+                            .completed_instance
+                            .as_ref()
+                            .is_some_and(|(id, completed_seed)| {
+                                id == area.as_str() && *seed == Some(*completed_seed)
+                            })
+                        {
+                            return changed;
+                        }
                         if let Some(active) = self.active.as_mut().filter(|active| {
                             active.area_id == area.as_str() && active.seed == *seed
                         }) {
@@ -230,6 +240,7 @@ impl MapTracker {
                             active.location = Location::InMap;
                             active.awaiting_name = false;
                         } else {
+                            self.completed_instance = None;
                             self.finalize_active();
                             self.run_generation += 1;
                             self.active = Some(ActiveMap {
@@ -351,10 +362,15 @@ impl MapTracker {
         foreground: bool,
         input_age: Option<Duration>,
     ) -> bool {
-        self.active
+        let Some(active) = self
+            .active
             .as_ref()
-            .is_some_and(|active| active.run_generation == generation)
-            && self.finish_active(now, foreground, input_age)
+            .filter(|active| active.run_generation == generation)
+        else {
+            return false;
+        };
+        self.completed_instance = active.seed.map(|seed| (active.area_id.clone(), seed));
+        self.finish_active(now, foreground, input_age)
     }
 
     fn finalize_active(&mut self) -> bool {
@@ -399,6 +415,7 @@ impl MapTracker {
         if !self.is_ticking() {
             self.finish_active(now, foreground, input_age);
         }
+        self.completed_instance = None;
         self.recent_runs.clear();
         self.stats = MapSessionStats::default();
         self.history_seeded_or_reset = true;

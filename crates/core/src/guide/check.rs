@@ -4,7 +4,7 @@ use super::conditions::{Bandit, Conditions, all_combinations};
 use super::placeholder::{Piece, parse_template};
 use super::schema::{GuideFile, Page, Step, hint_pack_path};
 use super::suggest::suggest;
-use super::view::Guide;
+use super::view::{self, Guide};
 use crate::datapack::{DataPack, Names};
 use crate::game::Game;
 use crate::ids::{OfferId, TypedRef};
@@ -278,27 +278,38 @@ fn check_page(sink: &mut Sink<'_>, base: &str, page: &Page, names: &Names) {
 
 fn check_page_lengths<'a>(
     guide: &Guide,
-    combos: impl Iterator<Item = &'a Conditions> + Clone,
+    combos: impl Iterator<Item = &'a Conditions>,
     describe: impl Fn(&Conditions) -> String,
     out: &mut Vec<Diagnostic>,
 ) {
+    let mut overlong = HashMap::new();
+    for c in combos {
+        let steps = view::visible_steps(guide, c, None);
+        let mut start = 0;
+        while start < steps.len() {
+            let page = view::page(&steps, start);
+            let lines: usize = steps[page.clone()]
+                .iter()
+                .map(|visible| 1 + visible.step.sub.len())
+                .sum();
+            if lines > MAX_PAGE_GUIDE_LINES {
+                overlong
+                    .entry(std::ptr::from_ref(steps[start].step))
+                    .or_insert((lines, c));
+            }
+            start = page.end;
+        }
+    }
+    if overlong.is_empty() {
+        return;
+    }
+
     for file in &guide.files {
         let mut sink = Sink { file, out };
         for (s, section) in file.sections.iter().enumerate() {
             for (p, page) in section.pages.iter().enumerate() {
-                for c in combos.clone() {
-                    let mut visible = page
-                        .steps
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, step)| step.when.matches(c));
-                    let Some((t, first)) = visible.next() else {
-                        continue;
-                    };
-                    let lines = 1
-                        + first.sub.len()
-                        + visible.map(|(_, step)| 1 + step.sub.len()).sum::<usize>();
-                    if lines > MAX_PAGE_GUIDE_LINES {
+                for (t, first) in page.steps.iter().enumerate() {
+                    if let Some((lines, c)) = overlong.remove(&std::ptr::from_ref(first)) {
                         sink.push(
                             &format!("section[{s}].page[{p}].step[{t}].id"),
                             DiagnosticKind::PageTooLong,

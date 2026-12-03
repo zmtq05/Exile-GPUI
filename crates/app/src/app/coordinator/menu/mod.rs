@@ -21,7 +21,7 @@ use crate::{
     app::{
         MenuInput,
         item_menu::{OpenItemMenu, take_dismissed_item_menu},
-        pumps::{CopyNoticeInput, DebugRecording},
+        pumps::{CopyNoticeInput, DebugRecording, sample_queued_foreground},
         settings_door::{NativeSettings, SettingsGame, settings_input, settings_open_failed},
         slots::{guide_select_allowed, guide_select_input},
         take_menu_input,
@@ -204,26 +204,18 @@ impl Coordinator {
                     .await;
                     continue;
                 }
-                MenuInput::TrackerForeground {
+                input @ MenuInput::TrackerForeground {
                     attachment_id,
                     on,
                     observed_at,
                     input_age,
                 } => {
-                    if self
-                        .attached
-                        .as_ref()
-                        .is_some_and(|a| a.attachment_id == attachment_id)
-                    {
-                        self.model.update(cx, |model, cx| {
-                            if model
-                                .session
-                                .sample_campaign_timer(observed_at, on, input_age)
-                            {
-                                cx.notify();
-                            }
-                        });
-                    }
+                    let current_id = self.attached.as_ref().map(|a| a.attachment_id);
+                    self.model.update(cx, |model, cx| {
+                        if sample_queued_foreground(&mut model.session, current_id, &input) {
+                            cx.notify();
+                        }
+                    });
                     self.sample_map_tracker_at(cx, attachment_id, observed_at, on, input_age);
                     continue;
                 }

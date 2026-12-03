@@ -11,7 +11,7 @@ use toml_edit::{Array, Document, Item, RawString, Table, Value};
 
 use crate::chat_macros::normalize_command;
 use crate::input::bindings::{ResolvedKey, build_tables};
-use crate::state::store::save_atomic_bytes;
+use crate::state::store::{ConditionalSave, recover_backup_if_missing, save_atomic_if_matches};
 
 use super::fields::changed_values;
 use super::validate::{check_game_executables, map_info_errors};
@@ -370,34 +370,46 @@ fn edit_settings_text(text: &mut String, edits: &[SettingEdit]) -> Result<(), Se
     Ok(())
 }
 
-fn prepare_save(
+fn save_with_retry(
     path: &Path,
     edits: &[SettingEdit],
-) -> Result<(String, Settings), SettingsSaveError> {
-    let mut text = match fs::read_to_string(path) {
-        Ok(text) => {
+    validate: impl Fn(&mut Settings) -> Result<(), SettingsSaveError>,
+) -> Result<Settings, SettingsSaveError> {
+    for _ in 0..2 {
+        recover_backup_if_missing(path).map_err(SettingsSaveError::Read)?;
+        let original = match fs::read_to_string(path) {
+            Ok(text) => {
+                Settings::parse(path, &text).map_err(SettingsSaveError::InvalidSettings)?;
+                Some(text)
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => return Err(SettingsSaveError::Read(error)),
+        };
+        let mut text = original
+            .as_deref()
+            .unwrap_or(DEFAULT_SETTINGS_TOML)
+            .to_owned();
+        edit_settings_text(&mut text, edits)?;
+        let mut parsed =
             Settings::parse(path, &text).map_err(SettingsSaveError::InvalidSettings)?;
-            text
+        if edits.iter().any(|edit| {
+            edit.section == "map_info" && matches!(edit.key, "critical" | "warn" | "ignored")
+        }) && let Some(error) = map_info_errors(&parsed.map_info).into_iter().next()
+        {
+            return Err(SettingsSaveError::InvalidMapInfoOverride(error.message));
         }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => DEFAULT_SETTINGS_TOML.to_owned(),
-        Err(error) => return Err(SettingsSaveError::Read(error)),
-    };
-    edit_settings_text(&mut text, edits)?;
-    let parsed = Settings::parse(path, &text).map_err(SettingsSaveError::InvalidSettings)?;
-    if edits.iter().any(|edit| {
-        edit.section == "map_info" && matches!(edit.key, "critical" | "warn" | "ignored")
-    }) && let Some(error) = map_info_errors(&parsed.map_info).into_iter().next()
-    {
-        return Err(SettingsSaveError::InvalidMapInfoOverride(error.message));
+        validate(&mut parsed)?;
+        let expected = original.as_deref().map(str::as_bytes);
+        if save_atomic_if_matches(path, expected, text.as_bytes())? == ConditionalSave::Saved {
+            return Ok(parsed);
+        }
     }
-    Ok((text, parsed))
+    Err(SettingsSaveError::ConcurrentEdit)
 }
 
 /// 원문의 다른 값을 보존하며 편집한 설정을 원자적으로 저장하고, 재해석 결과를 돌려준다.
 pub fn save_edits(path: &Path, edits: &[SettingEdit]) -> Result<Settings, SettingsSaveError> {
-    let (text, parsed) = prepare_save(path, edits)?;
-    save_atomic_bytes(path, text.as_bytes())?;
-    Ok(parsed)
+    save_with_retry(path, edits, |_| Ok(()))
 }
 
 /// 바꾼 키만 최신 파일에 병합하고, 바꾼 값과 병합된 단축키를 확인한 뒤 저장한다.
@@ -407,15 +419,15 @@ pub fn save_settings(
     pending: &Settings,
     resolve: impl Fn(&Hotkey) -> Result<ResolvedKey, String>,
 ) -> Result<Settings, SettingsSaveError> {
-    let (text, mut parsed) = prepare_save(path, &changed_edits(base, pending))?;
-    parsed.game = base.game;
-    if changed_values(base, pending).any(|(key, value)| key.value(&parsed) != value) {
-        return Err(SettingsSaveError::Mismatch);
-    }
-    check_game_executables(&parsed)?;
-    build_tables(&parsed, resolve).map_err(SettingsSaveError::Binding)?;
-    save_atomic_bytes(path, text.as_bytes())?;
-    Ok(parsed)
+    save_with_retry(path, &changed_edits(base, pending), |parsed| {
+        parsed.game = base.game;
+        if changed_values(base, pending).any(|(key, value)| key.value(parsed) != value) {
+            return Err(SettingsSaveError::Mismatch);
+        }
+        check_game_executables(parsed)?;
+        build_tables(parsed, &resolve).map_err(SettingsSaveError::Binding)?;
+        Ok(())
+    })
 }
 
 /// 이전에 저장한 UI와 비교해 바뀐 키만 최신 파일에 원자적으로 병합한다.

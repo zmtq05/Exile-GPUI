@@ -16,7 +16,7 @@ use exile_core::{
 };
 use exile_platform::{
     game,
-    hook::{HookEvent, HookHandle, HookInbox, InputRecord},
+    hook::{HookEvent, HookHandle, HookInbox, InputRecord, tick_ms},
     keys::last_input_age,
     log_reader::LogMessage,
 };
@@ -185,6 +185,7 @@ pub(super) fn restore_hook_profile(session: &Session, hook: &dyn OmniProfileSink
     restore_omni_profile(session, |profile| hook.set_omni_profile(profile));
 }
 
+#[cfg(test)]
 pub(super) fn apply_log_event(
     session: &mut Session,
     event: &LogEvent,
@@ -226,6 +227,85 @@ pub(super) fn sample_campaign_timer(model: &mut SessionModel, foreground: bool) 
     model
         .session
         .sample_campaign_timer(Instant::now(), foreground, input_age)
+}
+
+pub(super) fn queue_fallback_foreground(
+    menu_tx: &async_channel::Sender<MenuInput>,
+    game_foreground: &mut bool,
+    attachment_id: u64,
+    on: bool,
+    observed_at: Instant,
+    input_age: Option<Duration>,
+) -> bool {
+    if *game_foreground == on {
+        return false;
+    }
+    *game_foreground = on;
+    let _ = menu_tx.try_send(MenuInput::TrackerForeground {
+        attachment_id,
+        on,
+        observed_at,
+        input_age,
+    });
+    true
+}
+
+pub(super) fn sample_queued_foreground(
+    session: &mut Session,
+    current_id: Option<u64>,
+    input: &MenuInput,
+) -> bool {
+    if let MenuInput::TrackerForeground {
+        attachment_id,
+        on,
+        observed_at,
+        input_age,
+    } = *input
+        && current_id == Some(attachment_id)
+    {
+        return session.sample_campaign_timer(observed_at, on, input_age);
+    }
+    false
+}
+
+pub(super) fn drain_departing_campaign(
+    session: &mut Session,
+    departing_id: Option<u64>,
+    ready: Option<MenuInput>,
+    menu_rx: &async_channel::Receiver<MenuInput>,
+    closed_at: Instant,
+    input_age: Option<Duration>,
+) -> Vec<MenuInput> {
+    // The pumps timestamp observations as they enqueue them on the main thread.
+    let pending: Vec<_> = ready
+        .into_iter()
+        .chain(std::iter::from_fn(|| menu_rx.try_recv().ok()))
+        .collect();
+    for input in &pending {
+        match *input {
+            MenuInput::Log {
+                ref event,
+                attachment_id,
+                observed_at,
+                foreground,
+                input_age,
+            } => {
+                let sample = (departing_id == Some(attachment_id)).then_some((
+                    observed_at,
+                    foreground,
+                    input_age,
+                ));
+                apply_sampled_log_event(session, event, tick_ms(), None, sample);
+            }
+            MenuInput::TrackerForeground { .. } => {
+                sample_queued_foreground(session, departing_id, input);
+            }
+            MenuInput::StartPatch(ref patch) => session.apply_start_patch(patch.as_deref()),
+            _ => {}
+        }
+    }
+    session.sample_campaign_timer(closed_at, false, input_age);
+    pending
 }
 
 pub(super) fn connect_hook<H: OmniProfileSink>(

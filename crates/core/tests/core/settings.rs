@@ -1154,6 +1154,78 @@ fn save_settings_merges_only_changed_keys_with_external_edits() {
 }
 
 #[test]
+fn startup_settings_file_recovers_backup_before_creating_defaults() {
+    let dir = TestDir::new();
+    let file = dir.file();
+    let backup = file.with_file_name("settings.toml.saving-backup");
+    let contents = "[timing]\ncopy_wait_ms = 150 # 복구할 설정\n";
+    fs::write(&backup, contents).unwrap();
+
+    Settings::ensure_file(&file).unwrap();
+
+    assert_eq!(fs::read_to_string(&file).unwrap(), contents);
+    assert!(!backup.exists());
+}
+
+#[test]
+fn save_settings_retries_and_preserves_a_concurrent_manual_edit() {
+    let dir = TestDir::new();
+    let file = dir.file();
+    let base = Settings::default();
+    let mut pending = base.clone();
+    pending.timing.paste_delay_ms = 150;
+
+    for existed in [false, true] {
+        if existed {
+            fs::write(&file, "[timing]\ncopy_wait_ms = 100\n").unwrap();
+        }
+        let edited = std::cell::Cell::new(false);
+        let saved = save_settings(&file, &base, &pending, |hotkey| {
+            if !edited.replace(true) {
+                fs::write(&file, "[timing]\ncopy_wait_ms = 160 # 외부 편집\n").unwrap();
+            }
+            resolve(hotkey)
+        })
+        .unwrap();
+
+        assert_eq!(saved.timing.copy_wait_ms, 160);
+        assert_eq!(saved.timing.paste_delay_ms, 150);
+        assert_eq!(
+            fs::read_to_string(&file).unwrap(),
+            "[timing]\ncopy_wait_ms = 160 # 외부 편집\npaste_delay_ms = 150\n"
+        );
+    }
+}
+
+#[test]
+fn save_settings_reports_conflict_after_a_second_concurrent_edit() {
+    let dir = TestDir::new();
+    let file = dir.file();
+    let base = Settings::default();
+    let mut pending = base.clone();
+    pending.timing.paste_delay_ms = 150;
+    fs::write(&file, "[timing]\ncopy_wait_ms = 100\n").unwrap();
+
+    let attempts = std::cell::Cell::new(0);
+    let result = save_settings(&file, &base, &pending, |hotkey| {
+        if *hotkey == base.hotkeys.guide_prev {
+            let attempt = attempts.get() + 1;
+            attempts.set(attempt);
+            let copy_wait_ms = 100 + attempt;
+            fs::write(&file, format!("[timing]\ncopy_wait_ms = {copy_wait_ms}\n")).unwrap();
+        }
+        resolve(hotkey)
+    });
+
+    assert!(matches!(result, Err(SettingsSaveError::ConcurrentEdit)));
+    assert_eq!(attempts.get(), 2);
+    assert_eq!(
+        fs::read_to_string(&file).unwrap(),
+        "[timing]\ncopy_wait_ms = 102\n"
+    );
+}
+
+#[test]
 fn chat_macro_settings_round_trip_preserves_comments() {
     let dir = TestDir::new();
     let file = dir.file();

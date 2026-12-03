@@ -252,6 +252,42 @@ fn manual_placement_replaces_the_old_visit_only_when_names_match() {
 }
 
 #[test]
+fn unmatched_entry_clears_the_current_room_until_manual_placement() {
+    let compass = Compass::parse(
+        r#"{"difficulty":"Normal","rooms":[
+            {"id":"A","name":"Same Room","x":0,"y":0,"exits":{"E":"B","S":"C"}},
+            {"id":"B","name":"Side Room","x":1,"y":0},
+            {"id":"C","name":"End Room","x":0,"y":1},
+            {"id":"D","name":"Same Room","x":2,"y":0,"exits":{"E":"E"}},
+            {"id":"E","name":"Next Room","x":3,"y":0,"exits":{"W":"D","S":"C"}}
+        ]}"#,
+    )
+    .unwrap();
+    let mut tracker = Tracker::start(&compass, ROOM, Some("Same Room"), Some(41));
+    assert_eq!(tracker.current(), Some(0));
+    assert_eq!(tracker.neighbor_labels(&compass).len(), 2);
+
+    enter(&mut tracker, &compass, ROOM, 42, "Next Room");
+    assert_eq!(tracker.current(), None);
+    assert_eq!(tracker.last_entered_name(), Some("Next Room"));
+    assert!(tracker.visited(0));
+    assert!(!tracker.visited(4));
+    assert!(tracker.neighbor_labels(&compass).is_empty());
+
+    assert!(tracker.place(&compass, 4, "Next Room"));
+    assert_eq!(tracker.current(), Some(4));
+    assert!(tracker.visited(0));
+    assert!(tracker.visited(4));
+    assert_eq!(
+        tracker.neighbor_labels(&compass),
+        [
+            (2, abbreviation("End Room")),
+            (3, abbreviation("Same Room"))
+        ]
+    );
+}
+
+#[test]
 fn trial_keeps_earlier_visit_marks_but_resets_later_rooms_and_seed_matching() {
     let compass = compass();
     let mut tracker = Tracker::start(&compass, ROOM, Some(PASSAGE), None);
@@ -267,7 +303,8 @@ fn trial_keeps_earlier_visit_marks_but_resets_later_rooms_and_seed_matching() {
     assert!(!tracker.visited(5));
 
     enter(&mut tracker, &compass, ROOM, 15, HALL);
-    assert_eq!(tracker.current(), Some(3));
+    assert_eq!(tracker.current(), None);
+    assert!(tracker.visited(3));
     enter(&mut tracker, &compass, ROOM, 17, PASSAGE);
     assert_eq!(tracker.current(), Some(4));
     enter(&mut tracker, &compass, ROOM, 15, HALL);
@@ -362,13 +399,19 @@ fn shuffled_compass_edges_and_tracker_follow_the_id_graph() {
                         current = Some(target);
                         visited.insert(target);
                         known_seeds.insert(target);
+                    } else {
+                        current = None;
                     }
                     tracker.on_entered(&parsed, "가상 중복 이름 이벤트");
                 }
                 let observed = tracker.current().map(|idx| order[idx]);
                 assert_eq!(
                     observed,
-                    current.or_else(|| (!visited.is_empty()).then_some(order[0])),
+                    if step % 23 == 0 {
+                        Some(order[0])
+                    } else {
+                        current
+                    },
                     "{context}"
                 );
                 for (index, id) in order.into_iter().enumerate() {

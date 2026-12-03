@@ -49,8 +49,15 @@ impl MapTrackerView {
         if self.snapshot == snapshot {
             return false;
         }
-        self.snapshot = snapshot;
-        self.confirm_reset = false;
+        let mut previous = std::mem::replace(&mut self.snapshot, snapshot);
+        if self.confirm_reset {
+            // Only the active map's elapsed seconds tick between tracker events.
+            if let (Some(previous), Some(current)) = (&mut previous.current, &self.snapshot.current)
+            {
+                previous.elapsed_secs = current.elapsed_secs;
+            }
+            self.confirm_reset = previous == self.snapshot;
+        }
         cx.notify();
         true
     }
@@ -255,6 +262,7 @@ impl Render for MapTrackerView {
                 div()
                     .flex()
                     .flex_shrink_0()
+                    .flex_wrap()
                     .items_center()
                     .gap(theme.px(6., scale))
                     .child(
@@ -474,9 +482,18 @@ mod tests {
     }
 
     fn right_click(cx: &mut VisualTestContext, selector: &'static str) {
+        mouse_click(cx, selector, MouseButton::Right, MouseButton::Right);
+    }
+
+    fn mouse_click(
+        cx: &mut VisualTestContext,
+        selector: &'static str,
+        down: MouseButton,
+        up: MouseButton,
+    ) {
         let center = cx.debug_bounds(selector).unwrap().center();
-        cx.simulate_mouse_down(center, MouseButton::Right, Modifiers::default());
-        cx.simulate_mouse_up(center, MouseButton::Right, Modifiers::default());
+        cx.simulate_mouse_down(center, down, Modifiers::default());
+        cx.simulate_mouse_up(center, up, Modifiers::default());
         cx.run_until_parked();
     }
 
@@ -487,10 +504,8 @@ mod tests {
         assert_eq!(maps_per_hour(2, 1800), "4.0맵/시간");
     }
 
-    #[test]
-    fn deaths_only_filters_recent_runs_and_resets_scroll() {
-        let mut app = TestAppContext::single();
-        let run = MapRunRecord {
+    fn completed_run() -> MapRunRecord {
+        MapRunRecord {
             started_at: "2026-01-01T00:00:00Z".into(),
             area_id: "MapSyntheticSurvived".into(),
             name: "MapSyntheticSurvived".into(),
@@ -498,7 +513,13 @@ mod tests {
             elapsed_secs: 60,
             deaths: 0,
             portals: 1,
-        };
+        }
+    }
+
+    #[test]
+    fn deaths_only_filters_recent_runs_and_resets_scroll() {
+        let mut app = TestAppContext::single();
+        let run = completed_run();
         let mut snapshot = MapTrackerSnapshot {
             recent_runs: vec![run.clone(); 30],
             ..Default::default()
@@ -559,9 +580,20 @@ mod tests {
         let armed = |cx: &mut VisualTestContext| cx.update(|_, cx| view.read(cx).confirm_reset);
 
         let reset = "map-tracker-reset";
-        right_click(cx, reset);
-        assert!(!armed(cx));
-        assert!(events.borrow().is_empty());
+        for (down, up) in [
+            (MouseButton::Right, MouseButton::Right),
+            (MouseButton::Left, MouseButton::Right),
+            (MouseButton::Right, MouseButton::Left),
+        ] {
+            mouse_click(cx, reset, down, up);
+            assert!(!armed(cx));
+            click(cx, reset);
+            assert!(armed(cx));
+            mouse_click(cx, reset, down, up);
+            assert!(events.borrow().is_empty());
+            click(cx, "이번 세션");
+            assert!(!armed(cx));
+        }
         click(cx, reset);
         assert!(armed(cx));
         assert!(events.borrow().is_empty());
@@ -569,6 +601,15 @@ mod tests {
             view.update(cx, |view, cx| view.set_snapshot(snapshot.clone(), cx))
         }));
         assert!(armed(cx));
+        for elapsed_secs in [21, 22] {
+            snapshot.current.as_mut().unwrap().elapsed_secs = elapsed_secs;
+            assert!(cx.update(|_, cx| {
+                view.update(cx, |view, cx| view.set_snapshot(snapshot.clone(), cx))
+            }));
+            cx.run_until_parked();
+            assert!(armed(cx));
+            assert!(events.borrow().is_empty());
+        }
         click(cx, reset);
         assert!(!armed(cx));
         assert_eq!(*events.borrow(), [MapTrackerEvent::ResetSession]);
@@ -599,11 +640,75 @@ mod tests {
             ]
         );
 
-        click(cx, reset);
-        snapshot.current = None;
-        assert!(cx.update(|_, cx| view.update(cx, |view, cx| view.set_snapshot(snapshot, cx))));
-        cx.run_until_parked();
-        assert!(!armed(cx));
+        let substantive_changes: [fn(&mut MapTrackerSnapshot); 4] = [
+            |snapshot| snapshot.current.as_mut().unwrap().generation += 1,
+            |snapshot| snapshot.current.as_mut().unwrap().deaths += 1,
+            |snapshot| snapshot.stats.total_secs += 60,
+            |snapshot| snapshot.current = None,
+        ];
+        for change in substantive_changes {
+            click(cx, reset);
+            assert!(armed(cx));
+            change(&mut snapshot);
+            assert!(cx.update(|_, cx| {
+                view.update(cx, |view, cx| view.set_snapshot(snapshot.clone(), cx))
+            }));
+            cx.run_until_parked();
+            assert!(!armed(cx));
+        }
         assert!(cx.debug_bounds("map-tracker-finish-current").is_none());
+    }
+
+    #[test]
+    fn armed_reset_paging_and_close_fit_the_240px_viewport() {
+        let mut app = TestAppContext::single();
+        let snapshot = MapTrackerSnapshot {
+            recent_runs: vec![completed_run(); 30],
+            ..Default::default()
+        };
+        let (view, cx) = open(&mut app, snapshot);
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let received = Rc::clone(&events);
+        let _subscription = cx.update(|_, cx| {
+            cx.subscribe(&view, move |_, &event, _| received.borrow_mut().push(event))
+        });
+        let viewport = size(px(240.), px(460.));
+        cx.simulate_resize(viewport);
+        cx.run_until_parked();
+
+        let controls = [
+            "map-tracker-reset",
+            "map-tracker-page-up",
+            "map-tracker-page-down",
+            "map-tracker-close",
+        ];
+        click(cx, controls[0]);
+        assert!(cx.update(|_, cx| view.read(cx).confirm_reset));
+        let bounds = controls.map(|selector| cx.debug_bounds(selector).unwrap());
+        for (index, control) in bounds.iter().enumerate() {
+            assert!(control.size.width > px(0.) && control.size.height > px(0.));
+            assert!(control.left() >= px(0.) && control.right() <= viewport.width);
+            assert!(control.top() >= px(0.) && control.bottom() <= viewport.height);
+            assert!(
+                bounds[..index]
+                    .iter()
+                    .all(|other| !control.intersects(other))
+            );
+        }
+
+        let offset =
+            |cx: &mut VisualTestContext| cx.update(|_, cx| view.read(cx).scroll.offset().y);
+        click(cx, controls[2]);
+        assert!(offset(cx) < px(0.));
+        assert!(!cx.update(|_, cx| view.read(cx).confirm_reset));
+        click(cx, controls[1]);
+        assert_eq!(offset(cx), px(0.));
+        click(cx, controls[0]);
+        click(cx, controls[0]);
+        click(cx, controls[3]);
+        assert_eq!(
+            *events.borrow(),
+            [MapTrackerEvent::ResetSession, MapTrackerEvent::Close]
+        );
     }
 }

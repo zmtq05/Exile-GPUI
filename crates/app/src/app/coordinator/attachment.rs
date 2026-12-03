@@ -22,8 +22,8 @@ use crate::{
     app::{
         MenuInput,
         pumps::{
-            HookFeedback, connect_hook, hook_pump, hook_record_pump, log_pump,
-            sample_campaign_timer,
+            HookFeedback, connect_hook, drain_departing_campaign, hook_pump, hook_record_pump,
+            log_pump, queue_fallback_foreground, sample_campaign_timer,
         },
         windows::{Attached, PANEL_DEBUG, PANEL_GUIDE_SELECT, PanelVisibility, calibration_notice},
     },
@@ -54,22 +54,22 @@ impl Coordinator {
         };
         let observed_at = Instant::now();
         let foreground = game::foreground_pid() == Some(current.game.pid);
+        let input_age = last_input_age();
         let changed = self.model.update(cx, |model, cx| {
-            if model.debug.game_foreground == foreground {
-                return false;
+            let changed = queue_fallback_foreground(
+                &self.menu_tx,
+                &mut model.debug.game_foreground,
+                current.attachment_id,
+                foreground,
+                observed_at,
+                input_age,
+            );
+            if changed {
+                cx.notify();
             }
-            sample_campaign_timer(model, foreground);
-            model.debug.game_foreground = foreground;
-            cx.notify();
-            true
+            changed
         });
         if changed {
-            let _ = self.menu_tx.try_send(MenuInput::TrackerForeground {
-                attachment_id: current.attachment_id,
-                on: foreground,
-                observed_at,
-                input_age: last_input_age(),
-            });
             self.foreground_epoch.foreground(foreground);
             self.worker.set_foreground(foreground);
             let _ = self.menu_tx.try_send(MenuInput::Hook {
@@ -191,14 +191,21 @@ impl Coordinator {
         let current = self.attached.take().expect("attached");
         let detached_id = current.attachment_id;
         current.stop(cx).await;
+        let closed_at = Instant::now();
+        let input_age = last_input_age();
         let pack = self
             .model
             .read_with(cx, |model, _| Arc::clone(model.session.pack()));
-        let pending = self
-            .ready_menu
-            .take()
-            .into_iter()
-            .chain(std::iter::from_fn(|| self.menu_rx.try_recv().ok()));
+        let pending = self.model.update(cx, |model, _| {
+            drain_departing_campaign(
+                &mut model.session,
+                Some(detached_id),
+                self.ready_menu.take(),
+                &self.menu_rx,
+                closed_at,
+                input_age,
+            )
+        });
         let remaining = drain_detached_tracker_inputs(
             &mut self.map_tracker,
             &pack.names,
@@ -207,7 +214,10 @@ impl Coordinator {
             pending,
         );
         for input in remaining {
-            let _ = self.menu_tx.try_send(input);
+            // The campaign drain already applied these inputs to the session.
+            if !matches!(input, MenuInput::Log { .. } | MenuInput::StartPatch(_)) {
+                let _ = self.menu_tx.try_send(input);
+            }
         }
         self.map_tracker.finish_active(Instant::now(), false, None);
         self.flush_map_runs();
@@ -240,7 +250,6 @@ impl Coordinator {
         self.lab.disconnect();
         self.foreground_epoch.foreground(false);
         self.model.update(cx, |model, cx| {
-            sample_campaign_timer(model, false);
             self.slots.borrow_mut().close(&mut model.session);
             model.debug.game_foreground = false;
             model.debug.clear_hook();

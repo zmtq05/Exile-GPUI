@@ -788,37 +788,116 @@ fn map_info_setting_edits_preserve_danger_rules_and_cheatsheet_binding() {
     assert_eq!(settings.pending().map_info.ignored, ["reflect_phys"]);
 }
 
-#[test]
-fn queued_area_splits_campaign_before_later_foreground_loss() {
+const SPLIT_ATTACHMENT: u64 = 1;
+
+fn campaign_before_queued_act_change() -> (Session, MenuInput, Instant) {
     let mut session = reconnect_session(slot_with_saved_area("1_1_town"));
     session.set_campaign_timer_enabled(true);
-    let stamp = || "test start".into();
-    assert!(session.toggle_campaign_timer(stamp).unwrap());
-    let second = Duration::from_secs(1);
-    let drained_at = Instant::now();
-    let started_at = drained_at - second * 3;
+    assert!(
+        session
+            .toggle_campaign_timer(|| "test start".into())
+            .unwrap()
+    );
+    let started_at = Instant::now() - Duration::from_secs(5);
     session.sample_campaign_timer(started_at, true, Some(Duration::ZERO));
 
-    let (tx, rx) = async_channel::unbounded();
-    tx.try_send(MenuInput::Log {
+    let act_change = MenuInput::Log {
         event: LogEvent::AreaGenerated {
             area: "1_2_town".into(),
             level: 1,
             seed: None,
         },
-        attachment_id: 1,
-        observed_at: started_at + second,
+        attachment_id: SPLIT_ATTACHMENT,
+        observed_at: started_at + Duration::from_secs(3),
         foreground: true,
-        input_age: Some(second),
-    })
-    .unwrap();
-    tx.try_send(MenuInput::TrackerForeground {
-        attachment_id: 1,
+        input_age: Some(Duration::from_secs(3)),
+    };
+    (session, act_change, started_at + Duration::from_secs(4))
+}
+
+fn campaign_foreground_loss(observed_at: Instant) -> MenuInput {
+    MenuInput::TrackerForeground {
+        attachment_id: SPLIT_ATTACHMENT,
         on: false,
-        observed_at: started_at + second * 2,
-        input_age: Some(second * 2),
-    })
-    .unwrap();
+        observed_at,
+        input_age: Some(Duration::from_secs(4)),
+    }
+}
+
+fn assert_campaign_split_trace(session: &Session) {
+    let mut expected = CampaignTimer::default();
+    assert!(expected.start(|| "test start".into()));
+    expected.elapse(Duration::from_secs(3));
+    assert_eq!(expected.enter_area(Game::Poe1, 2, false), Split::Advanced);
+    expected.elapse(Duration::from_secs(1));
+    let timer = &session.active_state().campaign_timer;
+    assert_eq!(timer, &expected);
+    assert_eq!(timer.display(Game::Poe1, true).total, 4);
+}
+
+#[test]
+fn detach_replays_the_ready_area_before_queued_foreground_loss() {
+    let (mut session, act_change, lost_at) = campaign_before_queued_act_change();
+    let before = session.area_generation();
+    let (tx, rx) = async_channel::unbounded();
+    tx.try_send(campaign_foreground_loss(lost_at)).unwrap();
+    let pending = drain_departing_campaign(
+        &mut session,
+        Some(SPLIT_ATTACHMENT),
+        Some(act_change),
+        &rx,
+        lost_at + Duration::from_secs(1),
+        Some(Duration::from_secs(5)),
+    );
+    assert!(matches!(
+        pending.as_slice(),
+        [MenuInput::Log { .. }, MenuInput::TrackerForeground { .. }]
+    ));
+    assert!(rx.is_empty());
+    assert_eq!(session.area_generation(), before + 1);
+    assert_campaign_split_trace(&session);
+}
+
+#[test]
+fn quit_replays_queued_area_and_foreground_before_closing_campaign_clock() {
+    let (mut session, act_change, lost_at) = campaign_before_queued_act_change();
+    let before = session.area_generation();
+    let (tx, rx) = async_channel::unbounded();
+    tx.try_send(act_change).unwrap();
+    tx.try_send(campaign_foreground_loss(lost_at)).unwrap();
+    drain_departing_campaign(
+        &mut session,
+        Some(SPLIT_ATTACHMENT),
+        None,
+        &rx,
+        lost_at + Duration::from_secs(1),
+        Some(Duration::from_secs(5)),
+    );
+    assert!(rx.is_empty());
+    assert_eq!(session.area_generation(), before + 1);
+    assert_campaign_split_trace(&session);
+}
+
+#[test]
+fn hookless_foreground_loss_queues_one_sample_after_the_act_change() {
+    let (mut session, act_change, lost_at) = campaign_before_queued_act_change();
+    let (tx, rx) = async_channel::unbounded();
+    tx.try_send(act_change).unwrap();
+    let mut foreground = true;
+    let mut poll = || {
+        queue_fallback_foreground(
+            &tx,
+            &mut foreground,
+            SPLIT_ATTACHMENT,
+            false,
+            lost_at,
+            Some(Duration::from_secs(4)),
+        )
+    };
+    assert!(poll());
+    assert!(!poll());
+    assert!(!foreground);
+    assert_eq!(rx.len(), 2);
 
     let mut ready = None;
     while let Some(input) = take_menu_input(&mut ready, &rx, None, || false) {
@@ -838,24 +917,17 @@ fn queued_area_splits_campaign_before_later_foreground_loss() {
                     Some((observed_at, foreground, input_age)),
                 );
             }
-            MenuInput::TrackerForeground {
-                on,
-                observed_at,
-                input_age,
-                ..
-            } => {
-                session.sample_campaign_timer(observed_at, on, input_age);
+            input @ MenuInput::TrackerForeground { .. } => {
+                assert!(sample_queued_foreground(
+                    &mut session,
+                    Some(SPLIT_ATTACHMENT),
+                    &input,
+                ));
             }
             _ => unreachable!(),
         }
     }
-    assert!(!session.sample_campaign_timer(drained_at, false, Some(second * 3)));
-    let mut expected = CampaignTimer::default();
-    assert!(expected.start(stamp));
-    expected.elapse(second);
-    assert_eq!(expected.enter_area(Game::Poe1, 2, false), Split::Advanced);
-    expected.elapse(second);
-    assert_eq!(session.active_state().campaign_timer, expected);
+    assert_campaign_split_trace(&session);
 }
 
 #[test]

@@ -8,7 +8,7 @@ use crate::chat_macros::ChatMacros;
 use crate::game::Game;
 use crate::input::bindings::BindingError;
 use crate::map_info::MapInfoSettings;
-use crate::state::store::StoreError;
+use crate::state::store::{StoreError, recover_backup_if_missing, save_atomic_if_matches};
 use crate::{Diagnostic, DiagnosticKind, line_col};
 
 mod fields;
@@ -243,6 +243,15 @@ pub struct Settings {
 }
 
 impl Settings {
+    /// 처음 설정 파일을 만들기 전에 중단된 저장의 백업을 복구한다.
+    pub fn ensure_file(path: &Path) -> Result<(), SettingsSaveError> {
+        recover_backup_if_missing(path).map_err(SettingsSaveError::Read)?;
+        if !path.try_exists().map_err(SettingsSaveError::Read)? {
+            save_atomic_if_matches(path, None, DEFAULT_SETTINGS_TOML.as_bytes())?;
+        }
+        Ok(())
+    }
+
     pub fn parse(file: &Path, text: &str) -> Result<Settings, Diagnostic> {
         Self::parse_with_warning(file, text).map(|(settings, _)| settings)
     }
@@ -414,6 +423,8 @@ pub enum SettingsSaveError {
     InvalidGuideFadeSeconds(u8),
     #[error("편집한 설정이 입력한 값과 일치하지 않습니다")]
     Mismatch,
+    #[error("저장하는 동안 설정 파일이 계속 변경되었습니다. 파일을 확인한 뒤 다시 저장하세요.")]
+    ConcurrentEdit,
     #[error("실행 파일 이름이 하나 이상 있어야 합니다")]
     NoGameExecutable,
     #[error("맵 모드 위험도 설정 오류: {0}")]

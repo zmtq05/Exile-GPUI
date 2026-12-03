@@ -329,6 +329,8 @@ impl Tracker {
         });
         if let Some(idx) = next {
             self.select(compass, idx);
+        } else {
+            self.current = None;
         }
     }
 
