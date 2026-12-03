@@ -5,7 +5,7 @@ use std::sync::Mutex;
 use exile_platform::clipboard::{
     ClipboardError, FineTimer, Restore, Saved, read_text, read_text_with_sequence,
     restore_if_sequence, restore_if_unchanged, sequence, set_private_text,
-    set_private_text_if_sequence,
+    set_private_text_if_sequence, try_read_text, write_text,
 };
 use windows::Win32::Foundation::{
     ERROR_SUCCESS, GetLastError, HANDLE, HGLOBAL, HWND, LPARAM, LRESULT, SetLastError, WPARAM,
@@ -190,6 +190,34 @@ fn clipboard_contract() {
         copy_read_checks_sequence_before_and_after_delayed_render();
         copy_restore_empties_instead_of_republishing_private_content();
         unsupported_start_is_rejected_without_changes();
+    });
+}
+
+#[test]
+#[ignore = "실제 클립보드를 덮어쓴다"]
+fn clipboard_public_write_and_privacy_aware_read() {
+    with_original_clipboard(|| {
+        let exclude = format("ExcludeClipboardContentFromMonitorProcessing");
+        write_public("외부 개인정보");
+        {
+            let _open = Clipboard::open();
+            put(exclude, &[1]);
+        }
+        assert_eq!(try_read_text().unwrap(), (sequence(), None));
+
+        let text = "가😀나";
+        assert_ne!(write_text(text).unwrap(), 0);
+        let published = sequence();
+        assert_eq!(try_read_text().unwrap(), (published, Some(text.into())));
+        assert!(!Saved::capture().unwrap().is_private());
+
+        assert!(matches!(write_text("a\0b"), Err(ClipboardError::Write)));
+        {
+            let _held = Clipboard::open();
+            let write = std::thread::spawn(|| write_text("잠긴 동안 쓰지 않는다"));
+            assert!(matches!(write.join().unwrap(), Err(ClipboardError::Open)));
+        }
+        assert_eq!(try_read_text().unwrap(), (published, Some(text.into())));
     });
 }
 

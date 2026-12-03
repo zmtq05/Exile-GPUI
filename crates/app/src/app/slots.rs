@@ -1,4 +1,7 @@
-use std::sync::Arc;
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicU64, Ordering},
+};
 
 use exile_core::{
     input::{Action, ActionKey, ActionPhase},
@@ -44,12 +47,43 @@ pub async fn read_slot_clipboard(
         .ok_or(SlotImportError::ClipboardUnavailable)
 }
 
+#[derive(Default)]
+struct PobCopies {
+    latest: AtomicU64,
+    clipboard: Mutex<()>,
+}
+
+impl PobCopies {
+    fn submit(&self) -> u64 {
+        self.latest.fetch_add(1, Ordering::AcqRel) + 1
+    }
+
+    fn is_latest(&self, ticket: u64) -> bool {
+        self.latest.load(Ordering::Acquire) == ticket
+    }
+
+    fn run<T>(
+        &self,
+        ticket: u64,
+        capture: impl FnOnce() -> Option<T>,
+        write: impl FnOnce(T) -> bool,
+    ) -> Option<bool> {
+        let _clipboard = self.clipboard.lock().expect("PoB copy lock poisoned");
+        if !self.is_latest(ticket) {
+            return None;
+        }
+        let saved = capture();
+        self.is_latest(ticket).then(|| saved.is_some_and(write))
+    }
+}
+
 /// The foreground coordinator and the slot event subscription share this owner.
 /// Dropping a handle cancels its task; Session independently rejects late tokens.
 #[derive(Default)]
 pub struct SlotOverlay {
     open: bool,
     jobs: [Option<ImportJob>; 9],
+    pob_copies: Arc<PobCopies>,
 }
 
 impl SlotOverlay {
@@ -244,24 +278,35 @@ pub(super) fn apply_slot_event(
             let Some(raw) = session.selected_raw_pob().map(str::to_owned) else {
                 return Ok(());
             };
+            let copies = Arc::clone(&slots.pob_copies);
+            let ticket = copies.submit();
+            session.clear_pob_copy_notice();
+            cx.notify();
             let executor = cx.background_executor().clone();
             cx.spawn(async move |model, cx| {
-                let copied = executor
+                let worker = Arc::clone(&copies);
+                let Some(copied) = executor
                     .spawn(async move {
-                        clipboard::Saved::capture_with_sequence()
-                            .and_then(|(saved, seq)| {
+                        worker.run(
+                            ticket,
+                            || clipboard::Saved::capture_with_sequence().ok(),
+                            |(saved, seq)| {
                                 clipboard::set_private_text_if_sequence(&saved, &raw, seq)
-                            })
-                            .is_ok_and(|sequence| sequence.is_some())
+                                    .is_ok_and(|sequence| sequence.is_some())
+                            },
+                        )
                     })
-                    .await;
+                    .await
+                else {
+                    return;
+                };
                 let (message, level) = if copied {
                     ("PoB 코드를 복사했습니다", NoticeLevel::Info)
                 } else {
                     ("PoB 코드를 복사하지 못했습니다", NoticeLevel::Error)
                 };
                 let _ = model.update(cx, |model, cx| {
-                    if model.session.view_generation() == generation {
+                    if copies.is_latest(ticket) && model.session.view_generation() == generation {
                         model
                             .session
                             .set_pob_copy_notice(UiNotice::new("copy-pob", message, level));
@@ -297,4 +342,56 @@ pub(super) fn apply_slot_event(
     slots.cancel_stale_imports(session);
     cx.notify();
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{sync::mpsc, thread};
+
+    use super::*;
+
+    #[test]
+    fn newer_pob_copy_supersedes_an_older_copy_during_capture() {
+        let copies = PobCopies::default();
+        let writes = Mutex::new(Vec::new());
+        let older = copies.submit();
+        let (started, capturing) = mpsc::channel();
+        let (release, resume) = mpsc::channel();
+        thread::scope(|scope| {
+            let copies = &copies;
+            let writes = &writes;
+            let delayed = scope.spawn(move || {
+                copies.run(
+                    older,
+                    || {
+                        started.send(()).unwrap();
+                        resume.recv().unwrap();
+                        Some("A")
+                    },
+                    |text| {
+                        writes.lock().unwrap().push(text);
+                        true
+                    },
+                )
+            });
+            capturing.recv().unwrap();
+            let newer = copies.submit();
+            release.send(()).unwrap();
+            let copied = copies.run(
+                newer,
+                || Some("B"),
+                |text| {
+                    writes.lock().unwrap().push(text);
+                    true
+                },
+            );
+            assert_eq!(copied, Some(true));
+            assert_eq!(delayed.join().unwrap(), None);
+            assert_eq!(
+                copies.run(older, || panic!("stale capture"), |()| true),
+                None
+            );
+        });
+        assert_eq!(*writes.lock().unwrap(), ["B"]);
+    }
 }

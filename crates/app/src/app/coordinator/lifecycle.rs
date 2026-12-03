@@ -9,7 +9,7 @@ use gpui::AsyncApp;
 
 use super::{
     Coordinator, LOG_TARGET,
-    map_tracker::{apply_queued_tracker_input, enqueue_map_runs},
+    map_tracker::{enqueue_map_runs, finish_departing_tracker},
     overlays::TransientOverlays,
 };
 use crate::{
@@ -339,15 +339,15 @@ impl Coordinator {
                 closed_at,
                 input_age,
             ));
-            for input in pending {
-                apply_queued_tracker_input(
-                    &mut map_tracker,
-                    &model.session.pack().names,
-                    quit_attachment_id,
-                    &mut paused,
-                    &input,
-                );
-            }
+            finish_departing_tracker(
+                &mut map_tracker,
+                &model.session.pack().names,
+                quit_attachment_id,
+                &mut paused,
+                &mut pending,
+                closed_at,
+                input_age,
+            );
         });
         let worker = Rc::try_unwrap(worker)
             .ok()
@@ -378,7 +378,6 @@ impl Coordinator {
                 generation
             })
         });
-        map_tracker.finish_active(Instant::now(), false, None);
         if let Some(queue) = &queue {
             enqueue_map_runs(&mut map_tracker, &map_runs_file, queue);
         }

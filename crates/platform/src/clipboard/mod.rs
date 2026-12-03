@@ -33,6 +33,7 @@ mod win32;
 pub use image::{read_image, try_read_image};
 pub use transaction::{
     restore_if_sequence, restore_if_unchanged, set_private_text, set_private_text_if_sequence,
+    write_text,
 };
 
 use std::collections::hash_map::RandomState;

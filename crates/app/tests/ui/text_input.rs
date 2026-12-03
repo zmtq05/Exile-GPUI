@@ -1,7 +1,15 @@
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::RefCell,
+    ops::Range,
+    rc::Rc,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
+};
 
 use exile_app::ui::{
-    text_input::{TextInput, TextInputEvent},
+    text_input::{TextInput, TextInputClipboard, TextInputEvent},
     theme::{self, Theme},
 };
 use gpui::{
@@ -251,6 +259,174 @@ fn clipboard_shortcuts_are_ignored_during_composition() {
         assert_eq!(input.selection(), 3..6);
         assert_eq!(input.marked_text_range(window, cx), Some(1..3));
     });
+}
+
+fn install_clipboard_writer(cx: &mut VisualTestContext, succeeds: bool) -> Arc<Mutex<Vec<String>>> {
+    let writes = Arc::new(Mutex::new(Vec::new()));
+    let recorded = Arc::clone(&writes);
+    cx.update(|_, cx| {
+        cx.set_global(TextInputClipboard {
+            read: Arc::new(|| panic!("unexpected clipboard read")),
+            write: Arc::new(move |text| {
+                recorded.lock().unwrap().push(text);
+                succeeds
+            }),
+        });
+    });
+    writes
+}
+
+fn install_clipboard_reader(
+    cx: &mut VisualTestContext,
+    text: Option<&'static str>,
+) -> Arc<AtomicUsize> {
+    let reads = Arc::new(AtomicUsize::new(0));
+    let recorded = Arc::clone(&reads);
+    cx.update(|_, cx| {
+        cx.set_global(TextInputClipboard {
+            read: Arc::new(move || {
+                recorded.fetch_add(1, Ordering::Relaxed);
+                text.map(str::to_owned)
+            }),
+            write: Arc::new(|_| panic!("unexpected clipboard write")),
+        });
+    });
+    reads
+}
+
+fn assert_input(
+    input: &Entity<TextInput>,
+    cx: &VisualTestContext,
+    text: &str,
+    range: Range<usize>,
+) {
+    input.read_with(cx, |input, _| {
+        assert_eq!(input.text(), text);
+        assert_eq!(input.selection(), range);
+    });
+}
+
+fn run_clipboard_background(cx: &mut VisualTestContext, shortcut: &'static str) {
+    let executor = cx.update(|window, cx| {
+        window.dispatch_keystroke(Keystroke::parse(shortcut).unwrap(), cx);
+        cx.background_executor().clone()
+    });
+    // Leave the foreground clipboard completion queued while the test changes the field.
+    let dispatcher = executor.dispatcher().as_test().unwrap();
+    while dispatcher.tick(true) {}
+}
+
+#[test]
+fn platform_cut_preserves_selection_when_the_clipboard_write_fails() {
+    let (input, cx) = open("가😀나");
+    let writes = install_clipboard_writer(cx, false);
+    cx.simulate_keystrokes("home right shift-right ctrl-x");
+
+    assert_eq!(writes.lock().unwrap().as_slice(), ["😀"]);
+    assert_input(&input, cx, "가😀나", 3..7);
+}
+
+#[test]
+fn platform_cut_discards_a_successful_write_after_an_edit() {
+    let (input, cx) = open("가😀나");
+    let writes = install_clipboard_writer(cx, true);
+    cx.simulate_keystrokes("home right shift-right");
+    run_clipboard_background(cx, "ctrl-x");
+    assert_eq!(writes.lock().unwrap().as_slice(), ["😀"]);
+    assert_input(&input, cx, "가😀나", 3..7);
+
+    input.update(cx, |input, cx| input.set_text("새😀값", cx));
+    cx.simulate_keystrokes("home shift-right");
+    assert_input(&input, cx, "새😀값", 0..3);
+}
+
+#[test]
+fn platform_copy_and_cut_write_the_exact_hangul_and_emoji_selection() {
+    let (input, cx) = open("가😀나");
+    let writes = install_clipboard_writer(cx, true);
+    cx.simulate_keystrokes("home shift-right shift-right ctrl-c");
+    assert_eq!(writes.lock().unwrap().as_slice(), ["가😀"]);
+    assert_input(&input, cx, "가😀나", 0..7);
+
+    cx.simulate_keystrokes("ctrl-x");
+    assert_eq!(writes.lock().unwrap().as_slice(), ["가😀", "가😀"]);
+    assert_input(&input, cx, "나", 0..0);
+}
+
+#[test]
+fn platform_paste_preserves_selection_for_private_text_and_filters_public_text() {
+    let (input, cx) = open("원본");
+    let reads = install_clipboard_reader(cx, None);
+    cx.simulate_keystrokes("ctrl-a ctrl-v");
+    assert_eq!(reads.load(Ordering::Relaxed), 1);
+    assert_input(&input, cx, "원본", 0..6);
+
+    let reads = install_clipboard_reader(cx, Some("나\r\n\t😀\u{7f}\u{85}"));
+    cx.simulate_keystrokes("ctrl-v");
+    assert_eq!(reads.load(Ordering::Relaxed), 1);
+    assert_input(&input, cx, "나😀", 7..7);
+}
+
+#[test]
+fn platform_paste_discards_a_read_after_selection_moves() {
+    let (input, cx) = open("원본");
+    let reads = install_clipboard_reader(cx, Some("붙여넣기"));
+    cx.simulate_keystrokes("ctrl-a");
+    run_clipboard_background(cx, "ctrl-v");
+    assert_eq!(reads.load(Ordering::Relaxed), 1);
+
+    cx.simulate_keystrokes("home");
+    assert_input(&input, cx, "원본", 0..0);
+}
+
+#[test]
+fn platform_paste_discards_a_read_after_composition_and_commit() {
+    let (input, cx) = open("가");
+    let reads = install_clipboard_reader(cx, Some("붙여넣기"));
+    run_clipboard_background(cx, "ctrl-v");
+    assert_eq!(reads.load(Ordering::Relaxed), 1);
+
+    input.update_in(cx, |input, window, cx| {
+        input.replace_and_mark_text_in_range(None, "한", None, window, cx);
+        input.unmark_text(window, cx);
+    });
+    cx.run_until_parked();
+    assert_input(&input, cx, "가한", 6..6);
+}
+
+#[test]
+fn platform_paste_discards_a_read_after_focus_is_lost() {
+    let (input, cx) = open("원본");
+    let reads = install_clipboard_reader(cx, Some("붙여넣기"));
+    cx.simulate_keystrokes("ctrl-a");
+    run_clipboard_background(cx, "ctrl-v");
+    assert_eq!(reads.load(Ordering::Relaxed), 1);
+
+    cx.update(|window, cx| window.blur(cx));
+    cx.run_until_parked();
+    assert_input(&input, cx, "원본", 0..6);
+}
+
+#[test]
+fn platform_paste_discards_a_read_after_blur_and_refocus() {
+    let (input, cx) = open("원본");
+    // GPUI TestPlatform opens windows inactive and only dispatches `on_blur` while active.
+    #[allow(clippy::disallowed_methods)]
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    let reads = install_clipboard_reader(cx, Some("붙여넣기"));
+    cx.simulate_keystrokes("ctrl-a");
+    run_clipboard_background(cx, "ctrl-v");
+    assert_eq!(reads.load(Ordering::Relaxed), 1);
+
+    cx.update(|window, cx| {
+        assert!(window.is_window_active());
+        window.blur(cx);
+        window.draw(cx).clear(cx);
+        window.focus(&input.focus_handle(cx), cx);
+    });
+    cx.run_until_parked();
+    assert_input(&input, cx, "원본", 0..6);
 }
 
 #[test]

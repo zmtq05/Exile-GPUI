@@ -68,6 +68,7 @@ use crate::{
         menu_widget::WidgetCommand,
         search_menu::SearchMenuEvent,
         settings_window::SettingsSection,
+        text_input::TextInputClipboard,
         toast::{ChoiceClick, PublishedNotice},
     },
     watch::{self, WatchConfig, WatchResult, Watcher, diagnostics_text},
@@ -632,6 +633,7 @@ pub fn run() -> Result<()> {
         cx.set_http_client(http_client);
         fonts::install(&settings.ui, &pack_dir, cx);
         cx.set_global(IconSet::load(&pack_dir));
+        cx.set_global(TextInputClipboard::platform());
         if let Err(error) = coordinator::start(
             cx,
             dirs,

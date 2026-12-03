@@ -486,6 +486,56 @@ fn acquisition_session() -> Session {
 }
 
 #[test]
+fn reload_warns_once_when_the_active_build_hides_the_separator_page() {
+    let (pack, mut guide, mut slot) = acquisition_fixture();
+    let pages = &mut guide.files[0].sections[0].pages;
+    pages[2].area = pages[0].area.clone();
+    for index in [0, 2] {
+        pages[index].steps[0].sub = vec!["help".into(); 4];
+    }
+    slot.skill_set_selection[0] = false;
+    let mut s = new_session(
+        Arc::clone(&pack),
+        guide.clone(),
+        slot,
+        true,
+        &Settings::default(),
+    )
+    .unwrap();
+    let page_warnings = |s: &mut Session| {
+        s.take_notices()
+            .into_iter()
+            .filter(|notice| notice.key == "guide-page-too-long")
+            .collect::<Vec<_>>()
+    };
+
+    assert_eq!(page_warnings(&mut s).len(), 1);
+    s.reload_guide(guide.clone()).unwrap();
+    s.reload_guide(guide.clone()).unwrap();
+    assert_eq!(s.displayed().lines.len(), 2);
+    let warnings = page_warnings(&mut s);
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].text.contains("10줄"));
+
+    s.reload_guide(guide.clone()).unwrap();
+    s.set_skill_selected(0, true).unwrap();
+    s.reload_guide(guide.clone()).unwrap();
+    assert_eq!(s.displayed().lines.len(), 1);
+    assert!(page_warnings(&mut s).is_empty());
+    action(&mut s, ActionKey::GuideNext, ActionPhase::Short);
+    assert_eq!(s.displayed().step_id, "reward");
+
+    guide.files[0].sections[0].pages[0].steps[0].sub = vec!["help".into(); 8];
+    assert!(
+        exile_core::guide::check(&guide, &pack)
+            .iter()
+            .any(|diagnostic| diagnostic.kind == exile_core::DiagnosticKind::PageTooLong)
+    );
+    s.reload_guide(guide).unwrap();
+    assert!(page_warnings(&mut s).is_empty());
+}
+
+#[test]
 fn reload_accepts_an_exhausted_acquisition_view() {
     let (pack, mut guide, mut slot) = acquisition_fixture();
     slot.acquired = [FIREBALL, FREEZING, SURGE].map(Into::into).to_vec();

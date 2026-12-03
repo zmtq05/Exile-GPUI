@@ -1,12 +1,13 @@
 use std::{borrow::Cow, collections::BTreeMap, ops::Range, path::PathBuf};
 
 use exile_core::{
+    DiagnosticKind,
     acquire::Source,
     datapack::{DataPack, GemColor},
     game::Game,
     guide::{
-        Guide, Icon, Span, SpanKind, VisibleStep, page, parse_template, purchase_marker,
-        render_spans, visible_steps,
+        Guide, Icon, Span, SpanKind, VisibleStep, check, check::check_with_build, page,
+        parse_template, purchase_marker, render_spans, visible_steps,
     },
     ids::{AreaId, StepId},
     input::{Action, ActionKey, ActionPhase},
@@ -16,7 +17,10 @@ use exile_core::{
 };
 use exile_platform::log_reader::LogStatus;
 
-use crate::slots::{RuntimeSlot, build_plan};
+use crate::{
+    slots::{RuntimeSlot, build_plan},
+    watch::diagnostics_text,
+};
 
 use super::{NoticeLevel, PatchState, Session, UiNotice};
 
@@ -44,6 +48,7 @@ impl Session {
     pub fn reload_guide(&mut self, guide: Guide) -> Result<(), UiNotice> {
         if self.game() == Game::Poe2 && guide.files.is_empty() {
             self.guide = guide;
+            self.refresh_guide_page_warning();
             self.advance_view();
             return Ok(());
         }
@@ -77,8 +82,40 @@ impl Session {
         }
         self.guide = guide;
         self.notices.extend(notices);
+        self.refresh_guide_page_warning();
         self.advance_view();
         Ok(())
+    }
+
+    pub(super) fn refresh_guide_page_warning(&mut self) {
+        const KEY: &str = "guide-page-too-long";
+        self.notices.retain(|notice| notice.key != KEY);
+        let Some(build) = self.build_plan() else {
+            return;
+        };
+        let mut warnings = check_with_build(&self.guide, &self.pack, build);
+        warnings.retain(|diagnostic| diagnostic.kind == DiagnosticKind::PageTooLong);
+        if warnings.is_empty() {
+            return;
+        }
+
+        // The loader already reports overflows at these source positions without a build.
+        let baseline = check(&self.guide, &self.pack);
+        warnings.retain(|warning| {
+            !baseline.iter().any(|diagnostic| {
+                diagnostic.kind == DiagnosticKind::PageTooLong
+                    && diagnostic.file == warning.file
+                    && diagnostic.line == warning.line
+                    && diagnostic.column == warning.column
+            })
+        });
+        if !warnings.is_empty() {
+            self.notices.push(UiNotice::new(
+                KEY,
+                diagnostics_text(&warnings),
+                NoticeLevel::Info,
+            ));
+        }
     }
 
     pub fn apply_action(&mut self, a: Action, now: u32) {

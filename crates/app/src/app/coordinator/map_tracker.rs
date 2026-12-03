@@ -38,7 +38,7 @@ fn apply_tracker_log(
     })
 }
 
-pub(super) fn apply_queued_tracker_input(
+fn apply_queued_tracker_input(
     tracker: &mut MapTracker,
     names: &Names,
     current_id: Option<u64>,
@@ -74,22 +74,36 @@ pub(super) fn apply_queued_tracker_input(
     }
 }
 
-pub(super) fn drain_detached_tracker_inputs(
+pub(super) fn finish_departing_tracker(
     tracker: &mut MapTracker,
     names: &Names,
-    detached_id: u64,
+    departing_id: Option<u64>,
     paused: &mut bool,
-    pending: impl IntoIterator<Item = MenuInput>,
-) -> Vec<MenuInput> {
-    pending
-        .into_iter()
-        .filter(|input| {
-            apply_queued_tracker_input(tracker, names, Some(detached_id), paused, input);
-            // The session still needs the logs. The attachment check prevents a second replay.
-            !matches!(input, MenuInput::TrackerForeground { attachment_id, .. } if *attachment_id == detached_id)
-                && !matches!(input, MenuInput::ToggleTrackerLogPause { .. })
-        })
-        .collect()
+    pending: &mut Vec<MenuInput>,
+    closed_at: Instant,
+    input_age: Option<Duration>,
+) {
+    pending.retain(|input| {
+        let observed_at = match *input {
+            MenuInput::Log { observed_at, .. }
+            | MenuInput::TrackerForeground { observed_at, .. }
+            | MenuInput::ToggleTrackerLogPause { observed_at, .. } => observed_at,
+            _ => return true,
+        };
+        // Pumps can still enqueue during teardown. The departing run ends at the cutoff.
+        let before_close = observed_at <= closed_at;
+        if before_close {
+            apply_queued_tracker_input(tracker, names, departing_id, paused, input);
+        }
+        match *input {
+            MenuInput::TrackerForeground { attachment_id, .. } => {
+                departing_id != Some(attachment_id)
+            }
+            MenuInput::ToggleTrackerLogPause { .. } => !before_close,
+            _ => true,
+        }
+    });
+    tracker.finish_active(closed_at, false, input_age);
 }
 
 fn toggle_tracker_log_pause(
@@ -339,7 +353,7 @@ mod tests {
             foreground: true,
             input_age: Some(Duration::ZERO),
         };
-        let pending = [
+        let mut pending = vec![
             MenuInput::StartPatch(None),
             area(1, now, "MapSyntheticDetached"),
             MenuInput::TrackerForeground {
@@ -363,10 +377,17 @@ mod tests {
             },
         ];
         let mut paused = false;
-        let remaining =
-            drain_detached_tracker_inputs(&mut tracker, &names, 1, &mut paused, pending);
+        finish_departing_tracker(
+            &mut tracker,
+            &names,
+            Some(1),
+            &mut paused,
+            &mut pending,
+            at(4),
+            None,
+        );
         assert!(matches!(
-            remaining.as_slice(),
+            pending.as_slice(),
             [
                 MenuInput::StartPatch(None),
                 MenuInput::Log {
@@ -385,12 +406,11 @@ mod tests {
                 },
             ]
         ));
-        assert!(tracker.finish_active(at(4), false, None));
         let csv = tracker.take_finished_csv();
         assert_eq!(csv.len(), 1);
         assert!(csv[0].row.ends_with("\"MapSyntheticDetached\",80,2,1,1\n"));
 
-        for input in &remaining {
+        for input in &pending {
             apply_queued_tracker_input(&mut tracker, &names, None, &mut paused, input);
         }
         assert!(!tracker.finish_active(at(5), false, None));
@@ -404,11 +424,83 @@ mod tests {
             &area(2, at(6), "MapSyntheticNew"),
         );
         let current = tracker.snapshot();
-        for input in &remaining[..3] {
+        for input in &pending[..3] {
             apply_queued_tracker_input(&mut tracker, &names, Some(2), &mut paused, input);
         }
         assert_eq!(tracker.snapshot(), current);
         assert!(tracker.take_finished_csv().is_empty());
+    }
+
+    #[test]
+    fn quit_and_detach_record_only_the_time_and_events_through_the_cutoff() {
+        let start = Instant::now();
+        let cutoff = start + Duration::from_secs(5);
+        let joined_at = start + Duration::from_secs(15);
+        let names = Names::default();
+        let log = |event, observed_at| MenuInput::Log {
+            event,
+            attachment_id: 1,
+            observed_at,
+            foreground: true,
+            input_age: Some(Duration::ZERO),
+        };
+
+        for quitting in [true, false] {
+            let mut tracker = MapTracker::new();
+            let mut paused = false;
+            apply_queued_tracker_input(
+                &mut tracker,
+                &names,
+                Some(1),
+                &mut paused,
+                &log(
+                    LogEvent::AreaGenerated {
+                        level: 80,
+                        area: "MapSyntheticDeparture".into(),
+                        seed: None,
+                    },
+                    start,
+                ),
+            );
+            let mut pending = vec![
+                MenuInput::TrackerForeground {
+                    attachment_id: 1,
+                    on: true,
+                    observed_at: start + Duration::from_secs(4),
+                    input_age: Some(Duration::ZERO),
+                },
+                log(LogEvent::PlayerDeath, cutoff),
+                MenuInput::TrackerForeground {
+                    attachment_id: 1,
+                    on: false,
+                    observed_at: joined_at,
+                    input_age: Some(Duration::from_secs(4)),
+                },
+                log(LogEvent::PlayerDeath, joined_at),
+            ];
+            finish_departing_tracker(
+                &mut tracker,
+                &names,
+                Some(1),
+                &mut paused,
+                &mut pending,
+                cutoff,
+                Some(Duration::ZERO),
+            );
+            if !quitting {
+                for input in &pending {
+                    apply_queued_tracker_input(&mut tracker, &names, None, &mut paused, input);
+                }
+            }
+            let snapshot = tracker.snapshot();
+            assert!(snapshot.current.is_none());
+            assert_eq!(snapshot.stats.completed_runs, 1);
+            assert_eq!(snapshot.stats.total_secs, 5);
+            assert_eq!(snapshot.stats.total_deaths, 1);
+            let csv = tracker.take_finished_csv();
+            assert_eq!(csv.len(), 1);
+            assert!(csv[0].row.ends_with("\"MapSyntheticDeparture\",80,5,1,1\n"));
+        }
     }
 
     #[test]
@@ -441,24 +533,24 @@ mod tests {
             &mut paused,
             &log(0, "MapSyntheticA"),
         );
-        let remaining = drain_detached_tracker_inputs(
+        let mut pending = vec![log(2, "MapSyntheticB"), toggle(3), log(4, "MapSyntheticC")];
+        finish_departing_tracker(
             &mut tracker,
             &names,
-            1,
+            Some(1),
             &mut paused,
-            [log(2, "MapSyntheticB"), toggle(3), log(4, "MapSyntheticC")],
+            &mut pending,
+            at(4),
+            Some(Duration::ZERO),
         );
         assert!(matches!(
-            remaining.as_slice(),
+            pending.as_slice(),
             [MenuInput::Log { .. }, MenuInput::Log { .. }]
         ));
         assert!(paused);
         let snapshot = tracker.snapshot();
-        let current = snapshot.current.unwrap();
-        assert_eq!(current.area_id, "MapSyntheticB");
-        assert_eq!(current.elapsed_secs, 1);
-        assert!(!current.active);
-        assert_eq!(snapshot.stats.completed_runs, 1);
+        assert!(snapshot.current.is_none());
+        assert_eq!(snapshot.stats.completed_runs, 2);
 
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("map-runs.csv");
@@ -468,10 +560,13 @@ mod tests {
         enqueue_map_runs(&mut tracker, &path, &queue);
         queue.shutdown();
         assert_eq!(done_rx.try_recv().unwrap().result, Ok(()));
-        assert!(done_rx.is_empty());
+        while let Ok(done) = done_rx.try_recv() {
+            assert_eq!(done.result, Ok(()));
+        }
         let csv = std::fs::read_to_string(path).unwrap();
-        assert_eq!(csv.lines().count(), 2);
-        assert!(csv.ends_with("\"MapSyntheticA\",\"MapSyntheticA\",80,2,0,1\n"));
+        assert_eq!(csv.lines().count(), 3);
+        assert!(csv.contains("\"MapSyntheticA\",\"MapSyntheticA\",80,2,0,1\n"));
+        assert!(csv.ends_with("\"MapSyntheticB\",\"MapSyntheticB\",80,1,0,1\n"));
 
         for input in [toggle(5), log(6, "MapSyntheticD")] {
             apply_queued_tracker_input(&mut tracker, &names, Some(1), &mut paused, &input);

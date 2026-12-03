@@ -1,18 +1,35 @@
 // 원본: zed-industries/zed b54cc1d crates/gpui/examples/input.rs, Apache-2.0,
 // Copyright 2022 - 2025 Zed Industries, Inc. 이 저장소에서 고쳐 썼다(THIRD_PARTY_NOTICES.md).
 
-use std::{borrow::Cow, ops::Range};
+use std::{borrow::Cow, ops::Range, sync::Arc};
 
+use exile_platform::clipboard;
 use gpui::{
     App, Bounds, ClipboardItem, ContentMask, Context, CursorStyle, DispatchPhase, Element,
     ElementId, ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle,
-    Focusable, GlobalElementId, KeyDownEvent, LayoutId, MouseButton, MouseDownEvent,
+    Focusable, Global, GlobalElementId, KeyDownEvent, LayoutId, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, ShapedLine, SharedString, Style,
-    TextRun, UTF16Selection, UnderlineStyle, Window, div, fill, point, prelude::*, px, relative,
-    size,
+    Subscription, TextRun, UTF16Selection, UnderlineStyle, Window, div, fill, point, prelude::*,
+    px, relative, size,
 };
 
 use super::theme;
+
+pub struct TextInputClipboard {
+    pub read: Arc<dyn Fn() -> Option<String> + Send + Sync>,
+    pub write: Arc<dyn Fn(String) -> bool + Send + Sync>,
+}
+
+impl Global for TextInputClipboard {}
+
+impl TextInputClipboard {
+    pub(crate) fn platform() -> Self {
+        Self {
+            read: Arc::new(|| clipboard::try_read_text().ok().and_then(|(_, text)| text)),
+            write: Arc::new(|text| clipboard::write_text(&text).is_ok()),
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TextInputEvent {
@@ -25,6 +42,8 @@ pub struct TextInput {
     selected_range: Range<usize>,
     selection_reversed: bool,
     marked_range: Option<Range<usize>>,
+    revision: u64,
+    clipboard_focus: Option<(Subscription, Subscription)>,
     last_layout: Option<ShapedLine>,
     last_bounds: Option<Bounds<Pixels>>,
     scroll_x: Pixels,
@@ -50,6 +69,8 @@ impl TextInput {
             selected_range: end..end,
             selection_reversed: false,
             marked_range: None,
+            revision: 0,
+            clipboard_focus: None,
             last_layout: None,
             last_bounds: None,
             scroll_x: Pixels::ZERO,
@@ -73,11 +94,35 @@ impl TextInput {
         self.selected_range = end..end;
         self.selection_reversed = false;
         self.marked_range = None;
-        cx.notify();
+        self.notify_edit(cx);
     }
 
     pub fn selection(&self) -> Range<usize> {
         self.selected_range.clone()
+    }
+
+    fn notify_edit(&mut self, cx: &mut Context<Self>) {
+        self.revision += 1;
+        cx.notify();
+    }
+
+    fn watch_clipboard_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.clipboard_focus.is_none() {
+            let blur = cx.on_blur(&self.focus_handle, window, |input, _, _| {
+                input.revision += 1;
+            });
+            // Native deactivation can leave the field's GPUI focus handle selected.
+            let activation = cx.observe_window_activation(window, |input, window, _| {
+                if !window.is_window_active() {
+                    input.revision += 1;
+                }
+            });
+            self.clipboard_focus = Some((blur, activation));
+        }
+    }
+
+    fn clipboard_edit_is_current(&self, revision: u64, window: &Window) -> bool {
+        self.revision == revision && self.focus_handle.is_focused(window) && !self.is_composing()
     }
 
     fn cursor_offset(&self) -> usize {
@@ -92,7 +137,7 @@ impl TextInput {
         let offset = self.content.floor_char_boundary(offset);
         self.selected_range = offset..offset;
         self.selection_reversed = false;
-        cx.notify();
+        self.notify_edit(cx);
     }
 
     fn select_to(&mut self, offset: usize, cx: &mut Context<Self>) {
@@ -106,7 +151,7 @@ impl TextInput {
             self.selection_reversed = !self.selection_reversed;
             self.selected_range = self.selected_range.end..self.selected_range.start;
         }
-        cx.notify();
+        self.notify_edit(cx);
     }
 
     fn previous_boundary(&self, offset: usize) -> usize {
@@ -128,6 +173,68 @@ impl TextInput {
             self.select_to(offset, cx);
         }
         self.replace_text_in_range(None, "", window, cx);
+    }
+
+    fn copy_selection(&mut self, cut: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let selection = self.selected_range.clone();
+        if selection.is_empty() {
+            return;
+        }
+        let text = self.content[selection.clone()].to_owned();
+        let Some(io) = cx.try_global::<TextInputClipboard>() else {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+            if cut {
+                self.replace_text_in_range(None, "", window, cx);
+            }
+            return;
+        };
+        let write = Arc::clone(&io.write);
+        let task = cx.background_executor().spawn(async move { write(text) });
+        if !cut {
+            task.detach();
+            return;
+        }
+
+        self.watch_clipboard_focus(window, cx);
+        let revision = self.revision;
+        cx.spawn_in(window, async move |input, cx| {
+            if task.await {
+                let _ = cx.update(|window, cx| {
+                    let _ = input.update(cx, |input, cx| {
+                        if input.clipboard_edit_is_current(revision, window) {
+                            let range = input.range_to_utf16(&selection);
+                            input.replace_text_in_range(Some(range), "", window, cx);
+                        }
+                    });
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(io) = cx.try_global::<TextInputClipboard>() else {
+            if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                self.replace_text_in_range(None, &text, window, cx);
+            }
+            return;
+        };
+        let read = Arc::clone(&io.read);
+        self.watch_clipboard_focus(window, cx);
+        let revision = self.revision;
+        let task = cx.background_executor().spawn(async move { read() });
+        cx.spawn_in(window, async move |input, cx| {
+            if let Some(text) = task.await {
+                let _ = cx.update(|window, cx| {
+                    let _ = input.update(cx, |input, cx| {
+                        if input.clipboard_edit_is_current(revision, window) {
+                            input.replace_text_in_range(None, &text, window, cx);
+                        }
+                    });
+                });
+            }
+        })
+        .detach();
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -174,20 +281,8 @@ impl TextInput {
                 self.move_to(0, cx);
                 self.select_to(self.content.len(), cx);
             }
-            (key @ ("c" | "x"), true) if !shift => {
-                if !self.selected_range.is_empty() {
-                    let text = self.content[self.selected_range.clone()].to_owned();
-                    cx.write_to_clipboard(ClipboardItem::new_string(text));
-                    if key == "x" {
-                        self.replace_text_in_range(None, "", window, cx);
-                    }
-                }
-            }
-            ("v", true) if !shift => {
-                if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-                    self.replace_text_in_range(None, &text, window, cx);
-                }
-            }
+            (key @ ("c" | "x"), true) if !shift => self.copy_selection(key == "x", window, cx),
+            ("v", true) if !shift => self.paste(window, cx),
             ("enter", false) if !shift => cx.emit(TextInputEvent::Submit),
             _ => return,
         }
@@ -303,7 +398,7 @@ impl EntityInputHandler for TextInput {
 
     fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         if self.marked_range.take().is_some() {
-            cx.notify();
+            self.notify_edit(cx);
         }
     }
 
@@ -332,7 +427,7 @@ impl EntityInputHandler for TextInput {
         self.selected_range = end..end;
         self.selection_reversed = false;
         self.marked_range = None;
-        cx.notify();
+        self.notify_edit(cx);
     }
 
     fn replace_and_mark_text_in_range(
@@ -367,7 +462,7 @@ impl EntityInputHandler for TextInput {
             }
         };
         self.selection_reversed = false;
-        cx.notify();
+        self.notify_edit(cx);
     }
 
     fn bounds_for_range(

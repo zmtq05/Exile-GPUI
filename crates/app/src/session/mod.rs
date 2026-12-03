@@ -151,7 +151,7 @@ impl Session {
             }
         }
         let notices = std::mem::take(&mut bank.notices);
-        Ok(Session {
+        let mut session = Session {
             pack,
             guide,
             bank,
@@ -169,7 +169,9 @@ impl Session {
             campaign_clock: CampaignClock::default(),
             campaign_since_save: Duration::ZERO,
             campaign_runs: Vec::new(),
-        })
+        };
+        session.refresh_guide_page_warning();
+        Ok(session)
     }
 
     pub fn game(&self) -> Game {
@@ -281,6 +283,10 @@ impl Session {
         self.pob_copy_notice = Some(notice);
     }
 
+    pub(crate) fn clear_pob_copy_notice(&mut self) {
+        self.pob_copy_notice = None;
+    }
+
     pub fn active_plan(&self) -> Option<&BuildPlan> {
         self.build_plan()
     }
@@ -316,7 +322,7 @@ impl Session {
             .checked_add(1)
             .expect("view generation overflow");
         self.guide_page_generation += 1;
-        self.pob_copy_notice = None;
+        self.clear_pob_copy_notice();
     }
 
     pub fn select_slot(&mut self, slot: u8) -> Result<(), UiNotice> {
@@ -330,6 +336,7 @@ impl Session {
         if self.bank.active != slot {
             self.stop_campaign_timer();
             self.bank.active = slot;
+            self.refresh_guide_page_warning();
             self.advance_view();
         }
         Ok(())
@@ -413,6 +420,7 @@ impl Session {
         self.bank.entries.insert(token.slot, runtime);
         self.notices.extend(notices);
         if self.bank.active == token.slot {
+            self.refresh_guide_page_warning();
             self.advance_view();
         }
         Ok(true)
@@ -424,6 +432,7 @@ impl Session {
         if deleting_active {
             self.campaign_clock.stop();
             self.campaign_since_save = Duration::ZERO;
+            self.refresh_guide_page_warning();
         }
         self.advance_view();
         Ok(())

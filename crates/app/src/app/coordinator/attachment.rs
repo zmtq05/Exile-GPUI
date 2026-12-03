@@ -17,7 +17,7 @@ use exile_platform::{
 };
 use gpui::AsyncApp;
 
-use super::{Coordinator, LOG_TARGET, map_tracker::drain_detached_tracker_inputs};
+use super::{Coordinator, LOG_TARGET, map_tracker::finish_departing_tracker};
 use crate::{
     app::{
         MenuInput,
@@ -217,23 +217,24 @@ impl Coordinator {
             ));
         });
         let was_paused = self.paused;
-        let remaining = drain_detached_tracker_inputs(
+        finish_departing_tracker(
             &mut self.map_tracker,
             &pack.names,
-            detached_id,
+            Some(detached_id),
             &mut self.paused,
-            pending,
+            &mut pending,
+            closed_at,
+            input_age,
         );
         if was_paused != self.paused {
             self.sync_log_pause(cx);
         }
-        for input in remaining {
+        for input in pending {
             // The campaign drain already applied these inputs to the session.
             if !matches!(input, MenuInput::Log { .. } | MenuInput::StartPatch(_)) {
                 let _ = self.menu_tx.try_send(input);
             }
         }
-        self.map_tracker.finish_active(Instant::now(), false, None);
         self.flush_map_runs();
         self.close_map_tracker(cx);
         self.pending_map_tracker_open = false;

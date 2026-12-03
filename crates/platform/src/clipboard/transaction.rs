@@ -12,6 +12,23 @@ use super::{
     is_our_current_write, matches_write_sequence, may_read_current, sequence,
 };
 
+/// Publishes ordinary clipboard text and returns the sequence observed under the write lock.
+pub fn write_text(text: &str) -> Result<u32, ClipboardError> {
+    let text = allocate(&unicode_text(text)?)?;
+    let mut open = Clipboard::open()?;
+    if !open.empty() {
+        return Err(ClipboardError::Write);
+    }
+    if !open.publish(CF_UNICODETEXT.0.into(), text) {
+        return Err(ClipboardError::MutatedNotRestored);
+    }
+    let seq = sequence();
+    if seq == 0 {
+        return Err(ClipboardError::PublishedWrite);
+    }
+    Ok(seq)
+}
+
 /// 텍스트보다 개인정보 표시를 먼저 게시한다. 표시 실패는 쓰기 실패다.
 /// 비우기 전 실패는 `Write`이며 클립보드는 그대로다. 비운 뒤 게시가 실패하면 같은 열기 구간에서
 /// `saved`를 다시 게시해 `RolledBack`을, 되돌리기도 실패하면 `MutatedNotRestored`를 돌려준다.
