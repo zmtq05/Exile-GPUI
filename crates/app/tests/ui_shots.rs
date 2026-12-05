@@ -289,6 +289,10 @@ impl Gallery {
     ) -> Result<PathBuf> {
         // The pinned VisualTestAppContext is macOS-only. DirectX can read the
         // scene back on Windows even when the native window stays hidden.
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "오프스크린 UI 스냅샷 캡처 테스트 전용"
+        )]
         let window = cx.update(|cx| {
             cx.open_window(
                 WindowOptions {

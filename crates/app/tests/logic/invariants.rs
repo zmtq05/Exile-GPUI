@@ -1,0 +1,509 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(Path::parent)
+        .expect("crates/app must live two levels under workspace root")
+        .to_path_buf()
+}
+
+fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    let mut entries: Vec<_> = fs::read_dir(dir)
+        .unwrap_or_else(|e| panic!("failed to read {}: {e}", dir.display()))
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    entries.sort();
+    for path in entries {
+        if path.is_dir() {
+            collect_rs_files(&path, out);
+        } else if path.extension().is_some_and(|ext| ext == "rs") {
+            out.push(path);
+        }
+    }
+}
+
+fn rel_path(root: &Path, path: &Path) -> String {
+    path.strip_prefix(root)
+        .unwrap()
+        .to_string_lossy()
+        .replace('\\', "/")
+}
+
+/// Strip comments, string/char literals, and any trailing `#[cfg(test)]` block so static
+/// source invariants inspect only executable production tokens without false positives.
+fn strip_comments_strings_and_tests(source: &str) -> String {
+    let prod = match source.find("#[cfg(test)]") {
+        Some(idx) => &source[..idx],
+        None => source,
+    };
+
+    let bytes = prod.as_bytes();
+    let len = bytes.len();
+    let mut out = String::with_capacity(prod.len());
+    let mut i = 0;
+
+    while i < len {
+        // Line comment
+        if i + 1 < len && bytes[i] == b'/' && bytes[i + 1] == b'/' {
+            while i < len && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        // Block comment (supports nesting)
+        if i + 1 < len && bytes[i] == b'/' && bytes[i + 1] == b'*' {
+            i += 2;
+            let mut depth = 1usize;
+            while i < len && depth > 0 {
+                if i + 1 < len && bytes[i] == b'/' && bytes[i + 1] == b'*' {
+                    depth += 1;
+                    i += 2;
+                } else if i + 1 < len && bytes[i] == b'*' && bytes[i + 1] == b'/' {
+                    depth -= 1;
+                    i += 2;
+                } else {
+                    if bytes[i] == b'\n' {
+                        out.push('\n');
+                    }
+                    i += 1;
+                }
+            }
+            continue;
+        }
+        // Raw string literal: r#"..."# or br#"..."#
+        if (bytes[i] == b'r' || (bytes[i] == b'b' && i + 1 < len && bytes[i + 1] == b'r'))
+            && let Some(end) = skip_raw_string(bytes, i)
+        {
+            for &b in &bytes[i..end] {
+                if b == b'\n' {
+                    out.push('\n');
+                }
+            }
+            out.push_str("\"\"");
+            i = end;
+            continue;
+        }
+        // Normal string literal
+        if bytes[i] == b'"' {
+            i += 1;
+            while i < len {
+                if bytes[i] == b'\\' && i + 1 < len {
+                    i += 2;
+                    continue;
+                }
+                if bytes[i] == b'"' {
+                    i += 1;
+                    break;
+                }
+                if bytes[i] == b'\n' {
+                    out.push('\n');
+                }
+                i += 1;
+            }
+            out.push_str("\"\"");
+            continue;
+        }
+        // Char literal (avoid lifetimes like `'static` or `'a`)
+        if bytes[i] == b'\'' {
+            if i + 2 < len && bytes[i + 1] == b'\\' {
+                let mut j = i + 2;
+                while j < len && bytes[j] != b'\'' && bytes[j] != b'\n' {
+                    j += 1;
+                }
+                if j < len && bytes[j] == b'\'' {
+                    out.push_str("''");
+                    i = j + 1;
+                    continue;
+                }
+            } else if i + 2 < len && bytes[i + 2] == b'\'' {
+                out.push_str("''");
+                i += 3;
+                continue;
+            }
+        }
+
+        let ch = prod[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+
+    out
+}
+
+fn skip_raw_string(bytes: &[u8], start: usize) -> Option<usize> {
+    let mut j = start;
+    if bytes[j] == b'b' {
+        j += 1;
+    }
+    if bytes.get(j) != Some(&b'r') {
+        return None;
+    }
+    j += 1;
+    let mut hashes = 0usize;
+    while j < bytes.len() && bytes[j] == b'#' {
+        hashes += 1;
+        j += 1;
+    }
+    if bytes.get(j) != Some(&b'"') {
+        return None;
+    }
+    j += 1;
+    while j < bytes.len() {
+        if bytes[j] == b'"' {
+            let mut matched = 0;
+            while matched < hashes && bytes.get(j + 1 + matched) == Some(&b'#') {
+                matched += 1;
+            }
+            if matched == hashes {
+                return Some(j + 1 + hashes);
+            }
+        }
+        j += 1;
+    }
+    Some(bytes.len())
+}
+
+fn dependency_names(manifest_path: &Path) -> Vec<String> {
+    let text = fs::read_to_string(manifest_path)
+        .unwrap_or_else(|e| panic!("failed to read {}: {e}", manifest_path.display()));
+    let mut names = Vec::new();
+    let mut in_dep_section = false;
+    for raw_line in text.lines() {
+        let line = raw_line.split('#').next().unwrap_or("").trim();
+        if line.is_empty() {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            let section = &line[1..line.len() - 1].trim();
+            in_dep_section = *section == "dependencies" || *section == "build-dependencies";
+            continue;
+        }
+        if in_dep_section && let Some((key, _)) = line.split_once('=') {
+            let dep = key.trim().split('.').next().unwrap_or("").trim();
+            if !dep.is_empty() {
+                names.push(dep.to_string());
+            }
+        }
+    }
+    names
+}
+
+fn pinned_zed_rev(workspace_toml: &str, crate_name: &str) -> String {
+    for line in workspace_toml.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix(crate_name)
+            && rest.trim_start().starts_with('=')
+            && let Some(after_rev) = rest.split("rev").nth(1)
+            && let Some(quoted) = after_rev.split('"').nth(1)
+        {
+            return quoted.to_string();
+        }
+    }
+    panic!("{crate_name} must pin an exact Zed git rev in workspace Cargo.toml");
+}
+
+#[test]
+fn crate_dependency_boundaries() {
+    let root = repo_root();
+
+    let core_deps = dependency_names(&root.join("crates/core/Cargo.toml"));
+    for forbidden in [
+        "gpui",
+        "gpui_platform",
+        "windows",
+        "exile-platform",
+        "exile-app",
+    ] {
+        assert!(
+            !core_deps.iter().any(|d| d == forbidden),
+            "exile-core must stay UI/OS-agnostic; forbidden dependency `{forbidden}` found"
+        );
+    }
+
+    let platform_deps = dependency_names(&root.join("crates/platform/Cargo.toml"));
+    for forbidden in ["gpui", "gpui_platform", "exile-app"] {
+        assert!(
+            !platform_deps.iter().any(|d| d == forbidden),
+            "exile-platform must not depend on GPUI or app; forbidden dependency `{forbidden}` found"
+        );
+    }
+
+    let app_deps = dependency_names(&root.join("crates/app/Cargo.toml"));
+    assert!(
+        !app_deps.iter().any(|d| d == "windows"),
+        "exile-app must route all Win32 calls through exile-platform instead of depending on `windows`"
+    );
+
+    let datapack_deps = dependency_names(&root.join("crates/datapack-build/Cargo.toml"));
+    for forbidden in [
+        "gpui",
+        "gpui_platform",
+        "windows",
+        "exile-platform",
+        "exile-app",
+    ] {
+        assert!(
+            !datapack_deps.iter().any(|d| d == forbidden),
+            "datapack-build must stay UI/OS-agnostic; forbidden dependency `{forbidden}` found"
+        );
+    }
+
+    let workspace_toml = fs::read_to_string(root.join("Cargo.toml")).unwrap();
+    for forbidden in ["gpui-component", "gpui-kit", "crates/ui"] {
+        assert!(
+            !workspace_toml.contains(forbidden),
+            "workspace Cargo.toml must not pull incompatible/GPL UI crate `{forbidden}`"
+        );
+    }
+}
+
+#[test]
+fn gpui_pinned_rev_matches_lockfile() {
+    let root = repo_root();
+    let workspace_toml = fs::read_to_string(root.join("Cargo.toml")).unwrap();
+
+    let mut pinned: Option<String> = None;
+    for crate_name in ["gpui", "gpui_platform", "http_client", "reqwest_client"] {
+        let rev = pinned_zed_rev(&workspace_toml, crate_name);
+        assert_eq!(rev.len(), 40, "{crate_name} rev must be a 40-char SHA");
+        assert!(
+            rev.bytes().all(|b| b.is_ascii_hexdigit()),
+            "{crate_name} rev must be hex"
+        );
+        if let Some(prev) = &pinned {
+            assert_eq!(&rev, prev, "all Zed crates must share one pinned rev");
+        }
+        pinned = Some(rev);
+    }
+    let pinned = pinned.unwrap();
+
+    let lock = fs::read_to_string(root.join("Cargo.lock")).unwrap();
+    let expected_source =
+        format!("source = \"git+https://github.com/zed-industries/zed?rev={pinned}#{pinned}\"");
+    assert!(
+        lock.contains(&expected_source),
+        "Cargo.lock must resolve gpui to pinned Zed commit {pinned}"
+    );
+
+    let ai_review = fs::read_to_string(root.join("tools/ai-review/review.mjs")).unwrap();
+    assert!(
+        ai_review.contains(&pinned),
+        "tools/ai-review/review.mjs must reference pinned Zed commit {pinned}"
+    );
+}
+
+#[test]
+fn disallowed_methods_exemptions_are_strictly_allowlisted() {
+    let root = repo_root();
+    let mut files = Vec::new();
+    for crate_dir in ["core", "platform", "app", "datapack-build"] {
+        collect_rs_files(&root.join("crates").join(crate_dir).join("src"), &mut files);
+    }
+
+    let mut found: Vec<(String, usize)> = Vec::new();
+    for file in files {
+        let raw = fs::read_to_string(&file).unwrap();
+        let prod = match raw.find("#[cfg(test)]") {
+            Some(idx) => &raw[..idx],
+            None => &raw,
+        };
+        let count = prod.matches("clippy::disallowed_methods").count();
+        if count > 0 {
+            found.push((rel_path(&root, &file), count));
+        }
+    }
+
+    found.sort();
+    let expected = vec![
+        ("crates/app/src/overlay.rs".to_string(), 1),
+        ("crates/platform/src/window.rs".to_string(), 2),
+    ];
+    assert_eq!(
+        found, expected,
+        "only overlay::open_hidden and platform::window::{{show_settings_window, activate_game_after_settings}} may exempt clippy::disallowed_methods"
+    );
+}
+
+#[test]
+fn overlay_window_kinds_and_win32_style_invariants() {
+    let root = repo_root();
+
+    let mut app_files = Vec::new();
+    collect_rs_files(&root.join("crates/app/src"), &mut app_files);
+    for file in &app_files {
+        let rel = rel_path(&root, file);
+        let code = strip_comments_strings_and_tests(&fs::read_to_string(file).unwrap());
+        assert!(
+            !code.contains("WindowKind::Normal") && !code.contains("WindowKind::Floating"),
+            "{rel}: all windows must use WindowKind::PopUp to avoid exposing taskbar over fullscreen game"
+        );
+        if rel.starts_with("crates/app/src/ui/") && rel != "crates/app/src/ui/text_input.rs" {
+            assert!(
+                !code.contains(".on_key_down("),
+                "{rel}: game foreground input uses OS hook path; only text_input.rs may bind on_key_down"
+            );
+        }
+        if rel.starts_with("crates/app/src/ui/")
+            && rel != "crates/app/src/ui/theme.rs"
+            && !rel.starts_with("crates/app/src/ui/settings_window/")
+        {
+            assert!(
+                !code.contains("SETTINGS_CONTROL_HOVER"),
+                "{rel}: do not use hover color SETTINGS_CONTROL_HOVER in overlays; use theme::selectable or theme::settings_choice for selection state"
+            );
+        }
+    }
+
+    let mut platform_files = Vec::new();
+    collect_rs_files(&root.join("crates/platform/src"), &mut platform_files);
+    for file in &platform_files {
+        let rel = rel_path(&root, file);
+        let code = strip_comments_strings_and_tests(&fs::read_to_string(file).unwrap());
+        assert!(
+            !code.contains("MA_NOACTIVATEANDEAT"),
+            "{rel}: use MA_NOACTIVATE, never MA_NOACTIVATEANDEAT (which drops clicks)"
+        );
+    }
+}
+
+#[test]
+fn render_images_are_dropped_to_prevent_atlas_leaks() {
+    let root = repo_root();
+    let mut ui_files = Vec::new();
+    collect_rs_files(&root.join("crates/app/src/ui"), &mut ui_files);
+
+    for file in ui_files {
+        let rel = rel_path(&root, &file);
+        let code = strip_comments_strings_and_tests(&fs::read_to_string(&file).unwrap());
+        if code.contains("RenderImage") {
+            assert!(
+                code.contains("drop_image("),
+                "{rel}: UI views holding RenderImage must call drop_image(...) on replacement/clear to prevent atlas leaks"
+            );
+        }
+    }
+}
+
+const SYNC_WIN32_WINDOW_CALLS: &[&str] = &[
+    "window::show(",
+    "window::try_show(",
+    "window::hide(",
+    "window::adopt(",
+    "window::set_mode(",
+    "window::place_now(",
+    "window::flush_deferred(",
+    "window::show_settings_window(",
+    "window::activate_game_after_settings(",
+    "adopt_overlay(",
+    "place_overlay_and_measure(",
+];
+
+fn find_matching_delim(bytes: &[u8], open_idx: usize, open: u8, close: u8) -> Option<usize> {
+    let mut depth = 0usize;
+    for (idx, &b) in bytes.iter().enumerate().skip(open_idx) {
+        if b == open {
+            depth += 1;
+        } else if b == close {
+            depth -= 1;
+            if depth == 0 {
+                return Some(idx);
+            }
+        }
+    }
+    None
+}
+
+fn find_sync_win32_reentrancy_violations(code: &str) -> Vec<String> {
+    let mut violations = Vec::new();
+    let bytes = code.as_bytes();
+
+    // 1. Check `fn render(` bodies
+    let mut pos = 0;
+    while let Some(rel_idx) = code[pos..].find("fn render(") {
+        let start = pos + rel_idx;
+        if let Some(body_rel) = code[start..].find('{') {
+            let body_open = start + body_rel;
+            if let Some(body_close) = find_matching_delim(bytes, body_open, b'{', b'}') {
+                let body = &code[body_open..=body_close];
+                for call in SYNC_WIN32_WINDOW_CALLS {
+                    if body.contains(call) {
+                        violations.push(format!("`{call}` inside `fn render(...)`"));
+                    }
+                }
+                pos = body_close + 1;
+                continue;
+            }
+        }
+        pos = start + 10;
+    }
+
+    // 2. Check GPUI App-borrow callback/update calls
+    for marker in [
+        "cx.update(",
+        ".update_window(",
+        ".defer(",
+        ".defer_in(",
+        ".on_next_frame(",
+        ".observe(",
+        ".observe_in(",
+        ".subscribe(",
+        ".subscribe_in(",
+    ] {
+        let mut search_from = 0;
+        while let Some(rel_idx) = code[search_from..].find(marker) {
+            let open_paren = search_from + rel_idx + marker.len() - 1;
+            if let Some(close_paren) = find_matching_delim(bytes, open_paren, b'(', b')') {
+                let arg_slice = &code[open_paren..=close_paren];
+                for call in SYNC_WIN32_WINDOW_CALLS {
+                    if arg_slice.contains(call) {
+                        violations.push(format!("`{call}` inside `{marker}...)`"));
+                    }
+                }
+                search_from = open_paren + 1;
+            } else {
+                break;
+            }
+        }
+    }
+
+    violations
+}
+
+#[test]
+fn no_sync_win32_window_calls_inside_app_borrow() {
+    let root = repo_root();
+    let mut app_files = Vec::new();
+    collect_rs_files(&root.join("crates/app/src"), &mut app_files);
+
+    let mut all_violations = Vec::new();
+    for file in app_files {
+        let rel = rel_path(&root, &file);
+        let code = strip_comments_strings_and_tests(&fs::read_to_string(&file).unwrap());
+        for violation in find_sync_win32_reentrancy_violations(&code) {
+            all_violations.push(format!("{rel}: {violation}"));
+        }
+    }
+
+    assert!(
+        all_violations.is_empty(),
+        "synchronous Win32 window calls must happen outside GPUI App borrows:\n{}",
+        all_violations.join("\n")
+    );
+}
+
+#[test]
+fn reentrancy_scanner_catches_sync_calls_and_allows_deferred_place() {
+    let bad_render = "impl Render for V { fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement { window::show(hwnd); div() } }";
+    assert!(!find_sync_win32_reentrancy_violations(bad_render).is_empty());
+
+    let bad_update = "cx.update(|cx| { adopt_overlay(hwnd, WindowMode::Passive)?; Ok(()) });";
+    assert!(!find_sync_win32_reentrancy_violations(bad_update).is_empty());
+
+    let bad_defer = "cx.defer(|cx| { window::flush_deferred(); });";
+    assert!(!find_sync_win32_reentrancy_violations(bad_defer).is_empty());
+
+    let safe_place = "cx.update(|cx| { request_place(cx, hwnd, rect); window::place(hwnd, rect); }); window::flush_deferred(); window::show(hwnd);";
+    assert!(find_sync_win32_reentrancy_violations(safe_place).is_empty());
+}

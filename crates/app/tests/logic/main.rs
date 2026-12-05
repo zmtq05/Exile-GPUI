@@ -2,6 +2,7 @@ mod calibration_store;
 mod capture_worker;
 mod cli;
 mod hotkey_record;
+mod invariants;
 mod logging;
 mod pending_settings;
 mod pobbin;

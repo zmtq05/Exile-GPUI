@@ -46,7 +46,13 @@ function Test-MarkdownLinkTarget {
     if ($target -match '^(https?|mailto):' -or $target.StartsWith('#')) { return }
 
     $pathPart = ($target -split '#', 2)[0].Trim()
+    $fragment = if ($target.Contains('#')) { ($target -split '#', 2)[1].Trim() } else { '' }
     if (-not $pathPart) { return }
+
+    if ($fragment -match '^L\d+(?:-L?\d+)?$') {
+        $relSource = ConvertTo-RepoRelative $SourceFile
+        Add-CheckError "${relSource}:${LineNumber}: local link '$RawTarget' must use section headings, not line numbers"
+    }
 
     $sourceDir = [System.IO.Path]::GetDirectoryName($SourceFile)
     $resolved = [System.IO.Path]::GetFullPath((Join-Path $sourceDir $pathPart))
@@ -113,10 +119,17 @@ foreach ($docPath in $livingDocs) {
         foreach ($m in $inlineLinkRegex.Matches($clean)) {
             Test-MarkdownLinkTarget -SourceFile $docPath -LineNumber ($i + 1) -RawTarget $m.Groups[1].Value -ArchiveRoot $archiveRoot -ReviewsRoot $reviewsRoot
         }
+
+        if ($line -match '\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2} \d+ [0-9a-f]+ \[INFO Client') {
+            Add-CheckError "$(ConvertTo-RepoRelative $docPath):$($i + 1): living doc must not include raw game client log lines"
+        }
+        if ($line -match '[A-Za-z]:\\Users\\[A-Za-z0-9._-]+\\') {
+            Add-CheckError "$(ConvertTo-RepoRelative $docPath):$($i + 1): living doc must not include personal user profile paths"
+        }
     }
 }
 
-# Check 3: GPUI pinned commit SHA sync across Cargo.toml, Cargo.lock, AGENTS.md, and docs/gpui-guide.md
+# Check 3: GPUI pinned commit SHA sync across Cargo.toml, Cargo.lock, and any doc that mentions a SHA
 $cargoTomlPath = Join-Path $repoRoot 'Cargo.toml'
 $cargoLockPath = Join-Path $repoRoot 'Cargo.lock'
 $cargoTomlText = [System.IO.File]::ReadAllText($cargoTomlPath, [System.Text.Encoding]::UTF8)
@@ -147,56 +160,50 @@ if ($cargoTomlMatch.Success -and $cargoLockMatch.Success) {
     $pinnedSha = $lockCommitSha
 
     $agentsPath = Join-Path $repoRoot 'AGENTS.md'
-    $agentsLines = [System.IO.File]::ReadAllLines($agentsPath, [System.Text.Encoding]::UTF8)
-    $agentsFound = $false
-    for ($i = 0; $i -lt $agentsLines.Length; $i++) {
-        foreach ($m in [regex]::Matches($agentsLines[$i], '\b([0-9a-f]{40})\b')) {
-            $agentsFound = $true
-            if ($m.Groups[1].Value -ne $pinnedSha) {
-                Add-CheckError "AGENTS.md:$($i + 1): commit SHA $($m.Groups[1].Value) does not match Cargo.lock gpui SHA ($pinnedSha)"
+    if (Test-Path -LiteralPath $agentsPath) {
+        $agentsLines = [System.IO.File]::ReadAllLines($agentsPath, [System.Text.Encoding]::UTF8)
+        for ($i = 0; $i -lt $agentsLines.Length; $i++) {
+            foreach ($m in [regex]::Matches($agentsLines[$i], '\b([0-9a-f]{40})\b')) {
+                if ($m.Groups[1].Value -ne $pinnedSha) {
+                    Add-CheckError "AGENTS.md:$($i + 1): commit SHA $($m.Groups[1].Value) does not match Cargo.lock gpui SHA ($pinnedSha)"
+                }
             }
         }
-    }
-    if (-not $agentsFound) {
-        Add-CheckError 'AGENTS.md: expected pinned Zed commit SHA but found none'
     }
 
     $guidePath = Join-Path $repoRoot 'docs\gpui-guide.md'
-    $guideLines = [System.IO.File]::ReadAllLines($guidePath, [System.Text.Encoding]::UTF8)
-    $zedUrlFound = $false
-    $guideRuleShaFound = $false
-    for ($i = 0; $i -lt $guideLines.Length; $i++) {
-        $line = $guideLines[$i]
-        foreach ($m in [regex]::Matches($line, 'https://github\.com/zed-industries/zed/blob/([0-9a-f]{40})/')) {
-            $zedUrlFound = $true
-            if ($m.Groups[1].Value -ne $pinnedSha) {
-                Add-CheckError "docs/gpui-guide.md:$($i + 1): Zed blob SHA $($m.Groups[1].Value) does not match Cargo.lock ($pinnedSha)"
+    if (Test-Path -LiteralPath $guidePath) {
+        $guideLines = [System.IO.File]::ReadAllLines($guidePath, [System.Text.Encoding]::UTF8)
+        for ($i = 0; $i -lt $guideLines.Length; $i++) {
+            $line = $guideLines[$i]
+            foreach ($m in [regex]::Matches($line, 'https://github\.com/zed-industries/zed/blob/([0-9a-f]{40})/')) {
+                if ($m.Groups[1].Value -ne $pinnedSha) {
+                    Add-CheckError "docs/gpui-guide.md:$($i + 1): Zed blob SHA $($m.Groups[1].Value) does not match Cargo.lock ($pinnedSha)"
+                }
+            }
+            if ($line -match 'Zed 고정 커밋[^0-9a-f]*([0-9a-f]{40})') {
+                if ($Matches[1] -ne $pinnedSha) {
+                    Add-CheckError "docs/gpui-guide.md:$($i + 1): pinned Zed SHA $($Matches[1]) does not match Cargo.lock ($pinnedSha)"
+                }
             }
         }
-        if ($line -match 'Zed 고정 커밋[^0-9a-f]*([0-9a-f]{40})') {
-            $guideRuleShaFound = $true
-            if ($Matches[1] -ne $pinnedSha) {
-                Add-CheckError "docs/gpui-guide.md:$($i + 1): pinned Zed SHA $($Matches[1]) does not match Cargo.lock ($pinnedSha)"
-            }
-        }
-    }
-    if (-not $zedUrlFound -or -not $guideRuleShaFound) {
-        Add-CheckError 'docs/gpui-guide.md: expected pinned Zed SHA and zed blob links'
     }
 }
 
-# Check 4: Section references in clippy.toml exist as headings in docs/gpui-guide.md
+# Check 4: Any section references in clippy.toml must exist as headings in docs/gpui-guide.md
 $guidePathForSections = Join-Path $repoRoot 'docs\gpui-guide.md'
 $guideHeadings = [System.Collections.Generic.HashSet[string]]::new()
-$inFence = $false
-foreach ($line in [System.IO.File]::ReadAllLines($guidePathForSections, [System.Text.Encoding]::UTF8)) {
-    if ($line -match '^\s*(```|~~~)') {
-        $inFence = -not $inFence
-        continue
-    }
-    if ($inFence) { continue }
-    if ($line -match '^#{2,3}\s+(\d+(?:\.\d+)?)\b') {
-        [void]$guideHeadings.Add($Matches[1])
+if (Test-Path -LiteralPath $guidePathForSections) {
+    $inFence = $false
+    foreach ($line in [System.IO.File]::ReadAllLines($guidePathForSections, [System.Text.Encoding]::UTF8)) {
+        if ($line -match '^\s*(```|~~~)') {
+            $inFence = -not $inFence
+            continue
+        }
+        if ($inFence) { continue }
+        if ($line -match '^#{2,3}\s+(\d+(?:\.\d+)?)\b') {
+            [void]$guideHeadings.Add($Matches[1])
+        }
     }
 }
 
@@ -220,7 +227,7 @@ foreach ($forbiddenDir in @('docs\archive', 'docs\plans')) {
 }
 
 $allowedDocsRootFiles = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-$allowedDocsRootList = @('development.md', 'gpui-guide.md', 'guide-glossary.md', 'notices.md', 'owner-checks-todo.md', 'usage.md')
+$allowedDocsRootList = @('development.md', 'guide-glossary.md', 'notices.md', 'owner-checks-todo.md', 'usage.md')
 foreach ($name in $allowedDocsRootList) {
     [void]$allowedDocsRootFiles.Add($name)
 }
@@ -233,9 +240,8 @@ if (Test-Path -LiteralPath $docsDir) {
 }
 
 $sizeBudgets = [ordered]@{
-    'AGENTS.md'                 = 8192
+    'AGENTS.md'                 = 2048
     'README.md'                 = 25600
-    'docs\gpui-guide.md'        = 32768
     'docs\owner-checks-todo.md' = 8192
 }
 $sizeSummary = [System.Collections.Generic.List[string]]::new()

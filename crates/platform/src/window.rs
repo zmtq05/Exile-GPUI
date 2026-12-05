@@ -244,11 +244,12 @@ pub fn show(hwnd: Hwnd) {
 }
 
 /// App 대여 밖에서 비활성 표시를 적용하고 최상위 배치의 Win32 호출 결과를 돌려준다.
+/// 최상위 배치에 실패하면 열린 창을 다시 숨겨 반쯤 보이는 상태를 남기지 않는다.
 pub fn try_show(hwnd: Hwnd) -> windows::core::Result<()> {
     let h = to_hwnd(hwnd);
     // 반환은 이전 가시성이지 오류가 아니다.
     let _ = unsafe { ShowWindow(h, SW_SHOWNOACTIVATE) };
-    unsafe {
+    let result = unsafe {
         SetWindowPos(
             h,
             Some(HWND_TOPMOST),
@@ -258,7 +259,11 @@ pub fn try_show(hwnd: Hwnd) -> windows::core::Result<()> {
             0,
             SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
         )
+    };
+    if result.is_err() {
+        hide(hwnd);
     }
+    result
 }
 
 /// 창을 1×1로 줄인 뒤 숨긴다. GPUI는 숨은 창에도 창 크기만큼 스왑체인과 텍스처를 쥐고 있다.
@@ -357,10 +362,7 @@ pub fn settings_frame(hwnd: Hwnd, outer: PhysicalRect) -> windows::core::Result<
 /// 활성화되지 않고 `E_ACCESSDENIED`를 돌려준다. 맨 위 고정이라 맨 위 고정이 아닌 게임 창보다는 위에 놓인다.
 /// 합성 입력(`Alt`)이나 다른 스레드에 입력을 붙이는 방법(`AttachThreadInput`)으로 잠금을 우회하지 않는다.
 /// 게임 키 입력과 섞이거나 게임 스레드와 입력 상태를 나누게 되기 때문이다.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "유일한 설정 창 전경 전환 예외(docs/gpui-guide.md §4.2)"
-)]
+#[expect(clippy::disallowed_methods, reason = "유일한 설정 창 전경 전환 예외")]
 pub fn show_settings_window(hwnd: Hwnd) -> windows::core::Result<()> {
     let h = to_hwnd(hwnd);
     square_frame(h);
@@ -387,7 +389,7 @@ pub fn show_settings_window(hwnd: Hwnd) -> windows::core::Result<()> {
 /// 앱 대여 밖에서 호출한다. 전경 잠금을 우회하거나 다른 창을 대신 활성화하지 않는다.
 #[expect(
     clippy::disallowed_methods,
-    reason = "유일한 설정 창 닫힘 후 게임 복귀 예외(docs/gpui-guide.md §4.2)"
+    reason = "유일한 설정 창 닫힘 후 게임 복귀 예외"
 )]
 pub fn activate_game_after_settings(hwnd: Hwnd, expected_pid: u32) -> bool {
     let h = to_hwnd(hwnd);

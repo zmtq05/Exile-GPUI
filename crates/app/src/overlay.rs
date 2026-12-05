@@ -416,13 +416,7 @@ pub(crate) fn open_hidden_overlay<V: 'static + Render>(
     scale: f32,
     build: impl FnOnce(&mut Window, &mut Context<V>) -> V,
 ) -> Result<OverlayWindow<V>> {
-    let options = WindowOptions {
-        kind: WindowKind::PopUp,
-        focus: false,
-        titlebar: None,
-        ..hidden_options(rect, scale)
-    };
-    open_hidden(cx, options, build)
+    open_hidden(cx, overlay_options(rect, scale), build)
 }
 
 pub(crate) fn open_settings_window<V: 'static + Render>(
@@ -431,7 +425,20 @@ pub(crate) fn open_settings_window<V: 'static + Render>(
     scale: f32,
     build: impl FnOnce(&mut Window, &mut Context<V>) -> V,
 ) -> Result<OverlayWindow<V>> {
-    let options = WindowOptions {
+    open_hidden(cx, settings_options(rect, scale), build)
+}
+
+fn overlay_options(rect: PhysicalRect, scale: f32) -> WindowOptions {
+    WindowOptions {
+        kind: WindowKind::PopUp,
+        focus: false,
+        titlebar: None,
+        ..hidden_options(rect, scale)
+    }
+}
+
+fn settings_options(rect: PhysicalRect, scale: f32) -> WindowOptions {
+    WindowOptions {
         // WindowKind::Normal exposes the Windows taskbar over borderless fullscreen PoE (owner report 2026-11-26).
         kind: WindowKind::PopUp,
         is_movable: true,
@@ -441,8 +448,7 @@ pub(crate) fn open_settings_window<V: 'static + Render>(
             traffic_light_position: None,
         }),
         ..hidden_options(rect, scale)
-    };
-    open_hidden(cx, options, build)
+    }
 }
 
 fn hidden_options(rect: PhysicalRect, scale: f32) -> WindowOptions {
@@ -461,6 +467,10 @@ fn hidden_options(rect: PhysicalRect, scale: f32) -> WindowOptions {
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "유일한 창 생성 진입점: 숨김 PopUp 정책을 한 곳에서 강제한다"
+)]
 fn open_hidden<V: 'static + Render>(
     cx: &mut App,
     options: WindowOptions,
@@ -930,5 +940,30 @@ mod tests {
                 height: 170,
             }
         );
+    }
+
+    #[test]
+    fn window_options_always_open_hidden_popups() {
+        let rect = PhysicalRect {
+            x: 100,
+            y: 50,
+            width: 400,
+            height: 300,
+        };
+        let overlay = overlay_options(rect, 1.0);
+        assert_eq!(overlay.kind, WindowKind::PopUp);
+        assert!(!overlay.show);
+        assert!(!overlay.focus);
+        assert!(overlay.titlebar.is_none());
+        assert_eq!(
+            overlay.window_background,
+            WindowBackgroundAppearance::Transparent
+        );
+
+        let settings = settings_options(rect, 1.0);
+        assert_eq!(settings.kind, WindowKind::PopUp);
+        assert!(!settings.show);
+        assert!(settings.is_movable);
+        assert!(settings.titlebar.is_some());
     }
 }

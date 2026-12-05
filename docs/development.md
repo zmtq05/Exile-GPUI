@@ -100,6 +100,5 @@ pwsh -File tools/release/package.ps1 -Version <버전> -Commit <커밋SHA>
 ## 내부 개발 문서
 
 - [AGENTS.md](../AGENTS.md) — 저장소 작업 원칙 및 에이전트 안내
-- [docs/gpui-guide.md](gpui-guide.md) — 전역 GPUI·Win32 불변 규칙과 고정 커밋 계약
 - [docs/owner-checks-todo.md](owner-checks-todo.md) — 남은 필수 게임 점검 항목
 - [docs/designs/2026-12-01-poe2.md](designs/2026-12-01-poe2.md) — PoE2 2단계 대기 범위 및 외부 제약

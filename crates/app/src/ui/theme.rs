@@ -202,7 +202,7 @@ pub fn settings_button(
     }
 }
 
-pub fn settings_hover(element: Div) -> Div {
+fn settings_hover(element: Div) -> Div {
     element
         .cursor_pointer()
         .hover(|style| style.bg(color(0x282828)))

@@ -571,6 +571,10 @@ fn us_layout(mut keystroke: Keystroke) -> Keystroke {
     keystroke
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "정적 리터럴 테스트 키 입력 생성 전용"
+)]
 fn key(source: &'static str) -> Keystroke {
     Keystroke::parse(source).unwrap()
 }

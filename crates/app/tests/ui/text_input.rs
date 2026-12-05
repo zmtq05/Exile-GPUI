@@ -318,6 +318,10 @@ fn assert_input(
     });
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "정적 리터럴 테스트 단축키 전송 전용"
+)]
 fn run_clipboard_background(cx: &mut VisualTestContext, shortcut: &'static str) {
     let executor = cx.update(|window, cx| {
         window.dispatch_keystroke(Keystroke::parse(shortcut).unwrap(), cx);
