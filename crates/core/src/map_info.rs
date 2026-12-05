@@ -59,12 +59,12 @@ pub struct MapReport {
     pub unidentified: bool,
     pub corrupted: bool,
     pub mods: Vec<MatchedMod>,
-    pub unknown_mod_count: usize,
+    pub unknown_mods: Vec<String>,
 }
 
 impl MapReport {
     pub fn is_uncertain(&self) -> bool {
-        self.unidentified || self.unknown_mod_count > 0
+        self.unidentified || !self.unknown_mods.is_empty()
     }
 
     pub fn max_danger(&self) -> ModDanger {
@@ -632,7 +632,7 @@ pub fn parse_map(item: &ItemText, clip: &str, settings: &MapInfoSettings) -> Opt
         unidentified: item.unidentified.unwrap_or(false),
         corrupted: false,
         mods: Vec::new(),
-        unknown_mod_count: 0,
+        unknown_mods: Vec::new(),
     };
 
     let lines: Vec<_> = clip
@@ -732,7 +732,11 @@ pub fn parse_map(item: &ItemText, clip: &str, settings: &MapInfoSettings) -> Opt
                             });
                         }
                     }
-                    report.unknown_mod_count += usize::from(!found);
+                    if !found {
+                        report
+                            .unknown_mods
+                            .push(raw_line.replace(['\r', '\n'], " "));
+                    }
                 }
             }
         }

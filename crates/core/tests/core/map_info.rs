@@ -69,7 +69,7 @@ fn parses_korean_map_properties_and_ignores_header_reminders_and_usage() {
         assert_eq!(report.pack_size, Some(24));
         assert!(!report.unidentified);
         assert!(report.corrupted);
-        assert_eq!(report.unknown_mod_count, 1);
+        assert_eq!(report.unknown_mods, ["새로운 모드: 알 수 없는 효과"]);
         assert!(report.is_uncertain());
         assert_eq!(
             report
@@ -97,7 +97,7 @@ fn stash_notes_do_not_change_map_reports() {
     let clip = "Map Tier: 16\n--------\nItem Level: 83";
     let baseline = parse_map(&item, clip, &settings).unwrap();
     assert_eq!(baseline.max_danger(), ModDanger::Safe);
-    assert_eq!(baseline.unknown_mod_count, 0);
+    assert_eq!(baseline.unknown_mods.len(), 0);
     for note in [
         "메모: 몬스터가 원소 피해의 18%를 반사",
         "Note: Monsters reflect 18% of Elemental Damage",
@@ -155,7 +155,7 @@ Maps can only be used once.";
         ),
         (Some(12), Some(31), Some(20), Some(11))
     );
-    assert_eq!(report.unknown_mod_count, 0);
+    assert_eq!(report.unknown_mods.len(), 0);
     assert!(!report.is_uncertain());
     assert_eq!(
         report
@@ -221,7 +221,7 @@ fn korean_330_usage_is_ignored_and_atlas_drops_are_distinct() {
 --------
 전용 지도 장치에서 이 아이템을 사용해 이 등급 이하의 지도 안으로 이동할 수 있습니다. 한 번만 사용할 수 있습니다.";
     let report = parse_map(&map(), clip, &settings).unwrap();
-    assert_eq!(report.unknown_mod_count, 0);
+    assert_eq!(report.unknown_mods.len(), 0);
     assert!(report.mods.is_empty());
     assert_eq!(report.atlas_loot, Some(45));
     assert_eq!(report.quantity, Some(72));
@@ -239,7 +239,7 @@ fn matches_localized_aura_and_flat_reflection_wording() {
         "Players have 60% reduced Effect of Non-Curse Auras from Skills\nRare Monsters have Physical Thorns reflecting 800 Physical Damage",
     ] {
         let report = parse_map(&map(), clip, &settings).unwrap();
-        assert_eq!(report.unknown_mod_count, 0);
+        assert_eq!(report.unknown_mods.len(), 0);
         assert_eq!(
             report
                 .mods
@@ -265,7 +265,7 @@ fn unidentified_maps_and_invalid_properties_are_reported_without_guessing() {
         assert!(report.corrupted);
         assert!(report.mods.is_empty());
         assert_eq!(report.max_danger(), ModDanger::Safe);
-        assert_eq!(report.unknown_mod_count, 0);
+        assert_eq!(report.unknown_mods.len(), 0);
     }
     let item = ItemText {
         unidentified: Some(true),
@@ -294,7 +294,7 @@ Travel to a Map by using this in a personal Map Device.";
     let report = parse_map(&item, clip, &MapInfoSettings::default()).unwrap();
     assert_eq!(report.mods.len(), 1);
     assert_eq!(report.mods[0].id, "ground_effects");
-    assert_eq!(report.unknown_mod_count, 1);
+    assert_eq!(report.unknown_mods, ["Unknown area modifier"]);
     assert!(report.corrupted);
 }
 

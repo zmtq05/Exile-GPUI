@@ -2,6 +2,8 @@ use exile_core::{cheatsheets::SheetTab, input::ActionPhase, item_menu::ItemMenu}
 use exile_platform::{hook::HookHandle, window};
 use gpui::{AsyncApp, Task, WindowId};
 
+use crate::session::{NoticeLevel, UiNotice};
+
 use super::{
     super::{
         MenuInput,
@@ -23,6 +25,14 @@ use crate::ui::{
     map_tracker::MapTrackerWindow,
     tree_view::TreeOverlay,
 };
+
+pub(super) fn overlay_open_failed(name: &str) -> UiNotice {
+    UiNotice::new(
+        "overlay-open",
+        format!("{name} 창을 열지 못했습니다. 다시 눌러 보세요"),
+        NoticeLevel::Error,
+    )
+}
 
 pub(super) struct TransientOverlays {
     pub(super) acquire: Option<AcquireWindow>,
@@ -230,8 +240,9 @@ impl Coordinator {
                         HintStage::Lab(window)
                     }
                     Ok(None) => return false,
-                    Err(error) => {
-                        log::warn!("미궁 배치 오버레이를 열지 못했습니다: {error:#}");
+                    Err(_) => {
+                        log::warn!("미궁 배치 오버레이를 열지 못했습니다");
+                        self.windows.notices.push(overlay_open_failed("미궁 배치"));
                         return false;
                     }
                 }
@@ -289,7 +300,10 @@ impl Coordinator {
                     }) {
                         Ok(Some(window)) => windows.push(window),
                         Ok(None) => {}
-                        Err(error) => log::warn!("그림 창을 열지 못했습니다: {error:#}"),
+                        Err(_) => {
+                            log::warn!("그림 창을 열지 못했습니다");
+                            self.windows.notices.push(overlay_open_failed("그림"));
+                        }
                     }
                 }
                 if windows.is_empty() {
@@ -321,6 +335,16 @@ impl Coordinator {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn overlay_open_failure_prompts_the_user_to_retry() {
+        let notice = super::overlay_open_failed("치트시트");
+        assert_eq!(notice.key, "overlay-open");
+        assert_eq!(notice.level, super::NoticeLevel::Error);
+        assert_eq!(
+            notice.text,
+            "치트시트 창을 열지 못했습니다. 다시 눌러 보세요"
+        );
+    }
     use std::time::{Duration, Instant};
 
     use exile_core::guide_fade::GuideFade;

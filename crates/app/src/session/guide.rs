@@ -445,6 +445,10 @@ impl Session {
         self.last_observed_area = None;
     }
 
+    pub(crate) fn log_is_healthy(&self) -> bool {
+        matches!(self.log_status, LogStatus::Healthy)
+    }
+
     pub fn log_status_label(&self) -> &'static str {
         match self.log_status {
             LogStatus::Healthy => "정상",

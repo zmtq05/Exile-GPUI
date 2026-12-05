@@ -1,7 +1,7 @@
-use std::{sync::Arc, time::Duration};
+use std::{collections::HashSet, sync::Arc, time::Duration};
 
 use exile_core::{
-    acquire::BuildPlan,
+    acquire::{AvailabilityCounts, BuildPlan},
     datapack::DataPack,
     game::Game,
     guide::{Guide, visible_steps},
@@ -123,6 +123,54 @@ pub struct Session {
     campaign_clock: CampaignClock,
     campaign_since_save: Duration,
     campaign_runs: Vec<CampaignCsv>,
+}
+
+fn import_summary(
+    counts: Option<AvailabilityCounts>,
+    unresolved: &[String],
+    tree_bad: usize,
+    tree_legacy: usize,
+) -> UiNotice {
+    let mut text = String::from("PoB를 불러왔습니다");
+    if let Some(AvailabilityCounts { yes, no, unknown }) = counts {
+        let total = yes + no + unknown;
+        text.push_str(&format!(" · 젬 {total}개"));
+        if total > 0 {
+            text.push_str(&format!("(획득 {yes} · 획득 불가 {no} · 미상 {unknown})"));
+        }
+    }
+    if !unresolved.is_empty() {
+        let shown = unresolved.len().min(3);
+        let names: Vec<_> = unresolved[..shown]
+            .iter()
+            .map(|name| match name.char_indices().nth(32) {
+                Some((end, _)) => format!("{}…", &name[..end]),
+                None => name.clone(),
+            })
+            .collect();
+        text.push_str(&format!(
+            " · 인식 못한 젬 {}개: {}",
+            unresolved.len(),
+            names.join(", ")
+        ));
+        if unresolved.len() > shown {
+            text.push_str(&format!(" 외 {}개", unresolved.len() - shown));
+        }
+    }
+    if tree_bad > 0 {
+        text.push_str(&format!(
+            " · 트리 {tree_bad}개는 이 데이터 팩에서 지원하지 않습니다"
+        ));
+    }
+    if tree_legacy > 0 {
+        text.push_str(" · 트리를 지난 리그 버전으로 표시합니다");
+    }
+    let level = if !unresolved.is_empty() || tree_bad > 0 {
+        NoticeLevel::Error
+    } else {
+        NoticeLevel::Info
+    };
+    UiNotice::new("pob-import-summary", text, level)
 }
 
 impl Session {
@@ -366,6 +414,7 @@ impl Session {
         stamp: &str,
     ) -> bool {
         self.try_finish_import(token, result, stamp)
+            .map(|summary| summary.is_some())
             .unwrap_or_else(|notice| {
                 self.notices.push(notice);
                 false
@@ -377,13 +426,41 @@ impl Session {
         token: ImportToken,
         result: Result<ImportedPob, PobError>,
         stamp: &str,
-    ) -> Result<bool, UiNotice> {
+    ) -> Result<Option<UiNotice>, UiNotice> {
         if !self.bank.matches(token) {
-            return Ok(false);
+            return Ok(None);
         }
         self.bank.cancel_import(token);
         let imported = result
             .map_err(|error| UiNotice::new("pob-import", error.to_string(), NoticeLevel::Error))?;
+        let mut seen = HashSet::new();
+        let unresolved: Vec<_> = imported
+            .pob
+            .warnings
+            .iter()
+            .map(|warning| {
+                let name = warning
+                    .name_spec
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                if name.is_empty() {
+                    "(이름 없음)".to_owned()
+                } else {
+                    name
+                }
+            })
+            .filter(|name| seen.insert(name.clone()))
+            .collect();
+        let (mut tree_bad, mut tree_legacy) = (0, 0);
+        if self.game() == Game::Poe1 {
+            for spec in &imported.pob.specs {
+                match exile_core::tree::version::resolve(&spec.tree_version, &self.pack) {
+                    Ok(tree) => tree_legacy += usize::from(tree.legacy.is_some()),
+                    Err(_) => tree_bad += 1,
+                }
+            }
+        }
         let previous = self
             .bank
             .entries
@@ -416,6 +493,12 @@ impl Session {
         );
         let mut runtime =
             runtime.map_err(|text| UiNotice::new("pob-import", text, NoticeLevel::Error))?;
+        let summary = import_summary(
+            runtime.build.as_ref().map(BuildPlan::availability_counts),
+            &unresolved,
+            tree_bad,
+            tree_legacy,
+        );
         runtime.dirty = true;
         self.bank.entries.insert(token.slot, runtime);
         self.notices.extend(notices);
@@ -423,7 +506,7 @@ impl Session {
             self.refresh_guide_page_warning();
             self.advance_view();
         }
-        Ok(true)
+        Ok(Some(summary))
     }
 
     pub fn delete_slot(&mut self, slot: u8) -> Result<(), UiNotice> {

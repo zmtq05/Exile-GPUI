@@ -383,12 +383,18 @@ fn write_publishes_without_keys_even_when_backgrounded() {
     let (worker, rx) = start(fake);
     worker.set_target(None);
     worker.set_foreground(false);
-    worker.write("레벨 12".into());
+    worker.write("레벨 12".into(), "아이템 레벨을");
     worker.stop();
 
     assert_eq!(
         *calls.lock().unwrap(),
         [Call::Save, Call::Set("레벨 12".into())]
+    );
+    assert_eq!(
+        receive(&rx),
+        PasteOutcome::Written {
+            label: "아이템 레벨을"
+        }
     );
     assert_eq!(rx.try_recv(), Err(async_channel::TryRecvError::Closed));
 }
@@ -398,7 +404,7 @@ fn write_failure_reports_write_failed() {
     let mut fake = Fake::new();
     fake.set_error = Some("쓰기 실패");
     let (worker, rx) = start(fake);
-    worker.write("레벨 12".into());
+    worker.write("레벨 12".into(), "아이템 레벨을");
     worker.stop();
 
     assert_eq!(
@@ -417,8 +423,13 @@ fn write_skipped_reports_newer_clipboard_without_touching_it() {
     let calls = fake.calls.clone();
     let clipboard = fake.clipboard.clone();
     let (worker, rx) = start(fake);
-    worker.write("레벨 12".into());
-    assert_eq!(receive(&rx), PasteOutcome::WriteSkipped);
+    worker.write("완료 맵 2".into(), "세션 요약을");
+    assert_eq!(
+        receive(&rx),
+        PasteOutcome::WriteSkipped {
+            label: "세션 요약을"
+        }
+    );
     worker.stop();
     assert_eq!(*calls.lock().unwrap(), [Call::Save]);
     assert_eq!(*clipboard.lock().unwrap(), Some("new user copy"));

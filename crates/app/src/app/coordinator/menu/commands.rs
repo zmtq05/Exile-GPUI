@@ -11,6 +11,7 @@ use exile_platform::{
 };
 use gpui::AsyncApp;
 
+use super::super::overlays::overlay_open_failed;
 use super::Coordinator;
 use crate::{
     app::{
@@ -19,14 +20,43 @@ use crate::{
         lab_import::POELAB,
         pumps::sample_campaign_timer,
         saved_at,
-        slots::{ImportErrorRoute, ImportOrigin, SlotImportError, import_error_route},
+        slots::{ImportErrorRoute, ImportOrigin, SlotImportError, SlotOverlay, import_error_route},
     },
     restart,
-    session::{NoticeLevel, UiNotice},
+    session::{NoticeLevel, Session, UiNotice},
     slots::{ImportToken, ImportedPob},
     tray::TrayCommand,
     ui::{cheatsheets::CheatSheetWindow, menu_widget::WidgetCommand},
 };
+
+fn finish_slot_import(
+    slots: &mut SlotOverlay,
+    session: &mut Session,
+    route: &ImportErrorRoute,
+    token: ImportToken,
+    result: Result<ImportedPob, SlotImportError>,
+    stamp: &str,
+) -> Result<Option<UiNotice>, UiNotice> {
+    let result = slots.finish_import(session, token, result, stamp);
+    if *route == ImportErrorRoute::SettingsLine && !matches!(result, Ok(None)) {
+        // A copy already queued on the foreground executor must also become stale.
+        slots.invalidate_pob_copy();
+        match &result {
+            Ok(Some(summary)) => session.set_pob_copy_notice(summary.clone()),
+            Err(_) => session.clear_pob_copy_notice(),
+            Ok(None) => {}
+        }
+    }
+    result
+}
+
+fn manual_restart_failed(_: std::io::Error) -> UiNotice {
+    UiNotice::new(
+        "restart",
+        "앱을 다시 시작하지 못했습니다. 종료한 뒤 직접 실행하세요",
+        NoticeLevel::Error,
+    )
+}
 
 impl Coordinator {
     pub(super) fn toggle_cheatsheet(&mut self, cx: &mut AsyncApp) {
@@ -60,7 +90,10 @@ impl Coordinator {
             },
         ) {
             Ok(popup) => self.overlays.cheatsheet = Some(popup),
-            Err(error) => log::warn!("치트시트 창 열기 실패: {error}"),
+            Err(_) => {
+                log::warn!("치트시트 창 열기 실패");
+                self.windows.notices.push(overlay_open_failed("치트시트"));
+            }
         }
     }
 
@@ -108,13 +141,9 @@ impl Coordinator {
                 return false;
             }
             WidgetCommand::Restart => {
-                match restart::spawn_without_settings() {
+                match restart::spawn_without_settings().map_err(manual_restart_failed) {
                     Ok(()) => self.ready_menu = Some(MenuInput::RestartStarted),
-                    Err(error) => self.windows.notices.push(UiNotice::new(
-                        "restart",
-                        format!("다시 시작하지 못했습니다: {error}"),
-                        NoticeLevel::Error,
-                    )),
+                    Err(notice) => self.windows.notices.push(notice),
                 }
                 return false;
             }
@@ -140,26 +169,36 @@ impl Coordinator {
         origin: ImportOrigin,
     ) {
         let stamp = saved_at(SystemTime::now());
+        let open = self.settings_door.open.as_ref();
+        let route = import_error_route(origin, open.map(|(id, _)| *id));
         let result = self.model.update(cx, |model, cx| {
-            let result =
-                self.slots
-                    .borrow_mut()
-                    .finish_import(&mut model.session, token, result, &stamp);
+            let result = finish_slot_import(
+                &mut self.slots.borrow_mut(),
+                &mut model.session,
+                &route,
+                token,
+                result,
+                &stamp,
+            );
             cx.notify();
             result
         });
-        if let Err(notice) = result {
-            let open = self.settings_door.open.as_ref();
-            match import_error_route(origin, open.map(|(id, _)| *id)) {
-                ImportErrorRoute::Notice => self.windows.notices.push(notice),
-                ImportErrorRoute::SettingsLine => {
-                    if let Some((_, w)) = open {
-                        w.character
-                            .update(cx, |v, cx| v.set_error(Some(notice.text), cx));
-                    }
-                }
-                ImportErrorRoute::Discard => {}
+        match (route, result) {
+            (ImportErrorRoute::Notice, Ok(Some(notice)) | Err(notice)) => {
+                self.windows.notices.push(notice);
             }
+            (ImportErrorRoute::SettingsLine, Ok(Some(_))) => {
+                if let Some((_, w)) = open {
+                    w.character.update(cx, |v, cx| v.set_error(None, cx));
+                }
+            }
+            (ImportErrorRoute::SettingsLine, Err(notice)) => {
+                if let Some((_, w)) = open {
+                    w.character
+                        .update(cx, |v, cx| v.set_error(Some(notice.text), cx));
+                }
+            }
+            _ => {}
         }
     }
 
@@ -208,7 +247,12 @@ impl Coordinator {
         self.menu_state.open = None;
         match OpenItemMenu::open_commands(cx, commands, current, generation, self.menu_tx.clone()) {
             Ok(popup) => self.overlays.item_menu = Some(popup),
-            Err(error) => log::warn!("채팅 매크로 메뉴 열기 실패: {error}"),
+            Err(_) => {
+                log::warn!("채팅 매크로 메뉴 열기 실패");
+                self.windows
+                    .notices
+                    .push(overlay_open_failed("채팅 매크로 메뉴"));
+            }
         }
     }
 
@@ -229,14 +273,14 @@ impl Coordinator {
         match link.open(open_url) {
             Ok(level) => {
                 if let Some(level) = level {
-                    self.worker.write(level);
+                    self.worker.write(level, "아이템 레벨을");
                 }
                 if let Some(launch_sequence) = launch_sequence {
                     self.start_lab_import(cx, launch_sequence);
                 }
             }
-            Err(error) => {
-                log::warn!("아이템 링크 열기 실패: {error}");
+            Err(_) => {
+                log::warn!("아이템 링크 열기 실패");
                 self.windows.notices.push(UiNotice::new(
                     "item-url",
                     "주소를 열지 못했습니다",
@@ -244,5 +288,231 @@ impl Coordinator {
                 ));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{path::Path, sync::Arc};
+
+    use exile_core::{
+        datapack::DataPack,
+        game::Game,
+        guide::{guide_files_in, read_guide_files},
+        pob::{PobError, PobWarning, xml::parse_xml},
+        settings::Settings,
+    };
+    use gpui::Task;
+
+    use super::*;
+    use crate::slots::{ImportTarget, SlotBank};
+
+    #[test]
+    fn manual_restart_notice_suggests_recovery_without_the_native_error() {
+        let sentinel = "private-native-restart-error";
+        let notice = manual_restart_failed(std::io::Error::other(sentinel));
+        assert_eq!(notice.key, "restart");
+        assert_eq!(notice.level, NoticeLevel::Error);
+        assert_eq!(
+            notice.text,
+            "앱을 다시 시작하지 못했습니다. 종료한 뒤 직접 실행하세요"
+        );
+        assert!(!notice.text.contains(sentinel));
+    }
+
+    fn fixture() -> (SlotOverlay, Session) {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
+        let pack = Arc::new(DataPack::load(&root.join("datapack-mini"), Game::Poe1).unwrap());
+        let guide = read_guide_files(&guide_files_in(&root.join("guide/valid"))).unwrap();
+        let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
+        let session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
+        (SlotOverlay::default(), session)
+    }
+
+    fn start_import(slots: &mut SlotOverlay, session: &mut Session) -> ImportToken {
+        slots
+            .start_import(
+                session,
+                ImportOrigin::Settings(1),
+                ImportTarget::Current,
+                |_| Task::ready(()),
+            )
+            .unwrap()
+    }
+
+    fn imported(session: &Session, names: &[&str]) -> ImportedPob {
+        let raw = r#"<PathOfBuilding><Build className="Witch"/><Skills activeSkillSet="1"><SkillSet id="1"/></Skills></PathOfBuilding>"#;
+        let mut pob = parse_xml(raw.as_bytes(), session.pack()).unwrap();
+        pob.warnings = names
+            .iter()
+            .map(|name| PobWarning {
+                name_spec: (*name).into(),
+            })
+            .collect();
+        ImportedPob {
+            raw: raw.into(),
+            pob,
+        }
+    }
+
+    #[test]
+    fn settings_import_failure_clears_the_last_successful_import_or_copy() {
+        let (mut slots, mut session) = fixture();
+        let route = ImportErrorRoute::SettingsLine;
+        let token = start_import(&mut slots, &mut session);
+        let value = imported(&session, &[]);
+        let summary = finish_slot_import(
+            &mut slots,
+            &mut session,
+            &route,
+            token,
+            Ok(value),
+            "fixture",
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(session.pob_copy_notice(), Some(&summary));
+        for previous in [
+            None,
+            Some(UiNotice::new(
+                "copy-pob",
+                "PoB 코드를 복사했습니다",
+                NoticeLevel::Info,
+            )),
+        ] {
+            if let Some(previous) = previous {
+                session.set_pob_copy_notice(previous);
+            }
+            let token = start_import(&mut slots, &mut session);
+            let notice = finish_slot_import(
+                &mut slots,
+                &mut session,
+                &route,
+                token,
+                Err(SlotImportError::Pob(PobError::Empty)),
+                "fixture",
+            )
+            .unwrap_err();
+            assert_eq!(notice.key, "pob-import");
+            assert!(session.pob_copy_notice().is_none());
+        }
+    }
+
+    #[test]
+    fn settings_import_results_supersede_a_pending_pob_copy() {
+        for succeeds in [false, true] {
+            let (mut slots, mut session) = fixture();
+            let initial = imported(&session, &[]);
+            let initial_token = start_import(&mut slots, &mut session);
+            assert!(
+                finish_slot_import(
+                    &mut slots,
+                    &mut session,
+                    &ImportErrorRoute::Notice,
+                    initial_token,
+                    Ok(initial),
+                    "fixture",
+                )
+                .unwrap()
+                .is_some()
+            );
+            let generation = session.view_generation();
+            let (copies, ticket) = slots.submit_pob_copy();
+            // Import into another slot so only the copy ticket can reject the late result.
+            let token = slots
+                .start_import(
+                    &mut session,
+                    ImportOrigin::Settings(1),
+                    ImportTarget::New,
+                    |_| Task::ready(()),
+                )
+                .unwrap();
+            let imported = if succeeds {
+                Ok(imported(&session, &[]))
+            } else {
+                Err(SlotImportError::ClipboardUnavailable)
+            };
+            let result = finish_slot_import(
+                &mut slots,
+                &mut session,
+                &ImportErrorRoute::SettingsLine,
+                token,
+                imported,
+                "fixture",
+            );
+            assert_eq!(result.is_ok(), succeeds);
+            assert_eq!(session.view_generation(), generation);
+            let expected = result.ok().flatten();
+            assert!(!copies.publish(&mut session, ticket, generation, true));
+            assert_eq!(session.pob_copy_notice(), expected.as_ref());
+
+            let (copies, ticket) = slots.submit_pob_copy();
+            assert!(copies.publish(&mut session, ticket, generation, true));
+            assert_eq!(session.pob_copy_notice().unwrap().key, "copy-pob");
+        }
+    }
+
+    #[test]
+    fn stale_settings_import_failure_preserves_the_current_notice() {
+        let (mut slots, mut session) = fixture();
+        let stale = start_import(&mut slots, &mut session);
+        let current = start_import(&mut slots, &mut session);
+        let notice = UiNotice::new("copy-pob", "PoB 코드를 복사했습니다", NoticeLevel::Info);
+        session.set_pob_copy_notice(notice.clone());
+        let generation = session.view_generation();
+        let (copies, ticket) = slots.submit_pob_copy();
+        let result = finish_slot_import(
+            &mut slots,
+            &mut session,
+            &ImportErrorRoute::SettingsLine,
+            stale,
+            Err(SlotImportError::ClipboardUnavailable),
+            "fixture",
+        )
+        .unwrap();
+        assert!(result.is_none());
+        assert_eq!(session.pob_copy_notice(), Some(&notice));
+        assert!(session.import_is_current(current));
+
+        let latest = session.begin_import(ImportTarget::Current).unwrap();
+        let result = finish_slot_import(
+            &mut slots,
+            &mut session,
+            &ImportErrorRoute::SettingsLine,
+            current,
+            Err(SlotImportError::Pob(PobError::Empty)),
+            "fixture",
+        )
+        .unwrap();
+        assert!(result.is_none());
+        assert_eq!(session.pob_copy_notice(), Some(&notice));
+        assert!(session.import_is_current(latest));
+        assert!(copies.publish(&mut session, ticket, generation, true));
+    }
+
+    #[test]
+    fn import_summary_normalizes_and_deduplicates_names_before_shortening() {
+        let (mut slots, mut session) = fixture();
+        let token = start_import(&mut slots, &mut session);
+        let long = "젬".repeat(40);
+        let value = imported(&session, &[&long, " First\r\n  Gem ", "First Gem", " \t　"]);
+        let summary = finish_slot_import(
+            &mut slots,
+            &mut session,
+            &ImportErrorRoute::Notice,
+            token,
+            Ok(value),
+            "fixture",
+        )
+        .unwrap()
+        .unwrap();
+        assert!(
+            summary.text.ends_with(&format!(
+                "인식 못한 젬 3개: {}…, First Gem, (이름 없음)",
+                "젬".repeat(32),
+            )),
+            "{}",
+            summary.text
+        );
     }
 }

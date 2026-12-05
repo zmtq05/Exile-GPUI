@@ -8,7 +8,7 @@ use exile_core::{datapack::Names, log::LogEvent, map_tracker::MapTracker};
 use exile_platform::keys::last_input_age;
 use gpui::{AsyncApp, WindowId};
 
-use super::Coordinator;
+use super::{Coordinator, overlays::overlay_open_failed};
 use crate::{
     app::{MenuInput, saved_at, take_pending_cheatsheet_open, windows::Attached},
     save_queue::SaveQueue,
@@ -18,6 +18,16 @@ use crate::{
 pub(super) fn enqueue_map_runs(tracker: &mut MapTracker, path: &Path, queue: &SaveQueue) {
     for csv in tracker.take_finished_csv() {
         queue.append_csv(path.to_owned(), csv);
+    }
+}
+
+pub(super) fn tracker_status(paused: bool, log_ok: bool) -> Option<&'static str> {
+    if paused {
+        Some("로그 멈춤 중 — 맵을 기록하지 않습니다(트레이에서 해제)")
+    } else if !log_ok {
+        Some("게임 로그를 읽지 못해 맵을 기록하지 않습니다")
+    } else {
+        None
     }
 }
 
@@ -169,9 +179,13 @@ impl Coordinator {
         self.pending_map_tracker_open = false;
         let tx = self.menu_tx.clone();
         let generation = self.foreground_epoch.current();
+        let log_ok = self
+            .model
+            .read_with(cx, |model, _| model.session.log_is_healthy());
         match MapTrackerWindow::open(
             cx,
             self.map_tracker.snapshot(),
+            tracker_status(self.paused, log_ok),
             current.rect,
             current.scale,
             generation,
@@ -184,7 +198,12 @@ impl Coordinator {
             },
         ) {
             Ok(popup) => self.overlays.map_tracker = Some(popup),
-            Err(error) => log::warn!("맵핑 트래커 창 열기 실패: {error}"),
+            Err(_) => {
+                log::warn!("맵핑 트래커 창 열기 실패");
+                self.windows
+                    .notices
+                    .push(overlay_open_failed("맵핑 트래커"));
+            }
         }
     }
 
@@ -316,8 +335,10 @@ impl Coordinator {
         if event == MapTrackerEvent::Close {
             self.close_map_tracker(cx);
         } else if event == MapTrackerEvent::CopySession {
-            self.worker
-                .write(session_summary(&self.map_tracker.snapshot().stats));
+            self.worker.write(
+                session_summary(&self.map_tracker.snapshot().stats),
+                "세션 요약을",
+            );
         } else if apply_tracker_action(
             &mut self.map_tracker,
             event,
@@ -332,6 +353,19 @@ impl Coordinator {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn recording_warning_prefers_manual_pause_and_clears_when_healthy() {
+        use super::tracker_status;
+
+        let paused = Some("로그 멈춤 중 — 맵을 기록하지 않습니다(트레이에서 해제)");
+        assert_eq!(tracker_status(true, true), paused);
+        assert_eq!(tracker_status(true, false), paused);
+        assert_eq!(
+            tracker_status(false, false),
+            Some("게임 로그를 읽지 못해 맵을 기록하지 않습니다")
+        );
+        assert_eq!(tracker_status(false, true), None);
+    }
     use exile_core::map_tracker::MAP_RUNS_CSV_HEADER;
 
     use super::*;

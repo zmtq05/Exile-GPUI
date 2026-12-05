@@ -25,19 +25,31 @@ pub enum MapTrackerEvent {
     Close,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Armed {
+    Reset,
+    Finish,
+}
+
 pub struct MapTrackerView {
     snapshot: MapTrackerSnapshot,
+    status: Option<&'static str>,
     scroll: ScrollHandle,
-    confirm_reset: bool,
+    armed: Option<Armed>,
     deaths_only: bool,
 }
 
 impl MapTrackerView {
     pub fn new(snapshot: MapTrackerSnapshot) -> Self {
+        Self::with_status(snapshot, None)
+    }
+
+    fn with_status(snapshot: MapTrackerSnapshot, status: Option<&'static str>) -> Self {
         Self {
             snapshot,
+            status,
             scroll: ScrollHandle::new(),
-            confirm_reset: false,
+            armed: None,
             deaths_only: false,
         }
     }
@@ -46,25 +58,34 @@ impl MapTrackerView {
         &self.snapshot
     }
 
+    pub fn set_status(&mut self, status: Option<&'static str>, cx: &mut Context<Self>) {
+        if self.status != status {
+            self.status = status;
+            cx.notify();
+        }
+    }
+
     pub fn set_snapshot(&mut self, snapshot: MapTrackerSnapshot, cx: &mut Context<Self>) -> bool {
         if self.snapshot == snapshot {
             return false;
         }
         let mut previous = std::mem::replace(&mut self.snapshot, snapshot);
-        if self.confirm_reset {
+        if self.armed.is_some() {
             // Only the active map's elapsed seconds tick between tracker events.
             if let (Some(previous), Some(current)) = (&mut previous.current, &self.snapshot.current)
             {
                 previous.elapsed_secs = current.elapsed_secs;
             }
-            self.confirm_reset = previous == self.snapshot;
+            if previous != self.snapshot {
+                self.armed = None;
+            }
         }
         cx.notify();
         true
     }
 
-    fn disarm_reset(&mut self, cx: &mut Context<Self>) {
-        if std::mem::take(&mut self.confirm_reset) {
+    fn disarm(&mut self, cx: &mut Context<Self>) {
+        if self.armed.take().is_some() {
             cx.notify();
         }
     }
@@ -92,6 +113,11 @@ impl MapTrackerView {
                 .child(label("진행 중인 맵 없음").text_color(theme::MUTED_TEXT));
         };
         let generation = current.generation;
+        let (finish_label, finish_kind) = if self.armed == Some(Armed::Finish) {
+            ("완료 확인", ButtonKind::Primary)
+        } else {
+            ("현재 맵 완료", ButtonKind::Normal)
+        };
         let (status, color) = if current.active {
             ("진행 중", theme::ACCENT_TEXT)
         } else {
@@ -121,12 +147,19 @@ impl MapTrackerView {
                         .text_color(color),
                 )
                 .child(
-                    theme::settings_button("현재 맵 완료", ButtonKind::Normal, theme, scale)
+                    theme::settings_button(finish_label, finish_kind, theme, scale)
                         .id("map-tracker-finish-current")
                         .debug_selector(|| "map-tracker-finish-current".into())
-                        .on_click(cx.listener(move |_, click: &ClickEvent, _, cx| {
+                        .on_click(cx.listener(move |view, click: &ClickEvent, _, cx| {
                             if is_left_click(click) {
-                                cx.emit(MapTrackerEvent::FinishCurrent(generation));
+                                cx.stop_propagation();
+                                if view.armed == Some(Armed::Finish) {
+                                    view.armed = None;
+                                    cx.emit(MapTrackerEvent::FinishCurrent(generation));
+                                } else {
+                                    view.armed = Some(Armed::Finish);
+                                }
+                                cx.notify();
                             }
                         })),
                 ),
@@ -221,7 +254,7 @@ impl Render for MapTrackerView {
         let theme = cx.global::<Theme>();
         let stats = &self.snapshot.stats;
         let visible_runs = self.visible_runs();
-        let (reset_label, reset_kind) = if self.confirm_reset {
+        let (reset_label, reset_kind) = if self.armed == Some(Armed::Reset) {
             ("정말 초기화", ButtonKind::Primary)
         } else {
             ("초기화", ButtonKind::Normal)
@@ -231,11 +264,13 @@ impl Render for MapTrackerView {
             .debug_selector(|| "map-tracker-reset".into())
             .on_click(cx.listener(|view, click: &ClickEvent, _, cx| {
                 if is_left_click(click) {
-                    // Keep this click from reaching the panel's reset dismissal handler.
+                    // Keep this click from dismissing the confirmation it just armed.
                     cx.stop_propagation();
-                    view.confirm_reset = !view.confirm_reset;
-                    if !view.confirm_reset {
+                    if view.armed == Some(Armed::Reset) {
+                        view.armed = None;
                         cx.emit(MapTrackerEvent::ResetSession);
+                    } else {
+                        view.armed = Some(Armed::Reset);
                     }
                     cx.notify();
                 }
@@ -273,8 +308,8 @@ impl Render for MapTrackerView {
             }));
         theme::panel(theme, scale)
             .id("map-tracker-panel")
-            .on_click(cx.listener(|view, _: &ClickEvent, _, cx| view.disarm_reset(cx)))
-            .on_aux_click(cx.listener(|view, _: &ClickEvent, _, cx| view.disarm_reset(cx)))
+            .on_click(cx.listener(|view, _: &ClickEvent, _, cx| view.disarm(cx)))
+            .on_aux_click(cx.listener(|view, _: &ClickEvent, _, cx| view.disarm(cx)))
             .size_full()
             .overflow_hidden()
             .child(
@@ -302,6 +337,16 @@ impl Render for MapTrackerView {
                     ))
                     .child(close),
             )
+            .when_some(self.status, |panel, status| {
+                panel.child(
+                    div()
+                        .debug_selector(|| status.into())
+                        .flex_shrink_0()
+                        .text_color(theme::WARNING)
+                        .truncate()
+                        .child(status),
+                )
+            })
             .child(self.current_card(theme, scale, cx))
             .child(
                 metrics_row(theme, scale)
@@ -383,6 +428,7 @@ impl MapTrackerWindow {
     pub fn open(
         cx: &mut AsyncApp,
         snapshot: MapTrackerSnapshot,
+        status: Option<&'static str>,
         client: PhysicalRect,
         scale: f32,
         generation: u64,
@@ -396,7 +442,7 @@ impl MapTrackerWindow {
                 subscription = Some(cx.subscribe(&cx.entity(), move |_, _, &event, _| {
                     on_event(id, event);
                 }));
-                MapTrackerView::new(snapshot)
+                MapTrackerView::with_status(snapshot, status)
             })
         })?;
         if let Err(error) = adopt_overlay(opened.hwnd(), WindowMode::Interactive) {
@@ -459,6 +505,13 @@ impl MapTrackerWindow {
         let _ = self.window.handle().update(cx, |view, _, cx| {
             view.set_snapshot(snapshot, cx);
         });
+    }
+
+    pub fn sync_status(&self, cx: &mut AsyncApp, status: Option<&'static str>) {
+        let _ = self
+            .window
+            .handle()
+            .update(cx, |view, _, cx| view.set_status(status, cx));
     }
 
     pub fn close(self, cx: &mut AsyncApp) {
@@ -639,7 +692,9 @@ mod tests {
         let _subscription = cx.update(|_, cx| {
             cx.subscribe(&view, move |_, &event, _| received.borrow_mut().push(event))
         });
-        let armed = |cx: &mut VisualTestContext| cx.update(|_, cx| view.read(cx).confirm_reset);
+        let armed = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| view.read(cx).armed == Some(Armed::Reset))
+        };
 
         let reset = "map-tracker-reset";
         for (down, up) in [
@@ -695,11 +750,7 @@ mod tests {
         }
         assert_eq!(
             *events.borrow(),
-            [
-                MapTrackerEvent::ResetSession,
-                MapTrackerEvent::FinishCurrent(42),
-                MapTrackerEvent::Close,
-            ]
+            [MapTrackerEvent::ResetSession, MapTrackerEvent::Close]
         );
 
         let substantive_changes: [fn(&mut MapTrackerSnapshot); 4] = [
@@ -746,7 +797,7 @@ mod tests {
             "map-tracker-copy",
         ];
         click(cx, controls[0]);
-        assert!(cx.update(|_, cx| view.read(cx).confirm_reset));
+        assert!(cx.update(|_, cx| view.read(cx).armed == Some(Armed::Reset)));
         let bounds = controls.map(|selector| cx.debug_bounds(selector).unwrap());
         for (index, control) in bounds.iter().enumerate() {
             assert!(control.size.width > px(0.) && control.size.height > px(0.));
@@ -763,7 +814,7 @@ mod tests {
             |cx: &mut VisualTestContext| cx.update(|_, cx| view.read(cx).scroll.offset().y);
         click(cx, controls[2]);
         assert!(offset(cx) < px(0.));
-        assert!(!cx.update(|_, cx| view.read(cx).confirm_reset));
+        assert!(cx.update(|_, cx| view.read(cx).armed.is_none()));
         click(cx, controls[1]);
         assert_eq!(offset(cx), px(0.));
         click(cx, controls[4]);

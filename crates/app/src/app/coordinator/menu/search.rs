@@ -10,7 +10,7 @@ use crate::{
         windows::{Attached, calibration_notice, reset_wheel, start_calibration, submit_search},
     },
     omni::{self, MenuEffect},
-    paste::{PasteOutcome, write_failed_notice},
+    paste::PasteOutcome,
     session::{NoticeLevel, UiNotice},
     ui::search_menu::SearchMenuEvent,
 };
@@ -253,14 +253,26 @@ impl Coordinator {
         outcome: PasteOutcome,
     ) -> Option<MenuEffect> {
         match outcome {
-            PasteOutcome::WriteFailed { error } => {
-                self.windows.notices.push(write_failed_notice(error));
+            PasteOutcome::WriteFailed { .. } => {
+                self.windows.notices.push(UiNotice::new(
+                    "copy",
+                    "클립보드에 복사하지 못했습니다",
+                    NoticeLevel::Error,
+                ));
                 None
             }
-            PasteOutcome::WriteSkipped => {
+            PasteOutcome::Written { label } => {
                 self.windows.notices.push(UiNotice::new(
-                    "item-level",
-                    "클립보드가 바뀌어 아이템 레벨을 복사하지 않았습니다",
+                    "copy",
+                    format!("{label} 복사했습니다"),
+                    NoticeLevel::Info,
+                ));
+                None
+            }
+            PasteOutcome::WriteSkipped { label } => {
+                self.windows.notices.push(UiNotice::new(
+                    "copy",
+                    format!("클립보드가 바뀌어 {label} 복사하지 않았습니다"),
                     NoticeLevel::Info,
                 ));
                 None

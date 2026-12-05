@@ -870,7 +870,7 @@ fn attachment_stop_closes_open_map_info_before_joining_hook_and_allows_reconnect
         unidentified: false,
         corrupted: false,
         mods: Vec::new(),
-        unknown_mod_count: 0,
+        unknown_mods: Vec::new(),
     };
     let result = Rc::new(RefCell::new(None));
     let test_result = Rc::clone(&result);

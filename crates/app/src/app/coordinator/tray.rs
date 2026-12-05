@@ -7,7 +7,7 @@ use exile_platform::{
 };
 use gpui::AsyncApp;
 
-use super::{Coordinator, LOG_TARGET};
+use super::{Coordinator, LOG_TARGET, map_tracker::tracker_status};
 use crate::{
     app::{
         MenuInput,
@@ -17,7 +17,7 @@ use crate::{
         windows::calibration_notice,
     },
     session::{NoticeLevel, UiNotice},
-    tray::{OverlayMenuState, TrayCommand},
+    tray::{OverlayMenuState, TrayCommand, tray_status},
     ui::settings_window::SettingsSection,
 };
 
@@ -76,7 +76,29 @@ impl Coordinator {
                 self.pending_map_tracker_open,
                 attached,
             ),
+            attached,
         );
+    }
+
+    pub(super) fn sync_tray_status(&mut self, cx: &mut AsyncApp) {
+        let log_ok = self
+            .model
+            .read_with(cx, |model, _| model.session.log_is_healthy());
+        let status = tray_status(
+            self.attached.is_some(),
+            self.hook_reconnect_blocked,
+            self.game_restart_failed,
+            self.game_elevated,
+            self.attached
+                .as_ref()
+                .is_some_and(|current| current.hook.is_some()),
+            log_ok,
+            self.paused,
+        );
+        self.tray.set_status(status);
+        if let Some(popup) = &self.overlays.map_tracker {
+            popup.sync_status(cx, tracker_status(self.paused, log_ok));
+        }
     }
 
     pub(super) fn handle_tray_command(&mut self, cx: &mut AsyncApp, command: TrayCommand) -> bool {
@@ -86,20 +108,19 @@ impl Coordinator {
                 self.open_settings(cx, self.settings_door.last_section(), game);
             }
             TrayCommand::OpenSettingsFolder => {
-                if let Err(error) = open_folder(&self.dirs.home) {
+                if open_folder(&self.dirs.home).is_err() {
                     self.windows.notices.push(UiNotice::new(
                         "open-folder",
-                        error,
+                        "설정 폴더를 열지 못했습니다",
                         NoticeLevel::Error,
                     ));
                 }
             }
             TrayCommand::OpenMapRunsFolder => {
-                if let Err(error) = reveal_file_or_folder(&self.map_runs_file, &self.dirs.game_home)
-                {
+                if reveal_file_or_folder(&self.map_runs_file, &self.dirs.game_home).is_err() {
                     self.windows.notices.push(UiNotice::new(
                         "open-map-folder",
-                        error,
+                        "맵 기록 폴더를 열지 못했습니다",
                         NoticeLevel::Error,
                     ));
                 }

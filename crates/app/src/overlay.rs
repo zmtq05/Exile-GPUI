@@ -505,6 +505,22 @@ pub(crate) fn place_overlay_and_measure(hwnd: Hwnd, rect: PhysicalRect) -> Optio
     })
 }
 
+/// A lost foreground cancels the first show even if placement also failed.
+pub(crate) fn check_initial_overlay_placement(
+    requested: PhysicalRect,
+    measured: Option<PhysicalRect>,
+    foreground: bool,
+) -> Result<bool> {
+    if !foreground {
+        return Ok(false);
+    }
+    anyhow::ensure!(
+        measured == Some(requested),
+        "오버레이 창을 요청한 위치에 배치하지 못했습니다"
+    );
+    Ok(true)
+}
+
 fn measure_placement_with_retry(
     rect: PhysicalRect,
     mut place_and_measure: impl FnMut() -> Option<PhysicalRect>,
@@ -678,6 +694,25 @@ mod tests {
             );
             assert_eq!(measurements.len(), 2 - count);
         }
+    }
+
+    #[test]
+    fn first_overlay_show_distinguishes_foreground_loss_from_final_placement_failure() {
+        let rect = PhysicalRect {
+            x: 0,
+            y: 0,
+            width: 200,
+            height: 100,
+        };
+        let mismatch = PhysicalRect { width: 201, ..rect };
+        let mut attempts = [Some(mismatch), Some(mismatch)].into_iter();
+        let measured = measure_placement_with_retry(rect, || attempts.next().unwrap());
+        assert_eq!(attempts.len(), 0);
+        assert!(check_initial_overlay_placement(rect, measured, true).is_err());
+        assert!(check_initial_overlay_placement(rect, None, true).is_err());
+        assert!(!check_initial_overlay_placement(rect, measured, false).unwrap());
+        assert!(!check_initial_overlay_placement(rect, Some(rect), false).unwrap());
+        assert!(check_initial_overlay_placement(rect, Some(rect), true).unwrap());
     }
 
     #[test]

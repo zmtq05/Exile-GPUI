@@ -7,8 +7,8 @@ use gpui::{
 };
 
 use crate::overlay::{
-    LayoutPlan, OverlayWindow, adopt_overlay, guide_hint_rect, layout_column_rect,
-    open_hidden_overlay, place_overlay_and_measure,
+    LayoutPlan, OverlayWindow, adopt_overlay, check_initial_overlay_placement, guide_hint_rect,
+    layout_column_rect, open_hidden_overlay, place_overlay_and_measure,
 };
 
 const EXTRA_WEIGHT: f32 = 0.66;
@@ -170,12 +170,17 @@ impl GuideHintWindow {
             hint.close(cx);
             return Err(error);
         }
-        if place_overlay_and_measure(hwnd, plan.rect) != Some(plan.rect) || !foreground() {
-            hint.close(cx);
-            return Ok(None);
+        let measured = place_overlay_and_measure(hwnd, plan.rect);
+        match check_initial_overlay_placement(plan.rect, measured, foreground()) {
+            Ok(true) => {
+                window::show(hwnd);
+                Ok(Some(hint))
+            }
+            result => {
+                hint.close(cx);
+                result.map(|_| None)
+            }
         }
-        window::show(hwnd);
-        Ok(Some(hint))
     }
 
     pub(crate) fn place(&mut self, cx: &mut AsyncApp, target: HintTarget) -> bool {
@@ -211,6 +216,23 @@ impl GuideHintWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_pictures_produce_no_initial_placement() {
+        let client = PhysicalRect {
+            x: 0,
+            y: 0,
+            width: 800,
+            height: 600,
+        };
+        let target = HintTarget {
+            client,
+            monitor: Some(client),
+            guide: Some(client),
+        };
+        assert!(GuideHintWindow::plan(&[], false, target).is_none());
+        assert!(GuideHintWindow::plan(&[], true, target).is_none());
+    }
 
     #[test]
     fn picture_load_failure_omits_the_path_from_the_error_chain() {

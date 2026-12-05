@@ -49,7 +49,12 @@ pub enum PasteOutcome {
     WriteFailed {
         error: String,
     },
-    WriteSkipped,
+    Written {
+        label: &'static str,
+    },
+    WriteSkipped {
+        label: &'static str,
+    },
     ChatFailed {
         error: String,
         elevation: Option<UiNotice>,
@@ -98,15 +103,12 @@ impl PasteOutcome {
             | Self::CopyCancelled { id } => Some(*id),
             Self::InputBlocked { id, .. } => *id,
             Self::WriteFailed { .. }
-            | Self::WriteSkipped
+            | Self::Written { .. }
+            | Self::WriteSkipped { .. }
             | Self::ChatFailed { .. }
             | Self::PostSendWarning { .. } => None,
         }
     }
-}
-
-pub(crate) fn write_failed_notice(error: String) -> UiNotice {
-    UiNotice::new("item-level", error, NoticeLevel::Error)
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -321,7 +323,7 @@ pub(crate) fn wheel_epoch_ended(active: u32, ended: u32) -> bool {
 enum Request {
     Paste { kind: PasteKind, text: String },
     Copy { id: u64, wait_ms: u32 },
-    Write { text: String },
+    Write { text: String, label: &'static str },
 }
 
 enum PasteKind {
@@ -385,18 +387,22 @@ impl PasteWorker {
             let chat_steps = send::chat_steps(paste_delay_ms);
             let copy_steps = send::copy_steps();
             while let Ok(Message::Request(queued)) = requests.recv() {
-                if let Request::Write { text } = &queued.request {
-                    match perform_write(&mut backend, text) {
-                        Ok(true) => log::info!("클립보드 쓰기 outcome=Written"),
+                if let Request::Write { text, label } = &queued.request {
+                    let outcome = match perform_write(&mut backend, text) {
+                        Ok(true) => {
+                            log::info!("클립보드 쓰기 outcome=Written");
+                            PasteOutcome::Written { label }
+                        }
                         Ok(false) => {
                             log::info!("클립보드 쓰기 outcome=WriteSkipped");
-                            let _ = done.send_blocking(PasteOutcome::WriteSkipped);
+                            PasteOutcome::WriteSkipped { label }
                         }
                         Err(error) => {
                             log::info!("클립보드 쓰기 outcome=WriteFailed");
-                            let _ = done.send_blocking(PasteOutcome::WriteFailed { error });
+                            PasteOutcome::WriteFailed { error }
                         }
-                    }
+                    };
+                    let _ = done.send_blocking(outcome);
                     continue;
                 }
                 let cancel = Arc::new(AtomicBool::new(false));
@@ -544,7 +550,8 @@ impl PasteWorker {
                     PasteOutcome::CopyFailed { .. } => "CopyFailed",
                     PasteOutcome::CopyCancelled { .. } => "CopyCancelled",
                     PasteOutcome::WriteFailed { .. } => "WriteFailed",
-                    PasteOutcome::WriteSkipped => "WriteSkipped",
+                    PasteOutcome::Written { .. } => "Written",
+                    PasteOutcome::WriteSkipped { .. } => "WriteSkipped",
                     PasteOutcome::ChatFailed { .. } => "ChatFailed",
                     PasteOutcome::InputBlocked { .. } => "InputBlocked",
                     PasteOutcome::PostSendWarning { .. } => "PostSendWarning",
@@ -611,8 +618,8 @@ impl PasteWorker {
     /// 게임 키 입력 없이 클립보드에 비공개 문자열을 쓴다. 다른 요청과 같은 순서로 처리한다.
     /// 브라우저가 전경을 가져가도 써야 하므로 전경·세대·대상 검사를 하지 않는다.
     /// 쓰기를 건너뛰거나 실패하면 결과를 알린다.
-    pub fn write(&self, text: String) {
-        self.enqueue(Request::Write { text }, None);
+    pub fn write(&self, text: String, label: &'static str) {
+        self.enqueue(Request::Write { text, label }, None);
     }
 
     fn enqueue(&self, request: Request, wheel_mode: Option<u32>) {

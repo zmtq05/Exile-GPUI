@@ -111,6 +111,7 @@ impl Coordinator {
             self.poll_debug_stats(cx, now);
             let delay = self.next_wait_delay(next_fade_check, item_menu_waiting);
             self.sync_tray_overlay_labels();
+            self.sync_tray_status(cx);
             self.wait_next(cx, delay).await;
         }
         self.graceful_quit(cx).await;

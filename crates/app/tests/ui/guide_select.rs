@@ -407,11 +407,11 @@ fn selection_does_not_retarget_pending_clipboard_import() {
     session.select_slot(2).unwrap();
     dispatcher.run_until_parked();
     let output = result.now_or_never().unwrap().unwrap();
-    assert!(
-        slots
-            .finish_import(&mut session, token, output, "synthetic")
-            .unwrap()
-    );
+    let summary = slots
+        .finish_import(&mut session, token, output, "synthetic")
+        .unwrap()
+        .unwrap();
+    assert_eq!(summary.key, "pob-import-summary");
     assert_eq!(session.active_slot(), 2);
     assert!(session.active_pob().is_none());
     assert!(session.active_plan().is_none());

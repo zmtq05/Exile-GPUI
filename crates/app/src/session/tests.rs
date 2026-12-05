@@ -10,6 +10,57 @@ use exile_core::{
 use super::*;
 
 #[test]
+fn import_summary_reports_availability_or_just_success_without_a_build() {
+    let counts = AvailabilityCounts {
+        yes: 2,
+        no: 1,
+        unknown: 3,
+    };
+    let summary = import_summary(Some(counts), &[], 0, 0);
+    assert_eq!(
+        summary,
+        UiNotice::new(
+            "pob-import-summary",
+            "PoB를 불러왔습니다 · 젬 6개(획득 2 · 획득 불가 1 · 미상 3)",
+            NoticeLevel::Info,
+        )
+    );
+    assert_eq!(
+        import_summary(Some(AvailabilityCounts::default()), &[], 0, 0).text,
+        "PoB를 불러왔습니다 · 젬 0개"
+    );
+    assert_eq!(import_summary(None, &[], 0, 0).text, "PoB를 불러왔습니다");
+}
+
+#[test]
+fn import_summary_limits_unresolved_gem_names() {
+    let unresolved = ["Alpha", "Beta", "Gamma", "Delta"].map(str::to_owned);
+    let summary = import_summary(None, &unresolved, 0, 0);
+    assert_eq!(summary.level, NoticeLevel::Error);
+    assert_eq!(
+        summary.text,
+        "PoB를 불러왔습니다 · 인식 못한 젬 4개: Alpha, Beta, Gamma 외 1개"
+    );
+}
+
+#[test]
+fn import_summary_marks_unsupported_trees_as_errors_and_legacy_trees_as_info() {
+    let unsupported = import_summary(None, &[], 2, 0);
+    assert_eq!(unsupported.level, NoticeLevel::Error);
+    assert_eq!(
+        unsupported.text,
+        "PoB를 불러왔습니다 · 트리 2개는 이 데이터 팩에서 지원하지 않습니다"
+    );
+
+    let legacy = import_summary(None, &[], 0, 1);
+    assert_eq!(legacy.level, NoticeLevel::Info);
+    assert_eq!(
+        legacy.text,
+        "PoB를 불러왔습니다 · 트리를 지난 리그 버전으로 표시합니다"
+    );
+}
+
+#[test]
 fn campaign_timer_checkpoints_stay_with_slot_and_reset_only_guide_position() {
     use exile_core::timer::TimerStatus;
 

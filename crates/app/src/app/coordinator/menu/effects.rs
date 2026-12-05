@@ -2,6 +2,7 @@ use exile_core::{game::Game, geometry::PhysicalRect};
 use exile_platform::{hook::HookHandle, mouse_pos::cursor_physical, send, window};
 use gpui::AsyncApp;
 
+use super::super::overlays::overlay_open_failed;
 use super::Coordinator;
 use crate::{
     app::{
@@ -121,7 +122,10 @@ impl Coordinator {
                         let current = self.attached.as_ref().expect("연결");
                         match GemLinksWindow::open(cx, view, current.rect, current.scale, cursor) {
                             Ok(popup) => self.overlays.gem_links = Some(popup),
-                            Err(error) => log::warn!("젬 링크 창 열기 실패: {error}"),
+                            Err(_) => {
+                                log::warn!("젬 링크 창 열기 실패");
+                                self.windows.notices.push(overlay_open_failed("젬 링크"));
+                            }
                         }
                     }
                     Err(notice) => self.windows.notices.push(notice),
@@ -183,7 +187,10 @@ impl Coordinator {
                         self.foreground_epoch.current(),
                     ) {
                         Ok(popup) => self.overlays.gem_cut = Some(popup),
-                        Err(error) => log::warn!("젬 세공 패널 열기 실패: {error}"),
+                        Err(_) => {
+                            log::warn!("젬 세공 패널 열기 실패");
+                            self.windows.notices.push(overlay_open_failed("젬 세공"));
+                        }
                     },
                     Err(notice) => self.windows.notices.push(notice),
                 }
@@ -199,7 +206,12 @@ impl Coordinator {
                     self.menu_tx.clone(),
                 ) {
                     Ok(popup) => self.overlays.item_menu = Some(popup),
-                    Err(error) => log::warn!("아이템 링크 메뉴 열기 실패: {error}"),
+                    Err(_) => {
+                        log::warn!("아이템 링크 메뉴 열기 실패");
+                        self.windows
+                            .notices
+                            .push(overlay_open_failed("아이템 링크 메뉴"));
+                    }
                 }
             }
             MenuEffect::MapInfo { report, links } => {
@@ -229,7 +241,10 @@ impl Coordinator {
                     },
                 ) {
                     Ok(popup) => self.overlays.map_info = Some((popup, links)),
-                    Err(error) => log::warn!("맵 모드 위험도 창 열기 실패: {error}"),
+                    Err(_) => {
+                        log::warn!("맵 모드 위험도 창 열기 실패");
+                        self.windows.notices.push(overlay_open_failed("지도 정보"));
+                    }
                 }
             }
             MenuEffect::GuideSelect => self

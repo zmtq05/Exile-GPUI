@@ -249,39 +249,63 @@ impl Render for MapInfoView {
                     ),
             )
             .child(risk)
-            .when(!report.mods.is_empty(), |panel| {
+            .when(uncertain, |panel| {
                 panel.child(
                     div()
-                        .id("map-info-mods")
-                        .debug_selector(|| "map-info-mods".into())
-                        .track_scroll(&self.scroll)
-                        .flex_1()
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .children(
-                            report
-                                .mods
-                                .iter()
-                                .filter(|modifier| {
-                                    !compact
-                                        || matches!(
-                                            modifier.danger,
-                                            ModDanger::Critical | ModDanger::Warn
-                                        )
-                                })
-                                .map(|modifier| mod_row(modifier, theme, scale)),
-                        ),
-                )
-            })
-            .when(report.unknown_mod_count > 0, |panel| {
-                panel.child(
-                    div()
-                        .debug_selector(|| "map-info-unknown".into())
+                        .debug_selector(|| "map-info-uncertain".into())
                         .flex_shrink_0()
-                        .text_color(theme::MUTED_TEXT)
-                        .child(format!("미인식 모드 {}개", report.unknown_mod_count)),
+                        .text_color(theme::WARNING)
+                        .when(report.unidentified, |warning| {
+                            warning.child(div().child(
+                                "미확인 지도: 모드가 보이지 않아 위험도를 판정할 수 없습니다",
+                            ))
+                        })
+                        .when(!report.unknown_mods.is_empty(), |warning| {
+                            warning.child(div().child(format!(
+                                "인식하지 못한 모드 {}개 — 직접 확인하세요",
+                                report.unknown_mods.len()
+                            )))
+                        }),
                 )
             })
+            .when(
+                !report.mods.is_empty() || !report.unknown_mods.is_empty(),
+                |panel| {
+                    panel.child(
+                        div()
+                            .id("map-info-mods")
+                            .debug_selector(|| "map-info-mods".into())
+                            .track_scroll(&self.scroll)
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .children(report.unknown_mods.iter().enumerate().map(
+                                |(index, raw_line)| {
+                                    div()
+                                        .debug_selector(move || {
+                                            format!("map-info-unknown-mod-{index}")
+                                        })
+                                        .text_color(theme::MUTED_TEXT)
+                                        .truncate()
+                                        .child(raw_line.replace(['\r', '\n'], " "))
+                                },
+                            ))
+                            .children(
+                                report
+                                    .mods
+                                    .iter()
+                                    .filter(|modifier| {
+                                        !compact
+                                            || matches!(
+                                                modifier.danger,
+                                                ModDanger::Critical | ModDanger::Warn
+                                            )
+                                    })
+                                    .map(|modifier| mod_row(modifier, theme, scale)),
+                            ),
+                    )
+                },
+            )
             .when(self.has_item_links, |panel| {
                 panel.child(
                     theme::settings_button("아이템 링크 열기", ButtonKind::Primary, theme, scale)

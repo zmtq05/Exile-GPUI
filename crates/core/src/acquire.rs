@@ -142,7 +142,26 @@ pub struct BuildPlan {
     pub vendor_offers_by_quest: BTreeMap<QuestId, OfferId>,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct AvailabilityCounts {
+    pub yes: usize,
+    pub no: usize,
+    pub unknown: usize,
+}
+
 impl BuildPlan {
+    pub fn availability_counts(&self) -> AvailabilityCounts {
+        let mut counts = AvailabilityCounts::default();
+        for gem in self.gems.values().filter(|gem| !gem.skipped) {
+            match gem.availability {
+                Availability::Yes => counts.yes += 1,
+                Availability::No => counts.no += 1,
+                Availability::Unknown => counts.unknown += 1,
+            }
+        }
+        counts
+    }
+
     /// Unique, lexically ordered gems to buy in this act, including eligible carryovers.
     /// Missing display anchors do not remove the selected purchase target.
     pub fn vendor_targets(&self, act: u8) -> Vec<GemId> {

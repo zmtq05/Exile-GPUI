@@ -16,7 +16,8 @@ use super::{
     theme::{self, Theme},
 };
 use crate::overlay::{
-    OverlayWindow, adopt_overlay, open_hidden_overlay, place_overlay_and_measure,
+    OverlayWindow, adopt_overlay, check_initial_overlay_placement, open_hidden_overlay,
+    place_overlay_and_measure,
 };
 
 const ICON_SIZE: u32 = 32;
@@ -303,12 +304,17 @@ impl LabWindow {
             lab.close(cx);
             return Err(error);
         }
-        if place_overlay_and_measure(hwnd, rect) != Some(rect) || !foreground() {
-            lab.close(cx);
-            return Ok(None);
+        let measured = place_overlay_and_measure(hwnd, rect);
+        match check_initial_overlay_placement(rect, measured, foreground()) {
+            Ok(true) => {
+                window::show(hwnd);
+                Ok(Some(lab))
+            }
+            result => {
+                lab.close(cx);
+                result.map(|_| None)
+            }
         }
-        window::show(hwnd);
-        Ok(Some(lab))
     }
 
     pub(crate) fn id(&self) -> WindowId {

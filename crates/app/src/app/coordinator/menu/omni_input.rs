@@ -9,6 +9,7 @@ use exile_platform::{
 };
 use gpui::AsyncApp;
 
+use super::super::overlays::overlay_open_failed;
 use super::Coordinator;
 use crate::{
     app::{
@@ -18,9 +19,13 @@ use crate::{
     capture_worker::CaptureJob,
     omni::MenuEffect,
     paste::PasteOutcome,
-    session::{NoticeLevel, UiNotice},
+    session::UiNotice,
     ui::acquire_popup::{AcquireWindow, Input as AcquireInput},
 };
+
+fn acquire_popup_open_failed(_: anyhow::Error) -> UiNotice {
+    overlay_open_failed("획득함")
+}
 
 impl Coordinator {
     pub(super) fn handle_omni_input(
@@ -149,15 +154,13 @@ impl Coordinator {
                 current.scale,
                 current.hook.as_ref(),
                 &self.acquire_input,
-            ) {
+            )
+            .map_err(acquire_popup_open_failed)
+            {
                 Ok(window) => self.overlays.acquire = Some(window),
-                Err(error) => {
+                Err(notice) => {
                     can_open = false;
-                    self.windows.notices.push(UiNotice::new(
-                        "purchase-popup",
-                        error.to_string(),
-                        NoticeLevel::Error,
-                    ));
+                    self.windows.notices.push(notice);
                 }
             }
         }
@@ -212,4 +215,15 @@ impl Coordinator {
             }
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn acquire_popup_open_notice_excludes_the_native_error() {
+    let sentinel = "private-native-error";
+    let notice = acquire_popup_open_failed(std::io::Error::other(sentinel).into());
+    assert_eq!(notice.key, "overlay-open");
+    assert_eq!(notice.level, crate::session::NoticeLevel::Error);
+    assert_eq!(notice.text, "획득함 창을 열지 못했습니다. 다시 눌러 보세요");
+    assert!(!notice.text.contains(sentinel));
 }

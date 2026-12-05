@@ -48,7 +48,7 @@ pub async fn read_slot_clipboard(
 }
 
 #[derive(Default)]
-struct PobCopies {
+pub(super) struct PobCopies {
     latest: AtomicU64,
     clipboard: Mutex<()>,
 }
@@ -60,6 +60,25 @@ impl PobCopies {
 
     fn is_latest(&self, ticket: u64) -> bool {
         self.latest.load(Ordering::Acquire) == ticket
+    }
+
+    pub(super) fn publish(
+        &self,
+        session: &mut Session,
+        ticket: u64,
+        generation: u64,
+        copied: bool,
+    ) -> bool {
+        if !self.is_latest(ticket) || session.view_generation() != generation {
+            return false;
+        }
+        let (message, level) = if copied {
+            ("PoB 코드를 복사했습니다", NoticeLevel::Info)
+        } else {
+            ("PoB 코드를 복사하지 못했습니다", NoticeLevel::Error)
+        };
+        session.set_pob_copy_notice(UiNotice::new("copy-pob", message, level));
+        true
     }
 
     fn run<T>(
@@ -87,6 +106,16 @@ pub struct SlotOverlay {
 }
 
 impl SlotOverlay {
+    pub(super) fn submit_pob_copy(&self) -> (Arc<PobCopies>, u64) {
+        let copies = Arc::clone(&self.pob_copies);
+        let ticket = copies.submit();
+        (copies, ticket)
+    }
+
+    pub(super) fn invalidate_pob_copy(&self) {
+        self.pob_copies.submit();
+    }
+
     pub fn open(&mut self, menu: &mut MenuState, paste: &mut PasteState) {
         self.open = true;
         menu.invalidate(paste);
@@ -122,20 +151,20 @@ impl SlotOverlay {
         token: ImportToken,
         result: Result<crate::slots::ImportedPob, SlotImportError>,
         stamp: &str,
-    ) -> Result<bool, UiNotice> {
+    ) -> Result<Option<UiNotice>, UiNotice> {
         let Some(job) = token
             .slot
             .checked_sub(1)
             .and_then(|index| self.jobs.get_mut(usize::from(index)))
         else {
-            return Ok(false);
+            return Ok(None);
         };
         if job.as_ref().is_none_or(|job| job.token != token) {
-            return Ok(false);
+            return Ok(None);
         }
         *job = None;
         if !session.import_is_current(token) {
-            return Ok(false);
+            return Ok(None);
         }
         let import = match result {
             Err(SlotImportError::ClipboardUnavailable) => {
@@ -278,8 +307,7 @@ pub(super) fn apply_slot_event(
             let Some(raw) = session.selected_raw_pob().map(str::to_owned) else {
                 return Ok(());
             };
-            let copies = Arc::clone(&slots.pob_copies);
-            let ticket = copies.submit();
+            let (copies, ticket) = slots.submit_pob_copy();
             session.clear_pob_copy_notice();
             cx.notify();
             let executor = cx.background_executor().clone();
@@ -300,16 +328,8 @@ pub(super) fn apply_slot_event(
                 else {
                     return;
                 };
-                let (message, level) = if copied {
-                    ("PoB 코드를 복사했습니다", NoticeLevel::Info)
-                } else {
-                    ("PoB 코드를 복사하지 못했습니다", NoticeLevel::Error)
-                };
                 let _ = model.update(cx, |model, cx| {
-                    if copies.is_latest(ticket) && model.session.view_generation() == generation {
-                        model
-                            .session
-                            .set_pob_copy_notice(UiNotice::new("copy-pob", message, level));
+                    if copies.publish(&mut model.session, ticket, generation, copied) {
                         cx.notify();
                     }
                 });

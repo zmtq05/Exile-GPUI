@@ -384,7 +384,8 @@ impl PasteState {
             | PasteOutcome::CopyCancelled { .. }
             | PasteOutcome::ChatFailed { .. }
             | PasteOutcome::WriteFailed { .. }
-            | PasteOutcome::WriteSkipped
+            | PasteOutcome::Written { .. }
+            | PasteOutcome::WriteSkipped { .. }
             | PasteOutcome::PostSendWarning { .. }
             | PasteOutcome::InputBlocked { .. } => None,
         }

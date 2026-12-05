@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use exile_core::{
-    acquire::{self, Availability, Source},
+    acquire::{self, Availability, AvailabilityCounts, BuildPlan, GemPlan, Source},
     datapack::{Choice, Classes, DataPack, NameEntry, Offer, QuestEntry, Unresolved, VendorReward},
     game::Game,
     guide::Bandit,
@@ -10,6 +10,38 @@ use exile_core::{
     state::{GemChoice, PobRaw, SlotState, initial_skill_selection},
 };
 use serde::Deserialize;
+
+#[test]
+fn availability_counts_exclude_skipped_gems() {
+    let mut build = BuildPlan::default();
+    for (index, availability) in [Availability::Yes, Availability::No, Availability::Unknown]
+        .into_iter()
+        .enumerate()
+    {
+        for skipped in [false, true] {
+            let gem = GemId::from(format!("fixture-{index}-{skipped}").as_str());
+            build.gems.insert(
+                gem.clone(),
+                GemPlan {
+                    gem,
+                    candidates: Vec::new(),
+                    selected: None,
+                    availability,
+                    skipped,
+                    acquired: false,
+                },
+            );
+        }
+    }
+    assert_eq!(
+        build.availability_counts(),
+        AvailabilityCounts {
+            yes: 1,
+            no: 1,
+            unknown: 1
+        }
+    );
+}
 
 fn pack() -> DataPack {
     DataPack::load(

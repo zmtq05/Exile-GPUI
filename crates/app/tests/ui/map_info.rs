@@ -18,7 +18,7 @@ fn report() -> MapReport {
         unidentified: false,
         corrupted: true,
         mods: Vec::new(),
-        unknown_mod_count: 0,
+        unknown_mods: Vec::new(),
     }
 }
 
@@ -65,7 +65,7 @@ fn mixed_report_keeps_properties_and_risk_visible_when_compact() {
     let mut app = TestAppContext::single();
     let report = MapReport {
         unidentified: true,
-        unknown_mod_count: 2,
+        unknown_mods: vec!["Unknown modifier A".into(), "Unknown modifier B".into()],
         mods: modifiers().to_vec(),
         ..report()
     };
@@ -85,7 +85,9 @@ fn mixed_report_keeps_properties_and_risk_visible_when_compact() {
         "위험도 미확인",
         "몬스터",
         "플레이어",
-        "map-info-unknown",
+        "map-info-uncertain",
+        "map-info-unknown-mod-0",
+        "map-info-unknown-mod-1",
         "map-info-item-links",
     ] {
         assert!(cx.debug_bounds(selector).is_some(), "{selector}");
@@ -216,13 +218,19 @@ fn single_danger_group_shows_every_row_without_a_toggle() {
 
 #[test]
 fn shows_uncertain_risk_when_a_map_is_unidentified_or_has_unknown_modifiers() {
-    for (unidentified, unknown_mod_count) in [(true, 0), (false, 1)] {
+    for unidentified in [true, false] {
         let mut app = TestAppContext::single();
+        let (mods, unknown_mods) = if unidentified {
+            (Vec::new(), Vec::new())
+        } else {
+            (modifiers().to_vec(), vec!["Unknown\r\nmodifier".into()])
+        };
         let (_, cx) = open(
             &mut app,
             MapReport {
                 unidentified,
-                unknown_mod_count,
+                mods,
+                unknown_mods,
                 atlas_loot: None,
                 ..report()
             },
@@ -232,20 +240,81 @@ fn shows_uncertain_risk_when_a_map_is_unidentified_or_has_unknown_modifiers() {
         assert!(cx.debug_bounds("위험 모드 없음").is_none());
         assert!(cx.debug_bounds("아틀라스 획득물 +15%").is_none());
         assert!(cx.debug_bounds("수량 +72%").is_some());
-        assert!(cx.debug_bounds("map-info-mods").is_none());
-        assert!(
-            cx.debug_bounds("map-info-toggle-mods:모든 모드 (0)")
-                .is_none()
-        );
-        assert!(
-            cx.debug_bounds("map-info-toggle-mods:위험 모드만")
-                .is_none()
-        );
-        assert_eq!(
-            cx.debug_bounds("map-info-unknown").is_some(),
-            unknown_mod_count > 0
-        );
+        let risk = cx.debug_bounds("map-info-risk").unwrap();
+        let warning = cx.debug_bounds("map-info-uncertain").unwrap();
+        assert!(risk.bottom() <= warning.top());
+        if unidentified {
+            assert!(cx.debug_bounds("map-info-mods").is_none());
+            assert!(cx.debug_bounds("map-info-unknown-mod-0").is_none());
+        } else {
+            let raw_line = cx.debug_bounds("map-info-unknown-mod-0").unwrap();
+            let list = cx.debug_bounds("map-info-mods").unwrap();
+            assert!(warning.bottom() <= list.top());
+            assert_eq!(raw_line.top(), list.top());
+            assert!(
+                raw_line.bottom()
+                    <= cx
+                        .debug_bounds("map-info-mod-Critical-reflect")
+                        .unwrap()
+                        .top()
+            );
+            assert!(cx.debug_bounds("map-info-mod-Info-twinned").is_none());
+            let toggle = cx
+                .debug_bounds("map-info-toggle-mods:모든 모드 (4)")
+                .unwrap();
+            cx.simulate_click(toggle.center(), Modifiers::default());
+            cx.run_until_parked();
+            assert!(cx.debug_bounds("map-info-mod-Info-twinned").is_some());
+            assert!(cx.debug_bounds("map-info-unknown-mod-0").is_some());
+        }
     }
+}
+
+#[test]
+fn narrow_panel_scrolls_many_unknown_modifiers_and_keeps_item_links_clickable() {
+    let mut app = TestAppContext::single();
+    let [risky, _, info, _] = modifiers();
+    let report = MapReport {
+        mods: vec![risky, info],
+        unknown_mods: (0..48)
+            .map(|index| format!("Unknown modifier {index}"))
+            .collect(),
+        ..report()
+    };
+    let (view, cx) = open(&mut app, report, true);
+    cx.simulate_resize(size(px(150.), px(400.)));
+    cx.run_until_parked();
+
+    let list = cx.debug_bounds("map-info-mods").unwrap();
+    let warning = cx.debug_bounds("map-info-uncertain").unwrap();
+    let footer = cx.debug_bounds("map-info-item-links").unwrap();
+    assert!(warning.bottom() <= list.top() && list.size.height > px(0.));
+    assert!(list.bottom() <= footer.top() && footer.bottom() <= px(400.));
+    assert_eq!(
+        cx.debug_bounds("map-info-unknown-mod-0").unwrap().top(),
+        list.top()
+    );
+    assert!(cx.debug_bounds("map-info-mod-Info-twinned").is_none());
+
+    let risky = "map-info-mod-Critical-reflect";
+    let down = cx.debug_bounds("map-info-page-down").unwrap().center();
+    assert!(cx.debug_bounds(risky).unwrap().top() >= list.bottom());
+    for _ in 0..48 {
+        if list.contains(&cx.debug_bounds(risky).unwrap().center()) {
+            break;
+        }
+        cx.simulate_click(down, Modifiers::default());
+        cx.run_until_parked();
+    }
+    assert!(list.contains(&cx.debug_bounds(risky).unwrap().center()));
+    assert_eq!(cx.debug_bounds("map-info-item-links").unwrap(), footer);
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let received = Rc::clone(&events);
+    let _subscription = cx.update(|_, app| {
+        app.subscribe(&view, move |_, &event, _| received.borrow_mut().push(event))
+    });
+    cx.simulate_click(footer.center(), Modifiers::default());
+    assert_eq!(*events.borrow(), [MapInfoEvent::OpenItemLinks]);
 }
 
 #[test]
@@ -310,7 +379,7 @@ fn item_link_button_is_conditional_and_buttons_emit_events() {
         let (view, cx) = open(&mut app, report(), has_item_links);
         assert!(cx.debug_bounds("위험 모드 없음").is_some());
         assert!(cx.debug_bounds("위험도 미확인").is_none());
-        assert!(cx.debug_bounds("map-info-unknown").is_none());
+        assert!(cx.debug_bounds("map-info-uncertain").is_none());
 
         let events = Rc::new(RefCell::new(Vec::new()));
         let received = Rc::clone(&events);

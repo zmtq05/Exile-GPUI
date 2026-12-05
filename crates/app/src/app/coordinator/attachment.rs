@@ -6,7 +6,8 @@ use std::{
 };
 
 use exile_core::{
-    geometry::PhysicalRect, input::build_tables, paths, state::store::save_atomic_bytes,
+    game::Game as GameKind, geometry::PhysicalRect, input::build_tables, paths,
+    state::store::save_atomic_bytes,
 };
 use exile_platform::{
     elevation,
@@ -38,7 +39,6 @@ use crate::{
 
 const HOOK_RESTART_LIMIT: usize = 3;
 const HOOK_RESTART_WINDOW: Duration = Duration::from_secs(5 * 60);
-const HOOK_DEAD: &str = "단축키 입력이 멈췄습니다. 앱을 다시 시작하세요";
 
 fn game_switch_restart_notice(result: io::Result<()>) -> Result<(), UiNotice> {
     result.map_err(|_| {
@@ -48,6 +48,14 @@ fn game_switch_restart_notice(result: io::Result<()>) -> Result<(), UiNotice> {
             NoticeLevel::Error,
         )
     })
+}
+
+fn restart_failure_after_attachment(
+    failed: bool,
+    detected: Option<GameKind>,
+    active: GameKind,
+) -> bool {
+    failed && detected != Some(active)
 }
 
 fn hook_restart_allowed(restarts: &[Instant], now: Instant) -> bool {
@@ -131,10 +139,9 @@ impl Coordinator {
             if self.hook_reconnect_blocked {
                 self.windows.notices.push(UiNotice::new(
                     "hook-dead",
-                    HOOK_DEAD,
+                    crate::tray::TrayStatus::HookDead.text(),
                     NoticeLevel::Error,
                 ));
-                self.tray.set_tooltip(&format!("Exile-GPUI — {HOOK_DEAD}"));
             }
         }
         if self.attached.is_some() && now >= self.next_check {
@@ -217,6 +224,7 @@ impl Coordinator {
 
     async fn detach_game(&mut self, cx: &mut AsyncApp) {
         let current = self.attached.take().expect("attached");
+        self.game_elevated = false;
         let detached_id = current.attachment_id;
         let closed_at = Instant::now();
         let input_age = last_input_age();
@@ -272,7 +280,6 @@ impl Coordinator {
         self.close_map_tracker(cx);
         self.pending_map_tracker_open = false;
         self.pending_cheatsheet_open = false;
-        self.tray.set_connected(false);
         self.windows.hide();
         self.app_state.tray_calibration = false;
         self.windows.notices.hide();
@@ -316,7 +323,8 @@ impl Coordinator {
         game: Game,
         rect: PhysicalRect,
     ) {
-        if let Some(detected) = game.install_game_guess() {
+        let detected_game = game.install_game_guess();
+        if let Some(detected) = detected_game {
             let switching = detected != self.app_state.game;
             if switching && self.game_restart_failed {
                 return;
@@ -345,17 +353,20 @@ impl Coordinator {
         }
         let scale = game::dpi_scale(game.hwnd);
         if !elevation::self_elevated() {
-            match elevation::is_elevated(game.pid) {
-                Ok(true) => self.windows.notices.push(UiNotice::new(
+            self.game_elevated = match elevation::is_elevated(game.pid) {
+                Ok(elevated) => elevated,
+                Err(error) if error.code().0 as u32 == 0x80070005 => true,
+                Err(_) => {
+                    log::warn!(target: LOG_TARGET, "게임 권한 확인 실패");
+                    false
+                }
+            };
+            if self.game_elevated {
+                self.windows.notices.push(UiNotice::new(
                     "elevation",
-                    "훅과 키 보내기가 막힙니다",
+                    "게임이 관리자 권한으로 실행 중이라 단축키·붙여넣기가 막힙니다. Exile-GPUI도 관리자 권한으로 실행하세요",
                     NoticeLevel::Error,
-                )),
-                Err(error) if error.code().0 as u32 == 0x80070005 => self.windows.notices.push(
-                    UiNotice::new("elevation", "훅과 키 보내기가 막힙니다", NoticeLevel::Error),
-                ),
-                Err(_) => log::warn!(target: LOG_TARGET, "게임 권한 확인 실패"),
-                Ok(false) => {}
+                ));
             }
         }
         self.next_attachment_id += 1;
@@ -412,9 +423,9 @@ impl Coordinator {
                             cx.update(|cx| hook_record_pump(cx, self.model.clone(), inbox.records)),
                         );
                     }
-                    Err(error) => self.windows.notices.push(UiNotice::new(
+                    Err(_) => self.windows.notices.push(UiNotice::new(
                         "hook",
-                        format!("훅 시작 실패: {error}"),
+                        crate::tray::TrayStatus::HookFailed.text(),
                         NoticeLevel::Error,
                     )),
                 }
@@ -501,7 +512,8 @@ impl Coordinator {
             if current.log.is_some() { "started" } else { "unavailable" }
         );
         self.attached = Some(current);
-        self.tray.set_connected(true);
+        self.game_restart_failed =
+            restart_failure_after_attachment(self.game_restart_failed, detected_game, active_game);
         self.next_check = now + Duration::from_millis(250);
     }
 }
@@ -520,6 +532,37 @@ fn game_switch_restart_notice_omits_the_os_error() {
         )
     );
     assert!(!notice.text.contains(sentinel));
+}
+
+#[cfg(test)]
+#[test]
+fn attaching_to_the_original_game_clears_a_failed_game_switch() {
+    use crate::tray::{TrayStatus, tray_status};
+
+    let active = GameKind::Poe1;
+    let failed = game_switch_restart_notice(Err(io::Error::other("fixture"))).is_err();
+    assert_eq!(
+        tray_status(false, false, failed, false, false, false, false),
+        TrayStatus::RestartFailed
+    );
+    assert!(restart_failure_after_attachment(failed, None, active));
+    assert!(restart_failure_after_attachment(
+        failed,
+        Some(GameKind::Poe2),
+        active
+    ));
+    let recovered = restart_failure_after_attachment(failed, Some(active), active);
+    for (elevated, hook_ok, log_ok, expected) in [
+        (false, true, true, TrayStatus::Connected),
+        (true, true, true, TrayStatus::Elevated),
+        (false, false, true, TrayStatus::HookFailed),
+        (false, true, false, TrayStatus::LogUnreadable),
+    ] {
+        assert_eq!(
+            tray_status(true, false, recovered, elevated, hook_ok, log_ok, false),
+            expected
+        );
+    }
 }
 
 #[cfg(test)]

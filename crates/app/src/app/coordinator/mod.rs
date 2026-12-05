@@ -125,6 +125,7 @@ struct Coordinator {
     shown: PanelVisibility,
     settings_door: SettingsDoor<OpenSettings>,
     paused: bool,
+    game_elevated: bool,
     game_restart_failed: bool,
     hook_restarts: Vec<Instant>,
     hook_reconnect_blocked: bool,
@@ -143,7 +144,6 @@ pub(super) fn start(
     session: Session,
     startup_error: Rc<Cell<Option<anyhow::Error>>>,
 ) -> Result<()> {
-    let tray = Tray::create()?;
     let model = cx.new(|_| SessionModel {
         session,
         debug: DebugState::default(),
@@ -421,7 +421,7 @@ pub(super) fn start(
     let game = app_state.game;
     let lab = LabState::new(&dirs.game_home);
     let menu_state = MenuState::with_map_info_settings(game, settings.map_info.clone());
-    let build_coordinator = move |hwnds: [Hwnd; 5]| Coordinator {
+    let build_coordinator = move |hwnds: [Hwnd; 5], tray| Coordinator {
         _subscriptions: subscriptions,
         dirs,
         app_file,
@@ -502,6 +502,7 @@ pub(super) fn start(
         shown: PanelVisibility::default(),
         settings_door: SettingsDoor::default(),
         paused: false,
+        game_elevated: false,
         game_restart_failed: false,
         hook_restarts: Vec::new(),
         hook_reconnect_blocked: false,
@@ -511,11 +512,18 @@ pub(super) fn start(
         next_campaign_tick: now,
     };
     cx.spawn(async move |cx| {
-        for &(hwnd, mode, name) in &fixed_panels {
-            if let Err(error) = adopt_overlay(hwnd, mode) {
-                startup_error.set(Some(
-                    error.context(format!("{name} 패널을 초기화하지 못했습니다")),
-                ));
+        let tray = Tray::create().and_then(|tray| {
+            for &(hwnd, mode, name) in &fixed_panels {
+                adopt_overlay(hwnd, mode).map_err(|error| {
+                    error.context(format!("{name} 패널을 초기화하지 못했습니다"))
+                })?;
+            }
+            Ok(tray)
+        });
+        let tray = match tray {
+            Ok(tray) => tray,
+            Err(error) => {
+                startup_error.set(Some(error));
                 cx.update(|cx| {
                     guide.close(cx);
                     debug.close(cx);
@@ -526,13 +534,13 @@ pub(super) fn start(
                 });
                 return;
             }
-        }
+        };
         let hwnds = fixed_panels.map(|(hwnd, _, _)| hwnd);
         for hwnd in hwnds {
             window::place(hwnd, initial);
         }
         window::flush_deferred();
-        build_coordinator(hwnds)
+        build_coordinator(hwnds, tray)
             .run(cx, startup_notices, restart_section)
             .await;
     })

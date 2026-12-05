@@ -322,3 +322,73 @@ fn reset_and_close_emit_only_for_left_clicks() {
         [MapTrackerEvent::ResetSession, MapTrackerEvent::Close]
     );
 }
+
+#[test]
+fn finish_requires_two_left_clicks_on_the_same_map() {
+    let mut app = TestAppContext::single();
+    let mut snapshot = active_snapshot();
+    let (view, cx) = open(&mut app, snapshot.clone());
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let received = Rc::clone(&events);
+    let _subscription = cx.update(|_, app| {
+        app.subscribe(&view, move |_, &event, _| received.borrow_mut().push(event))
+    });
+    let click = |cx: &mut VisualTestContext, selector| {
+        let center = cx.debug_bounds(selector).unwrap().center();
+        cx.simulate_click(center, Modifiers::default());
+        cx.run_until_parked();
+    };
+    let finish = "map-tracker-finish-current";
+    let reset = "map-tracker-reset";
+
+    let center = cx.debug_bounds(finish).unwrap().center();
+    cx.simulate_mouse_down(center, MouseButton::Right, Modifiers::default());
+    cx.simulate_mouse_up(center, MouseButton::Right, Modifiers::default());
+    click(cx, finish);
+    assert!(events.borrow().is_empty());
+
+    click(cx, "이번 세션");
+    click(cx, finish);
+    assert!(events.borrow().is_empty());
+
+    click(cx, reset);
+    click(cx, finish);
+    click(cx, reset);
+    click(cx, finish);
+    assert!(events.borrow().is_empty());
+
+    snapshot.current.as_mut().unwrap().generation += 1;
+    cx.update(|_, cx| view.update(cx, |view, cx| view.set_snapshot(snapshot.clone(), cx)));
+    cx.run_until_parked();
+    click(cx, finish);
+    assert!(events.borrow().is_empty());
+
+    snapshot.current.as_mut().unwrap().elapsed_secs += 1;
+    cx.update(|_, cx| view.update(cx, |view, cx| view.set_snapshot(snapshot, cx)));
+    cx.run_until_parked();
+    click(cx, finish);
+    assert_eq!(*events.borrow(), [MapTrackerEvent::FinishCurrent(2)]);
+}
+
+#[test]
+fn recording_warning_appears_above_the_current_map_and_clears() {
+    const STATUS: &str = "게임 로그를 읽지 못해 맵을 기록하지 않습니다";
+    let mut app = TestAppContext::single();
+    let (view, cx) = open(&mut app, active_snapshot());
+    assert!(cx.debug_bounds(STATUS).is_none());
+    let notifications = Rc::new(Cell::new(0));
+    let observed = Rc::clone(&notifications);
+    let _observation =
+        cx.update(|_, app| app.observe(&view, move |_, _| observed.set(observed.get() + 1)));
+    for status in [Some(STATUS), Some(STATUS), None] {
+        cx.update(|_, cx| view.update(cx, |view, cx| view.set_status(status, cx)));
+        cx.run_until_parked();
+        let warning = cx.debug_bounds(STATUS);
+        assert_eq!(warning.is_some(), status.is_some());
+        if let Some(warning) = warning {
+            assert!(warning.bottom() <= cx.debug_bounds("map-tracker-current-name").unwrap().top());
+            assert_eq!(notifications.get(), 1);
+        }
+    }
+    assert_eq!(notifications.get(), 2);
+}
