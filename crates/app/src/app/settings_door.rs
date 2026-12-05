@@ -1,6 +1,7 @@
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
+    time::Duration,
 };
 
 use anyhow::{Context as _, Result};
@@ -9,7 +10,7 @@ use exile_core::{
     input::{Action, ActionKey, ActionPhase},
 };
 use exile_platform::{Hwnd, hook::HookEvent, window};
-use gpui::{App, AsyncApp, Entity, Subscription, Task, WindowHandle};
+use gpui::{App, AsyncApp, Entity, Subscription, Task};
 
 use super::{
     MenuInput,
@@ -21,9 +22,7 @@ use crate::{
     ui::{
         SessionModel,
         character_settings::{CharacterEvent, CharacterSettings},
-        settings_window::{
-            SettingsEvent, SettingsFit, SettingsSection, SettingsWindow, UiSettings,
-        },
+        settings_window::{SettingsEvent, SettingsSection, SettingsWindow, UiSettings},
     },
 };
 
@@ -229,16 +228,11 @@ impl<G: Copy + Into<SettingsGame>> SettingsHost for NativeSettings<'_, G> {
             SettingsGame::Attached(game) => game.map(|(hwnd, _)| hwnd),
         };
         let (work, scale) = window::settings_work_area(hwnd)?;
-        let rect = settings_rect(work, (420, 320), None);
-        let (updates, changed) = async_channel::bounded(1);
-        let fit = Rc::new(SettingsFit {
-            limits: Cell::new((work.width, work.height)),
-            measured: Cell::default(),
-            updates,
-        });
         let wiring = self.wiring;
         let close_requested = Rc::new(Cell::new(false));
-        let (open, character, events, section) = self.cx.update(|cx| -> Result<_> {
+        let (open, character, events, section, font_size) = self.cx.update(|cx| -> Result<_> {
+            let font_size = wiring.settings.read(cx).ui().font_size;
+            let rect = settings_rect(work, SettingsWindow::content_size(font_size, scale), None);
             let fonts = cx.text_system().all_font_names();
             let open = open_settings_window(cx, rect, scale, |window, cx| {
                 SettingsWindow::new(
@@ -249,7 +243,6 @@ impl<G: Copy + Into<SettingsGame>> SettingsHost for NativeSettings<'_, G> {
                     window,
                     cx,
                 )
-                .fit_to_work_area(fit.clone())
             })?;
             let view = open.handle().update(cx, |_, _, cx| cx.entity())?;
             let events = cx.subscribe(
@@ -281,23 +274,44 @@ impl<G: Copy + Into<SettingsGame>> SettingsHost for NativeSettings<'_, G> {
                     view.set_error(result.err().map(|n| n.text), cx)
                 });
             });
-            Ok((open, character, [events, edits], section))
+            Ok((open, character, [events, edits], section, font_size))
         })?;
         let hwnd = open.hwnd();
         let handle = open.handle();
-        if let Err(error) = place_initial_settings(hwnd, work, &fit) {
+        if let Err(error) =
+            place_initial_settings(hwnd, work, SettingsWindow::content_size(font_size, scale))
+        {
             open.close(self.cx);
             return Err(error);
         }
-        let _ = changed.try_recv();
         let resize = self.cx.update(|cx| {
             cx.spawn(async move |cx| {
-                while changed.recv().await.is_ok() {
-                    if handle.update(cx, |_, _, _| ()).is_err() {
+                let mut applied = (work, scale, font_size);
+                loop {
+                    // GPUI does not expose work-area-only changes, such as changes to the taskbar.
+                    cx.background_executor()
+                        .timer(Duration::from_millis(250))
+                        .await;
+                    let Ok(font_size) = handle.read_with(cx, |view, _| view.ui().font_size) else {
                         break;
-                    }
-                    if let Err(error) = resize_settings(cx, handle, hwnd, &fit) {
-                        log::warn!("설정 창의 크기를 조정하지 못했습니다: {error:#}");
+                    };
+                    let update = || -> Result<_> {
+                        let (work, scale) = window::settings_work_area(Some(hwnd))?;
+                        let inputs = (work, scale, font_size);
+                        if inputs != applied {
+                            resize_settings(
+                                hwnd,
+                                work,
+                                SettingsWindow::content_size(font_size, scale),
+                            )?;
+                        }
+                        Ok(inputs)
+                    };
+                    match update() {
+                        Ok(inputs) => applied = inputs,
+                        Err(error) => {
+                            log::warn!("설정 창의 크기를 조정하지 못했습니다: {error:#}");
+                        }
                     }
                 }
             })
@@ -368,25 +382,13 @@ fn with_frame((width, height): (u32, u32), (frame_w, frame_h): (u32, u32)) -> (u
     )
 }
 
-fn content_limits(work: PhysicalRect, (frame_w, frame_h): (u32, u32)) -> (u32, u32) {
-    (
-        work.width.saturating_sub(frame_w),
-        work.height.saturating_sub(frame_h),
-    )
-}
-
-fn place_initial_settings(hwnd: Hwnd, work: PhysicalRect, fit: &SettingsFit) -> Result<()> {
-    let (_, size) = fit
-        .measured
-        .get()
-        .context("설정 창의 첫 크기를 재지 못했습니다")?;
+fn place_initial_settings(hwnd: Hwnd, work: PhysicalRect, size: (u32, u32)) -> Result<()> {
     let native_rect = window::outer_rect(hwnd).context("설정 창 위치를 읽지 못했습니다")?;
     let frame = window::settings_frame(hwnd, native_rect)?;
     let first = settings_rect(work, with_frame(size, frame), None);
     let actual = place_overlay_and_measure(hwnd, first).context("설정 창을 배치하지 못했습니다")?;
     // Moving the hidden window can change its native frame at the destination DPI.
     let frame = window::settings_frame(hwnd, actual)?;
-    fit.limits.set(content_limits(work, frame));
     let rect = settings_rect(work, with_frame(size, frame), None);
     if rect != actual {
         place_overlay_and_measure(hwnd, rect).context("설정 창을 배치하지 못했습니다")?;
@@ -394,23 +396,9 @@ fn place_initial_settings(hwnd: Hwnd, work: PhysicalRect, fit: &SettingsFit) -> 
     Ok(())
 }
 
-fn resize_settings(
-    cx: &mut AsyncApp,
-    handle: WindowHandle<SettingsWindow>,
-    hwnd: Hwnd,
-    fit: &SettingsFit,
-) -> Result<()> {
-    let (_, size) = fit
-        .measured
-        .get()
-        .context("설정 창 크기를 재지 못했습니다")?;
+fn resize_settings(hwnd: Hwnd, work: PhysicalRect, size: (u32, u32)) -> Result<()> {
     let current = window::outer_rect(hwnd).context("설정 창 위치를 읽지 못했습니다")?;
-    let (work, _) = window::settings_work_area(Some(hwnd))?;
     let frame = window::settings_frame(hwnd, current)?;
-    let limits = content_limits(work, frame);
-    if fit.limits.replace(limits) != limits {
-        handle.update(cx, |view, window, _| view.remeasure(window))?;
-    }
     let rect = settings_rect(work, with_frame(size, frame), Some(current));
     if rect != current {
         place_overlay_and_measure(hwnd, rect).context("설정 창을 배치하지 못했습니다")?;

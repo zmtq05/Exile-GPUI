@@ -41,7 +41,7 @@ struct PathProbe {
 
 impl EditInput {
     fn new(key: SettingKey, text: String, numeric: bool, cx: &mut Context<SettingsWindow>) -> Self {
-        let entity = cx.new(|cx| TextInput::new(text, cx));
+        let entity = cx.new(|cx| TextInput::new(text, cx).with_stepper_style(numeric));
         let committed = entity.read(cx).text().to_owned();
         let observer = cx.observe(&entity, move |view, entity, cx| {
             let text = entity.read(cx);

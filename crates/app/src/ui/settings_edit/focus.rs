@@ -139,10 +139,6 @@ impl SettingsWindow {
         });
     }
 
-    pub(in crate::ui::settings_window) fn input_focused(&self) -> bool {
-        self.rendered_text_input.is_some()
-    }
-
     pub fn edit_input(&self, key: SettingKey) -> Option<&Entity<TextInput>> {
         self.edits
             .fields()

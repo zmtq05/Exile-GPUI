@@ -1,0 +1,219 @@
+//! Supply sample state for views that normally receive game or user data.
+
+use std::{path::Path, rc::Rc, sync::Arc};
+
+use anyhow::{Context as _, Result, anyhow};
+use exile_app::{
+    omni::{PasteState, Purchase},
+    paste::PasteOutcome,
+    session::Session,
+    slots::SlotBank,
+    ui::{SessionModel, calibrate::CalibrateView},
+};
+use exile_core::{
+    datapack::{Classes, DataPack},
+    detect::Image,
+    game::Game,
+    geometry::PhysicalPoint,
+    guide::{guide_files_in, read_guide_files},
+    ids::StepId,
+    map_info::{MapReport, MatchedMod, ModCategory, ModDanger},
+    map_tracker::{ActiveMapSnapshot, MapRunRecord, MapSessionStats, MapTrackerSnapshot},
+    progress::StepPos,
+    settings::Settings,
+    state::{Loaded, PobRaw, SlotProgress, SlotState},
+};
+
+pub const SEARCH_LIST: &str = r#"
+[[list]]
+id = "vendor"
+name = "상인"
+
+[[list.entry]]
+name = "이동 속도"
+strings = ["movement speed"]
+
+[[list.entry]]
+name = "생명력"
+strings = ["maximum life"]
+"#;
+
+pub fn session(fixtures: &Path, settings: &Settings) -> Result<SessionModel> {
+    let mut pack = DataPack::load(&fixtures.join("datapack-mini"), Game::Poe1)?;
+    // As in the purchase UI tests, make the sample gems available at the current vendor.
+    pack.quest_rewards.offers.clear();
+    let vendor = pack.vendor.as_mut().context("sample vendor data")?;
+    vendor.rewards.truncate(3);
+    let mut raw = String::from(
+        "<PathOfBuilding><Build className=\"Ranger\"/><Skills><SkillSet id=\"1\"><Skill>",
+    );
+    for offer in &mut vendor.rewards {
+        offer.act = 1;
+        offer.classes = Classes::All;
+        let name = &pack.names.gems[&offer.gem].en;
+        raw.push_str(&format!("<Gem nameSpec=\"{name}\"/>"));
+    }
+    raw.push_str(
+        r#"</Skill></SkillSet></Skills><Tree><Spec classId="2" ascendClassId="0" title="초반 트리"/></Tree></PathOfBuilding>"#,
+    );
+    let pos = StepPos {
+        act: 1,
+        step: StepId("a1-002".into()),
+    };
+    let slot = SlotState {
+        character_name: "견본 캐릭터".into(),
+        pob: Some(PobRaw {
+            raw,
+            imported_at: "synthetic".into(),
+        }),
+        skill_set_selection: vec![true],
+        tree_selection: vec![true],
+        progress: Some(SlotProgress {
+            display: pos.clone(),
+            max: pos,
+            last_area: Some("1_1_1".into()),
+        }),
+        ..Default::default()
+    };
+    let guide = read_guide_files(&guide_files_in(&fixtures.join("guide/valid")))
+        .map_err(|errors| anyhow!("{errors:?}"))?;
+    let second = SlotState {
+        character_name: "예비 캐릭터".into(),
+        ..slot.clone()
+    };
+    let loaded = |value| Loaded {
+        value,
+        writable: true,
+        notices: Vec::new(),
+    };
+    let bank = SlotBank::new(
+        [(1, loaded(slot)), (2, loaded(second))].into(),
+        1,
+        &pack,
+        &guide,
+    )
+    .map_err(|e| anyhow!(e))?;
+    let session = Session::new(Arc::new(pack), guide, bank, settings)
+        .map_err(|notice| anyhow!(notice.text))?;
+    Ok(SessionModel {
+        session,
+        debug: Default::default(),
+        force_redraw: false,
+    })
+}
+
+pub fn purchase(model: &SessionModel) -> Result<Rc<Purchase>> {
+    let mut paste = PasteState::default();
+    let id = paste
+        .purchase(&model.session)
+        .map_err(|notice| anyhow!(notice.text))?
+        .id;
+    paste.complete(
+        PasteOutcome::Done { id, restored: true },
+        &model.session,
+        true,
+    );
+    paste.popup.context("sample purchase did not open")
+}
+
+pub fn map_report() -> MapReport {
+    let mods = [
+        (
+            "reflect",
+            "원소 피해 반사",
+            ModCategory::Monsters,
+            ModDanger::Critical,
+        ),
+        (
+            "regen",
+            "생명력 및 마나 재생 불가",
+            ModCategory::Player,
+            ModDanger::Warn,
+        ),
+        (
+            "boss",
+            "고유 보스 추가",
+            ModCategory::Bosses,
+            ModDanger::Info,
+        ),
+    ]
+    .map(|(id, label, category, danger)| MatchedMod {
+        id,
+        label,
+        category,
+        danger,
+        raw_line: label.into(),
+    });
+    MapReport {
+        title: "견본 지도".into(),
+        tier: Some(16),
+        quantity: Some(72),
+        rarity: Some(15),
+        pack_size: Some(24),
+        atlas_loot: Some(15),
+        unidentified: false,
+        corrupted: true,
+        mods: mods.to_vec(),
+        unknown_mods: Vec::new(),
+    }
+}
+
+pub fn map_tracker() -> MapTrackerSnapshot {
+    MapTrackerSnapshot {
+        current: Some(ActiveMapSnapshot {
+            generation: 1,
+            area_id: "sample-current".into(),
+            name: "견본 성채".into(),
+            level: 83,
+            elapsed_secs: 73,
+            deaths: 0,
+            portals: 2,
+            active: true,
+        }),
+        stats: MapSessionStats {
+            completed_runs: 2,
+            total_secs: 130,
+            avg_secs: 65,
+            total_deaths: 1,
+            total_portals: 3,
+        },
+        recent_runs: [("견본 숲", 94, 1, 2), ("견본 사원", 36, 0, 1)]
+            .into_iter()
+            .map(|(name, elapsed_secs, deaths, portals)| MapRunRecord {
+                started_at: "2000-01-01T00:02:00Z".into(),
+                area_id: "sample-finished".into(),
+                name: name.into(),
+                level: 82,
+                elapsed_secs,
+                deaths,
+                portals,
+            })
+            .collect(),
+    }
+}
+
+pub fn calibrate(_: &mut gpui::Window, cx: &mut gpui::Context<CalibrateView>) -> CalibrateView {
+    let (width, height) = (640, 360);
+    let mut bgra = Vec::new();
+    for y in 0..height {
+        for x in 0..width {
+            let tile = if (x / 32 + y / 32) % 2 == 0 { 64 } else { 80 };
+            bgra.extend_from_slice(&[tile + 16, tile + 8, tile, 255]);
+        }
+    }
+    let mut view = CalibrateView::default();
+    view.set_image(
+        Image::new(width, height, bgra).expect("sample image has one pixel per tile position"),
+        &exile_app::omni::CalibrationTarget {
+            id: "vendor".into(),
+            name: "상인".into(),
+        },
+        cx,
+    );
+    if let Some(state) = &mut view.state {
+        state.begin_drag(PhysicalPoint { x: 208, y: 115 });
+        state.drag_to(PhysicalPoint { x: 432, y: 245 });
+        state.end_drag();
+    }
+    view
+}

@@ -11,8 +11,8 @@ use gpui::{
     ElementId, ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle,
     Focusable, Global, GlobalElementId, KeyDownEvent, LayoutId, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, ShapedLine, SharedString, Style,
-    Subscription, TextRun, UTF16Selection, UnderlineStyle, Window, div, fill, point, prelude::*,
-    px, relative, size,
+    Subscription, TextRun, UTF16Selection, UnderlineStyle, Window, fill, point, prelude::*, px,
+    relative, size,
 };
 
 use super::theme;
@@ -122,6 +122,7 @@ pub struct TextInput {
     last_bounds: Option<Bounds<Pixels>>,
     scroll_x: Pixels,
     is_selecting: bool,
+    stepper_style: bool,
 }
 
 impl EventEmitter<TextInputEvent> for TextInput {}
@@ -149,7 +150,13 @@ impl TextInput {
             last_bounds: None,
             scroll_x: Pixels::ZERO,
             is_selecting: false,
+            stepper_style: false,
         }
+    }
+
+    pub(super) fn with_stepper_style(mut self, enabled: bool) -> Self {
+        self.stepper_style = enabled;
+        self
     }
 
     pub fn text(&self) -> &str {
@@ -578,7 +585,7 @@ impl Render for TextInput {
         let scale = window.scale_factor();
         let theme = cx.global::<theme::Theme>();
         let focused = self.focus_handle.is_focused(window);
-        div()
+        theme::settings_field(theme, scale)
             .id("text-input")
             .track_focus(&self.focus_handle)
             .cursor(CursorStyle::IBeam)
@@ -589,14 +596,14 @@ impl Render for TextInput {
             .flex_1()
             .min_w_0()
             .overflow_hidden()
-            .px(theme.px(6., scale) + theme::px(theme::BORDER_WIDTH, scale))
-            .pt(theme::px(theme::BORDER_WIDTH, scale))
-            .border_b(theme::px(theme::BORDER_WIDTH, scale))
-            .border_color(if focused {
-                theme::BORDER
-            } else {
-                theme::BUTTON_BORDER
+            .when(self.stepper_style, |field| {
+                field
+                    .min_h(theme.px(26., scale))
+                    .rounded_none()
+                    .px(theme.px(3., scale))
+                    .border_color(gpui::transparent_black())
             })
+            .when(focused, |field| field.border_color(theme::SETTINGS_ACCENT))
             .child(TextElement { input: cx.entity() })
     }
 }
@@ -694,7 +701,10 @@ impl Element for TextElement {
             Pixels::ZERO
         };
         let line_width = line.width();
-        let scroll_x = if !focused || line_width <= bounds.size.width {
+        let scroll_x = if input.stepper_style && line_width < bounds.size.width {
+            // Keep painting, hit testing and IME coordinates on the same origin.
+            -(bounds.size.width - line_width) / 2.
+        } else if !focused || line_width <= bounds.size.width {
             Pixels::ZERO
         } else {
             let visible_width = (bounds.size.width - px(1.)).max(Pixels::ZERO);

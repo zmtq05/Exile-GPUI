@@ -16,7 +16,10 @@ pub fn parse(value: &str) -> Option<RestartRequest> {
         section: if token.is_empty() {
             None
         } else {
-            Some(SettingsSection::from_token(token)?)
+            Some(match token {
+                "screen-checks" => SettingsSection::Advanced,
+                _ => SettingsSection::from_token(token)?,
+            })
         },
     })
 }
@@ -57,8 +60,11 @@ mod tests {
             ("12:general", SettingsSection::General),
             ("12:client", SettingsSection::Client),
             ("12:hotkeys", SettingsSection::Hotkeys),
-            ("12:screen-checks", SettingsSection::ScreenChecks),
+            ("12:screen-checks", SettingsSection::Advanced),
+            ("12:advanced", SettingsSection::Advanced),
             ("12:guide", SettingsSection::Guide),
+            ("12:map-info", SettingsSection::MapInfo),
+            ("12:chat-macros", SettingsSection::ChatMacros),
             ("12:search-strings", SettingsSection::SearchStrings),
         ] {
             let request = parse(encoded).unwrap();

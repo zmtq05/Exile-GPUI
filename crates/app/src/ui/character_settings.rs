@@ -215,9 +215,9 @@ impl CharacterSettings {
             "빈 슬롯".into()
         };
         let pick = theme::settings_choice(selected, theme, scale)
-            .when(row.occupied, theme::settings_hover)
-            .flex()
-            .items_center()
+            .when(row.occupied, |pick| {
+                theme::settings_control_hover(pick, selected)
+            })
             .gap(theme.px(6., scale))
             .flex_1()
             .min_w_0()
@@ -255,13 +255,17 @@ impl CharacterSettings {
                         ),
                 )
             });
-        let row = div().flex().items_center().child(Self::action(
-            pick,
-            CharacterEvent::Select(number),
-            generation,
-            row.occupied,
-            cx,
-        ));
+        let row = div()
+            .flex()
+            .items_center()
+            .gap(theme.px(theme::SETTINGS_GAP, scale))
+            .child(Self::action(
+                pick,
+                CharacterEvent::Select(number),
+                generation,
+                row.occupied,
+                cx,
+            ));
         if !can_delete {
             return row;
         }
@@ -275,7 +279,8 @@ impl CharacterSettings {
                 tick_ms().wrapping_sub(p.start).min(500) as f32 / 500.
             });
         let bounds = self.bounds.clone();
-        let delete = theme::settings_hover(theme::settings_choice(false, theme, scale));
+        let delete =
+            theme::settings_control_hover(theme::settings_choice(false, theme, scale), false);
         row.child(
             div()
                 .flex_shrink_0()
@@ -348,14 +353,7 @@ fn is_action_click(click: &ClickEvent) -> bool {
     matches!(click, ClickEvent::Keyboard(_)) || is_left_click(click)
 }
 fn checkbox(label: impl gpui::IntoElement, checked: bool, theme: &Theme, scale: f32) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .gap(theme.px(4., scale))
-        .px(theme.px(6., scale))
-        .py(theme.px(2., scale))
-        .child(theme::checkbox(checked, theme, scale))
-        .child(label)
+    theme::settings_toggle(checked, theme, scale).child(label)
 }
 fn column() -> Div {
     div().flex().flex_col().min_w_0().flex_1()
@@ -365,7 +363,7 @@ fn row(theme: &Theme, scale: f32) -> Div {
         .flex()
         .items_center()
         .flex_wrap()
-        .gap(theme.px(4., scale))
+        .gap(theme.px(theme::SETTINGS_GAP, scale))
 }
 
 impl Render for CharacterSettings {
@@ -382,7 +380,7 @@ impl Render for CharacterSettings {
         let state = session.active_state();
         let draft = self.draft.unwrap_or(state.conditions);
         let stage = |id: &'static str, item: Div, conditions| {
-            item.when(writable, theme::settings_hover)
+            item.when(writable, |item| theme::settings_control_hover(item, false))
                 .debug_selector(move || format!("character-condition-{id}"))
                 .id(id)
                 .when(writable, |item| {
@@ -406,7 +404,7 @@ impl Render for CharacterSettings {
         };
         let import_button = |label, target, enabled| {
             Self::action(
-                theme::settings_button(label, button_kind(enabled), theme, scale),
+                theme::settings_control(label, button_kind(enabled), theme, scale),
                 CharacterEvent::Import(target),
                 generation,
                 enabled,
@@ -418,8 +416,12 @@ impl Render for CharacterSettings {
             .flex_col()
             .min_w_0()
             .flex_shrink_0()
-            .gap(theme.px(3., scale))
-            .child(theme::settings_heading("캐릭터와 PoB", theme, scale))
+            .gap(theme.px(theme::SETTINGS_GAP, scale))
+            .child(
+                theme::settings_subtitle("캐릭터와 PoB")
+                    .text_size(theme.px(12., scale))
+                    .line_height(theme.px(16., scale)),
+            )
             .child(
                 row(theme, scale)
                     .debug_selector(|| "character-pob-actions".into())
@@ -427,7 +429,7 @@ impl Render for CharacterSettings {
                     .child(import_button("PoB → 현재", ImportTarget::Current, writable))
                     .child(
                         Self::action(
-                            theme::settings_button(
+                            theme::settings_control(
                                 "PoB 코드 복사",
                                 button_kind(can_copy_pob),
                                 theme,
@@ -441,7 +443,7 @@ impl Render for CharacterSettings {
                         .debug_selector(|| "character-copy-pob".into()),
                     )
                     .child(
-                        theme::settings_button("초기화", button_kind(writable), theme, scale)
+                        theme::settings_control("초기화", button_kind(writable), theme, scale)
                             .id("reset-progress")
                             .debug_selector(|| "character-reset-progress".into())
                             .when(writable, |item| {
@@ -468,7 +470,7 @@ impl Render for CharacterSettings {
                     row(theme, scale)
                         .child(
                             Self::action(
-                                theme::settings_button("초기화", ButtonKind::Normal, theme, scale),
+                                theme::settings_control("초기화", ButtonKind::Normal, theme, scale),
                                 CharacterEvent::ResetProgress,
                                 generation,
                                 writable,
@@ -477,7 +479,7 @@ impl Render for CharacterSettings {
                             .debug_selector(|| "character-reset-confirm".into()),
                         )
                         .child(
-                            theme::settings_button("취소", ButtonKind::Normal, theme, scale)
+                            theme::settings_control("취소", ButtonKind::Normal, theme, scale)
                                 .id("cancel-reset-progress")
                                 .debug_selector(|| "character-reset-cancel".into())
                                 .on_click(cx.listener(|this, click, _, cx| {
@@ -492,12 +494,12 @@ impl Render for CharacterSettings {
             .children(
                 self.error
                     .as_ref()
-                    .map(|e| div().text_color(gpui::rgb(0xF2C2B8)).child(e.clone())),
+                    .map(|e| theme::settings_notice(false, theme, scale).child(e.clone())),
             )
             .children(session.pob_copy_notice().map(|notice| {
                 div()
                     .when(notice.level == NoticeLevel::Error, |line| {
-                        line.text_color(gpui::rgb(0xF2C2B8))
+                        line.text_color(theme::SETTINGS_ERROR)
                     })
                     .child(notice.text.clone())
             }))
@@ -515,12 +517,13 @@ impl Render for CharacterSettings {
             .child(
                 div()
                     .w_full()
-                    .h(theme.px(1., scale))
-                    .bg(theme::BORDER)
+                    .h(theme::px(theme::BORDER_WIDTH, scale))
+                    .mt(theme.px(6., scale))
+                    .bg(theme::SETTINGS_DIVIDER)
                     .flex_shrink_0()
                     .debug_selector(|| "character-controls-rule".into()),
             )
-            .child(theme::settings_heading("조건", theme, scale))
+            .child(theme::settings_subtitle("조건"))
             .when(poe1, |left| {
                 left.child(
                     row(theme, scale).child("도적:").children(
@@ -581,14 +584,14 @@ impl Render for CharacterSettings {
                 .child(
                     row(theme, scale)
                         .child(Self::action(
-                            theme::settings_button("적용", ButtonKind::Normal, theme, scale),
+                            theme::settings_control("적용", ButtonKind::Normal, theme, scale),
                             CharacterEvent::ConfirmConditions(draft),
                             generation,
                             writable,
                             cx,
                         ))
                         .child(
-                            theme::settings_button("취소", ButtonKind::Normal, theme, scale)
+                            theme::settings_control("취소", ButtonKind::Normal, theme, scale)
                                 .id("cancel-conditions")
                                 .on_click(cx.listener(|this, click, _, cx| {
                                     if is_action_click(click) {
@@ -602,20 +605,36 @@ impl Render for CharacterSettings {
         if let Some(pob) = session.active_pob() {
             let selection_header = |title, group, enabled, event: fn(bool) -> CharacterEvent| {
                 row(theme, scale)
-                    .child(theme::settings_heading(title, theme, scale).pt_0())
-                    .children([("모두", true), ("해제", false)].map(|(label, selected)| {
-                        Self::action(
-                            theme::settings_button(label, button_kind(enabled), theme, scale),
-                            event(selected),
-                            generation,
-                            enabled,
-                            cx,
-                        )
-                        .debug_selector(move || format!("character-{group}-all-{selected}"))
-                    }))
+                    .whitespace_nowrap()
+                    .child(theme::settings_subtitle(title))
+                    .child(
+                        div()
+                            .flex()
+                            .gap(theme.px(theme::SETTINGS_GAP, scale))
+                            .children([("모두", true), ("해제", false)].map(
+                                |(label, selected)| {
+                                    Self::action(
+                                        theme::settings_control(
+                                            label,
+                                            button_kind(enabled),
+                                            theme,
+                                            scale,
+                                        ),
+                                        event(selected),
+                                        generation,
+                                        enabled,
+                                        cx,
+                                    )
+                                    .debug_selector(
+                                        move || format!("character-{group}-all-{selected}"),
+                                    )
+                                },
+                            )),
+                    )
             };
             let sets_enabled = writable && state.skill_set_selection.len() == pob.skill_sets.len();
             let sets = column()
+                .flex_grow(1.2)
                 .child(selection_header(
                     "스킬 세트",
                     "sets",
@@ -624,13 +643,20 @@ impl Render for CharacterSettings {
                 ))
                 .children(pob.skill_sets.iter().enumerate().map(|(i, set)| {
                     let checked = state.skill_set_selection.get(i).copied().unwrap_or(false);
+                    let title = if set.title.trim().is_empty() {
+                        format!("스킬 세트 {}", i + 1)
+                    } else {
+                        set.title.clone()
+                    };
                     let item = checkbox(
-                        div().flex_1().min_w_0().child(set.title.clone()),
+                        div().flex_1().min_w_0().truncate().child(title),
                         checked,
                         theme,
                         scale,
                     )
-                    .when(sets_enabled, theme::settings_hover);
+                    .when(sets_enabled, |item| {
+                        theme::settings_control_hover(item, false)
+                    });
                     Self::action(
                         item,
                         CharacterEvent::SkillSet(i, !checked),
@@ -640,41 +666,51 @@ impl Render for CharacterSettings {
                     )
                     .debug_selector(move || format!("character-set-{i}"))
                 }));
-            left = left.child(div().flex().gap(theme.px(8., scale)).child(sets).when(
-                poe1,
-                |row| {
-                    let selected = &state.tree_selection;
-                    let trees_enabled = writable && selected.len() == pob.specs.len();
-                    let trees = column()
-                        .child(selection_header(
-                            "트리",
-                            "trees",
-                            trees_enabled,
-                            CharacterEvent::TreesAll,
-                        ))
-                        .children(pob.specs.iter().enumerate().map(|(i, tree)| {
-                            let checked = selected.get(i).copied().unwrap_or(false);
-                            let item = checkbox(
-                                div().flex_1().min_w_0().child(tree.title.clone()),
-                                checked,
-                                theme,
-                                scale,
-                            )
-                            .when(trees_enabled, theme::settings_hover);
-                            Self::action(
-                                item,
-                                CharacterEvent::Tree(i, !checked),
-                                generation,
+            left = left.child(
+                div()
+                    .flex()
+                    .items_start()
+                    .gap(theme.px(8., scale))
+                    .child(sets)
+                    .when(poe1, |row| {
+                        let selected = &state.tree_selection;
+                        let trees_enabled = writable && selected.len() == pob.specs.len();
+                        let trees = column()
+                            .child(selection_header(
+                                "트리",
+                                "trees",
                                 trees_enabled,
-                                cx,
-                            )
-                            .debug_selector(move || format!("character-tree-{i}"))
-                        }));
-                    row.child(trees)
-                },
-            ));
+                                CharacterEvent::TreesAll,
+                            ))
+                            .children(pob.specs.iter().enumerate().map(|(i, tree)| {
+                                let checked = selected.get(i).copied().unwrap_or(false);
+                                let title = if tree.title.trim().is_empty() {
+                                    format!("트리 {}", i + 1)
+                                } else {
+                                    tree.title.clone()
+                                };
+                                let item = checkbox(
+                                    div().flex_1().min_w_0().truncate().child(title),
+                                    checked,
+                                    theme,
+                                    scale,
+                                )
+                                .when(trees_enabled, |item| {
+                                    theme::settings_control_hover(item, false)
+                                });
+                                Self::action(
+                                    item,
+                                    CharacterEvent::Tree(i, !checked),
+                                    generation,
+                                    trees_enabled,
+                                    cx,
+                                )
+                                .debug_selector(move || format!("character-tree-{i}"))
+                            }));
+                        row.child(trees)
+                    }),
+            );
         }
-        let rule_color = gpui::rgb(0x3A3A3A);
         // Win32 captures the mouse on button down. Listen in the capture phase,
         // including moves outside our element/window, rather than using hover.
         let view = cx.weak_entity();
@@ -689,7 +725,7 @@ impl Render for CharacterSettings {
         div()
             .size_full()
             .flex()
-            .gap(theme.px(8., scale))
+            .gap(theme.px(10., scale))
             .when(self.delete_hint, |root| {
                 root.capture_any_mouse_up(cx.listener(|this, _, _, cx| {
                     this.dismiss_delete_hint(cx);
@@ -706,10 +742,10 @@ impl Render for CharacterSettings {
             .when(poe1, |root| {
                 root.child(
                     div()
-                        .w(theme::px(1., scale))
+                        .w(theme::px(theme::BORDER_WIDTH, scale))
                         .h_full()
                         .flex_shrink_0()
-                        .bg(rule_color)
+                        .bg(theme::SETTINGS_DIVIDER)
                         .debug_selector(|| "character-column-rule".into()),
                 )
                 .child(
@@ -763,7 +799,6 @@ impl CharacterSettings {
         cx: &Context<Self>,
     ) -> gpui::Stateful<Div> {
         let theme = cx.global::<Theme>();
-        let rule_color = gpui::rgb(0x3A3A3A);
         let plan = session.active_plan();
         let mut visible_gems = plan
             .into_iter()
@@ -779,12 +814,17 @@ impl CharacterSettings {
             .left_0()
             .size_full()
             .min_h_0()
+            .gap(theme.px(theme::SETTINGS_GAP, scale))
             .id("character-gems")
             .debug_selector(|| "character-gems".into())
             .child(
                 row(theme, scale)
                     .flex_shrink_0()
-                    .child(theme::settings_heading("젬", theme, scale))
+                    .child(
+                        theme::settings_subtitle("젬")
+                            .text_size(theme.px(12., scale))
+                            .line_height(theme.px(16., scale)),
+                    )
                     .children([("전체", false), ("미획득", true)].map(
                         |(label, unacquired_only)| {
                             let kind = if self.unacquired_only == unacquired_only {
@@ -792,7 +832,7 @@ impl CharacterSettings {
                             } else {
                                 ButtonKind::Normal
                             };
-                            theme::settings_button(label, kind, theme, scale)
+                            theme::settings_control(label, kind, theme, scale)
                                 .id(("gem-filter", unacquired_only as usize))
                                 .debug_selector(move || {
                                     format!("character-gem-filter-{unacquired_only}")
@@ -829,8 +869,8 @@ impl CharacterSettings {
                             visible_gems.peek().is_some(),
                             |row| {
                                 row.pb(theme.px(4., scale))
-                                    .border_b(theme::px(1., scale))
-                                    .border_color(rule_color)
+                                    .border_b(theme::px(theme::BORDER_WIDTH, scale))
+                                    .border_color(theme::SETTINGS_DIVIDER)
                             },
                         ))
                     })),
@@ -899,9 +939,7 @@ fn gem_row(
         .children(source.map(|s| div().text_color(theme::MUTED_TEXT).child(s)));
     let choose = |label: String, value| {
         let selected = session.active_state().gem_choices.get(&gem.gem).copied() == value;
-        let item = theme::settings_choice(selected, theme, scale)
-            .child(label)
-            .when(writable, theme::settings_hover);
+        let item = theme::settings_gem_choice(label, selected, writable, theme, scale);
         CharacterSettings::action(
             item,
             CharacterEvent::Choice(gem.gem.clone(), value),
@@ -918,7 +956,8 @@ fn gem_row(
         .children(candidate_acts.map(|act| choose(format!("{act}막"), Some(GemChoice::Act(act)))))
         .child(choose("제외".into(), Some(GemChoice::Skip)))
         .child(CharacterSettings::action(
-            checkbox("획득", gem.acquired, theme, scale).when(writable, theme::settings_hover),
+            checkbox("획득", gem.acquired, theme, scale)
+                .when(writable, |item| theme::settings_control_hover(item, false)),
             CharacterEvent::Acquired(gem.gem.clone(), !gem.acquired),
             generation,
             writable,

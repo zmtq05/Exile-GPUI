@@ -7,8 +7,8 @@ use exile_core::{
 };
 use gpui::{
     AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable as _, Keystroke, Modifiers,
-    ModifiersChangedEvent, MouseDownEvent, Pixels, SharedString, Subscription, Task,
-    UniformListScrollHandle, Window, px,
+    ModifiersChangedEvent, MouseDownEvent, SharedString, Subscription, Task,
+    UniformListScrollHandle, Window,
 };
 
 use crate::omni::DetectOutcome;
@@ -27,8 +27,6 @@ mod persistence;
 mod sections;
 
 use editing::{PendingInputFocus, SearchEdits, SettingsEdits};
-
-const ERROR_TEXT: u32 = 0xF2C2B8;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SettingsEvent {
@@ -64,19 +62,28 @@ pub enum SettingsSection {
     General,
     Client,
     Hotkeys,
-    ScreenChecks,
+    Advanced,
     Guide,
+    MapInfo,
+    ChatMacros,
     SearchStrings,
 }
 
 impl SettingsSection {
-    const ALL: [Self; 6] = [
-        Self::General,
-        Self::Client,
-        Self::Hotkeys,
-        Self::ScreenChecks,
-        Self::Guide,
-        Self::SearchStrings,
+    const GROUPS: [(&str, [Self; 4]); 2] = [
+        (
+            "기본",
+            [Self::General, Self::Client, Self::Hotkeys, Self::Advanced],
+        ),
+        (
+            "기능",
+            [
+                Self::Guide,
+                Self::MapInfo,
+                Self::ChatMacros,
+                Self::SearchStrings,
+            ],
+        ),
     ];
 
     pub fn token(self) -> &'static str {
@@ -84,25 +91,30 @@ impl SettingsSection {
             Self::General => "general",
             Self::Client => "client",
             Self::Hotkeys => "hotkeys",
-            Self::ScreenChecks => "screen-checks",
+            Self::Advanced => "advanced",
             Self::Guide => "guide",
+            Self::MapInfo => "map-info",
+            Self::ChatMacros => "chat-macros",
             Self::SearchStrings => "search-strings",
         }
     }
 
     pub fn from_token(token: &str) -> Option<Self> {
-        Self::ALL
+        Self::GROUPS
             .into_iter()
+            .flat_map(|(_, sections)| sections)
             .find(|section| section.token() == token)
     }
 
     fn label(self) -> &'static str {
         match self {
             Self::General => "일반",
-            Self::Client => "클라이언트",
+            Self::Client => "게임 연결",
             Self::Hotkeys => "단축키",
-            Self::ScreenChecks => "화면 감지",
+            Self::Advanced => "고급",
             Self::Guide => "가이드",
+            Self::MapInfo => "지도 정보",
+            Self::ChatMacros => "채팅 매크로",
             Self::SearchStrings => "검색 목록",
         }
     }
@@ -214,9 +226,6 @@ pub struct SettingsWindow {
     capslock: bool,
     consume_recorded_repeats: bool,
     section: Rc<Cell<SettingsSection>>,
-    label_width: Pixels,
-    fit: Option<Rc<SettingsFit>>,
-    remeasure: bool,
     font_list: UniformListScrollHandle,
     edits: SettingsEdits,
     search: SearchEdits,
@@ -238,6 +247,11 @@ impl SettingsWindow {
         let ui = settings.read(cx).ui().clone();
         let game = session.read(cx).session.game();
         let poe1 = game == Game::Poe1;
+        let section = if !poe1 && section == SettingsSection::MapInfo {
+            SettingsSection::General
+        } else {
+            section
+        };
         let character = cx.new(|cx| CharacterSettings::new(session.clone(), window, cx));
         let input = cx.new(|cx| TextInput::new(ui.font_family.clone(), cx));
         let map_mod_search = cx.new(|cx| TextInput::new("", cx));
@@ -329,9 +343,6 @@ impl SettingsWindow {
             capslock: window.capslock().on,
             consume_recorded_repeats: false,
             section: Rc::new(Cell::new(section)),
-            label_width: px(0.),
-            fit: None,
-            remeasure: true,
             font_list: UniformListScrollHandle::new(),
             edits,
             search,
@@ -431,18 +442,14 @@ impl SettingsWindow {
         }
     }
 
-    pub(crate) fn fit_to_work_area(mut self, fit: Rc<SettingsFit>) -> Self {
-        self.fit = Some(fit);
-        self
+    /// Keep navigation steady while leaving room to scroll the longest forms on a 1080p screen.
+    pub fn content_size(font_size: u8, scale: f32) -> (u32, u32) {
+        let ratio = f32::from(font_size) / super::theme::FONT_SIZE * scale;
+        ((780. * ratio).ceil() as u32, (620. * ratio).ceil() as u32)
     }
 
     pub(crate) fn section_handle(&self) -> Rc<Cell<SettingsSection>> {
         self.section.clone()
-    }
-
-    pub(crate) fn remeasure(&mut self, window: &mut Window) {
-        self.remeasure = true;
-        window.refresh();
     }
 
     pub fn input(&self) -> &Entity<TextInput> {
@@ -465,12 +472,6 @@ impl SettingsWindow {
     pub fn font_names(&self) -> &[SharedString] {
         &self.fonts
     }
-}
-
-pub(crate) struct SettingsFit {
-    pub(crate) limits: Cell<(u32, u32)>,
-    pub(crate) measured: Cell<Option<(SettingsSection, (u32, u32))>>,
-    pub(crate) updates: async_channel::Sender<()>,
 }
 
 #[cfg(test)]

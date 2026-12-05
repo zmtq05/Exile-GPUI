@@ -1,4 +1,4 @@
-use gpui::{App, ClickEvent, Context, Div, SharedString, Window, div, prelude::*};
+use gpui::{App, ClickEvent, Context, Div, FontWeight, SharedString, Window, div, prelude::*};
 
 use super::{super::SettingsWindow, button_kind, issue};
 use crate::ui::{
@@ -47,8 +47,8 @@ impl SettingsWindow {
         let enabled = self.can_apply(cx);
         let saving = self.edits.is_saving();
         let can_revert = !saving && !self.any_composing(cx);
-        let count: SharedString = format!("변경 {}개", self.edits.changed).into();
-        let control = theme::settings_button(
+        let changed = self.edits.changed;
+        let control = theme::settings_control(
             if saving {
                 "다시 시작하는 중…"
             } else {
@@ -85,11 +85,12 @@ impl SettingsWindow {
             .flex()
             .flex_col()
             .flex_shrink_0()
-            .gap(theme.px(4., scale))
-            .px(theme.px(9., scale))
-            .py(theme.px(6., scale))
+            .gap(theme.px(theme::SETTINGS_GAP, scale))
+            .px(theme.px(20., scale))
+            .py(theme.px(10., scale))
+            .bg(theme::SETTINGS_CHROME)
             .border_t(theme::px(theme::BORDER_WIDTH, scale))
-            .border_color(theme::BUTTON_BORDER)
+            .border_color(theme::SETTINGS_GOLD_RULE)
             .children(
                 self.edits
                     .pending
@@ -100,7 +101,9 @@ impl SettingsWindow {
             )
             .when_some(self.apply_save_error(), |band, message| {
                 band.child(
-                    issue(message.into(), false).debug_selector(|| "settings-apply-error".into()),
+                    theme::settings_notice(false, theme, scale)
+                        .debug_selector(|| "settings-apply-error".into())
+                        .child(message.to_owned()),
                 )
             })
             .when(self.search_blocks_apply(cx), |band| {
@@ -120,12 +123,24 @@ impl SettingsWindow {
                     .justify_end()
                     .gap(theme.px(7., scale))
                     .child(
-                        div()
-                            .debug_selector(|| format!("settings-change-count:{count}"))
-                            .child(count),
+                        theme::settings_secondary(theme, scale)
+                            .flex()
+                            .items_center()
+                            .flex_auto()
+                            .debug_selector(move || {
+                                format!("settings-change-count:변경 {changed}개")
+                            })
+                            .child("변경\u{a0}")
+                            .child(
+                                div()
+                                    .text_color(theme::SETTINGS_ACCENT)
+                                    .font_weight(FontWeight::BOLD)
+                                    .child(changed.to_string()),
+                            )
+                            .child("개"),
                     )
                     .child(
-                        theme::settings_button(
+                        theme::settings_control(
                             "되돌리기",
                             button_kind(can_revert, false),
                             theme,
@@ -146,7 +161,6 @@ impl SettingsWindow {
                                     && !this.any_composing(cx)
                                 {
                                     this.edits.revert(cx);
-                                    this.remeasure = true;
                                     cx.notify();
                                 }
                             }))

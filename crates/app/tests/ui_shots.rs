@@ -1,0 +1,383 @@
+//! Read back real GPUI rendering for game-free visual review in an isolated test process.
+
+#![cfg(all(windows, debug_assertions))]
+
+#[path = "ui_shots/fixtures.rs"]
+mod fixtures;
+
+use std::{
+    cell::Cell,
+    collections::BTreeSet,
+    path::{Path, PathBuf},
+    rc::Rc,
+    time::Duration,
+};
+
+use anyhow::{Context as _, Result, anyhow, bail, ensure};
+use exile_app::{
+    overlay::settings_rect,
+    session::{NoticeLevel, UiNotice},
+    ui::{
+        DebugPanel, GuidePanel,
+        acquire_popup::AcquireView,
+        cheatsheets::CheatSheetView,
+        guide_select::{self, GuideSelect},
+        icon_set::IconSet,
+        item_menu::ItemMenuWindow,
+        map_info::MapInfoView,
+        map_tracker::MapTrackerView,
+        search_menu::{self, MenuRow, SearchMenu},
+        settings_window::{SettingsSection, SettingsWindow, UiSettings},
+        theme::{self, Theme},
+        toast::{NoticeQueue, NoticeView},
+    },
+};
+use exile_core::{
+    cheatsheets::SheetTab,
+    geometry::PhysicalRect,
+    settings::{Hotkey, Settings},
+};
+use exile_platform::{Hwnd, window as native_window};
+use gpui::{
+    AppContext as _, AsyncApp, Context, QuitMode, Render, Window, WindowBackgroundAppearance,
+    WindowKind, WindowOptions,
+};
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+const FONT_SIZE: u8 = 14;
+const SETTINGS: [SettingsSection; 8] = [
+    SettingsSection::General,
+    SettingsSection::Client,
+    SettingsSection::Hotkeys,
+    SettingsSection::Advanced,
+    SettingsSection::Guide,
+    SettingsSection::MapInfo,
+    SettingsSection::ChatMacros,
+    SettingsSection::SearchStrings,
+];
+
+#[test]
+#[ignore = "captures native GPUI windows via tools/ui-shots.ps1"]
+fn capture_ui() -> Result<()> {
+    let out = std::env::var_os("EXILE_GPUI_UI_SHOTS").context("EXILE_GPUI_UI_SHOTS is required")?;
+    let out = std::path::absolute(out)?;
+    std::fs::create_dir_all(&out)?;
+    let only = match std::env::var("EXILE_GPUI_UI_SHOTS_ONLY") {
+        Ok(names) => names
+            .split(',')
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(|name| name.strip_suffix(".png").unwrap_or(name).to_owned())
+            .collect(),
+        Err(std::env::VarError::NotPresent) => BTreeSet::new(),
+        Err(error) => return Err(error.into()),
+    };
+    let home = match std::env::var_os("EXILE_GPUI_HOME") {
+        Some(path) => tempfile::tempdir_in(path)?,
+        None => tempfile::tempdir()?,
+    };
+    let search_list = home.path().join("search_strings.toml");
+    std::fs::write(&search_list, fixtures::SEARCH_LIST)?;
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
+    let mut base = Settings::default();
+    base.hotkeys.universal = Some(Hotkey::parse("Ctrl+F3")?);
+    base.chat_macros.fast_travel.truncate(2);
+    base.chat_macros.custom.truncate(1);
+    let model = fixtures::session(&fixtures, &base)?;
+    exile_platform::dpi::enable_per_monitor_v2()?;
+    let (work, _) = native_window::settings_work_area(None)?;
+    // Hidden gallery windows render at scale 1, like the fixed sizes of the other shots.
+    let settings_content = SettingsWindow::content_size(FONT_SIZE, 1.);
+    ensure!(
+        settings_content == (780, 620),
+        "expected a 780×620 settings window, got {settings_content:?}",
+    );
+    let rect = settings_rect(work, settings_content, None);
+    let settings_size = (rect.width, rect.height);
+    let mut gallery = Gallery {
+        out,
+        origin: (work.x + 32, work.y + 32),
+        filtering: !only.is_empty(),
+        only,
+        failed: 0,
+    };
+    let result = Rc::new(Cell::new(None));
+    let finished = result.clone();
+    gpui_platform::application()
+        .with_quit_mode(QuitMode::Explicit)
+        .run(move |cx| {
+            cx.set_global(Theme {
+                font_family: theme::FONT_FAMILY.into(),
+                font_size: FONT_SIZE,
+            });
+            cx.set_global(IconSet::load(&fixtures.join("datapack-mini")));
+            let model = cx.new(|_| model);
+            let settings = cx.new(|_| {
+                UiSettings::new(base, home.path().join("settings.toml"), search_list, |_| {
+                    Ok(())
+                })
+            });
+            let fonts = cx.text_system().all_font_names();
+            cx.spawn(async move |cx| {
+                let _home = home;
+                for section in SETTINGS {
+                    let name = format!("settings-{}", section.token());
+                    gallery
+                        .shot(cx, &name, settings_size, |window, cx| {
+                            SettingsWindow::new(
+                                settings.clone(),
+                                model.clone(),
+                                fonts.clone(),
+                                section,
+                                window,
+                                cx,
+                            )
+                        })
+                        .await;
+                }
+                gallery
+                    .shot(cx, "guide-panel", (640, 110), |_, cx| {
+                        GuidePanel::new(model.clone(), cx)
+                    })
+                    .await;
+                gallery
+                    .shot(
+                        cx,
+                        "guide-select",
+                        guide_select::physical_size(FONT_SIZE, 2),
+                        |_, cx| GuideSelect::new(model.clone(), cx),
+                    )
+                    .await;
+                gallery
+                    .shot(cx, "map-info", (400, 280), |_, _| {
+                        MapInfoView::new(fixtures::map_report(), true)
+                    })
+                    .await;
+                gallery
+                    .shot(cx, "map-tracker", (380, 460), |_, _| {
+                        MapTrackerView::new(fixtures::map_tracker())
+                    })
+                    .await;
+                gallery
+                    .shot(
+                        cx,
+                        "item-menu",
+                        (ItemMenuWindow::width(FONT_SIZE, 640), 128),
+                        |_, _| {
+                            ItemMenuWindow::new(vec![
+                                "아이템 위키".into(),
+                                "거래소 검색".into(),
+                                "빌드 참고".into(),
+                            ])
+                        },
+                    )
+                    .await;
+                let rows = search_rows();
+                let size = (
+                    search_menu::menu_width(FONT_SIZE, 640),
+                    search_menu::window_height(&rows, FONT_SIZE),
+                );
+                gallery
+                    .shot(cx, "search-menu", size, |_, cx| {
+                        let mut menu = SearchMenu::default();
+                        menu.set_rows(rows, cx);
+                        menu
+                    })
+                    .await;
+                gallery
+                    .shot(cx, "cheatsheets", (760, 540), |_, _| {
+                        CheatSheetView::new(SheetTab::HeistExpedition)
+                    })
+                    .await;
+                if gallery.select("acquire-popup") {
+                    let purchase = cx.update(|cx| fixtures::purchase(model.read(cx)));
+                    let captured = match purchase {
+                        Ok(purchase) => {
+                            gallery
+                                .capture(cx, "acquire-popup", (240, 92), |_, cx| {
+                                    AcquireView::new(
+                                        model.clone(),
+                                        purchase,
+                                        240,
+                                        Rc::default(),
+                                        Rc::new(|_, _| {}),
+                                        cx,
+                                    )
+                                })
+                                .await
+                        }
+                        Err(error) => Err(error),
+                    };
+                    gallery.report("acquire-popup", captured);
+                }
+                gallery
+                    .shot(cx, "calibrate", (640, 360), fixtures::calibrate)
+                    .await;
+                gallery
+                    .shot(cx, "debug-panel", (610, 307), |_, cx| {
+                        DebugPanel::new(model.clone(), cx)
+                    })
+                    .await;
+                gallery
+                    .shot(cx, "toast", (310, 48), |_, _| {
+                        let notice = UiNotice::new(
+                            "sample",
+                            "견본 가이드를 불러왔습니다",
+                            NoticeLevel::Info,
+                        );
+                        let id = NoticeQueue::default().push(notice.clone(), None);
+                        NoticeView::new(id, &notice, None, (310, 48), Rc::default())
+                    })
+                    .await;
+                for name in std::mem::take(&mut gallery.only) {
+                    gallery.report(&name, Err(anyhow!("unknown screenshot name")));
+                }
+                finished.set(Some(gallery.failed));
+                cx.update(|cx| cx.quit());
+            })
+            .detach();
+        });
+    let failed = result
+        .take()
+        .context("GPUI exited before capture completed")?;
+    ensure!(failed == 0, "{failed} UI screenshot(s) failed");
+    Ok(())
+}
+
+struct Gallery {
+    out: PathBuf,
+    origin: (i32, i32),
+    filtering: bool,
+    only: BTreeSet<String>,
+    failed: usize,
+}
+
+impl Gallery {
+    fn select(&mut self, name: &str) -> bool {
+        !self.filtering || self.only.remove(name)
+    }
+
+    fn report(&mut self, name: &str, result: Result<PathBuf>) {
+        match result {
+            Ok(path) => println!("{}", path.display()),
+            Err(error) => {
+                self.failed += 1;
+                eprintln!("{name}: {error:#}");
+            }
+        }
+    }
+
+    async fn shot<V: Render + 'static>(
+        &mut self,
+        cx: &mut AsyncApp,
+        name: &str,
+        size: (u32, u32),
+        build: impl FnOnce(&mut Window, &mut Context<V>) -> V,
+    ) {
+        if self.select(name) {
+            let result = self.capture(cx, name, size, build).await;
+            self.report(name, result);
+        }
+    }
+
+    async fn capture<V: Render + 'static>(
+        &self,
+        cx: &mut AsyncApp,
+        name: &str,
+        (width, height): (u32, u32),
+        build: impl FnOnce(&mut Window, &mut Context<V>) -> V,
+    ) -> Result<PathBuf> {
+        // The pinned VisualTestAppContext is macOS-only. DirectX can read the
+        // scene back on Windows even when the native window stays hidden.
+        let window = cx.update(|cx| {
+            cx.open_window(
+                WindowOptions {
+                    kind: WindowKind::PopUp,
+                    show: false,
+                    focus: false,
+                    is_resizable: false,
+                    is_movable: false,
+                    is_minimizable: false,
+                    titlebar: None,
+                    window_background: WindowBackgroundAppearance::Transparent,
+                    ..Default::default()
+                },
+                |window, cx| cx.new(|cx| build(window, cx)),
+            )
+        })?;
+        let captured = async {
+            let hwnd = cx.update_window(window.into(), |_, window, _| -> Result<_> {
+                let RawWindowHandle::Win32(handle) = window.window_handle()?.as_raw() else {
+                    bail!("expected a Win32 window");
+                };
+                Ok(Hwnd(handle.hwnd.get()))
+            })??;
+            let (x, y) = self.origin;
+            // Moving onto the primary monitor can change the native frame at its DPI.
+            for _ in 0..2 {
+                let outer =
+                    native_window::outer_rect(hwnd).context("measure hidden native window")?;
+                let (frame_w, frame_h) = native_window::settings_frame(hwnd, outer)?;
+                let target = PhysicalRect {
+                    x,
+                    y,
+                    width: width + frame_w,
+                    height: height + frame_h,
+                };
+                if outer == target {
+                    break;
+                }
+                native_window::place_now(hwnd, target)?;
+            }
+            // Allow queued resize events and the search settings' fixture read to settle.
+            cx.background_executor()
+                .timer(Duration::from_millis(64))
+                .await;
+            cx.update_window(window.into(), |_, window, cx| {
+                window.draw(cx).clear(cx);
+                window.render_to_image()
+            })?
+        }
+        .await;
+        cx.update_window(window.into(), |_, window, _| window.remove_window())?;
+        let image = captured?;
+        ensure!(
+            image.dimensions() == (width, height),
+            "expected {width}×{height} client pixels, got {}×{}",
+            image.width(),
+            image.height()
+        );
+        ensure!(
+            image
+                .pixels()
+                .any(|pixel| pixel[3] != 0 && *pixel != image[(0, 0)]),
+            "rendered image is blank"
+        );
+        let path = self.out.join(format!("{name}.png"));
+        let output = path.clone();
+        cx.background_executor()
+            .spawn(async move {
+                image
+                    .save(&output)
+                    .with_context(|| format!("save {}", output.display()))
+            })
+            .await?;
+        Ok(path)
+    }
+}
+
+fn search_rows() -> Vec<MenuRow> {
+    let mut rows = vec![MenuRow::Header("상인".into())];
+    rows.extend(
+        ["이동 속도", "생명력"]
+            .into_iter()
+            .enumerate()
+            .map(|(entry_index, name)| MenuRow::Item {
+                list_id: "vendor".into(),
+                entry_index,
+                name: name.into(),
+            }),
+    );
+    rows.extend([MenuRow::Separator, MenuRow::GuideSelect, MenuRow::Calibrate]);
+    rows
+}

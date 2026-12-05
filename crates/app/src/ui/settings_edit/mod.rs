@@ -1,12 +1,12 @@
 use std::ops::RangeInclusive;
 
 use exile_core::settings::{
-    COPY_WAIT_MS_RANGE, LONG_PRESS_MS_RANGE, LOOKAHEAD_STEPS_RANGE, PASTE_DELAY_MS_RANGE,
-    SettingKey, Settings, TOLERANCE_RANGE, WHEEL_THROTTLE_MS_RANGE, binding_label,
+    COPY_WAIT_MS_RANGE, Hotkey, Hotkeys, LONG_PRESS_MS_RANGE, LOOKAHEAD_STEPS_RANGE,
+    PASTE_DELAY_MS_RANGE, SettingKey, Settings, TOLERANCE_RANGE, WHEEL_THROTTLE_MS_RANGE,
 };
 use gpui::{Context, Div, SharedString, Window, div, prelude::*};
 
-use super::{ERROR_TEXT, SettingsSection, SettingsWindow};
+use super::{SettingsSection, SettingsWindow};
 use crate::ui::theme::{self, ButtonKind, Theme};
 
 use SettingKey::*;
@@ -98,80 +98,29 @@ const CAPTURE_TOLERANCE: NumberField = NumberField {
 };
 const OTHER_NUMBERS: [NumberField; 2] = [LOOKAHEAD, CAPTURE_TOLERANCE];
 
-const HOTKEYS: [SettingKey; 13] = [
-    GuidePrev,
-    GuideNext,
-    GuideHint,
-    Omni,
-    Universal,
-    ToggleGuide,
-    ToggleGuideSelect,
-    ToggleSettings,
-    ToggleDebug,
-    ToggleCheatSheet,
-    ToggleMapTracker,
-    FastTravel,
-    CustomMacros,
+type HotkeyField = (SettingKey, fn(&Hotkeys) -> Option<Hotkey>);
+const COMMON_HOTKEYS: [HotkeyField; 6] = [
+    (Omni, |keys| Some(keys.omni)),
+    (Universal, |keys| keys.universal),
+    (ToggleSettings, |keys| keys.toggle_settings),
+    (ToggleDebug, |keys| keys.toggle_debug),
+    (ToggleCheatSheet, |keys| keys.toggle_cheatsheet),
+    (ToggleMapTracker, |keys| keys.toggle_map_tracker),
+];
+const GUIDE_HOTKEYS: [HotkeyField; 5] = [
+    (GuidePrev, |keys| Some(keys.guide_prev)),
+    (GuideNext, |keys| Some(keys.guide_next)),
+    (ToggleGuide, |keys| keys.toggle_guide),
+    (ToggleGuideSelect, |keys| keys.toggle_guide_select),
+    (GuideHint, |keys| keys.guide_hint),
+];
+const MACRO_HOTKEYS: [HotkeyField; 2] = [
+    (FastTravel, |keys| keys.fast_travel),
+    (CustomMacros, |keys| keys.custom_macros),
 ];
 const DEBUG_FLAGS: [(SettingKey, &str); 2] =
     [(Panel, "디버그 패널"), (ForceRedraw, "강제 다시 그리기")];
 const SAVE_FAILED_CAPTURE_LABEL: &str = "실패 캡처 저장";
-
-pub(super) fn measure_labels(
-    section: SettingsSection,
-    theme: &Theme,
-    scale: f32,
-    window: &Window,
-) -> gpui::Pixels {
-    let font = gpui::font(theme.font_family.clone());
-    let font_size = theme.px(theme::FONT_SIZE, scale);
-    let width = |label: &'static str| {
-        let run = gpui::TextRun {
-            len: label.len(),
-            font: font.clone(),
-            color: gpui::white(),
-            background_color: None,
-            underline: None,
-            strikethrough: None,
-        };
-        window
-            .text_system()
-            .layout_line(label, font_size, &[run], None)
-            .width
-    };
-    let widest = match section {
-        SettingsSection::General => ["글꼴", "글자 크기", binding_label(MapInfoEnabled.name())]
-            .into_iter()
-            .chain(DEBUG_FLAGS.map(|(_, label)| label))
-            .map(width)
-            .fold(gpui::px(0.), gpui::Pixels::max),
-        SettingsSection::Client => CLIENT_PATHS
-            .iter()
-            .map(|&(_, label, _)| label)
-            .chain([GAME_EXE_NAMES_LABEL])
-            .map(width)
-            .fold(gpui::px(0.), gpui::Pixels::max),
-        SettingsSection::Hotkeys => HOTKEYS
-            .into_iter()
-            .chain([GamePassiveTree])
-            .map(|key| width(binding_label(key.name())))
-            .chain(TIMINGS.iter().map(|field| width(field.label)))
-            .chain([width(FAST_TRAVEL_LABEL), width(CUSTOM_MACRO_LABEL)])
-            .fold(gpui::px(0.), gpui::Pixels::max),
-        SettingsSection::ScreenChecks => {
-            width(CAPTURE_TOLERANCE.label).max(width(SAVE_FAILED_CAPTURE_LABEL))
-        }
-        SettingsSection::Guide => width("자동 숨김")
-            .max(width(LOOKAHEAD.label))
-            .max(width(GUIDE_PATH.1)),
-        SettingsSection::SearchStrings => ["목록 id", "이름", "값", "시작", "최소", "최대"]
-            .into_iter()
-            .map(width)
-            .fold(gpui::px(0.), gpui::Pixels::max),
-    };
-    gpui::px(f32::from(widest).ceil()) + theme.px(9., scale)
-}
-
 struct SettingHint(&'static str);
 
 impl gpui::Render for SettingHint {
@@ -179,25 +128,27 @@ impl gpui::Render for SettingHint {
         let scale = window.scale_factor();
         let theme = cx.global::<Theme>();
         theme::panel(theme, scale)
-            .bg(gpui::rgb(0x202020))
+            .bg(theme::SETTINGS_CHROME)
+            .border_color(theme::SETTINGS_CONTROL_BORDER)
             .max_w(theme.px(280., scale))
-            .text_color(gpui::white())
             .child(self.0)
     }
 }
 
 impl SettingsWindow {
-    pub(super) fn setting_label(
-        &self,
-        label: &'static str,
-        help: Option<&'static str>,
-        scale: f32,
-        theme: &Theme,
-    ) -> Div {
-        let row = div()
-            .w(self.label_width)
-            .flex_shrink_0()
-            .pr(theme.px(9., scale));
+    pub(super) fn feature_is_off(&self, section: SettingsSection) -> bool {
+        let settings = self.edits.pending.pending();
+        match section {
+            SettingsSection::MapInfo => !settings.map_info.enabled,
+            SettingsSection::ChatMacros => {
+                settings.hotkeys.fast_travel.is_none() && settings.hotkeys.custom_macros.is_none()
+            }
+            _ => false,
+        }
+    }
+
+    pub(super) fn setting_label(&self, label: &'static str, help: Option<&'static str>) -> Div {
+        let row = div().min_w_0();
         if let Some(help) = help {
             row.child(
                 div()
@@ -227,7 +178,7 @@ fn issue(message: SharedString, warning: bool) -> Div {
         .text_color(if warning {
             theme::WARNING
         } else {
-            gpui::rgb(ERROR_TEXT)
+            theme::SETTINGS_ERROR
         })
         .child(message)
 }

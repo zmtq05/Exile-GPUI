@@ -9,17 +9,20 @@ use std::{
     },
 };
 
-use exile_core::{log::LogEvent, search_strings::SearchStrings, settings::Settings};
+use exile_core::{
+    geometry::PhysicalRect, log::LogEvent, search_strings::SearchStrings, settings::Settings,
+};
 use exile_platform::log_reader::LogStatus;
 use gpui::{
     AppContext, ClipboardItem, Entity, EntityInputHandler as _, Modifiers, MouseButton,
-    MouseDownEvent, PlatformInput, TestAppContext, TestDispatcher, VisualTestContext, WindowHandle,
-    px,
+    MouseDownEvent, PlatformInput, ScrollDelta, ScrollEvent, TestAppContext, TestDispatcher,
+    VisualTestContext, WindowHandle, point, px, size,
 };
 
-use super::{SettingsFit, SettingsSection, SettingsWindow, UiSettings};
+use super::{SettingsSection, SettingsWindow, UiSettings};
 use crate::{
     omni::DetectOutcome,
+    overlay::settings_rect,
     ui::{SessionModel, theme::Theme},
 };
 
@@ -80,7 +83,7 @@ fn open_window(
             settings.clone(),
             session.clone(),
             Vec::new(),
-            SettingsSection::Hotkeys,
+            SettingsSection::Advanced,
             window,
             cx,
         )
@@ -115,8 +118,8 @@ fn diagnostic_copy_reads_live_state_with_debug_panel_off() {
     let handle = open_window(&mut app, &settings, &session);
     let cx = VisualTestContext::from_window(*handle, &app).into_mut();
     cx.run_until_parked();
-    let general = cx.debug_bounds("settings-section-일반").unwrap().center();
-    cx.simulate_click(general, Modifiers::default());
+    let advanced = cx.debug_bounds("settings-section-고급").unwrap().center();
+    cx.simulate_click(advanced, Modifiers::default());
     let copy = cx
         .debug_bounds("settings-copy-diagnostics")
         .unwrap()
@@ -211,8 +214,8 @@ fn diagnostic_copy_reports_background_failure_until_a_successful_retry() {
     let cx = VisualTestContext::from_window(*handle, &app).into_mut();
     cx.run_until_parked();
     let modifiers = Modifiers::default();
-    let general = cx.debug_bounds("settings-section-일반").unwrap().center();
-    cx.simulate_click(general, modifiers);
+    let advanced = cx.debug_bounds("settings-section-고급").unwrap().center();
+    cx.simulate_click(advanced, modifiers);
     let copy = cx
         .debug_bounds("settings-copy-diagnostics")
         .unwrap()
@@ -260,8 +263,8 @@ fn diagnostic_copy_preserves_clipboard_for_non_left_clicks_and_composition() {
     let cx = VisualTestContext::from_window(*handle, &app).into_mut();
     cx.run_until_parked();
     let modifiers = Modifiers::default();
-    let general = cx.debug_bounds("settings-section-일반").unwrap().center();
-    cx.simulate_click(general, modifiers);
+    let advanced = cx.debug_bounds("settings-section-고급").unwrap().center();
+    cx.simulate_click(advanced, modifiers);
     let position = cx
         .debug_bounds("settings-copy-diagnostics")
         .unwrap()
@@ -332,15 +335,25 @@ fn diagnostic_copy_preserves_clipboard_for_non_left_clicks_and_composition() {
 }
 
 #[test]
-fn measured_settings_resize_for_sections_but_not_for_text_edits() {
+fn settings_size_scales_with_font_and_dpi_and_fits_the_work_area() {
+    let work = PhysicalRect {
+        x: 0,
+        y: 0,
+        width: 760,
+        height: 600,
+    };
+    let base = SettingsWindow::content_size(14, 1.);
+    assert_eq!(base, (780, 620));
+    let larger = SettingsWindow::content_size(16, 1.);
+    assert!(larger.0 > base.0 && larger.1 > base.1);
+    assert_eq!(SettingsWindow::content_size(14, 1.25), (975, 775));
+    assert_eq!(settings_rect(work, larger, None), work);
+}
+
+#[test]
+fn settings_sections_and_text_edits_share_the_same_viewport() {
     let mut app = TestAppContext::single();
-    let (path, settings, session) = setup(&mut app, "fit", |_| Ok(()));
-    let (updates, _changed) = async_channel::bounded(1);
-    let fit = Rc::new(SettingsFit {
-        limits: Cell::new((420, 250)),
-        measured: Cell::default(),
-        updates,
-    });
+    let (path, settings, session) = setup(&mut app, "viewport", |_| Ok(()));
     let handle = app.add_window(|window, cx| {
         SettingsWindow::new(
             settings,
@@ -350,15 +363,12 @@ fn measured_settings_resize_for_sections_but_not_for_text_edits() {
             window,
             cx,
         )
-        .fit_to_work_area(fit.clone())
     });
     let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    let viewport = size(px(420.), px(380.));
+    cx.simulate_resize(viewport);
     cx.run_until_parked();
-    let start = fit.measured.get().unwrap();
-    assert!(
-        start.1.1 < 250,
-        "a short section should not fill the work area: {start:?}"
-    );
+    let close = cx.debug_bounds("settings-close").unwrap();
     for selector in [
         "settings-game_exe_names-0-up",
         "settings-game_exe_names-0-down",
@@ -366,27 +376,43 @@ fn measured_settings_resize_for_sections_but_not_for_text_edits() {
         "settings-game_exe_names-add-disabled",
     ] {
         let control = cx.debug_bounds(selector).unwrap();
-        assert!(control.right() <= px(start.1.0 as f32));
-        assert!(control.bottom() <= px(start.1.1 as f32));
+        assert!(control.right() <= viewport.width);
+        assert!(control.bottom() <= viewport.height);
     }
     let field = cx.debug_bounds("settings-log_file").unwrap().center();
     cx.simulate_click(field, Modifiers::default());
     cx.simulate_input("log.txt");
     cx.run_until_parked();
-    assert_eq!(fit.measured.get(), Some(start));
-    assert!(cx.debug_bounds("settings-apply-band").unwrap().bottom() <= px(start.1.1 as f32));
+    assert_eq!(cx.debug_bounds("settings-close").unwrap(), close);
+    assert!(cx.debug_bounds("settings-apply-band").unwrap().bottom() <= viewport.height);
 
     let hotkeys = cx.debug_bounds("settings-section-단축키").unwrap().center();
     cx.simulate_click(hotkeys, Modifiers::default());
     cx.run_until_parked();
-    let (section, (width, height)) = fit.measured.get().unwrap();
-    assert_eq!(section, SettingsSection::Hotkeys);
-    assert!(width <= 420);
-    assert_eq!(height, 250);
+    assert_eq!(cx.debug_bounds("settings-close").unwrap(), close);
     let reset = cx.debug_bounds("settings-hotkeys-reset-disabled").unwrap();
-    let first_key = cx.debug_bounds("settings-guide_prev").unwrap();
-    assert!(reset.right() <= px(width as f32));
+    let first_key = cx.debug_bounds("settings-omni").unwrap();
+    assert!(reset.right() <= viewport.width);
     assert!(reset.bottom() <= first_key.top());
+
+    let guide = cx.debug_bounds("settings-section-가이드").unwrap().center();
+    cx.simulate_click(guide, Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(cx.debug_bounds("settings-close").unwrap(), close);
+    let selector = "character-condition-league-start";
+    let control = cx.debug_bounds(selector).unwrap();
+    assert!(control.top() >= viewport.height, "{control:?}");
+    cx.simulate_event(ScrollEvent {
+        position: point(px(360.), px(220.)),
+        delta: ScrollDelta::Pixels(point(px(0.), px(220.) - control.center().y)),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+    let control = cx.debug_bounds(selector).unwrap();
+    assert!(
+        control.top() >= close.bottom() && control.bottom() <= viewport.height,
+        "{control:?}"
+    );
     std::fs::remove_file(path).unwrap();
 }
 
@@ -477,7 +503,7 @@ fn quit_after_background_save_prevents_restart() {
     settings.update(&mut app, |settings, cx| {
         let mut pending = settings.base.clone();
         pending.timing.copy_wait_ms = 110;
-        settings.submit_apply(&pending, SettingsSection::Hotkeys, cx);
+        settings.submit_apply(&pending, SettingsSection::Advanced, cx);
     });
 
     while dispatcher.tick(true) {}

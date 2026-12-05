@@ -30,6 +30,9 @@ embed-resource = "3"
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
 
+[target.'cfg(windows)'.dev-dependencies]
+gpui_platform = { workspace = true, features = ["test-support"] }
+
 [[bin]]
 name = "exile-gpui"
 path = "src/main.rs"

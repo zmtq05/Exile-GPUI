@@ -51,9 +51,10 @@ fn narrow_viewport(cx: &mut VisualTestContext) -> Bounds<gpui::Pixels> {
     cx.update(|window, cx| {
         let scale = window.scale_factor();
         let border = theme::px(theme::BORDER_WIDTH, scale);
-        let inset = border + cx.global::<Theme>().px(6., scale);
+        let inset = border + cx.global::<Theme>().px(8., scale);
+        let top = (window.viewport_size().height - window.line_height()) / 2.;
         Bounds::new(
-            point(inset, border),
+            point(inset, top),
             size(
                 window.viewport_size().width - inset * 2.,
                 window.line_height(),

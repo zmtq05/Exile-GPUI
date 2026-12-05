@@ -396,7 +396,7 @@ fn reloading_requires_confirmation_when_only_the_add_list_form_has_text() {
 #[test]
 fn restart_apply_waits_until_search_changes_are_saved_or_reverted() {
     let mut editor = Editor::open(Some(SOURCE));
-    editor.click("settings-section-클라이언트");
+    editor.click("settings-section-게임 연결");
     editor.replace("settings-log_file", "test-client.log");
     assert!(editor.shows("settings-apply"));
     editor.click("settings-section-검색 목록");
@@ -419,7 +419,7 @@ fn restart_apply_waits_until_search_changes_are_saved_or_reverted() {
 #[test]
 fn composition_blocks_structural_buttons_and_restart_apply() {
     let mut editor = Editor::open(Some(SOURCE));
-    editor.click("settings-section-단축키");
+    editor.click("settings-section-고급");
     editor.click("settings-copy_wait_ms-plus");
     assert!(editor.shows("settings-apply"));
     editor.click("settings-section-검색 목록");
@@ -492,14 +492,14 @@ fn composition_blocks_structural_buttons_and_restart_apply() {
 #[test]
 fn search_composition_blocks_tab_navigation_and_global_revert() {
     let mut editor = Editor::open(Some(SOURCE));
-    editor.click("settings-section-단축키");
+    editor.click("settings-section-고급");
     editor.click("settings-copy_wait_ms-plus");
     editor.click("settings-section-검색 목록");
     editor.click("search-value");
     let input = editor.input("search-value");
     let nav = editor
         .cx
-        .debug_bounds("settings-section-단축키")
+        .debug_bounds("settings-section-고급")
         .unwrap()
         .center();
     let revert = editor.cx.debug_bounds("settings-revert").unwrap().center();
@@ -522,14 +522,14 @@ fn search_composition_blocks_tab_navigation_and_global_revert() {
         }
         assert!(input.read(cx).focus_handle(cx).is_focused(window));
     });
-    for selector in ["settings-section-단축키", "settings-revert"] {
+    for selector in ["settings-section-고급", "settings-revert"] {
         editor.click(selector);
         assert!(input.read_with(editor.cx, |input, _| input.is_composing()));
         assert!(editor.shows("search-editor"));
         assert!(editor.shows("settings-apply-band"));
     }
     input.update_in(editor.cx, |input, window, cx| input.unmark_text(window, cx));
-    editor.click("settings-section-단축키");
+    editor.click("settings-section-고급");
     assert!(editor.shows("settings-copy_wait_ms-value:110"));
     editor.click("settings-revert");
     assert!(!editor.shows("settings-apply-band"));

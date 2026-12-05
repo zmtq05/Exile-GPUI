@@ -800,11 +800,15 @@ fn assert_recording_consumes(opened: &mut Opened, stroke: &'static str, is_held:
 fn settings_sections_have_ordered_labels_and_round_trip_tokens() {
     let (opened, _dir, _) = open_pending(DEFAULT_SETTINGS_TOML);
     let positions = [
+        "settings-group-기본",
         "settings-section-일반",
-        "settings-section-클라이언트",
+        "settings-section-게임 연결",
         "settings-section-단축키",
-        "settings-section-화면 감지",
+        "settings-section-고급",
+        "settings-group-기능",
         "settings-section-가이드",
+        "settings-section-지도 정보",
+        "settings-section-채팅 매크로",
         "settings-section-검색 목록",
     ]
     .map(|section| opened.cx.debug_bounds(section).unwrap().top());
@@ -813,8 +817,10 @@ fn settings_sections_have_ordered_labels_and_round_trip_tokens() {
         (SettingsSection::General, "general"),
         (SettingsSection::Client, "client"),
         (SettingsSection::Hotkeys, "hotkeys"),
-        (SettingsSection::ScreenChecks, "screen-checks"),
+        (SettingsSection::Advanced, "advanced"),
         (SettingsSection::Guide, "guide"),
+        (SettingsSection::MapInfo, "map-info"),
+        (SettingsSection::ChatMacros, "chat-macros"),
         (SettingsSection::SearchStrings, "search-strings"),
     ] {
         assert_eq!(section.token(), token);
@@ -833,7 +839,7 @@ fn mixed_button_navigation_preserves_the_character_condition_draft() {
     let bandit = "character-condition-알리라";
     let nav = opened
         .cx
-        .debug_bounds("settings-section-클라이언트")
+        .debug_bounds("settings-section-게임 연결")
         .unwrap()
         .center();
     let modifiers = Modifiers::default();
@@ -841,7 +847,7 @@ fn mixed_button_navigation_preserves_the_character_condition_draft() {
         let center = opened.cx.debug_bounds(bandit).unwrap().center();
         opened.cx.update(|window, _| {
             let center = center.scale(window.scale_factor());
-            let selected = gpui::Background::from(gpui::rgb(0x26241A));
+            let selected = gpui::Background::from(gpui::rgb(0x241C13));
             window
                 .painted_quads()
                 .iter()
@@ -871,20 +877,20 @@ fn mixed_button_navigation_preserves_the_character_condition_draft() {
 #[test]
 fn clicking_a_key_field_records_next_key_and_shows_apply_band() {
     let (mut opened, _dir, _) = open_pending(DEFAULT_SETTINGS_TOML);
-    opened.click("settings-section-단축키");
+    opened.click("settings-section-가이드");
     record(&mut opened, "settings-guide_next", "f6");
     assert!(opened.shows("settings-guide_next-value:F6"));
     assert!(opened.shows("settings-change-count:변경 1개"));
-    opened.click("settings-section-클라이언트");
+    opened.click("settings-section-게임 연결");
     assert!(opened.shows("settings-change-count:변경 1개"));
-    opened.click("settings-section-단축키");
+    opened.click("settings-section-가이드");
     assert!(opened.shows("settings-guide_next-value:F6"));
 }
 
 #[test]
 fn escape_cancels_recording_keeps_value() {
     let (mut opened, _dir, _) = open_pending(DEFAULT_SETTINGS_TOML);
-    opened.click("settings-section-단축키");
+    opened.click("settings-section-가이드");
     opened.click("settings-guide_next");
     assert!(opened.shows("settings-recording"));
     assert_recording_consumes(&mut opened, "escape", false);
@@ -905,10 +911,10 @@ fn game_passive_tree_records_escape() {
 #[test]
 fn clicking_outside_cancels_recording() {
     let (mut opened, _dir, _) = open_pending(DEFAULT_SETTINGS_TOML);
-    opened.click("settings-section-단축키");
+    opened.click("settings-section-가이드");
     opened.click("settings-guide_next");
     assert!(opened.shows("settings-recording"));
-    opened.click("settings-section-단축키");
+    opened.click("settings-section-가이드");
     assert!(!opened.shows("settings-recording"));
     opened.cx.simulate_keystrokes("f6");
     assert!(opened.shows("settings-guide_next-value:F4"));
@@ -918,7 +924,7 @@ fn clicking_outside_cancels_recording() {
 #[test]
 fn recording_suppresses_settings_close_hotkey() {
     let (mut opened, _dir, _) = open_pending("[hotkeys]\ntoggle_settings = \"F10\"\n");
-    opened.click("settings-section-단축키");
+    opened.click("settings-section-가이드");
     opened.click("settings-guide_next");
     assert!(opened.shows("settings-recording"));
     assert_recording_consumes(&mut opened, "f10", true);
@@ -955,6 +961,8 @@ fn clear_sets_optional_hotkey_to_none() {
     opened.click("settings-universal-clear");
     assert!(opened.shows("settings-universal-value:(없음)"));
     assert!(opened.shows("settings-change-count:변경 1개"));
+    opened.click("settings-section-가이드");
+    assert!(opened.shows("settings-guide_next"));
     assert!(!opened.shows("settings-guide_next-clear"));
 }
 
@@ -975,7 +983,7 @@ fn hotkeys_tab_records_and_clears_map_tracker() {
 #[test]
 fn timing_steps_by_ten_and_stops_at_range_end() {
     let (mut opened, _dir, _) = open_pending("[timing]\ncopy_wait_ms = 0\n");
-    opened.click("settings-section-단축키");
+    opened.click("settings-section-고급");
     opened.click("settings-omni_long_press_ms-plus");
     assert!(opened.shows("settings-omni_long_press_ms-value:210"));
     assert!(opened.shows("settings-copy_wait_ms-minus-disabled"));
@@ -1012,31 +1020,41 @@ const CUSTOM_TIMING_AND_MACROS: &str = concat!(
 #[test]
 fn restoring_hotkeys_cancels_recording_and_saves_only_on_apply() {
     let source = format!(
-        "[hotkeys]\nguide_prev = 'F4'\nguide_hint = ''\ntoggle_settings = 'F10'\n{CUSTOM_TIMING_AND_MACROS}"
+        "[hotkeys]\nguide_prev = 'F4'\nguide_hint = ''\ntoggle_settings = 'F10'\nfast_travel = 'F7'\n{CUSTOM_TIMING_AND_MACROS}"
     );
-    let (mut opened, _dir, path) = open_pending_on(&source, SettingsSection::Hotkeys);
+    let (mut opened, _dir, path) = open_pending_on(&source, SettingsSection::Guide);
     assert!(opened.shows("settings-apply-disabled"));
     assert!(opened.shows("settings-guide_prev-value:F4"));
     assert!(opened.shows("settings-guide_hint-value:(없음)"));
-    opened.click("settings-guide_next");
+    opened.click("settings-section-채팅 매크로");
+    assert!(opened.shows("settings-fast_travel-value:F7"));
+    opened.click("settings-section-단축키");
+    opened.click("settings-omni");
     assert!(opened.shows("settings-recording"));
 
     opened.click(HOTKEY_RESET);
     assert!(!opened.shows("settings-recording"));
-    assert!(opened.shows("settings-guide_prev-value:F3"));
-    assert!(opened.shows("settings-guide_hint-value:Tab"));
     assert!(opened.shows("settings-toggle_settings-value:(없음)"));
     assert!(opened.shows("settings-hotkeys-reset-disabled"));
+    opened.click("settings-section-가이드");
+    assert!(opened.shows("settings-guide_prev-value:F3"));
+    assert!(opened.shows("settings-guide_hint-value:Tab"));
+    opened.click("settings-section-고급");
     assert!(opened.shows("settings-copy_wait_ms-value:170"));
+    opened.click("settings-section-채팅 매크로");
+    assert!(opened.shows("settings-fast_travel-value:(없음)"));
     assert!(opened.shows("settings-fast_travel-1:heist"));
     assert!(opened.shows("settings-custom-0:/afk test"));
     assert!(opened.shows("settings-apply"));
     assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
 
     opened.click("settings-revert");
-    assert!(opened.shows(HOTKEY_RESET));
+    assert!(opened.shows("settings-fast_travel-value:F7"));
+    opened.click("settings-section-가이드");
     assert!(opened.shows("settings-guide_prev-value:F4"));
     assert!(opened.shows("settings-guide_hint-value:(없음)"));
+    opened.click("settings-section-단축키");
+    assert!(opened.shows(HOTKEY_RESET));
     assert!(opened.shows("settings-toggle_settings-value:F10"));
     assert!(opened.shows("settings-apply-disabled"));
     opened.click(HOTKEY_RESET);
@@ -1122,17 +1140,21 @@ fn executable_list_ignores_non_left_clicks_and_active_composition() {
 #[test]
 fn hotkey_restore_ignores_non_left_clicks_and_active_composition() {
     let source = format!("[hotkeys]\nguide_prev = 'F4'\n{CUSTOM_TIMING_AND_MACROS}");
-    let (mut opened, _dir, path) = open_pending_on(&source, SettingsSection::Hotkeys);
+    let (mut opened, _dir, path) = open_pending_on(&source, SettingsSection::Advanced);
     opened.click("settings-copy_wait_ms-plus");
-    opened.click("settings-custom");
+    opened.click("settings-section-단축키");
     let input = settings_edit_input(&mut opened, SettingKey::CustomMacroCommands);
     assert_settings_button_guards(&mut opened, HOTKEY_RESET, &input, |opened| {
-        assert!(opened.shows("settings-guide_prev-value:F4"));
-        assert!(opened.shows("settings-copy_wait_ms-value:180"));
-        assert!(opened.shows("settings-custom-0:/afk test"));
+        assert!(opened.shows(HOTKEY_RESET));
         assert!(opened.shows("settings-change-count:변경 1개"));
         assert!(opened.shows("settings-apply-disabled"));
     });
+    opened.click("settings-section-가이드");
+    assert!(opened.shows("settings-guide_prev-value:F4"));
+    opened.click("settings-section-고급");
+    assert!(opened.shows("settings-copy_wait_ms-value:180"));
+    opened.click("settings-section-채팅 매크로");
+    assert!(opened.shows("settings-custom-0:/afk test"));
     assert_eq!(std::fs::read_to_string(path).unwrap(), source);
 }
 
@@ -1223,7 +1245,7 @@ fn assert_settings_button_guards(
 
 #[test]
 fn moving_a_fast_travel_destination_updates_the_pending_order_and_reverts() {
-    let (mut opened, _dir, _) = open_pending_on(CHAT_MACRO_SETTINGS, SettingsSection::Hotkeys);
+    let (mut opened, _dir, _) = open_pending_on(CHAT_MACRO_SETTINGS, SettingsSection::ChatMacros);
     assert!(opened.shows("settings-fast_travel-0:guild"));
     assert!(opened.shows("settings-fast_travel-1:heist"));
     opened.click("settings-fast_travel-0-down");
@@ -1239,7 +1261,7 @@ fn moving_a_fast_travel_destination_updates_the_pending_order_and_reverts() {
 
 #[test]
 fn removing_a_fast_travel_destination_exposes_a_chip_that_appends_it() {
-    let (mut opened, _dir, _) = open_pending_on(CHAT_MACRO_SETTINGS, SettingsSection::Hotkeys);
+    let (mut opened, _dir, _) = open_pending_on(CHAT_MACRO_SETTINGS, SettingsSection::ChatMacros);
     assert!(!opened.shows("settings-fast_travel-add-guild"));
     opened.click("settings-fast_travel-0-remove");
     assert!(!opened.shows("settings-fast_travel-0:guild"));
@@ -1253,7 +1275,8 @@ fn removing_a_fast_travel_destination_exposes_a_chip_that_appends_it() {
 
 #[test]
 fn adding_a_custom_macro_trims_the_draft_clears_it_and_persists_after_apply() {
-    let (mut opened, _dir, path) = open_pending_on(CHAT_MACRO_SETTINGS, SettingsSection::Hotkeys);
+    let (mut opened, _dir, path) =
+        open_pending_on(CHAT_MACRO_SETTINGS, SettingsSection::ChatMacros);
     opened.click("settings-custom");
     opened.cx.simulate_input("  /oos  ");
     assert!(!opened.shows("settings-apply-band"));
@@ -1265,10 +1288,10 @@ fn adding_a_custom_macro_trims_the_draft_clears_it_and_persists_after_apply() {
     opened.cx.run_until_parked();
     assert_eq!(
         opened.outcomes.borrow().as_slice(),
-        [ApplyResult::RestartStarted(SettingsSection::Hotkeys)]
+        [ApplyResult::RestartStarted(SettingsSection::ChatMacros)]
     );
     opened.cx.update(|window, _| window.remove_window());
-    let mut reopened = reopen_pending(&path, SettingsSection::Hotkeys);
+    let mut reopened = reopen_pending(&path, SettingsSection::ChatMacros);
     assert!(reopened.shows("settings-custom-2:/oos"));
     assert!(!reopened.shows("settings-apply-band"));
 }
@@ -1279,7 +1302,7 @@ fn custom_macro_add_is_disabled_for_blank_drafts_and_at_nine_commands() {
         "[chat_macros]\nfast_travel = []\n",
         "custom = ['/one', '/two', '/three', '/four', '/five', '/six', '/seven', '/eight']\n",
     );
-    let (mut opened, _dir, _) = open_pending_on(source, SettingsSection::Hotkeys);
+    let (mut opened, _dir, _) = open_pending_on(source, SettingsSection::ChatMacros);
     assert!(opened.shows("settings-custom-add-disabled"));
     assert!(!opened.shows("settings-custom-add-error"));
     opened.click("settings-custom");
@@ -1310,7 +1333,7 @@ fn custom_macro_add_ignores_mouse_down_before_composition_redraw() {
 }
 
 fn assert_composing_macro_click_is_ignored(before_redraw: bool) {
-    let (mut opened, _dir, _) = open_pending_on(CHAT_MACRO_SETTINGS, SettingsSection::Hotkeys);
+    let (mut opened, _dir, _) = open_pending_on(CHAT_MACRO_SETTINGS, SettingsSection::ChatMacros);
     opened.click("settings-custom");
     opened.cx.simulate_input("/oos");
     let position = opened
@@ -1370,7 +1393,7 @@ fn poe2_fast_travel_explains_that_only_guild_appears_in_the_menu() {
             dir.path().join("search_strings.toml"),
             |_| Ok(()),
         ),
-        SettingsSection::Hotkeys,
+        SettingsSection::ChatMacros,
         Game::Poe2,
     );
     assert!(opened.shows("settings-fast_travel-poe2-note"));
@@ -1396,19 +1419,22 @@ fn map_mod_controls_are_poe1_only_and_poe2_saves_preserve_map_info() {
             dir.path().join("search_strings.toml"),
             |_| Ok(()),
         );
-        let mut opened = open_configured_for_game(settings, SettingsSection::General, game);
+        let mut opened = open_configured_for_game(settings, SettingsSection::MapInfo, game);
+        assert_eq!(opened.shows("settings-section-지도 정보"), visible);
         assert_eq!(opened.shows("settings-enabled"), visible);
         assert_eq!(opened.shows(MAP_MOD_SEARCH), visible);
         assert_eq!(opened.shows("map-mod-chip-crit-badge:치명"), visible);
         assert!(!opened.shows("settings-apply-band"));
 
         if game == Game::Poe2 {
+            assert!(opened.shows("settings-font-input"));
+            opened.click("settings-section-고급");
             opened.click("settings-panel");
             opened.click("settings-apply");
             opened.cx.run_until_parked();
             assert_eq!(
                 opened.outcomes.borrow().as_slice(),
-                [ApplyResult::RestartStarted(SettingsSection::General)]
+                [ApplyResult::RestartStarted(SettingsSection::Advanced)]
             );
             assert_eq!(
                 std::fs::read_to_string(&path).unwrap(),
@@ -1436,7 +1462,7 @@ fn poe2_applies_unrelated_edits_with_conflicting_map_overrides() {
         dir.path().join("search_strings.toml"),
         |_| Ok(()),
     );
-    let mut opened = open_configured_for_game(settings, SettingsSection::Hotkeys, Game::Poe2);
+    let mut opened = open_configured_for_game(settings, SettingsSection::Advanced, Game::Poe2);
     assert!(!opened.shows("settings-apply-band"));
 
     opened.click("settings-copy_wait_ms-plus");
@@ -1446,7 +1472,7 @@ fn poe2_applies_unrelated_edits_with_conflicting_map_overrides() {
 
     assert_eq!(
         opened.outcomes.borrow().as_slice(),
-        [ApplyResult::RestartStarted(SettingsSection::Hotkeys)]
+        [ApplyResult::RestartStarted(SettingsSection::Advanced)]
     );
     assert_eq!(
         std::fs::read_to_string(&path).unwrap(),
@@ -1461,7 +1487,7 @@ fn map_mod_chips_cycle_and_save_overrides() {
     const REFLECT_WARN: &str = "map-mod-chip-reflect_phys-badge:주의";
     const REFLECT_IGNORED: &str = "map-mod-chip-reflect_phys-badge:무시";
     let source = "# 설정 보존\n[map_info]\ncritical = [\n  'crit', # 기존 규칙\n] # 치명\nwarn = [] # 주의\nignored = [] # 무시\n";
-    let (mut opened, _dir, path) = open_pending(source);
+    let (mut opened, _dir, path) = open_pending_on(source, SettingsSection::MapInfo);
     assert!(opened.shows(REFLECT_CRITICAL));
     assert!(!opened.shows("settings-apply-band"));
 
@@ -1517,9 +1543,9 @@ fn map_mod_chips_cycle_and_save_overrides() {
     );
     assert_eq!(
         opened.outcomes.borrow().as_slice(),
-        [ApplyResult::RestartStarted(SettingsSection::General)]
+        [ApplyResult::RestartStarted(SettingsSection::MapInfo)]
     );
-    let mut reopened = reopen_pending(&path, SettingsSection::General);
+    let mut reopened = reopen_pending(&path, SettingsSection::MapInfo);
     assert!(reopened.shows(REFLECT_IGNORED));
     assert!(reopened.shows("map-mod-chip-reflect_ele-badge:주의"));
     assert!(reopened.shows("map-mod-chip-less_leech_cap-badge:치명"));
@@ -1548,7 +1574,7 @@ fn filter_map_mods(opened: &mut Opened, query: &str) {
 }
 
 #[test]
-fn font_row_preserves_map_mod_search_composition_and_requires_a_left_click() {
+fn returning_to_fonts_preserves_map_mod_search_composition_and_requires_a_left_click() {
     let (mut opened, _dir, _) = open_pending(MAP_MOD_OVERRIDES);
     let font_row = "settings-font-row:굴림";
     let position = opened.cx.debug_bounds(font_row).unwrap().center();
@@ -1563,7 +1589,13 @@ fn font_row_preserves_map_mod_search_composition_and_requires_a_left_click() {
         assert!(opened.changes().is_empty());
     }
 
+    opened.click("settings-section-지도 정보");
     opened.click(MAP_MOD_SEARCH);
+    let position = opened
+        .cx
+        .debug_bounds("settings-section-일반")
+        .unwrap()
+        .center();
     let search = opened.view.read_with(opened.cx, |view, _| {
         view.rendered_text_input().unwrap().clone()
     });
@@ -1588,6 +1620,7 @@ fn font_row_preserves_map_mod_search_composition_and_requires_a_left_click() {
             );
             assert!(input.focus_handle(cx).is_focused(window));
         });
+        assert!(opened.shows(MAP_MOD_SEARCH));
         assert!(opened.changes().is_empty());
     };
     for redraw in [false, true] {
@@ -1637,13 +1670,14 @@ fn font_row_preserves_map_mod_search_composition_and_requires_a_left_click() {
     });
     check_mark(&mut opened);
     search.update_in(opened.cx, |input, window, cx| input.unmark_text(window, cx));
+    opened.click("settings-section-일반");
     opened.click(font_row);
     assert!(matches!(opened.changes().as_slice(), [ui] if ui.font_family == "굴림"));
 }
 
 #[test]
 fn map_mod_search_filters_committed_labels_ids_and_patterns_without_editing() {
-    let (mut opened, _dir, path) = open_pending(MAP_MOD_OVERRIDES);
+    let (mut opened, _dir, path) = open_pending_on(MAP_MOD_OVERRIDES, SettingsSection::MapInfo);
     for query in [
         "  물리 피해 반사  ",
         "  ReFlEcT_PhYs  ",
@@ -1679,7 +1713,7 @@ fn map_mod_search_filters_committed_labels_ids_and_patterns_without_editing() {
 
 #[test]
 fn map_mod_search_composition_keeps_committed_matches_and_blocks_mutations() {
-    let (mut opened, _dir, _) = open_pending(MAP_MOD_OVERRIDES);
+    let (mut opened, _dir, _) = open_pending_on(MAP_MOD_OVERRIDES, SettingsSection::MapInfo);
     filter_map_mods(&mut opened, "reflect_");
     let search = opened.view.read_with(opened.cx, |view, _| {
         view.rendered_text_input().unwrap().clone()
@@ -1754,7 +1788,7 @@ fn map_mod_search_composition_keeps_committed_matches_and_blocks_mutations() {
 
 #[test]
 fn map_mod_reset_changes_draft_and_persists_only_after_apply() {
-    let (mut opened, _dir, path) = open_pending(MAP_MOD_OVERRIDES);
+    let (mut opened, _dir, path) = open_pending_on(MAP_MOD_OVERRIDES, SettingsSection::MapInfo);
     let overridden_badges = [
         "map-mod-chip-less_leech_cap-badge:치명",
         "map-mod-chip-reflect_ele-badge:주의",
@@ -1798,14 +1832,15 @@ fn map_mod_reset_changes_draft_and_persists_only_after_apply() {
     );
     assert_eq!(
         opened.outcomes.borrow().as_slice(),
-        [ApplyResult::RestartStarted(SettingsSection::General)]
+        [ApplyResult::RestartStarted(SettingsSection::MapInfo)]
     );
 }
 
 #[test]
 fn map_mod_reset_can_clear_redundant_and_unknown_entries_at_zero_count() {
-    let (mut opened, _dir, _) = open_pending(
+    let (mut opened, _dir, _) = open_pending_on(
         "[map_info]\nenabled = true\ncritical = [\"reflect_phys\"]\nwarn = [\"fixture_unknown\"]\n",
+        SettingsSection::MapInfo,
     );
     assert!(opened.shows(MAP_MOD_COUNT_0));
     opened.click(MAP_MOD_RESET);
@@ -1816,7 +1851,7 @@ fn map_mod_reset_can_clear_redundant_and_unknown_entries_at_zero_count() {
 
 #[test]
 fn map_mod_reset_and_chips_ignore_non_left_clicks_and_composition() {
-    let (mut opened, _dir, _) = open_pending(MAP_MOD_OVERRIDES);
+    let (mut opened, _dir, _) = open_pending_on(MAP_MOD_OVERRIDES, SettingsSection::MapInfo);
     let modifiers = Modifiers::default();
     for selector in [MAP_MOD_RESET, "map-mod-chip-reflect_phys"] {
         let position = opened.cx.debug_bounds(selector).unwrap().center();
@@ -1870,7 +1905,7 @@ fn map_mod_reset_and_chips_ignore_non_left_clicks_and_composition() {
 fn apply_writes_only_changed_keys_and_emits_restart() {
     let source = "# 설정 보존\n[timing]\ncopy_wait_ms = 100 # 대기\npaste_delay_ms = 100\n";
     let (mut opened, _dir, path) = open_pending(source);
-    opened.click("settings-section-단축키");
+    opened.click("settings-section-고급");
     opened.click("settings-copy_wait_ms-plus");
     assert!(opened.events.borrow().is_empty());
     assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
@@ -1882,14 +1917,14 @@ fn apply_writes_only_changed_keys_and_emits_restart() {
     );
     assert_eq!(
         opened.outcomes.borrow().as_slice(),
-        [ApplyResult::RestartStarted(SettingsSection::Hotkeys)]
+        [ApplyResult::RestartStarted(SettingsSection::Advanced)]
     );
 }
 
 #[test]
 fn apply_failure_shows_error_in_band_and_no_event() {
     let (mut opened, _dir, path) = open_pending(DEFAULT_SETTINGS_TOML);
-    opened.click("settings-section-단축키");
+    opened.click("settings-section-고급");
     opened.click("settings-copy_wait_ms-plus");
     std::fs::write(&path, "[broken").unwrap();
     opened.click("settings-close");
@@ -1935,7 +1970,7 @@ fn spawn_failure_rebases_editor_before_correction_and_retry() {
                 }
             },
         ),
-        SettingsSection::Hotkeys,
+        SettingsSection::Advanced,
     );
     opened.click("settings-copy_wait_ms-plus");
     opened.click("settings-apply");
@@ -1966,7 +2001,7 @@ fn spawn_failure_rebases_editor_before_correction_and_retry() {
         opened.outcomes.borrow().as_slice(),
         [
             ApplyResult::RestartFailed,
-            ApplyResult::RestartStarted(SettingsSection::Hotkeys)
+            ApplyResult::RestartStarted(SettingsSection::Advanced)
         ]
     );
 }
@@ -1974,7 +2009,7 @@ fn spawn_failure_rebases_editor_before_correction_and_retry() {
 #[test]
 fn closing_discards_pending() {
     let (mut opened, _dir, path) = open_pending(DEFAULT_SETTINGS_TOML);
-    opened.click("settings-section-단축키");
+    opened.click("settings-section-가이드");
     record(&mut opened, "settings-guide_next", "f6");
     assert!(!opened.cx.simulate_close());
     opened.cx.run_until_parked();
@@ -1989,14 +2024,14 @@ fn closing_discards_pending() {
     assert!(!opened.cx.simulate_close());
     assert_eq!(opened.events.borrow().as_slice(), [SettingsEvent::Close]);
     opened.cx.update(|window, _| window.remove_window());
-    let mut reopened = reopen_pending(&path, SettingsSection::Hotkeys);
+    let mut reopened = reopen_pending(&path, SettingsSection::Guide);
     assert!(reopened.shows("settings-guide_next-value:F4"));
     assert!(!reopened.shows("settings-apply-band"));
 }
 
 #[test]
 fn close_ignores_mixed_buttons_and_active_composition() {
-    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Hotkeys);
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Advanced);
     opened.click("settings-copy_wait_ms-plus");
     let close = "settings-close";
     opened.click(close);
@@ -2156,7 +2191,8 @@ fn closing_with_search_edits_warns_on_each_tab_and_search_actions_disarm_close()
 fn restart_apply_ignores_a_press_before_composition_redraw() {
     use exile_core::settings::SettingKey;
 
-    let (mut opened, _dir, path) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Hotkeys);
+    let (mut opened, _dir, path) =
+        open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Advanced);
     opened.click("settings-copy_wait_ms-plus");
     opened.click("settings-copy_wait_ms");
     let input = opened.view.read_with(opened.cx, |view, _| {
@@ -2195,7 +2231,7 @@ fn restart_apply_ignores_a_press_before_composition_redraw() {
 fn client_path_input_accepts_composition() {
     let (mut opened, _dir, path) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
     opened.click("settings-lookahead_steps-plus");
-    opened.click("settings-section-클라이언트");
+    opened.click("settings-section-게임 연결");
     assert!(!opened.shows("settings-apply-disabled"));
     opened.click("settings-log_file");
     let input = opened.view.read_with(opened.cx, |view, _| {
@@ -2239,7 +2275,7 @@ fn client_path_input_accepts_composition() {
     input.update_in(opened.cx, |input, window, cx| input.unmark_text(window, cx));
     opened.click("settings-section-단축키");
     assert!(!opened.shows("settings-apply-disabled"));
-    opened.click("settings-section-클라이언트");
+    opened.click("settings-section-게임 연결");
     input.read_with(opened.cx, |input, _| {
         assert!(!input.is_composing());
         assert_eq!(input.text(), "게임.log끝");
@@ -2248,7 +2284,8 @@ fn client_path_input_accepts_composition() {
 
 #[test]
 fn external_empty_executables_prevent_write_and_restart() {
-    let (mut opened, _dir, path) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Hotkeys);
+    let (mut opened, _dir, path) =
+        open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Advanced);
     opened.click("settings-copy_wait_ms-plus");
     let external = "[paths]\ngame_exe_names = []\n";
     std::fs::write(&path, external).unwrap();
@@ -2264,7 +2301,7 @@ fn external_empty_executables_prevent_write_and_restart() {
 
 #[test]
 fn recorded_alt_f4_consumes_repeats_until_fresh_press() {
-    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Hotkeys);
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
     opened.click("settings-guide_next");
     assert_recording_consumes(&mut opened, "alt-f4", false);
     assert!(opened.shows("settings-guide_next-value:Alt+F4"));
@@ -2359,7 +2396,7 @@ fn inactive_window_draw_outside_a_platform_frame_does_not_transfer_focus() {
 
 fn assert_inactive_window_keeps_root_focus(draw_before_platform_frame: bool) {
     use exile_core::settings::SettingKey;
-    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Hotkeys);
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Advanced);
     let root_focus = opened.cx.update(|window, cx| {
         assert!(!window.is_window_active());
         window.focused(cx).unwrap()
@@ -2429,12 +2466,29 @@ fn hotkey_controls_and_numeric_steppers_require_a_left_click_outside_composition
     let (mut opened, _dir, _) =
         open_pending_on("[hotkeys]\nuniversal = 'F8'\n", SettingsSection::Hotkeys);
     let input = settings_edit_input(&mut opened, SettingKey::PasteDelayMs);
-    for selector in [
-        "settings-paste_delay_ms-minus",
-        "settings-paste_delay_ms-plus",
-        "settings-universal-clear",
-        "settings-guide_next",
+    for (section, selector, value) in [
+        (
+            "settings-section-고급",
+            "settings-paste_delay_ms-minus",
+            None,
+        ),
+        (
+            "settings-section-고급",
+            "settings-paste_delay_ms-plus",
+            None,
+        ),
+        (
+            "settings-section-단축키",
+            "settings-universal-clear",
+            Some("settings-universal-value:F8"),
+        ),
+        (
+            "settings-section-가이드",
+            "settings-guide_next",
+            Some("settings-guide_next-value:F4"),
+        ),
     ] {
+        opened.click(section);
         assert_settings_button_guards(&mut opened, selector, &input, |opened| {
             opened.cx.update(|window, cx| {
                 let input = input.read(cx);
@@ -2445,8 +2499,9 @@ fn hotkey_controls_and_numeric_steppers_require_a_left_click_outside_composition
                     assert_eq!(input.text(), "100");
                 }
             });
-            assert!(opened.shows("settings-universal-value:F8"));
-            assert!(opened.shows("settings-guide_next-value:F4"));
+            if let Some(value) = value {
+                assert!(opened.shows(value));
+            }
             assert!(!opened.shows("settings-recording"));
             assert!(!opened.shows("settings-apply-band"));
             assert!(opened.events.borrow().is_empty());
