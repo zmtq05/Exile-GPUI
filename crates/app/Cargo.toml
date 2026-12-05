@@ -22,6 +22,7 @@ image = { workspace = true, features = ["jpeg"] }
 clap = { workspace = true, features = ["derive"] }
 same-file.workspace = true
 tempfile.workspace = true
+sha2.workspace = true
 
 [build-dependencies]
 embed-resource = "3"

@@ -52,5 +52,5 @@ Set-Content -LiteralPath (Join-Path $OutDir 'release-notes.md') -Value @"
 실행 파일은 서명되지 않아 Windows SmartScreen 경고가 표시될 수 있습니다.
 다운로드한 실행 파일 ZIP의 SHA-256 해시를 SHA256SUMS.txt의 값과 대조하세요.
 
-게임 데이터 팩은 별도 ZIP으로 이 릴리스에 첨부되며 SHA256SUMS.txt의 대상이 아닙니다.
+게임 데이터 팩은 앱이 처음 실행할 때 자동으로 내려받습니다.
 "@

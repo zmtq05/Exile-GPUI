@@ -2853,7 +2853,7 @@ fn startup_settings_reports_legacy_conflict_and_migrates_remaining_entries() {
 }
 
 #[test]
-fn missing_startup_pack_error_shows_both_install_locations() {
+fn missing_home_pack_error_explains_automatic_and_manual_install() {
     let temp = tempfile::tempdir().unwrap();
     let exe_dir = temp.path().join("exe");
     let home = temp.path().join("home");
@@ -2862,8 +2862,9 @@ fn missing_startup_pack_error_shows_both_install_locations() {
         let (pack_dir, pack) = load_startup_pack(&default_dir, None, game);
         let error = startup_pack_error(pack.unwrap_err(), pack_dir, &exe_dir, &home, game, None);
         let text = format!("{error:#}");
-        assert!(text.starts_with(&format!(
-            "데이터 팩을 실행 파일 옆이나 사용자 폴더의 {folder} 폴더에 풀어 넣으세요: ",
+        assert!(text.starts_with("앱을 다시 실행하면 데이터 팩을 자동으로 받습니다."));
+        assert!(text.contains(&format!(
+            "데이터 팩을 실행 파일 옆이나 사용자 폴더의 {folder} 폴더에 풀어 넣으세요"
         )));
         assert!(!text.contains(&exe_dir.display().to_string()));
         assert!(!text.contains(&home.display().to_string()));

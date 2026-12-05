@@ -1751,6 +1751,7 @@ dependencies = [
  "raw-window-handle",
  "reqwest_client",
  "same-file",
+ "sha2 0.11.1",
  "tempfile",
  "tray-icon",
 ]
@@ -1773,6 +1774,7 @@ dependencies = [
  "thiserror 2.0.21",
  "toml 1.2.1+spec-1.1.0",
  "toml_edit 0.25.19+spec-1.1.0",
+ "zip",
 ]
 
 [[package]]

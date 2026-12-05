@@ -1,6 +1,8 @@
 pub mod gems;
+pub mod install;
 pub mod items;
 pub mod load;
+pub mod manifest;
 pub mod meta;
 pub mod names;
 pub mod rewards;

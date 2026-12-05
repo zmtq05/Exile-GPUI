@@ -49,6 +49,7 @@
 
 ### 4.2 게임을 활성 상태로 유지하는 오버레이
 
+- GPUI 시작 전 진행 창은 메인 스레드의 platform Win32 창으로 비활성 표시하고 GPUI 시작 전에 파괴한다.
 - **생성·숨김·배치:** 숨김(`show: false`)·비포커스(`focus: false`) `PopUp`으로 열고 `App` 대여 밖에서 `adopt` → `flush_deferred` → `show` 순으로 적용한다([WindowOptions][platform-api], [GPUI Windows][windows-window]). `flush_deferred`는 스레드 대기열 전체를 적용하므로 모든 창이 첫 표시 전 `adopt`되어야 한다. `1×1` 축소 숨김 후 재표시 시 원래 물리 사각형을 복원하고 여러 패널은 단일 작업에서 `await` 없이 직렬 적용한다.
 - **입력 모드·DPI:** `Passive`는 `WS_EX_LAYERED | WS_EX_TRANSPARENT`로 클릭 통과([layered][win-layered]), `Interactive`는 `WM_MOUSEACTIVATE`에서 `MA_NOACTIVATE`로 활성화만 막는다(`MA_NOACTIVATEANDEAT`는 클릭도 버림, [메시지 계약][win-mouseactivate]). 숨긴 창은 `CW_USEDEFAULT`에서 시작하므로 첫 배치·모니터 이동 시 [`WM_DPICHANGED`][windows-events] 뒤 `outer_rect` 실측을 확인한다.
 - **금지 — `App` 대여 중 Win32 재진입:** `SetWindowPos`·`ShowWindow` 등 동기 메시지 호출을 render/update/observer·`defer`·next-frame·`cx.update`에서 부르지 않는다. `05c9390`은 `display_changed`만 실행기로 미루고([`events.rs:961`][win-set-display]) `WM_MOVE`·`WM_SIZE` 콜백은 여전히 메시지 안에서 동기로 호출한다([`events.rs:199`][win-moved], [`:271`][win-resize]).

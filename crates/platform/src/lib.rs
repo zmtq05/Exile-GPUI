@@ -15,6 +15,7 @@ pub mod keys;
 pub mod log_reader;
 pub mod mouse_pos;
 pub mod process;
+pub mod progress;
 pub mod send;
 pub mod window;
 

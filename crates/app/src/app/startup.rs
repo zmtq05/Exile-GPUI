@@ -26,7 +26,7 @@ use crate::{
 
 /// A redacted startup message suitable for the fatal dialog and log.
 #[derive(Debug)]
-pub struct PublicStartupError(pub(super) String);
+pub struct PublicStartupError(pub(crate) String);
 
 impl fmt::Display for PublicStartupError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -237,7 +237,7 @@ pub(crate) fn startup_game(home: &Path, paths: &Paths) -> (Game, &'static str) {
     (Game::Poe1, "기본값")
 }
 
-fn executable_directory() -> Result<PathBuf> {
+pub(super) fn executable_directory() -> Result<PathBuf> {
     let mut exe = std::env::current_exe().map_err(|error| {
         PublicStartupError(format!(
             "실행 파일 위치를 확인하지 못했습니다 ({:?})",
@@ -382,6 +382,10 @@ pub(super) fn startup_pack_error(
                 );
                 if override_dir.is_some() {
                     advice.push_str(". [paths] datapack_dir에 지정한 폴더에 풀어 넣거나 설정을 비우고 위 위치를 사용하세요");
+                } else if pack_dir == home.join(folder) {
+                    advice = format!(
+                        "앱을 다시 실행하면 데이터 팩을 자동으로 받습니다. 수동 설치하려면 {advice}"
+                    );
                 }
                 advice
             };

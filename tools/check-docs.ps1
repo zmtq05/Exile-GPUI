@@ -220,13 +220,14 @@ foreach ($forbiddenDir in @('docs\archive', 'docs\plans')) {
 }
 
 $allowedDocsRootFiles = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-foreach ($name in @('gpui-guide.md', 'guide-glossary.md', 'owner-checks-todo.md')) {
+$allowedDocsRootList = @('development.md', 'gpui-guide.md', 'guide-glossary.md', 'notices.md', 'owner-checks-todo.md', 'usage.md')
+foreach ($name in $allowedDocsRootList) {
     [void]$allowedDocsRootFiles.Add($name)
 }
 if (Test-Path -LiteralPath $docsDir) {
     foreach ($f in (Get-ChildItem -LiteralPath $docsDir -Filter '*.md' -File)) {
         if (-not $allowedDocsRootFiles.Contains($f.Name)) {
-            Add-CheckError "SSoT guard: unexpected root doc 'docs/$($f.Name)' (allowed: gpui-guide.md, guide-glossary.md, owner-checks-todo.md)"
+            Add-CheckError "SSoT guard: unexpected root doc 'docs/$($f.Name)' (allowed: $($allowedDocsRootList -join ', '))"
         }
     }
 }

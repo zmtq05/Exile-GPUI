@@ -1,0 +1,407 @@
+//! Validate in a private directory on the same volume before replacing the live pack.
+
+use std::{
+    collections::HashSet,
+    fs::{self, File},
+    io::{self, Read},
+    path::Path,
+    sync::atomic::{AtomicBool, Ordering},
+};
+
+use zip::ZipArchive;
+
+use super::{DataPack, LoadError, Meta, manifest::Pack};
+use crate::{game::Game, guide::sources::file_hash, paths::datapack_dir_name};
+
+const MAX_ENTRIES: usize = 20_000;
+const MAX_EXTRACTED_BYTES: u64 = 1024 * 1024 * 1024;
+
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub enum InstallError {
+    #[error("데이터 팩 ZIP을 풀 수 없습니다")]
+    Archive,
+    #[error("데이터 팩 ZIP에 허용되지 않는 항목이 있습니다")]
+    Entry,
+    #[error("데이터 팩 ZIP의 크기 또는 항목 수가 제한을 넘었습니다")]
+    Limit,
+    #[error("데이터 팩의 파일 목록이나 해시가 일치하지 않습니다")]
+    Integrity,
+    #[error("데이터 팩 내용을 읽을 수 없습니다")]
+    InvalidPack,
+    #[error("이 데이터 팩을 읽으려면 최신 프로그램이 필요합니다")]
+    NewerFormat,
+    #[error("데이터 팩 폴더를 교체하거나 복구하지 못했습니다")]
+    Replace,
+    #[error("데이터 팩 설치가 취소되었습니다")]
+    Cancelled,
+}
+
+/// A remaining backup is either the only live copy or a prior pack awaiting cleanup.
+pub fn recover(home: &Path, game: Game) -> Result<(), InstallError> {
+    let live = home.join(datapack_dir_name(game));
+    let previous = live.with_extension("prev");
+    if !directory_exists(&previous)? {
+        return Ok(());
+    }
+    let result = if directory_exists(&live)? {
+        fs::remove_dir_all(previous)
+    } else {
+        fs::rename(previous, live)
+    };
+    result.map_err(|_| InstallError::Replace)
+}
+
+fn directory_exists(path: &Path) -> Result<bool, InstallError> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_dir() => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        _ => Err(InstallError::Replace),
+    }
+}
+
+/// The caller has already verified the streamed ZIP size and hash and holds the startup lock.
+pub fn extract_and_install(
+    home: &Path,
+    zip_path: &Path,
+    pack: &Pack,
+    cancel: &AtomicBool,
+) -> Result<(), InstallError> {
+    let root = datapack_dir_name(pack.game);
+    let staging = tempfile::tempdir_in(home).map_err(|_| InstallError::Replace)?;
+    let staged = staging.path().join(root);
+    let files = extract(zip_path, &staged, root, cancel)?;
+
+    if !has_hash(&staged.join("meta.json"), &pack.meta_sha256) {
+        return Err(InstallError::Integrity);
+    }
+    let loaded = DataPack::load(&staged, pack.game).map_err(|error| match error {
+        LoadError::NewerFormat { .. } => InstallError::NewerFormat,
+        _ => InstallError::InvalidPack,
+    })?;
+    if loaded.meta.game != pack.game
+        || loaded.meta.format_version != pack.format_version
+        || loaded.meta.patch != pack.patch
+    {
+        return Err(InstallError::Integrity);
+    }
+    verify_files(&staged, &loaded.meta, &files, cancel)?;
+    check_cancel(cancel)?;
+
+    let live = home.join(root);
+    let previous = live.with_extension("prev");
+    let had_live = directory_exists(&live)?;
+    if had_live {
+        fs::rename(&live, &previous).map_err(|_| InstallError::Replace)?;
+    }
+    if fs::rename(staged, &live).is_err() {
+        if had_live {
+            // Keep the backup recoverable even if restoring its name also fails.
+            let _ = fs::rename(&previous, &live);
+        }
+        return Err(InstallError::Replace);
+    }
+    if had_live {
+        let _ = fs::remove_dir_all(previous);
+    }
+    Ok(())
+}
+
+fn check_cancel(cancel: &AtomicBool) -> Result<(), InstallError> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err(InstallError::Cancelled);
+    }
+    Ok(())
+}
+
+fn extract(
+    zip_path: &Path,
+    staged: &Path,
+    root: &str,
+    cancel: &AtomicBool,
+) -> Result<Vec<String>, InstallError> {
+    let zip = File::open(zip_path).map_err(|_| InstallError::Archive)?;
+    let mut archive = ZipArchive::new(zip).map_err(|_| InstallError::Archive)?;
+    if archive.has_duplicate_names() {
+        return Err(InstallError::Entry);
+    }
+    if archive.len() > MAX_ENTRIES {
+        return Err(InstallError::Limit);
+    }
+    let mut seen = HashSet::new();
+    let mut files = Vec::new();
+    let mut remaining = MAX_EXTRACTED_BYTES;
+    for index in 0..archive.len() {
+        check_cancel(cancel)?;
+        let mut entry = archive.by_index(index).map_err(|_| InstallError::Archive)?;
+        let enclosed = entry.enclosed_name().ok_or(InstallError::Entry)?;
+        let relative = enclosed
+            .strip_prefix(root)
+            .map_err(|_| InstallError::Entry)?;
+        let name = entry.name().map_err(|_| InstallError::Entry)?;
+        let name = name.strip_suffix('/').unwrap_or(&name);
+        if entry.is_symlink()
+            || !name.split('/').all(safe_component)
+            || !seen.insert(name.to_lowercase())
+        {
+            return Err(InstallError::Entry);
+        }
+        let path = staged.join(relative);
+        let size = entry.size();
+        remaining = remaining.checked_sub(size).ok_or(InstallError::Limit)?;
+        if entry.is_dir() {
+            if size != 0 {
+                return Err(InstallError::Entry);
+            }
+            fs::create_dir_all(path).map_err(|_| InstallError::Archive)?;
+            continue;
+        }
+        let member = name
+            .strip_prefix(root)
+            .and_then(|name| name.strip_prefix('/'))
+            .ok_or(InstallError::Entry)?
+            .to_owned();
+        fs::create_dir_all(path.parent().ok_or(InstallError::Entry)?)
+            .map_err(|_| InstallError::Archive)?;
+        let mut output = File::create_new(path).map_err(|_| InstallError::Entry)?;
+        let written = io::copy(&mut (&mut entry).take(size), &mut output)
+            .map_err(|_| InstallError::Archive)?;
+        if written != size || entry.read(&mut [0]).map_err(|_| InstallError::Archive)? != 0 {
+            return Err(InstallError::Limit);
+        }
+        files.push(member);
+    }
+    Ok(files)
+}
+
+/// Win32 also resolves devices and alternate streams inside otherwise enclosed paths.
+fn safe_component(part: &str) -> bool {
+    if part.is_empty()
+        || part.ends_with(['.', ' '])
+        || part.chars().any(|ch| {
+            ch.is_control() || matches!(ch, '\\' | ':' | '<' | '>' | '"' | '|' | '?' | '*')
+        })
+    {
+        return false;
+    }
+    let stem = part
+        .split('.')
+        .next()
+        .unwrap_or(part)
+        .trim_end_matches(' ')
+        .to_ascii_uppercase();
+    !matches!(
+        stem.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) && !stem
+        .strip_prefix("COM")
+        .or_else(|| stem.strip_prefix("LPT"))
+        .is_some_and(|suffix| {
+            matches!(
+                suffix,
+                "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+            )
+        })
+}
+
+fn has_hash(path: &Path, expected: &str) -> bool {
+    file_hash(path).is_ok_and(|actual| actual.eq_ignore_ascii_case(expected))
+}
+
+fn verify_files(
+    staged: &Path,
+    meta: &Meta,
+    files: &[String],
+    cancel: &AtomicBool,
+) -> Result<(), InstallError> {
+    if files.len() != meta.files.len() + 1 {
+        return Err(InstallError::Integrity);
+    }
+    for name in files.iter().filter(|name| name.as_str() != "meta.json") {
+        check_cancel(cancel)?;
+        // Join the validated ZIP member only. The manifest of file hashes is also untrusted.
+        let expected = meta
+            .files
+            .get(name)
+            .and_then(|hash| hash.strip_prefix("sha256:"))
+            .ok_or(InstallError::Integrity)?;
+        if !has_hash(&staged.join(name), expected) {
+            return Err(InstallError::Integrity);
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        io::{Cursor, Write},
+        path::PathBuf,
+    };
+    use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
+
+    const GAME: Game = Game::Poe1;
+    const ROOT: &str = "datapack";
+    const FIXTURE_FILES: &[&str] = &[
+        "game/gems.json",
+        "game/names.json",
+        "game/quest_rewards.json",
+        "game/regex_ko.json",
+        "guide/.gitkeep",
+        "vendor/LICENSE-vendor-data",
+        "vendor/vendor_rewards.ko.json",
+    ];
+
+    fn fixture(name: &str) -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/datapack-mini")
+            .join(name)
+    }
+
+    fn fixture_zip(home: &Path, extra: Option<&str>, change_vendor_file: bool) -> (PathBuf, Pack) {
+        let mut meta: Meta =
+            serde_json::from_slice(&fs::read(fixture("meta.json")).unwrap()).unwrap();
+        let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+        let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+        for name in FIXTURE_FILES {
+            let source = fixture(name);
+            meta.files.insert(
+                (*name).into(),
+                format!("sha256:{}", file_hash(&source).unwrap()),
+            );
+            zip.start_file(format!("{ROOT}/{name}"), options).unwrap();
+            let bytes = if change_vendor_file && *name == "vendor/LICENSE-vendor-data" {
+                b"modified license".to_vec()
+            } else {
+                fs::read(source).unwrap()
+            };
+            zip.write_all(&bytes).unwrap();
+        }
+        zip.start_file(format!("{ROOT}/meta.json"), options)
+            .unwrap();
+        zip.write_all(&serde_json::to_vec(&meta).unwrap()).unwrap();
+        if let Some(name) = extra {
+            zip.start_file(name, options).unwrap();
+            zip.write_all(b"extra").unwrap();
+        }
+        let path = home.join("fixture.zip");
+        fs::write(&path, zip.finish().unwrap().into_inner()).unwrap();
+        let mut archive = ZipArchive::new(File::open(&path).unwrap()).unwrap();
+        let mut meta_bytes = Vec::new();
+        archive
+            .by_name("datapack/meta.json")
+            .unwrap()
+            .read_to_end(&mut meta_bytes)
+            .unwrap();
+        let meta_path = home.join("expected-meta.json");
+        fs::write(&meta_path, meta_bytes).unwrap();
+        let pack = Pack {
+            game: GAME,
+            format_version: meta.format_version,
+            patch: meta.patch,
+            file: "fixture.zip".into(),
+            size: fs::metadata(&path).unwrap().len(),
+            sha256: file_hash(&path).unwrap(),
+            meta_sha256: file_hash(&meta_path).unwrap(),
+        };
+        (path, pack)
+    }
+
+    #[test]
+    fn installs_and_replaces_a_pack() {
+        let home = tempfile::tempdir().unwrap();
+        let home = home.path();
+        let (zip, pack) = fixture_zip(home, None, false);
+        let live = home.join(ROOT);
+        extract_and_install(home, &zip, &pack, &AtomicBool::new(false)).unwrap();
+        assert_eq!(DataPack::load(&live, GAME).unwrap().meta.patch, pack.patch);
+        fs::write(live.join("old-file"), b"old pack").unwrap();
+        extract_and_install(home, &zip, &pack, &AtomicBool::new(false)).unwrap();
+        assert!(!live.join("old-file").exists());
+        assert!(!live.with_extension("prev").exists());
+    }
+
+    #[test]
+    fn rejects_zip_slip_and_windows_aliases() {
+        let home = tempfile::tempdir().unwrap();
+        for name in [
+            "../escape",
+            "/absolute",
+            "C:/absolute",
+            "other/file",
+            "datapack/guide/../escape",
+            "datapack/guide/NUL.txt",
+            "datapack/guide/extra:stream",
+            "datapack/GAME/names.json",
+        ] {
+            let (zip, pack) = fixture_zip(home.path(), Some(name), false);
+            assert_eq!(
+                extract_and_install(home.path(), &zip, &pack, &AtomicBool::new(false)),
+                Err(InstallError::Entry),
+                "{name}",
+            );
+            assert!(!home.path().join(ROOT).exists());
+        }
+    }
+
+    #[test]
+    fn rejects_extra_files_and_hash_mismatches_before_replacing() {
+        let home = tempfile::tempdir().unwrap();
+        let live = home.path().join(ROOT);
+        fs::create_dir(&live).unwrap();
+        fs::write(live.join("meta.json"), b"old pack").unwrap();
+        for (extra, changed, wrong_meta_hash) in [
+            (Some("datapack/extra"), false, false),
+            (None, true, false),
+            (None, false, true),
+        ] {
+            let (zip, mut pack) = fixture_zip(home.path(), extra, changed);
+            if wrong_meta_hash {
+                pack.meta_sha256 = "0".repeat(64);
+            }
+            assert_eq!(
+                extract_and_install(home.path(), &zip, &pack, &AtomicBool::new(false)),
+                Err(InstallError::Integrity),
+            );
+            assert_eq!(fs::read(live.join("meta.json")).unwrap(), b"old pack");
+            assert!(!live.with_extension("prev").exists());
+        }
+    }
+
+    #[test]
+    fn rejects_excessive_uncompressed_size() {
+        let home = tempfile::tempdir().unwrap();
+        let (zip, pack) = fixture_zip(home.path(), None, false);
+        let mut bytes = fs::read(&zip).unwrap();
+        let directory = bytes
+            .windows(4)
+            .position(|signature| signature == b"PK\x01\x02")
+            .unwrap();
+        // The first central-directory record declares an uncompressed size above the total limit.
+        bytes[directory + 24..directory + 28]
+            .copy_from_slice(&((MAX_EXTRACTED_BYTES + 1) as u32).to_le_bytes());
+        fs::write(&zip, bytes).unwrap();
+        assert_eq!(
+            extract_and_install(home.path(), &zip, &pack, &AtomicBool::new(false)),
+            Err(InstallError::Limit),
+        );
+    }
+
+    #[test]
+    fn recovers_the_backup_then_cleans_it_up_if_a_live_pack_exists() {
+        let home = tempfile::tempdir().unwrap();
+        let live = home.path().join(ROOT);
+        let previous = live.with_extension("prev");
+        fs::create_dir(&previous).unwrap();
+        fs::write(previous.join("meta.json"), b"previous").unwrap();
+        recover(home.path(), GAME).unwrap();
+        assert_eq!(fs::read(live.join("meta.json")).unwrap(), b"previous");
+        assert!(!previous.exists());
+
+        fs::create_dir(&previous).unwrap();
+        fs::write(live.join("meta.json"), b"current").unwrap();
+        recover(home.path(), GAME).unwrap();
+        assert_eq!(fs::read(live.join("meta.json")).unwrap(), b"current");
+        assert!(!previous.exists());
+    }
+}

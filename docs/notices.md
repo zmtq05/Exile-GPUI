@@ -1,0 +1,23 @@
+# 데이터 출처 및 라이선스 고지
+
+[← README로 돌아가기](../README.md)
+
+## 비공식 도구 고지
+
+Exile-GPUI는 **비공식 팬 프로젝트**이며 Grinding Gear Games(GGG) 및 카카오게임즈와 제휴하거나 승인받은 프로그램이 아닙니다.
+
+## 소스 코드 라이선스
+
+본 저장소의 소스 코드 라이선스는 아직 확정되지 않았습니다. 별도 라이선스 파일이 추가되기 전까지 무단 재배포·상업적 이용은 삼가 주세요.
+
+## 데이터 팩 출처 및 조건
+
+앱은 GitHub의 `datapack` 릴리스에서 데이터 팩을 내려받습니다.
+
+- **PoE Wiki 상인 판매 자료 (`vendor/vendor_rewards.ko.json`):** [Path of Exile Wiki](https://www.poewiki.net/) Cargo 자료를 변환했으며 [CC BY-NC-SA 3.0](https://creativecommons.org/licenses/by-nc-sa/3.0/legalcode)이 적용됩니다. 이 자료를 포함한 배포판은 **비상업용**이며, 재배포 시 `vendor/LICENSE-vendor-data`의 출처·변환 고지와 동일조건변경허락(SA) 조건을 지켜야 합니다.
+- **게임 추출 자료 · 패시브 트리:** 이름 사전, 아이콘(`icons/`), 글꼴(`fonts/`), 패시브 트리(`skilltree-export`)의 권리는 **Grinding Gear Games(GGG)**에 있으며 데이터 팩 루트의 `NOTICE-GGG.txt`에 출처를 표기합니다. (GGG·트리 자료의 공개 재배포 권리 확인은 공개 전 검토 과제입니다.)
+- **캠페인 가이드 · 그림 힌트 · 지역 배치 그림:** [Exile-UI](https://github.com/Lailloken/Exile-UI) 및 u/xebtria 자료(MIT)를 바탕으로 하며, `NOTICE-Exile-UI.txt`·`NOTICE-Exile-UI-hints.txt`·`NOTICE-Exile-UI-layouts.txt`·`NOTICE-exile-leveling.txt`를 데이터 팩 루트에 포함합니다.
+
+## 제3자 크레이트 고지
+
+Rust 의존성 크레이트의 라이선스 및 저작권 고지는 [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)에 수록되어 있습니다(`cargo-about`, `about.toml`, `about.hbs`로 생성).

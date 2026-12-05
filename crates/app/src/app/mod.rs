@@ -38,6 +38,7 @@ use exile_core::{
     http_identity,
     input::{ActionKey, ActionPhase, OmniProfile},
     log::LogEvent,
+    paths::datapack_dir_name,
     search_strings::SearchStrings,
     state::store::utc_civil,
     state::{AppState, Loaded, to_json_bytes},
@@ -52,6 +53,7 @@ use gpui::WindowId;
 
 use crate::{
     capture_worker::{CaptureResult, DetectTarget},
+    datapack_update,
     dirs::AppDirs,
     logging,
     omni::{self, MenuState, TemplateCache, TemplateUpdate},
@@ -586,6 +588,26 @@ pub fn run() -> Result<()> {
         .collect();
     let override_dir =
         (!settings.paths.datapack_dir.is_empty()).then(|| Path::new(&settings.paths.datapack_dir));
+    let user_agent = http_identity::user_agent(env!("CARGO_PKG_VERSION"))?;
+    let http_client = Arc::new(
+        reqwest_client::ReqwestClient::proxy_and_user_agent(None, &user_agent).context(
+            PublicStartupError("앱 HTTP 클라이언트를 초기화하지 못했습니다".into()),
+        )?,
+    );
+    if restart_request.is_none()
+        && override_dir.is_none()
+        && !startup::executable_directory()?
+            .join(datapack_dir_name(game))
+            .is_dir()
+    {
+        let Some(notices) = datapack_update::ensure(&dirs.home, game, &http_client, &user_agent)?
+        else {
+            return Ok(());
+        };
+        startup_notices.extend(notices.into_iter().map(PublishedNotice::capture));
+    } else {
+        log::info!("데이터 팩 자동 확인을 건너뜁니다 (설정 재시작, 지정 폴더 또는 번들)");
+    }
     let (pack, pack_source) = load_launch_pack(&dirs.home, game, override_dir)?;
     let pack = Arc::new(pack);
     if let Some(notice) = old_pack_format_notice(&pack) {
@@ -624,12 +646,6 @@ pub fn run() -> Result<()> {
                 notice,
             )));
     }
-    let user_agent = http_identity::user_agent(env!("CARGO_PKG_VERSION"))?;
-    let http_client = Arc::new(
-        reqwest_client::ReqwestClient::proxy_and_user_agent(None, &user_agent).context(
-            PublicStartupError("앱 HTTP 클라이언트를 초기화하지 못했습니다".into()),
-        )?,
-    );
     let startup_error = Rc::new(Cell::new(None));
     let callback_error = Rc::clone(&startup_error);
     gpui_platform::application().run(move |cx| {

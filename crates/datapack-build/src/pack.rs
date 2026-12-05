@@ -708,7 +708,7 @@ fn build(
     let id = ContentHashes::read(output, &meta.files)?.id();
     let mut zip = zip::ZipWriter::new(fs::File::create(zip_path)?);
     let options = SimpleFileOptions::default()
-        .compression_method(zip::CompressionMethod::Stored)
+        .compression_method(zip::CompressionMethod::Deflated)
         .last_modified_time(zip::DateTime::from_date_and_time(1980, 1, 1, 0, 0, 0)?);
     for (relative, path) in files {
         zip.start_file(format!("{root_name}/{relative}"), options)?;
