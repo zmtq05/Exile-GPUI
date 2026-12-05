@@ -221,21 +221,20 @@ fn copy_assets(staging: &Path, output: &Path) -> anyhow::Result<String> {
     Ok(source_patch)
 }
 
-fn copy_hints(repo: &Path, output: &Path, game: Game) -> anyhow::Result<()> {
-    let source = repo.join("tools/datapack/hints").join(game.token());
-    if metadata_if_present(&source)?.is_none() {
+fn copy_hints(repo: &Path, build_dir: &Path, output: &Path, game: Game) -> anyhow::Result<()> {
+    let _lock = crate::hints::lock_cache(build_dir)?;
+    let cache = crate::hints::cache_dir(build_dir);
+    let source = crate::hints::source_dir(repo, game);
+    crate::hints::recover_cache(&cache)?;
+    let Some(names) = crate::hints::read_cache(&cache, &source)? else {
+        println!("그림 힌트를 받지 않아 팩에 넣지 않습니다. `datapack-build hints`로 받으세요");
         return Ok(());
-    }
-    let images = fs::read_dir(&source)?;
+    };
     let dest = output.join("hints");
     fs::create_dir(&dest)?;
-    for entry in images {
-        let entry = entry?;
-        let path = entry.path();
-        if path.extension().is_some_and(|ext| ext == "jpg") {
-            copy_file(&path, &dest.join(entry.file_name()))
-                .with_context(|| format!("그림 힌트 복사 실패: {}", path.display()))?;
-        }
+    for name in names {
+        copy_file(&cache.join(&name), &dest.join(&name))
+            .with_context(|| format!("그림 힌트 복사 실패: {name}"))?;
     }
     let notice = "NOTICE-Exile-UI-hints.txt";
     copy_file(&source.join(notice), &output.join(notice))
@@ -615,7 +614,7 @@ fn build(
     }
     require_gem_colors(&output.join("game/gems.json"))?;
     let assets_patch = copy_assets(&staging, output)?;
-    copy_hints(repo, output, cfg.game)?;
+    copy_hints(repo, build_dir, output, cfg.game)?;
     copy_layouts(repo, build_dir, output, cfg.game)?;
     let (tree_tags, legacy_tags) = if cfg.game == Game::Poe1 {
         copy_tree(&staging, output, cfg, patch_league)?

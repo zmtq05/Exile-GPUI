@@ -4,7 +4,7 @@
 
 - 구현·구조·경로·시그니처의 유일한 기준(SSoT)은 `crates/` 코드와 `Cargo.toml`·`Cargo.lock`이다.
 - 현행 문서: [docs/gpui-guide.md](docs/gpui-guide.md)(전역 GPUI·Win32 불변 규칙과 고정 커밋 계약), [docs/owner-checks-todo.md](docs/owner-checks-todo.md)(남은 필수 게임 점검), [docs/guide-glossary.md](docs/guide-glossary.md)(한국어 용어집), [docs/designs/2026-12-01-poe2.md](docs/designs/2026-12-01-poe2.md)(PoE2 2단계 대기 할 일).
-- 완료된 설계서·계획서·결과 기록은 워킹 트리에 남기지 않고 git 이력으로 보존한다. `docs/reviews/`(당시 리뷰 기록)는 원본 보존 대상이며 `.rgignore`로 검색에서 제외한다.
+- 완료된 설계서·계획서·결과 기록은 워킹 트리에 남기지 않고 git 이력으로 보존한다. 과거 조사·리뷰 기록은 외부 아카이브로 분리했다.
 - 문서끼리 가리킬 때는 줄 번호 대신 절 번호나 절 제목을 쓴다.
 - Rust workspace: `crates/core`·`platform`·`app`·`datapack-build`.
 
@@ -18,7 +18,7 @@
 ## 보존
 
 - 요청 없이 커밋·푸시하지 않는다. 예외: 계획서가 단계별 커밋을 명시한 작업은 오케스트레이터가 단계마다 검사를 통과한 뒤 커밋한다. 푸시는 요청 없이 하지 않고, 서브에이전트는 커밋하지 않는다. 제품 코드·의존성·사용자 변경·스테이징 상태를 보존한다.
-- 고치지 않는 원본: `concepts_brief*.md`, `research/`, `Exile-UI/`(AHK 참조본), `KakaoClient*.txt`(실제 게임 로그), `docs/reviews/`(당시 리뷰 기록). 루트의 추적되지 않는 측정 CSV·도구도 소유자가 남긴 파일이다.
+- 고치지 않는 원본: `Exile-UI/`(AHK 참조본), `KakaoClient*.txt`(실제 게임 로그). 루트의 추적되지 않는 측정 CSV·도구도 소유자가 남긴 파일이다.
 - 실제 로그 원문·캐릭터명·계정·채팅 내용을 문서·픽스처·커밋에 옮기지 않는다.
 
 ## 단순성

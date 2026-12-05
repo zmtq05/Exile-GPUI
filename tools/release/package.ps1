@@ -1,7 +1,8 @@
-param(
+﻿param(
     [Parameter(Mandatory)] [string]$Version,
     [Parameter(Mandatory)] [string]$Commit,
-    [string]$OutDir = 'release'
+    [string]$OutDir = 'release',
+    [string]$AboutFile
 )
 
 $ErrorActionPreference = 'Stop'
@@ -34,7 +35,25 @@ $packFormat = $Matches[1]
 $null = New-Item -ItemType Directory -Force -Path $OutDir
 $windowsZip = "exile-gpui-$Version-windows-x64.zip"
 $symbolsZip = "exile-gpui-$Version-symbols.zip"
-Compress-Archive -LiteralPath $exe -DestinationPath (Join-Path $OutDir $windowsZip) -Force
+$licenseMit = Join-Path $repo 'LICENSE-MIT'
+$licenseApache = Join-Path $repo 'LICENSE-APACHE'
+$notices = Join-Path $repo 'THIRD_PARTY_NOTICES.md'
+$stagingDir = $null
+try {
+    if ($AboutFile -and (Test-Path -LiteralPath $AboutFile -PathType Leaf)) {
+        $manualNotices = Get-Content -LiteralPath $notices -Raw -Encoding UTF8
+        $crateNotices = Get-Content -LiteralPath $AboutFile -Raw -Encoding UTF8
+        $stagingDir = New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) "exile-gpui-package-$([guid]::NewGuid())")
+        $notices = Join-Path $stagingDir.FullName 'THIRD_PARTY_NOTICES.md'
+        [IO.File]::WriteAllText($notices, "$manualNotices`n`n$crateNotices")
+    }
+    Compress-Archive -LiteralPath $exe, $licenseMit, $licenseApache, $notices -DestinationPath (Join-Path $OutDir $windowsZip) -Force
+} finally {
+    if ($stagingDir) {
+        [IO.File]::Delete((Join-Path $stagingDir.FullName 'THIRD_PARTY_NOTICES.md'))
+        $stagingDir.Delete()
+    }
+}
 Compress-Archive -LiteralPath $pdb -DestinationPath (Join-Path $OutDir $symbolsZip) -Force
 
 $checksums = foreach ($zip in $windowsZip, $symbolsZip) {
@@ -43,7 +62,7 @@ $checksums = foreach ($zip in $windowsZip, $symbolsZip) {
 }
 Set-Content -LiteralPath (Join-Path $OutDir 'SHA256SUMS.txt') -NoNewline -Value (($checksums -join "`n") + "`n")
 
-Set-Content -LiteralPath (Join-Path $OutDir 'release-notes.md') -Value @"
+Set-Content -LiteralPath (Join-Path $OutDir 'release-notes.md') -Encoding UTF8 -Value @"
 # Exile-GPUI $Version
 
 - 커밋: $Commit

@@ -1375,6 +1375,24 @@ fn cli_pack_uses_build_config_and_cli_patch() {
     assert!(metadata.ends_with("}\n"));
 }
 
+// One grayscale pixel, using a single DC and AC Huffman code.
+const HINT_JPEG: &[u8] = &[
+    0xff, 0xd8, // SOI
+    0xff, 0xdb, 0x00, 0x43, 0x00, // Quantization table
+    0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01,
+    0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01,
+    0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01,
+    0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01,
+    0xff, 0xc0, 0x00, 0x0b, 0x08, 0x00, 0x01, 0x00, 0x01, 0x01, 0x01, 0x11,
+    0x00, // 1×1 frame
+    0xff, 0xc4, 0x00, 0x26, // Huffman tables
+    0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x10, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0xff, 0xda, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3f,
+    0x00, // Scan header
+    0x3f, 0xff, 0xd9, // Pixel data and EOI
+];
+
 #[test]
 fn poe2_pack_omits_staged_trees_and_checks_its_own_optional_guide() {
     let repo = Repo::new();
@@ -1392,6 +1410,7 @@ fn poe2_pack_omits_staged_trees_and_checks_its_own_optional_guide() {
     let folder = pack::run(&build, &repo.0, &cfg).unwrap();
     assert!(!folder.join("tree").exists());
     assert!(!folder.join("guide").exists());
+    assert!(!folder.join("hints").exists());
     check::run(&folder, Game::Poe2).unwrap();
 
     let guide = repo.0.join("guide-poe2");
@@ -1416,17 +1435,25 @@ hint = "road+sign"
     fs::write(guide.join("act-1.toml"), act).unwrap();
     let notice = "NOTICE-Exile-UI.txt";
     fs::write(guide.join(notice), "fixture MIT notice").unwrap();
-    let hints = repo.0.join("tools/datapack/hints");
-    fs::create_dir_all(hints.join("poe1")).unwrap();
-    fs::create_dir_all(hints.join("poe2")).unwrap();
-    fs::write(hints.join("poe1/other-game.jpg"), b"PoE1").unwrap();
+    let hints = repo.0.join("tools/datapack/hints/poe2");
+    fs::create_dir_all(&hints).unwrap();
     let hints_notice = "NOTICE-Exile-UI-hints.txt";
-    fs::write(hints.join("poe2").join(hints_notice), "그림 힌트 고지").unwrap();
-    assert!(pack::run(&build, &repo.0, &cfg).is_err());
-    let jpg_source = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tools/datapack/hints/poe2/road_points_to.jpg");
-    let jpg = fs::read(&jpg_source).unwrap();
-    fs::copy(jpg_source, hints.join("poe2/road+sign.jpg")).unwrap();
+    fs::write(hints.join(hints_notice), "그림 힌트 고지").unwrap();
+    let hash: String = Sha256::digest(HINT_JPEG)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    fs::write(
+        hints.join("files.sha256"),
+        format!("{hash}  road+sign.jpg\n"),
+    )
+    .unwrap();
+    let cache = build.join("hints");
+    fs::create_dir_all(&cache).unwrap();
+    fs::write(cache.join("unlisted.jpg"), HINT_JPEG).unwrap();
+    let error = pack::run(&build, &repo.0, &cfg).unwrap_err();
+    assert!(format!("{error:#}").contains("그림 힌트 캐시가 불완전합니다"));
+    fs::write(cache.join("road+sign.jpg"), HINT_JPEG).unwrap();
     let folder = pack::run(&build, &repo.0, &cfg).unwrap();
     assert_eq!(
         fs::read_to_string(folder.join("guide/act-1.toml")).unwrap(),
@@ -1437,8 +1464,12 @@ hint = "road+sign"
         "fixture MIT notice"
     );
     assert!(!folder.join("guide/act-2.toml").exists());
-    assert_eq!(fs::read(folder.join("hints/road+sign.jpg")).unwrap(), jpg);
-    assert!(!folder.join("hints/other-game.jpg").exists());
+    assert_eq!(
+        fs::read(folder.join("hints/road+sign.jpg")).unwrap(),
+        HINT_JPEG
+    );
+    assert!(!folder.join("hints/unlisted.jpg").exists());
+    assert!(!folder.join("hints/files.sha256").exists());
     assert_eq!(
         fs::read_to_string(folder.join(hints_notice)).unwrap(),
         "그림 힌트 고지"

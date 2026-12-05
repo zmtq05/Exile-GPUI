@@ -19,11 +19,15 @@ jobs:
       - run: cargo build -p exile-app --release
         env:
           EXILE_BUILD_COMMIT: ${{ github.sha }}
+      - name: Install cargo-about
+        run: cargo install cargo-about --version 0.9.3 --locked
+      - name: Generate dependency notices
+        run: cargo about generate --workspace --locked -o target/about.md about.hbs
       - name: Package release
         shell: pwsh
         run: |
           $version = $env:GITHUB_REF_NAME.Substring(1)
-          ./tools/release/package.ps1 -Version $version -Commit $env:GITHUB_SHA
+          ./tools/release/package.ps1 -Version $version -Commit $env:GITHUB_SHA -AboutFile target/about.md
       - name: Publish release
         shell: pwsh
         env:

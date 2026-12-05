@@ -8,7 +8,7 @@ Exile-GPUI는 **비공식 팬 프로젝트**이며 Grinding Gear Games(GGG) 및 
 
 ## 소스 코드 라이선스
 
-본 저장소의 소스 코드 라이선스는 아직 확정되지 않았습니다. 별도 라이선스 파일이 추가되기 전까지 무단 재배포·상업적 이용은 삼가 주세요.
+Exile-GPUI 자체 소스 코드는 `MIT OR Apache-2.0`으로 배포합니다. [LICENSE-MIT](../LICENSE-MIT)와 [LICENSE-APACHE](../LICENSE-APACHE) 중 하나를 선택할 수 있습니다.
 
 ## 데이터 팩 출처 및 조건
 
@@ -20,4 +20,5 @@ Exile-GPUI는 **비공식 팬 프로젝트**이며 Grinding Gear Games(GGG) 및 
 
 ## 제3자 크레이트 고지
 
-Rust 의존성 크레이트의 라이선스 및 저작권 고지는 [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)에 수록되어 있습니다(`cargo-about`, `about.toml`, `about.hbs`로 생성).
+저장소의 [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)에는 직접 차용한 소스 코드의 고지가 들어 있습니다.
+전체 Rust 크레이트 의존성 고지는 릴리스 빌드 시 `cargo-about`으로 생성해 배포 ZIP의 `THIRD_PARTY_NOTICES.md`에 함께 싣습니다.

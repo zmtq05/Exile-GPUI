@@ -5,8 +5,8 @@ use std::process::ExitCode;
 use anyhow::Context;
 use clap::{Parser, Subcommand};
 use datapack_build::{
-    anonymize, assets, check, config, content, convert_route, exceptions, layouts, pack, replay,
-    tables, tree, wiki,
+    anonymize, assets, check, config, content, convert_route, exceptions, hints, layouts, pack,
+    replay, tables, tree, wiki,
 };
 use exile_core::game::Game;
 
@@ -72,6 +72,8 @@ enum Command {
     Pack,
     /// Exile-UI `layouts` 브랜치에서 지역 배치 그림을 받아 `<build-dir>/layouts/`에 둔다.
     Layouts,
+    /// 고정된 Exile-UI 커밋에서 그림 힌트를 받아 `<build-dir>/hints/`에 둔다.
+    Hints,
 }
 
 fn parse_game(token: &str) -> Result<Game, String> {
@@ -102,6 +104,19 @@ fn run(cli: Cli) -> anyhow::Result<()> {
                 report.version, report.total, report.downloaded
             );
             println!("출력: {}", layouts::cache_dir(&build_dir).display());
+            Ok(())
+        }
+        Command::Hints => {
+            let build_dir = match cli.game {
+                Game::Poe1 => cli.build_dir.clone(),
+                Game::Poe2 => cli.build_dir.join(cli.game.token()),
+            };
+            let report = hints::run(&build_dir, &cli.repo, cli.game)?;
+            println!(
+                "그림 힌트 {}장 중 {}장을 새로 받았습니다",
+                report.total, report.downloaded
+            );
+            println!("출력: {}", hints::cache_dir(&build_dir).display());
             Ok(())
         }
         Command::Check { pack } => check::run(&pack, cli.game),

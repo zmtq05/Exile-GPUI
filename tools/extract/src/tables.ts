@@ -1,15 +1,16 @@
 // 사용: npm run tables [-- --game <poe1|poe2> --patch <패치|latest>]
-import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rename, rm, rmdir, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rename, rm, rmdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { getHeaderLength, readColumn, readDatFile, type DatFile, type Header } from "pathofexile-dat/dat.js";
 import { EXTRACT_DIR, openPatch, parsePatch, rawPatchDir, reportExtractionError, type ReadGameFile } from "./bundles.ts";
 import { KOREAN_CHECKS, LANGUAGES, POE2_COLUMNS, TABLES, type Game } from "./config.ts";
 import { missingColumns, missingKoreanChecks, rowWidthError, toRowObjects, type ColumnSpec } from "./rows.ts";
+import { ensureSchema, sha256 } from "./schema.ts";
 
 const TOOL = "pathofexile-dat@16.0.1";
 const SCHEMA_VERSION = 7; // pathofexile-dat@16.0.1이 읽는 스키마 형식 번호
 const SCHEMA_PATH = path.join(EXTRACT_DIR, "schema", "schema.min.json");
+const SCHEMA_SOURCE_PATH = path.join(EXTRACT_DIR, "schema", "SOURCE.md");
 
 interface SchemaColumn {
   name: string | null;
@@ -26,10 +27,6 @@ interface SchemaTable {
 interface SchemaFile {
   version: number;
   tables: SchemaTable[];
-}
-
-function sha256(data: Uint8Array): string {
-  return createHash("sha256").update(data).digest("hex");
 }
 
 /** 읽을 수 있는 열의 헤더와 전체 스키마 행 너비를 계산한다. */
@@ -169,10 +166,12 @@ async function publishTables(outRoot: string, staging: string): Promise<void> {
 
 async function main(): Promise<void> {
   const { game, patch } = await parsePatch("tables");
-  const schemaBytes = await readFile(SCHEMA_PATH);
+  const { bytes: schemaBytes, sha256: schemaSha } = await ensureSchema({
+    schemaPath: SCHEMA_PATH,
+    sourceMdPath: SCHEMA_SOURCE_PATH,
+  });
   const schema = JSON.parse(schemaBytes.toString("utf8")) as SchemaFile;
   if (schema.version !== SCHEMA_VERSION) throw new Error(`스키마 형식 ${schema.version}은 ${TOOL}이 읽는 ${SCHEMA_VERSION}과 다르다.`);
-  const schemaSha = sha256(schemaBytes);
 
   const { indexBin, readGameFile } = await openPatch(game, patch);
   const indexSha = sha256(indexBin);

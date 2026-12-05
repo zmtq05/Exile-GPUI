@@ -48,6 +48,7 @@ cargo run -p datapack-build -- assets
 cargo run -p datapack-build -- wiki
 cargo run -p datapack-build -- tree
 cargo run -p datapack-build -- layouts
+cargo run -p datapack-build -- hints
 cargo run -p datapack-build -- pack
 cargo run -p datapack-build -- check --pack dist/exile-gpui-data-<리그>-<내용ID>
 cargo run -p datapack-build -- replay --pack dist/exile-gpui-data-<리그>-<내용ID>
@@ -69,6 +70,7 @@ cargo run -p datapack-build -- --game poe2 --patch 0.5.5.10 tables
 npm --prefix tools/extract run assets -- --game poe2 --patch 0.5.5.10
 cargo run -p datapack-build -- --game poe2 --patch 0.5.5.10 assets
 cargo run -p datapack-build -- --game poe2 layouts
+cargo run -p datapack-build -- --game poe2 hints
 cargo run -p datapack-build -- --game poe2 --patch 0.5.5.10 pack
 cargo run -p datapack-build -- --game poe2 check --pack build/poe2/datapack-poe2
 ```

@@ -9,3 +9,10 @@ dist/
 /release/
 .superpowers/
 .omp/
+.env
+.env.*
+*.pem
+*.key
+.offload/
+tools/extract/schema/schema.min.json
+tools/datapack/hints/**/*.jpg

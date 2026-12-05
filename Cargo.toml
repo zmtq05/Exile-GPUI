@@ -4,6 +4,7 @@ members = ["crates/core", "crates/platform", "crates/app", "crates/datapack-buil
 
 [workspace.package]
 edition = "2024"
+license = "MIT OR Apache-2.0"
 
 [workspace.dependencies]
 gpui = { git = "https://github.com/zed-industries/zed", rev = "05c93905c57a70f4177a59281dd096ddcaf4a3fd" }
