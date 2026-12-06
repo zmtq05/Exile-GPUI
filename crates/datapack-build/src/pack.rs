@@ -2,9 +2,10 @@ use std::borrow::Cow;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io::{ErrorKind, Read, Write};
+use std::io::{BufReader, BufWriter, ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::thread;
 
 use anyhow::{Context, bail, ensure};
 use exile_core::datapack::{DATAPACK_FORMAT, DataPack, GuideSource, Meta, TreeChanges, TreeIndex};
@@ -364,6 +365,30 @@ fn hash_file(path: &Path) -> anyhow::Result<String> {
     Ok(format!("sha256:{hex}"))
 }
 
+fn hash_files(files: &BTreeMap<String, PathBuf>) -> anyhow::Result<BTreeMap<String, String>> {
+    let entries: Vec<_> = files.iter().collect();
+    let workers = thread::available_parallelism().map_or(1, usize::from);
+    let chunk_size = entries.len().div_ceil(workers).max(1);
+    thread::scope(|scope| {
+        let jobs: Vec<_> = entries
+            .chunks(chunk_size)
+            .map(|chunk| {
+                scope.spawn(move || {
+                    chunk
+                        .iter()
+                        .map(|&(name, path)| Ok((name.clone(), hash_file(path)?)))
+                        .collect::<anyhow::Result<Vec<_>>>()
+                })
+            })
+            .collect();
+        let mut hashes = BTreeMap::new();
+        for job in jobs {
+            hashes.extend(job.join().unwrap()?);
+        }
+        Ok(hashes)
+    })
+}
+
 fn git_revision(repo: &Path) -> String {
     Command::new("git")
         .current_dir(repo)
@@ -674,10 +699,7 @@ fn build(
     fs::write(output.join("NOTICE-GGG.txt"), notice)?;
     let mut files = BTreeMap::new();
     files_in(output, Path::new(""), &mut files)?;
-    let hashes = files
-        .iter()
-        .map(|(name, path)| Ok((name.clone(), hash_file(path)?)))
-        .collect::<anyhow::Result<BTreeMap<_, _>>>()?;
+    let hashes = hash_files(&files)?;
     let meta_path = output.join("meta.json");
     add_member(&mut files, Path::new("meta.json"), meta_path.clone())?;
     let revision = git_revision(repo);
@@ -705,13 +727,28 @@ fn build(
     }
     crate::check::check_pack_guide(output, &pack)?;
     let id = ContentHashes::read(output, &meta.files)?.id();
-    let mut zip = zip::ZipWriter::new(fs::File::create(zip_path)?);
+    const ZIP_BUFFER_SIZE: usize = 64 * 1024;
+    let mut zip = zip::ZipWriter::new(BufWriter::with_capacity(
+        ZIP_BUFFER_SIZE,
+        fs::File::create(zip_path)?,
+    ));
     let options = SimpleFileOptions::default()
-        .compression_method(zip::CompressionMethod::Deflated)
         .last_modified_time(zip::DateTime::from_date_and_time(1980, 1, 1, 0, 0, 0)?);
     for (relative, path) in files {
-        zip.start_file(format!("{root_name}/{relative}"), options)?;
-        std::io::copy(&mut fs::File::open(path)?, &mut zip)?;
+        let method = if Path::new(&relative)
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("png"))
+        {
+            zip::CompressionMethod::Stored
+        } else {
+            zip::CompressionMethod::Deflated
+        };
+        zip.start_file(
+            format!("{root_name}/{relative}"),
+            options.compression_method(method),
+        )?;
+        let mut input = BufReader::with_capacity(ZIP_BUFFER_SIZE, fs::File::open(path)?);
+        std::io::copy(&mut input, &mut zip)?;
     }
     zip.finish()?.flush()?;
     Ok(id)

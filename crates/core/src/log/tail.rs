@@ -2,7 +2,7 @@
 
 use std::io;
 
-use super::{LogEvent, parse_line};
+use super::parse::parse_web_root_bytes;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FileIdentity {
@@ -104,7 +104,7 @@ pub fn scan_startup(
 ) -> io::Result<(TailState, Option<String>)> {
     let mut tail = TailState::at_end(identity, len);
     let mut buffer = vec![0; MAX_PARTIAL];
-    let mut reversed = Vec::new();
+    let mut carry = Vec::new();
     let mut discarding = false;
     let mut trailing = true;
     let mut end = len;
@@ -123,46 +123,128 @@ pub fn scan_startup(
             }
             filled += n;
         }
-        for &byte in buffer[..size].iter().rev() {
-            if byte == b'\n' {
-                if trailing {
-                    reversed.reverse();
-                    tail.partial = std::mem::take(&mut reversed);
-                    tail.discarding = discarding;
-                    trailing = false;
-                } else if !discarding && let Some(patch) = web_root_reversed(&mut reversed) {
+        let mut block = &buffer[..size];
+        if trailing {
+            if let Some(newline) = block.iter().rposition(|&byte| byte == b'\n') {
+                let suffix = &block[newline + 1..];
+                block = &block[..newline];
+                discarding |= suffix.len() + carry.len() > MAX_PARTIAL;
+                if !discarding {
+                    prepend(&mut carry, suffix);
+                    tail.partial = std::mem::take(&mut carry);
+                }
+                tail.discarding = discarding;
+                trailing = false;
+                carry.clear();
+                discarding = false;
+            } else {
+                if !discarding && block.len() + carry.len() <= MAX_PARTIAL {
+                    prepend(&mut carry, block);
+                } else {
+                    carry.clear();
+                    discarding = true;
+                }
+                end = start;
+                continue;
+            }
+        }
+        if let Some(last_nl) = block.iter().rposition(|&byte| byte == b'\n') {
+            let suffix = &block[last_nl + 1..];
+            discarding |= suffix.len() + carry.len() > MAX_PARTIAL;
+            if !discarding {
+                let line = if carry.is_empty() {
+                    suffix
+                } else {
+                    prepend(&mut carry, suffix);
+                    &carry
+                };
+                if let Some(patch) = parse_web_root_bytes(line) {
                     return Ok((tail, Some(patch)));
                 }
-                reversed.clear();
-                discarding = false;
-            } else if !discarding {
-                if reversed.len() == MAX_PARTIAL {
-                    reversed.clear();
-                    discarding = true;
-                } else {
-                    reversed.push(byte);
-                }
             }
+            carry.clear();
+            discarding = false;
+
+            let mut mid = &block[..last_nl];
+            if contains_web_root_marker(mid) {
+                while let Some(newline) = mid.iter().rposition(|&byte| byte == b'\n') {
+                    let line = &mid[newline + 1..];
+                    mid = &mid[..newline];
+                    if line.len() <= MAX_PARTIAL
+                        && let Some(patch) = parse_web_root_bytes(line)
+                    {
+                        return Ok((tail, Some(patch)));
+                    }
+                }
+            } else if let Some(first_nl) = mid.iter().position(|&byte| byte == b'\n') {
+                mid = &mid[..first_nl];
+            }
+            block = mid;
+        }
+        if start == limit && !trailing && (limit > 0 || carry.is_empty()) {
+            let patch = if limit == 0 && !discarding {
+                parse_web_root_bytes(block)
+            } else {
+                None
+            };
+            return Ok((tail, patch));
+        }
+        if !discarding && block.len() + carry.len() <= MAX_PARTIAL {
+            prepend(&mut carry, block);
+        } else {
+            carry.clear();
+            discarding = true;
         }
         end = start;
     }
     let patch = if trailing {
-        reversed.reverse();
-        tail.partial = reversed;
+        tail.partial = carry;
         tail.discarding = discarding;
         None
-    } else if discarding || limit > 0 {
+    } else if discarding {
         None
     } else {
-        web_root_reversed(&mut reversed)
+        parse_web_root_bytes(&carry)
     };
     Ok((tail, patch))
 }
 
-fn web_root_reversed(bytes: &mut [u8]) -> Option<String> {
-    bytes.reverse();
-    match parse_line(&String::from_utf8_lossy(bytes)) {
-        Some(LogEvent::WebRoot { patch }) => Some(patch),
-        _ => None,
+const WEB_ROOT_MARKER: &[u8] = b"] Web root: ";
+
+/// Boyer-Moore-Horspool search for `"] Web root: "` across a 64 KiB block.
+fn contains_web_root_marker(haystack: &[u8]) -> bool {
+    let n = WEB_ROOT_MARKER.len();
+    if haystack.len() < n {
+        return false;
     }
+    // Skip distances for the 12-byte ASCII needle `"] Web root: "`.
+    // Last byte is b' '; distances from the last index (n - 1 = 11):
+    // ']'@0->11, ' '@1->10 (overridden by ' '@5->6), 'W'@2->9, 'e'@3->8, 'b'@4->7,
+    // ' '@5->6, 'r'@6->5, 'o'@7->4 (overridden by 'o'@8->3), 't'@9->2, ':'@10->1.
+    let mut i = n - 1;
+    let last = WEB_ROOT_MARKER[n - 1];
+    while i < haystack.len() {
+        let b = haystack[i];
+        if b == last && &haystack[i + 1 - n..=i] == WEB_ROOT_MARKER {
+            return true;
+        }
+        i += match b {
+            b':' => 1,
+            b't' => 2,
+            b'o' => 3,
+            b'r' => 5,
+            b' ' => 6,
+            b'b' => 7,
+            b'e' => 8,
+            b'W' => 9,
+            b']' => 11,
+            _ => 12,
+        };
+    }
+    false
+}
+
+fn prepend(carry: &mut Vec<u8>, prefix: &[u8]) {
+    carry.extend_from_slice(prefix);
+    carry.rotate_right(prefix.len());
 }

@@ -1,17 +1,19 @@
 //! Validate in a private directory on the same volume before replacing the live pack.
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
+    fmt::Write as _,
     fs::{self, File},
-    io::{self, Read},
+    io::{self, BufWriter, Read, Write},
     path::Path,
     sync::atomic::{AtomicBool, Ordering},
 };
 
+use sha2::{Digest, Sha256};
 use zip::ZipArchive;
 
 use super::{DataPack, LoadError, Meta, manifest::Pack};
-use crate::{game::Game, guide::sources::file_hash, paths::datapack_dir_name};
+use crate::{game::Game, paths::datapack_dir_name};
 
 const MAX_ENTRIES: usize = 20_000;
 const MAX_EXTRACTED_BYTES: u64 = 1024 * 1024 * 1024;
@@ -71,7 +73,10 @@ pub fn extract_and_install(
     let staged = staging.path().join(root);
     let files = extract(zip_path, &staged, root, cancel)?;
 
-    if !has_hash(&staged.join("meta.json"), &pack.meta_sha256) {
+    if !files
+        .get("meta.json")
+        .is_some_and(|hash| hash.eq_ignore_ascii_case(&pack.meta_sha256))
+    {
         return Err(InstallError::Integrity);
     }
     let loaded = DataPack::load(&staged, pack.game).map_err(|error| match error {
@@ -84,7 +89,7 @@ pub fn extract_and_install(
     {
         return Err(InstallError::Integrity);
     }
-    verify_files(&staged, &loaded.meta, &files, cancel)?;
+    verify_files(&loaded.meta, &files, cancel)?;
     check_cancel(cancel)?;
 
     let live = home.join(root);
@@ -113,12 +118,29 @@ fn check_cancel(cancel: &AtomicBool) -> Result<(), InstallError> {
     Ok(())
 }
 
+struct HashingWriter {
+    output: BufWriter<File>,
+    hash: Sha256,
+}
+
+impl Write for HashingWriter {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let written = self.output.write(bytes)?;
+        self.hash.update(&bytes[..written]);
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.output.flush()
+    }
+}
+
 fn extract(
     zip_path: &Path,
     staged: &Path,
     root: &str,
     cancel: &AtomicBool,
-) -> Result<Vec<String>, InstallError> {
+) -> Result<HashMap<String, String>, InstallError> {
     let zip = File::open(zip_path).map_err(|_| InstallError::Archive)?;
     let mut archive = ZipArchive::new(zip).map_err(|_| InstallError::Archive)?;
     if archive.has_duplicate_names() {
@@ -128,7 +150,7 @@ fn extract(
         return Err(InstallError::Limit);
     }
     let mut seen = HashSet::new();
-    let mut files = Vec::new();
+    let mut files = HashMap::new();
     let mut remaining = MAX_EXTRACTED_BYTES;
     for index in 0..archive.len() {
         check_cancel(cancel)?;
@@ -162,13 +184,21 @@ fn extract(
             .to_owned();
         fs::create_dir_all(path.parent().ok_or(InstallError::Entry)?)
             .map_err(|_| InstallError::Archive)?;
-        let mut output = File::create_new(path).map_err(|_| InstallError::Entry)?;
+        let mut output = HashingWriter {
+            output: BufWriter::new(File::create_new(path).map_err(|_| InstallError::Entry)?),
+            hash: Sha256::new(),
+        };
         let written = io::copy(&mut (&mut entry).take(size), &mut output)
             .map_err(|_| InstallError::Archive)?;
         if written != size || entry.read(&mut [0]).map_err(|_| InstallError::Archive)? != 0 {
             return Err(InstallError::Limit);
         }
-        files.push(member);
+        output.flush().map_err(|_| InstallError::Archive)?;
+        let mut hash = String::with_capacity(64);
+        for byte in output.hash.finalize() {
+            write!(hash, "{byte:02x}").expect("writing to a string cannot fail");
+        }
+        files.insert(member, hash);
     }
     Ok(files)
 }
@@ -203,28 +233,25 @@ fn safe_component(part: &str) -> bool {
         })
 }
 
-fn has_hash(path: &Path, expected: &str) -> bool {
-    file_hash(path).is_ok_and(|actual| actual.eq_ignore_ascii_case(expected))
-}
-
 fn verify_files(
-    staged: &Path,
     meta: &Meta,
-    files: &[String],
+    files: &HashMap<String, String>,
     cancel: &AtomicBool,
 ) -> Result<(), InstallError> {
     if files.len() != meta.files.len() + 1 {
         return Err(InstallError::Integrity);
     }
-    for name in files.iter().filter(|name| name.as_str() != "meta.json") {
+    for (name, actual) in files {
+        if name == "meta.json" {
+            continue;
+        }
         check_cancel(cancel)?;
-        // Join the validated ZIP member only. The manifest of file hashes is also untrusted.
         let expected = meta
             .files
             .get(name)
             .and_then(|hash| hash.strip_prefix("sha256:"))
             .ok_or(InstallError::Integrity)?;
-        if !has_hash(&staged.join(name), expected) {
+        if !actual.eq_ignore_ascii_case(expected) {
             return Err(InstallError::Integrity);
         }
     }
@@ -234,10 +261,8 @@ fn verify_files(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{
-        io::{Cursor, Write},
-        path::PathBuf,
-    };
+    use crate::guide::sources::file_hash;
+    use std::{io::Cursor, path::PathBuf};
     use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 
     const GAME: Game = Game::Poe1;

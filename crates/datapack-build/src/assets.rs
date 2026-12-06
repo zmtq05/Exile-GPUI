@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io::BufReader;
 use std::path::{Component, Path};
+use std::thread;
 
 use anyhow::{Context, ensure};
 use dds::{ColorFormat, Decoder, Format, ImageViewMut};
@@ -101,26 +102,27 @@ pub fn run(build_dir: &Path, cfg: &BuildConfig, source_patch: &str) -> anyhow::R
     manifest
         .icons
         .sort_unstable_by(|a, b| a.sheet.cmp(&b.sheet));
-    for icons in manifest.icons.chunk_by(|a, b| a.sheet == b.sheet) {
-        let path = icons_dir.join(&icons[0].sheet);
-        let sheet =
-            decode_sheet(&path).with_context(|| format!("{} DDS 해제 실패", path.display()))?;
-        for icon in icons {
-            let sprite = crop(&sheet, icon)
-                .with_context(|| format!("{}: {} 아이콘 자르기 실패", path.display(), icon.kind))?;
-            if let Some(points) = icon.points {
-                for step in DIRECTION_STEPS {
-                    save_direction(
-                        &sprite,
-                        step * 45 - i32::from(points),
-                        &staging.join(direction_path(step)),
-                    )?;
+    let groups: Vec<_> = manifest.icons.chunk_by(|a, b| a.sheet == b.sheet).collect();
+    let workers = thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(4);
+    let chunk_size = groups.len().div_ceil(workers).max(1);
+    thread::scope(|scope| {
+        let mut jobs = Vec::new();
+        for chunk in groups.chunks(chunk_size) {
+            let (icons_dir, staging) = (&icons_dir, &staging);
+            jobs.push(scope.spawn(move || {
+                for icons in chunk {
+                    build_sheet(icons_dir, staging, icons)?;
                 }
-            } else {
-                save_png(&sprite, &staging.join(icon_path(&icon.kind)))?;
-            }
+                Ok::<(), anyhow::Error>(())
+            }));
         }
-    }
+        for job in jobs {
+            job.join().unwrap()?;
+        }
+        Ok::<(), anyhow::Error>(())
+    })?;
     let result =
         fs::write(&pending_font, font).and_then(|()| fs::rename(&pending_font, &staged_font));
     if result.is_err() {
@@ -131,6 +133,27 @@ pub fn run(build_dir: &Path, cfg: &BuildConfig, source_patch: &str) -> anyhow::R
     fs::write(&source_patch_file, source_patch)
         .with_context(|| format!("{} 쓰기 실패", source_patch_file.display()))?;
     fs::remove_file(&incomplete).with_context(|| format!("{} 제거 실패", incomplete.display()))
+}
+
+fn build_sheet(icons_dir: &Path, staging: &Path, icons: &[Icon]) -> anyhow::Result<()> {
+    let path = icons_dir.join(&icons[0].sheet);
+    let sheet = decode_sheet(&path).with_context(|| format!("{} DDS 해제 실패", path.display()))?;
+    for icon in icons {
+        let sprite = crop(&sheet, icon)
+            .with_context(|| format!("{}: {} 아이콘 자르기 실패", path.display(), icon.kind))?;
+        if let Some(points) = icon.points {
+            for step in DIRECTION_STEPS {
+                save_direction(
+                    &sprite,
+                    step * 45 - i32::from(points),
+                    &staging.join(direction_path(step)),
+                )?;
+            }
+        } else {
+            save_png(&sprite, &staging.join(icon_path(&icon.kind)))?;
+        }
+    }
+    Ok(())
 }
 
 fn validate_icons(icons: &[Icon]) -> anyhow::Result<()> {

@@ -539,30 +539,66 @@ pub fn all_rules() -> &'static [MapModRule] {
     RULES
 }
 
-fn normalize(text: &str) -> String {
-    text.chars()
-        .filter(|ch| {
-            !ch.is_whitespace()
-                && !ch.is_ascii_digit()
+fn normalize(text: &str, normalized: &mut String) {
+    normalized.clear();
+    if text.is_ascii() {
+        for &b in text.as_bytes() {
+            if !b.is_ascii_whitespace()
+                && b != 0x0b
+                && !b.is_ascii_digit()
                 && !matches!(
-                    ch,
-                    '#' | '+' | '-' | '−' | '–' | '—' | '%' | ',' | '.' | '\'' | '’' | '(' | ')'
+                    b,
+                    b'#' | b'+' | b'-' | b'%' | b',' | b'.' | b'\'' | b'(' | b')'
                 )
-        })
-        .flat_map(char::to_lowercase)
-        .collect()
+            {
+                normalized.push(char::from(b.to_ascii_lowercase()));
+            }
+        }
+        return;
+    }
+    for ch in text.chars() {
+        if ch.is_ascii() {
+            let b = ch as u8;
+            if !b.is_ascii_whitespace()
+                && b != 0x0b
+                && !b.is_ascii_digit()
+                && !matches!(
+                    b,
+                    b'#' | b'+' | b'-' | b'%' | b',' | b'.' | b'\'' | b'(' | b')'
+                )
+            {
+                normalized.push(char::from(b.to_ascii_lowercase()));
+            }
+        } else if !ch.is_whitespace() && !matches!(ch, '−' | '–' | '—' | '’') {
+            if ('가'..='힣').contains(&ch) {
+                normalized.push(ch);
+            } else {
+                normalized.extend(ch.to_lowercase());
+            }
+        }
+    }
 }
 
-static PATTERNS: LazyLock<Vec<Vec<String>>> = LazyLock::new(|| {
-    RULES
-        .iter()
-        .map(|rule| {
-            rule.patterns
-                .iter()
-                .map(|pattern| normalize(pattern))
-                .collect()
-        })
-        .collect()
+struct CompiledPatterns {
+    set: regex::RegexSet,
+    pattern_to_rule: Vec<usize>,
+}
+
+static PATTERNS: LazyLock<CompiledPatterns> = LazyLock::new(|| {
+    let mut normalized = String::new();
+    let mut patterns = Vec::new();
+    let mut pattern_to_rule = Vec::new();
+    for (index, rule) in RULES.iter().enumerate() {
+        for pattern in rule.patterns {
+            normalize(pattern, &mut normalized);
+            patterns.push(regex::escape(&normalized));
+            pattern_to_rule.push(index);
+        }
+    }
+    CompiledPatterns {
+        set: regex::RegexSet::new(patterns).expect("map mod patterns are escaped literals"),
+        pattern_to_rule,
+    }
 });
 
 pub fn effective_danger(rule: &MapModRule, settings: &MapInfoSettings) -> ModDanger {
@@ -601,7 +637,12 @@ fn is_usage(line: &str) -> bool {
         "아틀라스를 보는 동안",
     ]
     .iter()
-    .any(|prefix| line.starts_with(prefix))
+    .any(|prefix| starts_with_ignore_ascii_case(line, prefix))
+}
+
+fn starts_with_ignore_ascii_case(line: &str, prefix: &str) -> bool {
+    line.get(..prefix.len())
+        .is_some_and(|start| start.eq_ignore_ascii_case(prefix))
 }
 
 fn is_status(line: &str) -> bool {
@@ -646,11 +687,9 @@ pub fn parse_map(item: &ItemText, clip: &str, settings: &MapInfoSettings) -> Opt
     if lines.iter().any(|line| line.trim() == "--------")
         && blocks.peek().is_some_and(|block| {
             block.first().is_some_and(|line| {
-                let line = line.trim().to_ascii_lowercase();
-                line.starts_with("item class:")
-                    || line.starts_with("아이템 종류:")
-                    || line.starts_with("rarity:")
-                    || line.starts_with("아이템 희귀도:")
+                ["item class:", "아이템 종류:", "rarity:", "아이템 희귀도:"]
+                    .iter()
+                    .any(|prefix| starts_with_ignore_ascii_case(line.trim(), prefix))
             })
         })
     {
@@ -659,6 +698,7 @@ pub fn parse_map(item: &ItemText, clip: &str, settings: &MapInfoSettings) -> Opt
 
     let mut matched = vec![None; RULES.len()];
     let mut seen_explicit = false;
+    let mut normalized = String::new();
     while let Some(block) = blocks.next() {
         // 고유 지도는 모드와 사용 안내 사이에 별도의 플레이버 블록을 둔다.
         let flavor = item.rarity == Some(Rarity::Unique)
@@ -667,10 +707,7 @@ pub fn parse_map(item: &ItemText, clip: &str, settings: &MapInfoSettings) -> Opt
             && blocks
                 .clone()
                 .find(|next| next.iter().any(|line| !is_status(line)))
-                .is_some_and(|next| {
-                    next.first()
-                        .is_some_and(|line| is_usage(&line.trim().to_ascii_lowercase()))
-                });
+                .is_some_and(|next| next.first().is_some_and(|line| is_usage(line.trim())));
         if flavor {
             continue;
         }
@@ -678,36 +715,58 @@ pub fn parse_map(item: &ItemText, clip: &str, settings: &MapInfoSettings) -> Opt
             if is_stash_note(raw_line) {
                 continue;
             }
-            let line = raw_line.trim().to_ascii_lowercase();
-            match line.as_str() {
-                "unidentified" | "미확인" => {
-                    report.unidentified = true;
-                    continue;
-                }
-                "corrupted" | "타락" => {
-                    report.corrupted = true;
-                    continue;
-                }
-                _ => {}
+            let line = raw_line.trim();
+            if line == "미확인" || line.eq_ignore_ascii_case("unidentified") {
+                report.unidentified = true;
+                continue;
             }
-            if is_usage(&line) {
+            if line == "타락" || line.eq_ignore_ascii_case("corrupted") {
+                report.corrupted = true;
+                continue;
+            }
+            if is_usage(line) {
                 break;
             }
             let (label, value) = line.split_once(':').unwrap_or_default();
-            match label.trim_end() {
-                "map tier" | "지도 등급" => report.tier = leading_integer(value),
-                "item quantity" | "아이템 수량" => report.quantity = leading_integer(value),
-                "atlas drops" | "아틀라스 획득물" => {
+            let label = label.trim_end();
+            let is_label = |english, korean| label.eq_ignore_ascii_case(english) || label == korean;
+            match label {
+                _ if is_label("map tier", "지도 등급") => report.tier = leading_integer(value),
+                _ if is_label("item quantity", "아이템 수량") => {
+                    report.quantity = leading_integer(value)
+                }
+                _ if is_label("atlas drops", "아틀라스 획득물") => {
                     report.atlas_loot = leading_integer(value)
                 }
-                "item rarity" | "아이템 희귀도" => report.rarity = leading_integer(value),
-                "monster pack size" | "몬스터 무리 규모" | "무리 규모" => {
+                _ if is_label("item rarity", "아이템 희귀도") => {
+                    report.rarity = leading_integer(value)
+                }
+                _ if is_label("monster pack size", "몬스터 무리 규모") || label == "무리 규모" =>
+                {
                     report.pack_size = leading_integer(value);
                 }
-                "item class" | "아이템 종류" | "rarity" | "item level" | "아이템 레벨"
-                | "monster level" | "몬스터 레벨" | "지역 레벨" | "area level" | "quality"
-                | "퀄리티" | "품질" | "guild character" | "길드 문자" | "completion reward"
-                | "완료 보상" | "requirements" | "요구 사항" => {}
+                _ if [
+                    "item class",
+                    "아이템 종류",
+                    "rarity",
+                    "item level",
+                    "아이템 레벨",
+                    "monster level",
+                    "몬스터 레벨",
+                    "지역 레벨",
+                    "area level",
+                    "quality",
+                    "퀄리티",
+                    "품질",
+                    "guild character",
+                    "길드 문자",
+                    "completion reward",
+                    "완료 보상",
+                    "requirements",
+                    "요구 사항",
+                ]
+                .iter()
+                .any(|header| label.eq_ignore_ascii_case(header)) => {}
                 _ => {
                     if line.starts_with(['(', '{', '"', '“'])
                         || item.name == raw_line.trim()
@@ -715,24 +774,23 @@ pub fn parse_map(item: &ItemText, clip: &str, settings: &MapInfoSettings) -> Opt
                     {
                         continue;
                     }
-                    seen_explicit |= !line.ends_with("(implicit)") && !line.ends_with("(고정)");
-                    let normalized = normalize(&line);
-                    let mut found = false;
-                    for ((entry, rule), patterns) in
-                        matched.iter_mut().zip(RULES).zip(PATTERNS.iter())
-                    {
-                        if patterns.iter().any(|pattern| normalized.contains(pattern)) {
-                            found = true;
-                            entry.get_or_insert_with(|| MatchedMod {
-                                id: rule.id,
-                                label: rule.label,
-                                category: rule.category,
-                                danger: effective_danger(rule, settings),
-                                raw_line: raw_line.to_owned(),
-                            });
-                        }
+                    seen_explicit |= !line.rsplit_once('(').is_some_and(|(_, suffix)| {
+                        suffix.eq_ignore_ascii_case("implicit)") || suffix == "고정)"
+                    });
+                    normalize(line, &mut normalized);
+                    let matches = PATTERNS.set.matches(&normalized);
+                    for pattern in matches.iter() {
+                        let index = PATTERNS.pattern_to_rule[pattern];
+                        let rule = &RULES[index];
+                        matched[index].get_or_insert_with(|| MatchedMod {
+                            id: rule.id,
+                            label: rule.label,
+                            category: rule.category,
+                            danger: effective_danger(rule, settings),
+                            raw_line: raw_line.to_owned(),
+                        });
                     }
-                    if !found {
+                    if !matches.matched_any() {
                         report
                             .unknown_mods
                             .push(raw_line.replace(['\r', '\n'], " "));

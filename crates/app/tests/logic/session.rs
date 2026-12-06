@@ -1,4 +1,8 @@
-use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    path::PathBuf,
+    sync::{Arc, OnceLock},
+};
 
 use exile_app::{
     session::{NoticeLevel, PatchState, Session, UiNotice},
@@ -21,12 +25,17 @@ fn text(spans: &[Span]) -> String {
 }
 
 fn fixtures() -> (Arc<DataPack>, Guide) {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
-    let mut pack =
-        DataPack::load(&root.join("datapack-mini"), exile_core::game::Game::Poe1).unwrap();
-    pack.meta.patch = "3.29.3.4".into();
-    let guide = read_guide_files(&guide_files_in(&root.join("guide/valid"))).unwrap();
-    (Arc::new(pack), guide)
+    static FIXTURES: OnceLock<(Arc<DataPack>, Guide)> = OnceLock::new();
+    FIXTURES
+        .get_or_init(|| {
+            let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
+            let mut pack =
+                DataPack::load(&root.join("datapack-mini"), exile_core::game::Game::Poe1).unwrap();
+            pack.meta.patch = "3.29.3.4".into();
+            let guide = read_guide_files(&guide_files_in(&root.join("guide/valid"))).unwrap();
+            (Arc::new(pack), guide)
+        })
+        .clone()
 }
 
 fn new_session(

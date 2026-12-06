@@ -149,6 +149,22 @@ fn first_matching_list_wins() {
     );
 }
 #[test]
+fn identical_regions_reuse_one_capture_within_a_detect_job() {
+    let source = fake(vec![Ok(image(8, 17, 17))]);
+    let regions = source.regions.clone();
+    let (worker, rx) = start(source);
+    let rx = receive_channel(rx);
+    worker.submit(
+        1,
+        detect(vec![target("first", 7), target("second", 8)], None),
+    );
+    assert!(
+        matches!(receive(&rx), (1, CaptureResult::Detected { list_id }) if list_id == "second")
+    );
+    worker.stop();
+    assert_eq!(regions.lock().unwrap().len(), 1);
+}
+#[test]
 fn no_match_returns_no_match() {
     let (worker, rx) = start(fake(vec![Ok(image(8, 17, 17))]));
     let rx = receive_channel(rx);
@@ -313,12 +329,14 @@ fn failed_capture_saves_each_compared_region_only_after_no_match() {
         Ok(image(7, 17, 17)),
     ]));
     let rx = receive_channel(rx);
+    let second = || {
+        let mut t = target("second", 7);
+        t.rect.x = 11;
+        t
+    };
     worker.submit(
         1,
-        detect(
-            vec![target("first", 7), target("second", 7)],
-            Some(dir.clone()),
-        ),
+        detect(vec![target("first", 7), second()], Some(dir.clone())),
     );
     assert!(matches!(receive(&rx), (1, CaptureResult::NoMatch)));
     let files = std::fs::read_dir(&dir)
@@ -340,10 +358,7 @@ fn failed_capture_saves_each_compared_region_only_after_no_match() {
     std::fs::remove_dir_all(&dir).unwrap();
     worker.submit(
         2,
-        detect(
-            vec![target("first", 7), target("second", 7)],
-            Some(dir.clone()),
-        ),
+        detect(vec![target("first", 7), second()], Some(dir.clone())),
     );
     assert!(
         matches!(receive(&rx), (2, CaptureResult::Detected { list_id }) if list_id == "second")

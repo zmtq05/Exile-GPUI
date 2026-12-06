@@ -77,6 +77,10 @@ pub fn find_game(exe_names: &[String]) -> Option<Game> {
 }
 
 fn matching_processes(exe_names: &[String]) -> Vec<(u32, PathBuf)> {
+    let wide_names: Vec<Vec<u16>> = exe_names
+        .iter()
+        .map(|name| name.encode_utf16().collect())
+        .collect();
     // SAFETY: 일반 인자. 성공한 스냅샷 핸들은 `Owned`가 닫는다.
     let Ok(snapshot) = (unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }) else {
         return Vec::new();
@@ -96,8 +100,14 @@ fn matching_processes(exe_names: &[String]) -> Vec<(u32, PathBuf)> {
             .iter()
             .position(|&c| c == 0)
             .unwrap_or(entry.szExeFile.len());
-        let file = PathBuf::from(OsString::from_wide(&entry.szExeFile[..len]));
-        if exe_name_matches(&file, exe_names)
+        let file = &entry.szExeFile[..len];
+        let matches = wide_names.iter().any(|name| {
+            name.len() == file.len()
+                && name.iter().zip(file).all(|(&a, &b)| {
+                    a == b || (a <= 0x7f && b <= 0x7f && (a as u8).eq_ignore_ascii_case(&(b as u8)))
+                })
+        });
+        if matches
             && let Some(path) = image_path(entry.th32ProcessID)
             && exe_name_matches(&path, exe_names)
         {

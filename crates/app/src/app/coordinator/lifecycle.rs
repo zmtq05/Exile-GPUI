@@ -58,13 +58,17 @@ impl Coordinator {
             self.open_settings(cx, section, game);
         }
         self.tray.sync(self.app_state.debug_open, self.paused);
+        let mut select_size_key = None;
+        let mut tray_overlay_key = None;
         loop {
             let prev_select_size = self.windows.select_size;
-            self.windows.select_size = {
-                let font_size = cx.update(|cx| cx.global::<theme::Theme>().font_size);
-                let rows = self.model.read_with(cx, |m, _| m.session.occupied_slots());
-                guide_select::physical_size(font_size, rows)
-            };
+            let font_size = cx.update(|cx| cx.global::<theme::Theme>().font_size);
+            let rows = self.model.read_with(cx, |m, _| m.session.occupied_slots());
+            let key = (font_size, rows);
+            if select_size_key != Some(key) {
+                self.windows.select_size = guide_select::physical_size(font_size, rows);
+                select_size_key = Some(key);
+            }
             let prev_guide_height = self.windows.guide_height;
             let prev_debug_height = self.windows.debug_height;
             self.poll_fallback_foreground(cx);
@@ -110,7 +114,17 @@ impl Coordinator {
             );
             self.poll_debug_stats(cx, now);
             let delay = self.next_wait_delay(next_fade_check, item_menu_waiting);
-            self.sync_tray_overlay_labels();
+            let overlay_key = (
+                self.attached.is_some(),
+                self.overlays.cheatsheet.is_some(),
+                self.pending_cheatsheet_open,
+                self.overlays.map_tracker.is_some(),
+                self.pending_map_tracker_open,
+            );
+            if tray_overlay_key != Some(overlay_key) {
+                self.sync_tray_overlay_labels();
+                tray_overlay_key = Some(overlay_key);
+            }
             self.sync_tray_status(cx);
             self.wait_next(cx, delay).await;
         }

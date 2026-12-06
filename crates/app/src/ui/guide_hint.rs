@@ -1,4 +1,10 @@
-use std::{path::Path, sync::Arc};
+use std::{
+    collections::VecDeque,
+    fs,
+    path::{Path, PathBuf},
+    sync::{Arc, LazyLock, Mutex},
+    time::SystemTime,
+};
 
 use exile_core::{geometry::PhysicalRect, layouts::LayoutPicture};
 use exile_platform::window::{self, WindowMode};
@@ -12,6 +18,91 @@ use crate::overlay::{
 };
 
 const EXTRA_WEIGHT: f32 = 0.66;
+
+const PICTURE_LIMIT: usize = 24;
+const PICTURE_BYTES_LIMIT: usize = 32 * 1024 * 1024;
+
+#[derive(Clone)]
+struct DecodedPicture {
+    image: Arc<RenderImage>,
+    width: u32,
+    height: u32,
+}
+
+impl DecodedPicture {
+    fn bytes(&self) -> usize {
+        self.width as usize * self.height as usize * 4
+    }
+}
+
+struct CachedPicture {
+    path: PathBuf,
+    stamp: (SystemTime, u64),
+    picture: DecodedPicture,
+}
+
+static PICTURES: LazyLock<Mutex<VecDeque<CachedPicture>>> =
+    LazyLock::new(|| Mutex::new(VecDeque::new()));
+
+fn picture_stamp(path: &Path) -> Option<(SystemTime, u64)> {
+    let metadata = fs::metadata(path).ok()?;
+    Some((metadata.modified().ok()?, metadata.len()))
+}
+
+fn load_picture(path: &Path, kind: &str) -> anyhow::Result<DecodedPicture> {
+    let stamp = picture_stamp(path);
+    {
+        let mut cache = PICTURES.lock().unwrap();
+        if let Some(index) = cache.iter().position(|entry| entry.path == path) {
+            let entry = cache.remove(index).unwrap();
+            if stamp == Some(entry.stamp) {
+                let picture = entry.picture.clone();
+                cache.push_back(entry);
+                return Ok(picture);
+            }
+        }
+    }
+
+    let mut pixels = image::open(path)
+        .map_err(|error| match error {
+            image::ImageError::IoError(error) => {
+                anyhow::anyhow!("{kind} 읽기 실패 ({:?})", error.kind())
+            }
+            _ => anyhow::anyhow!("{kind} 해석 실패"),
+        })?
+        .into_rgba8();
+    // GPUI의 RenderImage는 BGRA다.
+    for pixel in pixels.pixels_mut() {
+        pixel.0.swap(0, 2);
+    }
+    let (width, height) = pixels.dimensions();
+    let picture = DecodedPicture {
+        image: Arc::new(RenderImage::new([image::Frame::new(pixels)])),
+        width,
+        height,
+    };
+    let picture_bytes = picture.bytes();
+    if let Some(stamp) = stamp
+        && picture_bytes <= PICTURE_BYTES_LIMIT
+        && picture_stamp(path) == Some(stamp)
+    {
+        let mut cache = PICTURES.lock().unwrap();
+        cache.retain(|entry| entry.path != path);
+        let mut bytes = cache
+            .iter()
+            .map(|entry| entry.picture.bytes())
+            .sum::<usize>();
+        while cache.len() >= PICTURE_LIMIT || bytes + picture_bytes > PICTURE_BYTES_LIMIT {
+            bytes -= cache.pop_front().unwrap().picture.bytes();
+        }
+        cache.push_back(CachedPicture {
+            path: path.to_owned(),
+            stamp,
+            picture: picture.clone(),
+        });
+    }
+    Ok(picture)
+}
 
 struct Item {
     image: Arc<RenderImage>,
@@ -35,23 +126,12 @@ impl GuideHintPictures {
         let items = files
             .iter()
             .map(|&(path, extra)| {
-                let mut pixels = image::open(path)
-                    .map_err(|error| match error {
-                        image::ImageError::IoError(error) => {
-                            anyhow::anyhow!("{kind} 읽기 실패 ({:?})", error.kind())
-                        }
-                        _ => anyhow::anyhow!("{kind} 해석 실패"),
-                    })?
-                    .into_rgba8();
-                // GPUI의 RenderImage는 BGRA다.
-                for pixel in pixels.pixels_mut() {
-                    pixel.0.swap(0, 2);
-                }
+                let picture = load_picture(path, kind)?;
                 let weight = if extra { EXTRA_WEIGHT } else { 1. };
-                let (width, height) = pixels.dimensions();
+                let (width, height) = (picture.width, picture.height);
                 Ok(Item {
                     size: (width as f32 * weight, height as f32 * weight),
-                    image: Arc::new(RenderImage::new([image::Frame::new(pixels)])),
+                    image: picture.image,
                 })
             })
             .collect::<anyhow::Result<Vec<_>>>()?;
@@ -257,12 +337,18 @@ mod tests {
             .unwrap();
         let pictures = GuideHintPictures::load(&[(&path, false), (&path, true)], true).unwrap();
         assert_eq!(pictures.sizes(), [(100., 50.), (66., 33.)]);
+        assert!(Arc::ptr_eq(
+            &pictures.items[0].image,
+            &pictures.items[1].image
+        ));
         let pixel = pictures.items[0].image.as_bytes(0).unwrap();
         assert!(
             pixel[2] > 200 && pixel[0] < 50,
             "BGRA 순서: {:?}",
             &pixel[..4]
         );
+        fs::write(&path, b"invalid").unwrap();
+        assert!(GuideHintPictures::load(&[(&path, false)], true).is_err());
         assert!(GuideHintPictures::load(&[(&dir.path().join("none.jpg"), false)], false).is_err());
     }
 }

@@ -491,13 +491,26 @@ impl SettingsWindow {
                             .child(reset),
                     );
                 let query = self.map_mod_query.as_str();
-                let rules = all_rules().iter().filter(|rule| {
-                    query.is_empty()
-                        || [rule.label, rule.id]
-                            .into_iter()
-                            .chain(rule.patterns.iter().copied())
-                            .any(|text| text.to_lowercase().contains(query))
-                });
+                static SEARCH_FIELDS: std::sync::LazyLock<Vec<Vec<String>>> =
+                    std::sync::LazyLock::new(|| {
+                        all_rules()
+                            .iter()
+                            .map(|rule| {
+                                [rule.label, rule.id]
+                                    .into_iter()
+                                    .chain(rule.patterns.iter().copied())
+                                    .map(str::to_lowercase)
+                                    .collect()
+                            })
+                            .collect()
+                    });
+                let rules = all_rules()
+                    .iter()
+                    .zip(SEARCH_FIELDS.iter())
+                    .filter(|(_, fields)| {
+                        query.is_empty() || fields.iter().any(|text| text.contains(query))
+                    })
+                    .map(|(rule, _)| rule);
                 let chip = |rule: &exile_core::map_info::MapModRule| {
                     let id = rule.id;
                     let label = rule.label;

@@ -33,7 +33,7 @@ notify = "8"
 tray-icon = "0.25"
 ureq = "3"
 clap = "4"
-zip = "9"
+zip = { version = "9", default-features = false, features = ["deflate"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 jiff = { version = "0.2", default-features = false, features = ["std"] }
 percent-encoding = "2.3"

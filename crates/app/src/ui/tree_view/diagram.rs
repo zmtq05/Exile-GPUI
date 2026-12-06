@@ -1,4 +1,7 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, BTreeSet},
+};
 
 use exile_core::{
     datapack::tree_index::Orbits,
@@ -10,8 +13,8 @@ use exile_core::{
     },
 };
 use gpui::{
-    App, Bounds, FillOptions, FillRule, PathBuilder, PathStyle, Pixels, Point, SharedString,
-    TextAlign, TextRun, Window, font, point, px,
+    App, Bounds, FillOptions, FillRule, Path, PathBuilder, PathStyle, Pixels, Point, ShapedLine,
+    SharedString, TextAlign, TextRun, Window, font, point, px,
 };
 
 use crate::{
@@ -30,7 +33,28 @@ pub(super) struct DrawNode {
     pub(super) changed: bool,
 }
 
+#[derive(PartialEq)]
+struct GeometryKey {
+    origin: Point<Pixels>,
+    scale: u32,
+    offset_x: u32,
+    offset_y: u32,
+}
+
+struct CachedGeometry {
+    key: GeometryKey,
+    paths: Vec<(Path, gpui::Rgba)>,
+}
+
+struct CachedLabels {
+    family: SharedString,
+    size: Pixels,
+    lines: Vec<((f32, f32), Point<Pixels>, ShapedLine)>,
+}
+
 pub(super) struct Diagram {
+    geometry: RefCell<Option<CachedGeometry>>,
+    labels: RefCell<Option<CachedLabels>>,
     pub(super) nodes: Vec<DrawNode>,
     mastery_labels: Vec<((f32, f32), SharedString)>,
     pub(super) changed_count: usize,
@@ -114,6 +138,8 @@ impl Diagram {
         let anchor = class_start
             .or_else(|| bounds.map(|b| ((b.min_x + b.max_x) * 0.5, (b.min_y + b.max_y) * 0.5)));
         Self {
+            geometry: RefCell::default(),
+            labels: RefCell::default(),
             nodes,
             mastery_labels,
             changed_count,
@@ -147,6 +173,86 @@ impl Diagram {
         let to_canvas = |(x, y): (f32, f32)| {
             area.origin + point(px(x * scale + offset_x), px(y * scale + offset_y))
         };
+        let key = GeometryKey {
+            origin: area.origin,
+            scale: scale.to_bits(),
+            offset_x: offset_x.to_bits(),
+            offset_y: offset_y.to_bits(),
+        };
+        {
+            let mut geometry = self.geometry.borrow_mut();
+            if geometry.as_ref().is_none_or(|cached| cached.key != key) {
+                *geometry = Some(CachedGeometry {
+                    key,
+                    paths: self.build_paths(to_canvas, scale),
+                });
+            }
+            for (path, color) in &geometry.as_ref().unwrap().paths {
+                window.paint_path(path.clone(), *color);
+            }
+        }
+
+        let font_size = px(NodeKind::Mastery.radius() * scale * 1.4);
+        if self.mastery_labels.is_empty() || f32::from(font_size) * scale_factor < 8. {
+            return;
+        }
+        let family = &cx.global::<theme::Theme>().font_family;
+        let mut labels = self.labels.borrow_mut();
+        if labels
+            .as_ref()
+            .is_none_or(|cached| cached.family != *family || cached.size != font_size)
+        {
+            let mut run = TextRun {
+                len: 0,
+                font: font(family.clone()).bold(),
+                color: gpui::black(),
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            let text_system = window.text_system();
+            let lines = self
+                .mastery_labels
+                .iter()
+                .filter_map(|(center, text)| {
+                    run.len = text.len();
+                    let line = text_system.shape_line(
+                        text.clone(),
+                        font_size,
+                        std::slice::from_ref(&run),
+                        None,
+                    );
+                    let glyph_run = line.runs.first()?;
+                    let digit_height = text_system.cap_height(glyph_run.font_id, font_size);
+                    let offset = point(line.width() * -0.5, digit_height * 0.5 - line.ascent);
+                    Some((*center, offset, line))
+                })
+                .collect();
+            *labels = Some(CachedLabels {
+                family: family.clone(),
+                size: font_size,
+                lines,
+            });
+        }
+        for (center, offset, line) in &labels.as_ref().unwrap().lines {
+            if let Err(error) = line.paint(
+                to_canvas(*center) + *offset,
+                line.ascent + line.descent,
+                TextAlign::Left,
+                None,
+                window,
+                cx,
+            ) {
+                log::warn!("숙련 효과 번호를 그리지 못했습니다: {error}");
+            }
+        }
+    }
+
+    fn build_paths(
+        &self,
+        to_canvas: impl Fn((f32, f32)) -> Point<Pixels>,
+        scale: f32,
+    ) -> Vec<(Path, gpui::Rgba)> {
         let mut lines: [_; 3] = std::array::from_fn(|_| None);
         for (edge, color) in &self.edges {
             let (start, end) = (to_canvas(edge.start), to_canvas(edge.end));
@@ -179,6 +285,7 @@ impl Diagram {
                 circle(ring, p, radius + ring_width * 0.5);
             }
         }
+        let mut paths = Vec::new();
         for (path, color) in lines
             .into_iter()
             .zip(COLORS)
@@ -187,46 +294,13 @@ impl Diagram {
         {
             if let Some(builder) = path {
                 match builder.build() {
-                    Ok(path) => window.paint_path(path, color),
+                    Ok(path) => paths.push((path, color)),
                     Err(error) => log::warn!("트리 경로를 그리지 못했습니다: {error}"),
                 }
             }
         }
 
-        let font_size = px(NodeKind::Mastery.radius() * scale * 1.4);
-        if self.mastery_labels.is_empty() || f32::from(font_size) * scale_factor < 8. {
-            return;
-        }
-        let mut run = TextRun {
-            len: 0,
-            font: font(cx.global::<theme::Theme>().font_family.clone()).bold(),
-            color: gpui::black(),
-            background_color: None,
-            underline: None,
-            strikethrough: None,
-        };
-        for &(center, ref text) in &self.mastery_labels {
-            run.len = text.len();
-            let text_system = window.text_system();
-            let line =
-                text_system.shape_line(text.clone(), font_size, std::slice::from_ref(&run), None);
-            let Some(glyph_run) = line.runs.first() else {
-                continue;
-            };
-            let digit_height = text_system.cap_height(glyph_run.font_id, font_size);
-            let origin =
-                to_canvas(center) + point(line.width() * -0.5, digit_height * 0.5 - line.ascent);
-            if let Err(error) = line.paint(
-                origin,
-                line.ascent + line.descent,
-                TextAlign::Left,
-                None,
-                window,
-                cx,
-            ) {
-                log::warn!("숙련 효과 번호를 그리지 못했습니다: {error}");
-            }
-        }
+        paths
     }
 }
 

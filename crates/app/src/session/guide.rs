@@ -1,4 +1,10 @@
-use std::{borrow::Cow, collections::BTreeMap, ops::Range, path::PathBuf};
+use std::{
+    borrow::Cow,
+    cell::Ref,
+    collections::{BTreeMap, HashMap},
+    ops::Range,
+    path::PathBuf,
+};
 
 use exile_core::{
     DiagnosticKind,
@@ -6,14 +12,14 @@ use exile_core::{
     datapack::{DataPack, GemColor},
     game::Game,
     guide::{
-        Guide, Icon, Span, SpanKind, VisibleStep, check, check::check_with_build, page,
+        Guide, Icon, Piece, Span, SpanKind, VisibleStep, check, check::check_with_build, page,
         parse_template, purchase_marker, render_spans, visible_steps,
     },
     ids::{AreaId, StepId},
     input::{Action, ActionKey, ActionPhase},
     log::LogEvent,
     patch::{PatchMatch, PatchVersion, compare},
-    progress::{Progress, ProgressChange, ProgressNotice},
+    progress::{Progress, ProgressChange, ProgressNotice, StepPos},
 };
 use exile_platform::log_reader::LogStatus;
 
@@ -43,11 +49,25 @@ pub struct DisplayedStep {
     pub area: Option<String>,
 }
 
+pub(super) type ParsedTemplates = HashMap<String, Vec<Piece>>;
+
+pub(super) struct CachedDisplay {
+    generation: u64,
+    position: StepPos,
+    step: DisplayedStep,
+    hint: Option<PathBuf>,
+}
+
 impl Session {
+    fn replace_guide(&mut self, guide: Guide) {
+        self.guide = guide;
+        self.template_cache.get_mut().clear();
+    }
+
     /// Validate every slot before committing a guide replacement.
     pub fn reload_guide(&mut self, guide: Guide) -> Result<(), UiNotice> {
         if self.game() == Game::Poe2 && guide.files.is_empty() {
-            self.guide = guide;
+            self.replace_guide(guide);
             self.refresh_guide_page_warning();
             self.advance_view();
             return Ok(());
@@ -80,7 +100,7 @@ impl Session {
                 RuntimeSlot::relocate_progress(&mut runtime.progress, &view, &mut notices);
             runtime.build = build;
         }
-        self.guide = guide;
+        self.replace_guide(guide);
         self.notices.extend(notices);
         self.refresh_guide_page_warning();
         self.advance_view();
@@ -291,30 +311,42 @@ impl Session {
     }
 
     pub(crate) fn displayed_act(&self) -> u8 {
-        let runtime = self.bank.current();
-        let view = visible_steps(
-            &self.guide,
-            &runtime.state.conditions,
-            runtime.build.as_ref(),
-        );
-        view.get(Self::display_range(&view, &runtime.progress.display.step).start)
-            .map_or(runtime.progress.display.act, |visible| visible.act)
+        self.cached_display().step.act
     }
 
     pub(crate) fn displayed_hint(&self) -> Option<PathBuf> {
-        let runtime = self.bank.current();
-        let view = visible_steps(
-            &self.guide,
-            &runtime.state.conditions,
-            runtime.build.as_ref(),
-        );
-        let range = Self::display_range(&view, &runtime.progress.display.step);
-        exile_core::guide::view::first_picture_hint(&view[range])
-            .and_then(exile_core::guide::schema::hint_pack_path)
-            .map(|path| self.pack.dir.join(path))
+        self.cached_display().hint.clone()
     }
 
     pub fn displayed(&self) -> DisplayedStep {
+        self.cached_display().step.clone()
+    }
+
+    fn cached_display(&self) -> Ref<'_, CachedDisplay> {
+        // Guide reloads, slot switches, build edits and page changes advance this generation.
+        let generation = self.guide_page_generation;
+        let position = &self.bank.current().progress.display;
+        let cached = self.display_cache.borrow();
+        if cached
+            .as_ref()
+            .is_some_and(|cached| cached.generation == generation && cached.position == *position)
+        {
+            return Ref::map(cached, |cached| cached.as_ref().unwrap());
+        }
+        drop(cached);
+        let (step, hint) = self.build_display();
+        *self.display_cache.borrow_mut() = Some(CachedDisplay {
+            generation,
+            position: position.clone(),
+            step,
+            hint,
+        });
+        Ref::map(self.display_cache.borrow(), |cached| {
+            cached.as_ref().unwrap()
+        })
+    }
+
+    fn build_display(&self) -> (DisplayedStep, Option<PathBuf>) {
         let runtime = self.bank.current();
         let view = visible_steps(
             &self.guide,
@@ -324,6 +356,10 @@ impl Session {
         let range = Self::display_range(&view, &runtime.progress.display.step);
         let steps = &view[range.clone()];
         let first = steps.first();
+        let hint = exile_core::guide::view::first_picture_hint(steps)
+            .and_then(exile_core::guide::schema::hint_pack_path)
+            .map(|path| self.pack.dir.join(path));
+        let mut templates = self.template_cache.borrow_mut();
         let marker = first.and_then(|first| {
             purchase_marker(
                 &view,
@@ -337,8 +373,14 @@ impl Session {
         );
         for (index, visible) in range.zip(steps) {
             let step = visible.step;
-            let parse = |text: &str| parse_template(text).expect("validated guide template");
-            let mut text = render_spans(&parse(&step.text), &step.refs, &self.pack);
+            let mut render = |text: &str| {
+                if !templates.contains_key(text) {
+                    let pieces = parse_template(text).expect("validated guide template");
+                    templates.insert(text.to_owned(), pieces);
+                }
+                render_spans(&templates[text], &step.refs, &self.pack)
+            };
+            let mut text = render(&step.text);
             for (n, line) in visible
                 .acquisition_lines()
                 .filter(|l| l.source == Source::Quest)
@@ -364,11 +406,7 @@ impl Session {
                     text: name.into(),
                 });
             }
-            let sub = step
-                .sub
-                .iter()
-                .map(|sub| render_spans(&parse(sub), &step.refs, &self.pack))
-                .collect();
+            let sub = step.sub.iter().map(|sub| render(sub)).collect();
             lines.push(DisplayedLine {
                 text,
                 sub,
@@ -401,7 +439,7 @@ impl Session {
                 });
             }
         }
-        DisplayedStep {
+        let step = DisplayedStep {
             act: first.map_or(runtime.progress.display.act, |visible| visible.act),
             step_id: first
                 .map_or(&runtime.progress.display.step, |visible| &visible.step.id)
@@ -412,7 +450,8 @@ impl Session {
             area: first
                 .and_then(|visible| self.pack.names.areas.get(&visible.page.area))
                 .map(|entry| entry.ko.clone()),
-        }
+        };
+        (step, hint)
     }
 
     pub fn max_and_display(&self) -> (String, String) {

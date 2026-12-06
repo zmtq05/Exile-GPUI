@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::sync::OnceLock;
 
 use exile_core::datapack::DataPack;
 use exile_core::game::Game;
@@ -40,14 +41,20 @@ fn expected() -> ExpectedSets {
     serde_json::from_str(include_str!("../fixtures/tree/expected_sets.json")).unwrap()
 }
 
-fn fixed_pob() -> Pob {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
-    let pack = DataPack::load(&root.join("datapack-mini"), Game::Poe1).unwrap();
-    pob::parse(include_str!("../fixtures/pob/fixed_build.xml"), &pack).unwrap()
+fn fixed_pob() -> &'static Pob {
+    static POB: OnceLock<Pob> = OnceLock::new();
+    POB.get_or_init(|| {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        let pack = DataPack::load(&root.join("datapack-mini"), Game::Poe1).unwrap();
+        pob::parse(include_str!("../fixtures/pob/fixed_build.xml"), &pack).unwrap()
+    })
 }
 
-fn data() -> TreeData {
-    TreeData::from_json(include_bytes!("../fixtures/tree/data-3.29.1.json")).unwrap()
+fn data() -> &'static TreeData {
+    static DATA: OnceLock<TreeData> = OnceLock::new();
+    DATA.get_or_init(|| {
+        TreeData::from_json(include_bytes!("../fixtures/tree/data-3.29.1.json")).unwrap()
+    })
 }
 
 fn spec(nodes: impl IntoIterator<Item = u32>) -> TreeSpec {
@@ -65,7 +72,7 @@ fn spec(nodes: impl IntoIterator<Item = u32>) -> TreeSpec {
 fn main_view_matches_expected() {
     let pob = fixed_pob();
     let expected = expected();
-    let d = diff(Some(&pob.specs[6]), &pob.specs[7], &data());
+    let d = diff(Some(&pob.specs[6]), &pob.specs[7], data());
     let mut main = expected.main.with_missing(expected.missing);
     main.mastery_ordinals = expected.mastery_ordinals;
     assert_eq!(d, main);
@@ -80,7 +87,7 @@ fn ascendancy_views_match_expected() {
     assert_eq!(pob.specs.len(), 9);
     let mut expected = expected().ascendancy_views;
     assert_eq!(
-        ascendancy_views(&pob.specs, &data()),
+        ascendancy_views(&pob.specs, data()),
         ["1", "2", "3", "4"].map(|key| expected.remove(key).map(|d| d.with_missing(0)))
     );
     assert!(expected.is_empty());
@@ -93,7 +100,7 @@ fn clusters_never_drawn_or_counted_missing() {
     let with_clusters = spec([65536, 65600, 36931, 2491]);
     for (prev, cur) in [(&regular, &with_clusters), (&with_clusters, &regular)] {
         assert_eq!(
-            diff(Some(prev), cur, &data),
+            diff(Some(prev), cur, data),
             TreeDiff {
                 keep: BTreeSet::from([2491]),
                 ..TreeDiff::default()
@@ -118,7 +125,7 @@ fn mastery_effect_change_is_add_and_uses_current_ordinal() {
     let mut cur = spec([1215, 12125, 861, 26393, 30393]);
     prev.mastery_effects = BTreeMap::from([(1215, 11541), (12125, 34242), (861, 1)]);
     cur.mastery_effects = BTreeMap::from([(1215, 46099), (12125, 34242), (861, 2), (26393, 0)]);
-    let d = diff(Some(&prev), &cur, &data);
+    let d = diff(Some(&prev), &cur, data);
     assert_eq!(d.keep, BTreeSet::from([861, 12125]));
     assert_eq!(d.add, BTreeSet::from([1215, 26393, 30393]));
     assert!(d.remove.is_empty());
@@ -128,7 +135,7 @@ fn mastery_effect_change_is_add_and_uses_current_ordinal() {
 #[test]
 fn first_spec_has_empty_prev() {
     let pob = fixed_pob();
-    let d = diff(None, &pob.specs[0], &data());
+    let d = diff(None, &pob.specs[0], data());
     assert!(d.keep.is_empty());
     assert!(d.remove.is_empty());
     assert_eq!(
@@ -146,7 +153,7 @@ fn unknown_node_counts_missing() {
     let unknown = spec([64000]);
     let empty = spec([]);
     for (prev, cur) in [(&unknown, &empty), (&empty, &unknown), (&unknown, &unknown)] {
-        let d = diff(Some(prev), cur, &data);
+        let d = diff(Some(prev), cur, data);
         assert_eq!(d.missing, 1);
         assert!(d.all().is_empty());
     }

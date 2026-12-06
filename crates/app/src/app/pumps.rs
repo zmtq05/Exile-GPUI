@@ -374,6 +374,7 @@ pub(super) fn hook_pump(
     cx.spawn(async move |cx| {
         while let Ok(first) = rx.recv().await {
             let force_redraw = model.update(cx, |model, cx| {
+                let mut changed = false;
                 let mut event = Some(first);
                 while let Some(next) = event {
                     match next {
@@ -391,6 +392,7 @@ pub(super) fn hook_pump(
                                 event: next,
                                 generation: foreground_epoch.current(),
                             });
+                            changed |= model.debug.game_foreground != on;
                             model.debug.game_foreground = on;
                             log::info!("game foreground={on}");
                         }
@@ -437,7 +439,9 @@ pub(super) fn hook_pump(
                     }
                     event = rx.try_recv().ok();
                 }
-                cx.notify();
+                if changed || model.force_redraw {
+                    cx.notify();
+                }
                 model.force_redraw
             });
             feedback.check_overflow();

@@ -1,5 +1,6 @@
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
+use std::thread;
 
 use anyhow::{Context, bail, ensure};
 use exile_core::datapack::GemColor;
@@ -91,10 +92,9 @@ pub(super) struct Pair<T> {
     pub(super) ko: Vec<T>,
 }
 
-impl<T: Row> Pair<T> {
+impl<T: Row + Send> Pair<T> {
     pub(super) fn load(raw_dir: &Path, table: &str) -> anyhow::Result<Self> {
-        let en = load_rows::<T>(raw_dir, "English", table)?;
-        let ko = load_rows::<T>(raw_dir, "Korean", table)?;
+        let (en, ko) = load_languages::<T>(raw_dir, table)?;
         if en.len() != ko.len() {
             bail!(
                 "{table}: 영어 {}행, 한국어 {}행으로 행 수가 다릅니다",
@@ -165,6 +165,15 @@ pub(super) fn load_rows<T: Row>(raw_dir: &Path, lang: &str, table: &str) -> anyh
     Ok(rows)
 }
 
+fn load_languages<T: Row + Send>(raw_dir: &Path, table: &str) -> anyhow::Result<(Vec<T>, Vec<T>)> {
+    thread::scope(|scope| {
+        let korean = scope.spawn(|| load_rows::<T>(raw_dir, "Korean", table));
+        let english = load_rows::<T>(raw_dir, "English", table);
+        let korean = korean.join().unwrap();
+        Ok((english?, korean?))
+    })
+}
+
 pub(super) struct BaseRows {
     pub(super) en: Vec<BaseItemTypes>,
     pub(super) ko: Vec<String>,
@@ -172,8 +181,7 @@ pub(super) struct BaseRows {
 
 impl BaseRows {
     fn load(raw_dir: &Path) -> anyhow::Result<Self> {
-        let en = load_rows::<BaseItemTypes>(raw_dir, "English", "BaseItemTypes")?;
-        let localized = load_rows::<BaseItemTypes>(raw_dir, "Korean", "BaseItemTypes")?;
+        let (en, localized) = load_languages::<BaseItemTypes>(raw_dir, "BaseItemTypes")?;
         let mut names = HashMap::with_capacity(localized.len());
         for row in localized {
             match names.entry(row.Id) {

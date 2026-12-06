@@ -1,9 +1,11 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
 
+use regex::{RegexSet, RegexSetBuilder};
 use serde::de::DeserializeOwned;
 use sha2::{Digest, Sha256};
 
@@ -53,7 +55,9 @@ pub struct DataPack {
     /// Item names and defences from format 3. The lookup indexes are built at load time.
     pub items: Items,
     base_id_by_ko: BTreeMap<String, String>,
+    bases_by_class: HashMap<ItemClassId, ClassBases>,
     unique_index_by_ko: BTreeMap<String, usize>,
+    pub(crate) gem_index: GemIndex,
     /// Optional `game/regex_ko.json`; old packs without it use English names.
     pub regex_ko: BTreeSet<GemId>,
     pub vendor: Option<VendorRewards>,
@@ -61,6 +65,107 @@ pub struct DataPack {
     pub orbits: Option<Orbits>,
     /// Optional `tree/changes.json`; its `target` is always in `tree_index`.
     pub tree_changes: Option<TreeChanges>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct IndexedBase {
+    ko: String,
+    char_len: usize,
+    id: String,
+}
+
+#[derive(Debug, Clone)]
+struct ClassBases {
+    entries: Vec<IndexedBase>,
+    matcher: Arc<OnceLock<Option<RegexSet>>>,
+}
+
+impl PartialEq for ClassBases {
+    fn eq(&self, other: &Self) -> bool {
+        self.entries == other.entries
+    }
+}
+
+impl ClassBases {
+    fn new(entries: Vec<IndexedBase>) -> Self {
+        Self {
+            entries,
+            matcher: Arc::new(OnceLock::new()),
+        }
+    }
+
+    fn matcher(&self) -> Option<&RegexSet> {
+        self.matcher
+            .get_or_init(|| {
+                RegexSetBuilder::new(self.entries.iter().map(|e| regex::escape(&e.ko)))
+                    .unicode(false)
+                    .build()
+                    .ok()
+            })
+            .as_ref()
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct GemIndex {
+    pub(crate) en_exact: HashMap<String, Vec<GemId>>,
+    pub(crate) en_support: HashMap<String, Vec<GemId>>,
+    pub(crate) ko_exact: HashMap<String, Vec<GemId>>,
+    pub(crate) obtainable: HashSet<GemId>,
+    counts: (usize, usize, usize, Option<usize>),
+}
+
+impl GemIndex {
+    fn build(
+        names: &Names,
+        gems: &Gems,
+        quests: &QuestRewards,
+        vendor: Option<&VendorRewards>,
+    ) -> Self {
+        let mut index = Self {
+            counts: (
+                names.gems.len(),
+                gems.len(),
+                quests.offers.len(),
+                vendor.map(|v| v.rewards.len()),
+            ),
+            obtainable: quests
+                .offers
+                .values()
+                .flat_map(|offer| offer.choices.iter().map(|choice| &choice.gem))
+                .chain(
+                    vendor
+                        .into_iter()
+                        .flat_map(|v| v.rewards.iter().map(|reward| &reward.gem)),
+                )
+                .cloned()
+                .collect(),
+            ..Self::default()
+        };
+        for (id, name) in &names.gems {
+            if id.as_str().contains("Royale") {
+                continue;
+            }
+            index
+                .en_exact
+                .entry(name.en.clone())
+                .or_default()
+                .push(id.clone());
+            index
+                .ko_exact
+                .entry(name.ko.clone())
+                .or_default()
+                .push(id.clone());
+            if let Some(stem) = name.en.strip_suffix(" Support") {
+                index
+                    .en_support
+                    .entry(stem.to_owned())
+                    .or_default()
+                    .push(id.clone());
+            }
+        }
+        index
+    }
 }
 
 fn read_text(file: &Path) -> Result<String, LoadError> {
@@ -153,11 +258,30 @@ impl DataPack {
         } else {
             Items::default()
         };
-        let base_id_by_ko = items
+        let base_id_by_ko: BTreeMap<_, _> = items
             .bases
             .iter()
             .filter(|(_, entry)| !entry.ko.is_empty())
             .map(|(id, entry)| (entry.ko.clone(), id.clone()))
+            .collect();
+        let mut bases_by_class_raw = HashMap::<_, Vec<_>>::new();
+        for (ko, id) in &base_id_by_ko {
+            let base = &items.bases[id];
+            bases_by_class_raw
+                .entry(base.class.clone())
+                .or_default()
+                .push(IndexedBase {
+                    ko: ko.clone(),
+                    char_len: ko.chars().count(),
+                    id: id.clone(),
+                });
+        }
+        let bases_by_class = bases_by_class_raw
+            .into_iter()
+            .map(|(class, mut bases)| {
+                bases.sort_unstable_by(|a, b| (b.char_len, &b.ko).cmp(&(a.char_len, &a.ko)));
+                (class, ClassBases::new(bases))
+            })
             .collect();
         let unique_index_by_ko = items
             .uniques
@@ -234,6 +358,7 @@ impl DataPack {
             }
         }
 
+        let gem_index = GemIndex::build(&names, &gems, &quest_rewards, vendor.as_ref());
         Ok(DataPack {
             dir: dir.to_owned(),
             meta,
@@ -242,7 +367,9 @@ impl DataPack {
             gems,
             items,
             base_id_by_ko,
+            bases_by_class,
             unique_index_by_ko,
+            gem_index,
             regex_ko,
             vendor,
             tree_index,
@@ -257,12 +384,43 @@ impl DataPack {
 
     /// `name`에 들어 있는 `class` 종류의 베이스 가운데 한국어 이름이 가장 긴 것.
     pub fn longest_base_in(&self, name: &str, class: &ItemClassId) -> Option<&BaseEntry> {
-        self.base_id_by_ko
+        let group = self.bases_by_class.get(class)?;
+        if group.entries.len() > 4
+            && let Some(matcher) = group.matcher()
+        {
+            for idx in matcher.matches(name) {
+                let base = &group.entries[idx];
+                if let Some(entry) = self
+                    .items
+                    .bases
+                    .get(&base.id)
+                    .filter(|entry| entry.class == *class)
+                {
+                    return Some(entry);
+                }
+            }
+            return None;
+        }
+        group
+            .entries
             .iter()
-            .filter(|(ko, _)| name.contains(ko.as_str()))
-            .filter_map(|(_, id)| self.items.bases.get(id))
-            .filter(|base| base.class == *class)
-            .max_by_key(|base| base.ko.chars().count())
+            .filter(|base| name.contains(&base.ko))
+            .find_map(|base| {
+                self.items
+                    .bases
+                    .get(&base.id)
+                    .filter(|base| base.class == *class)
+            })
+    }
+
+    pub(crate) fn gem_index_valid(&self) -> bool {
+        self.gem_index.counts
+            == (
+                self.names.gems.len(),
+                self.gems.len(),
+                self.quest_rewards.offers.len(),
+                self.vendor.as_ref().map(|vendor| vendor.rewards.len()),
+            )
     }
 
     pub fn unique_en(&self, ko: &str) -> Option<&str> {

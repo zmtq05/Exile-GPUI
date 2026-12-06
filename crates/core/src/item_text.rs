@@ -153,7 +153,7 @@ pub fn parse(clip: &str, pack: &DataPack) -> Result<ItemText, NotParsed> {
     });
     let unique_modifier =
         client_string("ModDescriptionLineUnique").is_some_and(|label| clip.contains(label));
-    let resolve_gem = || gems::candidate(pack, |entry| entry.ko == name).cloned();
+    let resolve_gem = || gems::resolve_korean(name, pack);
     let gem = match (pack.meta.game, class.as_ref().map(ItemClassId::as_str)) {
         (Game::Poe1, Some(class)) if GEM_CLASSES.contains(&class) => {
             Some(GemItem::Cut(resolve_gem()))

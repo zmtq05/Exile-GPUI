@@ -9,6 +9,7 @@ use exile_platform::{
     game,
 };
 use std::{
+    collections::HashMap,
     path::PathBuf,
     sync::{
         Arc,
@@ -214,30 +215,59 @@ fn perform(
             tolerance,
             save_failed,
         } => {
+            let regions: Vec<PhysicalRect> = targets
+                .iter()
+                .map(|target| search_region(target.rect, client_size))
+                .collect();
+            let mut remaining: HashMap<(i32, i32, u32, u32), usize> = HashMap::new();
+            for &region in &regions {
+                if region.width > 0 && region.height > 0 {
+                    *remaining
+                        .entry((region.x, region.y, region.width, region.height))
+                        .or_insert(0) += 1;
+                }
+            }
+            let mut captured: HashMap<(i32, i32, u32, u32), Image> = HashMap::new();
             let mut failed = Vec::new();
-            for target in targets {
+            for (target, region) in targets.into_iter().zip(regions) {
                 if stop.load(Ordering::Acquire) {
                     return None;
                 }
-                let region = search_region(target.rect, client_size);
                 if region.width == 0 || region.height == 0 {
                     continue;
                 }
-                let captured = source.capture(region);
-                if stop.load(Ordering::Acquire) {
-                    return None;
-                }
-                let image = match captured {
-                    Ok(image) => image,
-                    Err(error) => return Some(CaptureResult::Error(error)),
+                let key = (region.x, region.y, region.width, region.height);
+                let uses_left = remaining.get_mut(&key).map(|n| {
+                    *n -= 1;
+                    *n
+                });
+                let image = if let Some(cached) = captured.remove(&key) {
+                    cached
+                } else {
+                    let result = source.capture(region);
+                    if stop.load(Ordering::Acquire) {
+                        return None;
+                    }
+                    match result {
+                        Ok(image) => image,
+                        Err(error) => return Some(CaptureResult::Error(error)),
+                    }
                 };
                 if find(&target.template, &image, tolerance).is_some() {
                     return Some(CaptureResult::Detected {
                         list_id: target.list_id,
                     });
                 }
+                let keep_cached = uses_left.unwrap_or(0) > 0;
                 if save_failed.is_some() && image.width > 0 && image.height > 0 {
-                    failed.push((target.list_id, image));
+                    if keep_cached {
+                        failed.push((target.list_id, image.clone()));
+                        captured.insert(key, image);
+                    } else {
+                        failed.push((target.list_id, image));
+                    }
+                } else if keep_cached {
+                    captured.insert(key, image);
                 }
             }
             if let Some(dir) = save_failed {

@@ -1,5 +1,5 @@
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, LazyLock};
+use std::sync::{Arc, Condvar, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use exile_core::detect::{CaptureMethod, Image};
@@ -183,12 +183,41 @@ fn mapped_row_bytes(
     Ok(row_bytes)
 }
 
+#[derive(Default)]
+struct FrameSignal {
+    ready: Mutex<bool>,
+    changed: Condvar,
+}
+
+impl FrameSignal {
+    fn notify(&self) {
+        *self.ready.lock().unwrap() = true;
+        self.changed.notify_one();
+    }
+
+    fn wait(&self, deadline: Instant) {
+        // Remember a notification delivered between TryGetNextFrame and waiting.
+        let ready = self.ready.lock().unwrap();
+        let (mut ready, _) = self
+            .changed
+            .wait_timeout_while(
+                ready,
+                deadline.saturating_duration_since(Instant::now()),
+                |ready| !*ready,
+            )
+            .unwrap();
+        *ready = false;
+    }
+}
+
 struct Session {
     hwnd: Hwnd,
     item: GraphicsCaptureItem,
     closed_token: i64,
     closed: Arc<AtomicBool>,
     pool: Direct3D11CaptureFramePool,
+    frame_token: Option<i64>,
+    frame_signal: Arc<FrameSignal>,
     session: GraphicsCaptureSession,
     size: SizeInt32,
     previous: Option<CachedFrame>,
@@ -216,6 +245,9 @@ impl Session {
 impl Drop for Session {
     fn drop(&mut self) {
         let _ = self.item.RemoveClosed(self.closed_token);
+        if let Some(token) = self.frame_token {
+            let _ = self.pool.RemoveFrameArrived(token);
+        }
         let _ = self.session.Close();
         let _ = self.pool.Close();
     }
@@ -223,7 +255,7 @@ impl Drop for Session {
 
 /// 첫 캡처에서 창 세션을 시작한다. 창 전경이나 포커스는 변경하지 않는다.
 /// BGRA8을 요청하며 변환되지 않은 HDR 텍스처는 거부한다.
-/// 풀을 비워 버퍼를 돌려준 뒤 도착하는 새 프레임을 최대 100ms 동안 1ms 간격으로 기다린다.
+/// 풀을 비워 버퍼를 돌려준 뒤 프레임 도착 알림을 최대 100ms 동안 기다린다.
 /// 새 프레임이 없으면 비울 때 보관한 마지막 프레임을 쓰고, 그것도 없으면 직전 캐시를 쓴다.
 /// 캡처 항목의 현재 크기와 풀 또는 프레임의 크기가 다르면 캐시를 비우고 풀을 다시 만든다.
 /// 첫 대기 만료는 `CaptureError::Timeout`이며 클라이언트 크기가 다르면 캐시를 재사용하지 않는다.
@@ -280,8 +312,11 @@ impl WgcCapturer {
             unsafe { interop.CreateForWindow(native(hwnd)) }.map_err(api_error)?;
         let closed = Arc::new(AtomicBool::new(false));
         let closed_flag = Arc::clone(&closed);
+        let frame_signal = Arc::new(FrameSignal::default());
+        let close_signal = Arc::clone(&frame_signal);
         let on_closed = TypedEventHandler::<GraphicsCaptureItem, IInspectable>::new(move |_, _| {
             closed_flag.store(true, Ordering::Release);
+            close_signal.notify();
             Ok(())
         });
         let closed_token = item.Closed(&on_closed).map_err(api_error)?;
@@ -296,17 +331,25 @@ impl WgcCapturer {
                 return Err(api_error(error));
             }
         };
-        let session = Session {
+        let mut session = Session {
             hwnd,
             item,
             closed_token,
             closed,
             pool,
+            frame_token: None,
+            frame_signal: Arc::clone(&frame_signal),
             session,
             size,
             previous: None,
             staging: None,
         };
+        let on_frame =
+            TypedEventHandler::<Direct3D11CaptureFramePool, IInspectable>::new(move |_, _| {
+                frame_signal.notify();
+                Ok(())
+            });
+        session.frame_token = Some(session.pool.FrameArrived(&on_frame).map_err(api_error)?);
         if let Err(error) = session.session.SetIsCursorCaptureEnabled(false) {
             log::debug!("WGC 커서 제외 설정 실패: {error}");
         }
@@ -358,7 +401,7 @@ impl WgcCapturer {
                     if let Some(frame) = session.try_next_frame()? {
                         return Ok(Some(frame));
                     }
-                    std::thread::sleep(Duration::from_millis(1));
+                    session.frame_signal.wait(deadline);
                 }
                 Ok(None)
             })?;
@@ -522,13 +565,20 @@ impl WgcCapturer {
             texture: staging,
         };
         let row_bytes = mapped_row_bytes(&mapped, width, height)?;
-        let mut bgra = Vec::with_capacity(row_bytes * height as usize);
-        for row in 0..height as usize {
-            let offset = row * mapped.RowPitch as usize;
-            let pixels = unsafe {
-                std::slice::from_raw_parts(mapped.pData.cast::<u8>().add(offset), row_bytes)
-            };
+        let len = row_bytes * height as usize;
+        let mut bgra = Vec::with_capacity(len);
+        let row_pitch = mapped.RowPitch as usize;
+        if row_pitch == row_bytes {
+            let pixels = unsafe { std::slice::from_raw_parts(mapped.pData.cast::<u8>(), len) };
             bgra.extend_from_slice(pixels);
+        } else {
+            for row in 0..height as usize {
+                let offset = row * row_pitch;
+                let pixels = unsafe {
+                    std::slice::from_raw_parts(mapped.pData.cast::<u8>().add(offset), row_bytes)
+                };
+                bgra.extend_from_slice(pixels);
+            }
         }
         Ok(Image {
             width,

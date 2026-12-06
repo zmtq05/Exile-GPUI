@@ -1,7 +1,3 @@
-use std::sync::LazyLock;
-
-use regex::Regex;
-
 use crate::ids::AreaId;
 
 /// 주의: `Debug`에 캐릭터명이 나오므로 로그 기록에 쓰지 않는다.
@@ -25,51 +21,115 @@ pub enum LogEvent {
     },
 }
 
-static AREA: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"^Generating level (\d+) area "([^"]+)"(?: with seed ([0-9]+)(?:\s|$))?"#).unwrap()
-});
-static AREA_ENTERED: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^: (.+)에 진입했습니다\.$").unwrap());
-static LEVEL_UP: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^: ([^()]+)\([^()]*\) 님이 (\d+)레벨이 되었습니다\.$").unwrap());
-static WEB_ROOT: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^Web root: https?://[^/\s]+/.*?patch/([^/\s]+)/?$").unwrap());
-
 /// 로그 한 줄에서 첫 `"] "` 뒤의 문장만 보고 이벤트를 뽑는다.
 pub fn parse_line(line: &str) -> Option<LogEvent> {
-    let line = line.trim_end_matches(['\r', '\n']);
-    let (_, msg) = line.split_once("] ")?;
-    if let Some(c) = AREA.captures(msg) {
-        return Some(LogEvent::AreaGenerated {
-            level: c[1].parse().ok()?,
-            area: AreaId(c[2].to_owned()),
-            seed: c.get(3).and_then(|seed| seed.as_str().parse().ok()),
-        });
+    let bytes = line.as_bytes();
+    let mut end = bytes.len();
+    while end > 0 && matches!(bytes[end - 1], b'\r' | b'\n') {
+        end -= 1;
     }
-    if let Some(c) = AREA_ENTERED.captures(msg) {
-        return Some(LogEvent::AreaEntered {
-            name: c[1].to_owned(),
-        });
+    let trimmed = &line[..end];
+    let (_, msg) = trimmed.split_once("] ")?;
+    match *msg.as_bytes().first()? {
+        b'G' => parse_area(msg),
+        b':' => parse_notice(msg.strip_prefix(": ")?),
+        b'W' => Some(LogEvent::WebRoot {
+            patch: web_root_patch(msg)?.to_owned(),
+        }),
+        _ => None,
     }
-    if let Some(c) = LEVEL_UP.captures(msg) {
-        return Some(LogEvent::LevelUp {
-            character: c[1].to_owned(),
-            level: c[2].parse().ok()?,
-        });
+}
+
+fn parse_area(msg: &str) -> Option<LogEvent> {
+    let (level, rest) = msg
+        .strip_prefix("Generating level ")?
+        .split_once(" area \"")?;
+    let (area, suffix) = rest.split_once('"')?;
+    if area.is_empty() {
+        return None;
     }
-    if msg
-        .strip_prefix(": ")
-        .and_then(|rest| rest.strip_suffix(" 님이 사망했습니다."))
-        .is_some_and(|name| !name.is_empty())
+    let seed = suffix.strip_prefix(" with seed ").and_then(|seed| {
+        let end = seed.bytes().take_while(u8::is_ascii_digit).count();
+        if seed[end..]
+            .chars()
+            .next()
+            .is_some_and(|ch| !ch.is_whitespace())
+        {
+            return None;
+        }
+        seed[..end].parse().ok()
+    });
+    Some(LogEvent::AreaGenerated {
+        level: parse_level(level)?,
+        area: AreaId(area.to_owned()),
+        seed,
+    })
+}
+
+fn parse_level(level: &str) -> Option<u32> {
+    if !level.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    level.parse().ok()
+}
+
+fn parse_notice(msg: &str) -> Option<LogEvent> {
+    if !msg.ends_with('.') {
+        return None;
+    }
+    if let Some(name) = msg.strip_suffix("에 진입했습니다.")
+        && !name.is_empty()
+        && !name.contains('\n')
     {
-        return Some(LogEvent::PlayerDeath);
-    }
-    if let Some(c) = WEB_ROOT.captures(msg) {
-        return Some(LogEvent::WebRoot {
-            patch: c[1].to_owned(),
+        return Some(LogEvent::AreaEntered {
+            name: name.to_owned(),
         });
     }
-    None
+    if let Some(body) = msg.strip_suffix("레벨이 되었습니다.") {
+        let (character, rest) = body.split_once('(')?;
+        let (class, level) = rest.split_once(") 님이 ")?;
+        if character.is_empty() || character.contains(')') || class.contains(['(', ')']) {
+            return None;
+        }
+        return Some(LogEvent::LevelUp {
+            level: parse_level(level)?,
+            character: character.to_owned(),
+        });
+    }
+    msg.strip_suffix(" 님이 사망했습니다.")
+        .filter(|name| !name.is_empty())
+        .map(|_| LogEvent::PlayerDeath)
+}
+
+fn web_root_patch(msg: &str) -> Option<&str> {
+    let url = msg.strip_prefix("Web root: ")?;
+    let url = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))?;
+    let (host, path) = url.split_once('/')?;
+    let (prefix, patch) = path.strip_suffix('/').unwrap_or(path).rsplit_once('/')?;
+    if host.is_empty()
+        || host.contains(char::is_whitespace)
+        || !prefix.ends_with("patch")
+        || prefix.contains('\n')
+        || patch.is_empty()
+        || patch.contains(char::is_whitespace)
+    {
+        return None;
+    }
+    Some(patch)
+}
+
+pub(crate) fn parse_web_root_bytes(line: &[u8]) -> Option<String> {
+    let at = line
+        .iter()
+        .enumerate()
+        .find_map(|(at, &byte)| (byte == b']' && line.get(at + 1) == Some(&b' ')).then_some(at))?;
+    if !line[at..].starts_with(b"] Web root: ") {
+        return None;
+    }
+    let msg = String::from_utf8_lossy(&line[at + 2..]);
+    web_root_patch(msg.trim_end_matches(['\r', '\n'])).map(str::to_owned)
 }
 
 /// 로그 줄 앞머리의 게임 시각 `YYYY/MM/DD HH:MM:SS`. 줄의 나머지는 읽지도 보관하지도 않는다.

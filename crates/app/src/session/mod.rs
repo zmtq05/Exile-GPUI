@@ -1,4 +1,4 @@
-use std::{collections::HashSet, sync::Arc, time::Duration};
+use std::{cell::RefCell, collections::HashSet, sync::Arc, time::Duration};
 
 use exile_core::{
     acquire::{AvailabilityCounts, BuildPlan},
@@ -108,6 +108,8 @@ impl SlotSummary {
 pub struct Session {
     pack: Arc<DataPack>,
     guide: Guide,
+    display_cache: RefCell<Option<guide::CachedDisplay>>,
+    template_cache: RefCell<guide::ParsedTemplates>,
     bank: SlotBank,
     view_generation: u64,
     guide_page_generation: u64,
@@ -202,6 +204,8 @@ impl Session {
         let mut session = Session {
             pack,
             guide,
+            display_cache: RefCell::default(),
+            template_cache: RefCell::default(),
             bank,
             view_generation: 1,
             guide_page_generation: 0,
