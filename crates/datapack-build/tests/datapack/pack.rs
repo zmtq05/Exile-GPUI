@@ -955,6 +955,7 @@ fn interrupted_tables_block_pack_and_route_conversion_until_rerun() {
             "{error:#}"
         );
     }
+    owner.unlock().unwrap();
     drop(owner);
     assert!(!marker.exists());
     assert_eq!(fs::read(&names).unwrap(), previous_names);

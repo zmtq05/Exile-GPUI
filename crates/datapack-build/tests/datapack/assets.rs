@@ -475,6 +475,7 @@ fn competing_asset_or_pack_command_cannot_touch_owned_staging() {
         assert!(String::from_utf8_lossy(&output.stderr).contains(".assets-pack.lock"));
         assert!(published.with_added_extension("zip").is_file());
     }
+    owner.unlock().unwrap();
     drop(owner);
     build.assert_rejected("spoqahansansneo-regular-poe.ttf");
     build.assert_pack_failure(build.run(&["pack"]), Some(&published));

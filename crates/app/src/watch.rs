@@ -346,7 +346,9 @@ mod tests {
     fn guide_reload_notice_and_log_text_omit_rejected_toml_key() {
         let file = Path::new("private-dir-xyz/act-1.toml");
         let original = include_str!("../../core/tests/fixtures/guide/valid/act-1.toml");
-        let text = original.replace("[meta]\n", "[meta]\n'private-key-xyz' = 1\n");
+        let text = original
+            .replace("\r\n", "\n")
+            .replace("[meta]\n", "[meta]\n'private-key-xyz' = 1\n");
         let errors = parse_file(file, &text).unwrap_err();
         let log_text = diagnostics_text(&errors);
         let notice = apply_guide_reload(&mut session(), Err(errors));

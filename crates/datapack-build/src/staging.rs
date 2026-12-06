@@ -8,7 +8,7 @@ use std::{
 
 const TABLES_INCOMPLETE: &str = ".tables-incomplete";
 
-pub(crate) struct Lock(#[expect(dead_code, reason = "the open handle holds the lock")] fs::File);
+pub(crate) struct Lock(fs::File);
 
 impl Lock {
     pub(crate) fn acquire(staging: &Path) -> anyhow::Result<Self> {
@@ -25,6 +25,14 @@ impl Lock {
             .with_context(context)?;
         file.try_lock().with_context(context)?;
         Ok(Self(file))
+    }
+}
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        // On Unix, closing the descriptor alone does not release an flock if a
+        // concurrent thread forked a child before exec; unlock explicitly first.
+        let _ = self.0.unlock();
     }
 }
 

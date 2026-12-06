@@ -263,7 +263,9 @@ fn rejected_toml_key_is_absent_from_watcher_diagnostics() {
     let f = Fixture::new();
     let (_watcher, rx) = f.spawn();
     let original = include_str!("../../../core/tests/fixtures/guide/valid/act-1.toml");
-    let text = original.replace("[meta]\n", "[meta]\n'private-key-xyz' = 1\n");
+    let text = original
+        .replace("\r\n", "\n")
+        .replace("[meta]\n", "[meta]\n'private-key-xyz' = 1\n");
     fs::write(f.home.path().join("guide/act-1.toml"), text).unwrap();
 
     let WatchResult::Guide(Err(errors)) = receive(&rx) else {
