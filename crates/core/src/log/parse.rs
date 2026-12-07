@@ -1,4 +1,6 @@
-use crate::ids::AreaId;
+use std::borrow::Cow;
+
+use crate::{ids::AreaId, permanent_bonuses::RewardKind};
 
 /// 주의: `Debug`에 캐릭터명이 나오므로 로그 기록에 쓰지 않는다.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -16,6 +18,12 @@ pub enum LogEvent {
         level: u32,
     },
     PlayerDeath,
+    PermanentReward {
+        character: Option<String>,
+        kind: RewardKind,
+        delta: u32,
+        gained: bool,
+    },
     WebRoot {
         patch: String,
     },
@@ -96,9 +104,310 @@ fn parse_notice(msg: &str) -> Option<LogEvent> {
             character: character.to_owned(),
         });
     }
+    if let Some(reward) = parse_permanent_reward(msg) {
+        return Some(reward);
+    }
     msg.strip_suffix(" 님이 사망했습니다.")
         .filter(|name| !name.is_empty())
         .map(|_| LogEvent::PlayerDeath)
+}
+
+fn parse_permanent_reward(msg: &str) -> Option<LogEvent> {
+    use RewardKind::*;
+
+    let body = msg.strip_suffix('.')?;
+    if let Some((character, reward)) = body.split_once("님이 ") {
+        if character.trim().is_empty() || character.contains(['\r', '\n']) {
+            return None;
+        }
+        let (reward, gained) = if let Some(reward) = reward.strip_suffix(" 획득했습니다") {
+            (reward, true)
+        } else {
+            (reward.strip_suffix(" 잃었습니다")?, false)
+        };
+        let (kind, delta) = parse_kakao_reward(reward)?;
+        return (delta > 0).then(|| LogEvent::PermanentReward {
+            character: Some(character.trim().to_owned()),
+            kind,
+            delta,
+            gained,
+        });
+    }
+    if let Some((reward, gained)) = body
+        .strip_suffix(" 획득했습니다")
+        .map(|reward| (reward, true))
+        .or_else(|| {
+            body.strip_suffix(" 잃었습니다")
+                .map(|reward| (reward, false))
+        })
+        && let Some((kind, delta)) = parse_kakao_reward(reward)
+    {
+        return (delta > 0).then_some(LogEvent::PermanentReward {
+            character: None,
+            kind,
+            delta,
+            gained,
+        });
+    }
+    let (body, gained) = if let Some(body) = body.strip_prefix("You have gained ") {
+        (body, true)
+    } else if let Some(body) = body.strip_prefix("You have lost ") {
+        (body, false)
+    } else if let Some(body) = body
+        .strip_suffix("을 획득했습니다")
+        .or_else(|| body.strip_suffix("를 획득했습니다"))
+    {
+        (body, true)
+    } else {
+        (
+            body.strip_suffix("을 잃었습니다")
+                .or_else(|| body.strip_suffix("를 잃었습니다"))?,
+            false,
+        )
+    };
+    let (number, stat) = body.split_once(' ')?;
+    let delta = parse_level(number.trim_start_matches('+').trim_end_matches('%'))?;
+    if delta == 0 {
+        return None;
+    }
+    let stat = stat.strip_prefix("increased ").unwrap_or(stat);
+    let stat = stat.to_ascii_lowercase();
+    let kind = match stat.as_str() {
+        "passive skill point" | "passive skill points" | "패시브 스킬 포인트" => {
+            PassivePoint
+        }
+        "weapon set passive skill point"
+        | "weapon set passive skill points"
+        | "무기 세트 패시브 스킬 포인트" => WeaponSetPoint,
+        "spirit" | "정신력" => Spirit,
+        "strength" | "힘" => Strength,
+        "dexterity" | "민첩" => Dexterity,
+        "intelligence" | "지능" => Intelligence,
+        "cold resistance" | "냉기 저항" => ColdResistance,
+        "fire resistance" | "화염 저항" => FireResistance,
+        "lightning resistance" | "번개 저항" => LightningResistance,
+        "all elemental resistances" | "모든 원소 저항" => ElementalResistance,
+        "maximum life" | "최대 생명력" => MaximumLife,
+        "maximum mana" | "최대 마나" => MaximumMana,
+        "charm slot" | "charm slots" | "호신부 슬롯" => CharmSlot,
+        "charm charges gained" | "호신부 충전량" => CharmCharges,
+        "charm effect duration" | "호신부 효과 지속시간" => CharmDuration,
+        "stun threshold" | "기절 한계치" => StunThreshold,
+        "elemental ailment threshold" | "원소 상태 이상 한계치" => AilmentThreshold,
+        "mana regeneration rate" | "마나 재생 속도" => ManaRegeneration,
+        "armour" | "방어력" => Armour,
+        "flask recovery" | "플라스크 회복량" => FlaskRecovery,
+        "life recovery from flasks" | "플라스크로 얻는 생명력 회복량" => {
+            LifeFlaskRecovery
+        }
+        "mana recovery from flasks" | "플라스크로 얻는 마나 회복량" => {
+            ManaFlaskRecovery
+        }
+        _ => return None,
+    };
+    Some(LogEvent::PermanentReward {
+        character: None,
+        kind,
+        delta,
+        gained,
+    })
+}
+
+fn strip_reward_particle(text: &str) -> Option<&str> {
+    text.strip_suffix("을(를)")
+        .or_else(|| text.strip_suffix('을'))
+        .or_else(|| text.strip_suffix('를'))
+}
+
+fn normalize_reward_stat(mut text: &str) -> Option<Cow<'_, str>> {
+    if !text.contains(['[', ']']) {
+        return Some(Cow::Borrowed(text));
+    }
+    let mut normalized = String::with_capacity(text.len());
+    while let Some((plain, marked)) = text.split_once('[') {
+        let (markup, rest) = marked.split_once(']')?;
+        let (keyword, label) = markup.split_once('|')?;
+        if plain.contains(']')
+            || markup.contains('[')
+            || keyword.is_empty()
+            || label.is_empty()
+            || label.contains('|')
+        {
+            return None;
+        }
+        normalized.push_str(plain);
+        normalized.push_str(label);
+        text = rest;
+    }
+    if text.contains(']') {
+        return None;
+    }
+    normalized.push_str(text);
+    Some(Cow::Owned(normalized))
+}
+
+fn parse_kakao_reward(text: &str) -> Option<(RewardKind, u32)> {
+    use RewardKind::*;
+    let stat = normalize_reward_stat(text)?;
+    if let Some((label, amount)) = stat.rsplit_once(' ')
+        && strip_reward_particle(label) == Some("무기 세트 패시브 스킬 포인트")
+    {
+        return Some((WeaponSetPoint, parse_level(amount)?));
+    }
+    let stat = strip_reward_particle(&stat)?;
+    if stat == "패시브 스킬 포인트" {
+        return Some((PassivePoint, 1));
+    }
+    if let Some(amount) = stat.strip_prefix("패시브 스킬 포인트 ") {
+        return Some((PassivePoint, parse_level(amount.strip_suffix("포인트")?)?));
+    }
+    [
+        ("정신력 +", "", Spirit),
+        ("힘 +", "", Strength),
+        ("민첩 +", "", Dexterity),
+        ("지능 +", "", Intelligence),
+        ("냉기 저항 +", "%", ColdResistance),
+        ("화염 저항 +", "%", FireResistance),
+        ("번개 저항 +", "%", LightningResistance),
+        ("모든 원소 저항 +", "%", ElementalResistance),
+        ("생명력 최대치 +", "", MaximumLife),
+        ("최대 생명력 ", "% 증가", MaximumLife),
+        ("최대 마나 ", "% 증가", MaximumMana),
+        ("호신부 슬롯 +", "개", CharmSlot),
+        ("호신부 충전량 ", "% 증가", CharmCharges),
+        ("호신부 효과 지속시간 ", "% 증가", CharmDuration),
+        ("호신부 지속시간 ", "% 증가", CharmDuration),
+        ("기절 한계치 ", "% 증가", StunThreshold),
+        ("원소 상태 이상 한계치 ", "% 증가", AilmentThreshold),
+        ("마나 재생 속도 ", "% 증가", ManaRegeneration),
+        ("플라스크로 회복하는 생명력 ", "% 증가", LifeFlaskRecovery),
+        ("플라스크로 얻는 마나 회복 ", "% 증가", ManaFlaskRecovery),
+        ("일반 방어도, 회피, 에너지 보호막 ", "% 증가", Armour),
+    ]
+    .into_iter()
+    .find_map(|(prefix, suffix, kind)| {
+        let amount = stat.strip_prefix(prefix)?.strip_suffix(suffix)?;
+        Some((kind, parse_level(amount)?))
+    })
+}
+
+#[cfg(test)]
+mod reward_tests {
+    use super::*;
+
+    #[test]
+    fn kakao_permanent_rewards_parse_stat_first_with_markup_and_particles() {
+        use RewardKind::*;
+        for (stat, kind) in [
+            ("[Spirit|정신력] +17", Spirit),
+            ("[Resistances|냉기] 저항 +17%", ColdResistance),
+            ("화염 저항 +17%", FireResistance),
+            ("번개 저항 +17%", LightningResistance),
+            ("모든 [ElementalDamage|원소] 저항 +17%", ElementalResistance),
+            ("생명력 최대치 +17", MaximumLife),
+            ("최대 생명력 17% 증가", MaximumLife),
+            ("최대 마나 17% 증가", MaximumMana),
+            ("[Charm|호신부] 슬롯 +17개", CharmSlot),
+            ("호신부 충전량 17% 증가", CharmCharges),
+            ("호신부 효과 지속시간 17% 증가", CharmDuration),
+            ("호신부 지속시간 17% 증가", CharmDuration),
+            ("[StunThreshold|기절 한계치] 17% 증가", StunThreshold),
+            ("원소 상태 이상 한계치 17% 증가", AilmentThreshold),
+            ("마나 재생 속도 17% 증가", ManaRegeneration),
+            (
+                "[Flask|플라스크]로 회복하는 생명력 17% 증가",
+                LifeFlaskRecovery,
+            ),
+            ("플라스크로 얻는 마나 회복 17% 증가", ManaFlaskRecovery),
+            ("일반 [Armour|방어도], 회피, 에너지 보호막 17% 증가", Armour),
+        ] {
+            for particle in ["을", "를", "을(를)"] {
+                for (verb, gained) in [("획득했습니다", true), ("잃었습니다", false)] {
+                    let line = format!("[합성] : 견본인물님이 {stat}{particle} {verb}.");
+                    assert_eq!(
+                        parse_line(&line),
+                        Some(LogEvent::PermanentReward {
+                            character: Some("견본인물".into()),
+                            kind,
+                            delta: 17,
+                            gained
+                        }),
+                        "{line}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn kakao_permanent_rewards_parse_point_counts_in_each_position() {
+        for (text, kind, delta) in [
+            (
+                "무기 세트 패시브 스킬 포인트를 7",
+                RewardKind::WeaponSetPoint,
+                7,
+            ),
+            ("패시브 스킬 포인트 8포인트를", RewardKind::PassivePoint, 8),
+            ("패시브 스킬 포인트를", RewardKind::PassivePoint, 1),
+        ] {
+            for (prefix, character) in [("", None), ("견본인물님이 ", Some("견본인물"))] {
+                for (verb, gained) in [("획득했습니다", true), ("잃었습니다", false)] {
+                    let line = format!("[합성] : {prefix}{text} {verb}.");
+                    assert_eq!(
+                        parse_line(&line),
+                        Some(LogEvent::PermanentReward {
+                            character: character.map(str::to_owned),
+                            kind,
+                            delta,
+                            gained
+                        }),
+                        "{line}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn kakao_permanent_rewards_reject_malformed_or_unrelated_notices() {
+        for text in [
+            "견본인물님이 [Spirit|정신력 +17을 획득했습니다.",
+            "견본인물님이 정신력 +0을 획득했습니다.",
+            "견본인물님이 정신력 +4294967296을 획득했습니다.",
+            "견본인물님이 정신력 +17%를 획득했습니다.",
+            "견본인물님이 예시 아이템을 획득했습니다.",
+            "견본인물님이 무기 세트 패시브 스킬 포인트를 -3 획득했습니다.",
+            "님이 정신력 +17을 획득했습니다.",
+        ] {
+            assert_eq!(parse_line(&format!("[합성] : {text}")), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn synthetic_reward_notices() {
+        assert_eq!(
+            parse_line("[synthetic] : You have gained 30 Spirit."),
+            Some(LogEvent::PermanentReward {
+                character: None,
+                kind: RewardKind::Spirit,
+                delta: 30,
+                gained: true,
+            })
+        );
+        assert_eq!(
+            parse_line("[synthetic] : 10% 냉기 저항을 잃었습니다."),
+            Some(LogEvent::PermanentReward {
+                character: None,
+                kind: RewardKind::ColdResistance,
+                delta: 10,
+                gained: false,
+            })
+        );
+        assert_eq!(
+            parse_line("[synthetic] @Example: You have gained 30 Spirit."),
+            None
+        );
+    }
 }
 
 fn web_root_patch(msg: &str) -> Option<&str> {

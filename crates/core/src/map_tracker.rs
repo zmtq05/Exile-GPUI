@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 
 use crate::{
     datapack::{Names, is_hideout},
+    game::Game,
     ids::AreaId,
     log::LogEvent,
     timer::{CampaignClock, CampaignCsv},
@@ -22,11 +23,17 @@ pub enum AreaKind {
     Other,
 }
 
-pub fn classify_area(area: &AreaId, names: &Names, inside_run: bool) -> AreaKind {
+pub fn classify_area(game: Game, area: &AreaId, names: &Names, inside_run: bool) -> AreaKind {
+    let id = area.as_str();
+    if game == Game::Poe2 && id.starts_with("MapHideout") && id.ends_with("Claimable") {
+        return AreaKind::Map;
+    }
     if is_hideout(area) {
         return AreaKind::Hideout;
     }
-    if names.areas.get(area).is_some_and(|entry| entry.is_town) {
+    if names.areas.get(area).is_some_and(|entry| entry.is_town)
+        || (game == Game::Poe2 && id == "G_Endgame_Town")
+    {
         return AreaKind::Town;
     }
     let fallback = if inside_run {
@@ -34,15 +41,24 @@ pub fn classify_area(area: &AreaId, names: &Names, inside_run: bool) -> AreaKind
     } else {
         AreaKind::Other
     };
-    let id = area.as_str();
-    if id.starts_with("MapSideArea") || id == "MapLeaguePortal" {
+    if id.starts_with("MapSideArea")
+        || id == "MapLeaguePortal"
+        || (game == Game::Poe2 && id.starts_with("AbyssDepths"))
+    {
         return fallback;
     }
     if id.starts_with("Map") {
         AreaKind::Map
+    } else if game == Game::Poe2 && id.starts_with('G') {
+        AreaKind::Other
     } else {
         fallback
     }
+}
+
+/// The area level can include modifiers, so the result is an estimate.
+pub fn estimated_waystone_tier(level: u32) -> Option<u32> {
+    (65..=80).contains(&level).then(|| level - 64)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -181,6 +197,7 @@ struct ActiveMap {
 
 #[derive(Default)]
 pub struct MapTracker {
+    game: Game,
     active: Option<ActiveMap>,
     completed_instance: Option<(String, u64)>,
     run_generation: u64,
@@ -194,6 +211,13 @@ pub struct MapTracker {
 impl MapTracker {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn for_game(game: Game) -> Self {
+        Self {
+            game,
+            ..Self::default()
+        }
     }
 
     pub fn has_active(&self) -> bool {
@@ -219,7 +243,7 @@ impl MapTracker {
             LogEvent::AreaGenerated { level, area, seed } => {
                 let was_ticking = self.is_ticking();
                 let mut changed = self.sample(now, foreground, input_age);
-                match classify_area(area, names, was_ticking) {
+                match classify_area(self.game, area, names, was_ticking) {
                     AreaKind::Map => {
                         if self
                             .completed_instance
@@ -309,7 +333,9 @@ impl MapTracker {
                 active.deaths = previous.saturating_add(1);
                 active.deaths != previous
             }
-            LogEvent::LevelUp { .. } | LogEvent::WebRoot { .. } => false,
+            LogEvent::PermanentReward { .. }
+            | LogEvent::LevelUp { .. }
+            | LogEvent::WebRoot { .. } => false,
         }
     }
 

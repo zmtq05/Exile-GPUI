@@ -110,6 +110,7 @@ pub enum MenuEffect {
     },
     GemCut {
         kind: GemKind,
+        level: Option<u32>,
         cursor: Option<PhysicalPoint>,
     },
     ItemMenu(ItemMenu),

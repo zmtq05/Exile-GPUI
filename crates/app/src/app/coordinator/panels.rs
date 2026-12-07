@@ -4,7 +4,7 @@ use exile_core::input::Mode;
 use exile_platform::{game, hook::tick_ms, window};
 use gpui::AsyncApp;
 
-use super::Coordinator;
+use super::{Coordinator, overlays::overlay_open_failed};
 use crate::{
     app::{
         MenuInput, hook_inbox_drained,
@@ -16,12 +16,44 @@ use crate::{
     session::{NoticeLevel, UiNotice},
     ui::{
         acquire_popup::{AcquireWindow, PopupPosition},
+        cheatsheets::CheatSheetWindow,
         guide_select::GuideSelect,
         map_info::MapInfoPlacement,
     },
 };
 
 impl Coordinator {
+    pub(super) fn open_cheatsheet(&mut self, cx: &mut AsyncApp) {
+        let Some(current) = self.attached.as_ref().filter(|game| game.in_foreground()) else {
+            return;
+        };
+        self.pending_cheatsheet_open = false;
+        let tx = self.menu_tx.clone();
+        let generation = self.foreground_epoch.current();
+        let game = self.model.read_with(cx, |model, _| model.session.game());
+        match CheatSheetWindow::open(
+            cx,
+            game,
+            self.last_cheatsheet_tab,
+            current.rect,
+            current.scale,
+            generation,
+            move |window_id, event| {
+                let _ = tx.try_send(MenuInput::CheatSheet {
+                    window_id,
+                    generation,
+                    event,
+                });
+            },
+        ) {
+            Ok(popup) => self.overlays.cheatsheet = Some(popup),
+            Err(_) => {
+                log::warn!("치트시트 창 열기 실패");
+                self.windows.notices.push(overlay_open_failed("치트시트"));
+            }
+        }
+    }
+
     pub(super) fn sync_panels(
         &mut self,
         cx: &mut AsyncApp,

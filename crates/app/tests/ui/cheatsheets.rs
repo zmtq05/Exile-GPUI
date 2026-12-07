@@ -4,11 +4,12 @@ use exile_app::ui::{
     cheatsheets::{CheatSheetEvent, CheatSheetView},
     theme::{self, Theme},
 };
-use exile_core::cheatsheets::SheetTab;
+use exile_core::{cheatsheets::SheetTab, game::Game};
 use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, px, size};
 
 fn open(
     app: &mut TestAppContext,
+    game: Game,
     initial_tab: SheetTab,
 ) -> (Entity<CheatSheetView>, &mut VisualTestContext) {
     app.update(|cx| {
@@ -17,7 +18,7 @@ fn open(
             font_size: 14,
         })
     });
-    let (view, cx) = app.add_window_view(|_, _| CheatSheetView::new(initial_tab));
+    let (view, cx) = app.add_window_view(|_, _| CheatSheetView::new(game, initial_tab));
     cx.simulate_resize(size(px(760.), px(540.)));
     cx.run_until_parked();
     (view, cx)
@@ -26,7 +27,7 @@ fn open(
 #[test]
 fn clicks_all_four_tabs_and_displays_the_selected_sheet() {
     let mut app = TestAppContext::single();
-    let (view, cx) = open(&mut app, SheetTab::HeistExpedition);
+    let (view, cx) = open(&mut app, Game::Poe1, SheetTab::HeistExpedition);
     let mut previous = "cheat-sheet-row-투젠";
     assert_eq!(
         cx.read(|cx| view.read(cx).active_tab()),
@@ -70,7 +71,7 @@ fn clicks_all_four_tabs_and_displays_the_selected_sheet() {
 #[test]
 fn page_buttons_scroll_and_switching_tabs_resets_to_top() {
     let mut app = TestAppContext::single();
-    let (_, cx) = open(&mut app, SheetTab::VendorRecipes);
+    let (_, cx) = open(&mut app, Game::Poe1, SheetTab::VendorRecipes);
     let click = |cx: &mut VisualTestContext, selector| {
         let center = cx.debug_bounds(selector).unwrap().center();
         cx.simulate_click(center, Modifiers::default());
@@ -103,7 +104,7 @@ fn page_buttons_scroll_and_switching_tabs_resets_to_top() {
 #[test]
 fn toggling_filters_resets_scroll_to_top() {
     let mut app = TestAppContext::single();
-    let (_, cx) = open(&mut app, SheetTab::Betrayal);
+    let (_, cx) = open(&mut app, Game::Poe1, SheetTab::Betrayal);
     let click = |cx: &mut VisualTestContext, selector| {
         let center = cx.debug_bounds(selector).unwrap().center();
         cx.simulate_click(center, Modifiers::default());
@@ -136,7 +137,7 @@ fn toggling_filters_resets_scroll_to_top() {
 #[test]
 fn close_button_emits_close() {
     let mut app = TestAppContext::single();
-    let (view, cx) = open(&mut app, SheetTab::VendorRecipes);
+    let (view, cx) = open(&mut app, Game::Poe1, SheetTab::VendorRecipes);
     let events = Rc::new(RefCell::new(Vec::new()));
     let received = Rc::clone(&events);
     let _subscription = cx.update(|_, app| {
@@ -154,7 +155,7 @@ fn close_button_emits_close() {
 #[test]
 fn recommendation_and_quick_filter_chips_filter_rows() {
     let mut app = TestAppContext::single();
-    let (_, cx) = open(&mut app, SheetTab::HeistExpedition);
+    let (_, cx) = open(&mut app, Game::Poe1, SheetTab::HeistExpedition);
     let click = |cx: &mut VisualTestContext, selector| {
         let center = cx.debug_bounds(selector).unwrap().center();
         cx.simulate_click(center, Modifiers::default());
@@ -183,4 +184,36 @@ fn recommendation_and_quick_filter_chips_filter_rows() {
     click(cx, "cheatsheet-filter-1");
     click(cx, "cheat-sheet-tab-배신");
     assert!(cx.debug_bounds("cheat-sheet-row-그라비시우스").is_some());
+}
+
+#[test]
+fn game_switch_falls_back_and_poe2_slot_filters_hide_unrelated_rows() {
+    let mut app = TestAppContext::single();
+    let (view, cx) = open(&mut app, Game::Poe2, SheetTab::HeistExpedition);
+    assert_eq!(
+        cx.read(|cx| view.read(cx).active_tab()),
+        SheetTab::SocketAugments
+    );
+    assert!(cx.debug_bounds("cheat-sheet-tab-강탈 · 탐험").is_none());
+    let boots = cx.debug_bounds("cheatsheet-filter-5").unwrap().center();
+    cx.simulate_click(boots, Modifiers::default());
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("cheat-sheet-row-에스타준티의 회복 영혼 핵")
+            .is_some()
+    );
+    assert!(cx.debug_bounds("cheat-sheet-row-멧돼지 우상").is_none());
+
+    for (selector, tab) in [
+        ("cheat-sheet-tab-전직 시련", SheetTab::AscendancyTrials),
+        (
+            "cheat-sheet-tab-캠페인 선택 보상",
+            SheetTab::CampaignRewards,
+        ),
+    ] {
+        let tab_button = cx.debug_bounds(selector).unwrap().center();
+        cx.simulate_click(tab_button, Modifiers::default());
+        cx.run_until_parked();
+        assert_eq!(cx.read(|cx| view.read(cx).active_tab()), tab);
+    }
 }

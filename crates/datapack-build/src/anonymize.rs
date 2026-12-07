@@ -129,7 +129,7 @@ pub fn anonymize_range(
                 }
             }
             LogEvent::AreaEntered { .. } => continue,
-            LogEvent::PlayerDeath => continue,
+            LogEvent::PlayerDeath | LogEvent::PermanentReward { .. } => continue,
         }
         output.push('\n');
     }

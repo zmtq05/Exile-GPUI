@@ -1,6 +1,7 @@
 use exile_core::{
+    game::Game,
     geometry::PhysicalRect,
-    map_tracker::{MapRunRecord, MapSessionStats, MapTrackerSnapshot},
+    map_tracker::{MapRunRecord, MapSessionStats, MapTrackerSnapshot, estimated_waystone_tier},
     timer::format_time,
 };
 use exile_platform::window::{self, WindowMode};
@@ -32,6 +33,7 @@ enum Armed {
 }
 
 pub struct MapTrackerView {
+    game: Game,
     snapshot: MapTrackerSnapshot,
     status: Option<&'static str>,
     scroll: ScrollHandle,
@@ -41,11 +43,12 @@ pub struct MapTrackerView {
 
 impl MapTrackerView {
     pub fn new(snapshot: MapTrackerSnapshot) -> Self {
-        Self::with_status(snapshot, None)
+        Self::with_status(Game::Poe1, snapshot, None)
     }
 
-    fn with_status(snapshot: MapTrackerSnapshot, status: Option<&'static str>) -> Self {
+    fn with_status(game: Game, snapshot: MapTrackerSnapshot, status: Option<&'static str>) -> Self {
         Self {
+            game,
             snapshot,
             status,
             scroll: ScrollHandle::new(),
@@ -137,7 +140,7 @@ impl MapTrackerView {
                         .debug_selector(|| "map-tracker-current-name".into())
                         .child(current.name.replace(['\r', '\n'], " ")),
                 )
-                .child(label(format!("Lv. {}", current.level)).text_color(theme::MUTED_TEXT))
+                .child(label(area_level(self.game, current.level)).text_color(theme::MUTED_TEXT))
                 .child(
                     label(status)
                         .px(theme.px(5., scale))
@@ -215,7 +218,17 @@ fn metrics_row(theme: &Theme, scale: f32) -> Div {
         .gap_x(theme.px(8., scale))
 }
 
-fn run_row(idx: usize, run: &MapRunRecord, theme: &Theme, scale: f32) -> Div {
+fn area_level(game: Game, level: u32) -> String {
+    if game == Game::Poe2
+        && let Some(tier) = estimated_waystone_tier(level)
+    {
+        format!("경로석 T{tier} 추정 · Lv. {level}")
+    } else {
+        format!("Lv. {level}")
+    }
+}
+
+fn run_row(idx: usize, run: &MapRunRecord, game: Game, theme: &Theme, scale: f32) -> Div {
     let name = run.name.replace(['\r', '\n'], " ");
     div()
         .debug_selector(move || format!("map-tracker-run-{idx}"))
@@ -237,11 +250,12 @@ fn run_row(idx: usize, run: &MapRunRecord, theme: &Theme, scale: f32) -> Div {
                         .truncate()
                         .child(format!("{}. {name}", idx + 1)),
                 )
-                .child(label(format!("Lv. {}", run.level)).text_color(theme::MUTED_TEXT)),
+                .child(label(area_level(game, run.level)).text_color(theme::MUTED_TEXT)),
         )
         .child(
             metrics_row(theme, scale)
                 .text_color(theme::MUTED_TEXT)
+                .when(game == Game::Poe2, |row| row.child(label("기록 완료")))
                 .child(label(format_time(run.elapsed_secs).to_string()))
                 .child(label(format!("사망 {}", run.deaths)))
                 .child(label(format!("포털 {}", run.portals))),
@@ -393,7 +407,7 @@ impl Render for MapTrackerView {
                     .children(
                         visible_runs
                             .enumerate()
-                            .map(|(idx, run)| run_row(idx, run, theme, scale)),
+                            .map(|(idx, run)| run_row(idx, run, self.game, theme, scale)),
                     ),
             )
     }
@@ -427,7 +441,7 @@ pub fn panel_rect(client: PhysicalRect, scale: f32) -> PhysicalRect {
 impl MapTrackerWindow {
     pub fn open(
         cx: &mut AsyncApp,
-        snapshot: MapTrackerSnapshot,
+        (game, snapshot): (Game, MapTrackerSnapshot),
         status: Option<&'static str>,
         client: PhysicalRect,
         scale: f32,
@@ -442,7 +456,7 @@ impl MapTrackerWindow {
                 subscription = Some(cx.subscribe(&cx.entity(), move |_, _, &event, _| {
                     on_event(id, event);
                 }));
-                MapTrackerView::with_status(snapshot, status)
+                MapTrackerView::with_status(game, snapshot, status)
             })
         })?;
         if let Err(error) = adopt_overlay(opened.hwnd(), WindowMode::Interactive) {

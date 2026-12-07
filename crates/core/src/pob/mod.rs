@@ -45,6 +45,7 @@ pub struct SkillGroup {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PobGem {
+    pub level: Option<u32>,
     pub name_spec: String,
     pub xml_gem_id: Option<String>,
     pub gem: Option<GemId>,

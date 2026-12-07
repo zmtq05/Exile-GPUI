@@ -126,6 +126,7 @@ struct Label {
 pub struct AcquireView {
     purchase: Rc<Purchase>,
     labels: Vec<Label>,
+    attribute_summary: Option<SharedString>,
     scroll: ScrollHandle,
     background_pressed: bool,
     client_width: u32,
@@ -142,7 +143,19 @@ impl AcquireView {
         input: Rc<dyn Fn(u64, Input)>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let pack = model.read(cx).session.pack();
+        let session = &model.read(cx).session;
+        let pack = session.pack();
+        let attribute_summary = session.active_pob().and_then(|pob| {
+            let selection = &session.active_state().skill_set_selection;
+            let sets = pob
+                .skill_sets
+                .iter()
+                .zip(selection)
+                .filter_map(|(set, &selected)| selected.then_some(set));
+            super::gem_cut::attribute_summary_text(&exile_core::gem_cut::attribute_summary(
+                sets, pack,
+            ))
+        });
         let labels = purchase
             .rows
             .iter()
@@ -165,6 +178,7 @@ impl AcquireView {
         Self {
             purchase,
             labels,
+            attribute_summary,
             scroll: ScrollHandle::new(),
             background_pressed: false,
             client_width,
@@ -272,6 +286,38 @@ impl Render for AcquireView {
             .flex_1()
             .overflow_y_scroll()
             .child(body);
+        let header = div()
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .gap(theme.px(4., scale))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .h(theme.px(12., scale))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .debug_selector(|| "purchase-grip".into())
+                    .child(
+                        div()
+                            .w(theme.px(32., scale))
+                            .max_w_full()
+                            .h(theme::px(2., scale))
+                            .rounded(theme::px(1., scale))
+                            .bg(theme::BUTTON_BORDER),
+                    ),
+            )
+            .child(
+                div()
+                    .debug_selector(move || format!("acquire-header-count:{checked}/{total}"))
+                    .flex_shrink_0()
+                    .whitespace_nowrap()
+                    .text_color(theme::MUTED_TEXT)
+                    .child(format!("획득 표시 {checked}/{total}")),
+            )
+            .children(page_buttons);
         let close = Rc::clone(&self.input);
         theme::panel(theme, scale)
             .w(theme::px(width as f32, scale))
@@ -301,38 +347,20 @@ impl Render for AcquireView {
             .child(
                 div()
                     .flex()
+                    .flex_col()
                     .flex_shrink_0()
-                    .items_center()
-                    .gap(theme.px(4., scale))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .h(theme.px(12., scale))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .debug_selector(|| "purchase-grip".into())
-                            .child(
-                                div()
-                                    .w(theme.px(32., scale))
-                                    .max_w_full()
-                                    .h(theme::px(2., scale))
-                                    .rounded(theme::px(1., scale))
-                                    .bg(theme::BUTTON_BORDER),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .debug_selector(move || {
-                                format!("acquire-header-count:{checked}/{total}")
-                            })
-                            .flex_shrink_0()
-                            .whitespace_nowrap()
-                            .text_color(theme::MUTED_TEXT)
-                            .child(format!("획득 표시 {checked}/{total}")),
-                    )
-                    .children(page_buttons),
+                    .child(header)
+                    .when_some(self.attribute_summary.clone(), |header, summary| {
+                        header.child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_color(theme::MUTED_TEXT)
+                                .text_size(theme.px(11., scale))
+                                .debug_selector(|| format!("gem-attributes-{summary}"))
+                                .child(summary),
+                        )
+                    }),
             )
             .child(list)
             .child(

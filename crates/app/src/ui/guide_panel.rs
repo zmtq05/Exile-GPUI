@@ -1,7 +1,9 @@
-use std::borrow::Cow;
+use std::{borrow::Cow, time::Duration};
 
 use exile_core::timer::{TimerStatus, format_time};
-use gpui::{Context, Entity, EventEmitter, Subscription, Window, div, prelude::*};
+use gpui::{Context, Entity, EventEmitter, Subscription, Task, Window, div, prelude::*};
+
+use crate::session::VendorBadgeUpdate;
 
 use super::{
     SessionModel,
@@ -17,6 +19,7 @@ pub enum GuidePanelEvent {
 pub struct GuidePanel {
     session: Entity<SessionModel>,
     content_height: u32,
+    vendor_wake: Option<(u32, Task<()>)>,
     _session_subscription: Subscription,
     _theme_subscription: Subscription,
 }
@@ -30,6 +33,7 @@ impl GuidePanel {
             _theme_subscription: cx.observe_global::<Theme>(|_, cx| cx.notify()),
             session,
             content_height: 0,
+            vendor_wake: None,
         }
     }
 }
@@ -37,6 +41,34 @@ impl GuidePanel {
 impl Render for GuidePanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let scale = window.scale_factor();
+        let now = exile_platform::hook::tick_ms();
+        let badge = self.session.read(cx).session.vendor_badge(now);
+        match badge.map(|(_, _, update)| update) {
+            Some(VendorBadgeUpdate::WakeAt(deadline)) => {
+                if self
+                    .vendor_wake
+                    .as_ref()
+                    .is_none_or(|(pending, _)| *pending != deadline)
+                {
+                    let delay = Duration::from_millis(u64::from(deadline.wrapping_sub(now)));
+                    let timer = cx.background_executor().timer(delay);
+                    let task = cx.spawn(async move |panel, cx| {
+                        timer.await;
+                        let _ = panel.update(cx, |panel, cx| {
+                            panel.vendor_wake = None;
+                            cx.notify();
+                        });
+                    });
+                    self.vendor_wake = Some((deadline, task));
+                }
+            }
+            update => {
+                self.vendor_wake = None;
+                if update == Some(VendorBadgeUpdate::Animate) {
+                    window.request_animation_frame();
+                }
+            }
+        }
         let model = self.session.read(cx);
         let step = model.session.displayed();
         let theme = cx.global::<Theme>();
@@ -106,6 +138,15 @@ impl Render for GuidePanel {
                 timer.act,
                 format_time(timer.current),
             )));
+        }
+        if let Some((level, opacity, _)) = badge {
+            body = body.child(
+                div()
+                    .self_end()
+                    .opacity(opacity)
+                    .text_color(theme::MUTED_TEXT)
+                    .child(format!("상점 갱신 · Lv.{level}")),
+            );
         }
         let view = cx.weak_entity();
         let viewport = div()

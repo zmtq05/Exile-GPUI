@@ -130,6 +130,7 @@ fn unresolved_names_distinguish_otherwise_identical_links() {
     let mut first = groups[0].clone();
     first.gems.truncate(1);
     first.gems.push(PobGem {
+        level: None,
         name_spec: "A".into(),
         enabled: true,
         gem: None,
@@ -209,6 +210,7 @@ fn links_keep_unresolved_and_acquisition_excluded_gems() {
         (None, "Synthetic unknown gem"),
     ];
     group.gems.extend(extras.map(|(id, name)| PobGem {
+        level: None,
         name_spec: name.into(),
         xml_gem_id: None,
         gem: id.map(GemId::from),
@@ -263,6 +265,7 @@ fn poe2_uncut_gem_filters_groups_and_highlights_every_active_gem_of_its_kind() {
     let gems = &mut build.skill_sets[0].groups[0].gems;
     gems.swap(0, 1);
     gems.push(PobGem {
+        level: None,
         name_spec: "Added Lightning Damage".into(),
         xml_gem_id: None,
         gem: Some(ADDED_LIGHTNING.into()),
@@ -317,6 +320,7 @@ fn seeded_groups_keep_first_occurrence_enabled_gems_and_shared_titles() {
     pob.skill_sets.truncate(2);
     let template = pob.skill_sets[0].groups[0].clone();
     let gem = |id: &str, enabled| PobGem {
+        level: None,
         name_spec: id.into(),
         enabled,
         gem: Some(id.into()),

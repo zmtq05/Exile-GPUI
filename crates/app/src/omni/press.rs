@@ -67,7 +67,7 @@ pub(super) enum Decision<C> {
     Wait,
     WaitForGemHold,
     Gem(LinkTarget),
-    GemCut(GemKind),
+    GemCut { kind: GemKind, level: Option<u32> },
     ItemMenu(ItemMenu),
     MapInfo { report: MapReport, links: ItemMenu },
     None,
@@ -100,11 +100,16 @@ pub(super) fn decide_by<'p, C>(
                                     Decision::Gem(LinkTarget::Cut(gem.clone()))
                                 }
                                 GemItem::Cut(None) => Decision::None,
-                                GemItem::Uncut(kind) => Decision::Gem(LinkTarget::Uncut(*kind)),
+                                GemItem::Uncut { kind, .. } => {
+                                    Decision::Gem(LinkTarget::Uncut(*kind))
+                                }
                             };
                         }
-                        Hold::Short if let GemItem::Uncut(kind) = gem => {
-                            return Decision::GemCut(*kind);
+                        Hold::Short if let GemItem::Uncut { kind, level } = gem => {
+                            return Decision::GemCut {
+                                kind: *kind,
+                                level: *level,
+                            };
                         }
                         Hold::Short => {}
                     }
@@ -450,8 +455,9 @@ impl MenuState {
                 target,
                 cursor: press.cursor,
             },
-            Decision::GemCut(kind) => MenuEffect::GemCut {
+            Decision::GemCut { kind, level } => MenuEffect::GemCut {
                 kind,
+                level,
                 cursor: press.cursor,
             },
             Decision::ItemMenu(menu) => MenuEffect::ItemMenu(menu),

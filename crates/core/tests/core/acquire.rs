@@ -82,6 +82,7 @@ fn setup(gems: &[&str]) -> (SlotState, Pob, DataPack) {
                 gems: gems
                     .iter()
                     .map(|&gem| PobGem {
+                        level: None,
                         name_spec: gem.into(),
                         xml_gem_id: None,
                         gem: Some(GemId::from(gem)),
@@ -1022,6 +1023,7 @@ mod quest_anchor {
                     gems: gems
                         .iter()
                         .map(|gem| PobGem {
+                            level: None,
                             name_spec: gem.as_str().into(),
                             xml_gem_id: None,
                             gem: Some(gem.clone()),

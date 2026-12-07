@@ -28,6 +28,15 @@ id = "vendor"
 name = "상인"
 "#;
 
+/// Kakao vendor search text, grouped by campaign gearing priorities.
+pub fn poe2_vendor_pattern(level: Option<u32>) -> &'static str {
+    match level {
+        Some(0..=21) => r#""이동 속도"|"최대 생명력""#,
+        Some(22..=45) | None => r#""이동 속도"|"저항"|"최대 생명력""#,
+        Some(_) => r#""이동 속도"|"저항"|"젬 레벨"|"정신력""#,
+    }
+}
+
 const DUPLICATE_LIST_ID: &str = "목록 id가 중복되었습니다";
 const EMPTY_STRINGS: &str = "strings는 비거나 다른 문자열과 빈 문자열을 섞을 수 없습니다";
 const NUL_IN_STRINGS: &str = "strings에 NUL 문자를 쓸 수 없습니다";

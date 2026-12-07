@@ -1,5 +1,6 @@
 use exile_core::{
     cheatsheets::{Highlight, SheetRow, SheetTab, filter_tab_rows, quick_filters, sheet},
+    game::Game,
     geometry::PhysicalRect,
 };
 use exile_platform::window::{self, WindowMode};
@@ -22,6 +23,7 @@ pub enum CheatSheetEvent {
 }
 
 pub struct CheatSheetView {
+    game: Game,
     active_tab: SheetTab,
     high_only: bool,
     selected_filter: Option<&'static str>,
@@ -29,9 +31,15 @@ pub struct CheatSheetView {
 }
 
 impl CheatSheetView {
-    pub fn new(initial_tab: SheetTab) -> Self {
+    pub fn new(game: Game, initial_tab: SheetTab) -> Self {
+        let tabs = SheetTab::for_game(game);
         Self {
-            active_tab: initial_tab,
+            game,
+            active_tab: if tabs.contains(&initial_tab) {
+                initial_tab
+            } else {
+                tabs[0]
+            },
             high_only: false,
             selected_filter: None,
             scroll: ScrollHandle::new(),
@@ -43,7 +51,7 @@ impl CheatSheetView {
     }
 
     pub fn select_tab(&mut self, tab: SheetTab, cx: &mut Context<Self>) {
-        if self.active_tab != tab {
+        if self.active_tab != tab && SheetTab::for_game(self.game).contains(&tab) {
             self.active_tab = tab;
             self.selected_filter = None;
             self.reset_scroll();
@@ -176,7 +184,7 @@ impl Render for CheatSheetView {
                     .flex_shrink_0()
                     .flex_wrap()
                     .gap(theme.px(4., scale))
-                    .children(SheetTab::ALL.into_iter().map(|choice| {
+                    .children(SheetTab::for_game(self.game).iter().copied().map(|choice| {
                         let label = choice.label();
                         theme::settings_button(label, chip_kind(choice == tab), theme, scale)
                             .id(label)
@@ -266,6 +274,7 @@ fn cheat_sheet_rect(client: PhysicalRect, scale: f32) -> PhysicalRect {
 impl CheatSheetWindow {
     pub fn open(
         cx: &mut AsyncApp,
+        game: Game,
         initial_tab: SheetTab,
         client: PhysicalRect,
         scale: f32,
@@ -280,7 +289,7 @@ impl CheatSheetWindow {
                 subscription = Some(cx.subscribe(&cx.entity(), move |_, _, &event, _| {
                     on_event(id, event);
                 }));
-                CheatSheetView::new(initial_tab)
+                CheatSheetView::new(game, initial_tab)
             })
         })?;
         if let Err(error) = adopt_overlay(opened.hwnd(), WindowMode::Interactive) {

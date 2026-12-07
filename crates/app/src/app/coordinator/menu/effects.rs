@@ -131,7 +131,11 @@ impl Coordinator {
                     Err(notice) => self.windows.notices.push(notice),
                 }
             }
-            MenuEffect::GemCut { kind, cursor } => {
+            MenuEffect::GemCut {
+                kind,
+                level,
+                cursor,
+            } => {
                 let Some(current) = self.attached.as_ref().filter(|a| a.in_foreground()) else {
                     return;
                 };
@@ -169,10 +173,16 @@ impl Coordinator {
                         &session.active_state().skill_set_selection,
                         kind,
                         session.pack(),
+                        &session.active_state().acquired,
+                        level,
                         move |window, pattern| {
                             let _ = tx.try_send(MenuInput::GemCutSearch { window, pattern });
                         },
                     )
+                    .map(|mut view| {
+                        view.bind(self.model.clone(), session.view_generation());
+                        view
+                    })
                     .map_err(|error| {
                         UiNotice::new("gem-cut-regex", error.to_string(), NoticeLevel::Error)
                     })

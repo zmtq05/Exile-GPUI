@@ -31,9 +31,19 @@ use std::{
 };
 
 fn fixture(act: u8) -> Session {
+    fixture_with_target_level(act, None)
+}
+
+fn fixture_with_target_level(act: u8, target_level: Option<u32>) -> Session {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
     let mut pack =
         DataPack::load(&root.join("datapack-mini"), exile_core::game::Game::Poe1).unwrap();
+    if target_level.is_some() {
+        pack.gems
+            .get_mut(&"Metadata/Items/Gems/SkillGemArcanistBrand".into())
+            .unwrap()
+            .color = exile_core::datapack::GemColor::Int;
+    }
     pack.quest_rewards.offers.clear();
     let vendor = pack.vendor.as_mut().unwrap();
     let mut offer = vendor.rewards[0].clone();
@@ -45,7 +55,13 @@ fn fixture(act: u8) -> Session {
     for (i, (id, _)) in pack.gems.iter().take(12).enumerate() {
         let name = format!("Synthetic Purchase Pattern Number {i}");
         pack.names.gems.get_mut(id).unwrap().en.clone_from(&name);
-        raw.push_str(&format!("<Gem nameSpec=\"{name}\"/>"));
+        if let Some(level) =
+            target_level.filter(|_| id.as_str() == "Metadata/Items/Gems/SkillGemArcanistBrand")
+        {
+            raw.push_str(&format!("<Gem nameSpec=\"{name}\" level=\"{level}\"/>"));
+        } else {
+            raw.push_str(&format!("<Gem nameSpec=\"{name}\"/>"));
+        }
         offer.gem = id.clone();
         offer.act = 2;
         vendor.rewards.push(offer.clone());
@@ -258,13 +274,13 @@ fn open_acquire_view(
     measured: Rc<Cell<(u32, u32)>>,
     input: impl Fn(u64, Input) + 'static,
 ) -> (u64, &mut VisualTestContext) {
-    let (paste, _, _, cx) = open_purchase(app, 2, 240, measured, input);
+    let (paste, _, _, cx) = open_purchase(app, fixture(2), 240, measured, input);
     (paste.popup.unwrap().generation, cx)
 }
 
 fn open_purchase(
     app: &mut TestAppContext,
-    act: u8,
+    mut session: Session,
     width: u32,
     measured: Rc<Cell<(u32, u32)>>,
     input: impl Fn(u64, Input) + 'static,
@@ -274,7 +290,6 @@ fn open_purchase(
     Entity<AcquireView>,
     &mut VisualTestContext,
 ) {
-    let mut session = fixture(act);
     let mut paste = PasteState::default();
     let id = paste.purchase(&session).unwrap().id;
     paste.complete(done(id), &session, true);
@@ -302,7 +317,8 @@ fn open_purchase(
 #[test]
 fn first_act_acquire_header_starts_at_zero_and_reflects_a_checked_row() {
     let mut app = TestAppContext::single();
-    let (paste, model, view, cx) = open_purchase(&mut app, 1, 240, Rc::default(), |_, _| {});
+    let (paste, model, view, cx) =
+        open_purchase(&mut app, fixture(1), 240, Rc::default(), |_, _| {});
     let id = paste.popup.as_ref().unwrap().generation;
     assert!(cx.debug_bounds("acquire-header-count:0/1").is_some());
     cx.update(|_, cx| {
@@ -362,7 +378,7 @@ fn narrow_acquire_header_shows_the_full_count_while_paging_and_toggling() {
     let width = 184;
     let (paste, model, view, cx) = open_purchase(
         &mut app,
-        2,
+        fixture(2),
         width,
         Rc::clone(&measured),
         move |id, input| captured.borrow_mut().push((id, input)),
@@ -553,4 +569,22 @@ fn switching_away_and_back_invalidates_the_request_even_in_the_same_act() {
             && paste.popup.is_none()
             && paste.wheel.is_none()
     );
+}
+
+#[test]
+fn acquire_view_distinguishes_the_same_gems_base_and_pob_target_levels() {
+    for (level, selector) in [
+        (7, "gem-attributes-Lv. 요구/젬 목표 · 지 38/7"),
+        (19, "gem-attributes-Lv. 요구/젬 목표 · 지 38/19"),
+    ] {
+        let mut app = TestAppContext::single();
+        let (_, _, _, cx) = open_purchase(
+            &mut app,
+            fixture_with_target_level(2, Some(level)),
+            240,
+            Rc::default(),
+            |_, _| {},
+        );
+        assert!(cx.debug_bounds(selector).is_some());
+    }
 }

@@ -225,7 +225,20 @@ impl Default for Ui {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VendorAlert {
+    Off,
+    #[default]
+    Town,
+    LevelUp,
+}
+
+fn vendor_alert_max_level() -> u32 {
+    65
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
     /// 시작 때 감지한 게임. 설정 파일에는 저장하지 않는다.
@@ -240,6 +253,27 @@ pub struct Settings {
     pub capture: Capture,
     pub debug: Debug,
     pub ui: Ui,
+    pub vendor_alert: VendorAlert,
+    pub vendor_alert_max_level: u32,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            game: Game::default(),
+            paths: Paths::default(),
+            hotkeys: Hotkeys::default(),
+            chat_macros: ChatMacros::default(),
+            map_info: MapInfoSettings::default(),
+            timing: Timing::default(),
+            progress: Progress::default(),
+            capture: Capture::default(),
+            debug: Debug::default(),
+            ui: Ui::default(),
+            vendor_alert: VendorAlert::default(),
+            vendor_alert_max_level: vendor_alert_max_level(),
+        }
+    }
 }
 
 impl Settings {

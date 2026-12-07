@@ -267,6 +267,42 @@ impl Session {
         })
     }
 
+    pub(crate) fn set_permanent_bonus(
+        &mut self,
+        id: &'static str,
+        gained: bool,
+    ) -> Result<(), UiNotice> {
+        if self.game() != exile_core::game::Game::Poe2 {
+            return Ok(());
+        }
+        let runtime = self.bank.current_mut();
+        if !runtime.writable {
+            return Err(read_only());
+        }
+        use exile_core::permanent_bonuses::BONUSES;
+
+        let bonuses = &mut runtime.state.permanent_bonuses;
+        runtime.dirty |= if gained {
+            let mut changed = bonuses.insert(id.into());
+            if let Some(group) = BONUSES
+                .iter()
+                .find(|bonus| bonus.id == id)
+                .and_then(|bonus| bonus.exclusive_group)
+            {
+                for other in BONUSES
+                    .iter()
+                    .filter(|bonus| bonus.id != id && bonus.exclusive_group == Some(group))
+                {
+                    changed |= bonuses.remove(other.id);
+                }
+            }
+            changed
+        } else {
+            bonuses.remove(id)
+        };
+        Ok(())
+    }
+
     pub fn set_acquired(&mut self, gem: &GemId, acquired: bool) -> Result<(), UiNotice> {
         self.edit_acquisition(|runtime| Ok(set_gem_acquired(runtime, gem, acquired)))
     }

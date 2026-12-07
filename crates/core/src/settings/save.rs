@@ -20,7 +20,11 @@ use super::{
     Ui, changed_edits,
 };
 
-pub const DEFAULT_SETTINGS_TOML: &str = r#"[paths]
+pub const DEFAULT_SETTINGS_TOML: &str = r#"# PoE2 상점 갱신 표시: off / town / level_up
+vendor_alert = "town"
+vendor_alert_max_level = 65
+
+[paths]
 game_dir = ""        # 비우면 실행 중인 게임 프로세스 경로
 log_file = ""        # 비우면 <game_dir>\logs\KakaoClient.txt
 datapack_dir = ""    # 비우면 실행 파일 옆, 그다음 사용자 폴더의 datapack(PoE1) 또는 datapack-poe2(PoE2)

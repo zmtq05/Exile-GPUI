@@ -7,6 +7,9 @@ use crate::{
 
 pub struct CutGem<'a> {
     pub name: &'a str,
+    pub id: Option<&'a GemId>,
+    pub acquired: bool,
+    pub cuttable: bool,
     pub color: GemColor,
 }
 
@@ -34,7 +37,29 @@ pub fn for_set<'a>(
     set: &'a SkillSet,
     kind: GemKind,
     pack: &'a DataPack,
+    acquired: &[GemId],
+    uncut_level: Option<u32>,
+    only_eligible: bool,
 ) -> Result<CutSet<'a>, RegexError> {
+    let cuttable = |id: &GemId| {
+        matches_kind(id, kind, pack)
+            && uncut_level.is_none_or(|level| {
+                let required = pack.gems[id].required_level;
+                // Pack data stores character level. Convert the uncut rank using
+                // the pre-launch skill/spirit and support unlock tables.
+                let levels: &[u32] = match kind {
+                    GemKind::Skill | GemKind::Spirit => &[
+                        1, 3, 6, 10, 14, 18, 22, 26, 31, 36, 41, 46, 52, 58, 64, 66, 72, 78, 84, 90,
+                    ],
+                    GemKind::Support => &[1, 16, 33, 45, 55],
+                };
+                level
+                    .checked_sub(1)
+                    .and_then(|index| levels.get(index as usize))
+                    .is_some_and(|&max| required <= max)
+            })
+    };
+    let eligible = |id: &GemId| cuttable(id) && !acquired.contains(id);
     let mut groups = Vec::new();
     let mut all_targets = Vec::new();
     for group in set.groups.iter().filter(|group| group.enabled) {
@@ -43,7 +68,7 @@ pub fn for_set<'a>(
             .iter()
             .filter(|entry| entry.enabled)
             .filter_map(|entry| entry.gem.as_ref())
-            .filter(|id| matches_kind(id, kind, pack))
+            .filter(|id| matches_kind(id, kind, pack) && (!only_eligible || eligible(id)))
             .peekable();
         if targets.peek().is_none() {
             continue;
@@ -58,9 +83,13 @@ pub fn for_set<'a>(
             .gems
             .iter()
             .filter(|entry| entry.enabled)
+            .filter(|entry| !only_eligible || entry.gem.as_ref().is_some_and(&eligible))
             .map(|entry| {
                 let id = entry.gem.as_ref();
                 CutGem {
+                    id,
+                    acquired: id.is_some_and(|id| acquired.contains(id)),
+                    cuttable: id.is_some_and(&cuttable),
                     name: id
                         .and_then(|id| pack.names.gems.get(id))
                         .map(|name| name.ko.as_str())
@@ -82,4 +111,62 @@ pub fn for_set<'a>(
         groups,
         all_patterns: korean_gem_regex(all_targets)?,
     })
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct AttributeDemand {
+    pub gem_count: usize,
+    pub max_required_level: u32,
+    pub max_target_gem_level: Option<u32>,
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct AttributeSummary {
+    pub strength: AttributeDemand,
+    pub dexterity: AttributeDemand,
+    pub intelligence: AttributeDemand,
+}
+
+impl AttributeSummary {
+    /// Flag one color when it accounts for at least two thirds of three or more colored gems.
+    pub fn concentrated(&self) -> Option<GemColor> {
+        let total =
+            self.strength.gem_count + self.dexterity.gem_count + self.intelligence.gem_count;
+        if total < 3 {
+            return None;
+        }
+        [
+            (GemColor::Str, &self.strength),
+            (GemColor::Dex, &self.dexterity),
+            (GemColor::Int, &self.intelligence),
+        ]
+        .into_iter()
+        .find_map(|(color, demand)| (demand.gem_count * 3 >= total * 2).then_some(color))
+    }
+}
+
+pub fn attribute_summary<'a>(
+    sets: impl IntoIterator<Item = &'a SkillSet>,
+    pack: &DataPack,
+) -> AttributeSummary {
+    let mut summary = AttributeSummary::default();
+    let gems = sets
+        .into_iter()
+        .flat_map(|set| &set.groups)
+        .filter(|group| group.enabled)
+        .flat_map(|group| &group.gems)
+        .filter(|gem| gem.enabled)
+        .filter_map(|gem| Some((pack.gems.get(gem.gem.as_ref()?)?, gem.level)));
+    for (gem, target_level) in gems {
+        let demand = match gem.color {
+            GemColor::Str => &mut summary.strength,
+            GemColor::Dex => &mut summary.dexterity,
+            GemColor::Int => &mut summary.intelligence,
+            GemColor::White => continue,
+        };
+        demand.gem_count += 1;
+        demand.max_required_level = demand.max_required_level.max(gem.required_level);
+        demand.max_target_gem_level = demand.max_target_gem_level.max(target_level);
+    }
+    summary
 }

@@ -261,11 +261,13 @@ impl Document {
             (Scope::Group(set, group), "Gem") => {
                 let mut name_spec = None;
                 let mut xml_gem_id = None;
+                let mut level = None;
                 let mut enabled = true;
                 attributes(element, |key, value| {
                     match key {
                         "nameSpec" => name_spec = Some(value.into_owned()),
                         "gemId" => xml_gem_id = Some(value.into_owned()),
+                        "level" => level = value.parse::<u32>().ok().filter(|&level| level > 0),
                         "enabled" => enabled = boolean(&value)?,
                         _ => {}
                     }
@@ -306,6 +308,7 @@ impl Document {
                     });
                 }
                 self.skill_sets[set].groups[group].gems.push(PobGem {
+                    level,
                     name_spec,
                     xml_gem_id,
                     gem,

@@ -18,6 +18,7 @@ use exile_core::{
     ids::{AreaId, StepId},
     input::{Action, ActionKey, ActionPhase},
     log::LogEvent,
+    map_tracker::{AreaKind, classify_area},
     patch::{PatchMatch, PatchVersion, compare},
     progress::{Progress, ProgressChange, ProgressNotice, StepPos},
 };
@@ -47,6 +48,13 @@ pub struct DisplayedStep {
     pub lines: Vec<DisplayedLine>,
     pub recommended_level: Option<u32>,
     pub area: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum VendorBadgeUpdate {
+    Idle,
+    WakeAt(u32),
+    Animate,
 }
 
 pub(super) type ParsedTemplates = HashMap<String, Vec<Piece>>;
@@ -166,6 +174,38 @@ impl Session {
                 .is_some_and(|area| area.as_str() == "1_1_1")
     }
 
+    pub(crate) fn vendor_level(&self) -> Option<u32> {
+        self.vendor_level
+    }
+
+    pub(crate) fn clear_vendor_alert(&mut self) {
+        self.vendor_pending = false;
+        self.vendor_visible_at = None;
+    }
+
+    pub(crate) fn vendor_badge(&self, now: u32) -> Option<(u32, f32, VendorBadgeUpdate)> {
+        let level = self.vendor_level?;
+        let shown = self.vendor_visible_at?;
+        if self.vendor_alert == exile_core::settings::VendorAlert::LevelUp {
+            let elapsed = now.wrapping_sub(shown);
+            match elapsed {
+                0..3_000 => Some((
+                    level,
+                    1.,
+                    VendorBadgeUpdate::WakeAt(shown.wrapping_add(3_000)),
+                )),
+                3_000..4_000 => Some((
+                    level,
+                    (4_000 - elapsed) as f32 / 1_000.,
+                    VendorBadgeUpdate::Animate,
+                )),
+                _ => None,
+            }
+        } else {
+            Some((level, 1., VendorBadgeUpdate::Idle))
+        }
+    }
+
     pub fn apply_log(&mut self, e: &LogEvent, now: u32) {
         match e {
             LogEvent::AreaGenerated { area, .. } => {
@@ -175,6 +215,13 @@ impl Session {
                     Some(observed) if observed == area => {}
                     Some(observed) => observed.0.clone_from(&area.0),
                     None => self.last_observed_area = Some(area.clone()),
+                }
+                let kind = classify_area(self.game(), area, &self.pack.names, false);
+                if self.vendor_pending && kind == AreaKind::Town {
+                    self.vendor_pending = false;
+                    self.vendor_visible_at = Some(now);
+                } else if !matches!(kind, AreaKind::Town | AreaKind::Hideout) {
+                    self.vendor_visible_at = None;
                 }
                 if self.last_area() == Some(area) {
                     return;
@@ -193,7 +240,24 @@ impl Session {
             }
             LogEvent::AreaEntered { .. } => {}
             LogEvent::PlayerDeath => {}
-            LogEvent::LevelUp { character, .. } => {
+            LogEvent::PermanentReward {
+                character,
+                kind,
+                delta,
+                gained,
+            } => {
+                if self.game() == Game::Poe2
+                    && character
+                        .as_deref()
+                        .is_none_or(|name| name == self.active_state().character_name)
+                    && let Some(area) = &self.last_observed_area
+                    && let Some(bonus) =
+                        exile_core::permanent_bonuses::match_reward(area.as_str(), *kind, *delta)
+                {
+                    let _ = self.set_permanent_bonus(bonus.id, *gained);
+                }
+            }
+            LogEvent::LevelUp { character, level } => {
                 let runtime = self.bank.current_mut();
                 if runtime.state.character_name.is_empty() {
                     runtime.state.character_name.clone_from(character);
@@ -204,6 +268,19 @@ impl Session {
                         "다른 캐릭터가 레벨업했습니다",
                         NoticeLevel::Info,
                     ));
+                }
+                if self.game() == Game::Poe2 && self.active_state().character_name == *character {
+                    self.vendor_level = Some(*level);
+                    self.clear_vendor_alert();
+                    if *level <= self.vendor_alert_max_level {
+                        match self.vendor_alert {
+                            exile_core::settings::VendorAlert::Off => {}
+                            exile_core::settings::VendorAlert::Town => self.vendor_pending = true,
+                            exile_core::settings::VendorAlert::LevelUp => {
+                                self.vendor_visible_at = Some(now)
+                            }
+                        }
+                    }
                 }
             }
             LogEvent::WebRoot { patch } => self.apply_start_patch(Some(patch)),
@@ -482,6 +559,8 @@ impl Session {
     pub(crate) fn reset_log_status(&mut self) {
         self.log_status = LogStatus::Healthy;
         self.last_observed_area = None;
+        self.vendor_level = None;
+        self.clear_vendor_alert();
     }
 
     pub(crate) fn log_is_healthy(&self) -> bool {

@@ -141,7 +141,10 @@ fn gem_cut_is_selected_on_release_but_not_long_hold() {
             Fallback::Search,
             |_| ()
         ),
-        Decision::GemCut(GemKind::Spirit)
+        Decision::GemCut {
+            kind: GemKind::Spirit,
+            level: None
+        }
     ));
     request.hold = hold_after(100, 300, true, 200);
     assert!(matches!(

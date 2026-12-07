@@ -253,3 +253,250 @@ fn set_tree_stage_saves_and_rejects_read_only() {
     assert_eq!(read_only.active_state().tree_stage, 0);
     assert!(read_only.take_slot_saves().is_empty());
 }
+
+#[test]
+fn poe2_vendor_badge_obeys_town_immediate_off_and_level_cap() {
+    use exile_core::{datapack::AreaEntry, settings::VendorAlert};
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/datapack-mini");
+    let mut pack = DataPack::load(&root, Game::Poe1).unwrap();
+    pack.meta.game = Game::Poe2;
+    pack.names.areas.insert(
+        "SyntheticTown".into(),
+        AreaEntry {
+            en: "Synthetic Town".into(),
+            ko: "합성 마을".into(),
+            act: 1,
+            is_town: true,
+        },
+    );
+    let pack = Arc::new(pack);
+    let enter = |id: &str| LogEvent::AreaGenerated {
+        level: 10,
+        area: id.into(),
+        seed: None,
+    };
+    let level_up = |level| LogEvent::LevelUp {
+        character: "FixtureCharacter".into(),
+        level,
+    };
+
+    for (mode, initial, town) in [
+        (
+            VendorAlert::Town,
+            None,
+            Some((10, 1., VendorBadgeUpdate::Idle)),
+        ),
+        (
+            VendorAlert::LevelUp,
+            Some((10, 1., VendorBadgeUpdate::WakeAt(3_200))),
+            Some((10, 1., VendorBadgeUpdate::WakeAt(3_200))),
+        ),
+        (VendorAlert::Off, None, None),
+    ] {
+        let guide = Guide::new(vec![]);
+        let bank = SlotBank::new(BTreeMap::new(), 1, &pack, &guide).unwrap();
+        let settings = Settings {
+            vendor_alert: mode,
+            ..Settings::default()
+        };
+        let mut session = Session::new(pack.clone(), guide, bank, &settings).unwrap();
+        session.apply_log(&enter("SyntheticCombat"), 100);
+        session.apply_log(&level_up(10), 200);
+        assert_eq!(session.vendor_badge(200), initial);
+        session.apply_log(&enter("SyntheticTown"), 300);
+        assert_eq!(session.vendor_badge(300), town);
+        if mode == VendorAlert::LevelUp {
+            assert_eq!(
+                session.vendor_badge(3_199),
+                Some((10, 1., VendorBadgeUpdate::WakeAt(3_200)))
+            );
+            assert_eq!(
+                session.vendor_badge(3_200),
+                Some((10, 1., VendorBadgeUpdate::Animate))
+            );
+            assert_eq!(
+                session.vendor_badge(3_700),
+                Some((10, 0.5, VendorBadgeUpdate::Animate))
+            );
+            assert_eq!(
+                session.vendor_badge(4_199),
+                Some((10, 0.001, VendorBadgeUpdate::Animate))
+            );
+            assert_eq!(session.vendor_badge(4_200), None);
+        }
+        session.apply_log(&enter("HideoutSynthetic"), 320);
+        assert_eq!(session.vendor_badge(320), town);
+        session.apply_log(&enter("MapHideoutCanalClaimable"), 350);
+        assert_eq!(session.vendor_badge(350), None);
+        session.apply_log(&enter("SyntheticCombat"), 4_300);
+        assert_eq!(session.vendor_badge(4_300), None);
+        session.apply_log(&level_up(66), 4_400);
+        session.apply_log(&enter("SyntheticTown"), 4_500);
+        assert_eq!(session.vendor_badge(4_500), None);
+    }
+}
+
+fn reward_test_session() -> Session {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/datapack-mini");
+    let mut pack = DataPack::load(&root, Game::Poe1).unwrap();
+    pack.meta.game = Game::Poe2;
+    let guide = Guide::new(vec![]);
+    let bank = SlotBank::new(BTreeMap::new(), 1, &pack, &guide).unwrap();
+    let mut session = Session::new(Arc::new(pack), guide, bank, &Settings::default()).unwrap();
+    session.apply_log(
+        &LogEvent::LevelUp {
+            character: "FixtureOwner".into(),
+            level: 12,
+        },
+        0,
+    );
+    session
+}
+
+fn reward_test_enter(session: &mut Session, area: &str) {
+    session.apply_log(
+        &LogEvent::AreaGenerated {
+            level: 1,
+            area: area.into(),
+            seed: None,
+        },
+        0,
+    );
+}
+
+fn reward_test_notice(session: &mut Session, text: &str) {
+    let line = format!("[synthetic] : {text}.");
+    session.apply_log(&exile_core::log::parse_line(&line).expect(&line), 0);
+}
+
+#[test]
+fn named_reward_gain_and_loss_only_apply_to_the_active_character() {
+    let mut session = reward_test_session();
+    reward_test_enter(&mut session, "G1_12");
+    reward_test_notice(&mut session, "FixtureOther님이 정신력 +30을 획득했습니다");
+    assert!(
+        !session
+            .active_state()
+            .permanent_bonuses
+            .contains("gembloom")
+    );
+    reward_test_notice(&mut session, "FixtureOwner님이 정신력 +30을 획득했습니다");
+    reward_test_notice(&mut session, "FixtureOther님이 정신력 +30을 잃었습니다");
+    assert!(
+        session
+            .active_state()
+            .permanent_bonuses
+            .contains("gembloom")
+    );
+    reward_test_notice(&mut session, "You have lost 30 Spirit");
+    assert!(
+        !session
+            .active_state()
+            .permanent_bonuses
+            .contains("gembloom")
+    );
+}
+
+#[test]
+fn ambiguous_town_books_leave_the_manual_checklist_untouched() {
+    let mut session = reward_test_session();
+    for area in ["G1_town", "G2_town"] {
+        reward_test_enter(&mut session, area);
+        reward_test_notice(
+            &mut session,
+            "FixtureOwner님이 무기 세트 패시브 스킬 포인트를 2 획득했습니다",
+        );
+        reward_test_notice(
+            &mut session,
+            "FixtureOwner님이 패시브 스킬 포인트 2포인트를 획득했습니다",
+        );
+        assert!(
+            session.active_state().permanent_bonuses.is_empty(),
+            "{area}"
+        );
+    }
+    session.set_permanent_bonus("lute", true).unwrap();
+    session.set_permanent_bonus("last-letter", true).unwrap();
+    assert_eq!(session.active_state().permanent_bonuses.len(), 2);
+}
+
+#[test]
+fn exclusive_rewards_replace_previous_choices_and_loss_targets_only_its_bonus() {
+    let mut session = reward_test_session();
+    session.set_permanent_bonus("charm-slot", true).unwrap();
+    session.set_permanent_bonus("charm-charges", true).unwrap();
+    reward_test_enter(&mut session, "G2_6");
+    reward_test_notice(
+        &mut session,
+        "FixtureOwner님이 호신부 지속시간 30% 증가를 획득했습니다",
+    );
+    reward_test_notice(
+        &mut session,
+        "FixtureOwner님이 호신부 충전량 30% 증가를 잃었습니다",
+    );
+    let bonuses = &session.active_state().permanent_bonuses;
+    assert_eq!(
+        bonuses.iter().map(String::as_str).collect::<Vec<_>>(),
+        ["charm-duration", "charm-slot"]
+    );
+    session.set_permanent_bonus("charm-charges", true).unwrap();
+    assert_eq!(
+        session
+            .active_state()
+            .permanent_bonuses
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        ["charm-charges", "charm-slot"]
+    );
+    for (first, second) in [
+        ("venom-stun", "venom-mana"),
+        ("venom-mana", "venom-ailment"),
+        ("justice-life", "justice-mana"),
+    ] {
+        session.set_permanent_bonus(first, true).unwrap();
+        session.set_permanent_bonus(second, true).unwrap();
+        assert!(!session.active_state().permanent_bonuses.contains(first));
+        assert!(session.active_state().permanent_bonuses.contains(second));
+    }
+}
+
+#[test]
+fn act_four_tattoo_alternatives_and_manual_shark_fin_can_be_checked() {
+    let mut session = reward_test_session();
+    reward_test_enter(&mut session, "G4_4_2");
+    for (attribute, resistance, id) in [
+        ("민첩", "번개", "tawhoa"),
+        ("지능", "냉기", "tasalio"),
+        ("힘", "화염", "ngamahu"),
+    ] {
+        reward_test_notice(
+            &mut session,
+            &format!("FixtureOwner님이 [Attribute|{attribute}] +5를 획득했습니다"),
+        );
+        assert!(session.active_state().permanent_bonuses.contains(id));
+        reward_test_notice(
+            &mut session,
+            &format!("FixtureOwner님이 {attribute} +5를 잃었습니다"),
+        );
+        assert!(!session.active_state().permanent_bonuses.contains(id));
+        reward_test_notice(
+            &mut session,
+            &format!("FixtureOwner님이 {resistance} 저항 +5%를 획득했습니다"),
+        );
+        assert!(session.active_state().permanent_bonuses.contains(id));
+    }
+    assert!(
+        exile_core::permanent_bonuses::BONUSES
+            .iter()
+            .any(|bonus| bonus.id == "shark-fin" && bonus.act == 4)
+    );
+    session.set_permanent_bonus("shark-fin", true).unwrap();
+    assert!(
+        session
+            .active_state()
+            .permanent_bonuses
+            .contains("shark-fin")
+    );
+}

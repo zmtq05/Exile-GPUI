@@ -21,6 +21,7 @@ pub(crate) enum WidgetCommand {
     GuideSelect,
     CheatSheet,
     MapTracker,
+    VendorSearch,
     ToggleTimer,
     ResetTimer,
 }
@@ -40,12 +41,14 @@ pub(crate) struct MenuWidget {
     submenu: Option<Submenu>,
     finished: bool,
     campaign_timer: bool,
+    vendor_search: bool,
 }
 
 impl MenuWidget {
-    pub(crate) fn new(campaign_timer: bool) -> Self {
+    pub(crate) fn new(campaign_timer: bool, vendor_search: bool) -> Self {
         Self {
             campaign_timer,
+            vendor_search,
             ..Self::default()
         }
     }
@@ -105,7 +108,8 @@ impl Render for MenuWidget {
                 None,
                 self.campaign_timer
                     .then_some(("타이머", Some(Command::ToggleTimer))),
-                None,
+                self.vendor_search
+                    .then_some(("상점 검색", Some(Command::VendorSearch))),
                 Some(("가이드", Some(Command::Guide))),
                 Some(("설정", Some(Command::Settings))),
                 Some(("화면 보정", Some(Command::Calibrate))),
@@ -233,7 +237,7 @@ mod tests {
                 font_size: 14,
             })
         });
-        let (view, cx) = app.add_window_view(|_, _| MenuWidget::new(false));
+        let (view, cx) = app.add_window_view(|_, _| MenuWidget::new(false, false));
         let commands = Rc::new(RefCell::new(Vec::new()));
         let received = Rc::clone(&commands);
         let _subscription = cx.update(|_, app| {

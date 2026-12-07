@@ -25,6 +25,7 @@ use std::{cell::Cell, rc::Rc};
 
 #[derive(Clone, Debug)]
 pub enum CharacterEvent {
+    PermanentBonus(&'static str, bool),
     Select(u8),
     Delete(u8),
     ResetProgress,
@@ -168,6 +169,7 @@ impl CharacterSettings {
             CharacterEvent::TreesAll(selected) => ("trees-all", *selected as usize).into(),
             CharacterEvent::SkillSet(i, _) => ("set", *i).into(),
             CharacterEvent::SkillSetsAll(selected) => ("sets-all", *selected as usize).into(),
+            CharacterEvent::PermanentBonus(id, _) => (*id).into(),
             CharacterEvent::Acquired(..) => "acquired".into(),
             CharacterEvent::Choice(_, choice) => match choice {
                 None => "auto".into(),
@@ -710,6 +712,24 @@ impl Render for CharacterSettings {
                         row.child(trees)
                     }),
             );
+        }
+        if !poe1 {
+            left = left.child("영구 보너스");
+            for bonus in exile_core::permanent_bonuses::BONUSES {
+                let checked = state.permanent_bonuses.contains(bonus.id);
+                left = left.child(Self::action(
+                    checkbox(
+                        format!("{}막 · {}", bonus.act, bonus.label),
+                        checked,
+                        theme,
+                        scale,
+                    ),
+                    CharacterEvent::PermanentBonus(bonus.id, !checked),
+                    generation,
+                    writable,
+                    cx,
+                ));
+            }
         }
         // Win32 captures the mouse on button down. Listen in the capture phase,
         // including moves outside our element/window, rather than using hover.

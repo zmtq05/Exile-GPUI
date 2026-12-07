@@ -8,7 +8,7 @@ const GEM_CLASSES: [&str; 2] = ["Active Skill Gem", "Support Skill Gem"];
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GemItem {
     Cut(Option<GemId>),
-    Uncut(GemKind),
+    Uncut { kind: GemKind, level: Option<u32> },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -154,13 +154,19 @@ pub fn parse(clip: &str, pack: &DataPack) -> Result<ItemText, NotParsed> {
     let unique_modifier =
         client_string("ModDescriptionLineUnique").is_some_and(|label| clip.contains(label));
     let resolve_gem = || gems::resolve_korean(name, pack);
+    let uncut = |kind| {
+        Some(GemItem::Uncut {
+            kind,
+            level: uncut_rank(clip, name),
+        })
+    };
     let gem = match (pack.meta.game, class.as_ref().map(ItemClassId::as_str)) {
         (Game::Poe1, Some(class)) if GEM_CLASSES.contains(&class) => {
             Some(GemItem::Cut(resolve_gem()))
         }
-        (Game::Poe2, Some("UncutSkillGemStackable")) => Some(GemItem::Uncut(GemKind::Skill)),
-        (Game::Poe2, Some("UncutSupportGemStackable")) => Some(GemItem::Uncut(GemKind::Support)),
-        (Game::Poe2, Some("UncutReservationGemStackable")) => Some(GemItem::Uncut(GemKind::Spirit)),
+        (Game::Poe2, Some("UncutSkillGemStackable")) => uncut(GemKind::Skill),
+        (Game::Poe2, Some("UncutSupportGemStackable")) => uncut(GemKind::Support),
+        (Game::Poe2, Some("UncutReservationGemStackable")) => uncut(GemKind::Spirit),
         (Game::Poe2, _) if rarity == Some(Rarity::Gem) => Some(GemItem::Cut(resolve_gem())),
         _ => None,
     };
@@ -182,6 +188,44 @@ pub fn parse(clip: &str, pack: &DataPack) -> Result<ItemText, NotParsed> {
         map_reward: map_reward.map(str::to_owned),
         unique_modifier,
     })
+}
+
+fn uncut_rank(clip: &str, name: &str) -> Option<u32> {
+    let positive_rank = |text: &str| text.trim().parse::<u32>().ok().filter(|&rank| rank > 0);
+    let mut in_requirements = false;
+    let mut generic = None;
+    for line in clip.lines().map(str::trim) {
+        if line == "--------" {
+            in_requirements = false;
+        } else if matches!(
+            line.split_once(':').map_or(line, |(label, _)| label),
+            "요구 사항" | "Requirements"
+        ) {
+            in_requirements = true;
+        } else if !in_requirements {
+            if let Some(rank) = ["젬 레벨", "Gem Level", "티어", "Tier"]
+                .into_iter()
+                .find_map(|label| label_value(line, label).and_then(positive_rank))
+            {
+                return Some(rank);
+            }
+            if generic.is_none() {
+                generic = ["레벨", "Level"]
+                    .into_iter()
+                    .find_map(|label| label_value(line, label).and_then(positive_rank));
+            }
+        }
+    }
+    let title_rank = name
+        .strip_suffix(')')
+        .and_then(|name| name.rsplit_once(" ("))
+        .filter(|(base, _)| !base.is_empty())
+        .and_then(|(_, rank)| {
+            ["레벨 ", "Level ", "티어 ", "Tier "]
+                .into_iter()
+                .find_map(|label| rank.strip_prefix(label).and_then(positive_rank))
+        });
+    title_rank.or(generic)
 }
 
 fn strip_template_prefix<'a>(value: &'a str, prefix: Option<&str>) -> &'a str {

@@ -153,7 +153,12 @@ impl GuideFadeWatch {
             changed
         };
 
-        let hold = hold || cursor_inside || session.in_town();
+        let hold = hold
+            || cursor_inside
+            || session.in_town()
+            || session
+                .vendor_badge(exile_platform::hook::tick_ms())
+                .is_some();
         let (visible, deadline) = self.fade.update(now, timeout, hold, page_changed);
         let next = deadline.map_or(next_cursor_check, |deadline| {
             deadline.min(next_cursor_check)

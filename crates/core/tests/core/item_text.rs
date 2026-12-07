@@ -496,8 +496,37 @@ fn poe2_uncut_gems_use_localized_item_classes_instead_of_title_suffixes() {
         for_each_newline(&clip, &pack, |item| {
             assert_eq!(item.name, name);
             assert_eq!(item.rarity, Some(Rarity::Currency));
-            assert_eq!(item.gem, Some(GemItem::Uncut(kind)));
+            assert_eq!(
+                item.gem,
+                Some(GemItem::Uncut {
+                    kind,
+                    level: Some(5)
+                })
+            );
         });
+        let clip = poe2_clip(
+            &pack,
+            Some(ko),
+            "ItemDisplayStringCurrency",
+            "합성 미가공 젬",
+        );
+        let clip = clip.trim_end_matches("\n레벨: 5");
+        assert_eq!(
+            parse(clip, &pack).unwrap().gem,
+            Some(GemItem::Uncut { kind, level: None })
+        );
+        let clip = format!(
+            "{clip}
+--------
+레벨: 7"
+        );
+        assert_eq!(
+            parse(&clip, &pack).unwrap().gem,
+            Some(GemItem::Uncut {
+                kind,
+                level: Some(7)
+            })
+        );
     }
     let currency = &pack.names.item_classes[&ItemClassId::from("Currency")].ko;
     let ordinary = poe2_clip(
@@ -534,4 +563,52 @@ fn poe1_still_requires_a_class_line() {
     let pack = pack();
     let clip = poe2_clip(&pack, None, "ItemDisplayStringGem", "화염구");
     assert_eq!(parse(&clip, &pack), Err(NotParsed::NotItem));
+}
+
+#[test]
+fn uncut_rank_prefers_explicit_labels_then_title_and_skips_requirements() {
+    let mut pack = poe2_pack();
+    let ko = "합성 원석 종류";
+    pack.names.item_classes.insert(
+        "UncutSkillGemStackable".into(),
+        NameEntry {
+            en: "Synthetic class".into(),
+            ko: ko.into(),
+        },
+    );
+    for (name, lines, expected) in [
+        (
+            "합성 원석 (레벨 8)",
+            "레벨: 2\n--------\n요구 사항:\n레벨: 35",
+            Some(8),
+        ),
+        (
+            "합성 원석 (레벨 8)",
+            "레벨: 2\n--------\n요구 사항: 레벨 35\n레벨: 35\n--------\n젬 레벨: 9",
+            Some(9),
+        ),
+        (
+            "합성 원석",
+            "Requirements:\nLevel: 35\n--------\nTier: 3",
+            Some(3),
+        ),
+        ("합성 원석", "요구 사항:\n레벨: 35", None),
+        (
+            "합성 원석",
+            "레벨: 6\n--------\nRequirements:\nLevel: 35",
+            Some(6),
+        ),
+    ] {
+        let clip = poe2_clip(&pack, Some(ko), "ItemDisplayStringCurrency", name);
+        let clip = format!("{}{lines}", clip.strip_suffix("레벨: 5").unwrap());
+        for_each_newline(&clip, &pack, |item| {
+            assert_eq!(
+                item.gem,
+                Some(GemItem::Uncut {
+                    kind: GemKind::Skill,
+                    level: expected
+                })
+            );
+        });
+    }
 }

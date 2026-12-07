@@ -186,7 +186,7 @@ fn capture_ui() -> Result<()> {
                     .await;
                 gallery
                     .shot(cx, "cheatsheets", (760, 540), |_, _| {
-                        CheatSheetView::new(SheetTab::HeistExpedition)
+                        CheatSheetView::new(exile_core::game::Game::Poe1, SheetTab::HeistExpedition)
                     })
                     .await;
                 if gallery.select("acquire-popup") {

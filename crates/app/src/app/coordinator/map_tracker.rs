@@ -184,7 +184,7 @@ impl Coordinator {
             .read_with(cx, |model, _| model.session.log_is_healthy());
         match MapTrackerWindow::open(
             cx,
-            self.map_tracker.snapshot(),
+            (self.settings.game, self.map_tracker.snapshot()),
             tracker_status(self.paused, log_ok),
             current.rect,
             current.scale,

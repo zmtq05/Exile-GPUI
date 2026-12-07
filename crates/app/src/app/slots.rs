@@ -299,6 +299,7 @@ pub(super) fn apply_slot_event(
         CharacterEvent::TreesAll(selected) => session.set_trees_all(*selected)?,
         CharacterEvent::Choice(gem, choice) => session.set_gem_choice(gem, *choice)?,
         CharacterEvent::Acquired(gem, acquired) => session.set_acquired(gem, *acquired)?,
+        CharacterEvent::PermanentBonus(id, gained) => session.set_permanent_bonus(id, *gained)?,
         CharacterEvent::CopyPob { generation } => {
             let generation = *generation;
             if session.view_generation() != generation {

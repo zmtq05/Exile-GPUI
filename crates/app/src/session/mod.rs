@@ -24,6 +24,7 @@ mod guide;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use guide::VendorBadgeUpdate;
 pub use guide::{DisplayedLine, DisplayedStep};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -121,6 +122,11 @@ pub struct Session {
     notices: Vec<UiNotice>,
     pob_copy_notice: Option<UiNotice>,
     last_observed_area: Option<AreaId>,
+    vendor_alert: exile_core::settings::VendorAlert,
+    vendor_alert_max_level: u32,
+    vendor_level: Option<u32>,
+    vendor_pending: bool,
+    vendor_visible_at: Option<u32>,
     campaign_timer_enabled: bool,
     campaign_clock: CampaignClock,
     campaign_since_save: Duration,
@@ -217,6 +223,11 @@ impl Session {
             notices,
             pob_copy_notice: None,
             last_observed_area: None,
+            vendor_alert: settings.vendor_alert,
+            vendor_alert_max_level: settings.vendor_alert_max_level,
+            vendor_level: None,
+            vendor_pending: false,
+            vendor_visible_at: None,
             campaign_timer_enabled: settings.ui.campaign_timer,
             campaign_clock: CampaignClock::default(),
             campaign_since_save: Duration::ZERO,
@@ -388,6 +399,8 @@ impl Session {
         if self.bank.active != slot {
             self.stop_campaign_timer();
             self.bank.active = slot;
+            self.vendor_level = None;
+            self.clear_vendor_alert();
             self.refresh_guide_page_warning();
             self.advance_view();
         }
@@ -476,6 +489,9 @@ impl Session {
             state.conditions = previous.conditions;
             state.tree_stage = previous.tree_stage;
             state.campaign_timer.clone_from(&previous.campaign_timer);
+            state
+                .permanent_bonuses
+                .clone_from(&previous.permanent_bonuses);
         }
         if self.game() == Game::Poe1 {
             state.conditions.bandit = imported.pob.bandit;
@@ -517,6 +533,8 @@ impl Session {
         let deleting_active = slot == self.bank.active;
         self.bank.delete(slot, &self.pack, &self.guide)?;
         if deleting_active {
+            self.vendor_level = None;
+            self.clear_vendor_alert();
             self.campaign_clock.stop();
             self.campaign_since_save = Duration::ZERO;
             self.refresh_guide_page_warning();

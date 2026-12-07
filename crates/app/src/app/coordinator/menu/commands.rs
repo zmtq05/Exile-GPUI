@@ -26,7 +26,7 @@ use crate::{
     session::{NoticeLevel, Session, UiNotice},
     slots::{ImportToken, ImportedPob},
     tray::TrayCommand,
-    ui::{cheatsheets::CheatSheetWindow, menu_widget::WidgetCommand},
+    ui::menu_widget::WidgetCommand,
 };
 
 fn finish_slot_import(
@@ -68,35 +68,6 @@ impl Coordinator {
         }
     }
 
-    pub(in super::super) fn open_cheatsheet(&mut self, cx: &mut AsyncApp) {
-        let Some(current) = self.attached.as_ref().filter(|game| game.in_foreground()) else {
-            return;
-        };
-        self.pending_cheatsheet_open = false;
-        let tx = self.menu_tx.clone();
-        let generation = self.foreground_epoch.current();
-        match CheatSheetWindow::open(
-            cx,
-            self.last_cheatsheet_tab,
-            current.rect,
-            current.scale,
-            generation,
-            move |window_id, event| {
-                let _ = tx.try_send(MenuInput::CheatSheet {
-                    window_id,
-                    generation,
-                    event,
-                });
-            },
-        ) {
-            Ok(popup) => self.overlays.cheatsheet = Some(popup),
-            Err(_) => {
-                log::warn!("치트시트 창 열기 실패");
-                self.windows.notices.push(overlay_open_failed("치트시트"));
-            }
-        }
-    }
-
     pub(super) fn handle_widget_command(
         &mut self,
         cx: &mut AsyncApp,
@@ -108,6 +79,35 @@ impl Coordinator {
             WidgetCommand::Guide => ActionKey::ToggleGuide,
             WidgetCommand::GuideSelect => ActionKey::ToggleGuideSelect,
             WidgetCommand::CheatSheet => ActionKey::ToggleCheatSheet,
+            WidgetCommand::VendorSearch => {
+                if self.foreground_epoch.accepts(generation)
+                    && self
+                        .attached
+                        .as_ref()
+                        .is_some_and(|current| current.in_foreground())
+                {
+                    let pattern = self.model.update(cx, |model, cx| {
+                        let session = &mut model.session;
+                        if session.game() != exile_core::game::Game::Poe2 || !session.in_town() {
+                            return None;
+                        }
+                        session.clear_vendor_alert();
+                        cx.notify();
+                        Some(exile_core::search_strings::poe2_vendor_pattern(
+                            session.vendor_level(),
+                        ))
+                    });
+                    if let Some(pattern) = pattern {
+                        crate::app::windows::submit_search(
+                            self.paste_state
+                                .pick_generated("상점 검색".into(), vec![pattern.into()]),
+                            &self.worker,
+                            &mut self.windows.notices,
+                        );
+                    }
+                }
+                return false;
+            }
             WidgetCommand::MapTracker => {
                 if self.foreground_epoch.accepts(generation) {
                     self.toggle_map_tracker(cx);

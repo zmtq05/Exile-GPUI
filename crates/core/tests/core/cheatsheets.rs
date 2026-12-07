@@ -134,3 +134,35 @@ fn recommended_filter_combines_with_non_division_queries() {
     assert_eq!(filter_tab_rows(tab, true, Some("검은 낫"))[0].name, "투젠");
     assert!(filter_tab_rows(tab, true, Some("Gwennen")).is_empty());
 }
+
+#[test]
+fn poe2_cheatsheets_have_searchable_slot_trial_and_campaign_choices() {
+    use exile_core::game::Game;
+
+    assert_eq!(SheetTab::for_game(Game::Poe1), &SheetTab::ALL);
+    let tabs = SheetTab::for_game(Game::Poe2);
+    assert_eq!(tabs.len(), 3);
+    assert!(tabs.iter().all(|tab| !SheetTab::ALL.contains(tab)));
+    let [sockets, trials, campaign] = tabs else {
+        unreachable!()
+    };
+    for (tab, filters) in [
+        (
+            *sockets,
+            &["무기", "방어구", "갑옷", "투구", "장갑", "장화", "방패"][..],
+        ),
+        (*trials, &["세케마", "혼돈"]),
+        (*campaign, &["1막", "2막", "3막", "4막"]),
+    ] {
+        assert_eq!(quick_filters(tab), filters);
+        for query in filters {
+            let filtered = filter_rows(tab, query);
+            assert!(
+                !filtered.is_empty() && filtered.len() < sheet(tab).rows.len(),
+                "{tab:?} {query}"
+            );
+        }
+    }
+    assert!(!filter_rows(*campaign, "변경 가능").is_empty());
+    assert!(!filter_rows(*campaign, "변경 불가").is_empty());
+}

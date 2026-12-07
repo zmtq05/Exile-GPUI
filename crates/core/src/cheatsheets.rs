@@ -1,9 +1,14 @@
+use crate::game::Game;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SheetTab {
     Betrayal,
     Incursion,
     VendorRecipes,
     HeistExpedition,
+    SocketAugments,
+    AscendancyTrials,
+    CampaignRewards,
 }
 
 impl SheetTab {
@@ -14,12 +19,26 @@ impl SheetTab {
         Self::HeistExpedition,
     ];
 
+    pub fn for_game(game: Game) -> &'static [SheetTab] {
+        match game {
+            Game::Poe1 => &Self::ALL,
+            Game::Poe2 => &[
+                Self::SocketAugments,
+                Self::AscendancyTrials,
+                Self::CampaignRewards,
+            ],
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Self::Betrayal => "배신",
             Self::Incursion => "침공",
             Self::VendorRecipes => "상인 레시피",
             Self::HeistExpedition => "강탈 · 탐험",
+            Self::SocketAugments => "룬 · 영혼 핵 · 탈리스만",
+            Self::AscendancyTrials => "전직 시련",
+            Self::CampaignRewards => "캠페인 선택 보상",
         }
     }
 }
@@ -59,6 +78,9 @@ pub fn sheet(tab: SheetTab) -> &'static CheatSheet {
         SheetTab::Incursion => &INCURSION,
         SheetTab::VendorRecipes => &VENDOR_RECIPES,
         SheetTab::HeistExpedition => &HEIST_EXPEDITION,
+        SheetTab::SocketAugments => &POE2_SOCKETS,
+        SheetTab::AscendancyTrials => &POE2_TRIALS,
+        SheetTab::CampaignRewards => &POE2_CAMPAIGN,
     }
 }
 
@@ -117,6 +139,9 @@ pub fn quick_filters(tab: SheetTab) -> &'static [&'static str] {
         SheetTab::Incursion => &["타락", "화폐", "지도", "제작"],
         SheetTab::VendorRecipes => &["화폐", "장비", "젬", "지도"],
         SheetTab::HeistExpedition => &["탐험", "강탈"],
+        SheetTab::SocketAugments => &["무기", "방어구", "갑옷", "투구", "장갑", "장화", "방패"],
+        SheetTab::AscendancyTrials => &["세케마", "혼돈"],
+        SheetTab::CampaignRewards => &["1막", "2막", "3막", "4막"],
     }
 }
 
@@ -687,6 +712,264 @@ static HEIST_EXPEDITION: CheatSheet = CheatSheet {
             "자물쇠 따기 3 · 완력 3 · 파괴 공작 3 · 공학 3",
             "전투를 지원하며 획득 경험치를 늘립니다.",
             Normal
+        ),
+    ],
+};
+
+const POE2_SOCKETS: CheatSheet = CheatSheet {
+    tab: SheetTab::SocketAugments,
+    title: "룬 · 영혼 핵 · 탈리스만",
+    summary: "장비 부위별 대표 소켓 효과 · 0.5.5 기준",
+    rows: &[
+        row(
+            "철 룬",
+            "룬 · Iron Rune",
+            &[
+                cell("공격 무기", "물리 피해 16% 증가", High),
+                cell("마법봉·지팡이", "주문 피해 25% 증가", High),
+                cell("방어구", "방어도, 회피, 에너지 보호막 16% 증가", Normal),
+            ],
+        ),
+        row(
+            "육체 룬",
+            "룬 · Body Rune",
+            &[
+                cell("공격 무기", "물리 피해의 4%를 생명력으로 흡수", Normal),
+                cell("마법봉·지팡이", "최대 에너지 보호막 +40", Normal),
+                cell("방어구", "최대 생명력 +45", High),
+            ],
+        ),
+        row(
+            "상급 폭풍 룬",
+            "룬 · Greater Storm Rune",
+            &[
+                cell("공격 무기", "번개 피해 1~30 추가", Normal),
+                cell(
+                    "마법봉·지팡이",
+                    "피해의 10%를 추가 번개 피해로 획득",
+                    Normal,
+                ),
+                cell("방어구", "번개 저항 +18%", High),
+            ],
+        ),
+        row(
+            "지콰니의 영혼 핵",
+            "영혼 핵 · Soul Core of Jiquani",
+            &[
+                cell("공격 무기", "처치 시 최대 생명력의 5% 회복", Normal),
+                cell("갑옷", "최대 생명력 5% 증가", High),
+            ],
+        ),
+        row(
+            "에스타준티의 회복 영혼 핵",
+            "영혼 핵 · Estazunti’s Soul Core of Convalescence",
+            &[
+                cell("투구", "받은 피해의 10%를 생명력으로 회생", Normal),
+                cell("장화", "회생 효과 속도 15% 증가", Normal),
+            ],
+        ),
+        row(
+            "멧돼지 우상",
+            "탈리스만 · Boar Idol",
+            &[
+                cell("장갑", "근접 명중 시 격노 1 획득", High),
+                cell(
+                    "셉터",
+                    "위세 내 동료가 내 최대 생명력의 0.5%를 매초 재생",
+                    Normal,
+                ),
+            ],
+        ),
+        row(
+            "영장류 우상",
+            "탈리스만 · Primate Idol",
+            &[
+                cell("투구", "소환수 최대 생명력 15% 증가", Normal),
+                cell("셉터", "위세 내 동료가 주는 피해 40% 증가", High),
+            ],
+        ),
+        row(
+            "황소 우상",
+            "탈리스만 · Ox Idol",
+            &[
+                cell("방패·버클러", "막기 확률 15% 증가", High),
+                cell("셉터", "위세 내 동료의 모든 원소 저항 +12%", Normal),
+            ],
+        ),
+    ],
+};
+
+const POE2_TRIALS: CheatSheet = CheatSheet {
+    tab: SheetTab::AscendancyTrials,
+    title: "전직 시련",
+    summary: "전직이 목표라면 생존과 완료 조건을 보상보다 먼저 확인",
+    rows: &[
+        row(
+            "명예 회복 금지",
+            "세케마 · Branded Balbalakh",
+            &[cell(
+                "위험",
+                "시련 도중 명예를 회복할 수 없다. 다음 층까지 갈 때 특히 위험하다.",
+                High,
+            )],
+        ),
+        row(
+            "방어 상실과 함정",
+            "세케마 · Corrosive Concoction / Deadly Snare",
+            &[cell(
+                "위험",
+                "방어 상실은 방어 중심 빌드에 치명적이다. 함정 피해 3배는 함정 방을 지날수록 위험하다.",
+                High,
+            )],
+        ),
+        row(
+            "유물 우선순위",
+            "세케마 · 입장 전",
+            &[cell(
+                "우선",
+                "명예 저항부터 확보하고, 최대 명예를 늘리는 유물로 여유를 확보한다.",
+                High,
+            )],
+        ),
+        row(
+            "방 우선순위",
+            "세케마 · 경로 선택",
+            &[
+                cell(
+                    "명예 부족",
+                    "회복 가능한 성소나 상인을 우선한다. 성수 잔량과 다음 방의 고통을 함께 확인한다.",
+                    High,
+                ),
+                cell(
+                    "명예 여유",
+                    "익숙한 목표와 고통이 가벼운 경로를 택하고, 전직 전에 열쇠만을 위해 우회하지 않는다.",
+                    Normal,
+                ),
+            ],
+        ),
+        row(
+            "추적하는 그림자",
+            "혼돈 · Stalking Shade",
+            &[cell(
+                "위험",
+                "그림자에게 맞으면 파멸이 쌓이며 7중첩에 시련이 끝난다. 이동 공간이 좁은 방에서 특히 주의한다.",
+                High,
+            )],
+        ),
+        row(
+            "석화 석상과 누적 피해",
+            "혼돈 · Petrification Statues / Escalating Damage Taken",
+            &[cell(
+                "위험",
+                "석상의 시선을 피한다. 방 처리가 느리면 시간이 지날수록 받는 피해가 커지는 모드를 피한다.",
+                High,
+            )],
+        ),
+        row(
+            "방과 보상 선택",
+            "혼돈 · 라운드 진행",
+            &[
+                cell(
+                    "우선",
+                    "전직에 필요한 라운드 수를 입장 아이템에서 확인하고, 다음 보상보다 피하기 쉬운 누적 모드를 고른다.",
+                    High,
+                ),
+                cell(
+                    "보상",
+                    "실패하면 쌓인 보상을 잃는다. 보상만 노린다면 안전하게 종료할 수 있는 라운드를 활용한다.",
+                    Normal,
+                ),
+            ],
+        ),
+    ],
+};
+
+const POE2_CAMPAIGN: CheatSheet = CheatSheet {
+    tab: SheetTab::CampaignRewards,
+    title: "캠페인 선택 보상 비교",
+    summary: "1~4막 영구 보상과 변경 가능 여부 · 0.5.5 기준",
+    rows: &[
+        row(
+            "초반 고정 보상",
+            "1막 · 클리어펠 / 프레이쏜 / 오검 저택",
+            &[cell(
+                "고정",
+                "베이라 냉기 저항 +10%, 안개의 왕 정신력 +30, 칸들매스 최대 생명력 +20. 모두 획득할 수 있다.",
+                Normal,
+            )],
+        ),
+        row(
+            "고대의 맹세",
+            "2막 · 거신의 계곡 제단",
+            &[
+                cell("공통", "어느 쪽이든 호신부 슬롯 +1", Normal),
+                cell(
+                    "변경 가능",
+                    "충전량 30% 증가로 더 자주 발동하거나, 지속시간 30% 증가로 발동 효과를 오래 유지한다.",
+                    High,
+                ),
+            ],
+        ),
+        row(
+            "독액 영약",
+            "3막 · 기어가는 망자",
+            &[
+                cell(
+                    "변경 불가",
+                    "기절 한계치 25%, 원소 상태 이상 한계치 30%, 마나 재생 속도 25% 증가 중 하나를 선택한다.",
+                    High,
+                ),
+                cell(
+                    "비교",
+                    "기절이 잦으면 기절 한계치, 원소 상태 이상이 문제면 상태 이상 한계치, 마나 유지가 어렵다면 재생 속도를 본다.",
+                    Normal,
+                ),
+            ],
+        ),
+        row(
+            "상어 지느러미",
+            "4막 · 카이마나",
+            &[
+                cell(
+                    "변경 불가",
+                    "카옴의 가르침과 라키아타의 가르침 중 하나를 선택한다.",
+                    High,
+                ),
+                cell("카옴", "방어도, 회피, 에너지 보호막 30% 증가", Normal),
+                cell(
+                    "라키아타",
+                    "방어도의 15%가 원소 피해에도 적용된다. 회피의 12%만큼 튕겨내기 수치를 얻고, 에너지 보호막 재충전 시작이 12% 빨라진다.",
+                    Normal,
+                ),
+            ],
+        ),
+        row(
+            "정의의 여신",
+            "4막 · 버려진 감옥",
+            &[cell(
+                "변경 가능",
+                "플라스크의 생명력 회복 30% 증가와 마나 회복 30% 증가 중 택일. 막히는 자원에 맞춰 석상에서 바꾼다.",
+                High,
+            )],
+        ),
+        row(
+            "타호아의 문신",
+            "4막 · 망자의 전당",
+            &[cell(
+                "변경 불가",
+                "민첩 +5 또는 번개 저항 +5%. 장비·젬을 착용할 민첩과 저항 부족분을 비교한다.",
+                High,
+            )],
+        ),
+        row(
+            "타살리오의 문신",
+            "4막 · 망자의 전당",
+            &[cell("변경 불가", "지능 +5 또는 냉기 저항 +5%", High)],
+        ),
+        row(
+            "나마후의 문신",
+            "4막 · 망자의 전당",
+            &[cell("변경 불가", "힘 +5 또는 화염 저항 +5%", High)],
         ),
     ],
 };

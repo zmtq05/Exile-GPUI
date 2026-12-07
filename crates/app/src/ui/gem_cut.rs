@@ -3,6 +3,7 @@ use exile_core::{
     gem_cut,
     geometry::PhysicalRect,
     guide::SpanKind,
+    ids::GemId,
     pob::Pob,
     regex::RegexError,
 };
@@ -12,11 +13,12 @@ use exile_platform::{
     window::{self, WindowMode},
 };
 use gpui::{
-    AsyncApp, Context, Div, FontWeight, Render, Rgba, ScrollHandle, SharedString, Window, WindowId,
-    div, point, prelude::*, px,
+    AsyncApp, Context, Div, Entity, FontWeight, Render, Rgba, ScrollHandle, SharedString, Window,
+    WindowId, div, point, prelude::*, px,
 };
 
 use super::{
+    SessionModel,
     map_info::{is_left_click, scroll_page_buttons},
     theme::{self, Theme},
 };
@@ -24,21 +26,76 @@ use crate::overlay::{
     OverlayWindow, adopt_overlay, gem_cut_rect, open_hidden_overlay, place_overlay_and_measure,
 };
 
+pub(super) fn attribute_summary_text(summary: &gem_cut::AttributeSummary) -> Option<SharedString> {
+    use exile_core::datapack::GemColor;
+
+    let levels = [
+        ("힘", &summary.strength),
+        ("민", &summary.dexterity),
+        ("지", &summary.intelligence),
+    ]
+    .into_iter()
+    .filter(|(_, demand)| demand.max_required_level > 0 || demand.max_target_gem_level.is_some())
+    .map(|(label, demand)| {
+        let required =
+            (demand.max_required_level > 0).then(|| demand.max_required_level.to_string());
+        let target = demand.max_target_gem_level.map(|level| level.to_string());
+        format!(
+            "{label} {}/{}",
+            required.as_deref().unwrap_or("—"),
+            target.as_deref().unwrap_or("—")
+        )
+    })
+    .collect::<Vec<_>>();
+    let concentrated = match summary.concentrated() {
+        Some(GemColor::Str) => Some("힘 집중"),
+        Some(GemColor::Dex) => Some("민첩 집중"),
+        Some(GemColor::Int) => Some("지능 집중"),
+        _ => None,
+    };
+    let mut text = if levels.is_empty() {
+        String::new()
+    } else {
+        format!("Lv. 요구/젬 목표 · {}", levels.join(" · "))
+    };
+    if let Some(label) = concentrated {
+        if !text.is_empty() {
+            text.push_str(" · ");
+        }
+        text.push_str(label);
+    }
+    (!text.is_empty()).then(|| text.into())
+}
+
+struct GemRow {
+    id: Option<GemId>,
+    name: SharedString,
+    color: Rgba,
+    acquired: bool,
+    cuttable: bool,
+}
+
 struct Group {
     label: SharedString,
     patterns: Vec<String>,
-    gems: Vec<(SharedString, Rgba)>,
+    gems: Vec<GemRow>,
 }
 
 struct Set {
     title: SharedString,
     all_patterns: Vec<String>,
     groups: Vec<Group>,
+    attribute_summary: Option<SharedString>,
 }
 
 pub(crate) struct GemCutView {
     sets: Vec<Set>,
     selected: usize,
+    model: Option<(Entity<SessionModel>, u64)>,
+    kind: GemKind,
+    uncut_level: Option<u32>,
+    only_eligible: bool,
+    error: Option<SharedString>,
     all_label: &'static str,
     scroll: ScrollHandle,
     on_search: Box<dyn Fn(WindowId, String)>,
@@ -50,29 +107,11 @@ impl GemCutView {
         selection: &[bool],
         kind: GemKind,
         pack: &DataPack,
+        acquired: &[GemId],
+        uncut_level: Option<u32>,
         on_search: impl Fn(WindowId, String) + 'static,
     ) -> Result<Self, RegexError> {
-        let sets = pob
-            .skill_sets
-            .iter()
-            .map(|set| {
-                let cut = gem_cut::for_set(set, kind, pack)?;
-                let groups = cut.groups.into_iter().map(|group| Group {
-                    label: group.label.into(),
-                    patterns: group.patterns,
-                    gems: group
-                        .gems
-                        .into_iter()
-                        .map(|gem| (gem.name.into(), theme::span_color(SpanKind::Gem(gem.color))))
-                        .collect(),
-                });
-                Ok(Set {
-                    title: set.title.as_str().into(),
-                    all_patterns: cut.all_patterns,
-                    groups: groups.collect(),
-                })
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+        let sets = Self::build_sets(pob, kind, pack, acquired, uncut_level, false)?;
         let selected = selection
             .iter()
             .take(sets.len())
@@ -90,10 +129,103 @@ impl GemCutView {
         Ok(Self {
             sets,
             selected,
+            model: None,
+            kind,
+            uncut_level,
+            only_eligible: false,
+            error: None,
             all_label,
             scroll: ScrollHandle::new(),
             on_search: Box::new(on_search),
         })
+    }
+
+    fn build_sets(
+        pob: &Pob,
+        kind: GemKind,
+        pack: &DataPack,
+        acquired: &[GemId],
+        uncut_level: Option<u32>,
+        only_eligible: bool,
+    ) -> Result<Vec<Set>, RegexError> {
+        pob.skill_sets
+            .iter()
+            .map(|set| {
+                let cut = gem_cut::for_set(set, kind, pack, acquired, uncut_level, only_eligible)?;
+                let groups = cut.groups.into_iter().map(|group| Group {
+                    label: group.label.into(),
+                    patterns: group.patterns,
+                    gems: group
+                        .gems
+                        .into_iter()
+                        .map(|gem| GemRow {
+                            id: gem.id.cloned(),
+                            name: gem.name.into(),
+                            color: theme::span_color(SpanKind::Gem(gem.color)),
+                            acquired: gem.acquired,
+                            cuttable: gem.cuttable,
+                        })
+                        .collect(),
+                });
+                Ok(Set {
+                    title: set.title.as_str().into(),
+                    all_patterns: cut.all_patterns,
+                    groups: groups.collect(),
+                    attribute_summary: attribute_summary_text(&gem_cut::attribute_summary(
+                        [set],
+                        pack,
+                    )),
+                })
+            })
+            .collect()
+    }
+
+    pub(crate) fn bind(&mut self, model: Entity<SessionModel>, generation: u64) {
+        self.model = Some((model, generation));
+    }
+
+    fn update_gems(&mut self, gem: Option<&GemId>, cx: &mut Context<Self>) {
+        let Some((model, generation)) = &self.model else {
+            return;
+        };
+        let updated = model.update(cx, |model, cx| {
+            let session = &mut model.session;
+            if session.view_generation() != *generation {
+                return Ok(None);
+            }
+            if let Some(gem) = gem {
+                session.toggle_purchase(gem).map_err(|notice| notice.text)?;
+                cx.notify();
+            }
+            let only_eligible = if gem.is_some() {
+                self.only_eligible
+            } else {
+                !self.only_eligible
+            };
+            let Some(pob) = session.active_pob() else {
+                return Ok(None);
+            };
+            Self::build_sets(
+                pob,
+                self.kind,
+                session.pack(),
+                &session.active_state().acquired,
+                self.uncut_level,
+                only_eligible,
+            )
+            .map(|sets| Some((sets, only_eligible)))
+            .map_err(|error| error.to_string())
+        });
+        self.error = match updated {
+            Ok(Some((sets, only_eligible))) => {
+                self.sets = sets;
+                self.only_eligible = only_eligible;
+                None
+            }
+            Ok(None) => Some("슬롯 또는 PoB가 변경되었습니다. 세공 창을 다시 열어 주세요".into()),
+            Err(error) => Some(error.into()),
+        };
+        cx.notify();
     }
 
     fn search(&self, window: &Window, target: (usize, Option<usize>), page: usize) {
@@ -134,18 +266,7 @@ impl GemCutView {
             .flex_shrink_0()
             .px(theme.px(5., scale))
             .py(theme.px(2., scale))
-            .child(div().font_weight(FontWeight::BOLD).child(label.clone()))
-            .when(!gems.is_empty(), |row| {
-                row.child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap_x(theme.px(8., scale))
-                        .children(gems.iter().map(|(name, color)| {
-                            div().max_w_full().text_color(*color).child(name.clone())
-                        })),
-                )
-            });
+            .child(div().font_weight(FontWeight::BOLD).child(label.clone()));
         let preview = if batch_count == 0 {
             preview.text_color(theme::MUTED_TEXT)
         } else {
@@ -166,6 +287,37 @@ impl GemCutView {
             .border_t(theme::px(theme::BORDER_WIDTH, scale))
             .border_color(theme::BUTTON_BORDER)
             .child(preview)
+            .when(!gems.is_empty(), |row| {
+                row.child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_wrap()
+                        .gap_x(theme.px(8., scale))
+                        .children(gems.iter().enumerate().map(|(index, gem)| {
+                            let checked = if gem.acquired { "☑ " } else { "☐ " };
+                            div()
+                                .id(("gem-acquired", index))
+                                .debug_selector(|| format!("gem-cut-gem-{}", gem.name))
+                                .max_w_full()
+                                .text_color(gem.color)
+                                .when(!gem.cuttable, |item| item.opacity(0.6))
+                                .child(format!("{checked}{}", gem.name))
+                                .when_some(
+                                    gem.id.clone().filter(|_| self.model.is_some()),
+                                    |item, id| {
+                                        item.cursor_pointer().on_click(cx.listener(
+                                            move |view, event, _, cx| {
+                                                if is_left_click(event) {
+                                                    view.update_gems(Some(&id), cx);
+                                                }
+                                            },
+                                        ))
+                                    },
+                                )
+                        })),
+                )
+            })
             .children((0..batch_count).map(|page| {
                 let button_label = if batch_count == 1 {
                     "검색".into()
@@ -274,6 +426,39 @@ impl Render for GemCutView {
                         cx,
                     )),
             )
+            .when_some(
+                self.sets
+                    .get(self.selected)
+                    .and_then(|set| set.attribute_summary.clone()),
+                |panel, summary| {
+                    panel.child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(theme::MUTED_TEXT)
+                            .text_size(theme.px(11., scale))
+                            .debug_selector(|| format!("gem-attributes-{summary}"))
+                            .child(summary),
+                    )
+                },
+            )
+            .when_some(self.error.clone(), |panel, error| {
+                panel.child(div().text_color(theme::WARNING).child(error))
+            })
+            .when(self.model.is_some(), |panel| {
+                panel.child(
+                    theme::selectable(self.only_eligible, theme, scale)
+                        .id("eligible-gems")
+                        .debug_selector(|| "gem-cut-eligible-gems".into())
+                        .child("미획득·세공 가능만 보기")
+                        .cursor_pointer()
+                        .on_click(cx.listener(|view, event, _, cx| {
+                            if is_left_click(event) {
+                                view.update_gems(None, cx);
+                            }
+                        })),
+                )
+            })
             .child(body)
     }
 }
@@ -399,6 +584,7 @@ mod tests {
             let (_, cx) = app.add_window_view(|_, _| GemCutView {
                 sets: vec![Set {
                     title: "세트 1".into(),
+                    attribute_summary: None,
                     all_patterns: all_buttons[batches.clone()]
                         .iter()
                         .map(|&(_, pattern)| pattern.into())
@@ -414,6 +600,11 @@ mod tests {
                 }],
                 selected: 0,
                 all_label: "모든 스킬 젬",
+                model: None,
+                kind: GemKind::Skill,
+                uncut_level: None,
+                only_eligible: false,
+                error: None,
                 scroll: ScrollHandle::new(),
                 on_search: Box::new(move |_, pattern| callback.borrow_mut().push(pattern)),
             });
@@ -476,6 +667,7 @@ mod tests {
         let (_, cx) = app.add_window_view(|_, _| GemCutView {
             sets: vec![Set {
                 title: "세트 1".into(),
+                attribute_summary: None,
                 all_patterns: vec![],
                 groups: vec![Group {
                     label: "Group".into(),
@@ -485,6 +677,11 @@ mod tests {
             }],
             selected: 0,
             all_label: "모든 스킬 젬",
+            model: None,
+            kind: GemKind::Skill,
+            uncut_level: None,
+            only_eligible: false,
+            error: None,
             scroll: ScrollHandle::new(),
             on_search: Box::new(move |_, pattern| callback.borrow_mut().push(pattern)),
         });
@@ -538,6 +735,7 @@ mod tests {
                 label: label.into(),
                 slot: None,
                 gems: vec![PobGem {
+                    level: None,
                     enabled: true,
                     name_spec: String::new(),
                     gem: Some(gem.into()),
@@ -568,6 +766,8 @@ mod tests {
                 &[false, true],
                 GemKind::Skill,
                 &pack,
+                &[],
+                None,
                 move |_, pattern| {
                     callback.borrow_mut().push(pattern);
                 },
@@ -604,5 +804,124 @@ mod tests {
             *picked.borrow(),
             ["^(위상.질주)$", "^(화염구)$", "^(화염구)$"]
         );
+    }
+
+    #[test]
+    fn consecutive_acquired_clicks_keep_the_same_cut_view_and_refresh_search() {
+        use crate::{session::Session, slots::SlotBank, ui::DebugState};
+        use exile_core::{
+            guide::Guide,
+            settings::Settings,
+            state::{Loaded, PobRaw, SlotState},
+        };
+        use gpui::AppContext;
+        use std::sync::Arc;
+
+        let root =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/datapack-mini");
+        let mut pack = DataPack::load(&root, Game::Poe1).unwrap();
+        pack.meta.game = Game::Poe2;
+        let raw = r#"<PathOfBuilding2><Build className="Witch"/><Skills><SkillSet id="1"><Skill label="합성 연결" enabled="true">
+            <Gem nameSpec="Fireball" gemId="Metadata/Items/Gems/SkillGemFireball"/>
+            <Gem nameSpec="Phase Run" gemId="Metadata/Items/Gems/SkillGemPhaseRun"/>
+            </Skill></SkillSet></Skills></PathOfBuilding2>"#;
+        let state = SlotState {
+            pob: Some(PobRaw {
+                raw: raw.into(),
+                imported_at: "synthetic".into(),
+            }),
+            skill_set_selection: vec![true],
+            ..Default::default()
+        };
+        let guide = Guide::new(vec![]);
+        let bank = SlotBank::new(
+            [(
+                1,
+                Loaded {
+                    value: state,
+                    writable: true,
+                    notices: vec![],
+                },
+            )]
+            .into(),
+            1,
+            &pack,
+            &guide,
+        )
+        .unwrap();
+        let session = Session::new(Arc::new(pack), guide, bank, &Settings::default()).unwrap();
+        let generation = session.view_generation();
+        let mut app = test_app();
+        let model = app.new(|_| SessionModel {
+            session,
+            debug: DebugState::default(),
+            force_redraw: false,
+        });
+        let picked = Rc::new(RefCell::new(Vec::new()));
+        let callback = Rc::clone(&picked);
+        let (_, cx) = app.add_window_view(|_, cx| {
+            let session = &model.read(cx).session;
+            let mut view = GemCutView::new(
+                session.active_pob().unwrap(),
+                &[true],
+                GemKind::Skill,
+                session.pack(),
+                &[],
+                None,
+                move |_, pattern| callback.borrow_mut().push(pattern),
+            )
+            .unwrap();
+            view.bind(model.clone(), generation);
+            view
+        });
+        cx.simulate_resize(size(px(380.), px(440.)));
+        cx.run_until_parked();
+        let click = |cx: &mut VisualTestContext, selector| {
+            let bounds = cx
+                .debug_bounds(selector)
+                .unwrap_or_else(|| panic!("missing {selector}"));
+            cx.simulate_click(bounds.center(), Modifiers::default());
+            cx.run_until_parked();
+        };
+        click(cx, "gem-cut-eligible-gems");
+        click(cx, "gem-cut-gem-화염구");
+        click(cx, "gem-cut-search-모든 스킬 젬");
+        assert_eq!(*picked.borrow(), ["^(위상.질주)$"]);
+        click(cx, "gem-cut-gem-위상 질주");
+        assert!(cx.debug_bounds("gem-cut-search-합성 연결").is_none());
+        cx.read(|cx| {
+            let session = &model.read(cx).session;
+            assert_eq!(session.view_generation(), generation);
+            assert_eq!(session.active_state().acquired.len(), 2);
+        });
+    }
+
+    #[test]
+    fn cut_view_distinguishes_the_same_gems_base_and_pob_target_levels() {
+        use exile_core::datapack::GemColor;
+        const ID: &str = "Metadata/Items/Gems/SkillGemArcanistBrand";
+        let root =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/datapack-mini");
+        let mut pack = DataPack::load(&root, Game::Poe1).unwrap();
+        pack.meta.game = Game::Poe2;
+        pack.gems.get_mut(&ID.into()).unwrap().color = GemColor::Int;
+        for (level, selector) in [
+            (7, "gem-attributes-Lv. 요구/젬 목표 · 지 38/7"),
+            (19, "gem-attributes-Lv. 요구/젬 목표 · 지 38/19"),
+        ] {
+            let raw = format!(
+                r#"<PathOfBuilding2><Build className="Witch"/><Skills><SkillSet id="1"><Skill enabled="true">
+                <Gem nameSpec="Arcanist Brand" gemId="{ID}" level="{level}"/>
+                </Skill></SkillSet></Skills></PathOfBuilding2>"#
+            );
+            let pob = exile_core::pob::parse(&raw, &pack).unwrap();
+            let mut app = test_app();
+            let (_, cx) = app.add_window_view(|_, _| {
+                GemCutView::new(&pob, &[true], GemKind::Skill, &pack, &[], None, |_, _| {}).unwrap()
+            });
+            cx.simulate_resize(size(px(380.), px(440.)));
+            cx.run_until_parked();
+            assert!(cx.debug_bounds(selector).is_some());
+        }
     }
 }

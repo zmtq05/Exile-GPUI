@@ -365,6 +365,7 @@ fn cut_group(label: &str, gems: &[&GemId]) -> SkillGroup {
         gems: gems
             .iter()
             .map(|&id| PobGem {
+                level: None,
                 name_spec: id.to_string(),
                 xml_gem_id: None,
                 gem: Some(id.clone()),
@@ -413,7 +414,7 @@ fn gem_cut_filters_groups_and_only_searches_matching_korean_gems() {
     };
     set.groups[0].gems[2].enabled = false;
     set.groups[3].enabled = false;
-    let skill_set = gem_cut::for_set(&set, GemKind::Skill, &pack).unwrap();
+    let skill_set = gem_cut::for_set(&set, GemKind::Skill, &pack, &[], None, false).unwrap();
     assert_eq!(
         skill_set.groups.iter().map(|g| g.label).collect::<Vec<_>>(),
         ["스킬", "정신력", "역순", "보조가 먼저"]
@@ -426,7 +427,7 @@ fn gem_cut_filters_groups_and_only_searches_matching_korean_gems() {
     assert_eq!(skill_set.groups[0].gems[1].name, "강화 보조");
     assert_eq!(skill_set.groups[0].gems[1].color, GemColor::Dex);
 
-    let spirit_set = gem_cut::for_set(&set, GemKind::Spirit, &pack).unwrap();
+    let spirit_set = gem_cut::for_set(&set, GemKind::Spirit, &pack, &[], None, false).unwrap();
     assert_eq!(
         spirit_set
             .groups
@@ -438,7 +439,7 @@ fn gem_cut_filters_groups_and_only_searches_matching_korean_gems() {
     assert_eq!(spirit_set.all_patterns, ["^(정신력.젬)$"]);
     assert_eq!(spirit_set.groups[0].patterns, spirit_set.all_patterns);
 
-    let support_set = gem_cut::for_set(&set, GemKind::Support, &pack).unwrap();
+    let support_set = gem_cut::for_set(&set, GemKind::Support, &pack, &[], None, false).unwrap();
     assert_eq!(
         support_set
             .groups
@@ -463,7 +464,7 @@ fn gem_cut_keeps_matching_groups_without_a_korean_search_name() {
         title: "견본".into(),
         groups: vec![cut_group("번역 없음", &[&gem])],
     };
-    let cut = gem_cut::for_set(&set, GemKind::Skill, &pack).unwrap();
+    let cut = gem_cut::for_set(&set, GemKind::Skill, &pack, &[], None, false).unwrap();
     assert_eq!(cut.groups[0].gems[0].name, "sample-gem");
     assert!(cut.groups[0].patterns.is_empty());
     assert!(cut.all_patterns.is_empty());
@@ -481,11 +482,73 @@ fn gem_cut_preserves_every_name_when_the_search_spans_pages() {
         title: "견본".into(),
         groups: vec![cut_group("긴 검색", &[&first, &second])],
     };
-    let cut = gem_cut::for_set(&set, GemKind::Skill, &pack).unwrap();
+    let cut = gem_cut::for_set(&set, GemKind::Skill, &pack, &[], None, false).unwrap();
     assert_eq!(cut.groups[0].patterns, cut.all_patterns);
     assert!(cut.all_patterns.iter().all(|s| s.chars().count() <= 250));
     let patterns = matchers(&cut.all_patterns);
     assert!(matches(&patterns, &first_name));
     assert!(matches(&patterns, &second_name));
     assert!(!matches(&patterns, &format!("앞{first_name}")));
+}
+
+#[test]
+fn gem_cut_eligible_patterns_exclude_acquired_and_over_level_gems() {
+    let mut pack = pack();
+    pack.meta.game = Game::Poe2;
+    let checked = add(&mut pack, "checked", "Checked", "확인한 젬", false);
+    let eligible = add(&mut pack, "eligible", "Eligible", "가능한 젬", false);
+    let locked = add(&mut pack, "locked", "Locked", "높은 레벨 젬", false);
+    pack.gems.get_mut(&checked).unwrap().required_level = 1;
+    pack.gems.get_mut(&eligible).unwrap().required_level = 6;
+    pack.gems.get_mut(&locked).unwrap().required_level = 10;
+    let set = SkillSet {
+        id: 1,
+        title: "합성 세트".into(),
+        groups: vec![cut_group("합성 그룹", &[&checked, &eligible, &locked])],
+    };
+    let acquired = [checked];
+    let all = gem_cut::for_set(&set, GemKind::Skill, &pack, &acquired, Some(3), false).unwrap();
+    assert!(all.groups[0].gems[0].acquired);
+    assert!(!all.groups[0].gems[2].cuttable);
+    let filtered = gem_cut::for_set(&set, GemKind::Skill, &pack, &acquired, Some(3), true).unwrap();
+    assert_eq!(filtered.all_patterns, ["^(가능한.젬)$"]);
+    assert_eq!(filtered.groups[0].gems[0].id, Some(&eligible));
+    let out_of_range = gem_cut::for_set(&set, GemKind::Skill, &pack, &[], Some(21), true).unwrap();
+    assert!(out_of_range.all_patterns.is_empty());
+}
+
+#[test]
+fn attribute_summary_counts_enabled_known_gems_and_tracks_each_maximum() {
+    let mut pack = pack();
+    let strong = add(&mut pack, "strong", "Strong", "힘 견본", false);
+    let deft = add(&mut pack, "deft", "Deft", "민첩 견본", false);
+    let bright = add(&mut pack, "bright", "Bright", "지능 견본", false);
+    let extra = add(&mut pack, "extra", "Extra", "힘 보조 견본", true);
+    let white = add(&mut pack, "white", "White", "무색 견본", false);
+    for (id, color, required_level) in [
+        (&strong, GemColor::Str, 22),
+        (&deft, GemColor::Dex, 16),
+        (&bright, GemColor::Int, 52),
+        (&extra, GemColor::Str, 37),
+        (&white, GemColor::White, 99),
+    ] {
+        let gem = pack.gems.get_mut(id).unwrap();
+        gem.color = color;
+        gem.required_level = required_level;
+    }
+    let mut first = cut_group("활성", &[&strong, &strong, &extra, &deft, &bright, &white]);
+    first.gems[4].enabled = false;
+    let mut disabled = cut_group("비활성", &[&bright]);
+    disabled.enabled = false;
+    let set = SkillSet {
+        id: 1,
+        title: "합성 세트".into(),
+        groups: vec![first, disabled],
+    };
+    let summary = gem_cut::attribute_summary([&set], &pack);
+    assert_eq!(summary.strength.max_required_level, 37);
+    assert_eq!(summary.strength.gem_count, 3);
+    assert_eq!(summary.dexterity.max_required_level, 16);
+    assert_eq!(summary.intelligence.gem_count, 0);
+    assert_eq!(summary.concentrated(), Some(GemColor::Str));
 }

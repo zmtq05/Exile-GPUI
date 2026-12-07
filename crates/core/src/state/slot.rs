@@ -1,5 +1,5 @@
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fmt,
     path::{Path, PathBuf},
 };
@@ -53,6 +53,7 @@ pub struct SlotState {
     pub tree_selection_origin: TreeSelectionOrigin,
     pub gem_choices: BTreeMap<GemId, GemChoice>,
     pub acquired: Vec<GemId>,
+    pub permanent_bonuses: BTreeSet<String>,
     pub progress: Option<SlotProgress>,
     pub tree_stage: u32,
     pub campaign_timer: CampaignTimer,
@@ -70,6 +71,7 @@ impl Default for SlotState {
             tree_selection_origin: TreeSelectionOrigin::default(),
             gem_choices: BTreeMap::new(),
             acquired: Vec::new(),
+            permanent_bonuses: BTreeSet::new(),
             progress: None,
             tree_stage: 0,
             campaign_timer: CampaignTimer::default(),
@@ -89,6 +91,8 @@ struct StoredSlot {
     tree_selection: Option<Vec<bool>>,
     gem_choices: BTreeMap<GemId, GemChoice>,
     acquired: Vec<GemId>,
+    #[serde(default)]
+    permanent_bonuses: BTreeSet<String>,
     progress: Option<SlotProgress>,
     tree_stage: u32,
     #[serde(default)]
@@ -112,6 +116,7 @@ impl<'de> Deserialize<'de> for SlotState {
             tree_selection: s.tree_selection.unwrap_or_default(),
             gem_choices: s.gem_choices,
             acquired: s.acquired,
+            permanent_bonuses: s.permanent_bonuses,
             progress: s.progress,
             tree_stage: s.tree_stage,
             campaign_timer: s.campaign_timer,
@@ -121,8 +126,11 @@ impl<'de> Deserialize<'de> for SlotState {
 
 impl Serialize for SlotState {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut slot = serializer
-            .serialize_struct("SlotState", 10 + usize::from(!self.tree_selection_origin.0))?;
+        let mut slot = serializer.serialize_struct(
+            "SlotState",
+            10 + usize::from(!self.tree_selection_origin.0)
+                + usize::from(!self.permanent_bonuses.is_empty()),
+        )?;
         slot.serialize_field("format_version", &self.format_version)?;
         slot.serialize_field("character_name", &self.character_name)?;
         slot.serialize_field("conditions", &self.conditions)?;
@@ -136,6 +144,9 @@ impl Serialize for SlotState {
         slot.serialize_field("progress", &self.progress)?;
         slot.serialize_field("tree_stage", &self.tree_stage)?;
         slot.serialize_field("campaign_timer", &self.campaign_timer)?;
+        if !self.permanent_bonuses.is_empty() {
+            slot.serialize_field("permanent_bonuses", &self.permanent_bonuses)?;
+        }
         slot.end()
     }
 }

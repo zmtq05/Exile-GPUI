@@ -68,8 +68,16 @@ fn classification_respects_precedence_and_run_location() {
         (MAP, AreaKind::Map, AreaKind::Map),
         ("가짜보조지역", AreaKind::Other, AreaKind::Side),
     ] {
-        assert_eq!(classify_area(&id.into(), &names, false), outside, "{id}");
-        assert_eq!(classify_area(&id.into(), &names, true), inside, "{id}");
+        assert_eq!(
+            classify_area(exile_core::game::Game::Poe1, &id.into(), &names, false),
+            outside,
+            "{id}"
+        );
+        assert_eq!(
+            classify_area(exile_core::game::Game::Poe1, &id.into(), &names, true),
+            inside,
+            "{id}"
+        );
     }
 }
 
@@ -611,4 +619,23 @@ fn late_history_cannot_replace_a_live_run_or_repopulate_a_reset_session() {
     reset_before_load.reset_session(now, true, INPUT);
     assert!(!reset_before_load.seed_history(history));
     assert_eq!(reset_before_load.snapshot(), MapTrackerSnapshot::default());
+}
+
+#[test]
+fn poe2_atlas_town_maps_and_side_areas_are_distinct() {
+    use exile_core::{game::Game, map_tracker::estimated_waystone_tier};
+    let names = Names::default();
+    for (id, kind) in [
+        ("G_Endgame_Town", AreaKind::Town),
+        ("MapAugury", AreaKind::Map),
+        ("MapHideoutCanalClaimable", AreaKind::Map),
+        ("HideoutCanal", AreaKind::Hideout),
+        ("AbyssDepths1", AreaKind::Side),
+        ("G4_1_1", AreaKind::Other),
+    ] {
+        assert_eq!(classify_area(Game::Poe2, &id.into(), &names, true), kind);
+    }
+    assert_eq!(estimated_waystone_tier(65), Some(1));
+    assert_eq!(estimated_waystone_tier(80), Some(16));
+    assert_eq!(estimated_waystone_tier(64), None);
 }
