@@ -449,7 +449,7 @@ impl CharacterSettings {
         };
         let mut character = column()
             .flex_shrink_0()
-            .child(theme::section_rule('A', "캐릭터 슬롯", theme, scale))
+            .child(theme::section_rule("캐릭터 슬롯", theme, scale))
             .child(
                 row(theme, scale)
                     .debug_selector(|| "character-pob-actions".into())
@@ -550,7 +550,7 @@ impl CharacterSettings {
                         .child("0.5초 길게 누르기"),
                 )
             })
-            .child(theme::section_rule('B', "가이드 조건", theme, scale))
+            .child(theme::section_rule("가이드 조건", theme, scale))
             .when(poe1, |left| {
                 left.child(
                     ruled_row(theme, scale).child("도적").children(
@@ -628,7 +628,7 @@ impl CharacterSettings {
                 );
         }
         if session.active_pob().is_some() || !poe1 {
-            character = character.child(theme::section_rule('C', "빌드 선택", theme, scale));
+            character = character.child(theme::section_rule("빌드 선택", theme, scale));
         }
         if let Some(pob) = session.active_pob() {
             let selection_header = |title, group, enabled, event: fn(bool) -> CharacterEvent| {
@@ -881,14 +881,14 @@ impl CharacterSettings {
         let no_unacquired = self.unacquired_only
             && plan.is_some_and(|plan| !plan.gems.is_empty())
             && visible_gems.peek().is_none();
-        let (letter, label) = if self.mode == CharacterViewMode::Gems {
-            ('A', "획득 계획")
+        let label = if self.mode == CharacterViewMode::Gems {
+            "획득 계획"
         } else {
-            ('D', "젬 계획")
+            "젬 계획"
         };
         column()
             .debug_selector(|| "character-gems".into())
-            .child(theme::section_rule(letter, label, theme, scale).children(
+            .child(theme::section_rule(label, theme, scale).children(
                 [("전체", false), ("미획득", true)].map(|(label, unacquired_only)| {
                     theme::filter_chip(label, self.unacquired_only == unacquired_only, theme, scale)
                         .id(("gem-filter", unacquired_only as usize))

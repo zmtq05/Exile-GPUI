@@ -1,9 +1,8 @@
 use std::cell::RefCell;
 
 use gpui::{
-    Bounds, Corners, DispatchPhase, Div, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, ScrollHandle, UniformListScrollHandle, canvas, div, fill, point,
-    prelude::*, px, size,
+    Bounds, Corners, DispatchPhase, Div, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    Pixels, ScrollHandle, UniformListScrollHandle, canvas, div, fill, point, prelude::*, px, size,
 };
 
 use super::theme;
@@ -122,9 +121,10 @@ pub fn vertical_scrollbar(handle: &ScrollHandle, prefix: &'static str, scale: f3
                         origin: point(thumb_x, px(metrics.thumb_top)),
                         size: size(thumb_w, px(metrics.thumb_height)),
                     };
-                    window.paint_quad(fill(track_bounds, gpui::rgba(0x0000_0048)).corner_radii(
-                        Corners::all(radius),
-                    ));
+                    window.paint_quad(
+                        fill(track_bounds, gpui::rgba(0x0000_0048))
+                            .corner_radii(Corners::all(radius)),
+                    );
                     window.paint_quad(
                         fill(thumb_bounds, gpui::rgba(0x6e75_80bb))
                             .corner_radii(Corners::all(radius)),

@@ -13,6 +13,7 @@ use SettingKey::*;
 
 mod apply;
 mod focus;
+mod reorder;
 mod rows;
 mod search;
 mod state;

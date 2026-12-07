@@ -1244,7 +1244,7 @@ fn window_height_follows_rows_and_scales_its_cap() {
     };
     assert_eq!(
         window_height(&[item(0), item(1)], 14),
-        38 + 60 + 34 * 2 + 34 + 16 + 2
+        38 + 60 + 34 * 2 + 34 + 14 + 2
     );
     assert_eq!(
         window_height(
@@ -1256,17 +1256,17 @@ fn window_height_follows_rows_and_scales_its_cap() {
             ],
             14
         ),
-        38 + 60 + 34 * 3 + 9 + 34 + 16 + 2
+        38 + 60 + 34 * 3 + 9 + 34 + 14 + 2
     );
     assert_eq!(
         window_height(&[item(0), item(1)], 28),
-        (38 + 60 + 34 * 2 + 34 + 16) * 2 + 2
+        (38 + 60 + 34 * 2 + 34 + 14) * 2 + 2
     );
     let many: Vec<_> = (0..40).map(item).collect();
     assert_eq!(window_height(&many, 14), 480);
     assert_eq!(
         window_height(&many[..9], 14),
-        38 + 60 + 34 * 9 + 34 + 16 + 2
+        38 + 60 + 34 * 9 + 34 + 14 + 2
     );
     assert_eq!(window_height(&many[..10], 14), 480);
     assert_eq!(window_height(&many, 15), 515);
@@ -1861,7 +1861,7 @@ mod view {
         ] {
             let rows = rows_for(&request, &data, &|_| false);
             let height = window_height(&rows, 14);
-            assert_eq!(height, 218);
+            assert_eq!(height, 216);
             let mut app = TestAppContext::single();
             let (cx, events, _subscription) = open(&mut app, rows);
             let scale = cx.update(|window, _| window.scale_factor());

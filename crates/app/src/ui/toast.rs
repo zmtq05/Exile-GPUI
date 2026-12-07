@@ -584,7 +584,7 @@ impl Render for NoticeView {
             theme::ACCENT_BORDER
         };
         let mut panel = theme::panel_frame(theme, scale)
-            .rounded(theme.px(10., scale))
+            .rounded(theme.px(theme::RADIUS, scale))
             .overflow_hidden()
             .max_w(width)
             .pl(theme::px(theme::TOAST_BAR_W, scale) + theme.px(12., scale))
@@ -680,7 +680,7 @@ impl Render for NoticeView {
                                 .justify_center()
                                 .flex_shrink_0()
                                 .size(theme::px(theme::TOAST_ICON, scale))
-                                .rounded(theme.px(8., scale))
+                                .rounded(theme.px(theme::RADIUS, scale))
                                 .bg(icon_bg)
                                 .border(theme::px(theme::BORDER_WIDTH, scale))
                                 .border_color(icon_border)

@@ -140,6 +140,7 @@ struct ReadyState {
     selected_list: Option<usize>,
     selected_entry: Option<usize>,
     selected_string: Option<usize>,
+    reorder: RowGroup,
     adding_list: bool,
     new_id_text: String,
     new_name_text: String,
@@ -172,6 +173,7 @@ impl ReadyState {
             selected_list: None,
             selected_entry: None,
             selected_string: None,
+            reorder: RowGroup::default(),
             adding_list: false,
             new_id_text: String::new(),
             new_name_text: String::new(),
@@ -335,6 +337,33 @@ fn clamp_index(index: Option<usize>, len: usize) -> Option<usize> {
     len.checked_sub(1).map(|last| index.unwrap_or(0).min(last))
 }
 
+/// A reorderable row group; `Alt+↑/↓` moves the selected row of the last group used.
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+enum RowGroup {
+    List,
+    #[default]
+    Entry,
+    String,
+}
+
+impl RowGroup {
+    fn token(self) -> &'static str {
+        match self {
+            Self::List => "search-list",
+            Self::Entry => "search-entry",
+            Self::String => "search-string",
+        }
+    }
+
+    fn wrap(self, action: RowAction) -> Action {
+        match self {
+            Self::List => Action::List(action),
+            Self::Entry => Action::Entry(action),
+            Self::String => Action::String(action),
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 enum RowAction {
     Select(usize),
@@ -374,12 +403,15 @@ fn change_rows<T>(rows: &mut Vec<T>, selected: &mut Option<usize>, action: RowAc
             true
         }
         RowAction::Move(from, to) if from < rows.len() && to < rows.len() => {
-            rows.swap(from, to);
+            let row = rows.remove(from);
+            rows.insert(to, row);
             *selected = selected.map(|index| {
                 if index == from {
                     to
-                } else if index == to {
-                    from
+                } else if from < index && index <= to {
+                    index - 1
+                } else if to <= index && index < from {
+                    index + 1
                 } else {
                     index
                 }
@@ -635,6 +667,38 @@ impl SettingsWindow {
         }
     }
 
+    /// `Alt+↑/↓`: move the selected row of the group last clicked or dragged.
+    pub(in crate::ui::settings_window) fn search_reorder_key(
+        &mut self,
+        down: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let LoadState::Ready(ready) = &self.search.state else {
+            return;
+        };
+        let group = ready.reorder;
+        let (selected, len) = match group {
+            RowGroup::List => (ready.selected_list, ready.draft.lists.len()),
+            RowGroup::Entry => (
+                ready.selected_entry,
+                ready.list().map_or(0, |list| list.entries.len()),
+            ),
+            RowGroup::String => (
+                ready.selected_string,
+                match ready.entry().map(|entry| &entry.body) {
+                    Some(EntryBody::Strings(strings)) => strings.len(),
+                    _ => 0,
+                },
+            ),
+        };
+        let Some(from) = selected else { return };
+        let to = if down { from + 1 } else { from.wrapping_sub(1) };
+        if to < len {
+            self.search_action(group.wrap(RowAction::Move(from, to)), window, cx);
+        }
+    }
+
     fn search_action(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
         if self.search_blocked(cx)
             || (action.needs_valid_number() && self.search.has_number_parse_error())
@@ -712,6 +776,12 @@ impl SettingsWindow {
         let LoadState::Ready(ready) = &mut self.search.state else {
             return;
         };
+        match action {
+            Action::List(_) => ready.reorder = RowGroup::List,
+            Action::Entry(_) => ready.reorder = RowGroup::Entry,
+            Action::String(_) => ready.reorder = RowGroup::String,
+            _ => {}
+        }
         let inputs = &mut self.search.inputs;
         let entries_scroll = &self.search.entries_scroll;
         let rebind = match action {

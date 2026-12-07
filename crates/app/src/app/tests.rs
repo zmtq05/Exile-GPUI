@@ -3164,7 +3164,13 @@ fn search_menu_pick_cursor_exit_foreground_and_invalidation_disarm() {
     let outside = PhysicalPoint { x: 361, y: 1 };
     let disarmed = std::rc::Rc::new(std::cell::Cell::new(0));
     let mut paste = PasteState::default();
-    for path in ["pick", "cursor exit", "foreground loss", "invalidate", "omni"] {
+    for path in [
+        "pick",
+        "cursor exit",
+        "foreground loss",
+        "invalidate",
+        "omni",
+    ] {
         let mut menu = MenuState::default();
         menu.open = Some(omni::MenuRequest::All);
         let calls = disarmed.clone();

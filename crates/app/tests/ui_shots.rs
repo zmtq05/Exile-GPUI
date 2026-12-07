@@ -136,8 +136,14 @@ fn capture_ui() -> Result<()> {
                         .await;
                 }
                 for (name, tab) in [
-                    ("settings-guide-character", exile_app::ui::settings_window::GuideTab::Character),
-                    ("settings-guide-gems", exile_app::ui::settings_window::GuideTab::Gems),
+                    (
+                        "settings-guide-character",
+                        exile_app::ui::settings_window::GuideTab::Character,
+                    ),
+                    (
+                        "settings-guide-gems",
+                        exile_app::ui::settings_window::GuideTab::Gems,
+                    ),
                 ] {
                     gallery
                         .shot(cx, name, settings_size, |window, cx| {

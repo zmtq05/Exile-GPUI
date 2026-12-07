@@ -86,7 +86,7 @@ impl Render for GuidePanel {
             |label| format!("{label} · {}막", step.act),
         );
         let (prev, next) = model.session.guide_key_labels();
-        let header = theme::ledger_header_sub("03", "가이드", Some(subtitle.into()), theme, scale)
+        let header = theme::ledger_header_sub("가이드", Some(subtitle.into()), theme, scale)
             .h(theme.px(30., scale))
             .child(div().flex_1())
             .when(!prev.is_empty(), |header| {
@@ -115,7 +115,7 @@ impl Render for GuidePanel {
             let banner = div()
                 .px(theme.px(8., scale))
                 .py(theme.px(2., scale))
-                .rounded(theme.px(5., scale))
+                .rounded(theme.px(theme::RADIUS, scale))
                 .bg(theme::WARNING_BG)
                 .border(theme::px(theme::BORDER_WIDTH, scale))
                 .border_color(theme::WARNING_BORDER)
@@ -155,7 +155,7 @@ impl Render for GuidePanel {
                                     div()
                                         .text_size(theme.px(18., scale))
                                         .line_height(theme.px(22., scale))
-                                        .font_weight(gpui::FontWeight::BOLD)
+                                        .font_family(theme::TITLE_FONT)
                                         .text_color(theme::BONE)
                                         .child(area),
                                 )
@@ -178,7 +178,7 @@ impl Render for GuidePanel {
                                     div()
                                         .text_size(theme.px(16., scale))
                                         .font_weight(gpui::FontWeight::BOLD)
-                                        .text_color(theme::ACCENT)
+                                        .text_color(theme::BONE)
                                         .child(format!("Lv.{level}")),
                                 ),
                         )
@@ -220,13 +220,8 @@ impl Render for GuidePanel {
                     .min_h(theme.px(30., scale))
                     .px(theme.px(10., scale))
                     .py(theme.px(4., scale))
-                    .rounded(theme.px(7., scale))
-                    .border(theme::px(theme::BORDER_WIDTH, scale))
-                    .border_color(if current {
-                        theme::ACCENT_BORDER
-                    } else {
-                        theme::LINE
-                    })
+                    .border_b(theme::px(theme::BORDER_WIDTH, scale))
+                    .border_color(theme::LINE)
                     .when(current, |card| card.bg(theme::ACCENT_BG))
                     .when(line.skipped, |card| card.opacity(0.55))
                     .child(
@@ -325,8 +320,6 @@ impl Render for GuidePanel {
                     theme::ledger_tag(
                         format!("상점 갱신 · Lv.{level}"),
                         theme::WARNING_TEXT,
-                        theme::WARNING_BG,
-                        theme::WARNING_BORDER,
                         theme,
                         scale,
                     )

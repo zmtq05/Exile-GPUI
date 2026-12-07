@@ -4,7 +4,10 @@ use gpui::{
     div, prelude::*,
 };
 
-use super::{Action, Field, LoadState, ReadyState, RowAction, SearchStatus, SettingsWindow};
+use super::super::reorder::{self, DraggedRow};
+use super::{
+    Action, Field, LoadState, ReadyState, RowAction, RowGroup, SearchStatus, SettingsWindow,
+};
 use crate::ui::{
     map_info::is_left_click,
     scrollbar::{TRACK_WIDTH, vertical_scrollbar},
@@ -132,7 +135,8 @@ impl SearchSection<'_, '_> {
             .id(id)
             .debug_selector(move || id.into())
             .overflow_y_scroll()
-            .track_scroll(handle);
+            .track_scroll(handle)
+            .on_drag_move(reorder::auto_scroll(handle, self.theme.px(24., self.scale)));
         self.column()
             .relative()
             .child(viewport)
@@ -319,35 +323,22 @@ impl SearchSection<'_, '_> {
         self.bind_button(row, id.into(), enabled, action)
     }
 
-    fn move_buttons(
-        &self,
-        group: &str,
-        index: usize,
-        count: usize,
-        wrap: fn(RowAction) -> Action,
-    ) -> [Stateful<Div>; 2] {
-        [
-            (true, "up", index > 0, index.saturating_sub(1)),
-            (false, "down", index + 1 < count, index + 1),
-        ]
-        .map(|(up, direction, valid, destination)| {
-            let action = wrap(RowAction::Move(index, destination));
-            let enabled = self.button_enabled(valid, &action);
-            let kind = if enabled {
-                ButtonKind::Normal
-            } else {
-                ButtonKind::Disabled
-            };
-            let size = self.theme.px(24., self.scale);
-            self.bind_button(
-                theme::settings_chevron_control(up, kind, self.theme, self.scale)
-                    .size(size)
-                    .min_w(size),
-                format!("search-{group}-{index}-{direction}").into(),
-                enabled,
-                action,
-            )
-        })
+    fn movable(&self, group: RowGroup, index: usize) -> bool {
+        self.button_enabled(true, &group.wrap(RowAction::Move(index, index)))
+    }
+
+    fn drop_target(&self, row: Div, group: RowGroup, index: usize, vertical: bool) -> Div {
+        reorder::drop_target(
+            row,
+            group.token(),
+            index,
+            vertical,
+            self.scale,
+            self.cx,
+            move |this, from, to, window, cx| {
+                this.search_action(group.wrap(RowAction::Move(from, to)), window, cx);
+            },
+        )
     }
 
     fn selected_entry(&self, view: &SettingsWindow, ready: &ReadyState) -> Div {
@@ -418,7 +409,7 @@ impl SearchSection<'_, '_> {
                                 .max_w_full()
                                 .h(self.theme.px(24., self.scale))
                                 .px(self.theme.px(9., self.scale))
-                                .rounded_full()
+                                .rounded(self.theme.px(theme::RADIUS, self.scale))
                                 .border(theme::px(theme::BORDER_WIDTH, self.scale))
                                 .bg(if selected {
                                     theme::ACCENT_BG
@@ -440,12 +431,24 @@ impl SearchSection<'_, '_> {
                                     theme::settings_control_hover(pill, selected)
                                 })
                                 .child(div().truncate().child(single_line(&list.name)));
-                            self.bind_button(
-                                pill,
-                                format!("search-list-{index}").into(),
-                                enabled,
-                                action,
+                            let dragged = DraggedRow::new(
+                                RowGroup::List.token(),
+                                index,
+                                single_line(&list.name),
                             )
+                            .pill();
+                            let pill = dragged.measure(pill);
+                            let pill = reorder::drag_whole(
+                                self.bind_button(
+                                    pill,
+                                    format!("search-list-{index}").into(),
+                                    enabled,
+                                    action,
+                                ),
+                                dragged,
+                                self.movable(RowGroup::List, index),
+                            );
+                            self.drop_target(div().child(pill), RowGroup::List, index, false)
                         })),
                 ),
             )
@@ -494,7 +497,6 @@ impl SearchSection<'_, '_> {
                                     .text_size(self.theme.px(11., self.scale))
                                     .child(format!("id: {}", list.id)),
                             )
-                            .children(self.move_buttons("list", index, lists.len(), Action::List))
                             .when_else(
                                 ready.confirm_delete_list,
                                 |row| {
@@ -531,7 +533,7 @@ impl SearchSection<'_, '_> {
                 },
             );
         self.column()
-            .child(theme::section_rule('A', "목록", self.theme, self.scale).child(heading))
+            .child(theme::section_rule("목록", self.theme, self.scale).child(heading))
             .child(content)
     }
 
@@ -573,8 +575,9 @@ impl SearchSection<'_, '_> {
                 "search-entries",
                 246.,
                 self.entries_scroll,
-                self.column().gap(self.theme.px(4., self.scale)).children(
-                    entries.iter().enumerate().map(|(index, entry)| {
+                self.column()
+                    .gap_0()
+                    .children(entries.iter().enumerate().map(|(index, entry)| {
                         let len = match &entry.body {
                             EntryBody::Strings(strings) => {
                                 strings.first().map_or(0, |value| value.chars().count())
@@ -598,26 +601,37 @@ impl SearchSection<'_, '_> {
                             .when(!entry.enabled(), |row| {
                                 row.child(self.caption("끔", theme::DIM_TEXT))
                             });
-                        self.row()
-                            .gap(self.theme.px(4., self.scale))
-                            .child(self.row_choice(
-                                format!("search-entry-{index}"),
-                                label,
-                                ready.selected_entry == Some(index),
-                                Action::Entry(RowAction::Select(index)),
-                            ))
-                            .children(self.move_buttons(
-                                "entry",
-                                index,
-                                entries.len(),
-                                Action::Entry,
-                            ))
-                    }),
-                ),
+                        let selected = ready.selected_entry == Some(index);
+                        let dragged = DraggedRow::new(
+                            RowGroup::Entry.token(),
+                            index,
+                            single_line(&entry.name),
+                        )
+                        .suffix(format!("{len}자"));
+                        let choice = dragged.measure(self.row_choice(
+                            format!("search-entry-{index}"),
+                            label,
+                            selected,
+                            Action::Entry(RowAction::Select(index)),
+                        ));
+                        let grip = reorder::grip(
+                            dragged,
+                            self.movable(RowGroup::Entry, index),
+                            selected,
+                            self.theme,
+                            self.scale,
+                        );
+                        let row = self
+                            .row()
+                            .gap(self.theme.px(2., self.scale))
+                            .child(grip)
+                            .child(choice);
+                        self.drop_target(row, RowGroup::Entry, index, true)
+                    })),
             )
             .w(self.theme.px(215., self.scale));
         self.column()
-            .child(theme::section_rule('B', "항목", self.theme, self.scale).child(heading))
+            .child(theme::section_rule("항목", self.theme, self.scale).child(heading))
             .child(
                 self.row()
                     .items_start()
@@ -639,63 +653,76 @@ impl SearchSection<'_, '_> {
     fn strings(&self, view: &SettingsWindow, ready: &ReadyState, strings: &[String]) -> Div {
         let size = self.theme.px(24., self.scale);
         self.column()
-            .child(self.scroll(
-                "search-strings",
-                120.,
-                self.strings_scroll,
-                self.column().gap(self.theme.px(4., self.scale)).children(
-                    strings.iter().enumerate().map(|(index, value)| {
-                        let len = value.chars().count();
-                        let selected = ready.selected_string == Some(index);
-                        let label = self
-                            .row()
-                            .min_w_0()
-                            .child(self.caption(
-                                format!("#{}", index + 1),
-                                if selected {
-                                    theme::ACCENT
-                                } else {
-                                    theme::DIM_TEXT
-                                },
-                            ))
-                            .child(div().min_w_0().truncate().child(single_line(value)));
-                        self.row()
-                            .gap(self.theme.px(4., self.scale))
-                            .child(self.row_choice(
+            .child(
+                self.scroll(
+                    "search-strings",
+                    120.,
+                    self.strings_scroll,
+                    self.column()
+                        .gap_0()
+                        .children(strings.iter().enumerate().map(|(index, value)| {
+                            let len = value.chars().count();
+                            let selected = ready.selected_string == Some(index);
+                            let label = self
+                                .row()
+                                .min_w_0()
+                                .child(self.caption(
+                                    format!("#{}", index + 1),
+                                    if selected {
+                                        theme::ACCENT
+                                    } else {
+                                        theme::DIM_TEXT
+                                    },
+                                ))
+                                .child(div().min_w_0().truncate().child(single_line(value)));
+                            let dragged = DraggedRow::new(
+                                RowGroup::String.token(),
+                                index,
+                                single_line(value),
+                            )
+                            .prefix(format!("#{}", index + 1));
+                            let choice = dragged.measure(self.row_choice(
                                 format!("search-string-{index}"),
                                 label,
                                 selected,
                                 Action::String(RowAction::Select(index)),
-                            ))
-                            .child(self.caption(
-                                format!("{len}/{MAX_STRING_CHARS}"),
-                                if len > MAX_STRING_CHARS {
-                                    theme::DANGER
-                                } else {
-                                    theme::DIM_TEXT
-                                },
-                            ))
-                            .children(self.move_buttons(
-                                "string",
-                                index,
-                                strings.len(),
-                                Action::String,
-                            ))
-                            .child(
-                                self.button(
-                                    format!("search-string-{index}-delete"),
-                                    "✕",
-                                    ButtonKind::Normal,
-                                    strings.len() > 1,
-                                    Action::String(RowAction::Delete(index)),
-                                )
-                                .size(size)
-                                .min_w(size)
-                                .px_0(),
-                            )
-                    }),
+                            ));
+                            let grip = reorder::grip(
+                                dragged,
+                                self.movable(RowGroup::String, index),
+                                selected,
+                                self.theme,
+                                self.scale,
+                            );
+                            let row = self
+                                .row()
+                                .gap(self.theme.px(4., self.scale))
+                                .child(grip)
+                                .child(choice)
+                                .child(self.caption(
+                                    format!("{len}/{MAX_STRING_CHARS}"),
+                                    if len > MAX_STRING_CHARS {
+                                        theme::DANGER
+                                    } else {
+                                        theme::DIM_TEXT
+                                    },
+                                ))
+                                .child(
+                                    self.button(
+                                        format!("search-string-{index}-delete"),
+                                        "✕",
+                                        ButtonKind::Normal,
+                                        strings.len() > 1,
+                                        Action::String(RowAction::Delete(index)),
+                                    )
+                                    .size(size)
+                                    .min_w(size)
+                                    .px_0(),
+                                );
+                            self.drop_target(row, RowGroup::String, index, true)
+                        })),
                 ),
-            ))
+            )
             .child(
                 self.row()
                     .child(

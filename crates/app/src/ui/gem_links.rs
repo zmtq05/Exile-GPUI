@@ -44,7 +44,7 @@ impl GemLabel {
             .max_w_full()
             .px(theme.px(6., scale))
             .py(theme.px(2., scale))
-            .rounded(theme.px(5., scale))
+            .rounded(theme.px(theme::RADIUS, scale))
             .bg(if self.target {
                 theme::ACCENT_BG
             } else {

@@ -12,9 +12,11 @@ use gpui::{
 };
 
 use super::{
-    super::SettingsWindow, CAPTURE_TOLERANCE, CLIENT_PATHS, COMMON_HOTKEYS, CUSTOM_MACRO_LABEL,
-    DEBUG_FLAGS, FAST_TRAVEL_LABEL, GAME_EXE_NAMES_LABEL, GUIDE_HOTKEYS, GUIDE_PATH, HotkeyField,
-    LOOKAHEAD, MACRO_HOTKEYS, NumberField, SAVE_FAILED_CAPTURE_LABEL, TIMINGS, button_kind, issue,
+    super::SettingsWindow,
+    CAPTURE_TOLERANCE, CLIENT_PATHS, COMMON_HOTKEYS, CUSTOM_MACRO_LABEL, DEBUG_FLAGS,
+    FAST_TRAVEL_LABEL, GAME_EXE_NAMES_LABEL, GUIDE_HOTKEYS, GUIDE_PATH, HotkeyField, LOOKAHEAD,
+    MACRO_HOTKEYS, NumberField, SAVE_FAILED_CAPTURE_LABEL, TIMINGS, button_kind, issue,
+    reorder::{self, DraggedRow},
     state::Recording,
 };
 use crate::ui::{
@@ -56,7 +58,6 @@ impl SettingsWindow {
             .flex_col()
             .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
             .child(theme::settings_group(
-                'A',
                 "공통 단축키",
                 theme::settings_card_rows(
                     self.hotkey_rows(&COMMON_HOTKEYS, scale, cx),
@@ -67,7 +68,6 @@ impl SettingsWindow {
                 scale,
             ))
             .child(theme::settings_group(
-                'B',
                 "게임 키",
                 theme::settings_card_rows(
                     [self.key_row(GamePassiveTree, Some(keys.game_passive_tree), scale, cx)],
@@ -100,7 +100,6 @@ impl SettingsWindow {
                 },
             )
             .child(theme::settings_group(
-                'A',
                 "매크로 단축키",
                 theme::settings_card_rows(
                     self.hotkey_rows(&MACRO_HOTKEYS, scale, cx),
@@ -111,7 +110,6 @@ impl SettingsWindow {
                 scale,
             ))
             .child(theme::settings_group(
-                'B',
                 "명령 편집",
                 theme::settings_card_rows(
                     [
@@ -260,7 +258,8 @@ impl SettingsWindow {
             .children(list.iter().enumerate().map(|(i, dest)| {
                 let prefix = format!("settings-fast_travel-{i}");
                 let selector = format!("{prefix}:{dest}");
-                div()
+                let dragged = DraggedRow::new("settings-fast_travel", i, format!("/{dest}"));
+                let row = div()
                     .flex()
                     .w_full()
                     .min_h(theme.px(32., scale))
@@ -276,14 +275,8 @@ impl SettingsWindow {
                             .debug_selector(move || selector)
                             .child(format!("/{dest}")),
                     )
-                    .children(self.list_buttons(
-                        FastTravelDestinations,
-                        &prefix,
-                        i,
-                        list.len(),
-                        scale,
-                        cx,
-                    ))
+                    .child(self.remove_button(FastTravelDestinations, &prefix, i, scale, cx));
+                self.reorder_row(row, dragged, FastTravelDestinations, scale, cx)
             }))
             .child(
                 div().flex().flex_wrap().gap(theme.px(4., scale)).children(
@@ -357,7 +350,9 @@ impl SettingsWindow {
             .children(list.iter().enumerate().map(|(i, cmd)| {
                 let prefix = format!("settings-custom-{i}");
                 let selector = format!("{prefix}:{cmd}");
-                div()
+                let dragged = DraggedRow::new("settings-custom", i, cmd.clone())
+                    .prefix(if i == 0 { "짧게 누름" } else { "메뉴" });
+                let row = div()
                     .flex()
                     .w_full()
                     .min_h(theme.px(32., scale))
@@ -376,14 +371,8 @@ impl SettingsWindow {
                             .debug_selector(move || selector)
                             .child(cmd.clone()),
                     )
-                    .children(self.list_buttons(
-                        CustomMacroCommands,
-                        &prefix,
-                        i,
-                        list.len(),
-                        scale,
-                        cx,
-                    ))
+                    .child(self.remove_button(CustomMacroCommands, &prefix, i, scale, cx));
+                self.reorder_row(row, dragged, CustomMacroCommands, scale, cx)
             }))
             .child(
                 div()
@@ -421,55 +410,71 @@ impl SettingsWindow {
         )
     }
 
-    fn list_buttons(
+    fn remove_button(
         &self,
         key: SettingKey,
         prefix: &str,
         i: usize,
-        len: usize,
         scale: f32,
         cx: &Context<Self>,
-    ) -> [gpui::Stateful<Div>; 3] {
+    ) -> gpui::Stateful<Div> {
         let theme = cx.global::<Theme>();
-        let ready = !self.edits.is_saving();
-        [
-            (Some(true), "up", i > 0, Some(i.saturating_sub(1))),
-            (Some(false), "down", i + 1 < len, Some(i + 1)),
-            (None, "remove", true, None),
-        ]
-        .map(|(chevron, suffix, available, target)| {
-            let enabled = ready && available;
-            let base = if let Some(up) = chevron {
-                theme::settings_chevron_control(up, button_kind(enabled, false), theme, scale)
-            } else {
-                theme::settings_control("삭제", button_kind(enabled, false), theme, scale)
-            };
-            bind_edit_button(
-                base,
-                format!("{prefix}-{suffix}"),
-                enabled,
-                cx,
-                move |this, cx| {
-                    if let Some(target) = target {
-                        this.edits.edit_string_list(key, |list| {
-                            if i < list.len() && target < list.len() {
-                                list.swap(i, target);
-                            }
-                        });
-                    } else {
-                        this.edits.edit_string_list(key, |list| {
-                            if i < list.len() {
-                                list.remove(i);
-                            }
-                        });
+        let enabled = !self.edits.is_saving();
+        bind_edit_button(
+            theme::settings_control("삭제", button_kind(enabled, false), theme, scale),
+            format!("{prefix}-remove"),
+            enabled,
+            cx,
+            move |this, cx| {
+                this.edits.edit_string_list(key, |list| {
+                    if i < list.len() {
+                        list.remove(i);
                     }
-                    cx.notify();
-                },
-            )
-            .h(theme.px(26., scale))
-            .min_w(theme.px(26., scale))
-            .when(chevron.is_none(), |btn| btn.px(theme.px(7., scale)))
-        })
+                });
+                cx.notify();
+            },
+        )
+        .h(theme.px(26., scale))
+        .px(theme.px(7., scale))
+    }
+
+    /// Put a drag grip before a string-list row and accept drops of the same list onto it.
+    fn reorder_row(
+        &self,
+        row: Div,
+        dragged: DraggedRow,
+        key: SettingKey,
+        scale: f32,
+        cx: &Context<Self>,
+    ) -> Div {
+        let theme = cx.global::<Theme>();
+        let group = dragged.group();
+        let index = dragged.index();
+        let row = dragged.measure(row.flex_1().min_w_0());
+        let grip = reorder::grip(dragged, !self.edits.is_saving(), false, theme, scale);
+        reorder::drop_target(
+            div()
+                .flex()
+                .items_center()
+                .w_full()
+                .gap(theme.px(4., scale))
+                .child(grip)
+                .child(row),
+            group,
+            index,
+            true,
+            scale,
+            cx,
+            move |this, from, to, _, cx| {
+                if this.edits.is_saving() || this.any_composing(cx) {
+                    return;
+                }
+                this.edits.edit_string_list(key, |list| {
+                    reorder::move_item(list, from, to);
+                });
+                cx.notify();
+            },
+        )
     }
 
     fn add_custom_macro(&mut self, cx: &mut Context<Self>) {
@@ -547,7 +552,6 @@ impl SettingsWindow {
             .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
             .child(
                 theme::settings_group(
-                    'A',
                     "기능",
                     theme::settings_card_rows(
                         [self.toggle_row(
@@ -674,7 +678,7 @@ impl SettingsWindow {
                         .h(theme.px(34., scale))
                         .px(theme.px(10., scale))
                         .bg(theme::SETTINGS_CARD)
-                        .rounded(theme.px(5., scale))
+                        .rounded(theme.px(theme::RADIUS, scale))
                         .overflow_hidden()
                         .border(theme::px(theme::BORDER_WIDTH, scale))
                         .border_color(if danger == rule.default_danger {
@@ -730,7 +734,7 @@ impl SettingsWindow {
                                 .flex_shrink_0()
                                 .px(theme.px(7., scale))
                                 .py(theme.px(3., scale))
-                                .rounded(theme.px(4., scale))
+                                .rounded(theme.px(theme::RADIUS, scale))
                                 .bg(gpui::Rgba { a: 0.12, ..text })
                                 .text_color(text)
                                 .debug_selector(move || format!("map-mod-chip-{id}-badge:{badge}"))
@@ -787,7 +791,6 @@ impl SettingsWindow {
                     }));
                 controls.child(
                     theme::settings_group(
-                        'B',
                         "모드 위험도",
                         theme::settings_card(theme, scale)
                             .flex_1()
@@ -886,7 +889,6 @@ impl SettingsWindow {
             .flex_col()
             .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
             .child(theme::settings_group(
-                'A',
                 "경로",
                 theme::settings_card_rows(
                     CLIENT_PATHS.iter().map(|&(key, label, placeholder)| {
@@ -899,7 +901,6 @@ impl SettingsWindow {
                 scale,
             ))
             .child(theme::settings_group(
-                'B',
                 GAME_EXE_NAMES_LABEL,
                 theme::settings_card_rows([self.game_exe_names_row(scale, cx)], theme, scale),
                 theme,
@@ -923,7 +924,12 @@ impl SettingsWindow {
             .gap(theme.px(3., scale))
             .children(names.iter().enumerate().map(|(index, name)| {
                 let prefix = format!("settings-game_exe_names-{index}");
-                div()
+                let dragged = DraggedRow::new(
+                    "settings-game_exe_names",
+                    index,
+                    name.replace(['\r', '\n'], " "),
+                );
+                let row = div()
                     .flex()
                     .w_full()
                     .min_h(theme.px(32., scale))
@@ -937,14 +943,8 @@ impl SettingsWindow {
                             .debug_selector(|| prefix.clone())
                             .child(name.replace(['\r', '\n'], " ")),
                     )
-                    .children(self.list_buttons(
-                        GameExeNames,
-                        &prefix,
-                        index,
-                        names.len(),
-                        scale,
-                        cx,
-                    ))
+                    .child(self.remove_button(GameExeNames, &prefix, index, scale, cx));
+                self.reorder_row(row, dragged, GameExeNames, scale, cx)
             }))
             .child(
                 div()
@@ -1368,7 +1368,9 @@ fn value_help(key: SettingKey) -> Option<&'static str> {
         PasteDelayMs => "검색 문자열을 붙여넣을 때 다음 입력 전까지 기다리는 시간입니다.",
         WheelThrottleMs => "연달아 돌린 휠을 새 붙여넣기로 처리하는 최소 간격입니다.",
         OmniLongPressMs => "Omni 키나 채팅 매크로 키를 길게 눌렀다고 판단하는 시간입니다.",
-        ForceRedraw => "입력·로그 이벤트를 묶지 않고 하나씩 처리해 중간 화면을 확인합니다 (디버그용).",
+        ForceRedraw => {
+            "입력·로그 이벤트를 묶지 않고 하나씩 처리해 중간 화면을 확인합니다 (디버그용)."
+        }
         FastTravelDestinations => {
             "짧게 누르면 /hideout, 길게 누르면 이 순서의 메뉴. PoE2는 guild만 사용"
         }

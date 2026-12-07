@@ -3,8 +3,8 @@ use exile_core::{
     guide::{Span, SpanKind},
 };
 use gpui::{
-    Bounds, Div, FontWeight, Global, HighlightStyle, PathBuilder, Pixels, Point, Rgba,
-    SharedString, StyledText, canvas, div, point, prelude::*,
+    Div, FontWeight, Global, HighlightStyle, Pixels, Rgba, SharedString, StyledText, div,
+    prelude::*,
 };
 
 use super::icon_set::IconSet;
@@ -18,27 +18,27 @@ const fn color(hex: u32) -> Rgba {
     }
 }
 
-// ── Opus Ledger Palette (Muted Exile-UI Charcoal · Sage · Bronze · Crimson, Zero Gradients) ──
-pub const INK: Rgba = color(0x090A0B);
-pub const SLAB: Rgba = color(0x121417);
-pub const BACKGROUND: Rgba = Rgba { a: 0.95, ..SLAB };
+// ── Palette: black slab, hairline rules, Exile-UI lime (toned down) for state only ──
+pub const INK: Rgba = color(0x000000);
+pub const SLAB: Rgba = color(0x000000);
+pub const BACKGROUND: Rgba = SLAB;
 pub const BONE: Rgba = color(0xE2E4E7);
 pub const TEXT: Rgba = Rgba { a: 0.92, ..BONE };
 pub const BODY_TEXT: Rgba = Rgba { a: 0.72, ..BONE };
 pub const MUTED_TEXT: Rgba = Rgba { a: 0.56, ..BONE };
 pub const DIM_TEXT: Rgba = Rgba { a: 0.38, ..BONE };
 
-pub const LINE: Rgba = Rgba { a: 0.10, ..BONE };
-pub const LINE_STRONG: Rgba = Rgba { a: 0.17, ..BONE };
-pub const FILL: Rgba = Rgba { a: 0.04, ..BONE };
-pub const FILL_STRONG: Rgba = Rgba { a: 0.075, ..BONE };
+pub const LINE: Rgba = Rgba { a: 0.20, ..BONE };
+pub const LINE_STRONG: Rgba = Rgba { a: 0.36, ..BONE };
+pub const FILL: Rgba = Rgba { a: 0., ..BONE };
+pub const FILL_STRONG: Rgba = Rgba { a: 0.10, ..BONE };
 pub const BORDER: Rgba = LINE_STRONG;
 pub const BUTTON_BORDER: Rgba = LINE_STRONG;
 
-pub const ACCENT: Rgba = color(0x7EB589);
-pub const ACCENT_TEXT: Rgba = color(0x8FC79A);
+pub const ACCENT: Rgba = color(0x4CD44C);
+pub const ACCENT_TEXT: Rgba = color(0x74E074);
 pub const ACCENT_BG: Rgba = Rgba { a: 0.12, ..ACCENT };
-pub const ACCENT_BORDER: Rgba = Rgba { a: 0.30, ..ACCENT };
+pub const ACCENT_BORDER: Rgba = Rgba { a: 0.55, ..ACCENT };
 
 pub const WARNING: Rgba = color(0xC4A870);
 pub const WARNING_TEXT: Rgba = color(0xD6BC88);
@@ -56,7 +56,7 @@ pub const INFO_BORDER: Rgba = Rgba { a: 0.28, ..INFO };
 
 // ── Settings Window Tokens (Opus Ledger Slab) ──
 pub(super) const SETTINGS_BACKGROUND: Rgba = SLAB;
-pub(super) const SETTINGS_CHROME: Rgba = color(0x0F1114);
+pub(super) const SETTINGS_CHROME: Rgba = color(0x0A0A0A);
 pub(super) const SETTINGS_CARD: Rgba = SLAB;
 pub(super) const SETTINGS_CARD_BORDER: Rgba = LINE;
 pub(super) const SETTINGS_DIVIDER: Rgba = LINE;
@@ -72,12 +72,12 @@ pub(super) const SETTINGS_ACCENT_TEXT: Rgba = ACCENT_TEXT;
 pub(super) const SETTINGS_GOLD_RULE: Rgba = LINE;
 pub(super) const SETTINGS_EMBER: Rgba = color(0x9E4A4A);
 const SETTINGS_EMBER_HOVER: Rgba = color(0xB85C5C);
-pub(super) const SETTINGS_CHOICE: Rgba = color(0x1E2126);
-const SETTINGS_TOGGLE_OFF: Rgba = color(0x1E2126);
-const SETTINGS_KEY_BACKGROUND: Rgba = color(0x1F2227);
-const SETTINGS_KEY_BORDER: Rgba = color(0x32363E);
-const SETTINGS_GHOST_DISABLED: Rgba = color(0x3E434B);
-const SETTINGS_DISABLED: Rgba = color(0x0E1012);
+pub(super) const SETTINGS_CHOICE: Rgba = color(0x1C1C1C);
+const SETTINGS_TOGGLE_OFF: Rgba = color(0x1C1C1C);
+const SETTINGS_KEY_BACKGROUND: Rgba = color(0x1A1A1A);
+const SETTINGS_KEY_BORDER: Rgba = color(0x3A3A3A);
+const SETTINGS_GHOST_DISABLED: Rgba = color(0x404040);
+const SETTINGS_DISABLED: Rgba = color(0x0A0A0A);
 pub(super) const SETTINGS_DISABLED_TEXT: Rgba = DIM_TEXT;
 pub(super) const SETTINGS_CONTROL_BORDER: Rgba = LINE_STRONG;
 pub(super) const SETTINGS_ERROR: Rgba = DANGER_TEXT;
@@ -85,28 +85,31 @@ pub(super) const SETTINGS_CRITICAL: Rgba = DANGER;
 pub(super) const SETTINGS_CAUTION: Rgba = WARNING;
 pub(super) const SETTINGS_INFO: Rgba = INFO;
 pub(super) const SETTINGS_SAFE: Rgba = DIM_TEXT;
-pub(super) const SETTINGS_CONTROL: Rgba = color(0x191C20);
-pub(super) const SETTINGS_CONTROL_HOVER: Rgba = color(0x23272D);
-const SETTINGS_SELECTED: Rgba = color(0x1A251D);
-const SETTINGS_SELECTED_HOVER: Rgba = color(0x223026);
+pub(super) const SETTINGS_CONTROL: Rgba = color(0x141414);
+pub(super) const SETTINGS_CONTROL_HOVER: Rgba = color(0x222222);
+const SETTINGS_SELECTED: Rgba = color(0x1F1F1F);
+const SETTINGS_SELECTED_HOVER: Rgba = color(0x2A2A2A);
 const SETTINGS_ERROR_BACKGROUND: Rgba = color(0x281617);
 pub(super) const SETTINGS_GAP: f32 = 6.;
 pub(super) const SETTINGS_GROUP_GAP: f32 = 16.;
-pub(super) const SETTINGS_RADIUS: f32 = 7.;
+pub(super) const SETTINGS_RADIUS: f32 = RADIUS;
 pub(super) const SETTINGS_CONTROL_HEIGHT: f32 = 28.;
 const SETTINGS_FIELD_PADDING: f32 = 8.;
 pub const TREE_KEEP: Rgba = BONE;
-pub const TREE_ADD: Rgba = ACCENT;
+pub const TREE_ADD: Rgba = color(0x7EB589);
 pub const TREE_REMOVE: Rgba = DANGER;
 pub const FONT_FAMILY: &str = "Malgun Gothic";
+/// Serif face for panel and page titles; Hangul falls back to the system font.
+pub const TITLE_FONT: &str = "Georgia";
 pub const FONT_SIZE: f32 = 14.;
 const LINE_HEIGHT: f32 = FONT_SIZE * 1.35;
 pub const BUTTON_HEIGHT: f32 = 28.;
-pub const PADDING: f32 = 12.;
+pub const PADDING: f32 = 7.;
 pub const GAP: f32 = 8.;
 pub const BORDER_WIDTH: f32 = 1.;
-pub const PANEL_RADIUS: f32 = 10.;
-pub const CONTROL_RADIUS: f32 = 6.;
+pub const RADIUS: f32 = 2.;
+pub const PANEL_RADIUS: f32 = RADIUS;
+pub const CONTROL_RADIUS: f32 = RADIUS;
 pub(super) const TOAST_BAR_W: f32 = 4.;
 pub(super) const TOAST_ICON: f32 = 32.;
 pub(super) const LIFE_BAR_H: f32 = 2.;
@@ -152,11 +155,11 @@ pub fn panel(theme: &Theme, scale: f32) -> Div {
     padded(panel_frame(theme, scale), theme, scale)
 }
 
-pub(super) const PANEL_PADDING_Y: f32 = 8.;
+pub(super) const PANEL_PADDING_Y: f32 = 7.;
 
 pub(super) fn padded(content: Div, theme: &Theme, scale: f32) -> Div {
     content
-        .px(theme.px(12., scale))
+        .px(theme.px(PADDING, scale))
         .py(theme.px(PANEL_PADDING_Y, scale))
 }
 
@@ -176,9 +179,8 @@ pub(super) fn panel_frame(theme: &Theme, scale: f32) -> Div {
         .text_color(TEXT)
 }
 
-/// Opus Ledger panel header bar (`01  Title  [sub]  ...  ✕`) separated by a 1px hairline rule.
+/// Panel header bar (`Title  [sub]  ...  ✕`) separated by a 1px hairline rule.
 pub(super) fn ledger_header_sub(
-    index: &'static str,
     title: impl Into<SharedString>,
     sub: Option<SharedString>,
     theme: &Theme,
@@ -196,19 +198,11 @@ pub(super) fn ledger_header_sub(
         .border_color(LINE)
         .child(
             div()
-                .flex_shrink_0()
-                .text_size(theme.px(11., scale))
-                .font_weight(FontWeight::BOLD)
-                .text_color(ACCENT)
-                .child(index),
-        )
-        .child(
-            div()
                 .min_w_0()
                 .truncate()
-                .text_size(theme.px(12., scale))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(TEXT)
+                .font_family(TITLE_FONT)
+                .text_size(theme.px(14., scale))
+                .text_color(BONE)
                 .child(title.into()),
         )
         .when_some(sub, |header, subtitle| {
@@ -227,12 +221,7 @@ pub(super) fn mono_numeric(el: Div) -> Div {
     el
 }
 
-pub(super) fn section_rule(
-    letter: char,
-    label: impl Into<SharedString>,
-    theme: &Theme,
-    scale: f32,
-) -> Div {
+pub(super) fn section_rule(label: impl Into<SharedString>, theme: &Theme, scale: f32) -> Div {
     div()
         .flex()
         .items_center()
@@ -242,26 +231,12 @@ pub(super) fn section_rule(
         .child(
             div()
                 .flex_shrink_0()
-                .text_size(theme.px(11., scale))
-                .font_weight(FontWeight::BOLD)
-                .text_color(ACCENT)
-                .child(letter.to_string()),
-        )
-        .child(
-            div()
-                .flex_shrink_0()
                 .text_size(theme.px(12., scale))
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(BODY_TEXT)
+                .text_color(MUTED_TEXT)
                 .child(label.into()),
         )
-        .child(
-            div()
-                .flex_1()
-                .h(px(BORDER_WIDTH, scale))
-                .ml(theme.px(6., scale))
-                .bg(LINE),
-        )
+        .child(div().flex_1())
 }
 
 pub(super) fn segmented_frame(theme: &Theme, scale: f32) -> Div {
@@ -269,7 +244,7 @@ pub(super) fn segmented_frame(theme: &Theme, scale: f32) -> Div {
         .flex()
         .items_stretch()
         .h(theme.px(28., scale))
-        .rounded(theme.px(7., scale))
+        .rounded(theme.px(RADIUS, scale))
         .border(px(BORDER_WIDTH, scale))
         .border_color(LINE_STRONG)
         .bg(INK)
@@ -299,8 +274,8 @@ pub(super) fn segmented(
                 })
                 .child(label);
             if active {
-                cell.bg(ACCENT)
-                    .text_color(INK)
+                cell.bg(ACCENT_BG)
+                    .text_color(ACCENT_TEXT)
                     .font_weight(FontWeight::BOLD)
             } else {
                 cell.text_color(BODY_TEXT)
@@ -324,7 +299,7 @@ pub(super) fn select_box(
         .w(theme.px(210., scale))
         .h(theme.px(30., scale))
         .px(theme.px(10., scale))
-        .rounded(theme.px(7., scale))
+        .rounded(theme.px(RADIUS, scale))
         .border(px(BORDER_WIDTH, scale))
         .border_color(if open { ACCENT_BORDER } else { LINE_STRONG })
         .bg(INK)
@@ -453,7 +428,7 @@ pub(super) fn ledger_tab(
         .flex_shrink_0()
         .h(theme.px(24., scale))
         .px(theme.px(10., scale))
-        .rounded(theme.px(5., scale))
+        .rounded(theme.px(RADIUS, scale))
         .text_size(theme.px(12., scale))
         .line_height(theme.px(14., scale))
         .cursor_pointer()
@@ -495,7 +470,7 @@ pub(super) fn rail_row(
         .relative()
         .flex()
         .items_center()
-        .rounded(theme.px(7., scale))
+        .rounded(theme.px(RADIUS, scale))
         .cursor_pointer()
         .child(rail);
     let row = if let Some(g) = group_name {
@@ -514,8 +489,6 @@ pub(super) fn rail_row(
 pub(super) fn ledger_tag(
     label: impl Into<SharedString>,
     text_color: Rgba,
-    bg: Rgba,
-    border: Rgba,
     theme: &Theme,
     scale: f32,
 ) -> Div {
@@ -530,11 +503,6 @@ pub(super) fn ledger_tag(
         .justify_center()
         .flex_shrink_0()
         .h(theme.px(20., scale))
-        .px(theme.px(7., scale))
-        .rounded(theme.px(4., scale))
-        .border(px(BORDER_WIDTH, scale))
-        .border_color(border)
-        .bg(bg)
         .text_size(theme.px(11., scale))
         .line_height(theme.px(14., scale))
         .font_weight(FontWeight::BOLD)
@@ -556,7 +524,7 @@ pub(super) fn filter_chip(
         .flex_shrink_0()
         .h(theme.px(22., scale))
         .px(theme.px(9., scale))
-        .rounded_full()
+        .rounded(theme.px(RADIUS, scale))
         .border(px(BORDER_WIDTH, scale))
         .border_color(if active { ACCENT_BORDER } else { LINE })
         .bg(if active { ACCENT_BG } else { FILL })
@@ -593,7 +561,7 @@ pub enum ButtonKind {
 pub fn button(label: impl Into<SharedString>, kind: ButtonKind, theme: &Theme, scale: f32) -> Div {
     let (bg, border, text) = match kind {
         ButtonKind::Normal => (FILL, LINE_STRONG, TEXT),
-        ButtonKind::Primary => (ACCENT, ACCENT, INK),
+        ButtonKind::Primary => (FILL, ACCENT, ACCENT_TEXT),
         ButtonKind::Disabled => (SETTINGS_DISABLED, LINE, DIM_TEXT),
     };
     let el = div()
@@ -603,7 +571,7 @@ pub fn button(label: impl Into<SharedString>, kind: ButtonKind, theme: &Theme, s
         .flex_shrink_0()
         .h(theme.px(BUTTON_HEIGHT, scale))
         .px(theme.px(12., scale))
-        .rounded(theme.px(7., scale))
+        .rounded(theme.px(RADIUS, scale))
         .border(px(BORDER_WIDTH, scale))
         .border_color(border)
         .bg(bg)
@@ -613,13 +581,8 @@ pub fn button(label: impl Into<SharedString>, kind: ButtonKind, theme: &Theme, s
         })
         .child(label.into());
     el.when(kind != ButtonKind::Disabled, |el| {
-        el.cursor_pointer().hover(move |style| {
-            style.bg(if kind == ButtonKind::Primary {
-                ACCENT_TEXT
-            } else {
-                FILL_STRONG
-            })
-        })
+        el.cursor_pointer()
+            .hover(move |style| style.bg(FILL_STRONG))
     })
 }
 
@@ -696,81 +659,6 @@ pub(super) fn settings_control(
     })
 }
 
-pub(super) fn chevron_icon(up: bool, color: Rgba, theme: &Theme, scale: f32) -> Div {
-    div()
-        .flex_shrink_0()
-        .size(theme.px(10., scale))
-        .child(
-            canvas(
-                |_, _, _| (),
-                move |bounds: Bounds<Pixels>, (), window, _| {
-                    let side = f32::from(bounds.size.width).min(f32::from(bounds.size.height));
-                    if side <= 0. {
-                        return;
-                    }
-                    let u = side / 10.;
-                    let ox =
-                        f32::from(bounds.origin.x) + (f32::from(bounds.size.width) - side) * 0.5;
-                    let oy =
-                        f32::from(bounds.origin.y) + (f32::from(bounds.size.height) - side) * 0.5;
-                    let pt = |x: f32, y: f32| -> Point<Pixels> {
-                        point(gpui::px(ox + x * u), gpui::px(oy + y * u))
-                    };
-                    let mut path = PathBuilder::stroke(gpui::px((1.3 * u).max(1.)));
-                    if up {
-                        path.move_to(pt(1.8, 6.7));
-                        path.line_to(pt(5.0, 3.3));
-                        path.line_to(pt(8.2, 6.7));
-                    } else {
-                        path.move_to(pt(1.8, 3.3));
-                        path.line_to(pt(5.0, 6.7));
-                        path.line_to(pt(8.2, 3.3));
-                    }
-                    if let Ok(built) = path.build() {
-                        window.paint_path(built, color);
-                    }
-                },
-            )
-            .size_full(),
-        )
-}
-
-pub(super) fn settings_chevron_control(
-    up: bool,
-    kind: ButtonKind,
-    theme: &Theme,
-    scale: f32,
-) -> Div {
-    let (background, border, icon_color) = match kind {
-        ButtonKind::Normal => (
-            SETTINGS_CONTROL,
-            SETTINGS_CONTROL_BORDER,
-            SETTINGS_BODY_TEXT,
-        ),
-        ButtonKind::Primary => (SETTINGS_SELECTED, SETTINGS_ACCENT, SETTINGS_ACCENT_TEXT),
-        ButtonKind::Disabled => (
-            SETTINGS_DISABLED,
-            SETTINGS_CARD_BORDER,
-            SETTINGS_DISABLED_TEXT,
-        ),
-    };
-    let button = div()
-        .flex()
-        .items_center()
-        .justify_center()
-        .flex_shrink_0()
-        .h(theme.px(SETTINGS_CONTROL_HEIGHT, scale))
-        .min_w(theme.px(SETTINGS_CONTROL_HEIGHT, scale))
-        .rounded(theme.px(SETTINGS_RADIUS, scale))
-        .border(px(BORDER_WIDTH, scale))
-        .border_color(border)
-        .bg(background)
-        .child(chevron_icon(up, icon_color, theme, scale));
-    button.when(kind != ButtonKind::Disabled, |button| {
-        settings_control_hover(button, kind == ButtonKind::Primary)
-    })
-}
-
 pub(super) fn settings_control_hover(element: Div, selected: bool) -> Div {
     element.cursor_pointer().hover(move |style| {
         style.bg(if selected {
@@ -818,7 +706,7 @@ pub(super) fn settings_field_inset(theme: &Theme, scale: f32) -> Pixels {
 
 pub(super) fn settings_toggle(checked: bool, theme: &Theme, scale: f32) -> Div {
     let (background, border, knob) = if checked {
-        (SETTINGS_ACCENT, SETTINGS_ACCENT, SETTINGS_BACKGROUND)
+        (ACCENT_BG, SETTINGS_ACCENT, SETTINGS_ACCENT)
     } else {
         (SETTINGS_TOGGLE_OFF, SETTINGS_CONTROL_BORDER, SETTINGS_LABEL)
     };
@@ -836,7 +724,7 @@ pub(super) fn settings_toggle(checked: bool, theme: &Theme, scale: f32) -> Div {
                 .when(checked, |track| track.justify_end())
                 .w(theme.px(36., scale))
                 .h(theme.px(20., scale))
-                .rounded(theme.px(10., scale))
+                .rounded(theme.px(RADIUS, scale))
                 .border(px(BORDER_WIDTH, scale))
                 .border_color(border)
                 .p(theme.px(2., scale))
@@ -844,7 +732,7 @@ pub(super) fn settings_toggle(checked: bool, theme: &Theme, scale: f32) -> Div {
                 .child(
                     div()
                         .size(theme.px(14., scale))
-                        .rounded(theme.px(7., scale))
+                        .rounded(theme.px(RADIUS, scale))
                         .bg(knob),
                 ),
         )
@@ -855,7 +743,7 @@ pub(super) fn settings_stepper(theme: &Theme, scale: f32) -> Div {
         .flex()
         .items_center()
         .flex_shrink_0()
-        .rounded(theme.px(5., scale))
+        .rounded(theme.px(RADIUS, scale))
         .border(px(BORDER_WIDTH, scale))
         .border_color(SETTINGS_CONTROL_BORDER)
         .overflow_hidden()
@@ -980,7 +868,7 @@ pub(super) fn settings_gem_choice(
         .flex_shrink_0()
         .h(theme.px(24., scale))
         .px(theme.px(8., scale))
-        .rounded(theme.px(4., scale))
+        .rounded(theme.px(RADIUS, scale))
         .border(px(BORDER_WIDTH, scale))
         .bg(if selected {
             SETTINGS_SELECTED
@@ -1009,7 +897,7 @@ pub(super) fn settings_clear(enabled: bool, theme: &Theme, scale: f32) -> Div {
         .flex_shrink_0()
         .h(theme.px(28., scale))
         .px(theme.px(10., scale))
-        .rounded(theme.px(5., scale))
+        .rounded(theme.px(RADIUS, scale))
         .text_color(if enabled {
             SETTINGS_LABEL
         } else {
@@ -1072,19 +960,13 @@ pub(super) fn settings_card_rows(
     card
 }
 
-pub(super) fn settings_group(
-    letter: char,
-    label: &'static str,
-    card: Div,
-    theme: &Theme,
-    scale: f32,
-) -> Div {
+pub(super) fn settings_group(label: &'static str, card: Div, theme: &Theme, scale: f32) -> Div {
     div()
         .flex()
         .flex_col()
         .min_w_0()
         .child(
-            section_rule(letter, label, theme, scale)
+            section_rule(label, theme, scale)
                 .debug_selector(move || format!("settings-group-{label}")),
         )
         .child(card)
@@ -1128,7 +1010,7 @@ pub fn checkbox(checked: bool, theme: &Theme, scale: f32) -> Div {
     div()
         .size(theme.px(15., scale))
         .flex_shrink_0()
-        .rounded(theme.px(4., scale))
+        .rounded(theme.px(RADIUS, scale))
         .border(px(BORDER_WIDTH, scale))
         .p(theme.px(2., scale))
         .bg(INK)
@@ -1151,7 +1033,7 @@ pub fn close_button(theme: &Theme, scale: f32) -> Div {
         .flex()
         .items_center()
         .justify_center()
-        .rounded(theme.px(6., scale))
+        .rounded(theme.px(RADIUS, scale))
         .border(border)
         .border_color(LINE_STRONG)
         .bg(SLAB)
@@ -1172,7 +1054,7 @@ pub fn header_close(theme: &Theme, scale: f32) -> Div {
         .flex_shrink_0()
         .items_center()
         .justify_center()
-        .rounded(theme.px(6., scale))
+        .rounded(theme.px(RADIUS, scale))
         .border(px(BORDER_WIDTH, scale))
         .border_color(gpui::transparent_black())
         .text_size(theme.px(11.5, scale))
@@ -1192,7 +1074,7 @@ pub fn keycap(label: impl Into<SharedString>, theme: &Theme, scale: f32) -> Div 
         .h(theme.px(22., scale))
         .min_w(theme.px(24., scale))
         .px(theme.px(6., scale))
-        .rounded(theme.px(5., scale))
+        .rounded(theme.px(RADIUS, scale))
         .bg(SETTINGS_KEY_BACKGROUND)
         .border(px(BORDER_WIDTH, scale))
         .border_b(px(BORDER_WIDTH * 2., scale))
@@ -1213,7 +1095,7 @@ pub(super) fn keycap_sm(label: impl Into<SharedString>, theme: &Theme, scale: f3
         .h(theme.px(18., scale))
         .min_w(theme.px(20., scale))
         .px(theme.px(5., scale))
-        .rounded(theme.px(4., scale))
+        .rounded(theme.px(RADIUS, scale))
         .bg(SETTINGS_KEY_BACKGROUND)
         .border(px(BORDER_WIDTH, scale))
         .border_b(px(BORDER_WIDTH * 2., scale))

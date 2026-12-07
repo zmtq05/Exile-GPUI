@@ -272,7 +272,7 @@ impl GemCutView {
             preview.text_color(theme::MUTED_TEXT)
         } else {
             preview
-                .rounded(theme.px(5., scale))
+                .rounded(theme.px(theme::RADIUS, scale))
                 .cursor_pointer()
                 .hover(|row| row.bg(theme::FILL_STRONG))
                 .on_click(cx.listener(move |view, event, window, _| {

@@ -194,7 +194,7 @@ impl Render for CheatSheetView {
                         }
                     }))
             }));
-        let header = theme::ledger_header_sub("06", "치트시트", None, theme, scale)
+        let header = theme::ledger_header_sub("치트시트", None, theme, scale)
             .child(tabs)
             .child(div().flex_1())
             .child(

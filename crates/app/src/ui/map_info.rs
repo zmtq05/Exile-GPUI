@@ -76,15 +76,8 @@ impl MapInfoView {
 
 impl EventEmitter<MapInfoEvent> for MapInfoView {}
 
-fn tag(
-    label: impl Into<SharedString>,
-    color: Rgba,
-    bg: Rgba,
-    border: Rgba,
-    theme: &Theme,
-    scale: f32,
-) -> Div {
-    theme::ledger_tag(label, color, bg, border, theme, scale)
+fn tag(label: impl Into<SharedString>, color: Rgba, theme: &Theme, scale: f32) -> Div {
+    theme::ledger_tag(label, color, theme, scale)
 }
 
 pub fn map_summary(report: &MapReport) -> String {
@@ -161,29 +154,11 @@ fn stat_cell(
 
 fn mod_row(modifier: &MatchedMod, theme: &Theme, scale: f32) -> Div {
     let danger = modifier.danger;
-    let (rail, sev_label, sev_color, bg, border) = match danger {
-        ModDanger::Critical => (
-            theme::DANGER,
-            "치명적",
-            theme::DANGER,
-            theme::DANGER_BG,
-            theme::DANGER_BORDER,
-        ),
-        ModDanger::Warn => (
-            theme::WARNING,
-            "주의",
-            theme::WARNING,
-            theme::FILL,
-            theme::LINE,
-        ),
-        ModDanger::Info => (theme::INFO, "참고", theme::INFO, theme::FILL, theme::LINE),
-        ModDanger::Safe => (
-            theme::DIM_TEXT,
-            "무해",
-            theme::DIM_TEXT,
-            theme::FILL,
-            theme::LINE,
-        ),
+    let (rail, sev_label, sev_color) = match danger {
+        ModDanger::Critical => (theme::DANGER, "치명적", theme::DANGER),
+        ModDanger::Warn => (theme::WARNING, "주의", theme::WARNING),
+        ModDanger::Info => (theme::INFO, "참고", theme::INFO),
+        ModDanger::Safe => (theme::DIM_TEXT, "무해", theme::DIM_TEXT),
     };
     let id = modifier.id;
     let cat_label = modifier.category.label();
@@ -197,10 +172,8 @@ fn mod_row(modifier: &MatchedMod, theme: &Theme, scale: f32) -> Div {
         .mb(theme.px(4., scale))
         .px(theme.px(12., scale))
         .py(theme.px(10., scale))
-        .rounded(theme.px(8., scale))
-        .bg(bg)
-        .border(theme::px(theme::BORDER_WIDTH, scale))
-        .border_color(border)
+        .border_b(theme::px(theme::BORDER_WIDTH, scale))
+        .border_color(theme::LINE)
         .child(
             div()
                 .absolute()
@@ -342,7 +315,7 @@ impl Render for MapInfoView {
                 )
             });
 
-        let header = theme::ledger_header_sub("04", "지도 정보", None, theme, scale)
+        let header = theme::ledger_header_sub("지도 정보", None, theme, scale)
             .child(div().flex_1())
             .child(
                 theme::header_close(theme, scale)
@@ -387,41 +360,20 @@ impl Render for MapInfoView {
                     .child(
                         div()
                             .debug_selector(|| "map-info-title".into())
-                            .font_weight(FontWeight::BOLD)
+                            .font_family(theme::TITLE_FONT)
                             .text_size(theme.px(20., scale))
                             .line_height(theme.px(24., scale))
                             .text_color(theme::BONE)
                             .child(report.title.clone()),
                     )
                     .when_some(report.tier, |row, tier| {
-                        row.child(tag(
-                            format!("T{tier}"),
-                            theme::ACCENT,
-                            theme::ACCENT_BG,
-                            theme::ACCENT_BORDER,
-                            theme,
-                            scale,
-                        ))
+                        row.child(tag(format!("T{tier}"), theme::ACCENT, theme, scale))
                     })
                     .when(report.corrupted, |row| {
-                        row.child(tag(
-                            "타락",
-                            theme::DANGER,
-                            theme::DANGER_BG,
-                            theme::DANGER_BORDER,
-                            theme,
-                            scale,
-                        ))
+                        row.child(tag("타락", theme::DANGER, theme, scale))
                     })
                     .when(report.unidentified, |row| {
-                        row.child(tag(
-                            "미확인",
-                            theme::WARNING,
-                            theme::WARNING_BG,
-                            theme::WARNING_BORDER,
-                            theme,
-                            scale,
-                        ))
+                        row.child(tag("미확인", theme::WARNING, theme, scale))
                     }),
             )
             .when(!subtitle.is_empty(), |body| {
@@ -437,7 +389,7 @@ impl Render for MapInfoView {
                 div()
                     .flex()
                     .flex_shrink_0()
-                    .rounded(theme.px(8., scale))
+                    .rounded(theme.px(theme::RADIUS, scale))
                     .border(theme::px(theme::BORDER_WIDTH, scale))
                     .border_color(theme::LINE)
                     .overflow_hidden()
@@ -459,7 +411,7 @@ impl Render for MapInfoView {
                         .flex_shrink_0()
                         .px(theme.px(10., scale))
                         .py(theme.px(6., scale))
-                        .rounded(theme.px(6., scale))
+                        .rounded(theme.px(theme::RADIUS, scale))
                         .bg(theme::WARNING_BG)
                         .border(theme::px(theme::BORDER_WIDTH, scale))
                         .border_color(theme::WARNING_BORDER)

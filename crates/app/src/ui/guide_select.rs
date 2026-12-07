@@ -108,7 +108,7 @@ impl Render for GuideSelect {
                     .on_click(send(GuideSelectEvent::Select(number))),
             );
         }
-        let header = theme::ledger_header_sub("03", "가이드 선택", None, theme, scale)
+        let header = theme::ledger_header_sub("가이드 선택", None, theme, scale)
             .h(theme.px(28., scale))
             .child(div().flex_1())
             .child(

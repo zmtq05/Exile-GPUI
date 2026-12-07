@@ -320,7 +320,7 @@ impl Render for SearchMenu {
                         div()
                             .flex_shrink_0()
                             .px(theme.px(5., scale))
-                            .rounded(theme.px(4., scale))
+                            .rounded(theme.px(theme::RADIUS, scale))
                             .bg(theme::DANGER_BG)
                             .text_size(theme.px(11., scale))
                             .font_weight(FontWeight::BOLD)
@@ -334,7 +334,7 @@ impl Render for SearchMenu {
         };
         let footer_start = tools_start(&self.rows).unwrap_or(self.rows.len());
         let rows = self.rows.iter().enumerate();
-        let chrome = theme::ledger_header_sub("02", "빠른 검색", None, theme, scale)
+        let chrome = theme::ledger_header_sub("빠른 검색", None, theme, scale)
             .child(div().flex_1())
             .child(self.context.hotkey.as_deref().map_or_else(
                 || theme::keycap_sm("Esc", theme, scale),
@@ -351,7 +351,7 @@ impl Render for SearchMenu {
             .mb(theme.px(CONTEXT_MARGIN_BOTTOM, scale))
             .h(theme.px(CONTEXT_HEIGHT, scale))
             .px(theme.px(12., scale))
-            .rounded(theme.px(8., scale))
+            .rounded(theme.px(theme::RADIUS, scale))
             .bg(theme::INK)
             .border(theme::px(theme::BORDER_WIDTH, scale))
             .border_color(theme::ACCENT_BORDER)
@@ -376,8 +376,6 @@ impl Render for SearchMenu {
                     .child(theme::ledger_tag(
                         format!("{}건", self.context.count),
                         theme::MUTED_TEXT,
-                        theme::FILL,
-                        theme::LINE_STRONG,
                         theme,
                         scale,
                     )),

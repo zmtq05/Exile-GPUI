@@ -251,7 +251,7 @@ impl Render for AcquireView {
                     .gap(theme.px(6., scale))
                     .px(theme.px(4., scale))
                     .py(theme.px(2., scale))
-                    .rounded(theme.px(5., scale))
+                    .rounded(theme.px(theme::RADIUS, scale))
                     .cursor_pointer()
                     .hover(|style| style.bg(theme::FILL_STRONG))
                     .when(i < 9, |row| {
@@ -289,7 +289,7 @@ impl Render for AcquireView {
             .overflow_y_scroll()
             .child(body);
         let close = Rc::clone(&self.input);
-        let header = theme::ledger_header_sub("03", "획득 표시", None, theme, scale)
+        let header = theme::ledger_header_sub("획득 표시", None, theme, scale)
             .h(theme.px(28., scale))
             .px_0()
             .gap(theme.px(6., scale))

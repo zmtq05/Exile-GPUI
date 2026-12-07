@@ -171,6 +171,24 @@ impl Opened {
         self.cx.debug_bounds(selector).is_some()
     }
 
+    fn drag(&mut self, from: &'static str, to: &'static str) {
+        let center = |opened: &mut Self, selector: &'static str| {
+            opened
+                .cx
+                .debug_bounds(selector)
+                .unwrap_or_else(|| panic!("{selector} is not rendered"))
+                .center()
+        };
+        let (start, end) = (center(self, from), center(self, to));
+        let modifiers = Modifiers::default();
+        self.cx
+            .simulate_mouse_down(start, MouseButton::Left, modifiers);
+        self.cx
+            .simulate_mouse_move(end, MouseButton::Left, modifiers);
+        self.cx.simulate_mouse_up(end, MouseButton::Left, modifiers);
+        self.cx.run_until_parked();
+    }
+
     fn type_name(&mut self, name: &str) {
         self.click("settings-font-input");
         self.cx.simulate_keystrokes("ctrl-a backspace");
@@ -986,7 +1004,7 @@ fn mixed_button_navigation_preserves_the_character_condition_draft() {
         let center = opened.cx.debug_bounds(bandit).unwrap().center();
         opened.cx.update(|window, _| {
             let center = center.scale(window.scale_factor());
-            let selected = gpui::Background::from(gpui::rgb(0x1E2126));
+            let selected = gpui::Background::from(gpui::rgb(0x1C1C1C));
             window
                 .painted_quads()
                 .iter()
@@ -1318,7 +1336,10 @@ fn adding_and_reordering_an_executable_keeps_its_comma_on_apply() {
     opened.click(EXE_ADD);
     assert!(opened.shows(EXE_ADD_DISABLED));
     assert!(opened.shows("settings-game_exe_names-1"));
-    opened.click("settings-game_exe_names-1-up");
+    opened.drag(
+        "settings-game_exe_names-1-handle",
+        "settings-game_exe_names-0",
+    );
     assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
     opened.click("settings-apply");
     opened.cx.run_until_parked();
@@ -1361,7 +1382,7 @@ fn executable_list_ignores_non_left_clicks_and_active_composition() {
     opened.cx.simulate_input("draft.exe");
     let input = settings_edit_input(&mut opened, SettingKey::GameExeNames);
 
-    for selector in [EXE_ADD, EXE_REMOVE_FIRST, "settings-game_exe_names-0-down"] {
+    for selector in [EXE_ADD, EXE_REMOVE_FIRST] {
         assert_settings_button_guards(&mut opened, selector, &input, |opened| {
             assert!(!opened.shows("settings-apply-band"));
         });
@@ -1480,7 +1501,10 @@ fn moving_a_fast_travel_destination_updates_the_pending_order_and_reverts() {
     let (mut opened, _dir, _) = open_pending_on(CHAT_MACRO_SETTINGS, SettingsSection::ChatMacros);
     assert!(opened.shows("settings-fast_travel-0:guild"));
     assert!(opened.shows("settings-fast_travel-1:heist"));
-    opened.click("settings-fast_travel-0-down");
+    opened.drag(
+        "settings-fast_travel-0-handle",
+        "settings-fast_travel-1:heist",
+    );
     assert!(opened.shows("settings-fast_travel-0:heist"));
     assert!(opened.shows("settings-fast_travel-1:guild"));
     assert!(opened.shows("settings-apply"));

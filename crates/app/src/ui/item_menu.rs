@@ -84,7 +84,7 @@ impl Render for ItemMenuWindow {
                 }
             }))
         });
-        let header = theme::ledger_header_sub("07", "아이템 링크", None, theme, scale)
+        let header = theme::ledger_header_sub("아이템 링크", None, theme, scale)
             .debug_selector(|| "item-menu-header".into())
             .child(div().flex_1())
             .child(

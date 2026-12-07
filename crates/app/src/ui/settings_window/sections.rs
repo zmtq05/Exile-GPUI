@@ -404,7 +404,6 @@ impl SettingsWindow {
                 .child(self.font_size_control(scale, cx)),
         );
         theme::settings_group(
-            'A',
             "글꼴과 크기",
             theme::settings_card_rows([font, size], theme, scale),
             theme,
@@ -495,7 +494,6 @@ impl SettingsWindow {
             .flex_col()
             .gap(gap)
             .child(theme::settings_group(
-                'A',
                 "키 타이밍 (ms)",
                 theme::settings_card_rows(self.timing_fields(scale, cx), theme, scale),
                 theme,
@@ -508,7 +506,6 @@ impl SettingsWindow {
                     .gap(gap)
                     .child(
                         theme::settings_group(
-                            'B',
                             "화면 감지",
                             theme::settings_card_rows(self.screen_fields(scale, cx), theme, scale)
                                 .flex_1(),
@@ -519,7 +516,6 @@ impl SettingsWindow {
                     )
                     .child(
                         theme::settings_group(
-                            'C',
                             "디버그",
                             theme::settings_card_rows(
                                 self.debug_flags(scale, cx).chain([diagnostics]),
@@ -719,7 +715,6 @@ impl SettingsWindow {
                     .gap(gap)
                     .child(
                         theme::settings_group(
-                            'A',
                             "가이드 단축키",
                             theme::settings_card_rows(
                                 self.guide_hotkey_rows(scale, cx),
@@ -733,7 +728,6 @@ impl SettingsWindow {
                     )
                     .child(
                         theme::settings_group(
-                            'B',
                             "표시와 진행",
                             theme::settings_card_rows(display_rows, theme, scale),
                             theme,
@@ -743,7 +737,6 @@ impl SettingsWindow {
                     ),
             )
             .child(theme::settings_group(
-                'C',
                 "가이드 폴더",
                 theme::settings_card_rows([self.guide_folder_row(scale, cx)], theme, scale),
                 theme,

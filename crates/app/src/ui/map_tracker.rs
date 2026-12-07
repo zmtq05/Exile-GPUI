@@ -435,22 +435,10 @@ impl Render for MapTrackerView {
             .as_ref()
             .is_some_and(|current| current.active);
         let live_badge = {
-            let (status, fg, bg, bd, dot) = if active {
-                (
-                    "진행 중",
-                    theme::ACCENT,
-                    theme::ACCENT_BG,
-                    theme::ACCENT_BORDER,
-                    theme::ACCENT,
-                )
+            let (status, fg, dot) = if active {
+                ("진행 중", theme::ACCENT, theme::ACCENT)
             } else {
-                (
-                    "대기",
-                    theme::MUTED_TEXT,
-                    theme::FILL,
-                    theme::LINE_STRONG,
-                    theme::DIM_TEXT,
-                )
+                ("대기", theme::MUTED_TEXT, theme::DIM_TEXT)
             };
             div()
                 .debug_selector(move || status.into())
@@ -459,11 +447,6 @@ impl Render for MapTrackerView {
                 .flex_shrink_0()
                 .gap(theme.px(5., scale))
                 .h(theme.px(20., scale))
-                .px(theme.px(7., scale))
-                .rounded(theme.px(4., scale))
-                .bg(bg)
-                .border(theme::px(theme::BORDER_WIDTH, scale))
-                .border_color(bd)
                 .text_size(theme.px(11., scale))
                 .font_weight(FontWeight::BOLD)
                 .text_color(fg)
@@ -472,7 +455,7 @@ impl Render for MapTrackerView {
                 })
                 .child(status)
         };
-        let header = theme::ledger_header_sub("05", "매핑 트래커", None, theme, scale)
+        let header = theme::ledger_header_sub("매핑 트래커", None, theme, scale)
             .child(div().flex_1())
             .child(live_badge)
             .child(reset)
@@ -492,7 +475,7 @@ impl Render for MapTrackerView {
                         .flex_shrink_0()
                         .px(theme.px(8., scale))
                         .py(theme.px(4., scale))
-                        .rounded(theme.px(5., scale))
+                        .rounded(theme.px(theme::RADIUS, scale))
                         .bg(theme::WARNING_BG)
                         .border(theme::px(theme::BORDER_WIDTH, scale))
                         .border_color(theme::WARNING_BORDER)

@@ -74,6 +74,16 @@ impl SettingsWindow {
             self.close_font_dropdown(window, cx);
             return;
         }
+        if self.section.get() == SettingsSection::SearchStrings
+            && let LocalKey::Down { keystroke, .. } = key
+            && keystroke.modifiers == gpui::Modifiers::alt()
+            && matches!(keystroke.key.as_str(), "up" | "down")
+        {
+            // Alt alone would also reach the system menu as WM_SYSKEYDOWN.
+            cx.stop_propagation();
+            self.search_reorder_key(keystroke.key == "down", window, cx);
+            return;
+        }
         let is_tab = matches!(key, LocalKey::Down { keystroke, .. } if keystroke.key == "tab");
         if closes_settings(
             self.hotkey.as_ref(),
@@ -172,7 +182,7 @@ impl Render for SettingsWindow {
                         .mx(theme.px(8., scale))
                         .pl(theme.px(10., scale))
                         .pr(theme.px(6., scale) + theme::px(TRACK_WIDTH, scale))
-                        .rounded(theme.px(6., scale))
+                        .rounded(theme.px(theme::RADIUS, scale))
                         .whitespace_nowrap()
                         .cursor_pointer()
                         .when(off, |row| row.text_color(theme::SETTINGS_LABEL))
@@ -288,49 +298,46 @@ impl Render for SettingsWindow {
                 }),
             )
             .child(
-                theme::ledger_header_sub(
-                    "01",
-                    "Exile-GPUI 설정",
-                    Some(subtitle.into()),
-                    theme,
-                    scale,
-                )
-                .relative()
-                .bg(theme::SETTINGS_CHROME)
-                .border_color(theme::SETTINGS_GOLD_RULE)
-                .child(div().flex_1())
-                .child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .bottom_0()
-                        .left_0()
-                        .right(theme.px(38., scale))
-                        .window_control_area(WindowControlArea::Drag),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .size(theme.px(28., scale))
-                        .pb(theme.px(1., scale))
-                        .rounded(theme.px(5., scale))
-                        .text_color(theme::SETTINGS_LABEL)
-                        .cursor_pointer()
-                        .hover(|style| style.bg(theme::SETTINGS_EMBER).text_color(gpui::white()))
-                        .child("✕")
-                        .debug_selector(|| "settings-close".into())
-                        .id("settings-close")
-                        .capture_any_mouse_down(cx.listener(Self::block_composing_press))
-                        .on_click(cx.listener(|this, click, _, cx| {
-                            if (matches!(click, ClickEvent::Keyboard(_)) || is_left_click(click))
-                                && !this.any_composing(cx)
-                            {
-                                this.request_close(cx);
-                            }
-                        })),
-                ),
+                theme::ledger_header_sub("Exile-GPUI 설정", Some(subtitle.into()), theme, scale)
+                    .relative()
+                    .bg(theme::SETTINGS_CHROME)
+                    .border_color(theme::SETTINGS_GOLD_RULE)
+                    .child(div().flex_1())
+                    .child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .bottom_0()
+                            .left_0()
+                            .right(theme.px(38., scale))
+                            .window_control_area(WindowControlArea::Drag),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .size(theme.px(28., scale))
+                            .pb(theme.px(1., scale))
+                            .rounded(theme.px(theme::RADIUS, scale))
+                            .text_color(theme::SETTINGS_LABEL)
+                            .cursor_pointer()
+                            .hover(|style| {
+                                style.bg(theme::SETTINGS_EMBER).text_color(gpui::white())
+                            })
+                            .child("✕")
+                            .debug_selector(|| "settings-close".into())
+                            .id("settings-close")
+                            .capture_any_mouse_down(cx.listener(Self::block_composing_press))
+                            .on_click(cx.listener(|this, click, _, cx| {
+                                if (matches!(click, ClickEvent::Keyboard(_))
+                                    || is_left_click(click))
+                                    && !this.any_composing(cx)
+                                {
+                                    this.request_close(cx);
+                                }
+                            })),
+                    ),
             )
             .child(div().flex_shrink_0().h(border).bg(theme::SETTINGS_INK_EDGE))
             .when(self.close_armed, |frame| {
@@ -377,7 +384,7 @@ impl Render for SettingsWindow {
                                     .mb(theme.px(10., scale))
                                     .child(
                                         div()
-                                            .font_weight(FontWeight::BOLD)
+                                            .font_family(theme::TITLE_FONT)
                                             .text_size(theme.px(20., scale))
                                             .line_height(theme.px(26., scale))
                                             .text_color(theme::SETTINGS_TITLE)

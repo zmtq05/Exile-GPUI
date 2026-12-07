@@ -370,8 +370,7 @@ fn settings_sections_and_text_edits_share_the_same_viewport() {
     cx.run_until_parked();
     let close = cx.debug_bounds("settings-close").unwrap();
     for selector in [
-        "settings-game_exe_names-0-up",
-        "settings-game_exe_names-0-down",
+        "settings-game_exe_names-0-handle",
         "settings-game_exe_names-0-remove",
         "settings-game_exe_names-add-disabled",
     ] {

@@ -490,7 +490,9 @@ impl SettingsWindow {
         self.section.guide_tab = tab;
         self.character.update(cx, |view, cx| match tab {
             GuideTab::General => {}
-            GuideTab::Character => view.set_mode(super::character_settings::CharacterViewMode::Character, cx),
+            GuideTab::Character => {
+                view.set_mode(super::character_settings::CharacterViewMode::Character, cx)
+            }
             GuideTab::Gems => view.set_mode(super::character_settings::CharacterViewMode::Gems, cx),
         });
         self

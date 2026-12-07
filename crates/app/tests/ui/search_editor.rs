@@ -121,6 +121,23 @@ impl Editor {
         self.cx.run_until_parked();
     }
 
+    fn keys(&mut self, keystrokes: &str) {
+        self.cx.simulate_keystrokes(keystrokes);
+        self.cx.run_until_parked();
+    }
+
+    fn drag(&mut self, from: &'static str, to: &'static str) {
+        let start = self.bounds(from).center();
+        let end = self.bounds(to).center();
+        let modifiers = Modifiers::default();
+        self.cx
+            .simulate_mouse_down(start, MouseButton::Left, modifiers);
+        self.cx
+            .simulate_mouse_move(end, MouseButton::Left, modifiers);
+        self.cx.simulate_mouse_up(end, MouseButton::Left, modifiers);
+        self.cx.run_until_parked();
+    }
+
     fn bounds(&mut self, selector: &'static str) -> Bounds<Pixels> {
         self.cx
             .debug_bounds(selector)
@@ -849,13 +866,32 @@ fn control_characters_render_read_only_and_survive_other_edits() {
 }
 
 #[test]
+fn dragging_a_row_handle_moves_it_and_keeps_the_selection() {
+    let mut editor = Editor::open(Some(SOURCE));
+    assert_eq!(editor.text("search-entry-name"), "품질");
+    editor.drag("search-entry-1-handle", "search-entry-0");
+    assert_eq!(editor.text("search-entry-name"), "품질");
+    editor.drag("search-list-1", "search-list-0");
+    assert_eq!(editor.text("search-list-name"), "상인");
+    editor.click("search-save");
+
+    let parsed = editor.parsed_disk();
+    assert_eq!(parsed.lists[0].id, "backup");
+    assert_eq!(parsed.lists[1].entries[0].name, "등급");
+    assert_eq!(parsed.lists[1].entries[1].name, "품질");
+}
+
+#[test]
 fn row_operations_preserve_selection_and_require_list_delete_confirmation() {
     let mut editor = Editor::open(Some(SOURCE));
-    editor.click("search-list-0-down");
+    editor.click("search-list-0");
+    editor.keys("alt-down");
     assert_eq!(editor.text("search-list-name"), "상인");
-    editor.click("search-entry-0-down");
+    editor.click("search-entry-0");
+    editor.keys("alt-down");
     assert_eq!(editor.text("search-entry-name"), "품질");
-    editor.click("search-string-0-down");
+    editor.click("search-string-0");
+    editor.keys("alt-down");
     assert_eq!(editor.text("search-value"), "quality");
     editor.click("search-string-0-delete");
     assert_eq!(editor.text("search-value"), "quality");
@@ -976,24 +1012,10 @@ fn adding_and_duplicating_an_entry_reveal_it_in_the_entries_viewport() {
 }
 
 #[test]
-fn moving_selected_and_unselected_entries_reveals_the_moved_row_at_either_edge() {
-    for (from, to, source, destination, movement, selected) in [
-        (
-            6,
-            5,
-            "search-entry-6",
-            "search-entry-5",
-            "search-entry-6-up",
-            true,
-        ),
-        (
-            7,
-            8,
-            "search-entry-7",
-            "search-entry-8",
-            "search-entry-7-down",
-            false,
-        ),
+fn alt_arrows_move_the_selected_entry_and_reveal_it_at_either_edge() {
+    for (from, to, source, destination, keystroke) in [
+        (6, 5, "search-entry-6", "search-entry-5", "alt-up"),
+        (7, 8, "search-entry-7", "search-entry-8", "alt-down"),
     ] {
         let mut editor = Editor::open(Some(&long_lists()));
         let viewport = editor.bounds("search-entries");
@@ -1005,18 +1027,13 @@ fn moving_selected_and_unselected_entries_reveals_the_moved_row_at_either_edge()
         };
         editor.scroll_entries(delta);
         let viewport = editor.bounds("search-entries");
-        assert!(viewport.contains(&editor.bounds(movement).center()));
+        assert!(viewport.contains(&editor.bounds(source).center()));
         assert!(!viewport.intersects(&editor.bounds(destination)));
 
-        if selected {
-            editor.click(source);
-        }
+        editor.click(source);
         let selection = editor.text("search-entry-name");
-        assert_eq!(
-            selection,
-            format!("Row {}", if selected { from } else { 0 })
-        );
-        editor.click(movement);
+        assert_eq!(selection, format!("Row {from}"));
+        editor.keys(keystroke);
         assert_eq!(editor.text("search-entry-name"), selection);
         assert!(viewport.intersects(&editor.bounds(destination)));
         assert_eq!(editor.bounds("search-entries"), viewport);
@@ -1035,7 +1052,8 @@ fn blocked_entry_actions_leave_the_entries_offset_and_draft_untouched() {
     editor.scroll_entries(px(-1000.));
     let offset = editor.entries_offset();
     assert!(offset < px(0.));
-    editor.click("search-entry-15-down");
+    // Row 0 is selected and already first, so moving it up is a no-op.
+    editor.keys("alt-up");
     assert_eq!(editor.entries_offset(), offset);
     assert!(!editor.shows("search-dirty"));
 

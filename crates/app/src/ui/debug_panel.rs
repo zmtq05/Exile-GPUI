@@ -122,16 +122,12 @@ fn table_block(
         .line_height(theme.px(12. * 1.35, scale))
         .children(columns);
     if table.rows.is_empty() {
-        div()
-            .flex()
-            .flex_col()
-            .child(grid)
-            .child(
-                div()
-                    .text_size(theme.px(12., scale))
-                    .text_color(theme::MUTED_TEXT)
-                    .child("기록 없음"),
-            )
+        div().flex().flex_col().child(grid).child(
+            div()
+                .text_size(theme.px(12., scale))
+                .text_color(theme::MUTED_TEXT)
+                .child("기록 없음"),
+        )
     } else {
         grid
     }
