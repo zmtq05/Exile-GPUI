@@ -428,7 +428,7 @@ impl Render for CalibrateView {
                             )),
                         )
                         .child(
-                            super::guide_select::header_close(theme, scale)
+                            theme::header_close(theme, scale)
                                 .id("calibrate-close")
                                 .debug_selector(|| "calibrate-close".into())
                                 .on_click(cx.listener(|_, event: &ClickEvent, _, cx| {

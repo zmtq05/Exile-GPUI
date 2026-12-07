@@ -699,6 +699,25 @@ pub fn close_button(theme: &Theme, scale: f32) -> Div {
         .child("✕")
 }
 
+/// 오버레이 헤더 우측에 공통으로 쓰는 무테 닫기 버튼.
+pub fn header_close(theme: &Theme, scale: f32) -> Div {
+    div()
+        .size(theme.px(20., scale))
+        .mr(-theme.px(4., scale))
+        .pb(theme.px(1., scale))
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .justify_center()
+        .rounded(theme.px(4., scale))
+        .text_size(theme.px(12., scale))
+        .line_height(theme.px(12., scale))
+        .text_color(MUTED_TEXT)
+        .cursor_pointer()
+        .hover(|style| style.bg(color(0xB23A2E)).text_color(gpui::white()))
+        .child("✕")
+}
+
 pub fn keycap(label: impl Into<SharedString>, theme: &Theme, scale: f32) -> Div {
     div()
         .flex_shrink_0()

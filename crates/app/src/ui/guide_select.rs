@@ -6,7 +6,7 @@ use gpui::{
 use super::{
     SessionModel,
     map_info::is_left_click,
-    scrollbar::{TRACK_WIDTH, vertical_scrollbar},
+    scrollbar::vertical_scrollbar_in_gutter,
     theme::{self, ButtonKind, Theme},
 };
 
@@ -79,8 +79,7 @@ impl Render for GuideSelect {
             .flex()
             .flex_col()
             .overflow_y_scroll()
-            .track_scroll(&self.scroll)
-            .pr(theme::px(TRACK_WIDTH, scale));
+            .track_scroll(&self.scroll);
         for row in rows {
             let number = row.number;
             list = list.child(
@@ -103,7 +102,7 @@ impl Render for GuideSelect {
                     .h(theme.px(theme::BUTTON_HEIGHT, scale))
                     .child(div().text_color(theme::MUTED_TEXT).child("가이드 선택"))
                     .child(
-                        header_close(theme, scale)
+                        theme::header_close(theme, scale)
                             .id("guide-close")
                             .debug_selector(|| "guide-close".into())
                             .on_click(send(GuideSelectEvent::Close)),
@@ -117,7 +116,7 @@ impl Render for GuideSelect {
                     .flex_1()
                     .min_h_0()
                     .child(list)
-                    .child(vertical_scrollbar(&self.scroll, "guide-select", scale)),
+                    .child(vertical_scrollbar_in_gutter(&self.scroll, "guide-select", scale)),
             )
             .child(
                 theme::button("가져오기", ButtonKind::Normal, theme, scale)
@@ -127,14 +126,4 @@ impl Render for GuideSelect {
                     .on_click(send(GuideSelectEvent::Import)),
             )
     }
-}
-
-pub(super) fn header_close(theme: &Theme, scale: f32) -> gpui::Div {
-    theme::close_button(theme, scale)
-        .relative()
-        .top_0()
-        .right_0()
-        .border_0()
-        .flex_shrink_0()
-        .cursor_pointer()
 }

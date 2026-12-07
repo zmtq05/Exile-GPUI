@@ -4,7 +4,7 @@ use gpui::{
 
 use super::{
     map_info::is_left_click,
-    scrollbar::{TRACK_WIDTH, vertical_scrollbar},
+    scrollbar::vertical_scrollbar_in_gutter,
     theme::{self, Theme},
 };
 
@@ -87,10 +87,9 @@ impl Render for ItemMenuWindow {
                         .flex_col()
                         .overflow_y_scroll()
                         .track_scroll(&self.scroll)
-                        .pr(theme::px(TRACK_WIDTH, scale))
                         .children(rows),
                 )
-                .child(vertical_scrollbar(&self.scroll, "item-menu", scale)),
+                .child(vertical_scrollbar_in_gutter(&self.scroll, "item-menu", scale)),
         )
     }
 }

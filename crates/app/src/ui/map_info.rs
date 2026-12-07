@@ -14,7 +14,7 @@ use gpui::{
 };
 
 use super::{
-    scrollbar::{TRACK_WIDTH, vertical_scrollbar},
+    scrollbar::vertical_scrollbar_in_gutter,
     theme::{self, ButtonKind, Theme},
 };
 use crate::overlay::{
@@ -243,31 +243,34 @@ impl Render for MapInfoView {
             .child(
                 div()
                     .flex()
+                    .flex_col()
                     .flex_shrink_0()
-                    .items_start()
-                    .gap(theme.px(6., scale))
+                    .gap(theme.px(2., scale))
                     .child(
                         div()
-                            .flex_1()
-                            .min_w_0()
+                            .flex()
+                            .items_center()
+                            .gap(theme.px(6., scale))
                             .child(
                                 div()
+                                    .flex_1()
+                                    .min_w_0()
                                     .debug_selector(|| "map-info-title".into())
                                     .font_weight(FontWeight::BOLD)
                                     .child(report.title.clone()),
                             )
-                            .child(properties),
+                            .child(
+                                theme::header_close(theme, scale)
+                                    .id("map-info-close")
+                                    .debug_selector(|| "map-info-close".into())
+                                    .on_click(cx.listener(|_, event: &ClickEvent, _, cx| {
+                                        if is_left_click(event) {
+                                            cx.emit(MapInfoEvent::Close);
+                                        }
+                                    })),
+                            ),
                     )
-                    .child(
-                        theme::settings_button("✕", ButtonKind::Normal, theme, scale)
-                            .id("map-info-close")
-                            .debug_selector(|| "map-info-close".into())
-                            .on_click(cx.listener(|_, event: &ClickEvent, _, cx| {
-                                if is_left_click(event) {
-                                    cx.emit(MapInfoEvent::Close);
-                                }
-                            })),
-                    ),
+                    .child(properties),
             )
             .child(risk)
             .when(uncertain, |panel| {
@@ -307,7 +310,6 @@ impl Render for MapInfoView {
                                     .flex_1()
                                     .min_h_0()
                                     .overflow_y_scroll()
-                                    .pr(theme::px(TRACK_WIDTH, scale))
                                     .children(report.unknown_mods.iter().enumerate().map(
                                         |(index, raw_line)| {
                                             div()
@@ -333,7 +335,7 @@ impl Render for MapInfoView {
                                             .map(|modifier| mod_row(modifier, theme, scale)),
                                     ),
                             )
-                            .child(vertical_scrollbar(&self.scroll, "map-info", scale)),
+                            .child(vertical_scrollbar_in_gutter(&self.scroll, "map-info", scale)),
                     )
                 },
             )

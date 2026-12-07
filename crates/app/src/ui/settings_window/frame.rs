@@ -307,6 +307,7 @@ impl Render for SettingsWindow {
                             .items_center()
                             .justify_center()
                             .size(theme.px(28., scale))
+                            .pb(theme.px(1., scale))
                             .rounded(theme.px(5., scale))
                             .text_color(theme::SETTINGS_LABEL)
                             .cursor_pointer()

@@ -1,5 +1,5 @@
 use super::{
-    scrollbar::{TRACK_WIDTH, vertical_scrollbar},
+    scrollbar::vertical_scrollbar_in_gutter,
     theme::{self, Theme},
 };
 use crate::omni::{MenuRequest, calibration_targets};
@@ -285,10 +285,9 @@ impl Render for SearchMenu {
                             .flex_1()
                             .min_h_0()
                             .overflow_y_scroll()
-                            .pr(theme::px(TRACK_WIDTH, scale))
                             .children(rows.clone().take(footer_start).map(&render_row)),
                     )
-                    .child(vertical_scrollbar(&self.scroll, "search-menu", scale)),
+                    .child(vertical_scrollbar_in_gutter(&self.scroll, "search-menu", scale)),
             )
             .when(footer_start < self.rows.len(), |panel| {
                 let command_start = self.rows.len() - 2;

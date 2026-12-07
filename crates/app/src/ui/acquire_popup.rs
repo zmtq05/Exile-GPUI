@@ -1,7 +1,7 @@
 use super::{
     SessionModel,
     map_info::is_left_click,
-    scrollbar::{TRACK_WIDTH, vertical_scrollbar},
+    scrollbar::vertical_scrollbar_in_gutter,
     theme::{self, Theme},
 };
 use crate::{
@@ -216,8 +216,7 @@ impl Render for AcquireView {
             .flex()
             .flex_col()
             .w_full()
-            .flex_shrink_0()
-            .pr(theme::px(TRACK_WIDTH, scale));
+            .flex_shrink_0();
         for (i, label) in self.labels.iter().enumerate() {
             if label.carry_start.is_some() && (i == 0 || self.labels[i - 1].carry_start.is_none()) {
                 body = body.child(
@@ -306,7 +305,7 @@ impl Render for AcquireView {
             )
             .child(div().flex_1())
             .child(
-                super::guide_select::header_close(theme, scale)
+                theme::header_close(theme, scale)
                     .id("purchase-close")
                     .debug_selector(|| "purchase-close".into())
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -366,7 +365,7 @@ impl Render for AcquireView {
                     .flex_1()
                     .min_h_0()
                     .child(list)
-                    .child(vertical_scrollbar(&self.scroll, "acquire", scale)),
+                    .child(vertical_scrollbar_in_gutter(&self.scroll, "acquire", scale)),
             )
     }
 }

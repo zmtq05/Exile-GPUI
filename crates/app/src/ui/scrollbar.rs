@@ -217,6 +217,15 @@ pub fn vertical_scrollbar(handle: &ScrollHandle, prefix: &'static str, scale: f3
         )
 }
 
+/// 패널의 우측 내부 여백(10px) 안쪽에 스크롤바를 배치해 본문 우측 끝선을 다른 요소와 맞춘다.
+pub fn vertical_scrollbar_in_gutter(
+    handle: &ScrollHandle,
+    prefix: &'static str,
+    scale: f32,
+) -> Div {
+    vertical_scrollbar(handle, prefix, scale).right(-theme::px(TRACK_WIDTH, scale))
+}
+
 /// `uniform_list`의 내부 `ScrollHandle`에 연결되는 세로 스크롤바.
 pub fn uniform_list_scrollbar(
     handle: &UniformListScrollHandle,

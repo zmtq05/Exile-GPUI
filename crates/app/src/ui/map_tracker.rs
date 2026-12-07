@@ -14,7 +14,7 @@ use gpui::{
 
 use super::{
     map_info::{action_button, is_left_click},
-    scrollbar::{TRACK_WIDTH, vertical_scrollbar},
+    scrollbar::vertical_scrollbar_in_gutter,
     theme::{self, ButtonKind, Theme},
 };
 use crate::overlay::{
@@ -298,7 +298,7 @@ impl Render for MapTrackerView {
                     cx.notify();
                 }
             }));
-        let close = theme::settings_button("✕", ButtonKind::Normal, theme, scale)
+        let close = theme::header_close(theme, scale)
             .id("map-tracker-close")
             .debug_selector(|| "map-tracker-close".into())
             .on_click(cx.listener(|_, click: &ClickEvent, _, cx| {
@@ -428,7 +428,6 @@ impl Render for MapTrackerView {
                             .track_scroll(&self.scroll)
                             .min_h_0()
                             .overflow_y_scroll()
-                            .pr(theme::px(TRACK_WIDTH, scale))
                             .when(visible_runs.clone().next().is_none(), |list| {
                                 let message = if self.snapshot.recent_runs.is_empty() {
                                     "완료된 맵 기록이 없습니다"
@@ -444,7 +443,7 @@ impl Render for MapTrackerView {
                             ),
                     )
                     .child(
-                        vertical_scrollbar(&self.scroll, "map-tracker", scale)
+                        vertical_scrollbar_in_gutter(&self.scroll, "map-tracker", scale)
                             .capture_any_mouse_down(cx.listener(|view, _, _, cx| view.disarm(cx))),
                     ),
             );

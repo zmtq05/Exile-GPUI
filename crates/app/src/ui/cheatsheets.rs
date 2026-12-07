@@ -11,7 +11,7 @@ use gpui::{
 
 use super::{
     map_info::{action_button, is_left_click},
-    scrollbar::{TRACK_WIDTH, vertical_scrollbar},
+    scrollbar::vertical_scrollbar_in_gutter,
     theme::{self, ButtonKind, Theme},
 };
 use crate::overlay::{
@@ -152,7 +152,7 @@ impl Render for CheatSheetView {
                 div()
                     .flex()
                     .flex_shrink_0()
-                    .items_start()
+                    .items_center()
                     .gap(theme.px(6., scale))
                     .child(
                         div()
@@ -162,7 +162,7 @@ impl Render for CheatSheetView {
                             .child(sheet.title),
                     )
                     .child(
-                        theme::settings_button("✕", ButtonKind::Normal, theme, scale)
+                        theme::header_close(theme, scale)
                             .id("cheat-sheet-close")
                             .debug_selector(|| "cheat-sheet-close".into())
                             .on_click(cx.listener(|_, event: &ClickEvent, _, cx| {
@@ -264,7 +264,7 @@ impl Render for CheatSheetView {
                             .flex_1()
                             .min_h_0()
                             .overflow_y_scroll()
-                            .pr(theme::px(TRACK_WIDTH + 6., scale))
+                            .pr(theme::px(4., scale))
                             .children(
                                 filter_tab_rows(tab, self.high_only, self.selected_filter)
                                     .into_iter()
@@ -272,7 +272,7 @@ impl Render for CheatSheetView {
                             )
                             .child(div().h(theme.px(12., scale))),
                     )
-                    .child(vertical_scrollbar(&self.scroll, "cheatsheet", scale)),
+                    .child(vertical_scrollbar_in_gutter(&self.scroll, "cheatsheet", scale)),
             )
     }
 }
