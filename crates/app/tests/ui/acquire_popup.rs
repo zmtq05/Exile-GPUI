@@ -344,9 +344,10 @@ fn scrolling_keeps_row_click_targets_and_fixed_top_controls() {
     assert!(measured.get().1 > 100);
     let first = cx.debug_bounds("purchase-row-0").unwrap();
     let close = cx.debug_bounds("purchase-close").unwrap();
-    let grip = cx.debug_bounds("purchase-grip").unwrap();
-    assert!(grip.right() <= close.left());
-    assert!(grip.bottom() <= first.top());
+    let count = cx.debug_bounds("acquire-header-count:12/12").unwrap();
+    assert!(count.right() < close.left());
+    assert!(close.bottom() <= first.top());
+    assert!((count.center().y - close.center().y).as_f32().abs() <= 1.);
     let first = first.center();
     cx.simulate_click(first, Default::default());
     cx.simulate_event(ScrollEvent {
@@ -359,7 +360,10 @@ fn scrolling_keeps_row_click_targets_and_fixed_top_controls() {
     assert!(last.y < px(100.) && last.y > px(0.));
     cx.simulate_click(last, Default::default());
     assert_eq!(cx.debug_bounds("purchase-close").unwrap(), close);
-    assert_eq!(cx.debug_bounds("purchase-grip").unwrap(), grip);
+    assert_eq!(
+        cx.debug_bounds("acquire-header-count:12/12").unwrap(),
+        count
+    );
     cx.simulate_click(close.center(), Default::default());
     cx.run_until_parked();
     assert!(
@@ -370,7 +374,7 @@ fn scrolling_keeps_row_click_targets_and_fixed_top_controls() {
 }
 
 #[test]
-fn narrow_acquire_header_shows_the_full_count_while_paging_and_toggling() {
+fn narrow_acquire_header_shows_the_full_count_while_scrolling_and_toggling() {
     let mut app = TestAppContext::single();
     let events = Rc::new(RefCell::new(Vec::new()));
     let captured = Rc::clone(&events);
@@ -388,37 +392,31 @@ fn narrow_acquire_header_shows_the_full_count_while_paging_and_toggling() {
     assert_eq!(purchase.rows[11].original_act, 1);
     let list = cx.debug_bounds("purchase-scroll").unwrap();
     let count = cx.debug_bounds("acquire-header-count:12/12").unwrap();
-    let up = cx.debug_bounds("acquire-page-up").unwrap();
-    let down = cx.debug_bounds("acquire-page-down").unwrap();
+    let track = cx.debug_bounds("acquire-scrollbar").unwrap();
+    assert_eq!(track.top(), list.top());
+    assert_eq!(track.bottom(), list.bottom());
     let close = cx.debug_bounds("purchase-close").unwrap();
     let last = "purchase-row-11";
     let is_visible = |cx: &mut VisualTestContext| {
         cx.debug_bounds(last)
             .is_some_and(|row| list.contains(&row.center()))
     };
-    assert!(count.left() >= px(0.) && count.right() <= up.left());
-    assert!(up.right() <= down.left() && down.right() <= close.left());
+    assert!(count.left() >= px(0.) && count.right() <= close.left());
     assert!(close.right() <= px(width as f32));
-    assert!(
-        [count, up, down]
-            .iter()
-            .all(|item| item.bottom() <= list.top())
-    );
+    assert!(count.bottom() <= list.top() && close.bottom() <= list.top());
     assert!(!is_visible(cx));
 
-    for _ in 0..12 {
-        cx.simulate_click(down.center(), Modifiers::default());
-        cx.run_until_parked();
-        if is_visible(cx) {
-            break;
-        }
-    }
+    cx.simulate_click(
+        point(track.center().x, track.bottom() - px(1.)),
+        Modifiers::default(),
+    );
+    cx.run_until_parked();
     assert!(is_visible(cx));
     assert_eq!(
         cx.debug_bounds("acquire-header-count:12/12").unwrap(),
         count
     );
-    assert_eq!(cx.debug_bounds("acquire-page-down").unwrap(), down);
+    assert_eq!(cx.debug_bounds("acquire-scrollbar"), Some(track));
     let at_bottom = cx.debug_bounds(last).unwrap();
     let target = at_bottom.center();
     let modifiers = Modifiers::default();
@@ -469,8 +467,7 @@ fn narrow_acquire_header_shows_the_full_count_while_paging_and_toggling() {
     cx.run_until_parked();
     let count = cx.debug_bounds("acquire-header-count:10/12").unwrap();
     assert_eq!(cx.debug_bounds(last).unwrap(), at_bottom);
-    let up = cx.debug_bounds("acquire-page-up").unwrap().center();
-    cx.simulate_click(up, modifiers);
+    cx.simulate_click(point(track.center().x, track.top() + px(1.)), modifiers);
     cx.run_until_parked();
     assert!(cx.debug_bounds(last).unwrap().top() > at_bottom.top());
     assert_eq!(

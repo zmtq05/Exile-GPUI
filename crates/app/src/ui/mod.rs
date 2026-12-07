@@ -21,6 +21,7 @@ pub mod map_info;
 pub mod map_tracker;
 pub(crate) mod menu_widget;
 pub mod pending_settings;
+pub(crate) mod scrollbar;
 pub mod search_menu;
 pub mod settings_window;
 pub mod text_input;

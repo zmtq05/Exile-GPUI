@@ -1,6 +1,7 @@
 use super::{
     SessionModel,
-    map_info::{is_left_click, scroll_page_buttons},
+    map_info::is_left_click,
+    scrollbar::{TRACK_WIDTH, vertical_scrollbar},
     theme::{self, Theme},
 };
 use crate::{
@@ -211,7 +212,12 @@ impl Render for AcquireView {
         let id = self.purchase.generation;
         let checked = self.labels.iter().filter(|row| row.checked).count();
         let total = self.labels.len();
-        let mut body = div().flex().flex_col().w_full().flex_shrink_0();
+        let mut body = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .flex_shrink_0()
+            .pr(theme::px(TRACK_WIDTH, scale));
         for (i, label) in self.labels.iter().enumerate() {
             if label.carry_start.is_some() && (i == 0 || self.labels[i - 1].carry_start.is_none()) {
                 body = body.child(
@@ -272,10 +278,6 @@ impl Render for AcquireView {
         let gap = theme.px(6., scale);
         let chrome =
             top_padding + bottom_padding + gap + theme::px(2. * theme::BORDER_WIDTH, scale);
-        let page_buttons =
-            scroll_page_buttons(&self.scroll, "acquire", theme, scale, cx).map(|button| {
-                button.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            });
         let list = div()
             .id("purchase-scroll")
             .debug_selector(|| "purchase-scroll".into())
@@ -286,6 +288,7 @@ impl Render for AcquireView {
             .flex_1()
             .overflow_y_scroll()
             .child(body);
+        let close = Rc::clone(&self.input);
         let header = div()
             .flex()
             .flex_shrink_0()
@@ -293,39 +296,32 @@ impl Render for AcquireView {
             .gap(theme.px(4., scale))
             .child(
                 div()
-                    .flex_1()
-                    .min_w_0()
-                    .h(theme.px(12., scale))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .debug_selector(|| "purchase-grip".into())
-                    .child(
-                        div()
-                            .w(theme.px(32., scale))
-                            .max_w_full()
-                            .h(theme::px(2., scale))
-                            .rounded(theme::px(1., scale))
-                            .bg(theme::BUTTON_BORDER),
-                    ),
-            )
-            .child(
-                div()
                     .debug_selector(move || format!("acquire-header-count:{checked}/{total}"))
                     .flex_shrink_0()
                     .whitespace_nowrap()
-                    .text_color(theme::MUTED_TEXT)
+                    .text_size(theme.px(12., scale))
+                    .font_weight(gpui::FontWeight::BOLD)
+                    .text_color(theme::ACCENT_TEXT)
                     .child(format!("획득 표시 {checked}/{total}")),
             )
-            .children(page_buttons);
-        let close = Rc::clone(&self.input);
+            .child(div().flex_1())
+            .child(
+                super::guide_select::header_close(theme, scale)
+                    .id("purchase-close")
+                    .debug_selector(|| "purchase-close".into())
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(move |event, _, _| {
+                        if is_left_click(event) {
+                            close(id, Input::Close);
+                        }
+                    }),
+            );
         theme::panel(theme, scale)
             .w(theme::px(width as f32, scale))
             .h_full()
             .pt(top_padding)
             .pb(bottom_padding)
             .gap(gap)
-            .pr(theme.px(24., scale))
             .on_children_prepainted(move |bounds, _, _| {
                 // Placement needs the full body height even when the viewport clips it.
                 if let Some(body) = scroll.bounds_for_item(0) {
@@ -362,17 +358,15 @@ impl Render for AcquireView {
                         )
                     }),
             )
-            .child(list)
             .child(
-                theme::close_button(theme, scale)
-                    .id("purchase-close")
-                    .debug_selector(|| "purchase-close".into())
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(move |event, _, _| {
-                        if is_left_click(event) {
-                            close(id, Input::Close);
-                        }
-                    }),
+                div()
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .child(list)
+                    .child(vertical_scrollbar(&self.scroll, "acquire", scale)),
             )
     }
 }

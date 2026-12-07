@@ -1,17 +1,20 @@
+use std::{cell::Cell, rc::Rc};
+
 use exile_core::{
     game::Game,
-    geometry::PhysicalRect,
+    geometry::{PhysicalRect, physical_height_ceil},
     map_tracker::{MapRunRecord, MapSessionStats, MapTrackerSnapshot, estimated_waystone_tier},
     timer::format_time,
 };
 use exile_platform::window::{self, WindowMode};
 use gpui::{
     AsyncApp, ClickEvent, Context, Div, EventEmitter, FontWeight, Render, ScrollHandle,
-    SharedString, Subscription, Window, WindowId, div, prelude::*,
+    SharedString, Subscription, Window, WindowId, div, prelude::*, rgb,
 };
 
 use super::{
-    map_info::{is_left_click, scroll_page_buttons},
+    map_info::{action_button, is_left_click},
+    scrollbar::{TRACK_WIDTH, vertical_scrollbar},
     theme::{self, ButtonKind, Theme},
 };
 use crate::overlay::{
@@ -39,6 +42,8 @@ pub struct MapTrackerView {
     scroll: ScrollHandle,
     armed: Option<Armed>,
     deaths_only: bool,
+    limits: Option<(u32, u32)>,
+    measured: Rc<Cell<u32>>,
 }
 
 impl MapTrackerView {
@@ -54,6 +59,8 @@ impl MapTrackerView {
             scroll: ScrollHandle::new(),
             armed: None,
             deaths_only: false,
+            limits: None,
+            measured: Rc::default(),
         }
     }
 
@@ -150,7 +157,7 @@ impl MapTrackerView {
                         .text_color(color),
                 )
                 .child(
-                    theme::settings_button(finish_label, finish_kind, theme, scale)
+                    action_button(finish_label, finish_kind, theme, scale)
                         .id("map-tracker-finish-current")
                         .debug_selector(|| "map-tracker-finish-current".into())
                         .on_click(cx.listener(move |view, click: &ClickEvent, _, cx| {
@@ -243,13 +250,8 @@ fn run_row(idx: usize, run: &MapRunRecord, game: Game, theme: &Theme, scale: f32
                 .flex()
                 .items_baseline()
                 .gap(theme.px(6., scale))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .child(format!("{}. {name}", idx + 1)),
-                )
+                .child(label(format!("#{}", idx + 1)).text_color(theme::MUTED_TEXT))
+                .child(div().flex_1().min_w_0().truncate().child(name))
                 .child(label(area_level(game, run.level)).text_color(theme::MUTED_TEXT)),
         )
         .child(
@@ -273,7 +275,14 @@ impl Render for MapTrackerView {
         } else {
             ("초기화", ButtonKind::Normal)
         };
-        let reset = theme::settings_button(reset_label, reset_kind, theme, scale)
+        let reset = action_button(reset_label, reset_kind, theme, scale)
+            .bg(rgb(if reset_kind == ButtonKind::Primary {
+                0x492A27
+            } else {
+                0x302322
+            }))
+            .border_color(rgb(0x80524B))
+            .text_color(rgb(0xEDB2A9))
             .id("map-tracker-reset")
             .debug_selector(|| "map-tracker-reset".into())
             .on_click(cx.listener(|view, click: &ClickEvent, _, cx| {
@@ -297,7 +306,7 @@ impl Render for MapTrackerView {
                     cx.emit(MapTrackerEvent::Close);
                 }
             }));
-        let copy = theme::settings_button("복사", ButtonKind::Normal, theme, scale)
+        let copy = action_button("복사", ButtonKind::Normal, theme, scale)
             .id("map-tracker-copy")
             .debug_selector(|| "map-tracker-copy".into())
             .on_click(cx.listener(|_, click: &ClickEvent, _, cx| {
@@ -310,7 +319,8 @@ impl Render for MapTrackerView {
         } else {
             ButtonKind::Normal
         };
-        let deaths_only = theme::settings_button("사망만", deaths_kind, theme, scale)
+        let deaths_only = action_button("사망만", deaths_kind, theme, scale)
+            .rounded_full()
             .id("map-tracker-deaths-only")
             .debug_selector(|| "map-tracker-deaths-only".into())
             .on_click(cx.listener(|view, click: &ClickEvent, _, cx| {
@@ -320,11 +330,19 @@ impl Render for MapTrackerView {
                     cx.notify();
                 }
             }));
-        theme::panel(theme, scale)
+        let panel = theme::panel(theme, scale)
             .id("map-tracker-panel")
+            .debug_selector(|| "map-tracker-panel".into())
+            .flex_shrink_0()
+            .w_full()
+            .max_h_full()
+            .when_some(self.limits, |panel, (width, height)| {
+                panel
+                    .w(theme::px(width as f32, scale))
+                    .max_h(theme::px(height as f32, scale))
+            })
             .on_click(cx.listener(|view, _: &ClickEvent, _, cx| view.disarm(cx)))
             .on_aux_click(cx.listener(|view, _: &ClickEvent, _, cx| view.disarm(cx)))
-            .size_full()
             .overflow_hidden()
             .child(
                 div()
@@ -342,13 +360,6 @@ impl Render for MapTrackerView {
                             .child("맵핑 트래커"),
                     )
                     .child(reset)
-                    .children(scroll_page_buttons(
-                        &self.scroll,
-                        "map-tracker",
-                        theme,
-                        scale,
-                        cx,
-                    ))
                     .child(close),
             )
             .when_some(self.status, |panel, status| {
@@ -363,22 +374,37 @@ impl Render for MapTrackerView {
             })
             .child(self.current_card(theme, scale, cx))
             .child(
-                metrics_row(theme, scale)
+                div()
                     .debug_selector(|| "map-tracker-summary".into())
+                    .flex()
+                    .flex_col()
                     .flex_shrink_0()
-                    .child(label("이번 세션").font_weight(FontWeight::BOLD))
-                    .child(label(format!("완료 {}", stats.completed_runs)))
-                    .child(label(format!("총 {}", format_time(stats.total_secs))))
-                    .child(label(format!("평균 {}", format_time(stats.avg_secs))))
-                    .child(label(format!("사망 {}", stats.total_deaths)))
-                    .child(label(format!("포털 {}", stats.total_portals)))
+                    .gap(theme.px(3., scale))
                     .child(
                         div()
-                            .debug_selector(|| "map-tracker-mph".into())
-                            .flex_shrink_0()
-                            .child(label(maps_per_hour(stats.completed_runs, stats.total_secs))),
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(label("이번 세션").font_weight(FontWeight::BOLD))
+                            .child(copy),
                     )
-                    .child(copy),
+                    .child(
+                        metrics_row(theme, scale)
+                            .child(label(format!("완료 {}", stats.completed_runs)))
+                            .child(label(format!("총 {}", format_time(stats.total_secs))))
+                            .child(label(format!("평균 {}", format_time(stats.avg_secs))))
+                            .child(label(format!("사망 {}", stats.total_deaths)))
+                            .child(label(format!("포털 {}", stats.total_portals)))
+                            .child(
+                                div()
+                                    .debug_selector(|| "map-tracker-mph".into())
+                                    .flex_shrink_0()
+                                    .child(label(maps_per_hour(
+                                        stats.completed_runs,
+                                        stats.total_secs,
+                                    ))),
+                            ),
+                    ),
             )
             .child(
                 div()
@@ -391,25 +417,47 @@ impl Render for MapTrackerView {
             )
             .child(
                 div()
-                    .id("map-tracker-runs")
-                    .track_scroll(&self.scroll)
-                    .flex_1()
+                    .relative()
+                    .flex()
+                    .flex_col()
                     .min_h_0()
-                    .overflow_y_scroll()
-                    .when(visible_runs.clone().next().is_none(), |list| {
-                        let message = if self.snapshot.recent_runs.is_empty() {
-                            "완료된 맵 기록이 없습니다"
-                        } else {
-                            "사망 기록 없음"
-                        };
-                        list.child(label(message).text_color(theme::MUTED_TEXT))
-                    })
-                    .children(
-                        visible_runs
-                            .enumerate()
-                            .map(|(idx, run)| run_row(idx, run, self.game, theme, scale)),
+                    .child(
+                        div()
+                            .id("map-tracker-runs")
+                            .debug_selector(|| "map-tracker-runs".into())
+                            .track_scroll(&self.scroll)
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .pr(theme::px(TRACK_WIDTH, scale))
+                            .when(visible_runs.clone().next().is_none(), |list| {
+                                let message = if self.snapshot.recent_runs.is_empty() {
+                                    "완료된 맵 기록이 없습니다"
+                                } else {
+                                    "사망 기록 없음"
+                                };
+                                list.child(label(message).text_color(theme::MUTED_TEXT))
+                            })
+                            .children(
+                                visible_runs
+                                    .enumerate()
+                                    .map(|(idx, run)| run_row(idx, run, self.game, theme, scale)),
+                            ),
+                    )
+                    .child(
+                        vertical_scrollbar(&self.scroll, "map-tracker", scale)
+                            .capture_any_mouse_down(cx.listener(|view, _, _, cx| view.disarm(cx))),
                     ),
-            )
+            );
+        let measured = Rc::clone(&self.measured);
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .on_children_prepainted(move |bounds, _, _| {
+                measured.set(physical_height_ceil(bounds[0].size.height.into(), scale));
+            })
+            .child(panel)
     }
 }
 
@@ -418,7 +466,8 @@ pub struct MapTrackerWindow {
     subscription: Option<Subscription>,
     placed: Option<PhysicalRect>,
     generation: u64,
-    scale: f32,
+    limits: (u32, u32),
+    measured: Rc<Cell<u32>>,
 }
 
 pub fn panel_rect(client: PhysicalRect, scale: f32) -> PhysicalRect {
@@ -449,6 +498,10 @@ impl MapTrackerWindow {
         on_event: impl Fn(WindowId, MapTrackerEvent) + 'static,
     ) -> anyhow::Result<Self> {
         let rect = panel_rect(client, scale);
+        let limits = (rect.width, rect.height);
+        let mut view = MapTrackerView::with_status(game, snapshot, status);
+        view.limits = Some(limits);
+        let measured = Rc::clone(&view.measured);
         let mut subscription = None;
         let opened = cx.update(|cx| {
             open_hidden_overlay(cx, rect, scale, |window, cx| {
@@ -456,7 +509,7 @@ impl MapTrackerWindow {
                 subscription = Some(cx.subscribe(&cx.entity(), move |_, _, &event, _| {
                     on_event(id, event);
                 }));
-                MapTrackerView::with_status(game, snapshot, status)
+                view
             })
         })?;
         if let Err(error) = adopt_overlay(opened.hwnd(), WindowMode::Interactive) {
@@ -468,7 +521,8 @@ impl MapTrackerWindow {
             subscription,
             placed: None,
             generation,
-            scale,
+            limits,
+            measured,
         })
     }
 
@@ -483,13 +537,26 @@ impl MapTrackerWindow {
     /// Call while the game is foreground, outside the App borrow. Returns true on first show.
     pub fn place(
         &mut self,
-        _cx: &mut AsyncApp,
+        cx: &mut AsyncApp,
         client: PhysicalRect,
         scale: f32,
         foreground: impl Fn() -> bool,
     ) -> bool {
-        self.scale = scale;
-        let rect = panel_rect(client, self.scale);
+        let mut rect = panel_rect(client, scale);
+        let limits = (rect.width, rect.height);
+        if self.limits != limits {
+            self.limits = limits;
+            let _ = self.window.handle().update(cx, |view, _, cx| {
+                view.limits = Some(limits);
+                cx.notify();
+            });
+        }
+        let measured = self.measured.get();
+        if measured > 0 {
+            let height = measured.min(rect.height);
+            rect.y = rect.y.saturating_add_unsigned((rect.height - height) / 2);
+            rect.height = height;
+        }
         let hwnd = self.window.hwnd();
         if rect.width == 0 || rect.height == 0 {
             if self.placed.take().is_some() {
@@ -542,7 +609,7 @@ mod tests {
     use std::{cell::RefCell, rc::Rc};
 
     use exile_core::map_tracker::ActiveMapSnapshot;
-    use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext, px, size};
+    use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px, size};
 
     use super::*;
 
@@ -655,7 +722,12 @@ mod tests {
         };
         let (view, cx) = open(&mut app, snapshot.clone());
         let normal_top = cx.debug_bounds("map-tracker-run-0").unwrap().top();
-        click(cx, "map-tracker-page-down");
+        let track = cx.debug_bounds("map-tracker-scrollbar").unwrap();
+        cx.simulate_click(
+            point(track.center().x, track.bottom() - px(1.)),
+            Modifiers::default(),
+        );
+        cx.run_until_parked();
         assert!(cx.debug_bounds("map-tracker-run-0").unwrap().top() < normal_top);
 
         right_click(cx, "map-tracker-deaths-only");
@@ -752,7 +824,6 @@ mod tests {
 
         for selector in [
             "map-tracker-deaths-only",
-            "map-tracker-page-down",
             "이번 세션",
             "map-tracker-finish-current",
             "map-tracker-close",
@@ -787,7 +858,7 @@ mod tests {
     }
 
     #[test]
-    fn armed_reset_copy_paging_and_close_fit_the_240px_viewport() {
+    fn armed_reset_copy_scrollbar_and_close_fit_the_240px_viewport() {
         let mut app = TestAppContext::single();
         let snapshot = MapTrackerSnapshot {
             recent_runs: vec![completed_run(); 30],
@@ -805,8 +876,7 @@ mod tests {
 
         let controls = [
             "map-tracker-reset",
-            "map-tracker-page-up",
-            "map-tracker-page-down",
+            "map-tracker-scrollbar",
             "map-tracker-close",
             "map-tracker-copy",
         ];
@@ -826,15 +896,24 @@ mod tests {
 
         let offset =
             |cx: &mut VisualTestContext| cx.update(|_, cx| view.read(cx).scroll.offset().y);
-        click(cx, controls[2]);
+        let track = bounds[1];
+        cx.simulate_click(
+            point(track.center().x, track.bottom() - px(1.)),
+            Modifiers::default(),
+        );
+        cx.run_until_parked();
         assert!(offset(cx) < px(0.));
         assert!(cx.update(|_, cx| view.read(cx).armed.is_none()));
-        click(cx, controls[1]);
+        cx.simulate_click(
+            point(track.center().x, track.top() + px(1.)),
+            Modifiers::default(),
+        );
+        cx.run_until_parked();
         assert_eq!(offset(cx), px(0.));
-        click(cx, controls[4]);
-        click(cx, controls[0]);
-        click(cx, controls[0]);
         click(cx, controls[3]);
+        click(cx, controls[0]);
+        click(cx, controls[0]);
+        click(cx, controls[2]);
         assert_eq!(
             *events.borrow(),
             [

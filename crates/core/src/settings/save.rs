@@ -303,11 +303,15 @@ fn edit_settings_text(text: &mut String, edits: &[SettingEdit]) -> Result<(), Se
     let mut replacement = String::new();
     let mut missing: Vec<(&str, Vec<&SettingEdit>)> = Vec::new();
     for edit in edits {
-        let value = document
-            .get(edit.section)
-            .map(|item| item.as_table_like().ok_or(SettingsSaveError::NotATable))
-            .transpose()?
-            .and_then(|table| table.get(edit.key));
+        let value = if edit.section.is_empty() {
+            document.get(edit.key)
+        } else {
+            document
+                .get(edit.section)
+                .map(|item| item.as_table_like().ok_or(SettingsSaveError::NotATable))
+                .transpose()?
+                .and_then(|table| table.get(edit.key))
+        };
         if let Some(value) = value {
             let span = value.span().ok_or(SettingsSaveError::MissingSpan)?;
             let start = replacement.len();
@@ -338,7 +342,30 @@ fn edit_settings_text(text: &mut String, edits: &[SettingEdit]) -> Result<(), Se
     let has_final_newline = text.ends_with('\n');
     let mut new_sections = String::new();
     for (section, section_edits) in missing {
-        if let Some(item) = document.get(section) {
+        if section.is_empty() {
+            let start = replacement.len();
+            let last_value = document
+                .iter()
+                .filter_map(|(_, item)| item.as_value()?.span())
+                .map(|span| span.end)
+                .max();
+            let at = if let Some(end) = last_value {
+                let (at, newline) = adjacent_line_end(text, end);
+                for edit in section_edits {
+                    write!(replacement, "{newline}{} = {}", edit.key, edit.value).unwrap();
+                }
+                at
+            } else {
+                for edit in section_edits {
+                    write!(replacement, "{} = {}{newline}", edit.key, edit.value).unwrap();
+                }
+                0
+            };
+            patches.push(TextEdit {
+                span: at..at,
+                replacement: start..replacement.len(),
+            });
+        } else if let Some(item) = document.get(section) {
             let start = replacement.len();
             let span = insert_into_section(text, section, item, &section_edits, &mut replacement)?;
             patches.push(TextEdit {

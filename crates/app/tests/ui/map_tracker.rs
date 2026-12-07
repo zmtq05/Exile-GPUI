@@ -11,7 +11,7 @@ use exile_core::{
     geometry::PhysicalRect,
     map_tracker::{ActiveMapSnapshot, MapRunRecord, MapSessionStats, MapTrackerSnapshot},
 };
-use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, px, size};
+use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px, size};
 
 fn empty_snapshot() -> MapTrackerSnapshot {
     MapTrackerSnapshot {
@@ -184,6 +184,27 @@ fn panel_geometry_uses_live_dpi_after_shrinking_to_an_empty_rect() {
 }
 
 #[test]
+fn short_history_fits_content_and_long_history_caps_at_viewport_height() {
+    let mut app = TestAppContext::single();
+    let mut snapshot = active_snapshot();
+    let (view, cx) = open(&mut app, snapshot.clone());
+    let panel = "map-tracker-panel";
+    let short = cx.debug_bounds(panel).unwrap();
+    let last = cx.debug_bounds("map-tracker-run-1").unwrap();
+    let list = cx.debug_bounds("map-tracker-runs").unwrap();
+    assert_eq!(list.bottom(), last.bottom());
+    assert!(short.size.height < px(460.));
+
+    snapshot
+        .recent_runs
+        .resize(30, snapshot.recent_runs[0].clone());
+    cx.update(|_, cx| view.update(cx, |view, cx| view.set_snapshot(snapshot, cx)));
+    cx.run_until_parked();
+    assert_eq!(cx.debug_bounds(panel).unwrap().size.height, px(460.));
+    assert!(cx.debug_bounds("map-tracker-run-29").unwrap().top() > px(460.));
+}
+
+#[test]
 fn renders_both_empty_states() {
     let mut app = TestAppContext::single();
     let (_, cx) = open(&mut app, empty_snapshot());
@@ -259,7 +280,7 @@ fn renders_current_summary_and_recent_runs_after_snapshot_update() {
 }
 
 #[test]
-fn page_buttons_scroll_a_long_run_list() {
+fn scrollbar_track_clicks_scroll_a_long_run_list() {
     let mut app = TestAppContext::single();
     let mut snapshot = active_snapshot();
     snapshot
@@ -268,8 +289,9 @@ fn page_buttons_scroll_a_long_run_list() {
     let (_, cx) = open(&mut app, snapshot);
     let first = "map-tracker-run-0";
     let top = cx.debug_bounds(first).unwrap().origin.y;
-    let down = cx.debug_bounds("map-tracker-page-down").unwrap().center();
-    let up = cx.debug_bounds("map-tracker-page-up").unwrap().center();
+    let track = cx.debug_bounds("map-tracker-scrollbar").unwrap();
+    let down = point(track.center().x, track.bottom() - px(1.));
+    let up = point(track.center().x, track.top() + px(1.));
     let modifiers = Modifiers::default();
 
     cx.simulate_mouse_down(down, MouseButton::Right, modifiers);

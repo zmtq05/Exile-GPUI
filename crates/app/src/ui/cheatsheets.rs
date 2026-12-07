@@ -10,7 +10,8 @@ use gpui::{
 };
 
 use super::{
-    map_info::{is_left_click, scroll_page_buttons},
+    map_info::{action_button, is_left_click},
+    scrollbar::{TRACK_WIDTH, vertical_scrollbar},
     theme::{self, ButtonKind, Theme},
 };
 use crate::overlay::{
@@ -157,16 +158,9 @@ impl Render for CheatSheetView {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .child(div().font_weight(FontWeight::BOLD).child(sheet.title))
-                            .child(div().text_color(theme::MUTED_TEXT).child(sheet.summary)),
+                            .font_weight(FontWeight::BOLD)
+                            .child(sheet.title),
                     )
-                    .children(scroll_page_buttons(
-                        &self.scroll,
-                        "cheatsheet",
-                        theme,
-                        scale,
-                        cx,
-                    ))
                     .child(
                         theme::settings_button("✕", ButtonKind::Normal, theme, scale)
                             .id("cheat-sheet-close")
@@ -181,12 +175,32 @@ impl Render for CheatSheetView {
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
+                    .flex_shrink_0()
+                    .gap_x(theme.px(4., scale))
+                    .text_color(theme::MUTED_TEXT)
+                    .children(
+                        sheet
+                            .summary
+                            .split_whitespace()
+                            .map(|word| div().flex_shrink_0().whitespace_nowrap().child(word)),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
                     .flex_shrink_0()
                     .flex_wrap()
                     .gap(theme.px(4., scale))
                     .children(SheetTab::for_game(self.game).iter().copied().map(|choice| {
                         let label = choice.label();
                         theme::settings_button(label, chip_kind(choice == tab), theme, scale)
+                            .border_b(theme::px(theme::BORDER_WIDTH, scale))
+                            .border_color(if choice == tab {
+                                theme::ACCENT
+                            } else {
+                                theme::BUTTON_BORDER
+                            })
                             .id(label)
                             .debug_selector(move || format!("cheat-sheet-tab-{label}"))
                             .on_click(cx.listener(move |view, event: &ClickEvent, _, cx| {
@@ -203,7 +217,8 @@ impl Render for CheatSheetView {
                     .flex_wrap()
                     .gap(theme.px(4., scale))
                     .child(
-                        theme::settings_button("추천만", chip_kind(self.high_only), theme, scale)
+                        action_button("추천만", chip_kind(self.high_only), theme, scale)
+                            .rounded_full()
                             .id("cheatsheet-filter-high")
                             .debug_selector(|| "cheatsheet-filter-high".into())
                             .on_click(cx.listener(|view, event: &ClickEvent, _, cx| {
@@ -215,12 +230,13 @@ impl Render for CheatSheetView {
                             })),
                     )
                     .children(filters.map(|(filter, label, selector)| {
-                        theme::settings_button(
+                        action_button(
                             label,
                             chip_kind(self.selected_filter == filter),
                             theme,
                             scale,
                         )
+                        .rounded_full()
                         .id(selector.clone())
                         .debug_selector(move || selector)
                         .on_click(cx.listener(
@@ -236,16 +252,27 @@ impl Render for CheatSheetView {
             )
             .child(
                 div()
-                    .id(("cheat-sheet-scroll", tab as usize))
-                    .track_scroll(&self.scroll)
+                    .relative()
+                    .flex()
+                    .flex_col()
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
-                    .children(
-                        filter_tab_rows(tab, self.high_only, self.selected_filter)
-                            .into_iter()
-                            .map(|row| sheet_row(row, theme, scale)),
-                    ),
+                    .child(
+                        div()
+                            .id(("cheat-sheet-scroll", tab as usize))
+                            .track_scroll(&self.scroll)
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .pr(theme::px(TRACK_WIDTH + 6., scale))
+                            .children(
+                                filter_tab_rows(tab, self.high_only, self.selected_filter)
+                                    .into_iter()
+                                    .map(|row| sheet_row(row, theme, scale)),
+                            )
+                            .child(div().h(theme.px(12., scale))),
+                    )
+                    .child(vertical_scrollbar(&self.scroll, "cheatsheet", scale)),
             )
     }
 }

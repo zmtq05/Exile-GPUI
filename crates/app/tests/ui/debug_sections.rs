@@ -681,6 +681,13 @@ fn panel_height_fits_the_content_and_stops_growing_at_twenty_inputs() {
     cx.run_until_parked();
     let empty = *heights.borrow().last().expect("내용 높이를 알린다");
     assert!(empty > 60, "세 묶음과 표 머리글은 보인다: {empty}");
+    let value_left = [
+        "debug-value-입력 모드",
+        "debug-value-게임 화면",
+        "debug-value-지역",
+    ]
+    .map(|selector| cx.debug_bounds(selector).unwrap().left());
+    assert_eq!(value_left, [value_left[0]; 3]);
 
     let push = |cx: &mut gpui::VisualTestContext, count: u32| {
         model.update(cx, |model, cx| {

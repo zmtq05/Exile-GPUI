@@ -5,7 +5,7 @@ use exile_app::ui::{
     theme::{self, Theme},
 };
 use exile_core::{cheatsheets::SheetTab, game::Game};
-use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, px, size};
+use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px, size};
 
 fn open(
     app: &mut TestAppContext,
@@ -69,7 +69,7 @@ fn clicks_all_four_tabs_and_displays_the_selected_sheet() {
 }
 
 #[test]
-fn page_buttons_scroll_and_switching_tabs_resets_to_top() {
+fn scrollbar_track_clicks_scroll_and_switching_tabs_resets_to_top() {
     let mut app = TestAppContext::single();
     let (_, cx) = open(&mut app, Game::Poe1, SheetTab::VendorRecipes);
     let click = |cx: &mut VisualTestContext, selector| {
@@ -83,19 +83,24 @@ fn page_buttons_scroll_and_switching_tabs_resets_to_top() {
 
     let first_member = "cheat-sheet-row-그라비시우스";
     let member_top = cx.debug_bounds(first_member).unwrap().origin.y;
-    let down = cx.debug_bounds("cheatsheet-page-down").unwrap().center();
+    let track = cx.debug_bounds("cheatsheet-scrollbar").unwrap();
+    let down = point(track.center().x, track.bottom() - px(1.));
+    let up = point(track.center().x, track.top() + px(1.));
     let modifiers = Modifiers::default();
     cx.simulate_mouse_down(down, MouseButton::Right, modifiers);
     cx.simulate_mouse_up(down, MouseButton::Right, modifiers);
     cx.run_until_parked();
     assert_eq!(cx.debug_bounds(first_member).unwrap().origin.y, member_top);
 
-    click(cx, "cheatsheet-page-down");
+    cx.simulate_click(down, modifiers);
+    cx.run_until_parked();
     assert!(cx.debug_bounds(first_member).unwrap().origin.y < member_top);
-    click(cx, "cheatsheet-page-up");
+    cx.simulate_click(up, modifiers);
+    cx.run_until_parked();
     assert_eq!(cx.debug_bounds(first_member).unwrap().origin.y, member_top);
 
-    click(cx, "cheatsheet-page-down");
+    cx.simulate_click(down, modifiers);
+    cx.run_until_parked();
     assert!(cx.debug_bounds(first_member).unwrap().origin.y < member_top);
     click(cx, "cheat-sheet-tab-상인 레시피");
     assert_eq!(cx.debug_bounds(first_recipe).unwrap().origin.y, recipe_top);
@@ -120,7 +125,12 @@ fn toggling_filters_resets_scroll_to_top() {
         "cheatsheet-filter-0",
         "cheatsheet-filter-all",
     ] {
-        click(cx, "cheatsheet-page-down");
+        let track = cx.debug_bounds("cheatsheet-scrollbar").unwrap();
+        cx.simulate_click(
+            point(track.center().x, track.bottom() - px(1.)),
+            Modifiers::default(),
+        );
+        cx.run_until_parked();
         assert!(
             cx.debug_bounds(first_member).unwrap().origin.y < top,
             "{filter}"

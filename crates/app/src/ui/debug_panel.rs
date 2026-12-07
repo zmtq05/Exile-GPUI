@@ -84,11 +84,16 @@ fn rows_block(rows: &[DebugRow], family: Option<&SharedString>, theme: &Theme, s
         .flex()
         .flex_col()
         .flex_shrink_0()
+        .w(theme.px(112., scale))
         .text_color(theme::MUTED_TEXT);
     let mut values = div().flex().flex_col().min_w_0();
     for row in rows {
         names = names.child(div().whitespace_nowrap().child(row.label));
-        let value = div().whitespace_nowrap().child(row.value.clone());
+        let label = row.label;
+        let value = div()
+            .debug_selector(move || format!("debug-value-{label}"))
+            .whitespace_nowrap()
+            .child(row.value.clone());
         let value = match tone_color(row.tone) {
             Some(color) => value.text_color(color),
             None => value,
@@ -112,11 +117,12 @@ fn table_block(
         .columns
         .iter()
         .map(|title| {
-            div()
-                .flex()
-                .flex_col()
-                .flex_shrink_0()
-                .child(div().text_color(HEADER_TEXT).child(*title))
+            div().flex().flex_col().flex_shrink_0().child(
+                div()
+                    .pb(theme.px(4., scale))
+                    .text_color(HEADER_TEXT)
+                    .child(*title),
+            )
         })
         .collect();
     for row in &table.rows {
@@ -129,12 +135,26 @@ fn table_block(
             );
         }
     }
-    div()
+    let grid = div()
         .flex()
         .gap_x(theme.px(10., scale))
         .text_size(theme.px(12., scale))
         .line_height(theme.px(12. * 1.35, scale))
-        .children(columns)
+        .children(columns);
+    if table.rows.is_empty() {
+        div()
+            .flex()
+            .flex_col()
+            .child(grid)
+            .child(
+                div()
+                    .text_size(theme.px(12., scale))
+                    .text_color(theme::MUTED_TEXT)
+                    .child("기록 없음"),
+            )
+    } else {
+        grid
+    }
 }
 
 fn separator(theme: &Theme, scale: f32) -> Div {

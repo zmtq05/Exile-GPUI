@@ -2,6 +2,7 @@ use super::{
     SessionModel,
     icon_set::IconSet,
     map_info::is_left_click,
+    scrollbar::{TRACK_WIDTH, vertical_scrollbar},
     theme::{self, ButtonKind, Theme},
 };
 use crate::{
@@ -19,7 +20,7 @@ use exile_core::{
 use exile_platform::hook::tick_ms;
 use gpui::{
     Bounds, ClickEvent, Context, Div, Entity, EventEmitter, MouseButton, MouseMoveEvent, Pixels,
-    Point, Subscription, Window, canvas, div, prelude::*,
+    Point, ScrollHandle, Subscription, Window, canvas, div, prelude::*,
 };
 use std::{cell::Cell, rc::Rc};
 
@@ -100,6 +101,8 @@ pub struct CharacterSettings {
     unacquired_only: bool,
     draft: Option<Conditions>,
     error: Option<String>,
+    controls_scroll: ScrollHandle,
+    gems_scroll: ScrollHandle,
     _subscriptions: [Subscription; 2],
 }
 impl EventEmitter<CharacterEvent> for CharacterSettings {}
@@ -130,6 +133,8 @@ impl CharacterSettings {
             unacquired_only: false,
             draft: None,
             error: None,
+            controls_scroll: ScrollHandle::new(),
+            gems_scroll: ScrollHandle::new(),
             _subscriptions: subscriptions,
         }
     }
@@ -208,7 +213,7 @@ impl CharacterSettings {
                 status.push("읽기 전용".into());
             }
             if let Some(act) = row.guide_max_act {
-                status.push(format!("가이드 {act}막"));
+                status.push(format!("{act}막"));
             }
         }
         let label = if row.occupied {
@@ -241,7 +246,7 @@ impl CharacterSettings {
                         .flex_shrink_0()
                         .whitespace_nowrap()
                         .text_right()
-                        .text_size(theme.px(12., scale))
+                        .text_size(theme.px(11., scale))
                         .text_color(if selected {
                             theme::ACCENT_TEXT
                         } else {
@@ -755,9 +760,21 @@ impl Render for CharacterSettings {
             .child(
                 column()
                     .min_h_0()
-                    .id("character-controls")
-                    .overflow_y_scroll()
-                    .child(left),
+                    .relative()
+                    .child(
+                        column()
+                            .min_h_0()
+                            .id("character-controls")
+                            .overflow_y_scroll()
+                            .track_scroll(&self.controls_scroll)
+                            .pr(theme::px(TRACK_WIDTH, scale))
+                            .child(left),
+                    )
+                    .child(vertical_scrollbar(
+                        &self.controls_scroll,
+                        "character-controls",
+                        scale,
+                    )),
             )
             .when(poe1, |root| {
                 root.child(
@@ -868,11 +885,13 @@ impl CharacterSettings {
                         },
                     )),
             )
-            .child(
-                column()
+            .child({
+                let list = column()
                     .min_h_0()
                     .id("character-gems-list")
                     .overflow_y_scroll()
+                    .track_scroll(&self.gems_scroll)
+                    .pr(theme::px(TRACK_WIDTH, scale))
                     .gap(theme.px(4., scale))
                     .when(no_unacquired, |list| {
                         list.child(
@@ -893,8 +912,17 @@ impl CharacterSettings {
                                     .border_color(theme::SETTINGS_DIVIDER)
                             },
                         ))
-                    })),
-            )
+                    }));
+                column()
+                    .relative()
+                    .min_h_0()
+                    .child(list)
+                    .child(vertical_scrollbar(
+                        &self.gems_scroll,
+                        "character-gems-list",
+                        scale,
+                    ))
+            })
     }
 }
 fn gem_row(
@@ -971,18 +999,25 @@ fn gem_row(
     let candidate_acts = session
         .guide_acts()
         .filter(|&act| gem.candidates.iter().any(|candidate| candidate.act == act));
+    let acquired = CharacterSettings::action(
+        div()
+            .flex()
+            .items_center()
+            .flex_shrink_0()
+            .child("획득")
+            .child(theme::settings_toggle(gem.acquired, theme, scale))
+            .when(writable, |item| theme::settings_control_hover(item, false)),
+        CharacterEvent::Acquired(gem.gem.clone(), !gem.acquired),
+        generation,
+        writable,
+        cx,
+    );
     let choices = row(theme, scale)
         .child(choose("자동".into(), None))
         .children(candidate_acts.map(|act| choose(format!("{act}막"), Some(GemChoice::Act(act)))))
         .child(choose("제외".into(), Some(GemChoice::Skip)))
-        .child(CharacterSettings::action(
-            checkbox("획득", gem.acquired, theme, scale)
-                .when(writable, |item| theme::settings_control_hover(item, false)),
-            CharacterEvent::Acquired(gem.gem.clone(), !gem.acquired),
-            generation,
-            writable,
-            cx,
-        ));
+        .child(div().flex_1())
+        .child(acquired);
     div()
         .id(gem.gem.as_str().to_owned())
         .debug_selector(|| format!("character-gem-{}", gem.gem.as_str()))

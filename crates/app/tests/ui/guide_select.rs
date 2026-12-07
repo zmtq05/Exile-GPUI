@@ -24,7 +24,7 @@ use exile_core::{
 use futures::{FutureExt as _, channel::oneshot};
 use gpui::{
     AppContext as _, BackgroundExecutor, Modifiers, MouseButton, TestAppContext, TestDispatcher,
-    VisualTestContext, WindowVisibility, px, size,
+    VisualTestContext, WindowVisibility, point, px, size,
 };
 
 const XML: &str = r#"<PathOfBuilding>
@@ -160,7 +160,7 @@ fn guide_select_lists_occupied_slots_and_targets_the_first_vacancy() {
 }
 
 #[test]
-fn page_buttons_reach_the_last_slot_and_reopening_or_replacing_slots_resets_to_top() {
+fn scrollbar_reaches_the_last_slot_and_reopening_or_replacing_slots_resets_to_top() {
     let (session, _) = fixture((1..=8).map(|slot| (slot, named_slot("", true))).collect());
     let mut app = TestAppContext::single();
     app.update(|cx| {
@@ -179,24 +179,22 @@ fn page_buttons_reach_the_last_slot_and_reopening_or_replacing_slots_resets_to_t
     cx.simulate_resize(size(px(250.), px(114.)));
     cx.run_until_parked();
 
-    let click = |cx: &mut VisualTestContext, selector| {
-        let center = cx.debug_bounds(selector).unwrap().center();
-        cx.simulate_click(center, Modifiers::default());
-    };
     let list = cx.debug_bounds("guide-select-rows").unwrap();
+    let track = cx.debug_bounds("guide-select-scrollbar").unwrap();
+    assert_eq!(track.top(), list.top());
+    assert_eq!(track.bottom(), list.bottom());
+    let click_track = |cx: &mut VisualTestContext, y| {
+        cx.simulate_click(point(track.center().x, y), Modifiers::default());
+    };
     let top = cx.debug_bounds("guide-slot-1").unwrap().top();
     assert!(cx.debug_bounds("guide-slot-8").unwrap().bottom() > list.bottom());
-    for _ in 0..8 {
-        click(cx, "guide-select-page-down");
-    }
+    click_track(cx, track.bottom() - px(1.));
     let last = cx.debug_bounds("guide-slot-8").unwrap();
     assert!(last.top() >= list.top() && last.bottom() <= list.bottom() + px(0.01));
-    for _ in 0..8 {
-        click(cx, "guide-select-page-up");
-    }
+    click_track(cx, track.top() + px(1.));
     assert_eq!(cx.debug_bounds("guide-slot-1").unwrap().top(), top);
 
-    click(cx, "guide-select-page-down");
+    click_track(cx, track.bottom() - px(1.));
     assert!(cx.debug_bounds("guide-slot-1").unwrap().top() < top);
     cx.simulate_visibility_change(WindowVisibility::Hidden);
     view.update(cx, |view, cx| {
@@ -207,7 +205,7 @@ fn page_buttons_reach_the_last_slot_and_reopening_or_replacing_slots_resets_to_t
     cx.run_until_parked();
     assert_eq!(cx.debug_bounds("guide-slot-1").unwrap().top(), top);
 
-    click(cx, "guide-select-page-down");
+    click_track(cx, track.bottom() - px(1.));
     assert!(cx.debug_bounds("guide-slot-1").unwrap().top() < top);
     let (replacement, _) = fixture(
         [1, 3, 4, 5, 6, 7, 8, 9]
@@ -489,10 +487,14 @@ fn selector_size_fits_its_rows_at_each_font_size() {
         cx.simulate_resize(gpui::size(gpui::px(width as f32), gpui::px(height as f32)));
         cx.run_until_parked();
         let first = cx.debug_bounds("guide-slot-1").unwrap();
+        let close = cx.debug_bounds("guide-close").unwrap();
         let import = cx.debug_bounds("guide-import").unwrap();
+        let track = cx.debug_bounds("guide-select-scrollbar").unwrap();
         let ratio = f32::from(font_size) / 14.;
         let slack = f32::from(gpui::px(height as f32) - import.bottom());
         assert!((slack - (8. * ratio + 1.)).abs() <= 2., "slack {slack}");
         assert!(import.left() >= first.left() && import.right() <= gpui::px(width as f32));
+        assert!(close.bottom() < first.top() && close.right() <= track.right());
+        assert!(first.right() <= track.left() && track.bottom() <= import.top());
     }
 }

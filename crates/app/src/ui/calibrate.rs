@@ -323,9 +323,54 @@ impl Render for CalibrateView {
         let can_save = state.can_save();
         let theme = cx.global::<Theme>();
         let inset = theme::px(12., scale);
+        let viewport = window.viewport_size();
         let width = theme
-            .px(240., scale)
-            .min((window.viewport_size().width - inset * 2.).max(gpui::px(0.)));
+            .px(192., scale)
+            .min((viewport.width - inset * 2.).max(gpui::px(0.)));
+        let gap = theme.px(6., scale);
+        let button_height = theme.px(theme::BUTTON_HEIGHT, scale);
+        let size_height = theme.px(20., scale);
+        let height = theme::px(2. * theme::BORDER_WIDTH, scale)
+            + theme.px(2. * theme::PANEL_PADDING_Y, scale)
+            + button_height * 2.
+            + gap
+            + if selection.is_some() {
+                size_height + gap
+            } else {
+                gpui::px(0.)
+            };
+        let right = (viewport.width - width - inset).max(inset);
+        let bottom = (viewport.height - height - inset).max(inset);
+        let corners = [self.panel_left, !self.panel_left]
+            .into_iter()
+            .flat_map(|left| [(left, false, inset), (left, true, bottom)])
+            .map(|(left, at_bottom, top)| (left, at_bottom, if left { inset } else { right }, top));
+        let (panel_left, at_bottom, x, y) = if let Some(rect) = selection {
+            let selection_x = theme::px(rect.x as f32, scale);
+            let selection_y = theme::px(rect.y as f32, scale);
+            let selection_right = selection_x + theme::px(rect.width as f32, scale);
+            let selection_bottom = selection_y + theme::px(rect.height as f32, scale);
+            let overlap = |(_, _, x, y): (bool, bool, gpui::Pixels, gpui::Pixels),
+                           margin: gpui::Pixels| {
+                let w = (x + width).min(selection_right + margin) - x.max(selection_x - margin);
+                let h = (y + height).min(selection_bottom + margin) - y.max(selection_y - margin);
+                w.as_f32().max(0.) * h.as_f32().max(0.)
+            };
+            corners
+                .min_by(|&a, &b| {
+                    overlap(a, gpui::px(0.))
+                        .total_cmp(&overlap(b, gpui::px(0.)))
+                        .then_with(|| overlap(a, gap).total_cmp(&overlap(b, gap)))
+                })
+                .unwrap()
+        } else {
+            (
+                self.panel_left,
+                false,
+                if self.panel_left { inset } else { right },
+                inset,
+            )
+        };
         let save = cx.listener(|view, event: &ClickEvent, _, cx| {
             if super::map_info::is_left_click(event)
                 && view.state.as_ref().is_some_and(CalibrateState::can_save)
@@ -337,10 +382,12 @@ impl Render for CalibrateView {
             theme::panel(theme, scale)
                 .id("calibrate-controls")
                 .absolute()
-                .when(self.panel_left, |panel| panel.left(inset))
-                .when(!self.panel_left, |panel| panel.right(inset))
-                .top(inset)
+                .debug_selector(|| "calibrate-controls".into())
+                .left(x)
+                .when(at_bottom, |panel| panel.bottom(inset))
+                .when(!at_bottom, |panel| panel.top(y))
                 .w(width)
+                .gap(gap)
                 .cursor_default()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(
@@ -348,8 +395,7 @@ impl Render for CalibrateView {
                         .flex()
                         .items_center()
                         .flex_shrink_0()
-                        .gap(theme.px(6., scale))
-                        .pr(theme.px(18., scale))
+                        .gap(gap)
                         .child(
                             div()
                                 .flex_1()
@@ -361,7 +407,11 @@ impl Render for CalibrateView {
                         )
                         .child(
                             theme::button(
-                                if self.panel_left { "→" } else { "←" },
+                                if panel_left {
+                                    "오른쪽으로"
+                                } else {
+                                    "왼쪽으로"
+                                },
                                 ButtonKind::Normal,
                                 theme,
                                 scale,
@@ -369,13 +419,23 @@ impl Render for CalibrateView {
                             .id("calibrate-move")
                             .debug_selector(|| "calibrate-move".into())
                             .on_click(cx.listener(
-                                |view, event: &ClickEvent, _, cx| {
+                                move |view, event: &ClickEvent, _, cx| {
                                     if super::map_info::is_left_click(event) {
-                                        view.panel_left = !view.panel_left;
+                                        view.panel_left = !panel_left;
                                         cx.notify();
                                     }
                                 },
                             )),
+                        )
+                        .child(
+                            super::guide_select::header_close(theme, scale)
+                                .id("calibrate-close")
+                                .debug_selector(|| "calibrate-close".into())
+                                .on_click(cx.listener(|_, event: &ClickEvent, _, cx| {
+                                    if super::map_info::is_left_click(event) {
+                                        cx.emit(CalibrateEvent::Cancel);
+                                    }
+                                })),
                         ),
                 )
                 .when_some(selection, |panel, rect| {
@@ -383,6 +443,7 @@ impl Render for CalibrateView {
                     panel.child(
                         div()
                             .flex_shrink_0()
+                            .h(size_height)
                             .truncate()
                             .text_color(if too_small {
                                 gpui::rgb(0xF2C2B8)
@@ -410,16 +471,6 @@ impl Render for CalibrateView {
                     .id("calibrate-save")
                     .debug_selector(|| "calibrate-save".into())
                     .when(can_save, move |button| button.on_click(save)),
-                )
-                .child(
-                    theme::close_button(theme, scale)
-                        .id("calibrate-close")
-                        .debug_selector(|| "calibrate-close".into())
-                        .on_click(cx.listener(|_, event: &ClickEvent, _, cx| {
-                            if super::map_info::is_left_click(event) {
-                                cx.emit(CalibrateEvent::Cancel);
-                            }
-                        })),
                 ),
         )
     }

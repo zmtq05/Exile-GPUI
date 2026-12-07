@@ -7,6 +7,7 @@ use super::{LocalKey, SettingsSection, SettingsWindow, closes_settings};
 use crate::ui::{
     hotkey_record::{RecordOutcome, record_key},
     map_info::is_left_click,
+    scrollbar::{TRACK_WIDTH, vertical_scrollbar},
     theme::{self, Theme},
 };
 
@@ -111,6 +112,7 @@ impl Render for SettingsWindow {
             .flex_shrink_0()
             .min_h_0()
             .overflow_y_scroll()
+            .track_scroll(&self.nav_scroll)
             .gap(theme.px(2., scale));
         for (index, ((label, sections), caption)) in SettingsSection::GROUPS
             .into_iter()
@@ -164,7 +166,7 @@ impl Render for SettingsWindow {
                         .h(theme.px(32., scale))
                         .ml(theme.px(10., scale))
                         .pl(theme.px(8., scale))
-                        .pr(theme.px(16., scale))
+                        .pr(theme.px(6., scale) + theme::px(TRACK_WIDTH, scale))
                         .rounded_l(theme.px(4., scale))
                         .whitespace_nowrap()
                         .cursor_pointer()
@@ -196,6 +198,8 @@ impl Render for SettingsWindow {
                             this.character.update(cx, |view, _| view.reset());
                             this.edits.cancel_recording();
                             this.section.set(section);
+                            this.content_scroll
+                                .set_offset(gpui::point(gpui::px(0.), gpui::px(0.)));
                             if section == SettingsSection::SearchStrings {
                                 this.enter_search(cx);
                             }
@@ -338,9 +342,17 @@ impl Render for SettingsWindow {
                     .min_h_0()
                     // Let the click finish before removing the warning and shifting the form.
                     .capture_any_mouse_up(cx.listener(|this, _, _, cx| this.disarm_close(cx)))
-                    .child(nav)
                     .child(
                         div()
+                            .relative()
+                            .flex()
+                            .flex_shrink_0()
+                            .min_h_0()
+                            .child(nav)
+                            .child(vertical_scrollbar(&self.nav_scroll, "settings-nav", scale)),
+                    )
+                    .child({
+                        let content = div()
                             .id(selected_section.token())
                             .flex()
                             .flex_col()
@@ -348,8 +360,10 @@ impl Render for SettingsWindow {
                             .min_w_0()
                             .min_h_0()
                             .overflow_y_scroll()
+                            .track_scroll(&self.content_scroll)
                             .px(theme.px(20., scale))
-                            .py(theme.px(16., scale))
+                            .pt(theme.px(14., scale))
+                            .pb(theme.px(10., scale))
                             .child(
                                 div()
                                     .flex()
@@ -419,15 +433,27 @@ impl Render for SettingsWindow {
                                     content.child(
                                         div()
                                             .flex_shrink_0()
-                                            .mt(theme.px(10., scale))
+                                            .mt(theme.px(4., scale))
                                             .text_center()
                                             .text_size(theme.px(10., scale))
                                             .text_color(theme::SETTINGS_CARD_BORDER)
                                             .child("─── ◆ ───"),
                                     )
                                 },
-                            ),
-                    ),
+                            );
+                        div()
+                            .relative()
+                            .flex()
+                            .flex_auto()
+                            .min_w_0()
+                            .min_h_0()
+                            .child(content)
+                            .child(vertical_scrollbar(
+                                &self.content_scroll,
+                                "settings-content",
+                                scale,
+                            ))
+                    }),
             );
         frame.when(self.edits.show_band(), |frame| {
             let band = self.apply_band(scale, cx);

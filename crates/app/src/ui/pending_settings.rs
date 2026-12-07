@@ -10,6 +10,7 @@ pub enum PendingValue {
     Number(u32),
     Text(String),
     Bool(bool),
+    VendorMode(exile_core::settings::VendorAlert),
 }
 
 type Resolve = dyn Fn(&Hotkey) -> Result<ResolvedKey, String>;
@@ -100,6 +101,8 @@ impl PendingSettings {
             (PasteDelayMs, Number(value)) => pending.timing.paste_delay_ms = value,
             (WheelThrottleMs, Number(value)) => pending.timing.wheel_throttle_ms = value,
             (LookaheadSteps, Number(value)) => pending.progress.lookahead_steps = value,
+            (VendorAlert, VendorMode(value)) => pending.vendor_alert = value,
+            (VendorAlertMaxLevel, Number(value)) => pending.vendor_alert_max_level = value,
             (Tolerance, Number(value)) => pending.capture.tolerance = value,
             (Panel, Bool(value)) => pending.debug.panel = value,
             (ForceRedraw, Bool(value)) => pending.debug.force_redraw = value,

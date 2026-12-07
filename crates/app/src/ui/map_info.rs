@@ -9,16 +9,35 @@ use exile_platform::{
     window::{self, WindowMode},
 };
 use gpui::{
-    AsyncApp, ClickEvent, Context, Div, EventEmitter, FontWeight, MouseButton, Pixels, Point,
-    Render, Rgba, ScrollHandle, SharedString, Stateful, Subscription, Window, WindowId, div, point,
-    prelude::*, px, rgb,
+    AsyncApp, ClickEvent, Context, Div, EventEmitter, FontWeight, MouseButton, Point, Render, Rgba,
+    ScrollHandle, SharedString, Subscription, Window, WindowId, div, prelude::*, rgb,
 };
 
-use super::theme::{self, ButtonKind, Theme};
+use super::{
+    scrollbar::{TRACK_WIDTH, vertical_scrollbar},
+    theme::{self, ButtonKind, Theme},
+};
 use crate::overlay::{
     OverlayWindow, adopt_overlay, gem_links_rect, open_hidden_overlay, place_overlay_and_measure,
 };
 
+pub(super) fn action_button(
+    label: impl Into<SharedString>,
+    kind: ButtonKind,
+    theme: &Theme,
+    scale: f32,
+) -> Div {
+    let selected = kind == ButtonKind::Primary;
+    theme::settings_button(label, kind, theme, scale)
+        .rounded(theme.px(4., scale))
+        .border(theme::px(theme::BORDER_WIDTH, scale))
+        .border_color(if selected {
+            theme::ACCENT
+        } else {
+            theme::BUTTON_BORDER
+        })
+        .bg(rgb(if selected { 0x332E20 } else { 0x232323 }))
+}
 const CRITICAL: Rgba = Rgba {
     r: 1.,
     g: 0.44,
@@ -100,10 +119,19 @@ fn mod_row(modifier: &MatchedMod, theme: &Theme, scale: f32) -> Div {
                         .text_color(color)
                         .child(modifier.label),
                 )
-                .child(
-                    div()
-                        .text_color(theme::MUTED_TEXT)
-                        .child(modifier.raw_line.clone()),
+                .when(
+                    !modifier
+                        .label
+                        .split_whitespace()
+                        .eq(modifier.raw_line.split_whitespace()),
+                    |text| {
+                        text.child(
+                            div()
+                                .debug_selector(move || format!("map-info-mod-raw-{id}"))
+                                .text_color(theme::MUTED_TEXT)
+                                .child(modifier.raw_line.clone()),
+                        )
+                    },
                 ),
         )
 }
@@ -188,7 +216,7 @@ impl Render for MapInfoView {
                     "위험 모드만".into()
                 };
                 risk.child(
-                    theme::settings_button(label.clone(), ButtonKind::Normal, theme, scale)
+                    action_button(label.clone(), ButtonKind::Normal, theme, scale)
                         .id("map-info-toggle-mods")
                         .debug_selector(move || format!("map-info-toggle-mods:{label}"))
                         .on_click(cx.listener(|view, event: &ClickEvent, _, cx| {
@@ -230,13 +258,6 @@ impl Render for MapInfoView {
                             )
                             .child(properties),
                     )
-                    .children(scroll_page_buttons(
-                        &self.scroll,
-                        "map-info",
-                        theme,
-                        scale,
-                        cx,
-                    ))
                     .child(
                         theme::settings_button("✕", ButtonKind::Normal, theme, scale)
                             .id("map-info-close")
@@ -273,42 +294,52 @@ impl Render for MapInfoView {
                 |panel| {
                     panel.child(
                         div()
-                            .id("map-info-mods")
-                            .debug_selector(|| "map-info-mods".into())
-                            .track_scroll(&self.scroll)
+                            .relative()
+                            .flex()
+                            .flex_col()
                             .flex_1()
                             .min_h_0()
-                            .overflow_y_scroll()
-                            .children(report.unknown_mods.iter().enumerate().map(
-                                |(index, raw_line)| {
-                                    div()
-                                        .debug_selector(move || {
-                                            format!("map-info-unknown-mod-{index}")
-                                        })
-                                        .text_color(theme::MUTED_TEXT)
-                                        .truncate()
-                                        .child(raw_line.replace(['\r', '\n'], " "))
-                                },
-                            ))
-                            .children(
-                                report
-                                    .mods
-                                    .iter()
-                                    .filter(|modifier| {
-                                        !compact
-                                            || matches!(
-                                                modifier.danger,
-                                                ModDanger::Critical | ModDanger::Warn
-                                            )
-                                    })
-                                    .map(|modifier| mod_row(modifier, theme, scale)),
-                            ),
+                            .child(
+                                div()
+                                    .id("map-info-mods")
+                                    .debug_selector(|| "map-info-mods".into())
+                                    .track_scroll(&self.scroll)
+                                    .flex_1()
+                                    .min_h_0()
+                                    .overflow_y_scroll()
+                                    .pr(theme::px(TRACK_WIDTH, scale))
+                                    .children(report.unknown_mods.iter().enumerate().map(
+                                        |(index, raw_line)| {
+                                            div()
+                                                .debug_selector(move || {
+                                                    format!("map-info-unknown-mod-{index}")
+                                                })
+                                                .text_color(theme::MUTED_TEXT)
+                                                .truncate()
+                                                .child(raw_line.replace(['\r', '\n'], " "))
+                                        },
+                                    ))
+                                    .children(
+                                        report
+                                            .mods
+                                            .iter()
+                                            .filter(|modifier| {
+                                                !compact
+                                                    || matches!(
+                                                        modifier.danger,
+                                                        ModDanger::Critical | ModDanger::Warn
+                                                    )
+                                            })
+                                            .map(|modifier| mod_row(modifier, theme, scale)),
+                                    ),
+                            )
+                            .child(vertical_scrollbar(&self.scroll, "map-info", scale)),
                     )
                 },
             )
             .when(self.has_item_links, |panel| {
                 panel.child(
-                    theme::settings_button("아이템 링크 열기", ButtonKind::Primary, theme, scale)
+                    action_button("아이템 링크 열기", ButtonKind::Primary, theme, scale)
                         .id("map-info-item-links")
                         .debug_selector(|| "map-info-item-links".into())
                         .on_click(cx.listener(|_, event: &ClickEvent, _, cx| {
@@ -334,52 +365,6 @@ impl Render for MapInfoView {
 pub(super) fn is_left_click(event: &ClickEvent) -> bool {
     matches!(event, ClickEvent::Mouse(event)
         if event.down.button == MouseButton::Left && event.up.button == MouseButton::Left)
-}
-
-pub(super) fn page_offset(
-    offset_y: Pixels,
-    max_y: Pixels,
-    viewport_h: Pixels,
-    down: bool,
-) -> Pixels {
-    if max_y <= px(0.) || viewport_h <= px(0.) {
-        return px(0.);
-    }
-    let step = viewport_h * 0.9;
-    let next = if down {
-        offset_y - step
-    } else {
-        offset_y + step
-    };
-    next.clamp(-max_y, px(0.))
-}
-
-pub(super) fn scroll_page_buttons<V: 'static>(
-    handle: &ScrollHandle,
-    prefix: &'static str,
-    theme: &Theme,
-    scale: f32,
-    cx: &Context<V>,
-) -> [Stateful<Div>; 2] {
-    [(0usize, "▲", "up", false), (1, "▼", "down", true)].map(|(index, label, direction, down)| {
-        let handle = handle.clone();
-        theme::settings_button(label, ButtonKind::Normal, theme, scale)
-            .id((prefix, index))
-            .debug_selector(move || format!("{prefix}-page-{direction}"))
-            .on_click(cx.listener(move |_, click: &ClickEvent, _, cx| {
-                if is_left_click(click) {
-                    let off = handle.offset();
-                    let next_y = page_offset(
-                        off.y,
-                        handle.max_offset().y,
-                        handle.bounds().size.height,
-                        down,
-                    );
-                    handle.set_offset(point(off.x, next_y));
-                    cx.notify();
-                }
-            }))
-    })
 }
 
 pub(crate) enum MapInfoPlacement {
@@ -540,28 +525,5 @@ impl MapInfoWindow {
             hook.clear_item_menu();
         }
         self.window.close(cx);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn page_offset_moves_by_ninety_percent_of_the_viewport() {
-        assert_eq!(page_offset(px(-120.), px(400.), px(100.), true), px(-210.));
-        assert_eq!(page_offset(px(-120.), px(400.), px(100.), false), px(-30.));
-    }
-
-    #[test]
-    fn page_offset_clamps_to_the_scroll_range() {
-        assert_eq!(page_offset(px(-10.), px(200.), px(100.), false), px(0.));
-        assert_eq!(page_offset(px(-190.), px(200.), px(100.), true), px(-200.));
-    }
-
-    #[test]
-    fn page_offset_returns_to_top_without_scrollable_content_or_viewport() {
-        assert_eq!(page_offset(px(-20.), px(0.), px(100.), true), px(0.));
-        assert_eq!(page_offset(px(-20.), px(200.), px(0.), false), px(0.));
     }
 }

@@ -13,7 +13,8 @@ use exile_platform::{
 use gpui::{AsyncApp, Context, ScrollHandle, SharedString, Window, div, prelude::*};
 
 use super::{
-    map_info::{is_left_click, scroll_page_buttons},
+    map_info::is_left_click,
+    scrollbar::{TRACK_WIDTH, vertical_scrollbar},
     theme::{self, ButtonKind, Theme},
 };
 use crate::{
@@ -559,16 +560,25 @@ impl Render for NoticeView {
                 .max_h(theme::px(self.viewport.1 as f32, scale))
                 .child(
                     div()
-                        .id("notice-body")
-                        .debug_selector(|| "notice-body".into())
+                        .relative()
+                        .flex()
+                        .flex_col()
                         .min_h_0()
-                        .overflow_y_scroll()
-                        .track_scroll(&self.scroll)
                         .child(
                             div()
-                                .debug_selector(|| "notice-text".into())
-                                .child(self.text.clone()),
-                        ),
+                                .id("notice-body")
+                                .debug_selector(|| "notice-body".into())
+                                .min_h_0()
+                                .overflow_y_scroll()
+                                .track_scroll(&self.scroll)
+                                .child(
+                                    div()
+                                        .debug_selector(|| "notice-text".into())
+                                        .pr(theme::px(TRACK_WIDTH, scale))
+                                        .child(self.text.clone()),
+                                ),
+                        )
+                        .child(vertical_scrollbar(&self.scroll, "notice", scale)),
                 )
                 .child(
                     div()
@@ -586,18 +596,22 @@ impl Render for NoticeView {
                                         on_choice(ChoiceClick { id, action });
                                     }
                                 })
-                        }))
-                        .children(scroll_page_buttons(
-                            &self.scroll,
-                            "notice",
-                            theme,
-                            scale,
-                            cx,
-                        )),
+                        })),
                 );
         } else {
             panel = panel.child(self.text.clone());
         }
+        let border = theme::px(theme::BORDER_WIDTH, scale);
+        let panel = panel.child(
+            div()
+                .absolute()
+                .left_0()
+                .top(border)
+                .bottom(border)
+                .w(theme::px(3., scale))
+                .rounded(theme::px(1., scale))
+                .bg(theme::ACCENT),
+        );
         let measured = Rc::clone(&self.measured);
         div()
             .w(width)

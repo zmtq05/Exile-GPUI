@@ -3,11 +3,10 @@ use gpui::{
 };
 
 use super::{
-    map_info::{is_left_click, scroll_page_buttons},
+    map_info::is_left_click,
+    scrollbar::{TRACK_WIDTH, vertical_scrollbar},
     theme::{self, Theme},
 };
-
-const PAGE_GAP: f32 = 6.;
 
 pub enum ItemMenuEvent {
     Picked(usize),
@@ -32,8 +31,7 @@ impl ItemMenuWindow {
 
     pub(crate) fn height(rows: usize, font_size: u8) -> u32 {
         let scale = f32::from(font_size) / theme::FONT_SIZE;
-        let content =
-            (rows as f32 + 1.) * theme::BUTTON_HEIGHT + 2. * theme::PANEL_PADDING_Y + PAGE_GAP;
+        let content = rows as f32 * theme::BUTTON_HEIGHT + 2. * theme::PANEL_PADDING_Y;
         (content * scale + 2. * theme::BORDER_WIDTH).ceil() as u32
     }
 }
@@ -72,35 +70,27 @@ impl Render for ItemMenuWindow {
                     }
                 }))
         });
-        theme::panel(theme, scale)
-            .size_full()
-            .gap(theme.px(PAGE_GAP, scale))
-            .child(
-                div()
-                    .id("item-links")
-                    .debug_selector(|| "item-links".into())
-                    .min_h_0()
-                    .flex_1()
-                    .flex()
-                    .flex_col()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.scroll)
-                    .children(rows),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_shrink_0()
-                    .h(theme.px(theme::BUTTON_HEIGHT, scale))
-                    .items_center()
-                    .justify_end()
-                    .children(scroll_page_buttons(
-                        &self.scroll,
-                        "item-menu",
-                        theme,
-                        scale,
-                        cx,
-                    )),
-            )
+        theme::panel(theme, scale).size_full().child(
+            div()
+                .relative()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .child(
+                    div()
+                        .id("item-links")
+                        .debug_selector(|| "item-links".into())
+                        .min_h_0()
+                        .flex_1()
+                        .flex()
+                        .flex_col()
+                        .overflow_y_scroll()
+                        .track_scroll(&self.scroll)
+                        .pr(theme::px(TRACK_WIDTH, scale))
+                        .children(rows),
+                )
+                .child(vertical_scrollbar(&self.scroll, "item-menu", scale)),
+        )
     }
 }

@@ -19,7 +19,8 @@ use gpui::{
 
 use super::{
     SessionModel,
-    map_info::{is_left_click, scroll_page_buttons},
+    map_info::is_left_click,
+    scrollbar::{TRACK_WIDTH, vertical_scrollbar},
     theme::{self, Theme},
 };
 use crate::overlay::{
@@ -353,6 +354,7 @@ impl Render for GemCutView {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
+            .pr(theme::px(TRACK_WIDTH, scale))
             .child(
                 div()
                     .flex()
@@ -417,14 +419,7 @@ impl Render for GemCutView {
                             .min_w_0()
                             .font_weight(FontWeight::BOLD)
                             .child("젬 세공"),
-                    )
-                    .children(scroll_page_buttons(
-                        &self.scroll,
-                        "gem-cut",
-                        theme,
-                        scale,
-                        cx,
-                    )),
+                    ),
             )
             .when_some(
                 self.sets
@@ -459,7 +454,16 @@ impl Render for GemCutView {
                         })),
                 )
             })
-            .child(body)
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .child(body)
+                    .child(vertical_scrollbar(&self.scroll, "gem-cut", scale)),
+            )
     }
 }
 
@@ -660,7 +664,7 @@ mod tests {
     }
 
     #[test]
-    fn narrow_gem_cut_page_buttons_reach_the_last_wrapped_search_batch() {
+    fn narrow_gem_cut_scrollbar_reaches_the_last_wrapped_search_batch() {
         let picked = Rc::new(RefCell::new(Vec::new()));
         let callback = Rc::clone(&picked);
         let mut app = test_app();
@@ -688,36 +692,32 @@ mod tests {
         cx.simulate_resize(size(px(130.), px(120.)));
         cx.run_until_parked();
         let list = cx.debug_bounds("gem-cut-scroll").unwrap();
-        let up = cx.debug_bounds("gem-cut-page-up").unwrap();
-        let down = cx.debug_bounds("gem-cut-page-down").unwrap();
+        let track = cx.debug_bounds("gem-cut-scrollbar").unwrap();
+        let down = point(track.center().x, track.bottom() - px(1.));
+        let up = point(track.center().x, track.top() + px(1.));
         let first = cx.debug_bounds("gem-cut-button-Group:검색 1/24").unwrap();
         let last = "gem-cut-button-Group:검색 24/24";
         let is_visible = |cx: &mut VisualTestContext| {
             cx.debug_bounds(last)
                 .is_some_and(|row| list.contains(&row.center()))
         };
-        assert!(up.left() >= px(0.) && down.right() <= px(130.));
-        assert!(up.right() <= down.left());
-        assert!(up.bottom() <= list.top() && down.bottom() <= list.top());
+        assert!(track.right() <= px(130.));
+        assert_eq!(track.top(), list.top());
+        assert_eq!(track.bottom(), list.bottom());
         assert!(cx.debug_bounds(last).unwrap().top() > first.top());
         assert!(!is_visible(cx));
 
-        for _ in 0..24 {
-            cx.simulate_click(down.center(), Modifiers::default());
-            cx.run_until_parked();
-            if is_visible(cx) {
-                break;
-            }
-        }
+        cx.simulate_click(down, Modifiers::default());
+        cx.run_until_parked();
         assert!(is_visible(cx));
-        assert_eq!(cx.debug_bounds("gem-cut-page-down").unwrap(), down);
+        assert_eq!(cx.debug_bounds("gem-cut-scrollbar").unwrap(), track);
         let target = cx.debug_bounds(last).unwrap().center();
         cx.simulate_click(target, Modifiers::default());
         cx.run_until_parked();
         assert_eq!(*picked.borrow(), ["^batch 24$"]);
 
         let last_at_bottom = cx.debug_bounds(last).unwrap();
-        cx.simulate_click(up.center(), Modifiers::default());
+        cx.simulate_click(up, Modifiers::default());
         cx.run_until_parked();
         assert!(cx.debug_bounds(last).unwrap().top() > last_at_bottom.top());
     }

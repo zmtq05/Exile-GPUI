@@ -1,7 +1,10 @@
 use exile_core::{
     chat_macros::{FAST_TRAVEL_DESTINATIONS, MAX_CUSTOM_COMMANDS, normalize_command},
     map_info::{ModDanger, all_rules, effective_danger},
-    settings::{FieldError, Hotkey, SettingKey, SettingKey::*, binding_label},
+    settings::{
+        FieldError, Hotkey, SettingKey, SettingKey::*, VENDOR_ALERT_MAX_LEVEL_RANGE,
+        VendorAlert as VendorAlertMode, binding_label,
+    },
 };
 use gpui::{
     ClickEvent, Context, Div, Focusable as _, SharedString, TextRun, container_query, div,
@@ -17,6 +20,7 @@ use super::{
 use crate::ui::{
     map_info::is_left_click,
     pending_settings::PendingValue,
+    scrollbar::{TRACK_WIDTH, vertical_scrollbar},
     theme::{self, Theme},
 };
 
@@ -29,26 +33,24 @@ impl SettingsWindow {
         let keys = &self.edits.pending.pending().hotkeys;
         let theme = cx.global::<Theme>();
         let can_reset = self.edits.can_restore_hotkey_defaults();
-        let reset = theme::settings_card_row(theme, scale).child(
-            div().flex().flex_wrap().child(edit_button(
-                "모든 섹션의 단축키를 기본값으로 복원",
-                if can_reset {
-                    "settings-hotkeys-reset"
-                } else {
-                    "settings-hotkeys-reset-disabled"
+        let reset = div().flex().flex_wrap().child(edit_button(
+            "모든 섹션의 단축키를 기본값으로 복원",
+            if can_reset {
+                "settings-hotkeys-reset"
+            } else {
+                "settings-hotkeys-reset-disabled"
+            }
+            .into(),
+            can_reset,
+            theme,
+            scale,
+            cx,
+            |this, cx| {
+                if this.edits.restore_hotkey_defaults() {
+                    cx.notify();
                 }
-                .into(),
-                can_reset,
-                theme,
-                scale,
-                cx,
-                |this, cx| {
-                    if this.edits.restore_hotkey_defaults() {
-                        cx.notify();
-                    }
-                },
-            )),
-        );
+            },
+        ));
         div()
             .flex()
             .flex_col()
@@ -56,7 +58,7 @@ impl SettingsWindow {
             .child(theme::settings_group(
                 "공통 단축키",
                 theme::settings_card_rows(
-                    std::iter::once(reset).chain(self.hotkey_rows(&COMMON_HOTKEYS, scale, cx)),
+                    self.hotkey_rows(&COMMON_HOTKEYS, scale, cx),
                     theme,
                     scale,
                 ),
@@ -73,6 +75,7 @@ impl SettingsWindow {
                 theme,
                 scale,
             ))
+            .child(reset)
     }
 
     pub(in crate::ui::settings_window) fn chat_macro_section(
@@ -85,6 +88,15 @@ impl SettingsWindow {
             .flex()
             .flex_col()
             .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
+            .when(
+                self.feature_is_off(super::SettingsSection::ChatMacros),
+                |section| {
+                    section.child(
+                        theme::settings_secondary(theme, scale)
+                            .child("단축키를 지정하면 채팅 매크로가 활성화됩니다"),
+                    )
+                },
+            )
             .child(theme::settings_group(
                 "매크로 단축키",
                 theme::settings_card_rows(
@@ -108,6 +120,100 @@ impl SettingsWindow {
                 theme,
                 scale,
             ))
+    }
+
+    fn step_vendor_alert_level(&mut self, delta: i8, cx: &mut Context<Self>) {
+        let settings = self.edits.pending.pending();
+        if settings.vendor_alert == VendorAlertMode::Off || self.edits.is_saving() {
+            return;
+        }
+        let level = settings
+            .vendor_alert_max_level
+            .saturating_add_signed(i32::from(delta))
+            .clamp(
+                *VENDOR_ALERT_MAX_LEVEL_RANGE.start(),
+                *VENDOR_ALERT_MAX_LEVEL_RANGE.end(),
+            );
+        self.edits
+            .set(SettingKey::VendorAlertMaxLevel, PendingValue::Number(level));
+        cx.notify();
+    }
+
+    pub(in crate::ui::settings_window) fn vendor_alert_rows(
+        &self,
+        scale: f32,
+        cx: &Context<Self>,
+    ) -> [Div; 2] {
+        let theme = cx.global::<Theme>();
+        let settings = self.edits.pending.pending();
+        let ready = !self.edits.is_saving();
+        let mode = settings.vendor_alert;
+        let level = settings.vendor_alert_max_level;
+        let enabled = ready && mode != VendorAlertMode::Off;
+        let choices = div().flex().gap(theme.px(4., scale)).children(
+            [
+                (VendorAlertMode::Off, "끄기", "settings-vendor-alert-off"),
+                (VendorAlertMode::Town, "마을", "settings-vendor-alert-town"),
+                (
+                    VendorAlertMode::LevelUp,
+                    "레벨업",
+                    "settings-vendor-alert-level-up",
+                ),
+            ]
+            .map(|(choice, label, id)| {
+                let kind = button_kind(ready, choice == mode);
+                theme::settings_control(label, kind, theme, scale)
+                    .debug_selector(move || id.into())
+                    .id(id)
+                    .capture_any_mouse_down(cx.listener(Self::block_composing_press))
+                    .when(ready, |button| {
+                        button.on_click(cx.listener(move |this, click, _, cx| {
+                            if is_left_click(click) && !this.any_composing(cx) {
+                                this.edits
+                                    .set(SettingKey::VendorAlert, PendingValue::VendorMode(choice));
+                                cx.notify();
+                            }
+                        }))
+                    })
+            }),
+        );
+        let step = |delta, enabled, id| {
+            Self::step_button(delta, enabled, id, Self::step_vendor_alert_level, scale, cx)
+        };
+        [
+            theme::settings_card_row(theme, scale).child(
+                theme::settings_single_row(theme, scale)
+                    .child(self.setting_label("상점 갱신 배지", None))
+                    .child(choices),
+            ),
+            theme::settings_card_row(theme, scale).child(
+                theme::settings_single_row(theme, scale)
+                    .child(self.setting_label("배지 최대 레벨", None))
+                    .child(
+                        theme::settings_stepper(theme, scale)
+                            .child(step(
+                                -1,
+                                enabled && level > *VENDOR_ALERT_MAX_LEVEL_RANGE.start(),
+                                "settings-vendor-alert-level-minus",
+                            ))
+                            .child(
+                                theme::settings_stepper_value(theme, scale)
+                                    .when(!enabled, |value| {
+                                        value.text_color(theme::SETTINGS_DISABLED_TEXT)
+                                    })
+                                    .debug_selector(move || {
+                                        format!("settings-vendor-alert-level:{level}")
+                                    })
+                                    .child(level.to_string()),
+                            )
+                            .child(step(
+                                1,
+                                enabled && level < *VENDOR_ALERT_MAX_LEVEL_RANGE.end(),
+                                "settings-vendor-alert-level-plus",
+                            )),
+                    ),
+            ),
+        ]
     }
 
     pub(in crate::ui::settings_window) fn guide_hotkey_rows(
@@ -139,7 +245,14 @@ impl SettingsWindow {
             .flex_col()
             .w_full()
             .gap(theme.px(4., scale))
-            .child(theme::settings_secondary(theme, scale).child("짧게 누름: /hideout (고정)"))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(theme.px(6., scale))
+                    .child(theme::settings_secondary(theme, scale).child("짧게 누름"))
+                    .child("/hideout (고정)"),
+            )
             .children(list.iter().enumerate().map(|(i, dest)| {
                 let prefix = format!("settings-fast_travel-{i}");
                 let selector = format!("{prefix}:{dest}");
@@ -175,7 +288,7 @@ impl SettingsWindow {
                         .filter(|dest| !list.iter().any(|item| item == dest))
                         .map(|dest| {
                             edit_button(
-                                format!("/{dest}"),
+                                format!("+ /{dest}"),
                                 format!("settings-fast_travel-add-{dest}"),
                                 ready,
                                 theme,
@@ -489,7 +602,13 @@ impl SettingsWindow {
                                     .child(count),
                             )
                             .child(reset),
+                    )
+                    .child(
+                        theme::settings_secondary(theme, scale)
+                            .mt(theme.px(5., scale))
+                            .child("모드를 클릭해 치명·주의·무시로 바꿀 수 있습니다"),
                     );
+
                 let query = self.map_mod_query.as_str();
                 static SEARCH_FIELDS: std::sync::LazyLock<Vec<Vec<String>>> =
                     std::sync::LazyLock::new(|| {
@@ -619,9 +738,12 @@ impl SettingsWindow {
                     .flex_1()
                     .min_h_0()
                     .gap(gap)
-                    .px(theme.px(14., scale))
-                    .py(theme.px(9., scale))
+                    .pl(theme.px(14., scale))
+                    .pr(theme.px(4., scale) + theme::px(TRACK_WIDTH, scale))
+                    .pt(theme.px(9., scale))
+                    .pb(theme.px(18., scale))
                     .overflow_y_scroll()
+                    .track_scroll(&self.map_mod_scroll)
                     .when(empty, |list| {
                         list.child(
                             theme::settings_secondary(theme, scale)
@@ -647,7 +769,31 @@ impl SettingsWindow {
                             .flex_1()
                             .min_h_0()
                             .child(toolbar)
-                            .child(list),
+                            .child(
+                                div()
+                                    .relative()
+                                    .flex()
+                                    .flex_col()
+                                    .flex_1()
+                                    .min_h_0()
+                                    .child(list)
+                                    .child(vertical_scrollbar(
+                                        &self.map_mod_scroll,
+                                        "settings-map-mods",
+                                        scale,
+                                    )),
+                            )
+                            .when(!empty, |card| {
+                                card.child(
+                                    theme::settings_secondary(theme, scale)
+                                        .flex_shrink_0()
+                                        .px(theme.px(14., scale))
+                                        .py(theme.px(4., scale))
+                                        .border_t(theme::px(theme::BORDER_WIDTH, scale))
+                                        .border_color(theme::SETTINGS_DIVIDER)
+                                        .child("스크롤하여 모드 더 보기"),
+                                )
+                            }),
                         theme,
                         scale,
                     )
@@ -936,7 +1082,7 @@ impl SettingsWindow {
                     .debug_selector(move || format!("settings-{}", key.name()))
                     .child(control),
             )
-            .when(
+            .when_else(
                 matches!(
                     key,
                     GuideHint
@@ -966,6 +1112,7 @@ impl SettingsWindow {
                             }),
                     )
                 },
+                |row| row.child(theme::settings_clear(false, theme, scale).opacity(0.)),
             );
         self.field_row(key, Some(binding_label(key.name())), control, scale, cx)
     }
@@ -1179,7 +1326,7 @@ fn value_help(key: SettingKey) -> Option<&'static str> {
         CopyWaitMs => "아이템 정보를 복사한 뒤 클립보드를 읽기까지 기다리는 시간입니다.",
         PasteDelayMs => "검색 문자열을 붙여넣을 때 다음 입력 전까지 기다리는 시간입니다.",
         WheelThrottleMs => "연달아 돌린 휠을 새 붙여넣기로 처리하는 최소 간격입니다.",
-        OmniLongPressMs => "omni 키나 채팅 매크로 키를 길게 눌렀다고 판단하는 시간입니다.",
+        OmniLongPressMs => "Omni 키나 채팅 매크로 키를 길게 눌렀다고 판단하는 시간입니다.",
         FastTravelDestinations => {
             "짧게 누르면 /hideout, 길게 누르면 이 순서의 메뉴. PoE2는 guild만 사용"
         }

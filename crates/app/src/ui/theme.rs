@@ -440,7 +440,19 @@ pub(super) fn settings_key(
     } else {
         button
             .min_w(theme.px(96., scale))
-            .text_color(SETTINGS_PLACEHOLDER)
+            .px(theme.px(8., scale))
+            .border(px(BORDER_WIDTH, scale))
+            .border_color(SETTINGS_KEY_BORDER)
+            .bg(if enabled {
+                SETTINGS_INSET
+            } else {
+                SETTINGS_DISABLED
+            })
+            .text_color(if enabled {
+                SETTINGS_LABEL
+            } else {
+                SETTINGS_DISABLED_TEXT
+            })
             .when(enabled, |button| {
                 button.hover(|style| style.bg(SETTINGS_KEY_BACKGROUND))
             })

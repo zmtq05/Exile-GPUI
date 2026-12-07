@@ -238,6 +238,8 @@ fn vendor_alert_max_level() -> u32 {
     65
 }
 
+pub const VENDOR_ALERT_MAX_LEVEL_RANGE: RangeInclusive<u32> = 1..=100;
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
@@ -254,6 +256,7 @@ pub struct Settings {
     pub debug: Debug,
     pub ui: Ui,
     pub vendor_alert: VendorAlert,
+    #[serde(deserialize_with = "validate::vendor_alert_max_level")]
     pub vendor_alert_max_level: u32,
 }
 
@@ -336,29 +339,36 @@ impl Settings {
 }
 
 macro_rules! setting_keys {
-    ($($section:ident { $($key:ident => $field:ident: $value:ident),+ $(,)? }),+ $(,)?) => {
+    (
+        root { $($root_key:ident => $root_field:ident: $root_value:ident),+ $(,)? },
+        $($section:ident { $($key:ident => $field:ident: $value:ident),+ $(,)? }),+ $(,)?
+    ) => {
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
         pub enum SettingKey {
+            $($root_key,)+
             $($( $key, )+)+
         }
 
         impl SettingKey {
-            pub const ALL: [Self; 35] = [$($( Self::$key, )+)+];
+            pub const ALL: [Self; 37] = [$(Self::$root_key,)+ $($( Self::$key, )+)+];
 
             pub const fn section(self) -> &'static str {
                 match self {
+                    $(Self::$root_key)|+ => "",
                     $($( Self::$key )|+ => stringify!($section),)+
                 }
             }
 
             pub const fn name(self) -> &'static str {
                 match self {
+                    $(Self::$root_key => stringify!($root_field),)+
                     $($( Self::$key => stringify!($field), )+)+
                 }
             }
 
             fn value(self, settings: &Settings) -> SettingValue<'_> {
                 match self {
+                    $(Self::$root_key => SettingValue::$root_value(&settings.$root_field),)+
                     $($( Self::$key => SettingValue::$value(&settings.$section.$field), )+)+
                 }
             }
@@ -367,6 +377,10 @@ macro_rules! setting_keys {
 }
 
 setting_keys! {
+    root {
+        VendorAlert => vendor_alert: VendorAlert,
+        VendorAlertMaxLevel => vendor_alert_max_level: Number,
+    },
     paths {
         GameDir => game_dir: Text,
         LogFile => log_file: Text,

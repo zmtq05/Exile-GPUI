@@ -314,6 +314,51 @@ mod view {
     }
 
     #[test]
+    fn controls_move_off_the_selection_and_align_the_header_buttons() {
+        let mut app = TestAppContext::single();
+        app.update(|cx| {
+            cx.set_global(Theme {
+                font_family: "Malgun Gothic".into(),
+                font_size: 14,
+            })
+        });
+        let (view, cx) = app.add_window_view(|_, _| CalibrateView::default());
+        cx.simulate_scale_factor_change(1.);
+        cx.simulate_resize(gpui::size(px(640.), px(480.)));
+        view.update_in(cx, |view, _, cx| {
+            view.set_image(
+                Image::new(640, 480, vec![0; 640 * 480 * 4]).unwrap(),
+                &CalibrationTarget {
+                    id: "vendor".into(),
+                    name: "상인".into(),
+                },
+                cx,
+            );
+        });
+        cx.run_until_parked();
+        let original = cx.debug_bounds("calibrate-controls").unwrap();
+        let modifiers = Modifiers::default();
+        cx.simulate_mouse_down(point(px(320.), px(140.)), MouseButton::Left, modifiers);
+        cx.simulate_mouse_move(point(px(635.), px(8.)), MouseButton::Left, modifiers);
+        cx.run_until_parked();
+
+        let selection = cx.debug_bounds("calibrate-selection").unwrap();
+        assert!(original.intersects(&selection));
+        let assert_controls_clear = |cx: &mut gpui::VisualTestContext| {
+            let controls = cx.debug_bounds("calibrate-controls").unwrap();
+            assert!(!controls.intersects(&selection));
+            let close = cx.debug_bounds("calibrate-close").unwrap();
+            let move_button = cx.debug_bounds("calibrate-move").unwrap();
+            assert!((close.center().y - move_button.center().y).as_f32().abs() <= 1.);
+            assert!(close.right() < controls.right() && close.top() > controls.top());
+        };
+        assert_controls_clear(cx);
+        cx.simulate_mouse_up(point(px(635.), px(8.)), MouseButton::Left, modifiers);
+        cx.run_until_parked();
+        assert_controls_clear(cx);
+    }
+
+    #[test]
     fn dragging_outside_the_window_updates_and_finishes_the_selection() {
         let mut app = TestAppContext::single();
         app.update(|cx| {

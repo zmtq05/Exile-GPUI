@@ -9,7 +9,7 @@ use exile_app::{
     ui::toast::{ChoiceClick, MeasuredSize, NoticeQueue, NoticeView, PublishedNotice},
 };
 use exile_core::geometry::{PhysicalPoint, PhysicalRect};
-use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext, px, size};
+use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px, size};
 
 fn notice(key: &str, level: NoticeLevel) -> UiNotice {
     UiNotice::new(key, "알림", level)
@@ -231,7 +231,7 @@ fn render_notice(notice: &UiNotice, width: u32) -> ((u32, u32), Clicks) {
 }
 
 #[test]
-fn choice_pages_through_its_explanation_while_the_actions_stay_visible() {
+fn choice_scrolls_its_explanation_while_the_actions_stay_visible() {
     let mut long = choice(3);
     long.text = format!("{}마지막 안내", "긴 안내\n".repeat(15));
     let mut app = TestAppContext::single();
@@ -247,23 +247,29 @@ fn choice_pages_through_its_explanation_while_the_actions_stay_visible() {
     for button in actions {
         assert!(button.top() >= body.bottom() && button.bottom() <= px(120.));
     }
-    for direction in ["notice-page-down", "notice-page-up"] {
-        for _ in 0..12 {
-            let button = cx.debug_bounds(direction).unwrap();
-            assert!(button.top() >= body.bottom() && button.bottom() <= px(120.));
-            cx.simulate_click(button.center(), Modifiers::default());
-            assert_eq!(
-                CHOICE_BUTTONS.map(|selector| cx.debug_bounds(selector).unwrap()),
-                actions
-            );
-        }
-        let scrolled = cx.debug_bounds("notice-text").unwrap();
-        if direction == "notice-page-down" {
-            assert!(scrolled.top() < text.top() && scrolled.bottom() <= body.bottom() + px(0.01));
-        } else {
-            assert_eq!(scrolled, text);
-        }
-    }
+    let track = cx.debug_bounds("notice-scrollbar").unwrap();
+    assert_eq!(track.top(), body.top());
+    assert_eq!(track.bottom(), body.bottom());
+    cx.simulate_click(
+        point(track.center().x, track.bottom() - px(1.)),
+        Modifiers::default(),
+    );
+    let scrolled = cx.debug_bounds("notice-text").unwrap();
+    assert!(scrolled.top() < text.top() && scrolled.bottom() <= body.bottom() + px(0.01));
+    assert_eq!(
+        CHOICE_BUTTONS.map(|selector| cx.debug_bounds(selector).unwrap()),
+        actions
+    );
+
+    cx.simulate_click(
+        point(track.center().x, track.top() + px(1.)),
+        Modifiers::default(),
+    );
+    assert_eq!(cx.debug_bounds("notice-text"), Some(text));
+    assert_eq!(
+        CHOICE_BUTTONS.map(|selector| cx.debug_bounds(selector).unwrap()),
+        actions
+    );
     assert!(clicks.borrow().is_empty());
     cx.simulate_click(actions[0].center(), Modifiers::default());
     assert_eq!(*clicks.borrow(), [NoticeAction::KeepCopy { act: 3 }]);

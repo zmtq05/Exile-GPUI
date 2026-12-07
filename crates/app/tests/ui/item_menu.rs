@@ -4,7 +4,7 @@ use exile_app::ui::{
     item_menu::{ItemMenuEvent, ItemMenuWindow},
     theme::Theme,
 };
-use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, px, size};
+use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px, size};
 
 #[test]
 fn item_menu_width_scales_up_to_the_client_width() {
@@ -91,7 +91,7 @@ fn only_a_complete_left_click_emits_the_picked_index() {
 }
 
 #[test]
-fn page_buttons_reach_the_last_item_and_return_to_the_top() {
+fn scrollbar_reaches_the_last_item_and_returns_to_the_top() {
     let mut app = TestAppContext::single();
     let (_, cx) = open(&mut app);
     cx.simulate_scale_factor_change(1.);
@@ -101,16 +101,19 @@ fn page_buttons_reach_the_last_item_and_return_to_the_top() {
     let list = cx.debug_bounds("item-links").unwrap();
     let top = cx.debug_bounds("wiki: 장비").unwrap().top();
     assert!(cx.debug_bounds("craft of exile").unwrap().bottom() > list.bottom());
-    for _ in 0..3 {
-        let down = cx.debug_bounds("item-menu-page-down").unwrap();
-        assert!(down.top() >= list.bottom() && down.bottom() <= px(88.));
-        cx.simulate_click(down.center(), Modifiers::default());
-    }
+    let track = cx.debug_bounds("item-menu-scrollbar").unwrap();
+    assert_eq!(track.top(), list.top());
+    assert_eq!(track.bottom(), list.bottom());
+    assert!(track.bottom() <= px(88.));
+    cx.simulate_click(
+        point(track.center().x, track.bottom() - px(1.)),
+        Modifiers::default(),
+    );
     let last = cx.debug_bounds("craft of exile").unwrap();
     assert!(last.top() >= list.top() && last.bottom() <= list.bottom());
-    for _ in 0..3 {
-        let up = cx.debug_bounds("item-menu-page-up").unwrap().center();
-        cx.simulate_click(up, Modifiers::default());
-    }
+    cx.simulate_click(
+        point(track.center().x, track.top() + px(1.)),
+        Modifiers::default(),
+    );
     assert_eq!(cx.debug_bounds("wiki: 장비").unwrap().top(), top);
 }

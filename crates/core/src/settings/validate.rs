@@ -10,7 +10,7 @@ use crate::map_info::{MapInfoSettings, all_rules};
 use super::{
     BindingSaveMessage, COPY_WAIT_MS_RANGE, FONT_SIZE_RANGE, FieldError, GUIDE_FADE_SECONDS_RANGE,
     Hotkey, LONG_PRESS_MS_RANGE, LOOKAHEAD_STEPS_RANGE, PASTE_DELAY_MS_RANGE, SettingKey, Settings,
-    SettingsSaveError, TOLERANCE_RANGE, WHEEL_THROTTLE_MS_RANGE,
+    SettingsSaveError, TOLERANCE_RANGE, VENDOR_ALERT_MAX_LEVEL_RANGE, WHEEL_THROTTLE_MS_RANGE,
 };
 
 pub(super) fn long_press_ms<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
@@ -55,6 +55,10 @@ pub(super) fn lookahead_steps<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D:
     in_range(d, LOOKAHEAD_STEPS_RANGE)
 }
 
+pub(super) fn vendor_alert_max_level<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    in_range(d, VENDOR_ALERT_MAX_LEVEL_RANGE)
+}
+
 pub(super) fn tolerance<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
     in_range(d, TOLERANCE_RANGE)
 }
@@ -88,7 +92,7 @@ pub fn binding_label(name: &'static str) -> &'static str {
         "guide_prev" => "이전 단계",
         "guide_next" => "다음 단계",
         "guide_hint" => "그림 힌트",
-        "omni" => "omni 키",
+        "omni" => "Omni 키",
         "game_passive_tree" => "패시브 트리",
         "universal" => "범용 목록",
         "toggle_guide" => "가이드 표시",
@@ -228,6 +232,11 @@ fn validate_for_game(
             LOOKAHEAD_STEPS_RANGE,
         ),
         (Tolerance, pending.capture.tolerance, TOLERANCE_RANGE),
+        (
+            VendorAlertMaxLevel,
+            pending.vendor_alert_max_level,
+            VENDOR_ALERT_MAX_LEVEL_RANGE,
+        ),
     ] {
         if !range.contains(&value) {
             errors.push(FieldError {

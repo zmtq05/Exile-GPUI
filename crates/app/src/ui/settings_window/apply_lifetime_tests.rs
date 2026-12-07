@@ -391,9 +391,9 @@ fn settings_sections_and_text_edits_share_the_same_viewport() {
     cx.run_until_parked();
     assert_eq!(cx.debug_bounds("settings-close").unwrap(), close);
     let reset = cx.debug_bounds("settings-hotkeys-reset-disabled").unwrap();
-    let first_key = cx.debug_bounds("settings-omni").unwrap();
+    let last_key = cx.debug_bounds("settings-game_passive_tree").unwrap();
     assert!(reset.right() <= viewport.width);
-    assert!(reset.bottom() <= first_key.top());
+    assert!(last_key.bottom() <= reset.top());
 
     let guide = cx.debug_bounds("settings-section-가이드").unwrap().center();
     cx.simulate_click(guide, Modifiers::default());

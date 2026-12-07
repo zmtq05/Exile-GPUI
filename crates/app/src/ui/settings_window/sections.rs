@@ -6,6 +6,7 @@ use gpui::{
 use super::{SettingsEvent, SettingsWindow};
 use crate::ui::{
     map_info::is_left_click,
+    scrollbar::{TRACK_WIDTH, uniform_list_scrollbar},
     text_input::{COPY_ERROR, TextInput},
     theme::{self, ButtonKind, Theme},
 };
@@ -177,7 +178,7 @@ impl SettingsWindow {
         }
     }
 
-    fn step_button(
+    pub(super) fn step_button(
         delta: i8,
         enabled: bool,
         selector: &'static str,
@@ -327,7 +328,32 @@ impl SettingsWindow {
                     .rounded(theme.px(theme::SETTINGS_RADIUS, scale))
                     .border(theme::px(theme::BORDER_WIDTH, scale))
                     .border_color(theme::SETTINGS_INSET_BORDER)
-                    .child(fonts),
+                    .child(
+                        div()
+                            .relative()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_h_0()
+                            .pr(theme::px(TRACK_WIDTH, scale))
+                            .child(fonts)
+                            .when(!self.filtered_fonts.is_empty(), |list| {
+                                list.child(uniform_list_scrollbar(
+                                    &self.font_list,
+                                    "settings-fonts",
+                                    scale,
+                                ))
+                            }),
+                    )
+                    .when(self.filtered_fonts.len() > 5, |list| {
+                        list.child(
+                            theme::settings_secondary(theme, scale)
+                                .flex_shrink_0()
+                                .px(gap)
+                                .py(theme.px(4., scale))
+                                .child("스크롤하여 글꼴 더 보기"),
+                        )
+                    }),
             );
         let size = theme::settings_card_row(theme, scale).child(
             theme::settings_single_row(theme, scale)
@@ -344,7 +370,7 @@ impl SettingsWindow {
                         ))
                         .child(
                             theme::settings_stepper_value(theme, scale)
-                                .child(self.ui.font_size.to_string()),
+                                .child(format!("{}px", self.ui.font_size)),
                         )
                         .child(Self::step_button(
                             1,
@@ -400,11 +426,13 @@ impl SettingsWindow {
             .child(
                 div()
                     .flex()
+                    .items_stretch()
                     .gap(gap)
                     .child(
                         theme::settings_group(
                             "화면 감지",
-                            theme::settings_card_rows(self.screen_fields(scale, cx), theme, scale),
+                            theme::settings_card_rows(self.screen_fields(scale, cx), theme, scale)
+                                .flex_1(),
                             theme,
                             scale,
                         )
@@ -417,7 +445,8 @@ impl SettingsWindow {
                                 self.debug_flags(scale, cx).chain([diagnostics]),
                                 theme,
                                 scale,
-                            ),
+                            )
+                            .flex_1(),
                             theme,
                             scale,
                         )
@@ -513,12 +542,19 @@ impl SettingsWindow {
                 Self::toggle_lab_layout,
             )
         }))
-        .chain([self.guide_progress_row(scale, cx)]);
+        .chain([self.guide_progress_row(scale, cx)])
+        .chain(
+            (!self.poe1)
+                .then(|| self.vendor_alert_rows(scale, cx))
+                .into_iter()
+                .flatten(),
+        );
         div()
             .flex()
             .flex_col()
             .flex_shrink_0()
             .gap(gap)
+            .pb(gap)
             .child(
                 div()
                     .flex()

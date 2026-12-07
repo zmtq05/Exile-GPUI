@@ -1,6 +1,6 @@
 use toml_edit::Value;
 
-use super::{Hotkey, SettingEdit, SettingKey, Settings};
+use super::{Hotkey, SettingEdit, SettingKey, Settings, VendorAlert};
 
 #[derive(PartialEq, Eq)]
 pub(super) enum SettingValue<'a> {
@@ -8,6 +8,7 @@ pub(super) enum SettingValue<'a> {
     Strings(&'a [String]),
     Hotkey(&'a Hotkey),
     OptionalHotkey(&'a Option<Hotkey>),
+    VendorAlert(&'a VendorAlert),
     Number(&'a u32),
     Flag(&'a bool),
 }
@@ -21,6 +22,11 @@ impl SettingValue<'_> {
                 Value::from(hotkey.label())
             }
             Self::OptionalHotkey(None) => Value::from(""),
+            Self::VendorAlert(alert) => Value::from(match alert {
+                VendorAlert::Off => "off",
+                VendorAlert::Town => "town",
+                VendorAlert::LevelUp => "level_up",
+            }),
             Self::Number(number) => Value::from(i64::from(*number)),
             Self::Flag(flag) => Value::from(*flag),
         }

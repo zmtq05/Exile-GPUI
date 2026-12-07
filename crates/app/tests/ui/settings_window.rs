@@ -801,6 +801,42 @@ fn assert_recording_consumes(opened: &mut Opened, stroke: &'static str, is_held:
 }
 
 #[test]
+fn vendor_alert_controls_are_poe2_only_and_save_root_values() {
+    use exile_core::settings::VendorAlert;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.toml");
+    let source = "vendor_alert = 'off' # mode\nvendor_alert_max_level = 99\n";
+    std::fs::write(&path, source).unwrap();
+    let open = |game| {
+        let settings = UiSettings::new(
+            Settings::parse(&path, source).unwrap(),
+            path.clone(),
+            path.with_file_name("search_strings.toml"),
+            |_| Ok(()),
+        );
+        open_configured_for_game(settings, SettingsSection::Guide, game)
+    };
+    assert!(!open(Game::Poe1).shows("settings-vendor-alert-town"));
+    let mut opened = open(Game::Poe2);
+    opened.click("settings-vendor-alert-level-plus");
+    assert!(opened.shows("settings-vendor-alert-level:99"));
+    opened.click("settings-vendor-alert-level-up");
+    opened.click("settings-vendor-alert-level-plus");
+    opened.click("settings-vendor-alert-level-plus");
+    assert!(opened.shows("settings-vendor-alert-level:100"));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
+
+    opened.click("settings-apply");
+    opened.cx.run_until_parked();
+    let text = std::fs::read_to_string(&path).unwrap();
+    let saved = Settings::parse(&path, &text).unwrap();
+    assert_eq!(saved.vendor_alert, VendorAlert::LevelUp);
+    assert_eq!(saved.vendor_alert_max_level, 100);
+    assert!(text.starts_with("vendor_alert = \"level_up\" # mode\n"));
+}
+
+#[test]
 fn settings_sections_have_ordered_labels_and_round_trip_tokens() {
     let (opened, _dir, _) = open_pending(DEFAULT_SETTINGS_TOML);
     let positions = [

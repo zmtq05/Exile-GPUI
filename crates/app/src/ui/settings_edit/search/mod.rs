@@ -19,7 +19,10 @@ use crate::ui::text_input::TextInputClipboard;
 
 pub(in crate::ui::settings_window) struct SearchEdits {
     inputs: [SearchInput; 8],
+    lists_scroll: ScrollHandle,
     entries_scroll: ScrollHandle,
+    strings_scroll: ScrollHandle,
+    issues_scroll: ScrollHandle,
     path: Option<PathBuf>,
     state: LoadState,
     load_task: Option<Task<()>>,
@@ -400,7 +403,10 @@ impl SearchEdits {
     pub(in crate::ui::settings_window) fn new(cx: &mut Context<SettingsWindow>) -> Self {
         Self {
             inputs: FIELDS.map(|key| SearchInput::new(key, cx)),
+            lists_scroll: ScrollHandle::new(),
             entries_scroll: ScrollHandle::new(),
+            strings_scroll: ScrollHandle::new(),
+            issues_scroll: ScrollHandle::new(),
             path: None,
             state: LoadState::Idle,
             load_task: None,

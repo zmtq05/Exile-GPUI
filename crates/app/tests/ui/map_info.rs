@@ -5,7 +5,7 @@ use exile_app::ui::{
     theme::{self, Theme},
 };
 use exile_core::map_info::{MapReport, MatchedMod, ModCategory, ModDanger};
-use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, px, size};
+use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px, size};
 
 fn report() -> MapReport {
     MapReport {
@@ -58,6 +58,17 @@ fn modifiers() -> [MatchedMod; 4] {
         danger,
         raw_line: format!("Test map modifier {id}"),
     })
+}
+
+#[test]
+fn raw_modifier_line_is_hidden_only_when_the_words_match() {
+    let mut mods = modifiers().to_vec();
+    mods[0].raw_line = "  피해\t 반사\r\n".into();
+    let mut app = TestAppContext::single();
+    let (_, cx) = open(&mut app, MapReport { mods, ..report() }, false);
+    assert!(cx.debug_bounds("map-info-mod-Critical-reflect").is_some());
+    assert!(cx.debug_bounds("map-info-mod-raw-reflect").is_none());
+    assert!(cx.debug_bounds("map-info-mod-raw-regen").is_some());
 }
 
 #[test]
@@ -165,7 +176,8 @@ fn collapsing_a_scrolled_mixed_report_returns_to_the_top() {
     cx.simulate_click(compact_toggle.center(), Modifiers::default());
     cx.run_until_parked();
     let top = cx.debug_bounds(first).unwrap().top();
-    let down = cx.debug_bounds("map-info-page-down").unwrap().center();
+    let track = cx.debug_bounds("map-info-scrollbar").unwrap();
+    let down = point(track.center().x, track.bottom() - px(1.));
     cx.simulate_click(down, Modifiers::default());
     cx.run_until_parked();
     assert!(cx.debug_bounds(first).unwrap().top() < top);
@@ -297,15 +309,11 @@ fn narrow_panel_scrolls_many_unknown_modifiers_and_keeps_item_links_clickable() 
     assert!(cx.debug_bounds("map-info-mod-Info-twinned").is_none());
 
     let risky = "map-info-mod-Critical-reflect";
-    let down = cx.debug_bounds("map-info-page-down").unwrap().center();
+    let track = cx.debug_bounds("map-info-scrollbar").unwrap();
+    let down = point(track.center().x, track.bottom() - px(1.));
     assert!(cx.debug_bounds(risky).unwrap().top() >= list.bottom());
-    for _ in 0..48 {
-        if list.contains(&cx.debug_bounds(risky).unwrap().center()) {
-            break;
-        }
-        cx.simulate_click(down, Modifiers::default());
-        cx.run_until_parked();
-    }
+    cx.simulate_click(down, Modifiers::default());
+    cx.run_until_parked();
     assert!(list.contains(&cx.debug_bounds(risky).unwrap().center()));
     assert_eq!(cx.debug_bounds("map-info-item-links").unwrap(), footer);
     let events = Rc::new(RefCell::new(Vec::new()));
@@ -318,7 +326,7 @@ fn narrow_panel_scrolls_many_unknown_modifiers_and_keeps_item_links_clickable() 
 }
 
 #[test]
-fn narrow_panel_keeps_close_and_page_buttons_reachable_and_the_footer_visible() {
+fn narrow_panel_keeps_close_and_scrollbar_reachable_and_the_footer_visible() {
     let mut app = TestAppContext::single();
     let [first, risky, info, _] = modifiers();
     let mut mods = vec![first];
@@ -333,20 +341,18 @@ fn narrow_panel_keeps_close_and_page_buttons_reachable_and_the_footer_visible() 
     assert!(list.size.height > px(0.));
     assert!(list.bottom() <= footer.top() && footer.bottom() <= px(400.));
 
-    let [up, down, close] = ["map-info-page-up", "map-info-page-down", "map-info-close"]
-        .map(|selector| cx.debug_bounds(selector).unwrap());
-    assert!(up.left() >= px(0.) && close.right() <= px(150.));
-    assert!(up.right() <= down.left() && down.right() <= close.left());
-    assert!(
-        [up, down, close]
-            .iter()
-            .all(|button| button.bottom() <= list.top())
-    );
+    let track = cx.debug_bounds("map-info-scrollbar").unwrap();
+    let close = cx.debug_bounds("map-info-close").unwrap();
+    assert!(close.left() >= px(0.) && close.right() <= px(150.));
+    assert!(close.bottom() <= list.top());
+    assert_eq!(track.top(), list.top());
+    assert_eq!(track.bottom(), list.bottom());
+    assert!(track.right() <= px(150.));
 
     let first = "map-info-mod-Critical-reflect";
     let top = cx.debug_bounds(first).unwrap().origin.y;
-    let down = down.center();
-    let up = up.center();
+    let down = point(track.center().x, track.bottom() - px(1.));
+    let up = point(track.center().x, track.top() + px(1.));
     let modifiers = Modifiers::default();
 
     cx.simulate_mouse_down(down, MouseButton::Right, modifiers);

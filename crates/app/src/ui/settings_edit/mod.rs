@@ -47,7 +47,7 @@ struct NumberField {
 const TIMINGS: [NumberField; 5] = [
     NumberField {
         key: OmniLongPressMs,
-        label: "omni 키 길게",
+        label: "Omni 키 길게",
         range: LONG_PRESS_MS_RANGE,
         step: 10,
         value: |s| s.timing.omni_long_press_ms,
@@ -91,7 +91,7 @@ const LOOKAHEAD: NumberField = NumberField {
 };
 const CAPTURE_TOLERANCE: NumberField = NumberField {
     key: Tolerance,
-    label: "감지 오차",
+    label: "감지 오차 (0~255)",
     range: TOLERANCE_RANGE,
     step: 1,
     value: |s| s.capture.tolerance,

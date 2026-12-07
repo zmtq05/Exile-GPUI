@@ -92,8 +92,11 @@ impl Render for GuidePanel {
             );
         }
         let bullets = step.lines.len() > 1;
-        let indent = theme.px(14., scale);
+        let indent = theme.px(18., scale);
+        let mut first_active = true;
         for line in step.lines {
+            let current = first_active && !line.skipped;
+            first_active &= line.skipped;
             let rich_line =
                 |spans, sub| theme::rich_line(spans, line.skipped, sub, icons, theme, scale);
             let text = rich_line(line.text, false);
@@ -106,6 +109,11 @@ impl Render for GuidePanel {
                             .w(indent)
                             .flex_shrink_0()
                             .font_family("Segoe UI Symbol")
+                            .text_color(if current {
+                                theme::ACCENT_TEXT
+                            } else {
+                                theme::MUTED_TEXT
+                            })
                             .when(line.skipped, |bullet| bullet.opacity(0.55))
                             .child(if line.optional { "+" } else { "◆" }),
                     )
@@ -122,6 +130,7 @@ impl Render for GuidePanel {
         if let Some(level) = step.recommended_level {
             body = body.child(
                 div()
+                    .pb(theme.px(3., scale))
                     .text_color(theme::MUTED_TEXT)
                     .child(format!("Lv.{level}")),
             );

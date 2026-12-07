@@ -5,15 +5,17 @@ use gpui::{
 
 use super::{
     SessionModel,
-    map_info::{is_left_click, scroll_page_buttons},
+    map_info::is_left_click,
+    scrollbar::{TRACK_WIDTH, vertical_scrollbar},
     theme::{self, ButtonKind, Theme},
 };
 
 pub fn physical_size(font_size: u8, rows: usize) -> (u32, u32) {
     let ratio = f32::from(font_size) / theme::FONT_SIZE;
     let row = (4. + theme::FONT_SIZE * 1.35) * ratio + 2. * theme::BORDER_WIDTH;
-    let height =
-        2. * theme::BORDER_WIDTH + (16. + 6. + theme::BUTTON_HEIGHT) * ratio + rows as f32 * row;
+    let height = 2. * theme::BORDER_WIDTH
+        + (2. * theme::PANEL_PADDING_Y + 12. + 2. * theme::BUTTON_HEIGHT) * ratio
+        + rows as f32 * row;
     ((250. * ratio).ceil() as u32, height.ceil() as u32)
 }
 
@@ -78,7 +80,7 @@ impl Render for GuideSelect {
             .flex_col()
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
-            .mr(theme.px(12., scale));
+            .pr(theme::px(TRACK_WIDTH, scale));
         for row in rows {
             let number = row.number;
             list = list.child(
@@ -92,33 +94,47 @@ impl Render for GuideSelect {
         }
         theme::panel(theme, scale)
             .size_full()
-            .child(list)
             .child(
                 div()
                     .flex()
                     .flex_shrink_0()
                     .items_center()
-                    .gap(theme.px(theme::GAP, scale))
+                    .justify_between()
+                    .h(theme.px(theme::BUTTON_HEIGHT, scale))
+                    .child(div().text_color(theme::MUTED_TEXT).child("가이드 선택"))
                     .child(
-                        theme::button("가져오기", ButtonKind::Normal, theme, scale)
-                            .flex_1()
-                            .id("guide-import")
-                            .debug_selector(|| "guide-import".into())
-                            .on_click(send(GuideSelectEvent::Import)),
-                    )
-                    .children(scroll_page_buttons(
-                        &self.scroll,
-                        "guide-select",
-                        theme,
-                        scale,
-                        cx,
-                    )),
+                        header_close(theme, scale)
+                            .id("guide-close")
+                            .debug_selector(|| "guide-close".into())
+                            .on_click(send(GuideSelectEvent::Close)),
+                    ),
             )
             .child(
-                theme::close_button(theme, scale)
-                    .id("guide-close")
-                    .debug_selector(|| "guide-close".into())
-                    .on_click(send(GuideSelectEvent::Close)),
+                div()
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .child(list)
+                    .child(vertical_scrollbar(&self.scroll, "guide-select", scale)),
+            )
+            .child(
+                theme::button("가져오기", ButtonKind::Normal, theme, scale)
+                    .flex_shrink_0()
+                    .id("guide-import")
+                    .debug_selector(|| "guide-import".into())
+                    .on_click(send(GuideSelectEvent::Import)),
             )
     }
+}
+
+pub(super) fn header_close(theme: &Theme, scale: f32) -> gpui::Div {
+    theme::close_button(theme, scale)
+        .relative()
+        .top_0()
+        .right_0()
+        .border_0()
+        .flex_shrink_0()
+        .cursor_pointer()
 }

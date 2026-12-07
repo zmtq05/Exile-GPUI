@@ -8,6 +8,65 @@ use std::{
 };
 
 #[test]
+fn vendor_alert_root_edits_preserve_comments_and_sections() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.toml");
+    let base = Settings::default();
+    let pending = Settings {
+        vendor_alert: VendorAlert::LevelUp,
+        vendor_alert_max_level: 100,
+        ..base.clone()
+    };
+    assert_eq!(changed_count(&base, &pending), 2);
+
+    for (before, expected) in [
+        (
+            "# UI\r\n[ui]\r\nfont_size = 14 # size",
+            "vendor_alert = \"level_up\"\r\nvendor_alert_max_level = 100\r\n# UI\r\n[ui]\r\nfont_size = 14 # size",
+        ),
+        (
+            "vendor_alert  = 'town' # mode\n# UI\n[ui]\nfont_size = 14\n",
+            "vendor_alert  = \"level_up\" # mode\nvendor_alert_max_level = 100\n# UI\n[ui]\nfont_size = 14\n",
+        ),
+    ] {
+        fs::write(&path, before).unwrap();
+        let saved = save_settings(&path, &base, &pending, resolve).unwrap();
+        assert_eq!(saved.vendor_alert, VendorAlert::LevelUp);
+        assert_eq!(saved.vendor_alert_max_level, 100);
+        assert_eq!(fs::read_to_string(&path).unwrap(), expected);
+    }
+}
+
+#[test]
+fn vendor_alert_level_bounds_apply_to_parse_and_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.toml");
+    let base = Settings::parse(&path, "").unwrap();
+    assert_eq!(base.vendor_alert, VendorAlert::Town);
+    assert_eq!(base.vendor_alert_max_level, 65);
+    for level in [0, 1, 100, 101] {
+        let valid = (1..=100).contains(&level);
+        assert_eq!(
+            Settings::parse(&path, &format!("vendor_alert_max_level = {level}")).is_ok(),
+            valid
+        );
+        let before = "vendor_alert_max_level = 65 # cap\n";
+        fs::write(&path, before).unwrap();
+        let pending = Settings {
+            vendor_alert_max_level: level,
+            ..base.clone()
+        };
+        assert_eq!(
+            save_settings(&path, &base, &pending, resolve).is_ok(),
+            valid
+        );
+        if !valid {
+            assert_eq!(fs::read_to_string(&path).unwrap(), before);
+        }
+    }
+}
+
+#[test]
 fn hotkey_plain_and_case_insensitive() {
     assert_eq!(Hotkey::parse("F4").unwrap().key, KeyName::F(4));
     let h = Hotkey::parse("ctrl+shift+q").unwrap();

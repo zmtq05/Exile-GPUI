@@ -123,8 +123,8 @@ fn slot_rows_show_status_and_only_select_on_left_click() {
     });
     cx.run_until_parked();
 
-    let active = "character-slot-status-1:사용 중 · 가이드 2막";
-    let read_only = "character-slot-status-2:읽기 전용 · 가이드 1막";
+    let active = "character-slot-status-1:사용 중 · 2막";
+    let read_only = "character-slot-status-2:읽기 전용 · 1막";
     assert!(cx.debug_bounds(active).is_some());
     assert!(cx.debug_bounds(read_only).is_some());
     assert!(cx.debug_bounds("character-slot-name-3:빈 슬롯").is_some());
@@ -149,12 +149,9 @@ fn slot_rows_show_status_and_only_select_on_left_click() {
     cx.run_until_parked();
     assert!(cx.debug_bounds(active).is_none());
     assert!(cx.debug_bounds(read_only).is_none());
+    assert!(cx.debug_bounds("character-slot-status-1:2막").is_some());
     assert!(
-        cx.debug_bounds("character-slot-status-1:가이드 2막")
-            .is_some()
-    );
-    assert!(
-        cx.debug_bounds("character-slot-status-2:사용 중 · 읽기 전용 · 가이드 1막")
+        cx.debug_bounds("character-slot-status-2:사용 중 · 읽기 전용 · 1막")
             .is_some()
     );
 

@@ -1228,9 +1228,9 @@ fn detected_menu_hides_empty_entries_but_empty_list_still_notifies() {
 
 #[test]
 fn menu_width_scales_up_to_the_client_width() {
-    assert_eq!(menu_width(14, 1000), 360);
-    assert_eq!(menu_width(15, 1000), 386);
-    assert_eq!(menu_width(28, 1000), 720);
+    assert_eq!(menu_width(14, 1000), 300);
+    assert_eq!(menu_width(15, 1000), 322);
+    assert_eq!(menu_width(28, 1000), 600);
     assert_eq!(menu_width(28, 500), 500);
 }
 
@@ -1253,7 +1253,7 @@ fn window_height_follows_rows_and_scales_its_cap() {
             ],
             14
         ),
-        20 + 26 + 9 + 26 * 2 + 16 + 2
+        20 + 26 + 9 + 20 + 26 * 2 + 16 + 2
     );
     assert_eq!(
         window_height(&[item(0), item(1)], 28),
@@ -1674,22 +1674,21 @@ mod view {
         let before = cx.debug_bounds("search-row-39").unwrap();
         assert!(before.origin.y > list.origin.y + list.size.height);
         let first = cx.debug_bounds("search-row-0").unwrap();
-        let down = cx.debug_bounds("search-menu-page-down").unwrap();
-        let up = cx.debug_bounds("search-menu-page-up").unwrap();
-        for button in [down, up] {
-            assert!(button.top() >= list.bottom());
-            assert!(button.bottom() <= px(480. / scale));
-        }
-        for _ in 0..3 {
-            cx.simulate_click(down.center(), Modifiers::default());
-        }
+        let track = cx.debug_bounds("search-menu-scrollbar").unwrap();
+        assert_eq!(track.top(), list.top());
+        assert_eq!(track.bottom(), list.bottom());
+        cx.simulate_click(
+            point(track.center().x, track.bottom() - px(1. / scale)),
+            Modifiers::default(),
+        );
         let last = cx.debug_bounds("search-row-39").unwrap();
         assert!(last.top() >= list.top() && last.bottom() <= list.bottom() + px(1.));
         cx.simulate_click(last.center(), Modifiers::default());
         assert_eq!(*events.borrow(), ["pick universal 39"]);
-        for _ in 0..3 {
-            cx.simulate_click(up.center(), Modifiers::default());
-        }
+        cx.simulate_click(
+            point(track.center().x, track.top() + px(1. / scale)),
+            Modifiers::default(),
+        );
         assert_eq!(cx.debug_bounds("search-row-0").unwrap(), first);
 
         cx.simulate_event(ScrollEvent {
@@ -1703,7 +1702,7 @@ mod view {
     }
 
     #[test]
-    fn all_menu_footer_stays_visible_and_clickable_while_paging_at_narrow_width() {
+    fn all_menu_footer_stays_visible_and_clickable_while_scrolling_at_narrow_width() {
         let rows = rows_for(&MenuRequest::All, &search(&["a"; 40]), &|_| false);
         let height = window_height(&rows, 14) as f32;
         let mut app = TestAppContext::single();
@@ -1717,13 +1716,15 @@ mod view {
         let footer = cx.debug_bounds("search-menu-footer").unwrap();
         let guide = cx.debug_bounds("search-row-42").unwrap();
         let calibrate = cx.debug_bounds("search-row-43").unwrap();
-        let up = cx.debug_bounds("search-menu-page-up").unwrap();
-        let down = cx.debug_bounds("search-menu-page-down").unwrap();
+        let track = cx.debug_bounds("search-menu-scrollbar").unwrap();
+        assert_eq!(track.top(), list.top());
+        assert_eq!(track.bottom(), list.bottom());
         let first = cx.debug_bounds("search-row-1").unwrap();
-        assert!(list.bottom() <= up.top() && up.bottom() <= footer.top());
-        assert!(list.bottom() <= down.top() && down.bottom() <= footer.top());
+        assert!(track.bottom() <= footer.top());
         assert!(footer.left() >= px(0.) && footer.right() <= viewport.width);
         assert!(footer.bottom() <= viewport.height);
+        let heading = cx.debug_bounds("search-menu-tools-heading").unwrap();
+        assert!(footer.top() <= heading.top() && heading.bottom() <= guide.top());
         assert!(guide.bottom() <= calibrate.top());
         assert!(cx.debug_bounds("search-row-40").unwrap().top() > list.bottom());
         for (button, label) in [
@@ -1739,9 +1740,10 @@ mod view {
         }
         assert_eq!(*events.borrow(), ["guide", "calibrate"]);
 
-        for _ in 0..4 {
-            cx.simulate_click(down.center(), Modifiers::default());
-        }
+        cx.simulate_click(
+            point(track.center().x, track.bottom() - px(1. / scale)),
+            Modifiers::default(),
+        );
         let last = cx.debug_bounds("search-row-40").unwrap();
         assert!(last.top() >= list.top() && last.bottom() <= list.bottom() + px(1.));
         assert_eq!(cx.debug_bounds("search-menu-footer"), Some(footer));
@@ -1761,9 +1763,10 @@ mod view {
             ]
         );
 
-        for _ in 0..4 {
-            cx.simulate_click(up.center(), Modifiers::default());
-        }
+        cx.simulate_click(
+            point(track.center().x, track.top() + px(1. / scale)),
+            Modifiers::default(),
+        );
         assert_eq!(cx.debug_bounds("search-row-1"), Some(first));
         assert_eq!(cx.debug_bounds("search-menu-footer"), Some(footer));
     }
@@ -1849,12 +1852,7 @@ mod view {
             let scale = cx.update(|window, _| window.scale_factor());
             cx.simulate_resize(size(px(120. / scale), px(height as f32 / scale)));
             cx.run_until_parked();
-            for absent in [
-                "search-menu-footer",
-                "search-header-0",
-                "search-row-2",
-                "search-menu-page-down",
-            ] {
+            for absent in ["search-menu-footer", "search-header-0", "search-row-2"] {
                 assert!(cx.debug_bounds(absent).is_none());
             }
             let list = cx.debug_bounds("search-menu-rows").unwrap();
@@ -1878,10 +1876,15 @@ mod view {
         let scale = cx.update(|window, _| window.scale_factor());
         cx.simulate_resize(size(px(360. / scale), px(height as f32 / scale)));
         cx.run_until_parked();
-        assert!(cx.debug_bounds("search-menu-page-down").is_none());
         let list = cx.debug_bounds("search-menu-rows").unwrap();
         let footer = cx.debug_bounds("search-menu-footer").unwrap();
         let last = cx.debug_bounds(row(2)).unwrap();
+        let track = cx.debug_bounds("search-menu-scrollbar").unwrap();
+        cx.simulate_click(
+            point(track.center().x, track.bottom() - px(1. / scale)),
+            Modifiers::default(),
+        );
+        assert_eq!(cx.debug_bounds(row(2)), Some(last));
         let needed = (20. + 26. * 2.) / scale;
         let list_height = f32::from(list.size.height);
         assert!(
@@ -1891,7 +1894,7 @@ mod view {
         let bottom = f32::from(list.origin.y + list.size.height);
         assert!((f32::from(last.origin.y + last.size.height) - bottom).abs() < 1. / scale);
         assert!((f32::from(footer.top() - list.bottom())).abs() < 1. / scale);
-        assert!((f32::from(footer.size.height) - (9. + 26. * 2.) / scale).abs() < 1. / scale);
+        assert!((f32::from(footer.size.height) - (9. + 20. + 26. * 2.) / scale).abs() < 1. / scale);
         assert!(footer.bottom() <= px(height as f32 / scale));
     }
 }

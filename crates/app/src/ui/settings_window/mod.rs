@@ -7,7 +7,7 @@ use exile_core::{
 };
 use gpui::{
     AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable as _, Keystroke, Modifiers,
-    ModifiersChangedEvent, MouseDownEvent, SharedString, Subscription, Task,
+    ModifiersChangedEvent, MouseDownEvent, ScrollHandle, SharedString, Subscription, Task,
     UniformListScrollHandle, Window,
 };
 
@@ -226,6 +226,9 @@ pub struct SettingsWindow {
     capslock: bool,
     consume_recorded_repeats: bool,
     section: Rc<Cell<SettingsSection>>,
+    content_scroll: ScrollHandle,
+    nav_scroll: ScrollHandle,
+    map_mod_scroll: ScrollHandle,
     font_list: UniformListScrollHandle,
     edits: SettingsEdits,
     search: SearchEdits,
@@ -343,6 +346,9 @@ impl SettingsWindow {
             capslock: window.capslock().on,
             consume_recorded_repeats: false,
             section: Rc::new(Cell::new(section)),
+            content_scroll: ScrollHandle::new(),
+            nav_scroll: ScrollHandle::new(),
+            map_mod_scroll: ScrollHandle::new(),
             font_list: UniformListScrollHandle::new(),
             edits,
             search,

@@ -26,6 +26,33 @@ fn model() -> PendingSettings {
 }
 
 #[test]
+fn vendor_alert_changes_validate_and_revert() {
+    use exile_core::settings::VendorAlert;
+
+    let mut model = model();
+    model.set(
+        SettingKey::VendorAlert,
+        PendingValue::VendorMode(VendorAlert::Off),
+    );
+    for (level, has_error) in [("0", true), ("1", false), ("101", true), ("100", false)] {
+        model.set_number_text(SettingKey::VendorAlertMaxLevel, level);
+        assert_eq!(model.changed_count(), 2);
+        assert_eq!(
+            model
+                .errors()
+                .iter()
+                .any(|error| error.key == Some(SettingKey::VendorAlertMaxLevel)),
+            has_error
+        );
+    }
+    assert_eq!(model.pending().vendor_alert, VendorAlert::Off);
+    model.revert();
+    assert_eq!(model.changed_count(), 0);
+    assert_eq!(model.pending().vendor_alert, VendorAlert::Town);
+    assert_eq!(model.pending().vendor_alert_max_level, 65);
+}
+
+#[test]
 fn changed_count_counts_and_uncounts() {
     let mut model = model();
     let original = model.base().timing.copy_wait_ms;
